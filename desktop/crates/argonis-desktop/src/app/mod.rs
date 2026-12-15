@@ -49,6 +49,8 @@ pub enum Page {
     Findings,
     Pair,
     Settings,
+    /// Tous les projets (clusters Argonis appairés) côte à côte.
+    Projects,
 }
 
 /// Comment tourne l'application : normalement, ou pour une capture (`--screenshot`).
@@ -126,6 +128,8 @@ pub struct App {
     /// Le serveur ouvert (identifiant de l'appareil).
     pub current: Option<String>,
     pub pair: PairForm,
+    /// Projet en cours de renommage : (identifiant de l'appareil, texte saisi).
+    pub renaming: Option<(String, String)>,
     pub views: HashMap<String, ServerView>,
     pub demo: Option<MockServer>,
     pub toasts: Vec<Toast>,
@@ -168,7 +172,7 @@ impl App {
         let quiet = !matches!(run, RunMode::Normal);
         let (profiles, load_error) = match store.load() {
             Ok(p) => (p, None),
-            Err(e) => (Vec::new(), Some(format!("Serveurs enregistrés illisibles ({}) : {e}", store.path().display()))),
+            Err(e) => (Vec::new(), Some(format!("Projets enregistrés illisibles ({}) : {e}", store.path().display()))),
         };
         let mut pair = PairForm {
             device_name: gethostname::gethostname().to_string_lossy().chars().take(64).collect(),
@@ -202,6 +206,7 @@ impl App {
             page,
             current,
             pair,
+            renaming: None,
             views: HashMap::new(),
             demo,
             toasts: Vec::new(),
@@ -232,6 +237,7 @@ impl App {
             "findings" => Page::Findings,
             "pair" => Page::Pair,
             "settings" => Page::Settings,
+            "projects" => Page::Projects,
             _ => Page::Overview,
         };
     }
@@ -366,6 +372,27 @@ impl App {
         self.load_findings(id);
     }
 
+    /// Actualise seulement les compteurs (les projets non ouverts n'ont pas besoin de la liste).
+    pub fn refresh_summary(&mut self, id: &str) {
+        let Some(conn) = self.view(id).conn.clone() else {
+            self.connect(id);
+            return;
+        };
+        let v = self.view(id);
+        v.last_refresh = Some(Instant::now());
+        v.loading += 1;
+        let id2 = id.to_owned();
+        self.spawn(move || Msg::Summary(id2, conn.lock().unwrap().summary()));
+    }
+
+    /// Donne un nom au projet.
+    pub fn rename_project(&mut self, id: &str, alias: &str) {
+        match self.store.rename(id, alias) {
+            Ok(all) => self.profiles = all,
+            Err(e) => self.fail(format!("Renommage impossible : {e}")),
+        }
+    }
+
     pub fn load_findings(&mut self, id: &str) {
         let v = self.view(id);
         let Some(conn) = v.conn.clone() else { return };
@@ -416,7 +443,7 @@ impl App {
             self.settings.last_server = id.to_owned();
             self.settings.save();
         }
-        if matches!(self.page, Page::Pair | Page::Settings) {
+        if matches!(self.page, Page::Pair | Page::Settings | Page::Projects) {
             self.go(Page::Overview);
         }
     }
@@ -625,14 +652,32 @@ impl App {
     /// Tâches périodiques : interrogation des appareils en attente, rafraîchissement,
     /// application des filtres tapés.
     fn tick(&mut self) {
+        // Les autres projets restent à jour en arrière-plan (compteurs seulement), pour que
+        // la page « Projets » et le rail montrent l'état de chacun sans l'ouvrir.
+        let now = Instant::now();
+        let every = self.settings.refresh.every();
+        let others: Vec<String> = self
+            .profiles
+            .iter()
+            .filter(|p| p.status == DeviceStatus::Approved && Some(&p.device_id) != self.current.as_ref())
+            .map(|p| p.device_id.clone())
+            .collect();
+        for id in others {
+            let v = self.view(&id);
+            if v.conn.is_none() {
+                if !v.connecting && v.error.is_none() {
+                    self.connect(&id);
+                }
+            } else if v.loading == 0 && every.zip(v.last_refresh).is_some_and(|(e, t)| now - t >= e) {
+                self.refresh_summary(&id);
+            }
+        }
         let Some(id) = self.current.clone() else {
             return;
         };
         let Some(p) = self.profile(&id).cloned() else {
             return;
         };
-        let now = Instant::now();
-        let every = self.settings.refresh.every();
         match p.status {
             DeviceStatus::Pending => {
                 if self.view(&id).last_poll.is_none_or(|t| now - t >= POLL_PENDING_EVERY) {

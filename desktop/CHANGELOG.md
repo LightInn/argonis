@@ -8,6 +8,7 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
+- **Projets :** chaque cluster Argonis appairé est un projet que l'on peut renommer. La page « Tous les projets » (touche 4) montre l'état de chacun (critiques, hautes, urgences, dernière analyse) sans l'ouvrir ; les projets non ouverts se mettent à jour en arrière-plan.
 - **Application :** nouvelle interface sombre « cappuccino » aux surfaces de céramique marbrée, rondes et un peu gélatineuses : elles se fondent entre elles et avec le curseur comme des métaballs. Rail de navigation (repliable), palette de commandes (Ctrl+K), notifications et animations (réductibles dans les réglages).
 - **Fenêtre :** la barre de titre est intégrée à l'en-tête (marque, serveur ouvert, session chiffrée, mise à jour, boutons de fenêtre ronds), déplaçable et redimensionnable par les bords, coins arrondis.
 - **Logo :** un corbeau anguleux à l'œil rouge.

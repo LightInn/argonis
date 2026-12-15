@@ -71,6 +71,7 @@ pub fn root(app: &mut App, ui: &mut egui::Ui) {
         Page::Findings => super::pages::findings::show(app, ui),
         Page::Pair => super::pages::pair::show(app, ui),
         Page::Settings => super::pages::settings::show(app, ui),
+        Page::Projects => super::pages::projects::show(app, ui),
     });
 
     palette(app, &ctx);
@@ -94,6 +95,7 @@ fn keys(app: &mut App, ctx: &egui::Context) {
                 (egui::Key::Num1, Page::Overview),
                 (egui::Key::Num2, Page::Findings),
                 (egui::Key::Num3, Page::Pair),
+                (egui::Key::Num4, Page::Projects),
                 (egui::Key::Comma, Page::Settings),
             ]
             .into_iter()
@@ -264,7 +266,7 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
             match &current {
                 Some(c) => {
                     let (color, label) = status_dot(c.status);
-                    let name = p.layout_no_wrap(c.name.clone(), theme::T_XS.strong().font(), theme::TEXT);
+                    let name = p.layout_no_wrap(c.label().to_owned(), theme::T_XS.strong().font(), theme::TEXT);
                     let lab = p.layout_no_wrap(label.into(), theme::T_XS.font(), theme::SUB);
                     let age = summary_age
                         .map(|a| p.layout_no_wrap(format!("mis à jour {a}"), theme::T_XS.font(), theme::SUB));
@@ -292,7 +294,7 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
                 None => {
-                    let g = p.layout_no_wrap("Aucun serveur appairé".into(), theme::T_XS.font(), theme::SUB);
+                    let g = p.layout_no_wrap("Aucun projet".into(), theme::T_XS.font(), theme::SUB);
                     p.galley(egui::pos2(x, y - g.size().y / 2.0), g, theme::SUB);
                 }
             }
@@ -497,7 +499,7 @@ fn rail(app: &mut App, ui: &mut egui::Ui, collapsed: bool) {
     let mut select: Option<String> = None;
     let mut open_palette = false;
     let mut toggle = false;
-    let profiles: Vec<_> = app.profiles.iter().map(|p| (p.device_id.clone(), p.name.clone(), p.status)).collect();
+    let profiles: Vec<_> = app.profiles.iter().map(|p| (p.device_id.clone(), p.label().to_owned(), p.status)).collect();
     let findings_total =
         app.current.clone().and_then(|id| app.view(&id).summary.as_ref().map(|s| s.counts.total())).unwrap_or(0);
     let urgent = app.current.clone().and_then(|id| app.view(&id).summary.as_ref().map(|s| s.urgent)).unwrap_or(0);
@@ -525,7 +527,7 @@ fn rail(app: &mut App, ui: &mut egui::Ui, collapsed: bool) {
                 .max_height((ui.available_height() - 112.0).max(40.0))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    group_title(ui, "Serveurs", collapsed);
+                    group_title(ui, "Projets", collapsed);
                     for (id, name, st) in &profiles {
                         let on =
                             current.as_deref() == Some(id.as_str()) && matches!(page, Page::Overview | Page::Findings);
@@ -534,10 +536,24 @@ fn rail(app: &mut App, ui: &mut egui::Ui, collapsed: bool) {
                             select = Some(id.clone());
                         }
                     }
+                    if profiles.len() > 1
+                        && nav_row(
+                            ui,
+                            Mark::Icon(Icon::Server),
+                            "Tous les projets",
+                            "4",
+                            page == Page::Projects,
+                            collapsed,
+                            None,
+                        )
+                        .clicked()
+                    {
+                        go = Some(Page::Projects);
+                    }
                     if nav_row(
                         ui,
                         Mark::Icon(Icon::Plus),
-                        "Appairer un serveur",
+                        "Ajouter un projet",
                         "3",
                         page == Page::Pair,
                         collapsed,
@@ -549,7 +565,7 @@ fn rail(app: &mut App, ui: &mut egui::Ui, collapsed: bool) {
                     }
                     if current.is_some() {
                         ui.add_space(theme::S3);
-                        group_title(ui, "Ce serveur", collapsed);
+                        group_title(ui, "Ce projet", collapsed);
                         if nav_row(
                             ui,
                             Mark::Icon(Icon::Overview),
@@ -809,7 +825,14 @@ fn entries(app: &mut App) -> Vec<Entry> {
             cmd: Cmd::Go(Page::Findings),
         },
         Entry {
-            label: "Appairer un serveur".into(),
+            label: "Tous les projets".into(),
+            hint: "Page".into(),
+            icon: Icon::Server,
+            key: "4",
+            cmd: Cmd::Go(Page::Projects),
+        },
+        Entry {
+            label: "Ajouter un projet".into(),
             hint: "Page".into(),
             icon: Icon::Plus,
             key: "3",
@@ -828,8 +851,8 @@ fn entries(app: &mut App) -> Vec<Entry> {
     }
     for p in &app.profiles {
         v.push(Entry {
-            label: format!("Ouvrir {}", p.name),
-            hint: "Serveur".into(),
+            label: format!("Ouvrir {}", p.label()),
+            hint: "Projet".into(),
             icon: Icon::Server,
             key: "",
             cmd: Cmd::Server(p.device_id.clone()),
@@ -930,7 +953,7 @@ fn palette(app: &mut App, ctx: &egui::Context) {
                 .show(ui, |ui| {
                     ui.set_width(width);
                     let resp =
-                        w::search_field(ui, &mut app.palette.query, "Aller à une page, un serveur, une action…", width);
+                        w::search_field(ui, &mut app.palette.query, "Aller à une page, un projet, une action…", width);
                     if app.palette.focus {
                         resp.request_focus();
                         app.palette.focus = false;

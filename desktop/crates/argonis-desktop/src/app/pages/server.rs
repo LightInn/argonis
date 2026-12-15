@@ -47,7 +47,7 @@ pub fn gate(app: &mut App, ui: &mut egui::Ui) -> Option<String> {
             if app.view(&id).summary.is_none() {
                 let err = app.view(&id).error.clone();
                 w::page(ui, |ui| {
-                    w::page_header(ui, "Serveur", &p.name, &p.url, |_| {});
+                    w::page_header(ui, "Serveur", p.label(), &p.url, |_| {});
                     match err {
                         Some(e) => {
                             if w::error_banner(ui, &e, Some("Réessayer")) {
@@ -71,7 +71,7 @@ pub fn gate(app: &mut App, ui: &mut egui::Ui) -> Option<String> {
 }
 
 fn pending(ui: &mut egui::Ui, p: &Profile) {
-    w::page_header(ui, "Appairage", &p.name, &p.url, |_| {});
+    w::page_header(ui, "Appairage", p.label(), &p.url, |_| {});
     ui.vertical_centered(|ui| {
         ui.set_max_width(560.0);
         w::card(ui, |ui| {
@@ -109,7 +109,7 @@ fn pending(ui: &mut egui::Ui, p: &Profile) {
 }
 
 fn refused(app: &mut App, ui: &mut egui::Ui, p: &Profile) {
-    w::page_header(ui, "Appairage", &p.name, &p.url, |_| {});
+    w::page_header(ui, "Appairage", p.label(), &p.url, |_| {});
     let title =
         if p.status == DeviceStatus::Rejected { "L'appairage a été refusé" } else { "Ce poste a été révoqué" };
     w::empty_state(

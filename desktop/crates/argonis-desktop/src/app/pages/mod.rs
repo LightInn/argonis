@@ -5,5 +5,6 @@ pub mod detail;
 pub mod findings;
 pub mod overview;
 pub mod pair;
+pub mod projects;
 pub mod server;
 pub mod settings;

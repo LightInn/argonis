@@ -20,6 +20,9 @@ use crate::model::DeviceStatus;
 pub struct Profile {
     /// Nom de l'instance, tel qu'annoncé par le lien d'appairage.
     pub name: String,
+    /// Nom choisi par l'utilisateur pour ce projet (cluster Argonis) ; vide : le nom de l'instance.
+    #[serde(default)]
+    pub alias: String,
     pub url: String,
     pub pin: String,
     pub device_id: String,
@@ -80,6 +83,7 @@ impl Profile {
     ) -> Self {
         Self {
             name,
+            alias: String::new(),
             url,
             pin,
             device_id,
@@ -90,6 +94,11 @@ impl Profile {
             status,
             paired_at,
         }
+    }
+
+    /// Le nom affiché : celui que l'utilisateur a choisi, sinon celui de l'instance.
+    pub fn label(&self) -> &str {
+        if self.alias.trim().is_empty() { &self.name } else { self.alias.trim() }
     }
 
     pub(crate) fn key(&self) -> Result<DeviceKey> {
@@ -172,6 +181,16 @@ impl ProfileStore {
         Ok(all)
     }
 
+    /// Donne un nom au projet ; un nom vide rend celui de l'instance.
+    pub fn rename(&self, device_id: &str, alias: &str) -> Result<Vec<Profile>> {
+        let mut all = self.load()?;
+        if let Some(p) = all.iter_mut().find(|x| x.device_id == device_id) {
+            p.alias = alias.trim().chars().take(60).collect();
+        }
+        self.save(&all)?;
+        Ok(all)
+    }
+
     pub fn remove(&self, device_id: &str) -> Result<Vec<Profile>> {
         let mut all = self.load()?;
         all.retain(|x| x.device_id != device_id);
@@ -217,6 +236,12 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(st.path()).unwrap().permissions().mode() & 0o777, 0o600);
         }
+        // Un projet se renomme sans perdre sa clé ; un nom vide revient au nom de l'instance.
+        assert_eq!(st.load().unwrap()[0].label(), "perso");
+        let renamed = st.rename("dev1", "  Production  ").unwrap();
+        assert_eq!(renamed[0].label(), "Production");
+        assert_eq!(st.load().unwrap()[0].key().unwrap().recipient(), key.recipient());
+        assert_eq!(st.rename("dev1", " ").unwrap()[0].label(), "perso");
         assert!(st.remove("dev1").unwrap().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }

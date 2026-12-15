@@ -30,7 +30,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         };
         w::enter_block(ui, next(), |ui| {
             let sub = format!("{}  ·  mis à jour {}", profile.url, time::ago(&s.generated_at));
-            w::page_header(ui, "Vue d'ensemble", &profile.name, &sub, |ui| {
+            w::page_header(ui, "Vue d'ensemble", profile.label(), &sub, |ui| {
                 if w::button_ex(ui, Some(Icon::Refresh), "Actualiser", ButtonKind::Secondary, !busy).clicked() {
                     refresh = true;
                 }

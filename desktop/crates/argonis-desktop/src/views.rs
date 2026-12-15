@@ -428,6 +428,36 @@ fn overview(app: &mut App, ui: &mut egui::Ui, id: &str) {
             app.load_findings(id);
         }
 
+        if s.urgent > 0 || s.exploited > 0 {
+            ui.add_space(10.0);
+            let r = theme::card()
+                .stroke(Stroke::new(1.0, theme::DANGER.gamma_multiply(0.6)))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{} à traiter en urgence", s.urgent))
+                                .color(theme::DANGER)
+                                .strong()
+                                .size(15.0),
+                        );
+                        ui.label(muted(format!("·  {} exploitées activement (catalogue KEV de la CISA)", s.exploited)));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(muted("Voir la liste")));
+                    });
+                })
+                .response
+                .interact(Sense::click());
+            if r.clicked() {
+                let v = app.view(id);
+                v.filter = argonis_client::model::FindingFilter {
+                    priority: "urgent".into(),
+                    limit: v.filter.limit,
+                    ..Default::default()
+                };
+                v.tab = Tab::Findings;
+                app.load_findings(id);
+            }
+        }
         ui.add_space(14.0);
         nodes(ui, &s);
         ui.add_space(14.0);
@@ -644,11 +674,26 @@ fn findings(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     immediate |= ui.selectable_value(&mut v.filter.target, t.clone(), n).changed();
                 }
             });
+            let prio_text = if v.filter.priority.is_empty() {
+                "Toutes priorités".to_owned()
+            } else {
+                format!("Priorité {} et plus", v.filter.priority)
+            };
+            egui::ComboBox::from_id_salt("prio").selected_text(prio_text).show_ui(ui, |ui| {
+                immediate |= ui.selectable_value(&mut v.filter.priority, String::new(), "Toutes priorités").changed();
+                for l in ["urgent", "haute", "moyenne"] {
+                    immediate |=
+                        ui.selectable_value(&mut v.filter.priority, l.to_string(), format!("{l} et plus")).changed();
+                }
+            });
+            immediate |= ui.checkbox(&mut v.filter.kev_only, "Exploitée (KEV)").changed();
             immediate |= ui.checkbox(&mut v.filter.fixable_only, "Correctif disponible").changed();
             if (!v.filter.query.is_empty()
                 || !v.filter.severity.is_empty()
                 || !v.filter.target.is_empty()
-                || v.filter.fixable_only)
+                || v.filter.fixable_only
+                || v.filter.kev_only
+                || !v.filter.priority.is_empty())
                 && ui.small_button("Effacer les filtres").clicked()
             {
                 let limit = v.filter.limit;
@@ -695,6 +740,7 @@ fn findings_table(ui: &mut egui::Ui, rows: &[Finding], selected: Option<&str>, o
         .sense(Sense::click())
         .auto_shrink([false, false])
         .cell_layout(Layout::left_to_right(Align::Center))
+        .column(Column::exact(96.0))
         .column(Column::exact(84.0))
         .column(Column::exact(44.0))
         .column(Column::initial(150.0).at_least(110.0).resizable(true))
@@ -704,7 +750,8 @@ fn findings_table(ui: &mut egui::Ui, rows: &[Finding], selected: Option<&str>, o
         .column(Column::initial(140.0).at_least(90.0).resizable(true).clip(true))
         .column(Column::exact(70.0))
         .header(22.0, |mut h| {
-            for t in ["Sévérité", "Score", "Faille", "Résumé", "Paquet", "Corrigé en", "Application", "Vue"] {
+            for t in ["Priorité", "Sévérité", "Score", "Faille", "Résumé", "Paquet", "Corrigé en", "Application", "Vue"]
+            {
                 h.col(|ui| {
                     ui.label(muted(t).size(12.0));
                 });
@@ -714,6 +761,7 @@ fn findings_table(ui: &mut egui::Ui, rows: &[Finding], selected: Option<&str>, o
             body.rows(40.0, n, |mut row| {
                 let f = &rows[row.index()];
                 row.set_selected(selected == Some(f.vuln_id.as_str()));
+                row.col(|ui| priority_cell(ui, f));
                 row.col(|ui| theme::badge(ui, &f.severity));
                 row.col(|ui| {
                     ui.label(if f.score > 0.0 { format!("{:.1}", f.score) } else { "–".into() });
@@ -805,6 +853,9 @@ fn vuln_detail(ui: &mut egui::Ui, x: &Vuln) {
                     RichText::new(if f.coolify_name.is_empty() { &f.target_name } else { &f.coolify_name }).strong(),
                 );
                 ui.label(muted(format!("sur {}", f.node)));
+                if !f.priority_level.is_empty() {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| priority_cell(ui, f));
+                }
             });
             ui.label(RichText::new(format!("{} {}  ({})", f.package, f.version, f.ecosystem)).monospace().size(12.0));
             if f.fixed.is_empty() {
@@ -837,4 +888,28 @@ fn vuln_detail(ui: &mut egui::Ui, x: &Vuln) {
             }
         }
     }
+}
+
+/// Priorité d'un constat : score, niveau et marqueurs (exploitée, exposée).
+fn priority_cell(ui: &mut egui::Ui, f: &Finding) {
+    if f.priority_level.is_empty() {
+        ui.label(muted("–")); // serveur antérieur à la priorisation
+        return;
+    }
+    let c = theme::priority(&f.priority_level);
+    ui.vertical(|ui| {
+        ui.label(RichText::new(format!("{}  {}", f.priority, f.priority_level)).color(c).strong().size(12.0));
+        let mut tags = Vec::new();
+        if f.kev {
+            tags.push(if f.ransomware { "KEV · rançongiciel" } else { "KEV" });
+        }
+        if f.exposed {
+            tags.push("exposé");
+        }
+        if !tags.is_empty() {
+            ui.label(RichText::new(tags.join(" · ")).color(theme::DANGER).size(11.0));
+        } else if f.epss > 0.0 {
+            ui.label(muted(format!("EPSS {:.0} %", f.epss * 100.0)).size(11.0));
+        }
+    });
 }

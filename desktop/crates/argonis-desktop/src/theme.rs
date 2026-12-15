@@ -24,6 +24,16 @@ pub fn severity(s: &str) -> Color32 {
     }
 }
 
+/// Couleur d'un niveau de priorité.
+pub fn priority(level: &str) -> Color32 {
+    match level {
+        "urgent" => severity("CRITICAL"),
+        "haute" => severity("HIGH"),
+        "moyenne" => severity("MEDIUM"),
+        _ => MUTED,
+    }
+}
+
 /// Nom français d'une sévérité.
 pub fn severity_label(s: &str) -> &'static str {
     match s {

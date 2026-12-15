@@ -96,13 +96,13 @@ func (s *Store) TargetSummary(ctx context.Context, id string) (TargetSummary, er
 
 func (s *Store) targetSummaries(ctx context.Context, id string) ([]TargetSummary, error) {
 	q := `
-SELECT t.id, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
+SELECT t.id, t.node, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
 	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.present, t.last_seen,
 	COALESCE(src.error, ''), COALESCE(src.scanned_at, ''),
 	(SELECT COUNT(*) FROM (SELECT DISTINCT ecosystem, name, version FROM packages WHERE source = t.source))
 FROM targets t LEFT JOIN sources src ON src.id = t.source
 WHERE (t.present = 1 OR t.id = ?) AND (? = '' OR t.id = ?)
-ORDER BY t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_project, t.name`
+ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_project, t.name`
 	rows, err := s.db.QueryContext(ctx, q, id, id, id)
 	if err != nil {
 		return nil, err
@@ -113,7 +113,7 @@ ORDER BY t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_pro
 	for rows.Next() {
 		var ts TargetSummary
 		var ports, seen, scanned string
-		if err := rows.Scan(&ts.ID, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
+		if err := rows.Scan(&ts.ID, &ts.Node, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
 			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform,
 			&ts.Present, &seen, &ts.SourceError, &scanned, &ts.Packages); err != nil {
 			return nil, err
@@ -150,6 +150,7 @@ ORDER BY t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_pro
 // Finding est une faille sur un paquet d'une cible.
 type Finding struct {
 	TargetID       string
+	Node           string
 	TargetName     string
 	CoolifyName    string
 	CoolifyProject string
@@ -207,7 +208,7 @@ func (s *Store) Findings(ctx context.Context, f FindingFilter) ([]Finding, error
 	}
 	args = append(args, limit)
 	q := `
-SELECT t.id, t.name, t.coolify_name, t.coolify_project, p.ecosystem, p.name, p.version,
+SELECT t.id, t.node, t.name, t.coolify_name, t.coolify_project, p.ecosystem, p.name, p.version,
 	GROUP_CONCAT(DISTINCT p.location), v.id, v.cves, v.summary, v.severity, v.score, pv.fixed, pv.first_seen
 FROM targets t
 JOIN packages p ON p.source = t.source
@@ -227,7 +228,7 @@ LIMIT ?`
 		var f Finding
 		var locs sql.NullString
 		var cves, first string
-		if err := rows.Scan(&f.TargetID, &f.TargetName, &f.CoolifyName, &f.CoolifyProject, &f.Ecosystem, &f.Package,
+		if err := rows.Scan(&f.TargetID, &f.Node, &f.TargetName, &f.CoolifyName, &f.CoolifyProject, &f.Ecosystem, &f.Package,
 			&f.Version, &locs, &f.VulnID, &cves, &f.Summary, &f.Severity, &f.Score, &f.Fixed, &first); err != nil {
 			return nil, err
 		}

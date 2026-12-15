@@ -8,6 +8,10 @@
 #   curl -fsSL -H "Authorization: Bearer $TOKEN" \
 #     https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo GITHUB_TOKEN="$TOKEN" sh
 #
+# Secondaire (la commande exacte est donnée par le dashboard du principal) :
+#
+#   curl -fsSL …/install.sh | sudo sh -s -- secondary --join https://principal:8485 --token argonis1.…
+#
 # Variables : ARGONIS_VERSION (ex. v0.2.0, défaut : la dernière), GITHUB_TOKEN,
 # ARGONIS_DOWNLOAD_ONLY=1 (télécharge et vérifie sans installer).
 set -eu
@@ -87,4 +91,4 @@ if [ "${ARGONIS_DOWNLOAD_ONLY:-}" = 1 ]; then
 	exit 0
 fi
 
-sh "$DIR/deploy/install.sh" "$DIR/argonis"
+sh "$DIR/deploy/install.sh" "$DIR/argonis" "$@"

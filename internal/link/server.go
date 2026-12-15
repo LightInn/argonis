@@ -1,0 +1,188 @@
+package link
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/LightInn/argonis/internal/ingest"
+	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// Limites des corps de requête.
+const (
+	maxCompressed   = 64 << 20
+	maxUncompressed = 512 << 20
+)
+
+// Server reçoit les secondaires. Il tourne dans le processus du dashboard (sans
+// privilèges), sur un port distinct.
+type Server struct {
+	Store *store.Store
+	Now   func() time.Time // remplaçable dans les tests
+}
+
+// JoinRequest est la demande d'enregistrement d'un secondaire.
+type JoinRequest struct {
+	Name      string `json:"name"`
+	PublicKey string `json:"public_key"`
+	Secret    string `json:"secret"`
+	Version   string `json:"version"`
+}
+
+// MissingRequest demande quelles images analyser.
+type MissingRequest struct {
+	ImageIDs []string `json:"image_ids"`
+}
+
+// MissingResponse liste les images que le principal n'a pas.
+type MissingResponse struct {
+	Missing []string `json:"missing"`
+}
+
+// Handler renvoie les routes du lien.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/join", s.join)
+	mux.HandleFunc("POST /v1/images/missing", s.signed(s.missing))
+	mux.HandleFunc("POST /v1/report", s.signed(s.report))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
+	return mux
+}
+
+func (s *Server) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func httpError(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	return io.ReadAll(http.MaxBytesReader(w, r.Body, maxCompressed))
+}
+
+func (s *Server) join(w http.ResponseWriter, r *http.Request) {
+	body, err := readBody(w, r)
+	if err != nil {
+		httpError(w, http.StatusRequestEntityTooLarge, "requête trop grande")
+		return
+	}
+	var req JoinRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		httpError(w, http.StatusBadRequest, "requête illisible")
+		return
+	}
+	if !ingest.ValidNodeName(req.Name) {
+		httpError(w, http.StatusBadRequest, "nom de machine invalide (lettres, chiffres, . _ -)")
+		return
+	}
+	if !ValidPublicKey(req.PublicKey) {
+		httpError(w, http.StatusBadRequest, "clé publique invalide")
+		return
+	}
+	err = s.Store.JoinNode(r.Context(), req.Secret, req.Name, req.PublicKey, req.Version)
+	switch {
+	case errors.Is(err, store.ErrBadToken):
+		slog.Warn("enregistrement refusé : jeton invalide", "machine", req.Name, "adresse", r.RemoteAddr)
+		// Ralentit qui tente de deviner un jeton.
+		time.Sleep(time.Second)
+		httpError(w, http.StatusForbidden, err.Error())
+		return
+	case errors.Is(err, store.ErrNameTaken):
+		httpError(w, http.StatusConflict, err.Error()+" : choisissez un autre nom (--name) ou révoquez l'ancienne")
+		return
+	case err != nil:
+		slog.Error("enregistrement", "erreur", err)
+		httpError(w, http.StatusInternalServerError, "erreur interne")
+		return
+	}
+	slog.Info("machine enregistrée", "machine", req.Name, "adresse", r.RemoteAddr)
+	_ = json.NewEncoder(w).Encode(map[string]string{"node": req.Name})
+}
+
+type signedHandler func(ctx context.Context, w http.ResponseWriter, node string, body []byte)
+
+// signed vérifie l'identité du secondaire avant de traiter la requête.
+func (s *Server) signed(next signedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, err := readBody(w, r)
+		if err != nil {
+			httpError(w, http.StatusRequestEntityTooLarge, "requête trop grande")
+			return
+		}
+		node := r.Header.Get(HeaderNode)
+		key, ok, err := s.Store.NodeKey(r.Context(), node)
+		if err != nil {
+			httpError(w, http.StatusInternalServerError, "erreur interne")
+			return
+		}
+		if !ok {
+			httpError(w, http.StatusUnauthorized, "machine inconnue ou révoquée")
+			return
+		}
+		if err := Verify(key, r.Method, r.URL.Path, node, r.Header.Get(HeaderTime), r.Header.Get(HeaderSignature), body, s.now()); err != nil {
+			slog.Warn("requête refusée", "machine", node, "adresse", r.RemoteAddr, "raison", err)
+			httpError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		if r.Header.Get("Content-Encoding") == "gzip" {
+			zr, err := gzip.NewReader(bytes.NewReader(body))
+			if err != nil {
+				httpError(w, http.StatusBadRequest, "gzip illisible")
+				return
+			}
+			body, err = io.ReadAll(io.LimitReader(zr, maxUncompressed+1))
+			if err != nil || len(body) > maxUncompressed {
+				httpError(w, http.StatusRequestEntityTooLarge, "inventaire trop grand")
+				return
+			}
+		}
+		next(r.Context(), w, node, body)
+	}
+}
+
+func (s *Server) missing(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
+	var req MissingRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		httpError(w, http.StatusBadRequest, "requête illisible")
+		return
+	}
+	missing, err := ingest.MissingImages(ctx, s.Store, node, req.ImageIDs)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(MissingResponse{Missing: missing})
+}
+
+func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
+	var rep report.Report
+	if err := json.Unmarshal(body, &rep); err != nil {
+		httpError(w, http.StatusBadRequest, "inventaire illisible")
+		return
+	}
+	if err := ingest.Apply(ctx, s.Store, node, store.RoleSecondary, rep); err != nil {
+		slog.Warn("inventaire refusé", "machine", node, "erreur", err)
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Le collecteur croisera les nouveaux paquets avec OSV sous 10 s.
+	if err := s.Store.RequestScan(ctx, "match"); err != nil {
+		slog.Error("demande de correspondance", "erreur", err)
+	}
+	slog.Info("inventaire reçu", "machine", node, "conteneurs", len(rep.Containers), "images analysées", len(rep.Images))
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}

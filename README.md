@@ -1,16 +1,17 @@
 # Argonis
 
-Un binaire Go, installé sur l'hôte, qui dit quelles failles touchent la machine et ses conteneurs, sur quelle application Coolify, et si un correctif existe.
+Un binaire Go, installé sur chaque machine, qui dit quelles failles touchent les machines et leurs conteneurs, sur quelle application Coolify, et si un correctif existe.
 
-Cette version est le MVP (étape 1 de la feuille de route, plus la partie légère de l'étape 2) :
+Cette version couvre les étapes 1 et 4 de la feuille de route, plus la partie légère de l'étape 2 :
 
 - **Inventaire** avec [OSV-SCALIBR](https://github.com/google/osv-scalibr) : paquets de l'hôte (dpkg, apk, rpm, pacman) et contenu de chaque image Docker en service (paquets système, lockfiles et dépendances npm, Python, Go, Java…).
 - **Correspondance** avec [OSV.dev](https://osv.dev) : failles, sévérité (CVSS, sinon niveau déclaré par la base), CVE liées, plus petite version corrigée.
 - **Coolify** : les conteneurs sont rattachés à leur application, service ou base de données, avec le projet, le domaine et le dépôt git, par l'API Coolify.
 - **Dashboard** : HTML rendu par le serveur et htmx ; vue d'ensemble par sévérité, liste par cible, recherche, filtre « correctif disponible », fiche de chaque faille, bouton « Analyser maintenant ».
+- **Plusieurs machines**, à la manière de K3s : un **principal** (base, correspondance, dashboard) et des **secondaires** qui inventorient leur machine et l'envoient. Idéal pour un cluster Coolify réparti sur plusieurs VPS.
 - **SQLite** en Go pur, planification interne, aucune dépendance externe à installer.
 
-Hors du MVP pour l'instant : mode secondaire, MCP et appairage, KEV et EPSS, alertes par webhook, lockfiles du commit déployé, topologie.
+Pas encore fait : MCP et appairage, KEV et EPSS, alertes par webhook, lockfiles du commit déployé, topologie.
 
 ## Fonctionnement
 
@@ -25,11 +26,57 @@ La base `/var/lib/argonis/argonis.db` appartient au groupe `argonis`. Le jeton C
 
 Cycle du collecteur :
 
-- **toutes les 6 h** (`ARGONIS_SCAN_INTERVAL`) : inventaire de l'hôte, liste des conteneurs, inventaire des images **nouvelles** seulement (une image identifiée par son ID ne change pas), puis correspondance OSV ;
-- **toutes les heures** (`ARGONIS_MATCH_INTERVAL`) : nouvelle correspondance OSV seule, pour voir les failles publiées depuis. Seules les fiches nouvelles ou modifiées sont retéléchargées ;
+- **toutes les heures** (`ARGONIS_SCAN_INTERVAL`) : inventaire de l'hôte, liste des conteneurs, inventaire des images **nouvelles** seulement (une image identifiée par son ID ne change pas), puis correspondance OSV ;
+- **toutes les 30 min** (`ARGONIS_MATCH_INTERVAL`) : nouvelle correspondance OSV seule, pour voir les failles publiées depuis. Seules les fiches nouvelles ou modifiées sont retéléchargées ;
 - **à la demande**, depuis le bouton du dashboard (prise en compte sous 10 s).
 
 Seuls les noms et versions de paquets sont envoyés à `api.osv.dev`, jamais de chemins ni de noms d'hôte.
+
+## Plusieurs machines (cluster Coolify)
+
+| Mode | Où | Rôle |
+| --- | --- | --- |
+| **Principal** | une machine, en général celle où tourne Coolify | base, correspondance OSV, dashboard, réception des secondaires ; il inventorie aussi sa propre machine |
+| **Secondaire** | chaque autre machine | inventorie l'hôte et ses conteneurs et l'envoie au principal ; ni base, ni interface, **ni port ouvert** |
+
+Le secondaire **ne reçoit aucun ordre** : il ne fait qu'envoyer. Un principal compromis ne peut donc pas prendre la main sur les autres machines par ce canal.
+
+Les conteneurs Coolify déployés sur un serveur distant sont rattachés à leur application comme ceux du principal : le collecteur du principal mémorise la liste des ressources Coolify, et chaque inventaire reçu y est comparé. Le jeton Coolify reste sur le principal.
+
+### Sécurité du lien
+
+Les secondaires appellent le principal en HTTPS sur un port dédié (8485 par défaut), servi par le processus sans privilèges du dashboard :
+
+- **TLS 1.3 uniquement**, avec l'échange de clés hybride post-quantique X25519MLKEM768 ;
+- **certificat épinglé** : le principal génère un certificat auto-signé, et son empreinte SHA-256 fait partie du jeton d'enregistrement (comme pour K3s). Le secondaire refuse tout autre certificat. Pas besoin d'autorité de certification ni de nom de domaine, et pas d'interception possible même sans VPN ;
+- **clé par machine** : chaque secondaire génère sa clé Ed25519 sur place (`/var/lib/argonis/node.key`, 0600), qui ne quitte jamais la machine. Chaque envoi est signé et horodaté (5 min de tolérance, gardez NTP actif) ;
+- **jeton d'enregistrement** valable 1 h et réutilisable pendant ce temps, pour ajouter plusieurs machines d'un coup. Seule son empreinte est stockée. Un nom de machine déjà pris ne peut pas être repris avec une autre clé ;
+- **cloisonnement** : l'inventaire d'une machine ne peut ni lire ni modifier celui d'une autre, et la taille des envois est bornée ;
+- **révocation** : `argonis node revoke <nom>` refuse les envois de la machine et retire ses cibles.
+
+Ouvrez le port 8485 du principal **aux seules adresses IP des secondaires** (pare-feu du VPS ou de l'hébergeur). Un VPN reste possible : mettez alors l'adresse VPN dans `ARGONIS_INGEST_LISTEN`.
+
+### Mise en place
+
+1. Sur le principal, dans `/etc/argonis/argonis.env` :
+
+   ```sh
+   ARGONIS_INGEST_LISTEN=0.0.0.0:8485
+   ARGONIS_PUBLIC_URL=https://<ip-ou-nom-du-principal>:8485
+   ```
+
+   puis `sudo systemctl restart argonis-web`.
+2. Dans le dashboard, section **Machines**, cliquez **Ajouter une machine** (ou lancez `sudo argonis token` sur le principal). Une commande prête à coller s'affiche :
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo sh -s -- secondary --join https://vps1:8485 --token argonis1.…
+   ```
+
+3. Collez-la sur chaque autre VPS (avec le jeton GitHub tant que le dépôt est privé, voir plus bas). Le secondaire s'enregistre, écrit `/etc/argonis/secondary.env`, démarre `argonis-secondary` et envoie son premier inventaire. Il apparaît dans le dashboard sous une minute.
+
+Le secondaire envoie un inventaire toutes les heures (`ARGONIS_SCAN_INTERVAL`) ; seules les images nouvelles sont analysées et transmises. Une machine muette depuis plus de trois intervalles est signalée **silencieuse** en haut du dashboard. Le bouton « Analyser maintenant » ne relance que le principal, puisque les secondaires ne reçoivent pas d'ordres.
+
+Mise à jour d'un secondaire : `curl … | sudo sh -s -- secondary` (sans `--join`, l'enregistrement est conservé). `argonis node list` affiche la version de chaque machine.
 
 ## Installation sur le serveur Coolify
 
@@ -97,8 +144,14 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_DB` | `/var/lib/argonis/argonis.db` | base SQLite |
 | `ARGONIS_LISTEN` | `127.0.0.1:8484` | adresse du dashboard |
 | `ARGONIS_PASSWORD` / `ARGONIS_PASSWORD_FILE` | vide | mot de passe HTTP Basic du dashboard |
-| `ARGONIS_SCAN_INTERVAL` | `6h` | inventaire complet |
-| `ARGONIS_MATCH_INTERVAL` | `1h` | correspondance OSV seule |
+| `ARGONIS_SCAN_INTERVAL` | `1h` | inventaire complet (principal) ou envoi (secondaire) |
+| `ARGONIS_MATCH_INTERVAL` | `30m` | correspondance OSV seule |
+| `ARGONIS_NODE_NAME` | nom d'hôte | nom de la machine dans le dashboard |
+| `ARGONIS_INGEST_LISTEN` | vide | réception des secondaires, ex. `0.0.0.0:8485` (principal) |
+| `ARGONIS_PUBLIC_URL` | vide | adresse du lien vue des secondaires, reprise dans la commande d'ajout |
+| `ARGONIS_TLS_DIR` | `/var/lib/argonis/tls` | certificat du lien (principal) |
+| `ARGONIS_PRIMARY_URL`, `ARGONIS_PRIMARY_PIN` | écrits par `secondary join` | adresse et empreinte du principal (secondaire) |
+| `ARGONIS_NODE_KEY` | `/var/lib/argonis/node.key` | clé de la machine (secondaire) |
 | `ARGONIS_COOLIFY_URL` | vide | instance Coolify |
 | `ARGONIS_COOLIFY_TOKEN` / `ARGONIS_COOLIFY_TOKEN_FILE` | vide | jeton d'API Coolify (lecture) |
 | `ARGONIS_DOCKER` | `true` | inventaire des conteneurs |
@@ -110,15 +163,28 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 ## Commandes
 
 ```sh
-argonis collect   # le collecteur (service argonis-collector)
-argonis serve     # le dashboard (service argonis-web)
-argonis scan      # une analyse complète immédiate, résumé dans le terminal (root)
+# Principal
+argonis collect                 # le collecteur (service argonis-collector)
+argonis serve                   # dashboard et réception des secondaires (service argonis-web)
+argonis scan                    # une analyse complète immédiate, résumé dans le terminal (root)
+argonis token [--ttl 1h]        # jeton et commande pour ajouter des machines
+argonis node list               # machines, dernier envoi, version
+argonis node revoke <nom>       # révoque une machine
+
+# Secondaire
+argonis secondary join --join https://vps1:8485 --token argonis1.… [--name vps2]
+argonis secondary run           # le service argonis-secondary
+
 argonis version
 ```
 
+Les commandes `token` et `node` lisent d'elles-mêmes `/etc/argonis/argonis.env` ; lancez-les avec `sudo`.
+
 Pour tester sans rien installer : `sudo ARGONIS_DB=./argonis.db ARGONIS_TMP_DIR=/tmp ./argonis scan`.
 
-Journaux : `journalctl -u argonis-collector -f` et `journalctl -u argonis-web -f`.
+Journaux : `journalctl -u argonis-collector -f`, `journalctl -u argonis-web -f`, et sur un secondaire `journalctl -u argonis-secondary -f`.
+
+Mise à niveau depuis la v0.1 : la base est migrée automatiquement ; l'inventaire repart de zéro à la première analyse (les cibles sont désormais rattachées à une machine).
 
 ## Lire les résultats
 
@@ -154,6 +220,10 @@ internal/docker/      client Docker officiel (moby)
 internal/coolify/     API Coolify et rattachement des conteneurs
 internal/osv/         API OSV, sévérité, versions corrigées
 internal/store/       SQLite
+internal/report/      format de l'inventaire d'une machine
+internal/ingest/      enregistrement d'un inventaire et rattachement à Coolify
+internal/link/        lien secondaire → principal (TLS épinglé, signatures)
+internal/secondary/   mode secondaire
 internal/collector/   orchestration et planification
 internal/web/         dashboard (gabarits, htmx embarqué)
 deploy/               services systemd, configuration, script d'installation

@@ -52,7 +52,7 @@
   <td><code>{{.Version}}</code></td>
   <td>{{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{else}}<span class="muted">pas encore</span>{{end}}</td>
   {{if not $hideTarget}}<td><a href="/targets/{{pathEsc .TargetID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}}</a>
-      {{if .CoolifyProject}}<div class="muted small">{{.CoolifyProject}}</div>{{end}}</td>{{end}}
+      <div class="muted small">{{.Node}}{{if .CoolifyProject}} · {{.CoolifyProject}}{{end}}</div></td>{{end}}
   <td class="small">{{ago .FirstSeen}}</td>
 </tr>
 {{end}}
@@ -61,3 +61,34 @@
 {{if ge (len .Findings) .Filter.Limit}}<p class="muted small">Seules les {{.Filter.Limit}} premières lignes sont affichées ; affinez les filtres.</p>{{end}}
 {{else}}<p class="empty">Aucune faille ne correspond.</p>{{end}}
 </div>{{end}}
+
+{{define "token"}}<div id="join" class="join">
+  <p>Sur chaque machine à ajouter, en root (jeton réutilisable jusqu'au {{date .Expires}}) :</p>
+  <pre class="cmd">{{.Command}}</pre>
+  {{if hasPrefix .Join.URL "https://ADRESSE-DU-PRINCIPAL"}}<p class="err-text small">Remplacez ADRESSE-DU-PRINCIPAL, ou définissez ARGONIS_PUBLIC_URL pour l'avoir directement.</p>{{end}}
+  <p class="muted small">Dépôt privé : ajoutez <code>-H "Authorization: Bearer $TOKEN"</code> à curl et <code>GITHUB_TOKEN="$TOKEN"</code> après sudo (voir README). Sans le script : <code>argonis secondary join --join … --token …</code>.</p>
+</div>{{end}}
+
+{{define "nodes"}}<section id="nodes">
+<h2>Machines</h2>
+{{$now := .Now}}
+<table class="targets">
+<thead><tr><th>Machine</th><th>Rôle</th><th>Dernier inventaire</th><th>Cibles</th><th>Version</th></tr></thead>
+<tbody>
+{{range .Nodes}}
+<tr>
+  <td><b>{{.Name}}</b>{{if .LastError}}<div class="err-text small" title="{{.LastError}}">avertissements au dernier envoi</div>{{end}}</td>
+  <td>{{if eq .Role "primary"}}principal{{else}}secondaire{{end}}</td>
+  <td>{{if .Revoked}}<span class="err-text">révoquée</span>
+      {{else if silent . $now}}<span class="sev sev-high">silencieuse</span> {{ago .LastSeen}}
+      {{else}}{{ago .LastSeen}}{{end}}</td>
+  <td>{{.Targets}}</td>
+  <td class="small">{{.Version}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{if .Join.Enabled}}
+<div id="join"><button class="btn secondary" hx-post="/nodes/token" hx-target="#join" hx-swap="outerHTML">Ajouter une machine</button></div>
+{{else}}<p class="muted small">Pour ajouter des machines, activez la réception des secondaires (ARGONIS_INGEST_LISTEN, voir README).</p>{{end}}
+</section>{{end}}

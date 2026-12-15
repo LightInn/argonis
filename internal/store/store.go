@@ -34,10 +34,12 @@ CREATE TABLE IF NOT EXISTS scans (
 );
 CREATE TABLE IF NOT EXISTS scan_requests (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	requested_at TEXT NOT NULL
+	requested_at TEXT NOT NULL,
+	kind TEXT NOT NULL DEFAULT 'full'
 );
 CREATE TABLE IF NOT EXISTS targets (
 	id TEXT PRIMARY KEY,
+	node TEXT NOT NULL DEFAULT '',
 	kind TEXT NOT NULL,
 	name TEXT NOT NULL,
 	image TEXT NOT NULL DEFAULT '',
@@ -86,6 +88,34 @@ CREATE TABLE IF NOT EXISTS package_vulns (
 	PRIMARY KEY (ecosystem, name, version, vuln_id)
 );
 CREATE INDEX IF NOT EXISTS package_vulns_vuln ON package_vulns(vuln_id);
+CREATE TABLE IF NOT EXISTS nodes (
+	name TEXT PRIMARY KEY,
+	role TEXT NOT NULL,
+	public_key TEXT NOT NULL DEFAULT '',
+	registered_at TEXT NOT NULL,
+	last_seen TEXT NOT NULL DEFAULT '',
+	last_error TEXT NOT NULL DEFAULT '',
+	version TEXT NOT NULL DEFAULT '',
+	interval_s INTEGER NOT NULL DEFAULT 0,
+	revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS join_tokens (
+	hash TEXT PRIMARY KEY,
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS coolify_resources (
+	uuid TEXT PRIMARY KEY,
+	id INTEGER NOT NULL,
+	name TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	project TEXT NOT NULL DEFAULT '',
+	fqdn TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT '',
+	git_repository TEXT NOT NULL DEFAULT '',
+	git_branch TEXT NOT NULL DEFAULT '',
+	git_commit TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS vulns (
 	id TEXT PRIMARY KEY,
 	summary TEXT NOT NULL DEFAULT '',
@@ -120,7 +150,46 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("store: création du schéma: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: migration: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// migrate met à niveau une base créée par une version antérieure.
+func migrate(db *sql.DB) error {
+	has := func(table, col string) (bool, error) {
+		var n int
+		err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, col).Scan(&n)
+		return n > 0, err
+	}
+	// v0.1 : une seule machine. Les cibles sont désormais rattachées à une machine et
+	// les sources nommées par machine : on repart d'un inventaire vide, recréé à la
+	// prochaine analyse (les fiches de failles sont conservées).
+	if ok, err := has("targets", "node"); err != nil {
+		return err
+	} else if !ok {
+		for _, q := range []string{
+			`DELETE FROM targets`,
+			`DELETE FROM sources`,
+			`DELETE FROM packages`,
+			`ALTER TABLE targets ADD COLUMN node TEXT NOT NULL DEFAULT ''`,
+		} {
+			if _, err := db.Exec(q); err != nil {
+				return err
+			}
+		}
+	}
+	if ok, err := has("scan_requests", "kind"); err != nil {
+		return err
+	} else if !ok {
+		if _, err := db.Exec(`ALTER TABLE scan_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'full'`); err != nil {
+			return err
+		}
+	}
+	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS targets_node ON targets(node)`)
+	return err
 }
 
 // Close ferme la base.
@@ -148,26 +217,38 @@ func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
 
 // ---- Demandes et historique d'analyse ----
 
-// RequestScan enregistre une demande d'analyse (bouton du dashboard).
-func (s *Store) RequestScan(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO scan_requests(requested_at) VALUES (?)`, now())
+// RequestScan enregistre une demande d'analyse : "full" (bouton du dashboard) ou
+// "match" (nouvel inventaire reçu d'un secondaire, à croiser avec OSV).
+func (s *Store) RequestScan(ctx context.Context, kind string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) VALUES (?, ?)`, now(), kind)
 	return err
 }
 
-// TakeScanRequests consomme les demandes en attente et indique s'il y en avait.
-func (s *Store) TakeScanRequests(ctx context.Context) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM scan_requests`)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
+// TakeScanRequests consomme les demandes en attente et renvoie le type d'analyse
+// à lancer : "full" si l'une l'exige, "match" sinon, "" s'il n'y en a pas.
+func (s *Store) TakeScanRequests(ctx context.Context) (string, error) {
+	var kind string
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var full, total int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(kind = 'full'), 0) FROM scan_requests`).Scan(&total, &full); err != nil {
+			return err
+		}
+		switch {
+		case full > 0:
+			kind = "full"
+		case total > 0:
+			kind = "match"
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM scan_requests`)
+		return err
+	})
+	return kind, err
 }
 
-// PendingScanRequest indique si une demande attend le collecteur.
+// PendingScanRequest indique si une analyse complète demandée attend le collecteur.
 func (s *Store) PendingScanRequest(ctx context.Context) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scan_requests`).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scan_requests WHERE kind = 'full'`).Scan(&n)
 	return n > 0, err
 }
 
@@ -234,6 +315,7 @@ func (s *Store) LastSuccess(ctx context.Context, kind string) (time.Time, error)
 // Target est l'hôte ou un conteneur.
 type Target struct {
 	ID             string
+	Node           string // machine qui porte la cible
 	Kind           string // host, container
 	Name           string
 	Image          string
@@ -251,24 +333,26 @@ type Target struct {
 	LastSeen       time.Time
 }
 
-// SyncTargets enregistre les cibles vues lors de l'analyse et marque les autres absentes.
-func (s *Store) SyncTargets(ctx context.Context, targets []Target) error {
+// SyncTargets enregistre les cibles d'une machine vues lors de l'analyse et marque
+// absentes les autres cibles de cette machine. Si onlyKind est donné, seules les
+// cibles de ce type peuvent être marquées absentes (liste des conteneurs indisponible).
+func (s *Store) SyncTargets(ctx context.Context, node string, targets []Target, onlyKind string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE targets SET present=0`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE targets SET present=0 WHERE node=? AND (?='' OR kind=?)`, node, onlyKind, onlyKind); err != nil {
 			return err
 		}
 		ts := now()
 		for _, t := range targets {
 			_, err := tx.ExecContext(ctx, `
-INSERT INTO targets(id, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
+INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
 	coolify_project, coolify_fqdn, coolify_git, platform, present, last_seen)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
 	state=excluded.state, public_ports=excluded.public_ports, coolify_uuid=excluded.coolify_uuid,
 	coolify_name=excluded.coolify_name, coolify_kind=excluded.coolify_kind, coolify_project=excluded.coolify_project,
 	coolify_fqdn=excluded.coolify_fqdn, coolify_git=excluded.coolify_git, platform=excluded.platform,
 	present=1, last_seen=excluded.last_seen`,
-				t.ID, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
+				t.ID, node, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
 				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform, ts)
 			if err != nil {
 				return err
@@ -276,7 +360,7 @@ ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, name=excluded.name, image=excl
 		}
 		// Les cibles disparues depuis plus de 7 jours sont oubliées.
 		cutoff := time.Now().UTC().Add(-7 * 24 * time.Hour).Format(time.RFC3339)
-		_, err := tx.ExecContext(ctx, `DELETE FROM targets WHERE present=0 AND last_seen < ?`, cutoff)
+		_, err := tx.ExecContext(ctx, `DELETE FROM targets WHERE node=? AND present=0 AND last_seen < ?`, node, cutoff)
 		return err
 	})
 }

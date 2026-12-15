@@ -1,20 +1,17 @@
-// Commande argonis : surveillance des failles d'une machine et de ses conteneurs.
-//
-//	argonis collect   collecteur (root, sans port ouvert) : inventaire et correspondance OSV en boucle
-//	argonis serve     dashboard web (utilisateur sans privilèges)
-//	argonis scan      une analyse complète, puis résumé dans le terminal
-//	argonis version
+// Commande argonis : surveillance des failles de machines et de leurs conteneurs.
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,7 +19,10 @@ import (
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/coolify"
 	"github.com/LightInn/argonis/internal/docker"
+	"github.com/LightInn/argonis/internal/ingest"
+	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/osv"
+	"github.com/LightInn/argonis/internal/secondary"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/web"
 )
@@ -32,11 +32,19 @@ var version = "dev"
 
 const usage = `argonis %s
 
-Usage :
-  argonis collect   lance le collecteur (root) : inventaire et correspondance OSV en boucle
-  argonis serve     lance le dashboard web (utilisateur sans privilèges)
-  argonis scan      exécute une analyse complète et affiche un résumé
-  argonis version   affiche la version
+Principal :
+  argonis collect                  collecteur (root) : inventaire et correspondance OSV en boucle
+  argonis serve                    dashboard web et réception des secondaires (sans privilèges)
+  argonis scan                     une analyse complète immédiate, avec résumé
+  argonis token [--ttl 1h]         jeton et commande pour ajouter une machine
+  argonis node list                machines enregistrées
+  argonis node revoke <nom>        révoque une machine
+
+Secondaire :
+  argonis secondary join --join https://principal:8485 --token argonis1.… [--name nom]
+  argonis secondary run            inventaire et envoi au principal en boucle (root)
+
+  argonis version
 
 La configuration se fait par variables d'environnement (voir README).
 `
@@ -56,6 +64,7 @@ func main() {
 	defer stop()
 
 	var err error
+	args := os.Args[2:]
 	switch os.Args[1] {
 	case "collect":
 		err = runCollect(ctx)
@@ -63,6 +72,14 @@ func main() {
 		err = runServe(ctx)
 	case "scan":
 		err = runScan(ctx)
+	case "token":
+		loadEnvFile("/etc/argonis/argonis.env")
+		err = runToken(ctx, args)
+	case "node":
+		loadEnvFile("/etc/argonis/argonis.env")
+		err = runNode(ctx, args)
+	case "secondary":
+		err = runSecondary(ctx, args)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
@@ -77,21 +94,41 @@ func main() {
 	}
 }
 
-func newCollector(cfg config.Config, st *store.Store) (*collector.Collector, func(), error) {
-	c := &collector.Collector{
-		Store:    st,
-		OSV:      osv.NewClient(cfg.OSVURL),
-		HostRoot: cfg.HostRoot,
-		TmpDir:   cfg.TmpDir,
+func openStore() (config.Config, *store.Store, error) {
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return cfg, nil, err
 	}
+	st, err := store.Open(cfg.DBPath)
+	return cfg, st, err
+}
+
+func newInventorier(cfg config.Config) (collector.Inventorier, func(), error) {
+	iv := collector.Inventorier{HostRoot: cfg.HostRoot, TmpDir: cfg.TmpDir}
 	cleanup := func() {}
 	if cfg.Docker {
 		d, err := docker.New()
 		if err != nil {
-			return nil, nil, fmt.Errorf("docker: %w", err)
+			return iv, nil, fmt.Errorf("docker: %w", err)
 		}
-		c.Docker = d
+		iv.Docker = d
 		cleanup = func() { _ = d.Close() }
+	}
+	return iv, cleanup, nil
+}
+
+func newCollector(cfg config.Config, st *store.Store) (*collector.Collector, func(), error) {
+	iv, cleanup, err := newInventorier(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	c := &collector.Collector{
+		Inventorier: iv,
+		Store:       st,
+		OSV:         osv.NewClient(cfg.OSVURL),
+		Node:        cfg.NodeName,
+		Version:     version,
+		Interval:    cfg.ScanInterval,
 	}
 	if cfg.CoolifyURL != "" {
 		c.Coolify = coolify.NewClient(cfg.CoolifyURL, cfg.CoolifyToken)
@@ -100,11 +137,7 @@ func newCollector(cfg config.Config, st *store.Store) (*collector.Collector, fun
 }
 
 func runCollect(ctx context.Context) error {
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	st, err := store.Open(cfg.DBPath)
+	cfg, st, err := openStore()
 	if err != nil {
 		return err
 	}
@@ -114,17 +147,13 @@ func runCollect(ctx context.Context) error {
 		return err
 	}
 	defer cleanup()
-	slog.Info("collecteur démarré", "version", version, "base", cfg.DBPath, "docker", cfg.Docker,
+	slog.Info("collecteur démarré", "version", version, "machine", c.NodeName(), "base", cfg.DBPath, "docker", cfg.Docker,
 		"coolify", cfg.CoolifyURL != "", "inventaire", cfg.ScanInterval, "correspondance", cfg.MatchInterval)
 	return c.Loop(ctx, cfg.ScanInterval, cfg.MatchInterval)
 }
 
 func runScan(ctx context.Context) error {
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	st, err := store.Open(cfg.DBPath)
+	cfg, st, err := openStore()
 	if err != nil {
 		return err
 	}
@@ -145,9 +174,9 @@ func runScan(ctx context.Context) error {
 	fmt.Printf("Failles : %d critiques, %d hautes, %d moyennes, %d basses, %d non notées (%d avec correctif)\n",
 		ov.Counts.Critical, ov.Counts.High, ov.Counts.Medium, ov.Counts.Low, ov.Counts.Unknown, ov.Counts.Fixable)
 	for _, t := range ov.Targets {
-		name := t.Name
+		name := t.Node + " / " + t.Name
 		if t.CoolifyName != "" {
-			name = t.CoolifyName + " (" + t.Name + ")"
+			name = t.Node + " / " + t.CoolifyName
 		}
 		fmt.Printf("  %-50s %4d paquets  C%d H%d M%d L%d\n", name, t.Packages, t.Counts.Critical, t.Counts.High, t.Counts.Medium, t.Counts.Low)
 	}
@@ -155,22 +184,39 @@ func runScan(ctx context.Context) error {
 }
 
 func runServe(ctx context.Context) error {
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	st, err := store.Open(cfg.DBPath)
+	cfg, st, err := openStore()
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	if cfg.Password == "" && !isLoopback(cfg.Listen) {
+		return fmt.Errorf("ARGONIS_LISTEN=%s n'est pas une adresse locale : définissez ARGONIS_PASSWORD", cfg.Listen)
+	}
+
+	join := web.JoinInfo{}
+	var ingestSrv *http.Server
+	if cfg.IngestListen != "" {
+		cert, pin, err := link.LoadOrCreateCert(cfg.TLSDir)
+		if err != nil {
+			return fmt.Errorf("certificat du lien: %w", err)
+		}
+		join = web.JoinInfo{Enabled: true, Pin: pin, URL: publicURL(cfg)}
+		ingestSrv = &http.Server{
+			Addr:              cfg.IngestListen,
+			Handler:           (&link.Server{Store: st}).Handler(),
+			TLSConfig:         link.ServerTLS(cert),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       5 * time.Minute,
+			WriteTimeout:      5 * time.Minute,
+			IdleTimeout:       2 * time.Minute,
+		}
+	}
+
 	srv, err := web.New(st, cfg.Password, version)
 	if err != nil {
 		return err
 	}
-	if cfg.Password == "" && !isLoopback(cfg.Listen) {
-		return fmt.Errorf("ARGONIS_LISTEN=%s n'est pas une adresse locale : définissez ARGONIS_PASSWORD", cfg.Listen)
-	}
+	srv.Join = join
 	hs := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           srv.Handler(),
@@ -179,17 +225,187 @@ func runServe(ctx context.Context) error {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+	errc := make(chan error, 2)
 	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = hs.Shutdown(sctx)
+		slog.Info("dashboard démarré", "adresse", "http://"+cfg.Listen, "version", version)
+		errc <- hs.ListenAndServe()
 	}()
-	slog.Info("dashboard démarré", "adresse", "http://"+cfg.Listen, "version", version)
-	if err := hs.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	if ingestSrv != nil {
+		go func() {
+			slog.Info("réception des secondaires", "adresse", cfg.IngestListen, "empreinte", join.Pin)
+			errc <- ingestSrv.ListenAndServeTLS("", "")
+		}()
+	}
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = hs.Shutdown(sctx)
+	if ingestSrv != nil {
+		_ = ingestSrv.Shutdown(sctx)
 	}
 	return nil
+}
+
+func publicURL(cfg config.Config) string {
+	if cfg.PublicURL != "" {
+		return cfg.PublicURL
+	}
+	_, port, err := net.SplitHostPort(cfg.IngestListen)
+	if err != nil {
+		port = "8485"
+	}
+	return "https://ADRESSE-DU-PRINCIPAL:" + port
+}
+
+func runToken(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("token", flag.ExitOnError)
+	ttl := fs.Duration("ttl", time.Hour, "durée de validité")
+	_ = fs.Parse(args)
+	cfg, st, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if cfg.IngestListen == "" {
+		return errors.New("réception des secondaires désactivée : définissez ARGONIS_INGEST_LISTEN dans /etc/argonis/argonis.env")
+	}
+	pin, err := link.ReadFingerprint(cfg.TLSDir)
+	if err != nil {
+		return fmt.Errorf("certificat introuvable (%v) : démarrez d'abord argonis-web", err)
+	}
+	secret, exp, err := st.CreateJoinToken(ctx, *ttl)
+	if err != nil {
+		return err
+	}
+	tok := link.Token{Pin: pin, Secret: secret}.String()
+	fmt.Printf("Jeton valable jusqu'au %s, réutilisable jusque-là.\n\nSur chaque machine à ajouter :\n\n  %s\n",
+		exp.Local().Format("02/01/2006 15:04"), web.JoinCommand(publicURL(cfg), tok))
+	return nil
+}
+
+func runNode(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage : argonis node list | argonis node revoke <nom>")
+	}
+	_, st, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	switch args[0] {
+	case "list":
+		nodes, err := st.Nodes(ctx)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		for _, n := range nodes {
+			state := "ok"
+			switch {
+			case n.Revoked:
+				state = "révoquée"
+			case n.Silent(now):
+				state = "silencieuse"
+			}
+			seen := "jamais"
+			if !n.LastSeen.IsZero() {
+				seen = n.LastSeen.Local().Format("02/01 15:04")
+			}
+			fmt.Printf("%-30s %-10s %-12s dernier envoi %-12s %d cibles  %s\n", n.Name, n.Role, state, seen, n.Targets, n.Version)
+		}
+		return nil
+	case "revoke":
+		if len(args) != 2 {
+			return errors.New("usage : argonis node revoke <nom>")
+		}
+		if err := st.RevokeNode(ctx, args[1]); err != nil {
+			return fmt.Errorf("révocation de %s: %w", args[1], err)
+		}
+		fmt.Printf("%s révoquée : ses envois sont refusés et ses cibles retirées.\n", args[1])
+		return nil
+	}
+	return errors.New("usage : argonis node list | argonis node revoke <nom>")
+}
+
+func runSecondary(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage : argonis secondary join … | argonis secondary run")
+	}
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "join":
+		fs := flag.NewFlagSet("secondary join", flag.ExitOnError)
+		primary := fs.String("join", "", "adresse du principal, ex. https://vps1.exemple.org:8485")
+		token := fs.String("token", "", "jeton donné par le principal (argonis1.…)")
+		name := fs.String("name", cfg.NodeName, "nom de cette machine")
+		conf := fs.String("config", "/etc/argonis/secondary.env", "fichier de configuration à écrire")
+		_ = fs.Parse(args[1:])
+		if *primary == "" || *token == "" {
+			return errors.New("--join et --token sont obligatoires")
+		}
+		if !ingest.ValidNodeName(*name) {
+			return fmt.Errorf("nom de machine invalide : %q", *name)
+		}
+		if err := secondary.Join(ctx, *primary, *token, *name, cfg.NodeKey, *conf, version); err != nil {
+			return err
+		}
+		fmt.Printf("%s enregistrée auprès de %s. Configuration écrite dans %s.\n", *name, *primary, *conf)
+		return nil
+	case "run":
+		if cfg.PrimaryURL == "" || cfg.PrimaryPin == "" {
+			return errors.New("secondaire non enregistré : lancez d'abord argonis secondary join")
+		}
+		key, err := link.LoadOrCreateKey(cfg.NodeKey)
+		if err != nil {
+			return err
+		}
+		iv, cleanup, err := newInventorier(cfg)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		a := &secondary.Agent{
+			Inventorier: iv,
+			Client:      link.NewClient(cfg.PrimaryURL, cfg.PrimaryPin, cfg.NodeName, key),
+			Version:     version,
+			Interval:    cfg.ScanInterval,
+		}
+		slog.Info("secondaire démarré", "version", version, "machine", cfg.NodeName, "principal", cfg.PrimaryURL, "intervalle", cfg.ScanInterval)
+		return a.Loop(ctx)
+	}
+	return errors.New("usage : argonis secondary join … | argonis secondary run")
+}
+
+// loadEnvFile charge un fichier KEY=valeur pour les commandes lancées à la main,
+// sans écraser les variables déjà définies.
+func loadEnvFile(path string) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.Trim(strings.TrimSpace(v), `"'`)
+		if _, set := os.LookupEnv(k); !set {
+			_ = os.Setenv(k, v)
+		}
+	}
 }
 
 // isLoopback indique si l'adresse d'écoute n'est joignable que depuis la machine.

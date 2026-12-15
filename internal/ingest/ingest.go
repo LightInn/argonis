@@ -1,0 +1,207 @@
+// Package ingest enregistre l'inventaire d'une machine (le principal ou un secondaire)
+// et rattache ses conteneurs aux ressources Coolify connues.
+package ingest
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/coolify"
+	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// HostSource et ImageSource nomment les sources de paquets. Elles sont propres à chaque
+// machine : un secondaire ne peut ni lire ni altérer l'inventaire d'une autre.
+func HostSource(node string) string           { return "host:" + node }
+func ImageSource(node, imageID string) string { return "image:" + node + ":" + imageID }
+
+// TargetID nomme une cible de façon stable d'un déploiement à l'autre.
+func TargetID(node, kind, name string) string {
+	if kind == "host" {
+		return node + "/host"
+	}
+	return node + "/container:" + StableName(name)
+}
+
+var timestampSuffix = regexp.MustCompile(`-\d{6,}$`)
+
+// StableName retire le suffixe horodaté que Coolify ajoute à chaque déploiement
+// ("<uuid>-123456789"), pour qu'une application garde la même cible.
+func StableName(name string) string {
+	return timestampSuffix.ReplaceAllString(name, "")
+}
+
+var nodeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$`)
+
+// ValidNodeName vérifie un nom de machine.
+func ValidNodeName(n string) bool { return nodeName.MatchString(n) }
+
+// MissingImages renvoie, parmi ids, les images de cette machine pas encore inventoriées.
+func MissingImages(ctx context.Context, st *store.Store, node string, ids []string) ([]string, error) {
+	if len(ids) > report.MaxImages*4 {
+		return nil, fmt.Errorf("trop d'images (%d)", len(ids))
+	}
+	var out []string
+	for _, id := range ids {
+		ok, err := st.HasSource(ctx, ImageSource(node, clip(id)))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+// Apply enregistre l'inventaire d'une machine.
+func Apply(ctx context.Context, st *store.Store, node, role string, r report.Report) error {
+	if err := validate(&r); err != nil {
+		return err
+	}
+	// Hôte : un inventaire en échec conserve le précédent.
+	if r.Host.Error != "" {
+		if err := st.ReplacePackages(ctx, HostSource(node), nil, r.Host.Error); err != nil {
+			return err
+		}
+	} else if err := st.ReplacePackages(ctx, HostSource(node), toStore(r.Host.Packages), ""); err != nil {
+		return err
+	}
+	for id, inv := range r.Images {
+		if err := st.ReplacePackages(ctx, ImageSource(node, id), toStore(inv.Packages), inv.Error); err != nil {
+			return err
+		}
+	}
+
+	resources, err := coolifyResources(ctx, st)
+	if err != nil {
+		return err
+	}
+	hostName := r.HostName
+	if hostName == "" {
+		hostName = node
+	}
+	targets := []store.Target{{ID: TargetID(node, "host", ""), Kind: "host", Name: hostName, Source: HostSource(node), State: "running"}}
+	scope := ""
+	if !r.DockerOK {
+		scope = "host" // liste des conteneurs indisponible : on garde les cibles connues
+	}
+	for _, c := range r.Containers {
+		t := store.Target{
+			ID:          TargetID(node, "container", c.Name),
+			Kind:        "container",
+			Name:        c.Name,
+			Image:       c.Image,
+			Source:      ImageSource(node, c.ImageID),
+			State:       c.State,
+			PublicPorts: c.PublicPorts,
+			Platform:    coolify.IsPlatform(c.Name),
+		}
+		if res, ok := coolify.Match(c.Name, c.Labels, resources); ok {
+			t.CoolifyUUID, t.CoolifyName, t.CoolifyKind = res.UUID, res.Name, res.Kind
+			t.CoolifyProject, t.CoolifyFQDN = res.Project, res.FQDN
+			if res.GitRepository != "" {
+				t.CoolifyGit = strings.TrimSpace(res.GitRepository + " " + res.GitBranch + " " + shortSHA(res.GitCommit))
+			}
+		}
+		targets = append(targets, t)
+	}
+	if err := st.SyncTargets(ctx, node, targets, scope); err != nil {
+		return err
+	}
+	if err := st.PruneSources(ctx); err != nil {
+		return err
+	}
+	return st.TouchNode(ctx, node, role, r.Version, time.Duration(r.IntervalS)*time.Second, strings.Join(r.Warnings, " ; "))
+}
+
+func coolifyResources(ctx context.Context, st *store.Store) ([]coolify.Resource, error) {
+	rs, err := st.CoolifyResources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]coolify.Resource, len(rs))
+	for i, r := range rs {
+		out[i] = coolify.Resource{ID: r.ID, UUID: r.UUID, Name: r.Name, Kind: r.Kind, Project: r.Project, FQDN: r.FQDN,
+			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, GitCommit: r.Git}
+	}
+	return out, nil
+}
+
+// validate borne la taille d'un envoi et tronque les champs trop longs.
+func validate(r *report.Report) error {
+	if len(r.Containers) > report.MaxContainers {
+		return fmt.Errorf("trop de conteneurs (%d)", len(r.Containers))
+	}
+	if len(r.Images) > report.MaxImages {
+		return fmt.Errorf("trop d'images (%d)", len(r.Images))
+	}
+	if len(r.Host.Packages) > report.MaxPackagesPerInv {
+		return fmt.Errorf("trop de paquets sur l'hôte (%d)", len(r.Host.Packages))
+	}
+	images := make(map[string]report.Inventory, len(r.Images))
+	for id, inv := range r.Images {
+		if len(inv.Packages) > report.MaxPackagesPerInv {
+			return fmt.Errorf("trop de paquets dans l'image %s", clip(id))
+		}
+		clipInv(&inv)
+		images[clip(id)] = inv
+	}
+	r.Images = images
+	clipInv(&r.Host)
+	for i := range r.Containers {
+		c := &r.Containers[i]
+		c.Name, c.Image, c.ImageID, c.State = clip(c.Name), clip(c.Image), clip(c.ImageID), clip(c.State)
+		if len(c.PublicPorts) > 64 {
+			c.PublicPorts = c.PublicPorts[:64]
+		}
+		for j := range c.PublicPorts {
+			c.PublicPorts[j] = clip(c.PublicPorts[j])
+		}
+	}
+	r.HostName, r.Version = clip(r.HostName), clip(r.Version)
+	if len(r.Warnings) > report.MaxWarnings {
+		r.Warnings = r.Warnings[:report.MaxWarnings]
+	}
+	for i := range r.Warnings {
+		r.Warnings[i] = clip(r.Warnings[i])
+	}
+	return nil
+}
+
+func clipInv(inv *report.Inventory) {
+	inv.Error = clip(inv.Error)
+	for i := range inv.Packages {
+		p := &inv.Packages[i]
+		p.Ecosystem, p.Name, p.Version, p.PURL, p.Location = clip(p.Ecosystem), clip(p.Name), clip(p.Version), clip(p.PURL), clip(p.Location)
+	}
+}
+
+func clip(s string) string {
+	if len(s) > report.MaxFieldLen {
+		return s[:report.MaxFieldLen]
+	}
+	return s
+}
+
+func shortSHA(s string) string {
+	switch {
+	case s == "" || s == "HEAD":
+		return ""
+	case len(s) > 12:
+		return "@" + s[:12]
+	}
+	return "@" + s
+}
+
+func toStore(pkgs []report.Package) []store.Pkg {
+	out := make([]store.Pkg, len(pkgs))
+	for i, p := range pkgs {
+		out[i] = store.Pkg{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location}
+	}
+	return out
+}

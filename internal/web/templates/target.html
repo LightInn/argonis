@@ -4,6 +4,7 @@
 {{with .Target}}
 <h1>{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</h1>
 <dl class="facts">
+  <dt>Machine</dt><dd>{{.Node}}</dd>
   {{if .CoolifyProject}}<dt>Projet Coolify</dt><dd>{{.CoolifyProject}} ({{.CoolifyKind}})</dd>{{end}}
   {{if .CoolifyFQDN}}<dt>Domaine</dt><dd><a href="{{safeURL (linkFQDN .CoolifyFQDN)}}" rel="noreferrer noopener" target="_blank">{{linkFQDN .CoolifyFQDN}}</a></dd>{{end}}
   {{if .CoolifyGit}}<dt>Dépôt</dt><dd><code>{{.CoolifyGit}}</code></dd>{{end}}

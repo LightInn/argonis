@@ -27,6 +27,17 @@ type Config struct {
 	// Dashboard (utilisateur sans privilèges)
 	Listen   string // ARGONIS_LISTEN
 	Password string // ARGONIS_PASSWORD ou ARGONIS_PASSWORD_FILE (authentification HTTP Basic, utilisateur "argonis")
+
+	// Lien avec les secondaires, côté principal (même processus que le dashboard)
+	IngestListen string // ARGONIS_INGEST_LISTEN, vide : pas de secondaires
+	PublicURL    string // ARGONIS_PUBLIC_URL : adresse du lien vue des secondaires (https://hôte:8485)
+	TLSDir       string // ARGONIS_TLS_DIR
+
+	// Secondaire
+	NodeName   string // ARGONIS_NODE_NAME (par défaut : nom d'hôte)
+	NodeKey    string // ARGONIS_NODE_KEY
+	PrimaryURL string // ARGONIS_PRIMARY_URL
+	PrimaryPin string // ARGONIS_PRIMARY_PIN : empreinte SHA-256 du certificat du principal
 }
 
 // FromEnv lit la configuration et applique les valeurs par défaut.
@@ -38,15 +49,28 @@ func FromEnv() (Config, error) {
 		OSVURL:     env("ARGONIS_OSV_URL", "https://api.osv.dev"),
 		CoolifyURL: strings.TrimRight(os.Getenv("ARGONIS_COOLIFY_URL"), "/"),
 		Listen:     env("ARGONIS_LISTEN", "127.0.0.1:8484"),
+
+		IngestListen: os.Getenv("ARGONIS_INGEST_LISTEN"),
+		PublicURL:    strings.TrimRight(os.Getenv("ARGONIS_PUBLIC_URL"), "/"),
+		TLSDir:       env("ARGONIS_TLS_DIR", "/var/lib/argonis/tls"),
+
+		NodeName:   os.Getenv("ARGONIS_NODE_NAME"),
+		NodeKey:    env("ARGONIS_NODE_KEY", "/var/lib/argonis/node.key"),
+		PrimaryURL: strings.TrimRight(os.Getenv("ARGONIS_PRIMARY_URL"), "/"),
+		PrimaryPin: strings.ToLower(os.Getenv("ARGONIS_PRIMARY_PIN")),
+	}
+	if c.NodeName == "" {
+		h, _ := os.Hostname()
+		c.NodeName = SanitizeNodeName(h)
 	}
 	var err error
 	if c.Docker, err = strconv.ParseBool(env("ARGONIS_DOCKER", "true")); err != nil {
 		return c, fmt.Errorf("ARGONIS_DOCKER: %w", err)
 	}
-	if c.ScanInterval, err = time.ParseDuration(env("ARGONIS_SCAN_INTERVAL", "6h")); err != nil {
+	if c.ScanInterval, err = time.ParseDuration(env("ARGONIS_SCAN_INTERVAL", "1h")); err != nil {
 		return c, fmt.Errorf("ARGONIS_SCAN_INTERVAL: %w", err)
 	}
-	if c.MatchInterval, err = time.ParseDuration(env("ARGONIS_MATCH_INTERVAL", "1h")); err != nil {
+	if c.MatchInterval, err = time.ParseDuration(env("ARGONIS_MATCH_INTERVAL", "30m")); err != nil {
 		return c, fmt.Errorf("ARGONIS_MATCH_INTERVAL: %w", err)
 	}
 	if c.ScanInterval < time.Minute || c.MatchInterval < time.Minute {
@@ -84,4 +108,25 @@ func secret(name string) (string, error) {
 		return strings.TrimSpace(string(b)), nil
 	}
 	return "", nil
+}
+
+// SanitizeNodeName transforme un nom d'hôte en nom de machine valide.
+func SanitizeNodeName(h string) string {
+	var b strings.Builder
+	for _, r := range h {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('-')
+		}
+	}
+	n := strings.Trim(b.String(), "-._")
+	if n == "" {
+		return "machine"
+	}
+	if len(n) > 63 {
+		n = n[:63]
+	}
+	return n
 }

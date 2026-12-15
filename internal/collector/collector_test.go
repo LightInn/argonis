@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -91,7 +92,10 @@ func TestFullCycle(t *testing.T) {
 	fo := &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}
 	imageScans := 0
 	c := &Collector{
-		Store: st, Docker: dk, Coolify: fakeCoolify{}, OSV: fo, HostRoot: "/", HostName: "srv", TmpDir: t.TempDir(),
+		Store: st, Coolify: fakeCoolify{}, OSV: fo, Node: "srv", Version: "test", Interval: time.Hour,
+	}
+	c.Inventorier = Inventorier{
+		Docker: dk, HostRoot: "/", HostName: "srv", TmpDir: t.TempDir(),
 		ScanHost: func(context.Context, string) ([]inventory.Package, error) {
 			return []inventory.Package{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.11-1~deb12u2"}}, nil
 		},
@@ -122,14 +126,14 @@ func TestFullCycle(t *testing.T) {
 	if ov.Counts.Critical != 1 || ov.Counts.Unknown != 2 || ov.Counts.Fixable != 3 {
 		t.Fatalf("compteurs: %+v", ov.Counts)
 	}
-	blog, err := st.TargetSummary(ctx, "container:app123")
+	blog, err := st.TargetSummary(ctx, "srv/container:app123")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if blog.CoolifyName != "blog" || blog.CoolifyGit != "LightInn/blog main @0123456789ab" || blog.Packages != 2 {
 		t.Fatalf("cible blog: %+v", blog)
 	}
-	fs, err := st.Findings(ctx, store.FindingFilter{TargetID: "container:app123", Severity: "CRITICAL"})
+	fs, err := st.Findings(ctx, store.FindingFilter{TargetID: "srv/container:app123", Severity: "CRITICAL"})
 	if err != nil || len(fs) != 1 || fs[0].Fixed != "4.17.21" || fs[0].CVEs[0] != "CVE-2026-1111" {
 		t.Fatalf("constats: %+v %v", fs, err)
 	}
@@ -147,7 +151,7 @@ func TestFullCycle(t *testing.T) {
 	if imageScans != 2 || fo.fetched != 2 {
 		t.Fatalf("l'image et les fiches à jour ne doivent pas être relues (images %d, fiches %d)", imageScans, fo.fetched)
 	}
-	fs, _ = st.Findings(ctx, store.FindingFilter{TargetID: "container:app123", Severity: "CRITICAL"})
+	fs, _ = st.Findings(ctx, store.FindingFilter{TargetID: "srv/container:app123", Severity: "CRITICAL"})
 	if len(fs) != 1 || !fs[0].FirstSeen.Equal(first) {
 		t.Fatalf("la date de première détection doit être conservée: %+v", fs)
 	}
@@ -170,14 +174,41 @@ func TestFullCycle(t *testing.T) {
 	}
 }
 
-func TestStableName(t *testing.T) {
-	for in, want := range map[string]string{
-		"app123-104512345678": "app123",
-		"umami-svc456":        "umami-svc456",
-		"postgres-16":         "postgres-16",
-	} {
-		if got := StableName(in); got != want {
-			t.Errorf("%s: %s", in, got)
-		}
+func TestDockerUnavailableKeepsContainers(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer st.Close()
+	dk := &fakeDocker{containers: []docker.Container{{Name: "web", Image: "nginx", ImageID: "sha256:n", State: "running"}}}
+	c := &Collector{Store: st, OSV: &fakeOSV{t: t}, Node: "srv"}
+	c.Inventorier = Inventorier{Docker: dk, TmpDir: t.TempDir(),
+		ScanHost:  func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
+		ScanImage: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
+	}
+	if err := c.Run(ctx, KindFull); err != nil {
+		t.Fatal(err)
+	}
+	c.Docker = brokenDocker{}
+	if err := c.Run(ctx, KindFull); err != nil {
+		t.Fatal(err)
+	}
+	ov, _ := st.Overview(ctx)
+	if len(ov.Targets) != 2 {
+		t.Fatalf("Docker injoignable : les conteneurs connus doivent rester listés, got %d cibles", len(ov.Targets))
+	}
+	nodes, _ := st.Nodes(ctx)
+	if len(nodes) != 1 || nodes[0].Role != store.RolePrimary || nodes[0].LastError == "" {
+		t.Fatalf("machine principale: %+v", nodes)
+	}
+}
+
+type brokenDocker struct{}
+
+func (brokenDocker) Containers(context.Context) ([]docker.Container, error) {
+	return nil, errors.New("docker injoignable")
+}
+func (brokenDocker) SaveImage(context.Context, string, string) (string, error) {
+	return "", errors.New("non")
 }

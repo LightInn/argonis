@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -32,8 +33,24 @@ type Server struct {
 	Store    *store.Store
 	Password string // vide : pas d'authentification (écoute locale ou VPN conseillée)
 	Version  string
+	Join     JoinInfo
 
 	pages map[string]*template.Template
+}
+
+// JoinInfo décrit le lien avec les secondaires, pour afficher la commande d'ajout.
+type JoinInfo struct {
+	Enabled bool
+	URL     string // adresse du lien vue des secondaires
+	Pin     string // empreinte du certificat
+}
+
+// InstallScript est l'adresse du script d'installation.
+const InstallScript = "https://raw.githubusercontent.com/LightInn/argonis/main/install.sh"
+
+// JoinCommand renvoie la commande à coller sur une nouvelle machine.
+func JoinCommand(url, token string) string {
+	return "curl -fsSL " + InstallScript + " | sudo sh -s -- secondary --join " + url + " --token " + token
 }
 
 // New prépare le serveur et ses gabarits.
@@ -65,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /findings", s.findings)
 	mux.HandleFunc("GET /status", s.status)
 	mux.HandleFunc("POST /scan", s.requestScan)
+	mux.HandleFunc("POST /nodes/token", s.createToken)
 	mux.HandleFunc("GET /targets/{id}", s.target)
 	mux.HandleFunc("GET /vulns/{id}", s.vuln)
 	return s.secure(mux)
@@ -159,17 +177,43 @@ func (s *Server) requestScan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "requête refusée", http.StatusForbidden)
 		return
 	}
-	if err := s.Store.RequestScan(r.Context()); err != nil {
+	if err := s.Store.RequestScan(r.Context(), "full"); err != nil {
 		s.fail(w, err)
 		return
 	}
 	s.status(w, r)
 }
 
+type tokenData struct {
+	Command string
+	Expires time.Time
+	Join    JoinInfo
+}
+
+func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("HX-Request") != "true" {
+		http.Error(w, "requête refusée", http.StatusForbidden)
+		return
+	}
+	if !s.Join.Enabled {
+		http.Error(w, "réception des secondaires désactivée", http.StatusConflict)
+		return
+	}
+	secret, exp, err := s.Store.CreateJoinToken(r.Context(), time.Hour)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	tok := link.Token{Pin: s.Join.Pin, Secret: secret}.String()
+	s.render(w, "partials", "token", tokenData{Command: JoinCommand(s.Join.URL, tok), Expires: exp, Join: s.Join})
+}
+
 // ---- Pages ----
 
 type indexData struct {
 	Version  string
+	Nodes    []store.Node
+	Join     JoinInfo
 	Overview store.Overview
 	Status   statusData
 	Groups   []targetGroup
@@ -231,6 +275,11 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	nodes, err := s.Store.Nodes(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	f := filterFrom(r.URL.Query())
 	fs, err := s.Store.Findings(r.Context(), f)
 	if err != nil {
@@ -238,7 +287,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "index", "layout", indexData{
-		Version: s.Version, Overview: ov, Status: st, Groups: groupTargets(ov.Targets),
+		Version: s.Version, Nodes: nodes, Join: s.Join, Overview: ov, Status: st, Groups: groupTargets(ov.Targets),
 		Filter: f, Findings: fs, Now: time.Now(),
 	})
 }
@@ -326,6 +375,8 @@ var funcs = template.FuncMap{
 	},
 	"ago":        ago,
 	"isNew":      func(t, now time.Time) bool { return !t.IsZero() && now.Sub(t) < 24*time.Hour },
+	"silent":     func(n store.Node, now time.Time) bool { return n.Silent(now) },
+	"hasPrefix":  strings.HasPrefix,
 	"join":       strings.Join,
 	"pathEsc":    url.PathEscape,
 	"date":       func(t time.Time) string { return t.Local().Format("02/01/2006 15:04") },

@@ -1,0 +1,28 @@
+[package]
+name = "argonis-client"
+description = "Client de l'API de lecture d'Argonis : appairage, défi age, TLS épinglé"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+age = { version = "0.13", default-features = false }
+base64 = "0.23.1"
+getrandom = "0.4.4"
+hex = "0.4.3"
+rcgen = { version = "0.14.12", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "query", "blocking"] }
+rustls = "0.23"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+url = "2.5.9"
+
+[dev-dependencies]
+rcgen = "0.14.12"
+
+[features]
+# Faux serveur Argonis pour les tests et la démonstration (`argonis-desktop --demo`).
+mock = ["dep:rcgen"]

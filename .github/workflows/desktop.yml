@@ -1,0 +1,105 @@
+name: Desktop
+
+# Application de bureau (Rust, dossier desktop/).
+# Publier une version : git tag desktop-v0.1.0 && git push origin desktop-v0.1.0
+on:
+  push:
+    branches: [main]
+    tags: ['desktop-v*']
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+  pull_request:
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: desktop
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            name: linux_amd64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            name: windows_amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ matrix.target }}
+      - name: tests (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test --locked --target ${{ matrix.target }}
+      - name: binaire
+        run: cargo build --release --locked --target ${{ matrix.target }} -p argonis-desktop
+      - name: archive
+        shell: bash
+        env:
+          VERSION: ${{ startsWith(github.ref, 'refs/tags/desktop-v') && github.ref_name || 'ci' }}
+        run: |
+          v="${VERSION#desktop-}"
+          dir="argonis-desktop_${v}_${{ matrix.name }}"
+          mkdir -p "dist/$dir"
+          cp README.md "dist/$dir/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/${{ matrix.target }}/release/argonis-desktop.exe" "dist/$dir/"
+            (cd dist && 7z a -tzip "$dir.zip" "$dir" >/dev/null)
+          else
+            cp "target/${{ matrix.target }}/release/argonis-desktop" "dist/$dir/"
+            cp packaging/argonis-desktop.desktop "dist/$dir/"
+            tar -C dist -czf "dist/$dir.tar.gz" "$dir"
+          fi
+          rm -rf "dist/$dir"
+          ls -la dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: desktop/dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: desktop/dist
+          merge-multiple: true
+      - name: release GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS && cd ..
+          gh release create "$TAG" dist/* --title "Argonis Desktop ${TAG#desktop-}" --generate-notes --verify-tag

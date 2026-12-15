@@ -1,0 +1,219 @@
+//! Appels HTTP vers l'API de lecture du principal.
+
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
+use reqwest::blocking::{Client as Http, RequestBuilder};
+use serde::de::DeserializeOwned;
+use url::Url;
+
+use crate::error::{ApiCode, Error, Result, chain};
+use crate::model::*;
+use crate::pairing::{PairingLink, verification_code};
+use crate::profile::{DeviceKey, Profile};
+use crate::tls;
+
+const USER_AGENT: &str = concat!("argonis-desktop/", env!("CARGO_PKG_VERSION"));
+/// Taille du clair d'un défi, fixée par le contrat.
+const CHALLENGE_LEN: usize = 32;
+
+/// Client sans session : appairage, état de l'appareil, ouverture de session.
+#[derive(Clone)]
+pub struct Client {
+    http: Http,
+    base: Url,
+}
+
+impl Client {
+    /// Prépare un client pour l'adresse `url`, qui n'acceptera que le certificat d'empreinte `pin`.
+    pub fn new(url: &str, pin: &str) -> Result<Self> {
+        let mut base = Url::parse(url).map_err(|e| Error::InvalidLink(e.to_string()))?;
+        if base.scheme() != "https" {
+            return Err(Error::InvalidLink("l'adresse doit être en https".into()));
+        }
+        base.set_path("/");
+        base.set_query(None);
+        let http = Http::builder()
+            .tls_backend_preconfigured(tls::client_config(pin))
+            .user_agent(USER_AGENT)
+            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy() // le certificat est épinglé : un proxy TLS ne passerait de toute façon pas
+            .build()
+            .map_err(|e| Error::transport(chain(&e)))?;
+        Ok(Self { http, base })
+    }
+
+    fn url(&self, segments: &[&str]) -> Url {
+        let mut u = self.base.clone();
+        u.path_segments_mut().expect("https a un chemin").clear().extend(segments);
+        u
+    }
+
+    fn send<T: DeserializeOwned>(req: RequestBuilder) -> Result<T> {
+        let resp = req.send().map_err(|e| Error::transport(chain(&e)))?;
+        let status = resp.status();
+        let body = resp.bytes().map_err(|e| Error::transport(chain(&e)))?;
+        if status.is_success() {
+            return serde_json::from_slice(&body).map_err(|e| Error::Decode(e.to_string()));
+        }
+        let api: ApiError = serde_json::from_slice(&body).unwrap_or_default();
+        let code = match (api.code.as_str(), status.as_u16()) {
+            ("", 401) => ApiCode::Unauthorized,
+            ("", 404) => ApiCode::NotFound,
+            ("", 429) => ApiCode::RateLimited,
+            ("", 500..) => ApiCode::Internal,
+            (c, _) => ApiCode::parse(c),
+        };
+        let message = if api.error.is_empty() { format!("le serveur a répondu {status}") } else { api.error };
+        Err(Error::Api { status: status.as_u16(), code, message })
+    }
+
+    fn send_empty(req: RequestBuilder) -> Result<()> {
+        match Self::send::<serde_json::Value>(req) {
+            Ok(_) | Err(Error::Decode(_)) => Ok(()), // corps vide accepté
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Appaire l'appareil : génère sa clé, l'envoie avec le code à usage unique et vérifie
+    /// que le code à 6 chiffres renvoyé est bien celui calculé ici. Le profil renvoyé est
+    /// en attente de confirmation dans le dashboard ; c'est à l'appelant de l'enregistrer.
+    pub fn pair(link: &PairingLink, device_name: &str, now: &str) -> Result<Profile> {
+        let client = Self::new(link.url.as_str(), &link.pin)?;
+        let key = DeviceKey::generate();
+        let recipient = key.recipient();
+        let ours = verification_code(&link.code, &recipient);
+        let device_name: String = device_name.trim().chars().take(64).collect();
+        let resp: PairResponse = Self::send(client.http.post(client.url(&["api", "v1", "pair"])).json(&PairRequest {
+            code: link.code.clone(),
+            device_name: device_name.clone(),
+            recipient,
+        }))?;
+        // Le serveur peut renvoyer le code groupé pour l'affichage ("123 456").
+        let theirs: String = resp.verification.chars().filter(|c| !c.is_whitespace()).collect();
+        if theirs != ours {
+            return Err(Error::VerificationMismatch { ours, theirs: resp.verification });
+        }
+        if resp.device_id.is_empty() || resp.device_id.len() > 128 {
+            return Err(Error::Decode("identifiant d'appareil invalide".into()));
+        }
+        Ok(Profile::new(
+            link.name.clone(),
+            link.url.to_string(),
+            link.pin.clone(),
+            resp.device_id,
+            device_name,
+            &key,
+            ours,
+            resp.status,
+            now.to_owned(),
+        ))
+    }
+
+    /// État de l'appareil (en attente, approuvé, refusé, révoqué).
+    pub fn status(&self, device_id: &str) -> Result<DeviceStatus> {
+        let r: StatusResponse = Self::send(self.http.get(self.url(&["api", "v1", "pair", device_id])))?;
+        Ok(r.status)
+    }
+
+    /// Ouvre une session : demande un défi, le déchiffre avec la clé de l'appareil et renvoie
+    /// le clair. Un défi expiré entre-temps est redemandé une fois.
+    pub fn open_session(&self, profile: &Profile) -> Result<SessionResponse> {
+        match self.try_session(profile) {
+            Err(Error::Api { code: ApiCode::Expired, .. }) => self.try_session(profile),
+            r => r,
+        }
+    }
+
+    fn try_session(&self, profile: &Profile) -> Result<SessionResponse> {
+        let key = profile.key()?;
+        let ch: ChallengeResponse = Self::send(
+            self.http
+                .post(self.url(&["api", "v1", "session", "challenge"]))
+                .json(&ChallengeRequest { device_id: profile.device_id.clone() }),
+        )?;
+        let ct = B64.decode(ch.ciphertext.trim()).map_err(|e| Error::Challenge(e.to_string()))?;
+        let clear = age::decrypt(&key.identity, &ct).map_err(|e| Error::Challenge(e.to_string()))?;
+        if clear.len() != CHALLENGE_LEN {
+            return Err(Error::Challenge(format!("{} octets au lieu de {CHALLENGE_LEN}", clear.len())));
+        }
+        Self::send(self.http.post(self.url(&["api", "v1", "session"])).json(&SessionRequest {
+            device_id: profile.device_id.clone(),
+            challenge_id: ch.challenge_id,
+            response: B64.encode(&clear),
+        }))
+    }
+}
+
+/// Session ouverte sur un principal. Le jeton (15 min) est renouvelé tout seul par un
+/// nouveau défi quand le serveur répond 401.
+pub struct Connection {
+    client: Client,
+    profile: Profile,
+    token: String,
+    pub expires_at: String,
+}
+
+impl Connection {
+    pub fn open(profile: &Profile) -> Result<Self> {
+        let client = Client::new(&profile.url, &profile.pin)?;
+        let s = client.open_session(profile)?;
+        Ok(Self { client, profile: profile.clone(), token: s.token, expires_at: s.expires_at })
+    }
+
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    fn reauth(&mut self) -> Result<()> {
+        let s = self.client.open_session(&self.profile)?;
+        self.token = s.token;
+        self.expires_at = s.expires_at;
+        Ok(())
+    }
+
+    fn get<T: DeserializeOwned>(&mut self, segments: &[&str], query: &[(&str, String)]) -> Result<T> {
+        let url = self.client.url(segments);
+        let http = self.client.http.clone();
+        let req = |tok: &str| http.get(url.clone()).query(query).bearer_auth(tok);
+        match Client::send(req(&self.token)) {
+            Err(Error::Api { code: ApiCode::Unauthorized, .. }) => {
+                self.reauth()?;
+                Client::send(req(&self.token))
+            }
+            r => r,
+        }
+    }
+
+    pub fn summary(&mut self) -> Result<Summary> {
+        self.get(&["api", "v1", "summary"], &[])
+    }
+
+    pub fn findings(&mut self, f: &FindingFilter) -> Result<Vec<Finding>> {
+        let q: Vec<(&str, String)> = f.to_query();
+        let r: Findings = self.get(&["api", "v1", "findings"], &q)?;
+        Ok(r.findings)
+    }
+
+    pub fn vuln(&mut self, id: &str) -> Result<Vuln> {
+        self.get(&["api", "v1", "vulns", id], &[])
+    }
+
+    /// Ferme la session côté serveur.
+    pub fn logout(&self) -> Result<()> {
+        Client::send_empty(self.client.http.delete(self.client.url(&["api", "v1", "session"])).bearer_auth(&self.token))
+    }
+
+    /// Révoque l'appareil côté serveur (« Oublier ce serveur »). Le profil local est à supprimer ensuite.
+    pub fn forget(&self) -> Result<()> {
+        Client::send_empty(
+            self.client
+                .http
+                .delete(self.client.url(&["api", "v1", "pair", &self.profile.device_id]))
+                .bearer_auth(&self.token),
+        )
+    }
+}

@@ -1,6 +1,7 @@
 {{define "title"}}Vue d'ensemble{{end}}
 {{define "content"}}
 {{template "status" .Status}}
+{{template "priority" .Overview}}
 {{template "counts" .Overview.Counts}}
 <p class="muted small">Failles distinctes par cible · {{len .Overview.Targets}} cibles · {{.Overview.Packages}} paquets inventoriés</p>
 

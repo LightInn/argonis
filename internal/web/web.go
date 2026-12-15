@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -283,7 +284,12 @@ func filterFrom(q url.Values) store.FindingFilter {
 		Severity:    strings.ToUpper(q.Get("severity")),
 		Query:       q.Get("q"),
 		FixableOnly: q.Get("fixable") == "1",
+		KEVOnly:     q.Get("kev") == "1",
+		Priority:    q.Get("priority"),
 		Limit:       300,
+	}
+	if store.MinPriority(f.Priority) == 0 {
+		f.Priority = ""
 	}
 	if osv.SeverityRank(f.Severity) >= len(osv.Severities) {
 		f.Severity = ""
@@ -391,6 +397,15 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 // ---- Fonctions des gabarits ----
 
 var funcs = template.FuncMap{
+	"feedNames":  func() []string { return []string{"kev", "epss"} },
+	"upper":      strings.ToUpper,
+	"priorities": func() []string { return []string{store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium} },
+	"percent": func(f float64) string {
+		if f < 0.1 {
+			return strconv.FormatFloat(f*100, 'f', 1, 64) + " %"
+		}
+		return strconv.FormatFloat(f*100, 'f', 0, 64) + " %"
+	},
 	"sevClass": func(s string) string { return "sev-" + strings.ToLower(s) },
 	"sevLabel": func(s string) string {
 		switch s {

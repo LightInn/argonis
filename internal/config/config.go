@@ -23,6 +23,11 @@ type Config struct {
 	OSVURL        string        // ARGONIS_OSV_URL
 	CoolifyURL    string        // ARGONIS_COOLIFY_URL
 	CoolifyToken  string        // ARGONIS_COOLIFY_TOKEN ou ARGONIS_COOLIFY_TOKEN_FILE
+	KEVURL        string        // ARGONIS_KEV_URL, "off" : désactivé
+	EPSSURL       string        // ARGONIS_EPSS_URL, "off" : désactivé
+	Webhooks      string        // ARGONIS_WEBHOOKS : destinations des alertes
+	NotifyMin     string        // ARGONIS_NOTIFY_MIN : urgent (défaut), haute, moyenne
+	DashboardURL  string        // ARGONIS_DASHBOARD_URL : lien mis dans les alertes
 
 	// Dashboard (utilisateur sans privilèges)
 	Listen   string // ARGONIS_LISTEN
@@ -47,12 +52,17 @@ type Config struct {
 // FromEnv lit la configuration et applique les valeurs par défaut.
 func FromEnv() (Config, error) {
 	c := Config{
-		DBPath:     env("ARGONIS_DB", "/var/lib/argonis/argonis.db"),
-		HostRoot:   env("ARGONIS_HOST_ROOT", "/"),
-		TmpDir:     env("ARGONIS_TMP_DIR", "/var/lib/argonis/tmp"),
-		OSVURL:     env("ARGONIS_OSV_URL", "https://api.osv.dev"),
-		CoolifyURL: strings.TrimRight(os.Getenv("ARGONIS_COOLIFY_URL"), "/"),
-		Listen:     env("ARGONIS_LISTEN", "127.0.0.1:8484"),
+		DBPath:       env("ARGONIS_DB", "/var/lib/argonis/argonis.db"),
+		HostRoot:     env("ARGONIS_HOST_ROOT", "/"),
+		TmpDir:       env("ARGONIS_TMP_DIR", "/var/lib/argonis/tmp"),
+		OSVURL:       env("ARGONIS_OSV_URL", "https://api.osv.dev"),
+		CoolifyURL:   strings.TrimRight(os.Getenv("ARGONIS_COOLIFY_URL"), "/"),
+		KEVURL:       os.Getenv("ARGONIS_KEV_URL"),
+		EPSSURL:      os.Getenv("ARGONIS_EPSS_URL"),
+		Webhooks:     os.Getenv("ARGONIS_WEBHOOKS"),
+		NotifyMin:    env("ARGONIS_NOTIFY_MIN", "urgent"),
+		DashboardURL: strings.TrimRight(os.Getenv("ARGONIS_DASHBOARD_URL"), "/"),
+		Listen:       env("ARGONIS_LISTEN", "127.0.0.1:8484"),
 
 		IngestListen: os.Getenv("ARGONIS_INGEST_LISTEN"),
 		PublicURL:    strings.TrimRight(os.Getenv("ARGONIS_PUBLIC_URL"), "/"),
@@ -68,6 +78,11 @@ func FromEnv() (Config, error) {
 	if c.NodeName == "" {
 		h, _ := os.Hostname()
 		c.NodeName = SanitizeNodeName(h)
+	}
+	switch c.NotifyMin {
+	case "urgent", "haute", "moyenne":
+	default:
+		return c, fmt.Errorf("ARGONIS_NOTIFY_MIN: %q (urgent, haute ou moyenne)", c.NotifyMin)
 	}
 	var err error
 	if c.Docker, err = strconv.ParseBool(env("ARGONIS_DOCKER", "true")); err != nil {

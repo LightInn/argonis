@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/LightInn/argonis/internal/intel"
+	"github.com/LightInn/argonis/internal/notify"
 	"log/slog"
 	"os"
 	"strings"
@@ -39,6 +41,61 @@ type Collector struct {
 	Node     string // nom de cette machine (par défaut : nom d'hôte)
 	Version  string
 	Interval time.Duration // intervalle d'inventaire, annoncé dans la liste des machines
+	Intel    IntelAPI      // nil : ni KEV ni EPSS
+	KEV      bool          // source KEV activée
+	EPSS     bool          // source EPSS activée
+	Notifier *notify.Notifier
+}
+
+// IntelAPI est la partie du client KEV / EPSS utilisée ici. Un champ d'adresse vide
+// désactive la source correspondante.
+type IntelAPI interface {
+	KEVCatalog(ctx context.Context) ([]intel.KEV, error)
+	Scores(ctx context.Context, cves []string) ([]intel.EPSS, error)
+}
+
+// Durées de validité des renseignements : le catalogue KEV et les scores EPSS sont
+// publiés une fois par jour.
+const (
+	KEVMaxAge  = 12 * time.Hour
+	EPSSMaxAge = 24 * time.Hour
+)
+
+// refreshIntel met à jour KEV et EPSS si besoin. Un échec n'interrompt pas l'analyse.
+func (c *Collector) refreshIntel(ctx context.Context, kev, epss bool) []string {
+	if c.Intel == nil {
+		return nil
+	}
+	var warnings []string
+	feeds, err := c.Store.Feeds(ctx)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	if kev && time.Since(feeds["kev"].FetchedAt) > KEVMaxAge {
+		entries, err := c.Intel.KEVCatalog(ctx)
+		if err == nil {
+			err = c.Store.ReplaceKEV(ctx, entries)
+		}
+		if err != nil {
+			_ = c.Store.FeedError(ctx, "kev", err.Error())
+			warnings = append(warnings, "catalogue KEV : "+err.Error())
+		}
+	}
+	if epss {
+		cves, err := c.Store.CVEsForEPSS(ctx, EPSSMaxAge)
+		if err == nil && len(cves) > 0 {
+			var scores []intel.EPSS
+			scores, err = c.Intel.Scores(ctx, cves)
+			if err == nil {
+				err = c.Store.SaveEPSS(ctx, cves, scores)
+			}
+		}
+		if err != nil {
+			_ = c.Store.FeedError(ctx, "epss", err.Error())
+			warnings = append(warnings, "scores EPSS : "+err.Error())
+		}
+	}
+	return warnings
 }
 
 // Kinds d'exécution.
@@ -60,6 +117,14 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 	}
 	if err == nil {
 		err = c.Match(ctx)
+	}
+	if err == nil {
+		warnings = append(warnings, c.refreshIntel(ctx, c.KEV, c.EPSS)...)
+		if c.Notifier != nil {
+			if nerr := c.Notifier.Run(ctx); nerr != nil {
+				warnings = append(warnings, nerr.Error())
+			}
+		}
 	}
 	status, msg := "ok", strings.Join(warnings, " ; ")
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/LightInn/argonis/internal/notify"
 	"github.com/LightInn/argonis/internal/secondary"
 	"github.com/LightInn/argonis/internal/setup"
 )
@@ -60,7 +61,7 @@ func runSetup(ctx context.Context, args []string) error {
 	interactive := !*yes && *token == "" && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 	var p setup.Plan
 	if interactive {
-		w := setup.Wizard{In: os.Stdin, Out: os.Stdout, D: d, Check: setup.CheckCoolify}
+		w := setup.Wizard{In: os.Stdin, Out: os.Stdout, D: d, Check: setup.CheckCoolify, Test: testHook}
 		if err := w.Ask(ctx, &p); err != nil {
 			return err
 		}
@@ -181,4 +182,13 @@ func chown(path, owner, group string) error {
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(g.Gid)
 	return os.Chown(path, uid, gid)
+}
+
+// testHook envoie un message de test à une destination d'alerte.
+func testHook(ctx context.Context, hook string) error {
+	hooks, err := notify.ParseHooks(hook)
+	if err != nil {
+		return err
+	}
+	return notify.NewSender(version).Send(ctx, hooks[0], notify.Alert{Title: "Argonis : test des alertes", Test: true})
 }

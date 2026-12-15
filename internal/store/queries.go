@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -47,9 +48,12 @@ type TargetSummary struct {
 
 // Overview regroupe les chiffres de la page d'accueil.
 type Overview struct {
-	Counts   Counts // par couple (cible, faille)
-	Targets  []TargetSummary
-	Packages int
+	Counts    Counts // par couple (cible, faille)
+	Targets   []TargetSummary
+	Packages  int
+	Urgent    int // constats de priorité urgente
+	Exploited int // constats dans le catalogue KEV
+	Feeds     map[string]Feed
 }
 
 // presentFindings sélectionne les couples (cible, faille) distincts des cibles présentes.
@@ -79,7 +83,17 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 		o.Counts.Unknown += t.Counts.Unknown
 		o.Counts.Fixable += t.Counts.Fixable
 	}
-	return o, nil
+	urgent, err := s.Findings(ctx, FindingFilter{Priority: PriorityUrgent, Limit: 100000})
+	if err != nil {
+		return o, err
+	}
+	kev, err := s.Findings(ctx, FindingFilter{KEVOnly: true, Limit: 100000})
+	if err != nil {
+		return o, err
+	}
+	o.Urgent, o.Exploited = len(urgent), len(kev)
+	o.Feeds, err = s.Feeds(ctx)
+	return o, err
 }
 
 // TargetSummary renvoie une cible et ses compteurs.
@@ -165,7 +179,15 @@ type Finding struct {
 	Score          float64
 	Fixed          string
 	FirstSeen      time.Time
+	KEV            bool    // dans le catalogue des failles exploitées (CISA)
+	Ransomware     bool    // exploitée par des rançongiciels
+	EPSS           float64 // probabilité d'exploitation à 30 jours, 0 si inconnue
+	Exposed        bool    // cible joignable de l'extérieur
+	Priority       int     // 0 à 100
 }
+
+// Level renvoie le niveau de priorité du constat.
+func (f Finding) Level() string { return PriorityLevel(f.Priority) }
 
 // FindingFilter restreint la liste des constats.
 type FindingFilter struct {
@@ -174,6 +196,8 @@ type FindingFilter struct {
 	Severity    string
 	Query       string // recherche libre : identifiant, CVE, paquet, résumé
 	FixableOnly bool
+	KEVOnly     bool
+	Priority    string // niveau minimal : urgent, haute, moyenne
 	Limit       int
 }
 
@@ -202,21 +226,35 @@ func (s *Store) Findings(ctx context.Context, f FindingFilter) ([]Finding, error
 	if f.FixableOnly {
 		where = append(where, "pv.fixed <> ''")
 	}
+	if f.KEVOnly {
+		where = append(where, "EXISTS (SELECT 1 FROM vuln_cves vc JOIN kev k ON k.cve = vc.cve WHERE vc.vuln_id = v.id)")
+	}
+	outer := ""
+	if m := MinPriority(f.Priority); m > 0 {
+		outer = fmt.Sprintf("WHERE priority >= %d", m)
+	}
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 500
 	}
 	args = append(args, limit)
 	q := `
-SELECT t.id, t.node, t.name, t.coolify_name, t.coolify_project, p.ecosystem, p.name, p.version,
-	GROUP_CONCAT(DISTINCT p.location), v.id, v.cves, v.summary, v.severity, v.score, pv.fixed, pv.first_seen
+SELECT * FROM (
+SELECT *, ` + priorityExpr + ` AS priority FROM (
+SELECT t.id AS tid, t.node, t.name AS tname, t.coolify_name, t.coolify_project, p.ecosystem, p.name AS pname, p.version,
+	GROUP_CONCAT(DISTINCT p.location) AS locs, v.id AS vid, v.cves, v.summary, v.severity AS severity, v.score AS score,
+	pv.fixed, pv.first_seen AS first_seen,
+	(SELECT MAX(k.ransomware) FROM vuln_cves vc JOIN kev k ON k.cve = vc.cve WHERE vc.vuln_id = v.id) AS kev,
+	(SELECT MAX(e.score) FROM vuln_cves vc JOIN epss e ON e.cve = vc.cve WHERE vc.vuln_id = v.id) AS epss,
+	t.exposed AS exposed
 FROM targets t
 JOIN packages p ON p.source = t.source
 JOIN package_vulns pv ON pv.ecosystem = p.ecosystem AND pv.name = p.name AND pv.version = p.version
 JOIN vulns v ON v.id = pv.vuln_id
 WHERE ` + strings.Join(where, " AND ") + `
 GROUP BY t.id, p.ecosystem, p.name, p.version, v.id
-ORDER BY ` + severityOrder + `, v.score DESC, pv.first_seen DESC, t.name, p.name
+)) ` + outer + `
+ORDER BY priority DESC, score DESC, first_seen DESC, tname, pname
 LIMIT ?`
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -228,10 +266,14 @@ LIMIT ?`
 		var f Finding
 		var locs sql.NullString
 		var cves, first string
+		var kev sql.NullInt64
+		var epss sql.NullFloat64
 		if err := rows.Scan(&f.TargetID, &f.Node, &f.TargetName, &f.CoolifyName, &f.CoolifyProject, &f.Ecosystem, &f.Package,
-			&f.Version, &locs, &f.VulnID, &cves, &f.Summary, &f.Severity, &f.Score, &f.Fixed, &first); err != nil {
+			&f.Version, &locs, &f.VulnID, &cves, &f.Summary, &f.Severity, &f.Score, &f.Fixed, &first,
+			&kev, &epss, &f.Exposed, &f.Priority); err != nil {
 			return nil, err
 		}
+		f.KEV, f.Ransomware, f.EPSS = kev.Valid, kev.Int64 > 0, epss.Float64
 		for _, l := range splitNonEmpty(locs.String, ",") {
 			if l != "" {
 				f.Locations = append(f.Locations, l)

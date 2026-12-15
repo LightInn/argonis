@@ -12,6 +12,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/coolify"
 	"github.com/LightInn/argonis/internal/docker"
+	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
@@ -211,4 +212,54 @@ func (brokenDocker) Containers(context.Context) ([]docker.Container, error) {
 }
 func (brokenDocker) SaveImage(context.Context, string, string) (string, error) {
 	return "", errors.New("non")
+}
+
+type fakeIntel struct{ kevCalls, epssCalls int }
+
+func (f *fakeIntel) KEVCatalog(context.Context) ([]intel.KEV, error) {
+	f.kevCalls++
+	return []intel.KEV{{CVE: "CVE-2026-1111"}}, nil
+}
+
+func (f *fakeIntel) Scores(_ context.Context, cves []string) ([]intel.EPSS, error) {
+	f.epssCalls++
+	return []intel.EPSS{{CVE: "CVE-2026-1111", Score: 0.6}}, nil
+}
+
+func TestIntelRaisesPriority(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fi := &fakeIntel{}
+	c := &Collector{Store: st, OSV: &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}, Node: "srv",
+		Intel: fi, KEV: true, EPSS: true}
+	c.Inventorier = Inventorier{
+		Docker: &fakeDocker{containers: []docker.Container{{Name: "blog", ImageID: "sha256:blog", State: "running",
+			PublicPorts: []string{"0.0.0.0:3000->3000/tcp"}}}},
+		HostName: "srv", TmpDir: t.TempDir(),
+		ScanHost: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
+		ScanImage: func(context.Context, string) ([]inventory.Package, error) {
+			return []inventory.Package{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"}}, nil
+		},
+	}
+	if err := c.Run(ctx, KindFull); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := st.Findings(ctx, store.FindingFilter{})
+	if err != nil || len(fs) != 1 {
+		t.Fatalf("%v %v", fs, err)
+	}
+	if !fs[0].KEV || fs[0].EPSS != 0.6 || !fs[0].Exposed || fs[0].Level() != store.PriorityUrgent {
+		t.Errorf("constat : %+v", fs[0])
+	}
+	// Deuxième passage : KEV et EPSS sont frais, pas de nouvel appel.
+	if err := c.Run(ctx, KindMatch); err != nil {
+		t.Fatal(err)
+	}
+	if fi.kevCalls != 1 || fi.epssCalls != 1 {
+		t.Errorf("appels : KEV %d, EPSS %d", fi.kevCalls, fi.epssCalls)
+	}
 }

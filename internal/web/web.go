@@ -187,7 +187,7 @@ type stepDef struct{ phase, label string }
 
 var fullSteps = []stepDef{
 	{"coolify", "Coolify"}, {"host", "Hôte"}, {"images", "Images"},
-	{"osv", "Correspondance OSV"}, {"vulns", "Fiches de failles"}, {"intel", "KEV / EPSS"},
+	{"osv", "Correspondance OSV"}, {"vulns", "Analyse des résultats"}, {"intel", "KEV / EPSS"},
 }
 
 func newRunView(sc store.Scan, now time.Time) *runView {
@@ -219,7 +219,7 @@ func newRunView(sc store.Scan, now time.Time) *runView {
 	case sc.Phase == "osv":
 		v.Label = fmt.Sprintf("Interrogation d'OSV pour %d paquets", sc.Total)
 	case sc.Phase == "vulns":
-		v.Label = fmt.Sprintf("Fiches de failles : %d sur %d paquets", sc.Done, sc.Total)
+		v.Label = fmt.Sprintf("Paquets traités : %d sur %d (les fiches déjà connues ne sont pas retéléchargées)", sc.Done, sc.Total)
 	default:
 		v.Label = defs[cur].label + "…"
 	}

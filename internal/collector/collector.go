@@ -256,7 +256,9 @@ func (c *Collector) vuln(ctx context.Context, r osv.Ref, cache map[string]*osvsc
 	if err != nil {
 		return nil, err
 	}
-	if known && !r.Modified.After(mod) {
+	// La base garde les dates à la seconde, OSV les donne avec des fractions : sans
+	// arrondi, chaque fiche paraîtrait modifiée et serait retéléchargée à chaque passage.
+	if known && !r.Modified.Truncate(time.Second).After(mod) {
 		sv, err := c.Store.GetVuln(ctx, r.ID)
 		if err == nil {
 			if v, err := osv.ParseVuln([]byte(sv.Raw)); err == nil {

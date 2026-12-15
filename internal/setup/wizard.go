@@ -1,0 +1,482 @@
+package setup
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"charm.land/bubbles/v2/key"
+	"charm.land/huh/v2"
+
+	"github.com/LightInn/argonis/internal/link"
+)
+
+// ErrAborted est renvoyé quand l'utilisateur quitte l'assistant (Échap, Ctrl+C).
+var ErrAborted = errors.New("installation annulée, rien n'a été modifié")
+
+// Wizard pose les questions d'installation dans le terminal.
+type Wizard struct {
+	In    io.Reader
+	Out   io.Writer
+	D     Detected
+	Check func(ctx context.Context, url, token string) error // vérification Coolify
+}
+
+func (w Wizard) run(ctx context.Context, fields ...huh.Field) error {
+	f := huh.NewForm(huh.NewGroup(fields...)).
+		WithTheme(huh.ThemeFunc(huh.ThemeCharm)).
+		WithShowHelp(true).
+		WithKeyMap(frenchKeys()).
+		WithInput(w.In).
+		WithOutput(w.Out)
+	if err := f.RunWithContext(ctx); err != nil {
+		if errors.Is(err, huh.ErrUserAborted) {
+			return ErrAborted
+		}
+		return err
+	}
+	return nil
+}
+
+// frenchKeys traduit l'aide affichée en bas de l'écran et fait quitter avec Échap.
+func frenchKeys() *huh.KeyMap {
+	k := huh.NewDefaultKeyMap()
+	k.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc"), key.WithHelp("échap", "quitter"))
+	k.Select.Up.SetHelp("↑", "monter")
+	k.Select.Down.SetHelp("↓", "descendre")
+	k.Select.Next.SetHelp("entrée", "choisir")
+	k.Select.Submit.SetHelp("entrée", "valider")
+	k.Select.Prev.SetEnabled(false)
+	k.Select.Filter.SetEnabled(false)
+	k.Input.Next.SetHelp("entrée", "valider")
+	k.Input.Submit.SetHelp("entrée", "valider")
+	k.Input.Prev.SetEnabled(false)
+	k.Input.AcceptSuggestion.SetEnabled(false)
+	return k
+}
+
+func (w Wizard) choose(ctx context.Context, title, desc string, value *string, opts ...huh.Option[string]) error {
+	if err := w.run(ctx, huh.NewSelect[string]().Title(title).Description(desc).Options(opts...).Value(value)); err != nil {
+		return err
+	}
+	for _, o := range opts {
+		if o.Value == *value {
+			answer := o.Key
+			if i := strings.IndexAny(answer, ":,("); i > 0 {
+				answer = strings.TrimSpace(answer[:i])
+			}
+			w.done(title, answer)
+		}
+	}
+	return nil
+}
+
+// recap donne le libellé court de chaque question dans la liste des réponses.
+var recap = map[string]string{
+	"Quel rôle pour cette machine ?":                    "Rôle",
+	"Nom de cette machine dans le dashboard":            "Nom",
+	"Relier Argonis à Coolify ?":                        "Coolify",
+	"Adresse de Coolify":                                "Adresse de Coolify",
+	"Jeton d'API Coolify":                               "Jeton Coolify",
+	"Accès au dashboard":                                "Dashboard",
+	"Mot de passe du dashboard":                         "Mot de passe",
+	"D'autres machines vont-elles rejoindre celle-ci ?": "Secondaires",
+	"Activer l'accès pour l'application desktop ?":      "Application desktop",
+	"Adresse de cette machine vue des autres":           "Adresse",
+	"Adresse (IP ou nom de domaine)":                    "Adresse",
+	"Jeton d'ajout":                                     "Jeton d'ajout",
+	"Adresse du principal":                              "Principal",
+	"Coolify":                                           "Coolify",
+}
+
+// done garde à l'écran la réponse donnée, l'assistant effaçant chaque question.
+func (w Wizard) done(title, answer string) {
+	label, ok := recap[title]
+	if !ok {
+		return
+	}
+	fmt.Fprintf(w.Out, "  \x1b[32m✓\x1b[0m %-20s \x1b[1m%s\x1b[0m\n", label, answer)
+}
+
+func (w Wizard) input(ctx context.Context, in *huh.Input, title string, value *string, secret bool) error {
+	in.Title(title).Value(value)
+	if secret {
+		in.EchoMode(huh.EchoModePassword)
+	}
+	if err := w.run(ctx, in); err != nil {
+		return err
+	}
+	*value = strings.TrimSpace(*value)
+	shown := *value
+	if secret {
+		shown = "••••••••"
+	}
+	w.done(title, shown)
+	return nil
+}
+
+func (w Wizard) yesNo(ctx context.Context, title, desc string, value *bool, yes, no string) error {
+	v := "non"
+	if *value {
+		v = "oui"
+	}
+	if err := w.choose(ctx, title, desc, &v, huh.NewOption(yes, "oui"), huh.NewOption(no, "non")); err != nil {
+		return err
+	}
+	*value = v == "oui"
+	return nil
+}
+
+// Ask remplit le plan. Rien n'est écrit sur la machine.
+func (w Wizard) Ask(ctx context.Context, p *Plan) error {
+	cur := w.D.Current
+	fmt.Fprintln(w.Out, "\n  Argonis : installation\n  Flèches pour choisir, Entrée pour valider, Échap pour quitter sans rien modifier.")
+
+	if w.D.Existing != "" {
+		role := "principal"
+		if w.D.Existing == Secondary {
+			role = "secondaire"
+		}
+		action := "keep"
+		if err := w.choose(ctx, "Argonis est déjà installé ici ("+role+").", "Que voulez-vous faire ?", &action,
+			huh.NewOption("Mettre à jour, en gardant la configuration", "keep"),
+			huh.NewOption("Reconfigurer (l'ancienne configuration est gardée en .bak)", "reconfigure"),
+			huh.NewOption("Quitter", "quit")); err != nil {
+			return err
+		}
+		switch action {
+		case "quit":
+			return ErrAborted
+		case "keep":
+			p.Role, p.Keep = w.D.Existing, true
+			return nil
+		}
+	}
+
+	p.Role = Primary
+	if w.D.Existing == Secondary || cur["ARGONIS_PRIMARY_URL"] != "" {
+		p.Role = Secondary
+	}
+	if err := w.choose(ctx, "Quel rôle pour cette machine ?",
+		"Le principal garde la base et le dashboard. Un secondaire envoie son inventaire au principal.", &p.Role,
+		huh.NewOption("Principal : dashboard, base et collecteur (première machine)", Primary),
+		huh.NewOption("Secondaire : rejoindre un principal existant", Secondary)); err != nil {
+		return err
+	}
+
+	p.NodeName = first(cur["ARGONIS_NODE_NAME"], w.D.Hostname)
+	if err := w.input(ctx, huh.NewInput().Validate(func(s string) error {
+		if !ValidNodeName(strings.TrimSpace(s)) {
+			return errors.New("lettres, chiffres, . _ - uniquement (64 caractères au plus)")
+		}
+		return nil
+	}), "Nom de cette machine dans le dashboard", &p.NodeName, false); err != nil {
+		return err
+	}
+	p.Docker = w.D.Docker
+
+	if p.Role == Secondary {
+		if err := w.askJoin(ctx, p); err != nil {
+			return err
+		}
+	} else if err := w.askPrimary(ctx, p); err != nil {
+		return err
+	}
+	return w.confirm(ctx, *p)
+}
+
+func (w Wizard) askJoin(ctx context.Context, p *Plan) error {
+	if err := w.input(ctx, huh.NewInput().
+		Description("Sur le principal : bouton « Ajouter une machine » du dashboard, ou sudo argonis token.").
+		Placeholder("argonis1.…").Validate(func(s string) error {
+		_, err := link.ParseToken(s)
+		return err
+	}), "Jeton d'ajout", &p.JoinToken, true); err != nil {
+		return err
+	}
+	if TokenURL(p.JoinToken) != "" {
+		return nil
+	}
+	p.JoinURL = w.D.Current["ARGONIS_PRIMARY_URL"]
+	return w.input(ctx, huh.NewInput().
+		Description("Ce jeton ne la contient pas. Exemple : https://vps1.exemple.org:8485").
+		Validate(func(s string) error {
+			if !strings.HasPrefix(strings.TrimSpace(s), "https://") {
+				return errors.New("l'adresse doit commencer par https://")
+			}
+			return nil
+		}), "Adresse du principal", &p.JoinURL, false)
+}
+
+func (w Wizard) askPrimary(ctx context.Context, p *Plan) error {
+	cur := w.D.Current
+	if err := w.askCoolify(ctx, p); err != nil {
+		return err
+	}
+
+	// Dashboard
+	access := "local"
+	if l := cur["ARGONIS_LISTEN"]; l != "" && !strings.HasPrefix(l, "127.0.0.1:") {
+		access = "network"
+	}
+	if err := w.choose(ctx, "Accès au dashboard",
+		"Le dashboard est en HTTP simple : sur le réseau, réservez-le à un VPN ou mettez-le derrière un proxy HTTPS.", &access,
+		huh.NewOption("Local uniquement, par tunnel SSH (recommandé)", "local"),
+		huh.NewOption("Sur le réseau, protégé par mot de passe", "network")); err != nil {
+		return err
+	}
+	p.Listen = "127.0.0.1:" + DashboardPort
+	if access == "network" {
+		p.Listen = "0.0.0.0:" + DashboardPort
+		how := "generate"
+		if cur["ARGONIS_PASSWORD"] != "" {
+			how = "keep"
+		}
+		opts := []huh.Option[string]{
+			huh.NewOption("En générer un (affiché à la fin)", "generate"),
+			huh.NewOption("Choisir le mien", "own"),
+		}
+		if cur["ARGONIS_PASSWORD"] != "" {
+			opts = append([]huh.Option[string]{huh.NewOption("Garder le mot de passe actuel", "keep")}, opts...)
+		}
+		if err := w.choose(ctx, "Mot de passe du dashboard", "Utilisateur : argonis", &how, opts...); err != nil {
+			return err
+		}
+		switch how {
+		case "keep":
+			p.Password = cur["ARGONIS_PASSWORD"]
+		case "generate":
+			p.Password = GeneratePassword()
+		default:
+			if err := w.input(ctx, huh.NewInput().Validate(func(s string) error {
+				if len(s) < 12 {
+					return errors.New("12 caractères au moins")
+				}
+				if strings.ContainsAny(s, "\n\r\"' ") {
+					return errors.New("ni espace ni guillemet")
+				}
+				return nil
+			}), "Mot de passe", &p.Password, true); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Cluster et application desktop
+	p.Ingest = cur["ARGONIS_INGEST_LISTEN"] != ""
+	if err := w.yesNo(ctx, "D'autres machines vont-elles rejoindre celle-ci ?",
+		"Par exemple le 2e serveur d'un cluster Coolify. Ouvre le port "+IngestPort+" (TLS 1.3, certificat épinglé, requêtes signées).",
+		&p.Ingest, "Oui, accueillir des secondaires", "Non, une seule machine"); err != nil {
+		return err
+	}
+	p.API = cur["ARGONIS_API_LISTEN"] != ""
+	if err := w.yesNo(ctx, "Activer l'accès pour l'application desktop ?",
+		"Appairage par QR code, lecture seule. Ouvre le port "+APIPort+".",
+		&p.API, "Oui", "Non, pas pour l'instant"); err != nil {
+		return err
+	}
+	if p.Ingest || p.API {
+		return w.askAddress(ctx, p)
+	}
+	return nil
+}
+
+func (w Wizard) askCoolify(ctx context.Context, p *Plan) error {
+	cur := w.D.Current
+	mode := "none"
+	var opts []huh.Option[string]
+	if w.D.CoolifyURL != "" {
+		mode = "detected"
+		opts = append(opts, huh.NewOption("Oui, Coolify détecté sur "+w.D.CoolifyURL, "detected"))
+	}
+	if cur["ARGONIS_COOLIFY_URL"] != "" && cur["ARGONIS_COOLIFY_URL"] != w.D.CoolifyURL {
+		mode = "current"
+		opts = append([]huh.Option[string]{huh.NewOption("Oui, garder "+cur["ARGONIS_COOLIFY_URL"], "current")}, opts...)
+	}
+	opts = append(opts, huh.NewOption("Oui, saisir son adresse", "other"), huh.NewOption("Non, pas de Coolify", "none"))
+	if err := w.choose(ctx, "Relier Argonis à Coolify ?",
+		"Les failles sont alors rangées par application, projet et environnement Coolify.", &mode, opts...); err != nil {
+		return err
+	}
+	switch mode {
+	case "none":
+		return nil
+	case "detected":
+		p.CoolifyURL = w.D.CoolifyURL
+	case "current":
+		p.CoolifyURL = cur["ARGONIS_COOLIFY_URL"]
+	default:
+		p.CoolifyURL = "http://127.0.0.1:8000"
+		if err := w.input(ctx, huh.NewInput().Validate(func(s string) error {
+			s = strings.TrimSpace(s)
+			if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
+				return errors.New("l'adresse doit commencer par http:// ou https://")
+			}
+			return nil
+		}), "Adresse de Coolify", &p.CoolifyURL, false); err != nil {
+			return err
+		}
+	}
+	p.CoolifyURL = strings.TrimRight(strings.TrimSpace(p.CoolifyURL), "/")
+	p.CoolifyToken = cur["ARGONIS_COOLIFY_TOKEN"]
+	for {
+		if err := w.input(ctx, huh.NewInput().
+			Description("Coolify > Keys & Tokens > API tokens, permission « read » suffit. Il reste sur cette machine (fichier 0600).").
+			Validate(func(s string) error {
+				if strings.TrimSpace(s) == "" {
+					return errors.New("collez le jeton")
+				}
+				return nil
+			}), "Jeton d'API Coolify", &p.CoolifyToken, true); err != nil {
+			return err
+		}
+		if w.Check == nil {
+			return nil
+		}
+		err := w.Check(ctx, p.CoolifyURL, p.CoolifyToken)
+		if err == nil {
+			w.done("Coolify", "connecté, jeton accepté")
+			return nil
+		}
+		next := "retry"
+		if err := w.choose(ctx, "Vérification de Coolify impossible", err.Error(), &next,
+			huh.NewOption("Ressaisir le jeton", "retry"),
+			huh.NewOption("Garder quand même", "keep"),
+			huh.NewOption("Continuer sans Coolify", "none")); err != nil {
+			return err
+		}
+		switch next {
+		case "keep":
+			return nil
+		case "none":
+			p.CoolifyURL, p.CoolifyToken = "", ""
+			return nil
+		}
+		p.CoolifyToken = ""
+	}
+}
+
+func (w Wizard) askAddress(ctx context.Context, p *Plan) error {
+	cur := w.D.Current["ARGONIS_PUBLIC_URL"]
+	if cur == "" {
+		cur = w.D.Current["ARGONIS_API_URL"]
+	}
+	if cur != "" {
+		cur = strings.TrimPrefix(cur, "https://")
+		if i := strings.LastIndex(cur, ":"); i > 0 {
+			cur = strings.Trim(cur[:i], "[]")
+		}
+	}
+	var opts []huh.Option[string]
+	seen := map[string]bool{}
+	for _, a := range append([]string{cur}, w.D.Addresses...) {
+		if a != "" && !seen[a] {
+			seen[a] = true
+			opts = append(opts, huh.NewOption(a, a))
+		}
+	}
+	opts = append(opts, huh.NewOption("Autre (nom de domaine…)", ""))
+	p.Address = cur
+	if p.Address == "" && len(w.D.Addresses) > 0 {
+		p.Address = w.D.Addresses[0]
+	}
+	if err := w.choose(ctx, "Adresse de cette machine vue des autres",
+		"Mise dans le jeton d'ajout et le QR code. Pensez au pare-feu : ports "+IngestPort+" et "+APIPort+".",
+		&p.Address, opts...); err != nil {
+		return err
+	}
+	if p.Address != "" {
+		return nil
+	}
+	return w.input(ctx, huh.NewInput().Placeholder("vps1.exemple.org").Validate(func(s string) error {
+		s = strings.TrimSpace(s)
+		if s == "" || strings.ContainsAny(s, "/ \"'") {
+			return errors.New("une IP ou un nom, sans https:// ni port")
+		}
+		return nil
+	}), "Adresse (IP ou nom de domaine)", &p.Address, false)
+}
+
+func (w Wizard) confirm(ctx context.Context, p Plan) error {
+	ok := true
+	if err := w.yesNo(ctx, "Récapitulatif", Summary(p, w.D), &ok, "Installer", "Annuler"); err != nil {
+		return err
+	}
+	if !ok {
+		return ErrAborted
+	}
+	return nil
+}
+
+// Summary résume le plan avant installation.
+func Summary(p Plan, d Detected) string {
+	var b strings.Builder
+	line := func(k, v string) { fmt.Fprintf(&b, "%-22s %s\n", k, v) }
+	if p.Role == Secondary {
+		line("Rôle", "secondaire")
+		line("Machine", p.NodeName)
+		line("Principal", first(p.JoinURL, TokenURL(p.JoinToken)))
+	} else {
+		line("Rôle", "principal")
+		line("Machine", p.NodeName)
+		line("Coolify", first(p.CoolifyURL, "non"))
+		dash := "local (tunnel SSH), port " + DashboardPort
+		if !strings.HasPrefix(p.Listen, "127.0.0.1:") {
+			dash = "réseau, port " + DashboardPort + ", mot de passe"
+		}
+		line("Dashboard", dash)
+		line("Secondaires", yes(p.Ingest, p.PublicURL()))
+		line("Application desktop", yes(p.API, p.APIURL()))
+	}
+	docker := "oui"
+	if !p.Docker {
+		docker = "non détecté (hôte seul)"
+	}
+	line("Docker", docker)
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func yes(on bool, detail string) string {
+	if on {
+		return "oui, " + detail
+	}
+	return "non"
+}
+
+func first(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// GeneratePassword renvoie un mot de passe aléatoire de 24 caractères.
+func GeneratePassword() string {
+	b := make([]byte, 18)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// Defaults remplit un plan sans questions (installation non interactive).
+func Defaults(d Detected, role string) Plan {
+	cur := d.Current
+	p := Plan{
+		Role:       role,
+		NodeName:   first(cur["ARGONIS_NODE_NAME"], d.Hostname),
+		Docker:     d.Docker,
+		Listen:     first(cur["ARGONIS_LISTEN"], "127.0.0.1:"+DashboardPort),
+		Password:   cur["ARGONIS_PASSWORD"],
+		CoolifyURL: cur["ARGONIS_COOLIFY_URL"],
+	}
+	p.CoolifyToken = cur["ARGONIS_COOLIFY_TOKEN"]
+	if p.CoolifyToken == "" {
+		p.CoolifyURL = ""
+	}
+	return p
+}

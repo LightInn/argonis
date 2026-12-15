@@ -135,9 +135,11 @@ func Open(path string) (*Store, error) {
 	// SQLite crée la base en 0644 et donne ses droits aux fichiers -wal et -shm.
 	// On la crée nous-mêmes en 0660 (moins l'umask) pour que le dashboard, du groupe
 	// argonis, puisse écrire ses demandes d'analyse.
-	if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o660); err == nil {
+	// Chmod explicite : une commande lancée à la main (umask 022) ne doit pas la créer en 0640.
+	if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o660); err == nil {
+		_ = f.Chmod(0o660)
 		f.Close()
-	} else if !os.IsPermission(err) {
+	} else if !os.IsExist(err) && !os.IsPermission(err) {
 		return nil, fmt.Errorf("store: %w", err)
 	}
 	dsn := "file:" + path + "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"

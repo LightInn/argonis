@@ -129,30 +129,47 @@ func ClientTLS(pin string) *tls.Config {
 
 const tokenPrefix = "argonis1."
 
-// Token est le jeton collé sur le secondaire : empreinte du certificat + secret.
+// Token est le jeton collé sur le secondaire : empreinte du certificat, secret et,
+// depuis v0.2, adresse du lien du principal pour qu'un seul copier-coller suffise.
 type Token struct {
 	Pin    string // hexadécimal
 	Secret string
+	URL    string // facultatif : https://principal:8485
 }
 
 // String encode le jeton.
 func (t Token) String() string {
 	pin, _ := hex.DecodeString(t.Pin)
-	return tokenPrefix + base64.RawURLEncoding.EncodeToString(pin) + "." + t.Secret
+	s := tokenPrefix + base64.RawURLEncoding.EncodeToString(pin) + "." + t.Secret
+	if t.URL != "" {
+		s += "." + base64.RawURLEncoding.EncodeToString([]byte(t.URL))
+	}
+	return s
 }
 
-// ParseToken décode un jeton.
+// ParseToken décode un jeton, avec ou sans adresse du principal.
 func ParseToken(s string) (Token, error) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(s), tokenPrefix)
 	if !ok {
 		return Token{}, errors.New("jeton invalide : il doit commencer par " + tokenPrefix)
 	}
-	pin64, secret, ok := strings.Cut(rest, ".")
-	pin, err := base64.RawURLEncoding.DecodeString(pin64)
-	if !ok || err != nil || len(pin) != sha256.Size || secret == "" {
+	parts := strings.Split(rest, ".")
+	if len(parts) != 2 && len(parts) != 3 {
 		return Token{}, errors.New("jeton invalide")
 	}
-	return Token{Pin: hex.EncodeToString(pin), Secret: secret}, nil
+	pin, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil || len(pin) != sha256.Size || parts[1] == "" {
+		return Token{}, errors.New("jeton invalide")
+	}
+	t := Token{Pin: hex.EncodeToString(pin), Secret: parts[1]}
+	if len(parts) == 3 {
+		u, err := base64.RawURLEncoding.DecodeString(parts[2])
+		if err != nil || !strings.HasPrefix(string(u), "https://") || len(u) > 512 {
+			return Token{}, errors.New("jeton invalide : adresse du principal illisible")
+		}
+		t.URL = string(u)
+	}
+	return t, nil
 }
 
 // ---- Clé de la machine et signature des requêtes ----

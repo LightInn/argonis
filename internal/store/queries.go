@@ -4,11 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
-
-	"github.com/LightInn/argonis/internal/relevance"
 )
 
 const severityOrder = `CASE v.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END`
@@ -45,8 +42,6 @@ type TargetSummary struct {
 	Target
 	Packages    int
 	Counts      Counts
-	Relevant    Counts // failles pertinentes seulement (voir internal/relevance)
-	Noise       int    // failles probablement non atteignables ou non utilisées
 	SourceError string
 	ScannedAt   time.Time
 }
@@ -54,12 +49,9 @@ type TargetSummary struct {
 // Overview regroupe les chiffres de la page d'accueil.
 type Overview struct {
 	Counts    Counts // par couple (cible, faille)
-	Relevant  Counts // idem, failles pertinentes seulement
-	Noise     int    // failles probablement non atteignables ou non utilisées
 	Targets   []TargetSummary
 	Packages  int
 	Urgent    int // constats de priorité urgente
-	UrgentRelevant int // dont ceux jugés pertinents
 	Exploited int // constats dans le catalogue KEV
 	Dismissed int // constats écartés (faux positifs, risques acceptés, reports)
 	Feeds     map[string]Feed
@@ -92,63 +84,19 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 		o.Counts.Unknown += t.Counts.Unknown
 		o.Counts.Fixable += t.Counts.Fixable
 	}
-	all, err := s.Findings(ctx, FindingFilter{Limit: 1 << 30})
+	urgent, err := s.Findings(ctx, FindingFilter{Priority: PriorityUrgent, Limit: 100000})
 	if err != nil {
 		return o, err
 	}
-	rel := map[string]*[2]map[string]string{} // cible → (sévérité par faille, niveau par faille)
-	for _, f := range all {
-		if f.Priority >= MinPriority(PriorityUrgent) {
-			o.Urgent++
-			if f.Relevance == relevance.Relevant {
-				o.UrgentRelevant++
-			}
-		}
-		if f.KEV {
-			o.Exploited++
-		}
-		r := rel[f.TargetID]
-		if r == nil {
-			r = &[2]map[string]string{{}, {}}
-			rel[f.TargetID] = r
-		}
-		r[0][f.VulnID] = f.Severity
-		// Une faille présente sur plusieurs paquets d'une cible compte comme pertinente
-		// dès qu'un seul de ces paquets l'est.
-		if prev, ok := r[1][f.VulnID]; !ok || relevance.Rank(f.Relevance) < relevance.Rank(prev) {
-			r[1][f.VulnID] = f.Relevance
-		}
-	}
-	fixable, err := s.fixableVulns(ctx)
+	kev, err := s.Findings(ctx, FindingFilter{KEVOnly: true, Limit: 100000})
 	if err != nil {
 		return o, err
 	}
-	for i := range o.Targets {
-		t := &o.Targets[i]
-		r := rel[t.ID]
-		if r == nil {
-			continue
-		}
-		for vid, lvl := range r[1] {
-			if relevance.Noise(lvl) {
-				t.Noise++
-				continue
-			}
-			t.Relevant.add(r[0][vid], fixable[t.ID+"\x00"+vid], 1)
-		}
-		o.Noise += t.Noise
-		o.Relevant.Critical += t.Relevant.Critical
-		o.Relevant.High += t.Relevant.High
-		o.Relevant.Medium += t.Relevant.Medium
-		o.Relevant.Low += t.Relevant.Low
-		o.Relevant.Unknown += t.Relevant.Unknown
-		o.Relevant.Fixable += t.Relevant.Fixable
-	}
-	dismissed, err := s.Findings(ctx, FindingFilter{Dismissed: true, Limit: 1 << 30})
+	dismissed, err := s.Findings(ctx, FindingFilter{Dismissed: true, Limit: 100000})
 	if err != nil {
 		return o, err
 	}
-	o.Dismissed = len(dismissed)
+	o.Urgent, o.Exploited, o.Dismissed = len(urgent), len(kev), len(dismissed)
 	o.Feeds, err = s.Feeds(ctx)
 	return o, err
 }
@@ -245,18 +193,7 @@ type Finding struct {
 	Status         string  // suivi : open, in_progress, postponed, accepted, false_positive
 	Note           string  // justification du statut
 	Until          time.Time
-
-	EPSSKnown bool                 // un score EPSS existe (0 sinon : inconnu)
-	Published time.Time            // date de publication de la faille
-	Relevance string               // pertinente, probablement non atteignable ou non utilisée (voir internal/relevance)
-	Reasons   []relevance.Reason   // pourquoi
 }
-
-// RelevanceLabel renvoie le libellé du niveau de pertinence.
-func (f Finding) RelevanceLabel() string { return relevance.Label(f.Relevance) }
-
-// Noisy indique un constat que la pertinence range hors de la liste par défaut.
-func (f Finding) Noisy() bool { return relevance.Noise(f.Relevance) }
 
 // StatusLabel renvoie le libellé du statut de suivi.
 func (f Finding) StatusLabel() string { return StatusLabel(f.Status) }
@@ -280,10 +217,7 @@ type FindingFilter struct {
 	Priority    string // niveau minimal : urgent, haute, moyenne
 	Dismissed   bool   // constats écartés seulement (faux positifs, risques acceptés, reports)
 	All         bool   // écartés compris
-	// Relevance restreint par pertinence : "" (tous), "relevant", "noise" (non atteignables
-	// ou non utilisés), "unlikely" ou "unused".
-	Relevance string
-	Limit     int
+	Limit       int
 }
 
 // Findings liste les constats, les plus graves d'abord.

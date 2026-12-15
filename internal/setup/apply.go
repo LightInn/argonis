@@ -47,6 +47,8 @@ type Plan struct {
 	Address      string // IP ou nom de cette machine vu des autres
 	Ingest       bool   // accueillir des secondaires
 	API          bool   // application desktop
+	Webhooks     string // destinations des alertes
+	NotifyMin    string // seuil des alertes
 
 	// Secondaire
 	JoinToken string
@@ -77,7 +79,7 @@ func (p Plan) Validate() error {
 	if !ValidNodeName(p.NodeName) {
 		return fmt.Errorf("nom de machine invalide : %q (lettres, chiffres, . _ -)", p.NodeName)
 	}
-	for _, v := range []string{p.CoolifyURL, p.CoolifyToken, p.Password, p.Address, p.JoinToken, p.JoinURL, p.Listen} {
+	for _, v := range []string{p.CoolifyURL, p.CoolifyToken, p.Password, p.Address, p.JoinToken, p.JoinURL, p.Listen, p.Webhooks} {
 		if strings.ContainsAny(v, "\n\r\"'") {
 			return errors.New("valeur invalide : retours à la ligne et guillemets interdits")
 		}
@@ -168,6 +170,8 @@ func applyPrimary(sys Sys, p Plan) error {
 			"ARGONIS_COOLIFY_URL":   strings.TrimRight(p.CoolifyURL, "/"),
 			"ARGONIS_COOLIFY_TOKEN": p.CoolifyToken,
 			"ARGONIS_DOCKER":        fmt.Sprint(p.Docker),
+			"ARGONIS_WEBHOOKS":      p.Webhooks,
+			"ARGONIS_NOTIFY_MIN":    first(p.NotifyMin, "urgent"),
 		}},
 		{"web.env", 0o640, "argonis", map[string]string{
 			"ARGONIS_PASSWORD": p.Password,

@@ -2,16 +2,18 @@
 
 Un binaire Go, installé sur chaque machine, qui dit quelles failles touchent les machines et leurs conteneurs, sur quelle application Coolify, et si un correctif existe.
 
-Cette version couvre les étapes 1 et 4 de la feuille de route, plus la partie légère de l'étape 2 :
+Cette version couvre les étapes 1, 3, 4 et 5 de la feuille de route, plus la partie légère de l'étape 2 :
 
 - **Inventaire** avec [OSV-SCALIBR](https://github.com/google/osv-scalibr) : paquets de l'hôte (dpkg, apk, rpm, pacman) et contenu de chaque image Docker en service (paquets système, lockfiles et dépendances npm, Python, Go, Java…).
 - **Correspondance** avec [OSV.dev](https://osv.dev) : failles, sévérité (CVSS, sinon niveau déclaré par la base), CVE liées, plus petite version corrigée.
 - **Coolify** : les conteneurs sont rattachés à leur application, service ou base de données, avec le projet, le domaine et le dépôt git, par l'API Coolify.
 - **Dashboard** : HTML rendu par le serveur et htmx ; vue d'ensemble par sévérité, liste par cible, recherche, filtre « correctif disponible », fiche de chaque faille, bouton « Analyser maintenant ».
+- **Priorisation** : chaque constat reçoit un score de 0 à 100 qui combine la gravité CVSS, l'exploitation réelle ([catalogue KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) de la CISA), la probabilité d'exploitation ([EPSS](https://www.first.org/epss/)) et l'exposition (port public ou domaine Coolify).
+- **Alertes** vers Discord, Slack, ntfy ou un webhook JSON : un message par analyse, chaque faille signalée une seule fois.
 - **Plusieurs machines**, à la manière de K3s : un **principal** (base, correspondance, dashboard) et des **secondaires** qui inventorient leur machine et l'envoient. Idéal pour un cluster Coolify réparti sur plusieurs VPS.
 - **SQLite** en Go pur, planification interne, aucune dépendance externe à installer.
 
-Pas encore fait : MCP, KEV et EPSS, alertes par webhook, lockfiles du commit déployé, topologie.
+Pas encore fait : MCP, cycle de vie des failles (faux positifs, report), lockfiles du commit déployé, topologie.
 
 ## Fonctionnement
 
@@ -160,6 +162,11 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_COOLIFY_URL` | vide | instance Coolify |
 | `ARGONIS_COOLIFY_TOKEN` / `ARGONIS_COOLIFY_TOKEN_FILE` | vide | jeton d'API Coolify (lecture) |
 | `ARGONIS_DOCKER` | `true` | inventaire des conteneurs |
+| `ARGONIS_WEBHOOKS` | vide | destinations des alertes, séparées par des espaces (`discord:`, `slack:`, `ntfy:`, `json:` facultatifs) — dans `collector.env` |
+| `ARGONIS_NOTIFY_MIN` | `urgent` | seuil des alertes : `urgent`, `haute`, `moyenne` |
+| `ARGONIS_DASHBOARD_URL` | vide | lien ajouté aux alertes |
+| `ARGONIS_KEV_URL` | miroir GitHub de la CISA | catalogue KEV ; `off` pour désactiver |
+| `ARGONIS_EPSS_URL` | `https://api.first.org/data/v1/epss` | scores EPSS ; `off` pour désactiver |
 | `ARGONIS_HOST_ROOT` | `/` | racine du système à inventorier |
 | `ARGONIS_TMP_DIR` | `/var/lib/argonis/tmp` | export temporaire des images (prévoir la taille de la plus grosse image) |
 | `ARGONIS_OSV_URL` | `https://api.osv.dev` | API OSV |
@@ -181,6 +188,7 @@ argonis node revoke <nom>       # révoque une machine
 argonis device pair             # QR code d'appairage dans le terminal
 argonis device list             # appareils appairés
 argonis device approve|revoke <id>
+argonis notify test             # message de test vers chaque destination d'alerte
 
 # Secondaire
 argonis secondary join --token argonis1.… [--join https://vps1:8485] [--name vps2]
@@ -197,12 +205,31 @@ Journaux : `journalctl -u argonis-collector -f`, `journalctl -u argonis-web -f`,
 
 Mise à niveau depuis la v0.1 : la base est migrée automatiquement ; l'inventaire repart de zéro à la première analyse (les cibles sont désormais rattachées à une machine).
 
+## Priorisation et alertes
+
+![Constats triés par priorité](docs/priorite.png)
+
+Les constats sont triés par **priorité** (0 à 100) :
+
+| Signal | Points |
+|---|---|
+| Gravité CVSS × 4 (à défaut de score, une valeur selon le niveau) | jusqu'à 40 |
+| Faille du catalogue **KEV** : exploitée en conditions réelles | +30 |
+| **EPSS** : probabilité d'exploitation dans les 30 jours (plein à 50 %) | jusqu'à +20 |
+| Cible **exposée** : port public ou domaine Coolify | +10 |
+
+Niveaux : **urgent** à partir de 70, **haute** à 50, **moyenne** à 30, **basse** en dessous. Une faille critique sur une base interne passe ainsi après une faille haute exploitée sur une application publique. Les filtres « priorité » et « exploitées (KEV) » du dashboard s'appuient dessus.
+
+Le catalogue KEV (lu sur le [miroir GitHub officiel de la CISA](https://github.com/cisagov/kev-data)) et les scores EPSS des CVE présentes sont actualisés une fois par jour par le collecteur. Une source injoignable est signalée dans le dashboard sans bloquer l'analyse.
+
+**Alertes** : l'assistant (`sudo argonis setup`) demande où les envoyer et envoie un message de test. À la main : `ARGONIS_WEBHOOKS` dans `/etc/argonis/collector.env`, puis `sudo systemctl restart argonis-collector` et `sudo argonis notify test`. Après chaque analyse, chaque destination reçoit **un seul message** listant les nouvelles failles au-dessus du seuil (10 au plus, puis « et N autres »). Une faille n'est signalée qu'une fois par destination, sauf si sa priorité monte d'un niveau (par exemple quand elle entre dans le catalogue KEV). Une destination en panne est réessayée à l'analyse suivante.
+
 ## Lire les résultats
 
 - Une faille est comptée une fois par cible, même si plusieurs paquets la portent.
 - **Corrigé en** donne la plus petite version corrigée au-dessus de celle installée. « pas encore » : aucun correctif publié, ou la base ne le précise pas.
 - Pour les paquets Debian et Ubuntu, le nom affiché est le **paquet source** (par exemple `openssl` pour `libssl3`), car c'est ainsi qu'OSV les référence. La correction passe en général par une nouvelle image de base ou un `apt upgrade`.
-- « exposé » signale les ports publiés sur l'hôte. Les applications servies par le proxy de Coolify n'en ont pas ; leur exposition sera détectée à l'étape 3.
+- « exposée » signale une cible joignable de l'extérieur : un port publié sur une autre adresse que `127.0.0.1`, ou un domaine déclaré dans Coolify (applications servies par son proxy).
 - Ne rien trouver ne prouve pas qu'on est à l'abri : OSV ne couvre que les failles publiées, et certains binaires copiés à la main échappent à l'inventaire.
 
 ## Développement

@@ -74,6 +74,8 @@ type Summary struct {
 	Version     string    `json:"version"`
 	GeneratedAt time.Time `json:"generated_at"`
 	Counts      Counts    `json:"counts"`
+	Urgent      int       `json:"urgent"`    // constats de priorité urgente
+	Exploited   int       `json:"exploited"` // constats dans le catalogue KEV
 	LastScan    *Scan     `json:"last_scan,omitempty"`
 	Nodes       []Node    `json:"nodes"`
 	Targets     []Target  `json:"targets"`
@@ -96,6 +98,12 @@ type Finding struct {
 	Score          float64   `json:"score"`
 	Fixed          string    `json:"fixed"`
 	FirstSeen      time.Time `json:"first_seen"`
+	Priority       int       `json:"priority"`       // 0 à 100
+	Level          string    `json:"priority_level"` // urgent, haute, moyenne, basse
+	KEV            bool      `json:"kev"`
+	Ransomware     bool      `json:"ransomware"`
+	EPSS           float64   `json:"epss"`
+	Exposed        bool      `json:"exposed"`
 }
 
 // Vuln est la fiche d'une faille.
@@ -137,7 +145,7 @@ func (s *Server) summary(ctx context.Context, w http.ResponseWriter, _ *http.Req
 	}
 	now := time.Now()
 	out := Summary{Instance: s.Instance, Version: s.Version, GeneratedAt: now.UTC(), Counts: countsOf(ov.Counts),
-		Nodes: []Node{}, Targets: []Target{}}
+		Urgent: ov.Urgent, Exploited: ov.Exploited, Nodes: []Node{}, Targets: []Target{}}
 	for _, sc := range scans {
 		if sc.Status != "running" {
 			out.LastScan = &Scan{Kind: sc.Kind, Status: sc.Status, FinishedAt: sc.FinishedAt.UTC(), Message: sc.Message}
@@ -164,7 +172,8 @@ func findingsOf(fs []store.Finding) []Finding {
 	for _, f := range fs {
 		out = append(out, Finding{TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
 			CoolifyProject: f.CoolifyProject, Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, VulnID: f.VulnID,
-			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC()})
+			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
+			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed})
 	}
 	return out
 }
@@ -176,7 +185,13 @@ func (s *Server) findings(ctx context.Context, w http.ResponseWriter, r *http.Re
 		Severity:    strings.ToUpper(q.Get("severity")),
 		Query:       q.Get("q"),
 		FixableOnly: q.Get("fixable") == "1",
+		KEVOnly:     q.Get("kev") == "1",
+		Priority:    q.Get("priority"),
 		Limit:       min(atoiDefault(q.Get("limit"), 500), 5000),
+	}
+	if f.Priority != "" && store.MinPriority(f.Priority) == 0 {
+		fail(w, http.StatusBadRequest, CodeInvalid, "priorité inconnue (urgent, haute, moyenne)")
+		return
 	}
 	if f.Severity != "" && osv.SeverityRank(f.Severity) >= len(osv.Severities) {
 		fail(w, http.StatusBadRequest, CodeInvalid, "sévérité inconnue")

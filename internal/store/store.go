@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS targets (
 	coolify_fqdn TEXT NOT NULL DEFAULT '',
 	coolify_git TEXT NOT NULL DEFAULT '',
 	platform INTEGER NOT NULL DEFAULT 0,
+	exposed INTEGER NOT NULL DEFAULT 0,
 	present INTEGER NOT NULL DEFAULT 1,
 	last_seen TEXT NOT NULL
 );
@@ -148,7 +149,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
-	if _, err := db.Exec(schema + devicesSchema); err != nil {
+	if _, err := db.Exec(schema + devicesSchema + intelSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store: création du schéma: %w", err)
 	}
@@ -189,6 +190,16 @@ func migrate(db *sql.DB) error {
 		if _, err := db.Exec(`ALTER TABLE scan_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'full'`); err != nil {
 			return err
 		}
+	}
+	if ok, err := has("targets", "exposed"); err != nil {
+		return err
+	} else if !ok {
+		if _, err := db.Exec(`ALTER TABLE targets ADD COLUMN exposed INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	if err := backfillVulnCVEs(db); err != nil {
+		return err
 	}
 	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS targets_node ON targets(node)`)
 	return err
@@ -347,15 +358,16 @@ func (s *Store) SyncTargets(ctx context.Context, node string, targets []Target, 
 		for _, t := range targets {
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
-	coolify_project, coolify_fqdn, coolify_git, platform, present, last_seen)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+	coolify_project, coolify_fqdn, coolify_git, platform, exposed, present, last_seen)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
 ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
 	state=excluded.state, public_ports=excluded.public_ports, coolify_uuid=excluded.coolify_uuid,
 	coolify_name=excluded.coolify_name, coolify_kind=excluded.coolify_kind, coolify_project=excluded.coolify_project,
 	coolify_fqdn=excluded.coolify_fqdn, coolify_git=excluded.coolify_git, platform=excluded.platform,
-	present=1, last_seen=excluded.last_seen`,
+	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen`,
 				t.ID, node, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
-				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform, ts)
+				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform,
+				Exposed(t.PublicPorts, t.CoolifyFQDN), ts)
 			if err != nil {
 				return err
 			}
@@ -515,15 +527,20 @@ func (s *Store) VulnModified(ctx context.Context, id string) (time.Time, bool, e
 
 // UpsertVuln enregistre ou met à jour une fiche.
 func (s *Store) UpsertVuln(ctx context.Context, v Vuln) error {
-	_, err := s.db.ExecContext(ctx, `
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
 INSERT INTO vulns(id, summary, details, severity, score, cves, published, modified, refs, raw)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET summary=excluded.summary, details=excluded.details, severity=excluded.severity,
 	score=excluded.score, cves=excluded.cves, published=excluded.published, modified=excluded.modified,
 	refs=excluded.refs, raw=excluded.raw`,
-		v.ID, v.Summary, v.Details, v.Severity, v.Score, strings.Join(v.CVEs, ","), fmtTime(v.Published),
-		fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw)
-	return err
+			v.ID, v.Summary, v.Details, v.Severity, v.Score, strings.Join(v.CVEs, ","), fmtTime(v.Published),
+			fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw)
+		if err != nil {
+			return err
+		}
+		return setVulnCVEs(ctx, tx, v.ID, v.CVEs)
+	})
 }
 
 // GetVuln lit une fiche.

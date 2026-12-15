@@ -22,7 +22,9 @@ import (
 	"github.com/LightInn/argonis/internal/coolify"
 	"github.com/LightInn/argonis/internal/docker"
 	"github.com/LightInn/argonis/internal/ingest"
+	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/link"
+	"github.com/LightInn/argonis/internal/notify"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/remote"
 	"github.com/LightInn/argonis/internal/secondary"
@@ -50,6 +52,7 @@ Principal :
   argonis device pair              QR code pour appairer l'application desktop
   argonis device list              appareils appairés
   argonis device approve|revoke <id>
+  argonis notify test              message de test vers chaque destination d'alerte
 
 Secondaire :
   argonis secondary join --token argonis1.… [--join https://principal:8485] [--name nom]
@@ -79,6 +82,10 @@ func main() {
 	switch os.Args[1] {
 	case "setup", "install":
 		err = runSetup(ctx, args)
+	case "notify":
+		loadEnvFile("/etc/argonis/argonis.env")
+		loadEnvFile("/etc/argonis/collector.env")
+		err = runNotify(ctx, args)
 	case "collect":
 		err = runCollect(ctx)
 	case "serve":
@@ -149,7 +156,60 @@ func newCollector(cfg config.Config, st *store.Store) (*collector.Collector, fun
 	if cfg.CoolifyURL != "" {
 		c.Coolify = coolify.NewClient(cfg.CoolifyURL, cfg.CoolifyToken)
 	}
+	c.KEV, c.EPSS = cfg.KEVURL != "off", cfg.EPSSURL != "off"
+	if c.KEV || c.EPSS {
+		c.Intel = intel.New(strings.TrimPrefix(cfg.KEVURL, "off"), strings.TrimPrefix(cfg.EPSSURL, "off"), version)
+	}
+	n, err := newNotifier(cfg, st)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	c.Notifier = n
 	return c, cleanup, nil
+}
+
+func newNotifier(cfg config.Config, st *store.Store) (*notify.Notifier, error) {
+	hooks, err := notify.ParseHooks(cfg.Webhooks)
+	if err != nil {
+		return nil, fmt.Errorf("ARGONIS_WEBHOOKS: %w", err)
+	}
+	if len(hooks) == 0 {
+		return nil, nil
+	}
+	return &notify.Notifier{Store: st, Sender: notify.NewSender(version), Hooks: hooks, Min: cfg.NotifyMin, Link: cfg.DashboardURL}, nil
+}
+
+// runNotify envoie un message de test à chaque destination configurée.
+func runNotify(ctx context.Context, args []string) error {
+	if len(args) != 1 || args[0] != "test" {
+		return errors.New("usage : sudo argonis notify test")
+	}
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return err
+	}
+	hooks, err := notify.ParseHooks(cfg.Webhooks)
+	if err != nil {
+		return err
+	}
+	if len(hooks) == 0 {
+		return errors.New("aucune destination : définissez ARGONIS_WEBHOOKS dans /etc/argonis/collector.env (ou sudo argonis setup)")
+	}
+	s := notify.NewSender(version)
+	var failed int
+	for _, h := range hooks {
+		if err := s.Send(ctx, h, notify.Alert{Title: "Argonis : test des alertes", Test: true, Link: cfg.DashboardURL}); err != nil {
+			fmt.Printf("✗ %v\n", err)
+			failed++
+			continue
+		}
+		fmt.Printf("✓ %s\n", h.Name())
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d destination(s) en échec", failed)
+	}
+	return nil
 }
 
 func runCollect(ctx context.Context) error {

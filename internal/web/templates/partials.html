@@ -14,6 +14,13 @@
   {{end}}
 </div>{{end}}
 
+{{define "priority"}}<div class="priority-bar">
+  <a class="prio-card{{if .Urgent}} hot{{end}}" href="/?priority=urgent#findings"><b>{{.Urgent}}</b><span>à traiter en urgence</span></a>
+  <a class="prio-card{{if .Exploited}} hot{{end}}" href="/?kev=1#findings"><b>{{.Exploited}}</b><span>exploitées en vrai (KEV)</span></a>
+  <p class="muted small">Priorité = gravité CVSS, exploitation connue (KEV), probabilité d'exploitation (EPSS) et exposition.
+  {{range $name := feedNames}}{{$f := index $.Feeds $name}}{{if not $f.FetchedAt.IsZero}}{{upper $name}} à jour {{ago $f.FetchedAt}}{{else}}{{upper $name}} pas encore chargé{{end}}{{if $f.Error}} (<span class="err-text" title="{{$f.Error}}">dernier essai en échec</span>){{end}}. {{end}}</p>
+</div>{{end}}
+
 {{define "counts"}}<div class="counts">
   <a class="count sev-critical" href="/?severity=CRITICAL#findings"><b>{{.Critical}}</b><span>critiques</span></a>
   <a class="count sev-high" href="/?severity=HIGH#findings"><b>{{.High}}</b><span>hautes</span></a>
@@ -33,20 +40,29 @@
     <option value="">Toutes sévérités</option>
     {{$cur := .Filter.Severity}}{{range severities}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{sevLabel .}}</option>{{end}}
   </select>
+  <select name="priority">
+    <option value="">Toutes priorités</option>
+    {{$p := .Filter.Priority}}{{range priorities}}<option value="{{.}}" {{if eq . $p}}selected{{end}}>{{.}} et plus</option>{{end}}
+  </select>
+  <label><input type="checkbox" name="kev" value="1" {{if .Filter.KEVOnly}}checked{{end}}> exploitées (KEV)</label>
   <label><input type="checkbox" name="fixable" value="1" {{if .Filter.FixableOnly}}checked{{end}}> correctif disponible</label>
 </form>{{end}}
 
 {{define "findings"}}<div id="findings-table">
 {{if .Findings}}
 <table class="findings">
-<thead><tr><th>Sévérité</th><th>Faille</th><th>Paquet</th><th>Installé</th><th>Corrigé en</th>{{if not .Filter.TargetID}}<th>Où</th>{{end}}<th>Détectée</th></tr></thead>
+<thead><tr><th>Priorité</th><th>Sévérité</th><th>Faille</th><th>Paquet</th><th>Installé</th><th>Corrigé en</th>{{if not .Filter.TargetID}}<th>Où</th>{{end}}<th>Détectée</th></tr></thead>
 <tbody>
 {{$now := .Now}}{{$hideTarget := .Filter.TargetID}}
 {{range .Findings}}
 <tr>
+  <td><span class="prio prio-{{.Level}}" title="Score de priorité {{.Priority}}/100">{{.Level}} {{.Priority}}</span></td>
   <td><span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} {{score .Score}}{{end}}</span></td>
   <td><a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
       {{if isNew .FirstSeen $now}}<span class="new">nouveau</span>{{end}}
+      <div class="tags">{{if .KEV}}<span class="tag tag-kev" title="Catalogue KEV de la CISA : exploitée en conditions réelles">exploitée{{if .Ransomware}} · rançongiciels{{end}}</span>{{end}}
+      {{if ge .EPSS 0.01}}<span class="tag" title="EPSS : probabilité d'exploitation dans les 30 jours">EPSS {{percent .EPSS}}</span>{{end}}
+      {{if .Exposed}}<span class="tag tag-exposed" title="Port publié ou domaine Coolify">exposée</span>{{end}}</div>
       <div class="summary">{{.Summary}}</div></td>
   <td><code>{{.Package}}</code><div class="muted small">{{.Ecosystem}}</div></td>
   <td><code>{{.Version}}</code></td>
@@ -92,7 +108,7 @@
 </table>
 {{if .Join.Enabled}}
 <div id="join"><button class="btn secondary" hx-post="/nodes/token" hx-target="#join" hx-swap="outerHTML">Ajouter une machine</button></div>
-{{else}}<p class="muted small">Pour ajouter des machines, activez la réception des secondaires (ARGONIS_INGEST_LISTEN, voir README).</p>{{end}}
+{{else}}<p class="muted small">Pour ajouter des machines, relancez <code>sudo argonis setup</code> et répondez Oui à « D'autres machines vont-elles rejoindre celle-ci ? ».</p>{{end}}
 </section>{{end}}
 
 {{define "devices"}}<section id="devices" {{if .Pending}}hx-get="/devices" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>

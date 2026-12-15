@@ -10,7 +10,7 @@ QR code / lien : `argonis://pair?v=1&url=<url https encodée>&pin=<64 hexa>&code
 `POST /api/v1/pair` `{code, device_name, recipient}`
 - `recipient` : clé publique age générée sur l'appareil. Hybride post-quantique `age1pq1…` de préférence (filippo.io/age ≥ 1.4 côté Go). `age1…` X25519 est accepté, mais le dashboard le signale comme non post-quantique.
 - Réponse 200 : `{device_id, verification, status:"pending"}`
-- `verification` : 6 chiffres = (8 premiers octets de SHA-256("argonis-pair-v1\n" + code + "\n" + recipient), en big-endian) mod 1 000 000, sur 6 chiffres avec les zéros en tête. Affiché "123 456" sur l'appareil et dans le dashboard ; l'humain compare, puis confirme ou refuse dans le dashboard.
+- `verification` : 6 chiffres = (8 premiers octets de SHA-256("argonis-pair-v1\n" + code + "\n" + recipient), en big-endian) mod 1 000 000, sur 6 chiffres avec les zéros en tête. Le champ JSON est déjà mis en forme comme affiché : 3 chiffres, une espace, 3 chiffres ("123 456"), sur l'appareil comme dans le dashboard. Exemple de référence : code "code", recipient "age1pq1abc" donnent "126 481" ; l'humain compare, puis confirme ou refuse dans le dashboard.
 
 `GET /api/v1/pair/{device_id}` → `{status}` parmi pending | approved | rejected | revoked
 
@@ -27,9 +27,11 @@ QR code / lien : `argonis://pair?v=1&url=<url https encodée>&pin=<64 hexa>&code
 `DELETE /api/v1/pair/{device_id}` (Bearer) : l'appareil se révoque lui-même (« Oublier ce serveur »). Un appareil ne peut révoquer que lui-même.
 
 ## Lecture seule (synthèses uniquement, jamais les inventaires bruts ni les secrets)
-`GET /api/v1/summary` → `{instance, generated_at, counts{critical,high,medium,low,unknown,fixable}, last_scan{kind,status,finished_at,message}, nodes[{name,role,last_seen,silent,revoked,version,targets}], targets[{id,node,kind,name,image,state,public_ports[],packages,counts{…},coolify{name,kind,project,fqdn,git}}]}`
+`GET /api/v1/summary` → `{instance, generated_at, counts{critical,high,medium,low,unknown,fixable}, urgent, exploited, last_scan{kind,status,finished_at,message}, nodes[{name,role,last_seen,silent,revoked,version,targets}], targets[{id,node,kind,name,image,state,public_ports[],packages,counts{…},coolify{name,kind,project,fqdn,git}}]}`
 
-`GET /api/v1/findings?target=&severity=&q=&fixable=1&limit=` → `{findings[{target_id,node,target_name,coolify_name,coolify_project,ecosystem,package,version,vuln_id,cves[],summary,severity,score,fixed,first_seen}]}`
+`GET /api/v1/findings?target=&severity=&q=&fixable=1&kev=1&priority=&limit=` → `{findings[{target_id,node,target_name,coolify_name,coolify_project,ecosystem,package,version,vuln_id,cves[],summary,severity,score,fixed,first_seen,priority,priority_level,kev,ransomware,epss,exposed}]}`
+
+Les constats sont triés par priorité décroissante. `priority` (0 à 100) = gravité CVSS × 4 + 30 si la faille est dans le catalogue KEV de la CISA + jusqu'à 20 selon EPSS (plein à 50 %) + 10 si la cible est exposée (port publié hors boucle locale ou domaine Coolify). `priority_level` : `urgent` (≥ 70), `haute` (≥ 50), `moyenne` (≥ 30), `basse`. Le filtre `priority` garde ce niveau et les plus pressants ; `epss` vaut 0 quand le score est inconnu. Champs ajoutés en v0.2, les clients plus anciens peuvent les ignorer.
 
 `GET /api/v1/vulns/{id}` → `{id,summary,details,severity,score,cves[],published,modified,references[],findings[…]}`
 

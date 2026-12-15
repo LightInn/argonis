@@ -24,6 +24,7 @@ type Wizard struct {
 	Out   io.Writer
 	D     Detected
 	Check func(ctx context.Context, url, token string) error // vérification Coolify
+	Test  func(ctx context.Context, hook string) error       // message de test d'alerte
 }
 
 func (w Wizard) run(ctx context.Context, fields ...huh.Field) error {
@@ -266,6 +267,10 @@ func (w Wizard) askPrimary(ctx context.Context, p *Plan) error {
 		}
 	}
 
+	if err := w.askAlerts(ctx, p); err != nil {
+		return err
+	}
+
 	// Cluster et application desktop
 	p.Ingest = cur["ARGONIS_INGEST_LISTEN"] != ""
 	if err := w.yesNo(ctx, "D'autres machines vont-elles rejoindre celle-ci ?",
@@ -283,6 +288,86 @@ func (w Wizard) askPrimary(ctx context.Context, p *Plan) error {
 		return w.askAddress(ctx, p)
 	}
 	return nil
+}
+
+func (w Wizard) askAlerts(ctx context.Context, p *Plan) error {
+	cur := w.D.Current
+	kind := "none"
+	if cur["ARGONIS_WEBHOOKS"] != "" {
+		kind = "keep"
+	}
+	opts := []huh.Option[string]{
+		huh.NewOption("Discord", "discord"),
+		huh.NewOption("Slack", "slack"),
+		huh.NewOption("ntfy (notification sur le téléphone)", "ntfy"),
+		huh.NewOption("Autre webhook (JSON)", "json"),
+		huh.NewOption("Non, je regarderai le dashboard", "none"),
+	}
+	if kind == "keep" {
+		opts = append([]huh.Option[string]{huh.NewOption("Garder les alertes actuelles", "keep")}, opts...)
+	}
+	if err := w.choose(ctx, "Recevoir des alertes ?",
+		"Un message quand une faille urgente apparaît (exploitée, exposée, grave). Une seule fois par faille.", &kind, opts...); err != nil {
+		return err
+	}
+	switch kind {
+	case "none":
+		return nil
+	case "keep":
+		p.Webhooks, p.NotifyMin = cur["ARGONIS_WEBHOOKS"], cur["ARGONIS_NOTIFY_MIN"]
+		return nil
+	}
+	help := map[string]string{
+		"discord": "Salon Discord > Modifier > Intégrations > Webhooks > Copier l'URL.",
+		"slack":   "api.slack.com/apps > Incoming Webhooks > Copier l'URL.",
+		"ntfy":    "Adresse du sujet, ex. https://ntfy.sh/un-nom-difficile-a-deviner (abonnez-vous dans l'appli ntfy).",
+		"json":    "Reçoit un POST JSON {title, text, findings[…]}.",
+	}[kind]
+	var hook string
+	for {
+		if err := w.input(ctx, huh.NewInput().Description(help).Placeholder("https://…").Validate(func(s string) error {
+			s = strings.TrimSpace(s)
+			if !strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "http://") {
+				return errors.New("adresse http(s) attendue")
+			}
+			if strings.ContainsAny(s, " \"'") {
+				return errors.New("sans espace ni guillemet")
+			}
+			return nil
+		}), "Adresse du webhook", &hook, true); err != nil {
+			return err
+		}
+		hook = kind + ":" + hook
+		if w.Test == nil {
+			break
+		}
+		err := w.Test(ctx, hook)
+		if err == nil {
+			w.done("Alertes", "message de test envoyé, vérifiez qu'il est arrivé")
+			break
+		}
+		next := "retry"
+		if err := w.choose(ctx, "Message de test non envoyé", err.Error(), &next,
+			huh.NewOption("Ressaisir l'adresse", "retry"),
+			huh.NewOption("Garder quand même", "keep"),
+			huh.NewOption("Pas d'alertes", "none")); err != nil {
+			return err
+		}
+		if next == "keep" {
+			break
+		}
+		if next == "none" {
+			return nil
+		}
+		hook = ""
+	}
+	p.Webhooks = hook
+	p.NotifyMin = first(cur["ARGONIS_NOTIFY_MIN"], "urgent")
+	return w.choose(ctx, "À partir de quelle priorité ?",
+		"Urgent : exploitée en vrai, ou grave et exposée. Haute : en plus les failles graves non exploitées.", &p.NotifyMin,
+		huh.NewOption("Urgente seulement (recommandé)", "urgent"),
+		huh.NewOption("Haute et urgente", "haute"),
+		huh.NewOption("Moyenne et plus (beaucoup de messages)", "moyenne"))
 }
 
 func (w Wizard) askCoolify(ctx context.Context, p *Plan) error {
@@ -429,6 +514,12 @@ func Summary(p Plan, d Detected) string {
 			dash = "réseau, port " + DashboardPort + ", mot de passe"
 		}
 		line("Dashboard", dash)
+		alerts := "non"
+		if p.Webhooks != "" {
+			kind, _, _ := strings.Cut(p.Webhooks, ":")
+			alerts = kind + ", priorité " + first(p.NotifyMin, "urgent") + " et plus"
+		}
+		line("Alertes", alerts)
 		line("Secondaires", yes(p.Ingest, p.PublicURL()))
 		line("Application desktop", yes(p.API, p.APIURL()))
 	}
@@ -478,5 +569,6 @@ func Defaults(d Detected, role string) Plan {
 	if p.CoolifyToken == "" {
 		p.CoolifyURL = ""
 	}
+	p.Webhooks, p.NotifyMin = cur["ARGONIS_WEBHOOKS"], cur["ARGONIS_NOTIFY_MIN"]
 	return p
 }

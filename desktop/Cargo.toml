@@ -10,6 +10,41 @@ license = "UNLICENSED"
 repository = "https://github.com/LightInn/argonis"
 
 [profile.release]
-lto = "thin"
+# Taillé pour la taille : le travail est celui de l'interface, et la pile de dessin (plus bas)
+# reste, elle, compilée pour la vitesse.
+opt-level = "s"
+# Une seule unité et LTO complet : le code mort entre crates disparaît.
+lto = "fat"
 codegen-units = 1
+# Pas de symboles de débogage dans le binaire livré.
 strip = true
+# panic = "abort" est écarté : un bogue dans un analyseur fermerait toute l'application, alors
+# qu'aujourd'hui il est consigné dans crash.log.
+
+# La pile de dessin tourne à chaque image : elle reste compilée pour la vitesse.
+[profile.release.package.egui]
+opt-level = 3
+[profile.release.package.epaint]
+opt-level = 3
+[profile.release.package.emath]
+opt-level = 3
+[profile.release.package.eframe]
+opt-level = 3
+[profile.release.package.egui_glow]
+opt-level = 3
+
+# Profil des tests (`cargo test --profile fast`, celui de la CI) : les réglages de release
+# sans ce que seul le binaire livré demande. Le LTO complet prend des minutes et ne rend
+# aucun test plus vrai.
+[profile.fast]
+inherits = "release"
+opt-level = 3
+lto = false
+codegen-units = 16
+strip = false
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

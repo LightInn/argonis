@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#34ffc9"/>
+      <stop offset="1" stop-color="#16a982"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="#0c0c0d"/>
+  <rect x="6" y="6" width="244" height="244" rx="50" fill="none" stroke="#2e3035" stroke-width="3"/>
+  <!-- l'oeil d'Argus : un anneau ouvert, une pupille -->
+  <path d="M128 52 A76 76 0 1 1 52 128" fill="none" stroke="url(#g)" stroke-width="22" stroke-linecap="round"/>
+  <circle cx="128" cy="128" r="26" fill="url(#g)"/>
+  <circle cx="52" cy="52" r="9" fill="#34ffc9" opacity="0.55"/>
+</svg>

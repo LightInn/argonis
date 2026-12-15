@@ -1,0 +1,23 @@
+# Changelog
+
+Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
+[Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
+**Chaque changement visible ajoute une ligne sous `## [Unreleased]` dans la même fusion** (voir
+[docs/RELEASING.md](docs/RELEASING.md)).
+
+## [Unreleased]
+
+### Added
+- **Application :** nouvelle interface sombre à rail de navigation (repliable), palette de commandes (Ctrl+K), barre d'état, notifications et animations (réductibles dans les réglages).
+- **Mises à jour :** les versions publiées se mettent à jour d'elles-mêmes (téléchargement vérifié, installation d'un clic), avec une page de réglages pour les couper.
+- **Installation :** Argonis peut s'installer sur le poste (raccourci du menu, icône, ligne dans la liste des applications Windows) et se désinstaller avec `--uninstall`.
+- **Failles :** tableau trié et filtrable (priorité, gravité, application, correctif, exploitées), panneau de détail redimensionnable.
+- **Réglages :** fréquence d'actualisation, animations réduites, mises à jour, installation.
+
+### Changed
+- **Vue d'ensemble :** compteurs cliquables par gravité, bandeau des urgences, machines et applications en tableaux adaptés à la largeur de la fenêtre.
+
+### Fixed
+- **Application :** les réglages sont écrits d'un bloc et survivent à un fichier abîmé ; un plantage laisse `crash.log` dans le dossier de configuration.
+
+[Unreleased]: https://github.com/LightInn/argonis/commits/main/desktop

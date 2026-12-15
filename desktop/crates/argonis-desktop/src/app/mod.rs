@@ -2,8 +2,17 @@
 //!
 //! L'interface ne bloque jamais : chaque appel réseau part dans un fil d'exécution et
 //! renvoie son résultat par un canal, puis l'interface se redessine.
+//!
+//! * `mod.rs` (ce fichier) : l'état, les travaux, la boucle ;
+//! * `shell.rs` : ce qui entoure chaque page (rail, barre d'état, palette, bannières) ;
+//! * `pages/` : une page par fichier.
+
+mod pages;
+mod shell;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,8 +22,11 @@ use argonis_client::model::{DeviceStatus, Finding, FindingFilter, Summary, Vuln}
 use argonis_client::{Client, Connection, Error, PairingLink, Profile, ProfileStore};
 use eframe::egui;
 
-/// Rafraîchissement automatique des données d'un serveur ouvert.
-const REFRESH_EVERY: Duration = Duration::from_secs(300);
+use crate::common::settings::Settings;
+use crate::platform::{install, update};
+use crate::ui::motion;
+use crate::ui::widgets::{Toast, ToastKind};
+
 /// Interrogation de l'état d'un appareil en attente de confirmation.
 const POLL_PENDING_EVERY: Duration = Duration::from_secs(3);
 
@@ -27,12 +39,30 @@ pub enum Msg {
     Findings(String, u64, Result<Vec<Finding>, Error>),
     Vuln(String, Result<Vuln, Error>),
     Forgot(String, Result<(), Error>),
+    Installed(Result<install::Installed, String>),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Tab {
+/// Les pages de l'application. `Overview` et `Findings` sont celles du serveur ouvert.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
     Overview,
     Findings,
+    Pair,
+    Settings,
+}
+
+/// Comment tourne l'application : normalement, ou pour une capture (`--screenshot`).
+pub enum RunMode {
+    Normal,
+    Screenshot { path: PathBuf, frames: u32, done: Arc<AtomicBool> },
+}
+
+/// L'installation sur le poste : rien, proposée, en cours.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallState {
+    None,
+    Offered,
+    Working,
 }
 
 /// Formulaire d'appairage.
@@ -56,14 +86,14 @@ pub struct ServerView {
     /// Filtre tapé, appliqué après une courte pause pour ne pas interroger à chaque touche.
     pub filter_dirty: Option<Instant>,
     pub findings_gen: u64,
-    pub tab: Tab,
     pub vuln: Option<Vuln>,
     pub vuln_loading: bool,
     pub loading: u32,
     pub error: Option<String>,
     pub last_refresh: Option<Instant>,
     pub last_poll: Option<Instant>,
-    pub confirm_forget: bool,
+    /// Tri de la liste des failles : (clé de colonne, décroissant).
+    pub sort: (u8, bool),
 }
 
 impl Default for ServerView {
@@ -77,32 +107,35 @@ impl Default for ServerView {
             filter: FindingFilter { limit: 500, ..Default::default() },
             filter_dirty: None,
             findings_gen: 0,
-            tab: Tab::Overview,
             vuln: None,
             vuln_loading: false,
             loading: 0,
             error: None,
             last_refresh: None,
             last_poll: None,
-            confirm_forget: false,
+            sort: (pages::findings::COL_PRIORITY, true),
         }
     }
-}
-
-pub enum Screen {
-    Pair,
-    Server(String),
 }
 
 pub struct App {
     pub ctx: egui::Context,
     pub store: ProfileStore,
     pub profiles: Vec<Profile>,
-    pub screen: Screen,
+    pub page: Page,
+    /// Le serveur ouvert (identifiant de l'appareil).
+    pub current: Option<String>,
     pub pair: PairForm,
     pub views: HashMap<String, ServerView>,
     pub demo: Option<MockServer>,
-    pub notice: Option<(String, Instant)>,
+    pub toasts: Vec<Toast>,
+    pub settings: Settings,
+    pub updater: update::Updater,
+    pub install: InstallState,
+    pub palette: shell::Palette,
+    pub run: RunMode,
+    /// La mise à jour a été installée : on ferme, `on_exit` lance le nouveau programme.
+    restarting: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -123,8 +156,16 @@ pub fn describe(e: &Error) -> String {
 }
 
 impl App {
-    pub fn new(ctx: egui::Context, store: ProfileStore, demo: Option<MockServer>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        store: ProfileStore,
+        demo: Option<MockServer>,
+        run: RunMode,
+        settings: Settings,
+    ) -> Self {
+        let ctx = cc.egui_ctx.clone();
         let (tx, rx) = channel();
+        let quiet = !matches!(run, RunMode::Normal);
         let (profiles, load_error) = match store.load() {
             Ok(p) => (p, None),
             Err(e) => (Vec::new(), Some(format!("Serveurs enregistrés illisibles ({}) : {e}", store.path().display()))),
@@ -138,11 +179,61 @@ impl App {
             // En démonstration, le lien est prérempli et le faux dashboard confirme tout seul.
             pair.link = d.pairing_link().to_link();
         }
-        let screen = match profiles.first() {
-            Some(p) => Screen::Server(p.device_id.clone()),
-            None => Screen::Pair,
+        let current = profiles
+            .iter()
+            .find(|p| p.device_id == settings.last_server)
+            .or(profiles.first())
+            .map(|p| p.device_id.clone());
+        let page = if current.is_some() { Page::Overview } else { Page::Pair };
+
+        let exe = std::env::current_exe().ok();
+        let at_home = install::Places::of_this_pc().zip(exe).is_some_and(|(p, e)| p.is_home(&e));
+        let released = update::Version::parse(crate::common::version::VERSION).is_some_and(|v| v.follows_releases());
+        let install_state = if !quiet && demo.is_none() && install::offer(settings.install_asked, released, at_home) {
+            InstallState::Offered
+        } else {
+            InstallState::None
         };
-        Self { ctx, store, profiles, screen, pair, views: HashMap::new(), demo, notice: None, tx, rx }
+        let updater = update::Updater::start(ctx.clone(), !quiet && demo.is_none(), settings.auto_update);
+        let mut app = Self {
+            ctx,
+            store,
+            profiles,
+            page,
+            current,
+            pair,
+            views: HashMap::new(),
+            demo,
+            toasts: Vec::new(),
+            settings,
+            updater,
+            install: install_state,
+            palette: Default::default(),
+            run,
+            restarting: false,
+            tx,
+            rx,
+        };
+        app.start_page_from_env();
+        if matches!(app.run, RunMode::Screenshot { .. }) && app.demo.is_some() && app.profiles.is_empty() {
+            // Capture : le faux serveur confirme tout de suite, la page demandée s'affiche remplie.
+            if let Some(d) = &app.demo {
+                d.set_auto_approve(true);
+            }
+            app.start_pairing();
+        }
+        app
+    }
+
+    /// `ARGONIS_PAGE=overview|findings|pair|settings` (captures) : la page où l'on démarre.
+    fn start_page_from_env(&mut self) {
+        let Ok(p) = std::env::var("ARGONIS_PAGE") else { return };
+        self.page = match p.as_str() {
+            "findings" => Page::Findings,
+            "pair" => Page::Pair,
+            "settings" => Page::Settings,
+            _ => Page::Overview,
+        };
     }
 
     pub fn profile(&self, id: &str) -> Option<&Profile> {
@@ -150,7 +241,15 @@ impl App {
     }
 
     pub fn notify(&mut self, t: impl Into<String>) {
-        self.notice = Some((t.into(), Instant::now()));
+        self.toasts.push(Toast::new(ToastKind::Success, t));
+    }
+
+    pub fn warn(&mut self, t: impl Into<String>) {
+        self.toasts.push(Toast::new(ToastKind::Warn, t));
+    }
+
+    pub fn fail(&mut self, t: impl Into<String>) {
+        self.toasts.push(Toast::new(ToastKind::Error, t));
     }
 
     fn spawn(&self, f: impl FnOnce() -> Msg + Send + 'static) {
@@ -159,6 +258,14 @@ impl App {
             let _ = tx.send(f());
             ctx.request_repaint();
         });
+    }
+
+    /// Ouvre une page : ses blocs arrivent à nouveau.
+    pub fn go(&mut self, page: Page) {
+        if self.page != page {
+            self.page = page;
+            motion::restart_page(&self.ctx);
+        }
     }
 
     // ---- Appairage ----
@@ -189,7 +296,7 @@ impl App {
 
     pub fn paste_qr(&mut self) {
         self.pair.decoding = true;
-        self.spawn(|| Msg::QrDecoded(crate::qr::from_clipboard()));
+        self.spawn(|| Msg::QrDecoded(crate::common::qr::from_clipboard()));
     }
 
     pub fn open_qr_image(&mut self) {
@@ -200,7 +307,7 @@ impl App {
                 .add_filter("Images", &["png", "jpg", "jpeg", "bmp", "webp"])
                 .pick_file();
             Msg::QrDecoded(match file {
-                Some(f) => crate::qr::decode_file(&f),
+                Some(f) => crate::common::qr::decode_file(&f),
                 None => Err(String::new()),
             })
         });
@@ -209,7 +316,7 @@ impl App {
     fn save(&mut self, p: &Profile) {
         match self.store.upsert(p) {
             Ok(all) => self.profiles = all,
-            Err(e) => self.notify(format!("Enregistrement impossible : {e}")),
+            Err(e) => self.fail(format!("Enregistrement impossible : {e}")),
         }
     }
 
@@ -293,17 +400,73 @@ impl App {
     fn remove_local(&mut self, id: &str) {
         match self.store.remove(id) {
             Ok(all) => self.profiles = all,
-            Err(e) => self.notify(format!("Suppression impossible : {e}")),
+            Err(e) => self.fail(format!("Suppression impossible : {e}")),
         }
         self.views.remove(id);
-        self.screen = match self.profiles.first() {
-            Some(p) => Screen::Server(p.device_id.clone()),
-            None => Screen::Pair,
-        };
+        self.current = self.profiles.first().map(|p| p.device_id.clone());
+        let page = if self.current.is_some() { Page::Overview } else { Page::Pair };
+        self.page = page;
+        motion::restart_page(&self.ctx);
     }
 
+    /// Ouvre un serveur (sur sa vue d'ensemble, sauf si l'on était déjà sur une de ses pages).
     pub fn select(&mut self, id: &str) {
-        self.screen = Screen::Server(id.to_owned());
+        self.current = Some(id.to_owned());
+        if self.settings.last_server != id {
+            self.settings.last_server = id.to_owned();
+            self.settings.save();
+        }
+        if matches!(self.page, Page::Pair | Page::Settings) {
+            self.go(Page::Overview);
+        }
+    }
+
+    /// Ouvre la liste des failles avec ce filtre.
+    pub fn show_findings(&mut self, id: &str, filter: FindingFilter) {
+        let v = self.view(id);
+        let limit = v.filter.limit;
+        v.filter = FindingFilter { limit, ..filter };
+        self.go(Page::Findings);
+        self.load_findings(id);
+    }
+
+    pub fn refresh_current(&mut self) {
+        if let Some(id) = self.current.clone()
+            && self.profile(&id).is_some_and(|p| p.status == DeviceStatus::Approved)
+        {
+            self.refresh(&id);
+        }
+    }
+
+    // ---- Mise à jour et installation ----
+
+    /// Remplace le programme par la version téléchargée et redémarre.
+    pub fn install_update(&mut self) {
+        match self.updater.install() {
+            Ok(()) => {
+                self.restarting = true;
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => self.fail(format!("Mise à jour impossible : {e}")),
+        }
+    }
+
+    pub fn start_install(&mut self, menu: bool, desktop: bool) {
+        let Some(places) = install::Places::of_this_pc() else {
+            self.fail("Installation impossible sur ce système.");
+            return;
+        };
+        let Ok(exe) = std::env::current_exe() else { return };
+        self.install = InstallState::Working;
+        self.settings.install_asked = true;
+        self.settings.save();
+        self.spawn(move || Msg::Installed(install::install(&exe, &places, install::Choice { menu, desktop })));
+    }
+
+    pub fn decline_install(&mut self) {
+        self.install = InstallState::None;
+        self.settings.install_asked = true;
+        self.settings.save();
     }
 
     // ---- Boucle ----
@@ -337,7 +500,12 @@ impl App {
                             });
                             self.pair.link = d.pairing_link().to_link();
                         }
+                        self.current = Some(id.clone());
+                        self.go(Page::Overview);
                         self.select(&id);
+                        if matches!(self.run, RunMode::Screenshot { .. }) {
+                            self.start_page_from_env();
+                        }
                     }
                     Err(e) => self.pair.error = Some(describe(&e)),
                 }
@@ -404,7 +572,7 @@ impl App {
             Msg::Forgot(id, r) => {
                 if let Err(e) = r {
                     // Le profil local est supprimé quand même : la clé disparaît du poste.
-                    self.notify(format!(
+                    self.warn(format!(
                         "Révocation côté serveur impossible ({}) : pensez à révoquer l'appareil dans le dashboard.",
                         describe(&e)
                     ));
@@ -412,6 +580,24 @@ impl App {
                     self.notify("Appareil révoqué et oublié.");
                 }
                 self.remove_local(&id);
+            }
+            Msg::Installed(r) => {
+                self.install = InstallState::None;
+                match r {
+                    Ok(done) => {
+                        for f in &done.failed {
+                            self.warn(format!("Raccourci non créé : {f}"));
+                        }
+                        if done.moved {
+                            // Le programme installé prend le relais : celui-ci se ferme.
+                            let _ = std::process::Command::new(&done.program).spawn();
+                            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        } else {
+                            self.notify("Argonis est installé sur ce poste.");
+                        }
+                    }
+                    Err(e) => self.fail(format!("Installation impossible : {e}")),
+                }
             }
         }
     }
@@ -439,14 +625,14 @@ impl App {
     /// Tâches périodiques : interrogation des appareils en attente, rafraîchissement,
     /// application des filtres tapés.
     fn tick(&mut self) {
-        let Screen::Server(id) = &self.screen else {
+        let Some(id) = self.current.clone() else {
             return;
         };
-        let id = id.clone();
         let Some(p) = self.profile(&id).cloned() else {
             return;
         };
         let now = Instant::now();
+        let every = self.settings.refresh.every();
         match p.status {
             DeviceStatus::Pending => {
                 if self.view(&id).last_poll.is_none_or(|t| now - t >= POLL_PENDING_EVERY) {
@@ -458,7 +644,7 @@ impl App {
                 let v = self.view(&id);
                 if v.conn.is_none() && !v.connecting && v.error.is_none() {
                     self.connect(&id);
-                } else if v.conn.is_some() && v.last_refresh.is_some_and(|t| now - t >= REFRESH_EVERY) {
+                } else if v.conn.is_some() && every.zip(v.last_refresh).is_some_and(|(e, t)| now - t >= e) {
                     self.refresh(&id);
                 }
                 let v = self.view(&id);
@@ -469,29 +655,61 @@ impl App {
                         self.ctx.request_repaint_after(Duration::from_millis(100));
                     }
                 }
-                self.ctx.request_repaint_after(REFRESH_EVERY);
+                if let Some(e) = every {
+                    self.ctx.request_repaint_after(e);
+                }
             }
             DeviceStatus::Rejected | DeviceStatus::Revoked => {}
         }
     }
+
+    /// En mode capture : après quelques images, demande l'image de la fenêtre, l'enregistre et ferme.
+    fn drive_screenshot(&mut self, ctx: &egui::Context) {
+        // `ARGONIS_VULN=<id>` ouvre, en capture, le panneau d'une faille
+        if let RunMode::Screenshot { frames, .. } = &self.run
+            && *frames == 100
+            && let (Ok(v), Some(id)) = (std::env::var("ARGONIS_VULN"), self.current.clone())
+        {
+            self.open_vuln(&id, &v);
+        }
+        let RunMode::Screenshot { path, frames, done } = &mut self.run else { return };
+        *frames += 1;
+        if done.load(Ordering::Relaxed) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        // Le temps de se connecter au faux serveur et de charger ses données
+        if *frames == 150 {
+            let (path, done) = (path.clone(), done.clone());
+            ctx.request_screenshot(move |img| {
+                let [w, h] = img.resolution();
+                let raw: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                if let Some(out) = image::RgbaImage::from_raw(w as u32, h as u32, raw) {
+                    let _ = out.save(&path);
+                }
+                done.store(true, Ordering::Relaxed);
+            });
+        }
+        ctx.request_repaint();
+    }
 }
 
 impl eframe::App for App {
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        motion::set_enabled(!self.settings.reduce_motion && matches!(self.run, RunMode::Normal));
         while let Ok(m) = self.rx.try_recv() {
             self.handle(m);
         }
         self.tick();
-        if self.notice.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(6)) {
-            self.notice = None;
-        }
+        self.drive_screenshot(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        crate::views::root(self, ui);
+        shell::root(self, ui);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.settings.save();
         // Ferme proprement les sessions ouvertes (au mieux, sans attendre longtemps).
         for v in self.views.values() {
             if let Some(c) = &v.conn
@@ -499,6 +717,9 @@ impl eframe::App for App {
             {
                 let _ = c.logout();
             }
+        }
+        if self.restarting {
+            self.updater.relaunch();
         }
     }
 }

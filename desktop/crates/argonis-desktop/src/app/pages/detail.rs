@@ -1,0 +1,126 @@
+//! Le panneau d'une faille : résumé, applications concernées, texte de l'avis, références.
+
+use argonis_client::model::{Finding, Vuln};
+use eframe::egui;
+
+use super::findings::priority_text;
+use crate::app::App;
+use crate::common::time;
+use crate::ui::icons::Icon;
+use crate::ui::theme;
+use crate::ui::widgets::{self as w};
+
+pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
+    let v = app.view(id);
+    let loading = v.vuln_loading;
+    let vuln = v.vuln.clone();
+    let mut close = false;
+    ui.horizontal(|ui| {
+        ui.label(theme::T_CARD_HEAD.rich("FAILLE", theme::SUB));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if w::icon_button(ui, Icon::Close, "Fermer").clicked() {
+                close = true;
+            }
+        });
+    });
+    ui.add_space(theme::S2);
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match &vuln {
+        Some(x) => body(ui, x),
+        None => {
+            if loading {
+                w::skeleton_card(ui, 5);
+            }
+        }
+    });
+    if close {
+        let v = app.view(id);
+        v.vuln = None;
+        v.vuln_loading = false;
+    }
+}
+
+fn body(ui: &mut egui::Ui, x: &Vuln) {
+    ui.horizontal(|ui| {
+        w::severity_chip(ui, &x.severity);
+        if x.score > 0.0 {
+            ui.label(theme::F_SM.rich(format!("CVSS {:.1}", x.score), theme::TEXT));
+        }
+    });
+    ui.add_space(theme::S2);
+    ui.add(egui::Label::new(theme::T_BASE.mono().rich(&x.id, theme::TEXT)).wrap());
+    if !x.cves.is_empty() {
+        ui.label(theme::T_XS.rich(x.cves.join(", "), theme::SUB));
+    }
+    ui.add_space(theme::S2);
+    ui.add(egui::Label::new(theme::T_SM.strong().rich(&x.summary, theme::TEXT)).wrap());
+    ui.label(theme::T_XS.rich(
+        format!("publiée le {}  ·  modifiée le {}", time::date(&x.published), time::date(&x.modified)),
+        theme::SUB,
+    ));
+
+    ui.add_space(theme::S4);
+    w::section_title(ui, "CONCERNÉ", &x.findings.len().to_string());
+    for f in &x.findings {
+        w::card_with(ui, theme::CARD, theme::BORDER, theme::S3, |ui| affected(ui, f));
+        ui.add_space(theme::S2);
+    }
+
+    if !x.details.is_empty() {
+        ui.add_space(theme::S3);
+        w::section_title(ui, "DÉTAILS", "avis publié, affiché tel quel");
+        // Texte externe non fiable : affiché comme texte brut, jamais interprété.
+        ui.add(egui::Label::new(theme::T_SM.rich(x.details.as_str(), theme::SUB2)).wrap());
+    }
+
+    if !x.references.is_empty() {
+        ui.add_space(theme::S4);
+        w::section_title(ui, "RÉFÉRENCES", "");
+        for r in &x.references {
+            // Seuls les liens https sont cliquables.
+            if r.starts_with("https://") {
+                ui.hyperlink_to(theme::T_XS.rich(r, theme::PRIMARY), r);
+            } else {
+                ui.add(egui::Label::new(theme::T_XS.rich(r, theme::SUB)).wrap());
+            }
+        }
+    }
+    ui.add_space(theme::S5);
+}
+
+fn affected(ui: &mut egui::Ui, f: &Finding) {
+    ui.set_width(ui.available_width());
+    let name = if f.coolify_name.is_empty() { &f.target_name } else { &f.coolify_name };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(theme::T_SM.strong().rich(name, theme::TEXT));
+        ui.label(theme::T_XS.rich(format!("sur {}", f.node), theme::SUB));
+    });
+    ui.label(theme::T_XS.mono().rich(format!("{} {}  ({})", f.package, f.version, f.ecosystem), theme::SUB2));
+    if !f.priority_level.is_empty() {
+        let (head, second) = priority_text(f);
+        ui.horizontal(|ui| {
+            ui.label(theme::T_XS.strong().rich(head, theme::priority(&f.priority_level)));
+            if !second.is_empty() {
+                ui.label(theme::T_XS.rich(second, theme::SUB));
+            }
+        });
+    }
+    let status = argonis_client::model::status_label(&f.status);
+    if !status.is_empty() {
+        let mut t = format!("Suivi : {status}");
+        if !f.postponed_until.is_empty() {
+            t.push_str(&format!(" jusqu'au {}", time::date(&f.postponed_until)));
+        }
+        ui.label(theme::T_XS.rich(t, theme::PRIMARY));
+        if !f.status_note.is_empty() {
+            ui.add(egui::Label::new(theme::T_XS.rich(format!("« {} »", f.status_note), theme::SUB)).wrap());
+        }
+    }
+    if f.criticality == "critique" {
+        ui.label(theme::T_XS.rich("Cible déclarée critique", theme::WARNING));
+    }
+    if f.fixed.is_empty() {
+        ui.label(theme::T_XS.rich("Pas encore de version corrigée", theme::WARNING));
+    } else {
+        ui.label(theme::T_XS.rich(format!("Mettre à jour vers {}", f.fixed), theme::GREEN));
+    }
+}

@@ -1,17 +1,27 @@
 //! Argonis Desktop : consulter les synthèses d'un principal Argonis sans passer par le
 //! dashboard web, à travers un lien appairé par QR code et une clé age post-quantique.
+//!
+//! * `app/` : l'état, les travaux de fond, le cadre (rail, palette) et une page par fichier ;
+//! * `ui/` : le design system (jetons, mouvement, composants) ;
+//! * `platform/` : mises à jour automatiques et installation sur le poste ;
+//! * `common/` : réglages, version, dates, QR code.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // pas de console sous Windows
 
 mod app;
-mod qr;
-mod theme;
-mod time;
-mod views;
+mod common;
+mod platform;
+mod ui;
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use argonis_client::ProfileStore;
+use eframe::egui;
+
+use crate::app::RunMode;
+use crate::common::{settings, version};
 
 const HELP: &str = "Argonis Desktop
 
@@ -21,18 +31,48 @@ Usage : argonis-desktop [--demo] [--profiles <fichier>]
                          pour essayer l'application sans principal Argonis
   --profiles <fichier>   fichier des serveurs appairés (par défaut, dans le dossier
                          de configuration de l'utilisateur)
+  --screenshot <png>     (vérification) enregistre une capture de la fenêtre puis quitte
+                         (ARGONIS_PAGE=overview|findings|pair|settings choisit la page)
+  --uninstall            retire les raccourcis et le programme installés (réglages gardés)
+  --version              affiche la version
 ";
 
+/// Un plantage laisse `crash.log` dans le dossier de configuration : sous Windows il n'y a pas de
+/// console où lire le message.
+fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(dir) = settings::dir() {
+            let _ = std::fs::create_dir_all(&dir);
+            let text = format!(
+                "Argonis Desktop {}\n{info}\n{}\n",
+                version::VERSION,
+                std::backtrace::Backtrace::force_capture()
+            );
+            let _ = std::fs::write(dir.join("crash.log"), text);
+        }
+        default(info);
+    }));
+}
+
 fn main() -> eframe::Result {
+    install_panic_hook();
     let mut demo = false;
     let mut profiles: Option<PathBuf> = None;
+    let mut shot: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--demo" => demo = true,
             "--profiles" => profiles = args.next().map(PathBuf::from),
+            "--screenshot" => shot = args.next().map(PathBuf::from),
+            "--uninstall" => {
+                let code = platform::install::uninstall();
+                settings::forget_install();
+                std::process::exit(code);
+            }
             "--version" | "-V" => {
-                println!("argonis-desktop {}", env!("CARGO_PKG_VERSION"));
+                println!("argonis-desktop {}", version::VERSION);
                 return Ok(());
             }
             _ => {
@@ -41,17 +81,23 @@ fn main() -> eframe::Result {
             }
         }
     }
+    let quiet = shot.is_some();
+    if !quiet {
+        // Ce programme vient peut-être d'une mise à jour : l'ancien se retire, le système apprend la version
+        platform::update::settle();
+        platform::install::refresh();
+    }
 
     let store = ProfileStore::new(profiles.unwrap_or_else(|| {
-        if demo {
+        if demo || quiet {
             // La démonstration ne touche pas aux vrais serveurs appairés.
             std::env::temp_dir().join(format!("argonis-desktop-demo-{}.json", std::process::id()))
         } else {
-            default_profiles_path()
+            settings::profiles_path()
         }
     }));
 
-    let demo = if demo {
+    let demo = if demo || quiet {
         match argonis_client::mock::MockServer::start("Démo Argonis") {
             Ok(s) => Some(s),
             Err(e) => {
@@ -63,26 +109,28 @@ fn main() -> eframe::Result {
         None
     };
 
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Argonis")
-            .with_app_id("argonis-desktop")
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([900.0, 560.0]),
-        ..Default::default()
+    let (loaded, _salvaged) = if quiet { (settings::Settings::default(), false) } else { settings::Settings::load() };
+    let run = match shot {
+        Some(path) => RunMode::Screenshot { path, frames: 0, done: Arc::new(AtomicBool::new(false)) },
+        None => RunMode::Normal,
     };
+
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Argonis")
+        .with_app_id("argonis-desktop")
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([720.0, 520.0]);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/argonis.png")) {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
+    let options = eframe::NativeOptions { viewport, persist_window: !quiet, ..Default::default() };
     eframe::run_native(
         "Argonis",
         options,
         Box::new(move |cc| {
-            theme::apply(&cc.egui_ctx);
-            Ok(Box::new(app::App::new(cc.egui_ctx.clone(), store, demo)))
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            ui::theme::apply(&cc.egui_ctx);
+            Ok(Box::new(app::App::new(cc, store, demo, run, loaded)))
         }),
     )
-}
-
-fn default_profiles_path() -> PathBuf {
-    directories::ProjectDirs::from("org", "Argonis", "argonis-desktop")
-        .map(|d| d.config_dir().join("profiles.json"))
-        .unwrap_or_else(|| PathBuf::from("argonis-profiles.json"))
 }

@@ -1,0 +1,13 @@
+//! Le design system : jetons (`theme`), mouvement (`motion`), textures et traits (`fx`), icônes
+//! (`icons`) et composants partagés (`widgets`). Les pages ne peignent jamais une couleur ni un
+//! rayon à elles : elles les prennent ici.
+
+// Le design system garde sa série complète de jetons et de composants, même ceux qu'aucune page
+// n'emploie encore.
+#![allow(dead_code)]
+
+pub mod fx;
+pub mod icons;
+pub mod motion;
+pub mod theme;
+pub mod widgets;

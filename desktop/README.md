@@ -12,12 +12,35 @@ rien modifier sur le serveur. Le contrat de l'API est dans [`docs/api.md`](../do
 Les binaires sont publiés à chaque tag `desktop-v*` dans les
 [releases](https://github.com/LightInn/argonis/releases) :
 
-- **Linux** : `argonis-desktop_<version>_linux_amd64.tar.gz`, puis lancer `argonis-desktop`
-  (un fichier `.desktop` est fourni pour le menu des applications) ;
+- **Linux** : `argonis-desktop_<version>_linux_amd64.tar.gz`, puis lancer `argonis-desktop` ;
 - **Windows** : `argonis-desktop_<version>_windows_amd64.zip`, puis lancer `argonis-desktop.exe`.
+
+Au premier lancement d'une version publiée, Argonis propose de **s'installer sur le poste**
+(menu des applications, icône, et ligne dans la liste des applications de Windows) ; la même
+action est dans *Réglages → Sur ce poste*. `argonis-desktop --uninstall` le retire (réglages et
+serveurs appairés sont gardés).
+
+Une version publiée **se met à jour toute seule** : elle cherche une version plus récente,
+la télécharge (taille et SHA-256 vérifiés) et propose « Installer et relancer » dans la barre
+d'état. Elle se coupe dans *Réglages*. Les compilations locales (`-dev`) ne cherchent rien.
 
 Pour essayer sans serveur : `argonis-desktop --demo` démarre un faux principal local avec
 des données d'exemple (identifiants `DEMO-…` fictifs) et confirme l'appairage tout seul.
+
+Raccourcis : `Ctrl+K` palette de commandes, `1` `2` pages du serveur, `Ctrl+R` ou `F5` actualiser.
+
+## Développer
+
+```bash
+cargo run -p argonis-desktop -- --demo           # l'application avec un faux serveur
+cargo test --profile fast                        # tests (profil rapide)
+cargo clippy --all-targets -- -D warnings
+ARGONIS_PAGE=findings cargo run -p argonis-desktop -- --screenshot /tmp/failles.png
+```
+
+Structure : `src/app/` (état, travaux de fond, rail/palette, une page par fichier), `src/ui/`
+(design system : jetons, mouvement, composants), `src/platform/` (mises à jour, installation),
+`src/common/` (réglages, version, dates, QR). Publier : [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Appairer un serveur
 

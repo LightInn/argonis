@@ -3,6 +3,7 @@ Type=Application
 Name=Argonis
 Comment=Veille des vulnérabilités de vos serveurs Argonis
 Exec=argonis-desktop
+Icon=argonis-desktop
 Terminal=false
 Categories=Network;Security;System;
 StartupWMClass=argonis-desktop

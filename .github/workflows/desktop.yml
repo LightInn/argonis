@@ -28,9 +28,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
+      - run: bash tools/release/test.sh
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --profile fast
 
   build:
     needs: check
@@ -57,7 +58,16 @@ jobs:
       - name: tests (Windows)
         if: runner.os == 'Windows'
         run: cargo test --locked --target ${{ matrix.target }}
+      - name: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
+            echo "ARGONIS_DESKTOP_VERSION=${GITHUB_REF_NAME#desktop-v}" >> "$GITHUB_ENV"
+          fi
       - name: binaire
+        env:
+          # L'adresse publique des mises à jour est fixée à la compilation (variable du dépôt)
+          ARGONIS_DESKTOP_UPDATES_URL: ${{ vars.ARGONIS_DESKTOP_UPDATES_URL }}
         run: cargo build --release --locked --target ${{ matrix.target }} -p argonis-desktop
       - name: archive
         shell: bash
@@ -77,11 +87,18 @@ jobs:
             tar -C dist -czf "dist/$dir.tar.gz" "$dir"
           fi
           rm -rf "dist/$dir"
+          # Le programme seul, pour le flux de mises à jour
+          mkdir -p dist/raw
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/${{ matrix.target }}/release/argonis-desktop.exe" dist/raw/argonis-desktop-${{ matrix.name }}.exe
+          else
+            cp "target/${{ matrix.target }}/release/argonis-desktop" dist/raw/argonis-desktop-${{ matrix.name }}
+          fi
           ls -la dist
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
-          path: desktop/dist/*
+          path: desktop/dist
           if-no-files-found: error
 
   release:
@@ -96,10 +113,37 @@ jobs:
         with:
           path: desktop/dist
           merge-multiple: true
+      - name: flux de mise à jour
+        run: |
+          v="${GITHUB_REF_NAME#desktop-v}"
+          bash tools/release/feed.sh "$v" feed \
+            linux-x64=dist/raw/argonis-desktop-linux_amd64 \
+            windows-x64=dist/raw/argonis-desktop-windows_amd64.exe
+          rm -rf dist/raw
       - name: release GitHub
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS && cd ..
-          gh release create "$TAG" dist/* --title "Argonis Desktop ${TAG#desktop-}" --generate-notes --verify-tag
+          v="${TAG#desktop-v}"
+          bash tools/release/notes.sh "$v" > notes.md || true
+          [ -s notes.md ] || bash tools/release/notes.sh Unreleased > notes.md || true
+          [ -s notes.md ] || echo "Argonis Desktop $v" > notes.md
+          pre=""; case "$v" in *-beta.*) pre="--prerelease" ;; esac
+          (cd dist && sha256sum * > SHA256SUMS)
+          gh release create "$TAG" dist/* feed/update.json feed/*.gz --title "Argonis Desktop $v" \
+            --notes-file notes.md $pre --verify-tag
+      - name: publier le flux (R2, desktop/stable)
+        # Une bêta n'est jamais proposée automatiquement
+        if: ${{ !contains(github.ref_name, '-beta.') }}
+        env:
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "$R2_ENDPOINT" ] || [ -z "$R2_ACCESS_KEY_ID" ]; then
+            echo "::warning::bucket R2 non configuré : flux de mise à jour non publié (voir desktop/docs/RELEASING.md)"
+            exit 0
+          fi
+          python3 tools/release/publish.py stable feed

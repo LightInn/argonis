@@ -571,3 +571,23 @@ func splitNonEmpty(s, sep string) []string {
 	}
 	return strings.Split(s, sep)
 }
+
+// OpenReadOnly ouvre une base existante sans pouvoir y écrire (PRAGMA query_only) :
+// pour le serveur MCP, qui ne fait que lire. Le schéma doit déjà être à jour, ce que
+// fait le collecteur à son démarrage.
+func OpenReadOnly(path string) (*Store, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("store: %w", err)
+	}
+	dsn := "file:" + path + "?_pragma=busy_timeout(10000)&_pragma=query_only(1)&_pragma=foreign_keys(1)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: %w", err)
+	}
+	return &Store{db: db}, nil
+}

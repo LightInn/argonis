@@ -1,0 +1,146 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/LightInn/argonis/internal/intel"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+func seed(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "a.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.ReplacePackages(ctx, "image:web", []store.Pkg{{Ecosystem: "npm", Name: "vite", Version: "5"}, {Ecosystem: "npm", Name: "lodash", Version: "1"}}, ""))
+	must(st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:web", Kind: "container", Name: "web-1", Source: "image:web",
+		CoolifyUUID: "abc", CoolifyName: "blog", CoolifyFQDN: "https://blog.exemple.org"}}, ""))
+	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-kev", Summary: "lecture de fichiers", Severity: "HIGH", Score: 7.5, CVEs: []string{"CVE-2026-9"}}))
+	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-low", Severity: "LOW", Score: 2}))
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "vite", Version: "5"}, []store.PkgVuln{{VulnID: "GHSA-kev", Fixed: "5.1"}}))
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "lodash", Version: "1"}, []store.PkgVuln{{VulnID: "GHSA-low"}}))
+	must(st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2026-9"}}))
+	return path
+}
+
+func connect(t *testing.T, st *store.Store) *mcp.ClientSession {
+	t.Helper()
+	ctx := context.Background()
+	ct, stt := mcp.NewInMemoryTransports()
+	srv := New(st, "vps1", "test")
+	if _, err := srv.Connect(ctx, stt, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+func call(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any, out any) *mcp.CallToolResult {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != nil && !res.IsError {
+		b, _ := json.Marshal(res.StructuredContent)
+		if err := json.Unmarshal(b, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return res
+}
+
+func TestTools(t *testing.T) {
+	st, err := store.OpenReadOnly(seed(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cs := connect(t, st)
+
+	tools, err := cs.ListTools(context.Background(), nil)
+	if err != nil || len(tools.Tools) != 4 {
+		t.Fatalf("outils : %v %v", tools, err)
+	}
+	for _, tl := range tools.Tools {
+		if tl.Annotations == nil || !tl.Annotations.ReadOnlyHint {
+			t.Errorf("%s non marqué en lecture seule", tl.Name)
+		}
+	}
+
+	var sum struct {
+		Urgent, Exploited int
+		Targets           []struct{ ID string }
+	}
+	call(t, cs, "argonis_summary", nil, &sum)
+	if sum.Exploited != 1 || len(sum.Targets) != 1 {
+		t.Errorf("synthèse : %+v", sum)
+	}
+
+	var fo FindingsOutput
+	call(t, cs, "argonis_findings", map[string]any{"limit": 1}, &fo)
+	if len(fo.Findings) != 1 || !fo.Truncated || fo.Findings[0].VulnID != "GHSA-kev" || !fo.Findings[0].KEV {
+		t.Errorf("constats : %+v", fo)
+	}
+	call(t, cs, "argonis_findings", map[string]any{"kev": true}, &fo)
+	if len(fo.Findings) != 1 || fo.Truncated {
+		t.Errorf("KEV : %+v", fo)
+	}
+	if res := call(t, cs, "argonis_findings", map[string]any{"priority": "max"}, nil); !res.IsError {
+		t.Error("priorité inconnue acceptée")
+	}
+
+	var to TargetOutput
+	call(t, cs, "argonis_target", map[string]any{"id": "vps1/container:web"}, &to)
+	if to.Coolify == nil || to.Coolify.Name != "blog" || !to.Exposed || len(to.Findings) != 2 {
+		t.Errorf("cible : %+v", to)
+	}
+	res := call(t, cs, "argonis_target", map[string]any{"id": "nope"}, nil)
+	if !res.IsError {
+		t.Error("cible inconnue acceptée")
+	}
+
+	var vo VulnOutput
+	call(t, cs, "argonis_vuln", map[string]any{"id": "CVE-2026-9"}, &vo)
+	if vo.ID != "GHSA-kev" || len(vo.Findings) != 1 {
+		t.Errorf("fiche par CVE : %+v", vo)
+	}
+	res = call(t, cs, "argonis_vuln", map[string]any{"id": "CVE-1999-0001"}, nil)
+	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "inconnue") {
+		t.Errorf("faille inconnue : %+v", res)
+	}
+}
+
+func TestReadOnly(t *testing.T) {
+	st, err := store.OpenReadOnly(seed(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.RequestScan(context.Background(), "full"); err == nil {
+		t.Error("écriture acceptée sur une base en lecture seule")
+	}
+	if _, err := store.OpenReadOnly(filepath.Join(t.TempDir(), "absente.db")); err == nil {
+		t.Error("base absente acceptée")
+	}
+}

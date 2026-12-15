@@ -133,23 +133,30 @@ func nonNil[T any](s []T) []T {
 }
 
 func (s *Server) summary(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
-	ov, err := s.Store.Overview(ctx)
+	out, err := BuildSummary(ctx, s.Store, s.Instance, s.Version)
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	nodes, err := s.Store.Nodes(ctx)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// BuildSummary construit la synthèse, partagée par l'API desktop et le serveur MCP.
+func BuildSummary(ctx context.Context, st *store.Store, instance, version string) (Summary, error) {
+	ov, err := st.Overview(ctx)
 	if err != nil {
-		s.internal(w, err)
-		return
+		return Summary{}, err
 	}
-	scans, err := s.Store.Scans(ctx, 5)
+	nodes, err := st.Nodes(ctx)
 	if err != nil {
-		s.internal(w, err)
-		return
+		return Summary{}, err
+	}
+	scans, err := st.Scans(ctx, 5)
+	if err != nil {
+		return Summary{}, err
 	}
 	now := time.Now()
-	out := Summary{Instance: s.Instance, Version: s.Version, GeneratedAt: now.UTC(), Counts: countsOf(ov.Counts),
+	out := Summary{Instance: instance, Version: version, GeneratedAt: now.UTC(), Counts: countsOf(ov.Counts),
 		Urgent: ov.Urgent, Exploited: ov.Exploited, Dismissed: ov.Dismissed, Nodes: []Node{}, Targets: []Target{}}
 	for _, sc := range scans {
 		if sc.Status != "running" {
@@ -169,10 +176,11 @@ func (s *Server) summary(ctx context.Context, w http.ResponseWriter, _ *http.Req
 		}
 		out.Targets = append(out.Targets, tt)
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
-func findingsOf(fs []store.Finding) []Finding {
+// FindingsOf convertit des constats au format de l'API.
+func FindingsOf(fs []store.Finding) []Finding {
 	out := make([]Finding, 0, len(fs))
 	for _, f := range fs {
 		out = append(out, Finding{TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
@@ -209,7 +217,7 @@ func (s *Server) findings(ctx context.Context, w http.ResponseWriter, r *http.Re
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"findings": findingsOf(fs)})
+	writeJSON(w, http.StatusOK, map[string]any{"findings": FindingsOf(fs)})
 }
 
 func (s *Server) vuln(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
@@ -229,7 +237,7 @@ func (s *Server) vuln(ctx context.Context, w http.ResponseWriter, r *http.Reques
 	}
 	writeJSON(w, http.StatusOK, Vuln{ID: v.ID, Summary: v.Summary, Details: v.Details, Severity: v.Severity, Score: v.Score,
 		CVEs: nonNil(v.CVEs), Published: v.Published.UTC(), Modified: v.Modified.UTC(), References: nonNil(v.References),
-		Findings: findingsOf(fs)})
+		Findings: FindingsOf(fs)})
 }
 
 func timePtr(t time.Time) *time.Time {

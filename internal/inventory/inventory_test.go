@@ -1,0 +1,129 @@
+package inventory
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+)
+
+const osRelease = "PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nNAME=\"Debian GNU/Linux\"\nVERSION_ID=\"12\"\nVERSION_CODENAME=bookworm\nID=debian\n"
+
+const dpkgStatus = `Package: libssl3
+Status: install ok installed
+Priority: optional
+Architecture: amd64
+Source: openssl
+Version: 3.0.11-1~deb12u2
+Description: Secure Sockets Layer toolkit
+
+Package: curl
+Status: install ok installed
+Architecture: amd64
+Version: 7.88.1-10+deb12u5
+Description: command line tool for transferring data with URL syntax
+
+`
+
+const packageLock = `{
+  "name": "app", "version": "1.0.0", "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "app", "version": "1.0.0", "dependencies": {"lodash": "^4.17.15"}},
+    "node_modules/lodash": {"version": "4.17.15", "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"}
+  }
+}`
+
+func has(pkgs []Package, eco, name, version string) bool {
+	for _, p := range pkgs {
+		if p.Ecosystem == eco && p.Name == name && p.Version == version {
+			return true
+		}
+	}
+	return false
+}
+
+func TestScanHost(t *testing.T) {
+	root := t.TempDir()
+	for path, content := range map[string]string{
+		"etc/os-release":       osRelease,
+		"var/lib/dpkg/status":  dpkgStatus,
+		"srv/app/package.json": "{}", // hors des chemins de paquets système : ignoré
+	} {
+		p := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pkgs, err := ScanHost(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Le nom OSV d'un paquet binaire Debian est son paquet source.
+	if !has(pkgs, "Debian:12", "openssl", "3.0.11-1~deb12u2") || !has(pkgs, "Debian:12", "curl", "7.88.1-10+deb12u5") {
+		t.Fatalf("paquets inattendus: %+v", pkgs)
+	}
+}
+
+func layer(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	dirs := map[string]bool{}
+	for path, content := range files {
+		for d := filepath.Dir(path); d != "." && !dirs[d]; d = filepath.Dir(d) {
+			dirs[d] = true
+			if err := tw.WriteHeader(&tar.Header{Name: d + "/", Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: path, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(content))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestScanImageTarball(t *testing.T) {
+	data := layer(t, map[string]string{
+		"etc/os-release":        osRelease,
+		"var/lib/dpkg/status":   dpkgStatus,
+		"app/package-lock.json": packageLock,
+	})
+	l, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := mutate.AppendLayers(empty.Image, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, _ := name.NewTag("argonis/test:1")
+	path := filepath.Join(t.TempDir(), "img.tar")
+	if err := tarball.WriteToFile(path, tag, img); err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := ScanImageTarball(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(pkgs, "Debian:12", "openssl", "3.0.11-1~deb12u2") || !has(pkgs, "npm", "lodash", "4.17.15") {
+		t.Fatalf("paquets inattendus: %+v", pkgs)
+	}
+}

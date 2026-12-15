@@ -1,0 +1,18 @@
+{{define "title"}}{{.Vuln.ID}}{{end}}
+{{define "content"}}
+<p><a href="/">← Vue d'ensemble</a></p>
+{{with .Vuln}}
+<h1>{{.ID}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} {{score .Score}}{{end}}</span></h1>
+{{if .Summary}}<p class="lead">{{.Summary}}</p>{{end}}
+<dl class="facts">
+  {{if .CVEs}}<dt>CVE</dt><dd>{{range .CVEs}}<a href="https://nvd.nist.gov/vuln/detail/{{pathEsc .}}" rel="noreferrer noopener" target="_blank">{{.}}</a> {{end}}</dd>{{end}}
+  {{if not .Published.IsZero}}<dt>Publiée</dt><dd>{{date .Published}}</dd>{{end}}
+  <dt>Mise à jour</dt><dd>{{date .Modified}}</dd>
+  <dt>Fiche OSV</dt><dd><a href="https://osv.dev/vulnerability/{{pathEsc .ID}}" rel="noreferrer noopener" target="_blank">osv.dev/vulnerability/{{.ID}}</a></dd>
+</dl>
+{{if .Details}}<h2>Description</h2><pre class="details">{{.Details}}</pre>{{end}}
+{{end}}
+<h2>Où elle vous touche</h2>
+{{template "findings" .}}
+{{with .Vuln.References}}<h2>Références</h2><ul class="refs">{{range .}}<li><a href="{{safeURL .}}" rel="noreferrer noopener" target="_blank">{{.}}</a></li>{{end}}</ul>{{end}}
+{{end}}

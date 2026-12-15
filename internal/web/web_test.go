@@ -1,0 +1,123 @@
+package web
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/LightInn/argonis/internal/store"
+)
+
+func seed(t *testing.T) *store.Store {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.ReplacePackages(ctx, "image:sha256:blog", []store.Pkg{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"}}, ""))
+	must(st.SyncTargets(ctx, []store.Target{{ID: "container:app123", Kind: "container", Name: "app123-1", Image: "blog:latest",
+		Source: "image:sha256:blog", State: "running", CoolifyUUID: "app123", CoolifyName: "Mon <blog>", CoolifyProject: "Perso / production"}}))
+	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-aaaa-bbbb-cccc", Summary: "Prototype pollution", Severity: "CRITICAL", Score: 9.8,
+		CVEs: []string{"CVE-2026-1111"}, References: []string{"https://example.org/a", "javascript:alert(1)"}}))
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"},
+		[]store.PkgVuln{{VulnID: "GHSA-aaaa-bbbb-cccc", Fixed: "4.17.21"}}))
+	return st
+}
+
+func get(t *testing.T, h http.Handler, method, path string, hdr map[string]string) (int, string, http.Header) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	b, _ := io.ReadAll(rec.Body)
+	return rec.Code, string(b), rec.Header()
+}
+
+func TestPages(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	code, body, hdr := get(t, h, "GET", "/", nil)
+	if code != 200 || !strings.Contains(body, "CVE-2026-1111") || !strings.Contains(body, "Applications Coolify") {
+		t.Fatalf("accueil %d:\n%s", code, body)
+	}
+	if strings.Contains(body, "Mon <blog>") || !strings.Contains(body, "Mon &lt;blog&gt;") {
+		t.Error("les noms doivent être échappés")
+	}
+	if !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'self'") {
+		t.Error("CSP manquante")
+	}
+
+	if code, body, _ = get(t, h, "GET", "/findings?q=lodash&fixable=1", nil); code != 200 || !strings.Contains(body, "4.17.21") {
+		t.Fatalf("filtre %d: %s", code, body)
+	}
+	if _, body, _ = get(t, h, "GET", "/findings?severity=LOW", nil); !strings.Contains(body, "Aucune faille") {
+		t.Fatalf("filtre sévérité: %s", body)
+	}
+	if code, body, _ = get(t, h, "GET", "/targets/container:app123", nil); code != 200 || !strings.Contains(body, "Perso / production") {
+		t.Fatalf("cible %d: %s", code, body)
+	}
+	code, body, _ = get(t, h, "GET", "/vulns/GHSA-aaaa-bbbb-cccc", nil)
+	if code != 200 || !strings.Contains(body, "https://example.org/a") || strings.Contains(body, `href="javascript:`) {
+		t.Fatalf("faille %d: %s", code, body)
+	}
+	if code, _, _ = get(t, h, "GET", "/vulns/NOPE", nil); code != 404 {
+		t.Errorf("faille inconnue: %d", code)
+	}
+	if code, _, _ = get(t, h, "GET", "/static/htmx.min.js", nil); code != 200 {
+		t.Errorf("htmx: %d", code)
+	}
+}
+
+func TestScanRequest(t *testing.T) {
+	st := seed(t)
+	srv, _ := New(st, "", "test")
+	h := srv.Handler()
+	if code, _, _ := get(t, h, "POST", "/scan", nil); code != http.StatusForbidden {
+		t.Fatalf("sans en-tête htmx: %d", code)
+	}
+	code, body, _ := get(t, h, "POST", "/scan", map[string]string{"HX-Request": "true"})
+	if code != 200 || !strings.Contains(body, "Analyse demandée") {
+		t.Fatalf("demande %d: %s", code, body)
+	}
+	if ok, _ := st.PendingScanRequest(context.Background()); !ok {
+		t.Fatal("demande non enregistrée")
+	}
+}
+
+func TestBasicAuth(t *testing.T) {
+	srv, _ := New(seed(t), "s3cret", "test")
+	h := srv.Handler()
+	if code, _, _ := get(t, h, "GET", "/", nil); code != 401 {
+		t.Fatalf("sans mot de passe: %d", code)
+	}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.SetBasicAuth("argonis", "s3cret")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("avec mot de passe: %d", rec.Code)
+	}
+	if code, _, _ := get(t, h, "GET", "/healthz", nil); code != 200 {
+		t.Fatalf("healthz: %d", code)
+	}
+}

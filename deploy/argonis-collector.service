@@ -1,0 +1,34 @@
+[Unit]
+Description=Argonis - collecteur (inventaire et correspondance OSV)
+Documentation=https://github.com/LightInn/argonis
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Root : lecture des bases de paquets de l'hôte et du socket Docker. Aucun port ouvert.
+User=root
+EnvironmentFile=/etc/argonis/argonis.env
+EnvironmentFile=-/etc/argonis/collector.env
+ExecStart=/usr/local/bin/argonis collect
+Restart=on-failure
+RestartSec=30
+# Les fichiers créés (base SQLite, WAL) restent lisibles et modifiables par le groupe argonis.
+UMask=0007
+Nice=10
+IOSchedulingClass=idle
+
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+ReadWritePaths=/var/lib/argonis
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+
+[Install]
+WantedBy=multi-user.target

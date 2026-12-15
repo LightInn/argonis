@@ -1,0 +1,244 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"time"
+)
+
+const severityOrder = `CASE v.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END`
+
+// Counts compte les failles distinctes par sévérité.
+type Counts struct {
+	Critical, High, Medium, Low, Unknown int
+	Fixable                              int // failles ayant un correctif publié
+}
+
+// Total renvoie le nombre total de failles.
+func (c Counts) Total() int { return c.Critical + c.High + c.Medium + c.Low + c.Unknown }
+
+func (c *Counts) add(sev string, fixable bool, n int) {
+	switch sev {
+	case "CRITICAL":
+		c.Critical += n
+	case "HIGH":
+		c.High += n
+	case "MEDIUM":
+		c.Medium += n
+	case "LOW":
+		c.Low += n
+	default:
+		c.Unknown += n
+	}
+	if fixable {
+		c.Fixable += n
+	}
+}
+
+// TargetSummary est une ligne du tableau des cibles.
+type TargetSummary struct {
+	Target
+	Packages    int
+	Counts      Counts
+	SourceError string
+	ScannedAt   time.Time
+}
+
+// Overview regroupe les chiffres de la page d'accueil.
+type Overview struct {
+	Counts   Counts // par couple (cible, faille)
+	Targets  []TargetSummary
+	Packages int
+}
+
+// presentFindings sélectionne les couples (cible, faille) distincts des cibles présentes.
+const presentFindings = `
+SELECT DISTINCT t.id AS tid, pv.vuln_id AS vid, v.severity AS sev, MAX(pv.fixed <> '') AS fixable
+FROM targets t
+JOIN packages p ON p.source = t.source
+JOIN package_vulns pv ON pv.ecosystem = p.ecosystem AND pv.name = p.name AND pv.version = p.version
+JOIN vulns v ON v.id = pv.vuln_id
+WHERE t.present = 1
+GROUP BY t.id, pv.vuln_id`
+
+// Overview calcule la vue d'ensemble.
+func (s *Store) Overview(ctx context.Context) (Overview, error) {
+	var o Overview
+	targets, err := s.targetSummaries(ctx, "")
+	if err != nil {
+		return o, err
+	}
+	o.Targets = targets
+	for _, t := range targets {
+		o.Packages += t.Packages
+		o.Counts.Critical += t.Counts.Critical
+		o.Counts.High += t.Counts.High
+		o.Counts.Medium += t.Counts.Medium
+		o.Counts.Low += t.Counts.Low
+		o.Counts.Unknown += t.Counts.Unknown
+		o.Counts.Fixable += t.Counts.Fixable
+	}
+	return o, nil
+}
+
+// TargetSummary renvoie une cible et ses compteurs.
+func (s *Store) TargetSummary(ctx context.Context, id string) (TargetSummary, error) {
+	ts, err := s.targetSummaries(ctx, id)
+	if err != nil {
+		return TargetSummary{}, err
+	}
+	if len(ts) == 0 {
+		return TargetSummary{}, sql.ErrNoRows
+	}
+	return ts[0], nil
+}
+
+func (s *Store) targetSummaries(ctx context.Context, id string) ([]TargetSummary, error) {
+	q := `
+SELECT t.id, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
+	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.present, t.last_seen,
+	COALESCE(src.error, ''), COALESCE(src.scanned_at, ''),
+	(SELECT COUNT(*) FROM (SELECT DISTINCT ecosystem, name, version FROM packages WHERE source = t.source))
+FROM targets t LEFT JOIN sources src ON src.id = t.source
+WHERE (t.present = 1 OR t.id = ?) AND (? = '' OR t.id = ?)
+ORDER BY t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_project, t.name`
+	rows, err := s.db.QueryContext(ctx, q, id, id, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TargetSummary
+	idx := map[string]int{}
+	for rows.Next() {
+		var ts TargetSummary
+		var ports, seen, scanned string
+		if err := rows.Scan(&ts.ID, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
+			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform,
+			&ts.Present, &seen, &ts.SourceError, &scanned, &ts.Packages); err != nil {
+			return nil, err
+		}
+		ts.PublicPorts = splitNonEmpty(ports, ",")
+		ts.LastSeen, ts.ScannedAt = ParseTime(seen), ParseTime(scanned)
+		idx[ts.ID] = len(out)
+		out = append(out, ts)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	crow, err := s.db.QueryContext(ctx, `SELECT tid, sev, fixable, COUNT(*) FROM (`+presentFindings+`) GROUP BY tid, sev, fixable`)
+	if err != nil {
+		return nil, err
+	}
+	defer crow.Close()
+	for crow.Next() {
+		var tid, sev string
+		var fixable bool
+		var n int
+		if err := crow.Scan(&tid, &sev, &fixable, &n); err != nil {
+			return nil, err
+		}
+		if i, ok := idx[tid]; ok {
+			out[i].Counts.add(sev, fixable, n)
+		}
+	}
+	return out, crow.Err()
+}
+
+// Finding est une faille sur un paquet d'une cible.
+type Finding struct {
+	TargetID       string
+	TargetName     string
+	CoolifyName    string
+	CoolifyProject string
+	Ecosystem      string
+	Package        string
+	Version        string
+	Locations      []string
+	VulnID         string
+	CVEs           []string
+	Summary        string
+	Severity       string
+	Score          float64
+	Fixed          string
+	FirstSeen      time.Time
+}
+
+// FindingFilter restreint la liste des constats.
+type FindingFilter struct {
+	TargetID    string
+	VulnID      string
+	Severity    string
+	Query       string // recherche libre : identifiant, CVE, paquet, résumé
+	FixableOnly bool
+	Limit       int
+}
+
+// Findings liste les constats, les plus graves d'abord.
+func (s *Store) Findings(ctx context.Context, f FindingFilter) ([]Finding, error) {
+	var where []string
+	var args []any
+	where = append(where, "t.present = 1")
+	if f.TargetID != "" {
+		where = append(where, "t.id = ?")
+		args = append(args, f.TargetID)
+	}
+	if f.VulnID != "" {
+		where = append(where, "v.id = ?")
+		args = append(args, f.VulnID)
+	}
+	if f.Severity != "" {
+		where = append(where, "v.severity = ?")
+		args = append(args, f.Severity)
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+		where = append(where, `(v.id LIKE ? ESCAPE '\' OR v.cves LIKE ? ESCAPE '\' OR p.name LIKE ? ESCAPE '\' OR v.summary LIKE ? ESCAPE '\')`)
+		args = append(args, like, like, like, like)
+	}
+	if f.FixableOnly {
+		where = append(where, "pv.fixed <> ''")
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 500
+	}
+	args = append(args, limit)
+	q := `
+SELECT t.id, t.name, t.coolify_name, t.coolify_project, p.ecosystem, p.name, p.version,
+	GROUP_CONCAT(DISTINCT p.location), v.id, v.cves, v.summary, v.severity, v.score, pv.fixed, pv.first_seen
+FROM targets t
+JOIN packages p ON p.source = t.source
+JOIN package_vulns pv ON pv.ecosystem = p.ecosystem AND pv.name = p.name AND pv.version = p.version
+JOIN vulns v ON v.id = pv.vuln_id
+WHERE ` + strings.Join(where, " AND ") + `
+GROUP BY t.id, p.ecosystem, p.name, p.version, v.id
+ORDER BY ` + severityOrder + `, v.score DESC, pv.first_seen DESC, t.name, p.name
+LIMIT ?`
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Finding
+	for rows.Next() {
+		var f Finding
+		var locs sql.NullString
+		var cves, first string
+		if err := rows.Scan(&f.TargetID, &f.TargetName, &f.CoolifyName, &f.CoolifyProject, &f.Ecosystem, &f.Package,
+			&f.Version, &locs, &f.VulnID, &cves, &f.Summary, &f.Severity, &f.Score, &f.Fixed, &first); err != nil {
+			return nil, err
+		}
+		for _, l := range splitNonEmpty(locs.String, ",") {
+			if l != "" {
+				f.Locations = append(f.Locations, l)
+			}
+		}
+		f.CVEs = splitNonEmpty(cves, ",")
+		f.FirstSeen = ParseTime(first)
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}

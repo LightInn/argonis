@@ -1,0 +1,102 @@
+// Package docker liste les conteneurs de l'hôte et exporte leurs images
+// par l'API Docker (client Go officiel).
+package docker
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/moby/moby/client"
+)
+
+// Container résume un conteneur.
+type Container struct {
+	ID          string
+	Name        string
+	Image       string // référence telle que lancée (ex. "nginx:1.27")
+	ImageID     string // sha256:…
+	State       string
+	Labels      map[string]string
+	PublicPorts []string // ex. "0.0.0.0:443->443/tcp"
+}
+
+// Client accède au démon Docker (DOCKER_HOST ou /var/run/docker.sock).
+type Client struct {
+	c *client.Client
+}
+
+// New ouvre le client avec la configuration d'environnement standard.
+func New() (*Client, error) {
+	c, err := client.New(client.FromEnv)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{c: c}, nil
+}
+
+// Close libère le client.
+func (d *Client) Close() error { return d.c.Close() }
+
+// Containers liste tous les conteneurs, arrêtés compris.
+func (d *Client) Containers(ctx context.Context) ([]Container, error) {
+	res, err := d.c.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, fmt.Errorf("docker: liste des conteneurs: %w", err)
+	}
+	out := make([]Container, 0, len(res.Items))
+	for _, s := range res.Items {
+		c := Container{
+			ID:      s.ID,
+			Image:   s.Image,
+			ImageID: s.ImageID,
+			State:   string(s.State),
+			Labels:  s.Labels,
+		}
+		if len(s.Names) > 0 {
+			c.Name = strings.TrimPrefix(s.Names[0], "/")
+		}
+		for _, p := range s.Ports {
+			if p.PublicPort == 0 {
+				continue
+			}
+			ip := "0.0.0.0"
+			if p.IP.IsValid() {
+				ip = p.IP.String()
+			}
+			pp := fmt.Sprintf("%s:%d->%d/%s", ip, p.PublicPort, p.PrivatePort, p.Type)
+			if !slices.Contains(c.PublicPorts, pp) {
+				c.PublicPorts = append(c.PublicPorts, pp)
+			}
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// SaveImage écrit l'image (équivalent de `docker save`) dans un fichier temporaire
+// de dir et renvoie son chemin. L'appelant doit le supprimer.
+func (d *Client) SaveImage(ctx context.Context, imageID, dir string) (string, error) {
+	r, err := d.c.ImageSave(ctx, []string{imageID})
+	if err != nil {
+		return "", fmt.Errorf("docker: export de %s: %w", imageID, err)
+	}
+	defer r.Close()
+	f, err := os.CreateTemp(dir, "argonis-image-*.tar")
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(f, r); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return "", fmt.Errorf("docker: export de %s: %w", imageID, err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}

@@ -1,0 +1,7 @@
+{
+  "id": "UBUNTU-CVE-2026-3333",
+  "modified": "2026-11-03T10:00:00Z",
+  "severity": [{"type": "Ubuntu", "score": "medium"}],
+  "affected": [{"package": {"ecosystem": "Ubuntu:24.04:LTS", "name": "curl"},
+    "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "8.5.0-2ubuntu10.6"}]}]}]
+}

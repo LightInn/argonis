@@ -1,0 +1,23 @@
+{{define "title"}}{{if .Target.CoolifyName}}{{.Target.CoolifyName}}{{else}}{{.Target.Name}}{{end}}{{end}}
+{{define "content"}}
+<p><a href="/">← Vue d'ensemble</a></p>
+{{with .Target}}
+<h1>{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</h1>
+<dl class="facts">
+  {{if .CoolifyProject}}<dt>Projet Coolify</dt><dd>{{.CoolifyProject}} ({{.CoolifyKind}})</dd>{{end}}
+  {{if .CoolifyFQDN}}<dt>Domaine</dt><dd><a href="{{safeURL (linkFQDN .CoolifyFQDN)}}" rel="noreferrer noopener" target="_blank">{{linkFQDN .CoolifyFQDN}}</a></dd>{{end}}
+  {{if .CoolifyGit}}<dt>Dépôt</dt><dd><code>{{.CoolifyGit}}</code></dd>{{end}}
+  {{if ne .Kind "host"}}<dt>Conteneur</dt><dd><code>{{.Name}}</code> · {{.State}}</dd>{{end}}
+  {{if .Image}}<dt>Image</dt><dd><code>{{.Image}}</code></dd>{{end}}
+  {{if .PublicPorts}}<dt>Ports publiés</dt><dd class="exposed">{{join .PublicPorts ", "}}</dd>{{end}}
+  <dt>Inventaire</dt><dd>{{.Packages}} paquets · {{ago .ScannedAt}}{{if .SourceError}} · <span class="err-text">{{.SourceError}}</span>{{end}}</dd>
+  {{if not .Present}}<dt>Statut</dt><dd class="err-text">absent depuis {{ago .LastSeen}}</dd>{{end}}
+</dl>
+{{template "counts" .Counts}}
+{{end}}
+<section>
+<h2>Failles</h2>
+{{template "filters" .}}
+{{template "findings" .}}
+</section>
+{{end}}

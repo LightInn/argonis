@@ -1,0 +1,63 @@
+{{define "status"}}<div id="status" class="status"
+  {{if or .Running .Pending}}hx-get="/status?was=busy" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+  {{if .Running}}<span class="dot busy"></span> Analyse en cours…
+  {{else if .Pending}}<span class="dot busy"></span> Analyse demandée, le collecteur la prendra sous 10 s…
+  {{else if .Last}}
+    <span class="dot {{if eq .Last.Status "ok"}}ok{{else}}err{{end}}"></span>
+    Dernière analyse {{if eq .Last.Kind "match"}}(correspondance OSV){{else}}(complète){{end}} {{ago .Last.FinishedAt}}
+    {{if ne .Last.Status "ok"}}<span class="err-text">en échec</span>{{end}}
+    {{if .Last.Message}}<details class="msg"><summary>détails</summary><pre>{{.Last.Message}}</pre></details>{{end}}
+  {{else}}<span class="dot"></span> Aucune analyse pour l'instant.
+  {{end}}
+  {{if not (or .Running .Pending)}}
+  <button class="btn" hx-post="/scan" hx-target="#status" hx-swap="outerHTML">Analyser maintenant</button>
+  {{end}}
+</div>{{end}}
+
+{{define "counts"}}<div class="counts">
+  <a class="count sev-critical" href="/?severity=CRITICAL#findings"><b>{{.Critical}}</b><span>critiques</span></a>
+  <a class="count sev-high" href="/?severity=HIGH#findings"><b>{{.High}}</b><span>hautes</span></a>
+  <a class="count sev-medium" href="/?severity=MEDIUM#findings"><b>{{.Medium}}</b><span>moyennes</span></a>
+  <a class="count sev-low" href="/?severity=LOW#findings"><b>{{.Low}}</b><span>basses</span></a>
+  <a class="count sev-unknown" href="/?severity=UNKNOWN#findings"><b>{{.Unknown}}</b><span>non notées</span></a>
+  <a class="count fixable" href="/?fixable=1#findings"><b>{{.Fixable}}</b><span>avec correctif</span></a>
+</div>{{end}}
+
+{{define "pills"}}{{if .Critical}}<span class="pill sev-critical">{{.Critical}}</span>{{end}}{{if .High}}<span class="pill sev-high">{{.High}}</span>{{end}}{{if .Medium}}<span class="pill sev-medium">{{.Medium}}</span>{{end}}{{if .Low}}<span class="pill sev-low">{{.Low}}</span>{{end}}{{if .Unknown}}<span class="pill sev-unknown">{{.Unknown}}</span>{{end}}{{if not .Total}}<span class="muted">aucune</span>{{end}}{{end}}
+
+{{define "filters"}}<form class="filters" hx-get="/findings" hx-target="#findings-table" hx-swap="outerHTML"
+  hx-trigger="change, input from:#q delay:300ms, submit" hx-push-url="false">
+  {{if .Filter.TargetID}}<input type="hidden" name="target" value="{{.Filter.TargetID}}">{{end}}
+  <input id="q" type="search" name="q" value="{{.Filter.Query}}" placeholder="CVE, paquet, résumé…">
+  <select name="severity">
+    <option value="">Toutes sévérités</option>
+    {{$cur := .Filter.Severity}}{{range severities}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{sevLabel .}}</option>{{end}}
+  </select>
+  <label><input type="checkbox" name="fixable" value="1" {{if .Filter.FixableOnly}}checked{{end}}> correctif disponible</label>
+</form>{{end}}
+
+{{define "findings"}}<div id="findings-table">
+{{if .Findings}}
+<table class="findings">
+<thead><tr><th>Sévérité</th><th>Faille</th><th>Paquet</th><th>Installé</th><th>Corrigé en</th>{{if not .Filter.TargetID}}<th>Où</th>{{end}}<th>Détectée</th></tr></thead>
+<tbody>
+{{$now := .Now}}{{$hideTarget := .Filter.TargetID}}
+{{range .Findings}}
+<tr>
+  <td><span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} {{score .Score}}{{end}}</span></td>
+  <td><a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
+      {{if isNew .FirstSeen $now}}<span class="new">nouveau</span>{{end}}
+      <div class="summary">{{.Summary}}</div></td>
+  <td><code>{{.Package}}</code><div class="muted small">{{.Ecosystem}}</div></td>
+  <td><code>{{.Version}}</code></td>
+  <td>{{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{else}}<span class="muted">pas encore</span>{{end}}</td>
+  {{if not $hideTarget}}<td><a href="/targets/{{pathEsc .TargetID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}}</a>
+      {{if .CoolifyProject}}<div class="muted small">{{.CoolifyProject}}</div>{{end}}</td>{{end}}
+  <td class="small">{{ago .FirstSeen}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{if ge (len .Findings) .Filter.Limit}}<p class="muted small">Seules les {{.Filter.Limit}} premières lignes sont affichées ; affinez les filtres.</p>{{end}}
+{{else}}<p class="empty">Aucune faille ne correspond.</p>{{end}}
+</div>{{end}}

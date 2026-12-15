@@ -1,0 +1,5 @@
+/argonis
+/argonis-arm64
+*.db
+*.db-shm
+*.db-wal

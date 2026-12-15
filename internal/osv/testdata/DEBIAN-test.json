@@ -1,0 +1,13 @@
+{
+  "id": "DEBIAN-CVE-2026-2222",
+  "modified": "2026-11-02T10:00:00Z",
+  "published": "2026-10-02T10:00:00Z",
+  "upstream": ["CVE-2026-2222"],
+  "details": "Buffer overflow in openssl.",
+  "affected": [
+    {"package": {"ecosystem": "Debian:12", "name": "openssl"},
+     "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.0.15-1~deb12u1"}]}]},
+    {"package": {"ecosystem": "Debian:11", "name": "openssl"},
+     "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.1.1w-0+deb11u2"}]}]}
+  ]
+}

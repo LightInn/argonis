@@ -1,0 +1,15 @@
+{
+  "id": "GHSA-aaaa-bbbb-cccc",
+  "modified": "2026-11-01T10:00:00Z",
+  "published": "2026-10-01T10:00:00Z",
+  "aliases": ["CVE-2026-1111"],
+  "summary": "Prototype pollution in lodash",
+  "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
+  "affected": [{
+    "package": {"ecosystem": "npm", "name": "lodash"},
+    "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "4.17.21"}]},
+               {"type": "SEMVER", "events": [{"introduced": "5.0.0"}, {"fixed": "5.0.3"}]}]
+  }],
+  "database_specific": {"severity": "HIGH"},
+  "references": [{"type": "ADVISORY", "url": "https://github.com/advisories/GHSA-aaaa-bbbb-cccc"}]
+}

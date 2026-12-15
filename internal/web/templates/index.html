@@ -1,0 +1,36 @@
+{{define "title"}}Vue d'ensemble{{end}}
+{{define "content"}}
+{{template "status" .Status}}
+{{template "counts" .Overview.Counts}}
+<p class="muted small">Failles distinctes par cible · {{len .Overview.Targets}} cibles · {{.Overview.Packages}} paquets inventoriés</p>
+
+<section>
+<h2>Cibles</h2>
+{{range .Groups}}
+<h3>{{.Title}}</h3>
+<table class="targets">
+<thead><tr><th>Nom</th><th>Image / système</th><th>État</th><th>Paquets</th><th>Failles</th></tr></thead>
+<tbody>
+{{range .Targets}}
+<tr>
+  <td><a href="/targets/{{pathEsc .ID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</a>
+    {{if .CoolifyProject}}<div class="muted small">{{.CoolifyProject}}</div>{{end}}
+    {{if .PublicPorts}}<div class="exposed small" title="ports publiés sur l'hôte">exposé : {{join .PublicPorts ", "}}</div>{{end}}</td>
+  <td>{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{end}}
+    {{if .SourceError}}<div class="err-text small" title="{{.SourceError}}">inventaire en échec</div>{{end}}</td>
+  <td>{{.State}}</td>
+  <td>{{.Packages}}</td>
+  <td>{{template "pills" .Counts}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="empty">Aucune cible : lancez une analyse.</p>{{end}}
+</section>
+
+<section id="findings">
+<h2>Failles</h2>
+{{template "filters" .}}
+{{template "findings" .}}
+</section>
+{{end}}

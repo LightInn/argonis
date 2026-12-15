@@ -1,0 +1,138 @@
+# Argonis
+
+Un binaire Go, installé sur l'hôte, qui dit quelles failles touchent la machine et ses conteneurs, sur quelle application Coolify, et si un correctif existe.
+
+Cette version est le MVP (étape 1 de la feuille de route, plus la partie légère de l'étape 2) :
+
+- **Inventaire** avec [OSV-SCALIBR](https://github.com/google/osv-scalibr) : paquets de l'hôte (dpkg, apk, rpm, pacman) et contenu de chaque image Docker en service (paquets système, lockfiles et dépendances npm, Python, Go, Java…).
+- **Correspondance** avec [OSV.dev](https://osv.dev) : failles, sévérité (CVSS, sinon niveau déclaré par la base), CVE liées, plus petite version corrigée.
+- **Coolify** : les conteneurs sont rattachés à leur application, service ou base de données, avec le projet, le domaine et le dépôt git, par l'API Coolify.
+- **Dashboard** : HTML rendu par le serveur et htmx ; vue d'ensemble par sévérité, liste par cible, recherche, filtre « correctif disponible », fiche de chaque faille, bouton « Analyser maintenant ».
+- **SQLite** en Go pur, planification interne, aucune dépendance externe à installer.
+
+Hors du MVP pour l'instant : mode secondaire, MCP et appairage, KEV et EPSS, alertes par webhook, lockfiles du commit déployé, topologie.
+
+## Fonctionnement
+
+Deux processus, comme prévu dans la synthèse :
+
+| Service | Utilisateur | Rôle |
+| --- | --- | --- |
+| `argonis-collector` | root | lit l'hôte et Docker, interroge OSV et Coolify, écrit la base. **N'ouvre aucun port.** |
+| `argonis-web` | `argonis` (sans privilèges) | sert le dashboard. Lit la base et ne peut qu'y déposer une demande d'analyse. |
+
+La base `/var/lib/argonis/argonis.db` appartient au groupe `argonis`. Le jeton Coolify n'est lisible que par le collecteur (`/etc/argonis/collector.env`, 0600).
+
+Cycle du collecteur :
+
+- **toutes les 6 h** (`ARGONIS_SCAN_INTERVAL`) : inventaire de l'hôte, liste des conteneurs, inventaire des images **nouvelles** seulement (une image identifiée par son ID ne change pas), puis correspondance OSV ;
+- **toutes les heures** (`ARGONIS_MATCH_INTERVAL`) : nouvelle correspondance OSV seule, pour voir les failles publiées depuis. Seules les fiches nouvelles ou modifiées sont retéléchargées ;
+- **à la demande**, depuis le bouton du dashboard (prise en compte sous 10 s).
+
+Seuls les noms et versions de paquets sont envoyés à `api.osv.dev`, jamais de chemins ni de noms d'hôte.
+
+## Installation sur le serveur Coolify
+
+Prérequis : Linux amd64 ou arm64, Docker (déjà là avec Coolify), systemd. Pour compiler : Go 1.27 ou plus récent (le Go installé télécharge la bonne version tout seul).
+
+```sh
+# Sur votre poste ou directement sur le serveur
+git clone https://github.com/LightInn/argonis.git
+cd argonis
+make build            # ou make build-arm64 pour un serveur ARM
+
+# Sur le serveur
+sudo ./deploy/install.sh ./argonis
+```
+
+Le script crée l'utilisateur `argonis`, installe `/usr/local/bin/argonis`, les fichiers de configuration dans `/etc/argonis/` (sans jamais écraser les vôtres) et active les deux services. Relancez-le à l'identique pour mettre à jour.
+
+Une première analyse démarre aussitôt. Elle prend quelques minutes si beaucoup d'images tournent ; les suivantes ne relisent que les nouvelles images.
+
+### Brancher Coolify
+
+1. Dans Coolify : **Settings → Advanced**, activez **API Access** si ce n'est pas fait.
+2. **Keys & Tokens → API tokens** : créez un jeton avec la permission **read** (rien de plus).
+3. Renseignez `/etc/argonis/collector.env` :
+
+   ```sh
+   ARGONIS_COOLIFY_URL=http://127.0.0.1:8000
+   ARGONIS_COOLIFY_TOKEN=<le jeton>
+   ```
+
+   `8000` est le port par défaut de Coolify sur l'hôte ; mettez l'URL publique de votre instance si vous l'avez changé.
+4. `sudo systemctl restart argonis-collector`
+
+Sans Coolify, Argonis fonctionne quand même : les conteneurs apparaissent sous leur nom Docker.
+
+### Ouvrir le dashboard
+
+Par défaut il n'écoute que sur `127.0.0.1:8484`. Le plus simple est un tunnel SSH depuis votre poste :
+
+```sh
+ssh -L 8484:127.0.0.1:8484 votre-serveur
+# puis http://localhost:8484
+```
+
+Pour y accéder par un VPN (Tailscale, WireGuard), recommandé par la synthèse, mettez l'adresse VPN du serveur dans `ARGONIS_LISTEN` et un mot de passe dans `/etc/argonis/web.env` (`ARGONIS_PASSWORD`, utilisateur HTTP `argonis`). Le dashboard **refuse de démarrer** sur une adresse non locale sans mot de passe. Ne l'exposez pas directement sur Internet : il liste toutes les faiblesses de la machine.
+
+## Configuration
+
+Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis/*.env`.
+
+| Variable | Défaut | Rôle |
+| --- | --- | --- |
+| `ARGONIS_DB` | `/var/lib/argonis/argonis.db` | base SQLite |
+| `ARGONIS_LISTEN` | `127.0.0.1:8484` | adresse du dashboard |
+| `ARGONIS_PASSWORD` / `ARGONIS_PASSWORD_FILE` | vide | mot de passe HTTP Basic du dashboard |
+| `ARGONIS_SCAN_INTERVAL` | `6h` | inventaire complet |
+| `ARGONIS_MATCH_INTERVAL` | `1h` | correspondance OSV seule |
+| `ARGONIS_COOLIFY_URL` | vide | instance Coolify |
+| `ARGONIS_COOLIFY_TOKEN` / `ARGONIS_COOLIFY_TOKEN_FILE` | vide | jeton d'API Coolify (lecture) |
+| `ARGONIS_DOCKER` | `true` | inventaire des conteneurs |
+| `ARGONIS_HOST_ROOT` | `/` | racine du système à inventorier |
+| `ARGONIS_TMP_DIR` | `/var/lib/argonis/tmp` | export temporaire des images (prévoir la taille de la plus grosse image) |
+| `ARGONIS_OSV_URL` | `https://api.osv.dev` | API OSV |
+| `ARGONIS_DEBUG` | vide | journaux détaillés, y compris ceux de SCALIBR |
+
+## Commandes
+
+```sh
+argonis collect   # le collecteur (service argonis-collector)
+argonis serve     # le dashboard (service argonis-web)
+argonis scan      # une analyse complète immédiate, résumé dans le terminal (root)
+argonis version
+```
+
+Pour tester sans rien installer : `sudo ARGONIS_DB=./argonis.db ARGONIS_TMP_DIR=/tmp ./argonis scan`.
+
+Journaux : `journalctl -u argonis-collector -f` et `journalctl -u argonis-web -f`.
+
+## Lire les résultats
+
+- Une faille est comptée une fois par cible, même si plusieurs paquets la portent.
+- **Corrigé en** donne la plus petite version corrigée au-dessus de celle installée. « pas encore » : aucun correctif publié, ou la base ne le précise pas.
+- Pour les paquets Debian et Ubuntu, le nom affiché est le **paquet source** (par exemple `openssl` pour `libssl3`), car c'est ainsi qu'OSV les référence. La correction passe en général par une nouvelle image de base ou un `apt upgrade`.
+- « exposé » signale les ports publiés sur l'hôte. Les applications servies par le proxy de Coolify n'en ont pas ; leur exposition sera détectée à l'étape 3.
+- Ne rien trouver ne prouve pas qu'on est à l'abri : OSV ne couvre que les failles publiées, et certains binaires copiés à la main échappent à l'inventaire.
+
+## Développement
+
+```sh
+make test    # tests unitaires et d'intégration (SCALIBR réel sur une image générée)
+make vet
+```
+
+Structure :
+
+```
+cmd/argonis/          point d'entrée et sous-commandes
+internal/inventory/   OSV-SCALIBR : hôte et images
+internal/docker/      client Docker officiel (moby)
+internal/coolify/     API Coolify et rattachement des conteneurs
+internal/osv/         API OSV, sévérité, versions corrigées
+internal/store/       SQLite
+internal/collector/   orchestration et planification
+internal/web/         dashboard (gabarits, htmx embarqué)
+deploy/               services systemd, configuration, script d'installation
+```

@@ -1,0 +1,27 @@
+---
+# Version d'Argonis : « latest » ou une version précise (v0.3.0). Avec une version précise,
+# le rôle est idempotent et se prête aux mises à jour automatiques par demande de fusion
+# (argonis bump / Renovate sur ce fichier de variables).
+argonis_version: latest
+
+# primary : collecteur + dashboard (le serveur du cluster) ; secondary : envoie son
+# inventaire au principal (les nœuds k3s, les autres machines).
+argonis_role: secondary
+
+# Rôle secondary : adresse du principal et jeton d'ajout (`argonis token create`).
+# Mettez le jeton dans Ansible Vault, jamais en clair dans Git.
+argonis_primary_url: ""
+argonis_join_token: ""
+argonis_node_name: "{{ inventory_hostname }}"
+
+# Rôle primary : mot de passe du dashboard (Ansible Vault) et adresse d'écoute.
+argonis_password: ""
+
+# Jeton GitHub facultatif (limite de l'API, dépôts privés). Vault.
+argonis_github_token: ""
+
+# Dépôt GitHub des releases.
+argonis_repo: LightInn/argonis
+
+# Fichier d'environnement supplémentaire du collecteur (lignes KEY=valeur).
+argonis_collector_env: []

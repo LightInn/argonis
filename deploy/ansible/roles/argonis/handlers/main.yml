@@ -1,0 +1,7 @@
+---
+- name: restart argonis
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: restarted
+    enabled: true
+  loop: "{{ ['argonis-collector', 'argonis-web'] if argonis_role == 'primary' else ['argonis-secondary'] }}"

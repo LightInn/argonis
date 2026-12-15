@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argonis
+  labels:
+    # Le pod ne demande aucun privilège : le profil le plus strict convient.
+    pod-security.kubernetes.io/enforce: restricted

@@ -1,0 +1,9 @@
+Argonis est déployé dans {{ .Release.Namespace }}.
+
+Mot de passe du dashboard (utilisateur « argonis ») :
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "argonis.authSecret" . }} -o jsonpath='{.data.password}' | base64 -d; echo
+
+Accès rapide :
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "argonis.name" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+
+La première analyse (téléchargement des images puis des fiches de failles) prend quelques minutes.

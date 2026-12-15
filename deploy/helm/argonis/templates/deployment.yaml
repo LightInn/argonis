@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "argonis.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "argonis.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # Une seule base SQLite : jamais deux pods en même temps.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "argonis.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "argonis.selector" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "argonis.sa" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: collector
+          image: {{ include "argonis.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [collect]
+          env:
+            {{- include "argonis.env" . | nindent 12 }}
+          resources: {{- toYaml .Values.resources.collector | nindent 12 }}
+          securityContext: &sc
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/argonis}
+            - {name: tmp, mountPath: /tmp}
+        - name: web
+          image: {{ include "argonis.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve]
+          env:
+            {{- include "argonis.env" . | nindent 12 }}
+            - {name: ARGONIS_LISTEN, value: "0.0.0.0:{{ .Values.service.port }}"}
+            - name: ARGONIS_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ include "argonis.authSecret" . }}, key: password}}
+          ports:
+            - {name: http, containerPort: {{ .Values.service.port }}}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, initialDelaySeconds: 20, periodSeconds: 30}
+          resources: {{- toYaml .Values.resources.web | nindent 12 }}
+          securityContext: *sc
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/argonis}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim: {claimName: {{ default (include "argonis.name" .) .Values.persistence.existingClaim }}}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - {name: tmp, emptyDir: {}}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

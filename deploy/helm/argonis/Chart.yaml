@@ -1,0 +1,9 @@
+apiVersion: v2
+name: argonis
+description: Surveillance des failles (images, hôtes) et des mises à jour disponibles d'un cluster Kubernetes
+type: application
+version: 0.1.0
+appVersion: "0.0.0"
+home: https://github.com/LightInn/argonis
+sources:
+  - https://github.com/LightInn/argonis

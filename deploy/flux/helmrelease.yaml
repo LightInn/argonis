@@ -1,0 +1,37 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: argonis
+  namespace: argonis
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: argonis
+      # Mises à jour mineures et correctives automatiques ; une version majeure demande
+      # de modifier cette ligne (c'est le rôle de `argonis bump` ou de Renovate).
+      version: "0.x"
+      sourceRef:
+        kind: HelmRepository
+        name: argonis
+  install:
+    remediation: {retries: 3}
+  upgrade:
+    remediation: {retries: 3, remediateLastFailure: true}
+  values:
+    clusterName: prod
+    auth:
+      existingSecret: argonis-auth        # clé « password »
+    # Images que vous développez vous-même (toutes leurs failles remontent).
+    ownImages: "ghcr.io/moi/*"
+    # Dépôt(s) d'infrastructure à surveiller pour les nouvelles versions.
+    bumpRepos: "gitops=https://github.com/moi/gitops.git@main"
+    ingress:
+      enabled: true
+      className: traefik
+      host: argonis.example.org
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt
+      tls:
+        - secretName: argonis-tls
+          hosts: [argonis.example.org]

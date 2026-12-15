@@ -1,0 +1,129 @@
+---
+- name: Architecture prise en charge
+  ansible.builtin.set_fact:
+    argonis_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] | default('') }}"
+
+- name: Refuser une architecture inconnue
+  ansible.builtin.assert:
+    that: argonis_arch != ''
+    fail_msg: "Architecture non prise en charge : {{ ansible_architecture }}"
+
+- name: Outils nécessaires
+  ansible.builtin.package:
+    name: [curl, tar]
+    state: present
+
+- name: Version publiée
+  ansible.builtin.uri:
+    url: "https://api.github.com/repos/{{ argonis_repo }}/releases/{{ 'latest' if argonis_version == 'latest' else 'tags/' ~ argonis_version }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ argonis_github_token} if argonis_github_token else {} }}"
+    return_content: true
+  register: argonis_release
+  delegate_to: localhost
+  run_once: true
+  become: false
+
+- name: Version à installer
+  ansible.builtin.set_fact:
+    argonis_tag: "{{ argonis_release.json.tag_name }}"
+
+- name: Version déjà installée
+  ansible.builtin.command: /usr/local/bin/argonis version
+  register: argonis_installed
+  changed_when: false
+  failed_when: false
+
+- name: Installer Argonis {{ argonis_tag }}
+  when: argonis_installed.stdout | default('') | trim != argonis_tag
+  block:
+    - name: Dossier de travail
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: argonis
+      register: argonis_tmp
+
+    - name: Archive et somme de contrôle
+      ansible.builtin.get_url:
+        url: "https://github.com/{{ argonis_repo }}/releases/download/{{ argonis_tag }}/{{ item }}"
+        dest: "{{ argonis_tmp.path }}/{{ item }}"
+        mode: "0600"
+      loop:
+        - "argonis_{{ argonis_tag }}_linux_{{ argonis_arch }}.tar.gz"
+        - SHA256SUMS
+
+    - name: Vérifier la somme de contrôle
+      ansible.builtin.shell: |
+        set -eu
+        cd "{{ argonis_tmp.path }}"
+        grep " argonis_{{ argonis_tag }}_linux_{{ argonis_arch }}.tar.gz$" SHA256SUMS | sha256sum -c -
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Extraire
+      ansible.builtin.unarchive:
+        src: "{{ argonis_tmp.path }}/argonis_{{ argonis_tag }}_linux_{{ argonis_arch }}.tar.gz"
+        dest: "{{ argonis_tmp.path }}"
+        remote_src: true
+
+    - name: Installer le binaire
+      ansible.builtin.copy:
+        src: "{{ argonis_tmp.path }}/argonis_{{ argonis_tag }}_linux_{{ argonis_arch }}/argonis"
+        dest: /usr/local/bin/argonis
+        mode: "0755"
+        remote_src: true
+      notify: restart argonis
+
+  always:
+    - name: Nettoyer
+      ansible.builtin.file:
+        path: "{{ argonis_tmp.path }}"
+        state: absent
+      when: argonis_tmp is defined and argonis_tmp.path is defined
+
+- name: Déjà configuré ?
+  ansible.builtin.stat:
+    path: /etc/argonis
+  register: argonis_conf
+
+- name: Configurer comme principal
+  ansible.builtin.command:
+    cmd: /usr/local/bin/argonis setup principal --yes
+  when: argonis_role == 'primary' and not argonis_conf.stat.exists
+  notify: restart argonis
+
+- name: Mot de passe du dashboard
+  ansible.builtin.lineinfile:
+    path: /etc/argonis/web.env
+    regexp: '^ARGONIS_PASSWORD='
+    line: "ARGONIS_PASSWORD={{ argonis_password }}"
+  when: argonis_role == 'primary' and argonis_password != ''
+  no_log: true
+  notify: restart argonis
+
+- name: Configurer comme secondaire
+  ansible.builtin.command:
+    cmd: /usr/local/bin/argonis setup secondaire --token {{ argonis_join_token }} --name {{ argonis_node_name }}
+  when: argonis_role == 'secondary' and not argonis_conf.stat.exists
+  no_log: true
+  notify: restart argonis
+
+- name: Jeton GitHub (mises à jour, notes de version)
+  ansible.builtin.lineinfile:
+    path: "{{ '/etc/argonis/collector.env' if argonis_role == 'primary' else '/etc/argonis/secondary.env' }}"
+    regexp: '^#?ARGONIS_GITHUB_TOKEN='
+    line: "ARGONIS_GITHUB_TOKEN={{ argonis_github_token }}"
+    mode: "0600"
+  when: argonis_github_token != ''
+  no_log: true
+  notify: restart argonis
+
+- name: Réglages supplémentaires du collecteur
+  ansible.builtin.lineinfile:
+    path: /etc/argonis/collector.env
+    regexp: "^{{ item.split('=')[0] }}="
+    line: "{{ item }}"
+    mode: "0600"
+  loop: "{{ argonis_collector_env }}"
+  when: argonis_role == 'primary'
+  notify: restart argonis

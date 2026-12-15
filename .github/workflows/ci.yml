@@ -26,3 +26,7 @@ jobs:
           make build-arm64 VERSION=ci
       - name: syntaxe des scripts
         run: sh -n install.sh && sh -n deploy/install.sh
+      - name: chart Helm
+        run: |
+          helm lint deploy/helm/argonis
+          helm template t deploy/helm/argonis >/dev/null

@@ -1,0 +1,90 @@
+# Argonis : un seul pod avec deux conteneurs (collecteur et dashboard) qui partagent
+# une base SQLite sur un volume.
+
+image:
+  repository: ghcr.io/lightinn/argonis
+  # Vide : la version de l'application indiquée dans Chart.yaml (appVersion).
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Nom de ce cluster dans le dashboard.
+clusterName: k3s
+
+# Mot de passe du dashboard (utilisateur « argonis »). Préférez un secret existant,
+# avec la clé « password » (ex. géré par SOPS ou External Secrets) :
+auth:
+  existingSecret: ""
+  password: ""          # sinon : un mot de passe est généré à l'installation
+
+# Jeton GitHub facultatif : relève la limite de l'API pour les notes de version et
+# permet de surveiller des dépôts privés. Clé « token » du secret.
+github:
+  existingSecret: ""
+  token: ""
+
+persistence:
+  enabled: true
+  size: 2Gi
+  storageClass: ""      # vide : classe par défaut (local-path sous k3s)
+  existingClaim: ""
+
+resources:
+  collector:
+    requests: {cpu: 50m, memory: 192Mi}
+    limits: {memory: 1Gi}      # l'analyse d'une image charge ses couches en mémoire
+  web:
+    requests: {cpu: 10m, memory: 48Mi}
+    limits: {memory: 256Mi}
+
+# Fréquences.
+scanInterval: 1h
+matchInterval: 30m
+bumpInterval: 24h       # « off » désactive la surveillance des versions
+
+# Espaces de noms laissés de côté (liste séparée par des virgules).
+ignoreNamespaces: ""
+# Motifs des images que vous développez : leurs failles restent toutes en avant, au
+# contraire des logiciels « utilisés tels quels », dont seules les failles exploitées en
+# vrai (KEV) ou très probables (EPSS) remontent. Exemple : "ghcr.io/moi/*".
+# Vous pouvez aussi annoter un Deployment : argonis.io/own: "true" (gabarit de pod).
+ownImages: ""
+
+# Dépôts d'infrastructure à surveiller (Flux, Terraform, Ansible…) : « nom=url@branche ».
+# Exemple : "gitops=https://github.com/moi/gitops.git@main"
+bumpRepos: ""
+
+# Alertes (webhooks Discord, Slack, ntfy…), séparées par des espaces.
+webhooks: ""
+notifyMin: urgent
+
+rbac:
+  create: true
+  # Lire les imagePullSecrets pour analyser les images de registres privés. Donne un
+  # droit de lecture sur les secrets du cluster : laissez désactivé si toutes vos
+  # images sont publiques.
+  readPullSecrets: false
+
+serviceAccount:
+  create: true
+  name: ""
+
+service:
+  type: ClusterIP
+  port: 8484
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: argonis.example.org
+  tls: []
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Variables d'environnement supplémentaires (voir le README du projet).
+extraEnv: []

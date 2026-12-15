@@ -58,31 +58,21 @@ Ouvrez le port 8485 du principal **aux seules adresses IP des secondaires** (par
 
 ### Mise en place
 
-1. Sur le principal, dans `/etc/argonis/argonis.env` :
+1. Sur le principal, l'assistant demande « D'autres machines vont-elles rejoindre celle-ci ? » : répondez **Oui** et choisissez l'adresse de la machine vue des autres (`sudo argonis setup` pour le faire après coup).
+2. Dans le dashboard, section **Machines**, cliquez **Ajouter une machine** (ou `sudo argonis token` sur le principal). Un jeton `argonis1.…` s'affiche ; il contient l'adresse et l'empreinte du certificat du principal.
+3. Sur chaque autre VPS, lancez la même commande d'installation, choisissez **Secondaire** et collez le jeton. Le secondaire s'enregistre, écrit `/etc/argonis/secondary.env`, démarre `argonis-secondary` et envoie son premier inventaire. Il apparaît dans le dashboard sous une minute.
 
-   ```sh
-   ARGONIS_INGEST_LISTEN=0.0.0.0:8485
-   ARGONIS_PUBLIC_URL=https://<ip-ou-nom-du-principal>:8485
-   ```
-
-   puis `sudo systemctl restart argonis-web`.
-2. Dans le dashboard, section **Machines**, cliquez **Ajouter une machine** (ou lancez `sudo argonis token` sur le principal). Une commande prête à coller s'affiche :
-
-   ```sh
-   curl -fsSL https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo sh -s -- secondary --join https://vps1:8485 --token argonis1.…
-   ```
-
-3. Collez-la sur chaque autre VPS (avec le jeton GitHub tant que le dépôt est privé, voir plus bas). Le secondaire s'enregistre, écrit `/etc/argonis/secondary.env`, démarre `argonis-secondary` et envoie son premier inventaire. Il apparaît dans le dashboard sous une minute.
+   Sans question : `curl … | sudo sh -s -- secondaire --token argonis1.…` (commande donnée sous « En une commande » dans le dashboard).
 
 Le secondaire envoie un inventaire toutes les heures (`ARGONIS_SCAN_INTERVAL`) ; seules les images nouvelles sont analysées et transmises. Une machine muette depuis plus de trois intervalles est signalée **silencieuse** en haut du dashboard. Le bouton « Analyser maintenant » ne relance que le principal, puisque les secondaires ne reçoivent pas d'ordres.
 
-Mise à jour d'un secondaire : `curl … | sudo sh -s -- secondary` (sans `--join`, l'enregistrement est conservé). `argonis node list` affiche la version de chaque machine.
+Mise à jour d'un secondaire : relancez la commande d'installation et choisissez « Mettre à jour » ; l'enregistrement est conservé. `argonis node list` affiche la version de chaque machine.
 
 ## Application desktop et appairage
 
 L'application desktop (dossier `desktop/`) lit Argonis à distance sans passer par le dashboard web. L'API qu'elle utilise est décrite dans [docs/api.md](docs/api.md).
 
-- **Activer** : `ARGONIS_API_LISTEN=0.0.0.0:8486` dans `/etc/argonis/argonis.env`, puis `sudo systemctl restart argonis-web`. Ce port peut être ouvert plus largement que celui des secondaires, puisque rien n'y est lisible sans appareil confirmé.
+- **Activer** : répondez **Oui** à « Activer l'accès pour l'application desktop ? » dans l'assistant (`sudo argonis setup`), ou mettez `ARGONIS_API_LISTEN=0.0.0.0:8486` dans `/etc/argonis/argonis.env` puis `sudo systemctl restart argonis-web`. Ce port peut être ouvert plus largement que celui des secondaires, puisque rien n'y est lisible sans appareil confirmé.
 - **Appairer** : bouton **Appairer un appareil** dans le dashboard (ou `sudo argonis device pair`, qui affiche le QR code dans le terminal). Scannez le QR code ou collez le lien dans l'application. Il sert une seule fois et expire après 10 min.
 - **Confirmer** : l'application et le dashboard affichent le même code à 6 chiffres. S'ils correspondent, cliquez **Confirmer**.
 - **Sécurité** : l'appareil génère sa clé age **post-quantique** (ML-KEM-768 + X25519) et n'envoie que la clé publique. Chaque connexion commence par un défi chiffré pour cette clé, et seul l'appareil peut y répondre. La session dure 15 min, et le certificat du serveur est épinglé dans le QR code. L'API est en **lecture seule** et ne renvoie que des synthèses, jamais les inventaires bruts ni les secrets.
@@ -96,6 +86,21 @@ Prérequis : Linux amd64 ou arm64, Docker (déjà là avec Coolify), systemd, `c
 curl -fsSL https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo sh
 ```
 
+Le script télécharge la dernière release, vérifie sa somme SHA-256, installe `/usr/local/bin/argonis`, puis lance l'**assistant** : des questions à choix, aux flèches, sans option à retenir.
+
+![Assistant d'installation](docs/assistant.png)
+
+- **Rôle** : principal (première machine : base, dashboard, collecteur) ou secondaire (rejoindre un principal avec un jeton).
+- **Nom** de la machine, pré-rempli avec le nom d'hôte.
+- **Coolify** : détecté automatiquement s'il tourne sur la machine. Collez un jeton d'API (**Keys & Tokens → API tokens**, permission **read**) ; l'assistant vérifie qu'il est accepté. Si l'API est désactivée : **Settings → Advanced → API Access**.
+- **Dashboard** : local par tunnel SSH (recommandé), ou sur le réseau avec un mot de passe généré ou choisi.
+- **Secondaires** et **application desktop** : oui ou non, puis l'adresse de la machine vue des autres (IP détectées proposées).
+- **Récapitulatif**, puis installation : utilisateur `argonis`, `/etc/argonis/*.env` aux bons droits, services systemd. À la fin, l'assistant affiche la commande du tunnel SSH et, si besoin, le jeton pour ajouter une machine.
+
+**La même commande met à jour** : l'assistant propose « Mettre à jour en gardant la configuration » ou « Reconfigurer » (l'ancienne configuration est gardée en `.bak`). Échap quitte sans rien modifier, et `sudo argonis setup --dry-run` pose les questions sans rien toucher.
+
+Sans terminal (script, Ansible) : `curl … | sudo sh -s -- --yes` garde la configuration existante, ou installe un principal par défaut (local, sans Coolify). Pour une version précise : `ARGONIS_VERSION=v0.2.0`. Pour seulement télécharger et vérifier : `ARGONIS_DOWNLOAD_ONLY=1`.
+
 Tant que le dépôt est **privé**, GitHub exige un jeton : créez un [jeton fin](https://github.com/settings/personal-access-tokens/new) limité au dépôt `argonis`, avec la seule permission **Contents : Read-only**, puis :
 
 ```sh
@@ -103,8 +108,6 @@ TOKEN=github_pat_…
 curl -fsSL -H "Authorization: Bearer $TOKEN" \
   https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo GITHUB_TOKEN="$TOKEN" sh
 ```
-
-Le script prend la dernière release, vérifie sa somme SHA-256, puis crée l'utilisateur `argonis`, installe `/usr/local/bin/argonis`, les fichiers de configuration dans `/etc/argonis/` (sans jamais écraser les vôtres) et active les deux services. **La même commande met à jour** une installation existante. Pour une version précise : `ARGONIS_VERSION=v0.1.0`. Pour seulement télécharger et vérifier : `ARGONIS_DOWNLOAD_ONLY=1`.
 
 Une première analyse démarre aussitôt. Elle prend quelques minutes si beaucoup d'images tournent ; les suivantes ne relisent que les nouvelles images.
 
@@ -115,22 +118,12 @@ Go 1.27 ou plus récent :
 ```sh
 git clone https://github.com/LightInn/argonis.git && cd argonis
 make build            # ou make build-arm64
-sudo ./deploy/install.sh ./argonis
+sudo ./deploy/install.sh ./argonis   # installe le binaire et lance l'assistant
 ```
 
-### Brancher Coolify
+### Brancher Coolify plus tard
 
-1. Dans Coolify : **Settings → Advanced**, activez **API Access** si ce n'est pas fait.
-2. **Keys & Tokens → API tokens** : créez un jeton avec la permission **read** (rien de plus).
-3. Renseignez `/etc/argonis/collector.env` :
-
-   ```sh
-   ARGONIS_COOLIFY_URL=http://127.0.0.1:8000
-   ARGONIS_COOLIFY_TOKEN=<le jeton>
-   ```
-
-   `8000` est le port par défaut de Coolify sur l'hôte ; mettez l'URL publique de votre instance si vous l'avez changé.
-4. `sudo systemctl restart argonis-collector`
+`sudo argonis setup`, « Reconfigurer », puis « Relier Argonis à Coolify ». À la main : `ARGONIS_COOLIFY_URL` et `ARGONIS_COOLIFY_TOKEN` dans `/etc/argonis/collector.env` (`http://127.0.0.1:8000` est l'adresse par défaut de Coolify sur l'hôte), puis `sudo systemctl restart argonis-collector`.
 
 Sans Coolify, Argonis fonctionne quand même : les conteneurs apparaissent sous leur nom Docker.
 
@@ -175,11 +168,14 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 ## Commandes
 
 ```sh
+sudo argonis setup              # assistant d'installation (principal ou secondaire), aussi pour reconfigurer
+sudo argonis setup --dry-run    # mêmes questions, rien n'est modifié
+
 # Principal
 argonis collect                 # le collecteur (service argonis-collector)
 argonis serve                   # dashboard et réception des secondaires (service argonis-web)
 argonis scan                    # une analyse complète immédiate, résumé dans le terminal (root)
-argonis token [--ttl 1h]        # jeton et commande pour ajouter des machines
+argonis token [--ttl 1h]        # jeton pour ajouter des machines
 argonis node list               # machines, dernier envoi, version
 argonis node revoke <nom>       # révoque une machine
 argonis device pair             # QR code d'appairage dans le terminal
@@ -187,7 +183,7 @@ argonis device list             # appareils appairés
 argonis device approve|revoke <id>
 
 # Secondaire
-argonis secondary join --join https://vps1:8485 --token argonis1.… [--name vps2]
+argonis secondary join --token argonis1.… [--join https://vps1:8485] [--name vps2]
 argonis secondary run           # le service argonis-secondary
 
 argonis version

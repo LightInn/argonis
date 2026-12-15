@@ -1,0 +1,277 @@
+package setup
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/LightInn/argonis/internal/docker"
+	"github.com/LightInn/argonis/internal/link"
+)
+
+type fakeSys struct {
+	Sys
+	cmds  []string
+	users map[string]bool
+}
+
+func newFake(t *testing.T) *fakeSys {
+	f := &fakeSys{users: map[string]bool{}}
+	f.Sys = Sys{
+		Root: t.TempDir(),
+		Out:  io.Discard,
+		Run: func(name string, args ...string) error {
+			f.cmds = append(f.cmds, strings.TrimSpace(name+" "+strings.Join(args, " ")))
+			switch name {
+			case "id":
+				if !f.users[args[0]] {
+					return errors.New("no such user")
+				}
+			case "useradd":
+				f.users[args[len(args)-1]] = true
+			}
+			return nil
+		},
+	}
+	return f
+}
+
+func (f *fakeSys) env(t *testing.T, name string) map[string]string {
+	t.Helper()
+	return ReadEnv(filepath.Join(f.Root, "etc/argonis", name))
+}
+
+func mode(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Mode()
+}
+
+func TestSetEnv(t *testing.T) {
+	in := "# commentaire\nA=1\n#B=exemple\n"
+	cases := []struct{ key, val, want string }{
+		{"A", "2", "# commentaire\nA=2\n#B=exemple\n"},
+		{"B", "x", "# commentaire\nA=1\nB=x\n"},
+		{"B", "", in}, // ligne commentée laissée telle quelle
+		{"A", "", "# commentaire\nA=\n#B=exemple\n"},
+		{"C", "3", in + "C=3\n"},
+	}
+	for _, c := range cases {
+		if got := SetEnv(in, c.key, c.val); got != c.want {
+			t.Errorf("SetEnv(%s=%s) = %q, attendu %q", c.key, c.val, got, c.want)
+		}
+	}
+}
+
+func primaryPlan() Plan {
+	return Plan{
+		Role: Primary, NodeName: "vps1", Docker: true,
+		CoolifyURL: "http://127.0.0.1:8000/", CoolifyToken: "1|secret",
+		Listen: "0.0.0.0:8484", Password: "motdepasse-solide",
+		Address: "203.0.113.7", Ingest: true, API: true,
+	}
+}
+
+func TestApplyPrimary(t *testing.T) {
+	f := newFake(t)
+	if err := Apply(context.Background(), f.Sys, primaryPlan()); err != nil {
+		t.Fatal(err)
+	}
+	a := f.env(t, "argonis.env")
+	want := map[string]string{
+		"ARGONIS_NODE_NAME":     "vps1",
+		"ARGONIS_LISTEN":        "0.0.0.0:8484",
+		"ARGONIS_INGEST_LISTEN": "0.0.0.0:8485",
+		"ARGONIS_PUBLIC_URL":    "https://203.0.113.7:8485",
+		"ARGONIS_API_LISTEN":    "0.0.0.0:8486",
+		"ARGONIS_API_URL":       "https://203.0.113.7:8486",
+		"ARGONIS_DB":            "/var/lib/argonis/argonis.db", // valeur du modèle conservée
+	}
+	for k, v := range want {
+		if a[k] != v {
+			t.Errorf("argonis.env %s = %q, attendu %q", k, a[k], v)
+		}
+	}
+	c := f.env(t, "collector.env")
+	if c["ARGONIS_COOLIFY_URL"] != "http://127.0.0.1:8000" || c["ARGONIS_COOLIFY_TOKEN"] != "1|secret" {
+		t.Errorf("collector.env = %v", c)
+	}
+	if f.env(t, "web.env")["ARGONIS_PASSWORD"] != "motdepasse-solide" {
+		t.Error("mot de passe absent de web.env")
+	}
+	for name, m := range map[string]os.FileMode{"collector.env": 0o600, "web.env": 0o640, "argonis.env": 0o644} {
+		if got := mode(t, filepath.Join(f.Root, "etc/argonis", name)).Perm(); got != m {
+			t.Errorf("%s en %o, attendu %o", name, got, m)
+		}
+	}
+	if m := mode(t, filepath.Join(f.Root, "var/lib/argonis")); m&os.ModeSetgid == 0 || m.Perm() != 0o770 {
+		t.Errorf("/var/lib/argonis en %v", m)
+	}
+	for _, u := range []string{"argonis-collector.service", "argonis-web.service"} {
+		if _, err := os.Stat(filepath.Join(f.Root, "etc/systemd/system", u)); err != nil {
+			t.Error(err)
+		}
+	}
+	joined := strings.Join(f.cmds, "\n")
+	for _, c := range []string{"useradd", "systemctl daemon-reload", "systemctl enable --quiet argonis-collector.service argonis-web.service",
+		"systemctl restart argonis-collector.service", "systemctl restart argonis-web.service"} {
+		if !strings.Contains(joined, c) {
+			t.Errorf("commande %q absente :\n%s", c, joined)
+		}
+	}
+
+	// Reconfiguration : sauvegarde .bak ; mise à jour (Keep) : fichiers intacts, pas de 2e useradd.
+	p := primaryPlan()
+	p.Listen, p.Password, p.Ingest, p.API = "127.0.0.1:8484", "", false, false
+	if err := Apply(context.Background(), f.Sys, p); err != nil {
+		t.Fatal(err)
+	}
+	if f.env(t, "argonis.env")["ARGONIS_INGEST_LISTEN"] != "" || f.env(t, "argonis.env.bak")["ARGONIS_INGEST_LISTEN"] == "" {
+		t.Error("reconfiguration : ARGONIS_INGEST_LISTEN non retiré ou .bak absent")
+	}
+	f.cmds = nil
+	if err := Apply(context.Background(), f.Sys, Plan{Role: Primary, Keep: true}); err != nil {
+		t.Fatal(err)
+	}
+	if f.env(t, "argonis.env")["ARGONIS_NODE_NAME"] != "vps1" {
+		t.Error("Keep a modifié la configuration")
+	}
+	if strings.Contains(strings.Join(f.cmds, "\n"), "useradd") {
+		t.Error("useradd relancé alors que l'utilisateur existe")
+	}
+}
+
+func TestApplySecondary(t *testing.T) {
+	f := newFake(t)
+	tok := link.Token{Pin: strings.Repeat("ab", 32), Secret: "s3cr3t", URL: "https://vps1.exemple.org:8485"}.String()
+	var gotURL, gotName string
+	f.Join = func(_ context.Context, url, token, name, key, conf string) error {
+		gotURL, gotName = url, name
+		return os.WriteFile(conf, []byte("ARGONIS_PRIMARY_URL="+url+"\n"), 0o600)
+	}
+	// Une machine qui était principal passe en secondaire : les services du principal sont retirés.
+	unitDir := filepath.Join(f.Root, "etc/systemd/system")
+	_ = os.MkdirAll(unitDir, 0o755)
+	_ = os.WriteFile(filepath.Join(unitDir, "argonis-web.service"), []byte("x"), 0o644)
+
+	p := Plan{Role: Secondary, NodeName: "vps2", Docker: true, JoinToken: tok}
+	if err := Apply(context.Background(), f.Sys, p); err != nil {
+		t.Fatal(err)
+	}
+	if gotURL != "https://vps1.exemple.org:8485" || gotName != "vps2" {
+		t.Errorf("join(%q, %q)", gotURL, gotName)
+	}
+	if _, err := os.Stat(filepath.Join(unitDir, "argonis-web.service")); err == nil {
+		t.Error("argonis-web.service toujours présent")
+	}
+	if _, err := os.Stat(filepath.Join(unitDir, "argonis-secondary.service")); err != nil {
+		t.Error(err)
+	}
+	if m := mode(t, filepath.Join(f.Root, "var/lib/argonis")).Perm(); m != 0o700 {
+		t.Errorf("/var/lib/argonis en %o sur un secondaire", m)
+	}
+	if !strings.Contains(strings.Join(f.cmds, "\n"), "systemctl disable --now --quiet argonis-web.service") {
+		t.Errorf("argonis-web non désactivé : %v", f.cmds)
+	}
+
+	// Jeton sans adresse : erreur claire tant que --join n'est pas donné.
+	old := link.Token{Pin: strings.Repeat("ab", 32), Secret: "s3cr3t"}.String()
+	err := Apply(context.Background(), f.Sys, Plan{Role: Secondary, NodeName: "vps2", JoinToken: old})
+	if err == nil || !strings.Contains(err.Error(), "--join") {
+		t.Errorf("jeton sans adresse : %v", err)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	bad := []Plan{
+		{Role: "autre"},
+		{Role: Primary, NodeName: "a b", Listen: "127.0.0.1:8484"},
+		{Role: Primary, NodeName: "vps1", Listen: "0.0.0.0:8484"},                           // réseau sans mot de passe
+		{Role: Primary, NodeName: "vps1", Listen: "127.0.0.1:8484", Ingest: true},           // sans adresse
+		{Role: Primary, NodeName: "vps1", Listen: "127.0.0.1:8484", CoolifyURL: "http://x"}, // sans jeton
+		{Role: Primary, NodeName: "vps1", Listen: "127.0.0.1:8484", CoolifyURL: "x", CoolifyToken: "t"},
+		{Role: Primary, NodeName: "vps1", Listen: "127.0.0.1:8484", CoolifyURL: "http://x", CoolifyToken: "a\nB=1"},
+		{Role: Secondary, NodeName: "vps2"},
+	}
+	for i, p := range bad {
+		if p.Validate() == nil {
+			t.Errorf("plan %d accepté : %+v", i, p)
+		}
+	}
+	if err := (Plan{Role: Primary, NodeName: "vps1", Listen: "127.0.0.1:8484"}).Validate(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCoolifyURL(t *testing.T) {
+	cs := []docker.Container{
+		{Name: "coolify-db", State: "running"},
+		{Name: "coolify", State: "running", PublicPorts: []string{"0.0.0.0:9000->8080/tcp", "[::]:9000->8080/tcp"}},
+	}
+	if got := coolifyURL(cs); got != "http://127.0.0.1:9000" {
+		t.Errorf("coolifyURL = %q", got)
+	}
+	if got := coolifyURL(cs[:1]); got != "" {
+		t.Errorf("sans conteneur coolify : %q", got)
+	}
+}
+
+func TestCheckCoolify(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/version" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer bon" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte("4.0.0"))
+	}))
+	defer srv.Close()
+	if err := CheckCoolify(context.Background(), srv.URL+"/", "bon"); err != nil {
+		t.Error(err)
+	}
+	if err := CheckCoolify(context.Background(), srv.URL, "mauvais"); err == nil || !strings.Contains(err.Error(), "refusé") {
+		t.Errorf("mauvais jeton : %v", err)
+	}
+}
+
+func TestDetectExisting(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "etc/argonis"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "etc/systemd/system"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "etc/argonis/argonis.env"), []byte("ARGONIS_NODE_NAME=vps1\n#ARGONIS_API_URL=x\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "etc/systemd/system/argonis-collector.service"), nil, 0o644)
+	d := Detect(context.Background(), root)
+	if d.Existing != Primary || d.Current["ARGONIS_NODE_NAME"] != "vps1" || d.Current["ARGONIS_API_URL"] != "" {
+		t.Errorf("Detect = %+v", d)
+	}
+	p := Defaults(d, Primary)
+	if p.NodeName != "vps1" || p.Listen != "127.0.0.1:8484" {
+		t.Errorf("Defaults = %+v", p)
+	}
+}
+
+func TestTokenURL(t *testing.T) {
+	tok := link.Token{Pin: strings.Repeat("cd", 32), Secret: "abc", URL: "https://[2001:db8::1]:8485"}
+	got, err := link.ParseToken(tok.String())
+	if err != nil || got != tok {
+		t.Fatalf("aller-retour : %+v, %v", got, err)
+	}
+	if TokenURL(tok.String()) != tok.URL {
+		t.Error("TokenURL")
+	}
+	if (Plan{Address: "2001:db8::1"}).PublicURL() != "https://[2001:db8::1]:8485" {
+		t.Error("IPv6 mal entourée de crochets")
+	}
+}

@@ -57,10 +57,17 @@ type APIInfo struct {
 // InstallScript est l'adresse du script d'installation.
 const InstallScript = "https://raw.githubusercontent.com/LightInn/argonis/main/install.sh"
 
-// JoinCommand renvoie la commande à coller sur une nouvelle machine.
+// JoinCommand renvoie la commande à coller sur une nouvelle machine, sans question.
 func JoinCommand(url, token string) string {
-	return "curl -fsSL " + InstallScript + " | sudo sh -s -- secondary --join " + url + " --token " + token
+	cmd := "curl -fsSL " + InstallScript + " | sudo sh -s -- secondaire --token " + token
+	if t, err := link.ParseToken(token); err == nil && t.URL == "" {
+		cmd += " --join " + url
+	}
+	return cmd
 }
+
+// placeholder indique une adresse du principal non configurée.
+func placeholder(url string) bool { return strings.Contains(url, "ADRESSE-DU-PRINCIPAL") }
 
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
@@ -197,6 +204,8 @@ func (s *Server) requestScan(w http.ResponseWriter, r *http.Request) {
 }
 
 type tokenData struct {
+	Token   string
+	Install string
 	Command string
 	Expires time.Time
 	Join    JoinInfo
@@ -216,8 +225,13 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	tok := link.Token{Pin: s.Join.Pin, Secret: secret}.String()
-	s.render(w, "partials", "token", tokenData{Command: JoinCommand(s.Join.URL, tok), Expires: exp, Join: s.Join})
+	t := link.Token{Pin: s.Join.Pin, Secret: secret}
+	if !placeholder(s.Join.URL) {
+		t.URL = s.Join.URL
+	}
+	tok := t.String()
+	s.render(w, "partials", "token", tokenData{Token: tok, Install: "curl -fsSL " + InstallScript + " | sudo sh",
+		Command: JoinCommand(s.Join.URL, tok), Expires: exp, Join: s.Join})
 }
 
 // ---- Pages ----

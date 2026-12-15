@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installe ou met à jour Argonis à partir de la dernière release GitHub.
+# Installe ou met à jour Argonis à partir de la dernière release GitHub, puis lance
+# l'assistant qui pose les questions (rôle, Coolify, accès au dashboard…) :
 #
 #   curl -fsSL https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo sh
 #
@@ -8,9 +9,10 @@
 #   curl -fsSL -H "Authorization: Bearer $TOKEN" \
 #     https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo GITHUB_TOKEN="$TOKEN" sh
 #
-# Secondaire (la commande exacte est donnée par le dashboard du principal) :
+# Sans question (options de "argonis setup") :
 #
-#   curl -fsSL …/install.sh | sudo sh -s -- secondary --join https://principal:8485 --token argonis1.…
+#   curl -fsSL …/install.sh | sudo sh -s -- --yes
+#   curl -fsSL …/install.sh | sudo sh -s -- secondaire --token argonis1.…
 #
 # Variables : ARGONIS_VERSION (ex. v0.2.0, défaut : la dernière), GITHUB_TOKEN,
 # ARGONIS_DOWNLOAD_ONLY=1 (télécharge et vérifie sans installer).

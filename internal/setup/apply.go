@@ -1,0 +1,411 @@
+// Package setup installe et configure Argonis sur une machine : questions de
+// l'assistant (wizard.go), détection de l'existant (detect.go) et mise en place des
+// fichiers et services systemd (ce fichier).
+package setup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/deploy"
+)
+
+// Rôles possibles d'une machine.
+const (
+	Primary   = "primary"
+	Secondary = "secondary"
+)
+
+// Ports par défaut.
+const (
+	DashboardPort = "8484"
+	IngestPort    = "8485"
+	APIPort       = "8486"
+)
+
+// Plan décrit ce que l'installation doit faire. Il est rempli par l'assistant ou
+// par les options de la ligne de commande.
+type Plan struct {
+	Role string
+	Keep bool // garder la configuration existante (simple mise à jour)
+
+	NodeName string
+	Docker   bool
+
+	// Principal
+	CoolifyURL   string
+	CoolifyToken string
+	Listen       string // adresse du dashboard
+	Password     string // obligatoire si Listen n'est pas en local
+	Address      string // IP ou nom de cette machine vu des autres
+	Ingest       bool   // accueillir des secondaires
+	API          bool   // application desktop
+
+	// Secondaire
+	JoinToken string
+	JoinURL   string // seulement pour un ancien jeton sans adresse
+}
+
+// PublicURL est l'adresse du lien que les secondaires utilisent.
+func (p Plan) PublicURL() string { return "https://" + hostPort(p.Address, IngestPort) }
+
+// APIURL est l'adresse mise dans le QR code d'appairage.
+func (p Plan) APIURL() string { return "https://" + hostPort(p.Address, APIPort) }
+
+func hostPort(host, port string) string {
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") { // IPv6
+		host = "[" + host + "]"
+	}
+	return host + ":" + port
+}
+
+// Validate vérifie la cohérence du plan avant d'écrire quoi que ce soit.
+func (p Plan) Validate() error {
+	if p.Role != Primary && p.Role != Secondary {
+		return fmt.Errorf("rôle inconnu : %q", p.Role)
+	}
+	if p.Keep {
+		return nil
+	}
+	if !ValidNodeName(p.NodeName) {
+		return fmt.Errorf("nom de machine invalide : %q (lettres, chiffres, . _ -)", p.NodeName)
+	}
+	for _, v := range []string{p.CoolifyURL, p.CoolifyToken, p.Password, p.Address, p.JoinToken, p.JoinURL, p.Listen} {
+		if strings.ContainsAny(v, "\n\r\"'") {
+			return errors.New("valeur invalide : retours à la ligne et guillemets interdits")
+		}
+	}
+	if p.Role == Secondary {
+		if p.JoinToken == "" {
+			return errors.New("jeton d'ajout manquant (donné par le principal : argonis token)")
+		}
+		return nil
+	}
+	if p.CoolifyURL != "" && !strings.HasPrefix(p.CoolifyURL, "http://") && !strings.HasPrefix(p.CoolifyURL, "https://") {
+		return fmt.Errorf("adresse Coolify invalide : %q", p.CoolifyURL)
+	}
+	if p.CoolifyURL != "" && p.CoolifyToken == "" {
+		return errors.New("jeton Coolify manquant")
+	}
+	if !strings.HasPrefix(p.Listen, "127.0.0.1:") && !strings.HasPrefix(p.Listen, "[::1]:") && p.Password == "" {
+		return errors.New("un dashboard accessible sur le réseau exige un mot de passe")
+	}
+	if (p.Ingest || p.API) && p.Address == "" {
+		return errors.New("adresse de cette machine manquante")
+	}
+	return nil
+}
+
+// Sys regroupe les accès au système, remplacés dans les tests.
+type Sys struct {
+	Root  string                                  // "/" en production
+	Run   func(name string, args ...string) error // commande système
+	Chown func(path, owner, group string) error   // nil : propriétaires inchangés
+	Join  func(ctx context.Context, url, token, name, keyPath, configPath string) error
+	Out   io.Writer
+	Wait  time.Duration // pause entre collecteur et dashboard
+}
+
+func (s Sys) path(p string) string { return filepath.Join(s.Root, p) }
+
+func (s Sys) say(format string, a ...any) { fmt.Fprintf(s.Out, "  ✓ "+format+"\n", a...) }
+
+// Apply installe Argonis selon le plan.
+func Apply(ctx context.Context, sys Sys, p Plan) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if p.Role == Secondary {
+		return applySecondary(ctx, sys, p)
+	}
+	return applyPrimary(sys, p)
+}
+
+func applyPrimary(sys Sys, p Plan) error {
+	if sys.Run("id", "argonis") != nil {
+		if err := sys.Run("useradd", "--system", "--no-create-home", "--home-dir", "/var/lib/argonis",
+			"--shell", "/usr/sbin/nologin", "argonis"); err != nil {
+			return fmt.Errorf("création de l'utilisateur argonis : %w", err)
+		}
+		sys.say("utilisateur système argonis créé")
+	}
+	// Données : groupe argonis, bit setgid pour que la base créée par root reste partagée.
+	if err := sys.mkdir("/var/lib/argonis", os.ModeSetgid|0o770, "root", "argonis"); err != nil {
+		return err
+	}
+	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, "root", "root"); err != nil {
+		return err
+	}
+	if err := sys.mkdir("/etc/argonis", 0o755, "root", "root"); err != nil {
+		return err
+	}
+
+	listenIngest, listenAPI, publicURL, apiURL := "", "", "", ""
+	if p.Ingest {
+		listenIngest, publicURL = "0.0.0.0:"+IngestPort, p.PublicURL()
+	}
+	if p.API {
+		listenAPI, apiURL = "0.0.0.0:"+APIPort, p.APIURL()
+	}
+	files := []envFile{
+		{"argonis.env", 0o644, "root", map[string]string{
+			"ARGONIS_NODE_NAME":     p.NodeName,
+			"ARGONIS_LISTEN":        p.Listen,
+			"ARGONIS_DOCKER":        fmt.Sprint(p.Docker),
+			"ARGONIS_INGEST_LISTEN": listenIngest,
+			"ARGONIS_PUBLIC_URL":    publicURL,
+			"ARGONIS_API_LISTEN":    listenAPI,
+			"ARGONIS_API_URL":       apiURL,
+		}},
+		{"collector.env", 0o600, "root", map[string]string{
+			"ARGONIS_COOLIFY_URL":   strings.TrimRight(p.CoolifyURL, "/"),
+			"ARGONIS_COOLIFY_TOKEN": p.CoolifyToken,
+			"ARGONIS_DOCKER":        fmt.Sprint(p.Docker),
+		}},
+		{"web.env", 0o640, "argonis", map[string]string{
+			"ARGONIS_PASSWORD": p.Password,
+		}},
+	}
+	for _, f := range files {
+		if err := sys.writeEnv(f, p.Keep); err != nil {
+			return err
+		}
+	}
+
+	if err := sys.disable("argonis-secondary.service"); err != nil {
+		return err
+	}
+	units := []string{"argonis-collector.service", "argonis-web.service"}
+	if err := sys.installUnits(units...); err != nil {
+		return err
+	}
+	if err := sys.Run("systemctl", "enable", "--quiet", units[0], units[1]); err != nil {
+		return err
+	}
+	if err := sys.Run("systemctl", "restart", units[0]); err != nil {
+		return fmt.Errorf("démarrage du collecteur : %w (journalctl -u argonis-collector)", err)
+	}
+	time.Sleep(sys.Wait) // le collecteur crée la base avant que le dashboard ne l'ouvre
+	if err := sys.Run("systemctl", "restart", units[1]); err != nil {
+		return fmt.Errorf("démarrage du dashboard : %w (journalctl -u argonis-web)", err)
+	}
+	sys.say("services argonis-collector et argonis-web démarrés")
+	return nil
+}
+
+func applySecondary(ctx context.Context, sys Sys, p Plan) error {
+	// Ni utilisateur dédié ni base : le secondaire tourne en root et n'ouvre aucun port.
+	if err := sys.mkdir("/var/lib/argonis", 0o700, "root", "root"); err != nil {
+		return err
+	}
+	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, "root", "root"); err != nil {
+		return err
+	}
+	if err := sys.mkdir("/etc/argonis", 0o755, "root", "root"); err != nil {
+		return err
+	}
+	if err := sys.writeEnv(envFile{"argonis.env", 0o644, "root", map[string]string{
+		"ARGONIS_NODE_NAME": p.NodeName,
+		"ARGONIS_DOCKER":    fmt.Sprint(p.Docker),
+	}}, p.Keep); err != nil {
+		return err
+	}
+	conf := sys.path("/etc/argonis/secondary.env")
+	if !p.Keep {
+		url := p.JoinURL
+		if url == "" {
+			url = TokenURL(p.JoinToken)
+		}
+		if url == "" {
+			return errors.New("ce jeton ne contient pas l'adresse du principal : précisez-la (--join https://principal:8485)")
+		}
+		if err := sys.Join(ctx, url, p.JoinToken, p.NodeName, sys.path("/var/lib/argonis/node.key"), conf); err != nil {
+			return fmt.Errorf("enregistrement auprès du principal : %w", err)
+		}
+		sys.say("machine %s enregistrée auprès de %s", p.NodeName, url)
+	} else if _, err := os.Stat(conf); err != nil {
+		return errors.New("secondaire non enregistré : relancez l'assistant et collez le jeton du principal")
+	}
+
+	for _, u := range []string{"argonis-collector.service", "argonis-web.service"} {
+		if err := sys.disable(u); err != nil {
+			return err
+		}
+	}
+	const unit = "argonis-secondary.service"
+	if err := sys.installUnits(unit); err != nil {
+		return err
+	}
+	if err := sys.Run("systemctl", "enable", "--quiet", unit); err != nil {
+		return err
+	}
+	if err := sys.Run("systemctl", "restart", unit); err != nil {
+		return fmt.Errorf("démarrage du secondaire : %w (journalctl -u argonis-secondary)", err)
+	}
+	sys.say("service argonis-secondary démarré")
+	return nil
+}
+
+type envFile struct {
+	name  string
+	mode  os.FileMode
+	group string
+	set   map[string]string
+}
+
+// writeEnv écrit /etc/argonis/<name> à partir du modèle embarqué. Avec keep, un
+// fichier existant est laissé tel quel ; sinon il est sauvegardé en .bak.
+func (s Sys) writeEnv(f envFile, keep bool) error {
+	dst := s.path("/etc/argonis/" + f.name)
+	_, err := os.Stat(dst)
+	exists := err == nil
+	if exists && keep {
+		return nil
+	}
+	tpl, err := fs.ReadFile(deploy.Files, f.name)
+	if err != nil {
+		return err
+	}
+	content := string(tpl)
+	for k, v := range f.set {
+		content = SetEnv(content, k, v)
+	}
+	if exists {
+		old, err := os.ReadFile(dst)
+		if err != nil {
+			return err
+		}
+		if string(old) == content {
+			return nil
+		}
+		if err := os.WriteFile(dst+".bak", old, 0o600); err != nil {
+			return err
+		}
+		s.say("ancienne configuration sauvegardée dans /etc/argonis/%s.bak", f.name)
+	}
+	if err := writeFileMode(dst, []byte(content), f.mode); err != nil {
+		return err
+	}
+	if s.Chown != nil {
+		if err := s.Chown(dst, "root", f.group); err != nil {
+			return err
+		}
+	}
+	s.say("/etc/argonis/%s écrit", f.name)
+	return nil
+}
+
+// writeFileMode écrit un fichier sans jamais l'exposer avec des droits plus larges.
+func writeFileMode(path string, b []byte, mode os.FileMode) error {
+	tmp := path + ".tmp"
+	_ = os.Remove(tmp)
+	fh, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := fh.Write(b); err != nil {
+		fh.Close()
+		return err
+	}
+	if err := fh.Chmod(mode); err != nil { // umask
+		fh.Close()
+		return err
+	}
+	if err := fh.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (s Sys) mkdir(p string, mode os.FileMode, owner, group string) error {
+	dst := s.path(p)
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	if s.Chown != nil { // avant chmod : chown peut retirer le bit setgid
+		if err := s.Chown(dst, owner, group); err != nil {
+			return err
+		}
+	}
+	return os.Chmod(dst, mode)
+}
+
+func (s Sys) installUnits(units ...string) error {
+	if err := os.MkdirAll(s.path("/etc/systemd/system"), 0o755); err != nil {
+		return err
+	}
+	for _, u := range units {
+		b, err := fs.ReadFile(deploy.Files, u)
+		if err != nil {
+			return err
+		}
+		if err := writeFileMode(s.path("/etc/systemd/system/"+u), b, 0o644); err != nil {
+			return err
+		}
+	}
+	return s.Run("systemctl", "daemon-reload")
+}
+
+// disable arrête un service de l'autre rôle s'il était installé.
+func (s Sys) disable(unit string) error {
+	path := s.path("/etc/systemd/system/" + unit)
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	_ = s.Run("systemctl", "disable", "--now", "--quiet", unit)
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	s.say("%s retiré (changement de rôle)", unit)
+	return nil
+}
+
+// SetEnv remplace la ligne KEY= (ou sa version commentée #KEY=) par KEY=value,
+// ou l'ajoute à la fin. Une valeur vide laisse une ligne commentée intacte.
+func SetEnv(content, key, value string) string {
+	lines := strings.Split(content, "\n")
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		commented := strings.HasPrefix(t, "#")
+		if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(t, "#")), key+"=") {
+			if commented && value == "" {
+				return content
+			}
+			lines[i] = key + "=" + value
+			return strings.Join(lines, "\n")
+		}
+	}
+	if value == "" {
+		return content
+	}
+	if !strings.HasSuffix(content, "\n") && content != "" {
+		content += "\n"
+	}
+	return content + key + "=" + value + "\n"
+}
+
+// ReadEnv lit les valeurs d'un fichier KEY=valeur (lignes commentées ignorées).
+func ReadEnv(path string) map[string]string {
+	out := map[string]string{}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if k, v, ok := strings.Cut(l, "="); ok {
+			out[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
+		}
+	}
+	return out
+}

@@ -63,10 +63,12 @@
 </div>{{end}}
 
 {{define "token"}}<div id="join" class="join">
-  <p>Sur chaque machine à ajouter, en root (jeton réutilisable jusqu'au {{date .Expires}}) :</p>
-  <pre class="cmd">{{.Command}}</pre>
-  {{if hasPrefix .Join.URL "https://ADRESSE-DU-PRINCIPAL"}}<p class="err-text small">Remplacez ADRESSE-DU-PRINCIPAL, ou définissez ARGONIS_PUBLIC_URL pour l'avoir directement.</p>{{end}}
-  <p class="muted small">Dépôt privé : ajoutez <code>-H "Authorization: Bearer $TOKEN"</code> à curl et <code>GITHUB_TOKEN="$TOKEN"</code> après sudo (voir README). Sans le script : <code>argonis secondary join --join … --token …</code>.</p>
+  <p>Sur la machine à ajouter, lancez l'installation, choisissez <b>Secondaire</b> et collez ce jeton (réutilisable jusqu'au {{date .Expires}}) :</p>
+  <pre class="cmd">{{.Install}}</pre>
+  <pre class="cmd">{{.Token}}</pre>
+  {{if hasPrefix .Join.URL "https://ADRESSE-DU-PRINCIPAL"}}<p class="err-text small">L'adresse de ce principal n'est pas configurée : l'assistant la demandera. Pour l'inclure au jeton, relancez sudo argonis setup.</p>{{end}}
+  <details class="small"><summary>En une commande, sans question</summary><pre class="cmd">{{.Command}}</pre></details>
+  <p class="muted small">Dépôt privé : ajoutez <code>-H "Authorization: Bearer $TOKEN"</code> à curl et <code>GITHUB_TOKEN="$TOKEN"</code> après sudo (voir README).</p>
 </div>{{end}}
 
 {{define "nodes"}}<section id="nodes">

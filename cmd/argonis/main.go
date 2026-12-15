@@ -37,11 +37,14 @@ var version = "dev"
 
 const usage = `argonis %s
 
+Installation :
+  sudo argonis setup               assistant d'installation et de configuration (principal ou secondaire)
+
 Principal :
   argonis collect                  collecteur (root) : inventaire et correspondance OSV en boucle
   argonis serve                    dashboard web et réception des secondaires (sans privilèges)
   argonis scan                     une analyse complète immédiate, avec résumé
-  argonis token [--ttl 1h]         jeton et commande pour ajouter une machine
+  argonis token [--ttl 1h]         jeton pour ajouter une machine
   argonis node list                machines enregistrées
   argonis node revoke <nom>        révoque une machine
   argonis device pair              QR code pour appairer l'application desktop
@@ -49,7 +52,7 @@ Principal :
   argonis device approve|revoke <id>
 
 Secondaire :
-  argonis secondary join --join https://principal:8485 --token argonis1.… [--name nom]
+  argonis secondary join --token argonis1.… [--join https://principal:8485] [--name nom]
   argonis secondary run            inventaire et envoi au principal en boucle (root)
 
   argonis version
@@ -74,6 +77,8 @@ func main() {
 	var err error
 	args := os.Args[2:]
 	switch os.Args[1] {
+	case "setup", "install":
+		err = runSetup(ctx, args)
 	case "collect":
 		err = runCollect(ctx)
 	case "serve":
@@ -395,9 +400,16 @@ func runToken(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	tok := link.Token{Pin: pin, Secret: secret}.String()
-	fmt.Printf("Jeton valable jusqu'au %s, réutilisable jusque-là.\n\nSur chaque machine à ajouter :\n\n  %s\n",
-		exp.Local().Format("02/01/2006 15:04"), web.JoinCommand(publicURL(cfg), tok))
+	t := link.Token{Pin: pin, Secret: secret}
+	if cfg.PublicURL != "" {
+		t.URL = cfg.PublicURL
+	}
+	tok := t.String()
+	fmt.Printf("    Jeton valable jusqu'au %s, réutilisable jusque-là :\n\n      %s\n\n", exp.Local().Format("02/01/2006 15:04"), tok)
+	fmt.Printf("    Sur la machine à ajouter, lancez l'installation et collez ce jeton :\n\n      curl -fsSL %s | sudo sh\n\n", web.InstallScript)
+	if cfg.PublicURL == "" {
+		fmt.Printf("    ARGONIS_PUBLIC_URL n'est pas défini : l'assistant demandera l'adresse du principal (%s).\n", publicURL(cfg))
+	}
 	return nil
 }
 
@@ -461,8 +473,13 @@ func runSecondary(ctx context.Context, args []string) error {
 		name := fs.String("name", cfg.NodeName, "nom de cette machine")
 		conf := fs.String("config", "/etc/argonis/secondary.env", "fichier de configuration à écrire")
 		_ = fs.Parse(args[1:])
+		if *primary == "" {
+			if t, err := link.ParseToken(*token); err == nil {
+				*primary = t.URL
+			}
+		}
 		if *primary == "" || *token == "" {
-			return errors.New("--join et --token sont obligatoires")
+			return errors.New("--token est obligatoire, et --join si le jeton ne contient pas l'adresse du principal")
 		}
 		if !ingest.ValidNodeName(*name) {
 			return fmt.Errorf("nom de machine invalide : %q", *name)

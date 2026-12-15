@@ -33,21 +33,33 @@ Seuls les noms et versions de paquets sont envoyés à `api.osv.dev`, jamais de 
 
 ## Installation sur le serveur Coolify
 
-Prérequis : Linux amd64 ou arm64, Docker (déjà là avec Coolify), systemd. Pour compiler : Go 1.27 ou plus récent (le Go installé télécharge la bonne version tout seul).
+Prérequis : Linux amd64 ou arm64, Docker (déjà là avec Coolify), systemd, `curl`.
 
 ```sh
-# Sur votre poste ou directement sur le serveur
-git clone https://github.com/LightInn/argonis.git
-cd argonis
-make build            # ou make build-arm64 pour un serveur ARM
-
-# Sur le serveur
-sudo ./deploy/install.sh ./argonis
+curl -fsSL https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo sh
 ```
 
-Le script crée l'utilisateur `argonis`, installe `/usr/local/bin/argonis`, les fichiers de configuration dans `/etc/argonis/` (sans jamais écraser les vôtres) et active les deux services. Relancez-le à l'identique pour mettre à jour.
+Tant que le dépôt est **privé**, GitHub exige un jeton : créez un [jeton fin](https://github.com/settings/personal-access-tokens/new) limité au dépôt `argonis`, avec la seule permission **Contents : Read-only**, puis :
+
+```sh
+TOKEN=github_pat_…
+curl -fsSL -H "Authorization: Bearer $TOKEN" \
+  https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo GITHUB_TOKEN="$TOKEN" sh
+```
+
+Le script prend la dernière release, vérifie sa somme SHA-256, puis crée l'utilisateur `argonis`, installe `/usr/local/bin/argonis`, les fichiers de configuration dans `/etc/argonis/` (sans jamais écraser les vôtres) et active les deux services. **La même commande met à jour** une installation existante. Pour une version précise : `ARGONIS_VERSION=v0.1.0`. Pour seulement télécharger et vérifier : `ARGONIS_DOWNLOAD_ONLY=1`.
 
 Une première analyse démarre aussitôt. Elle prend quelques minutes si beaucoup d'images tournent ; les suivantes ne relisent que les nouvelles images.
+
+### Depuis les sources
+
+Go 1.27 ou plus récent :
+
+```sh
+git clone https://github.com/LightInn/argonis.git && cd argonis
+make build            # ou make build-arm64
+sudo ./deploy/install.sh ./argonis
+```
 
 ### Brancher Coolify
 
@@ -122,6 +134,16 @@ Journaux : `journalctl -u argonis-collector -f` et `journalctl -u argonis-web -f
 make test    # tests unitaires et d'intégration (SCALIBR réel sur une image générée)
 make vet
 ```
+
+La CI (`.github/workflows/ci.yml`) lance gofmt, vet, les tests et les builds amd64/arm64 à chaque push et pull request.
+
+### Publier une version
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+Le workflow `release.yml` teste, compile les binaires statiques amd64 et arm64, les archive avec `deploy/`, calcule `SHA256SUMS` et crée la release GitHub. `install.sh` prend ensuite cette version automatiquement.
 
 Structure :
 

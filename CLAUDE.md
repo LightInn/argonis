@@ -1,0 +1,40 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Argonis : un binaire Go qui inventorie les paquets d'une machine, de ses conteneurs Docker et de ses pods Kubernetes (OSV-SCALIBR), les rapproche d'OSV.dev, puis classe les failles par priorité et pertinence. Le code, les commentaires, l'interface et la documentation sont **en français** : garder cette langue.
+
+## Commandes
+
+```sh
+make test                                   # go test ./... (SCALIBR réel sur une image générée : prend quelques secondes)
+make vet                                    # go vet ./...
+gofmt -l .                                  # la CI échoue si cette liste n'est pas vide
+go test ./internal/web -run TestSettings    # un seul test
+make build                                  # binaire statique linux/amd64 (CGO_ENABLED=0)
+```
+
+Le client desktop est un workspace Rust séparé dans `desktop/` (`cargo test --profile fast`, `cargo clippy --all-targets -- -D warnings`, `cargo run -p argonis-desktop -- --demo`). Il consomme l'API de `docs/api.md` ; ne pas le modifier en travaillant sur le Go sauf pour le contrat d'API.
+
+Release : un tag `vX.Y.Z` déclenche `release.yml` (binaires, `SHA256SUMS`, release GitHub). Le desktop a ses propres tags `desktop-v*`.
+
+## Architecture
+
+**Deux processus qui ne se parlent qu'à travers SQLite.** `argonis-collector` (root) lit l'hôte, Docker, Kubernetes, interroge OSV/Coolify/KEV/EPSS et écrit la base ; `argonis-web` (utilisateur sans privilèges, aussi API desktop et réception des secondaires) ne fait que lire, et dépose des *demandes* que le collecteur consomme dans sa boucle de 10 s : table `scan_requests`, et clés de la table `meta` (`update_request`, `notify_test_request`, `bump_*`…, voir `internal/store/meta.go`). Toute fonctionnalité qui doit agir en root suit ce schéma (le web écrit la demande, `collector.Loop` la prend avec `TakeMeta`).
+
+Flux de données : `inventory` (SCALIBR) → `report` (format d'échange) → `store` (packages) → `osv` (correspondance, fiches) → `store.Findings` (une ligne par cible/paquet/faille). Les machines secondaires envoient leur inventaire au principal via `link` (TLS épinglé) → `ingest`.
+
+**`store.Findings` est le cœur** : requête SQL, puis calcul en Go de la priorité (CVSS, KEV, EPSS, exposition, criticité), de la **pertinence** (`internal/relevance` : `relevant` / `unlikely` / `unused`, chaque raison étant `detected` ou `assumed`) et de la catégorie d'impact (`internal/impact`). Le tri, les filtres de pertinence et la limite se font en Go après la requête. Le bruit n'est jamais supprimé, seulement masqué avec sa raison. Les alertes (`notify`), l'API, le MCP et le dashboard passent tous par là ; ils filtrent sur `relevance.Relevant` par défaut, sauf l'API qui renvoie tout sans paramètre (rétro-compatibilité).
+
+**Réglages** (`internal/settings`) : les variables `ARGONIS_*` (`internal/config`) sont les valeurs par défaut ; un réglage enregistré en base (`meta.settings`, JSON) les remplace. Les champs sont décrits une seule fois dans `settings.Fields` et le dashboard (`internal/web/settings.go`) comme l'API (`internal/remote/settings.go`) en tirent leurs formulaires. Le collecteur relit les réglages avant chaque tour (`reloader` dans `cmd/argonis/main.go`) et publie la vue effective dans `meta.settings_view`, car le web n'a pas accès à l'environnement du collecteur. Les secrets ne sortent jamais (ni HTML, ni API) ; les destinations d'alerte de la base **s'ajoutent** à `ARGONIS_WEBHOOKS`. Ajouter un réglage : une entrée dans `Fields`, sa prise en compte dans `Effective` et `valueOf`.
+
+**Dashboard** (`internal/web`) : HTML côté serveur + htmx, une page par onglet (`pages.go` : Vue d'ensemble, Projets, Failles ; `settings.go` ; `bumps.go`). Les gabarits sont dans `templates/` et chaque page est parsée avec `layout.html` + `partials.html` ; toute struct de données de page doit porter `Tab` et `Version` (le layout les lit). Les POST exigent l'en-tête `HX-Request` (garde CSRF). CSP stricte : pas de script ni de style en ligne.
+
+**API desktop** (`internal/remote`) : listener TLS séparé, appairage par défi `age`, sessions Bearer. Les champs de réponse sont additifs uniquement ; tout changement de contrat se documente dans `docs/api.md`.
+
+## Conventions du dépôt
+
+- Les alertes ont le format `ARGONIS [score/10] #TAG - projet` / résumé / `lien (statut)` ; le test `TestAlertFormat` le verrouille.
+- Pas de ligne d'attribution dans les messages de commit ni les descriptions de PR.
+- Plusieurs sessions peuvent travailler dans le même dépôt : ne commiter que ses propres fichiers, ne pas toucher aux changements non commités des autres.
+- Les tests qui construisent des cibles doivent tenir compte de l'origine (`store/origin.go`) : une cible sans dépôt git Coolify ni image « développée » est « utilisée telle quelle », donc ses failles sont rangées comme bruit.

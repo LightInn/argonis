@@ -1,23 +1,54 @@
+<div align="center">
+
 # Argonis
 
-Un binaire Go, installé sur chaque machine, qui dit quelles failles touchent les machines et leurs conteneurs, sur quelle application Coolify, et si un correctif existe.
+**Quelles failles touchent vraiment vos serveurs, vos conteneurs et vos clusters ? Et que faut-il corriger en premier ?**
 
-Cette version couvre les étapes 1, 3, 4 et 5 de la feuille de route, plus la partie légère de l'étape 2 :
+[![CI](https://github.com/LightInn/argonis/actions/workflows/ci.yml/badge.svg)](https://github.com/LightInn/argonis/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/LightInn/argonis?sort=semver)](https://github.com/LightInn/argonis/releases)
+![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 
-- **Inventaire** avec [OSV-SCALIBR](https://github.com/google/osv-scalibr) : paquets de l'hôte (dpkg, apk, rpm, pacman) et contenu de chaque image Docker en service (paquets système, lockfiles et dépendances npm, Python, Go, Java…).
-- **Correspondance** avec [OSV.dev](https://osv.dev) : failles, sévérité (CVSS, sinon niveau déclaré par la base), CVE liées, plus petite version corrigée.
-- **Coolify** : les conteneurs sont rattachés à leur application, service ou base de données, avec le projet, le domaine et le dépôt git, par l'API Coolify.
-- **Dashboard** : HTML rendu par le serveur et htmx ; vue d'ensemble par sévérité, liste par cible, recherche, filtre « correctif disponible », fiche de chaque faille, bouton « Analyser maintenant ».
-- **Priorisation** : chaque constat reçoit un score de 0 à 100 qui combine la gravité CVSS, l'exploitation réelle ([catalogue KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) de la CISA), la probabilité d'exploitation ([EPSS](https://www.first.org/epss/)) et l'exposition (port public ou domaine Coolify).
-- **Alertes** vers Discord, Slack, ntfy ou un webhook JSON : un message par analyse, chaque faille signalée une seule fois.
-- **Plusieurs machines**, à la manière de K3s : un **principal** (base, correspondance, dashboard) et des **secondaires** qui inventorient leur machine et l'envoient. Idéal pour un cluster Coolify réparti sur plusieurs VPS.
-- **SQLite** en Go pur, planification interne, aucune dépendance externe à installer.
+[Installation](#installation-sur-le-serveur-coolify) ·
+[Kubernetes](#kubernetes-k3s-flux-terraform-ansible) ·
+[Configuration](#configuration) ·
+[Alertes](#priorisation-et-alertes) ·
+[API](docs/api.md) ·
+[Application desktop](desktop/README.md) ·
+[Releases](https://github.com/LightInn/argonis/releases)
 
-- **Suivi** des failles : en cours, reportée, risque accepté, faux positif confirmé (avec justification et historique), criticité manuelle par cible.
+</div>
 
-- **MCP** en lecture seule : un assistant IA (Claude, etc.) interroge les failles priorisées à travers SSH, sans port ouvert.
+Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte, conteneurs Docker, pods Kubernetes), le rapproche d'[OSV.dev](https://osv.dev) et vous dit **quelles failles comptent**, sur quelle application, et si un correctif existe. Pas de base à installer, pas de compte externe : seuls les noms et versions de paquets quittent la machine.
 
-Pas encore fait : lockfiles du commit déployé, topologie.
+![Constats triés par priorité](docs/priorite.png)
+
+## Ce qu'il fait
+
+| | |
+| --- | --- |
+| **Inventaire** | [OSV-SCALIBR](https://github.com/google/osv-scalibr) : paquets de l'hôte (dpkg, apk, rpm, pacman), contenu de chaque image (système, lockfiles npm, Python, Go, Java…), pods Kubernetes. |
+| **Correspondance** | [OSV.dev](https://osv.dev) : sévérité CVSS, CVE liées, plus petite version corrigée. |
+| **Priorité** | Score de 0 à 100 : gravité, exploitation réelle ([KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)), probabilité d'exploitation ([EPSS](https://www.first.org/epss/)), exposition. |
+| **Pertinence** | Le bruit (outil de build, fonctionnalité inutilisée, paquet Go non lié) est masqué **avec sa raison**, jamais supprimé. |
+| **Alertes** | Discord, Slack, ntfy ou webhook JSON : `ARGONIS [9.8/10] #RCE - projet`, un message par faille. |
+| **Coolify** | Chaque conteneur est rattaché à son application, son projet, son domaine et son dépôt git. |
+| **Cluster** | Un principal et des secondaires à la manière de K3s, pour un cluster réparti sur plusieurs VPS. |
+| **Suivi** | En cours, reportée, risque accepté, faux positif, avec justification et historique. |
+| **Mises à jour** | Surveille les nouvelles versions de vos images, charts et modules (à la Renovate). |
+| **Interfaces** | Dashboard web, [application desktop](desktop/README.md), [API](docs/api.md), serveur MCP pour un assistant IA. |
+
+## Sommaire
+
+- [Fonctionnement](#fonctionnement) · [Plusieurs machines](#plusieurs-machines-cluster-coolify) · [Application desktop](#application-desktop-et-appairage)
+- [Installation](#installation-sur-le-serveur-coolify) · [Kubernetes, Flux, Terraform, Ansible](#kubernetes-k3s-flux-terraform-ansible) · [Configuration](#configuration) · [Commandes](#commandes)
+- [Priorisation et alertes](#priorisation-et-alertes) · [Paramètres modifiables](#paramètres-modifiables-depuis-le-dashboard-et-lapplication) · [Suivi](#suivre-les-failles) · [Pertinence](#pertinence--réduire-le-bruit)
+- [Assistant IA (MCP)](#assistant-ia-mcp) · [Versions à suivre](#suivre-les-nouvelles-versions-à-la-renovate) · [Développement](#développement)
+
+## Documentation
+
+- [API de l'application desktop](docs/api.md) : appairage, lecture, réglages
+- [Application desktop](desktop/README.md) et [sa publication](desktop/docs/RELEASING.md)
+- [CLAUDE.md](CLAUDE.md) : architecture et conventions, pour qui contribue
 
 ## Fonctionnement
 
@@ -81,7 +112,7 @@ L'application desktop (dossier `desktop/`) lit Argonis à distance sans passer p
 - **Activer** : répondez **Oui** à « Activer l'accès pour l'application desktop ? » dans l'assistant (`sudo argonis setup`), ou mettez `ARGONIS_API_LISTEN=0.0.0.0:8486` dans `/etc/argonis/argonis.env` puis `sudo systemctl restart argonis-web`. Ce port peut être ouvert plus largement que celui des secondaires, puisque rien n'y est lisible sans appareil confirmé.
 - **Appairer** : bouton **Appairer un appareil** dans le dashboard (ou `sudo argonis device pair`, qui affiche le QR code dans le terminal). Scannez le QR code ou collez le lien dans l'application. Il sert une seule fois et expire après 10 min.
 - **Confirmer** : l'application et le dashboard affichent le même code à 6 chiffres. S'ils correspondent, cliquez **Confirmer**.
-- **Sécurité** : l'appareil génère sa clé age **post-quantique** (ML-KEM-768 + X25519) et n'envoie que la clé publique. Chaque connexion commence par un défi chiffré pour cette clé, et seul l'appareil peut y répondre. La session dure 15 min, et le certificat du serveur est épinglé dans le QR code. L'API est en **lecture seule** et ne renvoie que des synthèses, jamais les inventaires bruts ni les secrets.
+- **Sécurité** : l'appareil génère sa clé age **post-quantique** (ML-KEM-768 + X25519) et n'envoie que la clé publique. Chaque connexion commence par un défi chiffré pour cette clé, et seul l'appareil peut y répondre. La session dure 15 min, et le certificat du serveur est épinglé dans le QR code. L'API ne renvoie que des synthèses, jamais les inventaires bruts ni les secrets ; l'appareil peut aussi régler les alertes, connecteurs et mises à jour du serveur (voir [docs/api.md](docs/api.md)).
 - **Révoquer** : bouton **Révoquer** du dashboard, `argonis device revoke <id>`, ou « Oublier ce serveur » dans l'application.
 
 ## Installation sur le serveur Coolify

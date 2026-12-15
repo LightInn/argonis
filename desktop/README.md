@@ -1,0 +1,84 @@
+# Argonis Desktop
+
+Application de bureau (Linux et Windows) pour consulter un principal Argonis sans passer
+par le dashboard web : vue d'ensemble par sévérité, machines, applications Coolify, liste
+filtrable des failles et détail de chaque avis.
+
+Elle ne lit que des **synthèses**, jamais les inventaires bruts ni les secrets, et ne peut
+rien modifier sur le serveur. Le contrat de l'API est dans [`docs/api.md`](../docs/api.md).
+
+## Installer
+
+Les binaires sont publiés à chaque tag `desktop-v*` dans les
+[releases](https://github.com/LightInn/argonis/releases) :
+
+- **Linux** : `argonis-desktop_<version>_linux_amd64.tar.gz`, puis lancer `argonis-desktop`
+  (un fichier `.desktop` est fourni pour le menu des applications) ;
+- **Windows** : `argonis-desktop_<version>_windows_amd64.zip`, puis lancer `argonis-desktop.exe`.
+
+Pour essayer sans serveur : `argonis-desktop --demo` démarre un faux principal local avec
+des données d'exemple (identifiants `DEMO-…` fictifs) et confirme l'appairage tout seul.
+
+## Appairer un serveur
+
+1. Sur le principal, activer l'API (`ARGONIS_API_LISTEN=0.0.0.0:8486`), puis cliquer sur
+   « Appairer un appareil » dans le dashboard, ou lancer `sudo argonis device pair`.
+2. Dans l'application : **coller une capture d'écran du QR code** (Impr. écran, ou Win+Maj+S
+   sous Windows), ouvrir une image du QR, ou coller le lien `argonis://pair?…` affiché dessous.
+3. L'application affiche un code à 6 chiffres. Vérifier que le dashboard affiche le même,
+   puis **confirmer** l'appareil dans le dashboard (ou `argonis device approve <id>`).
+
+« Oublier ce serveur » révoque le poste côté serveur et efface sa clé locale. Le dashboard
+peut aussi révoquer un poste à tout moment.
+
+## Sécurité
+
+| Élément | Choix |
+| --- | --- |
+| Clé de l'appareil | age hybride post-quantique ML-KEM-768 + X25519 (`age1pq1…`), générée sur le poste, jamais envoyée |
+| Transport | TLS 1.3 uniquement, échange de clés **X25519MLKEM768 uniquement** (aucun repli classique) |
+| Identité du serveur | certificat auto-signé épinglé par son empreinte SHA-256, reçue dans le QR code |
+| Appairage | code à usage unique (10 min) + comparaison humaine d'un code à 6 chiffres ; l'application vérifie elle-même le code renvoyé par le serveur |
+| Session | défi chiffré pour la clé de l'appareil, réponse = clair déchiffré, jeton de 15 min renouvelé automatiquement |
+| Textes externes | résumés et détails des avis affichés en texte brut ; seuls les liens `https://` sont cliquables |
+
+La clé privée est stockée dans `profiles.json`, dans le dossier de configuration de
+l'utilisateur (`~/.config/argonis-desktop/` sous Linux, droits 0600 ;
+`%APPDATA%\Argonis\argonis-desktop\config\` sous Windows).
+
+## Choix du framework : egui (eframe)
+
+- **Rust pur, un seul binaire** sans webview ni runtime à installer, ce qui colle à la
+  philosophie « un binaire » d'Argonis et évite d'embarquer un moteur web dans un outil
+  de sécurité (Tauri l'aurait fait).
+- **Linux et Windows avec le même code**, rendu OpenGL, X11 et Wayland chargés à
+  l'exécution : rien à installer côté système pour compiler en CI.
+- **Mode immédiat** : l'interface est une fonction de l'état, idéal pour un tableau de bord
+  en lecture qui se rafraîchit ; tableaux triés, filtres et panneaux redimensionnables
+  fournis par `egui_extras`.
+- Écarté : **Iced** (API encore mouvante, plus de code pour les tableaux), **Slint**
+  (langage de balisage en plus, licence à surveiller), **Tauri** (webview, donc
+  « interface web » déguisée).
+
+## Développement
+
+```
+desktop/
+  crates/argonis-client/    API, appairage, clé age, TLS épinglé, faux serveur (feature mock)
+  crates/argonis-desktop/   application egui
+  packaging/                fichier .desktop
+```
+
+```sh
+cd desktop
+cargo test                          # client (contre le faux serveur TLS) + lecture de QR
+cargo run -p argonis-desktop -- --demo
+cargo run -p argonis-client --example pair -- 'argonis://pair?…'   # essai contre un vrai principal
+```
+
+## Limites actuelles
+
+- Pas encore de lecture du QR par webcam : passer par une capture d'écran ou le lien.
+- La clé est protégée par les droits du fichier, pas encore par le trousseau du système
+  (Secret Service, Windows Credential Manager).
+- Pas d'installateur (MSI, AppImage) ni de mise à jour automatique.

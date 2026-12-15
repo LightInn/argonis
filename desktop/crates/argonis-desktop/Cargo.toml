@@ -1,0 +1,25 @@
+[package]
+name = "argonis-desktop"
+description = "Application de bureau Argonis (Linux, Windows)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "argonis-desktop"
+path = "src/main.rs"
+
+[dependencies]
+arboard = "3.7.0"
+argonis-client = { version = "0.1.0", path = "../argonis-client", features = ["mock"] }
+directories = "6.0.0"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "clipboard", "links"] }
+egui_extras = "0.38"
+gethostname = "1.1.0"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
+rfd = "0.18.0"
+rqrr = { version = "0.11.0", default-features = false }
+
+[dev-dependencies]
+qrcode = { version = "0.15.0", default-features = false, features = ["image"] }

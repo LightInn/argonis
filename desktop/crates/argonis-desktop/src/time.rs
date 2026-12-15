@@ -1,0 +1,74 @@
+//! Dates RFC 3339 renvoyées par le serveur, affichées en relatif ("il y a 5 min").
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Lit "2026-12-15T05:47:21Z", "2026-12-15T05:47:21.123+01:00", etc.
+pub fn parse(s: &str) -> Option<SystemTime> {
+    let s = s.trim();
+    if s.len() < 20 {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, mo, d, h, mi, se) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    let mut rest = &s[19..];
+    if let Some(r) = rest.strip_prefix('.') {
+        rest = r.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    let offset = match rest {
+        "Z" | "z" => 0,
+        r if r.len() == 6 && (r.starts_with('+') || r.starts_with('-')) => {
+            let sign = if r.starts_with('-') { -1 } else { 1 };
+            sign * (r[1..3].parse::<i64>().ok()? * 3600 + r[4..6].parse::<i64>().ok()? * 60)
+        }
+        _ => return None,
+    };
+    let secs = days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + se - offset;
+    Some(UNIX_EPOCH + Duration::from_secs(u64::try_from(secs).ok()?))
+}
+
+/// "à l'instant", "il y a 5 min", "il y a 3 h", "il y a 2 j".
+pub fn ago(s: &str) -> String {
+    let Some(t) = parse(s) else {
+        return if s.is_empty() { "jamais".into() } else { s.into() };
+    };
+    let secs = SystemTime::now().duration_since(t).map(|d| d.as_secs()).unwrap_or(0);
+    match secs {
+        0..60 => "à l'instant".into(),
+        60..3600 => format!("il y a {} min", secs / 60),
+        3600..86_400 => format!("il y a {} h", secs / 3600),
+        _ => format!("il y a {} j", secs / 86_400),
+    }
+}
+
+/// Date courte "15/12/2026", en UTC.
+pub fn date(s: &str) -> String {
+    match (s.get(0..4), s.get(5..7), s.get(8..10)) {
+        (Some(y), Some(m), Some(d)) if parse(s).is_some() => format!("{d}/{m}/{y}"),
+        _ => s.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses() {
+        assert_eq!(parse("1970-01-01T00:00:00Z"), Some(UNIX_EPOCH));
+        assert_eq!(parse("2026-12-15T05:47:21Z"), Some(UNIX_EPOCH + Duration::from_secs(1_797_313_641)));
+        assert_eq!(parse("2026-12-15T06:47:21.5+01:00"), parse("2026-12-15T05:47:21Z"));
+        assert_eq!(parse("pas une date"), None);
+        assert_eq!(date("2026-12-15T05:47:21Z"), "15/12/2026");
+        assert_eq!(ago(""), "jamais");
+    }
+}

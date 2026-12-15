@@ -1,9 +1,16 @@
 name: Release
 
-# Publier une version : git tag v0.2.0 && git push origin v0.2.0
+# Publier une version : git tag v0.2.0 && git push origin v0.2.0,
+# ou depuis GitHub : Releases > Draft a new release > tag v0.2.0 > Publish.
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]
+
+# Les deux déclencheurs peuvent partir pour le même tag : une seule exécution à la fois.
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
 
 permissions:
   contents: write
@@ -20,7 +27,7 @@ jobs:
       - run: go test ./...
       - name: binaires et archives
         env:
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
           mkdir -p dist
           for arch in amd64 arm64; do
@@ -37,5 +44,11 @@ jobs:
       - name: release GitHub
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ github.ref_name }}
-        run: gh release create "$VERSION" dist/* --title "Argonis $VERSION" --generate-notes --verify-tag
+          VERSION: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          # Release déjà créée (depuis l'interface GitHub) : on y ajoute les fichiers.
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" dist/* --clobber
+          else
+            gh release create "$VERSION" dist/* --title "Argonis $VERSION" --generate-notes --verify-tag
+          fi

@@ -24,6 +24,7 @@ import (
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/link"
+	"github.com/LightInn/argonis/internal/mcpserver"
 	"github.com/LightInn/argonis/internal/notify"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/remote"
@@ -31,6 +32,7 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/web"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -53,6 +55,7 @@ Principal :
   argonis device list              appareils appairés
   argonis device approve|revoke <id>
   argonis notify test              message de test vers chaque destination d'alerte
+  argonis mcp                      serveur MCP en lecture seule sur stdin/stdout (assistants IA)
 
 Secondaire :
   argonis secondary join --token argonis1.… [--join https://principal:8485] [--name nom]
@@ -82,6 +85,9 @@ func main() {
 	switch os.Args[1] {
 	case "setup", "install":
 		err = runSetup(ctx, args)
+	case "mcp":
+		loadEnvFile("/etc/argonis/argonis.env")
+		err = runMCP(ctx)
 	case "notify":
 		loadEnvFile("/etc/argonis/argonis.env")
 		loadEnvFile("/etc/argonis/collector.env")
@@ -608,4 +614,18 @@ func isLoopback(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// runMCP sert le protocole MCP sur l'entrée et la sortie standard, base ouverte en lecture seule.
+func runMCP(ctx context.Context) error {
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return err
+	}
+	st, err := store.OpenReadOnly(cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf("%w (lancez argonis mcp sur le principal, en root ou avec sudo -u argonis)", err)
+	}
+	defer st.Close()
+	return mcpserver.New(st, cfg.NodeName, version).Run(ctx, &mcp.StdioTransport{})
 }

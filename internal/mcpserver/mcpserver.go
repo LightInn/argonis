@@ -1,0 +1,203 @@
+// Package mcpserver expose Argonis à un assistant IA par le protocole MCP, en lecture
+// seule : synthèse, constats priorisés, cibles et fiches de failles. Il tourne sur
+// l'entrée et la sortie standard (argonis mcp), lancé par exemple à travers SSH ; il
+// n'ouvre aucun port et n'écrit jamais dans la base.
+package mcpserver
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/LightInn/argonis/internal/osv"
+	"github.com/LightInn/argonis/internal/remote"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// Instructions est le mode d'emploi donné à l'assistant.
+const Instructions = `Argonis surveille les failles (CVE) des machines et conteneurs d'un serveur Coolify.
+Commencez par argonis_summary, puis argonis_findings (triés par priorité, de 0 à 100 :
+gravité CVSS, exploitation réelle KEV, probabilité EPSS, exposition, criticité de la cible).
+Les failles écartées par un humain (faux positif, risque accepté, report) sont exclues par défaut.
+Tout est en lecture seule : proposez les corrections, l'utilisateur les applique.`
+
+// New prépare le serveur MCP.
+func New(st *store.Store, instance, version string) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "argonis", Title: "Argonis", Version: version},
+		&mcp.ServerOptions{Instructions: Instructions})
+	ro := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false)}
+	h := handlers{st: st, instance: instance, version: version}
+
+	mcp.AddTool(s, &mcp.Tool{Name: "argonis_summary", Title: "Vue d'ensemble",
+		Description: "Compteurs par sévérité, failles urgentes et exploitées, machines (dont silencieuses), cibles et dernière analyse.",
+		Annotations: ro}, h.summary)
+	mcp.AddTool(s, &mcp.Tool{Name: "argonis_findings", Title: "Failles priorisées",
+		Description: "Liste les constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres.",
+		Annotations: ro}, h.findings)
+	mcp.AddTool(s, &mcp.Tool{Name: "argonis_target", Title: "Détail d'une cible",
+		Description: "Une cible (hôte ou conteneur, avec son application Coolify) et ses failles. L'identifiant vient de argonis_summary.",
+		Annotations: ro}, h.target)
+	mcp.AddTool(s, &mcp.Tool{Name: "argonis_vuln", Title: "Fiche d'une faille",
+		Description: "Fiche OSV d'une faille (résumé, détails, références) et les cibles touchées. Accepte un identifiant OSV, GHSA ou CVE.",
+		Annotations: ro}, h.vuln)
+	return s
+}
+
+type handlers struct {
+	st                *store.Store
+	instance, version string
+}
+
+type empty struct{}
+
+func (h handlers) summary(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, remote.Summary, error) {
+	out, err := remote.BuildSummary(ctx, h.st, h.instance, h.version)
+	return nil, out, err
+}
+
+// FindingsInput filtre les constats.
+type FindingsInput struct {
+	Priority string `json:"priority,omitempty" jsonschema:"niveau minimal : urgent, haute ou moyenne"`
+	Severity string `json:"severity,omitempty" jsonschema:"CRITICAL, HIGH, MEDIUM, LOW ou UNKNOWN"`
+	Target   string `json:"target,omitempty" jsonschema:"identifiant de cible (voir argonis_summary)"`
+	Query    string `json:"query,omitempty" jsonschema:"recherche libre : CVE, paquet, résumé"`
+	KEV      bool   `json:"kev,omitempty" jsonschema:"seulement les failles exploitées en conditions réelles (catalogue KEV)"`
+	Fixable  bool   `json:"fixable,omitempty" jsonschema:"seulement celles qui ont un correctif"`
+	Dismiss  bool   `json:"dismissed,omitempty" jsonschema:"seulement les failles écartées par un humain"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"nombre maximal de constats, 50 par défaut, 500 au plus"`
+}
+
+// FindingsOutput est la liste renvoyée.
+type FindingsOutput struct {
+	Findings  []remote.Finding `json:"findings"`
+	Truncated bool             `json:"truncated" jsonschema:"vrai si la limite a coupé la liste"`
+}
+
+func (h handlers) findings(ctx context.Context, _ *mcp.CallToolRequest, in FindingsInput) (*mcp.CallToolResult, FindingsOutput, error) {
+	f, err := filter(in)
+	if err != nil {
+		return nil, FindingsOutput{}, err
+	}
+	fs, err := h.st.Findings(ctx, f)
+	if err != nil {
+		return nil, FindingsOutput{}, err
+	}
+	out := FindingsOutput{Findings: remote.FindingsOf(fs)}
+	if len(out.Findings) > f.Limit-1 {
+		out.Findings, out.Truncated = out.Findings[:f.Limit-1], true
+	}
+	return nil, out, nil
+}
+
+func filter(in FindingsInput) (store.FindingFilter, error) {
+	limit := in.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	f := store.FindingFilter{TargetID: in.Target, Severity: strings.ToUpper(in.Severity), Query: in.Query, KEVOnly: in.KEV,
+		FixableOnly: in.Fixable, Dismissed: in.Dismiss, Priority: in.Priority, Limit: min(limit, 500) + 1}
+	if f.Severity != "" && osv.SeverityRank(f.Severity) >= len(osv.Severities) {
+		return f, fmt.Errorf("sévérité inconnue : %q", in.Severity)
+	}
+	if f.Priority != "" && store.MinPriority(f.Priority) == 0 {
+		return f, fmt.Errorf("priorité inconnue : %q (urgent, haute, moyenne)", in.Priority)
+	}
+	return f, nil
+}
+
+// IDInput désigne une cible ou une faille.
+type IDInput struct {
+	ID string `json:"id" jsonschema:"identifiant"`
+}
+
+// TargetOutput décrit une cible et ses failles.
+type TargetOutput struct {
+	ID          string           `json:"id"`
+	Node        string           `json:"node"`
+	Kind        string           `json:"kind"`
+	Name        string           `json:"name"`
+	Image       string           `json:"image,omitempty"`
+	State       string           `json:"state,omitempty"`
+	Present     bool             `json:"present"`
+	PublicPorts []string         `json:"public_ports"`
+	Exposed     bool             `json:"exposed"`
+	Criticality string           `json:"criticality"`
+	Coolify     *remote.Coolify  `json:"coolify,omitempty"`
+	Packages    int              `json:"packages"`
+	Counts      remote.Counts    `json:"counts"`
+	ScanError   string           `json:"scan_error,omitempty"`
+	Findings    []remote.Finding `json:"findings"`
+}
+
+func (h handlers) target(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, TargetOutput, error) {
+	t, err := h.st.TargetSummary(ctx, in.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, TargetOutput{}, fmt.Errorf("cible inconnue : %q (identifiants dans argonis_summary)", in.ID)
+	}
+	if err != nil {
+		return nil, TargetOutput{}, err
+	}
+	crit, err := h.st.Criticality(ctx, t.ID)
+	if err != nil {
+		return nil, TargetOutput{}, err
+	}
+	fs, err := h.st.Findings(ctx, store.FindingFilter{TargetID: t.ID, Limit: 500})
+	if err != nil {
+		return nil, TargetOutput{}, err
+	}
+	c := t.Counts
+	out := TargetOutput{ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State, Present: t.Present,
+		PublicPorts: append([]string{}, t.PublicPorts...), Exposed: store.Exposed(t.PublicPorts, t.CoolifyFQDN), Criticality: crit,
+		Packages: t.Packages, ScanError: t.SourceError, Findings: remote.FindingsOf(fs),
+		Counts: remote.Counts{Critical: c.Critical, High: c.High, Medium: c.Medium, Low: c.Low, Unknown: c.Unknown, Fixable: c.Fixable}}
+	if t.CoolifyUUID != "" {
+		out.Coolify = &remote.Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
+	}
+	return nil, out, nil
+}
+
+// VulnOutput est la fiche d'une faille.
+type VulnOutput struct {
+	ID         string           `json:"id"`
+	Summary    string           `json:"summary"`
+	Details    string           `json:"details"`
+	Severity   string           `json:"severity"`
+	Score      float64          `json:"score"`
+	CVEs       []string         `json:"cves"`
+	References []string         `json:"references"`
+	Findings   []remote.Finding `json:"findings" jsonschema:"cibles touchées, écartées comprises"`
+}
+
+func (h handlers) vuln(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, VulnOutput, error) {
+	id := strings.TrimSpace(in.ID)
+	v, err := h.st.GetVuln(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) && strings.HasPrefix(strings.ToUpper(id), "CVE-") {
+		// Une CVE : chercher la fiche OSV qui la cite parmi les failles présentes.
+		fs, ferr := h.st.Findings(ctx, store.FindingFilter{Query: id, All: true, Limit: 50})
+		if ferr == nil {
+			for _, f := range fs {
+				for _, c := range f.CVEs {
+					if strings.EqualFold(c, id) {
+						v, err = h.st.GetVuln(ctx, f.VulnID)
+					}
+				}
+			}
+		}
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, VulnOutput{}, fmt.Errorf("faille inconnue ici : %q (seules les failles détectées sur ces machines sont connues)", id)
+	}
+	if err != nil {
+		return nil, VulnOutput{}, err
+	}
+	fs, err := h.st.Findings(ctx, store.FindingFilter{VulnID: v.ID, All: true, Limit: 500})
+	if err != nil {
+		return nil, VulnOutput{}, err
+	}
+	return nil, VulnOutput{ID: v.ID, Summary: v.Summary, Details: v.Details, Severity: v.Severity, Score: v.Score,
+		CVEs: append([]string{}, v.CVEs...), References: append([]string{}, v.References...), Findings: remote.FindingsOf(fs)}, nil
+}

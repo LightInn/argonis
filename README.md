@@ -15,7 +15,9 @@ Cette version couvre les étapes 1, 3, 4 et 5 de la feuille de route, plus la pa
 
 - **Suivi** des failles : en cours, reportée, risque accepté, faux positif confirmé (avec justification et historique), criticité manuelle par cible.
 
-Pas encore fait : MCP, lockfiles du commit déployé, topologie.
+- **MCP** en lecture seule : un assistant IA (Claude, etc.) interroge les failles priorisées à travers SSH, sans port ouvert.
+
+Pas encore fait : lockfiles du commit déployé, topologie.
 
 ## Fonctionnement
 
@@ -191,6 +193,7 @@ argonis device pair             # QR code d'appairage dans le terminal
 argonis device list             # appareils appairés
 argonis device approve|revoke <id>
 argonis notify test             # message de test vers chaque destination d'alerte
+argonis mcp                     # serveur MCP en lecture seule (stdin/stdout)
 
 # Secondaire
 argonis secondary join --token argonis1.… [--join https://vps1:8485] [--name vps2]
@@ -240,6 +243,38 @@ Dans la colonne **Suivi** de chaque faille, « suivre… » ouvre un petit formu
 Le statut vaut pour la faille sur cette cible, tous paquets confondus. La case « écartées seulement » (et le lien « N écartée(s) ») liste ce qui a été masqué. Une faille suivie qui n'est plus détectée apparaît dans **Suivies et disparues** : c'est en général une correction réussie.
 
 Sur la page d'une cible, **Criticité** ajuste la priorité de toutes ses failles : **critique** +10 (production, données sensibles), **faible** -15 (environnement de test).
+
+## Assistant IA (MCP)
+
+`argonis mcp` parle le [Model Context Protocol](https://modelcontextprotocol.io) sur l'entrée et la sortie standard. La base est ouverte **en lecture seule** (`PRAGMA query_only`) : l'assistant lit, il ne peut rien changer. Outils proposés :
+
+| Outil | Rôle |
+|---|---|
+| `argonis_summary` | compteurs, urgences, failles exploitées, machines, cibles, dernière analyse |
+| `argonis_findings` | constats triés par priorité ; filtres `priority`, `severity`, `target`, `query`, `kev`, `fixable`, `dismissed`, `limit` |
+| `argonis_target` | une cible, son application Coolify et ses failles |
+| `argonis_vuln` | fiche d'une faille (OSV, GHSA ou CVE) et cibles touchées |
+
+Le plus sûr est une **clé SSH dédiée qui ne peut lancer que cette commande**. Sur le principal, dans `~/.ssh/authorized_keys` de votre utilisateur (qui doit pouvoir faire `sudo -u argonis`) :
+
+```
+command="sudo -n -u argonis /usr/local/bin/argonis mcp",restrict ssh-ed25519 AAAA… argonis-mcp
+```
+
+avec dans `/etc/sudoers.d/argonis-mcp` : `votre-utilisateur ALL=(argonis) NOPASSWD: /usr/local/bin/argonis mcp`. Puis, sur votre poste, dans la configuration MCP de votre client (Claude Desktop, Claude Code…) :
+
+```json
+{
+  "mcpServers": {
+    "argonis": {
+      "command": "ssh",
+      "args": ["-i", "~/.ssh/argonis-mcp", "-T", "votre-utilisateur@vps1", "argonis-mcp"]
+    }
+  }
+}
+```
+
+Le dernier argument est ignoré : la clé impose la commande. Exemples de questions : « Qu'est-ce que je dois corriger en premier cette semaine ? », « Quelles applications Coolify sont touchées par CVE-2026-… ? ».
 
 ## Lire les résultats
 

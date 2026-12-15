@@ -3,6 +3,14 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Niveaux de priorité, du plus pressant au moins pressant.
+pub const PRIORITY_LEVELS: [&str; 4] = ["urgent", "haute", "moyenne", "basse"];
+
+/// Rang d'un niveau de priorité (0 = urgent) ; inconnu en dernier.
+pub fn priority_rank(level: &str) -> usize {
+    PRIORITY_LEVELS.iter().position(|x| *x == level).unwrap_or(PRIORITY_LEVELS.len())
+}
+
 /// Sévérités, de la plus grave à la moins grave.
 pub const SEVERITIES: [&str; 5] = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"];
 
@@ -104,6 +112,10 @@ pub struct Summary {
     pub last_scan: Option<LastScan>,
     pub nodes: Vec<Node>,
     pub targets: Vec<Target>,
+    /// Constats de priorité « urgent » (v0.2).
+    pub urgent: u32,
+    /// Constats dont la faille est exploitée (catalogue KEV, v0.2).
+    pub exploited: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -124,6 +136,14 @@ pub struct Finding {
     pub score: f64,
     pub fixed: String,
     pub first_seen: String,
+    /// Priorité de 0 à 100 (v0.2) : CVSS, KEV, EPSS, exposition.
+    pub priority: u32,
+    /// urgent, haute, moyenne ou basse (vide sur un serveur plus ancien).
+    pub priority_level: String,
+    pub kev: bool,
+    pub ransomware: bool,
+    pub epss: f64,
+    pub exposed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -154,6 +174,10 @@ pub struct FindingFilter {
     pub severity: String,
     pub query: String,
     pub fixable_only: bool,
+    /// Seulement les failles exploitées (KEV).
+    pub kev_only: bool,
+    /// Niveau de priorité minimal : urgent, haute, moyenne (vide : tous).
+    pub priority: String,
     pub limit: u32,
 }
 
@@ -171,6 +195,12 @@ impl FindingFilter {
         }
         if self.fixable_only {
             q.push(("fixable", "1".to_owned()));
+        }
+        if self.kev_only {
+            q.push(("kev", "1".to_owned()));
+        }
+        if !self.priority.is_empty() {
+            q.push(("priority", self.priority.clone()));
         }
         if self.limit > 0 {
             q.push(("limit", self.limit.to_string()));

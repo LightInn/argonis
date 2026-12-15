@@ -330,13 +330,16 @@ impl MockServer {
                     (target.is_empty() || f.target_id == target)
                         && (sev.is_empty() || f.severity == sev)
                         && (get("fixable") != "1" || !f.fixed.is_empty())
+                        && (get("kev") != "1" || f.kev)
+                        && (get("priority").is_empty()
+                            || priority_rank(&f.priority_level) <= priority_rank(get("priority")))
                         && (text.is_empty()
                             || f.vuln_id.to_lowercase().contains(&text)
                             || f.package.to_lowercase().contains(&text)
                             || f.summary.to_lowercase().contains(&text)
                             || f.cves.iter().any(|c| c.to_lowercase().contains(&text)))
                 });
-                out.sort_by(|a, b| sev_rank(&a.severity).cmp(&sev_rank(&b.severity)).then(b.score.total_cmp(&a.score)));
+                out.sort_by(|a, b| b.priority.cmp(&a.priority).then(sev_rank(&a.severity).cmp(&sev_rank(&b.severity))));
                 if let Ok(n) = get("limit").parse::<usize>() {
                     out.truncate(n);
                 }
@@ -561,6 +564,41 @@ fn demo_data(instance: &str) -> (Summary, Vec<Vuln>) {
             2,
         ),
     ];
+    // Priorité, comme le principal : CVSS × 4, +30 si KEV, jusqu'à +20 selon EPSS, +10 si exposé.
+    let mut vulns = vulns;
+    let targets_ref = targets.clone();
+    for vu in &mut vulns {
+        let (kev, epss) = match vu.id.as_str() {
+            "DEMO-2026-0001" => (true, 0.62_f64),
+            "DEMO-2026-0002" => (false, 0.31),
+            "DEMO-2026-0004" => (false, 0.02),
+            _ => (false, 0.0),
+        };
+        for fd in &mut vu.findings {
+            let exposed = targets_ref.iter().any(|t| {
+                t.id == fd.target_id
+                    && (!t.public_ports.is_empty() || t.coolify.as_ref().is_some_and(|c| !c.fqdn.is_empty()))
+            });
+            let p = vu.score * 4.0
+                + if kev { 30.0 } else { 0.0 }
+                + (epss / 0.5).min(1.0) * 20.0
+                + if exposed { 10.0 } else { 0.0 };
+            fd.priority = (p.round() as u32).min(100);
+            fd.priority_level = match fd.priority {
+                70.. => "urgent",
+                50.. => "haute",
+                30.. => "moyenne",
+                _ => "basse",
+            }
+            .into();
+            fd.kev = kev;
+            fd.ransomware = false;
+            fd.epss = epss;
+            fd.exposed = exposed;
+        }
+    }
+    let urgent = vulns.iter().flat_map(|v| &v.findings).filter(|f| f.priority_level == "urgent").count() as u32;
+    let exploited = vulns.iter().flat_map(|v| &v.findings).filter(|f| f.kev).count() as u32;
     let mut counts = Counts::default();
     for tg in &mut targets {
         for vu in &vulns {
@@ -610,6 +648,8 @@ fn demo_data(instance: &str) -> (Summary, Vec<Vuln>) {
         }),
         nodes,
         targets,
+        urgent,
+        exploited,
     };
     (summary, vulns)
 }
@@ -654,6 +694,13 @@ mod tests {
 
         let all = c.findings(&FindingFilter::default()).unwrap();
         assert_eq!(all[0].severity, "CRITICAL");
+        assert!(all.windows(2).all(|w| w[0].priority >= w[1].priority));
+        assert_eq!(all[0].priority_level, "urgent");
+        assert!(s.urgent >= 1 && s.exploited >= 1);
+        let kev = c.findings(&FindingFilter { kev_only: true, ..Default::default() }).unwrap();
+        assert!(!kev.is_empty() && kev.iter().all(|f| f.kev));
+        let high = c.findings(&FindingFilter { priority: "haute".into(), ..Default::default() }).unwrap();
+        assert!(high.iter().all(|f| priority_rank(&f.priority_level) <= 1));
         let crit = c.findings(&FindingFilter { severity: "CRITICAL".into(), ..Default::default() }).unwrap();
         assert!(crit.iter().all(|f| f.severity == "CRITICAL"));
         let q = c.findings(&FindingFilter { query: "session-guard".into(), ..Default::default() }).unwrap();

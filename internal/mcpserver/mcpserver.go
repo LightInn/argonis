@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/LightInn/argonis/internal/osv"
+	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/remote"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -23,6 +24,7 @@ const Instructions = `Argonis surveille les failles (CVE) des machines et conten
 Commencez par argonis_summary, puis argonis_findings (triés par priorité, de 0 à 100 :
 gravité CVSS, exploitation réelle KEV, probabilité EPSS, exposition, criticité de la cible).
 Les failles écartées par un humain (faux positif, risque accepté, report) sont exclues par défaut.
+Les failles probablement non atteignables ou non utilisées (outil système de l'image, fonctionnalité annexe, paquet Go non lié, dépendance de dev…) sont aussi masquées par défaut ; relevance=noise ou all les montre, chacune avec sa raison (constatée ou supposée).
 Tout est en lecture seule : proposez les corrections, l'utilisateur les applique.`
 
 // New prépare le serveur MCP.
@@ -68,6 +70,7 @@ type FindingsInput struct {
 	KEV      bool   `json:"kev,omitempty" jsonschema:"seulement les failles exploitées en conditions réelles (catalogue KEV)"`
 	Fixable  bool   `json:"fixable,omitempty" jsonschema:"seulement celles qui ont un correctif"`
 	Dismiss  bool   `json:"dismissed,omitempty" jsonschema:"seulement les failles écartées par un humain"`
+	Relevant string `json:"relevance,omitempty" jsonschema:"pertinence : relevant (défaut, masque le bruit), noise (failles probablement non atteignables ou non utilisées), unlikely, unused ou all"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"nombre maximal de constats, 50 par défaut, 500 au plus"`
 }
 
@@ -100,6 +103,15 @@ func filter(in FindingsInput) (store.FindingFilter, error) {
 	}
 	f := store.FindingFilter{TargetID: in.Target, Severity: strings.ToUpper(in.Severity), Query: in.Query, KEVOnly: in.KEV,
 		FixableOnly: in.Fixable, Dismissed: in.Dismiss, Priority: in.Priority, Limit: min(limit, 500) + 1}
+	switch in.Relevant {
+	case "", relevance.Relevant:
+		f.Relevance = relevance.Relevant
+	case "all":
+	case "noise", relevance.Unlikely, relevance.Unused:
+		f.Relevance = in.Relevant
+	default:
+		return f, fmt.Errorf("pertinence inconnue : %q (relevant, noise, unlikely, unused, all)", in.Relevant)
+	}
 	if f.Severity != "" && osv.SeverityRank(f.Severity) >= len(osv.Severities) {
 		return f, fmt.Errorf("sévérité inconnue : %q", in.Severity)
 	}

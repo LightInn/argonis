@@ -35,6 +35,15 @@ Les constats sont triés par priorité décroissante. `priority` (0 à 100) = gr
 
 Suivi (v0.2, décidé dans le dashboard, lu seulement par l'API) : `status` vaut `open`, `in_progress`, `postponed` (avec `postponed_until`), `accepted` (risque accepté) ou `false_positive`, avec `status_note` comme justification. Par défaut la liste et les compteurs excluent les constats écartés (faux positifs, risques acceptés, reports pas encore échus) ; `dismissed=1` ne renvoie qu'eux. `criticality` (`critique`, `normale`, `faible`) est la criticité manuelle de la cible : +10 ou -15 de priorité.
 
+### Pertinence (v0.3, champs ajoutés)
+La gravité brute ne dit pas si la faille est atteignable : 36 CVE curl « 9.8 » sur une fonctionnalité FTP jamais utilisée pèsent autant qu'une faille dans une bibliothèque réellement chargée. Chaque constat porte donc, en plus de `severity` et `priority` (inchangés) :
+- `relevance` : `relevant` (à examiner), `unlikely` (présente mais probablement hors d'atteinte) ou `unused` (le code vulnérable n'est pas exécuté ici) ;
+- `relevance_reasons[{code,text,basis}]` : pourquoi. `basis` vaut `detected` (fait observé : paquet Go non lié dans le binaire, dépendance de développement d'un lockfile, faille à vecteur local dans un conteneur, outil de build embarqué, faille propre à Windows/macOS, installation explicite par le Dockerfile, KEV) ou `assumed` (hypothèse : outil système de la couche de base, fonctionnalité annexe d'une bibliothèque, EPSS < 1 % sur un paquet système de conteneur, fichiers du noyau dans un conteneur). Une hypothèse ne s'applique jamais à une faille KEV ni à un paquet vu dans un binaire.
+
+`GET /api/v1/findings?relevance=relevant|noise|unlikely|unused|all` : sans paramètre, tous les constats sont renvoyés comme avant (rétro-compatible) ; `relevance=relevant` masque le bruit, `noise` ne renvoie que `unlikely` et `unused`. À priorité égale les constats pertinents sont listés d'abord. Rien n'est jamais supprimé : le bruit reste consultable avec sa raison.
+
+`GET /api/v1/summary` ajoute `relevant{critical,high,medium,low,unknown,fixable}` (mêmes compteurs, failles pertinentes seulement), `noise` (nombre de failles masquées) et `urgent_relevant` ; chaque cible ajoute `relevant` et `noise`. `counts` et `urgent` restent la gravité brute. Les notifications (Discord, Slack, ntfy, JSON) et le serveur MCP (`relevance`, pertinentes par défaut) ignorent le bruit.
+
 `GET /api/v1/vulns/{id}` → `{id,summary,details,severity,score,cves[],published,modified,references[],findings[…]}`
 
 ## Conventions

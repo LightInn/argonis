@@ -3,8 +3,8 @@
 {{template "updatebox" .Update}}
 {{template "status" .Status}}
 {{template "priority" .Overview}}
-{{template "counts" .Overview.Counts}}
-<p class="muted small">Failles distinctes par cible · {{len .Overview.Targets}} cibles · {{.Overview.Packages}} paquets inventoriés</p>
+{{template "counts" .Overview.Relevant}}
+<p class="muted small">Failles pertinentes, distinctes par cible ({{.Overview.Counts.Total}} au total, gravité brute) · {{len .Overview.Targets}} cibles · {{.Overview.Packages}} paquets inventoriés</p>
 
 {{range .Nodes}}{{if silent . $.Now}}<p class="alert">La machine <b>{{.Name}}</b> n'a rien envoyé depuis {{ago .LastSeen}} : son inventaire n'est plus à jour.</p>{{end}}{{end}}
 
@@ -25,7 +25,7 @@
     {{if .SourceError}}<div class="err-text small" title="{{.SourceError}}">inventaire en échec</div>{{end}}</td>
   <td>{{.State}}</td>
   <td>{{.Packages}}</td>
-  <td>{{template "pills" .Counts}}</td>
+  <td>{{template "tpills" .}}</td>
 </tr>
 {{end}}
 </tbody>

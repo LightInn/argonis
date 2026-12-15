@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/LightInn/argonis/internal/relevance"
 )
 
 const severityOrder = `CASE v.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END`
@@ -42,19 +45,24 @@ type TargetSummary struct {
 	Target
 	Packages    int
 	Counts      Counts
+	Relevant    Counts // failles pertinentes seulement (voir internal/relevance)
+	Noise       int    // failles probablement non atteignables ou non utilisées
 	SourceError string
 	ScannedAt   time.Time
 }
 
 // Overview regroupe les chiffres de la page d'accueil.
 type Overview struct {
-	Counts    Counts // par couple (cible, faille)
-	Targets   []TargetSummary
-	Packages  int
-	Urgent    int // constats de priorité urgente
-	Exploited int // constats dans le catalogue KEV
-	Dismissed int // constats écartés (faux positifs, risques acceptés, reports)
-	Feeds     map[string]Feed
+	Counts         Counts // par couple (cible, faille)
+	Relevant       Counts // idem, failles pertinentes seulement
+	Noise          int    // failles probablement non atteignables ou non utilisées
+	Targets        []TargetSummary
+	Packages       int
+	Urgent         int // constats de priorité urgente
+	UrgentRelevant int // dont ceux jugés pertinents
+	Exploited      int // constats dans le catalogue KEV
+	Dismissed      int // constats écartés (faux positifs, risques acceptés, reports)
+	Feeds          map[string]Feed
 }
 
 // presentFindings sélectionne les couples (cible, faille) distincts des cibles présentes.
@@ -84,19 +92,68 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 		o.Counts.Unknown += t.Counts.Unknown
 		o.Counts.Fixable += t.Counts.Fixable
 	}
-	urgent, err := s.Findings(ctx, FindingFilter{Priority: PriorityUrgent, Limit: 100000})
+	all, err := s.Findings(ctx, FindingFilter{Limit: 1 << 30})
 	if err != nil {
 		return o, err
 	}
-	kev, err := s.Findings(ctx, FindingFilter{KEVOnly: true, Limit: 100000})
+	type vulnState struct {
+		sev, level string
+		fixable    bool
+	}
+	rel := map[string]map[string]*vulnState{} // cible → faille → état
+	for _, f := range all {
+		if f.Priority >= MinPriority(PriorityUrgent) {
+			o.Urgent++
+			if f.Relevance == relevance.Relevant {
+				o.UrgentRelevant++
+			}
+		}
+		if f.KEV {
+			o.Exploited++
+		}
+		r := rel[f.TargetID]
+		if r == nil {
+			r = map[string]*vulnState{}
+			rel[f.TargetID] = r
+		}
+		// Une faille présente sur plusieurs paquets d'une cible compte comme pertinente
+		// dès qu'un seul de ces paquets l'est.
+		st := r[f.VulnID]
+		if st == nil {
+			r[f.VulnID] = &vulnState{f.Severity, f.Relevance, f.Fixed != ""}
+			continue
+		}
+		st.fixable = st.fixable || f.Fixed != ""
+		if relevance.Rank(f.Relevance) < relevance.Rank(st.level) {
+			st.level = f.Relevance
+		}
+	}
+	for i := range o.Targets {
+		t := &o.Targets[i]
+		r := rel[t.ID]
+		if r == nil {
+			continue
+		}
+		for _, st := range r {
+			if relevance.Noise(st.level) {
+				t.Noise++
+				continue
+			}
+			t.Relevant.add(st.sev, st.fixable, 1)
+		}
+		o.Noise += t.Noise
+		o.Relevant.Critical += t.Relevant.Critical
+		o.Relevant.High += t.Relevant.High
+		o.Relevant.Medium += t.Relevant.Medium
+		o.Relevant.Low += t.Relevant.Low
+		o.Relevant.Unknown += t.Relevant.Unknown
+		o.Relevant.Fixable += t.Relevant.Fixable
+	}
+	dismissed, err := s.Findings(ctx, FindingFilter{Dismissed: true, Limit: 1 << 30})
 	if err != nil {
 		return o, err
 	}
-	dismissed, err := s.Findings(ctx, FindingFilter{Dismissed: true, Limit: 100000})
-	if err != nil {
-		return o, err
-	}
-	o.Urgent, o.Exploited, o.Dismissed = len(urgent), len(kev), len(dismissed)
+	o.Dismissed = len(dismissed)
 	o.Feeds, err = s.Feeds(ctx)
 	return o, err
 }
@@ -193,7 +250,18 @@ type Finding struct {
 	Status         string  // suivi : open, in_progress, postponed, accepted, false_positive
 	Note           string  // justification du statut
 	Until          time.Time
+
+	EPSSKnown bool               // un score EPSS existe (0 sinon : inconnu)
+	Published time.Time          // date de publication de la faille
+	Relevance string             // pertinente, probablement non atteignable ou non utilisée (voir internal/relevance)
+	Reasons   []relevance.Reason // pourquoi
 }
+
+// RelevanceLabel renvoie le libellé du niveau de pertinence.
+func (f Finding) RelevanceLabel() string { return relevance.Label(f.Relevance) }
+
+// Noisy indique un constat que la pertinence range hors de la liste par défaut.
+func (f Finding) Noisy() bool { return relevance.Noise(f.Relevance) }
 
 // StatusLabel renvoie le libellé du statut de suivi.
 func (f Finding) StatusLabel() string { return StatusLabel(f.Status) }
@@ -217,7 +285,10 @@ type FindingFilter struct {
 	Priority    string // niveau minimal : urgent, haute, moyenne
 	Dismissed   bool   // constats écartés seulement (faux positifs, risques acceptés, reports)
 	All         bool   // écartés compris
-	Limit       int
+	// Relevance restreint par pertinence : "" (tous), "relevant", "noise" (non atteignables
+	// ou non utilisés), "unlikely" ou "unused".
+	Relevance string
+	Limit     int
 }
 
 // Findings liste les constats, les plus graves d'abord.
@@ -262,7 +333,6 @@ func (s *Store) Findings(ctx context.Context, f FindingFilter) ([]Finding, error
 	if limit <= 0 {
 		limit = 500
 	}
-	args = append(args, limit)
 	q := `
 SELECT * FROM (
 SELECT *, ` + priorityExpr + ` AS priority FROM (
@@ -275,7 +345,10 @@ SELECT t.id AS tid, t.node, t.name AS tname, t.coolify_name, t.coolify_project, 
 	COALESCE((SELECT ts.criticality FROM target_settings ts WHERE ts.target_id = t.id), 'normale') AS criticality,
 	COALESCE((SELECT tr.status FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), 'open') AS tstatus,
 	COALESCE((SELECT tr.note FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), '') AS tnote,
-	COALESCE((SELECT tr.until FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), '') AS tuntil
+	COALESCE((SELECT tr.until FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), '') AS tuntil,
+	t.kind AS tkind, v.details AS details, v.published AS published, v.av AS av, v.imports AS imports,
+	MIN(p.dev) AS dev, MAX(p.layer_cmd) AS layer_cmd, MIN(p.reach) AS reach, GROUP_CONCAT(p.linked, char(10)) AS linked,
+	(SELECT COUNT(*) FROM epss e JOIN vuln_cves vc ON vc.cve = e.cve WHERE vc.vuln_id = v.id) AS epss_rows
 FROM targets t
 JOIN packages p ON p.source = t.source
 JOIN package_vulns pv ON pv.ecosystem = p.ecosystem AND pv.name = p.name AND pv.version = p.version
@@ -283,8 +356,8 @@ JOIN vulns v ON v.id = pv.vuln_id
 WHERE ` + strings.Join(where, " AND ") + `
 GROUP BY t.id, p.ecosystem, p.name, p.version, v.id
 )) ` + outer + `
-ORDER BY priority DESC, score DESC, first_seen DESC, tname, pname
-LIMIT ?`
+ORDER BY priority DESC, score DESC, first_seen DESC, tname, pname`
+	want := f.Relevance
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -295,14 +368,18 @@ LIMIT ?`
 		var f Finding
 		var locs sql.NullString
 		var cves, first string
-		var until string
+		var until, tkind, details, published, av, imports, layerCmd, linked string
+		var dev, reach, epssRows int
 		var kev sql.NullInt64
 		var epss sql.NullFloat64
 		if err := rows.Scan(&f.TargetID, &f.Node, &f.TargetName, &f.CoolifyName, &f.CoolifyProject, &f.Ecosystem, &f.Package,
 			&f.Version, &locs, &f.VulnID, &cves, &f.Summary, &f.Severity, &f.Score, &f.Fixed, &first,
-			&kev, &epss, &f.Exposed, &f.Criticality, &f.Status, &f.Note, &until, &f.Priority); err != nil {
+			&kev, &epss, &f.Exposed, &f.Criticality, &f.Status, &f.Note, &until, &tkind, &details, &published, &av, &imports, &dev, &layerCmd, &reach, &linked,
+			&epssRows, &f.Priority); err != nil {
 			return nil, err
 		}
+		f.EPSSKnown = epssRows > 0 && epss.Valid
+		f.Published = ParseTime(published)
 		f.Until = ParseTime(until)
 		f.KEV, f.Ransomware, f.EPSS = kev.Valid, kev.Int64 > 0, epss.Float64
 		for _, l := range splitNonEmpty(locs.String, ",") {
@@ -312,7 +389,36 @@ LIMIT ?`
 		}
 		f.CVEs = splitNonEmpty(cves, ",")
 		f.FirstSeen = ParseTime(first)
+		res := relevance.Assess(relevance.Input{
+			Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, Locations: f.Locations,
+			Container: tkind == "container", Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
+			Published: f.Published, Summary: f.Summary, Details: details, Vuln: decodeFeatures(av, imports),
+			Facts: relevance.PkgFacts{DevOnly: dev == 1, LayerCmd: layerCmd, Reach: reach == 1, Linked: splitLines(linked)},
+		})
+		f.Relevance, f.Reasons = res.Level, res.Reasons
+		if !f.matches(want) {
+			continue
+		}
 		out = append(out, f)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Les constats pertinents d'abord ; à pertinence égale l'ordre de priorité de la requête est conservé.
+	slices.SortStableFunc(out, func(a, b Finding) int { return relevance.Rank(a.Relevance) - relevance.Rank(b.Relevance) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// matches applique le filtre de pertinence ("" : tout).
+func (f Finding) matches(want string) bool {
+	switch want {
+	case "":
+		return true
+	case "noise":
+		return relevance.Noise(f.Relevance)
+	}
+	return f.Relevance == want
 }

@@ -178,6 +178,13 @@ func clipInv(inv *report.Inventory) {
 	for i := range inv.Packages {
 		p := &inv.Packages[i]
 		p.Ecosystem, p.Name, p.Version, p.PURL, p.Location = clip(p.Ecosystem), clip(p.Name), clip(p.Version), clip(p.PURL), clip(p.Location)
+		p.LayerCmd = clip(p.LayerCmd)
+		if len(p.Linked) > report.MaxLinkedPaths {
+			p.Linked = p.Linked[:report.MaxLinkedPaths]
+		}
+		for j := range p.Linked {
+			p.Linked[j] = clip(p.Linked[j])
+		}
 	}
 }
 
@@ -201,7 +208,8 @@ func shortSHA(s string) string {
 func toStore(pkgs []report.Package) []store.Pkg {
 	out := make([]store.Pkg, len(pkgs))
 	for i, p := range pkgs {
-		out[i] = store.Pkg{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location}
+		out[i] = store.Pkg{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location,
+			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked}
 	}
 	return out
 }

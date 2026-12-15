@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -268,7 +269,7 @@ func (n *Notifier) Run(ctx context.Context) error {
 	if min == "" {
 		min = store.PriorityUrgent
 	}
-	findings, err := n.Store.Findings(ctx, store.FindingFilter{Priority: min, Limit: 5000})
+	findings, err := n.Store.Findings(ctx, store.FindingFilter{Priority: min, Relevance: relevance.Relevant, Limit: 5000})
 	if err != nil {
 		return err
 	}

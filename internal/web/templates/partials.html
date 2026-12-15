@@ -30,9 +30,9 @@
 </div>{{end}}
 
 {{define "priority"}}<div class="priority-bar">
-  <a class="prio-card{{if .Urgent}} hot{{end}}" href="/?priority=urgent#findings"><b>{{.Urgent}}</b><span>à traiter en urgence</span></a>
+  <a class="prio-card{{if .UrgentRelevant}} hot{{end}}" href="/?priority=urgent#findings"><b>{{.UrgentRelevant}}</b><span>à traiter en urgence</span></a>
   <a class="prio-card{{if .Exploited}} hot{{end}}" href="/?kev=1#findings"><b>{{.Exploited}}</b><span>exploitées en vrai (KEV)</span></a>
-  <p class="muted small">{{if .Dismissed}}<a href="/?dismissed=1#findings">{{.Dismissed}} écartée(s)</a> (faux positifs, risques acceptés, reports). {{end}}Priorité = gravité CVSS, exploitation connue (KEV), probabilité d'exploitation (EPSS) et exposition.
+  <p class="muted small">{{if .Noise}}<a href="/?relevance=noise#findings">{{.Noise}} faille(s) masquée(s)</a> : probablement non atteignables ou non utilisées, avec leur raison{{if gt .Urgent .UrgentRelevant}} (dont {{sub .Urgent .UrgentRelevant}} jugées urgentes sur la seule gravité){{end}}. {{end}}{{if .Dismissed}}<a href="/?dismissed=1#findings">{{.Dismissed}} écartée(s)</a> (faux positifs, risques acceptés, reports). {{end}}Priorité = gravité CVSS, exploitation connue (KEV), probabilité d'exploitation (EPSS) et exposition.
   {{range $name := feedNames}}{{$f := index $.Feeds $name}}{{if not $f.FetchedAt.IsZero}}{{upper $name}} à jour {{ago $f.FetchedAt}}{{else}}{{upper $name}} pas encore chargé{{end}}{{if $f.Error}} (<span class="err-text" title="{{$f.Error}}">dernier essai en échec</span>){{end}}. {{end}}</p>
 </div>{{end}}
 
@@ -45,6 +45,8 @@
   <a class="count fixable" href="/?fixable=1#findings"><b>{{.Fixable}}</b><span>avec correctif</span></a>
 </div>{{end}}
 
+{{define "tpills"}}{{template "pills" .Relevant}}{{if .Noise}}<span class="muted small" title="Probablement non atteignables ou non utilisées">+{{.Noise}} masquées</span>{{end}}{{end}}
+
 {{define "pills"}}{{if .Critical}}<span class="pill sev-critical">{{.Critical}}</span>{{end}}{{if .High}}<span class="pill sev-high">{{.High}}</span>{{end}}{{if .Medium}}<span class="pill sev-medium">{{.Medium}}</span>{{end}}{{if .Low}}<span class="pill sev-low">{{.Low}}</span>{{end}}{{if .Unknown}}<span class="pill sev-unknown">{{.Unknown}}</span>{{end}}{{if not .Total}}<span class="muted">aucune</span>{{end}}{{end}}
 
 {{define "filters"}}<form class="filters" hx-get="/findings" hx-target="#findings-table" hx-swap="outerHTML"
@@ -54,6 +56,14 @@
   <select name="severity">
     <option value="">Toutes sévérités</option>
     {{$cur := .Filter.Severity}}{{range severities}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{sevLabel .}}</option>{{end}}
+  </select>
+  <select name="relevance" title="Pertinence : la faille est-elle réellement atteignable ici ?">
+    {{$r := .Filter.Relevance}}
+    <option value="relevant" {{if eq $r "relevant"}}selected{{end}}>Pertinentes</option>
+    <option value="noise" {{if eq $r "noise"}}selected{{end}}>Masquées (bruit)</option>
+    <option value="unlikely" {{if eq $r "unlikely"}}selected{{end}}>Probablement non atteignables</option>
+    <option value="unused" {{if eq $r "unused"}}selected{{end}}>Non utilisées</option>
+    <option value="all" {{if eq $r ""}}selected{{end}}>Toutes</option>
   </select>
   <select name="priority">
     <option value="">Toutes priorités</option>
@@ -76,7 +86,23 @@
 </form></details>{{end}}
 
 {{define "findings"}}<div id="findings-table">
-{{if .Findings}}
+{{if and .Findings (isNoiseView .Filter.Relevance)}}
+<p class="muted small">Ces failles sont masquées par défaut : le paquet n'est probablement pas utilisé ou la partie vulnérable n'est pas atteignable. Chaque raison indique si c'est un fait observé ou une hypothèse. Rien n'est supprimé.</p>
+{{range noiseGroups .Findings}}
+<details class="noise-group">
+  <summary><code>{{.Package}}</code> {{.Version}} <span class="muted small">{{.Ecosystem}} · {{.Where}}</span>
+    {{template "pills" .Counts}} <span class="relv relv-{{.Level}}">{{relevanceLabel .Level}}</span>
+    <span class="muted small">{{.Reason}}</span></summary>
+  <ul class="noise-list">
+  {{range .Findings}}<li><a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
+    <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} {{score .Score}}{{end}}</span>
+    {{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{end}} <span class="summary">{{.Summary}}</span></li>{{end}}
+  </ul>
+  <ul class="reasons small">{{range .Reasons}}<li><span class="basis basis-{{.Basis}}">{{basisLabel .Basis}}</span> {{.Text}}</li>{{end}}</ul>
+</details>
+{{end}}
+{{if ge (len .Findings) .Filter.Limit}}<p class="muted small">Seules les {{.Filter.Limit}} premières lignes sont prises en compte ; affinez les filtres.</p>{{end}}
+{{else if .Findings}}
 <div class="scroll scroll-tall"><table class="findings">
 <thead><tr><th>Priorité</th><th>Sévérité</th><th>Faille</th><th>Paquet</th><th>Installé</th><th>Corrigé en</th>{{if not .Filter.TargetID}}<th>Où</th>{{end}}<th>Détectée</th><th>Suivi</th></tr></thead>
 <tbody>
@@ -90,7 +116,8 @@
       <div class="tags">{{if .KEV}}<span class="tag tag-kev" title="Catalogue KEV de la CISA : exploitée en conditions réelles">exploitée{{if .Ransomware}} · rançongiciels{{end}}</span>{{end}}
       {{if ge .EPSS 0.01}}<span class="tag" title="EPSS : probabilité d'exploitation dans les 30 jours">EPSS {{percent .EPSS}}</span>{{end}}
       {{if .Exposed}}<span class="tag tag-exposed" title="Port publié ou domaine Coolify">exposée</span>{{end}}</div>
-      <div class="summary">{{.Summary}}</div></td>
+      <div class="summary">{{.Summary}}</div>
+      {{if .Reasons}}{{template "why" .}}{{end}}</td>
   <td><code>{{.Package}}</code><div class="muted small">{{.Ecosystem}}</div></td>
   <td><code>{{.Version}}</code></td>
   <td>{{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{else}}<span class="muted">pas encore</span>{{end}}</td>
@@ -105,6 +132,9 @@
 {{if ge (len .Findings) .Filter.Limit}}<p class="muted small">Seules les {{.Filter.Limit}} premières lignes sont affichées ; affinez les filtres.</p>{{end}}
 {{else}}<p class="empty">Aucune faille ne correspond.</p>{{end}}
 </div>{{end}}
+
+{{define "why"}}<details class="why"><summary><span class="relv relv-{{.Relevance}}">{{relevanceLabel .Relevance}}</span></summary>
+  <ul class="reasons small">{{range .Reasons}}<li><span class="basis basis-{{.Basis}}">{{basisLabel .Basis}}</span> {{.Text}}</li>{{end}}</ul></details>{{end}}
 
 {{define "token"}}<div id="join" class="join">
   <p>Sur la machine à ajouter, lancez l'installation, choisissez <b>Secondaire</b> et collez ce jeton (réutilisable jusqu'au {{date .Expires}}) :</p>

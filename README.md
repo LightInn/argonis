@@ -260,6 +260,16 @@ Le statut vaut pour la faille sur cette cible, tous paquets confondus. La case �
 
 Sur la page d'une cible, **Criticité** ajuste la priorité de toutes ses failles : **critique** +10 (production, données sensibles), **faible** -15 (environnement de test).
 
+### Pertinence : réduire le bruit
+
+La gravité brute ne dit pas si la faille vous concerne. Argonis range chaque constat dans un niveau de **pertinence**, distinct de la priorité, et masque par défaut ce qui est **probablement non atteignable** ou **non utilisé** (filtre « Pertinence » ; « N failles masquées » sur la vue d'ensemble, regroupées par paquet avec leur raison). Rien n'est supprimé.
+
+| Constaté (fait observé) | Supposé (hypothèse, jamais appliquée à une faille KEV ni à un paquet vu dans un binaire) |
+| --- | --- |
+| paquet Go dont le package vulnérable n'est pas dans le binaire (champ `imports` d'OSV comparé aux packages du binaire) ; dépendance du groupe « dev » d'un lockfile ; paquet embarqué dans npm/pip/setuptools ; faille à vecteur local (AV:L/P) dans un conteneur ; faille propre à Windows/macOS ; paquet installé explicitement par un `RUN apt-get install` (reste pertinent) ; KEV | outil système de la couche de base d'une image (perl, tar, git…) ; fonctionnalité annexe de curl/openssl/glibc/Python citée par la faille (FTP, NTLM, iconv…) ; fichiers du noyau dans un conteneur ; EPSS < 1 % sur un paquet système de conteneur (hors failles de moins de 30 jours) |
+
+Limites : l'atteignabilité n'est mesurée qu'au niveau du package Go (pas de la fonction), et seulement pour les binaires Go ; pour les autres écosystèmes, un paquet applicatif non marqué « dev » reste pertinent. Les règles « supposées » sont des heuristiques : le bruit se consulte (`?relevance=noise`) et un constat se suit comme les autres. API : champs `relevance` et `relevance_reasons`, voir `docs/api.md`. Les collecteurs plus anciens fonctionnent, mais n'envoient pas les faits observés (dev, binaire Go) : mettez-les à jour pour en profiter.
+
 ## Assistant IA (MCP)
 
 `argonis mcp` parle le [Model Context Protocol](https://modelcontextprotocol.io) sur l'entrée et la sortie standard. La base est ouverte **en lecture seule** (`PRAGMA query_only`) : l'assistant lit, il ne peut rien changer. Outils proposés :
@@ -267,7 +277,7 @@ Sur la page d'une cible, **Criticité** ajuste la priorité de toutes ses faille
 | Outil | Rôle |
 |---|---|
 | `argonis_summary` | compteurs, urgences, failles exploitées, machines, cibles, dernière analyse |
-| `argonis_findings` | constats triés par priorité ; filtres `priority`, `severity`, `target`, `query`, `kev`, `fixable`, `dismissed`, `limit` |
+| `argonis_findings` | constats triés par priorité ; filtres `priority`, `severity`, `target`, `query`, `kev`, `fixable`, `dismissed`, `relevance`, `limit` |
 | `argonis_target` | une cible, son application Coolify et ses failles |
 | `argonis_vuln` | fiche d'une faille (OSV, GHSA ou CVE) et cibles touchées |
 

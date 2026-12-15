@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/osv"
+	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -65,6 +66,8 @@ type Target struct {
 	PublicPorts []string `json:"public_ports"`
 	Packages    int      `json:"packages"`
 	Counts      Counts   `json:"counts"`
+	Relevant    Counts   `json:"relevant"` // failles pertinentes seulement
+	Noise       int      `json:"noise"`    // masquées : probablement non atteignables ou non utilisées
 	Coolify     *Coolify `json:"coolify,omitempty"`
 }
 
@@ -74,6 +77,9 @@ type Summary struct {
 	Version     string    `json:"version"`
 	GeneratedAt time.Time `json:"generated_at"`
 	Counts      Counts    `json:"counts"`
+	Relevant    Counts    `json:"relevant"` // idem, failles pertinentes seulement (voir relevance dans les constats)
+	Noise       int       `json:"noise"`    // failles masquées : probablement non atteignables ou non utilisées
+	UrgentRel   int       `json:"urgent_relevant"`
 	Urgent      int       `json:"urgent"`    // constats de priorité urgente
 	Exploited   int       `json:"exploited"` // constats dans le catalogue KEV
 	Dismissed   int       `json:"dismissed"` // constats écartés
@@ -109,6 +115,17 @@ type Finding struct {
 	StatusNote     string     `json:"status_note,omitempty"` // justification
 	Until          *time.Time `json:"postponed_until,omitempty"`
 	Criticality    string     `json:"criticality"` // critique, normale, faible
+
+	// Pertinence : la faille est-elle réellement atteignable ici ? (voir docs/api.md)
+	Relevance string   `json:"relevance"`         // relevant, unlikely, unused
+	Reasons   []Reason `json:"relevance_reasons"` // pourquoi, avec la base de chaque raison
+}
+
+// Reason explique un niveau de pertinence. Basis vaut detected (fait observé) ou assumed (hypothèse).
+type Reason struct {
+	Code  string `json:"code"`
+	Text  string `json:"text"`
+	Basis string `json:"basis"`
 }
 
 // Vuln est la fiche d'une faille.
@@ -157,7 +174,7 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	}
 	now := time.Now()
 	out := Summary{Instance: instance, Version: version, GeneratedAt: now.UTC(), Counts: countsOf(ov.Counts),
-		Urgent: ov.Urgent, Exploited: ov.Exploited, Dismissed: ov.Dismissed, Nodes: []Node{}, Targets: []Target{}}
+		Relevant: countsOf(ov.Relevant), Noise: ov.Noise, UrgentRel: ov.UrgentRelevant, Urgent: ov.Urgent, Exploited: ov.Exploited, Dismissed: ov.Dismissed, Nodes: []Node{}, Targets: []Target{}}
 	for _, sc := range scans {
 		if sc.Status != "running" {
 			out.LastScan = &Scan{Kind: sc.Kind, Status: sc.Status, FinishedAt: sc.FinishedAt.UTC(), Message: sc.Message}
@@ -170,7 +187,8 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	}
 	for _, t := range ov.Targets {
 		tt := Target{ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
-			PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts)}
+			PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts),
+			Relevant: countsOf(t.Relevant), Noise: t.Noise}
 		if t.CoolifyUUID != "" {
 			tt.Coolify = &Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
 		}
@@ -187,7 +205,16 @@ func FindingsOf(fs []store.Finding) []Finding {
 			CoolifyProject: f.CoolifyProject, Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, VulnID: f.VulnID,
 			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
 			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed,
-			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality})
+			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,
+			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons)})
+	}
+	return out
+}
+
+func reasonsOf(rs []relevance.Reason) []Reason {
+	out := make([]Reason, len(rs))
+	for i, r := range rs {
+		out[i] = Reason{Code: r.Code, Text: r.Text, Basis: r.Basis}
 	}
 	return out
 }
@@ -203,6 +230,15 @@ func (s *Server) findings(ctx context.Context, w http.ResponseWriter, r *http.Re
 		Priority:    q.Get("priority"),
 		Dismissed:   q.Get("dismissed") == "1",
 		Limit:       min(atoiDefault(q.Get("limit"), 500), 5000),
+	}
+	// Sans paramètre, tous les constats sont renvoyés (contrat v0.2) ; le client choisit de masquer le bruit.
+	switch rel := q.Get("relevance"); rel {
+	case "", "all":
+	case "noise", relevance.Relevant, relevance.Unlikely, relevance.Unused:
+		f.Relevance = rel
+	default:
+		fail(w, http.StatusBadRequest, CodeInvalid, "pertinence inconnue (relevant, noise, unlikely, unused, all)")
+		return
 	}
 	if f.Priority != "" && store.MinPriority(f.Priority) == 0 {
 		fail(w, http.StatusBadRequest, CodeInvalid, "priorité inconnue (urgent, haute, moyenne)")

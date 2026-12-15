@@ -20,6 +20,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/osv"
+	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -376,6 +377,7 @@ func filterFrom(q url.Values) store.FindingFilter {
 		KEVOnly:     q.Get("kev") == "1",
 		Priority:    q.Get("priority"),
 		Dismissed:   q.Get("dismissed") == "1",
+		Relevance:   relevanceParam(q.Get("relevance")),
 		Limit:       300,
 	}
 	if store.MinPriority(f.Priority) == 0 {
@@ -385,6 +387,18 @@ func filterFrom(q url.Values) store.FindingFilter {
 		f.Severity = ""
 	}
 	return f
+}
+
+// relevanceParam traduit le paramètre d'URL : par défaut seules les failles pertinentes
+// sont listées ; « all » les montre toutes.
+func relevanceParam(v string) string {
+	switch v {
+	case "all":
+		return ""
+	case "noise", relevance.Unlikely, relevance.Unused:
+		return v
+	}
+	return relevance.Relevant
 }
 
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
@@ -503,13 +517,23 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 // ---- Fonctions des gabarits ----
 
 var funcs = template.FuncMap{
-	"cell":          cellOf,
-	"criticalities": func() []string { return []string{store.CriticalityHigh, store.CriticalityNormal, store.CriticalityLow} },
-	"statusLabel":   store.StatusLabel,
-	"statuses":      func() []string { return store.Statuses },
-	"feedNames":     func() []string { return []string{"kev", "epss"} },
-	"upper":         strings.ToUpper,
-	"priorities":    func() []string { return []string{store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium} },
+	"cell":           cellOf,
+	"criticalities":  func() []string { return []string{store.CriticalityHigh, store.CriticalityNormal, store.CriticalityLow} },
+	"statusLabel":    store.StatusLabel,
+	"statuses":       func() []string { return store.Statuses },
+	"relevanceLabel": relevance.Label,
+	"basisLabel": func(b string) string {
+		if b == relevance.Detected {
+			return "constaté"
+		}
+		return "supposé"
+	},
+	"isNoiseView": func(r string) bool { return r == "noise" || r == relevance.Unlikely || r == relevance.Unused },
+	"noiseGroups": noiseGroups,
+	"sub":         func(a, b int) int { return a - b },
+	"feedNames":   func() []string { return []string{"kev", "epss"} },
+	"upper":       strings.ToUpper,
+	"priorities":  func() []string { return []string{store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium} },
 	"percent": func(f float64) string {
 		if f < 0.1 {
 			return strconv.FormatFloat(f*100, 'f', 1, 64) + " %"

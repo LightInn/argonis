@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/relevance"
 	_ "modernc.org/sqlite" // pilote SQLite en Go pur
 )
 
@@ -218,6 +219,27 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
+	// Pertinence : faits observés sur les paquets, attributs extraits des fiches de failles.
+	for _, c := range []struct{ table, col, ddl string }{
+		{"packages", "dev", `ALTER TABLE packages ADD COLUMN dev INTEGER NOT NULL DEFAULT 0`},
+		{"packages", "layer_cmd", `ALTER TABLE packages ADD COLUMN layer_cmd TEXT NOT NULL DEFAULT ''`},
+		{"packages", "reach", `ALTER TABLE packages ADD COLUMN reach INTEGER NOT NULL DEFAULT 0`},
+		{"packages", "linked", `ALTER TABLE packages ADD COLUMN linked TEXT NOT NULL DEFAULT ''`},
+		{"vulns", "av", `ALTER TABLE vulns ADD COLUMN av TEXT NOT NULL DEFAULT ''`},
+		{"vulns", "imports", `ALTER TABLE vulns ADD COLUMN imports TEXT NOT NULL DEFAULT ''`},
+		{"vulns", "feat_v", `ALTER TABLE vulns ADD COLUMN feat_v INTEGER NOT NULL DEFAULT 0`},
+	} {
+		if ok, err := has(c.table, c.col); err != nil {
+			return err
+		} else if !ok {
+			if _, err := db.Exec(c.ddl); err != nil {
+				return err
+			}
+		}
+	}
+	if err := backfillVulnFeatures(db); err != nil {
+		return err
+	}
 	if err := backfillVulnCVEs(db); err != nil {
 		return err
 	}
@@ -420,6 +442,12 @@ func (s *Store) HasSource(ctx context.Context, id string) (bool, error) {
 // Pkg est un paquet d'une source.
 type Pkg struct {
 	Ecosystem, Name, Version, PURL, Location string
+
+	// Faits observés par le collecteur (voir internal/relevance).
+	DevOnly  bool     // dépendance du groupe « dev » d'un lockfile
+	LayerCmd string   // commande de la couche d'image qui a installé le paquet
+	Reach    bool     // les packages Go liés dans le binaire ont été analysés
+	Linked   []string // import paths de ce module liés dans le binaire
 }
 
 // ReplacePackages remplace l'inventaire d'une source. scanErr non vide note un échec
@@ -438,13 +466,14 @@ func (s *Store) ReplacePackages(ctx context.Context, source string, pkgs []Pkg, 
 		if _, err := tx.ExecContext(ctx, `DELETE FROM packages WHERE source=?`, source); err != nil {
 			return err
 		}
-		stmt, err := tx.PrepareContext(ctx, `INSERT INTO packages(source, ecosystem, name, version, purl, location) VALUES (?, ?, ?, ?, ?, ?)`)
+		stmt, err := tx.PrepareContext(ctx, `INSERT INTO packages(source, ecosystem, name, version, purl, location, dev, layer_cmd, reach, linked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
 		defer stmt.Close()
 		for _, p := range pkgs {
-			if _, err := stmt.ExecContext(ctx, source, p.Ecosystem, p.Name, p.Version, p.PURL, p.Location); err != nil {
+			if _, err := stmt.ExecContext(ctx, source, p.Ecosystem, p.Name, p.Version, p.PURL, p.Location,
+				p.DevOnly, p.LayerCmd, p.Reach, strings.Join(p.Linked, "\n")); err != nil {
 				return err
 			}
 		}
@@ -558,15 +587,16 @@ func (s *Store) VulnModified(ctx context.Context, id string) (time.Time, bool, e
 
 // UpsertVuln enregistre ou met à jour une fiche.
 func (s *Store) UpsertVuln(ctx context.Context, v Vuln) error {
+	av, imports := encodeFeatures(relevance.ParseFeatures(v.Raw))
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
-INSERT INTO vulns(id, summary, details, severity, score, cves, published, modified, refs, raw)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO vulns(id, summary, details, severity, score, cves, published, modified, refs, raw, av, imports, feat_v)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET summary=excluded.summary, details=excluded.details, severity=excluded.severity,
 	score=excluded.score, cves=excluded.cves, published=excluded.published, modified=excluded.modified,
-	refs=excluded.refs, raw=excluded.raw`,
+	refs=excluded.refs, raw=excluded.raw, av=excluded.av, imports=excluded.imports, feat_v=excluded.feat_v`,
 			v.ID, v.Summary, v.Details, v.Severity, v.Score, strings.Join(v.CVEs, ","), fmtTime(v.Published),
-			fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw)
+			fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw, av, imports, relevance.FeaturesVersion)
 		if err != nil {
 			return err
 		}

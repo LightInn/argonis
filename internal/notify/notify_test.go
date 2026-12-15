@@ -122,3 +122,43 @@ func TestNotifierSendsOncePerHook(t *testing.T) {
 		t.Errorf("nouvel essai : %+v", got)
 	}
 }
+
+// Une faille urgente d'après la seule gravité, mais dans un outil système de l'image, n'alerte personne.
+func TestNotifierSkipsNoise(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.ReplacePackages(ctx, "image:web", []store.Pkg{{Ecosystem: "Debian:12", Name: "perl", Version: "5.36"}}, ""))
+	must(st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:web", Kind: "container", Name: "web-1", Source: "image:web",
+		CoolifyFQDN: "https://blog.exemple.org"}}, ""))
+	must(st.UpsertVuln(ctx, store.Vuln{ID: "DEBIAN-CVE-2026-7", Severity: "CRITICAL", Score: 9.8, CVEs: []string{"CVE-2026-7"}}))
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:12", Name: "perl", Version: "5.36"}, []store.PkgVuln{{VulnID: "DEBIAN-CVE-2026-7"}}))
+	if fs, _ := st.Findings(ctx, store.FindingFilter{Priority: store.PriorityMedium, Limit: 10}); len(fs) != 1 {
+		t.Fatalf("la faille doit être moyenne sur la seule gravité : %d", len(fs))
+	}
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls++ }))
+	defer srv.Close()
+	hooks, err := ParseHooks("json:" + srv.URL)
+	must(err)
+	n := &Notifier{Store: st, Sender: NewSender("test"), Hooks: hooks, Min: store.PriorityMedium}
+	must(n.Run(ctx))
+	if calls != 0 {
+		t.Errorf("%d alerte(s) pour du bruit", calls)
+	}
+	// Si elle devient exploitée en vrai, elle alerte.
+	must(st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2026-7"}}))
+	must(n.Run(ctx))
+	if calls != 1 {
+		t.Errorf("%d alerte(s) pour une faille KEV", calls)
+	}
+}

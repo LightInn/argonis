@@ -27,6 +27,12 @@ type Package struct {
 	Version   string
 	PURL      string
 	Location  string // fichier d'où vient le paquet (lockfile, base dpkg…)
+
+	// Faits observés, pour l'analyse de pertinence (internal/relevance).
+	DevOnly  bool     // tous les groupes de dépendances du lockfile sont de développement
+	LayerCmd string   // commande de la couche d'image qui a installé le paquet
+	Reach    bool     // Go : les packages liés dans le binaire ont été analysés
+	Linked   []string // Go : import paths de ce module liés dans le binaire
 }
 
 // hostPaths limite le parcours de l'hôte aux bases des gestionnaires de paquets :
@@ -77,7 +83,7 @@ func ScanHost(ctx context.Context, root string) ([]Package, error) {
 		ScanRoots:      scalibrfs.RealFSScanRoots(root),
 		PathsToExtract: paths,
 	})
-	return fromResult(res)
+	return fromResult(res, hostOpener(root))
 }
 
 // ScanImageTarball inventorie une image enregistrée par `docker save`.
@@ -105,23 +111,26 @@ func ScanImageTarball(ctx context.Context, tarPath string) ([]Package, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fromResult(res)
+	return fromResult(res, fsOpener(img.FS()))
 }
 
-func fromResult(res *scalibr.ScanResult) ([]Package, error) {
+func fromResult(res *scalibr.ScanResult, open opener) ([]Package, error) {
 	if res == nil {
 		return nil, fmt.Errorf("inventaire: aucun résultat")
 	}
 	if res.Status != nil && res.Status.Status == plugin.ScanStatusFailed {
 		return nil, fmt.Errorf("inventaire: %s", res.Status.FailureReason)
 	}
-	return Normalize(res.Inventory.Packages), nil
+	pkgs := Normalize(res.Inventory.Packages)
+	annotateGo(pkgs, open)
+	return pkgs, nil
 }
 
 // Normalize convertit les paquets SCALIBR et retire les doublons
 // (un même paquet peut être vu par plusieurs extracteurs).
 func Normalize(in []*extractor.Package) []Package {
-	seen := map[Package]bool{}
+	type key struct{ eco, name, version, purl, location string }
+	seen := map[key]bool{}
 	var out []Package
 	for _, p := range in {
 		if osvutil.IsLocal(p) {
@@ -140,10 +149,15 @@ func Normalize(in []*extractor.Package) []Package {
 		if u := p.PURL(); u != nil {
 			pkg.PURL = u.String()
 		}
-		if seen[pkg] {
+		pkg.DevOnly = devOnly(p.Metadata)
+		if p.LayerMetadata != nil {
+			pkg.LayerCmd = clipCmd(p.LayerMetadata.Command)
+		}
+		k := key{pkg.Ecosystem, pkg.Name, pkg.Version, pkg.PURL, pkg.Location}
+		if seen[k] {
 			continue
 		}
-		seen[pkg] = true
+		seen[k] = true
 		out = append(out, pkg)
 	}
 	slices.SortFunc(out, func(a, b Package) int {
@@ -163,3 +177,32 @@ func (slogAdapter) Error(a ...any)            { slog.Debug("scalibr: " + fmt.Spr
 func (slogAdapter) Warn(a ...any)             { slog.Debug("scalibr: " + fmt.Sprint(a...)) }
 func (slogAdapter) Info(a ...any)             { slog.Debug("scalibr: " + fmt.Sprint(a...)) }
 func (slogAdapter) Debug(a ...any)            { slog.Debug("scalibr: " + fmt.Sprint(a...)) }
+
+// devGroups sont les groupes de dépendances qui ne servent pas à l'exécution.
+var devGroups = []string{"dev", "development", "test", "tests", "testing", "lint", "docs", "doc"}
+
+// devOnly est vrai si le lockfile classe le paquet uniquement dans des groupes de développement.
+func devOnly(m any) bool {
+	g, ok := m.(interface{ DepGroups() []string })
+	if !ok {
+		return false
+	}
+	groups := g.DepGroups()
+	if len(groups) == 0 {
+		return false
+	}
+	for _, x := range groups {
+		if !slices.Contains(devGroups, strings.ToLower(x)) {
+			return false
+		}
+	}
+	return true
+}
+
+func clipCmd(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 400 {
+		return s[:400]
+	}
+	return s
+}

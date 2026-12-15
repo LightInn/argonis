@@ -9,6 +9,13 @@ type Package struct {
 	Version   string `json:"version"`
 	PURL      string `json:"purl,omitempty"`
 	Location  string `json:"location,omitempty"`
+
+	// Faits observés sur le paquet, pour l'analyse de pertinence. Tous facultatifs :
+	// un collecteur plus ancien ne les envoie pas.
+	DevOnly  bool     `json:"dev_only,omitempty"`  // groupe « dev » d'un lockfile
+	LayerCmd string   `json:"layer_cmd,omitempty"` // commande de la couche d'image qui l'a installé
+	Reach    bool     `json:"reach,omitempty"`     // Go : binaire analysé
+	Linked   []string `json:"linked,omitempty"`    // Go : packages de ce module liés dans le binaire
 }
 
 // Container décrit un conteneur.
@@ -47,5 +54,6 @@ const (
 	MaxImages         = 500
 	MaxPackagesPerInv = 50000
 	MaxFieldLen       = 512
+	MaxLinkedPaths    = 3000
 	MaxWarnings       = 50
 )

@@ -2,54 +2,55 @@
 {{define "content"}}
 {{if not .NoSelfUpdate}}{{template "updatebox" .Update}}{{end}}
 {{template "status" .Status}}
-{{template "priority" .Overview}}
+
+{{range .Silent}}<p class="alert">La machine <b>{{.Name}}</b> n'a rien envoyé depuis {{ago .LastSeen}} : son inventaire n'est plus à jour.</p>{{end}}
+
+<section class="kpis">
+  <a class="kpi{{if .New24}} hot{{end}}" href="/failles?since=1"><b>{{.New24}}</b><span>nouvelle(s) faille(s) sur 24 h</span></a>
+  <a class="kpi{{if .New7}} warm{{end}}" href="/failles?since=7"><b>{{.New7}}</b><span>nouvelle(s) sur 7 jours</span></a>
+  <a class="kpi{{if .Overview.UrgentRelevant}} hot{{end}}" href="/failles?priority=urgent"><b>{{.Overview.UrgentRelevant}}</b><span>à traiter en urgence</span></a>
+  <a class="kpi{{if .Overview.Exploited}} hot{{end}}" href="/failles?kev=1"><b>{{.Overview.Exploited}}</b><span>exploitées en vrai (KEV)</span></a>
+  <a class="kpi" href="/failles?relevance=noise"><b>{{.Overview.Noise}}</b><span>masquées (bruit)</span></a>
+</section>
+
+<div class="grid2">
+<section>
+  <h2>Projet le plus à risque</h2>
+  {{with .Worst}}
+  <div class="worst">
+    <h3 class="worst-name"><a href="/targets/{{pathEsc .ID}}">{{.Name}}</a>{{if .Project}} <span class="muted small">{{.Project}}</span>{{end}}</h3>
+    <p>{{if .Urgent}}<b class="err-text">{{.Urgent}} urgente(s)</b>{{else}}<b>Aucune urgence</b>{{end}} · {{.Total}} faille(s) pertinente(s){{if .KEV}} · <span class="tag tag-kev">{{.KEV}} exploitée(s)</span>{{end}}{{if .Exposed}} · <span class="tag tag-exposed">exposé</span>{{end}}</p>
+    <p class="muted small">La plus pressante : <a href="/vulns/{{pathEsc .Top.VulnID}}">{{if .Top.CVEs}}{{index .Top.CVEs 0}}{{else}}{{.Top.VulnID}}{{end}}</a>
+      {{if ne .Top.Impact "VULN"}}<span class="tag tag-imp tag-imp-{{lower .Top.Impact}}" title="{{impactLabel .Top.Impact}}">#{{.Top.Impact}}</span>{{end}}
+      sur <code>{{.Top.Package}}</code> : {{.Top.Summary}}</p>
+  </div>
+  {{else}}<p class="empty">Aucune faille pertinente. 🎉</p>{{end}}
+  {{if gt (len .Risks) 1}}
+  <h3>Classement</h3>
+  <table class="targets"><thead><tr><th>Projet</th><th>Urgentes</th><th>Pertinentes</th><th>Priorité max</th></tr></thead><tbody>
+  {{range .Risks}}<tr><td><a href="/targets/{{pathEsc .ID}}">{{.Name}}</a>{{if .Exposed}} <span class="tag tag-exposed">exposé</span>{{end}}<div class="muted small">{{.Node}}{{if .Project}} · {{.Project}}{{end}}</div></td>
+    <td>{{if .Urgent}}<b class="err-text">{{.Urgent}}</b>{{else}}0{{end}}</td><td>{{.Total}}</td><td><span class="prio prio-{{.Top.Level}}">{{.Max}}</span></td></tr>{{end}}
+  </tbody></table>
+  {{end}}
+</section>
+
+<section>
+  <h2>Nouvelles failles <span class="muted small">7 derniers jours</span></h2>
+  {{if .NewList}}
+  <ul class="newlist">
+  {{range .NewList}}<li>
+    <span class="prio prio-{{.Level}}" title="Priorité {{.Priority}}/100">{{.Priority}}</span>
+    <a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
+    {{if ne .Impact "VULN"}}<span class="tag tag-imp tag-imp-{{lower .Impact}}" title="{{impactLabel .Impact}}">#{{.Impact}}</span>{{end}}
+    <span class="muted small">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}} · {{ago .FirstSeen}}</span>
+    <div class="summary">{{.Summary}}</div></li>{{end}}
+  </ul>
+  <p><a href="/failles?since=7">Voir toutes les nouvelles failles →</a></p>
+  {{else}}<p class="empty">Rien de nouveau sur la semaine.</p>{{end}}
+</section>
+</div>
+
+<p class="muted small">{{.Overview.Counts.Total}} failles au total sur {{len .Overview.Targets}} cibles et {{.Overview.Packages}} paquets inventoriés (gravité brute). Seules les failles pertinentes comptent ici : <a href="/failles?relevance=noise">{{.Overview.Noise}} masquées</a> parce que probablement non atteignables ou non utilisées.
+  {{range $name := feedNames}}{{$f := index $.Overview.Feeds $name}}{{if not $f.FetchedAt.IsZero}}{{upper $name}} à jour {{ago $f.FetchedAt}}{{else}}{{upper $name}} pas encore chargé{{end}}. {{end}}</p>
 {{template "counts" .Overview.Relevant}}
-<p class="muted small">Failles pertinentes, distinctes par cible ({{.Overview.Counts.Total}} au total, gravité brute) · {{len .Overview.Targets}} cibles · {{.Overview.Packages}} paquets inventoriés</p>
-
-{{range .Nodes}}{{if silent . $.Now}}<p class="alert">La machine <b>{{.Name}}</b> n'a rien envoyé depuis {{ago .LastSeen}} : son inventaire n'est plus à jour.</p>{{end}}{{end}}
-
-<section id="targets">
-<h2>Cibles</h2>
-{{range .Groups}}
-<h3>{{.Title}}</h3>
-<div class="scroll"><table class="targets">
-<thead><tr><th>Nom</th><th>Machine</th><th>Image / système</th><th>État</th><th>Paquets</th><th>Failles</th></tr></thead>
-<tbody>
-{{range .Targets}}
-<tr>
-  <td><a href="/targets/{{pathEsc .ID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</a>
-    {{if .CoolifyProject}}<div class="muted small">{{.CoolifyProject}}</div>{{end}}
-    {{if eq .Origin "used"}}<div class="muted small" title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">utilisé tel quel</div>{{end}}
-    {{if .PublicPorts}}<div class="exposed small" title="ports publiés sur l'hôte">exposé : {{join .PublicPorts ", "}}</div>{{end}}</td>
-  <td class="small">{{.Node}}</td>
-  <td>{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{end}}
-    {{if .SourceError}}<div class="err-text small" title="{{.SourceError}}">inventaire en échec</div>{{end}}</td>
-  <td>{{.State}}</td>
-  <td>{{.Packages}}</td>
-  <td>{{template "tpills" .}}</td>
-</tr>
-{{end}}
-</tbody>
-</table></div>
-{{else}}<p class="empty">Aucune cible : lancez une analyse.</p>{{end}}
-</section>
-
-{{template "nodes" .}}
-
-{{template "devices" .Devices}}
-
-<section id="findings">
-<h2>Failles</h2>
-{{template "filters" .}}
-{{template "findings" .}}
-</section>
-
-{{if .Resolved}}<section id="resolved">
-<h2>Suivies et disparues</h2>
-<p class="muted small">Failles suivies qui ne sont plus détectées : paquet mis à jour, image reconstruite ou cible retirée.</p>
-<table class="targets"><thead><tr><th>Faille</th><th>Cible</th><th>Dernier statut</th><th>Depuis</th></tr></thead><tbody>
-{{range .Resolved}}<tr><td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a></td><td><a href="/targets/{{pathEsc .TargetID}}">{{.TargetID}}</a></td>
-<td>{{statusLabel .Status}}</td><td class="small">{{ago .UpdatedAt}}</td></tr>{{end}}
-</tbody></table>
-</section>{{end}}
 {{end}}

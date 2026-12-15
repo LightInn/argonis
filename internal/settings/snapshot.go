@@ -1,0 +1,137 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/update"
+)
+
+// Snapshot renvoie les réglages tels que le collecteur les applique, complétés par ce qui
+// vient d'être enregistré. Sans collecteur publié (premier démarrage), les valeurs par
+// défaut de fallback servent.
+func Snapshot(ctx context.Context, st *store.Store, fallback config.Config) ([]Current, Values, error) {
+	stored, err := Load(ctx, st)
+	if err != nil {
+		return nil, nil, err
+	}
+	raw, err := st.Meta(ctx, MetaView)
+	if err != nil {
+		return nil, nil, err
+	}
+	var pub []Current
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &pub)
+	} else {
+		pub = View(fallback, Values{})
+	}
+	return Merge(pub, stored), stored, nil
+}
+
+// BaseFromView reconstitue, pour la validation, la configuration de base du collecteur
+// à partir de ce qu'il a publié (le dashboard n'a pas accès à son environnement).
+func BaseFromView(cur []Current) config.Config {
+	c := config.Config{NotifyMin: "urgent", ScanInterval: time.Hour, MatchInterval: 30 * time.Minute}
+	for _, f := range cur {
+		if f.Source != "environnement" {
+			continue
+		}
+		switch f.Key {
+		case "connectors.coolify_url":
+			c.CoolifyURL = f.Value
+		case "connectors.coolify_token":
+			if f.Set {
+				c.CoolifyToken = "défini"
+			}
+		}
+	}
+	return c
+}
+
+// Save applique une modification et renvoie les réglages à jour.
+func Save(ctx context.Context, st *store.Store, fallback config.Config, ch Change) ([]Current, error) {
+	cur, _, err := Snapshot(ctx, st, fallback)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := Apply(ctx, st, BaseFromView(cur), ch); err != nil {
+		return cur, err
+	}
+	cur, _, err = Snapshot(ctx, st, fallback)
+	return cur, err
+}
+
+// FromForm traduit un formulaire de groupe en modification : seuls les champs qui
+// changent sont enregistrés. Un secret laissé vide reste inchangé ; la case « reset »
+// d'un champ le ramène à la valeur du serveur.
+func FromForm(cur []Current, form url.Values, group string) Change {
+	ch := Change{Set: map[string]string{}}
+	reset := map[string]bool{}
+	for _, k := range form["reset"] {
+		reset[k] = true
+	}
+	for _, c := range cur {
+		if c.Group != group || c.Kind == List {
+			continue
+		}
+		if reset[c.Key] {
+			ch.Clear = append(ch.Clear, c.Key)
+			continue
+		}
+		vals, present := form[c.Key]
+		if !present {
+			continue
+		}
+		v := strings.TrimSpace(vals[len(vals)-1])
+		switch {
+		case c.Kind == Secret:
+			if v != "" {
+				ch.Set[c.Key] = v
+			}
+		case v == "" && c.Kind != Text:
+			ch.Clear = append(ch.Clear, c.Key)
+		case v != c.Value:
+			ch.Set[c.Key] = v
+		}
+	}
+	return ch
+}
+
+// Changelog renvoie les dernières releases connues, la plus récente d'abord.
+func Changelog(ctx context.Context, st *store.Store) []update.Note {
+	raw, _ := st.Meta(ctx, store.MetaUpdateChangelog)
+	var notes []update.Note
+	_ = json.Unmarshal([]byte(raw), &notes)
+	return notes
+}
+
+// TestResult est le résultat du dernier message d'essai.
+type TestResult struct {
+	At      time.Time `json:"at"`
+	Message string    `json:"message"`
+	Pending bool      `json:"pending"`
+}
+
+// LastTest lit l'état du test d'alerte : en attente, ou résultat du dernier envoi.
+func LastTest(ctx context.Context, st *store.Store) TestResult {
+	var r TestResult
+	if req, _ := st.Meta(ctx, store.MetaNotifyTest); req != "" {
+		r.Pending = true
+	}
+	if raw, _ := st.Meta(ctx, store.MetaNotifyTestRes); raw != "" {
+		at, msg, _ := strings.Cut(raw, "|")
+		r.At, _ = time.Parse(time.RFC3339, at)
+		r.Message = msg
+	}
+	return r
+}
+
+// RequestTest demande au collecteur d'envoyer un message d'essai.
+func RequestTest(ctx context.Context, st *store.Store) error {
+	return st.SetMeta(ctx, store.MetaNotifyTest, time.Now().UTC().Format(time.RFC3339))
+}

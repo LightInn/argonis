@@ -13,9 +13,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -92,13 +95,56 @@ func redact(s string) string {
 	return "…"
 }
 
+// Item est une alerte : une faille et les projets qu'elle touche.
+type Item struct {
+	ID       string // identifiant de la faille (CVE, GHSA, MAL…)
+	Score    float64
+	Tag      impact.Tag
+	Project  string // projet ou application touchés
+	Summary  string
+	Link     string
+	Status   string // alerte, ouverte, patchée
+	Priority int
+	Level    string
+	KEV      bool
+	EPSS     float64
+	Exposed  bool
+	Fixed    string
+	Targets  []string
+	Finding  store.Finding // le constat le plus pressant
+}
+
 // Alert est le contenu d'un message.
 type Alert struct {
-	Title    string
-	Findings []store.Finding
-	More     int    // constats en plus de ceux listés
-	Link     string // adresse du dashboard, facultative
-	Test     bool
+	Title string // titre libre (message de test)
+	Items []Item
+	More  int    // alertes en plus de celles listées
+	Link  string // adresse du dashboard, facultative
+	Test  bool
+}
+
+// Header renvoie la première ligne : ARGONIS [9.8/10] #RCE - projet.
+func (i Item) Header() string {
+	score := "?"
+	if i.Score > 0 {
+		score = strconv.FormatFloat(i.Score, 'f', 1, 64)
+	}
+	return fmt.Sprintf("ARGONIS [%s/10] #%s - %s", score, i.Tag.Code, i.Project)
+}
+
+// Body renvoie les lignes suivantes : le résumé, puis le lien et le statut.
+func (i Item) Body() string {
+	return Short(i.Summary, 160) + "\n" + i.Link + " (" + i.Status + ")"
+}
+
+// Short réduit un texte à une ligne d'au plus n caractères.
+func Short(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return strings.TrimSpace(string(r[:n-1])) + "…"
 }
 
 // Sender envoie les messages.
@@ -114,10 +160,18 @@ func NewSender(version string) *Sender {
 
 // Send poste l'alerte vers la destination.
 func (s *Sender) Send(ctx context.Context, h Hook, a Alert) error {
+	if h.Kind == Ntfy {
+		// Une notification par faille : le titre et la priorité s'affichent séparément.
+		msgs := a.ntfy()
+		for _, m := range msgs {
+			if err := s.post(ctx, h, []byte(m.body), "text/plain; charset=utf-8", m.headers); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	text := Text(a)
 	var body []byte
-	ctype := "application/json"
-	headers := map[string]string{}
 	switch h.Kind {
 	case Discord:
 		if len(text) > 1900 {
@@ -126,27 +180,19 @@ func (s *Sender) Send(ctx context.Context, h Hook, a Alert) error {
 		body, _ = json.Marshal(map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}})
 	case Slack:
 		body, _ = json.Marshal(map[string]string{"text": text})
-	case Ntfy:
-		ctype = "text/plain; charset=utf-8"
-		body = []byte(strings.TrimPrefix(text, a.Title+"\n"))
-		headers["Title"] = a.Title
-		headers["Tags"] = "warning"
-		headers["Priority"] = "high"
-		if a.Test {
-			headers["Priority"] = "default"
-		}
-		if a.Link != "" {
-			headers["Click"] = a.Link
-		}
 	default:
 		type item struct {
-			Target   string   `json:"target"`
-			Node     string   `json:"node"`
+			ID       string   `json:"id"`
+			Score    float64  `json:"score"`
+			Tag      string   `json:"tag"`
+			Project  string   `json:"project"`
+			Summary  string   `json:"summary"`
+			Link     string   `json:"link"`
+			Status   string   `json:"status"`
+			Targets  []string `json:"targets"`
+			CVEs     []string `json:"cves"`
 			Package  string   `json:"package"`
 			Version  string   `json:"version"`
-			Vuln     string   `json:"vuln"`
-			CVEs     []string `json:"cves"`
-			Severity string   `json:"severity"`
 			Priority int      `json:"priority"`
 			Level    string   `json:"level"`
 			KEV      bool     `json:"kev"`
@@ -155,14 +201,42 @@ func (s *Sender) Send(ctx context.Context, h Hook, a Alert) error {
 			Fixed    string   `json:"fixed"`
 		}
 		items := []item{}
-		for _, f := range a.Findings {
-			items = append(items, item{Target: displayName(f), Node: f.Node, Package: f.Package, Version: f.Version,
-				Vuln: f.VulnID, CVEs: f.CVEs, Severity: f.Severity, Priority: f.Priority, Level: f.Level(),
-				KEV: f.KEV, EPSS: f.EPSS, Exposed: f.Exposed, Fixed: f.Fixed})
+		for _, i := range a.Items {
+			items = append(items, item{ID: i.ID, Score: i.Score, Tag: i.Tag.Code, Project: i.Project, Summary: i.Summary,
+				Link: i.Link, Status: i.Status, Targets: i.Targets, CVEs: i.Finding.CVEs, Package: i.Finding.Package,
+				Version: i.Finding.Version, Priority: i.Priority, Level: i.Level, KEV: i.KEV, EPSS: i.EPSS,
+				Exposed: i.Exposed, Fixed: i.Fixed})
 		}
 		body, _ = json.Marshal(map[string]any{"source": "argonis", "title": a.Title, "text": text,
-			"test": a.Test, "findings": items, "more": a.More, "link": a.Link})
+			"test": a.Test, "alerts": items, "more": a.More, "link": a.Link})
 	}
+	return s.post(ctx, h, body, "application/json", nil)
+}
+
+type ntfyMsg struct {
+	body    string
+	headers map[string]string
+}
+
+func (a Alert) ntfy() []ntfyMsg {
+	if a.Test {
+		return []ntfyMsg{{body: testBody, headers: map[string]string{"Title": a.Title, "Tags": "white_check_mark", "Priority": "default", "Click": a.Link}}}
+	}
+	var out []ntfyMsg
+	for _, i := range a.Items {
+		pr := "high"
+		if i.Level == store.PriorityUrgent || i.KEV {
+			pr = "urgent"
+		}
+		out = append(out, ntfyMsg{body: i.Body(), headers: map[string]string{"Title": i.Header(), "Tags": "warning", "Priority": pr, "Click": i.Link}})
+	}
+	if a.More > 0 {
+		out = append(out, ntfyMsg{body: fmt.Sprintf("… et %d autres alertes.", a.More), headers: map[string]string{"Title": "ARGONIS", "Click": a.Link}})
+	}
+	return out
+}
+
+func (s *Sender) post(ctx context.Context, h Hook, body []byte, ctype string, headers map[string]string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.URL, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -170,7 +244,9 @@ func (s *Sender) Send(ctx context.Context, h Hook, a Alert) error {
 	req.Header.Set("Content-Type", ctype)
 	req.Header.Set("User-Agent", s.UA)
 	for k, v := range headers {
-		req.Header.Set(k, v)
+		if v != "" {
+			req.Header.Set(k, v)
+		}
 	}
 	res, err := s.HTTP.Do(req)
 	if err != nil {
@@ -192,7 +268,8 @@ func stripURL(err error) error {
 	return err
 }
 
-func displayName(f store.Finding) string {
+// DisplayName nomme la cible : « projet / application » pour Coolify, sinon le nom brut.
+func DisplayName(f store.Finding) string {
 	name := f.TargetName
 	if f.CoolifyName != "" {
 		name = f.CoolifyName
@@ -203,52 +280,36 @@ func displayName(f store.Finding) string {
 	return name
 }
 
-// Text met l'alerte en forme (Markdown léger, lisible aussi en texte brut).
+const testBody = "Les alertes Argonis arrivent bien ici."
+
+// Text met l'alerte en forme : un bloc de trois lignes par faille, séparés par une ligne vide.
+//
+//	ARGONIS [9.8/10] #RCE - projet
+//	résumé court de la faille
+//	https://dashboard/vulns/CVE-… (ouverte)
 func Text(a Alert) string {
-	var b strings.Builder
-	b.WriteString(a.Title + "\n")
 	if a.Test {
-		b.WriteString("Les alertes Argonis arrivent bien ici.\n")
+		t := a.Title
+		if t == "" {
+			t = "ARGONIS [test] #TEST - alertes"
+		}
+		s := t + "\n" + testBody
+		if a.Link != "" {
+			s += "\n" + a.Link + " (ok)"
+		}
+		return s
 	}
-	for _, f := range a.Findings {
-		var tags []string
-		if f.KEV {
-			tags = append(tags, "exploitée (KEV)")
-		}
-		if f.Ransomware {
-			tags = append(tags, "rançongiciels")
-		}
-		if f.EPSS >= 0.01 {
-			tags = append(tags, fmt.Sprintf("EPSS %.0f %%", f.EPSS*100))
-		}
-		if f.Exposed {
-			tags = append(tags, "exposée")
-		}
-		fix := "pas de correctif"
-		if f.Fixed != "" {
-			fix = "corrigé en " + f.Fixed
-		}
-		id := f.VulnID
-		if len(f.CVEs) > 0 && f.CVEs[0] != id {
-			id += " (" + f.CVEs[0] + ")"
-		}
-		fmt.Fprintf(&b, "• [%s %d] %s sur %s (%s) : %s %s, %s", f.Level(), f.Priority, id, displayName(f), f.Node,
-			f.Package, f.Version, fix)
-		if len(tags) > 0 {
-			b.WriteString(" · " + strings.Join(tags, ", "))
-		}
-		b.WriteString("\n")
+	blocks := make([]string, 0, len(a.Items)+1)
+	for _, i := range a.Items {
+		blocks = append(blocks, i.Header()+"\n"+i.Body())
 	}
 	if a.More > 0 {
-		fmt.Fprintf(&b, "… et %d autres.\n", a.More)
+		blocks = append(blocks, fmt.Sprintf("… et %d autres alertes.", a.More))
 	}
-	if a.Link != "" {
-		b.WriteString(a.Link + "\n")
-	}
-	return strings.TrimRight(b.String(), "\n")
+	return strings.Join(blocks, "\n\n")
 }
 
-// MaxListed est le nombre de constats détaillés dans un message.
+// MaxListed est le nombre d'alertes détaillées dans un message.
 const MaxListed = 10
 
 // Notifier envoie les nouvelles failles au-dessus du seuil.
@@ -257,7 +318,57 @@ type Notifier struct {
 	Sender *Sender
 	Hooks  []Hook
 	Min    string // niveau minimal (store.PriorityUrgent par défaut)
-	Link   string
+	Link   string // adresse du dashboard
+}
+
+// LinkFor renvoie l'adresse de la fiche : celle du dashboard si elle est connue, sinon osv.dev.
+func LinkFor(dashboard, id string) string {
+	if dashboard != "" {
+		return strings.TrimRight(dashboard, "/") + "/vulns/" + url.PathEscape(id)
+	}
+	return "https://osv.dev/vulnerability/" + url.PathEscape(id)
+}
+
+// Items regroupe les constats par faille : une alerte par faille, avec tous les projets touchés.
+func (n *Notifier) Items(ctx context.Context, fresh []store.Finding) []Item {
+	var out []Item
+	idx := map[string]int{}
+	for _, f := range fresh {
+		k, ok := idx[f.VulnID]
+		if !ok {
+			it := Item{ID: f.VulnID, Score: f.Score, Summary: f.Summary, Status: impact.Status(f.CVEs, f.Fixed),
+				Priority: f.Priority, Level: f.Level(), KEV: f.KEV, EPSS: f.EPSS, Exposed: f.Exposed, Fixed: f.Fixed,
+				Link: LinkFor(n.Link, f.VulnID), Finding: f}
+			details := ""
+			if v, err := n.Store.GetVuln(ctx, f.VulnID); err == nil {
+				details = v.Details
+				if it.Summary == "" {
+					it.Summary = v.Summary
+				}
+			}
+			it.Tag = impact.Classify(f.VulnID, f.Summary, details)
+			idx[f.VulnID] = len(out)
+			out = append(out, it)
+			k = len(out) - 1
+		}
+		name := DisplayName(f)
+		if !slices.Contains(out[k].Targets, name) {
+			out[k].Targets = append(out[k].Targets, name)
+		}
+		out[k].Exposed = out[k].Exposed || f.Exposed
+	}
+	for i := range out {
+		out[i].Project = projects(out[i].Targets)
+	}
+	return out
+}
+
+// projects résume les cibles : « a », « a, b » ou « a, b +3 ».
+func projects(ts []string) string {
+	if len(ts) <= 2 {
+		return strings.Join(ts, ", ")
+	}
+	return strings.Join(ts[:2], ", ") + fmt.Sprintf(" +%d", len(ts)-2)
 }
 
 // Run envoie, pour chaque destination, les failles pas encore signalées.
@@ -282,10 +393,10 @@ func (n *Notifier) Run(ctx context.Context) error {
 		if len(fresh) == 0 {
 			continue
 		}
-		a := Alert{Title: title(fresh), Link: n.Link}
-		a.Findings = fresh
-		if len(fresh) > MaxListed {
-			a.Findings, a.More = fresh[:MaxListed], len(fresh)-MaxListed
+		items := n.Items(ctx, fresh)
+		a := Alert{Items: items, Link: n.Link}
+		if len(items) > MaxListed {
+			a.Items, a.More = items[:MaxListed], len(items)-MaxListed
 		}
 		if err := n.Sender.Send(ctx, h, a); err != nil {
 			errs = append(errs, err.Error())
@@ -299,21 +410,4 @@ func (n *Notifier) Run(ctx context.Context) error {
 		return fmt.Errorf("alertes non envoyées : %s", strings.Join(errs, " ; "))
 	}
 	return nil
-}
-
-func title(fs []store.Finding) string {
-	urgent := 0
-	for _, f := range fs {
-		if f.Level() == store.PriorityUrgent {
-			urgent++
-		}
-	}
-	s := "s"
-	if len(fs) == 1 {
-		s = ""
-	}
-	if urgent == len(fs) {
-		return fmt.Sprintf("Argonis : %d faille%s urgente%s", len(fs), s, s)
-	}
-	return fmt.Sprintf("Argonis : %d faille%s à traiter, dont %d urgente%s", len(fs), s, urgent, map[bool]string{true: "s", false: ""}[urgent > 1])
 }

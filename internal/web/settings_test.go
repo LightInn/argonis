@@ -1,0 +1,120 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/LightInn/argonis/internal/settings"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+func TestSettingsSaveAndNeverEchoSecrets(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "0.3.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// Refusé sans l'en-tête htmx (pas de requête fabriquée par un autre site).
+	if w := post(t, h, "/parametres", url.Values{"group": {"alerts"}, "alerts.min": {"haute"}}, false); w.Code != http.StatusForbidden {
+		t.Fatalf("sans htmx : %d", w.Code)
+	}
+
+	w := post(t, h, "/parametres", url.Values{"group": {"alerts"}, "alerts.min": {"moyenne"}, "alerts.dashboard_url": {"https://argonis.exemple.fr/"}}, true)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Réglages enregistrés") {
+		t.Fatalf("enregistrement : %d %s", w.Code, w.Body.String())
+	}
+	v, _ := settings.Load(context.Background(), st)
+	if v["alerts.min"] != "moyenne" || v["alerts.dashboard_url"] != "https://argonis.exemple.fr" {
+		t.Errorf("stocké : %v", v)
+	}
+	if !strings.Contains(w.Body.String(), `value="https://argonis.exemple.fr"`) || !strings.Contains(w.Body.String(), "modifié ici") {
+		t.Error("la nouvelle valeur doit apparaître tout de suite")
+	}
+
+	// Rien ne change : pas d'écriture inutile.
+	w = post(t, h, "/parametres", url.Values{"group": {"alerts"}, "alerts.min": {"moyenne"}}, true)
+	if !strings.Contains(w.Body.String(), "Rien à enregistrer") {
+		t.Errorf("aucun changement : %s", w.Body.String())
+	}
+
+	// Valeur invalide : message d'erreur, rien d'enregistré.
+	w = post(t, h, "/parametres", url.Values{"group": {"scan"}, "scan.interval": {"10s"}}, true)
+	if !strings.Contains(w.Body.String(), "au moins 1 minute") {
+		t.Errorf("erreur attendue : %s", w.Body.String())
+	}
+
+	// Une destination d'alerte contient un secret : jamais réaffichée.
+	secret := "https://discord.com/api/webhooks/123456/TOP-SECRET-TOKEN"
+	w = post(t, h, "/parametres/destinations/add", url.Values{"url": {secret}}, true)
+	body := w.Body.String()
+	if w.Code != 200 || strings.Contains(body, "TOP-SECRET-TOKEN") || !strings.Contains(body, "discord.com") {
+		t.Fatalf("ajout : %d %s", w.Code, body)
+	}
+	for _, path := range []string{"/parametres", "/parametres?tab=alerts"} {
+		if _, b, _ := get(t, h, "GET", path, nil); strings.Contains(b, "TOP-SECRET-TOKEN") {
+			t.Errorf("%s : secret exposé", path)
+		}
+	}
+	if w = post(t, h, "/parametres/destinations/add", url.Values{"url": {"pas une adresse"}}, true); !strings.Contains(w.Body.String(), "webhook invalide") {
+		t.Errorf("adresse invalide : %s", w.Body.String())
+	}
+
+	// Test d'envoi demandé au collecteur.
+	post(t, h, "/parametres/destinations/test", url.Values{}, true)
+	if req, _ := st.Meta(context.Background(), store.MetaNotifyTest); req == "" {
+		t.Error("le test d'alerte n'a pas été demandé")
+	}
+
+	// Retrait.
+	w = post(t, h, "/parametres/destinations/drop", url.Values{"index": {"0"}}, true)
+	if strings.Contains(w.Body.String(), "discord.com") && strings.Contains(w.Body.String(), "<li><b>discord") {
+		t.Errorf("destination non retirée : %s", w.Body.String())
+	}
+	if v, _ = settings.Load(context.Background(), st); v["alerts.webhooks"] != "" {
+		t.Errorf("liste attendue vide : %q", v["alerts.webhooks"])
+	}
+}
+
+func TestSettingsTabsRender(t *testing.T) {
+	srv, err := New(seed(t), "", "0.3.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	for _, tab := range []string{"alerts", "connectors", "scan", "cluster", "updates", "inconnu"} {
+		if code, body, _ := get(t, h, "GET", "/parametres?tab="+tab, nil); code != 200 || !strings.Contains(body, `class="subtabs"`) {
+			t.Errorf("onglet %s : %d", tab, code)
+		}
+	}
+	_, body, _ := get(t, h, "GET", "/parametres?tab=updates", nil)
+	if !strings.Contains(body, "Journal des changements") || !strings.Contains(body, "Installer automatiquement") {
+		t.Error("onglet mises à jour incomplet")
+	}
+	_, body, _ = get(t, h, "GET", "/parametres?tab=cluster", nil)
+	if !strings.Contains(body, "Machines") || !strings.Contains(body, "Appareils") {
+		t.Error("onglet cluster incomplet")
+	}
+}
+
+func TestOverviewAndFindingsByNewness(t *testing.T) {
+	srv, err := New(seed(t), "", "0.3.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, body, _ := get(t, h, "GET", "/", nil)
+	if !strings.Contains(body, `href="/failles?since=1"><b>1</b>`) || !strings.Contains(body, "Mon &lt;blog&gt;") {
+		t.Errorf("vue d'ensemble : nouvelles failles non comptées")
+	}
+	if _, b, _ := get(t, h, "GET", "/failles?since=1", nil); !strings.Contains(b, "CVE-2026-1111") || !strings.Contains(b, `name="since" value="1"`) {
+		t.Error("filtre « nouvelles failles »")
+	}
+	if _, b, _ := get(t, h, "GET", "/findings?since=0", nil); !strings.Contains(b, "CVE-2026-1111") {
+		t.Error("since=0 ne filtre pas")
+	}
+}

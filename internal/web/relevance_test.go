@@ -39,8 +39,9 @@ func TestNoiseHiddenByDefaultButConsultable(t *testing.T) {
 	if !strings.Contains(body, "CVE-2026-1111") || strings.Contains(body, "CVE-2026-0101") {
 		t.Fatalf("par défaut : la faille pertinente seule est listée:\n%s", body)
 	}
-	_, body, _ = get(t, h, "GET", "/", nil)
-	if !strings.Contains(body, "2 faille(s) masquée(s)") || !strings.Contains(body, "+2 masquées") {
+	_, body, _ = get(t, h, "GET", "/failles", nil)
+	_, projets, _ := get(t, h, "GET", "/projets", nil)
+	if !strings.Contains(body, "2 faille(s) masquée(s)") || !strings.Contains(projets, "+2 masquées") {
 		t.Errorf("le bruit doit être annoncé sur la vue d'ensemble:\n%s", body)
 	}
 

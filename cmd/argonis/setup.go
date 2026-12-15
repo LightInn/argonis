@@ -190,5 +190,5 @@ func testHook(ctx context.Context, hook string) error {
 	if err != nil {
 		return err
 	}
-	return notify.NewSender(version).Send(ctx, hooks[0], notify.Alert{Title: "Argonis : test des alertes", Test: true})
+	return notify.NewSender(version).Send(ctx, hooks[0], notify.Alert{Test: true})
 }

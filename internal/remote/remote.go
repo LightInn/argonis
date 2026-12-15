@@ -28,6 +28,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -50,6 +51,7 @@ type Server struct {
 	Store    *store.Store
 	Instance string // nom affiché par l'application
 	Version  string
+	Fallback config.Config // valeurs affichées tant que le collecteur n'a pas publié ses réglages
 
 	limiter limiter
 }
@@ -66,6 +68,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/summary", s.auth(s.summary))
 	mux.HandleFunc("GET /api/v1/findings", s.auth(s.findings))
 	mux.HandleFunc("GET /api/v1/vulns/{id}", s.auth(s.vuln))
+	mux.HandleFunc("GET /api/v1/settings", s.auth(s.getSettings))
+	mux.HandleFunc("PATCH /api/v1/settings", s.auth(s.patchSettings))
+	mux.HandleFunc("POST /api/v1/settings/test-alert", s.auth(s.testAlert))
+	mux.HandleFunc("POST /api/v1/update", s.auth(s.requestUpdate))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

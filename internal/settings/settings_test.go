@@ -1,0 +1,177 @@
+package settings
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+func open(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+var base = config.Config{NotifyMin: "urgent", ScanInterval: time.Hour, MatchInterval: 30 * time.Minute, KEVURL: "", EPSSURL: ""}
+
+func TestApplyOverridesEnvAndClearRestores(t *testing.T) {
+	st, ctx := open(t), context.Background()
+	v, err := Apply(ctx, st, base, Change{Set: map[string]string{
+		"alerts.min": "haute", "scan.interval": "30m", "connectors.kev": "false", "updates.auto": "true",
+		"alerts.webhooks": "https://discord.com/api/webhooks/1/abc\nhttps://ntfy.sh/topic",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, _ := Load(ctx, st)
+	if loaded.Encode() != v.Encode() {
+		t.Fatal("les réglages n'ont pas été enregistrés")
+	}
+	eff, err := Effective(base, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eff.NotifyMin != "haute" || eff.ScanInterval != 30*time.Minute || eff.KEVURL != "off" || !eff.AutoUpdate {
+		t.Errorf("effectif : %+v", eff)
+	}
+	if !strings.HasPrefix(eff.Webhooks, "discord:") || !strings.Contains(eff.Webhooks, "\nntfy:") {
+		t.Errorf("webhooks normalisés : %q", eff.Webhooks)
+	}
+	if _, err := Apply(ctx, st, base, Change{Clear: []string{"alerts.min", "scan.interval"}}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _ = Load(ctx, st)
+	eff, _ = Effective(base, loaded)
+	if eff.NotifyMin != "urgent" || eff.ScanInterval != time.Hour {
+		t.Errorf("retour à l'environnement : %+v", eff)
+	}
+}
+
+func TestApplyRejectsInvalidAndStoresNothing(t *testing.T) {
+	st, ctx := open(t), context.Background()
+	for _, c := range []Change{
+		{Set: map[string]string{"alerts.min": "critique"}},
+		{Set: map[string]string{"scan.interval": "10s"}},
+		{Set: map[string]string{"scan.interval": "bientôt"}},
+		{Set: map[string]string{"alerts.webhooks": "pas-une-adresse"}},
+		{Set: map[string]string{"connectors.coolify_url": "ftp://x"}},
+		{Set: map[string]string{"inconnu": "1"}},
+		{Set: map[string]string{"connectors.coolify_url": "https://coolify.exemple.fr"}}, // sans jeton
+		{Clear: []string{"inconnu"}},
+	} {
+		if _, err := Apply(ctx, st, base, c); err == nil {
+			t.Errorf("accepté à tort : %+v", c)
+		}
+	}
+	if v, _ := Load(ctx, st); len(v) != 0 {
+		t.Errorf("rien ne devait être enregistré : %v", v)
+	}
+	// L'environnement fournit déjà le jeton : l'adresse seule devient valide.
+	withTok := base
+	withTok.CoolifyToken = "tok"
+	if _, err := Apply(ctx, st, withTok, Change{Set: map[string]string{"connectors.coolify_url": "https://coolify.exemple.fr/"}}); err != nil {
+		t.Errorf("adresse avec jeton d'environnement : %v", err)
+	}
+}
+
+func TestViewNeverLeaksSecrets(t *testing.T) {
+	v := Values{
+		"alerts.webhooks":          "discord:https://discord.com/api/webhooks/123/SECRETTOKEN",
+		"connectors.coolify_url":   "https://c.example.fr",
+		"connectors.coolify_token": "SUPERSECRET",
+	}
+	items := View(base, v)
+	var sb strings.Builder
+	for _, c := range items {
+		sb.WriteString(c.Value + c.Hint)
+		for _, h := range c.Hosts {
+			sb.WriteString(h.Host)
+		}
+	}
+	out := sb.String()
+	if strings.Contains(out, "SECRETTOKEN") || strings.Contains(out, "SUPERSECRET") || strings.Contains(out, "webhooks/123") {
+		t.Errorf("secret exposé : %q", out)
+	}
+	for _, c := range items {
+		if c.Key == "alerts.webhooks" && (!c.Set || len(c.Hosts) != 1 || c.Hosts[0].Host != "discord.com") {
+			t.Errorf("destinations : %+v", c)
+		}
+		if c.Key == "connectors.coolify_token" && (!c.Set || c.Source != "réglage") {
+			t.Errorf("jeton : %+v", c)
+		}
+	}
+}
+
+func TestWebhooksAddToEnvironmentAndDrop(t *testing.T) {
+	st, ctx := open(t), context.Background()
+	b := base
+	b.Webhooks = "https://hooks.slack.com/services/ENV/SECRET"
+	for _, u := range []string{"https://discord.com/api/webhooks/1/a", "https://ntfy.sh/mon-sujet"} {
+		if _, err := Apply(ctx, st, b, Change{Append: map[string]string{"alerts.webhooks": u}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored, _ := Load(ctx, st)
+	eff, err := Effective(b, stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks, _ := notifyParse(eff.Webhooks)
+	if hooks != 3 {
+		t.Fatalf("env + 2 ajoutées = 3 destinations, trouvé %d (%q)", hooks, eff.Webhooks)
+	}
+	// Vue fusionnée : la destination d'environnement est verrouillée, les autres se retirent par position.
+	pub := View(b, stored)
+	merged := Merge(pub, stored)
+	var hs []Hook
+	for _, c := range merged {
+		if c.Key == "alerts.webhooks" {
+			hs = c.Hosts
+		}
+	}
+	if len(hs) != 3 || !hs[0].Managed || hs[1].Managed || hs[1].Host != "discord.com" || hs[2].Index != 1 {
+		t.Fatalf("vue : %+v", hs)
+	}
+	if _, err := Apply(ctx, st, b, Change{Drop: map[string][]int{"alerts.webhooks": {hs[1].Index}}}); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ = Load(ctx, st)
+	if strings.Contains(stored["alerts.webhooks"], "discord") || !strings.Contains(stored["alerts.webhooks"], "ntfy.sh") {
+		t.Errorf("retrait : %q", stored["alerts.webhooks"])
+	}
+	// Retirer la dernière vide le réglage.
+	if _, err := Apply(ctx, st, b, Change{Drop: map[string][]int{"alerts.webhooks": {0}}}); err != nil {
+		t.Fatal(err)
+	}
+	if stored, _ = Load(ctx, st); len(stored) != 0 {
+		t.Errorf("liste vide attendue : %v", stored)
+	}
+}
+
+func TestMergeShowsFreshChangesBeforeReload(t *testing.T) {
+	published := View(base, Values{}) // ce que le collecteur a publié avant la modification
+	for _, c := range Merge(published, Values{"alerts.min": "moyenne"}) {
+		if c.Key == "alerts.min" && (c.Value != "moyenne" || c.Source != "réglage") {
+			t.Errorf("modification non visible : %+v", c)
+		}
+	}
+}
+
+func notifyParse(s string) (int, error) {
+	n := 0
+	for _, l := range splitLines(s) {
+		if l != "" {
+			n++
+		}
+	}
+	return n, nil
+}

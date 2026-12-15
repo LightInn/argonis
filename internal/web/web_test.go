@@ -57,7 +57,7 @@ func TestPages(t *testing.T) {
 	h := srv.Handler()
 
 	code, body, hdr := get(t, h, "GET", "/", nil)
-	if code != 200 || !strings.Contains(body, "CVE-2026-1111") || !strings.Contains(body, "Applications Coolify") {
+	if code != 200 || !strings.Contains(body, "CVE-2026-1111") || !strings.Contains(body, "Projet le plus à risque") {
 		t.Fatalf("accueil %d:\n%s", code, body)
 	}
 	if strings.Contains(body, "Mon <blog>") || !strings.Contains(body, "Mon &lt;blog&gt;") {
@@ -65,6 +65,11 @@ func TestPages(t *testing.T) {
 	}
 	if !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'self'") {
 		t.Error("CSP manquante")
+	}
+	for path, want := range map[string]string{"/projets": "Applications Coolify", "/failles": "CVE-2026-1111", "/parametres": "Destinations"} {
+		if code, body, _ = get(t, h, "GET", path, nil); code != 200 || !strings.Contains(body, want) {
+			t.Errorf("%s %d : %q absent", path, code, want)
+		}
 	}
 
 	if code, body, _ = get(t, h, "GET", "/findings?q=lodash&fixable=1", nil); code != 200 || !strings.Contains(body, "4.17.21") {

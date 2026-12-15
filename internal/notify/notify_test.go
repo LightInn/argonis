@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -82,22 +83,26 @@ func TestNotifierSendsOncePerHook(t *testing.T) {
 	}
 	var d struct{ Content string }
 	_ = json.Unmarshal([]byte(got[0].body), &d)
-	if !strings.Contains(d.Content, "GHSA-kev (CVE-2026-9) sur perso / blog") || !strings.Contains(d.Content, "exploitée (KEV)") ||
-		strings.Contains(d.Content, "GHSA-low") {
-		t.Errorf("discord : %s", d.Content)
+	lines := strings.Split(d.Content, "\n")
+	if len(lines) != 3 || lines[0] != "ARGONIS [9.8/10] #VULN - perso / blog" ||
+		lines[2] != "https://argonis.exemple.org/vulns/GHSA-kev (patchée)" || strings.Contains(d.Content, "GHSA-low") {
+		t.Errorf("discord : %q", d.Content)
 	}
-	if got[2].headers.Get("Title") != "Argonis : 1 faille urgente" || got[2].headers.Get("Click") != "https://argonis.exemple.org" {
+	if got[2].headers.Get("Title") != lines[0] || got[2].headers.Get("Click") != "https://argonis.exemple.org/vulns/GHSA-kev" ||
+		got[2].headers.Get("Priority") != "urgent" {
 		t.Errorf("ntfy : %v", got[2].headers)
 	}
 	var j struct {
-		Findings []struct {
-			Vuln     string
+		Alerts []struct {
+			ID       string
+			Tag      string
+			Status   string
 			Priority int
 			KEV      bool
 		}
 	}
 	_ = json.Unmarshal([]byte(got[3].body), &j)
-	if len(j.Findings) != 1 || j.Findings[0].Vuln != "GHSA-kev" || !j.Findings[0].KEV || j.Findings[0].Priority < 70 {
+	if len(j.Alerts) != 1 || j.Alerts[0].ID != "GHSA-kev" || !j.Alerts[0].KEV || j.Alerts[0].Priority < 70 || j.Alerts[0].Status != "patchée" {
 		t.Errorf("json : %s", got[3].body)
 	}
 
@@ -160,5 +165,39 @@ func TestNotifierSkipsNoise(t *testing.T) {
 	must(n.Run(ctx))
 	if calls != 1 {
 		t.Errorf("%d alerte(s) pour une faille KEV", calls)
+	}
+}
+
+func TestAlertFormat(t *testing.T) {
+	a := Alert{Items: []Item{
+		{ID: "CVE-2026-1", Score: 9.8, Tag: impact.RCE, Project: "perso / blog", Summary: "Exécution de code\n  à distance dans le  module X", Link: "https://a.fr/vulns/CVE-2026-1", Status: impact.StatusOpen},
+		{ID: "GHSA-z", Tag: impact.Client, Project: "api, web +3", Summary: strings.Repeat("long ", 80), Link: "https://a.fr/vulns/GHSA-z", Status: impact.StatusAlert},
+	}, More: 4}
+	want := "ARGONIS [9.8/10] #RCE - perso / blog\nExécution de code à distance dans le module X\nhttps://a.fr/vulns/CVE-2026-1 (ouverte)"
+	got := Text(a)
+	blocks := strings.Split(got, "\n\n")
+	if len(blocks) != 3 || blocks[0] != want {
+		t.Fatalf("format : %q", got)
+	}
+	if !strings.HasPrefix(blocks[1], "ARGONIS [?/10] #CLIENT - api, web +3\n") || !strings.HasSuffix(blocks[1], "(alerte)") {
+		t.Errorf("sans score : %q", blocks[1])
+	}
+	if l := strings.Split(blocks[1], "\n"); len([]rune(l[1])) > 160 || !strings.HasSuffix(l[1], "…") {
+		t.Errorf("résumé non réduit : %q", l[1])
+	}
+	if blocks[2] != "… et 4 autres alertes." {
+		t.Errorf("reste : %q", blocks[2])
+	}
+	if !strings.HasPrefix(Text(Alert{Test: true, Link: "https://a.fr"}), "ARGONIS [test] #TEST") {
+		t.Error("message de test")
+	}
+}
+
+func TestProjectsAndLink(t *testing.T) {
+	if projects([]string{"a", "b", "c", "d"}) != "a, b +2" || projects([]string{"a"}) != "a" {
+		t.Error("projets")
+	}
+	if LinkFor("", "CVE-1") != "https://osv.dev/vulnerability/CVE-1" || LinkFor("https://x.fr/", "A B") != "https://x.fr/vulns/A%20B" {
+		t.Error("liens")
 	}
 }

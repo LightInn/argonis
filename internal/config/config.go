@@ -35,6 +35,7 @@ type Config struct {
 	BumpRepos     string        // ARGONIS_BUMP_REPOS : dépôts d'infrastructure à surveiller (nom=url@branche,…)
 	BumpInterval  time.Duration // ARGONIS_BUMP_INTERVAL : 0 = désactivé
 	BumpDir       string        // ARGONIS_BUMP_DIR : où cloner les dépôts
+	AutoUpdate    bool          // ARGONIS_AUTO_UPDATE : installer seul les nouvelles versions
 
 	// Dashboard (utilisateur sans privilèges)
 	Listen   string // ARGONIS_LISTEN
@@ -94,6 +95,9 @@ func FromEnv() (Config, error) {
 		return c, fmt.Errorf("ARGONIS_NOTIFY_MIN: %q (urgent, haute ou moyenne)", c.NotifyMin)
 	}
 	var err error
+	if c.AutoUpdate, err = strconv.ParseBool(env("ARGONIS_AUTO_UPDATE", "false")); err != nil {
+		return c, fmt.Errorf("ARGONIS_AUTO_UPDATE: %w", err)
+	}
 	if c.Docker, err = strconv.ParseBool(env("ARGONIS_DOCKER", strconv.FormatBool(os.Getenv("KUBERNETES_SERVICE_HOST") == ""))); err != nil {
 		return c, fmt.Errorf("ARGONIS_DOCKER: %w", err)
 	}

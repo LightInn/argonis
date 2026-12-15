@@ -1,0 +1,19 @@
+{{define "title"}}Failles{{end}}
+{{define "content"}}
+<h1>Failles</h1>
+{{template "priority" .Overview}}
+{{if not .Filter.Since.IsZero}}<p class="muted small">Apparues depuis {{sinceDays .Filter.Since}} jour(s). <a href="/failles">Retirer ce filtre</a></p>{{end}}
+<section id="findings">
+{{template "filters" .}}
+{{template "findings" .}}
+</section>
+
+{{if .Resolved}}<section id="resolved">
+<h2>Suivies et disparues</h2>
+<p class="muted small">Failles suivies qui ne sont plus détectées : paquet mis à jour, image reconstruite ou cible retirée.</p>
+<table class="targets"><thead><tr><th>Faille</th><th>Cible</th><th>Dernier statut</th><th>Depuis</th></tr></thead><tbody>
+{{range .Resolved}}<tr><td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a></td><td><a href="/targets/{{pathEsc .TargetID}}">{{.TargetID}}</a></td>
+<td>{{statusLabel .Status}}</td><td class="small">{{ago .UpdatedAt}}</td></tr>{{end}}
+</tbody></table>
+</section>{{end}}
+{{end}}

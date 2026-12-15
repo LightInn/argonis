@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,13 +39,19 @@ func newUpdater() *update.Client { return update.New(githubToken()) }
 
 // CheckUpdate interroge GitHub et mémorise la dernière version dans la base.
 func checkUpdate(ctx context.Context, st *store.Store) (string, error) {
-	rel, err := newUpdater().Find(ctx, "latest")
+	up := newUpdater()
+	rel, err := up.Find(ctx, "latest")
 	if err != nil {
 		return "", err
 	}
 	if st != nil {
 		_ = st.SetMeta(ctx, store.MetaUpdateLatest, rel.Tag)
 		_ = st.SetMeta(ctx, store.MetaUpdateCheckedAt, time.Now().UTC().Format(time.RFC3339))
+		if recent, err := up.Recent(ctx, 8); err == nil {
+			if b, err := json.Marshal(recent); err == nil {
+				_ = st.SetMeta(ctx, store.MetaUpdateChangelog, string(b))
+			}
+		}
 	}
 	return rel.Tag, nil
 }

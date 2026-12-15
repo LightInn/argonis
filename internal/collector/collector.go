@@ -50,6 +50,13 @@ type Collector struct {
 	Notifier *notify.Notifier
 	Workers  int // téléchargements de fiches OSV en parallèle (0 : DefaultWorkers)
 
+	// Réglages modifiables à chaud : Reload est appelée avant chaque tour et met à jour
+	// les champs ci-dessus (Coolify, KEV, EPSS, Notifier, Interval) ainsi que ceux-ci.
+	Reload     func(ctx context.Context) error
+	ScanEvery  time.Duration // intervalle d'inventaire (0 : celui donné à Loop)
+	MatchEvery time.Duration // intervalle de corrélation (0 : celui donné à Loop)
+	AutoUpdate bool          // installer seul les nouvelles versions
+
 	// Mise à jour (facultatif) : vérification de la dernière version, et lancement
 	// de `argonis update` hors du service quand le dashboard le demande.
 	UpdateCheck func(ctx context.Context) (string, error)
@@ -417,8 +424,22 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 	var lastFail, lastCheck time.Time
 	t := time.NewTicker(tick)
 	defer t.Stop()
+	baseScan, baseMatch := scanEvery, matchEvery
 	for {
+		if c.Reload != nil {
+			if err := c.Reload(ctx); err != nil {
+				slog.Warn("réglages", "erreur", err)
+			}
+		}
+		scanEvery, matchEvery = baseScan, baseMatch
+		if c.ScanEvery > 0 {
+			scanEvery = c.ScanEvery
+		}
+		if c.MatchEvery > 0 {
+			matchEvery = c.MatchEvery
+		}
 		c.updateTick(ctx, &lastCheck)
+		c.testAlertTick(ctx)
 		kind, err := c.due(ctx, scanEvery, matchEvery)
 		if err != nil {
 			slog.Error("lecture de la base", "erreur", err)

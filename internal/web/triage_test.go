@@ -45,7 +45,7 @@ func TestTriageFromDashboard(t *testing.T) {
 	if len(fs) != 0 {
 		t.Errorf("faille toujours visible")
 	}
-	_, body, _ := get(t, h, "GET", "/?dismissed=1", nil)
+	_, body, _ := get(t, h, "GET", "/failles?dismissed=1", nil)
 	if !strings.Contains(body, "Prototype pollution") || !strings.Contains(body, "1 écartée") {
 		t.Error("liste des écartées")
 	}

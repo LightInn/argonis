@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -31,6 +32,7 @@ import (
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/remote"
 	"github.com/LightInn/argonis/internal/secondary"
+	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/web"
 
@@ -173,31 +175,75 @@ func newCollector(cfg config.Config, st *store.Store) (*collector.Collector, fun
 	c := &collector.Collector{
 		Inventorier: iv,
 		Store:       st,
-		OSV:         osv.NewClient(cfg.OSVURL),
 		Node:        cfg.NodeName,
 		Version:     version,
-		Interval:    cfg.ScanInterval,
 	}
-	if cfg.CoolifyURL != "" {
-		c.Coolify = coolify.NewClient(cfg.CoolifyURL, cfg.CoolifyToken)
-	}
-	c.KEV, c.EPSS = cfg.KEVURL != "off", cfg.EPSSURL != "off"
-	if c.KEV || c.EPSS {
-		c.Intel = intel.New(strings.TrimPrefix(cfg.KEVURL, "off"), strings.TrimPrefix(cfg.EPSSURL, "off"), version)
-	}
-	n, err := newNotifier(cfg, st)
-	if err != nil {
+	// Les réglages enregistrés dans la base (dashboard, application desktop) remplacent
+	// l'environnement ; ils sont relus avant chaque tour, sans redémarrage.
+	c.Reload = reloader(cfg, st, c)
+	if err := c.Reload(context.Background()); err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	c.Notifier = n
 	return c, cleanup, nil
+}
+
+// reloader applique la configuration effective (environnement + réglages enregistrés)
+// au collecteur, seulement quand les réglages ont changé. Des réglages invalides sont
+// refusés en gardant les précédents.
+func reloader(base config.Config, st *store.Store, c *collector.Collector) func(context.Context) error {
+	var last string
+	first := true
+	return func(ctx context.Context) error {
+		raw, err := st.Meta(ctx, settings.MetaKey)
+		if err != nil {
+			return err
+		}
+		if !first && raw == last {
+			return nil
+		}
+		cfg, err := settings.Effective(base, settings.Parse(raw))
+		if err != nil {
+			if first {
+				return err
+			}
+			last = raw // inutile de reprotester à chaque tour
+			return fmt.Errorf("réglages ignorés : %w", err)
+		}
+		n, err := newNotifier(cfg, st)
+		if err != nil {
+			return err
+		}
+		c.OSV = osv.NewClient(cfg.OSVURL)
+		c.Coolify = nil
+		if cfg.CoolifyURL != "" {
+			c.Coolify = coolify.NewClient(cfg.CoolifyURL, cfg.CoolifyToken)
+		}
+		c.KEV, c.EPSS = cfg.KEVURL != "off", cfg.EPSSURL != "off"
+		c.Intel = nil
+		if c.KEV || c.EPSS {
+			c.Intel = intel.New(strings.TrimPrefix(cfg.KEVURL, "off"), strings.TrimPrefix(cfg.EPSSURL, "off"), version)
+		}
+		c.Notifier = n
+		c.Interval, c.ScanEvery, c.MatchEvery = cfg.ScanInterval, cfg.ScanInterval, cfg.MatchInterval
+		c.AutoUpdate = cfg.AutoUpdate
+		// Le dashboard (autre processus, sans accès à l'environnement du collecteur) affiche
+		// ce que le collecteur applique vraiment.
+		if b, err := json.Marshal(settings.View(base, settings.Parse(raw))); err == nil {
+			_ = st.SetMeta(ctx, settings.MetaView, string(b))
+		}
+		if !first {
+			slog.Info("réglages rechargés")
+		}
+		first, last = false, raw
+		return nil
+	}
 }
 
 func newNotifier(cfg config.Config, st *store.Store) (*notify.Notifier, error) {
 	hooks, err := notify.ParseHooks(cfg.Webhooks)
 	if err != nil {
-		return nil, fmt.Errorf("ARGONIS_WEBHOOKS: %w", err)
+		return nil, fmt.Errorf("destinations d'alerte : %w", err)
 	}
 	if len(hooks) == 0 {
 		return nil, nil
@@ -210,8 +256,16 @@ func runNotify(ctx context.Context, args []string) error {
 	if len(args) != 1 || args[0] != "test" {
 		return errors.New("usage : sudo argonis notify test")
 	}
-	cfg, err := config.FromEnv()
+	cfg, st, err := openStore()
 	if err != nil {
+		return err
+	}
+	defer st.Close()
+	stored, err := settings.Load(ctx, st)
+	if err != nil {
+		return err
+	}
+	if cfg, err = settings.Effective(cfg, stored); err != nil {
 		return err
 	}
 	hooks, err := notify.ParseHooks(cfg.Webhooks)
@@ -219,12 +273,12 @@ func runNotify(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(hooks) == 0 {
-		return errors.New("aucune destination : définissez ARGONIS_WEBHOOKS dans /etc/argonis/collector.env (ou sudo argonis setup)")
+		return errors.New("aucune destination : ajoutez-en dans les Paramètres du dashboard, ou ARGONIS_WEBHOOKS dans /etc/argonis/collector.env")
 	}
 	s := notify.NewSender(version)
 	var failed int
 	for _, h := range hooks {
-		if err := s.Send(ctx, h, notify.Alert{Title: "Argonis : test des alertes", Test: true, Link: cfg.DashboardURL}); err != nil {
+		if err := s.Send(ctx, h, notify.Alert{Test: true, Link: cfg.DashboardURL}); err != nil {
 			fmt.Printf("✗ %v\n", err)
 			failed++
 			continue
@@ -321,7 +375,7 @@ func runServe(ctx context.Context) error {
 		api = web.APIInfo{Enabled: true, Pin: pin, URL: apiURL(cfg), Instance: cfg.NodeName}
 		apiSrv = &http.Server{
 			Addr:              cfg.APIListen,
-			Handler:           (&remote.Server{Store: st, Instance: cfg.NodeName, Version: version}).Handler(),
+			Handler:           (&remote.Server{Store: st, Instance: cfg.NodeName, Version: version, Fallback: cfg}).Handler(),
 			TLSConfig:         link.ServerTLS(cert),
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       30 * time.Second,
@@ -346,6 +400,7 @@ func runServe(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	srv.Fallback = cfg
 	srv.Join = join
 	srv.API = api
 	srv.NoSelfUpdate = !cfg.SelfUpdate

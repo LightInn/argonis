@@ -41,6 +41,8 @@ func New(token string) *Client {
 type Release struct {
 	Tag    string
 	Assets map[string]string // nom du fichier -> URL d'API
+	Notes  string            // texte de la release (changelog)
+	Date   string            // date de publication, RFC3339
 }
 
 func (c *Client) get(ctx context.Context, url, accept string) (*http.Response, error) {
@@ -81,6 +83,8 @@ func (c *Client) Find(ctx context.Context, tag string) (Release, error) {
 	defer resp.Body.Close()
 	var raw struct {
 		Tag    string `json:"tag_name"`
+		Body   string `json:"body"`
+		Date   string `json:"published_at"`
 		Assets []struct {
 			Name string `json:"name"`
 			URL  string `json:"url"`
@@ -92,7 +96,7 @@ func (c *Client) Find(ctx context.Context, tag string) (Release, error) {
 	if raw.Tag == "" {
 		return Release{}, errors.New("release sans version")
 	}
-	r := Release{Tag: raw.Tag, Assets: map[string]string{}}
+	r := Release{Tag: raw.Tag, Assets: map[string]string{}, Notes: raw.Body, Date: raw.Date}
 	for _, a := range raw.Assets {
 		r.Assets[a.Name] = a.URL
 	}
@@ -254,4 +258,42 @@ func Install(src, target string) error {
 		return err
 	}
 	return nil
+}
+
+// Note est une entrée du changelog : une release et son texte.
+type Note struct {
+	Tag   string `json:"tag"`
+	Date  string `json:"date"`
+	Notes string `json:"notes"`
+}
+
+// Recent renvoie les dernières releases publiées (changelog), la plus récente d'abord.
+func (c *Client) Recent(ctx context.Context, n int) ([]Note, error) {
+	resp, err := c.get(ctx, fmt.Sprintf("%s/repos/%s/releases?per_page=%d", c.API, c.Repo, n), "application/vnd.github+json")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var raw []struct {
+		Tag   string `json:"tag_name"`
+		Body  string `json:"body"`
+		Date  string `json:"published_at"`
+		Draft bool   `json:"draft"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
+		return nil, fmt.Errorf("réponse de GitHub illisible: %w", err)
+	}
+	var out []Note
+	for _, r := range raw {
+		if r.Tag != "" && !r.Draft {
+			out = append(out, Note{Tag: r.Tag, Notes: r.Body, Date: r.Date})
+		}
+	}
+	return out, nil
+}
+
+// Official indique une version publiée (0.3.1) : ni compilée localement, ni de développement.
+func Official(v string) bool {
+	_, suffix, ok := parse(v)
+	return ok && suffix == ""
 }

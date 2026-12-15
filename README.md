@@ -178,6 +178,7 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_DOCKER` | `true` | inventaire des conteneurs |
 | `ARGONIS_WEBHOOKS` | vide | destinations des alertes, séparées par des espaces (`discord:`, `slack:`, `ntfy:`, `json:` facultatifs) — dans `collector.env` |
 | `ARGONIS_NOTIFY_MIN` | `urgent` | seuil des alertes : `urgent`, `haute`, `moyenne` |
+| `ARGONIS_AUTO_UPDATE` | `false` | installer seul les nouvelles versions officielles |
 | `ARGONIS_DASHBOARD_URL` | vide | lien ajouté aux alertes |
 | `ARGONIS_KEV_URL` | miroir GitHub de la CISA | catalogue KEV ; `off` pour désactiver |
 | `ARGONIS_EPSS_URL` | `https://api.first.org/data/v1/epss` | scores EPSS ; `off` pour désactiver |
@@ -237,7 +238,26 @@ Niveaux : **urgent** à partir de 70, **haute** à 50, **moyenne** à 30, **bass
 
 Le catalogue KEV (lu sur le [miroir GitHub officiel de la CISA](https://github.com/cisagov/kev-data)) et les scores EPSS des CVE présentes sont actualisés une fois par jour par le collecteur. Une source injoignable est signalée dans le dashboard sans bloquer l'analyse.
 
-**Alertes** : l'assistant (`sudo argonis setup`) demande où les envoyer et envoie un message de test. À la main : `ARGONIS_WEBHOOKS` dans `/etc/argonis/collector.env`, puis `sudo systemctl restart argonis-collector` et `sudo argonis notify test`. Après chaque analyse, chaque destination reçoit **un seul message** listant les nouvelles failles au-dessus du seuil (10 au plus, puis « et N autres »). Une faille n'est signalée qu'une fois par destination, sauf si sa priorité monte d'un niveau (par exemple quand elle entre dans le catalogue KEV). Une destination en panne est réessayée à l'analyse suivante.
+**Alertes** : l'assistant (`sudo argonis setup`) demande où les envoyer et envoie un message de test. Elles se règlent ensuite depuis le dashboard (onglet **Paramètres → Alertes**) ou l'application desktop, sans redémarrer ; `ARGONIS_WEBHOOKS` dans `/etc/argonis/collector.env` reste possible et les destinations ajoutées dans le dashboard s'y additionnent. `sudo argonis notify test` envoie un message d'essai. Après chaque analyse, chaque destination reçoit **un message par faille nouvelle** au-dessus du seuil (10 au plus, puis « et N autres ») :
+
+```
+ARGONIS [9.8/10] #RCE - perso / blog
+Exécution de code à distance dans le module X
+https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)
+```
+
+- `[9.8/10]` : score CVSS de la faille (`?` s'il n'existe pas).
+- `#TAG` : l'impact. `#RCE` perte de contrôle du projet, `#TAKEOVER` prise de contrôle (contournement d'authentification, élévation de privilèges), `#CLIENT` attaque des clients du site (XSS, paquet malveillant, vol de session ou de cryptomonnaie), `#DB` base de données (injection), `#LEAK` fuite de données, `#CORRUPTION` corruption (écriture de fichiers ou de mémoire), `#BLACKOUT` interruption de service (déni de service, plantage), `#VULN` sans catégorie identifiée. C'est une **heuristique sur le texte de la fiche** : elle titre et trie, elle n'écarte jamais une faille.
+- `projet` : la cible touchée (« projet / application » Coolify, sinon le nom du conteneur ou de l'hôte), `a, b +3` quand plusieurs.
+- Le lien ouvre la fiche du dashboard (versions touchées, version corrigée, où elle vous touche) ; sans `ARGONIS_DASHBOARD_URL` / adresse du dashboard dans les Paramètres, il pointe vers osv.dev.
+- `(statut)` : `alerte` annoncée sans CVE pour l'instant (avis de sécurité, paquet malveillant), `ouverte` CVE publiée sans correctif, `patchée` un correctif existe.
+
+Une faille n'est signalée qu'une fois par destination, sauf si sa priorité monte d'un niveau (par exemple quand elle entre dans le catalogue KEV). Une destination en panne est réessayée à l'analyse suivante. Le bruit (voir *Pertinence*) n'alerte pas.
+
+### Paramètres modifiables depuis le dashboard et l'application
+
+L'onglet **Paramètres** regroupe : **Alertes** (destinations, seuil, adresse des liens, message d'essai), **Connecteurs** (Coolify, OSV, KEV, EPSS et leur état), **Analyses** (fréquences), **Cluster** (machines, appareils, ajout d'une machine) et **Mises à jour** (installation automatique, journal des changements). Les variables d'environnement donnent les valeurs par défaut ; un réglage enregistré dans la base les remplace et chaque champ dit d'où vient sa valeur. Le collecteur relit les réglages toutes les 10 secondes : aucun redémarrage. Les secrets (adresses d'alerte, jeton Coolify) ne sont jamais réaffichés, ni dans le dashboard ni dans l'API ; un champ secret laissé vide reste inchangé, et « valeur du serveur » revient à l'environnement. Le mot de passe du dashboard, l'écoute réseau, le socket Docker et les certificats restent réservés à l'environnement. Avec `ARGONIS_AUTO_UPDATE=true` (ou le réglage correspondant), le collecteur installe de lui-même la dernière release officielle, une seule tentative par version.
+
 
 ## Suivre les failles
 

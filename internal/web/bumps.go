@@ -8,6 +8,7 @@ import (
 )
 
 type bumpsData struct {
+	Tab     string
 	Version string
 	Bumps   []store.Bump
 	Groups  []bumpGroup
@@ -30,7 +31,7 @@ func (s *Server) bumpsPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := bumpsData{Version: s.Version, Bumps: bs, Ignored: withIgnored}
+	d := bumpsData{Tab: "bumps", Version: s.Version, Bumps: bs, Ignored: withIgnored}
 	at, _ := s.Store.Meta(ctx, store.MetaBumpCheckedAt)
 	d.Checked, _ = time.Parse(time.RFC3339, at)
 	d.State, _ = s.Store.Meta(ctx, store.MetaBumpState)

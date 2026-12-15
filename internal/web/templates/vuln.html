@@ -1,8 +1,10 @@
 {{define "title"}}{{.Vuln.ID}}{{end}}
 {{define "content"}}
-<p><a href="/">← Vue d'ensemble</a></p>
+<p><a href="/failles">← Failles</a></p>
 {{with .Vuln}}
 <h1>{{.ID}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} {{score .Score}}{{end}}</span></h1>
+<p class="vuln-badges"><span class="tag tag-imp tag-imp-{{lower $.Impact.Code}}">#{{$.Impact.Code}}</span> <span class="state state-{{$.Status}}">{{$.Status}}</span>
+  <span class="muted small">{{$.Impact.Label}}</span></p>
 {{if .Summary}}<p class="lead">{{.Summary}}</p>{{end}}
 <dl class="facts">
   {{if .CVEs}}<dt>CVE</dt><dd>{{range .CVEs}}<a href="https://nvd.nist.gov/vuln/detail/{{pathEsc .}}" rel="noreferrer noopener" target="_blank">{{.}}</a> {{end}}</dd>{{end}}
@@ -12,6 +14,12 @@
 </dl>
 {{if .Details}}<h2>Description</h2><pre class="details">{{.Details}}</pre>{{end}}
 {{end}}
+{{if .Affected}}<h2>Versions touchées</h2>
+<div class="scroll"><table class="targets"><thead><tr><th>Paquet</th><th>Versions touchées</th><th>Corrigé en</th></tr></thead><tbody>
+{{range .Affected}}<tr><td><code>{{.Name}}</code><div class="muted small">{{.Ecosystem}}</div></td>
+  <td>{{range .Ranges}}<div>{{.}}</div>{{end}}{{if .Versions}}<details class="small"><summary>{{len .Versions}} version(s) listée(s)</summary>{{join .Versions ", "}}{{if .MoreVers}} … et {{.MoreVers}} autres{{end}}</details>{{end}}</td>
+  <td>{{range .Fixed}}<code class="fix">{{.}}</code> {{else}}<span class="muted">pas encore</span>{{end}}</td></tr>{{end}}
+</tbody></table></div>{{end}}
 <h2>Où elle vous touche</h2>
 {{template "findings" .}}
 {{with .Vuln.References}}<h2>Références</h2><ul class="refs">{{range .}}<li><a href="{{safeURL .}}" rel="noreferrer noopener" target="_blank">{{.}}</a></li>{{end}}</ul>{{end}}

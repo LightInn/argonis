@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/store"
@@ -86,6 +87,22 @@ type Summary struct {
 	LastScan    *Scan     `json:"last_scan,omitempty"`
 	Nodes       []Node    `json:"nodes"`
 	Targets     []Target  `json:"targets"`
+	New24h      int       `json:"new_24h"`   // failles pertinentes distinctes apparues depuis 24 h
+	New7d       int       `json:"new_7d"`    // ... depuis 7 jours
+	TopRisks    []Risk    `json:"top_risks"` // cibles les plus menacées, de la pire à la moins grave
+}
+
+// Risk résume les failles pertinentes d'une cible.
+type Risk struct {
+	TargetID    string `json:"target_id"`
+	Name        string `json:"name"`
+	Project     string `json:"project,omitempty"`
+	Node        string `json:"node"`
+	Urgent      int    `json:"urgent"`
+	KEV         int    `json:"kev"`
+	Total       int    `json:"relevant"`
+	MaxPriority int    `json:"max_priority"`
+	Exposed     bool   `json:"exposed"`
 }
 
 // Finding est une faille sur un paquet d'une cible.
@@ -119,6 +136,10 @@ type Finding struct {
 	// Pertinence : la faille est-elle réellement atteignable ici ? (voir docs/api.md)
 	Relevance string   `json:"relevance"`         // relevant, unlikely, unused
 	Reasons   []Reason `json:"relevance_reasons"` // pourquoi, avec la base de chaque raison
+	// Impact : RCE, TAKEOVER, CLIENT, DB, LEAK, CORRUPTION, BLACKOUT ou VULN (voir docs/api.md).
+	Impact string `json:"impact"`
+	// AlertStatus : alerte (pas de CVE), ouverte (CVE sans correctif) ou patchée (correctif publié).
+	AlertStatus string `json:"alert_status"`
 }
 
 // Reason explique un niveau de pertinence. Basis vaut detected (fait observé) ou assumed (hypothèse).
@@ -194,7 +215,29 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 		}
 		out.Targets = append(out.Targets, tt)
 	}
+	fs, err := st.Findings(ctx, store.FindingFilter{Relevance: relevance.Relevant, Limit: 5000})
+	if err != nil {
+		return Summary{}, err
+	}
+	out.New24h = len(distinct(store.NewSince(fs, now.Add(-24*time.Hour))))
+	out.New7d = len(distinct(store.NewSince(fs, now.Add(-7*24*time.Hour))))
+	out.TopRisks = []Risk{}
+	for _, r := range store.RiskRanking(fs) {
+		if len(out.TopRisks) == 5 {
+			break
+		}
+		out.TopRisks = append(out.TopRisks, Risk{TargetID: r.ID, Name: r.Name, Project: r.Project, Node: r.Node, Urgent: r.Urgent,
+			KEV: r.KEV, Total: r.Total, MaxPriority: r.Max, Exposed: r.Exposed})
+	}
 	return out, nil
+}
+
+func distinct(fs []store.Finding) map[string]bool {
+	m := map[string]bool{}
+	for _, f := range fs {
+		m[f.VulnID] = true
+	}
+	return m
 }
 
 // FindingsOf convertit des constats au format de l'API.
@@ -206,7 +249,7 @@ func FindingsOf(fs []store.Finding) []Finding {
 			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
 			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed,
 			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,
-			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons)})
+			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed)})
 	}
 	return out
 }

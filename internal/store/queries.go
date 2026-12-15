@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/relevance"
 )
 
@@ -265,6 +266,7 @@ type Finding struct {
 	Origin    string             // own ou used (voir origin.go)
 	Relevance string             // pertinente, probablement non atteignable ou non utilisée (voir internal/relevance)
 	Reasons   []relevance.Reason // pourquoi
+	Impact    string             // catégorie d'impact : RCE, TAKEOVER, CLIENT, DB, LEAK, CORRUPTION, BLACKOUT, VULN (voir internal/impact)
 }
 
 // RelevanceLabel renvoie le libellé du niveau de pertinence.
@@ -298,6 +300,7 @@ type FindingFilter struct {
 	// Relevance restreint par pertinence : "" (tous), "relevant", "noise" (non atteignables
 	// ou non utilisés), "unlikely" ou "unused".
 	Relevance string
+	Since     time.Time // constats apparus après cette date (zéro : tous)
 	Limit     int
 }
 
@@ -368,7 +371,8 @@ WHERE ` + strings.Join(where, " AND ") + `
 GROUP BY t.id, p.ecosystem, p.name, p.version, v.id
 )) ` + outer + `
 ORDER BY priority DESC, score DESC, first_seen DESC, tname, pname`
-	want := f.Relevance
+	want, since := f.Relevance, f.Since
+	impacts := map[string]impact.Tag{}
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -408,9 +412,15 @@ ORDER BY priority DESC, score DESC, first_seen DESC, tname, pname`
 			Facts: relevance.PkgFacts{DevOnly: dev == 1, LayerCmd: layerCmd, Reach: reach == 1, Linked: splitLines(linked)},
 		})
 		f.Relevance, f.Reasons = res.Level, res.Reasons
-		if !f.matches(want) {
+		if !f.matches(want) || (!since.IsZero() && f.FirstSeen.Before(since)) {
 			continue
 		}
+		tag, ok := impacts[f.VulnID]
+		if !ok {
+			tag = impact.Classify(f.VulnID, f.Summary, details)
+			impacts[f.VulnID] = tag
+		}
+		f.Impact = tag.Code
 		out = append(out, f)
 	}
 	if err := rows.Err(); err != nil {

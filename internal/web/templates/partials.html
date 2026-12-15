@@ -30,19 +30,19 @@
 </div>{{end}}
 
 {{define "priority"}}<div class="priority-bar">
-  <a class="prio-card{{if .UrgentRelevant}} hot{{end}}" href="/?priority=urgent#findings"><b>{{.UrgentRelevant}}</b><span>à traiter en urgence</span></a>
-  <a class="prio-card{{if .Exploited}} hot{{end}}" href="/?kev=1#findings"><b>{{.Exploited}}</b><span>exploitées en vrai (KEV)</span></a>
-  <p class="muted small">{{if .Noise}}<a href="/?relevance=noise#findings">{{.Noise}} faille(s) masquée(s)</a> : probablement non atteignables ou non utilisées, avec leur raison{{if gt .Urgent .UrgentRelevant}} (dont {{sub .Urgent .UrgentRelevant}} jugées urgentes sur la seule gravité){{end}}. {{end}}{{if .Dismissed}}<a href="/?dismissed=1#findings">{{.Dismissed}} écartée(s)</a> (faux positifs, risques acceptés, reports). {{end}}Priorité = gravité CVSS, exploitation connue (KEV), probabilité d'exploitation (EPSS) et exposition.
+  <a class="prio-card{{if .UrgentRelevant}} hot{{end}}" href="/failles?priority=urgent#findings"><b>{{.UrgentRelevant}}</b><span>à traiter en urgence</span></a>
+  <a class="prio-card{{if .Exploited}} hot{{end}}" href="/failles?kev=1#findings"><b>{{.Exploited}}</b><span>exploitées en vrai (KEV)</span></a>
+  <p class="muted small">{{if .Noise}}<a href="/failles?relevance=noise#findings">{{.Noise}} faille(s) masquée(s)</a> : probablement non atteignables ou non utilisées, avec leur raison{{if gt .Urgent .UrgentRelevant}} (dont {{sub .Urgent .UrgentRelevant}} jugées urgentes sur la seule gravité){{end}}. {{end}}{{if .Dismissed}}<a href="/failles?dismissed=1#findings">{{.Dismissed}} écartée(s)</a> (faux positifs, risques acceptés, reports). {{end}}Priorité = gravité CVSS, exploitation connue (KEV), probabilité d'exploitation (EPSS) et exposition.
   {{range $name := feedNames}}{{$f := index $.Feeds $name}}{{if not $f.FetchedAt.IsZero}}{{upper $name}} à jour {{ago $f.FetchedAt}}{{else}}{{upper $name}} pas encore chargé{{end}}{{if $f.Error}} (<span class="err-text" title="{{$f.Error}}">dernier essai en échec</span>){{end}}. {{end}}</p>
 </div>{{end}}
 
 {{define "counts"}}<div class="counts">
-  <a class="count sev-critical" href="/?severity=CRITICAL#findings"><b>{{.Critical}}</b><span>critiques</span></a>
-  <a class="count sev-high" href="/?severity=HIGH#findings"><b>{{.High}}</b><span>hautes</span></a>
-  <a class="count sev-medium" href="/?severity=MEDIUM#findings"><b>{{.Medium}}</b><span>moyennes</span></a>
-  <a class="count sev-low" href="/?severity=LOW#findings"><b>{{.Low}}</b><span>basses</span></a>
-  <a class="count sev-unknown" href="/?severity=UNKNOWN#findings"><b>{{.Unknown}}</b><span>non notées</span></a>
-  <a class="count fixable" href="/?fixable=1#findings"><b>{{.Fixable}}</b><span>avec correctif</span></a>
+  <a class="count sev-critical" href="/failles?severity=CRITICAL#findings"><b>{{.Critical}}</b><span>critiques</span></a>
+  <a class="count sev-high" href="/failles?severity=HIGH#findings"><b>{{.High}}</b><span>hautes</span></a>
+  <a class="count sev-medium" href="/failles?severity=MEDIUM#findings"><b>{{.Medium}}</b><span>moyennes</span></a>
+  <a class="count sev-low" href="/failles?severity=LOW#findings"><b>{{.Low}}</b><span>basses</span></a>
+  <a class="count sev-unknown" href="/failles?severity=UNKNOWN#findings"><b>{{.Unknown}}</b><span>non notées</span></a>
+  <a class="count fixable" href="/failles?fixable=1#findings"><b>{{.Fixable}}</b><span>avec correctif</span></a>
 </div>{{end}}
 
 {{define "tpills"}}{{template "pills" .Relevant}}{{if .Noise}}<span class="muted small" title="Probablement non atteignables ou non utilisées">+{{.Noise}} masquées</span>{{end}}{{end}}
@@ -52,6 +52,7 @@
 {{define "filters"}}<form class="filters" hx-get="/findings" hx-target="#findings-table" hx-swap="outerHTML"
   hx-trigger="change, input from:#q delay:300ms, submit" hx-push-url="false">
   {{if .Filter.TargetID}}<input type="hidden" name="target" value="{{.Filter.TargetID}}">{{end}}
+  {{if not .Filter.Since.IsZero}}<input type="hidden" name="since" value="{{sinceDays .Filter.Since}}">{{end}}
   <input id="q" type="search" name="q" value="{{.Filter.Query}}" placeholder="CVE, paquet, résumé…">
   <select name="severity">
     <option value="">Toutes sévérités</option>
@@ -113,7 +114,7 @@
   <td><span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} {{score .Score}}{{end}}</span></td>
   <td><a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
       {{if isNew .FirstSeen $now}}<span class="new">nouveau</span>{{end}}
-      <div class="tags">{{if .KEV}}<span class="tag tag-kev" title="Catalogue KEV de la CISA : exploitée en conditions réelles">exploitée{{if .Ransomware}} · rançongiciels{{end}}</span>{{end}}
+      <div class="tags">{{if ne .Impact "VULN"}}<span class="tag tag-imp tag-imp-{{lower .Impact}}" title="{{impactLabel .Impact}}">#{{.Impact}}</span>{{end}}{{if .KEV}}<span class="tag tag-kev" title="Catalogue KEV de la CISA : exploitée en conditions réelles">exploitée{{if .Ransomware}} · rançongiciels{{end}}</span>{{end}}
       {{if ge .EPSS 0.01}}<span class="tag" title="EPSS : probabilité d'exploitation dans les 30 jours">EPSS {{percent .EPSS}}</span>{{end}}
       {{if .Exposed}}<span class="tag tag-exposed" title="Port publié ou domaine Coolify">exposée</span>{{end}}</div>
       <div class="summary">{{.Summary}}</div>

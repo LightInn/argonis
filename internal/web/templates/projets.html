@@ -1,0 +1,27 @@
+{{define "title"}}Projets{{end}}
+{{define "content"}}
+<h1>Projets</h1>
+<p class="muted small">Une ligne par cible surveillée (hôte, application Coolify, conteneur), avec ses failles pertinentes. {{len .Overview.Targets}} cibles · {{.Overview.Packages}} paquets inventoriés.</p>
+{{range .Groups}}
+<h3>{{.Title}}</h3>
+<div class="scroll"><table class="targets">
+<thead><tr><th>Nom</th><th>Machine</th><th>Image / système</th><th>État</th><th>Paquets</th><th>Failles</th></tr></thead>
+<tbody>
+{{range .Targets}}
+<tr>
+  <td><a href="/targets/{{pathEsc .ID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</a>
+    {{if .CoolifyProject}}<div class="muted small">{{.CoolifyProject}}</div>{{end}}
+    {{if eq .Origin "used"}}<div class="muted small" title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">utilisé tel quel</div>{{end}}
+    {{if .PublicPorts}}<div class="exposed small" title="ports publiés sur l'hôte">exposé : {{join .PublicPorts ", "}}</div>{{end}}</td>
+  <td class="small">{{.Node}}</td>
+  <td>{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{end}}
+    {{if .SourceError}}<div class="err-text small" title="{{.SourceError}}">inventaire en échec</div>{{end}}</td>
+  <td>{{.State}}</td>
+  <td>{{.Packages}}</td>
+  <td>{{template "tpills" .}}</td>
+</tr>
+{{end}}
+</tbody>
+</table></div>
+{{else}}<p class="empty">Aucune cible : lancez une analyse depuis la vue d'ensemble.</p>{{end}}
+{{end}}

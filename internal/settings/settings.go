@@ -1,0 +1,451 @@
+// Package settings gère les réglages modifiables depuis le dashboard et l'application
+// desktop. Les variables d'environnement (ARGONIS_*) donnent les valeurs par défaut ;
+// un réglage enregistré dans la base les remplace, et le collecteur le relit à chaque
+// tour, sans redémarrage. Les champs sont décrits une seule fois (Fields) : le
+// dashboard et l'API en tirent leurs formulaires, validations et libellés.
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/notify"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// MetaKey est la clé de la table meta où les réglages sont enregistrés (JSON).
+const MetaKey = "settings"
+
+// MetaView est la clé où le collecteur publie les réglages effectifs (sans secret), pour le dashboard.
+const MetaView = "settings_view"
+
+// Groupes (onglets de la page Paramètres).
+const (
+	GroupAlerts     = "alerts"
+	GroupConnectors = "connectors"
+	GroupScan       = "scan"
+	GroupUpdates    = "updates"
+)
+
+// Groups décrit les groupes, dans l'ordre d'affichage.
+var Groups = []Group{
+	{GroupAlerts, "Alertes", "Où et quand Argonis prévient."},
+	{GroupConnectors, "Connecteurs", "Sources de données : Coolify, OSV, KEV, EPSS."},
+	{GroupScan, "Analyses", "Fréquence des inventaires et des corrélations."},
+	{GroupUpdates, "Mises à jour", "Installation automatique des nouvelles versions."},
+}
+
+// Group est un groupe de réglages.
+type Group struct{ ID, Label, Help string }
+
+// Types de champ.
+const (
+	Text     = "text"
+	Secret   = "secret" // jamais renvoyé en clair
+	Bool     = "bool"
+	Duration = "duration"
+	Select   = "select"
+	List     = "list" // une valeur par ligne
+)
+
+// Field décrit un réglage.
+type Field struct {
+	Key     string   `json:"key"`
+	Group   string   `json:"group"`
+	Label   string   `json:"label"`
+	Help    string   `json:"help,omitempty"`
+	Kind    string   `json:"kind"`
+	Options []string `json:"options,omitempty"`
+	Secret  bool     `json:"secret,omitempty"` // la valeur est masquée en lecture (Secret ou List d'adresses)
+	Default string   `json:"default,omitempty"`
+}
+
+// Fields liste tous les réglages.
+var Fields = []Field{
+	{Key: "alerts.webhooks", Group: GroupAlerts, Label: "Destinations des alertes", Kind: List, Secret: true,
+		Help: "Une adresse par ligne : Discord, Slack, ntfy ou JSON. Préfixe facultatif discord: slack: ntfy: json:. Les adresses contiennent un secret : elles ne sont jamais réaffichées."},
+	{Key: "alerts.min", Group: GroupAlerts, Label: "Seuil d'alerte", Kind: Select, Options: []string{"urgent", "haute", "moyenne"},
+		Help: "Niveau de priorité minimal pour qu'une faille déclenche une alerte."},
+	{Key: "alerts.dashboard_url", Group: GroupAlerts, Label: "Adresse du dashboard", Kind: Text,
+		Help: "Base des liens mis dans les alertes (https://argonis.exemple.fr). Sans elle, le lien pointe vers osv.dev."},
+
+	{Key: "connectors.coolify_url", Group: GroupConnectors, Label: "Coolify : adresse", Kind: Text, Help: "Vide : pas de Coolify."},
+	{Key: "connectors.coolify_token", Group: GroupConnectors, Label: "Coolify : jeton d'API", Kind: Secret, Secret: true, Help: "Jeton en lecture seule."},
+	{Key: "connectors.osv_url", Group: GroupConnectors, Label: "OSV : adresse de l'API", Kind: Text},
+	{Key: "connectors.kev", Group: GroupConnectors, Label: "Catalogue KEV (CISA)", Kind: Bool, Help: "Failles activement exploitées."},
+	{Key: "connectors.epss", Group: GroupConnectors, Label: "Scores EPSS", Kind: Bool, Help: "Probabilité d'exploitation à 30 jours."},
+
+	{Key: "scan.interval", Group: GroupScan, Label: "Inventaire complet", Kind: Duration, Help: "Par exemple 1h, 30m. Au moins 1 minute."},
+	{Key: "scan.match_interval", Group: GroupScan, Label: "Nouvelle corrélation OSV", Kind: Duration, Help: "Sans nouvel inventaire. Au moins 1 minute."},
+
+	{Key: "updates.auto", Group: GroupUpdates, Label: "Installer automatiquement les nouvelles versions", Kind: Bool,
+		Help: "Le collecteur installe la dernière release dès qu'elle est publiée, puis redémarre. Les secondaires suivent le principal."},
+}
+
+// Field renvoie la description d'un réglage.
+func Lookup(key string) (Field, bool) {
+	for _, f := range Fields {
+		if f.Key == key {
+			return f, true
+		}
+	}
+	return Field{}, false
+}
+
+// Values est l'ensemble des réglages enregistrés (clé -> valeur texte).
+// Un réglage absent garde la valeur de l'environnement.
+type Values map[string]string
+
+// Load lit les réglages enregistrés.
+func Load(ctx context.Context, st *store.Store) (Values, error) {
+	raw, err := st.Meta(ctx, MetaKey)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(raw), nil
+}
+
+// Parse décode le JSON enregistré ; un contenu illisible donne des réglages vides.
+func Parse(raw string) Values {
+	v := Values{}
+	if raw == "" {
+		return v
+	}
+	_ = json.Unmarshal([]byte(raw), &v)
+	return v
+}
+
+// Encode sérialise les réglages de façon stable.
+func (v Values) Encode() string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// Change est une modification demandée : Set remplace, Clear revient à la valeur
+// de l'environnement.
+//
+// Les destinations d'alerte s'additionnent à celles de l'environnement : Append en ajoute
+// une, Drop retire celles dont on donne la position (Hosts[].index), Set remplace
+// la liste enregistrée.
+type Change struct {
+	Set    map[string]string `json:"set,omitempty"`
+	Clear  []string          `json:"clear,omitempty"`
+	Append map[string]string `json:"append,omitempty"`
+	Drop   map[string][]int  `json:"drop,omitempty"`
+}
+
+// Apply valide puis enregistre les modifications. Une erreur de validation n'enregistre rien.
+func Apply(ctx context.Context, st *store.Store, base config.Config, c Change) (Values, error) {
+	cur, err := Load(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	next := Values{}
+	for k, v := range cur {
+		next[k] = v
+	}
+	for _, k := range c.Clear {
+		if _, ok := Lookup(k); !ok {
+			return nil, fmt.Errorf("réglage inconnu : %q", k)
+		}
+		delete(next, k)
+	}
+	for k, v := range c.Append {
+		f, ok := Lookup(k)
+		if !ok || f.Kind != List {
+			return nil, fmt.Errorf("réglage non extensible : %q", k)
+		}
+		nv, err := Validate(f, strings.TrimSpace(next[k]+"\n"+v))
+		if err != nil {
+			return nil, fmt.Errorf("%s : %w", f.Label, err)
+		}
+		next[k] = nv
+	}
+	for k, idx := range c.Drop {
+		f, ok := Lookup(k)
+		if !ok || f.Kind != List {
+			return nil, fmt.Errorf("réglage non extensible : %q", k)
+		}
+		var keep []string
+		for i, line := range splitLines(next[k]) {
+			if !slices.Contains(idx, i) {
+				keep = append(keep, line)
+			}
+		}
+		if len(keep) == 0 {
+			delete(next, k)
+		} else {
+			next[k] = strings.Join(keep, "\n")
+		}
+	}
+	for k, v := range c.Set {
+		f, ok := Lookup(k)
+		if !ok {
+			return nil, fmt.Errorf("réglage inconnu : %q", k)
+		}
+		nv, err := Validate(f, v)
+		if err != nil {
+			return nil, fmt.Errorf("%s : %w", f.Label, err)
+		}
+		next[k] = nv
+	}
+	// Les réglages ensemble doivent rester cohérents.
+	if _, err := Effective(base, next); err != nil {
+		return nil, err
+	}
+	if err := st.SetMeta(ctx, MetaKey, next.Encode()); err != nil {
+		return nil, err
+	}
+	_ = st.SetMeta(ctx, MetaKey+"_at", time.Now().UTC().Format(time.RFC3339))
+	return next, nil
+}
+
+// Validate contrôle et normalise la valeur d'un champ.
+func Validate(f Field, v string) (string, error) {
+	v = strings.TrimSpace(v)
+	switch f.Kind {
+	case Bool:
+		switch strings.ToLower(v) {
+		case "true", "1", "on", "oui":
+			return "true", nil
+		case "false", "0", "off", "non", "":
+			return "false", nil
+		}
+		return "", errors.New("oui ou non attendu")
+	case Duration:
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return "", errors.New("durée illisible (exemples : 30m, 1h)")
+		}
+		if d < time.Minute {
+			return "", errors.New("au moins 1 minute")
+		}
+		return d.String(), nil
+	case Select:
+		for _, o := range f.Options {
+			if v == o {
+				return v, nil
+			}
+		}
+		return "", fmt.Errorf("valeur parmi %s", strings.Join(f.Options, ", "))
+	case List:
+		if f.Key == "alerts.webhooks" {
+			hooks, err := notify.ParseHooks(v)
+			if err != nil {
+				return "", err
+			}
+			lines := make([]string, len(hooks))
+			for i, h := range hooks {
+				lines[i] = h.Kind + ":" + h.URL
+			}
+			return strings.Join(lines, "\n"), nil
+		}
+		return v, nil
+	}
+	if strings.HasSuffix(f.Key, "_url") && v != "" {
+		u, err := url.Parse(v)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return "", errors.New("adresse http(s) attendue")
+		}
+		return strings.TrimRight(v, "/"), nil
+	}
+	if len(v) > 4096 {
+		return "", errors.New("trop long")
+	}
+	return v, nil
+}
+
+// Effective superpose les réglages enregistrés à la configuration de l'environnement.
+func Effective(base config.Config, v Values) (config.Config, error) {
+	c := base
+	if s, ok := v["alerts.webhooks"]; ok && s != "" {
+		c.Webhooks = strings.TrimSpace(base.Webhooks + "\n" + s)
+	}
+	if s, ok := v["alerts.min"]; ok {
+		c.NotifyMin = s
+	}
+	if s, ok := v["alerts.dashboard_url"]; ok {
+		c.DashboardURL = s
+	}
+	if s, ok := v["connectors.coolify_url"]; ok {
+		c.CoolifyURL = s
+	}
+	if s, ok := v["connectors.coolify_token"]; ok {
+		c.CoolifyToken = s
+	}
+	if s, ok := v["connectors.osv_url"]; ok && s != "" {
+		c.OSVURL = s
+	}
+	if s, ok := v["connectors.kev"]; ok {
+		c.KEVURL = offIf(s)
+	}
+	if s, ok := v["connectors.epss"]; ok {
+		c.EPSSURL = offIf(s)
+	}
+	for key, dst := range map[string]*time.Duration{"scan.interval": &c.ScanInterval, "scan.match_interval": &c.MatchInterval} {
+		if s, ok := v[key]; ok {
+			d, err := time.ParseDuration(s)
+			if err != nil || d < time.Minute {
+				return c, fmt.Errorf("%s : durée invalide", key)
+			}
+			*dst = d
+		}
+	}
+	if s, ok := v["updates.auto"]; ok {
+		c.AutoUpdate = s == "true"
+	}
+	if (c.CoolifyURL == "") != (c.CoolifyToken == "") {
+		return c, errors.New("Coolify : l'adresse et le jeton vont ensemble")
+	}
+	if _, err := notify.ParseHooks(c.Webhooks); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+func offIf(s string) string {
+	if s == "true" {
+		return ""
+	}
+	return "off"
+}
+
+// Current est la valeur d'un champ telle que l'affiche l'interface.
+type Current struct {
+	Field
+	Value  string `json:"value,omitempty"` // vide pour un secret
+	Set    bool   `json:"set"`             // une valeur est définie (secret compris)
+	Source string `json:"source"`          // "réglage" ou "environnement"
+	Hint   string `json:"hint,omitempty"`  // aperçu masqué d'un secret
+	Hosts  []Hook `json:"hosts,omitempty"` // destinations d'alerte, sans leur secret
+}
+
+// Hook est une destination d'alerte telle qu'affichée, sans son secret.
+type Hook struct {
+	Kind    string `json:"kind"`
+	Host    string `json:"host"`
+	Managed bool   `json:"managed,omitempty"` // fixée par l'environnement du serveur, non modifiable ici
+	Index   int    `json:"index"`             // position dans la liste enregistrée (pour Drop)
+}
+
+func splitLines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func hooksOf(s string, managed bool) []Hook {
+	var out []Hook
+	for i, l := range splitLines(s) {
+		hs, _ := notify.ParseHooks(l)
+		for _, h := range hs {
+			u, _ := url.Parse(h.URL)
+			out = append(out, Hook{Kind: h.Kind, Host: u.Host, Managed: managed, Index: i})
+		}
+	}
+	return out
+}
+
+// View présente tous les réglages avec leur valeur effective, sans jamais révéler un secret.
+func View(base config.Config, v Values) []Current {
+	eff, _ := Effective(base, v)
+	out := make([]Current, 0, len(Fields))
+	for _, f := range Fields {
+		c := Current{Field: f, Source: "environnement"}
+		if _, ok := v[f.Key]; ok {
+			c.Source = "réglage"
+		}
+		c.Value = valueOf(f.Key, eff)
+		switch f.Key {
+		case "alerts.webhooks":
+			c.Hosts = append(hooksOf(base.Webhooks, true), hooksOf(v[f.Key], false)...)
+			c.Set = len(c.Hosts) > 0
+			c.Value = ""
+		case "connectors.coolify_token":
+			c.Set = c.Value != ""
+			c.Value = ""
+		default:
+			c.Set = c.Value != ""
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func valueOf(key string, c config.Config) string {
+	switch key {
+	case "alerts.webhooks":
+		return c.Webhooks
+	case "alerts.min":
+		return c.NotifyMin
+	case "alerts.dashboard_url":
+		return c.DashboardURL
+	case "connectors.coolify_url":
+		return c.CoolifyURL
+	case "connectors.coolify_token":
+		return c.CoolifyToken
+	case "connectors.osv_url":
+		return c.OSVURL
+	case "connectors.kev":
+		return fmt.Sprint(c.KEVURL != "off")
+	case "connectors.epss":
+		return fmt.Sprint(c.EPSSURL != "off")
+	case "scan.interval":
+		return c.ScanInterval.String()
+	case "scan.match_interval":
+		return c.MatchInterval.String()
+	case "updates.auto":
+		return fmt.Sprint(c.AutoUpdate)
+	}
+	return ""
+}
+
+// Merge complète la vue publiée par le collecteur (qui connaît l'environnement) avec les
+// réglages enregistrés depuis, pour que le dashboard montre tout de suite ce qui vient
+// d'être modifié, avant que le collecteur ait relu la base.
+func Merge(published []Current, stored Values) []Current {
+	own := View(config.Config{}, stored)
+	byKey := map[string]Current{}
+	for _, c := range own {
+		byKey[c.Key] = c
+	}
+	pub := map[string]Current{}
+	for _, c := range published {
+		pub[c.Key] = c
+	}
+	out := make([]Current, 0, len(Fields))
+	for _, f := range Fields {
+		cur, ok := pub[f.Key]
+		if !ok { // le collecteur n'a rien publié : valeurs par défaut du dashboard
+			cur = Current{Field: f, Source: "environnement"}
+		}
+		_, set := stored[f.Key]
+		switch {
+		case f.Key == "alerts.webhooks":
+			var hosts []Hook
+			for _, h := range cur.Hosts {
+				if h.Managed {
+					hosts = append(hosts, h)
+				}
+			}
+			cur.Hosts = append(hosts, byKey[f.Key].Hosts...)
+			cur.Set = len(cur.Hosts) > 0
+		case set:
+			cur = byKey[f.Key]
+			cur.Source = "réglage"
+		}
+		out = append(out, cur)
+	}
+	return out
+}

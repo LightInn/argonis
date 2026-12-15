@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/relevance"
@@ -39,6 +41,7 @@ type Server struct {
 	API      APIInfo
 	// NoSelfUpdate masque la mise à jour par le dashboard (déploiement géré par Flux, Helm…).
 	NoSelfUpdate bool
+	Fallback     config.Config // réglages par défaut affichés tant que le collecteur n'a rien publié
 
 	pages map[string]*template.Template
 }
@@ -76,7 +79,7 @@ func placeholder(url string) bool { return strings.Contains(url, "ADRESSE-DU-PRI
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
-	for _, page := range []string{"index", "target", "vuln", "bumps"} {
+	for _, page := range []string{"index", "projets", "failles", "settings", "target", "vuln", "bumps"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -98,7 +101,13 @@ func (s *Server) Handler() http.Handler {
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheStatic(http.FileServerFS(static))))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
-	mux.HandleFunc("GET /{$}", s.index)
+	mux.HandleFunc("GET /{$}", s.overview)
+	mux.HandleFunc("GET /projets", s.projets)
+	mux.HandleFunc("GET /failles", s.failles)
+	mux.HandleFunc("GET /parametres", s.settingsPage)
+	mux.HandleFunc("GET /parametres/panel", s.settingsPanelGet)
+	mux.HandleFunc("POST /parametres", s.saveSettings)
+	mux.HandleFunc("POST /parametres/destinations/{action}", s.webhookAction)
 	mux.HandleFunc("GET /findings", s.findings)
 	mux.HandleFunc("GET /status", s.status)
 	mux.HandleFunc("POST /scan", s.requestScan)
@@ -399,6 +408,9 @@ func filterFrom(q url.Values) store.FindingFilter {
 		Relevance:   relevanceParam(q.Get("relevance")),
 		Limit:       300,
 	}
+	if d, err := strconv.Atoi(q.Get("since")); err == nil && d > 0 && d <= 365 {
+		f.Since = time.Now().AddDate(0, 0, -d)
+	}
 	if store.MinPriority(f.Priority) == 0 {
 		f.Priority = ""
 	}
@@ -420,49 +432,6 @@ func relevanceParam(v string) string {
 	return relevance.Relevant
 }
 
-func (s *Server) index(w http.ResponseWriter, r *http.Request) {
-	ov, err := s.Store.Overview(r.Context())
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	st, err := s.statusData(r)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	nodes, err := s.Store.Nodes(r.Context())
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	devs, err := s.devicesData(r)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	upd, err := s.updateData(r)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	f := filterFrom(r.URL.Query())
-	fs, err := s.Store.Findings(r.Context(), f)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	resolved, err := s.Store.ResolvedTriage(r.Context())
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.render(w, "index", "layout", indexData{Resolved: resolved,
-		Version: s.Version, Devices: devs, Nodes: nodes, Join: s.Join, Overview: ov, Status: st, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Groups: groupTargets(ov.Targets),
-		Filter: f, Findings: fs, Now: time.Now(),
-	})
-}
-
 type findingsData struct {
 	Filter   store.FindingFilter
 	Findings []store.Finding
@@ -480,6 +449,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 }
 
 type targetData struct {
+	Tab         string
 	Version     string
 	Criticality string
 	OriginSet   string // origine fixée à la main ("" : détection automatique)
@@ -513,11 +483,15 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "target", "layout", targetData{Version: s.Version, Criticality: crit, OriginSet: ov, Target: t, Filter: f, Findings: fs, Now: time.Now()})
+	s.render(w, "target", "layout", targetData{Tab: "projets", Version: s.Version, Criticality: crit, OriginSet: ov, Target: t, Filter: f, Findings: fs, Now: time.Now()})
 }
 
 type vulnData struct {
+	Tab      string
 	Version  string
+	Impact   impact.Tag
+	Status   string // alerte, ouverte, patchée
+	Affected []affectedPkg
 	Vuln     store.Vuln
 	Filter   store.FindingFilter
 	Findings []store.Finding
@@ -536,7 +510,20 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "vuln", "layout", vulnData{Version: s.Version, Vuln: v, Filter: f, Findings: fs, Now: time.Now()})
+	aff := affectedOf(v.Raw)
+	fixed := ""
+	for _, a := range aff {
+		if len(a.Fixed) > 0 {
+			fixed = a.Fixed[0]
+		}
+	}
+	for _, f := range fs {
+		if f.Fixed != "" {
+			fixed = f.Fixed
+		}
+	}
+	s.render(w, "vuln", "layout", vulnData{Tab: "failles", Version: s.Version, Vuln: v, Filter: f, Findings: fs, Now: time.Now(),
+		Impact: impact.Classify(v.ID, v.Summary, v.Details), Status: impact.Status(v.CVEs, fixed), Affected: aff})
 }
 
 // ---- Fonctions des gabarits ----
@@ -557,9 +544,19 @@ var funcs = template.FuncMap{
 	"isNoiseView": func(r string) bool { return r == "noise" || r == relevance.Unlikely || r == relevance.Unused },
 	"noiseGroups": noiseGroups,
 	"sub":         func(a, b int) int { return a - b },
-	"feedNames":   func() []string { return []string{"kev", "epss"} },
-	"upper":       strings.ToUpper,
-	"priorities":  func() []string { return []string{store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium} },
+	"lower":       strings.ToLower,
+	"impactLabel": func(code string) string {
+		for _, t := range impact.All {
+			if t.Code == code {
+				return t.Label
+			}
+		}
+		return ""
+	},
+	"sinceDays":  func(t time.Time) int { return int(time.Since(t).Hours()/24 + 0.5) },
+	"feedNames":  func() []string { return []string{"kev", "epss"} },
+	"upper":      strings.ToUpper,
+	"priorities": func() []string { return []string{store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium} },
 	"percent": func(f float64) string {
 		if f < 0.1 {
 			return strconv.FormatFloat(f*100, 'f', 1, 64) + " %"

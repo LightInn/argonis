@@ -2,11 +2,61 @@ package collector
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/notify"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/update"
 )
+
+// autoUpdate lance l'installation d'une nouvelle version publiée quand le réglage est actif.
+// Chaque version n'est tentée qu'une fois : un échec n'est pas répété en boucle, l'installation
+// manuelle reste possible depuis le dashboard.
+func (c *Collector) autoUpdate(ctx context.Context, latest string) {
+	if !c.AutoUpdate || c.UpdateStart == nil || latest == "" || !update.Official(c.Version) || !update.Newer(c.Version, latest) {
+		return
+	}
+	if tried, _ := c.Store.Meta(ctx, store.MetaUpdateAuto); tried == latest {
+		return
+	}
+	if st, _ := c.Store.Meta(ctx, store.MetaUpdateState); st == "running" {
+		return
+	}
+	_ = c.Store.SetMeta(ctx, store.MetaUpdateAuto, latest)
+	slog.Info("mise à jour automatique", "de", c.Version, "vers", latest)
+	_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "running")
+	_ = c.Store.SetMeta(ctx, store.MetaUpdateMessage, "")
+	if err := c.UpdateStart(ctx); err != nil {
+		slog.Error("mise à jour automatique", "erreur", err)
+		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "error")
+		_ = c.Store.SetMeta(ctx, store.MetaUpdateMessage, err.Error())
+	}
+}
+
+// testAlertTick envoie un message de test aux destinations quand le dashboard le demande.
+func (c *Collector) testAlertTick(ctx context.Context) {
+	req, err := c.Store.TakeMeta(ctx, store.MetaNotifyTest)
+	if err != nil || req == "" {
+		return
+	}
+	res := "aucune destination d'alerte configurée"
+	if n := c.Notifier; n != nil && len(n.Hooks) > 0 {
+		var errs []string
+		for _, h := range n.Hooks {
+			if err := n.Sender.Send(ctx, h, notify.Alert{Test: true, Link: n.Link}); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+		res = fmt.Sprintf("ok : %d destination(s)", len(n.Hooks))
+		if len(errs) > 0 {
+			res = "échec : " + strings.Join(errs, " ; ")
+		}
+	}
+	_ = c.Store.SetMeta(ctx, store.MetaNotifyTestRes, time.Now().UTC().Format(time.RFC3339)+"|"+res)
+}
 
 // UpdateCheckEvery est l'intervalle de vérification des nouvelles versions.
 const UpdateCheckEvery = 6 * time.Hour
@@ -16,8 +66,11 @@ const UpdateCheckEvery = 6 * time.Hour
 func (c *Collector) updateTick(ctx context.Context, lastCheck *time.Time) {
 	if c.UpdateCheck != nil && time.Since(*lastCheck) >= UpdateCheckEvery {
 		*lastCheck = time.Now()
-		if _, err := c.UpdateCheck(ctx); err != nil {
+		tag, err := c.UpdateCheck(ctx)
+		if err != nil {
 			slog.Warn("vérification de version", "erreur", err)
+		} else {
+			c.autoUpdate(ctx, tag)
 		}
 	}
 	req, err := c.Store.TakeMeta(ctx, store.MetaUpdateRequest)

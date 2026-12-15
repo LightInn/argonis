@@ -104,6 +104,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /devices/pair", s.pairDevice)
 	mux.HandleFunc("POST /devices/{id}/{action}", s.deviceAction)
 	mux.HandleFunc("GET /targets/{id}", s.target)
+	mux.HandleFunc("POST /targets/{id}/criticality", s.setCriticality)
+	mux.HandleFunc("POST /triage", s.setTriage)
 	mux.HandleFunc("GET /vulns/{id}", s.vuln)
 	return s.secure(mux)
 }
@@ -238,6 +240,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 // ---- Pages ----
 
 type indexData struct {
+	Resolved []store.Resolved
 	Version  string
 	Devices  devicesData
 	Nodes    []store.Node
@@ -286,6 +289,7 @@ func filterFrom(q url.Values) store.FindingFilter {
 		FixableOnly: q.Get("fixable") == "1",
 		KEVOnly:     q.Get("kev") == "1",
 		Priority:    q.Get("priority"),
+		Dismissed:   q.Get("dismissed") == "1",
 		Limit:       300,
 	}
 	if store.MinPriority(f.Priority) == 0 {
@@ -324,7 +328,12 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "index", "layout", indexData{
+	resolved, err := s.Store.ResolvedTriage(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "index", "layout", indexData{Resolved: resolved,
 		Version: s.Version, Devices: devs, Nodes: nodes, Join: s.Join, Overview: ov, Status: st, Groups: groupTargets(ov.Targets),
 		Filter: f, Findings: fs, Now: time.Now(),
 	})
@@ -347,11 +356,12 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 }
 
 type targetData struct {
-	Version  string
-	Target   store.TargetSummary
-	Filter   store.FindingFilter
-	Findings []store.Finding
-	Now      time.Time
+	Version     string
+	Criticality string
+	Target      store.TargetSummary
+	Filter      store.FindingFilter
+	Findings    []store.Finding
+	Now         time.Time
 }
 
 func (s *Server) target(w http.ResponseWriter, r *http.Request) {
@@ -368,7 +378,12 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "target", "layout", targetData{Version: s.Version, Target: t, Filter: f, Findings: fs, Now: time.Now()})
+	crit, err := s.Store.Criticality(r.Context(), t.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "target", "layout", targetData{Version: s.Version, Criticality: crit, Target: t, Filter: f, Findings: fs, Now: time.Now()})
 }
 
 type vulnData struct {
@@ -397,9 +412,13 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 // ---- Fonctions des gabarits ----
 
 var funcs = template.FuncMap{
-	"feedNames":  func() []string { return []string{"kev", "epss"} },
-	"upper":      strings.ToUpper,
-	"priorities": func() []string { return []string{store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium} },
+	"cell":          cellOf,
+	"criticalities": func() []string { return []string{store.CriticalityHigh, store.CriticalityNormal, store.CriticalityLow} },
+	"statusLabel":   store.StatusLabel,
+	"statuses":      func() []string { return store.Statuses },
+	"feedNames":     func() []string { return []string{"kev", "epss"} },
+	"upper":         strings.ToUpper,
+	"priorities":    func() []string { return []string{store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium} },
 	"percent": func(f float64) string {
 		if f < 0.1 {
 			return strconv.FormatFloat(f*100, 'f', 1, 64) + " %"

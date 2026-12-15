@@ -13,7 +13,9 @@ Cette version couvre les étapes 1, 3, 4 et 5 de la feuille de route, plus la pa
 - **Plusieurs machines**, à la manière de K3s : un **principal** (base, correspondance, dashboard) et des **secondaires** qui inventorient leur machine et l'envoient. Idéal pour un cluster Coolify réparti sur plusieurs VPS.
 - **SQLite** en Go pur, planification interne, aucune dépendance externe à installer.
 
-Pas encore fait : MCP, cycle de vie des failles (faux positifs, report), lockfiles du commit déployé, topologie.
+- **Suivi** des failles : en cours, reportée, risque accepté, faux positif confirmé (avec justification et historique), criticité manuelle par cible.
+
+Pas encore fait : MCP, lockfiles du commit déployé, topologie.
 
 ## Fonctionnement
 
@@ -223,6 +225,21 @@ Niveaux : **urgent** à partir de 70, **haute** à 50, **moyenne** à 30, **bass
 Le catalogue KEV (lu sur le [miroir GitHub officiel de la CISA](https://github.com/cisagov/kev-data)) et les scores EPSS des CVE présentes sont actualisés une fois par jour par le collecteur. Une source injoignable est signalée dans le dashboard sans bloquer l'analyse.
 
 **Alertes** : l'assistant (`sudo argonis setup`) demande où les envoyer et envoie un message de test. À la main : `ARGONIS_WEBHOOKS` dans `/etc/argonis/collector.env`, puis `sudo systemctl restart argonis-collector` et `sudo argonis notify test`. Après chaque analyse, chaque destination reçoit **un seul message** listant les nouvelles failles au-dessus du seuil (10 au plus, puis « et N autres »). Une faille n'est signalée qu'une fois par destination, sauf si sa priorité monte d'un niveau (par exemple quand elle entre dans le catalogue KEV). Une destination en panne est réessayée à l'analyse suivante.
+
+## Suivre les failles
+
+![Suivi d'une faille](docs/suivi.png)
+
+Dans la colonne **Suivi** de chaque faille, « suivre… » ouvre un petit formulaire :
+
+- **en cours** : quelqu'un s'en occupe ; la faille reste affichée et comptée.
+- **reportée** 7, 30 ou 90 jours : masquée jusqu'à l'échéance, puis elle revient d'elle-même.
+- **risque accepté** et **faux positif** : masqués des listes, des compteurs et des alertes. Une **justification est obligatoire**, car c'est une décision humaine, gardée dans l'historique.
+- **à traiter** : rouvre la faille.
+
+Le statut vaut pour la faille sur cette cible, tous paquets confondus. La case « écartées seulement » (et le lien « N écartée(s) ») liste ce qui a été masqué. Une faille suivie qui n'est plus détectée apparaît dans **Suivies et disparues** : c'est en général une correction réussie.
+
+Sur la page d'une cible, **Criticité** ajuste la priorité de toutes ses failles : **critique** +10 (production, données sensibles), **faible** -15 (environnement de test).
 
 ## Lire les résultats
 

@@ -90,6 +90,7 @@ var ErrNote = errors.New("une justification est demandée pour un faux positif o
 // future ; faux positif et risque accepté exigent une justification. Chaque changement
 // est gardé dans l'historique.
 func (s *Store) SetTriage(ctx context.Context, targetID, vulnID, status, note string, until time.Time) error {
+	defer s.InvalidateReadCache()
 	note = strings.TrimSpace(note)
 	if len(note) > 1000 {
 		note = note[:1000]
@@ -163,6 +164,7 @@ func (s *Store) TriageLog(ctx context.Context, targetID, vulnID string) ([]Triag
 
 // SetCriticality règle la criticité manuelle d'une cible.
 func (s *Store) SetCriticality(ctx context.Context, targetID, c string) error {
+	defer s.InvalidateReadCache()
 	switch c {
 	case CriticalityHigh, CriticalityNormal, CriticalityLow:
 	default:

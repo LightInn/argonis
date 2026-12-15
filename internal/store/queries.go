@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/relevance"
 )
 
@@ -79,6 +78,10 @@ GROUP BY t.id, pv.vuln_id`
 
 // Overview calcule la vue d'ensemble.
 func (s *Store) Overview(ctx context.Context) (Overview, error) {
+	return cached(s, "overview", func() (Overview, error) { return s.overview(context.WithoutCancel(ctx)) })
+}
+
+func (s *Store) overview(ctx context.Context) (Overview, error) {
 	var o Overview
 	targets, err := s.targetSummaries(ctx, "")
 	if err != nil {
@@ -94,7 +97,7 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 		o.Counts.Unknown += t.Counts.Unknown
 		o.Counts.Fixable += t.Counts.Fixable
 	}
-	all, err := s.Findings(ctx, FindingFilter{Limit: 1 << 30})
+	all, err := s.Findings(ctx, FindingFilter{Limit: 1 << 30, SkipImpact: true})
 	if err != nil {
 		return o, err
 	}
@@ -151,7 +154,7 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 		o.Relevant.Unknown += t.Relevant.Unknown
 		o.Relevant.Fixable += t.Relevant.Fixable
 	}
-	dismissed, err := s.Findings(ctx, FindingFilter{Dismissed: true, Limit: 1 << 30})
+	dismissed, err := s.Findings(ctx, FindingFilter{Dismissed: true, Limit: 1 << 30, SkipImpact: true})
 	if err != nil {
 		return o, err
 	}
@@ -302,10 +305,20 @@ type FindingFilter struct {
 	Relevance string
 	Since     time.Time // constats apparus après cette date (zéro : tous)
 	Limit     int
+	// SkipImpact ne classe pas l'impact (Finding.Impact reste vide) : pour les totaux, qui n'en ont pas besoin.
+	SkipImpact bool
 }
 
 // Findings liste les constats, les plus graves d'abord.
 func (s *Store) Findings(ctx context.Context, f FindingFilter) ([]Finding, error) {
+	fs, err := cached(s, fmt.Sprintf("findings:%+v", f), func() ([]Finding, error) { return s.findings(context.WithoutCancel(ctx), f) })
+	if s.cache != nil {
+		fs = cloneSlice(fs) // l'appelant peut trier ou tronquer sa copie
+	}
+	return fs, err
+}
+
+func (s *Store) findings(ctx context.Context, f FindingFilter) ([]Finding, error) {
 	var where []string
 	var args []any
 	where = append(where, "t.present = 1")
@@ -359,7 +372,7 @@ SELECT t.id AS tid, t.node, t.name AS tname, t.coolify_name, t.coolify_project, 
 	COALESCE((SELECT tr.status FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), 'open') AS tstatus,
 	COALESCE((SELECT tr.note FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), '') AS tnote,
 	COALESCE((SELECT tr.until FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), '') AS tuntil,
-	t.kind AS tkind, v.details AS details, v.published AS published, v.av AS av, v.imports AS imports,
+	t.kind AS tkind, substr(v.details, 1, 4000) AS details, v.published AS published, v.av AS av, v.imports AS imports,
 	MIN(p.dev) AS dev, MAX(p.layer_cmd) AS layer_cmd, MIN(p.reach) AS reach, GROUP_CONCAT(p.linked, char(10)) AS linked,
 	(SELECT COUNT(*) FROM epss e JOIN vuln_cves vc ON vc.cve = e.cve WHERE vc.vuln_id = v.id) AS epss_rows,
 	COALESCE((SELECT ts.origin FROM target_settings ts WHERE ts.target_id = t.id), '') AS torigin, t.coolify_git AS tgit, t.own AS town
@@ -372,7 +385,7 @@ GROUP BY t.id, p.ecosystem, p.name, p.version, v.id
 )) ` + outer + `
 ORDER BY priority DESC, score DESC, first_seen DESC, tname, pname`
 	want, since := f.Relevance, f.Since
-	impacts := map[string]impact.Tag{}
+	skipImpact := f.SkipImpact
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -405,8 +418,10 @@ ORDER BY priority DESC, score DESC, first_seen DESC, tname, pname`
 		f.CVEs = splitNonEmpty(cves, ",")
 		f.Origin = originOf(torigin, tkind, tgit, town == 1)
 		f.FirstSeen = ParseTime(first)
+		op := derived.otherPlatform(f.VulnID, f.Summary, details)
 		res := relevance.Assess(relevance.Input{
-			Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, Locations: f.Locations,
+			OtherPlatform: op,
+			Ecosystem:     f.Ecosystem, Package: f.Package, Version: f.Version, Locations: f.Locations,
 			Container: tkind == "container", ThirdParty: f.Origin == OriginUsed, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
 			Published: f.Published, Summary: f.Summary, Details: details, Vuln: decodeFeatures(av, imports),
 			Facts: relevance.PkgFacts{DevOnly: dev == 1, LayerCmd: layerCmd, Reach: reach == 1, Linked: splitLines(linked)},
@@ -415,12 +430,9 @@ ORDER BY priority DESC, score DESC, first_seen DESC, tname, pname`
 		if !f.matches(want) || (!since.IsZero() && f.FirstSeen.Before(since)) {
 			continue
 		}
-		tag, ok := impacts[f.VulnID]
-		if !ok {
-			tag = impact.Classify(f.VulnID, f.Summary, details)
-			impacts[f.VulnID] = tag
+		if !skipImpact {
+			f.Impact = derived.tag(f.VulnID, f.Summary, details).Code
 		}
-		f.Impact = tag.Code
 		out = append(out, f)
 	}
 	if err := rows.Err(); err != nil {

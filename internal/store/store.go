@@ -21,7 +21,8 @@ import (
 
 // Store est la base Argonis.
 type Store struct {
-	db *sql.DB
+	db    *sql.DB
+	cache *readCache // nil : pas de cache (voir EnableReadCache)
 }
 
 const schema = `

@@ -98,16 +98,18 @@ type Input struct {
 	// ThirdParty : la cible est un logiciel utilisé tel quel (image d'un éditeur). Ses
 	// sous-dépendances ne se corrigent pas à la main : on attend une nouvelle version.
 	ThirdParty bool
-	Exposed    bool
-	KEV        bool
-	EPSS       float64
-	EPSSKnown  bool
-	Published  time.Time
-	Summary    string
-	Details    string
-	Vuln       Features
-	Facts      PkgFacts
-	Now        time.Time // 0 : maintenant
+	// OtherPlatform : résultat déjà calculé de OtherPlatform pour cette faille (nil : calculé ici).
+	OtherPlatform *bool
+	Exposed       bool
+	KEV           bool
+	EPSS          float64
+	EPSSKnown     bool
+	Published     time.Time
+	Summary       string
+	Details       string
+	Vuln          Features
+	Facts         PkgFacts
+	Now           time.Time // 0 : maintenant
 }
 
 // IsOS indique un paquet du système (distribution) plutôt que d'une application.
@@ -152,7 +154,12 @@ func Assess(in Input) Result {
 	if in.Container && (in.Vuln.AV == "L" || in.Vuln.AV == "P") && !in.KEV {
 		detectedUnlikely = append(detectedUnlikely, Reason{"local_only", "Exploitation locale uniquement (vecteur CVSS AV:" + in.Vuln.AV + ") : exige déjà un accès au conteneur.", Detected})
 	}
-	if platformOnly(in.Summary + " " + in.Details) {
+	other := in.OtherPlatform
+	if other == nil {
+		o := OtherPlatform(in.Summary, in.Details)
+		other = &o
+	}
+	if *other {
 		detectedUnused = append(detectedUnused, Reason{"other_platform", "Ne concerne qu'une autre plateforme (Windows ou macOS) que ce système Linux.", Detected})
 	}
 
@@ -268,10 +275,16 @@ var installCmd = regexp.MustCompile(`(apt-get|apt|apk|yum|dnf|microdnf|zypper|pa
 
 var platformRe = regexp.MustCompile(`(?i)\b(only|affects?|affecting|specific to)\b[^.]{0,40}\b(windows|macos|os x)\b|\b(on|in) (windows|macos)\b[^.]{0,20}\bonly\b|\bwindows[- ]only\b|\bmicrosoft windows\b`)
 
-func platformOnly(text string) bool {
+var unixRe = regexp.MustCompile(`(?i)\blinux\b|\bunix\b`)
+
+// OtherPlatform indique qu'une faille ne concerne que Windows ou macOS. Le résultat ne
+// dépend que de la faille : l'appelant le calcule une fois par faille (Input.OtherPlatform),
+// pas une fois par constat, car l'expression régulière parcourt tout le texte.
+func OtherPlatform(summary, details string) bool {
+	text := summary + " " + details
 	if !platformRe.MatchString(text) {
 		return false
 	}
 	// Une faille qui cite aussi Linux ne tombe pas dans ce cas.
-	return !regexp.MustCompile(`(?i)\blinux\b|\bunix\b`).MatchString(text)
+	return !unixRe.MatchString(text)
 }

@@ -263,6 +263,9 @@ func runNotify(ctx context.Context, args []string) error {
 }
 
 func runCollect(ctx context.Context) error {
+	// Le collecteur travaille par rafales sur un hôte qui héberge d'autres services : il se
+	// limite à 4 cœurs et à 2 Gio avant que le ramasse-miettes ne devienne agressif.
+	tuneRuntime(2<<30, 4)
 	cfg, st, err := openStore()
 	if err != nil {
 		return err
@@ -323,11 +326,14 @@ func runScan(ctx context.Context) error {
 }
 
 func runServe(ctx context.Context) error {
+	tuneRuntime(512<<20, 2)
 	cfg, st, err := openStore()
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	// Le dashboard ne fait que lire presque tout le temps : résultats gardés 10 s et lectures en parallèle.
+	st.EnableReadCache(10*time.Second, 4)
 	if cfg.Password == "" && !isLoopback(cfg.Listen) {
 		return fmt.Errorf("ARGONIS_LISTEN=%s n'est pas une adresse locale : définissez ARGONIS_PASSWORD", cfg.Listen)
 	}

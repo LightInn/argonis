@@ -38,6 +38,7 @@ func OriginLabel(o string) string {
 
 // SetOrigin fixe l'origine d'une cible. Vide ou « auto » rend la main à la détection.
 func (s *Store) SetOrigin(ctx context.Context, targetID, origin string) error {
+	defer s.InvalidateReadCache()
 	if origin == "auto" {
 		origin = ""
 	}

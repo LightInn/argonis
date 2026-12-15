@@ -82,3 +82,11 @@ tr:last-child td { border-bottom: none; }
 .prio-card.hot { border-color: var(--critical); background: color-mix(in srgb, var(--critical) 10%, var(--card)); }
 .prio-card.hot b { color: var(--critical); }
 @media (max-width: 700px) { .priority-bar { grid-template-columns: 1fr 1fr; } .priority-bar p { grid-column: 1 / -1; } }
+.triage { min-width: 120px; }
+.triage-menu summary { cursor: pointer; color: var(--accent); font-size: 12px; }
+.triage-menu form { display: grid; gap: 6px; margin-top: 6px; min-width: 220px; }
+.triage-menu select, .triage-menu input { font: inherit; font-size: 12.5px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+.btn-small { padding: 3px 10px; font-size: 12.5px; }
+.st { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 0 6px; border-radius: 4px; background: var(--line); }
+.st-in_progress { background: var(--accent); color: #fff; } .st-false_positive, .st-accepted { background: var(--unknown); color: #fff; }
+.note { max-width: 200px; overflow-wrap: anywhere; }

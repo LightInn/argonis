@@ -76,6 +76,7 @@ type Summary struct {
 	Counts      Counts    `json:"counts"`
 	Urgent      int       `json:"urgent"`    // constats de priorité urgente
 	Exploited   int       `json:"exploited"` // constats dans le catalogue KEV
+	Dismissed   int       `json:"dismissed"` // constats écartés
 	LastScan    *Scan     `json:"last_scan,omitempty"`
 	Nodes       []Node    `json:"nodes"`
 	Targets     []Target  `json:"targets"`
@@ -83,27 +84,31 @@ type Summary struct {
 
 // Finding est une faille sur un paquet d'une cible.
 type Finding struct {
-	TargetID       string    `json:"target_id"`
-	Node           string    `json:"node"`
-	TargetName     string    `json:"target_name"`
-	CoolifyName    string    `json:"coolify_name,omitempty"`
-	CoolifyProject string    `json:"coolify_project,omitempty"`
-	Ecosystem      string    `json:"ecosystem"`
-	Package        string    `json:"package"`
-	Version        string    `json:"version"`
-	VulnID         string    `json:"vuln_id"`
-	CVEs           []string  `json:"cves"`
-	Summary        string    `json:"summary"`
-	Severity       string    `json:"severity"`
-	Score          float64   `json:"score"`
-	Fixed          string    `json:"fixed"`
-	FirstSeen      time.Time `json:"first_seen"`
-	Priority       int       `json:"priority"`       // 0 à 100
-	Level          string    `json:"priority_level"` // urgent, haute, moyenne, basse
-	KEV            bool      `json:"kev"`
-	Ransomware     bool      `json:"ransomware"`
-	EPSS           float64   `json:"epss"`
-	Exposed        bool      `json:"exposed"`
+	TargetID       string     `json:"target_id"`
+	Node           string     `json:"node"`
+	TargetName     string     `json:"target_name"`
+	CoolifyName    string     `json:"coolify_name,omitempty"`
+	CoolifyProject string     `json:"coolify_project,omitempty"`
+	Ecosystem      string     `json:"ecosystem"`
+	Package        string     `json:"package"`
+	Version        string     `json:"version"`
+	VulnID         string     `json:"vuln_id"`
+	CVEs           []string   `json:"cves"`
+	Summary        string     `json:"summary"`
+	Severity       string     `json:"severity"`
+	Score          float64    `json:"score"`
+	Fixed          string     `json:"fixed"`
+	FirstSeen      time.Time  `json:"first_seen"`
+	Priority       int        `json:"priority"`       // 0 à 100
+	Level          string     `json:"priority_level"` // urgent, haute, moyenne, basse
+	KEV            bool       `json:"kev"`
+	Ransomware     bool       `json:"ransomware"`
+	EPSS           float64    `json:"epss"`
+	Exposed        bool       `json:"exposed"`
+	Status         string     `json:"status"`                // open, in_progress, postponed, accepted, false_positive
+	StatusNote     string     `json:"status_note,omitempty"` // justification
+	Until          *time.Time `json:"postponed_until,omitempty"`
+	Criticality    string     `json:"criticality"` // critique, normale, faible
 }
 
 // Vuln est la fiche d'une faille.
@@ -145,7 +150,7 @@ func (s *Server) summary(ctx context.Context, w http.ResponseWriter, _ *http.Req
 	}
 	now := time.Now()
 	out := Summary{Instance: s.Instance, Version: s.Version, GeneratedAt: now.UTC(), Counts: countsOf(ov.Counts),
-		Urgent: ov.Urgent, Exploited: ov.Exploited, Nodes: []Node{}, Targets: []Target{}}
+		Urgent: ov.Urgent, Exploited: ov.Exploited, Dismissed: ov.Dismissed, Nodes: []Node{}, Targets: []Target{}}
 	for _, sc := range scans {
 		if sc.Status != "running" {
 			out.LastScan = &Scan{Kind: sc.Kind, Status: sc.Status, FinishedAt: sc.FinishedAt.UTC(), Message: sc.Message}
@@ -173,7 +178,8 @@ func findingsOf(fs []store.Finding) []Finding {
 		out = append(out, Finding{TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
 			CoolifyProject: f.CoolifyProject, Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, VulnID: f.VulnID,
 			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
-			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed})
+			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed,
+			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality})
 	}
 	return out
 }
@@ -187,6 +193,7 @@ func (s *Server) findings(ctx context.Context, w http.ResponseWriter, r *http.Re
 		FixableOnly: q.Get("fixable") == "1",
 		KEVOnly:     q.Get("kev") == "1",
 		Priority:    q.Get("priority"),
+		Dismissed:   q.Get("dismissed") == "1",
 		Limit:       min(atoiDefault(q.Get("limit"), 500), 5000),
 	}
 	if f.Priority != "" && store.MinPriority(f.Priority) == 0 {
@@ -223,4 +230,12 @@ func (s *Server) vuln(ctx context.Context, w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, Vuln{ID: v.ID, Summary: v.Summary, Details: v.Details, Severity: v.Severity, Score: v.Score,
 		CVEs: nonNil(v.CVEs), Published: v.Published.UTC(), Modified: v.Modified.UTC(), References: nonNil(v.References),
 		Findings: findingsOf(fs)})
+}
+
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }

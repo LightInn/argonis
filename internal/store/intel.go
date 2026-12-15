@@ -248,13 +248,15 @@ func MinPriority(level string) int {
 //   - gravité CVSS × 4 (40 au plus ; à défaut de score, une valeur par niveau) ;
 //   - +30 si la faille est dans le catalogue KEV (exploitée en vrai) ;
 //   - jusqu'à +20 selon la probabilité EPSS (plein à 50 %) ;
-//   - +10 si la cible est exposée (port public ou domaine Coolify).
-const priorityExpr = `MIN(100, CAST(ROUND(
+//   - +10 si la cible est exposée (port public ou domaine Coolify) ;
+//   - +10 si la cible est marquée critique, -15 si elle est marquée faible.
+const priorityExpr = `MAX(0, MIN(100, CAST(ROUND(
 	(CASE WHEN score > 0 THEN score ELSE CASE severity
 		WHEN 'CRITICAL' THEN 9.5 WHEN 'HIGH' THEN 7.5 WHEN 'MEDIUM' THEN 5 WHEN 'LOW' THEN 2.5 ELSE 4 END END) * 4
 	+ CASE WHEN kev IS NOT NULL THEN 30 ELSE 0 END
 	+ 20 * MIN(1.0, COALESCE(epss, 0) / 0.5)
-	+ exposed * 10) AS INTEGER))`
+	+ exposed * 10
+	+ CASE criticality WHEN 'critique' THEN 10 WHEN 'faible' THEN -15 ELSE 0 END) AS INTEGER)))`
 
 func levelRank(level string) int {
 	switch level {

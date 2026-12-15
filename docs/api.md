@@ -27,11 +27,13 @@ QR code / lien : `argonis://pair?v=1&url=<url https encodée>&pin=<64 hexa>&code
 `DELETE /api/v1/pair/{device_id}` (Bearer) : l'appareil se révoque lui-même (« Oublier ce serveur »). Un appareil ne peut révoquer que lui-même.
 
 ## Lecture seule (synthèses uniquement, jamais les inventaires bruts ni les secrets)
-`GET /api/v1/summary` → `{instance, generated_at, counts{critical,high,medium,low,unknown,fixable}, urgent, exploited, last_scan{kind,status,finished_at,message}, nodes[{name,role,last_seen,silent,revoked,version,targets}], targets[{id,node,kind,name,image,state,public_ports[],packages,counts{…},coolify{name,kind,project,fqdn,git}}]}`
+`GET /api/v1/summary` → `{instance, generated_at, counts{critical,high,medium,low,unknown,fixable}, urgent, exploited, dismissed, last_scan{kind,status,finished_at,message}, nodes[{name,role,last_seen,silent,revoked,version,targets}], targets[{id,node,kind,name,image,state,public_ports[],packages,counts{…},coolify{name,kind,project,fqdn,git}}]}`
 
-`GET /api/v1/findings?target=&severity=&q=&fixable=1&kev=1&priority=&limit=` → `{findings[{target_id,node,target_name,coolify_name,coolify_project,ecosystem,package,version,vuln_id,cves[],summary,severity,score,fixed,first_seen,priority,priority_level,kev,ransomware,epss,exposed}]}`
+`GET /api/v1/findings?target=&severity=&q=&fixable=1&kev=1&priority=&dismissed=1&limit=` → `{findings[{target_id,node,target_name,coolify_name,coolify_project,ecosystem,package,version,vuln_id,cves[],summary,severity,score,fixed,first_seen,priority,priority_level,kev,ransomware,epss,exposed,status,status_note,postponed_until,criticality}]}`
 
 Les constats sont triés par priorité décroissante. `priority` (0 à 100) = gravité CVSS × 4 + 30 si la faille est dans le catalogue KEV de la CISA + jusqu'à 20 selon EPSS (plein à 50 %) + 10 si la cible est exposée (port publié hors boucle locale ou domaine Coolify). `priority_level` : `urgent` (≥ 70), `haute` (≥ 50), `moyenne` (≥ 30), `basse`. Le filtre `priority` garde ce niveau et les plus pressants ; `epss` vaut 0 quand le score est inconnu. Champs ajoutés en v0.2, les clients plus anciens peuvent les ignorer.
+
+Suivi (v0.2, décidé dans le dashboard, lu seulement par l'API) : `status` vaut `open`, `in_progress`, `postponed` (avec `postponed_until`), `accepted` (risque accepté) ou `false_positive`, avec `status_note` comme justification. Par défaut la liste et les compteurs excluent les constats écartés (faux positifs, risques acceptés, reports pas encore échus) ; `dismissed=1` ne renvoie qu'eux. `criticality` (`critique`, `normale`, `faible`) est la criticité manuelle de la cible : +10 ou -15 de priorité.
 
 `GET /api/v1/vulns/{id}` → `{id,summary,details,severity,score,cves[],published,modified,references[],findings[…]}`
 

@@ -53,6 +53,7 @@ type Overview struct {
 	Packages  int
 	Urgent    int // constats de priorité urgente
 	Exploited int // constats dans le catalogue KEV
+	Dismissed int // constats écartés (faux positifs, risques acceptés, reports)
 	Feeds     map[string]Feed
 }
 
@@ -63,7 +64,7 @@ FROM targets t
 JOIN packages p ON p.source = t.source
 JOIN package_vulns pv ON pv.ecosystem = p.ecosystem AND pv.name = p.name AND pv.version = p.version
 JOIN vulns v ON v.id = pv.vuln_id
-WHERE t.present = 1
+WHERE t.present = 1 AND NOT ` + "EXISTS (SELECT 1 FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = pv.vuln_id AND (tr.status IN ('accepted', 'false_positive') OR (tr.status = 'postponed' AND tr.until > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))))" + `
 GROUP BY t.id, pv.vuln_id`
 
 // Overview calcule la vue d'ensemble.
@@ -91,7 +92,11 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 	if err != nil {
 		return o, err
 	}
-	o.Urgent, o.Exploited = len(urgent), len(kev)
+	dismissed, err := s.Findings(ctx, FindingFilter{Dismissed: true, Limit: 100000})
+	if err != nil {
+		return o, err
+	}
+	o.Urgent, o.Exploited, o.Dismissed = len(urgent), len(kev), len(dismissed)
 	o.Feeds, err = s.Feeds(ctx)
 	return o, err
 }
@@ -184,6 +189,18 @@ type Finding struct {
 	EPSS           float64 // probabilité d'exploitation à 30 jours, 0 si inconnue
 	Exposed        bool    // cible joignable de l'extérieur
 	Priority       int     // 0 à 100
+	Criticality    string  // criticité manuelle de la cible
+	Status         string  // suivi : open, in_progress, postponed, accepted, false_positive
+	Note           string  // justification du statut
+	Until          time.Time
+}
+
+// StatusLabel renvoie le libellé du statut de suivi.
+func (f Finding) StatusLabel() string { return StatusLabel(f.Status) }
+
+// Dismissed indique un constat écarté de la liste par défaut.
+func (f Finding) Dismissed() bool {
+	return f.Status == StatusAccepted || f.Status == StatusFalsePositive || (f.Status == StatusPostponed && f.Until.After(time.Now()))
 }
 
 // Level renvoie le niveau de priorité du constat.
@@ -198,6 +215,8 @@ type FindingFilter struct {
 	FixableOnly bool
 	KEVOnly     bool
 	Priority    string // niveau minimal : urgent, haute, moyenne
+	Dismissed   bool   // constats écartés seulement (faux positifs, risques acceptés, reports)
+	All         bool   // écartés compris
 	Limit       int
 }
 
@@ -229,6 +248,12 @@ func (s *Store) Findings(ctx context.Context, f FindingFilter) ([]Finding, error
 	if f.KEVOnly {
 		where = append(where, "EXISTS (SELECT 1 FROM vuln_cves vc JOIN kev k ON k.cve = vc.cve WHERE vc.vuln_id = v.id)")
 	}
+	switch {
+	case f.Dismissed:
+		where = append(where, hiddenTriage("v.id"))
+	case !f.All:
+		where = append(where, "NOT "+hiddenTriage("v.id"))
+	}
 	outer := ""
 	if m := MinPriority(f.Priority); m > 0 {
 		outer = fmt.Sprintf("WHERE priority >= %d", m)
@@ -246,7 +271,11 @@ SELECT t.id AS tid, t.node, t.name AS tname, t.coolify_name, t.coolify_project, 
 	pv.fixed, pv.first_seen AS first_seen,
 	(SELECT MAX(k.ransomware) FROM vuln_cves vc JOIN kev k ON k.cve = vc.cve WHERE vc.vuln_id = v.id) AS kev,
 	(SELECT MAX(e.score) FROM vuln_cves vc JOIN epss e ON e.cve = vc.cve WHERE vc.vuln_id = v.id) AS epss,
-	t.exposed AS exposed
+	t.exposed AS exposed,
+	COALESCE((SELECT ts.criticality FROM target_settings ts WHERE ts.target_id = t.id), 'normale') AS criticality,
+	COALESCE((SELECT tr.status FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), 'open') AS tstatus,
+	COALESCE((SELECT tr.note FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), '') AS tnote,
+	COALESCE((SELECT tr.until FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), '') AS tuntil
 FROM targets t
 JOIN packages p ON p.source = t.source
 JOIN package_vulns pv ON pv.ecosystem = p.ecosystem AND pv.name = p.name AND pv.version = p.version
@@ -266,13 +295,15 @@ LIMIT ?`
 		var f Finding
 		var locs sql.NullString
 		var cves, first string
+		var until string
 		var kev sql.NullInt64
 		var epss sql.NullFloat64
 		if err := rows.Scan(&f.TargetID, &f.Node, &f.TargetName, &f.CoolifyName, &f.CoolifyProject, &f.Ecosystem, &f.Package,
 			&f.Version, &locs, &f.VulnID, &cves, &f.Summary, &f.Severity, &f.Score, &f.Fixed, &first,
-			&kev, &epss, &f.Exposed, &f.Priority); err != nil {
+			&kev, &epss, &f.Exposed, &f.Criticality, &f.Status, &f.Note, &until, &f.Priority); err != nil {
 			return nil, err
 		}
+		f.Until = ParseTime(until)
 		f.KEV, f.Ransomware, f.EPSS = kev.Valid, kev.Int64 > 0, epss.Float64
 		for _, l := range splitNonEmpty(locs.String, ",") {
 			if l != "" {

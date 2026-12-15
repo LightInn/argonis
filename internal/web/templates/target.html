@@ -13,6 +13,9 @@
   {{if .PublicPorts}}<dt>Ports publiés</dt><dd class="exposed">{{join .PublicPorts ", "}}</dd>{{end}}
   <dt>Inventaire</dt><dd>{{.Packages}} paquets · {{ago .ScannedAt}}{{if .SourceError}} · <span class="err-text">{{.SourceError}}</span>{{end}}</dd>
   {{if not .Present}}<dt>Statut</dt><dd class="err-text">absent depuis {{ago .LastSeen}}</dd>{{end}}
+  <dt>Criticité</dt><dd>{{$id := .ID}}<select name="criticality" hx-post="/targets/{{pathEsc $id}}/criticality" hx-trigger="change" hx-swap="none">
+    {{range criticalities}}<option value="{{.}}" {{if eq . $.Criticality}}selected{{end}}>{{.}}</option>{{end}}</select>
+    <span class="muted small">critique : +10 de priorité, faible : -15 (ex. environnement de test)</span></dd>
 </dl>
 {{template "counts" .Counts}}
 {{end}}

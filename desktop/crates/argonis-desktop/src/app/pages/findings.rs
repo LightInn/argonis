@@ -31,13 +31,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .default_size(460.0)
             .size_range(340.0..=760.0)
             .resizable(true)
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::PANEL)
-                    .inner_margin(egui::Margin::same(theme::S4 as i8))
-                    .stroke(w::stroke(theme::BORDER)),
-            )
-            .show(ui, |ui| detail::show(app, ui, &id));
+            .frame(egui::Frame::new().inner_margin(egui::Margin { left: 4, right: 12, top: 4, bottom: 12 }))
+            .show(ui, |ui| {
+                // Une carte qui flotte à droite, comme les autres surfaces
+                let card = ui.max_rect();
+                crate::ui::gel::surface(
+                    ui,
+                    card,
+                    crate::ui::gel::Style::Raised,
+                    theme::R_LG as f32,
+                    theme::PANEL,
+                    0.0,
+                    0.0,
+                );
+                ui.set_clip_rect(card);
+                let inner = card.shrink(theme::S4);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| detail::show(app, ui, &id));
+            });
     }
     let margin = if ui.available_width() < 700.0 { theme::S3 } else { theme::GUTTER };
     egui::Frame::new().inner_margin(egui::Margin::symmetric(margin as i8, theme::S4 as i8)).show(ui, |ui| {

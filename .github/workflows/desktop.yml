@@ -45,6 +45,12 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             name: windows_amd64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            name: macos_arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            name: macos_amd64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -55,8 +61,8 @@ jobs:
         with:
           workspaces: desktop
           key: ${{ matrix.target }}
-      - name: tests (Windows)
-        if: runner.os == 'Windows'
+      - name: tests (Windows, macOS)
+        if: runner.os != 'Linux'
         run: cargo test --locked --target ${{ matrix.target }}
       - name: version
         shell: bash
@@ -83,17 +89,19 @@ jobs:
             (cd dist && 7z a -tzip "$dir.zip" "$dir" >/dev/null)
           else
             cp "target/${{ matrix.target }}/release/argonis-desktop" "dist/$dir/"
-            cp packaging/argonis-desktop.desktop "dist/$dir/"
+            [ "$RUNNER_OS" = Linux ] && cp packaging/argonis-desktop.desktop "dist/$dir/"
             tar -C dist -czf "dist/$dir.tar.gz" "$dir"
           fi
           rm -rf "dist/$dir"
           # Le programme seul, pour le flux de mises à jour
+          # (Linux et Windows seulement : pas encore de mise à jour automatique sur macOS)
           mkdir -p dist/raw
           if [ "$RUNNER_OS" = Windows ]; then
             cp "target/${{ matrix.target }}/release/argonis-desktop.exe" dist/raw/argonis-desktop-${{ matrix.name }}.exe
-          else
+          elif [ "$RUNNER_OS" = Linux ]; then
             cp "target/${{ matrix.target }}/release/argonis-desktop" dist/raw/argonis-desktop-${{ matrix.name }}
           fi
+          rmdir dist/raw 2>/dev/null || true
           ls -la dist
       - uses: actions/upload-artifact@v7
         with:

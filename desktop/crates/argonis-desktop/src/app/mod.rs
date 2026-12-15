@@ -708,6 +708,10 @@ impl eframe::App for App {
         shell::root(self, ui);
     }
 
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.settings.save();
         // Ferme proprement les sessions ouvertes (au mieux, sans attendre longtemps).

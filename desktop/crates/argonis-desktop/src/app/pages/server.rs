@@ -88,13 +88,9 @@ fn pending(ui: &mut egui::Ui, p: &Profile) {
                 );
                 ui.add_space(theme::S4);
                 // Le code, en grand, sur un fond en creux
-                egui::Frame::new()
-                    .fill(theme::INSET)
-                    .corner_radius(theme::r(theme::R_LG))
-                    .inner_margin(egui::Margin::symmetric(28, 14))
-                    .show(ui, |ui| {
-                        ui.label(theme::F_XL.rich(format_verification(&p.verification), theme::PRIMARY));
-                    });
+                w::inset_box(ui, egui::Margin::symmetric(32, 16), theme::R_LG, |ui| {
+                    ui.label(theme::F_XL.rich(format_verification(&p.verification), theme::PRIMARY));
+                });
                 ui.add_space(theme::S4);
                 w::loading(ui, "En attente de confirmation…");
                 ui.add_space(theme::S2);

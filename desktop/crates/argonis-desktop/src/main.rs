@@ -119,7 +119,10 @@ fn main() -> eframe::Result {
         .with_title("Argonis")
         .with_app_id("argonis-desktop")
         .with_inner_size([1280.0, 800.0])
-        .with_min_inner_size([720.0, 520.0]);
+        .with_min_inner_size([720.0, 520.0])
+        // La barre de titre est celle d'Argonis (voir `app/shell.rs`), la fenêtre a des coins arrondis
+        .with_decorations(false)
+        .with_transparent(true);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/argonis.png")) {
         viewport = viewport.with_icon(Arc::new(icon));
     }

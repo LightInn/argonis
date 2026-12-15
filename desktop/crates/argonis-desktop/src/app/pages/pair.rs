@@ -86,23 +86,19 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
 
         if let Ok(l) = argonis_client::PairingLink::parse(&app.pair.link) {
             ui.add_space(theme::S3);
-            egui::Frame::new()
-                .fill(theme::INSET)
-                .corner_radius(theme::r(theme::R_MD))
-                .inner_margin(egui::Margin::same(12))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    w::key_value(ui, "Instance", |ui| {
-                        ui.label(theme::T_SM.strong().rich(&l.name, theme::TEXT));
-                    });
-                    w::key_value(ui, "Adresse", |ui| {
-                        ui.label(theme::T_XS.mono().rich(l.url.as_str(), theme::SUB2));
-                    });
-                    w::key_value(ui, "Empreinte", |ui| {
-                        ui.label(theme::T_XS.mono().rich(format!("{}…{}", &l.pin[..16], &l.pin[48..]), theme::SUB2))
-                            .on_hover_text(&l.pin);
-                    });
+            w::inset_box(ui, egui::Margin::same(14), theme::R_MD, |ui| {
+                ui.set_width(ui.available_width());
+                w::key_value(ui, "Instance", |ui| {
+                    ui.label(theme::T_SM.strong().rich(&l.name, theme::TEXT));
                 });
+                w::key_value(ui, "Adresse", |ui| {
+                    ui.label(theme::T_XS.mono().rich(l.url.as_str(), theme::SUB2));
+                });
+                w::key_value(ui, "Empreinte", |ui| {
+                    ui.label(theme::T_XS.mono().rich(format!("{}…{}", &l.pin[..16], &l.pin[48..]), theme::SUB2))
+                        .on_hover_text(&l.pin);
+                });
+            });
         }
 
         if let Some(e) = app.pair.error.clone() {

@@ -5,13 +5,13 @@
 //! * Échelle d'espacement : 4 / 8 / 12 / 16 / 24 / 32 (`S1`…`S6`). Les cartes sont séparées de
 //!   `GAP`, les pages gardent `GUTTER` de chaque côté et ne dépassent jamais `CONTENT_MAX`.
 //! * Rayons : `R_SM` (pastilles), `R_MD` (boutons, champs, onglets), `R_LG` (cartes).
-//! * Rôles typographiques : titres de page et grands chiffres en Archivo Black ; texte, titres de
+//! * Rôles typographiques : titres de page et grands chiffres en Varela Round ; texte, titres de
 //!   carte et légendes en Inter (`T_*`, `F_*`).
 //! * Couleur : surfaces quasi noires et neutres, un seul accent (turquoise `PRIMARY`), rose pour
 //!   ce qui est grave, or pour ce qui demande attention. Sélectionné = teinte turquoise, survol =
 //!   un cran de surface, focus = anneau turquoise.
 //!
-//! Polices : Inter (texte) et Archivo Black (titres, chiffres), SIL Open Font License, dans
+//! Polices : Inter (texte) et Varela Round (titres, chiffres), SIL Open Font License, dans
 //! `assets/fonts`.
 
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Rect, RichText, Stroke, Vec2};
@@ -51,61 +51,65 @@ pub const TABLE_HEAD_H: f32 = 34.0;
 pub const NAV_ROW_H: f32 = 36.0;
 
 // ---- Rayons
-pub const R_XS: u8 = 4;
-pub const R_SM: u8 = 6;
-pub const R_MD: u8 = 8;
-pub const R_LG: u8 = 12;
+pub const R_XS: u8 = 2;
+pub const R_SM: u8 = 3;
+pub const R_MD: u8 = 5;
+pub const R_LG: u8 = 8;
 
 pub fn r(v: u8) -> CornerRadius {
     CornerRadius::same(v)
 }
 
 // ---- Surfaces
-pub const BG: Color32 = Color32::from_rgb(0x10, 0x10, 0x11);
-pub const NAV: Color32 = Color32::from_rgb(0x0c, 0x0c, 0x0d);
+pub const BG: Color32 = Color32::from_rgb(0x0a, 0x0c, 0x10);
+pub const NAV: Color32 = Color32::from_rgb(0x07, 0x08, 0x0b);
 /// Fond d'une carte
-pub const PANEL: Color32 = Color32::from_rgb(0x17, 0x18, 0x1a);
+pub const PANEL: Color32 = Color32::from_rgb(0x14, 0x19, 0x22);
 /// Surface en creux dans une carte (tuiles, pistes)
-pub const INSET: Color32 = Color32::from_rgb(0x23, 0x25, 0x2b);
-pub const CARD: Color32 = Color32::from_rgb(0x1f, 0x20, 0x25);
-pub const CARD_HI: Color32 = Color32::from_rgb(0x26, 0x27, 0x2c);
-pub const BORDER: Color32 = Color32::from_rgb(0x2e, 0x30, 0x35);
-pub const CONTROL_BORDER: Color32 = Color32::from_rgb(0x3a, 0x3c, 0x42);
-pub const BORDER_HI: Color32 = Color32::from_rgb(0x4c, 0x4c, 0x4d);
-pub const FIELD: Color32 = Color32::from_rgb(0x13, 0x13, 0x15);
-pub const HOVER_ROW: Color32 = Color32::from_rgb(0x1e, 0x1f, 0x22);
-pub const HOVER_CTRL: Color32 = Color32::from_rgb(0x2e, 0x2f, 0x35);
-pub const DIVIDE: Color32 = Color32::from_rgb(0x20, 0x21, 0x23);
+pub const INSET: Color32 = Color32::from_rgb(0x0c, 0x0f, 0x14);
+pub const CARD: Color32 = Color32::from_rgb(0x19, 0x1f, 0x2a);
+pub const CARD_HI: Color32 = Color32::from_rgb(0x23, 0x2b, 0x39);
+pub const BORDER: Color32 = Color32::from_rgb(0x26, 0x2e, 0x3b);
+pub const CONTROL_BORDER: Color32 = Color32::from_rgb(0x33, 0x3d, 0x4e);
+pub const BORDER_HI: Color32 = Color32::from_rgb(0x55, 0x62, 0x7a);
+pub const FIELD: Color32 = Color32::from_rgb(0x0b, 0x0d, 0x11);
+pub const HOVER_ROW: Color32 = Color32::from_rgb(0x1a, 0x21, 0x2d);
+pub const HOVER_CTRL: Color32 = Color32::from_rgb(0x26, 0x30, 0x41);
+pub const DIVIDE: Color32 = Color32::from_rgb(0x1e, 0x25, 0x31);
+/// Les veines du marbre, le reflet de la céramique, l'ombre qu'elle projette
+pub const MARBLE_VEIN: Color32 = Color32::from_rgb(0xa3, 0x1d, 0x32);
+pub const GLOSS: Color32 = Color32::from_rgb(0xcf, 0xdb, 0xf0);
+pub const SHADOW: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
 /// Menus, infobulles, toasts : un cran plus clair que la carte dessous
 pub const POPUP: Color32 = INSET;
 
 // ---- Texte
-pub const TEXT: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
-pub const SUB2: Color32 = Color32::from_rgb(0xc3, 0xc3, 0xc3);
+pub const TEXT: Color32 = Color32::from_rgb(0xe9, 0xee, 0xf6);
+pub const SUB2: Color32 = Color32::from_rgb(0xc5, 0xcd, 0xdb);
 /// Le texte le plus discret (une ligne seulement)
-pub const SUB: Color32 = Color32::from_rgb(0x8d, 0x8d, 0x8e);
+pub const SUB: Color32 = Color32::from_rgb(0x8f, 0x9b, 0xad);
 /// Pistes, marques désactivées, filets : jamais du texte
-pub const MUTED: Color32 = Color32::from_rgb(0x4c, 0x4c, 0x4d);
-pub const DISABLED_TEXT: Color32 = Color32::from_rgb(0x6a, 0x6b, 0x6f);
+pub const MUTED: Color32 = Color32::from_rgb(0x5e, 0x6a, 0x7c);
+pub const DISABLED_TEXT: Color32 = Color32::from_rgb(0x6b, 0x77, 0x8a);
 
 // ---- Accents
 /// Turquoise : interactif, sélectionné, l'action principale, focus
-pub const PRIMARY: Color32 = Color32::from_rgb(0x34, 0xff, 0xc9);
-pub const PRIMARY_SOFT: Color32 = Color32::from_rgb(0xa1, 0xff, 0xdf);
+pub const PRIMARY: Color32 = Color32::from_rgb(0xe0, 0x36, 0x4b);
+pub const PRIMARY_SOFT: Color32 = Color32::from_rgb(0xff, 0x6f, 0x80);
 /// Texte et icônes sur un fond turquoise
-pub const ON_PRIMARY: Color32 = Color32::from_rgb(0x05, 0x2b, 0x21);
-pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x1f, 0xdc, 0xaa);
+pub const ON_PRIMARY: Color32 = Color32::from_rgb(0xff, 0xf4, 0xf5);
+pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0xb0, 0x22, 0x35);
 /// Rose : grave, critique, échec
-pub const ROSE: Color32 = Color32::from_rgb(0xff, 0x5d, 0x85);
-pub const ROSE_SOFT: Color32 = Color32::from_rgb(0xff, 0xb3, 0xc6);
+pub const ROSE: Color32 = Color32::from_rgb(0xff, 0x54, 0x68);
+pub const ROSE_SOFT: Color32 = Color32::from_rgb(0xff, 0x9a, 0xa6);
 /// Or : attention
-pub const GOLD: Color32 = Color32::from_rgb(0xdd, 0xa9, 0x67);
+pub const GOLD: Color32 = Color32::from_rgb(0xe3, 0xb0, 0x4b);
 /// Orange : gravité élevée
-pub const ORANGE: Color32 = Color32::from_rgb(0xf0, 0x88, 0x4d);
+pub const ORANGE: Color32 = Color32::from_rgb(0xf0, 0x88, 0x4a);
 /// Bleu : gravité faible, liens secondaires
-pub const BLUE: Color32 = Color32::from_rgb(0x5a, 0xa2, 0xff);
+pub const BLUE: Color32 = Color32::from_rgb(0x6f, 0xa8, 0xff);
 /// Vert : corrigé, en ligne
-pub const GREEN: Color32 = Color32::from_rgb(0x6f, 0xd0, 0x8c);
+pub const GREEN: Color32 = Color32::from_rgb(0x4f, 0xd6, 0xa0);
 
 pub const POSITIVE: Color32 = GREEN;
 pub const NEGATIVE: Color32 = ROSE;
@@ -166,7 +170,7 @@ pub struct Type {
     pub line: f32,
     /// Inter SemiBold au lieu de Regular
     pub strong: bool,
-    /// Archivo Black (chiffres, titres)
+    /// Varela Round (chiffres, titres)
     pub figure: bool,
     /// Capitales, avec `tracking`
     pub caps: bool,
@@ -296,7 +300,7 @@ pub fn divide_h(p: &egui::Painter, x: egui::Rangef, y: f32) {
 
 // ---- Polices
 
-/// Inter (texte), Inter SemiBold, Archivo Black (affichage), et derrière eux les polices de
+/// Inter (texte), Inter SemiBold, Varela Round (affichage), et derrière eux les polices de
 /// symboles : Hack pour la chasse fixe, deux polices de pictogrammes taillées sur mesure.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::empty();
@@ -318,7 +322,6 @@ pub fn install_fonts(ctx: &egui::Context) {
     for (name, bytes) in [
         ("inter", &include_bytes!("../../assets/fonts/Inter.ttf")[..]),
         ("inter_semibold", &include_bytes!("../../assets/fonts/Inter-SemiBold.ttf")[..]),
-        ("archivo", &include_bytes!("../../assets/fonts/ArchivoBlack-Regular.ttf")[..]),
     ] {
         fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
     }
@@ -330,7 +333,7 @@ pub fn install_fonts(ctx: &egui::Context) {
         FontFamily::Monospace,
         ["Hack".to_string()].into_iter().chain(symbols.iter().cloned()).chain(["inter".to_string()]).collect(),
     );
-    fonts.families.insert(display(), chain(&["archivo", "inter"]));
+    fonts.families.insert(display(), chain(&["inter"]));
     fonts.families.insert(semibold(), chain(&["inter_semibold", "inter"]));
     ctx.set_fonts(fonts);
 }
@@ -353,7 +356,7 @@ pub fn apply(ctx: &egui::Context) {
         v.hyperlink_color = PRIMARY;
         v.warn_fg_color = GOLD;
         v.error_fg_color = ROSE;
-        v.selection.bg_fill = Color32::from_rgb(0x1d, 0x5c, 0x4c);
+        v.selection.bg_fill = Color32::from_rgb(0x7a, 0x5a, 0x3a);
         v.selection.stroke = Stroke::new(1.0, PRIMARY);
         v.widgets.noninteractive.bg_fill = PANEL;
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);

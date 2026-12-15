@@ -10,15 +10,13 @@ use crate::common::{time, version};
 use crate::platform::update::{self, Status};
 use crate::ui::icons::Icon;
 use crate::ui::widgets::{self as w, ButtonKind};
-use crate::ui::{fx, icons, motion, theme};
+use crate::ui::{fx, gel, icons, motion, theme};
 
 /// Largeur du rail déplié, replié
 const RAIL_W: f32 = 224.0;
 const RAIL_W_SMALL: f32 = 60.0;
 /// Sous cette largeur de fenêtre le rail se replie tout seul
 const AUTO_COLLAPSE_BELOW: f32 = 960.0;
-/// Hauteur de la barre d'état
-const STATUS_H: f32 = 30.0;
 
 /// La palette de commandes : ouverte ou non, ce qui est tapé, la ligne choisie
 #[derive(Clone, Default)]
@@ -47,17 +45,28 @@ struct Entry {
     cmd: Cmd,
 }
 
+/// Le rayon des coins de la fenêtre : arrondie tant qu'elle flotte, droite une fois agrandie
+pub fn window_radius(ctx: &egui::Context) -> f32 {
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)) {
+        0.0
+    } else {
+        16.0
+    }
+}
+
 pub fn root(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    crate::ui::gel::begin_frame(ui, window_radius(&ctx));
     keys(app, &ctx);
-    status_line(app, ui);
+    window_edges(app, &ctx);
+    title_bar(app, ui);
     banners(app, ui);
 
     let narrow = ctx.content_rect().width() < AUTO_COLLAPSE_BELOW;
     let collapsed = app.settings.rail_collapsed || narrow;
     rail(app, ui, collapsed);
 
-    egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| match app.page {
+    egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| match app.page {
         Page::Overview => super::pages::overview::show(app, ui),
         Page::Findings => super::pages::findings::show(app, ui),
         Page::Pair => super::pages::pair::show(app, ui),
@@ -126,9 +135,16 @@ fn toggle_palette(app: &mut App) {
     app.palette.focus = true;
 }
 
-// ---- Barre d'état
+// ---- Barre de titre
 
-fn status_line(app: &mut App, ui: &mut egui::Ui) {
+/// La barre du haut est la barre de titre de la fenêtre : la marque, le serveur ouvert, ce qui
+/// charge, la mise à jour, puis les trois boutons de la fenêtre. Le vide entre eux déplace la
+/// fenêtre ; un double clic l'agrandit ou la ramène.
+const TITLE_H: f32 = 52.0;
+const WIN_BTN: f32 = 32.0;
+
+fn title_bar(app: &mut App, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
     let current = app.current.clone().and_then(|id| app.profile(&id).cloned());
     let loading = app.current.clone().is_some_and(|id| {
         let v = app.view(&id);
@@ -139,52 +155,30 @@ fn status_line(app: &mut App, ui: &mut egui::Ui) {
     let encrypted = app.current.clone().is_some_and(|id| app.view(&id).conn.is_some());
     let status = app.updater.status();
     let mut open_update = false;
-    let mut pal = false;
-    egui::Panel::top("status_line")
-        .exact_size(STATUS_H)
-        .frame(egui::Frame::new().fill(theme::NAV))
-        .show_separator_line(false)
-        .show(ui, |ui| {
+    let mut home = false;
+    egui::Panel::top("title_bar").exact_size(TITLE_H).frame(egui::Frame::new()).show_separator_line(false).show(
+        ui,
+        |ui| {
             let rect = ui.max_rect();
             let p = ui.painter().clone();
-            fx::groove_h(&p, rect.x_range(), rect.bottom());
             let y = rect.center().y;
-            let mut x = rect.left() + theme::S3;
-            let g = p.layout_no_wrap("Argonis".into(), theme::semibold_font(12.0), theme::TEXT);
-            let wd = g.size().x;
-            p.galley(egui::pos2(x, y - g.size().y / 2.0), g, theme::TEXT);
-            x += wd + theme::S3;
-            let sep = |x: &mut f32| {
-                p.vline(*x, egui::Rangef::new(y - 6.0, y + 6.0), egui::Stroke::new(1.0, theme::BORDER_HI));
-                *x += theme::S3;
-            };
-            sep(&mut x);
-            match &current {
-                Some(c) => {
-                    let (color, label) = status_dot(c.status);
-                    p.circle_filled(egui::pos2(x + 3.0, y), 3.5, color);
-                    x += 12.0;
-                    let g = p.layout_no_wrap(c.name.clone(), theme::T_XS.strong().font(), theme::TEXT);
-                    let nw = g.size().x.min(260.0);
-                    p.galley(egui::pos2(x, y - g.size().y / 2.0), g, theme::TEXT);
-                    x += nw + theme::S2;
-                    let g = p.layout_no_wrap(label.into(), theme::T_XS.font(), theme::SUB);
-                    let lw = g.size().x;
-                    p.galley(egui::pos2(x, y - g.size().y / 2.0), g, theme::SUB);
-                    x += lw + theme::S3;
-                    if let Some(age) = summary_age {
-                        sep(&mut x);
-                        let g = p.layout_no_wrap(format!("mis à jour {age}"), theme::T_XS.font(), theme::SUB);
-                        p.galley(egui::pos2(x, y - g.size().y / 2.0), g, theme::SUB);
-                    }
-                }
-                None => {
-                    let g = p.layout_no_wrap("Aucun serveur appairé".into(), theme::T_XS.font(), theme::SUB);
-                    p.galley(egui::pos2(x, y - g.size().y / 2.0), g, theme::SUB);
-                }
+            // Le fond de la barre déplace la fenêtre ; ce qui est posé dessus passe devant
+            let drag = ui.interact(rect, ui.scope_id().with("title_drag"), egui::Sense::click_and_drag());
+            if drag.drag_started_by(egui::PointerButton::Primary) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
-            // À droite, de droite à gauche
+            if drag.double_clicked() {
+                let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+            }
+
+            // À droite : les boutons de la fenêtre, de droite à gauche
             let mut rx = rect.right() - theme::S3;
+            rx -= window_buttons(
+                ui,
+                egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top()), egui::pos2(rx, rect.bottom())),
+            );
+            rx -= theme::S5;
             let g = p.layout_no_wrap(
                 format!("v{}", update::short(version::VERSION)),
                 theme::T_XS.font(),
@@ -195,7 +189,7 @@ fn status_line(app: &mut App, ui: &mut egui::Ui) {
             rx -= theme::S3;
             let update_text = match &status {
                 Status::Ready(v) => {
-                    Some((format!("Version {} prête — redémarrer", update::short(v)), theme::PRIMARY, true))
+                    Some((format!("Version {} prête — redémarrer", update::short(v)), theme::ON_PRIMARY, true))
                 }
                 Status::Downloading(v) => {
                     Some((format!("Téléchargement de la {}…", update::short(v)), theme::SUB, false))
@@ -205,18 +199,22 @@ fn status_line(app: &mut App, ui: &mut egui::Ui) {
             if let Some((text, color, clickable)) = update_text {
                 let g = p.layout_no_wrap(text, theme::T_XS.strong().font(), color);
                 let wd = g.size().x;
-                let r = egui::Rect::from_min_size(
-                    egui::pos2(rx - wd - 8.0, rect.top() + 4.0),
-                    Vec2::new(wd + 16.0, STATUS_H - 8.0),
-                );
+                let r = egui::Rect::from_min_size(egui::pos2(rx - wd - 20.0, y - 13.0), Vec2::new(wd + 28.0, 26.0));
+                let resp = ui.interact(r, ui.scope_id().with("title_update"), egui::Sense::click());
                 if clickable {
-                    let resp = ui.interact(r, ui.scope_id().with("status_update"), egui::Sense::click());
-                    let t = w::hover_t(ui, resp.id, resp.hovered());
-                    p.rect_filled(r, theme::r(theme::R_SM), theme::tint(theme::PRIMARY, 0.12 + 0.1 * t));
+                    gel::surface(
+                        ui,
+                        r,
+                        gel::Style::Raised,
+                        13.0,
+                        theme::PRIMARY,
+                        w::hover_t(ui, resp.id, resp.hovered()),
+                        w::lift(ui, &resp, true),
+                    );
                     w::hand(ui, &resp);
                     open_update = resp.clicked();
                 }
-                p.galley(egui::pos2(r.left() + 8.0, y - g.size().y / 2.0), g, color);
+                p.galley(egui::pos2(r.left() + 14.0, y - g.size().y / 2.0), g, color);
                 rx = r.left() - theme::S3;
             }
             if encrypted {
@@ -236,17 +234,173 @@ fn status_line(app: &mut App, ui: &mut egui::Ui) {
                 let mut ui2 = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(egui::Rect::from_min_max(
-                            egui::pos2(rx - 130.0, rect.top()),
+                            egui::pos2(rx - 56.0, rect.top()),
                             egui::pos2(rx, rect.bottom()),
                         ))
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 );
                 fx::ascii_loader(&mut ui2, 8, theme::PRIMARY);
             }
-            let _ = &mut pal;
-        });
+
+            // À gauche : la marque, puis le serveur ouvert
+            let mut x = rect.left() + theme::S4;
+            let logo = egui::Rect::from_center_size(egui::pos2(x + 17.0, y), Vec2::splat(34.0));
+            let logo_resp = ui.interact(logo.expand(4.0), ui.scope_id().with("title_logo"), egui::Sense::click());
+            let lj = w::lift(ui, &logo_resp, true);
+            egui::Image::from_bytes(
+                "bytes://argonis-icon.png",
+                include_bytes!("../../assets/icon/argonis.png").as_slice(),
+            )
+            .corner_radius(theme::r(4))
+            .paint_at(ui, logo.expand(lj));
+            w::hand(ui, &logo_resp);
+            home = logo_resp.clicked();
+            x = logo.right() + theme::S3;
+            let g = p.layout_no_wrap("Argonis".into(), theme::display_font(20.0), theme::TEXT);
+            let wd = g.size().x;
+            p.galley(egui::pos2(x, y - g.size().y / 2.0), g, theme::TEXT);
+            x += wd + theme::S5;
+            let chip_h = 28.0;
+            match &current {
+                Some(c) => {
+                    let (color, label) = status_dot(c.status);
+                    let name = p.layout_no_wrap(c.name.clone(), theme::T_XS.strong().font(), theme::TEXT);
+                    let lab = p.layout_no_wrap(label.into(), theme::T_XS.font(), theme::SUB);
+                    let age = summary_age
+                        .map(|a| p.layout_no_wrap(format!("mis à jour {a}"), theme::T_XS.font(), theme::SUB));
+                    let inner = 12.0
+                        + 10.0
+                        + name.size().x.min(260.0)
+                        + 8.0
+                        + lab.size().x
+                        + age.as_ref().map_or(0.0, |g| 16.0 + g.size().x)
+                        + 12.0;
+                    let chip = egui::Rect::from_min_size(egui::pos2(x, y - 4.0), Vec2::new(inner, chip_h));
+                    p.rect_filled(chip, 4.0, theme::INSET);
+                    p.rect_stroke(chip, 4.0, egui::Stroke::new(1.0, theme::BORDER), egui::StrokeKind::Inside);
+                    let mut cx = chip.left() + 12.0;
+                    p.circle_filled(egui::pos2(cx + 3.0, y), 3.5, color);
+                    cx += 14.0;
+                    let nw = name.size().x.min(260.0);
+                    p.galley(egui::pos2(cx, y - name.size().y / 2.0), name, theme::TEXT);
+                    cx += nw + 8.0;
+                    let lw = lab.size().x;
+                    p.galley(egui::pos2(cx, y - lab.size().y / 2.0), lab, theme::SUB);
+                    cx += lw + 16.0;
+                    if let Some(g) = age {
+                        p.galley(egui::pos2(cx, y - g.size().y / 2.0), g, theme::SUB);
+                    }
+                }
+                None => {
+                    let g = p.layout_no_wrap("Aucun serveur appairé".into(), theme::T_XS.font(), theme::SUB);
+                    p.galley(egui::pos2(x, y - g.size().y / 2.0), g, theme::SUB);
+                }
+            }
+        },
+    );
+    if home {
+        app.go(if app.current.is_some() { Page::Overview } else { Page::Pair });
+    }
     if open_update {
         app.install_update();
+    }
+}
+
+/// Réduire, agrandir ou restaurer, fermer : trois gouttes rondes à droite de la barre. Rend la
+/// place qu'elles prennent.
+fn window_buttons(ui: &mut egui::Ui, bar: egui::Rect) -> f32 {
+    use egui::ViewportCommand as V;
+    let ctx = ui.ctx().clone();
+    let (maximized, fullscreen) =
+        ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
+    let kinds = ["min", "max", "close"];
+    let gap = 6.0;
+    let total = kinds.len() as f32 * WIN_BTN + (kinds.len() as f32 - 1.0) * gap;
+    for (i, what) in kinds.iter().enumerate() {
+        let rect = egui::Rect::from_center_size(
+            egui::pos2(bar.right() - total + 4.0 + i as f32 * (WIN_BTN + gap), bar.center().y),
+            Vec2::splat(WIN_BTN),
+        );
+        let resp = ui.interact(rect, ui.scope_id().with(("win", *what)), egui::Sense::click());
+        let close = *what == "close";
+        let t = w::hover_t(ui, resp.id, resp.hovered());
+        let tone = if close { theme::lerp(theme::CARD, theme::ROSE, 0.7) } else { theme::CARD_HI };
+        gel::surface(
+            ui,
+            rect,
+            gel::Style::Raised,
+            4.0,
+            theme::lerp(theme::PANEL, tone, t),
+            t,
+            w::lift(ui, &resp, true),
+        );
+        let ink = if close && t > 0.5 { theme::ON_PRIMARY } else { theme::lerp(theme::SUB2, theme::TEXT, t) };
+        let c = rect.center();
+        let st = egui::Stroke::new(1.6, ink);
+        let p = ui.painter();
+        match *what {
+            "min" => {
+                p.line_segment([c + Vec2::new(-5.0, 0.0), c + Vec2::new(5.0, 0.0)], st);
+            }
+            "max" if maximized || fullscreen => {
+                p.rect_stroke(
+                    egui::Rect::from_min_size(c + Vec2::new(-5.0, -2.0), Vec2::splat(7.0)),
+                    2.0,
+                    st,
+                    egui::StrokeKind::Middle,
+                );
+                p.line_segment([c + Vec2::new(-2.0, -5.0), c + Vec2::new(5.0, -5.0)], st);
+                p.line_segment([c + Vec2::new(5.0, -5.0), c + Vec2::new(5.0, 2.0)], st);
+            }
+            "max" => {
+                p.rect_stroke(egui::Rect::from_center_size(c, Vec2::splat(9.0)), 2.5, st, egui::StrokeKind::Middle);
+            }
+            _ => {
+                p.line_segment([c + Vec2::new(-4.5, -4.5), c + Vec2::new(4.5, 4.5)], st);
+                p.line_segment([c + Vec2::new(-4.5, 4.5), c + Vec2::new(4.5, -4.5)], st);
+            }
+        }
+        w::hand(ui, &resp);
+        if resp.clicked() {
+            ctx.send_viewport_cmd(match *what {
+                "min" => V::Minimized(true),
+                "max" => V::Maximized(!(maximized || fullscreen)),
+                _ => V::Close,
+            });
+        }
+    }
+    total
+}
+
+/// Redimensionner une fenêtre sans bordure : une fine zone le long de ses bords et de ses coins,
+/// où un appui lance le redimensionnement du système (rien tant qu'elle est agrandie).
+fn window_edges(app: &App, ctx: &egui::Context) {
+    use egui::viewport::ResizeDirection as D;
+    if !matches!(app.run, super::RunMode::Normal)
+        || ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false))
+    {
+        return;
+    }
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    let r = ctx.content_rect();
+    let e = 5.0;
+    let (l, rt, t, b) = (pos.x < r.left() + e, pos.x > r.right() - e, pos.y < r.top() + e, pos.y > r.bottom() - e);
+    let dir = match (l, rt, t, b) {
+        (true, _, true, _) => Some((D::NorthWest, egui::CursorIcon::ResizeNwSe)),
+        (_, true, true, _) => Some((D::NorthEast, egui::CursorIcon::ResizeNeSw)),
+        (true, _, _, true) => Some((D::SouthWest, egui::CursorIcon::ResizeNeSw)),
+        (_, true, _, true) => Some((D::SouthEast, egui::CursorIcon::ResizeNwSe)),
+        (true, ..) => Some((D::West, egui::CursorIcon::ResizeHorizontal)),
+        (_, true, ..) => Some((D::East, egui::CursorIcon::ResizeHorizontal)),
+        (_, _, true, _) => Some((D::North, egui::CursorIcon::ResizeVertical)),
+        (_, _, _, true) => Some((D::South, egui::CursorIcon::ResizeVertical)),
+        _ => None,
+    };
+    if let Some((d, cursor)) = dir {
+        ctx.set_cursor_icon(cursor);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
+        }
     }
 }
 
@@ -276,45 +430,49 @@ fn banners(app: &mut App, ui: &mut egui::Ui) {
     let mut decline = false;
     let mut notes = false;
     egui::Panel::top("banners")
-        .frame(egui::Frame::new().fill(theme::tint(theme::PRIMARY, 0.07)).inner_margin(egui::Margin::symmetric(16, 8)))
+        .frame(egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 0, bottom: 8 }))
         .show_separator_line(false)
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = theme::S3;
-                if let Some(v) = &ready {
-                    w::icon_square(ui, Icon::Download, 16.0, theme::PRIMARY);
-                    ui.label(
-                        theme::T_SM
-                            .strong()
-                            .rich(format!("Argonis Desktop {} est prêt.", update::short(v)), theme::TEXT),
-                    );
-                    ui.label(theme::T_SM.rich("Elle s'installe en un instant et l'application redémarre.", theme::SUB));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if w::button(ui, "Redémarrer maintenant", ButtonKind::Primary).clicked() {
-                            do_update = true;
-                        }
-                        if w::button(ui, "Notes de version", ButtonKind::Ghost).clicked() {
-                            notes = true;
-                        }
-                    });
-                } else if working {
-                    w::loading(ui, "Installation en cours…");
-                } else {
-                    w::icon_square(ui, Icon::Download, 16.0, theme::PRIMARY);
-                    ui.label(theme::T_SM.strong().rich("Installer Argonis sur ce poste ?", theme::TEXT));
-                    ui.label(theme::T_SM.rich(
-                        "Il rejoint le menu des applications ; les mises à jour restent automatiques.",
-                        theme::SUB,
-                    ));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if w::button(ui, "Installer", ButtonKind::Primary).clicked() {
-                            do_install = Some((true, true));
-                        }
-                        if w::button(ui, "Non merci", ButtonKind::Ghost).clicked() {
-                            decline = true;
-                        }
-                    });
-                }
+            w::card_with(ui, theme::tint(theme::PRIMARY, 0.16), theme::BORDER, 10.0, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::S3;
+                    if let Some(v) = &ready {
+                        w::icon_square(ui, Icon::Download, 16.0, theme::PRIMARY);
+                        ui.label(
+                            theme::T_SM
+                                .strong()
+                                .rich(format!("Argonis Desktop {} est prêt.", update::short(v)), theme::TEXT),
+                        );
+                        ui.label(
+                            theme::T_SM.rich("Elle s'installe en un instant et l'application redémarre.", theme::SUB),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if w::button(ui, "Redémarrer maintenant", ButtonKind::Primary).clicked() {
+                                do_update = true;
+                            }
+                            if w::button(ui, "Notes de version", ButtonKind::Ghost).clicked() {
+                                notes = true;
+                            }
+                        });
+                    } else if working {
+                        w::loading(ui, "Installation en cours…");
+                    } else {
+                        w::icon_square(ui, Icon::Download, 16.0, theme::PRIMARY);
+                        ui.label(theme::T_SM.strong().rich("Installer Argonis sur ce poste ?", theme::TEXT));
+                        ui.label(theme::T_SM.rich(
+                            "Il rejoint le menu des applications ; les mises à jour restent automatiques.",
+                            theme::SUB,
+                        ));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if w::button(ui, "Installer", ButtonKind::Primary).clicked() {
+                                do_install = Some((true, true));
+                            }
+                            if w::button(ui, "Non merci", ButtonKind::Ghost).clicked() {
+                                decline = true;
+                            }
+                        });
+                    }
+                })
             });
         });
     if do_update {
@@ -350,7 +508,7 @@ fn rail(app: &mut App, ui: &mut egui::Ui, collapsed: bool) {
     egui::Panel::left("rail")
         .exact_size(width)
         .resizable(false)
-        .frame(egui::Frame::new().fill(theme::NAV).inner_margin(egui::Margin {
+        .frame(egui::Frame::new().inner_margin(egui::Margin {
             left: theme::S2 as i8,
             right: theme::S2 as i8,
             top: theme::S3 as i8,
@@ -360,10 +518,7 @@ fn rail(app: &mut App, ui: &mut egui::Ui, collapsed: bool) {
             let full = ui.clip_rect();
             fx::groove_v(ui.painter(), full.right(), full.y_range());
             ui.spacing_mut().item_spacing.y = 0.0;
-            if brand(ui, collapsed).clicked() {
-                go = Some(if current.is_some() { Page::Overview } else { Page::Pair });
-            }
-            ui.add_space(theme::S4);
+            ui.add_space(theme::S2);
             egui::ScrollArea::vertical()
                 .id_salt("rail_scroll")
                 .auto_shrink([false, false])
@@ -529,15 +684,22 @@ fn nav_row(
             selected,
             if motion::enabled() { motion::HOVER } else { 0.0 },
         );
-        let p = ui.painter();
-        let fill = theme::lerp(theme::lerp(theme::NAV, theme::HOVER_ROW, t), theme::selected_fill(), s);
-        p.rect_filled(rect, theme::r(theme::R_MD), fill);
-        if selected {
-            fx::dither_wash(p, rect.shrink(1.0), fx::WASH);
-            let bar = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - 8.0), Vec2::new(3.0, 16.0));
-            p.rect_filled(bar, theme::r(2), theme::PRIMARY);
+        let row = rect.shrink2(Vec2::new(2.0, 1.0));
+        {
+            let p = ui.painter();
+            if s > 0.01 {
+                p.rect_filled(row, 3.0, theme::lerp(theme::NAV, theme::tint(theme::PRIMARY, 0.2), s));
+                p.rect_filled(
+                    egui::Rect::from_min_size(row.left_top(), Vec2::new(2.0, row.height())),
+                    1.0,
+                    theme::PRIMARY.gamma_multiply(s),
+                );
+            } else if t > 0.01 {
+                p.rect_filled(row, 3.0, theme::HOVER_ROW.gamma_multiply(t));
+            }
         }
-        let ink = theme::lerp(theme::lerp(theme::SUB, theme::TEXT, t), theme::PRIMARY, s);
+        let p = ui.painter();
+        let ink = theme::lerp(theme::lerp(theme::SUB, theme::TEXT, t), theme::PRIMARY_SOFT, s);
         let cx = if collapsed { rect.center().x } else { rect.left() + 20.0 };
         let at = egui::pos2(cx, rect.center().y);
         match mark {
@@ -558,7 +720,7 @@ fn nav_row(
                     egui::pos2(rect.right() - 8.0 - bw, rect.center().y - 9.0),
                     Vec2::new(bw, 18.0),
                 );
-                ui.painter().rect_filled(br, theme::r(theme::R_SM), c.gamma_multiply(0.15));
+                ui.painter().rect_filled(br, 3.0, c.gamma_multiply(0.22));
                 ui.painter().galley(egui::pos2(br.left() + 6.0, rect.center().y - g.size().y / 2.0), g, c);
             } else if !key.is_empty() {
                 let kc = theme::lerp(theme::DISABLED_TEXT, theme::SUB2, t.max(s));
@@ -592,11 +754,11 @@ fn nav_row(
 fn palette_hint(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), egui::Sense::click());
     let t = w::hover_t(ui, resp.id, resp.hovered());
-    ui.painter().rect_filled(rect, theme::r(theme::R_MD), theme::FIELD);
+    ui.painter().rect_filled(rect, 4.0, theme::FIELD);
     ui.painter().rect_stroke(
         rect,
-        theme::r(theme::R_MD),
-        w::stroke(theme::lerp(theme::BORDER, theme::BORDER_HI, t)),
+        4.0,
+        egui::Stroke::new(1.0, theme::lerp(theme::BORDER, theme::BORDER_HI, t)),
         egui::StrokeKind::Inside,
     );
     let c = theme::lerp(theme::SUB, theme::TEXT, t);
@@ -623,37 +785,6 @@ fn palette_hint(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
             egui::FontId::proportional(11.0),
             theme::DISABLED_TEXT,
         );
-    }
-    w::hand(ui, &resp);
-    resp
-}
-
-/// La marque en tête de rail : l'icône dans un carré arrondi à anneau turquoise, le mot-symbole.
-fn brand(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let t = w::hover_t(ui, resp.id, resp.hovered());
-        let size = 36.0;
-        let x = if collapsed { rect.center().x - size / 2.0 } else { rect.left() + 4.0 };
-        let logo = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - size / 2.0), Vec2::splat(size));
-        egui::Image::from_bytes("bytes://argonis-icon.png", include_bytes!("../../assets/icon/argonis.png").as_slice())
-            .corner_radius(theme::r(theme::R_LG))
-            .paint_at(ui, logo);
-        if !collapsed {
-            let g = ui.painter().layout_no_wrap(
-                "ARGONIS".into(),
-                theme::display_font(19.0),
-                theme::lerp(theme::TEXT, theme::PRIMARY_SOFT, t),
-            );
-            ui.painter().galley(egui::pos2(logo.right() + theme::S3, rect.center().y - 12.0), g, theme::TEXT);
-            ui.painter().text(
-                egui::pos2(logo.right() + theme::S3, rect.center().y + 12.0),
-                egui::Align2::LEFT_CENTER,
-                "VEILLE DES FAILLES",
-                egui::FontId::proportional(9.0),
-                theme::lerp(theme::SUB, theme::PRIMARY_SOFT, t),
-            );
-        }
     }
     w::hand(ui, &resp);
     resp

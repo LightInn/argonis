@@ -8,7 +8,9 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
-- **Application :** nouvelle interface sombre à rail de navigation (repliable), palette de commandes (Ctrl+K), barre d'état, notifications et animations (réductibles dans les réglages).
+- **Application :** nouvelle interface sombre « cappuccino » aux surfaces de céramique marbrée, rondes et un peu gélatineuses : elles se fondent entre elles et avec le curseur comme des métaballs. Rail de navigation (repliable), palette de commandes (Ctrl+K), notifications et animations (réductibles dans les réglages).
+- **Fenêtre :** la barre de titre est intégrée à l'en-tête (marque, serveur ouvert, session chiffrée, mise à jour, boutons de fenêtre ronds), déplaçable et redimensionnable par les bords, coins arrondis.
+- **Logo :** un corbeau anguleux à l'œil rouge.
 - **Mises à jour :** les versions publiées se mettent à jour d'elles-mêmes (téléchargement vérifié, installation d'un clic), avec une page de réglages pour les couper.
 - **Installation :** Argonis peut s'installer sur le poste (raccourci du menu, icône, ligne dans la liste des applications Windows) et se désinstaller avec `--uninstall`.
 - **Failles :** tableau trié et filtrable (priorité, gravité, application, correctif, exploitées), panneau de détail redimensionnable.

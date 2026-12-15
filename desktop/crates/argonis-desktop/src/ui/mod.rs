@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 pub mod fx;
+pub mod gel;
 pub mod icons;
 pub mod motion;
 pub mod theme;

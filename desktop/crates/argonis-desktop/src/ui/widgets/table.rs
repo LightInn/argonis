@@ -146,10 +146,9 @@ pub fn table_head(
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), theme::TABLE_HEAD_H), Sense::hover());
     ui.painter().rect_filled(
         rect,
-        egui::CornerRadius { nw: theme::R_MD - 1, ne: theme::R_MD - 1, sw: 0, se: 0 },
-        theme::INSET,
+        egui::CornerRadius { nw: theme::R_LG - 1, ne: theme::R_LG - 1, sw: 0, se: 0 },
+        Color32::from_black_alpha(48),
     );
-    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, stroke(theme::BORDER));
     let mut clicked = None;
     for (c, x) in cols.iter().zip(xs) {
         let Some(x) = x else { continue };
@@ -223,19 +222,22 @@ pub fn table_row(
             selected,
             if motion::enabled() { motion::HOVER } else { 0.0 },
         );
-        let inset = rect.shrink2(Vec2::new(2.0, 2.0));
+        let inset = rect.shrink2(Vec2::new(6.0, 2.0));
         if s > 0.0 {
-            ui.painter().rect_filled(inset, theme::r(theme::R_MD), theme::selected_fill().gamma_multiply(s * 1.4));
-            ui.painter().rect_filled(
-                Rect::from_min_size(egui::pos2(rect.left() + 2.0, rect.center().y - 9.0), Vec2::new(3.0, 18.0)),
-                theme::r(2),
-                theme::PRIMARY.gamma_multiply(s),
+            gel::surface(
+                ui,
+                inset,
+                gel::Style::Wash,
+                theme::R_MD as f32,
+                theme::lerp(theme::PANEL, theme::PRIMARY, 0.5).gamma_multiply(s * 0.55),
+                s,
+                0.0,
             );
         }
         if t > 0.0 {
-            ui.painter().rect_filled(inset, theme::r(theme::R_MD), theme::HOVER_ROW.gamma_multiply(t));
+            gel::surface(ui, inset, gel::Style::Wash, theme::R_MD as f32, theme::HOVER_ROW.gamma_multiply(t), t, 0.0);
             let c = Rect::from_center_size(
-                egui::pos2(rect.right() - TABLE_PAD / 2.0 - 1.0, rect.center().y),
+                egui::pos2(rect.right() - TABLE_PAD / 2.0 - 3.0, rect.center().y),
                 Vec2::splat(8.0),
             );
             super::super::icons::paint(ui.painter(), Icon::ChevronRight, c, theme::SUB.gamma_multiply(t));
@@ -285,26 +287,22 @@ pub fn cell_two_lines(
 /// Une pastille teintée peinte dans une cellule.
 pub fn cell_chip(ui: &egui::Ui, x: egui::Rangef, y: f32, text: &str, color: Color32) {
     let ty = theme::T_XS.strong();
-    let g = galley(ui, ty, text, color, x.span() - 14.0);
+    let g = galley(ui, ty, text, color, x.span() - 20.0);
     let rect = Rect::from_min_size(
         egui::pos2(x.min, y - theme::CHIP_H / 2.0),
-        Vec2::new((g.size().x + 14.0).min(x.span()), theme::CHIP_H),
+        Vec2::new((g.size().x + 20.0).min(x.span()), theme::CHIP_H),
     );
-    ui.painter().rect_filled(rect, theme::r(theme::R_SM), color.gamma_multiply(0.15));
-    ui.painter().galley(egui::pos2(rect.left() + 7.0, y - g.size().y / 2.0), g, color);
+    ui.painter().rect_filled(rect, 3.0, color.gamma_multiply(0.20));
+    ui.painter().galley(egui::pos2(rect.left() + 10.0, y - g.size().y / 2.0), g, color);
 }
 
 /// Un cadre pour un tableau : bordure fine, fond de carte, coins ronds, sans marge intérieure.
 pub fn table_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new()
-        .fill(theme::PANEL)
-        .stroke(stroke(theme::BORDER))
-        .corner_radius(theme::r(theme::R_LG))
-        .inner_margin(egui::Margin::same(1))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 0.0;
-            add(ui)
-        })
-        .inner
+    let out = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        add(ui)
+    });
+    gel::surface(ui, out.response.rect, gel::Style::Raised, theme::R_LG as f32, theme::PANEL, 0.0, 0.0);
+    out.inner
 }

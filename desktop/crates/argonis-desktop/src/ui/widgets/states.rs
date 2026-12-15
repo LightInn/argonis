@@ -5,7 +5,7 @@ use super::*;
 /// Un disque en creux portant une icône : le visuel d'un état vide.
 pub fn empty_disc(ui: &mut egui::Ui, icon: Icon) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
-    ui.painter().circle_filled(rect.center(), 28.0, theme::INSET);
+    gel::surface(ui, rect, Style::Raised, 28.0, theme::CARD, 0.0, 0.0);
     super::super::icons::paint(
         ui.painter(),
         icon,
@@ -42,7 +42,7 @@ pub fn empty_state_action(ui: &mut egui::Ui, icon: Icon, title: &str, body: &str
 pub fn skeleton(ui: &mut egui::Ui, size: Vec2) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     if ui.is_rect_visible(rect) {
-        ui.painter().rect_filled(rect, theme::r(theme::R_XS), theme::INSET);
+        gel::surface(ui, rect, Style::Inset, (rect.height() / 2.0).min(10.0), theme::INSET, 0.0, 0.0);
         fx::shimmer(ui, rect);
     }
 }

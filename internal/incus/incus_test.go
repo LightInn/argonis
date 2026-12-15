@@ -1,0 +1,62 @@
+package incus
+
+import (
+	"context"
+	"encoding/base64"
+	"net"
+	"net/http"
+	"path/filepath"
+	"testing"
+)
+
+func TestClientOverUnixSocket(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "u.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/1.0/instances", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("project") != "default" {
+			t.Errorf("projet : %q", r.URL.Query().Get("project"))
+		}
+		w.Write([]byte(`{"metadata":[{"name":"vm1","type":"virtual-machine","status":"Running","architecture":"aarch64",
+			"state":{"network":{"lo":{"addresses":[{"family":"inet","address":"127.0.0.1","scope":"local"}]},
+			"enp5s0":{"addresses":[{"family":"inet6","address":"fe80::1","scope":"link"},{"family":"inet","address":"10.1.2.3","scope":"global"}]}}}}]}`))
+	})
+	mux.HandleFunc("/1.0/instances/vm1/files", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("path") == "/etc/os-release" {
+			w.Write([]byte("ID=debian\n"))
+			return
+		}
+		http.NotFound(w, r)
+	})
+	go http.Serve(l, mux)
+	defer l.Close()
+	c, err := New(sock, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ins, err := c.Instances(context.Background())
+	if err != nil || len(ins) != 1 || !ins[0].Running() || len(ins[0].Addresses) != 1 || ins[0].Addresses[0] != "10.1.2.3" {
+		t.Fatalf("%+v %v", ins, err)
+	}
+	b, err := c.ReadFile(context.Background(), "vm1", "/etc/os-release")
+	if err != nil || string(b) != "ID=debian\n" {
+		t.Fatalf("%q %v", b, err)
+	}
+	if _, err := c.ReadFile(context.Background(), "vm1", "/nope"); err != ErrNotFound {
+		t.Fatalf("attendu ErrNotFound : %v", err)
+	}
+}
+
+func TestParseKubeconfig(t *testing.T) {
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	kc, err := ParseKubeconfig([]byte("clusters:\n- cluster: {certificate-authority-data: " + b64("CA") + "}\nusers:\n- user: {client-certificate-data: " + b64("C") + ", client-key-data: " + b64("K") + "}\n"))
+	if err != nil || string(kc.CA) != "CA" || string(kc.Cert) != "C" || string(kc.Key) != "K" {
+		t.Fatalf("%+v %v", kc, err)
+	}
+	if _, err := ParseKubeconfig([]byte("clusters: []")); err == nil {
+		t.Fatal("kubeconfig vide accepté")
+	}
+}

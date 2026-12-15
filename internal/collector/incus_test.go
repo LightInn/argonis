@@ -1,0 +1,95 @@
+package collector
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/LightInn/argonis/internal/docker"
+	"github.com/LightInn/argonis/internal/incus"
+	"github.com/LightInn/argonis/internal/inventory"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+type fakeIncus struct{ files map[string]map[string]string }
+
+func (f fakeIncus) Instances(context.Context) ([]incus.Instance, error) {
+	return []incus.Instance{
+		{Name: "web", Type: "virtual-machine", Status: "Running", Addresses: []string{"10.0.0.5"}},
+		{Name: "off", Type: "container", Status: "Stopped"},
+		{Name: "k3s-1", Type: "virtual-machine", Status: "Running", Addresses: []string{"10.0.0.6"}},
+	}, nil
+}
+
+func (f fakeIncus) ReadFile(_ context.Context, in, p string) ([]byte, error) {
+	if s, ok := f.files[in][p]; ok {
+		return []byte(s), nil
+	}
+	return nil, incus.ErrNotFound
+}
+
+func TestIncusInventory(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	osr := "ID=debian\nVERSION_ID=12\n"
+	files := map[string]map[string]string{
+		"web":   {"/etc/os-release": osr, "/var/lib/dpkg/status": "Package: openssl\n"},
+		"k3s-1": {"/etc/os-release": osr, "/var/lib/dpkg/status": "x", k3sKubeconfig: "clusters:\n- cluster: {certificate-authority-data: Zm9v}\nusers:\n- user: {token: abc}\n"},
+	}
+	scanned := map[string]bool{}
+	src := &IncusSource{
+		API: fakeIncus{files},
+		ScanTree: func(_ context.Context, root string) ([]inventory.Package, error) {
+			b, _ := os.ReadFile(filepath.Join(root, "var/lib/dpkg/status"))
+			scanned[string(b)] = true
+			return []inventory.Package{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.11-1"}}, nil
+		},
+		Kube: func(in incus.Instance, kc incus.Kubeconfig) (DockerAPI, error) {
+			return fakeK8s{}, nil
+		},
+	}
+	c := &Collector{Store: st, Node: "hote", Version: "t", Interval: time.Hour}
+	c.Inventorier = Inventorier{TmpDir: t.TempDir(), HostRoot: "/", HostName: "hote",
+		ScanHost: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
+		ScanImage: func(context.Context, string) ([]inventory.Package, error) {
+			return []inventory.Package{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"}}, nil
+		}}
+	if w := src.Inventory(ctx, c); len(w) != 0 {
+		t.Fatalf("avertissements : %v", w)
+	}
+	ov, err := st.Overview(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, tg := range ov.Targets {
+		names[tg.Node+"|"+tg.Name] = true
+	}
+	for _, want := range []string{"hote.web|web", "hote.k3s-1|k3s-1", "hote.k3s-1|prod/api"} {
+		if !names[want] {
+			t.Errorf("cible absente : %s (reçu %v)", want, names)
+		}
+	}
+	if names["hote.off|off"] {
+		t.Error("une instance arrêtée ne doit pas être inventoriée")
+	}
+	if !scanned["Package: openssl\n"] {
+		t.Error("base dpkg de la VM non transmise au scanner")
+	}
+}
+
+type fakeK8s struct{}
+
+func (fakeK8s) Containers(context.Context) ([]docker.Container, error) {
+	return []docker.Container{{Name: "prod/api", Image: "ghcr.io/me/api:1", ImageID: "sha256:aa", State: "running"}}, nil
+}
+func (fakeK8s) SaveImage(_ context.Context, id, dir string) (string, error) {
+	p := filepath.Join(dir, "i.tar")
+	return p, os.WriteFile(p, []byte(id), 0o600)
+}

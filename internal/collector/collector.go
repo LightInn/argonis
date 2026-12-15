@@ -48,7 +48,8 @@ type Collector struct {
 	KEV      bool          // source KEV activée
 	EPSS     bool          // source EPSS activée
 	Notifier *notify.Notifier
-	Workers  int // téléchargements de fiches OSV en parallèle (0 : DefaultWorkers)
+	Incus    *IncusSource // nil : pas d'hôte Incus
+	Workers  int          // téléchargements de fiches OSV en parallèle (0 : DefaultWorkers)
 
 	// Réglages modifiables à chaud : Reload est appelée avant chaque tour et met à jour
 	// les champs ci-dessus (Coolify, KEV, EPSS, Notifier, Interval) ainsi que ceux-ci.
@@ -203,7 +204,13 @@ func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
 	r.Node, r.Version, r.IntervalS = node, c.Version, int64(c.Interval/time.Second)
 	warnings = append(warnings, r.Warnings...)
 	r.Warnings = warnings
-	return warnings, ingest.Apply(ctx, c.Store, node, store.RolePrimary, r)
+	if err := ingest.Apply(ctx, c.Store, node, store.RolePrimary, r); err != nil {
+		return warnings, err
+	}
+	if c.Incus != nil {
+		warnings = append(warnings, c.Incus.Inventory(ctx, c)...)
+	}
+	return warnings, nil
 }
 
 func toStoreResources(rs []coolify.Resource) []store.CoolifyResource {

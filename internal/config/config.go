@@ -28,6 +28,9 @@ type Config struct {
 	Webhooks      string        // ARGONIS_WEBHOOKS : destinations des alertes
 	NotifyMin     string        // ARGONIS_NOTIFY_MIN : urgent (défaut), haute, moyenne
 	DashboardURL  string        // ARGONIS_DASHBOARD_URL : lien mis dans les alertes
+	Incus         bool          // ARGONIS_INCUS : inventorie les VM et conteneurs Incus (auto : socket détecté)
+	IncusSocket   string        // ARGONIS_INCUS_SOCKET
+	IncusProject  string        // ARGONIS_INCUS_PROJECT (défaut : default)
 	Kubernetes    bool          // ARGONIS_KUBERNETES : inventaire d'un cluster (auto : détecté dans un pod)
 	KubeIgnoreNS  string        // ARGONIS_KUBE_IGNORE_NAMESPACES : espaces de noms laissés de côté (liste)
 	OwnImages     string        // ARGONIS_OWN_IMAGES : motifs des images que vous développez (liste)
@@ -115,6 +118,15 @@ func FromEnv() (Config, error) {
 			return c, fmt.Errorf("ARGONIS_BUMP_INTERVAL: %q (durée d'au moins 1 minute, ou « off »)", v)
 		}
 	}
+	c.IncusSocket, c.IncusProject = os.Getenv("ARGONIS_INCUS_SOCKET"), env("ARGONIS_INCUS_PROJECT", "default")
+	inc := env("ARGONIS_INCUS", "auto")
+	if inc == "auto" {
+		_, err := os.Stat(firstNonEmpty(c.IncusSocket, "/var/lib/incus/unix.socket"))
+		inc = strconv.FormatBool(err == nil)
+	}
+	if c.Incus, err = strconv.ParseBool(inc); err != nil {
+		return c, fmt.Errorf("ARGONIS_INCUS: %q (true, false ou auto)", inc)
+	}
 	c.OwnImages = os.Getenv("ARGONIS_OWN_IMAGES")
 	c.KubeIgnoreNS = os.Getenv("ARGONIS_KUBE_IGNORE_NAMESPACES")
 	kube := env("ARGONIS_KUBERNETES", "auto")
@@ -181,4 +193,11 @@ func SanitizeNodeName(h string) string {
 		n = n[:63]
 	}
 	return n
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

@@ -438,3 +438,13 @@ Pour que le collecteur surveille vos dépôts en continu : `ARGONIS_BUMP_REPOS="
 ## Performances
 
 Le téléchargement des fiches de failles se fait en parallèle (16 requêtes à la fois, `Workers` du collecteur) : une base vide se remplit en quelques minutes au lieu de plus d'une heure. Les fiches arrivent une à une dans la base : une analyse interrompue reprend où elle s'était arrêtée, et une fiche qui échoue n'empêche plus ni les autres ni les étapes suivantes (KEV, EPSS, alertes) : elle est signalée en avertissement et retentée au passage suivant.
+
+
+## Hôte Incus (VM et k3s dans les VM)
+
+Sur un hôte Incus, le collecteur détecte le socket (`/var/lib/incus/unix.socket`, ou `ARGONIS_INCUS_SOCKET`) et inventorie chaque instance **démarrée** comme une machine à part (`hôte.instance`) :
+
+- les **paquets du système** de la VM ou du conteneur, lus dans l'instance par l'API Incus (bases dpkg, apk, rpm : rien n'est exécuté ni installé dedans ; l'agent Incus doit tourner dans les VM) ;
+- si l'instance porte un **cluster k3s** (`/etc/rancher/k3s/k3s.yaml` présent), les images exécutées par ses pods, avec le même suivi que pour un cluster (regroupement par déploiement, origine développé/utilisé). Le collecteur joint l'API du cluster à l'adresse IP de la VM (port 6443) avec le certificat du kubeconfig.
+
+Réglages : `ARGONIS_INCUS=auto|true|false`, `ARGONIS_INCUS_PROJECT` (défaut `default`). Limites : instances d'un seul projet Incus, sur le principal seulement ; une instance supprimée reste listée comme absente.

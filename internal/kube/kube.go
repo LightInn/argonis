@@ -94,6 +94,31 @@ func InCluster() (*Client, error) {
 	}, nil
 }
 
+// WithClientCert ouvre un client sur un cluster distant (k3s dans une VM) avec le
+// certificat client de son kubeconfig, ou un jeton. serverName est un nom présent dans le
+// certificat du serveur (« 127.0.0.1 » pour k3s) : l'adresse de la VM n'y figure pas toujours.
+func WithClientCert(base string, ca, cert, key []byte, token, serverName string) (*Client, error) {
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca) {
+		return nil, fmt.Errorf("certificat du cluster illisible")
+	}
+	cfg := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, ServerName: serverName}
+	if len(cert) > 0 {
+		kp, err := tls.X509KeyPair(cert, key)
+		if err != nil {
+			return nil, fmt.Errorf("certificat client : %w", err)
+		}
+		cfg.Certificates = []tls.Certificate{kp}
+	}
+	return &Client{
+		base:   strings.TrimRight(base, "/"),
+		token:  func() string { return token },
+		http:   &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg}},
+		pulls:  map[string]pull{},
+		secret: map[string]authn.Keychain{},
+	}, nil
+}
+
 func net_JoinHostPort(h, p string) string {
 	if strings.Contains(h, ":") {
 		return "[" + h + "]:" + p
@@ -117,7 +142,9 @@ func (c *Client) getJSON(ctx context.Context, path string, q url.Values, out any
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token())
+	if t := c.token(); t != "" {
+		req.Header.Set("Authorization", "Bearer "+t)
+	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {

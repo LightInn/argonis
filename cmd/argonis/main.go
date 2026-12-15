@@ -23,6 +23,7 @@ import (
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/coolify"
 	"github.com/LightInn/argonis/internal/docker"
+	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/kube"
@@ -225,6 +226,14 @@ func reloader(base config.Config, st *store.Store, c *collector.Collector) func(
 			c.Intel = intel.New(strings.TrimPrefix(cfg.KEVURL, "off"), strings.TrimPrefix(cfg.EPSSURL, "off"), version)
 		}
 		c.Notifier = n
+		if cfg.Incus && !cfg.Kubernetes {
+			ic, err := incus.New(cfg.IncusSocket, cfg.IncusProject)
+			if err != nil {
+				slog.Warn("Incus ignoré", "erreur", err)
+			} else {
+				c.Incus = &collector.IncusSource{API: ic}
+			}
+		}
 		c.Interval, c.ScanEvery, c.MatchEvery = cfg.ScanInterval, cfg.ScanInterval, cfg.MatchInterval
 		c.AutoUpdate = cfg.AutoUpdate
 		// Le dashboard (autre processus, sans accès à l'environnement du collecteur) affiche

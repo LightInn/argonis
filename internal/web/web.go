@@ -34,6 +34,7 @@ type Server struct {
 	Password string // vide : pas d'authentification (écoute locale ou VPN conseillée)
 	Version  string
 	Join     JoinInfo
+	API      APIInfo
 
 	pages map[string]*template.Template
 }
@@ -43,6 +44,14 @@ type JoinInfo struct {
 	Enabled bool
 	URL     string // adresse du lien vue des secondaires
 	Pin     string // empreinte du certificat
+}
+
+// APIInfo décrit l'API des appareils, pour construire le QR code d'appairage.
+type APIInfo struct {
+	Enabled  bool
+	URL      string
+	Pin      string
+	Instance string
 }
 
 // InstallScript est l'adresse du script d'installation.
@@ -83,6 +92,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /status", s.status)
 	mux.HandleFunc("POST /scan", s.requestScan)
 	mux.HandleFunc("POST /nodes/token", s.createToken)
+	mux.HandleFunc("GET /devices", s.devicesFragment)
+	mux.HandleFunc("POST /devices/pair", s.pairDevice)
+	mux.HandleFunc("POST /devices/{id}/{action}", s.deviceAction)
 	mux.HandleFunc("GET /targets/{id}", s.target)
 	mux.HandleFunc("GET /vulns/{id}", s.vuln)
 	return s.secure(mux)
@@ -212,6 +224,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 
 type indexData struct {
 	Version  string
+	Devices  devicesData
 	Nodes    []store.Node
 	Join     JoinInfo
 	Overview store.Overview
@@ -280,6 +293,11 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	devs, err := s.devicesData(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	f := filterFrom(r.URL.Query())
 	fs, err := s.Store.Findings(r.Context(), f)
 	if err != nil {
@@ -287,7 +305,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "index", "layout", indexData{
-		Version: s.Version, Nodes: nodes, Join: s.Join, Overview: ov, Status: st, Groups: groupTargets(ov.Targets),
+		Version: s.Version, Devices: devs, Nodes: nodes, Join: s.Join, Overview: ov, Status: st, Groups: groupTargets(ov.Targets),
 		Filter: f, Findings: fs, Now: time.Now(),
 	})
 }

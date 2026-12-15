@@ -92,3 +92,43 @@
 <div id="join"><button class="btn secondary" hx-post="/nodes/token" hx-target="#join" hx-swap="outerHTML">Ajouter une machine</button></div>
 {{else}}<p class="muted small">Pour ajouter des machines, activez la réception des secondaires (ARGONIS_INGEST_LISTEN, voir README).</p>{{end}}
 </section>{{end}}
+
+{{define "devices"}}<section id="devices" {{if .Pending}}hx-get="/devices" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+<h2>Appareils</h2>
+{{if not .API.Enabled}}<p class="muted small">Pour consulter Argonis depuis l'application desktop, activez l'API des appareils (ARGONIS_API_LISTEN, voir README).</p>
+{{else}}
+{{with .Pair}}<div class="join pair">
+  <img src="{{.QR}}" alt="QR code d'appairage" width="220" height="220">
+  <div>
+    <p>Scannez ce QR code avec l'application Argonis, ou collez-y ce lien. Il sert une seule fois et expire à {{date .Expires}}.</p>
+    <pre class="cmd">{{.Link}}</pre>
+    <p class="muted small">Ensuite, vérifiez que le code affiché par l'application est bien celui qui apparaît ci-dessous, puis confirmez.</p>
+  </div>
+</div>{{end}}
+{{if .Devices}}
+<table class="targets">
+<thead><tr><th>Appareil</th><th>Clé</th><th>État</th><th>Dernière connexion</th><th></th></tr></thead>
+<tbody>
+{{range .Devices}}
+<tr>
+  <td><b>{{.Name}}</b><div class="muted small">depuis {{.RemoteAddr}} · {{ago .CreatedAt}}</div></td>
+  <td>{{if .PostQuantum}}age post-quantique{{else}}<span class="exposed">age X25519, non post-quantique</span>{{end}}</td>
+  <td>{{if eq .Status "pending"}}<span class="sev sev-medium">à confirmer</span> code <b class="verif">{{.Verification}}</b>
+      {{else if eq .Status "approved"}}autorisé{{else if eq .Status "rejected"}}refusé{{else}}<span class="muted">révoqué</span>{{end}}</td>
+  <td class="small">{{if .LastUsed.IsZero}}jamais{{else}}{{ago .LastUsed}}{{end}}</td>
+  <td class="actions">
+    {{if eq .Status "pending"}}
+      <button class="btn" hx-post="/devices/{{pathEsc .ID}}/approve" hx-target="#devices" hx-swap="outerHTML">Confirmer</button>
+      <button class="btn secondary" hx-post="/devices/{{pathEsc .ID}}/reject" hx-target="#devices" hx-swap="outerHTML">Refuser</button>
+    {{else if eq .Status "approved"}}
+      <button class="btn secondary" hx-post="/devices/{{pathEsc .ID}}/revoke" hx-target="#devices" hx-swap="outerHTML" hx-confirm="Révoquer {{.Name}} ? Ses sessions sont fermées immédiatement.">Révoquer</button>
+    {{end}}
+  </td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+{{if not .Pair}}<button class="btn secondary" hx-post="/devices/pair" hx-target="#devices" hx-swap="outerHTML">Appairer un appareil</button>{{end}}
+{{end}}
+</section>{{end}}

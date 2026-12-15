@@ -33,6 +33,10 @@ type Config struct {
 	PublicURL    string // ARGONIS_PUBLIC_URL : adresse du lien vue des secondaires (https://hôte:8485)
 	TLSDir       string // ARGONIS_TLS_DIR
 
+	// API des appareils appairés (application desktop), même processus et même certificat
+	APIListen string // ARGONIS_API_LISTEN, vide : désactivée
+	APIURL    string // ARGONIS_API_URL : adresse vue des appareils, mise dans le QR code
+
 	// Secondaire
 	NodeName   string // ARGONIS_NODE_NAME (par défaut : nom d'hôte)
 	NodeKey    string // ARGONIS_NODE_KEY
@@ -53,6 +57,8 @@ func FromEnv() (Config, error) {
 		IngestListen: os.Getenv("ARGONIS_INGEST_LISTEN"),
 		PublicURL:    strings.TrimRight(os.Getenv("ARGONIS_PUBLIC_URL"), "/"),
 		TLSDir:       env("ARGONIS_TLS_DIR", "/var/lib/argonis/tls"),
+		APIListen:    os.Getenv("ARGONIS_API_LISTEN"),
+		APIURL:       strings.TrimRight(os.Getenv("ARGONIS_API_URL"), "/"),
 
 		NodeName:   os.Getenv("ARGONIS_NODE_NAME"),
 		NodeKey:    env("ARGONIS_NODE_KEY", "/var/lib/argonis/node.key"),

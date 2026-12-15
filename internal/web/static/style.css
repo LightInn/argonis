@@ -63,3 +63,9 @@ tr:last-child td { border-bottom: none; }
 .join { margin-top: 10px; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 .cmd { white-space: pre-wrap; word-break: break-all; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); padding: 10px; border-radius: 8px; user-select: all; }
 .alert { padding: 10px 14px; border-radius: 10px; border: 1px solid var(--high); color: var(--high); background: var(--card); }
+.pair { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.pair img { background: #fff; padding: 8px; border-radius: 8px; image-rendering: pixelated; }
+.pair > div { flex: 1; min-width: 260px; }
+.verif { font-size: 16px; letter-spacing: .08em; }
+.actions { white-space: nowrap; }
+.actions .btn { margin: 0 4px 0 0; padding: 4px 10px; }

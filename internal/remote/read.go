@@ -1,0 +1,211 @@
+package remote
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/osv"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// Counts compte les failles par sévérité.
+type Counts struct {
+	Critical int `json:"critical"`
+	High     int `json:"high"`
+	Medium   int `json:"medium"`
+	Low      int `json:"low"`
+	Unknown  int `json:"unknown"`
+	Fixable  int `json:"fixable"`
+}
+
+func countsOf(c store.Counts) Counts {
+	return Counts{c.Critical, c.High, c.Medium, c.Low, c.Unknown, c.Fixable}
+}
+
+// Scan résume la dernière analyse.
+type Scan struct {
+	Kind       string    `json:"kind"`
+	Status     string    `json:"status"`
+	FinishedAt time.Time `json:"finished_at"`
+	Message    string    `json:"message"`
+}
+
+// Node résume une machine.
+type Node struct {
+	Name     string    `json:"name"`
+	Role     string    `json:"role"`
+	LastSeen time.Time `json:"last_seen"`
+	Silent   bool      `json:"silent"`
+	Revoked  bool      `json:"revoked"`
+	Version  string    `json:"version"`
+	Targets  int       `json:"targets"`
+}
+
+// Coolify décrit la ressource Coolify d'une cible.
+type Coolify struct {
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Project string `json:"project"`
+	FQDN    string `json:"fqdn"`
+	Git     string `json:"git"`
+}
+
+// Target résume une cible.
+type Target struct {
+	ID          string   `json:"id"`
+	Node        string   `json:"node"`
+	Kind        string   `json:"kind"`
+	Name        string   `json:"name"`
+	Image       string   `json:"image"`
+	State       string   `json:"state"`
+	PublicPorts []string `json:"public_ports"`
+	Packages    int      `json:"packages"`
+	Counts      Counts   `json:"counts"`
+	Coolify     *Coolify `json:"coolify,omitempty"`
+}
+
+// Summary est la vue d'ensemble.
+type Summary struct {
+	Instance    string    `json:"instance"`
+	Version     string    `json:"version"`
+	GeneratedAt time.Time `json:"generated_at"`
+	Counts      Counts    `json:"counts"`
+	LastScan    *Scan     `json:"last_scan,omitempty"`
+	Nodes       []Node    `json:"nodes"`
+	Targets     []Target  `json:"targets"`
+}
+
+// Finding est une faille sur un paquet d'une cible.
+type Finding struct {
+	TargetID       string    `json:"target_id"`
+	Node           string    `json:"node"`
+	TargetName     string    `json:"target_name"`
+	CoolifyName    string    `json:"coolify_name,omitempty"`
+	CoolifyProject string    `json:"coolify_project,omitempty"`
+	Ecosystem      string    `json:"ecosystem"`
+	Package        string    `json:"package"`
+	Version        string    `json:"version"`
+	VulnID         string    `json:"vuln_id"`
+	CVEs           []string  `json:"cves"`
+	Summary        string    `json:"summary"`
+	Severity       string    `json:"severity"`
+	Score          float64   `json:"score"`
+	Fixed          string    `json:"fixed"`
+	FirstSeen      time.Time `json:"first_seen"`
+}
+
+// Vuln est la fiche d'une faille.
+type Vuln struct {
+	ID         string    `json:"id"`
+	Summary    string    `json:"summary"`
+	Details    string    `json:"details"`
+	Severity   string    `json:"severity"`
+	Score      float64   `json:"score"`
+	CVEs       []string  `json:"cves"`
+	Published  time.Time `json:"published"`
+	Modified   time.Time `json:"modified"`
+	References []string  `json:"references"`
+	Findings   []Finding `json:"findings"`
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func (s *Server) summary(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
+	ov, err := s.Store.Overview(ctx)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	nodes, err := s.Store.Nodes(ctx)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	scans, err := s.Store.Scans(ctx, 5)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	now := time.Now()
+	out := Summary{Instance: s.Instance, Version: s.Version, GeneratedAt: now.UTC(), Counts: countsOf(ov.Counts),
+		Nodes: []Node{}, Targets: []Target{}}
+	for _, sc := range scans {
+		if sc.Status != "running" {
+			out.LastScan = &Scan{Kind: sc.Kind, Status: sc.Status, FinishedAt: sc.FinishedAt.UTC(), Message: sc.Message}
+			break
+		}
+	}
+	for _, n := range nodes {
+		out.Nodes = append(out.Nodes, Node{Name: n.Name, Role: n.Role, LastSeen: n.LastSeen.UTC(), Silent: n.Silent(now),
+			Revoked: n.Revoked, Version: n.Version, Targets: n.Targets})
+	}
+	for _, t := range ov.Targets {
+		tt := Target{ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
+			PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts)}
+		if t.CoolifyUUID != "" {
+			tt.Coolify = &Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
+		}
+		out.Targets = append(out.Targets, tt)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func findingsOf(fs []store.Finding) []Finding {
+	out := make([]Finding, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, Finding{TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
+			CoolifyProject: f.CoolifyProject, Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, VulnID: f.VulnID,
+			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC()})
+	}
+	return out
+}
+
+func (s *Server) findings(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+	q := r.URL.Query()
+	f := store.FindingFilter{
+		TargetID:    q.Get("target"),
+		Severity:    strings.ToUpper(q.Get("severity")),
+		Query:       q.Get("q"),
+		FixableOnly: q.Get("fixable") == "1",
+		Limit:       min(atoiDefault(q.Get("limit"), 500), 5000),
+	}
+	if f.Severity != "" && osv.SeverityRank(f.Severity) >= len(osv.Severities) {
+		fail(w, http.StatusBadRequest, CodeInvalid, "sévérité inconnue")
+		return
+	}
+	fs, err := s.Store.Findings(ctx, f)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"findings": findingsOf(fs)})
+}
+
+func (s *Server) vuln(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+	v, err := s.Store.GetVuln(ctx, r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, http.StatusNotFound, CodeNotFound, "faille inconnue")
+		return
+	}
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	fs, err := s.Store.Findings(ctx, store.FindingFilter{VulnID: v.ID, Limit: 1000})
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, Vuln{ID: v.ID, Summary: v.Summary, Details: v.Details, Severity: v.Severity, Score: v.Score,
+		CVEs: nonNil(v.CVEs), Published: v.Published.UTC(), Modified: v.Modified.UTC(), References: nonNil(v.References),
+		Findings: findingsOf(fs)})
+}

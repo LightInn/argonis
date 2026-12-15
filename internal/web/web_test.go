@@ -27,8 +27,8 @@ func seed(t *testing.T) *store.Store {
 		}
 	}
 	must(st.ReplacePackages(ctx, "image:sha256:blog", []store.Pkg{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"}}, ""))
-	must(st.SyncTargets(ctx, []store.Target{{ID: "container:app123", Kind: "container", Name: "app123-1", Image: "blog:latest",
-		Source: "image:sha256:blog", State: "running", CoolifyUUID: "app123", CoolifyName: "Mon <blog>", CoolifyProject: "Perso / production"}}))
+	must(st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:app123", Kind: "container", Name: "app123-1", Image: "blog:latest",
+		Source: "image:sha256:blog", State: "running", CoolifyUUID: "app123", CoolifyName: "Mon <blog>", CoolifyProject: "Perso / production"}}, ""))
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-aaaa-bbbb-cccc", Summary: "Prototype pollution", Severity: "CRITICAL", Score: 9.8,
 		CVEs: []string{"CVE-2026-1111"}, References: []string{"https://example.org/a", "javascript:alert(1)"}}))
 	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"},
@@ -73,7 +73,7 @@ func TestPages(t *testing.T) {
 	if _, body, _ = get(t, h, "GET", "/findings?severity=LOW", nil); !strings.Contains(body, "Aucune faille") {
 		t.Fatalf("filtre sévérité: %s", body)
 	}
-	if code, body, _ = get(t, h, "GET", "/targets/container:app123", nil); code != 200 || !strings.Contains(body, "Perso / production") {
+	if code, body, _ = get(t, h, "GET", "/targets/vps1%2Fcontainer:app123", nil); code != 200 || !strings.Contains(body, "Perso / production") {
 		t.Fatalf("cible %d: %s", code, body)
 	}
 	code, body, _ = get(t, h, "GET", "/vulns/GHSA-aaaa-bbbb-cccc", nil)

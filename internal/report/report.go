@@ -1,0 +1,51 @@
+// Package report définit l'inventaire d'une machine, tel que le secondaire l'envoie
+// au principal (et tel que le principal l'enregistre pour lui-même).
+package report
+
+// Package est un paquet installé, normalisé pour OSV.
+type Package struct {
+	Ecosystem string `json:"ecosystem"`
+	Name      string `json:"name"`
+	Version   string `json:"version"`
+	PURL      string `json:"purl,omitempty"`
+	Location  string `json:"location,omitempty"`
+}
+
+// Container décrit un conteneur.
+type Container struct {
+	Name        string            `json:"name"`
+	Image       string            `json:"image"`
+	ImageID     string            `json:"image_id"`
+	State       string            `json:"state"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	PublicPorts []string          `json:"public_ports,omitempty"`
+}
+
+// Inventory est l'inventaire des paquets d'une image ou de l'hôte.
+type Inventory struct {
+	Packages []Package `json:"packages"`
+	Error    string    `json:"error,omitempty"` // inventaire en échec
+}
+
+// Report est l'état d'une machine à un instant donné.
+type Report struct {
+	Node       string               `json:"node"`
+	Version    string               `json:"version"`
+	IntervalS  int64                `json:"interval_s"`
+	HostName   string               `json:"host_name"`
+	Host       Inventory            `json:"host"`
+	Containers []Container          `json:"containers"`
+	DockerOK   bool                 `json:"docker_ok"` // false : liste des conteneurs indisponible, ne pas y toucher
+	Images     map[string]Inventory `json:"images"`    // seulement les images que le principal ne connaît pas
+	Warnings   []string             `json:"warnings,omitempty"`
+}
+
+// Limites d'un envoi, pour qu'un secondaire défaillant ou compromis ne puisse pas
+// saturer le principal.
+const (
+	MaxContainers     = 2000
+	MaxImages         = 500
+	MaxPackagesPerInv = 50000
+	MaxFieldLen       = 512
+	MaxWarnings       = 50
+)

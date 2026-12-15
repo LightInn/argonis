@@ -8,24 +8,16 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/ossf/osv-schema/bindings/go/osvschema"
 
 	"github.com/LightInn/argonis/internal/coolify"
-	"github.com/LightInn/argonis/internal/docker"
-	"github.com/LightInn/argonis/internal/inventory"
+	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
 )
-
-// DockerAPI est la partie du client Docker utilisée ici.
-type DockerAPI interface {
-	Containers(ctx context.Context) ([]docker.Container, error)
-	SaveImage(ctx context.Context, imageID, dir string) (string, error)
-}
 
 // CoolifyAPI est la partie du client Coolify utilisée ici.
 type CoolifyAPI interface {
@@ -38,19 +30,15 @@ type OSVAPI interface {
 	GetVuln(ctx context.Context, id string) (*osvschema.Vulnerability, []byte, error)
 }
 
-// Collector orchestre une analyse.
+// Collector orchestre une analyse sur le principal.
 type Collector struct {
+	Inventorier
 	Store    *store.Store
-	Docker   DockerAPI  // nil : pas de conteneurs
 	Coolify  CoolifyAPI // nil : pas de Coolify
 	OSV      OSVAPI
-	HostRoot string
-	HostName string
-	TmpDir   string
-
-	// Remplaçables dans les tests.
-	ScanHost  func(ctx context.Context, root string) ([]inventory.Package, error)
-	ScanImage func(ctx context.Context, tarPath string) ([]inventory.Package, error)
+	Node     string // nom de cette machine (par défaut : nom d'hôte)
+	Version  string
+	Interval time.Duration // intervalle d'inventaire, annoncé dans la liste des machines
 }
 
 // Kinds d'exécution.
@@ -85,122 +73,53 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 	return err
 }
 
-// Inventory met à jour les cibles et leurs paquets. Les problèmes non bloquants
-// (une image illisible, Coolify injoignable) sont renvoyés comme avertissements.
-func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
-	var warnings []string
-	warn := func(format string, a ...any) {
-		w := fmt.Sprintf(format, a...)
-		slog.Warn(w)
-		warnings = append(warnings, w)
+// NodeName renvoie le nom de cette machine.
+func (c *Collector) NodeName() string {
+	if c.Node != "" {
+		return c.Node
 	}
-
-	scanHost := c.ScanHost
-	if scanHost == nil {
-		scanHost = inventory.ScanHost
+	if c.HostName != "" {
+		return c.HostName
 	}
-	scanImage := c.ScanImage
-	if scanImage == nil {
-		scanImage = inventory.ScanImageTarball
-	}
-
-	// 1. Hôte
-	hostName := c.HostName
-	if hostName == "" {
-		hostName, _ = os.Hostname()
-	}
-	targets := []store.Target{{ID: "host", Kind: "host", Name: hostName, Source: "host", State: "running"}}
-	pkgs, err := scanHost(ctx, c.HostRoot)
-	if err != nil {
-		if ctx.Err() != nil {
-			return warnings, ctx.Err()
-		}
-		warn("inventaire de l'hôte: %v", err)
-		_ = c.Store.ReplacePackages(ctx, "host", nil, err.Error())
-	} else if err := c.Store.ReplacePackages(ctx, "host", toStore(pkgs), ""); err != nil {
-		return warnings, err
-	}
-
-	// 2. Coolify
-	var resources []coolify.Resource
-	if c.Coolify != nil {
-		if resources, err = c.Coolify.Resources(ctx); err != nil {
-			warn("Coolify: %v", err)
-		}
-	}
-
-	// 3. Conteneurs, une analyse par image distincte
-	if c.Docker != nil {
-		containers, err := c.Docker.Containers(ctx)
-		if err != nil {
-			// Sans liste, on ne touche pas aux cibles existantes : elles ne doivent pas disparaître.
-			return warnings, err
-		}
-		done := map[string]bool{}
-		for _, ct := range containers {
-			if ctx.Err() != nil {
-				return warnings, ctx.Err()
-			}
-			source := "image:" + ct.ImageID
-			t := store.Target{
-				ID:          "container:" + StableName(ct.Name),
-				Kind:        "container",
-				Name:        ct.Name,
-				Image:       ct.Image,
-				Source:      source,
-				State:       ct.State,
-				PublicPorts: ct.PublicPorts,
-				Platform:    coolify.IsPlatform(ct.Name),
-			}
-			if r, ok := coolify.Match(ct.Name, ct.Labels, resources); ok {
-				t.CoolifyUUID, t.CoolifyName, t.CoolifyKind = r.UUID, r.Name, r.Kind
-				t.CoolifyProject, t.CoolifyFQDN = r.Project, r.FQDN
-				if r.GitRepository != "" {
-					t.CoolifyGit = strings.TrimSpace(r.GitRepository + " " + r.GitBranch + " " + shortSHA(r.GitCommit))
-				}
-			}
-			targets = append(targets, t)
-			if done[source] {
-				continue
-			}
-			done[source] = true
-			if ok, err := c.Store.HasSource(ctx, source); err != nil {
-				return warnings, err
-			} else if ok {
-				continue // image déjà inventoriée : une image ne change pas
-			}
-			if err := c.scanImage(ctx, ct, source, scanImage); err != nil {
-				if ctx.Err() != nil {
-					return warnings, ctx.Err()
-				}
-				warn("image %s (%s): %v", ct.Image, ct.Name, err)
-				_ = c.Store.ReplacePackages(ctx, source, nil, err.Error())
-			}
-		}
-	}
-
-	if err := c.Store.SyncTargets(ctx, targets); err != nil {
-		return warnings, err
-	}
-	return warnings, c.Store.PruneSources(ctx)
+	h, _ := os.Hostname()
+	return h
 }
 
-func (c *Collector) scanImage(ctx context.Context, ct docker.Container, source string,
-	scan func(context.Context, string) ([]inventory.Package, error)) error {
-	slog.Info("inventaire d'image", "image", ct.Image, "id", ct.ImageID)
-	if err := os.MkdirAll(c.TmpDir, 0o700); err != nil {
-		return err
+// Inventory met à jour les ressources Coolify, puis l'inventaire de cette machine.
+// Les problèmes non bloquants (une image illisible, Coolify injoignable) sont renvoyés
+// comme avertissements.
+func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
+	var warnings []string
+	if c.Coolify != nil {
+		resources, err := c.Coolify.Resources(ctx)
+		if err != nil {
+			w := fmt.Sprintf("Coolify: %v", err)
+			slog.Warn(w)
+			warnings = append(warnings, w)
+		} else if err := c.Store.SaveCoolifyResources(ctx, toStoreResources(resources)); err != nil {
+			return warnings, err
+		}
 	}
-	tar, err := c.Docker.SaveImage(ctx, ct.ImageID, c.TmpDir)
+	node := c.NodeName()
+	r, err := c.Build(ctx, func(ctx context.Context, ids []string) ([]string, error) {
+		return ingest.MissingImages(ctx, c.Store, node, ids)
+	})
 	if err != nil {
-		return err
+		return append(warnings, r.Warnings...), err
 	}
-	defer os.Remove(tar)
-	pkgs, err := scan(ctx, tar)
-	if err != nil {
-		return err
+	r.Node, r.Version, r.IntervalS = node, c.Version, int64(c.Interval/time.Second)
+	warnings = append(warnings, r.Warnings...)
+	r.Warnings = warnings
+	return warnings, ingest.Apply(ctx, c.Store, node, store.RolePrimary, r)
+}
+
+func toStoreResources(rs []coolify.Resource) []store.CoolifyResource {
+	out := make([]store.CoolifyResource, len(rs))
+	for i, r := range rs {
+		out[i] = store.CoolifyResource{ID: r.ID, UUID: r.UUID, Name: r.Name, Kind: r.Kind, Project: r.Project, FQDN: r.FQDN,
+			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, Git: r.GitCommit}
 	}
-	return c.Store.ReplacePackages(ctx, source, toStore(pkgs), "")
+	return out
 }
 
 // Match interroge OSV pour tous les paquets connus et met à jour les failles.
@@ -319,9 +238,10 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 		if err != nil {
 			slog.Error("lecture de la base", "erreur", err)
 		}
-		requested, _ := c.Store.TakeScanRequests(ctx)
-		if requested {
-			kind = KindFull
+		reqKind, _ := c.Store.TakeScanRequests(ctx)
+		requested := reqKind != ""
+		if reqKind == KindFull || kind == "" {
+			kind = reqKind
 		}
 		if kind != "" && (requested || time.Since(lastFail) > retryDelay) {
 			if err := c.Run(ctx, kind); err != nil {
@@ -355,30 +275,4 @@ func (c *Collector) due(ctx context.Context, scanEvery, matchEvery time.Duration
 		return KindMatch, nil
 	}
 	return "", nil
-}
-
-var timestampSuffix = regexp.MustCompile(`-\d{6,}$`)
-
-// StableName retire le suffixe horodaté que Coolify ajoute à chaque déploiement
-// ("<uuid>-123456789"), pour qu'une application garde la même cible d'un déploiement à l'autre.
-func StableName(name string) string {
-	return timestampSuffix.ReplaceAllString(name, "")
-}
-
-func shortSHA(s string) string {
-	if len(s) > 12 && s != "HEAD" {
-		return "@" + s[:12]
-	}
-	if s != "" && s != "HEAD" {
-		return "@" + s
-	}
-	return ""
-}
-
-func toStore(pkgs []inventory.Package) []store.Pkg {
-	out := make([]store.Pkg, len(pkgs))
-	for i, p := range pkgs {
-		out[i] = store.Pkg{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location}
-	}
-	return out
 }

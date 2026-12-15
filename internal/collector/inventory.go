@@ -1,0 +1,150 @@
+package collector
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+
+	"github.com/LightInn/argonis/internal/docker"
+	"github.com/LightInn/argonis/internal/inventory"
+	"github.com/LightInn/argonis/internal/report"
+)
+
+// DockerAPI est la partie du client Docker utilisée ici.
+type DockerAPI interface {
+	Containers(ctx context.Context) ([]docker.Container, error)
+	SaveImage(ctx context.Context, imageID, dir string) (string, error)
+}
+
+// Inventorier dresse l'inventaire d'une machine. Le principal et les secondaires
+// utilisent le même code ; seul le destinataire du rapport change.
+type Inventorier struct {
+	Docker   DockerAPI // nil : pas de conteneurs
+	HostRoot string
+	HostName string
+	TmpDir   string
+
+	// Remplaçables dans les tests.
+	ScanHost  func(ctx context.Context, root string) ([]inventory.Package, error)
+	ScanImage func(ctx context.Context, tarPath string) ([]inventory.Package, error)
+}
+
+// MissingFunc renvoie, parmi les images données, celles que le principal n'a pas encore.
+type MissingFunc func(ctx context.Context, imageIDs []string) ([]string, error)
+
+// Build inventorie l'hôte et les conteneurs. Seules les images que missing désigne
+// sont exportées et analysées. Les problèmes non bloquants vont dans Warnings.
+func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.Report, error) {
+	var r report.Report
+	warn := func(format string, a ...any) {
+		w := fmt.Sprintf(format, a...)
+		slog.Warn(w)
+		r.Warnings = append(r.Warnings, w)
+	}
+	scanHost := iv.ScanHost
+	if scanHost == nil {
+		scanHost = inventory.ScanHost
+	}
+	scanImage := iv.ScanImage
+	if scanImage == nil {
+		scanImage = inventory.ScanImageTarball
+	}
+
+	r.HostName = iv.HostName
+	if r.HostName == "" {
+		r.HostName, _ = os.Hostname()
+	}
+	pkgs, err := scanHost(ctx, iv.HostRoot)
+	if err != nil {
+		if ctx.Err() != nil {
+			return r, ctx.Err()
+		}
+		warn("inventaire de l'hôte: %v", err)
+		r.Host.Error = err.Error()
+	} else {
+		r.Host.Packages = toReport(pkgs)
+	}
+
+	r.Images = map[string]report.Inventory{}
+	if iv.Docker == nil {
+		r.DockerOK = true
+		return r, nil
+	}
+	containers, err := iv.Docker.Containers(ctx)
+	if err != nil {
+		// Sans liste, les cibles existantes sont conservées telles quelles.
+		warn("%v", err)
+		return r, nil
+	}
+	r.DockerOK = true
+	var ids []string
+	byImage := map[string]docker.Container{}
+	for _, c := range containers {
+		r.Containers = append(r.Containers, report.Container{
+			Name: c.Name, Image: c.Image, ImageID: c.ImageID, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts,
+		})
+		if _, ok := byImage[c.ImageID]; !ok && c.ImageID != "" {
+			byImage[c.ImageID] = c
+			ids = append(ids, c.ImageID)
+		}
+	}
+	todo, err := missing(ctx, ids)
+	if err != nil {
+		return r, fmt.Errorf("liste des images à analyser: %w", err)
+	}
+	for _, id := range todo {
+		if ctx.Err() != nil {
+			return r, ctx.Err()
+		}
+		c := byImage[id]
+		pkgs, err := iv.scanImage(ctx, c, scanImage)
+		if err != nil {
+			if ctx.Err() != nil {
+				return r, ctx.Err()
+			}
+			warn("image %s (%s): %v", c.Image, c.Name, err)
+			r.Images[id] = report.Inventory{Error: err.Error()}
+			continue
+		}
+		r.Images[id] = report.Inventory{Packages: toReport(pkgs)}
+	}
+	return r, nil
+}
+
+func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
+	scan func(context.Context, string) ([]inventory.Package, error)) ([]inventory.Package, error) {
+	slog.Info("inventaire d'image", "image", c.Image, "id", c.ImageID)
+	if err := os.MkdirAll(iv.TmpDir, 0o700); err != nil {
+		return nil, err
+	}
+	tar, err := iv.Docker.SaveImage(ctx, c.ImageID, iv.TmpDir)
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(tar)
+	return scan(ctx, tar)
+}
+
+// coolifyLabels ne garde que les labels utiles au rattachement : les autres peuvent
+// contenir des valeurs de configuration qui n'ont pas à quitter la machine.
+func coolifyLabels(in map[string]string) map[string]string {
+	var out map[string]string
+	for _, k := range []string{"coolify.applicationId", "coolify.serviceId", "coolify.name", "coolify.type"} {
+		if v, ok := in[k]; ok {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func toReport(pkgs []inventory.Package) []report.Package {
+	out := make([]report.Package, len(pkgs))
+	for i, p := range pkgs {
+		out[i] = report.Package{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location}
+	}
+	return out
+}

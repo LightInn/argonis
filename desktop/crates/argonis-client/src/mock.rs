@@ -331,6 +331,8 @@ impl MockServer {
                         && (sev.is_empty() || f.severity == sev)
                         && (get("fixable") != "1" || !f.fixed.is_empty())
                         && (get("kev") != "1" || f.kev)
+                        && (get("dismissed") == "1")
+                            == matches!(f.status.as_str(), "accepted" | "false_positive" | "postponed")
                         && (get("priority").is_empty()
                             || priority_rank(&f.priority_level) <= priority_rank(get("priority")))
                         && (text.is_empty()
@@ -597,12 +599,37 @@ fn demo_data(instance: &str) -> (Summary, Vec<Vuln>) {
             fd.exposed = exposed;
         }
     }
+    // Suivi : quelques décisions prises dans le dashboard.
+    for vu in &mut vulns {
+        for fd in &mut vu.findings {
+            fd.status = "open".into();
+            fd.criticality = if fd.target_id == "vps2:c:shop" { "critique" } else { "normale" }.into();
+            match (vu.id.as_str(), fd.target_id.as_str()) {
+                ("DEMO-2026-0002", _) => {
+                    fd.status = "in_progress".into();
+                    fd.status_note = "Mise à jour prévue avec la 1.9.0".into();
+                }
+                ("DEMO-2026-0006", _) => {
+                    fd.status = "false_positive".into();
+                    fd.status_note = "Messages d'erreur désactivés en production".into();
+                }
+                ("DEMO-2026-0004", "vps1:host") => {
+                    fd.status = "postponed".into();
+                    fd.status_note = "Attente de la fenêtre de maintenance".into();
+                    fd.postponed_until = rfc3339(std::time::SystemTime::now() + Duration::from_secs(7 * 86_400));
+                }
+                _ => {}
+            }
+        }
+    }
+    let is_dismissed = |f: &Finding| matches!(f.status.as_str(), "accepted" | "false_positive" | "postponed");
+    let dismissed = vulns.iter().flat_map(|v| &v.findings).filter(|f| is_dismissed(f)).count() as u32;
     let urgent = vulns.iter().flat_map(|v| &v.findings).filter(|f| f.priority_level == "urgent").count() as u32;
     let exploited = vulns.iter().flat_map(|v| &v.findings).filter(|f| f.kev).count() as u32;
     let mut counts = Counts::default();
     for tg in &mut targets {
         for vu in &vulns {
-            if let Some(fd) = vu.findings.iter().find(|fd| fd.target_id == tg.id) {
+            if let Some(fd) = vu.findings.iter().find(|fd| fd.target_id == tg.id && !is_dismissed(fd)) {
                 for c in [&mut tg.counts, &mut counts] {
                     match vu.severity.as_str() {
                         "CRITICAL" => c.critical += 1,
@@ -650,6 +677,7 @@ fn demo_data(instance: &str) -> (Summary, Vec<Vuln>) {
         targets,
         urgent,
         exploited,
+        dismissed,
     };
     (summary, vulns)
 }
@@ -699,6 +727,11 @@ mod tests {
         assert!(s.urgent >= 1 && s.exploited >= 1);
         let kev = c.findings(&FindingFilter { kev_only: true, ..Default::default() }).unwrap();
         assert!(!kev.is_empty() && kev.iter().all(|f| f.kev));
+        let dis = c.findings(&FindingFilter { dismissed: true, ..Default::default() }).unwrap();
+        assert_eq!(dis.len() as u32, s.dismissed);
+        assert!(dis.iter().all(|f| f.status == "false_positive" || f.status == "postponed"));
+        assert!(all.iter().all(|f| f.status == "open" || f.status == "in_progress"));
+        assert_eq!(all.len() as u32, s.counts.total());
         let high = c.findings(&FindingFilter { priority: "haute".into(), ..Default::default() }).unwrap();
         assert!(high.iter().all(|f| priority_rank(&f.priority_level) <= 1));
         let crit = c.findings(&FindingFilter { severity: "CRITICAL".into(), ..Default::default() }).unwrap();

@@ -16,9 +16,13 @@ import (
 type devicesData struct {
 	API     APIInfo
 	Devices []store.Device
-	Pending bool
-	Now     time.Time
-	Pair    *pairData
+	Pending bool // un appareil attend sa confirmation
+	Watch   bool // un QR code est affiché : attendre l'arrivée de l'appareil
+	// ClosePair demande de vider le panneau d'appairage (appareil arrivé ou fermeture).
+	ClosePair bool
+	OOB       bool // fragment renvoyé en échange hors bande (htmx)
+	Now       time.Time
+	Pair      *pairData
 }
 
 type pairData struct {
@@ -47,7 +51,30 @@ func (s *Server) devicesFragment(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "partials", "devices", d)
+	// Tant que le QR code est affiché on attend l'appareil ; dès qu'il arrive, le code
+	// à usage unique est consommé et le panneau se referme tout seul.
+	if r.URL.Query().Get("watch") == "1" {
+		if d.Pending {
+			d.ClosePair = true
+		} else {
+			d.Watch = true
+		}
+	}
+	s.render(w, "partials", "devicelist", d)
+}
+
+func (s *Server) closePair(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("HX-Request") != "true" {
+		http.Error(w, "requête refusée", http.StatusForbidden)
+		return
+	}
+	d, err := s.devicesData(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.ClosePair = true
+	s.render(w, "partials", "devicelist", d)
 }
 
 func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
@@ -76,8 +103,8 @@ func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Pair = &pairData{Link: link, QR: template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png)), Expires: exp}
-	d.Pending = true // surveille l'arrivée de la demande
-	s.render(w, "partials", "devices", d)
+	d.Watch, d.OOB = true, true // le panneau va dans #pair-slot, la liste surveille l'arrivée
+	s.render(w, "partials", "pairresponse", d)
 }
 
 func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {

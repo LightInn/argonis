@@ -1,0 +1,73 @@
+package web
+
+import (
+	"context"
+	"strings"
+	"testing"
+)
+
+func TestPairPanelSurvivesPolling(t *testing.T) {
+	st := seed(t)
+	s, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.API = APIInfo{Enabled: true, URL: "https://x:8486", Pin: "ab", Instance: "i"}
+	h := s.Handler()
+	hx := map[string]string{"HX-Request": "true"}
+
+	code, body, _ := get(t, h, "POST", "/devices/pair", hx)
+	if code != 200 || !strings.Contains(body, `id="pair-link"`) || !strings.Contains(body, `hx-swap-oob="outerHTML"`) ||
+		!strings.Contains(body, `/devices?watch=1`) {
+		t.Fatalf("panneau ou surveillance manquants (%d):\n%s", code, body)
+	}
+	// Le sondage ne doit jamais vider le panneau tant qu'aucun appareil n'est arrivé.
+	_, body, _ = get(t, h, "GET", "/devices?watch=1", hx)
+	if strings.Contains(body, `id="pair-slot"`) || !strings.Contains(body, `/devices?watch=1`) {
+		t.Fatalf("le sondage doit continuer sans fermer le panneau:\n%s", body)
+	}
+	_, body, _ = get(t, h, "POST", "/devices/pair/close", hx)
+	if !strings.Contains(body, `id="pair-slot" hx-swap-oob="true"`) || strings.Contains(body, "watch=1") {
+		t.Fatalf("la fermeture doit vider le panneau et arrêter le sondage:\n%s", body)
+	}
+}
+
+func TestRunningScanShowsProgress(t *testing.T) {
+	st := seed(t)
+	id, err := st.StartScan(context.Background(), "full")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetScanProgress(context.Background(), id, "images", "blog:latest", 2, 5); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := New(st, "", "test")
+	_, body, _ := get(t, s.Handler(), "GET", "/status", nil)
+	for _, want := range []string{"Analyse des images : 3 sur 5", "blog:latest", `value="40"`, "step-active"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("%q absent:\n%s", want, body)
+		}
+	}
+}
+
+func TestUpdateBox(t *testing.T) {
+	st := seed(t)
+	ctx := context.Background()
+	s, _ := New(st, "", "0.2.0")
+	_ = st.SetMeta(ctx, "update_latest", "v0.3.0")
+	hx := map[string]string{"HX-Request": "true"}
+	_, body, _ := get(t, s.Handler(), "GET", "/update", nil)
+	if !strings.Contains(body, "Version v0.3.0 disponible") {
+		t.Fatalf("bouton absent:\n%s", body)
+	}
+	if c, _, _ := get(t, s.Handler(), "POST", "/update", nil); c != 403 {
+		t.Fatalf("POST sans htmx accepté: %d", c)
+	}
+	_, body, _ = get(t, s.Handler(), "POST", "/update", hx)
+	if !strings.Contains(body, "Mise à jour en cours") {
+		t.Fatalf("état en cours absent:\n%s", body)
+	}
+	if v, _ := st.Meta(ctx, "update_request"); v == "" {
+		t.Fatal("demande non enregistrée")
+	}
+}

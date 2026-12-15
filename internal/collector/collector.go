@@ -45,6 +45,11 @@ type Collector struct {
 	KEV      bool          // source KEV activée
 	EPSS     bool          // source EPSS activée
 	Notifier *notify.Notifier
+
+	// Mise à jour (facultatif) : vérification de la dernière version, et lancement
+	// de `argonis update` hors du service quand le dashboard le demande.
+	UpdateCheck func(ctx context.Context) (string, error)
+	UpdateStart func(ctx context.Context) error
 }
 
 // IntelAPI est la partie du client KEV / EPSS utilisée ici. Un champ d'adresse vide
@@ -111,6 +116,11 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 		return err
 	}
 	start := time.Now()
+	ctx = WithProgress(ctx, throttled(func(phase, detail string, done, total int) {
+		if err := c.Store.SetScanProgress(context.WithoutCancel(ctx), id, phase, detail, done, total); err != nil {
+			slog.Debug("progression", "erreur", err)
+		}
+	}))
 	var warnings []string
 	if kind == KindFull {
 		warnings, err = c.Inventory(ctx)
@@ -119,6 +129,7 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 		err = c.Match(ctx)
 	}
 	if err == nil {
+		progress(ctx, PhaseIntel, "", 0, 0)
 		warnings = append(warnings, c.refreshIntel(ctx, c.KEV, c.EPSS)...)
 		if c.Notifier != nil {
 			if nerr := c.Notifier.Run(ctx); nerr != nil {
@@ -156,6 +167,7 @@ func (c *Collector) NodeName() string {
 func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
 	var warnings []string
 	if c.Coolify != nil {
+		progress(ctx, PhaseCoolify, "", 0, 0)
 		resources, err := c.Coolify.Resources(ctx)
 		if err != nil {
 			w := fmt.Sprintf("Coolify: %v", err)
@@ -196,6 +208,7 @@ func (c *Collector) Match(ctx context.Context) error {
 	if len(keys) == 0 {
 		return nil
 	}
+	progress(ctx, PhaseOSV, "", 0, len(keys))
 	query := make([]osv.Package, len(keys))
 	for i, k := range keys {
 		query[i] = osv.Package{Ecosystem: k.Ecosystem, Name: k.Name, Version: k.Version}
@@ -208,6 +221,7 @@ func (c *Collector) Match(ctx context.Context) error {
 	vulns := map[string]*osvschema.Vulnerability{}
 	var fetchErrs []error
 	for i, refs := range results {
+		progress(ctx, PhaseVulns, "", i, len(results))
 		var pvs []store.PkgVuln
 		for _, r := range refs {
 			v, err := c.vuln(ctx, r, vulns)
@@ -295,10 +309,15 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 	if err := c.Store.MarkInterrupted(ctx); err != nil {
 		return err
 	}
-	var lastFail time.Time
+	// Un redémarrage met fin à toute mise à jour en cours.
+	if st, _ := c.Store.Meta(ctx, store.MetaUpdateState); st == "running" {
+		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "")
+	}
+	var lastFail, lastCheck time.Time
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
+		c.updateTick(ctx, &lastCheck)
 		kind, err := c.due(ctx, scanEvery, matchEvery)
 		if err != nil {
 			slog.Error("lecture de la base", "erreur", err)

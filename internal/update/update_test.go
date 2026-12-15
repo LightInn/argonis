@@ -1,0 +1,88 @@
+package update
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestNewer(t *testing.T) {
+	for _, c := range []struct {
+		cur, latest string
+		want        bool
+	}{
+		{"v0.2.0", "v0.2.1", true}, {"0.2.1", "v0.2.1", false}, {"v0.3.0", "v0.2.9", false},
+		{"0.2.1-local", "v0.2.1", true}, {"dev", "v0.1.0", true}, {"v0.9.0", "v0.10.0", true}, {"v1.0.0", "nimportequoi", false},
+	} {
+		if got := Newer(c.cur, c.latest); got != c.want {
+			t.Errorf("Newer(%q, %q) = %v", c.cur, c.latest, got)
+		}
+	}
+}
+
+func fakeRelease(t *testing.T, bin string, corrupt bool) (*Client, Release) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	dir := "argonis_v9.9.9_linux_" + runtime.GOARCH
+	tw.WriteHeader(&tar.Header{Name: dir + "/argonis", Mode: 0o755, Size: int64(len(bin)), Typeflag: tar.TypeReg})
+	tw.Write([]byte(bin))
+	tw.Close()
+	gz.Close()
+	sum := sha256.Sum256(buf.Bytes())
+	hexsum := hex.EncodeToString(sum[:])
+	if corrupt {
+		hexsum = hexsum[:len(hexsum)-1] + "0"
+	}
+	name := dir + ".tar.gz"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/archive", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			http.Error(w, "no", 401)
+			return
+		}
+		w.Write(buf.Bytes())
+	})
+	mux.HandleFunc("/sums", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "%s  %s\n", hexsum, name) })
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return &Client{Token: "tok", HTTP: srv.Client()}, Release{Tag: "v9.9.9", Assets: map[string]string{name: srv.URL + "/archive", "SHA256SUMS": srv.URL + "/sums"}}
+}
+
+func TestDownloadAndInstall(t *testing.T) {
+	c, rel := fakeRelease(t, "#!/bin/sh\necho nouveau\n", false)
+	dir := t.TempDir()
+	bin, err := c.Download(context.Background(), rel, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "argonis")
+	os.WriteFile(target, []byte("ancien"), 0o755)
+	if err := Install(bin, target); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "#!/bin/sh\necho nouveau\n" {
+		t.Fatalf("contenu: %q", b)
+	}
+	if _, err := os.Stat(target + ".new"); err == nil {
+		t.Error("fichier temporaire oublié")
+	}
+}
+
+func TestBadChecksumRefused(t *testing.T) {
+	c, rel := fakeRelease(t, "x", true)
+	if _, err := c.Download(context.Background(), rel, t.TempDir()); err == nil {
+		t.Fatal("une somme invalide doit être refusée")
+	}
+}

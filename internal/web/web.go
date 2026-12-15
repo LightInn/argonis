@@ -99,9 +99,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /findings", s.findings)
 	mux.HandleFunc("GET /status", s.status)
 	mux.HandleFunc("POST /scan", s.requestScan)
+	mux.HandleFunc("GET /update", s.updateStatus)
+	mux.HandleFunc("POST /update", s.requestUpdate)
 	mux.HandleFunc("POST /nodes/token", s.createToken)
 	mux.HandleFunc("GET /devices", s.devicesFragment)
 	mux.HandleFunc("POST /devices/pair", s.pairDevice)
+	mux.HandleFunc("POST /devices/pair/close", s.closePair)
 	mux.HandleFunc("POST /devices/{id}/{action}", s.deviceAction)
 	mux.HandleFunc("GET /targets/{id}", s.target)
 	mux.HandleFunc("POST /targets/{id}/criticality", s.setCriticality)
@@ -159,6 +162,85 @@ type statusData struct {
 	Last    *store.Scan
 	Pending bool
 	Running bool
+	Run     *runView // analyse en cours
+}
+
+// runView est l'état affiché d'une analyse en cours.
+type runView struct {
+	Steps   []stepView
+	Label   string // texte de l'étape en cours
+	Detail  string // image ou paquet en cours
+	Percent int    // avancement de l'étape, -1 si indéterminé
+	Overall int    // avancement global, 0 à 100
+	Elapsed time.Duration
+	Quiet   time.Duration // temps depuis le dernier signe de vie
+	Stalled bool
+}
+
+type stepView struct {
+	Label string
+	State string // done, active, todo
+}
+
+type stepDef struct{ phase, label string }
+
+var fullSteps = []stepDef{
+	{"coolify", "Coolify"}, {"host", "Hôte"}, {"images", "Images"},
+	{"osv", "Correspondance OSV"}, {"vulns", "Fiches de failles"}, {"intel", "KEV / EPSS"},
+}
+
+func newRunView(sc store.Scan, now time.Time) *runView {
+	defs := fullSteps
+	if sc.Kind == "match" {
+		defs = fullSteps[3:]
+	}
+	cur := -1
+	for i, d := range defs {
+		if d.phase == sc.Phase {
+			cur = i
+		}
+	}
+	v := &runView{Percent: -1, Elapsed: now.Sub(sc.StartedAt).Round(time.Second), Detail: sc.Detail}
+	for i, d := range defs {
+		st := "todo"
+		if cur >= 0 && i < cur {
+			st = "done"
+		} else if i == cur {
+			st = "active"
+		}
+		v.Steps = append(v.Steps, stepView{d.label, st})
+	}
+	switch {
+	case cur < 0:
+		v.Label = "Démarrage…"
+	case sc.Phase == "images":
+		v.Label = fmt.Sprintf("Analyse des images : %d sur %d", sc.Done+1, sc.Total)
+	case sc.Phase == "osv":
+		v.Label = fmt.Sprintf("Interrogation d'OSV pour %d paquets", sc.Total)
+	case sc.Phase == "vulns":
+		v.Label = fmt.Sprintf("Fiches de failles : %d sur %d paquets", sc.Done, sc.Total)
+	default:
+		v.Label = defs[cur].label + "…"
+	}
+	if sc.Total > 0 && sc.Phase != "osv" {
+		v.Percent = min(100, sc.Done*100/sc.Total)
+	}
+	if cur >= 0 {
+		frac := 0.0
+		if v.Percent >= 0 {
+			frac = float64(v.Percent) / 100
+		}
+		v.Overall = int((float64(cur) + frac) * 100 / float64(len(defs)))
+	}
+	last := sc.ProgressAt
+	if last.IsZero() {
+		last = sc.StartedAt
+	}
+	v.Quiet = now.Sub(last).Round(time.Second)
+	// Une étape longue sans compteur (image volumineuse, appel OSV) reste normale ;
+	// au-delà de 10 minutes sans nouvelle, le collecteur est sans doute bloqué.
+	v.Stalled = v.Quiet > 10*time.Minute
+	return v
 }
 
 func (s *Server) statusData(r *http.Request) (statusData, error) {
@@ -169,6 +251,9 @@ func (s *Server) statusData(r *http.Request) (statusData, error) {
 	}
 	for i := range scans {
 		if scans[i].Status == "running" {
+			if !d.Running {
+				d.Run = newRunView(scans[i], time.Now())
+			}
 			d.Running = true
 			continue
 		}
@@ -247,6 +332,7 @@ type indexData struct {
 	Join     JoinInfo
 	Overview store.Overview
 	Status   statusData
+	Update   updateData
 	Groups   []targetGroup
 	Filter   store.FindingFilter
 	Findings []store.Finding
@@ -322,6 +408,11 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	upd, err := s.updateData(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	f := filterFrom(r.URL.Query())
 	fs, err := s.Store.Findings(r.Context(), f)
 	if err != nil {
@@ -334,7 +425,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "index", "layout", indexData{Resolved: resolved,
-		Version: s.Version, Devices: devs, Nodes: nodes, Join: s.Join, Overview: ov, Status: st, Groups: groupTargets(ov.Targets),
+		Version: s.Version, Devices: devs, Nodes: nodes, Join: s.Join, Overview: ov, Status: st, Update: upd, Groups: groupTargets(ov.Targets),
 		Filter: f, Findings: fs, Now: time.Now(),
 	})
 }
@@ -440,6 +531,8 @@ var funcs = template.FuncMap{
 		return "Inconnue"
 	},
 	"ago":        ago,
+	"dur":        dur,
+	"since":      scanDuration,
 	"isNew":      func(t, now time.Time) bool { return !t.IsZero() && now.Sub(t) < 24*time.Hour },
 	"silent":     func(n store.Node, now time.Time) bool { return n.Silent(now) },
 	"hasPrefix":  strings.HasPrefix,
@@ -459,6 +552,26 @@ var funcs = template.FuncMap{
 		first, _, _ := strings.Cut(fqdn, ",")
 		return strings.TrimSpace(first)
 	},
+}
+
+// dur écrit une durée en français court : "45 s", "3 min 05 s", "2 h 10 min".
+func dur(d time.Duration) string {
+	d = d.Round(time.Second)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%d s", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%d min %02d s", int(d.Minutes()), int(d.Seconds())%60)
+	default:
+		return fmt.Sprintf("%d h %02d min", int(d.Hours()), int(d.Minutes())%60)
+	}
+}
+
+func scanDuration(sc *store.Scan) time.Duration {
+	if sc == nil || sc.FinishedAt.IsZero() {
+		return 0
+	}
+	return sc.FinishedAt.Sub(sc.StartedAt)
 }
 
 func ago(t time.Time) string {

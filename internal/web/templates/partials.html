@@ -1,16 +1,31 @@
-{{define "status"}}<div id="status" class="status"
-  {{if or .Running .Pending}}hx-get="/status?was=busy" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
-  {{if .Running}}<span class="dot busy"></span> Analyse en cours…
+{{define "status"}}<div id="status" class="status{{if .Running}} running{{end}}"
+  {{if or .Running .Pending}}hx-get="/status?was=busy" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+  <div class="status-row">
+  {{if .Running}}<span class="dot busy"></span> <b>Analyse en cours</b>
+    {{with .Run}}<span class="muted small">depuis {{dur .Elapsed}}</span>{{end}}
   {{else if .Pending}}<span class="dot busy"></span> Analyse demandée, le collecteur la prendra sous 10 s…
   {{else if .Last}}
     <span class="dot {{if eq .Last.Status "ok"}}ok{{else}}err{{end}}"></span>
     Dernière analyse {{if eq .Last.Kind "match"}}(correspondance OSV){{else}}(complète){{end}} {{ago .Last.FinishedAt}}
+    <span class="muted small">· durée {{dur (since .Last)}}</span>
     {{if ne .Last.Status "ok"}}<span class="err-text">en échec</span>{{end}}
     {{if .Last.Message}}<details class="msg"><summary>détails</summary><pre>{{.Last.Message}}</pre></details>{{end}}
   {{else}}<span class="dot"></span> Aucune analyse pour l'instant.
   {{end}}
   {{if not (or .Running .Pending)}}
   <button class="btn" hx-post="/scan" hx-target="#status" hx-swap="outerHTML">Analyser maintenant</button>
+  {{end}}
+  </div>
+  {{with .Run}}
+  <ol class="steps">{{range .Steps}}<li class="step step-{{.State}}">{{.Label}}</li>{{end}}</ol>
+  <div class="run-now">
+    <span>{{.Label}}</span>
+    {{if .Detail}}<code class="run-detail">{{.Detail}}</code>{{end}}
+  </div>
+  {{if ge .Percent 0}}<progress max="100" value="{{.Percent}}"></progress>{{else}}<progress class="indeterminate" max="100"></progress>{{end}}
+  <p class="muted small">Avancement global {{.Overall}} %
+    {{if .Stalled}}· <span class="err-text">aucun signe de vie depuis {{dur .Quiet}} : le collecteur semble bloqué (journalctl -u argonis-collector)</span>
+    {{else}}· dernière activité il y a {{dur .Quiet}}{{end}}</p>
   {{end}}
 </div>{{end}}
 
@@ -62,7 +77,7 @@
 
 {{define "findings"}}<div id="findings-table">
 {{if .Findings}}
-<table class="findings">
+<div class="scroll scroll-tall"><table class="findings">
 <thead><tr><th>Priorité</th><th>Sévérité</th><th>Faille</th><th>Paquet</th><th>Installé</th><th>Corrigé en</th>{{if not .Filter.TargetID}}<th>Où</th>{{end}}<th>Détectée</th><th>Suivi</th></tr></thead>
 <tbody>
 {{$now := .Now}}{{$hideTarget := .Filter.TargetID}}
@@ -86,7 +101,7 @@
 </tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 {{if ge (len .Findings) .Filter.Limit}}<p class="muted small">Seules les {{.Filter.Limit}} premières lignes sont affichées ; affinez les filtres.</p>{{end}}
 {{else}}<p class="empty">Aucune faille ne correspond.</p>{{end}}
 </div>{{end}}
@@ -103,7 +118,7 @@
 {{define "nodes"}}<section id="nodes">
 <h2>Machines</h2>
 {{$now := .Now}}
-<table class="targets">
+<div class="scroll"><table class="targets">
 <thead><tr><th>Machine</th><th>Rôle</th><th>Dernier inventaire</th><th>Cibles</th><th>Version</th></tr></thead>
 <tbody>
 {{range .Nodes}}
@@ -118,26 +133,37 @@
 </tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 {{if .Join.Enabled}}
 <div id="join"><button class="btn secondary" hx-post="/nodes/token" hx-target="#join" hx-swap="outerHTML">Ajouter une machine</button></div>
 {{else}}<p class="muted small">Pour ajouter des machines, relancez <code>sudo argonis setup</code> et répondez Oui à « D'autres machines vont-elles rejoindre celle-ci ? ».</p>{{end}}
 </section>{{end}}
 
-{{define "devices"}}<section id="devices" {{if .Pending}}hx-get="/devices" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+{{define "devices"}}<section id="devices">
 <h2>Appareils</h2>
 {{if not .API.Enabled}}<p class="muted small">Pour consulter Argonis depuis l'application desktop, activez l'API des appareils (ARGONIS_API_LISTEN, voir README).</p>
 {{else}}
-{{with .Pair}}<div class="join pair">
+<div id="pair-slot">{{if .Pair}}{{template "pairpanel" .Pair}}{{end}}</div>
+{{template "devicelist" .}}
+{{end}}
+</section>{{end}}
+
+{{define "pairpanel"}}<div class="join pair">
   <img src="{{.QR}}" alt="QR code d'appairage" width="220" height="220">
   <div>
-    <p>Scannez ce QR code avec l'application Argonis, ou collez-y ce lien. Il sert une seule fois et expire à {{date .Expires}}.</p>
-    <pre class="cmd">{{.Link}}</pre>
-    <p class="muted small">Ensuite, vérifiez que le code affiché par l'application est bien celui qui apparaît ci-dessous, puis confirmez.</p>
+    <p>Scannez ce QR code avec l'application Argonis, ou copiez ce lien dans l'application. Il sert une seule fois et expire à {{date .Expires}}.</p>
+    <textarea class="cmd" id="pair-link" readonly rows="4" data-select-all>{{.Link}}</textarea>
+    <p><button type="button" class="btn" data-copy="#pair-link">Copier le lien</button>
+    <button class="btn secondary" hx-post="/devices/pair/close" hx-target="#device-list" hx-swap="outerHTML">Fermer</button></p>
+    <p class="muted small">Ce panneau reste ouvert jusqu'à l'arrivée de l'appareil. Vérifiez ensuite que le code affiché par l'application est celui du tableau ci-dessous, puis confirmez.</p>
   </div>
 </div>{{end}}
+
+{{define "pairresponse"}}{{template "pairpanel" .Pair}}{{template "devicelist" .}}{{end}}
+
+{{define "devicelist"}}{{if .ClosePair}}<div id="pair-slot" hx-swap-oob="true"></div>{{end}}<div id="device-list" {{if .OOB}}hx-swap-oob="outerHTML" {{end}}{{if .Watch}}hx-get="/devices?watch=1" hx-trigger="every 3s" hx-swap="outerHTML"{{else if .Pending}}hx-get="/devices" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
 {{if .Devices}}
-<table class="targets">
+<div class="scroll"><table class="targets">
 <thead><tr><th>Appareil</th><th>Clé</th><th>État</th><th>Dernière connexion</th><th></th></tr></thead>
 <tbody>
 {{range .Devices}}
@@ -149,17 +175,25 @@
   <td class="small">{{if .LastUsed.IsZero}}jamais{{else}}{{ago .LastUsed}}{{end}}</td>
   <td class="actions">
     {{if eq .Status "pending"}}
-      <button class="btn" hx-post="/devices/{{pathEsc .ID}}/approve" hx-target="#devices" hx-swap="outerHTML">Confirmer</button>
-      <button class="btn secondary" hx-post="/devices/{{pathEsc .ID}}/reject" hx-target="#devices" hx-swap="outerHTML">Refuser</button>
+      <button class="btn" hx-post="/devices/{{pathEsc .ID}}/approve" hx-target="#device-list" hx-swap="outerHTML">Confirmer</button>
+      <button class="btn secondary" hx-post="/devices/{{pathEsc .ID}}/reject" hx-target="#device-list" hx-swap="outerHTML">Refuser</button>
     {{else if eq .Status "approved"}}
-      <button class="btn secondary" hx-post="/devices/{{pathEsc .ID}}/revoke" hx-target="#devices" hx-swap="outerHTML" hx-confirm="Révoquer {{.Name}} ? Ses sessions sont fermées immédiatement.">Révoquer</button>
+      <button class="btn secondary" hx-post="/devices/{{pathEsc .ID}}/revoke" hx-target="#device-list" hx-swap="outerHTML" hx-confirm="Révoquer {{.Name}} ? Ses sessions sont fermées immédiatement.">Révoquer</button>
     {{end}}
   </td>
 </tr>
 {{end}}
 </tbody>
-</table>
-{{end}}
-{{if not .Pair}}<button class="btn secondary" hx-post="/devices/pair" hx-target="#devices" hx-swap="outerHTML">Appairer un appareil</button>{{end}}
-{{end}}
-</section>{{end}}
+</table></div>
+{{else}}<p class="muted small">Aucun appareil appairé.</p>{{end}}
+<button class="btn secondary" hx-post="/devices/pair" hx-target="#pair-slot" hx-swap="innerHTML">Appairer un appareil</button>
+</div>{{end}}
+
+{{define "updatebox"}}<div id="updatebox" {{if .Running}}hx-get="/update?was=busy" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}
+  class="updatebox{{if .Running}} busy{{else if .Available}} avail{{end}}">
+  {{if .Running}}<span class="dot busy"></span> <b>Mise à jour en cours…</b> <span class="muted small">le dashboard redémarre dans un instant et se recharge tout seul.</span>
+  {{else if .Available}}<span class="dot ok"></span> <b>Version {{.Latest}} disponible</b> <span class="muted small">(installée : {{.Version}})</span>
+    <button class="btn" hx-post="/update" hx-target="#updatebox" hx-swap="outerHTML" hx-confirm="Installer {{.Latest}} et redémarrer Argonis ? Le dashboard sera indisponible quelques secondes.">Mettre à jour</button>
+  {{else}}<span class="muted small">Argonis {{.Version}}{{if .Latest}} · à jour{{if not .Checked.IsZero}} (vérifié {{ago .Checked}}){{end}}{{else}} · version la plus récente pas encore vérifiée{{end}}.</span>{{end}}
+  {{if .Error}}<span class="err-text small">Dernière mise à jour en échec : {{.Error}}</span>{{end}}
+</div>{{end}}

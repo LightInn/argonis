@@ -1,5 +1,6 @@
 {{define "title"}}Vue d'ensemble{{end}}
 {{define "content"}}
+{{template "updatebox" .Update}}
 {{template "status" .Status}}
 {{template "priority" .Overview}}
 {{template "counts" .Overview.Counts}}
@@ -7,11 +8,11 @@
 
 {{range .Nodes}}{{if silent . $.Now}}<p class="alert">La machine <b>{{.Name}}</b> n'a rien envoyé depuis {{ago .LastSeen}} : son inventaire n'est plus à jour.</p>{{end}}{{end}}
 
-<section>
+<section id="targets">
 <h2>Cibles</h2>
 {{range .Groups}}
 <h3>{{.Title}}</h3>
-<table class="targets">
+<div class="scroll"><table class="targets">
 <thead><tr><th>Nom</th><th>Machine</th><th>Image / système</th><th>État</th><th>Paquets</th><th>Failles</th></tr></thead>
 <tbody>
 {{range .Targets}}
@@ -28,7 +29,7 @@
 </tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 {{else}}<p class="empty">Aucune cible : lancez une analyse.</p>{{end}}
 </section>
 

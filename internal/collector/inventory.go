@@ -55,6 +55,7 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 	if r.HostName == "" {
 		r.HostName, _ = os.Hostname()
 	}
+	progress(ctx, PhaseHost, "", 0, 0)
 	pkgs, err := scanHost(ctx, iv.HostRoot)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -93,11 +94,12 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 	if err != nil {
 		return r, fmt.Errorf("liste des images à analyser: %w", err)
 	}
-	for _, id := range todo {
+	for n, id := range todo {
 		if ctx.Err() != nil {
 			return r, ctx.Err()
 		}
 		c := byImage[id]
+		progress(ctx, PhaseImages, c.Image, n, len(todo))
 		pkgs, err := iv.scanImage(ctx, c, scanImage)
 		if err != nil {
 			if ctx.Err() != nil {

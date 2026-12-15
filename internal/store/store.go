@@ -30,7 +30,12 @@ CREATE TABLE IF NOT EXISTS scans (
 	started_at TEXT NOT NULL,
 	finished_at TEXT,
 	status TEXT NOT NULL,
-	message TEXT NOT NULL DEFAULT ''
+	message TEXT NOT NULL DEFAULT '',
+	phase TEXT NOT NULL DEFAULT '',
+	detail TEXT NOT NULL DEFAULT '',
+	done INTEGER NOT NULL DEFAULT 0,
+	total INTEGER NOT NULL DEFAULT 0,
+	progress_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS scan_requests (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -149,7 +154,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
-	if _, err := db.Exec(schema + devicesSchema + intelSchema + triageSchema); err != nil {
+	if _, err := db.Exec(schema + devicesSchema + intelSchema + triageSchema + metaSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store: création du schéma: %w", err)
 	}
@@ -189,6 +194,21 @@ func migrate(db *sql.DB) error {
 	} else if !ok {
 		if _, err := db.Exec(`ALTER TABLE scan_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'full'`); err != nil {
 			return err
+		}
+	}
+	if ok, err := has("scans", "phase"); err != nil {
+		return err
+	} else if !ok {
+		for _, q := range []string{
+			`ALTER TABLE scans ADD COLUMN phase TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE scans ADD COLUMN detail TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE scans ADD COLUMN total INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE scans ADD COLUMN progress_at TEXT NOT NULL DEFAULT ''`,
+		} {
+			if _, err := db.Exec(q); err != nil {
+				return err
+			}
 		}
 	}
 	if ok, err := has("targets", "exposed"); err != nil {
@@ -273,6 +293,17 @@ type Scan struct {
 	FinishedAt time.Time
 	Status     string // running, ok, error
 	Message    string
+	Phase      string    // étape en cours (coolify, host, images, osv, vulns, intel)
+	Detail     string    // précision sur l'étape (nom de l'image en cours…)
+	Done       int       // avancement dans l'étape
+	Total      int       // 0 : étape sans compteur
+	ProgressAt time.Time // dernier signe de vie du collecteur
+}
+
+// SetScanProgress met à jour l'étape en cours d'une exécution.
+func (s *Store) SetScanProgress(ctx context.Context, id int64, phase, detail string, done, total int) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE scans SET phase=?, detail=?, done=?, total=?, progress_at=? WHERE id=?`, phase, detail, done, total, now(), id)
+	return err
 }
 
 // StartScan ouvre une exécution.
@@ -298,7 +329,7 @@ func (s *Store) MarkInterrupted(ctx context.Context) error {
 
 // Scans renvoie les dernières exécutions, la plus récente d'abord.
 func (s *Store) Scans(ctx context.Context, limit int) ([]Scan, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, started_at, COALESCE(finished_at,''), status, message FROM scans ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, started_at, COALESCE(finished_at,''), status, message, phase, detail, done, total, progress_at FROM scans ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -306,11 +337,11 @@ func (s *Store) Scans(ctx context.Context, limit int) ([]Scan, error) {
 	var out []Scan
 	for rows.Next() {
 		var sc Scan
-		var st, fin string
-		if err := rows.Scan(&sc.ID, &sc.Kind, &st, &fin, &sc.Status, &sc.Message); err != nil {
+		var st, fin, pa string
+		if err := rows.Scan(&sc.ID, &sc.Kind, &st, &fin, &sc.Status, &sc.Message, &sc.Phase, &sc.Detail, &sc.Done, &sc.Total, &pa); err != nil {
 			return nil, err
 		}
-		sc.StartedAt, sc.FinishedAt = ParseTime(st), ParseTime(fin)
+		sc.StartedAt, sc.FinishedAt, sc.ProgressAt = ParseTime(st), ParseTime(fin), ParseTime(pa)
 		out = append(out, sc)
 	}
 	return out, rows.Err()

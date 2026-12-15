@@ -117,6 +117,20 @@ curl -fsSL -H "Authorization: Bearer $TOKEN" \
 
 Une première analyse démarre aussitôt. Elle prend quelques minutes si beaucoup d'images tournent ; les suivantes ne relisent que les nouvelles images.
 
+### Mettre à jour
+
+```sh
+sudo argonis update            # installe la dernière release et redémarre les services
+argonis update --check         # dit seulement s'il y a une version plus récente
+sudo argonis update --version v0.3.0
+```
+
+La commande télécharge la release GitHub, vérifie sa somme SHA-256, contrôle que le nouveau binaire démarre, le remplace atomiquement, puis relance l'assistant en mode `--yes` (configuration conservée, unités systemd réécrites, services redémarrés). Elle marche aussi sur les secondaires.
+
+Le dashboard vérifie toutes les 6 h s'il existe une version plus récente et affiche alors un bandeau **Mettre à jour** : le clic dépose une demande que le collecteur (root) exécute dans une unité systemd temporaire (`journalctl -u argonis-update`).
+
+Le dépôt étant privé, mettez un jeton GitHub fin (dépôt `argonis`, **Contents : Read-only**) dans `/etc/argonis/collector.env` : `ARGONIS_GITHUB_TOKEN=github_pat_…`. Une version se publie avec `git tag v0.2.1 && git push origin v0.2.1`.
+
 ### Depuis les sources
 
 Go 1.27 ou plus récent :

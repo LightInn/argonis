@@ -61,6 +61,7 @@ Secondaire :
   argonis secondary join --token argonis1.… [--join https://principal:8485] [--name nom]
   argonis secondary run            inventaire et envoi au principal en boucle (root)
 
+  argonis update [--check]         met à jour vers la dernière version (root)
   argonis version
 
 La configuration se fait par variables d'environnement (voir README).
@@ -109,6 +110,8 @@ func main() {
 		err = runDevice(ctx, args)
 	case "secondary":
 		err = runSecondary(ctx, args)
+	case "update":
+		err = runUpdate(ctx, args)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
@@ -229,6 +232,8 @@ func runCollect(ctx context.Context) error {
 		return err
 	}
 	defer cleanup()
+	c.UpdateCheck = func(ctx context.Context) (string, error) { return checkUpdate(ctx, st) }
+	c.UpdateStart = startUpdate
 	slog.Info("collecteur démarré", "version", version, "machine", c.NodeName(), "base", cfg.DBPath, "docker", cfg.Docker,
 		"coolify", cfg.CoolifyURL != "", "inventaire", cfg.ScanInterval, "correspondance", cfg.MatchInterval)
 	return c.Loop(ctx, cfg.ScanInterval, cfg.MatchInterval)

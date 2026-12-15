@@ -129,6 +129,8 @@ La commande télécharge la release GitHub, vérifie sa somme SHA-256, contrôle
 
 Le dashboard vérifie toutes les 6 h s'il existe une version plus récente et affiche alors un bandeau **Mettre à jour** : le clic dépose une demande que le collecteur (root) exécute dans une unité systemd temporaire (`journalctl -u argonis-update`).
 
+**Plusieurs machines** : le principal annonce sa version aux secondaires à chaque envoi d'inventaire (toutes les heures). Un secondaire dont la version est plus ancienne lance alors son propre `argonis update`. Ce n'est pas un ordre : il ne télécharge que la dernière release officielle de GitHub, vérifiée par SHA-256, jamais une adresse ou un fichier fourni par le principal. Mettre à jour le principal depuis le dashboard met donc à jour tout le cluster en moins d'une heure. Chaque secondaire a besoin du jeton GitHub ci-dessous dans `/etc/argonis/secondary.env`. `ARGONIS_FOLLOW_PRIMARY=false` désactive ce suivi.
+
 Le dépôt étant privé, mettez un jeton GitHub fin (dépôt `argonis`, **Contents : Read-only**) dans `/etc/argonis/collector.env` : `ARGONIS_GITHUB_TOKEN=github_pat_…`. Une version se publie avec `git tag v0.2.1 && git push origin v0.2.1`.
 
 ### Depuis les sources

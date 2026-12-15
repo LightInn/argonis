@@ -75,7 +75,7 @@ func startPrimary(t *testing.T) primary {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewUnstartedServer((&Server{Store: st}).Handler())
+	srv := httptest.NewUnstartedServer((&Server{Store: st, Version: "v1.2.3"}).Handler())
 	srv.TLS = ServerTLS(cert)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -142,6 +142,9 @@ func TestJoinAndReport(t *testing.T) {
 	}
 	if err := c.Send(ctx, rep); err != nil {
 		t.Fatal(err)
+	}
+	if c.PrimaryVersion != "v1.2.3" {
+		t.Fatalf("version du principal non annoncée : %q", c.PrimaryVersion)
 	}
 	if missing, _ := c.Missing(ctx, []string{"sha256:api"}); len(missing) != 0 {
 		t.Fatalf("l'image envoyée doit être connue : %v", missing)

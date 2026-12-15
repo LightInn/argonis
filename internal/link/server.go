@@ -25,8 +25,9 @@ const (
 // Server reçoit les secondaires. Il tourne dans le processus du dashboard (sans
 // privilèges), sur un port distinct.
 type Server struct {
-	Store *store.Store
-	Now   func() time.Time // remplaçable dans les tests
+	Store   *store.Store
+	Version string           // version du principal, annoncée aux secondaires
+	Now     func() time.Time // remplaçable dans les tests
 }
 
 // JoinRequest est la demande d'enregistrement d'un secondaire.
@@ -35,6 +36,14 @@ type JoinRequest struct {
 	PublicKey string `json:"public_key"`
 	Secret    string `json:"secret"`
 	Version   string `json:"version"`
+}
+
+// ReportResponse répond à un envoi d'inventaire. PrimaryVersion n'est pas un ordre : le
+// secondaire ne l'utilise que pour savoir qu'une version plus récente que la sienne
+// existe, et ne télécharge alors que la release officielle de GitHub, vérifiée par SHA-256.
+type ReportResponse struct {
+	Status         string `json:"status"`
+	PrimaryVersion string `json:"primary_version,omitempty"`
 }
 
 // MissingRequest demande quelles images analyser.
@@ -184,5 +193,5 @@ func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string,
 		slog.Error("demande de correspondance", "erreur", err)
 	}
 	slog.Info("inventaire reçu", "machine", node, "conteneurs", len(rep.Containers), "images analysées", len(rep.Images))
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	_ = json.NewEncoder(w).Encode(ReportResponse{Status: "ok", PrimaryVersion: s.Version})
 }

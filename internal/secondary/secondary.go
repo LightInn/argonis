@@ -13,6 +13,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/link"
+	"github.com/LightInn/argonis/internal/update"
 )
 
 // Join enregistre cette machine auprès du principal et écrit configPath.
@@ -50,6 +51,10 @@ type Agent struct {
 	Client   *link.Client
 	Version  string
 	Interval time.Duration
+
+	// Follow lance la mise à jour de cette machine quand le principal tourne sur une
+	// version plus récente (nil : ne rien faire).
+	Follow func(ctx context.Context) error
 }
 
 // RunOnce inventorie la machine et envoie le rapport.
@@ -65,6 +70,12 @@ func (a *Agent) RunOnce(ctx context.Context) error {
 	}
 	slog.Info("inventaire envoyé", "conteneurs", len(r.Containers), "images analysées", len(r.Images),
 		"durée", time.Since(start).Round(time.Second))
+	if a.Follow != nil && update.Newer(a.Version, a.Client.PrimaryVersion) {
+		slog.Info("le principal est sur une version plus récente, mise à jour", "locale", a.Version, "principal", a.Client.PrimaryVersion)
+		if err := a.Follow(ctx); err != nil {
+			slog.Error("mise à jour suivant le principal", "erreur", err)
+		}
+	}
 	return nil
 }
 

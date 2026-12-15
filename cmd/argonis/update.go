@@ -60,6 +60,7 @@ func runUpdate(ctx context.Context, args []string) error {
 	}
 	loadEnvFile("/etc/argonis/argonis.env")
 	loadEnvFile("/etc/argonis/collector.env")
+	loadEnvFile("/etc/argonis/secondary.env")
 
 	var st *store.Store
 	if cfg, err := config.FromEnv(); err == nil {

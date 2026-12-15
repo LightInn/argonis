@@ -306,7 +306,7 @@ func runServe(ctx context.Context) error {
 		join = web.JoinInfo{Enabled: true, Pin: pin, URL: publicURL(cfg)}
 		ingestSrv = &http.Server{
 			Addr:              cfg.IngestListen,
-			Handler:           (&link.Server{Store: st}).Handler(),
+			Handler:           (&link.Server{Store: st, Version: version}).Handler(),
 			TLSConfig:         link.ServerTLS(cert),
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       5 * time.Minute,
@@ -578,6 +578,9 @@ func runSecondary(ctx context.Context, args []string) error {
 			Client:      link.NewClient(cfg.PrimaryURL, cfg.PrimaryPin, cfg.NodeName, key),
 			Version:     version,
 			Interval:    cfg.ScanInterval,
+		}
+		if !strings.EqualFold(strings.TrimSpace(os.Getenv("ARGONIS_FOLLOW_PRIMARY")), "false") {
+			a.Follow = startUpdate
 		}
 		slog.Info("secondaire démarré", "version", version, "machine", cfg.NodeName, "principal", cfg.PrimaryURL, "intervalle", cfg.ScanInterval)
 		return a.Loop(ctx)

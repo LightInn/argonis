@@ -22,6 +22,9 @@ type Client struct {
 	Node    string
 	Key     ed25519.PrivateKey
 	HTTP    *http.Client
+
+	// PrimaryVersion est la version annoncée par le principal à la dernière réponse.
+	PrimaryVersion string
 }
 
 // NewClient prépare un client qui n'accepte que le certificat épinglé.
@@ -68,7 +71,12 @@ func (c *Client) Send(ctx context.Context, r report.Report) error {
 	if err := zw.Close(); err != nil {
 		return err
 	}
-	return c.signed(ctx, "/v1/report", buf.Bytes(), true, nil)
+	var resp ReportResponse
+	if err := c.signed(ctx, "/v1/report", buf.Bytes(), true, &resp); err != nil {
+		return err
+	}
+	c.PrimaryVersion = resp.PrimaryVersion
+	return nil
 }
 
 func (c *Client) signed(ctx context.Context, path string, body []byte, gz bool, out any) error {

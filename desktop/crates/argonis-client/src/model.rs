@@ -3,6 +3,17 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Nom français d'un statut de suivi.
+pub fn status_label(status: &str) -> &'static str {
+    match status {
+        "in_progress" => "en cours",
+        "postponed" => "reporté",
+        "accepted" => "risque accepté",
+        "false_positive" => "faux positif",
+        _ => "",
+    }
+}
+
 /// Niveaux de priorité, du plus pressant au moins pressant.
 pub const PRIORITY_LEVELS: [&str; 4] = ["urgent", "haute", "moyenne", "basse"];
 
@@ -116,6 +127,8 @@ pub struct Summary {
     pub urgent: u32,
     /// Constats dont la faille est exploitée (catalogue KEV, v0.2).
     pub exploited: u32,
+    /// Constats écartés (faux positif, risque accepté, report non échu), exclus des compteurs.
+    pub dismissed: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -144,6 +157,12 @@ pub struct Finding {
     pub ransomware: bool,
     pub epss: f64,
     pub exposed: bool,
+    /// Suivi décidé dans le dashboard : open, in_progress, postponed, accepted, false_positive.
+    pub status: String,
+    pub status_note: String,
+    pub postponed_until: String,
+    /// Criticité déclarée de la cible : critique, normale, faible.
+    pub criticality: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -178,6 +197,8 @@ pub struct FindingFilter {
     pub kev_only: bool,
     /// Niveau de priorité minimal : urgent, haute, moyenne (vide : tous).
     pub priority: String,
+    /// Seulement les constats écartés (faux positif, risque accepté, report non échu).
+    pub dismissed: bool,
     pub limit: u32,
 }
 
@@ -198,6 +219,9 @@ impl FindingFilter {
         }
         if self.kev_only {
             q.push(("kev", "1".to_owned()));
+        }
+        if self.dismissed {
+            q.push(("dismissed", "1".to_owned()));
         }
         if !self.priority.is_empty() {
             q.push(("priority", self.priority.clone()));

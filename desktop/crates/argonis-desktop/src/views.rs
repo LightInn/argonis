@@ -458,6 +458,21 @@ fn overview(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 app.load_findings(id);
             }
         }
+        if s.dismissed > 0 {
+            ui.add_space(6.0);
+            let r = ui
+                .add(egui::Label::new(muted(format!(
+                    "{} constat(s) écarté(s) dans le dashboard (faux positifs, risques acceptés, reports) ne sont pas comptés.",
+                    s.dismissed
+                )).size(12.0)).sense(Sense::click()))
+                .on_hover_text("Voir les constats écartés");
+            if r.clicked() {
+                let v = app.view(id);
+                v.filter = argonis_client::model::FindingFilter { dismissed: true, limit: v.filter.limit, ..Default::default() };
+                v.tab = Tab::Findings;
+                app.load_findings(id);
+            }
+        }
         ui.add_space(14.0);
         nodes(ui, &s);
         ui.add_space(14.0);
@@ -687,12 +702,17 @@ fn findings(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 }
             });
             immediate |= ui.checkbox(&mut v.filter.kev_only, "Exploitée (KEV)").changed();
+            immediate |= ui
+                .checkbox(&mut v.filter.dismissed, "Écartées")
+                .on_hover_text("Faux positifs, risques acceptés et reports en cours, décidés dans le dashboard.")
+                .changed();
             immediate |= ui.checkbox(&mut v.filter.fixable_only, "Correctif disponible").changed();
             if (!v.filter.query.is_empty()
                 || !v.filter.severity.is_empty()
                 || !v.filter.target.is_empty()
                 || v.filter.fixable_only
                 || v.filter.kev_only
+                || v.filter.dismissed
                 || !v.filter.priority.is_empty())
                 && ui.small_button("Effacer les filtres").clicked()
             {
@@ -858,6 +878,20 @@ fn vuln_detail(ui: &mut egui::Ui, x: &Vuln) {
                 }
             });
             ui.label(RichText::new(format!("{} {}  ({})", f.package, f.version, f.ecosystem)).monospace().size(12.0));
+            let status = argonis_client::model::status_label(&f.status);
+            if !status.is_empty() {
+                let mut t = format!("Suivi : {status}");
+                if !f.postponed_until.is_empty() {
+                    t.push_str(&format!(" jusqu'au {}", time::date(&f.postponed_until)));
+                }
+                ui.label(RichText::new(t).color(theme::ACCENT).size(12.0));
+                if !f.status_note.is_empty() {
+                    ui.label(muted(format!("« {} »", f.status_note)).size(12.0));
+                }
+            }
+            if f.criticality == "critique" {
+                ui.label(RichText::new("Cible déclarée critique").color(theme::WARN).size(12.0));
+            }
             if f.fixed.is_empty() {
                 ui.label(RichText::new("Pas encore de version corrigée").color(theme::WARN).size(12.0));
             } else {
@@ -906,7 +940,13 @@ fn priority_cell(ui: &mut egui::Ui, f: &Finding) {
         if f.exposed {
             tags.push("exposé");
         }
-        if !tags.is_empty() {
+        let status = argonis_client::model::status_label(&f.status);
+        if !status.is_empty() {
+            let r = ui.label(RichText::new(status).color(theme::ACCENT).size(11.0));
+            if !f.status_note.is_empty() {
+                r.on_hover_text(&f.status_note);
+            }
+        } else if !tags.is_empty() {
             ui.label(RichText::new(tags.join(" · ")).color(theme::DANGER).size(11.0));
         } else if f.epss > 0.0 {
             ui.label(muted(format!("EPSS {:.0} %", f.epss * 100.0)).size(11.0));

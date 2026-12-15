@@ -9,14 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/kube"
-	"github.com/LightInn/argonis/internal/store"
 )
 
 // IncusAPI est la partie du client Incus utilisée ici.
@@ -25,13 +23,13 @@ type IncusAPI interface {
 	ReadFile(ctx context.Context, instance, path string) ([]byte, error)
 }
 
-// IncusSource inventorie les instances d'un hôte Incus. Chaque instance devient une
-// machine à part entière (« hôte.instance ») : ses paquets système, et, si elle porte un
+// IncusSource fournit les instances d'un hôte Incus comme machines (MachineSource). Chaque
+// instance démarrée devient « hôte.instance » : ses paquets système, et, si elle porte un
 // cluster k3s, les images exécutées par ses pods.
 type IncusSource struct {
 	API IncusAPI
 	// Remplaçable dans les tests : ouvre le client Kubernetes d'une instance k3s.
-	Kube func(in incus.Instance, kc incus.Kubeconfig) (DockerAPI, error)
+	Kube func(in incus.Instance, kc incus.Kubeconfig) (Runtime, error)
 	// ScanTree inventorie un système de fichiers reconstitué (défaut : inventory.ScanHost).
 	ScanTree func(ctx context.Context, root string) ([]inventory.Package, error)
 }
@@ -51,66 +49,46 @@ func NodeFor(host, instance string) string {
 	return config.SanitizeNodeName(host + "." + instance)
 }
 
-// Inventory enregistre chaque instance démarrée. Les échecs d'une instance sont des
-// avertissements : les autres continuent.
-func (s *IncusSource) Inventory(ctx context.Context, c *Collector) []string {
-	var warnings []string
-	warn := func(f string, a ...any) {
-		w := fmt.Sprintf(f, a...)
-		slog.Warn(w)
-		warnings = append(warnings, w)
-	}
+// Machines liste les instances démarrées. Une instance dont le k3s est injoignable reste
+// inventoriée (système seul) avec un avertissement.
+func (s *IncusSource) Machines(ctx context.Context, host string, base Inventorier) ([]Machine, []string) {
 	instances, err := s.API.Instances(ctx)
 	if err != nil {
-		return []string{"Incus : " + err.Error()}
+		return nil, []string{"Incus : " + err.Error()}
 	}
-	host := c.NodeName()
+	var machines []Machine
+	var warnings []string
 	for _, in := range instances {
-		if ctx.Err() != nil {
-			return warnings
-		}
 		if !in.Running() {
 			continue
 		}
 		node := NodeFor(host, in.Name)
 		if !ingest.ValidNodeName(node) {
-			warn("Incus : nom d'instance %q inutilisable", in.Name)
+			warnings = append(warnings, fmt.Sprintf("Incus : nom d'instance %q inutilisable", in.Name))
 			continue
 		}
-		iv := Inventorier{TmpDir: c.TmpDir, HostName: in.Name, OwnImages: c.OwnImages,
-			ScanHost: func(ctx context.Context, _ string) ([]inventory.Package, error) {
-				return s.scanInstance(ctx, in)
-			}, ScanImage: c.ScanImage}
-		var k8s string
+		in := in
+		iv := base
+		iv.HostName, iv.SkipHost = in.Name, false
+		iv.Runtime = nil // le Docker de l'hôte n'est pas celui de l'instance
+		iv.ScanHost = func(ctx context.Context, _ string) ([]inventory.Package, error) {
+			return s.scanInstance(ctx, in)
+		}
 		if kc, err := s.kubeconfig(ctx, in); err == nil {
 			open := s.Kube
 			if open == nil {
 				open = openK3s
 			}
-			if api, err := open(in, kc); err == nil {
-				iv.Docker, k8s = api, " + k3s"
+			if rt, err := open(in, kc); err == nil {
+				iv.Runtime = rt
 			} else {
-				warn("Incus %s : k3s injoignable : %v", in.Name, err)
+				warnings = append(warnings, fmt.Sprintf("Incus %s : k3s injoignable : %v", in.Name, err))
 			}
 		}
-		slog.Info("inventaire d'instance Incus", "instance", in.Name, "type", in.Type, "k3s", k8s != "")
-		r, err := iv.Build(ctx, func(ctx context.Context, ids []string) ([]string, error) {
-			return ingest.MissingImages(ctx, c.Store, node, ids)
-		})
-		if err != nil {
-			warn("Incus %s : %v", in.Name, err)
-			continue
-		}
-		r.Node, r.Version, r.IntervalS = node, c.Version, int64(c.Interval/time.Second)
-		for _, w := range r.Warnings {
-			warn("Incus %s : %s", in.Name, w)
-		}
-		r.Warnings = nil
-		if err := ingest.Apply(ctx, c.Store, node, store.RolePrimary, r); err != nil {
-			warn("Incus %s : %v", in.Name, err)
-		}
+		slog.Info("instance Incus", "instance", in.Name, "type", in.Type, "k3s", iv.Runtime != nil)
+		machines = append(machines, Machine{Name: node, Inventorier: iv})
 	}
-	return warnings
+	return machines, warnings
 }
 
 // scanInstance recopie les bases de paquets de l'instance dans un dossier temporaire,
@@ -161,7 +139,7 @@ func (s *IncusSource) kubeconfig(ctx context.Context, in incus.Instance) (incus.
 	return incus.ParseKubeconfig(b)
 }
 
-func openK3s(in incus.Instance, kc incus.Kubeconfig) (DockerAPI, error) {
+func openK3s(in incus.Instance, kc incus.Kubeconfig) (Runtime, error) {
 	if len(in.Addresses) == 0 {
 		return nil, fmt.Errorf("pas d'adresse IP")
 	}

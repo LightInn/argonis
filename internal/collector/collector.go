@@ -19,7 +19,6 @@ import (
 	"github.com/ossf/osv-schema/bindings/go/osvschema"
 
 	"github.com/LightInn/argonis/internal/coolify"
-	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -48,8 +47,8 @@ type Collector struct {
 	KEV      bool          // source KEV activée
 	EPSS     bool          // source EPSS activée
 	Notifier *notify.Notifier
-	Incus    *IncusSource // nil : pas d'hôte Incus
-	Workers  int          // téléchargements de fiches OSV en parallèle (0 : DefaultWorkers)
+	Sources  []MachineSource // machines en plus de l'hôte local (Incus…)
+	Workers  int             // téléchargements de fiches OSV en parallèle (0 : DefaultWorkers)
 
 	// Réglages modifiables à chaud : Reload est appelée avant chaque tour et met à jour
 	// les champs ci-dessus (Coolify, KEV, EPSS, Notifier, Interval) ainsi que ceux-ci.
@@ -194,21 +193,27 @@ func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
 			return warnings, err
 		}
 	}
-	node := c.NodeName()
-	r, err := c.Build(ctx, func(ctx context.Context, ids []string) ([]string, error) {
-		return ingest.MissingImages(ctx, c.Store, node, ids)
-	})
+	warnings, err := c.inventoryMachine(ctx, c.NodeName(), &c.Inventorier, warnings)
 	if err != nil {
-		return append(warnings, r.Warnings...), err
-	}
-	r.Node, r.Version, r.IntervalS = node, c.Version, int64(c.Interval/time.Second)
-	warnings = append(warnings, r.Warnings...)
-	r.Warnings = warnings
-	if err := ingest.Apply(ctx, c.Store, node, store.RolePrimary, r); err != nil {
 		return warnings, err
 	}
-	if c.Incus != nil {
-		warnings = append(warnings, c.Incus.Inventory(ctx, c)...)
+	for _, src := range c.Sources {
+		machines, w := src.Machines(ctx, c.NodeName(), c.Inventorier)
+		warnings = append(warnings, w...)
+		for _, m := range machines {
+			if ctx.Err() != nil {
+				return warnings, ctx.Err()
+			}
+			// L'échec d'une machine n'arrête pas les autres.
+			iv := m.Inventorier
+			w, err := c.inventoryMachine(ctx, m.Name, &iv, nil)
+			for _, x := range w {
+				warnings = append(warnings, m.Name+" : "+x)
+			}
+			if err != nil {
+				warnings = append(warnings, m.Name+" : "+err.Error())
+			}
+		}
 	}
 	return warnings, nil
 }

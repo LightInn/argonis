@@ -13,8 +13,8 @@ import (
 	"github.com/LightInn/argonis/internal/report"
 )
 
-// DockerAPI est la partie du client Docker utilisée ici.
-type DockerAPI interface {
+// Runtime est un moteur qui exécute des conteneurs : Docker, ou un cluster Kubernetes.
+type Runtime interface {
 	Containers(ctx context.Context) ([]docker.Container, error)
 	SaveImage(ctx context.Context, imageID, dir string) (string, error)
 }
@@ -22,7 +22,7 @@ type DockerAPI interface {
 // Inventorier dresse l'inventaire d'une machine. Le principal et les secondaires
 // utilisent le même code ; seul le destinataire du rapport change.
 type Inventorier struct {
-	Docker   DockerAPI // nil : pas de conteneurs
+	Runtime  Runtime // moteur de conteneurs (Docker, Kubernetes) ; nil : pas de conteneurs
 	HostRoot string
 	HostName string
 	TmpDir   string
@@ -80,11 +80,11 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 	}
 
 	r.Images = map[string]report.Inventory{}
-	if iv.Docker == nil {
+	if iv.Runtime == nil {
 		r.DockerOK = true
 		return r, nil
 	}
-	containers, err := iv.Docker.Containers(ctx)
+	containers, err := iv.Runtime.Containers(ctx)
 	if err != nil {
 		// Sans liste, les cibles existantes sont conservées telles quelles.
 		warn("%v", err)
@@ -133,7 +133,7 @@ func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
 	if err := os.MkdirAll(iv.TmpDir, 0o700); err != nil {
 		return nil, err
 	}
-	tar, err := iv.Docker.SaveImage(ctx, c.ImageID, iv.TmpDir)
+	tar, err := iv.Runtime.SaveImage(ctx, c.ImageID, iv.TmpDir)
 	if err != nil {
 		return nil, err
 	}

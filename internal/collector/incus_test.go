@@ -50,18 +50,18 @@ func TestIncusInventory(t *testing.T) {
 			scanned[string(b)] = true
 			return []inventory.Package{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.11-1"}}, nil
 		},
-		Kube: func(in incus.Instance, kc incus.Kubeconfig) (DockerAPI, error) {
+		Kube: func(in incus.Instance, kc incus.Kubeconfig) (Runtime, error) {
 			return fakeK8s{}, nil
 		},
 	}
-	c := &Collector{Store: st, Node: "hote", Version: "t", Interval: time.Hour}
+	c := &Collector{Store: st, Node: "hote", Version: "t", Interval: time.Hour, Sources: []MachineSource{src}}
 	c.Inventorier = Inventorier{TmpDir: t.TempDir(), HostRoot: "/", HostName: "hote",
 		ScanHost: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
 		ScanImage: func(context.Context, string) ([]inventory.Package, error) {
 			return []inventory.Package{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"}}, nil
 		}}
-	if w := src.Inventory(ctx, c); len(w) != 0 {
-		t.Fatalf("avertissements : %v", w)
+	if w, err := c.Inventory(ctx); err != nil || len(w) != 0 {
+		t.Fatalf("avertissements : %v, %v", w, err)
 	}
 	ov, err := st.Overview(ctx)
 	if err != nil {

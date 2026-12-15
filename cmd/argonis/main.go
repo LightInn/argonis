@@ -21,12 +21,8 @@ import (
 	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/config"
-	"github.com/LightInn/argonis/internal/coolify"
-	"github.com/LightInn/argonis/internal/docker"
-	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/intel"
-	"github.com/LightInn/argonis/internal/kube"
 	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/mcpserver"
 	"github.com/LightInn/argonis/internal/notify"
@@ -144,30 +140,6 @@ func openStore() (config.Config, *store.Store, error) {
 	return cfg, st, err
 }
 
-func newInventorier(cfg config.Config) (collector.Inventorier, func(), error) {
-	iv := collector.Inventorier{HostRoot: cfg.HostRoot, TmpDir: cfg.TmpDir}
-	cleanup := func() {}
-	iv.OwnImages = splitList(cfg.OwnImages)
-	if cfg.Kubernetes {
-		k, err := kube.InCluster()
-		if err != nil {
-			return iv, nil, fmt.Errorf("kubernetes: %w", err)
-		}
-		k.IgnoreNamespaces = splitList(cfg.KubeIgnoreNS)
-		iv.Docker, iv.SkipHost = k, true
-		return iv, cleanup, nil
-	}
-	if cfg.Docker {
-		d, err := docker.New()
-		if err != nil {
-			return iv, nil, fmt.Errorf("docker: %w", err)
-		}
-		iv.Docker = d
-		cleanup = func() { _ = d.Close() }
-	}
-	return iv, cleanup, nil
-}
-
 func newCollector(cfg config.Config, st *store.Store) (*collector.Collector, func(), error) {
 	iv, cleanup, err := newInventorier(cfg)
 	if err != nil {
@@ -216,24 +188,14 @@ func reloader(base config.Config, st *store.Store, c *collector.Collector) func(
 			return err
 		}
 		c.OSV = osv.NewClient(cfg.OSVURL)
-		c.Coolify = nil
-		if cfg.CoolifyURL != "" {
-			c.Coolify = coolify.NewClient(cfg.CoolifyURL, cfg.CoolifyToken)
-		}
+		c.Coolify = coolifyClient(cfg)
+		c.Sources = machineSources(cfg)
 		c.KEV, c.EPSS = cfg.KEVURL != "off", cfg.EPSSURL != "off"
 		c.Intel = nil
 		if c.KEV || c.EPSS {
 			c.Intel = intel.New(strings.TrimPrefix(cfg.KEVURL, "off"), strings.TrimPrefix(cfg.EPSSURL, "off"), version)
 		}
 		c.Notifier = n
-		if cfg.Incus && !cfg.Kubernetes {
-			ic, err := incus.New(cfg.IncusSocket, cfg.IncusProject)
-			if err != nil {
-				slog.Warn("Incus ignoré", "erreur", err)
-			} else {
-				c.Incus = &collector.IncusSource{API: ic}
-			}
-		}
 		c.Interval, c.ScanEvery, c.MatchEvery = cfg.ScanInterval, cfg.ScanInterval, cfg.MatchInterval
 		c.AutoUpdate = cfg.AutoUpdate
 		// Le dashboard (autre processus, sans accès à l'environnement du collecteur) affiche

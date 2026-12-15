@@ -100,7 +100,7 @@ func TestFullCycle(t *testing.T) {
 		Store: st, Coolify: fakeCoolify{}, OSV: fo, Node: "srv", Version: "test", Interval: time.Hour,
 	}
 	c.Inventorier = Inventorier{
-		Docker: dk, HostRoot: "/", HostName: "srv", TmpDir: t.TempDir(),
+		Runtime: dk, HostRoot: "/", HostName: "srv", TmpDir: t.TempDir(),
 		ScanHost: func(context.Context, string) ([]inventory.Package, error) {
 			return []inventory.Package{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.11-1~deb12u2"}}, nil
 		},
@@ -188,14 +188,14 @@ func TestDockerUnavailableKeepsContainers(t *testing.T) {
 	defer st.Close()
 	dk := &fakeDocker{containers: []docker.Container{{Name: "web", Image: "nginx", ImageID: "sha256:n", State: "running"}}}
 	c := &Collector{Store: st, OSV: &fakeOSV{t: t}, Node: "srv"}
-	c.Inventorier = Inventorier{Docker: dk, TmpDir: t.TempDir(),
+	c.Inventorier = Inventorier{Runtime: dk, TmpDir: t.TempDir(),
 		ScanHost:  func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
 		ScanImage: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
 	}
 	if err := c.Run(ctx, KindFull); err != nil {
 		t.Fatal(err)
 	}
-	c.Docker = brokenDocker{}
+	c.Runtime = brokenDocker{}
 	if err := c.Run(ctx, KindFull); err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestIntelRaisesPriority(t *testing.T) {
 	c := &Collector{Store: st, OSV: &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}, Node: "srv",
 		Intel: fi, KEV: true, EPSS: true}
 	c.Inventorier = Inventorier{
-		Docker: &fakeDocker{containers: []docker.Container{{Name: "blog", ImageID: "sha256:blog", State: "running",
+		Runtime: &fakeDocker{containers: []docker.Container{{Name: "blog", ImageID: "sha256:blog", State: "running",
 			PublicPorts: []string{"0.0.0.0:3000->3000/tcp"}}}},
 		HostName: "srv", TmpDir: t.TempDir(),
 		ScanHost: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },

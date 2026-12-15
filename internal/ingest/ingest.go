@@ -64,12 +64,16 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 		return err
 	}
 	// Hôte : un inventaire en échec conserve le précédent.
-	if r.Host.Error != "" {
+	switch {
+	case r.NoHost:
+	case r.Host.Error != "":
 		if err := st.ReplacePackages(ctx, HostSource(node), nil, r.Host.Error); err != nil {
 			return err
 		}
-	} else if err := st.ReplacePackages(ctx, HostSource(node), toStore(r.Host.Packages), ""); err != nil {
-		return err
+	default:
+		if err := st.ReplacePackages(ctx, HostSource(node), toStore(r.Host.Packages), ""); err != nil {
+			return err
+		}
 	}
 	for id, inv := range r.Images {
 		if err := st.ReplacePackages(ctx, ImageSource(node, id), toStore(inv.Packages), inv.Error); err != nil {
@@ -85,7 +89,10 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	if hostName == "" {
 		hostName = node
 	}
-	targets := []store.Target{{ID: TargetID(node, "host", ""), Kind: "host", Name: hostName, Source: HostSource(node), State: "running"}}
+	var targets []store.Target
+	if !r.NoHost {
+		targets = append(targets, store.Target{ID: TargetID(node, "host", ""), Kind: "host", Name: hostName, Source: HostSource(node), State: "running"})
+	}
 	scope := ""
 	if !r.DockerOK {
 		scope = "host" // liste des conteneurs indisponible : on garde les cibles connues
@@ -100,6 +107,7 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 			State:       c.State,
 			PublicPorts: c.PublicPorts,
 			Platform:    coolify.IsPlatform(c.Name),
+			Own:         c.Own,
 		}
 		if res, ok := coolify.Match(c.Name, c.Labels, resources); ok {
 			t.CoolifyUUID, t.CoolifyName, t.CoolifyKind = res.UUID, res.Name, res.Kind

@@ -175,11 +175,8 @@ func (s *Store) SetCriticality(ctx context.Context, targetID, c string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	if c == CriticalityNormal {
-		_, err = s.db.ExecContext(ctx, `DELETE FROM target_settings WHERE target_id=?`, targetID)
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `INSERT OR REPLACE INTO target_settings(target_id, criticality) VALUES (?, ?)`, targetID, c)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO target_settings(target_id, criticality) VALUES (?, ?)
+		ON CONFLICT(target_id) DO UPDATE SET criticality=excluded.criticality`, targetID, c)
 	return err
 }
 

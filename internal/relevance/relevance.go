@@ -95,16 +95,19 @@ type Input struct {
 	Version   string
 	Locations []string
 	Container bool // la cible est un conteneur (sinon l'hôte)
-	Exposed   bool
-	KEV       bool
-	EPSS      float64
-	EPSSKnown bool
-	Published time.Time
-	Summary   string
-	Details   string
-	Vuln      Features
-	Facts     PkgFacts
-	Now       time.Time // 0 : maintenant
+	// ThirdParty : la cible est un logiciel utilisé tel quel (image d'un éditeur). Ses
+	// sous-dépendances ne se corrigent pas à la main : on attend une nouvelle version.
+	ThirdParty bool
+	Exposed    bool
+	KEV        bool
+	EPSS       float64
+	EPSSKnown  bool
+	Published  time.Time
+	Summary    string
+	Details    string
+	Vuln       Features
+	Facts      PkgFacts
+	Now        time.Time // 0 : maintenant
 }
 
 // IsOS indique un paquet du système (distribution) plutôt que d'une application.
@@ -186,6 +189,13 @@ func Assess(in Input) Result {
 	}
 	if linked {
 		assumedUnused, assumedUnlikely = nil, nil
+	}
+	// Logiciel tiers : seule une exploitation avérée ou très probable justifie d'agir
+	// avant la prochaine version de l'éditeur. Posé après les exceptions ci-dessus : même
+	// un paquet vu dans le binaire n'est pas corrigeable par vous.
+	if in.ThirdParty && !in.KEV && !(in.EPSSKnown && in.EPSS >= 0.1) {
+		assumedUnlikely = append(assumedUnlikely, Reason{"third_party",
+			"Logiciel utilisé tel quel : cette dépendance ne se corrige que par une nouvelle version de l'éditeur, à installer quand elle sort.", Assumed})
 	}
 	// Le niveau retenu est le plus fort parmi les raisons qui restent ; toutes les raisons
 	// de bruit sont affichées, les faits observés d'abord.

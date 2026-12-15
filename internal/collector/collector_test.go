@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +46,7 @@ type fakeOSV struct {
 	t       *testing.T
 	fetched int
 	mod     time.Time
+	mu      sync.Mutex
 }
 
 var fixtures = map[string]string{
@@ -68,7 +70,9 @@ func (f *fakeOSV) QueryBatch(_ context.Context, pkgs []osv.Package) ([][]osv.Ref
 }
 
 func (f *fakeOSV) GetVuln(_ context.Context, id string) (*osvschema.Vulnerability, []byte, error) {
+	f.mu.Lock()
 	f.fetched++
+	f.mu.Unlock()
 	raw, err := os.ReadFile("../osv/testdata/" + files[id])
 	if err != nil {
 		f.t.Fatal(err)

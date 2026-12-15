@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ossf/osv-schema/bindings/go/osvschema"
@@ -50,9 +51,17 @@ func NewClient(baseURL string) *Client {
 	}
 	return &Client{
 		BaseURL:    strings.TrimRight(baseURL, "/"),
-		HTTPClient: &http.Client{Timeout: 60 * time.Second},
+		HTTPClient: &http.Client{Timeout: 60 * time.Second, Transport: transport()},
 		UserAgent:  "argonis",
 	}
+}
+
+// transport garde assez de connexions ouvertes pour les téléchargements en parallèle.
+func transport() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns = 64
+	t.MaxIdleConnsPerHost = 32
+	return t
 }
 
 type batchQuery struct {
@@ -76,48 +85,71 @@ type batchResponse struct {
 	} `json:"results"`
 }
 
+// batchParallel est le nombre d'appels querybatch menés en même temps.
+const batchParallel = 4
+
 // QueryBatch renvoie, pour chaque paquet (même index), les failles qui le touchent.
-// Les réponses paginées sont suivies jusqu'au bout.
+// Les réponses paginées sont suivies jusqu'au bout ; les lots partent en parallèle.
 func (c *Client) QueryBatch(ctx context.Context, pkgs []Package) ([][]Ref, error) {
 	out := make([][]Ref, len(pkgs))
 	type pending struct {
 		idx   int
 		token string
 	}
-	var queue []pending
+	queue := make([]pending, len(pkgs))
 	for i := range pkgs {
-		queue = append(queue, pending{idx: i})
+		queue[i] = pending{idx: i}
 	}
 	for len(queue) > 0 {
-		n := min(batchSize, len(queue))
-		chunk := queue[:n]
-		queue = queue[n:]
-
-		body := struct {
-			Queries []batchQuery `json:"queries"`
-		}{}
-		for _, p := range chunk {
-			pk := pkgs[p.idx]
-			body.Queries = append(body.Queries, batchQuery{
-				Package:   &queryPackage{Name: pk.Name, Ecosystem: pk.Ecosystem},
-				Version:   pk.Version,
-				PageToken: p.token,
-			})
+		// Un tour : toute la file, découpée en lots traités par batchParallel appels.
+		var chunks [][]pending
+		for rest := queue; len(rest) > 0; {
+			n := min(batchSize, len(rest))
+			chunks = append(chunks, rest[:n])
+			rest = rest[n:]
 		}
-		var resp batchResponse
-		if err := c.post(ctx, "/v1/querybatch", body, &resp); err != nil {
-			return nil, err
+		queue = nil
+		resps := make([]batchResponse, len(chunks))
+		errs := make([]error, len(chunks))
+		sem := make(chan struct{}, batchParallel)
+		var wg sync.WaitGroup
+		for ci, chunk := range chunks {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				body := struct {
+					Queries []batchQuery `json:"queries"`
+				}{}
+				for _, p := range chunk {
+					pk := pkgs[p.idx]
+					body.Queries = append(body.Queries, batchQuery{
+						Package:   &queryPackage{Name: pk.Name, Ecosystem: pk.Ecosystem},
+						Version:   pk.Version,
+						PageToken: p.token,
+					})
+				}
+				errs[ci] = c.post(ctx, "/v1/querybatch", body, &resps[ci])
+			}()
 		}
-		if len(resp.Results) != len(chunk) {
-			return nil, fmt.Errorf("osv querybatch: %d résultats pour %d requêtes", len(resp.Results), len(chunk))
-		}
-		for i, r := range resp.Results {
-			idx := chunk[i].idx
-			for _, v := range r.Vulns {
-				out[idx] = append(out[idx], Ref{ID: v.ID, Modified: v.Modified})
+		wg.Wait()
+		for ci, chunk := range chunks {
+			if errs[ci] != nil {
+				return nil, errs[ci]
 			}
-			if r.NextPageToken != "" {
-				queue = append(queue, pending{idx: idx, token: r.NextPageToken})
+			resp := resps[ci]
+			if len(resp.Results) != len(chunk) {
+				return nil, fmt.Errorf("osv querybatch: %d résultats pour %d requêtes", len(resp.Results), len(chunk))
+			}
+			for i, r := range resp.Results {
+				idx := chunk[i].idx
+				for _, v := range r.Vulns {
+					out[idx] = append(out[idx], Ref{ID: v.ID, Modified: v.Modified})
+				}
+				if r.NextPageToken != "" {
+					queue = append(queue, pending{idx: idx, token: r.NextPageToken})
+				}
 			}
 		}
 	}

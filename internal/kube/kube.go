@@ -1,0 +1,483 @@
+// Package kube inventorie les charges de travail d'un cluster Kubernetes (k3s, k8s…)
+// sans passer par un moteur de conteneurs : la liste des pods vient de l'API du
+// cluster, et les images sont téléchargées depuis leur registre pour être analysées.
+// Il remplace le client Docker du collecteur (même interface).
+package kube
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+
+	"github.com/LightInn/argonis/internal/docker"
+)
+
+const saDir = "/var/run/secrets/kubernetes.io/serviceaccount"
+
+// OwnAnnotation, posée sur un pod ou son gabarit, désigne un logiciel développé par vous.
+const OwnAnnotation = "argonis.io/own"
+
+// Client lit l'API Kubernetes (lecture seule).
+type Client struct {
+	base  string
+	token func() string
+	http  *http.Client
+
+	// IgnoreNamespaces : espaces de noms laissés de côté.
+	IgnoreNamespaces []string
+	// Arch : architecture des images téléchargées (défaut : celle de ce processus).
+	Arch string
+
+	mu     sync.Mutex
+	pulls  map[string]pull // imageID → comment la télécharger
+	secret map[string]authn.Keychain
+}
+
+type pull struct {
+	ref       string
+	namespace string
+	secrets   []string
+}
+
+// InCluster renvoie un client qui utilise le compte de service du pod. Hors cluster,
+// ARGONIS_KUBE_API, ARGONIS_KUBE_TOKEN_FILE et ARGONIS_KUBE_CA_FILE le remplacent.
+func InCluster() (*Client, error) {
+	base := os.Getenv("ARGONIS_KUBE_API")
+	tokenFile := envOr("ARGONIS_KUBE_TOKEN_FILE", filepath.Join(saDir, "token"))
+	caFile := envOr("ARGONIS_KUBE_CA_FILE", filepath.Join(saDir, "ca.crt"))
+	if base == "" {
+		host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
+		if host == "" || port == "" {
+			return nil, fmt.Errorf("pas dans un cluster Kubernetes (définissez ARGONIS_KUBE_API pour en viser un)")
+		}
+		base = "https://" + net_JoinHostPort(host, port)
+	}
+	pool := x509.NewCertPool()
+	if ca, err := os.ReadFile(caFile); err == nil {
+		pool.AppendCertsFromPEM(ca)
+	} else {
+		return nil, fmt.Errorf("certificat du cluster : %w", err)
+	}
+	if _, err := os.ReadFile(tokenFile); err != nil {
+		return nil, fmt.Errorf("jeton du compte de service : %w", err)
+	}
+	return &Client{
+		base: strings.TrimRight(base, "/"),
+		// Le jeton d'un pod est renouvelé : relu à chaque requête.
+		token: func() string { b, _ := os.ReadFile(tokenFile); return strings.TrimSpace(string(b)) },
+		http: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+		}},
+		pulls:  map[string]pull{},
+		secret: map[string]authn.Keychain{},
+	}, nil
+}
+
+func net_JoinHostPort(h, p string) string {
+	if strings.Contains(h, ":") {
+		return "[" + h + "]:" + p
+	}
+	return h + ":" + p
+}
+
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+func (c *Client) getJSON(ctx context.Context, path string, q url.Values, out any) error {
+	u := c.base + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token())
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("kubernetes %s : HTTP %d", path, resp.StatusCode)
+	}
+	return json.Unmarshal(raw, out)
+}
+
+// ---- Objets utilisés ----
+
+type meta struct {
+	Name        string            `json:"name"`
+	Namespace   string            `json:"namespace"`
+	Labels      map[string]string `json:"labels"`
+	Annotations map[string]string `json:"annotations"`
+	Owners      []owner           `json:"ownerReferences"`
+}
+
+type owner struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+type podList struct {
+	Items []struct {
+		Metadata meta `json:"metadata"`
+		Spec     struct {
+			Containers       []struct{ Name, Image string } `json:"containers"`
+			ImagePullSecrets []struct{ Name string }        `json:"imagePullSecrets"`
+		} `json:"spec"`
+		Status struct {
+			Phase             string `json:"phase"`
+			ContainerStatuses []struct {
+				Name    string                     `json:"name"`
+				ImageID string                     `json:"imageID"`
+				State   map[string]json.RawMessage `json:"state"`
+			} `json:"containerStatuses"`
+		} `json:"status"`
+	} `json:"items"`
+	Metadata struct {
+		Continue string `json:"continue"`
+	} `json:"metadata"`
+}
+
+type serviceList struct {
+	Items []struct {
+		Metadata meta `json:"metadata"`
+		Spec     struct {
+			Type     string            `json:"type"`
+			Selector map[string]string `json:"selector"`
+			Ports    []struct {
+				Port       int         `json:"port"`
+				NodePort   int         `json:"nodePort"`
+				TargetPort interface{} `json:"targetPort"`
+				Protocol   string      `json:"protocol"`
+			} `json:"ports"`
+		} `json:"spec"`
+	} `json:"items"`
+}
+
+var hashSuffix = regexp.MustCompile(`-[a-z0-9]{5,10}$`)
+var jobSuffix = regexp.MustCompile(`-\d{6,}$`)
+
+// workload donne le nom de la charge de travail qui porte le pod (Deployment,
+// StatefulSet, DaemonSet, CronJob), ou le nom du pod à défaut.
+func workload(m meta) string {
+	for _, o := range m.Owners {
+		switch o.Kind {
+		case "ReplicaSet":
+			return hashSuffix.ReplaceAllString(o.Name, "")
+		case "Job":
+			return jobSuffix.ReplaceAllString(o.Name, "")
+		case "StatefulSet", "DaemonSet", "ReplicationController":
+			return o.Name
+		}
+	}
+	return m.Name
+}
+
+// Containers liste les conteneurs du cluster, un par couple (charge de travail, conteneur).
+func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
+	var pods podList
+	var all []podList
+	q := url.Values{"limit": {"500"}}
+	for {
+		var page podList
+		if err := c.getJSON(ctx, "/api/v1/pods", q, &page); err != nil {
+			return nil, fmt.Errorf("kubernetes : liste des pods : %w", err)
+		}
+		all = append(all, page)
+		if page.Metadata.Continue == "" {
+			break
+		}
+		q.Set("continue", page.Metadata.Continue)
+	}
+	for _, p := range all {
+		pods.Items = append(pods.Items, p.Items...)
+	}
+	svcs := c.services(ctx) // facultatif : sans droit, aucune exposition n'est signalée
+
+	pulls := map[string]pull{}
+	seen := map[string]bool{}
+	var out []docker.Container
+	for _, p := range pods.Items {
+		ns := p.Metadata.Namespace
+		if c.ignored(ns) || p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
+			continue
+		}
+		wl := workload(p.Metadata)
+		own := strings.EqualFold(p.Metadata.Annotations[OwnAnnotation], "true")
+		var secrets []string
+		for _, s := range p.Spec.ImagePullSecrets {
+			secrets = append(secrets, s.Name)
+		}
+		status := map[string]struct{ id, state string }{}
+		for _, s := range p.Status.ContainerStatuses {
+			state := "waiting"
+			for k := range s.State {
+				state = k
+			}
+			status[s.Name] = struct{ id, state string }{s.ImageID, state}
+		}
+		for _, ct := range p.Spec.Containers {
+			st := status[ct.Name]
+			digest := digestOf(st.id)
+			if digest == "" {
+				continue // image pas encore téléchargée par le nœud
+			}
+			nm := ns + "/" + wl
+			if len(p.Spec.Containers) > 1 {
+				nm += "/" + ct.Name
+			}
+			if seen[nm] {
+				continue
+			}
+			seen[nm] = true
+			pulls[digest] = pull{ref: pullRef(st.id, ct.Image), namespace: ns, secrets: secrets}
+			out = append(out, docker.Container{
+				Name: nm, Image: ct.Image, ImageID: digest, State: st.state, Own: own,
+				PublicPorts: exposure(svcs, ns, p.Metadata.Labels),
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	c.mu.Lock()
+	c.pulls = pulls
+	c.mu.Unlock()
+	return out, nil
+}
+
+func (c *Client) ignored(ns string) bool {
+	for _, n := range c.IgnoreNamespaces {
+		if n == ns {
+			return true
+		}
+	}
+	return false
+}
+
+// digestOf extrait « sha256:… » de « docker.io/library/nginx@sha256:… ».
+func digestOf(imageID string) string {
+	if i := strings.LastIndex(imageID, "sha256:"); i >= 0 {
+		return imageID[i:]
+	}
+	return ""
+}
+
+// pullRef donne la référence à télécharger : le condensat réellement exécuté, sur le
+// dépôt de l'image demandée.
+func pullRef(imageID, image string) string {
+	d := digestOf(imageID)
+	repo := image
+	if i := strings.Index(repo, "@"); i >= 0 {
+		repo = repo[:i]
+	}
+	if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
+		repo = repo[:i]
+	}
+	return repo + "@" + d
+}
+
+func (c *Client) services(ctx context.Context) []struct {
+	ns       string
+	selector map[string]string
+	ports    []string
+} {
+	var l serviceList
+	if err := c.getJSON(ctx, "/api/v1/services", url.Values{"limit": {"1000"}}, &l); err != nil {
+		return nil
+	}
+	var out []struct {
+		ns       string
+		selector map[string]string
+		ports    []string
+	}
+	for _, s := range l.Items {
+		if (s.Spec.Type != "LoadBalancer" && s.Spec.Type != "NodePort") || len(s.Spec.Selector) == 0 {
+			continue
+		}
+		var ports []string
+		for _, p := range s.Spec.Ports {
+			pub := p.Port
+			if p.NodePort != 0 {
+				pub = p.NodePort
+			}
+			proto := strings.ToLower(p.Protocol)
+			if proto == "" {
+				proto = "tcp"
+			}
+			ports = append(ports, "0.0.0.0:"+strconv.Itoa(pub)+"->"+fmt.Sprint(p.TargetPort)+"/"+proto)
+		}
+		out = append(out, struct {
+			ns       string
+			selector map[string]string
+			ports    []string
+		}{s.Metadata.Namespace, s.Spec.Selector, ports})
+	}
+	return out
+}
+
+func exposure(svcs []struct {
+	ns       string
+	selector map[string]string
+	ports    []string
+}, ns string, labels map[string]string) []string {
+	var out []string
+	for _, s := range svcs {
+		if s.ns != ns {
+			continue
+		}
+		match := true
+		for k, v := range s.selector {
+			if labels[k] != v {
+				match = false
+				break
+			}
+		}
+		if match {
+			out = append(out, s.ports...)
+		}
+	}
+	return out
+}
+
+// SaveImage télécharge l'image (par son condensat) depuis son registre et l'écrit en
+// archive tar dans dir, comme le ferait « docker save ».
+func (c *Client) SaveImage(ctx context.Context, imageID, dir string) (string, error) {
+	c.mu.Lock()
+	p, ok := c.pulls[imageID]
+	c.mu.Unlock()
+	if !ok {
+		return "", fmt.Errorf("image %s inconnue du cluster", imageID)
+	}
+	ref, err := name.ParseReference(p.ref)
+	if err != nil {
+		return "", err
+	}
+	arch := c.Arch
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	img, err := remote.Image(ref, remote.WithContext(ctx),
+		remote.WithAuthFromKeychain(c.keychain(ctx, p)),
+		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: arch}))
+	if err != nil {
+		return "", fmt.Errorf("téléchargement de %s : %w", p.ref, err)
+	}
+	f, err := os.CreateTemp(dir, "kube-*.tar")
+	if err != nil {
+		return "", err
+	}
+	path := f.Name()
+	f.Close()
+	if err := tarball.WriteToFile(path, ref, img); err != nil {
+		os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
+// keychain regroupe les identifiants des imagePullSecrets du pod (s'il est permis de les
+// lire), puis ceux de l'environnement.
+func (c *Client) keychain(ctx context.Context, p pull) authn.Keychain {
+	var kcs []authn.Keychain
+	for _, s := range p.secrets {
+		if kc := c.pullSecret(ctx, p.namespace, s); kc != nil {
+			kcs = append(kcs, kc)
+		}
+	}
+	return authn.NewMultiKeychain(append(kcs, authn.DefaultKeychain)...)
+}
+
+type dockerConfig struct {
+	Auths map[string]struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Auth     string `json:"auth"`
+	} `json:"auths"`
+}
+
+type secretKeychain map[string]authn.AuthConfig
+
+func (k secretKeychain) Resolve(r authn.Resource) (authn.Authenticator, error) {
+	for _, key := range []string{r.RegistryStr(), "https://" + r.RegistryStr(), "https://" + r.RegistryStr() + "/v1/"} {
+		if a, ok := k[key]; ok {
+			return authn.FromConfig(a), nil
+		}
+	}
+	if r.RegistryStr() == name.DefaultRegistry {
+		for _, key := range []string{"docker.io", "https://index.docker.io/v1/"} {
+			if a, ok := k[key]; ok {
+				return authn.FromConfig(a), nil
+			}
+		}
+	}
+	return authn.Anonymous, nil
+}
+
+func (c *Client) pullSecret(ctx context.Context, ns, nm string) authn.Keychain {
+	key := ns + "/" + nm
+	c.mu.Lock()
+	kc, ok := c.secret[key]
+	c.mu.Unlock()
+	if ok {
+		return kc
+	}
+	var s struct {
+		Data map[string]string `json:"data"`
+	}
+	if err := c.getJSON(ctx, "/api/v1/namespaces/"+url.PathEscape(ns)+"/secrets/"+url.PathEscape(nm), nil, &s); err != nil {
+		c.mu.Lock()
+		c.secret[key] = nil
+		c.mu.Unlock()
+		return nil
+	}
+	raw, _ := base64.StdEncoding.DecodeString(s.Data[".dockerconfigjson"])
+	var cfg dockerConfig
+	if json.Unmarshal(raw, &cfg) != nil {
+		return nil
+	}
+	sk := secretKeychain{}
+	for host, a := range cfg.Auths {
+		ac := authn.AuthConfig{Username: a.Username, Password: a.Password}
+		if a.Auth != "" && ac.Username == "" {
+			if b, err := base64.StdEncoding.DecodeString(a.Auth); err == nil {
+				ac.Username, ac.Password, _ = strings.Cut(string(b), ":")
+			}
+		}
+		sk[host] = ac
+	}
+	c.mu.Lock()
+	c.secret[key] = sk
+	c.mu.Unlock()
+	return sk
+}

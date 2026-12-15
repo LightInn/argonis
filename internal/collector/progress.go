@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
@@ -12,6 +13,7 @@ const (
 	PhaseImages  = "images"
 	PhaseOSV     = "osv"
 	PhaseVulns   = "vulns"
+	PhaseLink    = "link"
 	PhaseIntel   = "intel"
 )
 
@@ -35,9 +37,12 @@ func progress(ctx context.Context, phase, detail string, done, total int) {
 // throttled limite les écritures en base : une mise à jour au plus toutes les 500 ms,
 // sauf au changement d'étape ou en fin de compteur.
 func throttled(f ProgressFunc) ProgressFunc {
+	var mu sync.Mutex // les téléchargements en parallèle signalent leur avancement
 	var lastPhase string
 	var last time.Time
 	return func(phase, detail string, done, total int) {
+		mu.Lock()
+		defer mu.Unlock()
 		now := time.Now()
 		if phase == lastPhase && !(total > 0 && done >= total) && now.Sub(last) < 500*time.Millisecond {
 			return

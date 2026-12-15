@@ -30,7 +30,7 @@ func seed(t *testing.T) string {
 	}
 	must(st.ReplacePackages(ctx, "image:web", []store.Pkg{{Ecosystem: "npm", Name: "vite", Version: "5"}, {Ecosystem: "npm", Name: "lodash", Version: "1"}}, ""))
 	must(st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:web", Kind: "container", Name: "web-1", Source: "image:web",
-		CoolifyUUID: "abc", CoolifyName: "blog", CoolifyFQDN: "https://blog.exemple.org"}}, ""))
+		CoolifyUUID: "abc", CoolifyName: "blog", CoolifyFQDN: "https://blog.exemple.org", CoolifyGit: "me/blog main abc1234"}}, ""))
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-kev", Summary: "lecture de fichiers", Severity: "HIGH", Score: 7.5, CVEs: []string{"CVE-2026-9"}}))
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-low", Severity: "LOW", Score: 2}))
 	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "vite", Version: "5"}, []store.PkgVuln{{VulnID: "GHSA-kev", Fixed: "5.1"}}))

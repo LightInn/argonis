@@ -76,3 +76,21 @@ func (s *Server) setCriticality(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("HX-Refresh", "true") // la priorité de tous les constats change
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// setOrigin indique si une cible est développée par l'utilisateur ou utilisée telle quelle.
+func (s *Server) setOrigin(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("HX-Request") != "true" {
+		http.Error(w, "requête refusée", http.StatusForbidden)
+		return
+	}
+	if err := s.Store.SetOrigin(r.Context(), r.PathValue("id"), r.FormValue("origin")); err != nil {
+		if errors.Is(err, store.ErrInvalid) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	w.Header().Set("HX-Refresh", "true") // la pertinence de tous les constats change
+	w.WriteHeader(http.StatusNoContent)
+}

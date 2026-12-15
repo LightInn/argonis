@@ -1,6 +1,6 @@
 {{define "title"}}Vue d'ensemble{{end}}
 {{define "content"}}
-{{template "updatebox" .Update}}
+{{if not .NoSelfUpdate}}{{template "updatebox" .Update}}{{end}}
 {{template "status" .Status}}
 {{template "priority" .Overview}}
 {{template "counts" .Overview.Relevant}}
@@ -19,6 +19,7 @@
 <tr>
   <td><a href="/targets/{{pathEsc .ID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</a>
     {{if .CoolifyProject}}<div class="muted small">{{.CoolifyProject}}</div>{{end}}
+    {{if eq .Origin "used"}}<div class="muted small" title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">utilisé tel quel</div>{{end}}
     {{if .PublicPorts}}<div class="exposed small" title="ports publiés sur l'hôte">exposé : {{join .PublicPorts ", "}}</div>{{end}}</td>
   <td class="small">{{.Node}}</td>
   <td>{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{end}}

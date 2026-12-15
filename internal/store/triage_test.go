@@ -98,3 +98,12 @@ func TestCriticality(t *testing.T) {
 		t.Errorf("valeur inconnue : %v", err)
 	}
 }
+
+func TestOriginAutoAndOverride(t *testing.T) {
+	if AutoOrigin("host", "", false) != OriginOwn || AutoOrigin("container", "me/app main abc", false) != OriginOwn || AutoOrigin("container", "", true) != OriginOwn || AutoOrigin("container", "", false) != OriginUsed {
+		t.Fatal("détection automatique")
+	}
+	if originOf(OriginUsed, "host", "", false) != OriginUsed || originOf("", "container", "", false) != OriginUsed {
+		t.Fatal("réglage manuel prioritaire")
+	}
+}

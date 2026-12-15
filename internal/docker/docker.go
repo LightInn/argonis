@@ -22,6 +22,7 @@ type Container struct {
 	State       string
 	Labels      map[string]string
 	PublicPorts []string // ex. "0.0.0.0:443->443/tcp"
+	Own         bool     // désigné comme développé par l'utilisateur (annotation Kubernetes)
 }
 
 // Client accède au démon Docker (DOCKER_HOST ou /var/run/docker.sock).

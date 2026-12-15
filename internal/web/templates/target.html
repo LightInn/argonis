@@ -16,6 +16,11 @@
   <dt>Criticité</dt><dd>{{$id := .ID}}<select name="criticality" hx-post="/targets/{{pathEsc $id}}/criticality" hx-trigger="change" hx-swap="none">
     {{range criticalities}}<option value="{{.}}" {{if eq . $.Criticality}}selected{{end}}>{{.}}</option>{{end}}</select>
     <span class="muted small">critique : +10 de priorité, faible : -15 (ex. environnement de test)</span></dd>
+  <dt>Origine</dt><dd><select name="origin" hx-post="/targets/{{pathEsc $id}}/origin" hx-trigger="change" hx-swap="none">
+    <option value="auto" {{if not $.OriginSet}}selected{{end}}>automatique ({{originLabel .Origin}})</option>
+    <option value="own" {{if eq $.OriginSet "own"}}selected{{end}}>développé par vous</option>
+    <option value="used" {{if eq $.OriginSet "used"}}selected{{end}}>utilisé tel quel</option></select>
+    <span class="muted small">{{if eq .Origin "used"}}Seules les failles exploitées en vrai ou très probablement exploitables restent en avant ; le reste attend la prochaine version de l'éditeur.{{else}}Vos dépendances : chaque faille pertinente est une action possible.{{end}}</span></dd>
 </dl>
 {{template "counts" .Relevant}}{{if .Noise}}<p class="muted small"><a href="/targets/{{pathEsc .ID}}?relevance=noise">{{.Noise}} faille(s) masquée(s)</a> (probablement non atteignables ou non utilisées).</p>{{end}}
 {{end}}

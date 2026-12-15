@@ -107,13 +107,7 @@ Le script télécharge la dernière release, vérifie sa somme SHA-256, installe
 
 Sans terminal (script, Ansible) : `curl … | sudo sh -s -- --yes` garde la configuration existante, ou installe un principal par défaut (local, sans Coolify). Pour une version précise : `ARGONIS_VERSION=v0.2.0`. Pour seulement télécharger et vérifier : `ARGONIS_DOWNLOAD_ONLY=1`.
 
-Tant que le dépôt est **privé**, GitHub exige un jeton : créez un [jeton fin](https://github.com/settings/personal-access-tokens/new) limité au dépôt `argonis`, avec la seule permission **Contents : Read-only**, puis :
-
-```sh
-TOKEN=github_pat_…
-curl -fsSL -H "Authorization: Bearer $TOKEN" \
-  https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo GITHUB_TOKEN="$TOKEN" sh
-```
+Le dépôt est public : aucun jeton n'est nécessaire. (Pour un fork privé, passez `GITHUB_TOKEN` : jeton fin limité au dépôt, permission **Contents : Read-only**.)
 
 Une première analyse démarre aussitôt. Elle prend quelques minutes si beaucoup d'images tournent ; les suivantes ne relisent que les nouvelles images.
 
@@ -129,9 +123,9 @@ La commande télécharge la release GitHub, vérifie sa somme SHA-256, contrôle
 
 Le dashboard vérifie toutes les 6 h s'il existe une version plus récente et affiche alors un bandeau **Mettre à jour** : le clic dépose une demande que le collecteur (root) exécute dans une unité systemd temporaire (`journalctl -u argonis-update`).
 
-**Plusieurs machines** : le principal annonce sa version aux secondaires à chaque envoi d'inventaire (toutes les heures). Un secondaire dont la version est plus ancienne lance alors son propre `argonis update`. Ce n'est pas un ordre : il ne télécharge que la dernière release officielle de GitHub, vérifiée par SHA-256, jamais une adresse ou un fichier fourni par le principal. Mettre à jour le principal depuis le dashboard met donc à jour tout le cluster en moins d'une heure. Chaque secondaire a besoin du jeton GitHub ci-dessous dans `/etc/argonis/secondary.env`. `ARGONIS_FOLLOW_PRIMARY=false` désactive ce suivi.
+**Plusieurs machines** : le principal annonce sa version aux secondaires à chaque envoi d'inventaire (toutes les heures). Un secondaire dont la version est plus ancienne lance alors son propre `argonis update`. Ce n'est pas un ordre : il ne télécharge que la dernière release officielle de GitHub, vérifiée par SHA-256, jamais une adresse ou un fichier fourni par le principal. Mettre à jour le principal depuis le dashboard met donc à jour tout le cluster en moins d'une heure. `ARGONIS_FOLLOW_PRIMARY=false` désactive ce suivi.
 
-Le dépôt étant privé, mettez un jeton GitHub fin (dépôt `argonis`, **Contents : Read-only**) dans `/etc/argonis/collector.env` : `ARGONIS_GITHUB_TOKEN=github_pat_…`. Une version se publie avec `git tag v0.2.1 && git push origin v0.2.1`.
+`ARGONIS_GITHUB_TOKEN` (facultatif) relève la limite de l'API GitHub, utile avec beaucoup de machines. Une version se publie avec `git tag v0.2.1 && git push origin v0.2.1`.
 
 ### Depuis les sources
 
@@ -345,3 +339,51 @@ internal/collector/   orchestration et planification
 internal/web/         dashboard (gabarits, htmx embarqué)
 deploy/               services systemd, configuration, script d'installation
 ```
+
+
+## Kubernetes (k3s), Flux, Terraform, Ansible
+
+Argonis s'installe aussi dans un cluster, et se met à jour comme le reste de votre infrastructure.
+
+| Outil | Fichiers | Rôle |
+|---|---|---|
+| **Helm** | `deploy/helm/argonis` | le chart (publié sur `oci://ghcr.io/lightinn/charts`) |
+| **Flux** | `deploy/flux` | `HelmRepository` + `HelmRelease` : Flux suit les nouvelles versions du chart (`version: "0.x"`) |
+| **Terraform** | `deploy/terraform` | module : espace de noms, mot de passe, `helm_release` |
+| **Ansible** | `deploy/ansible` | rôle : Argonis en secondaire sur chaque nœud (paquets du système), ou en principal |
+
+Dans le cluster, Argonis lit les pods par l'API Kubernetes (lecture seule : pods et services), télécharge chaque image depuis son registre pour l'inventorier, et regroupe les réplicas par charge de travail (`espace/déploiement`). Il détecte l'exposition (Services `LoadBalancer` et `NodePort`). Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du nœud : le pod est non privilégié, sans capacité, en lecture seule. Les images de registres privés demandent `rbac.readPullSecrets: true`. La mise à jour par le dashboard est masquée : c'est Flux ou Helm qui change la version.
+
+```sh
+helm install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-namespace \
+  --set clusterName=prod --set ownImages='ghcr.io/moi/*'
+```
+
+## Ce que vous développez, et ce que vous utilisez
+
+Un conteneur n'a pas le même sens selon que vous en écrivez le code ou que vous déployez le logiciel de quelqu'un d'autre. Chaque cible a donc une **origine** :
+
+- **développé par vous** : l'hôte, les applications Coolify construites depuis un dépôt git, les images qui correspondent à `ARGONIS_OWN_IMAGES` (ex. `ghcr.io/moi/*`) ou les pods annotés `argonis.io/own: "true"`. Vos dépendances sont les vôtres : toute faille pertinente est une action possible.
+- **utilisé tel quel** : tout le reste (Meilisearch, Postgres, Traefik…). Vous ne corrigerez pas à la main les sous-dépendances d'une image d'éditeur : vous attendrez sa prochaine version. Ses failles ne sont donc rangées en « bruit » (avec la raison, rien n'est supprimé) que si elles ne sont ni **exploitées en vrai** (catalogue KEV) ni **très probablement exploitables** (EPSS ≥ 10 %). Ce qui reste en avant pour ces cibles, c'est la nouvelle version à installer (voir ci-dessous).
+
+La détection se corrige à la main sur la page de chaque cible (Origine : automatique, développé par vous, utilisé tel quel).
+
+## Suivre les nouvelles versions (à la Renovate)
+
+Argonis repère les composants versionnés que vous déployez et dit ce qui a changé. Page **Versions** du dashboard, ou en ligne de commande :
+
+```sh
+argonis bump check ~/gitops --notes          # liste les mises à jour, avec les notes de version
+argonis bump apply ~/gitops --pr             # applique patch/minor et ouvre la demande de fusion GitHub
+argonis bump apply ~/gitops --types major    # les sauts majeurs, quand vous êtes prêt
+```
+
+Repéré dans vos dépôts : images (manifestes Kubernetes, Kustomize `images:`, Dockerfile, docker-compose, Flux `OCIRepository`), **charts Flux `HelmRelease`**, **providers et modules Terraform/OpenTofu**, **collections et rôles Ansible**, **actions GitHub**. Sont aussi vérifiées les images des conteneurs en cours d'exécution : un tag flottant (`latest`) est signalé, avec la dernière version à épingler.
+
+Les versions fixes sont réécrites ligne à ligne (une ligne modifiée entre-temps n'est jamais devinée) ; les plages et les références par condensat sont laissées telles quelles. La demande de fusion reprend les notes de version GitHub publiées entre votre version et la nouvelle. Flux, `terraform apply` ou `ansible-playbook` appliquent ensuite la fusion : c'est ce qui rend les mises à jour automatiques sans que l'outil ait la main sur le cluster.
+
+Pour que le collecteur surveille vos dépôts en continu : `ARGONIS_BUMP_REPOS="gitops=https://github.com/moi/gitops.git@main"` (ou un chemin local), `ARGONIS_BUMP_INTERVAL=24h` (`off` pour désactiver) et, pour un dépôt privé, `ARGONIS_GITHUB_TOKEN`.
+
+## Performances
+
+Le téléchargement des fiches de failles se fait en parallèle (16 requêtes à la fois, `Workers` du collecteur) : une base vide se remplit en quelques minutes au lieu de plus d'une heure. Les fiches arrivent une à une dans la base : une analyse interrompue reprend où elle s'était arrêtée, et une fiche qui échoue n'empêche plus ni les autres ni les étapes suivantes (KEV, EPSS, alertes) : elle est signalée en avertissement et retentée au passage suivant.

@@ -128,3 +128,32 @@ func TestIsOS(t *testing.T) {
 		}
 	}
 }
+
+func TestThirdPartyIsNoiseUnlessExploited(t *testing.T) {
+	base := Input{Ecosystem: "Alpine:v3.22", Package: "openssl", Version: "3.5.6-r0", Container: true, ThirdParty: true,
+		Summary: "TLS handshake flaw", EPSSKnown: true, EPSS: 0.02}
+	r := Assess(base)
+	if r.Level != Unlikely || r.Reasons[0].Code != "third_party" {
+		t.Fatalf("logiciel tiers : %+v", r)
+	}
+	own := base
+	own.ThirdParty = false
+	if Assess(own).Level != Relevant {
+		t.Fatalf("à vous : la faille doit rester pertinente")
+	}
+	kev := base
+	kev.KEV = true
+	if Assess(kev).Level != Relevant {
+		t.Fatalf("une faille exploitée reste en avant même sur un logiciel tiers")
+	}
+	hot := base
+	hot.EPSS = 0.4
+	if Assess(hot).Level != Relevant {
+		t.Fatalf("EPSS élevé : doit rester en avant")
+	}
+	// Une application Go vue dans le binaire n'est pas corrigeable non plus par vous.
+	app := Input{Ecosystem: "npm", Package: "lodash", ThirdParty: true, Container: true}
+	if Assess(app).Level != Unlikely {
+		t.Fatalf("dépendance applicative d'un logiciel tiers : %+v", Assess(app))
+	}
+}

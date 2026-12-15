@@ -26,6 +26,7 @@ type Container struct {
 	State       string            `json:"state"`
 	Labels      map[string]string `json:"labels,omitempty"`
 	PublicPorts []string          `json:"public_ports,omitempty"`
+	Own         bool              `json:"own,omitempty"` // logiciel développé par l'utilisateur
 }
 
 // Inventory est l'inventaire des paquets d'une image ou de l'hôte.
@@ -42,8 +43,9 @@ type Report struct {
 	HostName   string               `json:"host_name"`
 	Host       Inventory            `json:"host"`
 	Containers []Container          `json:"containers"`
-	DockerOK   bool                 `json:"docker_ok"` // false : liste des conteneurs indisponible, ne pas y toucher
-	Images     map[string]Inventory `json:"images"`    // seulement les images que le principal ne connaît pas
+	NoHost     bool                 `json:"no_host,omitempty"` // pas d'inventaire de l'hôte (Argonis tourne dans un pod)
+	DockerOK   bool                 `json:"docker_ok"`         // false : liste des conteneurs indisponible, ne pas y toucher
+	Images     map[string]Inventory `json:"images"`            // seulement les images que le principal ne connaît pas
 	Warnings   []string             `json:"warnings,omitempty"`
 }
 

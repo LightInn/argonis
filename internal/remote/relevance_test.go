@@ -19,7 +19,7 @@ func TestRelevanceFieldsAndFilter(t *testing.T) {
 		}
 	}
 	must(e.st.ReplacePackages(ctx, "image:web", []store.Pkg{{Ecosystem: "npm", Name: "express", Version: "4"}, {Ecosystem: "Debian:12", Name: "perl", Version: "5.36"}}, ""))
-	must(e.st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:web", Kind: "container", Name: "web", Source: "image:web"}}, ""))
+	must(e.st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:web", Kind: "container", Name: "web", Source: "image:web", CoolifyGit: "me/web main abc1234"}}, ""))
 	must(e.st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-x", Severity: "HIGH", Score: 7.5, CVEs: []string{"CVE-2026-1"}}))
 	must(e.st.UpsertVuln(ctx, store.Vuln{ID: "DEBIAN-CVE-2026-2", Severity: "CRITICAL", Score: 9.8, CVEs: []string{"CVE-2026-2"}}))
 	must(e.st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "express", Version: "4"}, []store.PkgVuln{{VulnID: "GHSA-x"}}))

@@ -1,0 +1,266 @@
+package collector
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/LightInn/argonis/internal/bump"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// BumpRepo est un dépôt d'infrastructure à surveiller : manifestes Flux, Terraform,
+// Ansible… Il est cloné (URL) ou lu sur place (chemin local).
+type BumpRepo struct {
+	Name   string
+	URL    string // https://github.com/org/gitops.git ; vide si Path est donné
+	Path   string // dépôt déjà présent sur la machine
+	Branch string
+}
+
+// ParseBumpRepos lit « nom=url[@branche],nom2=/chemin ».
+func ParseBumpRepos(s string) ([]BumpRepo, error) {
+	var out []BumpRepo
+	for _, item := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == '\n' }) {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		name, loc, ok := strings.Cut(item, "=")
+		if !ok || name == "" || loc == "" {
+			return nil, fmt.Errorf("dépôt %q : attendu nom=url ou nom=/chemin", item)
+		}
+		r := BumpRepo{Name: strings.TrimSpace(name)}
+		loc = strings.TrimSpace(loc)
+		if i := strings.LastIndex(loc, "@"); i > 0 && !strings.Contains(loc[i:], "/") && strings.Contains(loc[:i], "://") {
+			loc, r.Branch = loc[:i], loc[i+1:]
+		}
+		if strings.Contains(loc, "://") || strings.HasPrefix(loc, "git@") {
+			r.URL = loc
+		} else {
+			r.Path = loc
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// Bumper surveille les nouvelles versions des composants déployés.
+type Bumper struct {
+	Store   *store.Store
+	Checker *bump.Checker
+	Repos   []BumpRepo
+	Dir     string        // où cloner les dépôts
+	Every   time.Duration // intervalle entre deux vérifications
+	Workers int
+	// GitToken donne accès aux dépôts privés de GitHub. Il passe par l'environnement du
+	// processus git, jamais par ses arguments (visibles dans la liste des processus).
+	GitToken string
+}
+
+const scopeContainers = "conteneurs"
+
+// Loop vérifie à intervalle régulier et à la demande du dashboard.
+func (b *Bumper) Loop(ctx context.Context) {
+	last, _ := b.Store.Meta(ctx, store.MetaBumpCheckedAt)
+	next := store.ParseTime(last).Add(b.Every)
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		req, _ := b.Store.TakeMeta(ctx, store.MetaBumpRequest)
+		if req != "" || time.Now().After(next) {
+			if err := b.Once(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("surveillance des versions", "erreur", err)
+			}
+			next = time.Now().Add(b.Every)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Once vérifie tous les périmètres : chaque dépôt, puis les conteneurs en cours.
+func (b *Bumper) Once(ctx context.Context) error {
+	_ = b.Store.SetMeta(ctx, store.MetaBumpState, "running")
+	var errs []string
+	for _, r := range b.Repos {
+		deps, err := b.repoDeps(ctx, r)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s : %v", r.Name, err))
+			continue
+		}
+		if e := b.check(ctx, r.Name, deps); e != "" {
+			errs = append(errs, e)
+		}
+	}
+	images, err := b.Store.RunningImages(ctx)
+	if err != nil {
+		return err
+	}
+	var deps []bump.Dep
+	for _, im := range images {
+		// Images déjà épinglées par condensat ou construites localement : rien à surveiller.
+		name, tag, ok := splitImageRef(im)
+		if !ok {
+			continue
+		}
+		deps = append(deps, bump.Dep{Kind: bump.KindImage, Name: name, Current: tag, File: "conteneur", Repo: ""})
+	}
+	if e := b.check(ctx, scopeContainers, deps); e != "" {
+		errs = append(errs, e)
+	}
+	_ = b.Store.SetMeta(ctx, store.MetaBumpCheckedAt, time.Now().UTC().Format(time.RFC3339))
+	state, msg := "ok", strings.Join(errs, " ; ")
+	if msg != "" {
+		state = "error"
+	}
+	_ = b.Store.SetMeta(ctx, store.MetaBumpState, state)
+	_ = b.Store.SetMeta(ctx, store.MetaBumpMessage, msg)
+	return nil
+}
+
+func splitImageRef(ref string) (name, tag string, ok bool) {
+	if strings.Contains(ref, "@sha256:") || strings.HasPrefix(ref, "sha256:") {
+		return "", "", false
+	}
+	slash := strings.LastIndex(ref, "/")
+	colon := strings.LastIndex(ref, ":")
+	if colon <= slash {
+		return ref, "latest", true
+	}
+	return ref[:colon], ref[colon+1:], true
+}
+
+// check cherche les nouvelles versions d'une liste de composants, en parallèle et sans
+// interroger deux fois le même.
+func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) string {
+	type key struct{ kind, name, registry, current string }
+	uniq := map[key]*bump.Update{}
+	var order []key
+	for _, d := range deps {
+		k := key{d.Kind, d.Name, d.Registry, d.Current}
+		if _, seen := uniq[k]; !seen {
+			uniq[k] = nil
+			order = append(order, k)
+		}
+	}
+	var mu sync.Mutex
+	var failed []string
+	jobs := make(chan key)
+	var wg sync.WaitGroup
+	workers := b.Workers
+	if workers <= 0 {
+		workers = 6
+	}
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for k := range jobs {
+				u, err := b.Checker.Check(ctx, bump.Dep{Kind: k.kind, Name: k.name, Registry: k.registry, Current: k.current})
+				mu.Lock()
+				if err != nil {
+					failed = append(failed, err.Error())
+				}
+				uniq[k] = u
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, k := range order {
+		select {
+		case jobs <- k:
+		case <-ctx.Done():
+		}
+	}
+	close(jobs)
+	wg.Wait()
+
+	var rows []store.Bump
+	for _, d := range deps {
+		u := uniq[key{d.Kind, d.Name, d.Registry, d.Current}]
+		if u == nil {
+			continue
+		}
+		rows = append(rows, store.Bump{
+			ID: d.ID(), Scope: scope, Repo: d.Repo, File: d.File, Line: d.Line, Kind: d.Kind, Name: d.Name, Registry: d.Registry,
+			Constraint: d.Constraint, Current: d.Current, Latest: u.Latest, Type: u.Type, Floating: u.Floating,
+			SourceURL: u.SourceURL, URL: u.URL, Notes: u.Notes,
+		})
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	if err := b.Store.ReplaceBumps(ctx, scope, rows); err != nil {
+		return err.Error()
+	}
+	if len(failed) > 0 {
+		return fmt.Sprintf("%s : %d vérification(s) en échec, dont : %s", scope, len(failed), failed[0])
+	}
+	return ""
+}
+
+// repoDeps met à jour le dépôt (clone ou pull) puis en extrait les composants.
+func (b *Bumper) repoDeps(ctx context.Context, r BumpRepo) ([]bump.Dep, error) {
+	dir := r.Path
+	if r.URL != "" {
+		dir = filepath.Join(b.Dir, safeName(r.Name))
+		if err := b.syncRepo(ctx, r, dir); err != nil {
+			return nil, err
+		}
+	}
+	return bump.ScanDir(dir, r.Name)
+}
+
+func safeName(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' {
+			return '_'
+		}
+		return r
+	}, s)
+}
+
+func (b *Bumper) syncRepo(ctx context.Context, r BumpRepo, dir string) error {
+	git := func(args ...string) error {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		if b.GitToken != "" && strings.HasPrefix(r.URL, "https://github.com/") {
+			cred := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + b.GitToken))
+			cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+				"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic "+cred)
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %s : %v : %s", args[0], err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		args := []string{"-C", dir, "fetch", "--depth", "1", "origin"}
+		if r.Branch != "" {
+			args = append(args, r.Branch)
+		}
+		if err := git(args...); err != nil {
+			return err
+		}
+		return git("-C", dir, "reset", "--hard", "FETCH_HEAD")
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
+		return err
+	}
+	args := []string{"clone", "--depth", "1"}
+	if r.Branch != "" {
+		args = append(args, "--branch", r.Branch)
+	}
+	return git(append(args, r.URL, dir)...)
+}

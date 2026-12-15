@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
+	"strings"
 
 	"github.com/LightInn/argonis/internal/docker"
 	"github.com/LightInn/argonis/internal/inventory"
@@ -24,6 +26,12 @@ type Inventorier struct {
 	HostRoot string
 	HostName string
 	TmpDir   string
+	// SkipHost : ne pas inventorier l'hôte (Argonis tourne dans un pod de Kubernetes :
+	// le système de fichiers vu est celui de son image, pas celui du nœud).
+	SkipHost bool
+	// OwnImages : motifs (« ghcr.io/moi/* ») des images que vous développez. Leurs
+	// failles restent toutes en avant ; les autres images sont « utilisées telles quelles ».
+	OwnImages []string
 
 	// Remplaçables dans les tests.
 	ScanHost  func(ctx context.Context, root string) ([]inventory.Package, error)
@@ -55,16 +63,20 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 	if r.HostName == "" {
 		r.HostName, _ = os.Hostname()
 	}
-	progress(ctx, PhaseHost, "", 0, 0)
-	pkgs, err := scanHost(ctx, iv.HostRoot)
-	if err != nil {
-		if ctx.Err() != nil {
-			return r, ctx.Err()
-		}
-		warn("inventaire de l'hôte: %v", err)
-		r.Host.Error = err.Error()
+	if iv.SkipHost {
+		r.NoHost = true
 	} else {
-		r.Host.Packages = toReport(pkgs)
+		progress(ctx, PhaseHost, "", 0, 0)
+		pkgs, err := scanHost(ctx, iv.HostRoot)
+		if err != nil {
+			if ctx.Err() != nil {
+				return r, ctx.Err()
+			}
+			warn("inventaire de l'hôte: %v", err)
+			r.Host.Error = err.Error()
+		} else {
+			r.Host.Packages = toReport(pkgs)
+		}
 	}
 
 	r.Images = map[string]report.Inventory{}
@@ -84,6 +96,7 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 	for _, c := range containers {
 		r.Containers = append(r.Containers, report.Container{
 			Name: c.Name, Image: c.Image, ImageID: c.ImageID, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts,
+			Own: c.Own || matchesAny(iv.OwnImages, c.Image),
 		})
 		if _, ok := byImage[c.ImageID]; !ok && c.ImageID != "" {
 			byImage[c.ImageID] = c
@@ -150,4 +163,25 @@ func toReport(pkgs []inventory.Package) []report.Package {
 			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked}
 	}
 	return out
+}
+
+// matchesAny indique si l'image correspond à l'un des motifs (« ghcr.io/moi/* »). Le tag
+// est ignoré, et un motif sans « / » vaut pour le nom court (« mon-app »).
+func matchesAny(patterns []string, image string) bool {
+	name := image
+	if i := strings.LastIndex(name, "@"); i >= 0 {
+		name = name[:i]
+	}
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		name = name[:i]
+	}
+	for _, p := range patterns {
+		if ok, _ := path.Match(p, name); ok {
+			return true
+		}
+		if strings.HasSuffix(p, "*") && strings.HasPrefix(name, strings.TrimSuffix(p, "*")) {
+			return true // « ghcr.io/moi/* » couvre aussi les sous-chemins
+		}
+	}
+	return false
 }

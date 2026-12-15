@@ -37,6 +37,8 @@ type Server struct {
 	Version  string
 	Join     JoinInfo
 	API      APIInfo
+	// NoSelfUpdate masque la mise à jour par le dashboard (déploiement géré par Flux, Helm…).
+	NoSelfUpdate bool
 
 	pages map[string]*template.Template
 }
@@ -74,7 +76,7 @@ func placeholder(url string) bool { return strings.Contains(url, "ADRESSE-DU-PRI
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
-	for _, page := range []string{"index", "target", "vuln"} {
+	for _, page := range []string{"index", "target", "vuln", "bumps"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -101,7 +103,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /status", s.status)
 	mux.HandleFunc("POST /scan", s.requestScan)
 	mux.HandleFunc("GET /update", s.updateStatus)
-	mux.HandleFunc("POST /update", s.requestUpdate)
+	mux.HandleFunc("GET /bumps", s.bumpsPage)
+	mux.HandleFunc("POST /bumps/check", s.requestBumpCheck)
+	mux.HandleFunc("POST /bumps/ignore", s.ignoreBump)
+	mux.HandleFunc("POST /update", func(w http.ResponseWriter, r *http.Request) {
+		if s.NoSelfUpdate {
+			http.Error(w, "mise à jour gérée par le déploiement (Flux, Helm…)", http.StatusNotFound)
+			return
+		}
+		s.requestUpdate(w, r)
+	})
 	mux.HandleFunc("POST /nodes/token", s.createToken)
 	mux.HandleFunc("GET /devices", s.devicesFragment)
 	mux.HandleFunc("POST /devices/pair", s.pairDevice)
@@ -109,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /devices/{id}/{action}", s.deviceAction)
 	mux.HandleFunc("GET /targets/{id}", s.target)
 	mux.HandleFunc("POST /targets/{id}/criticality", s.setCriticality)
+	mux.HandleFunc("POST /targets/{id}/origin", s.setOrigin)
 	mux.HandleFunc("POST /triage", s.setTriage)
 	mux.HandleFunc("GET /vulns/{id}", s.vuln)
 	return s.secure(mux)
@@ -187,7 +199,7 @@ type stepDef struct{ phase, label string }
 
 var fullSteps = []stepDef{
 	{"coolify", "Coolify"}, {"host", "Hôte"}, {"images", "Images"},
-	{"osv", "Correspondance OSV"}, {"vulns", "Analyse des résultats"}, {"intel", "KEV / EPSS"},
+	{"osv", "Correspondance OSV"}, {"vulns", "Téléchargement des fiches"}, {"link", "Analyse des résultats"}, {"intel", "KEV / EPSS"},
 }
 
 func newRunView(sc store.Scan, now time.Time) *runView {
@@ -219,7 +231,13 @@ func newRunView(sc store.Scan, now time.Time) *runView {
 	case sc.Phase == "osv":
 		v.Label = fmt.Sprintf("Interrogation d'OSV pour %d paquets", sc.Total)
 	case sc.Phase == "vulns":
-		v.Label = fmt.Sprintf("Paquets traités : %d sur %d (les fiches déjà connues ne sont pas retéléchargées)", sc.Done, sc.Total)
+		if sc.Total == 0 {
+			v.Label = "Aucune fiche à télécharger : toutes sont à jour"
+		} else {
+			v.Label = fmt.Sprintf("Fiches téléchargées : %d sur %d (seules les fiches nouvelles ou modifiées)", sc.Done, sc.Total)
+		}
+	case sc.Phase == "link":
+		v.Label = fmt.Sprintf("Rattachement aux paquets : %d sur %d", sc.Done, sc.Total)
 	default:
 		v.Label = defs[cur].label + "…"
 	}
@@ -326,18 +344,19 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 // ---- Pages ----
 
 type indexData struct {
-	Resolved []store.Resolved
-	Version  string
-	Devices  devicesData
-	Nodes    []store.Node
-	Join     JoinInfo
-	Overview store.Overview
-	Status   statusData
-	Update   updateData
-	Groups   []targetGroup
-	Filter   store.FindingFilter
-	Findings []store.Finding
-	Now      time.Time
+	Resolved     []store.Resolved
+	Version      string
+	Devices      devicesData
+	Nodes        []store.Node
+	Join         JoinInfo
+	Overview     store.Overview
+	Status       statusData
+	Update       updateData
+	NoSelfUpdate bool
+	Groups       []targetGroup
+	Filter       store.FindingFilter
+	Findings     []store.Finding
+	Now          time.Time
 }
 
 type targetGroup struct {
@@ -439,7 +458,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "index", "layout", indexData{Resolved: resolved,
-		Version: s.Version, Devices: devs, Nodes: nodes, Join: s.Join, Overview: ov, Status: st, Update: upd, Groups: groupTargets(ov.Targets),
+		Version: s.Version, Devices: devs, Nodes: nodes, Join: s.Join, Overview: ov, Status: st, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Groups: groupTargets(ov.Targets),
 		Filter: f, Findings: fs, Now: time.Now(),
 	})
 }
@@ -463,6 +482,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 type targetData struct {
 	Version     string
 	Criticality string
+	OriginSet   string // origine fixée à la main ("" : détection automatique)
 	Target      store.TargetSummary
 	Filter      store.FindingFilter
 	Findings    []store.Finding
@@ -488,7 +508,12 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "target", "layout", targetData{Version: s.Version, Criticality: crit, Target: t, Filter: f, Findings: fs, Now: time.Now()})
+	ov, err := s.Store.OriginOverride(r.Context(), t.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "target", "layout", targetData{Version: s.Version, Criticality: crit, OriginSet: ov, Target: t, Filter: f, Findings: fs, Now: time.Now()})
 }
 
 type vulnData struct {
@@ -518,6 +543,7 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 
 var funcs = template.FuncMap{
 	"cell":           cellOf,
+	"originLabel":    store.OriginLabel,
 	"criticalities":  func() []string { return []string{store.CriticalityHigh, store.CriticalityNormal, store.CriticalityLow} },
 	"statusLabel":    store.StatusLabel,
 	"statuses":       func() []string { return store.Statuses },

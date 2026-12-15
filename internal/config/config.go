@@ -28,6 +28,13 @@ type Config struct {
 	Webhooks      string        // ARGONIS_WEBHOOKS : destinations des alertes
 	NotifyMin     string        // ARGONIS_NOTIFY_MIN : urgent (défaut), haute, moyenne
 	DashboardURL  string        // ARGONIS_DASHBOARD_URL : lien mis dans les alertes
+	Kubernetes    bool          // ARGONIS_KUBERNETES : inventaire d'un cluster (auto : détecté dans un pod)
+	KubeIgnoreNS  string        // ARGONIS_KUBE_IGNORE_NAMESPACES : espaces de noms laissés de côté (liste)
+	OwnImages     string        // ARGONIS_OWN_IMAGES : motifs des images que vous développez (liste)
+	SelfUpdate    bool          // ARGONIS_SELF_UPDATE : `argonis update` et bouton du dashboard (faux sous Kubernetes)
+	BumpRepos     string        // ARGONIS_BUMP_REPOS : dépôts d'infrastructure à surveiller (nom=url@branche,…)
+	BumpInterval  time.Duration // ARGONIS_BUMP_INTERVAL : 0 = désactivé
+	BumpDir       string        // ARGONIS_BUMP_DIR : où cloner les dépôts
 
 	// Dashboard (utilisateur sans privilèges)
 	Listen   string // ARGONIS_LISTEN
@@ -62,6 +69,8 @@ func FromEnv() (Config, error) {
 		Webhooks:     os.Getenv("ARGONIS_WEBHOOKS"),
 		NotifyMin:    env("ARGONIS_NOTIFY_MIN", "urgent"),
 		DashboardURL: strings.TrimRight(os.Getenv("ARGONIS_DASHBOARD_URL"), "/"),
+		BumpRepos:    os.Getenv("ARGONIS_BUMP_REPOS"),
+		BumpDir:      env("ARGONIS_BUMP_DIR", "/var/lib/argonis/repos"),
 		Listen:       env("ARGONIS_LISTEN", "127.0.0.1:8484"),
 
 		IngestListen: os.Getenv("ARGONIS_INGEST_LISTEN"),
@@ -85,7 +94,7 @@ func FromEnv() (Config, error) {
 		return c, fmt.Errorf("ARGONIS_NOTIFY_MIN: %q (urgent, haute ou moyenne)", c.NotifyMin)
 	}
 	var err error
-	if c.Docker, err = strconv.ParseBool(env("ARGONIS_DOCKER", "true")); err != nil {
+	if c.Docker, err = strconv.ParseBool(env("ARGONIS_DOCKER", strconv.FormatBool(os.Getenv("KUBERNETES_SERVICE_HOST") == ""))); err != nil {
 		return c, fmt.Errorf("ARGONIS_DOCKER: %w", err)
 	}
 	if c.ScanInterval, err = time.ParseDuration(env("ARGONIS_SCAN_INTERVAL", "1h")); err != nil {
@@ -96,6 +105,24 @@ func FromEnv() (Config, error) {
 	}
 	if c.ScanInterval < time.Minute || c.MatchInterval < time.Minute {
 		return c, fmt.Errorf("les intervalles doivent être d'au moins 1 minute")
+	}
+	if v := env("ARGONIS_BUMP_INTERVAL", "24h"); v != "off" {
+		if c.BumpInterval, err = time.ParseDuration(v); err != nil || c.BumpInterval < time.Minute {
+			return c, fmt.Errorf("ARGONIS_BUMP_INTERVAL: %q (durée d'au moins 1 minute, ou « off »)", v)
+		}
+	}
+	c.OwnImages = os.Getenv("ARGONIS_OWN_IMAGES")
+	c.KubeIgnoreNS = os.Getenv("ARGONIS_KUBE_IGNORE_NAMESPACES")
+	kube := env("ARGONIS_KUBERNETES", "auto")
+	if kube == "auto" {
+		kube = strconv.FormatBool(os.Getenv("KUBERNETES_SERVICE_HOST") != "")
+	}
+	if c.Kubernetes, err = strconv.ParseBool(kube); err != nil {
+		return c, fmt.Errorf("ARGONIS_KUBERNETES: %q (true, false ou auto)", kube)
+	}
+	// Dans un cluster, c'est Flux (ou Helm) qui change la version, pas l'application.
+	if c.SelfUpdate, err = strconv.ParseBool(env("ARGONIS_SELF_UPDATE", strconv.FormatBool(!c.Kubernetes))); err != nil {
+		return c, fmt.Errorf("ARGONIS_SELF_UPDATE: %w", err)
 	}
 	if c.CoolifyToken, err = secret("ARGONIS_COOLIFY_TOKEN"); err != nil {
 		return c, err

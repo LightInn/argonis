@@ -17,12 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/coolify"
 	"github.com/LightInn/argonis/internal/docker"
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/intel"
+	"github.com/LightInn/argonis/internal/kube"
 	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/mcpserver"
 	"github.com/LightInn/argonis/internal/notify"
@@ -62,6 +64,8 @@ Secondaire :
   argonis secondary run            inventaire et envoi au principal en boucle (root)
 
   argonis update [--check]         met à jour vers la dernière version (root)
+  argonis bump check <dépôt>       liste les mises à jour disponibles (Flux, Terraform, Ansible, Docker…)
+  argonis bump apply <dépôt> [--pr]  applique les mises à jour et ouvre une demande de fusion
   argonis version
 
 La configuration se fait par variables d'environnement (voir README).
@@ -112,6 +116,8 @@ func main() {
 		err = runSecondary(ctx, args)
 	case "update":
 		err = runUpdate(ctx, args)
+	case "bump":
+		err = runBump(ctx, args)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
@@ -138,6 +144,16 @@ func openStore() (config.Config, *store.Store, error) {
 func newInventorier(cfg config.Config) (collector.Inventorier, func(), error) {
 	iv := collector.Inventorier{HostRoot: cfg.HostRoot, TmpDir: cfg.TmpDir}
 	cleanup := func() {}
+	iv.OwnImages = splitList(cfg.OwnImages)
+	if cfg.Kubernetes {
+		k, err := kube.InCluster()
+		if err != nil {
+			return iv, nil, fmt.Errorf("kubernetes: %w", err)
+		}
+		k.IgnoreNamespaces = splitList(cfg.KubeIgnoreNS)
+		iv.Docker, iv.SkipHost = k, true
+		return iv, cleanup, nil
+	}
 	if cfg.Docker {
 		d, err := docker.New()
 		if err != nil {
@@ -232,8 +248,19 @@ func runCollect(ctx context.Context) error {
 		return err
 	}
 	defer cleanup()
-	c.UpdateCheck = func(ctx context.Context) (string, error) { return checkUpdate(ctx, st) }
-	c.UpdateStart = startUpdate
+	if cfg.SelfUpdate {
+		c.UpdateCheck = func(ctx context.Context) (string, error) { return checkUpdate(ctx, st) }
+		c.UpdateStart = startUpdate
+	}
+	if cfg.BumpInterval > 0 {
+		repos, err := collector.ParseBumpRepos(cfg.BumpRepos)
+		if err != nil {
+			return fmt.Errorf("ARGONIS_BUMP_REPOS: %w", err)
+		}
+		tok := githubToken()
+		bumper := &collector.Bumper{Store: st, Checker: bump.NewChecker(tok), Repos: repos, Dir: cfg.BumpDir, Every: cfg.BumpInterval, GitToken: tok}
+		go bumper.Loop(ctx)
+	}
 	slog.Info("collecteur démarré", "version", version, "machine", c.NodeName(), "base", cfg.DBPath, "docker", cfg.Docker,
 		"coolify", cfg.CoolifyURL != "", "inventaire", cfg.ScanInterval, "correspondance", cfg.MatchInterval)
 	return c.Loop(ctx, cfg.ScanInterval, cfg.MatchInterval)
@@ -321,6 +348,7 @@ func runServe(ctx context.Context) error {
 	}
 	srv.Join = join
 	srv.API = api
+	srv.NoSelfUpdate = !cfg.SelfUpdate
 	hs := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           srv.Handler(),
@@ -636,4 +664,15 @@ func runMCP(ctx context.Context) error {
 	}
 	defer st.Close()
 	return mcpserver.New(st, cfg.NodeName, version).Run(ctx, &mcp.StdioTransport{})
+}
+
+// splitList découpe une liste séparée par des virgules, des points-virgules ou des retours à la ligne.
+func splitList(s string) []string {
+	var out []string
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == '\n' || r == ' ' }) {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }

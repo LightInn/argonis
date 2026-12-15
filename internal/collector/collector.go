@@ -10,7 +10,10 @@ import (
 	"github.com/LightInn/argonis/internal/notify"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ossf/osv-schema/bindings/go/osvschema"
@@ -45,6 +48,7 @@ type Collector struct {
 	KEV      bool          // source KEV activée
 	EPSS     bool          // source EPSS activée
 	Notifier *notify.Notifier
+	Workers  int // téléchargements de fiches OSV en parallèle (0 : DefaultWorkers)
 
 	// Mise à jour (facultatif) : vérification de la dernière version, et lancement
 	// de `argonis update` hors du service quand le dashboard le demande.
@@ -127,6 +131,11 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 	}
 	if err == nil {
 		err = c.Match(ctx)
+		var partial *PartialError
+		if errors.As(err, &partial) {
+			warnings = append(warnings, partial.Error())
+			err = nil
+		}
 	}
 	if err == nil {
 		progress(ctx, PhaseIntel, "", 0, 0)
@@ -199,7 +208,28 @@ func toStoreResources(rs []coolify.Resource) []store.CoolifyResource {
 	return out
 }
 
+// PartialError signale des fiches OSV qui n'ont pas pu être récupérées : le reste de
+// l'analyse est valable et se poursuit (KEV, EPSS…), ces failles seront retentées au
+// prochain passage.
+type PartialError struct {
+	Failed int
+	First  error
+}
+
+func (e *PartialError) Error() string {
+	return fmt.Sprintf("%d fiches OSV non récupérées (retentées au prochain passage), dont: %v", e.Failed, e.First)
+}
+
+func (e *PartialError) Unwrap() error { return e.First }
+
+// DefaultWorkers est le nombre de téléchargements de fiches menés en parallèle.
+const DefaultWorkers = 16
+
 // Match interroge OSV pour tous les paquets connus et met à jour les failles.
+//
+// Les fiches nouvelles ou modifiées sont téléchargées en parallèle et enregistrées une
+// à une : une analyse interrompue reprend où elle s'était arrêtée. Une fiche qui échoue
+// n'arrête pas les autres ; elle est signalée par une PartialError.
 func (c *Collector) Match(ctx context.Context) error {
 	keys, err := c.Store.UniquePackages(ctx)
 	if err != nil {
@@ -218,58 +248,128 @@ func (c *Collector) Match(ctx context.Context) error {
 		return fmt.Errorf("correspondance OSV: %w", err)
 	}
 
-	vulns := map[string]*osvschema.Vulnerability{}
-	var fetchErrs []error
-	for i, refs := range results {
-		progress(ctx, PhaseVulns, "", i, len(results))
-		var pvs []store.PkgVuln
+	// Failles distinctes, et lesquelles sont à télécharger : une seule requête SQL pour
+	// savoir ce que la base connaît déjà.
+	wanted := map[string]time.Time{}
+	for _, refs := range results {
 		for _, r := range refs {
-			v, err := c.vuln(ctx, r, vulns)
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
+			if m, ok := wanted[r.ID]; !ok || r.Modified.After(m) {
+				wanted[r.ID] = r.Modified
+			}
+		}
+	}
+	known, err := c.Store.VulnsModified(ctx)
+	if err != nil {
+		return err
+	}
+	var stale []string
+	for id, m := range wanted {
+		// La base garde les dates à la seconde, OSV les donne avec des fractions : sans
+		// arrondi, chaque fiche paraîtrait modifiée et serait retéléchargée à chaque passage.
+		if km, ok := known[id]; !ok || m.Truncate(time.Second).After(km) {
+			stale = append(stale, id)
+		}
+	}
+	slices.Sort(stale)
+
+	parsed := map[string]*osvschema.Vulnerability{}
+	failed := map[string]error{}
+	var mu sync.Mutex
+	var done atomic.Int64
+	progress(ctx, PhaseVulns, "", 0, len(stale))
+	workers := c.Workers
+	if workers <= 0 {
+		workers = DefaultWorkers
+	}
+	jobs := make(chan string)
+	var wg sync.WaitGroup
+	for range min(workers, max(len(stale), 1)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range jobs {
+				v, err := c.download(ctx, id)
+				mu.Lock()
+				if err != nil {
+					failed[id] = err
+				} else {
+					parsed[id] = v
 				}
-				fetchErrs = append(fetchErrs, err)
+				mu.Unlock()
+				progress(ctx, PhaseVulns, "", int(done.Add(1)), len(stale))
+			}
+		}()
+	}
+feed:
+	for _, id := range stale {
+		select {
+		case jobs <- id:
+		case <-ctx.Done():
+			break feed
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	// Rattachement aux paquets. Un paquet dont une fiche manque garde ses anciennes
+	// failles plutôt que d'en perdre.
+	var firstErr error
+	skipped := map[string]bool{}
+	for i, refs := range results {
+		progress(ctx, PhaseLink, "", i, len(results))
+		var pvs []store.PkgVuln
+		complete := true
+		for _, r := range refs {
+			if err, bad := failed[r.ID]; bad {
+				complete = false
+				skipped[r.ID] = true
+				if firstErr == nil {
+					firstErr = err
+				}
 				continue
 			}
-			if v == nil || v.GetWithdrawn() != nil {
+			v, ok := parsed[r.ID]
+			if !ok {
+				sv, err := c.Store.GetVuln(ctx, r.ID)
+				if err == nil {
+					v, err = osv.ParseVuln([]byte(sv.Raw))
+				}
+				if err != nil {
+					complete = false
+					skipped[r.ID] = true
+					if firstErr == nil {
+						firstErr = fmt.Errorf("%s: %w", r.ID, err)
+					}
+					continue
+				}
+				parsed[r.ID] = v
+			}
+			if v.GetWithdrawn() != nil {
 				continue
 			}
 			pvs = append(pvs, store.PkgVuln{VulnID: r.ID, Fixed: osv.FixedVersion(v, query[i])})
+		}
+		if !complete {
+			continue
 		}
 		if err := c.Store.SetPackageVulns(ctx, keys[i], pvs); err != nil {
 			return err
 		}
 	}
-	if len(fetchErrs) > 0 {
-		return fmt.Errorf("%d fiches OSV non récupérées, dont: %w", len(fetchErrs), fetchErrs[0])
+	if len(skipped) > 0 {
+		return &PartialError{Failed: len(skipped), First: firstErr}
 	}
 	return nil
 }
 
-// vuln renvoie la fiche d'une faille, depuis la base si elle est à jour, sinon depuis OSV.
-func (c *Collector) vuln(ctx context.Context, r osv.Ref, cache map[string]*osvschema.Vulnerability) (*osvschema.Vulnerability, error) {
-	if v, ok := cache[r.ID]; ok {
-		return v, nil
-	}
-	mod, known, err := c.Store.VulnModified(ctx, r.ID)
+// download récupère une fiche chez OSV et l'enregistre.
+func (c *Collector) download(ctx context.Context, id string) (*osvschema.Vulnerability, error) {
+	v, raw, err := c.OSV.GetVuln(ctx, id)
 	if err != nil {
-		return nil, err
-	}
-	// La base garde les dates à la seconde, OSV les donne avec des fractions : sans
-	// arrondi, chaque fiche paraîtrait modifiée et serait retéléchargée à chaque passage.
-	if known && !r.Modified.Truncate(time.Second).After(mod) {
-		sv, err := c.Store.GetVuln(ctx, r.ID)
-		if err == nil {
-			if v, err := osv.ParseVuln([]byte(sv.Raw)); err == nil {
-				cache[r.ID] = v
-				return v, nil
-			}
-		}
-	}
-	v, raw, err := c.OSV.GetVuln(ctx, r.ID)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", r.ID, err)
+		return nil, fmt.Errorf("%s: %w", id, err)
 	}
 	sev, score := osv.Severity(v)
 	var refs []string
@@ -291,7 +391,7 @@ func (c *Collector) vuln(ctx context.Context, r osv.Ref, cache map[string]*osvsc
 		Raw:        string(raw),
 	}
 	if sv.ID == "" {
-		sv.ID = r.ID
+		sv.ID = id
 	}
 	if v.GetPublished() == nil {
 		sv.Published = time.Time{}
@@ -299,7 +399,6 @@ func (c *Collector) vuln(ctx context.Context, r osv.Ref, cache map[string]*osvsc
 	if err := c.Store.UpsertVuln(ctx, sv); err != nil {
 		return nil, err
 	}
-	cache[r.ID] = v
 	return v, nil
 }
 

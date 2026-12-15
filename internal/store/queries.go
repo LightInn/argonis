@@ -47,6 +47,7 @@ type TargetSummary struct {
 	Counts      Counts
 	Relevant    Counts // failles pertinentes seulement (voir internal/relevance)
 	Noise       int    // failles probablement non atteignables ou non utilisées
+	Origin      string // own (développé par vous) ou used (utilisé tel quel)
 	SourceError string
 	ScannedAt   time.Time
 }
@@ -173,7 +174,7 @@ func (s *Store) TargetSummary(ctx context.Context, id string) (TargetSummary, er
 func (s *Store) targetSummaries(ctx context.Context, id string) ([]TargetSummary, error) {
 	q := `
 SELECT t.id, t.node, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
-	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.present, t.last_seen,
+	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen,
 	COALESCE(src.error, ''), COALESCE(src.scanned_at, ''),
 	(SELECT COUNT(*) FROM (SELECT DISTINCT ecosystem, name, version FROM packages WHERE source = t.source))
 FROM targets t LEFT JOIN sources src ON src.id = t.source
@@ -190,7 +191,7 @@ ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coo
 		var ts TargetSummary
 		var ports, seen, scanned string
 		if err := rows.Scan(&ts.ID, &ts.Node, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
-			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform,
+			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform, &ts.Own,
 			&ts.Present, &seen, &ts.SourceError, &scanned, &ts.Packages); err != nil {
 			return nil, err
 		}
@@ -203,6 +204,14 @@ ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coo
 		return nil, err
 	}
 	rows.Close()
+
+	overrides, err := s.originOverrides(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Origin = originOf(overrides[out[i].ID], out[i].Kind, out[i].CoolifyGit, out[i].Own)
+	}
 
 	crow, err := s.db.QueryContext(ctx, `SELECT tid, sev, fixable, COUNT(*) FROM (`+presentFindings+`) GROUP BY tid, sev, fixable`)
 	if err != nil {
@@ -253,6 +262,7 @@ type Finding struct {
 
 	EPSSKnown bool               // un score EPSS existe (0 sinon : inconnu)
 	Published time.Time          // date de publication de la faille
+	Origin    string             // own ou used (voir origin.go)
 	Relevance string             // pertinente, probablement non atteignable ou non utilisée (voir internal/relevance)
 	Reasons   []relevance.Reason // pourquoi
 }
@@ -348,7 +358,8 @@ SELECT t.id AS tid, t.node, t.name AS tname, t.coolify_name, t.coolify_project, 
 	COALESCE((SELECT tr.until FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = v.id), '') AS tuntil,
 	t.kind AS tkind, v.details AS details, v.published AS published, v.av AS av, v.imports AS imports,
 	MIN(p.dev) AS dev, MAX(p.layer_cmd) AS layer_cmd, MIN(p.reach) AS reach, GROUP_CONCAT(p.linked, char(10)) AS linked,
-	(SELECT COUNT(*) FROM epss e JOIN vuln_cves vc ON vc.cve = e.cve WHERE vc.vuln_id = v.id) AS epss_rows
+	(SELECT COUNT(*) FROM epss e JOIN vuln_cves vc ON vc.cve = e.cve WHERE vc.vuln_id = v.id) AS epss_rows,
+	COALESCE((SELECT ts.origin FROM target_settings ts WHERE ts.target_id = t.id), '') AS torigin, t.coolify_git AS tgit, t.own AS town
 FROM targets t
 JOIN packages p ON p.source = t.source
 JOIN package_vulns pv ON pv.ecosystem = p.ecosystem AND pv.name = p.name AND pv.version = p.version
@@ -368,14 +379,14 @@ ORDER BY priority DESC, score DESC, first_seen DESC, tname, pname`
 		var f Finding
 		var locs sql.NullString
 		var cves, first string
-		var until, tkind, details, published, av, imports, layerCmd, linked string
-		var dev, reach, epssRows int
+		var until, tkind, details, published, av, imports, layerCmd, linked, torigin, tgit string
+		var dev, reach, epssRows, town int
 		var kev sql.NullInt64
 		var epss sql.NullFloat64
 		if err := rows.Scan(&f.TargetID, &f.Node, &f.TargetName, &f.CoolifyName, &f.CoolifyProject, &f.Ecosystem, &f.Package,
 			&f.Version, &locs, &f.VulnID, &cves, &f.Summary, &f.Severity, &f.Score, &f.Fixed, &first,
 			&kev, &epss, &f.Exposed, &f.Criticality, &f.Status, &f.Note, &until, &tkind, &details, &published, &av, &imports, &dev, &layerCmd, &reach, &linked,
-			&epssRows, &f.Priority); err != nil {
+			&epssRows, &torigin, &tgit, &town, &f.Priority); err != nil {
 			return nil, err
 		}
 		f.EPSSKnown = epssRows > 0 && epss.Valid
@@ -388,10 +399,11 @@ ORDER BY priority DESC, score DESC, first_seen DESC, tname, pname`
 			}
 		}
 		f.CVEs = splitNonEmpty(cves, ",")
+		f.Origin = originOf(torigin, tkind, tgit, town == 1)
 		f.FirstSeen = ParseTime(first)
 		res := relevance.Assess(relevance.Input{
 			Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, Locations: f.Locations,
-			Container: tkind == "container", Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
+			Container: tkind == "container", ThirdParty: f.Origin == OriginUsed, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
 			Published: f.Published, Summary: f.Summary, Details: details, Vuln: decodeFeatures(av, imports),
 			Facts: relevance.PkgFacts{DevOnly: dev == 1, LayerCmd: layerCmd, Reach: reach == 1, Linked: splitLines(linked)},
 		})

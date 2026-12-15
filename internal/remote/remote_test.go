@@ -154,6 +154,12 @@ func TestPairingFlow(t *testing.T) {
 	if code, out := e.call("GET", "/api/v1/vulns/NOPE", tok, nil); code != 404 || out["code"] != CodeNotFound {
 		t.Fatalf("vuln: %d %v", code, out)
 	}
+	if code, out := e.call("GET", "/api/v1/remediation?target=x&vuln=y", tok, nil); code != 404 || out["code"] != CodeNotFound {
+		t.Fatalf("remédiation: %d %v", code, out)
+	}
+	if code, out := e.call("GET", "/api/v1/announcements?matched=1", tok, nil); code != 200 || out["announcements"] == nil {
+		t.Fatalf("veille: %d %v", code, out)
+	}
 
 	// Un appareil ne révoque que lui-même, puis tout est refusé.
 	if code, _ := e.call("DELETE", "/api/v1/pair/autre", tok, nil); code != 403 {

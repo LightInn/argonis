@@ -21,6 +21,12 @@
     <option value="own" {{if eq $.OriginSet "own"}}selected{{end}}>développé par vous</option>
     <option value="used" {{if eq $.OriginSet "used"}}selected{{end}}>utilisé tel quel</option></select>
     <span class="muted small">{{if eq .Origin "used"}}Seules les failles exploitées en vrai ou très probablement exploitables restent en avant ; le reste attend la prochaine version de l'éditeur.{{else}}Vos dépendances : chaque faille pertinente est une action possible.{{end}}</span></dd>
+  <dt>Topologie</dt><dd><form class="inline" hx-post="/targets/{{pathEsc $id}}/topology" hx-trigger="change" hx-swap="none">
+    <select name="role" title="Rôle de la cible"><option value="auto" {{if not $.Topology.RoleSet}}selected{{end}}>rôle deviné ({{roleLabel $.Topology.Role}})</option>
+    {{range roles}}<option value="{{.}}" {{if eq . $.Topology.RoleSet}}selected{{end}}>{{roleLabel .}}</option>{{end}}</select>
+    <select name="outage" title="Coupure tolérée"><option value="" {{if not $.Topology.Outage}}selected{{end}}>coupure tolérée : non déclarée</option>
+    {{range outages}}<option value="{{.}}" {{if eq . $.Topology.Outage}}selected{{end}}>coupure tolérée : {{outageLabel .}}</option>{{end}}</select></form>
+    <span class="muted small">Sert aux options de remédiation : peut-on couper la cible, faut-il filtrer en amont…</span></dd>
 </dl>
 {{template "counts" .Relevant}}{{if .Noise}}<p class="muted small"><a href="/targets/{{pathEsc .ID}}?relevance=noise">{{.Noise}} faille(s) masquée(s)</a> (probablement non atteignables ou non utilisées).</p>{{end}}
 {{end}}

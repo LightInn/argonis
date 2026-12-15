@@ -205,3 +205,84 @@ func (s *Store) CoolifyResources(ctx context.Context) ([]CoolifyResource, error)
 	}
 	return out, rows.Err()
 }
+
+// ForgetMachines retire les machines dont le nom commence par prefix (instances d'un
+// hôte Incus) et qui ne sont pas dans keep : leurs cibles disparaissent (les décisions de
+// suivi restent, et reviennent avec l'instance si elle redémarre). Renvoie les noms retirés.
+func (s *Store) ForgetMachines(ctx context.Context, prefix string, keep map[string]bool) ([]string, error) {
+	var gone []string
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT name FROM nodes WHERE role = ? AND substr(name, 1, ?) = ?`, RolePrimary, len(prefix), prefix)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				rows.Close()
+				return err
+			}
+			if !keep[n] {
+				gone = append(gone, n)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, n := range gone {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM targets WHERE node = ?`, n); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE name = ?`, n); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil || len(gone) == 0 {
+		return gone, err
+	}
+	return gone, s.PruneSources(ctx)
+}
+
+const nodeAlertsSchema = `
+CREATE TABLE IF NOT EXISTS node_alerts (
+	name TEXT PRIMARY KEY,
+	since TEXT NOT NULL
+);
+`
+
+// SilentNodes renvoie les machines déjà signalées comme silencieuses, et depuis quand.
+func (s *Store) SilentNodes(ctx context.Context) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	err := s.each(ctx, `SELECT name, since FROM node_alerts`, func(r *sql.Rows) error {
+		var n, at string
+		if err := r.Scan(&n, &at); err != nil {
+			return err
+		}
+		out[n] = ParseTime(at)
+		return nil
+	})
+	return out, err
+}
+
+// SetSilentNodes note les machines signalées silencieuses et oublie celles revenues.
+func (s *Store) SetSilentNodes(ctx context.Context, silenced, back []string, now time.Time) error {
+	if len(silenced) == 0 && len(back) == 0 {
+		return nil
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for _, n := range silenced {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO node_alerts(name, since) VALUES (?, ?)`, n, now.UTC().Format(time.RFC3339)); err != nil {
+				return err
+			}
+		}
+		for _, n := range back {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM node_alerts WHERE name = ?`, n); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

@@ -1,9 +1,11 @@
 {{define "title"}}Projets{{end}}
 {{define "content"}}
 <h1>Projets</h1>
-<p class="muted small">Une ligne par cible surveillée (hôte, application Coolify, conteneur), avec ses failles pertinentes. {{len .Overview.Targets}} cibles · {{.Overview.Packages}} paquets inventoriés.</p>
+<p class="muted small">Les machines (hôtes, VM et conteneurs Incus), puis un groupe par projet — Coolify, docker compose, application Kubernetes ou espace de noms — quelle que soit la machine où il tourne. {{len .Overview.Targets}} cibles · {{.Overview.Packages}} paquets inventoriés.</p>
+{{if gt (len .Groups) 2}}<nav class="toc small" aria-label="Groupes">{{range .Groups}}<a href="#g-{{anchor .Title}}">{{.Title}}</a> {{end}}</nav>{{end}}
 {{range .Groups}}
-<h3>{{.Title}}</h3>
+<h3 id="g-{{anchor .Title}}" class="group-title">{{.Title}} {{template "pills" .Relevant}}{{if .Noise}} <span class="muted small" title="Probablement non atteignables ou non utilisées">+{{.Noise}} masquées</span>{{end}}
+  {{if eq .Kind "project"}}<span class="muted small">· {{len .Targets}} cible(s) sur {{join .Nodes ", "}}</span>{{end}}</h3>
 <div class="scroll"><table class="targets">
 <thead><tr><th>Nom</th><th>Machine</th><th>Image / système</th><th>État</th><th>Paquets</th><th>Failles</th></tr></thead>
 <tbody>

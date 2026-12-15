@@ -94,9 +94,10 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 	var ids []string
 	byImage := map[string]docker.Container{}
 	for _, c := range containers {
+		project, platform := ProjectOf(c.Labels)
 		r.Containers = append(r.Containers, report.Container{
 			Name: c.Name, Image: c.Image, ImageID: c.ImageID, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts,
-			Own: c.Own || matchesAny(iv.OwnImages, c.Image),
+			Own: c.Own || matchesAny(iv.OwnImages, c.Image), Project: project, Platform: platform,
 		})
 		if _, ok := byImage[c.ImageID]; !ok && c.ImageID != "" {
 			byImage[c.ImageID] = c

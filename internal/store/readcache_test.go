@@ -2,36 +2,166 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
-func TestReadCache(t *testing.T) {
+func cacheFixture(t *testing.T) (*Store, *Store) {
+	t.Helper()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "a.db")
+	web, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { web.Close() })
+	collector, err := Open(path) // l'autre processus
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { collector.Close() })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(collector.ReplacePackages(ctx, "img", []Pkg{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"}}, ""))
+	must(collector.SyncTargets(ctx, "n", []Target{{ID: "n/app", Kind: "container", Name: "app", Source: "img", CoolifyGit: "me/app"}}, ""))
+	must(collector.UpsertVuln(ctx, Vuln{ID: "GHSA-1", Summary: "x", Severity: "HIGH", Score: 7.5}))
+	must(collector.SetPackageVulns(ctx, PkgKey{"npm", "lodash", "4.17.15"}, []PkgVuln{{VulnID: "GHSA-1"}}))
+	web.EnableReadCache(time.Hour, 4)
+	return web, collector
+}
+
+func TestSnapshotCache(t *testing.T) {
+	ctx := context.Background()
+	web, collector := cacheFixture(t)
+	fs, err := web.Findings(ctx, FindingFilter{})
+	if err != nil || len(fs) != 1 {
+		t.Fatalf("%v %v", fs, err)
+	}
+	first := web.cache.cur.Load()
+	if fs, _ := web.Findings(ctx, FindingFilter{}); len(fs) != 1 || web.cache.cur.Load() != first {
+		t.Fatal("la deuxième lecture doit réutiliser l'instantané")
+	}
+
+	// Écriture du dashboard : vue tout de suite.
+	if err := web.SetTriage(ctx, "n/app", "GHSA-1", StatusFalsePositive, "pas utilisé", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if fs, _ := web.Findings(ctx, FindingFilter{}); len(fs) != 0 {
+		t.Fatalf("faux positif encore listé : %v", fs)
+	}
+	if fs, _ := web.Findings(ctx, FindingFilter{Dismissed: true}); len(fs) != 1 || fs[0].Status != StatusFalsePositive {
+		t.Fatalf("écartés : %v", fs)
+	}
+
+	// Écriture du collecteur : l'ancien instantané peut être servi, le nouveau arrive en arrière-plan.
+	if err := collector.UpsertVuln(ctx, Vuln{ID: "GHSA-2", Summary: "y", Severity: "CRITICAL"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := collector.SetPackageVulns(ctx, PkgKey{"npm", "lodash", "4.17.15"}, []PkgVuln{{VulnID: "GHSA-1"}, {VulnID: "GHSA-2"}}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		fs, err := web.Findings(ctx, FindingFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(fs) == 1 && fs[0].VulnID == "GHSA-2" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("la nouvelle faille n'apparaît pas : %v", fs)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestDataGenerationTriggers(t *testing.T) {
+	ctx := context.Background()
+	_, collector := cacheFixture(t)
+	g0, _ := collector.DataGeneration(ctx)
+	if err := collector.SetMeta(ctx, "x", "y"); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := collector.DataGeneration(ctx); g != g0 {
+		t.Fatal("meta ne doit pas changer la génération")
+	}
+	if err := collector.SetCriticality(ctx, "n/app", CriticalityHigh); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := collector.DataGeneration(ctx); g == g0 {
+		t.Fatal("la criticité doit changer la génération")
+	}
+}
+
+func TestPriorityFormula(t *testing.T) {
+	for _, c := range []struct {
+		score   float64
+		sev     string
+		kev     bool
+		epss    float64
+		exposed bool
+		crit    string
+		want    int
+	}{
+		{9.8, "CRITICAL", false, 0, false, CriticalityNormal, 39},
+		{0, "HIGH", false, 0, false, CriticalityNormal, 30},
+		{9.8, "CRITICAL", true, 0.9, true, CriticalityHigh, 100},
+		{0, "LOW", false, 0, false, CriticalityLow, 0},
+		{0, "", false, 0.25, false, CriticalityNormal, 26},
+		{5.3, "MEDIUM", false, 0, true, CriticalityNormal, 31},
+	} {
+		if got := priority(c.score, c.sev, c.kev, c.epss, c.exposed, c.crit); got != c.want {
+			t.Errorf("%+v : %d, attendu %d", c, got, c.want)
+		}
+	}
+}
+
+func TestSnapshotOrder(t *testing.T) {
+	ctx := context.Background()
 	st, err := Open(filepath.Join(t.TempDir(), "a.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.EnableReadCache(time.Minute, 4)
-	calls := 0
-	fn := func() (int, error) { calls++; return calls, nil }
-	for i := 0; i < 3; i++ {
-		if v, _ := cached(st, "k", fn); v != 1 {
-			t.Fatalf("valeur %d : le résultat doit venir du cache", v)
+	pkgs := []Pkg{{Ecosystem: "npm", Name: "b", Version: "1"}, {Ecosystem: "npm", Name: "a", Version: "1"}, {Ecosystem: "npm", Name: "a", Version: "2"}}
+	if err := st.ReplacePackages(ctx, "img", pkgs, ""); err != nil {
+		t.Fatal(err)
+	}
+	var ts []Target
+	for _, n := range []string{"zeta", "alpha", "mid"} {
+		ts = append(ts, Target{ID: "n/" + n, Kind: "container", Name: n, Source: "img", CoolifyGit: "x"})
+	}
+	if err := st.SyncTargets(ctx, "n", ts, ""); err != nil {
+		t.Fatal(err)
+	}
+	for i, sev := range []string{"HIGH", "HIGH", "LOW", "CRITICAL"} {
+		id := fmt.Sprintf("V-%d", i)
+		if err := st.UpsertVuln(ctx, Vuln{ID: id, Severity: sev}); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range pkgs {
+			if err := st.SetPackageVulns(ctx, PkgKey{p.Ecosystem, p.Name, p.Version}, []PkgVuln{{VulnID: "V-0"}, {VulnID: id}}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	// Une écriture du dashboard invalide.
-	st.InvalidateReadCache()
-	if v, _ := cached(st, "k", fn); v != 2 {
-		t.Fatalf("après écriture : %d, attendu un nouveau calcul", v)
+	sn, err := st.buildSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Une erreur n'est pas gardée.
-	fail := func() (int, error) { calls++; return 0, context.Canceled }
-	if _, err := cached(st, "e", fail); err == nil {
-		t.Fatal("erreur attendue")
+	if len(sn.findings) < 10 {
+		t.Fatalf("%d constats", len(sn.findings))
 	}
-	if v, err := cached(st, "e", fn); err != nil || v != 4 {
-		t.Fatalf("après erreur : %d %v", v, err)
+	for i := 1; i < len(sn.findings); i++ {
+		if compareFindings(&sn.findings[i-1], &sn.findings[i]) > 0 {
+			t.Fatalf("ordre rompu en %d : %+v puis %+v", i, sn.findings[i-1], sn.findings[i])
+		}
 	}
 }

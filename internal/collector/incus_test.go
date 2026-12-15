@@ -13,17 +13,26 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-type fakeIncus struct{ files map[string]map[string]string }
+type fakeIncus struct {
+	files   map[string]map[string]string
+	webDown *bool // l'instance « web » est arrêtée
+}
 
 func (f fakeIncus) Instances(context.Context) ([]incus.Instance, error) {
+	web := "Running"
+	if f.webDown != nil && *f.webDown {
+		web = "Stopped"
+	}
 	return []incus.Instance{
-		{Name: "web", Type: "virtual-machine", Status: "Running", Addresses: []string{"10.0.0.5"}},
+		{Name: "web", Type: "virtual-machine", Status: web, Addresses: []string{"10.0.0.5"}},
 		{Name: "off", Type: "container", Status: "Stopped"},
 		{Name: "k3s-1", Type: "virtual-machine", Status: "Running", Addresses: []string{"10.0.0.6"}},
+		{Name: "db", Project: "lab", Type: "container", Status: "Running"},
 	}, nil
 }
 
-func (f fakeIncus) ReadFile(_ context.Context, in, p string) ([]byte, error) {
+func (f fakeIncus) ReadFile(_ context.Context, inst incus.Instance, p string) ([]byte, error) {
+	in := inst.Name
 	if s, ok := f.files[in][p]; ok {
 		return []byte(s), nil
 	}
@@ -40,11 +49,13 @@ func TestIncusInventory(t *testing.T) {
 	osr := "ID=debian\nVERSION_ID=12\n"
 	files := map[string]map[string]string{
 		"web":   {"/etc/os-release": osr, "/var/lib/dpkg/status": "Package: openssl\n"},
+		"db":    {"/etc/os-release": osr, "/var/lib/dpkg/status": "y"},
 		"k3s-1": {"/etc/os-release": osr, "/var/lib/dpkg/status": "x", k3sKubeconfig: "clusters:\n- cluster: {certificate-authority-data: Zm9v}\nusers:\n- user: {token: abc}\n"},
 	}
 	scanned := map[string]bool{}
+	webDown := false
 	src := &IncusSource{
-		API: fakeIncus{files},
+		API: fakeIncus{files, &webDown},
 		ScanTree: func(_ context.Context, root string) ([]inventory.Package, error) {
 			b, _ := os.ReadFile(filepath.Join(root, "var/lib/dpkg/status"))
 			scanned[string(b)] = true
@@ -70,8 +81,11 @@ func TestIncusInventory(t *testing.T) {
 	names := map[string]bool{}
 	for _, tg := range ov.Targets {
 		names[tg.Node+"|"+tg.Name] = true
+		if tg.Name == "prod/api" && tg.Project != "shop" {
+			t.Errorf("projet du pod : %q", tg.Project)
+		}
 	}
-	for _, want := range []string{"hote.web|web", "hote.k3s-1|k3s-1", "hote.k3s-1|prod/api"} {
+	for _, want := range []string{"hote.web|web", "hote.k3s-1|k3s-1", "hote.k3s-1|prod/api", "hote.lab.db|db"} {
 		if !names[want] {
 			t.Errorf("cible absente : %s (reçu %v)", want, names)
 		}
@@ -82,12 +96,31 @@ func TestIncusInventory(t *testing.T) {
 	if !scanned["Package: openssl\n"] {
 		t.Error("base dpkg de la VM non transmise au scanner")
 	}
+
+	// L'instance « web » s'arrête : elle quitte la liste des machines et des cibles.
+	webDown = true
+	if _, err := c.Inventory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ov, _ = st.Overview(ctx)
+	for _, tg := range ov.Targets {
+		if tg.Node == "hote.web" {
+			t.Fatalf("cible d'une instance arrêtée encore présente : %+v", tg)
+		}
+	}
+	nodes, _ := st.Nodes(ctx)
+	for _, n := range nodes {
+		if n.Name == "hote.web" {
+			t.Fatal("machine d'une instance arrêtée encore listée")
+		}
+	}
 }
 
 type fakeK8s struct{}
 
 func (fakeK8s) Containers(context.Context) ([]docker.Container, error) {
-	return []docker.Container{{Name: "prod/api", Image: "ghcr.io/me/api:1", ImageID: "sha256:aa", State: "running"}}, nil
+	return []docker.Container{{Name: "prod/api", Image: "ghcr.io/me/api:1", ImageID: "sha256:aa", State: "running",
+		Labels: map[string]string{NamespaceLabel: "prod", "app.kubernetes.io/part-of": "shop"}}}, nil
 }
 func (fakeK8s) SaveImage(_ context.Context, id, dir string) (string, error) {
 	p := filepath.Join(dir, "i.tar")

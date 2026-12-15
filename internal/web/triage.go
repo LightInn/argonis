@@ -14,6 +14,7 @@ type triageCell struct {
 	TargetID, VulnID, Status, Note string
 	Until                          time.Time
 	Error                          string
+	Remedies                       []store.Remedy // options de remédiation (formulaire seulement)
 }
 
 func cellOf(f store.Finding) triageCell {
@@ -93,4 +94,44 @@ func (s *Server) setOrigin(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("HX-Refresh", "true") // la pertinence de tous les constats change
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// setTopology déclare le rôle d'une cible et la coupure qu'elle tolère.
+func (s *Server) setTopology(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("HX-Request") != "true" {
+		http.Error(w, "requête refusée", http.StatusForbidden)
+		return
+	}
+	if err := s.Store.SetTopology(r.Context(), r.PathValue("id"), r.FormValue("role"), r.FormValue("outage")); err != nil {
+		if errors.Is(err, store.ErrInvalid) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	w.Header().Set("HX-Refresh", "true") // les options de remédiation changent
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// triageForm sert le formulaire de suivi d'un constat, chargé à l'ouverture du menu :
+// le rendre d'avance pour chaque ligne doublait le poids de la liste.
+func (s *Server) triageForm(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	fs, err := s.Store.Findings(r.Context(), store.FindingFilter{TargetID: q.Get("target"), VulnID: q.Get("vuln"), All: true, Limit: 1})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if len(fs) == 0 {
+		http.Error(w, "constat introuvable", http.StatusNotFound)
+		return
+	}
+	c := cellOf(fs[0])
+	details := ""
+	if v, err := s.Store.GetVuln(r.Context(), fs[0].VulnID); err == nil {
+		details = v.Details
+	}
+	c.Remedies = fs[0].Remedies(details)
+	s.render(w, "partials", "triageform", c)
 }

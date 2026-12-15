@@ -66,7 +66,7 @@ func TestPages(t *testing.T) {
 	if !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'self'") {
 		t.Error("CSP manquante")
 	}
-	for path, want := range map[string]string{"/projets": "Applications Coolify", "/failles": "CVE-2026-1111", "/parametres": "Destinations"} {
+	for path, want := range map[string]string{"/projets": "Perso / production", "/failles": "CVE-2026-1111", "/parametres": "Destinations", "/veille": "Avis sans numéro CVE"} {
 		if code, body, _ = get(t, h, "GET", path, nil); code != 200 || !strings.Contains(body, want) {
 			t.Errorf("%s %d : %q absent", path, code, want)
 		}
@@ -78,8 +78,11 @@ func TestPages(t *testing.T) {
 	if _, body, _ = get(t, h, "GET", "/findings?severity=LOW", nil); !strings.Contains(body, "Aucune faille") {
 		t.Fatalf("filtre sévérité: %s", body)
 	}
-	if code, body, _ = get(t, h, "GET", "/targets/vps1%2Fcontainer:app123", nil); code != 200 || !strings.Contains(body, "Perso / production") {
+	if code, body, _ = get(t, h, "GET", "/targets/vps1%2Fcontainer:app123", nil); code != 200 || !strings.Contains(body, "Perso / production") || !strings.Contains(body, "/topology") {
 		t.Fatalf("cible %d: %s", code, body)
+	}
+	if code, body, _ = get(t, h, "GET", "/triage/form?target=vps1%2Fcontainer:app123&vuln=GHSA-aaaa-bbbb-cccc", nil); code != 200 || !strings.Contains(body, "conseil") || !strings.Contains(body, "Réduire l&#39;exposition") {
+		t.Fatalf("options de remédiation %d: %s", code, body)
 	}
 	code, body, _ = get(t, h, "GET", "/vulns/GHSA-aaaa-bbbb-cccc", nil)
 	if code != 200 || !strings.Contains(body, "https://example.org/a") || strings.Contains(body, `href="javascript:`) {
@@ -150,5 +153,29 @@ func TestBumpsPage(t *testing.T) {
 	}
 	if strings.Contains(body, "<b>") {
 		t.Fatal("les notes doivent être échappées")
+	}
+}
+
+func TestGroupTargets(t *testing.T) {
+	ts := []store.TargetSummary{
+		{Target: store.Target{ID: "a/host", Kind: "host", Node: "a"}},
+		{Target: store.Target{ID: "b/host", Kind: "host", Node: "b.vm1"}},
+		{Target: store.Target{ID: "b/blog-web", Kind: "container", Node: "b.vm1", Project: "blog"}, Relevant: store.Counts{High: 2}},
+		{Target: store.Target{ID: "a/blog-db", Kind: "container", Node: "a", Project: "blog"}, Relevant: store.Counts{Critical: 1}},
+		{Target: store.Target{ID: "a/coredns", Kind: "container", Node: "a", Project: "Plateforme Kubernetes", Platform: true}},
+		{Target: store.Target{ID: "a/x", Kind: "container", Node: "a"}},
+		{Target: store.Target{ID: "a/app", Kind: "container", Node: "a", Project: "Api"}},
+	}
+	gs := groupTargets(ts)
+	var titles []string
+	for _, g := range gs {
+		titles = append(titles, g.Title)
+	}
+	if got := strings.Join(titles, "|"); got != "Machines|Api|blog|Autres conteneurs|Plateforme" {
+		t.Fatalf("groupes : %s", got)
+	}
+	blog := gs[2]
+	if len(blog.Targets) != 2 || blog.Relevant.Critical != 1 || blog.Relevant.High != 2 || len(blog.Nodes) != 2 {
+		t.Fatalf("projet blog : %+v", blog)
 	}
 }

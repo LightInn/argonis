@@ -25,6 +25,7 @@ Commencez par argonis_summary, puis argonis_findings (triés par priorité, de 0
 gravité CVSS, exploitation réelle KEV, probabilité EPSS, exposition, criticité de la cible).
 Les failles écartées par un humain (faux positif, risque accepté, report) sont exclues par défaut.
 Les failles probablement non atteignables ou non utilisées (outil système de l'image, fonctionnalité annexe, paquet Go non lié, dépendance de dev…) sont aussi masquées par défaut ; relevance=noise ou all les montre, chacune avec sa raison (constatée ou supposée).
+Pour un constat, argonis_remediation donne l'étape du cycle de vie (exposé, corrigé en amont, installable) et les options de remédiation, la plus adaptée marquée recommended.
 Tout est en lecture seule : proposez les corrections, l'utilisateur les applique.`
 
 // New prépare le serveur MCP.
@@ -46,6 +47,9 @@ func New(st *store.Store, instance, version string) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "argonis_vuln", Title: "Fiche d'une faille",
 		Description: "Fiche OSV d'une faille (résumé, détails, références) et les cibles touchées. Accepte un identifiant OSV, GHSA ou CVE.",
 		Annotations: ro}, h.vuln)
+	mcp.AddTool(s, &mcp.Tool{Name: "argonis_remediation", Title: "Options de remédiation",
+		Description: "Pour un constat (cible + faille) : étape du cycle de vie et options (mettre à jour, contourner, réduire l'exposition, couper, reporter, non concerné), avec la plus adaptée marquée recommended. Tient compte du correctif, du contournement décrit par l'avis, de l'exposition et de la topologie déclarée.",
+		Annotations: ro}, h.remediation)
 	return s
 }
 
@@ -66,6 +70,7 @@ type FindingsInput struct {
 	Priority string `json:"priority,omitempty" jsonschema:"niveau minimal : urgent, haute ou moyenne"`
 	Severity string `json:"severity,omitempty" jsonschema:"CRITICAL, HIGH, MEDIUM, LOW ou UNKNOWN"`
 	Target   string `json:"target,omitempty" jsonschema:"identifiant de cible (voir argonis_summary)"`
+	Project  string `json:"project,omitempty" jsonschema:"nom de projet (voir project des cibles dans argonis_summary)"`
 	Query    string `json:"query,omitempty" jsonschema:"recherche libre : CVE, paquet, résumé"`
 	KEV      bool   `json:"kev,omitempty" jsonschema:"seulement les failles exploitées en conditions réelles (catalogue KEV)"`
 	Fixable  bool   `json:"fixable,omitempty" jsonschema:"seulement celles qui ont un correctif"`
@@ -101,7 +106,7 @@ func filter(in FindingsInput) (store.FindingFilter, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	f := store.FindingFilter{TargetID: in.Target, Severity: strings.ToUpper(in.Severity), Query: in.Query, KEVOnly: in.KEV,
+	f := store.FindingFilter{TargetID: in.Target, Project: in.Project, Severity: strings.ToUpper(in.Severity), Query: in.Query, KEVOnly: in.KEV,
 		FixableOnly: in.Fixable, Dismissed: in.Dismiss, Priority: in.Priority, Limit: min(limit, 500) + 1}
 	switch in.Relevant {
 	case "", relevance.Relevant:
@@ -122,6 +127,17 @@ func filter(in FindingsInput) (store.FindingFilter, error) {
 }
 
 // IDInput désigne une cible ou une faille.
+// RemediationInput désigne un constat.
+type RemediationInput struct {
+	Target string `json:"target" jsonschema:"identifiant de la cible (target_id d'un constat)"`
+	Vuln   string `json:"vuln" jsonschema:"identifiant de la faille (vuln_id d'un constat)"`
+}
+
+func (h handlers) remediation(ctx context.Context, _ *mcp.CallToolRequest, in RemediationInput) (*mcp.CallToolResult, remote.Remediation, error) {
+	out, err := remote.BuildRemediation(ctx, h.st, strings.TrimSpace(in.Target), strings.TrimSpace(in.Vuln))
+	return nil, out, err
+}
+
 type IDInput struct {
 	ID string `json:"id" jsonschema:"identifiant"`
 }

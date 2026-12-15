@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/LightInn/argonis/internal/intel"
+	"github.com/LightInn/argonis/internal/remote"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -79,7 +80,7 @@ func TestTools(t *testing.T) {
 	cs := connect(t, st)
 
 	tools, err := cs.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 4 {
+	if err != nil || len(tools.Tools) != 5 {
 		t.Fatalf("outils : %v %v", tools, err)
 	}
 	for _, tl := range tools.Tools {
@@ -124,6 +125,14 @@ func TestTools(t *testing.T) {
 	call(t, cs, "argonis_vuln", map[string]any{"id": "CVE-2026-9"}, &vo)
 	if vo.ID != "GHSA-kev" || len(vo.Findings) != 1 {
 		t.Errorf("fiche par CVE : %+v", vo)
+	}
+	var ro remote.Remediation
+	call(t, cs, "argonis_remediation", map[string]any{"target": "vps1/container:web", "vuln": "GHSA-kev"}, &ro)
+	if ro.Stage == "" || len(ro.Remedies) != 6 || ro.Finding.VulnID != "GHSA-kev" {
+		t.Errorf("remédiation : %+v", ro)
+	}
+	if res := call(t, cs, "argonis_remediation", map[string]any{"target": "vps1/container:web", "vuln": "nope"}, nil); !res.IsError {
+		t.Error("constat inconnu accepté")
 	}
 	res = call(t, cs, "argonis_vuln", map[string]any{"id": "CVE-1999-0001"}, nil)
 	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "inconnue") {

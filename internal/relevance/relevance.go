@@ -176,9 +176,12 @@ func Assess(in Input) Result {
 				assumedUnlikely = append(assumedUnlikely, Reason{"system_tool", fmt.Sprintf(
 					"%s est un outil de la couche de base (%s) : l'application ne l'appelle normalement pas.", in.Package, tool), Assumed})
 			}
-			if feat, ok := minorFeature(in.Package, in.Summary+" "+in.Details); ok {
-				assumedUnlikely = append(assumedUnlikely, Reason{"minor_feature", fmt.Sprintf(
-					"Ne concerne que %s de %s, fonctionnalité annexe rarement utilisée par une application.", feat, in.Package), Assumed})
+			// Le texte de la faille (plusieurs Ko) n'est assemblé que pour les quelques paquets qui ont des règles.
+			if hasMinorFeatures(in.Package) {
+				if feat, ok := minorFeature(in.Package, in.Summary+" "+in.Details); ok {
+					assumedUnlikely = append(assumedUnlikely, Reason{"minor_feature", fmt.Sprintf(
+						"Ne concerne que %s de %s, fonctionnalité annexe rarement utilisée par une application.", feat, in.Package), Assumed})
+				}
 			}
 			if in.EPSSKnown && in.EPSS < 0.01 && !in.KEV && !newCVE(in.Published, now) {
 				assumedUnlikely = append(assumedUnlikely, Reason{"low_epss", fmt.Sprintf(

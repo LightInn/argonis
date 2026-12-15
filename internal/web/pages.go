@@ -1,9 +1,12 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -33,11 +36,8 @@ const (
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	ov, err := s.Store.Overview(ctx)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
+	// D'abord ce qui bouge sans toucher aux constats (analyse en cours, machines, mise à
+	// jour) : peu coûteux, et ça entre dans la clé du cache de la page.
 	st, err := s.statusData(r)
 	if err != nil {
 		s.fail(w, err)
@@ -53,28 +53,65 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	fs, err := s.Store.Findings(ctx, store.FindingFilter{Relevance: "relevant", Limit: 5000})
+	now := time.Now()
+	var silent []store.Node
+	for _, n := range nodes {
+		if n.Silent(now) {
+			silent = append(silent, n)
+		}
+	}
+	key := s.pageKey(r)
+	if key != "" {
+		key += "|" + volatileKey(st, upd, silent)
+	}
+	if s.serveCached(w, r, key) {
+		return
+	}
+	ov, err := s.Store.Overview(ctx)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	now := time.Now()
-	d := overviewData{Tab: "overview", Version: s.Version, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Status: st, Overview: ov, Now: now}
-	for _, n := range nodes {
-		if n.Silent(now) {
-			d.Silent = append(d.Silent, n)
-		}
+	new24, _, err := s.Store.Recent(ctx, now.Add(-24*time.Hour), 0)
+	if err != nil {
+		s.fail(w, err)
+		return
 	}
-	d.New24 = store.DistinctVulns(store.NewSince(fs, now.Add(-24*time.Hour)))
-	week := store.NewSince(fs, now.Add(-newWindow))
-	d.New7 = store.DistinctVulns(week)
-	d.NewList = week[:min(len(week), topNew)]
-	d.Risks = store.RiskRanking(fs)
+	new7, newList, err := s.Store.Recent(ctx, now.Add(-newWindow), topNew)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	risks, err := s.Store.Risks(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d := overviewData{Tab: "overview", Version: s.Version, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Status: st, Overview: ov, Now: now, Silent: silent}
+	d.New24, d.New7, d.NewList = new24, new7, newList
+	d.Risks = risks
 	if len(d.Risks) > 0 {
 		d.Worst = &d.Risks[0]
 		d.Risks = d.Risks[:min(len(d.Risks), topProject)]
 	}
-	s.render(w, "index", "layout", d)
+	s.renderCached(w, r, key, "index", "layout", d)
+}
+
+// volatileKey résume ce qui, sur la vue d'ensemble, change sans que les constats changent.
+func volatileKey(st statusData, upd updateData, silent []store.Node) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%v%v", st.Running, st.Pending)
+	if st.Last != nil {
+		fmt.Fprintf(&b, "|%d%s%s%s", st.Last.ID, st.Last.Status, st.Last.FinishedAt, st.Last.Message)
+	}
+	if st.Run != nil {
+		fmt.Fprintf(&b, "|%s%s%d%v%v", st.Run.Label, st.Run.Detail, st.Run.Overall, st.Run.Elapsed, st.Run.Quiet)
+	}
+	fmt.Fprintf(&b, "|%+v", upd)
+	for _, n := range silent {
+		fmt.Fprintf(&b, "|%s%s", n.Name, n.LastSeen)
+	}
+	return b.String()
 }
 
 type projetsData struct {
@@ -86,12 +123,16 @@ type projetsData struct {
 }
 
 func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
+	key := s.pageKey(r)
+	if s.serveCached(w, r, key) {
+		return
+	}
 	ov, err := s.Store.Overview(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "projets", "layout", projetsData{Tab: "projets", Version: s.Version, Overview: ov, Groups: groupTargets(ov.Targets), Now: time.Now()})
+	s.renderCached(w, r, key, "projets", "layout", projetsData{Tab: "projets", Version: s.Version, Overview: ov, Groups: groupTargets(ov.Targets), Now: time.Now()})
 }
 
 type faillesData struct {
@@ -101,18 +142,24 @@ type faillesData struct {
 	Resolved []store.Resolved
 	Filter   store.FindingFilter
 	Findings []store.Finding
+	More     string
 	Now      time.Time
 }
 
 func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
+	key := s.pageKey(r)
+	if s.serveCached(w, r, key) {
+		return
+	}
 	ctx := r.Context()
 	ov, err := s.Store.Overview(ctx)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	f := filterFrom(r.URL.Query())
-	fs, err := s.Store.Findings(ctx, f)
+	q := r.URL.Query()
+	f := filterFrom(q)
+	fs, more, err := s.findingsPage(r, f, q)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -122,11 +169,55 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := faillesData{Tab: "failles", Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Findings: fs, Now: time.Now()}
-	s.render(w, "failles", "layout", d)
+	d := faillesData{Tab: "failles", Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Findings: fs, More: more, Now: time.Now()}
+	s.renderCached(w, r, key, "failles", "layout", d)
 }
 
 // settingsPanelGet rafraîchit un panneau (suivi d'un message d'essai en attente).
 func (s *Server) settingsPanelGet(w http.ResponseWriter, r *http.Request) {
 	s.settingsPanel(w, r, r.URL.Query().Get("tab"), "", nil)
+}
+
+type veilleData struct {
+	Tab, Version string
+	Feeds        map[string]store.Feed
+	Matched      []store.Announcement // pré-annonces qui citent l'inventaire
+	Latest       []store.Announcement // dernières entrées des flux
+	NoCVE        []store.Finding      // avis sans CVE (GitHub, éditeurs) touchant l'inventaire
+	Now          time.Time
+}
+
+// veille montre ce qui est annoncé avant d'être une faille complète : pré-annonces des
+// flux RSS / Atom et avis sans numéro CVE.
+func (s *Server) veille(w http.ResponseWriter, r *http.Request) {
+	key := s.pageKey(r)
+	if s.serveCached(w, r, key) {
+		return
+	}
+	ctx := r.Context()
+	d := veilleData{Tab: "veille", Version: s.Version, Now: time.Now()}
+	var err error
+	if d.Feeds, err = s.Store.Feeds(ctx); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Matched, err = s.Store.Announcements(ctx, true, 50); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Latest, err = s.Store.Announcements(ctx, false, 30); err != nil {
+		s.fail(w, err)
+		return
+	}
+	fs, err := s.Store.Findings(ctx, store.FindingFilter{Relevance: relevance.Relevant, Limit: 5000})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	for _, f := range fs {
+		if len(f.CVEs) == 0 && len(d.NoCVE) < 50 {
+			d.NoCVE = append(d.NoCVE, f)
+		}
+	}
+	s.renderCached(w, r, key, "veille", "layout", d)
 }

@@ -27,6 +27,11 @@ type Container struct {
 	Labels      map[string]string `json:"labels,omitempty"`
 	PublicPorts []string          `json:"public_ports,omitempty"`
 	Own         bool              `json:"own,omitempty"` // logiciel développé par l'utilisateur
+	// Project regroupe les conteneurs d'une même application : projet docker compose,
+	// application Kubernetes (part-of, Argo CD, Flux, Helm) ou espace de noms. Vide : inconnu
+	// (secondaire plus ancien). Platform : composant de la plateforme (kube-system…).
+	Project  string `json:"project,omitempty"`
+	Platform bool   `json:"platform,omitempty"`
 }
 
 // Inventory est l'inventaire des paquets d'une image ou de l'hôte.

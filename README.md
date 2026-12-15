@@ -33,7 +33,11 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 | **Alertes** | Discord, Slack, ntfy ou webhook JSON : `ARGONIS [9.8/10] #RCE - projet`, un message par faille. |
 | **Coolify** | Chaque conteneur est rattaché à son application, son projet, son domaine et son dépôt git. |
 | **Cluster** | Un principal et des secondaires à la manière de K3s, pour un cluster réparti sur plusieurs VPS. |
+| **Projets** | Conteneurs et pods regroupés par application : projet Coolify, docker compose, application Kubernetes (Argo CD, Flux, Helm) ou espace de noms ; la plateforme à part. |
 | **Suivi** | En cours, reportée, risque accepté, faux positif, avec justification et historique. |
+| **Cycle de vie et remédiation** | Chaque faille a son étape (exposé, corrigé en amont, installable, déployé, vérifié) et ses options : mettre à jour, contourner, réduire l'exposition, couper, reporter, non concerné, selon la topologie déclarée. |
+| **Veille** | Pré-annonces des flux RSS / Atom rapprochées de l'inventaire, avis sans CVE, scores NVD pour les avis qui n'en ont pas ; alerte si une machine se tait. |
+| **Incus** | VM et conteneurs Incus de tous les projets, et les clusters k3s qu'ils portent. |
 | **Mises à jour** | Surveille les nouvelles versions de vos images, charts et modules (à la Renovate). |
 | **Interfaces** | Dashboard web, [application desktop](desktop/README.md), [API](docs/api.md), serveur MCP pour un assistant IA. |
 
@@ -42,6 +46,7 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 - [Fonctionnement](#fonctionnement) · [Plusieurs machines](#plusieurs-machines-cluster-coolify) · [Application desktop](#application-desktop-et-appairage)
 - [Installation](#installation-sur-le-serveur-coolify) · [Kubernetes, Flux, Terraform, Ansible](#kubernetes-k3s-flux-terraform-ansible) · [Configuration](#configuration) · [Commandes](#commandes)
 - [Priorisation et alertes](#priorisation-et-alertes) · [Paramètres modifiables](#paramètres-modifiables-depuis-le-dashboard-et-lapplication) · [Suivi](#suivre-les-failles) · [Pertinence](#pertinence--réduire-le-bruit)
+- [Cycle de vie et remédiation](#cycle-de-vie-et-options-de-remédiation) · [Veille](#veille--pré-annonces-avis-sans-cve-machines-silencieuses) · [Incus](#hôte-incus-vm-et-k3s-dans-les-vm) · [Performances](#performances)
 - [Assistant IA (MCP)](#assistant-ia-mcp) · [Versions à suivre](#suivre-les-nouvelles-versions-à-la-renovate) · [Développement](#développement)
 
 ## Documentation
@@ -213,6 +218,12 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_DASHBOARD_URL` | vide | lien ajouté aux alertes |
 | `ARGONIS_KEV_URL` | miroir GitHub de la CISA | catalogue KEV ; `off` pour désactiver |
 | `ARGONIS_EPSS_URL` | `https://api.first.org/data/v1/epss` | scores EPSS ; `off` pour désactiver |
+| `ARGONIS_NVD_URL` | API CVE 2.0 du NIST | scores CVSS des avis qui n'en ont pas ; `off` pour désactiver |
+| `ARGONIS_NVD_KEY` / `ARGONIS_NVD_KEY_FILE` | vide | clé d'API NIST facultative (40 CVE par passage au lieu de 5) |
+| `ARGONIS_FEEDS` | vide | flux RSS ou Atom de veille, séparés par des espaces |
+| `ARGONIS_INCUS` | `auto` | inventaire des instances Incus (`auto` : socket détecté) |
+| `ARGONIS_INCUS_SOCKET` | `/var/lib/incus/unix.socket` | socket de l'API Incus |
+| `ARGONIS_INCUS_PROJECT` | vide | projet Incus à inventorier ; vide : tous |
 | `ARGONIS_HOST_ROOT` | `/` | racine du système à inventorier |
 | `ARGONIS_TMP_DIR` | `/var/lib/argonis/tmp` | export temporaire des images (prévoir la taille de la plus grosse image) |
 | `ARGONIS_OSV_URL` | `https://api.osv.dev` | API OSV |
@@ -305,6 +316,22 @@ Le statut vaut pour la faille sur cette cible, tous paquets confondus. La case �
 
 Sur la page d'une cible, **Criticité** ajuste la priorité de toutes ses failles : **critique** +10 (production, données sensibles), **faible** -15 (environnement de test).
 
+### Cycle de vie et options de remédiation
+
+Sous la version corrigée, chaque faille affiche son **étape** : **exposé** (aucune version corrigée publiée), **corrigé en amont** (le correctif existe mais l'image est utilisée telle quelle : c'est à son éditeur de le livrer), **installable** (vous pouvez mettre à jour). Une faille suivie qui disparaît passe **déployé**, puis **vérifié** quand la cible a été réinventoriée sans elle pendant 24 h. Une pré-annonce de la veille est à l'étape **annoncée**.
+
+Le formulaire de suivi propose les **options de remédiation**, la plus adaptée marquée « conseillé » : **mettre à jour** (version cible), **contourner** (contournement extrait de l'avis quand il en décrit un), **réduire l'exposition** (port public, proxy, VPN), **couper** (selon la coupure tolérée), **reporter** (déconseillé pour une faille exploitée ou urgente), **non concerné** (quand la pertinence l'indique). Elles s'appuient sur la **topologie** déclarée sur la page de la cible : son **rôle** (proxy, application, tâches de fond, base de données, cache, infrastructure ; deviné d'après l'image tant qu'il n'est pas fixé) et la **coupure tolérée** (aucune, quelques minutes, plusieurs heures, peut rester arrêtée). L'API (`/api/v1/remediation`) et l'outil MCP `argonis_remediation` donnent les mêmes options.
+
+### Veille : pré-annonces, avis sans CVE, machines silencieuses
+
+L'onglet **Veille** montre ce qui est annoncé avant d'être une faille complète :
+
+- les **flux RSS ou Atom** configurés (`ARGONIS_FEEDS` ou **Paramètres → Connecteurs**) : bulletins d'éditeurs, listes de diffusion publiées en flux (par exemple oss-security : `https://seclists.org/rss/oss-sec.rss`). Ils sont relus toutes les 30 min ; une entrée qui cite un paquet ou une image de l'inventaire déclenche une alerte `ARGONIS [!] #PREANNONCE - paquet`. Le rapprochement se fait par le nom (4 caractères au moins, mots courants exclus) : à vérifier. La première lecture d'un flux n'alerte pas sur son historique. Une liste de diffusion sans flux se branche par une passerelle mail vers RSS ;
+- les **avis sans numéro CVE** (avis GitHub, paquets malveillants) qui touchent vos paquets, déjà corrélés par OSV ;
+- l'état des **scores NVD** : quand un avis OSV n'a pas encore de score CVSS, le collecteur le demande au NIST (5 CVE par passage sans clé, redemandées toutes les 2 h tant que le NIST ne les a pas notées).
+
+Une machine qui n'envoie plus son inventaire dans les délais (3 intervalles, 15 min au moins) déclenche une seule alerte `ARGONIS [!] #SILENCE - machine`, puis `#RETOUR` quand elle revient.
+
 ### Pertinence : réduire le bruit
 
 La gravité brute ne dit pas si la faille vous concerne. Argonis range chaque constat dans un niveau de **pertinence**, distinct de la priorité, et masque par défaut ce qui est **probablement non atteignable** ou **non utilisé** (filtre « Pertinence » ; « N failles masquées » sur la vue d'ensemble, regroupées par paquet avec leur raison). Rien n'est supprimé.
@@ -322,9 +349,10 @@ Limites : l'atteignabilité n'est mesurée qu'au niveau du package Go (pas de la
 | Outil | Rôle |
 |---|---|
 | `argonis_summary` | compteurs, urgences, failles exploitées, machines, cibles, dernière analyse |
-| `argonis_findings` | constats triés par priorité ; filtres `priority`, `severity`, `target`, `query`, `kev`, `fixable`, `dismissed`, `relevance`, `limit` |
+| `argonis_findings` | constats triés par priorité ; filtres `priority`, `severity`, `target`, `project`, `query`, `kev`, `fixable`, `dismissed`, `relevance`, `limit` |
 | `argonis_target` | une cible, son application Coolify et ses failles |
 | `argonis_vuln` | fiche d'une faille (OSV, GHSA ou CVE) et cibles touchées |
+| `argonis_remediation` | pour un constat (cible + faille) : étape du cycle de vie et options de remédiation, la plus adaptée marquée |
 
 Le plus sûr est une **clé SSH dédiée qui ne peut lancer que cette commande**. Sur le principal, dans `~/.ssh/authorized_keys` de votre utilisateur (qui doit pouvoir faire `sudo -u argonis`) :
 
@@ -437,14 +465,28 @@ Pour que le collecteur surveille vos dépôts en continu : `ARGONIS_BUMP_REPOS="
 
 ## Performances
 
-Le téléchargement des fiches de failles se fait en parallèle (16 requêtes à la fois, `Workers` du collecteur) : une base vide se remplit en quelques minutes au lieu de plus d'une heure. Les fiches arrivent une à une dans la base : une analyse interrompue reprend où elle s'était arrêtée, et une fiche qui échoue n'empêche plus ni les autres ni les étapes suivantes (KEV, EPSS, alertes) : elle est signalée en avertissement et retentée au passage suivant.
+**Collecteur.** Le téléchargement des fiches de failles se fait en parallèle (16 requêtes à la fois, `Workers` du collecteur) : une base vide se remplit en quelques minutes au lieu de plus d'une heure. Les fiches arrivent une à une dans la base : une analyse interrompue reprend où elle s'était arrêtée, et une fiche qui échoue n'empêche plus ni les autres ni les étapes suivantes (KEV, EPSS, alertes) : elle est signalée en avertissement et retentée au passage suivant.
 
+**Dashboard.** Les failles ne sont plus recalculées en SQL à chaque page. Le processus web garde en mémoire un **instantané** de tous les constats (priorité, pertinence et impact calculés une fois par faille), reconstruit seulement quand les données changent : des déclencheurs SQLite incrémentent un compteur de génération à chaque écriture du collecteur, relu au plus toutes les 250 ms. Pendant la reconstruction (environ 0,2 s sur une grosse base) l'ancien instantané continue de servir. Chaque page rendue est gardée (clé : version de l'instantané + adresse), compressée une fois et servie avec un `ETag` (réponse 304 si le navigateur l'a déjà). Les listes sont paginées par 50 lignes (« Afficher les suivantes ») et le formulaire de suivi n'est chargé qu'à l'affichage de sa ligne.
+
+Mesures sur une base réaliste (`go test ./internal/web -bench Pages` : 6 machines, 150 cibles, 45 images, 4 000 failles connues) :
+
+| Page | Avant | Premier rendu | Depuis le cache |
+|---|---|---|---|
+| Vue d'ensemble | 2 730 ms | ~7 ms | ~0,2 ms (état des machines relu à chaque fois) |
+| Failles | 2 510 ms | ~4,5 ms | ~20 µs |
+| Failles, tout afficher | 1 163 ms | ~4,4 ms | ~20 µs |
+| Recherche | 971 ms | ~3,7 ms | ~20 µs |
+| Cible | 549 ms | ~3,5 ms | ~18 µs |
+| Après une écriture du collecteur | ~7,7 s | ~0,2 s (en tâche de fond) | — |
+
+Côté serveur, une page déjà vue est servie 10 000 à 120 000 fois plus vite, et une page jamais vue 150 à 550 fois plus vite. Viser ×1 000 dès le premier rendu voudrait dire 2,5 ms : c'est déjà à peu près le temps d'écrire 50 lignes de HTML et de les compresser. Et dans le navigateur, ×1 000 sur 2,5 s ferait 2,5 ms de bout en bout, sous la durée d'une seule image affichée (~16 ms) : le temps ressenti est désormais celui du réseau et de l'affichage. Ce qui restait à gagner l'a été : navigation sans rechargement (`hx-boost`), réponses gzip, 304.
 
 ## Hôte Incus (VM et k3s dans les VM)
 
-Sur un hôte Incus, le collecteur détecte le socket (`/var/lib/incus/unix.socket`, ou `ARGONIS_INCUS_SOCKET`) et inventorie chaque instance **démarrée** comme une machine à part (`hôte.instance`) :
+Sur un hôte Incus, le collecteur détecte le socket (`/var/lib/incus/unix.socket`, ou `ARGONIS_INCUS_SOCKET`) et inventorie chaque instance **démarrée**, de **tous les projets Incus**, comme une machine à part (`hôte.instance`, ou `hôte.projet.instance` hors du projet `default`) :
 
 - les **paquets du système** de la VM ou du conteneur, lus dans l'instance par l'API Incus (bases dpkg, apk, rpm : rien n'est exécuté ni installé dedans ; l'agent Incus doit tourner dans les VM) ;
-- si l'instance porte un **cluster k3s** (`/etc/rancher/k3s/k3s.yaml` présent), les images exécutées par ses pods, avec le même suivi que pour un cluster (regroupement par déploiement, origine développé/utilisé). Le collecteur joint l'API du cluster à l'adresse IP de la VM (port 6443) avec le certificat du kubeconfig.
+- si l'instance porte un **cluster k3s** (`/etc/rancher/k3s/k3s.yaml` présent), les images exécutées par ses pods. Les pods sont regroupés par **projet** (`app.kubernetes.io/part-of`, Argo CD, Flux, Helm, sinon l'espace de noms) ; les espaces de noms système (`kube-system`…) vont dans « Plateforme Kubernetes ». Le collecteur joint l'API du cluster à l'adresse IP de la VM (port 6443) avec le certificat du kubeconfig.
 
-Réglages : `ARGONIS_INCUS=auto|true|false`, `ARGONIS_INCUS_PROJECT` (défaut `default`). Limites : instances d'un seul projet Incus, sur le principal seulement ; une instance supprimée reste listée comme absente.
+Une instance arrêtée ou supprimée disparaît de la liste au tour suivant (ses failles avec elle). Réglages : `ARGONIS_INCUS=auto|true|false`, `ARGONIS_INCUS_PROJECT` (vide : tous les projets ; un nom : ce projet seulement). Limites : sur le principal seulement ; les conteneurs **Docker** lancés *dans* une VM ne sont pas visibles par l'API Incus : installez un secondaire dans la VM (`argonis secondary --join …`) pour eux.

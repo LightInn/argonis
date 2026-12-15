@@ -106,12 +106,16 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 			Source:      ImageSource(node, c.ImageID),
 			State:       c.State,
 			PublicPorts: c.PublicPorts,
-			Platform:    coolify.IsPlatform(c.Name),
+			Platform:    coolify.IsPlatform(c.Name) || c.Platform,
 			Own:         c.Own,
+			Project:     c.Project,
 		}
 		if res, ok := coolify.Match(c.Name, c.Labels, resources); ok {
 			t.CoolifyUUID, t.CoolifyName, t.CoolifyKind = res.UUID, res.Name, res.Kind
 			t.CoolifyProject, t.CoolifyFQDN = res.Project, res.FQDN
+			if res.Project != "" {
+				t.Project = res.Project
+			}
 			if res.GitRepository != "" {
 				t.CoolifyGit = strings.TrimSpace(res.GitRepository + " " + res.GitBranch + " " + shortSHA(res.GitCommit))
 			}
@@ -163,7 +167,7 @@ func validate(r *report.Report) error {
 	clipInv(&r.Host)
 	for i := range r.Containers {
 		c := &r.Containers[i]
-		c.Name, c.Image, c.ImageID, c.State = clip(c.Name), clip(c.Image), clip(c.ImageID), clip(c.State)
+		c.Name, c.Image, c.ImageID, c.State, c.Project = clip(c.Name), clip(c.Image), clip(c.ImageID), clip(c.State), clip(c.Project)
 		if len(c.PublicPorts) > 64 {
 			c.PublicPorts = c.PublicPorts[:64]
 		}

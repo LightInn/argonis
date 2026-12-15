@@ -37,7 +37,7 @@ const (
 // Groups décrit les groupes, dans l'ordre d'affichage.
 var Groups = []Group{
 	{GroupAlerts, "Alertes", "Où et quand Argonis prévient."},
-	{GroupConnectors, "Connecteurs", "Sources de données : Coolify, OSV, KEV, EPSS."},
+	{GroupConnectors, "Connecteurs", "Sources de données : Coolify, OSV, KEV, EPSS, NVD, flux de veille."},
 	{GroupScan, "Analyses", "Fréquence des inventaires et des corrélations."},
 	{GroupUpdates, "Mises à jour", "Installation automatique des nouvelles versions."},
 }
@@ -81,6 +81,9 @@ var Fields = []Field{
 	{Key: "connectors.osv_url", Group: GroupConnectors, Label: "OSV : adresse de l'API", Kind: Text},
 	{Key: "connectors.kev", Group: GroupConnectors, Label: "Catalogue KEV (CISA)", Kind: Bool, Help: "Failles activement exploitées."},
 	{Key: "connectors.epss", Group: GroupConnectors, Label: "Scores EPSS", Kind: Bool, Help: "Probabilité d'exploitation à 30 jours."},
+	{Key: "connectors.nvd", Group: GroupConnectors, Label: "Scores NVD (NIST)", Kind: Bool, Help: "Sévérité CVSS des failles dont l'avis OSV n'a pas encore de score."},
+	{Key: "watch.feeds", Group: GroupConnectors, Label: "Veille : flux RSS ou Atom", Kind: List,
+		Help: "Une adresse par ligne (bulletins d'éditeurs, listes de diffusion publiées en flux comme oss-security). Les annonces qui citent un paquet ou une image installés sont signalées avant OSV."},
 
 	{Key: "scan.interval", Group: GroupScan, Label: "Inventaire complet", Kind: Duration, Help: "Par exemple 1h, 30m. Au moins 1 minute."},
 	{Key: "scan.match_interval", Group: GroupScan, Label: "Nouvelle corrélation OSV", Kind: Duration, Help: "Sans nouvel inventaire. Au moins 1 minute."},
@@ -247,6 +250,17 @@ func Validate(f Field, v string) (string, error) {
 			}
 			return strings.Join(lines, "\n"), nil
 		}
+		if f.Key == "watch.feeds" {
+			var lines []string
+			for _, l := range strings.Fields(v) {
+				u, err := url.Parse(l)
+				if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+					return "", fmt.Errorf("adresse http(s) attendue : %q", l)
+				}
+				lines = append(lines, l)
+			}
+			return strings.Join(lines, "\n"), nil
+		}
 		return v, nil
 	}
 	if strings.HasSuffix(f.Key, "_url") && v != "" {
@@ -288,6 +302,12 @@ func Effective(base config.Config, v Values) (config.Config, error) {
 	}
 	if s, ok := v["connectors.epss"]; ok {
 		c.EPSSURL = offIf(s)
+	}
+	if s, ok := v["connectors.nvd"]; ok {
+		c.NVDURL = offIf(s)
+	}
+	if s, ok := v["watch.feeds"]; ok && s != "" {
+		c.Feeds = strings.TrimSpace(base.Feeds + "\n" + s)
 	}
 	for key, dst := range map[string]*time.Duration{"scan.interval": &c.ScanInterval, "scan.match_interval": &c.MatchInterval} {
 		if s, ok := v[key]; ok {
@@ -401,6 +421,10 @@ func valueOf(key string, c config.Config) string {
 		return fmt.Sprint(c.KEVURL != "off")
 	case "connectors.epss":
 		return fmt.Sprint(c.EPSSURL != "off")
+	case "connectors.nvd":
+		return fmt.Sprint(c.NVDURL != "off")
+	case "watch.feeds":
+		return c.Feeds
 	case "scan.interval":
 		return c.ScanInterval.String()
 	case "scan.match_interval":

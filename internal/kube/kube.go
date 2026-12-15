@@ -293,6 +293,7 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 			out = append(out, docker.Container{
 				Name: nm, Image: ct.Image, ImageID: digest, State: st.state, Own: own,
 				PublicPorts: exposure(svcs, ns, p.Metadata.Labels),
+				Labels:      projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations),
 			})
 		}
 	}
@@ -301,6 +302,26 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 	c.pulls = pulls
 	c.mu.Unlock()
 	return out, nil
+}
+
+// projectLabels garde, des labels du pod, ceux qui disent à quelle application il
+// appartient, et ajoute son espace de noms (voir collector.ProjectOf).
+func projectLabels(ns string, labels, annotations map[string]string) map[string]string {
+	out := map[string]string{"io.kubernetes.pod.namespace": ns}
+	for _, k := range []string{"app.kubernetes.io/part-of", "app.kubernetes.io/instance", "release",
+		"helm.toolkit.fluxcd.io/name", "kustomize.toolkit.fluxcd.io/name"} {
+		if v := labels[k]; v != "" {
+			out[k] = v
+		}
+	}
+	// Argo CD suit ses applications par un label, ou par une annotation selon sa configuration.
+	if v := labels["argocd.argoproj.io/instance"]; v != "" {
+		out["argocd.argoproj.io/instance"] = v
+	} else if v := annotations["argocd.argoproj.io/tracking-id"]; v != "" {
+		app, _, _ := strings.Cut(v, ":")
+		out["argocd.argoproj.io/instance"] = app
+	}
+	return out
 }
 
 func (c *Client) ignored(ns string) bool {

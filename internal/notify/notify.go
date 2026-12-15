@@ -116,11 +116,12 @@ type Item struct {
 
 // Alert est le contenu d'un message.
 type Alert struct {
-	Title string // titre libre (message de test)
-	Items []Item
-	More  int    // alertes en plus de celles listées
-	Link  string // adresse du dashboard, facultative
-	Test  bool
+	Title  string  // titre libre (message de test)
+	Events []Event // événements hors failles (machine silencieuse, pré-annonce…), avant les failles
+	Items  []Item
+	More   int    // alertes en plus de celles listées
+	Link   string // adresse du dashboard, facultative
+	Test   bool
 }
 
 // Header renvoie la première ligne : ARGONIS [9.8/10] #RCE - projet.
@@ -162,7 +163,7 @@ func NewSender(version string) *Sender {
 func (s *Sender) Send(ctx context.Context, h Hook, a Alert) error {
 	if h.Kind == Ntfy {
 		// Une notification par faille : le titre et la priorité s'affichent séparément.
-		msgs := a.ntfy()
+		msgs := append(a.ntfyEvents(), a.ntfy()...)
 		for _, m := range msgs {
 			if err := s.post(ctx, h, []byte(m.body), "text/plain; charset=utf-8", m.headers); err != nil {
 				return err
@@ -207,8 +208,12 @@ func (s *Sender) Send(ctx context.Context, h Hook, a Alert) error {
 				Version: i.Finding.Version, Priority: i.Priority, Level: i.Level, KEV: i.KEV, EPSS: i.EPSS,
 				Exposed: i.Exposed, Fixed: i.Fixed})
 		}
+		events := []map[string]string{}
+		for _, e := range a.Events {
+			events = append(events, map[string]string{"tag": e.Tag, "subject": e.Subject, "summary": e.Summary, "link": e.Link, "status": e.Status})
+		}
 		body, _ = json.Marshal(map[string]any{"source": "argonis", "title": a.Title, "text": text,
-			"test": a.Test, "alerts": items, "more": a.More, "link": a.Link})
+			"test": a.Test, "alerts": items, "events": events, "more": a.More, "link": a.Link})
 	}
 	return s.post(ctx, h, body, "application/json", nil)
 }
@@ -299,7 +304,10 @@ func Text(a Alert) string {
 		}
 		return s
 	}
-	blocks := make([]string, 0, len(a.Items)+1)
+	blocks := make([]string, 0, len(a.Events)+len(a.Items)+1)
+	for _, e := range a.Events {
+		blocks = append(blocks, e.Header()+"\n"+e.Body())
+	}
 	for _, i := range a.Items {
 		blocks = append(blocks, i.Header()+"\n"+i.Body())
 	}

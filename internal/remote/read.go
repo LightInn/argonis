@@ -70,6 +70,8 @@ type Target struct {
 	Relevant    Counts   `json:"relevant"` // failles pertinentes seulement
 	Noise       int      `json:"noise"`    // masquées : probablement non atteignables ou non utilisées
 	Coolify     *Coolify `json:"coolify,omitempty"`
+	Project     string   `json:"project,omitempty"`  // v0.5 : projet (Coolify, compose, Kubernetes)
+	Platform    bool     `json:"platform,omitempty"` // v0.5 : composant de la plateforme
 }
 
 // Summary est la vue d'ensemble.
@@ -112,6 +114,7 @@ type Finding struct {
 	TargetName     string     `json:"target_name"`
 	CoolifyName    string     `json:"coolify_name,omitempty"`
 	CoolifyProject string     `json:"coolify_project,omitempty"`
+	Project        string     `json:"project,omitempty"` // v0.5
 	Ecosystem      string     `json:"ecosystem"`
 	Package        string     `json:"package"`
 	Version        string     `json:"version"`
@@ -140,6 +143,8 @@ type Finding struct {
 	Impact string `json:"impact"`
 	// AlertStatus : alerte (pas de CVE), ouverte (CVE sans correctif) ou patchée (correctif publié).
 	AlertStatus string `json:"alert_status"`
+	// Stage : étape du cycle de vie (exposed, upstream, available), v0.5.
+	Stage string `json:"stage"`
 }
 
 // Reason explique un niveau de pertinence. Basis vaut detected (fait observé) ou assumed (hypothèse).
@@ -209,20 +214,25 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	for _, t := range ov.Targets {
 		tt := Target{ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
 			PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts),
-			Relevant: countsOf(t.Relevant), Noise: t.Noise}
+			Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform}
 		if t.CoolifyUUID != "" {
 			tt.Coolify = &Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
 		}
 		out.Targets = append(out.Targets, tt)
 	}
-	fs, err := st.Findings(ctx, store.FindingFilter{Relevance: relevance.Relevant, Limit: 5000})
+	// Calculés sur tous les constats (et non les 5 000 premiers), une fois par instantané.
+	if out.New24h, _, err = st.Recent(ctx, now.Add(-24*time.Hour), 0); err != nil {
+		return Summary{}, err
+	}
+	if out.New7d, _, err = st.Recent(ctx, now.Add(-7*24*time.Hour), 0); err != nil {
+		return Summary{}, err
+	}
+	risks, err := st.Risks(ctx)
 	if err != nil {
 		return Summary{}, err
 	}
-	out.New24h = len(distinct(store.NewSince(fs, now.Add(-24*time.Hour))))
-	out.New7d = len(distinct(store.NewSince(fs, now.Add(-7*24*time.Hour))))
 	out.TopRisks = []Risk{}
-	for _, r := range store.RiskRanking(fs) {
+	for _, r := range risks {
 		if len(out.TopRisks) == 5 {
 			break
 		}
@@ -232,24 +242,16 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	return out, nil
 }
 
-func distinct(fs []store.Finding) map[string]bool {
-	m := map[string]bool{}
-	for _, f := range fs {
-		m[f.VulnID] = true
-	}
-	return m
-}
-
 // FindingsOf convertit des constats au format de l'API.
 func FindingsOf(fs []store.Finding) []Finding {
 	out := make([]Finding, 0, len(fs))
 	for _, f := range fs {
 		out = append(out, Finding{TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
-			CoolifyProject: f.CoolifyProject, Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, VulnID: f.VulnID,
+			CoolifyProject: f.CoolifyProject, Project: f.Project, Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, VulnID: f.VulnID,
 			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
 			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed,
 			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,
-			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed)})
+			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed), Stage: f.Stage()})
 	}
 	return out
 }
@@ -266,12 +268,14 @@ func (s *Server) findings(ctx context.Context, w http.ResponseWriter, r *http.Re
 	q := r.URL.Query()
 	f := store.FindingFilter{
 		TargetID:    q.Get("target"),
+		Project:     q.Get("project"),
 		Severity:    strings.ToUpper(q.Get("severity")),
 		Query:       q.Get("q"),
 		FixableOnly: q.Get("fixable") == "1",
 		KEVOnly:     q.Get("kev") == "1",
 		Priority:    q.Get("priority"),
 		Dismissed:   q.Get("dismissed") == "1",
+		Offset:      max(atoiDefault(q.Get("offset"), 0), 0),
 		Limit:       min(atoiDefault(q.Get("limit"), 500), 5000),
 	}
 	// Sans paramètre, tous les constats sont renvoyés (contrat v0.2) ; le client choisit de masquer le bruit.
@@ -297,6 +301,81 @@ func (s *Server) findings(ctx context.Context, w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"findings": FindingsOf(fs)})
+}
+
+// Remediation décrit l'étape d'un constat et ses options de remédiation (v0.5).
+type Remediation struct {
+	Finding    Finding        `json:"finding"`
+	Stage      string         `json:"stage"`
+	StageLabel string         `json:"stage_label"`
+	Role       string         `json:"role"`   // rôle déclaré ou deviné de la cible
+	Outage     string         `json:"outage"` // coupure tolérée déclarée ("" : non déclarée)
+	Remedies   []store.Remedy `json:"remedies"`
+}
+
+// Announcement est une pré-annonce de la veille (v0.5).
+type Announcement struct {
+	Title     string     `json:"title"`
+	Link      string     `json:"link,omitempty"`
+	Summary   string     `json:"summary,omitempty"`
+	Feed      string     `json:"feed"`
+	Published *time.Time `json:"published,omitempty"`
+	SeenAt    time.Time  `json:"seen_at"`
+	Matches   []string   `json:"matches"` // paquets ou images de l'inventaire cités
+}
+
+// AnnouncementsOf convertit des pré-annonces au format de l'API.
+func AnnouncementsOf(as []store.Announcement) []Announcement {
+	out := make([]Announcement, 0, len(as))
+	for _, a := range as {
+		out = append(out, Announcement{Title: a.Title, Link: a.Link, Summary: a.Summary, Feed: a.Feed, Published: timePtr(a.Published),
+			SeenAt: a.SeenAt.UTC(), Matches: nonNil(a.Matches)})
+	}
+	return out
+}
+
+func (s *Server) announcements(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+	as, err := s.Store.Announcements(ctx, r.URL.Query().Get("matched") == "1", min(max(atoiDefault(r.URL.Query().Get("limit"), 100), 1), 500))
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"announcements": AnnouncementsOf(as)})
+}
+
+// ErrNoFinding signale un constat inconnu.
+var ErrNoFinding = errors.New("constat inconnu (cible et faille)")
+
+// BuildRemediation calcule les options de remédiation d'un constat (cible, faille).
+func BuildRemediation(ctx context.Context, st *store.Store, targetID, vulnID string) (Remediation, error) {
+	fs, err := st.Findings(ctx, store.FindingFilter{TargetID: targetID, VulnID: vulnID, All: true, Limit: 1})
+	if err != nil {
+		return Remediation{}, err
+	}
+	if len(fs) == 0 || targetID == "" || vulnID == "" {
+		return Remediation{}, ErrNoFinding
+	}
+	f := fs[0]
+	details := ""
+	if v, err := st.GetVuln(ctx, f.VulnID); err == nil {
+		details = v.Details
+	}
+	return Remediation{Finding: FindingsOf(fs)[0], Stage: f.Stage(), StageLabel: f.StageLabel(), Role: f.Role, Outage: f.Outage,
+		Remedies: f.Remedies(details)}, nil
+}
+
+func (s *Server) remediation(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+	q := r.URL.Query()
+	out, err := BuildRemediation(ctx, s.Store, q.Get("target"), q.Get("vuln"))
+	if errors.Is(err, ErrNoFinding) {
+		fail(w, http.StatusNotFound, CodeNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) vuln(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {

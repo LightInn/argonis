@@ -77,14 +77,19 @@
 
 {{define "triagecell"}}{{if ne .Status "open"}}<span class="st st-{{.Status}}" {{if .Note}}title="{{.Note}}"{{end}}>{{statusLabel .Status}}{{if eq .Status "postponed"}} jusqu'au {{date .Until}}{{end}}</span>{{if .Note}}<div class="muted small note">{{.Note}}</div>{{end}}{{end}}
 <details class="triage-menu"{{if .Error}} open{{end}}><summary>{{if eq .Status "open"}}suivre…{{else}}changer…{{end}}</summary>
-<form hx-post="/triage" hx-target="closest td" hx-swap="innerHTML">
+{{if .Error}}{{template "triageform" .}}{{else}}<div hx-get="/triage/form?target={{queryEsc .TargetID}}&amp;vuln={{queryEsc .VulnID}}" hx-trigger="intersect once" hx-swap="outerHTML"><span class="muted small">…</span></div>{{end}}
+</details>{{end}}
+
+{{define "triageform"}}<form hx-post="/triage" hx-target="closest td" hx-swap="innerHTML">
   <input type="hidden" name="target" value="{{.TargetID}}"><input type="hidden" name="vuln" value="{{.VulnID}}">
   {{$cur := .Status}}<select name="status">{{range statuses}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{statusLabel .}}</option>{{end}}</select>
   <select name="days" title="Durée du report"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select>
   <input name="note" value="{{.Note}}" placeholder="Pourquoi ?" title="Obligatoire pour un faux positif ou un risque accepté" maxlength="1000">
   {{if .Error}}<p class="err-text small">{{.Error}}</p>{{end}}
   <button class="btn btn-small">Enregistrer</button>
-</form></details>{{end}}
+  {{if .Remedies}}<details class="remedies"><summary class="small">Options{{range .Remedies}}{{if .Recommended}} · conseil : <strong>{{.Label}}</strong>{{end}}{{end}}</summary>
+  <ul class="small">{{range .Remedies}}<li class="{{if .Recommended}}rec{{else if not .Possible}}muted{{end}}"><strong>{{.Label}}</strong>{{if .Recommended}} (conseillé){{end}} : {{.Detail}}</li>{{end}}</ul></details>{{end}}
+</form>{{end}}
 
 {{define "findings"}}<div id="findings-table">
 {{if and .Findings (isNoiseView .Filter.Relevance)}}
@@ -107,7 +112,13 @@
 <div class="scroll scroll-tall"><table class="findings">
 <thead><tr><th>Priorité</th><th>Sévérité</th><th>Faille</th><th>Paquet</th><th>Installé</th><th>Corrigé en</th>{{if not .Filter.TargetID}}<th>Où</th>{{end}}<th>Détectée</th><th>Suivi</th></tr></thead>
 <tbody>
-{{$now := .Now}}{{$hideTarget := .Filter.TargetID}}
+{{template "findingrows" .}}
+</tbody>
+</table></div>
+{{else}}<p class="empty">Aucune faille ne correspond.</p>{{end}}
+</div>{{end}}
+
+{{define "findingrows"}}{{$now := .Now}}{{$hideTarget := .Filter.TargetID}}
 {{range .Findings}}
 <tr>
   <td><span class="prio prio-{{.Level}}" title="Score de priorité {{.Priority}}/100">{{.Level}} {{.Priority}}</span></td>
@@ -121,18 +132,14 @@
       {{if .Reasons}}{{template "why" .}}{{end}}</td>
   <td><code>{{.Package}}</code><div class="muted small">{{.Ecosystem}}</div></td>
   <td><code>{{.Version}}</code></td>
-  <td>{{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{else}}<span class="muted">pas encore</span>{{end}}</td>
+  <td>{{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{else}}<span class="muted">pas encore</span>{{end}}<div class="stage stage-{{.Stage}}" title="Cycle de vie : annoncée → exposé → corrigé en amont → installable → déployé → vérifié">{{.StageLabel}}</div></td>
   {{if not $hideTarget}}<td><a href="/targets/{{pathEsc .TargetID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}}</a>
       <div class="muted small">{{.Node}}{{if .CoolifyProject}} · {{.CoolifyProject}}{{end}}</div></td>{{end}}
   <td class="small">{{ago .FirstSeen}}</td>
   <td class="triage">{{template "triagecell" (cell .)}}</td>
 </tr>
 {{end}}
-</tbody>
-</table></div>
-{{if ge (len .Findings) .Filter.Limit}}<p class="muted small">Seules les {{.Filter.Limit}} premières lignes sont affichées ; affinez les filtres.</p>{{end}}
-{{else}}<p class="empty">Aucune faille ne correspond.</p>{{end}}
-</div>{{end}}
+{{if .More}}<tr class="more"><td colspan="{{if $hideTarget}}8{{else}}9{{end}}"><button class="btn secondary" hx-get="{{.More}}" hx-target="closest tr" hx-swap="outerHTML">Afficher les suivantes</button></td></tr>{{end}}{{end}}
 
 {{define "why"}}<details class="why"><summary><span class="relv relv-{{.Relevance}}">{{relevanceLabel .Relevance}}</span></summary>
   <ul class="reasons small">{{range .Reasons}}<li><span class="basis basis-{{.Basis}}">{{basisLabel .Basis}}</span> {{.Text}}</li>{{end}}</ul></details>{{end}}

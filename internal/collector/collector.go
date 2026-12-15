@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/LightInn/argonis/internal/feeds"
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/notify"
 	"log/slog"
@@ -44,8 +45,11 @@ type Collector struct {
 	Version  string
 	Interval time.Duration // intervalle d'inventaire, annoncé dans la liste des machines
 	Intel    IntelAPI      // nil : ni KEV ni EPSS
-	KEV      bool          // source KEV activée
-	EPSS     bool          // source EPSS activée
+	NVD      NVDAPI        // nil : pas de score du NIST pour les avis qui n'en ont pas
+	Feeds    FeedAPI       // flux de veille (pré-annonces)
+	FeedURLs []string
+	KEV      bool // source KEV activée
+	EPSS     bool // source EPSS activée
 	Notifier *notify.Notifier
 	Sources  []MachineSource // machines en plus de l'hôte local (Incus…)
 	Workers  int             // téléchargements de fiches OSV en parallèle (0 : DefaultWorkers)
@@ -68,6 +72,99 @@ type Collector struct {
 type IntelAPI interface {
 	KEVCatalog(ctx context.Context) ([]intel.KEV, error)
 	Scores(ctx context.Context, cves []string) ([]intel.EPSS, error)
+}
+
+// FeedAPI lit un flux de veille (voir internal/feeds).
+type FeedAPI interface {
+	Fetch(ctx context.Context, url string) ([]feeds.Item, error)
+}
+
+// FeedsEvery : les flux de veille sont relus toutes les 30 min.
+const FeedsEvery = 30 * time.Minute
+
+// refreshFeeds lit les flux de veille et rapproche leurs nouvelles entrées de l'inventaire.
+func (c *Collector) refreshFeeds(ctx context.Context) []string {
+	if c.Feeds == nil || len(c.FeedURLs) == 0 {
+		return nil
+	}
+	known, err := c.Store.Feeds(ctx)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	if time.Since(known["veille"].FetchedAt) < FeedsEvery {
+		return nil
+	}
+	names, err := c.Store.InventoryNames(ctx)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var warnings []string
+	total := 0
+	for _, u := range c.FeedURLs {
+		items, err := c.Feeds.Fetch(ctx, u)
+		if err != nil {
+			warnings = append(warnings, "veille "+u+" : "+err.Error())
+			continue
+		}
+		as := make([]store.Announcement, 0, len(items))
+		for _, it := range items {
+			as = append(as, store.Announcement{ID: it.ID, Title: it.Title, Link: it.Link, Summary: it.Summary, Published: it.Published,
+				Matches: feeds.Match(it, names)})
+		}
+		n, err := c.Store.SaveAnnouncements(ctx, u, as)
+		if err != nil {
+			return append(warnings, err.Error())
+		}
+		total += n
+	}
+	if len(warnings) > 0 && len(warnings) == len(c.FeedURLs) {
+		_ = c.Store.FeedError(ctx, "veille", strings.Join(warnings, " ; "))
+		return warnings
+	}
+	_ = c.Store.FeedOK(ctx, "veille", total)
+	return warnings
+}
+
+// NVDAPI lit les scores CVSS du NIST (voir intel.NVD).
+type NVDAPI interface {
+	Batch() int
+	Score(ctx context.Context, cve string) (intel.CVSS, error)
+}
+
+// NVDRecheck : une CVE que le NIST n'a pas encore notée est redemandée toutes les 2 h.
+const NVDRecheck = 2 * time.Hour
+
+// refreshNVD complète, par petits lots, la sévérité des failles dont l'avis OSV n'a
+// pas de score CVSS.
+func (c *Collector) refreshNVD(ctx context.Context) []string {
+	if c.NVD == nil {
+		return nil
+	}
+	cves, err := c.Store.CVEsForNVD(ctx, NVDRecheck, c.NVD.Batch())
+	if err != nil || len(cves) == 0 {
+		if err != nil {
+			return []string{"NVD : " + err.Error()}
+		}
+		return nil
+	}
+	var got []intel.CVSS
+	var failed error
+	for _, cve := range cves {
+		sc, err := c.NVD.Score(ctx, cve)
+		if err != nil {
+			failed = err // limite de débit atteinte ou NIST indisponible : la suite au prochain tour
+			break
+		}
+		got = append(got, sc)
+	}
+	if err := c.Store.SaveNVD(ctx, got); err != nil {
+		return []string{"NVD : " + err.Error()}
+	}
+	if failed != nil {
+		_ = c.Store.FeedError(ctx, "nvd", failed.Error())
+		return []string{"NVD : " + failed.Error()}
+	}
+	return nil
 }
 
 // Durées de validité des renseignements : le catalogue KEV et les scores EPSS sont
@@ -147,8 +244,13 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 	if err == nil {
 		progress(ctx, PhaseIntel, "", 0, 0)
 		warnings = append(warnings, c.refreshIntel(ctx, c.KEV, c.EPSS)...)
+		warnings = append(warnings, c.refreshNVD(ctx)...)
+		warnings = append(warnings, c.refreshFeeds(ctx)...)
 		if c.Notifier != nil {
 			if nerr := c.Notifier.Run(ctx); nerr != nil {
+				warnings = append(warnings, nerr.Error())
+			}
+			if nerr := c.Notifier.Announcements(ctx); nerr != nil {
 				warnings = append(warnings, nerr.Error())
 			}
 		}
@@ -198,8 +300,23 @@ func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
 		return warnings, err
 	}
 	for _, src := range c.Sources {
-		machines, w := src.Machines(ctx, c.NodeName(), c.Inventorier)
+		machines, w, err := src.Machines(ctx, c.NodeName(), c.Inventorier)
 		warnings = append(warnings, w...)
+		if err != nil {
+			warnings = append(warnings, err.Error())
+		} else {
+			listed := map[string]bool{}
+			for _, m := range machines {
+				listed[m.Name] = true
+			}
+			gone, err := c.Store.ForgetMachines(ctx, c.NodeName()+".", listed)
+			if err != nil {
+				return warnings, err
+			}
+			for _, n := range gone {
+				slog.Info("machine retirée (instance arrêtée ou supprimée)", "machine", n)
+			}
+		}
 		for _, m := range machines {
 			if ctx.Err() != nil {
 				return warnings, ctx.Err()
@@ -452,6 +569,11 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 		}
 		c.updateTick(ctx, &lastCheck)
 		c.testAlertTick(ctx)
+		if c.Notifier != nil {
+			if err := c.Notifier.Machines(ctx, time.Now()); err != nil {
+				slog.Warn("alerte machine silencieuse", "erreur", err)
+			}
+		}
 		kind, err := c.due(ctx, scanEvery, matchEvery)
 		if err != nil {
 			slog.Error("lecture de la base", "erreur", err)

@@ -106,10 +106,7 @@ var coreRe = regexp.MustCompile(`(?i)\b(http/?[123]?|https|tls|ssl handshake|cer
 // minorFeature renvoie la fonctionnalité annexe visée par la faille, si le texte n'en
 // cite que de telles.
 func minorFeature(pkg, text string) (string, bool) {
-	name := strings.ToLower(pkg)
-	if i := strings.IndexAny(name, "0123456789"); i > 0 && name[:i] == "python" {
-		name = "python3"
-	}
+	name := featureName(pkg)
 	for _, r := range featureRes[name] {
 		if m := r.re.FindString(text); m != "" {
 			// « HTTP » ou « TLS » dans le texte : la faille touche le cœur de la bibliothèque.
@@ -122,10 +119,24 @@ func minorFeature(pkg, text string) (string, bool) {
 	return "", false
 }
 
+func featureName(pkg string) string {
+	name := strings.ToLower(pkg)
+	if i := strings.IndexAny(name, "0123456789"); i > 0 && name[:i] == "python" {
+		name = "python3"
+	}
+	return name
+}
+
+// hasMinorFeatures indique si le paquet a des fonctionnalités annexes connues : sinon
+// inutile d'assembler le texte de la faille pour minorFeature.
+func hasMinorFeatures(pkg string) bool { return len(featureRes[featureName(pkg)]) > 0 }
+
+var urlRe = regexp.MustCompile(`https?://\S+`)
+
 // stripFeature retire la fonctionnalité repérée avant de chercher une mention du cœur
 // (un « http » dans une URL d'exemple ne doit pas compter).
 func stripFeature(text, m string) string {
-	text = regexp.MustCompile(`https?://\S+`).ReplaceAllString(text, " ")
+	text = urlRe.ReplaceAllString(text, " ")
 	return strings.Replace(text, m, " ", 1)
 }
 
@@ -151,8 +162,11 @@ func toolingLocation(locs []string) (string, bool) {
 	label := ""
 	for _, l := range locs { // tous les exemplaires doivent être dans un outil
 		ok := false
+		if !strings.HasPrefix(l, "/") {
+			l = "/" + l
+		}
 		for _, t := range toolingLocations {
-			if strings.Contains("/"+strings.TrimPrefix(l, "/"), t.frag) {
+			if strings.Contains(l, t.frag) {
 				ok, label = true, t.label
 				break
 			}

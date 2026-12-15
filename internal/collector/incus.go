@@ -20,7 +20,7 @@ import (
 // IncusAPI est la partie du client Incus utilisée ici.
 type IncusAPI interface {
 	Instances(ctx context.Context) ([]incus.Instance, error)
-	ReadFile(ctx context.Context, instance, path string) ([]byte, error)
+	ReadFile(ctx context.Context, in incus.Instance, path string) ([]byte, error)
 }
 
 // IncusSource fournit les instances d'un hôte Incus comme machines (MachineSource). Chaque
@@ -44,17 +44,21 @@ var packageDBs = []string{
 
 const k3sKubeconfig = "/etc/rancher/k3s/k3s.yaml"
 
-// NodeFor nomme la machine d'une instance.
-func NodeFor(host, instance string) string {
-	return config.SanitizeNodeName(host + "." + instance)
+// NodeFor nomme la machine d'une instance : « hôte.instance », ou « hôte.projet.instance »
+// hors du projet Incus par défaut (deux projets peuvent avoir une instance du même nom).
+func NodeFor(host string, in incus.Instance) string {
+	if in.Project != "" && in.Project != "default" {
+		return config.SanitizeNodeName(host + "." + in.Project + "." + in.Name)
+	}
+	return config.SanitizeNodeName(host + "." + in.Name)
 }
 
 // Machines liste les instances démarrées. Une instance dont le k3s est injoignable reste
 // inventoriée (système seul) avec un avertissement.
-func (s *IncusSource) Machines(ctx context.Context, host string, base Inventorier) ([]Machine, []string) {
+func (s *IncusSource) Machines(ctx context.Context, host string, base Inventorier) ([]Machine, []string, error) {
 	instances, err := s.API.Instances(ctx)
 	if err != nil {
-		return nil, []string{"Incus : " + err.Error()}
+		return nil, nil, fmt.Errorf("Incus : %w", err)
 	}
 	var machines []Machine
 	var warnings []string
@@ -62,7 +66,7 @@ func (s *IncusSource) Machines(ctx context.Context, host string, base Inventorie
 		if !in.Running() {
 			continue
 		}
-		node := NodeFor(host, in.Name)
+		node := NodeFor(host, in)
 		if !ingest.ValidNodeName(node) {
 			warnings = append(warnings, fmt.Sprintf("Incus : nom d'instance %q inutilisable", in.Name))
 			continue
@@ -88,7 +92,7 @@ func (s *IncusSource) Machines(ctx context.Context, host string, base Inventorie
 		slog.Info("instance Incus", "instance", in.Name, "type", in.Type, "k3s", iv.Runtime != nil)
 		machines = append(machines, Machine{Name: node, Inventorier: iv})
 	}
-	return machines, warnings
+	return machines, warnings, nil
 }
 
 // scanInstance recopie les bases de paquets de l'instance dans un dossier temporaire,
@@ -101,7 +105,7 @@ func (s *IncusSource) scanInstance(ctx context.Context, in incus.Instance) ([]in
 	defer os.RemoveAll(root)
 	found := 0
 	for _, p := range packageDBs {
-		b, err := s.API.ReadFile(ctx, in.Name, p)
+		b, err := s.API.ReadFile(ctx, in, p)
 		if errors.Is(err, incus.ErrNotFound) {
 			continue
 		}
@@ -132,7 +136,7 @@ func (s *IncusSource) scanInstance(ctx context.Context, in incus.Instance) ([]in
 
 // kubeconfig lit celui de k3s dans l'instance (absent : pas de cluster).
 func (s *IncusSource) kubeconfig(ctx context.Context, in incus.Instance) (incus.Kubeconfig, error) {
-	b, err := s.API.ReadFile(ctx, in.Name, k3sKubeconfig)
+	b, err := s.API.ReadFile(ctx, in, k3sKubeconfig)
 	if err != nil {
 		return incus.Kubeconfig{}, err
 	}

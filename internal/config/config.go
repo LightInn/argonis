@@ -25,12 +25,15 @@ type Config struct {
 	CoolifyToken  string        // ARGONIS_COOLIFY_TOKEN ou ARGONIS_COOLIFY_TOKEN_FILE
 	KEVURL        string        // ARGONIS_KEV_URL, "off" : désactivé
 	EPSSURL       string        // ARGONIS_EPSS_URL, "off" : désactivé
+	NVDURL        string        // ARGONIS_NVD_URL, "off" : désactivé
+	NVDKey        string        // ARGONIS_NVD_KEY ou ARGONIS_NVD_KEY_FILE : clé d'API NIST facultative
+	Feeds         string        // ARGONIS_FEEDS : flux RSS ou Atom de veille (une adresse par ligne ou séparées par des espaces)
 	Webhooks      string        // ARGONIS_WEBHOOKS : destinations des alertes
 	NotifyMin     string        // ARGONIS_NOTIFY_MIN : urgent (défaut), haute, moyenne
 	DashboardURL  string        // ARGONIS_DASHBOARD_URL : lien mis dans les alertes
 	Incus         bool          // ARGONIS_INCUS : inventorie les VM et conteneurs Incus (auto : socket détecté)
 	IncusSocket   string        // ARGONIS_INCUS_SOCKET
-	IncusProject  string        // ARGONIS_INCUS_PROJECT (défaut : default)
+	IncusProject  string        // ARGONIS_INCUS_PROJECT (défaut : tous les projets Incus)
 	Kubernetes    bool          // ARGONIS_KUBERNETES : inventaire d'un cluster (auto : détecté dans un pod)
 	KubeIgnoreNS  string        // ARGONIS_KUBE_IGNORE_NAMESPACES : espaces de noms laissés de côté (liste)
 	OwnImages     string        // ARGONIS_OWN_IMAGES : motifs des images que vous développez (liste)
@@ -70,6 +73,8 @@ func FromEnv() (Config, error) {
 		CoolifyURL:   strings.TrimRight(os.Getenv("ARGONIS_COOLIFY_URL"), "/"),
 		KEVURL:       os.Getenv("ARGONIS_KEV_URL"),
 		EPSSURL:      os.Getenv("ARGONIS_EPSS_URL"),
+		NVDURL:       os.Getenv("ARGONIS_NVD_URL"),
+		Feeds:        os.Getenv("ARGONIS_FEEDS"),
 		Webhooks:     os.Getenv("ARGONIS_WEBHOOKS"),
 		NotifyMin:    env("ARGONIS_NOTIFY_MIN", "urgent"),
 		DashboardURL: strings.TrimRight(os.Getenv("ARGONIS_DASHBOARD_URL"), "/"),
@@ -118,7 +123,7 @@ func FromEnv() (Config, error) {
 			return c, fmt.Errorf("ARGONIS_BUMP_INTERVAL: %q (durée d'au moins 1 minute, ou « off »)", v)
 		}
 	}
-	c.IncusSocket, c.IncusProject = os.Getenv("ARGONIS_INCUS_SOCKET"), env("ARGONIS_INCUS_PROJECT", "default")
+	c.IncusSocket, c.IncusProject = os.Getenv("ARGONIS_INCUS_SOCKET"), env("ARGONIS_INCUS_PROJECT", "")
 	inc := env("ARGONIS_INCUS", "auto")
 	if inc == "auto" {
 		_, err := os.Stat(firstNonEmpty(c.IncusSocket, "/var/lib/incus/unix.socket"))
@@ -141,6 +146,9 @@ func FromEnv() (Config, error) {
 		return c, fmt.Errorf("ARGONIS_SELF_UPDATE: %w", err)
 	}
 	if c.CoolifyToken, err = secret("ARGONIS_COOLIFY_TOKEN"); err != nil {
+		return c, err
+	}
+	if c.NVDKey, err = secret("ARGONIS_NVD_KEY"); err != nil {
 		return c, err
 	}
 	if c.Password, err = secret("ARGONIS_PASSWORD"); err != nil {

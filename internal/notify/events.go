@@ -1,0 +1,159 @@
+package notify
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Event est une alerte qui n'est pas une faille : machine silencieuse ou revenue,
+// pré-annonce d'une faille. Même format que les failles :
+//
+//	ARGONIS [!] #SILENCE - hote.vm1
+//	Aucun inventaire depuis 3 h (attendu toutes les 1 h).
+//	https://dashboard/parametres?tab=machines (silencieuse)
+type Event struct {
+	Tag     string // SILENCE, RETOUR, PREANNONCE…
+	Subject string // machine, projet ou paquet concerné
+	Summary string
+	Link    string
+	Status  string
+	Urgent  bool
+}
+
+// Header renvoie la première ligne de l'événement.
+func (e Event) Header() string { return fmt.Sprintf("ARGONIS [!] #%s - %s", e.Tag, e.Subject) }
+
+// Body renvoie le résumé, puis le lien et le statut.
+func (e Event) Body() string {
+	link := e.Link
+	if link == "" {
+		link = "-"
+	}
+	return Short(e.Summary, 160) + "\n" + link + " (" + e.Status + ")"
+}
+
+func (a Alert) ntfyEvents() []ntfyMsg {
+	var out []ntfyMsg
+	for _, e := range a.Events {
+		pr := "default"
+		if e.Urgent {
+			pr = "high"
+		}
+		out = append(out, ntfyMsg{body: e.Body(), headers: map[string]string{"Title": e.Header(), "Tags": "rotating_light", "Priority": pr, "Click": e.Link}})
+	}
+	return out
+}
+
+// Broadcast envoie des événements à toutes les destinations.
+func (n *Notifier) Broadcast(ctx context.Context, events []Event) error {
+	if len(events) == 0 || len(n.Hooks) == 0 {
+		return nil
+	}
+	var errs []string
+	for _, h := range n.Hooks {
+		if err := n.Sender.Send(ctx, h, Alert{Events: events, Link: n.Link}); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("alertes non envoyées : %s", strings.Join(errs, " ; "))
+	}
+	return nil
+}
+
+// Machines signale une fois chaque machine qui se tait (plus d'inventaire dans les
+// délais), puis son retour. Appelée à chaque tour du collecteur : sans changement, rien
+// n'est envoyé.
+func (n *Notifier) Machines(ctx context.Context, now time.Time) error {
+	if len(n.Hooks) == 0 {
+		return nil
+	}
+	nodes, err := n.Store.Nodes(ctx)
+	if err != nil {
+		return err
+	}
+	known, err := n.Store.SilentNodes(ctx)
+	if err != nil {
+		return err
+	}
+	link := ""
+	if n.Link != "" {
+		link = strings.TrimRight(n.Link, "/") + "/parametres?tab=machines"
+	}
+	var events []Event
+	var silenced, back []string
+	seen := map[string]bool{}
+	for _, nd := range nodes {
+		seen[nd.Name] = true
+		_, was := known[nd.Name]
+		switch silent := nd.Silent(now); {
+		case silent && !was:
+			since := "jamais inventoriée"
+			if !nd.LastSeen.IsZero() {
+				since = "aucun inventaire depuis " + roundDur(now.Sub(nd.LastSeen))
+			}
+			expect := ""
+			if nd.Interval > 0 {
+				expect = " (attendu toutes les " + roundDur(nd.Interval) + ")"
+			}
+			events = append(events, Event{Tag: "SILENCE", Subject: nd.Name, Summary: "Machine silencieuse : " + since + expect +
+				". Ses failles ne sont plus à jour.", Link: link, Status: "silencieuse", Urgent: true})
+			silenced = append(silenced, nd.Name)
+		case !silent && was:
+			events = append(events, Event{Tag: "RETOUR", Subject: nd.Name, Summary: "La machine envoie de nouveau son inventaire.", Link: link, Status: "revenue"})
+			back = append(back, nd.Name)
+		}
+	}
+	for name := range known {
+		if !seen[name] { // machine retirée ou révoquée entre-temps
+			back = append(back, name)
+		}
+	}
+	if err := n.Broadcast(ctx, events); err != nil {
+		return err // réessayé au tour suivant : rien n'est noté
+	}
+	return n.Store.SetSilentNodes(ctx, silenced, back, now)
+}
+
+func roundDur(d time.Duration) string {
+	switch {
+	case d >= 48*time.Hour:
+		return fmt.Sprintf("%d j", int(d.Hours()/24))
+	case d >= time.Hour:
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%d min", max(1, int(d.Minutes())))
+	}
+}
+
+// Announcements signale les pré-annonces de la veille qui citent un paquet ou une image
+// de l'inventaire, une seule fois chacune.
+func (n *Notifier) Announcements(ctx context.Context) error {
+	if len(n.Hooks) == 0 {
+		return nil
+	}
+	as, err := n.Store.UnnotifiedAnnouncements(ctx)
+	if err != nil || len(as) == 0 {
+		return err
+	}
+	events := make([]Event, 0, len(as))
+	ids := make([]string, 0, len(as))
+	for _, a := range as {
+		summary := a.Title
+		if a.Summary != "" {
+			summary += " — " + a.Summary
+		}
+		link := a.Link
+		if link == "" && n.Link != "" {
+			link = strings.TrimRight(n.Link, "/") + "/veille"
+		}
+		events = append(events, Event{Tag: "PREANNONCE", Subject: strings.Join(a.Matches, ", "), Summary: summary, Link: link, Status: "pré-annonce"})
+		ids = append(ids, a.ID)
+	}
+	if err := n.Broadcast(ctx, events); err != nil {
+		return err
+	}
+	return n.Store.MarkAnnouncementsNotified(ctx, ids)
+}

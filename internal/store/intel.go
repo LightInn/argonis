@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS notifications (
 	sent_at TEXT NOT NULL,
 	PRIMARY KEY (hook, target_id, vuln_id, package)
 );
+CREATE TABLE IF NOT EXISTS nvd (
+	cve TEXT PRIMARY KEY,
+	severity TEXT NOT NULL DEFAULT '',
+	score REAL NOT NULL DEFAULT 0,
+	vector TEXT NOT NULL DEFAULT '',
+	checked_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS feeds (
 	name TEXT PRIMARY KEY,
 	fetched_at TEXT NOT NULL DEFAULT '',
@@ -244,20 +251,6 @@ func MinPriority(level string) int {
 	return 0
 }
 
-// priorityExpr calcule la priorité (0 à 100) d'un constat :
-//   - gravité CVSS × 4 (40 au plus ; à défaut de score, une valeur par niveau) ;
-//   - +30 si la faille est dans le catalogue KEV (exploitée en vrai) ;
-//   - jusqu'à +20 selon la probabilité EPSS (plein à 50 %) ;
-//   - +10 si la cible est exposée (port public ou domaine Coolify) ;
-//   - +10 si la cible est marquée critique, -15 si elle est marquée faible.
-const priorityExpr = `MAX(0, MIN(100, CAST(ROUND(
-	(CASE WHEN score > 0 THEN score ELSE CASE severity
-		WHEN 'CRITICAL' THEN 9.5 WHEN 'HIGH' THEN 7.5 WHEN 'MEDIUM' THEN 5 WHEN 'LOW' THEN 2.5 ELSE 4 END END) * 4
-	+ CASE WHEN kev IS NOT NULL THEN 30 ELSE 0 END
-	+ 20 * MIN(1.0, COALESCE(epss, 0) / 0.5)
-	+ exposed * 10
-	+ CASE criticality WHEN 'critique' THEN 10 WHEN 'faible' THEN -15 ELSE 0 END) AS INTEGER)))`
-
 func levelRank(level string) int {
 	switch level {
 	case PriorityUrgent:
@@ -309,5 +302,50 @@ VALUES (?, ?, ?, ?, ?, ?)`, append(args, levelRank(f.Level()), ts)...); err != n
 		_, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE sent_at < ? AND target_id NOT IN (SELECT id FROM targets)`,
 			time.Now().UTC().Add(-90*24*time.Hour).Format(time.RFC3339))
 		return err
+	})
+}
+
+// CVEsForNVD liste au plus limit CVE de failles présentes sans score CVSS, que le NIST
+// n'a pas été interrogé à leur sujet depuis maxAge. Les plus récentes d'abord.
+func (s *Store) CVEsForNVD(ctx context.Context, maxAge time.Duration, limit int) ([]string, error) {
+	cutoff := time.Now().UTC().Add(-maxAge).Format(time.RFC3339)
+	var out []string
+	err := s.each(ctx, `
+SELECT DISTINCT vc.cve FROM vuln_cves vc
+JOIN vulns v ON v.id = vc.vuln_id AND v.score = 0
+JOIN package_vulns pv ON pv.vuln_id = vc.vuln_id
+LEFT JOIN nvd n ON n.cve = vc.cve
+WHERE (n.cve IS NULL OR (n.score = 0 AND n.checked_at < ?))
+	AND EXISTS (SELECT 1 FROM packages p JOIN targets t ON t.source = p.source AND t.present = 1
+		WHERE p.ecosystem = pv.ecosystem AND p.name = pv.name AND p.version = pv.version)
+ORDER BY vc.cve DESC LIMIT ?`, func(r *sql.Rows) error {
+		var c string
+		if err := r.Scan(&c); err != nil {
+			return err
+		}
+		out = append(out, c)
+		return nil
+	}, cutoff, limit)
+	return out, err
+}
+
+// SaveNVD enregistre les scores du NIST (score nul : pas encore analysée, redemandée plus tard).
+func (s *Store) SaveNVD(ctx context.Context, scores []intel.CVSS) error {
+	if len(scores) == 0 {
+		return nil
+	}
+	ts := now()
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for _, c := range scores {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO nvd(cve, severity, score, vector, checked_at) VALUES (?, ?, ?, ?, ?)`,
+				c.CVE, c.Severity, c.Score, c.Vector, ts); err != nil {
+				return err
+			}
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM nvd WHERE score > 0`).Scan(&n); err != nil {
+			return err
+		}
+		return setFeed(ctx, tx, "nvd", "", n)
 	})
 }

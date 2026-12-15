@@ -222,3 +222,24 @@ form.inline .btn.secondary { margin-top: 0; }
 .state-alerte { color: var(--medium); border-color: var(--medium); }
 .state-ouverte { color: var(--critical); border-color: var(--critical); }
 .state-patchée { color: var(--low); border-color: var(--low); }
+.toc { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0 4px; }
+.group-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; text-transform: none; letter-spacing: 0; font-size: 15px; color: var(--fg); }
+.group-title .pill { font-size: 11px; }
+tr.more td { text-align: center; padding: 10px; }
+
+/* Cycle de vie et options de remédiation */
+.stage { font-size: .75rem; color: var(--muted, #777); margin-top: .15rem; white-space: nowrap; }
+.stage-exposed { color: #b45309; }
+.stage-upstream { color: #6d28d9; }
+.stage-available { color: #047857; }
+.stage-deployed, .stage-verified { color: #047857; font-weight: 600; }
+details.remedies { margin-top: .4rem; max-width: 32rem; }
+details.remedies ul { margin: .3rem 0 0; padding-left: 1rem; }
+details.remedies li { margin: .15rem 0; }
+details.remedies li.rec { font-weight: 500; }
+form.inline { display: inline-flex; gap: .4rem; flex-wrap: wrap; }
+
+/* Veille */
+ul.feed { list-style: none; padding: 0; }
+ul.feed li { padding: .3rem 0; border-bottom: 1px solid var(--line); }
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }

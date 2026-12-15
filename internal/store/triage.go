@@ -198,40 +198,40 @@ type Resolved struct {
 	VulnID    string
 	Status    string // dernier statut avant disparition
 	UpdatedAt time.Time
+	Stage     string // déployé, ou vérifié quand la cible est toujours inventoriée sans la faille 24 h après
 }
+
+// StageLabel renvoie le libellé de l'étape du constat disparu.
+func (r Resolved) StageLabel() string { return StageLabel(r.Stage) }
+
+// verifyAfter est le délai d'inventaires sans la faille au-delà duquel une correction
+// déployée est tenue pour vérifiée.
+const verifyAfter = 24 * time.Hour
 
 // ResolvedTriage liste les constats suivis qui ne sont plus présents (corrigés).
 func (s *Store) ResolvedTriage(ctx context.Context) ([]Resolved, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT tr.target_id, tr.vuln_id, tr.status, tr.updated_at FROM triage tr
-WHERE NOT EXISTS (`+findingExists+`)
-ORDER BY tr.updated_at DESC LIMIT 200`)
+	sn, err := s.snap(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []Resolved
-	for rows.Next() {
-		var r Resolved
-		var at string
-		if err := rows.Scan(&r.TargetID, &r.VulnID, &r.Status, &at); err != nil {
-			return nil, err
+	err = s.each(ctx, `SELECT tr.target_id, tr.vuln_id, tr.status, tr.updated_at, COALESCE(t.present, 0), COALESCE(t.last_seen, '')
+		FROM triage tr LEFT JOIN targets t ON t.id = tr.target_id ORDER BY tr.updated_at DESC`, func(r *sql.Rows) error {
+		var x Resolved
+		var at, seen string
+		var present bool
+		if err := r.Scan(&x.TargetID, &x.VulnID, &x.Status, &at, &present, &seen); err != nil {
+			return err
 		}
-		r.UpdatedAt = ParseTime(at)
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-// findingExists teste qu'un suivi (alias tr) correspond encore à un constat présent.
-const findingExists = `SELECT 1 FROM targets t
-JOIN packages p ON p.source = t.source
-JOIN package_vulns pv ON pv.ecosystem = p.ecosystem AND pv.name = p.name AND pv.version = p.version
-WHERE t.id = tr.target_id AND pv.vuln_id = tr.vuln_id AND t.present = 1`
-
-// hiddenTriage est vrai pour un constat écarté (faux positif, risque accepté, ou
-// report pas encore échu). La requête doit exposer t.id et v.id ou pv.vuln_id.
-func hiddenTriage(vulnCol string) string {
-	return `EXISTS (SELECT 1 FROM triage tr WHERE tr.target_id = t.id AND tr.vuln_id = ` + vulnCol + `
-	AND (tr.status IN ('accepted', 'false_positive') OR (tr.status = 'postponed' AND tr.until > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))))`
+		if len(out) < 200 && !sn.has(x.TargetID, x.VulnID) {
+			x.UpdatedAt = ParseTime(at)
+			x.Stage = StageDeployed
+			if present && ParseTime(seen).Sub(x.UpdatedAt) >= verifyAfter {
+				x.Stage = StageVerified
+			}
+			out = append(out, x)
+		}
+		return nil
+	})
+	return out, err
 }

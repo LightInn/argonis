@@ -21,7 +21,10 @@ type Machine struct {
 // host est le nom de l'hôte local et base porte les réglages communs (dossier temporaire,
 // images « développées », scanners) que la source recopie dans ses machines.
 type MachineSource interface {
-	Machines(ctx context.Context, host string, base Inventorier) ([]Machine, []string)
+	// Machines renvoie les machines du moment. err non nul : la liste n'a pas pu être
+	// lue, les machines déjà connues sont gardées telles quelles. Sinon, toute machine
+	// « hôte.… » connue et absente de la liste (instance arrêtée ou supprimée) est retirée.
+	Machines(ctx context.Context, host string, base Inventorier) (machines []Machine, warnings []string, err error)
 }
 
 // inventoryMachine inventorie une machine et l'enregistre dans la base. Les

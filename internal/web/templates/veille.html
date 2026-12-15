@@ -1,0 +1,37 @@
+{{define "title"}}Veille{{end}}
+{{define "content"}}
+<h1>Veille</h1>
+<p class="muted">Ce qui est annoncé avant d'être une faille complète : bulletins et listes de diffusion (flux RSS ou Atom), avis publiés sans numéro CVE. Les versions touchées n'y sont pas toujours connues : c'est l'étape « annoncée » du cycle de vie.</p>
+{{$v := index .Feeds "veille"}}{{$n := index .Feeds "nvd"}}
+<dl class="facts small">
+  <dt>Flux de veille</dt><dd>{{if $v.FetchedAt.IsZero}}{{if $v.Error}}<span class="err-text">{{$v.Error}}</span>{{else}}aucun flux configuré : <a href="/parametres">Paramètres</a>, champ « Veille : flux RSS ou Atom »{{end}}{{else}}lus {{ago $v.FetchedAt}}{{if $v.Error}} · <span class="err-text">{{$v.Error}}</span>{{end}}{{end}}</dd>
+  <dt>Scores NVD</dt><dd>{{if $n.FetchedAt.IsZero}}{{if $n.Error}}<span class="err-text">{{$n.Error}}</span>{{else}}pas encore interrogé{{end}}{{else}}{{$n.Count}} CVE notées par le NIST · {{ago $n.FetchedAt}}{{if $n.Error}} · <span class="err-text">{{$n.Error}}</span>{{end}}{{end}}</dd>
+</dl>
+
+<section id="matched">
+<h2>Pré-annonces qui vous concernent</h2>
+{{if .Matched}}<table class="targets"><thead><tr><th>Annonce</th><th>Cite</th><th>Source</th><th>Date</th></tr></thead><tbody>
+{{range .Matched}}<tr><td>{{if .Link}}<a href="{{safeURL .Link}}" rel="noreferrer noopener" target="_blank">{{.Title}}</a>{{else}}{{.Title}}{{end}}
+  {{if .Summary}}<div class="summary small">{{short .Summary 280}}</div>{{end}}</td>
+  <td>{{range .Matches}}<code>{{.}}</code> {{end}}</td><td class="small muted">{{host .Feed}}</td><td class="small">{{ago .When}}</td></tr>{{end}}
+</tbody></table>
+<p class="muted small">Rapprochement par le nom : un paquet cité n'est pas forcément touché dans votre version. Vérifiez l'annonce ; la faille apparaîtra dans « Failles » dès qu'OSV publiera les versions touchées.</p>
+{{else}}<p class="empty">Aucune annonce récente ne cite un paquet ou une image de l'inventaire.</p>{{end}}
+</section>
+
+<section id="nocve">
+<h2>Avis sans numéro CVE</h2>
+<p class="muted small">Avis GitHub ou d'éditeurs qui touchent vos paquets mais n'ont pas (encore) de CVE : souvent les plus récents.</p>
+{{if .NoCVE}}<table class="targets"><thead><tr><th>Avis</th><th>Paquet</th><th>Cible</th><th>Étape</th></tr></thead><tbody>
+{{range .NoCVE}}<tr><td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a> <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span><div class="summary small">{{.Summary}}</div></td>
+  <td><code>{{.Package}}</code> {{.Version}}</td><td><a href="/targets/{{pathEsc .TargetID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}}</a></td>
+  <td><span class="stage stage-{{.Stage}}">{{.StageLabel}}</span></td></tr>{{end}}
+</tbody></table>{{else}}<p class="empty">Aucun avis sans CVE sur l'inventaire.</p>{{end}}
+</section>
+
+{{if .Latest}}<section id="latest">
+<h2>Dernières entrées des flux</h2>
+<ul class="feed small">{{range .Latest}}<li>{{if .Link}}<a href="{{safeURL .Link}}" rel="noreferrer noopener" target="_blank">{{.Title}}</a>{{else}}{{.Title}}{{end}}
+  <span class="muted">· {{host .Feed}} · {{ago .When}}</span>{{if .Matches}} <span class="tag">cite {{join .Matches ", "}}</span>{{end}}</li>{{end}}</ul>
+</section>{{end}}
+{{end}}

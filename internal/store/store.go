@@ -157,7 +157,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
-	if _, err := db.Exec(schema + devicesSchema + intelSchema + triageSchema + metaSchema + bumpsSchema); err != nil {
+	if _, err := db.Exec(schema + devicesSchema + intelSchema + triageSchema + metaSchema + bumpsSchema + nodeAlertsSchema + announceSchema + genSchema()); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store: création du schéma: %w", err)
 	}
@@ -236,7 +236,10 @@ func migrate(db *sql.DB) error {
 		}
 	}
 	// Pertinence : faits observés sur les paquets, attributs extraits des fiches de failles.
+	// Topologie déclarée : rôle et coupure tolérée de chaque cible.
 	for _, c := range []struct{ table, col, ddl string }{
+		{"target_settings", "role", `ALTER TABLE target_settings ADD COLUMN role TEXT NOT NULL DEFAULT ''`},
+		{"target_settings", "outage", `ALTER TABLE target_settings ADD COLUMN outage TEXT NOT NULL DEFAULT ''`},
 		{"packages", "dev", `ALTER TABLE packages ADD COLUMN dev INTEGER NOT NULL DEFAULT 0`},
 		{"packages", "layer_cmd", `ALTER TABLE packages ADD COLUMN layer_cmd TEXT NOT NULL DEFAULT ''`},
 		{"packages", "reach", `ALTER TABLE packages ADD COLUMN reach INTEGER NOT NULL DEFAULT 0`},
@@ -244,6 +247,8 @@ func migrate(db *sql.DB) error {
 		{"vulns", "av", `ALTER TABLE vulns ADD COLUMN av TEXT NOT NULL DEFAULT ''`},
 		{"vulns", "imports", `ALTER TABLE vulns ADD COLUMN imports TEXT NOT NULL DEFAULT ''`},
 		{"vulns", "feat_v", `ALTER TABLE vulns ADD COLUMN feat_v INTEGER NOT NULL DEFAULT 0`},
+		{"sources", "pkg_count", `ALTER TABLE sources ADD COLUMN pkg_count INTEGER NOT NULL DEFAULT -1`},
+		{"targets", "project", `ALTER TABLE targets ADD COLUMN project TEXT NOT NULL DEFAULT ''`},
 	} {
 		if ok, err := has(c.table, c.col); err != nil {
 			return err
@@ -252,6 +257,12 @@ func migrate(db *sql.DB) error {
 				return err
 			}
 		}
+	}
+	// Nombre de paquets distincts par source, tenu à jour par ReplacePackages (le compter
+	// à chaque affichage parcourait tout l'inventaire).
+	if _, err := db.Exec(`UPDATE sources SET pkg_count = (SELECT COUNT(*) FROM (SELECT DISTINCT ecosystem, name, version
+		FROM packages WHERE packages.source = sources.id)) WHERE pkg_count < 0`); err != nil {
+		return err
 	}
 	if err := backfillVulnFeatures(db); err != nil {
 		return err
@@ -412,8 +423,11 @@ type Target struct {
 	CoolifyGit     string
 	Platform       bool // conteneur de Coolify lui-même
 	Own            bool // logiciel développé par vous (motif ARGONIS_OWN_IMAGES ou annotation Kubernetes)
-	Present        bool
-	LastSeen       time.Time
+	// Project regroupe les cibles d'une même application : projet Coolify, docker compose,
+	// application Kubernetes ou espace de noms. Vide pour l'hôte et l'inconnu.
+	Project  string
+	Present  bool
+	LastSeen time.Time
 }
 
 // SyncTargets enregistre les cibles d'une machine vues lors de l'analyse et marque
@@ -428,16 +442,16 @@ func (s *Store) SyncTargets(ctx context.Context, node string, targets []Target, 
 		for _, t := range targets {
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
-	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
 ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
 	state=excluded.state, public_ports=excluded.public_ports, coolify_uuid=excluded.coolify_uuid,
 	coolify_name=excluded.coolify_name, coolify_kind=excluded.coolify_kind, coolify_project=excluded.coolify_project,
 	coolify_fqdn=excluded.coolify_fqdn, coolify_git=excluded.coolify_git, platform=excluded.platform, own=excluded.own,
-	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen`,
+	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen, project=excluded.project`,
 				t.ID, node, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
 				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform, t.Own,
-				Exposed(t.PublicPorts, t.CoolifyFQDN), ts)
+				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project)
 			if err != nil {
 				return err
 			}
@@ -476,8 +490,12 @@ func (s *Store) ReplacePackages(ctx context.Context, source string, pkgs []Pkg, 
 				ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error=excluded.error`, source, now(), scanErr)
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error) VALUES (?, ?, '')
-			ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error=''`, source, now()); err != nil {
+		distinct := map[PkgKey]bool{}
+		for _, p := range pkgs {
+			distinct[PkgKey{p.Ecosystem, p.Name, p.Version}] = true
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error, pkg_count) VALUES (?, ?, '', ?)
+			ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error='', pkg_count=excluded.pkg_count`, source, now(), len(distinct)); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM packages WHERE source=?`, source); err != nil {

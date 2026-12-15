@@ -11,9 +11,9 @@
 {{if .Resolved}}<section id="resolved">
 <h2>Suivies et disparues</h2>
 <p class="muted small">Failles suivies qui ne sont plus détectées : paquet mis à jour, image reconstruite ou cible retirée.</p>
-<table class="targets"><thead><tr><th>Faille</th><th>Cible</th><th>Dernier statut</th><th>Depuis</th></tr></thead><tbody>
+<table class="targets"><thead><tr><th>Faille</th><th>Cible</th><th>Étape</th><th>Dernier statut</th><th>Depuis</th></tr></thead><tbody>
 {{range .Resolved}}<tr><td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a></td><td><a href="/targets/{{pathEsc .TargetID}}">{{.TargetID}}</a></td>
-<td>{{statusLabel .Status}}</td><td class="small">{{ago .UpdatedAt}}</td></tr>{{end}}
+<td><span class="stage stage-{{.Stage}}">{{.StageLabel}}</span></td><td>{{statusLabel .Status}}</td><td class="small">{{ago .UpdatedAt}}</td></tr>{{end}}
 </tbody></table>
 </section>{{end}}
 {{end}}

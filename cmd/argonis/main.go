@@ -21,6 +21,7 @@ import (
 	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/feeds"
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/link"
@@ -195,6 +196,15 @@ func reloader(base config.Config, st *store.Store, c *collector.Collector) func(
 		if c.KEV || c.EPSS {
 			c.Intel = intel.New(strings.TrimPrefix(cfg.KEVURL, "off"), strings.TrimPrefix(cfg.EPSSURL, "off"), version)
 		}
+		c.NVD = nil
+		if cfg.NVDURL != "off" {
+			c.NVD = intel.NewNVD(cfg.NVDURL, cfg.NVDKey, version)
+		}
+		c.FeedURLs = strings.Fields(cfg.Feeds)
+		c.Feeds = nil
+		if len(c.FeedURLs) > 0 {
+			c.Feeds = feeds.New(version)
+		}
 		c.Notifier = n
 		c.Interval, c.ScanEvery, c.MatchEvery = cfg.ScanInterval, cfg.ScanInterval, cfg.MatchInterval
 		c.AutoUpdate = cfg.AutoUpdate
@@ -332,8 +342,15 @@ func runServe(ctx context.Context) error {
 		return err
 	}
 	defer st.Close()
-	// Le dashboard ne fait que lire presque tout le temps : résultats gardés 10 s et lectures en parallèle.
-	st.EnableReadCache(10*time.Second, 4)
+	// Le dashboard ne fait que lire presque tout le temps : l'instantané des constats est
+	// gardé tant que les données ne changent pas (5 min au plus), et calculé dès le
+	// démarrage pour que la première page n'attende pas.
+	st.EnableReadCache(5*time.Minute, 4)
+	go func() {
+		if err := st.Warm(ctx); err != nil {
+			slog.Warn("calcul initial des constats", "erreur", err)
+		}
+	}()
 	if cfg.Password == "" && !isLoopback(cfg.Listen) {
 		return fmt.Errorf("ARGONIS_LISTEN=%s n'est pas une adresse locale : définissez ARGONIS_PASSWORD", cfg.Listen)
 	}
@@ -695,6 +712,7 @@ func runMCP(ctx context.Context) error {
 		return fmt.Errorf("%w (lancez argonis mcp sur le principal, en root ou avec sudo -u argonis)", err)
 	}
 	defer st.Close()
+	st.EnableReadCache(5*time.Minute, 2) // une session MCP enchaîne les questions
 	return mcpserver.New(st, cfg.NodeName, version).Run(ctx, &mcp.StdioTransport{})
 }
 

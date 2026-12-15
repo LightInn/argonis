@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,7 @@ type Server struct {
 	Fallback     config.Config // réglages par défaut affichés tant que le collecteur n'a rien publié
 
 	pages map[string]*template.Template
+	cache pageCache
 }
 
 // JoinInfo décrit le lien avec les secondaires, pour afficher la commande d'ajout.
@@ -79,7 +81,7 @@ func placeholder(url string) bool { return strings.Contains(url, "ADRESSE-DU-PRI
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
-	for _, page := range []string{"index", "projets", "failles", "settings", "target", "vuln", "bumps"} {
+	for _, page := range []string{"index", "projets", "failles", "settings", "target", "vuln", "bumps", "veille"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -104,6 +106,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.overview)
 	mux.HandleFunc("GET /projets", s.projets)
 	mux.HandleFunc("GET /failles", s.failles)
+	mux.HandleFunc("GET /veille", s.veille)
 	mux.HandleFunc("GET /parametres", s.settingsPage)
 	mux.HandleFunc("GET /parametres/panel", s.settingsPanelGet)
 	mux.HandleFunc("POST /parametres", s.saveSettings)
@@ -130,9 +133,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /targets/{id}", s.target)
 	mux.HandleFunc("POST /targets/{id}/criticality", s.setCriticality)
 	mux.HandleFunc("POST /targets/{id}/origin", s.setOrigin)
+	mux.HandleFunc("POST /targets/{id}/topology", s.setTopology)
 	mux.HandleFunc("POST /triage", s.setTriage)
+	mux.HandleFunc("GET /triage/form", s.triageForm)
 	mux.HandleFunc("GET /vulns/{id}", s.vuln)
-	return s.secure(mux)
+	return s.secure(compress(mux))
 }
 
 // secure ajoute les en-têtes de sécurité et l'authentification optionnelle.
@@ -369,31 +374,76 @@ type indexData struct {
 }
 
 type targetGroup struct {
-	Title   string
-	Targets []store.TargetSummary
+	Title    string
+	Kind     string // machines, project, other, platform
+	Targets  []store.TargetSummary
+	Relevant store.Counts // failles pertinentes du groupe (somme des cibles)
+	Noise    int
+	Nodes    []string // machines où le projet tourne
 }
 
+// groupTargets range les cibles pour la page Projets : les machines (hôtes, VM et
+// conteneurs système Incus), puis un groupe par projet — Coolify, docker compose,
+// application Kubernetes — quelle que soit la machine, puis le reste et la plateforme.
 func groupTargets(ts []store.TargetSummary) []targetGroup {
-	groups := []targetGroup{{Title: "Hôte"}, {Title: "Applications Coolify"}, {Title: "Autres conteneurs"}, {Title: "Plateforme Coolify"}}
+	machines := targetGroup{Title: "Machines", Kind: "machines"}
+	other := targetGroup{Title: "Autres conteneurs", Kind: "other"}
+	platform := targetGroup{Title: "Plateforme", Kind: "platform"}
+	projects := map[string]*targetGroup{}
+	var names []string
 	for _, t := range ts {
+		project := t.Project
+		if project == "" {
+			project = t.CoolifyProject // cible enregistrée avant l'ajout des projets
+		}
+		if project == "" && t.CoolifyUUID != "" {
+			project = "Applications Coolify"
+		}
+		var g *targetGroup
 		switch {
 		case t.Kind == "host":
-			groups[0].Targets = append(groups[0].Targets, t)
-		case t.CoolifyUUID != "":
-			groups[1].Targets = append(groups[1].Targets, t)
+			g = &machines
 		case t.Platform:
-			groups[3].Targets = append(groups[3].Targets, t)
+			g = &platform
+		case project != "":
+			g = projects[project]
+			if g == nil {
+				g = &targetGroup{Title: project, Kind: "project"}
+				projects[project] = g
+				names = append(names, project)
+			}
 		default:
-			groups[2].Targets = append(groups[2].Targets, t)
+			g = &other
 		}
+		g.add(t)
 	}
-	out := groups[:0]
-	for _, g := range groups {
+	slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	ordered := []*targetGroup{&machines}
+	for _, n := range names {
+		ordered = append(ordered, projects[n])
+	}
+	ordered = append(ordered, &other, &platform)
+	out := []targetGroup{}
+	for _, g := range ordered {
 		if len(g.Targets) > 0 {
-			out = append(out, g)
+			out = append(out, *g)
 		}
 	}
 	return out
+}
+
+func (g *targetGroup) add(t store.TargetSummary) {
+	g.Targets = append(g.Targets, t)
+	g.Relevant.Critical += t.Relevant.Critical
+	g.Relevant.High += t.Relevant.High
+	g.Relevant.Medium += t.Relevant.Medium
+	g.Relevant.Low += t.Relevant.Low
+	g.Relevant.Unknown += t.Relevant.Unknown
+	g.Relevant.Fixable += t.Relevant.Fixable
+	g.Noise += t.Noise
+	if !slices.Contains(g.Nodes, t.Node) {
+		g.Nodes = append(g.Nodes, t.Node)
+	}
 }
 
 func filterFrom(q url.Values) store.FindingFilter {
@@ -406,7 +456,12 @@ func filterFrom(q url.Values) store.FindingFilter {
 		Priority:    q.Get("priority"),
 		Dismissed:   q.Get("dismissed") == "1",
 		Relevance:   relevanceParam(q.Get("relevance")),
-		Limit:       300,
+		Limit:       pageSize,
+	}
+	if isNoiseView(f.Relevance) {
+		f.Limit = noiseLimit // regroupé par paquet : il faut la liste entière
+	} else if o, err := strconv.Atoi(q.Get("offset")); err == nil && o > 0 && o <= 1_000_000 {
+		f.Offset = o
 	}
 	if d, err := strconv.Atoi(q.Get("since")); err == nil && d > 0 && d <= 365 {
 		f.Since = time.Now().AddDate(0, 0, -d)
@@ -432,20 +487,59 @@ func relevanceParam(v string) string {
 	return relevance.Relevant
 }
 
+// Taille d'une page de la liste des failles : au-delà, le bouton « afficher plus »
+// charge la suite. Rendre des centaines de lignes coûtait plus que tout le reste de la page.
+const (
+	pageSize   = 50
+	noiseLimit = 300
+)
+
+func isNoiseView(r string) bool {
+	return r == "noise" || r == relevance.Unlikely || r == relevance.Unused
+}
+
+// findingsPage lit une page de constats et l'adresse de la suivante ("" : c'est la dernière).
+func (s *Server) findingsPage(r *http.Request, f store.FindingFilter, q url.Values) ([]store.Finding, string, error) {
+	want := f.Limit
+	f.Limit++
+	fs, err := s.Store.Findings(r.Context(), f)
+	if err != nil || len(fs) <= want || isNoiseView(f.Relevance) {
+		return fs[:min(len(fs), want)], "", err
+	}
+	next := url.Values{}
+	for k, v := range q {
+		next[k] = v
+	}
+	next.Set("offset", strconv.Itoa(f.Offset+want))
+	next.Set("rows", "1")
+	return fs[:want], "/findings?" + next.Encode(), nil
+}
+
 type findingsData struct {
 	Filter   store.FindingFilter
 	Findings []store.Finding
+	More     string // adresse de la page suivante
 	Now      time.Time
 }
 
 func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
-	f := filterFrom(r.URL.Query())
-	fs, err := s.Store.Findings(r.Context(), f)
+	key := s.pageKey(r)
+	if s.serveCached(w, r, key) {
+		return
+	}
+	q := r.URL.Query()
+	f := filterFrom(q)
+	fs, more, err := s.findingsPage(r, f, q)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "partials", "findings", findingsData{Filter: f, Findings: fs, Now: time.Now()})
+	d := findingsData{Filter: f, Findings: fs, More: more, Now: time.Now()}
+	if q.Get("rows") == "1" {
+		s.renderCached(w, r, key, "partials", "findingrows", d)
+		return
+	}
+	s.renderCached(w, r, key, "partials", "findings", d)
 }
 
 type targetData struct {
@@ -453,13 +547,19 @@ type targetData struct {
 	Version     string
 	Criticality string
 	OriginSet   string // origine fixée à la main ("" : détection automatique)
+	Topology    store.Topology
 	Target      store.TargetSummary
 	Filter      store.FindingFilter
 	Findings    []store.Finding
+	More        string
 	Now         time.Time
 }
 
 func (s *Server) target(w http.ResponseWriter, r *http.Request) {
+	key := s.pageKey(r)
+	if s.serveCached(w, r, key) {
+		return
+	}
 	t, err := s.Store.TargetSummary(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, err)
@@ -468,7 +568,7 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	q.Set("target", t.ID)
 	f := filterFrom(q)
-	fs, err := s.Store.Findings(r.Context(), f)
+	fs, more, err := s.findingsPage(r, f, q)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -483,7 +583,12 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "target", "layout", targetData{Tab: "projets", Version: s.Version, Criticality: crit, OriginSet: ov, Target: t, Filter: f, Findings: fs, Now: time.Now()})
+	topo, err := s.Store.TopologyOf(r.Context(), t.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.renderCached(w, r, key, "target", "layout", targetData{Tab: "projets", Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Findings: fs, More: more, Now: time.Now()})
 }
 
 type vulnData struct {
@@ -495,10 +600,15 @@ type vulnData struct {
 	Vuln     store.Vuln
 	Filter   store.FindingFilter
 	Findings []store.Finding
+	More     string
 	Now      time.Time
 }
 
 func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
+	key := s.pageKey(r)
+	if s.serveCached(w, r, key) {
+		return
+	}
 	v, err := s.Store.GetVuln(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, err)
@@ -522,7 +632,7 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 			fixed = f.Fixed
 		}
 	}
-	s.render(w, "vuln", "layout", vulnData{Tab: "failles", Version: s.Version, Vuln: v, Filter: f, Findings: fs, Now: time.Now(),
+	s.renderCached(w, r, key, "vuln", "layout", vulnData{Tab: "failles", Version: s.Version, Vuln: v, Filter: f, Findings: fs, Now: time.Now(),
 		Impact: impact.Classify(v.ID, v.Summary, v.Details), Status: impact.Status(v.CVEs, fixed), Affected: aff})
 }
 
@@ -531,6 +641,11 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 var funcs = template.FuncMap{
 	"cell":           cellOf,
 	"originLabel":    store.OriginLabel,
+	"roles":          func() []string { return store.Roles },
+	"outages":        func() []string { return store.Outages },
+	"roleLabel":      store.RoleLabel,
+	"outageLabel":    store.OutageLabel,
+	"stageLabel":     store.StageLabel,
 	"criticalities":  func() []string { return []string{store.CriticalityHigh, store.CriticalityNormal, store.CriticalityLow} },
 	"statusLabel":    store.StatusLabel,
 	"statuses":       func() []string { return store.Statuses },
@@ -541,7 +656,9 @@ var funcs = template.FuncMap{
 		}
 		return "supposé"
 	},
-	"isNoiseView": func(r string) bool { return r == "noise" || r == relevance.Unlikely || r == relevance.Unused },
+	"isNoiseView": isNoiseView,
+	"queryEsc":    url.QueryEscape,
+	"anchor":      anchor,
 	"noiseGroups": noiseGroups,
 	"sub":         func(a, b int) int { return a - b },
 	"lower":       strings.ToLower,
@@ -594,6 +711,18 @@ var funcs = template.FuncMap{
 		}
 		return "#"
 	},
+	"short": func(s string, n int) string {
+		if r := []rune(s); len(r) > n {
+			return string(r[:n]) + "…"
+		}
+		return s
+	},
+	"host": func(u string) string {
+		if p, err := url.Parse(u); err == nil && p.Host != "" {
+			return p.Host
+		}
+		return u
+	},
 	"linkFQDN": func(fqdn string) string {
 		// Coolify stocke une liste séparée par des virgules ; on garde la première.
 		first, _, _ := strings.Cut(fqdn, ",")
@@ -619,6 +748,22 @@ func scanDuration(sc *store.Scan) time.Duration {
 		return 0
 	}
 	return sc.FinishedAt.Sub(sc.StartedAt)
+}
+
+// anchor fait d'un titre un identifiant d'ancre (lettres, chiffres, tirets).
+func anchor(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			if b.Len() > 0 && !strings.HasSuffix(b.String(), "-") {
+				b.WriteByte('-')
+			}
+		}
+	}
+	return strings.TrimSuffix(b.String(), "-")
 }
 
 func ago(t time.Time) string {

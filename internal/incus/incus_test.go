@@ -17,14 +17,17 @@ func TestClientOverUnixSocket(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/1.0/instances", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("project") != "default" {
-			t.Errorf("projet : %q", r.URL.Query().Get("project"))
+		if r.URL.Query().Get("all-projects") != "true" {
+			t.Errorf("tous les projets attendus : %q", r.URL.RawQuery)
 		}
-		w.Write([]byte(`{"metadata":[{"name":"vm1","type":"virtual-machine","status":"Running","architecture":"aarch64",
+		w.Write([]byte(`{"metadata":[{"name":"vm1","project":"lab","type":"virtual-machine","status":"Running","architecture":"aarch64",
 			"state":{"network":{"lo":{"addresses":[{"family":"inet","address":"127.0.0.1","scope":"local"}]},
 			"enp5s0":{"addresses":[{"family":"inet6","address":"fe80::1","scope":"link"},{"family":"inet","address":"10.1.2.3","scope":"global"}]}}}}]}`))
 	})
 	mux.HandleFunc("/1.0/instances/vm1/files", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("project") != "lab" {
+			t.Errorf("projet de l'instance : %q", r.URL.Query().Get("project"))
+		}
 		if r.URL.Query().Get("path") == "/etc/os-release" {
 			w.Write([]byte("ID=debian\n"))
 			return
@@ -38,14 +41,14 @@ func TestClientOverUnixSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	ins, err := c.Instances(context.Background())
-	if err != nil || len(ins) != 1 || !ins[0].Running() || len(ins[0].Addresses) != 1 || ins[0].Addresses[0] != "10.1.2.3" {
+	if err != nil || len(ins) != 1 || !ins[0].Running() || ins[0].Project != "lab" || len(ins[0].Addresses) != 1 || ins[0].Addresses[0] != "10.1.2.3" {
 		t.Fatalf("%+v %v", ins, err)
 	}
-	b, err := c.ReadFile(context.Background(), "vm1", "/etc/os-release")
+	b, err := c.ReadFile(context.Background(), ins[0], "/etc/os-release")
 	if err != nil || string(b) != "ID=debian\n" {
 		t.Fatalf("%q %v", b, err)
 	}
-	if _, err := c.ReadFile(context.Background(), "vm1", "/nope"); err != ErrNotFound {
+	if _, err := c.ReadFile(context.Background(), ins[0], "/nope"); err != ErrNotFound {
 		t.Fatalf("attendu ErrNotFound : %v", err)
 	}
 }

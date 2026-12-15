@@ -21,7 +21,8 @@ var DefaultSockets = []string{"/var/lib/incus/unix.socket", "/run/incus/unix.soc
 
 // Client parle à l'API Incus.
 type Client struct {
-	http    *http.Client
+	http *http.Client
+	// Project restreint au projet Incus donné ; vide : tous les projets.
 	Project string
 }
 
@@ -43,9 +44,6 @@ func New(socket, project string) (*Client, error) {
 	if socket == "" {
 		return nil, fmt.Errorf("socket Incus introuvable (ARGONIS_INCUS_SOCKET)")
 	}
-	if project == "" {
-		project = "default"
-	}
 	return &Client{Project: project, http: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
@@ -56,6 +54,7 @@ func New(socket, project string) (*Client, error) {
 // Instance est une VM ou un conteneur système.
 type Instance struct {
 	Name         string
+	Project      string // projet Incus
 	Type         string // virtual-machine ou container
 	Status       string // Running, Stopped…
 	Architecture string
@@ -70,6 +69,7 @@ func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 	var env struct {
 		Metadata []struct {
 			Name         string `json:"name"`
+			Project      string `json:"project"`
 			Type         string `json:"type"`
 			Status       string `json:"status"`
 			Architecture string `json:"architecture"`
@@ -84,12 +84,21 @@ func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 			} `json:"state"`
 		} `json:"metadata"`
 	}
-	if err := c.get(ctx, "/1.0/instances", url.Values{"recursion": {"2"}, "project": {c.Project}}, &env, nil); err != nil {
+	q := url.Values{"recursion": {"2"}}
+	if c.Project != "" {
+		q.Set("project", c.Project)
+	} else {
+		q.Set("all-projects", "true")
+	}
+	if err := c.get(ctx, "/1.0/instances", q, &env, nil); err != nil {
 		return nil, err
 	}
 	var out []Instance
 	for _, m := range env.Metadata {
-		in := Instance{Name: m.Name, Type: m.Type, Status: m.Status, Architecture: m.Architecture}
+		in := Instance{Name: m.Name, Project: m.Project, Type: m.Type, Status: m.Status, Architecture: m.Architecture}
+		if in.Project == "" {
+			in.Project = c.Project
+		}
 		for _, n := range m.State.Network {
 			for _, a := range n.Addresses {
 				if a.Family == "inet" && a.Scope == "global" {
@@ -106,9 +115,13 @@ func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 var ErrNotFound = fmt.Errorf("fichier absent")
 
 // ReadFile lit un fichier de l'instance (via l'agent pour une VM).
-func (c *Client) ReadFile(ctx context.Context, instance, path string) ([]byte, error) {
+func (c *Client) ReadFile(ctx context.Context, in Instance, path string) ([]byte, error) {
 	var raw []byte
-	err := c.get(ctx, "/1.0/instances/"+url.PathEscape(instance)+"/files", url.Values{"path": {path}, "project": {c.Project}}, nil, &raw)
+	project := in.Project
+	if project == "" {
+		project = "default"
+	}
+	err := c.get(ctx, "/1.0/instances/"+url.PathEscape(in.Name)+"/files", url.Values{"path": {path}, "project": {project}}, nil, &raw)
 	return raw, err
 }
 

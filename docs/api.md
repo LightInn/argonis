@@ -49,12 +49,24 @@ La gravité brute ne dit pas si la faille est atteignable : 36 CVE curl « 9.8 �
 
 Chaque constat ajoute `impact` (`RCE`, `TAKEOVER`, `CLIENT`, `DB`, `LEAK`, `CORRUPTION`, `BLACKOUT` ou `VULN`, heuristique sur le texte de la fiche) et `alert_status` (`alerte` sans CVE, `ouverte` CVE sans correctif, `patchée` correctif publié). Ce sont ceux des messages d'alerte `ARGONIS [score/10] #impact - projet`.
 
+### Projets, cycle de vie, remédiation et veille (v0.5, champs et routes ajoutés)
+Chaque cible de `summary.targets` ajoute `project` (application à laquelle elle appartient : projet Coolify, projet docker compose, application Kubernetes — `app.kubernetes.io/part-of`, Argo CD, Flux, Helm — ou espace de noms ; vide pour l'hôte) et `platform` (`true` pour les composants de la plateforme : Coolify lui-même, espaces de noms système de Kubernetes). Chaque constat ajoute `project`.
+
+`GET /api/v1/findings` accepte `project=` (constats d'un projet) et `offset=` (pagination, avec `limit`). Chaque constat ajoute `stage`, l'étape du cycle de vie : `exposed` (aucune version corrigée publiée), `upstream` (corrigée en amont : l'image est utilisée telle quelle, c'est à son éditeur de livrer le correctif) ou `available` (version corrigée installable par vous). Les étapes `deployed` et `verified` concernent les constats disparus (dashboard), `announced` les pré-annonces.
+
+`GET /api/v1/remediation?target=&vuln=` → `{finding{…}, stage, stage_label, role, outage, remedies[{kind,label,detail,possible,recommended,status}]}`. `kind` : `update` (mettre à jour), `workaround` (contourner, avec le contournement extrait de l'avis s'il en décrit un), `reduce` (réduire l'exposition), `cut` (couper), `postpone` (reporter), `not_affected` (non concerné). `possible` : applicable en l'état ; une seule option est `recommended`. `status` est le statut de suivi à enregistrer si l'on retient l'option. `role` (`proxy`, `app`, `worker`, `database`, `cache`, `infra`) et `outage` (`none`, `minutes`, `hours`, `any`, vide si non déclarée) sont la topologie de la cible, déclarée dans le dashboard (le rôle est deviné d'après l'image à défaut). 404 `not_found` si le constat n'existe pas.
+
+`GET /api/v1/announcements?matched=1&limit=` → `{announcements[{title,link,summary,feed,published,seen_at,matches[]}]}` : entrées des flux de veille (RSS, Atom), les plus récentes d'abord. `matches` liste les paquets ou images de l'inventaire cités ; `matched=1` ne garde que celles-là.
+
+Les scores CVSS absents des avis OSV sont complétés par la base NVD du NIST : `severity` et `score` d'un constat peuvent donc venir du NIST.
+
 ## Réglages (v0.4)
 Tout appareil appairé et connecté peut lire et modifier les réglages du serveur (alertes, connecteurs, analyses, mises à jour) : c'est le même niveau de confiance que le dashboard. Les secrets ne sont jamais renvoyés.
 
 `GET /api/v1/settings` → `{groups[{id,label,help}], fields[{key,group,label,help,kind,options,secret,value,set,source,hosts[]}], test_alert{at,message,pending}, update{version,latest,available,running,error,checked_at,changelog[{tag,date,notes}]}}`
 - `kind` : `text`, `secret`, `bool`, `duration`, `select`, `list`. Le client dessine ses formulaires à partir de `fields` : un nouveau réglage apparaît sans changer l'application.
 - `value` est la valeur effective (texte ; `true`/`false` pour un booléen, `30m` pour une durée), vide pour un secret ; `set` dit si une valeur existe. `source` : `réglage` (modifié par un client) ou `environnement`.
+- Ajoutés en v0.5 : `connectors.nvd` (booléen) et `watch.feeds` (liste d'adresses de flux RSS ou Atom, non secrète).
 - `alerts.webhooks` est une liste de destinations : `hosts[{kind,host,managed,index}]` (jamais l'adresse complète, qui contient un secret). `managed` : fixée par l'environnement du serveur, non modifiable.
 
 `PATCH /api/v1/settings` `{set:{clé:valeur}, clear:[clé], append:{clé:valeur}, drop:{clé:[index]}}` : tout est validé avant d'enregistrer quoi que ce soit ; la réponse est celle du GET. `set` remplace, `clear` revient à la valeur du serveur, `append` ajoute une destination d'alerte (`alerts.webhooks`), `drop` en retire par `index`. Erreur 400 `invalid_request` avec le motif en français. Le collecteur applique les changements sous 10 secondes, sans redémarrage.
@@ -78,7 +90,7 @@ Tout appareil appairé et connecté peut lire et modifier les réglages du serve
 | `revoked` | 403 | appareil révoqué |
 | `expired` | 401 | défi expiré, déjà utilisé ou réponse fausse : redemander un défi |
 | `unauthorized` | 401 | Bearer absent, inconnu ou expiré : refaire le défi |
-| `not_found` | 404 | appareil ou faille inconnus |
+| `not_found` | 404 | appareil, faille ou constat inconnus |
 | `rate_limited` | 429 | plus de 30 requêtes non authentifiées par minute et par adresse (`Retry-After: 60`) |
 | `internal` | 500 | erreur du serveur |
 - Des champs seront ajoutés (kev, epss, priority, status, criticality) : ignorer les champs inconnus.

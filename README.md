@@ -11,7 +11,7 @@ Cette version couvre les étapes 1 et 4 de la feuille de route, plus la partie l
 - **Plusieurs machines**, à la manière de K3s : un **principal** (base, correspondance, dashboard) et des **secondaires** qui inventorient leur machine et l'envoient. Idéal pour un cluster Coolify réparti sur plusieurs VPS.
 - **SQLite** en Go pur, planification interne, aucune dépendance externe à installer.
 
-Pas encore fait : MCP et appairage, KEV et EPSS, alertes par webhook, lockfiles du commit déployé, topologie.
+Pas encore fait : MCP, KEV et EPSS, alertes par webhook, lockfiles du commit déployé, topologie.
 
 ## Fonctionnement
 
@@ -77,6 +77,16 @@ Ouvrez le port 8485 du principal **aux seules adresses IP des secondaires** (par
 Le secondaire envoie un inventaire toutes les heures (`ARGONIS_SCAN_INTERVAL`) ; seules les images nouvelles sont analysées et transmises. Une machine muette depuis plus de trois intervalles est signalée **silencieuse** en haut du dashboard. Le bouton « Analyser maintenant » ne relance que le principal, puisque les secondaires ne reçoivent pas d'ordres.
 
 Mise à jour d'un secondaire : `curl … | sudo sh -s -- secondary` (sans `--join`, l'enregistrement est conservé). `argonis node list` affiche la version de chaque machine.
+
+## Application desktop et appairage
+
+L'application desktop (dossier `desktop/`) lit Argonis à distance sans passer par le dashboard web. L'API qu'elle utilise est décrite dans [docs/api.md](docs/api.md).
+
+- **Activer** : `ARGONIS_API_LISTEN=0.0.0.0:8486` dans `/etc/argonis/argonis.env`, puis `sudo systemctl restart argonis-web`. Ce port peut être ouvert plus largement que celui des secondaires, puisque rien n'y est lisible sans appareil confirmé.
+- **Appairer** : bouton **Appairer un appareil** dans le dashboard (ou `sudo argonis device pair`, qui affiche le QR code dans le terminal). Scannez le QR code ou collez le lien dans l'application. Il sert une seule fois et expire après 10 min.
+- **Confirmer** : l'application et le dashboard affichent le même code à 6 chiffres. S'ils correspondent, cliquez **Confirmer**.
+- **Sécurité** : l'appareil génère sa clé age **post-quantique** (ML-KEM-768 + X25519) et n'envoie que la clé publique. Chaque connexion commence par un défi chiffré pour cette clé, et seul l'appareil peut y répondre. La session dure 15 min, et le certificat du serveur est épinglé dans le QR code. L'API est en **lecture seule** et ne renvoie que des synthèses, jamais les inventaires bruts ni les secrets.
+- **Révoquer** : bouton **Révoquer** du dashboard, `argonis device revoke <id>`, ou « Oublier ce serveur » dans l'application.
 
 ## Installation sur le serveur Coolify
 
@@ -149,7 +159,9 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_NODE_NAME` | nom d'hôte | nom de la machine dans le dashboard |
 | `ARGONIS_INGEST_LISTEN` | vide | réception des secondaires, ex. `0.0.0.0:8485` (principal) |
 | `ARGONIS_PUBLIC_URL` | vide | adresse du lien vue des secondaires, reprise dans la commande d'ajout |
-| `ARGONIS_TLS_DIR` | `/var/lib/argonis/tls` | certificat du lien (principal) |
+| `ARGONIS_TLS_DIR` | `/var/lib/argonis/tls` | certificat du lien et de l'API (principal) |
+| `ARGONIS_API_LISTEN` | vide | API de l'application desktop, ex. `0.0.0.0:8486` (principal) |
+| `ARGONIS_API_URL` | déduite | adresse de l'API mise dans le QR code |
 | `ARGONIS_PRIMARY_URL`, `ARGONIS_PRIMARY_PIN` | écrits par `secondary join` | adresse et empreinte du principal (secondaire) |
 | `ARGONIS_NODE_KEY` | `/var/lib/argonis/node.key` | clé de la machine (secondaire) |
 | `ARGONIS_COOLIFY_URL` | vide | instance Coolify |
@@ -170,6 +182,9 @@ argonis scan                    # une analyse complète immédiate, résumé dan
 argonis token [--ttl 1h]        # jeton et commande pour ajouter des machines
 argonis node list               # machines, dernier envoi, version
 argonis node revoke <nom>       # révoque une machine
+argonis device pair             # QR code d'appairage dans le terminal
+argonis device list             # appareils appairés
+argonis device approve|revoke <id>
 
 # Secondaire
 argonis secondary join --join https://vps1:8485 --token argonis1.… [--name vps2]
@@ -178,7 +193,7 @@ argonis secondary run           # le service argonis-secondary
 argonis version
 ```
 
-Les commandes `token` et `node` lisent d'elles-mêmes `/etc/argonis/argonis.env` ; lancez-les avec `sudo`.
+Les commandes `token`, `node` et `device` lisent d'elles-mêmes `/etc/argonis/argonis.env` ; lancez-les avec `sudo`.
 
 Pour tester sans rien installer : `sudo ARGONIS_DB=./argonis.db ARGONIS_TMP_DIR=/tmp ./argonis scan`.
 
@@ -224,6 +239,7 @@ internal/report/      format de l'inventaire d'une machine
 internal/ingest/      enregistrement d'un inventaire et rattachement à Coolify
 internal/link/        lien secondaire → principal (TLS épinglé, signatures)
 internal/secondary/   mode secondaire
+internal/remote/      API de l'application desktop (appairage, défi age, lecture)
 internal/collector/   orchestration et planification
 internal/web/         dashboard (gabarits, htmx embarqué)
 deploy/               services systemd, configuration, script d'installation

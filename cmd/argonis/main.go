@@ -3,12 +3,14 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -22,9 +24,12 @@ import (
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/osv"
+	"github.com/LightInn/argonis/internal/remote"
 	"github.com/LightInn/argonis/internal/secondary"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/web"
+
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 // version est fixée à la compilation : -ldflags "-X main.version=…".
@@ -39,6 +44,9 @@ Principal :
   argonis token [--ttl 1h]         jeton et commande pour ajouter une machine
   argonis node list                machines enregistrées
   argonis node revoke <nom>        révoque une machine
+  argonis device pair              QR code pour appairer l'application desktop
+  argonis device list              appareils appairés
+  argonis device approve|revoke <id>
 
 Secondaire :
   argonis secondary join --join https://principal:8485 --token argonis1.… [--name nom]
@@ -78,6 +86,9 @@ func main() {
 	case "node":
 		loadEnvFile("/etc/argonis/argonis.env")
 		err = runNode(ctx, args)
+	case "device":
+		loadEnvFile("/etc/argonis/argonis.env")
+		err = runDevice(ctx, args)
 	case "secondary":
 		err = runSecondary(ctx, args)
 	case "version", "--version", "-v":
@@ -194,12 +205,28 @@ func runServe(ctx context.Context) error {
 	}
 
 	join := web.JoinInfo{}
-	var ingestSrv *http.Server
-	if cfg.IngestListen != "" {
-		cert, pin, err := link.LoadOrCreateCert(cfg.TLSDir)
-		if err != nil {
-			return fmt.Errorf("certificat du lien: %w", err)
+	api := web.APIInfo{}
+	var ingestSrv, apiSrv *http.Server
+	var cert tls.Certificate
+	var pin string
+	if cfg.IngestListen != "" || cfg.APIListen != "" {
+		if cert, pin, err = link.LoadOrCreateCert(cfg.TLSDir); err != nil {
+			return fmt.Errorf("certificat TLS: %w", err)
 		}
+	}
+	if cfg.APIListen != "" {
+		api = web.APIInfo{Enabled: true, Pin: pin, URL: apiURL(cfg), Instance: cfg.NodeName}
+		apiSrv = &http.Server{
+			Addr:              cfg.APIListen,
+			Handler:           (&remote.Server{Store: st, Instance: cfg.NodeName, Version: version}).Handler(),
+			TLSConfig:         link.ServerTLS(cert),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+		}
+	}
+	if cfg.IngestListen != "" {
 		join = web.JoinInfo{Enabled: true, Pin: pin, URL: publicURL(cfg)}
 		ingestSrv = &http.Server{
 			Addr:              cfg.IngestListen,
@@ -217,6 +244,7 @@ func runServe(ctx context.Context) error {
 		return err
 	}
 	srv.Join = join
+	srv.API = api
 	hs := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           srv.Handler(),
@@ -225,7 +253,7 @@ func runServe(ctx context.Context) error {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() {
 		slog.Info("dashboard démarré", "adresse", "http://"+cfg.Listen, "version", version)
 		errc <- hs.ListenAndServe()
@@ -234,6 +262,12 @@ func runServe(ctx context.Context) error {
 		go func() {
 			slog.Info("réception des secondaires", "adresse", cfg.IngestListen, "empreinte", join.Pin)
 			errc <- ingestSrv.ListenAndServeTLS("", "")
+		}()
+	}
+	if apiSrv != nil {
+		go func() {
+			slog.Info("API des appareils", "adresse", cfg.APIListen, "empreinte", pin)
+			errc <- apiSrv.ListenAndServeTLS("", "")
 		}()
 	}
 	select {
@@ -246,10 +280,88 @@ func runServe(ctx context.Context) error {
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = hs.Shutdown(sctx)
-	if ingestSrv != nil {
-		_ = ingestSrv.Shutdown(sctx)
+	for _, x := range []*http.Server{ingestSrv, apiSrv} {
+		if x != nil {
+			_ = x.Shutdown(sctx)
+		}
 	}
 	return nil
+}
+
+func apiURL(cfg config.Config) string {
+	if cfg.APIURL != "" {
+		return cfg.APIURL
+	}
+	_, port, err := net.SplitHostPort(cfg.APIListen)
+	if err != nil {
+		port = "8486"
+	}
+	if u, err := url.Parse(cfg.PublicURL); err == nil && u.Hostname() != "" {
+		return "https://" + net.JoinHostPort(u.Hostname(), port)
+	}
+	return "https://ADRESSE-DU-PRINCIPAL:" + port
+}
+
+func runDevice(ctx context.Context, args []string) error {
+	usage := errors.New("usage : argonis device list | argonis device pair | argonis device revoke <id>")
+	if len(args) == 0 {
+		return usage
+	}
+	cfg, st, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	switch args[0] {
+	case "list":
+		ds, err := st.Devices(ctx)
+		if err != nil {
+			return err
+		}
+		for _, d := range ds {
+			key := "post-quantique"
+			if !d.PostQuantum {
+				key = "X25519"
+			}
+			fmt.Printf("%-24s %-30s %-9s %-15s code %s\n", d.ID, d.Name, d.Status, key, d.Verification)
+		}
+		return nil
+	case "pair":
+		if cfg.APIListen == "" {
+			return errors.New("API des appareils désactivée : définissez ARGONIS_API_LISTEN dans /etc/argonis/argonis.env")
+		}
+		pin, err := link.ReadFingerprint(cfg.TLSDir)
+		if err != nil {
+			return fmt.Errorf("certificat introuvable (%v) : démarrez d'abord argonis-web", err)
+		}
+		code, exp, err := st.CreatePairCode(ctx)
+		if err != nil {
+			return err
+		}
+		l := remote.PairLink(apiURL(cfg), pin, code, cfg.NodeName)
+		q, err := qrcode.New(l, qrcode.Low)
+		if err != nil {
+			return err
+		}
+		fmt.Println(q.ToSmallString(false))
+		fmt.Printf("%s\n\nUsage unique, valable jusqu'à %s. Confirmez ensuite l'appareil dans le dashboard ou avec :\n  argonis device approve <id>\n",
+			l, exp.Local().Format("15:04"))
+		return nil
+	case "approve", "revoke":
+		if len(args) != 2 {
+			return usage
+		}
+		status := store.DeviceApproved
+		if args[0] == "revoke" {
+			status = store.DeviceRevoked
+		}
+		if err := st.SetDeviceStatus(ctx, args[1], status); err != nil {
+			return err
+		}
+		fmt.Printf("Appareil %s : %s.\n", args[1], status)
+		return nil
+	}
+	return usage
 }
 
 func publicURL(cfg config.Config) string {

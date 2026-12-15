@@ -27,7 +27,7 @@ import (
 type Client struct {
 	Repo  string // propriétaire/dépôt
 	API   string // https://api.github.com
-	Token string // facultatif ; indispensable tant que le dépôt est privé
+	Token string // facultatif : relève la limite de l'API GitHub (ou donne accès à un fork privé)
 	HTTP  *http.Client
 }
 
@@ -62,8 +62,11 @@ func (c *Client) get(ctx context.Context, url, accept string) (*http.Response, e
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		hint := ""
-		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			hint = " (dépôt privé ? renseignez ARGONIS_GITHUB_TOKEN dans /etc/argonis/collector.env)"
+		switch resp.StatusCode {
+		case http.StatusForbidden, http.StatusTooManyRequests:
+			hint = " (limite de l'API GitHub atteinte ? renseignez ARGONIS_GITHUB_TOKEN dans /etc/argonis/collector.env)"
+		case http.StatusNotFound, http.StatusUnauthorized:
+			hint = " (fork privé ? renseignez ARGONIS_GITHUB_TOKEN dans /etc/argonis/collector.env)"
 		}
 		return nil, fmt.Errorf("GitHub a répondu %s%s", resp.Status, hint)
 	}

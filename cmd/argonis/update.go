@@ -23,8 +23,8 @@ const updateUsage = `Usage :
   sudo argonis update --version v0.3.0   installe cette version précise
   sudo argonis update --force       réinstalle même si la version est déjà la dernière
 
-Le dépôt étant privé, mettez un jeton GitHub (lecture du contenu) dans
-ARGONIS_GITHUB_TOKEN, dans /etc/argonis/collector.env.
+Le dépôt est public : aucun jeton n'est nécessaire. ARGONIS_GITHUB_TOKEN
+(facultatif, dans /etc/argonis/collector.env) relève la limite de l'API GitHub.
 `
 
 func githubToken() string {

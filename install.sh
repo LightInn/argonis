@@ -4,7 +4,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo sh
 #
-# Dépôt privé : ajoutez un jeton GitHub (lecture seule du contenu de ce dépôt) :
+# Fork privé seulement : ajoutez un jeton GitHub (lecture seule du contenu du dépôt) :
 #
 #   curl -fsSL -H "Authorization: Bearer $TOKEN" \
 #     https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo GITHUB_TOKEN="$TOKEN" sh
@@ -60,7 +60,7 @@ else
 	REL="$API/repos/$REPO/releases/tags/$VERSION"
 fi
 fetch "$REL" application/vnd.github+json "$TMP/release.json" ||
-	die "release introuvable ($REL). Dépôt privé ? Passez GITHUB_TOKEN."
+	die "release introuvable ($REL). Fork privé ou limite de l'API atteinte ? Passez GITHUB_TOKEN."
 
 TAG=$(tr ',' '\n' <"$TMP/release.json" | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
 [ -n "$TAG" ] || die "réponse de l'API illisible"

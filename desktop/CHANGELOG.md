@@ -8,6 +8,7 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
+- **macOS :** Argonis s'installe comme une vraie application (`~/Applications/Argonis.app`, trouvable avec Spotlight et le Launchpad) et se met à jour tout seul sur Mac Apple Silicon. `argonis-desktop --install` installe sans fenêtre.
 - **Intrusions :** un onglet (touche `3`, Projets passe en `4`) pour lire les contrôles d'intrusion du serveur : état de chaque machine (dernier passage, coût, contrôles impossibles), signaux du plus grave au moins grave, décision sur un signal (en cours, risque accepté, faux positif, avec justification) et validation de la référence d'une machine après relecture de ce qu'elle contient. Une machine n'est dite propre que si son dernier passage est complet, récent (moins de 36 h) et sans contrôle impossible. Demande un serveur Argonis récent.
 - **Assistant IA :** `argonis_intrusion` lit l'état des contrôles (avec le motif quand une machine ne peut pas être dite propre), `argonis_intrusion_triage` enregistre une décision sur un signal et `argonis_intrusion_validate` valide la référence d'une machine, toujours avec l'accord de l'utilisateur. La validation exige le condensé de la liste relue : si un passage a ajouté un élément depuis, le serveur la refuse et l'assistant doit relire la liste avec vous.
 

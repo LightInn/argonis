@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,6 +90,12 @@ var Fields = []Field{
 		Help: "Un motif par ligne (harbor.exemple.fr/calebasse/*). Les images d'un registre privé sont déjà comptées comme les vôtres, sauf celles des projets de cache ou de miroir (proxy, library, mirror…) : ce réglage ajoute celles que cette règle manque, par exemple le projet library de Harbor quand il contient vos images. ARGONIS_OWN_IMAGES est conservé."},
 	{Key: "host.update_commands", Group: GroupScan, Label: "Mise à jour des machines (commandes)", Kind: List,
 		Help: "Une ligne par machine : nom=commande (ex. infra=./cli.sh host upgrade). * vaut pour toutes. Sert quand vos machines se mettent à jour par Ansible, Terraform ou un script plutôt que par apt à la main."},
+	{Key: "intrusion.interval", Group: GroupScan, Label: "Contrôle d'intrusion : fréquence", Kind: Text,
+		Help: "Par exemple 24h (au moins 1h), ou off pour le couper. Le contrôle cherche des signes d'intrusion sur chaque machine ; il est lent et sobre par conception : un fichier à la fois, à priorité minimale, sans parcourir les disques."},
+	{Key: "intrusion.hour", Group: GroupScan, Label: "Contrôle d'intrusion : heure de lancement", Kind: Text,
+		Help: "Heure creuse (0 à 23, heure du serveur) où le contrôle démarre. S'il manque cette heure, il se rattrape dès que possible."},
+	{Key: "intrusion.alert_min", Group: GroupAlerts, Label: "Contrôle d'intrusion : seuil d'alerte", Kind: Select, Options: []string{"critique", "haute", "moyenne"},
+		Help: "Gravité minimale d'un signal pour envoyer une alerte. Les signaux plus faibles restent visibles dans l'onglet Intrusions."},
 	{Key: "scan.interval", Group: GroupScan, Label: "Inventaire complet", Kind: Duration, Help: "Par exemple 1h, 30m. Au moins 1 minute."},
 	{Key: "scan.match_interval", Group: GroupScan, Label: "Nouvelle corrélation OSV", Kind: Duration, Help: "Sans nouvel inventaire. Au moins 1 minute."},
 
@@ -218,6 +225,26 @@ func Apply(ctx context.Context, st *store.Store, base config.Config, c Change) (
 // Validate contrôle et normalise la valeur d'un champ.
 func Validate(f Field, v string) (string, error) {
 	v = strings.TrimSpace(v)
+	switch f.Key {
+	case "intrusion.interval":
+		if v == "off" {
+			return v, nil
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return "", errors.New("durée illisible (exemples : 24h, 12h) ou off")
+		}
+		if d < time.Hour {
+			return "", errors.New("au moins 1 heure")
+		}
+		return d.String(), nil
+	case "intrusion.hour":
+		h, err := strconv.Atoi(v)
+		if err != nil || h < 0 || h > 23 {
+			return "", errors.New("heure entre 0 et 23")
+		}
+		return strconv.Itoa(h), nil
+	}
 	switch f.Kind {
 	case Bool:
 		switch strings.ToLower(v) {
@@ -330,6 +357,27 @@ func Effective(base config.Config, v Values) (config.Config, error) {
 	}
 	if s, ok := v["origin.own_images"]; ok {
 		c.OwnImages = mergePatterns(base.OwnImages, s)
+	}
+	if s, ok := v["intrusion.interval"]; ok {
+		if s == "off" {
+			c.IntrusionEvery = 0
+		} else {
+			d, err := time.ParseDuration(s)
+			if err != nil || d < time.Hour {
+				return c, fmt.Errorf("intrusion.interval : durée invalide")
+			}
+			c.IntrusionEvery = d
+		}
+	}
+	if s, ok := v["intrusion.hour"]; ok {
+		h, err := strconv.Atoi(s)
+		if err != nil || h < 0 || h > 23 {
+			return c, fmt.Errorf("intrusion.hour : heure invalide")
+		}
+		c.IntrusionHour = h
+	}
+	if s, ok := v["intrusion.alert_min"]; ok {
+		c.IntrusionAlertMin = s
 	}
 	for key, dst := range map[string]*time.Duration{"scan.interval": &c.ScanInterval, "scan.match_interval": &c.MatchInterval} {
 		if s, ok := v[key]; ok {
@@ -467,6 +515,15 @@ func valueOf(key string, c config.Config) string {
 		return c.HostCommands
 	case "origin.own_images":
 		return mergePatterns(c.OwnImages, "")
+	case "intrusion.interval":
+		if c.IntrusionEvery == 0 {
+			return "off"
+		}
+		return c.IntrusionEvery.String()
+	case "intrusion.hour":
+		return strconv.Itoa(c.IntrusionHour)
+	case "intrusion.alert_min":
+		return c.IntrusionAlertMin
 	case "scan.interval":
 		return c.ScanInterval.String()
 	case "scan.match_interval":

@@ -257,3 +257,62 @@ func TestValidateHostCommands(t *testing.T) {
 		}
 	}
 }
+
+func intrusionDefaults() config.Config {
+	return config.Config{IntrusionEvery: 24 * time.Hour, IntrusionHour: 3, IntrusionAlertMin: "haute"}
+}
+
+func TestEffectiveIntrusionDefaults(t *testing.T) {
+	got, err := Effective(intrusionDefaults(), nil)
+	if err != nil || got.IntrusionEvery != 24*time.Hour || got.IntrusionHour != 3 || got.IntrusionAlertMin != "haute" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for k, want := range map[string]string{"intrusion.interval": "24h0m0s", "intrusion.hour": "3", "intrusion.alert_min": "haute"} {
+		if v := valueOf(k, got); v != want {
+			t.Errorf("valueOf(%s) = %q, attendu %q", k, v, want)
+		}
+		if _, ok := Lookup(k); !ok {
+			t.Errorf("%s absent de Fields", k)
+		}
+	}
+}
+
+func TestEffectiveIntrusionOverrides(t *testing.T) {
+	got, err := Effective(intrusionDefaults(), Values{"intrusion.interval": "12h", "intrusion.hour": "23", "intrusion.alert_min": "critique"})
+	if err != nil || got.IntrusionEvery != 12*time.Hour || got.IntrusionHour != 23 || got.IntrusionAlertMin != "critique" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestEffectiveIntrusionOff(t *testing.T) {
+	got, err := Effective(intrusionDefaults(), Values{"intrusion.interval": "off"})
+	if err != nil || got.IntrusionEvery != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if v := valueOf("intrusion.interval", got); v != "off" {
+		t.Fatalf("valueOf = %q", v)
+	}
+}
+
+func TestValidateIntrusion(t *testing.T) {
+	cases := []struct {
+		key, in string
+		ok      bool
+	}{
+		{"intrusion.interval", "off", true}, {"intrusion.interval", "24h", true}, {"intrusion.interval", "1h", true},
+		{"intrusion.interval", "30m", false}, {"intrusion.interval", "abc", false},
+		{"intrusion.hour", "0", true}, {"intrusion.hour", "23", true}, {"intrusion.hour", "24", false},
+		{"intrusion.hour", "-1", false}, {"intrusion.hour", "abc", false},
+		{"intrusion.alert_min", "critique", true}, {"intrusion.alert_min", "haute", true}, {"intrusion.alert_min", "moyenne", true},
+		{"intrusion.alert_min", "urgent", false},
+	}
+	for _, c := range cases {
+		f, ok := Lookup(c.key)
+		if !ok {
+			t.Fatalf("%s absent", c.key)
+		}
+		if _, err := Validate(f, c.in); (err == nil) != c.ok {
+			t.Errorf("Validate(%s, %q) : err = %v, attendu ok=%v", c.key, c.in, err, c.ok)
+		}
+	}
+}

@@ -41,8 +41,12 @@ type Config struct {
 	SelfUpdate    bool          // ARGONIS_SELF_UPDATE : `argonis update` et bouton du dashboard (faux sous Kubernetes)
 	BumpRepos     string        // ARGONIS_BUMP_REPOS : dépôts d'infrastructure à surveiller (nom=url@branche,…)
 	BumpInterval  time.Duration // ARGONIS_BUMP_INTERVAL : 0 = désactivé
-	BumpDir       string        // ARGONIS_BUMP_DIR : où cloner les dépôts
-	AutoUpdate    bool          // ARGONIS_AUTO_UPDATE : installer seul les nouvelles versions
+	// Contrôles d'intrusion (réglages intrusion.*) : lents et sobres par conception.
+	IntrusionEvery    time.Duration // ARGONIS_INTRUSION_INTERVAL : 0 = désactivé
+	IntrusionHour     int           // ARGONIS_INTRUSION_HOUR : heure creuse (0 à 23) de lancement
+	IntrusionAlertMin string        // ARGONIS_INTRUSION_ALERT_MIN : critique, haute ou moyenne
+	BumpDir           string        // ARGONIS_BUMP_DIR : où cloner les dépôts
+	AutoUpdate        bool          // ARGONIS_AUTO_UPDATE : installer seul les nouvelles versions
 
 	// Dashboard (utilisateur sans privilèges)
 	Listen   string // ARGONIS_LISTEN
@@ -123,6 +127,19 @@ func FromEnv() (Config, error) {
 		if c.BumpInterval, err = time.ParseDuration(v); err != nil || c.BumpInterval < time.Minute {
 			return c, fmt.Errorf("ARGONIS_BUMP_INTERVAL: %q (durée d'au moins 1 minute, ou « off »)", v)
 		}
+	}
+	if v := env("ARGONIS_INTRUSION_INTERVAL", "24h"); v != "off" {
+		if c.IntrusionEvery, err = time.ParseDuration(v); err != nil || c.IntrusionEvery < time.Hour {
+			return c, fmt.Errorf("ARGONIS_INTRUSION_INTERVAL: %q (durée d'au moins 1 heure, ou « off »)", v)
+		}
+	}
+	if c.IntrusionHour, err = strconv.Atoi(env("ARGONIS_INTRUSION_HOUR", "3")); err != nil || c.IntrusionHour < 0 || c.IntrusionHour > 23 {
+		return c, fmt.Errorf("ARGONIS_INTRUSION_HOUR: heure entre 0 et 23")
+	}
+	switch c.IntrusionAlertMin = env("ARGONIS_INTRUSION_ALERT_MIN", "haute"); c.IntrusionAlertMin {
+	case "critique", "haute", "moyenne":
+	default:
+		return c, fmt.Errorf("ARGONIS_INTRUSION_ALERT_MIN: %q (critique, haute ou moyenne)", c.IntrusionAlertMin)
 	}
 	c.IncusSocket, c.IncusProject = os.Getenv("ARGONIS_INCUS_SOCKET"), env("ARGONIS_INCUS_PROJECT", "")
 	inc := env("ARGONIS_INCUS", "auto")

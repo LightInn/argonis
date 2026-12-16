@@ -6,7 +6,7 @@
 //! même TLS épinglé. Rien n'est exposé sur le réseau, il n'y a ni port ni jeton à configurer.
 //! `argonis-desktop mcp install` l'inscrit auprès de Claude (`setup.rs`).
 //!
-//! Tout est en lecture, sauf `argonis_triage`, `argonis_intrusion_triage` et `argonis_intrusion_validate`, qui enregistrent une
+//! Tout est en lecture, sauf `argonis_settings_update` (réglages du serveur, validés par lui), `argonis_triage`, `argonis_intrusion_triage` et `argonis_intrusion_validate`, qui enregistrent une
 //! décision de suivi exactement comme le dashboard (historique gardé côté serveur). Valider la
 //! référence d'une machine (`argonis_intrusion_validate`) engage autant : elle exige le condensé de
 //! la liste relue, que le serveur refuse (409) si un passage y a ajouté un élément depuis.
@@ -200,6 +200,18 @@ fn tools() -> Vec<Tool> {
             read_only: true,
         },
         Tool {
+            name: "argonis_settings_update",
+            title: "Modifier les réglages du serveur",
+            description: "Modifie les réglages du serveur Argonis, comme la page Paramètres (appliqués sans redémarrage, validés avant d'être enregistrés : rien n'est écrit si une valeur est refusée). set : {clé: valeur} avec les clés vues dans argonis_settings. Une liste (connectors.repos, connectors.repo_map, origin.own_images, watch.feeds…) se donne en texte, une ligne par élément, et REMPLACE la liste entière : relisez la liste avec argonis_settings et renvoyez-la complète. Dépôts : connectors.repos, une ligne « nom=https://github.com/org/depot.git@branche » ou « github:organisation/* » ; connectors.github_token, jeton GitHub en lecture seule (secret : jamais relu, jamais affiché, ne le répétez pas) ; connectors.repo_map, lignes « dépôt:préfixe=motif » ; connectors.pr_interval (1h, 5m au moins, off). clear : clés à remettre à la valeur du serveur. test_connector : demande le test des dépôts (résultat sous une dizaine de secondes dans connector_test d'argonis_settings). À n'utiliser qu'avec l'accord de l'utilisateur ; ne passez jamais un secret que l'utilisateur ne vous a pas donné dans cette conversation.",
+            props: json!({
+                "set": {"type": "object", "description": "réglages à enregistrer : clé → valeur (texte ; une ligne par élément pour une liste)", "additionalProperties": {"type": "string"}},
+                "clear": {"type": "array", "items": {"type": "string"}, "description": "clés à remettre à la valeur du serveur"},
+                "test_connector": s("boolean", "demander le test du connecteur de dépôts après l'enregistrement"),
+            }),
+            required: &[],
+            read_only: false,
+        },
+        Tool {
             name: "argonis_triage",
             title: "Enregistrer une décision",
             description: "Change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. À n'utiliser qu'avec l'accord de l'utilisateur.",
@@ -250,6 +262,19 @@ fn tools() -> Vec<Tool> {
             read_only: false,
         },
     ]
+}
+
+/// Les formulaires sont pour une interface : l'assistant n'a besoin que des valeurs.
+fn brief_settings(v: &mut Value) {
+    if let Some(fields) = v.get_mut("fields").and_then(Value::as_array_mut) {
+        for f in fields.iter_mut() {
+            if let Some(o) = f.as_object_mut() {
+                o.retain(|k, _| {
+                    matches!(k.as_str(), "key" | "group" | "label" | "value" | "set" | "source" | "secret" | "hosts")
+                });
+            }
+        }
+    }
 }
 
 fn tool_json(t: &Tool) -> Value {
@@ -474,20 +499,53 @@ impl Hub {
             }
             "argonis_settings" => {
                 let mut v = self.read(server, &["api", "v1", "settings"], &[])?;
-                // Les formulaires sont pour une interface : l'assistant n'a besoin que des valeurs
-                if let Some(fields) = v.get_mut("fields").and_then(Value::as_array_mut) {
-                    for f in fields.iter_mut() {
-                        if let Some(o) = f.as_object_mut() {
-                            o.retain(|k, _| {
-                                matches!(
-                                    k.as_str(),
-                                    "key" | "group" | "label" | "value" | "set" | "source" | "secret" | "hosts"
-                                )
-                            });
+                brief_settings(&mut v);
+                Ok(v)
+            }
+            "argonis_settings_update" => {
+                let set = args.get("set").and_then(Value::as_object).cloned().unwrap_or_default();
+                let clear: Vec<Value> = args.get("clear").and_then(Value::as_array).cloned().unwrap_or_default();
+                let test = flag("test_connector") == Some(true);
+                if set.is_empty() && clear.is_empty() && !test {
+                    return Err("set, clear ou test_connector est requis".into());
+                }
+                if let Some((k, _)) = set.iter().find(|(_, v)| !v.is_string()) {
+                    return Err(format!("{k} : la valeur doit être du texte (une ligne par élément pour une liste)"));
+                }
+                if clear.iter().any(|k| !k.is_string()) {
+                    return Err("clear : une liste de clés (texte)".into());
+                }
+                let p = self.pick(server)?;
+                let (label, c) = self.conn(server)?;
+                let mut out = json!({"server": label});
+                if !set.is_empty() || !clear.is_empty() {
+                    match c.patch_json(&["api", "v1", "settings"], &json!({"set": set, "clear": clear})) {
+                        Ok(mut v) => {
+                            brief_settings(&mut v);
+                            out["settings"] = v;
                         }
+                        Err(e @ Error::Api { status: 404 | 405, .. }) => {
+                            return Err(format!(
+                                "{} : ce serveur Argonis ne sait pas encore modifier ses réglages ; mettez-le à jour.",
+                                explain(&p, &e)
+                            ));
+                        }
+                        Err(e) => return Err(explain(&p, &e)),
                     }
                 }
-                Ok(v)
+                if test {
+                    match c.post_json(&["api", "v1", "settings", "test-connector"], &json!({})) {
+                        Ok(v) => out["connector_test_requested"] = v,
+                        Err(e @ Error::Api { status: 404 | 405, .. }) => {
+                            return Err(format!(
+                                "{} : ce serveur n'a pas le test du connecteur de dépôts (v0.6.0 au moins) ; mettez-le à jour.",
+                                explain(&p, &e)
+                            ));
+                        }
+                        Err(e) => return Err(explain(&p, &e)),
+                    }
+                }
+                Ok(out)
             }
             "argonis_triage" => {
                 let (t, v, st) = (text("target"), text("vuln"), text("status"));
@@ -883,11 +941,34 @@ mod tests {
         assert_eq!(out[0]["result"]["protocolVersion"], "2025-06-18");
         assert!(out[0]["result"]["instructions"].as_str().unwrap().contains("argonis_summary"));
         let tools = out[1]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), 15);
         let triage = tools.iter().find(|t| t["name"] == "argonis_triage").unwrap();
         assert_eq!(triage["annotations"]["readOnlyHint"], false);
         assert!(triage["inputSchema"]["properties"]["server"].is_object());
         assert_eq!(out[2]["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn settings_update_writes_and_never_echoes_a_secret() {
+        let out = session(&[
+            call(1, "argonis_settings_update", json!({})),
+            call(2, "argonis_settings_update", json!({"set": {"connectors.repos": 3}})),
+            call(
+                3,
+                "argonis_settings_update",
+                json!({"set": {"connectors.repos": "infra=https://github.com/o/infra.git@main", "connectors.github_token": "ghp_SECRET-TOKEN"}, "test_connector": true}),
+            ),
+            call(4, "argonis_settings_update", json!({"set": {"connectors.pr_interval": "10s"}})),
+        ]);
+        assert_eq!(out[0]["result"]["isError"], true, "sans rien à faire : refusé");
+        assert_eq!(out[1]["result"]["isError"], true, "valeur non textuelle : refusée");
+        let ok = result(&out[2]);
+        assert_eq!(ok["connector_test_requested"]["requested"], true);
+        let fields = ok["settings"]["fields"].as_array().unwrap();
+        assert!(fields.iter().any(|f| f["key"] == "connectors.repos"));
+        assert!(!out[2].to_string().contains("ghp_SECRET-TOKEN"), "le secret ne revient jamais");
+        assert_eq!(out[3]["result"]["isError"], true, "le refus du serveur est remonté");
+        assert!(out[3].to_string().contains("au moins 5 minutes"));
     }
 
     #[test]

@@ -508,7 +508,7 @@ Pour que le collecteur surveille vos dépôts en continu : `ARGONIS_BUMP_REPOS="
 
 ### Connecter vos dépôts (et les PR de Renovate)
 
-Argonis ne devine pas vos dépôts : on les lui donne, depuis **Paramètres → Connecteurs**, l'application desktop ou l'assistant MCP (`argonis_settings`) : ce sont des réglages comme les autres, appliqués sans redémarrage.
+Argonis ne devine pas vos dépôts : on les lui donne, depuis **Paramètres → Connecteurs**, l'application desktop ou l'assistant MCP (`argonis_settings` pour lire, `argonis_settings_update` pour écrire) : ce sont des réglages comme les autres, appliqués sans redémarrage.
 
 | Réglage | Rôle |
 | --- | --- |

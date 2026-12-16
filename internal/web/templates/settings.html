@@ -14,7 +14,7 @@
 
 {{if eq .Section "alerts"}}{{template "alerts" .}}
 {{else if eq .Section "connectors"}}{{template "connectors" .}}
-{{else if eq .Section "scan"}}{{template "fieldform" .}}
+{{else if eq .Section "scan"}}{{template "scanpanel" .}}
 {{else if eq .Section "cluster"}}{{template "cluster" .}}
 {{else if eq .Section "updates"}}{{template "updates" .}}{{end}}
 </div>{{end}}
@@ -24,7 +24,7 @@
   <div class="control">
   {{if eq .Kind "bool"}}<input type="hidden" name="{{.Key}}" value="false"><input id="f-{{.Key}}" type="checkbox" name="{{.Key}}" value="true"{{if eq .Value "true"}} checked{{end}}>
   {{else if eq .Kind "select"}}<select id="f-{{.Key}}" name="{{.Key}}">{{$v := .Value}}{{range .Options}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
-  {{else if eq .Kind "secret"}}<input id="f-{{.Key}}" type="password" name="{{.Key}}" autocomplete="new-password" placeholder="{{if .Set}}défini : laisser vide pour ne pas changer{{else}}non défini{{end}}">
+  {{else if eq .Kind "secret"}}<input id="f-{{.Key}}" type="password" name="{{.Key}}" autocomplete="new-password" placeholder="{{if .Set}}laisser vide pour le conserver{{else}}coller le jeton ici{{end}}">{{if .Set}}<span class="pill ok-pill">défini</span>{{else}}<span class="pill">non défini</span>{{end}}
   {{else}}<input id="f-{{.Key}}" type="text" name="{{.Key}}" value="{{.Value}}" autocomplete="off" spellcheck="false">{{end}}
   {{if eq .Source "réglage"}}<label class="reset"><input type="checkbox" name="reset" value="{{.Key}}"> valeur du serveur</label>{{end}}
   </div>
@@ -34,9 +34,23 @@
 
 {{define "fieldform"}}{{if .Fields}}<form class="settings-form" hx-post="/parametres" hx-target="#settings-panel" hx-swap="outerHTML">
   <input type="hidden" name="group" value="{{.Section}}">
-  {{range .Fields}}{{template "field" .}}{{end}}
+  {{range .Fields}}{{if ne .Kind "list"}}{{template "field" .}}{{end}}{{end}}
   <button class="btn">Enregistrer</button>
 </form>{{end}}{{end}}
+
+{{define "listeditor"}}{{if .Key}}<section class="list-card">
+  <h3>{{.Label}}</h3>
+  <p class="muted small">{{.Help}}</p>
+  {{if .Items}}<ul class="items">{{range $i, $it := .Items}}<li><code>{{$it}}</code>
+    {{if $.Removable}}<form class="inline" hx-post="/parametres/liste/drop" hx-target="#settings-panel" hx-swap="outerHTML"><input type="hidden" name="key" value="{{$.Key}}"><input type="hidden" name="index" value="{{$i}}"><button class="btn secondary btn-small" aria-label="Retirer {{$it}}">Retirer</button></form>{{end}}</li>{{end}}</ul>
+  {{if not .Removable}}<p class="muted small">Défini par l'environnement du serveur. En ajouter un ici le remplace par votre liste.</p>{{end}}
+  {{else}}<p class="empty">Aucun élément pour l'instant.</p>{{end}}
+  <form class="inline-add" hx-post="/parametres/liste/add" hx-target="#settings-panel" hx-swap="outerHTML">
+    <input type="hidden" name="key" value="{{.Key}}">
+    <input type="text" name="value" placeholder="{{.Example}}" autocomplete="off" spellcheck="false" aria-label="{{.Label}} : nouvel élément">
+    <button class="btn">Ajouter</button>
+  </form>
+</section>{{end}}{{end}}
 
 {{define "alerts"}}
 <h2>Destinations</h2>
@@ -79,22 +93,44 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{end}}
 
 {{define "connectors"}}
-{{template "fieldform" .}}
-<h2>Dépôts d'infrastructure</h2>
+<h2>GitHub et Renovate</h2>
+<p class="muted">Connectez les dépôts qui décrivent votre infrastructure (manifestes, Helm, Flux). Argonis y retrouve le fichier à modifier pour chaque mise à jour et relie les pull requests ouvertes par Renovate.</p>
+<h3 class="step">1. Jeton GitHub</h3>
+{{template "fieldform" (.Pick "connectors.github_token")}}
+<h3 class="step">2. Dépôts</h3>
+{{template "listeditor" (.List "connectors.repos")}}
+<details class="adv"><summary>Réglages avancés : rattachement aux cibles, fréquence</summary>
+{{template "listeditor" (.List "connectors.repo_map")}}
+{{template "fieldform" (.Pick "connectors.pr_interval")}}
+</details>
+<h3 class="step">3. Vérifier</h3>
 <form class="inline" hx-post="/parametres/connecteur/test" hx-target="#settings-panel" hx-swap="outerHTML">
   <button class="btn secondary">Tester le connecteur</button>
   {{if .ConnTest.Pending}}<span class="muted small">test en cours…</span>{{else if not .ConnTest.At.IsZero}}<span class="small {{if .ConnTest.OK}}ok-text{{else}}err-text{{end}}">Dernier test {{ago .ConnTest.At}} : {{.ConnTest.Message}}{{if .ConnTest.PRs}} · {{.ConnTest.PRs}} PR de Renovate{{end}}</span>{{end}}
 </form>
 {{if .PRSync.Message}}<p class="small err-text">Lecture des PR en échec : {{.PRSync.Message}}{{if .PRSync.At}} (dernière lecture complète : {{.PRSync.At}}){{end}}</p>{{else if .PRSync.At}}<p class="muted small">PR lues le {{.PRSync.At}}.</p>{{end}}
-{{if .ConnTest.Repos}}<ul class="hooks">
+{{if .ConnTest.Repos}}<ul class="items">
 {{range .ConnTest.Repos}}<li><b>{{.Name}}</b> <span class="small {{if .OK}}ok-text{{else}}err-text{{end}}">{{.Message}}</span></li>{{end}}
 </ul>{{end}}
-<h2>État des sources</h2>
+
+<h2>Sources de sécurité</h2>
+{{template "fieldform" (.Pick "connectors.osv_url" "connectors.kev" "connectors.epss" "connectors.nvd" "connectors.coolify_url" "connectors.coolify_token")}}
+
+<h2>Veille</h2>
+{{template "listeditor" (.List "watch.feeds")}}
+<h3 class="step">État des sources</h3>
 <table class="targets"><thead><tr><th>Source</th><th>Dernière mise à jour</th><th>Entrées</th><th>État</th></tr></thead><tbody>
 {{range $name := feedNames}}{{$f := index $.Feeds $name}}<tr><td>{{upper $name}}</td>
   <td>{{if $f.FetchedAt.IsZero}}jamais{{else}}{{ago $f.FetchedAt}}{{end}}</td><td>{{$f.Count}}</td>
   <td>{{if $f.Error}}<span class="err-text small">{{$f.Error}}</span>{{else}}ok{{end}}</td></tr>{{end}}
 </tbody></table>
+{{end}}
+
+{{define "scanpanel"}}
+{{template "fieldform" .}}
+<h2>Origine des images et mises à jour des machines</h2>
+{{template "listeditor" (.List "origin.own_images")}}
+{{template "listeditor" (.List "host.update_commands")}}
 {{end}}
 
 {{define "cluster"}}

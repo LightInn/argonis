@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/LightInn/argonis/internal/impact"
@@ -147,6 +148,92 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.settingsPanel(w, r, group, "Réglages enregistrés. Le collecteur les applique dans les 10 secondes, sans redémarrage.", nil)
+}
+
+// subForm est un sous-ensemble des champs d'un onglet, enregistré par son propre formulaire.
+type subForm struct {
+	Section string
+	Fields  []settings.Current
+}
+
+// Pick extrait quelques champs scalaires de l'onglet, dans l'ordre demandé.
+func (d settingsData) Pick(keys ...string) subForm {
+	out := subForm{Section: d.Section}
+	for _, k := range keys {
+		for _, c := range d.Fields {
+			if c.Key == k {
+				out.Fields = append(out.Fields, c)
+			}
+		}
+	}
+	return out
+}
+
+// listView est une liste (dépôts, règles, flux…) présentée élément par élément.
+type listView struct {
+	settings.Current
+	Items     []string
+	Removable bool // enregistrée ici : on peut en retirer un élément ; sinon elle vient de l'environnement du serveur
+}
+
+// List présente un champ de type liste de l'onglet.
+func (d settingsData) List(key string) listView {
+	for _, c := range d.Fields {
+		if c.Key == key {
+			v := listView{Current: c, Removable: c.Source == "réglage"}
+			for _, l := range strings.Split(c.Value, "\n") {
+				if l = strings.TrimSpace(l); l != "" {
+					v.Items = append(v.Items, l)
+				}
+			}
+			return v
+		}
+	}
+	return listView{}
+}
+
+// listAction ajoute un élément à une liste, ou en retire un (hors destinations d'alerte, qui ont leur circuit).
+func (s *Server) listAction(w http.ResponseWriter, r *http.Request) {
+	if !guard(w, r) {
+		return
+	}
+	key := r.PostForm.Get("key")
+	f, ok := settings.Lookup(key)
+	if !ok || f.Kind != settings.List || f.Secret {
+		http.Error(w, "liste inconnue", http.StatusBadRequest)
+		return
+	}
+	var ch settings.Change
+	var done string
+	switch r.PathValue("action") {
+	case "add":
+		v := strings.TrimSpace(r.PostForm.Get("value"))
+		if v == "" {
+			s.settingsPanel(w, r, f.Group, "", errString("Saisissez une valeur à ajouter."))
+			return
+		}
+		ch.Append = map[string]string{key: v}
+		done = "Élément ajouté."
+		if key == "connectors.repos" {
+			done = "Dépôt ajouté. « Tester le connecteur » vérifie l'accès et compte les PR de Renovate."
+		}
+	case "drop":
+		i, err := strconv.Atoi(r.PostForm.Get("index"))
+		if err != nil || i < 0 {
+			http.Error(w, "position invalide", http.StatusBadRequest)
+			return
+		}
+		ch.Drop = map[string][]int{key: {i}}
+		done = "Élément retiré."
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := settings.Save(r.Context(), s.Store, s.Fallback, ch); err != nil {
+		s.settingsPanel(w, r, f.Group, "", err)
+		return
+	}
+	s.settingsPanel(w, r, f.Group, done, nil)
 }
 
 // webhookAction ajoute ou retire une destination d'alerte, ou demande un message d'essai.

@@ -67,6 +67,7 @@ type Field struct {
 	Options []string `json:"options,omitempty"`
 	Secret  bool     `json:"secret,omitempty"` // la valeur est masquée en lecture (Secret ou List d'adresses)
 	Default string   `json:"default,omitempty"`
+	Example string   `json:"example,omitempty"` // exemple de saisie, pour l'interface
 }
 
 // Fields liste tous les réglages.
@@ -82,9 +83,9 @@ var Fields = []Field{
 	{Key: "connectors.coolify_token", Group: GroupConnectors, Label: "Coolify : jeton d'API", Kind: Secret, Secret: true, Help: "Jeton en lecture seule."},
 	{Key: "connectors.github_token", Group: GroupConnectors, Label: "GitHub : jeton (lecture)", Kind: Secret, Secret: true,
 		Help: "Jeton en lecture seule : contenus et pull requests. Sert à cloner vos dépôts d'infrastructure et à lister les PR de Renovate. Ouvrir une PR depuis Argonis garde son jeton d'écriture à part (ARGONIS_GITHUB_TOKEN)."},
-	{Key: "connectors.repos", Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List,
+	{Key: "connectors.repos", Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List, Example: "infra=https://github.com/organisation/infra.git@main",
 		Help: "Une ligne par dépôt : nom=https://github.com/org/depot.git@branche, ou github:org/* pour tous les dépôts non archivés d'une organisation. Argonis y retrouve le fichier qui déclare chaque image ou chart, et les PR de Renovate. Ne mettez pas le jeton dans l'adresse."},
-	{Key: "connectors.repo_map", Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List,
+	{Key: "connectors.repo_map", Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List, Example: "fluxcd-calebasse:apps/overlays/prod/=*prod*",
 		Help: "Une ligne par règle : dépôt:préfixe-de-chemin=motif (ex. fluxcd-calebasse:apps/overlays/prod/=*prod*). Limite une déclaration aux cibles dont le nom correspond au motif, quand deux clusters partagent une image. Sans règle, Argonis rattache par la release Flux puis par le dossier de cluster."},
 	{Key: "connectors.pr_interval", Group: GroupConnectors, Label: "PR Renovate : fréquence", Kind: Text,
 		Help: "Fréquence de lecture des PR des dépôts (au moins 5m, ex. 1h) ; off pour la couper."},
@@ -92,12 +93,12 @@ var Fields = []Field{
 	{Key: "connectors.kev", Group: GroupConnectors, Label: "Catalogue KEV (CISA)", Kind: Bool, Help: "Failles activement exploitées."},
 	{Key: "connectors.epss", Group: GroupConnectors, Label: "Scores EPSS", Kind: Bool, Help: "Probabilité d'exploitation à 30 jours."},
 	{Key: "connectors.nvd", Group: GroupConnectors, Label: "Scores NVD (NIST)", Kind: Bool, Help: "Sévérité CVSS des failles dont l'avis OSV n'a pas encore de score."},
-	{Key: "watch.feeds", Group: GroupConnectors, Label: "Veille : flux RSS ou Atom", Kind: List,
+	{Key: "watch.feeds", Group: GroupConnectors, Label: "Veille : flux RSS ou Atom", Kind: List, Example: "https://www.openwall.com/lists/oss-security/feed/",
 		Help: "Une adresse par ligne (bulletins d'éditeurs, listes de diffusion publiées en flux comme oss-security). Les annonces qui citent un paquet ou une image installés sont signalées avant OSV."},
 
-	{Key: "origin.own_images", Group: GroupScan, Label: "Images développées par vous", Kind: List,
+	{Key: "origin.own_images", Group: GroupScan, Label: "Images développées par vous", Kind: List, Example: "harbor.exemple.fr/calebasse/*",
 		Help: "Un motif par ligne (harbor.exemple.fr/calebasse/*). Les images d'un registre privé sont déjà comptées comme les vôtres, sauf celles des projets de cache ou de miroir (proxy, library, mirror…) : ce réglage ajoute celles que cette règle manque, par exemple le projet library de Harbor quand il contient vos images. ARGONIS_OWN_IMAGES est conservé."},
-	{Key: "host.update_commands", Group: GroupScan, Label: "Mise à jour des machines (commandes)", Kind: List,
+	{Key: "host.update_commands", Group: GroupScan, Label: "Mise à jour des machines (commandes)", Kind: List, Example: "infra=./cli.sh host upgrade",
 		Help: "Une ligne par machine : nom=commande (ex. infra=./cli.sh host upgrade). * vaut pour toutes. Sert quand vos machines se mettent à jour par Ansible, Terraform ou un script plutôt que par apt à la main."},
 	{Key: "intrusion.interval", Group: GroupScan, Label: "Contrôle d'intrusion : fréquence", Kind: Text,
 		Help: "Par exemple 24h (au moins 1h), ou off pour le couper. Le contrôle cherche des signes d'intrusion sur chaque machine ; il est lent et sobre par conception : un fichier à la fois, à priorité minimale, sans parcourir les disques."},

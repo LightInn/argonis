@@ -150,3 +150,64 @@ func TestConnectorTestDepositsRequest(t *testing.T) {
 		}
 	}
 }
+
+// Les listes (dépôts, règles, flux…) s'éditent élément par élément : ajouter, retirer. Avant, le
+// formulaire les ignorait en silence et l'écran redevenait vide au clic sur « Enregistrer ».
+func TestSettingsListEditor(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "0.6.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	load := func() settings.Values { v, _ := settings.Load(context.Background(), st); return v }
+	const repo = "infra=https://github.com/rhyzom-io/infra.git@main"
+
+	if w := post(t, h, "/parametres/liste/add", url.Values{"key": {"connectors.repos"}, "value": {repo}}, false); w.Code != http.StatusForbidden {
+		t.Fatalf("sans htmx : %d", w.Code)
+	}
+	w := post(t, h, "/parametres/liste/add", url.Values{"key": {"connectors.repos"}, "value": {repo}}, true)
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, "Dépôt ajouté") || !strings.Contains(body, "rhyzom-io/infra.git") {
+		t.Fatalf("ajout : %d %s", w.Code, body)
+	}
+	if load()["connectors.repos"] != repo {
+		t.Errorf("stocké : %q", load()["connectors.repos"])
+	}
+	// Plus de champ d'une ligne pour une liste.
+	for _, k := range []string{"connectors.repos", "connectors.repo_map", "watch.feeds"} {
+		if strings.Contains(body, `name="`+k+`" `) && strings.Contains(body, `type="text" name="`+k+`"`) {
+			t.Errorf("%s est encore un champ texte simple", k)
+		}
+	}
+
+	// Une valeur invalide est refusée avec une explication, rien n'est enregistré.
+	w = post(t, h, "/parametres/liste/add", url.Values{"key": {"connectors.repos"}, "value": {"pas un dépôt"}}, true)
+	if !strings.Contains(w.Body.String(), "notice bad") || load()["connectors.repos"] != repo {
+		t.Errorf("valeur invalide : %s / %q", w.Body.String(), load()["connectors.repos"])
+	}
+	// Les secrets (destinations d'alerte) gardent leur circuit dédié ; une clé inconnue est refusée.
+	for _, k := range []string{"alerts.webhooks", "connectors.nope", "scan.interval"} {
+		if w = post(t, h, "/parametres/liste/add", url.Values{"key": {k}, "value": {"x"}}, true); w.Code != http.StatusBadRequest {
+			t.Errorf("%s : %d", k, w.Code)
+		}
+	}
+
+	post(t, h, "/parametres/liste/add", url.Values{"key": {"connectors.repos"}, "value": {"calebasse=https://github.com/rhyzom-io/calebasse.git@main"}}, true)
+	w = post(t, h, "/parametres/liste/drop", url.Values{"key": {"connectors.repos"}, "index": {"0"}}, true)
+	if strings.Contains(w.Body.String(), "rhyzom-io/infra.git") || load()["connectors.repos"] != "calebasse=https://github.com/rhyzom-io/calebasse.git@main" {
+		t.Errorf("retrait : %q", load()["connectors.repos"])
+	}
+
+	// Le jeton s'enregistre depuis son formulaire et n'est jamais réaffiché.
+	w = post(t, h, "/parametres", url.Values{"group": {"connectors"}, "connectors.github_token": {"ghp_TOP-SECRET-TOKEN"}}, true)
+	if !strings.Contains(w.Body.String(), "Réglages enregistrés") || strings.Contains(w.Body.String(), "ghp_TOP-SECRET-TOKEN") {
+		t.Errorf("jeton : %s", w.Body.String())
+	}
+	if load()["connectors.github_token"] != "ghp_TOP-SECRET-TOKEN" {
+		t.Error("jeton non enregistré")
+	}
+	if _, b, _ := get(t, h, "GET", "/parametres?tab=connectors", nil); strings.Contains(b, "ghp_TOP-SECRET-TOKEN") || !strings.Contains(b, "calebasse") {
+		t.Error("la page doit montrer les dépôts et jamais le jeton")
+	}
+}

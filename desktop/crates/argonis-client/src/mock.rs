@@ -354,6 +354,33 @@ impl MockServer {
                 }
                 (200, json!(Findings { findings: out }))
             }
+            ("PATCH", ["api", "v1", "settings"]) => {
+                if session_device.is_none() {
+                    return err(401, "unauthorized", "session absente ou expirée");
+                }
+                let Ok(req) = serde_json::from_slice::<Value>(body) else {
+                    return err(400, "invalid_request", "requête invalide");
+                };
+                let mut fields = Vec::new();
+                for (k, v) in req.get("set").and_then(Value::as_object).cloned().unwrap_or_default() {
+                    if k == "connectors.pr_interval" && v.as_str() == Some("10s") {
+                        return err(400, "invalid_request", "PR Renovate : fréquence : au moins 5 minutes");
+                    }
+                    // Un secret n'est jamais renvoyé : seulement « défini ».
+                    if k.ends_with("_token") {
+                        fields.push(json!({"key": k, "secret": true, "set": true}));
+                    } else {
+                        fields.push(json!({"key": k, "value": v, "set": true, "source": "réglage"}));
+                    }
+                }
+                (200, json!({"fields": fields, "connector_test": {"ok": false, "prs": 0, "repos": []}}))
+            }
+            ("POST", ["api", "v1", "settings", "test-connector"]) => {
+                if session_device.is_none() {
+                    return err(401, "unauthorized", "session absente ou expirée");
+                }
+                (202, json!({"requested": true}))
+            }
             ("POST", ["api", "v1", "triage"]) => {
                 if session_device.is_none() {
                     return err(401, "unauthorized", "session absente ou expirée");

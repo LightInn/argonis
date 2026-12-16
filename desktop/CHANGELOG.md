@@ -9,6 +9,8 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 
 ### Added
 
+- **Assistant IA :** `argonis_settings_update` modifie les réglages du serveur (dépôts, jeton GitHub, fréquences…) et peut lancer le test du connecteur de dépôts. Le serveur valide avant d'écrire et un jeton n'est jamais renvoyé.
+
 ### Changed
 
 ### Fixed

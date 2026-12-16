@@ -39,6 +39,7 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 | **Cycle de vie et remédiation** | Chaque faille a son étape (exposé, corrigé en amont, installable, déployé, vérifié) et ses options : mettre à jour, contourner, réduire l'exposition, couper, reporter, non concerné, selon la topologie déclarée. |
 | **Veille** | Pré-annonces des flux RSS / Atom rapprochées de l'inventaire, avis sans CVE, scores NVD pour les avis qui n'en ont pas ; alerte si une machine se tait. |
 | **Incus** | VM et conteneurs Incus de tous les projets, et les clusters k3s qu'ils portent. |
+| **Intrusions** | Une fois par jour, chaque machine (l'hôte et ses VM Incus) est lue pour y chercher des signes d'une intrusion déjà en place : compte ou clé SSH ajoutés, tâche planifiée suspecte, port ou connexion inhabituels. Sobre et lent par conception. |
 | **Mises à jour** | Surveille les nouvelles versions de vos images, charts et modules (à la Renovate). |
 | **Interfaces** | Dashboard web, [application desktop](desktop/README.md), [API](docs/api.md), serveur MCP pour un assistant IA. |
 
@@ -47,7 +48,7 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 - [Fonctionnement](#fonctionnement) · [Plusieurs machines](#plusieurs-machines-cluster-coolify) · [Application desktop](#application-desktop-et-appairage)
 - [Installation](#installation-sur-le-serveur-coolify) · [Kubernetes, Flux, Terraform, Ansible](#kubernetes-k3s-flux-terraform-ansible) · [Configuration](#configuration) · [Commandes](#commandes)
 - [Priorisation et alertes](#priorisation-et-alertes) · [Paramètres modifiables](#paramètres-modifiables-depuis-le-dashboard-et-lapplication) · [Suivi](#suivre-les-failles) · [Pertinence](#pertinence--réduire-le-bruit)
-- [Cycle de vie et remédiation](#cycle-de-vie-et-options-de-remédiation) · [Veille](#veille--pré-annonces-avis-sans-cve-machines-silencieuses) · [Incus](#hôte-incus-vm-et-k3s-dans-les-vm) · [Performances](#performances)
+- [Cycle de vie et remédiation](#cycle-de-vie-et-options-de-remédiation) · [Veille](#veille--pré-annonces-avis-sans-cve-machines-silencieuses) · [Incus](#hôte-incus-vm-et-k3s-dans-les-vm) · [Intrusions](#détecter-une-intrusion) · [Performances](#performances)
 - [Assistant IA (MCP)](#assistant-ia-mcp) · [Versions à suivre](#suivre-les-nouvelles-versions-à-la-renovate) · [Développement](#développement)
 
 ## Documentation
@@ -226,6 +227,9 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_INCUS_SOCKET` | `/var/lib/incus/unix.socket` | socket de l'API Incus |
 | `ARGONIS_INCUS_PROJECT` | vide | projet Incus à inventorier ; vide : tous |
 | `ARGONIS_HOST_ROOT` | `/` | racine du système à inventorier |
+| `ARGONIS_INTRUSION_INTERVAL` | `24h` | fréquence du contrôle d'intrusion (au moins `1h`) ; `off` pour le couper |
+| `ARGONIS_INTRUSION_HOUR` | `3` | heure creuse de lancement (0 à 23, heure du serveur) |
+| `ARGONIS_INTRUSION_ALERT_MIN` | `haute` | gravité minimale d'un signal pour envoyer une alerte : `critique`, `haute`, `moyenne` |
 | `ARGONIS_TMP_DIR` | `/var/lib/argonis/tmp` | export temporaire des images (prévoir la taille de la plus grosse image) |
 | `ARGONIS_OSV_URL` | `https://api.osv.dev` | API OSV |
 | `ARGONIS_DEBUG` | vide | journaux détaillés, y compris ceux de SCALIBR |
@@ -501,6 +505,36 @@ Les versions fixes sont réécrites ligne à ligne (une ligne modifiée entre-te
 Le **même trousseau sert au téléchargement des images à inventorier** : `imagePullSecrets` du pod, identifiants vus sur d'autres pods, `registries.yaml` de k3s ou RKE2, puis `~/.docker/config.json`. Avec k3s, les nœuds tirent leurs images avec `registries.yaml` et les pods n'ont aucun `imagePullSecrets` : c'est ce fichier qu'Argonis lit. Sur un hôte Incus, le collecteur le lit **dans la VM** (par l'API Incus, comme le kubeconfig) ; installé sur le nœud lui-même, il lit le fichier local. Aucun secret à recopier. Deux messages à connaître : « refus d'accès de <registre> » (aucun des identifiants ci-dessus n'est accepté : créez un compte robot en pull sur le projet), et « image absente du registre » (le condensat exécuté n'existe plus et le tag non plus : image retirée, nettoyée par le registre ou chargée à la main). Quand seul le condensat a disparu, Argonis analyse le tag actuel, qui peut différer de l'image exécutée (une ligne d'avertissement dans le journal). Une API Kubernetes lente (VM chargée) est interrogée par pages de 100 pods, avec un réessai sur délai dépassé.
 
 Pour que le collecteur surveille vos dépôts en continu : `ARGONIS_BUMP_REPOS="gitops=https://github.com/moi/gitops.git@main"` (ou un chemin local), `ARGONIS_BUMP_INTERVAL=24h` (`off` pour désactiver) et, pour un dépôt privé, `ARGONIS_GITHUB_TOKEN`.
+
+## Détecter une intrusion
+
+Rien d'autre ne cherche un attaquant **déjà présent** : Argonis lit les failles, pas les traces. Une fois par jour (à 03:00 par défaut), le collecteur lit chaque machine, l'hôte et ses instances Incus démarrées, et y cherche des signes d'intrusion. L'onglet **Intrusions** du dashboard, l'application desktop (`GET /api/v1/intrusion`) et l'outil MCP `argonis_intrusion` montrent le résultat.
+
+**Ce qui est regardé** (des fichiers connus, jamais un parcours des disques) :
+
+| Contrôle | Règle absolue (toujours anormal) | Suivi des changements |
+| --- | --- | --- |
+| comptes | un second compte root (UID 0), un compte sans mot de passe, un compte de service avec un mot de passe ou un shell de connexion | liste des comptes et des groupes |
+| `/etc/ld.so.preload` | non vide (technique de rootkit) | |
+| clés SSH | une clé autorisée pour un compte de service | empreintes des clés de chaque `authorized_keys`, commande forcée signalée |
+| tâches planifiées, unités systemd | une ligne qui lance un fichier de `/tmp`, `/var/tmp`, `/dev/shm` ou d'un dossier caché | cron, `cron.d`, `cron.*`, unités et minuteurs |
+| démarrage et accès | | `rc.local`, `sshd_config`, `pam.d`, `profile.d`, `ld.so.conf*`, `sudoers`, `sudoers.d` |
+| ports | | ports TCP et UDP en écoute (`/proc/net`) |
+| connexions SSH | une connexion de root par mot de passe | qui se connecte, et d'où (fin de `auth.log`) |
+
+**Le premier passage dresse l'état de la machine**, il ne juge pas. Ce qu'il a trouvé s'affiche comme *référence à valider* : relisez-le, puis validez. Après, tout écart (nouveau compte, nouvelle clé, nouveau port, fichier modifié, élément disparu) devient un signal ; vous le classez *en cours*, *risque accepté* (il entre alors dans la référence) ou *faux positif*. **Tant que la référence n'est pas validée, seules les règles absolues alertent** : un implant déjà présent le premier jour ne passe donc pas inaperçu. Les alertes ont le format `ARGONIS [!] #INTRUSION - machine`, seuil réglable (`intrusion.alert_min`).
+
+**Un contrôle qui n'a pas pu lire ses fichiers n'est jamais « propre »** : il est signalé *impossible* avec son motif (machine arrêtée, journal d'authentification absent ou trop gros, droits). Un passage qui dépasse son temps est marqué *incomplet* et reprend là où il s'est arrêté.
+
+**Il ne gêne pas les applications.** Le contrôle est lent à dessein : une machine à la fois, un fichier à la fois, au plus 50 fichiers et 5 Mio par seconde, 1 Mio par fichier, fin des journaux seulement, priorité CPU minimale du fil sous Linux, 10 minutes au plus par machine, heure creuse. Un fichier dont la taille et la date n'ont pas changé n'est pas relu. Chaque passage note ce qu'il a coûté (durée, fichiers, octets, CPU), affiché dans l'onglet. `intrusion.interval` à `off` le coupe.
+
+### Ce que ce contrôle ne voit pas
+
+- Il lit des fichiers : un attaquant qui a pris **root** sur une machine peut les falsifier. Il peut aussi remettre à l'identique la taille et la date d'un fichier modifié, et ce fichier ne sera alors pas relu. Un contrôle fait depuis l'hôte n'est pas une preuve contre un attaquant qui contrôle l'hôte.
+- Il ne vérifie pas encore l'intégrité des programmes (`dpkg --verify`), les processus en cours, les fichiers SUID ni les modules du noyau : c'est l'étape suivante, plus coûteuse, qui devra être répartie sur plusieurs jours.
+- Il ne regarde ni les conteneurs ni les pods : pour cela, Falco et CrowdSec, quand ils tournent déjà dans vos clusters.
+- Il ne bloque rien et ne nettoie rien : il alerte, la réponse est à vous.
+- Dans un cluster Kubernetes, le collecteur ne contrôle pas son propre conteneur ; il contrôle les instances Incus qu'il peut lire.
 
 ## Performances
 

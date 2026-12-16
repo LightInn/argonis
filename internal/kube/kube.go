@@ -10,8 +10,10 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -28,6 +30,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/LightInn/argonis/internal/docker"
@@ -56,6 +59,7 @@ type Client struct {
 
 type pull struct {
 	ref       string
+	tagRef    string // « dépôt:tag » de l'image demandée ; vide si elle n'est donnée que par condensat
 	namespace string
 	secrets   []string
 }
@@ -315,7 +319,7 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 				continue
 			}
 			seen[nm] = true
-			pulls[digest] = pull{ref: pullRef(st.id, ct.Image), namespace: ns, secrets: secrets}
+			pulls[digest] = pull{ref: pullRef(st.id, ct.Image), tagRef: tagRefOf(ct.Image), namespace: ns, secrets: secrets}
 			labels := projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations)
 			labels[WorkloadLabel] = workloadKind(p.Metadata) + "/" + wl
 			labels[ContainerLabel] = ct.Name
@@ -448,18 +452,31 @@ func exposure(svcs []struct {
 	return out
 }
 
-// SaveImage télécharge l'image (par son condensat) depuis son registre et l'écrit en
-// archive tar dans dir, comme le ferait « docker save ».
-func (c *Client) SaveImage(ctx context.Context, imageID, dir string) (string, error) {
-	c.mu.Lock()
-	p, ok := c.pulls[imageID]
-	c.mu.Unlock()
-	if !ok {
-		return "", fmt.Errorf("image %s inconnue du cluster", imageID)
+// ErrImageMissing : ni le condensat exécuté ni le tag de l'image ne sont dans le registre.
+var ErrImageMissing = errors.New("image absente du registre")
+
+// tagRefOf renvoie « dépôt:tag » quand l'image se désigne par un tag, « » sinon (condensat
+// seul, ou pas de tag : « localhost:5000/app » ne porte qu'un port).
+func tagRefOf(image string) string {
+	if strings.Contains(image, "@") {
+		return ""
 	}
-	ref, err := name.ParseReference(p.ref)
+	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
+		return image
+	}
+	return ""
+}
+
+func notFound(err error) bool {
+	var te *transport.Error
+	return errors.As(err, &te) && te.StatusCode == http.StatusNotFound
+}
+
+// fetch télécharge l'image désignée par refStr, avec les identifiants du pod.
+func (c *Client) fetch(ctx context.Context, refStr string, p pull) (v1.Image, name.Reference, error) {
+	ref, err := name.ParseReference(refStr)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	arch := c.Arch
 	if arch == "" {
@@ -468,6 +485,33 @@ func (c *Client) SaveImage(ctx context.Context, imageID, dir string) (string, er
 	img, err := remote.Image(ref, remote.WithContext(ctx),
 		remote.WithAuthFromKeychain(c.keychain(ctx, p)),
 		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: arch}))
+	return img, ref, err
+}
+
+// SaveImage télécharge l'image (par son condensat) depuis son registre et l'écrit en
+// archive tar dans dir, comme le ferait « docker save ». Si le condensat n'existe plus
+// (tag repoussé, nettoyage du registre), elle retombe sur le tag : l'image analysée peut
+// alors différer de celle qui tourne.
+func (c *Client) SaveImage(ctx context.Context, imageID, dir string) (string, error) {
+	c.mu.Lock()
+	p, ok := c.pulls[imageID]
+	c.mu.Unlock()
+	if !ok {
+		return "", fmt.Errorf("image %s inconnue du cluster", imageID)
+	}
+	img, ref, err := c.fetch(ctx, p.ref, p)
+	if err != nil && notFound(err) {
+		if p.tagRef == "" {
+			return "", fmt.Errorf("%w : %s (retirée du registre, nettoyée ou chargée à la main) : %v", ErrImageMissing, p.ref, err)
+		}
+		slog.Warn("condensat absent du registre, analyse du tag actuel, qui peut différer de l'image exécutée", "image", p.ref, "tag", p.tagRef)
+		var terr error
+		img, ref, terr = c.fetch(ctx, p.tagRef, p)
+		if terr != nil && notFound(terr) {
+			return "", fmt.Errorf("%w : %s (retirée du registre, nettoyée ou chargée à la main) : %v", ErrImageMissing, p.ref, err)
+		}
+		err = terr
+	}
 	if err != nil {
 		return "", fmt.Errorf("téléchargement de %s : %w", p.ref, err)
 	}

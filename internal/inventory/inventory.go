@@ -88,10 +88,18 @@ func ScanHost(ctx context.Context, root string) ([]Package, error) {
 
 // ScanImageTarball inventorie une image enregistrée par `docker save`.
 func ScanImageTarball(ctx context.Context, tarPath string) ([]Package, error) {
-	img, err := image.FromTarball(tarPath, image.DefaultConfig())
+	v1img, err := openFastImage(tarPath)
 	if err != nil {
 		return nil, err
 	}
+	img, err := image.FromV1Image(v1img, image.DefaultConfig())
+	if err != nil {
+		return nil, err
+	}
+	return scanImage(ctx, img)
+}
+
+func scanImage(ctx context.Context, img *image.Image) ([]Package, error) {
 	defer func() { _ = img.CleanUp() }()
 
 	capab := &plugin.Capabilities{

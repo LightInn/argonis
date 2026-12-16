@@ -19,6 +19,7 @@ import (
 func newInventorier(cfg config.Config) (collector.Inventorier, func(), error) {
 	iv := collector.Inventorier{HostRoot: cfg.HostRoot, TmpDir: cfg.TmpDir}
 	cleanup := func() {}
+	useTmpDir(cfg.TmpDir)
 	iv.OwnImages = splitList(cfg.OwnImages)
 	if cfg.Kubernetes {
 		k, err := kube.InCluster()

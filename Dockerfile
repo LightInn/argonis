@@ -1,6 +1,8 @@
 # Image d'Argonis pour Kubernetes (collecteur + dashboard dans la même image).
 #   docker build --build-arg VERSION=v0.3.0 -t ghcr.io/lightinn/argonis:v0.3.0 .
-FROM golang:1.27 AS build
+# Compilation sur l'architecture du runner (Go cross-compile) : sans --platform, la
+# variante arm64 était compilée sous émulation QEMU, environ 20 min de CI.
+FROM --platform=$BUILDPLATFORM golang:1.27 AS build
 ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./

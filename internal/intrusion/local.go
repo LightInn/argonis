@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // LocalReader lit les fichiers de la machine où tourne le collecteur. Root (vide : /) permet de
@@ -30,6 +31,29 @@ func mapErr(err error) error {
 	return err
 }
 
+// openRegular ouvre sans jamais bloquer (O_NONBLOCK : une FIFO posée par n'importe quel
+// utilisateur ferait attendre l'ouverture pour toujours) et ne rend qu'un fichier normal.
+func openRegular(p string) (*os.File, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	switch {
+	case fi.IsDir():
+		f.Close()
+		return nil, ErrIsDir
+	case !fi.Mode().IsRegular():
+		f.Close()
+		return nil, ErrNotRegular
+	}
+	return f, nil
+}
+
 func (l LocalReader) Stat(_ context.Context, path string) (FileInfo, error) {
 	p, err := l.resolve(path)
 	if err != nil {
@@ -48,14 +72,11 @@ func (l LocalReader) Read(_ context.Context, path string, max int64) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(p)
+	f, err := openRegular(p)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, err
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err == nil && fi.IsDir() {
-		return nil, ErrIsDir
-	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
@@ -71,9 +92,9 @@ func (l LocalReader) Tail(_ context.Context, path string, max int64) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(p)
+	f, err := openRegular(p)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()

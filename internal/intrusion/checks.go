@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 )
 
@@ -30,7 +29,9 @@ func trunc(s string, n int) string {
 }
 
 // skippable : le fichier n'existe pas (ou c'est un dossier) : ce n'est pas une erreur.
-func skippable(err error) bool { return errors.Is(err, ErrNotExist) || errors.Is(err, ErrIsDir) }
+func skippable(err error) bool {
+	return errors.Is(err, ErrNotExist) || errors.Is(err, ErrIsDir) || errors.Is(err, ErrNotRegular)
+}
 
 // listDir liste un dossier plat ; un dossier absent donne une liste vide.
 func listDir(ctx context.Context, e *Env, dir string) ([]string, error) {
@@ -98,13 +99,52 @@ func readHashed(ctx context.Context, e *Env, path string) (data []byte, fp strin
 	return b, sha(b), true, nil
 }
 
+// Commandes qui en lancent une autre : on regarde alors le programme réellement lancé.
 var (
-	tmpExec    = regexp.MustCompile("(?:^|[\\s;|&(=`'\"])/(?:tmp|var/tmp|dev/shm)/")
-	hiddenExec = regexp.MustCompile(`/\.[^./\s'"][^/\s'"]*/`)
+	wrapperCmds     = map[string]bool{"sudo": true, "nice": true, "ionice": true, "nohup": true, "env": true, "exec": true, "setsid": true, "timeout": true}
+	interpreterCmds = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true, "python": true, "python2": true, "python3": true, "perl": true, "ruby": true, "php": true, "node": true}
+	// Dossiers cachés usuels et légitimes (environnements virtuels, gestionnaires de versions).
+	benignHidden = map[string]bool{".venv": true, ".local": true, ".cargo": true, ".nvm": true, ".rbenv": true, ".pyenv": true, ".config": true, ".npm": true, ".bun": true, ".deno": true, ".asdf": true}
 )
 
-// suspiciousExecPath : la ligne lance quelque chose depuis un dossier temporaire ou caché.
-func suspiciousExecPath(s string) bool { return tmpExec.MatchString(s) || hiddenExec.MatchString(s) }
+func baseName(p string) string { return p[strings.LastIndex(p, "/")+1:] }
+
+// execWord rend le programme que lance la commande : on saute les affectations (VAR=x), les
+// enveloppes (nohup, nice…) et les interpréteurs avec leurs options (sh -c, python -u…).
+func execWord(cmd string) string {
+	wrapped := false
+	for _, t := range strings.Fields(cmd) {
+		t = strings.Trim(t, "\"'`(")
+		switch {
+		case t == "":
+		case !strings.HasPrefix(t, "/") && strings.Contains(t, "="):
+		case wrapped && strings.HasPrefix(t, "-"):
+		case wrapperCmds[baseName(t)] || interpreterCmds[baseName(t)]:
+			wrapped = true
+		default:
+			return t
+		}
+	}
+	return ""
+}
+
+// suspiciousCommand : la commande lance un programme situé dans un dossier temporaire ou caché.
+// Seul le programme compte, pas ses arguments (find /tmp -delete, --bind unix:/tmp/x.sock).
+func suspiciousCommand(cmd string) bool {
+	w := execWord(cmd)
+	for _, pre := range []string{"/tmp/", "/var/tmp/", "/dev/shm/"} {
+		if strings.HasPrefix(w, pre) {
+			return true
+		}
+	}
+	parts := strings.Split(w, "/")
+	for i := 1; i < len(parts)-1; i++ { // dossiers seulement, pas le fichier lui-même
+		if c := parts[i]; len(c) > 1 && c[0] == '.' && c != ".." && !benignHidden[c] {
+			return true
+		}
+	}
+	return false
+}
 
 // CheckSudoers suit /etc/sudoers et /etc/sudoers.d.
 var CheckSudoers = Check{ID: "sudoers", Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {

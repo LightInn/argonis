@@ -98,3 +98,24 @@ func TestSSHLogUsesTailWhenAvailable(t *testing.T) {
 		t.Fatalf("%d octets lus, plafond %d", b, MaxTail)
 	}
 }
+
+func TestPortsSkipEphemeralNoise(t *testing.T) {
+	f := map[string]string{
+		"/proc/net/tcp": procHeader +
+			"   0: 0100007F:9C40 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1 0\n" +
+			"   1: 00000000:9C40 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 2 1 0\n",
+		"/proc/net/udp": procHeader +
+			"   0: 00000000:B000 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 3 2 0\n",
+	}
+	got := strings.Join(sorted(keys(mustRun(t, CheckPorts, f))), ",")
+	if got != "tcp:0.0.0.0:40000" {
+		t.Fatalf("keys = %s (un port TCP ouvert à tous reste suivi ; boucle locale éphémère et UDP éphémère non)", got)
+	}
+}
+
+func TestPortsEmptyProcIsUnreadable(t *testing.T) {
+	_, err, _ := runCheck(t, CheckPorts, map[string]string{"/proc/net/tcp": "", "/proc/net/udp": ""})
+	if !isUnreadable(err) {
+		t.Fatalf("un /proc/net vide n'est pas « aucun port » : err = %v", err)
+	}
+}

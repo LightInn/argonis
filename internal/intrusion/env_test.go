@@ -3,6 +3,7 @@ package intrusion
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -80,5 +81,15 @@ func TestEnvListOneLevel(t *testing.T) {
 	got, err := e.List(context.Background(), "/etc/cron.d")
 	if err != nil || strings.Join(got, ",") != "a,b,sub" {
 		t.Fatalf("got=%v err=%v", got, err)
+	}
+}
+
+func TestEnvListRefusesHugeDirectory(t *testing.T) {
+	files := map[string]string{}
+	for i := 0; i <= MaxEntries; i++ {
+		files["/etc/cron.d/f"+strconv.Itoa(i)] = "x"
+	}
+	if _, err := NewEnv(NewMemReader(files), nil, nil).List(context.Background(), "/etc/cron.d"); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v", err)
 	}
 }

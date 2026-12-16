@@ -71,16 +71,49 @@ func TestCronSuspiciousPathRule(t *testing.T) {
 	}
 }
 
-func TestSuspiciousExecPath(t *testing.T) {
-	for _, s := range []string{"/tmp/x", "sh -c /var/tmp/a", "x;/dev/shm/b", "/home/u/.cache/.x/run", "bash -c '/tmp/y'"} {
-		if !suspiciousExecPath(s) {
-			t.Errorf("%q devrait être suspect", s)
+func TestSuspiciousCommand(t *testing.T) {
+	for _, c := range []string{"/tmp/x", "sh -c /var/tmp/a", "/dev/shm/b", "/home/u/.cache/.x/run", "bash /tmp/y", "nohup /tmp/z &", "FOO=1 /tmp/w"} {
+		if !suspiciousCommand(c) {
+			t.Errorf("%q devrait être suspect", c)
 		}
 	}
-	for _, s := range []string{"/usr/bin/backup --out /var/backups", "run-parts /etc/cron.hourly", "/opt/app/start.sh", "echo hello > /var/log/x.log", "/usr/bin/foo --conf=/home/u/.bashrc"} {
-		if suspiciousExecPath(s) {
-			t.Errorf("%q ne devrait pas être suspect", s)
+	for _, c := range []string{
+		"find /tmp/ -type f -mtime +7 -delete",
+		"/srv/app/.venv/bin/gunicorn --bind unix:/tmp/app.sock",
+		"/usr/bin/backup --out /var/backups", "run-parts /etc/cron.hourly", "/opt/app/start.sh",
+		"echo hello > /tmp/x.log", "/usr/bin/foo --conf=/home/u/.bashrc", "cd /tmp && ./x",
+	} {
+		if suspiciousCommand(c) {
+			t.Errorf("%q ne devrait pas être suspect", c)
 		}
+	}
+}
+
+func TestCronOnlyTheCommandCounts(t *testing.T) {
+	f := with(healthy(), map[string]string{
+		"/etc/cron.d/clean":              "0 0 * * * root find /tmp/ -type f -mtime +7 -delete\n",
+		"/etc/cron.daily/tidy":           "#!/bin/sh\nfind /tmp -mtime +3 -delete\n",
+		"/etc/cron.daily/evil":           "#!/bin/sh\n/tmp/.x/run\n",
+		"/var/spool/cron/crontabs/alice": "SHELL=/bin/sh\n* * * * * /dev/shm/miner\n",
+		"/etc/cron.d/reboot":             "@reboot root /var/tmp/.k/boot\n",
+	})
+	obs := mustRun(t, CheckCron, f)
+	for _, k := range []string{"cronexec:/etc/cron.daily/evil", "cronexec:/var/spool/cron/crontabs/alice", "cronexec:/etc/cron.d/reboot"} {
+		if find(obs, k) == nil {
+			t.Errorf("règle manquante %s : %v", k, keys(obs))
+		}
+	}
+	for _, k := range []string{"cronexec:/etc/cron.d/clean", "cronexec:/etc/cron.daily/tidy"} {
+		if find(obs, k) != nil {
+			t.Errorf("faux positif %s", k)
+		}
+	}
+}
+
+func TestSystemdVenvAndSocketAreFine(t *testing.T) {
+	f := with(healthy(), map[string]string{"/etc/systemd/system/app.service": "[Service]\nExecStart=/srv/app/.venv/bin/gunicorn --bind unix:/tmp/app.sock\n"})
+	if find(mustRun(t, CheckSystemd, f), "unitexec:app.service") != nil {
+		t.Fatal("faux positif : l'environnement virtuel et la socket ne sont pas l'exécutable")
 	}
 }
 

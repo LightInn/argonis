@@ -75,6 +75,9 @@ var (
 	ErrTooLarge    = errors.New("fichier trop gros")
 	ErrUnsupported = errors.New("opération non prise en charge")
 	ErrIsDir       = errors.New("c'est un dossier")
+	// ErrNotRegular : ni fichier ni dossier (FIFO, périphérique…) : on n'y touche pas, une
+	// ouverture pourrait bloquer pour toujours.
+	ErrNotRegular = errors.New("ce n'est pas un fichier normal")
 	// ErrUnreadable : un fichier requis manque ou est illisible. Le contrôle est « impossible »,
 	// jamais « propre ».
 	ErrUnreadable = errors.New("contrôle impossible")

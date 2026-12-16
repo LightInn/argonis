@@ -135,3 +135,23 @@ func LastTest(ctx context.Context, st *store.Store) TestResult {
 func RequestTest(ctx context.Context, st *store.Store) error {
 	return st.SetMeta(ctx, store.MetaNotifyTest, time.Now().UTC().Format(time.RFC3339))
 }
+
+// RequestConnectorTest demande au collecteur de tester le connecteur de dépôts.
+func RequestConnectorTest(ctx context.Context, st *store.Store) error {
+	return st.SetMeta(ctx, store.MetaConnTest, time.Now().UTC().Format(time.RFC3339))
+}
+
+// LastConnectorTest lit le résultat du dernier test du connecteur (Pending : en attente).
+func LastConnectorTest(ctx context.Context, st *store.Store) store.ConnectorTest {
+	r := store.ConnectorTest{Repos: []store.ConnectorRepo{}}
+	if raw, _ := st.Meta(ctx, store.MetaConnTestRes); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &r)
+		if r.Repos == nil {
+			r.Repos = []store.ConnectorRepo{}
+		}
+	}
+	if req, _ := st.Meta(ctx, store.MetaConnTest); req != "" {
+		r.Pending = true
+	}
+	return r
+}

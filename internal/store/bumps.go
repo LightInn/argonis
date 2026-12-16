@@ -42,6 +42,8 @@ const (
 	MetaBumpMessage   = "bump_message"
 	MetaPRSyncedAt    = "pr_synced_at"
 	MetaPRMessage     = "pr_message"
+	MetaConnTest      = "connector_test_request"
+	MetaConnTestRes   = "connector_test_result"
 	MetaRepoCount     = "repo_count" // nombre de dépôts connectés, publié par le collecteur
 )
 
@@ -172,4 +174,21 @@ func (s *Store) RunningImages(ctx context.Context) ([]string, error) {
 		out = append(out, im)
 	}
 	return out, rows.Err()
+}
+
+// ConnectorTest est le résultat du test du connecteur de dépôts (jamais de jeton dedans).
+type ConnectorTest struct {
+	At      time.Time       `json:"at"`
+	OK      bool            `json:"ok"`
+	Message string          `json:"message"`
+	Repos   []ConnectorRepo `json:"repos"`
+	PRs     int             `json:"prs"` // PR de Renovate vues
+	Pending bool            `json:"pending,omitempty"`
+}
+
+// ConnectorRepo : le résultat pour un dépôt.
+type ConnectorRepo struct {
+	Name    string `json:"name"`
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
 }

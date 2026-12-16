@@ -118,3 +118,35 @@ func TestOverviewAndFindingsByNewness(t *testing.T) {
 		t.Error("since=0 ne filtre pas")
 	}
 }
+
+func TestConnectorTestDepositsRequest(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "0.6.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	ctx := context.Background()
+	if w := post(t, h, "/parametres/connecteur/test", url.Values{}, false); w.Code != http.StatusForbidden {
+		t.Fatalf("sans htmx : %d", w.Code)
+	}
+	if req, _ := st.Meta(ctx, store.MetaConnTest); req != "" {
+		t.Fatal("rien ne doit être demandé sans l'en-tête htmx")
+	}
+	w := post(t, h, "/parametres/connecteur/test", url.Values{}, true)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Test du connecteur demandé") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if req, _ := st.Meta(ctx, store.MetaConnTest); req == "" {
+		t.Fatal("test non demandé")
+	}
+	// Le collecteur a pris la demande ; le résultat s'affiche par dépôt.
+	_, _ = st.TakeMeta(ctx, store.MetaConnTest)
+	_ = st.SetMeta(ctx, store.MetaConnTestRes, `{"at":"2026-12-16T10:00:00Z","ok":false,"message":"au moins un dépôt n'est pas lisible","repos":[{"name":"infra","ok":true,"message":"o/infra lisible"},{"name":"prive","ok":false,"message":"dépôt introuvable ou jeton sans accès (404)"}],"prs":3}`)
+	_, body, _ := get(t, h, "GET", "/parametres?tab=connectors", nil)
+	for _, want := range []string{"infra", "prive", "dépôt introuvable ou jeton sans accès", "3 PR"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("la page doit afficher %q", want)
+		}
+	}
+}

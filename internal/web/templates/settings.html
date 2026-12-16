@@ -80,6 +80,14 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 
 {{define "connectors"}}
 {{template "fieldform" .}}
+<h2>Dépôts d'infrastructure</h2>
+<form class="inline" hx-post="/parametres/connecteur/test" hx-target="#settings-panel" hx-swap="outerHTML">
+  <button class="btn secondary">Tester le connecteur</button>
+  {{if .ConnTest.Pending}}<span class="muted small">test en cours…</span>{{else if not .ConnTest.At.IsZero}}<span class="small {{if .ConnTest.OK}}ok-text{{else}}err-text{{end}}">Dernier test {{ago .ConnTest.At}} : {{.ConnTest.Message}}{{if .ConnTest.PRs}} · {{.ConnTest.PRs}} PR de Renovate{{end}}</span>{{end}}
+</form>
+{{if .ConnTest.Repos}}<ul class="hooks">
+{{range .ConnTest.Repos}}<li><b>{{.Name}}</b> <span class="small {{if .OK}}ok-text{{else}}err-text{{end}}">{{.Message}}</span></li>{{end}}
+</ul>{{end}}
 <h2>État des sources</h2>
 <table class="targets"><thead><tr><th>Source</th><th>Dernière mise à jour</th><th>Entrées</th><th>État</th></tr></thead><tbody>
 {{range $name := feedNames}}{{$f := index $.Feeds $name}}<tr><td>{{upper $name}}</td>

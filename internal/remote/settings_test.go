@@ -152,3 +152,42 @@ func TestSummaryOverviewFields(t *testing.T) {
 		t.Errorf("impact : %s %s", f.Impact, f.AlertStatus)
 	}
 }
+
+func TestConnectorTestAPI(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if code, _ := e.call("POST", "/api/v1/settings/test-connector", "", nil); code != 401 {
+		t.Fatalf("sans session : %d", code)
+	}
+	tok := e.session()
+	if code, _ := e.call("POST", "/api/v1/settings/test-connector", tok, nil); code != 202 {
+		t.Fatalf("test : %d", code)
+	}
+	if req, _ := e.st.Meta(ctx, store.MetaConnTest); req == "" {
+		t.Fatal("test non demandé")
+	}
+	_ = e.st.SetMeta(ctx, store.MetaConnTestRes, `{"at":"2026-12-16T10:00:00Z","ok":true,"message":"ok","repos":[{"name":"infra","ok":true,"message":"lisible"}],"prs":2}`)
+	_, out := e.call("GET", "/api/v1/settings", tok, nil)
+	ct, ok := out["connector_test"].(map[string]any)
+	if !ok || ct["ok"] != true || ct["prs"].(float64) != 2 || len(ct["repos"].([]any)) != 1 || ct["pending"] != true {
+		t.Fatalf("connector_test : %v", out["connector_test"])
+	}
+}
+
+func TestSettingsAPINeverExposesGitHubToken(t *testing.T) {
+	e := setup(t)
+	tok := e.session()
+	code, out := e.call("PATCH", "/api/v1/settings", tok, map[string]any{"set": map[string]string{"connectors.github_token": "ghp_TOP-SECRET-READ", "connectors.repos": "infra=https://github.com/o/infra.git"}})
+	if code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	_, out = e.call("GET", "/api/v1/settings", tok, nil)
+	if b, _ := json.Marshal(out); strings.Contains(string(b), "TOP-SECRET-READ") {
+		t.Fatalf("jeton exposé : %s", b)
+	}
+	for _, f := range out["fields"].([]any) {
+		if m := f.(map[string]any); m["key"] == "connectors.github_token" && m["set"] != true {
+			t.Errorf("le jeton doit apparaître comme renseigné : %v", m)
+		}
+	}
+}

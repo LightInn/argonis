@@ -100,6 +100,9 @@ func (e *Env) Fingerprint(ctx context.Context, path string) (string, FileInfo, e
 	if err != nil {
 		return "", FileInfo{}, err
 	}
+	if info.IsDir {
+		return "", info, ErrIsDir
+	}
 	if c, ok := e.cache[path]; ok && info.Size >= 0 && !info.ModTime.IsZero() &&
 		c.Size == info.Size && c.ModTime.Equal(info.ModTime) && c.Fingerprint != "" {
 		return c.Fingerprint, info, nil

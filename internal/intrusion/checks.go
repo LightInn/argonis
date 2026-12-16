@@ -1,0 +1,139 @@
+package intrusion
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Stage1 est la liste ordonnée des contrôles de fichiers, ceux de l'étape 1.
+// Aucun ne parcourt l'arborescence : chacun lit des fichiers connus et ne liste que des
+// dossiers plats de sa liste fermée.
+func Stage1() []Check {
+	return []Check{CheckAccounts, CheckSudoers, CheckPreload, CheckSSHKeys, CheckCron, CheckSystemd, CheckStartup, CheckPorts, CheckSSHLogins}
+}
+
+func sha(b []byte) string {
+	s := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(s[:])
+}
+
+func trunc(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// skippable : le fichier n'existe pas (ou c'est un dossier) : ce n'est pas une erreur.
+func skippable(err error) bool { return errors.Is(err, ErrNotExist) || errors.Is(err, ErrIsDir) }
+
+// listDir liste un dossier plat ; un dossier absent donne une liste vide.
+func listDir(ctx context.Context, e *Env, dir string) ([]string, error) {
+	names, err := e.List(ctx, dir)
+	if errors.Is(err, ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s : %w", dir, err)
+	}
+	return names, nil
+}
+
+// stateFile observe un fichier par son empreinte (passage incrémental). nil : fichier absent.
+func stateFile(ctx context.Context, e *Env, check, prefix, title, path string, sev Severity) (*Observation, error) {
+	fp, info, err := e.Fingerprint(ctx, path)
+	if skippable(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s : %w", path, err)
+	}
+	return &Observation{Check: check, Key: prefix + path, Kind: KindState, Severity: sev, Title: title + path,
+		Fingerprint: fp, Path: path, Size: info.Size, ModTime: info.ModTime}, nil
+}
+
+// filesState observe une liste de fichiers fixes puis le contenu plat de dossiers.
+func filesState(ctx context.Context, e *Env, check, prefix, title string, sev Severity, files, dirs []string) ([]Observation, error) {
+	var out []Observation
+	add := func(p string) error {
+		o, err := stateFile(ctx, e, check, prefix, title, p, sev)
+		if o != nil {
+			out = append(out, *o)
+		}
+		return err
+	}
+	for _, f := range files {
+		if err := add(f); err != nil {
+			return nil, err
+		}
+	}
+	for _, d := range dirs {
+		names, err := listDir(ctx, e, d)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range names {
+			if err := add(d + "/" + n); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
+// readHashed lit un petit fichier dont on a besoin du contenu (règles) et rend son empreinte.
+func readHashed(ctx context.Context, e *Env, path string) (data []byte, fp string, ok bool, err error) {
+	b, err := e.Read(ctx, path)
+	if skippable(err) {
+		return nil, "", false, nil
+	}
+	if err != nil {
+		return nil, "", false, fmt.Errorf("%s : %w", path, err)
+	}
+	return b, sha(b), true, nil
+}
+
+var (
+	tmpExec    = regexp.MustCompile("(?:^|[\\s;|&(=`'\"])/(?:tmp|var/tmp|dev/shm)/")
+	hiddenExec = regexp.MustCompile(`/\.[^./\s'"][^/\s'"]*/`)
+)
+
+// suspiciousExecPath : la ligne lance quelque chose depuis un dossier temporaire ou caché.
+func suspiciousExecPath(s string) bool { return tmpExec.MatchString(s) || hiddenExec.MatchString(s) }
+
+// CheckSudoers suit /etc/sudoers et /etc/sudoers.d.
+var CheckSudoers = Check{ID: "sudoers", Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+	return filesState(ctx, e, "sudoers", "sudoers:", "Fichier sudoers : ", SevHigh,
+		[]string{"/etc/sudoers"}, []string{"/etc/sudoers.d"})
+}}
+
+// CheckStartup suit les fichiers qui s'exécutent au démarrage ou à la connexion.
+var CheckStartup = Check{ID: "demarrage", Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+	return filesState(ctx, e, "demarrage", "startup:", "Fichier de démarrage ou d'accès : ", SevHigh,
+		[]string{"/etc/rc.local", "/etc/ssh/sshd_config", "/etc/ld.so.conf"},
+		[]string{"/etc/profile.d", "/etc/ld.so.conf.d", "/etc/pam.d", "/etc/ssh/sshd_config.d"})
+}}
+
+// CheckPreload : /etc/ld.so.preload doit être vide ou absent (technique classique de rootkit).
+var CheckPreload = Check{ID: "preload", Removal: false, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+	b, err := e.Read(ctx, "/etc/ld.so.preload")
+	if skippable(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("/etc/ld.so.preload : %w", err)
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			return []Observation{{Check: "preload", Key: "preload", Kind: KindRule, Severity: SevCritical,
+				Title:  "/etc/ld.so.preload n'est pas vide",
+				Detail: "Une bibliothèque est injectée dans tous les programmes lancés sur la machine."}}, nil
+		}
+	}
+	return nil, nil
+}}

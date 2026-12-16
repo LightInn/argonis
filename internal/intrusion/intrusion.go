@@ -74,6 +74,7 @@ var (
 	ErrNotExist    = errors.New("fichier absent")
 	ErrTooLarge    = errors.New("fichier trop gros")
 	ErrUnsupported = errors.New("opération non prise en charge")
+	ErrIsDir       = errors.New("c'est un dossier")
 	// ErrUnreadable : un fichier requis manque ou est illisible. Le contrôle est « impossible »,
 	// jamais « propre ».
 	ErrUnreadable = errors.New("contrôle impossible")

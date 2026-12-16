@@ -53,6 +53,9 @@ func (l LocalReader) Read(_ context.Context, path string, max int64) ([]byte, er
 		return nil, mapErr(err)
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err == nil && fi.IsDir() {
+		return nil, ErrIsDir
+	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err

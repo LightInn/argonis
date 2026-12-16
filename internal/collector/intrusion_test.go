@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -330,5 +331,27 @@ func TestIncusSourceIntrusionTargets(t *testing.T) {
 	// une API sans lecture de fichiers ne permet aucun contrôle : erreur claire
 	if _, _, err := (&IncusSource{API: fakeIncus{}}).IntrusionTargets(context.Background(), "infra"); err == nil {
 		t.Fatal("API sans lecture de fichiers : une erreur est attendue")
+	}
+}
+
+func TestIntrusionLocalHostUsesHostRoot(t *testing.T) {
+	root := t.TempDir()
+	for p, body := range fsWith(map[string]string{
+		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/root:/usr/sbin/nologin\n",
+		"/etc/shadow": healthyFS()["/etc/shadow"] + "toor:!:1:::::\n",
+	}) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, p), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, st, _ := newIntrusionCollector(t, &fakeIntrusionSource{})
+	c.IntrusionLocal, c.HostRoot = true, root // ARGONIS_HOST_ROOT : l'hôte monté dans le conteneur du collecteur
+	c.runIntrusion(context.Background())
+	sigs, _ := st.IntrusionSignals(context.Background(), "infra", false)
+	if len(sigs) != 1 || sigs[0].Key != "uid0:toor" {
+		t.Fatalf("l'hôte local doit être lu sous ARGONIS_HOST_ROOT : %+v", sigs)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -96,6 +97,12 @@ func (b *Bumper) Apply(c BumperConfig) {
 	b.mu.Unlock()
 	if b.Store == nil {
 		return
+	}
+	if n := strconv.Itoa(len(c.Repos)); true {
+		if old, _ := b.Store.Meta(context.Background(), store.MetaRepoCount); old != n {
+			_ = b.Store.SetMeta(context.Background(), store.MetaRepoCount, n)
+			b.Store.TouchData(context.Background())
+		}
 	}
 	if old, _ := b.Store.Meta(context.Background(), store.MetaRepoMap); old != c.RepoMap {
 		_ = b.Store.SetMeta(context.Background(), store.MetaRepoMap, c.RepoMap)

@@ -42,6 +42,7 @@ const (
 	MetaBumpMessage   = "bump_message"
 	MetaPRSyncedAt    = "pr_synced_at"
 	MetaPRMessage     = "pr_message"
+	MetaRepoCount     = "repo_count" // nombre de dépôts connectés, publié par le collecteur
 )
 
 // Bump est une mise à jour disponible d'un composant.

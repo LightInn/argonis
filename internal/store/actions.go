@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/osv-scalibr/semantic"
 
+	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
 )
@@ -62,6 +63,7 @@ type Action struct {
 	Steps         []string // comment faire, dans l'ordre
 	Command       string   // commande à lancer, s'il y en a une
 	Links         []ActionLink
+	NoRepo        bool           // aucun dépôt connecté à Argonis
 	DeclAmbiguous bool           // plusieurs déclarations possibles, aucune règle ne tranche
 	Declared      []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
 	Deploy        *report.Deploy // déploiement de la première cible (partagé : ne pas modifier)
@@ -74,6 +76,17 @@ type ActionDecl struct {
 	Line            int
 	Current, Latest string
 	Link            string
+	Name            string     // image, chart ou composant écrit à cette ligne
+	PR              *ActionPR  // la demande de fusion à faire ou à suivre (Renovate)
+	PRs             []ActionPR // toutes celles qui touchent cette ligne
+}
+
+// ActionPR : une demande de fusion qui modifie la ligne. State : open, draft, conflict, merged.
+type ActionPR struct {
+	Number         int
+	URL, Title, To string
+	State          string
+	CI             string // success, failure, pending ou ""
 }
 
 // ActionTarget est une cible touchée par une action.
@@ -131,10 +144,13 @@ type targetLinks struct {
 
 // bumpIndex : les mises à jour connues, par image (nom normalisé) et par chart Helm.
 type bumpIndex struct {
-	running  map[string]Bump   // conteneurs en cours : dernière version publiée
-	declared map[string][]Bump // images écrites dans un dépôt
-	charts   map[string][]Bump // charts Helm écrits dans un dépôt (nom court du chart)
-	rules    []RepoMapRule     // rattachement dépôt → cible choisi par l'utilisateur
+	running  map[string]Bump       // conteneurs en cours : dernière version publiée
+	declared map[string][]Bump     // images écrites dans un dépôt
+	charts   map[string][]Bump     // charts Helm écrits dans un dépôt (nom court du chart)
+	prs      map[string][]ActionPR // demandes de fusion par déclaration (id de Bump)
+	merged   []RepoPR              // PR fusionnées récemment, pour les rattacher à la version qui tourne
+	hasRepos bool
+	rules    []RepoMapRule // rattachement dépôt → cible choisi par l'utilisateur
 }
 
 func (s *Store) actionLinks(ctx context.Context) (map[string]targetLinks, *bumpIndex, error) {
@@ -161,6 +177,19 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 	if raw, err := s.Meta(ctx, MetaRepoMap); err == nil {
 		idx.rules = ParseRepoMap(raw)
 	}
+	if n, _ := s.Meta(ctx, MetaRepoCount); n != "" && n != "0" {
+		idx.hasRepos = true
+	}
+	idx.prs = map[string][]ActionPR{}
+	rprs, err := s.RepoPRs(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, p := range rprs {
+		if p.Merged {
+			idx.merged = append(idx.merged, p)
+		}
+	}
 	bs, err := s.Bumps(ctx, false)
 	if err != nil {
 		return nil, nil, err
@@ -168,6 +197,9 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 	for _, b := range bs {
 		if b.Latest == "" {
 			continue
+		}
+		if b.Repo != "" {
+			idx.prs[b.ID] = prsFor(b, rprs)
 		}
 		switch {
 		case b.Kind == "image" && b.Repo == "":
@@ -430,7 +462,18 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			if d := f.Deploy; d != nil && d.Chart != "" && strings.Contains(key, "|chart:") {
 				a.Title = "Mettre à jour le chart Helm " + d.Chart
 				a.Package, a.From = d.Chart, d.ChartVersion
-				a.addDeclared(declaredFor(f, bumps.charts[chartKey(d.Chart)], bumps.rules))
+				ms, amb := declaredFor(f, bumps.charts[chartKey(d.Chart)], bumps.rules)
+				a.addDeclared(bumps, ms, amb)
+				// L'image épinglée dans les values de cette même release prime sur le chart : c'est
+				// son tag qu'il faut monter (le chart n'y est pour rien).
+				pins, _ := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
+				for _, b := range pins {
+					if b.Owner != "" && b.Owner == d.Release {
+						a.Declared = append(a.Declared, bumps.declOf(b))
+					}
+				}
+				a.NoRepo = !bumps.hasRepos
+				a.addMerged(bumps, img, tag)
 				break
 			}
 			a.Title = "Mettre à jour l'image " + img
@@ -438,7 +481,10 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			if b, ok := bumps.running[NormImage(img)]; ok {
 				a.To = b.Latest
 			}
-			a.addDeclared(declaredFor(f, bumps.declared[NormImage(img)], bumps.rules))
+			ms, amb := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
+			a.addDeclared(bumps, ms, amb)
+			a.addMerged(bumps, img, tag)
+			a.NoRepo = !bumps.hasRepos
 		case ActRebuild:
 			a.Title = "Reconstruire l'image de " + displayScope(f) + " sur une base à jour"
 		case ActDep:
@@ -456,7 +502,7 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 		if (kind == ActRebuild || kind == ActDep || kind == ActDeps) && f.Kind == "container" && f.Image != "" {
 			ms, amb := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
 			for _, b := range ms {
-				a.Declared = append(a.Declared, declOf(b))
+				a.Declared = append(a.Declared, bumps.declOf(b))
 			}
 			a.DeclAmbiguous = amb
 		}
@@ -512,16 +558,105 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 }
 
 // addDeclared ajoute les déclarations rattachées à cette cible et la version la plus récente connue.
-func (a *Action) addDeclared(ms []Bump, ambiguous bool) {
+func (a *Action) addDeclared(idx *bumpIndex, ms []Bump, ambiguous bool) {
 	for _, b := range ms {
 		a.To = cmp.Or(a.To, b.Latest)
-		a.Declared = append(a.Declared, declOf(b))
+		a.Declared = append(a.Declared, idx.declOf(b))
 	}
 	a.DeclAmbiguous = ambiguous
 }
 
-func declOf(b Bump) ActionDecl {
-	return ActionDecl{Repo: b.Scope, File: b.File, Line: b.Line, Current: b.Current, Latest: b.Latest, Link: b.Link}
+// addMerged : une PR fusionnée dont l'ancienne version est celle qui tourne encore attend son
+// déploiement. Elle n'a plus de ligne « à mettre à jour » (le dépôt est déjà à jour), on la
+// rattache donc à la version en cours.
+func (a *Action) addMerged(idx *bumpIndex, image, tag string) {
+	short := strings.ToLower(image[strings.LastIndex(image, "/")+1:])
+	for _, p := range idx.merged {
+		for _, c := range p.Changes {
+			if tag == "" || strings.Trim(c.Old, `"'`) != tag || !strings.Contains(strings.ToLower(c.Context), short) {
+				continue
+			}
+			if slices.ContainsFunc(a.Declared, func(d ActionDecl) bool {
+				return slices.ContainsFunc(d.PRs, func(x ActionPR) bool { return x.Number == p.Number && d.Repo == p.Scope })
+			}) {
+				continue
+			}
+			pr := actionPR(p, c)
+			a.Declared = append(a.Declared, ActionDecl{Repo: p.Scope, File: c.File, Current: c.Old, Latest: c.New, Name: image, PR: &pr, PRs: []ActionPR{pr}})
+		}
+	}
+}
+
+func (idx *bumpIndex) declOf(b Bump) ActionDecl {
+	d := ActionDecl{Repo: b.Scope, File: b.File, Line: b.Line, Current: b.Current, Latest: b.Latest, Link: b.Link, Name: b.Name}
+	if prs := idx.prs[b.ID]; len(prs) > 0 {
+		d.PRs = prs
+		d.PR = pickPR(prs, b.Latest)
+	}
+	return d
+}
+
+func actionPR(p RepoPR, c PRChange) ActionPR {
+	st := "open"
+	switch {
+	case p.Merged:
+		st = "merged"
+	case p.Draft:
+		st = "draft"
+	case p.Conflict:
+		st = "conflict"
+	}
+	return ActionPR{Number: p.Number, URL: p.URL, Title: p.Title, To: c.New, State: st, CI: p.CI}
+}
+
+// prsFor : les PR qui modifient exactement cette ligne (même fichier, ancienne valeur = version
+// actuelle, nom lisible dans le hunk), de la plus petite version à la plus grande.
+func prsFor(b Bump, all []RepoPR) []ActionPR {
+	dep := bump.Dep{Kind: b.Kind, Name: b.Name, Current: b.Current, File: b.File}
+	var out []ActionPR
+	for _, p := range all {
+		if p.Scope != b.Scope {
+			continue
+		}
+		for _, c := range p.Changes {
+			if bump.Matches(bump.Change{File: c.File, Old: c.Old, New: c.New, Context: c.Context}, dep) {
+				out = append(out, actionPR(p, c))
+			}
+		}
+	}
+	slices.SortFunc(out, func(x, y ActionPR) int {
+		vx, okx := bump.ParseVersion(x.To)
+		vy, oky := bump.ParseVersion(y.To)
+		if okx && oky {
+			return bump.Compare(vx, vy)
+		}
+		return strings.Compare(x.To, y.To)
+	})
+	return out
+}
+
+// pickPR met en avant la plus petite PR qui atteint la dernière version, sinon la plus haute ;
+// les PR fusionnées ne passent qu'à défaut d'une PR à fusionner.
+func pickPR(prs []ActionPR, latest string) *ActionPR {
+	var live []ActionPR
+	for _, p := range prs {
+		if p.State != "merged" {
+			live = append(live, p)
+		}
+	}
+	if len(live) == 0 {
+		live = prs
+	}
+	if lv, ok := bump.ParseVersion(latest); ok {
+		for _, p := range live {
+			if v, ok := bump.ParseVersion(p.To); ok && bump.Compare(v, lv) >= 0 {
+				p := p
+				return &p
+			}
+		}
+	}
+	p := live[len(live)-1]
+	return &p
 }
 
 func hasLink(ls []ActionLink, u string) bool {

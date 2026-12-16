@@ -81,7 +81,7 @@ func placeholder(url string) bool { return strings.Contains(url, "ADRESSE-DU-PRI
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
-	for _, page := range []string{"index", "projets", "failles", "settings", "target", "vuln", "bumps", "veille"} {
+	for _, page := range []string{"index", "projets", "failles", "settings", "target", "vuln", "bumps", "veille", "intrusions"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -118,6 +118,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /bumps", s.bumpsPage)
 	mux.HandleFunc("POST /bumps/check", s.requestBumpCheck)
 	mux.HandleFunc("POST /bumps/ignore", s.ignoreBump)
+	mux.HandleFunc("GET /intrusions", s.intrusionsPage)
+	mux.HandleFunc("POST /intrusions/check", s.requestIntrusionCheck)
+	mux.HandleFunc("POST /intrusions/validate", s.validateIntrusion)
+	mux.HandleFunc("POST /intrusions/triage", s.triageIntrusion)
 	mux.HandleFunc("POST /update", func(w http.ResponseWriter, r *http.Request) {
 		if s.NoSelfUpdate {
 			http.Error(w, "mise à jour gérée par le déploiement (Flux, Helm…)", http.StatusNotFound)

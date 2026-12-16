@@ -1,0 +1,164 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/LightInn/argonis/internal/store"
+)
+
+var tI = time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
+
+func intrusionServer(t *testing.T) (*store.Store, http.Handler) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st, srv.Handler()
+}
+
+func stateObs(key, fp string) store.IntrusionObs {
+	return store.IntrusionObs{Check: "ports", Key: key, Kind: "state", Severity: "moyenne", Title: "Port " + key, Fingerprint: fp}
+}
+
+func seedRun(t *testing.T, st *store.Store, node string, r store.IntrusionRun) {
+	t.Helper()
+	r.Node, r.StartedAt, r.FinishedAt = node, tI, tI.Add(42*time.Second)
+	if err := st.SaveIntrusionRun(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rec(t *testing.T, st *store.Store, node string, obs ...store.IntrusionObs) {
+	t.Helper()
+	if _, err := st.RecordIntrusion(context.Background(), node, map[string]bool{"ports": false}, obs, tI); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIntrusionsPageShowsPendingBaseline(t *testing.T) {
+	st, h := intrusionServer(t)
+	rec(t, st, "infra.vm1", stateObs("tcp:0.0.0.0:22", "k1"), stateObs("tcp:0.0.0.0:6443", "k2"))
+	seedRun(t, st, "infra.vm1", store.IntrusionRun{OK: true, Files: 17, Bytes: 4096, CPUms: 12})
+	code, body, _ := get(t, h, "GET", "/intrusions", nil)
+	for _, want := range []string{"infra.vm1", "Référence à valider", "tcp:0.0.0.0:22", "tcp:0.0.0.0:6443", "Valider cette référence", "17 fichiers", "12 ms"} {
+		if code != 200 || !strings.Contains(body, want) {
+			t.Errorf("page sans %q (code %d)", want, code)
+		}
+	}
+}
+
+func TestIntrusionsPageShowsUnreadable(t *testing.T) {
+	st, h := intrusionServer(t)
+	seedRun(t, st, "infra.vm1", store.IntrusionRun{OK: true, Incomplete: true,
+		Unreadable: map[string]string{"connexions-ssh": "journal d'authentification absent"}, Skipped: []string{"cron"}})
+	seedRun(t, st, "infra.vm2", store.IntrusionRun{OK: false, Message: "aucun contrôle n'a pu s'exécuter : machine injoignable ?"})
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	for _, want := range []string{"journal d&#39;authentification absent", "contrôle impossible", "incomplet", "cron", "machine injoignable"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page sans %q", want)
+		}
+	}
+	if strings.Contains(body, "Rien à signaler") {
+		t.Error("une machine jamais lue ne doit pas être déclarée propre")
+	}
+}
+
+func TestIntrusionsEmptyState(t *testing.T) {
+	_, h := intrusionServer(t)
+	code, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if code != 200 || !strings.Contains(body, "Aucun contrôle") {
+		t.Fatalf("%d %s", code, body)
+	}
+}
+
+func TestIntrusionsValidateRequiresHX(t *testing.T) {
+	st, h := intrusionServer(t)
+	rec(t, st, "infra.vm1", stateObs("a", "1"))
+	if w := post(t, h, "/intrusions/validate", url.Values{"node": {"infra.vm1"}}, false); w.Code != http.StatusForbidden {
+		t.Fatalf("sans HX-Request : %d", w.Code)
+	}
+}
+
+func TestIntrusionsValidateWrites(t *testing.T) {
+	st, h := intrusionServer(t)
+	rec(t, st, "infra.vm1", stateObs("a", "1"))
+	w := post(t, h, "/intrusions/validate", url.Values{"node": {"infra.vm1"}}, true)
+	if w.Code != http.StatusNoContent || w.Header().Get("HX-Refresh") != "true" {
+		t.Fatalf("%d", w.Code)
+	}
+	nodes, _ := st.IntrusionNodes(context.Background())
+	if len(nodes) != 1 || !nodes[0].Validated {
+		t.Fatalf("%+v", nodes)
+	}
+	if w := post(t, h, "/intrusions/validate", url.Values{}, true); w.Code != http.StatusBadRequest {
+		t.Fatalf("sans machine : %d", w.Code)
+	}
+}
+
+func TestIntrusionsCheckDepositsRequest(t *testing.T) {
+	st, h := intrusionServer(t)
+	if w := post(t, h, "/intrusions/check", url.Values{}, false); w.Code != http.StatusForbidden {
+		t.Fatalf("sans HX-Request : %d", w.Code)
+	}
+	if w := post(t, h, "/intrusions/check", url.Values{}, true); w.Code != http.StatusNoContent {
+		t.Fatalf("%d", w.Code)
+	}
+	if v, _ := st.Meta(context.Background(), store.MetaIntrusionRequest); v == "" {
+		t.Fatal("la demande doit être déposée pour le collecteur")
+	}
+}
+
+func TestIntrusionsTriageAccepted(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	rec(t, st, "infra.vm1", stateObs("a", "1"))
+	_ = st.ValidateIntrusionBaseline(ctx, "infra.vm1", tI)
+	fresh, _ := st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"ports": false}, []store.IntrusionObs{stateObs("a", "1"), stateObs("b", "2")}, tI.Add(time.Hour))
+	if len(fresh) != 1 {
+		t.Fatalf("fresh = %+v", fresh)
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if !strings.Contains(body, "Nouveau : Port b") {
+		t.Fatalf("signal absent : %s", body)
+	}
+	form := url.Values{"id": {itoa(fresh[0].ID)}, "status": {"accepted"}, "note": {"ajout prévu"}}
+	if w := post(t, h, "/intrusions/triage", form, true); w.Code != http.StatusNoContent {
+		t.Fatalf("%d", w.Code)
+	}
+	if s, _ := st.IntrusionSignals(ctx, "", false); len(s) != 0 {
+		t.Fatalf("signal toujours ouvert : %+v", s)
+	}
+	form.Set("status", "bidon")
+	if w := post(t, h, "/intrusions/triage", form, true); w.Code != http.StatusBadRequest {
+		t.Fatalf("statut inconnu : %d", w.Code)
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestIntrusionsEscapesHTML(t *testing.T) {
+	st, h := intrusionServer(t)
+	_, err := st.RecordIntrusion(context.Background(), "infra.vm1", map[string]bool{"comptes": true}, []store.IntrusionObs{
+		{Check: "comptes", Key: "x", Kind: "rule", Severity: "critique", Title: "<script>alert(1)</script>", Detail: "<b>x</b>"}}, tI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedRun(t, st, "infra.vm1", store.IntrusionRun{OK: true})
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if strings.Contains(body, "<script>alert(1)</script>") || !strings.Contains(body, "&lt;script&gt;") {
+		t.Fatal("le titre d'un signal doit être échappé")
+	}
+}

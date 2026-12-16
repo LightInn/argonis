@@ -1,0 +1,102 @@
+package intrusion
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// LocalReader lit les fichiers de la machine où tourne le collecteur. Root (vide : /) permet de
+// pointer ailleurs, par exemple sur un système monté.
+type LocalReader struct{ Root string }
+
+func (l LocalReader) resolve(path string) (string, error) {
+	for _, seg := range strings.Split(path, "/") {
+		if seg == ".." {
+			return "", ErrNotExist
+		}
+	}
+	return filepath.Join(l.Root, "/"+path), nil
+}
+
+func mapErr(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrNotExist
+	}
+	return err
+}
+
+func (l LocalReader) Stat(_ context.Context, path string) (FileInfo, error) {
+	p, err := l.resolve(path)
+	if err != nil {
+		return FileInfo{}, err
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return FileInfo{}, mapErr(err)
+	}
+	return FileInfo{Size: fi.Size(), ModTime: fi.ModTime(), IsDir: fi.IsDir()}, nil
+}
+
+// Read lit au plus max+1 octets : jamais le fichier entier s'il est gros.
+func (l LocalReader) Read(_ context.Context, path string, max int64) ([]byte, error) {
+	p, err := l.resolve(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, ErrTooLarge
+	}
+	return b, nil
+}
+
+func (l LocalReader) Tail(_ context.Context, path string, max int64) ([]byte, error) {
+	p, err := l.resolve(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > max {
+		if _, err := f.Seek(fi.Size()-max, io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
+	return io.ReadAll(io.LimitReader(f, max))
+}
+
+func (l LocalReader) List(_ context.Context, dir string) ([]string, error) {
+	p, err := l.resolve(dir)
+	if err != nil {
+		return nil, err
+	}
+	ents, err := os.ReadDir(p) // déjà trié
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]string, len(ents))
+	for i, e := range ents {
+		out[i] = e.Name()
+	}
+	return out, nil
+}

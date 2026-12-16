@@ -8,6 +8,14 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
+
+### Changed
+
+### Fixed
+
+## [0.3.0] - 2026-12-16
+
+### Added
 - **Mises à jour :** les mises à jour automatiques fonctionnent : l'application les cherche directement dans les releases GitHub d'Argonis (toutes les 30 minutes), sans service intermédiaire.
 
 ### Changed
@@ -44,6 +52,7 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ### Fixed
 - **Application :** les réglages sont écrits d'un bloc et survivent à un fichier abîmé ; un plantage laisse `crash.log` dans le dossier de configuration.
 
-[Unreleased]: https://github.com/LightInn/argonis/compare/desktop-v0.2.0...HEAD
+[Unreleased]: https://github.com/LightInn/argonis/compare/desktop-v0.3.0...HEAD
+[0.3.0]: https://github.com/LightInn/argonis/compare/desktop-v0.2.0...desktop-v0.3.0
 [0.2.0]: https://github.com/LightInn/argonis/compare/desktop-v0.1.0...desktop-v0.2.0
 [0.1.0]: https://github.com/LightInn/argonis/releases/tag/desktop-v0.1.0

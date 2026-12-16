@@ -43,6 +43,8 @@ type Action struct {
 	Command   string         `json:"command"`
 	Links     []ActionLink   `json:"links"`
 	Declared  []ActionDecl   `json:"declared"`
+	// DeclAmbiguous : plusieurs déclarations possibles, rien ne permet de choisir (ajouté en v0.7).
+	DeclAmbiguous bool `json:"declared_ambiguous,omitempty"`
 }
 
 // ActionTarget est une cible touchée par une action.
@@ -66,6 +68,25 @@ type ActionDecl struct {
 	Current string `json:"current"`
 	Latest  string `json:"latest"`
 	Link    string `json:"link"`
+	// Ajoutés en v0.7, absents sans demande de fusion.
+	Name string     `json:"name,omitempty"`
+	PR   *ActionPR  `json:"pr,omitempty"`
+	PRs  []ActionPR `json:"prs,omitempty"`
+}
+
+// ActionPR est une demande de fusion (Renovate) qui modifie la ligne. state : open, draft,
+// conflict ou merged ; ci : success, failure, pending ou vide.
+type ActionPR struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	Title  string `json:"title"`
+	To     string `json:"to"`
+	State  string `json:"state"`
+	CI     string `json:"ci"`
+}
+
+func prOf(p store.ActionPR) ActionPR {
+	return ActionPR{Number: p.Number, URL: p.URL, Title: p.Title, To: p.To, State: p.State, CI: p.CI}
 }
 
 // PlanOf convertit le plan du store.
@@ -83,8 +104,17 @@ func PlanOf(p store.ActionPlan) Plan {
 			x.Links = append(x.Links, ActionLink{Label: l.Label, URL: l.URL})
 		}
 		for _, d := range a.Declared {
-			x.Declared = append(x.Declared, ActionDecl{Repo: d.Repo, File: d.File, Line: d.Line, Current: d.Current, Latest: d.Latest, Link: d.Link})
+			xd := ActionDecl{Repo: d.Repo, File: d.File, Line: d.Line, Current: d.Current, Latest: d.Latest, Link: d.Link, Name: d.Name}
+			if d.PR != nil {
+				pr := prOf(*d.PR)
+				xd.PR = &pr
+			}
+			for _, p := range d.PRs {
+				xd.PRs = append(xd.PRs, prOf(p))
+			}
+			x.Declared = append(x.Declared, xd)
 		}
+		x.DeclAmbiguous = a.DeclAmbiguous
 		out.Actions = append(out.Actions, x)
 	}
 	return out

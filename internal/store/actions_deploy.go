@@ -2,8 +2,10 @@ package store
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/report"
 )
 
@@ -117,17 +119,27 @@ func imageSteps(a *Action) ([]string, string) {
 			cmd = "docker pull " + ref + ":" + orLatest(tag)
 		}
 	}
-	if len(a.Declared) > 0 && cmd == "" {
+	if prPending(a) {
+		cmd = "" // fusionner la PR d'abord : l'outil de déploiement applique ensuite
+	} else if len(a.Declared) > 0 && cmd == "" {
 		cmd = "argonis bump apply " + a.Declared[0].Repo + " --pr"
 	}
 	steps = append(steps, "Le nombre de failles corrigées dépend de ce que l'éditeur a intégré dans la nouvelle version.")
 	return steps, cmd
 }
 
-// declSteps : où la version est écrite dans vos dépôts, et la demande de fusion toute prête.
+// declSteps : où la version est écrite dans vos dépôts, la demande de fusion à faire (celle de
+// Renovate) ou, à défaut, la demande que « argonis bump apply » ouvre.
 func declSteps(a *Action) []string {
 	if len(a.Declared) == 0 {
+		if a.NoRepo {
+			return []string{"Aucun dépôt connecté à Argonis : ajoutez vos dépôts d'infrastructure (réglages, « Dépôts d'infrastructure ») pour voir où cette version est écrite et la demande de fusion de Renovate qui la monte."}
+		}
 		return nil
+	}
+	var out []string
+	if a.DeclAmbiguous {
+		out = append(out, "Plusieurs déclarations possibles : rien ne permet de savoir laquelle déploie cette cible. Vérifiez, ou ajoutez une règle de rattachement (réglages, « Rattachement dépôts → cibles »).")
 	}
 	var where []string
 	repo := ""
@@ -136,15 +148,76 @@ func declSteps(a *Action) []string {
 			where = append(where, fmt.Sprintf("et %d autre(s)", len(a.Declared)-3))
 			break
 		}
-		where = append(where, fmt.Sprintf("%s : %s ligne %d (%s → %s)", d.Repo, d.File, d.Line, d.Current, d.Latest))
-		if repo == "" {
-			repo = d.Repo
+		if d.PR == nil {
+			where = append(where, fmt.Sprintf("%s : %s ligne %d (%s → %s)", d.Repo, d.File, d.Line, d.Current, d.Latest))
+			if repo == "" {
+				repo = d.Repo
+			}
+			continue
+		}
+		out = append(out, prSteps(a, d)...)
+	}
+	if len(where) > 0 {
+		out = append(out, "Écrit dans vos dépôts : "+strings.Join(where, " ; ")+".",
+			"« argonis bump apply "+repo+" --pr » réécrit ces lignes et ouvre la demande de fusion ; l'outil de déploiement fait le reste.")
+	}
+	return out
+}
+
+// prSteps : ce qu'il y a à faire d'une demande de fusion, selon son état.
+func prSteps(a *Action, d ActionDecl) []string {
+	pr := d.PR
+	name := cmpStr(d.Name, "version")
+	if pr.State == "merged" {
+		return []string{fmt.Sprintf("PR #%d fusionnée, en attente du déploiement par %s (%s %s → %s).", pr.Number, deployerName(a), name, d.Current, pr.To)}
+	}
+	out := []string{fmt.Sprintf("Fusionner la PR #%d : %s %s → %s (`%s` ligne %d).", pr.Number, name, d.Current, pr.To, d.File, d.Line)}
+	switch pr.State {
+	case "draft":
+		out = append(out, "La PR est en brouillon : la passer en « prête à relire » avant de la fusionner.")
+	case "conflict":
+		out = append(out, "La PR est en conflit avec la branche principale : demander à Renovate de la rebaser (case à cocher dans la PR), puis la fusionner.")
+	}
+	switch pr.CI {
+	case "failure":
+		out = append(out, "La CI de la PR est en échec : corriger avant de fusionner.")
+	case "pending":
+		out = append(out, "La CI de la PR est encore en cours.")
+	}
+	if lv, ok := bump.ParseVersion(d.Latest); ok {
+		if tv, ok := bump.ParseVersion(pr.To); ok && bump.Compare(tv, lv) < 0 {
+			out = append(out, fmt.Sprintf("Cette PR ne monte que vers %[2]s : une version plus récente existe (%[1]s).", d.Latest, pr.To))
 		}
 	}
-	return []string{
-		"Écrit dans vos dépôts : " + strings.Join(where, " ; ") + ".",
-		"« argonis bump apply " + repo + " --pr » réécrit ces lignes et ouvre la demande de fusion ; l'outil de déploiement fait le reste.",
+	if len(d.PRs) > 1 {
+		var others []string
+		for _, p := range d.PRs {
+			if p.Number != pr.Number && p.State != "merged" {
+				others = append(others, fmt.Sprintf("#%d (→ %s)", p.Number, p.To))
+			}
+		}
+		if len(others) > 0 {
+			out = append(out, "D'autres PR touchent cette ligne : "+strings.Join(others, ", ")+".")
+		}
 	}
+	return out
+}
+
+func deployerName(a *Action) string {
+	if d := a.Deploy; d != nil {
+		switch d.Manager {
+		case report.ManagerFluxHelm, report.ManagerFluxKust:
+			return "Flux"
+		case report.ManagerArgoCD:
+			return "Argo CD"
+		}
+	}
+	return "l'outil de déploiement"
+}
+
+// prPending : une PR attend d'être fusionnée (ou corrigée) : la commande n'a pas de sens avant.
+func prPending(a *Action) bool {
+	return slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.PR != nil && d.PR.State != "merged" })
 }
 
 // redeploySteps : après reconstruction ou mise à jour d'une dépendance, publier puis

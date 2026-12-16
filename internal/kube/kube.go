@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -140,7 +141,40 @@ func envOr(k, d string) string {
 	return d
 }
 
+// podPageSize : pods demandés par page. Une API lente (VM chargée, etcd) répond mieux à
+// de petites pages qu'à une seule requête de 500 pods.
+const podPageSize = 100
+
+// timeoutError : l'API n'a pas répondu dans le délai, deux fois de suite. Le texte brut de
+// net/http (« Client.Timeout exceeded while awaiting headers ») ne dit pas ce qui a lâché.
+type timeoutError struct {
+	base string
+	err  error
+}
+
+func (e *timeoutError) Error() string {
+	return "l'API Kubernetes de " + e.base + " ne répond pas dans le délai (deux essais)"
+}
+func (e *timeoutError) Unwrap() error { return e.err }
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// getJSON lit un objet de l'API. Un délai dépassé est réessayé une fois (jamais une erreur
+// HTTP, ni une annulation du contexte).
 func (c *Client) getJSON(ctx context.Context, path string, q url.Values, out any) error {
+	err := c.getJSONOnce(ctx, path, q, out)
+	if err != nil && isTimeout(err) && ctx.Err() == nil {
+		if err = c.getJSONOnce(ctx, path, q, out); err != nil && isTimeout(err) {
+			return &timeoutError{base: c.base, err: err}
+		}
+	}
+	return err
+}
+
+func (c *Client) getJSONOnce(ctx context.Context, path string, q url.Values, out any) error {
 	u := c.base + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -268,7 +302,7 @@ func workload(m meta) string {
 func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 	var pods podList
 	var all []podList
-	q := url.Values{"limit": {"500"}}
+	q := url.Values{"limit": {strconv.Itoa(podPageSize)}}
 	for {
 		var page podList
 		if err := c.getJSON(ctx, "/api/v1/pods", q, &page); err != nil {

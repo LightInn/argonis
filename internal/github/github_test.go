@@ -180,3 +180,24 @@ func TestPRsOpenQueryIsPaginatedAndSeparate(t *testing.T) {
 		t.Fatalf("%v %+v states=%v", err, prs, states)
 	}
 }
+
+// Un jeton à portée limitée (« fine-grained ») lit un dépôt public sans pouvoir y lister les PR :
+// GitHub répond « Resource not accessible ». Le message doit dire quoi corriger, pas seulement l'erreur.
+func TestNotAccessibleExplainsTheToken(t *testing.T) {
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by personal access token"}]}`)
+	})
+	c.Token = "ghp_SECRET"
+	_, err := c.PRs(context.Background(), "org", "infra")
+	if err == nil {
+		t.Fatal("erreur attendue")
+	}
+	for _, want := range []string{"Resource not accessible", "Repository access", "org/infra", "Pull requests"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q absent de : %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "ghp_SECRET") {
+		t.Error("le jeton ne doit jamais apparaître")
+	}
+}

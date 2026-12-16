@@ -284,10 +284,14 @@ form.inline .btn.secondary { margin-top: 0; }
 .settings-form { display: grid; gap: 0; max-width: 820px; margin: 8px 0 24px; padding: 0 20px 20px; border: 1px solid var(--border); background: var(--panel); border-radius: 10px; }
 .settings-form .field:first-of-type { padding-top: 20px; }
 .settings-form .field:last-of-type { border-bottom: 0; }
-h3.step { display: block; margin: 32px 0 8px; }
-h3.step + form.inline { display: flex; }
-.pill { font-size: 12px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--control-border); color: var(--sub); white-space: nowrap; }
-.pill.ok-pill { color: var(--text); border-color: var(--border-hi); }
+h3.stepno { display: block; margin: 32px 0 8px; }
+h3.stepno + form.inline { display: flex; }
+.secret-state { flex-basis: 100%; margin: 0; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.secret-state::before { content: ""; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.secret-state.is-set { color: var(--green); }
+.secret-state.is-set::before { background: var(--green); }
+.secret-state.is-unset { color: var(--orange); }
+.secret-state.is-unset::before { border: 2px solid var(--orange); }
 .list-card { max-width: 820px; margin: 8px 0 16px; padding: 18px 20px; border: 1px solid var(--border); background: var(--panel); border-radius: 10px; }
 .list-card h3 { margin: 0 0 4px; font-family: inherit; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--text); text-transform: none; letter-spacing: 0; }
 .list-card .empty { margin: 12px 0; }

@@ -226,7 +226,13 @@ func (c *Client) prPage(ctx context.Context, owner, repo, state string, n int, a
 		return nil, "", err
 	}
 	if len(resp.Errors) > 0 {
-		return nil, "", &APIError{Message: "GitHub : " + c.redact(resp.Errors[0].Message)}
+		msg := c.redact(resp.Errors[0].Message)
+		if strings.Contains(msg, "Resource not accessible") {
+			// Un jeton à portée limitée lit un dépôt public sans y avoir droit aux PR.
+			msg += fmt.Sprintf(" : le jeton n'a pas accès aux PR de %s/%s. Dans GitHub (Developer settings, Fine-grained tokens), "+
+				"ajoutez ce dépôt à « Repository access » (propriétaire du jeton : l'organisation %s) et donnez « Pull requests : Read-only »", owner, repo, owner)
+		}
+		return nil, "", &APIError{Message: "GitHub : " + msg}
 	}
 	if resp.Data.Repository == nil {
 		return nil, "", &APIError{Status: 404, Message: "dépôt introuvable ou jeton sans accès (404)"}

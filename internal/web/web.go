@@ -715,7 +715,14 @@ var funcs = template.FuncMap{
 		}
 		return "Inconnue"
 	},
-	"ago":        ago,
+	"ago": ago,
+	"agoRFC": func(s string) string {
+		t, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			return s
+		}
+		return ago(t)
+	},
 	"dur":        dur,
 	"since":      scanDuration,
 	"isNew":      func(t, now time.Time) bool { return !t.IsZero() && now.Sub(t) < 24*time.Hour },

@@ -42,28 +42,29 @@ const (
 
 // Action est un geste à faire et ce qu'il corrige.
 type Action struct {
-	ID        string
-	Kind      string
-	Title     string
-	Project   string // projet (ou machine) concerné
-	Targets   []ActionTarget
-	Ecosystem string
-	Package   string   // dépendance directe : le paquet
-	From, To  string   // dépendance directe : version installée → version qui corrige tout ; image : tag actuel → plus récent connu
-	Via       []string // dépendances indirectes : dépendances directes qui les tirent (les plus fréquentes)
-	Vulns     []string // failles corrigées (identifiants, au plus 30)
-	Fixes     int      // failles distinctes corrigées
-	Before    int      // failles distinctes sur ces cibles aujourd'hui
-	After     int      // après le geste
-	UpTo      bool     // image d'un éditeur : « jusqu'à », selon ce que la nouvelle version embarque
-	Exploited int      // failles corrigées exploitées en vrai (KEV)
-	Urgent    bool     // corrige une faille pertinente urgente ou exploitée
-	Priority  int      // plus haute priorité corrigée
-	Steps     []string // comment faire, dans l'ordre
-	Command   string   // commande à lancer, s'il y en a une
-	Links     []ActionLink
-	Declared  []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
-	Deploy    *report.Deploy // déploiement de la première cible (partagé : ne pas modifier)
+	ID            string
+	Kind          string
+	Title         string
+	Project       string // projet (ou machine) concerné
+	Targets       []ActionTarget
+	Ecosystem     string
+	Package       string   // dépendance directe : le paquet
+	From, To      string   // dépendance directe : version installée → version qui corrige tout ; image : tag actuel → plus récent connu
+	Via           []string // dépendances indirectes : dépendances directes qui les tirent (les plus fréquentes)
+	Vulns         []string // failles corrigées (identifiants, au plus 30)
+	Fixes         int      // failles distinctes corrigées
+	Before        int      // failles distinctes sur ces cibles aujourd'hui
+	After         int      // après le geste
+	UpTo          bool     // image d'un éditeur : « jusqu'à », selon ce que la nouvelle version embarque
+	Exploited     int      // failles corrigées exploitées en vrai (KEV)
+	Urgent        bool     // corrige une faille pertinente urgente ou exploitée
+	Priority      int      // plus haute priorité corrigée
+	Steps         []string // comment faire, dans l'ordre
+	Command       string   // commande à lancer, s'il y en a une
+	Links         []ActionLink
+	DeclAmbiguous bool           // plusieurs déclarations possibles, aucune règle ne tranche
+	Declared      []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
+	Deploy        *report.Deploy // déploiement de la première cible (partagé : ne pas modifier)
 }
 
 // ActionDecl : une version écrite dans un dépôt surveillé (manifeste, values Helm,
@@ -133,6 +134,7 @@ type bumpIndex struct {
 	running  map[string]Bump   // conteneurs en cours : dernière version publiée
 	declared map[string][]Bump // images écrites dans un dépôt
 	charts   map[string][]Bump // charts Helm écrits dans un dépôt (nom court du chart)
+	rules    []RepoMapRule     // rattachement dépôt → cible choisi par l'utilisateur
 }
 
 func (s *Store) actionLinks(ctx context.Context) (map[string]targetLinks, *bumpIndex, error) {
@@ -156,6 +158,9 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 		return nil, nil, err
 	}
 	idx := &bumpIndex{running: map[string]Bump{}, declared: map[string][]Bump{}, charts: map[string][]Bump{}}
+	if raw, err := s.Meta(ctx, MetaRepoMap); err == nil {
+		idx.rules = ParseRepoMap(raw)
+	}
 	bs, err := s.Bumps(ctx, false)
 	if err != nil {
 		return nil, nil, err
@@ -425,10 +430,7 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			if d := f.Deploy; d != nil && d.Chart != "" && strings.Contains(key, "|chart:") {
 				a.Title = "Mettre à jour le chart Helm " + d.Chart
 				a.Package, a.From = d.Chart, d.ChartVersion
-				for _, b := range bumps.charts[chartKey(d.Chart)] {
-					a.To = cmp.Or(a.To, b.Latest)
-					a.Declared = append(a.Declared, declOf(b))
-				}
+				a.addDeclared(declaredFor(f, bumps.charts[chartKey(d.Chart)], bumps.rules))
 				break
 			}
 			a.Title = "Mettre à jour l'image " + img
@@ -436,10 +438,7 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			if b, ok := bumps.running[NormImage(img)]; ok {
 				a.To = b.Latest
 			}
-			for _, b := range bumps.declared[NormImage(img)] {
-				a.To = cmp.Or(a.To, b.Latest)
-				a.Declared = append(a.Declared, declOf(b))
-			}
+			a.addDeclared(declaredFor(f, bumps.declared[NormImage(img)], bumps.rules))
 		case ActRebuild:
 			a.Title = "Reconstruire l'image de " + displayScope(f) + " sur une base à jour"
 		case ActDep:
@@ -455,9 +454,11 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 		a.Deploy = f.Deploy
 		// Votre image est écrite dans un dépôt GitOps : après reconstruction, y monter le tag.
 		if (kind == ActRebuild || kind == ActDep || kind == ActDeps) && f.Kind == "container" && f.Image != "" {
-			for _, b := range bumps.declared[NormImage(img)] {
+			ms, amb := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
+			for _, b := range ms {
 				a.Declared = append(a.Declared, declOf(b))
 			}
+			a.DeclAmbiguous = amb
 		}
 		acc[key] = x
 	}
@@ -508,6 +509,15 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			x.managers["uv"] = true
 		}
 	}
+}
+
+// addDeclared ajoute les déclarations rattachées à cette cible et la version la plus récente connue.
+func (a *Action) addDeclared(ms []Bump, ambiguous bool) {
+	for _, b := range ms {
+		a.To = cmp.Or(a.To, b.Latest)
+		a.Declared = append(a.Declared, declOf(b))
+	}
+	a.DeclAmbiguous = ambiguous
 }
 
 func declOf(b Bump) ActionDecl {

@@ -32,7 +32,7 @@ import (
 // genTables sont les tables lues par l'instantané. packages n'y est pas : il n'est écrit
 // que par ReplacePackages, qui écrit aussi sources dans la même transaction (et
 // PruneSources ne supprime que des paquets orphelins, invisibles des cibles).
-var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements"}
+var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "repo_prs", "repo_pr_changes"}
 
 func genSchema() string {
 	var b strings.Builder

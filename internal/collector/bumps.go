@@ -69,6 +69,7 @@ type BumperConfig struct {
 	// l'en-tête de l'API, jamais par les arguments (visibles dans la liste des processus).
 	Token          string
 	Every, PREvery time.Duration // 0 : désactivé
+	RepoMap        string        // règles de rattachement dépôt → cible, publiées pour le dashboard
 	GitHubBase     string        // API GitHub (vide : https://api.github.com), pour les tests
 }
 
@@ -95,6 +96,10 @@ func (b *Bumper) Apply(c BumperConfig) {
 	b.mu.Unlock()
 	if b.Store == nil {
 		return
+	}
+	if old, _ := b.Store.Meta(context.Background(), store.MetaRepoMap); old != c.RepoMap {
+		_ = b.Store.SetMeta(context.Background(), store.MetaRepoMap, c.RepoMap)
+		b.Store.TouchData(context.Background()) // les actions déjà calculées changent
 	}
 	var keep []string
 	for _, r := range c.Repos {
@@ -257,7 +262,7 @@ func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) strin
 		rows = append(rows, store.Bump{
 			ID: d.ID(), Scope: scope, Repo: d.Repo, File: d.File, Line: d.Line, Kind: d.Kind, Name: d.Name, Registry: d.Registry,
 			Constraint: d.Constraint, Current: d.Current, Latest: u.Latest, Type: u.Type, Floating: u.Floating,
-			SourceURL: u.SourceURL, URL: u.URL, Notes: u.Notes, Link: d.Link,
+			SourceURL: u.SourceURL, URL: u.URL, Notes: u.Notes, Link: d.Link, Owner: d.Owner, Namespace: d.Namespace,
 		})
 	}
 	if ctx.Err() != nil {

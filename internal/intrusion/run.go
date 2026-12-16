@@ -1,0 +1,59 @@
+package intrusion
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// Result est le bilan d'un passage sur une machine.
+type Result struct {
+	Observations []Observation
+	Ran          []string          // contrôles terminés
+	Removal      map[string]bool   // pour chacun : la disparition d'une clé compte-t-elle ?
+	Unreadable   map[string]string // contrôles impossibles et leur motif
+	Skipped      []string          // contrôles non lancés (budget épuisé ou arrêt)
+	Incomplete   bool
+	Files, Bytes int64
+	Elapsed      time.Duration
+}
+
+// Run exécute les contrôles l'un après l'autre. Au-delà du budget de temps, ou si le contexte
+// est annulé, les contrôles restants sont sautés et le passage est marqué incomplet. Un contrôle
+// en erreur ou qui panique est « impossible » : ses observations sont ignorées.
+func Run(ctx context.Context, checks []Check, e *Env, budget time.Duration) Result {
+	clock := e.Clock()
+	start := clock.Now()
+	res := Result{Removal: map[string]bool{}, Unreadable: map[string]string{}}
+	for _, c := range checks {
+		if ctx.Err() != nil || (budget > 0 && clock.Now().Sub(start) >= budget) {
+			res.Skipped = append(res.Skipped, c.ID)
+			res.Incomplete = true
+			continue
+		}
+		obs, err := runOne(ctx, c, e)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			res.Skipped = append(res.Skipped, c.ID)
+			res.Incomplete = true
+		case err != nil:
+			res.Unreadable[c.ID] = err.Error()
+		default:
+			res.Ran = append(res.Ran, c.ID)
+			res.Removal[c.ID] = c.Removal
+			res.Observations = append(res.Observations, obs...)
+		}
+	}
+	res.Files, res.Bytes = e.Counters()
+	res.Elapsed = clock.Now().Sub(start)
+	return res
+}
+
+func runOne(ctx context.Context, c Check, e *Env) (obs []Observation, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			obs, err = nil, fmt.Errorf("le contrôle a planté : %v", r)
+		}
+	}()
+	return c.Run(ctx, e)
+}

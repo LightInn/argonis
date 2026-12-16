@@ -501,6 +501,21 @@ impl MockServer {
                 (200, json!({"id": id, "status": status, "status_note": note}))
             }
             ("GET", ["api", "v1", "actions"]) => (200, json!(demo_plan(&st.summary, &st.vulns))),
+            ("GET", ["api", "v1", "history"]) => {
+                let get = |k: &str| q.get(k).cloned().unwrap_or_default();
+                let hq = HistoryQuery {
+                    kind: get("kind"),
+                    period: get("period"),
+                    day: get("day"),
+                    noise: get("noise") == "1",
+                    target: get("target"),
+                    offset: get("offset").parse().unwrap_or(0),
+                };
+                if !["", "resolved", "new", "triage"].contains(&hq.kind.as_str()) {
+                    return err(400, "invalid_request", "genre inconnu (resolved, new, triage)");
+                }
+                (200, json!(demo_history(&hq)))
+            }
             ("GET", ["api", "v1", "vulns", id]) => match st.vulns.iter().find(|v| v.id == *id) {
                 Some(v) => (200, json!(v)),
                 None => err(404, "not_found", "faille inconnue"),
@@ -519,6 +534,209 @@ fn percent_decode(s: &str) -> String {
 
 /// Le plan d'action de la démonstration, déduit des constats comme le ferait le serveur (en
 /// plus simple) : un geste par cible, qui corrige ses failles pertinentes à correctif publié.
+/// (il y a n jours, heure, genre, faille, cible, nom, projet, paquet, version, vers, gravité,
+/// priorité, pertinence, ouverte depuis n jours)
+type DemoEvent = (
+    u64,
+    u64,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    u32,
+    &'static str,
+    u64,
+);
+
+/// L'historique de la démo : un mois de suivi, des failles traitées et d'autres apparues,
+/// quelques décisions. Les compteurs sont tirés des événements, comme sur un vrai serveur.
+fn demo_history(q: &HistoryQuery) -> History {
+    #[rustfmt::skip]
+    let raw: &[DemoEvent] = &[
+        (0, 9, "fixed", "DEMO-2026-0009", "vps1:c:api", "API Notes", "Travail", "undici", "6.19.2", "6.21.1", "HIGH", 62, "relevant", 6),
+        (0, 9, "new", "DEMO-2026-0001", "vps2:c:shop", "Boutique", "Perso", "fastparse-http", "4.19.0", "", "CRITICAL", 99, "relevant", 0),
+        (1, 14, "triage", "DEMO-2026-0002", "vps1:c:api", "API Notes", "Travail", "", "", "", "", 0, "", 0),
+        (1, 10, "fixed", "DEMO-2026-0010", "vps1:host", "vps1 (Debian 12)", "", "openssh-server", "1:9.2p1-2", "1:9.2p1-2+deb12u3", "HIGH", 58, "relevant", 12),
+        (1, 10, "fixed", "DEMO-2026-0011", "vps1:host", "vps1 (Debian 12)", "", "libexpat1", "2.5.0-1", "2.5.0-1+deb12u1", "MEDIUM", 34, "relevant", 12),
+        (2, 16, "new", "DEMO-2026-0002", "vps1:c:api", "API Notes", "Travail", "session-guard", "2.3.0", "", "HIGH", 55, "relevant", 0),
+        (3, 11, "gone", "DEMO-2026-0012", "vps2:c:old", "Ancienne boutique", "Perso", "lodash", "4.17.15", "", "HIGH", 48, "relevant", 40),
+        (3, 11, "gone", "DEMO-2026-0013", "vps2:c:old", "Ancienne boutique", "Perso", "minimist", "1.2.5", "", "CRITICAL", 71, "relevant", 40),
+        (4, 8, "new", "DEMO-2026-0003", "vps1:c:blog", "Blog", "Perso", "md-render", "11.0.2", "", "HIGH", 40, "relevant", 0),
+        (4, 8, "new", "DEMO-2026-0003", "vps2:c:shop", "Boutique", "Perso", "md-render", "11.0.2", "", "HIGH", 40, "relevant", 0),
+        (5, 13, "withdrawn", "DEMO-2026-0014", "vps1:c:pg", "Base Notes", "Travail", "libpq5", "15.4-0+deb12u1", "", "MEDIUM", 27, "relevant", 9),
+        (6, 15, "new", "DEMO-2026-0004", "vps1:c:pg", "Base Notes", "Travail", "libzstd1", "1.5.4+dfsg2-5", "", "MEDIUM", 27, "relevant", 0),
+        (6, 15, "new", "DEMO-2026-0007", "vps2:c:shop", "Boutique", "Perso", "devtool-cli", "2.1.0", "", "LOW", 12, "unused", 0),
+        (8, 9, "fixed", "DEMO-2026-0015", "vps2:host", "vps2 (Ubuntu 24.04)", "", "linux-image-generic", "6.8.0-45", "6.8.0-49", "HIGH", 64, "relevant", 21),
+        (9, 17, "triage", "DEMO-2026-0006", "vps2:c:redis", "Cache Boutique", "Perso", "", "", "", "", 0, "", 0),
+        (11, 10, "fixed", "DEMO-2026-0016", "vps1:c:blog", "Blog", "Perso", "sharp", "0.32.1", "0.33.5", "HIGH", 52, "relevant", 3),
+        (12, 12, "new", "DEMO-2026-0005", "vps2:host", "vps2 (Ubuntu 24.04)", "", "libssl3t64", "3.0.13-0ubuntu3.4", "", "MEDIUM", 24, "relevant", 0),
+        (15, 9, "fixed", "DEMO-2026-0017", "vps1:c:api", "API Notes", "Travail", "jsonwebtoken", "8.5.1", "9.0.2", "CRITICAL", 82, "relevant", 2),
+        (17, 9, "new", "DEMO-2026-0017", "vps1:c:api", "API Notes", "Travail", "jsonwebtoken", "8.5.1", "", "CRITICAL", 82, "relevant", 0),
+        (20, 14, "fixed", "DEMO-2026-0018", "vps2:c:shop", "Boutique", "Perso", "axios", "1.6.0", "1.7.4", "HIGH", 50, "relevant", 8),
+        (24, 11, "fixed", "DEMO-2026-0019", "vps1:host", "vps1 (Debian 12)", "", "sudo", "1.9.13p3-1", "1.9.13p3-1+deb12u1", "HIGH", 57, "relevant", 5),
+        (27, 16, "new", "DEMO-2026-0020", "vps2:c:shop", "Boutique", "Perso", "path-to-regexp", "0.1.7", "", "HIGH", 45, "relevant", 0),
+    ];
+    let now = std::time::SystemTime::now();
+    let now_s = now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let midnight = now_s - now_s % 86_400;
+    let at = |ago: u64, hour: u64| -> u64 { (midnight - ago * 86_400 + hour * 3600).min(now_s) };
+    let ts = |s: u64| rfc3339(std::time::UNIX_EPOCH + Duration::from_secs(s));
+    let mut events: Vec<HistoryEvent> = raw
+        .iter()
+        .map(|&(ago, h, kind, vuln, tid, tname, project, pkg, ver, to, sev, prio, rel, open)| {
+            let t = at(ago, h);
+            let triage = kind == "triage";
+            HistoryEvent {
+                at: ts(t),
+                kind: kind.into(),
+                label: match kind {
+                    "new" => "nouvelle",
+                    "fixed" => "corrigée",
+                    "removed" => "paquet retiré",
+                    "gone" => "cible retirée",
+                    "withdrawn" => "avis révisé",
+                    _ => "décision",
+                }
+                .into(),
+                target_id: tid.into(),
+                target_name: tname.into(),
+                project: project.into(),
+                vuln_id: vuln.into(),
+                package: pkg.into(),
+                version: ver.into(),
+                to_version: to.into(),
+                severity: sev.into(),
+                priority: prio,
+                priority_level: if triage {
+                    String::new()
+                } else {
+                    match prio {
+                        70.. => "urgent",
+                        50..=69 => "haute",
+                        30..=49 => "moyenne",
+                        _ => "basse",
+                    }
+                    .into()
+                },
+                relevance: rel.into(),
+                kev: vuln == "DEMO-2026-0001",
+                opened_at: if triage { String::new() } else { ts(t - open * 86_400) },
+                open_hours: if kind != "new" && !triage { (open * 24) as f64 } else { 0.0 },
+                status: if triage {
+                    if vuln == "DEMO-2026-0006" { "false_positive" } else { "in_progress" }.into()
+                } else {
+                    String::new()
+                },
+                note: match (triage, vuln) {
+                    (true, "DEMO-2026-0006") => "Redis n'est joignable que depuis le réseau interne.".into(),
+                    (true, _) => "Mise à jour prévue avec la prochaine version de l'API.".into(),
+                    _ => String::new(),
+                },
+            }
+        })
+        .collect();
+    events.sort_by(|a, b| b.at.cmp(&a.at));
+    let day_of = |e: &HistoryEvent| e.at[..10].to_string();
+    let relevant = |e: &&HistoryEvent| e.relevance == "relevant";
+    let rank = |s: &str| ["CRITICAL", "HIGH", "MEDIUM", "LOW"].iter().position(|x| *x == s).unwrap_or(9);
+    let totals = |from: u64| {
+        let from = ts(midnight - from * 86_400);
+        let mut t = HistoryTotals::default();
+        for e in events.iter().filter(|e| e.at >= from) {
+            match e.kind.as_str() {
+                "triage" => t.triaged += 1,
+                _ if e.relevance != "relevant" => {}
+                "new" => t.new += 1,
+                k => {
+                    t.resolved += 1;
+                    if k == "gone" {
+                        t.gone += 1
+                    } else {
+                        t.fixed += 1
+                    }
+                    if e.priority >= 70 || e.kev {
+                        t.urgent += 1;
+                    }
+                }
+            }
+        }
+        t
+    };
+    let days: Vec<HistoryDay> = (0..30u64)
+        .rev()
+        .map(|ago| {
+            let day = ts(midnight - ago * 86_400)[..10].to_string();
+            let mut d = HistoryDay { day: day.clone(), open: 6 + (ago as i64 % 4), urgent: 2, ..Default::default() };
+            for e in events.iter().filter(|e| day_of(e) == day) {
+                match e.kind.as_str() {
+                    "triage" => d.triaged += 1,
+                    _ if e.relevance != "relevant" => {}
+                    "new" => {
+                        d.new += 1;
+                        if d.new_severity.is_empty() || rank(&e.severity) < rank(&d.new_severity) {
+                            d.new_severity = e.severity.clone();
+                        }
+                    }
+                    _ => d.resolved += 1,
+                }
+            }
+            d
+        })
+        .collect();
+    let mut ages: Vec<f64> = events.iter().filter(relevant).filter(|e| e.resolves()).map(|e| e.open_hours).collect();
+    ages.sort_by(f64::total_cmp);
+    let resolved_all_time = ages.len() as u32;
+    // Le journal filtré
+    let since = if !q.day.is_empty() {
+        q.day.clone()
+    } else {
+        match q.period.as_str() {
+            "all" => String::new(),
+            "1" => ts(midnight)[..10].to_string(),
+            "30" => ts(midnight - 29 * 86_400)[..10].to_string(),
+            _ => ts(midnight - 6 * 86_400)[..10].to_string(),
+        }
+    };
+    let mut journal: Vec<HistoryEvent> = events
+        .iter()
+        .filter(|e| {
+            let d = day_of(e);
+            (if q.day.is_empty() { d >= since } else { d == since })
+                && match q.kind.as_str() {
+                    "resolved" => e.resolves(),
+                    "new" => e.kind == "new",
+                    "triage" => e.kind == "triage",
+                    _ => true,
+                }
+                && (q.noise || e.kind == "triage" || e.relevance == "relevant")
+                && (q.target.is_empty() || e.target_id == q.target)
+        })
+        .cloned()
+        .collect();
+    let off = (q.offset as usize).min(journal.len());
+    journal.drain(..off);
+    History {
+        since: ts(midnight - 40 * 86_400),
+        today: totals(0),
+        week: totals(6),
+        month: totals(29),
+        open: 7,
+        urgent: 2,
+        median_fix_hours: ages.get(ages.len() / 2).copied().unwrap_or(0.0),
+        opened_this_week: 4,
+        resolved_all_time,
+        more: false,
+        days,
+        events: journal,
+        utc_offset_minutes: 0,
+    }
+}
+
 fn demo_plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
     use std::collections::{BTreeMap, BTreeSet};
     let open: Vec<&Finding> = vulns

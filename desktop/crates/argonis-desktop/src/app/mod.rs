@@ -40,6 +40,8 @@ pub enum Msg {
     Vuln(String, Result<Vuln, Error>),
     Plan(String, Result<argonis_client::model::Plan, Error>),
     Forgot(String, Result<(), Error>),
+    /// L'historique ; `true` : la suite du journal (« Plus ancien »), à ajouter
+    History(String, bool, Result<argonis_client::model::History, Error>),
     Intrusion(String, Result<IntrusionReport, Error>),
     /// Une décision ou une validation d'intrusion enregistrée : le texte du succès, puis l'état à relire
     IntrusionDone(String, Result<String, Error>),
@@ -53,6 +55,8 @@ pub enum Msg {
 pub enum Page {
     Overview,
     Findings,
+    /// Ce qui a changé d'une analyse à l'autre : failles traitées, apparues, décisions
+    History,
     Intrusions,
     Pair,
     Settings,
@@ -109,6 +113,11 @@ pub struct ServerView {
     /// Filtre tapé, appliqué après une courte pause pour ne pas interroger à chaque touche.
     pub filter_dirty: Option<Instant>,
     pub findings_gen: u64,
+    pub history: Option<argonis_client::model::History>,
+    pub history_q: argonis_client::model::HistoryQuery,
+    /// Le serveur est trop ancien pour l'historique
+    pub history_unsupported: bool,
+    pub history_busy: bool,
     pub intrusion: Option<IntrusionReport>,
     /// Le serveur est trop ancien pour les contrôles d'intrusion
     pub intrusion_unsupported: bool,
@@ -136,6 +145,10 @@ impl Default for ServerView {
             filter: FindingFilter { limit: 500, ..Default::default() },
             filter_dirty: None,
             findings_gen: 0,
+            history: None,
+            history_q: Default::default(),
+            history_unsupported: false,
+            history_busy: false,
             intrusion: None,
             intrusion_unsupported: false,
             intrusion_busy: false,
@@ -268,6 +281,7 @@ impl App {
         self.page = match p.as_str() {
             "findings" => Page::Findings,
             "intrusions" => Page::Intrusions,
+            "history" => Page::History,
             "pair" => Page::Pair,
             "settings" => Page::Settings,
             "projects" => Page::Projects,
@@ -438,6 +452,17 @@ impl App {
         v.loading += 1;
         let (filter, generation, id) = (v.filter.clone(), v.findings_gen, id.to_owned());
         self.spawn(move || Msg::Findings(id, generation, conn.lock().unwrap().findings(&filter)));
+    }
+
+    /// Relit l'historique avec ses filtres ; `more` : la page suivante du journal, à ajouter.
+    pub fn refresh_history(&mut self, id: &str, more: bool) {
+        let v = self.view(id);
+        let Some(conn) = v.conn.clone() else { return };
+        let mut q = v.history_q.clone();
+        q.offset = if more { v.history.as_ref().map_or(0, |h| h.events.len() as u32) } else { 0 };
+        v.history_busy = true;
+        let id = id.to_owned();
+        self.spawn(move || Msg::History(id, more, conn.lock().unwrap().history(&q)));
     }
 
     /// Relit les contrôles d'intrusion du serveur.
@@ -688,6 +713,23 @@ impl App {
                     }
                     // Un serveur d'avant le plan d'action : la vue d'ensemble le dit, sans erreur
                     Err(Error::Api { status: 404 | 405, .. }) => v.plan_unsupported = true,
+                    Err(e) => self.on_error(&id, e),
+                }
+            }
+            Msg::History(id, more, r) => {
+                let v = self.view(&id);
+                v.history_busy = false;
+                match r {
+                    Ok(mut x) => {
+                        if more && let Some(old) = v.history.take() {
+                            let mut evs = old.events;
+                            evs.append(&mut x.events);
+                            x.events = evs;
+                        }
+                        v.history = Some(x);
+                        v.history_unsupported = false;
+                    }
+                    Err(Error::Api { status: 404 | 405, .. }) => v.history_unsupported = true,
                     Err(e) => self.on_error(&id, e),
                 }
             }

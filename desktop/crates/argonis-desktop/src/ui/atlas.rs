@@ -231,3 +231,78 @@ pub fn stack(ui: &mut egui::Ui, parts: &[Part], total: f32, height: f32) {
         }
     }
 }
+
+/// Un jour de la frise de l'historique
+#[derive(Clone, Debug)]
+pub struct Day {
+    /// Failles traitées ce jour-là (la colonne monte, en vert)
+    pub resolved: u32,
+    /// Failles apparues (la colonne descend, à la couleur de la plus grave)
+    pub new: u32,
+    pub new_fill: Color32,
+    pub tip: String,
+}
+
+/// La frise des jours de l'historique, comme celle du dashboard : une colonne par jour, les
+/// traitées montent, les nouvelles descendent. Les deux colonnes d'un jour se touchent sur la
+/// ligne de base et fusionnent ; deux jours restent séparés. Renvoie le jour cliqué ; `selected`
+/// est souligné (outremer), le survol aussi (texte).
+pub fn frieze(ui: &mut egui::Ui, days: &[Day], selected: Option<usize>, first: &str, last: &str) -> Option<usize> {
+    let (up, down) = (76.0f32, 52.0f32);
+    let width = ui.available_width();
+    let (area, _) = ui.allocate_exact_size(Vec2::new(width, up + down + 30.0), Sense::hover());
+    if days.is_empty() {
+        return None;
+    }
+    let slot = width / days.len() as f32;
+    let col = (slot * 0.58).clamp(4.0, 20.0).round();
+    let top = days.iter().map(|d| d.resolved.max(d.new)).max().unwrap_or(0).max(1) as f32;
+    let mut squares = Vec::new();
+    let mut xs = Vec::with_capacity(days.len());
+    for (i, d) in days.iter().enumerate() {
+        let x = (i as f32 * slot + (slot - col) / 2.0).round();
+        xs.push(x);
+        let hr = if d.resolved > 0 { (up * d.resolved as f32 / top).round().max(6.0) } else { 0.0 };
+        let hn = if d.new > 0 { (down * d.new as f32 / top).round().max(6.0) } else { 0.0 };
+        let g = i as u32;
+        if hr > 0.0 {
+            squares.push(Sq::new(Rect::from_min_size(egui::pos2(x, up - hr), Vec2::new(col, hr)), theme::GREEN, g));
+        }
+        if hn > 0.0 {
+            squares.push(Sq::new(Rect::from_min_size(egui::pos2(x, up), Vec2::new(col, hn)), d.new_fill, g));
+        }
+        if hr == 0.0 && hn == 0.0 {
+            squares.push(Sq::new(Rect::from_min_size(egui::pos2(x, up - 1.0), Vec2::new(col, 2.0)), theme::TILE, g));
+        }
+    }
+    let k = ((slot - col) * 0.9).clamp(6.0, 14.0);
+    meta::paint(ui, area, &squares, &Opts { k, blend: 12.0, shadow: None });
+    let p = ui.painter();
+    let below = area.top() + up + down;
+    let mut clicked = None;
+    for (i, d) in days.iter().enumerate() {
+        let hit = Rect::from_min_size(
+            egui::pos2(area.left() + i as f32 * slot, area.top()),
+            Vec2::new(slot.ceil(), up + down + 8.0),
+        );
+        let resp = ui.interact(hit, ui.scope_id().with(("day", i)), Sense::click());
+        let on = selected == Some(i);
+        if on || resp.hovered() {
+            p.rect_filled(
+                Rect::from_min_size(egui::pos2(area.left() + xs[i], below + 5.0), Vec2::new(col, 3.0)),
+                0.0,
+                if on { theme::PRIMARY } else { theme::TEXT },
+            );
+        }
+        w::hand(ui, &resp);
+        if resp.on_hover_text(&d.tip).clicked() {
+            clicked = Some(i);
+        }
+    }
+    let f = theme::T_AXIS.mono();
+    let g = w::galley(ui, f, first, theme::SUB, f32::INFINITY);
+    p.galley(egui::pos2(area.left(), below + 14.0), g, theme::SUB);
+    let g = w::galley(ui, f, last, theme::SUB, f32::INFINITY);
+    p.galley(egui::pos2(area.right() - g.size().x, below + 14.0), g, theme::SUB);
+    clicked
+}

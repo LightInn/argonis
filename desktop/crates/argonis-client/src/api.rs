@@ -236,6 +236,12 @@ impl Connection {
         self.get(&["api", "v1", "actions"], &[])
     }
 
+    /// L'historique : failles traitées et apparues, jour par jour. Un serveur plus ancien
+    /// répond 404.
+    pub fn history(&mut self, q: &HistoryQuery) -> Result<History> {
+        self.get(&["api", "v1", "history"], &q.to_query())
+    }
+
     /// L'état des contrôles d'intrusion (v0.7). Un serveur plus ancien répond 404.
     pub fn intrusion(&mut self, closed: bool) -> Result<IntrusionReport> {
         let q: Vec<(&str, String)> = if closed { vec![("closed", "1".into())] } else { Vec::new() };

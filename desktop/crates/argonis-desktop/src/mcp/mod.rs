@@ -36,7 +36,8 @@ plus récente, reconstruction sur une base à jour, dépendance directe, dépend
 d'abord, avec ce qu'il corrige (fixes, before → after), les étapes et la commande. Ce qui n'a pas de correctif \
 publié est compté « waiting » : rien à faire pour l'instant. Présentez à l'utilisateur ces gestes, pas des \
 listes de CVE. argonis_summary donne le contexte (machines silencieuses, dernière analyse, cibles), \
-argonis_findings le détail des constats.
+argonis_findings le détail des constats, argonis_history ce qui a changé (traitées, apparues, décisions, \
+jour par jour : « qu'est-ce qui a été corrigé cette semaine ? »).
 
 Vocabulaire :
 - constat : un paquet vulnérable sur une cible (hôte, conteneur, pod). Il se désigne par target_id + vuln_id.
@@ -121,6 +122,22 @@ fn tools() -> Vec<Tool> {
                 "project": s("string", "restreindre à un projet (champ project des actions)"),
                 "target": s("string", "restreindre à une cible (target_id)"),
                 "urgent_only": s("boolean", "seulement les actions urgentes"),
+            }),
+            required: &[],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_history",
+            title: "Historique",
+            description: "Ce qui a changé d'une analyse à l'autre (la page Historique du dashboard) : failles traitées (fixed : mise à jour, to_version = version installée ; removed : paquet retiré ; gone : cible retirée ; withdrawn : avis révisé), apparues (new) et décisions de suivi (triage : status, note). Bilans today / week / month ({new, resolved, fixed, gone, triaged, urgent}), les 30 derniers jours (days), failles ouvertes, délai médian de correction (median_fix_hours) et le journal (events, le plus récent d'abord). Failles pertinentes seulement, sauf noise. Pour répondre à « qu'est-ce qui a été corrigé cette semaine ? », « qu'est-ce qui est arrivé hier ? », « est-ce que ça s'améliore ? ».",
+            props: json!({
+                "kind": s("string", "resolved (toutes les disparitions), new ou triage ; vide : tout"),
+                "period": s("string", "1, 7 (par défaut), 30 ou all (jours)"),
+                "day": s("string", "un jour précis, AAAA-MM-JJ (heure du serveur) ; l'emporte sur period"),
+                "target": s("string", "restreindre à une cible (target_id)"),
+                "noise": s("boolean", "compter aussi le bruit (failles probablement hors d'atteinte ou non utilisées)"),
+                "limit": s("integer", "lignes du journal, 30 par défaut, 500 au plus"),
+                "offset": s("integer", "lignes à sauter (pagination ; more dit s'il en reste)"),
             }),
             required: &[],
             read_only: true,
@@ -403,6 +420,30 @@ impl Hub {
                     a.retain(|x| x.get("urgent").and_then(Value::as_bool) == Some(true));
                 }
                 Ok(v)
+            }
+            "argonis_history" => {
+                let mut q: Vec<(&str, String)> = Vec::new();
+                for k in ["kind", "period", "day", "target"] {
+                    let v = text(k);
+                    if !v.is_empty() {
+                        q.push((k, v));
+                    }
+                }
+                if flag("noise") == Some(true) {
+                    q.push(("noise", "1".into()));
+                }
+                let int = |k: &str| args.get(k).and_then(Value::as_u64);
+                q.push(("limit", int("limit").unwrap_or(30).clamp(1, 500).to_string()));
+                if let Some(o) = int("offset") {
+                    q.push(("offset", o.to_string()));
+                }
+                self.read(server, &["api", "v1", "history"], &q).map_err(|e| {
+                    if e.contains("404") {
+                        format!("{e} : ce serveur Argonis ne tient pas encore d'historique ; mettez-le à jour")
+                    } else {
+                        e
+                    }
+                })
             }
             "argonis_findings" => {
                 let mut q: Vec<(&str, String)> = Vec::new();
@@ -941,7 +982,7 @@ mod tests {
         assert_eq!(out[0]["result"]["protocolVersion"], "2025-06-18");
         assert!(out[0]["result"]["instructions"].as_str().unwrap().contains("argonis_summary"));
         let tools = out[1]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 16);
         let triage = tools.iter().find(|t| t["name"] == "argonis_triage").unwrap();
         assert_eq!(triage["annotations"]["readOnlyHint"], false);
         assert!(triage["inputSchema"]["properties"]["server"].is_object());
@@ -985,7 +1026,12 @@ mod tests {
             call(9, "argonis_summary", json!({"server": "ailleurs"})),
             call(10, "argonis_actions", json!({})),
             call(11, "argonis_actions", json!({"urgent_only": true})),
+            call(12, "argonis_history", json!({"period": "all", "kind": "resolved"})),
         ]);
+        let hist = result(&out[11]);
+        assert!(hist["week"]["resolved"].as_u64().unwrap() > 0);
+        let evs = hist["events"].as_array().unwrap();
+        assert!(!evs.is_empty() && evs.iter().all(|e| e["kind"] != "new" && e["kind"] != "triage"));
         let plan = result(&out[9]);
         assert!(plan["fixable"].as_u64().unwrap() > 0);
         let urgent = result(&out[10])["actions"].as_array().unwrap();

@@ -8,6 +8,8 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
+- **Historique :** un nouvel onglet, comme celui du dashboard : la frise des 30 derniers jours (failles traitées vers le haut, nouvelles vers le bas, à la couleur de la plus grave ; un clic ouvre le journal du jour), le bilan de la semaine, les failles à traiter, le délai médian de correction, puis le journal jour par jour (corrigées avec la version installée, apparues, cibles retirées, décisions et leur justification), filtrable par genre, période, cible et bruit. Demande un serveur Argonis récent.
+- **Assistant IA :** l'outil `argonis_history` répond à « qu'est-ce qui a été corrigé cette semaine ? » ou « qu'est-ce qui est arrivé hier ? ».
 
 ### Changed
 

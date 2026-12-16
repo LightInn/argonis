@@ -59,6 +59,7 @@ pub fn root(app: &mut App, ui: &mut egui::Ui) {
     egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| match app.page {
         Page::Overview => super::pages::overview::show(app, ui),
         Page::Findings => super::pages::findings::show(app, ui),
+        Page::History => super::pages::history::show(app, ui),
         Page::Intrusions => super::pages::intrusions::show(app, ui),
         Page::Pair => super::pages::pair::show(app, ui),
         Page::Settings => super::pages::settings::show(app, ui),
@@ -71,7 +72,7 @@ pub fn root(app: &mut App, ui: &mut egui::Ui) {
 
 // ---- Clavier
 
-/// 1 à 4 ouvrent les onglets, `,` les réglages, Ctrl+K la palette, F5 ou Ctrl+R actualisent, Échap ferme le
+/// 1 à 5 ouvrent les onglets, `,` les réglages, Ctrl+K la palette, F5 ou Ctrl+R actualisent, Échap ferme le
 /// détail (jamais pendant qu'un champ de texte a le clavier)
 fn keys(app: &mut App, ctx: &egui::Context) {
     let typing = ctx.egui_wants_keyboard_input();
@@ -85,8 +86,9 @@ fn keys(app: &mut App, ctx: &egui::Context) {
             [
                 (egui::Key::Num1, Page::Overview),
                 (egui::Key::Num2, Page::Findings),
-                (egui::Key::Num3, Page::Intrusions),
-                (egui::Key::Num4, Page::Projects),
+                (egui::Key::Num3, Page::History),
+                (egui::Key::Num4, Page::Intrusions),
+                (egui::Key::Num5, Page::Projects),
                 (egui::Key::Comma, Page::Settings),
             ]
             .into_iter()
@@ -114,7 +116,7 @@ fn keys(app: &mut App, ctx: &egui::Context) {
     }
     if let Some(p) = pressed.filter(|_| !typing) {
         // Les pages d'un serveur demandent un serveur ouvert
-        if matches!(p, Page::Overview | Page::Findings | Page::Intrusions) && app.current.is_none() {
+        if matches!(p, Page::Overview | Page::Findings | Page::History | Page::Intrusions) && app.current.is_none() {
             return;
         }
         app.go(p);
@@ -137,9 +139,10 @@ const TITLE_H: f32 = 56.0;
 const WIN_BTN: f32 = 30.0;
 
 /// Les onglets, dans l'ordre des touches 1, 2, 3, 4
-const TABS: [(Page, &str); 4] = [
+const TABS: [(Page, &str); 5] = [
     (Page::Overview, "Vue d'ensemble"),
     (Page::Findings, "Failles"),
+    (Page::History, "Historique"),
     (Page::Intrusions, "Intrusions"),
     (Page::Projects, "Projets"),
 ];
@@ -522,7 +525,7 @@ fn project_menu(app: &mut App, ctx: &egui::Context) {
     }
     if let Some(sid) = select {
         app.select(&sid);
-        if !matches!(app.page, Page::Overview | Page::Findings | Page::Intrusions) {
+        if !matches!(app.page, Page::Overview | Page::Findings | Page::History | Page::Intrusions) {
             app.go(Page::Overview);
         }
     }
@@ -727,17 +730,24 @@ fn entries(app: &mut App) -> Vec<Entry> {
             cmd: Cmd::Go(Page::Findings),
         },
         Entry {
+            label: "Historique".into(),
+            hint: "Page".into(),
+            icon: Icon::History,
+            key: "3",
+            cmd: Cmd::Go(Page::History),
+        },
+        Entry {
             label: "Intrusions".into(),
             hint: "Page".into(),
             icon: Icon::Shield,
-            key: "3",
+            key: "4",
             cmd: Cmd::Go(Page::Intrusions),
         },
         Entry {
             label: "Tous les projets".into(),
             hint: "Page".into(),
             icon: Icon::Server,
-            key: "4",
+            key: "5",
             cmd: Cmd::Go(Page::Projects),
         },
         Entry {
@@ -756,7 +766,7 @@ fn entries(app: &mut App) -> Vec<Entry> {
         },
     ];
     if app.current.is_none() {
-        v.retain(|e| !matches!(e.cmd, Cmd::Go(Page::Overview | Page::Findings | Page::Intrusions)));
+        v.retain(|e| !matches!(e.cmd, Cmd::Go(Page::Overview | Page::Findings | Page::History | Page::Intrusions)));
     }
     for p in &app.profiles {
         v.push(Entry {

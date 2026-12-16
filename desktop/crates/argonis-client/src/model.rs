@@ -177,6 +177,123 @@ pub struct Finding {
     pub impact: String,
 }
 
+/// `GET /api/v1/history` : ce qui a changé d'une analyse à l'autre (failles traitées,
+/// apparues, décisions), les compteurs des derniers jours et le journal.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct History {
+    /// Début du suivi (vide : aucune analyse suivie encore)
+    pub since: String,
+    pub today: HistoryTotals,
+    pub week: HistoryTotals,
+    pub month: HistoryTotals,
+    /// Les 30 derniers jours, du plus ancien au plus récent
+    pub days: Vec<HistoryDay>,
+    pub open: u32,
+    pub urgent: u32,
+    pub median_fix_hours: f64,
+    pub opened_this_week: u32,
+    pub resolved_all_time: u32,
+    pub events: Vec<HistoryEvent>,
+    pub more: bool,
+    /// Le décalage de l'heure du serveur, qui découpe les jours
+    pub utc_offset_minutes: i32,
+}
+
+/// Les événements d'une période (failles pertinentes) ; `resolved` = `fixed` + `gone`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryTotals {
+    pub new: u32,
+    pub resolved: u32,
+    pub fixed: u32,
+    pub gone: u32,
+    pub triaged: u32,
+    pub urgent: u32,
+}
+
+/// Une journée de l'historique (heure du serveur).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryDay {
+    /// AAAA-MM-JJ
+    pub day: String,
+    pub new: u32,
+    pub new_severity: String,
+    pub resolved: u32,
+    pub triaged: u32,
+    /// -1 : pas de relevé ce jour-là
+    pub open: i64,
+    pub urgent: i64,
+}
+
+/// Une ligne du journal. `kind` : new, fixed, removed, gone, withdrawn, triage.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryEvent {
+    pub at: String,
+    pub kind: String,
+    pub label: String,
+    pub target_id: String,
+    pub target_name: String,
+    pub project: String,
+    pub vuln_id: String,
+    pub package: String,
+    pub version: String,
+    pub to_version: String,
+    pub severity: String,
+    pub priority: u32,
+    pub priority_level: String,
+    pub relevance: String,
+    pub kev: bool,
+    pub opened_at: String,
+    pub open_hours: f64,
+    pub status: String,
+    pub note: String,
+}
+
+impl HistoryEvent {
+    /// La faille disparaît (corrigée, paquet ou cible retirés, avis révisé)
+    pub fn resolves(&self) -> bool {
+        matches!(self.kind.as_str(), "fixed" | "removed" | "gone" | "withdrawn")
+    }
+}
+
+/// Les filtres du journal (`kind` : "", resolved, new, triage ; `period` : 1, 7, 30, all ;
+/// `day` : AAAA-MM-JJ, qui l'emporte sur la période).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HistoryQuery {
+    pub kind: String,
+    pub period: String,
+    pub day: String,
+    pub noise: bool,
+    pub target: String,
+    pub offset: u32,
+}
+
+impl HistoryQuery {
+    pub fn to_query(&self) -> Vec<(&'static str, String)> {
+        let mut q = Vec::new();
+        for (k, v) in [("kind", &self.kind), ("target", &self.target)] {
+            if !v.is_empty() {
+                q.push((k, v.clone()));
+            }
+        }
+        if !self.day.is_empty() {
+            q.push(("day", self.day.clone()));
+        } else if !self.period.is_empty() {
+            q.push(("period", self.period.clone()));
+        }
+        if self.noise {
+            q.push(("noise", "1".into()));
+        }
+        if self.offset > 0 {
+            q.push(("offset", self.offset.to_string()));
+        }
+        q
+    }
+}
+
 /// `GET /api/v1/actions` (v0.6) : ce que l'on peut faire, plutôt que la liste des failles.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

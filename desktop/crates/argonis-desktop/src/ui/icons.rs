@@ -6,6 +6,8 @@ use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Overview,
+    /// Une horloge : l'historique
+    History,
     Findings,
     Server,
     Plus,
@@ -116,6 +118,11 @@ pub fn paint(p: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
             line(&[(0.5, 0.12), (0.5, 0.64)]);
             line(&[(0.28, 0.44), (0.5, 0.66), (0.72, 0.44)]);
             line(&[(0.14, 0.86), (0.86, 0.86)]);
+        }
+        Icon::History => {
+            let c = pt(0.5, 0.5);
+            p.circle_stroke(c, s * 0.38, stroke);
+            line(&[(0.5, 0.26), (0.5, 0.5), (0.68, 0.6)]);
         }
         Icon::Warning => {
             closed(&[(0.5, 0.1), (0.92, 0.86), (0.08, 0.86)]);

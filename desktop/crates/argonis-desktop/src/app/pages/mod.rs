@@ -3,6 +3,7 @@
 
 pub mod detail;
 pub mod findings;
+pub mod history;
 pub mod intrusions;
 pub mod overview;
 pub mod pair;

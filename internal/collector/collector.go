@@ -20,6 +20,7 @@ import (
 	"github.com/ossf/osv-schema/bindings/go/osvschema"
 
 	"github.com/LightInn/argonis/internal/coolify"
+	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -62,9 +63,15 @@ type Collector struct {
 	AutoUpdate bool          // installer seul les nouvelles versions
 
 	// Contrôles d'intrusion (voir intrusion.go) : relus à chaque tour comme les autres réglages.
-	IntrusionEvery    time.Duration // 0 : désactivé
-	IntrusionHour     int           // heure creuse de lancement (0 à 23)
-	IntrusionAlertMin string        // gravité minimale d'une alerte : critique, haute ou moyenne
+	IntrusionEvery    time.Duration                          // 0 : désactivé
+	IntrusionHour     int                                    // heure creuse de lancement (0 à 23)
+	IntrusionAlertMin string                                 // gravité minimale d'une alerte : critique, haute ou moyenne
+	IntrusionLocal    bool                                   // contrôler aussi l'hôte local (faux dans un cluster : on n'y lirait que le conteneur)
+	IntrusionChecks   []intrusion.Check                      // nil : intrusion.Stage1()
+	IntrusionBudget   time.Duration                          // temps maximal par machine (0 : 10 min)
+	IntrusionRate     struct{ FilesPerSec, BytesPerSec int } // débit maximal (tout à 0 : 50 fichiers/s, 5 Mio/s ; négatif : sans limite)
+	IntrusionPause    time.Duration                          // pause entre deux machines (0 : 2 s ; négatif : aucune)
+	intrusionBusy     atomic.Bool                            // un passage est en cours
 
 	// Mise à jour (facultatif) : vérification de la dernière version, et lancement
 	// de `argonis update` hors du service quand le dashboard le demande.
@@ -616,6 +623,7 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 		}
 		c.updateTick(ctx, &lastCheck)
 		c.testAlertTick(ctx)
+		c.startIntrusion(ctx)
 		if c.Notifier != nil {
 			if err := c.Notifier.Machines(ctx, time.Now()); err != nil {
 				slog.Warn("alerte machine silencieuse", "erreur", err)

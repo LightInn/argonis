@@ -1,0 +1,334 @@
+package collector
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/LightInn/argonis/internal/incus"
+	"github.com/LightInn/argonis/internal/intrusion"
+	"github.com/LightInn/argonis/internal/notify"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+func TestIntrusionDue(t *testing.T) {
+	at := func(day, hour, min int) time.Time { return time.Date(2026, 12, day, hour, min, 0, 0, time.Local) }
+	cases := []struct {
+		name      string
+		now, last time.Time
+		every     time.Duration
+		hour      int
+		want      bool
+	}{
+		{"jamais lancé", at(16, 14, 0), time.Time{}, 24 * time.Hour, 3, true},
+		{"il y a 10 h", at(16, 14, 0), at(16, 4, 0), 24 * time.Hour, 3, false},
+		{"il y a 25 h, avant l'heure creuse", at(16, 2, 0), at(15, 1, 0), 24 * time.Hour, 3, false},
+		{"il y a 25 h, après l'heure creuse", at(16, 3, 30), at(15, 2, 30), 24 * time.Hour, 3, true},
+		{"il y a 37 h : rattrapage même avant l'heure", at(16, 1, 0), at(14, 12, 0), 24 * time.Hour, 3, true},
+		{"déjà lancé aujourd'hui", at(16, 20, 0), at(16, 3, 0), 24 * time.Hour, 3, false},
+		{"la veille à minuit moins dix", at(16, 3, 5), at(15, 23, 50), 24 * time.Hour, 3, false},
+		{"dérive de quelques secondes", at(16, 3, 0), at(15, 3, 0).Add(10 * time.Second), 24 * time.Hour, 3, true},
+		{"désactivé", at(16, 14, 0), time.Time{}, 0, 3, false},
+		{"toutes les 6 h, l'heure creuse ne compte pas", at(16, 14, 0), at(16, 8, 0), 6 * time.Hour, 3, true},
+	}
+	for _, c := range cases {
+		if got := intrusionDue(c.now, c.last, c.every, c.hour); got != c.want {
+			t.Errorf("%s : intrusionDue = %v, attendu %v", c.name, got, c.want)
+		}
+	}
+}
+
+// ---- fabrique de collecteur de test ----
+
+type fakeIntrusionSource struct {
+	mu      sync.Mutex
+	targets []IntrusionTarget
+	calls   atomic.Int32
+}
+
+func (f *fakeIntrusionSource) Machines(context.Context, string, Inventorier) ([]Machine, []string, error) {
+	return nil, nil, nil
+}
+
+func (f *fakeIntrusionSource) IntrusionTargets(context.Context, string) ([]IntrusionTarget, []string, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.targets, nil, nil
+}
+
+func (f *fakeIntrusionSource) set(t ...IntrusionTarget) { f.mu.Lock(); f.targets = t; f.mu.Unlock() }
+
+func healthyFS() map[string]string {
+	return map[string]string{
+		"/etc/passwd": "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n",
+		"/etc/shadow": "root:!:1:::::\ndaemon:*:1:::::\n",
+		"/etc/group":  "root:x:0:\n",
+	}
+}
+
+func fsWith(extra map[string]string) map[string]string {
+	m := healthyFS()
+	for k, v := range extra {
+		m[k] = v
+	}
+	return m
+}
+
+type alerts struct {
+	mu     sync.Mutex
+	bodies []string
+}
+
+func (a *alerts) all() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.bodies...)
+}
+
+func newIntrusionCollector(t *testing.T, src *fakeIntrusionSource) (*Collector, *store.Store, *alerts) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	got := &alerts{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got.mu.Lock()
+		got.bodies = append(got.bodies, string(b))
+		got.mu.Unlock()
+	}))
+	t.Cleanup(srv.Close)
+	hooks, err := notify.ParseHooks("discord:" + srv.URL + "/d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Collector{
+		Store: st, Node: "infra", Sources: []MachineSource{src},
+		Notifier:       &notify.Notifier{Store: st, Sender: notify.NewSender("test"), Hooks: hooks, Link: "https://argonis.exemple.org"},
+		IntrusionEvery: 24 * time.Hour, IntrusionHour: 3, IntrusionAlertMin: "haute",
+		IntrusionPause: -1,
+	}
+	c.IntrusionRate.FilesPerSec, c.IntrusionRate.BytesPerSec = -1, -1 // pas de limite : les tests n'attendent pas
+	return c, st, got
+}
+
+func lastRun(t *testing.T, st *store.Store, node string) store.IntrusionNode {
+	t.Helper()
+	nodes, err := st.IntrusionNodes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes {
+		if n.Node == node {
+			return n
+		}
+	}
+	t.Fatalf("machine %s absente : %+v", node, nodes)
+	return store.IntrusionNode{}
+}
+
+func TestIntrusionPassStoresRunAndSignals(t *testing.T) {
+	src := &fakeIntrusionSource{}
+	src.set(IntrusionTarget{Node: "infra.vm1", Reader: intrusion.NewMemReader(fsWith(map[string]string{
+		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/root:/bin/sh\n",
+		"/etc/shadow": healthyFS()["/etc/shadow"] + "toor:!:1:::::\n",
+	}))})
+	c, st, al := newIntrusionCollector(t, src)
+	c.runIntrusion(context.Background())
+
+	sigs, _ := st.IntrusionSignals(context.Background(), "infra.vm1", false)
+	var uid0 bool
+	for _, g := range sigs {
+		uid0 = uid0 || (g.Key == "uid0:toor" && g.Severity == "critique")
+	}
+	if !uid0 { // toor (UID 0, avec un shell) déclenche aussi la règle du compte de service
+		t.Fatalf("signaux = %+v", sigs)
+	}
+	n := lastRun(t, st, "infra.vm1")
+	if n.LastRun == nil || !n.LastRun.OK || n.LastRun.Files == 0 || n.Validated || n.Pending == 0 {
+		t.Fatalf("passage = %+v", n)
+	}
+	bodies := al.all()
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "ARGONIS [!] #INTRUSION - infra.vm1") || !strings.Contains(bodies[0], "[critique]") ||
+		!strings.Contains(bodies[0], "https://argonis.exemple.org/intrusions") {
+		t.Fatalf("alertes = %v", bodies)
+	}
+	c.runIntrusion(context.Background()) // même constat : pas de seconde alerte
+	if len(al.all()) != 1 {
+		t.Fatalf("%d alertes après le second passage", len(al.all()))
+	}
+}
+
+type brokenReader struct{}
+
+func (brokenReader) Stat(context.Context, string) (intrusion.FileInfo, error) {
+	return intrusion.FileInfo{}, errors.New("API Incus hors service")
+}
+func (brokenReader) Read(context.Context, string, int64) ([]byte, error) {
+	return nil, errors.New("API Incus hors service")
+}
+func (brokenReader) Tail(context.Context, string, int64) ([]byte, error) {
+	return nil, errors.New("API Incus hors service")
+}
+func (brokenReader) List(context.Context, string) ([]string, error) {
+	return nil, errors.New("API Incus hors service")
+}
+
+func TestIntrusionUnreachableTargetCreatesNothing(t *testing.T) {
+	src := &fakeIntrusionSource{}
+	src.set(IntrusionTarget{Node: "infra.vm1", Reader: intrusion.NewMemReader(fsWith(map[string]string{
+		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/root:/bin/sh\n", "/etc/shadow": healthyFS()["/etc/shadow"] + "toor:!:1:::::\n"}))})
+	c, st, _ := newIntrusionCollector(t, src)
+	c.runIntrusion(context.Background())
+	before, _ := st.IntrusionSignals(context.Background(), "infra.vm1", false)
+	if len(before) == 0 {
+		t.Fatal("un signal est attendu au premier passage")
+	}
+	src.set(IntrusionTarget{Node: "infra.vm1", Reader: brokenReader{}})
+	c.runIntrusion(context.Background())
+
+	n := lastRun(t, st, "infra.vm1")
+	if n.LastRun.OK || n.LastRun.Message == "" || len(n.LastRun.Unreadable) == 0 {
+		t.Fatalf("passage = %+v", n.LastRun)
+	}
+	sigs, _ := st.IntrusionSignals(context.Background(), "infra.vm1", false)
+	if len(sigs) != len(before) {
+		t.Fatalf("un contrôle impossible ne ferme ni n'ouvre rien : %+v", sigs)
+	}
+}
+
+func TestIntrusionAlertThreshold(t *testing.T) {
+	src := &fakeIntrusionSource{}
+	src.set(IntrusionTarget{Node: "infra.vm1", Reader: intrusion.NewMemReader(fsWith(map[string]string{
+		"/etc/passwd": healthyFS()["/etc/passwd"] + "backdoor:x:998:998::/var/x:/bin/bash\n", "/etc/shadow": healthyFS()["/etc/shadow"] + "backdoor:!:1:::::\n"}))})
+	c, st, al := newIntrusionCollector(t, src)
+	c.IntrusionAlertMin = "critique"
+	c.runIntrusion(context.Background())
+	if sigs, _ := st.IntrusionSignals(context.Background(), "", false); len(sigs) != 1 || sigs[0].Severity != "haute" {
+		t.Fatalf("signaux = %+v", sigs)
+	}
+	if len(al.all()) != 0 {
+		t.Fatalf("alerte envoyée sous le seuil : %v", al.all())
+	}
+}
+
+type countingReader struct {
+	intrusion.Reader
+	active, peak *atomic.Int32
+}
+
+func (r countingReader) Read(ctx context.Context, p string, max int64) ([]byte, error) {
+	n := r.active.Add(1)
+	for {
+		old := r.peak.Load()
+		if n <= old || r.peak.CompareAndSwap(old, n) {
+			break
+		}
+	}
+	time.Sleep(time.Millisecond)
+	defer r.active.Add(-1)
+	return r.Reader.Read(ctx, p, max)
+}
+
+func TestIntrusionOneTargetAtATime(t *testing.T) {
+	var active, peak atomic.Int32
+	mk := func(node string) IntrusionTarget {
+		return IntrusionTarget{Node: node, Reader: countingReader{Reader: intrusion.NewMemReader(healthyFS()), active: &active, peak: &peak}}
+	}
+	src := &fakeIntrusionSource{}
+	src.set(mk("infra.a"), mk("infra.b"))
+	c, st, _ := newIntrusionCollector(t, src)
+	c.runIntrusion(context.Background())
+	if peak.Load() != 1 {
+		t.Fatalf("lectures simultanées : %d", peak.Load())
+	}
+	lastRun(t, st, "infra.a")
+	lastRun(t, st, "infra.b")
+}
+
+type gatedReader struct {
+	intrusion.Reader
+	gate chan struct{}
+}
+
+func (r gatedReader) Read(ctx context.Context, p string, max int64) ([]byte, error) {
+	select {
+	case <-r.gate:
+	case <-ctx.Done():
+	}
+	return r.Reader.Read(ctx, p, max)
+}
+
+func TestIntrusionRunOncePerRequest(t *testing.T) {
+	gate := make(chan struct{})
+	src := &fakeIntrusionSource{}
+	src.set(IntrusionTarget{Node: "infra.a", Reader: gatedReader{Reader: intrusion.NewMemReader(healthyFS()), gate: gate}})
+	c, st, _ := newIntrusionCollector(t, src)
+	ctx := context.Background()
+
+	c.startIntrusion(ctx) // jamais lancé : c'est dû
+	if !c.intrusionBusy.Load() {
+		t.Fatal("un passage aurait dû démarrer")
+	}
+	_ = st.SetMeta(ctx, store.MetaIntrusionRequest, "1")
+	c.startIntrusion(ctx) // un passage est en cours : ni second passage, ni demande perdue
+	if v, _ := st.Meta(ctx, store.MetaIntrusionRequest); v != "1" {
+		t.Fatalf("la demande doit être gardée pour après : %q", v)
+	}
+	close(gate)
+	for i := 0; i < 500 && c.intrusionBusy.Load(); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if c.intrusionBusy.Load() {
+		t.Fatal("le passage ne se termine pas")
+	}
+	if n := src.calls.Load(); n != 1 {
+		t.Fatalf("%d passages, attendu 1", n)
+	}
+	if last, _ := st.Meta(ctx, store.MetaIntrusionLast); last == "" {
+		t.Fatal("l'heure du passage doit être gardée")
+	}
+}
+
+type fakeIncusFiles struct{ fakeIncus }
+
+func (fakeIncusFiles) StatFile(context.Context, incus.Instance, string) (incus.FileStat, error) {
+	return incus.FileStat{Size: -1}, nil
+}
+func (fakeIncusFiles) ListDir(context.Context, incus.Instance, string) ([]string, error) {
+	return nil, incus.ErrNotFound
+}
+func (fakeIncusFiles) ReadFileMax(context.Context, incus.Instance, string, int64) ([]byte, error) {
+	return nil, incus.ErrNotFound
+}
+
+func TestIncusSourceIntrusionTargets(t *testing.T) {
+	down := true
+	s := &IncusSource{API: fakeIncusFiles{fakeIncus{webDown: &down}}}
+	targets, _, err := s.IntrusionTargets(context.Background(), "infra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tg := range targets {
+		names = append(names, tg.Node)
+	}
+	if strings.Join(names, ",") != "infra.k3s-1,infra.lab.db" { // web arrêtée, off arrêtée
+		t.Fatalf("cibles = %v", names)
+	}
+	// une API sans lecture de fichiers ne permet aucun contrôle : erreur claire
+	if _, _, err := (&IncusSource{API: fakeIncus{}}).IntrusionTargets(context.Background(), "infra"); err == nil {
+		t.Fatal("API sans lecture de fichiers : une erreur est attendue")
+	}
+}

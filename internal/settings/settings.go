@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,6 +80,14 @@ var Fields = []Field{
 
 	{Key: "connectors.coolify_url", Group: GroupConnectors, Label: "Coolify : adresse", Kind: Text, Help: "Vide : pas de Coolify."},
 	{Key: "connectors.coolify_token", Group: GroupConnectors, Label: "Coolify : jeton d'API", Kind: Secret, Secret: true, Help: "Jeton en lecture seule."},
+	{Key: "connectors.github_token", Group: GroupConnectors, Label: "GitHub : jeton (lecture)", Kind: Secret, Secret: true,
+		Help: "Jeton en lecture seule : contenus et pull requests. Sert à cloner vos dépôts d'infrastructure et à lister les PR de Renovate. Ouvrir une PR depuis Argonis garde son jeton d'écriture à part (ARGONIS_GITHUB_TOKEN)."},
+	{Key: "connectors.repos", Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List,
+		Help: "Une ligne par dépôt : nom=https://github.com/org/depot.git@branche, ou github:org/* pour tous les dépôts non archivés d'une organisation. Argonis y retrouve le fichier qui déclare chaque image ou chart, et les PR de Renovate. Ne mettez pas le jeton dans l'adresse."},
+	{Key: "connectors.repo_map", Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List,
+		Help: "Une ligne par règle : dépôt:préfixe-de-chemin=motif (ex. fluxcd-calebasse:apps/overlays/prod/=*prod*). Limite une déclaration aux cibles dont le nom correspond au motif, quand deux clusters partagent une image. Sans règle, Argonis rattache par la release Flux puis par le dossier de cluster."},
+	{Key: "connectors.pr_interval", Group: GroupConnectors, Label: "PR Renovate : fréquence", Kind: Text,
+		Help: "Fréquence de lecture des PR des dépôts (au moins 5m, ex. 1h) ; off pour la couper."},
 	{Key: "connectors.osv_url", Group: GroupConnectors, Label: "OSV : adresse de l'API", Kind: Text},
 	{Key: "connectors.kev", Group: GroupConnectors, Label: "Catalogue KEV (CISA)", Kind: Bool, Help: "Failles activement exploitées."},
 	{Key: "connectors.epss", Group: GroupConnectors, Label: "Scores EPSS", Kind: Bool, Help: "Probabilité d'exploitation à 30 jours."},
@@ -226,6 +235,18 @@ func Apply(ctx context.Context, st *store.Store, base config.Config, c Change) (
 func Validate(f Field, v string) (string, error) {
 	v = strings.TrimSpace(v)
 	switch f.Key {
+	case "connectors.pr_interval":
+		if v == "off" {
+			return v, nil
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return "", errors.New("durée illisible (exemples : 1h, 30m) ou off")
+		}
+		if d < 5*time.Minute {
+			return "", errors.New("au moins 5 minutes")
+		}
+		return d.String(), nil
 	case "intrusion.interval":
 		if v == "off" {
 			return v, nil
@@ -281,6 +302,24 @@ func Validate(f Field, v string) (string, error) {
 				lines[i] = h.Kind + ":" + h.URL
 			}
 			return strings.Join(lines, "\n"), nil
+		}
+		if f.Key == "connectors.repos" {
+			return validateRepoLines(v)
+		}
+		if f.Key == "connectors.repo_map" {
+			var out []string
+			for _, l := range splitLines(v) {
+				if strings.HasPrefix(l, "#") {
+					continue
+				}
+				left, glob, ok := strings.Cut(l, "=")
+				repo, _, ok2 := strings.Cut(left, ":")
+				if !ok || !ok2 || strings.TrimSpace(repo) == "" || strings.TrimSpace(glob) == "" {
+					return "", fmt.Errorf("une règle par ligne, sous la forme dépôt:préfixe=motif : %q", l)
+				}
+				out = append(out, l)
+			}
+			return strings.Join(out, "\n"), nil
 		}
 		if f.Key == "host.update_commands" {
 			for _, l := range splitLines(v) {
@@ -357,6 +396,26 @@ func Effective(base config.Config, v Values) (config.Config, error) {
 	}
 	if s, ok := v["origin.own_images"]; ok {
 		c.OwnImages = mergePatterns(base.OwnImages, s)
+	}
+	if s, ok := v["connectors.github_token"]; ok {
+		c.GitHubReadToken = s
+	}
+	if s, ok := v["connectors.repos"]; ok {
+		c.BumpRepos = strings.Join(splitLines(s), "\n")
+	}
+	if s, ok := v["connectors.repo_map"]; ok {
+		c.RepoMap = strings.Join(splitLines(s), "\n")
+	}
+	if s, ok := v["connectors.pr_interval"]; ok {
+		if s == "off" {
+			c.PRInterval = 0
+		} else {
+			d, err := time.ParseDuration(s)
+			if err != nil || d < 5*time.Minute {
+				return c, fmt.Errorf("connectors.pr_interval : durée invalide")
+			}
+			c.PRInterval = d
+		}
 	}
 	if s, ok := v["intrusion.interval"]; ok {
 		if s == "off" {
@@ -473,12 +532,12 @@ func View(base config.Config, v Values) []Current {
 			c.Source = "réglage"
 		}
 		c.Value = valueOf(f.Key, eff)
-		switch f.Key {
-		case "alerts.webhooks":
+		switch {
+		case f.Key == "alerts.webhooks":
 			c.Hosts = append(hooksOf(base.Webhooks, true), hooksOf(v[f.Key], false)...)
 			c.Set = len(c.Hosts) > 0
 			c.Value = ""
-		case "connectors.coolify_token":
+		case f.Kind == Secret: // tout secret est masqué, quel que soit son nom
 			c.Set = c.Value != ""
 			c.Value = ""
 		default:
@@ -515,6 +574,17 @@ func valueOf(key string, c config.Config) string {
 		return c.HostCommands
 	case "origin.own_images":
 		return mergePatterns(c.OwnImages, "")
+	case "connectors.github_token":
+		return c.GitHubReadToken
+	case "connectors.repos":
+		return c.BumpRepos
+	case "connectors.repo_map":
+		return c.RepoMap
+	case "connectors.pr_interval":
+		if c.PRInterval == 0 {
+			return "off"
+		}
+		return c.PRInterval.String()
 	case "intrusion.interval":
 		if c.IntrusionEvery == 0 {
 			return "off"
@@ -571,4 +641,36 @@ func Merge(published []Current, stored Values) []Current {
 		out = append(out, cur)
 	}
 	return out
+}
+
+var githubGroup = regexp.MustCompile(`^github:[A-Za-z0-9_.-]+/\*$`)
+
+// validateRepoLines vérifie la liste des dépôts : nom=adresse[@branche], nom=/chemin ou
+// github:org/*. Un jeton dans l'adresse est refusé : il irait dans la base et l'affichage.
+func validateRepoLines(v string) (string, error) {
+	var out []string
+	for _, l := range splitLines(v) {
+		if strings.HasPrefix(l, "#") {
+			continue
+		}
+		if strings.HasPrefix(l, "github:") {
+			if !githubGroup.MatchString(l) {
+				return "", fmt.Errorf("groupe de dépôts : github:organisation/* attendu, pas %q", l)
+			}
+			out = append(out, l)
+			continue
+		}
+		name, loc, ok := strings.Cut(l, "=")
+		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(loc) == "" {
+			return "", fmt.Errorf("une ligne par dépôt, sous la forme nom=adresse ou github:org/* : %q", l)
+		}
+		if i := strings.Index(loc, "://"); i >= 0 {
+			rest := loc[i+3:]
+			if at := strings.Index(rest, "@"); at >= 0 && at < strings.Index(rest+"/", "/") {
+				return "", errors.New("pas de jeton ni d'identifiant dans l'adresse d'un dépôt : utilisez le réglage « GitHub : jeton »")
+			}
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n"), nil
 }

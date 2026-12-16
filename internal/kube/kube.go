@@ -321,7 +321,8 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 	for _, p := range all {
 		pods.Items = append(pods.Items, p.Items...)
 	}
-	svcs := c.services(ctx) // facultatif : sans droit, aucune exposition n'est signalée
+	svcs := c.services(ctx)          // facultatif : sans droit, aucune exposition n'est signalée
+	wlabels := c.workloadLabels(ctx) // facultatif aussi : Flux et Helm étiquettent la charge de travail, pas le pod
 
 	pulls := map[string]pull{}
 	seen := map[string]bool{}
@@ -362,6 +363,11 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 			seen[nm] = true
 			pulls[digest] = pull{ref: pullRef(st.id, ct.Image), tagRef: tagRefOf(ct.Image), namespace: ns, secrets: secrets}
 			labels := projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations)
+			for k, v := range wlabels[ns+"/"+workloadKind(p.Metadata)+"/"+wl] {
+				if _, ok := labels[k]; !ok {
+					labels[k] = v
+				}
+			}
 			labels[WorkloadLabel] = workloadKind(p.Metadata) + "/" + wl
 			labels[ContainerLabel] = ct.Name
 			out = append(out, docker.Container{
@@ -395,6 +401,61 @@ func projectLabels(ns string, labels, annotations map[string]string) map[string]
 	} else if v := annotations["argocd.argoproj.io/tracking-id"]; v != "" {
 		app, _, _ := strings.Cut(v, ":")
 		out["argocd.argoproj.io/instance"] = app
+	}
+	return out
+}
+
+// workloadLabelKeys : les labels de la charge de travail qui disent qui la déploie.
+var workloadLabelKeys = []string{"helm.toolkit.fluxcd.io/name", "helm.toolkit.fluxcd.io/namespace",
+	"kustomize.toolkit.fluxcd.io/name", "kustomize.toolkit.fluxcd.io/namespace", "argocd.argoproj.io/instance",
+	"helm.sh/chart", "app.kubernetes.io/managed-by"}
+
+type workloadList struct {
+	Metadata struct {
+		Continue string `json:"continue"`
+	} `json:"metadata"`
+	Items []struct {
+		Metadata meta `json:"metadata"`
+	} `json:"items"`
+}
+
+// workloadLabels lit une fois par cycle les labels de déploiement des Deployments, StatefulSets
+// et DaemonSets (« espace/Genre/nom »). Flux, Argo CD et Helm posent leurs labels sur la charge
+// de travail : sans eux, une cible sous Flux passerait pour un manifeste appliqué à la main.
+// Facultatif : sans droit de lecture (403) ou en cas d'erreur, la table est vide et le
+// comportement reste celui du pod seul.
+func (c *Client) workloadLabels(ctx context.Context) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, k := range []struct{ path, kind string }{
+		{"/apis/apps/v1/deployments", "Deployment"}, {"/apis/apps/v1/statefulsets", "StatefulSet"}, {"/apis/apps/v1/daemonsets", "DaemonSet"},
+	} {
+		q := url.Values{"limit": {"500"}}
+		for page := 0; page < 100; page++ {
+			var l workloadList
+			if err := c.getJSON(ctx, k.path, q, &l); err != nil {
+				break
+			}
+			for _, it := range l.Items {
+				m := it.Metadata
+				ls := map[string]string{}
+				for _, key := range workloadLabelKeys {
+					if v := m.Labels[key]; v != "" {
+						ls[key] = v
+					}
+				}
+				if v := m.Annotations["argocd.argoproj.io/tracking-id"]; v != "" && ls["argocd.argoproj.io/instance"] == "" {
+					app, _, _ := strings.Cut(v, ":")
+					ls["argocd.argoproj.io/instance"] = app
+				}
+				if len(ls) > 0 {
+					out[m.Namespace+"/"+k.kind+"/"+m.Name] = ls
+				}
+			}
+			if l.Metadata.Continue == "" {
+				break
+			}
+			q.Set("continue", l.Metadata.Continue)
+		}
 	}
 	return out
 }

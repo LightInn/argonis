@@ -94,3 +94,81 @@ func TestContainers(t *testing.T) {
 		t.Fatalf("conteneur : %+v", got)
 	}
 }
+
+// kubeTest démarre un faux serveur Kubernetes et rend un client prêt à lire ses pods.
+func kubeTest(t *testing.T, mux *http.ServeMux) *Client {
+	t.Helper()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	tok := filepath.Join(dir, "token")
+	os.WriteFile(tok, []byte("tok\n"), 0o600)
+	ca := filepath.Join(dir, "ca.crt")
+	os.WriteFile(ca, []byte("-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUJx\n-----END CERTIFICATE-----\n"), 0o600)
+	t.Setenv("ARGONIS_KUBE_API", srv.URL)
+	t.Setenv("ARGONIS_KUBE_TOKEN_FILE", tok)
+	t.Setenv("ARGONIS_KUBE_CA_FILE", ca)
+	c, err := InCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.http = srv.Client()
+	return c
+}
+
+// Le pod d'Infisical ne porte aucun label Flux : ils sont sur le Deployment que Flux a créé.
+func infisicalMux(deployments http.HandlerFunc) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
+			{"metadata": map[string]any{"name": "infisical-infisical-standalone-infisical-6c9d5b7f4-abcde", "namespace": "infisical",
+				"labels":          map[string]string{"app.kubernetes.io/name": "infisical", "helm.sh/chart": "pod-chart-9.9.9"},
+				"ownerReferences": []map[string]string{{"kind": "ReplicaSet", "name": "infisical-infisical-standalone-infisical-6c9d5b7f4"}}},
+				"spec":   map[string]any{"containers": []map[string]string{{"name": "infisical", "image": "infisical/infisical:v0.167.23"}}},
+				"status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "infisical", "imageID": "infisical/infisical@sha256:aaa", "state": map[string]any{"running": map[string]any{}}}}}},
+		}})
+	})
+	mux.HandleFunc("/apis/apps/v1/deployments", deployments)
+	for _, p := range []string{"/apis/apps/v1/statefulsets", "/apis/apps/v1/daemonsets"} {
+		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		})
+	}
+	return mux
+}
+
+func TestContainersMergeWorkloadLabels(t *testing.T) {
+	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
+			{"metadata": map[string]any{"name": "infisical-infisical-standalone-infisical", "namespace": "infisical", "labels": map[string]string{
+				"helm.toolkit.fluxcd.io/name": "infisical", "helm.toolkit.fluxcd.io/namespace": "infisical",
+				"helm.sh/chart": "infisical-standalone-1.12.13", "app.kubernetes.io/managed-by": "Helm"}}},
+			{"metadata": map[string]any{"name": "autre", "namespace": "infisical", "labels": map[string]string{"helm.toolkit.fluxcd.io/name": "pas-moi"}}},
+		}})
+	}))
+	cs, err := c.Containers(context.Background())
+	if err != nil || len(cs) != 1 {
+		t.Fatalf("%v %+v", err, cs)
+	}
+	l := cs[0].Labels
+	if l["helm.toolkit.fluxcd.io/name"] != "infisical" || l["helm.toolkit.fluxcd.io/namespace"] != "infisical" || l["app.kubernetes.io/managed-by"] != "Helm" {
+		t.Errorf("labels Flux de la charge de travail : %v", l)
+	}
+	if l["helm.sh/chart"] != "pod-chart-9.9.9" {
+		t.Errorf("le label du pod prévaut : %v", l)
+	}
+	if l[WorkloadLabel] != "Deployment/infisical-infisical-standalone-infisical" {
+		t.Errorf("workload : %v", l)
+	}
+}
+
+func TestWorkloadListForbiddenIsHarmless(t *testing.T) {
+	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, r *http.Request) { http.Error(w, `{"message":"forbidden"}`, 403) }))
+	cs, err := c.Containers(context.Background())
+	if err != nil || len(cs) != 1 {
+		t.Fatalf("sans droit sur les Deployments, rien ne change : %v %+v", err, cs)
+	}
+	if _, ok := cs[0].Labels["helm.toolkit.fluxcd.io/name"]; ok {
+		t.Errorf("aucun label Flux inventé : %v", cs[0].Labels)
+	}
+}

@@ -201,3 +201,27 @@ func TestNotAccessibleExplainsTheToken(t *testing.T) {
 		t.Error("le jeton ne doit jamais apparaître")
 	}
 }
+
+// L'état du CI est un confort : un jeton sans la permission « Commit statuses » ne doit pas
+// empêcher de lire les PR (GitHub répond « Resource not accessible » sur ce seul champ).
+func TestPRsWithoutCIPermission(t *testing.T) {
+	queries := 0
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Query string }
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		queries++
+		if strings.Contains(req.Query, "statusCheckRollup") {
+			fmt.Fprint(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[null]}}},"errors":[{"type":"FORBIDDEN","path":["repository","pullRequests","nodes",0,"commits","nodes",0,"commit","statusCheckRollup"],"message":"Resource not accessible by personal access token"}]}`)
+			return
+		}
+		fmt.Fprint(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":7,"title":"Update x","url":"https://github.com/o/r/pull/7","headRefName":"renovate/x","isDraft":false,"merged":false,"updatedAt":"2026-12-16T10:00:00Z","mergeable":"MERGEABLE","author":{"login":"renovate[bot]"}}]}}}}`)
+	})
+	prs, err := c.PRs(context.Background(), "o", "r")
+	if err != nil || len(prs) != 1 || prs[0].Number != 7 || prs[0].CI != "" {
+		t.Fatalf("%+v, %v", prs, err)
+	}
+	before := queries
+	if _, err := c.PRs(context.Background(), "o", "r"); err != nil || queries-before > 2 {
+		t.Errorf("la requête sans CI doit être retenue : %d requêtes, %v", queries-before, err)
+	}
+}

@@ -7,12 +7,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,6 +25,7 @@ const MergedKeep = 48 * time.Hour
 type Client struct {
 	Base, Token string
 	HTTP        *http.Client
+	noCI        atomic.Bool // le jeton n'a pas la permission « Commit statuses » : on ne demande plus l'état du CI
 }
 
 // PR est une demande de fusion.
@@ -47,6 +50,8 @@ type APIError struct {
 	Message     string
 	RateLimited bool
 	Reset       time.Time
+	// NotAccessible : GitHub refuse un champ ou un dépôt à ce jeton (« Resource not accessible »).
+	NotAccessible bool
 }
 
 func (e *APIError) Error() string { return e.Message }
@@ -147,7 +152,11 @@ func (c *Client) OrgRepos(ctx context.Context, org string) ([]string, error) {
 	return out, nil
 }
 
-const prQuery = `query($o:String!,$r:String!,$s:[PullRequestState!]!,$a:String,$n:Int!){repository(owner:$o,name:$r){pullRequests(states:$s,first:$n,after:$a,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number title url headRefName isDraft merged mergedAt updatedAt mergeable author{login} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}`
+const (
+	prQueryHead = `query($o:String!,$r:String!,$s:[PullRequestState!]!,$a:String,$n:Int!){repository(owner:$o,name:$r){pullRequests(states:$s,first:$n,after:$a,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number title url headRefName isDraft merged mergedAt updatedAt mergeable author{login}`
+	prQueryCI   = ` commits(last:1){nodes{commit{statusCheckRollup{state}}}}`
+	prQueryTail = `}}}}`
+)
 
 type prNode struct {
 	Number    int       `json:"number"`
@@ -202,12 +211,26 @@ func (c *Client) PRs(ctx context.Context, owner, repo string) ([]PR, error) {
 	return out, nil
 }
 
+// prPage lit une page de PR avec l'état du CI ; si le jeton n'a pas le droit de le lire (GitHub répond
+// « Resource not accessible » sur ce seul champ), on relit sans, et on ne le redemande plus.
 func (c *Client) prPage(ctx context.Context, owner, repo, state string, n int, after any) ([]prNode, string, error) {
+	if !c.noCI.Load() {
+		nodes, next, err := c.prPageQuery(ctx, prQueryHead+prQueryCI+prQueryTail, owner, repo, state, n, after)
+		var ae *APIError
+		if err == nil || !errors.As(err, &ae) || !ae.NotAccessible {
+			return nodes, next, err
+		}
+		c.noCI.Store(true)
+	}
+	return c.prPageQuery(ctx, prQueryHead+prQueryTail, owner, repo, state, n, after)
+}
+
+func (c *Client) prPageQuery(ctx context.Context, query, owner, repo, state string, n int, after any) ([]prNode, string, error) {
 	vars := map[string]any{"o": owner, "r": repo, "s": []string{state}, "n": n}
 	if after != nil {
 		vars["a"] = after
 	}
-	body, _ := json.Marshal(map[string]any{"query": prQuery, "variables": vars})
+	body, _ := json.Marshal(map[string]any{"query": query, "variables": vars})
 	var resp struct {
 		Data struct {
 			Repository *struct {
@@ -232,7 +255,7 @@ func (c *Client) prPage(ctx context.Context, owner, repo, state string, n int, a
 			msg += fmt.Sprintf(" : le jeton n'a pas accès aux PR de %s/%s. Dans GitHub (Developer settings, Fine-grained tokens), "+
 				"ajoutez ce dépôt à « Repository access » (propriétaire du jeton : l'organisation %s) et donnez « Pull requests : Read-only »", owner, repo, owner)
 		}
-		return nil, "", &APIError{Message: "GitHub : " + msg}
+		return nil, "", &APIError{Message: "GitHub : " + msg, NotAccessible: strings.Contains(msg, "Resource not accessible")}
 	}
 	if resp.Data.Repository == nil {
 		return nil, "", &APIError{Status: 404, Message: "dépôt introuvable ou jeton sans accès (404)"}

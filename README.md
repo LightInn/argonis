@@ -512,7 +512,7 @@ Argonis ne devine pas vos dépôts : on les lui donne, depuis **Paramètres → 
 
 | Réglage | Rôle |
 | --- | --- |
-| `connectors.github_token` | jeton GitHub **en lecture seule** (droits *Contents* et *Pull requests* en lecture) : cloner, lister les PR. Secret : jamais affiché, ni dans le HTML, ni dans l'API, ni dans les journaux. |
+| `connectors.github_token` | jeton GitHub **en lecture seule** (droits *Contents* et *Pull requests* en lecture, *Commit statuses* en lecture facultatif pour l'état du CI) : cloner, lister les PR. Secret : jamais affiché, ni dans le HTML, ni dans l'API, ni dans les journaux. |
 | `connectors.repos` | une ligne par dépôt : `nom=https://github.com/org/depot.git@branche` (ou un chemin local), ou `github:org/*` pour tous les dépôts non archivés d'une organisation. |
 | `connectors.repo_map` | rattachement dépôt → cible, quand le chemin ne suffit pas : `dépôt:préfixe=motif`, par exemple `fluxcd-calebasse:apps/overlays/prod/=*prod*` (le motif se lit sur l'identifiant, le nom ou le nœud de la cible). |
 | `connectors.pr_interval` | fréquence de lecture des PR (1 h par défaut, 5 min au plus court, `off`). |

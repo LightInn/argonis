@@ -82,7 +82,7 @@ var Fields = []Field{
 	{Key: "connectors.coolify_url", Group: GroupConnectors, Label: "Coolify : adresse", Kind: Text, Help: "Vide : pas de Coolify."},
 	{Key: "connectors.coolify_token", Group: GroupConnectors, Label: "Coolify : jeton d'API", Kind: Secret, Secret: true, Help: "Jeton en lecture seule."},
 	{Key: "connectors.github_token", Group: GroupConnectors, Label: "GitHub : jeton (lecture)", Kind: Secret, Secret: true,
-		Help: "Jeton en lecture seule : contenus et pull requests. Sert à cloner vos dépôts d'infrastructure et à lister les PR de Renovate. Ouvrir une PR depuis Argonis garde son jeton d'écriture à part (ARGONIS_GITHUB_TOKEN)."},
+		Help: "Jeton en lecture seule : « Contents » et « Pull requests » ; « Commit statuses » est facultatif (état du CI affiché sur les PR). Sert à cloner vos dépôts d'infrastructure et à lister les PR de Renovate. Ouvrir une PR depuis Argonis garde son jeton d'écriture à part (ARGONIS_GITHUB_TOKEN)."},
 	{Key: "connectors.repos", Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List, Example: "infra=https://github.com/organisation/infra.git@main",
 		Help: "Une ligne par dépôt : nom=https://github.com/org/depot.git@branche, ou github:org/* pour tous les dépôts non archivés d'une organisation. Argonis y retrouve le fichier qui déclare chaque image ou chart, et les PR de Renovate. Ne mettez pas le jeton dans l'adresse."},
 	{Key: "connectors.repo_map", Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List, Example: "fluxcd-calebasse:apps/overlays/prod/=*prod*",

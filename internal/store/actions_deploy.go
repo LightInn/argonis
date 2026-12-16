@@ -121,7 +121,7 @@ func imageSteps(a *Action) ([]string, string) {
 	}
 	if prPending(a) {
 		cmd = "" // fusionner la PR d'abord : l'outil de déploiement applique ensuite
-	} else if len(a.Declared) > 0 && cmd == "" {
+	} else if len(a.Declared) > 0 && cmd == "" && slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.PR == nil }) {
 		cmd = "argonis bump apply " + a.Declared[0].Repo + " --pr"
 	}
 	steps = append(steps, "Le nombre de failles corrigées dépend de ce que l'éditeur a intégré dans la nouvelle version.")

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -466,14 +467,9 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 				a.addDeclared(bumps, ms, amb)
 				// L'image épinglée dans les values de cette même release prime sur le chart : c'est
 				// son tag qu'il faut monter (le chart n'y est pour rien).
-				pins, _ := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
-				for _, b := range pins {
-					if b.Owner != "" && b.Owner == d.Release {
-						a.Declared = append(a.Declared, bumps.declOf(b))
-					}
-				}
+				a.addPins(bumps, f, bumps.declared[NormImage(img)])
 				a.NoRepo = !bumps.hasRepos
-				a.addMerged(bumps, img, tag)
+				a.addMerged(bumps, f, img, tag)
 				break
 			}
 			a.Title = "Mettre à jour l'image " + img
@@ -483,7 +479,7 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			}
 			ms, amb := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
 			a.addDeclared(bumps, ms, amb)
-			a.addMerged(bumps, img, tag)
+			a.addMerged(bumps, f, img, tag)
 			a.NoRepo = !bumps.hasRepos
 		case ActRebuild:
 			a.Title = "Reconstruire l'image de " + displayScope(f) + " sur une base à jour"
@@ -566,25 +562,59 @@ func (a *Action) addDeclared(idx *bumpIndex, ms []Bump, ambiguous bool) {
 	a.DeclAmbiguous = ambiguous
 }
 
-// addMerged : une PR fusionnée dont l'ancienne version est celle qui tourne encore attend son
-// déploiement. Elle n'a plus de ligne « à mettre à jour » (le dépôt est déjà à jour), on la
-// rattache donc à la version en cours.
-func (a *Action) addMerged(idx *bumpIndex, image, tag string) {
-	short := strings.ToLower(image[strings.LastIndex(image, "/")+1:])
-	for _, p := range idx.merged {
-		for _, c := range p.Changes {
-			if tag == "" || strings.Trim(c.Old, `"'`) != tag || !strings.Contains(strings.ToLower(c.Context), short) {
-				continue
-			}
-			if slices.ContainsFunc(a.Declared, func(d ActionDecl) bool {
-				return slices.ContainsFunc(d.PRs, func(x ActionPR) bool { return x.Number == p.Number && d.Repo == p.Scope })
-			}) {
-				continue
-			}
-			pr := actionPR(p, c)
-			a.Declared = append(a.Declared, ActionDecl{Repo: p.Scope, File: c.File, Current: c.Old, Latest: c.New, Name: image, PR: &pr, PRs: []ActionPR{pr}})
+// addPins : les images épinglées dans les values de la release Flux de cette cible (même nom,
+// même espace de noms), avec le même rattachement que les autres déclarations.
+func (a *Action) addPins(idx *bumpIndex, f *Finding, pins []Bump) {
+	var own []Bump
+	for _, b := range pins {
+		d := f.Deploy
+		if b.Owner != "" && d != nil && b.Owner == d.Release && (d.Namespace == "" || b.Namespace == "" || b.Namespace == d.Namespace) {
+			own = append(own, b)
 		}
 	}
+	ms, amb := declaredFor(f, own, idx.rules)
+	for _, b := range ms {
+		a.Declared = append(a.Declared, idx.declOf(b))
+	}
+	a.DeclAmbiguous = a.DeclAmbiguous || amb
+}
+
+// addMerged : une PR fusionnée dont l'ancienne version est celle qui tourne encore attend son
+// déploiement. Le dépôt est déjà à jour : on la rattache à la version en cours, par le même
+// rattachement que les déclarations (règles, nom du cluster). Si plusieurs dépôts ou fichiers
+// restent possibles, on ne la présente pas : mieux vaut se taire que dire le contraire.
+func (a *Action) addMerged(idx *bumpIndex, f *Finding, image, tag string) {
+	if tag == "" {
+		return
+	}
+	type hit struct {
+		p RepoPR
+		c PRChange
+	}
+	var cands []Bump
+	hits := map[string]hit{}
+	for _, p := range idx.merged {
+		for _, c := range p.Changes {
+			if !bump.Matches(bump.Change{File: c.File, Old: c.Old, New: c.New, Context: c.Context}, bump.Dep{Name: image, Current: tag, File: c.File}) {
+				continue
+			}
+			id := p.Scope + "#" + strconv.Itoa(p.Number) + "#" + c.File
+			cands = append(cands, Bump{ID: id, Scope: p.Scope, File: c.File, Name: image})
+			hits[id] = hit{p, c}
+		}
+	}
+	ms, amb := declaredFor(f, cands, idx.rules)
+	if amb || len(ms) != 1 {
+		return
+	}
+	h := hits[ms[0].ID]
+	if slices.ContainsFunc(a.Declared, func(d ActionDecl) bool {
+		return slices.ContainsFunc(d.PRs, func(x ActionPR) bool { return x.Number == h.p.Number && d.Repo == h.p.Scope })
+	}) {
+		return
+	}
+	pr := actionPR(h.p, h.c)
+	a.Declared = append(a.Declared, ActionDecl{Repo: h.p.Scope, File: h.c.File, Current: h.c.Old, Latest: h.c.New, Name: image, PR: &pr, PRs: []ActionPR{pr}})
 }
 
 func (idx *bumpIndex) declOf(b Bump) ActionDecl {

@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -368,5 +369,17 @@ func TestConnectorTokenNeverLeaks(t *testing.T) {
 	}
 	if strings.Contains(sb.String(), "ghp_SECRETREAD") {
 		t.Errorf("jeton exposé : %q", sb.String())
+	}
+}
+
+// Final #9 : un identifiant glissé dans l'URL d'un dépôt (par l'environnement) ne sort jamais.
+func TestRepoURLUserinfoNeverLeaks(t *testing.T) {
+	base := config.Config{BumpRepos: "infra=https://oauth2:glpat-SECRET@gitlab.com/o/infra.git@main"}
+	b, _ := json.Marshal(View(base, Values{}))
+	if strings.Contains(string(b), "glpat-SECRET") {
+		t.Fatalf("identifiant exposé : %s", b)
+	}
+	if !strings.Contains(string(b), "gitlab.com/o/infra.git") {
+		t.Fatalf("le dépôt doit rester lisible : %s", b)
 	}
 }

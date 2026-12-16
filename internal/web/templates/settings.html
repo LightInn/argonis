@@ -85,6 +85,7 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
   <button class="btn secondary">Tester le connecteur</button>
   {{if .ConnTest.Pending}}<span class="muted small">test en cours…</span>{{else if not .ConnTest.At.IsZero}}<span class="small {{if .ConnTest.OK}}ok-text{{else}}err-text{{end}}">Dernier test {{ago .ConnTest.At}} : {{.ConnTest.Message}}{{if .ConnTest.PRs}} · {{.ConnTest.PRs}} PR de Renovate{{end}}</span>{{end}}
 </form>
+{{if .PRSync.Message}}<p class="small err-text">Lecture des PR en échec : {{.PRSync.Message}}{{if .PRSync.At}} (dernière lecture complète : {{.PRSync.At}}){{end}}</p>{{else if .PRSync.At}}<p class="muted small">PR lues le {{.PRSync.At}}.</p>{{end}}
 {{if .ConnTest.Repos}}<ul class="hooks">
 {{range .ConnTest.Repos}}<li><b>{{.Name}}</b> <span class="small {{if .OK}}ok-text{{else}}err-text{{end}}">{{.Message}}</span></li>{{end}}
 </ul>{{end}}

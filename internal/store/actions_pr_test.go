@@ -167,3 +167,40 @@ func TestAmbiguousDeclarationsSaySo(t *testing.T) {
 	}
 	t.Fatal("pas d'action d'image")
 }
+
+// Final #3 bis : avec une règle qui exclut la cible, la PR fusionnée n'est pas attribuée.
+func TestMergedPRHonoursRepoMapRules(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	merged := infPR(448, "v0.167.28", func(p *RepoPR) { p.Merged, p.MergedAt = true, time.Now().Add(-time.Hour) })
+	must(t, st.SetMeta(ctx, MetaRepoMap, "infra:flux/tooling/=*prod*"))
+	idx := &bumpIndex{merged: []RepoPR{merged}, rules: ParseRepoMap("infra:flux/tooling/=*prod*")}
+	var a Action
+	a.addMerged(idx, &Finding{TargetID: "dev-inf", TargetName: "dev-inf"}, "infisical/infisical", "v0.167.23")
+	if len(a.Declared) != 0 {
+		t.Errorf("exclue par la règle : %+v", a.Declared)
+	}
+	a = Action{}
+	a.addMerged(idx, &Finding{TargetID: "prod-inf", TargetName: "prod-inf"}, "infisical/infisical", "v0.167.23")
+	if len(a.Declared) != 1 {
+		t.Errorf("désignée par la règle : %+v", a.Declared)
+	}
+}
+
+// Final #4 : les tags épinglés d'une action de chart suivent le même rattachement (espace de noms compris).
+func TestPinnedValuesImageChecksNamespace(t *testing.T) {
+	idx := &bumpIndex{}
+	pins := []Bump{decl("infra", "a.yaml", "infisical", "autre-ns"), decl("infra", "b.yaml", "infisical", "infisical")}
+	f := &Finding{Deploy: &report.Deploy{Manager: report.ManagerFluxHelm, Release: "infisical", Namespace: "infisical"}}
+	var a Action
+	a.addPins(idx, f, pins)
+	if len(a.Declared) != 1 || a.Declared[0].File != "b.yaml" || a.DeclAmbiguous {
+		t.Errorf("%+v", a.Declared)
+	}
+	twin := []Bump{decl("infra", "flux/staging/a.yaml", "infisical", "infisical"), decl("infra", "flux/prod/a.yaml", "infisical", "infisical")}
+	a = Action{}
+	a.addPins(idx, &Finding{Node: "srv", Deploy: f.Deploy}, twin)
+	if !a.DeclAmbiguous || len(a.Declared) != 2 {
+		t.Errorf("la même release dans deux clusters : ambiguë : %+v", a)
+	}
+}

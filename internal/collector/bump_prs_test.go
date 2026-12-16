@@ -189,7 +189,7 @@ func TestSyncNeverOverlaps(t *testing.T) {
 		go func() { defer wg.Done(); _ = b.SyncPRs(context.Background()) }()
 	}
 	wg.Wait()
-	if n := f.gql.Load(); n != 1 {
+	if n := f.gql.Load(); n != 2 { // une synchronisation = une requête OPEN et une MERGED
 		t.Fatalf("une seule synchronisation à la fois : %d requêtes de liste", n)
 	}
 }

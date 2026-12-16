@@ -72,24 +72,35 @@ func wildMatch(pat, s string) bool {
 // l'utilisateur, le nom du cluster dans le chemin du fichier. S'il reste plusieurs candidates
 // on les garde toutes et on le dit (ambiguous) : mieux vaut montrer deux lignes que la mauvaise.
 func declaredFor(f *Finding, cands []Bump, rules []RepoMapRule) (matched []Bump, ambiguous bool) {
-	if len(cands) <= 1 {
-		return cands, false
+	if len(cands) == 0 {
+		return nil, false
 	}
-	// 1. Flux : nom et espace de noms de la release.
-	if d := f.Deploy; d != nil && d.Manager == report.ManagerFluxHelm && d.Release != "" {
-		var m []Bump
+	d := f.Deploy
+	// Une cible docker compose, Coolify ou docker seul n'est pas déployée par un dépôt GitOps de
+	// ce genre : jamais de PR d'un cluster présentée pour elle.
+	if d != nil && (d.Manager == report.ManagerCompose || d.Manager == report.ManagerDocker) {
+		return nil, false
+	}
+	// 1. Flux : nom et espace de noms de la release. Une déclaration d'une autre release est écartée.
+	if d != nil && d.Manager == report.ManagerFluxHelm && d.Release != "" {
+		var exact, unowned []Bump
 		for _, b := range cands {
-			if b.Owner == d.Release && (d.Namespace == "" || b.Namespace == "" || b.Namespace == d.Namespace) {
-				m = append(m, b)
+			switch {
+			case b.Owner == d.Release && (d.Namespace == "" || b.Namespace == "" || b.Namespace == d.Namespace):
+				exact = append(exact, b)
+			case b.Owner == "":
+				unowned = append(unowned, b)
 			}
 		}
-		if len(m) > 0 {
-			cands = m
+		if len(exact) > 0 {
+			cands = exact
+		} else {
+			cands = unowned
 		}
 	}
 	// 2. Règles : une règle qui désigne cette cible la réserve ; une règle qui couvre le fichier
 	// sans désigner la cible l'en exclut.
-	if len(cands) > 1 && len(rules) > 0 {
+	if len(cands) > 0 && len(rules) > 0 {
 		var claimed, rest []Bump
 		for _, b := range cands {
 			covered, hit := false, false

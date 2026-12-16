@@ -577,7 +577,7 @@ func valueOf(key string, c config.Config) string {
 	case "connectors.github_token":
 		return c.GitHubReadToken
 	case "connectors.repos":
-		return c.BumpRepos
+		return maskUserinfo(c.BumpRepos)
 	case "connectors.repo_map":
 		return c.RepoMap
 	case "connectors.pr_interval":
@@ -674,3 +674,9 @@ func validateRepoLines(v string) (string, error) {
 	}
 	return strings.Join(out, "\n"), nil
 }
+
+var userinfoRe = regexp.MustCompile(`(://)[^/@\s]+@`)
+
+// maskUserinfo cache « utilisateur:jeton@ » dans les URL : la valeur peut venir de l'environnement
+// (non validé), et ne doit jamais sortir par l'API, la page ou la vue publiée.
+func maskUserinfo(s string) string { return userinfoRe.ReplaceAllString(s, "${1}***@") }

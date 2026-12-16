@@ -1,6 +1,6 @@
 # Connecteur de dépôts et PR Renovate : conception
 
-Date : 2026-12-16. Statut : **approuvée** (décisions de l'utilisateur ci-dessous), en construction.
+Date : 2026-12-16. Statut : **implémentée** (décisions de l'utilisateur ci-dessous).
 
 ## Pourquoi
 

@@ -6,7 +6,7 @@ require (
 	charm.land/bubbles/v2 v2.0.0
 	charm.land/huh/v2 v2.0.3
 	filippo.io/age v1.4.0
-	github.com/google/go-containerregistry v0.21.7
+	github.com/google/go-containerregistry v0.22.1
 	github.com/google/osv-scalibr v0.5.4
 	github.com/klauspost/compress v1.20.0
 	github.com/moby/moby/client v0.6.2

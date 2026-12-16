@@ -61,6 +61,11 @@ type Collector struct {
 	MatchEvery time.Duration // intervalle de corrélation (0 : celui donné à Loop)
 	AutoUpdate bool          // installer seul les nouvelles versions
 
+	// Contrôles d'intrusion (voir intrusion.go) : relus à chaque tour comme les autres réglages.
+	IntrusionEvery    time.Duration // 0 : désactivé
+	IntrusionHour     int           // heure creuse de lancement (0 à 23)
+	IntrusionAlertMin string        // gravité minimale d'une alerte : critique, haute ou moyenne
+
 	// Mise à jour (facultatif) : vérification de la dernière version, et lancement
 	// de `argonis update` hors du service quand le dashboard le demande.
 	UpdateCheck func(ctx context.Context) (string, error)

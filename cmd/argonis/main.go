@@ -194,6 +194,7 @@ func reloader(base config.Config, st *store.Store, c *collector.Collector) func(
 		c.Coolify = coolifyClient(cfg)
 		c.Sources = machineSources(cfg)
 		c.OwnImages = splitList(cfg.OwnImages)
+		c.IntrusionEvery, c.IntrusionHour, c.IntrusionAlertMin = cfg.IntrusionEvery, cfg.IntrusionHour, cfg.IntrusionAlertMin
 		c.KEV, c.EPSS = cfg.KEVURL != "off", cfg.EPSSURL != "off"
 		c.Intel = nil
 		if c.KEV || c.EPSS {

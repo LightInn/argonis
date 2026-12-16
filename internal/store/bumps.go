@@ -45,7 +45,8 @@ const (
 	MetaPRMessage     = "pr_message"
 	MetaConnTest      = "connector_test_request"
 	MetaConnTestRes   = "connector_test_result"
-	MetaRepoCount     = "repo_count" // nombre de dépôts connectés, publié par le collecteur
+	MetaRepoCount     = "repo_count"  // nombre de dépôts connectés, publié par le collecteur
+	MetaRunningSig    = "running_sig" // images en cours lors de la dernière vérification des conteneurs
 )
 
 // Bump est une mise à jour disponible d'un composant.

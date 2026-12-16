@@ -470,6 +470,9 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 				a.addPins(bumps, f, bumps.declared[NormImage(img)])
 				a.NoRepo = !bumps.hasRepos
 				a.addMerged(bumps, f, img, tag)
+				if !newerVersion(a.To, a.From) {
+					a.To = ""
+				}
 				break
 			}
 			a.Title = "Mettre à jour l'image " + img
@@ -481,6 +484,11 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			a.addDeclared(bumps, ms, amb)
 			a.addMerged(bumps, f, img, tag)
 			a.NoRepo = !bumps.hasRepos
+			// La vérification des versions a pu passer avant que l'image ne soit montée : sa
+			// « dernière version » est alors celle qui tourne déjà, voire plus ancienne.
+			if !newerVersion(a.To, a.From) {
+				a.To = ""
+			}
 		case ActRebuild:
 			a.Title = "Reconstruire l'image de " + displayScope(f) + " sur une base à jour"
 		case ActDep:
@@ -551,6 +559,20 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			x.managers["uv"] = true
 		}
 	}
+}
+
+// newerVersion dit si to est une montée par rapport à from. Un tag qui ne se compare pas
+// (latest, branche) laisse passer to, sauf s'il est identique.
+func newerVersion(to, from string) bool {
+	if to == "" || to == from {
+		return false
+	}
+	tv, ok1 := bump.ParseVersion(to)
+	fv, ok2 := bump.ParseVersion(from)
+	if !ok1 || !ok2 {
+		return true
+	}
+	return bump.Compare(tv, fv) > 0
 }
 
 // addDeclared ajoute les déclarations rattachées à cette cible et la version la plus récente connue.

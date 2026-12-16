@@ -172,6 +172,12 @@ func (b *Bumper) Loop(ctx context.Context) {
 				slog.Warn("surveillance des versions", "erreur", err)
 			}
 			lastBump = time.Now()
+		} else if cfg.Every > 0 && b.containersChanged(ctx) {
+			if e, err := b.Containers(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("surveillance des versions des conteneurs", "erreur", err)
+			} else if e != "" {
+				slog.Warn("surveillance des versions des conteneurs", "erreur", e)
+			}
 		}
 		if b.testBusy.CompareAndSwap(false, true) {
 			go func() { defer b.testBusy.Store(false); b.testTick(ctx) }()
@@ -207,20 +213,11 @@ func (b *Bumper) Once(ctx context.Context) error {
 			errs = append(errs, e)
 		}
 	}
-	images, err := b.Store.RunningImages(ctx)
+	e, err := b.Containers(ctx)
 	if err != nil {
 		return err
 	}
-	var deps []bump.Dep
-	for _, im := range images {
-		// Images déjà épinglées par condensat ou construites localement : rien à surveiller.
-		name, tag, ok := splitImageRef(im)
-		if !ok {
-			continue
-		}
-		deps = append(deps, bump.Dep{Kind: bump.KindImage, Name: name, Current: tag, File: "conteneur", Repo: ""})
-	}
-	if e := b.check(ctx, scopeContainers, deps); e != "" {
+	if e != "" {
 		errs = append(errs, e)
 	}
 	_ = b.Store.SetMeta(ctx, store.MetaBumpCheckedAt, time.Now().UTC().Format(time.RFC3339))
@@ -231,6 +228,44 @@ func (b *Bumper) Once(ctx context.Context) error {
 	_ = b.Store.SetMeta(ctx, store.MetaBumpState, state)
 	_ = b.Store.SetMeta(ctx, store.MetaBumpMessage, msg)
 	return nil
+}
+
+// Containers vérifie les images des conteneurs en cours, et retient lesquelles c'étaient.
+func (b *Bumper) Containers(ctx context.Context) (string, error) {
+	images, err := b.Store.RunningImages(ctx)
+	if err != nil {
+		return "", err
+	}
+	var deps []bump.Dep
+	for _, im := range images {
+		// Images déjà épinglées par condensat ou construites localement : rien à surveiller.
+		name, tag, ok := splitImageRef(im)
+		if !ok {
+			continue
+		}
+		deps = append(deps, bump.Dep{Kind: bump.KindImage, Name: name, Current: tag, File: "conteneur", Repo: ""})
+	}
+	e := b.check(ctx, scopeContainers, deps)
+	if ctx.Err() == nil {
+		_ = b.Store.SetMeta(ctx, store.MetaRunningSig, imagesSig(images))
+	}
+	return e, nil
+}
+
+// containersChanged : une image a été montée (ou un conteneur ajouté) depuis la dernière
+// vérification. Sans relance, la « dernière version » vue resterait celle d'avant, jusqu'à 24 h.
+func (b *Bumper) containersChanged(ctx context.Context) bool {
+	old, err := b.Store.Meta(ctx, store.MetaRunningSig)
+	if err != nil || old == "" {
+		return false // jamais vérifié : le passage régulier s'en charge
+	}
+	images, err := b.Store.RunningImages(ctx)
+	return err == nil && imagesSig(images) != old
+}
+
+func imagesSig(images []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(images, "\n")))
+	return hex.EncodeToString(sum[:8])
 }
 
 func splitImageRef(ref string) (name, tag string, ok bool) {

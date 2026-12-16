@@ -1,0 +1,155 @@
+package remote
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// Contrôle d'intrusion (champs et routes ajoutés, voir docs/api.md). Aucun secret : seulement
+// des noms de comptes, des empreintes de clés publiques, des adresses et des chemins.
+
+// IntrusionRun est le dernier passage d'une machine et ce qu'il a coûté.
+type IntrusionRun struct {
+	At         string `json:"at"` // fin du passage, RFC 3339
+	DurationMS int64  `json:"duration_ms"`
+	OK         bool   `json:"ok"`
+	Incomplete bool   `json:"incomplete"`
+	Files      int64  `json:"files"`
+	Bytes      int64  `json:"bytes"`
+	CPUms      int64  `json:"cpu_ms"`
+	Message    string `json:"message,omitempty"`
+}
+
+// IntrusionNode résume une machine : dernier passage et état de sa référence.
+type IntrusionNode struct {
+	Node       string            `json:"node"`
+	LastRun    *IntrusionRun     `json:"last_run,omitempty"`
+	Baseline   bool              `json:"baseline"`             // une référence existe
+	Validated  bool              `json:"validated"`            // elle est validée en entier
+	Pending    int               `json:"pending"`              // éléments en attente de validation
+	Unreadable map[string]string `json:"unreadable,omitempty"` // contrôles impossibles et leur motif
+	Skipped    []string          `json:"skipped,omitempty"`    // contrôles non faits (budget de temps épuisé)
+}
+
+// IntrusionSignal : change vaut rule, added, modified ou removed ; status open, in_progress,
+// accepted ou false_positive.
+type IntrusionSignal struct {
+	ID         int64  `json:"id"`
+	Node       string `json:"node"`
+	Check      string `json:"check"`
+	Key        string `json:"key"`
+	Change     string `json:"change"`
+	Severity   string `json:"severity"` // critique, haute, moyenne ou basse
+	Title      string `json:"title"`
+	Detail     string `json:"detail,omitempty"`
+	Status     string `json:"status"`
+	StatusNote string `json:"status_note,omitempty"`
+	FirstSeen  string `json:"first_seen"`
+	LastSeen   string `json:"last_seen"`
+	Closed     bool   `json:"closed"`
+}
+
+// IntrusionReport est la réponse de GET /api/v1/intrusion et de l'outil MCP argonis_intrusion.
+type IntrusionReport struct {
+	Nodes   []IntrusionNode   `json:"nodes"`
+	Signals []IntrusionSignal `json:"signals"`
+}
+
+// BuildIntrusion lit l'état des contrôles. node vide : toutes les machines ; closed : avec les signaux clos.
+func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bool) (IntrusionReport, error) {
+	out := IntrusionReport{Nodes: []IntrusionNode{}, Signals: []IntrusionSignal{}}
+	nodes, err := st.IntrusionNodes(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, n := range nodes {
+		if node != "" && n.Node != node {
+			continue
+		}
+		o := IntrusionNode{Node: n.Node, Baseline: n.Baseline, Validated: n.Validated, Pending: n.Pending}
+		if r := n.LastRun; r != nil {
+			o.LastRun = &IntrusionRun{At: r.FinishedAt.UTC().Format(time.RFC3339), DurationMS: r.FinishedAt.Sub(r.StartedAt).Milliseconds(),
+				OK: r.OK, Incomplete: r.Incomplete, Files: r.Files, Bytes: r.Bytes, CPUms: r.CPUms, Message: r.Message}
+			o.Unreadable, o.Skipped = r.Unreadable, r.Skipped
+		}
+		out.Nodes = append(out.Nodes, o)
+	}
+	sigs, err := st.IntrusionSignals(ctx, node, closed)
+	if err != nil {
+		return out, err
+	}
+	for _, g := range sigs {
+		out.Signals = append(out.Signals, IntrusionSignal{ID: g.ID, Node: g.Node, Check: g.Check, Key: g.Key, Change: g.Change, Severity: g.Severity,
+			Title: g.Title, Detail: g.Detail, Status: g.Status, StatusNote: g.StatusNote,
+			FirstSeen: g.FirstSeen.UTC().Format(time.RFC3339), LastSeen: g.LastSeen.UTC().Format(time.RFC3339), Closed: g.Closed})
+	}
+	return out, nil
+}
+
+func (s *Server) intrusion(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+	q := r.URL.Query()
+	out, err := BuildIntrusion(ctx, s.Store, q.Get("node"), q.Get("closed") == "1")
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// IntrusionValidateRequest valide la référence en attente d'une machine : geste humain, voulu.
+type IntrusionValidateRequest struct {
+	Node string `json:"node"`
+}
+
+func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+	var req IntrusionValidateRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Node = strings.TrimSpace(req.Node); req.Node == "" {
+		fail(w, http.StatusBadRequest, CodeInvalid, "node est requis")
+		return
+	}
+	if err := s.Store.ValidateIntrusionBaseline(ctx, req.Node, time.Now()); err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"node": req.Node, "validated": true})
+}
+
+// IntrusionTriageRequest enregistre la décision de l'utilisateur sur un signal.
+type IntrusionTriageRequest struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"` // open, in_progress, accepted ou false_positive
+	Note   string `json:"note,omitempty"`
+}
+
+func (s *Server) intrusionTriage(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+	var req IntrusionTriageRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	req.Status, req.Note = strings.TrimSpace(req.Status), strings.TrimSpace(req.Note)
+	if req.ID == 0 {
+		fail(w, http.StatusBadRequest, CodeInvalid, "id est requis")
+		return
+	}
+	if len(req.Note) > 500 {
+		req.Note = req.Note[:500]
+	}
+	err := s.Store.TriageIntrusion(ctx, req.ID, req.Status, req.Note, time.Now())
+	switch {
+	case errors.Is(err, store.ErrInvalid):
+		fail(w, http.StatusBadRequest, CodeInvalid, err.Error())
+		return
+	case err != nil:
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID, "status": req.Status, "status_note": req.Note})
+}

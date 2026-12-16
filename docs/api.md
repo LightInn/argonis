@@ -69,6 +69,18 @@ Les scores CVSS absents des avis OSV sont complétés par la base NVD du NIST : 
 - Chaque action : `{id, kind, title, project, targets[{id,name,node}], ecosystem, package, from, to, via[], vulns[], fixes, before, after, up_to, exploited, urgent, priority, priority_level, steps[], command, links[{label,url}], declared[{repo,file,line,current,latest,link}]}`, urgentes d'abord puis par priorité. `kind` : `host` (paquets système de l'hôte), `image` (image utilisée telle quelle : version plus récente), `rebuild` (reconstruire sur une base à jour), `dep` (dépendance directe, `from` → `to`), `deps` (dépendances indirectes, tirées par `via`), `mitigate` (faille exploitée sur une cible exposée sans correctif : réduire l'exposition). `fixes` : failles distinctes corrigées (`vulns` : au plus 30 identifiants) ; `before` → `after` : failles de ces cibles avant et après ; `up_to` : « jusqu'à », selon ce que la nouvelle image embarque. `steps` et `command` disent comment faire ; `links` mène à Coolify ou au dépôt ; `declared` : où la version est écrite dans un dépôt GitOps.
 - `project` ou `target` restreignent le plan (les compteurs `open`, `fixable` et `waiting` ne sont alors pas calculés).
 
+## Contrôle d'intrusion (champs et routes ajoutés)
+Au moins une fois par 24 h, le collecteur lit chaque machine (l'hôte et ses instances Incus) pour y chercher des signes d'une intrusion déjà en place. Le contrôle est lent et sobre par conception ; ce qu'un passage a coûté est dans la réponse. Aucun secret : seulement des noms de comptes, des empreintes de clés publiques, des adresses et des chemins.
+
+`GET /api/v1/intrusion?node=&closed=1` → `{nodes[…], signals[…]}`. `node` restreint à une machine ; `closed=1` ajoute les signaux clos.
+- Chaque machine : `{node, last_run{at, duration_ms, ok, incomplete, files, bytes, cpu_ms, message}, baseline, validated, pending, unreadable{contrôle: motif}, skipped[]}`. `baseline` : une référence existe ; `validated` : elle est validée en entier ; `pending` : éléments qui attendent la validation. `unreadable` : contrôles **impossibles** (fichier illisible, journal absent ou trop gros) : un client ne doit jamais les présenter comme « propres », pas plus qu'une machine dont `last_run.ok` est faux ou dont `incomplete` est vrai (budget de temps épuisé : les contrôles de `skipped` reprennent au passage suivant).
+- Chaque signal : `{id, node, check, key, change, severity, title, detail, status, status_note, first_seen, last_seen, closed}`. `change` : `rule` (règle absolue : toujours anormale, comme un second compte root), `added`, `modified` ou `removed` (écart à la référence validée). `severity` : `critique`, `haute`, `moyenne` ou `basse`. `status` : `open`, `in_progress`, `accepted` (risque accepté) ou `false_positive`.
+- Tant que la référence d'une machine n'est pas validée, seules les règles absolues produisent un signal : le premier passage dresse ce que la machine contient, c'est à l'utilisateur de le relire.
+
+`POST /api/v1/intrusion/validate` `{node}` → `{node, validated}` : valide la référence en attente de la machine. Geste humain : le serveur MCP d'Argonis ne l'expose pas.
+
+`POST /api/v1/intrusion/triage` `{id, status, note}` → `{id, status, status_note}` : enregistre une décision sur un signal. `accepted` sur un écart l'intègre à la référence et le clôt. 400 `invalid_request` pour un statut ou un signal inconnu.
+
 ## Réglages (v0.4)
 Tout appareil appairé et connecté peut lire et modifier les réglages du serveur (alertes, connecteurs, analyses, mises à jour) : c'est le même niveau de confiance que le dashboard. Les secrets ne sont jamais renvoyés.
 

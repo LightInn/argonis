@@ -26,6 +26,7 @@ gravité CVSS, exploitation réelle KEV, probabilité EPSS, exposition, criticit
 Les failles écartées par un humain (faux positif, risque accepté, report) sont exclues par défaut.
 Les failles probablement non atteignables ou non utilisées (outil système de l'image, fonctionnalité annexe, paquet Go non lié, dépendance de dev…) sont aussi masquées par défaut ; relevance=noise ou all les montre, chacune avec sa raison (constatée ou supposée).
 Pour un constat, argonis_remediation donne l'étape du cycle de vie (exposé, corrigé en amont, installable) et les options de remédiation, la plus adaptée marquée recommended.
+argonis_intrusion donne l'état du contrôle d'intrusion : un signal ouvert est un signe possible d'une intrusion déjà en place, à traiter avant les failles ; une machine dont le contrôle est « impossible » ou dont la référence est à valider n'est pas déclarée propre.
 Tout est en lecture seule : proposez les corrections, l'utilisateur les applique.`
 
 // New prépare le serveur MCP.
@@ -50,6 +51,9 @@ func New(st *store.Store, instance, version string) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "argonis_remediation", Title: "Options de remédiation",
 		Description: "Pour un constat (cible + faille) : étape du cycle de vie et options (mettre à jour, contourner, réduire l'exposition, couper, reporter, non concerné), avec la plus adaptée marquée recommended. Tient compte du correctif, du contournement décrit par l'avis, de l'exposition et de la topologie déclarée.",
 		Annotations: ro}, h.remediation)
+	mcp.AddTool(s, &mcp.Tool{Name: "argonis_intrusion", Title: "Contrôle d'intrusion",
+		Description: "Résultat du contrôle quotidien des signes d'intrusion sur chaque machine (comptes ou clés SSH ajoutés, tâches planifiées, ports, connexions) : dernier passage et ce qu'il a coûté, contrôles impossibles, référence à valider, et signaux ouverts avec leur gravité. Lecture seule : valider une référence ou trier un signal se fait dans le dashboard.",
+		Annotations: ro}, h.intrusion)
 	return s
 }
 

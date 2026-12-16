@@ -1,0 +1,114 @@
+package remote
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/LightInn/argonis/internal/store"
+)
+
+var tR = time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
+
+func seedIntrusion(t *testing.T, e *env) {
+	t.Helper()
+	ctx := context.Background()
+	obs := []store.IntrusionObs{
+		{Check: "ports", Key: "tcp:0.0.0.0:22", Kind: "state", Severity: "moyenne", Title: "Port tcp 22", Fingerprint: "k"},
+		{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor (UID 0)", Detail: "d"},
+	}
+	if _, err := e.st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"ports": false, "comptes": true}, obs, tR); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SaveIntrusionRun(ctx, store.IntrusionRun{Node: "infra.vm1", StartedAt: tR, FinishedAt: tR.Add(5 * time.Second), OK: true,
+		Unreadable: map[string]string{"connexions-ssh": "journal absent"}, Files: 12, Bytes: 2048, CPUms: 7}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAPIIntrusionShape(t *testing.T) {
+	e := setup(t)
+	seedIntrusion(t, e)
+	if code, _ := e.call("GET", "/api/v1/intrusion", "", nil); code != 401 {
+		t.Fatalf("sans session : %d", code)
+	}
+	code, out := e.call("GET", "/api/v1/intrusion", e.session(), nil)
+	if code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	n := out["nodes"].([]any)[0].(map[string]any)
+	run := n["last_run"].(map[string]any)
+	if n["node"] != "infra.vm1" || n["baseline"] != true || n["validated"] != false || n["pending"] != float64(1) ||
+		run["files"] != float64(12) || run["bytes"] != float64(2048) || run["cpu_ms"] != float64(7) || run["duration_ms"] != float64(5000) ||
+		run["ok"] != true || n["unreadable"].(map[string]any)["connexions-ssh"] != "journal absent" {
+		t.Fatalf("node = %v", n)
+	}
+	sigs := out["signals"].([]any)
+	g := sigs[0].(map[string]any)
+	if len(sigs) != 1 || g["key"] != "uid0:toor" || g["severity"] != "critique" || g["change"] != "rule" || g["status"] != "open" || g["closed"] != false || g["check"] != "comptes" {
+		t.Fatalf("signals = %v", sigs)
+	}
+	if _, out := e.call("GET", "/api/v1/intrusion?node=autre", e.session(), nil); len(out["signals"].([]any)) != 0 {
+		t.Fatalf("filtre par machine : %v", out)
+	}
+}
+
+func TestAPIIntrusionValidate(t *testing.T) {
+	e := setup(t)
+	seedIntrusion(t, e)
+	if code, _ := e.call("POST", "/api/v1/intrusion/validate", "", map[string]string{"node": "infra.vm1"}); code != 401 {
+		t.Fatalf("sans session : %d", code)
+	}
+	tok := e.session()
+	if code, _ := e.call("POST", "/api/v1/intrusion/validate", tok, map[string]string{}); code != 400 {
+		t.Fatalf("sans machine : %d", code)
+	}
+	if code, out := e.call("POST", "/api/v1/intrusion/validate", tok, map[string]string{"node": "infra.vm1"}); code != 200 || out["validated"] != true {
+		t.Fatalf("%d %v", code, out)
+	}
+	nodes, _ := e.st.IntrusionNodes(context.Background())
+	if !nodes[0].Validated {
+		t.Fatalf("%+v", nodes)
+	}
+}
+
+func TestAPIIntrusionTriage(t *testing.T) {
+	e := setup(t)
+	seedIntrusion(t, e)
+	sigs, _ := e.st.IntrusionSignals(context.Background(), "", false)
+	id := sigs[0].ID
+	body := map[string]any{"id": id, "status": "false_positive", "note": "compte de maintenance"}
+	if code, _ := e.call("POST", "/api/v1/intrusion/triage", "", body); code != 401 {
+		t.Fatalf("sans session : %d", code)
+	}
+	tok := e.session()
+	if code, out := e.call("POST", "/api/v1/intrusion/triage", tok, body); code != 200 || out["status"] != "false_positive" {
+		t.Fatalf("%d %v", code, out)
+	}
+	_, out := e.call("GET", "/api/v1/intrusion", tok, nil)
+	if g := out["signals"].([]any)[0].(map[string]any); g["status"] != "false_positive" || g["status_note"] != "compte de maintenance" {
+		t.Fatalf("signal = %v", g)
+	}
+	for _, b := range []map[string]any{{"id": id, "status": "fini"}, {"id": 99999, "status": "accepted"}, {"status": "accepted"}} {
+		if code, _ := e.call("POST", "/api/v1/intrusion/triage", tok, b); code != 400 {
+			t.Errorf("%v : %d, attendu 400", b, code)
+		}
+	}
+}
+
+func TestAPIIntrusionClosedFilter(t *testing.T) {
+	e := setup(t)
+	seedIntrusion(t, e)
+	ctx := context.Background()
+	// la règle disparaît au passage suivant : le signal est clos
+	if _, err := e.st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"comptes": true}, nil, tR.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	tok := e.session()
+	if _, out := e.call("GET", "/api/v1/intrusion", tok, nil); len(out["signals"].([]any)) != 0 {
+		t.Fatalf("signaux ouverts : %v", out["signals"])
+	}
+	if _, out := e.call("GET", "/api/v1/intrusion?closed=1", tok, nil); len(out["signals"].([]any)) != 1 {
+		t.Fatalf("avec les clos : %v", out["signals"])
+	}
+}

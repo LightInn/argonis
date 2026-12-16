@@ -54,3 +54,32 @@ func (k registriesKeychain) Resolve(r authn.Resource) (authn.Authenticator, erro
 	}
 	return authn.Anonymous, nil
 }
+
+// staticKeychain : identifiants déjà lus, par hôte de registre.
+type staticKeychain map[string]authn.Authenticator
+
+func (k staticKeychain) Resolve(r authn.Resource) (authn.Authenticator, error) {
+	if a, ok := k[r.RegistryStr()]; ok {
+		return a, nil
+	}
+	return authn.Anonymous, nil
+}
+
+// ParseRegistries lit le contenu d'un registries.yaml (déjà récupéré, par exemple dans une
+// VM). Contenu vide ou mal formé : trousseau vide.
+func ParseRegistries(b []byte) authn.Keychain {
+	kc := staticKeychain{}
+	var f registriesFile
+	if yaml.Unmarshal(b, &f) != nil {
+		return kc
+	}
+	for name, c := range f.Configs {
+		name = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(name, "https://"), "http://"), "/")
+		a := c.Auth
+		if a.Username == "" && a.Auth == "" && a.IdentityToken == "" {
+			continue
+		}
+		kc[name] = authn.FromConfig(authn.AuthConfig{Username: a.Username, Password: a.Password, Auth: a.Auth, IdentityToken: a.IdentityToken})
+	}
+	return kc
+}

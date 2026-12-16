@@ -245,3 +245,15 @@ func TestApplyHostCommandsInvalidatesActions(t *testing.T) {
 		t.Fatalf("après réglage : %q (instantané périmé ?)", got)
 	}
 }
+
+func TestValidateHostCommands(t *testing.T) {
+	f, _ := Lookup("host.update_commands")
+	if _, err := Validate(f, "infra=./cli.sh host upgrade\n# note\n\n*=ansible-playbook x.yaml -e a=b"); err != nil {
+		t.Fatalf("valide refusé : %v", err)
+	}
+	for _, bad := range []string{"infra ./cli.sh host upgrade", "=cmd", "cible="} {
+		if _, err := Validate(f, bad); err == nil {
+			t.Errorf("%q devrait être refusé : une ligne ignorée en silence laisse apt en place sans le dire", bad)
+		}
+	}
+}

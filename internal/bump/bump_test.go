@@ -255,3 +255,23 @@ func TestRegistriesKeychain(t *testing.T) {
 		t.Error("un autre registre ne doit pas recevoir ces identifiants")
 	}
 }
+
+func TestParseRegistries(t *testing.T) {
+	kc := ParseRegistries([]byte("configs:\n  \"https://harbor.x/\":\n    auth: {username: robot, password: pw}\n  autre.y:\n    auth: {auth: dTpw}\n"))
+	for host, want := range map[string]string{"harbor.x": "robot", "autre.y": "dTpw", "inconnu.z": ""} { // autre.y : champ auth conservé tel quel
+		reg, _ := name.NewRegistry(host)
+		a, err := kc.Resolve(reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := a.Authorization()
+		if got := cfg.Username + cfg.Auth; got != want {
+			t.Errorf("%s : %q, attendu %q", host, got, want)
+		}
+	}
+	if reg, _ := name.NewRegistry("x.y"); ParseRegistries([]byte("configs: [pas")) == nil {
+		t.Fatal("un fichier mal formé donne un trousseau vide, pas nil")
+	} else if a, _ := ParseRegistries(nil).Resolve(reg); a != authn.Anonymous {
+		t.Fatal("anonyme attendu")
+	}
+}

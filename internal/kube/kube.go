@@ -56,6 +56,9 @@ type Client struct {
 	// RegistriesFiles : registries.yaml de k3s ou RKE2, source d'identifiants de registre
 	// (défaut : bump.RegistriesFiles).
 	RegistriesFiles []string
+	// Registries : identifiants déjà lus sur le nœud (collecteur sur l'hôte Incus : le
+	// registries.yaml est dans la VM, pas sur l'hôte). Passent avant les autres sources.
+	Registries authn.Keychain
 
 	mu     sync.Mutex
 	pulls  map[string]pull // imageID → comment la télécharger
@@ -582,8 +585,11 @@ func (c *Client) keychain(ctx context.Context, p pull) authn.Keychain {
 	if len(files) == 0 {
 		files = bump.RegistriesFiles
 	}
-	// Ordre : secrets du pod, identifiants vus sur d'autres pods, registries.yaml de k3s,
+	// Ordre : secrets du pod, registries.yaml du nœud, identifiants vus sur d'autres pods, fichiers de cet hôte,
 	// puis l'environnement (~/.docker/config.json).
+	if c.Registries != nil {
+		kcs = append(kcs, c.Registries) // ce que containerd utilise réellement sur ce nœud
+	}
 	kcs = append(kcs, learned, bump.RegistriesKeychain(files...), authn.DefaultKeychain)
 	return authn.NewMultiKeychain(kcs...)
 }
@@ -684,9 +690,14 @@ func (l *learnedKeychain) add(key string, kc authn.Keychain) {
 
 func (l *learnedKeychain) Resolve(r authn.Resource) (authn.Authenticator, error) {
 	l.mu.Lock()
-	kcs := make([]authn.Keychain, 0, len(l.m))
-	for _, kc := range l.m {
-		kcs = append(kcs, kc)
+	keys := make([]string, 0, len(l.m))
+	for k := range l.m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys) // ordre stable : une map Go n'en a pas, et le premier identifiant gagne
+	kcs := make([]authn.Keychain, 0, len(keys))
+	for _, k := range keys {
+		kcs = append(kcs, l.m[k])
 	}
 	l.mu.Unlock()
 	return authn.NewMultiKeychain(kcs...).Resolve(r)

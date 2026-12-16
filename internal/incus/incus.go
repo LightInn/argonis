@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
@@ -99,13 +100,15 @@ func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 		if in.Project == "" {
 			in.Project = c.Project
 		}
-		for _, n := range m.State.Network {
+		ifaces := map[string][]string{}
+		for ifname, n := range m.State.Network {
 			for _, a := range n.Addresses {
 				if a.Family == "inet" && a.Scope == "global" {
-					in.Addresses = append(in.Addresses, a.Address)
+					ifaces[ifname] = append(ifaces[ifname], a.Address)
 				}
 			}
 		}
+		in.Addresses = pickAddresses(ifaces)
 		out = append(out, in)
 	}
 	return out, nil
@@ -150,4 +153,39 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any, ra
 		return nil
 	}
 	return json.Unmarshal(b, out)
+}
+
+// Interfaces propres au réseau de pods ou aux conteneurs d'une VM k3s : leur adresse n'est
+// pas celle de la VM (cni0 porte 10.42.0.1, la passerelle des pods, injoignable de l'hôte).
+var virtualIfaces = []string{"lo", "cni", "flannel", "cali", "docker", "veth", "kube-", "cilium", "weave", "vxlan", "br-", "virbr"}
+
+func virtualIface(name string) bool {
+	for _, p := range virtualIfaces {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// pickAddresses range les adresses IPv4 d'une instance : celles des cartes réseau de la
+// VM d'abord, par nom d'interface (ordre stable, une map Go n'en a pas), sans les interfaces
+// virtuelles. S'il n'y a rien d'autre, on les garde toutes plutôt que de n'avoir aucune adresse.
+func pickAddresses(ifaces map[string][]string) []string {
+	names := make([]string, 0, len(ifaces))
+	for n := range ifaces {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var real, all []string
+	for _, n := range names {
+		all = append(all, ifaces[n]...)
+		if !virtualIface(n) {
+			real = append(real, ifaces[n]...)
+		}
+	}
+	if len(real) > 0 {
+		return real
+	}
+	return all
 }

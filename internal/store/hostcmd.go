@@ -44,10 +44,14 @@ func (s *Store) HostCommands(ctx context.Context) map[string]string {
 	return ParseHostCommands(v["host.update_commands"])
 }
 
-// hostCommandFor choisit la commande de la cible, sinon celle de « * », sinon « ».
-func hostCommandFor(cmds map[string]string, target string) string {
-	if c, ok := cmds[target]; ok {
-		return c
+// hostCommandFor choisit la commande d'une machine : par son nom, son nom de nœud
+// (« infra.dev.vm1 », celui que montrent le dashboard et le MCP) ou l'identifiant de sa
+// cible ; sinon celle de « * » ; sinon « ».
+func hostCommandFor(cmds map[string]string, keys ...string) string {
+	for _, k := range keys {
+		if c, ok := cmds[k]; ok && k != "" {
+			return c
+		}
 	}
 	return cmds["*"]
 }

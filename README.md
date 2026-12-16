@@ -37,6 +37,7 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 | **Projets** | Conteneurs et pods regroupés par application : projet Coolify, docker compose, application Kubernetes (Argo CD, Flux, Helm) ou espace de noms ; la plateforme à part. |
 | **Suivi** | En cours, reportée, risque accepté, faux positif, avec justification et historique. |
 | **Cycle de vie et remédiation** | Chaque faille a son étape (exposé, corrigé en amont, installable, déployé, vérifié) et ses options : mettre à jour, contourner, réduire l'exposition, couper, reporter, non concerné, selon la topologie déclarée. |
+| **Historique** | Après chaque analyse, ce qui a disparu (paquet mis à jour, paquet retiré, cible supprimée, avis révisé) et ce qui est apparu, jour par jour ; traitées et nouvelles du jour, de la semaine et du mois, failles ouvertes sur 30 jours, délai médian de correction, décisions de suivi. |
 | **Veille** | Pré-annonces des flux RSS / Atom rapprochées de l'inventaire, avis sans CVE, scores NVD pour les avis qui n'en ont pas ; alerte si une machine se tait. |
 | **Incus** | VM et conteneurs Incus de tous les projets, et les clusters k3s qu'ils portent. |
 | **Intrusions** | Une fois par jour, chaque machine (l'hôte et ses VM Incus) est lue pour y chercher des signes d'une intrusion déjà en place : compte ou clé SSH ajoutés, tâche planifiée suspecte, port ou connexion inhabituels. Sobre et lent par conception. |

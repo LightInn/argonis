@@ -377,3 +377,23 @@ ul.feed li { padding: 10px 0; border-bottom: 1px solid var(--divide); }
 .act-vulns p { margin: 6px 0 0; line-height: 20px; font-family: "Geist Mono", monospace; font-size: 11.5px; }
 .foot { margin-top: 40px; }
 @media (max-width: 760px) { .action { grid-template-columns: 1fr; } .act-gain { grid-column: 1; grid-row: auto; } }
+/* Historique */
+.good { color: var(--green); }
+.count.hot { --c: var(--rose); }
+.history-chart { margin: 8px 0 0; padding: 16px; border: 1px solid var(--border); background: var(--panel); }
+.history-chart svg { display: block; width: 100%; height: auto; }
+.history-chart .axis { stroke: var(--border-hi); stroke-width: 1; }
+.history-chart .hit { fill: transparent; }
+.history-chart g:hover .hit { fill: var(--row-hover); }
+.history-chart .res { fill: var(--green); }
+.history-chart .new { fill: var(--rose); opacity: .75; }
+.history-chart .open { fill: none; stroke: var(--primary-soft); stroke-width: 2; stroke-linejoin: round; }
+.history-chart figcaption { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.key { display: inline-block; width: 10px; height: 10px; }
+.key-res { background: var(--green); } .key-new { background: var(--rose); opacity: .75; } .key-open { height: 2px; background: var(--primary-soft); }
+.history-day { margin: 24px 0 8px; font-size: 14px; }
+table.history td.when { width: 48px; font-family: "Geist Mono", monospace; }
+.ev { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.ev::before { content: ""; width: 8px; height: 8px; background: var(--c, var(--stone)); }
+.ev-fixed, .ev-removed, .ev-withdrawn { --c: var(--green); } .ev-gone { --c: var(--sage); }
+.ev-new { --c: var(--rose); } .ev-triage { --c: var(--primary); }

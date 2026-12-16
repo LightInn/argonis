@@ -81,7 +81,7 @@ func placeholder(url string) bool { return strings.Contains(url, "ADRESSE-DU-PRI
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
-	for _, page := range []string{"index", "projets", "failles", "settings", "target", "vuln", "bumps", "veille", "intrusions"} {
+	for _, page := range []string{"index", "projets", "failles", "settings", "target", "vuln", "bumps", "veille", "intrusions", "historique"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -111,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projets", s.projets)
 	mux.HandleFunc("GET /failles", s.failles)
 	mux.HandleFunc("GET /veille", s.veille)
+	mux.HandleFunc("GET /historique", s.historique)
 	mux.HandleFunc("GET /parametres", s.settingsPage)
 	mux.HandleFunc("GET /parametres/panel", s.settingsPanelGet)
 	mux.HandleFunc("POST /parametres", s.saveSettings)
@@ -728,6 +729,9 @@ var funcs = template.FuncMap{
 		return ago(t)
 	},
 	"dur":        dur,
+	"days":       days,
+	"dayLabel":   dayLabel,
+	"eventLabel": store.EventLabel,
 	"since":      scanDuration,
 	"isNew":      func(t, now time.Time) bool { return !t.IsZero() && now.Sub(t) < 24*time.Hour },
 	"silent":     func(n store.Node, now time.Time) bool { return n.Silent(now) },

@@ -245,12 +245,13 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 	if kind == KindFull {
 		warnings, err = c.Inventory(ctx)
 	}
+	complete := true // une image illisible garde ses paquets précédents : seul un rapprochement partiel compte
 	if err == nil {
 		err = c.Match(ctx)
 		var partial *PartialError
 		if errors.As(err, &partial) {
 			warnings = append(warnings, partial.Error())
-			err = nil
+			complete, err = false, nil
 		}
 	}
 	if err == nil {
@@ -265,6 +266,13 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 			if nerr := c.Notifier.Announcements(ctx); nerr != nil {
 				warnings = append(warnings, nerr.Error())
 			}
+		}
+	}
+	// Après un rapprochement partiel, une faille absente peut n'être qu'une faille pas vue :
+	// l'historique attend l'analyse suivante pour ne pas inscrire de fausses corrections.
+	if err == nil && complete {
+		if herr := c.Store.RecordHistory(ctx); herr != nil {
+			warnings = append(warnings, "historique : "+herr.Error())
 		}
 	}
 	status, msg := "ok", strings.Join(warnings, " ; ")

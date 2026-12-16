@@ -244,6 +244,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		return ActionPlan{}, err
 	}
 	now := time.Now()
+	hostCmds := s.HostCommands(ctx)
 	acc := map[string]*actAcc{}
 	scopeVulns := map[string]map[string]bool{} // cible → failles distinctes ouvertes
 	open, fixable, waiting, waitingKEV := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -318,7 +319,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 				a.Via = append(a.Via, v.k)
 			}
 		}
-		a.Steps, a.Command = howTo(&a, x)
+		a.Steps, a.Command = howTo(&a, x, hostCmds)
 		plan.Actions = append(plan.Actions, a)
 		if a.Urgent {
 			plan.Urgent++
@@ -578,14 +579,14 @@ func highestVersion(vs []string, eco string) string {
 }
 
 // howTo : les étapes, et la commande quand il y en a une.
-func howTo(a *Action, x *actAcc) ([]string, string) {
+func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) {
 	target := ""
 	if len(a.Targets) > 0 {
 		target = a.Targets[0].Name
 	}
 	switch a.Kind {
 	case ActHost:
-		return hostSteps(a, x, target)
+		return hostSteps(a, x, target, hostCommandFor(hostCmds, target))
 	case ActImage:
 		return imageSteps(a)
 	case ActRebuild:

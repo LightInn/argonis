@@ -87,6 +87,8 @@ var Fields = []Field{
 
 	{Key: "origin.own_images", Group: GroupScan, Label: "Images développées par vous", Kind: List,
 		Help: "Un motif par ligne (harbor.exemple.fr/calebasse/*). Les images d'un registre privé sont déjà comptées comme les vôtres, sauf celles des projets de cache ou de miroir (proxy, library, mirror…) : ce réglage ajoute celles que cette règle manque, par exemple le projet library de Harbor quand il contient vos images. ARGONIS_OWN_IMAGES est conservé."},
+	{Key: "host.update_commands", Group: GroupScan, Label: "Mise à jour des machines (commandes)", Kind: List,
+		Help: "Une ligne par machine : nom=commande (ex. infra=./cli.sh host upgrade). * vaut pour toutes. Sert quand vos machines se mettent à jour par Ansible, Terraform ou un script plutôt que par apt à la main."},
 	{Key: "scan.interval", Group: GroupScan, Label: "Inventaire complet", Kind: Duration, Help: "Par exemple 1h, 30m. Au moins 1 minute."},
 	{Key: "scan.match_interval", Group: GroupScan, Label: "Nouvelle corrélation OSV", Kind: Duration, Help: "Sans nouvel inventaire. Au moins 1 minute."},
 
@@ -209,6 +211,7 @@ func Apply(ctx context.Context, st *store.Store, base config.Config, c Change) (
 		return nil, err
 	}
 	_ = st.SetMeta(ctx, MetaKey+"_at", time.Now().UTC().Format(time.RFC3339))
+	st.TouchData(ctx) // les actions (commande d'un hôte) en dépendent
 	return next, nil
 }
 
@@ -310,6 +313,9 @@ func Effective(base config.Config, v Values) (config.Config, error) {
 	}
 	if s, ok := v["watch.feeds"]; ok && s != "" {
 		c.Feeds = strings.TrimSpace(base.Feeds + "\n" + s)
+	}
+	if s, ok := v["host.update_commands"]; ok {
+		c.HostCommands = strings.Join(splitLines(s), "\n")
 	}
 	if s, ok := v["origin.own_images"]; ok {
 		c.OwnImages = mergePatterns(base.OwnImages, s)
@@ -446,6 +452,8 @@ func valueOf(key string, c config.Config) string {
 		return fmt.Sprint(c.NVDURL != "off")
 	case "watch.feeds":
 		return c.Feeds
+	case "host.update_commands":
+		return c.HostCommands
 	case "origin.own_images":
 		return mergePatterns(c.OwnImages, "")
 	case "scan.interval":

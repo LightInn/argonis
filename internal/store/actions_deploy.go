@@ -12,7 +12,16 @@ import (
 // (« nouvelle image ») ne se fait pas au même endroit selon l'outil, et un outil GitOps
 // remettrait en place une modification faite à la main dans le cluster.
 
-func hostSteps(a *Action, x *actAcc, target string) ([]string, string) {
+// hostSteps : override est la commande de votre outil de déploiement pour cette cible
+// (réglage host.update_commands) ; vide, on donne celle du gestionnaire de paquets.
+func hostSteps(a *Action, x *actAcc, target, override string) ([]string, string) {
+	if override != "" {
+		steps := []string{"Lancer la procédure de mise à jour de " + target + " avec votre outil de déploiement (voir la commande)."}
+		if x.pkgs["linux"] || hasPrefixKey(x.pkgs, "linux-image") || x.pkgs["kernel"] {
+			steps = append(steps, "Redémarrer si le noyau a été mis à jour.")
+		}
+		return steps, override
+	}
 	var cmd string
 	switch {
 	case hasPrefixKey(x.ecos, "Alpine"):

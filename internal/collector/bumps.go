@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/LightInn/argonis/internal/bump"
@@ -23,6 +24,7 @@ type BumpRepo struct {
 	URL    string // https://github.com/org/gitops.git ; vide si Path est donné
 	Path   string // dépôt déjà présent sur la machine
 	Branch string
+	Group  string // organisation d'un groupe github:org/* (le dépôt est alors résolu par GitHub)
 }
 
 // ParseBumpRepos lit « nom=url[@branche],nom2=/chemin ».
@@ -31,6 +33,14 @@ func ParseBumpRepos(s string) ([]BumpRepo, error) {
 	for _, item := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == '\n' }) {
 		item = strings.TrimSpace(item)
 		if item == "" {
+			continue
+		}
+		if org, ok := strings.CutPrefix(item, "github:"); ok {
+			org = strings.TrimSuffix(org, "/*")
+			if org == "" || strings.ContainsAny(org, "/*= ") {
+				return nil, fmt.Errorf("groupe %q : attendu github:organisation/*", item)
+			}
+			out = append(out, BumpRepo{Group: org})
 			continue
 		}
 		name, loc, ok := strings.Cut(item, "=")
@@ -52,34 +62,81 @@ func ParseBumpRepos(s string) ([]BumpRepo, error) {
 	return out, nil
 }
 
-// Bumper surveille les nouvelles versions des composants déployés.
+// BumperConfig est la configuration du surveillant de versions, remplaçable à chaud.
+type BumperConfig struct {
+	Repos []BumpRepo
+	// Token : jeton GitHub en lecture seule. Il passe par l'environnement du processus git et
+	// l'en-tête de l'API, jamais par les arguments (visibles dans la liste des processus).
+	Token          string
+	Every, PREvery time.Duration // 0 : désactivé
+	GitHubBase     string        // API GitHub (vide : https://api.github.com), pour les tests
+}
+
+// Bumper surveille les nouvelles versions des composants déployés et les PR de Renovate.
 type Bumper struct {
 	Store   *store.Store
 	Checker *bump.Checker
-	Repos   []BumpRepo
-	Dir     string        // où cloner les dépôts
-	Every   time.Duration // intervalle entre deux vérifications
+	Dir     string // où cloner les dépôts
 	Workers int
-	// GitToken donne accès aux dépôts privés de GitHub. Il passe par l'environnement du
-	// processus git, jamais par ses arguments (visibles dans la liste des processus).
-	GitToken string
+
+	mu       sync.Mutex
+	cfg      BumperConfig
+	prBusy   atomic.Bool
+	expanded map[string]expansion
 }
 
 const scopeContainers = "conteneurs"
 
+// Apply remplace la configuration (sûr en concurrence) : dépôts, jeton, intervalles. Les
+// données d'un dépôt retiré sont purgées.
+func (b *Bumper) Apply(c BumperConfig) {
+	b.mu.Lock()
+	b.cfg = c
+	b.mu.Unlock()
+	if b.Store == nil {
+		return
+	}
+	var keep []string
+	for _, r := range c.Repos {
+		if r.Group != "" {
+			return // les noms issus d'un groupe ne sont connus qu'après l'appel à GitHub
+		}
+		keep = append(keep, r.Name)
+	}
+	b.purge(context.Background(), keep)
+}
+
+func (b *Bumper) purge(ctx context.Context, keep []string) {
+	_ = b.Store.PurgeBumps(ctx, keep)
+	_ = b.Store.PurgeRepoPRs(ctx, keep)
+}
+
+func (b *Bumper) snapshot() BumperConfig {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cfg
+}
+
 // Loop vérifie à intervalle régulier et à la demande du dashboard.
 func (b *Bumper) Loop(ctx context.Context) {
 	last, _ := b.Store.Meta(ctx, store.MetaBumpCheckedAt)
-	next := store.ParseTime(last).Add(b.Every)
+	lastBump := store.ParseTime(last)
+	lastPRs, _ := b.Store.Meta(ctx, store.MetaPRSyncedAt)
+	lastPR := store.ParseTime(lastPRs)
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
 	for {
+		cfg := b.snapshot()
 		req, _ := b.Store.TakeMeta(ctx, store.MetaBumpRequest)
-		if req != "" || time.Now().After(next) {
+		if req != "" || (cfg.Every > 0 && time.Since(lastBump) >= cfg.Every) {
 			if err := b.Once(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("surveillance des versions", "erreur", err)
 			}
-			next = time.Now().Add(b.Every)
+			lastBump = time.Now()
+		}
+		if req != "" || (cfg.PREvery > 0 && time.Since(lastPR) >= cfg.PREvery) {
+			b.startPRSync(ctx)
+			lastPR = time.Now()
 		}
 		select {
 		case <-ctx.Done():
@@ -93,7 +150,9 @@ func (b *Bumper) Loop(ctx context.Context) {
 func (b *Bumper) Once(ctx context.Context) error {
 	_ = b.Store.SetMeta(ctx, store.MetaBumpState, "running")
 	var errs []string
-	for _, r := range b.Repos {
+	repos, warns := b.repos(ctx)
+	errs = append(errs, warns...)
+	for _, r := range repos {
 		deps, err := b.repoDeps(ctx, r)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("%s : %v", r.Name, err))
@@ -239,8 +298,8 @@ func (b *Bumper) syncRepo(ctx context.Context, r BumpRepo, dir string) error {
 	git := func(args ...string) error {
 		cmd := exec.CommandContext(ctx, "git", args...)
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		if b.GitToken != "" && strings.HasPrefix(r.URL, "https://github.com/") {
-			cred := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + b.GitToken))
+		if tok := b.snapshot().Token; tok != "" && strings.HasPrefix(r.URL, "https://github.com/") {
+			cred := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
 			cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
 				"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic "+cred)
 		}

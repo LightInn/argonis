@@ -37,6 +37,8 @@ const (
 	MetaBumpCheckedAt = "bump_checked_at"
 	MetaBumpState     = "bump_state"
 	MetaBumpMessage   = "bump_message"
+	MetaPRSyncedAt    = "pr_synced_at"
+	MetaPRMessage     = "pr_message"
 )
 
 // Bump est une mise à jour disponible d'un composant.

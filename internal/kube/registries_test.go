@@ -7,9 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/google/go-containerregistry/pkg/authn"
-	"github.com/google/go-containerregistry/pkg/name"
 )
 
 func writeRegistries(t *testing.T, body string) string {
@@ -19,62 +16,6 @@ func writeRegistries(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return p
-}
-
-func resolve(t *testing.T, kc authn.Keychain, registry string) authn.AuthConfig {
-	t.Helper()
-	reg, err := name.NewRegistry(registry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := kc.Resolve(reg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := a.Authorization()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return *cfg
-}
-
-func TestRegistriesKeychain(t *testing.T) {
-	p := writeRegistries(t, `
-mirrors:
-  harbor.x:
-    endpoint: ["https://harbor.x"]
-configs:
-  "harbor.x":
-    auth:
-      username: robot$argonis
-      password: s3cret
-  "autre.y":
-    auth:
-      auth: dTpw
-  "sansauth.z":
-    tls:
-      insecure_skip_verify: true
-`)
-	kc := RegistriesKeychain(p)
-	if got := resolve(t, kc, "harbor.x"); got.Username != "robot$argonis" || got.Password != "s3cret" {
-		t.Errorf("harbor.x : %+v", got)
-	}
-	if got := resolve(t, kc, "autre.y"); got.Username != "u" || got.Password != "p" {
-		t.Errorf("autre.y (auth base64) : %+v", got)
-	}
-	for _, h := range []string{"inconnu.z", "sansauth.z"} {
-		if got := resolve(t, kc, h); got.Username != "" || got.Password != "" {
-			t.Errorf("%s doit rester anonyme : %+v", h, got)
-		}
-	}
-}
-
-func TestRegistriesKeychainMissingOrBroken(t *testing.T) {
-	for _, p := range []string{filepath.Join(t.TempDir(), "absent.yaml"), writeRegistries(t, "configs: [pas, un, dictionnaire"), writeRegistries(t, "")} {
-		if got := resolve(t, RegistriesKeychain(p), "harbor.x"); got.Username != "" {
-			t.Errorf("%s : doit rester anonyme, obtenu %+v", p, got)
-		}
-	}
 }
 
 func basicWall(next http.Handler) http.Handler {
@@ -100,7 +41,7 @@ func TestSaveImageUsesRegistriesFile(t *testing.T) {
 	}
 
 	c = clientWith(p)
-	c.RegistriesFile = writeRegistries(t, "configs:\n  \""+host+"\":\n    auth:\n      username: robot\n      password: pw\n")
+	c.RegistriesFiles = []string{writeRegistries(t, "configs:\n  \""+host+"\":\n    auth:\n      username: robot\n      password: pw\n")}
 	if _, err := c.SaveImage(context.Background(), "sha256:gone", t.TempDir()); err != nil {
 		t.Fatalf("avec registries.yaml : %v", err)
 	}
@@ -114,7 +55,7 @@ func TestSaveImageUnauthorizedMessage(t *testing.T) {
 		})
 	})
 	c := clientWith(pull{ref: host + "/app@" + absentDigest})
-	c.RegistriesFile = writeRegistries(t, "configs:\n  \""+host+"\":\n    auth:\n      username: robot\n      password: s3cret-pw\n")
+	c.RegistriesFiles = []string{writeRegistries(t, "configs:\n  \""+host+"\":\n    auth:\n      username: robot\n      password: s3cret-pw\n")}
 	_, err := c.SaveImage(context.Background(), "sha256:gone", t.TempDir())
 	if err == nil {
 		t.Fatal("erreur attendue")

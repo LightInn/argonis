@@ -34,6 +34,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
+	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/docker"
 )
 
@@ -52,9 +53,9 @@ type Client struct {
 	IgnoreNamespaces []string
 	// Arch : architecture des images téléchargées (défaut : celle de ce processus).
 	Arch string
-	// RegistriesFile : registries.yaml de k3s, source d'identifiants de registre
-	// (défaut : DefaultRegistriesFile).
-	RegistriesFile string
+	// RegistriesFiles : registries.yaml de k3s ou RKE2, source d'identifiants de registre
+	// (défaut : bump.RegistriesFiles).
+	RegistriesFiles []string
 
 	mu     sync.Mutex
 	pulls  map[string]pull // imageID → comment la télécharger
@@ -577,13 +578,13 @@ func (c *Client) keychain(ctx context.Context, p pull) authn.Keychain {
 			kcs = append(kcs, kc)
 		}
 	}
-	path := c.RegistriesFile
-	if path == "" {
-		path = DefaultRegistriesFile
+	files := c.RegistriesFiles
+	if len(files) == 0 {
+		files = bump.RegistriesFiles
 	}
 	// Ordre : secrets du pod, identifiants vus sur d'autres pods, registries.yaml de k3s,
 	// puis l'environnement (~/.docker/config.json).
-	kcs = append(kcs, learned, RegistriesKeychain(path), authn.DefaultKeychain)
+	kcs = append(kcs, learned, bump.RegistriesKeychain(files...), authn.DefaultKeychain)
 	return authn.NewMultiKeychain(kcs...)
 }
 

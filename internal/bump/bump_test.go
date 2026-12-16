@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
 )
 
 func TestVersions(t *testing.T) {
@@ -229,5 +232,26 @@ func TestCheckers(t *testing.T) {
 	u, err = c.Check(ctx, Dep{Kind: KindImage, Name: "getmeili/meilisearch", Current: "v1.12.0"})
 	if err != nil || u != nil {
 		t.Fatalf("à jour : %+v %v", u, err)
+	}
+}
+
+func TestRegistriesKeychain(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "registries.yaml")
+	if err := os.WriteFile(p, []byte("mirrors:\n  docker.io:\n    endpoint: [\"https://harbor.exemple.org\"]\nconfigs:\n  \"harbor.exemple.org\":\n    auth:\n      username: robot$ci\n      password: secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kc := RegistriesKeychain(p)
+	reg, _ := name.NewRegistry("harbor.exemple.org")
+	a, err := kc.Resolve(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := a.Authorization()
+	if cfg.Username != "robot$ci" || cfg.Password != "secret" {
+		t.Errorf("identifiants : %+v", cfg)
+	}
+	other, _ := name.NewRegistry("ghcr.io")
+	if a, _ := kc.Resolve(other); a != authn.Anonymous {
+		t.Error("un autre registre ne doit pas recevoir ces identifiants")
 	}
 }

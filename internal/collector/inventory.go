@@ -32,6 +32,8 @@ type Inventorier struct {
 	// OwnImages : motifs (« ghcr.io/moi/* ») des images que vous développez. Leurs
 	// failles restent toutes en avant ; les autres images sont « utilisées telles quelles ».
 	OwnImages []string
+	// HostDeploy : l'hôte est une instance (Incus…), ce qui change la commande de mise à jour.
+	HostDeploy *report.Deploy
 
 	// Remplaçables dans les tests.
 	ScanHost  func(ctx context.Context, root string) ([]inventory.Package, error)
@@ -63,6 +65,7 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 	if r.HostName == "" {
 		r.HostName, _ = os.Hostname()
 	}
+	r.HostDeploy = iv.HostDeploy
 	if iv.SkipHost {
 		r.NoHost = true
 	} else {
@@ -97,7 +100,8 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 		project, platform := ProjectOf(c.Labels)
 		r.Containers = append(r.Containers, report.Container{
 			Name: c.Name, Image: c.Image, ImageID: c.ImageID, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts,
-			Own: c.Own || matchesAny(iv.OwnImages, c.Image), Project: project, Platform: platform,
+			Own: c.Own || matchesAny(iv.OwnImages, c.Image) || PrivateImage(c.Image), Project: project, Platform: platform,
+			Deploy: DeployOf(c.Labels),
 		})
 		if _, ok := byImage[c.ImageID]; !ok && c.ImageID != "" {
 			byImage[c.ImageID] = c

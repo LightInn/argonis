@@ -250,7 +250,7 @@
   </div>
   {{if .Steps}}<ol class="act-steps">{{range .Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
   {{if .Command}}<pre class="cmd"><code>{{.Command}}</code></pre>{{end}}
-  {{if .Links}}<p class="act-links">{{range .Links}}<a href="{{safeURL .URL}}" target="_blank" rel="noopener">{{.Label}} ↗</a>{{end}}</p>{{end}}
+  {{if or .Links .Declared}}<p class="act-links">{{range .Links}}<a href="{{safeURL .URL}}" target="_blank" rel="noopener">{{.Label}} ↗</a>{{end}}{{range .Declared}}{{if .Link}}<a href="{{safeURL .Link}}" target="_blank" rel="noopener">{{.Repo}} : {{.File}} ↗</a>{{end}}{{end}}</p>{{end}}
   <details class="act-vulns"><summary>Voir les failles</summary>
     <p>{{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Fixes (len .Vulns)}} · et {{sub .Fixes (len .Vulns)}} autres{{end}}</p>
   </details>

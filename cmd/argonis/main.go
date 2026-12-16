@@ -24,6 +24,7 @@ import (
 	"github.com/LightInn/argonis/internal/feeds"
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/intel"
+	"github.com/LightInn/argonis/internal/kube"
 	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/mcpserver"
 	"github.com/LightInn/argonis/internal/notify"
@@ -34,6 +35,7 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/web"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	qrcode "github.com/skip2/go-qrcode"
 )
@@ -296,7 +298,11 @@ func runCollect(ctx context.Context) error {
 			return fmt.Errorf("ARGONIS_BUMP_REPOS: %w", err)
 		}
 		tok := githubToken()
-		bumper := &collector.Bumper{Store: st, Checker: bump.NewChecker(tok), Repos: repos, Dir: cfg.BumpDir, Every: cfg.BumpInterval, GitToken: tok}
+		checker := bump.NewChecker(tok)
+		// Registres privés (Harbor…) : identifiants de k3s/RKE2, des imagePullSecrets des pods,
+		// puis ~/.docker/config.json (ou DOCKER_CONFIG).
+		checker.Keychain = authn.NewMultiKeychain(bump.RegistriesKeychain(bump.RegistriesFiles...), kube.PullSecrets(), authn.DefaultKeychain)
+		bumper := &collector.Bumper{Store: st, Checker: checker, Repos: repos, Dir: cfg.BumpDir, Every: cfg.BumpInterval, GitToken: tok}
 		go bumper.Loop(ctx)
 	}
 	slog.Info("collecteur démarré", "version", version, "machine", c.NodeName(), "base", cfg.DBPath, "docker", cfg.Docker,

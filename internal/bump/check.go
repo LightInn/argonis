@@ -22,6 +22,8 @@ import (
 type Checker struct {
 	HTTP        *http.Client
 	GitHubToken string // facultatif : relève la limite de l'API GitHub
+	// Keychain : identifiants des registres privés (nil : ~/.docker/config.json seulement).
+	Keychain authn.Keychain
 
 	// Remplaçables dans les tests.
 	ListTags func(ctx context.Context, repo string) ([]string, error)
@@ -161,7 +163,7 @@ func (c *Checker) imageTags(ctx context.Context, d Dep) ([]string, string, error
 			if err != nil {
 				return nil, err
 			}
-			return remote.List(r, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
+			return remote.List(r, remote.WithContext(ctx), remote.WithAuthFromKeychain(c.keychain()))
 		}
 	}
 	tags, err := listTags(ctx, d.Name)
@@ -181,7 +183,7 @@ func (c *Checker) imageSource(ctx context.Context, ref string) string {
 		if err != nil {
 			return ""
 		}
-		img, err := remote.Image(r, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
+		img, err := remote.Image(r, remote.WithContext(ctx), remote.WithAuthFromKeychain(c.keychain()))
 		if err != nil {
 			return ""
 		}
@@ -484,4 +486,11 @@ func (c *Checker) get(ctx context.Context, u string, h map[string]string) ([]byt
 		return nil, fmt.Errorf("%s : HTTP %d", req.URL.Host+req.URL.Path, resp.StatusCode)
 	}
 	return raw, nil
+}
+
+func (c *Checker) keychain() authn.Keychain {
+	if c.Keychain != nil {
+		return c.Keychain
+	}
+	return authn.DefaultKeychain
 }

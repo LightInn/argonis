@@ -277,6 +277,19 @@ La vue d'ensemble part de ce que vous pouvez faire. Une carte montre chaque proj
 | Dépendance indirecte (lockfile) | mettre à jour les dépendances directes qui la tirent, ou rafraîchir le lockfile |
 | Bibliothèque standard de Go | recompiler avec une version de Go plus récente |
 
+L'action dit aussi **où** agir, selon le déploiement de la cible :
+
+| Déploiement | Ce que propose l'action |
+|---|---|
+| Coolify | « Redeploy » (sans cache pour l'image de base), lien vers la ressource |
+| docker compose | `cd <dossier> && docker compose pull <service> && docker compose up -d <service>` |
+| Kubernetes, manifeste appliqué à la main | `kubectl -n <ns> set image deployment/<nom> <conteneur>=<image>:<tag>`, ou `rollout restart` pour un tag flottant |
+| Release Helm (chart tiers) | monter **le chart**, pas l'image : `helm upgrade <release> <dépôt>/<chart> --reuse-values --version <x>` |
+| Flux (`HelmRelease`, `Kustomization`), Argo CD | changer la version **dans le dépôt GitOps** (pas dans le cluster, l'outil la remettrait), puis `flux reconcile …` / `argocd app sync …` |
+| Instance Incus | `incus exec [--project p] <instance> -- sh -c 'apt update && apt upgrade -y'` |
+
+Quand la version est écrite dans un dépôt surveillé (`ARGONIS_BUMP_REPOS` : manifestes, values Helm, `HelmRelease`, Dockerfile…), l'action donne le fichier et la ligne avec un lien direct, et `argonis bump apply <dépôt> --pr` (le nom du dépôt suffit) réécrit ces lignes et ouvre la demande de fusion. Pour votre propre application, l'action rappelle de publier l'image (sur Harbor par exemple) puis d'en monter le tag dans le dépôt.
+
 Deux applications construites depuis le même dépôt (production et préproduction, répliques) partagent leurs actions. Les failles sans version corrigée publiée ne sont pas listées : elles sont comptées « en attente d'un correctif », consultables dans **Failles**. Seule exception : une faille exploitée en vrai sur une cible exposée, pour laquelle l'action est de réduire l'exposition en attendant. La page de chaque cible reprend ses actions.
 
 Directe ou indirecte : l'inventaire lit les manifestes et lockfiles (`package.json`, `package-lock.json`, `pnpm-lock.yaml`, `pyproject.toml`, `requirements*.txt`, `Pipfile`, `go.mod`, `composer.json`, `Cargo.toml`, `Gemfile`, `pom.xml`) pour savoir quels paquets votre projet déclare et quelles dépendances directes tirent les autres.
@@ -460,7 +473,7 @@ helm install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-n
 
 Un conteneur n'a pas le même sens selon que vous en écrivez le code ou que vous déployez le logiciel de quelqu'un d'autre. Chaque cible a donc une **origine** :
 
-- **développé par vous** : l'hôte, les applications Coolify construites depuis un dépôt git, les images qui correspondent à `ARGONIS_OWN_IMAGES` (ex. `ghcr.io/moi/*`) ou les pods annotés `argonis.io/own: "true"`. Vos dépendances sont les vôtres : toute faille pertinente est une action possible.
+- **développé par vous** : l'hôte, les applications Coolify construites depuis un dépôt git, les images qui correspondent à `ARGONIS_OWN_IMAGES` (ex. `ghcr.io/moi/*`), les pods annotés `argonis.io/own: "true"`, et les images d'un **registre privé** (Harbor, registre local, Artifact Registry…) sauf ses projets de cache (`dockerhub`, `proxy`, `*-proxy`, `*-cache`, `mirror`…), qui servent les images d'éditeurs. Vos dépendances sont les vôtres : toute faille pertinente est une action possible.
 - **utilisé tel quel** : tout le reste (Meilisearch, Postgres, Traefik…). Vous ne corrigerez pas à la main les sous-dépendances d'une image d'éditeur : vous attendrez sa prochaine version. Ses failles ne sont donc rangées en « bruit » (avec la raison, rien n'est supprimé) que si elles ne sont ni **exploitées en vrai** (catalogue KEV) ni **très probablement exploitables** (EPSS ≥ 10 %). Ce qui reste en avant pour ces cibles, c'est la nouvelle version à installer (voir ci-dessous).
 
 La détection se corrige à la main sur la page de chaque cible (Origine : automatique, développé par vous, utilisé tel quel).
@@ -478,6 +491,8 @@ argonis bump apply ~/gitops --types major    # les sauts majeurs, quand vous êt
 Repéré dans vos dépôts : images (manifestes Kubernetes, Kustomize `images:`, Dockerfile, docker-compose, Flux `OCIRepository`), **charts Flux `HelmRelease`**, **providers et modules Terraform/OpenTofu**, **collections et rôles Ansible**, **actions GitHub**. Sont aussi vérifiées les images des conteneurs en cours d'exécution : un tag flottant (`latest`) est signalé, avec la dernière version à épingler.
 
 Les versions fixes sont réécrites ligne à ligne (une ligne modifiée entre-temps n'est jamais devinée) ; les plages et les références par condensat sont laissées telles quelles. La demande de fusion reprend les notes de version GitHub publiées entre votre version et la nouvelle. Flux, `terraform apply` ou `ansible-playbook` appliquent ensuite la fusion : c'est ce qui rend les mises à jour automatiques sans que l'outil ait la main sur le cluster.
+
+**Registres privés (Harbor…)** : pour lire les tags, le collecteur utilise, dans l'ordre, les identifiants de k3s ou RKE2 (`/etc/rancher/k3s/registries.yaml`, section `configs`), ceux des `imagePullSecrets` des pods (avec `rbac.readPullSecrets: true`), puis `~/.docker/config.json` de root (ou `DOCKER_CONFIG`). Un compte robot Harbor en lecture suffit. Les identifiants restent en mémoire du collecteur, jamais en base.
 
 Pour que le collecteur surveille vos dépôts en continu : `ARGONIS_BUMP_REPOS="gitops=https://github.com/moi/gitops.git@main"` (ou un chemin local), `ARGONIS_BUMP_INTERVAL=24h` (`off` pour désactiver) et, pour un dépôt privé, `ARGONIS_GITHUB_TOKEN`.
 

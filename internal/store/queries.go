@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/relevance"
+	"github.com/LightInn/argonis/internal/report"
 )
 
 // Counts compte les failles distinctes par sévérité.
@@ -105,8 +106,9 @@ type Finding struct {
 	TargetName     string
 	CoolifyName    string
 	CoolifyProject string
-	Project        string // projet de la cible (voir Target.Project)
-	CoolifyGit     string // dépôt git de la cible (Coolify), s'il y en a un
+	Project        string         // projet de la cible (voir Target.Project)
+	CoolifyGit     string         // dépôt git de la cible (Coolify), s'il y en a un
+	Deploy         *report.Deploy // comment la cible est déployée (partagé : ne pas modifier)
 	Ecosystem      string
 	Package        string
 	Version        string

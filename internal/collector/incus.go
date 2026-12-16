@@ -15,6 +15,7 @@ import (
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/kube"
+	"github.com/LightInn/argonis/internal/report"
 )
 
 // IncusAPI est la partie du client Incus utilisée ici.
@@ -74,6 +75,7 @@ func (s *IncusSource) Machines(ctx context.Context, host string, base Inventorie
 		in := in
 		iv := base
 		iv.HostName, iv.SkipHost = in.Name, false
+		iv.HostDeploy = &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: in.Name, IncusProject: in.Project}
 		iv.Runtime = nil // le Docker de l'hôte n'est pas celui de l'instance
 		iv.ScanHost = func(ctx context.Context, _ string) ([]inventory.Package, error) {
 			return s.scanInstance(ctx, in)

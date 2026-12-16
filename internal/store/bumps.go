@@ -60,6 +60,7 @@ type Bump struct {
 	FirstSeen  time.Time
 	CheckedAt  time.Time
 	Ignored    bool
+	Link       string // adresse web de la ligne dans le dépôt, si on la connaît
 }
 
 // ReplaceBumps remplace les mises à jour d'un périmètre. La date de première détection
@@ -71,15 +72,15 @@ func (s *Store) ReplaceBumps(ctx context.Context, scope string, bumps []Bump) er
 		for _, b := range bumps {
 			keep[b.ID] = true
 			_, err := tx.ExecContext(ctx, `
-INSERT INTO bumps(id, scope, repo, file, line, kind, name, registry, constraint_op, current, latest, type, floating, source_url, url, notes, first_seen, checked_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(id) DO UPDATE SET line=excluded.line, current=excluded.current, type=excluded.type, floating=excluded.floating,
+INSERT INTO bumps(id, scope, repo, file, line, kind, name, registry, constraint_op, current, latest, type, floating, source_url, url, notes, first_seen, checked_at, link)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET line=excluded.line, link=excluded.link, current=excluded.current, type=excluded.type, floating=excluded.floating,
 	source_url=excluded.source_url, url=excluded.url, notes=excluded.notes, checked_at=excluded.checked_at,
 	ignored = CASE WHEN bumps.latest = excluded.latest THEN bumps.ignored ELSE 0 END,
 	first_seen = CASE WHEN bumps.latest = excluded.latest THEN bumps.first_seen ELSE excluded.first_seen END,
 	latest=excluded.latest`,
 				b.ID, scope, b.Repo, b.File, b.Line, b.Kind, b.Name, b.Registry, b.Constraint, b.Current, b.Latest, b.Type,
-				b.Floating, b.SourceURL, b.URL, b.Notes, ts, ts)
+				b.Floating, b.SourceURL, b.URL, b.Notes, ts, ts, b.Link)
 			if err != nil {
 				return err
 			}
@@ -111,7 +112,7 @@ ON CONFLICT(id) DO UPDATE SET line=excluded.line, current=excluded.current, type
 
 // Bumps liste les mises à jour disponibles, les plus importantes d'abord.
 func (s *Store) Bumps(ctx context.Context, withIgnored bool) ([]Bump, error) {
-	q := `SELECT id, scope, repo, file, line, kind, name, registry, constraint_op, current, latest, type, floating, source_url, url, notes, first_seen, checked_at, ignored
+	q := `SELECT id, scope, repo, file, line, kind, name, registry, constraint_op, current, latest, type, floating, source_url, url, notes, first_seen, checked_at, ignored, link
 		FROM bumps WHERE (? OR ignored = 0)
 		ORDER BY CASE type WHEN 'major' THEN 0 WHEN 'minor' THEN 1 WHEN 'patch' THEN 2 ELSE 3 END, scope, name`
 	rows, err := s.db.QueryContext(ctx, q, withIgnored)
@@ -124,7 +125,7 @@ func (s *Store) Bumps(ctx context.Context, withIgnored bool) ([]Bump, error) {
 		var b Bump
 		var first, checked string
 		if err := rows.Scan(&b.ID, &b.Scope, &b.Repo, &b.File, &b.Line, &b.Kind, &b.Name, &b.Registry, &b.Constraint, &b.Current,
-			&b.Latest, &b.Type, &b.Floating, &b.SourceURL, &b.URL, &b.Notes, &first, &checked, &b.Ignored); err != nil {
+			&b.Latest, &b.Type, &b.Floating, &b.SourceURL, &b.URL, &b.Notes, &first, &checked, &b.Ignored, &b.Link); err != nil {
 			return nil, err
 		}
 		b.FirstSeen, b.CheckedAt = ParseTime(first), ParseTime(checked)

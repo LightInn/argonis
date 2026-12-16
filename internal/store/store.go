@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"encoding/json"
 	"github.com/LightInn/argonis/internal/relevance"
+	"github.com/LightInn/argonis/internal/report"
 	_ "modernc.org/sqlite" // pilote SQLite en Go pur
 )
 
@@ -253,6 +255,8 @@ func migrate(db *sql.DB) error {
 		{"packages", "dep", `ALTER TABLE packages ADD COLUMN dep TEXT NOT NULL DEFAULT ''`},
 		{"packages", "via", `ALTER TABLE packages ADD COLUMN via TEXT NOT NULL DEFAULT ''`},
 		{"sources", "inv_v", `ALTER TABLE sources ADD COLUMN inv_v INTEGER NOT NULL DEFAULT 0`},
+		{"targets", "deploy", `ALTER TABLE targets ADD COLUMN deploy TEXT NOT NULL DEFAULT ''`},
+		{"bumps", "link", `ALTER TABLE bumps ADD COLUMN link TEXT NOT NULL DEFAULT ''`},
 	} {
 		if ok, err := has(c.table, c.col); err != nil {
 			return err
@@ -430,6 +434,7 @@ type Target struct {
 	// Project regroupe les cibles d'une même application : projet Coolify, docker compose,
 	// application Kubernetes ou espace de noms. Vide pour l'hôte et l'inconnu.
 	Project  string
+	Deploy   *report.Deploy // comment la cible est déployée (nil : inconnu)
 	Present  bool
 	LastSeen time.Time
 }
@@ -446,16 +451,16 @@ func (s *Store) SyncTargets(ctx context.Context, node string, targets []Target, 
 		for _, t := range targets {
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
-	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
 	state=excluded.state, public_ports=excluded.public_ports, coolify_uuid=excluded.coolify_uuid,
 	coolify_name=excluded.coolify_name, coolify_kind=excluded.coolify_kind, coolify_project=excluded.coolify_project,
 	coolify_fqdn=excluded.coolify_fqdn, coolify_git=excluded.coolify_git, platform=excluded.platform, own=excluded.own,
-	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen, project=excluded.project`,
+	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen, project=excluded.project, deploy=excluded.deploy`,
 				t.ID, node, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
 				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform, t.Own,
-				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project)
+				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project, deployJSON(t.Deploy))
 			if err != nil {
 				return err
 			}
@@ -715,4 +720,23 @@ func OpenReadOnly(path string) (*Store, error) {
 		return nil, fmt.Errorf("store: %w", err)
 	}
 	return &Store{db: db}, nil
+}
+
+func deployJSON(d *report.Deploy) string {
+	if d == nil {
+		return ""
+	}
+	b, _ := json.Marshal(d)
+	return string(b)
+}
+
+func parseDeploy(s string) *report.Deploy {
+	if s == "" {
+		return nil
+	}
+	var d report.Deploy
+	if json.Unmarshal([]byte(s), &d) != nil {
+		return nil
+	}
+	return &d
 }

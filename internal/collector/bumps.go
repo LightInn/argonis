@@ -99,6 +99,9 @@ func (b *Bumper) Once(ctx context.Context) error {
 			errs = append(errs, fmt.Sprintf("%s : %v", r.Name, err))
 			continue
 		}
+		for i := range deps {
+			deps[i].Link = FileLink(r.URL, r.Branch, deps[i].File, deps[i].Line)
+		}
 		if e := b.check(ctx, r.Name, deps); e != "" {
 			errs = append(errs, e)
 		}
@@ -195,7 +198,7 @@ func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) strin
 		rows = append(rows, store.Bump{
 			ID: d.ID(), Scope: scope, Repo: d.Repo, File: d.File, Line: d.Line, Kind: d.Kind, Name: d.Name, Registry: d.Registry,
 			Constraint: d.Constraint, Current: d.Current, Latest: u.Latest, Type: u.Type, Floating: u.Floating,
-			SourceURL: u.SourceURL, URL: u.URL, Notes: u.Notes,
+			SourceURL: u.SourceURL, URL: u.URL, Notes: u.Notes, Link: d.Link,
 		})
 	}
 	if ctx.Err() != nil {
@@ -214,7 +217,7 @@ func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) strin
 func (b *Bumper) repoDeps(ctx context.Context, r BumpRepo) ([]bump.Dep, error) {
 	dir := r.Path
 	if r.URL != "" {
-		dir = filepath.Join(b.Dir, safeName(r.Name))
+		dir = filepath.Join(b.Dir, SafeName(r.Name))
 		if err := b.syncRepo(ctx, r, dir); err != nil {
 			return nil, err
 		}
@@ -222,7 +225,8 @@ func (b *Bumper) repoDeps(ctx context.Context, r BumpRepo) ([]bump.Dep, error) {
 	return bump.ScanDir(dir, r.Name)
 }
 
-func safeName(s string) string {
+// SafeName : un nom de dépôt utilisable comme nom de dossier.
+func SafeName(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '/' || r == '\\' {
 			return '_'
@@ -263,4 +267,45 @@ func (b *Bumper) syncRepo(ctx context.Context, r BumpRepo, dir string) error {
 		args = append(args, "--branch", r.Branch)
 	}
 	return git(append(args, r.URL, dir)...)
+}
+
+// FileLink : l'adresse web d'une ligne d'un fichier du dépôt (GitHub, GitLab, Gitea,
+// Forgejo, Bitbucket). Vide pour un dépôt local ou un hébergeur inconnu.
+func FileLink(repoURL, branch, file string, line int) string {
+	u := strings.TrimSuffix(strings.TrimSpace(repoURL), ".git")
+	if strings.HasPrefix(u, "git@") {
+		host, p, _ := strings.Cut(strings.TrimPrefix(u, "git@"), ":")
+		u = "https://" + host + "/" + p
+	}
+	if i := strings.Index(u, "://"); i >= 0 {
+		// Retire un éventuel identifiant (https://jeton@github.com/…).
+		rest := u[i+3:]
+		if at := strings.Index(rest, "@"); at >= 0 && at < strings.Index(rest+"/", "/") {
+			rest = rest[at+1:]
+		}
+		u = "https://" + rest
+	}
+	if !strings.HasPrefix(u, "https://") || file == "" {
+		return ""
+	}
+	ref := branch
+	if ref == "" {
+		ref = "HEAD"
+	}
+	anchor := ""
+	if line > 0 {
+		anchor = fmt.Sprintf("#L%d", line)
+	}
+	switch {
+	case strings.Contains(u, "gitlab"):
+		return u + "/-/blob/" + ref + "/" + file + anchor
+	case strings.Contains(u, "bitbucket.org"):
+		if line > 0 {
+			anchor = fmt.Sprintf("#lines-%d", line)
+		}
+		return u + "/src/" + ref + "/" + file + anchor
+	case strings.Contains(u, "gitea") || strings.Contains(u, "forgejo") || strings.Contains(u, "codeberg.org"):
+		return u + "/src/branch/" + ref + "/" + file + anchor
+	}
+	return u + "/blob/" + ref + "/" + file + anchor
 }

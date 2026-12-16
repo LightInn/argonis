@@ -91,7 +91,7 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	}
 	var targets []store.Target
 	if !r.NoHost {
-		targets = append(targets, store.Target{ID: TargetID(node, "host", ""), Kind: "host", Name: hostName, Source: HostSource(node), State: "running"})
+		targets = append(targets, store.Target{ID: TargetID(node, "host", ""), Kind: "host", Name: hostName, Source: HostSource(node), State: "running", Deploy: clipDeploy(r.HostDeploy)})
 	}
 	scope := ""
 	if !r.DockerOK {
@@ -109,12 +109,16 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 			Platform:    coolify.IsPlatform(c.Name) || c.Platform,
 			Own:         c.Own,
 			Project:     c.Project,
+			Deploy:      clipDeploy(c.Deploy),
 		}
 		if res, ok := coolify.Match(c.Name, c.Labels, resources); ok {
 			t.CoolifyUUID, t.CoolifyName, t.CoolifyKind = res.UUID, res.Name, res.Kind
 			t.CoolifyProject, t.CoolifyFQDN = res.Project, res.FQDN
 			if res.Project != "" {
 				t.Project = res.Project
+			}
+			if t.Deploy != nil && t.Deploy.Runtime == report.RuntimeDocker {
+				t.Deploy.Manager = report.ManagerCoolify
 			}
 			if res.GitRepository != "" {
 				t.CoolifyGit = strings.TrimSpace(res.GitRepository + " " + res.GitBranch + " " + shortSHA(res.GitCommit))
@@ -235,4 +239,25 @@ func toStore(pkgs []report.Package) []store.Pkg {
 			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via}
 	}
 	return out
+}
+
+// clipDeploy borne ce qu'envoie un secondaire : des noms courts, rien d'autre.
+func clipDeploy(d *report.Deploy) *report.Deploy {
+	if d == nil {
+		return nil
+	}
+	c := *d
+	for _, f := range []*string{&c.Runtime, &c.Manager, &c.Namespace, &c.Workload, &c.Container, &c.Chart, &c.ChartVersion,
+		&c.Release, &c.ComposeProject, &c.ComposeDir, &c.Service, &c.Instance, &c.IncusProject} {
+		if len(*f) > 256 {
+			*f = (*f)[:256]
+		}
+		*f = strings.Map(func(r rune) rune {
+			if r < 0x20 || r == 0x7f {
+				return -1
+			}
+			return r
+		}, *f)
+	}
+	return &c
 }

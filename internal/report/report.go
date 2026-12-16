@@ -36,6 +36,47 @@ type Container struct {
 	// (secondaire plus ancien). Platform : composant de la plateforme (kube-system…).
 	Project  string `json:"project,omitempty"`
 	Platform bool   `json:"platform,omitempty"`
+	// Deploy dit comment le conteneur est déployé, donc où et comment le mettre à jour.
+	Deploy *Deploy `json:"deploy,omitempty"`
+}
+
+// Gestionnaires de déploiement (Deploy.Manager).
+const (
+	ManagerCompose   = "compose"        // docker compose
+	ManagerCoolify   = "coolify"        // application ou service Coolify
+	ManagerDocker    = "docker"         // docker run, sans gestionnaire connu
+	ManagerHelm      = "helm"           // release Helm installée à la main
+	ManagerFluxHelm  = "flux-helm"      // HelmRelease de Flux
+	ManagerFluxKust  = "flux-kustomize" // Kustomization de Flux
+	ManagerArgoCD    = "argocd"         // Application Argo CD
+	ManagerKubectl   = "kubectl"        // manifeste appliqué à la main
+	ManagerIncus     = "incus"          // instance Incus (machine)
+	RuntimeDocker    = "docker"
+	RuntimeKube      = "kubernetes"
+	RuntimeIncusHost = "incus"
+)
+
+// Deploy décrit le déploiement d'une cible. Tous les champs sont facultatifs.
+type Deploy struct {
+	Runtime string `json:"runtime,omitempty"` // docker, kubernetes, incus
+	Manager string `json:"manager,omitempty"` // voir Manager*
+
+	// Kubernetes
+	Namespace    string `json:"namespace,omitempty"`
+	Workload     string `json:"workload,omitempty"` // « Deployment/web », « StatefulSet/db »…
+	Container    string `json:"container,omitempty"`
+	Chart        string `json:"chart,omitempty"` // chart Helm (sans version)
+	ChartVersion string `json:"chart_version,omitempty"`
+	Release      string `json:"release,omitempty"` // release Helm, HelmRelease Flux ou Application Argo CD
+
+	// docker compose
+	ComposeProject string `json:"compose_project,omitempty"`
+	ComposeDir     string `json:"compose_dir,omitempty"`
+	Service        string `json:"service,omitempty"`
+
+	// Incus
+	Instance     string `json:"instance,omitempty"`
+	IncusProject string `json:"incus_project,omitempty"`
 }
 
 // Inventory est l'inventaire des paquets d'une image ou de l'hôte.
@@ -56,6 +97,7 @@ type Report struct {
 	DockerOK   bool                 `json:"docker_ok"`         // false : liste des conteneurs indisponible, ne pas y toucher
 	Images     map[string]Inventory `json:"images"`            // seulement les images que le principal ne connaît pas
 	Warnings   []string             `json:"warnings,omitempty"`
+	HostDeploy *Deploy              `json:"host_deploy,omitempty"` // l'hôte est une instance (Incus…)
 }
 
 // Limites d'un envoi, pour qu'un secondaire défaillant ou compromis ne puisse pas

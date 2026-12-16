@@ -1,0 +1,202 @@
+package store
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/LightInn/argonis/internal/report"
+)
+
+// Étapes et commandes selon la façon dont la cible est déployée : Coolify, docker
+// compose, Kubernetes (kubectl, Helm, Flux, Argo CD), instance Incus. Le même geste
+// (« nouvelle image ») ne se fait pas au même endroit selon l'outil, et un outil GitOps
+// remettrait en place une modification faite à la main dans le cluster.
+
+func hostSteps(a *Action, x *actAcc, target string) ([]string, string) {
+	var cmd string
+	switch {
+	case hasPrefixKey(x.ecos, "Alpine"):
+		cmd = "apk upgrade --available"
+	case hasPrefixKey(x.ecos, "Debian") || hasPrefixKey(x.ecos, "Ubuntu"):
+		cmd = "apt update && apt upgrade -y"
+	case hasPrefixKey(x.ecos, "Red Hat") || hasPrefixKey(x.ecos, "Rocky Linux") || hasPrefixKey(x.ecos, "AlmaLinux") || hasPrefixKey(x.ecos, "Fedora"):
+		cmd = "dnf upgrade -y"
+	case hasPrefixKey(x.ecos, "SUSE") || hasPrefixKey(x.ecos, "openSUSE"):
+		cmd = "zypper update -y"
+	}
+	var steps []string
+	if d := a.Deploy; d != nil && d.Runtime == report.RuntimeIncusHost {
+		steps = append(steps, "Instance Incus : la mettre à jour depuis l'hôte, sans s'y connecter.")
+		if cmd != "" {
+			proj := ""
+			if d.IncusProject != "" && d.IncusProject != "default" {
+				proj = " --project " + d.IncusProject
+			}
+			cmd = "incus exec" + proj + " " + d.Instance + " -- sh -c '" + cmd + "'"
+		}
+	} else {
+		steps = append(steps, "Se connecter à "+target+" et mettre à jour les paquets.")
+		if cmd != "" && !strings.HasPrefix(cmd, "apk") {
+			cmd = "sudo " + strings.ReplaceAll(cmd, "&& ", "&& sudo ")
+		}
+	}
+	if x.pkgs["linux"] || hasPrefixKey(x.pkgs, "linux-image") || x.pkgs["kernel"] {
+		steps = append(steps, "Redémarrer si le noyau a été mis à jour.")
+	}
+	return steps, cmd
+}
+
+func imageSteps(a *Action) ([]string, string) {
+	d := a.Deploy
+	if d == nil {
+		d = &report.Deploy{}
+	}
+	chart := strings.HasPrefix(a.Title, "Mettre à jour le chart")
+	var steps []string
+	switch {
+	case chart && a.To != "":
+		steps = append(steps, fmt.Sprintf("Le chart %s a une version plus récente : %s (vous avez %s). Il apporte les images à jour de l'éditeur.", a.Package, a.To, verOr(a.From)))
+	case chart:
+		steps = append(steps, "Monter le chart "+a.Package+" (vous avez "+verOr(a.From)+") : il apporte les images à jour de l'éditeur.")
+	case a.To != "":
+		steps = append(steps, fmt.Sprintf("Une version plus récente existe : %s (vous avez %s).", a.To, orLatest(a.From)))
+	case a.From == "" || a.From == "latest":
+		steps = append(steps, "Le tag suit la dernière version : il suffit de retélécharger l'image.")
+	default:
+		steps = append(steps, "Prendre la dernière version publiée de l'image (vous avez "+a.From+").")
+	}
+	steps = append(steps, declSteps(a)...)
+	cmd := ""
+	ref := a.Title[strings.LastIndex(a.Title, " ")+1:] // l'image (ou le chart) nommée dans le titre
+	tag := cmpStr(a.To, a.From)
+	switch d.Manager {
+	case report.ManagerCoolify:
+		steps = append(steps, "Dans Coolify : changer le tag si besoin, puis « Redeploy » (l'image est retéléchargée).")
+	case report.ManagerCompose:
+		steps = append(steps, "Changer le tag dans le fichier compose si besoin, puis retélécharger et recréer le service.")
+		cmd = composeCmd(d)
+	case report.ManagerFluxHelm:
+		steps = append(steps, fmt.Sprintf("Monter la version dans la HelmRelease %s du dépôt GitOps (spec.chart.spec.version ou values), puis laisser Flux appliquer.", d.Release),
+			"Ne pas modifier à la main dans le cluster : Flux remettrait l'ancienne version.")
+		cmd = fmt.Sprintf("flux reconcile helmrelease %s -n %s --with-source", d.Release, d.Namespace)
+	case report.ManagerFluxKust:
+		steps = append(steps, "Changer la version dans le dépôt GitOps (manifeste, kustomization images: ou values), puis laisser Flux appliquer.",
+			"Ne pas modifier à la main dans le cluster : Flux remettrait l'ancienne version.")
+		cmd = fmt.Sprintf("flux reconcile kustomization %s --with-source", d.Release)
+	case report.ManagerArgoCD:
+		steps = append(steps, fmt.Sprintf("Changer la version dans le dépôt suivi par l'application Argo CD %s (targetRevision, values ou manifeste), puis synchroniser.", d.Release),
+			"Ne pas modifier à la main dans le cluster : Argo CD le signalerait comme dérive et le remettrait.")
+		cmd = "argocd app sync " + d.Release
+	case report.ManagerHelm:
+		if chart {
+			v := ""
+			if a.To != "" {
+				v = " --version " + a.To
+			}
+			steps = append(steps, "Release Helm installée à la main : la mettre à jour en gardant ses valeurs.")
+			cmd = fmt.Sprintf("helm repo update && helm upgrade %s <dépôt>/%s -n %s --reuse-values%s", cmpStr(d.Release, a.Package), a.Package, d.Namespace, v)
+		} else {
+			steps = append(steps, "Image fixée dans les values de la release Helm : changer image.tag, puis mettre à jour la release.")
+			cmd = fmt.Sprintf("helm upgrade %s <chart> -n %s --reuse-values --set image.tag=%s", d.Release, d.Namespace, tag)
+		}
+	case report.ManagerKubectl:
+		cmd = kubectlImageCmd(d, ref, a.To, a.From)
+		steps = append(steps, "Manifeste appliqué à la main : changer l'image de la charge de travail, ou la redémarrer si le tag est flottant.")
+	default:
+		steps = append(steps, "Retélécharger l'image et recréer le conteneur.")
+		if !chart && ref != "" {
+			cmd = "docker pull " + ref + ":" + orLatest(tag)
+		}
+	}
+	if len(a.Declared) > 0 && cmd == "" {
+		cmd = "argonis bump apply " + a.Declared[0].Repo + " --pr"
+	}
+	steps = append(steps, "Le nombre de failles corrigées dépend de ce que l'éditeur a intégré dans la nouvelle version.")
+	return steps, cmd
+}
+
+// declSteps : où la version est écrite dans vos dépôts, et la demande de fusion toute prête.
+func declSteps(a *Action) []string {
+	if len(a.Declared) == 0 {
+		return nil
+	}
+	var where []string
+	repo := ""
+	for i, d := range a.Declared {
+		if i == 3 {
+			where = append(where, fmt.Sprintf("et %d autre(s)", len(a.Declared)-3))
+			break
+		}
+		where = append(where, fmt.Sprintf("%s : %s ligne %d (%s → %s)", d.Repo, d.File, d.Line, d.Current, d.Latest))
+		if repo == "" {
+			repo = d.Repo
+		}
+	}
+	return []string{
+		"Écrit dans vos dépôts : " + strings.Join(where, " ; ") + ".",
+		"« argonis bump apply " + repo + " --pr » réécrit ces lignes et ouvre la demande de fusion ; l'outil de déploiement fait le reste.",
+	}
+}
+
+// redeploySteps : après reconstruction ou mise à jour d'une dépendance, publier puis
+// redéployer, selon l'outil.
+func redeploySteps(a *Action) []string {
+	d := a.Deploy
+	if d == nil {
+		return []string{"Reconstruire, puis redéployer."}
+	}
+	var out []string
+	switch d.Manager {
+	case report.ManagerCoolify:
+		out = append(out, "Dans Coolify : « Redeploy » (cocher la reconstruction sans cache pour les paquets de l'image de base).")
+	case report.ManagerCompose:
+		out = append(out, "Reconstruire et relancer le service : docker compose build --pull "+d.Service+" && docker compose up -d "+d.Service+".")
+	case report.ManagerFluxHelm, report.ManagerFluxKust, report.ManagerArgoCD:
+		out = append(out, "Publier la nouvelle image sur votre registre (Harbor…), puis monter son tag dans le dépôt GitOps : l'outil de déploiement l'appliquera.")
+	case report.ManagerHelm:
+		out = append(out, fmt.Sprintf("Publier la nouvelle image sur votre registre, puis : helm upgrade %s <chart> -n %s --reuse-values --set image.tag=<nouveau tag>.", d.Release, d.Namespace))
+	case report.ManagerKubectl:
+		out = append(out, "Publier la nouvelle image sur votre registre, puis : "+kubectlImageCmd(d, "<image>", "<nouveau tag>", "")+".")
+	default:
+		out = append(out, "Reconstruire l'image, puis recréer le conteneur.")
+	}
+	if steps := declSteps(a); len(steps) > 0 {
+		out = append(out, steps...)
+	}
+	return out
+}
+
+func composeCmd(d *report.Deploy) string {
+	cmd := "docker compose pull " + d.Service + " && docker compose up -d " + d.Service
+	if d.ComposeDir != "" {
+		cmd = "cd " + d.ComposeDir + " && " + cmd
+	}
+	return strings.ReplaceAll(cmd, "  ", " ")
+}
+
+// kubectlImageCmd : changer l'image d'une charge de travail, ou la redémarrer pour
+// retélécharger un tag flottant.
+func kubectlImageCmd(d *report.Deploy, image, to, from string) string {
+	w := strings.ToLower(d.Workload)
+	if w == "" || strings.HasPrefix(w, "pod/") {
+		return ""
+	}
+	ns := ""
+	if d.Namespace != "" {
+		ns = " -n " + d.Namespace
+	}
+	if to == "" || to == from {
+		return "kubectl" + ns + " rollout restart " + w
+	}
+	ctr := cmpStr(d.Container, "<conteneur>")
+	return fmt.Sprintf("kubectl%s set image %s %s=%s:%s", ns, w, ctr, image, to)
+}
+
+func verOr(s string) string { return cmpStr(s, "version inconnue") }
+
+func cmpStr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

@@ -6,12 +6,17 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"text/tabwriter"
 
 	"github.com/LightInn/argonis/internal/bump"
+	"github.com/LightInn/argonis/internal/collector"
+	"github.com/LightInn/argonis/internal/config"
+
+	"github.com/google/go-containerregistry/pkg/authn"
 )
 
 // runBump : argonis bump check|apply <dépôt>
@@ -31,13 +36,15 @@ func runBump(ctx context.Context, args []string) error {
 	if fs.NArg() != 1 {
 		return errors.New("indiquez le dépôt (dossier local)")
 	}
-	dir := fs.Arg(0)
+	dir := repoDir(fs.Arg(0))
 	deps, err := bump.ScanDir(dir, "")
 	if err != nil {
 		return err
 	}
 	tok := githubToken()
-	ups, failed := collectUpdates(ctx, bump.NewChecker(tok), deps)
+	checker := bump.NewChecker(tok)
+	checker.Keychain = authn.NewMultiKeychain(bump.RegistriesKeychain(bump.RegistriesFiles...), authn.DefaultKeychain)
+	ups, failed := collectUpdates(ctx, checker, deps)
 	slices.SortFunc(ups, func(a, b bump.Update) int {
 		return strings.Compare(a.Type+a.File+a.Name, b.Type+b.File+b.Name)
 	})
@@ -159,4 +166,31 @@ func collectUpdates(ctx context.Context, c *bump.Checker, deps []bump.Dep) ([]bu
 		}
 	}
 	return out, failed
+}
+
+// repoDir : un dossier, ou le nom d'un dépôt de ARGONIS_BUMP_REPOS (celui que donnent les
+// actions du dashboard) : son chemin local, ou le clone tenu par le collecteur.
+func repoDir(arg string) string {
+	if st, err := os.Stat(arg); err == nil && st.IsDir() {
+		return arg
+	}
+	loadEnvFile("/etc/argonis/collector.env")
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return arg
+	}
+	repos, err := collector.ParseBumpRepos(cfg.BumpRepos)
+	if err != nil {
+		return arg
+	}
+	for _, r := range repos {
+		if r.Name != arg {
+			continue
+		}
+		if r.Path != "" {
+			return r.Path
+		}
+		return filepath.Join(cfg.BumpDir, collector.SafeName(r.Name))
+	}
+	return arg
 }

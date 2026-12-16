@@ -365,7 +365,7 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 					FirstSeen: pv.firstSeen, KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown,
 					Exposed: exposed, Criticality: crit, Status: StatusOpen, Published: v.published, Origin: t.Origin,
 					Impact: v.impact, Kind: t.Kind, Role: role, Outage: set.outage, Dep: a.dep, Via: a.via,
-					Image: t.Image, CoolifyGit: t.CoolifyGit,
+					Image: t.Image, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy,
 				}
 				if tr, ok := tTriage[v.id]; ok {
 					f.Status, f.Note, f.Until = tr.status, tr.note, tr.until
@@ -557,19 +557,20 @@ func (s *Store) loadTargets(ctx context.Context, where string, args ...any) ([]t
 	var out []targetRow
 	err := s.each(ctx, `
 SELECT t.id, t.node, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
-	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project,
+	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project, t.deploy,
 	COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0)
 FROM targets t LEFT JOIN sources src ON src.id = t.source
 WHERE `+where+`
 ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_project, t.name`, func(r *sql.Rows) error {
 		var ts targetRow
-		var ports, seen, scanned string
+		var ports, seen, scanned, deploy string
 		if err := r.Scan(&ts.ID, &ts.Node, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
 			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform, &ts.Own,
-			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &ts.SourceError, &scanned, &ts.Packages); err != nil {
+			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &ts.SourceError, &scanned, &ts.Packages); err != nil {
 			return err
 		}
 		ts.PublicPorts = splitNonEmpty(ports, ",")
+		ts.Deploy = parseDeploy(deploy)
 		ts.LastSeen, ts.ScannedAt = ParseTime(seen), ParseTime(scanned)
 		out = append(out, ts)
 		return nil

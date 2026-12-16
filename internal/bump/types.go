@@ -26,6 +26,8 @@ type Dep struct {
 	// Constraint : opérateur devant la version (« ~> », « >= »…), conservé à la réécriture.
 	Constraint string
 	// Prefix : texte devant la version dans la ligne (utilisé à la réécriture).
+	// Link : adresse web de la ligne (posée par le collecteur, pas par l'extraction).
+	Link string
 }
 
 // ID identifie la dépendance de façon stable.

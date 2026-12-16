@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/google/osv-scalibr/semantic"
 
 	"github.com/LightInn/argonis/internal/relevance"
+	"github.com/LightInn/argonis/internal/report"
 )
 
 // Actions : ce que vous pouvez faire, plutôt que la liste des failles.
@@ -62,6 +62,17 @@ type Action struct {
 	Steps     []string // comment faire, dans l'ordre
 	Command   string   // commande à lancer, s'il y en a une
 	Links     []ActionLink
+	Declared  []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
+	Deploy    *report.Deploy // déploiement de la première cible (partagé : ne pas modifier)
+}
+
+// ActionDecl : une version écrite dans un dépôt surveillé (manifeste, values Helm,
+// HelmRelease, Terraform…), avec la mise à jour connue.
+type ActionDecl struct {
+	Repo, File      string
+	Line            int
+	Current, Latest string
+	Link            string
 }
 
 // ActionTarget est une cible touchée par une action.
@@ -117,7 +128,14 @@ type targetLinks struct {
 	coolify, repo string
 }
 
-func (s *Store) actionLinks(ctx context.Context) (map[string]targetLinks, map[string]Bump, error) {
+// bumpIndex : les mises à jour connues, par image (nom normalisé) et par chart Helm.
+type bumpIndex struct {
+	running  map[string]Bump   // conteneurs en cours : dernière version publiée
+	declared map[string][]Bump // images écrites dans un dépôt
+	charts   map[string][]Bump // charts Helm écrits dans un dépôt (nom court du chart)
+}
+
+func (s *Store) actionLinks(ctx context.Context) (map[string]targetLinks, *bumpIndex, error) {
 	links := map[string]targetLinks{}
 	if err := s.each(ctx, `SELECT t.id, COALESCE(c.link, ''), COALESCE(NULLIF(c.git_repository, ''), t.coolify_git), COALESCE(c.git_branch, '')
 FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.coolify_uuid <> ''`, func(r *sql.Rows) error {
@@ -137,17 +155,44 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 	}); err != nil {
 		return nil, nil, err
 	}
-	bumps := map[string]Bump{}
+	idx := &bumpIndex{running: map[string]Bump{}, declared: map[string][]Bump{}, charts: map[string][]Bump{}}
 	bs, err := s.Bumps(ctx, false)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, b := range bs {
-		if b.Kind == "image" && b.Latest != "" {
-			bumps[b.Name] = b
+		if b.Latest == "" {
+			continue
+		}
+		switch {
+		case b.Kind == "image" && b.Repo == "":
+			idx.running[NormImage(b.Name)] = b
+		case b.Kind == "image":
+			k := NormImage(b.Name)
+			idx.declared[k] = append(idx.declared[k], b)
+		case b.Kind == "helm":
+			k := chartKey(b.Name)
+			idx.charts[k] = append(idx.charts[k], b)
 		}
 	}
-	return links, bumps, nil
+	return links, idx, nil
+}
+
+// NormImage : le même nom pour « nginx », « docker.io/library/nginx » et
+// « index.docker.io/library/nginx », sans tag ni condensat.
+func NormImage(ref string) string {
+	n, _ := imageName(strings.ToLower(strings.TrimSpace(ref)))
+	for _, p := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/"} {
+		n = strings.TrimPrefix(n, p)
+	}
+	return strings.TrimPrefix(n, "library/")
+}
+
+// chartKey : « oci://registry-1.docker.io/bitnamicharts/postgresql » ou
+// « bitnami/postgresql » → « postgresql ».
+func chartKey(name string) string {
+	name = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "/"))
+	return name[strings.LastIndex(name, "/")+1:]
 }
 
 // RepoURL fait une adresse web d'un dépôt git (« owner/repo », URL https ou ssh).
@@ -304,8 +349,7 @@ func scopeOf(f *Finding) string {
 		return f.Node + "|git:" + strings.ToLower(r)
 	}
 	if f.Kind == "container" && f.Image != "" {
-		n, _ := imageName(f.Image)
-		return f.Node + "|" + n
+		return f.Node + "|" + NormImage(f.Image)
 	}
 	return f.TargetID
 }
@@ -319,8 +363,12 @@ func actionKey(f *Finding) string {
 			return ActHost + "|" + f.TargetID
 		}
 	case f.Origin == OriginUsed:
-		n, _ := imageName(f.Image)
-		return ActImage + "|" + n
+		// Logiciel tiers installé par un chart Helm : c'est le chart qui se met à jour (il
+		// choisit l'image), pas l'image seule.
+		if f.Deploy != nil && f.Deploy.Chart != "" {
+			return ActImage + "|chart:" + chartKey(f.Deploy.Chart)
+		}
+		return ActImage + "|" + NormImage(f.Image)
 	case isOSPackage(f):
 		return ActRebuild + "|" + scopeOf(f)
 	}
@@ -360,7 +408,7 @@ func projectOf(f *Finding) string {
 	return f.TargetName
 }
 
-func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links map[string]targetLinks, bumps map[string]Bump) {
+func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links map[string]targetLinks, bumps *bumpIndex) {
 	x := acc[key]
 	if x == nil {
 		kind, _, _ := strings.Cut(key, "|")
@@ -372,10 +420,24 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 		case ActHost:
 			a.Title = "Mettre à jour les paquets système de " + f.TargetName
 		case ActImage:
+			a.UpTo = true
+			if d := f.Deploy; d != nil && d.Chart != "" && strings.Contains(key, "|chart:") {
+				a.Title = "Mettre à jour le chart Helm " + d.Chart
+				a.Package, a.From = d.Chart, d.ChartVersion
+				for _, b := range bumps.charts[chartKey(d.Chart)] {
+					a.To = cmp.Or(a.To, b.Latest)
+					a.Declared = append(a.Declared, declOf(b))
+				}
+				break
+			}
 			a.Title = "Mettre à jour l'image " + img
-			a.From, a.UpTo = tag, true
-			if b, ok := bumps[img]; ok {
+			a.From = tag
+			if b, ok := bumps.running[NormImage(img)]; ok {
 				a.To = b.Latest
+			}
+			for _, b := range bumps.declared[NormImage(img)] {
+				a.To = cmp.Or(a.To, b.Latest)
+				a.Declared = append(a.Declared, declOf(b))
 			}
 		case ActRebuild:
 			a.Title = "Reconstruire l'image de " + displayScope(f) + " sur une base à jour"
@@ -388,6 +450,13 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			}
 		case ActMitigate:
 			a.Title = "Réduire l'exposition de " + displayTarget(f) + " en attendant un correctif"
+		}
+		a.Deploy = f.Deploy
+		// Votre image est écrite dans un dépôt GitOps : après reconstruction, y monter le tag.
+		if (kind == ActRebuild || kind == ActDep || kind == ActDeps) && f.Kind == "container" && f.Image != "" {
+			for _, b := range bumps.declared[NormImage(img)] {
+				a.Declared = append(a.Declared, declOf(b))
+			}
 		}
 		acc[key] = x
 	}
@@ -438,6 +507,10 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			x.managers["uv"] = true
 		}
 	}
+}
+
+func declOf(b Bump) ActionDecl {
+	return ActionDecl{Repo: b.Scope, File: b.File, Line: b.Line, Current: b.Current, Latest: b.Latest, Link: b.Link}
 }
 
 func hasLink(ls []ActionLink, u string) bool {
@@ -512,59 +585,29 @@ func howTo(a *Action, x *actAcc) ([]string, string) {
 	}
 	switch a.Kind {
 	case ActHost:
-		var cmd string
-		switch {
-		case hasPrefixKey(x.ecos, "Alpine"):
-			cmd = "apk upgrade --available"
-		case hasPrefixKey(x.ecos, "Debian") || hasPrefixKey(x.ecos, "Ubuntu"):
-			cmd = "sudo apt update && sudo apt upgrade"
-		case hasPrefixKey(x.ecos, "Red Hat") || hasPrefixKey(x.ecos, "Rocky Linux") || hasPrefixKey(x.ecos, "AlmaLinux") || hasPrefixKey(x.ecos, "Fedora"):
-			cmd = "sudo dnf upgrade"
-		case hasPrefixKey(x.ecos, "SUSE") || hasPrefixKey(x.ecos, "openSUSE"):
-			cmd = "sudo zypper update"
-		}
-		steps := []string{"Se connecter à " + target + " et mettre à jour les paquets."}
-		if x.pkgs["linux"] || hasPrefixKey(x.pkgs, "linux-image") || x.pkgs["kernel"] {
-			steps = append(steps, "Redémarrer si le noyau a été mis à jour.")
-		}
-		return steps, cmd
+		return hostSteps(a, x, target)
 	case ActImage:
-		steps := []string{}
-		if a.To != "" {
-			steps = append(steps, fmt.Sprintf("Une version plus récente existe : %s (vous avez %s).", a.To, orLatest(a.From)))
-		} else if a.From == "" || a.From == "latest" {
-			steps = append(steps, "Le tag suit la dernière version : il suffit de retélécharger l'image.")
-		} else {
-			steps = append(steps, "Prendre la dernière version publiée de l'image (vous avez "+a.From+").")
-		}
-		if len(a.Links) > 0 {
-			steps = append(steps, "Dans Coolify : changer le tag si besoin, puis « Redeploy » (l'image est retéléchargée).")
-		} else {
-			steps = append(steps, "Retélécharger l'image et recréer le conteneur.")
-		}
-		steps = append(steps, "Le nombre de failles corrigées dépend de ce que l'éditeur a intégré dans la nouvelle version.")
-		return steps, "docker compose pull && docker compose up -d"
+		return imageSteps(a)
 	case ActRebuild:
 		steps := []string{"Les paquets viennent de l'image de base (ligne FROM du Dockerfile) : la reconstruire sans cache récupère leurs correctifs."}
-		if len(a.Links) > 0 {
-			steps = append(steps, "Dans Coolify : « Redeploy » avec reconstruction forcée (sans cache).")
-		}
 		steps = append(steps, "Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.")
+		steps = append(steps, redeploySteps(a)...)
 		return steps, "docker build --pull --no-cache ."
 	case ActDep:
 		if a.Package == "stdlib" && a.Ecosystem == "Go" {
 			return []string{
 				"Ces failles sont dans la bibliothèque standard de Go, figée dans le binaire à la compilation.",
-				"Monter la version de Go de l'image de build (ligne FROM golang:… du Dockerfile, ou directive go/toolchain de go.mod), puis reconstruire et redéployer.",
+				"Monter la version de Go de l'image de build (ligne FROM golang:… du Dockerfile, ou directive go/toolchain de go.mod), puis reconstruire.",
 			}, "go mod edit -toolchain=go" + strings.TrimPrefix(a.To, "v")
 		}
-		return []string{"Dépendance déclarée par votre projet : mettre à jour sa version, tester, puis redéployer."}, depCommand(a, x)
+		return append([]string{"Dépendance déclarée par votre projet : mettre à jour sa version et tester."}, redeploySteps(a)...), depCommand(a, x)
 	case ActDeps:
 		steps := []string{"Ces paquets ne sont pas déclarés par votre projet : ils arrivent avec d'autres dépendances."}
 		if len(a.Via) > 0 {
 			steps = append(steps, "Ils viennent surtout de : "+strings.Join(a.Via, ", ")+". Mettre ces dépendances à jour les corrige le plus souvent.")
 		}
-		steps = append(steps, "Sinon, rafraîchir le lockfile dans les limites des versions déclarées, puis redéployer.")
+		steps = append(steps, "Sinon, rafraîchir le lockfile dans les limites des versions déclarées.")
+		steps = append(steps, redeploySteps(a)...)
 		return steps, depsCommand(a, x)
 	case ActMitigate:
 		return []string{

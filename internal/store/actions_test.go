@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
+
+	"github.com/LightInn/argonis/internal/report"
 )
 
 // Un hôte, une image tierce (runner GitHub) et une application que vous développez :
@@ -86,7 +89,7 @@ func TestActions(t *testing.T) {
 	if plan.Waiting != 1 || plan.Fixable != 9 {
 		t.Errorf("en attente %d (attendu 1), corrigeables %d (attendu 9)", plan.Waiting, plan.Fixable)
 	}
-	if host := by["host Mettre à jour les paquets système de vps1"]; host.Command != "sudo apt update && sudo apt upgrade" {
+	if host := by["host Mettre à jour les paquets système de vps1"]; host.Command != "sudo apt update && sudo apt upgrade -y" {
 		t.Errorf("commande de l'hôte : %q", host.Command)
 	}
 	// Filtre par projet.
@@ -114,6 +117,65 @@ func TestRepoURL(t *testing.T) {
 	} {
 		if got := RepoURL(in, "main"); got != want {
 			t.Errorf("RepoURL(%q) = %q, attendu %q", in, got, want)
+		}
+	}
+}
+
+// Un k3s dans une instance Incus : un chart Helm tiers (PostgreSQL), une application
+// maison sur Harbor déployée par Flux, et l'instance elle-même.
+func TestActionsKubernetes(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "image:pg", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
+	must(t, st.ReplacePackages(ctx, "image:shop", []Pkg{{Ecosystem: "npm", Name: "express", Version: "4.17.0", Location: "app/package-lock.json", Dep: "direct"}}, ""))
+	must(t, st.ReplacePackages(ctx, "host:k3s", []Pkg{{Ecosystem: "Ubuntu:24.04", Name: "sudo", Version: "1.9"}}, ""))
+	flux := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerFluxHelm, Namespace: "shop", Workload: "Deployment/shop", Container: "web", Release: "shop"}
+	pg := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerHelm, Namespace: "db", Workload: "StatefulSet/pg", Chart: "postgresql", ChartVersion: "12.1.2", Release: "pg"}
+	must(t, st.SyncTargets(ctx, "vps.k3s", []Target{
+		{ID: "vps.k3s/host", Kind: "host", Name: "k3s", Source: "host:k3s", Deploy: &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: "k3s", IncusProject: "infra"}},
+		{ID: "vps.k3s/container:db/pg", Kind: "container", Name: "db/pg", Image: "docker.io/bitnami/postgresql:16.1.0", Source: "image:pg", Project: "db", Deploy: pg},
+		{ID: "vps.k3s/container:shop/shop", Kind: "container", Name: "shop/shop", Image: "harbor.exemple.org/shop/web:1.4.0", Source: "image:shop", Own: true, Project: "shop", Deploy: flux},
+	}, ""))
+	for _, v := range []Vuln{{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}, {ID: "GHSA-1", Severity: "HIGH", Score: 7.5}, {ID: "USN-1", Severity: "HIGH", Score: 7.8}} {
+		must(t, st.UpsertVuln(ctx, v))
+	}
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"npm", "express", "4.17.0"}, []PkgVuln{{VulnID: "GHSA-1", Fixed: "4.19.2"}}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Ubuntu:24.04", "sudo", "1.9"}, []PkgVuln{{VulnID: "USN-1", Fixed: "1.9.1"}}))
+	// Le dépôt GitOps : la version du chart et le tag de l'application maison.
+	must(t, st.ReplaceBumps(ctx, "gitops", []Bump{
+		{ID: "a", Repo: "gitops", File: "apps/db/release.yaml", Line: 12, Kind: "helm", Name: "oci://registry-1.docker.io/bitnamicharts/postgresql", Current: "12.1.2", Latest: "16.2.0", Link: "https://github.com/moi/gitops/blob/main/apps/db/release.yaml#L12"},
+		{ID: "b", Repo: "gitops", File: "apps/shop/values.yaml", Line: 4, Kind: "image", Name: "harbor.exemple.org/shop/web", Current: "1.4.0", Latest: "1.5.0"},
+	}))
+
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	by := map[string]Action{}
+	for _, a := range plan.Actions {
+		by[a.Kind] = a
+	}
+	chart := by[ActImage]
+	if chart.Title != "Mettre à jour le chart Helm postgresql" || chart.From != "12.1.2" || chart.To != "16.2.0" ||
+		len(chart.Declared) != 1 || chart.Declared[0].Link == "" || !strings.Contains(chart.Command, "helm repo update && helm upgrade pg <dépôt>/postgresql -n db --reuse-values --version 16.2.0") {
+		t.Errorf("chart : %+v", chart)
+	}
+	host := by[ActHost]
+	if host.Command != "incus exec --project infra k3s -- sh -c 'apt update && apt upgrade -y'" {
+		t.Errorf("instance Incus : %q", host.Command)
+	}
+	dep := by[ActDep]
+	if !strings.Contains(strings.Join(dep.Steps, " "), "monter son tag dans le dépôt GitOps") || !strings.Contains(strings.Join(dep.Steps, " "), "apps/shop/values.yaml ligne 4 (1.4.0 → 1.5.0)") {
+		t.Errorf("application maison sous Flux : %v", dep.Steps)
+	}
+}
+
+func TestNormImage(t *testing.T) {
+	for in, want := range map[string]string{
+		"nginx:1.25": "nginx", "docker.io/library/nginx": "nginx", "index.docker.io/library/nginx:latest": "nginx",
+		"bitnami/redis:7": "bitnami/redis", "harbor.exemple.org:8443/app/web:1@sha256:abc": "harbor.exemple.org:8443/app/web",
+	} {
+		if got := NormImage(in); got != want {
+			t.Errorf("NormImage(%q) = %q, attendu %q", in, got, want)
 		}
 	}
 }

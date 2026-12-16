@@ -218,6 +218,31 @@ var jobSuffix = regexp.MustCompile(`-\d{6,}$`)
 
 // workload donne le nom de la charge de travail qui porte le pod (Deployment,
 // StatefulSet, DaemonSet, CronJob), ou le nom du pod à défaut.
+// Labels synthétiques posés par le connecteur : la charge de travail (« Deployment/web ») et
+// le conteneur, pour que les actions donnent la bonne commande (voir collector.DeployOf).
+const (
+	WorkloadLabel  = "argonis.io/workload"
+	ContainerLabel = "argonis.io/container"
+)
+
+// workloadKind : le genre de la charge de travail qui porte le pod.
+func workloadKind(m meta) string {
+	for _, o := range m.Owners {
+		switch o.Kind {
+		case "ReplicaSet":
+			return "Deployment"
+		case "Job":
+			if jobSuffix.MatchString(o.Name) {
+				return "CronJob"
+			}
+			return "Job"
+		case "StatefulSet", "DaemonSet", "ReplicationController":
+			return o.Kind
+		}
+	}
+	return "Pod"
+}
+
 func workload(m meta) string {
 	for _, o := range m.Owners {
 		switch o.Kind {
@@ -266,6 +291,7 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 		var secrets []string
 		for _, s := range p.Spec.ImagePullSecrets {
 			secrets = append(secrets, s.Name)
+			c.pullSecret(ctx, ns, s.Name) // en cache : lu une fois par secret
 		}
 		status := map[string]struct{ id, state string }{}
 		for _, s := range p.Status.ContainerStatuses {
@@ -290,10 +316,13 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 			}
 			seen[nm] = true
 			pulls[digest] = pull{ref: pullRef(st.id, ct.Image), namespace: ns, secrets: secrets}
+			labels := projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations)
+			labels[WorkloadLabel] = workloadKind(p.Metadata) + "/" + wl
+			labels[ContainerLabel] = ct.Name
 			out = append(out, docker.Container{
 				Name: nm, Image: ct.Image, ImageID: digest, State: st.state, Own: own,
 				PublicPorts: exposure(svcs, ns, p.Metadata.Labels),
-				Labels:      projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations),
+				Labels:      labels,
 			})
 		}
 	}
@@ -309,7 +338,8 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 func projectLabels(ns string, labels, annotations map[string]string) map[string]string {
 	out := map[string]string{"io.kubernetes.pod.namespace": ns}
 	for _, k := range []string{"app.kubernetes.io/part-of", "app.kubernetes.io/instance", "release",
-		"helm.toolkit.fluxcd.io/name", "kustomize.toolkit.fluxcd.io/name"} {
+		"helm.toolkit.fluxcd.io/name", "helm.toolkit.fluxcd.io/namespace", "kustomize.toolkit.fluxcd.io/name",
+		"helm.sh/chart", "chart", "app.kubernetes.io/managed-by", "heritage"} {
 		if v := labels[k]; v != "" {
 			out[k] = v
 		}
@@ -527,5 +557,35 @@ func (c *Client) pullSecret(ctx context.Context, ns, nm string) authn.Keychain {
 	c.mu.Lock()
 	c.secret[key] = sk
 	c.mu.Unlock()
+	learned.add(key, sk)
 	return sk
 }
+
+// learned garde les identifiants de registre lus dans les imagePullSecrets, pour que la
+// surveillance des versions lise aussi les tags d'un registre privé (Harbor…). Ils restent
+// en mémoire du collecteur, jamais en base.
+var learned = &learnedKeychain{m: map[string]authn.Keychain{}}
+
+type learnedKeychain struct {
+	mu sync.Mutex
+	m  map[string]authn.Keychain
+}
+
+func (l *learnedKeychain) add(key string, kc authn.Keychain) {
+	l.mu.Lock()
+	l.m[key] = kc
+	l.mu.Unlock()
+}
+
+func (l *learnedKeychain) Resolve(r authn.Resource) (authn.Authenticator, error) {
+	l.mu.Lock()
+	kcs := make([]authn.Keychain, 0, len(l.m))
+	for _, kc := range l.m {
+		kcs = append(kcs, kc)
+	}
+	l.mu.Unlock()
+	return authn.NewMultiKeychain(kcs...).Resolve(r)
+}
+
+// PullSecrets renvoie les identifiants appris des imagePullSecrets des pods.
+func PullSecrets() authn.Keychain { return learned }

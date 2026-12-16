@@ -47,12 +47,6 @@ fn main() {
     };
     println!("cargo:rustc-env=ARGONIS_DESKTOP_VERSION={version}");
 
-    // L'adresse du bucket public des mises à jour, fixée à la compilation par la CI. Vide : ce
-    // binaire ne cherche aucune mise à jour.
-    println!("cargo:rerun-if-env-changed=ARGONIS_DESKTOP_UPDATES_URL");
-    let updates = std::env::var("ARGONIS_DESKTOP_UPDATES_URL").unwrap_or_default();
-    println!("cargo:rustc-env=ARGONIS_DESKTOP_UPDATES_URL={}", updates.trim().trim_end_matches('/'));
-
     // La cible, pas la machine qui compile : la CI peut compiler pour Windows depuis Linux.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();

@@ -49,5 +49,4 @@ grep -q '"linux-x64":{"file":"argonis-desktop-linux-x64.gz"' "$tmp/feed/update.j
 grep -q '"size":1' "$tmp/feed/update.json" || fail "taille"
 gzip -dc "$tmp/feed/argonis-desktop-linux-x64.gz" | grep -qx x || fail "archive"
 ! bash "$here/feed.sh" latest "$tmp/f2" linux-x64="$tmp/bin" 2>/dev/null || fail "version invalide acceptée"
-python3 "$here/publish.py" --self-test >/dev/null
 echo "release tools : OK"

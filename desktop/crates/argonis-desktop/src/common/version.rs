@@ -20,10 +20,9 @@ pub const GIT_SHA: &str = match option_env!("ARGONIS_GIT_SHA") {
 /// Toutes les versions publiées, la plus récente d'abord.
 pub const RELEASES_URL: &str = "https://github.com/LightInn/argonis/releases";
 
-/// Où un Argonis Desktop en marche cherche ses mises à jour (`platform/update.rs`) : l'adresse
-/// publique d'un bucket lisible sans compte (le dépôt GitHub est privé). Fixée à la compilation
-/// par la CI ; vide, aucune mise à jour n'est cherchée. Pas de `/` final.
-pub const UPDATES_URL: &str = env!("ARGONIS_DESKTOP_UPDATES_URL");
+/// Les releases du dépôt (public) par l'API GitHub, où un Argonis Desktop en marche cherche ses
+/// mises à jour (`platform/update.rs`) ; sans jeton : 60 requêtes par heure, une toutes les 30 min.
+pub const RELEASES_API: &str = "https://api.github.com/repos/LightInn/argonis/releases?per_page=50";
 
 /// Le tag git d'une version publiée (`0.2.0` → `desktop-v0.2.0`) ; None pour une compilation
 /// locale, qui n'a pas de page de version.

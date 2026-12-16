@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Écrit les fichiers dont un Argonis Desktop en marche se met à jour (desktop/crates/argonis-desktop/
-# src/platform/update.rs) ; publish.py les dépose ensuite dans le bucket public :
+# src/platform/update.rs) ; la CI les joint à la release GitHub :
 #   argonis-desktop-<plateforme>.gz   le programme, compressé
 #   update.json                       {"version": …, "assets": {"<plateforme>": {"file", "sha256", "size"}}}
 # Le SHA-256 et la taille sont ceux du programme décompressé : l'application vérifie les deux

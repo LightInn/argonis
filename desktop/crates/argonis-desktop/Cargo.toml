@@ -23,7 +23,7 @@ egui_extras = { version = "0.38", default-features = false, features = ["image"]
 flate2 = "1"
 gethostname = "1.1.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
-# Le dépôt GitHub est privé : les mises à jour se lisent sur un bucket public (HTTPS), avec les
+# Les mises à jour se lisent sur les releases GitHub du dépôt public (HTTPS), avec les
 # racines de confiance du système. Le client Argonis, lui, épingle son certificat.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
 rfd = "0.18.0"

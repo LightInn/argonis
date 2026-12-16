@@ -2,14 +2,13 @@
 //! la télécharge en arrière-plan et s'échange avec elle quand la personne clique l'avis de la barre
 //! d'état.
 //!
-//! Le flux est fait de deux fichiers que la CI écrit à chaque version (`tools/release/feed.sh`) et
-//! dépose dans un bucket public, sous `desktop/stable/` (`tools/release/publish.py`) :
+//! Le flux, ce sont les releases GitHub du dépôt (public) : la plus récente release stable
+//! `desktop-v*` (ni brouillon ni bêta) porte deux fichiers que la CI écrit (`tools/release/feed.sh`) :
 //! * `update.json` : la version et, par plateforme, le fichier du programme, sa taille et son SHA-256 ;
 //! * `argonis-desktop-<plateforme>.gz` : le programme, compressé.
 //!
 //! Une version publiée (stable ou bêta) suit la dernière version stable ; toute autre compilation
-//! (`-dev`) ne suit rien, comme un binaire sans adresse de mises à jour ou installé là où il ne
-//! peut pas se remplacer (`/usr/bin`, une image AppImage). Voir docs/RELEASING.md, « Mises à jour ».
+//! (`-dev`) ne suit rien, comme un binaire installé là où il ne peut pas se remplacer (`/usr/bin`, une image AppImage). Voir docs/RELEASING.md, « Mises à jour ».
 //!
 //! Un seul fil, endormi presque tout le temps : un coup d'œil toutes les `EVERY` (une petite
 //! requête). Le nouveau programme est écrit à côté de l'actuel (`argonis-desktop.new`) une fois sa
@@ -29,7 +28,7 @@ use eframe::egui;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::common::version::{UPDATES_URL, VERSION};
+use crate::common::version::{RELEASES_API, RELEASES_URL, VERSION};
 
 /// L'index du flux, à côté du programme
 pub const MANIFEST: &str = "update.json";
@@ -109,9 +108,33 @@ pub fn short(version: &str) -> &str {
     version.split('+').next().unwrap_or(version)
 }
 
-/// Le dossier du flux (avec son `/` final)
-fn feed_url() -> String {
-    format!("{UPDATES_URL}/desktop/stable/")
+/// Le dossier des fichiers d'une release (avec son `/` final)
+fn feed_url(tag: &str) -> String {
+    format!("{RELEASES_URL}/download/{tag}/")
+}
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+}
+
+/// Le tag de la plus récente version stable d'Argonis Desktop parmi les releases du dépôt (le
+/// serveur Argonis y publie aussi les siennes, `vX.Y.Z`, ignorées ici)
+fn latest_tag(releases: &str) -> Result<Option<String>, String> {
+    let all: Vec<Release> = serde_json::from_str(releases).map_err(|e| format!("releases illisibles : {e}"))?;
+    Ok(all
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .filter_map(|r| {
+            let v = Version::parse(r.tag_name.strip_prefix("desktop-v")?)?;
+            (v.stage == Stage::Stable).then_some((v, r.tag_name))
+        })
+        .max_by_key(|(v, _)| *v)
+        .map(|(_, t)| t))
 }
 
 // ---- Le flux
@@ -343,9 +366,7 @@ impl Updater {
         });
         let exe = std::env::current_exe().ok();
         let none = |why| Updater { shared: shared.clone(), wake: None, exe: exe.clone(), why_not: Some(why) };
-        let Some(current) =
-            Version::parse(VERSION).filter(|v| v.follows_releases()).filter(|_| !UPDATES_URL.is_empty())
-        else {
+        let Some(current) = Version::parse(VERSION).filter(|v| v.follows_releases()) else {
             return none(Why::NotReleased);
         };
         let Some(target) = TARGET else { return none(Why::NoPlatform) };
@@ -445,7 +466,18 @@ fn http() -> Result<reqwest::blocking::Client, String> {
 /// Un coup d'œil au flux : rien de plus récent, ou le programme plus récent récupéré et vérifié
 fn look(sh: &Shared, current: Version, target: &str, exe: &Path) -> Result<Status, String> {
     let client = http()?;
-    let feed = feed_url();
+    let releases = client
+        .get(RELEASES_API)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.without_url().to_string())?
+        .text()
+        .map_err(|e| e.to_string())?;
+    let Some(tag) = latest_tag(&releases)? else {
+        return Ok(Status::UpToDate);
+    };
+    let feed = feed_url(&tag);
     let get = |file: &str| {
         client
             .get(format!("{feed}{file}"))
@@ -511,6 +543,22 @@ mod tests {
         format!(
             r#"{{"version":"{version}","assets":{{"linux-x64":{{"file":"{file}","sha256":"{sha}","size":{size}}}}}}}"#
         )
+    }
+
+    #[test]
+    fn the_latest_stable_desktop_release_is_followed() {
+        let r = r#"[
+            {"tag_name": "v0.9.0", "draft": false, "prerelease": false},
+            {"tag_name": "desktop-v0.3.0-beta.1", "draft": false, "prerelease": true},
+            {"tag_name": "desktop-v0.4.0", "draft": true, "prerelease": false},
+            {"tag_name": "desktop-v0.2.0", "draft": false, "prerelease": false},
+            {"tag_name": "desktop-v0.10.0", "draft": false, "prerelease": false},
+            {"tag_name": "desktop-vabc", "draft": false, "prerelease": false}
+        ]"#;
+        assert_eq!(latest_tag(r).unwrap().as_deref(), Some("desktop-v0.10.0"));
+        assert_eq!(latest_tag(r#"[{"tag_name": "v1.0.0"}]"#).unwrap(), None);
+        assert!(latest_tag("{").is_err());
+        assert_eq!(feed_url("desktop-v0.2.0"), "https://github.com/LightInn/argonis/releases/download/desktop-v0.2.0/");
     }
 
     #[test]

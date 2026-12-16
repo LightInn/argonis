@@ -8,6 +8,7 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
+- **Mises à jour :** les mises à jour automatiques fonctionnent : l'application les cherche directement dans les releases GitHub d'Argonis (toutes les 30 minutes), sans service intermédiaire.
 
 ### Changed
 

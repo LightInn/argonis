@@ -93,9 +93,6 @@ jobs:
             echo "ARGONIS_DESKTOP_VERSION=${GITHUB_REF_NAME#desktop-v}" >> "$GITHUB_ENV"
           fi
       - name: binaire
-        env:
-          # L'adresse publique des mises à jour est fixée à la compilation (variable du dépôt)
-          ARGONIS_DESKTOP_UPDATES_URL: ${{ vars.ARGONIS_DESKTOP_UPDATES_URL }}
         run: cargo build --release --locked --target ${{ matrix.target }} -p argonis-desktop
       - name: archive
         shell: bash
@@ -161,19 +158,8 @@ jobs:
           [ -s notes.md ] || echo "Argonis Desktop $v" > notes.md
           pre=""; case "$v" in *-beta.*) pre="--prerelease" ;; esac
           (cd dist && sha256sum * > SHA256SUMS)
+          # Les fichiers du flux sont joints à la release : les copies installées les y lisent
+          # (platform/update.rs). --latest=false : « Latest » reste au serveur Argonis, dont la
+          # mise à jour lit /releases/latest.
           gh release create "$TAG" dist/* feed/update.json feed/*.gz --title "Argonis Desktop $v" \
-            --notes-file notes.md $pre --verify-tag
-      - name: publier le flux (R2, desktop/stable)
-        # Une bêta n'est jamais proposée automatiquement
-        if: ${{ !contains(github.ref_name, '-beta.') }}
-        env:
-          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          if [ -z "$R2_ENDPOINT" ] || [ -z "$R2_ACCESS_KEY_ID" ]; then
-            echo "::warning::bucket R2 non configuré : flux de mise à jour non publié (voir desktop/docs/RELEASING.md)"
-            exit 0
-          fi
-          python3 tools/release/publish.py stable feed
+            --notes-file notes.md $pre --verify-tag --latest=false

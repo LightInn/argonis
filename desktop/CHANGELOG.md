@@ -10,6 +10,14 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ### Added
 
 ### Changed
+
+### Fixed
+
+## [0.6.1] - 2026-12-16
+
+### Added
+
+### Changed
 - **Logo :** celui du dashboard (trois carrés sur une grille 7-3-7) partout : barre de titre, icône de l'application, raccourcis du bureau et du menu.
 
 ### Fixed
@@ -85,7 +93,8 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ### Fixed
 - **Application :** les réglages sont écrits d'un bloc et survivent à un fichier abîmé ; un plantage laisse `crash.log` dans le dossier de configuration.
 
-[Unreleased]: https://github.com/LightInn/argonis/compare/desktop-v0.6.0...HEAD
+[Unreleased]: https://github.com/LightInn/argonis/compare/desktop-v0.6.1...HEAD
+[0.6.1]: https://github.com/LightInn/argonis/compare/desktop-v0.6.0...desktop-v0.6.1
 [0.6.0]: https://github.com/LightInn/argonis/compare/desktop-v0.5.0...desktop-v0.6.0
 [0.5.0]: https://github.com/LightInn/argonis/compare/desktop-v0.4.0...desktop-v0.5.0
 [0.4.0]: https://github.com/LightInn/argonis/compare/desktop-v0.3.0...desktop-v0.4.0

@@ -63,3 +63,30 @@ func TestParseKubeconfig(t *testing.T) {
 		t.Fatal("kubeconfig vide accepté")
 	}
 }
+
+// Une VM k3s a plusieurs interfaces : l'adresse à joindre est celle de la carte réseau de
+// la VM, jamais la passerelle cni0 (10.42.0.1) ni les interfaces de pods.
+func TestPickAddresses(t *testing.T) {
+	ifaces := map[string][]string{
+		"lo":        {"127.0.0.1"},
+		"cni0":      {"10.42.0.1"},
+		"flannel.1": {"10.42.0.0"},
+		"docker0":   {"172.17.0.1"},
+		"veth1a2b":  {"10.9.9.9"},
+		"enp5s0":    {"10.233.158.5"},
+	}
+	for i := 0; i < 50; i++ { // l'ordre d'une map Go est aléatoire : le résultat ne doit pas l'être
+		got := pickAddresses(ifaces)
+		if len(got) != 1 || got[0] != "10.233.158.5" {
+			t.Fatalf("tour %d : %v", i, got)
+		}
+	}
+	two := pickAddresses(map[string][]string{"enp6s0": {"10.0.0.2"}, "enp5s0": {"10.0.0.1"}})
+	if len(two) != 2 || two[0] != "10.0.0.1" {
+		t.Fatalf("ordre déterministe par nom d'interface : %v", two)
+	}
+	only := pickAddresses(map[string][]string{"cni0": {"10.42.0.1"}})
+	if len(only) != 1 || only[0] != "10.42.0.1" {
+		t.Fatalf("sans autre choix, on garde ce qu'on a : %v", only)
+	}
+}

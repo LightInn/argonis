@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -136,5 +137,38 @@ func TestSaveImageDigestOnlyImage(t *testing.T) {
 	_, err := c.SaveImage(context.Background(), "sha256:gone", t.TempDir())
 	if !errors.Is(err, ErrImageMissing) {
 		t.Fatalf("attendu ErrImageMissing, obtenu %v", err)
+	}
+}
+
+// registries.yaml du nœud (celui que containerd utilise) passe avant les identifiants appris
+// sur d'autres pods, et le choix parmi ces derniers ne dépend pas de l'ordre d'une map.
+func TestKeychainOrder(t *testing.T) {
+	learned.add("dev/robot-calebasse", secretKeychain{"harbor.x": {Username: "robot-calebasse", Password: "a"}})
+	learned.add("dev/robot-aaa", secretKeychain{"harbor.x": {Username: "robot-aaa", Password: "b"}})
+	t.Cleanup(func() {
+		learned.mu.Lock()
+		delete(learned.m, "dev/robot-calebasse")
+		delete(learned.m, "dev/robot-aaa")
+		learned.mu.Unlock()
+	})
+	reg, _ := name.NewRegistry("harbor.x")
+	user := func(c *Client) string {
+		a, err := c.keychain(context.Background(), pull{}).Resolve(reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := a.Authorization()
+		return cfg.Username
+	}
+	c := clientWith(pull{})
+	c.RegistriesFiles = []string{filepath.Join(t.TempDir(), "absent.yaml")}
+	for i := 0; i < 30; i++ {
+		if got := user(c); got != "robot-aaa" {
+			t.Fatalf("tour %d : learned doit être déterministe (clé triée) : %q", i, got)
+		}
+	}
+	c.Registries = secretKeychain{"harbor.x": {Username: "noeud", Password: "c"}}
+	if got := user(c); got != "noeud" {
+		t.Fatalf("le registries.yaml du nœud doit passer avant learned : %q", got)
 	}
 }

@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/google/go-containerregistry/pkg/authn"
+
+	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/ingest"
@@ -86,6 +89,9 @@ func (s *IncusSource) Machines(ctx context.Context, host string, base Inventorie
 				open = openK3s
 			}
 			if rt, err := open(in, kc); err == nil {
+				if cl, ok := rt.(*kube.Client); ok {
+					cl.Registries = s.registries(ctx, in)
+				}
 				iv.Runtime = rt
 			} else {
 				warnings = append(warnings, fmt.Sprintf("Incus %s : k3s injoignable : %v", in.Name, err))
@@ -143,6 +149,18 @@ func (s *IncusSource) kubeconfig(ctx context.Context, in incus.Instance) (incus.
 		return incus.Kubeconfig{}, err
 	}
 	return incus.ParseKubeconfig(b)
+}
+
+// registries lit, dans l'instance, les identifiants de registre de k3s et RKE2 : les nœuds
+// tirent leurs images avec eux, sans imagePullSecrets. Absents : trousseau vide.
+func (s *IncusSource) registries(ctx context.Context, in incus.Instance) authn.Keychain {
+	var kcs []authn.Keychain
+	for _, p := range bump.RegistriesFiles {
+		if b, err := s.API.ReadFile(ctx, in, p); err == nil {
+			kcs = append(kcs, bump.ParseRegistries(b))
+		}
+	}
+	return authn.NewMultiKeychain(kcs...)
 }
 
 func openK3s(in incus.Instance, kc incus.Kubeconfig) (Runtime, error) {

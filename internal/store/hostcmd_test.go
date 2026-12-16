@@ -64,3 +64,28 @@ func TestHostActionUsesConfiguredCommand(t *testing.T) {
 		t.Fatalf("« * » : %q / %q", by["vps1"].Command, by["vps2"].Command)
 	}
 }
+
+// Le dashboard et le MCP affichent le nom de machine « infra.dev.vm1 » (le nœud) ; la cible
+// s'appelle « vm1 ». Les deux noms, et l'identifiant de la cible, désignent la machine.
+func TestHostCommandMatchesNodeName(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "host:vm1", []Pkg{{Ecosystem: "Ubuntu:24.04", Name: "sudo", Version: "1.9"}}, ""))
+	must(t, st.SyncTargets(ctx, "infra.dev.vm1", []Target{{ID: "infra.dev.vm1/host", Kind: "host", Name: "vm1", Source: "host:vm1"}}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "USN-sudo", Severity: "HIGH", Score: 7.8}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Ubuntu:24.04", "sudo", "1.9"}, []PkgVuln{{VulnID: "USN-sudo", Fixed: "1.9.1"}}))
+	for _, key := range []string{"infra.dev.vm1", "vm1", "infra.dev.vm1/host"} {
+		must(t, st.SetMeta(ctx, "settings", `{"host.update_commands":"`+key+`=./cli.sh up"}`))
+		plan, err := st.Actions(ctx, "", "")
+		must(t, err)
+		var cmd string
+		for _, a := range plan.Actions {
+			if a.Kind == ActHost {
+				cmd = a.Command
+			}
+		}
+		if cmd != "./cli.sh up" {
+			t.Errorf("clé %q : commande %q", key, cmd)
+		}
+	}
+}

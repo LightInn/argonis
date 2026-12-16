@@ -255,6 +255,17 @@ func Validate(f Field, v string) (string, error) {
 			}
 			return strings.Join(lines, "\n"), nil
 		}
+		if f.Key == "host.update_commands" {
+			for _, l := range splitLines(v) {
+				if strings.HasPrefix(l, "#") {
+					continue
+				}
+				if t, c, ok := strings.Cut(l, "="); !ok || strings.TrimSpace(t) == "" || strings.TrimSpace(c) == "" {
+					return "", fmt.Errorf("une ligne par machine, sous la forme nom=commande : %q", l)
+				}
+			}
+			return strings.Join(splitLines(v), "\n"), nil
+		}
 		if f.Key == "watch.feeds" {
 			var lines []string
 			for _, l := range strings.Fields(v) {

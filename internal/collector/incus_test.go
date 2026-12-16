@@ -8,8 +8,11 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/docker"
+	"github.com/google/go-containerregistry/pkg/name"
+
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/inventory"
+	"github.com/LightInn/argonis/internal/kube"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -125,4 +128,43 @@ func (fakeK8s) Containers(context.Context) ([]docker.Container, error) {
 func (fakeK8s) SaveImage(_ context.Context, id, dir string) (string, error) {
 	p := filepath.Join(dir, "i.tar")
 	return p, os.WriteFile(p, []byte(id), 0o600)
+}
+
+// Le collecteur tourne sur l'hôte Incus : les identifiants de registre des nœuds k3s se lisent
+// dans la VM (comme le kubeconfig), pas sur le disque de l'hôte.
+func TestIncusReadsRegistriesFromInstance(t *testing.T) {
+	ctx := context.Background()
+	osr := "ID=debian\nVERSION_ID=12\n"
+	files := map[string]map[string]string{
+		"k3s-1": {"/etc/os-release": osr, "/var/lib/dpkg/status": "x",
+			k3sKubeconfig:                      "clusters:\n- cluster: {certificate-authority-data: Zm9v}\nusers:\n- user: {token: abc}\n",
+			"/etc/rancher/k3s/registries.yaml": "configs:\n  harbor.x:\n    auth: {username: robot, password: pw}\n"},
+	}
+	webDown := false
+	src := &IncusSource{
+		API:      fakeIncus{files, &webDown},
+		ScanTree: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
+		Kube:     func(incus.Instance, incus.Kubeconfig) (Runtime, error) { return &kube.Client{}, nil },
+	}
+	base := Inventorier{TmpDir: t.TempDir(), HostRoot: "/", HostName: "hote"}
+	machines, _, err := src.Machines(ctx, "hote", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, m := range machines {
+		cl, ok := m.Inventorier.Runtime.(*kube.Client)
+		if !ok {
+			continue
+		}
+		found = true
+		reg, _ := name.NewRegistry("harbor.x")
+		a, _ := cl.Registries.Resolve(reg)
+		if cfg, _ := a.Authorization(); cfg.Username != "robot" {
+			t.Fatalf("identifiants de la VM non transmis : %+v", cfg)
+		}
+	}
+	if !found {
+		t.Fatal("aucune machine k3s")
+	}
 }

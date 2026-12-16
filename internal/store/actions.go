@@ -580,13 +580,13 @@ func highestVersion(vs []string, eco string) string {
 
 // howTo : les étapes, et la commande quand il y en a une.
 func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) {
-	target := ""
+	target, node, id := "", "", ""
 	if len(a.Targets) > 0 {
-		target = a.Targets[0].Name
+		target, node, id = a.Targets[0].Name, a.Targets[0].Node, a.Targets[0].ID
 	}
 	switch a.Kind {
 	case ActHost:
-		return hostSteps(a, x, target, hostCommandFor(hostCmds, target))
+		return hostSteps(a, x, target, hostCommandFor(hostCmds, node, target, id))
 	case ActImage:
 		return imageSteps(a)
 	case ActRebuild:

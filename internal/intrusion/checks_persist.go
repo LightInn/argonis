@@ -3,8 +3,11 @@ package intrusion
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+var cronEnv = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=`)
 
 // CheckCron suit les tâches planifiées et signale celles qui lancent un fichier temporaire ou caché.
 var CheckCron = Check{ID: "cron", Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
@@ -18,9 +21,35 @@ var CheckCron = Check{ID: "cron", Removal: true, Run: func(ctx context.Context, 
 			paths = append(paths, d+"/"+n)
 		}
 	}
-	return contentChecks(ctx, e, "cron", "cron:", "cronexec:", "Tâche planifiée : ", paths, func(content string) (int, bool) {
+	return contentChecks(ctx, e, "cron", "cron:", "cronexec:", "Tâche planifiée : ", paths, func(path, content string) (int, bool) {
+		skip := 0 // champs à passer avant la commande, dans un fichier au format crontab
+		switch {
+		case path == "/etc/crontab" || strings.HasPrefix(path, "/etc/cron.d/"):
+			skip = 6 // 5 champs horaires et l'utilisateur
+		case strings.HasPrefix(path, "/var/spool/cron/crontabs/"):
+			skip = 5
+		}
 		for i, l := range strings.Split(content, "\n") {
-			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") && suspiciousExecPath(l) {
+			l = strings.TrimSpace(l)
+			if l == "" || strings.HasPrefix(l, "#") {
+				continue
+			}
+			cmd := l
+			if skip > 0 {
+				if cronEnv.MatchString(l) {
+					continue
+				}
+				n := skip
+				if strings.HasPrefix(l, "@") { // @reboot, @daily… : un seul champ horaire
+					n = skip - 4
+				}
+				f := strings.Fields(l)
+				if len(f) <= n {
+					continue
+				}
+				cmd = strings.Join(f[n:], " ")
+			}
+			if suspiciousCommand(cmd) {
 				return i + 1, true
 			}
 		}
@@ -40,13 +69,13 @@ var CheckSystemd = Check{ID: "systemd", Removal: true, Run: func(ctx context.Con
 			paths = append(paths, "/etc/systemd/system/"+n)
 		}
 	}
-	return contentChecks(ctx, e, "systemd", "unit:", "unitexec:", "Unité systemd : ", paths, func(content string) (int, bool) {
+	return contentChecks(ctx, e, "systemd", "unit:", "unitexec:", "Unité systemd : ", paths, func(_, content string) (int, bool) {
 		for i, l := range strings.Split(content, "\n") {
 			l = strings.TrimSpace(l)
 			if !strings.HasPrefix(l, "ExecStart") {
 				continue
 			}
-			if _, v, ok := strings.Cut(l, "="); ok && suspiciousExecPath(strings.TrimLeft(v, "@-:+!")) {
+			if _, v, ok := strings.Cut(l, "="); ok && suspiciousCommand(strings.TrimLeft(v, "@-:+!")) {
 				return i + 1, true
 			}
 		}
@@ -57,7 +86,7 @@ var CheckSystemd = Check{ID: "systemd", Removal: true, Run: func(ctx context.Con
 // contentChecks lit chaque fichier (petit, contenu nécessaire pour les règles) : une observation
 // d'état par fichier, plus une règle si bad() reconnaît une ligne suspecte. Le détail donne le
 // numéro de ligne, jamais la commande (elle peut contenir un secret).
-func contentChecks(ctx context.Context, e *Env, check, statePrefix, rulePrefix, title string, paths []string, bad func(string) (int, bool)) ([]Observation, error) {
+func contentChecks(ctx context.Context, e *Env, check, statePrefix, rulePrefix, title string, paths []string, bad func(path, content string) (int, bool)) ([]Observation, error) {
 	var out []Observation
 	for _, p := range paths {
 		data, fp, ok, err := readHashed(ctx, e, p)
@@ -74,7 +103,7 @@ func contentChecks(ctx context.Context, e *Env, check, statePrefix, rulePrefix, 
 		}
 		out = append(out, Observation{Check: check, Key: stateKey, Kind: KindState, Severity: SevMedium, Title: title + p,
 			Fingerprint: fp, Path: p, Size: int64(len(data))})
-		if line, hit := bad(string(data)); hit {
+		if line, hit := bad(p, string(data)); hit {
 			out = append(out, Observation{Check: check, Key: ruleKey, Kind: KindRule, Severity: SevHigh,
 				Title:  title + p + " lance un fichier temporaire ou caché",
 				Detail: fmt.Sprintf("ligne %d de %s (dossier /tmp, /var/tmp, /dev/shm ou caché)", line, p), Path: p})

@@ -5,12 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"time"
 )
 
 const (
 	MaxFile = 1 << 20   // taille maximale lue pour un fichier
 	MaxTail = 256 << 10 // fin de journal lue
+	// MaxEntries : un dossier suivi qui en compte plus est refusé (contrôle impossible) plutôt
+	// que lu à 50 fichiers par seconde pendant des heures.
+	MaxEntries = 2000
 )
 
 // FileStamp est ce que l'on retient d'un fichier suivi pour ne pas le relire s'il n'a pas bougé.
@@ -90,7 +94,11 @@ func (e *Env) List(ctx context.Context, dir string) ([]string, error) {
 	if err := e.th.WaitFile(ctx); err != nil {
 		return nil, err
 	}
-	return e.r.List(ctx, dir)
+	names, err := e.r.List(ctx, dir)
+	if err == nil && len(names) > MaxEntries {
+		return nil, fmt.Errorf("%s compte plus de %d entrées : %w", dir, MaxEntries, ErrTooLarge)
+	}
+	return names, err
 }
 
 // Fingerprint rend « sha256:<hex> » du contenu. Si le cache a la même taille et la même date

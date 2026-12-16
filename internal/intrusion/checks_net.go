@@ -12,31 +12,34 @@ import (
 
 // decodeAddr lit une adresse de /proc/net/{tcp,udp}[6] : « HEXIP:HEXPORT », les mots de
 // l'adresse étant écrits dans l'ordre des octets de la machine (petit-boutiste).
-func decodeAddr(s string) (string, bool) {
+func decodeAddr(s string) (host string, port uint64, ok bool) {
 	ipHex, portHex, ok := strings.Cut(s, ":")
 	if !ok {
-		return "", false
+		return "", 0, false
 	}
 	port, err := strconv.ParseUint(portHex, 16, 16)
 	if err != nil || (len(ipHex) != 8 && len(ipHex) != 32) {
-		return "", false
+		return "", 0, false
 	}
 	raw := make([]byte, len(ipHex)/2)
 	for i := range raw {
 		v, err := strconv.ParseUint(ipHex[2*i:2*i+2], 16, 8)
 		if err != nil {
-			return "", false
+			return "", 0, false
 		}
 		raw[i] = byte(v)
 	}
 	for w := 0; w+4 <= len(raw); w += 4 { // chaque mot de 32 bits est inversé
 		raw[w], raw[w+1], raw[w+2], raw[w+3] = raw[w+3], raw[w+2], raw[w+1], raw[w]
 	}
-	ip := net.IP(raw)
-	if len(raw) == 4 {
-		return fmt.Sprintf("%s:%d", ip, port), true
+	return net.IP(raw).String(), port, true
+}
+
+func hostPort(host string, port uint64) string {
+	if strings.Contains(host, ":") {
+		return fmt.Sprintf("[%s]:%d", host, port)
 	}
-	return fmt.Sprintf("[%s]:%d", ip, port), true
+	return fmt.Sprintf("%s:%d", host, port)
 }
 
 // CheckPorts suit les ports en écoute (TCP en état LISTEN, UDP en état « non connecté »).
@@ -55,16 +58,26 @@ var CheckPorts = Check{ID: "ports", Removal: false, Run: func(ctx context.Contex
 		if err != nil {
 			return nil, fmt.Errorf("/proc/net/%s : %w", f.file, err)
 		}
+		lines := strings.Split(string(b), "\n")
+		if !strings.Contains(lines[0], "local_address") { // un fichier vide n'est pas « aucun port »
+			return nil, fmt.Errorf("/proc/net/%s vide ou illisible : %w", f.file, ErrUnreadable)
+		}
 		found++
-		for i, l := range strings.Split(string(b), "\n") {
+		for i, l := range lines {
 			fl := strings.Fields(l)
 			if i == 0 || len(fl) < 4 || fl[3] != f.state {
 				continue
 			}
-			addr, ok := decodeAddr(fl[1])
+			host, port, ok := decodeAddr(fl[1])
 			if !ok {
 				continue
 			}
+			// Bruit : les ports éphémères de la boucle locale (CRI de containerd…) et l'UDP éphémère
+			// changent chaque jour. Un port TCP ouvert à tout le réseau reste toujours suivi.
+			if port >= 32768 && (f.proto == "udp" || host == "127.0.0.1" || host == "::1") {
+				continue
+			}
+			addr := hostPort(host, port)
 			key := f.proto + ":" + addr
 			if seen[key] {
 				continue

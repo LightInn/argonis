@@ -2,9 +2,10 @@
 // Des rectangles aux angles vifs qui fusionnent avec leurs voisins proches d'un même groupe
 // par un pont tramé (Atkinson). Le calcul se fait en pixels de l'écran, sans lissage.
 //
-// Deux scènes, décrites par le serveur dans data-meta (JSON) :
+// Trois scènes, décrites par le serveur dans data-meta (JSON) :
 //   - "map" : une île par projet, une case par cible, couleur = l'action la plus pressante ;
-//   - "gauge" : la barre d'une action, failles corrigées fusionnées avec celles qui restent.
+//   - "gauge" : la barre d'une action, failles corrigées fusionnées avec celles qui restent ;
+//   - "frieze" : la frise des jours de l'historique, traitées et nouvelles.
 (function () {
   "use strict";
 
@@ -201,7 +202,7 @@
     var W = Math.max(280, Math.floor(canvas.parentElement.clientWidth));
     var T = 18, G = 4, IG = 44, LH = 18, x = 0, y = 0, rowH = 0;
     var squares = [], labels = [], hits = [];
-    data.islands.forEach(function (isl, gi) {
+    (data.islands || []).forEach(function (isl, gi) {
       var n = isl.tiles.length, cols = Math.min(Math.max(Math.ceil(Math.sqrt(n * 1.6)), 1), 10);
       var rows = Math.ceil(n / cols), iw = cols * T + (cols - 1) * G, ih = rows * T + (rows - 1) * G;
       var bw = Math.max(iw, Math.min(isl.name.length * 6.6, 150));
@@ -241,11 +242,70 @@
     draw(canvas, W, H, sq, { k: 6, blend: 30 });
   }
 
+  // Frise des jours : une colonne par jour, les traitées montent (vert), les nouvelles
+  // descendent (couleur de la plus grave). Les deux colonnes d'un jour se touchent sur la ligne
+  // de base et fusionnent par la trame ; deux jours restent séparés. Comme atlas::strip, un
+  // liseré de 3 px sous la colonne survolée (texte) ou choisie (outremer).
+  function friezeScene(canvas, data) {
+    var W = Math.max(240, Math.floor(canvas.parentElement.clientWidth));
+    var UP = 76, DOWN = 52, base = UP, H = UP + DOWN + 30, n = Math.max(data.days.length, 1);
+    var slot = W / n, col = Math.round(Math.min(Math.max(slot * 0.58, 4), 20));
+    var top = 1;
+    data.days.forEach(function (d) { top = Math.max(top, d.res, d.new); });
+    var green = color("green"), tile = color("tile"), squares = [], hits = [];
+    data.days.forEach(function (d, i) {
+      var x = Math.round(i * slot + (slot - col) / 2);
+      var hr = d.res ? Math.max(Math.round(UP * d.res / top), 6) : 0;
+      var hn = d.new ? Math.max(Math.round(DOWN * d.new / top), 6) : 0;
+      if (hr) squares.push({ x: x, y: base - hr, w: col, h: hr, fill: green, group: i });
+      if (hn) squares.push({ x: x, y: base, w: col, h: hn, fill: color(d.c || "stone"), group: i });
+      if (!hr && !hn) squares.push({ x: x, y: base - 1, w: col, h: 2, fill: tile, group: i });
+      hits.push({ x: Math.round(i * slot), w: Math.ceil(slot), cx: x, d: d });
+    });
+    var scale = window.devicePixelRatio || 1;
+    canvas.width = Math.ceil(W * scale); canvas.height = Math.ceil(H * scale);
+    canvas.style.width = W + "px"; canvas.style.height = H + "px";
+    var ctx = canvas.getContext("2d");
+    var img = render(ctx, W, H, squares, { k: Math.min(Math.max((slot - col) * 0.9, 6), 14), blend: 12 }, scale);
+    var rgb = function (c) { return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")"; };
+    var sub = rgb(color("sub")), text = rgb(color("text")), primary = rgb(color("primary"));
+    function paint(hover) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.putImageData(img, 0, 0);
+      ctx.scale(scale, scale);
+      hits.forEach(function (h) {
+        if (!h.d.on && h !== hover) return;
+        ctx.fillStyle = h.d.on ? primary : text;
+        ctx.fillRect(h.cx, base + DOWN + 5, col, 3);
+      });
+      ctx.font = "11px 'Geist Mono', monospace"; ctx.textBaseline = "top"; ctx.fillStyle = sub;
+      ctx.textAlign = "left"; ctx.fillText(data.first || "", 0, base + DOWN + 14);
+      ctx.textAlign = "right"; ctx.fillText(data.last || "", W, base + DOWN + 14);
+    }
+    paint(null);
+    function at(e) {
+      var r = canvas.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+      if (py < 0 || py > base + DOWN + 10) return null;
+      return hits.find(function (h) { return px >= h.x && px < h.x + h.w; }) || null;
+    }
+    var cur = null;
+    canvas.onmousemove = function (e) {
+      var h = at(e);
+      if (h === cur) return;
+      cur = h; paint(h);
+      canvas.style.cursor = h ? "pointer" : "default";
+      canvas.title = h ? h.d.tip : "";
+    };
+    canvas.onmouseleave = function () { cur = null; paint(null); canvas.title = ""; };
+    canvas.onclick = function (e) { var h = at(e); if (h && h.d.href) location.href = h.d.href; };
+  }
+
   function renderAll(root) {
     (root || document).querySelectorAll("canvas[data-meta]").forEach(function (c) {
       var d;
       try { d = JSON.parse(c.getAttribute("data-meta")); } catch (e) { return; }
       if (d.kind === "map") mapScene(c, d); else if (d.kind === "gauge") gaugeScene(c, d);
+      else if (d.kind === "frieze") friezeScene(c, d);
     });
   }
 

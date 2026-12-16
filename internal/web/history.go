@@ -1,12 +1,13 @@
 package web
 
 import (
-	"fmt"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
 
+	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -15,15 +16,48 @@ const historyDays = 30
 type historyData struct {
 	Tab, Version string
 	Stats        store.HistoryStats
-	Chart        historyChart
+	Frieze       string // scène des metasquares (JSON), voir static/meta.js
 	Groups       []historyGroup
-	Kind         string // filtre du journal : "", resolved, new, triage
-	Period       string // 1, 7, 30 (jours) ou all
+	Kind         string    // filtre du journal : "", resolved, new, triage
+	Period       string    // 1, 7, 30 (jours) ou all
+	Day          time.Time // un jour choisi sur la frise (zéro : la période)
 	Noise        bool
 	Target       string
 	More         string // adresse de la page suivante du journal
-	Now          time.Time
 }
+
+// With : l'adresse du journal avec un filtre changé, les autres gardés. Choisir une période
+// quitte le jour choisi, et inversement.
+func (d historyData) With(key, val string) string {
+	v := map[string]string{"kind": d.Kind, "period": d.Period, "target": d.Target}
+	if d.Noise {
+		v["noise"] = "1"
+	}
+	if !d.Day.IsZero() {
+		v["day"], v["period"] = d.Day.Format(time.DateOnly), ""
+	}
+	v[key] = val
+	switch {
+	case key == "period":
+		v["day"] = ""
+	case key == "day" && val != "":
+		v["period"] = ""
+	}
+	q := url.Values{}
+	for k, s := range v {
+		if s != "" && !(k == "period" && s == "7") {
+			q.Set(k, s)
+		}
+	}
+	if enc := q.Encode(); enc != "" {
+		return "/historique?" + enc + "#journal"
+	}
+	return "/historique#journal"
+}
+
+type historyPeriod struct{ Value, Label string }
+
+var historyPeriods = []historyPeriod{{"1", "Aujourd'hui"}, {"7", "7 jours"}, {"30", "30 jours"}, {"all", "Tout"}}
 
 type historyGroup struct {
 	Day    time.Time
@@ -32,31 +66,11 @@ type historyGroup struct {
 	New    int
 }
 
-// historyChart : un graphe SVG rendu côté serveur (la CSP interdit le script en ligne).
-type historyChart struct {
-	W, H, Base int
-	Bars       []historyBar
-	Line       string // polyline des failles ouvertes
-	MaxCount   int
-	MaxOpen    int
-}
-
-type historyBar struct {
-	X, W        int
-	NewY, NewH  int
-	ResY, ResH  int
-	Day         time.Time
-	New, Res    int
-	Open        int
-	Triaged     int
-	HasOpenData bool
-}
-
 // historique : ce qui a changé d'une analyse à l'autre, et les compteurs dans le temps.
 func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
-	d := historyData{Tab: "historique", Version: s.Version, Kind: q.Get("kind"), Period: q.Get("period"), Noise: q.Get("noise") == "1", Target: q.Get("target"), Now: time.Now()}
+	d := historyData{Tab: "historique", Version: s.Version, Kind: q.Get("kind"), Period: q.Get("period"), Noise: q.Get("noise") == "1", Target: q.Get("target")}
 	switch d.Kind {
 	case "", "resolved", store.EventNew, store.EventTriage:
 	default:
@@ -65,16 +79,21 @@ func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 	if _, ok := map[string]bool{"1": true, "7": true, "30": true, "all": true}[d.Period]; !ok {
 		d.Period = "7"
 	}
+	if day, err := time.ParseInLocation(time.DateOnly, q.Get("day"), time.Local); err == nil {
+		d.Day, d.Period = day, ""
+	}
 	var err error
 	if d.Stats, err = s.Store.HistoryStats(ctx, historyDays, time.Local); err != nil {
 		s.fail(w, err)
 		return
 	}
-	d.Chart = chartOf(d.Stats.Days)
+	d.Frieze = friezeScene(d, d.Stats.Days)
 	f := store.HistoryFilter{Kind: d.Kind, Noise: d.Noise, TargetID: d.Target, Limit: 200}
 	f.Offset, _ = strconv.Atoi(q.Get("offset"))
 	f.Offset = max(f.Offset, 0)
-	if n, err := strconv.Atoi(d.Period); err == nil {
+	if !d.Day.IsZero() {
+		f.Since, f.Until = d.Day, d.Day.AddDate(0, 0, 1)
+	} else if n, err := strconv.Atoi(d.Period); err == nil {
 		f.Since = startOfDay(time.Now()).AddDate(0, 0, -(n - 1))
 	}
 	evs, more, err := s.Store.History(ctx, f)
@@ -89,7 +108,7 @@ func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 			next[k] = v
 		}
 		next.Set("offset", strconv.Itoa(f.Offset+len(evs)))
-		d.More = "/historique?" + next.Encode()
+		d.More = "/historique?" + next.Encode() + "#journal"
 	}
 	s.renderCached(w, r, "", "historique", "layout", d)
 }
@@ -118,50 +137,62 @@ func groupByDay(evs []store.HistoryEvent) []historyGroup {
 	return out
 }
 
-// chartOf dessine, par jour, les failles corrigées (vers le haut) et apparues (vers le bas),
-// et la courbe des failles ouvertes.
-func chartOf(days []store.HistoryDay) historyChart {
-	c := historyChart{W: 720, H: 180, Base: 120}
-	if len(days) == 0 {
-		return c
-	}
-	for _, d := range days {
-		c.MaxCount = max(c.MaxCount, d.New, d.Resolved)
-		c.MaxOpen = max(c.MaxOpen, d.Open)
-	}
-	slot := c.W / len(days)
-	up, down := c.Base-8, c.H-c.Base-4
-	scale := func(n, room int) int {
-		if c.MaxCount == 0 || n == 0 {
-			return 0
-		}
-		return max(2, n*room/c.MaxCount)
-	}
-	var line []string
-	for i, d := range days {
-		b := historyBar{X: i*slot + slot/6, W: max(slot*2/3, 2), Day: d.Day, New: d.New, Res: d.Resolved, Open: d.Open, Triaged: d.Triaged, HasOpenData: d.Open >= 0}
-		b.ResH = scale(d.Resolved, up)
-		b.ResY = c.Base - b.ResH
-		b.NewH = scale(d.New, down)
-		b.NewY = c.Base + 1
-		c.Bars = append(c.Bars, b)
-		if d.Open >= 0 && c.MaxOpen > 0 {
-			y := 8 + (c.Base-16)*(c.MaxOpen-d.Open)/c.MaxOpen
-			line = append(line, fmt.Sprintf("%d,%d", b.X+b.W/2, y))
-		}
-	}
-	if len(line) > 1 {
-		for i, p := range line {
-			if i > 0 {
-				c.Line += " "
-			}
-			c.Line += p
-		}
-	}
-	return c
+type friezeDay struct {
+	Res   int    `json:"res"`
+	New   int    `json:"new"`
+	Color string `json:"c"` // jeton de la gravité la plus haute des nouvelles
+	Tip   string `json:"tip"`
+	Href  string `json:"href"`
+	On    bool   `json:"on,omitempty"`
 }
 
-// dayLabel : « aujourd'hui », « hier » ou « lundi 14 décembre ».
+// friezeScene : la frise des 30 jours, une colonne par jour. Les traitées montent en vert
+// (corrigé), les nouvelles descendent dans la couleur de leur gravité la plus haute ; les deux
+// colonnes d'un même jour se touchent et fusionnent (theme-atlas.md § 6 : « même jour »).
+func friezeScene(d historyData, hist []store.HistoryDay) string {
+	out := make([]friezeDay, len(hist))
+	for i, h := range hist {
+		tip := dayLabel(h.Day) + " · " + count(h.Resolved, "traitée", "traitées") + ", " + count(h.New, "nouvelle", "nouvelles")
+		if h.Triaged > 0 {
+			tip += ", " + count(h.Triaged, "décision", "décisions")
+		}
+		if h.Open >= 0 {
+			tip += " · " + strconv.Itoa(h.Open) + " à traiter le soir"
+		}
+		out[i] = friezeDay{Res: h.Resolved, New: h.New, Color: sevToken(h.NewSeverity), Tip: tip,
+			Href: d.With("day", h.Day.Format(time.DateOnly)), On: !d.Day.IsZero() && h.Day.Equal(d.Day)}
+	}
+	first := ""
+	if len(hist) > 0 {
+		first = shortDay(hist[0].Day)
+	}
+	b, _ := json.Marshal(map[string]any{"kind": "frieze", "days": out, "first": first, "last": "aujourd'hui"})
+	return string(b)
+}
+
+func count(n int, one, many string) string {
+	if n > 1 {
+		return strconv.Itoa(n) + " " + many
+	}
+	return strconv.Itoa(n) + " " + one
+}
+
+// sevToken : le jeton de couleur d'une gravité (theme-atlas.md § 2).
+func sevToken(sev string) string {
+	switch sev {
+	case osv.Critical:
+		return "rose"
+	case osv.High:
+		return "orange"
+	case osv.Medium:
+		return "gold"
+	case osv.Low:
+		return "sage"
+	}
+	return "stone"
+}
+
+// dayLabel : « Aujourd'hui », « Hier » ou « Lundi 14 décembre ».
 func dayLabel(t time.Time) string {
 	today := startOfDay(time.Now())
 	switch d := startOfDay(t); {
@@ -172,6 +203,15 @@ func dayLabel(t time.Time) string {
 	default:
 		return frWeekdays[d.Weekday()] + " " + strconv.Itoa(d.Day()) + " " + frMonths[d.Month()-1]
 	}
+}
+
+// shortDay : « 17 nov. », le repère de gauche de la frise.
+func shortDay(t time.Time) string {
+	m := []rune(frMonths[t.Month()-1])
+	if len(m) > 4 {
+		return strconv.Itoa(t.Day()) + " " + string(m[:3]) + "."
+	}
+	return strconv.Itoa(t.Day()) + " " + string(m)
 }
 
 var (

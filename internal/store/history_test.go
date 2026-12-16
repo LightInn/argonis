@@ -169,3 +169,25 @@ func TestHistoryIncludesTriage(t *testing.T) {
 		t.Fatalf("décision : %+v", evs)
 	}
 }
+
+func TestHistoryUntilAndNewSeverity(t *testing.T) {
+	h := newHist(t)
+	h.app("app", tarOld)
+	h.record()
+	h.app("app", tarOld, openssl)
+	h.record()
+	now := time.Now()
+	evs, _, err := h.st.History(h.ctx, HistoryFilter{Since: now.Add(-time.Hour), Until: now.Add(time.Hour)})
+	must(t, err)
+	if len(evs) != 1 || evs[0].VulnID != "CVE-B" {
+		t.Fatalf("dans la fenêtre : %+v", evs)
+	}
+	if evs, _, _ = h.st.History(h.ctx, HistoryFilter{Until: now.Add(-time.Hour)}); len(evs) != 0 {
+		t.Fatalf("avant la fenêtre : %+v", evs)
+	}
+	st, err := h.st.HistoryStats(h.ctx, 7, time.Local)
+	must(t, err)
+	if d := st.Days[len(st.Days)-1]; d.New != 1 || d.NewSeverity != "CRITICAL" {
+		t.Errorf("aujourd'hui : %+v", d)
+	}
+}

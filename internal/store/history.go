@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/relevance"
 )
 
@@ -327,8 +328,9 @@ func (e HistoryEvent) Open() time.Duration {
 // HistoryFilter restreint le journal.
 type HistoryFilter struct {
 	Since    time.Time
-	Kind     string // "", "resolved" (toutes les disparitions), "new", "triage" ou un genre précis
-	Noise    bool   // bruit compris (par défaut : pertinentes seulement ; les décisions toujours)
+	Until    time.Time // exclu (zéro : jusqu'à maintenant)
+	Kind     string    // "", "resolved" (toutes les disparitions), "new", "triage" ou un genre précis
+	Noise    bool      // bruit compris (par défaut : pertinentes seulement ; les décisions toujours)
 	TargetID string
 	Offset   int
 	Limit    int
@@ -341,9 +343,12 @@ func (s *Store) History(ctx context.Context, f HistoryFilter) ([]HistoryEvent, b
 	if limit <= 0 {
 		limit = 100
 	}
-	since := ""
+	since, until := "", "9999"
 	if !f.Since.IsZero() {
 		since = f.Since.UTC().Format(time.RFC3339)
+	}
+	if !f.Until.IsZero() {
+		until = f.Until.UTC().Format(time.RFC3339)
 	}
 	var kinds []string
 	switch f.Kind {
@@ -359,11 +364,11 @@ func (s *Store) History(ctx context.Context, f HistoryFilter) ([]HistoryEvent, b
 	var args []any
 	if len(kinds) > 0 {
 		cond := `SELECT at, kind, target_id, target_name, project, vuln_id, package, version, to_version, severity, priority, relevance, kev, opened_at, '' AS status, '' AS note
-			FROM history_events WHERE kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `) AND at >= ?`
+			FROM history_events WHERE kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `) AND at >= ? AND at < ?`
 		for _, k := range kinds {
 			args = append(args, k)
 		}
-		args = append(args, since)
+		args = append(args, since, until)
 		if !f.Noise {
 			cond += ` AND relevance = ?`
 			args = append(args, relevance.Relevant)
@@ -376,8 +381,8 @@ func (s *Store) History(ctx context.Context, f HistoryFilter) ([]HistoryEvent, b
 	}
 	if f.Kind == "" || f.Kind == EventTriage {
 		cond := `SELECT l.at, 'triage', l.target_id, COALESCE(NULLIF(t.coolify_name, ''), t.name, l.target_id), COALESCE(t.project, ''), l.vuln_id, '', '', '', '', 0, '', 0, '', l.status, l.note
-			FROM triage_log l LEFT JOIN targets t ON t.id = l.target_id WHERE l.at >= ?`
-		args = append(args, since)
+			FROM triage_log l LEFT JOIN targets t ON t.id = l.target_id WHERE l.at >= ? AND l.at < ?`
+		args = append(args, since, until)
 		if f.TargetID != "" {
 			cond += ` AND l.target_id = ?`
 			args = append(args, f.TargetID)
@@ -406,12 +411,13 @@ func (s *Store) History(ctx context.Context, f HistoryFilter) ([]HistoryEvent, b
 
 // HistoryDay résume une journée.
 type HistoryDay struct {
-	Day      time.Time
-	New      int // failles pertinentes apparues
-	Resolved int // failles pertinentes disparues
-	Triaged  int // décisions de suivi
-	Open     int // failles pertinentes ouvertes en fin de journée (-1 : inconnu)
-	Urgent   int
+	Day         time.Time
+	New         int    // failles pertinentes apparues
+	NewSeverity string // la gravité la plus haute parmi elles
+	Resolved    int    // failles pertinentes disparues
+	Triaged     int    // décisions de suivi
+	Open        int    // failles pertinentes ouvertes en fin de journée (-1 : inconnu)
+	Urgent      int
 }
 
 // HistoryTotals compte les événements d'une période.
@@ -469,11 +475,11 @@ func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) 
 	}
 	fromS := from.UTC().Format(time.RFC3339)
 	var ages []time.Duration
-	if err := s.each(ctx, `SELECT at, kind, opened_at, priority, kev FROM history_events WHERE relevance = ? AND at >= ?`, func(r *sql.Rows) error {
-		var at, kind, opened string
+	if err := s.each(ctx, `SELECT at, kind, opened_at, priority, kev, severity FROM history_events WHERE relevance = ? AND at >= ?`, func(r *sql.Rows) error {
+		var at, kind, opened, sev string
 		var prio int
 		var kev bool
-		if err := r.Scan(&at, &kind, &opened, &prio, &kev); err != nil {
+		if err := r.Scan(&at, &kind, &opened, &prio, &kev, &sev); err != nil {
 			return err
 		}
 		t := ParseTime(at).In(loc)
@@ -482,7 +488,11 @@ func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) 
 		case kind == EventNew:
 			add(t, func(x *HistoryTotals) { x.New++ })
 			if inRange {
-				st.Days[i].New++
+				d := &st.Days[i]
+				d.New++
+				if d.NewSeverity == "" || osv.SeverityRank(sev) < osv.SeverityRank(d.NewSeverity) {
+					d.NewSeverity = sev
+				}
 			}
 		case Resolves(kind):
 			add(t, func(x *HistoryTotals) {

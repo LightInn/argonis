@@ -4,72 +4,63 @@
 {{if .Stats.Since.IsZero}}
 <p class="empty">Le suivi commence à la prochaine analyse complète : Argonis retiendra alors les failles présentes, puis notera à chaque analyse celles qui disparaissent et celles qui arrivent.</p>
 {{else}}
-<p class="muted">Ce qui a changé d'une analyse à l'autre : failles corrigées, apparues, décisions de suivi. Suivi depuis le {{date .Stats.Since}}. Les compteurs ne prennent que les failles pertinentes.</p>
-
-<div class="counts history-counts">
-  <a class="count{{if .Stats.Urgent}} hot{{end}}" href="/failles"><b>{{.Stats.Open}}</b><span>à traiter, dont {{.Stats.Urgent}} urgente{{if gt .Stats.Urgent 1}}s{{end}}</span></a>
-  <a class="count fixable" href="/historique?kind=resolved&amp;period=1"><b>{{.Stats.Today.Resolved}}</b><span>traitées aujourd'hui</span></a>
-  <a class="count fixable" href="/historique?kind=resolved&amp;period=7"><b>{{.Stats.Week.Resolved}}</b><span>traitées en 7 jours</span></a>
-  <a class="count" href="/historique?kind=new&amp;period=1"><b>{{.Stats.Today.New}}</b><span>nouvelles aujourd'hui</span></a>
-  <a class="count" href="/historique?kind=new&amp;period=7"><b>{{.Stats.Week.New}}</b><span>nouvelles en 7 jours</span></a>
-  <a class="count" href="/historique?kind=triage&amp;period=7"><b>{{.Stats.Week.Triaged}}</b><span>décisions en 7 jours</span></a>
-</div>
-<dl class="facts small">
-  <dt>30 derniers jours</dt><dd>{{.Stats.Month.Resolved}} traitée{{if gt .Stats.Month.Resolved 1}}s{{end}} ({{.Stats.Month.Fixed}} par mise à jour, {{.Stats.Month.Gone}} avec la cible retirée{{if .Stats.Month.Urgent}}, dont {{.Stats.Month.Urgent}} urgente{{if gt .Stats.Month.Urgent 1}}s{{end}} ou exploitée{{if gt .Stats.Month.Urgent 1}}s{{end}}{{end}}) · {{.Stats.Month.New}} nouvelle{{if gt .Stats.Month.New 1}}s{{end}} · {{.Stats.Month.Triaged}} décision{{if gt .Stats.Month.Triaged 1}}s{{end}}</dd>
-  <dt>Bilan de la semaine</dt><dd>{{$net := sub .Stats.Week.Resolved .Stats.Week.New}}{{if gt $net 0}}<span class="good">{{$net}} de moins</span>{{else if lt $net 0}}<span class="err-text">{{sub 0 $net}} de plus</span>{{else}}autant de traitées que de nouvelles{{end}}{{if .Stats.OpenedThisWeek}} · {{.Stats.OpenedThisWeek}} apparue{{if gt .Stats.OpenedThisWeek 1}}s{{end}} cette semaine sont encore ouvertes{{end}}</dd>
-  <dt>Délai médian de correction</dt><dd>{{days .Stats.MedianFixAge}}{{if .Stats.ResolvedAllTime}} · {{.Stats.ResolvedAllTime}} traitée{{if gt .Stats.ResolvedAllTime 1}}s{{end}} depuis le début du suivi{{end}}</dd>
-</dl>
-
-<section id="chart">
-<h2>30 derniers jours</h2>
-{{with .Chart}}<figure class="history-chart">
-<svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="Failles traitées et apparues par jour, et failles ouvertes">
-  <line class="axis" x1="0" y1="{{.Base}}" x2="{{.W}}" y2="{{.Base}}"/>
-  {{range .Bars}}<g><title>{{dayLabel .Day}} : {{.Res}} traitée(s), {{.New}} nouvelle(s){{if .Triaged}}, {{.Triaged}} décision(s){{end}}{{if .HasOpenData}} · {{.Open}} ouvertes{{end}}</title>
-    <rect class="hit" x="{{.X}}" y="0" width="{{.W}}" height="{{$.Chart.H}}"/>
-    {{if .ResH}}<rect class="res" x="{{.X}}" y="{{.ResY}}" width="{{.W}}" height="{{.ResH}}"/>{{end}}
-    {{if .NewH}}<rect class="new" x="{{.X}}" y="{{.NewY}}" width="{{.W}}" height="{{.NewH}}"/>{{end}}</g>
-  {{end}}{{if .Line}}<polyline class="open" points="{{.Line}}"/>{{end}}
-</svg>
-<figcaption class="small muted"><span class="key key-res"></span>traitées (vers le haut) <span class="key key-new"></span>nouvelles (vers le bas) <span class="key key-open"></span>ouvertes (jusqu'à {{.MaxOpen}})</figcaption>
-</figure>{{end}}
+{{$w := .Stats.Week}}{{$net := sub $w.Resolved $w.New}}
+<section class="atlas history-atlas">
+  <div class="frieze">
+    <canvas class="meta-frieze" data-meta="{{.Frieze}}" aria-label="Les 30 derniers jours : failles traitées vers le haut, nouvelles vers le bas. Cliquez un jour pour son journal."></canvas>
+    <p class="legend"><i class="sw sw-res"></i>traitées <i class="sw s4"></i><i class="sw s3"></i><i class="sw s2"></i>nouvelles, à la couleur de la plus grave</p>
+  </div>
+  <div class="atlas-text">
+    <h3>7 derniers jours</h3>
+    <p class="lede"><b>{{count $w.Resolved "faille traitée" "failles traitées"}}</b>, {{count $w.New "nouvelle" "nouvelles"}} :
+      {{if gt $net 0}}<span class="ok-text">{{$net}} de moins</span>{{else if lt $net 0}}<span class="err-text">{{sub 0 $net}} de plus</span>{{else}}autant qu'avant{{end}}.</p>
+    <p class="muted">{{if .Stats.OpenedThisWeek}}{{count .Stats.OpenedThisWeek "apparue cette semaine est encore ouverte" "apparues cette semaine sont encore ouvertes"}}. {{end}}Sur 30 jours : {{count .Stats.Month.Resolved "traitée" "traitées"}}, dont {{.Stats.Month.Fixed}} par une mise à jour et {{.Stats.Month.Gone}} avec la cible retirée ; {{count .Stats.Month.New "nouvelle" "nouvelles"}}.</p>
+    <p class="muted small">Suivi depuis le {{date .Stats.Since}}. Seules les failles pertinentes comptent.</p>
+  </div>
 </section>
+
+<div class="kpis history-kpis">
+  <a class="kpi{{if .Stats.Urgent}} hot{{end}}" href="/failles"><b>{{.Stats.Open}}</b><span>à traiter{{if .Stats.Urgent}}, dont {{.Stats.Urgent}} {{plural .Stats.Urgent "urgente" "urgentes"}}{{end}}</span></a>
+  <a class="kpi done" href="{{.With "day" (today)}}"><b>{{.Stats.Today.Resolved}}</b><span>traitées aujourd'hui</span></a>
+  <a class="kpi" href="{{.With "day" (today)}}"><b>{{.Stats.Today.New}}</b><span>nouvelles aujourd'hui</span></a>
+  <div class="kpi"><b>{{days .Stats.MedianFixAge}}</b><span>délai médian de correction{{if .Stats.ResolvedAllTime}}, sur {{.Stats.ResolvedAllTime}}{{end}}</span></div>
+</div>
 {{end}}
 
 <section id="journal">
 <h2>Journal</h2>
-<form class="filters" method="get" action="/historique">
-  <label>Afficher <select name="kind">
-    <option value=""{{if eq .Kind ""}} selected{{end}}>tout</option>
-    <option value="resolved"{{if eq .Kind "resolved"}} selected{{end}}>traitées</option>
-    <option value="new"{{if eq .Kind "new"}} selected{{end}}>nouvelles</option>
-    <option value="triage"{{if eq .Kind "triage"}} selected{{end}}>décisions</option>
-  </select></label>
-  <label>Période <select name="period">
-    <option value="1"{{if eq .Period "1"}} selected{{end}}>aujourd'hui</option>
-    <option value="7"{{if eq .Period "7"}} selected{{end}}>7 jours</option>
-    <option value="30"{{if eq .Period "30"}} selected{{end}}>30 jours</option>
-    <option value="all"{{if eq .Period "all"}} selected{{end}}>tout</option>
-  </select></label>
-  <label><input type="checkbox" name="noise" value="1"{{if .Noise}} checked{{end}}> bruit compris</label>
-  {{if .Target}}<input type="hidden" name="target" value="{{.Target}}"><span class="small">cible <code>{{.Target}}</code> · <a href="/historique?kind={{.Kind}}&amp;period={{.Period}}">toutes</a></span>{{end}}
-  <button type="submit">Filtrer</button>
-</form>
-{{if .Groups}}{{range .Groups}}
-<h3 class="history-day">{{dayLabel .Day}}{{if or .Fixed .New}} <span class="muted small">· {{if .Fixed}}{{.Fixed}} traitée{{if gt .Fixed 1}}s{{end}}{{end}}{{if and .Fixed .New}}, {{end}}{{if .New}}{{.New}} nouvelle{{if gt .New 1}}s{{end}}{{end}}</span>{{end}}</h3>
-<table class="targets history"><tbody>
-{{range .Events}}<tr class="ev-{{.Kind}}">
-  <td class="small muted when">{{(.At.Local).Format "15:04"}}</td>
-  <td><span class="ev ev-{{.Kind}}">{{if eq .Kind "triage"}}{{statusLabel .Status}}{{else}}{{.Label}}{{end}}</span></td>
-  <td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{if .Severity}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}} <span class="tag tag-kev">exploitée</span>{{end}}
-    {{if .Note}}<div class="muted small note">{{.Note}}</div>{{end}}</td>
-  <td>{{if .Package}}<code>{{.Package}}</code> {{.Version}}{{if .ToVersion}} → <b>{{.ToVersion}}</b>{{end}}{{end}}</td>
-  <td><a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a>{{if .Project}} <span class="muted small">{{.Project}}</span>{{end}}</td>
-  <td class="small muted">{{if .Resolves}}{{if .Open}}ouverte {{days .Open}}{{end}}{{end}}</td>
-</tr>{{end}}
-</tbody></table>
-{{end}}
-{{if .More}}<p><a href="{{.More}}">Plus ancien →</a></p>{{end}}
-{{else}}<p class="empty">Rien sur cette période{{if not .Noise}} parmi les failles pertinentes (cochez « bruit compris » pour tout voir){{end}}.</p>{{end}}
+<div class="filters">
+  <nav class="seg" aria-label="Genre">
+    <a href="{{.With "kind" ""}}"{{if eq .Kind ""}} class="on" aria-current="true"{{end}}>Tout</a>
+    <a href="{{.With "kind" "resolved"}}"{{if eq .Kind "resolved"}} class="on" aria-current="true"{{end}}>Traitées</a>
+    <a href="{{.With "kind" "new"}}"{{if eq .Kind "new"}} class="on" aria-current="true"{{end}}>Nouvelles</a>
+    <a href="{{.With "kind" "triage"}}"{{if eq .Kind "triage"}} class="on" aria-current="true"{{end}}>Décisions</a>
+  </nav>
+  <nav class="seg" aria-label="Période">
+    {{range $p := periods}}<a href="{{$.With "period" $p.Value}}"{{if eq $.Period $p.Value}} class="on" aria-current="true"{{end}}>{{$p.Label}}</a>{{end}}
+  </nav>
+  {{if not .Day.IsZero}}<span class="chip">{{dayLabel .Day}} <a href="{{.With "period" "7"}}" aria-label="Revenir aux 7 derniers jours">×</a></span>{{end}}
+  {{if .Target}}<span class="chip">cible <code>{{.Target}}</code> <a href="{{.With "target" ""}}" aria-label="Toutes les cibles">×</a></span>{{end}}
+  <a class="switch{{if .Noise}} on{{end}}" role="switch" aria-checked="{{if .Noise}}true{{else}}false{{end}}" href="{{if .Noise}}{{.With "noise" ""}}{{else}}{{.With "noise" "1"}}{{end}}" title="Montrer aussi les failles probablement hors d'atteinte ou non utilisées"><i></i>bruit compris</a>
+</div>
+{{if .Groups}}
+<table class="history">
+  <thead><tr><th>Heure</th><th>Évènement</th><th>Faille</th><th>Paquet</th><th>Cible</th><th>Ouverte</th></tr></thead>
+  {{range .Groups}}<tbody>
+  <tr class="day-row"><th colspan="6">{{dayLabel .Day}}{{if or .Fixed .New}}<span>{{if .Fixed}}{{count .Fixed "traitée" "traitées"}}{{end}}{{if and .Fixed .New}} · {{end}}{{if .New}}{{count .New "nouvelle" "nouvelles"}}{{end}}</span>{{end}}</th></tr>
+  {{range .Events}}<tr>
+    <td class="mono muted when">{{(.At.Local).Format "15:04"}}</td>
+    <td><span class="ev ev-{{.Kind}}">{{if eq .Kind "triage"}}{{statusLabel .Status}}{{else}}{{.Label}}{{end}}</span></td>
+    <td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>
+      <div class="tags">{{if .Severity}}<span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}}<span class="tag tag-kev">exploitée</span>{{end}}</div>
+      {{if .Note}}<div class="muted small note">{{.Note}}</div>{{end}}</td>
+    <td>{{if .Package}}<code>{{.Package}}</code><div class="mono small muted">{{.Version}}{{if .ToVersion}} → <span class="fix">{{.ToVersion}}</span>{{end}}</div>{{end}}</td>
+    <td><a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a>{{if .Project}}<div class="muted small">{{.Project}}</div>{{end}}</td>
+    <td class="mono small muted">{{if .Resolves}}{{if .Open}}{{days .Open}}{{end}}{{end}}</td>
+  </tr>{{end}}
+  </tbody>{{end}}
+</table>
+{{if .More}}<p><a class="btn secondary" href="{{.More}}">Plus ancien</a></p>{{end}}
+{{else}}<p class="empty">Rien sur cette période{{if not .Noise}} parmi les failles pertinentes (activez « bruit compris » pour tout voir){{end}}.</p>{{end}}
 </section>
 {{end}}

@@ -193,6 +193,7 @@ func reloader(base config.Config, st *store.Store, c *collector.Collector) func(
 		c.OSV = osv.NewClient(cfg.OSVURL)
 		c.Coolify = coolifyClient(cfg)
 		c.Sources = machineSources(cfg)
+		c.OwnImages = splitList(cfg.OwnImages)
 		c.KEV, c.EPSS = cfg.KEVURL != "off", cfg.EPSSURL != "off"
 		c.Intel = nil
 		if c.KEV || c.EPSS {

@@ -175,3 +175,33 @@ func notifyParse(s string) (int, error) {
 	}
 	return n, nil
 }
+
+func TestEffectiveOwnImages(t *testing.T) {
+	b := config.Config{OwnImages: "ghcr.io/moi/*"}
+	v := Values{"origin.own_images": "harbor.tools.rhzmatik.com/library/*\n\n  \nharbor.tools.rhzmatik.com/library/*\n"}
+	got, err := Effective(b, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pats := strings.FieldsFunc(got.OwnImages, func(r rune) bool { return r == ',' || r == ';' || r == '\n' || r == ' ' })
+	want := []string{"ghcr.io/moi/*", "harbor.tools.rhzmatik.com/library/*"}
+	if strings.Join(pats, "|") != strings.Join(want, "|") {
+		t.Fatalf("motifs = %v, attendu %v", pats, want)
+	}
+	if valueOf("origin.own_images", got) != "ghcr.io/moi/*\nharbor.tools.rhzmatik.com/library/*" {
+		t.Fatalf("valueOf = %q", valueOf("origin.own_images", got))
+	}
+	if _, ok := Lookup("origin.own_images"); !ok {
+		t.Fatal("réglage absent de Fields")
+	}
+}
+
+func TestEffectiveOwnImagesEmptyKeepsEnvironment(t *testing.T) {
+	got, err := Effective(config.Config{OwnImages: "ghcr.io/moi/*"}, Values{"origin.own_images": "  \n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OwnImages != "ghcr.io/moi/*" {
+		t.Fatalf("un réglage vide ne doit rien ajouter (motif vide = tout développé) : %q", got.OwnImages)
+	}
+}

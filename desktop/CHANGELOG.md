@@ -9,6 +9,14 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [0.6.0] - 2026-12-16
+
+### Added
+
 - **Assistant IA :** `argonis_settings_update` modifie les réglages du serveur (dépôts, jeton GitHub, fréquences…) et peut lancer le test du connecteur de dépôts. Le serveur valide avant d'écrire et un jeton n'est jamais renvoyé.
 
 ### Changed
@@ -76,7 +84,8 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ### Fixed
 - **Application :** les réglages sont écrits d'un bloc et survivent à un fichier abîmé ; un plantage laisse `crash.log` dans le dossier de configuration.
 
-[Unreleased]: https://github.com/LightInn/argonis/compare/desktop-v0.5.0...HEAD
+[Unreleased]: https://github.com/LightInn/argonis/compare/desktop-v0.6.0...HEAD
+[0.6.0]: https://github.com/LightInn/argonis/compare/desktop-v0.5.0...desktop-v0.6.0
 [0.5.0]: https://github.com/LightInn/argonis/compare/desktop-v0.4.0...desktop-v0.5.0
 [0.4.0]: https://github.com/LightInn/argonis/compare/desktop-v0.3.0...desktop-v0.4.0
 [0.3.0]: https://github.com/LightInn/argonis/compare/desktop-v0.2.0...desktop-v0.3.0

@@ -8,6 +8,14 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
+
+### Changed
+
+### Fixed
+
+## [0.7.0] - 2026-12-16
+
+### Added
 - **Historique :** un nouvel onglet, comme celui du dashboard : la frise des 30 derniers jours (failles traitées vers le haut, nouvelles vers le bas, à la couleur de la plus grave ; un clic ouvre le journal du jour), le bilan de la semaine, les failles à traiter, le délai médian de correction, puis le journal jour par jour (corrigées avec la version installée, apparues, cibles retirées, décisions et leur justification), filtrable par genre, période, cible et bruit. Demande un serveur Argonis récent.
 - **Assistant IA :** l'outil `argonis_history` répond à « qu'est-ce qui a été corrigé cette semaine ? » ou « qu'est-ce qui est arrivé hier ? ».
 
@@ -95,7 +103,8 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ### Fixed
 - **Application :** les réglages sont écrits d'un bloc et survivent à un fichier abîmé ; un plantage laisse `crash.log` dans le dossier de configuration.
 
-[Unreleased]: https://github.com/LightInn/argonis/compare/desktop-v0.6.1...HEAD
+[Unreleased]: https://github.com/LightInn/argonis/compare/desktop-v0.7.0...HEAD
+[0.7.0]: https://github.com/LightInn/argonis/compare/desktop-v0.6.1...desktop-v0.7.0
 [0.6.1]: https://github.com/LightInn/argonis/compare/desktop-v0.6.0...desktop-v0.6.1
 [0.6.0]: https://github.com/LightInn/argonis/compare/desktop-v0.5.0...desktop-v0.6.0
 [0.5.0]: https://github.com/LightInn/argonis/compare/desktop-v0.4.0...desktop-v0.5.0

@@ -51,6 +51,9 @@ type Client struct {
 	IgnoreNamespaces []string
 	// Arch : architecture des images téléchargées (défaut : celle de ce processus).
 	Arch string
+	// RegistriesFile : registries.yaml de k3s, source d'identifiants de registre
+	// (défaut : DefaultRegistriesFile).
+	RegistriesFile string
 
 	mu     sync.Mutex
 	pulls  map[string]pull // imageID → comment la télécharger
@@ -513,6 +516,9 @@ func (c *Client) SaveImage(ctx context.Context, imageID, dir string) (string, er
 		err = terr
 	}
 	if err != nil {
+		if denied(err) {
+			return "", fmt.Errorf("refus d'accès de %s : aucun identifiant accepté (imagePullSecrets, registries.yaml de k3s ou ~/.docker/config.json) pour %s : %w", registryOf(p.ref), p.ref, err)
+		}
 		return "", fmt.Errorf("téléchargement de %s : %w", p.ref, err)
 	}
 	f, err := os.CreateTemp(dir, "kube-*.tar")
@@ -537,7 +543,27 @@ func (c *Client) keychain(ctx context.Context, p pull) authn.Keychain {
 			kcs = append(kcs, kc)
 		}
 	}
-	return authn.NewMultiKeychain(append(kcs, authn.DefaultKeychain)...)
+	path := c.RegistriesFile
+	if path == "" {
+		path = DefaultRegistriesFile
+	}
+	// Ordre : secrets du pod, identifiants vus sur d'autres pods, registries.yaml de k3s,
+	// puis l'environnement (~/.docker/config.json).
+	kcs = append(kcs, learned, RegistriesKeychain(path), authn.DefaultKeychain)
+	return authn.NewMultiKeychain(kcs...)
+}
+
+// registryOf donne l'hôte du registre d'une référence d'image.
+func registryOf(ref string) string {
+	if r, err := name.ParseReference(ref); err == nil {
+		return r.Context().RegistryStr()
+	}
+	return ref
+}
+
+func denied(err error) bool {
+	var te *transport.Error
+	return errors.As(err, &te) && (te.StatusCode == http.StatusUnauthorized || te.StatusCode == http.StatusForbidden)
 }
 
 type dockerConfig struct {

@@ -47,6 +47,21 @@ func pushTag(t *testing.T, ref string) {
 	}
 }
 
+func pushTagAuth(t *testing.T, ref, user, pw string) {
+	t.Helper()
+	img, err := random.Image(64, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, err := name.NewTag(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remote.Write(tag, img, remote.WithAuth(&authn.Basic{Username: user, Password: pw})); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func clientWith(p pull) *Client {
 	return &Client{Arch: "amd64", pulls: map[string]pull{"sha256:gone": p}, secret: map[string]authn.Keychain{}}
 }

@@ -128,6 +128,93 @@ func (c *Client) ReadFile(ctx context.Context, in Instance, path string) ([]byte
 	return raw, err
 }
 
+// FileStat décrit un fichier d'une instance sans le lire. Size vaut -1 quand Incus ne la donne pas.
+type FileStat struct {
+	Size    int64
+	ModTime time.Time
+	Type    string // file, directory, symlink
+}
+
+// ErrTooLarge : le fichier dépasse la taille qu'on accepte de lire.
+var ErrTooLarge = fmt.Errorf("fichier trop gros")
+
+func (c *Client) filesRequest(ctx context.Context, method string, in Instance, path string) (*http.Response, error) {
+	project := in.Project
+	if project == "" {
+		project = "default"
+	}
+	q := url.Values{"path": {path}, "project": {project}}
+	req, err := http.NewRequestWithContext(ctx, method, "http://incus/1.0/instances/"+url.PathEscape(in.Name)+"/files?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		resp.Body.Close()
+		return nil, ErrNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("incus fichiers %s : HTTP %d", path, resp.StatusCode)
+	}
+	return resp, nil
+}
+
+// StatFile lit les en-têtes d'un fichier (HEAD) : date, type et, si Incus la donne, taille.
+func (c *Client) StatFile(ctx context.Context, in Instance, path string) (FileStat, error) {
+	resp, err := c.filesRequest(ctx, http.MethodHead, in, path)
+	if err != nil {
+		return FileStat{}, err
+	}
+	resp.Body.Close()
+	st := FileStat{Size: -1, Type: resp.Header.Get("X-Incus-Type")}
+	if resp.ContentLength >= 0 {
+		st.Size = resp.ContentLength
+	}
+	if t, err := time.Parse(time.RFC3339, resp.Header.Get("X-Incus-Modified")); err == nil {
+		st.ModTime = t
+	}
+	return st, nil
+}
+
+// ListDir liste les noms d'un dossier de l'instance, un seul niveau, triés.
+func (c *Client) ListDir(ctx context.Context, in Instance, path string) ([]string, error) {
+	resp, err := c.filesRequest(ctx, http.MethodGet, in, path)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Metadata []string `json:"metadata"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("liste de %s : %w", path, err)
+	}
+	sort.Strings(out.Metadata)
+	return out.Metadata, nil
+}
+
+// ReadFileMax lit au plus max octets : au-delà de max+1 octets la connexion est coupée et
+// ErrTooLarge rendu, sans jamais charger le fichier entier.
+func (c *Client) ReadFileMax(ctx context.Context, in Instance, path string, max int64) ([]byte, error) {
+	resp, err := c.filesRequest(ctx, http.MethodGet, in, path)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, ErrTooLarge
+	}
+	return b, nil
+}
+
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any, raw *[]byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://incus"+path+"?"+q.Encode(), nil)
 	if err != nil {

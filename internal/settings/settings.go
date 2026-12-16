@@ -98,8 +98,8 @@ var Fields = []Field{
 
 	{Key: "origin.own_images", Group: GroupScan, Label: "Images développées par vous", Kind: List, Example: "harbor.exemple.fr/calebasse/*",
 		Help: "Un motif par ligne (harbor.exemple.fr/calebasse/*). Les images d'un registre privé sont déjà comptées comme les vôtres, sauf celles des projets de cache ou de miroir (proxy, library, mirror…) : ce réglage ajoute celles que cette règle manque, par exemple le projet library de Harbor quand il contient vos images. ARGONIS_OWN_IMAGES est conservé."},
-	{Key: "host.update_commands", Group: GroupScan, Label: "Mise à jour des machines (commandes)", Kind: List, Example: "infra=./cli.sh host upgrade",
-		Help: "Une ligne par machine : nom=commande (ex. infra=./cli.sh host upgrade). * vaut pour toutes. Sert quand vos machines se mettent à jour par Ansible, Terraform ou un script plutôt que par apt à la main."},
+	{Key: "host.update_commands", Group: GroupScan, Label: "Mise à jour des machines (commandes)", Kind: List, Example: "infra=./cli.sh update host",
+		Help: "Une ligne par machine : nom=commande (ex. infra=./cli.sh update host). * vaut pour toutes. Sert quand vos machines se mettent à jour par Ansible, Terraform ou un script plutôt que par apt à la main."},
 	{Key: "intrusion.interval", Group: GroupScan, Label: "Contrôle d'intrusion : fréquence", Kind: Text,
 		Help: "Par exemple 24h (au moins 1h), ou off pour le couper. Le contrôle cherche des signes d'intrusion sur chaque machine ; il est lent et sobre par conception : un fichier à la fois, à priorité minimale, sans parcourir les disques."},
 	{Key: "intrusion.hour", Group: GroupScan, Label: "Contrôle d'intrusion : heure de lancement", Kind: Text,

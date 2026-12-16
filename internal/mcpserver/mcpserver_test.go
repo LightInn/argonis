@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -80,7 +81,7 @@ func TestTools(t *testing.T) {
 	cs := connect(t, st)
 
 	tools, err := cs.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 5 {
+	if err != nil || len(tools.Tools) != 6 {
 		t.Fatalf("outils : %v %v", tools, err)
 	}
 	for _, tl := range tools.Tools {
@@ -151,5 +152,56 @@ func TestReadOnly(t *testing.T) {
 	}
 	if _, err := store.OpenReadOnly(filepath.Join(t.TempDir(), "absente.db")); err == nil {
 		t.Error("base absente acceptée")
+	}
+}
+
+func TestMCPIntrusionReadOnlyAndOutput(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "a.db")
+	w, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
+	if _, err := w.RecordIntrusion(ctx, "vps1.vm", map[string]bool{"comptes": true}, []store.IntrusionObs{
+		{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor (UID 0)"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SaveIntrusionRun(ctx, store.IntrusionRun{Node: "vps1.vm", StartedAt: at, FinishedAt: at.Add(time.Second), OK: true, Files: 3}); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	st, err := store.OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cs := connect(t, st)
+
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, tl := range tools.Tools {
+		if strings.Contains(tl.Name, "intrusion") {
+			n++
+			if tl.Annotations == nil || !tl.Annotations.ReadOnlyHint {
+				t.Errorf("%s doit être en lecture seule", tl.Name)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d outils d'intrusion : valider ou trier est un geste humain, pas un outil", n)
+	}
+	var out remote.IntrusionReport
+	call(t, cs, "argonis_intrusion", nil, &out)
+	if len(out.Nodes) != 1 || out.Nodes[0].Node != "vps1.vm" || out.Nodes[0].LastRun == nil || out.Nodes[0].LastRun.Files != 3 ||
+		len(out.Signals) != 1 || out.Signals[0].Key != "uid0:toor" {
+		t.Fatalf("rapport = %+v", out)
+	}
+	call(t, cs, "argonis_intrusion", map[string]any{"node": "autre"}, &out)
+	if len(out.Signals) != 0 {
+		t.Fatalf("filtre par machine : %+v", out)
 	}
 }

@@ -36,6 +36,7 @@ type Config struct {
 	IncusProject  string        // ARGONIS_INCUS_PROJECT (défaut : tous les projets Incus)
 	Kubernetes    bool          // ARGONIS_KUBERNETES : inventaire d'un cluster (auto : détecté dans un pod)
 	KubeIgnoreNS  string        // ARGONIS_KUBE_IGNORE_NAMESPACES : espaces de noms laissés de côté (liste)
+	HostCommands  string        // réglage host.update_commands : « cible=commande » par ligne (pas d'environnement)
 	OwnImages     string        // ARGONIS_OWN_IMAGES : motifs des images que vous développez (liste)
 	SelfUpdate    bool          // ARGONIS_SELF_UPDATE : `argonis update` et bouton du dashboard (faux sous Kubernetes)
 	BumpRepos     string        // ARGONIS_BUMP_REPOS : dépôts d'infrastructure à surveiller (nom=url@branche,…)

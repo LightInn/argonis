@@ -205,3 +205,43 @@ func TestEffectiveOwnImagesEmptyKeepsEnvironment(t *testing.T) {
 		t.Fatalf("un réglage vide ne doit rien ajouter (motif vide = tout développé) : %q", got.OwnImages)
 	}
 }
+
+// Le dashboard lit un instantané en cache : enregistrer la commande d'un hôte doit
+// se voir tout de suite dans l'action, pas au prochain inventaire.
+func TestApplyHostCommandsInvalidatesActions(t *testing.T) {
+	st, ctx := open(t), context.Background()
+	st.EnableReadCache(time.Hour, 1)
+	if err := st.ReplacePackages(ctx, "host:vps1", []store.Pkg{{Ecosystem: "Ubuntu:24.04", Name: "sudo", Version: "1.9"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/host", Kind: "host", Name: "vps1", Source: "host:vps1"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertVuln(ctx, store.Vuln{ID: "USN-sudo", Severity: "HIGH", Score: 7.8}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Ubuntu:24.04", Name: "sudo", Version: "1.9"}, []store.PkgVuln{{VulnID: "USN-sudo", Fixed: "1.9.1"}}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := func() string {
+		plan, err := st.Actions(ctx, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range plan.Actions {
+			if a.Kind == store.ActHost {
+				return a.Command
+			}
+		}
+		return ""
+	}
+	if got := cmd(); !strings.Contains(got, "apt") {
+		t.Fatalf("avant réglage : %q", got)
+	}
+	if _, err := Apply(ctx, st, base, Change{Set: map[string]string{"host.update_commands": "vps1=./cli.sh host upgrade"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cmd(); got != "./cli.sh host upgrade" {
+		t.Fatalf("après réglage : %q (instantané périmé ?)", got)
+	}
+}

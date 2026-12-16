@@ -408,9 +408,42 @@ func (c *Collector) Match(ctx context.Context) error {
 	}
 	slices.Sort(stale)
 
-	parsed := map[string]*osvschema.Vulnerability{}
+	// Une fiche n'est gardée que le temps d'en tirer ce que le rattachement utilise : la
+	// version corrigée pour chaque paquet concerné, et si elle est retirée. Garder les
+	// fiches décodées (certaines pèsent plusieurs Mo, celles du noyau Linux par exemple)
+	// faisait grossir la mémoire de toutes les fiches de la base, jusqu'à l'OOM.
+	byVuln := map[string][]int{}
+	for i, refs := range results {
+		for _, r := range refs {
+			byVuln[r.ID] = append(byVuln[r.ID], i)
+		}
+	}
+	type pairKey struct {
+		pkg int
+		id  string
+	}
+	fixedOf := map[pairKey]string{}
+	withdrawn := map[string]bool{}
+	digested := map[string]bool{}
 	failed := map[string]error{}
 	var mu sync.Mutex
+	digest := func(id string, v *osvschema.Vulnerability) {
+		w := v.GetWithdrawn() != nil
+		fx := make([]string, len(byVuln[id]))
+		if !w {
+			for k, i := range byVuln[id] {
+				fx[k] = osv.FixedVersion(v, query[i])
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		digested[id] = true
+		withdrawn[id] = w
+		for k, i := range byVuln[id] {
+			fixedOf[pairKey{i, id}] = fx[k]
+		}
+	}
+
 	var done atomic.Int64
 	progress(ctx, PhaseVulns, "", 0, len(stale))
 	workers := c.Workers
@@ -425,13 +458,13 @@ func (c *Collector) Match(ctx context.Context) error {
 			defer wg.Done()
 			for id := range jobs {
 				v, err := c.download(ctx, id)
-				mu.Lock()
 				if err != nil {
+					mu.Lock()
 					failed[id] = err
+					mu.Unlock()
 				} else {
-					parsed[id] = v
+					digest(id, v)
 				}
-				mu.Unlock()
 				progress(ctx, PhaseVulns, "", int(done.Add(1)), len(stale))
 			}
 		}()
@@ -450,6 +483,27 @@ feed:
 		return ctx.Err()
 	}
 
+	// Fiches déjà à jour en base : relues une à une.
+	loadErr := map[string]error{}
+	for id := range byVuln {
+		if digested[id] || failed[id] != nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		sv, err := c.Store.GetVuln(ctx, id)
+		var v *osvschema.Vulnerability
+		if err == nil {
+			v, err = osv.ParseVuln([]byte(sv.Raw))
+		}
+		if err != nil {
+			loadErr[id] = fmt.Errorf("%s: %w", id, err)
+			continue
+		}
+		digest(id, v)
+	}
+
 	// Rattachement aux paquets. Un paquet dont une fiche manque garde ses anciennes
 	// failles plutôt que d'en perdre.
 	var firstErr error
@@ -459,7 +513,11 @@ feed:
 		var pvs []store.PkgVuln
 		complete := true
 		for _, r := range refs {
-			if err, bad := failed[r.ID]; bad {
+			err := failed[r.ID]
+			if err == nil {
+				err = loadErr[r.ID]
+			}
+			if err != nil {
 				complete = false
 				skipped[r.ID] = true
 				if firstErr == nil {
@@ -467,26 +525,10 @@ feed:
 				}
 				continue
 			}
-			v, ok := parsed[r.ID]
-			if !ok {
-				sv, err := c.Store.GetVuln(ctx, r.ID)
-				if err == nil {
-					v, err = osv.ParseVuln([]byte(sv.Raw))
-				}
-				if err != nil {
-					complete = false
-					skipped[r.ID] = true
-					if firstErr == nil {
-						firstErr = fmt.Errorf("%s: %w", r.ID, err)
-					}
-					continue
-				}
-				parsed[r.ID] = v
-			}
-			if v.GetWithdrawn() != nil {
+			if withdrawn[r.ID] {
 				continue
 			}
-			pvs = append(pvs, store.PkgVuln{VulnID: r.ID, Fixed: osv.FixedVersion(v, query[i])})
+			pvs = append(pvs, store.PkgVuln{VulnID: r.ID, Fixed: fixedOf[pairKey{i, r.ID}]})
 		}
 		if !complete {
 			continue

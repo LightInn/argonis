@@ -1,6 +1,6 @@
 # Détection de compromission (signaux d'intrusion) toutes les 24 h
 
-Statut : **à approuver** (rien n'est construit).
+Statut : **approuvée**. L'étape 1 est construite (plan `docs/superpowers/plans/2026-12-16-detection-compromission-etape1.md`) ; l'étape 2 (contrôles lourds de l'hôte) n'est pas commencée.
 
 ## Pourquoi
 

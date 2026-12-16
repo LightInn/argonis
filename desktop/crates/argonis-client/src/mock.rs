@@ -347,6 +347,65 @@ impl MockServer {
                 }
                 (200, json!(Findings { findings: out }))
             }
+            ("POST", ["api", "v1", "triage"]) => {
+                if session_device.is_none() {
+                    return err(401, "unauthorized", "session absente ou expirée");
+                }
+                let Ok(req) = serde_json::from_slice::<Value>(body) else {
+                    return err(400, "invalid_request", "requête invalide");
+                };
+                let get = |k: &str| req.get(k).and_then(Value::as_str).unwrap_or("").trim().to_owned();
+                let (target, vuln, status, note) = (get("target_id"), get("vuln_id"), get("status"), get("note"));
+                if !["open", "in_progress", "postponed", "accepted", "false_positive"].contains(&status.as_str()) {
+                    return err(400, "invalid_request", "statut inconnu");
+                }
+                if matches!(status.as_str(), "accepted" | "false_positive") && note.is_empty() {
+                    return err(400, "invalid_request", "une justification est demandée");
+                }
+                if status == "postponed" && get("until").is_empty() {
+                    return err(400, "invalid_request", "date de report requise");
+                }
+                let mut found = false;
+                for f in st.vulns.iter_mut().flat_map(|v| v.findings.iter_mut()) {
+                    if f.target_id == target && f.vuln_id == vuln {
+                        f.status = status.clone();
+                        found = true;
+                    }
+                }
+                if !found {
+                    return err(404, "not_found", "constat inconnu");
+                }
+                (200, json!({"target_id": target, "vuln_id": vuln, "status": status, "note": note}))
+            }
+            ("GET", ["api", "v1", "remediation"]) => {
+                let get = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
+                let found = st
+                    .vulns
+                    .iter()
+                    .flat_map(|v| v.findings.iter())
+                    .find(|f| f.target_id == get("target") && f.vuln_id == get("vuln"));
+                match found {
+                    Some(f) => {
+                        let fix = !f.fixed.is_empty();
+                        (
+                            200,
+                            json!({"finding": f, "stage": if fix { "available" } else { "exposed" },
+                            "remedies": [
+                                {"kind": "update", "label": "Mettre à jour", "detail": format!("{} → {}", f.version, f.fixed), "possible": fix, "recommended": fix, "status": "in_progress"},
+                                {"kind": "reduce", "label": "Réduire l'exposition", "detail": "Retirer le port public", "possible": true, "recommended": !fix, "status": "in_progress"},
+                                {"kind": "postpone", "label": "Reporter", "detail": "", "possible": true, "recommended": false, "status": "postponed"},
+                            ]}),
+                        )
+                    }
+                    None => err(404, "not_found", "constat inconnu"),
+                }
+            }
+            ("GET", ["api", "v1", "announcements"]) => (
+                200,
+                json!({"announcements": [
+                    {"title": "Démo : nouvelle version d'OpenSSL annoncée", "link": "https://example.org/openssl", "summary": "Correctif de sécurité prévu.", "feed": "demo", "published": rfc3339(std::time::SystemTime::now()), "seen_at": rfc3339(std::time::SystemTime::now()), "matches": ["openssl"]}
+                ]}),
+            ),
             ("GET", ["api", "v1", "vulns", id]) => match st.vulns.iter().find(|v| v.id == *id) {
                 Some(v) => (200, json!(v)),
                 None => err(404, "not_found", "faille inconnue"),

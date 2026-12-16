@@ -188,6 +188,25 @@ impl Connection {
         }
     }
 
+    /// Une route de lecture en JSON brut, tous champs gardés (le serveur MCP les transmet tels quels).
+    pub fn get_json(&mut self, segments: &[&str], query: &[(&str, String)]) -> Result<serde_json::Value> {
+        self.get(segments, query)
+    }
+
+    /// Un POST JSON authentifié, en JSON brut.
+    pub fn post_json(&mut self, segments: &[&str], body: &serde_json::Value) -> Result<serde_json::Value> {
+        let url = self.client.url(segments);
+        let http = self.client.http.clone();
+        let req = |tok: &str| http.post(url.clone()).json(body).bearer_auth(tok);
+        match Client::send(req(&self.token)) {
+            Err(Error::Api { code: ApiCode::Unauthorized, .. }) => {
+                self.reauth()?;
+                Client::send(req(&self.token))
+            }
+            r => r,
+        }
+    }
+
     pub fn summary(&mut self) -> Result<Summary> {
         self.get(&["api", "v1", "summary"], &[])
     }

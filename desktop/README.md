@@ -55,6 +55,26 @@ Structure : `src/app/` (état, travaux de fond, barre du haut et palette, une pa
 « Oublier ce serveur » révoque le poste côté serveur et efface sa clé locale. Le dashboard
 peut aussi révoquer un poste à tout moment.
 
+## Assistant IA (MCP)
+
+Argonis Desktop embarque un serveur MCP local : un assistant (Claude Code, Claude Desktop) lit
+les synthèses, les failles, les fiches et les options de remédiation des serveurs appairés, et
+peut enregistrer une décision de suivi (en cours, report, risque accepté, faux positif) prise avec
+vous. Il passe par les appairages de l'application : rien à configurer, aucun port ouvert.
+
+- **Réglages → Assistant IA → Brancher Claude**, ou `argonis-desktop mcp install` : l'inscrit
+  auprès de Claude Code (toutes les sessions) et de Claude Desktop s'il est installé.
+- Puis, dans n'importe quelle session : « utilise le MCP d'Argonis ». Le serveur donne son mode
+  d'emploi à la connexion (et par l'outil `argonis_guide`).
+- `argonis-desktop mcp status` dit où il est inscrit, `mcp uninstall` le retire,
+  `mcp --demo` le fait tourner sur les données de démonstration.
+
+Outils : `argonis_guide`, `argonis_servers`, `argonis_summary`, `argonis_findings`,
+`argonis_target`, `argonis_vuln`, `argonis_remediation`, `argonis_announcements`,
+`argonis_settings` (lecture seule) et `argonis_triage` (écrit le suivi, avec l'historique du
+dashboard ; demande un serveur Argonis récent). À la main :
+`claude mcp add --scope user argonis -- ~/.local/share/argonis-desktop/argonis-desktop mcp`.
+
 ## Sécurité
 
 | Élément | Choix |

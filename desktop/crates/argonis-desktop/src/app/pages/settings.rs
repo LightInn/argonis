@@ -70,6 +70,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(theme::S4);
         w::enter_block(ui, next(), |ui| installation(app, ui));
         ui.add_space(theme::S4);
+        w::enter_block(ui, next(), |ui| assistant(app, ui));
+        ui.add_space(theme::S4);
         w::enter_block(ui, next(), about);
     });
 }
@@ -154,6 +156,53 @@ fn installation(app: &mut App, ui: &mut egui::Ui) {
         });
         if let Some((menu, desktop)) = do_install {
             app.start_install(menu, desktop);
+        }
+    });
+}
+
+/// Le serveur MCP : brancher Claude sur les failles des serveurs appairés, en un clic.
+fn assistant(app: &mut App, ui: &mut egui::Ui) {
+    if app.mcp.clients.is_none() && !app.mcp.busy && !app.is_screenshot() {
+        app.mcp_refresh();
+    }
+    w::section_title(ui, "ASSISTANT IA", "");
+    w::card(ui, |ui| {
+        let clients = app.mcp.clients.clone().unwrap_or_default();
+        let present: Vec<_> = clients.iter().filter(|c| c.registered.is_some()).collect();
+        let on = !present.is_empty() && present.iter().all(|c| c.registered == Some(true));
+        let hint = if app.mcp.clients.is_none() {
+            "Recherche des assistants du poste…".to_string()
+        } else if present.is_empty() {
+            "Ni Claude Code ni Claude Desktop n'est installé sur ce poste.".to_string()
+        } else if on {
+            let names: Vec<&str> = present.iter().map(|c| c.name).collect();
+            format!("Branché sur {}. Dans une session : « utilise le MCP d'Argonis ».", names.join(" et "))
+        } else {
+            "Donne à Claude l'accès aux synthèses, aux failles et au suivi des serveurs appairés.".to_string()
+        };
+        let mut action = None;
+        w::setting_row(ui, "Serveur MCP Argonis", &hint, |ui| {
+            let busy = app.mcp.busy || present.is_empty();
+            if on {
+                if w::button_ex(ui, Some(Icon::Refresh), "Réinscrire", ButtonKind::Secondary, !busy).clicked() {
+                    action = Some(true);
+                }
+            } else if w::button_ex(ui, Some(Icon::Download), "Brancher Claude", ButtonKind::Primary, !busy).clicked() {
+                action = Some(true);
+            }
+        });
+        if let Some((ok, text)) = &app.mcp.report {
+            ui.add_space(theme::S2);
+            ui.label(theme::T_XS.mono().rich(text, if *ok { theme::SUB2 } else { theme::WARNING }));
+        }
+        if on {
+            ui.add_space(theme::S2);
+            if ui.link(theme::T_XS.rich("Débrancher", theme::SUB)).clicked() {
+                action = Some(false);
+            }
+        }
+        if let Some(on) = action {
+            app.mcp_register(on);
         }
     });
 }

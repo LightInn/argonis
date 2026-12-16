@@ -8,6 +8,7 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
+- **Assistant IA :** serveur MCP local. Réglages → Assistant IA → « Brancher Claude » (ou `argonis-desktop mcp install`) l'inscrit auprès de Claude Code et de Claude Desktop ; dans une session, « utilise le MCP d'Argonis » suffit. L'assistant lit les synthèses, failles, cibles, fiches, remédiations, la veille et les réglages des serveurs appairés, et peut enregistrer une décision de suivi prise avec vous (demande un serveur Argonis récent).
 
 ### Changed
 

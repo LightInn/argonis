@@ -4,12 +4,14 @@
 //! * `app/` : l'état, les travaux de fond, le cadre (rail, palette) et une page par fichier ;
 //! * `ui/` : le design system (jetons, mouvement, composants) ;
 //! * `platform/` : mises à jour automatiques et installation sur le poste ;
-//! * `common/` : réglages, version, dates, QR code.
+//! * `common/` : réglages, version, dates, QR code ;
+//! * `mcp/` : le serveur MCP local (`argonis-desktop mcp`) pour un assistant IA.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // pas de console sous Windows
 
 mod app;
 mod common;
+mod mcp;
 mod platform;
 mod ui;
 
@@ -35,7 +37,62 @@ Usage : argonis-desktop [--demo] [--profiles <fichier>]
                          (ARGONIS_PAGE=overview|findings|pair|settings choisit la page)
   --uninstall            retire les raccourcis et le programme installés (réglages gardés)
   --version              affiche la version
+
+Assistant IA (MCP) :
+  mcp                    serveur MCP sur l'entrée et la sortie standard : un assistant
+                         (Claude…) lit et traite les failles des serveurs appairés
+  mcp install            l'inscrit auprès de Claude Code et de Claude Desktop
+  mcp uninstall          l'en retire
+  mcp status             où il est inscrit
+  mcp --demo             sur le faux serveur de démonstration
 ";
+
+/// `argonis-desktop mcp …`
+fn mcp_main(args: &[String]) -> i32 {
+    let mut demo = false;
+    let mut profiles: Option<PathBuf> = None;
+    let mut action = "serve";
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--demo" => demo = true,
+            "--profiles" => profiles = it.next().map(PathBuf::from),
+            "install" | "uninstall" | "status" | "serve" => action = a.as_str(),
+            _ => {
+                eprint!("{HELP}");
+                return 2;
+            }
+        }
+    }
+    let print = |lines: Vec<Result<String, String>>| {
+        let (ok, text) = mcp::setup::report(&lines);
+        println!("{text}");
+        if ok { 0 } else { 1 }
+    };
+    match action {
+        "install" => {
+            let code = print(mcp::setup::register());
+            if code == 0 {
+                println!("\nDans une session : « utilise le MCP d'Argonis ».");
+            }
+            code
+        }
+        "uninstall" => print(mcp::setup::unregister()),
+        "status" => {
+            println!("programme : {}", mcp::setup::program().display());
+            for c in mcp::setup::status() {
+                let state = match c.registered {
+                    Some(true) => "inscrit",
+                    Some(false) => "non inscrit",
+                    None => "absent",
+                };
+                println!("{} : {state} ({})", c.name, c.detail);
+            }
+            0
+        }
+        _ => mcp::run(ProfileStore::new(profiles.unwrap_or_else(settings::profiles_path)), demo),
+    }
+}
 
 /// Un plantage laisse `crash.log` dans le dossier de configuration : sous Windows il n'y a pas de
 /// console où lire le message.
@@ -57,6 +114,10 @@ fn install_panic_hook() {
 
 fn main() -> eframe::Result {
     install_panic_hook();
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().is_some_and(|a| a == "mcp") {
+        std::process::exit(mcp_main(&argv[1..]));
+    }
     let mut demo = false;
     let mut profiles: Option<PathBuf> = None;
     let mut shot: Option<PathBuf> = None;

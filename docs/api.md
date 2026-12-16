@@ -60,6 +60,9 @@ Chaque cible de `summary.targets` ajoute `project` (application à laquelle elle
 
 Les scores CVSS absents des avis OSV sont complétés par la base NVD du NIST : `severity` et `score` d'un constat peuvent donc venir du NIST.
 
+## Suivi depuis l'appareil (v0.6)
+`POST /api/v1/triage` `{target_id, vuln_id, status, note, until}` → `{target_id, vuln_id, status, status_label, note, until}` : enregistre le suivi d'un constat, avec les règles et l'historique (`triage_log`) de la colonne « Suivi » du dashboard. `status` : `open` (à traiter, efface le suivi), `in_progress`, `postponed` (`until` requis, dans le futur : RFC3339 ou `AAAA-MM-JJ`), `accepted` ou `false_positive` (`note` requise : la justification). 400 `invalid_request` avec le motif, 404 `not_found` si la cible est inconnue. Sert au serveur MCP d'Argonis Desktop (`argonis-desktop mcp`), qui permet à un assistant d'enregistrer une décision prise avec l'utilisateur.
+
 ## Réglages (v0.4)
 Tout appareil appairé et connecté peut lire et modifier les réglages du serveur (alertes, connecteurs, analyses, mises à jour) : c'est le même niveau de confiance que le dashboard. Les secrets ne sont jamais renvoyés.
 

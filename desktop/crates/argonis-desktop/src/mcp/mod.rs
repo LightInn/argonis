@@ -1,0 +1,759 @@
+//! Serveur MCP local : un assistant IA (Claude Code, Claude Desktop…) lit et traite les failles
+//! des serveurs Argonis appairés sur ce poste.
+//!
+//! `argonis-desktop mcp` parle MCP (JSON-RPC 2.0, un message par ligne) sur l'entrée et la sortie
+//! standard. Il réutilise les appairages de l'application : même fichier de profils, même clé age,
+//! même TLS épinglé. Rien n'est exposé sur le réseau, il n'y a ni port ni jeton à configurer.
+//! `argonis-desktop mcp install` l'inscrit auprès de Claude (`setup.rs`).
+//!
+//! Tout est en lecture, sauf `argonis_triage`, qui enregistre une décision de suivi exactement
+//! comme la colonne « Suivi » du dashboard (historique gardé côté serveur).
+
+pub mod setup;
+
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+
+use argonis_client::model::DeviceStatus;
+use argonis_client::{Connection, Error, Profile, ProfileStore};
+use serde_json::{Map, Value, json};
+
+use crate::common::version;
+
+/// Versions du protocole comprises, la plus récente d'abord
+const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// Le mode d'emploi donné à l'assistant à la connexion (et par l'outil `argonis_guide`).
+pub const INSTRUCTIONS: &str = "Argonis inventorie les paquets des machines, conteneurs Docker et pods Kubernetes \
+d'un ou plusieurs serveurs, les rapproche des avis de sécurité (OSV, NVD) et classe les failles. Ce serveur MCP \
+passe par Argonis Desktop : il lit les serveurs Argonis appairés sur ce poste.
+
+Pour commencer : argonis_summary (vue d'ensemble : compteurs, urgentes, exploitées, cibles les plus menacées, \
+machines silencieuses, dernière analyse), puis argonis_findings (constats triés par priorité décroissante).
+
+Vocabulaire :
+- constat : un paquet vulnérable sur une cible (hôte, conteneur, pod). Il se désigne par target_id + vuln_id.
+- priority (0 à 100) = CVSS × 4, +30 si exploitée (catalogue KEV de la CISA), jusqu'à +20 selon EPSS, +10 si la \
+cible est exposée (port public, domaine), ±criticité de la cible. priority_level : urgent (≥ 70), haute (≥ 50), \
+moyenne (≥ 30), basse.
+- relevance : relevant (à examiner), unlikely (présente mais probablement hors d'atteinte), unused (code \
+vulnérable non exécuté ici), avec relevance_reasons : basis « detected » (fait constaté) ou « assumed » \
+(hypothèse). Le bruit est masqué par défaut, jamais supprimé : relevance=noise ou all le montre.
+- stage : exposed (aucun correctif publié), upstream (corrigé en amont, à l'éditeur de l'image de livrer), \
+available (version corrigée installable). impact : RCE, TAKEOVER, CLIENT, DB, LEAK, CORRUPTION, BLACKOUT, VULN.
+- status (suivi humain) : open, in_progress, postponed, accepted (risque accepté), false_positive. Les constats \
+écartés (accepted, false_positive, report en cours) sont exclus par défaut ; dismissed=true ne montre qu'eux.
+
+Méthode conseillée pour traiter les failles : argonis_summary → argonis_findings (priority=urgent ou haute) → \
+pour un constat, argonis_vuln (la fiche) et argonis_remediation (options, la plus adaptée marquée recommended) \
+→ proposez une décision. argonis_triage l'enregistre (en cours, report, risque accepté, faux positif) : ne \
+l'appelez qu'avec l'accord de l'utilisateur, avec une justification claire, gardée dans l'historique. \
+Les corrections elles-mêmes (mise à jour d'image, de paquet) se font hors d'Argonis.
+
+Plusieurs serveurs peuvent être appairés : argonis_servers les liste ; chaque outil accepte server (nom ou \
+identifiant), sinon le premier serveur approuvé est utilisé. Les dates sont en RFC3339 UTC.";
+
+/// Un outil : nom, titre, description, schéma des arguments, lecture seule ou non.
+struct Tool {
+    name: &'static str,
+    title: &'static str,
+    description: &'static str,
+    props: Value,
+    required: &'static [&'static str],
+    read_only: bool,
+}
+
+fn server_prop() -> (String, Value) {
+    (
+        "server".into(),
+        json!({"type": "string", "description": "serveur Argonis (nom ou identifiant, voir argonis_servers) ; par défaut le premier approuvé"}),
+    )
+}
+
+fn tools() -> Vec<Tool> {
+    let s = |t: &str, d: &str| json!({"type": t, "description": d});
+    vec![
+        Tool {
+            name: "argonis_guide",
+            title: "Mode d'emploi",
+            description: "Comment lire et traiter les données d'Argonis (priorité, pertinence, suivi), et les serveurs appairés. À appeler en premier si vous ne connaissez pas Argonis.",
+            props: json!({}),
+            required: &[],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_servers",
+            title: "Serveurs appairés",
+            description: "Les serveurs Argonis appairés sur ce poste (nom, adresse, état de l'appairage) et celui utilisé par défaut.",
+            props: json!({}),
+            required: &[],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_summary",
+            title: "Vue d'ensemble",
+            description: "Synthèse d'un serveur : compteurs par sévérité (bruts et pertinents), urgentes, exploitées, nouvelles sur 24 h / 7 j, cibles les plus menacées (top_risks), machines (silencieuses, versions), toutes les cibles avec leurs compteurs et leur projet, dernière analyse.",
+            props: json!({}),
+            required: &[],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_findings",
+            title: "Failles priorisées",
+            description: "Les constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres. Par défaut : pertinents seulement, non écartés, 20 au plus.",
+            props: json!({
+                "priority": s("string", "niveau minimal : urgent, haute ou moyenne"),
+                "severity": s("string", "CRITICAL, HIGH, MEDIUM, LOW ou UNKNOWN"),
+                "target": s("string", "identifiant de cible (target_id, voir argonis_summary)"),
+                "project": s("string", "projet (champ project des cibles)"),
+                "query": s("string", "recherche libre : CVE, identifiant, paquet, résumé"),
+                "kev": s("boolean", "seulement les failles exploitées en conditions réelles (KEV)"),
+                "fixable": s("boolean", "seulement celles qui ont une version corrigée"),
+                "dismissed": s("boolean", "seulement les constats écartés par un humain"),
+                "relevance": s("string", "relevant (défaut), noise (unlikely + unused), unlikely, unused ou all"),
+                "limit": s("integer", "nombre maximal, 20 par défaut, 200 au plus"),
+                "offset": s("integer", "pagination : constats à sauter"),
+            }),
+            required: &[],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_target",
+            title: "Détail d'une cible",
+            description: "Une cible (hôte, conteneur, pod : image, ports publics, application Coolify, projet) en un coup d'œil : constats par pertinence et par gravité, paquets vulnérables (priorité max, version corrigée) et les 15 constats pertinents les plus prioritaires.",
+            props: json!({"target": s("string", "target_id, ou nom de la cible / de son application")}),
+            required: &["target"],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_vuln",
+            title: "Fiche d'une faille",
+            description: "La fiche d'une faille (résumé, détails, gravité, CVE, références) et toutes les cibles touchées. Identifiant OSV, GHSA ou CVE.",
+            props: json!({"id": s("string", "identifiant de la faille (vuln_id d'un constat)")}),
+            required: &["id"],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_remediation",
+            title: "Options de remédiation",
+            description: "Pour un constat (cible + faille) : étape du cycle de vie, rôle de la cible, coupure tolérée, et options (mettre à jour, contourner, réduire l'exposition, couper, reporter, non concerné), la plus adaptée marquée recommended, avec le statut de suivi à enregistrer si on la retient.",
+            props: json!({
+                "target": s("string", "target_id du constat"),
+                "vuln": s("string", "vuln_id du constat"),
+            }),
+            required: &["target", "vuln"],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_announcements",
+            title: "Veille",
+            description: "Les annonces des flux de veille (RSS, Atom), les plus récentes d'abord, avec les paquets ou images de l'inventaire qu'elles citent.",
+            props: json!({
+                "matched": s("boolean", "seulement celles qui citent l'inventaire (vrai par défaut)"),
+                "limit": s("integer", "20 par défaut"),
+            }),
+            required: &[],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_settings",
+            title: "Réglages du serveur",
+            description: "Les réglages effectifs du serveur (alertes, connecteurs, analyses, veille) et l'état de ses mises à jour. Jamais de secret.",
+            props: json!({}),
+            required: &[],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_triage",
+            title: "Enregistrer une décision",
+            description: "Change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. À n'utiliser qu'avec l'accord de l'utilisateur.",
+            props: json!({
+                "target": s("string", "target_id du constat"),
+                "vuln": s("string", "vuln_id du constat"),
+                "status": {"type": "string", "enum": ["open", "in_progress", "postponed", "accepted", "false_positive"]},
+                "note": s("string", "justification, gardée dans l'historique"),
+                "until": s("string", "fin du report : AAAA-MM-JJ ou RFC3339"),
+                "days": s("integer", "fin du report en jours (à la place de until)"),
+            }),
+            required: &["target", "vuln", "status"],
+            read_only: false,
+        },
+    ]
+}
+
+fn tool_json(t: &Tool) -> Value {
+    let mut props = t.props.as_object().cloned().unwrap_or_default();
+    if !matches!(t.name, "argonis_guide" | "argonis_servers") {
+        let (k, v) = server_prop();
+        props.insert(k, v);
+    }
+    json!({
+        "name": t.name,
+        "title": t.title,
+        "description": t.description,
+        "inputSchema": {"type": "object", "properties": props, "required": t.required, "additionalProperties": false},
+        "annotations": {
+            "title": t.title,
+            "readOnlyHint": t.read_only,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+        },
+    })
+}
+
+/// Les serveurs appairés et leurs sessions ouvertes.
+pub struct Hub {
+    store: ProfileStore,
+    conns: HashMap<String, Connection>,
+}
+
+/// L'erreur d'un outil, montrée telle quelle à l'assistant.
+type Fail = String;
+
+impl Hub {
+    pub fn new(store: ProfileStore) -> Self {
+        Self { store, conns: HashMap::new() }
+    }
+
+    fn profiles(&self) -> Result<Vec<Profile>, Fail> {
+        let all =
+            self.store.load().map_err(|e| format!("profils illisibles ({}) : {e}", self.store.path().display()))?;
+        if all.is_empty() {
+            return Err(format!(
+                "Aucun serveur Argonis n'est appairé sur ce poste ({}). Ouvrez Argonis Desktop et appairez un \
+                 serveur (bouton « Appairer », QR code ou lien argonis:// du dashboard), puis réessayez.",
+                self.store.path().display()
+            ));
+        }
+        Ok(all)
+    }
+
+    fn pick(&self, server: Option<&str>) -> Result<Profile, Fail> {
+        let all = self.profiles()?;
+        let wanted = server.map(str::trim).filter(|s| !s.is_empty());
+        let Some(w) = wanted else {
+            return Ok(all.iter().find(|p| p.status == DeviceStatus::Approved).unwrap_or(&all[0]).clone());
+        };
+        let lw = w.to_lowercase();
+        all.iter()
+            .find(|p| p.device_id == w || p.label().to_lowercase() == lw || p.name.to_lowercase() == lw)
+            .or_else(|| all.iter().find(|p| p.label().to_lowercase().contains(&lw) || p.url.contains(w)))
+            .cloned()
+            .ok_or_else(|| {
+                let names: Vec<&str> = all.iter().map(Profile::label).collect();
+                format!("serveur inconnu : {w:?} (appairés : {})", names.join(", "))
+            })
+    }
+
+    fn conn(&mut self, server: Option<&str>) -> Result<(String, &mut Connection), Fail> {
+        let p = self.pick(server)?;
+        if !self.conns.contains_key(&p.device_id) {
+            let c = Connection::open(&p).map_err(|e| explain(&p, &e))?;
+            self.conns.insert(p.device_id.clone(), c);
+        }
+        Ok((p.label().to_owned(), self.conns.get_mut(&p.device_id).expect("ouverte juste avant")))
+    }
+
+    /// Une lecture, avec le nom du serveur ajouté à la réponse. Une session perdue est rouverte une fois.
+    fn read(&mut self, server: Option<&str>, path: &[&str], query: &[(&str, String)]) -> Result<Value, Fail> {
+        let p = self.pick(server)?;
+        let (label, c) = self.conn(server)?;
+        match c.get_json(path, query) {
+            Ok(mut v) => {
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("server".into(), Value::String(label));
+                }
+                Ok(v)
+            }
+            Err(e) => {
+                self.conns.remove(&p.device_id);
+                Err(explain(&p, &e))
+            }
+        }
+    }
+
+    /// Exécute un outil ; Err est une erreur d'outil (isError), pas de protocole.
+    pub fn call(&mut self, name: &str, args: &Map<String, Value>) -> Result<Value, Fail> {
+        let text = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("").to_owned();
+        let flag = |k: &str| args.get(k).and_then(Value::as_bool);
+        let int = |k: &str| args.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
+        let server = args.get("server").and_then(Value::as_str);
+        match name {
+            "argonis_guide" => {
+                let servers = self.servers().unwrap_or_else(|e| json!({"error": e}));
+                Ok(json!({"guide": INSTRUCTIONS, "servers": servers}))
+            }
+            "argonis_servers" => self.servers(),
+            "argonis_summary" => self.read(server, &["api", "v1", "summary"], &[]),
+            "argonis_findings" => {
+                let mut q: Vec<(&str, String)> = Vec::new();
+                for (arg, key) in
+                    [("priority", "priority"), ("target", "target"), ("project", "project"), ("query", "q")]
+                {
+                    let v = text(arg);
+                    if !v.is_empty() {
+                        q.push((key, v));
+                    }
+                }
+                let sev = text("severity").to_uppercase();
+                if !sev.is_empty() {
+                    q.push(("severity", sev));
+                }
+                for k in ["kev", "fixable", "dismissed"] {
+                    if flag(k) == Some(true) {
+                        q.push((k, "1".into()));
+                    }
+                }
+                let rel = text("relevance");
+                q.push(("relevance", if rel.is_empty() { "relevant".into() } else { rel }));
+                let limit = int("limit").unwrap_or(20).clamp(1, 200);
+                let offset = int("offset").unwrap_or(0).max(0);
+                q.push(("limit", limit.to_string()));
+                if offset > 0 {
+                    q.push(("offset", offset.to_string()));
+                }
+                let mut v = self.read(server, &["api", "v1", "findings"], &q)?;
+                let n = v.get("findings").and_then(Value::as_array).map_or(0, Vec::len) as i64;
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("count".into(), json!(n));
+                    if n == limit {
+                        o.insert("next_offset".into(), json!(offset + limit));
+                    }
+                }
+                Ok(v)
+            }
+            "argonis_target" => {
+                let want = text("target");
+                if want.is_empty() {
+                    return Err("target est requis".into());
+                }
+                let sum = self.read(server, &["api", "v1", "summary"], &[])?;
+                let targets = sum.get("targets").and_then(Value::as_array).cloned().unwrap_or_default();
+                let lw = want.to_lowercase();
+                let field = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let coolify =
+                    |t: &Value| t.pointer("/coolify/name").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let found = targets
+                    .iter()
+                    .find(|t| field(t, "id") == lw)
+                    .or_else(|| targets.iter().find(|t| field(t, "name") == lw || coolify(t) == lw))
+                    .or_else(|| targets.iter().find(|t| field(t, "name").contains(&lw) || coolify(t).contains(&lw)))
+                    .cloned()
+                    .ok_or_else(|| format!("cible inconnue : {want:?} (voir targets dans argonis_summary)"))?;
+                let id = found.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+                let q = [("target", id.clone()), ("relevance", "all".into()), ("limit", "2000".into())];
+                let fs = self.read(server, &["api", "v1", "findings"], &q)?;
+                let all = fs.get("findings").and_then(Value::as_array).cloned().unwrap_or_default();
+                let mut out = target_digest(&all);
+                if let Some(o) = out.as_object_mut() {
+                    o.insert("server".into(), sum.get("server").cloned().unwrap_or(Value::Null));
+                    o.insert("target".into(), found);
+                    o.insert(
+                        "more".into(),
+                        json!(format!(
+                            "constats complets : argonis_findings avec target={id:?} (relevance=all pour le bruit)"
+                        )),
+                    );
+                }
+                Ok(out)
+            }
+            "argonis_vuln" => {
+                let id = text("id");
+                if id.is_empty() {
+                    return Err("id est requis".into());
+                }
+                self.read(server, &["api", "v1", "vulns", &id], &[])
+            }
+            "argonis_remediation" => {
+                let (t, v) = (text("target"), text("vuln"));
+                if t.is_empty() || v.is_empty() {
+                    return Err("target et vuln sont requis".into());
+                }
+                self.read(server, &["api", "v1", "remediation"], &[("target", t), ("vuln", v)])
+            }
+            "argonis_announcements" => {
+                let mut q = vec![("limit", int("limit").unwrap_or(20).clamp(1, 200).to_string())];
+                if flag("matched") != Some(false) {
+                    q.push(("matched", "1".into()));
+                }
+                self.read(server, &["api", "v1", "announcements"], &q)
+            }
+            "argonis_settings" => {
+                let mut v = self.read(server, &["api", "v1", "settings"], &[])?;
+                // Les formulaires sont pour une interface : l'assistant n'a besoin que des valeurs
+                if let Some(fields) = v.get_mut("fields").and_then(Value::as_array_mut) {
+                    for f in fields.iter_mut() {
+                        if let Some(o) = f.as_object_mut() {
+                            o.retain(|k, _| {
+                                matches!(
+                                    k.as_str(),
+                                    "key" | "group" | "label" | "value" | "set" | "source" | "secret" | "hosts"
+                                )
+                            });
+                        }
+                    }
+                }
+                Ok(v)
+            }
+            "argonis_triage" => {
+                let (t, v, st) = (text("target"), text("vuln"), text("status"));
+                if t.is_empty() || v.is_empty() || st.is_empty() {
+                    return Err("target, vuln et status sont requis".into());
+                }
+                let mut until = text("until");
+                if until.is_empty()
+                    && let Some(d) = int("days")
+                {
+                    let at =
+                        std::time::SystemTime::now() + std::time::Duration::from_secs(d.clamp(1, 3650) as u64 * 86_400);
+                    until = argonis_client::model::rfc3339(at);
+                }
+                let body = json!({"target_id": t, "vuln_id": v, "status": st, "note": text("note"), "until": until});
+                let p = self.pick(server)?;
+                let (label, c) = self.conn(server)?;
+                match c.post_json(&["api", "v1", "triage"], &body) {
+                    Ok(mut out) => {
+                        if let Some(o) = out.as_object_mut() {
+                            o.insert("server".into(), Value::String(label));
+                        }
+                        Ok(out)
+                    }
+                    Err(e @ Error::Api { status: 404 | 405, .. }) if !e.to_string().contains("inconnu") => {
+                        Err(format!(
+                            "{} : ce serveur Argonis ne connaît pas encore les décisions depuis l'appareil ; mettez-le à jour (Réglages → Mises à jour du serveur).",
+                            explain(&p, &e)
+                        ))
+                    }
+                    Err(e) => Err(explain(&p, &e)),
+                }
+            }
+            _ => Err(format!("outil inconnu : {name}")),
+        }
+    }
+
+    fn servers(&self) -> Result<Value, Fail> {
+        let all = self.profiles()?;
+        let default = self.pick(None).ok().map(|p| p.device_id);
+        let list: Vec<Value> = all
+            .iter()
+            .map(|p| {
+                json!({
+                    "name": p.label(),
+                    "instance": p.name,
+                    "id": p.device_id,
+                    "url": p.url,
+                    "status": p.status,
+                    "device_name": p.device_name,
+                    "paired_at": p.paired_at,
+                    "default": Some(&p.device_id) == default.as_ref(),
+                })
+            })
+            .collect();
+        Ok(json!({"servers": list}))
+    }
+}
+
+/// Les champs d'un constat utiles pour survoler une cible
+const BRIEF: [&str; 13] = [
+    "package",
+    "version",
+    "vuln_id",
+    "severity",
+    "priority",
+    "priority_level",
+    "relevance",
+    "kev",
+    "fixed",
+    "stage",
+    "impact",
+    "status",
+    "summary",
+];
+
+/// Une cible en un coup d'œil : compteurs, paquets vulnérables, constats les plus prioritaires.
+/// Une cible réelle peut porter des milliers de constats : tous les renvoyer noierait l'assistant.
+fn target_digest(all: &[Value]) -> Value {
+    let str_of = |f: &Value, k: &str| f.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+    let prio = |f: &Value| f.get("priority").and_then(Value::as_i64).unwrap_or(0);
+    let mut by_relevance: std::collections::BTreeMap<String, u64> = Default::default();
+    let mut by_severity: std::collections::BTreeMap<String, u64> = Default::default();
+    // paquet@version → (constats pertinents, priorité max, version corrigée, kev)
+    let mut packages: HashMap<String, (u64, i64, String, bool)> = HashMap::new();
+    for f in all {
+        let rel = str_of(f, "relevance");
+        *by_relevance.entry(if rel.is_empty() { "relevant".into() } else { rel.clone() }).or_default() += 1;
+        if rel.is_empty() || rel == "relevant" {
+            *by_severity.entry(str_of(f, "severity")).or_default() += 1;
+            let e = packages.entry(format!("{}@{}", str_of(f, "package"), str_of(f, "version"))).or_default();
+            e.0 += 1;
+            e.1 = e.1.max(prio(f));
+            if e.2.is_empty() {
+                e.2 = str_of(f, "fixed");
+            }
+            e.3 |= f.get("kev").and_then(Value::as_bool).unwrap_or(false);
+        }
+    }
+    let mut pk: Vec<_> = packages.into_iter().collect();
+    pk.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(b.1.0.cmp(&a.1.0)));
+    let packages: Vec<Value> = pk
+        .iter()
+        .take(30)
+        .map(|(k, (n, p, fixed, kev))| json!({"package": k, "relevant": n, "max_priority": p, "fixed": fixed, "kev": kev}))
+        .collect();
+    let top: Vec<Value> = all
+        .iter()
+        .filter(|f| matches!(str_of(f, "relevance").as_str(), "" | "relevant"))
+        .take(15)
+        .map(|f| {
+            let mut o = Map::new();
+            for k in BRIEF {
+                if let Some(v) = f.get(k) {
+                    let v = match (k, v.as_str()) {
+                        ("summary", Some(t)) if t.chars().count() > 140 => {
+                            json!(format!("{}…", t.chars().take(140).collect::<String>()))
+                        }
+                        _ => v.clone(),
+                    };
+                    o.insert(k.into(), v);
+                }
+            }
+            Value::Object(o)
+        })
+        .collect();
+    json!({
+        "findings_total": all.len(),
+        "by_relevance": by_relevance,
+        "relevant_by_severity": by_severity,
+        "vulnerable_packages": {"count": pk.len(), "top": packages},
+        "top_findings": top,
+    })
+}
+
+/// Une erreur du client, en une phrase que l'assistant peut relayer.
+fn explain(p: &Profile, e: &Error) -> String {
+    use argonis_client::error::ApiCode;
+    let hint = match e.api_code() {
+        Some(ApiCode::Pending) => " (appareil en attente : confirmez-le dans le dashboard Argonis)",
+        Some(ApiCode::Revoked) | Some(ApiCode::Rejected) => " (appairez à nouveau ce poste depuis Argonis Desktop)",
+        _ if matches!(e, Error::Transport(_)) => " (serveur injoignable : réseau, VPN ou adresse ?)",
+        _ => "",
+    };
+    format!("{} : {e}{hint}", p.label())
+}
+
+/// Sert MCP sur `input` / `output` jusqu'à la fin de l'entrée.
+pub fn serve(hub: &mut Hub, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Ok(Value::Array(batch)) => {
+                let out: Vec<Value> = batch.iter().filter_map(|m| handle(hub, m)).collect();
+                (!out.is_empty()).then_some(Value::Array(out))
+            }
+            Ok(msg) => handle(hub, &msg),
+            Err(e) => Some(error(Value::Null, -32700, &format!("JSON illisible : {e}"))),
+        };
+        if let Some(r) = reply {
+            serde_json::to_writer(&mut output, &r)?;
+            output.write_all(b"\n")?;
+            output.flush()?;
+        }
+    }
+    Ok(())
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// Répond à un message ; None pour une notification ou une réponse.
+fn handle(hub: &mut Hub, msg: &Value) -> Option<Value> {
+    let method = msg.get("method").and_then(Value::as_str)?;
+    let id = msg.get("id").cloned()?; // une notification n'attend rien
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    let ok = |result: Value| Some(json!({"jsonrpc": "2.0", "id": id.clone(), "result": result}));
+    match method {
+        "initialize" => {
+            let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
+            let protocol = PROTOCOLS.iter().find(|v| **v == asked).copied().unwrap_or(PROTOCOLS[1]);
+            ok(json!({
+                "protocolVersion": protocol,
+                "capabilities": {"tools": {"listChanged": false}},
+                "serverInfo": {"name": "argonis", "title": "Argonis", "version": version::VERSION},
+                "instructions": INSTRUCTIONS,
+            }))
+        }
+        "ping" => ok(json!({})),
+        "tools/list" => ok(json!({"tools": tools().iter().map(tool_json).collect::<Vec<_>>()})),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            if !tools().iter().any(|t| t.name == name) {
+                return Some(error(id, -32602, &format!("outil inconnu : {name}")));
+            }
+            let args = params.get("arguments").and_then(Value::as_object).cloned().unwrap_or_default();
+            match hub.call(name, &args) {
+                Ok(v) => ok(json!({
+                    "content": [{"type": "text", "text": v.to_string()}],
+                    "structuredContent": v,
+                    "isError": false,
+                })),
+                Err(e) => ok(json!({"content": [{"type": "text", "text": e}], "isError": true})),
+            }
+        }
+        "resources/list" => ok(json!({"resources": []})),
+        "resources/templates/list" => ok(json!({"resourceTemplates": []})),
+        "prompts/list" => ok(json!({"prompts": []})),
+        _ => Some(error(id, -32601, &format!("méthode inconnue : {method}"))),
+    }
+}
+
+/// `argonis-desktop mcp [--demo]` : sert sur l'entrée et la sortie standard.
+pub fn run(store: ProfileStore, demo: bool) -> i32 {
+    // La démonstration : un faux serveur local et un appairage jetable, pour essayer sans principal
+    let (_srv, store) = if demo {
+        match demo_store() {
+            Ok((s, st)) => (Some(s), st),
+            Err(e) => {
+                eprintln!("démonstration impossible : {e}");
+                return 1;
+            }
+        }
+    } else {
+        (None, store)
+    };
+    let mut hub = Hub::new(store);
+    let stdin = std::io::stdin();
+    match serve(&mut hub, stdin.lock(), std::io::stdout().lock()) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("argonis mcp : {e}");
+            1
+        }
+    }
+}
+
+fn demo_store() -> Result<(argonis_client::mock::MockServer, ProfileStore), String> {
+    let srv = argonis_client::mock::MockServer::start("Démo Argonis").map_err(|e| e.to_string())?;
+    srv.set_auto_approve(true);
+    let now = argonis_client::model::rfc3339(std::time::SystemTime::now());
+    let p = argonis_client::Client::pair(&srv.pairing_link(), "démo MCP", &now).map_err(|e| e.to_string())?;
+    // Un fichier par appel : plusieurs démonstrations peuvent tourner ensemble (tests)
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file = format!("argonis-mcp-demo-{}-{n}.json", std::process::id());
+    let store = ProfileStore::new(std::env::temp_dir().join(file));
+    store.save(&[p]).map_err(|e| e.to_string())?;
+    Ok((srv, store))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(lines: &[Value]) -> Vec<Value> {
+        let (srv, store) = demo_store().unwrap();
+        let mut hub = Hub::new(store);
+        let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let mut out = Vec::new();
+        serve(&mut hub, input.as_bytes(), &mut out).unwrap();
+        drop(srv);
+        String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    fn call(id: u32, name: &str, args: Value) -> Value {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}})
+    }
+
+    fn result(r: &Value) -> &Value {
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        &r["result"]["structuredContent"]
+    }
+
+    #[test]
+    fn handshake_and_tools() {
+        let out = session(&[
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "nope"}),
+        ]);
+        assert_eq!(out.len(), 3, "la notification n'a pas de réponse");
+        assert_eq!(out[0]["result"]["protocolVersion"], "2025-06-18");
+        assert!(out[0]["result"]["instructions"].as_str().unwrap().contains("argonis_summary"));
+        let tools = out[1]["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 10);
+        let triage = tools.iter().find(|t| t["name"] == "argonis_triage").unwrap();
+        assert_eq!(triage["annotations"]["readOnlyHint"], false);
+        assert!(triage["inputSchema"]["properties"]["server"].is_object());
+        assert_eq!(out[2]["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn read_and_decide() {
+        let out = session(&[
+            call(1, "argonis_servers", json!({})),
+            call(2, "argonis_summary", json!({})),
+            call(3, "argonis_findings", json!({"limit": 2})),
+            call(4, "argonis_target", json!({"target": "blog"})),
+            call(5, "argonis_vuln", json!({"id": "DEMO-2026-0001"})),
+            call(6, "argonis_announcements", json!({})),
+            call(7, "argonis_findings", json!({"severity": "critical", "limit": 50})),
+            call(8, "argonis_vuln", json!({"id": "DEMO-inconnue"})),
+            call(9, "argonis_summary", json!({"server": "ailleurs"})),
+        ]);
+        assert_eq!(result(&out[0])["servers"][0]["default"], true);
+        let sum = result(&out[1]);
+        assert_eq!(sum["instance"], "Démo Argonis");
+        assert_eq!(sum["server"], "Démo Argonis");
+        let fs = result(&out[2]);
+        assert_eq!(fs["count"], 2);
+        assert_eq!(fs["next_offset"], 2);
+        let t = result(&out[3]);
+        assert_eq!(t["target"]["coolify"]["name"], "Blog");
+        assert!(t["findings_total"].as_u64().unwrap() >= 1);
+        assert!(!t["top_findings"].as_array().unwrap().is_empty());
+        assert!(t["top_findings"][0].get("cves").is_none(), "survol compact");
+        assert_eq!(result(&out[4])["id"], "DEMO-2026-0001");
+        assert!(!result(&out[5])["announcements"].as_array().unwrap().is_empty());
+        for f in result(&out[6])["findings"].as_array().unwrap() {
+            assert_eq!(f["severity"], "CRITICAL");
+        }
+        assert_eq!(out[7]["result"]["isError"], true);
+        assert!(out[8]["result"]["content"][0]["text"].as_str().unwrap().contains("serveur inconnu"));
+
+        // Décider : remédiation, puis suivi enregistré et relu
+        let f = &result(&out[2])["findings"][0];
+        let (t, v) = (f["target_id"].clone(), f["vuln_id"].clone());
+        let out = session_with_decision(&t, &v);
+        assert!(result(&out[0])["remedies"].as_array().unwrap().iter().any(|r| r["recommended"] == true));
+        assert_eq!(out[1]["result"]["isError"], true, "faux positif sans justification : {}", out[1]);
+        assert_eq!(result(&out[2])["status"], "in_progress");
+        let again = result(&out[3])["findings"].as_array().unwrap();
+        assert!(again.iter().any(|x| x["target_id"] == t && x["vuln_id"] == v && x["status"] == "in_progress"));
+    }
+
+    fn session_with_decision(t: &Value, v: &Value) -> Vec<Value> {
+        session(&[
+            call(1, "argonis_remediation", json!({"target": t, "vuln": v})),
+            call(2, "argonis_triage", json!({"target": t, "vuln": v, "status": "false_positive"})),
+            call(
+                3,
+                "argonis_triage",
+                json!({"target": t, "vuln": v, "status": "in_progress", "note": "mise à jour prévue"}),
+            ),
+            call(4, "argonis_findings", json!({"target": t, "limit": 200})),
+        ])
+    }
+
+    #[test]
+    fn no_profile_explains_pairing() {
+        let dir = std::env::temp_dir().join(format!("argonis-mcp-empty-{}", std::process::id()));
+        let mut hub = Hub::new(ProfileStore::new(dir.join("profiles.json")));
+        let e = hub.call("argonis_summary", &Map::new()).unwrap_err();
+        assert!(e.contains("appairez"), "{e}");
+    }
+}

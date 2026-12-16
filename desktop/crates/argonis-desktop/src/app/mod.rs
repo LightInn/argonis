@@ -40,6 +40,8 @@ pub enum Msg {
     Vuln(String, Result<Vuln, Error>),
     Forgot(String, Result<(), Error>),
     Installed(Result<install::Installed, String>),
+    /// L'inscription du serveur MCP auprès des assistants (puis leur état)
+    Mcp(Option<Vec<Result<String, String>>>, Vec<crate::mcp::setup::Client>),
 }
 
 /// Les pages de l'application. `Overview` et `Findings` sont celles du serveur ouvert.
@@ -57,6 +59,16 @@ pub enum Page {
 pub enum RunMode {
     Normal,
     Screenshot { path: PathBuf, frames: u32, done: Arc<AtomicBool> },
+}
+
+/// Le serveur MCP chez les assistants (Réglages → Assistant IA)
+#[derive(Default)]
+pub struct McpState {
+    /// None : pas encore regardé
+    pub clients: Option<Vec<crate::mcp::setup::Client>>,
+    pub busy: bool,
+    /// Le compte rendu de la dernière inscription
+    pub report: Option<(bool, String)>,
 }
 
 /// L'installation sur le poste : rien, proposée, en cours.
@@ -136,6 +148,7 @@ pub struct App {
     pub settings: Settings,
     pub updater: update::Updater,
     pub install: InstallState,
+    pub mcp: McpState,
     pub palette: shell::Palette,
     pub run: RunMode,
     /// La mise à jour a été installée : on ferme, `on_exit` lance le nouveau programme.
@@ -213,6 +226,7 @@ impl App {
             settings,
             updater,
             install: install_state,
+            mcp: McpState::default(),
             palette: Default::default(),
             run,
             restarting: false,
@@ -490,6 +504,28 @@ impl App {
         self.spawn(move || Msg::Installed(install::install(&exe, &places, install::Choice { menu, desktop })));
     }
 
+    pub fn is_screenshot(&self) -> bool {
+        matches!(self.run, RunMode::Screenshot { .. })
+    }
+
+    /// Lit où le serveur MCP est inscrit (une commande `claude` : en tâche de fond).
+    pub fn mcp_refresh(&mut self) {
+        if self.mcp.busy {
+            return;
+        }
+        self.mcp.busy = true;
+        self.spawn(|| Msg::Mcp(None, crate::mcp::setup::status()));
+    }
+
+    /// Inscrit (ou retire) le serveur MCP auprès des assistants du poste.
+    pub fn mcp_register(&mut self, on: bool) {
+        self.mcp.busy = true;
+        self.spawn(move || {
+            let r = if on { crate::mcp::setup::register() } else { crate::mcp::setup::unregister() };
+            Msg::Mcp(Some(r), crate::mcp::setup::status())
+        });
+    }
+
     pub fn decline_install(&mut self) {
         self.install = InstallState::None;
         self.settings.install_asked = true;
@@ -624,6 +660,13 @@ impl App {
                         }
                     }
                     Err(e) => self.fail(format!("Installation impossible : {e}")),
+                }
+            }
+            Msg::Mcp(report, clients) => {
+                self.mcp.busy = false;
+                self.mcp.clients = Some(clients);
+                if let Some(r) = report {
+                    self.mcp.report = Some(crate::mcp::setup::report(&r));
                 }
             }
         }

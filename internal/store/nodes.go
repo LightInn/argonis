@@ -166,6 +166,7 @@ type CoolifyResource struct {
 	ID                                    int
 	UUID, Name, Kind, Project, FQDN       string
 	Status, GitRepository, GitBranch, Git string
+	Link                                  string // adresse dans l'interface de Coolify
 }
 
 // SaveCoolifyResources remplace la liste des ressources Coolify.
@@ -179,8 +180,8 @@ func (s *Store) SaveCoolifyResources(ctx context.Context, rs []CoolifyResource) 
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO coolify_resources(uuid, id, name, kind, project, fqdn, status,
-				git_repository, git_branch, git_commit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				r.UUID, r.ID, r.Name, r.Kind, r.Project, r.FQDN, r.Status, r.GitRepository, r.GitBranch, r.Git); err != nil {
+				git_repository, git_branch, git_commit, link) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				r.UUID, r.ID, r.Name, r.Kind, r.Project, r.FQDN, r.Status, r.GitRepository, r.GitBranch, r.Git, r.Link); err != nil {
 				return err
 			}
 		}
@@ -190,7 +191,7 @@ func (s *Store) SaveCoolifyResources(ctx context.Context, rs []CoolifyResource) 
 
 // CoolifyResources lit la liste mémorisée.
 func (s *Store) CoolifyResources(ctx context.Context) ([]CoolifyResource, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, uuid, name, kind, project, fqdn, status, git_repository, git_branch, git_commit FROM coolify_resources`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, uuid, name, kind, project, fqdn, status, git_repository, git_branch, git_commit, link FROM coolify_resources`)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +199,7 @@ func (s *Store) CoolifyResources(ctx context.Context) ([]CoolifyResource, error)
 	var out []CoolifyResource
 	for rows.Next() {
 		var r CoolifyResource
-		if err := rows.Scan(&r.ID, &r.UUID, &r.Name, &r.Kind, &r.Project, &r.FQDN, &r.Status, &r.GitRepository, &r.GitBranch, &r.Git); err != nil {
+		if err := rows.Scan(&r.ID, &r.UUID, &r.Name, &r.Kind, &r.Project, &r.FQDN, &r.Status, &r.GitRepository, &r.GitBranch, &r.Git, &r.Link); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

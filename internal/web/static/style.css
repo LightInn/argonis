@@ -16,6 +16,7 @@
   --primary: #5b6cff; --primary-soft: #8c98ff; --on-primary: #fff;
   --rose: #f0564a; --orange: #f09a4c; --gold: #e2be55; --sage: #8db397; --stone: #3a4047; --green: #5dbb8a;
   --row-hover: #1a1e23; --selected: color-mix(in srgb, var(--primary) 14%, var(--panel));
+  --tile: #22272d; --shadow: rgba(0, 0, 0, .55);
 }
 /* Clair : mêmes règles, gris chauds clairs, gravités assombries pour rester lisibles sur blanc. */
 [data-theme="light"] {
@@ -26,6 +27,7 @@
   --primary: #4453e0; --primary-soft: #4453e0; --on-primary: #fff;
   --rose: #d8463b; --orange: #c9732a; --gold: #a8841a; --sage: #5f8f6c; --stone: #b9bec4; --green: #2f9a65;
   --row-hover: #f7f7f4; --selected: color-mix(in srgb, var(--primary) 8%, var(--panel));
+  --tile: #dfe2dc; --shadow: rgba(20, 24, 20, .22);
 }
 /* Anciens noms, encore lus par quelques règles. */
 :root { --fg: var(--text); --muted: var(--sub); --line: var(--border); --card: var(--panel); --accent: var(--primary);
@@ -108,17 +110,17 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 input[type=checkbox], input[type=radio] { accent-color: var(--primary); width: 16px; height: 16px; }
 ::placeholder { color: var(--sub); }
 
-/* Pastilles : un carré plein de 8 px dans la couleur de la gravité, puis le libellé. */
+/* Marques : du texte en ligne, sans fond ni cadre ; seul un carré plein de 8 px porte la couleur. */
 .sev-critical { --c: var(--rose); } .sev-high { --c: var(--orange); } .sev-medium { --c: var(--gold); }
 .sev-low { --c: var(--sage); } .sev-unknown { --c: var(--stone); }
 .sev, .pill, .prio, .relv, .st, .state, .tag, .basis, .step {
-  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 4px; white-space: nowrap;
-  font-size: 12px; font-weight: 400; color: var(--sub2); background: var(--inset); border: 1px solid var(--border); vertical-align: middle; }
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  font-size: 12px; font-weight: 400; color: var(--sub2); vertical-align: baseline; }
 .sev::before, .pill::before, .prio::before, .tag-kev::before, .tag-exposed::before, .tag-imp::before, .bump-major::before, .bump-minor::before,
 .bump-patch::before, .state::before, .relv-relevant::before, .st-in_progress::before {
   content: ""; width: 8px; height: 8px; flex: none; background: var(--c, var(--stone)); }
 .sev { color: var(--text); }
-.pill { margin-right: 4px; padding: 0 6px; font: 12px/1 "Geist Mono", monospace; color: var(--text); }
+.pill { margin-right: 10px; font: 12px/1 "Geist Mono", monospace; color: var(--text); }
 .prio { font-family: "Geist Mono", monospace; color: var(--text); }
 .prio-urgent { --c: var(--rose); } .prio-haute { --c: var(--orange); } .prio-moyenne { --c: var(--gold); } .prio-basse { --c: var(--stone); color: var(--sub2); }
 .tag { font-size: 11.5px; }
@@ -130,8 +132,8 @@ input[type=checkbox], input[type=radio] { accent-color: var(--primary); width: 1
 .tags { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
 .relv-relevant { --c: var(--primary); color: var(--text); }
 .st-in_progress { --c: var(--primary); color: var(--text); } .st-false_positive, .st-accepted { color: var(--sub); }
-.basis { height: 18px; padding: 0 5px; font: 10px/1 "Geist Mono", monospace; text-transform: uppercase; letter-spacing: .6px; }
-.basis-detected { color: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
+.basis { font: 10px/1 "Geist Mono", monospace; text-transform: uppercase; letter-spacing: .6px; color: var(--sub); }
+.basis-detected { color: var(--primary-soft); }
 .state { font: 11px/1 "Geist Mono", monospace; text-transform: uppercase; letter-spacing: .8px; color: var(--text); }
 .state-alerte { --c: var(--gold); } .state-ouverte { --c: var(--rose); } .state-patchée { --c: var(--green); }
 .new { font: 10.5px/1 "Geist Mono", monospace; text-transform: uppercase; letter-spacing: .8px; color: var(--primary-soft); margin-left: 6px; }
@@ -322,3 +324,36 @@ ul.feed li { padding: 10px 0; border-bottom: 1px solid var(--divide); }
   .hide-small { display: none; }
   .tabs { margin-left: 0; overflow-x: auto; scrollbar-width: none; }
 }
+
+/* Vue d'ensemble : la carte des projets (metasquares) et le plan d'action. */
+.atlas { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 32px; align-items: start; margin: 28px 0 40px; }
+.atlas canvas { display: block; image-rendering: pixelated; }
+.meta-map { min-height: 60px; }
+.atlas-text .lede { font-size: 20px; line-height: 30px; letter-spacing: -.2px; margin: 0 0 12px; }
+.atlas-text .muted { line-height: 21px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; color: var(--sub); font-size: 12px; margin-top: 18px; }
+.sw { display: inline-block; width: 10px; height: 10px; margin-right: -8px; background: var(--tile); }
+.sw.s1 { background: var(--sage); } .sw.s2 { background: var(--gold); } .sw.s3 { background: var(--orange); } .sw.s4 { background: var(--rose); }
+@media (max-width: 860px) { .atlas { grid-template-columns: 1fr; } }
+
+.act-group { margin-top: 36px; }
+.act-group h2 .small { margin-left: 10px; font-weight: 400; }
+.action { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); gap: 6px 28px; padding: 18px 0; border-top: 1px solid var(--divide); }
+.action > :not(.act-gain) { grid-column: 1; }
+.act-gain { grid-column: 2; grid-row: 1 / span 4; }
+.action h3 { margin: 0; font-family: inherit; font-size: 15px; line-height: 22px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--text); }
+.action.urgent h3::before { content: ""; display: inline-block; width: 8px; height: 8px; background: var(--rose); margin-right: 10px; vertical-align: 2px; }
+.act-where { margin: 2px 0 0; color: var(--sub); font-size: 12.5px; }
+.act-where a { color: var(--sub2); }
+.act-gain p { margin: 0 0 8px; font-size: 13px; line-height: 19px; }
+.meta-gauge { width: 100%; }
+.act-steps { margin: 8px 0 0; padding-left: 18px; color: var(--sub2); font-size: 13px; line-height: 20px; max-width: 72ch; }
+.act-steps li + li { margin-top: 2px; }
+.cmd { margin: 10px 0 0; padding: 9px 12px; background: var(--inset); border: 1px solid var(--border); border-radius: 7px; overflow-x: auto; }
+.cmd code { font: 12.5px/18px "Geist Mono", monospace; color: var(--text); }
+.act-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; font-size: 13px; }
+.act-vulns { margin-top: 8px; font-size: 12.5px; color: var(--sub); }
+.act-vulns summary { cursor: pointer; }
+.act-vulns p { margin: 6px 0 0; line-height: 20px; font-family: "Geist Mono", monospace; font-size: 11.5px; }
+.foot { margin-top: 40px; }
+@media (max-width: 760px) { .action { grid-template-columns: 1fr; } .act-gain { grid-column: 1; grid-row: auto; } }

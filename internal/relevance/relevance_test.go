@@ -39,6 +39,7 @@ func TestAssess(t *testing.T) {
 		{"perl dans une image", with(func(i *Input) { i.Package = "perl" }), Unlikely, "system_tool"},
 		{"perl sur l'hôte : on ne présume rien", with(func(i *Input) { i.Package = "perl"; i.Container = false }), Relevant, ""},
 		{"noyau dans un conteneur", with(func(i *Input) { i.Package = "linux" }), Unused, "kernel_in_container"},
+		{"noyau dans un conteneur, même exploité ailleurs", with(func(i *Input) { i.Package = "linux"; i.KEV = true }), Unused, "kernel_in_container"},
 		{"noyau sur l'hôte", with(func(i *Input) { i.Package = "linux"; i.Container = false }), Relevant, ""},
 		{"faille locale dans un conteneur", with(func(i *Input) { i.Package = "openssl"; i.Vuln.AV = "L"; i.EPSS = 0.5 }), Unlikely, "local_only"},
 		{"faille locale sur l'hôte", with(func(i *Input) { i.Package = "sudo"; i.Container = false; i.Vuln.AV = "L" }), Relevant, ""},

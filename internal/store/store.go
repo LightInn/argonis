@@ -249,6 +249,10 @@ func migrate(db *sql.DB) error {
 		{"vulns", "feat_v", `ALTER TABLE vulns ADD COLUMN feat_v INTEGER NOT NULL DEFAULT 0`},
 		{"sources", "pkg_count", `ALTER TABLE sources ADD COLUMN pkg_count INTEGER NOT NULL DEFAULT -1`},
 		{"targets", "project", `ALTER TABLE targets ADD COLUMN project TEXT NOT NULL DEFAULT ''`},
+		{"coolify_resources", "link", `ALTER TABLE coolify_resources ADD COLUMN link TEXT NOT NULL DEFAULT ''`},
+		{"packages", "dep", `ALTER TABLE packages ADD COLUMN dep TEXT NOT NULL DEFAULT ''`},
+		{"packages", "via", `ALTER TABLE packages ADD COLUMN via TEXT NOT NULL DEFAULT ''`},
+		{"sources", "inv_v", `ALTER TABLE sources ADD COLUMN inv_v INTEGER NOT NULL DEFAULT 0`},
 	} {
 		if ok, err := has(c.table, c.col); err != nil {
 			return err
@@ -463,10 +467,10 @@ ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=exclu
 	})
 }
 
-// HasSource indique si une source a déjà été inventoriée avec succès.
+// HasSource indique si une source a déjà été inventoriée avec succès, au format actuel.
 func (s *Store) HasSource(ctx context.Context, id string) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE id=? AND error=''`, id).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE id=? AND error='' AND inv_v >= ?`, id, InventoryVersion).Scan(&n)
 	return n > 0, err
 }
 
@@ -479,7 +483,13 @@ type Pkg struct {
 	LayerCmd string   // commande de la couche d'image qui a installé le paquet
 	Reach    bool     // les packages Go liés dans le binaire ont été analysés
 	Linked   []string // import paths de ce module liés dans le binaire
+	Dep      string   // rôle dans le projet : direct, indirect, system ("" : inconnu)
+	Via      []string // dépendance indirecte : dépendances directes qui la tirent
 }
+
+// InventoryVersion est la version du format d'inventaire. Une source enregistrée avec une
+// version plus ancienne est inventoriée de nouveau (2 : rôle direct / indirect des paquets).
+const InventoryVersion = 2
 
 // ReplacePackages remplace l'inventaire d'une source. scanErr non vide note un échec
 // (l'inventaire précédent est alors conservé).
@@ -494,21 +504,22 @@ func (s *Store) ReplacePackages(ctx context.Context, source string, pkgs []Pkg, 
 		for _, p := range pkgs {
 			distinct[PkgKey{p.Ecosystem, p.Name, p.Version}] = true
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error, pkg_count) VALUES (?, ?, '', ?)
-			ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error='', pkg_count=excluded.pkg_count`, source, now(), len(distinct)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error, pkg_count, inv_v) VALUES (?, ?, '', ?, ?)
+			ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error='', pkg_count=excluded.pkg_count, inv_v=excluded.inv_v`,
+			source, now(), len(distinct), InventoryVersion); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM packages WHERE source=?`, source); err != nil {
 			return err
 		}
-		stmt, err := tx.PrepareContext(ctx, `INSERT INTO packages(source, ecosystem, name, version, purl, location, dev, layer_cmd, reach, linked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		stmt, err := tx.PrepareContext(ctx, `INSERT INTO packages(source, ecosystem, name, version, purl, location, dev, layer_cmd, reach, linked, dep, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
 		defer stmt.Close()
 		for _, p := range pkgs {
 			if _, err := stmt.ExecContext(ctx, source, p.Ecosystem, p.Name, p.Version, p.PURL, p.Location,
-				p.DevOnly, p.LayerCmd, p.Reach, strings.Join(p.Linked, "\n")); err != nil {
+				p.DevOnly, p.LayerCmd, p.Reach, strings.Join(p.Linked, "\n"), p.Dep, strings.Join(p.Via, "\n")); err != nil {
 				return err
 			}
 		}

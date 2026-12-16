@@ -161,7 +161,7 @@ func toReport(pkgs []inventory.Package) []report.Package {
 	out := make([]report.Package, len(pkgs))
 	for i, p := range pkgs {
 		out[i] = report.Package{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location,
-			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked}
+			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via}
 	}
 	return out
 }

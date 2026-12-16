@@ -11,7 +11,7 @@
 [Installation](#installation-sur-le-serveur-coolify) ·
 [Kubernetes](#kubernetes-k3s-flux-terraform-ansible) ·
 [Configuration](#configuration) ·
-[Alertes](#priorisation-et-alertes) ·
+[Plan d'action](#plan-daction) · [Alertes](#priorisation-et-alertes) ·
 [API](docs/api.md) ·
 [Application desktop](desktop/README.md) ·
 [Releases](https://github.com/LightInn/argonis/releases)
@@ -28,6 +28,7 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 | --- | --- |
 | **Inventaire** | [OSV-SCALIBR](https://github.com/google/osv-scalibr) : paquets de l'hôte (dpkg, apk, rpm, pacman), contenu de chaque image (système, lockfiles npm, Python, Go, Java…), pods Kubernetes. |
 | **Correspondance** | [OSV.dev](https://osv.dev) : sévérité CVSS, CVE liées, plus petite version corrigée. |
+| **Plan d'action** | La vue d'ensemble dit quoi faire, pas combien de failles il y a : chaque faille corrigeable est rangée sous le geste qui la corrige (mettre à jour une image, reconstruire sur une base à jour, monter une dépendance directe, rafraîchir les dépendances indirectes, recompiler avec un Go plus récent), avec le gain (avant → après), la commande et les liens Coolify et dépôt. |
 | **Priorité** | Score de 0 à 100 : gravité, exploitation réelle ([KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)), probabilité d'exploitation ([EPSS](https://www.first.org/epss/)), exposition. |
 | **Pertinence** | Le bruit (outil de build, fonctionnalité inutilisée, paquet Go non lié) est masqué **avec sa raison**, jamais supprimé. |
 | **Alertes** | Discord, Slack, ntfy ou webhook JSON : `ARGONIS [9.8/10] #RCE - projet`, un message par faille. |
@@ -263,6 +264,23 @@ Journaux : `journalctl -u argonis-collector -f`, `journalctl -u argonis-web -f`,
 
 Mise à niveau depuis la v0.1 : la base est migrée automatiquement ; l'inventaire repart de zéro à la première analyse (les cibles sont désormais rattachées à une machine).
 
+## Plan d'action
+
+La vue d'ensemble part de ce que vous pouvez faire. Une carte montre chaque projet comme une île, une case par cible, colorée selon l'action la plus pressante (maintenant, important, à prévoir, rien à faire). Viennent ensuite les actions **à faire maintenant** (elles corrigent une faille pertinente exploitée en vrai ou urgente), puis les autres, regroupées par projet. Chaque action dit combien de failles elle corrige et ce qu'il en reste sur ces cibles après coup, et comment la faire :
+
+| Origine des failles | Action proposée |
+|---|---|
+| Paquets système de l'hôte | mettre à jour les paquets (`apt`, `apk`, `dnf`, `zypper`) |
+| Image utilisée telle quelle (runner, base de données…) | passer à une version plus récente de l'image (« jusqu'à N » : cela dépend de ce que l'éditeur a intégré), redéployer depuis Coolify |
+| Paquets système ou fournis par l'image de base d'une image que vous construisez | reconstruire sans cache, ou monter la ligne `FROM` |
+| Dépendance déclarée par votre projet | la monter à la version qui corrige tout (`npm install x@4.20.0`, `go get`, `cargo add`…) |
+| Dépendance indirecte (lockfile) | mettre à jour les dépendances directes qui la tirent, ou rafraîchir le lockfile |
+| Bibliothèque standard de Go | recompiler avec une version de Go plus récente |
+
+Deux applications construites depuis le même dépôt (production et préproduction, répliques) partagent leurs actions. Les failles sans version corrigée publiée ne sont pas listées : elles sont comptées « en attente d'un correctif », consultables dans **Failles**. Seule exception : une faille exploitée en vrai sur une cible exposée, pour laquelle l'action est de réduire l'exposition en attendant. La page de chaque cible reprend ses actions.
+
+Directe ou indirecte : l'inventaire lit les manifestes et lockfiles (`package.json`, `package-lock.json`, `pnpm-lock.yaml`, `pyproject.toml`, `requirements*.txt`, `Pipfile`, `go.mod`, `composer.json`, `Cargo.toml`, `Gemfile`, `pom.xml`) pour savoir quels paquets votre projet déclare et quelles dépendances directes tirent les autres.
+
 ## Priorisation et alertes
 
 ![Constats triés par priorité](docs/priorite.png)
@@ -280,7 +298,7 @@ Niveaux : **urgent** à partir de 70, **haute** à 50, **moyenne** à 30, **bass
 
 Le catalogue KEV (lu sur le [miroir GitHub officiel de la CISA](https://github.com/cisagov/kev-data)) et les scores EPSS des CVE présentes sont actualisés une fois par jour par le collecteur. Une source injoignable est signalée dans le dashboard sans bloquer l'analyse.
 
-**Alertes** : l'assistant (`sudo argonis setup`) demande où les envoyer et envoie un message de test. Elles se règlent ensuite depuis le dashboard (onglet **Paramètres → Alertes**) ou l'application desktop, sans redémarrer ; `ARGONIS_WEBHOOKS` dans `/etc/argonis/collector.env` reste possible et les destinations ajoutées dans le dashboard s'y additionnent. `sudo argonis notify test` envoie un message d'essai. Après chaque analyse, chaque destination reçoit **un message par faille nouvelle** au-dessus du seuil (10 au plus, puis « et N autres ») :
+**Alertes** : l'assistant (`sudo argonis setup`) demande où les envoyer et envoie un message de test. Elles se règlent ensuite depuis le dashboard (onglet **Paramètres → Alertes**) ou l'application desktop, sans redémarrer ; `ARGONIS_WEBHOOKS` dans `/etc/argonis/collector.env` reste possible et les destinations ajoutées dans le dashboard s'y additionnent. `sudo argonis notify test` envoie un message d'essai. Après chaque analyse, chaque destination reçoit **un message par faille nouvelle** au-dessus du seuil **sur laquelle vous pouvez agir** (10 au plus, puis « et N autres ») : une version corrigée est publiée, ou la faille est exploitée en vrai sur une cible exposée (réduire l'exposition en attendant). Une faille sans correctif n'alerte pas tant qu'il n'y a rien à faire ; elle est signalée le jour où le correctif sort.
 
 ```
 ARGONIS [9.8/10] #RCE - perso / blog
@@ -338,7 +356,7 @@ La gravité brute ne dit pas si la faille vous concerne. Argonis range chaque co
 
 | Constaté (fait observé) | Supposé (hypothèse, jamais appliquée à une faille KEV ni à un paquet vu dans un binaire) |
 | --- | --- |
-| paquet Go dont le package vulnérable n'est pas dans le binaire (champ `imports` d'OSV comparé aux packages du binaire) ; dépendance du groupe « dev » d'un lockfile ; paquet embarqué dans npm/pip/setuptools ; faille à vecteur local (AV:L/P) dans un conteneur ; faille propre à Windows/macOS ; paquet installé explicitement par un `RUN apt-get install` (reste pertinent) ; KEV | outil système de la couche de base d'une image (perl, tar, git…) ; fonctionnalité annexe de curl/openssl/glibc/Python citée par la faille (FTP, NTLM, iconv…) ; fichiers du noyau dans un conteneur ; EPSS < 1 % sur un paquet système de conteneur (hors failles de moins de 30 jours) |
+| paquet Go dont le package vulnérable n'est pas dans le binaire (champ `imports` d'OSV comparé aux packages du binaire) ; dépendance du groupe « dev » d'un lockfile ; paquet embarqué dans npm/pip/setuptools ; faille à vecteur local (AV:L/P) dans un conteneur ; faille propre à Windows/macOS ; fichiers du noyau dans un conteneur (il tourne sur le noyau de l'hôte, même si la faille est exploitée ailleurs) ; paquet installé explicitement par un `RUN apt-get install` (reste pertinent) ; KEV | outil système de la couche de base d'une image (perl, tar, git…) ; fonctionnalité annexe de curl/openssl/glibc/Python citée par la faille (FTP, NTLM, iconv…) ; EPSS < 1 % sur un paquet système de conteneur (hors failles de moins de 30 jours) |
 
 Limites : l'atteignabilité n'est mesurée qu'au niveau du package Go (pas de la fonction), et seulement pour les binaires Go ; pour les autres écosystèmes, un paquet applicatif non marqué « dev » reste pertinent. Les règles « supposées » sont des heuristiques : le bruit se consulte (`?relevance=noise`) et un constat se suit comme les autres. API : champs `relevance` et `relevance_reasons`, voir `docs/api.md`. Les collecteurs plus anciens fonctionnent, mais n'envoient pas les faits observés (dev, binaire Go) : mettez-les à jour pour en profiter.
 

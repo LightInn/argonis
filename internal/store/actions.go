@@ -1,0 +1,655 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/osv-scalibr/semantic"
+
+	"github.com/LightInn/argonis/internal/relevance"
+)
+
+// Actions : ce que vous pouvez faire, plutôt que la liste des failles.
+//
+// Une faille n'est pas une tâche : la même mise à jour d'image en corrige cent, et une
+// dépendance indirecte ne se met pas à jour à la main. Chaque constat est rangé sous le
+// geste qui le corrige :
+//
+//   - hôte : mettre à jour ses paquets système ;
+//   - image utilisée telle quelle : passer à une version plus récente de l'image ;
+//   - image que vous construisez, paquets système ou fournis par l'image de base :
+//     la reconstruire sur une base à jour ;
+//   - dépendance directe de votre application : la mettre à jour (version donnée) ;
+//   - dépendances indirectes : rafraîchir le lockfile, ou mettre à jour les dépendances
+//     directes qui les tirent.
+//
+// Un constat sans version corrigée publiée n'appelle aucun geste : il est compté « en
+// attente ». Seule exception, une faille exploitée en vrai sur une cible exposée : réduire
+// l'exposition en attendant devient une action.
+const (
+	ActHost     = "host"
+	ActImage    = "image"
+	ActRebuild  = "rebuild"
+	ActDep      = "dep"
+	ActDeps     = "deps"
+	ActMitigate = "mitigate"
+)
+
+// Action est un geste à faire et ce qu'il corrige.
+type Action struct {
+	ID        string
+	Kind      string
+	Title     string
+	Project   string // projet (ou machine) concerné
+	Targets   []ActionTarget
+	Ecosystem string
+	Package   string   // dépendance directe : le paquet
+	From, To  string   // dépendance directe : version installée → version qui corrige tout ; image : tag actuel → plus récent connu
+	Via       []string // dépendances indirectes : dépendances directes qui les tirent (les plus fréquentes)
+	Vulns     []string // failles corrigées (identifiants, au plus 30)
+	Fixes     int      // failles distinctes corrigées
+	Before    int      // failles distinctes sur ces cibles aujourd'hui
+	After     int      // après le geste
+	UpTo      bool     // image d'un éditeur : « jusqu'à », selon ce que la nouvelle version embarque
+	Exploited int      // failles corrigées exploitées en vrai (KEV)
+	Urgent    bool     // corrige une faille pertinente urgente ou exploitée
+	Priority  int      // plus haute priorité corrigée
+	Steps     []string // comment faire, dans l'ordre
+	Command   string   // commande à lancer, s'il y en a une
+	Links     []ActionLink
+}
+
+// ActionTarget est une cible touchée par une action.
+type ActionTarget struct{ ID, Name, Node string }
+
+// ActionLink mène là où le geste se fait (Coolify, dépôt).
+type ActionLink struct{ Label, URL string }
+
+// ActionPlan est la vue « que faire » : les actions, et ce qui attend un correctif.
+type ActionPlan struct {
+	Actions          []Action // urgentes d'abord, puis par priorité et nombre de failles corrigées
+	Urgent           int      // actions urgentes
+	Open             int      // failles distinctes à traiter (hors écartées et non utilisées)
+	Fixable          int      // dont corrigeables par une action
+	Waiting          int      // sans correctif publié : rien à faire pour l'instant
+	WaitingExploited int      // dont exploitées en vrai
+}
+
+// Actions calcule le plan d'action. projectFilter non vide restreint à un projet (ou une
+// machine pour l'hôte) ; targetFilter à une cible.
+func (s *Store) Actions(ctx context.Context, projectFilter, targetFilter string) (ActionPlan, error) {
+	sn, err := s.snap(ctx)
+	if err != nil {
+		return ActionPlan{}, err
+	}
+	// Calculé une fois par génération : une requête annulée ne doit pas laisser son erreur aux suivantes.
+	sn.actionsOnce.Do(func() { sn.actions, sn.actionsErr = s.buildActions(context.WithoutCancel(ctx), sn) })
+	if sn.actionsErr != nil {
+		return ActionPlan{}, sn.actionsErr
+	}
+	p := sn.actions
+	if projectFilter == "" && targetFilter == "" {
+		p.Actions = slices.Clone(p.Actions)
+		return p, nil
+	}
+	out := ActionPlan{}
+	for _, a := range p.Actions {
+		if projectFilter != "" && a.Project != projectFilter {
+			continue
+		}
+		if targetFilter != "" && !slices.ContainsFunc(a.Targets, func(t ActionTarget) bool { return t.ID == targetFilter }) {
+			continue
+		}
+		out.Actions = append(out.Actions, a)
+		if a.Urgent {
+			out.Urgent++
+		}
+	}
+	return out, nil
+}
+
+type targetLinks struct {
+	coolify, repo string
+}
+
+func (s *Store) actionLinks(ctx context.Context) (map[string]targetLinks, map[string]Bump, error) {
+	links := map[string]targetLinks{}
+	if err := s.each(ctx, `SELECT t.id, COALESCE(c.link, ''), COALESCE(NULLIF(c.git_repository, ''), t.coolify_git), COALESCE(c.git_branch, '')
+FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.coolify_uuid <> ''`, func(r *sql.Rows) error {
+		var id, link, repo, branch string
+		if err := r.Scan(&id, &link, &repo, &branch); err != nil {
+			return err
+		}
+		// coolify_git vaut « dépôt branche @commit ».
+		if f := strings.Fields(repo); len(f) > 0 {
+			repo = f[0]
+			if branch == "" && len(f) > 1 && !strings.HasPrefix(f[1], "@") {
+				branch = f[1]
+			}
+		}
+		links[id] = targetLinks{coolify: link, repo: RepoURL(repo, branch)}
+		return nil
+	}); err != nil {
+		return nil, nil, err
+	}
+	bumps := map[string]Bump{}
+	bs, err := s.Bumps(ctx, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, b := range bs {
+		if b.Kind == "image" && b.Latest != "" {
+			bumps[b.Name] = b
+		}
+	}
+	return links, bumps, nil
+}
+
+// RepoURL fait une adresse web d'un dépôt git (« owner/repo », URL https ou ssh).
+func RepoURL(repo, branch string) string {
+	repo = strings.TrimSpace(strings.TrimSuffix(repo, ".git"))
+	switch {
+	case repo == "":
+		return ""
+	case strings.HasPrefix(repo, "git@"):
+		host, p, _ := strings.Cut(strings.TrimPrefix(repo, "git@"), ":")
+		repo = "https://" + host + "/" + p
+	case !strings.Contains(repo, "://"):
+		repo = "https://github.com/" + strings.TrimPrefix(repo, "/")
+	}
+	if !strings.HasPrefix(repo, "http") {
+		return ""
+	}
+	if branch != "" && strings.Contains(repo, "github.com/") {
+		repo += "/tree/" + branch
+	}
+	return repo
+}
+
+// imageName : « ghcr.io/x/runner:2.3@sha256:… » → « ghcr.io/x/runner », et le tag.
+func imageName(ref string) (string, string) {
+	if i := strings.Index(ref, "@"); i >= 0 {
+		ref = ref[:i]
+	}
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		return ref[:i], ref[i+1:]
+	}
+	return ref, ""
+}
+
+type actAcc struct {
+	a        Action
+	vulns    map[string]bool
+	targets  map[string]bool
+	via      map[string]int
+	fixes    []string // versions corrigées vues (dépendance directe)
+	ecos     map[string]bool
+	pkgs     map[string]bool
+	managers map[string]bool
+}
+
+func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, error) {
+	links, bumps, err := s.actionLinks(ctx)
+	if err != nil {
+		return ActionPlan{}, err
+	}
+	now := time.Now()
+	acc := map[string]*actAcc{}
+	scopeVulns := map[string]map[string]bool{} // cible → failles distinctes ouvertes
+	open, fixable, waiting, waitingKEV := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for i := range sn.findings {
+		f := &sn.findings[i]
+		if f.dismissedAt(now) || f.Relevance == relevance.Unused {
+			continue
+		}
+		key := f.VulnID
+		open[key] = true
+		if scopeVulns[f.TargetID] == nil {
+			scopeVulns[f.TargetID] = map[string]bool{}
+		}
+		scopeVulns[f.TargetID][key] = true
+		relevant := f.Relevance == relevance.Relevant
+		if f.Fixed == "" {
+			waiting[key] = true
+			if f.KEV {
+				waitingKEV[key] = true
+			}
+			if relevant && f.KEV && f.Exposed {
+				s.addAction(acc, mitigateKey(f), f, links, bumps)
+			}
+			continue
+		}
+		fixable[key] = true
+		s.addAction(acc, actionKey(f), f, links, bumps)
+	}
+	for k := range fixable {
+		delete(waiting, k)
+		delete(waitingKEV, k)
+	}
+
+	plan := ActionPlan{Open: len(open), Fixable: len(fixable), Waiting: len(waiting), WaitingExploited: len(waitingKEV)}
+	for _, x := range acc {
+		a := x.a
+		before := map[string]bool{}
+		for t := range x.targets {
+			for v := range scopeVulns[t] {
+				before[v] = true
+			}
+		}
+		a.Before, a.Fixes = len(before), len(x.vulns)
+		a.After = max(a.Before-a.Fixes, 0)
+		for v := range x.vulns {
+			a.Vulns = append(a.Vulns, v)
+		}
+		slices.Sort(a.Vulns)
+		if len(a.Vulns) > 30 {
+			a.Vulns = a.Vulns[:30]
+		}
+		slices.SortFunc(a.Targets, func(p, q ActionTarget) int { return cmp.Compare(p.Name, q.Name) })
+		if a.Kind == ActDep {
+			a.To = highestVersion(x.fixes, a.Ecosystem)
+			a.Title = "Mettre à jour " + a.Package + " " + a.From + " → " + a.To
+			if a.Package == "stdlib" && a.Ecosystem == "Go" {
+				a.From = ""
+				a.Title = "Recompiler avec Go " + strings.TrimPrefix(a.To, "v") + " ou plus récent"
+			}
+		}
+		if a.Kind == ActDeps && len(x.via) > 0 {
+			type kv struct {
+				k string
+				n int
+			}
+			var vs []kv
+			for k, n := range x.via {
+				vs = append(vs, kv{k, n})
+			}
+			slices.SortFunc(vs, func(p, q kv) int { return cmp.Or(cmp.Compare(q.n, p.n), cmp.Compare(p.k, q.k)) })
+			for _, v := range vs[:min(len(vs), 5)] {
+				a.Via = append(a.Via, v.k)
+			}
+		}
+		a.Steps, a.Command = howTo(&a, x)
+		plan.Actions = append(plan.Actions, a)
+		if a.Urgent {
+			plan.Urgent++
+		}
+	}
+	slices.SortFunc(plan.Actions, func(p, q Action) int {
+		return cmp.Or(boolCmp(q.Urgent, p.Urgent), cmp.Compare(q.Exploited, p.Exploited), cmp.Compare(q.Priority, p.Priority),
+			cmp.Compare(q.Fixes, p.Fixes), cmp.Compare(p.Title, q.Title))
+	})
+	return plan, nil
+}
+
+func boolCmp(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
+}
+
+// scopeOf : les cibles d'une même image construite par vous (répliques) partagent leurs actions.
+func scopeOf(f *Finding) string {
+	// Deux applications construites depuis le même dépôt (ex. production et préproduction
+	// d'une même image) se corrigent par le même geste.
+	if r := gitRepo(f); f.Kind == "container" && r != "" {
+		return f.Node + "|git:" + strings.ToLower(r)
+	}
+	if f.Kind == "container" && f.Image != "" {
+		n, _ := imageName(f.Image)
+		return f.Node + "|" + n
+	}
+	return f.TargetID
+}
+
+func mitigateKey(f *Finding) string { return ActMitigate + "|" + f.TargetID }
+
+func actionKey(f *Finding) string {
+	switch {
+	case f.Kind != "container":
+		if isOSPackage(f) {
+			return ActHost + "|" + f.TargetID
+		}
+	case f.Origin == OriginUsed:
+		n, _ := imageName(f.Image)
+		return ActImage + "|" + n
+	case isOSPackage(f):
+		return ActRebuild + "|" + scopeOf(f)
+	}
+	if f.Ecosystem == "Go" && f.Package == "stdlib" {
+		// La bibliothèque standard vient de la version de Go qui a compilé le binaire.
+		return ActDep + "|" + scopeOf(f) + "|Go|stdlib"
+	}
+	if f.Dep == "direct" {
+		return ActDep + "|" + scopeOf(f) + "|" + f.Ecosystem + "|" + f.Package + "|" + f.Version
+	}
+	return ActDeps + "|" + scopeOf(f) + "|" + f.Ecosystem
+}
+
+func isOSPackage(f *Finding) bool {
+	return f.Dep == "system" || osEcosystem(f.Ecosystem)
+}
+
+// osEcosystem : paquets système (le même critère que l'inventaire).
+func osEcosystem(eco string) bool {
+	base, _, _ := strings.Cut(eco, ":")
+	switch base {
+	case "npm", "PyPI", "Go", "Maven", "crates.io", "RubyGems", "Packagist", "NuGet", "Hex", "Pub", "CRAN", "SwiftURL", "Hackage", "GitHub Actions", "Bitnami", "":
+		return false
+	}
+	return true
+}
+
+func projectOf(f *Finding) string {
+	switch {
+	case f.Project != "":
+		return f.Project
+	case f.CoolifyProject != "":
+		return f.CoolifyProject
+	case f.Kind == "host":
+		return f.Node
+	}
+	return f.TargetName
+}
+
+func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links map[string]targetLinks, bumps map[string]Bump) {
+	x := acc[key]
+	if x == nil {
+		kind, _, _ := strings.Cut(key, "|")
+		x = &actAcc{a: Action{ID: key, Kind: kind, Project: projectOf(f), Ecosystem: f.Ecosystem},
+			vulns: map[string]bool{}, targets: map[string]bool{}, via: map[string]int{}, ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{}}
+		a := &x.a
+		img, tag := imageName(f.Image)
+		switch kind {
+		case ActHost:
+			a.Title = "Mettre à jour les paquets système de " + f.TargetName
+		case ActImage:
+			a.Title = "Mettre à jour l'image " + img
+			a.From, a.UpTo = tag, true
+			if b, ok := bumps[img]; ok {
+				a.To = b.Latest
+			}
+		case ActRebuild:
+			a.Title = "Reconstruire l'image de " + displayScope(f) + " sur une base à jour"
+		case ActDep:
+			a.Package, a.From = f.Package, f.Version
+		case ActDeps:
+			a.Title = "Mettre à jour les dépendances " + ecoLabel(f.Ecosystem) + " indirectes de " + displayScope(f)
+			if f.Dep == "" {
+				a.Title = "Mettre à jour les dépendances " + ecoLabel(f.Ecosystem) + " de " + displayScope(f)
+			}
+		case ActMitigate:
+			a.Title = "Réduire l'exposition de " + displayTarget(f) + " en attendant un correctif"
+		}
+		acc[key] = x
+	}
+	a := &x.a
+	if !x.targets[f.TargetID] {
+		x.targets[f.TargetID] = true
+		a.Targets = append(a.Targets, ActionTarget{ID: f.TargetID, Name: displayTarget(f), Node: f.Node})
+		if l := links[f.TargetID]; l.coolify != "" && !hasLink(a.Links, l.coolify) {
+			a.Links = append(a.Links, ActionLink{Label: "Coolify : " + displayTarget(f), URL: l.coolify})
+		}
+		if l := links[f.TargetID]; l.repo != "" && a.Kind != ActImage && !hasLink(a.Links, l.repo) {
+			a.Links = append(a.Links, ActionLink{Label: "Dépôt", URL: l.repo})
+		}
+	}
+	if !x.vulns[f.VulnID] {
+		x.vulns[f.VulnID] = true
+		if f.KEV {
+			a.Exploited++
+		}
+	}
+	if f.Relevance == relevance.Relevant && (f.KEV || f.Priority >= 70) {
+		a.Urgent = true
+	}
+	if f.Relevance == relevance.Relevant || a.Kind == ActImage {
+		a.Priority = max(a.Priority, f.Priority)
+	}
+	if f.Fixed != "" {
+		for _, v := range strings.Split(f.Fixed, ", ") {
+			if !slices.Contains(x.fixes, v) {
+				x.fixes = append(x.fixes, v)
+			}
+		}
+	}
+	for _, v := range f.Via {
+		x.via[v]++
+	}
+	x.ecos[f.Ecosystem] = true
+	x.pkgs[f.Package] = true
+	for _, l := range f.Locations {
+		switch {
+		case strings.HasSuffix(l, "pnpm-lock.yaml") || strings.Contains(l, "/.pnpm/"):
+			x.managers["pnpm"] = true
+		case strings.HasSuffix(l, "yarn.lock"):
+			x.managers["yarn"] = true
+		case strings.HasSuffix(l, "poetry.lock"):
+			x.managers["poetry"] = true
+		case strings.HasSuffix(l, "uv.lock"):
+			x.managers["uv"] = true
+		}
+	}
+}
+
+func hasLink(ls []ActionLink, u string) bool {
+	return slices.ContainsFunc(ls, func(l ActionLink) bool { return l.URL == u })
+}
+
+// gitRepo : le dépôt seul (coolify_git vaut « dépôt branche @commit »).
+func gitRepo(f *Finding) string {
+	r, _, _ := strings.Cut(strings.TrimSpace(f.CoolifyGit), " ")
+	return strings.TrimSuffix(r, ".git")
+}
+
+// displayScope : le dépôt quand plusieurs applications en sont construites, sinon la cible.
+func displayScope(f *Finding) string {
+	if r := gitRepo(f); f.Kind == "container" && r != "" {
+		return r[strings.LastIndexAny(r, "/:")+1:]
+	}
+	return displayTarget(f)
+}
+
+func displayTarget(f *Finding) string {
+	if f.CoolifyName != "" {
+		return f.CoolifyName
+	}
+	return f.TargetName
+}
+
+func ecoLabel(eco string) string {
+	switch eco {
+	case "PyPI":
+		return "Python"
+	case "crates.io":
+		return "Rust"
+	case "Packagist":
+		return "PHP"
+	case "RubyGems":
+		return "Ruby"
+	case "NuGet":
+		return ".NET"
+	}
+	return eco
+}
+
+// highestVersion : la plus haute des versions corrigées, celle qui corrige toutes les failles.
+func highestVersion(vs []string, eco string) string {
+	best := ""
+	var bestV semantic.Version
+	for _, v := range vs {
+		pv, err := semantic.Parse(v, eco)
+		if err != nil {
+			if best == "" {
+				best = v
+			}
+			continue
+		}
+		if bestV == nil {
+			best, bestV = v, pv
+			continue
+		}
+		if c, err := pv.Compare(bestV); err == nil && c > 0 {
+			best, bestV = v, pv
+		}
+	}
+	return best
+}
+
+// howTo : les étapes, et la commande quand il y en a une.
+func howTo(a *Action, x *actAcc) ([]string, string) {
+	target := ""
+	if len(a.Targets) > 0 {
+		target = a.Targets[0].Name
+	}
+	switch a.Kind {
+	case ActHost:
+		var cmd string
+		switch {
+		case hasPrefixKey(x.ecos, "Alpine"):
+			cmd = "apk upgrade --available"
+		case hasPrefixKey(x.ecos, "Debian") || hasPrefixKey(x.ecos, "Ubuntu"):
+			cmd = "sudo apt update && sudo apt upgrade"
+		case hasPrefixKey(x.ecos, "Red Hat") || hasPrefixKey(x.ecos, "Rocky Linux") || hasPrefixKey(x.ecos, "AlmaLinux") || hasPrefixKey(x.ecos, "Fedora"):
+			cmd = "sudo dnf upgrade"
+		case hasPrefixKey(x.ecos, "SUSE") || hasPrefixKey(x.ecos, "openSUSE"):
+			cmd = "sudo zypper update"
+		}
+		steps := []string{"Se connecter à " + target + " et mettre à jour les paquets."}
+		if x.pkgs["linux"] || hasPrefixKey(x.pkgs, "linux-image") || x.pkgs["kernel"] {
+			steps = append(steps, "Redémarrer si le noyau a été mis à jour.")
+		}
+		return steps, cmd
+	case ActImage:
+		steps := []string{}
+		if a.To != "" {
+			steps = append(steps, fmt.Sprintf("Une version plus récente existe : %s (vous avez %s).", a.To, orLatest(a.From)))
+		} else if a.From == "" || a.From == "latest" {
+			steps = append(steps, "Le tag suit la dernière version : il suffit de retélécharger l'image.")
+		} else {
+			steps = append(steps, "Prendre la dernière version publiée de l'image (vous avez "+a.From+").")
+		}
+		if len(a.Links) > 0 {
+			steps = append(steps, "Dans Coolify : changer le tag si besoin, puis « Redeploy » (l'image est retéléchargée).")
+		} else {
+			steps = append(steps, "Retélécharger l'image et recréer le conteneur.")
+		}
+		steps = append(steps, "Le nombre de failles corrigées dépend de ce que l'éditeur a intégré dans la nouvelle version.")
+		return steps, "docker compose pull && docker compose up -d"
+	case ActRebuild:
+		steps := []string{"Les paquets viennent de l'image de base (ligne FROM du Dockerfile) : la reconstruire sans cache récupère leurs correctifs."}
+		if len(a.Links) > 0 {
+			steps = append(steps, "Dans Coolify : « Redeploy » avec reconstruction forcée (sans cache).")
+		}
+		steps = append(steps, "Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.")
+		return steps, "docker build --pull --no-cache ."
+	case ActDep:
+		if a.Package == "stdlib" && a.Ecosystem == "Go" {
+			return []string{
+				"Ces failles sont dans la bibliothèque standard de Go, figée dans le binaire à la compilation.",
+				"Monter la version de Go de l'image de build (ligne FROM golang:… du Dockerfile, ou directive go/toolchain de go.mod), puis reconstruire et redéployer.",
+			}, "go mod edit -toolchain=go" + strings.TrimPrefix(a.To, "v")
+		}
+		return []string{"Dépendance déclarée par votre projet : mettre à jour sa version, tester, puis redéployer."}, depCommand(a, x)
+	case ActDeps:
+		steps := []string{"Ces paquets ne sont pas déclarés par votre projet : ils arrivent avec d'autres dépendances."}
+		if len(a.Via) > 0 {
+			steps = append(steps, "Ils viennent surtout de : "+strings.Join(a.Via, ", ")+". Mettre ces dépendances à jour les corrige le plus souvent.")
+		}
+		steps = append(steps, "Sinon, rafraîchir le lockfile dans les limites des versions déclarées, puis redéployer.")
+		return steps, depsCommand(a, x)
+	case ActMitigate:
+		return []string{
+			"Aucune version corrigée n'est publiée, et la faille est exploitée en vrai sur une cible joignable d'Internet.",
+			"Retirer le port public, placer la cible derrière une authentification ou un VPN, ou l'arrêter si la coupure est tolérable.",
+		}, ""
+	}
+	return nil, ""
+}
+
+func orLatest(s string) string {
+	if s == "" {
+		return "latest"
+	}
+	return s
+}
+
+func hasPrefixKey(m map[string]bool, p string) bool {
+	for k := range m {
+		if strings.HasPrefix(k, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func depCommand(a *Action, x *actAcc) string {
+	p, v := a.Package, a.To
+	switch a.Ecosystem {
+	case "npm":
+		switch {
+		case x.managers["pnpm"]:
+			return "pnpm add " + p + "@" + v
+		case x.managers["yarn"]:
+			return "yarn add " + p + "@" + v
+		}
+		return "npm install " + p + "@" + v
+	case "PyPI":
+		switch {
+		case x.managers["poetry"]:
+			return "poetry add '" + p + ">=" + v + "'"
+		case x.managers["uv"]:
+			return "uv add '" + p + ">=" + v + "'"
+		}
+		return "pip install '" + p + ">=" + v + "'  # puis reporter la version dans requirements.txt"
+	case "Go":
+		return "go get " + p + "@v" + strings.TrimPrefix(v, "v") + " && go mod tidy"
+	case "crates.io":
+		return "cargo add " + p + "@" + v
+	case "Packagist":
+		return "composer require " + p + ":^" + v
+	case "RubyGems":
+		return "bundle update " + p
+	case "NuGet":
+		return "dotnet add package " + p + " --version " + v
+	}
+	return ""
+}
+
+func depsCommand(a *Action, x *actAcc) string {
+	switch a.Ecosystem {
+	case "npm":
+		switch {
+		case x.managers["pnpm"]:
+			return "pnpm update"
+		case x.managers["yarn"]:
+			return "yarn up"
+		}
+		return "npm update && npm audit fix"
+	case "PyPI":
+		switch {
+		case x.managers["poetry"]:
+			return "poetry update"
+		case x.managers["uv"]:
+			return "uv lock --upgrade"
+		}
+		return "pip install --upgrade -r requirements.txt"
+	case "Go":
+		return "go get -u ./... && go mod tidy"
+	case "crates.io":
+		return "cargo update"
+	case "Packagist":
+		return "composer update"
+	case "RubyGems":
+		return "bundle update"
+	}
+	return ""
+}

@@ -191,6 +191,17 @@ func clipInv(inv *report.Inventory) {
 		p := &inv.Packages[i]
 		p.Ecosystem, p.Name, p.Version, p.PURL, p.Location = clip(p.Ecosystem), clip(p.Name), clip(p.Version), clip(p.PURL), clip(p.Location)
 		p.LayerCmd = clip(p.LayerCmd)
+		switch p.Dep {
+		case "", "direct", "indirect", "system":
+		default:
+			p.Dep = ""
+		}
+		if len(p.Via) > 5 {
+			p.Via = p.Via[:5]
+		}
+		for j := range p.Via {
+			p.Via[j] = clip(p.Via[j])
+		}
 		if len(p.Linked) > report.MaxLinkedPaths {
 			p.Linked = p.Linked[:report.MaxLinkedPaths]
 		}
@@ -221,7 +232,7 @@ func toStore(pkgs []report.Package) []store.Pkg {
 	out := make([]store.Pkg, len(pkgs))
 	for i, p := range pkgs {
 		out[i] = store.Pkg{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location,
-			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked}
+			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via}
 	}
 	return out
 }

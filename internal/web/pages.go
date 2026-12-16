@@ -10,7 +10,7 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-// overviewData alimente la vue d'ensemble : ce qui est nouveau, ce qui brûle, où.
+// overviewData alimente la vue d'ensemble : ce qu'il y a à faire, pas la liste des failles.
 type overviewData struct {
 	Tab          string
 	Version      string
@@ -21,18 +21,34 @@ type overviewData struct {
 	Silent       []store.Node
 	Now          time.Time
 
-	New24   int                 // failles pertinentes apparues depuis 24 h
-	New7    int                 // ... depuis 7 jours
-	NewList []store.Finding     // les plus pressantes parmi celles des 7 jours
-	Risks   []store.ProjectRisk // les cibles les plus menacées
-	Worst   *store.ProjectRisk
+	Plan   store.ActionPlan
+	Now1   []store.Action // à faire maintenant (urgentes)
+	Groups []actionGroup  // le reste, par projet
+	Map    string         // scène des metasquares (JSON)
 }
 
-const (
-	newWindow  = 7 * 24 * time.Hour
-	topNew     = 8
-	topProject = 5
-)
+type actionGroup struct {
+	Project string
+	Actions []store.Action
+	Fixes   int
+}
+
+// groupActions range les actions non urgentes par projet, le projet le plus chargé d'abord.
+func groupActions(as []store.Action) []actionGroup {
+	idx := map[string]int{}
+	var gs []actionGroup
+	for _, a := range as {
+		i, ok := idx[a.Project]
+		if !ok {
+			i = len(gs)
+			idx[a.Project] = i
+			gs = append(gs, actionGroup{Project: a.Project})
+		}
+		gs[i].Actions = append(gs[i].Actions, a)
+		gs[i].Fixes += a.Fixes
+	}
+	return gs
+}
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -72,28 +88,22 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	new24, _, err := s.Store.Recent(ctx, now.Add(-24*time.Hour), 0)
+	plan, err := s.Store.Actions(ctx, "", "")
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	new7, newList, err := s.Store.Recent(ctx, now.Add(-newWindow), topNew)
-	if err != nil {
-		s.fail(w, err)
-		return
+	d := overviewData{Tab: "overview", Version: s.Version, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Status: st, Overview: ov, Now: now, Silent: silent, Plan: plan}
+	var rest []store.Action
+	for _, a := range plan.Actions {
+		if a.Urgent {
+			d.Now1 = append(d.Now1, a)
+		} else {
+			rest = append(rest, a)
+		}
 	}
-	risks, err := s.Store.Risks(ctx)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	d := overviewData{Tab: "overview", Version: s.Version, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Status: st, Overview: ov, Now: now, Silent: silent}
-	d.New24, d.New7, d.NewList = new24, new7, newList
-	d.Risks = risks
-	if len(d.Risks) > 0 {
-		d.Worst = &d.Risks[0]
-		d.Risks = d.Risks[:min(len(d.Risks), topProject)]
-	}
+	d.Groups = groupActions(rest)
+	d.Map = mapScene(ov.Targets, plan.Actions)
 	s.renderCached(w, r, key, "index", "layout", d)
 }
 

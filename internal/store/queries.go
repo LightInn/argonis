@@ -106,6 +106,7 @@ type Finding struct {
 	CoolifyName    string
 	CoolifyProject string
 	Project        string // projet de la cible (voir Target.Project)
+	CoolifyGit     string // dépôt git de la cible (Coolify), s'il y en a un
 	Ecosystem      string
 	Package        string
 	Version        string
@@ -137,6 +138,10 @@ type Finding struct {
 	Kind   string // type de cible : host, container…
 	Role   string // rôle déclaré ou deviné (voir topology.go)
 	Outage string // coupure tolérée déclarée ("" : non déclarée)
+
+	Dep   string   // rôle du paquet dans le projet : direct, indirect, system ("" : inconnu)
+	Via   []string // dépendance indirecte : dépendances directes qui la tirent
+	Image string   // image de la cible (conteneur)
 }
 
 // RelevanceLabel renvoie le libellé du niveau de pertinence.
@@ -164,6 +169,7 @@ type FindingFilter struct {
 	Severity    string
 	Query       string // recherche libre : identifiant, CVE, paquet, résumé
 	FixableOnly bool
+	WaitingOnly bool // sans version corrigée publiée
 	KEVOnly     bool
 	Priority    string // niveau minimal : urgent, haute, moyenne
 	Dismissed   bool   // constats écartés seulement (faux positifs, risques acceptés, reports)

@@ -1,0 +1,524 @@
+package inventory
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+	"gopkg.in/yaml.v3"
+)
+
+// Rôle d'un paquet applicatif dans son projet : c'est ce qui dit si vous pouvez agir
+// dessus vous-même.
+const (
+	DepDirect   = "direct"   // déclaré dans le manifeste du projet : vous le mettez à jour
+	DepIndirect = "indirect" // tiré par une autre dépendance : il suit la mise à jour de celle-ci
+	DepSystem   = "system"   // fourni par l'image ou le système (npm global, Python du système)
+)
+
+// maxManifest borne la lecture d'un manifeste ou d'un lockfile.
+const maxManifest = 32 << 20
+
+// annotateDeps renseigne Dep et Via des paquets applicatifs : la racine du projet est le
+// dossier du lockfile (ou celui qui contient node_modules), son manifeste dit ce qui est
+// direct, et son lockfile, quand il le permet, par quelle dépendance directe arrive
+// chaque dépendance indirecte. Sans manifeste lisible, Dep reste vide (inconnu).
+func annotateDeps(pkgs []Package, open opener) {
+	projects := map[string]*project{}
+	for i := range pkgs {
+		p := &pkgs[i]
+		eco := p.Ecosystem
+		if p.Location == "" || IsOSEcosystem(eco) {
+			continue
+		}
+		if declaredIn(eco, p.Location) {
+			p.Dep = DepDirect // le paquet vient du manifeste lui-même
+			continue
+		}
+		root := projectRoot(eco, p.Location)
+		if systemRoot(eco, root, p.Location) {
+			p.Dep = DepSystem
+			continue
+		}
+		key := eco + "\x00" + root
+		pr, ok := projects[key]
+		if !ok {
+			pr = loadProject(eco, root, p.Location, open)
+			projects[key] = pr
+		}
+		if pr == nil {
+			continue
+		}
+		name := normName(eco, p.Name)
+		switch {
+		case pr.direct[name]:
+			p.Dep = DepDirect
+		case pr.indirect[name] || pr.known:
+			p.Dep = DepIndirect
+			p.Via = pr.via[name]
+			if len(p.Via) == 0 {
+				p.Via = nestedParent(p.Location, pr.direct)
+			}
+		}
+	}
+}
+
+type project struct {
+	known    bool            // le manifeste a été lu : ce qui n'y est pas est indirect
+	direct   map[string]bool // noms normalisés
+	indirect map[string]bool // déclarés indirects (go.mod)
+	via      map[string][]string
+}
+
+// declaredIn : manifestes dont chaque entrée est une dépendance déclarée par le projet.
+func declaredIn(eco, loc string) bool {
+	b := path.Base(loc)
+	switch eco {
+	case "Maven":
+		return b == "pom.xml" || strings.HasSuffix(b, ".gradle") || strings.HasSuffix(b, ".gradle.kts")
+	case "PyPI":
+		return strings.HasPrefix(b, "requirements") && strings.HasSuffix(b, ".txt")
+	}
+	return false
+}
+
+// IsOSEcosystem indique un écosystème de paquets système (Debian:12, Alpine:v3.20…),
+// par opposition aux dépendances d'application (npm, PyPI, Go…).
+func IsOSEcosystem(eco string) bool {
+	base, _, _ := strings.Cut(eco, ":")
+	switch base {
+	case "Debian", "Ubuntu", "Alpine", "Red Hat", "Rocky Linux", "AlmaLinux", "SUSE", "openSUSE", "Photon OS",
+		"Wolfi", "Chainguard", "Mageia", "openEuler", "Azure Linux", "CBL-Mariner", "Amazon Linux", "Oracle Linux",
+		"Arch Linux", "MinimOS", "Echo", "Fedora", "CentOS", "Linux":
+		return true
+	}
+	return false
+}
+
+// projectRoot donne le dossier du projet auquel appartient un emplacement.
+func projectRoot(eco, loc string) string {
+	loc = strings.TrimPrefix(loc, "/")
+	if eco == "npm" {
+		if i := strings.Index(loc, "node_modules/"); i >= 0 {
+			return strings.TrimSuffix(loc[:i], "/")
+		}
+	}
+	return path.Dir(loc)
+}
+
+// systemRoot repère les paquets livrés avec l'environnement d'exécution plutôt qu'avec
+// votre application : npm et ses modules globaux, Python du système, gems du système.
+func systemRoot(eco, root, loc string) bool {
+	loc = strings.TrimPrefix(loc, "/")
+	switch eco {
+	case "npm":
+		for _, p := range []string{"usr/local/lib", "usr/lib", "opt/yarn", "usr/local/share/.config/yarn/global", "root/.npm", "usr/local/share/npm"} {
+			if root == p || strings.HasPrefix(loc, p+"/node_modules/") {
+				return true
+			}
+		}
+	case "PyPI":
+		return strings.HasPrefix(loc, "usr/lib/python") || strings.HasPrefix(loc, "usr/share/python")
+	case "RubyGems":
+		return strings.HasPrefix(loc, "usr/lib/ruby") || strings.HasPrefix(loc, "usr/share/rubygems")
+	}
+	return false
+}
+
+func normName(eco, n string) string {
+	switch eco {
+	case "PyPI":
+		return strings.NewReplacer("_", "-", ".", "-").Replace(strings.ToLower(n))
+	case "Packagist", "NuGet":
+		return strings.ToLower(n)
+	}
+	return n
+}
+
+func readFile(open opener, p string) []byte {
+	ra, closeFn, err := open(p)
+	if err != nil {
+		return nil
+	}
+	defer closeFn()
+	b, err := io.ReadAll(io.NewSectionReader(ra, 0, maxManifest+1))
+	if err != nil || len(b) > maxManifest {
+		return nil
+	}
+	return b
+}
+
+func join(root, name string) string {
+	if root == "" || root == "." {
+		return name
+	}
+	return root + "/" + name
+}
+
+func loadProject(eco, root, loc string, open opener) *project {
+	pr := &project{direct: map[string]bool{}, indirect: map[string]bool{}, via: map[string][]string{}}
+	add := func(names ...string) {
+		for _, n := range names {
+			if n = strings.TrimSpace(n); n != "" {
+				pr.direct[normName(eco, n)] = true
+				pr.known = true
+			}
+		}
+	}
+	base := path.Base(strings.TrimPrefix(loc, "/"))
+	switch eco {
+	case "npm":
+		var m struct {
+			Dependencies, DevDependencies, OptionalDependencies, PeerDependencies map[string]any
+		}
+		if b := readFile(open, join(root, "package.json")); b == nil || json.Unmarshal(b, &m) != nil {
+			return nil
+		}
+		pr.known = true
+		for _, d := range []map[string]any{m.Dependencies, m.DevDependencies, m.OptionalDependencies, m.PeerDependencies} {
+			for n := range d {
+				pr.direct[n] = true
+			}
+		}
+		var graph map[string][]string
+		if b := readFile(open, join(root, "package-lock.json")); b != nil {
+			graph = npmLockGraph(b)
+		} else if b := readFile(open, join(root, "npm-shrinkwrap.json")); b != nil {
+			graph = npmLockGraph(b)
+		} else if b := readFile(open, join(root, "pnpm-lock.yaml")); b != nil {
+			graph = pnpmLockGraph(b)
+		}
+		pr.via = viaFrom(graph, pr.direct)
+	case "PyPI":
+		{
+			if b := readFile(open, join(root, "pyproject.toml")); b != nil {
+				add(pyprojectNames(b)...)
+			}
+			if b := readFile(open, join(root, "Pipfile")); b != nil {
+				add(tomlKeys(b, "packages", "dev-packages")...)
+			}
+			if !pr.known {
+				for _, r := range []string{"requirements.txt", "requirements/base.txt", "requirements/prod.txt"} {
+					add(requirementNames(readFile(open, join(root, r)))...)
+				}
+			}
+		}
+	case "Go":
+		if base != "go.mod" {
+			return nil // binaire : le go.mod n'y est pas
+		}
+		b := readFile(open, loc)
+		if b == nil {
+			return nil
+		}
+		for _, l := range goRequires(b) {
+			if l.indirect {
+				pr.indirect[l.name] = true
+			} else {
+				pr.direct[l.name] = true
+			}
+		}
+		pr.known = true
+	case "Packagist":
+		var m struct{ Require, RequireDev map[string]any }
+		if b := readFile(open, join(root, "composer.json")); b == nil || json.Unmarshal(b, &m) != nil {
+			return nil
+		}
+		pr.known = true
+		for _, d := range []map[string]any{m.Require, m.RequireDev} {
+			for n := range d {
+				pr.direct[strings.ToLower(n)] = true
+			}
+		}
+	case "crates.io":
+		b := readFile(open, join(root, "Cargo.toml"))
+		if b == nil {
+			return nil
+		}
+		add(tomlKeys(b, "dependencies", "dev-dependencies", "build-dependencies")...)
+		pr.known = true
+	case "RubyGems":
+		b := readFile(open, join(root, "Gemfile"))
+		if b == nil {
+			return nil
+		}
+		add(gemfileNames(b)...)
+		pr.known = true
+	default:
+		return nil
+	}
+	if !pr.known {
+		return nil
+	}
+	return pr
+}
+
+// npmLockGraph lit package-lock.json (v2, v3) : nom → noms de ses dépendances.
+func npmLockGraph(b []byte) map[string][]string {
+	var lock struct {
+		Packages map[string]struct {
+			Dependencies, OptionalDependencies, PeerDependencies map[string]string
+		}
+		Dependencies map[string]npmV1 // v1
+	}
+	if json.Unmarshal(b, &lock) != nil {
+		return nil
+	}
+	g := map[string][]string{}
+	for k, p := range lock.Packages {
+		if k == "" {
+			continue
+		}
+		name := k[strings.LastIndex(k, "node_modules/")+len("node_modules/"):]
+		for _, d := range []map[string]string{p.Dependencies, p.OptionalDependencies, p.PeerDependencies} {
+			for n := range d {
+				g[name] = append(g[name], n)
+			}
+		}
+	}
+	var walk func(map[string]npmV1)
+	walk = func(m map[string]npmV1) {
+		for n, d := range m {
+			for r := range d.Requires {
+				g[n] = append(g[n], r)
+			}
+			walk(d.Dependencies)
+		}
+	}
+	walk(lock.Dependencies)
+	return g
+}
+
+type npmV1 struct {
+	Requires     map[string]string
+	Dependencies map[string]npmV1
+}
+
+// pnpmLockGraph lit pnpm-lock.yaml (v6 à v9) : nom → noms de ses dépendances.
+func pnpmLockGraph(b []byte) map[string][]string {
+	var lock struct {
+		Packages  map[string]pnpmPkg `yaml:"packages"`
+		Snapshots map[string]pnpmPkg `yaml:"snapshots"`
+	}
+	if yaml.Unmarshal(b, &lock) != nil {
+		return nil
+	}
+	g := map[string][]string{}
+	for _, m := range []map[string]pnpmPkg{lock.Packages, lock.Snapshots} {
+		for k, p := range m {
+			name := pnpmName(k)
+			for _, d := range []map[string]string{p.Dependencies, p.OptionalDependencies} {
+				for n := range d {
+					g[name] = append(g[name], n)
+				}
+			}
+		}
+	}
+	return g
+}
+
+type pnpmPkg struct {
+	Dependencies         map[string]string `yaml:"dependencies"`
+	OptionalDependencies map[string]string `yaml:"optionalDependencies"`
+}
+
+// pnpmName : « /@scope/nom@1.2.3(peer@1) », « nom@1.2.3 » → nom.
+func pnpmName(k string) string {
+	k = strings.TrimPrefix(k, "/")
+	if i := strings.IndexByte(k, '('); i >= 0 {
+		k = k[:i]
+	}
+	if i := strings.LastIndexByte(k, '@'); i > 0 {
+		k = k[:i]
+	}
+	if i := strings.IndexByte(k, '/'); i > 0 && !strings.HasPrefix(k, "@") {
+		k = k[:i] // ancien format « nom/1.2.3 »
+	}
+	return k
+}
+
+// viaFrom parcourt le graphe depuis chaque dépendance directe : pour chaque paquet
+// atteint, les dépendances directes qui le tirent (au plus 5, triées).
+func viaFrom(g map[string][]string, direct map[string]bool) map[string][]string {
+	out := map[string][]string{}
+	if g == nil {
+		return out
+	}
+	roots := make([]string, 0, len(direct))
+	for d := range direct {
+		roots = append(roots, d)
+	}
+	slices.Sort(roots)
+	for _, d := range roots {
+		seen := map[string]bool{d: true}
+		queue := []string{d}
+		for len(queue) > 0 {
+			n := queue[0]
+			queue = queue[1:]
+			for _, c := range g[n] {
+				if seen[c] {
+					continue
+				}
+				seen[c] = true
+				queue = append(queue, c)
+				if !direct[c] && len(out[c]) < 5 {
+					out[c] = append(out[c], d)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// nestedParent : « app/node_modules/a/node_modules/b/package.json » → b vient de a.
+func nestedParent(loc string, direct map[string]bool) []string {
+	parts := strings.Split(loc, "node_modules/")
+	if len(parts) < 3 {
+		return nil
+	}
+	seg := strings.Split(parts[1], "/")
+	n := seg[0]
+	if strings.HasPrefix(n, "@") && len(seg) > 1 {
+		n += "/" + seg[1]
+	}
+	if n == ".pnpm" || !direct[n] {
+		return nil
+	}
+	return []string{n}
+}
+
+var reqName = regexp.MustCompile(`^\s*([A-Za-z0-9][A-Za-z0-9._-]*)`)
+
+func requirementNames(b []byte) []string {
+	var out []string
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		l := sc.Text()
+		if i := strings.IndexByte(l, '#'); i >= 0 {
+			l = l[:i]
+		}
+		if strings.HasPrefix(strings.TrimSpace(l), "-") {
+			continue
+		}
+		if m := reqName.FindStringSubmatch(l); m != nil {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+func pyprojectNames(b []byte) []string {
+	var m struct {
+		Project struct {
+			Dependencies         []string
+			OptionalDependencies map[string][]string `toml:"optional-dependencies"`
+		}
+		Tool struct {
+			Poetry struct {
+				Dependencies    map[string]any
+				DevDependencies map[string]any `toml:"dev-dependencies"`
+				Group           map[string]struct{ Dependencies map[string]any }
+			}
+		}
+		DependencyGroups map[string][]any `toml:"dependency-groups"`
+	}
+	if _, err := toml.Decode(string(b), &m); err != nil {
+		return nil
+	}
+	var out []string
+	specs := slices.Clone(m.Project.Dependencies)
+	for _, v := range m.Project.OptionalDependencies {
+		specs = append(specs, v...)
+	}
+	for _, g := range m.DependencyGroups {
+		for _, v := range g {
+			if s, ok := v.(string); ok {
+				specs = append(specs, s)
+			}
+		}
+	}
+	for _, s := range specs {
+		if mm := reqName.FindStringSubmatch(s); mm != nil {
+			out = append(out, mm[1])
+		}
+	}
+	for _, d := range []map[string]any{m.Tool.Poetry.Dependencies, m.Tool.Poetry.DevDependencies} {
+		for n := range d {
+			if n != "python" {
+				out = append(out, n)
+			}
+		}
+	}
+	for _, g := range m.Tool.Poetry.Group {
+		for n := range g.Dependencies {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func tomlKeys(b []byte, tables ...string) []string {
+	var m map[string]any
+	if _, err := toml.Decode(string(b), &m); err != nil {
+		return nil
+	}
+	var out []string
+	for _, t := range tables {
+		if d, ok := m[t].(map[string]any); ok {
+			for n := range d {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+var gemLine = regexp.MustCompile(`^\s*gem\s+["']([^"']+)["']`)
+
+func gemfileNames(b []byte) []string {
+	var out []string
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		if m := gemLine.FindStringSubmatch(sc.Text()); m != nil {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+type goReq struct {
+	name     string
+	indirect bool
+}
+
+func goRequires(b []byte) []goReq {
+	var out []goReq
+	block := false
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		l := strings.TrimSpace(sc.Text())
+		switch {
+		case strings.HasPrefix(l, "require ("):
+			block = true
+			continue
+		case block && l == ")":
+			block = false
+			continue
+		case strings.HasPrefix(l, "require "):
+			l = strings.TrimSpace(strings.TrimPrefix(l, "require "))
+		case !block:
+			continue
+		}
+		f := strings.Fields(l)
+		if len(f) >= 2 {
+			out = append(out, goReq{name: f[0], indirect: strings.Contains(l, "// indirect")})
+		}
+	}
+	return out
+}

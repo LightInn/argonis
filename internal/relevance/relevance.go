@@ -168,7 +168,9 @@ func Assess(in Input) Result {
 		explicit := explicitInstall(in.Facts.LayerCmd, in.Package)
 		switch {
 		case isKernel(in.Package):
-			assumedUnused = append(assumedUnused, Reason{"kernel_in_container", "Fichiers du noyau dans un conteneur : le conteneur utilise le noyau de l'hôte, ceux-ci ne sont jamais exécutés.", Assumed})
+			// Un fait, pas une hypothèse : même exploitée ailleurs, une faille du noyau ne
+			// s'exécute pas depuis les fichiers d'un conteneur (il tourne sur le noyau de l'hôte).
+			detectedUnused = append(detectedUnused, Reason{"kernel_in_container", "Fichiers du noyau dans un conteneur : le conteneur utilise le noyau de l'hôte, ceux-ci ne sont jamais exécutés.", Detected})
 		case explicit:
 			positive = append(positive, Reason{"explicit_install", "Installé explicitement par le Dockerfile (« " + clip(in.Facts.LayerCmd, 80) + " »).", Detected})
 		default:

@@ -31,6 +31,11 @@
 {{template "counts" .Relevant}}{{if .Noise}}<p class="muted small"><a href="/targets/{{pathEsc .ID}}?relevance=noise">{{.Noise}} faille(s) masquée(s)</a> (probablement non atteignables ou non utilisées).</p>{{end}}
 {{end}}
 <section>
+<h2>À faire</h2>
+{{if .Actions}}{{range .Actions}}{{template "action" .}}{{end}}
+{{else}}<p class="empty">Rien à faire : aucune faille de cette cible n'a de correctif publié.</p>{{end}}
+</section>
+<section>
 <h2>Failles</h2>
 {{template "filters" .}}
 {{template "findings" .}}

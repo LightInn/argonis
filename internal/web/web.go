@@ -125,6 +125,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.requestUpdate(w, r)
 	})
+	mux.HandleFunc("POST /update/check", s.requestUpdateCheck)
 	mux.HandleFunc("POST /nodes/token", s.createToken)
 	mux.HandleFunc("GET /devices", s.devicesFragment)
 	mux.HandleFunc("POST /devices/pair", s.pairDevice)
@@ -452,6 +453,7 @@ func filterFrom(q url.Values) store.FindingFilter {
 		Severity:    strings.ToUpper(q.Get("severity")),
 		Query:       q.Get("q"),
 		FixableOnly: q.Get("fixable") == "1",
+		WaitingOnly: q.Get("fixable") == "0",
 		KEVOnly:     q.Get("kev") == "1",
 		Priority:    q.Get("priority"),
 		Dismissed:   q.Get("dismissed") == "1",
@@ -553,6 +555,7 @@ type targetData struct {
 	Findings    []store.Finding
 	More        string
 	Now         time.Time
+	Actions     []store.Action // ce qu'il y a à faire sur cette cible
 }
 
 func (s *Server) target(w http.ResponseWriter, r *http.Request) {
@@ -588,7 +591,12 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, "target", "layout", targetData{Tab: "projets", Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Findings: fs, More: more, Now: time.Now()})
+	plan, err := s.Store.Actions(r.Context(), "", t.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.renderCached(w, r, key, "target", "layout", targetData{Tab: "projets", Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Findings: fs, More: more, Now: time.Now(), Actions: plan.Actions})
 }
 
 type vulnData struct {
@@ -639,7 +647,14 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 // ---- Fonctions des gabarits ----
 
 var funcs = template.FuncMap{
-	"cell":           cellOf,
+	"cell":  cellOf,
+	"gauge": gaugeScene,
+	"plural": func(n int, one, many string) string {
+		if n > 1 {
+			return many
+		}
+		return one
+	},
 	"originLabel":    store.OriginLabel,
 	"roles":          func() []string { return store.Roles },
 	"outages":        func() []string { return store.Outages },

@@ -17,7 +17,7 @@
   {{end}}
   </div>
   {{with .Run}}
-  <ol class="steps">{{range .Steps}}<li class="step step-{{.State}}">{{.Label}}</li>{{end}}</ol>
+  <ol class="act-steps">{{range .Steps}}<li class="step step-{{.State}}">{{.Label}}</li>{{end}}</ol>
   <div class="run-now">
     <span>{{.Label}}</span>
     {{if .Detail}}<code class="run-detail">{{.Detail}}</code>{{end}}
@@ -226,11 +226,33 @@
 <button class="btn secondary" hx-post="/devices/pair" hx-target="#pair-slot" hx-swap="innerHTML">Appairer un appareil</button>
 </div>{{end}}
 
-{{define "updatebox"}}<div id="updatebox" {{if .Running}}hx-get="/update?was=busy" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}
+{{define "updatebox"}}<div id="updatebox" {{if .Running}}hx-get="/update?was=busy" hx-trigger="every 3s" hx-swap="outerHTML"{{else if .Checking}}hx-get="/update" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}
   class="updatebox{{if .Running}} busy{{else if .Available}} avail{{end}}">
   {{if .Running}}<span class="dot busy"></span> <b>Mise à jour en cours…</b> <span class="muted small">le dashboard redémarre dans un instant et se recharge tout seul.</span>
   {{else if .Available}}<span class="dot ok"></span> <b>Version {{.Latest}} disponible</b> <span class="muted small">(installée : {{.Version}})</span>
     <button class="btn" hx-post="/update" hx-target="#updatebox" hx-swap="outerHTML" hx-confirm="Installer {{.Latest}} et redémarrer Argonis ? Le dashboard sera indisponible quelques secondes.">Mettre à jour</button>
-  {{else}}<span class="muted small">Argonis {{.Version}}{{if .Latest}} · à jour{{if not .Checked.IsZero}} (vérifié {{ago .Checked}}){{end}}{{else}} · version la plus récente pas encore vérifiée{{end}}.</span>{{end}}
+  {{else if .Checking}}<span class="dot busy"></span> <span class="muted small">Recherche d'une nouvelle version…</span>
+  {{else}}<span class="muted small">Argonis {{.Version}}{{if .Latest}} · à jour{{if not .Checked.IsZero}} (vérifié {{ago .Checked}}){{end}}{{else}} · version la plus récente pas encore vérifiée{{end}}.</span>
+    <button class="btn secondary" hx-post="/update/check" hx-target="#updatebox" hx-swap="outerHTML">Vérifier maintenant</button>{{end}}
   {{if .Error}}<span class="err-text small">Dernière mise à jour en échec : {{.Error}}</span>{{end}}
 </div>{{end}}
+
+{{define "action"}}
+<article class="action{{if .Urgent}} urgent{{end}}" id="{{anchor .ID}}">
+  <div class="act-head">
+    <h3>{{.Title}}</h3>
+    <p class="act-where">{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}</p>
+  </div>
+  <div class="act-gain">
+    <p><b>{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{plural .Fixes "faille corrigée" "failles corrigées"}}</b>{{if .Exploited}}, dont <span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{end}}
+      <span class="muted">· {{.Before}} → {{.After}} sur {{plural (len .Targets) "cette cible" "ces cibles"}}</span></p>
+    <canvas class="meta-gauge" data-meta="{{gauge .}}" aria-hidden="true"></canvas>
+  </div>
+  {{if .Steps}}<ol class="act-steps">{{range .Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
+  {{if .Command}}<pre class="cmd"><code>{{.Command}}</code></pre>{{end}}
+  {{if .Links}}<p class="act-links">{{range .Links}}<a href="{{safeURL .URL}}" target="_blank" rel="noopener">{{.Label}} ↗</a>{{end}}</p>{{end}}
+  <details class="act-vulns"><summary>Voir les failles</summary>
+    <p>{{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Fixes (len .Vulns)}} · et {{sub .Fixes (len .Vulns)}} autres{{end}}</p>
+  </details>
+</article>
+{{end}}

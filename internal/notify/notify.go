@@ -379,7 +379,16 @@ func projects(ts []string) string {
 	return strings.Join(ts[:2], ", ") + fmt.Sprintf(" +%d", len(ts)-2)
 }
 
-// Run envoie, pour chaque destination, les failles pas encore signalées.
+// Actionable : il y a quelque chose à faire maintenant. Une version corrigée est publiée,
+// ou la faille est exploitée en vrai sur une cible joignable (réduire l'exposition en
+// attendant). Sinon l'alerte attend : elle partira quand le correctif sortira, puisque le
+// constat n'aura pas encore été signalé.
+func Actionable(f store.Finding) bool {
+	return f.Fixed != "" || (f.KEV && f.Exposed)
+}
+
+// Run envoie, pour chaque destination, les failles pas encore signalées sur lesquelles on
+// peut agir.
 func (n *Notifier) Run(ctx context.Context) error {
 	if len(n.Hooks) == 0 {
 		return nil
@@ -392,6 +401,7 @@ func (n *Notifier) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	findings = slices.DeleteFunc(findings, func(f store.Finding) bool { return !Actionable(f) })
 	var errs []string
 	for _, h := range n.Hooks {
 		fresh, err := n.Store.Unnotified(ctx, h.ID(), findings)

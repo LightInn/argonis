@@ -16,6 +16,10 @@ type Package struct {
 	LayerCmd string   `json:"layer_cmd,omitempty"` // commande de la couche d'image qui l'a installé
 	Reach    bool     `json:"reach,omitempty"`     // Go : binaire analysé
 	Linked   []string `json:"linked,omitempty"`    // Go : packages de ce module liés dans le binaire
+	// Dep : rôle dans le projet (direct, indirect, system ; vide : inconnu). Via : pour une
+	// dépendance indirecte, les dépendances directes qui la tirent.
+	Dep string   `json:"dep,omitempty"`
+	Via []string `json:"via,omitempty"`
 }
 
 // Container décrit un conteneur.

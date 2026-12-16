@@ -5,52 +5,34 @@
 
 {{range .Silent}}<p class="alert">La machine <b>{{.Name}}</b> n'a rien envoyé depuis {{ago .LastSeen}} : son inventaire n'est plus à jour.</p>{{end}}
 
-<section class="kpis">
-  <a class="kpi{{if .New24}} hot{{end}}" href="/failles?since=1"><b>{{.New24}}</b><span>nouvelle(s) faille(s) sur 24 h</span></a>
-  <a class="kpi{{if .New7}} warm{{end}}" href="/failles?since=7"><b>{{.New7}}</b><span>nouvelle(s) sur 7 jours</span></a>
-  <a class="kpi{{if .Overview.UrgentRelevant}} hot{{end}}" href="/failles?priority=urgent"><b>{{.Overview.UrgentRelevant}}</b><span>à traiter en urgence</span></a>
-  <a class="kpi{{if .Overview.Exploited}} hot{{end}}" href="/failles?kev=1"><b>{{.Overview.Exploited}}</b><span>exploitées en vrai (KEV)</span></a>
-  <a class="kpi" href="/failles?relevance=noise"><b>{{.Overview.Noise}}</b><span>masquées (bruit)</span></a>
-</section>
-
-<div class="grid2">
-<section>
-  <h2>Projet le plus à risque</h2>
-  {{with .Worst}}
-  <div class="worst">
-    <h3 class="worst-name"><a href="/targets/{{pathEsc .ID}}">{{.Name}}</a>{{if .Project}} <span class="muted small">{{.Project}}</span>{{end}}</h3>
-    <p>{{if .Urgent}}<b class="err-text">{{.Urgent}} urgente(s)</b>{{else}}<b>Aucune urgence</b>{{end}} · {{.Total}} faille(s) pertinente(s){{if .KEV}} · <span class="tag tag-kev">{{.KEV}} exploitée(s)</span>{{end}}{{if .Exposed}} · <span class="tag tag-exposed">exposé</span>{{end}}</p>
-    <p class="muted small">La plus pressante : <a href="/vulns/{{pathEsc .Top.VulnID}}">{{if .Top.CVEs}}{{index .Top.CVEs 0}}{{else}}{{.Top.VulnID}}{{end}}</a>
-      {{if ne .Top.Impact "VULN"}}<span class="tag tag-imp tag-imp-{{lower .Top.Impact}}" title="{{impactLabel .Top.Impact}}">#{{.Top.Impact}}</span>{{end}}
-      sur <code>{{.Top.Package}}</code> : {{.Top.Summary}}</p>
+<section class="atlas">
+  <div class="atlas-map"><canvas class="meta-map" data-meta="{{.Map}}" aria-label="Carte des projets : une case par cible, colorée selon ce qu'il y a à faire"></canvas></div>
+  <div class="atlas-text">
+    {{with .Plan}}
+    {{if .Actions}}
+    <p class="lede"><b>{{len .Actions}} {{plural (len .Actions) "action corrige" "actions corrigent"}} {{.Fixable}}</b> des {{.Open}} failles à traiter.
+      {{if .Urgent}}<span class="err-text">{{.Urgent}} {{plural .Urgent "est urgente" "sont urgentes"}}.</span>{{else}}Rien d'urgent.{{end}}</p>
+    {{else}}<p class="lede"><b>Rien à faire.</b> Aucune faille à traiter n'a de correctif publié.</p>{{end}}
+    {{if .Waiting}}<p class="muted">{{.Waiting}} autres attendent un correctif de l'éditeur{{if .WaitingExploited}}, dont {{.WaitingExploited}} exploitée{{if gt .WaitingExploited 1}}s{{end}} en vrai{{end}} : rien à faire pour l'instant, Argonis vous préviendra quand il sortira. <a href="/failles?fixable=0&relevance=relevant">Les voir</a></p>{{end}}
+    {{end}}
+    <p class="legend"><i class="sw s4"></i>maintenant <i class="sw s3"></i>important <i class="sw s2"></i>à prévoir <i class="sw s1"></i>rien à faire</p>
   </div>
-  {{else}}<p class="empty">Aucune faille pertinente. 🎉</p>{{end}}
-  {{if gt (len .Risks) 1}}
-  <h3>Classement</h3>
-  <table class="targets"><thead><tr><th>Projet</th><th>Urgentes</th><th>Pertinentes</th><th>Priorité max</th></tr></thead><tbody>
-  {{range .Risks}}<tr><td><a href="/targets/{{pathEsc .ID}}">{{.Name}}</a>{{if .Exposed}} <span class="tag tag-exposed">exposé</span>{{end}}<div class="muted small">{{.Node}}{{if .Project}} · {{.Project}}{{end}}</div></td>
-    <td>{{if .Urgent}}<b class="err-text">{{.Urgent}}</b>{{else}}0{{end}}</td><td>{{.Total}}</td><td><span class="prio prio-{{.Top.Level}}">{{.Max}}</span></td></tr>{{end}}
-  </tbody></table>
-  {{end}}
 </section>
 
+{{if .Now1}}
 <section>
-  <h2>Nouvelles failles <span class="muted small">7 derniers jours</span></h2>
-  {{if .NewList}}
-  <ul class="newlist">
-  {{range .NewList}}<li>
-    <span class="prio prio-{{.Level}}" title="Priorité {{.Priority}}/100">{{.Priority}}</span>
-    <a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
-    {{if ne .Impact "VULN"}}<span class="tag tag-imp tag-imp-{{lower .Impact}}" title="{{impactLabel .Impact}}">#{{.Impact}}</span>{{end}}
-    <span class="muted small">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}} · {{ago .FirstSeen}}</span>
-    <div class="summary">{{.Summary}}</div></li>{{end}}
-  </ul>
-  <p><a href="/failles?since=7">Voir toutes les nouvelles failles →</a></p>
-  {{else}}<p class="empty">Rien de nouveau sur la semaine.</p>{{end}}
+  <h2>Maintenant</h2>
+  {{range .Now1}}{{template "action" .}}{{end}}
 </section>
-</div>
+{{end}}
 
-<p class="muted small">{{.Overview.Counts.Total}} failles au total sur {{len .Overview.Targets}} cibles et {{.Overview.Packages}} paquets inventoriés (gravité brute). Seules les failles pertinentes comptent ici : <a href="/failles?relevance=noise">{{.Overview.Noise}} masquées</a> parce que probablement non atteignables ou non utilisées.
-  {{range $name := feedNames}}{{$f := index $.Overview.Feeds $name}}{{if not $f.FetchedAt.IsZero}}{{upper $name}} à jour {{ago $f.FetchedAt}}{{else}}{{upper $name}} pas encore chargé{{end}}. {{end}}</p>
-{{template "counts" .Overview.Relevant}}
+{{range .Groups}}
+<section class="act-group">
+  <h2>{{.Project}} <span class="muted small">{{len .Actions}} {{plural (len .Actions) "action" "actions"}} · {{.Fixes}} {{plural .Fixes "faille corrigée" "failles corrigées"}}</span></h2>
+  {{range .Actions}}{{template "action" .}}{{end}}
+</section>
+{{end}}
+
+<p class="muted small foot">{{.Overview.Counts.Total}} failles brutes sur {{len .Overview.Targets}} cibles : seules celles qui vous concernent comptent ici, <a href="/failles?relevance=noise">{{.Overview.Noise}} sont écartées</a> avec leur raison (code jamais exécuté, outil de build…). La liste complète est dans <a href="/failles">Failles</a>.
+  {{range $name := feedNames}}{{$f := index $.Overview.Feeds $name}}{{if not $f.FetchedAt.IsZero}}{{upper $name}} à jour {{ago $f.FetchedAt}}.{{else}}{{upper $name}} pas encore chargé.{{end}} {{end}}</p>
 {{end}}

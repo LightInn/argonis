@@ -33,6 +33,8 @@ type Package struct {
 	LayerCmd string   // commande de la couche d'image qui a installé le paquet
 	Reach    bool     // Go : les packages liés dans le binaire ont été analysés
 	Linked   []string // Go : import paths de ce module liés dans le binaire
+	Dep      string   // dépendance d'application : direct, indirect, system ("" : inconnu), voir directdeps.go
+	Via      []string // dépendance indirecte : dépendances directes qui la tirent, si le lockfile le dit
 }
 
 // hostPaths limite le parcours de l'hôte aux bases des gestionnaires de paquets :
@@ -131,6 +133,7 @@ func fromResult(res *scalibr.ScanResult, open opener) ([]Package, error) {
 	}
 	pkgs := Normalize(res.Inventory.Packages)
 	annotateGo(pkgs, open)
+	annotateDeps(pkgs, open)
 	return pkgs, nil
 }
 

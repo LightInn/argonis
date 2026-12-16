@@ -24,6 +24,7 @@
       var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
       document.documentElement.setAttribute("data-theme", next);
       try { localStorage.setItem("argonis-theme", next); } catch (err) {}
+      document.dispatchEvent(new Event("argonis:theme"));
     }
     if (e.target.matches && e.target.matches("[data-select-all]")) e.target.select();
   });

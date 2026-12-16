@@ -10,6 +10,7 @@
 <script src="/static/theme.js?v={{.Version}}"></script>
 <script src="/static/htmx.min.js?v={{.Version}}" defer></script>
 <script src="/static/app.js?v={{.Version}}" defer></script>
+<script src="/static/meta.js?v={{.Version}}" defer></script>
 </head>
 <body>
 <header class="top">
@@ -24,7 +25,7 @@
   </nav>
   <span class="spacer"></span>
   <button type="button" class="theme-toggle" id="theme-toggle" title="Basculer thème clair / sombre" aria-label="Basculer le thème">◐</button>
-  <span class="version hide-small">v{{.Version}}</span>
+  <span class="version hide-small">{{.Version}}</span>
 </header>
 <main>
 {{template "content" .}}

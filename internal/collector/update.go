@@ -58,13 +58,15 @@ func (c *Collector) testAlertTick(ctx context.Context) {
 	_ = c.Store.SetMeta(ctx, store.MetaNotifyTestRes, time.Now().UTC().Format(time.RFC3339)+"|"+res)
 }
 
-// UpdateCheckEvery est l'intervalle de vérification des nouvelles versions.
-const UpdateCheckEvery = 6 * time.Hour
+// UpdateCheckEvery est l'intervalle de vérification des nouvelles versions. Le dashboard
+// peut aussi demander une vérification immédiate (MetaUpdateCheckReq).
+const UpdateCheckEvery = time.Hour
 
 // updateTick vérifie périodiquement la dernière version publiée et lance la mise à jour
 // demandée depuis le dashboard. Elle ne fait rien si les fonctions ne sont pas fournies.
 func (c *Collector) updateTick(ctx context.Context, lastCheck *time.Time) {
-	if c.UpdateCheck != nil && time.Since(*lastCheck) >= UpdateCheckEvery {
+	forced, _ := c.Store.TakeMeta(ctx, store.MetaUpdateCheckReq)
+	if c.UpdateCheck != nil && (forced != "" || time.Since(*lastCheck) >= UpdateCheckEvery) {
 		*lastCheck = time.Now()
 		tag, err := c.UpdateCheck(ctx)
 		if err != nil {

@@ -72,6 +72,9 @@ type snapshot struct {
 	present      map[[2]string]bool // couples (cible, faille) présents
 	risksOnce    sync.Once
 	risks        []ProjectRisk
+	actionsOnce  sync.Once
+	actions      ActionPlan
+	actionsErr   error
 }
 
 // ---- Construction ----
@@ -82,6 +85,20 @@ type pkgAgg struct {
 	layerCmd string
 	reach    bool
 	linked   []string
+	dep      string // direct l'emporte sur indirect, qui l'emporte sur system
+	via      []string
+}
+
+func depRank(d string) int {
+	switch d {
+	case "direct":
+		return 3
+	case "indirect":
+		return 2
+	case "system":
+		return 1
+	}
+	return 0
 }
 
 type pvRow struct {
@@ -176,13 +193,13 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 		used[t.Source] = true
 	}
 	bySource := map[string]map[PkgKey]*pkgAgg{}
-	if err := s.each(ctx, `SELECT p.source, p.ecosystem, p.name, p.version, p.location, p.dev, p.layer_cmd, p.reach, p.linked
+	if err := s.each(ctx, `SELECT p.source, p.ecosystem, p.name, p.version, p.location, p.dev, p.layer_cmd, p.reach, p.linked, p.dep, p.via
 FROM (SELECT DISTINCT ecosystem, name, version FROM package_vulns) k
 CROSS JOIN packages p ON p.ecosystem = k.ecosystem AND p.name = k.name AND p.version = k.version`, func(r *sql.Rows) error {
-		var src, loc, layer, linked string
+		var src, loc, layer, linked, dep, via string
 		var k PkgKey
 		var dev, reach bool
-		if err := r.Scan(&src, &k.Ecosystem, &k.Name, &k.Version, &loc, &dev, &layer, &reach, &linked); err != nil {
+		if err := r.Scan(&src, &k.Ecosystem, &k.Name, &k.Version, &loc, &dev, &layer, &reach, &linked, &dep, &via); err != nil {
 			return err
 		}
 		if !used[src] {
@@ -202,6 +219,14 @@ CROSS JOIN packages p ON p.ecosystem = k.ecosystem AND p.name = k.name AND p.ver
 			a.dev = a.dev && dev
 			a.reach = a.reach && reach
 			a.layerCmd = max(a.layerCmd, layer)
+		}
+		if depRank(dep) > depRank(a.dep) {
+			a.dep = dep
+		}
+		for _, v := range strings.Split(via, "\n") {
+			if v != "" && !slices.Contains(a.via, v) {
+				a.via = append(a.via, v)
+			}
 		}
 		if loc != "" && !slices.Contains(a.locs, loc) {
 			a.locs = append(a.locs, loc)
@@ -339,7 +364,8 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 					VulnID: v.id, CVEs: v.cves, Summary: v.summary, Severity: v.severity, Score: v.score, Fixed: pv.fixed,
 					FirstSeen: pv.firstSeen, KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown,
 					Exposed: exposed, Criticality: crit, Status: StatusOpen, Published: v.published, Origin: t.Origin,
-					Impact: v.impact, Kind: t.Kind, Role: role, Outage: set.outage,
+					Impact: v.impact, Kind: t.Kind, Role: role, Outage: set.outage, Dep: a.dep, Via: a.via,
+					Image: t.Image, CoolifyGit: t.CoolifyGit,
 				}
 				if tr, ok := tTriage[v.id]; ok {
 					f.Status, f.Note, f.Until = tr.status, tr.note, tr.until
@@ -584,6 +610,9 @@ func (sn *snapshot) filter(f FindingFilter) []Finding {
 			return false
 		}
 		if f.Severity != "" && x.Severity != f.Severity {
+			return false
+		}
+		if f.WaitingOnly && x.Fixed != "" {
 			return false
 		}
 		if f.FixableOnly && x.Fixed == "" {

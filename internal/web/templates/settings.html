@@ -103,5 +103,5 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
   <summary><b>{{.Tag}}</b> <span class="muted small">{{.Date}}</span>{{if eq .Tag $.Update.Version}} <span class="tag">installée</span>{{end}}</summary>
   {{if .Notes}}<pre class="details">{{.Notes}}</pre>{{else}}<p class="muted small">Pas de notes pour cette version.</p>{{end}}
 </details>{{end}}
-{{else}}<p class="empty">Le journal sera disponible après la prochaine vérification de version (toutes les 6 heures).</p>{{end}}
+{{else}}<p class="empty">Le journal sera disponible après la prochaine vérification de version (toutes les heures, ou tout de suite avec « Vérifier maintenant »).</p>{{end}}
 {{end}}

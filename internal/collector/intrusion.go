@@ -96,7 +96,7 @@ func (c *Collector) intrusionTargets(ctx context.Context) ([]IntrusionTarget, []
 	var warns []string
 	host := c.NodeName()
 	if c.IntrusionLocal && ingest.ValidNodeName(host) {
-		out = append(out, IntrusionTarget{Node: host, Reader: intrusion.LocalReader{}})
+		out = append(out, IntrusionTarget{Node: host, Reader: intrusion.LocalReader{Root: c.HostRoot}})
 	}
 	for _, s := range c.Sources {
 		is, ok := s.(IntrusionSource)

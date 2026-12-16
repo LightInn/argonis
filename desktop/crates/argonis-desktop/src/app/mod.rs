@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use argonis_client::mock::MockServer;
-use argonis_client::model::{DeviceStatus, Finding, FindingFilter, Summary, Vuln};
+use argonis_client::model::{DeviceStatus, Finding, FindingFilter, IntrusionReport, Summary, Vuln};
 use argonis_client::{Client, Connection, Error, PairingLink, Profile, ProfileStore};
 use eframe::egui;
 
@@ -40,6 +40,9 @@ pub enum Msg {
     Vuln(String, Result<Vuln, Error>),
     Plan(String, Result<argonis_client::model::Plan, Error>),
     Forgot(String, Result<(), Error>),
+    Intrusion(String, Result<IntrusionReport, Error>),
+    /// Une décision ou une validation d'intrusion enregistrée : le texte du succès, puis l'état à relire
+    IntrusionDone(String, Result<String, Error>),
     Installed(Result<install::Installed, String>),
     /// L'inscription du serveur MCP auprès des assistants (puis leur état)
     Mcp(Option<Vec<Result<String, String>>>, Vec<crate::mcp::setup::Client>),
@@ -50,6 +53,7 @@ pub enum Msg {
 pub enum Page {
     Overview,
     Findings,
+    Intrusions,
     Pair,
     Settings,
     /// Tous les projets (clusters Argonis appairés) côte à côte.
@@ -105,6 +109,10 @@ pub struct ServerView {
     /// Filtre tapé, appliqué après une courte pause pour ne pas interroger à chaque touche.
     pub filter_dirty: Option<Instant>,
     pub findings_gen: u64,
+    pub intrusion: Option<IntrusionReport>,
+    /// Le serveur est trop ancien pour les contrôles d'intrusion
+    pub intrusion_unsupported: bool,
+    pub intrusion_busy: bool,
     pub vuln: Option<Vuln>,
     pub vuln_loading: bool,
     pub loading: u32,
@@ -128,6 +136,9 @@ impl Default for ServerView {
             filter: FindingFilter { limit: 500, ..Default::default() },
             filter_dirty: None,
             findings_gen: 0,
+            intrusion: None,
+            intrusion_unsupported: false,
+            intrusion_busy: false,
             vuln: None,
             vuln_loading: false,
             loading: 0,
@@ -256,6 +267,7 @@ impl App {
         let Ok(p) = std::env::var("ARGONIS_PAGE") else { return };
         self.page = match p.as_str() {
             "findings" => Page::Findings,
+            "intrusions" => Page::Intrusions,
             "pair" => Page::Pair,
             "settings" => Page::Settings,
             "projects" => Page::Projects,
@@ -394,6 +406,7 @@ impl App {
         self.view(id).loading += 1;
         self.spawn(move || Msg::Plan(id3, c.lock().unwrap().actions()));
         self.load_findings(id);
+        self.refresh_intrusion(id);
     }
 
     /// Actualise seulement les compteurs (les projets non ouverts n'ont pas besoin de la liste).
@@ -425,6 +438,37 @@ impl App {
         v.loading += 1;
         let (filter, generation, id) = (v.filter.clone(), v.findings_gen, id.to_owned());
         self.spawn(move || Msg::Findings(id, generation, conn.lock().unwrap().findings(&filter)));
+    }
+
+    /// Relit les contrôles d'intrusion du serveur.
+    pub fn refresh_intrusion(&mut self, id: &str) {
+        let v = self.view(id);
+        let Some(conn) = v.conn.clone() else { return };
+        v.intrusion_busy = true;
+        let id = id.to_owned();
+        self.spawn(move || Msg::Intrusion(id, conn.lock().unwrap().intrusion(false)));
+    }
+
+    /// Enregistre une décision sur un signal, puis relit l'état.
+    pub fn intrusion_triage(&mut self, id: &str, signal: i64, status: &'static str, note: &str) {
+        let Some(conn) = self.view(id).conn.clone() else { return };
+        self.view(id).intrusion_busy = true;
+        let (id, note) = (id.to_owned(), note.to_owned());
+        self.spawn(move || {
+            let r = conn.lock().unwrap().intrusion_triage(signal, status, &note);
+            Msg::IntrusionDone(id, r.map(|_| "Décision enregistrée.".to_owned()))
+        });
+    }
+
+    /// Valide la référence d'une machine, telle que la personne l'a relue (`digest`).
+    pub fn intrusion_validate(&mut self, id: &str, node: &str, digest: &str) {
+        let Some(conn) = self.view(id).conn.clone() else { return };
+        self.view(id).intrusion_busy = true;
+        let (id, node, digest) = (id.to_owned(), node.to_owned(), digest.to_owned());
+        self.spawn(move || {
+            let r = conn.lock().unwrap().intrusion_validate(&node, &digest);
+            Msg::IntrusionDone(id, r.map(|_| format!("Référence de {node} validée.")))
+        });
     }
 
     pub fn open_vuln(&mut self, id: &str, vuln_id: &str) {
@@ -647,6 +691,34 @@ impl App {
                     Err(e) => self.on_error(&id, e),
                 }
             }
+            Msg::Intrusion(id, r) => {
+                let v = self.view(&id);
+                v.intrusion_busy = false;
+                match r {
+                    Ok(x) => {
+                        v.intrusion = Some(x);
+                        v.intrusion_unsupported = false;
+                    }
+                    Err(Error::Api { status: 404 | 405, .. }) => v.intrusion_unsupported = true,
+                    Err(e) => self.on_error(&id, e),
+                }
+            }
+            Msg::IntrusionDone(id, r) => match r {
+                Ok(text) => {
+                    self.notify(text);
+                    self.refresh_intrusion(&id);
+                }
+                Err(e) => {
+                    self.view(&id).intrusion_busy = false;
+                    let stale = matches!(e.api_code(), Some(argonis_client::error::ApiCode::Other(c)) if c == "stale");
+                    if stale {
+                        self.warn("La référence a changé depuis votre relecture : relisez la liste, puis validez.");
+                        self.refresh_intrusion(&id);
+                    } else {
+                        self.fail(describe(&e));
+                    }
+                }
+            },
             Msg::Vuln(id, r) => {
                 let v = self.view(&id);
                 v.vuln_loading = false;

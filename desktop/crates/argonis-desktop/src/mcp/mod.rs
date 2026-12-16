@@ -6,8 +6,9 @@
 //! même TLS épinglé. Rien n'est exposé sur le réseau, il n'y a ni port ni jeton à configurer.
 //! `argonis-desktop mcp install` l'inscrit auprès de Claude (`setup.rs`).
 //!
-//! Tout est en lecture, sauf `argonis_triage`, qui enregistre une décision de suivi exactement
-//! comme la colonne « Suivi » du dashboard (historique gardé côté serveur).
+//! Tout est en lecture, sauf `argonis_triage` et `argonis_intrusion_triage`, qui enregistrent une
+//! décision de suivi exactement comme le dashboard (historique gardé côté serveur). Valider la
+//! référence d'une machine est un geste humain : l'application le propose, ce serveur jamais.
 
 pub mod setup;
 
@@ -55,6 +56,19 @@ pour un constat, argonis_vuln (la fiche) et argonis_remediation (options, la plu
 → proposez une décision. argonis_triage l'enregistre (en cours, report, risque accepté, faux positif) : ne \
 l'appelez qu'avec l'accord de l'utilisateur, avec une justification claire, gardée dans l'historique. \
 Les corrections elles-mêmes (mise à jour d'image, de paquet) se font hors d'Argonis.
+
+Intrusions : en plus des failles, Argonis contrôle chaque jour les machines (hôte et instances) pour y chercher \
+des signes d'une intrusion déjà en place : comptes, clés SSH, tâches planifiées, démarrage, ports et connexions \
+SSH. argonis_intrusion donne l'état de chaque machine et ses signaux. Un signal a un change (rule : règle \
+absolue, toujours anormale, comme un second compte root ; added, modified, removed : écart à la référence \
+validée), une severity (critique, haute, moyenne, basse) et un status (open, in_progress, accepted, \
+false_positive). Ne présentez jamais une machine comme propre quand argonis_intrusion la marque unverified \
+(passage raté, incomplet, trop ancien ou contrôle impossible) : dites-le. Tant que la référence d'une machine \
+n'est pas validée (validated=false), seules les règles absolues produisent un signal : la liste pending_entries \
+est ce que la machine contient, à relire avec l'utilisateur. Vous ne validez pas une référence : c'est son \
+geste, dans le dashboard ou l'application. argonis_intrusion_triage enregistre une décision sur un signal \
+(accepted sur un écart l'intègre à la référence et le clôt, donc justifiez) : seulement avec l'accord de \
+l'utilisateur.
 
 Plusieurs serveurs peuvent être appairés : argonis_servers les liste ; chaque outil accepte server (nom ou \
 identifiant), sinon le premier serveur approuvé est utilisé. Les dates sont en RFC3339 UTC.";
@@ -194,6 +208,30 @@ fn tools() -> Vec<Tool> {
                 "days": s("integer", "fin du report en jours (à la place de until)"),
             }),
             required: &["target", "vuln", "status"],
+            read_only: false,
+        },
+        Tool {
+            name: "argonis_intrusion",
+            title: "Contrôles d'intrusion",
+            description: "L'état des contrôles d'intrusion : par machine, le dernier passage (réussi, complet, coût), la référence (validée ? éléments à relire dans pending_entries), les contrôles impossibles, et si la machine peut être dite propre (unverified donne le motif sinon) ; puis les signaux, du plus grave au moins grave. Ne dites jamais « propre » d'une machine unverified.",
+            props: json!({
+                "node": s("string", "une machine (nom vu dans nodes) ; vide : toutes"),
+                "closed": s("boolean", "inclure aussi les signaux clos (acceptés, faux positifs)"),
+                "min_severity": s("string", "gravité minimale des signaux : critique, haute, moyenne ou basse"),
+            }),
+            required: &[],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_intrusion_triage",
+            title: "Décision sur un signal d'intrusion",
+            description: "Enregistre une décision sur un signal d'intrusion (id vu dans argonis_intrusion) : open (rouvrir), in_progress (en cours), accepted (risque accepté : sur un écart, l'intègre à la référence et le clôt) ou false_positive. accepted et false_positive exigent une note qui justifie. À n'utiliser qu'avec l'accord de l'utilisateur ; ne valide pas la référence d'une machine.",
+            props: json!({
+                "id": s("integer", "identifiant du signal"),
+                "status": {"type": "string", "enum": ["open", "in_progress", "accepted", "false_positive"]},
+                "note": s("string", "justification, gardée dans l'historique"),
+            }),
+            required: &["id", "status"],
             read_only: false,
         },
     ]
@@ -468,6 +506,57 @@ impl Hub {
                     Err(e) => Err(explain(&p, &e)),
                 }
             }
+            "argonis_intrusion" => {
+                let mut q: Vec<(&str, String)> = Vec::new();
+                if !text("node").is_empty() {
+                    q.push(("node", text("node")));
+                }
+                if flag("closed") == Some(true) {
+                    q.push(("closed", "1".into()));
+                }
+                let min = if text("min_severity").is_empty() { 4 } else { severity_rank(&text("min_severity")) };
+                let mut v = self.read(server, &["api", "v1", "intrusion"], &q).map_err(|e| {
+                    if e.contains("404") {
+                        format!("{e} : ce serveur Argonis n'a pas encore les contrôles d'intrusion ; mettez-le à jour")
+                    } else {
+                        e
+                    }
+                })?;
+                mark_unverified(&mut v);
+                if let Some(a) = v.get_mut("signals").and_then(Value::as_array_mut) {
+                    let rank = |g: &Value| severity_rank(g.get("severity").and_then(Value::as_str).unwrap_or(""));
+                    a.retain(|g| rank(g) <= min);
+                    a.sort_by_key(rank);
+                }
+                Ok(v)
+            }
+            "argonis_intrusion_triage" => {
+                let (st, note) = (text("status"), text("note"));
+                let Some(id) = int("id").filter(|i| *i > 0) else {
+                    return Err("id est requis (voir argonis_intrusion)".into());
+                };
+                if !["open", "in_progress", "accepted", "false_positive"].contains(&st.as_str()) {
+                    return Err("status : open, in_progress, accepted ou false_positive".into());
+                }
+                if matches!(st.as_str(), "accepted" | "false_positive") && note.is_empty() {
+                    return Err("accepted et false_positive exigent une note qui justifie la décision".into());
+                }
+                let p = self.pick(server)?;
+                let (label, c) = self.conn(server)?;
+                match c.intrusion_triage(id, &st, &note) {
+                    Ok(mut out) => {
+                        if let Some(o) = out.as_object_mut() {
+                            o.insert("server".into(), Value::String(label));
+                        }
+                        Ok(out)
+                    }
+                    Err(e @ Error::Api { status: 404 | 405, .. }) => Err(format!(
+                        "{} : ce serveur Argonis n'a pas encore les contrôles d'intrusion ; mettez-le à jour.",
+                        explain(&p, &e)
+                    )),
+                    Err(e) => Err(explain(&p, &e)),
+                }
+            }
             _ => Err(format!("outil inconnu : {name}")),
         }
     }
@@ -491,6 +580,32 @@ impl Hub {
             })
             .collect();
         Ok(json!({"servers": list}))
+    }
+}
+
+/// Du plus grave (0) au moins grave ; une gravité inconnue passe après les autres
+fn severity_rank(s: &str) -> u8 {
+    match s.to_lowercase().as_str() {
+        "critique" => 0,
+        "haute" => 1,
+        "moyenne" => 2,
+        "basse" => 3,
+        _ => 4,
+    }
+}
+
+/// Ajoute à chaque machine `unverified` : le motif pour lequel on ne peut pas la dire propre, ou
+/// faux. Un assistant lit ce champ plutôt que de recompter les dates et les contrôles impossibles.
+fn mark_unverified(report: &mut Value) {
+    let now = std::time::SystemTime::now();
+    let Some(nodes) = report.get_mut("nodes").and_then(Value::as_array_mut) else { return };
+    for n in nodes {
+        let reason = serde_json::from_value::<argonis_client::model::IntrusionNode>(n.clone())
+            .map(|node| crate::common::intrusion::unverified(&node, now))
+            .unwrap_or_else(|_| Some("état illisible".into()));
+        if let Some(o) = n.as_object_mut() {
+            o.insert("unverified".into(), reason.map_or(Value::Bool(false), Value::String));
+        }
     }
 }
 
@@ -725,7 +840,7 @@ mod tests {
         assert_eq!(out[0]["result"]["protocolVersion"], "2025-06-18");
         assert!(out[0]["result"]["instructions"].as_str().unwrap().contains("argonis_summary"));
         let tools = out[1]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 13);
         let triage = tools.iter().find(|t| t["name"] == "argonis_triage").unwrap();
         assert_eq!(triage["annotations"]["readOnlyHint"], false);
         assert!(triage["inputSchema"]["properties"]["server"].is_object());
@@ -794,6 +909,39 @@ mod tests {
             ),
             call(4, "argonis_findings", json!({"target": t, "limit": 200})),
         ])
+    }
+
+    #[test]
+    fn intrusions_are_read_and_decided_but_never_validated() {
+        let out = session(&[
+            call(1, "argonis_intrusion", json!({})),
+            call(2, "argonis_intrusion", json!({"node": "hote-incus", "min_severity": "critique"})),
+            call(3, "argonis_intrusion_triage", json!({"id": 2, "status": "false_positive"})),
+            call(4, "argonis_intrusion_triage", json!({"id": 2, "status": "accepted", "note": "clé de l'astreinte"})),
+            call(5, "argonis_intrusion", json!({})),
+            call(6, "argonis_intrusion", json!({"closed": true})),
+            call(7, "argonis_intrusion_triage", json!({"id": 999, "status": "in_progress"})),
+            json!({"jsonrpc": "2.0", "id": 8, "method": "tools/list"}),
+        ]);
+        let all = result(&out[0]);
+        let nodes = all["nodes"].as_array().unwrap();
+        let dev = nodes.iter().find(|n| n["node"] == "k3s-dev").unwrap();
+        assert!(dev["unverified"].as_str().unwrap().contains("journal-ssh"), "{dev}");
+        assert_eq!(dev["validated"], false);
+        assert_eq!(dev["pending_entries"].as_array().unwrap().len(), 2);
+        let host = nodes.iter().find(|n| n["node"] == "hote-incus").unwrap();
+        assert_eq!(host["unverified"], false);
+        assert_eq!(all["signals"][0]["severity"], "critique", "du plus grave au moins grave");
+        assert_eq!(all["server"], "Démo Argonis");
+        assert_eq!(result(&out[1])["signals"].as_array().unwrap().len(), 1);
+        assert_eq!(out[2]["result"]["isError"], true, "faux positif sans justification");
+        assert_eq!(result(&out[3])["status"], "accepted");
+        assert_eq!(result(&out[4])["signals"].as_array().unwrap().len(), 1, "le signal accepté est clos");
+        assert_eq!(result(&out[5])["signals"].as_array().unwrap().len(), 2);
+        assert_eq!(out[6]["result"]["isError"], true, "signal inconnu");
+        let names: Vec<&str> =
+            out[7]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert!(!names.iter().any(|n| n.contains("validate")), "la validation reste un geste humain");
     }
 
     #[test]

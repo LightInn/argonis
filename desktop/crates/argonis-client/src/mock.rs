@@ -48,6 +48,7 @@ struct State {
     tamper_verification: bool,
     summary: Summary,
     vulns: Vec<Vuln>,
+    intrusion: IntrusionReport,
     requests: Vec<String>,
 }
 
@@ -81,7 +82,7 @@ impl MockServer {
         let cfg = Arc::new(cfg);
         let listener = TcpListener::bind(addr)?;
         let (summary, vulns) = demo_data(instance);
-        let state = Arc::new(Mutex::new(State { summary, vulns, ..Default::default() }));
+        let state = Arc::new(Mutex::new(State { summary, vulns, intrusion: demo_intrusion(), ..Default::default() }));
         let srv = Self { addr: listener.local_addr()?, pin, instance: instance.to_owned(), state };
         let s2 = srv.clone();
         std::thread::spawn(move || {
@@ -412,6 +413,66 @@ impl MockServer {
                     {"title": "Démo : nouvelle version d'OpenSSL annoncée", "link": "https://example.org/openssl", "summary": "Correctif de sécurité prévu.", "feed": "demo", "published": rfc3339(std::time::SystemTime::now()), "seen_at": rfc3339(std::time::SystemTime::now()), "matches": ["openssl"]}
                 ]}),
             ),
+            ("GET", ["api", "v1", "intrusion"]) => {
+                if session_device.is_none() {
+                    return err(401, "unauthorized", "session absente ou expirée");
+                }
+                let closed = q.get("closed").is_some_and(|c| c == "1");
+                let node = q.get("node").map(String::as_str).unwrap_or("");
+                let mut out = st.intrusion.clone();
+                out.nodes.retain(|n| node.is_empty() || n.node == node);
+                out.signals.retain(|g| (node.is_empty() || g.node == node) && (closed || !g.closed));
+                (200, json!(out))
+            }
+            ("POST", ["api", "v1", "intrusion", "validate"]) => {
+                if session_device.is_none() {
+                    return err(401, "unauthorized", "session absente ou expirée");
+                }
+                let Ok(req) = serde_json::from_slice::<Value>(body) else {
+                    return err(400, "invalid_request", "requête invalide");
+                };
+                let get = |k: &str| req.get(k).and_then(Value::as_str).unwrap_or("").trim().to_owned();
+                let (node, digest) = (get("node"), get("digest"));
+                if digest.is_empty() {
+                    return err(
+                        400,
+                        "invalid_request",
+                        "digest est requis : c'est le pending_digest de la liste relue",
+                    );
+                }
+                let Some(n) = st.intrusion.nodes.iter_mut().find(|n| n.node == node) else {
+                    return err(404, "not_found", "machine inconnue");
+                };
+                if n.pending_digest != digest {
+                    return err(409, "stale", "la référence a changé depuis votre relecture");
+                }
+                n.validated = true;
+                n.pending = 0;
+                n.pending_entries.clear();
+                n.pending_digest.clear();
+                (200, json!({"node": node, "validated": true}))
+            }
+            ("POST", ["api", "v1", "intrusion", "triage"]) => {
+                if session_device.is_none() {
+                    return err(401, "unauthorized", "session absente ou expirée");
+                }
+                let Ok(req) = serde_json::from_slice::<Value>(body) else {
+                    return err(400, "invalid_request", "requête invalide");
+                };
+                let id = req.get("id").and_then(Value::as_i64).unwrap_or(0);
+                let status = req.get("status").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+                let note = req.get("note").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+                if !["open", "in_progress", "accepted", "false_positive"].contains(&status.as_str()) {
+                    return err(400, "invalid_request", "statut inconnu");
+                }
+                let Some(g) = st.intrusion.signals.iter_mut().find(|g| g.id == id) else {
+                    return err(400, "invalid_request", "signal inconnu");
+                };
+                g.status = status.clone();
+                g.status_note = note.clone();
+                g.closed = matches!(status.as_str(), "accepted" | "false_positive");
+                (200, json!({"id": id, "status": status, "status_note": note}))
+            }
             ("GET", ["api", "v1", "actions"]) => (200, json!(demo_plan(&st.summary, &st.vulns))),
             ("GET", ["api", "v1", "vulns", id]) => match st.vulns.iter().find(|v| v.id == *id) {
                 Some(v) => (200, json!(v)),
@@ -859,6 +920,91 @@ fn demo_data(instance: &str) -> (Summary, Vec<Vuln>) {
             .count() as u32,
     };
     (summary, vulns)
+}
+
+/// Deux machines : une hôte validée avec deux signaux, une instance dont la référence attend la relecture.
+fn demo_intrusion() -> IntrusionReport {
+    let now = std::time::SystemTime::now();
+    let ago = |h: u64| rfc3339(now - Duration::from_secs(h * 3600));
+    let run = |h: u64, ok: bool, message: &str| IntrusionRun {
+        at: ago(h),
+        duration_ms: 41_200,
+        ok,
+        incomplete: false,
+        files: 18_432,
+        bytes: 96 << 20,
+        cpu_ms: 3_900,
+        message: message.to_owned(),
+    };
+    let sig = |id: i64, node: &str, check: &str, change: &str, sev: &str, title: &str, detail: &str| IntrusionSignal {
+        id,
+        node: node.to_owned(),
+        check: check.to_owned(),
+        key: format!("demo-{id}"),
+        change: change.to_owned(),
+        severity: sev.to_owned(),
+        title: title.to_owned(),
+        detail: detail.to_owned(),
+        status: "open".into(),
+        first_seen: ago(30),
+        last_seen: ago(2),
+        ..Default::default()
+    };
+    IntrusionReport {
+        nodes: vec![
+            IntrusionNode {
+                node: "hote-incus".into(),
+                last_run: Some(run(3, true, "")),
+                baseline: true,
+                validated: true,
+                ..Default::default()
+            },
+            IntrusionNode {
+                node: "k3s-dev".into(),
+                last_run: Some(run(5, true, "")),
+                baseline: true,
+                validated: false,
+                pending: 2,
+                unreadable: [("journal-ssh".to_owned(), "journal absent".to_owned())].into(),
+                pending_entries: vec![
+                    IntrusionEntry {
+                        check: "cles-ssh".into(),
+                        key: "deploy@ed25519:SHA256:demo".into(),
+                        title: "Clé SSH de deploy".into(),
+                        path: "/home/deploy/.ssh/authorized_keys".into(),
+                    },
+                    IntrusionEntry {
+                        check: "taches".into(),
+                        key: "cron:/etc/cron.d/backup".into(),
+                        title: "Tâche planifiée backup".into(),
+                        path: "/etc/cron.d/backup".into(),
+                    },
+                ],
+                pending_digest: "demo-digest".into(),
+                ..Default::default()
+            },
+        ],
+        signals: vec![
+            sig(
+                1,
+                "hote-incus",
+                "comptes",
+                "rule",
+                "critique",
+                "Second compte d'UID 0",
+                "Le compte « support » a l'UID 0 dans /etc/passwd.",
+            ),
+            sig(
+                2,
+                "hote-incus",
+                "cles-ssh",
+                "added",
+                "haute",
+                "Nouvelle clé SSH pour root",
+                "SHA256:demoDEMOdemo ajoutée à /root/.ssh/authorized_keys.",
+            ),
+        ],
+    }
 }
 
 #[cfg(test)]

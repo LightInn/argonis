@@ -400,3 +400,77 @@ mod tests {
         assert!(s.nodes.is_empty());
     }
 }
+
+/// `GET /api/v1/intrusion` : l'état des contrôles d'intrusion de chaque machine et les signaux
+/// ouverts. Aucun secret : des noms de comptes, des empreintes, des adresses, des chemins.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntrusionReport {
+    pub nodes: Vec<IntrusionNode>,
+    pub signals: Vec<IntrusionSignal>,
+}
+
+/// Le dernier passage d'une machine et ce qu'il a coûté.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntrusionRun {
+    /// Fin du passage, RFC 3339
+    pub at: String,
+    pub duration_ms: u64,
+    pub ok: bool,
+    /// Budget de temps épuisé : les contrôles de `skipped` sont refaits au passage suivant
+    pub incomplete: bool,
+    pub files: u64,
+    pub bytes: u64,
+    pub cpu_ms: u64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntrusionNode {
+    pub node: String,
+    pub last_run: Option<IntrusionRun>,
+    /// Une référence existe
+    pub baseline: bool,
+    /// Elle est validée en entier
+    pub validated: bool,
+    /// Éléments qui attendent la validation
+    pub pending: u32,
+    /// Contrôles impossibles et leur motif : jamais « propres »
+    pub unreadable: std::collections::BTreeMap<String, String>,
+    pub skipped: Vec<String>,
+    /// Ce que valider la référence validerait : à relire avant de valider
+    pub pending_entries: Vec<IntrusionEntry>,
+    /// À renvoyer tel quel à la validation
+    pub pending_digest: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntrusionEntry {
+    pub check: String,
+    pub key: String,
+    pub title: String,
+    pub path: String,
+}
+
+/// Un signe d'intrusion. `change` : rule, added, modified ou removed ; `severity` : critique,
+/// haute, moyenne ou basse ; `status` : open, in_progress, accepted ou false_positive.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntrusionSignal {
+    pub id: i64,
+    pub node: String,
+    pub check: String,
+    pub key: String,
+    pub change: String,
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+    pub status: String,
+    pub status_note: String,
+    pub first_seen: String,
+    pub last_seen: String,
+    pub closed: bool,
+}

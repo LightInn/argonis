@@ -1,4 +1,4 @@
-//! L'enveloppe de chaque page : la barre du haut (la marque, le projet ouvert, trois onglets, la
+//! L'enveloppe de chaque page : la barre du haut (la marque, le projet ouvert, onglets, la
 //! recherche, les réglages), les bannières (mise à jour prête, installation proposée), la palette
 //! de commandes (Ctrl+K) et les toasts. Pas de barre latérale : tout passe par les onglets, la
 //! palette et le clavier.
@@ -59,6 +59,7 @@ pub fn root(app: &mut App, ui: &mut egui::Ui) {
     egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| match app.page {
         Page::Overview => super::pages::overview::show(app, ui),
         Page::Findings => super::pages::findings::show(app, ui),
+        Page::Intrusions => super::pages::intrusions::show(app, ui),
         Page::Pair => super::pages::pair::show(app, ui),
         Page::Settings => super::pages::settings::show(app, ui),
         Page::Projects => super::pages::projects::show(app, ui),
@@ -70,7 +71,7 @@ pub fn root(app: &mut App, ui: &mut egui::Ui) {
 
 // ---- Clavier
 
-/// 1, 2, 3 ouvrent les onglets, `,` les réglages, Ctrl+K la palette, F5 ou Ctrl+R actualisent, Échap ferme le
+/// 1 à 4 ouvrent les onglets, `,` les réglages, Ctrl+K la palette, F5 ou Ctrl+R actualisent, Échap ferme le
 /// détail (jamais pendant qu'un champ de texte a le clavier)
 fn keys(app: &mut App, ctx: &egui::Context) {
     let typing = ctx.egui_wants_keyboard_input();
@@ -84,7 +85,8 @@ fn keys(app: &mut App, ctx: &egui::Context) {
             [
                 (egui::Key::Num1, Page::Overview),
                 (egui::Key::Num2, Page::Findings),
-                (egui::Key::Num3, Page::Projects),
+                (egui::Key::Num3, Page::Intrusions),
+                (egui::Key::Num4, Page::Projects),
                 (egui::Key::Comma, Page::Settings),
             ]
             .into_iter()
@@ -112,7 +114,7 @@ fn keys(app: &mut App, ctx: &egui::Context) {
     }
     if let Some(p) = pressed.filter(|_| !typing) {
         // Les pages d'un serveur demandent un serveur ouvert
-        if matches!(p, Page::Overview | Page::Findings) && app.current.is_none() {
+        if matches!(p, Page::Overview | Page::Findings | Page::Intrusions) && app.current.is_none() {
             return;
         }
         app.go(p);
@@ -129,14 +131,18 @@ fn toggle_palette(app: &mut App) {
 // ---- Barre du haut
 
 /// La barre du haut est aussi la barre de titre de la fenêtre : la marque et le projet ouvert à
-/// gauche, les trois onglets au centre, la recherche (Ctrl+K), les réglages et les boutons de la
+/// gauche, les onglets au centre, la recherche (Ctrl+K), les réglages et les boutons de la
 /// fenêtre à droite. Le vide entre eux déplace la fenêtre ; un double clic l'agrandit.
 const TITLE_H: f32 = 56.0;
 const WIN_BTN: f32 = 30.0;
 
-/// Les onglets, dans l'ordre des touches 1, 2, 3
-const TABS: [(Page, &str); 3] =
-    [(Page::Overview, "Vue d'ensemble"), (Page::Findings, "Failles"), (Page::Projects, "Projets")];
+/// Les onglets, dans l'ordre des touches 1, 2, 3, 4
+const TABS: [(Page, &str); 4] = [
+    (Page::Overview, "Vue d'ensemble"),
+    (Page::Findings, "Failles"),
+    (Page::Intrusions, "Intrusions"),
+    (Page::Projects, "Projets"),
+];
 
 /// Le logo : quatre carrés, dont un outremer
 pub fn logo(p: &egui::Painter, at: egui::Pos2, size: f32) {
@@ -339,7 +345,7 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
                 br.on_hover_text("Connecté par une session chiffrée");
             }
 
-            // Au centre : les trois onglets
+            // Au centre : les onglets
             let ty = theme::T_13.strong();
             let widths: Vec<f32> = TABS.iter().map(|(_, l)| w::text_width(ui, ty, l) + 32.0).collect();
             let total = widths.iter().sum::<f32>() + 6.0;
@@ -514,7 +520,7 @@ fn project_menu(app: &mut App, ctx: &egui::Context) {
     }
     if let Some(sid) = select {
         app.select(&sid);
-        if !matches!(app.page, Page::Overview | Page::Findings) {
+        if !matches!(app.page, Page::Overview | Page::Findings | Page::Intrusions) {
             app.go(Page::Overview);
         }
     }
@@ -719,10 +725,17 @@ fn entries(app: &mut App) -> Vec<Entry> {
             cmd: Cmd::Go(Page::Findings),
         },
         Entry {
+            label: "Intrusions".into(),
+            hint: "Page".into(),
+            icon: Icon::Shield,
+            key: "3",
+            cmd: Cmd::Go(Page::Intrusions),
+        },
+        Entry {
             label: "Tous les projets".into(),
             hint: "Page".into(),
             icon: Icon::Server,
-            key: "3",
+            key: "4",
             cmd: Cmd::Go(Page::Projects),
         },
         Entry {
@@ -741,7 +754,7 @@ fn entries(app: &mut App) -> Vec<Entry> {
         },
     ];
     if app.current.is_none() {
-        v.retain(|e| !matches!(e.cmd, Cmd::Go(Page::Overview | Page::Findings)));
+        v.retain(|e| !matches!(e.cmd, Cmd::Go(Page::Overview | Page::Findings | Page::Intrusions)));
     }
     for p in &app.profiles {
         v.push(Entry {

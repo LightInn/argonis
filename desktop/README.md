@@ -27,7 +27,7 @@ d'état. Elle se coupe dans *Réglages*. Les compilations locales (`-dev`) ne ch
 Pour essayer sans serveur : `argonis-desktop --demo` démarre un faux principal local avec
 des données d'exemple (identifiants `DEMO-…` fictifs) et confirme l'appairage tout seul.
 
-Raccourcis : `Ctrl+K` palette de commandes, `1` `2` pages du serveur, `Ctrl+R` ou `F5` actualiser.
+Raccourcis : `Ctrl+K` palette de commandes, `1` `2` `3` pages du serveur, `4` projets, `Ctrl+R` ou `F5` actualiser.
 
 ## Développer
 

@@ -222,6 +222,26 @@ impl Connection {
         self.get(&["api", "v1", "actions"], &[])
     }
 
+    /// L'état des contrôles d'intrusion (v0.7). Un serveur plus ancien répond 404.
+    pub fn intrusion(&mut self, closed: bool) -> Result<IntrusionReport> {
+        let q: Vec<(&str, String)> = if closed { vec![("closed", "1".into())] } else { Vec::new() };
+        self.get(&["api", "v1", "intrusion"], &q)
+    }
+
+    /// Valide la référence en attente de `node`, telle que l'utilisateur l'a relue (`digest` :
+    /// le `pending_digest` de la liste affichée). 409 `stale` si un passage a ajouté un élément.
+    pub fn intrusion_validate(&mut self, node: &str, digest: &str) -> Result<serde_json::Value> {
+        self.post_json(&["api", "v1", "intrusion", "validate"], &serde_json::json!({"node": node, "digest": digest}))
+    }
+
+    /// Enregistre une décision sur un signal : open, in_progress, accepted ou false_positive.
+    pub fn intrusion_triage(&mut self, id: i64, status: &str, note: &str) -> Result<serde_json::Value> {
+        self.post_json(
+            &["api", "v1", "intrusion", "triage"],
+            &serde_json::json!({"id": id, "status": status, "note": note}),
+        )
+    }
+
     pub fn vuln(&mut self, id: &str) -> Result<Vuln> {
         self.get(&["api", "v1", "vulns", id], &[])
     }

@@ -6,9 +6,12 @@
 // n'emploie encore.
 #![allow(dead_code)]
 
+pub mod atlas;
 pub mod fx;
 pub mod gel;
 pub mod icons;
+pub mod landscape;
+pub mod meta;
 pub mod motion;
 pub mod theme;
 pub mod widgets;

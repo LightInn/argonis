@@ -69,8 +69,8 @@ pub struct Settings {
     pub install_asked: bool,
     /// Le serveur ouvert à la fermeture.
     pub last_server: String,
-    /// Le rail de navigation est replié (icônes seules).
-    pub rail_collapsed: bool,
+    /// Le paysage en bandeau de la vue d'ensemble (une lanterne par faille critique).
+    pub landscape: bool,
 }
 
 impl Default for Settings {
@@ -81,7 +81,7 @@ impl Default for Settings {
             refresh: Refresh::default(),
             install_asked: false,
             last_server: String::new(),
-            rail_collapsed: false,
+            landscape: true,
         }
     }
 }

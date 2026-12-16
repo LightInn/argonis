@@ -222,20 +222,17 @@ pub fn table_row(
             selected,
             if motion::enabled() { motion::HOVER } else { 0.0 },
         );
-        let inset = rect.shrink2(Vec2::new(6.0, 2.0));
+        let inset = rect.shrink2(Vec2::new(1.0, 0.0));
         if s > 0.0 {
-            gel::surface(
-                ui,
-                inset,
-                gel::Style::Wash,
-                theme::R_MD as f32,
-                theme::lerp(theme::PANEL, theme::PRIMARY, 0.5).gamma_multiply(s * 0.55),
-                s,
+            gel::surface(ui, inset, gel::Style::Wash, 0.0, theme::PRIMARY.gamma_multiply(s * 0.12), s, 0.0);
+            ui.painter().rect_filled(
+                Rect::from_min_size(inset.left_top(), Vec2::new(3.0, inset.height())),
                 0.0,
+                theme::PRIMARY.gamma_multiply(s),
             );
         }
         if t > 0.0 {
-            gel::surface(ui, inset, gel::Style::Wash, theme::R_MD as f32, theme::HOVER_ROW.gamma_multiply(t), t, 0.0);
+            gel::surface(ui, inset, gel::Style::Wash, 0.0, theme::HOVER_ROW.gamma_multiply(t), t, 0.0);
             let c = Rect::from_center_size(
                 egui::pos2(rect.right() - TABLE_PAD / 2.0 - 3.0, rect.center().y),
                 Vec2::splat(8.0),
@@ -292,17 +289,18 @@ pub fn cell_chip(ui: &egui::Ui, x: egui::Rangef, y: f32, text: &str, color: Colo
         egui::pos2(x.min, y - theme::CHIP_H / 2.0),
         Vec2::new((g.size().x + 20.0).min(x.span()), theme::CHIP_H),
     );
-    ui.painter().rect_filled(rect, 3.0, color.gamma_multiply(0.20));
-    ui.painter().galley(egui::pos2(rect.left() + 10.0, y - g.size().y / 2.0), g, color);
+    ui.painter().rect_filled(Rect::from_center_size(egui::pos2(rect.left() + 4.0, y), Vec2::splat(8.0)), 0.0, color);
+    ui.painter().galley(egui::pos2(rect.left() + 14.0, y - g.size().y / 2.0), g, theme::SUB2);
 }
 
 /// Un cadre pour un tableau : bordure fine, fond de carte, coins ronds, sans marge intérieure.
 pub fn table_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let idx = gel::reserve(ui);
     let out = egui::Frame::new().inner_margin(egui::Margin::same(1)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         add(ui)
     });
-    gel::surface(ui, out.response.rect, gel::Style::Raised, theme::R_LG as f32, theme::PANEL, 0.0, 0.0);
+    gel::surface_at(ui, idx, out.response.rect, gel::Style::Raised, theme::R_LG as f32, theme::PANEL, 0.0);
     out.inner
 }

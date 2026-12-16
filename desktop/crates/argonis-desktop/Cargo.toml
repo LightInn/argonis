@@ -16,10 +16,8 @@ arboard = "3.7.0"
 argonis-client = { version = "0.1.0", path = "../argonis-client", features = ["mock"] }
 directories = "6.0.0"
 # Pas de « default_fonts » : il embarque quatre polices dont l'application n'utilise que
-# celles de `ui::theme::install_fonts` (Inter, Archivo Black, Hack, symboles).
+# celles de `ui::theme::install_fonts` (Geist, Geist Mono, symboles).
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "clipboard", "links", "persistence"] }
-# Les polices de repli d'egui, choisies une à une (déjà dans l'arbre par epaint)
-epaint_default_fonts = "0.38"
 egui_extras = { version = "0.38", default-features = false, features = ["image"] }
 flate2 = "1"
 gethostname = "1.1.0"

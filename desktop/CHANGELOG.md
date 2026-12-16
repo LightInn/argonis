@@ -8,9 +8,12 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
-- **Projets :** chaque cluster Argonis appairé est un projet que l'on peut renommer. La page « Tous les projets » (touche 4) montre l'état de chacun (critiques, hautes, urgences, dernière analyse) sans l'ouvrir ; les projets non ouverts se mettent à jour en arrière-plan.
-- **Application :** nouvelle interface sombre « cappuccino » aux surfaces de céramique marbrée, rondes et un peu gélatineuses : elles se fondent entre elles et avec le curseur comme des métaballs. Rail de navigation (repliable), palette de commandes (Ctrl+K), notifications et animations (réductibles dans les réglages).
-- **Fenêtre :** la barre de titre est intégrée à l'en-tête (marque, serveur ouvert, session chiffrée, mise à jour, boutons de fenêtre ronds), déplaçable et redimensionnable par les bords, coins arrondis.
+- **Projets :** chaque cluster Argonis appairé est un projet que l'on peut renommer. La page « Projets » (touche 3) montre l'état de chacun (critiques, hautes, urgences, dernière analyse) sans l'ouvrir ; les projets non ouverts se mettent à jour en arrière-plan.
+- **Application :** thème sombre « Atlas » (polices Geist) : surfaces plates et nettes, graphiques en *metasquares*, des carrés aux angles vifs qui fusionnent par un pont tramé quand ils ont quelque chose en commun. Pas de barre latérale : trois onglets en haut (Vue d'ensemble, Failles, Projets ; touches 1, 2, 3), palette de commandes (Ctrl+K), notifications et animations (réductibles dans les réglages). Le thème est décrit dans `docs/theme-atlas.md`.
+- **Vue d'ensemble :** un paysage de nuit en pixel art, avec une lanterne par faille critique (désactivable dans les réglages), et la carte des cibles : une île par machine, une case par cible de la couleur de sa pire faille, parcourable aux flèches.
+- **Failles :** la bande des failles au-dessus du tableau (une colonne par faille, hauteur = priorité, un bloc par paquet) ; le détail d'une faille décompose sa priorité (CVSS, KEV, EPSS, exposition, criticité).
+- **Appairage :** ce poste et le serveur se rapprochent quand le lien est lu ; l'empreinte du certificat s'affiche en motif, pour la comparer d'un coup d'œil.
+- **Fenêtre :** la barre de titre est intégrée à l'en-tête (marque, projet ouvert et son menu, onglets, recherche, réglages, boutons de fenêtre), déplaçable et redimensionnable par les bords.
 - **Logo :** un corbeau anguleux à l'œil rouge.
 - **Mises à jour :** les versions publiées se mettent à jour d'elles-mêmes (téléchargement vérifié, installation d'un clic), avec une page de réglages pour les couper.
 - **Installation :** Argonis peut s'installer sur le poste (raccourci du menu, icône, ligne dans la liste des applications Windows) et se désinstaller avec `--uninstall`.

@@ -32,6 +32,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     motion::set_enabled(!app.settings.reduce_motion);
                     app.settings.save();
                 }
+                theme::divide_h(ui.painter(), ui.max_rect().x_range(), ui.cursor().top() + 4.0);
+                ui.add_space(theme::S3);
+                if w::switch_row(
+                    ui,
+                    &mut app.settings.landscape,
+                    "Paysage",
+                    "Le bandeau de la vue d'ensemble : une lanterne par faille critique.",
+                ) {
+                    app.settings.save();
+                }
             });
         });
         ui.add_space(theme::S4);

@@ -14,18 +14,20 @@ pub fn card_with<R>(
     pad: f32,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    let idx = gel::reserve(ui);
     let out = egui::Frame::new().inner_margin(egui::Margin::same(pad as i8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         add(ui)
     });
-    gel::surface(ui, out.response.rect, Style::Raised, theme::R_LG as f32, fill, 0.0, 0.0);
+    gel::surface_at(ui, idx, out.response.rect, Style::Raised, theme::R_LG as f32, fill, 0.0);
     out.inner
 }
 
 /// Une zone en creux dans une carte (un code, un résumé) : un fond plus sombre, arrondi.
 pub fn inset_box<R>(ui: &mut egui::Ui, margin: egui::Margin, radius: u8, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let idx = gel::reserve(ui);
     let out = egui::Frame::new().inner_margin(margin).show(ui, add);
-    gel::surface(ui, out.response.rect, Style::Inset, radius as f32, theme::INSET, 0.0, 0.0);
+    gel::surface_at(ui, idx, out.response.rect, Style::Inset, radius as f32, theme::INSET, 0.0);
     out.inner
 }
 
@@ -39,6 +41,7 @@ pub fn click_card<R>(
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> (egui::Response, R) {
     let id = ui.scope_id().with(("click_card", id_salt));
+    let idx = gel::reserve(ui);
     let inner = egui::Frame::new().inner_margin(egui::Margin::same(theme::CARD_PAD as i8 - 2)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         add(ui)
@@ -48,22 +51,17 @@ pub fn click_card<R>(
     let t = hover_t(ui, id, resp.hovered());
     let s =
         ui.ctx().animate_bool_with_time(id.with("sel"), selected, if motion::enabled() { motion::HOVER } else { 0.0 });
-    // La gelée : un gonflement qui dépasse un peu sa cible, écrasé tant qu'on appuie
-    let pressed = resp.is_pointer_button_down_on();
-    let j = gel::jelly(
-        ui.ctx(),
-        id.with("jelly"),
-        if pressed {
-            -0.7
-        } else if resp.hovered() {
-            1.0
-        } else {
-            0.0
-        },
-    );
-    let tone = accent.map_or(theme::PANEL, |a| theme::lerp(theme::PANEL, a, 0.16));
-    let fill = theme::lerp(theme::lerp(tone, theme::CARD_HI, t), theme::lerp(theme::PANEL, theme::PRIMARY, 0.30), s);
-    gel::surface(ui, rect, Style::Raised, theme::R_LG as f32, fill, t, j * 2.5);
+    let tone = accent.map_or(theme::PANEL, |a| theme::lerp(theme::PANEL, a, 0.10));
+    let fill = theme::lerp(theme::lerp(tone, theme::CARD_HI, t), theme::lerp(theme::PANEL, theme::PRIMARY, 0.16), s);
+    gel::surface_at(ui, idx, rect, Style::Raised, theme::R_LG as f32, fill, t.max(s));
+    if s > 0.01 {
+        ui.painter().rect_stroke(
+            rect,
+            theme::r(theme::R_LG),
+            Stroke::new(1.0, theme::PRIMARY.gamma_multiply(s)),
+            egui::StrokeKind::Inside,
+        );
+    }
     if resp.has_focus() {
         theme::focus_ring(ui.painter(), rect, theme::R_LG);
     }
@@ -74,11 +72,14 @@ pub fn click_card<R>(
 /// Une pastille teintée (`CHIP_H`) : texte de la couleur, fond de la couleur très atténuée.
 pub fn chip(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
     let ty = theme::T_XS.strong();
-    let g = galley(ui, ty, text, color, f32::INFINITY);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 20.0, theme::CHIP_H), Sense::hover());
+    let g = galley(ui, ty, text, theme::SUB2, f32::INFINITY);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 30.0, theme::CHIP_H), Sense::hover());
     if ui.is_rect_visible(rect) {
-        ui.painter().rect_filled(rect, 3.0, color.gamma_multiply(0.20));
-        ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - g.size().y / 2.0), g, color);
+        ui.painter().rect_filled(rect, theme::r(theme::R_SM), theme::INSET);
+        ui.painter().rect_stroke(rect, theme::r(theme::R_SM), stroke(theme::BORDER), egui::StrokeKind::Inside);
+        let sq = Rect::from_center_size(egui::pos2(rect.left() + 13.0, rect.center().y), Vec2::splat(8.0));
+        ui.painter().rect_filled(sq, 0.0, color);
+        ui.painter().galley(egui::pos2(rect.left() + 22.0, rect.center().y - g.size().y / 2.0), g, theme::SUB2);
     }
     resp
 }
@@ -91,7 +92,7 @@ pub fn severity_chip(ui: &mut egui::Ui, s: &str) -> egui::Response {
 /// Un point d'état.
 pub fn dot(ui: &mut egui::Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-    ui.painter().circle_filled(rect.center(), 4.0, color);
+    ui.painter().rect_filled(Rect::from_center_size(rect.center(), Vec2::splat(8.0)), 0.0, color);
 }
 
 /// Un point suivi d'un texte.

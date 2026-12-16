@@ -1,4 +1,6 @@
-//! La vue d'ensemble d'un serveur : compteurs par gravité, urgences, machines, applications.
+//! La vue d'ensemble d'un serveur : le paysage (une lanterne par faille critique), les compteurs
+//! par gravité, la carte des cibles (une île par machine, une case par cible), puis les machines
+//! et les applications en tableaux.
 
 use argonis_client::model::{FindingFilter, SEVERITIES, Summary, Target};
 use eframe::egui::{self, Sense, Vec2};
@@ -7,8 +9,8 @@ use super::server;
 use crate::app::App;
 use crate::common::time;
 use crate::ui::icons::Icon;
-use crate::ui::theme;
 use crate::ui::widgets::{self as w, ButtonKind, Col};
+use crate::ui::{atlas, landscape, theme};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(id) = server::gate(app, ui) else { return };
@@ -18,6 +20,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let v = app.view(&id);
         (v.loading > 0 || v.connecting, v.error.clone())
     };
+    let show_band = app.settings.landscape;
     let mut go: Option<FindingFilter> = None;
     let mut retry = false;
     let mut refresh = false;
@@ -40,6 +43,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(theme::S2);
             }
         });
+
+        if show_band {
+            w::enter_block(ui, next(), |ui| {
+                band(ui, s.counts.critical);
+            });
+        }
 
         w::enter_block(ui, next(), |ui| {
             // Un compteur par gravité, plus les failles corrigeables : un clic ouvre la liste filtrée
@@ -73,10 +82,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if s.urgent > 0 || s.exploited > 0 {
             w::enter_block(ui, next(), |ui| {
                 ui.add_space(theme::S2);
-                let (resp, ()) = w::click_card(ui, "urgent", false, Some(theme::ROSE), |ui| {
+                let (resp, ()) = w::click_card(ui, "urgent", false, None, |ui| {
                     ui.horizontal(|ui| {
-                        w::icon_square(ui, Icon::Warning, 18.0, theme::ROSE);
-                        ui.label(theme::T_BASE.rich(format!("{} à traiter en urgence", s.urgent), theme::ROSE));
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            egui::Rect::from_center_size(r.center(), Vec2::splat(10.0)),
+                            0.0,
+                            theme::ROSE,
+                        );
+                        ui.label(theme::T_BASE.rich(format!("{} à traiter en urgence", s.urgent), theme::TEXT));
                         ui.label(theme::T_SM.rich(
                             format!("·  {} exploitées activement (catalogue KEV de la CISA)", s.exploited),
                             theme::SUB,
@@ -105,6 +119,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 go = Some(FindingFilter { dismissed: true, ..Default::default() });
             }
         }
+
+        w::enter_block(ui, next(), |ui| {
+            ui.add_space(theme::S4);
+            w::section_title(
+                ui,
+                "Carte des cibles",
+                "une île par machine  ·  flèches pour parcourir, Entrée pour ouvrir",
+            );
+            ui.add_space(theme::S2);
+            if let Some(t) = map(ui, &id, &s) {
+                go = Some(FindingFilter { target: t, ..Default::default() });
+            }
+        });
 
         w::enter_block(ui, next(), |ui| {
             ui.add_space(theme::S4);
@@ -147,6 +174,179 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Le bandeau du paysage, et sa légende.
+fn band(ui: &mut egui::Ui, critical: u32) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 176.0), Sense::hover());
+    let sc = landscape::scene(width, rect.height(), critical);
+    landscape::paint(ui, rect, &sc);
+    ui.painter().rect_stroke(rect, 0.0, w::stroke(theme::BORDER), egui::StrokeKind::Inside);
+    let text = match critical {
+        0 => "Aucune lanterne : pas de faille critique".to_string(),
+        1 => "1 lanterne  ·  une par faille critique".to_string(),
+        n => format!("{n} lanternes  ·  une par faille critique"),
+    };
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+        ui.painter().rect_filled(
+            egui::Rect::from_center_size(r.center(), Vec2::splat(6.0)),
+            0.0,
+            if critical > 0 { theme::LANTERN } else { theme::MUTED },
+        );
+        ui.label(theme::T_MONO_XS.rich(text, theme::SUB));
+    });
+    ui.add_space(theme::S3);
+}
+
+/// La pire gravité d'une cible : sa couleur de case
+fn tile_fill(t: &Target) -> egui::Color32 {
+    SEVERITIES[..4].iter().find(|sev| t.counts.get(sev) > 0).map_or(theme::TILE, |sev| theme::severity(sev))
+}
+
+/// La carte des cibles et la fiche de la case choisie ; renvoie la cible à ouvrir.
+fn map(ui: &mut egui::Ui, id: &str, s: &Summary) -> Option<String> {
+    if s.targets.is_empty() {
+        return None;
+    }
+    let mut nodes: Vec<&str> = s.targets.iter().map(|t| t.node.as_str()).collect();
+    nodes.sort();
+    nodes.dedup();
+    let rank = |t: &Target| {
+        (
+            std::cmp::Reverse((t.counts.critical, t.counts.high, t.counts.medium, t.counts.low)),
+            t.display_name().to_owned(),
+        )
+    };
+    let by_node: Vec<Vec<&Target>> = nodes
+        .iter()
+        .map(|n| {
+            let mut v: Vec<&Target> = s.targets.iter().filter(|t| t.node == *n).collect();
+            v.sort_by_key(|t| rank(t));
+            v
+        })
+        .collect();
+    let islands: Vec<atlas::Island> = nodes
+        .iter()
+        .zip(&by_node)
+        .map(|(n, ts)| atlas::Island {
+            title: (*n).to_string(),
+            tiles: ts
+                .iter()
+                .map(|t| atlas::Tile {
+                    fill: tile_fill(t),
+                    tip: format!("{}  ·  {} faille(s)", t.display_name(), t.counts.total()),
+                })
+                .collect(),
+        })
+        .collect();
+    let flat: Vec<(usize, usize)> =
+        by_node.iter().enumerate().flat_map(|(i, ts)| (0..ts.len()).map(move |t| (i, t))).collect();
+    let key = egui::Id::unique(("overview_map", id));
+    let mut sel: (usize, usize) = ui.ctx().data(|d| d.get_temp(key)).unwrap_or((0, 0));
+    if !flat.contains(&sel) {
+        sel = flat[0];
+    }
+    let mut open = None;
+    // Les flèches parcourent la carte, Entrée ouvre la case (jamais pendant une saisie)
+    if !ui.ctx().egui_wants_keyboard_input() {
+        let (prev, nxt, enter) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::ArrowDown),
+                i.key_pressed(egui::Key::Enter),
+            )
+        });
+        let pos = flat.iter().position(|c| *c == sel).unwrap_or(0);
+        if prev {
+            sel = flat[(pos + flat.len() - 1) % flat.len()];
+        }
+        if nxt {
+            sel = flat[(pos + 1) % flat.len()];
+        }
+        if enter {
+            open = Some(by_node[sel.0][sel.1].id.clone());
+        }
+    }
+    let cur = sel;
+    let mut picked = None;
+    w::columns2(
+        ui,
+        860.0,
+        theme::GAP,
+        0.66,
+        |ui| {
+            w::card(ui, |ui| {
+                picked = atlas::island_map(ui, &islands, Some(cur));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::S4;
+                    for (label, c) in [
+                        ("Critique", theme::ROSE),
+                        ("Élevée", theme::ORANGE),
+                        ("Moyenne", theme::GOLD),
+                        ("Faible", theme::SAGE),
+                        ("Rien de pertinent", theme::TILE),
+                    ] {
+                        w::dot_label(ui, c, label, theme::T_XS, theme::SUB);
+                    }
+                });
+            });
+        },
+        |ui| {
+            let t = by_node[cur.0][cur.1];
+            w::card(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = theme::S1;
+                ui.label(theme::T_MONO.rich(atlas::coord(cur.0, cur.1), theme::SUB));
+                ui.label(theme::F_MD.rich(t.display_name(), theme::TEXT));
+                let sub = if t.kind == "host" {
+                    format!("hôte  ·  {}", t.node)
+                } else {
+                    format!("{}  ·  {}", t.image, t.node)
+                };
+                ui.add(egui::Label::new(theme::T_XS.rich(sub, theme::SUB)).truncate());
+                ui.add_space(theme::S3);
+                for sev in SEVERITIES.iter() {
+                    let n = t.counts.get(sev);
+                    ui.horizontal(|ui| {
+                        w::dot(ui, if n == 0 { theme::MUTED } else { theme::severity(sev) });
+                        ui.label(
+                            theme::T_SM
+                                .rich(theme::severity_plural(sev), if n == 0 { theme::SUB } else { theme::SUB2 }),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(theme::F_SM.rich(n.to_string(), if n == 0 { theme::MUTED } else { theme::TEXT }));
+                        });
+                    });
+                }
+                ui.add_space(theme::S2);
+                theme::divide_h(ui.painter(), ui.max_rect().x_range(), ui.cursor().top());
+                ui.add_space(theme::S2);
+                w::key_value(ui, "Paquets", |ui| {
+                    ui.label(theme::F_SM.rich(t.packages.to_string(), theme::SUB2));
+                });
+                w::key_value(ui, "Exposée", |ui| {
+                    let text = if t.public_ports.is_empty() { "non".to_string() } else { t.public_ports.join(", ") };
+                    ui.label(theme::T_MONO_XS.rich(text, theme::SUB2));
+                });
+                if !t.project().is_empty() {
+                    w::key_value(ui, "Projet", |ui| {
+                        ui.label(theme::T_SM.rich(t.project(), theme::SUB2));
+                    });
+                }
+                ui.add_space(theme::S3);
+                if w::button(ui, "Voir ses failles", ButtonKind::Primary).clicked() {
+                    open = Some(t.id.clone());
+                }
+            });
+        },
+    );
+    if let Some(c) = picked {
+        sel = c;
+        ui.ctx().request_repaint();
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(key, sel));
+    open
+}
+
 fn role_label(role: &str) -> &str {
     match role {
         "primary" => "principal",
@@ -187,7 +387,11 @@ fn nodes(ui: &mut egui::Ui, s: &Summary) {
             } else {
                 theme::GREEN
             };
-            ui.painter().circle_filled(egui::pos2(x0.min + 4.0, y), 4.0, dot);
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(egui::pos2(x0.min + 4.0, y), Vec2::splat(7.0)),
+                0.0,
+                dot,
+            );
             w::cell_text(
                 ui,
                 egui::Rangef::new(x0.min + 16.0, x0.max),
@@ -287,6 +491,5 @@ fn targets(ui: &mut egui::Ui, s: &Summary) -> Option<String> {
             }
         }
     });
-    let _ = Vec2::ZERO;
     clicked
 }

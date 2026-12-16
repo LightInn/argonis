@@ -33,19 +33,10 @@ pub fn hover_t(ui: &egui::Ui, id: egui::Id, hovered: bool) -> f32 {
     motion::hover(ui.ctx(), id.with("hover_t"), hovered)
 }
 
-/// Le gonflement d'une surface cliquable : elle enfle au survol, dépasse un peu sa taille avant de
-/// se poser, et s'écrase tant qu'on appuie.
-pub fn lift(ui: &egui::Ui, resp: &egui::Response, enabled: bool) -> f32 {
-    let target = if !enabled {
-        0.0
-    } else if resp.is_pointer_button_down_on() {
-        -0.9
-    } else if resp.hovered() {
-        1.0
-    } else {
-        0.0
-    };
-    gel::jelly(ui.ctx(), resp.id.with("jelly"), target) * 0.0
+/// Le gonflement d'une surface cliquable : Atlas ne gonfle rien, la fonction reste pour les
+/// appelants.
+pub fn lift(_ui: &egui::Ui, _resp: &egui::Response, _enabled: bool) -> f32 {
+    0.0
 }
 
 /// Curseur main sur ce qui se clique.

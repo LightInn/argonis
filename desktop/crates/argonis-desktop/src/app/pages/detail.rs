@@ -7,8 +7,8 @@ use super::findings::priority_text;
 use crate::app::App;
 use crate::common::time;
 use crate::ui::icons::Icon;
-use crate::ui::theme;
 use crate::ui::widgets::{self as w};
+use crate::ui::{atlas, theme};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let v = app.view(id);
@@ -47,7 +47,7 @@ fn body(ui: &mut egui::Ui, x: &Vuln) {
         }
     });
     ui.add_space(theme::S2);
-    ui.add(egui::Label::new(theme::T_BASE.mono().rich(&x.id, theme::TEXT)).wrap());
+    ui.add(egui::Label::new(theme::Type { size: 22.0, line: 28.0, ..theme::T_MONO }.rich(&x.id, theme::TEXT)).wrap());
     if !x.cves.is_empty() {
         ui.label(theme::T_XS.rich(x.cves.join(", "), theme::SUB));
     }
@@ -57,6 +57,25 @@ fn body(ui: &mut egui::Ui, x: &Vuln) {
         format!("publiée le {}  ·  modifiée le {}", time::date(&x.published), time::date(&x.modified)),
         theme::SUB,
     ));
+
+    if let Some(top) = x.findings.iter().max_by_key(|f| f.priority) {
+        ui.add_space(theme::S4);
+        w::section_title(ui, "PRIORITÉ", "la cible la plus exposée");
+        ui.add_space(theme::S1);
+        ui.horizontal(|ui| {
+            ui.label(theme::F_XL.rich(top.priority.to_string(), theme::TEXT));
+            ui.label(theme::T_XS.rich("/ 100", theme::SUB));
+            if !top.priority_level.is_empty() {
+                ui.add_space(theme::S2);
+                w::chip(ui, &top.priority_level, theme::priority(&top.priority_level));
+            }
+        });
+        ui.add_space(theme::S2);
+        atlas::stack(ui, &priority_parts(top), 100.0, 26.0);
+        if top.criticality == "faible" {
+            ui.label(theme::T_XS.rich("Cible déclarée faible : −15", theme::SUB));
+        }
+    }
 
     ui.add_space(theme::S4);
     w::section_title(ui, "CONCERNÉ", &x.findings.len().to_string());
@@ -123,4 +142,36 @@ fn affected(ui: &mut egui::Ui, f: &Finding) {
     } else {
         ui.label(theme::T_XS.rich(format!("Mettre à jour vers {}", f.fixed), theme::GREEN));
     }
+}
+
+/// Les parts de la priorité, comme le collecteur la calcule (`priorityExpr` côté serveur) :
+/// gravité CVSS × 4, +30 pour KEV, jusqu'à +20 selon EPSS, +10 si exposée, +10 si critique.
+pub fn priority_parts(f: &Finding) -> Vec<atlas::Part> {
+    let base = if f.score > 0.0 {
+        f.score
+    } else {
+        match f.severity.as_str() {
+            "CRITICAL" => 9.5,
+            "HIGH" => 7.5,
+            "MEDIUM" => 5.0,
+            "LOW" => 2.5,
+            _ => 4.0,
+        }
+    };
+    let part = |label: &str, value: f64, fill| atlas::Part { label: label.into(), value: value as f32, fill };
+    let mut v = vec![part(&format!("CVSS {:.0}", base * 4.0), base * 4.0, theme::severity(&f.severity))];
+    if f.kev {
+        v.push(part("KEV 30", 30.0, theme::ROSE_SOFT));
+    }
+    let epss = 20.0 * (f.epss / 0.5).min(1.0);
+    if epss >= 0.5 {
+        v.push(part(&format!("EPSS {epss:.0}"), epss, theme::ORANGE));
+    }
+    if f.exposed {
+        v.push(part("EXPO 10", 10.0, theme::GOLD));
+    }
+    if f.criticality == "critique" {
+        v.push(part("CRIT 10", 10.0, theme::SAGE));
+    }
+    v
 }

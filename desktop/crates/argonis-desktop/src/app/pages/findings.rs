@@ -8,8 +8,8 @@ use super::{detail, server};
 use crate::app::App;
 use crate::common::time;
 use crate::ui::icons::Icon;
-use crate::ui::theme;
 use crate::ui::widgets::{self as w, ButtonKind, Col};
+use crate::ui::{atlas, theme};
 
 // Les clés des colonnes (aussi les clés de tri)
 pub const COL_PRIORITY: u8 = 0;
@@ -44,6 +44,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     0.0,
                     0.0,
                 );
+                // (peinte avant le contenu du panneau : elle passe dessous)
                 ui.set_clip_rect(card);
                 let inner = card.shrink(theme::S4);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| detail::show(app, ui, &id));
@@ -93,6 +94,45 @@ fn list(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let mut rows: Vec<&Finding> = v.findings.iter().collect();
     sort_rows(&mut rows, sort);
     let n = rows.len();
+    // La bande : une colonne par faille (hauteur = priorité), un bloc par paquet, les paquets
+    // les plus urgents d'abord
+    let mut packs: Vec<(&str, Vec<&Finding>)> = Vec::new();
+    for f in &rows {
+        match packs.iter_mut().find(|(p, _)| *p == f.package.as_str()) {
+            Some((_, v)) => v.push(f),
+            None => packs.push((f.package.as_str(), vec![f])),
+        }
+    }
+    for (_, v) in &mut packs {
+        v.sort_by_key(|f| std::cmp::Reverse(f.priority));
+    }
+    packs.sort_by(|a, b| b.1[0].priority.cmp(&a.1[0].priority).then(a.0.cmp(b.0)));
+    let order: Vec<&Finding> = packs.iter().flat_map(|(_, v)| v.iter().copied()).collect();
+    let bars: Vec<atlas::Bar> = packs
+        .iter()
+        .enumerate()
+        .flat_map(|(g, (pk, v))| {
+            v.iter().map(move |f| atlas::Bar {
+                value: f.priority as f32 / 100.0,
+                fill: theme::severity(&f.severity),
+                group: g as u32,
+                tip: format!("{}  ·  {pk} {}  ·  priorité {}", f.vuln_id, f.version, f.priority),
+            })
+        })
+        .collect();
+    let strip_sel = selected.as_deref().and_then(|s| order.iter().position(|f| f.vuln_id == s));
+    let mut open_strip = None;
+    w::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(theme::T_CARD_HEAD.rich("Bande des failles", theme::TEXT));
+            ui.label(theme::T_XS.rich("une colonne par faille, hauteur = priorité, un bloc par paquet", theme::SUB));
+        });
+        ui.add_space(theme::S2);
+        if let Some(i) = atlas::strip(ui, &bars, 72.0, strip_sel) {
+            open_strip = Some(order[i].vuln_id.clone());
+        }
+    });
+    ui.add_space(theme::S1);
     w::result_count(ui, n, v.filter.limit as usize);
 
     let cols = [
@@ -172,7 +212,7 @@ fn list(app: &mut App, ui: &mut egui::Ui, id: &str) {
         let v = app.view(id);
         v.sort = if v.sort.0 == key { (key, !v.sort.1) } else { (key, desc_first) };
     }
-    if let Some(vid) = open {
+    if let Some(vid) = open.or(open_strip) {
         app.open_vuln(id, &vid);
     }
 }

@@ -8,8 +8,8 @@ use eframe::egui;
 use crate::app::{App, Page};
 use crate::common::time;
 use crate::ui::icons::Icon;
-use crate::ui::theme;
 use crate::ui::widgets::{self as w, ButtonKind};
+use crate::ui::{atlas, theme};
 
 enum Act {
     Open(String),
@@ -61,11 +61,46 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             std::cmp::Reverse(s.as_ref().map_or((0, 0), |s| (s.urgent, s.counts.critical)))
         });
 
+        // L'archipel : une île par projet, une case par cible, de la couleur de sa pire faille
+        let islands: Vec<atlas::Island> = order
+            .iter()
+            .map(|&i| {
+                let (p, s, _, _) = &projects[i];
+                let mut tiles: Vec<atlas::Tile> = s
+                    .as_ref()
+                    .map(|s| {
+                        s.targets
+                            .iter()
+                            .map(|t| atlas::Tile {
+                                fill: argonis_client::model::SEVERITIES[..4]
+                                    .iter()
+                                    .find(|sev| t.counts.get(sev) > 0)
+                                    .map_or(theme::TILE, |sev| theme::severity(sev)),
+                                tip: format!("{}  ·  {} faille(s)", t.display_name(), t.counts.total()),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if tiles.is_empty() {
+                    tiles.push(atlas::Tile { fill: theme::STONE, tip: "Pas encore d'inventaire".into() });
+                }
+                atlas::Island { title: p.label().to_owned(), tiles }
+            })
+            .collect();
+        w::card(ui, |ui| {
+            ui.label(theme::T_CARD_HEAD.rich("Archipel", theme::TEXT));
+            ui.label(theme::T_XS.rich("une île par projet, une case par cible ; un clic ouvre le projet", theme::SUB));
+            ui.add_space(theme::S3);
+            if let Some((i, _)) = atlas::island_map(ui, &islands, None) {
+                act = Some(Act::Open(projects[order[i]].0.device_id.clone()));
+            }
+        });
+        ui.add_space(theme::GAP);
+
         w::grid(ui, 360.0, 3, theme::GAP, order.len(), |ui, n, _| {
             let (p, summary, error, busy) = &projects[order[n]];
             let is_renaming = renaming.as_ref().is_some_and(|(id, _)| *id == p.device_id);
-            let accent = summary.as_ref().and_then(|s| (s.urgent > 0).then_some(theme::ROSE));
-            let (resp, ()) = w::click_card(ui, ("project", &p.device_id), false, accent, |ui| {
+            let (resp, ()) = w::click_card(ui, ("project", &p.device_id), false, None, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 ui.horizontal(|ui| {
                     let (color, label) = match p.status {
@@ -108,12 +143,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         counter(ui, s.counts.medium, "moyennes", theme::severity("MEDIUM"));
                     });
                     if s.urgent > 0 || s.exploited > 0 {
-                        ui.label(theme::T_SM.rich(
-                            format!("{} à traiter en urgence · {} exploitées", s.urgent, s.exploited),
-                            theme::ROSE,
-                        ));
+                        ui.horizontal(|ui| {
+                            w::dot(ui, theme::ROSE);
+                            ui.label(theme::T_SM.rich(
+                                format!("{} à traiter en urgence · {} exploitées", s.urgent, s.exploited),
+                                theme::TEXT,
+                            ));
+                        });
                     } else {
-                        ui.label(theme::T_SM.rich("Rien d'urgent", theme::GREEN));
+                        ui.horizontal(|ui| {
+                            w::dot(ui, theme::GREEN);
+                            ui.label(theme::T_SM.rich("Rien d'urgent", theme::SUB2));
+                        });
                     }
                     let scan = match &s.last_scan {
                         Some(ls) => format!("dernière analyse {}", time::ago(&ls.finished_at)),
@@ -172,7 +213,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
 fn counter(ui: &mut egui::Ui, n: u32, label: &str, color: egui::Color32) {
     let c = if n == 0 { theme::MUTED } else { color };
-    ui.label(theme::F_XL.rich(n.to_string(), c));
+    ui.label(theme::F_MD.rich(n.to_string(), if n == 0 { theme::MUTED } else { theme::TEXT }));
+    let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 0.0, c);
     ui.label(theme::T_XS.rich(label, theme::SUB));
     ui.add_space(theme::S2);
 }

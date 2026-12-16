@@ -38,8 +38,9 @@ cargo clippy --all-targets -- -D warnings
 ARGONIS_PAGE=findings cargo run -p argonis-desktop -- --screenshot /tmp/failles.png
 ```
 
-Structure : `src/app/` (état, travaux de fond, rail/palette, une page par fichier), `src/ui/`
-(design system : jetons, mouvement, composants), `src/platform/` (mises à jour, installation),
+Structure : `src/app/` (état, travaux de fond, barre du haut et palette, une page par fichier),
+`src/ui/` (le thème Atlas : jetons, metasquares, paysage, composants ; voir
+[docs/theme-atlas.md](docs/theme-atlas.md)), `src/platform/` (mises à jour, installation),
 `src/common/` (réglages, version, dates, QR). Publier : [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Appairer un serveur

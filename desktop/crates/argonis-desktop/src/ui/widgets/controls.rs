@@ -15,7 +15,8 @@ pub enum ButtonKind {
 /// Un bouton de `CONTROL_H` de haut, avec une icône facultative.
 pub fn button_ex(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, kind: ButtonKind, enabled: bool) -> egui::Response {
     let ty = theme::T_13.strong();
-    let g = galley(ui, ty, text, Color32::WHITE, f32::INFINITY);
+    // Couleur laissée en blanc de substitution : l'encre de l'état est choisie à la peinture
+    let g = galley(ui, ty, text, Color32::PLACEHOLDER, f32::INFINITY);
     let icon_w = if icon.is_some() { 16.0 + theme::S2 } else { 0.0 };
     let pad = 14.0;
     let w = g.size().x + icon_w + pad * 2.0;
@@ -28,14 +29,14 @@ pub fn button_ex(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, kind: Button
         let t = if enabled { hover_t(ui, resp.id, resp.hovered()) } else { 0.0 };
         let pressed = enabled && resp.is_pointer_button_down_on();
         let (fill, ink) = match kind {
-            ButtonKind::Primary => (theme::lerp(theme::PRIMARY, theme::PRIMARY_SOFT, t * 0.7), theme::ON_PRIMARY),
+            ButtonKind::Primary => (theme::lerp(theme::TEXT, Color32::WHITE, t), theme::ON_TEXT),
             ButtonKind::Secondary => {
-                (theme::lerp(theme::CARD, theme::CARD_HI, t), theme::lerp(theme::SUB2, theme::TEXT, t))
+                (theme::lerp(theme::PANEL, theme::CARD_HI, t), theme::lerp(theme::SUB2, theme::TEXT, t))
             }
             ButtonKind::Ghost => (theme::HOVER_CTRL.gamma_multiply(t), theme::lerp(theme::SUB, theme::TEXT, t)),
             ButtonKind::Danger => (
-                theme::lerp(theme::CARD, theme::tint(theme::ROSE, 0.30), t),
-                theme::lerp(theme::ROSE_SOFT, theme::ROSE, t * 0.6),
+                theme::lerp(theme::PANEL, theme::tint(theme::ROSE, 0.14), t),
+                theme::lerp(theme::ROSE, theme::ROSE_SOFT, t * 0.6),
             ),
         };
         let fill = if pressed { theme::lerp(fill, Color32::BLACK, 0.16) } else { fill };
@@ -112,9 +113,12 @@ pub fn pill(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
             selected,
             if motion::enabled() { motion::HOVER } else { 0.0 },
         );
-        let fill =
-            theme::lerp(theme::lerp(theme::CARD, theme::CARD_HI, t), theme::lerp(theme::CARD, theme::PRIMARY, 0.55), s);
-        let ink = theme::lerp(theme::lerp(theme::SUB2, theme::TEXT, t), theme::ON_PRIMARY, s);
+        let fill = theme::lerp(
+            theme::lerp(theme::PANEL, theme::CARD_HI, t),
+            theme::lerp(theme::PANEL, theme::PRIMARY, 0.22),
+            s,
+        );
+        let ink = theme::lerp(theme::lerp(theme::SUB2, theme::TEXT, t), theme::TEXT, s);
         gel::surface(ui, rect, gel::Style::Raised, 4.0, fill, t.max(s * 0.6), lift(ui, &resp, true));
         let g = galley(ui, ty, text, ink, f32::INFINITY);
         ui.painter().galley(egui::pos2(rect.left() + 13.0, rect.center().y - g.size().y / 2.0), g, ink);
@@ -154,20 +158,12 @@ pub fn segmented(
     let thumb_l = motion::ease(ui.ctx(), id.with("l"), cur.0, motion::MOVE);
     let thumb_r = motion::ease(ui.ctx(), id.with("r"), cur.1, motion::MOVE);
     let thumb = Rect::from_min_max(egui::pos2(thumb_l, rect.top() + 3.0), egui::pos2(thumb_r, rect.bottom() - 3.0));
-    gel::surface(
-        ui,
-        thumb,
-        gel::Style::Raised,
-        thumb.height() / 2.0,
-        theme::lerp(theme::CARD, theme::PRIMARY, 0.7),
-        0.6,
-        0.0,
-    );
+    gel::surface(ui, thumb, gel::Style::Raised, 3.0, theme::CARD_HI, 1.0, 0.0);
     for (i, ((l, r), label)) in spans.iter().zip(labels).enumerate() {
         let cell = Rect::from_min_max(egui::pos2(*l, rect.top()), egui::pos2(*r, rect.bottom()));
         let resp = ui.interact(cell, id.with(i), Sense::click());
         let t = hover_t(ui, resp.id, resp.hovered());
-        let ink = if i == current { theme::ON_PRIMARY } else { theme::lerp(theme::SUB, theme::TEXT, t) };
+        let ink = if i == current { theme::TEXT } else { theme::lerp(theme::SUB, theme::TEXT, t) };
         let g = galley(ui, ty, label, ink, f32::INFINITY);
         ui.painter().galley(egui::pos2(cell.center().x - g.size().x / 2.0, cell.center().y - g.size().y / 2.0), g, ink);
         hand(ui, &resp);
@@ -180,33 +176,24 @@ pub fn segmented(
 
 /// Un interrupteur 36 × 20 dont le bouton glisse.
 pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
-    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(44.0, 24.0), Sense::click());
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
     if ui.is_rect_visible(rect) {
-        let k = motion::spring(ui.ctx().animate_bool_with_time(
+        let k = ui.ctx().animate_bool_with_time(
             resp.id.with("on"),
             *on,
             if motion::enabled() { motion::MOVE } else { 0.0 },
-        ));
-        let t = hover_t(ui, resp.id, resp.hovered());
-        let kk = k.clamp(0.0, 1.0);
-        let track = theme::lerp(theme::INSET, theme::lerp(theme::INSET, theme::PRIMARY, 0.55), kk);
-        gel::surface(ui, rect, gel::Style::Inset, 4.0, track, 0.0, 0.0);
-        // Le bouton est une goutte qui dépasse un peu en glissant
-        let x = rect.left() + 12.0 + 20.0 * k;
-        let knob = Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::splat(18.0));
-        gel::surface(
-            ui,
-            knob,
-            gel::Style::Raised,
-            9.0,
-            theme::lerp(theme::SUB2, theme::GLOSS, kk),
-            t,
-            lift(ui, &resp, true) * 0.5,
         );
+        let t = hover_t(ui, resp.id, resp.hovered());
+        let track = theme::lerp(theme::INSET, theme::PRIMARY, k);
+        gel::surface(ui, rect, gel::Style::Inset, 0.0, track, t, 0.0);
+        // Le curseur est un carré qui glisse
+        let x = rect.left() + 10.0 + 16.0 * k;
+        let knob = Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::splat(14.0));
+        ui.painter().rect_filled(knob, 0.0, theme::lerp(theme::SUB2, Color32::WHITE, k.max(t * 0.5)));
         if resp.has_focus() {
             theme::focus_ring(ui.painter(), rect, 14);
         }
@@ -239,22 +226,23 @@ pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, title: &str, hint: &str) -> 
 pub fn text_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, theme::CONTROL_H), Sense::hover());
     let inner = rect.shrink2(Vec2::new(16.0, 0.0));
+    let idx = gel::reserve(ui);
     let resp = ui.put(
         inner,
         egui::TextEdit::singleline(value)
             .hint_text(theme::T_SM.rich(hint, theme::DISABLED_TEXT))
             .frame(egui::Frame::NONE)
-            .margin(egui::Margin::symmetric(0, 8))
+            .margin(egui::Margin::symmetric(0, 7))
             .font(theme::T_SM.font()),
     );
     let focus = resp.has_focus();
-    gel::surface(
+    gel::surface_at(
         ui,
+        idx,
         rect,
         gel::Style::Inset,
-        4.0,
-        if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.14) } else { theme::FIELD },
-        0.0,
+        theme::R_MD as f32,
+        if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.08) } else { theme::FIELD },
         0.0,
     );
     if focus {
@@ -268,22 +256,23 @@ pub fn search_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f3
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, theme::CONTROL_H), Sense::hover());
     let inner =
         Rect::from_min_max(egui::pos2(rect.left() + 36.0, rect.top()), egui::pos2(rect.right() - 32.0, rect.bottom()));
+    let idx = gel::reserve(ui);
     let resp = ui.put(
         inner,
         egui::TextEdit::singleline(value)
             .hint_text(theme::T_SM.rich(hint, theme::DISABLED_TEXT))
             .frame(egui::Frame::NONE)
-            .margin(egui::Margin::symmetric(0, 8))
+            .margin(egui::Margin::symmetric(0, 7))
             .font(theme::T_SM.font()),
     );
     let focus = resp.has_focus();
-    gel::surface(
+    gel::surface_at(
         ui,
+        idx,
         rect,
         gel::Style::Inset,
-        4.0,
-        if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.14) } else { theme::FIELD },
-        0.0,
+        theme::R_MD as f32,
+        if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.08) } else { theme::FIELD },
         0.0,
     );
     if focus {

@@ -37,7 +37,7 @@ pub fn page_header(ui: &mut egui::Ui, eyebrow: &str, title: &str, subtitle: &str
     let left = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         if !eyebrow.is_empty() {
-            ui.label(theme::T_2XS.rich(eyebrow, theme::PRIMARY));
+            ui.label(theme::T_2XS.rich(eyebrow, theme::SUB));
         }
         ui.label(theme::F_LG.rich(title, theme::TEXT));
         if !subtitle.is_empty() {

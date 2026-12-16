@@ -4,8 +4,9 @@ use eframe::egui;
 
 use crate::app::App;
 use crate::ui::icons::Icon;
-use crate::ui::theme;
+use crate::ui::meta::{self, Opts, Shadow, Sq};
 use crate::ui::widgets::{self as w, ButtonKind};
+use crate::ui::{motion, theme};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     w::page(ui, |ui| {
@@ -20,9 +21,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.vertical_centered(|ui| {
             ui.set_max_width(680.0);
-            w::enter_block(ui, 1, |ui| w::card(ui, |ui| form(app, ui)));
+            w::enter_block(ui, 1, |ui| w::card(ui, |ui| fusion(app, ui)));
             ui.add_space(theme::S3);
-            w::enter_block(ui, 2, security_note);
+            w::enter_block(ui, 2, |ui| w::card(ui, |ui| form(app, ui)));
+            ui.add_space(theme::S3);
+            w::enter_block(ui, 3, security_note);
         });
     });
 }
@@ -30,16 +33,97 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 fn step(ui: &mut egui::Ui, n: u32, title: &str) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-        ui.painter().circle_filled(r.center(), 11.0, theme::tint(theme::PRIMARY, 0.18));
-        ui.painter().text(
-            r.center(),
-            egui::Align2::CENTER_CENTER,
-            n.to_string(),
-            theme::T_XS.strong().font(),
-            theme::PRIMARY,
-        );
+        ui.painter().rect_filled(r, 0.0, theme::CARD_HI);
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, n.to_string(), theme::T_MONO_XS.font(), theme::TEXT);
         ui.label(theme::T_BASE.rich(title, theme::TEXT));
     });
+}
+
+/// Ce poste et le serveur : deux carrés écartés tant qu'il n'y a pas de lien, qui se rapprochent
+/// quand le lien est lu et fusionnent pendant l'appairage. À côté, l'empreinte du certificat en
+/// identicône, pour la comparer d'un coup d'œil avec celle du dashboard.
+fn fusion(app: &App, ui: &mut egui::Ui) {
+    let link = argonis_client::PairingLink::parse(&app.pair.link).ok();
+    let target = if app.pair.busy {
+        1.0
+    } else if link.is_some() {
+        0.88
+    } else {
+        0.0
+    };
+    let t = motion::ease(ui.ctx(), ui.scope_id().with("fusion"), target, motion::DATA);
+    // Une valeur quantifiée : la scène tient dans le cache pendant l'animation
+    let t = (t * 40.0).round() / 40.0;
+    let width = ui.available_width();
+    let (area, _) = ui.allocate_exact_size(egui::vec2(width, 150.0), egui::Sense::hover());
+    let side = 64.0;
+    let gap = 150.0 * (1.0 - t) + 2.0;
+    let cx = area.width() / 2.0 - if link.is_some() { 70.0 } else { 0.0 };
+    let a = egui::Rect::from_min_size(egui::pos2(cx - gap / 2.0 - side, 30.0), egui::vec2(side, side));
+    let b = egui::Rect::from_min_size(egui::pos2(cx + gap / 2.0, 30.0), egui::vec2(side, side));
+    let squares = [Sq::new(a, theme::TEXT, 0), Sq::new(b, theme::PRIMARY, 0)];
+    let opts = Opts { k: 44.0, blend: 32.0, shadow: Some(Shadow { dy: 12.0, ..Default::default() }) };
+    meta::paint(ui, area, &squares, &opts);
+    let p = ui.painter();
+    p.text(
+        area.min + egui::vec2(a.center().x, a.bottom() + 26.0),
+        egui::Align2::CENTER_CENTER,
+        "CE POSTE",
+        theme::T_2XS.font(),
+        theme::SUB,
+    );
+    p.text(
+        area.min + egui::vec2(b.center().x, b.bottom() + 26.0),
+        egui::Align2::CENTER_CENTER,
+        link.as_ref().map_or("SERVEUR".to_owned(), |l| l.name.to_uppercase()),
+        theme::T_2XS.font(),
+        theme::SUB,
+    );
+    let state = if app.pair.busy {
+        "Session chiffrée en cours d'établissement…"
+    } else if link.is_some() {
+        "Lien lu : vérifiez l'empreinte, puis appairez"
+    } else {
+        "En attente du QR code"
+    };
+    p.text(area.min + egui::vec2(cx, 10.0), egui::Align2::CENTER_CENTER, state, theme::T_XS.font(), theme::SUB2);
+    if let Some(l) = &link {
+        let grid = egui::Rect::from_min_size(area.min + egui::vec2(b.right() + 60.0, 22.0), egui::vec2(80.0, 80.0));
+        identicon(p, grid, &l.pin);
+        p.text(
+            egui::pos2(grid.center().x, grid.bottom() + 14.0),
+            egui::Align2::CENTER_CENTER,
+            "EMPREINTE",
+            theme::T_2XS.font(),
+            theme::SUB,
+        );
+    }
+}
+
+/// L'empreinte en 8 × 8 cases, symétrique : la moitié gauche lue dans les octets, recopiée en
+/// miroir ; la couleur tirée des premiers octets.
+pub fn identicon(p: &egui::Painter, rect: egui::Rect, hex: &str) {
+    let bytes: Vec<u8> =
+        (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect();
+    if bytes.len() < 8 {
+        return;
+    }
+    let palette = [theme::PRIMARY, theme::GREEN, theme::GOLD, theme::ORANGE, theme::SAGE, theme::ROSE_SOFT];
+    let ink = palette[bytes[0] as usize % palette.len()];
+    p.rect_filled(rect, 0.0, theme::INSET);
+    let c = rect.width() / 8.0;
+    for y in 0..8 {
+        for x in 0..4 {
+            let bit = (bytes[(y * 4 + x) / 8 + 1] >> ((y * 4 + x) % 8)) & 1;
+            if bit == 1 {
+                for xx in [x, 7 - x] {
+                    let r =
+                        egui::Rect::from_min_size(rect.min + egui::vec2(xx as f32 * c, y as f32 * c), egui::vec2(c, c));
+                    p.rect_filled(r, 0.0, ink);
+                }
+            }
+        }
+    }
 }
 
 fn form(app: &mut App, ui: &mut egui::Ui) {

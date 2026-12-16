@@ -5,7 +5,7 @@ use super::*;
 /// Un disque en creux portant une icône : le visuel d'un état vide.
 pub fn empty_disc(ui: &mut egui::Ui, icon: Icon) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
-    gel::surface(ui, rect, Style::Raised, 28.0, theme::CARD, 0.0, 0.0);
+    gel::surface(ui, rect, Style::Raised, 0.0, theme::PANEL, 0.0, 0.0);
     super::super::icons::paint(
         ui.painter(),
         icon,

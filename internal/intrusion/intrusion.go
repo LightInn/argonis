@@ -1,0 +1,80 @@
+// Package intrusion cherche des signes d'une intrusion déjà en place (comptes ajoutés,
+// clés SSH, tâches planifiées, ports, connexions) en lisant des fichiers connus d'une
+// machine. Il ne dépend pas du store : le collecteur lui fournit un Reader.
+//
+// Contrainte de conception : ces contrôles ne doivent jamais gêner les applications.
+// Tout passe par un Env qui borne les lectures (taille, débit) et un budget de temps.
+package intrusion
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// Severity est la gravité d'une observation.
+type Severity string
+
+const (
+	SevCritical Severity = "critique"
+	SevHigh     Severity = "haute"
+	SevMedium   Severity = "moyenne"
+	SevLow      Severity = "basse"
+)
+
+// Kind distingue une règle absolue (toujours anormale) d'un état à comparer à la référence.
+type Kind string
+
+const (
+	KindRule  Kind = "rule"
+	KindState Kind = "state"
+)
+
+// Observation est ce qu'un contrôle a vu. Elle ne contient jamais de secret : ni
+// hachage de mot de passe, ni clé privée.
+type Observation struct {
+	Check       string
+	Key         string
+	Kind        Kind
+	Severity    Severity
+	Title       string
+	Detail      string
+	Fingerprint string // état : ce qui change quand l'élément change
+	Path        string // fichier suivi (passage incrémental)
+	Size        int64
+	ModTime     time.Time
+}
+
+// Check est un contrôle. Removal : la disparition d'une clé de la référence est un changement.
+type Check struct {
+	ID      string
+	Removal bool
+	Run     func(ctx context.Context, e *Env) ([]Observation, error)
+}
+
+// FileInfo décrit un fichier. Size < 0 : taille inconnue ; ModTime nul : date inconnue.
+type FileInfo struct {
+	Size    int64
+	ModTime time.Time
+	IsDir   bool
+}
+
+// Reader lit les fichiers d'une machine (locale ou instance Incus).
+type Reader interface {
+	Stat(ctx context.Context, path string) (FileInfo, error)
+	// Read lit un fichier d'au plus max octets, sinon ErrTooLarge.
+	Read(ctx context.Context, path string, max int64) ([]byte, error)
+	// Tail lit la fin d'un fichier (au plus max octets), ou ErrUnsupported.
+	Tail(ctx context.Context, path string, max int64) ([]byte, error)
+	// List renvoie les noms d'un seul niveau, triés.
+	List(ctx context.Context, dir string) ([]string, error)
+}
+
+var (
+	ErrNotExist    = errors.New("fichier absent")
+	ErrTooLarge    = errors.New("fichier trop gros")
+	ErrUnsupported = errors.New("opération non prise en charge")
+	// ErrUnreadable : un fichier requis manque ou est illisible. Le contrôle est « impossible »,
+	// jamais « propre ».
+	ErrUnreadable = errors.New("contrôle impossible")
+)

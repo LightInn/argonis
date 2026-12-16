@@ -1,0 +1,56 @@
+{{define "title"}}Intrusions{{end}}
+{{define "content"}}
+<h1>Contrôle d'intrusion</h1>
+<p class="muted small">Au moins une fois par 24 h, chaque machine est lue pour y chercher des signes d'une intrusion déjà en place : comptes et clés SSH ajoutés, tâches planifiées suspectes, ports en écoute, connexions inhabituelles.
+  Le contrôle est lent et sobre par conception : une machine et un fichier à la fois, priorité minimale, sans parcourir les disques. Ce qu'il a coûté est indiqué pour chaque machine.
+  <button type="button" hx-post="/intrusions/check" hx-swap="none">Contrôler maintenant</button>
+  <a href="/intrusions{{if not .Closed}}?closed=1{{end}}">{{if .Closed}}masquer les signaux clos{{else}}afficher les signaux clos{{end}}</a></p>
+<details class="small"><summary>Ce que ce contrôle ne voit pas</summary>
+<p class="muted">Il lit des fichiers : un attaquant qui a pris le contrôle de root sur une machine peut les falsifier, ou remettre à l'identique la taille et la date d'un fichier qu'il a modifié. Il ne vérifie pas encore l'intégrité des programmes ni les processus en cours, et ne regarde pas dans les conteneurs ni les pods. Un contrôle qui n'a pas pu lire ses fichiers est signalé « impossible », jamais déclaré propre.</p></details>
+{{range .Machines}}
+<section>
+<h2>{{.Node}}</h2>
+{{if .LastRun}}
+<p class="small muted">Dernier contrôle {{ago .LastRun.FinishedAt}} : {{.Cost}}.
+  {{if .LastRun.Incomplete}}<span class="tag">incomplet</span>{{end}}</p>
+{{if not .LastRun.OK}}<p class="err-text small">{{.LastRun.Message}}</p>
+{{else if .LastRun.Message}}<p class="muted small">{{.LastRun.Message}}</p>{{end}}
+{{range .Impossibles}}<p class="err-text small"><b>contrôle impossible</b> : <code>{{.Check}}</code> — {{.Reason}}</p>{{end}}
+{{if .LastRun.Skipped}}<p class="muted small">Non faits ce passage, repris au suivant : {{range $i, $c := .LastRun.Skipped}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.</p>{{end}}
+{{else}}<p class="muted small">Jamais contrôlée.</p>{{end}}
+
+{{if and .Baseline (not .Validated)}}
+<h3>Référence à valider</h3>
+<p class="small">Voici ce que le premier passage a trouvé sur cette machine. Relisez-le : si tout est normal, validez. Ensuite, tout écart sera signalé. Tant que ce n'est pas validé, seules les règles absolues (par exemple un second compte root) déclenchent un signal.</p>
+{{if .Entries}}<details open><summary class="small">{{len .Entries}} éléments en attente</summary>
+<div class="scroll"><table><thead><tr><th>Contrôle</th><th>Élément</th></tr></thead><tbody>
+{{range .Entries}}<tr><td><code>{{.Check}}</code></td><td>{{.Title}} <span class="muted small"><code>{{.Key}}</code></span></td></tr>{{end}}
+</tbody></table></div></details>{{end}}
+<form hx-post="/intrusions/validate" hx-swap="none" class="inline"><input type="hidden" name="node" value="{{.Node}}"><button type="submit">Valider cette référence</button></form>
+{{end}}
+
+{{if .Signals}}
+<h3>Signaux</h3>
+<div class="scroll"><table>
+<thead><tr><th>Gravité</th><th>Constat</th><th>Depuis</th><th>Suivi</th></tr></thead>
+<tbody>
+{{range .Signals}}
+<tr{{if .Closed}} class="muted"{{end}}>
+  <td><b>{{.Severity}}</b></td>
+  <td>{{.Title}}{{if .Detail}}<div class="muted small">{{.Detail}}</div>{{end}}<div class="muted small"><code>{{.Check}}</code> · <code>{{.Key}}</code>{{if .Closed}} · clos{{end}}</div></td>
+  <td class="small">{{ago .FirstSeen}}</td>
+  <td class="small">{{.StatusLabel}}{{if .StatusNote}} : {{.StatusNote}}{{end}}
+    {{if not .Closed}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline">
+      <input type="hidden" name="id" value="{{.ID}}">
+      <select name="status" aria-label="Suivi"><option value="in_progress">en cours</option><option value="accepted">risque accepté</option><option value="false_positive">faux positif</option><option value="open">rouvrir</option></select>
+      <input type="text" name="note" placeholder="pourquoi ?" maxlength="500">
+      <button type="submit">enregistrer</button></form>{{end}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else if .Clean}}<p class="small">Rien à signaler.</p>{{end}}
+</section>
+{{else}}
+<p class="empty">Aucun contrôle effectué pour l'instant. Le premier passage démarre peu après l'activation du collecteur ; vous pouvez aussi cliquer sur « Contrôler maintenant ».</p>
+{{end}}
+{{end}}

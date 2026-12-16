@@ -16,7 +16,7 @@ ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     go build -trimpath -tags grpcnotrace -ldflags "-s -w -X main.version=${VERSION}" -o /out/argonis ./cmd/argonis
 
-FROM alpine:3.22
+FROM alpine:3.25
 # git : clonage des dépôts d'infrastructure surveillés (ARGONIS_BUMP_REPOS).
 RUN apk add --no-cache ca-certificates git tzdata \
  && adduser -D -u 65532 -h /var/lib/argonis argonis \

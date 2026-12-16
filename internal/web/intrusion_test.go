@@ -95,7 +95,8 @@ func TestIntrusionsValidateRequiresHX(t *testing.T) {
 func TestIntrusionsValidateWrites(t *testing.T) {
 	st, h := intrusionServer(t)
 	rec(t, st, "infra.vm1", stateObs("a", "1"))
-	w := post(t, h, "/intrusions/validate", url.Values{"node": {"infra.vm1"}}, true)
+	pend, _ := st.PendingBaseline(context.Background(), "infra.vm1")
+	w := post(t, h, "/intrusions/validate", url.Values{"node": {"infra.vm1"}, "digest": {store.PendingDigest(pend)}}, true)
 	if w.Code != http.StatusNoContent || w.Header().Get("HX-Refresh") != "true" {
 		t.Fatalf("%d", w.Code)
 	}
@@ -125,7 +126,8 @@ func TestIntrusionsTriageAccepted(t *testing.T) {
 	st, h := intrusionServer(t)
 	ctx := context.Background()
 	rec(t, st, "infra.vm1", stateObs("a", "1"))
-	_ = st.ValidateIntrusionBaseline(ctx, "infra.vm1", tI)
+	pend, _ := st.PendingBaseline(ctx, "infra.vm1")
+	_ = st.ValidateIntrusionBaseline(ctx, "infra.vm1", store.PendingDigest(pend), tI)
 	fresh, _ := st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"ports": false}, []store.IntrusionObs{stateObs("a", "1"), stateObs("b", "2")}, tI.Add(time.Hour))
 	if len(fresh) != 1 {
 		t.Fatalf("fresh = %+v", fresh)
@@ -160,5 +162,43 @@ func TestIntrusionsEscapesHTML(t *testing.T) {
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
 	if strings.Contains(body, "<script>alert(1)</script>") || !strings.Contains(body, "&lt;script&gt;") {
 		t.Fatal("le titre d'un signal doit être échappé")
+	}
+}
+
+func TestIntrusionsValidateRefusesStaleList(t *testing.T) {
+	st, h := intrusionServer(t)
+	rec(t, st, "infra.vm1", stateObs("a", "1"))
+	seen, _ := st.PendingBaseline(context.Background(), "infra.vm1")
+	rec(t, st, "infra.vm1", stateObs("a", "1"), stateObs("evil", "9")) // arrivé après l'affichage
+	w := post(t, h, "/intrusions/validate", url.Values{"node": {"infra.vm1"}, "digest": {store.PendingDigest(seen)}}, true)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("liste changée : %d", w.Code)
+	}
+	if w := post(t, h, "/intrusions/validate", url.Values{"node": {"infra.vm1"}}, true); w.Code != http.StatusBadRequest {
+		t.Fatalf("sans empreinte : %d", w.Code)
+	}
+	nodes, _ := st.IntrusionNodes(context.Background())
+	if nodes[0].Validated {
+		t.Fatal("rien ne doit être validé")
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if !strings.Contains(body, `name="digest"`) {
+		t.Fatal("la page doit porter l'empreinte de la liste affichée")
+	}
+}
+
+// Un passage ancien (machine arrêtée depuis des jours, collecteur à l'arrêt) n'est jamais « propre ».
+func TestIntrusionsOldRunIsNotClean(t *testing.T) {
+	st, h := intrusionServer(t)
+	rec(t, st, "infra.vm1", stateObs("a", "1"))
+	pend, _ := st.PendingBaseline(context.Background(), "infra.vm1")
+	_ = st.ValidateIntrusionBaseline(context.Background(), "infra.vm1", store.PendingDigest(pend), tI)
+	old := time.Now().Add(-4 * 24 * time.Hour)
+	if err := st.SaveIntrusionRun(context.Background(), store.IntrusionRun{Node: "infra.vm1", StartedAt: old, FinishedAt: old.Add(time.Second), OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if strings.Contains(body, "Rien à signaler") || !strings.Contains(body, "Dernier passage trop ancien") {
+		t.Fatalf("un passage vieux de 4 jours ne doit pas passer pour propre : %s", body)
 	}
 }

@@ -63,7 +63,19 @@ func TestAPIIntrusionValidate(t *testing.T) {
 	if code, _ := e.call("POST", "/api/v1/intrusion/validate", tok, map[string]string{}); code != 400 {
 		t.Fatalf("sans machine : %d", code)
 	}
-	if code, out := e.call("POST", "/api/v1/intrusion/validate", tok, map[string]string{"node": "infra.vm1"}); code != 200 || out["validated"] != true {
+	if code, _ := e.call("POST", "/api/v1/intrusion/validate", tok, map[string]string{"node": "infra.vm1"}); code != 400 {
+		t.Fatalf("sans empreinte : %d", code)
+	}
+	if code, out := e.call("POST", "/api/v1/intrusion/validate", tok, map[string]string{"node": "infra.vm1", "digest": "périmée"}); code != 409 || out["code"] != "stale" {
+		t.Fatalf("liste changée : %d %v", code, out)
+	}
+	_, rep := e.call("GET", "/api/v1/intrusion", tok, nil)
+	node := rep["nodes"].([]any)[0].(map[string]any)
+	entries := node["pending_entries"].([]any)
+	if len(entries) != 1 || entries[0].(map[string]any)["key"] != "tcp:0.0.0.0:22" || node["pending_digest"] == "" {
+		t.Fatalf("l'API doit montrer ce qu'on valide : %v", node)
+	}
+	if code, out := e.call("POST", "/api/v1/intrusion/validate", tok, map[string]string{"node": "infra.vm1", "digest": node["pending_digest"].(string)}); code != 200 || out["validated"] != true {
 		t.Fatalf("%d %v", code, out)
 	}
 	nodes, _ := e.st.IntrusionNodes(context.Background())

@@ -26,7 +26,7 @@
 <div class="scroll"><table><thead><tr><th>Contrôle</th><th>Élément</th></tr></thead><tbody>
 {{range .Entries}}<tr><td><code>{{.Check}}</code></td><td>{{.Title}} <span class="muted small"><code>{{.Key}}</code></span></td></tr>{{end}}
 </tbody></table></div></details>{{end}}
-<form hx-post="/intrusions/validate" hx-swap="none" class="inline"><input type="hidden" name="node" value="{{.Node}}"><button type="submit">Valider cette référence</button></form>
+<form hx-post="/intrusions/validate" hx-swap="none" class="inline"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}"><button type="submit">Valider cette référence</button></form>
 {{end}}
 
 {{if .Signals}}
@@ -48,7 +48,7 @@
 </tr>
 {{end}}
 </tbody></table></div>
-{{else if .Clean}}<p class="small">Rien à signaler.</p>{{end}}
+{{else if .Stale}}<p class="small">Dernier passage trop ancien : cette machine n'a pas été contrôlée récemment.</p>{{else if .Clean}}<p class="small">Rien à signaler.</p>{{end}}
 </section>
 {{else}}
 <p class="empty">Aucun contrôle effectué pour l'instant. Le premier passage démarre peu après l'activation du collecteur ; vous pouvez aussi cliquer sur « Contrôler maintenant ».</p>

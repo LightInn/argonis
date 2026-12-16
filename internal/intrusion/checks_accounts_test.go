@@ -95,3 +95,37 @@ func TestSudoersFingerprints(t *testing.T) {
 		t.Fatal("sans sudo : aucune observation, aucune erreur")
 	}
 }
+
+// Des comptes système qui ouvrent une session ou reçoivent des clés par conception (PostgreSQL
+// de Debian, git de Gitea/GitLab) ne doivent pas déclencher une alerte haute chaque jour.
+func TestKnownServiceLoginsAreMediumNotHigh(t *testing.T) {
+	f := with(healthy(), map[string]string{
+		"/etc/passwd":                    healthy()["/etc/passwd"] + "postgres:x:110:110::/var/lib/postgresql:/bin/bash\ngit:x:111:111::/home/git:/bin/bash\n",
+		"/etc/shadow":                    healthy()["/etc/shadow"] + "postgres:*:1:::::\ngit:*:1:::::\n",
+		"/home/git/.ssh/authorized_keys": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl dev\n",
+	})
+	obs := mustRun(t, CheckAccounts, f)
+	if o := find(obs, "shell:postgres"); o == nil || o.Severity != SevMedium {
+		t.Fatalf("postgres : %+v", o)
+	}
+	if o := find(obs, "shell:git"); o == nil || o.Severity != SevMedium {
+		t.Fatalf("git : %+v", o)
+	}
+	n := 0
+	for _, o := range mustRun(t, CheckSSHKeys, f) {
+		if strings.HasPrefix(o.Key, "key:git:") {
+			n++
+			if o.Kind != KindRule || o.Severity != SevMedium {
+				t.Fatalf("clé du compte git : %+v", o)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("la clé du compte git doit être vue (moyenne) : %d", n)
+	}
+	// un compte inconnu reste une alerte haute
+	g := with(healthy(), map[string]string{"/etc/passwd": healthy()["/etc/passwd"] + "backdoor:x:998:998::/var/x:/bin/bash\n", "/etc/shadow": healthy()["/etc/shadow"] + "backdoor:!:1:::::\n"})
+	if o := find(mustRun(t, CheckAccounts, g), "shell:backdoor"); o == nil || o.Severity != SevHigh {
+		t.Fatalf("backdoor : %+v", o)
+	}
+}

@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -483,13 +486,47 @@ func (s *Store) PendingBaseline(ctx context.Context, node string) ([]BaselineEnt
 	return out, rs.Err()
 }
 
-// ValidateIntrusionBaseline valide toute la référence en attente de la machine.
-func (s *Store) ValidateIntrusionBaseline(ctx context.Context, node string, now time.Time) error {
+// ErrStale : la liste en attente n'est plus celle que l'utilisateur a vue.
+var ErrStale = errors.New("la référence a changé depuis son affichage : relisez-la")
+
+// PendingDigest résume une liste en attente. L'utilisateur valide ce qu'il a vu : le client
+// renvoie l'empreinte de la liste affichée, et la validation est refusée si elle a changé.
+func PendingDigest(entries []BaselineEntry) string {
+	h := sha256.New()
+	for _, e := range entries {
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\n", e.Check, e.Key, e.Fingerprint, e.Path)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:24]
+}
+
+// ValidateIntrusionBaseline valide la référence en attente de la machine, si elle est toujours
+// celle dont digest est l'empreinte (PendingDigest de la liste affichée).
+func (s *Store) ValidateIntrusionBaseline(ctx context.Context, node, digest string, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	rs, err := tx.QueryContext(ctx, `SELECT check_id,key,title,fingerprint,path FROM intrusion_baselines WHERE node=? AND validated_at='' ORDER BY check_id,key`, node)
+	if err != nil {
+		return err
+	}
+	var pend []BaselineEntry
+	for rs.Next() {
+		var e BaselineEntry
+		if err := rs.Scan(&e.Check, &e.Key, &e.Title, &e.Fingerprint, &e.Path); err != nil {
+			rs.Close()
+			return err
+		}
+		pend = append(pend, e)
+	}
+	rs.Close()
+	if err := rs.Err(); err != nil {
+		return err
+	}
+	if digest != PendingDigest(pend) {
+		return ErrStale
+	}
 	for _, q := range []string{
 		`UPDATE intrusion_baselines SET validated_at=? WHERE node=? AND validated_at=''`,
 		`UPDATE intrusion_checks SET validated_at=? WHERE node=? AND validated_at=''`,

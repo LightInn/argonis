@@ -514,17 +514,17 @@ Rien d'autre ne cherche un attaquant **déjà présent** : Argonis lit les faill
 
 | Contrôle | Règle absolue (toujours anormal) | Suivi des changements |
 | --- | --- | --- |
-| comptes | un second compte root (UID 0), un compte sans mot de passe, un compte de service avec un mot de passe ou un shell de connexion | liste des comptes et des groupes |
+| comptes | un second compte root (UID 0), un compte sans mot de passe, un compte de service avec un mot de passe ou un shell de connexion (gravité moyenne pour `postgres`, `git`… qui en ont un par conception) | liste des comptes et des groupes |
 | `/etc/ld.so.preload` | non vide (technique de rootkit) | |
 | clés SSH | une clé autorisée pour un compte de service | empreintes des clés de chaque `authorized_keys`, commande forcée signalée |
-| tâches planifiées, unités systemd | une ligne qui lance un fichier de `/tmp`, `/var/tmp`, `/dev/shm` ou d'un dossier caché | cron, `cron.d`, `cron.*`, unités et minuteurs |
+| tâches planifiées, unités systemd | une commande dont le **programme lancé** est dans `/tmp`, `/var/tmp`, `/dev/shm` ou un dossier caché (pas ses arguments : `find /tmp -delete` est sans suite) | cron, `cron.d`, `cron.*`, unités et minuteurs |
 | démarrage et accès | | `rc.local`, `sshd_config`, `pam.d`, `profile.d`, `ld.so.conf*`, `sudoers`, `sudoers.d` |
-| ports | | ports TCP et UDP en écoute (`/proc/net`) |
+| ports | | ports TCP et UDP en écoute (`/proc/net`), sauf les ports éphémères (≥ 32768) de la boucle locale et de l'UDP, qui changent chaque jour |
 | connexions SSH | une connexion de root par mot de passe | qui se connecte, et d'où (fin de `auth.log`) |
 
-**Le premier passage dresse l'état de la machine**, il ne juge pas. Ce qu'il a trouvé s'affiche comme *référence à valider* : relisez-le, puis validez. Après, tout écart (nouveau compte, nouvelle clé, nouveau port, fichier modifié, élément disparu) devient un signal ; vous le classez *en cours*, *risque accepté* (il entre alors dans la référence) ou *faux positif*. **Tant que la référence n'est pas validée, seules les règles absolues alertent** : un implant déjà présent le premier jour ne passe donc pas inaperçu. Les alertes ont le format `ARGONIS [!] #INTRUSION - machine`, seuil réglable (`intrusion.alert_min`).
+**Le premier passage dresse l'état de la machine**, il ne juge pas. Ce qu'il a trouvé s'affiche comme *référence à valider* : relisez-le, puis validez : la validation ne vaut que pour la liste que vous avez vue, un élément arrivé entre-temps la refuse (409) et se relit. Après, tout écart (nouveau compte, nouvelle clé, nouveau port, fichier modifié, élément disparu) devient un signal ; vous le classez *en cours*, *risque accepté* (il entre alors dans la référence) ou *faux positif*. **Tant que la référence n'est pas validée, seules les règles absolues alertent** : un implant déjà présent le premier jour ne passe donc pas inaperçu. Les alertes ont le format `ARGONIS [!] #INTRUSION - machine`, seuil réglable (`intrusion.alert_min`).
 
-**Un contrôle qui n'a pas pu lire ses fichiers n'est jamais « propre »** : il est signalé *impossible* avec son motif (machine arrêtée, journal d'authentification absent ou trop gros, droits). Un passage qui dépasse son temps est marqué *incomplet* et reprend là où il s'est arrêté.
+**Un contrôle qui n'a pas pu lire ses fichiers n'est jamais « propre »** : il est signalé *impossible* avec son motif (machine arrêtée, journal d'authentification absent ou trop gros, droits). Une instance arrêtée est enregistrée *impossible* (« machine arrêtée »), jamais laissée sur un ancien « rien à signaler » ; la page ne montre pas « propre » un passage de plus de 36 h. Un passage qui dépasse son temps est marqué *incomplet* : le budget borne aussi une lecture qui ne reviendrait pas, et les contrôles non faits sont refaits au passage suivant. Un dossier suivi de plus de 2000 entrées est refusé (contrôle impossible) plutôt que lu pendant des heures.
 
 **Il ne gêne pas les applications.** Le contrôle est lent à dessein : une machine à la fois, un fichier à la fois, au plus 50 fichiers et 5 Mio par seconde, 1 Mio par fichier, fin des journaux seulement, priorité CPU minimale du fil sous Linux, 10 minutes au plus par machine, heure creuse. Un fichier dont la taille et la date n'ont pas changé n'est pas relu. Chaque passage note ce qu'il a coûté (durée, fichiers, octets, CPU), affiché dans l'onglet. `intrusion.interval` à `off` le coupe.
 

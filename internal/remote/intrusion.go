@@ -34,6 +34,17 @@ type IntrusionNode struct {
 	Pending    int               `json:"pending"`              // éléments en attente de validation
 	Unreadable map[string]string `json:"unreadable,omitempty"` // contrôles impossibles et leur motif
 	Skipped    []string          `json:"skipped,omitempty"`    // contrôles non faits (budget de temps épuisé)
+	// Ce que valider la référence validerait : à relire avant de valider.
+	PendingEntries []IntrusionEntry `json:"pending_entries,omitempty"`
+	PendingDigest  string           `json:"pending_digest,omitempty"` // à renvoyer tel quel à la validation
+}
+
+// IntrusionEntry est un élément en attente de validation (aucun secret : titre, clé, chemin).
+type IntrusionEntry struct {
+	Check string `json:"check"`
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	Path  string `json:"path,omitempty"`
 }
 
 // IntrusionSignal : change vaut rule, added, modified ou removed ; status open, in_progress,
@@ -77,6 +88,16 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 				OK: r.OK, Incomplete: r.Incomplete, Files: r.Files, Bytes: r.Bytes, CPUms: r.CPUms, Message: r.Message}
 			o.Unreadable, o.Skipped = r.Unreadable, r.Skipped
 		}
+		if !n.Validated {
+			pend, err := st.PendingBaseline(ctx, n.Node)
+			if err != nil {
+				return out, err
+			}
+			for _, e := range pend {
+				o.PendingEntries = append(o.PendingEntries, IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path})
+			}
+			o.PendingDigest = store.PendingDigest(pend)
+		}
 		out.Nodes = append(out.Nodes, o)
 	}
 	sigs, err := st.IntrusionSignals(ctx, node, closed)
@@ -103,7 +124,8 @@ func (s *Server) intrusion(ctx context.Context, w http.ResponseWriter, r *http.R
 
 // IntrusionValidateRequest valide la référence en attente d'une machine : geste humain, voulu.
 type IntrusionValidateRequest struct {
-	Node string `json:"node"`
+	Node   string `json:"node"`
+	Digest string `json:"digest"` // pending_digest de la liste que l'utilisateur a relue
 }
 
 func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
@@ -115,7 +137,14 @@ func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r
 		fail(w, http.StatusBadRequest, CodeInvalid, "node est requis")
 		return
 	}
-	if err := s.Store.ValidateIntrusionBaseline(ctx, req.Node, time.Now()); err != nil {
+	if req.Digest == "" {
+		fail(w, http.StatusBadRequest, CodeInvalid, "digest est requis : c'est le pending_digest de la liste relue")
+		return
+	}
+	if err := s.Store.ValidateIntrusionBaseline(ctx, req.Node, req.Digest, time.Now()); errors.Is(err, store.ErrStale) {
+		fail(w, http.StatusConflict, CodeStale, err.Error())
+		return
+	} else if err != nil {
 		s.internal(w, err)
 		return
 	}

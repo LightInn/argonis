@@ -316,3 +316,57 @@ func TestValidateIntrusion(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectorSettings(t *testing.T) {
+	st, ctx := open(t), context.Background()
+	b := base
+	b.BumpRepos = "env=https://github.com/x/env.git"
+	v, err := Apply(ctx, st, b, Change{Set: map[string]string{
+		"connectors.repos":        "infra=https://github.com/rhyzom-io/infra.git@main\ngithub:rhyzom-io/*\n# commentaire\n",
+		"connectors.github_token": "ghp_SECRETREAD", "connectors.pr_interval": "30m",
+		"connectors.repo_map": "fluxcd:apps/overlays/prod/=*prod*",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Effective(b, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BumpRepos != "infra=https://github.com/rhyzom-io/infra.git@main\ngithub:rhyzom-io/*" {
+		t.Errorf("un réglage remplace la variable d'environnement : %q", cfg.BumpRepos)
+	}
+	if cfg.GitHubReadToken != "ghp_SECRETREAD" || cfg.PRInterval != 30*time.Minute || cfg.RepoMap != "fluxcd:apps/overlays/prod/=*prod*" {
+		t.Errorf("cfg = %+v", cfg)
+	}
+}
+
+func TestConnectorSettingsRejectInvalid(t *testing.T) {
+	st, ctx := open(t), context.Background()
+	for _, set := range []map[string]string{
+		{"connectors.pr_interval": "2s"},
+		{"connectors.pr_interval": "bientôt"},
+		{"connectors.repos": "infra"},
+		{"connectors.repos": "github:"},
+		{"connectors.repos": "infra=https://ghp_x@github.com/o/r.git"}, // jeton dans l'adresse
+		{"connectors.repo_map": "sans-signe-egal"},
+	} {
+		if _, err := Apply(ctx, st, base, Change{Set: set}); err == nil {
+			t.Errorf("accepté à tort : %v", set)
+		}
+	}
+	if _, err := Apply(ctx, st, base, Change{Set: map[string]string{"connectors.pr_interval": "off"}}); err != nil {
+		t.Errorf("off doit être accepté : %v", err)
+	}
+}
+
+func TestConnectorTokenNeverLeaks(t *testing.T) {
+	v := Values{"connectors.github_token": "ghp_SECRETREAD", "connectors.repos": "infra=https://github.com/o/r.git"}
+	var sb strings.Builder
+	for _, c := range View(base, v) {
+		sb.WriteString(c.Value + c.Hint)
+	}
+	if strings.Contains(sb.String(), "ghp_SECRETREAD") {
+		t.Errorf("jeton exposé : %q", sb.String())
+	}
+}

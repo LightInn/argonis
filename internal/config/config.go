@@ -41,6 +41,11 @@ type Config struct {
 	SelfUpdate    bool          // ARGONIS_SELF_UPDATE : `argonis update` et bouton du dashboard (faux sous Kubernetes)
 	BumpRepos     string        // ARGONIS_BUMP_REPOS : dépôts d'infrastructure à surveiller (nom=url@branche,…)
 	BumpInterval  time.Duration // ARGONIS_BUMP_INTERVAL : 0 = désactivé
+	// Connecteur de dépôts : jeton en lecture seule (cloner, lister les PR), fréquence de la
+	// synchronisation des PR (0 = désactivée) et règles de rattachement dépôt → cible.
+	GitHubReadToken string        // ARGONIS_GITHUB_READ_TOKEN
+	PRInterval      time.Duration // ARGONIS_PR_INTERVAL
+	RepoMap         string        // ARGONIS_REPO_MAP
 	// Contrôles d'intrusion (réglages intrusion.*) : lents et sobres par conception.
 	IntrusionEvery    time.Duration // ARGONIS_INTRUSION_INTERVAL : 0 = désactivé
 	IntrusionHour     int           // ARGONIS_INTRUSION_HOUR : heure creuse (0 à 23) de lancement
@@ -128,6 +133,13 @@ func FromEnv() (Config, error) {
 			return c, fmt.Errorf("ARGONIS_BUMP_INTERVAL: %q (durée d'au moins 1 minute, ou « off »)", v)
 		}
 	}
+	if v := env("ARGONIS_PR_INTERVAL", "1h"); v != "off" {
+		if c.PRInterval, err = time.ParseDuration(v); err != nil || c.PRInterval < 5*time.Minute {
+			return c, fmt.Errorf("ARGONIS_PR_INTERVAL: %q (durée d'au moins 5 minutes, ou « off »)", v)
+		}
+	}
+	c.GitHubReadToken = os.Getenv("ARGONIS_GITHUB_READ_TOKEN")
+	c.RepoMap = os.Getenv("ARGONIS_REPO_MAP")
 	if v := env("ARGONIS_INTRUSION_INTERVAL", "24h"); v != "off" {
 		if c.IntrusionEvery, err = time.ParseDuration(v); err != nil || c.IntrusionEvery < time.Hour {
 			return c, fmt.Errorf("ARGONIS_INTRUSION_INTERVAL: %q (durée d'au moins 1 heure, ou « off »)", v)

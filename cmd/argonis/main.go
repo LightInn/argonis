@@ -295,19 +295,31 @@ func runCollect(ctx context.Context) error {
 		c.UpdateCheck = func(ctx context.Context) (string, error) { return checkUpdate(ctx, st) }
 		c.UpdateStart = startUpdate
 	}
-	if cfg.BumpInterval > 0 {
-		repos, err := collector.ParseBumpRepos(cfg.BumpRepos)
-		if err != nil {
-			return fmt.Errorf("ARGONIS_BUMP_REPOS: %w", err)
+	// Le surveillant de versions existe toujours : les réglages (dépôts, jeton, fréquences) se
+	// changent à chaud, un dépôt peut être ajouté depuis le dashboard ou l'app desktop.
+	checker := bump.NewChecker(githubToken())
+	// Registres privés (Harbor…) : identifiants de k3s/RKE2, des imagePullSecrets des pods,
+	// puis ~/.docker/config.json (ou DOCKER_CONFIG).
+	checker.Keychain = authn.NewMultiKeychain(bump.RegistriesKeychain(bump.RegistriesFiles...), kube.PullSecrets(), authn.DefaultKeychain)
+	bumper := &collector.Bumper{Store: st, Checker: checker, Dir: cfg.BumpDir}
+	reload := c.Reload
+	c.Reload = func(ctx context.Context) error {
+		err := reload(ctx)
+		if raw, e := st.Meta(ctx, settings.MetaKey); e == nil {
+			if eff, e := settings.Effective(cfg, settings.Parse(raw)); e == nil {
+				bc, e := bumperConfig(eff)
+				if e != nil {
+					return fmt.Errorf("dépôts : %w", e)
+				}
+				bumper.Apply(bc)
+			}
 		}
-		tok := githubToken()
-		checker := bump.NewChecker(tok)
-		// Registres privés (Harbor…) : identifiants de k3s/RKE2, des imagePullSecrets des pods,
-		// puis ~/.docker/config.json (ou DOCKER_CONFIG).
-		checker.Keychain = authn.NewMultiKeychain(bump.RegistriesKeychain(bump.RegistriesFiles...), kube.PullSecrets(), authn.DefaultKeychain)
-		bumper := &collector.Bumper{Store: st, Checker: checker, Repos: repos, Dir: cfg.BumpDir, Every: cfg.BumpInterval, GitToken: tok}
-		go bumper.Loop(ctx)
+		return err
 	}
+	if err := c.Reload(ctx); err != nil {
+		return err
+	}
+	go bumper.Loop(ctx)
 	slog.Info("collecteur démarré", "version", version, "machine", c.NodeName(), "base", cfg.DBPath, "docker", cfg.Docker,
 		"coolify", cfg.CoolifyURL != "", "inventaire", cfg.ScanInterval, "correspondance", cfg.MatchInterval)
 	return c.Loop(ctx, cfg.ScanInterval, cfg.MatchInterval)
@@ -734,4 +746,18 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// bumperConfig traduit les réglages effectifs en configuration du surveillant de versions.
+// Le jeton en lecture sert à cloner et à lister les PR ; à défaut, l'ancien jeton unique.
+func bumperConfig(cfg config.Config) (collector.BumperConfig, error) {
+	repos, err := collector.ParseBumpRepos(cfg.BumpRepos)
+	if err != nil {
+		return collector.BumperConfig{}, err
+	}
+	tok := cfg.GitHubReadToken
+	if tok == "" {
+		tok = githubToken()
+	}
+	return collector.BumperConfig{Repos: repos, Token: tok, Every: cfg.BumpInterval, PREvery: cfg.PRInterval}, nil
 }

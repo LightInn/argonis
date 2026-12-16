@@ -40,6 +40,13 @@ func TestIntrusionDue(t *testing.T) {
 		{"désactivé", at(16, 14, 0), time.Time{}, 0, 3, false},
 		{"toutes les 6 h, l'heure creuse ne compte pas", at(16, 14, 0), at(16, 8, 0), 6 * time.Hour, 3, true},
 	}
+	cases = append(cases, struct {
+		name      string
+		now, last time.Time
+		every     time.Duration
+		hour      int
+		want      bool
+	}{"heure 0 : se cale sur minuit", at(17, 0, 5), at(16, 0, 0).Add(10 * time.Second), 24 * time.Hour, 0, true})
 	for _, c := range cases {
 		if got := intrusionDue(c.now, c.last, c.every, c.hour); got != c.want {
 			t.Errorf("%s : intrusionDue = %v, attendu %v", c.name, got, c.want)
@@ -325,7 +332,7 @@ func TestIncusSourceIntrusionTargets(t *testing.T) {
 	for _, tg := range targets {
 		names = append(names, tg.Node)
 	}
-	if strings.Join(names, ",") != "infra.k3s-1,infra.lab.db" { // web arrêtée, off arrêtée
+	if strings.Join(names, ",") != "infra.web,infra.off,infra.k3s-1,infra.lab.db" { // les instances arrêtées restent des cibles : « impossible », pas « propre »
 		t.Fatalf("cibles = %v", names)
 	}
 	// une API sans lecture de fichiers ne permet aucun contrôle : erreur claire
@@ -353,5 +360,86 @@ func TestIntrusionLocalHostUsesHostRoot(t *testing.T) {
 	sigs, _ := st.IntrusionSignals(context.Background(), "infra", false)
 	if len(sigs) != 1 || sigs[0].Key != "uid0:toor" {
 		t.Fatalf("l'hôte local doit être lu sous ARGONIS_HOST_ROOT : %+v", sigs)
+	}
+}
+
+// Le passage doit retomber sur l'heure creuse et y rester, quel que soit le premier lancement
+// (démarrage en plein jour, « Contrôler maintenant », rattrapage après une panne).
+func TestIntrusionDueDoesNotDrift(t *testing.T) {
+	for _, hour := range []int{3, 0, 23} {
+		for _, startHour := range []int{14, 1, 22} {
+			last := time.Date(2026, 12, 1, startHour, 0, 0, 0, time.Local)
+			now := last
+			var landed []int
+			for i := 0; i < 8; i++ {
+				for !intrusionDue(now, last, 24*time.Hour, hour) {
+					now = now.Add(10 * time.Minute)
+					if now.Sub(last) > 72*time.Hour {
+						t.Fatalf("heure %d, départ %d h : jamais dû", hour, startHour)
+					}
+				}
+				landed = append(landed, now.Hour())
+				last = now
+			}
+			for _, h := range landed[2:] { // après la mise en place, toujours dans les 10 min de l'heure creuse
+				if h != hour {
+					t.Fatalf("heure %d, départ %d h : passages à %v h", hour, startHour, landed)
+				}
+			}
+		}
+	}
+}
+
+type hangReader struct{ intrusion.Reader }
+
+func (hangReader) Read(ctx context.Context, _ string, _ int64) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestIntrusionBudgetBoundsASlowRead(t *testing.T) {
+	src := &fakeIntrusionSource{}
+	src.set(IntrusionTarget{Node: "infra.slow", Reader: hangReader{intrusion.NewMemReader(healthyFS())}})
+	c, st, _ := newIntrusionCollector(t, src)
+	c.IntrusionBudget = 150 * time.Millisecond
+	done := make(chan struct{})
+	go func() { c.runIntrusion(context.Background()); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("une lecture qui ne revient pas n'est pas bornée par le budget")
+	}
+	n := lastRun(t, st, "infra.slow")
+	if n.LastRun.OK || !n.LastRun.Incomplete {
+		t.Fatalf("passage = %+v", n.LastRun)
+	}
+}
+
+func TestIntrusionPassKeepsItsSettingsWhenReloaded(t *testing.T) {
+	gate := make(chan struct{})
+	src := &fakeIntrusionSource{}
+	src.set(IntrusionTarget{Node: "infra.a", Reader: gatedReader{Reader: intrusion.NewMemReader(fsWith(map[string]string{
+		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/root:/usr/sbin/nologin\n", "/etc/shadow": healthyFS()["/etc/shadow"] + "toor:!:1:::::\n"})), gate: gate}})
+	c, _, al := newIntrusionCollector(t, src)
+	c.startIntrusion(context.Background())
+	// le rechargement des réglages (boucle principale) remplace les champs pendant le passage
+	c.Notifier, c.Sources, c.IntrusionAlertMin = nil, nil, "critique"
+	close(gate)
+	for i := 0; i < 500 && c.intrusionBusy.Load(); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(al.all()) != 1 {
+		t.Fatalf("le passage doit garder les réglages de son départ : %d alertes", len(al.all()))
+	}
+}
+
+func TestIntrusionStoppedInstanceIsRecordedNotClean(t *testing.T) {
+	src := &fakeIntrusionSource{}
+	src.set(IntrusionTarget{Node: "infra.web", Reader: stoppedReader{}})
+	c, st, _ := newIntrusionCollector(t, src)
+	c.runIntrusion(context.Background())
+	n := lastRun(t, st, "infra.web")
+	if n.LastRun.OK || len(n.LastRun.Unreadable) == 0 || !strings.Contains(n.LastRun.Message, "aucun contrôle") {
+		t.Fatalf("passage = %+v", n.LastRun)
 	}
 }

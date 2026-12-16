@@ -53,3 +53,16 @@ func (r IncusReader) List(ctx context.Context, dir string) ([]string, error) {
 	l, err := r.API.ListDir(ctx, r.In, dir)
 	return l, incusErr(err)
 }
+
+// stoppedReader : l'instance est arrêtée, aucun fichier n'est lisible. Chaque contrôle échoue,
+// le passage est enregistré « impossible » avec ce motif.
+type stoppedReader struct{}
+
+var errStopped = errors.New("machine arrêtée")
+
+func (stoppedReader) Stat(context.Context, string) (intrusion.FileInfo, error) {
+	return intrusion.FileInfo{}, errStopped
+}
+func (stoppedReader) Read(context.Context, string, int64) ([]byte, error) { return nil, errStopped }
+func (stoppedReader) Tail(context.Context, string, int64) ([]byte, error) { return nil, errStopped }
+func (stoppedReader) List(context.Context, string) ([]string, error)      { return nil, errStopped }

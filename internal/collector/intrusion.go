@@ -38,10 +38,11 @@ const (
 	defaultIntrusionPause       = 2 * time.Second
 )
 
-// intrusionDue décide si un passage planifié doit démarrer. Au-delà de 24 h d'intervalle on
-// attend l'heure creuse (avec 2 h de tolérance sur l'intervalle, pour ne pas dériver) ; si le
-// passage a été manqué (machine éteinte), il se rattrape à 1,5 fois l'intervalle quelle que
-// soit l'heure.
+// intrusionDue décide si un passage planifié doit démarrer. Pour 24 h d'intervalle ou plus, on
+// vise l'heure creuse : le prochain créneau est le premier « hour:00 » au moins 12 h avant
+// last+every. Un passage lancé en plein jour (démarrage, « Contrôler maintenant », panne) se
+// recale ainsi sur l'heure creuse au passage suivant, sans dériver ; un créneau manqué (machine
+// éteinte) se rattrape dès que le collecteur tourne.
 func intrusionDue(now, last time.Time, every time.Duration, hour int) bool {
 	if every <= 0 {
 		return false
@@ -49,14 +50,48 @@ func intrusionDue(now, last time.Time, every time.Duration, hour int) bool {
 	if last.IsZero() {
 		return true
 	}
-	elapsed := now.Sub(last)
-	if elapsed >= every+every/2 {
-		return true
-	}
 	if every < 24*time.Hour {
-		return elapsed >= every
+		return now.Sub(last) >= every
 	}
-	return elapsed >= every-2*time.Hour && now.Hour() >= hour
+	t := last.Add(every - 12*time.Hour).In(now.Location())
+	slot := time.Date(t.Year(), t.Month(), t.Day(), hour, 0, 0, 0, now.Location())
+	if slot.Before(t) {
+		slot = slot.AddDate(0, 0, 1)
+	}
+	return !now.Before(slot)
+}
+
+// intrusionConfig fige les réglages d'un passage : le rechargement des réglages remplace les
+// champs du collecteur pendant que le passage (de plusieurs minutes) tourne.
+type intrusionConfig struct {
+	sources       []MachineSource
+	notifier      *notify.Notifier
+	alertMin      string
+	hostRoot      string
+	local         bool
+	checks        []intrusion.Check
+	budget, pause time.Duration
+	files, bytes  int
+	node          string
+}
+
+func (c *Collector) intrusionSnapshot() intrusionConfig {
+	cfg := intrusionConfig{sources: append([]MachineSource(nil), c.Sources...), notifier: c.Notifier, alertMin: c.IntrusionAlertMin,
+		hostRoot: c.HostRoot, local: c.IntrusionLocal, checks: c.IntrusionChecks, budget: c.IntrusionBudget, pause: c.IntrusionPause,
+		files: c.IntrusionRate.FilesPerSec, bytes: c.IntrusionRate.BytesPerSec, node: c.NodeName()}
+	if cfg.files == 0 && cfg.bytes == 0 {
+		cfg.files, cfg.bytes = defaultIntrusionFilesPerSec, defaultIntrusionBytesPerSec
+	}
+	if cfg.checks == nil {
+		cfg.checks = intrusion.Stage1()
+	}
+	if cfg.budget == 0 {
+		cfg.budget = defaultIntrusionBudget
+	}
+	if cfg.pause == 0 {
+		cfg.pause = defaultIntrusionPause
+	}
+	return cfg
 }
 
 // startIntrusion lance un passage s'il est dû ou demandé, sans jamais bloquer la boucle
@@ -78,6 +113,7 @@ func (c *Collector) startIntrusion(ctx context.Context) {
 		return
 	}
 	_ = c.Store.SetMeta(ctx, store.MetaIntrusionLast, now.UTC().Format(time.RFC3339))
+	cfg := c.intrusionSnapshot()
 	go func() {
 		defer c.intrusionBusy.Store(false)
 		defer func() {
@@ -85,20 +121,20 @@ func (c *Collector) startIntrusion(ctx context.Context) {
 				slog.Error("contrôle d'intrusion interrompu", "erreur", r)
 			}
 		}()
-		c.runIntrusion(ctx)
+		c.runIntrusionWith(ctx, cfg)
 	}()
 }
 
 // intrusionTargets : l'hôte local (hors d'un cluster Kubernetes, où l'on ne lirait que le
 // conteneur du collecteur), puis les machines des sources qui savent se laisser lire.
-func (c *Collector) intrusionTargets(ctx context.Context) ([]IntrusionTarget, []string) {
+func (c *Collector) intrusionTargets(ctx context.Context, cfg intrusionConfig) ([]IntrusionTarget, []string) {
 	var out []IntrusionTarget
 	var warns []string
-	host := c.NodeName()
-	if c.IntrusionLocal && ingest.ValidNodeName(host) {
-		out = append(out, IntrusionTarget{Node: host, Reader: intrusion.LocalReader{Root: c.HostRoot}})
+	host := cfg.node
+	if cfg.local && ingest.ValidNodeName(host) {
+		out = append(out, IntrusionTarget{Node: host, Reader: intrusion.LocalReader{Root: cfg.hostRoot}})
 	}
-	for _, s := range c.Sources {
+	for _, s := range cfg.sources {
 		is, ok := s.(IntrusionSource)
 		if !ok {
 			continue
@@ -116,17 +152,16 @@ func (c *Collector) intrusionTargets(ctx context.Context) ([]IntrusionTarget, []
 
 // runIntrusion contrôle toutes les machines, l'une après l'autre. Il doit tourner dans sa
 // propre goroutine : le fil est verrouillé et abaissé à la priorité minimale, puis disparaît avec elle.
-func (c *Collector) runIntrusion(ctx context.Context) {
+func (c *Collector) runIntrusion(ctx context.Context) { c.runIntrusionWith(ctx, c.intrusionSnapshot()) }
+
+func (c *Collector) runIntrusionWith(ctx context.Context, cfg intrusionConfig) {
 	release := intrusion.LowPriority()
 	defer release()
-	targets, warns := c.intrusionTargets(ctx)
+	targets, warns := c.intrusionTargets(ctx, cfg)
 	for _, w := range warns {
 		slog.Warn("contrôle d'intrusion", "avertissement", w)
 	}
-	pause := c.IntrusionPause
-	if pause == 0 {
-		pause = defaultIntrusionPause
-	}
+	pause := cfg.pause
 	for i, tg := range targets {
 		if ctx.Err() != nil {
 			return
@@ -136,11 +171,11 @@ func (c *Collector) runIntrusion(ctx context.Context) {
 				return
 			}
 		}
-		c.intrusionPass(ctx, tg)
+		c.intrusionPass(ctx, cfg, tg)
 	}
 }
 
-func (c *Collector) intrusionPass(ctx context.Context, tg IntrusionTarget) {
+func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg IntrusionTarget) {
 	wctx := context.WithoutCancel(ctx) // on enregistre ce qui a été fait même si l'arrêt est demandé
 	started := time.Now()
 	cache := intrusion.FileCache{}
@@ -149,21 +184,13 @@ func (c *Collector) intrusionPass(ctx context.Context, tg IntrusionTarget) {
 			cache[p] = intrusion.FileStamp{Fingerprint: s.Fingerprint, Size: s.Size, ModTime: s.ModTime}
 		}
 	}
-	files, bytes := c.IntrusionRate.FilesPerSec, c.IntrusionRate.BytesPerSec
-	if files == 0 && bytes == 0 {
-		files, bytes = defaultIntrusionFilesPerSec, defaultIntrusionBytesPerSec
-	}
-	checks := c.IntrusionChecks
-	if checks == nil {
-		checks = intrusion.Stage1()
-	}
-	budget := c.IntrusionBudget
-	if budget == 0 {
-		budget = defaultIntrusionBudget
-	}
-	env := intrusion.NewEnv(tg.Reader, cache, intrusion.NewThrottle(files, bytes, nil))
+	// Le budget borne aussi les lectures en cours (attentes du limiteur, requêtes à l'agent Incus) :
+	// une lecture qui ne revient pas ne fige pas le passage au-delà du temps alloué.
+	rctx, cancel := context.WithTimeout(ctx, cfg.budget)
+	defer cancel()
+	env := intrusion.NewEnv(tg.Reader, cache, intrusion.NewThrottle(cfg.files, cfg.bytes, nil))
 	cpu0 := intrusion.ThreadCPU()
-	res := intrusion.Run(ctx, checks, env, budget)
+	res := intrusion.Run(rctx, cfg.checks, env, cfg.budget)
 	cpu := intrusion.ThreadCPU() - cpu0
 
 	run := store.IntrusionRun{Node: tg.Node, StartedAt: started, FinishedAt: time.Now(), OK: len(res.Ran) > 0,
@@ -197,7 +224,7 @@ func (c *Collector) intrusionPass(ctx context.Context, tg IntrusionTarget) {
 	}
 	slog.Info("contrôle d'intrusion", "machine", tg.Node, "contrôles", len(res.Ran), "impossibles", len(res.Unreadable),
 		"fichiers", res.Files, "octets", res.Bytes, "durée", res.Elapsed.Round(time.Millisecond), "cpu", cpu.Round(time.Millisecond))
-	c.alertIntrusion(wctx, fresh)
+	c.alertIntrusion(wctx, cfg, fresh)
 }
 
 func sevRank(s string) int {
@@ -213,17 +240,17 @@ func sevRank(s string) int {
 }
 
 // alertIntrusion envoie une alerte par signal nouveau d'une gravité suffisante.
-func (c *Collector) alertIntrusion(ctx context.Context, fresh []store.IntrusionSignal) {
-	if c.Notifier == nil || len(fresh) == 0 {
+func (c *Collector) alertIntrusion(ctx context.Context, cfg intrusionConfig, fresh []store.IntrusionSignal) {
+	if cfg.notifier == nil || len(fresh) == 0 {
 		return
 	}
-	min := sevRank(c.IntrusionAlertMin)
+	min := sevRank(cfg.alertMin)
 	if min == 0 {
 		min = sevRank("haute")
 	}
 	link := ""
-	if c.Notifier.Link != "" {
-		link = strings.TrimRight(c.Notifier.Link, "/") + "/intrusions"
+	if cfg.notifier.Link != "" {
+		link = strings.TrimRight(cfg.notifier.Link, "/") + "/intrusions"
 	}
 	var evs []notify.Event
 	for _, s := range fresh {
@@ -232,7 +259,7 @@ func (c *Collector) alertIntrusion(ctx context.Context, fresh []store.IntrusionS
 				Link: link, Status: "ouvert", Urgent: s.Severity == "critique"})
 		}
 	}
-	if err := c.Notifier.Broadcast(ctx, evs); err != nil {
+	if err := cfg.notifier.Broadcast(ctx, evs); err != nil {
 		slog.Warn("alerte d'intrusion", "erreur", err)
 	}
 }

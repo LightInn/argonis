@@ -16,6 +16,7 @@ import (
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/ingest"
+	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/kube"
 	"github.com/LightInn/argonis/internal/report"
@@ -194,15 +195,18 @@ func (s *IncusSource) IntrusionTargets(ctx context.Context, host string) ([]Intr
 	var out []IntrusionTarget
 	var warns []string
 	for _, in := range instances {
-		if !in.Running() {
-			continue
-		}
 		node := NodeFor(host, in)
 		if !ingest.ValidNodeName(node) {
 			warns = append(warns, fmt.Sprintf("Incus : nom d'instance %q inutilisable", in.Name))
 			continue
 		}
-		out = append(out, IntrusionTarget{Node: node, Reader: IncusReader{API: files, In: in}})
+		// Une instance arrêtée reste une cible : son passage est enregistré « impossible », jamais
+		// laissé sur un ancien « rien à signaler ».
+		var rd intrusion.Reader = IncusReader{API: files, In: in}
+		if !in.Running() {
+			rd = stoppedReader{}
+		}
+		out = append(out, IntrusionTarget{Node: node, Reader: rd})
 	}
 	return out, warns, nil
 }

@@ -85,6 +85,8 @@ var Fields = []Field{
 	{Key: "watch.feeds", Group: GroupConnectors, Label: "Veille : flux RSS ou Atom", Kind: List,
 		Help: "Une adresse par ligne (bulletins d'éditeurs, listes de diffusion publiées en flux comme oss-security). Les annonces qui citent un paquet ou une image installés sont signalées avant OSV."},
 
+	{Key: "origin.own_images", Group: GroupScan, Label: "Images développées par vous", Kind: List,
+		Help: "Un motif par ligne (harbor.exemple.fr/calebasse/*). Les images d'un registre privé sont déjà comptées comme les vôtres, sauf celles des projets de cache ou de miroir (proxy, library, mirror…) : ce réglage ajoute celles que cette règle manque, par exemple le projet library de Harbor quand il contient vos images. ARGONIS_OWN_IMAGES est conservé."},
 	{Key: "scan.interval", Group: GroupScan, Label: "Inventaire complet", Kind: Duration, Help: "Par exemple 1h, 30m. Au moins 1 minute."},
 	{Key: "scan.match_interval", Group: GroupScan, Label: "Nouvelle corrélation OSV", Kind: Duration, Help: "Sans nouvel inventaire. Au moins 1 minute."},
 
@@ -309,6 +311,9 @@ func Effective(base config.Config, v Values) (config.Config, error) {
 	if s, ok := v["watch.feeds"]; ok && s != "" {
 		c.Feeds = strings.TrimSpace(base.Feeds + "\n" + s)
 	}
+	if s, ok := v["origin.own_images"]; ok {
+		c.OwnImages = mergePatterns(base.OwnImages, s)
+	}
 	for key, dst := range map[string]*time.Duration{"scan.interval": &c.ScanInterval, "scan.match_interval": &c.MatchInterval} {
 		if s, ok := v[key]; ok {
 			d, err := time.ParseDuration(s)
@@ -328,6 +333,22 @@ func Effective(base config.Config, v Values) (config.Config, error) {
 		return c, err
 	}
 	return c, nil
+}
+
+// mergePatterns réunit deux listes de motifs (virgules, points-virgules, espaces ou lignes)
+// en une liste sans vide ni doublon, un motif par ligne.
+func mergePatterns(a, b string) string {
+	var out []string
+	seen := map[string]bool{}
+	for _, list := range []string{a, b} {
+		for _, p := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ';' || r == '\n' || r == ' ' }) {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func offIf(s string) string {
@@ -425,6 +446,8 @@ func valueOf(key string, c config.Config) string {
 		return fmt.Sprint(c.NVDURL != "off")
 	case "watch.feeds":
 		return c.Feeds
+	case "origin.own_images":
+		return mergePatterns(c.OwnImages, "")
 	case "scan.interval":
 		return c.ScanInterval.String()
 	case "scan.match_interval":

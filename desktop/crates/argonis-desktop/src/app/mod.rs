@@ -38,6 +38,7 @@ pub enum Msg {
     Summary(String, Result<Summary, Error>),
     Findings(String, u64, Result<Vec<Finding>, Error>),
     Vuln(String, Result<Vuln, Error>),
+    Plan(String, Result<argonis_client::model::Plan, Error>),
     Forgot(String, Result<(), Error>),
     Installed(Result<install::Installed, String>),
     /// L'inscription du serveur MCP auprès des assistants (puis leur état)
@@ -94,6 +95,10 @@ pub struct ServerView {
     pub conn: Option<Arc<Mutex<Connection>>>,
     pub connecting: bool,
     pub summary: Option<Summary>,
+    /// Le plan d'action : la vue d'ensemble (None : pas encore reçu)
+    pub plan: Option<argonis_client::model::Plan>,
+    /// Le serveur est trop ancien pour calculer le plan (avant l'API v0.6)
+    pub plan_unsupported: bool,
     pub findings: Vec<Finding>,
     pub findings_loaded: bool,
     pub filter: FindingFilter,
@@ -116,6 +121,8 @@ impl Default for ServerView {
             conn: None,
             connecting: false,
             summary: None,
+            plan: None,
+            plan_unsupported: false,
             findings: Vec::new(),
             findings_loaded: false,
             filter: FindingFilter { limit: 500, ..Default::default() },
@@ -383,6 +390,9 @@ impl App {
         let id2 = id.to_owned();
         let c = conn.clone();
         self.spawn(move || Msg::Summary(id2, c.lock().unwrap().summary()));
+        let (id3, c) = (id.to_owned(), conn.clone());
+        self.view(id).loading += 1;
+        self.spawn(move || Msg::Plan(id3, c.lock().unwrap().actions()));
         self.load_findings(id);
     }
 
@@ -621,6 +631,19 @@ impl App {
                         v.findings = f;
                         v.findings_loaded = true;
                     }
+                    Err(e) => self.on_error(&id, e),
+                }
+            }
+            Msg::Plan(id, r) => {
+                let v = self.view(&id);
+                v.loading = v.loading.saturating_sub(1);
+                match r {
+                    Ok(p) => {
+                        v.plan = Some(p);
+                        v.plan_unsupported = false;
+                    }
+                    // Un serveur d'avant le plan d'action : la vue d'ensemble le dit, sans erreur
+                    Err(Error::Api { status: 404 | 405, .. }) => v.plan_unsupported = true,
                     Err(e) => self.on_error(&id, e),
                 }
             }

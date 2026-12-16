@@ -28,8 +28,13 @@ pub const INSTRUCTIONS: &str = "Argonis inventorie les paquets des machines, con
 d'un ou plusieurs serveurs, les rapproche des avis de sécurité (OSV, NVD) et classe les failles. Ce serveur MCP \
 passe par Argonis Desktop : il lit les serveurs Argonis appairés sur ce poste.
 
-Pour commencer : argonis_summary (vue d'ensemble : compteurs, urgentes, exploitées, cibles les plus menacées, \
-machines silencieuses, dernière analyse), puis argonis_findings (constats triés par priorité décroissante).
+Pour commencer : argonis_actions, le plan d'action. Une faille n'est pas une tâche : la même mise à jour d'image \
+en corrige cent. Chaque faille corrigeable y est rangée sous le geste qui la corrige (paquets de l'hôte, image \
+plus récente, reconstruction sur une base à jour, dépendance directe, dépendances indirectes), les urgentes \
+d'abord, avec ce qu'il corrige (fixes, before → after), les étapes et la commande. Ce qui n'a pas de correctif \
+publié est compté « waiting » : rien à faire pour l'instant. Présentez à l'utilisateur ces gestes, pas des \
+listes de CVE. argonis_summary donne le contexte (machines silencieuses, dernière analyse, cibles), \
+argonis_findings le détail des constats.
 
 Vocabulaire :
 - constat : un paquet vulnérable sur une cible (hôte, conteneur, pod). Il se désigne par target_id + vuln_id.
@@ -44,7 +49,8 @@ available (version corrigée installable). impact : RCE, TAKEOVER, CLIENT, DB, L
 - status (suivi humain) : open, in_progress, postponed, accepted (risque accepté), false_positive. Les constats \
 écartés (accepted, false_positive, report en cours) sont exclus par défaut ; dismissed=true ne montre qu'eux.
 
-Méthode conseillée pour traiter les failles : argonis_summary → argonis_findings (priority=urgent ou haute) → \
+Méthode conseillée pour traiter les failles : argonis_actions → pour une action, ses failles (argonis_findings \
+target=…, ou argonis_vuln) si besoin →
 pour un constat, argonis_vuln (la fiche) et argonis_remediation (options, la plus adaptée marquée recommended) \
 → proposez une décision. argonis_triage l'enregistre (en cours, report, risque accepté, faux positif) : ne \
 l'appelez qu'avec l'accord de l'utilisateur, avec une justification claire, gardée dans l'historique. \
@@ -86,6 +92,18 @@ fn tools() -> Vec<Tool> {
             title: "Serveurs appairés",
             description: "Les serveurs Argonis appairés sur ce poste (nom, adresse, état de l'appairage) et celui utilisé par défaut.",
             props: json!({}),
+            required: &[],
+            read_only: true,
+        },
+        Tool {
+            name: "argonis_actions",
+            title: "Plan d'action",
+            description: "Ce qu'il y a à faire, geste par geste (comme la vue d'ensemble du dashboard) : chaque action dit quoi faire et où (hôte, image, dépendance), combien de failles elle corrige (fixes, dont exploitées ; before → after sur ces cibles), si elle est urgente, les étapes, la commande et les liens. open / fixable / waiting : failles à traiter, dont corrigeables, et en attente d'un correctif de l'éditeur. À appeler en premier.",
+            props: json!({
+                "project": s("string", "restreindre à un projet (champ project des actions)"),
+                "target": s("string", "restreindre à une cible (target_id)"),
+                "urgent_only": s("boolean", "seulement les actions urgentes"),
+            }),
             required: &[],
             read_only: true,
         },
@@ -286,6 +304,28 @@ impl Hub {
             }
             "argonis_servers" => self.servers(),
             "argonis_summary" => self.read(server, &["api", "v1", "summary"], &[]),
+            "argonis_actions" => {
+                let mut q: Vec<(&str, String)> = Vec::new();
+                for k in ["project", "target"] {
+                    let v = text(k);
+                    if !v.is_empty() {
+                        q.push((k, v));
+                    }
+                }
+                let mut v = self.read(server, &["api", "v1", "actions"], &q).map_err(|e| {
+                    if e.contains("404") {
+                        format!("{e} : ce serveur Argonis ne calcule pas encore le plan d'action ; mettez-le à jour, ou utilisez argonis_findings")
+                    } else {
+                        e
+                    }
+                })?;
+                if flag("urgent_only") == Some(true)
+                    && let Some(a) = v.get_mut("actions").and_then(Value::as_array_mut)
+                {
+                    a.retain(|x| x.get("urgent").and_then(Value::as_bool) == Some(true));
+                }
+                Ok(v)
+            }
             "argonis_findings" => {
                 let mut q: Vec<(&str, String)> = Vec::new();
                 for (arg, key) in
@@ -685,7 +725,7 @@ mod tests {
         assert_eq!(out[0]["result"]["protocolVersion"], "2025-06-18");
         assert!(out[0]["result"]["instructions"].as_str().unwrap().contains("argonis_summary"));
         let tools = out[1]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 11);
         let triage = tools.iter().find(|t| t["name"] == "argonis_triage").unwrap();
         assert_eq!(triage["annotations"]["readOnlyHint"], false);
         assert!(triage["inputSchema"]["properties"]["server"].is_object());
@@ -704,7 +744,14 @@ mod tests {
             call(7, "argonis_findings", json!({"severity": "critical", "limit": 50})),
             call(8, "argonis_vuln", json!({"id": "DEMO-inconnue"})),
             call(9, "argonis_summary", json!({"server": "ailleurs"})),
+            call(10, "argonis_actions", json!({})),
+            call(11, "argonis_actions", json!({"urgent_only": true})),
         ]);
+        let plan = result(&out[9]);
+        assert!(plan["fixable"].as_u64().unwrap() > 0);
+        let urgent = result(&out[10])["actions"].as_array().unwrap();
+        assert!(!urgent.is_empty() && urgent.iter().all(|a| a["urgent"] == true));
+        assert!(urgent.len() < plan["actions"].as_array().unwrap().len());
         assert_eq!(result(&out[0])["servers"][0]["default"], true);
         let sum = result(&out[1]);
         assert_eq!(sum["instance"], "Démo Argonis");

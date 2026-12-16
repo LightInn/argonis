@@ -10,6 +10,9 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ### Added
 
 ### Changed
+- **Vue d'ensemble :** un plan d'action, comme le dashboard, plutôt que des compteurs et des tableaux : chaque faille corrigeable est rangée sous le geste qui la corrige (mettre à jour un hôte, une image, une dépendance…), avec ce qu'il corrige, les étapes, la commande à copier et les liens. Les urgentes d'abord, puis par projet ; ce qui attend un correctif de l'éditeur est seulement compté. La carte colore chaque cible selon ce qu'il y a à y faire. Demande un serveur Argonis récent.
+- **Failles :** seules les failles pertinentes sont listées par défaut ; le bruit (code jamais exécuté, outil de build…) a son filtre « Bruit ». La bande des failles est retirée.
+- **Assistant IA :** l'outil `argonis_actions` donne le plan d'action à l'assistant, qui commence par lui.
 
 ### Fixed
 

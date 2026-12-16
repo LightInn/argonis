@@ -129,6 +129,10 @@ pub struct Summary {
     pub exploited: u32,
     /// Constats écartés (faux positif, risque accepté, report non échu), exclus des compteurs.
     pub dismissed: u32,
+    /// Failles masquées comme bruit (v0.3) : probablement non atteignables ou non utilisées.
+    pub noise: u32,
+    /// Constats urgents parmi les pertinents seulement (v0.3).
+    pub urgent_relevant: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -163,6 +167,74 @@ pub struct Finding {
     pub postponed_until: String,
     /// Criticité déclarée de la cible : critique, normale, faible.
     pub criticality: String,
+    /// relevant, unlikely ou unused (v0.3 ; vide sur un serveur plus ancien : pertinente).
+    pub relevance: String,
+    /// Projet de la cible (v0.5).
+    pub project: String,
+    /// exposed, upstream ou available (v0.5) : y a-t-il quelque chose à faire ?
+    pub stage: String,
+    /// RCE, TAKEOVER, CLIENT, DB, LEAK, CORRUPTION, BLACKOUT ou VULN (v0.4).
+    pub impact: String,
+}
+
+/// `GET /api/v1/actions` (v0.6) : ce que l'on peut faire, plutôt que la liste des failles.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plan {
+    pub actions: Vec<Action>,
+    /// Actions urgentes
+    pub urgent: u32,
+    /// Failles distinctes à traiter
+    pub open: u32,
+    /// Dont corrigées par une action
+    pub fixable: u32,
+    /// Sans correctif publié : rien à faire pour l'instant
+    pub waiting: u32,
+    pub waiting_exploited: u32,
+}
+
+/// Un geste et ce qu'il corrige.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Action {
+    pub id: String,
+    /// host, image, rebuild, dep, deps, mitigate
+    pub kind: String,
+    pub title: String,
+    pub project: String,
+    pub targets: Vec<ActionTarget>,
+    pub ecosystem: String,
+    pub package: String,
+    pub from: String,
+    pub to: String,
+    pub via: Vec<String>,
+    pub vulns: Vec<String>,
+    pub fixes: u32,
+    pub before: u32,
+    pub after: u32,
+    pub up_to: bool,
+    pub exploited: u32,
+    pub urgent: bool,
+    pub priority: u32,
+    pub priority_level: String,
+    pub steps: Vec<String>,
+    pub command: String,
+    pub links: Vec<ActionLink>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionTarget {
+    pub id: String,
+    pub name: String,
+    pub node: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionLink {
+    pub label: String,
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -199,6 +271,8 @@ pub struct FindingFilter {
     pub priority: String,
     /// Seulement les constats écartés (faux positif, risque accepté, report non échu).
     pub dismissed: bool,
+    /// Vide : les pertinentes seulement (le bruit est masqué) ; `noise` ou `all` pour le voir.
+    pub relevance: String,
     pub limit: u32,
 }
 
@@ -226,6 +300,7 @@ impl FindingFilter {
         if !self.priority.is_empty() {
             q.push(("priority", self.priority.clone()));
         }
+        q.push(("relevance", if self.relevance.is_empty() { "relevant".to_owned() } else { self.relevance.clone() }));
         if self.limit > 0 {
             q.push(("limit", self.limit.to_string()));
         }

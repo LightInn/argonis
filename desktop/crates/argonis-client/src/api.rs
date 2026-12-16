@@ -217,6 +217,11 @@ impl Connection {
         Ok(r.findings)
     }
 
+    /// Le plan d'action (v0.6). Un serveur plus ancien répond 404.
+    pub fn actions(&mut self) -> Result<Plan> {
+        self.get(&["api", "v1", "actions"], &[])
+    }
+
     pub fn vuln(&mut self, id: &str) -> Result<Vuln> {
         self.get(&["api", "v1", "vulns", id], &[])
     }

@@ -2,32 +2,37 @@
 
 use super::*;
 
+static SHOT_SCROLL: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+
 /// Le contenu d'une page : défilement vertical, colonne centrée de `CONTENT_MAX` au plus, avec
 /// `GUTTER` de chaque côté.
 pub fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let avail = ui.available_width();
-            let gutter = if avail < 640.0 { theme::S4 } else { theme::GUTTER };
-            let w = (avail - 2.0 * gutter).clamp(240.0, theme::CONTENT_MAX);
-            let side = ((avail - w) / 2.0).max(0.0);
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.horizontal_top(|ui| {
-                ui.add_space(side);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(theme::S2, theme::S2);
-                    ui.set_width(w);
-                    ui.add_space(theme::S5);
-                    let r = add(ui);
-                    ui.add_space(theme::S6);
-                    r
-                })
-                .inner
+    let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+    // Les captures (`--screenshot`) peuvent montrer le bas d'une page : `ARGONIS_SCROLL=<pixels>`
+    if let Some(y) = SHOT_SCROLL.get_or_init(|| std::env::var("ARGONIS_SCROLL").ok().and_then(|v| v.parse().ok())) {
+        area = area.vertical_scroll_offset(*y);
+    }
+    area.show(ui, |ui| {
+        let avail = ui.available_width();
+        let gutter = if avail < 640.0 { theme::S4 } else { theme::GUTTER };
+        let w = (avail - 2.0 * gutter).clamp(240.0, theme::CONTENT_MAX);
+        let side = ((avail - w) / 2.0).max(0.0);
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.horizontal_top(|ui| {
+            ui.add_space(side);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(theme::S2, theme::S2);
+                ui.set_width(w);
+                ui.add_space(theme::S5);
+                let r = add(ui);
+                ui.add_space(theme::S6);
+                r
             })
             .inner
         })
         .inner
+    })
+    .inner
 }
 
 /// L'en-tête d'une page : sur-titre, titre, sous-titre, actions à droite (sous le titre sur une

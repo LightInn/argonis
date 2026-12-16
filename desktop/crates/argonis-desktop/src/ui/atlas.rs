@@ -201,7 +201,9 @@ pub struct Part {
 /// l'autre ; la piste du reste (jusqu'à `total`) en pierre. Libellés dessous.
 pub fn stack(ui: &mut egui::Ui, parts: &[Part], total: f32, height: f32) {
     let width = ui.available_width();
-    let (area, _) = ui.allocate_exact_size(Vec2::new(width, height + 22.0), Sense::hover());
+    // Pas de place réservée aux libellés quand il n'y en a pas
+    let below = if parts.iter().any(|p| !p.label.is_empty()) { 22.0 } else { 0.0 };
+    let (area, _) = ui.allocate_exact_size(Vec2::new(width, height + below), Sense::hover());
     let sum: f32 = parts.iter().map(|p| p.value.max(0.0)).sum();
     let total = total.max(sum).max(1e-3);
     let mut x = 0.0;

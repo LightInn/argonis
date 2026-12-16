@@ -1,0 +1,101 @@
+package remote
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// Plan est le plan d'action de l'API : ce que l'on peut faire maintenant, plutôt que la liste
+// des failles (le même que la vue d'ensemble du dashboard, voir store.Actions).
+type Plan struct {
+	Actions          []Action `json:"actions"`
+	Urgent           int      `json:"urgent"`
+	Open             int      `json:"open"`
+	Fixable          int      `json:"fixable"`
+	Waiting          int      `json:"waiting"`
+	WaitingExploited int      `json:"waiting_exploited"`
+}
+
+// Action est un geste et ce qu'il corrige.
+type Action struct {
+	ID        string         `json:"id"`
+	Kind      string         `json:"kind"`
+	Title     string         `json:"title"`
+	Project   string         `json:"project"`
+	Targets   []ActionTarget `json:"targets"`
+	Ecosystem string         `json:"ecosystem"`
+	Package   string         `json:"package"`
+	From      string         `json:"from"`
+	To        string         `json:"to"`
+	Via       []string       `json:"via"`
+	Vulns     []string       `json:"vulns"`
+	Fixes     int            `json:"fixes"`
+	Before    int            `json:"before"`
+	After     int            `json:"after"`
+	UpTo      bool           `json:"up_to"`
+	Exploited int            `json:"exploited"`
+	Urgent    bool           `json:"urgent"`
+	Priority  int            `json:"priority"`
+	Level     string         `json:"priority_level"`
+	Steps     []string       `json:"steps"`
+	Command   string         `json:"command"`
+	Links     []ActionLink   `json:"links"`
+	Declared  []ActionDecl   `json:"declared"`
+}
+
+// ActionTarget est une cible touchée par une action.
+type ActionTarget struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Node string `json:"node"`
+}
+
+// ActionLink mène là où le geste se fait.
+type ActionLink struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+// ActionDecl est une version écrite dans un dépôt d'infrastructure surveillé.
+type ActionDecl struct {
+	Repo    string `json:"repo"`
+	File    string `json:"file"`
+	Line    int    `json:"line"`
+	Current string `json:"current"`
+	Latest  string `json:"latest"`
+	Link    string `json:"link"`
+}
+
+// PlanOf convertit le plan du store.
+func PlanOf(p store.ActionPlan) Plan {
+	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited}
+	for _, a := range p.Actions {
+		x := Action{ID: a.ID, Kind: a.Kind, Title: a.Title, Project: a.Project, Ecosystem: a.Ecosystem, Package: a.Package,
+			From: a.From, To: a.To, Via: nonNil(a.Via), Vulns: nonNil(a.Vulns), Fixes: a.Fixes, Before: a.Before, After: a.After,
+			UpTo: a.UpTo, Exploited: a.Exploited, Urgent: a.Urgent, Priority: a.Priority, Level: store.PriorityLevel(a.Priority),
+			Steps: nonNil(a.Steps), Command: a.Command, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{}}
+		for _, t := range a.Targets {
+			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node})
+		}
+		for _, l := range a.Links {
+			x.Links = append(x.Links, ActionLink{Label: l.Label, URL: l.URL})
+		}
+		for _, d := range a.Declared {
+			x.Declared = append(x.Declared, ActionDecl{Repo: d.Repo, File: d.File, Line: d.Line, Current: d.Current, Latest: d.Latest, Link: d.Link})
+		}
+		out.Actions = append(out.Actions, x)
+	}
+	return out
+}
+
+func (s *Server) actions(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+	q := r.URL.Query()
+	p, err := s.Store.Actions(ctx, q.Get("project"), q.Get("target"))
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, PlanOf(p))
+}

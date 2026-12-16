@@ -333,6 +333,12 @@ impl MockServer {
                         && (get("kev") != "1" || f.kev)
                         && (get("dismissed") == "1")
                             == matches!(f.status.as_str(), "accepted" | "false_positive" | "postponed")
+                        && match get("relevance") {
+                            "" | "all" => true,
+                            "noise" => matches!(f.relevance.as_str(), "unlikely" | "unused"),
+                            "relevant" => matches!(f.relevance.as_str(), "" | "relevant"),
+                            r => f.relevance == r,
+                        }
                         && (get("priority").is_empty()
                             || priority_rank(&f.priority_level) <= priority_rank(get("priority")))
                         && (text.is_empty()
@@ -406,6 +412,7 @@ impl MockServer {
                     {"title": "Démo : nouvelle version d'OpenSSL annoncée", "link": "https://example.org/openssl", "summary": "Correctif de sécurité prévu.", "feed": "demo", "published": rfc3339(std::time::SystemTime::now()), "seen_at": rfc3339(std::time::SystemTime::now()), "matches": ["openssl"]}
                 ]}),
             ),
+            ("GET", ["api", "v1", "actions"]) => (200, json!(demo_plan(&st.summary, &st.vulns))),
             ("GET", ["api", "v1", "vulns", id]) => match st.vulns.iter().find(|v| v.id == *id) {
                 Some(v) => (200, json!(v)),
                 None => err(404, "not_found", "faille inconnue"),
@@ -420,6 +427,105 @@ fn percent_decode(s: &str) -> String {
         .next()
         .map(|(_, v)| v.into_owned())
         .unwrap_or_default()
+}
+
+/// Le plan d'action de la démonstration, déduit des constats comme le ferait le serveur (en
+/// plus simple) : un geste par cible, qui corrige ses failles pertinentes à correctif publié.
+fn demo_plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
+    use std::collections::{BTreeMap, BTreeSet};
+    let open: Vec<&Finding> = vulns
+        .iter()
+        .flat_map(|v| v.findings.iter())
+        .filter(|f| matches!(f.relevance.as_str(), "" | "relevant"))
+        .filter(|f| !matches!(f.status.as_str(), "accepted" | "false_positive" | "postponed"))
+        .collect();
+    let mut by_target: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+    for f in &open {
+        by_target.entry(f.target_id.as_str()).or_default().push(f);
+    }
+    let mut plan = Plan::default();
+    let distinct = |fs: &[&Finding]| fs.iter().map(|f| f.vuln_id.as_str()).collect::<BTreeSet<_>>().len() as u32;
+    plan.open = distinct(&open);
+    let fixable: Vec<&Finding> = open.iter().copied().filter(|f| !f.fixed.is_empty()).collect();
+    plan.fixable = distinct(&fixable);
+    plan.waiting = plan.open - plan.fixable;
+    plan.waiting_exploited =
+        open.iter().filter(|f| f.fixed.is_empty() && f.kev).map(|f| f.vuln_id.as_str()).collect::<BTreeSet<_>>().len()
+            as u32;
+    for (tid, fs) in by_target {
+        let fix: Vec<&Finding> = fs.iter().copied().filter(|f| !f.fixed.is_empty()).collect();
+        if fix.is_empty() {
+            continue;
+        }
+        let Some(t) = summary.targets.iter().find(|t| t.id == tid) else { continue };
+        let name =
+            t.coolify.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| t.name.clone());
+        let project =
+            t.coolify.as_ref().map(|c| c.project.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| t.node.clone());
+        let (kind, title, steps, command) = if t.kind == "host" {
+            (
+                "host",
+                format!("Mettre à jour les paquets système de {}", t.node),
+                vec![
+                    "Se connecter à la machine".to_string(),
+                    "Installer les mises à jour, puis redémarrer les services touchés".into(),
+                ],
+                "sudo apt update && sudo apt upgrade".to_string(),
+            )
+        } else {
+            (
+                "rebuild",
+                format!("Reconstruire l'image de {name} sur une base à jour"),
+                vec![
+                    "Mettre à jour l'image de base du Dockerfile (FROM)".to_string(),
+                    "Redéployer l'application depuis Coolify".into(),
+                ],
+                String::new(),
+            )
+        };
+        let mut vs: Vec<String> = fix.iter().map(|f| f.vuln_id.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+        vs.truncate(30);
+        let fixes = vs.len() as u32;
+        let before = distinct(&fs);
+        let priority = fix.iter().map(|f| f.priority).max().unwrap_or(0);
+        let urgent = fix.iter().any(|f| f.priority_level == "urgent" || f.kev);
+        let exploited = fix.iter().filter(|f| f.kev).map(|f| f.vuln_id.as_str()).collect::<BTreeSet<_>>().len() as u32;
+        plan.actions.push(Action {
+            id: format!("{kind}|{tid}"),
+            kind: kind.into(),
+            title,
+            project,
+            targets: vec![ActionTarget { id: tid.into(), name, node: t.node.clone() }],
+            vulns: vs,
+            fixes,
+            before,
+            after: before - fixes,
+            exploited,
+            urgent,
+            priority,
+            priority_level: if priority >= 70 {
+                "urgent"
+            } else if priority >= 50 {
+                "haute"
+            } else {
+                "moyenne"
+            }
+            .into(),
+            steps,
+            command,
+            links: t
+                .coolify
+                .as_ref()
+                .map(|_| {
+                    vec![ActionLink { label: "Ouvrir dans Coolify".into(), url: "https://coolify.example.org".into() }]
+                })
+                .unwrap_or_default(),
+            ..Default::default()
+        });
+    }
+    plan.actions.sort_by(|a, b| b.urgent.cmp(&a.urgent).then(b.priority.cmp(&a.priority)).then(b.fixes.cmp(&a.fixes)));
+    plan.urgent = plan.actions.iter().filter(|a| a.urgent).count() as u32;
+    plan
 }
 
 fn sev_rank(s: &str) -> usize {
@@ -653,6 +759,14 @@ fn demo_data(instance: &str) -> (Summary, Vec<Vuln>) {
             }
             .into();
             fd.kev = kev;
+            fd.stage = if fd.fixed.is_empty() { "exposed" } else { "available" }.into();
+            // Du bruit, comme sur un vrai serveur : masqué par défaut, jamais supprimé
+            fd.relevance = match vu.id.as_str() {
+                "DEMO-2026-0006" => "unlikely",
+                "DEMO-2026-0007" => "unused",
+                _ => "relevant",
+            }
+            .into();
             fd.ransomware = false;
             fd.epss = epss;
             fd.exposed = exposed;
@@ -737,6 +851,12 @@ fn demo_data(instance: &str) -> (Summary, Vec<Vuln>) {
         urgent,
         exploited,
         dismissed,
+        noise: vulns.iter().flat_map(|v| v.findings.iter()).filter(|f| f.relevance != "relevant").count() as u32,
+        urgent_relevant: vulns
+            .iter()
+            .flat_map(|v| v.findings.iter())
+            .filter(|f| f.relevance == "relevant" && f.priority_level == "urgent")
+            .count() as u32,
     };
     (summary, vulns)
 }
@@ -779,18 +899,29 @@ mod tests {
         assert_eq!(s.nodes.len(), 2);
         assert!(s.counts.critical >= 1);
 
-        let all = c.findings(&FindingFilter::default()).unwrap();
+        let everything = FindingFilter { relevance: "all".into(), ..Default::default() };
+        let all = c.findings(&everything).unwrap();
         assert_eq!(all[0].severity, "CRITICAL");
         assert!(all.windows(2).all(|w| w[0].priority >= w[1].priority));
         assert_eq!(all[0].priority_level, "urgent");
         assert!(s.urgent >= 1 && s.exploited >= 1);
         let kev = c.findings(&FindingFilter { kev_only: true, ..Default::default() }).unwrap();
         assert!(!kev.is_empty() && kev.iter().all(|f| f.kev));
-        let dis = c.findings(&FindingFilter { dismissed: true, ..Default::default() }).unwrap();
+        let dis = c.findings(&FindingFilter { dismissed: true, ..everything.clone() }).unwrap();
         assert_eq!(dis.len() as u32, s.dismissed);
         assert!(dis.iter().all(|f| f.status == "false_positive" || f.status == "postponed"));
         assert!(all.iter().all(|f| f.status == "open" || f.status == "in_progress"));
         assert_eq!(all.len() as u32, s.counts.total());
+        // Par défaut, le bruit est masqué ; il reste consultable
+        let relevant = c.findings(&FindingFilter::default()).unwrap();
+        let noise = c.findings(&FindingFilter { relevance: "noise".into(), ..Default::default() }).unwrap();
+        assert!(!noise.is_empty() && noise.iter().all(|f| f.relevance != "relevant"));
+        assert_eq!(relevant.len() + noise.len(), all.len());
+        // Le plan : des gestes, urgents d'abord, qui corrigent les failles à correctif publié
+        let plan = c.actions().unwrap();
+        assert!(!plan.actions.is_empty() && plan.actions[0].urgent);
+        assert!(plan.fixable > 0 && plan.waiting > 0 && plan.fixable + plan.waiting == plan.open);
+        assert!(plan.actions.iter().all(|a| a.fixes > 0 && a.after + a.fixes == a.before && !a.targets.is_empty()));
         let high = c.findings(&FindingFilter { priority: "haute".into(), ..Default::default() }).unwrap();
         assert!(high.iter().all(|f| priority_rank(&f.priority_level) <= 1));
         let crit = c.findings(&FindingFilter { severity: "CRITICAL".into(), ..Default::default() }).unwrap();

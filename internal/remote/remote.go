@@ -71,6 +71,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/remediation", s.auth(s.remediation))
 	mux.HandleFunc("GET /api/v1/announcements", s.auth(s.announcements))
 	mux.HandleFunc("POST /api/v1/triage", s.auth(s.triage))
+	mux.HandleFunc("GET /api/v1/actions", s.auth(s.actions))
 	mux.HandleFunc("GET /api/v1/settings", s.auth(s.getSettings))
 	mux.HandleFunc("PATCH /api/v1/settings", s.auth(s.patchSettings))
 	mux.HandleFunc("POST /api/v1/settings/test-alert", s.auth(s.testAlert))

@@ -170,6 +170,13 @@ pub fn forget_install() {
     s.save();
 }
 
+/// L'installation est faite : elle n'est plus proposée.
+pub fn mark_install_asked() {
+    let (mut s, _) = Settings::load();
+    s.install_asked = true;
+    s.save();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

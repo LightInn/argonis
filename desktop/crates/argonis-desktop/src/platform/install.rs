@@ -27,7 +27,13 @@ use super::update::{beside, swap};
 /// Le nom du programme une fois installé
 pub const EXE: &str = if cfg!(windows) { "argonis-desktop.exe" } else { "argonis-desktop" };
 /// Le nom du raccourci, dans le menu et sur le bureau
-const LINK: &str = if cfg!(windows) { "Argonis.lnk" } else { "argonis-desktop.desktop" };
+const LINK: &str = if cfg!(windows) {
+    "Argonis.lnk"
+} else if cfg!(target_os = "macos") {
+    "Info.plist"
+} else {
+    "argonis-desktop.desktop"
+};
 /// L'icône du raccourci, posée à côté du programme
 const ICON_PNG: &[u8] = include_bytes!("../../assets/icon/argonis.png");
 
@@ -50,6 +56,16 @@ impl Places {
                 home: dirs_local()?.join("Programs").join("Argonis"),
                 menu: dirs_roaming()?.join("Microsoft").join("Windows").join("Start Menu").join("Programs").join(LINK),
                 desktop: desktop_dir().map(|d| d.join(LINK)),
+            })
+        } else if cfg!(target_os = "macos") {
+            // Une application : `~/Applications/Argonis.app`, que Spotlight et le Launchpad listent.
+            // Le raccourci du menu est son `Info.plist`, qui fait d'un dossier une application ; pas
+            // de raccourci sur le bureau.
+            let app = directories::UserDirs::new()?.home_dir().join("Applications").join("Argonis.app");
+            Some(Places {
+                home: app.join("Contents").join("MacOS"),
+                menu: app.join("Contents").join(LINK),
+                desktop: None,
             })
         } else {
             Some(Places {
@@ -231,6 +247,26 @@ pub fn remove(places: &Places) -> Vec<PathBuf> {
     own_files(places)
 }
 
+/// `argonis-desktop --install` : l'installation sans fenêtre, avec le raccourci du menu. Le code de sortie.
+pub fn install_cli() -> i32 {
+    let (Some(places), Ok(exe)) = (Places::of_this_pc(), std::env::current_exe()) else {
+        eprintln!("installation impossible sur ce système");
+        return 1;
+    };
+    match install(&exe, &places, Choice { menu: true, desktop: false }) {
+        Ok(done) => {
+            crate::common::settings::mark_install_asked();
+            println!("Argonis Desktop installé : {}", done.program.display());
+            done.failed.iter().for_each(|f| eprintln!("raccourci manquant : {f}"));
+            i32::from(!done.failed.is_empty())
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
 /// `argonis-desktop --uninstall`, ce que « Désinstaller » lance dans les paramètres Windows :
 /// Argonis quitte le poste, les réglages et les serveurs appairés restent. Le code de sortie.
 pub fn uninstall() -> i32 {
@@ -391,10 +427,58 @@ mod sys {
     /// Sous Linux, on n'installe pas depuis une image AppImage ni un paquet système : leur
     /// gestionnaire s'en charge.
     pub fn supported() -> bool {
-        std::env::var_os("APPIMAGE").is_none() && std::env::var_os("FLATPAK_ID").is_none() && cfg!(target_os = "linux")
+        cfg!(target_os = "macos")
+            || (std::env::var_os("APPIMAGE").is_none()
+                && std::env::var_os("FLATPAK_ID").is_none()
+                && cfg!(target_os = "linux"))
+    }
+
+    /// Le `Info.plist` de `lnk` fait du dossier `Argonis.app` une application ; son icône est
+    /// convertie du PNG par `sips`. Le programme porte sa propre signature : le dossier n'est pas
+    /// signé, une mise à jour peut donc changer le programme sans casser un sceau.
+    #[cfg(target_os = "macos")]
+    pub fn link(lnk: &Path, target: &Path, icon: &Path) -> Result<(), String> {
+        let contents = lnk.parent().ok_or("dossier de l'application introuvable")?;
+        let resources = contents.join("Resources");
+        std::fs::create_dir_all(&resources).map_err(|e| e.to_string())?;
+        let icns = resources.join("argonis.icns");
+        if !icns.exists() {
+            let _ = std::process::Command::new("sips")
+                .args(["-s", "format", "icns"])
+                .arg(icon)
+                .arg("--out")
+                .arg(&icns)
+                .output();
+        }
+        let version = crate::platform::update::short(crate::common::version::VERSION);
+        let exe = target.file_name().unwrap_or_default().to_string_lossy();
+        let plist = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n<dict>\n\
+             <key>CFBundleName</key><string>Argonis</string>\n\
+             <key>CFBundleDisplayName</key><string>Argonis</string>\n\
+             <key>CFBundleIdentifier</key><string>io.argonis.desktop</string>\n\
+             <key>CFBundleExecutable</key><string>{exe}</string>\n\
+             <key>CFBundleIconFile</key><string>argonis</string>\n\
+             <key>CFBundlePackageType</key><string>APPL</string>\n\
+             <key>CFBundleShortVersionString</key><string>{version}</string>\n\
+             <key>CFBundleVersion</key><string>{version}</string>\n\
+             <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>\n\
+             <key>LSMinimumSystemVersion</key><string>11.0</string>\n\
+             <key>NSHighResolutionCapable</key><true/>\n\
+             </dict>\n</plist>\n"
+        );
+        std::fs::write(lnk, plist).map_err(|e| e.to_string())?;
+        // Un programme téléchargé par un navigateur porte la quarantaine, qui ferait ouvrir l'application par Gatekeeper
+        if let Some(app) = contents.parent() {
+            let _ = std::process::Command::new("xattr").args(["-dr", "com.apple.quarantine"]).arg(app).output();
+        }
+        Ok(())
     }
 
     /// Une entrée `.desktop` vers `target`
+    #[cfg(not(target_os = "macos"))]
     pub fn link(lnk: &Path, target: &Path, icon: &Path) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         let quote = |p: &Path| format!("\"{}\"", p.display().to_string().replace('\\', "\\\\").replace('"', "\\\""));
@@ -415,12 +499,24 @@ mod sys {
         println!("{text}");
     }
 
-    /// Sous Linux, un programme en marche peut supprimer son propre fichier.
+    /// Sous Linux et macOS, un programme en marche peut supprimer son propre fichier. Sous macOS,
+    /// il ne reste ensuite que les dossiers de l'application, vides.
     pub fn remove_after_exit(files: &[PathBuf], home: &Path) {
         for f in files {
             let _ = std::fs::remove_file(f);
         }
         let _ = std::fs::remove_dir(home);
+        if cfg!(target_os = "macos")
+            && let Some(contents) = home.parent()
+        {
+            let resources = contents.join("Resources");
+            let _ = std::fs::remove_file(resources.join("argonis.icns"));
+            let _ = std::fs::remove_dir(&resources);
+            let _ = std::fs::remove_dir(contents);
+            if let Some(app) = contents.parent() {
+                let _ = std::fs::remove_dir(app);
+            }
+        }
     }
 }
 
@@ -508,7 +604,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_bundle_names_the_installed_program() {
+        let (dir, places) = pc("bundle");
+        let downloaded = dir.join("Downloads").join("a");
+        std::fs::write(&downloaded, b"v1").unwrap();
+        let done = install(&downloaded, &places, Choice { menu: true, desktop: false }).unwrap();
+        assert!(done.moved && done.failed.is_empty());
+        let plist = std::fs::read_to_string(&places.menu).unwrap();
+        assert!(plist.contains("<key>CFBundleExecutable</key><string>argonis-desktop</string>"), "{plist}");
+        assert!(places.icon().exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_desktop_entry_names_the_installed_program() {
         let (dir, places) = pc("desktop");

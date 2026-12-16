@@ -93,3 +93,30 @@ func indexOf(s, sub string) int {
 	}
 	return -1
 }
+
+// Final #5 : le nom doit être celui de la ligne modifiée, pas n'importe quel mot du hunk.
+func TestMatchesIgnoresSiblingEntries(t *testing.T) {
+	patch := `@@ -3,8 +3,8 @@
+ images:
+   - name: ghcr.io/org/api
+     newName: ghcr.io/org/api
+-    newTag: 1.4.0
++    newTag: 1.5.0
+   - name: ghcr.io/org/worker
+     newName: ghcr.io/org/worker
+     newTag: 1.4.0`
+	c := ParsePatch("k.yaml", patch)
+	if len(c) != 1 {
+		t.Fatalf("%+v", c)
+	}
+	api := Dep{Kind: KindImage, Name: "ghcr.io/org/api", Current: "1.4.0", File: "k.yaml"}
+	worker := Dep{Kind: KindImage, Name: "ghcr.io/org/worker", Current: "1.4.0", File: "k.yaml"}
+	if !Matches(c[0], api) || Matches(c[0], worker) {
+		t.Errorf("api doit correspondre, pas worker : %+v", c[0])
+	}
+	app := Dep{Kind: KindImage, Name: "app", Current: "1.4.0", File: "k.yaml"}
+	c2 := ParsePatch("k.yaml", "@@ -1,3 +1,3 @@\n apiVersion: v1\n-  version: 1.4.0\n+  version: 1.5.0")
+	if len(c2) > 0 && Matches(c2[0], app) {
+		t.Error("« app » ne doit pas correspondre à apiVersion")
+	}
+}

@@ -33,6 +33,7 @@ type settingsData struct {
 	Error    string
 	Test     settings.TestResult
 	ConnTest store.ConnectorTest
+	PRSync   settings.PRSync
 	Impacts  []impact.Tag
 
 	// Cluster
@@ -75,6 +76,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 		d.Test = settings.LastTest(ctx, s.Store)
 	case settings.GroupConnectors:
 		d.ConnTest = settings.LastConnectorTest(ctx, s.Store)
+		d.PRSync = settings.LastPRSync(ctx, s.Store)
 		d.Feeds, err = s.Store.Feeds(ctx)
 	case "cluster":
 		if d.Nodes, err = s.Store.Nodes(ctx); err == nil {

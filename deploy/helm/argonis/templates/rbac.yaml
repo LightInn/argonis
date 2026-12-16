@@ -18,6 +18,10 @@ rules:
   - apiGroups: [""]
     resources: [pods, services]
     verbs: [get, list]
+  # Flux, Argo CD et Helm posent leurs labels sur la charge de travail, pas sur le pod.
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [list]
 {{- if .Values.rbac.readPullSecrets }}
   - apiGroups: [""]
     resources: [secrets]

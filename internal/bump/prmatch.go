@@ -15,11 +15,6 @@ func ParsePatch(file, patch string) []Change {
 		if len(hunk) == 0 {
 			return
 		}
-		var ctx []string
-		for _, l := range hunk {
-			ctx = append(ctx, l[1:])
-		}
-		context := strings.Join(ctx, "\n")
 		for i := 0; i < len(hunk); {
 			if hunk[i][0] != '-' {
 				i++
@@ -32,10 +27,11 @@ func ParsePatch(file, patch string) []Change {
 			for ; i < len(hunk) && hunk[i][0] == '+'; i++ {
 				plus = append(plus, hunk[i][1:])
 			}
+			start := i - len(plus) - len(minus)
 			for k := 0; k < len(minus) && k < len(plus); k++ {
 				o, n := versionOf(minus[k]), versionOf(plus[k])
 				if o != "" && n != "" && o != n {
-					out = append(out, Change{File: file, Old: o, New: n, Context: context})
+					out = append(out, Change{File: file, Old: o, New: n, Context: blockContext(hunk, start+k)})
 				}
 			}
 		}
@@ -83,7 +79,55 @@ func Matches(c Change, d Dep) bool {
 	if c.File != d.File || strings.Trim(c.Old, `"'`) != strings.Trim(d.Current, `"'`) {
 		return false
 	}
-	name := strings.ToLower(d.Name)
-	short := name[strings.LastIndex(name, "/")+1:]
-	return short != "" && strings.Contains(strings.ToLower(c.Context), short)
+	short := strings.ToLower(d.Name)
+	short = short[strings.LastIndex(short, "/")+1:]
+	n := nameIn(c.Context)
+	return short != "" && n == short
+}
+
+// nameKeys : les clés qui nomment ce que la ligne de version modifie.
+var nameKeys = map[string]bool{"name": true, "repository": true, "chart": true, "image": true, "source": true}
+
+// blockContext : du plus proche nom (clé name, repository, chart, image, source) au-dessus de la
+// ligne modifiée, jusqu'à cette ligne (sans les lignes ajoutées). Vide si aucun nom : jamais
+// de correspondance au hasard avec un mot du voisinage.
+func blockContext(hunk []string, at int) string {
+	var lines []string
+	for i := at; i >= 0; i-- {
+		if hunk[i][0] == '+' {
+			continue
+		}
+		lines = append([]string{hunk[i][1:]}, lines...)
+		if nameKeys[keyOf(hunk[i][1:])] {
+			return strings.Join(lines, "\n")
+		}
+	}
+	return ""
+}
+
+func keyOf(line string) string {
+	line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- "))
+	i := strings.IndexAny(line, ":=")
+	if i < 0 {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(line[:i]))
+}
+
+// nameIn : le nom porté par la première ligne du contexte, réduit à son dernier segment.
+func nameIn(context string) string {
+	first, _, _ := strings.Cut(context, "\n")
+	i := strings.IndexAny(first, ":=")
+	if i < 0 {
+		return ""
+	}
+	v := strings.Trim(strings.TrimSpace(first[i+1:]), `"'`)
+	v = strings.TrimPrefix(v, "oci://")
+	if j := strings.Index(v, "@"); j > 0 {
+		v = v[:j]
+	}
+	if j := strings.LastIndex(v, ":"); j > strings.LastIndex(v, "/") && j >= 0 {
+		v = v[:j]
+	}
+	return strings.ToLower(v[strings.LastIndex(v, "/")+1:])
 }

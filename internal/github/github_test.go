@@ -150,3 +150,33 @@ func TestCheck(t *testing.T) {
 		t.Fatalf("%q %v", msg, err)
 	}
 }
+
+// Final #7 : les PR ouvertes sont demandées à part, paginées, et ne sont pas noyées par les fusionnées.
+func TestPRsOpenQueryIsPaginatedAndSeparate(t *testing.T) {
+	var states []string
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query     string
+			Variables map[string]any
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		st := fmt.Sprint(body.Variables["s"])
+		after := fmt.Sprint(body.Variables["a"])
+		states = append(states, st+"/"+after)
+		node := func(n int) string {
+			return fmt.Sprintf(`{"number":%d,"title":"t","url":"u","headRefName":"renovate/x","isDraft":false,"merged":false,"mergedAt":null,"updatedAt":"2026-12-16T10:00:00Z","mergeable":"MERGEABLE","author":{"login":"renovate"},"commits":{"nodes":[]}}`, n)
+		}
+		switch {
+		case st == "[OPEN]" && after == "<nil>":
+			fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[%s]}}}}`, node(1))
+		case st == "[OPEN]":
+			fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}`, node(2))
+		default:
+			fmt.Fprint(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`)
+		}
+	})
+	prs, err := c.PRs(context.Background(), "o", "r")
+	if err != nil || len(prs) != 2 {
+		t.Fatalf("%v %+v states=%v", err, prs, states)
+	}
+}

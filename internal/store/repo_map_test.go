@@ -91,3 +91,24 @@ func TestBumpKeepsOwnerAndNamespace(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// Final #2 : une seule candidate n'est pas rattachée sans vérification.
+func TestDeclaredForSingleCandidateStillFiltered(t *testing.T) {
+	rules := ParseRepoMap("fluxcd:apps/prod/=*prod*")
+	staging := &Finding{TargetID: "staging-pg", TargetName: "staging-pg"}
+	got, _ := declaredFor(staging, []Bump{decl("fluxcd", "apps/prod/pg.yaml", "", "")}, rules)
+	if len(got) != 0 {
+		t.Errorf("la règle exclut la cible staging : %+v", got)
+	}
+	compose := &Finding{Deploy: &report.Deploy{Manager: report.ManagerCompose}}
+	if got, _ := declaredFor(compose, []Bump{decl("infra", "flux/x.yaml", "", "")}, nil); len(got) != 0 {
+		t.Errorf("une cible docker compose n'est pas déclarée dans un dépôt Flux : %+v", got)
+	}
+	flux := &Finding{Deploy: &report.Deploy{Manager: report.ManagerFluxHelm, Release: "redis", Namespace: "db"}}
+	if got, _ := declaredFor(flux, []Bump{decl("infra", "flux/x.yaml", "autre", "db")}, nil); len(got) != 0 {
+		t.Errorf("release Flux connue et différente : %+v", got)
+	}
+	if got, _ := declaredFor(flux, []Bump{decl("infra", "flux/x.yaml", "redis", "db")}, nil); len(got) != 1 {
+		t.Errorf("même release : %+v", got)
+	}
+}

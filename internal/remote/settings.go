@@ -29,7 +29,9 @@ type SettingsView struct {
 	TestAlert settings.TestResult `json:"test_alert"`
 	// ConnectorTest : le dernier test du connecteur de dépôts (ajouté en v0.7).
 	ConnectorTest store.ConnectorTest `json:"connector_test"`
-	Update        UpdateInfo          `json:"update"`
+	// PRSync : date et erreur éventuelle de la dernière lecture des PR de Renovate (ajouté en v0.7).
+	PRSync settings.PRSync `json:"pr_sync"`
+	Update UpdateInfo      `json:"update"`
 }
 
 func (s *Server) settingsView(ctx context.Context) (SettingsView, error) {
@@ -37,7 +39,7 @@ func (s *Server) settingsView(ctx context.Context) (SettingsView, error) {
 	if err != nil {
 		return SettingsView{}, err
 	}
-	v := SettingsView{Groups: settings.Groups, Fields: cur, TestAlert: settings.LastTest(ctx, s.Store), ConnectorTest: settings.LastConnectorTest(ctx, s.Store)}
+	v := SettingsView{Groups: settings.Groups, Fields: cur, TestAlert: settings.LastTest(ctx, s.Store), ConnectorTest: settings.LastConnectorTest(ctx, s.Store), PRSync: settings.LastPRSync(ctx, s.Store)}
 	v.Update, err = s.updateInfo(ctx)
 	return v, err
 }

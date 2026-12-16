@@ -98,7 +98,8 @@ func (b *Bumper) SyncPRs(ctx context.Context) error {
 	for _, r := range repos {
 		keep = append(keep, r.Name)
 	}
-	if b.snapshot().Repos != nil {
+	// Un groupe illisible (GitHub coupé, jeton refusé) ne doit rien effacer : on garde l'ancien état.
+	if b.snapshot().Repos != nil && len(warns) == 0 {
 		b.purge(ctx, keep)
 	}
 	gh := b.gh()

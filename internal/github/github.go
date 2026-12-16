@@ -147,70 +147,114 @@ func (c *Client) OrgRepos(ctx context.Context, org string) ([]string, error) {
 	return out, nil
 }
 
-const prQuery = `query($o:String!,$r:String!){repository(owner:$o,name:$r){pullRequests(states:[OPEN,MERGED],first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url headRefName isDraft merged mergedAt updatedAt mergeable author{login} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}`
+const prQuery = `query($o:String!,$r:String!,$s:[PullRequestState!]!,$a:String,$n:Int!){repository(owner:$o,name:$r){pullRequests(states:$s,first:$n,after:$a,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number title url headRefName isDraft merged mergedAt updatedAt mergeable author{login} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}`
 
-// PRs rend les PR ouvertes et celles fusionnées depuis moins de MergedKeep, en une requête.
+type prNode struct {
+	Number    int       `json:"number"`
+	Title     string    `json:"title"`
+	URL       string    `json:"url"`
+	Branch    string    `json:"headRefName"`
+	IsDraft   bool      `json:"isDraft"`
+	Merged    bool      `json:"merged"`
+	MergedAt  time.Time `json:"mergedAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	Mergeable string    `json:"mergeable"`
+	Author    *struct{ Login string }
+	Commits   struct {
+		Nodes []struct {
+			Commit struct {
+				Rollup *struct{ State string } `json:"statusCheckRollup"`
+			}
+		}
+	}
+}
+
+// PRs rend les PR ouvertes (toutes, par pages : une PR peu touchée ne sort jamais d'une fenêtre
+// noyée de PR fusionnées) et celles fusionnées depuis moins de MergedKeep. Deux familles de
+// requêtes de liste par dépôt, bornées.
 func (c *Client) PRs(ctx context.Context, owner, repo string) ([]PR, error) {
-	body, _ := json.Marshal(map[string]any{"query": prQuery, "variables": map[string]string{"o": owner, "r": repo}})
+	var out []PR
+	seen := map[int]bool{}
+	for _, q := range []struct {
+		state string
+		n     int
+		pages int
+	}{{"OPEN", 100, 10}, {"MERGED", 30, 1}} {
+		var after any
+		for page := 0; page < q.pages; page++ {
+			nodes, next, err := c.prPage(ctx, owner, repo, q.state, q.n, after)
+			if err != nil {
+				return nil, err
+			}
+			for _, n := range nodes {
+				if seen[n.Number] || (n.Merged && time.Since(n.MergedAt) > MergedKeep) {
+					continue
+				}
+				seen[n.Number] = true
+				out = append(out, c.prOf(n))
+			}
+			if next == "" {
+				break
+			}
+			after = next
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) prPage(ctx context.Context, owner, repo, state string, n int, after any) ([]prNode, string, error) {
+	vars := map[string]any{"o": owner, "r": repo, "s": []string{state}, "n": n}
+	if after != nil {
+		vars["a"] = after
+	}
+	body, _ := json.Marshal(map[string]any{"query": prQuery, "variables": vars})
 	var resp struct {
 		Data struct {
 			Repository *struct {
 				PullRequests struct {
-					Nodes []struct {
-						Number    int       `json:"number"`
-						Title     string    `json:"title"`
-						URL       string    `json:"url"`
-						Branch    string    `json:"headRefName"`
-						IsDraft   bool      `json:"isDraft"`
-						Merged    bool      `json:"merged"`
-						MergedAt  time.Time `json:"mergedAt"`
-						UpdatedAt time.Time `json:"updatedAt"`
-						Mergeable string    `json:"mergeable"`
-						Author    *struct{ Login string }
-						Commits   struct {
-							Nodes []struct {
-								Commit struct {
-									Rollup *struct{ State string } `json:"statusCheckRollup"`
-								}
-							}
-						}
-					}
+					PageInfo struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
+					Nodes []prNode `json:"nodes"`
 				}
 			}
 		}
 		Errors []struct{ Message string }
 	}
 	if err := c.do(ctx, "POST", "/graphql", body, &resp); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if len(resp.Errors) > 0 {
-		return nil, &APIError{Message: "GitHub : " + c.redact(resp.Errors[0].Message)}
+		return nil, "", &APIError{Message: "GitHub : " + c.redact(resp.Errors[0].Message)}
 	}
 	if resp.Data.Repository == nil {
-		return nil, &APIError{Status: 404, Message: "dépôt introuvable ou jeton sans accès (404)"}
+		return nil, "", &APIError{Status: 404, Message: "dépôt introuvable ou jeton sans accès (404)"}
 	}
-	var out []PR
-	for _, n := range resp.Data.Repository.PullRequests.Nodes {
-		if n.Merged && time.Since(n.MergedAt) > MergedKeep {
-			continue
-		}
-		p := PR{Number: n.Number, Title: n.Title, URL: n.URL, Branch: n.Branch, Draft: n.IsDraft, Merged: n.Merged,
-			Conflict: n.Mergeable == "CONFLICTING", UpdatedAt: n.UpdatedAt, MergedAt: n.MergedAt}
-		if n.Author != nil {
-			p.Author = n.Author.Login
-		}
-		if len(n.Commits.Nodes) > 0 && n.Commits.Nodes[0].Commit.Rollup != nil {
-			p.CI = strings.ToLower(n.Commits.Nodes[0].Commit.Rollup.State)
-			switch p.CI {
-			case "error", "failure":
-				p.CI = "failure"
-			case "expected", "pending":
-				p.CI = "pending"
-			}
-		}
-		out = append(out, p)
+	pr := resp.Data.Repository.PullRequests
+	next := ""
+	if pr.PageInfo.HasNextPage {
+		next = pr.PageInfo.EndCursor
 	}
-	return out, nil
+	return pr.Nodes, next, nil
+}
+
+func (c *Client) prOf(n prNode) PR {
+	p := PR{Number: n.Number, Title: n.Title, URL: n.URL, Branch: n.Branch, Draft: n.IsDraft, Merged: n.Merged,
+		Conflict: n.Mergeable == "CONFLICTING", UpdatedAt: n.UpdatedAt, MergedAt: n.MergedAt}
+	if n.Author != nil {
+		p.Author = n.Author.Login
+	}
+	if len(n.Commits.Nodes) > 0 && n.Commits.Nodes[0].Commit.Rollup != nil {
+		p.CI = strings.ToLower(n.Commits.Nodes[0].Commit.Rollup.State)
+		switch p.CI {
+		case "error", "failure":
+			p.CI = "failure"
+		case "expected", "pending":
+			p.CI = "pending"
+		}
+	}
+	return p
 }
 
 // PRFiles liste les fichiers d'une PR (et leur patch).

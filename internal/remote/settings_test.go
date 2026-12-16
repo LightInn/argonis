@@ -191,3 +191,16 @@ func TestSettingsAPINeverExposesGitHubToken(t *testing.T) {
 		}
 	}
 }
+
+// Final #6 : l'échec de synchronisation des PR est visible dans l'API.
+func TestSettingsAPIShowsPRSyncStatus(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	_ = e.st.SetMeta(ctx, store.MetaPRMessage, "infra : jeton refusé par GitHub (401) : absent, expiré ou révoqué")
+	_ = e.st.SetMeta(ctx, store.MetaPRSyncedAt, "2026-12-16T10:00:00Z")
+	_, out := e.call("GET", "/api/v1/settings", e.session(), nil)
+	ps, ok := out["pr_sync"].(map[string]any)
+	if !ok || !strings.Contains(ps["message"].(string), "jeton refusé") || ps["at"] == "" {
+		t.Fatalf("pr_sync : %v", out["pr_sync"])
+	}
+}

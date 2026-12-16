@@ -155,3 +155,16 @@ func LastConnectorTest(ctx context.Context, st *store.Store) store.ConnectorTest
 	}
 	return r
 }
+
+// PRSync : l'état de la dernière lecture des PR de Renovate (message vide : tout va bien).
+type PRSync struct {
+	At      string `json:"at"`
+	Message string `json:"message"`
+}
+
+// LastPRSync lit la date et le message de la dernière synchronisation des PR.
+func LastPRSync(ctx context.Context, st *store.Store) PRSync {
+	at, _ := st.Meta(ctx, store.MetaPRSyncedAt)
+	msg, _ := st.Meta(ctx, store.MetaPRMessage)
+	return PRSync{At: at, Message: msg}
+}

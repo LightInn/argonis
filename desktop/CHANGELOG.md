@@ -8,6 +8,14 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
+
+### Changed
+
+### Fixed
+
+## [0.1.0] - 2026-12-16
+
+### Added
 - **Projets :** chaque cluster Argonis appairé est un projet que l'on peut renommer. La page « Projets » (touche 3) montre l'état de chacun (critiques, hautes, urgences, dernière analyse) sans l'ouvrir ; les projets non ouverts se mettent à jour en arrière-plan.
 - **Application :** thème sombre « Atlas » (polices Geist) : surfaces plates et nettes, graphiques en *metasquares*, des carrés aux angles vifs qui fusionnent par un pont tramé quand ils ont quelque chose en commun. Pas de barre latérale : trois onglets en haut (Vue d'ensemble, Failles, Projets ; touches 1, 2, 3), palette de commandes (Ctrl+K), notifications et animations (réductibles dans les réglages). Le thème est décrit dans `docs/theme-atlas.md`.
 - **Vue d'ensemble :** un paysage de nuit en pixel art, avec une lanterne par faille critique (désactivable dans les réglages), et la carte des cibles : une île par machine, une case par cible de la couleur de sa pire faille, parcourable aux flèches.
@@ -26,4 +34,5 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ### Fixed
 - **Application :** les réglages sont écrits d'un bloc et survivent à un fichier abîmé ; un plantage laisse `crash.log` dans le dossier de configuration.
 
-[Unreleased]: https://github.com/LightInn/argonis/commits/main/desktop
+[Unreleased]: https://github.com/LightInn/argonis/compare/desktop-v0.1.0...HEAD
+[0.1.0]: https://github.com/LightInn/argonis/releases/tag/desktop-v0.1.0

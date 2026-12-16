@@ -50,6 +50,9 @@ func TestLocalReader(t *testing.T) {
 	if fi, _ := r.Stat(ctx, "/etc"); !fi.IsDir {
 		t.Fatal("/etc doit être un dossier")
 	}
+	if _, err := r.Read(ctx, "/etc", 10); !errors.Is(err, ErrIsDir) {
+		t.Fatalf("lecture d'un dossier : err = %v", err)
+	}
 	if _, err := r.Read(ctx, "../x", 10); !errors.Is(err, ErrNotExist) {
 		t.Fatalf("remontée hors de la racine : err = %v", err)
 	}

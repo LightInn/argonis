@@ -15,6 +15,8 @@ import (
 	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/settings"
+	"github.com/LightInn/argonis/internal/store"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 )
@@ -179,6 +181,22 @@ func repoDir(arg string) string {
 	if err != nil {
 		return arg
 	}
+	// Les dépôts ajoutés depuis le dashboard, l'application desktop ou le MCP sont dans les
+	// réglages de la base, pas dans l'environnement.
+	if st, err := store.Open(cfg.DBPath); err == nil {
+		defer st.Close()
+		if stored, err := settings.Load(context.Background(), st); err == nil {
+			if eff, err := settings.Effective(cfg, stored); err == nil {
+				cfg = eff
+			}
+		}
+	}
+	return repoDirIn(arg, cfg)
+}
+
+// repoDirIn : le dossier du dépôt « arg » parmi ceux de la configuration. Un dépôt d'un
+// groupe github:org/* n'est pas listé : on retrouve son clone par son nom.
+func repoDirIn(arg string, cfg config.Config) string {
 	repos, err := collector.ParseBumpRepos(cfg.BumpRepos)
 	if err != nil {
 		return arg
@@ -192,5 +210,13 @@ func repoDir(arg string) string {
 		}
 		return filepath.Join(cfg.BumpDir, collector.SafeName(r.Name))
 	}
+	if clone := filepath.Join(cfg.BumpDir, collector.SafeName(arg)); isDir(clone) {
+		return clone
+	}
 	return arg
+}
+
+func isDir(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
 }

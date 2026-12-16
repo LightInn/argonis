@@ -94,6 +94,7 @@ Tout appareil appairé et connecté peut lire et modifier les réglages du serve
 `PATCH /api/v1/settings` `{set:{clé:valeur}, clear:[clé], append:{clé:valeur}, drop:{clé:[index]}}` : tout est validé avant d'enregistrer quoi que ce soit ; la réponse est celle du GET. `set` remplace, `clear` revient à la valeur du serveur, `append` ajoute une destination d'alerte (`alerts.webhooks`), `drop` en retire par `index`. Erreur 400 `invalid_request` avec le motif en français. Le collecteur applique les changements sous 10 secondes, sans redémarrage.
 
 `POST /api/v1/settings/test-alert` → 202 : demande un message d'essai à toutes les destinations ; le résultat se lit dans `test_alert`.
+`POST /api/v1/settings/test-connector` → 202 : demande au collecteur de tester les dépôts connectés (`connectors.repos`, jeton `connectors.github_token`) ; le résultat se lit dans `connector_test` de `GET /api/v1/settings` : `{at, ok, message, repos[{name, ok, message}], prs, pending}` (`pending` : un test attend le collecteur ; `prs` : PR de Renovate vues). Les réglages `connectors.repos` (une ligne `nom=url@branche` ou `github:organisation/*`), `connectors.repo_map` (`dépôt:préfixe=motif`), `connectors.pr_interval` et `connectors.github_token` (secret : jamais renvoyé, seulement `set`) suivent le format générique des champs.
 
 `POST /api/v1/update` → 202 : installe la dernière version et redémarre le service. 409 `up_to_date` ou `update_running` sinon.
 

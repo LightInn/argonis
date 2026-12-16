@@ -1,8 +1,15 @@
 package main
 
 import (
+	"context"
 	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/LightInn/argonis/internal/collector"
+	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/settings"
+	"github.com/LightInn/argonis/internal/store"
 )
 
 func TestIsLoopback(t *testing.T) {
@@ -29,5 +36,38 @@ func TestLoadEnvFile(t *testing.T) {
 	loadEnvFile(p)
 	if os.Getenv("ARGONIS_T1") != "un" || os.Getenv("ARGONIS_T2") != "deux" || os.Getenv("ARGONIS_T3") != "déjà" {
 		t.Fatal(os.Getenv("ARGONIS_T1"), os.Getenv("ARGONIS_T2"), os.Getenv("ARGONIS_T3"))
+	}
+}
+
+// Un dépôt connecté seulement par les réglages (dashboard, desktop, MCP) est retrouvé par
+// « argonis bump », sans passer par ARGONIS_BUMP_REPOS.
+func TestBumpApplyReadsEffectiveSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ARGONIS_DB", filepath.Join(dir, "a.db"))
+	t.Setenv("ARGONIS_BUMP_DIR", filepath.Join(dir, "repos"))
+	t.Setenv("ARGONIS_BUMP_REPOS", "")
+	st, err := store.Open(filepath.Join(dir, "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := config.FromEnv()
+	if _, err := settings.Save(context.Background(), st, cfg, settings.Change{Set: map[string]string{"connectors.repos": "infra=https://github.com/o/infra.git"}}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	want := filepath.Join(dir, "repos", collector.SafeName("infra"))
+	if got := repoDir("infra"); got != want {
+		t.Errorf("repoDir = %q, attendu %q", got, want)
+	}
+	// Un dépôt d'un groupe github:org/* : on retrouve son clone s'il existe.
+	clone := filepath.Join(dir, "repos", collector.SafeName("calebasse"))
+	if err := os.MkdirAll(clone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := repoDir("calebasse"); got != clone {
+		t.Errorf("clone d'un groupe : %q", got)
+	}
+	if got := repoDir("inconnu"); got != "inconnu" {
+		t.Errorf("inconnu : %q", got)
 	}
 }

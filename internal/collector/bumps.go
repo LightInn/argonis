@@ -84,6 +84,7 @@ type Bumper struct {
 	mu       sync.Mutex
 	cfg      BumperConfig
 	prBusy   atomic.Bool
+	testBusy atomic.Bool
 	expanded map[string]expansion
 }
 
@@ -145,6 +146,9 @@ func (b *Bumper) Loop(ctx context.Context) {
 				slog.Warn("surveillance des versions", "erreur", err)
 			}
 			lastBump = time.Now()
+		}
+		if b.testBusy.CompareAndSwap(false, true) {
+			go func() { defer b.testBusy.Store(false); b.testTick(ctx) }()
 		}
 		if req != "" || (cfg.PREvery > 0 && time.Since(lastPR) >= cfg.PREvery) {
 			b.startPRSync(ctx)

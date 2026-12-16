@@ -32,6 +32,7 @@ type settingsData struct {
 	Message  string // enregistrement réussi
 	Error    string
 	Test     settings.TestResult
+	ConnTest store.ConnectorTest
 	Impacts  []impact.Tag
 
 	// Cluster
@@ -73,6 +74,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 	case settings.GroupAlerts:
 		d.Test = settings.LastTest(ctx, s.Store)
 	case settings.GroupConnectors:
+		d.ConnTest = settings.LastConnectorTest(ctx, s.Store)
 		d.Feeds, err = s.Store.Feeds(ctx)
 	case "cluster":
 		if d.Nodes, err = s.Store.Nodes(ctx); err == nil {
@@ -184,6 +186,18 @@ func (s *Server) webhookAction(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// connectorTest demande au collecteur de tester les dépôts connectés.
+func (s *Server) connectorTest(w http.ResponseWriter, r *http.Request) {
+	if !guard(w, r) {
+		return
+	}
+	if err := settings.RequestConnectorTest(r.Context(), s.Store); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.settingsPanel(w, r, settings.GroupConnectors, "Test du connecteur demandé : le collecteur le lance sous 10 secondes.", nil)
 }
 
 type errString string

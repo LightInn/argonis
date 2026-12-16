@@ -23,6 +23,7 @@ type fakeGH struct {
 	delay    time.Duration
 	gql, fil atomic.Int32
 	orgs     string
+	repoCode map[string]int // /repos/o/n → code HTTP (404…) ; absent : 200
 }
 
 func prNode(n int, author, branch string, updated time.Time) string {
@@ -48,6 +49,12 @@ func (f *fakeGH) start(t *testing.T) *httptest.Server {
 			fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"nodes":[%s]}}}}`, prs)
 		case strings.HasPrefix(r.URL.Path, "/orgs/"):
 			fmt.Fprint(w, orgs)
+		case strings.Count(r.URL.Path, "/") == 3 && strings.HasPrefix(r.URL.Path, "/repos/"):
+			if c := f.repoCode[strings.TrimPrefix(r.URL.Path, "/repos/")]; c != 0 {
+				http.Error(w, `{"message":"Not Found"}`, c)
+				return
+			}
+			fmt.Fprintf(w, `{"full_name":%q,"default_branch":"main"}`, strings.TrimPrefix(r.URL.Path, "/repos/"))
 		case strings.Contains(r.URL.Path, "/files"):
 			f.fil.Add(1)
 			parts := strings.Split(r.URL.Path, "/")

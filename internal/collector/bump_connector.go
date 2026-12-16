@@ -1,0 +1,86 @@
+package collector
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// testTick exécute le test du connecteur quand le dashboard ou l'API le demande. Le test passe
+// par le réseau : il tourne à part, sans retarder la boucle (et la demande est consommée d'abord).
+func (b *Bumper) testTick(ctx context.Context) {
+	req, err := b.Store.TakeMeta(ctx, store.MetaConnTest)
+	if err != nil || req == "" {
+		return
+	}
+	res := b.TestConnector(ctx)
+	if raw, err := json.Marshal(res); err == nil {
+		_ = b.Store.SetMeta(ctx, store.MetaConnTestRes, string(raw))
+	}
+}
+
+// TestConnector vérifie chaque dépôt (lisible avec ce jeton), compte les PR de Renovate vues
+// et dit pourquoi un dépôt échoue. Les messages viennent du client GitHub : sans le jeton.
+func (b *Bumper) TestConnector(ctx context.Context) store.ConnectorTest {
+	res := store.ConnectorTest{At: time.Now().UTC(), Repos: []store.ConnectorRepo{}}
+	repos, warns := b.repos(ctx)
+	if len(repos) == 0 && len(warns) == 0 {
+		res.Message = "aucun dépôt configuré : ajoutez-en dans les réglages (« Dépôts d'infrastructure »)"
+		return res
+	}
+	gh := b.gh()
+	ok := len(warns) == 0
+	for _, r := range repos {
+		cr := store.ConnectorRepo{Name: r.Name}
+		m := githubSlug.FindStringSubmatch(r.URL)
+		switch {
+		case r.Path != "":
+			if st, err := os.Stat(r.Path); err != nil || !st.IsDir() {
+				cr.Message = "dossier introuvable : " + r.Path
+			} else {
+				cr.OK, cr.Message = true, "dossier local lisible"
+			}
+		case m == nil:
+			cr.OK, cr.Message = true, "dépôt hors GitHub : cloné, sans suivi des PR"
+		default:
+			msg, err := gh.Check(ctx, m[1], m[2])
+			if err != nil {
+				cr.Message = err.Error()
+				break
+			}
+			cr.OK, cr.Message = true, msg
+			if prs, err := gh.PRs(ctx, m[1], m[2]); err != nil {
+				cr.OK, cr.Message = false, "dépôt lisible mais PR illisibles : "+err.Error()
+			} else {
+				n := 0
+				for _, p := range prs {
+					if isRenovate(p) {
+						n++
+					}
+				}
+				res.PRs += n
+				cr.Message += fmt.Sprintf(", %d PR de Renovate", n)
+			}
+		}
+		ok = ok && cr.OK
+		res.Repos = append(res.Repos, cr)
+	}
+	res.OK = ok
+	switch {
+	case len(warns) > 0:
+		res.Message = strings.Join(warns, " ; ")
+	case ok:
+		res.Message = fmt.Sprintf("%d dépôt(s) lisible(s), %d PR de Renovate", len(repos), res.PRs)
+	default:
+		res.Message = "au moins un dépôt n'est pas lisible"
+	}
+	if b.snapshot().Token == "" {
+		res.Message += " (aucun jeton : dépôts publics seulement)"
+	}
+	return res
+}

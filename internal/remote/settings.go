@@ -27,7 +27,9 @@ type SettingsView struct {
 	Groups    []settings.Group    `json:"groups"`
 	Fields    []settings.Current  `json:"fields"`
 	TestAlert settings.TestResult `json:"test_alert"`
-	Update    UpdateInfo          `json:"update"`
+	// ConnectorTest : le dernier test du connecteur de dépôts (ajouté en v0.7).
+	ConnectorTest store.ConnectorTest `json:"connector_test"`
+	Update        UpdateInfo          `json:"update"`
 }
 
 func (s *Server) settingsView(ctx context.Context) (SettingsView, error) {
@@ -35,7 +37,7 @@ func (s *Server) settingsView(ctx context.Context) (SettingsView, error) {
 	if err != nil {
 		return SettingsView{}, err
 	}
-	v := SettingsView{Groups: settings.Groups, Fields: cur, TestAlert: settings.LastTest(ctx, s.Store)}
+	v := SettingsView{Groups: settings.Groups, Fields: cur, TestAlert: settings.LastTest(ctx, s.Store), ConnectorTest: settings.LastConnectorTest(ctx, s.Store)}
 	v.Update, err = s.updateInfo(ctx)
 	return v, err
 }
@@ -90,6 +92,14 @@ func (s *Server) patchSettings(ctx context.Context, w http.ResponseWriter, r *ht
 
 func (s *Server) testAlert(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
 	if err := settings.RequestTest(ctx, s.Store); err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]bool{"requested": true})
+}
+
+func (s *Server) testConnector(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
+	if err := settings.RequestConnectorTest(ctx, s.Store); err != nil {
 		s.internal(w, err)
 		return
 	}

@@ -111,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /parametres/panel", s.settingsPanelGet)
 	mux.HandleFunc("POST /parametres", s.saveSettings)
 	mux.HandleFunc("POST /parametres/destinations/{action}", s.webhookAction)
+	mux.HandleFunc("POST /parametres/connecteur/test", s.connectorTest)
 	mux.HandleFunc("GET /findings", s.findings)
 	mux.HandleFunc("GET /status", s.status)
 	mux.HandleFunc("POST /scan", s.requestScan)

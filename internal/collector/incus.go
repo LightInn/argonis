@@ -179,3 +179,30 @@ func openK3s(in incus.Instance, kc incus.Kubeconfig) (Runtime, error) {
 	}
 	return cl, nil
 }
+
+// IntrusionTargets rend les instances démarrées, lisibles par l'API de fichiers d'Incus, pour
+// les contrôles d'intrusion. Une instance arrêtée n'est pas contrôlée.
+func (s *IncusSource) IntrusionTargets(ctx context.Context, host string) ([]IntrusionTarget, []string, error) {
+	files, ok := s.API.(IncusFiles)
+	if !ok {
+		return nil, nil, errors.New("Incus : lecture de fichiers indisponible pour les contrôles d'intrusion")
+	}
+	instances, err := s.API.Instances(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("Incus : %w", err)
+	}
+	var out []IntrusionTarget
+	var warns []string
+	for _, in := range instances {
+		if !in.Running() {
+			continue
+		}
+		node := NodeFor(host, in)
+		if !ingest.ValidNodeName(node) {
+			warns = append(warns, fmt.Sprintf("Incus : nom d'instance %q inutilisable", in.Name))
+			continue
+		}
+		out = append(out, IntrusionTarget{Node: node, Reader: IncusReader{API: files, In: in}})
+	}
+	return out, warns, nil
+}

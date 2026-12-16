@@ -2,12 +2,15 @@ package collector
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,6 +112,14 @@ func (b *Bumper) Apply(c BumperConfig) {
 		_ = b.Store.SetMeta(context.Background(), store.MetaRepoMap, c.RepoMap)
 		b.Store.TouchData(context.Background()) // les actions déjà calculées changent
 	}
+	// Une liste de dépôts nouvelle ou modifiée se scanne tout de suite, sans attendre le prochain
+	// passage (jusqu'à 24 h) : sinon les fichiers et les PR des actions manquent entre-temps.
+	if sig := repoSig(c.Repos); sig != "" {
+		if old, _ := b.Store.Meta(context.Background(), store.MetaRepoSig); old != sig {
+			_ = b.Store.SetMeta(context.Background(), store.MetaRepoSig, sig)
+			_ = b.Store.SetMeta(context.Background(), store.MetaBumpRequest, time.Now().UTC().Format(time.RFC3339))
+		}
+	}
 	var keep []string
 	for _, r := range c.Repos {
 		if r.Group != "" {
@@ -117,6 +128,21 @@ func (b *Bumper) Apply(c BumperConfig) {
 		keep = append(keep, r.Name)
 	}
 	b.purge(context.Background(), keep)
+}
+
+// repoSig résume la liste des dépôts (vide s'il n'y en a pas) ; un condensat, car une adresse
+// fournie par l'environnement pourrait porter des identifiants.
+func repoSig(repos []BumpRepo) string {
+	if len(repos) == 0 {
+		return ""
+	}
+	lines := make([]string, len(repos))
+	for i, r := range repos {
+		lines[i] = strings.Join([]string{r.Name, r.URL, r.Branch, r.Path, r.Group}, "\x00")
+	}
+	sort.Strings(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:8])
 }
 
 func (b *Bumper) purge(ctx context.Context, keep []string) {

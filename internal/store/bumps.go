@@ -37,6 +37,7 @@ CREATE INDEX IF NOT EXISTS bumps_scope ON bumps(scope);
 // Clés de meta de la surveillance des versions.
 const (
 	MetaBumpRequest   = "bump_request"
+	MetaRepoSig       = "repo_sig" // empreinte de la liste des dépôts : un changement relance le scan
 	MetaBumpCheckedAt = "bump_checked_at"
 	MetaBumpState     = "bump_state"
 	MetaBumpMessage   = "bump_message"

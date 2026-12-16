@@ -23,6 +23,9 @@ type Dep struct {
 	Line    int    // 1 = première ligne
 	// Registry complète le nom : URL du dépôt Helm, ou registre OCI.
 	Registry string
+	// Owner et Namespace : nom et espace de noms de l'objet qui porte la version (HelmRelease,
+	// Deployment, Kustomization…). Ils servent à rattacher la ligne au pod qu'elle déploie.
+	Owner, Namespace string
 	// Constraint : opérateur devant la version (« ~> », « >= »…), conservé à la réécriture.
 	Constraint string
 	// Prefix : texte devant la version dans la ligne (utilisé à la réécriture).

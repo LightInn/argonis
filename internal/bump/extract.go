@@ -135,6 +135,9 @@ func extractYAML(b []byte) yamlResult {
 		}
 		root := doc.Content[0]
 		kind := scalar(mapGet(root, "kind"))
+		owner := scalar(mapGet(mapGet(root, "metadata"), "name"))
+		ns := scalar(mapGet(mapGet(root, "metadata"), "namespace"))
+		first, firstHelm := len(res.deps), len(res.helm)
 		switch kind {
 		case "HelmRepository":
 			spec := mapGet(root, "spec")
@@ -152,6 +155,27 @@ func extractYAML(b []byte) yamlResult {
 					d       Dep
 					srcName string
 				}{Dep{Kind: KindHelm, Name: chart, Current: scalar(ver), Line: ver.Line}, src})
+			}
+			// Image écrite dans les values : image: {repository, tag} (Infisical, Bitnami…).
+			if vals := mapGet(mapGet(root, "spec"), "values"); vals != nil {
+				walk(vals, func(key string, v *yaml.Node) {
+					if !strings.HasSuffix(strings.ToLower(key), "image") || v.Kind != yaml.MappingNode {
+						return
+					}
+					repo := scalar(mapGet(v, "repository"))
+					t := mapGet(v, "tag")
+					if repo == "" || t == nil || t.Kind != yaml.ScalarNode {
+						return
+					}
+					cur := strings.TrimSpace(t.Value)
+					if cur == "" || cur == "latest" || strings.ContainsAny(cur, "${}") {
+						return
+					}
+					if reg := scalar(mapGet(v, "registry")); reg != "" {
+						repo = strings.TrimRight(reg, "/") + "/" + repo
+					}
+					res.deps = append(res.deps, Dep{Kind: KindImage, Name: repo, Current: cur, Line: t.Line})
+				})
 			}
 		case "OCIRepository":
 			spec := mapGet(root, "spec")
@@ -186,6 +210,12 @@ func extractYAML(b []byte) yamlResult {
 				res.deps = append(res.deps, Dep{Kind: KindImage, Name: name, Current: tag, Line: v.Line})
 			}
 		})
+		for i := first; i < len(res.deps); i++ {
+			res.deps[i].Owner, res.deps[i].Namespace = owner, ns
+		}
+		for i := firstHelm; i < len(res.helm); i++ {
+			res.helm[i].d.Owner, res.helm[i].d.Namespace = owner, ns
+		}
 	}
 	return res
 }

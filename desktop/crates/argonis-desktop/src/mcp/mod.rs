@@ -6,9 +6,10 @@
 //! même TLS épinglé. Rien n'est exposé sur le réseau, il n'y a ni port ni jeton à configurer.
 //! `argonis-desktop mcp install` l'inscrit auprès de Claude (`setup.rs`).
 //!
-//! Tout est en lecture, sauf `argonis_triage` et `argonis_intrusion_triage`, qui enregistrent une
+//! Tout est en lecture, sauf `argonis_triage`, `argonis_intrusion_triage` et `argonis_intrusion_validate`, qui enregistrent une
 //! décision de suivi exactement comme le dashboard (historique gardé côté serveur). Valider la
-//! référence d'une machine est un geste humain : l'application le propose, ce serveur jamais.
+//! référence d'une machine (`argonis_intrusion_validate`) engage autant : elle exige le condensé de
+//! la liste relue, que le serveur refuse (409) si un passage y a ajouté un élément depuis.
 
 pub mod setup;
 
@@ -65,8 +66,11 @@ validée), une severity (critique, haute, moyenne, basse) et un status (open, in
 false_positive). Ne présentez jamais une machine comme propre quand argonis_intrusion la marque unverified \
 (passage raté, incomplet, trop ancien ou contrôle impossible) : dites-le. Tant que la référence d'une machine \
 n'est pas validée (validated=false), seules les règles absolues produisent un signal : la liste pending_entries \
-est ce que la machine contient, à relire avec l'utilisateur. Vous ne validez pas une référence : c'est son \
-geste, dans le dashboard ou l'application. argonis_intrusion_triage enregistre une décision sur un signal \
+est ce que la machine contient, à relire avec l'utilisateur. Valider une référence (argonis_intrusion_validate) \
+engage : tout ce qu'elle contient devient « normal » et ne produira plus de signal. Montrez d'abord à \
+l'utilisateur la liste pending_entries entière, obtenez son accord pour cette liste-là, puis validez avec le \
+pending_digest lu dans la même réponse ; si le serveur répond « stale », un élément est apparu entre-temps : \
+relisez et redemandez. argonis_intrusion_triage enregistre une décision sur un signal \
 (accepted sur un écart l'intègre à la référence et le clôt, donc justifiez) : seulement avec l'accord de \
 l'utilisateur.
 
@@ -232,6 +236,17 @@ fn tools() -> Vec<Tool> {
                 "note": s("string", "justification, gardée dans l'historique"),
             }),
             required: &["id", "status"],
+            read_only: false,
+        },
+        Tool {
+            name: "argonis_intrusion_validate",
+            title: "Valider la référence d'une machine",
+            description: "Valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Ne l'appelez qu'après avoir montré cette liste entière à l'utilisateur et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Si un passage a ajouté un élément depuis, le serveur refuse (stale) : relisez la liste avec l'utilisateur.",
+            props: json!({
+                "node": s("string", "la machine (nom vu dans argonis_intrusion)"),
+                "digest": s("string", "le pending_digest de la liste relue, tel quel"),
+            }),
+            required: &["node", "digest"],
             read_only: false,
         },
     ]
@@ -557,6 +572,34 @@ impl Hub {
                     Err(e) => Err(explain(&p, &e)),
                 }
             }
+            "argonis_intrusion_validate" => {
+                let (node, digest) = (text("node"), text("digest"));
+                if node.is_empty() || digest.is_empty() {
+                    return Err(
+                        "node et digest sont requis : le pending_digest de la liste relue (voir argonis_intrusion)"
+                            .into(),
+                    );
+                }
+                let p = self.pick(server)?;
+                let (label, c) = self.conn(server)?;
+                match c.intrusion_validate(&node, &digest) {
+                    Ok(mut out) => {
+                        if let Some(o) = out.as_object_mut() {
+                            o.insert("server".into(), Value::String(label));
+                        }
+                        Ok(out)
+                    }
+                    Err(e @ Error::Api { status: 409, .. }) => Err(format!(
+                        "{} : la référence a changé depuis la liste relue ; rappelez argonis_intrusion, montrez la nouvelle liste à l'utilisateur et redemandez son accord.",
+                        explain(&p, &e)
+                    )),
+                    Err(e @ Error::Api { status: 404 | 405, .. }) => Err(format!(
+                        "{} : ce serveur Argonis n'a pas encore les contrôles d'intrusion ; mettez-le à jour.",
+                        explain(&p, &e)
+                    )),
+                    Err(e) => Err(explain(&p, &e)),
+                }
+            }
             _ => Err(format!("outil inconnu : {name}")),
         }
     }
@@ -840,7 +883,7 @@ mod tests {
         assert_eq!(out[0]["result"]["protocolVersion"], "2025-06-18");
         assert!(out[0]["result"]["instructions"].as_str().unwrap().contains("argonis_summary"));
         let tools = out[1]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 13);
+        assert_eq!(tools.len(), 14);
         let triage = tools.iter().find(|t| t["name"] == "argonis_triage").unwrap();
         assert_eq!(triage["annotations"]["readOnlyHint"], false);
         assert!(triage["inputSchema"]["properties"]["server"].is_object());
@@ -912,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    fn intrusions_are_read_and_decided_but_never_validated() {
+    fn intrusions_are_read_decided_and_validated_on_a_reviewed_list() {
         let out = session(&[
             call(1, "argonis_intrusion", json!({})),
             call(2, "argonis_intrusion", json!({"node": "hote-incus", "min_severity": "critique"})),
@@ -921,7 +964,10 @@ mod tests {
             call(5, "argonis_intrusion", json!({})),
             call(6, "argonis_intrusion", json!({"closed": true})),
             call(7, "argonis_intrusion_triage", json!({"id": 999, "status": "in_progress"})),
-            json!({"jsonrpc": "2.0", "id": 8, "method": "tools/list"}),
+            call(8, "argonis_intrusion_validate", json!({"node": "k3s-dev"})),
+            call(9, "argonis_intrusion_validate", json!({"node": "k3s-dev", "digest": "relu-hier"})),
+            call(10, "argonis_intrusion_validate", json!({"node": "k3s-dev", "digest": "demo-digest"})),
+            call(11, "argonis_intrusion", json!({"node": "k3s-dev"})),
         ]);
         let all = result(&out[0]);
         let nodes = all["nodes"].as_array().unwrap();
@@ -939,9 +985,13 @@ mod tests {
         assert_eq!(result(&out[4])["signals"].as_array().unwrap().len(), 1, "le signal accepté est clos");
         assert_eq!(result(&out[5])["signals"].as_array().unwrap().len(), 2);
         assert_eq!(out[6]["result"]["isError"], true, "signal inconnu");
-        let names: Vec<&str> =
-            out[7]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert!(!names.iter().any(|n| n.contains("validate")), "la validation reste un geste humain");
+        assert_eq!(out[7]["result"]["isError"], true, "sans condensé, rien n'est validé");
+        let stale = out[8]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(out[8]["result"]["isError"] == true && stale.contains("a changé"), "{stale}");
+        assert_eq!(result(&out[9])["validated"], true);
+        let after = &result(&out[10])["nodes"][0];
+        assert_eq!(after["validated"], true);
+        assert_eq!(after["pending"], 0);
     }
 
     #[test]

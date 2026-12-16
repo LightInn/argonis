@@ -23,9 +23,11 @@ type intrusionMachine struct {
 	store.IntrusionNode
 	Cost        string
 	Entries     []store.BaselineEntry
+	Digest      string // empreinte de la liste affichée, renvoyée à la validation
 	Signals     []intrusionSignalView
 	Impossibles []intrusionReason
 	Clean       bool
+	Stale       bool // dernier passage plus vieux que 36 h
 }
 
 type intrusionData struct {
@@ -68,6 +70,7 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 				s.fail(w, err)
 				return
 			}
+			m.Digest = store.PendingDigest(m.Entries)
 		}
 		for _, g := range sigs {
 			if g.Node == n.Node {
@@ -81,7 +84,8 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 				m.Impossibles = append(m.Impossibles, intrusionReason{check, why})
 			}
 			sort.Slice(m.Impossibles, func(i, j int) bool { return m.Impossibles[i].Check < m.Impossibles[j].Check })
-			m.Clean = r.OK && !r.Incomplete && len(r.Unreadable) == 0 && n.Validated && len(m.Signals) == 0
+			m.Stale = time.Since(r.FinishedAt) > 36*time.Hour
+			m.Clean = !m.Stale && r.OK && !r.Incomplete && len(r.Unreadable) == 0 && n.Validated && len(m.Signals) == 0
 		}
 		d.Machines = append(d.Machines, m)
 	}
@@ -122,7 +126,15 @@ func (s *Server) validateIntrusion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "machine manquante", http.StatusBadRequest)
 		return
 	}
-	if err := s.Store.ValidateIntrusionBaseline(r.Context(), node, time.Now()); err != nil {
+	digest := strings.TrimSpace(r.FormValue("digest"))
+	if digest == "" {
+		http.Error(w, "empreinte de la liste manquante", http.StatusBadRequest)
+		return
+	}
+	if err := s.Store.ValidateIntrusionBaseline(r.Context(), node, digest, time.Now()); errors.Is(err, store.ErrStale) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	} else if err != nil {
 		s.fail(w, err)
 		return
 	}

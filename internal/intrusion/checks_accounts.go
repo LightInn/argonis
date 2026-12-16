@@ -21,6 +21,17 @@ func (a account) isService() bool {
 	return a.name != "root" && (a.uid < 1000 || a.uid == 65534)
 }
 
+// expectedLogin : comptes système qui ouvrent une session ou reçoivent des clés par conception
+// (PostgreSQL de Debian, git de Gitea et GitLab). Ils restent signalés, en gravité moyenne.
+var expectedLogin = map[string]bool{"postgres": true, "git": true, "gitea": true, "gitlab": true, "gitlab-runner": true, "backup": true}
+
+func (a account) loginSeverity() Severity {
+	if expectedLogin[a.name] {
+		return SevMedium
+	}
+	return SevHigh
+}
+
 func readAccounts(ctx context.Context, e *Env) ([]account, error) {
 	b, err := e.Read(ctx, "/etc/passwd")
 	if errors.Is(err, ErrNotExist) {
@@ -85,7 +96,7 @@ var CheckAccounts = Check{ID: "comptes", Removal: true, Run: func(ctx context.Co
 			rule("uid0:"+a.name, SevCritical, "Compte "+a.name+" avec les droits de root (UID 0)", "Un compte autre que root a l'identifiant 0.")
 		}
 		if a.isService() && shellAllowsLogin(a.shell) {
-			rule("shell:"+a.name, SevHigh, "Compte de service "+a.name+" avec un shell de connexion", "Shell : "+a.shell)
+			rule("shell:"+a.name, a.loginSeverity(), "Compte de service "+a.name+" avec un shell de connexion", "Shell : "+a.shell)
 		}
 		if p, ok := pw[a.name]; ok {
 			if p == "" {
@@ -204,7 +215,7 @@ var CheckSSHKeys = Check{ID: "cles-ssh", Removal: true, Run: func(ctx context.Co
 				if c := strings.Join(tok[i+2:], " "); c != "" {
 					detail += ", " + trunc(c, 60)
 				}
-				o := Observation{Check: "cles-ssh", Key: key, Severity: SevHigh, Title: "Clé SSH autorisée pour " + a.name + " (" + fp + ")",
+				o := Observation{Check: "cles-ssh", Key: key, Severity: a.loginSeverity(), Title: "Clé SSH autorisée pour " + a.name + " (" + fp + ")",
 					Detail: detail, Path: path}
 				if a.isService() {
 					o.Kind = KindRule

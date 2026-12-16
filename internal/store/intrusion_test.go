@@ -47,7 +47,7 @@ func openSignals(t *testing.T, s *Store, node string) []IntrusionSignal {
 func validated(t *testing.T, s *Store) {
 	t.Helper()
 	record(t, s, "n1", ranOK("c"), t0, stObs("c", "a", "fa"), stObs("c", "b", "fb"))
-	must(t, s.ValidateIntrusionBaseline(context.Background(), "n1", t0))
+	validateAll(t, s, "n1", t0)
 }
 
 func TestFirstRunBaselinePendingNoSignals(t *testing.T) {
@@ -200,7 +200,7 @@ func TestNodesReportPendingAndValidated(t *testing.T) {
 	if !n.Baseline || n.Validated || n.Pending != 1 {
 		t.Fatalf("%+v", n)
 	}
-	must(t, s.ValidateIntrusionBaseline(context.Background(), "n1", t0))
+	validateAll(t, s, "n1", t0)
 	n = s.mustNodes(t)[0]
 	if !n.Baseline || !n.Validated || n.Pending != 0 {
 		t.Fatalf("%+v", n)
@@ -222,9 +222,8 @@ func TestNewCheckAfterValidationStaysPending(t *testing.T) {
 
 func TestEmptyValidatedCheckSignalsFirstItem(t *testing.T) {
 	s := openTest(t)
-	ctx := context.Background()
 	record(t, s, "n1", ranOK("c"), t0) // contrôle terminé sans rien observer
-	must(t, s.ValidateIntrusionBaseline(ctx, "n1", t0))
+	validateAll(t, s, "n1", t0)
 	f := record(t, s, "n1", ranOK("c"), t0.Add(time.Hour), stObs("c", "k", "fk"))
 	if len(f) != 1 || f[0].Change != "added" {
 		t.Fatalf("un premier élément après validation d'un contrôle vide doit être signalé : %+v", f)
@@ -240,7 +239,7 @@ func TestFileCacheOnlyValidated(t *testing.T) {
 	if c, _ := s.IntrusionFileCache(ctx, "n1"); len(c) != 0 {
 		t.Fatalf("rien de validé : %v", c)
 	}
-	must(t, s.ValidateIntrusionBaseline(ctx, "n1", t0))
+	validateAll(t, s, "n1", t0)
 	c, _ := s.IntrusionFileCache(ctx, "n1")
 	if got := c["/p/a"]; got.Fingerprint != "fa" || got.Size != 12 || !got.ModTime.Equal(t0) {
 		t.Fatalf("cache = %+v", c)
@@ -257,5 +256,35 @@ func TestRunsKeepLastPerNode(t *testing.T) {
 	if len(n) != 1 || n[0].LastRun == nil || n[0].LastRun.Files != 9 || !n[0].LastRun.Incomplete ||
 		n[0].LastRun.Unreadable["ssh"] != "journal absent" || n[0].LastRun.Skipped[0] != "cron" || n[0].LastRun.CPUms != 12 {
 		t.Fatalf("%+v", n)
+	}
+}
+
+// validateAll valide ce qui est affiché (la liste en attente telle qu'elle est maintenant).
+func validateAll(t *testing.T, s *Store, node string, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	pend, err := s.PendingBaseline(ctx, node)
+	must(t, err)
+	must(t, s.ValidateIntrusionBaseline(ctx, node, PendingDigest(pend), now))
+}
+
+// Ce que l'utilisateur valide, c'est la liste qu'il a vue : un élément arrivé entre-temps
+// (une clé posée par un attaquant) ne doit pas entrer dans la référence sans avoir été vu.
+func TestValidateRefusesAListThatChanged(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	record(t, s, "n1", ranOK("c"), t0, stObs("c", "a", "fa"))
+	seen, _ := s.PendingBaseline(ctx, "n1")
+	digest := PendingDigest(seen)
+	record(t, s, "n1", ranOK("c"), t0.Add(time.Hour), stObs("c", "a", "fa"), stObs("c", "evil", "fe")) // arrivé après l'affichage
+	if err := s.ValidateIntrusionBaseline(ctx, "n1", digest, t0.Add(2*time.Hour)); !errors.Is(err, ErrStale) {
+		t.Fatalf("err = %v, attendu ErrStale", err)
+	}
+	if n := s.mustNodes(t)[0]; n.Validated || n.Pending != 2 {
+		t.Fatalf("rien ne doit être validé : %+v", n)
+	}
+	now, _ := s.PendingBaseline(ctx, "n1")
+	if err := s.ValidateIntrusionBaseline(ctx, "n1", PendingDigest(now), t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
 	}
 }

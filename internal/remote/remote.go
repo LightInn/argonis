@@ -44,6 +44,7 @@ const (
 	CodeNotFound     = "not_found"
 	CodeRateLimited  = "rate_limited"
 	CodeInternal     = "internal"
+	CodeStale        = "stale"
 )
 
 // Server est l'API distante.

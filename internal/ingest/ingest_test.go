@@ -13,9 +13,12 @@ import (
 
 func TestStableName(t *testing.T) {
 	for in, want := range map[string]string{
-		"app123-104512345678": "app123",
-		"umami-svc456":        "umami-svc456",
-		"postgres-16":         "postgres-16",
+		"app123-104512345678":                      "app123",
+		"pw8s0ckogsks0cgcg4ccc8so-20261215T090115": "pw8s0ckogsks0cgcg4ccc8so",
+		"received-1-6dm2ebesczuc2oo50dbcdoev":      "received-1-6dm2ebesczuc2oo50dbcdoev",
+		"buildx_buildkit_coolify-railpack0":        "buildx_buildkit_coolify-railpack0",
+		"umami-svc456":                             "umami-svc456",
+		"postgres-16":                              "postgres-16",
 	} {
 		if got := StableName(in); got != want {
 			t.Errorf("%s: %s", in, got)

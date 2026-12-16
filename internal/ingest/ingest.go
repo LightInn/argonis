@@ -27,10 +27,11 @@ func TargetID(node, kind, name string) string {
 	return node + "/container:" + StableName(name)
 }
 
-var timestampSuffix = regexp.MustCompile(`-\d{6,}$`)
+var timestampSuffix = regexp.MustCompile(`-\d{6,}(T\d{4,6}Z?)?$`)
 
 // StableName retire le suffixe horodaté que Coolify ajoute à chaque déploiement
-// ("<uuid>-123456789"), pour qu'une application garde la même cible.
+// ("<uuid>-123456789" ou "<uuid>-20261215T090115"), pour qu'une application garde la même
+// cible.
 func StableName(name string) string {
 	return timestampSuffix.ReplaceAllString(name, "")
 }

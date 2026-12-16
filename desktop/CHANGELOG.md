@@ -10,6 +10,7 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ### Added
 
 ### Changed
+- **Logo :** celui du dashboard (trois carrés sur une grille 7-3-7) partout : barre de titre, icône de l'application, raccourcis du bureau et du menu.
 
 ### Fixed
 

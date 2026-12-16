@@ -91,6 +91,11 @@ func TestPages(t *testing.T) {
 	if code, _, _ = get(t, h, "GET", "/vulns/NOPE", nil); code != 404 {
 		t.Errorf("faille inconnue: %d", code)
 	}
+	for _, u := range []string{"/favicon.ico", "/static/favicon.svg", "/static/apple-touch-icon.png"} {
+		if code, _, _ := get(t, h, "GET", u, nil); code != 200 {
+			t.Errorf("%s : %d", u, code)
+		}
+	}
 	if code, _, _ = get(t, h, "GET", "/static/htmx.min.js", nil); code != 200 {
 		t.Errorf("htmx: %d", code)
 	}

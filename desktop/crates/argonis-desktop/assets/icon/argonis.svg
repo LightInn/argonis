@@ -1,14 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512">
-  <defs>
-    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1a202b"/><stop offset="1" stop-color="#07090c"/></linearGradient>
-    <linearGradient id="bird" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#eef3fb"/><stop offset="1" stop-color="#7f8ca3"/></linearGradient>
-  </defs>
-  <rect x="6" y="6" width="244" height="244" rx="34" fill="url(#plate)" stroke="#3a4558" stroke-width="3"/>
-  <!-- corbeau de profil, taillé à angles vifs -->
-  <path fill="url(#bird)" d="M28 112 L86 84 L104 56 L146 62 L186 92 L232 188 L196 176 L206 222 L150 190 L112 176 L90 140 L58 126 Z"/>
-  <path d="M104 56 L146 62 L120 98 L86 84 Z" fill="#ffffff" fill-opacity="0.22"/>
-  <path d="M130 112 L206 190 M124 134 L182 190" stroke="#0a0d12" stroke-opacity="0.45" stroke-width="3" fill="none"/>
-  <path d="M28 112 L58 126 L90 126 L86 104 Z" fill="#0a0d12" fill-opacity="0.25"/>
-  <path d="M96 78 L118 82 L110 92 Z" fill="#e0364b"/>
-  <circle cx="108" cy="83" r="2" fill="#fff"/>
+  <!-- La marque du header du dashboard (.brand-mark) : grille 7-3-7, trois carrés -->
+  <rect x="8" y="8" width="240" height="240" rx="40" fill="#15181c" stroke="#2a2f36" stroke-width="4"/>
+  <rect x="60" y="60" width="56" height="56" fill="#eceeea"/>
+  <rect x="140" y="60" width="56" height="56" fill="#4d534c"/>
+  <rect x="140" y="140" width="56" height="56" fill="#eceeea"/>
 </svg>

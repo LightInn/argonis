@@ -144,12 +144,14 @@ const TABS: [(Page, &str); 4] = [
     (Page::Projects, "Projets"),
 ];
 
-/// Le logo : quatre carrés, dont un outremer
+/// Le logo, celui du header du dashboard : sur une grille 7-3-7, deux carrés clairs (en haut à
+/// gauche, en bas à droite) et un sourd en haut à droite
 pub fn logo(p: &egui::Painter, at: egui::Pos2, size: f32) {
-    let c = size / 2.0 - 1.0;
-    for (i, (dx, dy)) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].into_iter().enumerate() {
-        let r = egui::Rect::from_min_size(at + Vec2::new(dx * (c + 2.0), dy * (c + 2.0)), Vec2::splat(c));
-        p.rect_filled(r, 0.0, if i == 3 { theme::PRIMARY } else { theme::TEXT });
+    let u = size / 17.0;
+    let muted = egui::Color32::from_rgb(0x4d, 0x53, 0x4c);
+    for (dx, dy, c) in [(0.0, 0.0, theme::TEXT), (10.0, 0.0, muted), (10.0, 10.0, theme::TEXT)] {
+        let r = egui::Rect::from_min_size(at + Vec2::new(dx * u, dy * u), Vec2::splat(7.0 * u));
+        p.rect_filled(r, 0.0, c);
     }
 }
 

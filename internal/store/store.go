@@ -257,6 +257,8 @@ func migrate(db *sql.DB) error {
 		{"sources", "inv_v", `ALTER TABLE sources ADD COLUMN inv_v INTEGER NOT NULL DEFAULT 0`},
 		{"targets", "deploy", `ALTER TABLE targets ADD COLUMN deploy TEXT NOT NULL DEFAULT ''`},
 		{"bumps", "link", `ALTER TABLE bumps ADD COLUMN link TEXT NOT NULL DEFAULT ''`},
+		{"bumps", "owner", `ALTER TABLE bumps ADD COLUMN owner TEXT NOT NULL DEFAULT ''`},
+		{"bumps", "namespace", `ALTER TABLE bumps ADD COLUMN namespace TEXT NOT NULL DEFAULT ''`},
 	} {
 		if ok, err := has(c.table, c.col); err != nil {
 			return err

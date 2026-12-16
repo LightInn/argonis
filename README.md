@@ -506,6 +506,36 @@ Le **même trousseau sert au téléchargement des images à inventorier** : `ima
 
 Pour que le collecteur surveille vos dépôts en continu : `ARGONIS_BUMP_REPOS="gitops=https://github.com/moi/gitops.git@main"` (ou un chemin local), `ARGONIS_BUMP_INTERVAL=24h` (`off` pour désactiver) et, pour un dépôt privé, `ARGONIS_GITHUB_TOKEN`.
 
+### Connecter vos dépôts (et les PR de Renovate)
+
+Argonis ne devine pas vos dépôts : on les lui donne, depuis **Paramètres → Connecteurs**, l'application desktop ou l'assistant MCP (`argonis_settings`) : ce sont des réglages comme les autres, appliqués sans redémarrage.
+
+| Réglage | Rôle |
+| --- | --- |
+| `connectors.github_token` | jeton GitHub **en lecture seule** (droits *Contents* et *Pull requests* en lecture) : cloner, lister les PR. Secret : jamais affiché, ni dans le HTML, ni dans l'API, ni dans les journaux. |
+| `connectors.repos` | une ligne par dépôt : `nom=https://github.com/org/depot.git@branche` (ou un chemin local), ou `github:org/*` pour tous les dépôts non archivés d'une organisation. |
+| `connectors.repo_map` | rattachement dépôt → cible, quand le chemin ne suffit pas : `dépôt:préfixe=motif`, par exemple `fluxcd-calebasse:apps/overlays/prod/=*prod*` (le motif se lit sur l'identifiant, le nom ou le nœud de la cible). |
+| `connectors.pr_interval` | fréquence de lecture des PR (1 h par défaut, 5 min au plus court, `off`). |
+
+**« Tester le connecteur »** (Paramètres, ou `POST /api/v1/settings/test-connector`) dit, dépôt par dépôt, s'il est lisible avec ce jeton et combien de PR de Renovate sont vues ; une erreur dit pourquoi (« dépôt introuvable ou jeton sans accès »).
+
+**Ce que ça change dans le plan d'action** : au lieu d'un `kubectl rollout restart` ou d'une commande à la main, l'action dit *« Fusionner la PR #457 : infisical/infisical v0.167.23 → v0.167.28 (`flux/tooling/apps/infisical/helmrelease.yaml` ligne 19) »*. Le tag d'une image écrit dans les `values` d'un HelmRelease est lu comme celui d'un manifeste ; la cible est reconnue par ses labels Flux/Helm lus sur le Deployment (pas seulement le pod). Une PR en brouillon, en conflit ou dont la CI échoue est signalée ; si une version plus récente existe que celle de la PR, aussi ; une PR fusionnée reste 48 h comme *« fusionnée, en attente du déploiement par Flux »*. Sans PR, l'action propose toujours `argonis bump apply <dépôt> --pr`. Sans aucun dépôt connecté, elle dit « aucun dépôt connecté ».
+
+**Rattachement** : une déclaration est rattachée à une cible, dans l'ordre, par le nom et l'espace de noms de la release Flux, par vos règles `repo_map`, puis par le nom du cluster dans le chemin du fichier (`infra.tooling.vm` → `flux/tooling/…`). S'il en reste plusieurs, toutes sont montrées et l'action le dit : mieux vaut deux lignes que la mauvaise.
+
+Exemple pour une infrastructure `infra` (OpenTofu, Ansible, Flux) et une application `calebasse` déployée par `fluxcd-calebasse` :
+
+```
+connectors.repos:
+  infra=https://github.com/rhyzom-io/infra.git@main
+  calebasse=https://github.com/rhyzom-io/calebasse.git@main
+  fluxcd-calebasse=https://github.com/rhyzom-io/fluxcd-calebasse.git@main
+connectors.repo_map:
+  fluxcd-calebasse:apps/overlays/prod/=*prod*
+```
+
+Limites : GitHub seulement pour les PR (les autres dépôts sont clonés sans suivi des PR) ; un seul jeton de lecture pour tous les dépôts ; `argonis bump apply --pr` écrit avec `ARGONIS_GITHUB_TOKEN` (jeton distinct, avec droit d'écriture).
+
 ## Détecter une intrusion
 
 Rien d'autre ne cherche un attaquant **déjà présent** : Argonis lit les failles, pas les traces. Une fois par jour (à 03:00 par défaut), le collecteur lit chaque machine, l'hôte et ses instances Incus démarrées, et y cherche des signes d'intrusion. L'onglet **Intrusions** du dashboard, l'application desktop (`GET /api/v1/intrusion`) et l'outil MCP `argonis_intrusion` montrent le résultat.

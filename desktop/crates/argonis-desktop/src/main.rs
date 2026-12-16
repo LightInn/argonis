@@ -35,6 +35,7 @@ Usage : argonis-desktop [--demo] [--profiles <fichier>]
                          de configuration de l'utilisateur)
   --screenshot <png>     (vérification) enregistre une capture de la fenêtre puis quitte
                          (ARGONIS_PAGE=overview|findings|pair|settings choisit la page)
+  --install              installe le programme et son raccourci (macOS : ~/Applications/Argonis.app)
   --uninstall            retire les raccourcis et le programme installés (réglages gardés)
   --version              affiche la version
 
@@ -127,6 +128,10 @@ fn main() -> eframe::Result {
             "--demo" => demo = true,
             "--profiles" => profiles = args.next().map(PathBuf::from),
             "--screenshot" => shot = args.next().map(PathBuf::from),
+            "--install" => {
+                let code = platform::install::install_cli();
+                std::process::exit(code);
+            }
             "--uninstall" => {
                 let code = platform::install::uninstall();
                 settings::forget_install();

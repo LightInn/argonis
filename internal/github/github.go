@@ -77,6 +77,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, out a
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "argonis")
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
@@ -115,14 +118,23 @@ func (c *Client) apiError(resp *http.Response, raw []byte) error {
 		}
 	case resp.StatusCode == 404:
 		e.Message = "dépôt introuvable ou jeton sans accès (404)"
+	case resp.StatusCode == 403 && strings.Contains(string(raw), "not accessible"):
+		e.NotAccessible = true
+		e.Message = "GitHub : accès refusé au jeton (403)"
 	default:
 		var m struct {
 			Message string `json:"message"`
+			Errors  []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
 		}
 		_ = json.Unmarshal(raw, &m)
 		e.Message = fmt.Sprintf("GitHub : erreur %d", resp.StatusCode)
 		if m.Message != "" {
 			e.Message += " : " + c.redact(m.Message)
+		}
+		if len(m.Errors) > 0 && m.Errors[0].Message != "" {
+			e.Message += " (" + c.redact(m.Errors[0].Message) + ")"
 		}
 	}
 	return e

@@ -759,5 +759,6 @@ func bumperConfig(cfg config.Config) (collector.BumperConfig, error) {
 	if tok == "" {
 		tok = githubToken()
 	}
-	return collector.BumperConfig{Repos: repos, Token: tok, Every: cfg.BumpInterval, PREvery: cfg.PRInterval, RepoMap: cfg.RepoMap}, nil
+	return collector.BumperConfig{Repos: repos, Token: tok, Every: cfg.BumpInterval, PREvery: cfg.PRInterval, RepoMap: cfg.RepoMap,
+		WriteToken: cfg.GitHubWriteToken, OpenPR: cfg.OpenPR}, nil
 }

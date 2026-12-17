@@ -82,7 +82,11 @@ var Fields = []Field{
 	{Key: "connectors.coolify_url", Group: GroupConnectors, Label: "Coolify : adresse", Kind: Text, Help: "Vide : pas de Coolify."},
 	{Key: "connectors.coolify_token", Group: GroupConnectors, Label: "Coolify : jeton d'API", Kind: Secret, Secret: true, Help: "Jeton en lecture seule."},
 	{Key: "connectors.github_token", Group: GroupConnectors, Label: "GitHub : jeton (lecture)", Kind: Secret, Secret: true,
-		Help: "Jeton en lecture seule : « Contents » et « Pull requests » ; « Commit statuses » est facultatif (état du CI affiché sur les PR). Sert à cloner vos dépôts d'infrastructure et à lister les PR de Renovate. Ouvrir une PR depuis Argonis garde son jeton d'écriture à part (ARGONIS_GITHUB_TOKEN)."},
+		Help: "Jeton en lecture seule : « Contents » et « Pull requests » en Read-only ; « Commit statuses » est facultatif (état du CI affiché sur les PR). Sert à cloner vos dépôts d'infrastructure et à lister les PR de Renovate. Il ne peut rien écrire : pour qu'Argonis ouvre des PR, voir le jeton d'écriture ci-dessous."},
+	{Key: "connectors.github_write_token", Group: GroupConnectors, Label: "GitHub : jeton (écriture, pour ouvrir des PR)", Kind: Secret, Secret: true,
+		Help: "Jeton distinct, à créer en « Fine-grained token » limité à vos dépôts d'infrastructure : « Contents : Read and write » (créer la branche argonis/… et y commiter la ligne de version) et « Pull requests : Read and write » (ouvrir la PR). Rien de plus : Argonis ne fusionne jamais et n'écrit jamais sur la branche principale. Sans ces droits, GitHub refuse et Argonis affiche l'erreur."},
+	{Key: "connectors.open_pr", Group: GroupConnectors, Label: "Ouvrir des PR depuis Argonis", Kind: Bool,
+		Help: "Désactivé par défaut. Une fois le jeton d'écriture renseigné, un bouton « Ouvrir la PR » apparaît sur les actions qui ont une version cible connue mais aucune PR (Renovate n'en a pas ouvert). Argonis ne fusionne rien : vous relisez et fusionnez."},
 	{Key: "connectors.repos", Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List, Example: "infra=https://github.com/organisation/infra.git@main",
 		Help: "Une ligne par dépôt : nom=https://github.com/org/depot.git@branche, ou github:org/* pour tous les dépôts non archivés d'une organisation. Argonis y retrouve le fichier qui déclare chaque image ou chart, et les PR de Renovate. Ne mettez pas le jeton dans l'adresse."},
 	{Key: "connectors.repo_map", Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List, Example: "fluxcd-calebasse:apps/overlays/prod/=*prod*",
@@ -401,6 +405,12 @@ func Effective(base config.Config, v Values) (config.Config, error) {
 	if s, ok := v["connectors.github_token"]; ok {
 		c.GitHubReadToken = s
 	}
+	if s, ok := v["connectors.github_write_token"]; ok {
+		c.GitHubWriteToken = s
+	}
+	if s, ok := v["connectors.open_pr"]; ok {
+		c.OpenPR = s == "true"
+	}
 	if s, ok := v["connectors.repos"]; ok {
 		c.BumpRepos = strings.Join(splitLines(s), "\n")
 	}
@@ -577,6 +587,10 @@ func valueOf(key string, c config.Config) string {
 		return mergePatterns(c.OwnImages, "")
 	case "connectors.github_token":
 		return c.GitHubReadToken
+	case "connectors.github_write_token":
+		return c.GitHubWriteToken
+	case "connectors.open_pr":
+		return fmt.Sprint(c.OpenPR)
 	case "connectors.repos":
 		return maskUserinfo(c.BumpRepos)
 	case "connectors.repo_map":
@@ -681,3 +695,24 @@ var userinfoRe = regexp.MustCompile(`(://)[^/@\s]+@`)
 // maskUserinfo cache « utilisateur:jeton@ » dans les URL : la valeur peut venir de l'environnement
 // (non validé), et ne doit jamais sortir par l'API, la page ou la vue publiée.
 func maskUserinfo(s string) string { return userinfoRe.ReplaceAllString(s, "${1}***@") }
+
+// OpenPRStatus dit si Argonis peut ouvrir des PR : le réglage est activé et le jeton d'écriture
+// renseigné, d'après ce que le collecteur applique. Sinon, why explique quoi faire.
+func OpenPRStatus(cur []Current) (enabled bool, why string) {
+	on, tok := false, false
+	for _, c := range cur {
+		switch c.Key {
+		case "connectors.open_pr":
+			on = c.Value == "true"
+		case "connectors.github_write_token":
+			tok = c.Set
+		}
+	}
+	switch {
+	case !on:
+		return false, "l'ouverture de PR est désactivée (réglages, Connecteurs, « Ouvrir des PR depuis Argonis »)"
+	case !tok:
+		return false, "aucun jeton d'écriture GitHub (réglages, Connecteurs) : créez-en un avec Contents et Pull requests en Read and write"
+	}
+	return true, ""
+}

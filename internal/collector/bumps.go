@@ -77,6 +77,10 @@ type BumperConfig struct {
 	Every, PREvery time.Duration // 0 : désactivé
 	RepoMap        string        // règles de rattachement dépôt → cible, publiées pour le dashboard
 	GitHubBase     string        // API GitHub (vide : https://api.github.com), pour les tests
+	// WriteToken et OpenPR : ouvrir des PR depuis Argonis. Le jeton d'écriture (Contents et Pull
+	// requests en écriture) ne sert qu'à cela ; sans l'interrupteur, rien n'est jamais écrit.
+	WriteToken string
+	OpenPR     bool
 }
 
 // Bumper surveille les nouvelles versions des composants déployés et les PR de Renovate.
@@ -90,6 +94,7 @@ type Bumper struct {
 	cfg      BumperConfig
 	prBusy   atomic.Bool
 	testBusy atomic.Bool
+	openBusy atomic.Bool
 	expanded map[string]expansion
 }
 
@@ -180,6 +185,9 @@ func (b *Bumper) Loop(ctx context.Context) {
 			} else if e != "" {
 				slog.Warn("surveillance des versions des conteneurs", "erreur", e)
 			}
+		}
+		if b.openBusy.CompareAndSwap(false, true) {
+			go func() { defer b.openBusy.Store(false); b.openPRTick(ctx) }()
 		}
 		if b.testBusy.CompareAndSwap(false, true) {
 			go func() { defer b.testBusy.Store(false); b.testTick(ctx) }()

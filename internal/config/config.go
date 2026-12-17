@@ -43,9 +43,13 @@ type Config struct {
 	BumpInterval  time.Duration // ARGONIS_BUMP_INTERVAL : 0 = désactivé
 	// Connecteur de dépôts : jeton en lecture seule (cloner, lister les PR), fréquence de la
 	// synchronisation des PR (0 = désactivée) et règles de rattachement dépôt → cible.
-	GitHubReadToken string        // ARGONIS_GITHUB_READ_TOKEN
-	PRInterval      time.Duration // ARGONIS_PR_INTERVAL
-	RepoMap         string        // ARGONIS_REPO_MAP
+	GitHubReadToken string // ARGONIS_GITHUB_READ_TOKEN
+	// GitHubWriteToken et OpenPR : ouvrir des PR depuis Argonis (ARGONIS_GITHUB_WRITE_TOKEN,
+	// ARGONIS_OPEN_PR). Désactivé par défaut ; le jeton de lecture ne sert jamais à écrire.
+	GitHubWriteToken string
+	OpenPR           bool
+	PRInterval       time.Duration // ARGONIS_PR_INTERVAL
+	RepoMap          string        // ARGONIS_REPO_MAP
 	// Contrôles d'intrusion (réglages intrusion.*) : lents et sobres par conception.
 	IntrusionEvery    time.Duration // ARGONIS_INTRUSION_INTERVAL : 0 = désactivé
 	IntrusionHour     int           // ARGONIS_INTRUSION_HOUR : heure creuse (0 à 23) de lancement
@@ -139,6 +143,8 @@ func FromEnv() (Config, error) {
 		}
 	}
 	c.GitHubReadToken = os.Getenv("ARGONIS_GITHUB_READ_TOKEN")
+	c.GitHubWriteToken = os.Getenv("ARGONIS_GITHUB_WRITE_TOKEN")
+	c.OpenPR = env("ARGONIS_OPEN_PR", "false") == "true"
 	c.RepoMap = os.Getenv("ARGONIS_REPO_MAP")
 	if v := env("ARGONIS_INTRUSION_INTERVAL", "24h"); v != "off" {
 		if c.IntrusionEvery, err = time.ParseDuration(v); err != nil || c.IntrusionEvery < time.Hour {

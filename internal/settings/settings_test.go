@@ -383,3 +383,41 @@ func TestRepoURLUserinfoNeverLeaks(t *testing.T) {
 		t.Fatalf("le dépôt doit rester lisible : %s", b)
 	}
 }
+
+func TestOpenPRSettings(t *testing.T) {
+	ctx := context.Background()
+	// Désactivé par défaut, même avec un jeton.
+	cur := View(config.Config{GitHubWriteToken: "ghp_WRITE"}, Values{})
+	if on, why := OpenPRStatus(cur); on || !strings.Contains(why, "désactivée") {
+		t.Errorf("par défaut : %v %q", on, why)
+	}
+	// Activé sans jeton : dit lequel manque et quels droits donner.
+	cur = View(config.Config{}, Values{"connectors.open_pr": "true"})
+	if on, why := OpenPRStatus(cur); on || !strings.Contains(why, "Pull requests") {
+		t.Errorf("sans jeton : %v %q", on, why)
+	}
+	st := open(t)
+	v, err := Apply(ctx, st, base, Change{Set: map[string]string{"connectors.open_pr": "true", "connectors.github_write_token": "ghp_SECRETWRITE"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := Effective(base, v)
+	if !cfg.OpenPR || cfg.GitHubWriteToken != "ghp_SECRETWRITE" {
+		t.Errorf("cfg = %+v", cfg)
+	}
+	cur = View(base, v)
+	if on, why := OpenPRStatus(cur); !on {
+		t.Errorf("prêt : %q", why)
+	}
+	b, _ := json.Marshal(cur)
+	if strings.Contains(string(b), "ghp_SECRETWRITE") {
+		t.Errorf("jeton d'écriture exposé : %s", b)
+	}
+	// L'aide dit les permissions exactes.
+	f, _ := Lookup("connectors.github_write_token")
+	for _, w := range []string{"Contents : Read and write", "Pull requests : Read and write"} {
+		if !strings.Contains(f.Help, w) {
+			t.Errorf("aide sans %q", w)
+		}
+	}
+}

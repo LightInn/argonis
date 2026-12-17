@@ -72,6 +72,11 @@ func (b *Bumper) repos(ctx context.Context) ([]BumpRepo, []string) {
 	return out, warns
 }
 
+// isTracked : les PR dont on suit les lignes modifiées : celles de Renovate et celles qu'Argonis a ouvertes.
+func isTracked(p github.PR) bool {
+	return isRenovate(p) || strings.HasPrefix(p.Branch, github.BranchPrefix)
+}
+
 func isRenovate(p github.PR) bool {
 	return strings.Contains(strings.ToLower(p.Author), "renovate") || strings.HasPrefix(p.Branch, "renovate/")
 }
@@ -145,7 +150,7 @@ func (b *Bumper) syncRepoPRs(ctx context.Context, gh *github.Client, scope, owne
 	}
 	var out []store.RepoPR
 	for _, p := range prs {
-		if !isRenovate(p) {
+		if !isTracked(p) {
 			continue
 		}
 		rp := store.RepoPR{Scope: scope, Number: p.Number, Title: p.Title, URL: p.URL, Branch: p.Branch, Draft: p.Draft,

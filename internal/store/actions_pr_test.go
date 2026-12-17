@@ -40,8 +40,18 @@ func infisicalAction(t *testing.T, prs []RepoPR, repos string, latest string) Ac
 // des values vue par le dernier balayage des dépôts, elle, dit toujours v0.167.23.
 func infisicalPlanAt(t *testing.T, running, chart string, prs []RepoPR, repos string, latest string) ActionPlan {
 	t.Helper()
+	return infisicalPlanWith(t, openTest(t), running, chart, prs, repos, latest)
+}
+
+// infisicalPlanOn : le plan d'Infisical sur une base donnée (v0.167.23 → v0.167.28, un dépôt connecté).
+func infisicalPlanOn(t *testing.T, st *Store, prs []RepoPR) ActionPlan {
+	t.Helper()
+	return infisicalPlanWith(t, st, "v0.167.23", "infisical-standalone", prs, "1", "v0.167.28")
+}
+
+func infisicalPlanWith(t *testing.T, st *Store, running, chart string, prs []RepoPR, repos string, latest string) ActionPlan {
+	t.Helper()
 	ctx := context.Background()
-	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:inf", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
 	flux := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerFluxHelm, Namespace: "infisical", Workload: "Deployment/infisical-infisical-standalone-infisical", Container: "infisical", Release: "infisical", Chart: chart}
 	must(t, st.SyncTargets(ctx, "infra.tooling.tooling-manager-01", []Target{

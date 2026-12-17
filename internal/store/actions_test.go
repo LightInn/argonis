@@ -304,3 +304,37 @@ func TestHistoryKernelBecomingNoiseIsNotResolved(t *testing.T) {
 		t.Fatalf("%d résolution(s) inscrite(s) pour un simple changement de pertinence", n)
 	}
 }
+
+// RecordHistory n'écrit que ce qui a changé : une analyse où rien ne bouge ne réécrit pas
+// toute la table (30 000 lignes sur un parc moyen, à chaque analyse).
+func TestRecordHistoryWritesOnlyTheDifference(t *testing.T) {
+	ctx := context.Background()
+	st := kernelFixture(t, []string{"linux 6.8.0-155.155"}, false)
+	must(t, st.RecordHistory(ctx))
+	_, err := st.db.ExecContext(ctx, `CREATE TABLE wc(op TEXT);
+CREATE TRIGGER wc_i AFTER INSERT ON history_open BEGIN INSERT INTO wc VALUES ('insert'); END;
+CREATE TRIGGER wc_u AFTER UPDATE ON history_open BEGIN INSERT INTO wc VALUES ('update'); END;
+CREATE TRIGGER wc_d AFTER DELETE ON history_open BEGIN INSERT INTO wc VALUES ('delete'); END;`)
+	must(t, err)
+	count := func() (n int) {
+		must(t, st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM wc`).Scan(&n))
+		return
+	}
+	must(t, st.RecordHistory(ctx))
+	if n := count(); n != 0 {
+		t.Fatalf("%d écriture(s) alors que rien n'a changé", n)
+	}
+	// Un constat change de pertinence (le noyau en cours change) : une seule ligne est mise à jour.
+	must(t, st.SyncTargets(ctx, "h1", []Target{
+		{ID: "h1/host", Kind: "host", Name: "h1", Source: "host:h1", State: "running", KernelPkgs: []string{"linux 6.8.0-137.137"}},
+	}, ""))
+	must(t, st.RecordHistory(ctx))
+	if n := count(); n == 0 || n > 2 {
+		t.Fatalf("%d écriture(s) pour un changement de pertinence sur 2 constats, attendu 1 ou 2", n)
+	}
+	var open int
+	must(t, st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_open`).Scan(&open))
+	if open != 2 {
+		t.Fatalf("%d constats suivis, attendu 2", open)
+	}
+}

@@ -15,6 +15,17 @@ ExecStart=/usr/local/bin/argonis serve
 Restart=on-failure
 RestartSec=5
 UMask=0007
+# Le dashboard sert des pages : il passe après les services de l'hôte, jamais avant.
+Nice=5
+CPUWeight=50
+IOWeight=50
+CPUQuota=100%
+MemoryHigh=512M
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=256
+OOMScoreAdjust=500
+LimitNOFILE=2048
 
 NoNewPrivileges=yes
 ProtectSystem=strict

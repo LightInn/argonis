@@ -28,10 +28,20 @@ type readCache struct {
 	building sync.Mutex  // un seul calcul à la fois
 	bgActive atomic.Bool
 
+	lastBuild atomic.Int64 // fin du dernier calcul (UnixNano)
+	lastDur   atomic.Int64 // durée du dernier calcul
+	deferred  atomic.Bool  // un recalcul différé est déjà programmé
+
 	genMu    sync.Mutex
 	genAt    time.Time
 	genValue int64
 }
+
+// minRebuildGap est le délai minimal entre deux recalculs en arrière-plan : pendant une analyse,
+// le collecteur écrit en continu, et chaque recalcul coûte plusieurs dixièmes de seconde de CPU
+// (voir BenchmarkSnapshot). Un recalcul dure en plus au moins 8 fois sa durée : il ne prend jamais
+// plus d'environ un neuvième d'un cœur. Une écriture se voit au plus de cet ordre plus tard.
+var minRebuildGap = time.Second
 
 // genCheckEvery limite la lecture de data_gen : une page en déclenche souvent plusieurs.
 const genCheckEvery = 250 * time.Millisecond
@@ -76,10 +86,32 @@ func (c *readCache) generation(ctx context.Context, s *Store) (int64, error) {
 	return g, nil
 }
 
+// pinnedKey porte dans un contexte un instantané partagé (PinSnapshot).
+type pinnedKey struct{}
+
+type pinned struct {
+	mu sync.Mutex
+	sn *snapshot
+}
+
+// PinSnapshot renvoie un contexte dont les lectures partagent un même instantané tant que les
+// données ne changent pas (data_gen). Pour le collecteur, sans cache, qui enchaîne après une
+// analyse des lecteurs de tous les constats (alertes, correctifs, historique) : chacun
+// recalculait l'instantané complet (100 ms et 140 Mo sur 30 000 constats).
+func (s *Store) PinSnapshot(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pinnedKey{}, &pinned{})
+}
+
+// SnapshotBuilds donne le nombre d'instantanés calculés par ce processus.
+func (s *Store) SnapshotBuilds() int64 { return s.builds.Load() }
+
 // snap renvoie l'instantané à utiliser pour une lecture.
 func (s *Store) snap(ctx context.Context) (*snapshot, error) {
 	c := s.cache
 	if c == nil {
+		if p, ok := ctx.Value(pinnedKey{}).(*pinned); ok {
+			return s.pinnedSnapshot(ctx, p)
+		}
 		return s.buildSnapshot(ctx)
 	}
 	ctx = context.WithoutCancel(ctx) // un calcul partagé ne s'arrête pas si un visiteur part
@@ -108,15 +140,36 @@ func (s *Store) rebuild(ctx context.Context, gen int64) (*snapshot, error) {
 		return cur, nil
 	}
 	c.dirty.Store(false)
+	t0 := time.Now()
 	sn, err := s.buildSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	c.cur.Store(sn)
+	c.lastDur.Store(int64(time.Since(t0)))
+	c.lastBuild.Store(time.Now().UnixNano())
 	return sn, nil
 }
 
+// rebuildInBackground recalcule l'instantané sans faire attendre personne, au plus tôt un
+// intervalle après le précédent : trop tôt, le recalcul est différé (un seul à la fois) plutôt
+// que perdu, pour qu'une écriture finisse toujours par se voir sans nouvelle visite.
 func (s *Store) rebuildInBackground() {
+	c := s.cache
+	gap := max(minRebuildGap, 8*time.Duration(c.lastDur.Load()))
+	if since := time.Since(time.Unix(0, c.lastBuild.Load())); since < gap {
+		if c.deferred.CompareAndSwap(false, true) {
+			time.AfterFunc(gap-since, func() {
+				c.deferred.Store(false)
+				s.rebuildNow()
+			})
+		}
+		return
+	}
+	s.rebuildNow()
+}
+
+func (s *Store) rebuildNow() {
 	c := s.cache
 	if !c.bgActive.CompareAndSwap(false, true) {
 		return
@@ -143,3 +196,18 @@ func (s *Store) SnapshotVersion(ctx context.Context) (string, error) {
 
 // Cached indique si l'instantané est gardé entre deux lectures (EnableReadCache).
 func (s *Store) Cached() bool { return s.cache != nil }
+
+func (s *Store) pinnedSnapshot(ctx context.Context, p *pinned) (*snapshot, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	gen, err := s.DataGeneration(ctx)
+	if err == nil && p.sn != nil && p.sn.gen == gen && time.Since(p.sn.builtAt) < 10*time.Minute {
+		return p.sn, nil
+	}
+	sn, err := s.buildSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p.sn = sn
+	return sn, nil
+}

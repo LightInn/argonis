@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"encoding/json"
@@ -23,8 +24,9 @@ import (
 
 // Store est la base Argonis.
 type Store struct {
-	db    *sql.DB
-	cache *readCache // nil : pas de cache (voir EnableReadCache)
+	db     *sql.DB
+	cache  *readCache   // nil : pas de cache (voir EnableReadCache)
+	builds atomic.Int64 // instantanés calculés (mesures et tests)
 }
 
 const schema = `

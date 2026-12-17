@@ -18,6 +18,17 @@ UMask=0077
 Nice=10
 CPUWeight=20
 IOSchedulingClass=idle
+IOWeight=10
+# Bornes : Argonis partage l'hôte avec ce qu'il surveille. Au-delà de MemoryHigh le noyau
+# freine le service (le runtime Go règle son ramasse-miettes dessous, voir cmd/argonis/tune.go),
+# MemoryMax est le garde-fou, et c'est lui qu'on sacrifie en premier si l'hôte manque de mémoire.
+CPUQuota=100%
+MemoryHigh=768M
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=256
+OOMScoreAdjust=500
+LimitNOFILE=4096
 
 NoNewPrivileges=yes
 ProtectSystem=full

@@ -129,6 +129,7 @@ type triageRow struct {
 }
 
 func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
+	s.builds.Add(1)
 	start := time.Now()
 	gen, err := s.DataGeneration(ctx)
 	if err != nil {
@@ -425,10 +426,26 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 	slices.SortFunc(order, func(a, b entry) int {
 		return cmp.Or(cmp.Compare(a.k1, b.k1), cmp.Compare(a.k2, b.k2), cmp.Compare(a.k3, b.k3))
 	})
-	sn.findings = make([]Finding, len(all))
-	for i, o := range order {
-		sn.findings[i] = all[o.idx]
+	// Permutation en place (par cycles) : une seconde copie des constats coûtait 48 Mo pour
+	// 75 000 constats, jetés aussitôt. Le constat de rang j est all[order[j].idx].
+	done := make([]bool, len(all))
+	for i := range all {
+		if done[i] {
+			continue
+		}
+		first, j := all[i], i
+		for {
+			done[j] = true
+			src := int(order[j].idx)
+			if src == i {
+				all[j] = first
+				break
+			}
+			all[j] = all[src]
+			j = src
+		}
 	}
+	sn.findings = all
 	sn.byTarget = map[string][]int{}
 	sn.byVuln = map[string][]int{}
 	for i, f := range sn.findings {
@@ -601,18 +618,12 @@ func (s *Store) each(ctx context.Context, q string, fn func(*sql.Rows) error, ar
 
 // ---- Lecture ----
 
-// filter applique un filtre à l'instantané. Le résultat est une nouvelle tranche :
-// l'appelant peut la trier ou la tronquer. Les tranches internes des constats
-// (Locations, CVEs, Reasons) sont partagées et ne doivent pas être modifiées.
-func (sn *snapshot) filter(f FindingFilter) []Finding {
-	limit := f.Limit
-	if limit <= 0 {
-		limit = 500
-	}
+// matcher renvoie le test d'appartenance d'un constat au filtre (sans limite ni décalage).
+func (sn *snapshot) matcher(f FindingFilter) func(*Finding) bool {
 	minPrio := MinPriority(f.Priority)
 	q := strings.ToLower(strings.TrimSpace(f.Query))
 	now := time.Now()
-	match := func(x *Finding) bool {
+	return func(x *Finding) bool {
 		if f.Project != "" && x.Project != f.Project {
 			return false
 		}
@@ -646,6 +657,29 @@ func (sn *snapshot) filter(f FindingFilter) []Finding {
 		}
 		return true
 	}
+}
+
+// each visite sans copie les constats du filtre (limite et décalage ignorés) : pour ceux qui
+// parcourent tout, copier 30 000 constats volumineux coûte plus que leur traitement. fn ne
+// doit ni garder le pointeur ni modifier le constat.
+func (sn *snapshot) each(f FindingFilter, fn func(*Finding)) {
+	match := sn.matcher(f)
+	for i := range sn.findings {
+		if x := &sn.findings[i]; match(x) {
+			fn(x)
+		}
+	}
+}
+
+// filter applique un filtre à l'instantané. Le résultat est une nouvelle tranche :
+// l'appelant peut la trier ou la tronquer. Les tranches internes des constats
+// (Locations, CVEs, Reasons) sont partagées et ne doivent pas être modifiées.
+func (sn *snapshot) filter(f FindingFilter) []Finding {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 500
+	}
+	match := sn.matcher(f)
 	var out []Finding
 	skip := max(f.Offset, 0)
 	visit := func(i int) bool {

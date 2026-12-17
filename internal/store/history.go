@@ -110,6 +110,12 @@ type historyRow struct {
 	kev                                                 bool
 }
 
+// sameRow : les colonnes suivies de la ligne sont identiques (rien à réécrire).
+func (r *historyRow) sameRow(o *historyRow) bool {
+	return r.version == o.version && r.name == o.name && r.project == o.project && r.severity == o.severity &&
+		r.priority == o.priority && r.relevance == o.relevance && r.kev == o.kev && r.opened == o.opened
+}
+
 var timestampSuffix = regexp.MustCompile(`-\d{6,}(T\d{4,6}Z?)?$`)
 
 // StableName retire le suffixe horodaté que Coolify ajoute à chaque déploiement
@@ -125,26 +131,25 @@ func stableTargetID(id string) string { return StableName(id) }
 // qui a changé. À la toute première analyse, il ne fait que retenir l'état : les constats
 // déjà là ne sont pas des « nouvelles » failles.
 func (s *Store) RecordHistory(ctx context.Context) error {
-	fs, err := s.Findings(ctx, FindingFilter{All: true, Limit: 1 << 30})
+	sn, err := s.snap(ctx)
 	if err != nil {
 		return err
 	}
 	cur := map[historyKey]*historyRow{}
 	day := dailyCounts{}
-	for i := range fs {
-		f := &fs[i]
+	sn.each(FindingFilter{All: true}, func(f *Finding) {
 		k := historyKey{f.TargetID, f.VulnID, f.Ecosystem, f.Package}
 		if r, ok := cur[k]; ok {
 			if !strings.Contains(", "+r.version+", ", ", "+f.Version+", ") {
 				r.version += ", " + f.Version
 			}
 			r.priority = max(r.priority, f.Priority)
-			continue
+			return
 		}
 		cur[k] = &historyRow{historyKey: k, version: f.Version, name: cmpName(f), project: f.Project, severity: f.Severity,
 			relevance: f.Relevance, priority: f.Priority, kev: f.KEV}
 		if f.Dismissed() {
-			continue
+			return
 		}
 		day.open++
 		if f.Relevance == relevance.Relevant {
@@ -159,26 +164,32 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 				day.fixable++
 			}
 		}
-	}
-	present := map[string]bool{}
-	installed := map[[3]string][]string{} // cible, écosystème, paquet → versions installées
-	if err := s.each(ctx, `SELECT t.id, t.present, p.ecosystem, p.name, p.version FROM targets t LEFT JOIN packages p ON p.source = t.source`, func(r *sql.Rows) error {
-		var id string
-		var pres bool
-		var eco, name, ver sql.NullString
-		if err := r.Scan(&id, &pres, &eco, &name, &ver); err != nil {
+	})
+	// L'état précédent est lu avant la transaction (une seule connexion : on ne peut pas lire
+	// à côté d'elle) ; seul le collecteur écrit cette table.
+	old := map[historyKey]*historyRow{}
+	if err := s.each(ctx, `SELECT target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at FROM history_open`, func(rows *sql.Rows) error {
+		r := &historyRow{}
+		if err := rows.Scan(&r.target, &r.vuln, &r.eco, &r.pkg, &r.version, &r.name, &r.project, &r.severity, &r.priority, &r.relevance, &r.kev, &r.opened); err != nil {
 			return err
 		}
-		present[id] = pres
-		if pres && name.Valid {
-			k := [3]string{id, eco.String, name.String}
-			if !slices.Contains(installed[k], ver.String) {
-				installed[k] = append(installed[k], ver.String)
-			}
-		}
+		old[r.historyKey] = r
 		return nil
 	}); err != nil {
 		return err
+	}
+	// Ce qui est installé maintenant ne sert qu'à dire pourquoi une faille a disparu : on ne
+	// lit les paquets de toutes les cibles que s'il y en a une.
+	present := map[string]bool{}
+	installed := map[[3]string][]string{} // cible, écosystème, paquet → versions installées
+	for k := range old {
+		if _, still := cur[k]; still {
+			continue
+		}
+		if err := s.loadInstalled(ctx, present, installed); err != nil {
+			return err
+		}
+		break
 	}
 
 	return s.tx(ctx, func(tx *sql.Tx) error {
@@ -186,24 +197,6 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 		var since string
 		_ = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, MetaHistorySince).Scan(&since)
 		first := since == ""
-		old := map[historyKey]*historyRow{}
-		rows, err := tx.QueryContext(ctx, `SELECT target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at FROM history_open`)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			r := &historyRow{}
-			if err := rows.Scan(&r.target, &r.vuln, &r.eco, &r.pkg, &r.version, &r.name, &r.project, &r.severity, &r.priority, &r.relevance, &r.kev, &r.opened); err != nil {
-				rows.Close()
-				return err
-			}
-			old[r.historyKey] = r
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-
 		event := func(kind string, r *historyRow, to string) error {
 			_, err := tx.ExecContext(ctx, `INSERT INTO history_events(at, kind, target_id, target_name, project, vuln_id, ecosystem, package, version, to_version, severity, priority, relevance, kev, opened_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -244,15 +237,28 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM history_open`); err != nil {
-			return err
-		}
-		ins, err := tx.PrepareContext(ctx, `INSERT INTO history_open(target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		// Seule la différence avec l'analyse précédente est écrite : d'une analyse à l'autre,
+		// presque rien ne bouge, et réécrire toute la table coûtait plus que tout le reste.
+		del, err := tx.PrepareContext(ctx, `DELETE FROM history_open WHERE target_id = ? AND vuln_id = ? AND ecosystem = ? AND package = ?`)
 		if err != nil {
 			return err
 		}
-		defer ins.Close()
+		defer del.Close()
+		for k := range old {
+			if _, still := cur[k]; !still {
+				if _, err := del.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg); err != nil {
+					return err
+				}
+			}
+		}
+		up, err := tx.PrepareContext(ctx, `INSERT INTO history_open(target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(target_id, vuln_id, ecosystem, package) DO UPDATE SET version=excluded.version, target_name=excluded.target_name,
+				project=excluded.project, severity=excluded.severity, priority=excluded.priority, relevance=excluded.relevance, kev=excluded.kev, opened_at=excluded.opened_at`)
+		if err != nil {
+			return err
+		}
+		defer up.Close()
 		for k, r := range cur {
 			r.opened = opened[k]
 			if r.opened == "" {
@@ -263,7 +269,10 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 					}
 				}
 			}
-			if _, err := ins.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg, r.version, r.name, r.project, r.severity, r.priority, r.relevance, r.kev, r.opened); err != nil {
+			if prev, had := old[k]; had && prev.sameRow(r) {
+				continue
+			}
+			if _, err := up.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg, r.version, r.name, r.project, r.severity, r.priority, r.relevance, r.kev, r.opened); err != nil {
 				return err
 			}
 		}
@@ -556,4 +565,25 @@ func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) 
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_events WHERE relevance = ? AND kind IN (?, ?, ?, ?)`,
 		relevance.Relevant, EventFixed, EventRemoved, EventGone, EventWithdrawn).Scan(&st.ResolvedAllTime)
 	return st, err
+}
+
+// loadInstalled remplit present (la cible est-elle encore là) et installed (versions installées
+// de chaque paquet de chaque cible).
+func (s *Store) loadInstalled(ctx context.Context, present map[string]bool, installed map[[3]string][]string) error {
+	return s.each(ctx, `SELECT t.id, t.present, p.ecosystem, p.name, p.version FROM targets t LEFT JOIN packages p ON p.source = t.source`, func(r *sql.Rows) error {
+		var id string
+		var pres bool
+		var eco, name, ver sql.NullString
+		if err := r.Scan(&id, &pres, &eco, &name, &ver); err != nil {
+			return err
+		}
+		present[id] = pres
+		if pres && name.Valid {
+			k := [3]string{id, eco.String, name.String}
+			if !slices.Contains(installed[k], ver.String) {
+				installed[k] = append(installed[k], ver.String)
+			}
+		}
+		return nil
+	})
 }

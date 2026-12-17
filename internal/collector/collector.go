@@ -248,6 +248,7 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 	if kind == KindFull {
 		warnings, err = c.Inventory(ctx)
 	}
+	pctx := ctx      // contexte des lectures d'après-scan (instantané partagé une fois les données à jour)
 	complete := true // une image illisible garde ses paquets précédents : seul un rapprochement partiel compte
 	if err == nil {
 		err = c.Match(ctx)
@@ -262,22 +263,25 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 		warnings = append(warnings, c.refreshIntel(ctx, c.KEV, c.EPSS)...)
 		warnings = append(warnings, c.refreshNVD(ctx)...)
 		warnings = append(warnings, c.refreshFeeds(ctx)...)
+		// Les données sont à jour : alertes, correctifs et historique lisent tous les constats,
+		// un seul instantané les sert (il se recalcule seul si une écriture le change).
+		pctx = c.Store.PinSnapshot(ctx)
 		if c.Notifier != nil {
-			if nerr := c.Notifier.Run(ctx); nerr != nil {
+			if nerr := c.Notifier.Run(pctx); nerr != nil {
 				warnings = append(warnings, nerr.Error())
 			}
 			if nerr := c.Notifier.Announcements(ctx); nerr != nil {
 				warnings = append(warnings, nerr.Error())
 			}
 		}
-		if nerr := notify.WatchPatches(ctx, c.Store, c.Notifier, c.PatchAlerts, time.Now()); nerr != nil {
+		if nerr := notify.WatchPatches(pctx, c.Store, c.Notifier, c.PatchAlerts, time.Now()); nerr != nil {
 			warnings = append(warnings, "correctifs : "+nerr.Error())
 		}
 	}
 	// Après un rapprochement partiel, une faille absente peut n'être qu'une faille pas vue :
 	// l'historique attend l'analyse suivante pour ne pas inscrire de fausses corrections.
 	if err == nil && complete {
-		if herr := c.Store.RecordHistory(ctx); herr != nil {
+		if herr := c.Store.RecordHistory(pctx); herr != nil {
 			warnings = append(warnings, "historique : "+herr.Error())
 		}
 	}

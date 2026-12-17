@@ -75,7 +75,7 @@ func TestScanHost(t *testing.T) {
 	}
 }
 
-func layer(t *testing.T, files map[string]string) []byte {
+func layer(t testing.TB, files map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)

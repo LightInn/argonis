@@ -180,3 +180,81 @@ func TestSnapshotOrder(t *testing.T) {
 		}
 	}
 }
+
+// Après une analyse, les alertes, la veille des correctifs et l'historique lisent tous les
+// constats sans que rien ne change entre-temps : un seul instantané doit les servir.
+func TestPinnedSnapshotIsBuiltOnce(t *testing.T) {
+	ctx := context.Background()
+	_, collector := cacheFixture(t) // le collecteur n'a pas de cache
+	n0 := collector.SnapshotBuilds()
+	pinned := collector.PinSnapshot(ctx)
+	for range 3 {
+		if _, err := collector.Findings(pinned, FindingFilter{All: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := collector.SnapshotBuilds() - n0; n != 1 {
+		t.Fatalf("%d construction(s) pour 3 lectures, attendu 1", n)
+	}
+	// Une écriture qui touche les constats invalide l'instantané épinglé.
+	if err := collector.SetCriticality(ctx, "n/app", CriticalityHigh); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collector.Findings(pinned, FindingFilter{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := collector.SnapshotBuilds() - n0; n != 2 {
+		t.Fatalf("%d constructions après une écriture, attendu 2", n)
+	}
+	// Sans épinglage, chaque lecture reste fraîche.
+	for range 2 {
+		_, _ = collector.Findings(ctx, FindingFilter{All: true})
+	}
+	if n := collector.SnapshotBuilds() - n0; n != 4 {
+		t.Fatalf("%d constructions, attendu 4 (lecture non épinglée toujours fraîche)", n)
+	}
+}
+
+// Pendant une analyse, le collecteur écrit en continu : le dashboard ne recalcule pas son
+// instantané à chaque écriture (100 ms de CPU chacun), mais au plus une fois par intervalle,
+// et pas moins : une écriture finit toujours par se voir sans nouvelle visite.
+func TestBackgroundRebuildIsThrottled(t *testing.T) {
+	ctx := context.Background()
+	old := minRebuildGap
+	minRebuildGap = 800 * time.Millisecond
+	t.Cleanup(func() { minRebuildGap = old })
+	web, collector := cacheFixture(t)
+	if _, err := web.Findings(ctx, FindingFilter{}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(minRebuildGap + 50*time.Millisecond) // le premier calcul n'est plus « récent »
+	b0 := web.SnapshotBuilds()
+	// Rafale d'écritures du collecteur pendant 1,6 s, avec des lectures entre chacune.
+	end := time.Now().Add(1600 * time.Millisecond)
+	for i := 0; time.Now().Before(end); i++ {
+		if err := collector.SetMeta(ctx, "x", fmt.Sprint(i)); err != nil {
+			t.Fatal(err)
+		}
+		if err := collector.UpsertVuln(ctx, Vuln{ID: fmt.Sprintf("GHSA-n%d", i), Summary: "x", Severity: "LOW", Score: 1}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = web.Findings(ctx, FindingFilter{})
+		time.Sleep(40 * time.Millisecond)
+	}
+	if n := web.SnapshotBuilds() - b0; n > 3 {
+		t.Fatalf("%d recalculs pendant la rafale, attendu au plus 3 (un par intervalle)", n)
+	}
+	// Sans autre visite, le recalcul différé a lieu : la dernière écriture finit par se voir.
+	if err := collector.SetPackageVulns(ctx, PkgKey{"npm", "lodash", "4.17.15"}, []PkgVuln{{VulnID: "GHSA-1"}, {VulnID: "GHSA-n3"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = web.Findings(ctx, FindingFilter{}) // une visite déclenche
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if fs, _ := web.Findings(ctx, FindingFilter{}); len(fs) == 2 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("l'écriture n'est jamais devenue visible")
+}

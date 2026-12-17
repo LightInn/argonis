@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
@@ -43,4 +45,54 @@ func BenchmarkSnapshot(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// BenchmarkActions : le plan d'action (instantané + regroupement par geste).
+func BenchmarkActions(b *testing.B) {
+	st := benchDB(b)
+	ctx := context.Background()
+	if _, err := st.Actions(ctx, "", ""); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, err := st.Actions(ctx, "", ""); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkRecordHistory : la comparaison des constats après chaque analyse.
+func BenchmarkRecordHistory(b *testing.B) {
+	st := benchDB(b)
+	ctx := context.Background()
+	if err := st.RecordHistory(ctx); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if err := st.RecordHistory(ctx); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkSnapshotRetained : mémoire retenue par un instantané (après ramasse-miettes).
+func BenchmarkSnapshotRetained(b *testing.B) {
+	st := benchDB(b)
+	ctx := context.Background()
+	st.EnableReadCache(time.Hour, 4)
+	var m0, m1 runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m0)
+	fs, err := st.Findings(ctx, store.FindingFilter{Limit: 1 << 30, All: true})
+	if err != nil {
+		b.Fatal(err)
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&m1)
+	for b.Loop() {
+	}
+	b.ReportMetric(float64(m1.HeapAlloc-m0.HeapAlloc)/(1<<20), "Mo-retenus")
+	b.ReportMetric(float64(len(fs)), "constats")
+	b.ReportMetric(float64(m1.HeapAlloc-m0.HeapAlloc)/float64(len(fs)), "octets/constat")
+	runtime.KeepAlive(fs)
 }

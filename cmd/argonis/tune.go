@@ -2,8 +2,11 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
+	"strings"
 )
 
 // tuneRuntime borne ce que le processus prend à l'hôte, sauf si l'administrateur a
@@ -14,7 +17,8 @@ import (
 //   - maxProcs : nombre de cœurs utilisables, pour ne pas saturer un hôte partagé.
 func tuneRuntime(memLimit int64, maxProcs int) {
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(memLimit)
+		b, _ := os.ReadFile("/proc/self/cgroup")
+		debug.SetMemoryLimit(memLimitFor(memLimit, cgroupMemLimit("/sys/fs/cgroup", string(b))))
 	}
 	if os.Getenv("GOMAXPROCS") == "" && runtime.NumCPU() > maxProcs {
 		runtime.GOMAXPROCS(maxProcs)
@@ -33,4 +37,45 @@ func useTmpDir(dir string) {
 	if err := os.MkdirAll(dir, 0o700); err == nil {
 		_ = os.Setenv("TMPDIR", dir)
 	}
+}
+
+// memLimitFor borne la limite souple du runtime sous celle du cgroup (conteneur, MemoryMax ou
+// MemoryHigh du service) : 85 %, pour que le ramasse-miettes s'active avant que le noyau ne
+// tue le processus. Sans limite connue, ou si elle est plus large, la valeur par défaut reste.
+func memLimitFor(def, cgroup int64) int64 {
+	if cgroup <= 0 {
+		return def
+	}
+	return min(def, max(cgroup/100*85, 64<<20))
+}
+
+// cgroupMemLimit renvoie la plus basse des limites mémoire (memory.max, memory.high) du cgroup du
+// processus et de ses parents (cgroup v2), ou 0 si elle est inconnue ou absente. root est
+// /sys/fs/cgroup et self le contenu de /proc/self/cgroup.
+func cgroupMemLimit(root, self string) int64 {
+	rel := ""
+	for _, l := range strings.Split(self, "\n") {
+		if p, ok := strings.CutPrefix(l, "0::"); ok {
+			rel = strings.TrimSpace(p)
+		}
+	}
+	if rel == "" {
+		return 0
+	}
+	var limit int64
+	for dir := filepath.Clean("/" + rel); ; dir = filepath.Dir(dir) {
+		for _, f := range []string{"memory.max", "memory.high"} {
+			b, err := os.ReadFile(filepath.Join(root, dir, f))
+			if err != nil {
+				continue
+			}
+			if n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil && n > 0 && (limit == 0 || n < limit) {
+				limit = n
+			}
+		}
+		if dir == "/" || dir == "." {
+			break
+		}
+	}
+	return limit
 }

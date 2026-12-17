@@ -296,3 +296,32 @@ func TestSyncPRsTracksArgonisBranches(t *testing.T) {
 		t.Fatalf("la PR d'Argonis doit être suivie comme celles de Renovate : %+v", prs)
 	}
 }
+
+// Une montée de chart Helm (version majeure) : la ligne « version: » est réécrite, rien d'autre.
+func TestOpenPRForHelmChartMajorBump(t *testing.T) {
+	const file = "flux/observability/signoz/helmrelease.yaml"
+	content := "spec:\n  chart:\n    spec:\n      chart: signoz\n      version: \"0.151.0\"\n  values:\n    image:\n      tag: 0.151.0\n"
+	f := &ghWrite{fileContent: content}
+	b, st := openPRBumper(t, f, nil)
+	if err := st.ReplaceBumps(context.Background(), "infra", []store.Bump{{ID: "c1", Scope: "infra", Repo: "infra", File: file, Line: 5, Kind: "helm", Name: "signoz",
+		Registry: "https://charts.signoz.io", Current: "0.151.0", Latest: "1.1.1", Type: "major"}}); err != nil {
+		t.Fatal(err)
+	}
+	req := store.OpenPRRequest{Repo: "infra", File: file, Name: "signoz", Line: 5, Current: "0.151.0", Latest: "1.1.1", ActionTitle: "Mettre à jour signoz 0.151.0 → 1.1.1", Fixes: 1, Vulns: []string{"CVE-2026-1"}, Priority: 70}
+	res := b.OpenPR(context.Background(), req)
+	if res.State != "ok" {
+		t.Fatalf("%+v", res)
+	}
+	var put map[string]string
+	_ = json.Unmarshal([]byte(f.bodies["PUT /repos/o/r/contents/"+file]), &put)
+	raw, _ := base64.StdEncoding.DecodeString(put["content"])
+	want := strings.Replace(content, `version: "0.151.0"`, `version: "1.1.1"`, 1)
+	if string(raw) != want {
+		t.Errorf("seule la ligne du chart change :\n%s", raw)
+	}
+	var pr map[string]any
+	_ = json.Unmarshal([]byte(f.bodies["POST /repos/o/r/pulls"]), &pr)
+	if !strings.Contains(pr["body"].(string), "major") || !strings.HasPrefix(pr["head"].(string), "argonis/signoz-1-1-1-") {
+		t.Errorf("PR : %v", pr)
+	}
+}

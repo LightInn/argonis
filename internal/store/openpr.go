@@ -55,13 +55,13 @@ func DeclKey(repo, file, name string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// CanOpenPR : la déclaration a une version cible connue et aucune PR à suivre. Une PR fusionnée ne
-// compte pas (la ligne n'a pas encore bougé dans le dernier balayage).
+// CanOpenPR : la déclaration a une version cible connue et aucune PR ne la touche. Une PR fusionnée
+// compte aussi : la ligne a déjà bougé dans le dépôt, seul le dernier balayage ne l'a pas encore vu.
 func (d ActionDecl) CanOpenPR() bool {
 	if d.Name == "" || d.File == "" || d.Line <= 0 || d.Latest == "" || d.Current == "" || !newerVersion(d.Latest, d.Current) {
 		return false
 	}
-	return !slices.ContainsFunc(d.PRs, func(p ActionPR) bool { return p.State != "merged" }) && (d.PR == nil || d.PR.State == "merged")
+	return d.PR == nil && len(d.PRs) == 0
 }
 
 // CanOpenPR : une des déclarations de l'action se prête à l'ouverture d'une PR.

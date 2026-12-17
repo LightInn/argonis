@@ -410,7 +410,6 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		return cmp.Or(boolCmp(q.Urgent, p.Urgent), cmp.Compare(q.Exploited, p.Exploited), cmp.Compare(q.Priority, p.Priority),
 			cmp.Compare(q.Fixes, p.Fixes), cmp.Compare(p.Title, q.Title))
 	})
-	ReadyFirst(plan.Actions) // les PR prêtes à fusionner d'abord (openpr.go)
 	return plan, nil
 }
 

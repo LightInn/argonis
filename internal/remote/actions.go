@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -105,6 +106,9 @@ func prOf(p store.ActionPR) ActionPR {
 
 // PlanOf convertit le plan du store.
 func PlanOf(p store.ActionPlan) Plan {
+	// Les PR prêtes à fusionner d'abord, sans changer l'ordre de priorité dans chaque groupe.
+	p.Actions = slices.Clone(p.Actions)
+	store.ReadyFirst(p.Actions)
 	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions)}
 	for _, a := range p.Actions {
 		x := Action{ID: a.ID, Kind: a.Kind, Title: a.Title, Project: a.Project, Ecosystem: a.Ecosystem, Package: a.Package,

@@ -322,7 +322,7 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 		pkg                       *pkgAgg
 		vuln                      *vulnRow
 		container, third, exposed bool
-		stopped                   bool
+		stopped, notBooted        bool
 	}
 	assessed := map[assessKey]relevance.Result{}
 	total := 0
@@ -343,6 +343,7 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 		}
 		exposed := t.exposedFlag
 		stopped := t.Kind == "container" && relevance.Stopped(t.State)
+		kernel := t.Kind == "host" && len(t.kernelPkgs) > 0
 		role := set.role
 		if role == "" {
 			role = GuessRole(t.Kind, t.Image, t.Name)
@@ -367,19 +368,19 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 					FirstSeen: pv.firstSeen, KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown,
 					Exposed: exposed, Criticality: crit, Status: StatusOpen, Published: v.published, Origin: t.Origin,
 					Impact: v.impact, Kind: t.Kind, Role: role, Outage: set.outage, Dep: a.dep, Via: a.via,
-					Image: t.Image, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy,
+					Image: t.Image, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy, rebootPending: t.rebootRequired,
 				}
 				if tr, ok := tTriage[v.id]; ok {
 					f.Status, f.Note, f.Until = tr.status, tr.note, tr.until
 				}
 				f.Priority = priority(f.Score, f.Severity, f.KEV, f.EPSS, f.Exposed, f.Criticality)
-				ak := assessKey{a, v, t.Kind == "container", f.Origin == OriginUsed, f.Exposed, stopped}
+				ak := assessKey{a, v, t.Kind == "container", f.Origin == OriginUsed, f.Exposed, stopped, kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version)}
 				res, ok := assessed[ak]
 				if !ok {
 					res = relevance.Assess(relevance.Input{
 						OtherPlatform: v.otherPlatform,
 						Ecosystem:     k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
-						Container: ak.container, Stopped: ak.stopped, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
+						Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
 						Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features,
 						Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked},
 						Now:   now,
@@ -552,27 +553,30 @@ func priority(score float64, severity string, kev bool, epss float64, exposed bo
 // targetRow est une cible lue en base, avant les compteurs.
 type targetRow struct {
 	TargetSummary
-	exposedFlag bool
+	exposedFlag    bool
+	kernelPkgs     []string // hôte : paquets du noyau qui tourne (vide : inconnu)
+	rebootRequired bool
 }
 
 func (s *Store) loadTargets(ctx context.Context, where string, args ...any) ([]targetRow, error) {
 	var out []targetRow
 	err := s.each(ctx, `
 SELECT t.id, t.node, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
-	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project, t.deploy,
+	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project, t.deploy, t.kernel_pkgs, t.reboot_required,
 	COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0)
 FROM targets t LEFT JOIN sources src ON src.id = t.source
 WHERE `+where+`
 ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_project, t.name`, func(r *sql.Rows) error {
 		var ts targetRow
-		var ports, seen, scanned, deploy string
+		var ports, seen, scanned, deploy, kernel string
 		if err := r.Scan(&ts.ID, &ts.Node, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
 			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform, &ts.Own,
-			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &ts.SourceError, &scanned, &ts.Packages); err != nil {
+			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &kernel, &ts.rebootRequired, &ts.SourceError, &scanned, &ts.Packages); err != nil {
 			return err
 		}
 		ts.PublicPorts = splitNonEmpty(ports, ",")
 		ts.Deploy = parseDeploy(deploy)
+		ts.kernelPkgs = splitNonEmpty(kernel, "\n")
 		ts.LastSeen, ts.ScannedAt = ParseTime(seen), ParseTime(scanned)
 		out = append(out, ts)
 		return nil

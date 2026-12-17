@@ -288,6 +288,9 @@ type actAcc struct {
 	ecos     map[string]bool
 	pkgs     map[string]bool
 	managers map[string]bool
+	// reboot : une cible de l'action attend un redémarrage ; userland : l'action touche autre
+	// chose que le noyau (alors la mise à jour des paquets reste à faire).
+	reboot, userland bool
 }
 
 func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, error) {
@@ -597,6 +600,12 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 	}
 	x.ecos[f.Ecosystem] = true
 	x.pkgs[f.Package] = true
+	if f.rebootPending {
+		x.reboot = true
+	}
+	if !isKernelSource(f.Package) {
+		x.userland = true
+	}
 	for _, l := range f.Locations {
 		switch {
 		case strings.HasSuffix(l, "pnpm-lock.yaml") || strings.Contains(l, "/.pnpm/"):

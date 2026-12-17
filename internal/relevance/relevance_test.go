@@ -171,3 +171,26 @@ func TestStoppedContainer(t *testing.T) {
 		t.Errorf("conteneur arrêté : %s %+v", r.Level, r.Reasons)
 	}
 }
+
+// Un ancien noyau resté installé n'est pas celui qui tourne : ses failles ne comptent pas
+// tant que la machine ne démarre pas dessus.
+func TestNotBootedKernelIsUnused(t *testing.T) {
+	in := Input{Ecosystem: "Ubuntu:24.04", Package: "linux", Version: "6.8.0-137.137", NotBooted: true, KEV: true}
+	res := Assess(in)
+	if res.Level != Unused {
+		t.Fatalf("niveau %v, attendu unused", res.Level)
+	}
+	found := false
+	for _, r := range res.Reasons {
+		if r.Code == "kernel_not_booted" && r.Basis == Detected {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("raison absente : %+v", res.Reasons)
+	}
+	in.NotBooted = false
+	if Assess(in).Level == Unused {
+		t.Fatal("le noyau en cours ne doit pas être écarté")
+	}
+}

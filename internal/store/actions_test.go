@@ -215,3 +215,92 @@ func TestActionsStoppedContainer(t *testing.T) {
 		}
 	}
 }
+
+func kernelFixture(t *testing.T, kernelPkgs []string, reboot bool) *Store {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "host:h1", []Pkg{
+		{Ecosystem: "Ubuntu:24.04", Name: "linux", Version: "6.8.0-137.137", Location: "var/lib/dpkg/status"},
+		{Ecosystem: "Ubuntu:24.04", Name: "linux", Version: "6.8.0-155.155", Location: "var/lib/dpkg/status"},
+	}, ""))
+	must(t, st.SyncTargets(ctx, "h1", []Target{
+		{ID: "h1/host", Kind: "host", Name: "h1", Source: "host:h1", State: "running", KernelPkgs: kernelPkgs, RebootRequired: reboot},
+	}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "UBUNTU-CVE-1", Severity: "CRITICAL", Score: 9.8}))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "UBUNTU-CVE-2", Severity: "HIGH", Score: 7.5}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Ubuntu:24.04", "linux", "6.8.0-137.137"}, []PkgVuln{{VulnID: "UBUNTU-CVE-1", Fixed: "6.8.0-149.149"}}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Ubuntu:24.04", "linux", "6.8.0-155.155"}, []PkgVuln{{VulnID: "UBUNTU-CVE-2"}}))
+	return st
+}
+
+// Le noyau 155 tourne, le 137 est un reste : ses failles sont du bruit, plus d'action
+// « apt upgrade » qui ne changerait rien.
+func TestActionsOldKernelIsNoise(t *testing.T) {
+	ctx := context.Background()
+	st := kernelFixture(t, []string{"linux 6.8.0-155.155"}, false)
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if len(plan.Actions) != 0 || plan.Fixable != 0 {
+		t.Fatalf("%d action(s), %d corrigeable(s), attendu aucune : %+v", len(plan.Actions), plan.Fixable, plan.Actions)
+	}
+	fs, err := st.Findings(ctx, FindingFilter{})
+	must(t, err)
+	if len(fs) != 2 {
+		t.Fatalf("%d constats, attendu 2 (le bruit n'est jamais supprimé)", len(fs))
+	}
+	for _, f := range fs {
+		switch f.Version {
+		case "6.8.0-155.155":
+			if f.Relevance != "relevant" {
+				t.Errorf("noyau en cours : pertinence %s", f.Relevance)
+			}
+		case "6.8.0-137.137":
+			if f.Relevance != "unused" || f.Reasons[0].Code != "kernel_not_booted" || f.Reasons[0].Basis != "detected" {
+				t.Errorf("ancien noyau : %s %+v", f.Relevance, f.Reasons)
+			}
+		}
+	}
+}
+
+// Le 155 est installé mais c'est encore le 137 qui tourne : le correctif attend un
+// redémarrage, et l'action le dit au lieu de proposer un « upgrade » déjà fait.
+func TestActionsRebootPending(t *testing.T) {
+	ctx := context.Background()
+	st := kernelFixture(t, []string{"linux 6.8.0-137.137"}, true)
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if len(plan.Actions) != 1 || plan.Actions[0].Kind != ActHost {
+		t.Fatalf("%+v", plan.Actions)
+	}
+	a := plan.Actions[0]
+	if !strings.Contains(strings.Join(a.Steps, " "), "Redémarrer") || a.Command != "sudo reboot" {
+		t.Fatalf("étapes %q, commande %q", a.Steps, a.Command)
+	}
+}
+
+// Sans relevé du noyau (hôte ancien, RPM…), rien n'est conclu : comportement inchangé.
+func TestActionsKernelUnknownUnchanged(t *testing.T) {
+	st := kernelFixture(t, nil, false)
+	plan, err := st.Actions(context.Background(), "", "")
+	must(t, err)
+	if len(plan.Actions) != 1 || plan.Actions[0].Command == "sudo reboot" {
+		t.Fatalf("%+v", plan.Actions)
+	}
+}
+
+// Un ancien noyau qui passe en bruit n'est pas une faille « traitée » : l'historique la
+// garde ouverte (le bruit n'est jamais supprimé) et n'inscrit aucune résolution.
+func TestHistoryKernelBecomingNoiseIsNotResolved(t *testing.T) {
+	ctx := context.Background()
+	st := kernelFixture(t, nil, false)
+	must(t, st.RecordHistory(ctx))
+	must(t, st.SyncTargets(ctx, "h1", []Target{
+		{ID: "h1/host", Kind: "host", Name: "h1", Source: "host:h1", State: "running", KernelPkgs: []string{"linux 6.8.0-155.155"}},
+	}, ""))
+	must(t, st.RecordHistory(ctx))
+	var n int
+	must(t, st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_events WHERE kind IN ('fixed','removed','gone','withdrawn')`).Scan(&n))
+	if n != 0 {
+		t.Fatalf("%d résolution(s) inscrite(s) pour un simple changement de pertinence", n)
+	}
+}

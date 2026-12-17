@@ -99,6 +99,9 @@ type Input struct {
 	// déploiement Coolify laisse l'ancien conteneur arrêté jusqu'au nettoyage, et un
 	// conteneur de build (buildkit, helper) ne tourne que le temps d'un build.
 	Stopped bool
+	// NotBooted : ancien noyau resté installé (même source que celui qui tourne, autre
+	// version). Rien ne s'exécute dessus tant que la machine ne démarre pas dessus.
+	NotBooted bool
 	// ThirdParty : la cible est un logiciel utilisé tel quel (image d'un éditeur). Ses
 	// sous-dépendances ne se corrigent pas à la main : on attend une nouvelle version.
 	ThirdParty bool
@@ -168,6 +171,9 @@ func Assess(in Input) Result {
 	}
 	if in.Container && (in.Vuln.AV == "L" || in.Vuln.AV == "P") && !in.KEV {
 		detectedUnlikely = append(detectedUnlikely, Reason{"local_only", "Exploitation locale uniquement (vecteur CVSS AV:" + in.Vuln.AV + ") : exige déjà un accès au conteneur.", Detected})
+	}
+	if in.NotBooted {
+		detectedUnused = append(detectedUnused, Reason{"kernel_not_booted", "Noyau installé mais pas démarré : ses failles ne comptent pas tant que la machine ne démarre pas dessus (le noyau en cours est à jour ou en attente de redémarrage).", Detected})
 	}
 	if in.Stopped {
 		detectedUnused = append(detectedUnused, Reason{"stopped", "Conteneur arrêté : rien ne s'exécute. Ses failles comptent à nouveau s'il redémarre.", Detected})

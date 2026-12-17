@@ -79,6 +79,8 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 			r.Host.Error = err.Error()
 		} else {
 			r.Host.Packages = toReport(pkgs)
+			k := inventory.RunningKernel(iv.HostRoot)
+			r.KernelPkgs, r.RebootRequired = k.Packages, k.RebootRequired
 		}
 	}
 

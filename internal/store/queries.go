@@ -101,6 +101,8 @@ func (s *Store) TargetSummary(ctx context.Context, id string) (TargetSummary, er
 
 // Finding est une faille sur un paquet d'une cible.
 type Finding struct {
+	// rebootPending : la cible attend un redémarrage (noyau plus récent installé, pas démarré).
+	rebootPending  bool
 	TargetID       string
 	Node           string
 	TargetName     string

@@ -259,6 +259,8 @@ func migrate(db *sql.DB) error {
 		{"bumps", "link", `ALTER TABLE bumps ADD COLUMN link TEXT NOT NULL DEFAULT ''`},
 		{"bumps", "owner", `ALTER TABLE bumps ADD COLUMN owner TEXT NOT NULL DEFAULT ''`},
 		{"bumps", "namespace", `ALTER TABLE bumps ADD COLUMN namespace TEXT NOT NULL DEFAULT ''`},
+		{"targets", "kernel_pkgs", `ALTER TABLE targets ADD COLUMN kernel_pkgs TEXT NOT NULL DEFAULT ''`},
+		{"targets", "reboot_required", `ALTER TABLE targets ADD COLUMN reboot_required INTEGER NOT NULL DEFAULT 0`},
 	} {
 		if ok, err := has(c.table, c.col); err != nil {
 			return err
@@ -435,10 +437,14 @@ type Target struct {
 	Own            bool // logiciel développé par vous (motif ARGONIS_OWN_IMAGES ou annotation Kubernetes)
 	// Project regroupe les cibles d'une même application : projet Coolify, docker compose,
 	// application Kubernetes ou espace de noms. Vide pour l'hôte et l'inconnu.
-	Project  string
-	Deploy   *report.Deploy // comment la cible est déployée (nil : inconnu)
-	Present  bool
-	LastSeen time.Time
+	Project string
+	Deploy  *report.Deploy // comment la cible est déployée (nil : inconnu)
+	// KernelPkgs (hôte) : « source version » des paquets du noyau qui tourne. Vide : inconnu,
+	// rien n'est conclu sur les autres versions installées.
+	KernelPkgs     []string
+	RebootRequired bool // un redémarrage attend : un noyau plus récent est installé sans tourner
+	Present        bool
+	LastSeen       time.Time
 }
 
 // SyncTargets enregistre les cibles d'une machine vues lors de l'analyse et marque
@@ -453,16 +459,17 @@ func (s *Store) SyncTargets(ctx context.Context, node string, targets []Target, 
 		for _, t := range targets {
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
-	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
 	state=excluded.state, public_ports=excluded.public_ports, coolify_uuid=excluded.coolify_uuid,
 	coolify_name=excluded.coolify_name, coolify_kind=excluded.coolify_kind, coolify_project=excluded.coolify_project,
 	coolify_fqdn=excluded.coolify_fqdn, coolify_git=excluded.coolify_git, platform=excluded.platform, own=excluded.own,
-	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen, project=excluded.project, deploy=excluded.deploy`,
+	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen, project=excluded.project, deploy=excluded.deploy,
+	kernel_pkgs=excluded.kernel_pkgs, reboot_required=excluded.reboot_required`,
 				t.ID, node, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
 				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform, t.Own,
-				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project, deployJSON(t.Deploy))
+				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project, deployJSON(t.Deploy), strings.Join(t.KernelPkgs, "\n"), t.RebootRequired)
 			if err != nil {
 				return err
 			}

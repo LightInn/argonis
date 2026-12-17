@@ -16,7 +16,20 @@ import (
 
 // hostSteps : override est la commande de votre outil de déploiement pour cette cible
 // (réglage host.update_commands) ; vide, on donne celle du gestionnaire de paquets.
+// isKernelSource : paquet source du noyau Linux (le « linux » d'une distribution et ses variantes).
+func isKernelSource(pkg string) bool {
+	return pkg == "linux" || strings.HasPrefix(pkg, "linux-") && !strings.HasPrefix(pkg, "linux-firmware")
+}
+
 func hostSteps(a *Action, x *actAcc, target, override string) ([]string, string) {
+	// Un redémarrage attend et seul le noyau est concerné : les paquets sont déjà à jour, le
+	// correctif est installé mais ce n'est pas lui qui tourne. Rejouer la mise à jour ne change rien.
+	if x.reboot && !x.userland {
+		return []string{
+			"Un noyau plus récent est déjà installé, mais " + target + " n'a pas redémarré dessus : le correctif n'est pas actif.",
+			"Redémarrer " + target + " (hors heures d'usage : ses services s'interrompent le temps du redémarrage).",
+		}, "sudo reboot"
+	}
 	if override != "" {
 		steps := []string{"Lancer la procédure de mise à jour de " + target + " avec votre outil de déploiement (voir la commande)."}
 		if x.pkgs["linux"] || hasPrefixKey(x.pkgs, "linux-image") || x.pkgs["kernel"] {

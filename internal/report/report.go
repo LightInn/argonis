@@ -98,6 +98,11 @@ type Report struct {
 	Images     map[string]Inventory `json:"images"`            // seulement les images que le principal ne connaît pas
 	Warnings   []string             `json:"warnings,omitempty"`
 	HostDeploy *Deploy              `json:"host_deploy,omitempty"` // l'hôte est une instance (Incus…)
+	// KernelPkgs : « source version » des paquets du noyau qui tourne (« linux 6.8.0-155.155 »).
+	// Les paquets de la même source dans une autre version sont d'anciens noyaux restés installés.
+	KernelPkgs []string `json:"kernel_pkgs,omitempty"`
+	// RebootRequired : un redémarrage attend (un noyau plus récent est installé, pas démarré).
+	RebootRequired bool `json:"reboot_required,omitempty"`
 }
 
 // Limites d'un envoi, pour qu'un secondaire défaillant ou compromis ne puisse pas
@@ -109,4 +114,5 @@ const (
 	MaxFieldLen       = 512
 	MaxLinkedPaths    = 3000
 	MaxWarnings       = 50
+	MaxKernelPkgs     = 16
 )

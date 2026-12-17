@@ -86,7 +86,7 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	}
 	var targets []store.Target
 	if !r.NoHost {
-		targets = append(targets, store.Target{ID: TargetID(node, "host", ""), Kind: "host", Name: hostName, Source: HostSource(node), State: "running", Deploy: clipDeploy(r.HostDeploy)})
+		targets = append(targets, store.Target{ID: TargetID(node, "host", ""), Kind: "host", Name: hostName, Source: HostSource(node), State: "running", Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired})
 	}
 	scope := ""
 	if !r.DockerOK {
@@ -175,6 +175,12 @@ func validate(r *report.Report) error {
 		}
 	}
 	r.HostName, r.Version = clip(r.HostName), clip(r.Version)
+	if len(r.KernelPkgs) > report.MaxKernelPkgs {
+		r.KernelPkgs = r.KernelPkgs[:report.MaxKernelPkgs]
+	}
+	for i := range r.KernelPkgs {
+		r.KernelPkgs[i] = clip(r.KernelPkgs[i])
+	}
 	if len(r.Warnings) > report.MaxWarnings {
 		r.Warnings = r.Warnings[:report.MaxWarnings]
 	}

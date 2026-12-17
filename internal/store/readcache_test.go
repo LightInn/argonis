@@ -100,6 +100,21 @@ func TestDataGenerationTriggers(t *testing.T) {
 	}
 }
 
+// Le plan d'action dépend des dernières versions vérifiées (« déjà à jour » fait sortir
+// une action de la liste) : en écrire doit invalider l'instantané en cache.
+func TestDataGenerationFollowsLatestVersions(t *testing.T) {
+	ctx := context.Background()
+	_, collector := cacheFixture(t)
+	g0, _ := collector.DataGeneration(ctx)
+	rows := []LatestVersion{{Kind: "chart", Name: "gatus", Current: "1.5.0", Latest: "1.5.0"}}
+	if err := collector.ReplaceLatestVersions(ctx, "charts", rows); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := collector.DataGeneration(ctx); g == g0 {
+		t.Fatal("une version vérifiée doit changer la génération")
+	}
+}
+
 func TestPriorityFormula(t *testing.T) {
 	for _, c := range []struct {
 		score   float64

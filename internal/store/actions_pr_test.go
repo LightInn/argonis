@@ -33,12 +33,19 @@ func fmtInt(n int) string {
 // L'image Infisical tourne sous Flux (HelmRelease infisical), son tag est écrit dans les values.
 func infisicalAction(t *testing.T, prs []RepoPR, repos string, latest string) Action {
 	t.Helper()
+	return infisicalActionAt(t, "v0.167.23", prs, repos, latest)
+}
+
+// infisicalActionAt : comme infisicalAction, mais l'image tourne dans la version `running` ; la ligne
+// des values vue par le dernier balayage des dépôts, elle, dit toujours v0.167.23.
+func infisicalPlanAt(t *testing.T, running, chart string, prs []RepoPR, repos string, latest string) ActionPlan {
+	t.Helper()
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:inf", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
-	flux := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerFluxHelm, Namespace: "infisical", Workload: "Deployment/infisical-infisical-standalone-infisical", Container: "infisical", Release: "infisical", Chart: "infisical-standalone"}
+	flux := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerFluxHelm, Namespace: "infisical", Workload: "Deployment/infisical-infisical-standalone-infisical", Container: "infisical", Release: "infisical", Chart: chart}
 	must(t, st.SyncTargets(ctx, "infra.tooling.tooling-manager-01", []Target{
-		{ID: "n/container:infisical/infisical", Kind: "container", Name: "infisical/infisical", Image: "infisical/infisical:v0.167.23", Source: "image:inf", Project: "infisical", Deploy: flux},
+		{ID: "n/container:infisical/infisical", Kind: "container", Name: "infisical/infisical", Image: "infisical/infisical:" + running, Source: "image:inf", Project: "infisical", Deploy: flux},
 	}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
@@ -52,12 +59,18 @@ func infisicalAction(t *testing.T, prs []RepoPR, repos string, latest string) Ac
 	}
 	plan, err := st.Actions(ctx, "", "")
 	must(t, err)
-	for _, a := range plan.Actions {
+	return plan
+}
+
+func infisicalActionAt(t *testing.T, running string, prs []RepoPR, repos string, latest string) Action {
+	t.Helper()
+	acts := infisicalPlanAt(t, running, "infisical-standalone", prs, repos, latest).Actions
+	for _, a := range acts {
 		if a.Kind == ActImage {
 			return a
 		}
 	}
-	t.Fatalf("pas d'action d'image : %+v", plan.Actions)
+	t.Fatalf("pas d'action d'image : %+v", acts)
 	return Action{}
 }
 
@@ -202,5 +215,54 @@ func TestPinnedValuesImageChecksNamespace(t *testing.T) {
 	a.addPins(idx, &Finding{Node: "srv", Deploy: f.Deploy}, twin)
 	if !a.DeclAmbiguous || len(a.Declared) != 2 {
 		t.Errorf("la même release dans deux clusters : ambiguë : %+v", a)
+	}
+}
+
+// Le dépôt a été balayé avant la fusion (la ligne dit encore v0.167.23) mais Flux a déjà déployé :
+// l'image tourne en v0.167.28, la dernière connue. Il n'y a plus rien à monter ni à fusionner : les
+// failles qui restent sont dans l'image elle-même, c'est à l'éditeur de livrer. Elles passent donc
+// « en attente » et l'action quitte la liste.
+func TestImageOnLatestMovesFindingsToWaiting(t *testing.T) {
+	merged := infPR(457, "v0.167.28", func(p *RepoPR) { p.Merged, p.MergedAt = true, time.Now().Add(-20*time.Hour) })
+	for name, prs := range map[string][]RepoPR{"PR fusionnée": {merged}, "sans PR": nil} {
+		plan := infisicalPlanAt(t, "v0.167.28", "", prs, "1", "v0.167.28")
+		for _, a := range plan.Actions {
+			if a.Kind == ActImage {
+				t.Errorf("%s : l'image est à jour, aucune action d'image attendue : %+v", name, a)
+			}
+		}
+		if plan.Fixable != 0 || plan.Waiting != 1 || plan.Urgent != 0 || plan.Open != 1 {
+			t.Errorf("%s : fixable=%d waiting=%d urgent=%d open=%d", name, plan.Fixable, plan.Waiting, plan.Urgent, plan.Open)
+		}
+	}
+}
+
+// Garde-fous : tant qu'une version plus récente existe, le geste reste à faire.
+func TestImageNotOnLatestStaysAnAction(t *testing.T) {
+	plan := infisicalPlanAt(t, "v0.167.28", "", nil, "1", "v0.168.0")
+	var found bool
+	for _, a := range plan.Actions {
+		if a.Kind == ActImage && a.To == "v0.168.0" && !a.OnLatest {
+			found = true
+		}
+	}
+	if !found || plan.Fixable != 1 || plan.Waiting != 0 {
+		t.Errorf("fixable=%d waiting=%d actions=%+v", plan.Fixable, plan.Waiting, plan.Actions)
+	}
+}
+
+// Sans « dernière version » connue (aucun balayage), on ne conclut rien : le geste reste proposé.
+func TestImageWithoutKnownLatestStaysAnAction(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "image:inf", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
+	must(t, st.SyncTargets(ctx, "srv", []Target{{ID: "n/container:x", Kind: "container", Name: "x", Image: "infisical/infisical:v0.167.28", Source: "image:inf",
+		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerKubectl, Namespace: "infisical", Workload: "Deployment/x"}}}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if plan.Fixable != 1 || plan.Waiting != 0 || len(plan.Actions) == 0 {
+		t.Errorf("fixable=%d waiting=%d actions=%+v", plan.Fixable, plan.Waiting, plan.Actions)
 	}
 }

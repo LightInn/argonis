@@ -58,6 +58,7 @@ type Action struct {
 	Before        int      // failles distinctes sur ces cibles aujourd'hui
 	After         int      // après le geste
 	UpTo          bool     // image d'un éditeur : « jusqu'à », selon ce que la nouvelle version embarque
+	OnLatest      bool     // image : celle qui tourne est déjà la dernière version connue, les failles restantes sont dans l'image elle-même
 	Exploited     int      // failles corrigées exploitées en vrai (KEV)
 	Urgent        bool     // corrige une faille pertinente urgente ou exploitée
 	Priority      int      // plus haute priorité corrigée
@@ -286,6 +287,8 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	acc := map[string]*actAcc{}
 	scopeVulns := map[string]map[string]bool{} // cible → failles distinctes ouvertes
 	open, fixable, waiting, waitingKEV := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	fixableBy := map[string]map[string]bool{} // faille corrigeable → gestes qui la corrigent
+	kevVuln := map[string]bool{}
 	for i := range sn.findings {
 		f := &sn.findings[i]
 		if f.dismissedAt(now) || f.Relevance == relevance.Unused {
@@ -309,7 +312,34 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 			continue
 		}
 		fixable[key] = true
-		s.addAction(acc, actionKey(f), f, links, bumps)
+		ak := actionKey(f)
+		if fixableBy[key] == nil {
+			fixableBy[key] = map[string]bool{}
+		}
+		fixableBy[key][ak] = true
+		kevVuln[key] = kevVuln[key] || f.KEV
+		s.addAction(acc, ak, f, links, bumps)
+	}
+	// Une image déjà à la dernière version publiée n'a plus de geste : le correctif existe en amont
+	// (Debian…) mais l'éditeur ne l'a pas encore livré. Ces failles sont « en attente », comme celles
+	// sans correctif, et l'action quitte la liste. Une faille que d'autres gestes corrigent reste à faire.
+	for k, x := range acc {
+		if !x.a.OnLatest {
+			continue
+		}
+		for v := range x.vulns {
+			delete(fixableBy[v], k)
+		}
+		delete(acc, k)
+	}
+	for v, by := range fixableBy {
+		if len(by) == 0 {
+			delete(fixable, v)
+			waiting[v] = true
+			if kevVuln[v] {
+				waitingKEV[v] = true
+			}
+		}
 	}
 	for k := range fixable {
 		delete(waiting, k)
@@ -484,6 +514,7 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			a.addDeclared(bumps, ms, amb)
 			a.addMerged(bumps, f, img, tag)
 			a.NoRepo = !bumps.hasRepos
+			a.markOnLatest()
 			// La vérification des versions a pu passer avant que l'image ne soit montée : sa
 			// « dernière version » est alors celle qui tourne déjà, voire plus ancienne.
 			if !newerVersion(a.To, a.From) {
@@ -573,6 +604,37 @@ func newerVersion(to, from string) bool {
 		return true
 	}
 	return bump.Compare(tv, fv) > 0
+}
+
+// markOnLatest : l'image qui tourne est exactement la plus récente version connue (la plus haute
+// de celles vues par la vérification des versions et par les dépôts). Aucune version n'est alors à
+// monter : ce que le dernier balayage des dépôts dit encore (« vx → vy », PR fusionnée « en attente
+// du déploiement ») date d'avant le déploiement. Une « dernière version » plus ancienne que celle qui
+// tourne vient d'une vérification périmée : on n'en conclut rien, pas plus que sans version connue.
+func (a *Action) markOnLatest() {
+	newest := a.To
+	for _, d := range a.Declared {
+		if newerVersion(d.Latest, cmpStr(newest, a.From)) {
+			newest = d.Latest
+		}
+	}
+	if newest == "" || !sameVersion(newest, a.From) {
+		return
+	}
+	a.OnLatest = true
+	a.Declared = slices.DeleteFunc(a.Declared, func(d ActionDecl) bool { return !newerVersion(d.Latest, a.From) })
+	a.DeclAmbiguous = a.DeclAmbiguous && len(a.Declared) > 0
+}
+
+// sameVersion : deux écritures de la même version (« v1.2.0 » et « 1.2.0 »), sans rien déduire de
+// deux textes qui ne sont pas des versions (« latest », « main »).
+func sameVersion(x, y string) bool {
+	if x == y {
+		return x != "" && x != "latest" // un tag flottant ne prouve jamais qu'on est à jour
+	}
+	vx, okx := bump.ParseVersion(x)
+	vy, oky := bump.ParseVersion(y)
+	return okx && oky && bump.Compare(vx, vy) == 0
 }
 
 // addDeclared ajoute les déclarations rattachées à cette cible et la version la plus récente connue.

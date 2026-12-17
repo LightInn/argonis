@@ -3,6 +3,7 @@ package bump
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -33,7 +35,19 @@ type Checker struct {
 	TerraformAPI string
 	GalaxyAPI    string
 	GitHubAPI    string
+	// ArtifactHubAPI : base de l'API ArtifactHub (tests). ArtifactHubEvery : délai minimal entre
+	// deux appels (0 : 300 ms ; négatif : aucun, pour les tests).
+	ArtifactHubAPI   string
+	ArtifactHubEvery time.Duration
+
+	ahMu   sync.Mutex
+	ahLast time.Time
 }
+
+// ErrUnresolved : la dernière version n'a pas pu être déterminée sans risque de se tromper
+// (chart introuvable ou ambigu sur ArtifactHub). Ce n'est pas une panne : rien à signaler, seulement
+// « inconnue ».
+var ErrUnresolved = errors.New("dernière version indéterminée")
 
 // NewChecker renvoie un Checker prêt à l'emploi.
 func NewChecker(githubToken string) *Checker {
@@ -43,6 +57,7 @@ func NewChecker(githubToken string) *Checker {
 func (c *Checker) tfAPI() string  { return orDefault(c.TerraformAPI, "https://registry.terraform.io") }
 func (c *Checker) galaxy() string { return orDefault(c.GalaxyAPI, "https://galaxy.ansible.com") }
 func (c *Checker) ghAPI() string  { return orDefault(c.GitHubAPI, "https://api.github.com") }
+func (c *Checker) ahAPI() string  { return orDefault(c.ArtifactHubAPI, "https://artifacthub.io") }
 
 func orDefault(v, d string) string {
 	if v != "" {
@@ -53,14 +68,21 @@ func orDefault(v, d string) string {
 
 // Check renvoie la mise à jour disponible pour d, ou nil si la dépendance est à jour.
 func (c *Checker) Check(ctx context.Context, d Dep) (*Update, error) {
+	u, _, err := c.Verify(ctx, d)
+	return u, err
+}
+
+// Verify est Check, mais dit aussi quand le composant est vérifiablement à jour : la version en
+// cours figure parmi celles que la source publie et aucune n'est plus récente. Sans cette preuve
+// (liste vide, version absente, tag flottant), upToDate reste faux : on ne sait pas.
+func (c *Checker) Verify(ctx context.Context, d Dep) (u *Update, upToDate bool, err error) {
 	cur, ok := ParseVersion(d.Current)
 	floating := !ok
 	if floating && d.Kind != KindImage {
-		return nil, nil // plage ou référence non versionnée : on n'y touche pas
+		return nil, false, nil // plage ou référence non versionnée : on n'y touche pas
 	}
 	var versions []string
 	var source string
-	var err error
 	switch d.Kind {
 	case KindImage:
 		versions, source, err = c.imageTags(ctx, d)
@@ -79,13 +101,13 @@ func (c *Checker) Check(ctx context.Context, d Dep) (*Update, error) {
 		versions, err = c.githubTags(ctx, d.Name)
 		source = "https://github.com/" + d.Name
 	default:
-		return nil, fmt.Errorf("genre %q inconnu", d.Kind)
+		return nil, false, fmt.Errorf("genre %q inconnu", d.Kind)
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	u := &Update{Dep: d, CheckedAt: time.Now(), SourceURL: source}
+	u = &Update{Dep: d, CheckedAt: time.Now(), SourceURL: source}
 	if floating {
 		// « latest » ou aucun tag : on propose la plus récente version numérotée.
 		var best Version
@@ -100,21 +122,31 @@ func (c *Checker) Check(ctx context.Context, d Dep) (*Update, error) {
 			}
 		}
 		if bestRaw == "" {
-			return nil, nil
+			return nil, false, nil
 		}
 		u.Latest, u.Floating, u.Type = bestRaw, true, Other
 		c.fillNotes(ctx, u, Version{})
-		return u, nil
+		return u, false, nil
 	}
 	latest, ok := newest(cur, versions, d.Kind == KindImage)
 	if !ok {
-		return nil, nil
+		return nil, publishes(versions, cur), nil
 	}
 	lv, _ := ParseVersion(latest)
 	u.Latest = formatLike(cur, lv, d.Kind == KindImage, latest)
 	u.Type = UpdateType(cur, lv)
 	c.fillNotes(ctx, u, cur)
-	return u, nil
+	return u, false, nil
+}
+
+// publishes dit si la source publie exactement la version cur.
+func publishes(versions []string, cur Version) bool {
+	for _, t := range versions {
+		if v, ok := ParseVersion(t); ok && Compare(v, cur) == 0 && v.Suffix == cur.Suffix {
+			return true
+		}
+	}
+	return false
 }
 
 // newest choisit la version stable la plus récente. Pour les images, la variante
@@ -199,6 +231,9 @@ func (c *Checker) imageSource(ctx context.Context, ref string) string {
 // ---- Helm ----
 
 func (c *Checker) helmVersions(ctx context.Context, d Dep) ([]string, string, error) {
+	if d.Registry == "" {
+		return c.artifactHubVersions(ctx, d)
+	}
 	if strings.HasPrefix(d.Registry, "oci://") {
 		repo := strings.TrimPrefix(strings.TrimRight(d.Registry, "/"), "oci://") + "/" + d.Name
 		return c.imageTags(ctx, Dep{Name: repo, Current: d.Current})
@@ -493,4 +528,124 @@ func (c *Checker) keychain() authn.Keychain {
 		return c.Keychain
 	}
 	return authn.DefaultKeychain
+}
+
+// ---- ArtifactHub (charts dont on ne connaît pas le dépôt) ----
+
+// artifactHubVersions cherche un chart par son nom seul. Plusieurs dépôts publient des charts
+// homonymes : on ne retient que les paquets qui publient exactement la version qui tourne, et
+// seulement si tous s'accordent sur la dernière version. Sinon la réponse est « indéterminée »,
+// jamais un choix au hasard.
+func (c *Checker) artifactHubVersions(ctx context.Context, d Dep) ([]string, string, error) {
+	cur, ok := ParseVersion(d.Current)
+	if !ok || (len(cur.Nums) >= 2 && cur.Nums[0] == 0 && cur.Nums[1] == 0) {
+		// « 0.0.1 » (ou « 40.1.3_up40.1.0 ») : trop générique pour reconnaître un chart par son seul nom.
+		return nil, "", fmt.Errorf("chart %s : version %q trop peu distinctive : %w", d.Name, d.Current, ErrUnresolved)
+	}
+	raw, err := c.ahGet(ctx, fmt.Sprintf("%s/api/v1/packages/search?ts_query_web=%s&kind=0&limit=60&facets=false", c.ahAPI(), url.QueryEscape(d.Name)))
+	if err != nil {
+		return nil, "", err
+	}
+	var found struct {
+		Packages []struct {
+			Name       string `json:"name"`
+			Normalized string `json:"normalized_name"`
+			Stars      int    `json:"stars"`
+			Repository struct {
+				Name string `json:"name"`
+			} `json:"repository"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal(raw, &found); err != nil {
+		return nil, "", fmt.Errorf("ArtifactHub illisible : %w", err)
+	}
+	// Les plus suivis d'abord : ce sont les plus probables, et le nombre d'appels est borné.
+	sort.SliceStable(found.Packages, func(i, j int) bool { return found.Packages[i].Stars > found.Packages[j].Stars })
+	var match []string // versions du paquet retenu
+	best := ""
+	n := 0
+	for _, p := range found.Packages {
+		if !strings.EqualFold(p.Name, d.Name) || p.Repository.Name == "" || n >= 15 {
+			continue
+		}
+		n++
+		pkg := orDefault(p.Normalized, strings.ToLower(p.Name))
+		raw, err := c.ahGet(ctx, fmt.Sprintf("%s/api/v1/packages/helm/%s/%s", c.ahAPI(), url.PathEscape(p.Repository.Name), url.PathEscape(pkg)))
+		if err != nil {
+			if strings.Contains(err.Error(), "HTTP 404") {
+				continue // paquet retiré entre la recherche et la lecture
+			}
+			return nil, "", err
+		}
+		var det struct {
+			Versions []struct {
+				Version    string `json:"version"`
+				Prerelease bool   `json:"prerelease"`
+			} `json:"available_versions"`
+		}
+		if json.Unmarshal(raw, &det) != nil {
+			continue
+		}
+		var vs []string
+		has := false
+		for _, v := range det.Versions {
+			if v.Prerelease {
+				continue
+			}
+			vs = append(vs, v.Version)
+			if pv, ok := ParseVersion(v.Version); ok && Compare(pv, cur) == 0 {
+				has = true
+			}
+		}
+		if !has {
+			continue
+		}
+		top := highest(vs)
+		if match != nil && top != best {
+			return nil, "", fmt.Errorf("chart %s : plusieurs paquets ArtifactHub publient la version %s avec des dernières versions différentes : %w", d.Name, d.Current, ErrUnresolved)
+		}
+		if match == nil || Compare(mustParse(top), mustParse(best)) > 0 {
+			match, best = vs, top
+		}
+	}
+	if match == nil {
+		return nil, "", fmt.Errorf("chart %s %s : aucun paquet ArtifactHub ne le publie : %w", d.Name, d.Current, ErrUnresolved)
+	}
+	return match, "", nil
+}
+
+func mustParse(s string) Version { v, _ := ParseVersion(s); return v }
+
+// highest : la plus haute version stable de la liste.
+func highest(vs []string) string {
+	best, raw := Version{}, ""
+	for _, t := range vs {
+		if v, ok := ParseVersion(t); ok && v.Stable() && v.Suffix == "" && (raw == "" || Compare(v, best) > 0) {
+			best, raw = v, t
+		}
+	}
+	return raw
+}
+
+// ahGet limite le rythme des appels : l'API publique d'ArtifactHub est partagée.
+func (c *Checker) ahGet(ctx context.Context, u string) ([]byte, error) {
+	every := c.ArtifactHubEvery
+	if every == 0 {
+		every = 300 * time.Millisecond
+	}
+	if every > 0 {
+		c.ahMu.Lock()
+		wait := time.Until(c.ahLast.Add(every))
+		if wait > 0 {
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				c.ahMu.Unlock()
+				return nil, ctx.Err()
+			}
+		}
+		c.ahLast = time.Now()
+		c.ahMu.Unlock()
+	}
+	return c.get(ctx, u, nil)
 }

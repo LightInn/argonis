@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -246,8 +248,14 @@ func (b *Bumper) Containers(ctx context.Context) (string, error) {
 		deps = append(deps, bump.Dep{Kind: bump.KindImage, Name: name, Current: tag, File: "conteneur", Repo: ""})
 	}
 	e := b.check(ctx, scopeContainers, deps)
+	if ce, err := b.Charts(ctx); err != nil {
+		return e, err
+	} else if ce != "" {
+		e = strings.TrimSpace(e + " ; " + ce)
+		e = strings.TrimPrefix(e, "; ")
+	}
 	if ctx.Err() == nil {
-		_ = b.Store.SetMeta(ctx, store.MetaRunningSig, imagesSig(images))
+		_ = b.Store.SetMeta(ctx, store.MetaRunningSig, b.runningSig(ctx, images))
 	}
 	return e, nil
 }
@@ -260,7 +268,20 @@ func (b *Bumper) containersChanged(ctx context.Context) bool {
 		return false // jamais vérifié : le passage régulier s'en charge
 	}
 	images, err := b.Store.RunningImages(ctx)
-	return err == nil && imagesSig(images) != old
+	return err == nil && b.runningSig(ctx, images) != old
+}
+
+// runningSig résume ce qui tourne : les images, et les charts Helm avec leur version.
+func (b *Bumper) runningSig(ctx context.Context, images []string) string {
+	charts, _ := b.Store.RunningCharts(ctx)
+	if len(charts) == 0 {
+		return imagesSig(images)
+	}
+	all := slices.Clone(images)
+	for _, c := range charts {
+		all = append(all, "chart:"+c.Name+"@"+c.Version)
+	}
+	return imagesSig(all)
 }
 
 func imagesSig(images []string) string {
@@ -280,22 +301,30 @@ func splitImageRef(ref string) (name, tag string, ok bool) {
 	return ref[:colon], ref[colon+1:], true
 }
 
-// check cherche les nouvelles versions d'une liste de composants, en parallèle et sans
-// interroger deux fois le même.
-func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) string {
-	type key struct{ kind, name, registry, current string }
-	uniq := map[key]*bump.Update{}
-	var order []key
+type depKey struct{ kind, name, registry, current string }
+
+// verdict : ce que la vérification a trouvé pour un composant.
+type verdict struct {
+	u  *bump.Update // mise à jour disponible
+	up bool         // vérifiablement à jour
+}
+
+// lookup interroge les sources, en parallèle et sans interroger deux fois le même composant.
+// unresolved : composants dont la dernière version n'a pas pu être déterminée sans risque
+// (pas une panne, donc pas dans failed).
+func (b *Bumper) lookup(ctx context.Context, deps []bump.Dep) (res map[depKey]verdict, failed []string, failedKeys map[depKey]bool) {
+	res = map[depKey]verdict{}
+	failedKeys = map[depKey]bool{}
+	var order []depKey
 	for _, d := range deps {
-		k := key{d.Kind, d.Name, d.Registry, d.Current}
-		if _, seen := uniq[k]; !seen {
-			uniq[k] = nil
+		k := depKey{d.Kind, d.Name, d.Registry, d.Current}
+		if _, seen := res[k]; !seen {
+			res[k] = verdict{}
 			order = append(order, k)
 		}
 	}
 	var mu sync.Mutex
-	var failed []string
-	jobs := make(chan key)
+	jobs := make(chan depKey)
 	var wg sync.WaitGroup
 	workers := b.Workers
 	if workers <= 0 {
@@ -306,12 +335,15 @@ func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) strin
 		go func() {
 			defer wg.Done()
 			for k := range jobs {
-				u, err := b.Checker.Check(ctx, bump.Dep{Kind: k.kind, Name: k.name, Registry: k.registry, Current: k.current})
+				u, up, err := b.Checker.Verify(ctx, bump.Dep{Kind: k.kind, Name: k.name, Registry: k.registry, Current: k.current})
 				mu.Lock()
 				if err != nil {
-					failed = append(failed, err.Error())
+					failedKeys[k] = true
+					if !errors.Is(err, bump.ErrUnresolved) {
+						failed = append(failed, err.Error())
+					}
 				}
-				uniq[k] = u
+				res[k] = verdict{u, up}
 				mu.Unlock()
 			}
 		}()
@@ -324,10 +356,15 @@ func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) strin
 	}
 	close(jobs)
 	wg.Wait()
+	return res, failed, failedKeys
+}
 
+// check cherche les nouvelles versions d'une liste de composants.
+func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) string {
+	res, failed, failedKeys := b.lookup(ctx, deps)
 	var rows []store.Bump
 	for _, d := range deps {
-		u := uniq[key{d.Kind, d.Name, d.Registry, d.Current}]
+		u := res[depKey{d.Kind, d.Name, d.Registry, d.Current}].u
 		if u == nil {
 			continue
 		}
@@ -343,10 +380,121 @@ func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) strin
 	if err := b.Store.ReplaceBumps(ctx, scope, rows); err != nil {
 		return err.Error()
 	}
+	if scope == scopeContainers {
+		// Les images à jour n'ont pas de mise à jour à lister, mais « vérifiée à jour » n'est pas
+		// « jamais vérifiée » : sans cela, une image déjà à la dernière version reste un geste urgent.
+		if err := b.recordVerified(ctx, scope, deps, res, failedKeys); err != nil {
+			return err.Error()
+		}
+	}
 	if len(failed) > 0 {
 		return fmt.Sprintf("%s : %d vérification(s) en échec, dont : %s", scope, len(failed), failed[0])
 	}
 	return ""
+}
+
+// verifiedGrace : une vérification en échec garde le dernier résultat connu pendant ce délai
+// (un registre qui répond mal un soir ne doit pas faire revenir les gestes qu'il avait écartés).
+const verifiedGrace = 7 * 24 * time.Hour
+
+// recordVerified enregistre, pour chaque composant vérifié, la dernière version connue (la version
+// en cours elle-même quand il est à jour). Un composant en échec garde son ancien résultat.
+func (b *Bumper) recordVerified(ctx context.Context, scope string, deps []bump.Dep, res map[depKey]verdict, failedKeys map[depKey]bool) error {
+	old, err := b.Store.LatestVersions(ctx, scope)
+	if err != nil {
+		return err
+	}
+	prev := map[depKey]store.LatestVersion{}
+	for _, o := range old {
+		prev[depKey{kind: o.Kind, name: o.Name, current: o.Current}] = o
+	}
+	var rows []store.LatestVersion
+	seen := map[depKey]bool{}
+	for _, d := range deps {
+		k := depKey{d.Kind, d.Name, d.Registry, d.Current}
+		pk := depKey{kind: d.Kind, name: d.Name, current: d.Current}
+		if seen[pk] {
+			continue
+		}
+		seen[pk] = true
+		v := res[k]
+		switch {
+		case v.u != nil && !v.u.Floating:
+			rows = append(rows, store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Latest: v.u.Latest})
+		case v.up:
+			rows = append(rows, store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Latest: d.Current})
+		case failedKeys[k]:
+			if o, ok := prev[pk]; ok && time.Since(o.CheckedAt) < verifiedGrace {
+				rows = append(rows, o)
+			}
+		}
+	}
+	return b.Store.ReplaceLatestVersions(ctx, scope, rows)
+}
+
+const scopeCharts = "charts"
+
+// chartsFresh : un chart vérifié depuis moins longtemps n'est pas redemandé à ArtifactHub.
+const chartsFresh = 20 * time.Hour
+
+// Charts cherche la dernière version de chaque chart Helm qui tourne, qu'il soit écrit dans un dépôt
+// surveillé ou non (un chart sans dépôt connu se cherche sur ArtifactHub). Les résultats récents
+// sont gardés : l'API publique est partagée et les charts changent rarement.
+func (b *Bumper) Charts(ctx context.Context) (string, error) {
+	charts, err := b.Store.RunningCharts(ctx)
+	if err != nil {
+		return "", err
+	}
+	old, err := b.Store.LatestVersions(ctx, scopeCharts)
+	if err != nil {
+		return "", err
+	}
+	fresh := map[depKey]store.LatestVersion{}
+	for _, o := range old {
+		if time.Since(o.CheckedAt) < chartsFresh {
+			fresh[depKey{kind: o.Kind, name: o.Name, current: o.Current}] = o
+		}
+	}
+	var deps []bump.Dep
+	var keep []store.LatestVersion
+	for _, c := range charts {
+		if o, ok := fresh[depKey{kind: bump.KindHelm, name: c.Name, current: c.Version}]; ok {
+			keep = append(keep, o)
+			continue
+		}
+		deps = append(deps, bump.Dep{Kind: bump.KindHelm, Name: c.Name, Current: c.Version})
+	}
+	res, failed, failedKeys := b.lookup(ctx, deps)
+	if ctx.Err() != nil {
+		return "", nil
+	}
+	prev := map[depKey]store.LatestVersion{}
+	for _, o := range old {
+		prev[depKey{kind: o.Kind, name: o.Name, current: o.Current}] = o
+	}
+	rows := keep
+	for _, d := range deps {
+		k := depKey{d.Kind, d.Name, d.Registry, d.Current}
+		pk := depKey{kind: d.Kind, name: d.Name, current: d.Current}
+		v := res[k]
+		switch {
+		case v.u != nil:
+			rows = append(rows, store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Latest: v.u.Latest})
+		case v.up:
+			rows = append(rows, store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Latest: d.Current})
+		case failedKeys[k]:
+			if o, ok := prev[pk]; ok && time.Since(o.CheckedAt) < verifiedGrace {
+				rows = append(rows, o)
+			}
+		}
+	}
+	if err := b.Store.ReplaceLatestVersions(ctx, scopeCharts, rows); err != nil {
+		return "", err
+	}
+	if len(failed) > 0 {
+		return fmt.Sprintf("charts Helm : %d vérification(s) en échec, dont : %s", len(failed), failed[0]), nil
+	}
+	return "", nil
 }
 
 // repoDeps met à jour le dépôt (clone ou pull) puis en extrait les composants.

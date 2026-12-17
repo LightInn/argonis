@@ -59,6 +59,7 @@ type Action struct {
 	After         int      // après le geste
 	UpTo          bool     // image d'un éditeur : « jusqu'à », selon ce que la nouvelle version embarque
 	OnLatest      bool     // image : celle qui tourne est déjà la dernière version connue, les failles restantes sont dans l'image elle-même
+	VersionCheck  string   // image ou chart : CheckNewer, CheckLatest ou CheckUnknown (vide pour les autres gestes)
 	Exploited     int      // failles corrigées exploitées en vrai (KEV)
 	Urgent        bool     // corrige une faille pertinente urgente ou exploitée
 	Priority      int      // plus haute priorité corrigée
@@ -70,6 +71,13 @@ type Action struct {
 	Declared      []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
 	Deploy        *report.Deploy // déploiement de la première cible (partagé : ne pas modifier)
 }
+
+// État de la vérification des versions d'une action d'image ou de chart (Action.VersionCheck).
+const (
+	CheckNewer   = "newer"   // une version plus récente est connue : à monter
+	CheckLatest  = "latest"  // celle qui tourne est la dernière connue : attente de l'éditeur
+	CheckUnknown = "unknown" // Argonis n'a pas pu savoir si une version plus récente existe
+)
 
 // ActionDecl : une version écrite dans un dépôt surveillé (manifeste, values Helm,
 // HelmRelease, Terraform…), avec la mise à jour connue.
@@ -150,6 +158,7 @@ type bumpIndex struct {
 	declared map[string][]Bump     // images écrites dans un dépôt
 	charts   map[string][]Bump     // charts Helm écrits dans un dépôt (nom court du chart)
 	prs      map[string][]ActionPR // demandes de fusion par déclaration (id de Bump)
+	verified map[string]string     // vérifications des versions de ce qui tourne (genre|nom|version → dernière), même « à jour »
 	merged   []RepoPR              // PR fusionnées récemment, pour les rattacher à la version qui tourne
 	hasRepos bool
 	rules    []RepoMapRule // rattachement dépôt → cible choisi par l'utilisateur
@@ -176,6 +185,10 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 		return nil, nil, err
 	}
 	idx := &bumpIndex{running: map[string]Bump{}, declared: map[string][]Bump{}, charts: map[string][]Bump{}}
+	var err error
+	if idx.verified, err = s.latestVersionIndex(ctx); err != nil {
+		return nil, nil, err
+	}
 	if raw, err := s.Meta(ctx, MetaRepoMap); err == nil {
 		idx.rules = ParseRepoMap(raw)
 	}
@@ -500,15 +513,20 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 				a.addPins(bumps, f, bumps.declared[NormImage(img)])
 				a.NoRepo = !bumps.hasRepos
 				a.addMerged(bumps, f, img, tag)
+				a.useVerified(bumps.verified["helm|"+chartKey(d.Chart)+"|"+d.ChartVersion])
+				a.markChartOnLatest()
 				if !newerVersion(a.To, a.From) {
 					a.To = ""
 				}
+				a.setVersionCheck()
 				break
 			}
 			a.Title = "Mettre à jour l'image " + img
 			a.From = tag
 			if b, ok := bumps.running[NormImage(img)]; ok {
 				a.To = b.Latest
+			} else {
+				a.useVerified(bumps.verified["image|"+NormImage(img)+"|"+tag])
 			}
 			ms, amb := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
 			a.addDeclared(bumps, ms, amb)
@@ -520,6 +538,7 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 			if !newerVersion(a.To, a.From) {
 				a.To = ""
 			}
+			a.setVersionCheck()
 		case ActRebuild:
 			a.Title = "Reconstruire l'image de " + displayScope(f) + " sur une base à jour"
 		case ActDep:
@@ -624,6 +643,43 @@ func (a *Action) markOnLatest() {
 	a.OnLatest = true
 	a.Declared = slices.DeleteFunc(a.Declared, func(d ActionDecl) bool { return !newerVersion(d.Latest, a.From) })
 	a.DeclAmbiguous = a.DeclAmbiguous && len(a.Declared) > 0
+}
+
+// useVerified retient la dernière version vérifiée auprès du registre (même « à jour ») quand
+// aucune version plus récente n'est déjà connue par ailleurs.
+func (a *Action) useVerified(latest string) {
+	if latest != "" && (a.To == "" || newerVersion(latest, a.To)) {
+		a.To = latest
+	}
+}
+
+// markChartOnLatest : comme markOnLatest, pour un chart. Il faut en plus qu'aucune ligne de dépôt
+// de cette release (le chart lui-même, ou une image épinglée dans ses values) n'ait de version plus
+// récente : sinon il reste un geste à faire.
+func (a *Action) markChartOnLatest() {
+	if a.To == "" || !sameVersion(a.To, a.From) {
+		return
+	}
+	for _, d := range a.Declared {
+		if newerVersion(d.Latest, d.Current) {
+			return
+		}
+	}
+	a.OnLatest = true
+	a.Declared = nil
+	a.DeclAmbiguous = false
+}
+
+// setVersionCheck dit ce qu'Argonis sait de la dernière version : à monter, déjà à jour ou inconnue.
+func (a *Action) setVersionCheck() {
+	switch {
+	case a.OnLatest:
+		a.VersionCheck = CheckLatest
+	case a.To != "" && newerVersion(a.To, a.From):
+		a.VersionCheck = CheckNewer
+	default:
+		a.VersionCheck = CheckUnknown
+	}
 }
 
 // sameVersion : deux écritures de la même version (« v1.2.0 » et « 1.2.0 »), sans rien déduire de

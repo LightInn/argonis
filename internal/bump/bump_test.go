@@ -3,6 +3,7 @@ package bump
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -273,5 +274,85 @@ func TestParseRegistries(t *testing.T) {
 		t.Fatal("un fichier mal formé donne un trousseau vide, pas nil")
 	} else if a, _ := ParseRegistries(nil).Resolve(reg); a != authn.Anonymous {
 		t.Fatal("anonyme attendu")
+	}
+}
+
+// Verify dit « à jour » seulement quand la version en cours figure bien dans ce que le registre
+// publie : une liste vide (registre privé muet) ne prouve rien.
+func TestVerifyUpToDate(t *testing.T) {
+	ctx := context.Background()
+	c := &Checker{HTTP: http.DefaultClient}
+	for _, tc := range []struct {
+		name     string
+		tags     []string
+		current  string
+		upToDate bool
+		latest   string
+	}{
+		{"à jour", []string{"1.1.0", "1.2.0", "latest"}, "1.2.0", true, ""},
+		{"plus récente", []string{"1.2.0", "1.3.0"}, "1.2.0", false, "1.3.0"},
+		{"liste vide", nil, "1.2.0", false, ""},
+		{"version absente", []string{"1.1.0"}, "1.2.0", false, ""},
+		{"tag flottant", []string{"1.2.0"}, "latest", false, "1.2.0"},
+	} {
+		c.ListTags = func(context.Context, string) ([]string, error) { return tc.tags, nil }
+		c.Labels = func(context.Context, string) map[string]string { return nil }
+		u, up, err := c.Verify(ctx, Dep{Kind: KindImage, Name: "x/y", Current: tc.current})
+		if err != nil || up != tc.upToDate || (u == nil) != (tc.latest == "") || (u != nil && u.Latest != tc.latest) {
+			t.Errorf("%s : u=%+v up=%v err=%v", tc.name, u, up, err)
+		}
+	}
+}
+
+// Chart sans dépôt connu : ArtifactHub, en ne retenant que le paquet qui publie la version qui tourne.
+func TestVerifyHelmArtifactHub(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch r.URL.Path {
+		case "/api/v1/packages/search":
+			if r.URL.Query().Get("kind") != "0" || r.URL.Query().Get("ts_query_web") != "gatus" {
+				t.Errorf("requête : %s", r.URL.RawQuery)
+			}
+			w.Write([]byte(`{"packages":[
+				{"name":"gatus","repository":{"name":"twin"}},
+				{"name":"gatus","repository":{"name":"geek-cookbook"}},
+				{"name":"status-stack","repository":{"name":"quench"}}]}`))
+		case "/api/v1/packages/helm/twin/gatus":
+			w.Write([]byte(`{"available_versions":[{"version":"1.5.0"},{"version":"1.4.5"},{"version":"1.6.0-rc1","prerelease":true}]}`))
+		case "/api/v1/packages/helm/geek-cookbook/gatus":
+			w.Write([]byte(`{"available_versions":[{"version":"1.1.2"},{"version":"1.0.0"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := &Checker{HTTP: srv.Client(), ArtifactHubAPI: srv.URL, ArtifactHubEvery: -1}
+	ctx := context.Background()
+	u, up, err := c.Verify(ctx, Dep{Kind: KindHelm, Name: "gatus", Current: "1.5.0"})
+	if err != nil || !up || u != nil {
+		t.Errorf("à jour : u=%+v up=%v err=%v", u, up, err)
+	}
+	u, up, err = c.Verify(ctx, Dep{Kind: KindHelm, Name: "gatus", Current: "1.4.5"})
+	if err != nil || up || u == nil || u.Latest != "1.5.0" {
+		t.Errorf("plus récente : u=%+v up=%v err=%v", u, up, err)
+	}
+	// Version qu'aucun paquet ne publie : on ne sait pas lequel c'est.
+	if _, up, err = c.Verify(ctx, Dep{Kind: KindHelm, Name: "gatus", Current: "9.9.9"}); err == nil || !errors.Is(err, ErrUnresolved) || up {
+		t.Errorf("version inconnue : up=%v err=%v", up, err)
+	}
+	// Une version aussi générique que 0.0.1 ne suffit pas à reconnaître un chart par son nom.
+	if _, up, err = c.Verify(ctx, Dep{Kind: KindHelm, Name: "gatus", Current: "0.0.1"}); !errors.Is(err, ErrUnresolved) || up {
+		t.Errorf("0.0.1 : up=%v err=%v", up, err)
+	}
+	// Seul geek-cookbook publie 1.1.2 : c'est lui qu'on retient, et sa dernière version est 1.1.2.
+	if _, up, err = c.Verify(ctx, Dep{Kind: KindHelm, Name: "gatus", Current: "1.1.2"}); !up || err != nil {
+		t.Errorf("1.1.2 n'est publiée que par geek-cookbook, dont c'est la dernière : up=%v err=%v", up, err)
+	}
+	// Dépôt connu : ArtifactHub n'est pas interrogé.
+	before := calls
+	c.Verify(ctx, Dep{Kind: KindHelm, Name: "gatus", Current: "1.5.0", Registry: srv.URL + "/charts"})
+	if calls != before+1 { // l'index du dépôt (404 ici), pas ArtifactHub
+		t.Errorf("appels : %d → %d", before, calls)
 	}
 }

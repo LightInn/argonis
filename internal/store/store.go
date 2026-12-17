@@ -159,7 +159,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
-	if _, err := db.Exec(schema + devicesSchema + intelSchema + triageSchema + intrusionSchema + repoPRsSchema + metaSchema + bumpsSchema + nodeAlertsSchema + announceSchema + historySchema + genSchema()); err != nil {
+	if _, err := db.Exec(schema + devicesSchema + intelSchema + triageSchema + intrusionSchema + repoPRsSchema + metaSchema + bumpsSchema + latestVersionsSchema + nodeAlertsSchema + announceSchema + historySchema + genSchema()); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store: création du schéma: %w", err)
 	}

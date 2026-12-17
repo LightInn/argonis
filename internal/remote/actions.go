@@ -45,6 +45,10 @@ type Action struct {
 	Declared  []ActionDecl   `json:"declared"`
 	// DeclAmbiguous : plusieurs déclarations possibles, rien ne permet de choisir (ajouté en v0.7).
 	DeclAmbiguous bool `json:"declared_ambiguous,omitempty"`
+	// VersionCheck : pour une image ou un chart, ce qu'Argonis sait de la dernière version
+	// (« newer » : à monter vers `to` ; « latest » : déjà à jour, ce cas ne forme plus d'action ;
+	// « unknown » : n'a pas pu vérifier). Absent pour les autres gestes (ajouté en v0.8).
+	VersionCheck string `json:"version_check,omitempty"`
 }
 
 // ActionTarget est une cible touchée par une action.
@@ -115,6 +119,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			x.Declared = append(x.Declared, xd)
 		}
 		x.DeclAmbiguous = a.DeclAmbiguous
+		x.VersionCheck = a.VersionCheck
 		out.Actions = append(out.Actions, x)
 	}
 	return out

@@ -68,13 +68,13 @@ func imageSteps(a *Action) ([]string, string) {
 	case chart && a.To != "":
 		steps = append(steps, fmt.Sprintf("Le chart %s a une version plus récente : %s (vous avez %s). Il apporte les images à jour de l'éditeur.", a.Package, a.To, verOr(a.From)))
 	case chart:
-		steps = append(steps, "Monter le chart "+a.Package+" (vous avez "+verOr(a.From)+") : il apporte les images à jour de l'éditeur.")
+		steps = append(steps, "Argonis n'a pas pu vérifier si une version plus récente existe pour le chart "+a.Package+" (vous avez "+verOr(a.From)+") : regarder les versions publiées par son dépôt avant de monter. Une nouvelle version apporte les images à jour de l'éditeur.")
 	case a.To != "":
 		steps = append(steps, fmt.Sprintf("Une version plus récente existe : %s (vous avez %s).", a.To, orLatest(a.From)))
 	case a.From == "" || a.From == "latest":
 		steps = append(steps, "Le tag suit la dernière version : il suffit de retélécharger l'image.")
 	default:
-		steps = append(steps, "Prendre la dernière version publiée de l'image (vous avez "+a.From+").")
+		steps = append(steps, "Argonis n'a pas pu vérifier s'il existe une version plus récente de l'image (vous avez "+a.From+") : regarder les versions publiées avant de monter.")
 	}
 	steps = append(steps, declSteps(a)...)
 	cmd := ""

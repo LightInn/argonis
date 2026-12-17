@@ -162,7 +162,7 @@ func (s *Store) SetBumpIgnored(ctx context.Context, id string, ignored bool) err
 // depuis un dépôt (ceux-là sont à vous : leurs versions ne viennent pas d'un éditeur).
 func (s *Store) RunningImages(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT image FROM targets
-		WHERE present = 1 AND kind = 'container' AND image <> '' AND coolify_git = '' AND own = 0 AND platform = 0 ORDER BY image`)
+		WHERE present = 1 AND kind = 'container' AND image <> '' AND coolify_git = '' AND own = 0 ORDER BY image`)
 	if err != nil {
 		return nil, err
 	}

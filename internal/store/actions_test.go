@@ -179,3 +179,39 @@ func TestNormImage(t *testing.T) {
 		}
 	}
 }
+
+// Un redéploiement Coolify laisse l'ancien conteneur arrêté jusqu'au nettoyage, et un
+// conteneur de build (buildkit) reste arrêté entre deux builds : ni l'un ni l'autre
+// n'appelle d'action, leurs failles sont du bruit avec leur raison.
+func TestActionsStoppedContainer(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "image:old", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1", Location: "var/lib/dpkg/status"}}, ""))
+	must(t, st.ReplacePackages(ctx, "image:new", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.2", Location: "var/lib/dpkg/status"}}, ""))
+	must(t, st.ReplacePackages(ctx, "image:buildkit", []Pkg{{Ecosystem: "Alpine:v3.20", Name: "busybox", Version: "1.36"}}, ""))
+	must(t, st.SyncTargets(ctx, "vps1", []Target{
+		{ID: "vps1/container:app-old", Kind: "container", Name: "app-old", Image: "app:1", Source: "image:old", CoolifyGit: "moi/app", Project: "app", State: "exited"},
+		{ID: "vps1/container:app-new", Kind: "container", Name: "app-new", Image: "app:2", Source: "image:new", CoolifyGit: "moi/app", Project: "app", State: "running"},
+		{ID: "vps1/container:buildkit", Kind: "container", Name: "buildkit", Image: "moby/buildkit:buildx-stable-1", Source: "image:buildkit", State: "created"},
+	}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "ALPINE-1", Severity: "CRITICAL", Score: 9.8}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Alpine:v3.20", "busybox", "1.36"}, []PkgVuln{{VulnID: "ALPINE-1", Fixed: "1.37"}}))
+
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if len(plan.Actions) != 0 || plan.Open != 0 {
+		t.Fatalf("conteneurs arrêtés : %d action(s), %d faille(s) ouvertes, attendu aucune : %+v", len(plan.Actions), plan.Open, plan.Actions)
+	}
+	fs, err := st.Findings(ctx, FindingFilter{})
+	must(t, err)
+	if len(fs) != 2 {
+		t.Fatalf("%d constats, attendu 2 (le bruit n'est jamais supprimé)", len(fs))
+	}
+	for _, f := range fs {
+		if f.Relevance != "unused" || len(f.Reasons) == 0 || f.Reasons[0].Code != "stopped" || f.Reasons[0].Basis != "detected" {
+			t.Errorf("%s : pertinence %s, raisons %+v", f.TargetID, f.Relevance, f.Reasons)
+		}
+	}
+}

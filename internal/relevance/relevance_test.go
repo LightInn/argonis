@@ -158,3 +158,16 @@ func TestThirdPartyIsNoiseUnlessExploited(t *testing.T) {
 		t.Fatalf("dépendance applicative d'un logiciel tiers : %+v", Assess(app))
 	}
 }
+
+// Un conteneur arrêté n'exécute rien : même une faille exploitée en vrai y est inutilisée.
+func TestStoppedContainer(t *testing.T) {
+	for state, want := range map[string]bool{"exited": true, "dead": true, "created": true, "terminated": true, "running": false, "restarting": false, "paused": false, "waiting": false, "": false} {
+		if Stopped(state) != want {
+			t.Errorf("Stopped(%q) = %v", state, !want)
+		}
+	}
+	r := Assess(Input{Ecosystem: "npm", Package: "express", Container: true, Stopped: true, KEV: true, Exposed: true})
+	if r.Level != Unused || r.Reasons[0].Code != "stopped" || r.Reasons[0].Basis != Detected {
+		t.Errorf("conteneur arrêté : %s %+v", r.Level, r.Reasons)
+	}
+}

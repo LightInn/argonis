@@ -317,11 +317,12 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 	// Assemblage : cible × paquet vulnérable × faille.
 	now := time.Now()
 	// Le verdict de pertinence ne dépend que du paquet dans sa source, de la faille et de
-	// trois traits de la cible : les répliques d'une même image le partagent.
+	// quatre traits de la cible : les répliques d'une même image le partagent.
 	type assessKey struct {
 		pkg                       *pkgAgg
 		vuln                      *vulnRow
 		container, third, exposed bool
+		stopped                   bool
 	}
 	assessed := map[assessKey]relevance.Result{}
 	total := 0
@@ -341,6 +342,7 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 			crit = CriticalityNormal
 		}
 		exposed := t.exposedFlag
+		stopped := t.Kind == "container" && relevance.Stopped(t.State)
 		role := set.role
 		if role == "" {
 			role = GuessRole(t.Kind, t.Image, t.Name)
@@ -371,13 +373,13 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 					f.Status, f.Note, f.Until = tr.status, tr.note, tr.until
 				}
 				f.Priority = priority(f.Score, f.Severity, f.KEV, f.EPSS, f.Exposed, f.Criticality)
-				ak := assessKey{a, v, t.Kind == "container", f.Origin == OriginUsed, f.Exposed}
+				ak := assessKey{a, v, t.Kind == "container", f.Origin == OriginUsed, f.Exposed, stopped}
 				res, ok := assessed[ak]
 				if !ok {
 					res = relevance.Assess(relevance.Input{
 						OtherPlatform: v.otherPlatform,
 						Ecosystem:     k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
-						Container: ak.container, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
+						Container: ak.container, Stopped: ak.stopped, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
 						Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features,
 						Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked},
 						Now:   now,

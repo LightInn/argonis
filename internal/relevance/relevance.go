@@ -95,6 +95,10 @@ type Input struct {
 	Version   string
 	Locations []string
 	Container bool // la cible est un conteneur (sinon l'hôte)
+	// Stopped : le conteneur est arrêté (exited, dead, created) : rien ne s'exécute. Un
+	// déploiement Coolify laisse l'ancien conteneur arrêté jusqu'au nettoyage, et un
+	// conteneur de build (buildkit, helper) ne tourne que le temps d'un build.
+	Stopped bool
 	// ThirdParty : la cible est un logiciel utilisé tel quel (image d'un éditeur). Ses
 	// sous-dépendances ne se corrigent pas à la main : on attend une nouvelle version.
 	ThirdParty bool
@@ -110,6 +114,17 @@ type Input struct {
 	Vuln          Features
 	Facts         PkgFacts
 	Now           time.Time // 0 : maintenant
+}
+
+// Stopped indique un état de conteneur où rien ne s'exécute (Docker : exited, dead,
+// created ; Kubernetes : terminated). Un conteneur en redémarrage ou en attente compte
+// comme actif : il va repartir.
+func Stopped(state string) bool {
+	switch strings.ToLower(state) {
+	case "exited", "dead", "created", "terminated":
+		return true
+	}
+	return false
 }
 
 // IsOS indique un paquet du système (distribution) plutôt que d'une application.
@@ -153,6 +168,9 @@ func Assess(in Input) Result {
 	}
 	if in.Container && (in.Vuln.AV == "L" || in.Vuln.AV == "P") && !in.KEV {
 		detectedUnlikely = append(detectedUnlikely, Reason{"local_only", "Exploitation locale uniquement (vecteur CVSS AV:" + in.Vuln.AV + ") : exige déjà un accès au conteneur.", Detected})
+	}
+	if in.Stopped {
+		detectedUnused = append(detectedUnused, Reason{"stopped", "Conteneur arrêté : rien ne s'exécute. Ses failles comptent à nouveau s'il redémarre.", Detected})
 	}
 	other := in.OtherPlatform
 	if other == nil {

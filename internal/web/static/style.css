@@ -372,6 +372,8 @@ ul.feed li { padding: 10px 0; border-bottom: 1px solid var(--divide); }
 .cmd { margin: 10px 0 0; padding: 9px 12px; background: var(--inset); border: 1px solid var(--border); border-radius: 7px; overflow-x: auto; }
 .cmd code { font: 12.5px/18px "Geist Mono", monospace; color: var(--text); }
 .act-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; font-size: 13px; }
+.act-openpr { margin: 6px 0 0; }
+.act-openpr .btn.secondary { margin-top: 0; }
 .act-vulns { margin-top: 8px; font-size: 12.5px; color: var(--sub); }
 .act-vulns summary { cursor: pointer; }
 .act-vulns p { margin: 6px 0 0; line-height: 20px; font-family: "Geist Mono", monospace; font-size: 11.5px; }

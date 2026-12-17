@@ -12,7 +12,7 @@ import (
 )
 
 // OpenPRInfo dit si l'ouverture de PR est possible (réglage activé, jeton d'écriture renseigné),
-// et sinon pourquoi (ajouté en v0.8).
+// et sinon pourquoi (ajouté en v0.7).
 type OpenPRInfo struct {
 	Enabled bool   `json:"enabled"`
 	Reason  string `json:"reason,omitempty"`

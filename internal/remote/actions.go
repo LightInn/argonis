@@ -17,9 +17,9 @@ type Plan struct {
 	Fixable          int      `json:"fixable"`
 	Waiting          int      `json:"waiting"`
 	WaitingExploited int      `json:"waiting_exploited"`
-	// Ready : actions dont une PR est prête à fusionner, placées en tête de Actions (ajouté en v0.8).
+	// Ready : actions dont une PR est prête à fusionner, placées en tête de Actions (ajouté en v0.7).
 	Ready int `json:"ready"`
-	// OpenPR : Argonis peut-il ouvrir des PR (ajouté en v0.8). Renseigné par GET /api/v1/actions.
+	// OpenPR : Argonis peut-il ouvrir des PR (ajouté en v0.7). Renseigné par GET /api/v1/actions.
 	OpenPR OpenPRInfo `json:"open_pr"`
 }
 
@@ -52,9 +52,9 @@ type Action struct {
 	DeclAmbiguous bool `json:"declared_ambiguous,omitempty"`
 	// VersionCheck : pour une image ou un chart, ce qu'Argonis sait de la dernière version
 	// (« newer » : à monter vers `to` ; « latest » : déjà à jour, ce cas ne forme plus d'action ;
-	// « unknown » : n'a pas pu vérifier). Absent pour les autres gestes (ajouté en v0.8).
+	// « unknown » : n'a pas pu vérifier). Absent pour les autres gestes (ajouté en v0.7).
 	VersionCheck string `json:"version_check,omitempty"`
-	// Ajoutés en v0.8 : une déclaration n'a pas de PR (POST /api/v1/actions/open-pr peut l'ouvrir) ;
+	// Ajoutés en v0.7 : une déclaration n'a pas de PR (POST /api/v1/actions/open-pr peut l'ouvrir) ;
 	// une PR ouverte, au CI vert et sans conflit attend d'être fusionnée.
 	CanOpenPR    bool `json:"can_open_pr"`
 	ReadyToMerge bool `json:"ready_to_merge"`
@@ -85,7 +85,7 @@ type ActionDecl struct {
 	Name string     `json:"name,omitempty"`
 	PR   *ActionPR  `json:"pr,omitempty"`
 	PRs  []ActionPR `json:"prs,omitempty"`
-	// CanOpenPR (v0.8) : aucune PR ne monte cette ligne, Argonis peut en ouvrir une.
+	// CanOpenPR (v0.7) : aucune PR ne monte cette ligne, Argonis peut en ouvrir une.
 	CanOpenPR bool `json:"can_open_pr"`
 }
 

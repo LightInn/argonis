@@ -92,6 +92,7 @@ type Summary struct {
 	New24h      int       `json:"new_24h"`   // failles pertinentes distinctes apparues depuis 24 h
 	New7d       int       `json:"new_7d"`    // ... depuis 7 jours
 	TopRisks    []Risk    `json:"top_risks"` // cibles les plus menacées, de la pire à la moins grave
+	Patches     []Patch   `json:"patches"`   // correctifs devenus disponibles ces 7 derniers jours
 }
 
 // Risk résume les failles pertinentes d'une cible.
@@ -145,6 +146,17 @@ type Finding struct {
 	AlertStatus string `json:"alert_status"`
 	// Stage : étape du cycle de vie (exposed, upstream, available), v0.5.
 	Stage string `json:"stage"`
+}
+
+// Patch est un correctif devenu disponible : des failles qui deviennent corrigeables
+// (kind vuln), ou une nouvelle version d'une image ou d'un chart (kind version).
+type Patch struct {
+	At      time.Time `json:"at"`
+	Kind    string    `json:"kind"`
+	Subject string    `json:"subject"`
+	Summary string    `json:"summary"`
+	IDs     []string  `json:"ids"`
+	Urgent  bool      `json:"urgent"`
 }
 
 // Reason explique un niveau de pertinence. Basis vaut detected (fait observé) ou assumed (hypothèse).
@@ -238,6 +250,14 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 		}
 		out.TopRisks = append(out.TopRisks, Risk{TargetID: r.ID, Name: r.Name, Project: r.Project, Node: r.Node, Urgent: r.Urgent,
 			KEV: r.KEV, Total: r.Total, MaxPriority: r.Max, Exposed: r.Exposed})
+	}
+	out.Patches = []Patch{}
+	patches, err := st.PatchLog(ctx, now.Add(-store.PatchKeep))
+	if err != nil {
+		return Summary{}, err
+	}
+	for _, p := range patches {
+		out.Patches = append(out.Patches, Patch{At: p.At.UTC(), Kind: p.Kind, Subject: p.Subject, Summary: p.Summary, IDs: nonNil(p.IDs), Urgent: p.Urgent})
 	}
 	return out, nil
 }

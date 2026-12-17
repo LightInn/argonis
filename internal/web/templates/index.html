@@ -26,6 +26,13 @@
 </section>
 {{end}}
 
+{{if .Patches}}
+<section>
+  <h2>Correctifs devenus disponibles <span class="muted small">7 derniers jours</span></h2>
+  {{range .Patches}}<p><b>{{.Subject}}</b> <span class="muted small">{{ago .At}}</span><br>{{.Summary}}</p>{{end}}
+</section>
+{{end}}
+
 {{if .Now1}}
 <section>
   <h2>Maintenant</h2>

@@ -55,6 +55,7 @@ type Config struct {
 	IntrusionHour     int           // ARGONIS_INTRUSION_HOUR : heure creuse (0 à 23) de lancement
 	IntrusionAlertMin string        // ARGONIS_INTRUSION_ALERT_MIN : critique, haute ou moyenne
 	BumpDir           string        // ARGONIS_BUMP_DIR : où cloner les dépôts
+	NotifyPatch       bool          // ARGONIS_NOTIFY_PATCH : alerter quand un correctif ou une version devient disponible (défaut : oui)
 	AutoUpdate        bool          // ARGONIS_AUTO_UPDATE : installer seul les nouvelles versions
 
 	// Dashboard (utilisateur sans privilèges)
@@ -117,6 +118,9 @@ func FromEnv() (Config, error) {
 		return c, fmt.Errorf("ARGONIS_NOTIFY_MIN: %q (urgent, haute ou moyenne)", c.NotifyMin)
 	}
 	var err error
+	if c.NotifyPatch, err = strconv.ParseBool(env("ARGONIS_NOTIFY_PATCH", "true")); err != nil {
+		return c, fmt.Errorf("ARGONIS_NOTIFY_PATCH: %w", err)
+	}
 	if c.AutoUpdate, err = strconv.ParseBool(env("ARGONIS_AUTO_UPDATE", "false")); err != nil {
 		return c, fmt.Errorf("ARGONIS_AUTO_UPDATE: %w", err)
 	}

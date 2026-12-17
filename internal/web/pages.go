@@ -26,6 +26,8 @@ type overviewData struct {
 	Now1   []store.Action // à faire maintenant (urgentes)
 	Groups []actionGroup  // le reste, par projet
 	Map    string         // scène des metasquares (JSON)
+
+	Patches []store.PatchEvent // correctifs devenus disponibles ces 7 derniers jours
 }
 
 type actionGroup struct {
@@ -77,9 +79,17 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			silent = append(silent, n)
 		}
 	}
+	patches, err := s.Store.PatchLog(ctx, now.Add(-store.PatchKeep))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	key := s.pageKey(r)
 	if key != "" {
-		key += "|" + volatileKey(st, upd, silent)
+		key += "|" + volatileKey(st, upd, silent) + fmt.Sprintf("|p%d", len(patches))
+		if len(patches) > 0 {
+			key += patches[0].At.Format(time.RFC3339Nano)
+		}
 	}
 	if s.serveCached(w, r, key) {
 		return
@@ -94,7 +104,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := overviewData{Tab: "overview", Version: s.Version, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Status: st, Overview: ov, Now: now, Silent: silent, Plan: plan}
+	d := overviewData{Tab: "overview", Version: s.Version, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Status: st, Overview: ov, Now: now, Silent: silent, Plan: plan, Patches: patches}
 	var rest []store.Action
 	for _, a := range plan.Actions {
 		if a.ReadyToMerge() {

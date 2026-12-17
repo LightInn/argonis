@@ -421,3 +421,15 @@ func TestOpenPRSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchAlertsSetting(t *testing.T) {
+	b := base
+	b.NotifyPatch = true
+	eff, err := Effective(b, Values{})
+	if err != nil || !eff.NotifyPatch {
+		t.Fatalf("activé par défaut : %+v %v", eff.NotifyPatch, err)
+	}
+	if eff, err = Effective(b, Values{"alerts.patch": "false"}); err != nil || eff.NotifyPatch {
+		t.Errorf("désactivé par réglage : %+v %v", eff.NotifyPatch, err)
+	}
+}

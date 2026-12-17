@@ -217,6 +217,7 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_DOCKER` | `true` | inventaire des conteneurs |
 | `ARGONIS_WEBHOOKS` | vide | destinations des alertes, séparées par des espaces (`discord:`, `slack:`, `ntfy:`, `json:` facultatifs) — dans `collector.env` |
 | `ARGONIS_NOTIFY_MIN` | `urgent` | seuil des alertes : `urgent`, `haute`, `moyenne` |
+| `ARGONIS_NOTIFY_PATCH` | `true` | alerte `#PATCH` quand une faille suivie devient corrigeable ou qu'une nouvelle version d'une image ou d'un chart est publiée |
 | `ARGONIS_AUTO_UPDATE` | `false` | installer seul les nouvelles versions officielles |
 | `ARGONIS_DASHBOARD_URL` | vide | lien ajouté aux alertes |
 | `ARGONIS_KEV_URL` | miroir GitHub de la CISA | catalogue KEV ; `off` pour désactiver |

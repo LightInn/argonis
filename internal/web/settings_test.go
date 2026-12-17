@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
@@ -209,5 +210,25 @@ func TestSettingsListEditor(t *testing.T) {
 	}
 	if _, b, _ := get(t, h, "GET", "/parametres?tab=connectors", nil); strings.Contains(b, "ghp_TOP-SECRET-TOKEN") || !strings.Contains(b, "calebasse") {
 		t.Error("la page doit montrer les dépôts et jamais le jeton")
+	}
+}
+
+func TestOverviewListsRecentPatches(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "0.7.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	if _, b, _ := get(t, h, "GET", "/", nil); strings.Contains(b, "Correctifs devenus disponibles") {
+		t.Error("section affichée sans correctif")
+	}
+	now := time.Now()
+	if err := st.AppendPatchLog(context.Background(), now, []store.PatchEvent{{At: now, Kind: "vuln", Subject: "Mon <blog>", Summary: "2 failles deviennent corrigeables : lodash → 4.17.21"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, b, _ := get(t, h, "GET", "/", nil)
+	if !strings.Contains(b, "Correctifs devenus disponibles") || !strings.Contains(b, "lodash → 4.17.21") || !strings.Contains(b, "Mon &lt;blog&gt;") {
+		t.Error("correctif absent de la vue d'ensemble")
 	}
 }

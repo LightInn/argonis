@@ -327,6 +327,7 @@ type Notifier struct {
 	Hooks  []Hook
 	Min    string // niveau minimal (store.PriorityUrgent par défaut)
 	Link   string // adresse du dashboard
+	Patch  bool   // signaler les correctifs devenus disponibles (voir WatchPatches)
 }
 
 // LinkFor renvoie l'adresse de la fiche : celle du dashboard si elle est connue, sinon osv.dev.

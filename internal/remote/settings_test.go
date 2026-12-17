@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 
@@ -145,6 +146,13 @@ func TestSummaryOverviewFields(t *testing.T) {
 	must(err)
 	if sum.New24h != 1 || sum.New7d != 1 || len(sum.TopRisks) != 1 || sum.TopRisks[0].Name != "blog" || sum.TopRisks[0].Project != "perso" {
 		t.Errorf("synthèse : %+v", sum)
+	}
+	if sum.Patches == nil || len(sum.Patches) != 0 {
+		t.Errorf("patches doit être un tableau vide : %#v", sum.Patches)
+	}
+	must(e.st.AppendPatchLog(ctx, time.Now(), []store.PatchEvent{{At: time.Now(), Kind: "version", Subject: "traefik", Summary: "3.1 → 3.2"}}))
+	if sum, err = BuildSummary(ctx, e.st, "i", "v"); err != nil || len(sum.Patches) != 1 || sum.Patches[0].Kind != "version" || sum.Patches[0].IDs == nil {
+		t.Errorf("patches : %+v %v", sum.Patches, err)
 	}
 	all, _ := e.st.Findings(ctx, store.FindingFilter{Limit: 10})
 	f := FindingsOf(all)[0]

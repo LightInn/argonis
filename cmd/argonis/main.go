@@ -211,6 +211,7 @@ func reloader(base config.Config, st *store.Store, c *collector.Collector) func(
 			c.Feeds = feeds.New(version)
 		}
 		c.Notifier = n
+		c.PatchAlerts = cfg.NotifyPatch
 		c.Interval, c.ScanEvery, c.MatchEvery = cfg.ScanInterval, cfg.ScanInterval, cfg.MatchInterval
 		c.AutoUpdate = cfg.AutoUpdate
 		// Le dashboard (autre processus, sans accès à l'environnement du collecteur) affiche
@@ -234,7 +235,7 @@ func newNotifier(cfg config.Config, st *store.Store) (*notify.Notifier, error) {
 	if len(hooks) == 0 {
 		return nil, nil
 	}
-	return &notify.Notifier{Store: st, Sender: notify.NewSender(version), Hooks: hooks, Min: cfg.NotifyMin, Link: cfg.DashboardURL}, nil
+	return &notify.Notifier{Store: st, Sender: notify.NewSender(version), Hooks: hooks, Min: cfg.NotifyMin, Link: cfg.DashboardURL, Patch: cfg.NotifyPatch}, nil
 }
 
 // runNotify envoie un message de test à chaque destination configurée.

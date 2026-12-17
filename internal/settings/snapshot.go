@@ -36,7 +36,7 @@ func Snapshot(ctx context.Context, st *store.Store, fallback config.Config) ([]C
 // BaseFromView reconstitue, pour la validation, la configuration de base du collecteur
 // à partir de ce qu'il a publié (le dashboard n'a pas accès à son environnement).
 func BaseFromView(cur []Current) config.Config {
-	c := config.Config{NotifyMin: "urgent", ScanInterval: time.Hour, MatchInterval: 30 * time.Minute}
+	c := config.Config{NotifyMin: "urgent", NotifyPatch: true, ScanInterval: time.Hour, MatchInterval: 30 * time.Minute}
 	for _, f := range cur {
 		if f.Source != "environnement" {
 			continue

@@ -47,6 +47,8 @@ La gravité brute ne dit pas si la faille est atteignable : 36 CVE curl « 9.8 �
 ### Vue d'ensemble et impact (v0.4, champs ajoutés)
 `GET /api/v1/summary` ajoute `new_24h` et `new_7d` (failles pertinentes distinctes apparues depuis 24 h / 7 jours) et `top_risks[{target_id,name,project,node,urgent,kev,relevant,max_priority,exposed}]` : les cinq cibles les plus menacées, de la pire à la moins grave (urgentes d'abord, puis exploitées, puis priorité maximale), d'après leurs seules failles pertinentes.
 
+`GET /api/v1/summary` ajoute `patches[{at,kind,subject,summary,ids[],urgent}]` : les correctifs devenus disponibles ces 7 derniers jours, du plus récent au plus ancien. `kind` vaut `vuln` (des failles suivies passent de « sans correctif » à corrigeables ; `ids` les liste, `urgent` : l'une est exploitée ou urgente) ou `version` (nouvelle version publiée d'une image ou d'un chart). Le tableau est vide tant que rien n'est survenu ; le premier passage après une mise à jour d'Argonis n'inscrit rien. Les mêmes événements déclenchent l'alerte `#PATCH` (réglage `alerts.patch`, `ARGONIS_NOTIFY_PATCH`, activé par défaut).
+
 Chaque constat ajoute `impact` (`RCE`, `TAKEOVER`, `CLIENT`, `DB`, `LEAK`, `CORRUPTION`, `BLACKOUT` ou `VULN`, heuristique sur le texte de la fiche) et `alert_status` (`alerte` sans CVE, `ouverte` CVE sans correctif, `patchée` correctif publié). Ce sont ceux des messages d'alerte `ARGONIS [score/10] #impact - projet`.
 
 ### Projets, cycle de vie, remédiation et veille (v0.5, champs et routes ajoutés)

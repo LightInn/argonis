@@ -52,8 +52,11 @@ type Collector struct {
 	KEV      bool // source KEV activée
 	EPSS     bool // source EPSS activée
 	Notifier *notify.Notifier
-	Sources  []MachineSource // machines en plus de l'hôte local (Incus…)
-	Workers  int             // téléchargements de fiches OSV en parallèle (0 : DefaultWorkers)
+	// PatchAlerts : signaler les correctifs devenus disponibles. Le journal des correctifs
+	// est tenu dans tous les cas, même sans destination d'alerte.
+	PatchAlerts bool
+	Sources     []MachineSource // machines en plus de l'hôte local (Incus…)
+	Workers     int             // téléchargements de fiches OSV en parallèle (0 : DefaultWorkers)
 
 	// Réglages modifiables à chaud : Reload est appelée avant chaque tour et met à jour
 	// les champs ci-dessus (Coolify, KEV, EPSS, Notifier, Interval) ainsi que ceux-ci.
@@ -266,6 +269,9 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 			if nerr := c.Notifier.Announcements(ctx); nerr != nil {
 				warnings = append(warnings, nerr.Error())
 			}
+		}
+		if nerr := notify.WatchPatches(ctx, c.Store, c.Notifier, c.PatchAlerts, time.Now()); nerr != nil {
+			warnings = append(warnings, "correctifs : "+nerr.Error())
 		}
 	}
 	// Après un rapprochement partiel, une faille absente peut n'être qu'une faille pas vue :

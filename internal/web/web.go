@@ -125,6 +125,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /bumps", s.bumpsPage)
 	mux.HandleFunc("POST /bumps/check", s.requestBumpCheck)
 	mux.HandleFunc("POST /bumps/ignore", s.ignoreBump)
+	mux.HandleFunc("POST /actions/open-pr", s.openPR)
+	mux.HandleFunc("GET /actions/open-pr/status", s.openPRStatus)
 	mux.HandleFunc("GET /intrusions", s.intrusionsPage)
 	mux.HandleFunc("POST /intrusions/check", s.requestIntrusionCheck)
 	mux.HandleFunc("POST /intrusions/validate", s.validateIntrusion)

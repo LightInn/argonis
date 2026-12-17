@@ -22,6 +22,7 @@ type overviewData struct {
 	Now          time.Time
 
 	Plan   store.ActionPlan
+	Ready  []store.Action // PR prêtes à fusionner (ouvertes, CI vert, sans conflit) : un clic, avant le reste
 	Now1   []store.Action // à faire maintenant (urgentes)
 	Groups []actionGroup  // le reste, par projet
 	Map    string         // scène des metasquares (JSON)
@@ -96,7 +97,9 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	d := overviewData{Tab: "overview", Version: s.Version, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Status: st, Overview: ov, Now: now, Silent: silent, Plan: plan}
 	var rest []store.Action
 	for _, a := range plan.Actions {
-		if a.Urgent {
+		if a.ReadyToMerge() {
+			d.Ready = append(d.Ready, a) // déjà trié par priorité de ce qu'elles corrigent
+		} else if a.Urgent {
 			d.Now1 = append(d.Now1, a)
 		} else {
 			rest = append(rest, a)

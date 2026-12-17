@@ -251,8 +251,18 @@
   {{if .Steps}}<ol class="act-steps">{{range .Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
   {{if .Command}}<pre class="cmd"><code>{{.Command}}</code></pre>{{end}}
   {{if or .Links .Declared}}<p class="act-links">{{range .Links}}<a href="{{safeURL .URL}}" target="_blank" rel="noopener">{{.Label}} ↗</a>{{end}}{{range .Declared}}{{if .Link}}<a href="{{safeURL .Link}}" target="_blank" rel="noopener">{{.Repo}} : {{.File}} ↗</a>{{end}}{{if .PR}}<a href="{{safeURL .PR.URL}}" target="_blank" rel="noopener">PR #{{.PR.Number}} ↗</a>{{end}}{{end}}</p>{{end}}
+  {{range .Declared}}{{if .CanOpenPR}}<form class="act-openpr" hx-post="/actions/open-pr" hx-swap="outerHTML">
+    <input type="hidden" name="action" value="{{$.ID}}"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="file" value="{{.File}}">
+    <button class="btn secondary">Ouvrir la PR</button> <span class="muted small">{{.Repo}} : {{.Name}} {{.Current}} → {{.Latest}}, sans PR pour l'instant. Argonis crée la branche et la PR ; vous fusionnez.</span>
+  </form>{{end}}{{end}}
   <details class="act-vulns"><summary>Voir les failles</summary>
     <p>{{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Fixes (len .Vulns)}} · et {{sub .Fixes (len .Vulns)}} autres{{end}}</p>
   </details>
 </article>
+{{end}}
+
+{{define "openpr"}}
+{{if eq .State "pending"}}<p class="act-openpr muted small" hx-get="{{.StatusURL}}" hx-trigger="every 3s" hx-swap="outerHTML">Demande envoyée : le collecteur ouvre la PR (quelques secondes)…</p>
+{{else if eq .State "ok"}}<p class="act-openpr ok-text small">{{if .Existing}}PR déjà ouverte{{else}}PR ouverte{{end}} : <a href="{{safeURL .URL}}" target="_blank" rel="noopener">#{{.Number}} ↗</a>. Relisez-la, vérifiez le CI, puis fusionnez.</p>
+{{else}}<p class="act-openpr err-text small">{{.Message}}</p>{{end}}
 {{end}}

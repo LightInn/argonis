@@ -19,6 +19,13 @@
   </div>
 </section>
 
+{{if .Ready}}
+<section>
+  <h2>À fusionner maintenant <span class="muted small">{{len .Ready}} {{plural (len .Ready) "PR prête" "PR prêtes"}} : CI vert, sans conflit, de la plus prioritaire à la moins prioritaire</span></h2>
+  {{range .Ready}}{{template "action" .}}{{end}}
+</section>
+{{end}}
+
 {{if .Now1}}
 <section>
   <h2>Maintenant</h2>

@@ -14,15 +14,28 @@ import (
 //   - memLimit : limite « souple » de mémoire du runtime Go. Elle ne tue rien : le
 //     ramasse-miettes travaille plus tôt et plus souvent pour rester dessous, ce qui
 //     coupe les pics de mémoire pour un coût de CPU minime ;
-//   - maxProcs : nombre de cœurs utilisables, pour ne pas saturer un hôte partagé.
+//   - maxProcs : nombre de cœurs utilisables, pour ne pas saturer un hôte partagé ; le quota
+//     CPU du service ou du conteneur, s'il est plus bas, l'emporte.
 func tuneRuntime(memLimit int64, maxProcs int) {
 	if os.Getenv("GOMEMLIMIT") == "" {
 		b, _ := os.ReadFile("/proc/self/cgroup")
 		debug.SetMemoryLimit(memLimitFor(memLimit, cgroupMemLimit("/sys/fs/cgroup", string(b))))
 	}
-	if os.Getenv("GOMAXPROCS") == "" && runtime.NumCPU() > maxProcs {
-		runtime.GOMAXPROCS(maxProcs)
+	if os.Getenv("GOMAXPROCS") == "" {
+		// runtime.GOMAXPROCS(0) vaut déjà le quota CPU du cgroup quand il y en a un (Go 1.25+).
+		if n := procsFor(maxProcs, runtime.GOMAXPROCS(0)); n != runtime.GOMAXPROCS(0) {
+			runtime.GOMAXPROCS(n)
+		}
 	}
+}
+
+// procsFor renvoie le plus petit du plafond voulu et de la valeur que le runtime a déduite du
+// quota CPU du cgroup (0 : inconnue).
+func procsFor(def, fromRuntime int) int {
+	if fromRuntime <= 0 {
+		return def
+	}
+	return min(def, fromRuntime)
 }
 
 // useTmpDir envoie aussi les fichiers temporaires des bibliothèques dans dir.

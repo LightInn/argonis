@@ -54,3 +54,20 @@ func TestMemLimitFor(t *testing.T) {
 		}
 	}
 }
+
+// Le nombre de threads ne dépasse ni le plafond voulu, ni ce que le runtime a déduit du quota CPU
+// du cgroup (CPUQuota de l'unité, limite du conteneur) : au-delà, le noyau ralentit le processus
+// par à-coups, ce qui se voit en latence.
+func TestProcsFor(t *testing.T) {
+	for _, c := range []struct{ def, runtime, want int }{
+		{4, 12, 4}, // hôte large, quota absent : le plafond voulu
+		{4, 2, 2},  // quota de 2 cœurs : on ne le dépasse pas
+		{2, 8, 2},
+		{2, 1, 1},
+		{4, 0, 4}, // valeur inconnue : le plafond voulu
+	} {
+		if got := procsFor(c.def, c.runtime); got != c.want {
+			t.Errorf("procsFor(%d, %d) = %d, attendu %d", c.def, c.runtime, got, c.want)
+		}
+	}
+}

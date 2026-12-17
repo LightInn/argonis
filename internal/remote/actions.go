@@ -16,6 +16,10 @@ type Plan struct {
 	Fixable          int      `json:"fixable"`
 	Waiting          int      `json:"waiting"`
 	WaitingExploited int      `json:"waiting_exploited"`
+	// Ready : actions dont une PR est prête à fusionner, placées en tête de Actions (ajouté en v0.8).
+	Ready int `json:"ready"`
+	// OpenPR : Argonis peut-il ouvrir des PR (ajouté en v0.8). Renseigné par GET /api/v1/actions.
+	OpenPR OpenPRInfo `json:"open_pr"`
 }
 
 // Action est un geste et ce qu'il corrige.
@@ -49,6 +53,10 @@ type Action struct {
 	// (« newer » : à monter vers `to` ; « latest » : déjà à jour, ce cas ne forme plus d'action ;
 	// « unknown » : n'a pas pu vérifier). Absent pour les autres gestes (ajouté en v0.8).
 	VersionCheck string `json:"version_check,omitempty"`
+	// Ajoutés en v0.8 : une déclaration n'a pas de PR (POST /api/v1/actions/open-pr peut l'ouvrir) ;
+	// une PR ouverte, au CI vert et sans conflit attend d'être fusionnée.
+	CanOpenPR    bool `json:"can_open_pr"`
+	ReadyToMerge bool `json:"ready_to_merge"`
 }
 
 // ActionTarget est une cible touchée par une action.
@@ -76,6 +84,8 @@ type ActionDecl struct {
 	Name string     `json:"name,omitempty"`
 	PR   *ActionPR  `json:"pr,omitempty"`
 	PRs  []ActionPR `json:"prs,omitempty"`
+	// CanOpenPR (v0.8) : aucune PR ne monte cette ligne, Argonis peut en ouvrir une.
+	CanOpenPR bool `json:"can_open_pr"`
 }
 
 // ActionPR est une demande de fusion (Renovate) qui modifie la ligne. state : open, draft,
@@ -95,12 +105,13 @@ func prOf(p store.ActionPR) ActionPR {
 
 // PlanOf convertit le plan du store.
 func PlanOf(p store.ActionPlan) Plan {
-	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited}
+	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions)}
 	for _, a := range p.Actions {
 		x := Action{ID: a.ID, Kind: a.Kind, Title: a.Title, Project: a.Project, Ecosystem: a.Ecosystem, Package: a.Package,
 			From: a.From, To: a.To, Via: nonNil(a.Via), Vulns: nonNil(a.Vulns), Fixes: a.Fixes, Before: a.Before, After: a.After,
 			UpTo: a.UpTo, Exploited: a.Exploited, Urgent: a.Urgent, Priority: a.Priority, Level: store.PriorityLevel(a.Priority),
-			Steps: nonNil(a.Steps), Command: a.Command, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{}}
+			Steps: nonNil(a.Steps), Command: a.Command, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
+			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge()}
 		for _, t := range a.Targets {
 			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node})
 		}
@@ -108,7 +119,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			x.Links = append(x.Links, ActionLink{Label: l.Label, URL: l.URL})
 		}
 		for _, d := range a.Declared {
-			xd := ActionDecl{Repo: d.Repo, File: d.File, Line: d.Line, Current: d.Current, Latest: d.Latest, Link: d.Link, Name: d.Name}
+			xd := ActionDecl{Repo: d.Repo, File: d.File, Line: d.Line, Current: d.Current, Latest: d.Latest, Link: d.Link, Name: d.Name, CanOpenPR: d.CanOpenPR()}
 			if d.PR != nil {
 				pr := prOf(*d.PR)
 				xd.PR = &pr
@@ -132,5 +143,10 @@ func (s *Server) actions(ctx context.Context, w http.ResponseWriter, r *http.Req
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, PlanOf(p))
+	out := PlanOf(p)
+	if out.OpenPR, err = s.openPRInfo(ctx); err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

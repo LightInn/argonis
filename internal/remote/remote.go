@@ -73,6 +73,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/announcements", s.auth(s.announcements))
 	mux.HandleFunc("POST /api/v1/triage", s.auth(s.triage))
 	mux.HandleFunc("GET /api/v1/actions", s.auth(s.actions))
+	mux.HandleFunc("POST /api/v1/actions/open-pr", s.auth(s.openPR))
+	mux.HandleFunc("GET /api/v1/actions/open-pr", s.auth(s.openPRStatus))
 	mux.HandleFunc("GET /api/v1/history", s.auth(s.history))
 	mux.HandleFunc("GET /api/v1/intrusion", s.auth(s.intrusion))
 	mux.HandleFunc("POST /api/v1/intrusion/validate", s.auth(s.intrusionValidate))

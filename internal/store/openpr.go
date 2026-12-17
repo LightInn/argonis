@@ -18,6 +18,13 @@ const (
 	MetaOpenPRResultPrefix = "open_pr_result:" // + DeclKey : le dernier résultat pour cette ligne
 )
 
+// Refus d'une demande d'ouverture de PR (le texte est montré tel quel à l'utilisateur).
+var (
+	ErrOpenPRNotFound    = errors.New("action ou déclaration introuvable : le plan a changé, rechargez la page")
+	ErrOpenPRNotOpenable = errors.New("cette ligne a déjà une PR (ou n'a pas de version plus récente connue)")
+	ErrOpenPRBusy        = errors.New("une demande d'ouverture de PR est déjà en cours : patientez quelques secondes")
+)
+
 // OpenPRRequest : la ligne de version à monter, et de quoi dire pourquoi dans le corps de la PR.
 // Tout vient du plan d'action calculé par le serveur, jamais du client.
 type OpenPRRequest struct {
@@ -78,12 +85,12 @@ func (s *Store) RequestOpenPR(ctx context.Context, actionID, repo, file string) 
 				continue
 			}
 			if !d.CanOpenPR() {
-				return OpenPRRequest{}, errors.New("cette ligne a déjà une PR (ou n'a pas de version plus récente connue)")
+				return OpenPRRequest{}, ErrOpenPRNotOpenable
 			}
 			req := OpenPRRequest{Repo: d.Repo, File: d.File, Name: d.Name, Line: d.Line, Current: d.Current, Latest: d.Latest,
 				ActionID: a.ID, ActionTitle: a.Title, Vulns: a.Vulns, Fixes: a.Fixes, Exploited: a.Exploited, Priority: a.Priority, At: time.Now().UTC()}
 			if pending, _ := s.Meta(ctx, MetaOpenPRRequest); pending != "" {
-				return OpenPRRequest{}, errors.New("une demande d'ouverture de PR est déjà en cours : patientez quelques secondes")
+				return OpenPRRequest{}, ErrOpenPRBusy
 			}
 			raw, _ := json.Marshal(req)
 			if err := s.SetMeta(ctx, MetaOpenPRRequest, string(raw)); err != nil {
@@ -92,9 +99,9 @@ func (s *Store) RequestOpenPR(ctx context.Context, actionID, repo, file string) 
 			_ = s.SetOpenPRResult(ctx, req.Repo, req.File, req.Name, OpenPRResult{State: "pending", At: req.At})
 			return req, nil
 		}
-		return OpenPRRequest{}, fmt.Errorf("aucune déclaration %s : %s dans cette action", repo, file)
+		return OpenPRRequest{}, ErrOpenPRNotFound
 	}
-	return OpenPRRequest{}, errors.New("action introuvable : le plan a changé, rechargez la page")
+	return OpenPRRequest{}, ErrOpenPRNotFound
 }
 
 // TakeOpenPRRequest prend la demande en attente (collecteur).

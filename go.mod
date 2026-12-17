@@ -17,7 +17,7 @@ require (
 	github.com/klauspost/compress v1.21.0
 	github.com/moby/moby/client v0.6.2
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/ossf/osv-schema/bindings/go v0.0.0-20261026052736-6410c13304f9
+	github.com/ossf/osv-schema/bindings/go v0.0.0-20261216225711-40c23c7f09b7
 	github.com/pandatix/go-cvss v0.6.4
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/term v0.49.0

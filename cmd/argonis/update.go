@@ -56,6 +56,18 @@ func checkUpdate(ctx context.Context, st *store.Store) (string, error) {
 	return rel.Tag, nil
 }
 
+// updateOutcome dit si l'installation doit se poursuivre et, sinon, l'état final à écrire :
+// le dashboard a posé « en cours » avant de lancer la commande, qui doit toujours le résoudre.
+func updateOutcome(newer, force bool, explicitTag string, euid int, current string) (proceed bool, state, msg string) {
+	if !newer && !force && explicitTag == "" {
+		return false, "ok", "Argonis " + current + " est déjà à jour."
+	}
+	if euid != 0 {
+		return false, "error", "à lancer en root : sudo argonis update"
+	}
+	return true, "", ""
+}
+
 func runUpdate(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, updateUsage) }
@@ -70,13 +82,15 @@ func runUpdate(ctx context.Context, args []string) error {
 	loadEnvFile("/etc/argonis/secondary.env")
 
 	var st *store.Store
-	if cfg, err := config.FromEnv(); err == nil {
-		if _, serr := os.Stat(cfg.DBPath); serr == nil {
-			if s, oerr := store.Open(cfg.DBPath); oerr == nil {
-				st = s
-				defer st.Close()
-			}
-		}
+	if cfg, err := config.FromEnv(); err != nil {
+		fmt.Fprintln(os.Stderr, "attention : configuration illisible, l'état de la mise à jour ne sera pas écrit :", err)
+	} else if _, serr := os.Stat(cfg.DBPath); serr != nil {
+		fmt.Fprintln(os.Stderr, "attention : base introuvable, l'état de la mise à jour ne sera pas écrit :", serr)
+	} else if s, oerr := store.Open(cfg.DBPath); oerr != nil {
+		fmt.Fprintln(os.Stderr, "attention : base illisible, l'état de la mise à jour ne sera pas écrit :", oerr)
+	} else {
+		st = s
+		defer st.Close()
 	}
 	state := func(s, msg string) {
 		if st != nil && s == "running" {
@@ -106,12 +120,14 @@ func runUpdate(ctx context.Context, args []string) error {
 		}
 		return nil
 	}
-	if !newer && !*force && *tag == "" {
-		fmt.Printf("Argonis %s est déjà à jour.\n", version)
+	proceed, outState, outMsg := updateOutcome(newer, *force, *tag, os.Geteuid(), version)
+	if !proceed {
+		state(outState, outMsg)
+		if outState == "error" {
+			return errors.New(outMsg)
+		}
+		fmt.Println(outMsg)
 		return nil
-	}
-	if os.Geteuid() != 0 {
-		return errors.New("à lancer en root : sudo argonis update")
 	}
 
 	state("running", "téléchargement de "+rel.Tag)
@@ -122,7 +138,10 @@ func runUpdate(ctx context.Context, args []string) error {
 		return fail(err)
 	}
 	defer os.RemoveAll(dir)
-	bin, err := c.Download(ctx, rel, dir)
+	// Un téléchargement qui n'avance plus ne doit pas laisser l'écran sur « en cours ».
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	bin, err := c.Download(dctx, rel, dir)
 	if err != nil {
 		return fail(err)
 	}

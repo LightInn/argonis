@@ -6,10 +6,10 @@ import (
 )
 
 // UpdateTimeout : au-delà, une mise à jour toujours « en cours » est réputée perdue.
-// Télécharger, vérifier et installer le binaire prend une à deux minutes ; si le processus
+// Télécharger (10 minutes au plus), vérifier et installer le binaire prend en général une à deux minutes ; si le processus
 // qui la mène disparaît sans rien écrire (tué, machine redémarrée, demande jamais prise),
 // l'état resterait « en cours » et bloquerait toute nouvelle demande.
-const UpdateTimeout = 20 * time.Minute
+const UpdateTimeout = 8 * time.Minute
 
 // StartUpdate note qu'une mise à jour commence (message facultatif).
 func (s *Store) StartUpdate(ctx context.Context, msg string) error {
@@ -34,7 +34,7 @@ func (s *Store) UpdateState(ctx context.Context) (state, msg string) {
 	since, _ := s.Meta(ctx, MetaUpdateSince)
 	t, err := time.Parse(time.RFC3339, since)
 	if err != nil || time.Since(t) > UpdateTimeout {
-		return "error", "la mise à jour n'a pas abouti (aucune nouvelle depuis plus de 20 minutes) : relancez-la, ou lancez « sudo argonis update » sur la machine"
+		return "error", "la mise à jour n'a pas abouti (aucune nouvelle depuis plus de 8 minutes) : relancez-la, ou lancez « sudo argonis update » sur la machine"
 	}
 	return state, msg
 }

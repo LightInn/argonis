@@ -74,6 +74,12 @@ func (c *Collector) updateTick(ctx context.Context, lastCheck *time.Time) {
 			c.autoUpdate(ctx, tag)
 		}
 	}
+	c.takeUpdateRequest(ctx)
+}
+
+// takeUpdateRequest lance la mise à jour demandée depuis le dashboard. Un échec de lancement
+// est écrit dans l'état : sinon l'écran resterait sur « en cours ».
+func (c *Collector) takeUpdateRequest(ctx context.Context) {
 	req, err := c.Store.TakeMeta(ctx, store.MetaUpdateRequest)
 	if err != nil || req == "" || c.UpdateStart == nil {
 		return
@@ -83,5 +89,21 @@ func (c *Collector) updateTick(ctx context.Context, lastCheck *time.Time) {
 		slog.Error("mise à jour", "erreur", err)
 		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "error")
 		_ = c.Store.SetMeta(ctx, store.MetaUpdateMessage, err.Error())
+	}
+}
+
+// watchUpdateRequests surveille la demande du dashboard à part de la boucle des analyses :
+// une analyse dure des minutes, et la demande attendait sa fin. Elle ne touche à aucun
+// réglage rechargé par la boucle : seul le lancement se fait ici.
+func (c *Collector) watchUpdateRequests(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		c.takeUpdateRequest(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 	}
 }

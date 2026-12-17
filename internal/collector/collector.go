@@ -619,6 +619,7 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "")
 	}
 	var lastFail, lastCheck time.Time
+	go c.watchUpdateRequests(ctx, 3*time.Second)
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	baseScan, baseMatch := scanEvery, matchEvery

@@ -6,12 +6,13 @@ require (
 	charm.land/bubbles/v2 v2.0.0
 	charm.land/huh/v2 v2.0.3
 	filippo.io/age v1.4.0
+	github.com/BurntSushi/toml v1.6.0
 	github.com/google/go-containerregistry v0.21.7
 	github.com/google/osv-scalibr v0.5.4
 	github.com/klauspost/compress v1.20.0
 	github.com/moby/moby/client v0.6.2
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/ossf/osv-schema/bindings/go v0.0.0-20261026052736-6410c13304f9
+	github.com/ossf/osv-schema/bindings/go v0.0.0-20261216225711-40c23c7f09b7
 	github.com/pandatix/go-cvss v0.6.4
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/term v0.49.0
@@ -31,7 +32,6 @@ require (
 	deps.dev/util/resolve v0.0.0-20261124225914-319c5d33029f // indirect
 	deps.dev/util/semver v0.0.0-20261124225914-319c5d33029f // indirect
 	filippo.io/hpke v0.4.0 // indirect
-	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/CycloneDX/cyclonedx-go v0.12.0 // indirect
 	github.com/GehirnInc/crypt v0.0.0-20230320061759-8cc1b52080c5 // indirect
 	github.com/Microsoft/go-winio v0.6.3-0.20251027160822-ad3df93bed29 // indirect

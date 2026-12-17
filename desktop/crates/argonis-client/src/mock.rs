@@ -381,6 +381,36 @@ impl MockServer {
                 }
                 (202, json!({"requested": true}))
             }
+            ("POST", ["api", "v1", "actions", "open-pr"]) => {
+                if session_device.is_none() {
+                    return err(401, "unauthorized", "session absente ou expirée");
+                }
+                let Ok(req) = serde_json::from_slice::<Value>(body) else {
+                    return err(400, "invalid_request", "requête invalide");
+                };
+                let get = |k: &str| req.get(k).and_then(Value::as_str).unwrap_or("").trim().to_owned();
+                let (action, repo, file) = (get("action"), get("repo"), get("file"));
+                if action.is_empty() || repo.is_empty() || file.is_empty() {
+                    return err(400, "invalid_request", "action, repo et file sont requis");
+                }
+                if !demo_plan(&st.summary, &st.vulns).actions.iter().any(|a| a.id == action) {
+                    return err(
+                        404,
+                        "not_found",
+                        "action ou déclaration introuvable : le plan a changé, rechargez la page",
+                    );
+                }
+                (202, json!({"requested": true, "status": "pending", "repo": repo, "file": file, "name": "demo/image"}))
+            }
+            ("GET", ["api", "v1", "actions", "open-pr"]) => {
+                if session_device.is_none() {
+                    return err(401, "unauthorized", "session absente ou expirée");
+                }
+                if q.get("repo").is_none_or(|r| r.is_empty()) {
+                    return err(404, "not_found", "aucune demande pour cette ligne");
+                }
+                (200, json!({"state": "ok", "url": "https://github.com/demo/infra/pull/1", "number": 1}))
+            }
             ("POST", ["api", "v1", "triage"]) => {
                 if session_device.is_none() {
                     return err(401, "unauthorized", "session absente ou expirée");

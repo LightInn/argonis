@@ -6,7 +6,7 @@
 //! même TLS épinglé. Rien n'est exposé sur le réseau, il n'y a ni port ni jeton à configurer.
 //! `argonis-desktop mcp install` l'inscrit auprès de Claude (`setup.rs`).
 //!
-//! Tout est en lecture, sauf `argonis_settings_update` (réglages du serveur, validés par lui), `argonis_triage`, `argonis_intrusion_triage` et `argonis_intrusion_validate`, qui enregistrent une
+//! Tout est en lecture, sauf `argonis_open_pr` (crée une PR sur GitHub : jamais sans l'accord de l'utilisateur), `argonis_settings_update` (réglages du serveur, validés par lui), `argonis_triage`, `argonis_intrusion_triage` et `argonis_intrusion_validate`, qui enregistrent une
 //! décision de suivi exactement comme le dashboard (historique gardé côté serveur). Valider la
 //! référence d'une machine (`argonis_intrusion_validate`) engage autant : elle exige le condensé de
 //! la liste relue, que le serveur refuse (409) si un passage y a ajouté un élément depuis.
@@ -16,6 +16,7 @@ pub mod setup;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 
+use argonis_client::error::ApiCode;
 use argonis_client::model::DeviceStatus;
 use argonis_client::{Connection, Error, Profile, ProfileStore};
 use serde_json::{Map, Value, json};
@@ -57,7 +58,10 @@ target=…, ou argonis_vuln) si besoin →
 pour un constat, argonis_vuln (la fiche) et argonis_remediation (options, la plus adaptée marquée recommended) \
 → proposez une décision. argonis_triage l'enregistre (en cours, report, risque accepté, faux positif) : ne \
 l'appelez qu'avec l'accord de l'utilisateur, avec une justification claire, gardée dans l'historique. \
-Les corrections elles-mêmes (mise à jour d'image, de paquet) se font hors d'Argonis.
+Les corrections elles-mêmes (mise à jour d'image, de paquet) se font hors d'Argonis, \
+sauf une : quand une action a can_open_pr, argonis_open_pr ouvre la PR qui monte la version (écriture sur GitHub, \
+jamais de fusion) ; les actions dont une PR est prête (ready_to_merge) sont en tête du plan : dites à l'utilisateur de les fusionner. \
+Ne l'appelez qu'avec son accord.
 
 Intrusions : en plus des failles, Argonis contrôle chaque jour les machines (hôte et instances) pour y chercher \
 des signes d'une intrusion déjà en place : comptes, clés SSH, tâches planifiées, démarrage, ports et connexions \
@@ -229,6 +233,18 @@ fn tools() -> Vec<Tool> {
             read_only: false,
         },
         Tool {
+            name: "argonis_open_pr",
+            title: "Ouvrir une PR de mise à jour",
+            description: "CRÉE UNE PR SUR GITHUB (écriture) : monte une seule ligne de version déclarée dans un dépôt d'infrastructure, pour une action de argonis_actions qui a can_open_pr à vrai (aucune PR de Renovate n'existe pour cette ligne). Demandez d'abord l'accord de l'utilisateur, en lui disant quelle action, quel dépôt et quel fichier : n'appelez jamais cet outil de votre propre initiative. Argonis crée une branche argonis/…, y commite cette seule ligne et ouvre une PR dont le corps dit ce qui a changé et pourquoi (failles corrigées, priorité) ; il ne fusionne jamais, n'écrit jamais sur la branche principale et ne rouvre pas une PR déjà ouverte pour la même ligne et la même version. action = id de l'action ; repo et file = champs de l'élément de declared[] à monter. Exige que l'utilisateur ait activé « Ouvrir des PR depuis Argonis » et donné un jeton GitHub d'écriture (Contents et Pull requests en lecture et écriture) dans les réglages ; sinon le serveur répond pourquoi. Le résultat (lien de la PR, ou raison du refus) est attendu une trentaine de secondes ; s'il est encore pending, relisez-le avec argonis_actions plus tard.",
+            props: json!({
+                "action": s("string", "id de l'action (argonis_actions)"),
+                "repo": s("string", "declared[].repo de la ligne à monter"),
+                "file": s("string", "declared[].file de la ligne à monter"),
+            }),
+            required: &["action", "repo", "file"],
+            read_only: false,
+        },
+        Tool {
             name: "argonis_triage",
             title: "Enregistrer une décision",
             description: "Change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. À n'utiliser qu'avec l'accord de l'utilisateur.",
@@ -319,6 +335,9 @@ fn tool_json(t: &Tool) -> Value {
 pub struct Hub {
     store: ProfileStore,
     conns: HashMap<String, Connection>,
+    /// Combien de fois relire le résultat d'une ouverture de PR, et l'attente entre deux lectures
+    open_pr_polls: u32,
+    open_pr_wait: std::time::Duration,
 }
 
 /// L'erreur d'un outil, montrée telle quelle à l'assistant.
@@ -326,7 +345,7 @@ type Fail = String;
 
 impl Hub {
     pub fn new(store: ProfileStore) -> Self {
-        Self { store, conns: HashMap::new() }
+        Self { store, conns: HashMap::new(), open_pr_polls: 7, open_pr_wait: std::time::Duration::from_secs(5) }
     }
 
     fn profiles(&self) -> Result<Vec<Profile>, Fail> {
@@ -542,6 +561,50 @@ impl Hub {
                 let mut v = self.read(server, &["api", "v1", "settings"], &[])?;
                 brief_settings(&mut v);
                 Ok(v)
+            }
+            "argonis_open_pr" => {
+                let (action, repo, file) = (text("action"), text("repo"), text("file"));
+                if action.is_empty() || repo.is_empty() || file.is_empty() {
+                    return Err("action, repo et file sont requis (voir declared[] dans argonis_actions)".into());
+                }
+                let (polls, wait) = (self.open_pr_polls, self.open_pr_wait);
+                let p = self.pick(server)?;
+                let (label, c) = self.conn(server)?;
+                let accepted = match c.post_json(
+                    &["api", "v1", "actions", "open-pr"],
+                    &json!({"action": action, "repo": repo, "file": file}),
+                ) {
+                    Ok(v) => v,
+                    Err(e @ Error::Api { status: 404 | 405, .. }) if e.api_code() != Some(&ApiCode::NotFound) => {
+                        return Err(format!(
+                            "{} : ce serveur Argonis ne sait pas encore ouvrir de PR ; mettez-le à jour.",
+                            explain(&p, &e)
+                        ));
+                    }
+                    Err(e) => return Err(explain(&p, &e)),
+                };
+                let name = accepted.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+                // Le collecteur prend la demande sous ~10 s : on attend un peu le résultat.
+                let mut result = json!({"state": "pending"});
+                for i in 0..polls {
+                    if i > 0 {
+                        std::thread::sleep(wait);
+                    }
+                    match c.get_json(
+                        &["api", "v1", "actions", "open-pr"],
+                        &[("repo", repo.clone()), ("file", file.clone()), ("name", name.clone())],
+                    ) {
+                        Ok(v) => {
+                            let done = v.get("state").and_then(Value::as_str) != Some("pending");
+                            result = v;
+                            if done {
+                                break;
+                            }
+                        }
+                        Err(e) => return Err(explain(&p, &e)),
+                    }
+                }
+                Ok(json!({"server": label, "requested": accepted, "result": result}))
             }
             "argonis_settings_update" => {
                 let set = args.get("set").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -982,11 +1045,39 @@ mod tests {
         assert_eq!(out[0]["result"]["protocolVersion"], "2025-06-18");
         assert!(out[0]["result"]["instructions"].as_str().unwrap().contains("argonis_summary"));
         let tools = out[1]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 16);
+        assert_eq!(tools.len(), 17);
         let triage = tools.iter().find(|t| t["name"] == "argonis_triage").unwrap();
         assert_eq!(triage["annotations"]["readOnlyHint"], false);
         assert!(triage["inputSchema"]["properties"]["server"].is_object());
         assert_eq!(out[2]["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn open_pr_is_a_guarded_write_tool() {
+        let out = session(&[
+            call(1, "argonis_actions", json!({})),
+            call(2, "argonis_open_pr", json!({})),
+            call(3, "argonis_open_pr", json!({"action": "inconnue", "repo": "infra", "file": "a.yaml"})),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}),
+        ]);
+        let tools = out[3]["result"]["tools"].as_array().unwrap();
+        let t = tools.iter().find(|t| t["name"] == "argonis_open_pr").unwrap();
+        assert_eq!(t["annotations"]["readOnlyHint"], false, "outil d'écriture");
+        let d = t["description"].as_str().unwrap();
+        assert!(
+            d.contains("CRÉE UNE PR SUR GITHUB")
+                && d.contains("accord de l'utilisateur")
+                && d.contains("ne fusionne jamais")
+        );
+        assert_eq!(out[1]["result"]["isError"], true, "action, repo et file requis");
+        assert_eq!(out[2]["result"]["isError"], true, "le refus du serveur est remonté");
+        assert!(out[2].to_string().contains("rechargez"));
+        let id = result(&out[0])["actions"][0]["id"].as_str().unwrap().to_owned();
+        let ok = session(&[call(1, "argonis_open_pr", json!({"action": id, "repo": "infra", "file": "a.yaml"}))]);
+        let r = result(&ok[0]);
+        assert_eq!(r["requested"]["requested"], true);
+        assert_eq!(r["result"]["state"], "ok");
+        assert_eq!(r["result"]["url"], "https://github.com/demo/infra/pull/1");
     }
 
     #[test]

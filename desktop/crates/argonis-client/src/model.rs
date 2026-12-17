@@ -308,6 +308,8 @@ pub struct Plan {
     /// Sans correctif publié : rien à faire pour l'instant
     pub waiting: u32,
     pub waiting_exploited: u32,
+    /// Actions dont une PR est prête à fusionner (en tête de `actions`)
+    pub ready: u32,
 }
 
 /// Un geste et ce qu'il corrige.
@@ -337,6 +339,10 @@ pub struct Action {
     pub steps: Vec<String>,
     pub command: String,
     pub links: Vec<ActionLink>,
+    /// Une déclaration n'a aucune PR : Argonis peut en ouvrir une (`argonis_open_pr`)
+    pub can_open_pr: bool,
+    /// Une PR ouverte, au CI vert et sans conflit, attend d'être fusionnée
+    pub ready_to_merge: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

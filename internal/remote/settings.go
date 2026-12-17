@@ -50,8 +50,7 @@ func (s *Server) updateInfo(ctx context.Context) (UpdateInfo, error) {
 		u.Changelog = []update.Note{}
 	}
 	u.Latest, _ = s.Store.Meta(ctx, store.MetaUpdateLatest)
-	state, _ := s.Store.Meta(ctx, store.MetaUpdateState)
-	msg, _ := s.Store.Meta(ctx, store.MetaUpdateMessage)
+	state, msg := s.Store.UpdateState(ctx)
 	at, _ := s.Store.Meta(ctx, store.MetaUpdateCheckedAt)
 	if t, err := time.Parse(time.RFC3339, at); err == nil {
 		u.CheckedAt = &t
@@ -123,8 +122,7 @@ func (s *Server) requestUpdate(ctx context.Context, w http.ResponseWriter, _ *ht
 		fail(w, http.StatusConflict, "up_to_date", "Argonis est déjà à jour")
 		return
 	}
-	_ = s.Store.SetMeta(ctx, store.MetaUpdateState, "running")
-	_ = s.Store.SetMeta(ctx, store.MetaUpdateMessage, "")
+	_ = s.Store.StartUpdate(ctx, "")
 	if err := s.Store.SetMeta(ctx, store.MetaUpdateRequest, time.Now().UTC().Format(time.RFC3339)); err != nil {
 		s.internal(w, err)
 		return

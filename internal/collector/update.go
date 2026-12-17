@@ -22,13 +22,12 @@ func (c *Collector) autoUpdate(ctx context.Context, latest string) {
 	if tried, _ := c.Store.Meta(ctx, store.MetaUpdateAuto); tried == latest {
 		return
 	}
-	if st, _ := c.Store.Meta(ctx, store.MetaUpdateState); st == "running" {
+	if st, _ := c.Store.UpdateState(ctx); st == "running" {
 		return
 	}
 	_ = c.Store.SetMeta(ctx, store.MetaUpdateAuto, latest)
 	slog.Info("mise à jour automatique", "de", c.Version, "vers", latest)
-	_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "running")
-	_ = c.Store.SetMeta(ctx, store.MetaUpdateMessage, "")
+	_ = c.Store.StartUpdate(ctx, "")
 	if err := c.UpdateStart(ctx); err != nil {
 		slog.Error("mise à jour automatique", "erreur", err)
 		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "error")

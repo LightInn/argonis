@@ -19,6 +19,7 @@ const (
 	MetaUpdateCheckedAt  = "update_checked_at" // dernière vérification
 	MetaUpdateState      = "update_state"      // running, ok, error
 	MetaUpdateMessage    = "update_message"
+	MetaUpdateSince      = "update_since"         // début de la mise à jour en cours (RFC3339)
 	MetaUpdateRequest    = "update_request"       // demande du dashboard, consommée par le collecteur
 	MetaUpdateCheckReq   = "update_check_request" // demande de vérification immédiate, consommée par le collecteur
 	MetaUpdateChangelog  = "update_changelog"     // JSON : dernières releases et leurs notes

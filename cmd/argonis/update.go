@@ -79,7 +79,9 @@ func runUpdate(ctx context.Context, args []string) error {
 		}
 	}
 	state := func(s, msg string) {
-		if st != nil {
+		if st != nil && s == "running" {
+			_ = st.StartUpdate(context.WithoutCancel(ctx), msg)
+		} else if st != nil {
 			_ = st.SetMeta(context.WithoutCancel(ctx), store.MetaUpdateState, s)
 			_ = st.SetMeta(context.WithoutCancel(ctx), store.MetaUpdateMessage, msg)
 		}

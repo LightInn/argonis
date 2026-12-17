@@ -25,8 +25,7 @@ func (s *Server) updateData(r *http.Request) (updateData, error) {
 	if d.Latest, err = s.Store.Meta(ctx, store.MetaUpdateLatest); err != nil {
 		return d, err
 	}
-	state, _ := s.Store.Meta(ctx, store.MetaUpdateState)
-	msg, _ := s.Store.Meta(ctx, store.MetaUpdateMessage)
+	state, msg := s.Store.UpdateState(ctx)
 	at, _ := s.Store.Meta(ctx, store.MetaUpdateCheckedAt)
 	d.Checked, _ = time.Parse(time.RFC3339, at)
 	d.Running = state == "running"
@@ -61,11 +60,10 @@ func (s *Server) requestUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if err := s.Store.SetMeta(ctx, store.MetaUpdateState, "running"); err != nil {
+	if err := s.Store.StartUpdate(ctx, ""); err != nil {
 		s.fail(w, err)
 		return
 	}
-	_ = s.Store.SetMeta(ctx, store.MetaUpdateMessage, "")
 	if err := s.Store.SetMeta(ctx, store.MetaUpdateRequest, time.Now().UTC().Format(time.RFC3339)); err != nil {
 		s.fail(w, err)
 		return

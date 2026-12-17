@@ -152,3 +152,14 @@ func TestReadyPRsFirstOnOverview(t *testing.T) {
 		t.Error("CI rouge : pas prête")
 	}
 }
+
+func TestSettingsPageExplainsWriteToken(t *testing.T) {
+	st := seed(t)
+	srv, _ := New(st, "", "test")
+	_, body, _ := get(t, srv.Handler(), "GET", "/parametres?tab=connectors", nil)
+	for _, want := range []string{"connectors.github_write_token", "connectors.open_pr", "Contents : Read and write", "Pull requests : Read and write"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("%q absent de la page des connecteurs", want)
+		}
+	}
+}

@@ -104,7 +104,10 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{template "listeditor" (.List "connectors.repo_map")}}
 {{template "fieldform" (.Pick "connectors.pr_interval")}}
 </details>
-<h3 class="stepno">3. Vérifier</h3>
+<h3 class="stepno">3. Ouvrir des PR (facultatif)</h3>
+<p class="muted small">Pour qu'Argonis ouvre lui-même la PR d'une mise à jour que Renovate n'a pas proposée : un second jeton, en écriture, et un interrupteur (désactivé par défaut). Argonis ne fusionne jamais et n'écrit jamais sur la branche principale.</p>
+{{template "fieldform" (.Pick "connectors.github_write_token" "connectors.open_pr")}}
+<h3 class="stepno">4. Vérifier</h3>
 <form class="inline" hx-post="/parametres/connecteur/test" hx-target="#settings-panel" hx-swap="outerHTML">
   <button class="btn secondary">Tester le connecteur</button>
   {{if .ConnTest.Pending}}<span class="muted small">test en cours…</span>{{else if not .ConnTest.At.IsZero}}<span class="small {{if .ConnTest.OK}}ok-text{{else}}err-text{{end}}">Dernier test {{ago .ConnTest.At}} : {{.ConnTest.Message}}{{if .ConnTest.PRs}} · {{.ConnTest.PRs}} PR de Renovate{{end}}</span>{{end}}

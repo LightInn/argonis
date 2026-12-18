@@ -48,3 +48,86 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# Règles de qualité, communes aux deux crates (chaque crate les reprend par `[lints] workspace =
+# true`). Tout est en « warn » et la CI passe `-D warnings` : un seul avertissement fait échouer.
+# Une exception se pose au plus près du code, par `#[expect(lint, reason = "…")]`, jamais par
+# `#[allow]` (refusé par `allow_attributes`) : elle dit pourquoi, et disparaît d'elle-même le jour
+# où elle ne sert plus. Les seuils sont dans `clippy.toml`.
+[workspace.lints.rust]
+# Le code `unsafe` se limite aux appels système (heure locale, raccourcis Windows) ; chaque bloc
+# porte son `#[expect(unsafe_code)]` et un commentaire SAFETY.
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+redundant_lifetimes = "warn"
+single_use_lifetimes = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+# Seule règle de pedantic/nursery écartée : `a.mul_add(b, c)` à la place de `a * b + c` rend
+# illisibles les calculs de dessin, pour un gain de précision invisible à l'écran.
+suboptimal_flops = "allow"
+# Sélection de `clippy::restriction`
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+as_underscore = "warn"
+clone_on_ref_ptr = "warn"
+dbg_macro = "warn"
+empty_drop = "warn"
+empty_enum_variants_with_brackets = "warn"
+empty_structs_with_brackets = "warn"
+excessive_nesting = "warn"
+exit = "warn"
+expect_used = "warn"
+filetype_is_file = "warn"
+float_cmp_const = "warn"
+fn_to_numeric_cast_any = "warn"
+format_push_string = "warn"
+get_unwrap = "warn"
+if_then_some_else_none = "warn"
+indexing_slicing = "warn"
+infinite_loop = "warn"
+lossy_float_literal = "warn"
+mem_forget = "warn"
+mixed_read_write_in_expression = "warn"
+multiple_unsafe_ops_per_block = "warn"
+mutex_atomic = "warn"
+needless_raw_strings = "warn"
+panic = "warn"
+panic_in_result_fn = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+rc_buffer = "warn"
+rc_mutex = "warn"
+redundant_type_annotations = "warn"
+renamed_function_params = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+same_name_method = "warn"
+string_lit_chars_any = "warn"
+string_slice = "warn"
+str_to_string = "warn"
+tests_outside_test_module = "warn"
+todo = "warn"
+try_err = "warn"
+undocumented_unsafe_blocks = "warn"
+unimplemented = "warn"
+unnecessary_safety_comment = "warn"
+unnecessary_safety_doc = "warn"
+unnecessary_self_imports = "warn"
+unneeded_field_pattern = "warn"
+unreachable = "warn"
+unused_result_ok = "warn"
+unused_trait_names = "warn"
+unwrap_in_result = "warn"
+unwrap_used = "warn"
+verbose_file_reads = "warn"
+wildcard_enum_match_arm = "warn"

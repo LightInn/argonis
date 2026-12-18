@@ -1,0 +1,16 @@
+# Seuils des règles de complexité (voir `[workspace.lints]` dans Cargo.toml). Une fonction qui
+# les dépasse se découpe : on ne relève pas le seuil.
+cognitive-complexity-threshold = 15
+too-many-lines-threshold = 60
+too-many-arguments-threshold = 5
+type-complexity-threshold = 200
+excessive-nesting-threshold = 5
+max-fn-params-bools = 2
+max-struct-bools = 3
+# Les tests peuvent échouer bruyamment : c'est leur rôle.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = false

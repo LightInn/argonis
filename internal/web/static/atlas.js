@@ -10,7 +10,8 @@
 //     d'un même groupe (union lisse des SDF, fermeture morphologique, front de Tchebychev) ;
 //   - les graphiques angulaires (carte, anneau carré, relief en marches, ligne à 45°, gaufre
 //     fusionnée, barres fusionnées, jauge en paliers, chemin d'exposition, vie d'une faille) ;
-//   - nightScene : le pré de nuit en pixel art, dont chaque élément dit un état réel.
+//   - scene : le pré en pixel art, vivant (heure, météo, saison) ; lanternes, lucioles et brume
+//     y disent un état réel.
 //
 // Le serveur décrit chaque graphique dans data-meta (JSON, champ kind). Chaque graphique a son
 // alternative texte dans la page (aria-label et tableau ou phrase) : les canvas sont décor.
@@ -771,161 +772,475 @@
     K.steps(canvas, { value: data.before ? data.fixes / data.before : 0, c: data.s, h: 22 });
   };
 
-  // ---------------------------------------------------------------- le pré de nuit
-  // Grammaire : le ciel dit l'heure, chaque lanterne un geste urgent à faire, les lucioles
-  // une collecte en cours, la brume un serveur muet (elle monte avec les jours de silence),
-  // l'étoile filante une faille qui vient d'être éteinte. Rien n'est allumé sans état réel.
+  // ---------------------------------------------------------------- le pré
+  // Un paysage japonisant en pixel art, qui vit : le ciel suit l'heure réelle (aube, jour,
+  // crépuscule, nuit), la météo change toutes les trois heures (clair, nuageux, pluie, neige en
+  // hiver, brume du matin), la saison colore l'arbre (cerisier en fleurs, feuillage, érable
+  // rouge, branches nues). Un mont enneigé, un torii dans l'étang, des pins, une pagode.
+  //
+  // Ce qui dit un état (le reste n'est que la vie du pré) :
+  //   - les lanternes de pierre allumées : un geste urgent à faire, une chacune (12 au plus) ;
+  //   - les lucioles : une collecte en cours ;
+  //   - la brume épaisse qui monte : un serveur muet, plus haute avec les jours de silence ;
+  //   - l'étoile filante la nuit, la grue le jour : une faille vient d'être éteinte.
+  // La vie : oiseaux le jour, chauves-souris la nuit, grenouilles qui sautent d'un nénuphar à
+  // l'autre, ronds dans l'eau, pétales ou feuilles qui tombent. Tout s'arrête sous
+  // prefers-reduced-motion, en mode sobre et quand l'onglet est caché.
   var PAL = {
-    dusk: { sky: ["#0B0F24", "#151a3a", "#251f45", "#3a2747", "#55324a"], hills: ["#1d1a33", "#141327", "#070A12"], rim: "#7a5266" },
-    night: { sky: ["#04060D", "#070B17", "#0A1021", "#0E162B", "#131C36"], hills: ["#111a2e", "#0c1322", "#070A12"], rim: "#2c3a5e" },
-    dawn: { sky: ["#090f22", "#132040", "#1f335a", "#344a70", "#56627e"], hills: ["#172238", "#10182a", "#070A12"], rim: "#5f7096" }
+    night: { sky: ["#04060D", "#070B17", "#0B1122", "#111a30", "#1b2640"], hills: ["#151e34", "#0f1628", "#0a0f1c"], rim: "#2c3a5e", water: "#0b1222", light: 0 },
+    dawn: { sky: ["#0a0f22", "#161b38", "#272a4c", "#4a3c5a", "#a8705e"], hills: ["#2c2742", "#1d1a2f", "#110f1c"], rim: "#d08a6a", water: "#2a2238", light: 0.55 },
+    day: { sky: ["#0c182c", "#13253f", "#1c3452", "#2a4a68", "#5a7f99"], hills: ["#2e495b", "#1d3343", "#12202d"], rim: "#8fb3c4", water: "#1f3b54", light: 1 },
+    dusk: { sky: ["#0a0d20", "#171836", "#2a1f44", "#4a2a4c", "#b8664c"], hills: ["#2d203c", "#1d152b", "#100c18"], rim: "#e0926a", water: "#291b30", light: 0.45 }
   };
+  var KEYS = [[0, "night"], [5, "night"], [6.5, "dawn"], [9, "day"], [16, "day"], [18.5, "dusk"], [20.5, "night"], [24, "night"]];
   function palAt(hour) {
-    function toRGB(p) { return { sky: p.sky.map(hex), hills: p.hills.map(hex), rim: hex(p.rim) }; }
-    function lerp(a, b, t) {
-      a = toRGB(a); b = toRGB(b);
-      return { sky: a.sky.map(function (c, i) { return mix(c, b.sky[i], t); }), hills: a.hills.map(function (c, i) { return mix(c, b.hills[i], t); }), rim: mix(a.rim, b.rim, t) };
+    function rgb(p) { return { sky: p.sky.map(hex), hills: p.hills.map(hex), rim: hex(p.rim), water: hex(p.water), light: p.light }; }
+    for (var i = 0; i < KEYS.length - 1; i++) {
+      var a = KEYS[i], b = KEYS[i + 1];
+      if (hour >= a[0] && hour <= b[0]) {
+        var t = (hour - a[0]) / Math.max(b[0] - a[0], 1e-6), A = rgb(PAL[a[1]]), B = rgb(PAL[b[1]]);
+        return {
+          sky: A.sky.map(function (c, j) { return mix(c, B.sky[j], t); }), hills: A.hills.map(function (c, j) { return mix(c, B.hills[j], t); }),
+          rim: mix(A.rim, B.rim, t), water: mix(A.water, B.water, t), light: A.light + (B.light - A.light) * t
+        };
+      }
     }
-    var h = hour;
-    if (h >= 18.5 && h < 23) return lerp(PAL.dusk, PAL.night, (h - 18.5) / 4.5);
-    if (h >= 23 || h < 6.5) { var u = (h >= 23 ? h - 23 : h + 1) / 7.5; return lerp(PAL.night, PAL.dawn, u); }
-    return lerp(PAL.dawn, PAL.dusk, (h - 6.5) / 12);
+    return rgb(PAL.night);
   }
-  // [base, amplitude, fréquence] : la crête la plus proche reste sous le titre ; sur le pré en
-  // plein écran, les crêtes remontent (opt.ridges).
-  var RIDGES = [[0.70, 0.05, 0.011], [0.79, 0.045, 0.017], [0.89, 0.035, 0.026]];
+  function seasonOf(d) {
+    var m = d.getMonth();
+    return m >= 2 && m <= 4 ? "spring" : m >= 5 && m <= 7 ? "summer" : m >= 8 && m <= 10 ? "autumn" : "winter";
+  }
+  // La météo : tirée de la date et de la tranche de trois heures, la même pour tout le monde.
+  function weatherAt(d, season) {
+    var day = Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000), h = d.getHours();
+    var r = hash(day * 8 + Math.floor(h / 3) + 0.37);
+    if (r < 0.42) return "clear";
+    if (r < 0.66) return "cloudy";
+    if (r < 0.82) return season === "winter" ? "snow" : "rain";
+    return h >= 4 && h < 12 ? "mist" : "cloudy";
+  }
+  // Phase de la lune : 0 nouvelle, 0,5 pleine (nouvelle lune de référence : 6 janvier 2000).
+  function moonPhase(d) { var p = ((d.getTime() / 86400000 - 10957.76) / 29.530588) % 1; return p < 0 ? p + 1 : p; }
+  function smooth(a, b, x) { var t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); }
+
+  // [base, amplitude, fréquence] des trois plans ; sous un titre-réponse, app.js les cale dans
+  // la marge laissée sous le titre (opt.ridges).
+  var RIDGES = [[0.62, 0.05, 0.011], [0.72, 0.04, 0.017], [0.84, 0.035, 0.026]];
   function ridgeTop(i, x, H, seed, rs) {
     var r = (rs || RIDGES)[i], f = r[2], sd = seed + i * 1.7;
     return Math.round(H * r[0] + H * r[1] * (0.6 * Math.sin(x * f + sd) + 0.3 * Math.sin(2.3 * x * f + sd * 2) + 0.1 * Math.sin(5.1 * x * f + sd * 3)));
   }
 
-  function nightScene(root, st) {
+  function scene(root, st) {
     var W = Math.max(320, root.clientWidth), H = root.clientHeight || 420;
     var now = new Date(), hour = st.hour >= 0 ? st.hour : now.getHours() + now.getMinutes() / 60;
-    var seed = 3.1, fade = 0.28, pal = palAt(hour), midSky = pal.sky[2], RS = st.ridges || RIDGES;
-    var at = function (c) { return mix(c, midSky, fade); };
+    var season = st.season || seasonOf(now), weather = st.weather || weatherAt(now, season);
+    var seed = 3.1, fade = 0.28, pal = palAt(hour), RS = st.ridges || RIDGES, L = pal.light;
+    var wet = weather === "rain" || weather === "snow";
+    if (weather !== "clear") {
+      var gray = hex("#3a4152"), gw = weather === "cloudy" || weather === "mist" ? 0.2 : 0.36;
+      pal.sky = pal.sky.map(function (c) { return mix(c, mix(gray, c, 0.5), gw); });
+    }
+    var midSky = pal.sky[2], at = function (c) { return mix(c, midSky, fade); };
+    var night = function (c, k) { return mix(c, pal.hills[1], (k === undefined ? 0.5 : k) * (1 - L)); };
+    var gen = root._gen = (root._gen || 0) + 1;
     root.innerHTML = "";
+    var TILE = 1280, cw = Math.ceil(W / TILE + 1) * TILE, i, x, y;
     function layer(cls, w, h) {
       var c = document.createElement("canvas"); c.className = cls; c.setAttribute("aria-hidden", "true");
       root.appendChild(c); return surface(c, w || W, h || H);
     }
-    // ciel : bandes plates, plus serrées en haut ; étoiles ; lune
-    var sky = layer("sc-sky"), skyH = Math.round(H * 0.72);
-    for (var i = 0; i < 9; i++) {
-      var y0 = Math.round(skyH * Math.pow(i / 9, 0.8)), y1 = Math.round(skyH * Math.pow((i + 1) / 9, 0.8));
-      sky.rect(0, y0, W, y1 - y0 + (i === 8 ? H - skyH : 0), interp(pal.sky, i / 8));
+    var R = rng(7);
+
+    // ---- ciel : bandes plates, plus serrées en haut
+    var sky = layer("sc-sky"), skyH = Math.round(H * RS[1][0]), NB = 12;
+    for (i = 0; i < NB; i++) {
+      var y0 = Math.round(skyH * Math.pow(i / NB, 0.8)), y1 = Math.round(skyH * Math.pow((i + 1) / NB, 0.8));
+      sky.rect(0, y0, W, y1 - y0 + (i === NB - 1 ? H - skyH : 0), interp(pal.sky, i / (NB - 1)));
     }
-    var R = rng(7), stars = [hex("#C3C8D6"), hex("#8E95AA"), hex("#636A80")];
-    var nStars = Math.round(W * H / 5200);
+    // étoiles : la nuit, par temps dégagé
+    var starK = Math.max(0, 1 - L / 0.55) * (weather === "clear" ? 1 : weather === "cloudy" ? 0.35 : 0);
+    var stars = [hex("#C3C8D6"), hex("#8E95AA"), hex("#636A80")], nStars = Math.round(W * H / 5200 * starK);
     for (i = 0; i < nStars; i++) {
       var sx = Math.floor(R() * W), sy = Math.floor(R() * H * RS[0][0]);
-      if (sy >= ridgeTop(0, sx, H, seed, RS) - 6) continue;
-      var c = stars[R() < 0.12 ? 0 : R() < 0.5 ? 1 : 2];
-      sky.px(sx, sy, c);
+      if (sy >= ridgeTop(0, sx, H, seed, RS) - 30) continue;
+      sky.px(sx, sy, stars[R() < 0.12 ? 0 : R() < 0.5 ? 1 : 2]);
       if (R() < 0.06) { sky.px(sx - 1, sy, stars[2]); sky.px(sx + 1, sy, stars[2]); sky.px(sx, sy - 1, stars[2]); sky.px(sx, sy + 1, stars[2]); }
     }
-    // la lune suit l'heure de la nuit, d'est en ouest
-    var t = ((hour - 18.5 + 24) % 24) / 12, mx = Math.round(W * (0.93 - 0.3 * Math.min(Math.max(t, 0), 1))), my = Math.round(H * (0.1 + 0.08 * Math.abs(t - 0.5) * 2));
-    var moonA = at(hex("#D9DCE6")), moonB = at(hex("#AEB4C4")), rr = 9;
-    for (var yy = -rr; yy <= rr; yy++) for (var xx = -rr; xx <= rr; xx++) {
-      if (xx * xx + yy * yy > rr * rr + 2) continue;
-      var lit = (xx + 3) * (xx + 3) + (yy + 2) * (yy + 2) > rr * rr * 0.9 && xx > 0 ? moonB : moonA;
-      sky.px(mx + xx, my + yy, (xx + 4) * (xx + 4) + (yy - 1) * (yy - 1) < 10 ? moonB : lit);
+    // la lune, avec sa vraie phase ; le soleil le jour
+    var light = null; // astre à refléter dans l'étang : {x, c}
+    if (L < 0.5 && !wet) {
+      var t = ((hour - 18.5 + 24) % 24) / 12, mx = Math.round(W * (0.93 - 0.3 * Math.min(Math.max(t, 0), 1))), my = Math.round(H * (0.1 + 0.08 * Math.abs(t - 0.5) * 2));
+      var ph = moonPhase(now), kc = Math.cos(2 * Math.PI * ph), rr = 9, moon = at(hex("#D9DCE6")), dark = mix(pal.sky[1], moon, 0.12);
+      for (var yy = -rr; yy <= rr; yy++) for (var xx = -rr; xx <= rr; xx++) {
+        if (xx * xx + yy * yy > rr * rr + 2) continue;
+        var w = Math.sqrt(Math.max(rr * rr - yy * yy, 0)), on = ph < 0.5 ? xx >= w * kc : xx <= -w * kc;
+        sky.px(mx + xx, my + yy, on ? ((xx + 4) * (xx + 4) + (yy - 1) * (yy - 1) < 10 ? mix(moon, pal.sky[2], 0.25) : moon) : dark);
+      }
+      if (kc < 0.9) light = { x: mx, c: mix(moon, pal.water, 0.45) };
+    } else if (L >= 0.3 && !wet) {
+      var ts = Math.min(Math.max((hour - 6) / 13, 0), 1), sxp = Math.round(W * (0.95 - 0.32 * ts)), syp = Math.round(H * (0.07 + 0.2 * Math.abs(ts - 0.5) * 2));
+      var low = Math.abs(ts - 0.5) > 0.35, sun = at(low ? hex("#E8A06A") : hex("#E9E4CF")), sr = low ? 12 : 9;
+      dshadow(sky, { x: sxp - sr, y: syp - sr, w: 2 * sr, h: 2 * sr }, mix(sun, pal.sky[2], 0.55), { spread: 18, strength: 0.45, gamma: 1.6, seed: 3 });
+      for (yy = -sr; yy <= sr; yy++) for (xx = -sr; xx <= sr; xx++) if (xx * xx + yy * yy <= sr * sr + 2) sky.px(sxp + xx, syp + yy, sun);
+      light = { x: sxp, c: mix(sun, pal.water, 0.4) };
+    }
+
+    // ---- le mont, enneigé, au loin à droite
+    var baseY = Math.round(H * (RS[0][0] + RS[0][1] * 1.2)), mh = Math.round(Math.min(H * RS[0][0] * 0.34, W * 0.09, H * 0.22)), px0 = Math.round(W * 0.78);
+    if (W > 520 && mh > 24) {
+      var body = at(mix(pal.hills[0], pal.sky[3], 0.55)), shade = mix(body, [0, 0, 0, 255], 0.1);
+      var snow = at(mix(hex("#dfe6f0"), pal.sky[3], 0.74 - 0.2 * L)), snowLine = season === "winter" ? 0.42 : season === "summer" ? 0.16 : 0.27;
+      for (var dd = 0; dd <= mh; dd++) {
+        var half = Math.round(dd * 0.9 + dd * dd / mh * 0.8) + 2, yy2 = baseY - mh + dd;
+        for (x = px0 - half; x <= px0 + half; x++) {
+          var jag = hash(Math.floor(x / 3) * 0.37) * mh * 0.08, c = dd < mh * snowLine + jag ? snow : x > px0 + dd * 0.2 ? shade : body;
+          sky.px(x, yy2, c);
+        }
+      }
     }
     sky.flush();
 
-    // nuages : rangées plates en deux tons, sur deux tuiles de 1280 px qui défilent en boucle
-    var TILE = 1280, cw = Math.ceil(W / TILE + 1) * TILE;
+    // ---- nuages : rangées plates en deux tons, sur des tuiles de 1280 px qui défilent
+    var nClouds = { clear: 4, cloudy: 11, rain: 14, snow: 13, mist: 6 }[weather];
     var cl = layer("sc-clouds", cw, Math.round(H * RS[0][0]));
-    var cA = at(mix(pal.sky[3], hex("#9aa3bd"), 0.22)), cB = at(mix(pal.sky[2], hex("#9aa3bd"), 0.1));
-    var RC = rng(11);
-    for (var k = 0; k < 7; k++) {
-      var x0 = Math.floor(RC() * TILE), y = Math.floor(H * (0.06 + RC() * (RS[0][0] - 0.2))), len = 60 + Math.floor(RC() * 140);
+    var cTone = wet ? mix(pal.sky[3], hex("#5a6070"), 0.4) : mix(pal.sky[3], hex("#c8cfdc"), 0.1 + 0.22 * L);
+    var cA = at(cTone), cB = at(mix(pal.sky[2], cTone, 0.5)), RC = rng(11);
+    for (var k = 0; k < nClouds; k++) {
+      var x0 = Math.floor(RC() * TILE), cy = Math.floor(H * (0.05 + RC() * (RS[0][0] - 0.22))), len = 60 + Math.floor(RC() * (wet ? 260 : 150)), th2 = wet ? 3 : 2;
       for (var rep = 0; rep < cw / TILE; rep++) {
         var bx = x0 + rep * TILE;
-        cl.rect(bx + 12, y, len - 24, 2, cA);
-        cl.rect(bx, y + 2, len, 3, cA);
-        cl.rect(bx + 6, y + 5, len - 20, 2, cB);
-        if (bx + len > cw) { cl.rect(bx - cw + 12, y, len - 24, 2, cA); cl.rect(bx - cw, y + 2, len, 3, cA); }
+        cl.rect(bx + 12, cy, len - 24, 2, cA);
+        cl.rect(bx, cy + 2, len, th2 + 1, cA);
+        cl.rect(bx + 6, cy + 3 + th2, len - 20, 2, cB);
       }
     }
     cl.flush();
     cl.canvas.style.setProperty("--tile", TILE + "px");
 
-    // crêtes : du plus loin au plus proche, corps, ombre, liseré
-    var rd = layer("sc-ridges"), near = mix(pal.hills[2], pal.hills[1], 0.6);
-    for (var ri = 0; ri < 3; ri++) {
-      var body = ri === 2 ? near : at(pal.hills[ri]);
-      var shade = mix(body, [0, 0, 0, 255], 0.18), rim = ri === 2 ? mix(body, pal.rim, 0.35) : at(mix(pal.hills[ri], pal.rim, 0.55));
-      for (var x = 0; x < W; x++) {
+    // ---- crêtes : du plus loin au plus proche ; des pins sur leurs crêtes, une pagode
+    var rd = layer("sc-ridges");
+    function pine(s, cx, by, h, c) {
+      for (var r = 0; r < h; r++) { var hw = Math.floor(r / 2) + (r === h - 1 ? 0 : 0); s.rect(cx - hw, by - h + r, 2 * hw + 1, 1, c); }
+      s.rect(cx, by, 1, 2, c);
+    }
+    function pagoda(s, cx, by, h, c) {
+      var tiers = 4, tierH = Math.max(3, Math.round(h / (tiers + 1.6)));
+      for (var t2 = 0; t2 < tiers; t2++) {
+        var ty = by - (t2 + 1) * tierH, rw = Math.max(5, Math.round(h * 0.7 - t2 * h * 0.12)), bw = Math.max(3, Math.round(rw * 0.5));
+        s.rect(cx - Math.floor(bw / 2), ty + 2, bw, tierH - 1, c);
+        s.rect(cx - Math.floor(rw / 2), ty, rw, 2, c);
+        s.px(cx - Math.floor(rw / 2) - 1, ty - 1, c); s.px(cx + Math.ceil(rw / 2), ty - 1, c);
+      }
+      s.rect(cx, by - tiers * tierH - Math.round(h * 0.25), 1, Math.round(h * 0.25), c);
+    }
+    var RP = rng(23);
+    for (var ri = 0; ri < 2; ri++) {
+      var rb = at(pal.hills[ri]), rsh = mix(rb, [0, 0, 0, 255], 0.18), rim = at(mix(pal.hills[ri], pal.rim, 0.55)), gap = (RS[ri + 1][0] - RS[ri][0]) * H;
+      for (x = 0; x < W; x++) {
         var top = ridgeTop(ri, x, H, seed, RS);
-        rd.rect(x, top, 1, H - top, body);
-        if (ri < 2) rd.rect(x, top + Math.round((RS[ri + 1][0] - RS[ri][0]) * H * 0.55), 1, Math.max(2, Math.round((RS[ri + 1][0] - RS[ri][0]) * H * 0.2)), shade);
+        rd.rect(x, top, 1, H - top, rb);
+        rd.rect(x, top + Math.round(gap * 0.55), 1, Math.max(2, Math.round(gap * 0.2)), rsh);
         rd.px(x, top, rim);
       }
+      var pc = mix(rb, [0, 0, 0, 255], ri ? 0.32 : 0.22);
+      for (x = Math.floor(RP() * 20); x < W; x += (ri ? 22 : 11) + Math.floor(RP() * (ri ? 40 : 18))) {
+        if (ri === 0 && x > px0 - mh * 1.6 && x < px0 + mh * 1.6) continue; // pas de pins devant le mont
+        pine(rd, x, ridgeTop(ri, x, H, seed, RS) + 1, (ri ? 6 : 4) + Math.floor(RP() * (ri ? 6 : 4)), pc);
+      }
+      if (ri === 1 && W > 600) { var pgx = Math.round(W * 0.17); pagoda(rd, pgx, ridgeTop(1, pgx, H, seed, RS) + 2, Math.max(16, Math.min(44, Math.round(gap * 1.1))), mix(rb, [0, 0, 0, 255], 0.38)); }
     }
-    // sous la crête la plus proche, le pré descend jusqu'en bas de la fenêtre : bandes en
-    // aplat, de la couleur de la crête vers la nuit
-    var low = 0;
-    for (x = 0; x < W; x++) low = Math.max(low, ridgeTop(2, x, H, seed, RS));
-    var groundY = low + Math.round(H * 0.06);
-    if (groundY < H - 40) bands(rd, 0, groundY, W, H - groundY, [near, mix(near, hex("#05070D"), 0.6), hex("#05070D")], 10);
+
+    // berges : une berge au premier plan, en U : basse au milieu (l'étang s'y voit), elle
+    // remonte sur les côtés jusqu'au pied des collines ; dessinée après l'étang
+    var near = mix(pal.hills[2], pal.hills[1], 0.6), nearRim = season === "winter" ? at(mix(near, hex("#dfe6f0"), 0.5)) : mix(near, pal.rim, 0.35);
+    var bank = new Int32Array(W), shoreY = Math.round(H * (RS[2][0] + RS[2][1] * 0.6));
+    for (x = 0; x < W; x++) {
+      var u = Math.abs(x / W - 0.5) * 2, kk2 = smooth(0.3, 0.9, u), wob = ridgeTop(2, x, H, seed, RS) - H * RS[2][0];
+      var edge = Math.round(H * RS[1][0] + H * RS[1][1] * 0.5 + wob * 0.6);
+      bank[x] = Math.round(shoreY + wob * 0.3 - kk2 * (shoreY - edge));
+    }
+    // ---- l'étang : il prend le bas de la scène ; les berges ne remontent que sur les côtés
+    var lakeY = Math.round(H * (RS[1][0] + RS[1][1] * 0.9)), lakeH = H - lakeY;
+    bands(rd, 0, lakeY, W, lakeH, [mix(pal.sky[4], pal.water, 0.5), pal.water, mix(pal.water, [0, 0, 0, 255], 0.45)], 9, function (q) { return Math.pow(q, 0.6); });
+    // reflet de l'astre : des tirets qui rétrécissent
+    if (light) for (y = lakeY + 2; y < Math.min(H, lakeY + 60); y += 3) {
+      var lw = Math.max(1, Math.round(9 - (y - lakeY) / 8 + hash(y) * 4));
+      rd.rect(light.x - Math.floor(lw / 2) + Math.round((hash(y * 3) - 0.5) * 4), y, lw, 1, light.c);
+    }
+    // vaguelettes fixes
+    var ripC = mix(pal.water, mix(pal.sky[4], hex("#ffffff"), 0.2), 0.35), RW = rng(31);
+    for (i = 0; i < Math.round(W / 40); i++) rd.rect(Math.floor(RW() * W), lakeY + 3 + Math.floor(RW() * Math.min(lakeH - 4, H * 0.15)), 2 + Math.floor(RW() * 6), 1, ripC);
+
+    // le torii, debout dans l'eau, et son reflet tremblé
+    var visible = Math.max(12, bank[Math.round(W * 0.56)] - lakeY);
+    var th = Math.max(14, Math.min(46, Math.round(H * (RS[2][0] - RS[0][0]) * 0.6))), tw = Math.round(th * 1.05);
+    var tcx = Math.round(W * 0.56), tbase = lakeY + Math.max(4, Math.min(Math.round(th * 0.28), visible - 8));
+    var tcol = night(at(hex("#c4472f")), 0.55), tdark = mix(tcol, [0, 0, 0, 255], 0.3), tpix = [];
+    function trect(x1, y1, w1, h1, c) { for (var a = 0; a < h1; a++) for (var b = 0; b < w1; b++) tpix.push([x1 + b, y1 + a, c]); }
+    var ttop = tbase - th, half2 = Math.floor(tw / 2);
+    trect(tcx - half2 - 3, ttop, tw + 6, 2, tcol);
+    trect(tcx - half2 - 4, ttop - 1, 2, 1, tcol); trect(tcx + half2 + 2, ttop - 1, 2, 1, tcol);
+    trect(tcx - half2 - 1, ttop + 2, tw + 2, 1, tdark);
+    trect(tcx - half2, ttop + Math.round(th * 0.3), tw, 2, tcol);
+    trect(tcx, ttop + 3, 1, Math.round(th * 0.3) - 3, tdark);
+    trect(tcx - half2 + 2, ttop + 3, 2, th - 3, tcol); trect(tcx + half2 - 3, ttop + 3, 2, th - 3, tcol);
+    tpix.forEach(function (p) {
+      rd.px(p[0], p[1], p[2]);
+      var ry = tbase + (tbase - p[1]);
+      if (ry < H && (ry - tbase) % 3 !== 2) rd.px(p[0] + ((ry >> 1) & 1), ry, mix(p[2], pal.water, 0.62));
+    });
+    // nénuphars (pas en hiver), autour du torii
+    var pads = [];
+    if (season !== "winter") {
+      var padC = night(mix(hex("#3f6b45"), pal.water, 0.35), 0.4), padD = mix(padC, [0, 0, 0, 255], 0.25);
+      [[-1.5, 0.35], [1.4, 0.6], [-0.5, 0.85], [2.3, 0.3], [-2.4, 0.7]].forEach(function (o) {
+        var px1 = Math.round(tcx + o[0] * tw), py1 = Math.round(tbase + 2 + o[1] * Math.max(4, Math.min(visible - 10, 26)));
+        if (px1 < 4 || px1 > W - 5 || py1 >= bank[px1] - 2 || py1 >= bank[px1 - 3] - 2 || py1 >= bank[px1 + 3] - 2) return;
+        rd.rect(px1 - 3, py1, 7, 1, padC); rd.rect(px1 - 2, py1 - 1, 5, 1, padC); rd.px(px1 + 1, py1 - 1, padD);
+        pads.push({ x: px1, y: py1 - 1 });
+      });
+    }
+
+    for (x = 0; x < W; x++) { rd.rect(x, bank[x], 1, H - bank[x], near); rd.px(x, bank[x], nearRim); }
+    // l'arbre de la saison, sur la berge de gauche
+    if (W > 700) {
+      var trx = Math.round(W * 0.09), trb = bank[trx], trh = Math.max(16, Math.round(th * 0.95)), bark = night(mix(hex("#3a2a24"), near, 0.3), 0.5);
+      for (y = 0; y < trh; y++) rd.rect(trx + Math.round(Math.sin(y * 0.15) * 2), trb - y, 2, 1, bark);
+      var ctop = trb - trh, crx = Math.round(trh * 0.75), cry = Math.round(trh * 0.38);
+      var leaves = { spring: ["#e7a3b6", "#c97b93", "#f2c4d0"], summer: ["#3f6b45", "#2f5236", "#4f7d4f"], autumn: ["#d0603a", "#a8432c", "#e08a3c"], winter: ["#d8dde6", "#aab1bf"] }[season].map(function (h) { return night(at(hex(h)), 0.55); });
+      var RT = rng(41);
+      if (season === "winter") {
+        for (i = 0; i < 5; i++) { var bxx = trx, byy = ctop + Math.round(cry * 0.6), dir = i % 2 ? 1 : -1; for (k = 0; k < crx * 0.8; k++) rd.px(bxx + dir * k, byy - Math.round(k * (0.3 + i * 0.08)), bark); }
+        for (i = 0; i < 14; i++) rd.rect(trx + Math.round((RT() - 0.5) * crx * 1.6), ctop + Math.round(RT() * cry), 2, 1, leaves[0]);
+      } else {
+        for (i = 0; i < 130; i++) {
+          var a2 = RT() * Math.PI * 2, rr2 = Math.sqrt(RT());
+          rd.rect(trx + Math.round(Math.cos(a2) * rr2 * crx), ctop + Math.round(Math.sin(a2) * rr2 * cry), 3, 2, leaves[Math.floor(RT() * leaves.length)]);
+        }
+      }
+      var tree = { x: trx, y: ctop, rx: crx, ry: cry, c: leaves };
+    }
+    // un pin noir à plateaux, sur la berge de droite
+    if (W > 700) {
+      var pnx = Math.round(W * 0.93), pnb = bank[pnx], pnh = Math.max(14, Math.round(th * 0.8)), pinC = night(at(hex("#24402f")), 0.5);
+      for (y = 0; y < pnh; y++) rd.rect(pnx - Math.round(y * 0.25), pnb - y, 2, 1, night(mix(hex("#3a2a24"), near, 0.3), 0.5));
+      [[0.55, 0.7], [0.8, 0.5], [1, 0.35]].forEach(function (p) {
+        var py2 = pnb - Math.round(pnh * p[0]), pw = Math.round(pnh * p[1] * 1.6), pxc = pnx - Math.round(pnh * p[0] * 0.25);
+        rd.rect(pxc - Math.floor(pw / 2), py2, pw, 2, pinC); rd.rect(pxc - Math.floor(pw / 2) + 2, py2 - 1, pw - 4, 1, pinC);
+      });
+    }
     rd.flush();
 
-    // brume : une traînée par jour de silence (jusqu'à sept), plus haute avec les jours
+    // ---- lanternes de pierre sur les berges : allumées, une par geste urgent (12 au plus)
+    var nLit = Math.min(st.urgent || 0, 12), slots = Math.max(nLit, 4), stone = night(mix(pal.hills[1], hex("#8a8f9c"), 0.3 + 0.3 * L), 0.3);
+    var lanPos = [];
+    for (i = 0; i < slots; i++) {
+      var left = i % 2 === 0, j2 = Math.floor(i / 2), per = Math.ceil(slots / 2);
+      var lx = Math.round(W * (left ? 0.04 + 0.22 * (j2 + 0.5) / per : 0.96 - 0.22 * (j2 + 0.5) / per));
+      lanPos.push({ x: lx - 3, y: bank[lx] - 11, on: i < nLit });
+    }
+    function toro(s, p, on) {
+      var X = p.x, Y = p.y, win = on ? tok("lan") : mix(stone, [0, 0, 0, 255], 0.45);
+      s.px(X + 3, Y, stone); s.rect(X + 1, Y + 1, 5, 1, stone); s.rect(X, Y + 2, 7, 1, stone);
+      s.rect(X + 1, Y + 3, 5, 3, stone); s.rect(X + 2, Y + 3, 3, 3, win);
+      s.rect(X + 1, Y + 6, 5, 1, stone); s.rect(X + 2, Y + 7, 3, 3, stone); s.rect(X + 1, Y + 10, 5, 1, stone);
+    }
+    var lA = layer("sc-lan sc-lan-a"), lB = nLit ? layer("sc-lan sc-lan-b") : null, glow = mix(tok("lan"), pal.sky[2], 0.35);
+    lanPos.forEach(function (p, n) {
+      [lA, lB].forEach(function (Ly, j) {
+        if (!Ly) return;
+        if (p.on) dshadow(Ly, { x: p.x + 2, y: p.y + 3, w: 3, h: 3 }, glow, { spread: j ? 12 : 18, strength: j ? 0.75 : 0.7, gamma: 1.6, seed: n + j * 31 });
+        toro(Ly, p, p.on);
+      });
+    });
+    lA.flush(); if (lB) lB.flush();
+
+    // ---- brume : celle du matin (météo), et celle d'un serveur muet, épaisse, qui monte
+    function fog(cls, yc, spread, dens, fs) {
+      spread = Math.max(4, Math.round(spread));
+      var fh = spread * 2, fl = layer("sc-fog " + cls, cw, fh), fc = mix(pal.sky[4], hex("#c3c8d6"), 0.25 + 0.2 * L), w1 = 2 * Math.PI * 3 / TILE, w2 = 2 * Math.PI * 7 / TILE;
+      var m = atkMask(cw, fh, function (xq, yq) {
+        var v = Math.pow(1 - Math.abs(yq - spread) / spread, 1.5);
+        return dens * v * (0.45 + 0.55 * (0.5 + 0.5 * Math.sin(xq * w1 + fs)) * (0.5 + 0.5 * Math.sin(xq * w2 + fs * 2 + yq * 0.09)));
+      });
+      for (var q = 0; q < m.length; q++) if (m[q]) fl.px(q % cw, Math.floor(q / cw), fc);
+      fl.flush();
+      fl.canvas.style.top = Math.round(yc - spread) + "px";
+      fl.canvas.style.setProperty("--tile", TILE + "px");
+    }
     var fogDays = Math.min(7, st.fog || 0);
     if (fogDays > 0) {
-      var fg = layer("sc-fog", cw, H), fc = at(hex("#8E95AA")), RF = rng(5);
-      var lines = Math.round(8 + fogDays * 10);
-      for (i = 0; i < lines; i++) {
-        var fy = Math.round(H * (RS[2][0] + 0.06 - RF() * (0.06 + fogDays * 0.025))), fx = Math.floor(RF() * TILE), fl = 40 + Math.floor(RF() * 160);
-        for (rep = 0; rep < cw / TILE; rep++) fg.rect(fx + rep * TILE, fy, fl, 1, fc);
-      }
-      fg.flush();
-      fg.canvas.style.setProperty("--tile", TILE + "px");
+      fog("", lakeY - 2, H * (0.03 + 0.012 * fogDays), Math.min(0.85, 0.38 + 0.07 * fogDays), 1.3);
+      fog("sc-fog-slow", H * RS[1][0] - fogDays * H * 0.01, H * (0.02 + 0.008 * fogDays), Math.min(0.7, 0.25 + 0.06 * fogDays), 4.1);
+    } else if (weather === "mist") {
+      fog("", lakeY, H * 0.045, 0.5, 2.2);
+      fog("sc-fog-slow", H * RS[0][0] + H * 0.02, H * 0.035, 0.32, 5.3);
     }
 
-    // lanternes : une par geste urgent du plan d'action (12 au plus), posées sur la crête du milieu
-    var n = Math.min(st.urgent || 0, 12);
-    if (n > 0) {
-      var lA = layer("sc-lan sc-lan-a"), lB = layer("sc-lan sc-lan-b"), lan = tok("lan"), glow = mix(lan, pal.sky[2], 0.35);
-      for (i = 0; i < n; i++) {
-        var lx = Math.round(W * (0.08 + 0.84 * (i + 0.5) / n + (hash(i + 1) - 0.5) * 0.6 / n));
-        var ly = ridgeTop(1, lx, H, seed, RS) - 7;
-        [lA, lB].forEach(function (L, j) {
-          var r = { x: lx, y: ly, w: 4, h: 4 };
-          dshadow(L, r, glow, { spread: j ? 14 : 22, strength: j ? 0.75 : 0.7, gamma: 1.6, seed: i + j * 31 });
-          L.rect(lx + 1, ly + 4, 2, 4, mix(lan, pal.hills[1], 0.6));
-          L.rect(lx, ly, 4, 4, lan);
-        });
-      }
-      lA.flush(); lB.flush();
+    // ---- pluie, neige : une tuile qui tombe en boucle
+    function precip(cls, size, n, draw) {
+      var c = document.createElement("canvas"), s = surface(c, size, size);
+      var Rq = rng(n * 7 + size);
+      for (var q = 0; q < n; q++) draw(s, Math.floor(Rq() * size), Math.floor(Rq() * size), Rq);
+      s.flush();
+      var d = document.createElement("div");
+      d.className = "sc-precip " + cls; d.setAttribute("aria-hidden", "true");
+      d.style.backgroundImage = "url(" + c.toDataURL() + ")";
+      d.style.backgroundSize = size + "px " + size + "px";
+      d.style.setProperty("--size", size + "px");
+      root.appendChild(d);
+    }
+    if (weather === "rain") {
+      var rc = at(mix(hex("#aabbdd"), pal.sky[2], 0.35 - 0.2 * L)), rc2 = mix(rc, pal.sky[2], 0.4);
+      precip("sc-rain", 160, 46, function (s, x1, y1) { for (var q = 0; q < 5; q++) s.px(x1 + Math.floor(q / 3), y1 + q, rc); });
+      precip("sc-rain sc-rain-far", 120, 60, function (s, x1, y1) { for (var q = 0; q < 3; q++) s.px(x1, y1 + q, rc2); });
+    } else if (weather === "snow") {
+      var sc1 = at(hex("#e6e9f2")), sc2 = mix(sc1, pal.sky[2], 0.45);
+      precip("sc-snow", 200, 34, function (s, x1, y1, Rq) { s.rect(x1, y1, Rq() < 0.3 ? 2 : 1, Rq() < 0.3 ? 2 : 1, sc1); });
+      precip("sc-snow sc-snow-far", 140, 50, function (s, x1, y1) { s.px(x1, y1, sc2); });
     }
 
-    // lucioles : seulement pendant une collecte
+    // ---- lucioles : seulement pendant une collecte
     if (st.running) {
       var RL = rng(13);
       for (i = 0; i < 16; i++) {
         var f = document.createElement("i");
         f.className = "sc-fly";
         f.style.left = Math.round(RL() * W) + "px";
-        f.style.top = Math.round(H * (RS[0][0] - 0.02 + RL() * (0.99 - RS[0][0]))) + "px";
+        f.style.top = Math.round(H * (RS[0][0] - 0.02) + RL() * (lakeY - H * RS[0][0] + 10)) + "px";
         f.style.animationDuration = (3 + Math.round(RL() * 4)) + "s";
         f.style.animationDelay = (-RL() * 6).toFixed(1) + "s";
         root.appendChild(f);
       }
     }
-    // étoile filante : une seule fois, en 10 pas, quand une faille vient d'être éteinte
-    if (st.star && !still()) {
-      var sc = layer("sc-star"), sxs = Math.round(W * 0.2 + hash(st.starSeed || 1) * W * 0.5), sys = Math.round(H * 0.08);
+
+    // ---- la vie du pré
+    if (still()) return;
+    function alive() { return root._gen === gen && root.isConnected; }
+    function sprite(cls, w, h, draw) {
+      var c = document.createElement("canvas"); c.className = "sc-sp " + (cls || ""); c.setAttribute("aria-hidden", "true");
+      var s = surface(c, w, h); draw(s); s.flush(); root.appendChild(c); return c;
+    }
+    function move(el, frames, dur, done) {
+      if (!el.animate) { el.remove(); return; }
+      var dist = 0;
+      for (var q = 1; q < frames.length; q++) dist += Math.abs(frames[q][0] - frames[q - 1][0]) + Math.abs(frames[q][1] - frames[q - 1][1]);
+      var an = el.animate(frames.map(function (p) { return { transform: "translate(" + Math.round(p[0]) + "px," + Math.round(p[1]) + "px)" }; }),
+        { duration: dur, easing: "steps(" + Math.max(2, Math.round(dist / Math.max(frames.length - 1, 1))) + ")", fill: "forwards" });
+      an.onfinish = function () { if (done) done(); else el.remove(); };
+    }
+    var ink = night(at(hex("#1b2333")), 0.2);
+    // oiseaux le jour, chauves-souris la nuit : deux images qui alternent
+    function flock(bat) {
+      var n = bat ? 1 + Math.floor(Math.random() * 2) : 1 + Math.floor(Math.random() * 5), dir = Math.random() < 0.5 ? 1 : -1;
+      var y0 = Math.round(H * (0.06 + Math.random() * (RS[0][0] - 0.2))), speed = bat ? 70 : 30 + Math.random() * 20;
+      for (var q = 0; q < n; q++) {
+        var wrap = document.createElement("div"); wrap.className = "sc-flock"; wrap.setAttribute("aria-hidden", "true");
+        root.appendChild(wrap);
+        var up = sprite("sc-wing-a", 5, 3, function (s) { s.px(0, 0, ink); s.px(1, 1, ink); s.px(2, 2, ink); s.px(3, 1, ink); s.px(4, 0, ink); });
+        var dn = sprite("sc-wing-b", 5, 3, function (s) { s.px(0, 2, ink); s.px(1, 1, ink); s.px(2, 1, ink); s.px(3, 1, ink); s.px(4, 2, ink); });
+        wrap.appendChild(up); wrap.appendChild(dn);
+        var dx = q * 9 * -dir + Math.round(Math.random() * 4), dy = (q % 2 ? 1 : -1) * Math.ceil(q / 2) * 5;
+        var xa = dir > 0 ? -20 + dx : W + 20 + dx, xb = dir > 0 ? W + 40 + dx : -40 + dx, frames = [[xa, y0 + dy]];
+        if (bat) for (var z = 1; z < 6; z++) frames.push([xa + (xb - xa) * z / 6, y0 + dy + (Math.random() - 0.5) * 30]);
+        frames.push([xb, y0 + dy - (bat ? 0 : 12)]);
+        move(wrap, frames, Math.abs(xb - xa) / speed * 1000);
+      }
+    }
+    // la grue : une faille vient d'être éteinte, le jour
+    function crane() {
+      var wrap = document.createElement("div"); wrap.className = "sc-flock sc-crane"; wrap.setAttribute("aria-hidden", "true"); root.appendChild(wrap);
+      var wc = night(at(hex("#e6e9f2")), 0.3), red = at(hex("#c4472f"));
+      [function (s) { s.rect(0, 2, 5, 1, wc); s.rect(5, 1, 4, 1, wc); s.rect(9, 2, 5, 1, wc); s.rect(5, 2, 4, 1, wc); s.px(14, 2, red); }, function (s) { s.rect(0, 0, 3, 1, wc); s.rect(3, 1, 3, 1, wc); s.rect(5, 2, 4, 1, wc); s.rect(9, 1, 3, 1, wc); s.rect(12, 0, 2, 1, wc); s.px(14, 2, red); }]
+        .forEach(function (dr, q) { wrap.appendChild(sprite(q ? "sc-wing-b" : "sc-wing-a", 16, 4, dr)); });
+      var y1 = Math.round(H * 0.12);
+      move(wrap, [[-30, y1 + 30], [W * 0.5, y1], [W + 30, y1 + 10]], W / 45 * 1000);
+    }
+    // grenouilles : sur les nénuphars, elles sautent de l'un à l'autre
+    var frogs = [];
+    if ((season === "spring" || season === "summer") && pads.length > 1) {
+      var fgc = night(at(hex("#6fa15a")), 0.45), eye = night(at(hex("#c9d97a")), 0.4);
+      [0, 2].forEach(function (pi) {
+        if (!pads[pi]) return;
+        var fr = sprite("sc-frog", 5, 3, function (s) { s.px(1, 0, eye); s.px(3, 0, eye); s.rect(0, 1, 5, 1, fgc); s.px(0, 2, fgc); s.rect(2, 2, 1, 1, fgc); s.px(4, 2, fgc); });
+        fr.style.transform = "translate(" + (pads[pi].x - 2) + "px," + (pads[pi].y - 3) + "px)";
+        frogs.push({ el: fr, pad: pi });
+      });
+    }
+    function jump() {
+      var f = frogs[Math.floor(Math.random() * frogs.length)];
+      var free = pads.map(function (p, n) { return n; }).filter(function (n) { return !frogs.some(function (g) { return g.pad === n; }); });
+      if (!f || !free.length) return;
+      var to = free[Math.floor(Math.random() * free.length)], a = pads[f.pad], b = pads[to];
+      var ax = a.x - 2, ay = a.y - 3, bx2 = b.x - 2, by2 = b.y - 3, hgt = 6 + Math.abs(bx2 - ax) * 0.2;
+      f.pad = to;
+      move(f.el, [[ax, ay], [(ax + bx2) / 2, Math.min(ay, by2) - hgt], [bx2, by2]], 420, function () {
+        f.el.getAnimations().forEach(function (an) { an.cancel(); });
+        f.el.style.transform = "translate(" + bx2 + "px," + by2 + "px)";
+        ripple(b.x, b.y + 2);
+      });
+    }
+    // un rond dans l'eau : quatre images
+    function ripple(cx2, cy2) {
+      var c = document.createElement("canvas"); c.className = "sc-sp"; c.setAttribute("aria-hidden", "true");
+      var s = surface(c, 15, 3), rcol = mix(pal.water, mix(pal.sky[4], hex("#ffffff"), 0.3), 0.6), fI = 0;
+      c.style.transform = "translate(" + (cx2 - 7) + "px," + (cy2 - 1) + "px)";
+      root.appendChild(c);
+      (function step() {
+        if (!alive() || fI > 4) { c.remove(); return; }
+        s.img.data.fill(0);
+        if (fI === 0) s.px(7, 1, rcol);
+        else if (fI === 1) s.rect(5, 1, 5, 1, rcol);
+        else if (fI === 2) { s.rect(3, 0, 3, 1, rcol); s.rect(9, 0, 3, 1, rcol); s.rect(3, 2, 3, 1, rcol); s.rect(9, 2, 3, 1, rcol); }
+        else if (fI === 3) { s.rect(1, 1, 2, 1, rcol); s.rect(12, 1, 2, 1, rcol); }
+        s.flush(); fI++;
+        setTimeout(step, 140);
+      })();
+    }
+    // pétales au printemps, feuilles en automne : ils tombent de l'arbre vers l'eau
+    function petal() {
+      if (!tree) return;
+      var pc2 = tree.c[Math.floor(Math.random() * tree.c.length)];
+      var el = sprite("", 2, 1, function (s) { s.rect(0, 0, 2, 1, pc2); });
+      var sx2 = tree.x + (Math.random() - 0.3) * tree.rx * 1.4, sy2 = tree.y + Math.random() * tree.ry, ex = sx2 + 60 + Math.random() * 140, ey = lakeY + 2 + Math.random() * Math.min(20, lakeH - 2);
+      var frames = [[sx2, sy2]];
+      for (var z = 1; z <= 5; z++) frames.push([sx2 + (ex - sx2) * z / 5 + (z % 2 ? 6 : -6), sy2 + (ey - sy2) * z / 5]);
+      move(el, frames, 6000 + Math.random() * 4000);
+    }
+    var lakeMaxY = Math.min(H - 2, lakeY + visible);
+    function randomRipple() {
+      for (var tries = 0; tries < 6; tries++) {
+        var rx2 = Math.round(W * (0.2 + Math.random() * 0.6)), ry2 = Math.round(lakeY + 3 + Math.random() * Math.max(2, lakeMaxY - lakeY - 4));
+        if (bank[rx2] > ry2) { ripple(rx2, ry2); return; }
+      }
+    }
+    if (st.star && L >= 0.35) crane();
+    var day2 = L >= 0.35;
+    (function life() {
+      if (!alive()) return;
+      if (!document.hidden && !still()) {
+        var r = Math.random();
+        if (!wet && day2 && r < 0.09) flock(false);
+        if (!wet && L < 0.2 && r > 0.975) flock(true);
+        if (frogs.length && Math.random() < 0.12) jump();
+        if (Math.random() < (weather === "rain" ? 0.9 : 0.2)) randomRipple();
+        if ((season === "spring" || season === "autumn") && !wet && Math.random() < 0.35) petal();
+      }
+      setTimeout(life, weather === "rain" ? 500 : 1500);
+    })();
+    // étoile filante : la nuit, une seule fois, en 10 pas, quand une faille vient d'être éteinte
+    if (st.star && L < 0.35) {
+      var scs = layer("sc-star"), sxs = Math.round(W * 0.2 + hash(st.starSeed || 1) * W * 0.5), sys = Math.round(H * 0.08);
       var pos = 0, col = hex("#E6E9F2"), tail = hex("#8E95AA");
       (function step() {
-        if (pos > 10) { sc.canvas.remove(); return; }
-        for (var q = 0; q < sc.img.data.length; q++) sc.img.data[q] = 0;
+        if (pos > 10 || !alive()) { scs.canvas.remove(); return; }
+        scs.img.data.fill(0);
         var hx = sxs + pos * 9, hy = sys + pos * 9;
-        for (var tl = 1; tl < 12; tl++) sc.px(hx - tl, hy - tl, tail);
-        sc.rect(hx, hy, 2, 2, col);
-        sc.flush(); pos++;
+        for (var tl = 1; tl < 12; tl++) scs.px(hx - tl, hy - tl, tail);
+        scs.rect(hx, hy, 2, 2, col);
+        scs.flush(); pos++;
         setTimeout(step, 70);
       })();
     }
@@ -968,5 +1283,5 @@
   document.addEventListener("htmx:afterSettle", function (e) { renderAll(e.target); });
   document.addEventListener("argonis:theme", onTheme);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { renderAll(); });
-  window.Atlas = { render: renderAll, sober: sober, scene: nightScene, metaSquares: metaSquares, atkLevels: atkLevels, agrad: agrad, still: still, tok: tok };
+  window.Atlas = { render: renderAll, sober: sober, scene: scene, metaSquares: metaSquares, atkLevels: atkLevels, agrad: agrad, still: still, tok: tok };
 })();

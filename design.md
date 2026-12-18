@@ -209,47 +209,46 @@ function bands({ w, h, stops, n = 12, ease = t => t }) {
 
 ## Fonds et paysages en pixel art
 
-Le fond est un pré de nuit en vrai pixel art : des aplats, des marches d’un pixel, aucune trame sauf le halo des lanternes. Il occupe tout l’écran, fixe derrière le contenu qui défile devant : le ciel en haut, les crêtes et leurs lanternes dans la marge laissée sous le titre-réponse (là où aucune carte ne les cache), puis le pré qui descend en bandes jusqu’en bas de la fenêtre. Il est atténué de 28 % vers la couleur du ciel pour que le contenu passe devant. Il bouge lentement, par pas d’un pixel.
+Le fond est un pré japonisant en vrai pixel art : des aplats, des marches d’un pixel, de la trame seulement pour la brume et les halos. Il occupe tout l’écran, fixe derrière le contenu qui défile devant : le ciel en haut, les crêtes, l’étang et ses berges dans la marge laissée sous le titre-réponse (là où aucune carte ne les cache). Il est atténué de 28 % vers la couleur du ciel pour que le contenu passe devant. Il vit : l’heure, la saison et le temps le changent, des bêtes le traversent. Tout bouge par pas d’un pixel, et tout s’arrête sous `prefers-reduced-motion`, en mode sobre et quand l’onglet est caché.
 
-### Grammaire du pré : un élément, un sens
+### Le paysage
+
+De loin vers près : le ciel (12 bandes), le soleil ou la lune, un mont enneigé au loin à droite, deux crêtes couvertes de pins (une pagode sur la seconde), l’étang qui prend le bas avec un torii debout dans l’eau et son reflet tremblé, des nénuphars, et une berge au premier plan, en U, basse au milieu et qui remonte sur les côtés. Sur la berge de gauche l’arbre de la saison, sur celle de droite un pin noir à plateaux, sur les deux les lanternes de pierre (tōrō).
+
+### Grammaire du pré : ce qui dit un état
 
 | Élément | Ce qu’il dit | Comportement |
 | --- | --- | --- |
-| Ciel | L’heure de l’interface | Palette interpolée de 18 h 30 à 6 h 30 |
-| Lanterne | Un geste urgent à faire (plan d’action, priorité ≥ 70), une par geste, 12 au plus | Vacille (deux halos alternés), ne clignote pas ; s’éteint quand le geste est fait |
+| Lanterne de pierre allumée | Un geste urgent à faire (plan d’action, priorité ≥ 70), une par geste, 12 au plus | Vacille (deux halos alternés) ; s’éteint quand le geste est fait. Quatre restent posées, éteintes, quand il n’y en a pas |
 | Lucioles | Une collecte est en cours | S’arrêtent avec elle |
-| Brume | Un serveur est muet | Monte avec les jours de silence |
-| Étoile filante | Une faille vient d’être éteinte | Une fois, en 10 pas |
-| Nuages | Le temps passe | Un tour lent, rien de plus |
+| Brume épaisse | Un serveur est muet | Deux bancs tramés qui montent avec les jours de silence ; elle remplace la brume du matin |
+| Étoile filante (nuit), grue (jour) | Une faille vient d’être éteinte | Une fois |
 
-Jamais d’élément décoratif sans sens : pas de lanterne « pour faire joli ».
+### La vie du pré : ce qui ne dit rien
+
+Ces éléments ne portent aucun état ; ils sont là pour que l’application respire. On ne leur prête jamais de sens, et ils ne remplacent jamais un élément de la grammaire.
+
+| Élément | Règle |
+| --- | --- |
+| Ciel | L’heure locale réelle : nuit jusqu’à 5 h, aube à 6 h 30, jour de 9 h à 16 h, crépuscule à 18 h 30, nuit dès 20 h 30 ; palettes interpolées, redessiné chaque demi-heure. Le haut du ciel reste sombre, même à midi, pour le contraste du texte |
+| Saison | Le mois : cerisier en fleurs et pétales au printemps, feuillage en été, érable rouge et feuilles en automne, branches nues, neige sur le mont et sur la berge en hiver ; pas de nénuphars ni de grenouilles en hiver |
+| Temps | Tiré de la date et de la tranche de trois heures (le même pour tout le monde) : clair, nuageux, pluie (neige en hiver), brume le matin. La pluie et la neige sont des tuiles qui tombent en `steps()` |
+| Lune | Sa vraie phase |
+| Oiseaux, chauves-souris | Un vol de 1 à 5 oiseaux le jour, une chauve-souris la nuit ; deux images d’ailes |
+| Grenouilles | Sur les nénuphars ; l’une saute de temps en temps vers un nénuphar libre, et fait un rond dans l’eau |
+| Ronds dans l’eau | Quatre images ; beaucoup sous la pluie |
 
 ### Construction de la scène
 
+`Atlas.scene(root, { urgent, running, fog, star, starSeed, hour, season, weather, ridges })` dans `atlas.js`. `hour < 0` prend l’heure réelle ; `season` et `weather` forcent la saison et le temps (pour essayer). Chaque plan est un `<canvas>` en pixels CSS (`surface`), les bêtes sont de petits canvas déplacés par `element.animate` en `steps()`.
+
 ```js
-function nightScene({ w, h, hour = 23, seed, fade = 0.28, ridges, lanterns, fog, flies }) {
-  pal = nightPal(hour)                              // 3 clés : 18 h 30, 23 h, 6 h 30, mélange linéaire
-  mid = pal.sky[middle]
-  atténuer(c) = mix(c, mid, fade)                   // collines, liserés, nuages, brume
-
-  // ciel : 9 bandes plates, plus serrées en haut
-  for i in 0..8: y0 = skyH * (i/9)^0.8 ; couleur = interp(pal.sky, i/8)
-
-  // crêtes : somme de 3 sinus, arrondie au pixel → marches
-  ridges = [[0.58, 0.07, 0.011], [0.70, 0.06, 0.017], [0.82, 0.05, 0.026]]   // [base, amplitude, fréquence]
-  top[i][x] = round(H*base + H*amp*(0.6 sin(x f + s) + 0.3 sin(2.3 x f) + 0.1 sin(5.1 x f)))
-
-  for each ridge i, du plus loin au plus proche:      // l'ordre compte : le liseré ne passe jamais devant la colline suivante
-    push(corps    : polygone en marches depuis top[i], couleur hills[i])
-    push(ombre    : même polygone décalé de 5 % H, couleur hills[i] + 18 % noir)
-    push(liseré   : 1 px sur top[i], couleur mélangée avec pal.rim)
-
-  étoiles : 1 px, quelques-unes en croix, seulement au-dessus de la crête la plus lointaine
-  lune    : disque de pixels en deux tons
-  nuages  : rangées plates en deux tons, dupliquées sur 2× la largeur pour défiler en boucle
-  brume   : traînées horizontales de 1 px
-  lanterne: carré 4 × 4 px + 2 halos tramés (dshadow spread 22 et 14)
-}
+pal = palAt(hour)                                   // 4 palettes (nuit, aube, jour, crépuscule), mélange linéaire
+atténuer(c) = mix(c, pal.sky[2], 0.28)              // tout ce qui est loin
+nuit(c, k) = mix(c, pal.hills[1], k × (1 − lumière))   // les couleurs vives s’éteignent la nuit
+crêtes : somme de 3 sinus arrondie au pixel → marches ; [base, amplitude, fréquence]
+brume  : atkMask d’une bande, densité × sinus lents → points d’un pixel
+lanterne de pierre : 7 × 11 px, fenêtre 3 × 3 couleur lanterne + 2 halos tramés (dshadow 18 et 12)
 ```
 
 **Animation du fond.** Défilement horizontal en `steps()` d’un pixel, jamais de translation sous-pixel :
@@ -258,14 +257,15 @@ function nightScene({ w, h, hour = 23, seed, fade = 0.28, ridges, lanterns, fog,
 @keyframes drift { to { transform: translateX(-1280px) } }
 .nuages { animation: drift 300s steps(1280) infinite }   /* 1 px par pas */
 .brume  { animation: drift 600s steps(1280) infinite }
-@media (prefers-reduced-motion: reduce) { .nuages, .brume { animation: none } }
+@media (prefers-reduced-motion: reduce) { .scene * { animation: none } }
 ```
 
 **Règles.**
 
 - Le contenu ne pose jamais de texte sur une crête très contrastée : abaisser la crête, ou augmenter `fade`.
-- Les étoiles sont sombres (`#C3C8D6`, `#8E95AA`, `#636A80`) pour ne pas concurrencer le texte.
-- Une scène de 1280 × 800 se calcule en \~200 ms et pèse \~150 Ko. La calculer une fois par heure et la mettre en cache.
+- Les étoiles sont sombres (`#C3C8D6`, `#8E95AA`, `#636A80`) pour ne pas concurrencer le texte ; la pluie et la neige sont à 55 % d’opacité.
+- Une seule couleur vive dans le paysage : le vermillon du torii, éteint la nuit.
+- Une scène de 1280 × 800 se calcule en \~200 ms. Elle ne se recalcule qu’à la demi-heure, au redimensionnement ou quand son état change.
 
 ## Composants, états et couches
 

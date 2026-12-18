@@ -7,12 +7,11 @@
   <h1>{{if $s.Critical}}<em>{{$s.Critical}}</em> {{plural $s.Critical "critique ouverte" "critiques ouvertes"}}{{else}}Aucune critique ouverte{{end}}</h1>
   <p class="hero-sub">{{if $s.Running}}Une analyse est en cours. {{end}}{{range $s.Silent}}{{.Name}} est muette depuis {{.Days}} j. {{end}}{{.Overview.Relevant.Total}} failles pertinentes sur {{len .Overview.Targets}} cibles.</p>
 <div class="grammar lively" aria-label="Ce que dit le pré">
-  <div class="t-blue"><i></i><b>Le ciel</b><span>l'heure qu'il est, de 18 h 30 à 6 h 30</span></div>
   <div class="t-lan{{if not $s.Urgent}} off{{end}}"><i></i><b>{{if $s.Urgent}}{{$s.Urgent}} {{plural $s.Urgent "lanterne" "lanternes"}}{{else}}Aucune lanterne{{end}}</b><span>une par geste urgent à faire, éteinte quand il est fait{{if gt $s.Urgent 12}} (12 au plus){{end}}</span></div>
   <div class="t-basse{{if not $s.Running}} off{{end}}"><i></i><b>{{if $s.Running}}Des lucioles{{else}}Pas de lucioles{{end}}</b><span>une collecte est en cours</span></div>
   <div class="t-haute{{if not $s.Fog}} off{{end}}"><i></i><b>{{if $s.Fog}}La brume, {{$s.Fog}} j{{else}}Pas de brume{{end}}</b><span>un serveur est muet ; elle monte avec les jours de silence</span></div>
-  <div class="t-moy{{if not $s.LastFix}} off{{end}}"><i></i><b>L'étoile filante</b><span>une faille vient d'être éteinte</span></div>
-  <div class="off"><i></i><b>Les nuages</b><span>le temps passe, rien de plus</span></div>
+  <div class="t-moy{{if not $s.LastFix}} off{{end}}"><i></i><b>L'étoile filante</b><span>la nuit, ou la grue le jour : une faille vient d'être éteinte</span></div>
+  <div class="off"><i></i><b>Le reste</b><span>le ciel suit l'heure, l'arbre la saison ; le temps, les oiseaux et les grenouilles ne disent rien</span></div>
 </div>
 </div>
 {{end}}

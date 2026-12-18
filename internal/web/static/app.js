@@ -1,4 +1,4 @@
-// Le comportement du dashboard : horloge, pré de nuit (ce qu'il dit vient de /scene),
+// Le comportement du dashboard : horloge, pré (ce qu'il dit vient de /scene),
 // palette ⌘K, tiroir des alertes, aimant des cartes, copie, thème. Pas de script en ligne (CSP).
 (function () {
   "use strict";
@@ -34,6 +34,9 @@
   // Le serveur dit l'état ; la scène le traduit, une seule fois par heure tant qu'il ne change
   // pas. Ce que dit le paysage est aussi écrit pour les lecteurs d'écran (#scene-text).
   var sceneState = null, sceneKey = "", sceneHour = -1;
+  // Le ciel suit l'heure : le pré se redessine à chaque demi-heure (et la météo change par
+  // tranches de trois heures, des multiples de la demi-heure).
+  function halfHour() { var d = new Date(); return d.getHours() * 2 + (d.getMinutes() >= 30 ? 1 : 0); }
   function drawScene(force) {
     var el = $("#scene");
     if (el && root.getAttribute("data-sober") === "1") { el.textContent = ""; sceneKey = ""; return; }
@@ -48,7 +51,7 @@
       if (hb + band < H) ridges = [[(hb + band * 0.32) / H, (band * 0.11) / H, 0.011], [(hb + band * 0.6) / H, (band * 0.09) / H, 0.017], [(hb + band * 0.86) / H, (band * 0.07) / H, 0.026]];
     }
     var key = JSON.stringify([sceneState.urgent, sceneState.running, sceneState.fog, el.clientWidth, H, ridges ? ridges[0][0] : 0]);
-    var h = new Date().getHours();
+    var h = halfHour();
     if (!force && key === sceneKey && h === sceneHour && el.childElementCount) return;
     var lastFix = sceneState.last_fix || "", seen = store("argonis-lastfix") || "";
     var star = lastFix && seen && lastFix > seen;
@@ -336,7 +339,7 @@
   });
   doc.addEventListener("argonis:resize", function () { drawScene(true); });
   setInterval(clock, 15000);
-  setInterval(function () { if (sceneState && new Date().getHours() !== sceneHour) drawScene(true); }, 60000);
+  setInterval(function () { if (sceneState && halfHour() !== sceneHour) drawScene(true); }, 60000);
   // le pré se recalcule quand une analyse se termine (le statut se rafraîchit tout seul)
   doc.addEventListener("htmx:afterSwap", function (e) { if (e.target && e.target.id === "status") fetchScene(); });
 })();

@@ -232,7 +232,7 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_HOST_ROOT` | `/` | racine du système à inventorier |
 | `ARGONIS_INTRUSION_INTERVAL` | `24h` | fréquence du contrôle d'intrusion (au moins `1h`) ; `off` pour le couper |
 | `ARGONIS_INTRUSION_HOUR` | `3` | heure creuse de lancement (0 à 23, heure du serveur) |
-| `ARGONIS_INTRUSION_ALERT_MIN` | `haute` | gravité minimale d'un signal pour envoyer une alerte : `critique`, `haute`, `moyenne` |
+| `ARGONIS_INTRUSION_ALERT_MIN` | `haute` | gravité minimale pour alerter : `critique`, `haute`, `moyenne`. Seules les règles absolues alertent (pas les écarts à la référence), un message par machine |
 | `ARGONIS_TMP_DIR` | `/var/lib/argonis/tmp` | export temporaire des images (prévoir la taille de la plus grosse image) |
 | `ARGONIS_OSV_URL` | `https://api.osv.dev` | API OSV |
 | `ARGONIS_DEBUG` | vide | journaux détaillés, y compris ceux de SCALIBR |

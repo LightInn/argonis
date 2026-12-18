@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -239,7 +240,10 @@ func sevRank(s string) int {
 	return 0
 }
 
-// alertIntrusion envoie une alerte par signal nouveau d'une gravité suffisante.
+// alertIntrusion envoie au plus une alerte par machine, et seulement pour une règle absolue
+// (toujours anormale) d'une gravité suffisante : c'est la seule chose dont on soit sûr que ce
+// n'est pas un faux positif. Un écart à la référence (nouveau port, tâche planifiée, clé SSH,
+// fichier modifié) est souvent légitime : il reste au dashboard, sans message.
 func (c *Collector) alertIntrusion(ctx context.Context, cfg intrusionConfig, fresh []store.IntrusionSignal) {
 	if cfg.notifier == nil || len(fresh) == 0 {
 		return
@@ -252,12 +256,26 @@ func (c *Collector) alertIntrusion(ctx context.Context, cfg intrusionConfig, fre
 	if cfg.notifier.Link != "" {
 		link = strings.TrimRight(cfg.notifier.Link, "/") + "/intrusions"
 	}
-	var evs []notify.Event
+	var order []string
+	byNode := map[string][]store.IntrusionSignal{}
 	for _, s := range fresh {
-		if sevRank(s.Severity) >= min {
-			evs = append(evs, notify.Event{Tag: "INTRUSION", Subject: s.Node, Summary: "[" + s.Severity + "] " + s.Title,
-				Link: link, Status: "ouvert", Urgent: s.Severity == "critique"})
+		if s.Change != "rule" || sevRank(s.Severity) < min {
+			continue
 		}
+		if _, ok := byNode[s.Node]; !ok {
+			order = append(order, s.Node)
+		}
+		byNode[s.Node] = append(byNode[s.Node], s)
+	}
+	var evs []notify.Event
+	for _, node := range order {
+		ss := byNode[node]
+		sort.SliceStable(ss, func(i, j int) bool { return sevRank(ss[i].Severity) > sevRank(ss[j].Severity) })
+		sum := "[" + ss[0].Severity + "] " + ss[0].Title
+		if len(ss) > 1 {
+			sum += fmt.Sprintf(" (+%d)", len(ss)-1)
+		}
+		evs = append(evs, notify.Event{Tag: "INTRUSION", Subject: node, Summary: sum, Link: link, Status: "ouvert", Urgent: ss[0].Severity == "critique"})
 	}
 	if err := cfg.notifier.Broadcast(ctx, evs); err != nil {
 		slog.Warn("alerte d'intrusion", "erreur", err)

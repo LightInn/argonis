@@ -443,3 +443,28 @@ func TestIntrusionStoppedInstanceIsRecordedNotClean(t *testing.T) {
 		t.Fatalf("passage = %+v", n.LastRun)
 	}
 }
+
+// Une alerte d'intrusion n'est envoyée que lorsqu'on est sûr que ce n'est pas un faux positif :
+// une règle absolue (toujours anormale : second compte root, LD_PRELOAD…). Un écart à la
+// référence (nouveau port, tâche planifiée, clé SSH, fichier modifié) est souvent légitime :
+// il reste au dashboard, sans message.
+func TestIntrusionAlertsOnlyAbsoluteRules(t *testing.T) {
+	c, _, al := newIntrusionCollector(t, &fakeIntrusionSource{})
+	cfg := intrusionConfig{notifier: c.Notifier, alertMin: "haute"}
+	c.alertIntrusion(context.Background(), cfg, []store.IntrusionSignal{
+		{Node: "infra.vm1", Change: "added", Severity: "critique", Title: "Nouveau port en écoute 4444"},
+		{Node: "infra.vm1", Change: "modified", Severity: "haute", Title: "Clé SSH modifiée"},
+	})
+	if len(al.all()) != 0 {
+		t.Fatalf("alerte pour un simple écart à la référence : %v", al.all())
+	}
+	c.alertIntrusion(context.Background(), cfg, []store.IntrusionSignal{
+		{Node: "infra.vm1", Change: "rule", Severity: "critique", Title: "Second compte UID 0 : toor"},
+		{Node: "infra.vm1", Change: "rule", Severity: "haute", Title: "LD_PRELOAD défini"},
+		{Node: "infra.vm1", Change: "added", Severity: "critique", Title: "Nouveau port en écoute 4444"},
+	})
+	bodies := al.all()
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "toor") || !strings.Contains(bodies[0], "+1") || strings.Contains(bodies[0], "4444") {
+		t.Fatalf("un seul message par machine, règles seulement : %v", bodies)
+	}
+}

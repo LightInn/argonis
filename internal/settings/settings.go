@@ -112,7 +112,7 @@ var Fields = []Field{
 	{Key: "intrusion.hour", Group: GroupScan, Label: "Contrôle d'intrusion : heure de lancement", Kind: Text,
 		Help: "Heure creuse (0 à 23, heure du serveur) où le contrôle démarre. S'il manque cette heure, il se rattrape dès que possible."},
 	{Key: "intrusion.alert_min", Group: GroupAlerts, Label: "Contrôle d'intrusion : seuil d'alerte", Kind: Select, Options: []string{"critique", "haute", "moyenne"},
-		Help: "Gravité minimale d'un signal pour envoyer une alerte. Les signaux plus faibles restent visibles dans l'onglet Intrusions."},
+		Help: "Gravité minimale pour envoyer une alerte. Seules les règles absolues (toujours anormales : second compte root, LD_PRELOAD…) alertent, une fois par machine ; un écart à la référence reste visible dans l'onglet Intrusions, sans message."},
 	{Key: "scan.interval", Group: GroupScan, Label: "Inventaire complet", Kind: Duration, Help: "Par exemple 1h, 30m. Au moins 1 minute."},
 	{Key: "scan.match_interval", Group: GroupScan, Label: "Nouvelle corrélation OSV", Kind: Duration, Help: "Sans nouvel inventaire. Au moins 1 minute."},
 

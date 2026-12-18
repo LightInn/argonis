@@ -595,34 +595,74 @@ table.findings td { min-height: 56px; }
 .card-head .pill { margin: 0; }
 [data-theme="light"] .hero { margin-bottom: 24px; }
 
-/* ---- Mode sobre (réglage « display.sober » ou ⌘K « Mode sobre ») : ni paysage, ni animation,
-   ni graphique décoratif, ni effet de verre. Les chiffres, tableaux et textes restent ; chaque
-   graphique informatif est remplacé par sa phrase (.sober-alt, écrite par atlas.js). */
-[data-sober="1"] *, [data-sober="1"] *::before, [data-sober="1"] *::after { animation: none !important; transition: none !important; }
-[data-sober="1"] .scene, [data-sober="1"] .deco, [data-sober="1"] canvas[data-meta], [data-sober="1"] .bar-pad, [data-sober="1"] .legend { display: none !important; }
-[data-sober="1"] .prog progress { opacity: 1; }
-[data-sober="1"] .lively { display: none; }
-[data-sober="1"] .ring-wrap { grid-template-columns: 1fr; }
+/* ---- Mode sobre (réglage « display.sober » ou ⌘K « Mode sobre ») : brutaliste. Une police
+   (la Mono), deux valeurs (l'encre et le papier) et une seule couleur, le rouge des critiques.
+   Ni paysage, ni graphique, ni carte, ni coin arrondi, ni ombre, ni verre : des filets pleins,
+   de la grande typographie, une colonne alignée à gauche. Chaque graphique informatif est
+   remplacé par sa phrase (.sober-alt, écrite par atlas.js). */
+[data-sober="1"] { --ink: var(--tx); --paper: #000; --rule: var(--tx); --dim: var(--t3); }
+[data-sober="1"][data-theme="light"] { --paper: #FFF; }
+[data-sober="1"] *, [data-sober="1"] *::before, [data-sober="1"] *::after {
+  animation: none !important; transition: none !important; border-radius: 0 !important; box-shadow: none !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important; text-shadow: none !important; }
+[data-sober="1"] body { background: var(--paper); color: var(--ink); font-family: var(--mono); font-size: 14px; }
+[data-sober="1"] h1, [data-sober="1"] h2, [data-sober="1"] h3, [data-sober="1"] b, [data-sober="1"] strong { font-family: var(--mono); }
+[data-sober="1"] .scene, [data-sober="1"] .deco, [data-sober="1"] canvas[data-meta], [data-sober="1"] .bar-pad, [data-sober="1"] .legend,
+[data-sober="1"] .lively, [data-sober="1"] .hero-meta, [data-sober="1"] .icon, [data-sober="1"] .dock svg, [data-sober="1"] .btn svg,
+[data-sober="1"] .tally li::before, [data-sober="1"] .dock .logo, [data-sober="1"] .dock .sep { display: none !important; }
+[data-sober="1"] main { max-width: 1080px; margin: 0; padding: 96px 48px 64px; }
+[data-sober="1"] .hero { display: block; min-height: 0; margin: 0 0 48px; padding: 0; }
+[data-sober="1"] .hero h1 { margin: 0; font: 700 64px/1 var(--mono); letter-spacing: -.04em; max-width: none; text-wrap: wrap; }
+[data-sober="1"] .hero h1.mono { font-size: 48px; }
+[data-sober="1"] .hero h1 em { color: var(--crit); }
+[data-sober="1"] .hero-sub { margin: 16px 0 0; font-size: 14px; color: var(--ink); max-width: 72ch; }
+[data-sober="1"] .hero-actions { margin-top: 24px; justify-content: flex-start; }
+/* Les cartes ne sont plus que des sections : un filet plein au-dessus, rien d'autre. */
+[data-sober="1"] .card, [data-sober="1"] .action, [data-sober="1"] .kpi, [data-sober="1"] .count, [data-sober="1"] .prio-card,
+[data-sober="1"] .list-card, [data-sober="1"] .panel, [data-sober="1"] .updatebox, [data-sober="1"] .empty, [data-sober="1"] .machine,
+[data-sober="1"] .alert, [data-sober="1"] .notice {
+  background: transparent !important; border: 0; border-top: 2px solid var(--rule); padding: 16px 0 24px; margin: 0; transform: none !important; }
+[data-sober="1"] .board { display: block; }
+[data-sober="1"] .board > * + * { margin-top: 0; }
+[data-sober="1"] .card-head { padding: 0 0 12px; }
+[data-sober="1"] .card-head h2, [data-sober="1"] h2.section { font: 700 13px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .06em; }
+[data-sober="1"] h2.section { margin: 48px 0 0; padding-top: 16px; border-top: 2px solid var(--rule); }
+[data-sober="1"] .cap, [data-sober="1"] .muted, [data-sober="1"] .small, [data-sober="1"] .summary { color: var(--dim); }
+/* Gravités : le mot et le chiffre ; seule la critique garde sa couleur. */
+[data-sober="1"] .t-haute, [data-sober="1"] .t-moy, [data-sober="1"] .t-basse, [data-sober="1"] .exposed, [data-sober="1"] .ok-text, [data-sober="1"] .fix { color: var(--ink) !important; --c: var(--ink); }
+[data-sober="1"] .tally li { grid-template-columns: 1fr auto; border-bottom: 1px solid var(--rule); }
+[data-sober="1"] .ring-wrap { display: block; }
+/* Boutons : un rectangle d'encre, inversé au survol. */
+[data-sober="1"] .btn, [data-sober="1"] button.plain, [data-sober="1"] .chip, [data-sober="1"] .tag, [data-sober="1"] .pill, [data-sober="1"] .step, [data-sober="1"] .toc a {
+  background: transparent !important; color: var(--ink) !important; border: 1px solid var(--ink); font-family: var(--mono); }
+[data-sober="1"] .btn:hover, [data-sober="1"] button.plain:hover, [data-sober="1"] .toc a:hover { background: var(--ink) !important; color: var(--paper) !important; }
+[data-sober="1"] .btn.lantern { border-width: 2px; font-weight: 700; }
+[data-sober="1"] a { color: var(--ink); text-decoration: underline; text-decoration-color: currentColor; text-underline-offset: 3px; }
+[data-sober="1"] input, [data-sober="1"] select, [data-sober="1"] textarea { background: transparent; border: 1px solid var(--ink); font-family: var(--mono); }
+[data-sober="1"] table { border-collapse: collapse; }
+[data-sober="1"] th { font: 700 12px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--ink); border-bottom: 2px solid var(--rule); }
+[data-sober="1"] td { border-bottom: 1px solid var(--dim); }
 [data-sober="1"] .sober-table { position: static !important; width: 100%; height: auto; overflow: visible; clip: auto; white-space: normal; }
-[data-sober="1"] .sober-alt { margin: 4px 0 0; font-size: 14px; line-height: 21px; color: var(--t2); }
-[data-sober="1"] main { padding-top: 64px; padding-bottom: 48px; }
-[data-sober="1"] .hero { min-height: 0; margin-bottom: 24px; padding-top: 24px; }
-[data-sober="1"] .hero h1 { margin-top: 12px; font-size: 30px; line-height: 36px; letter-spacing: -.02em; max-width: none; }
-[data-sober="1"] .hero h1.mono { font-size: 26px; line-height: 32px; }
-[data-sober="1"] .hero h1 em { color: inherit; }
-[data-sober="1"] .board { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
-[data-sober="1"] .board > * { grid-column: auto !important; }
-[data-sober="1"] [data-magnet] { transform: none !important; }
-[data-sober="1"] dialog::backdrop { background: rgba(5, 7, 13, .5); }
-[data-sober="1"] .dock { top: 0; bottom: auto; left: 0; right: 0; transform: none; width: auto; max-width: none; height: 52px; padding: 0 24px; gap: 4px; border-radius: 0;
-  background: var(--s1); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: inset 0 -1px 0 var(--line); justify-content: flex-start; }
-[data-sober="1"] .dock a, [data-sober="1"] .dock button { height: 36px; border-radius: 6px; padding: 0 10px; }
-[data-sober="1"] .dock a[aria-current="page"] { background: transparent; color: var(--tx); box-shadow: inset 0 -2px 0 var(--tx); border-radius: 0; height: 52px; }
-[data-sober="1"] .dock .sep:last-of-type { margin-left: auto; background: transparent; }
+[data-sober="1"] .sober-alt { margin: 0; font-size: 18px; line-height: 26px; color: var(--ink); max-width: 60ch; }
+[data-sober="1"] .prog progress { opacity: 1; }
+[data-sober="1"] dialog, [data-sober="1"] .drawer, [data-sober="1"] .palette { background: var(--paper); border: 2px solid var(--ink); }
+[data-sober="1"] dialog::backdrop { background: var(--veil); }
+/* Navigation : une ligne de mots en haut, la page courante soulignée. */
+[data-sober="1"] .dock { top: 0; bottom: auto; left: 0; right: 0; transform: none; width: auto; max-width: none; height: 56px; padding: 0 48px; gap: 24px;
+  background: var(--paper); border-bottom: 2px solid var(--rule); justify-content: flex-start; }
+[data-sober="1"] .dock a, [data-sober="1"] .dock button { height: 56px; padding: 0; background: transparent !important; color: var(--dim);
+  font: 400 13px/1 var(--mono); text-transform: uppercase; letter-spacing: .06em; text-decoration: none; }
+[data-sober="1"] .dock a:hover, [data-sober="1"] .dock button:hover { color: var(--ink); }
+[data-sober="1"] .dock a[aria-current="page"] { color: var(--ink); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 8px; }
+[data-sober="1"] .dock .icon-only::after { content: "Réglages"; }
+[data-sober="1"] .dock [data-palette]::after { content: "Chercher"; }
+[data-sober="1"] .dock .kbd { display: none; }
+[data-sober="1"] .dock [data-palette] { margin-left: auto; }
+[data-sober="1"] .dock .badge { position: static; display: inline-block; margin-left: 6px; background: var(--crit); }
 @media (max-width: 760px) {
-  [data-sober="1"] main { padding-top: 0; padding-bottom: 88px; }
-  [data-sober="1"] .dock { top: auto; bottom: 0; height: 64px; padding: 0 4px; justify-content: space-around; box-shadow: inset 0 1px 0 var(--line); }
-  [data-sober="1"] .dock a, [data-sober="1"] .dock button { height: 56px; }
-  [data-sober="1"] .dock a[aria-current="page"] { height: 56px; box-shadow: inset 0 2px 0 var(--tx); }
-  [data-sober="1"] .hero h1 { font-size: 26px; line-height: 32px; }
+  [data-sober="1"] main { padding: 32px 20px 88px; }
+  [data-sober="1"] .hero h1 { font-size: 40px; }
+  [data-sober="1"] .dock { top: auto; bottom: 0; height: 56px; padding: 0 20px; gap: 0; justify-content: space-between; border-bottom: 0; border-top: 2px solid var(--rule); }
+  [data-sober="1"] .dock .m-only { display: inline-flex; }
+  [data-sober="1"] .dock a[aria-current="page"] { text-underline-offset: 6px; }
 }

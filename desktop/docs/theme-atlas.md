@@ -1,7 +1,7 @@
 # Thème Atlas (sombre)
 
 Le thème d'Argonis Desktop. La référence commune à toutes les interfaces d'Argonis (dashboard
-web, desktop) est la bible de design, `design.md` à la racine du dépôt : ce document en dit
+web, desktop) est la bible de design, `docs/design/atlas.md` : ce document en dit
 l'application dans egui, jeton par jeton. En cas d'écart, la bible l'emporte.
 
 Il remplace la céramique et la gelée de la version précédente.

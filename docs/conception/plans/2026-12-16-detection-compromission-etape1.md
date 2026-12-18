@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27, SQLite (`modernc.org/sqlite`), `net/http` sur socket Unix pour Incus, html/template + htmx. Aucune nouvelle dépendance.
 
-**Spec:** `docs/superpowers/specs/2026-12-16-detection-compromission-design.md` (l'étape 2, contrôles lourds de l'hôte, aura son plan).
+**Spec:** `docs/conception/specs/2026-12-16-detection-compromission-design.md` (l'étape 2, contrôles lourds de l'hôte, aura son plan).
 
 ## Global Constraints
 
@@ -359,7 +359,7 @@ git commit -m "API et MCP : état des contrôles d'intrusion, validation de la r
 ### Task 12: Documentation et vérification complète
 
 **Files:**
-- Modify: `README.md` (ligne du tableau « Ce qu'il fait », nouvelle section « Détecter une intrusion »), `docs/superpowers/specs/2026-12-16-detection-compromission-design.md` (statut)
+- Modify: `README.md` (ligne du tableau « Ce qu'il fait », nouvelle section « Détecter une intrusion »), `docs/conception/specs/2026-12-16-detection-compromission-design.md` (statut)
 
 - [ ] **Step 1: Documenter** dans le README : ce que les contrôles regardent (la liste de la conception, étape 1) ; le budget de performance et comment le régler (`intrusion.interval`, `intrusion.hour`, `intrusion.alert_min`) ; le déroulement du **premier passage** (référence à valider, règles absolues actives) ; la différence entre signal « changé depuis la référence » et règle absolue ; « contrôle impossible » ; **« Ce que ce contrôle ne voit pas »** (un attaquant root peut falsifier les fichiers d'une machine qu'il contrôle ; pas de processus ni d'intégrité des binaires avant l'étape 2 ; pas de contrôle dans les conteneurs : Falco et CrowdSec) ; la sobriété (un à la fois, basse priorité, heure creuse, passage mesuré dans la page).
 - [ ] **Step 2: Vérifier toute la suite**

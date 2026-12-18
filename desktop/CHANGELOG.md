@@ -7,7 +7,7 @@
 - **Navigation :** un dock en verre en bas de la fenêtre, avec les onglets, la recherche (Ctrl K) et les réglages.
 
 ### Changed
-- **Apparence :** les couleurs suivent la bible de design Atlas (`design.md`), en nuit : fond plus profond, bleu d'action plus clair, gravités recalées ; les cases de la carte prennent une rampe éteinte, le rouge critique y reste la seule couleur vive.
+- **Apparence :** les couleurs suivent la bible de design Atlas (`docs/design/atlas.md`), en nuit : fond plus profond, bleu d'action plus clair, gravités recalées ; les cases de la carte prennent une rampe éteinte, le rouge critique y reste la seule couleur vive.
 - **Vue d'ensemble :** le paysage est redessiné au grain de 1 px. Le ciel suit l'heure locale, une lanterne tramée par faille critique ouverte (24 au plus), des lucioles pendant une collecte, de la brume quand une machine se tait. Son infobulle dit ce qu'il montre.
 
 ### Fixed

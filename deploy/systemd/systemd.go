@@ -1,6 +1,6 @@
-// Package deploy embarque les unités systemd et les fichiers de configuration par
+// Package systemd embarque les unités systemd et les fichiers de configuration par
 // défaut, pour que "argonis setup" installe tout depuis le seul binaire.
-package deploy
+package systemd
 
 import "embed"
 

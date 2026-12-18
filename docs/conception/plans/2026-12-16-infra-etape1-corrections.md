@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27, `go-containerregistry` v0.21.7 (dont `pkg/registry` pour un registre en mémoire dans les tests), SQLite.
 
-**Spec:** `docs/superpowers/specs/2026-12-16-infra-incus-k3s-design.md` (étape 1, points 1 à 4). Les étapes 2 (lecture du repo infra), 3 (ouverture de PR) et les commandes `cli.sh` du repo `infra` auront chacune leur plan : elles ne dépendent pas de celui-ci pour être écrites.
+**Spec:** `docs/conception/specs/2026-12-16-infra-incus-k3s-design.md` (étape 1, points 1 à 4). Les étapes 2 (lecture du repo infra), 3 (ouverture de PR) et les commandes `cli.sh` du repo `infra` auront chacune leur plan : elles ne dépendent pas de celui-ci pour être écrites.
 
 ## Global Constraints
 

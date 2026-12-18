@@ -20,7 +20,7 @@
 
 Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte, conteneurs Docker, pods Kubernetes), le rapproche d'[OSV.dev](https://osv.dev) et vous dit **quelles failles comptent**, sur quelle application, et si un correctif existe. Pas de base à installer, pas de compte externe : seuls les noms et versions de paquets quittent la machine.
 
-![Constats triés par priorité](docs/priorite.png)
+![Constats triés par priorité](docs/images/priorite.png)
 
 ## Ce qu'il fait
 
@@ -56,6 +56,8 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 
 - [API de l'application desktop](docs/api.md) : appairage, lecture, réglages
 - [Application desktop](desktop/README.md) et [sa publication](desktop/docs/RELEASING.md)
+- [Bible de design Atlas](docs/design/atlas.md) : couleurs, écrans et pré, pour le dashboard comme pour le desktop
+- [Notes de conception](docs/conception/) : specs et plans des grandes fonctionnalités
 - [CLAUDE.md](CLAUDE.md) : architecture et conventions, pour qui contribue
 
 ## Fonctionnement
@@ -133,7 +135,7 @@ curl -fsSL https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | 
 
 Le script télécharge la dernière release, vérifie sa somme SHA-256, installe `/usr/local/bin/argonis`, puis lance l'**assistant** : des questions à choix, aux flèches, sans option à retenir.
 
-![Assistant d'installation](docs/assistant.png)
+![Assistant d'installation](docs/images/assistant.png)
 
 - **Rôle** : principal (première machine : base, dashboard, collecteur) ou secondaire (rejoindre un principal avec un jeton).
 - **Nom** de la machine, pré-rempli avec le nom d'hôte.
@@ -305,7 +307,7 @@ Directe ou indirecte : l'inventaire lit les manifestes et lockfiles (`package.js
 
 ## Priorisation et alertes
 
-![Constats triés par priorité](docs/priorite.png)
+![Constats triés par priorité](docs/images/priorite.png)
 
 Les constats sont triés par **priorité** (0 à 100) :
 
@@ -345,7 +347,7 @@ L'onglet **Paramètres** regroupe : **Alertes** (destinations, seuil, adresse de
 
 ## Suivre les failles
 
-![Suivi d'une faille](docs/suivi.png)
+![Suivi d'une faille](docs/images/suivi.png)
 
 Dans la colonne **Suivi** de chaque faille, « suivre… » ouvre un petit formulaire :
 
@@ -458,7 +460,12 @@ internal/secondary/   mode secondaire
 internal/remote/      API de l'application desktop (appairage, défi age, lecture)
 internal/collector/   orchestration et planification
 internal/web/         dashboard (gabarits, htmx embarqué)
-deploy/               services systemd, configuration, script d'installation
+deploy/systemd/       unités systemd et .env par défaut (embarqués dans le binaire)
+deploy/install.sh     installation depuis l'archive de release
+deploy/{helm,flux,terraform,ansible}/   autres modes de déploiement
+desktop/              application de bureau (workspace Rust)
+docs/                 API, bible de design, notes de conception, captures
+install.sh            installation en une ligne (URL publiée : reste à la racine)
 ```
 
 

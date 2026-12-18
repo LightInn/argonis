@@ -8,7 +8,7 @@
 
 **Stack :** Go, SQLite (`internal/store`), `gopkg.in/yaml.v3` (déjà utilisé), `httptest` pour GitHub. Aucune dépendance nouvelle.
 
-**Spec :** `docs/superpowers/specs/2026-12-16-connecteur-depots-design.md` (section « Décisions de l'utilisateur » comprise).
+**Spec :** `docs/conception/specs/2026-12-16-connecteur-depots-design.md` (section « Décisions de l'utilisateur » comprise).
 
 ## Contraintes globales
 
@@ -180,7 +180,7 @@ Règles, dans l'ordre : (1) déploiement Flux Helm : `Dep.Owner` = `Deploy.Relea
 
 ### Tâche 11 : documentation et vérification de bout en bout
 
-**Fichiers :** `README.md`, `docs/api.md`, `docs/superpowers/specs/…-design.md` (statut).
+**Fichiers :** `README.md`, `docs/api.md`, `docs/conception/specs/…-design.md` (statut).
 
 - [ ] **README** : section « Connecter vos dépôts » (jeton en lecture seule : droits contenus et pull requests ; lignes `nom=url@branche` et `github:org/*` ; `repo_map` ; ce que montre l'action : fichier, ligne, PR ; PR fusionnées 48 h ; limites : GitHub seulement, un seul jeton de lecture ; exemple pour `infra`, `calebasse` et `fluxcd-calebasse`).
 - [ ] **Test de bout en bout** : `TestEndToEndInfisicalAction` (faux GitHub + clone local d'un dépôt de test reproduisant `helmrelease.yaml` d'Infisical + faux déploiement Flux : l'action finale dit « Fusionner la PR #457 », sans commande).

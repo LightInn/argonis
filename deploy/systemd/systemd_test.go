@@ -1,4 +1,4 @@
-package deploy
+package systemd
 
 import (
 	"strconv"

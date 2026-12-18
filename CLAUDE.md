@@ -34,6 +34,10 @@ Flux de données : `inventory` (SCALIBR) → `report` (format d'échange) → `s
 
 **API desktop** (`internal/remote`) : listener TLS séparé, appairage par défi `age`, sessions Bearer. Les champs de réponse sont additifs uniquement ; tout changement de contrat se documente dans `docs/api.md`.
 
+## Arborescence
+
+Go à la racine (`go.mod`, `cmd/`, `internal/`), desktop Rust dans `desktop/`, déploiement dans `deploy/` (`deploy/systemd/` est un paquet Go : ses unités et `.env` sont embarqués par `go:embed`), documentation dans `docs/` (`api.md`, `design/atlas.md` la bible de design, `conception/` les specs et plans, `images/`). `install.sh` reste à la racine : son URL raw est publiée. Ne rien ajouter d'autre à la racine.
+
 ## Conventions du dépôt
 
 - Les alertes ont le format `ARGONIS [score/10] #TAG - projet` / résumé / `lien (statut)` ; le test `TestAlertFormat` le verrouille.

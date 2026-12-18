@@ -1,4 +1,4 @@
-// Atlas Nuit (design.md, à la racine du dépôt) : la matière du dashboard.
+// Atlas Nuit (docs/design/atlas.md) : la matière du dashboard.
 //
 // Tout l'écran partage une grille unique, GRAIN = 1 px CSS : chaque dessin est calculé à la
 // taille CSS de son canvas, un pixel de trame par pixel CSS, puis agrandi au plus proche sur

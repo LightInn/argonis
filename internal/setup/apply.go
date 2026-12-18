@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/LightInn/argonis/deploy"
+	"github.com/LightInn/argonis/deploy/systemd"
 )
 
 // Rôles possibles d'une machine.
@@ -273,7 +273,7 @@ func (s Sys) writeEnv(f envFile, keep bool) error {
 	if exists && keep {
 		return nil
 	}
-	tpl, err := fs.ReadFile(deploy.Files, f.name)
+	tpl, err := fs.ReadFile(systemd.Files, f.name)
 	if err != nil {
 		return err
 	}
@@ -346,7 +346,7 @@ func (s Sys) installUnits(units ...string) error {
 		return err
 	}
 	for _, u := range units {
-		b, err := fs.ReadFile(deploy.Files, u)
+		b, err := fs.ReadFile(systemd.Files, u)
 		if err != nil {
 			return err
 		}

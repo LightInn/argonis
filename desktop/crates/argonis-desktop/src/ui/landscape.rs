@@ -1,4 +1,4 @@
-//! Le pré de nuit d'Atlas (design.md, « Fonds et paysages en pixel art »), en bandeau.
+//! Le pré de nuit d'Atlas (docs/design/atlas.md, « Fonds et paysages en pixel art »), en bandeau.
 //!
 //! Grammaire : un élément, un sens. Le ciel dit l'heure (palettes crépuscule, nuit, aube),
 //! chaque lanterne une faille critique ouverte (24 au plus), les lucioles une collecte en

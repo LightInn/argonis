@@ -143,7 +143,7 @@ pub const DOCK: Color32 = Color32::from_rgba_premultiplied(15, 19, 31, 214);
 pub const DOCK_LINE: Color32 = Color32::from_rgb(0x2a, 0x32, 0x46);
 /// L'onglet actif du dock : un aplat clair, le texte en nuit
 pub const DOCK_ON: Color32 = Color32::from_rgb(0xe8, 0xea, 0xf0);
-/// Bouton principal clair et bouton lanterne (design.md, Boutons)
+/// Bouton principal clair et bouton lanterne (docs/design/atlas.md, Boutons)
 pub const BTN_LIGHT: Color32 = Color32::from_rgb(0xe8, 0xea, 0xf0);
 pub const ON_BTN_LIGHT: Color32 = Color32::from_rgb(0x0b, 0x0e, 0x14);
 pub const ON_LANTERN: Color32 = Color32::from_rgb(0x1a, 0x16, 0x08);

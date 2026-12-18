@@ -84,7 +84,7 @@ fn tab_icon(p: Page) -> Icon {
     }
 }
 
-/// Le dock en verre (design.md, Navigation) : posé en bas, au centre, la seule surface avec une
+/// Le dock en verre (docs/design/atlas.md, Navigation) : posé en bas, au centre, la seule surface avec une
 /// ombre. L'onglet actif est un aplat clair, texte en nuit ; à droite, la recherche et les
 /// réglages. Le mode sobre le remplace par les onglets plats de la barre du haut.
 fn dock(app: &mut App, ctx: &egui::Context) {

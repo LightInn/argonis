@@ -168,7 +168,7 @@ fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
 }
 
 /// Le bandeau du pré : une lanterne par faille critique ouverte, des lucioles pendant une
-/// collecte, la brume quand une machine se tait (design.md, grammaire du pré).
+/// collecte, la brume quand une machine se tait (docs/design/atlas.md, grammaire du pré).
 fn band(ui: &mut egui::Ui, s: &Summary) {
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 132.0), Sense::hover());

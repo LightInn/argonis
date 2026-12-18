@@ -87,22 +87,13 @@ func TestPatchesPrimeTransitionOnce(t *testing.T) {
 
 	e.vuln("GHSA-axios", "axios", 9.8, true, "1.0.1")
 	e.must(WatchPatches(ctx, e.st, e.n, true, now.Add(time.Hour)))
-	if len(e.bodies) != 1 {
-		t.Fatalf("transition : %d envoi(s)", len(e.bodies))
+	if len(e.bodies) != 0 {
+		t.Fatalf("la veille des correctifs ne pousse plus de message (Run s'en charge quand c'est à faire maintenant) : %d envoi(s)", len(e.bodies))
 	}
-	c := e.content()
-	lines := strings.Split(c, "\n")
-	if lines[0] != "ARGONIS [!] #PATCH - api" || !strings.Contains(lines[1], "axios") || !strings.Contains(lines[1], "1.0.1") ||
-		!strings.Contains(lines[2], "https://argonis.exemple.org/") {
-		t.Errorf("format : %q", c)
-	}
-
 	e.must(WatchPatches(ctx, e.st, e.n, true, now.Add(2*time.Hour)))
-	if len(e.bodies) != 1 {
-		t.Errorf("ré-alerte : %d envoi(s)", len(e.bodies))
-	}
 	log, err := e.st.PatchLog(ctx, now)
-	if err != nil || len(log) != 1 || log[0].Kind != "vuln" || log[0].Subject != "api" {
+	if err != nil || len(log) != 1 || log[0].Kind != "vuln" || log[0].Subject != "api" ||
+		!strings.Contains(log[0].Summary, "axios") || !strings.Contains(log[0].Summary, "1.0.1") {
 		t.Errorf("journal : %+v %v", log, err)
 	}
 }
@@ -153,8 +144,8 @@ func TestPatchesWithoutNotifier(t *testing.T) {
 	}
 }
 
-// Une nouvelle version d'une image ou d'un chart : une alerte, une seule fois ; l'amorçage
-// est silencieux ; une autre version plus récente déclenche une nouvelle alerte.
+// Une nouvelle version d'une image ou d'un chart va au journal et à la page des mises à jour,
+// une seule fois, sans message ; l'amorçage est silencieux.
 func TestPatchesNewVersion(t *testing.T) {
 	ctx := context.Background()
 	e := newPatchEnv(t)
@@ -175,17 +166,17 @@ func TestPatchesNewVersion(t *testing.T) {
 	e.must(e.st.ReplaceBumps(ctx, "conteneurs", []store.Bump{bump("3.3.0"), floating}))
 	e.must(e.st.ReplaceBumps(ctx, "infra", []store.Bump{action}))
 	e.must(WatchPatches(ctx, e.st, e.n, true, now))
-	if len(e.bodies) != 1 {
-		t.Fatalf("nouvelle version : %d envoi(s) (flottante et action ne comptent pas)", len(e.bodies))
+	if len(e.bodies) != 0 {
+		t.Fatalf("une nouvelle version n'est jamais poussée (ce n'est pas une urgence) : %d envoi(s)", len(e.bodies))
 	}
-	lines := strings.Split(e.content(), "\n")
-	if lines[0] != "ARGONIS [!] #PATCH - traefik" || !strings.Contains(lines[1], "3.1.0") || !strings.Contains(lines[1], "3.3.0") ||
-		!strings.Contains(lines[2], "(version publiée)") {
-		t.Errorf("format : %q", e.content())
+	log, err := e.st.PatchLog(ctx, now.Add(-time.Hour))
+	if err != nil || len(log) != 1 || log[0].Kind != "version" || log[0].Subject != "traefik" ||
+		!strings.Contains(log[0].Summary, "3.1.0") || !strings.Contains(log[0].Summary, "3.3.0") {
+		t.Errorf("journal : %+v %v (flottante et action ne comptent pas)", log, err)
 	}
 	e.must(WatchPatches(ctx, e.st, e.n, true, now))
-	if len(e.bodies) != 1 {
-		t.Errorf("ré-alerte : %d envoi(s)", len(e.bodies))
+	if log, _ := e.st.PatchLog(ctx, now.Add(-time.Hour)); len(log) != 1 {
+		t.Errorf("journal dupliqué : %+v", log)
 	}
 }
 

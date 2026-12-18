@@ -325,9 +325,10 @@ type Notifier struct {
 	Store  *store.Store
 	Sender *Sender
 	Hooks  []Hook
-	Min    string // niveau minimal (store.PriorityUrgent par défaut)
-	Link   string // adresse du dashboard
-	Patch  bool   // signaler les correctifs devenus disponibles (voir WatchPatches)
+	Min    string           // niveau minimal (store.PriorityUrgent par défaut)
+	Link   string           // adresse du dashboard
+	Patch  bool             // signaler les correctifs devenus disponibles (voir WatchPatches)
+	Now    func() time.Time // horloge (time.Now par défaut), réglable pour les tests
 }
 
 // LinkFor renvoie l'adresse de la fiche : celle du dashboard si elle est connue, sinon osv.dev.
@@ -380,12 +381,28 @@ func projects(ts []string) string {
 	return strings.Join(ts[:2], ", ") + fmt.Sprintf(" +%d", len(ts)-2)
 }
 
-// Actionable : il y a quelque chose à faire maintenant. Une version corrigée est publiée,
-// ou la faille est exploitée en vrai sur une cible joignable (réduire l'exposition en
-// attendant). Sinon l'alerte attend : elle partira quand le correctif sortira, puisque le
-// constat n'aura pas encore été signalé.
+// Actionable : il y a quelque chose à faire MAINTENANT. La faille est exploitée en vrai, ou
+// la cible est joignable de l'extérieur, et un correctif est publié (ou, faute de correctif,
+// elle est exploitée sur une cible joignable : réduire l'exposition en attendant). Une faille
+// grave mais ni exploitée ni exposée peut attendre la maintenance : le dashboard la montre,
+// aucun message ne part. Dès que l'une des deux conditions se réalise, elle alerte.
 func Actionable(f store.Finding) bool {
-	return f.Fixed != "" || (f.KEV && f.Exposed)
+	return (f.Fixed != "" && (f.KEV || f.Exposed)) || (f.KEV && f.Exposed)
+}
+
+// Critical : on ne peut pas faire attendre. Exploitée en vrai ET exposée : elle passe même si
+// un message est déjà parti aujourd'hui.
+func Critical(f store.Finding) bool { return f.KEV && f.Exposed }
+
+// DigestEvery sépare deux messages d'une même destination, sauf pour Critical : le reste est
+// regroupé dans le message suivant, rien n'est perdu.
+const DigestEvery = 24 * time.Hour
+
+func (n *Notifier) now() time.Time {
+	if n.Now != nil {
+		return n.Now()
+	}
+	return time.Now()
 }
 
 // Run envoie, pour chaque destination, les failles pas encore signalées sur lesquelles on
@@ -411,6 +428,13 @@ func (n *Notifier) Run(ctx context.Context) error {
 		}
 		if len(fresh) == 0 {
 			continue
+		}
+		if !slices.ContainsFunc(fresh, Critical) {
+			if last, ok, err := n.Store.LastNotified(ctx, h.ID()); err != nil {
+				return err
+			} else if ok && n.now().Sub(last) < DigestEvery {
+				continue // retenu : il partira, avec les autres, dans le prochain message
+			}
 		}
 		items := n.Items(ctx, fresh)
 		a := Alert{Items: items, Link: n.Link}

@@ -272,19 +272,33 @@ func notifKey(f Finding) []any {
 func (s *Store) Unnotified(ctx context.Context, hook string, fs []Finding) ([]Finding, error) {
 	var out []Finding
 	for _, f := range fs {
-		var rank int
-		err := s.db.QueryRowContext(ctx, `SELECT rank FROM notifications WHERE hook=? AND target_id=? AND vuln_id=? AND package=?`,
-			append([]any{hook}, notifKey(f)...)...).Scan(&rank)
-		switch {
-		case err == sql.ErrNoRows:
-			out = append(out, f)
-		case err != nil:
+		// Par faille et non par cible : un nouvel environnement (slot, pod, réplique) qui porte
+		// une faille déjà signalée ne la signale pas de nouveau. Seul un niveau plus haut le fait.
+		var rank sql.NullInt64
+		if err := s.db.QueryRowContext(ctx, `SELECT MAX(rank) FROM notifications WHERE hook=? AND vuln_id=?`, hook, f.VulnID).Scan(&rank); err != nil {
 			return nil, err
-		case rank < levelRank(f.Level()):
+		}
+		if !rank.Valid || int(rank.Int64) < levelRank(f.Level()) {
 			out = append(out, f)
 		}
 	}
 	return out, nil
+}
+
+// LastNotified donne la date du dernier envoi à cette destination.
+func (s *Store) LastNotified(ctx context.Context, hook string) (time.Time, bool, error) {
+	var ts sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(sent_at) FROM notifications WHERE hook=?`, hook).Scan(&ts); err != nil {
+		return time.Time{}, false, err
+	}
+	if !ts.Valid {
+		return time.Time{}, false, nil
+	}
+	t, err := time.Parse(time.RFC3339, ts.String)
+	if err != nil {
+		return time.Time{}, false, nil
+	}
+	return t, true, nil
 }
 
 // MarkNotified note les constats signalés à cette destination.

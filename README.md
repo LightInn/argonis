@@ -31,7 +31,7 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 | **Plan d'action** | La vue d'ensemble dit quoi faire, pas combien de failles il y a : chaque faille corrigeable est rangée sous le geste qui la corrige (mettre à jour une image, reconstruire sur une base à jour, monter une dépendance directe, rafraîchir les dépendances indirectes, recompiler avec un Go plus récent), avec le gain (avant → après), la commande et les liens Coolify et dépôt. |
 | **Priorité** | Score de 0 à 100 : gravité, exploitation réelle ([KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)), probabilité d'exploitation ([EPSS](https://www.first.org/epss/)), exposition. |
 | **Pertinence** | Le bruit (outil de build, fonctionnalité inutilisée, paquet Go non lié) est masqué **avec sa raison**, jamais supprimé. |
-| **Alertes** | Discord, Slack, ntfy ou webhook JSON : `ARGONIS [9.8/10] #RCE - projet`, un message par faille. |
+| **Alertes** | Discord, Slack, ntfy ou webhook JSON : `ARGONIS [9.8/10] #RCE - projet`, au plus un message par jour, seulement pour ce qu'on peut faire maintenant. |
 | **Coolify** | Chaque conteneur est rattaché à son application, son projet, son domaine et son dépôt git. |
 | **Cluster** | Un principal et des secondaires à la manière de K3s, pour un cluster réparti sur plusieurs VPS. |
 | **Projets** | Conteneurs et pods regroupés par application : projet Coolify, docker compose, application Kubernetes (Argo CD, Flux, Helm) ou espace de noms ; la plateforme à part. |
@@ -217,7 +217,7 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_DOCKER` | `true` | inventaire des conteneurs |
 | `ARGONIS_WEBHOOKS` | vide | destinations des alertes, séparées par des espaces (`discord:`, `slack:`, `ntfy:`, `json:` facultatifs) — dans `collector.env` |
 | `ARGONIS_NOTIFY_MIN` | `urgent` | seuil des alertes : `urgent`, `haute`, `moyenne` |
-| `ARGONIS_NOTIFY_PATCH` | `true` | alerte `#PATCH` quand une faille suivie devient corrigeable ou qu'une nouvelle version d'une image ou d'un chart est publiée |
+| `ARGONIS_NOTIFY_PATCH` | `true` | obsolète, sans effet : correctifs et nouvelles versions vont au journal et à la page des mises à jour, jamais en message |
 | `ARGONIS_AUTO_UPDATE` | `false` | installer seul les nouvelles versions officielles |
 | `ARGONIS_SOBER` | `false` | mode sobre pour tous : ni paysage, ni animation, ni graphique décoratif |
 | `ARGONIS_DASHBOARD_URL` | vide | lien ajouté aux alertes |
@@ -334,7 +334,9 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)
 - Le lien ouvre la fiche du dashboard (versions touchées, version corrigée, où elle vous touche) ; sans `ARGONIS_DASHBOARD_URL` / adresse du dashboard dans les Paramètres, il pointe vers osv.dev.
 - `(statut)` : `alerte` annoncée sans CVE pour l'instant (avis de sécurité, paquet malveillant), `ouverte` CVE publiée sans correctif, `patchée` un correctif existe.
 
-Une faille n'est signalée qu'une fois par destination, sauf si sa priorité monte d'un niveau (par exemple quand elle entre dans le catalogue KEV). Une destination en panne est réessayée à l'analyse suivante. Le bruit (voir *Pertinence*) n'alerte pas.
+**Peu d'alertes, seulement quand on peut agir maintenant.** Un message ne part que si la faille est pertinente, au-dessus du seuil, **et** qu'elle est exploitée en vrai (KEV) ou exposée, **avec** un correctif publié (ou, sans correctif, exploitée sur une cible exposée). Une faille grave mais ni exploitée ni exposée attend la maintenance : elle est dans le dashboard, pas dans votre poche. Au plus **un message par jour** et par destination : le reste est regroupé dans le suivant, sauf une faille exploitée **et** exposée, qui part tout de suite. Les nouvelles versions d'images et de charts ne déclenchent jamais de message (page *Mises à jour*).
+
+Une faille n'est signalée qu'une fois par destination, **même si elle apparaît sur une autre cible** (nouvel environnement, pod de plus), sauf si sa priorité monte d'un niveau (par exemple quand elle entre dans le catalogue KEV). Une destination en panne est réessayée à l'analyse suivante. Le bruit (voir *Pertinence*) n'alerte pas.
 
 ### Paramètres modifiables depuis le dashboard et l'application
 

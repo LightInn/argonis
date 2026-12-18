@@ -78,8 +78,8 @@ var Fields = []Field{
 		Help: "Une adresse par ligne : Discord, Slack, ntfy ou JSON. Préfixe facultatif discord: slack: ntfy: json:. Les adresses contiennent un secret : elles ne sont jamais réaffichées."},
 	{Key: "alerts.min", Group: GroupAlerts, Label: "Seuil d'alerte", Kind: Select, Options: []string{"urgent", "haute", "moyenne"},
 		Help: "Niveau de priorité minimal pour qu'une faille déclenche une alerte."},
-	{Key: "alerts.patch", Group: GroupAlerts, Label: "Alerter quand un correctif sort", Kind: Bool,
-		Help: "Message #PATCH quand une faille suivie devient corrigeable, ou qu'une nouvelle version d'une image ou d'un chart est publiée."},
+	{Key: "alerts.patch", Group: GroupAlerts, Label: "Alerter quand un correctif sort (obsolète)", Kind: Bool,
+		Help: "Sans effet : les correctifs et les nouvelles versions vont au journal et à la page des mises à jour, jamais en message. Une faille exploitée ou exposée avec un correctif est signalée par le seuil ci-dessus, au plus une fois par jour."},
 	{Key: "alerts.dashboard_url", Group: GroupAlerts, Label: "Adresse du dashboard", Kind: Text,
 		Help: "Base des liens mis dans les alertes (https://argonis.exemple.fr). Sans elle, le lien pointe vers osv.dev."},
 

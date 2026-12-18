@@ -11,9 +11,6 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-// maxPatchEvents borne le nombre d'alertes #PATCH d'un même tour : au-delà, un résumé.
-const maxPatchEvents = 8
-
 // patchQualifies : la faille mérite qu'on la surveille jusqu'au correctif. Priorité au
 // moins haute, ou exploitée (KEV), ou sur une cible exposée.
 func patchQualifies(f store.Finding) bool {
@@ -31,12 +28,10 @@ func patchKey(f store.Finding) string {
 //   - une nouvelle version publiée d'une image ou d'un chart (mises à jour de la base).
 //
 // L'état précédent est gardé dans meta : au premier passage, on mémorise sans rien dire
-// (pas de déluge au démarrage ni après une mise à jour d'Argonis). Les correctifs sont
-// toujours inscrits au journal que le dashboard affiche ; ils ne sont envoyés que si
-// alert est vrai et qu'un notifieur existe. Les alertes sont groupées : une par cible
-// pour les failles, une par composant pour les versions.
-//
-// Une faille que Run signale dans ce même tour n'est pas répétée ici.
+// (pas de déluge au démarrage ni après une mise à jour d'Argonis). Les correctifs vont au
+// journal que le dashboard affiche et à la page des mises à jour, JAMAIS en message : une
+// version publiée n'est pas une urgence. Ce qu'on peut faire maintenant (exploitée ou exposée,
+// avec un correctif) est signalé par Run, dans la limite d'un message par jour.
 func WatchPatches(ctx context.Context, st *store.Store, n *Notifier, alert bool, now time.Time) error {
 	vulnEvents, waiting, err := watchVulns(ctx, st, n, alert)
 	if err != nil {
@@ -45,18 +40,6 @@ func WatchPatches(ctx context.Context, st *store.Store, n *Notifier, alert bool,
 	verEvents, seen, err := watchVersions(ctx, st, n, alert)
 	if err != nil {
 		return err
-	}
-	if alert && n != nil && len(n.Hooks) > 0 {
-		var events []Event
-		for _, e := range append(vulnEvents, verEvents...) {
-			if e.send {
-				events = append(events, e.Event)
-			}
-		}
-		events = capEvents(events, n.Link)
-		if err := n.Broadcast(ctx, events); err != nil {
-			return err // rien n'est noté : réessayé au tour suivant
-		}
 	}
 	var log []store.PatchEvent
 	for _, e := range append(vulnEvents, verEvents...) {
@@ -77,45 +60,6 @@ type patchEvent struct {
 	Event
 	send bool
 	log  store.PatchEvent
-}
-
-// capEvents garde les premiers événements et résume le reste.
-func capEvents(events []Event, link string) []Event {
-	if len(events) <= maxPatchEvents {
-		return events
-	}
-	rest := events[maxPatchEvents-1:]
-	subjects := make([]string, 0, len(rest))
-	for _, e := range rest {
-		subjects = append(subjects, e.Subject)
-	}
-	l := ""
-	if link != "" {
-		l = strings.TrimRight(link, "/") + "/"
-	}
-	more := Event{Tag: "PATCH", Subject: fmt.Sprintf("%d autres", len(rest)), Link: l, Status: "correctifs disponibles",
-		Summary: Short(strings.Join(subjects, ", "), 140)}
-	return append(slices.Clone(events[:maxPatchEvents-1]), more)
-}
-
-// runWillAlert : Run signalera ce constat à au moins une destination dans ce tour.
-func runWillAlert(ctx context.Context, st *store.Store, n *Notifier, f store.Finding) bool {
-	if n == nil {
-		return false
-	}
-	min := n.Min
-	if min == "" {
-		min = store.PriorityUrgent
-	}
-	if f.Priority < store.MinPriority(min) || !Actionable(f) {
-		return false
-	}
-	for _, h := range n.Hooks {
-		if fresh, err := st.Unnotified(ctx, h.ID(), []store.Finding{f}); err == nil && len(fresh) > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 func watchVulns(ctx context.Context, st *store.Store, n *Notifier, alert bool) (events []patchEvent, waiting map[string]bool, err error) {
@@ -162,16 +106,9 @@ func watchVulns(ctx context.Context, st *store.Store, n *Notifier, alert bool) (
 	}
 	for _, g := range groups {
 		sum, ids, kev := summarizeFixes(g.fs)
-		send := true
-		for _, f := range g.fs {
-			if runWillAlert(ctx, st, n, f) {
-				send = false // Run signale déjà ce constat ; le groupe reste au journal
-				break
-			}
-		}
 		events = append(events, patchEvent{
 			Event: Event{Tag: "PATCH", Subject: g.name, Summary: sum, Link: link, Status: "corrigeable", Urgent: g.urgent},
-			send:  send && alert,
+			send:  false, // journal seulement : Run alerte quand c'est à faire maintenant (Actionable)
 			log:   store.PatchEvent{At: time.Now().UTC(), Kind: "vuln", Subject: g.name, Summary: sum, IDs: ids, Urgent: g.urgent || kev > 0},
 		})
 	}
@@ -267,7 +204,7 @@ func watchVersions(ctx context.Context, st *store.Store, n *Notifier, alert bool
 		}
 		events = append(events, patchEvent{
 			Event: Event{Tag: "PATCH", Subject: b.Name, Summary: sum, Link: l, Status: "version publiée"},
-			send:  alert,
+			send:  false, // jamais poussée : une version publiée n'est pas une urgence (page des mises à jour)
 			log:   store.PatchEvent{At: time.Now().UTC(), Kind: "version", Subject: b.Name, Summary: sum},
 		})
 	}

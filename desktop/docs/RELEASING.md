@@ -18,28 +18,14 @@ SemVer. Les tags sont `desktop-vX.Y.Z` (stable, release GitHub **Latest**) et
 `build.rs` lit `ARGONIS_DESKTOP_VERSION` (posée par la CI) et sinon git. Les propriétés du `.exe`
 Windows portent la même version.
 
-## Journal des changements
+## Journal des changements et versions
 
-`CHANGELOG.md` est le texte des versions. Un changement visible = une ligne sous
-`## [Unreleased]`, dans la bonne catégorie (`Added`, `Changed`, `Fixed`, `Removed`), en français
-simple, avec la zone en gras : `- **Failles :** …`.
-
-## Couper une version
-
-```bash
-git checkout main && git pull
-bash desktop/tools/release/cut.sh beta --dry-run      # le plan et les notes, rien ne change
-bash desktop/tools/release/cut.sh beta                # tag + push : la CI publie la préversion
-bash desktop/tools/release/cut.sh stable 0.2.0 --dry-run
-bash desktop/tools/release/cut.sh stable 0.2.0        # commit « Desktop 0.2.0 », tag, push atomique
-```
-
-`cut.sh` vérifie d'abord : branche `main` à jour avec `origin/main`, pas de changement non commité
-dans `desktop/` ni `.github/`, des lignes sous Unreleased, un tag encore libre. Rien n'est changé
-si un contrôle échoue. Le tag poussé lance `.github/workflows/desktop.yml`, qui teste, construit
-Linux, Windows et macOS (Apple Silicon), puis publie la release GitHub (notes = la section du
-CHANGELOG) avec les fichiers du flux de mise à jour. Les tests ne tournent pas sur le tag : il pointe
-sur un commit de `main` déjà testé.
+Les versions se coupent avec Changesets, pour le serveur comme pour le desktop : voir
+[docs/RELEASING.md](../../docs/RELEASING.md). Chaque changement visible ajoute un changeset dans
+sa PR ; la PR « Versions à publier » écrit `CHANGELOG.md`, monte `package.json`, `Cargo.toml` et
+`Cargo.lock`, et sa fusion pose le tag `desktop-vX.Y.Z` puis lance `desktop.yml`, qui teste,
+construit Linux, Windows et macOS (Apple Silicon) et publie la release GitHub (notes = la section
+du journal ; pour une bêta, les changesets en attente) avec les fichiers du flux de mise à jour.
 
 ## Mises à jour automatiques
 
@@ -70,7 +56,6 @@ non : l'application le dit dans Réglages).
 | Script | Rôle |
 |---|---|
 | `version.sh cargo\|beta\|last\|last-stable` | affiche une version ou le dernier tag |
-| `notes.sh <Unreleased\|X.Y.Z>` | affiche le texte d'une version, tiré du CHANGELOG |
-| `cut.sh beta\|stable [X.Y.Z] [--dry-run]` | coupe une version |
+| `notes.sh <X.Y.Z\|pending> [journal] [paquet]` | affiche le texte d'une version, tiré du journal, ou les changesets en attente |
 | `feed.sh <version> <dossier> <plateforme>=<programme>…` | écrit le flux |
 | `test.sh` | auto-test dans un dépôt jetable (lancé aussi par la CI) |

@@ -1,0 +1,22 @@
+{
+  "name": "argonis-release",
+  "private": true,
+  "description": "Outillage des versions (Changesets) : le serveur Go (cmd/argonis) et Argonis Desktop (desktop).",
+  "workspaces": [
+    "cmd/argonis",
+    "desktop"
+  ],
+  "scripts": {
+    "change": "changeset",
+    "status": "changeset status --verbose",
+    "version": "changeset version && node tools/release/sync.mjs",
+    "release": "node tools/release/tag.mjs",
+    "beta": "node tools/release/beta.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.2.0"
+  }
+}

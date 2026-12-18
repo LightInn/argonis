@@ -1,8 +1,9 @@
 name: Release
 
-# Publier une version : git tag v0.2.0 && git push origin v0.2.0,
-# ou depuis GitHub : Releases > Draft a new release > tag v0.2.0 > Publish.
+# Publier une version : Changesets (docs/RELEASING.md) ; tools/release/tag.mjs pose le tag vX.Y.Z
+# et lance ce workflow sur ce tag (workflow_dispatch). À la main : git tag v0.2.0 && git push origin v0.2.0.
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
   release:
@@ -51,7 +52,12 @@ jobs:
           if gh release view "$VERSION" >/dev/null 2>&1; then
             gh release upload "$VERSION" dist/* --clobber
           else
-            gh release create "$VERSION" dist/* --title "Argonis $VERSION" --generate-notes --verify-tag
+            bash desktop/tools/release/notes.sh "${VERSION#v}" cmd/argonis/CHANGELOG.md argonis > notes.md || true
+            if [ -s notes.md ]; then
+              gh release create "$VERSION" dist/* --title "Argonis $VERSION" --notes-file notes.md --verify-tag
+            else
+              gh release create "$VERSION" dist/* --title "Argonis $VERSION" --generate-notes --verify-tag
+            fi
           fi
 
   # Image de conteneur et chart Helm (OCI) pour Kubernetes.

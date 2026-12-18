@@ -1,8 +1,10 @@
 name: Desktop
 
 # Application de bureau (Rust, dossier desktop/).
-# Publier une version : git tag desktop-v0.1.0 && git push origin desktop-v0.1.0
+# Publier une version : Changesets (docs/RELEASING.md) ; tools/release/tag.mjs pose le tag
+# desktop-vX.Y.Z et lance ce workflow sur ce tag (workflow_dispatch).
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     tags: ['desktop-v*']
@@ -154,7 +156,7 @@ jobs:
         run: |
           v="${TAG#desktop-v}"
           bash tools/release/notes.sh "$v" > notes.md || true
-          [ -s notes.md ] || bash tools/release/notes.sh Unreleased > notes.md || true
+          [ -s notes.md ] || bash tools/release/notes.sh pending > notes.md || true
           [ -s notes.md ] || echo "Argonis Desktop $v" > notes.md
           pre=""; case "$v" in *-beta.*) pre="--prerelease" ;; esac
           (cd dist && sha256sum * > SHA256SUMS)

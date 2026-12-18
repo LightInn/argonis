@@ -15,18 +15,16 @@ printf '[workspace]\n\n[workspace.package]\nversion = "0.2.0"\nedition = "2024"\
 cat >desktop/CHANGELOG.md <<'LOG'
 # Changelog
 
-## [Unreleased]
-
-### Added
-- **Failles :** une ligne.
-
 ## [0.1.0] - 2026-01-01
 
 ### Added
 - La première.
 
-[Unreleased]: x
+[0.1.0]: x
 LOG
+mkdir -p .changeset
+printf -- '---\n"argonis-desktop": minor\n---\n\n**Failles :** une ligne.\n' >.changeset/a.md
+printf -- '---\n"argonis": patch\n---\n\nLe serveur seul.\n' >.changeset/b.md
 git add -A && git commit -qm init
 
 eq "$(bash "$here/version.sh" cargo)" 0.2.0 "version cargo"
@@ -38,8 +36,7 @@ eq "$(bash "$here/version.sh" last-stable)" "" "pas de stable"
 git tag desktop-v0.1.0
 eq "$(bash "$here/version.sh" last-stable)" desktop-v0.1.0 "dernier stable"
 
-eq "$(bash "$here/notes.sh" Unreleased)" "### Added
-- **Failles :** une ligne." "notes Unreleased"
+eq "$(bash "$here/notes.sh" pending)" "- **Failles :** une ligne." "notes des changesets en attente"
 eq "$(bash "$here/notes.sh" 0.1.0)" "### Added
 - La première." "notes 0.1.0"
 

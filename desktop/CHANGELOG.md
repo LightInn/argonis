@@ -1,17 +1,4 @@
-# Changelog
-
-Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
-[Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
-**Chaque changement visible ajoute une ligne sous `## [Unreleased]` dans la même fusion** (voir
-[docs/RELEASING.md](docs/RELEASING.md)).
-
-## [Unreleased]
-
-### Added
-
-### Changed
-
-### Fixed
+# Changelog — Argonis Desktop
 
 ## [0.8.0] - 2026-12-18
 
@@ -115,7 +102,6 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ### Fixed
 - **Application :** les réglages sont écrits d'un bloc et survivent à un fichier abîmé ; un plantage laisse `crash.log` dans le dossier de configuration.
 
-[Unreleased]: https://github.com/LightInn/argonis/compare/desktop-v0.8.0...HEAD
 [0.8.0]: https://github.com/LightInn/argonis/compare/desktop-v0.7.0...desktop-v0.8.0
 [0.7.0]: https://github.com/LightInn/argonis/compare/desktop-v0.6.1...desktop-v0.7.0
 [0.6.1]: https://github.com/LightInn/argonis/compare/desktop-v0.6.0...desktop-v0.6.1

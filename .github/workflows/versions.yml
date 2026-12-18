@@ -1,0 +1,41 @@
+name: Versions
+
+# Changesets (docs/RELEASING.md) : tant que des changesets attendent sur main, tient à jour la PR
+# « Versions à publier » (versions, journaux, Cargo.toml). Une fois fusionnée, pose les tags
+# vX.Y.Z / desktop-vX.Y.Z et lance release.yml / desktop.yml sur chacun.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: versions
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - uses: changesets/action@v1
+        with:
+          version: npm run version
+          publish: npm run release
+          commit: Versions
+          title: Versions à publier
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}

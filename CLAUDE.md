@@ -16,7 +16,7 @@ make build                                  # binaire statique linux/amd64 (CGO_
 
 Le client desktop est un workspace Rust séparé dans `desktop/` (`cargo test --profile fast`, `cargo clippy --all-targets -- -D warnings`, `cargo run -p argonis-desktop -- --demo`). Il consomme l'API de `docs/api.md` ; ne pas le modifier en travaillant sur le Go sauf pour le contrat d'API.
 
-Release : un tag `vX.Y.Z` déclenche `release.yml` (binaires, `SHA256SUMS`, release GitHub). Le desktop a ses propres tags `desktop-v*`.
+Release : Changesets (`docs/RELEASING.md`). Tout changement visible ajoute un changeset dans sa PR (`npm run change`, paquet `argonis` ou `argonis-desktop`) ; la PR « Versions à publier » monte les versions et écrit les journaux, sa fusion pose les tags `vX.Y.Z` / `desktop-vX.Y.Z` et lance `release.yml` / `desktop.yml`.
 
 ## Architecture
 

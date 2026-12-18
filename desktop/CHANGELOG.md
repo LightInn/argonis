@@ -8,8 +8,12 @@ Les changements d'Argonis Desktop visibles par la personne qui l'utilise. Format
 ## [Unreleased]
 
 ### Added
+- **Réglages :** un **mode sobre** (Affichage → « Mode sobre », ou `ARGONIS_SOBER=1` au lancement) : ni paysage, ni animation, ni carte décorative, ni dock flottant. Les onglets reviennent, plats, dans la barre du haut ; chiffres, phrases et tableaux restent. Pour un poste d'entreprise qui veut une interface prévisible et discrète.
+- **Navigation :** un dock en verre en bas de la fenêtre, avec les onglets, la recherche (Ctrl K) et les réglages.
 
 ### Changed
+- **Apparence :** les couleurs suivent la bible de design Atlas (`design.md`), en nuit : fond plus profond, bleu d'action plus clair, gravités recalées ; les cases de la carte prennent une rampe éteinte, le rouge critique y reste la seule couleur vive.
+- **Vue d'ensemble :** le paysage est redessiné au grain de 1 px. Le ciel suit l'heure locale, une lanterne tramée par faille critique ouverte (24 au plus), des lucioles pendant une collecte, de la brume quand une machine se tait. Son infobulle dit ce qu'il montre.
 
 ### Fixed
 

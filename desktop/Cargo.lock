@@ -188,6 +188,7 @@ dependencies = [
  "flate2",
  "gethostname",
  "image",
+ "libc",
  "qrcode",
  "reqwest",
  "rfd",

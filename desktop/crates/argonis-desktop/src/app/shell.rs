@@ -66,8 +66,138 @@ pub fn root(app: &mut App, ui: &mut egui::Ui) {
         Page::Projects => super::pages::projects::show(app, ui),
     });
 
+    if !app.settings.sober {
+        dock(app, &ctx);
+    }
     palette(app, &ctx);
     w::toasts(&ctx, &mut app.toasts);
+}
+
+/// L'icône d'un onglet, dans le dock
+fn tab_icon(p: Page) -> Icon {
+    match p {
+        Page::Overview => Icon::Overview,
+        Page::Findings => Icon::Findings,
+        Page::History => Icon::History,
+        Page::Intrusions => Icon::Shield,
+        _ => Icon::Server,
+    }
+}
+
+/// Le dock en verre (design.md, Navigation) : posé en bas, au centre, la seule surface avec une
+/// ombre. L'onglet actif est un aplat clair, texte en nuit ; à droite, la recherche et les
+/// réglages. Le mode sobre le remplace par les onglets plats de la barre du haut.
+fn dock(app: &mut App, ctx: &egui::Context) {
+    let screen = ctx.content_rect();
+    let page = app.page;
+    let has_server = app.current.is_some();
+    let ty = theme::T_13.strong();
+    let narrow = screen.width() < 900.0;
+    let item_w = |label: &str| -> f32 {
+        if narrow {
+            48.0
+        } else {
+            ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), ty.font(), theme::TEXT).size().x) + 46.0
+        }
+    };
+    let widths: Vec<f32> = TABS.iter().map(|(_, l)| item_w(l)).collect();
+    let (pad, h, tool) = (8.0, 60.0, 44.0);
+    let total = pad * 2.0 + widths.iter().sum::<f32>() + 2.0 * TABS.len() as f32 + 13.0 + tool * 2.0 + 2.0;
+    let rect = egui::Rect::from_min_size(
+        egui::pos2((screen.center().x - total / 2.0).round(), screen.bottom() - 24.0 - h),
+        Vec2::new(total, h),
+    );
+    w::DOCK_ROOM.store((h + 24.0) as u32, std::sync::atomic::Ordering::Relaxed);
+    let mut go: Option<Page> = None;
+    let mut open_palette = false;
+    egui::Area::new(egui::Id::unique("dock")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+        let p = ui.painter().clone();
+        let rad = theme::r(20);
+        p.add(
+            egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(115) }
+                .as_shape(rect, rad),
+        );
+        p.rect(rect, rad, theme::DOCK, egui::Stroke::new(1.0, theme::DOCK_LINE), egui::StrokeKind::Inside);
+        p.hline(rect.x_range().shrink(20.0), rect.top() + 1.5, egui::Stroke::new(1.0, Color32::from_white_alpha(10)));
+        let y = rect.center().y;
+        let mut x = rect.left() + pad;
+        for (i, ((pg, label), wd)) in TABS.iter().zip(&widths).enumerate() {
+            let cell = egui::Rect::from_min_size(egui::pos2(x, y - 22.0), Vec2::new(*wd, 44.0));
+            x += wd + 2.0;
+            let enabled = has_server || *pg == Page::Projects;
+            let resp = ui.interact(
+                cell,
+                ui.scope_id().with(("dock", i)),
+                if enabled { egui::Sense::click() } else { egui::Sense::hover() },
+            );
+            let t = if enabled { w::hover_t(ui, resp.id, resp.hovered()) } else { 0.0 };
+            let on = page == *pg;
+            if on {
+                p.rect_filled(cell, theme::r(14), theme::DOCK_ON);
+            } else if t > 0.01 {
+                p.rect_filled(cell, theme::r(14), Color32::from_white_alpha((t * 14.0) as u8));
+            }
+            let ink = if on {
+                theme::BG
+            } else if enabled {
+                theme::lerp(theme::SUB2, theme::TEXT, t)
+            } else {
+                theme::MUTED
+            };
+            let ic = if narrow { cell.center().x } else { cell.left() + 21.0 };
+            icons::paint(&p, tab_icon(*pg), egui::Rect::from_center_size(egui::pos2(ic, y), Vec2::splat(14.0)), ink);
+            if !narrow {
+                let font = if on { ty.font() } else { theme::T_13.font() };
+                p.text(egui::pos2(cell.left() + 35.0, y), egui::Align2::LEFT_CENTER, *label, font, ink);
+            }
+            if enabled {
+                w::hand(ui, &resp);
+                if resp.clicked() {
+                    go = Some(*pg);
+                }
+                resp.on_hover_text(if narrow {
+                    format!("{label}  (touche {})", i + 1)
+                } else {
+                    format!("Touche {}", i + 1)
+                });
+            }
+        }
+        x += 5.0;
+        p.vline(x, egui::Rangef::new(y - 14.0, y + 14.0), egui::Stroke::new(1.0, theme::DOCK_LINE));
+        x += 8.0;
+        for (k, icon, tip) in [
+            (0, Icon::Search, "Tout Argonis : pages, projets, commandes  (Ctrl K)"),
+            (1, Icon::Settings, "Réglages  ( , )"),
+        ] {
+            let cell = egui::Rect::from_min_size(egui::pos2(x, y - 22.0), Vec2::new(tool, 44.0));
+            x += tool + 2.0;
+            let resp = ui.interact(cell, ui.scope_id().with(("dock_tool", k)), egui::Sense::click());
+            let t = w::hover_t(ui, resp.id, resp.hovered());
+            let on = k == 1 && page == Page::Settings;
+            if on {
+                p.rect_filled(cell, theme::r(14), theme::DOCK_ON);
+            } else if t > 0.01 {
+                p.rect_filled(cell, theme::r(14), Color32::from_white_alpha((t * 14.0) as u8));
+            }
+            let ink = if on { theme::BG } else { theme::lerp(theme::SUB2, theme::TEXT, t) };
+            icons::paint(&p, icon, egui::Rect::from_center_size(cell.center(), Vec2::splat(14.0)), ink);
+            w::hand(ui, &resp);
+            if resp.clicked() {
+                if k == 0 {
+                    open_palette = true;
+                } else {
+                    go = Some(Page::Settings);
+                }
+            }
+            resp.on_hover_text(tip);
+        }
+    });
+    if let Some(p) = go {
+        app.go(p);
+    }
+    if open_palette {
+        toggle_palette(app);
+    }
 }
 
 // ---- Clavier
@@ -170,6 +300,10 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
     let page = app.page;
     let has_server = app.current.is_some();
     let demo = app.demo.is_some();
+    let sober = app.settings.sober;
+    if sober {
+        w::DOCK_ROOM.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
     let mut open_update = false;
     let mut home = false;
     let mut go: Option<Page> = None;
@@ -350,19 +484,20 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
                 br.on_hover_text("Connecté par une session chiffrée");
             }
 
-            // Au centre : les onglets
+            // Au centre : les onglets, en mode sobre seulement (sinon, le dock en bas)
             let ty = theme::T_13.strong();
-            let widths: Vec<f32> = TABS.iter().map(|(_, l)| w::text_width(ui, ty, l) + 32.0).collect();
+            let flat_tabs: &[(Page, &str)] = if sober { &TABS } else { &[] };
+            let widths: Vec<f32> = flat_tabs.iter().map(|(_, l)| w::text_width(ui, ty, l) + 32.0).collect();
             let total = widths.iter().sum::<f32>() + 6.0;
             let mut tx = (rect.center().x - total / 2.0).max(left_end);
             if tx + total > rx {
                 tx = left_end;
             }
-            if tx + total <= rx + 1.0 {
+            if !flat_tabs.is_empty() && tx + total <= rx + 1.0 {
                 let track = egui::Rect::from_min_size(egui::pos2(tx, y - 17.0), Vec2::new(total, 34.0));
                 gel::surface(ui, track, gel::Style::Inset, theme::R_MD as f32 + 2.0, theme::INSET, 0.0, 0.0);
                 let mut sx = track.left() + 3.0;
-                for (i, ((pg, label), wd)) in TABS.iter().zip(&widths).enumerate() {
+                for (i, ((pg, label), wd)) in flat_tabs.iter().zip(&widths).enumerate() {
                     let cell = egui::Rect::from_min_size(egui::pos2(sx, track.top() + 3.0), Vec2::new(*wd, 28.0));
                     sx += wd;
                     let enabled = has_server || *pg == Page::Projects;

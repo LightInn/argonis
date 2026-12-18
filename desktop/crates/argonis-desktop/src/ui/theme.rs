@@ -51,8 +51,8 @@ pub const NAV_ROW_H: f32 = 36.0;
 
 // ---- Rayons
 pub const R_XS: u8 = 2;
-pub const R_SM: u8 = 4;
-pub const R_MD: u8 = 4;
+pub const R_SM: u8 = 6;
+pub const R_MD: u8 = 8;
 pub const R_LG: u8 = 10;
 
 pub fn r(v: u8) -> CornerRadius {
@@ -60,65 +60,93 @@ pub fn r(v: u8) -> CornerRadius {
 }
 
 // ---- Surfaces
-pub const BG: Color32 = Color32::from_rgb(0x0e, 0x10, 0x13);
-pub const NAV: Color32 = Color32::from_rgb(0x0b, 0x0d, 0x10);
+pub const BG: Color32 = Color32::from_rgb(0x07, 0x0a, 0x12);
+pub const NAV: Color32 = Color32::from_rgb(0x0e, 0x13, 0x20);
 /// Fond d'une carte
-pub const PANEL: Color32 = Color32::from_rgb(0x15, 0x18, 0x1c);
+pub const PANEL: Color32 = Color32::from_rgb(0x11, 0x15, 0x1e);
 /// Surface en creux dans une carte (tuiles, pistes)
-pub const INSET: Color32 = Color32::from_rgb(0x0b, 0x0d, 0x10);
-pub const CARD: Color32 = Color32::from_rgb(0x18, 0x1b, 0x20);
-pub const CARD_HI: Color32 = Color32::from_rgb(0x1d, 0x21, 0x26);
-pub const BORDER: Color32 = Color32::from_rgb(0x23, 0x27, 0x2d);
-pub const CONTROL_BORDER: Color32 = Color32::from_rgb(0x2f, 0x34, 0x3b);
-pub const BORDER_HI: Color32 = Color32::from_rgb(0x45, 0x4b, 0x53);
-pub const FIELD: Color32 = Color32::from_rgb(0x0b, 0x0d, 0x10);
-pub const HOVER_ROW: Color32 = Color32::from_rgb(0x1a, 0x1e, 0x23);
-pub const HOVER_CTRL: Color32 = Color32::from_rgb(0x26, 0x2b, 0x31);
-pub const DIVIDE: Color32 = Color32::from_rgb(0x1c, 0x20, 0x25);
+pub const INSET: Color32 = Color32::from_rgb(0x0b, 0x0f, 0x19);
+pub const CARD: Color32 = Color32::from_rgb(0x15, 0x1b, 0x2b);
+pub const CARD_HI: Color32 = Color32::from_rgb(0x18, 0x1e, 0x2e);
+pub const BORDER: Color32 = Color32::from_rgb(0x1c, 0x22, 0x30);
+pub const CONTROL_BORDER: Color32 = Color32::from_rgb(0x2b, 0x33, 0x46);
+pub const BORDER_HI: Color32 = Color32::from_rgb(0x3a, 0x42, 0x56);
+pub const FIELD: Color32 = Color32::from_rgb(0x15, 0x1b, 0x2b);
+pub const HOVER_ROW: Color32 = Color32::from_rgb(0x15, 0x1a, 0x27);
+pub const HOVER_CTRL: Color32 = Color32::from_rgb(0x1f, 0x26, 0x38);
+pub const DIVIDE: Color32 = Color32::from_rgb(0x1f, 0x26, 0x38);
 /// Ombre tramée des metasquares
 pub const SHADOW: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
 /// Menus, infobulles, toasts : un cran plus clair que la carte dessous
 pub const POPUP: Color32 = CARD;
 
 // ---- Texte
-pub const TEXT: Color32 = Color32::from_rgb(0xec, 0xee, 0xea);
-pub const SUB2: Color32 = Color32::from_rgb(0xc3, 0xc7, 0xc0);
+pub const TEXT: Color32 = Color32::from_rgb(0xee, 0xf0, 0xf5);
+pub const SUB2: Color32 = Color32::from_rgb(0xb3, 0xb9, 0xc7);
 /// Le texte le plus discret (une ligne seulement)
-pub const SUB: Color32 = Color32::from_rgb(0x8e, 0x94, 0x8c);
+pub const SUB: Color32 = Color32::from_rgb(0x8c, 0x93, 0xa3);
 /// Pistes, marques désactivées, filets : jamais du texte
-pub const MUTED: Color32 = Color32::from_rgb(0x4d, 0x53, 0x4c);
-pub const DISABLED_TEXT: Color32 = Color32::from_rgb(0x64, 0x6a, 0x63);
+pub const MUTED: Color32 = Color32::from_rgb(0x3a, 0x42, 0x56);
+pub const DISABLED_TEXT: Color32 = Color32::from_rgb(0x63, 0x6a, 0x80);
 
 // ---- Accents
-/// Turquoise : interactif, sélectionné, l'action principale, focus
-pub const PRIMARY: Color32 = Color32::from_rgb(0x5b, 0x6c, 0xff);
-pub const PRIMARY_SOFT: Color32 = Color32::from_rgb(0x8c, 0x98, 0xff);
-/// Texte et icônes sur un fond turquoise
-pub const ON_PRIMARY: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
-pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x44, 0x53, 0xe0);
-/// Rose : grave, critique, échec
-pub const ROSE: Color32 = Color32::from_rgb(0xf0, 0x56, 0x4a);
-pub const ROSE_SOFT: Color32 = Color32::from_rgb(0xf5, 0x9a, 0x92);
+/// Bleu nuit : interactif, sélectionné, l'action principale, focus
+pub const PRIMARY: Color32 = Color32::from_rgb(0x7c, 0x89, 0xff);
+pub const PRIMARY_SOFT: Color32 = Color32::from_rgb(0xa3, 0xac, 0xff);
+/// Texte et icônes sur un fond bleu
+pub const ON_PRIMARY: Color32 = Color32::from_rgb(0x07, 0x0a, 0x12);
+pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x5f, 0x6c, 0xe8);
+/// Rouge : grave, critique, échec
+pub const ROSE: Color32 = Color32::from_rgb(0xff, 0x6b, 0x5e);
+pub const ROSE_SOFT: Color32 = Color32::from_rgb(0xff, 0xa3, 0x9a);
 /// Or : attention
-pub const GOLD: Color32 = Color32::from_rgb(0xe2, 0xbe, 0x55);
+pub const GOLD: Color32 = Color32::from_rgb(0xe9, 0xc4, 0x6a);
 /// Orange : gravité élevée
-pub const ORANGE: Color32 = Color32::from_rgb(0xf0, 0x9a, 0x4c);
-/// Sauge : gravité faible (nommé `BLUE` dans les anciennes pages)
-pub const BLUE: Color32 = Color32::from_rgb(0x8d, 0xb3, 0x97);
-/// Vert : corrigé, en ligne
-pub const GREEN: Color32 = Color32::from_rgb(0x5d, 0xbb, 0x8a);
+pub const ORANGE: Color32 = Color32::from_rgb(0xf5, 0x9a, 0x4e);
+/// Vert sauge : gravité faible (nommé `BLUE` dans les anciennes pages)
+pub const BLUE: Color32 = Color32::from_rgb(0x7f, 0xb0, 0x8f);
+/// Vert : corrigé, en ligne (le même vert que la gravité basse, une seule rampe)
+pub const GREEN: Color32 = Color32::from_rgb(0x7f, 0xb0, 0x8f);
 
 /// Sauge, pierre (rangée, inconnue), lanterne, case de carte sans faille pertinente
 pub const SAGE: Color32 = BLUE;
-pub const STONE: Color32 = Color32::from_rgb(0x3a, 0x40, 0x47);
+pub const STONE: Color32 = Color32::from_rgb(0x3a, 0x42, 0x56);
 pub const LANTERN: Color32 = Color32::from_rgb(0xf3, 0xc1, 0x5a);
-pub const TILE: Color32 = Color32::from_rgb(0x22, 0x27, 0x2d);
+pub const TILE: Color32 = Color32::from_rgb(0x1c, 0x23, 0x33);
 /// Texte sur un bouton principal (fond `TEXT`)
 pub const ON_TEXT: Color32 = BG;
 
 pub const POSITIVE: Color32 = GREEN;
 pub const NEGATIVE: Color32 = ROSE;
 pub const WARNING: Color32 = GOLD;
+
+// ---- Cases de la carte : la rampe éteinte, pour que le rouge critique reste la seule couleur vive
+pub const MAP_RANG: Color32 = Color32::from_rgb(0x1c, 0x23, 0x33);
+pub const MAP_BASSE: Color32 = Color32::from_rgb(0x2a, 0x44, 0x37);
+pub const MAP_MOY: Color32 = Color32::from_rgb(0x6b, 0x5a, 0x2c);
+pub const MAP_HAUTE: Color32 = Color32::from_rgb(0x8a, 0x52, 0x32);
+pub const MAP_CRIT: Color32 = ROSE;
+
+/// La case de carte d'une gravité : la rampe éteinte
+pub fn map_cell(s: &str) -> Color32 {
+    match s {
+        "CRITICAL" => MAP_CRIT,
+        "HIGH" => MAP_HAUTE,
+        "MEDIUM" => MAP_MOY,
+        "LOW" => MAP_BASSE,
+        _ => MAP_RANG,
+    }
+}
+
+// ---- Le dock en verre (la seule surface avec une ombre)
+pub const DOCK: Color32 = Color32::from_rgba_premultiplied(15, 19, 31, 214);
+pub const DOCK_LINE: Color32 = Color32::from_rgb(0x2a, 0x32, 0x46);
+/// L'onglet actif du dock : un aplat clair, le texte en nuit
+pub const DOCK_ON: Color32 = Color32::from_rgb(0xe8, 0xea, 0xf0);
+/// Bouton principal clair et bouton lanterne (design.md, Boutons)
+pub const BTN_LIGHT: Color32 = Color32::from_rgb(0xe8, 0xea, 0xf0);
+pub const ON_BTN_LIGHT: Color32 = Color32::from_rgb(0x0b, 0x0e, 0x14);
+pub const ON_LANTERN: Color32 = Color32::from_rgb(0x1a, 0x16, 0x08);
 
 pub const SHADOW_LG: egui::epaint::Shadow =
     egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_rgba_premultiplied(2, 2, 3, 128) };

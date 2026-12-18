@@ -36,6 +36,11 @@ pub fn parse(s: &str) -> Option<SystemTime> {
     Some(UNIX_EPOCH + Duration::from_secs(u64::try_from(secs).ok()?))
 }
 
+/// Jours entiers écoulés depuis `s` (0 si la date est illisible ou dans le futur)
+pub fn days_since(s: &str) -> u32 {
+    parse(s).and_then(|t| SystemTime::now().duration_since(t).ok()).map(|d| (d.as_secs() / 86_400) as u32).unwrap_or(0)
+}
+
 /// "à l'instant", "il y a 5 min", "il y a 3 h", "il y a 2 j".
 pub fn ago(s: &str) -> String {
     let Some(t) = parse(s) else {

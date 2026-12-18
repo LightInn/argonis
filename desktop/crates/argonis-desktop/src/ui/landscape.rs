@@ -1,8 +1,13 @@
-//! Le paysage d'Atlas, la nuit : ciel tramé, crête, deux collines, une forêt, et une lanterne
-//! par faille critique (voir `desktop/docs/theme-atlas.md`, § 7). Pixels de 4 points, trame
-//! ordonnée (Bayer 4 × 4) : c'est le seul endroit où les gros pixels sont voulus.
+//! Le pré de nuit d'Atlas (design.md, « Fonds et paysages en pixel art »), en bandeau.
 //!
-//! L'image est petite (un pixel par case) et posée agrandie, filtrée au plus proche.
+//! Grammaire : un élément, un sens. Le ciel dit l'heure (palettes crépuscule, nuit, aube),
+//! chaque lanterne une faille critique ouverte (24 au plus), les lucioles une collecte en
+//! cours, la brume un serveur muet (elle monte avec les jours de silence). Rien n'est allumé
+//! sans état réel ; la lune et les nuages ne disent rien, ils sont là pour l'heure.
+//!
+//! Grain de 1 point, une seule taille. Les fonds sont en bandes plates, les halos des
+//! lanternes en trame Atkinson. L'image est calculée une fois par état (et par heure), puis
+//! posée telle quelle, filtrée au plus proche.
 
 use std::hash::{Hash, Hasher};
 
@@ -10,218 +15,345 @@ use eframe::egui::{self, Color32, ColorImage, Rect};
 
 use super::{meta, theme};
 
-/// La taille d'un pixel du paysage, en points
-pub const PX: f32 = 4.0;
+/// La taille d'un pixel du paysage, en points : le grain de la bible
+pub const PX: f32 = 1.0;
 
-const BAYER4: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+/// Au plus tant de lanternes : au-delà, le pré dirait la même chose en plus confus
+pub const MAX_LANTERNS: u32 = 24;
 
-const fn hex(v: u32) -> Color32 {
-    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+const fn hex(v: u32) -> [f32; 3] {
+    [((v >> 16) & 0xff) as f32, ((v >> 8) & 0xff) as f32, (v & 0xff) as f32]
 }
 
-/// La palette de nuit, dans l'ordre des indices du dessin
-const NIGHT: [Color32; 15] = [
-    hex(0x0f141b),  // 0 ciel, en haut
-    hex(0x131a22),  // 1 ciel
-    hex(0x18202a),  // 2 ciel, à l'horizon
-    hex(0x1f2933),  // 3 crête
-    hex(0x22302a),  // 4 colline
-    hex(0x2a3a31),  // 5 bord de colline
-    hex(0x2e4236),  // 6 seconde colline
-    hex(0x263a2e),  // 7 seconde colline, ombre
-    hex(0x1b2a22),  // 8 forêt
-    hex(0x141f19),  // 9 forêt, ombre ; troncs
-    theme::LANTERN, // 10 lanterne
-    hex(0x7a6230),  // 11 halo
-    hex(0x232b36),  // 12 nuage
-    hex(0x1c232c),  // 13 nuage, ombre
-    hex(0x5d6878),  // 14 étoile
-];
+/// Une palette de ciel : cinq tons du haut vers l'horizon, trois crêtes, un liseré
+#[derive(Clone, Copy)]
+struct Pal {
+    sky: [[f32; 3]; 5],
+    hills: [[f32; 3]; 3],
+    rim: [f32; 3],
+}
 
-#[derive(Clone, Debug, Default, PartialEq)]
+const DUSK: Pal = Pal {
+    sky: [hex(0x0b0f24), hex(0x151a3a), hex(0x251f45), hex(0x3a2747), hex(0x55324a)],
+    hills: [hex(0x1d1a33), hex(0x141327), hex(0x070a12)],
+    rim: hex(0x7a5266),
+};
+const NIGHT: Pal = Pal {
+    sky: [hex(0x04060d), hex(0x070b17), hex(0x0a1021), hex(0x0e162b), hex(0x131c36)],
+    hills: [hex(0x111a2e), hex(0x0c1322), hex(0x070a12)],
+    rim: hex(0x2c3a5e),
+};
+const DAWN: Pal = Pal {
+    sky: [hex(0x090f22), hex(0x132040), hex(0x1f335a), hex(0x344a70), hex(0x56627e)],
+    hills: [hex(0x172238), hex(0x10182a), hex(0x070a12)],
+    rim: hex(0x5f7096),
+};
+
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+fn lerp_pal(a: &Pal, b: &Pal, t: f32) -> Pal {
+    let mut p = *a;
+    for i in 0..5 {
+        p.sky[i] = mix(a.sky[i], b.sky[i], t);
+    }
+    for i in 0..3 {
+        p.hills[i] = mix(a.hills[i], b.hills[i], t);
+    }
+    p.rim = mix(a.rim, b.rim, t);
+    p
+}
+
+/// La palette de l'heure `h` (0..24) : crépuscule de 18 h 30 à 23 h, nuit puis aube jusqu'à
+/// 6 h 30, et le jour remonte doucement vers le crépuscule.
+fn pal_at(h: f32) -> Pal {
+    if (18.5..23.0).contains(&h) {
+        lerp_pal(&DUSK, &NIGHT, (h - 18.5) / 4.5)
+    } else if h >= 23.0 || h < 6.5 {
+        let u = if h >= 23.0 { h - 23.0 } else { h + 1.0 } / 7.5;
+        lerp_pal(&NIGHT, &DAWN, u)
+    } else {
+        lerp_pal(&DAWN, &DUSK, (h - 6.5) / 12.0)
+    }
+}
+
+fn interp(stops: &[[f32; 3]], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+    let i = (t.floor() as usize).min(stops.len() - 2);
+    mix(stops[i], stops[i + 1], t - i as f32)
+}
+
+fn color(c: [f32; 3]) -> Color32 {
+    Color32::from_rgb(c[0].round() as u8, c[1].round() as u8, c[2].round() as u8)
+}
+
+/// Un générateur pseudo-aléatoire stable (mulberry32) : le même pré à chaque image
+fn rng(seed: u32) -> impl FnMut() -> f32 {
+    let mut a = seed;
+    move || {
+        a = a.wrapping_add(0x6d2b_79f5);
+        let mut t = a;
+        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+        ((t ^ (t >> 14)) as f32) / 4_294_967_296.0
+    }
+}
+
+fn hash01(i: u32) -> f32 {
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    i.hash(&mut hs);
+    (hs.finish() % 10_000) as f32 / 10_000.0
+}
+
+/// L'état que le pré traduit
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Scene {
-    /// Abscisses des sapins, en points
-    pub pines: Vec<f32>,
-    /// Abscisses des chênes, en points
-    pub oaks: Vec<f32>,
-    /// Nuages : (x, y, longueur), en points
-    pub clouds: Vec<(f32, f32, f32)>,
-    /// Lanternes : (x, y), en points
-    pub lights: Vec<(f32, f32)>,
-    /// Des étoiles dans le haut du ciel
-    pub stars: bool,
+    /// Failles critiques ouvertes : une lanterne chacune, 24 au plus
+    pub critical: u32,
+    /// Une collecte est en cours : des lucioles
+    pub running: bool,
+    /// Jours de silence du serveur le plus muet : la brume (7 au plus)
+    pub fog: u32,
+    /// L'heure locale, de 0 à 24 ; seule sa partie entière change l'image
+    pub hour: f32,
 }
 
-fn wave(x: f32, s: f32) -> f32 {
-    (x * 0.021 * s + s).sin() * 0.5 + (x * 0.053 * s + s * 3.0).sin() * 0.3 + (x * 0.11 + s * 7.0).sin() * 0.2
-}
-
-/// La ligne de la seconde colline à l'abscisse `x` (en points), pour y poser une lanterne.
-pub fn ground(x: f32, h: f32) -> f32 {
-    let hh = (h / PX).ceil();
-    let x0 = (x / PX).round();
-    ((hh * (0.74 + wave(x0 + 40.0, 0.6) * 0.07)).round() + 1.0) * PX
-}
-
-/// Une scène par défaut : une forêt régulière, deux nuages, une lanterne par critique.
-pub fn scene(width: f32, height: f32, critical: u32) -> Scene {
-    let pines: Vec<f32> =
-        (0..((width / 34.0) as usize)).map(|i| 18.0 + i as f32 * 34.0 + ((i * 13) % 9) as f32).collect();
-    let oaks: Vec<f32> = (0..((width / 150.0) as usize)).map(|i| 70.0 + i as f32 * 150.0).collect();
-    let n = critical.min(12) as usize;
-    let lights = (0..n)
-        .map(|i| {
-            let x = width * (0.18 + 0.64 * (i as f32 + 0.5) / n.max(1) as f32);
-            (x, ground(x, height) - 22.0)
-        })
-        .collect();
-    Scene {
-        pines,
-        oaks,
-        clouds: vec![(width * 0.16, height * 0.22, 46.0), (width * 0.68, height * 0.15, 34.0)],
-        lights,
-        stars: critical == 0,
+impl Scene {
+    /// Le pré de l'heure qu'il est, pour cet état
+    pub fn now(critical: u32, running: bool, fog: u32) -> Scene {
+        Scene { critical, running, fog, hour: local_hour() }
     }
 }
 
-/// Le dessin, un indice de palette par pixel du paysage
-pub fn render(w: usize, h: usize, sc: &Scene) -> ColorImage {
-    let mut g = vec![0u8; w * h];
-    let hf = h as f32;
-    for y in 0..h {
-        for x in 0..w {
-            let t = y as f32 / hf;
-            let b = BAYER4[(y % 4) * 4 + (x % 4)] as f32 / 16.0;
-            let xf = x as f32;
-            let mut c = if t < 0.22 {
-                0
-            } else if t < 0.42 {
-                if b < (t - 0.22) * 5.0 { 1 } else { 0 }
-            } else if t < 0.6 {
-                if b < (t - 0.42) * 5.5 { 2 } else { 1 }
-            } else {
-                2
-            };
-            let ridge = hf * (0.42 + wave(xf, 1.3) * 0.1);
-            let hill = hf * (0.6 + wave(xf + 90.0, 0.8) * 0.09);
-            let hill2 = hf * (0.74 + wave(xf + 40.0, 0.6) * 0.07);
-            let yf = y as f32;
-            if yf > ridge {
-                c = 3;
-            }
-            if yf > hill {
-                c = if yf - hill < 3.0 && b < 0.5 { 5 } else { 4 };
-            }
-            if yf > hill2 {
-                c = if yf - hill2 < 2.0 || b >= (yf - hill2) / (hf - hill2) { 6 } else { 7 };
-            }
-            if yf > hf * 0.9 {
-                c = if b < 0.5 { 7 } else { 8 };
-            }
-            g[y * w + x] = c;
+/// L'heure locale (0..24) : le ciel ne change qu'une fois par heure
+#[cfg(unix)]
+pub fn local_hour() -> f32 {
+    // SAFETY : `localtime_r` remplit la structure fournie et ne garde aucun pointeur.
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() {
+            return utc_hour();
         }
+        tm.tm_hour as f32 + tm.tm_min as f32 / 60.0
     }
-    let put = |x: i32, y: i32, c: u8, g: &mut Vec<u8>| {
-        if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
-            g[y as usize * w + x as usize] = c;
-        }
+}
+
+/// L'heure locale (0..24) : le ciel ne change qu'une fois par heure
+#[cfg(windows)]
+pub fn local_hour() -> f32 {
+    // SAFETY : `GetLocalTime` remplit la structure fournie.
+    let st = unsafe {
+        let mut st: windows_sys::Win32::Foundation::SYSTEMTIME = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut st);
+        st
     };
-    if sc.stars {
-        for i in 0..(w / 9) {
-            let mut hs = std::collections::hash_map::DefaultHasher::new();
-            i.hash(&mut hs);
-            let v = hs.finish();
-            let x = (v % w as u64) as i32;
-            let y = ((v >> 20) % ((h as u64 * 3) / 10).max(1)) as i32;
-            put(x, y, 14, &mut g);
-        }
-    }
-    for &tx in &sc.pines {
-        let x0 = (tx / PX).round() as i32;
-        let base = (hf * (0.74 + wave(x0 as f32 + 40.0, 0.6) * 0.07)).round() as i32 + 1;
-        let hgt = 7 + (x0 * 7).rem_euclid(6);
-        for k in 0..hgt {
-            let half = ((hgt - k) as f32 / 2.2).floor() as i32;
-            for dx in -half..=half {
-                put(x0 + dx, base - k, if dx < 0 { 9 } else { 8 }, &mut g);
-            }
-        }
-    }
-    for &tx in &sc.oaks {
-        let x0 = (tx / PX).round() as i32;
-        let base = (hf * (0.74 + wave(x0 as f32 + 40.0, 0.6) * 0.07)).round() as i32;
-        let r = 3 + x0.rem_euclid(3);
-        for dy in -r * 2..=0 {
-            for dx in -r..=r {
-                if ((dx * dx + (dy + r) * (dy + r)) as f32).sqrt() <= r as f32 + 0.3 {
-                    put(x0 + dx, base - r + dy, if dx + dy < -r { 7 } else { 8 }, &mut g);
-                }
-            }
-        }
-        for k in 0..r {
-            put(x0, base - k, 9, &mut g);
-        }
-    }
-    for &(cx, cy, cl) in &sc.clouds {
-        let (x0, y0) = (cx / PX, cy / PX);
-        let puffs = [
-            (0.0, 0.0, cl * 0.28),
-            (cl * 0.3, -cl * 0.12, cl * 0.34),
-            (cl * 0.62, 0.0, cl * 0.26),
-            (cl * 0.85, 0.05 * cl, cl * 0.18),
-        ];
-        let (ya, yb) = ((y0 - cl * 0.5).floor() as i32, (y0 + cl * 0.12) as i32);
-        let (xa, xb) = ((x0 - cl * 0.3).floor() as i32, (x0 + cl * 1.1) as i32);
-        for y in ya..=yb {
-            for x in xa..=xb {
-                let inside = puffs.iter().any(|&(dx, dy, r)| {
-                    let (ex, ey) = (x as f32 - x0 - dx, (y as f32 - y0 - dy) * 1.25);
-                    (ex * ex + ey * ey).sqrt() <= r
-                });
-                if inside {
-                    put(x, y, if y as f32 > y0 && (x + y) % 2 != 0 { 13 } else { 12 }, &mut g);
-                }
-            }
-        }
-    }
-    for &(lx, ly) in &sc.lights {
-        let (x0, y0) = ((lx / PX).round() as i32, (ly / PX).round() as i32);
-        for dy in -3..=3i32 {
-            for dx in -3..=3i32 {
-                let d = dx.abs().max(dy.abs());
-                let (xx, yy) = (x0 + dx, y0 + dy);
-                if d == 0 {
-                    put(xx, yy, 10, &mut g);
-                } else if d == 1 || (d == 2 && (xx + yy).rem_euclid(2) == 0) {
-                    put(xx, yy, 11, &mut g);
-                }
-            }
-        }
-        for k in 1..=3 {
-            put(x0, y0 + k, 9, &mut g);
-        }
-    }
-    ColorImage::new([w, h], g.into_iter().map(|c| NIGHT[c as usize]).collect())
+    st.wHour as f32 + st.wMinute as f32 / 60.0
 }
 
-/// Peint le paysage dans `area`, recadré en haut à gauche sur la grille de `PX` points.
+#[cfg(not(any(unix, windows)))]
+pub fn local_hour() -> f32 {
+    utc_hour()
+}
+
+#[allow(dead_code)]
+fn utc_hour() -> f32 {
+    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    ((s % 86_400) as f32) / 3600.0
+}
+
+/// [base, amplitude, fréquence] des trois crêtes, du plus loin au plus proche, pour un bandeau
+const RIDGES: [[f32; 3]; 3] = [[0.50, 0.12, 0.011], [0.66, 0.10, 0.017], [0.84, 0.07, 0.026]];
+const SEED: f32 = 3.1;
+
+fn ridge_top(i: usize, x: f32, h: f32) -> i32 {
+    let [b, a, f] = RIDGES[i];
+    let sd = SEED + i as f32 * 1.7;
+    (h * b
+        + h * a
+            * (0.6 * (x * f + sd).sin() + 0.3 * (2.3 * x * f + sd * 2.0).sin() + 0.1 * (5.1 * x * f + sd * 3.0).sin()))
+    .round() as i32
+}
+
+/// La crête du milieu à l'abscisse `x` : là où se posent les lanternes
+pub fn ground(x: f32, h: f32) -> f32 {
+    ridge_top(1, x / PX, h / PX) as f32 * PX
+}
+
+struct Canvas {
+    w: usize,
+    h: usize,
+    px: Vec<Color32>,
+}
+
+impl Canvas {
+    fn put(&mut self, x: i32, y: i32, c: Color32) {
+        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
+            self.px[y as usize * self.w + x as usize] = c;
+        }
+    }
+    fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color32) {
+        for yy in y..y + h {
+            for xx in x..x + w {
+                self.put(xx, yy, c);
+            }
+        }
+    }
+}
+
+/// Le halo carré d'une lanterne : une intensité qui décroît avec la distance de Chebyshev,
+/// tramée par diffusion d'erreur Atkinson (6/8 de l'erreur, sur six voisins).
+fn halo(cv: &mut Canvas, core: (i32, i32, i32), spread: i32, strength: f32, glow: Color32) {
+    let (x0, y0, s) = core;
+    let n = (s + spread * 2) as usize;
+    let mut e = vec![0.0f32; n * n];
+    for j in 0..n {
+        for i in 0..n {
+            let (dx, dy) = (i as i32 - spread, j as i32 - spread);
+            let d = (-dx).max(dx - s + 1).max(-dy).max(dy - s + 1).max(0);
+            e[j * n + i] = if d == 0 { 0.0 } else { strength * (1.0 - d as f32 / spread as f32).max(0.0).powf(1.6) };
+        }
+    }
+    for j in 0..n {
+        for i in 0..n {
+            let v = e[j * n + i];
+            let on = v >= 0.5;
+            let err = (v - if on { 1.0 } else { 0.0 }) / 8.0;
+            if on {
+                cv.put(x0 - spread + i as i32, y0 - spread + j as i32, glow);
+            }
+            for (di, dj) in [(1i32, 0i32), (2, 0), (-1, 1), (0, 1), (1, 1), (0, 2)] {
+                let (ii, jj) = (i as i32 + di, j as i32 + dj);
+                if ii >= 0 && (ii as usize) < n && (jj as usize) < n {
+                    e[jj as usize * n + ii as usize] += err;
+                }
+            }
+        }
+    }
+}
+
+/// Le dessin, un pixel par point
+pub fn render(w: usize, h: usize, sc: &Scene) -> ColorImage {
+    let (wf, hf) = (w as f32, h as f32);
+    let pal = pal_at(sc.hour.rem_euclid(24.0));
+    let mid = pal.sky[2];
+    // le lointain se fond dans le ciel : rien ne concurrence le texte
+    let at = |c: [f32; 3]| mix(c, mid, 0.28);
+    let mut cv = Canvas { w, h, px: vec![Color32::BLACK; w * h] };
+
+    // ciel : neuf bandes plates, plus serrées en haut
+    for i in 0..9 {
+        let y0 = (hf * (i as f32 / 9.0).powf(0.8)).round() as i32;
+        let y1 = (hf * ((i + 1) as f32 / 9.0).powf(0.8)).round() as i32;
+        cv.rect(0, y0, w as i32, y1 - y0 + 1, color(interp(&pal.sky, i as f32 / 8.0)));
+    }
+    // étoiles sombres, pour ne pas concurrencer le texte
+    let stars = [hex(0xc3c8d6), hex(0x8e95aa), hex(0x636a80)].map(|c| color(at(c)));
+    let mut r = rng(7);
+    let n_stars = (wf * hf / 1400.0).round() as usize;
+    for _ in 0..n_stars {
+        let (sx, sy) = ((r() * wf) as i32, (r() * hf * RIDGES[0][0]) as i32);
+        let pick = r();
+        if sy >= ridge_top(0, sx as f32, hf) - 4 {
+            continue;
+        }
+        let c = stars[if pick < 0.12 {
+            0
+        } else if pick < 0.5 {
+            1
+        } else {
+            2
+        }];
+        cv.put(sx, sy, c);
+    }
+    // la lune, toujours à droite : elle glisse d'est en ouest avec la nuit
+    let t = ((sc.hour - 18.5 + 24.0).rem_euclid(24.0) / 12.0).clamp(0.0, 1.0);
+    let (mx, my) =
+        ((wf * (0.93 - 0.18 * t)).round() as i32, (hf * (0.16 + 0.1 * (t - 0.5).abs() * 2.0)).round() as i32);
+    let (moon_a, moon_b) = (color(at(hex(0xd9dce6))), color(at(hex(0xaeb4c4))));
+    let rr = 7;
+    for yy in -rr..=rr {
+        for xx in -rr..=rr {
+            if xx * xx + yy * yy > rr * rr + 2 {
+                continue;
+            }
+            let shade = (xx + 3) * (xx + 3) + (yy - 1) * (yy - 1) < 8 || (xx > 2 && xx * xx + yy * yy > rr * rr - 12);
+            cv.put(mx + xx, my + yy, if shade { moon_b } else { moon_a });
+        }
+    }
+    // nuages : des rangées plates en deux tons
+    let (ca, cb) = (color(at(mix(pal.sky[3], hex(0x9aa3bd), 0.22))), color(at(mix(pal.sky[2], hex(0x9aa3bd), 0.1))));
+    let mut rc = rng(11);
+    for _ in 0..((wf / 260.0).ceil() as usize).max(2) {
+        let (x0, y, len) =
+            ((rc() * wf) as i32, (hf * (0.06 + rc() * (RIDGES[0][0] - 0.24))) as i32, 50 + (rc() * 120.0) as i32);
+        cv.rect(x0 + 12, y, len - 24, 2, ca);
+        cv.rect(x0, y + 2, len, 3, ca);
+        cv.rect(x0 + 6, y + 5, len - 20, 2, cb);
+    }
+    // crêtes : corps, ombre, liseré, du plus loin au plus proche
+    for (ri, &hill) in pal.hills.iter().enumerate() {
+        let body = if ri == 2 { hill } else { at(hill) };
+        let shade = color(mix(body, [0.0; 3], 0.18));
+        let rim = color(if ri == 2 { mix(body, pal.rim, 0.35) } else { at(mix(hill, pal.rim, 0.55)) });
+        let body = color(body);
+        for x in 0..w as i32 {
+            let top = ridge_top(ri, x as f32, hf);
+            cv.rect(x, top, 1, h as i32 - top, body);
+            if ri < 2 {
+                cv.rect(x, top + (hf * 0.08) as i32, 1, (hf * 0.03).max(1.0) as i32, shade);
+            }
+            cv.put(x, top, rim);
+        }
+    }
+    // brume : une traînée par jour de silence, plus haute avec les jours
+    let fog = sc.fog.min(7);
+    if fog > 0 {
+        let fc = color(at(hex(0x8e95aa)));
+        let mut rf = rng(5);
+        for _ in 0..(6 + fog * 8) {
+            let fy = (hf * (RIDGES[2][0] + 0.04 - rf() * (0.08 + fog as f32 * 0.04))) as i32;
+            let (fx, fl) = ((rf() * wf) as i32, 40 + (rf() * 160.0) as i32);
+            cv.rect(fx, fy, fl, 1, fc);
+        }
+    }
+    // lanternes : une par faille critique ouverte, posées sur la crête du milieu
+    let n = sc.critical.min(MAX_LANTERNS);
+    if n > 0 {
+        let lan = hex(0xf3c15a);
+        let glow = color(mix(lan, mid, 0.35));
+        let pole = color(mix(lan, pal.hills[1], 0.6));
+        for i in 0..n {
+            let fx = 0.08 + 0.84 * (i as f32 + 0.5) / n as f32 + (hash01(i + 1) - 0.5) * 0.6 / n as f32;
+            let lx = (wf * fx).round() as i32;
+            let ly = ridge_top(1, lx as f32, hf) - 7;
+            halo(&mut cv, (lx, ly, 4), 12, 0.72, glow);
+            cv.rect(lx + 1, ly + 4, 2, 4, pole);
+            cv.rect(lx, ly, 4, 4, color(lan));
+        }
+    }
+    // lucioles : seulement pendant une collecte
+    if sc.running {
+        let fly = Color32::from_rgb(0xc9, 0xd9, 0x7a);
+        let mut rl = rng(13);
+        for _ in 0..((wf / 70.0) as usize).clamp(6, 20) {
+            let (x, y) = ((rl() * wf) as i32, (hf * (RIDGES[0][0] + rl() * (0.96 - RIDGES[0][0]))) as i32);
+            cv.rect(x, y, 2, 2, fly);
+        }
+    }
+    ColorImage::new([w, h], cv.px)
+}
+
+/// Peint le pré dans `area`, calé en haut à gauche.
 pub fn paint(ui: &egui::Ui, area: Rect, sc: &Scene) {
     if !ui.is_rect_visible(area) {
         return;
     }
     let (w, h) = ((area.width() / PX).ceil().max(1.0) as usize, (area.height() / PX).ceil().max(1.0) as usize);
     let mut hs = std::collections::hash_map::DefaultHasher::new();
-    (w, h, sc.stars).hash(&mut hs);
-    for v in sc.pines.iter().chain(&sc.oaks) {
-        v.to_bits().hash(&mut hs);
-    }
-    for (a, b, c) in &sc.clouds {
-        (a.to_bits(), b.to_bits(), c.to_bits()).hash(&mut hs);
-    }
-    for (a, b) in &sc.lights {
-        (a.to_bits(), b.to_bits()).hash(&mut hs);
-    }
-    0xa71a5u32.hash(&mut hs);
+    (w, h, sc.critical.min(MAX_LANTERNS), sc.running, sc.fog.min(7), sc.hour.floor() as i32, 0x9e_a7u32).hash(&mut hs);
     let tex = meta::cached(ui.ctx(), hs.finish(), || render(w, h, sc));
     let full = Rect::from_min_size(area.min, egui::vec2(w as f32 * PX, h as f32 * PX));
     let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
@@ -231,4 +363,52 @@ pub fn paint(ui: &egui::Ui, area: Rect, sc: &Scene) {
         Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
         Color32::WHITE.gamma_multiply(ui.opacity()),
     );
+}
+
+/// Ce que dit le pré, en une phrase : pour les lecteurs d'écran et l'infobulle
+pub fn says(sc: &Scene) -> String {
+    let mut parts = Vec::new();
+    parts.push(match sc.critical {
+        0 => "Aucune lanterne : pas de faille critique ouverte".to_owned(),
+        1 => "1 lanterne : une faille critique ouverte".to_owned(),
+        n => format!("{n} lanternes : {n} failles critiques ouvertes"),
+    });
+    if sc.running {
+        parts.push("des lucioles : une collecte est en cours".to_owned());
+    }
+    if sc.fog > 0 {
+        parts.push(format!("de la brume : un serveur est muet depuis {} j", sc.fog));
+    }
+    let _ = theme::LANTERN;
+    parts.join(" ; ") + "."
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lanterns_follow_critical_findings() {
+        let count =
+            |img: &ColorImage| img.pixels().iter().filter(|c| **c == Color32::from_rgb(0xf3, 0xc1, 0x5a)).count();
+        let none = render(600, 132, &Scene { critical: 0, hour: 1.0, ..Default::default() });
+        let three = render(600, 132, &Scene { critical: 3, hour: 1.0, ..Default::default() });
+        let many = render(1600, 132, &Scene { critical: 400, hour: 1.0, ..Default::default() });
+        assert_eq!(count(&none), 0);
+        assert_eq!(count(&three), 3 * 16);
+        assert_eq!(count(&many), MAX_LANTERNS as usize * 16, "24 lanternes au plus");
+    }
+
+    #[test]
+    fn sky_tells_the_hour() {
+        let night = render(200, 100, &Scene { hour: 2.0, ..Default::default() });
+        let dusk = render(200, 100, &Scene { hour: 19.0, ..Default::default() });
+        assert_ne!(night.pixels()[50 * 200], dusk.pixels()[50 * 200]);
+    }
+
+    #[test]
+    fn says_what_it_shows() {
+        let s = says(&Scene { critical: 2, running: true, fog: 3, hour: 0.0 });
+        assert!(s.contains("2 lanternes") && s.contains("lucioles") && s.contains("3 j"), "{s}");
+    }
 }

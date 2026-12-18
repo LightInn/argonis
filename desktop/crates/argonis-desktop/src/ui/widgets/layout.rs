@@ -6,6 +6,9 @@ static SHOT_SCROLL: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new(
 
 /// Le contenu d'une page : défilement vertical, colonne centrée de `CONTENT_MAX` au plus, avec
 /// `GUTTER` de chaque côté.
+/// Place à garder sous chaque page pour le dock flottant (0 quand il n'est pas affiché)
+pub static DOCK_ROOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 pub fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
     // Les captures (`--screenshot`) peuvent montrer le bas d'une page : `ARGONIS_SCROLL=<pixels>`
@@ -25,7 +28,7 @@ pub fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
                 ui.set_width(w);
                 ui.add_space(theme::S5);
                 let r = add(ui);
-                ui.add_space(theme::S6);
+                ui.add_space(theme::S6 + DOCK_ROOM.load(std::sync::atomic::Ordering::Relaxed) as f32);
                 r
             })
             .inner

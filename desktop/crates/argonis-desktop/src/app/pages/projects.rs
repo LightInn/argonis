@@ -75,7 +75,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 fill: argonis_client::model::SEVERITIES[..4]
                                     .iter()
                                     .find(|sev| t.counts.get(sev) > 0)
-                                    .map_or(theme::TILE, |sev| theme::severity(sev)),
+                                    .map_or(theme::MAP_RANG, |sev| theme::map_cell(sev)),
                                 tip: format!("{}  ·  {} faille(s)", t.display_name(), t.counts.total()),
                             })
                             .collect()

@@ -921,7 +921,9 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        motion::set_enabled(!self.settings.reduce_motion && matches!(self.run, RunMode::Normal));
+        motion::set_enabled(
+            !self.settings.reduce_motion && !self.settings.sober && matches!(self.run, RunMode::Normal),
+        );
         while let Ok(m) = self.rx.try_recv() {
             self.handle(m);
         }

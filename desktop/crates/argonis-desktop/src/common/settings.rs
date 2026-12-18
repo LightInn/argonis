@@ -71,6 +71,9 @@ pub struct Settings {
     pub last_server: String,
     /// Le paysage en bandeau de la vue d'ensemble (une lanterne par faille critique).
     pub landscape: bool,
+    /// Mode sobre : ni paysage, ni animation, ni graphique décoratif, ni dock flottant.
+    /// L'interface devient prévisible et discrète, pour un poste de travail d'entreprise.
+    pub sober: bool,
 }
 
 impl Default for Settings {
@@ -82,6 +85,7 @@ impl Default for Settings {
             install_asked: false,
             last_server: String::new(),
             landscape: true,
+            sober: false,
         }
     }
 }

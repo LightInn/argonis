@@ -35,7 +35,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let v = app.view(&id);
         (v.loading > 0 || v.connecting, v.error.clone(), v.plan.clone(), v.plan_unsupported)
     };
-    let show_band = app.settings.landscape;
+    let show_band = app.settings.landscape && !app.settings.sober;
+    let sober = app.settings.sober;
     let mut go: Option<Go> = None;
     let mut retry = false;
     let mut refresh = false;
@@ -84,11 +85,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         } else if let Some(plan) = &plan {
             if show_band {
-                w::enter_block(ui, next(), |ui| band(ui, plan.urgent));
+                w::enter_block(ui, next(), |ui| band(ui, &s));
             }
+            // La carte des cibles redit le plan : le mode sobre n'en garde que la phrase
             w::enter_block(ui, next(), |ui| {
-                if let Some(g) = atlas_card(ui, &s, plan) {
-                    go = Some(g);
+                let g = if sober { plan_text(ui, plan) } else { atlas_card(ui, &s, plan) };
+                if g.is_some() {
+                    go = g;
                 }
             });
             let (now, rest): (Vec<&Action>, Vec<&Action>) = plan.actions.iter().partition(|a| a.urgent);
@@ -164,13 +167,23 @@ fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
     if n > 1 { many } else { one }
 }
 
-/// Le bandeau du paysage : une lanterne par action urgente.
-fn band(ui: &mut egui::Ui, urgent: u32) {
+/// Le bandeau du pré : une lanterne par faille critique ouverte, des lucioles pendant une
+/// collecte, la brume quand une machine se tait (design.md, grammaire du pré).
+fn band(ui: &mut egui::Ui, s: &Summary) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 132.0), Sense::hover());
-    let sc = landscape::scene(width, rect.height(), urgent);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 132.0), Sense::hover());
+    let running = s.last_scan.as_ref().is_some_and(|l| l.status == "running");
+    let fog = s
+        .nodes
+        .iter()
+        .filter(|n| n.silent && !n.revoked)
+        .map(|n| time::days_since(&n.last_seen).max(1))
+        .max()
+        .unwrap_or(0);
+    let sc = landscape::Scene::now(s.counts.critical, running, fog);
     landscape::paint(ui, rect, &sc);
-    ui.painter().rect_stroke(rect, 0.0, w::stroke(theme::BORDER), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(rect, theme::r(theme::R_LG), w::stroke(theme::BORDER), egui::StrokeKind::Inside);
+    resp.on_hover_text(landscape::says(&sc));
     ui.add_space(theme::S4);
 }
 
@@ -196,10 +209,21 @@ impl State {
 
     fn color(self) -> Color32 {
         match self {
+            // la rampe éteinte des cases : le rouge critique reste la seule couleur vive
+            State::Now => theme::MAP_CRIT,
+            State::Important => theme::MAP_HAUTE,
+            State::Planned => theme::MAP_MOY,
+            State::Nothing => theme::MAP_RANG,
+        }
+    }
+
+    /// La couleur vive d'un état, hors de la carte (jauges, titres)
+    fn ink(self) -> Color32 {
+        match self {
             State::Now => theme::ROSE,
             State::Important => theme::ORANGE,
             State::Planned => theme::GOLD,
-            State::Nothing => theme::TILE,
+            State::Nothing => theme::SUB,
         }
     }
 
@@ -281,53 +305,60 @@ fn atlas_card(ui: &mut egui::Ui, s: &Summary, plan: &Plan) -> Option<Go> {
             });
         },
         |ui| {
-            w::card(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = theme::S2;
-                let n = plan.actions.len();
-                if n == 0 {
-                    ui.label(theme::F_LG.rich("Rien à faire.", theme::TEXT));
-                    ui.label(theme::T_BASE.rich("Aucune faille à traiter n'a de correctif publié.", theme::SUB2));
-                } else {
-                    ui.label(theme::F_LG.rich(
-                        format!(
-                            "{n} {} {} des {} failles à traiter.",
-                            plural(n, "action corrige", "actions corrigent"),
-                            plan.fixable,
-                            plan.open
-                        ),
-                        theme::TEXT,
-                    ));
-                    let (text, color) = match plan.urgent {
-                        0 => ("Rien d'urgent.".to_string(), theme::SUB2),
-                        u => (format!("{u} {}.", plural(u as usize, "est urgente", "sont urgentes")), theme::ROSE),
-                    };
-                    ui.label(theme::T_BASE.rich(text, color));
-                }
-                if plan.waiting > 0 {
-                    ui.add_space(theme::S2);
-                    let mut t = format!(
-                        "{} {} un correctif de l'éditeur",
-                        plan.waiting,
-                        plural(plan.waiting as usize, "autre attend", "autres attendent")
-                    );
-                    if plan.waiting_exploited > 0 {
-                        t += &format!(
-                            ", dont {} {} en vrai",
-                            plan.waiting_exploited,
-                            plural(plan.waiting_exploited as usize, "exploitée", "exploitées")
-                        );
-                    }
-                    t += " : rien à faire pour l'instant, Argonis vous préviendra quand il sortira.";
-                    ui.label(theme::T_SM.rich(t, theme::SUB));
-                    let r = ui.link(theme::T_SM.rich("Les voir", theme::PRIMARY));
-                    if r.clicked() {
-                        go_text = Some(Go::Findings(FindingFilter::default()));
-                    }
-                }
-            });
+            go_text = plan_text(ui, plan);
         },
     );
     go_map.or(go_text)
+}
+
+/// La phrase du plan : combien d'actions, combien d'urgentes, ce qui attend l'éditeur
+fn plan_text(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
+    let mut go = None;
+    w::card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = theme::S2;
+        let n = plan.actions.len();
+        if n == 0 {
+            ui.label(theme::F_LG.rich("Rien à faire.", theme::TEXT));
+            ui.label(theme::T_BASE.rich("Aucune faille à traiter n'a de correctif publié.", theme::SUB2));
+        } else {
+            ui.label(theme::F_LG.rich(
+                format!(
+                    "{n} {} {} des {} failles à traiter.",
+                    plural(n, "action corrige", "actions corrigent"),
+                    plan.fixable,
+                    plan.open
+                ),
+                theme::TEXT,
+            ));
+            let (text, color) = match plan.urgent {
+                0 => ("Rien d'urgent.".to_string(), theme::SUB2),
+                u => (format!("{u} {}.", plural(u as usize, "est urgente", "sont urgentes")), theme::ROSE),
+            };
+            ui.label(theme::T_BASE.rich(text, color));
+        }
+        if plan.waiting > 0 {
+            ui.add_space(theme::S2);
+            let mut t = format!(
+                "{} {} un correctif de l'éditeur",
+                plan.waiting,
+                plural(plan.waiting as usize, "autre attend", "autres attendent")
+            );
+            if plan.waiting_exploited > 0 {
+                t += &format!(
+                    ", dont {} {} en vrai",
+                    plan.waiting_exploited,
+                    plural(plan.waiting_exploited as usize, "exploitée", "exploitées")
+                );
+            }
+            t += " : rien à faire pour l'instant, Argonis vous préviendra quand il sortira.";
+            ui.label(theme::T_SM.rich(t, theme::SUB));
+            let r = ui.link(theme::T_SM.rich("Les voir", theme::PRIMARY));
+            if r.clicked() {
+                go = Some(Go::Findings(FindingFilter::default()));
+            }
+        }
+    });
+    go
 }
 
 /// Les actions non urgentes, par projet (dans l'ordre du plan)
@@ -346,7 +377,7 @@ fn group<'a>(acts: &[&'a Action]) -> Vec<(String, Vec<&'a Action>)> {
 /// Une action : quoi faire, où, ce que ça corrige, comment.
 fn action_card(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, a: &Action) -> Option<Go> {
     let mut go = None;
-    let accent = State::of(a).color();
+    let accent = State::of(a).ink();
     let r = ui.scope(|ui| {
         w::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = theme::S1;

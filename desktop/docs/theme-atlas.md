@@ -1,6 +1,10 @@
 # Thème Atlas (sombre)
 
-Le thème d'Argonis Desktop. Il remplace la céramique et la gelée de la version précédente.
+Le thème d'Argonis Desktop. La référence commune à toutes les interfaces d'Argonis (dashboard
+web, desktop) est la bible de design, `design.md` à la racine du dépôt : ce document en dit
+l'application dans egui, jeton par jeton. En cas d'écart, la bible l'emporte.
+
+Il remplace la céramique et la gelée de la version précédente.
 Les maquettes sont dans le canevas « Argonis Desktop — refonte », colonne **D · Atlas**. Elles
 sont en clair ; l'application est en sombre, mais les règles ci-dessous valent pour les deux.
 
@@ -33,34 +37,37 @@ d'enfantin : pas de personnages, pas de rebond, pas de couleur gratuite.
 
 | Jeton | Valeur | Rôle |
 | --- | --- | --- |
-| `BG` | `#0E1013` | fond de la fenêtre |
-| `PANEL` | `#15181C` | cartes |
-| `CARD_HI` | `#1D2126` | survol d'une carte, contrôle levé |
-| `INSET` | `#0B0D10` | champs, creux, pistes |
-| `BORDER` | `#23272D` | filet de carte |
-| `CONTROL_BORDER` | `#2F343B` | filet de contrôle |
-| `BORDER_HI` | `#454B53` | filet survolé |
-| `DIVIDE` | `#1C2025` | séparation entre deux lignes |
-| `TEXT` | `#ECEEEA` | texte |
-| `SUB2` | `#C3C7C0` | texte secondaire fort |
-| `SUB` | `#8E948C` | légendes, une ligne au plus |
-| `MUTED` | `#4D534C` | pistes, marques éteintes (jamais du texte) |
-| `PRIMARY` | `#5B6CFF` | outremer : sélection, focus, action principale |
-| `ON_PRIMARY` | `#FFFFFF` | texte sur l'outremer |
+| `BG` | `#070A12` | fond de nuit (bible `bg`) |
+| `NAV` | `#0E1320` | bandeaux (bible `s1`) |
+| `PANEL` | `#11151E` | cartes (bible « carte ») |
+| `CARD` / `FIELD` | `#151B2B` | champs, menus (bible `s2`) |
+| `CARD_HI` | `#181E2E` | survol d'une carte, contrôle levé |
+| `INSET` | `#0B0F19` | creux, pistes |
+| `BORDER` | `#1C2230` | filet de carte |
+| `CONTROL_BORDER` | `#2B3346` | filet de contrôle, bouton secondaire |
+| `BORDER_HI` | `#3A4256` | filet survolé |
+| `DIVIDE` | `#1F2638` | séparation entre deux lignes (bible `line`) |
+| `TEXT` | `#EEF0F5` | texte (bible `tx`) |
+| `SUB2` | `#B3B9C7` | texte secondaire (bible `t2`) |
+| `SUB` | `#8C93A3` | libellés, légendes (bible `t3`) |
+| `MUTED` | `#3A4256` | pistes, marques éteintes, jamais du texte (bible `rang`) |
+| `PRIMARY` | `#7C89FF` | action, focus, sélection (bible `blue`) |
+| `ON_PRIMARY` | `#070A12` | texte sur le bleu |
+| `DOCK` / `DOCK_ON` | verre `#0F131F` à 84 % / `#E8EAF0` | le dock, son onglet actif |
 
 Gravités (les mêmes partout : pastilles, carte, graphiques) :
 
 | Gravité | Jeton | Valeur |
 | --- | --- | --- |
-| Critique | `ROSE` | `#F0564A` |
-| Élevée | `ORANGE` | `#F09A4C` |
-| Moyenne | `GOLD` | `#E2BE55` |
-| Faible | `SAGE` | `#8DB397` |
-| Rangée / inconnue | `STONE` | `#3A4047` |
+| Critique | `ROSE` | `#FF6B5E` |
+| Élevée | `ORANGE` | `#F59A4E` |
+| Moyenne | `GOLD` | `#E9C46A` |
+| Faible | `SAGE` | `#7FB08F` |
+| Rangée / inconnue | `STONE` | `#3A4256` |
 | Lanterne | `LANTERN` | `#F3C15A` |
-| Corrigé, en ligne | `GREEN` | `#5DBB8A` |
+| Corrigé, en ligne | `GREEN` | `#7FB08F` (le vert de la rampe) |
 
-Une case de carte sans faille pertinente prend `TILE` (`#22272D`). Les couleurs de gravité ne
+Les cases de la carte prennent la rampe éteinte (`MAP_*`, `theme::map_cell`) : rien à faire `#1C2333`, basse `#2A4437`, moyenne `#6B5A2C`, haute `#8A5232`, critique `#FF6B5E` ; le rouge critique y est la seule couleur vive. Les couleurs de gravité ne
 servent jamais à décorer : un bouton n'est jamais rouge parce qu'il est important.
 
 ## 3. Typographie
@@ -77,18 +84,23 @@ servent jamais à décorer : un bouton n'est jamais rouge parce qu'il est import
 
 - Échelle : 4 / 8 / 12 / 16 / 24 / 32 / 48. Les pages gardent 40 px de chaque côté et ne
   dépassent pas 1320 px de large.
-- Rayons : cartes 10, contrôles et pastilles 4. **Les metasquares n'ont jamais de rayon.**
+- Rayons : cartes 10, boutons et champs 8, pastilles 6 (bible). **Les metasquares n'ont jamais de rayon.**
 - Contrôles : 32 px (barre du haut), 34 px (formulaires). Lignes de tableau : 44 px.
-- Les cartes sont plates : fond `PANEL`, filet `BORDER` de 1 px, pas d'ombre portée. Le seul
-  relief de l'interface est l'ombre tramée des metasquares.
+- Les cartes sont plates : fond `PANEL`, filet `BORDER` de 1 px, pas d'ombre portée. Les seuls
+  reliefs de l'interface sont l'ombre tramée des metasquares et l'ombre du dock.
 
 ## 5. Navigation
 
+- **Le dock en verre** (bible, « Navigation ») : posé en bas, au centre, à 24 px du bord ;
+  60 px de haut, rayon 20, verre `DOCK` avec un filet `DOCK_LINE` et la seule ombre portée de
+  l'application. Les onglets *Vue d'ensemble · Failles · Historique · Intrusions · Projets*
+  (icône et libellé ; icône seule sous 900 px), l'onglet actif en aplat clair `DOCK_ON`, texte
+  en nuit ; puis la recherche (⌘K) et les réglages. Chaque page garde sous elle la place du dock.
 - **Barre du haut** (56 px, c'est aussi la barre de titre de la fenêtre) : la marque, le projet
-  ouvert (un menu qui liste les projets, « Tous les projets » et « Ajouter un projet »), au
-  centre un sélecteur segmenté *Vue d'ensemble · Failles · Projets*, à droite le champ
-  « Rechercher, aller à… ⌘K », les réglages et les boutons de la fenêtre.
-- Pas de rail. Touches : `1` `2` `3` les onglets, `,` les réglages, `Ctrl+K` la palette, `F5`
+  ouvert (un menu qui liste les projets, « Tous les projets » et « Ajouter un projet »), à
+  droite le champ « Rechercher, aller à… ⌘K », les réglages et les boutons de la fenêtre. En
+  mode sobre, les onglets y reviennent, en sélecteur segmenté plat, et le dock disparaît.
+- Pas de rail. Touches : `1` à `5` les onglets, `,` les réglages, `Ctrl+K` la palette, `F5`
   actualiser, `Échap` ferme un détail.
 - Sur la carte : les flèches déplacent la sélection d'une case, `Entrée` ouvre ses failles.
 
@@ -130,16 +142,20 @@ Usages :
 | Appairage | deux carrés qui fusionnent quand la session chiffrée s'établit |
 | Réglages | les aperçus d'apparence |
 
-## 7. Paysage pixel
+## 7. Le pré de nuit
 
-- Pixels de 4 points, ordonnés (Bayer 4×4) pour le ciel et les collines : c'est le seul
-  endroit où les gros pixels sont voulus.
-- Nuit : ciel `#0F141B` → `#18202A`, crêtes `#1F2933`, collines `#22302A` → `#2E4236`, forêt
-  `#1B2A22`, lanternes `LANTERN` avec un halo tramé.
-- Une lanterne par faille critique, posée au pied des arbres. Zéro critique : aucune lanterne,
-  et quelques étoiles.
-- Le paysage ne s'affiche qu'en bandeau (vue d'ensemble, appairage) et s'éteint avec le
-  réglage « Paysage ».
+Le portage de la grammaire de la bible (« Fonds et paysages en pixel art ») dans
+`ui/landscape.rs` : **un élément, un sens**, rien d'allumé sans état réel.
+
+- Grain de 1 point, une seule taille. Ciel en neuf bandes plates, crêtes en aplats avec ombre et
+  liseré, halos des lanternes en trame Atkinson (carré, distance de Chebyshev).
+- **Le ciel dit l'heure** : palettes crépuscule (18 h 30), nuit, aube (6 h 30), interpolées ;
+  l'image ne change qu'une fois par heure. La lune reste à droite et glisse avec la nuit.
+- **Une lanterne par faille critique ouverte**, 24 au plus, posée sur la crête du milieu.
+- **Des lucioles** pendant une collecte, **de la brume** quand une machine se tait (une traînée
+  de plus par jour de silence, sept au plus). Nuages et étoiles ne disent rien.
+- Le pré ne s'affiche qu'en bandeau (vue d'ensemble), dit ce qu'il montre en infobulle, et
+  s'éteint avec le réglage « Paysage » ou le mode sobre.
 
 ## 8. Mouvement
 
@@ -148,6 +164,14 @@ Usages :
 - Les metasquares s'animent seulement quand une donnée change de sens (deux carrés qui
   fusionnent à l'appairage). Jamais en boucle.
 - « Réduire les animations » coupe tout, sans rien perdre d'autre.
+
+## 8 bis. Mode sobre
+
+Le réglage « Mode sobre » (Réglages → Affichage, ou `ARGONIS_SOBER=1` au lancement) rend
+l'application prévisible, légère et discrète, pour un poste d'entreprise : ni pré, ni animation,
+ni carte décorative, ni dock flottant (les onglets reviennent, plats, dans la barre du haut). Les
+chiffres, les phrases, les tableaux et les jauges qui portent une donnée restent. Le dashboard web
+a le même mode (réglage serveur `display.sober`, ou ⌘K « Mode sobre » pour un navigateur).
 
 ## 9. Composants
 

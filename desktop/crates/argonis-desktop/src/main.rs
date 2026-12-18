@@ -34,7 +34,8 @@ Usage : argonis-desktop [--demo] [--profiles <fichier>]
   --profiles <fichier>   fichier des serveurs appairés (par défaut, dans le dossier
                          de configuration de l'utilisateur)
   --screenshot <png>     (vérification) enregistre une capture de la fenêtre puis quitte
-                         (ARGONIS_PAGE=overview|findings|pair|settings choisit la page)
+                         (ARGONIS_PAGE=overview|findings|pair|settings choisit la page,
+                         ARGONIS_SOBER=1 le mode sobre)
   --install              installe le programme et son raccourci (macOS : ~/Applications/Argonis.app)
   --uninstall            retire les raccourcis et le programme installés (réglages gardés)
   --version              affiche la version
@@ -175,7 +176,12 @@ fn main() -> eframe::Result {
         None
     };
 
-    let (loaded, _salvaged) = if quiet { (settings::Settings::default(), false) } else { settings::Settings::load() };
+    let (mut loaded, _salvaged) =
+        if quiet { (settings::Settings::default(), false) } else { settings::Settings::load() };
+    // ARGONIS_SOBER=1 impose le mode sobre (poste d'entreprise, captures de vérification)
+    if std::env::var("ARGONIS_SOBER").is_ok_and(|v| v == "1" || v == "true") {
+        loaded.sober = true;
+    }
     let run = match shot {
         Some(path) => RunMode::Screenshot { path, frames: 0, done: Arc::new(AtomicBool::new(false)) },
         None => RunMode::Normal,

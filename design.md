@@ -431,12 +431,12 @@ const ease = 'linear(' + spring(260, 14, 48).map(v => v.toFixed(3)).join(', ') +
 
 ### Aimant
 
-Une carte est attirée vers le pointeur quand il passe à moins de 140 px, de 12 px au plus.
+Quelques boutons d’action principale (pas plus d’un ou deux par écran) sont attirés vers le pointeur quand il passe à moins de 80 px, de 4 px au plus. **Jamais une carte ni un bloc de texte** : un texte qui bouge ne se lit plus.
 
 ```js
 on pointermove(p):
   d = distance(p, centre)
-  target = d < 140 ? clamp((p - centre) * (1 - d/140) * 0.3, -12, 12) : 0
+  target = d < 80 ? clamp((p - centre) * (1 - d/80) * 0.075, -4, 4) : 0
 chaque frame:                            // ressort amorti, s'arrête quand il est au repos
   v = v * 0.74 + (target - x) * 0.2 ; x += v
   si |target - x| + |v| < 0.05 : x = target, arrêter la boucle

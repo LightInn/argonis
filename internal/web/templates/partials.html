@@ -257,7 +257,7 @@
 </div>{{end}}
 
 {{define "action"}}
-<article class="action{{if .Urgent}} urgent{{end}}" id="{{anchor .ID}}" data-magnet>
+<article class="action{{if .Urgent}} urgent{{end}}" id="{{anchor .ID}}">
   <div class="act-head">
     <h3>{{.Title}}</h3>
     <p class="act-where">{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}</p>

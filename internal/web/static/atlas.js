@@ -343,30 +343,81 @@
   var K = {};
 
   // Carte des cibles : une île par projet, une case par cible. Les cases d'une île
-  // fusionnent (même projet), deux îles ne se touchent jamais.
+  // fusionnent (même projet), deux îles ne se touchent jamais. Elle bouge pour qu'on voie la
+  // matière : à l'arrivée, les cases de chaque île se rejoignent ; au survol, une case se lève et
+  // son pont tramé s'étire ; au repos, de temps en temps, une case s'écarte et revient. Rien ne
+  // bouge sous prefers-reduced-motion ni en mode sobre.
   K.map = function (canvas, data) {
     var W = widthOf(canvas, 280);
     var T = data.tile || 18, G = 6, IG = 40, LH = 20, x = 0, y = 0, rowH = 0;
-    var rects = [], labels = [], list = [];
+    var rects = [], labels = [], list = [], centers = [];
     (data.islands || []).forEach(function (isl, gi) {
       var n = isl.tiles.length, cols = Math.min(Math.max(Math.ceil(Math.sqrt(n * 1.8)), 1), Math.max(1, Math.floor((W + G) / (T + G))));
       var rows = Math.ceil(n / cols), iw = cols * T + (cols - 1) * G, ih = rows * T + (rows - 1) * G;
       var bw = Math.max(iw, Math.min(isl.name.length * 6.7, 160));
       if (x > 0 && x + bw > W) { x = 0; y += rowH + IG - LH / 2; rowH = 0; }
+      centers[gi] = { x: x + iw / 2, y: y + LH + ih / 2 };
       isl.tiles.forEach(function (t, i) {
         var tx = x + (i % cols) * (T + G), ty = y + LH + Math.floor(i / cols) * (T + G);
+        list.push({ x: tx, y: ty, w: T, h: T, href: t.href, label: t.label, i: rects.length });
         rects.push({ x: tx, y: ty, w: T, h: T, fill: cellColor(t.s), g: gi });
-        list.push({ x: tx, y: ty, w: T, h: T, href: t.href, label: t.label });
       });
       labels.push({ text: isl.name, x: x, y: y, max: bw, hot: isl.tiles.some(function (t) { return t.s >= 4; }) });
       x += bw + IG; rowH = Math.max(rowH, ih + LH);
     });
-    var H = y + rowH + 4;
-    var s = surface(canvas, W, H);
-    paintOwner(s, metaSquares(s.W, s.H, rects, { k: 18, close: 9, blend: 10, soft: true }), rects);
+    var H = y + rowH + 8;
+    var s = surface(canvas, W, H), d = s.img.data;
     s.after = function (ctx) { labels.forEach(function (l) { label(ctx, l.text, l.x, l.y, { max: l.max, c: l.hot ? "tx" : "t3" }); }); };
-    appear(s);
-    hits(canvas, list);
+    var base = rects.map(function (r) { return { x: r.x, y: r.y }; });
+    var mv = rects.map(function () { return { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 }; });
+    function render() {
+      rects.forEach(function (r, i) { r.x = base[i].x + Math.round(mv[i].x); r.y = base[i].y + Math.round(mv[i].y); });
+      d.fill(0);
+      paintOwner(s, metaSquares(s.W, s.H, rects, { k: 18, close: 9, blend: 10, soft: true }), rects);
+      s.flush();
+    }
+    // ressort amorti, rendu à 16 images par seconde : la trame avance par paliers, comme le reste
+    var timer = null;
+    function tick() {
+      var moving = false;
+      mv.forEach(function (m) {
+        m.vx = m.vx * 0.72 + (m.tx - m.x) * 0.22; m.vy = m.vy * 0.72 + (m.ty - m.y) * 0.22;
+        m.x += m.vx; m.y += m.vy;
+        if (Math.abs(m.tx - m.x) + Math.abs(m.vx) + Math.abs(m.ty - m.y) + Math.abs(m.vy) < 0.1) { m.x = m.tx; m.y = m.ty; m.vx = m.vy = 0; }
+        else moving = true;
+      });
+      render();
+      timer = moving ? setTimeout(tick, 60) : null;
+    }
+    function kick() { if (!timer) timer = setTimeout(tick, 60); }
+    if (canvas._idle) clearInterval(canvas._idle);
+    var calm = still(), first = !shown || !shown.has(canvas);
+    if (shown) shown.add(canvas);
+    if (!calm && first) {
+      // arrivée : chaque île part écartée de son centre et se referme
+      rects.forEach(function (r, i) {
+        var c = centers[r.g];
+        mv[i].x = (r.x + T / 2 - c.x) * 0.7; mv[i].y = (r.y + T / 2 - c.y) * 0.7 + 6;
+      });
+      render(); kick();
+    } else render();
+    if (calm) { hits(canvas, list); return; }
+    var lifted = null;
+    hits(canvas, list, function (h) {
+      if (lifted !== null) { mv[lifted].tx = 0; mv[lifted].ty = 0; }
+      lifted = h ? h.i : null;
+      if (lifted !== null) { mv[lifted].ty = -4; }
+      kick();
+    });
+    canvas._idle = setInterval(function () {
+      if (!canvas.isConnected) { clearInterval(canvas._idle); return; }
+      if (still() || document.hidden || lifted !== null || !rects.length) return;
+      var i = Math.floor(Math.random() * rects.length), r = rects[i], c = centers[r.g];
+      var dx = base[i].x + T / 2 - c.x, dy = base[i].y + T / 2 - c.y, n = Math.hypot(dx, dy) || 1;
+      mv[i].tx = Math.round(dx / n * 7); mv[i].ty = Math.round(dy / n * 7) || -5;
+      kick();
+      setTimeout(function () { mv[i].tx = 0; mv[i].ty = 0; kick(); }, 900);
+    }, 4200);
   };
 
   // Anneau carré : les parts suivent le périmètre d'un carré depuis le coin haut-gauche,

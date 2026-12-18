@@ -227,11 +227,12 @@
   }
 
   // ---------------------------------------------------------------- aimant
-  // Une carte marquée data-magnet est attirée vers le pointeur à moins de 140 px, 12 px au plus,
+  // Un bouton marqué data-magnet (quelques-uns, jamais une carte : un texte qui bouge ne se lit
+  // plus) est attiré vers le pointeur à moins de 80 px, data-magnet px au plus (4 par défaut),
   // par un ressort amorti qui s'arrête au repos.
   var mags = [];
   function magnets() {
-    mags = $$("[data-magnet]").map(function (el) { return { el: el, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, run: false }; });
+    mags = $$("[data-magnet]").map(function (el) { return { el: el, max: +el.getAttribute("data-magnet") || 4, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, run: false }; });
   }
   function magTick(m) {
     m.vx = m.vx * 0.74 + (m.tx - m.x) * 0.2; m.vy = m.vy * 0.74 + (m.ty - m.y) * 0.2;
@@ -245,9 +246,9 @@
     mags.forEach(function (m) {
       var r = m.el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
       var dx = e.clientX - cx, dy = e.clientY - cy, d = Math.hypot(Math.max(Math.abs(dx) - r.width / 2, 0), Math.max(Math.abs(dy) - r.height / 2, 0));
-      var f = d < 140 ? (1 - d / 140) * 0.3 : 0;
-      var tx = Math.max(-12, Math.min(12, dx * f * 0.1)), ty = Math.max(-12, Math.min(12, dy * f * 0.1));
-      if (d >= 140) { tx = 0; ty = 0; }
+      var f = d < 80 ? (1 - d / 80) * 0.3 : 0;
+      var tx = Math.max(-m.max, Math.min(m.max, dx * f * 0.25)), ty = Math.max(-m.max, Math.min(m.max, dy * f * 0.25));
+      if (d >= 80) { tx = 0; ty = 0; }
       if (tx !== m.tx || ty !== m.ty) { m.tx = tx; m.ty = ty; if (!m.run) { m.run = true; requestAnimationFrame(function () { magTick(m); }); } }
     });
   }, { passive: true });

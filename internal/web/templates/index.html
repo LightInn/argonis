@@ -10,7 +10,7 @@
     {{range $.Silent}} <span class="exposed">{{.Name}} est muette depuis {{ago .LastSeen}}.</span>{{end}}</p>
   {{end}}
   <div class="hero-actions">
-    <a class="btn lantern" href="/correctifs">Voir les correctifs {{template "icon" "arrow"}}</a>
+    <a class="btn lantern" href="/correctifs" data-magnet>Voir les correctifs {{template "icon" "arrow"}}</a>
     <button type="button" class="btn secondary" data-palette>{{template "icon" "search"}}Chercher <span class="k">⌘K</span></button>
   </div>
 </header>

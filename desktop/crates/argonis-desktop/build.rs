@@ -12,7 +12,7 @@ fn main() {
             .output()
             .ok()
             .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
     };
     if let Some(sha) = git(&["rev-parse", "--short=12", "HEAD"]) {
         println!("cargo:rustc-env=ARGONIS_GIT_SHA={sha}");
@@ -37,7 +37,7 @@ fn main() {
     // une compilation locale vaut `<cargo>-dev+<sha7>`.
     println!("cargo:rerun-if-env-changed=ARGONIS_DESKTOP_VERSION");
     let cargo = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
-    let version = match std::env::var("ARGONIS_DESKTOP_VERSION").map(|v| v.trim().to_string()) {
+    let version = match std::env::var("ARGONIS_DESKTOP_VERSION").map(|v| v.trim().to_owned()) {
         Ok(v) if !v.is_empty() => v,
         _ => dev_version(
             &cargo,

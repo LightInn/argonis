@@ -1,6 +1,6 @@
 //! Toasts et confirmation en place.
 
-use super::*;
+use super::{ButtonKind, Color32, Icon, Sense, Vec2, button, egui, motion, stroke, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastKind {
@@ -11,12 +11,12 @@ pub enum ToastKind {
 }
 
 impl ToastKind {
-    fn color(self) -> Color32 {
+    const fn color(self) -> Color32 {
         match self {
-            ToastKind::Info => theme::BLUE,
-            ToastKind::Success => theme::PRIMARY,
-            ToastKind::Warn => theme::GOLD,
-            ToastKind::Error => theme::ROSE,
+            Self::Info => theme::BLUE,
+            Self::Success => theme::PRIMARY,
+            Self::Warn => theme::GOLD,
+            Self::Error => theme::ROSE,
         }
     }
 }
@@ -31,8 +31,8 @@ pub struct Toast {
 }
 
 impl Toast {
-    pub fn new(kind: ToastKind, text: impl Into<String>) -> Toast {
-        Toast { text: text.into(), kind, born: None }
+    pub fn new(kind: ToastKind, text: impl Into<String>) -> Self {
+        Self { text: text.into(), kind, born: None }
     }
 }
 
@@ -113,29 +113,26 @@ pub fn confirm_inline(
     let id = ui.scope_id().with(("confirm_inline", id_salt));
     let now = ui.input(|i| i.time);
     let armed: Option<f64> = ui.data(|d| d.get_temp(id));
-    match armed.filter(|t| now - t < ARMED_FOR) {
-        None => {
-            if button(ui, label, ButtonKind::Danger).clicked() {
-                ui.data_mut(|d| d.insert_temp(id, now));
-            }
-            false
+    if armed.as_ref().is_none_or(|t| now - t >= ARMED_FOR) {
+        if button(ui, label, ButtonKind::Danger).clicked() {
+            ui.data_mut(|d| d.insert_temp(id, now));
         }
-        Some(_) => {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-            let mut done = false;
-            ui.horizontal(|ui| {
-                ui.label(theme::T_XS.rich("Sûr ?", theme::SUB));
-                if button(ui, confirm, ButtonKind::Danger).clicked() {
-                    done = true;
-                }
-                if button(ui, "Annuler", ButtonKind::Ghost).clicked() {
-                    ui.data_mut(|d| d.remove::<f64>(id));
-                }
-            });
-            if done {
+        false
+    } else {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        let mut done = false;
+        ui.horizontal(|ui| {
+            ui.label(theme::T_XS.rich("Sûr ?", theme::SUB));
+            if button(ui, confirm, ButtonKind::Danger).clicked() {
+                done = true;
+            }
+            if button(ui, "Annuler", ButtonKind::Ghost).clicked() {
                 ui.data_mut(|d| d.remove::<f64>(id));
             }
-            done
+        });
+        if done {
+            ui.data_mut(|d| d.remove::<f64>(id));
         }
+        done
     }
 }

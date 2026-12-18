@@ -74,7 +74,7 @@ pub fn root(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// L'icône d'un onglet, dans le dock
-fn tab_icon(p: Page) -> Icon {
+const fn tab_icon(p: Page) -> Icon {
     match p {
         Page::Overview => Icon::Overview,
         Page::Findings => Icon::Findings,
@@ -337,7 +337,7 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
             let gt = w::hover_t(ui, gr.id, gr.hovered());
             let on = page == Page::Settings;
             if gt > 0.01 || on {
-                gel::surface(ui, gear, gel::Style::Raised, theme::R_MD as f32, theme::CARD_HI, gt, 0.0);
+                gel::surface(ui, gear, gel::Style::Raised, f32::from(theme::R_MD), theme::CARD_HI, gt, 0.0);
             }
             icons::paint(
                 &p,
@@ -357,7 +357,7 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
             let search = egui::Rect::from_min_size(egui::pos2(rx - sw, y - 16.0), Vec2::new(sw, 32.0));
             let sr = ui.interact(search, ui.scope_id().with("title_search"), egui::Sense::click());
             let st = w::hover_t(ui, sr.id, sr.hovered());
-            gel::surface(ui, search, gel::Style::Inset, theme::R_MD as f32, theme::FIELD, st, 0.0);
+            gel::surface(ui, search, gel::Style::Inset, f32::from(theme::R_MD), theme::FIELD, st, 0.0);
             icons::paint(
                 &p,
                 Icon::Search,
@@ -396,7 +396,7 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
                 let resp = ui.interact(r, ui.scope_id().with("title_update"), egui::Sense::click());
                 if clickable {
                     let t = w::hover_t(ui, resp.id, resp.hovered());
-                    gel::surface(ui, r, gel::Style::Raised, theme::R_MD as f32, theme::PANEL, t, 0.0);
+                    gel::surface(ui, r, gel::Style::Raised, f32::from(theme::R_MD), theme::PANEL, t, 0.0);
                     p.rect_filled(
                         egui::Rect::from_center_size(egui::pos2(r.left() + 12.0, y), Vec2::splat(6.0)),
                         0.0,
@@ -446,7 +446,7 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
             let br = ui.interact(btn, ui.scope_id().with("title_project"), egui::Sense::click());
             let bt = w::hover_t(ui, br.id, br.hovered());
             if bt > 0.01 {
-                gel::surface(ui, btn, gel::Style::Raised, theme::R_MD as f32, theme::CARD_HI, bt, 0.0);
+                gel::surface(ui, btn, gel::Style::Raised, f32::from(theme::R_MD), theme::CARD_HI, bt, 0.0);
             }
             let mut cx = btn.left() + 12.0;
             p.rect_filled(egui::Rect::from_center_size(egui::pos2(cx + 3.0, y), Vec2::splat(7.0)), 0.0, dot);
@@ -495,7 +495,7 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
             }
             if !flat_tabs.is_empty() && tx + total <= rx + 1.0 {
                 let track = egui::Rect::from_min_size(egui::pos2(tx, y - 17.0), Vec2::new(total, 34.0));
-                gel::surface(ui, track, gel::Style::Inset, theme::R_MD as f32 + 2.0, theme::INSET, 0.0, 0.0);
+                gel::surface(ui, track, gel::Style::Inset, f32::from(theme::R_MD) + 2.0, theme::INSET, 0.0, 0.0);
                 let mut sx = track.left() + 3.0;
                 for (i, ((pg, label), wd)) in flat_tabs.iter().zip(&widths).enumerate() {
                     let cell = egui::Rect::from_min_size(egui::pos2(sx, track.top() + 3.0), Vec2::new(*wd, 28.0));
@@ -506,7 +506,7 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
                     let t = if enabled { w::hover_t(ui, resp.id, resp.hovered()) } else { 0.0 };
                     let on = page == *pg;
                     if on {
-                        gel::surface(ui, cell, gel::Style::Raised, theme::R_MD as f32, theme::CARD_HI, 1.0, 0.0);
+                        gel::surface(ui, cell, gel::Style::Raised, f32::from(theme::R_MD), theme::CARD_HI, 1.0, 0.0);
                     }
                     let ink = if on {
                         theme::TEXT
@@ -689,7 +689,7 @@ fn window_buttons(ui: &mut egui::Ui, bar: egui::Rect) -> f32 {
         let t = w::hover_t(ui, resp.id, resp.hovered());
         let tone = if close { theme::ROSE } else { theme::CARD_HI };
         if t > 0.01 {
-            gel::surface(ui, rect, gel::Style::Wash, theme::R_MD as f32, tone.gamma_multiply(t), t, 0.0);
+            gel::surface(ui, rect, gel::Style::Wash, f32::from(theme::R_MD), tone.gamma_multiply(t), t, 0.0);
         }
         let ink = if close && t > 0.5 { theme::ON_PRIMARY } else { theme::lerp(theme::SUB, theme::TEXT, t) };
         let c = rect.center();
@@ -761,7 +761,7 @@ fn window_edges(app: &App, ctx: &egui::Context) {
     }
 }
 
-fn status_dot(st: DeviceStatus) -> (Color32, &'static str) {
+const fn status_dot(st: DeviceStatus) -> (Color32, &'static str) {
     match st {
         DeviceStatus::Approved => (theme::GREEN, "connecté"),
         DeviceStatus::Pending => (theme::GOLD, "en attente"),

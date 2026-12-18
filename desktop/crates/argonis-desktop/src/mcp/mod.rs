@@ -407,7 +407,7 @@ impl Hub {
 
     /// Exécute un outil ; Err est une erreur d'outil (isError), pas de protocole.
     pub fn call(&mut self, name: &str, args: &Map<String, Value>) -> Result<Value, Fail> {
-        let text = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("").to_owned();
+        let text = |k: &str| args.get(k).and_then(Value::as_str).map_or("", str::trim).to_owned();
         let flag = |k: &str| args.get(k).and_then(Value::as_bool);
         let int = |k: &str| args.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
         let server = args.get("server").and_then(Value::as_str);
@@ -806,8 +806,7 @@ fn mark_unverified(report: &mut Value) {
     let Some(nodes) = report.get_mut("nodes").and_then(Value::as_array_mut) else { return };
     for n in nodes {
         let reason = serde_json::from_value::<argonis_client::model::IntrusionNode>(n.clone())
-            .map(|node| crate::common::intrusion::unverified(&node, now))
-            .unwrap_or_else(|_| Some("état illisible".into()));
+            .map_or_else(|_| Some("état illisible".into()), |node| crate::common::intrusion::unverified(&node, now));
         if let Some(o) = n.as_object_mut() {
             o.insert("unverified".into(), reason.map_or(Value::Bool(false), Value::String));
         }
@@ -895,7 +894,7 @@ fn explain(p: &Profile, e: &Error) -> String {
     use argonis_client::error::ApiCode;
     let hint = match e.api_code() {
         Some(ApiCode::Pending) => " (appareil en attente : confirmez-le dans le dashboard Argonis)",
-        Some(ApiCode::Revoked) | Some(ApiCode::Rejected) => " (appairez à nouveau ce poste depuis Argonis Desktop)",
+        Some(ApiCode::Revoked | ApiCode::Rejected) => " (appairez à nouveau ce poste depuis Argonis Desktop)",
         _ if matches!(e, Error::Transport(_)) => " (serveur injoignable : réseau, VPN ou adresse ?)",
         _ => "",
     };

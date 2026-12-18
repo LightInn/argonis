@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+const fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y.rem_euclid(400);
@@ -38,7 +38,7 @@ pub fn parse(s: &str) -> Option<SystemTime> {
 
 /// Jours entiers écoulés depuis `s` (0 si la date est illisible ou dans le futur)
 pub fn days_since(s: &str) -> u32 {
-    parse(s).and_then(|t| SystemTime::now().duration_since(t).ok()).map(|d| (d.as_secs() / 86_400) as u32).unwrap_or(0)
+    parse(s).and_then(|t| SystemTime::now().duration_since(t).ok()).map_or(0, |d| (d.as_secs() / 86_400) as u32)
 }
 
 /// "à l'instant", "il y a 5 min", "il y a 3 h", "il y a 2 j".
@@ -46,7 +46,7 @@ pub fn ago(s: &str) -> String {
     let Some(t) = parse(s) else {
         return if s.is_empty() { "jamais".into() } else { s.into() };
     };
-    let secs = SystemTime::now().duration_since(t).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now().duration_since(t).map_or(0, |d| d.as_secs());
     match secs {
         0..60 => "à l'instant".into(),
         60..3600 => format!("il y a {} min", secs / 60),

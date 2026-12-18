@@ -11,15 +11,17 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms, aws_lc_rs};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 
 /// Empreinte SHA-256 d'un certificat DER, en hexadécimal minuscule.
+#[must_use]
 pub fn fingerprint(der: &[u8]) -> String {
     hex::encode(Sha256::digest(der))
 }
 
 /// Fournisseur cryptographique : aws-lc-rs, échange de clés X25519MLKEM768 uniquement.
 /// Aucun repli vers un échange classique : un serveur qui ne le propose pas est refusé.
+#[must_use]
 pub fn provider() -> Arc<CryptoProvider> {
     let mut p = aws_lc_rs::default_provider();
     p.kx_groups = vec![aws_lc_rs::kx_group::X25519MLKEM768];
@@ -75,6 +77,7 @@ impl ServerCertVerifier for PinnedVerifier {
 }
 
 /// Configuration TLS du client pour un principal dont on connaît l'empreinte.
+#[must_use]
 pub fn client_config(pin: &str) -> rustls::ClientConfig {
     let provider = provider();
     let verifier =

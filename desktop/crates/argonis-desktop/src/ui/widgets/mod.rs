@@ -35,7 +35,7 @@ pub fn hover_t(ui: &egui::Ui, id: egui::Id, hovered: bool) -> f32 {
 
 /// Le gonflement d'une surface cliquable : Atlas ne gonfle rien, la fonction reste pour les
 /// appelants.
-pub fn lift(_ui: &egui::Ui, _resp: &egui::Response, _enabled: bool) -> f32 {
+pub const fn lift(_ui: &egui::Ui, _resp: &egui::Response, _enabled: bool) -> f32 {
     0.0
 }
 
@@ -48,7 +48,7 @@ pub fn hand(ui: &egui::Ui, resp: &egui::Response) {
 
 /// Un texte mis en page sur une ligne, coupé par « … » à `max_width`.
 pub fn galley(ui: &egui::Ui, ty: Type, text: &str, color: Color32, max_width: f32) -> Arc<Galley> {
-    let text = if ty.caps { text.to_uppercase() } else { text.to_string() };
+    let text = if ty.caps { text.to_uppercase() } else { text.to_owned() };
     let mut job = egui::text::LayoutJob::single_section(text, ty.format(color));
     job.wrap = egui::text::TextWrapping {
         max_width: max_width.max(8.0),

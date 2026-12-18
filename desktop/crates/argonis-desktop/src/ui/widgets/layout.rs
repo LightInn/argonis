@@ -1,6 +1,6 @@
 //! La page, ses en-têtes, ses grilles.
 
-use super::*;
+use super::{Rect, Sense, Vec2, egui, fx, galley, theme};
 
 static SHOT_SCROLL: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
 
@@ -169,7 +169,7 @@ pub fn result_count(ui: &mut egui::Ui, n: usize, limit: usize) {
     let text = if limit > 0 && n >= limit {
         format!("{n} failles affichées — la liste est limitée, affinez les filtres pour voir le reste")
     } else if n == 1 {
-        "1 faille".to_string()
+        "1 faille".to_owned()
     } else {
         format!("{n} failles")
     };

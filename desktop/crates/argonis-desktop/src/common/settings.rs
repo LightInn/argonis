@@ -22,7 +22,7 @@ pub fn dir() -> Option<PathBuf> {
 
 /// Le fichier des serveurs appairés.
 pub fn profiles_path() -> PathBuf {
-    dir().map(|d| d.join("profiles.json")).unwrap_or_else(|| PathBuf::from("argonis-profiles.json"))
+    dir().map_or_else(|| PathBuf::from("argonis-profiles.json"), |d| d.join("profiles.json"))
 }
 
 /// Périodicité du rafraîchissement automatique d'un serveur ouvert.
@@ -36,28 +36,28 @@ pub enum Refresh {
 }
 
 impl Refresh {
-    pub const ALL: [Refresh; 4] = [Refresh::Minute, Refresh::FiveMinutes, Refresh::QuarterHour, Refresh::Never];
+    pub const ALL: [Self; 4] = [Self::Minute, Self::FiveMinutes, Self::QuarterHour, Self::Never];
 
-    pub fn every(self) -> Option<std::time::Duration> {
+    pub const fn every(self) -> Option<std::time::Duration> {
         match self {
-            Refresh::Minute => Some(std::time::Duration::from_secs(60)),
-            Refresh::FiveMinutes => Some(std::time::Duration::from_secs(300)),
-            Refresh::QuarterHour => Some(std::time::Duration::from_secs(900)),
-            Refresh::Never => None,
+            Self::Minute => Some(std::time::Duration::from_secs(60)),
+            Self::FiveMinutes => Some(std::time::Duration::from_secs(300)),
+            Self::QuarterHour => Some(std::time::Duration::from_mins(15)),
+            Self::Never => None,
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
-            Refresh::Minute => "Chaque minute",
-            Refresh::FiveMinutes => "Toutes les 5 minutes",
-            Refresh::QuarterHour => "Tous les quarts d'heure",
-            Refresh::Never => "À la demande",
+            Self::Minute => "Chaque minute",
+            Self::FiveMinutes => "Toutes les 5 minutes",
+            Self::QuarterHour => "Tous les quarts d'heure",
+            Self::Never => "À la demande",
         }
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
     /// Moins de mouvement : tout montre son état final, seules les couleurs se fondent.
@@ -78,7 +78,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings {
+        Self {
             reduce_motion: false,
             auto_update: true,
             refresh: Refresh::default(),
@@ -93,44 +93,41 @@ impl Default for Settings {
 impl Settings {
     /// Lit les réglages : les valeurs lisibles sont gardées une à une.
     /// Le second champ dit si le fichier était abîmé et a été remplacé.
-    pub fn load() -> (Settings, bool) {
+    pub fn load() -> (Self, bool) {
         match dir() {
             Some(d) => Self::load_from(&d),
-            None => (Settings::default(), false),
+            None => (Self::default(), false),
         }
     }
 
-    pub fn load_from(dir: &Path) -> (Settings, bool) {
+    pub fn load_from(dir: &Path) -> (Self, bool) {
         let file = dir.join("settings.json");
         let backup = dir.join("settings.bak.json");
         let text = match std::fs::read_to_string(&file) {
             Ok(t) => t,
-            Err(_) => return (Settings::default(), false),
+            Err(_) => return (Self::default(), false),
         };
-        match serde_json::from_str::<Value>(&text) {
-            Ok(v) => {
-                let s = Self::salvage(&v);
-                // Copie du dernier bon démarrage
-                let _ = write_whole(&backup, text.as_bytes());
-                (s, false)
-            }
-            Err(_) => {
-                let _ = std::fs::rename(&file, dir.join("settings.broken.json"));
-                let s = std::fs::read_to_string(&backup)
-                    .ok()
-                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                    .map(|v| Self::salvage(&v))
-                    .unwrap_or_default();
-                (s, true)
-            }
+        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+            let s = Self::salvage(&v);
+            // Copie du dernier bon démarrage
+            let _ = write_whole(&backup, text.as_bytes());
+            (s, false)
+        } else {
+            let _ = std::fs::rename(&file, dir.join("settings.broken.json"));
+            let s = std::fs::read_to_string(&backup)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .map(|v| Self::salvage(&v))
+                .unwrap_or_default();
+            (s, true)
         }
     }
 
     /// Champ par champ : une valeur illisible redevient celle par défaut sans emporter les autres.
-    fn salvage(v: &Value) -> Settings {
-        let default = serde_json::to_value(Settings::default()).unwrap_or_default();
+    fn salvage(v: &Value) -> Self {
+        let default = serde_json::to_value(Self::default()).unwrap_or_default();
         let (Some(src), Some(mut out)) = (v.as_object(), default.as_object().cloned()) else {
-            return Settings::default();
+            return Self::default();
         };
         for (k, got) in src {
             if !out.contains_key(k) {
@@ -138,7 +135,7 @@ impl Settings {
             }
             let mut trial: Map<String, Value> = out.clone();
             trial.insert(k.clone(), got.clone());
-            if serde_json::from_value::<Settings>(Value::Object(trial.clone())).is_ok() {
+            if serde_json::from_value::<Self>(Value::Object(trial.clone())).is_ok() {
                 out = trial;
             }
         }

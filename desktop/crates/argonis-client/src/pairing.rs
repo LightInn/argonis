@@ -1,6 +1,6 @@
 //! Lien d'appairage `argonis://pair` et code de vérification.
 
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use url::Url;
 
 use crate::error::{Error, Result};
@@ -62,6 +62,7 @@ impl PairingLink {
     }
 
     /// Reconstruit le lien (utile pour les tests et le faux serveur).
+    #[must_use]
     pub fn to_link(&self) -> String {
         let mut u = Url::parse("argonis://pair").expect("constante");
         u.query_pairs_mut()
@@ -76,6 +77,7 @@ impl PairingLink {
 
 /// Code de vérification à 6 chiffres que l'humain compare entre l'appareil et le dashboard :
 /// (8 premiers octets de SHA-256("argonis-pair-v1\n" + code + "\n" + recipient), big-endian) mod 1 000 000.
+#[must_use]
 pub fn verification_code(code: &str, recipient: &str) -> String {
     let mut h = Sha256::new();
     h.update(b"argonis-pair-v1\n");
@@ -88,6 +90,7 @@ pub fn verification_code(code: &str, recipient: &str) -> String {
 }
 
 /// Présente un code de vérification "123456" en "123 456".
+#[must_use]
 pub fn format_verification(v: &str) -> String {
     if v.len() == 6 { format!("{} {}", &v[..3], &v[3..]) } else { v.to_owned() }
 }

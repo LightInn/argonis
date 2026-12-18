@@ -69,7 +69,7 @@ fn mcp_main(args: &[String]) -> i32 {
     let print = |lines: Vec<Result<String, String>>| {
         let (ok, text) = mcp::setup::report(&lines);
         println!("{text}");
-        if ok { 0 } else { 1 }
+        i32::from(!ok)
     };
     match action {
         "install" => {

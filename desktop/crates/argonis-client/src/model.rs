@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Nom français d'un statut de suivi.
+#[must_use]
 pub fn status_label(status: &str) -> &'static str {
     match status {
         "in_progress" => "en cours",
@@ -18,6 +19,7 @@ pub fn status_label(status: &str) -> &'static str {
 pub const PRIORITY_LEVELS: [&str; 4] = ["urgent", "haute", "moyenne", "basse"];
 
 /// Rang d'un niveau de priorité (0 = urgent) ; inconnu en dernier.
+#[must_use]
 pub fn priority_rank(level: &str) -> usize {
     PRIORITY_LEVELS.iter().position(|x| *x == level).unwrap_or(PRIORITY_LEVELS.len())
 }
@@ -25,7 +27,7 @@ pub fn priority_rank(level: &str) -> usize {
 /// Sévérités, de la plus grave à la moins grave.
 pub const SEVERITIES: [&str; 5] = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"];
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Counts {
     pub critical: u32,
@@ -37,11 +39,13 @@ pub struct Counts {
 }
 
 impl Counts {
-    pub fn total(&self) -> u32 {
+    #[must_use]
+    pub const fn total(&self) -> u32 {
         self.critical + self.high + self.medium + self.low + self.unknown
     }
 
     /// Nombre pour une sévérité donnée.
+    #[must_use]
     pub fn get(&self, severity: &str) -> u32 {
         match severity {
             "CRITICAL" => self.critical,
@@ -53,7 +57,7 @@ impl Counts {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastScan {
     pub kind: String,
@@ -62,7 +66,7 @@ pub struct LastScan {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Node {
     pub name: String,
@@ -74,7 +78,7 @@ pub struct Node {
     pub targets: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Coolify {
     pub name: String,
@@ -84,7 +88,7 @@ pub struct Coolify {
     pub git: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Target {
     pub id: String,
@@ -101,6 +105,7 @@ pub struct Target {
 
 impl Target {
     /// Nom affiché : l'application Coolify si elle est connue, sinon le conteneur ou l'hôte.
+    #[must_use]
     pub fn display_name(&self) -> &str {
         match &self.coolify {
             Some(c) if !c.name.is_empty() => &c.name,
@@ -109,12 +114,13 @@ impl Target {
     }
 
     /// Projet Coolify, ou chaîne vide.
+    #[must_use]
     pub fn project(&self) -> &str {
-        self.coolify.as_ref().map(|c| c.project.as_str()).unwrap_or("")
+        self.coolify.as_ref().map_or("", |c| c.project.as_str())
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Summary {
     pub instance: String,
@@ -161,7 +167,7 @@ pub struct Finding {
     pub ransomware: bool,
     pub epss: f64,
     pub exposed: bool,
-    /// Suivi décidé dans le dashboard : open, in_progress, postponed, accepted, false_positive.
+    /// Suivi décidé dans le dashboard : open, `in_progress`, postponed, accepted, `false_positive`.
     pub status: String,
     pub status_note: String,
     pub postponed_until: String,
@@ -201,7 +207,7 @@ pub struct History {
 }
 
 /// Les événements d'une période (failles pertinentes) ; `resolved` = `fixed` + `gone`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistoryTotals {
     pub new: u32,
@@ -213,7 +219,7 @@ pub struct HistoryTotals {
 }
 
 /// Une journée de l'historique (heure du serveur).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistoryDay {
     /// AAAA-MM-JJ
@@ -254,6 +260,7 @@ pub struct HistoryEvent {
 
 impl HistoryEvent {
     /// La faille disparaît (corrigée, paquet ou cible retirés, avis révisé)
+    #[must_use]
     pub fn resolves(&self) -> bool {
         matches!(self.kind.as_str(), "fixed" | "removed" | "gone" | "withdrawn")
     }
@@ -261,7 +268,7 @@ impl HistoryEvent {
 
 /// Les filtres du journal (`kind` : "", resolved, new, triage ; `period` : 1, 7, 30, all ;
 /// `day` : AAAA-MM-JJ, qui l'emporte sur la période).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HistoryQuery {
     pub kind: String,
     pub period: String,
@@ -272,6 +279,7 @@ pub struct HistoryQuery {
 }
 
 impl HistoryQuery {
+    #[must_use]
     pub fn to_query(&self) -> Vec<(&'static str, String)> {
         let mut q = Vec::new();
         for (k, v) in [("kind", &self.kind), ("target", &self.target)] {
@@ -295,7 +303,7 @@ impl HistoryQuery {
 }
 
 /// `GET /api/v1/actions` (v0.6) : ce que l'on peut faire, plutôt que la liste des failles.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plan {
     pub actions: Vec<Action>,
@@ -313,7 +321,7 @@ pub struct Plan {
 }
 
 /// Un geste et ce qu'il corrige.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Action {
     pub id: String,
@@ -345,7 +353,7 @@ pub struct Action {
     pub ready_to_merge: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ActionTarget {
     pub id: String,
@@ -353,7 +361,7 @@ pub struct ActionTarget {
     pub node: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ActionLink {
     pub label: String,
@@ -382,7 +390,7 @@ pub struct Vuln {
 }
 
 /// Filtre de `GET /api/v1/findings`.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FindingFilter {
     pub target: String,
     pub severity: String,
@@ -492,8 +500,9 @@ pub struct ApiError {
 }
 
 /// Date RFC 3339 en UTC, sans dépendance de calendrier.
+#[must_use]
 pub fn rfc3339(t: std::time::SystemTime) -> String {
-    let secs = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let secs = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // Algorithme de Howard Hinnant (civil_from_days).
     let z = days + 719_468;
@@ -526,7 +535,7 @@ mod tests {
 
 /// `GET /api/v1/intrusion` : l'état des contrôles d'intrusion de chaque machine et les signaux
 /// ouverts. Aucun secret : des noms de comptes, des empreintes, des adresses, des chemins.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntrusionReport {
     pub nodes: Vec<IntrusionNode>,
@@ -534,7 +543,7 @@ pub struct IntrusionReport {
 }
 
 /// Le dernier passage d'une machine et ce qu'il a coûté.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntrusionRun {
     /// Fin du passage, RFC 3339
@@ -549,7 +558,7 @@ pub struct IntrusionRun {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntrusionNode {
     pub node: String,
@@ -569,7 +578,7 @@ pub struct IntrusionNode {
     pub pending_digest: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntrusionEntry {
     pub check: String,
@@ -579,8 +588,8 @@ pub struct IntrusionEntry {
 }
 
 /// Un signe d'intrusion. `change` : rule, added, modified ou removed ; `severity` : critique,
-/// haute, moyenne ou basse ; `status` : open, in_progress, accepted ou false_positive.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// haute, moyenne ou basse ; `status` : open, `in_progress`, accepted ou `false_positive`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntrusionSignal {
     pub id: i64,

@@ -48,18 +48,15 @@ pub fn gate(app: &mut App, ui: &mut egui::Ui) -> Option<String> {
                 let err = app.view(&id).error.clone();
                 w::page(ui, |ui| {
                     w::page_header(ui, "Serveur", p.label(), &p.url, |_| {});
-                    match err {
-                        Some(e) => {
-                            if w::error_banner(ui, &e, Some("Réessayer")) {
-                                app.view(&id).error = None;
-                                app.connect(&id);
-                            }
+                    if let Some(e) = err {
+                        if w::error_banner(ui, &e, Some("Réessayer")) {
+                            app.view(&id).error = None;
+                            app.connect(&id);
                         }
-                        None => {
-                            w::loading(ui, "Ouverture de la session (défi age)…");
-                            ui.add_space(theme::S3);
-                            w::skeleton_card(ui, 3);
-                        }
+                    } else {
+                        w::loading(ui, "Ouverture de la session (défi age)…");
+                        ui.add_space(theme::S3);
+                        w::skeleton_card(ui, 3);
                     }
                 });
                 None

@@ -66,7 +66,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     "Pour le serveur ouvert, tant que la fenêtre est active.",
                     |ui| {
                         let opts: Vec<(Refresh, String)> =
-                            Refresh::ALL.iter().map(|r| (*r, r.label().to_string())).collect();
+                            Refresh::ALL.iter().map(|r| (*r, r.label().to_owned())).collect();
                         w::select(ui, "refresh", &mut chosen, &opts, 220.0);
                     },
                 );
@@ -107,13 +107,13 @@ fn updates(app: &mut App, ui: &mut egui::Ui) {
                 Some(Why::NoPlatform) => "Aucune version n'est publiée pour ce système.",
                 Some(Why::ReadOnly) => "Le dossier du programme est en lecture seule : mise à jour impossible ici.",
             };
-            (why.to_string(), theme::SUB)
+            (why.to_owned(), theme::SUB)
         } else if !app.settings.auto_update {
-            ("Mises à jour en pause.".to_string(), theme::SUB)
+            ("Mises à jour en pause.".to_owned(), theme::SUB)
         } else {
             match &status {
-                Status::Idle => ("Recherche en cours…".to_string(), theme::SUB),
-                Status::UpToDate => ("Vous avez la dernière version.".to_string(), theme::GREEN),
+                Status::Idle => ("Recherche en cours…".to_owned(), theme::SUB),
+                Status::UpToDate => ("Vous avez la dernière version.".to_owned(), theme::GREEN),
                 Status::Downloading(v) => {
                     (format!("Téléchargement de la version {}…", update::short(v)), theme::PRIMARY)
                 }
@@ -182,14 +182,14 @@ fn assistant(app: &mut App, ui: &mut egui::Ui) {
         let present: Vec<_> = clients.iter().filter(|c| c.registered.is_some()).collect();
         let on = !present.is_empty() && present.iter().all(|c| c.registered == Some(true));
         let hint = if app.mcp.clients.is_none() {
-            "Recherche des assistants du poste…".to_string()
+            "Recherche des assistants du poste…".to_owned()
         } else if present.is_empty() {
-            "Ni Claude Code ni Claude Desktop n'est installé sur ce poste.".to_string()
+            "Ni Claude Code ni Claude Desktop n'est installé sur ce poste.".to_owned()
         } else if on {
             let names: Vec<&str> = present.iter().map(|c| c.name).collect();
             format!("Branché sur {}. Dans une session : « utilise le MCP d'Argonis ».", names.join(" et "))
         } else {
-            "Donne à Claude l'accès aux synthèses, aux failles et au suivi des serveurs appairés.".to_string()
+            "Donne à Claude l'accès aux synthèses, aux failles et au suivi des serveurs appairés.".to_owned()
         };
         let mut action = None;
         w::setting_row(ui, "Serveur MCP Argonis", &hint, |ui| {
@@ -228,7 +228,7 @@ fn about(ui: &mut egui::Ui) {
             ui.label(theme::T_SM.mono().rich(version::GIT_SHA, theme::SUB2));
         });
         w::key_value(ui, "Configuration", |ui| {
-            let dir = crate::common::settings::dir().map(|d| d.display().to_string()).unwrap_or_else(|| "—".into());
+            let dir = crate::common::settings::dir().map_or_else(|| "—".into(), |d| d.display().to_string());
             ui.label(theme::T_XS.mono().rich(dir, theme::SUB));
         });
         ui.add_space(theme::S2);

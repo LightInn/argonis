@@ -16,7 +16,7 @@ pub fn dev_version(cargo: &str, exact_tag: Option<&str>, sha7: Option<&str>) -> 
             .and_then(|r| r.strip_prefix("-beta."))
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         if v == cargo || beta {
-            return v.to_string();
+            return v.to_owned();
         }
     }
     match sha7.map(str::trim).filter(|s| !s.is_empty()) {
@@ -25,8 +25,9 @@ pub fn dev_version(cargo: &str, exact_tag: Option<&str>, sha7: Option<&str>) -> 
     }
 }
 
-/// `X.Y.Z.0` pour le FileVersion numérique de Windows, depuis le `X.Y.Z` d'une version
+/// `X.Y.Z.0` pour le `FileVersion` numérique de Windows, depuis le `X.Y.Z` d'une version
 /// (`0.2.0-beta.1` → `0.2.0.0`) ; une partie manquante vaut 0.
+#[must_use]
 pub fn file_version(version: &str) -> String {
     let core = version.split(['-', '+']).next().unwrap_or("");
     let mut parts = core.split('.').map(|p| p.parse::<u16>().unwrap_or(0));

@@ -8,7 +8,7 @@
 //! * `argonis-desktop-<plateforme>.gz` : le programme, compressé.
 //!
 //! Une version publiée (stable ou bêta) suit la dernière version stable ; toute autre compilation
-//! (`-dev`) ne suit rien, comme un binaire installé là où il ne peut pas se remplacer (`/usr/bin`, une image AppImage). Voir docs/RELEASING.md, « Mises à jour ».
+//! (`-dev`) ne suit rien, comme un binaire installé là où il ne peut pas se remplacer (`/usr/bin`, une image `AppImage`). Voir docs/RELEASING.md, « Mises à jour ».
 //!
 //! Un seul fil, endormi presque tout le temps : un coup d'œil toutes les `EVERY` (une petite
 //! requête). Le nouveau programme est écrit à côté de l'actuel (`argonis-desktop.new`) une fois sa
@@ -17,7 +17,7 @@
 //! nouveau à sa place et le lance une fois la fenêtre fermée ; le démarrage suivant attend la
 //! disparition de l'ancien et supprime le `.old` (`settle`).
 
-use std::io::{Read, Write};
+use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use eframe::egui;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 
 use crate::common::version::{RELEASES_API, RELEASES_URL, VERSION};
 
@@ -44,13 +44,13 @@ pub const TARGET: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
 };
 
 /// Entre deux coups d'œil au flux
-const EVERY: Duration = Duration::from_secs(30 * 60);
+const EVERY: Duration = Duration::from_mins(30);
 /// Le premier, une fois l'application démarrée
 const FIRST: Duration = Duration::from_secs(8);
 /// En pause (mises à jour coupées), à quelle fréquence regarder si c'est fini
 const PAUSED: Duration = Duration::from_secs(30);
 /// Le téléchargement du programme peut durer jusque-là
-const DOWNLOAD: Duration = Duration::from_secs(10 * 60);
+const DOWNLOAD: Duration = Duration::from_mins(10);
 /// Un programme décompressé ne dépasse jamais cette taille : un flux qui dit autre chose n'est pas le nôtre
 const MAX_SIZE: u64 = 256 << 20;
 
@@ -73,7 +73,7 @@ pub struct Version {
 }
 
 impl Version {
-    pub fn parse(s: &str) -> Option<Version> {
+    pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim().split('+').next()?;
         let (core, pre) = match s.split_once('-') {
             Some((c, p)) => (c, Some(p)),
@@ -96,11 +96,11 @@ impl Version {
                 }
             }
         };
-        Some(Version { core, stage })
+        Some(Self { core, stage })
     }
 
     /// Les versions que ce binaire suit ; None pour une compilation jamais publiée
-    pub fn follows_releases(&self) -> bool {
+    pub const fn follows_releases(&self) -> bool {
         matches!(self.stage, Stage::Stable | Stage::Beta(_))
     }
 }
@@ -160,7 +160,7 @@ struct Asset {
 
 impl Asset {
     /// Un flux ne se suit que dans son propre dossier, vers un programme de taille crédible
-    fn checked(&self) -> Result<&Asset, String> {
+    fn checked(&self) -> Result<&Self, String> {
         let plain = !self.file.is_empty()
             && !self.file.starts_with('.')
             && self.file.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
@@ -209,7 +209,7 @@ fn file_sha256(path: &Path) -> Option<String> {
 // ---- Les fichiers à côté du programme
 
 /// `argonis-desktop` → `argonis-desktop.<ext>`
-pub(crate) fn beside(exe: &Path, ext: &str) -> PathBuf {
+pub fn beside(exe: &Path, ext: &str) -> PathBuf {
     let mut name = exe.file_name().unwrap_or_default().to_os_string();
     name.push(".");
     name.push(ext);
@@ -238,7 +238,7 @@ fn stage(body: impl Read, asset: &Asset, to: &Path) -> Result<(), String> {
         }
         out.sync_all().map_err(|e| e.to_string())?;
         if size != asset.size || !hex(&h.finalize()).eq_ignore_ascii_case(&asset.sha256) {
-            return Err("le programme téléchargé n'est pas celui que décrit le flux".to_string());
+            return Err("le programme téléchargé n'est pas celui que décrit le flux".to_owned());
         }
         make_executable(&part);
         std::fs::rename(&part, to).map_err(|e| e.to_string())
@@ -251,7 +251,7 @@ fn stage(body: impl Read, asset: &Asset, to: &Path) -> Result<(), String> {
 
 #[cfg(unix)]
 fn make_executable(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
 }
 
@@ -260,7 +260,7 @@ fn make_executable(_path: &Path) {}
 
 /// Le programme en marche cède sa place à celui qui l'attend et reste à côté en `.old` ; quand le
 /// second déplacement échoue, le premier est défait
-pub(crate) fn swap(exe: &Path, staged: &Path) -> std::io::Result<()> {
+pub fn swap(exe: &Path, staged: &Path) -> std::io::Result<()> {
     let old = beside(exe, "old");
     let _ = std::fs::remove_file(&old);
     std::fs::rename(exe, &old)?;
@@ -272,7 +272,7 @@ pub(crate) fn swap(exe: &Path, staged: &Path) -> std::io::Result<()> {
 }
 
 /// Le dossier du programme accepte-t-il qu'on y remplace un fichier ? (Pas `/usr/bin`, pas une
-/// image AppImage montée en lecture seule.)
+/// image `AppImage` montée en lecture seule.)
 pub fn can_replace(exe: &Path) -> bool {
     let Some(dir) = exe.parent() else { return false };
     let probe = dir.join(format!(".argonis-write-test-{}", std::process::id()));
@@ -359,7 +359,7 @@ pub struct Updater {
 impl Updater {
     /// L'updater de ce binaire. `live` : faux dans les contrôles (capture, démo), qui n'atteignent
     /// jamais le réseau.
-    pub fn start(ctx: egui::Context, live: bool, enabled: bool) -> Updater {
+    pub fn start(ctx: egui::Context, live: bool, enabled: bool) -> Self {
         let shared = Arc::new(Shared {
             status: Mutex::default(),
             paused: AtomicBool::new(!enabled),
@@ -367,14 +367,14 @@ impl Updater {
             ctx,
         });
         let exe = std::env::current_exe().ok();
-        let none = |why| Updater { shared: shared.clone(), wake: None, exe: exe.clone(), why_not: Some(why) };
-        let Some(current) = Version::parse(VERSION).filter(|v| v.follows_releases()) else {
+        let none = |why| Self { shared: shared.clone(), wake: None, exe: exe.clone(), why_not: Some(why) };
+        let Some(current) = Version::parse(VERSION).filter(Version::follows_releases) else {
             return none(Why::NotReleased);
         };
         let Some(target) = TARGET else { return none(Why::NoPlatform) };
         let Some(path) = exe.clone() else { return none(Why::NotReleased) };
         if !live {
-            return Updater { shared, wake: None, exe, why_not: None };
+            return Self { shared, wake: None, exe, why_not: None };
         }
         if !can_replace(&path) {
             return none(Why::ReadOnly);
@@ -408,11 +408,11 @@ impl Updater {
                 }
             }
         });
-        Updater { shared, wake: Some(tx), exe, why_not: None }
+        Self { shared, wake: Some(tx), exe, why_not: None }
     }
 
     /// Ce binaire cherche des mises à jour
-    pub fn follows(&self) -> bool {
+    pub const fn follows(&self) -> bool {
         self.wake.is_some()
     }
 
@@ -472,7 +472,7 @@ fn look(sh: &Shared, current: Version, target: &str, exe: &Path) -> Result<Statu
         .get(RELEASES_API)
         .header("Accept", "application/vnd.github+json")
         .send()
-        .and_then(|r| r.error_for_status())
+        .and_then(reqwest::blocking::Response::error_for_status)
         .map_err(|e| e.without_url().to_string())?
         .text()
         .map_err(|e| e.to_string())?;
@@ -484,7 +484,7 @@ fn look(sh: &Shared, current: Version, target: &str, exe: &Path) -> Result<Statu
         client
             .get(format!("{feed}{file}"))
             .send()
-            .and_then(|r| r.error_for_status())
+            .and_then(reqwest::blocking::Response::error_for_status)
             .map_err(|e| e.without_url().to_string())
     };
     let manifest = get(MANIFEST)?.text().map_err(|e| e.to_string())?;
@@ -503,7 +503,7 @@ fn look(sh: &Shared, current: Version, target: &str, exe: &Path) -> Result<Statu
         .get(format!("{feed}{}", asset.file))
         .timeout(DOWNLOAD)
         .send()
-        .and_then(|r| r.error_for_status())
+        .and_then(reqwest::blocking::Response::error_for_status)
         .map_err(|e| e.without_url().to_string())?;
     stage(body, &asset, &staged)?;
     Ok(Status::Ready(version))

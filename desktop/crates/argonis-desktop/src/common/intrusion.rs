@@ -8,7 +8,7 @@ use argonis_client::model::IntrusionNode;
 use super::time;
 
 /// Au-delà, le passage est trop ancien pour dire quoi que ce soit (le contrôle tourne chaque jour)
-const STALE: Duration = Duration::from_secs(36 * 3600);
+const STALE: Duration = Duration::from_hours(36);
 
 /// Pourquoi on ne peut pas dire que cette machine est propre ; None quand on le peut
 pub fn unverified(node: &IntrusionNode, now: SystemTime) -> Option<String> {

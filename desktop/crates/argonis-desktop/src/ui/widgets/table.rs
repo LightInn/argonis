@@ -2,7 +2,7 @@
 //! pointeur, colonnes peu prioritaires retirées sur une fenêtre étroite plutôt que d'écraser
 //! toutes les autres.
 
-use super::*;
+use super::{Color32, Icon, Rect, Sense, Type, Vec2, egui, galley, gel, hand, hover_t, motion, theme};
 
 /// Une colonne d'un `table`
 #[derive(Clone, Copy, Debug)]
@@ -28,7 +28,7 @@ pub struct Col {
 
 impl Default for Col {
     fn default() -> Self {
-        Col {
+        Self {
             key: 0,
             title: "",
             hint: "",
@@ -44,7 +44,7 @@ impl Default for Col {
 }
 
 /// Écart entre deux colonnes
-pub(crate) const COL_GAP: f32 = theme::S4;
+pub const COL_GAP: f32 = theme::S4;
 /// Retrait latéral des cellules, de l'en-tête et des filets
 pub const TABLE_PAD: f32 = 12.0;
 
@@ -163,7 +163,7 @@ pub fn table_head(
         let gw = g.size().x;
         let left = match c.align {
             egui::Align::Min => x.min,
-            egui::Align::Center => x.center() - (gw + mark) / 2.0,
+            egui::Align::Center => x.center() - f32::midpoint(gw, mark),
             egui::Align::Max => x.max - gw,
         };
         ui.painter().galley(egui::pos2(left, rect.center().y - g.size().y / 2.0), g, ink);
@@ -183,7 +183,7 @@ pub fn table_head(
                 clicked = Some(c.key);
             }
             let tip = if c.hint.is_empty() {
-                "Cliquer pour trier".to_string()
+                "Cliquer pour trier".to_owned()
             } else {
                 format!("{}\nCliquer pour trier", c.hint)
             };
@@ -196,7 +196,7 @@ pub fn table_head(
 }
 
 /// Le filet sous une ligne
-pub(crate) fn row_hairline(ui: &egui::Ui, rect: Rect) {
+pub fn row_hairline(ui: &egui::Ui, rect: Rect) {
     theme::divide_h(
         ui.painter(),
         egui::Rangef::new(rect.left() + TABLE_PAD, rect.right() - TABLE_PAD),
@@ -301,6 +301,6 @@ pub fn table_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -
         ui.spacing_mut().item_spacing.y = 0.0;
         add(ui)
     });
-    gel::surface_at(ui, idx, out.response.rect, gel::Style::Raised, theme::R_LG as f32, theme::PANEL, 0.0);
+    gel::surface_at(ui, idx, out.response.rect, gel::Style::Raised, f32::from(theme::R_LG), theme::PANEL, 0.0);
     out.inner
 }

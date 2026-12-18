@@ -55,7 +55,7 @@ pub const R_SM: u8 = 6;
 pub const R_MD: u8 = 8;
 pub const R_LG: u8 = 10;
 
-pub fn r(v: u8) -> CornerRadius {
+pub const fn r(v: u8) -> CornerRadius {
     CornerRadius::same(v)
 }
 
@@ -201,9 +201,9 @@ pub fn severity_plural(s: &str) -> &'static str {
 pub struct Type {
     pub size: f32,
     pub line: f32,
-    /// Geist SemiBold au lieu de Regular
+    /// Geist `SemiBold` au lieu de Regular
     pub strong: bool,
-    /// Geist SemiBold, pour les chiffres et les titres
+    /// Geist `SemiBold`, pour les chiffres et les titres
     pub figure: bool,
     /// Capitales, avec `tracking`
     pub caps: bool,
@@ -212,20 +212,20 @@ pub struct Type {
 }
 
 impl Type {
-    const fn text(size: f32, line: f32, strong: bool) -> Type {
-        Type { size, line, strong, figure: false, caps: false, tracking: 0.0, mono: false }
+    const fn text(size: f32, line: f32, strong: bool) -> Self {
+        Self { size, line, strong, figure: false, caps: false, tracking: 0.0, mono: false }
     }
-    const fn fig(size: f32, line: f32) -> Type {
-        Type { size, line, strong: false, figure: true, caps: false, tracking: 0.0, mono: false }
+    const fn fig(size: f32, line: f32) -> Self {
+        Self { size, line, strong: false, figure: true, caps: false, tracking: 0.0, mono: false }
     }
-    pub const fn caps(self, tracking: f32) -> Type {
-        Type { caps: true, tracking, ..self }
+    pub const fn caps(self, tracking: f32) -> Self {
+        Self { caps: true, tracking, ..self }
     }
-    pub const fn strong(self) -> Type {
-        Type { strong: true, ..self }
+    pub const fn strong(self) -> Self {
+        Self { strong: true, ..self }
     }
-    pub const fn mono(self) -> Type {
-        Type { mono: true, ..self }
+    pub const fn mono(self) -> Self {
+        Self { mono: true, ..self }
     }
     pub fn font(self) -> FontId {
         if self.mono {
@@ -267,7 +267,7 @@ pub const T_13: Type = Type::text(13.0, 20.0, false);
 pub const T_CARD_HEAD: Type = Type::text(12.0, 16.0, false).mono().caps(0.8);
 /// 14/20 : corps, cellules de tableau
 pub const T_SM: Type = Type::text(14.0, 20.0, false);
-/// 16/24 SemiBold : titres de bande
+/// 16/24 `SemiBold` : titres de bande
 pub const T_BASE: Type = Type::text(16.0, 24.0, true);
 /// 14/20 : chaque cellule chiffrée
 pub const F_SM: Type = Type::fig(14.0, 20.0);
@@ -288,7 +288,7 @@ pub fn display() -> FontFamily {
 pub fn display_font(size: f32) -> FontId {
     FontId::new(size, display())
 }
-/// Geist SemiBold : la coupe statique 600 (egui ne choisit pas une instance d'une police variable)
+/// Geist `SemiBold` : la coupe statique 600 (egui ne choisit pas une instance d'une police variable)
 pub fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
@@ -300,7 +300,7 @@ pub fn semibold_font(size: f32) -> FontId {
 
 pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
-    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    let m = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     Color32::from_rgba_unmultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), m(a.a(), b.a()))
 }
 
@@ -337,7 +337,7 @@ pub fn divide_h(p: &egui::Painter, x: egui::Rangef, y: f32) {
 
 // ---- Polices
 
-/// Geist (texte), Geist SemiBold (titres, chiffres), Geist Mono (identifiants), et derrière eux
+/// Geist (texte), Geist `SemiBold` (titres, chiffres), Geist Mono (identifiants), et derrière eux
 /// les polices de symboles : deux polices de pictogrammes taillées sur mesure.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::empty();
@@ -352,7 +352,7 @@ pub fn install_fonts(ctx: &egui::Context) {
         "emoji-icon-font".into(),
         std::sync::Arc::new(tweaked(include_bytes!("../../assets/fonts/emoji-icon-font-subset.ttf"), 0.90)),
     );
-    let symbols = ["NotoEmoji-Regular".to_string(), "emoji-icon-font".to_string()];
+    let symbols = ["NotoEmoji-Regular".to_owned(), "emoji-icon-font".to_owned()];
     for (name, bytes) in [
         ("geist", &include_bytes!("../../assets/fonts/Geist-Regular.ttf")[..]),
         ("geist_semibold", &include_bytes!("../../assets/fonts/Geist-SemiBold.ttf")[..]),
@@ -361,7 +361,7 @@ pub fn install_fonts(ctx: &egui::Context) {
         fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
     }
     let chain = |first: &[&str]| -> Vec<String> {
-        first.iter().map(|s| s.to_string()).chain(symbols.iter().cloned()).collect()
+        first.iter().map(std::string::ToString::to_string).chain(symbols.iter().cloned()).collect()
     };
     fonts.families.insert(FontFamily::Proportional, chain(&["geist"]));
     fonts.families.insert(FontFamily::Monospace, chain(&["geist_mono", "geist"]));
@@ -460,6 +460,6 @@ pub fn apply(ctx: &egui::Context) {
 }
 
 /// Deux dimensions à partir d'un côté
-pub fn square(s: f32) -> Vec2 {
+pub const fn square(s: f32) -> Vec2 {
     Vec2::splat(s)
 }

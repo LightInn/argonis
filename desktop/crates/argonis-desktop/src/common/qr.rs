@@ -47,8 +47,7 @@ pub fn from_clipboard() -> Result<String, String> {
     {
         return Ok(t.trim().to_owned());
     }
-    let img =
-        cb.get_image().map_err(|_| "le presse-papiers ne contient ni lien argonis://pair ni image".to_string())?;
+    let img = cb.get_image().map_err(|_| "le presse-papiers ne contient ni lien argonis://pair ni image".to_owned())?;
     let rgba = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
         .ok_or("image du presse-papiers illisible")?;
     decode_image(&image::DynamicImage::ImageRgba8(rgba))

@@ -20,6 +20,7 @@ pub enum ApiCode {
 }
 
 impl ApiCode {
+    #[must_use]
     pub fn parse(s: &str) -> Self {
         match s {
             "invalid_request" => Self::InvalidRequest,
@@ -62,16 +63,17 @@ pub enum Error {
 
 impl Error {
     /// Code de l'API, s'il s'agit d'une erreur renvoyée par le serveur.
-    pub fn api_code(&self) -> Option<&ApiCode> {
+    #[must_use]
+    pub const fn api_code(&self) -> Option<&ApiCode> {
         match self {
-            Error::Api { code, .. } => Some(code),
+            Self::Api { code, .. } => Some(code),
             _ => None,
         }
     }
 
     pub(crate) fn transport(e: impl fmt::Display) -> Self {
         // reqwest cache la cause utile (certificat refusé, etc.) dans la chaîne d'erreurs.
-        Error::Transport(e.to_string())
+        Self::Transport(e.to_string())
     }
 }
 

@@ -1,6 +1,6 @@
 //! Vide, chargement, erreur.
 
-use super::*;
+use super::{ButtonKind, Icon, Rect, Sense, Style, Vec2, button, card, card_with, egui, fx, gel, icon_square, theme};
 
 /// Un disque en creux portant une icône : le visuel d'un état vide.
 pub fn empty_disc(ui: &mut egui::Ui, icon: Icon) {

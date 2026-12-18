@@ -47,7 +47,7 @@ pub fn release_tag(version: &str) -> Option<String> {
 pub fn notes_url_for(version: &str) -> String {
     match release_tag(version) {
         Some(tag) => format!("{RELEASES_URL}/tag/{tag}"),
-        None => RELEASES_URL.to_string(),
+        None => RELEASES_URL.to_owned(),
     }
 }
 

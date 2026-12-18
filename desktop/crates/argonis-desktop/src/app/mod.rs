@@ -190,7 +190,7 @@ pub struct App {
 
 /// Message d'erreur pour l'utilisateur.
 pub fn describe(e: &Error) -> String {
-    use argonis_client::error::ApiCode::*;
+    use argonis_client::error::ApiCode::{InvalidCode, Pending, RateLimited, Rejected, Revoked};
     match e.api_code() {
         Some(InvalidCode) => {
             "Code d'appairage faux, expiré ou déjà utilisé : générez-en un nouveau dans le dashboard.".into()
@@ -416,7 +416,7 @@ impl App {
         let id2 = id.to_owned();
         let c = conn.clone();
         self.spawn(move || Msg::Summary(id2, c.lock().unwrap().summary()));
-        let (id3, c) = (id.to_owned(), conn.clone());
+        let (id3, c) = (id.to_owned(), conn);
         self.view(id).loading += 1;
         self.spawn(move || Msg::Plan(id3, c.lock().unwrap().actions()));
         self.load_findings(id);
@@ -583,7 +583,7 @@ impl App {
         self.spawn(move || Msg::Installed(install::install(&exe, &places, install::Choice { menu, desktop })));
     }
 
-    pub fn is_screenshot(&self) -> bool {
+    pub const fn is_screenshot(&self) -> bool {
         matches!(self.run, RunMode::Screenshot { .. })
     }
 
@@ -908,7 +908,7 @@ impl App {
             let (path, done) = (path.clone(), done.clone());
             ctx.request_screenshot(move |img| {
                 let [w, h] = img.resolution();
-                let raw: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                let raw: Vec<u8> = img.pixels().iter().flat_map(eframe::egui::Color32::to_array).collect();
                 if let Some(out) = image::RgbaImage::from_raw(w as u32, h as u32, raw) {
                     let _ = out.save(&path);
                 }

@@ -9,7 +9,7 @@
 //! lanternes en trame Atkinson. L'image est calculée une fois par état (et par heure), puis
 //! posée telle quelle, filtrée au plus proche.
 
-use std::hash::{Hash, Hasher};
+use std::hash::{Hash as _, Hasher as _};
 
 use eframe::egui::{self, Color32, ColorImage, Rect};
 
@@ -85,7 +85,7 @@ fn interp(stops: &[[f32; 3]], t: f32) -> [f32; 3] {
     mix(stops[i], stops[i + 1], t - i as f32)
 }
 
-fn color(c: [f32; 3]) -> Color32 {
+const fn color(c: [f32; 3]) -> Color32 {
     Color32::from_rgb(c[0].round() as u8, c[1].round() as u8, c[2].round() as u8)
 }
 
@@ -97,7 +97,7 @@ fn rng(seed: u32) -> impl FnMut() -> f32 {
         let mut t = a;
         t = (t ^ (t >> 15)).wrapping_mul(t | 1);
         t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
-        ((t ^ (t >> 14)) as f32) / 4_294_967_296.0
+        ((t ^ (t >> 14)) as f32) / 4_294_967_300.0
     }
 }
 
@@ -122,19 +122,20 @@ pub struct Scene {
 
 impl Scene {
     /// Le pré de l'heure qu'il est, pour cet état
-    pub fn now(critical: u32, running: bool, fog: u32) -> Scene {
-        Scene { critical, running, fog, hour: local_hour() }
+    pub fn now(critical: u32, running: bool, fog: u32) -> Self {
+        Self { critical, running, fog, hour: local_hour() }
     }
 }
 
 /// L'heure locale (0..24) : le ciel ne change qu'une fois par heure
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "la libc est la seule source du fuseau local sans dépendance de plus")]
 pub fn local_hour() -> f32 {
     // SAFETY : `localtime_r` remplit la structure fournie et ne garde aucun pointeur.
     unsafe {
         let t = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&t, &mut tm).is_null() {
+        if libc::localtime_r(&raw const t, &raw mut tm).is_null() {
             return utc_hour();
         }
         tm.tm_hour as f32 + tm.tm_min as f32 / 60.0
@@ -143,6 +144,7 @@ pub fn local_hour() -> f32 {
 
 /// L'heure locale (0..24) : le ciel ne change qu'une fois par heure
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "GetLocalTime est la seule source du fuseau local sans dépendance de plus")]
 pub fn local_hour() -> f32 {
     // SAFETY : `GetLocalTime` remplit la structure fournie.
     let st = unsafe {
@@ -158,9 +160,9 @@ pub fn local_hour() -> f32 {
     utc_hour()
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 fn utc_hour() -> f32 {
-    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     ((s % 86_400) as f32) / 3600.0
 }
 

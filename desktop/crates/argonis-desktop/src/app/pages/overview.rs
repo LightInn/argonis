@@ -163,7 +163,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
+const fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
     if n > 1 { many } else { one }
 }
 
@@ -197,42 +197,42 @@ enum State {
 }
 
 impl State {
-    fn of(a: &Action) -> State {
+    const fn of(a: &Action) -> Self {
         if a.urgent {
-            State::Now
+            Self::Now
         } else if a.priority >= 50 {
-            State::Important
+            Self::Important
         } else {
-            State::Planned
+            Self::Planned
         }
     }
 
-    fn color(self) -> Color32 {
+    const fn color(self) -> Color32 {
         match self {
             // la rampe éteinte des cases : le rouge critique reste la seule couleur vive
-            State::Now => theme::MAP_CRIT,
-            State::Important => theme::MAP_HAUTE,
-            State::Planned => theme::MAP_MOY,
-            State::Nothing => theme::MAP_RANG,
+            Self::Now => theme::MAP_CRIT,
+            Self::Important => theme::MAP_HAUTE,
+            Self::Planned => theme::MAP_MOY,
+            Self::Nothing => theme::MAP_RANG,
         }
     }
 
     /// La couleur vive d'un état, hors de la carte (jauges, titres)
-    fn ink(self) -> Color32 {
+    const fn ink(self) -> Color32 {
         match self {
-            State::Now => theme::ROSE,
-            State::Important => theme::ORANGE,
-            State::Planned => theme::GOLD,
-            State::Nothing => theme::SUB,
+            Self::Now => theme::ROSE,
+            Self::Important => theme::ORANGE,
+            Self::Planned => theme::GOLD,
+            Self::Nothing => theme::SUB,
         }
     }
 
-    fn label(self) -> &'static str {
+    const fn label(self) -> &'static str {
         match self {
-            State::Now => "maintenant",
-            State::Important => "important",
-            State::Planned => "à prévoir",
-            State::Nothing => "rien à faire",
+            Self::Now => "maintenant",
+            Self::Important => "important",
+            Self::Planned => "à prévoir",
+            Self::Nothing => "rien à faire",
         }
     }
 }
@@ -240,7 +240,7 @@ impl State {
 /// L'île d'une cible : son projet, sinon sa machine
 fn island_of(t: &Target) -> String {
     let p = t.project();
-    if !p.is_empty() { p.to_owned() } else { t.node.clone() }
+    if p.is_empty() { t.node.clone() } else { p.to_owned() }
 }
 
 /// La carte et le résumé du plan ; un clic sur une case ouvre ses failles.
@@ -256,12 +256,11 @@ fn atlas_card(ui: &mut egui::Ui, s: &Summary, plan: &Plan) -> Option<Go> {
     let mut by: Vec<Vec<&Target>> = Vec::new();
     for t in &s.targets {
         let n = island_of(t);
-        match names.iter().position(|x| *x == n) {
-            Some(i) => by[i].push(t),
-            None => {
-                names.push(n);
-                by.push(vec![t]);
-            }
+        if let Some(i) = names.iter().position(|x| *x == n) {
+            by[i].push(t)
+        } else {
+            names.push(n);
+            by.push(vec![t]);
         }
     }
     let st = |t: &Target| state.get(t.id.as_str()).copied().unwrap_or(State::Nothing);
@@ -331,7 +330,7 @@ fn plan_text(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
                 theme::TEXT,
             ));
             let (text, color) = match plan.urgent {
-                0 => ("Rien d'urgent.".to_string(), theme::SUB2),
+                0 => ("Rien d'urgent.".to_owned(), theme::SUB2),
                 u => (format!("{u} {}.", plural(u as usize, "est urgente", "sont urgentes")), theme::ROSE),
             };
             ui.label(theme::T_BASE.rich(text, color));
@@ -365,7 +364,7 @@ fn plan_text(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
 fn group<'a>(acts: &[&'a Action]) -> Vec<(String, Vec<&'a Action>)> {
     let mut out: Vec<(String, Vec<&Action>)> = Vec::new();
     for a in acts {
-        let p = if a.project.is_empty() { "Autres".to_string() } else { a.project.clone() };
+        let p = if a.project.is_empty() { "Autres".to_owned() } else { a.project.clone() };
         match out.iter_mut().find(|(n, _)| *n == p) {
             Some((_, v)) => v.push(a),
             None => out.push((p, vec![a])),
@@ -525,7 +524,7 @@ fn old_server(ui: &mut egui::Ui, s: &Summary) -> Option<Go> {
         let urgent = if s.urgent_relevant > 0 { s.urgent_relevant } else { s.urgent };
         ui.label(theme::F_LG.rich(
             match urgent {
-                0 => "Rien d'urgent.".to_string(),
+                0 => "Rien d'urgent.".to_owned(),
                 n => format!("{n} {} à traiter en urgence.", plural(n as usize, "faille", "failles")),
             },
             theme::TEXT,

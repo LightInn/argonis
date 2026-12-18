@@ -148,7 +148,7 @@ pub fn register() -> Vec<Result<String, String>> {
     if let Some(path) = desktop_config() {
         out.push(
             set_desktop(&path, Some(&exe))
-                .map(|_| "Claude Desktop : ajouté (relancez Claude Desktop)".to_owned())
+                .map(|()| "Claude Desktop : ajouté (relancez Claude Desktop)".to_owned())
                 .map_err(|e| format!("Claude Desktop : {e}")),
         );
     }
@@ -170,7 +170,7 @@ pub fn unregister() -> Vec<Result<String, String>> {
     {
         out.push(
             set_desktop(&path, None)
-                .map(|_| "Claude Desktop : retiré".to_owned())
+                .map(|()| "Claude Desktop : retiré".to_owned())
                 .map_err(|e| format!("Claude Desktop : {e}")),
         );
     }

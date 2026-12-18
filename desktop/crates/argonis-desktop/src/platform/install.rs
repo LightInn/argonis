@@ -50,9 +50,9 @@ pub struct Places {
 
 impl Places {
     /// None sur un système sans ces dossiers
-    pub fn of_this_pc() -> Option<Places> {
+    pub fn of_this_pc() -> Option<Self> {
         if cfg!(windows) {
-            Some(Places {
+            Some(Self {
                 home: dirs_local()?.join("Programs").join("Argonis"),
                 menu: dirs_roaming()?.join("Microsoft").join("Windows").join("Start Menu").join("Programs").join(LINK),
                 desktop: desktop_dir().map(|d| d.join(LINK)),
@@ -62,13 +62,13 @@ impl Places {
             // Le raccourci du menu est son `Info.plist`, qui fait d'un dossier une application ; pas
             // de raccourci sur le bureau.
             let app = directories::UserDirs::new()?.home_dir().join("Applications").join("Argonis.app");
-            Some(Places {
+            Some(Self {
                 home: app.join("Contents").join("MacOS"),
                 menu: app.join("Contents").join(LINK),
                 desktop: None,
             })
         } else {
-            Some(Places {
+            Some(Self {
                 home: dirs_local()?.join("argonis-desktop"),
                 menu: dirs_local()?.join("applications").join(LINK),
                 desktop: desktop_dir().map(|d| d.join(LINK)),
@@ -116,7 +116,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 /// Faut-il proposer l'installation : une fois (`asked`), à une version publiée (la compilation d'un
 /// développeur se lance de son dossier de build exprès), quand ce programme n'est pas déjà
-/// l'installé, et si la plateforme sait faire (pas un AppImage ni un paquet système)
+/// l'installé, et si la plateforme sait faire (pas un `AppImage` ni un paquet système)
 pub fn offer(asked: bool, released: bool, at_home: bool) -> bool {
     sys::supported() && !asked && released && !at_home
 }
@@ -282,6 +282,7 @@ pub fn uninstall() -> i32 {
 }
 
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "raccourcis COM, registre et boîte de message : seules les API Windows le font")]
 mod sys {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
@@ -424,7 +425,7 @@ mod sys {
 mod sys {
     use std::path::{Path, PathBuf};
 
-    /// Sous Linux, on n'installe pas depuis une image AppImage ni un paquet système : leur
+    /// Sous Linux, on n'installe pas depuis une image `AppImage` ni un paquet système : leur
     /// gestionnaire s'en charge.
     pub fn supported() -> bool {
         cfg!(target_os = "macos")
@@ -480,7 +481,7 @@ mod sys {
     /// Une entrée `.desktop` vers `target`
     #[cfg(not(target_os = "macos"))]
     pub fn link(lnk: &Path, target: &Path, icon: &Path) -> Result<(), String> {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::PermissionsExt as _;
         let quote = |p: &Path| format!("\"{}\"", p.display().to_string().replace('\\', "\\\\").replace('"', "\\\""));
         let body = format!(
             "[Desktop Entry]\nType=Application\nName=Argonis\nComment=Veille des vulnérabilités de vos serveurs Argonis\n\
@@ -493,8 +494,8 @@ mod sys {
         Ok(())
     }
 
-    pub fn register(_program: &Path, _home: &Path) {}
-    pub fn unregister() {}
+    pub const fn register(_program: &Path, _home: &Path) {}
+    pub const fn unregister() {}
     pub fn say(text: &str) {
         println!("{text}");
     }

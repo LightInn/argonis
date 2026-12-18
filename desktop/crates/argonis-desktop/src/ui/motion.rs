@@ -88,7 +88,7 @@ pub fn enter_progress(ctx: &Context, index: usize) -> f32 {
     }
     let t0 = ctx.data(|d| d.get_temp::<f64>(page_clock(ctx))).unwrap_or(f64::NEG_INFINITY);
     let now = ctx.input(|i| i.time);
-    let t = progress(now, t0 + index as f64 * STAGGER as f64, REVEAL);
+    let t = progress(now, t0 + index as f64 * f64::from(STAGGER), REVEAL);
     if t < 1.0 {
         ctx.request_repaint();
     }
@@ -103,7 +103,7 @@ pub fn cycle(ctx: &Context, secs: f32) -> Option<f32> {
     }
     ctx.request_repaint_after(std::time::Duration::from_millis(33));
     let t = ctx.input(|i| i.time);
-    Some(((t / secs as f64).fract()) as f32)
+    Some(((t / f64::from(secs)).fract()) as f32)
 }
 
 #[cfg(test)]

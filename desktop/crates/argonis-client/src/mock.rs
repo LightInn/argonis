@@ -5,19 +5,24 @@
 //! certificat auto-signé et n'implémente que ce que le client utilise.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
+use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde_json::{Value, json};
 use url::Url;
 
 pub use crate::model::rfc3339;
-use crate::model::*;
+use crate::model::{
+    Action, ActionLink, ActionTarget, ChallengeRequest, ChallengeResponse, Coolify, Counts, DeviceStatus, Finding,
+    Findings, History, HistoryDay, HistoryEvent, HistoryQuery, HistoryTotals, IntrusionEntry, IntrusionNode,
+    IntrusionReport, IntrusionRun, IntrusionSignal, LastScan, Node, PairRequest, PairResponse, Plan, SEVERITIES,
+    SessionRequest, SessionResponse, StatusResponse, Summary, Target, Vuln, priority_rank,
+};
 use crate::pairing::{PairingLink, verification_code};
 use crate::tls::fingerprint;
 
@@ -97,11 +102,13 @@ impl MockServer {
     }
 
     /// Adresse https du serveur.
+    #[must_use]
     pub fn url(&self) -> Url {
         Url::parse(&format!("https://{}", self.addr)).expect("adresse valide")
     }
 
     /// Crée un code à usage unique (10 min) et renvoie le lien d'appairage.
+    #[must_use]
     pub fn pairing_link(&self) -> PairingLink {
         let code = random_token();
         self.state.lock().unwrap().codes.insert(code.clone(), Instant::now() + Duration::from_secs(600));
@@ -128,15 +135,15 @@ impl MockServer {
     }
 
     pub fn approve(&self, device_id: &str) {
-        self.set_status(device_id, DeviceStatus::Approved)
+        self.set_status(device_id, DeviceStatus::Approved);
     }
 
     pub fn reject(&self, device_id: &str) {
-        self.set_status(device_id, DeviceStatus::Rejected)
+        self.set_status(device_id, DeviceStatus::Rejected);
     }
 
     pub fn revoke(&self, device_id: &str) {
-        self.set_status(device_id, DeviceStatus::Revoked)
+        self.set_status(device_id, DeviceStatus::Revoked);
     }
 
     /// Fait expirer toutes les sessions, pour tester le renouvellement.
@@ -144,15 +151,18 @@ impl MockServer {
         self.state.lock().unwrap().sessions.clear();
     }
 
+    #[must_use]
     pub fn device_status(&self, device_id: &str) -> Option<DeviceStatus> {
         self.state.lock().unwrap().devices.get(device_id).map(|d| d.status)
     }
 
+    #[must_use]
     pub fn device_name(&self, device_id: &str) -> Option<String> {
         self.state.lock().unwrap().devices.get(device_id).map(|d| d.name.clone())
     }
 
     /// Requêtes reçues ("MÉTHODE chemin"), pour les tests.
+    #[must_use]
     pub fn requests(&self) -> Vec<String> {
         self.state.lock().unwrap().requests.clone()
     }
@@ -305,8 +315,8 @@ impl MockServer {
                     return err(401, "expired", "réponse au défi incorrecte");
                 }
                 let token = random_token();
-                st.sessions.insert(token.clone(), (dev, now + Duration::from_secs(900)));
-                let exp = std::time::SystemTime::now() + Duration::from_secs(900);
+                st.sessions.insert(token.clone(), (dev, now + Duration::from_mins(15)));
+                let exp = std::time::SystemTime::now() + Duration::from_mins(15);
                 (200, json!(SessionResponse { token, expires_at: rfc3339(exp) }))
             }
             ("DELETE", ["api", "v1", "session"]) => {
@@ -325,7 +335,7 @@ impl MockServer {
             }
             ("GET", ["api", "v1", "findings"]) => {
                 let mut out: Vec<Finding> = st.vulns.iter().flat_map(|v| v.findings.clone()).collect();
-                let get = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
+                let get = |k: &str| q.get(k).map_or("", String::as_str);
                 let (target, sev, text) = (get("target"), get("severity"), get("q").to_lowercase());
                 out.retain(|f| {
                     (target.is_empty() || f.target_id == target)
@@ -406,7 +416,7 @@ impl MockServer {
                 if session_device.is_none() {
                     return err(401, "unauthorized", "session absente ou expirée");
                 }
-                if q.get("repo").is_none_or(|r| r.is_empty()) {
+                if q.get("repo").is_none_or(String::is_empty) {
                     return err(404, "not_found", "aucune demande pour cette ligne");
                 }
                 (200, json!({"state": "ok", "url": "https://github.com/demo/infra/pull/1", "number": 1}))
@@ -442,7 +452,7 @@ impl MockServer {
                 (200, json!({"target_id": target, "vuln_id": vuln, "status": status, "note": note}))
             }
             ("GET", ["api", "v1", "remediation"]) => {
-                let get = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
+                let get = |k: &str| q.get(k).map_or("", String::as_str);
                 let found = st
                     .vulns
                     .iter()
@@ -475,7 +485,7 @@ impl MockServer {
                     return err(401, "unauthorized", "session absente ou expirée");
                 }
                 let closed = q.get("closed").is_some_and(|c| c == "1");
-                let node = q.get("node").map(String::as_str).unwrap_or("");
+                let node = q.get("node").map_or("", String::as_str);
                 let mut out = st.intrusion.clone();
                 out.nodes.retain(|n| node.is_empty() || n.node == node);
                 out.signals.retain(|g| (node.is_empty() || g.node == node) && (closed || !g.closed));
@@ -612,7 +622,7 @@ fn demo_history(q: &HistoryQuery) -> History {
         (27, 16, "new", "DEMO-2026-0020", "vps2:c:shop", "Boutique", "Perso", "path-to-regexp", "0.1.7", "", "HIGH", 45, "relevant", 0),
     ];
     let now = std::time::SystemTime::now();
-    let now_s = now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let now_s = now.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let midnight = now_s - now_s % 86_400;
     let at = |ago: u64, hour: u64| -> u64 { (midnight - ago * 86_400 + hour * 3600).min(now_s) };
     let ts = |s: u64| rfc3339(std::time::UNIX_EPOCH + Duration::from_secs(s));
@@ -685,9 +695,9 @@ fn demo_history(q: &HistoryQuery) -> History {
                 k => {
                     t.resolved += 1;
                     if k == "gone" {
-                        t.gone += 1
+                        t.gone += 1;
                     } else {
-                        t.fixed += 1
+                        t.fixed += 1;
                     }
                     if e.priority >= 70 || e.kev {
                         t.urgent += 1;
@@ -722,15 +732,15 @@ fn demo_history(q: &HistoryQuery) -> History {
     ages.sort_by(f64::total_cmp);
     let resolved_all_time = ages.len() as u32;
     // Le journal filtré
-    let since = if !q.day.is_empty() {
-        q.day.clone()
-    } else {
+    let since = if q.day.is_empty() {
         match q.period.as_str() {
             "all" => String::new(),
             "1" => ts(midnight)[..10].to_string(),
             "30" => ts(midnight - 29 * 86_400)[..10].to_string(),
             _ => ts(midnight - 6 * 86_400)[..10].to_string(),
         }
+    } else {
+        q.day.clone()
     };
     let mut journal: Vec<HistoryEvent> = events
         .iter()
@@ -803,17 +813,17 @@ fn demo_plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
                 "host",
                 format!("Mettre à jour les paquets système de {}", t.node),
                 vec![
-                    "Se connecter à la machine".to_string(),
+                    "Se connecter à la machine".to_owned(),
                     "Installer les mises à jour, puis redémarrer les services touchés".into(),
                 ],
-                "sudo apt update && sudo apt upgrade".to_string(),
+                "sudo apt update && sudo apt upgrade".to_owned(),
             )
         } else {
             (
                 "rebuild",
                 format!("Reconstruire l'image de {name} sur une base à jour"),
                 vec![
-                    "Mettre à jour l'image de base du Dockerfile (FROM)".to_string(),
+                    "Mettre à jour l'image de base du Dockerfile (FROM)".to_owned(),
                     "Redéployer l'application depuis Coolify".into(),
                 ],
                 String::new(),
@@ -1125,7 +1135,7 @@ fn demo_data(instance: &str) -> (Summary, Vec<Vuln>) {
                 ("DEMO-2026-0004", "vps1:host") => {
                     fd.status = "postponed".into();
                     fd.status_note = "Attente de la fenêtre de maintenance".into();
-                    fd.postponed_until = rfc3339(std::time::SystemTime::now() + Duration::from_secs(7 * 86_400));
+                    fd.postponed_until = rfc3339(std::time::SystemTime::now() + Duration::from_hours(168));
                 }
                 _ => {}
             }
@@ -1286,6 +1296,7 @@ fn demo_intrusion() -> IntrusionReport {
 mod tests {
     use super::*;
     use crate::error::{ApiCode, Error};
+    use crate::model::FindingFilter;
     use crate::{Client, Connection, PairingLink};
 
     fn pair(srv: &MockServer) -> crate::Profile {

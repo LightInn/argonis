@@ -1,5 +1,5 @@
 //! Essai en ligne de commande contre un vrai principal :
-//!   cargo run -p argonis-client --example pair -- 'argonis://pair?...' [fichier-profils]
+//!   cargo run -p argonis-client --example pair -- '<argonis://pair>?...' [fichier-profils]
 //! Appaire, attend la confirmation, ouvre une session et affiche la synthèse.
 
 use argonis_client::model::{DeviceStatus, FindingFilter};

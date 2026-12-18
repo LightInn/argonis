@@ -2,14 +2,18 @@
 
 use std::time::Duration;
 
-use base64::Engine;
+use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use reqwest::blocking::{Client as Http, RequestBuilder};
 use serde::de::DeserializeOwned;
 use url::Url;
 
 use crate::error::{ApiCode, Error, Result, chain};
-use crate::model::*;
+use crate::model::{
+    ApiError, ChallengeRequest, ChallengeResponse, DeviceStatus, Finding, FindingFilter, Findings, History,
+    HistoryQuery, IntrusionReport, PairRequest, PairResponse, Plan, SessionRequest, SessionResponse, StatusResponse,
+    Summary, Vuln,
+};
 use crate::pairing::{PairingLink, verification_code};
 use crate::profile::{DeviceKey, Profile};
 use crate::tls;
@@ -164,7 +168,8 @@ impl Connection {
         Ok(Self { client, profile: profile.clone(), token: s.token, expires_at: s.expires_at })
     }
 
-    pub fn profile(&self) -> &Profile {
+    #[must_use]
+    pub const fn profile(&self) -> &Profile {
         &self.profile
     }
 
@@ -254,7 +259,7 @@ impl Connection {
         self.post_json(&["api", "v1", "intrusion", "validate"], &serde_json::json!({"node": node, "digest": digest}))
     }
 
-    /// Enregistre une décision sur un signal : open, in_progress, accepted ou false_positive.
+    /// Enregistre une décision sur un signal : open, `in_progress`, accepted ou `false_positive`.
     pub fn intrusion_triage(&mut self, id: i64, status: &str, note: &str) -> Result<serde_json::Value> {
         self.post_json(
             &["api", "v1", "intrusion", "triage"],

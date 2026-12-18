@@ -6,10 +6,10 @@
 
 use std::fmt;
 use std::fs;
-use std::io::Write;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use age::secrecy::ExposeSecret;
+use age::secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
@@ -55,10 +55,12 @@ pub struct DeviceKey {
 
 impl DeviceKey {
     /// Génère une nouvelle clé ML-KEM-768 + X25519.
+    #[must_use]
     pub fn generate() -> Self {
         Self { identity: age::pq::Identity::generate() }
     }
 
+    #[must_use]
     pub fn recipient(&self) -> String {
         self.identity.to_public().to_string()
     }
@@ -69,7 +71,7 @@ impl DeviceKey {
 }
 
 impl Profile {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn new(
         name: String,
         url: String,
@@ -97,6 +99,7 @@ impl Profile {
     }
 
     /// Le nom affiché : celui que l'utilisateur a choisi, sinon celui de l'instance.
+    #[must_use]
     pub fn label(&self) -> &str {
         if self.alias.trim().is_empty() { &self.name } else { self.alias.trim() }
     }
@@ -127,6 +130,7 @@ impl ProfileStore {
         Self { path: path.into() }
     }
 
+    #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -148,7 +152,7 @@ impl ProfileStore {
         fs::create_dir_all(dir)?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
+            use std::os::unix::fs::PermissionsExt as _;
             let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
         }
         let body = serde_json::to_vec_pretty(&File { profiles: profiles.to_vec() })
@@ -159,7 +163,7 @@ impl ProfileStore {
             opts.write(true).create(true).truncate(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::OpenOptionsExt;
+                use std::os::unix::fs::OpenOptionsExt as _;
                 opts.mode(0o600);
             }
             let mut f = opts.open(&tmp)?;

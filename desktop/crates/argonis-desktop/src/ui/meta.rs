@@ -17,13 +17,13 @@
 //! selon leur contenu : une scène qui ne change pas ne se recalcule pas.
 
 use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
+use std::hash::{Hash as _, Hasher as _};
 use std::sync::Mutex;
 
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 
 /// Un rectangle de la scène, en points, relatif au coin de la scène
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sq {
     pub rect: Rect,
     pub fill: Color32,
@@ -32,8 +32,8 @@ pub struct Sq {
 }
 
 impl Sq {
-    pub fn new(rect: Rect, fill: Color32, group: u32) -> Sq {
-        Sq { rect, fill, group }
+    pub const fn new(rect: Rect, fill: Color32, group: u32) -> Self {
+        Self { rect, fill, group }
     }
 }
 
@@ -47,8 +47,8 @@ pub struct Shadow {
 }
 
 impl Default for Shadow {
-    fn default() -> Shadow {
-        Shadow { dx: 0.0, dy: 10.0, color: Color32::from_black_alpha(150), level: 0.25 }
+    fn default() -> Self {
+        Self { dx: 0.0, dy: 10.0, color: Color32::from_black_alpha(150), level: 0.25 }
     }
 }
 
@@ -62,8 +62,8 @@ pub struct Opts {
 }
 
 impl Default for Opts {
-    fn default() -> Opts {
-        Opts { k: 28.0, blend: 18.0, shadow: None }
+    fn default() -> Self {
+        Self { k: 28.0, blend: 18.0, shadow: None }
     }
 }
 
@@ -259,7 +259,7 @@ pub fn render(size: Vec2, squares: &[Sq], o: &Opts, scale: f32) -> ColorImage {
         }
         let in_u: Vec<bool> = raw.iter().map(|&r| r <= 0.0).collect();
         let r = k * 0.5;
-        let r2 = (r * r) as f64;
+        let r2 = f64::from(r * r);
         let d1 = edt(&in_u, lw, lh);
         let out_d: Vec<bool> = d1.iter().map(|&d| d >= r2).collect();
         let d2 = edt(&out_d, lw, lh);

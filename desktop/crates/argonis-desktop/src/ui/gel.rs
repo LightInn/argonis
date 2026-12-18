@@ -27,7 +27,7 @@ pub fn begin_frame(ui: &egui::Ui, window_radius: f32) {
 }
 
 fn shape(rect: Rect, style: Style, radius: f32, color: Color32, hover: f32) -> Shape {
-    let radius = theme::r(radius.clamp(0.0, theme::R_LG as f32) as u8);
+    let radius = theme::r(radius.clamp(0.0, f32::from(theme::R_LG)) as u8);
     let stroke = match style {
         Style::Raised => Stroke::new(1.0, theme::lerp(theme::BORDER, theme::BORDER_HI, hover)),
         Style::Inset => Stroke::new(1.0, theme::lerp(theme::BORDER, theme::CONTROL_BORDER, hover)),

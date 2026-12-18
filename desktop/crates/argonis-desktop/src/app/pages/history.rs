@@ -118,10 +118,9 @@ struct Clock {
 
 impl Clock {
     fn new(offset_minutes: i32) -> Self {
-        let offset = offset_minutes as i64 * 60;
-        let now =
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        Clock { offset, today: (now + offset).div_euclid(86_400) }
+        let offset = i64::from(offset_minutes) * 60;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        Self { offset, today: (now + offset).div_euclid(86_400) }
     }
 
     /// (jour depuis 1970, secondes dans la journée), à l'heure du serveur
@@ -267,11 +266,11 @@ fn atlas_card(ui: &mut egui::Ui, h: &History, q: &HistoryQuery, clock: &Clock, g
                 let wk = &h.week;
                 ui.label(theme::T_CARD_HEAD.rich("7 derniers jours", theme::SUB));
                 ui.add_space(theme::S1);
-                let net = wk.resolved as i64 - wk.new as i64;
+                let net = i64::from(wk.resolved) - i64::from(wk.new);
                 let (tail, color) = match net {
                     n if n > 0 => (format!("{n} de moins."), theme::GREEN),
                     n if n < 0 => (format!("{} de plus.", -n), theme::ROSE),
-                    _ => ("autant qu'avant.".to_string(), theme::SUB2),
+                    _ => ("autant qu'avant.".to_owned(), theme::SUB2),
                 };
                 ui.label(theme::F_LG.rich(
                     format!(
@@ -327,7 +326,7 @@ fn kpis(ui: &mut egui::Ui, h: &History, q: &HistoryQuery, clock: &Clock, go: &mu
         if h.urgent > 0 { format!("dont {}", count(h.urgent, "urgente", "urgentes")) } else { "rien d'urgent".into() };
     let median_days = (h.median_fix_hours / 24.0).round() as u32;
     let median_hint = match (h.median_fix_hours, h.resolved_all_time) {
-        (x, _) if x <= 0.0 => "délai médian de correction".to_string(),
+        (x, _) if x <= 0.0 => "délai médian de correction".to_owned(),
         (x, n) if x < 24.0 => format!("moins d'un jour : délai médian de correction, sur {n}"),
         (_, n) => format!("jours : délai médian de correction, sur {n}"),
     };

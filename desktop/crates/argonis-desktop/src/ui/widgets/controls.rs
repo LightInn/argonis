@@ -1,6 +1,6 @@
 //! Boutons, contrôles segmentés, pastilles à cocher, interrupteurs, champs.
 
-use super::*;
+use super::{Color32, Icon, Rect, Sense, Vec2, egui, galley, gel, hand, hover_t, lift, motion, text_width, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -241,7 +241,7 @@ pub fn text_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32)
         idx,
         rect,
         gel::Style::Inset,
-        theme::R_MD as f32,
+        f32::from(theme::R_MD),
         if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.08) } else { theme::FIELD },
         0.0,
     );
@@ -271,7 +271,7 @@ pub fn search_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f3
         idx,
         rect,
         gel::Style::Inset,
-        theme::R_MD as f32,
+        f32::from(theme::R_MD),
         if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.08) } else { theme::FIELD },
         0.0,
     );
@@ -313,7 +313,7 @@ pub fn select<T: PartialEq + Clone>(
     width: f32,
 ) -> bool {
     let mut changed = false;
-    let label = options.iter().find(|(v, _)| v == current).map(|(_, l)| l.as_str()).unwrap_or("");
+    let label = options.iter().find(|(v, _)| v == current).map_or("", |(_, l)| l.as_str());
     egui::ComboBox::from_id_salt(id_salt)
         .width(width)
         .height(theme::CONTROL_H)

@@ -41,7 +41,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     ui,
                     card,
                     crate::ui::gel::Style::Raised,
-                    theme::R_LG as f32,
+                    f32::from(theme::R_LG),
                     theme::PANEL,
                     0.0,
                     0.0,
@@ -263,7 +263,7 @@ pub fn priority_text(f: &Finding) -> (String, String) {
     }
     let status = argonis_client::model::status_label(&f.status);
     let second = if !status.is_empty() {
-        status.to_string()
+        status.to_owned()
     } else if !tags.is_empty() {
         tags.join(" · ")
     } else if f.epss > 0.0 {
@@ -315,15 +315,15 @@ fn filters(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 if narrow { ui.available_width() } else { 280.0 },
             )
             .changed();
-            let sev: Vec<(String, String)> = std::iter::once((String::new(), "Toutes gravités".to_string()))
-                .chain(SEVERITIES.iter().map(|s| (s.to_string(), theme::severity_plural(s).to_string())))
+            let sev: Vec<(String, String)> = std::iter::once((String::new(), "Toutes gravités".to_owned()))
+                .chain(SEVERITIES.iter().map(|s| (s.to_string(), theme::severity_plural(s).to_owned())))
                 .collect();
             immediate |= w::select(ui, "sev", &mut v.filter.severity, &sev, 150.0);
-            let tgt: Vec<(String, String)> = std::iter::once((String::new(), "Toutes les applications".to_string()))
+            let tgt: Vec<(String, String)> = std::iter::once((String::new(), "Toutes les applications".to_owned()))
                 .chain(targets.iter().cloned())
                 .collect();
             immediate |= w::select(ui, "target", &mut v.filter.target, &tgt, 230.0);
-            let prio: Vec<(String, String)> = std::iter::once((String::new(), "Toutes priorités".to_string()))
+            let prio: Vec<(String, String)> = std::iter::once((String::new(), "Toutes priorités".to_owned()))
                 .chain(["urgent", "haute", "moyenne"].iter().map(|l| (l.to_string(), format!("{l} et plus"))))
                 .collect();
             immediate |= w::select(ui, "prio", &mut v.filter.priority, &prio, 160.0);
@@ -378,7 +378,7 @@ fn filters(app: &mut App, ui: &mut egui::Ui, id: &str) {
     }
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 fn _sense() -> Sense {
     Sense::click()
 }

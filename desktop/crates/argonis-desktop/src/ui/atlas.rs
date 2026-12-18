@@ -25,7 +25,7 @@ pub struct Island {
 }
 
 /// La taille d'une case et le pas de la grille : plus grandes quand il y a peu de cibles
-fn grid(total: usize) -> (f32, f32) {
+const fn grid(total: usize) -> (f32, f32) {
     if total <= 32 { (56.0, 66.0) } else { (40.0, 48.0) }
 }
 const ISLAND_GAP: f32 = 48.0;
@@ -157,7 +157,7 @@ pub fn strip(ui: &mut egui::Ui, bars: &[Bar], height: f32, selected: Option<usiz
     let mut rects = Vec::with_capacity(bars.len());
     for (i, b) in bars.iter().enumerate() {
         if i > 0 {
-            x += if bars[i - 1].group != b.group { ggap } else { gap };
+            x += if bars[i - 1].group == b.group { gap } else { ggap };
         }
         let h = (b.value.clamp(0.0, 1.0) * height).max(4.0).round();
         rects.push(Rect::from_min_size(egui::pos2(x.round(), height - h), Vec2::new(col.round(), h)));

@@ -41,7 +41,7 @@ func TestSettingsAPI(t *testing.T) {
 	tok := e.session()
 
 	code, out := e.call("GET", "/api/v1/settings", tok, nil)
-	if code != 200 || len(out["groups"].([]any)) != 4 || len(out["fields"].([]any)) < 10 || out["update"].(map[string]any)["version"] != "test" {
+	if code != 200 || len(out["groups"].([]any)) != 5 || len(out["fields"].([]any)) < 10 || out["update"].(map[string]any)["version"] != "test" {
 		t.Fatalf("lecture : %d %v", code, out)
 	}
 

@@ -1,6 +1,10 @@
 {{define "title"}}Paramètres{{end}}
 {{define "content"}}
-<h1>Paramètres</h1>
+<header class="hero short">
+  <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Réglages</span></p>
+  <h1>Réglages</h1>
+  <p class="hero-sub">Les variables <code>ARGONIS_*</code> du serveur sont les valeurs par défaut ; ce qui est enregistré ici les remplace. Les secrets ne sont jamais affichés.</p>
+</header>
 <nav class="subtabs" aria-label="Paramètres">
 {{range .Sections}}<a href="/parametres?tab={{.ID}}"{{if eq .ID $.Section}} class="on" aria-current="page"{{end}}>{{.Label}}</a>{{end}}
 </nav>
@@ -16,13 +20,14 @@
 {{else if eq .Section "connectors"}}{{template "connectors" .}}
 {{else if eq .Section "scan"}}{{template "scanpanel" .}}
 {{else if eq .Section "cluster"}}{{template "cluster" .}}
-{{else if eq .Section "updates"}}{{template "updates" .}}{{end}}
+{{else if eq .Section "updates"}}{{template "updates" .}}
+{{else if eq .Section "display"}}{{template "display" .}}{{end}}
 </div>{{end}}
 
 {{define "field"}}<div class="field">
   <label for="f-{{.Key}}">{{.Label}}</label>
   <div class="control">
-  {{if eq .Kind "bool"}}<input type="hidden" name="{{.Key}}" value="false"><input id="f-{{.Key}}" type="checkbox" name="{{.Key}}" value="true"{{if eq .Value "true"}} checked{{end}}>
+  {{if eq .Kind "bool"}}<input type="hidden" name="{{.Key}}" value="false"><input id="f-{{.Key}}" type="checkbox" role="switch" name="{{.Key}}" value="true"{{if eq .Value "true"}} checked{{end}}><span class="sw-state" aria-hidden="true"></span>
   {{else if eq .Kind "select"}}<select id="f-{{.Key}}" name="{{.Key}}">{{$v := .Value}}{{range .Options}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
   {{else if eq .Kind "secret"}}<input id="f-{{.Key}}" type="password" name="{{.Key}}" autocomplete="new-password" placeholder="{{if .Set}}•••••••••••• (laisser vide pour le conserver){{else}}coller le jeton ici{{end}}">
   <p class="secret-state {{if .Set}}is-set{{else}}is-unset{{end}}">{{if .Set}}Jeton enregistré{{else}}Aucun jeton enregistré{{end}}</p>
@@ -141,6 +146,15 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 <p class="muted small">Les machines secondaires envoient leur inventaire au principal ; les appareils (application desktop) consultent ses résultats.</p>
 {{template "nodes" .}}
 {{template "devices" .Devices}}
+{{end}}
+
+{{define "display"}}
+{{template "fieldform" .}}
+<section class="card gap-top" aria-labelledby="mine-t">
+  <header class="card-head"><h2 id="mine-t">Pour ce navigateur seulement</h2></header>
+  <p class="muted small">Le mode sobre peut aussi être choisi par chacun, sans toucher au réglage commun ; le choix est gardé dans ce navigateur. Il est aussi dans la palette (⌘K, « Mode sobre »).</p>
+  <button type="button" class="btn secondary" data-sober-toggle aria-pressed="false">Mode sobre : <span data-sober-label>Désactivé pour ce navigateur</span></button>
+</section>
 {{end}}
 
 {{define "updates"}}

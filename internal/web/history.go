@@ -16,7 +16,8 @@ const historyDays = 30
 type historyData struct {
 	Tab, Version string
 	Stats        store.HistoryStats
-	Frieze       string // scène des metasquares (JSON), voir static/meta.js
+	Frieze       string // scène des metasquares (JSON), voir static/atlas.js
+	Line         string // les failles ouvertes chaque soir (ligne à 45°)
 	Groups       []historyGroup
 	Kind         string    // filtre du journal : "", resolved, new, triage
 	Period       string    // 1, 7, 30 (jours) ou all
@@ -88,6 +89,7 @@ func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Frieze = friezeScene(d, d.Stats.Days)
+	d.Line = lineScene(d.Stats.Days)
 	f := store.HistoryFilter{Kind: d.Kind, Noise: d.Noise, TargetID: d.Target, Limit: 200}
 	f.Offset, _ = strconv.Atoi(q.Get("offset"))
 	f.Offset = max(f.Offset, 0)

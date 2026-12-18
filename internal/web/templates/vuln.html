@@ -1,26 +1,54 @@
 {{define "title"}}{{.Vuln.ID}}{{end}}
 {{define "content"}}
-<p><a href="/failles">← Failles</a></p>
 {{with .Vuln}}
-<h1>{{.ID}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} {{score .Score}}{{end}}</span></h1>
-<p class="vuln-badges"><span class="tag tag-imp tag-imp-{{lower $.Impact.Code}}">#{{$.Impact.Code}}</span> <span class="state state-{{$.Status}}">{{$.Status}}</span>
-  <span class="muted small">{{$.Impact.Label}}</span></p>
-{{if .Summary}}<p class="lead">{{.Summary}}</p>{{end}}
-<dl class="facts">
-  {{if .CVEs}}<dt>CVE</dt><dd>{{range .CVEs}}<a href="https://nvd.nist.gov/vuln/detail/{{pathEsc .}}" rel="noreferrer noopener" target="_blank">{{.}}</a> {{end}}</dd>{{end}}
-  {{if not .Published.IsZero}}<dt>Publiée</dt><dd>{{date .Published}}</dd>{{end}}
-  <dt>Mise à jour</dt><dd>{{date .Modified}}</dd>
-  <dt>Fiche OSV</dt><dd><a href="https://osv.dev/vulnerability/{{pathEsc .ID}}" rel="noreferrer noopener" target="_blank">osv.dev/vulnerability/{{.ID}}</a></dd>
-</dl>
-{{if .Details}}<h2>Description</h2><pre class="details">{{.Details}}</pre>{{end}}
+<header class="hero">
+  <p class="hero-meta"><a class="back" href="/failles">← Failles</a><span>{{template "clock" ""}}</span></p>
+  <h1 class="mono">{{.ID}}</h1>
+  <p class="vuln-badges"><span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} <b>{{score .Score}}</b>{{end}}</span>
+    <span class="tag tag-imp tag-imp-{{lower $.Impact.Code}}">#{{$.Impact.Code}}</span> <span class="state state-{{$.Status}}">{{$.Status}}</span>
+    <span class="muted small">{{$.Impact.Label}}</span></p>
+  {{if .Summary}}<p class="hero-sub">{{.Summary}}</p>{{end}}
+  <div class="hero-actions"><a class="btn secondary" href="https://osv.dev/vulnerability/{{pathEsc .ID}}" rel="noreferrer noopener" target="_blank">Fiche OSV ↗</a></div>
+</header>
 {{end}}
-{{if .Affected}}<h2>Versions touchées</h2>
+
+<div class="board">
+  <section class="card span-4" aria-labelledby="score-t">
+    <header class="card-head"><h2 id="score-t">Gravité</h2><span class="cap">CVSS</span></header>
+    <div class="figure{{if eq .Vuln.Severity "CRITICAL"}} crit{{end}}"><b class="mono">{{if .Vuln.Score}}{{score .Vuln.Score}}{{else}}—{{end}}</b><span>sur 10 · {{sevLabel .Vuln.Severity}}</span></div>
+    <canvas class="gap-top" data-meta="{{.SevBar}}" data-alt="0" role="img" aria-label="Note {{score .Vuln.Score}} sur 10"></canvas>
+  </section>
+  <section class="card span-8" aria-labelledby="life-t">
+    <header class="card-head"><h2 id="life-t">Vie de la faille</h2><span class="cap">{{.LifeAt}}</span></header>
+    <canvas data-meta="{{.Life}}" role="img" aria-label="Étape actuelle : {{.LifeAt}}."></canvas>
+    <p class="foot-note">Touche <b>{{.Targets}}</b> {{plural .Targets "cible" "cibles"}}. L'étape est celle du constat le moins avancé : c'est lui qui reste à faire.</p>
+  </section>
+  {{if .Path}}<section class="card" aria-labelledby="path-t">
+    <header class="card-head"><h2 id="path-t">Chemin d'exposition</h2><span class="cap">le constat le plus prioritaire</span></header>
+    <canvas data-meta="{{.Path}}" role="img" aria-label="Chemin : {{.PathText}}"></canvas>
+  </section>{{end}}
+  <section class="card span-6" aria-labelledby="facts-t">
+    <header class="card-head"><h2 id="facts-t">Repères</h2></header>
+    {{with .Vuln}}<dl class="facts">
+      {{if .CVEs}}<dt>CVE</dt><dd>{{range .CVEs}}<a href="https://nvd.nist.gov/vuln/detail/{{pathEsc .}}" rel="noreferrer noopener" target="_blank">{{.}}</a> {{end}}</dd>{{end}}
+      {{if not .Published.IsZero}}<dt>Publiée</dt><dd>{{date .Published}}</dd>{{end}}
+      <dt>Mise à jour</dt><dd>{{date .Modified}}</dd>
+      <dt>Fiche OSV</dt><dd><a href="https://osv.dev/vulnerability/{{pathEsc .ID}}" rel="noreferrer noopener" target="_blank">osv.dev/vulnerability/{{.ID}}</a></dd>
+    </dl>{{end}}
+  </section>
+  <section class="card span-6" aria-labelledby="refs-t">
+    <header class="card-head"><h2 id="refs-t">Références</h2></header>
+    {{with .Vuln.References}}<ul class="refs">{{range .}}<li><a href="{{safeURL .}}" rel="noreferrer noopener" target="_blank">{{.}}</a></li>{{end}}</ul>{{else}}<p class="muted">Aucune référence.</p>{{end}}
+  </section>
+</div>
+
+{{if .Vuln.Details}}<h2 class="section">Description</h2><pre class="details">{{.Vuln.Details}}</pre>{{end}}
+{{if .Affected}}<h2 class="section">Versions touchées</h2>
 <div class="scroll"><table class="targets"><thead><tr><th>Paquet</th><th>Versions touchées</th><th>Corrigé en</th></tr></thead><tbody>
 {{range .Affected}}<tr><td><code>{{.Name}}</code><div class="muted small">{{.Ecosystem}}</div></td>
   <td>{{range .Ranges}}<div>{{.}}</div>{{end}}{{if .Versions}}<details class="small"><summary>{{len .Versions}} version(s) listée(s)</summary>{{join .Versions ", "}}{{if .MoreVers}} … et {{.MoreVers}} autres{{end}}</details>{{end}}</td>
   <td>{{range .Fixed}}<code class="fix">{{.}}</code> {{else}}<span class="muted">pas encore</span>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{end}}
-<h2>Où elle vous touche</h2>
+<h2 class="section">Où elle vous touche</h2>
 {{template "findings" .}}
-{{with .Vuln.References}}<h2>Références</h2><ul class="refs">{{range .}}<li><a href="{{safeURL .}}" rel="noreferrer noopener" target="_blank">{{.}}</a></li>{{end}}</ul>{{end}}
 {{end}}

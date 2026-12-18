@@ -21,6 +21,7 @@ var sections = []section{
 	{settings.GroupScan, "Analyses", "Fréquence des inventaires et des corrélations."},
 	{"cluster", "Cluster", "Machines du cluster Argonis et appareils appairés."},
 	{settings.GroupUpdates, "Mises à jour", "Version installée, installation automatique et journal des changements."},
+	{settings.GroupDisplay, "Interface", "Apparence du dashboard, pour tous ou pour ce navigateur."},
 }
 
 type settingsData struct {
@@ -146,6 +147,11 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	if _, err := settings.Save(r.Context(), s.Store, s.Fallback, ch); err != nil {
 		s.settingsPanel(w, r, group, "", err)
 		return
+	}
+	s.forgetSober()
+	if group == settings.GroupDisplay {
+		// l'apparence se lit sur toute la page, pas seulement dans le panneau
+		w.Header().Set("HX-Refresh", "true")
 	}
 	s.settingsPanel(w, r, group, "Réglages enregistrés. Le collecteur les applique dans les 10 secondes, sans redémarrage.", nil)
 }

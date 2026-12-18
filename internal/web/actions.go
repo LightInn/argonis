@@ -7,7 +7,7 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-// États des cases de la carte (voir static/meta.js, STATE) : la couleur dit ce qu'il y a
+// États des cases de la carte (voir static/atlas.js) : la couleur dit ce qu'il y a
 // à faire, pas combien de failles il y a.
 const (
 	tileUnknown = iota // pas encore analysée

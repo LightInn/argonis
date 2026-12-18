@@ -104,6 +104,8 @@ Au moins une fois par 24 h, le collecteur lit chaque machine (l'hôte et ses ins
 Tout appareil appairé et connecté peut lire et modifier les réglages du serveur (alertes, connecteurs, analyses, mises à jour) : c'est le même niveau de confiance que le dashboard. Les secrets ne sont jamais renvoyés.
 
 `GET /api/v1/settings` → `{groups[{id,label,help}], fields[{key,group,label,help,kind,options,secret,value,set,source,hosts[]}], test_alert{at,message,pending}, update{version,latest,available,running,error,checked_at,changelog[{tag,date,notes}]}}`
+
+- (v0.8) Le groupe `display` (Interface) porte `display.sober` (booléen, mode sobre) : les clients graphiques peuvent le suivre pour adopter une interface sobre sur ce serveur.
 - `kind` : `text`, `secret`, `bool`, `duration`, `select`, `list`. Le client dessine ses formulaires à partir de `fields` : un nouveau réglage apparaît sans changer l'application.
 - `value` est la valeur effective (texte ; `true`/`false` pour un booléen, `30m` pour une durée), vide pour un secret ; `set` dit si une valeur existe. `source` : `réglage` (modifié par un client) ou `environnement`.
 - Ajoutés en v0.5 : `connectors.nvd` (booléen) et `watch.feeds` (liste d'adresses de flux RSS ou Atom, non secrète).

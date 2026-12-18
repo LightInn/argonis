@@ -17,7 +17,7 @@ func TestHistoryPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := srv.Handler()
-	if code, body, _ := get(t, h, "GET", "/historique", nil); code != 200 || !strings.Contains(body, "Le suivi commence") || !strings.Contains(body, `aria-current="page">Historique`) {
+	if code, body, _ := get(t, h, "GET", "/historique", nil); code != 200 || !strings.Contains(body, "Le suivi commence") || !strings.Contains(body, `href="/historique" aria-current="page"`) {
 		t.Fatalf("avant le suivi %d :\n%s", code, body)
 	}
 

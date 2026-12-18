@@ -1,39 +1,56 @@
 {{define "layout"}}<!DOCTYPE html>
-<html lang="fr">
+<html lang="fr"{{if sober}} data-sober="1" data-sober-forced="1"{{end}}>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070A12">
 <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false}'>
 <title>{{template "title" .}} · Argonis</title>
 <link rel="icon" href="/static/favicon.svg?v={{.Version}}" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{.Version}}">
 <link rel="preload" href="/static/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/GeistMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css?v={{.Version}}">
 <script src="/static/theme.js?v={{.Version}}"></script>
 <script src="/static/htmx.min.js?v={{.Version}}" defer></script>
+<script src="/static/atlas.js?v={{.Version}}" defer></script>
 <script src="/static/app.js?v={{.Version}}" defer></script>
-<script src="/static/meta.js?v={{.Version}}" defer></script>
 </head>
-<body>
-<header class="top">
-  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Argonis</a>
-  <nav class="tabs" aria-label="Sections" hx-boost="true">
-    <a href="/"{{if eq .Tab "overview"}} class="on" aria-current="page"{{end}}>Vue d'ensemble</a>
-    <a href="/projets"{{if eq .Tab "projets"}} class="on" aria-current="page"{{end}}>Projets</a>
-    <a href="/failles"{{if eq .Tab "failles"}} class="on" aria-current="page"{{end}}>Failles</a>
-    <a href="/historique"{{if eq .Tab "historique"}} class="on" aria-current="page"{{end}}>Historique</a>
-    <a href="/veille"{{if eq .Tab "veille"}} class="on" aria-current="page"{{end}}>Veille</a>
-    <a href="/bumps"{{if eq .Tab "bumps"}} class="on" aria-current="page"{{end}}>Versions</a>
-    <a href="/intrusions"{{if eq .Tab "intrusions"}} class="on" aria-current="page"{{end}}>Intrusions</a>
-    <a href="/parametres"{{if eq .Tab "settings"}} class="on" aria-current="page"{{end}}>Paramètres</a>
-  </nav>
-  <span class="spacer"></span>
-  <button type="button" class="theme-toggle" id="theme-toggle" title="Basculer thème clair / sombre" aria-label="Basculer le thème">◐</button>
-  <span class="version hide-small">{{.Version}}</span>
-</header>
-<main>
+<body data-tab="{{.Tab}}"{{if eq .Tab "pre"}} class="pre-page"{{end}}>
+<a class="skip" href="#main">Aller au contenu</a>
+<div class="scene" id="scene" hx-preserve="true" aria-hidden="true"></div>
+<p class="sr-only" id="scene-text" hx-preserve="true" aria-live="polite"></p>
+<main id="main">
 {{template "content" .}}
 </main>
+{{if ne .Tab "pre"}}<nav class="dock" aria-label="Navigation principale" hx-boost="true">
+  <a class="logo" href="/" aria-label="Argonis, aperçu">{{template "icon" "logo"}}</a>
+  <span class="sep" aria-hidden="true"></span>
+  <a href="/"{{if eq .Tab "overview"}} aria-current="page"{{end}}>{{template "icon" "overview"}}<span>Aperçu</span></a>
+  <a href="/failles"{{if eq .Tab "failles"}} aria-current="page"{{end}}>{{template "icon" "failles"}}<span>Failles</span></a>
+  <a href="/correctifs"{{if eq .Tab "correctifs"}} aria-current="page"{{end}}>{{template "icon" "correctifs"}}<span>Correctifs</span></a>
+  <a class="d-only" href="/projets"{{if eq .Tab "projets"}} aria-current="page"{{end}}>{{template "icon" "projets"}}<span>Projets</span></a>
+  {{if eq .Tab "historique"}}<a class="d-only" href="/historique" aria-current="page">{{template "icon" "historique"}}<span>Historique</span></a>
+  {{else if eq .Tab "veille"}}<a class="d-only" href="/veille" aria-current="page">{{template "icon" "veille"}}<span>Veille</span></a>
+  {{else if eq .Tab "bumps"}}<a class="d-only" href="/bumps" aria-current="page">{{template "icon" "versions"}}<span>Versions</span></a>
+  {{else if eq .Tab "intrusions"}}<a class="d-only" href="/intrusions" aria-current="page">{{template "icon" "intrusions"}}<span>Intrusions</span></a>
+  {{else if eq .Tab "settings"}}<a class="d-only" href="/parametres" aria-current="page">{{template "icon" "settings"}}<span>Réglages</span></a>{{end}}
+  <a class="m-only" href="/parametres"{{if eq .Tab "settings"}} aria-current="page"{{end}}>{{template "icon" "settings"}}<span>Réglages</span></a>
+  <span class="sep" aria-hidden="true"></span>
+  <button type="button" class="d-only" data-palette aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Tout Argonis : pages, cibles, failles, commandes">{{template "icon" "search"}}<span class="kbd">⌘K</span></button>
+  <button type="button" class="d-only" data-alerts aria-haspopup="dialog" aria-label="Alertes">{{template "icon" "alerts"}}<span>Alertes</span><i class="badge" hidden></i></button>
+</nav>{{end}}
+{{template "palicons"}}
+<dialog class="palette" id="palette" aria-label="Palette de commandes">
+  <div class="pal-in">{{template "icon" "search"}}<input type="text" id="pal-q" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list"
+    placeholder="Aller à une page, une cible, une CVE…" autocomplete="off" spellcheck="false"></div>
+  <ul id="pal-list" role="listbox" aria-label="Résultats"></ul>
+  <p class="pal-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> choisir</span><span><kbd>Entrée</kbd> ouvrir</span><span><kbd>Échap</kbd> fermer</span></p>
+</dialog>
+<dialog class="drawer" id="alerts" aria-labelledby="alerts-title">
+  <header><h2 id="alerts-title">Alertes</h2><button type="button" class="btn secondary dense" data-close>Fermer <span class="k">Échap</span></button></header>
+  <div id="alerts-body" hx-get="/alertes" hx-trigger="load-alerts" hx-swap="innerHTML"><p class="calm">Chargement…</p></div>
+</dialog>
 </body>
 </html>{{end}}

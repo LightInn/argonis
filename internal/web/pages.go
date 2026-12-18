@@ -28,6 +28,15 @@ type overviewData struct {
 	Map    string         // scène des metasquares (JSON)
 
 	Patches []store.PatchEvent // correctifs devenus disponibles ces 7 derniers jours
+
+	// Les dessins d'Atlas (static/atlas.js), chacun doublé d'un texte dans la page.
+	Next     []store.Action // les gestes suivants, en bref (le plan complet est sur /correctifs)
+	More     int            // gestes non montrés ici
+	Ring     string
+	Relief   reliefData
+	Line     string
+	History  store.HistoryStats
+	FixSteps string
 }
 
 type actionGroup struct {
@@ -116,7 +125,30 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.Groups = groupActions(rest)
+	d.Next = rest[:min(len(rest), 6)]
+	d.More = len(rest) - len(d.Next)
+	if len(d.Now1) > 3 {
+		d.More += len(d.Now1) - 3
+		d.Now1 = d.Now1[:3]
+	}
 	d.Map = mapScene(ov.Targets, plan.Actions)
+	d.Ring = ringScene(ov.Relevant, "pertinentes", 168)
+	fs, err := s.relevantFindings(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.Relief = reliefOf(fs)
+	if d.History, err = s.Store.HistoryStats(ctx, historyDays, time.Local); err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.Line = lineScene(d.History.Days)
+	if plan.Open > 0 {
+		d.FixSteps = stepsScene(float64(plan.Fixable)/float64(plan.Open), 1)
+	} else {
+		d.FixSteps = stepsScene(0, 1)
+	}
 	s.renderCached(w, r, key, "index", "layout", d)
 }
 
@@ -143,6 +175,8 @@ type projetsData struct {
 	Overview store.Overview
 	Groups   []targetGroup
 	Now      time.Time
+	Map      string
+	Ring     string
 }
 
 func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +189,13 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, "projets", "layout", projetsData{Tab: "projets", Version: s.Version, Overview: ov, Groups: groupTargets(ov.Targets), Now: time.Now()})
+	plan, err := s.Store.Actions(r.Context(), "", "")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.renderCached(w, r, key, "projets", "layout", projetsData{Tab: "projets", Version: s.Version, Overview: ov, Groups: groupTargets(ov.Targets), Now: time.Now(),
+		Map: mapScene(ov.Targets, plan.Actions), Ring: ringScene(ov.Relevant, "pertinentes", 148)})
 }
 
 type faillesData struct {
@@ -167,6 +207,11 @@ type faillesData struct {
 	Findings []store.Finding
 	More     string
 	Now      time.Time
+
+	Waffle   string        // gaufre fusionnée : une case par faille pertinente, par famille
+	Families []waffleGroup // son équivalent en texte
+	Per      int           // failles par case
+	Fused    string        // les gravités bout à bout
 }
 
 func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
@@ -193,6 +238,13 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := faillesData{Tab: "failles", Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Findings: fs, More: more, Now: time.Now()}
+	all, err := s.relevantFindings(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.Waffle, d.Families, d.Per = waffleOf(all, 480)
+	d.Fused = fusedScene(ov.Relevant, 0, false)
 	s.renderCached(w, r, key, "failles", "layout", d)
 }
 

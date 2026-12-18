@@ -109,8 +109,12 @@ func TestOverviewAndFindingsByNewness(t *testing.T) {
 	}
 	h := srv.Handler()
 	_, body, _ := get(t, h, "GET", "/", nil)
-	if !strings.Contains(body, "Mettre à jour") || !strings.Contains(body, "Mon &lt;blog&gt;") || !strings.Contains(body, `href="https://github.com/me/blog/tree/main"`) {
+	if !strings.Contains(body, "Mettre à jour") || !strings.Contains(body, "Mon &lt;blog&gt;") {
 		t.Errorf("vue d'ensemble : plan d'action incomplet")
+	}
+	// le plan complet, avec le dépôt de chaque projet, est sur Correctifs
+	if _, b, _ := get(t, h, "GET", "/correctifs", nil); !strings.Contains(b, `href="https://github.com/me/blog/tree/main"`) || !strings.Contains(b, "Mon &lt;blog&gt;") {
+		t.Errorf("correctifs : plan d'action incomplet")
 	}
 	if _, b, _ := get(t, h, "GET", "/failles?since=1", nil); !strings.Contains(b, "CVE-2026-1111") || !strings.Contains(b, `name="since" value="1"`) {
 		t.Error("filtre « nouvelles failles »")

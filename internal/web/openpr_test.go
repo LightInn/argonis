@@ -65,13 +65,13 @@ func enableOpenPR(t *testing.T, st *store.Store) {
 func TestOpenPRButtonOnlyWithoutPR(t *testing.T) {
 	st, _ := infisicalStore(t, nil)
 	srv, _ := New(st, "", "test")
-	_, body, _ := get(t, srv.Handler(), "GET", "/", nil)
+	_, body, _ := get(t, srv.Handler(), "GET", "/correctifs", nil)
 	if !strings.Contains(body, `hx-post="/actions/open-pr"`) || !strings.Contains(body, "Ouvrir la PR") {
 		t.Fatalf("bouton absent :\n%s", body)
 	}
 	st2, _ := infisicalStore(t, []store.RepoPR{renovatePR("success")})
 	srv2, _ := New(st2, "", "test")
-	_, body, _ = get(t, srv2.Handler(), "GET", "/", nil)
+	_, body, _ = get(t, srv2.Handler(), "GET", "/correctifs", nil)
 	if strings.Contains(body, "Ouvrir la PR") {
 		t.Fatalf("une PR existe : pas de bouton")
 	}

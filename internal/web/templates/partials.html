@@ -1,3 +1,22 @@
+{{define "icon"}}{{if eq . "logo"}}<svg viewBox="0 0 17 17" aria-hidden="true"><rect width="7" height="7" fill="currentColor"/><rect x="10" y="10" width="7" height="7" fill="currentColor"/><rect x="10" width="7" height="7" fill="currentColor" opacity=".4"/></svg>
+{{- else if eq . "overview"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 1h5v5H1zM8 1h5v5H8zM1 8h5v5H1zM8 8h5v5H8z" fill="currentColor"/></svg>
+{{- else if eq . "failles"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 13V9h3V5h3V1h3v6h3v6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter"/></svg>
+{{- else if eq . "correctifs"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1.5 7.5 5 11l7.5-7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/></svg>
+{{- else if eq . "projets"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 1h5v5H1zM8 1h5v5H8zM1 8h12v5H1z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+{{- else if eq . "historique"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 12h3l3-3h2l4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/><path d="M11 1h2v2h-2z" fill="currentColor"/></svg>
+{{- else if eq . "veille"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 13h12M3 10h8M5 7h4M6 1h2v4H6z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+{{- else if eq . "versions"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 7l4-4 4 4M7 3v10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg>
+{{- else if eq . "intrusions"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1.5h10V8l-5 5-5-5z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 5h2v3H6z" fill="currentColor"/></svg>
+{{- else if eq . "settings"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 3.5h12M1 10.5h12" stroke="currentColor" stroke-width="1.5"/><path d="M3 1.5h3v4H3zM8 8.5h3v4H8z" fill="currentColor"/></svg>
+{{- else if eq . "search"}}<svg viewBox="0 0 14 14" class="ic" aria-hidden="true"><path d="M1.5 1.5h7v7h-7zM8.5 8.5l4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></svg>
+{{- else if eq . "alerts"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1v2M3.5 3.5h7v7h-7zM5.5 12.5h3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 6h2v2H6z" fill="currentColor"/></svg>
+{{- else if eq . "pre"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 12V9h3V7h3v2h2V6h4v6z" fill="currentColor"/><path d="M10 1h2v2h-2z" fill="currentColor"/></svg>
+{{- else if eq . "scan"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 4V1h3M10 1h3v3M13 10v3h-3M4 13H1v-3M4 7h6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+{{- else if eq . "arrow"}}<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7h10M8 3l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/></svg>
+{{- end}}{{end}}
+
+{{define "clock"}}<span data-clock>{{.}}</span>{{end}}
+
 {{define "status"}}<div id="status" class="status{{if .Running}} running{{end}}"
   {{if or .Running .Pending}}hx-get="/status?was=busy" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
   <div class="status-row">
@@ -22,7 +41,7 @@
     <span>{{.Label}}</span>
     {{if .Detail}}<code class="run-detail">{{.Detail}}</code>{{end}}
   </div>
-  {{if ge .Percent 0}}<progress max="100" value="{{.Percent}}"></progress>{{else}}<progress class="indeterminate" max="100"></progress>{{end}}
+  <div class="prog">{{if ge .Percent 0}}<progress max="100" value="{{.Percent}}"></progress>{{else}}<progress class="indeterminate" max="100"></progress>{{end}}<canvas data-meta="{{progScene .Percent}}" aria-hidden="true"></canvas></div>
   <p class="muted small">Avancement global {{.Overall}} %
     {{if .Stalled}}· <span class="err-text">aucun signe de vie depuis {{dur .Quiet}} : le collecteur semble bloqué (journalctl -u argonis-collector)</span>
     {{else}}· dernière activité il y a {{dur .Quiet}}{{end}}</p>
@@ -32,7 +51,7 @@
 {{define "priority"}}<div class="priority-bar">
   <a class="prio-card{{if .UrgentRelevant}} hot{{end}}" href="/failles?priority=urgent#findings"><b>{{.UrgentRelevant}}</b><span>à traiter en urgence</span></a>
   <a class="prio-card{{if .Exploited}} hot{{end}}" href="/failles?kev=1#findings"><b>{{.Exploited}}</b><span>exploitées en vrai (KEV)</span></a>
-  <p class="muted small">{{if .Noise}}<a href="/failles?relevance=noise#findings">{{.Noise}} faille(s) masquée(s)</a> : probablement non atteignables ou non utilisées, avec leur raison{{if gt .Urgent .UrgentRelevant}} (dont {{sub .Urgent .UrgentRelevant}} jugées urgentes sur la seule gravité){{end}}. {{end}}{{if .Dismissed}}<a href="/failles?dismissed=1#findings">{{.Dismissed}} écartée(s)</a> (faux positifs, risques acceptés, reports). {{end}}Priorité = gravité CVSS, exploitation connue (KEV), probabilité d'exploitation (EPSS) et exposition.
+  <p class="small">Priorité = gravité CVSS, exploitation connue (KEV), probabilité d'exploitation (EPSS) et exposition.{{if gt .Urgent .UrgentRelevant}} {{sub .Urgent .UrgentRelevant}} autres seraient urgentes sur la seule gravité, mais sont masquées{{if .Noise}} parmi les <a href="/failles?relevance=noise#findings">{{.Noise}} faille(s) masquée(s)</a>{{end}}.{{else if .Noise}} <a href="/failles?relevance=noise#findings">{{.Noise}} faille(s) masquée(s)</a> : probablement non atteignables ou non utilisées.{{end}}{{if .Dismissed}} <a href="/failles?dismissed=1#findings">{{.Dismissed}} écartée(s)</a>.{{end}}
   {{range $name := feedNames}}{{$f := index $.Feeds $name}}{{if not $f.FetchedAt.IsZero}}{{upper $name}} à jour {{ago $f.FetchedAt}}{{else}}{{upper $name}} pas encore chargé{{end}}{{if $f.Error}} (<span class="err-text" title="{{$f.Error}}">dernier essai en échec</span>){{end}}. {{end}}</p>
 </div>{{end}}
 
@@ -101,7 +120,7 @@
     <span class="muted small">{{.Reason}}</span></summary>
   <ul class="noise-list">
   {{range .Findings}}<li><a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
-    <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} {{score .Score}}{{end}}</span>
+    <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} <b>{{score .Score}}</b>{{end}}</span>
     {{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{end}} <span class="summary">{{.Summary}}</span></li>{{end}}
   </ul>
   <ul class="reasons small">{{range .Reasons}}<li><span class="basis basis-{{.Basis}}">{{basisLabel .Basis}}</span> {{.Text}}</li>{{end}}</ul>
@@ -110,7 +129,7 @@
 {{if ge (len .Findings) .Filter.Limit}}<p class="muted small">Seules les {{.Filter.Limit}} premières lignes sont prises en compte ; affinez les filtres.</p>{{end}}
 {{else if .Findings}}
 <div class="scroll scroll-tall"><table class="findings">
-<thead><tr><th>Priorité</th><th>Sévérité</th><th>Faille</th><th>Paquet</th><th>Installé</th><th>Corrigé en</th>{{if not .Filter.TargetID}}<th>Où</th>{{end}}<th>Détectée</th><th>Suivi</th></tr></thead>
+<thead><tr><th>Priorité</th><th class="c-sev">Sévérité</th><th>Faille</th><th class="c-pkg">Paquet</th><th class="c-inst">Installé</th><th class="c-fix">Corrigé en</th>{{if not .Filter.TargetID}}<th class="c-where">Où</th>{{end}}<th class="c-seen">Détectée</th><th>Suivi</th></tr></thead>
 <tbody>
 {{template "findingrows" .}}
 </tbody>
@@ -121,8 +140,8 @@
 {{define "findingrows"}}{{$now := .Now}}{{$hideTarget := .Filter.TargetID}}
 {{range .Findings}}
 <tr>
-  <td><span class="prio prio-{{.Level}}" title="Score de priorité {{.Priority}}/100">{{.Level}} {{.Priority}}</span></td>
-  <td><span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} {{score .Score}}{{end}}</span></td>
+  <td><span class="prio prio-{{.Level}}" title="Score de priorité {{.Priority}}/100">{{.Level}} <b>{{.Priority}}</b></span></td>
+  <td class="c-sev"><span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} <b>{{score .Score}}</b>{{end}}</span></td>
   <td><a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
       {{if isNew .FirstSeen $now}}<span class="new">nouveau</span>{{end}}
       <div class="tags">{{if ne .Impact "VULN"}}<span class="tag tag-imp tag-imp-{{lower .Impact}}" title="{{impactLabel .Impact}}">#{{.Impact}}</span>{{end}}{{if .KEV}}<span class="tag tag-kev" title="Catalogue KEV de la CISA : exploitée en conditions réelles">exploitée{{if .Ransomware}} · rançongiciels{{end}}</span>{{end}}
@@ -130,12 +149,12 @@
       {{if .Exposed}}<span class="tag tag-exposed" title="Port publié ou domaine Coolify">exposée</span>{{end}}</div>
       <div class="summary">{{.Summary}}</div>
       {{if .Reasons}}{{template "why" .}}{{end}}</td>
-  <td><code>{{.Package}}</code><div class="muted small">{{.Ecosystem}}</div></td>
-  <td><code>{{.Version}}</code></td>
-  <td>{{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{else}}<span class="muted">pas encore</span>{{end}}<div class="stage stage-{{.Stage}}" title="Cycle de vie : annoncée → exposé → corrigé en amont → installable → déployé → vérifié">{{.StageLabel}}</div></td>
-  {{if not $hideTarget}}<td><a href="/targets/{{pathEsc .TargetID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}}</a>
+  <td class="c-pkg"><code>{{.Package}}</code><div class="muted small">{{.Ecosystem}}</div></td>
+  <td class="c-inst"><code>{{.Version}}</code></td>
+  <td class="c-fix">{{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{else}}<span class="muted">pas encore</span>{{end}}<div class="stage stage-{{.Stage}}" title="Cycle de vie : annoncée → exposé → corrigé en amont → installable → déployé → vérifié">{{.StageLabel}}</div></td>
+  {{if not $hideTarget}}<td class="c-where"><a href="/targets/{{pathEsc .TargetID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}}</a>
       <div class="muted small">{{.Node}}{{if .CoolifyProject}} · {{.CoolifyProject}}{{end}}</div></td>{{end}}
-  <td class="small">{{ago .FirstSeen}}</td>
+  <td class="small c-seen">{{ago .FirstSeen}}</td>
   <td class="triage">{{template "triagecell" (cell .)}}</td>
 </tr>
 {{end}}
@@ -238,18 +257,18 @@
 </div>{{end}}
 
 {{define "action"}}
-<article class="action{{if .Urgent}} urgent{{end}}" id="{{anchor .ID}}">
+<article class="action{{if .Urgent}} urgent{{end}}" id="{{anchor .ID}}" data-magnet>
   <div class="act-head">
     <h3>{{.Title}}</h3>
     <p class="act-where">{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}</p>
   </div>
   <div class="act-gain">
-    <p><b>{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{plural .Fixes "faille corrigée" "failles corrigées"}}</b>{{if .Exploited}}, dont <span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{end}}
-      <span class="muted">· {{.Before}} → {{.After}} sur {{plural (len .Targets) "cette cible" "ces cibles"}}</span></p>
-    <canvas class="meta-gauge" data-meta="{{gauge .}}" aria-hidden="true"></canvas>
+    <p><b>{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{plural .Fixes "faille corrigée" "failles corrigées"}}</b>{{if .Exploited}}, dont <span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{end}}</p>
+    <canvas class="meta-gauge" data-meta="{{gauge .}}" data-alt="0" role="img" aria-label="{{.Fixes}} des {{.Before}} failles de {{plural (len .Targets) "cette cible" "ces cibles"}}"></canvas>
+    <p class="delta"><span>avant {{.Before}}</span><span>après {{.After}}</span></p>
   </div>
   {{if .Steps}}<ol class="act-steps">{{range .Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
-  {{if .Command}}<pre class="cmd"><code>{{.Command}}</code></pre>{{end}}
+  {{if .Command}}<div class="cmd-wrap"><pre class="cmd" id="cmd-{{anchor .ID}}"><code>{{.Command}}</code></pre><button type="button" class="btn secondary copy" data-copy="#cmd-{{anchor .ID}}">Copier</button></div>{{end}}
   {{if or .Links .Declared}}<p class="act-links">{{range .Links}}<a href="{{safeURL .URL}}" target="_blank" rel="noopener">{{.Label}} ↗</a>{{end}}{{range .Declared}}{{if .Link}}<a href="{{safeURL .Link}}" target="_blank" rel="noopener">{{.Repo}} : {{.File}} ↗</a>{{end}}{{if .PR}}<a href="{{safeURL .PR.URL}}" target="_blank" rel="noopener">PR #{{.PR.Number}} ↗</a>{{end}}{{end}}</p>{{end}}
   {{range .Declared}}{{if .CanOpenPR}}<form class="act-openpr" hx-post="/actions/open-pr" hx-swap="outerHTML">
     <input type="hidden" name="action" value="{{$.ID}}"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="file" value="{{.File}}">
@@ -266,3 +285,8 @@
 {{else if eq .State "ok"}}<p class="act-openpr ok-text small">{{if .Existing}}PR déjà ouverte{{else}}PR ouverte{{end}} : <a href="{{safeURL .URL}}" target="_blank" rel="noopener">#{{.Number}} ↗</a>. Relisez-la, vérifiez le CI, puis fusionnez.</p>
 {{else}}<p class="act-openpr err-text small">{{.Message}}</p>{{end}}
 {{end}}
+
+{{define "alerts-list"}}{{if .}}<ul class="alerts">{{range .}}<li class="{{.Level}}"><div><b>{{.Title}}</b><p>{{.Text}}</p>{{if .Href}}<a href="{{.Href}}">{{.Link}} →</a>{{end}}</div></li>{{end}}</ul>
+{{else}}<p class="calm">Rien à signaler : aucune machine muette, aucun signal d'intrusion, aucune critique apparue ces dernières 24 h.</p>{{end}}{{end}}
+
+{{define "palicons"}}<div id="pal-icons" hidden>{{range $n := iconNames}}<span data-i="{{$n}}">{{template "icon" $n}}</span>{{end}}</div>{{end}}

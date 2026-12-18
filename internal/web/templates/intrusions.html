@@ -1,15 +1,19 @@
 {{define "title"}}Intrusions{{end}}
 {{define "content"}}
-<h1>Contrôle d'intrusion</h1>
-<p class="muted small">Au moins une fois par 24 h, chaque machine est lue pour y chercher des signes d'une intrusion déjà en place : comptes et clés SSH ajoutés, tâches planifiées suspectes, ports en écoute, connexions inhabituelles.
-  Le contrôle est lent et sobre par conception : une machine et un fichier à la fois, priorité minimale, sans parcourir les disques. Ce qu'il a coûté est indiqué pour chaque machine.
-  <button type="button" hx-post="/intrusions/check" hx-swap="none">Contrôler maintenant</button>
-  <a href="/intrusions{{if not .Closed}}?closed=1{{end}}">{{if .Closed}}masquer les signaux clos{{else}}afficher les signaux clos{{end}}</a></p>
-<details class="small"><summary>Ce que ce contrôle ne voit pas</summary>
+<header class="hero">
+  <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Intrusions</span></p>
+  <h1>Contrôle d'intrusion</h1>
+  <p class="hero-sub">{{len .Machines}} {{plural (len .Machines) "machine contrôlée" "machines contrôlées"}}. Une machine dont le contrôle a échoué n'est jamais déclarée propre.</p>
+  <div class="hero-actions"><button type="button" class="btn secondary" hx-post="/intrusions/check" hx-swap="none">Contrôler maintenant</button>
+    <a class="btn ghost" href="/intrusions{{if not .Closed}}?closed=1{{end}}">{{if .Closed}}masquer les signaux clos{{else}}afficher les signaux clos{{end}}</a></div>
+</header>
+<p class="section-sub">Au moins une fois par 24 h, chaque machine est lue pour y chercher des signes d'une intrusion déjà en place : comptes et clés SSH ajoutés, tâches planifiées suspectes, ports en écoute, connexions inhabituelles.
+  Le contrôle est lent et sobre par conception : une machine et un fichier à la fois, priorité minimale, sans parcourir les disques. Ce qu'il a coûté est indiqué pour chaque machine.</p>
+<details class="small card gap-top"><summary>Ce que ce contrôle ne voit pas</summary>
 <p class="muted">Il lit des fichiers : un attaquant qui a pris le contrôle de root sur une machine peut les falsifier, ou remettre à l'identique la taille et la date d'un fichier qu'il a modifié. Il ne vérifie pas encore l'intégrité des programmes ni les processus en cours, et ne regarde pas dans les conteneurs ni les pods. Un contrôle qui n'a pas pu lire ses fichiers est signalé « impossible », jamais déclaré propre.</p></details>
 {{range .Machines}}
-<section>
-<h2>{{.Node}}</h2>
+<section class="machine">
+<div class="machine-head"><h2>{{.Node}}</h2>{{if .Signals}}<span class="chip-s t-crit">{{len .Signals}} {{plural (len .Signals) "signal" "signaux"}}</span>{{else if .Stale}}<span class="chip-s t-moy">non vérifiée</span>{{else if .Clean}}<span class="chip-s t-basse">rien à signaler</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">référence à valider</span>{{end}}</div>
 {{if .LastRun}}
 <p class="small muted">Dernier contrôle {{ago .LastRun.FinishedAt}} : {{.Cost}}.
   {{if .LastRun.Incomplete}}<span class="tag">incomplet</span>{{end}}</p>
@@ -26,7 +30,7 @@
 <div class="scroll"><table><thead><tr><th>Contrôle</th><th>Élément</th></tr></thead><tbody>
 {{range .Entries}}<tr><td><code>{{.Check}}</code></td><td>{{.Title}} <span class="muted small"><code>{{.Key}}</code></span></td></tr>{{end}}
 </tbody></table></div></details>{{end}}
-<form hx-post="/intrusions/validate" hx-swap="none" class="inline"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}"><button type="submit">Valider cette référence</button></form>
+<form hx-post="/intrusions/validate" hx-swap="none" class="inline"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}"><button type="submit" class="btn">Valider cette référence</button></form>
 {{end}}
 
 {{if .Signals}}
@@ -44,7 +48,7 @@
       <input type="hidden" name="id" value="{{.ID}}">
       <select name="status" aria-label="Suivi"><option value="in_progress">en cours</option><option value="accepted">risque accepté</option><option value="false_positive">faux positif</option><option value="open">rouvrir</option></select>
       <input type="text" name="note" placeholder="pourquoi ?" maxlength="500">
-      <button type="submit">enregistrer</button></form>{{end}}</td>
+      <button type="submit" class="plain">enregistrer</button></form>{{end}}</td>
 </tr>
 {{end}}
 </tbody></table></div>

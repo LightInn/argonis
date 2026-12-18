@@ -1,16 +1,40 @@
 {{define "title"}}Failles{{end}}
 {{define "content"}}
-<h1>Failles</h1>
-{{template "priority" .Overview}}
-{{if not .Filter.Since.IsZero}}<p class="muted small">Apparues depuis {{sinceDays .Filter.Since}} jour(s). <a href="/failles">Retirer ce filtre</a></p>{{end}}
+{{$o := .Overview}}
+<header class="hero">
+  <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Failles</span></p>
+  <h1>{{$o.Relevant.Total}} {{plural $o.Relevant.Total "faille vous concerne" "failles vous concernent"}}</h1>
+  <p class="hero-sub">{{if $o.UrgentRelevant}}<b class="err-text">{{$o.UrgentRelevant}} {{plural $o.UrgentRelevant "urgente" "urgentes"}}</b>, {{end}}{{$o.Exploited}} {{plural $o.Exploited "exploitée" "exploitées"}} en vrai (KEV).
+    Le bruit n'est jamais supprimé : {{if $o.Noise}}<a href="/failles?relevance=noise#findings">{{$o.Noise}} {{plural $o.Noise "faille est masquée" "failles sont masquées"}}</a> avec leur raison{{else}}rien n'est masqué{{end}}{{if $o.Dismissed}}, <a href="/failles?dismissed=1#findings">{{$o.Dismissed}} {{plural $o.Dismissed "écartée" "écartées"}}</a> par vous{{end}}.</p>
+  <div class="hero-actions"><a class="btn lantern" href="/correctifs">Les corriger {{template "icon" "arrow"}}</a></div>
+</header>
+
+<div class="board">
+  <section class="card span-8" aria-labelledby="fam-t">
+    <header class="card-head"><h2 id="fam-t">Par famille</h2><span class="cap lively">{{if gt .Per 1}}une case = {{.Per}} failles{{else}}une case par faille{{end}}</span></header>
+    <canvas data-meta="{{.Waffle}}" data-alt="0" role="img" aria-label="Les failles pertinentes par famille de paquets, de la plus grave à la moins grave ; détail dans le tableau qui suit."></canvas>
+    <table class="sr-only sober-table"><caption>Failles pertinentes par famille</caption><thead><tr><th>Famille</th><th>Failles</th></tr></thead><tbody>{{range .Families}}<tr><td>{{.Name}}</td><td>{{.N}}</td></tr>{{end}}</tbody></table>
+  </section>
+  <div class="span-4 stack">
+    {{template "priority" .Overview}}
+    <section class="card deco" aria-labelledby="mix-t">
+      <header class="card-head"><h2 id="mix-t">Gravités bout à bout</h2></header>
+      <canvas data-meta="{{.Fused}}" aria-hidden="true"></canvas>
+      <p class="foot-note">{{with $o.Relevant}}<span class="mono">{{.Critical}}</span> critiques · <span class="mono">{{.High}}</span> hautes · <span class="mono">{{.Medium}}</span> moyennes · <span class="mono">{{.Low}}</span> basses{{end}}</p>
+    </section>
+  </div>
+</div>
+
+{{if not .Filter.Since.IsZero}}<p class="notice">Apparues depuis {{sinceDays .Filter.Since}} jour(s). <a href="/failles">Retirer ce filtre</a></p>{{end}}
 <section id="findings">
+<h2 class="section">La liste <span class="cap">priorité, puis gravité</span></h2>
 {{template "filters" .}}
 {{template "findings" .}}
 </section>
 
 {{if .Resolved}}<section id="resolved">
-<h2>Suivies et disparues</h2>
-<p class="muted small">Failles suivies qui ne sont plus détectées : paquet mis à jour, image reconstruite ou cible retirée.</p>
+<h2 class="section">Suivies et disparues</h2>
+<p class="section-sub">Failles suivies qui ne sont plus détectées : paquet mis à jour, image reconstruite ou cible retirée.</p>
 <table class="targets"><thead><tr><th>Faille</th><th>Cible</th><th>Étape</th><th>Dernier statut</th><th>Depuis</th></tr></thead><tbody>
 {{range .Resolved}}<tr><td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a></td><td><a href="/targets/{{pathEsc .TargetID}}">{{.TargetID}}</a></td>
 <td><span class="stage stage-{{.Stage}}">{{.StageLabel}}</span></td><td>{{statusLabel .Status}}</td><td class="small">{{ago .UpdatedAt}}</td></tr>{{end}}

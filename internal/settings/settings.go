@@ -34,6 +34,7 @@ const (
 	GroupConnectors = "connectors"
 	GroupScan       = "scan"
 	GroupUpdates    = "updates"
+	GroupDisplay    = "display"
 )
 
 // Groups décrit les groupes, dans l'ordre d'affichage.
@@ -42,6 +43,7 @@ var Groups = []Group{
 	{GroupConnectors, "Connecteurs", "Sources de données : Coolify, OSV, KEV, EPSS, NVD, flux de veille."},
 	{GroupScan, "Analyses", "Fréquence des inventaires et des corrélations."},
 	{GroupUpdates, "Mises à jour", "Installation automatique des nouvelles versions."},
+	{GroupDisplay, "Interface", "Apparence du dashboard et des applications."},
 }
 
 // Group est un groupe de réglages.
@@ -116,6 +118,9 @@ var Fields = []Field{
 
 	{Key: "updates.auto", Group: GroupUpdates, Label: "Installer automatiquement les nouvelles versions", Kind: Bool,
 		Help: "Le collecteur installe la dernière release dès qu'elle est publiée, puis redémarre. Les secondaires suivent le principal."},
+
+	{Key: "display.sober", Group: GroupDisplay, Label: "Mode sobre", Kind: Bool,
+		Help: "Pour tous les utilisateurs : ni paysage, ni animation, ni graphique décoratif. Les chiffres et les tableaux restent ; l'interface devient prévisible, légère et discrète. Chacun peut aussi l'activer pour son seul navigateur (⌘K, « Mode sobre »)."},
 }
 
 // Field renvoie la description d'un réglage.
@@ -465,6 +470,9 @@ func Effective(base config.Config, v Values) (config.Config, error) {
 	if s, ok := v["updates.auto"]; ok {
 		c.AutoUpdate = s == "true"
 	}
+	if s, ok := v["display.sober"]; ok {
+		c.Sober = s == "true"
+	}
 	if (c.CoolifyURL == "") != (c.CoolifyToken == "") {
 		return c, errors.New("Coolify : l'adresse et le jeton vont ensemble")
 	}
@@ -621,6 +629,8 @@ func valueOf(key string, c config.Config) string {
 		return c.MatchInterval.String()
 	case "updates.auto":
 		return fmt.Sprint(c.AutoUpdate)
+	case "display.sober":
+		return fmt.Sprint(c.Sober)
 	}
 	return ""
 }

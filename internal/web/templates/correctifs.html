@@ -1,0 +1,43 @@
+{{define "title"}}Correctifs{{end}}
+{{define "content"}}
+<header class="hero">
+  <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Correctifs</span></p>
+  {{with .Plan}}
+  <h1>{{if .Actions}}{{len .Actions}} {{plural (len .Actions) "geste corrige" "gestes corrigent"}} <span class="quiet">{{.Fixable}} failles</span>{{else}}Rien à corriger pour l'instant{{end}}</h1>
+  <p class="hero-sub">Une faille n'est pas une tâche : la même mise à jour en corrige cent. Chaque faille corrigeable est rangée sous le geste qui la corrige, les urgentes d'abord.
+    {{if .Waiting}}<b>{{.Waiting}}</b> attendent un correctif de l'éditeur : rien à faire, Argonis préviendra quand il sortira.{{end}}</p>
+  {{end}}
+  <div class="hero-actions"><a class="btn secondary" href="/failles">Toutes les failles</a></div>
+</header>
+
+<div class="board">
+  <section class="card span-4" aria-labelledby="plan-t">
+    <header class="card-head"><h2 id="plan-t">Ce que le plan corrige</h2><span class="cap">{{pctOf .Plan.Fixable .Plan.Open}} %</span></header>
+    <canvas data-meta="{{.Steps}}" role="img" aria-label="{{.Plan.Fixable}} des {{.Plan.Open}} failles à traiter ont un geste qui les corrige."></canvas>
+    <p class="foot-note"><b>{{.Plan.Fixable}}</b> des {{.Plan.Open}} failles à traiter ont un geste qui les corrige{{if .Plan.Urgent}} ; <span class="err-text">{{.Plan.Urgent}} {{plural .Plan.Urgent "geste est urgent" "gestes sont urgents"}}</span>{{end}}.</p>
+  </section>
+  <section class="card span-8" aria-labelledby="kinds-t">
+    <header class="card-head"><h2 id="kinds-t">Par genre de geste</h2>{{if .Kind}}<a class="cap" href="/correctifs">tout montrer ×</a>{{end}}</header>
+    <nav class="seg" aria-label="Genre de geste">
+      <a href="/correctifs"{{if eq .Kind ""}} class="on" aria-current="true"{{end}}>Tous <span class="mono small">{{len .Plan.Actions}}</span></a>
+      {{range .Kinds}}<a href="/correctifs?kind={{.Kind}}"{{if eq $.Kind .Kind}} class="on" aria-current="true"{{end}}>{{.Label}} <span class="mono small">{{.N}}</span></a>{{end}}
+    </nav>
+    <p class="foot-note">Paquets de l'hôte : un <code>apt upgrade</code>. Image plus récente : changer le tag. Reconstruire : relancer le build sur une base à jour. Dépendances : monter la version dans le dépôt.</p>
+  </section>
+</div>
+
+{{if .Ready}}
+<section>
+  <h2 class="section">À fusionner maintenant <span class="cap">{{len .Ready}} {{plural (len .Ready) "PR prête" "PR prêtes"}}</span></h2>
+  {{range .Ready}}{{template "action" .}}{{end}}
+</section>
+{{end}}
+
+{{range .Groups}}
+<section class="act-group">
+  <h2 class="section">{{.Project}} <span class="cap">{{len .Actions}} {{plural (len .Actions) "geste" "gestes"}} · {{.Fixes}} {{plural .Fixes "faille" "failles"}}</span></h2>
+  {{range .Actions}}{{template "action" .}}{{end}}
+</section>
+{{else}}{{if not .Ready}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
+{{end}}
+{{end}}

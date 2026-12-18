@@ -44,8 +44,9 @@ type Server struct {
 	NoSelfUpdate bool
 	Fallback     config.Config // réglages par défaut affichés tant que le collecteur n'a rien publié
 
-	pages map[string]*template.Template
-	cache pageCache
+	pages  map[string]*template.Template
+	cache  pageCache
+	soberC soberCache
 }
 
 // JoinInfo décrit le lien avec les secondaires, pour afficher la commande d'ajout.
@@ -81,15 +82,15 @@ func placeholder(url string) bool { return strings.Contains(url, "ADRESSE-DU-PRI
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
-	for _, page := range []string{"index", "projets", "failles", "settings", "target", "vuln", "bumps", "veille", "intrusions", "historique"} {
-		t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
+	for _, page := range []string{"index", "projets", "failles", "settings", "target", "vuln", "bumps", "veille", "intrusions", "historique", "correctifs", "pre"} {
+		t, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"sober": s.sober}).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
 		}
 		s.pages[page] = t
 	}
 	// Les fragments htmx n'ont besoin que des partiels.
-	t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/partials.html")
+	t, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"sober": s.sober}).ParseFS(templateFS, "templates/partials.html")
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +113,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /failles", s.failles)
 	mux.HandleFunc("GET /veille", s.veille)
 	mux.HandleFunc("GET /historique", s.historique)
+	mux.HandleFunc("GET /correctifs", s.correctifs)
+	mux.HandleFunc("GET /pre", s.pre)
+	mux.HandleFunc("GET /scene", s.scene)
+	mux.HandleFunc("GET /palette", s.palette)
+	mux.HandleFunc("GET /alertes", s.alertes)
 	mux.HandleFunc("GET /parametres", s.settingsPage)
 	mux.HandleFunc("GET /parametres/panel", s.settingsPanelGet)
 	mux.HandleFunc("POST /parametres", s.saveSettings)
@@ -623,6 +629,11 @@ type vulnData struct {
 	Findings []store.Finding
 	More     string
 	Now      time.Time
+
+	Life, LifeAt   string // la vie de la faille, et l'étape où elle en est
+	Path, PathText string // le chemin d'exposition du constat le plus prioritaire
+	SevBar         string
+	Targets        int // cibles touchées
 }
 
 func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
@@ -653,8 +664,17 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 			fixed = f.Fixed
 		}
 	}
-	s.renderCached(w, r, key, "vuln", "layout", vulnData{Tab: "failles", Version: s.Version, Vuln: v, Filter: f, Findings: fs, Now: time.Now(),
-		Impact: impact.Classify(v.ID, v.Summary, v.Details), Status: impact.Status(v.CVEs, fixed), Affected: aff})
+	d := vulnData{Tab: "failles", Version: s.Version, Vuln: v, Filter: f, Findings: fs, Now: time.Now(),
+		Impact: impact.Classify(v.ID, v.Summary, v.Details), Status: impact.Status(v.CVEs, fixed), Affected: aff}
+	d.Life, d.LifeAt = lifeScene(fs, v.Published, v.Severity)
+	d.Path, d.PathText = pathScene(fs, v.ID, d.Impact.Label)
+	d.SevBar = js(map[string]any{"kind": "sevbar", "score": v.Score})
+	seen := map[string]bool{}
+	for _, x := range fs {
+		seen[x.TargetID] = true
+	}
+	d.Targets = len(seen)
+	s.renderCached(w, r, key, "vuln", "layout", d)
 }
 
 // ---- Fonctions des gabarits ----
@@ -704,9 +724,9 @@ var funcs = template.FuncMap{
 	"priorities": func() []string { return []string{store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium} },
 	"percent": func(f float64) string {
 		if f < 0.1 {
-			return strconv.FormatFloat(f*100, 'f', 1, 64) + " %"
+			return frNum(f*100, 1) + "\u202f%"
 		}
-		return strconv.FormatFloat(f*100, 'f', 0, 64) + " %"
+		return frNum(f*100, 0) + "\u202f%"
 	},
 	"sevClass": func(s string) string { return "sev-" + strings.ToLower(s) },
 	"sevLabel": func(s string) string {
@@ -743,7 +763,21 @@ var funcs = template.FuncMap{
 	"join":       strings.Join,
 	"pathEsc":    url.PathEscape,
 	"date":       func(t time.Time) string { return t.Local().Format("02/01/2006 15:04") },
-	"score":      func(f float64) string { return fmt.Sprintf("%.1f", f) },
+	"score":      func(f float64) string { return frNum(f, 1) },
+	"shortDay":   shortDay,
+	"progScene":  func(p int) string { return js(map[string]any{"kind": "progress", "pct": p}) },
+	"fusedScene": func(c store.Counts) string { return fusedScene(c, 0, false) },
+	"ringScene":  func(c store.Counts, caption string) string { return ringScene(c, caption, 132) },
+	"sevIndex":   sevIndex,
+	"iconNames": func() []string {
+		return []string{"overview", "failles", "correctifs", "projets", "historique", "veille", "versions", "intrusions", "settings", "search", "pre", "scan"}
+	},
+	"pctOf": func(a, b int) int {
+		if b <= 0 {
+			return 0
+		}
+		return a * 100 / b
+	},
 	"severities": func() []string { return osv.Severities },
 	"safeURL": func(u string) template.URL {
 		if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {

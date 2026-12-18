@@ -1,15 +1,18 @@
 {{define "title"}}Versions{{end}}
 {{define "content"}}
-<h1>Mises à jour disponibles</h1>
-<p class="muted small">Nouvelles versions des images, charts Helm, providers et modules Terraform, collections Ansible et actions GitHub que vous déployez.
-  {{if not .Checked.IsZero}}Dernière vérification {{ago .Checked}}.{{else}}Pas encore vérifié.{{end}}
-  {{if eq .State "running"}}<b>Vérification en cours…</b>{{end}}
-  <button type="button" hx-post="/bumps/check" hx-swap="none">Vérifier maintenant</button>
-  <a href="/bumps{{if not .Ignored}}?ignored=1{{end}}">{{if .Ignored}}masquer les écartées{{else}}afficher les écartées{{end}}</a></p>
+<header class="hero">
+  <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Versions</span></p>
+  <h1>{{if .Bumps}}{{len .Bumps}} {{plural (len .Bumps) "mise à jour disponible" "mises à jour disponibles"}}{{else}}Tout est à jour{{end}}</h1>
+  <p class="hero-sub">Nouvelles versions des images, charts Helm, providers et modules Terraform, collections Ansible et actions GitHub que vous déployez.
+    {{if not .Checked.IsZero}}Dernière vérification {{ago .Checked}}.{{else}}Pas encore vérifié.{{end}}
+    {{if eq .State "running"}}<b>Vérification en cours…</b>{{end}}</p>
+  <div class="hero-actions"><button type="button" class="btn secondary" hx-post="/bumps/check" hx-swap="none">Vérifier maintenant</button>
+    <a class="btn ghost" href="/bumps{{if not .Ignored}}?ignored=1{{end}}">{{if .Ignored}}masquer les écartées{{else}}afficher les écartées{{end}}</a></div>
+</header>
 {{if .Message}}<p class="err-text small">{{.Message}}</p>{{end}}
 {{range .Groups}}
 <section>
-<h2>{{.Title}}</h2>
+<h2 class="section">{{.Title}} <span class="cap">{{len .Bumps}}</span></h2>
 <div class="scroll"><table>
 <thead><tr><th>Type</th><th>Composant</th><th>Actuelle</th><th>Disponible</th><th>Fichier</th><th></th></tr></thead>
 <tbody>
@@ -21,7 +24,7 @@
   <td><code>{{.Latest}}</code></td>
   <td class="small">{{if .File}}{{.File}}{{if .Line}}:{{.Line}}{{end}}{{end}}</td>
   <td class="small">{{if .URL}}<a href="{{safeURL .URL}}" rel="noreferrer noopener" target="_blank">notes</a>{{else if .SourceURL}}<a href="{{safeURL .SourceURL}}" rel="noreferrer noopener" target="_blank">projet</a>{{end}}
-    <form hx-post="/bumps/ignore" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="ignored" value="{{if .Ignored}}0{{else}}1{{end}}"><button type="submit">{{if .Ignored}}rétablir{{else}}écarter{{end}}</button></form></td>
+    <form hx-post="/bumps/ignore" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="ignored" value="{{if .Ignored}}0{{else}}1{{end}}"><button type="submit" class="plain">{{if .Ignored}}rétablir{{else}}écarter{{end}}</button></form></td>
 </tr>
 {{if .Notes}}<tr><td></td><td colspan="5"><details><summary class="small">Ce qui change</summary><pre class="notes">{{.Notes}}</pre></details></td></tr>{{end}}
 {{end}}

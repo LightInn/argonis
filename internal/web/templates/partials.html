@@ -179,10 +179,10 @@
 <tbody>
 {{range .Nodes}}
 <tr>
-  <td><b>{{.Name}}</b>{{if .LastError}}<div class="err-text small" title="{{.LastError}}">avertissements au dernier envoi</div>{{end}}</td>
+  <td><b>{{.Name}}</b>{{if .LastError}}{{if silent . $now}}<div class="err-text small" title="{{.LastError}}">{{short .LastError 160}}</div>{{else}}<div class="err-text small" title="{{.LastError}}">avertissements au dernier envoi</div>{{end}}{{end}}</td>
   <td>{{if eq .Role "primary"}}principal{{else}}secondaire{{end}}</td>
   <td>{{if .Revoked}}<span class="err-text">révoquée</span>
-      {{else if silent . $now}}<span class="sev sev-high">silencieuse</span> {{ago .LastSeen}}
+      {{else if silent . $now}}<span class="sev sev-high">silencieuse</span> {{if .LastSeen.IsZero}}aucun inventaire reçu{{else}}{{ago .LastSeen}}{{end}}
       {{else}}{{ago .LastSeen}}{{end}}</td>
   <td>{{.Targets}}</td>
   <td class="small">{{.Version}}</td>
@@ -245,14 +245,18 @@
 <button class="btn secondary" hx-post="/devices/pair" hx-target="#pair-slot" hx-swap="innerHTML">Appairer un appareil</button>
 </div>{{end}}
 
-{{define "updatebox"}}<div id="updatebox" {{if .Running}}hx-get="/update?was=busy" hx-trigger="every 3s" hx-swap="outerHTML"{{else if .Checking}}hx-get="/update" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}
-  class="updatebox{{if .Running}} busy{{else if .Available}} avail{{end}}">
+{{define "updatebox"}}<div id="updatebox" {{if .Running}}hx-get="/update?was=busy" hx-trigger="every 3s" hx-swap="outerHTML"{{else if .Restarting}}hx-get="/update?was=restart" hx-trigger="every 3s" hx-swap="outerHTML"{{else if .Checking}}hx-get="/update" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}
+  class="updatebox{{if or .Running .Restarting}} busy{{else if or .Available .Stale}} avail{{end}}">
   {{if .Running}}<span class="dot busy"></span> <b>Mise à jour en cours…</b> <span class="muted small">le dashboard redémarre dans un instant et se recharge tout seul.</span>
+  {{else if .Restarting}}<span class="dot busy"></span> <b>Redémarrage d'Argonis…</b> <span class="muted small">le dashboard revient dans un instant et se recharge tout seul.</span>
   {{else if .Available}}<span class="dot ok"></span> <b>Version {{.Latest}} disponible</b> <span class="muted small">(installée : {{.Version}})</span>
     <button class="btn" hx-post="/update" hx-target="#updatebox" hx-swap="outerHTML" hx-confirm="Installer {{.Latest}} et redémarrer Argonis ? Le dashboard sera indisponible quelques secondes.">Mettre à jour</button>
+  {{else if .Stale}}<span class="dot ok"></span> <b>Argonis a été mis à jour, mais ce service tourne encore sur l'ancienne version ({{.Version}}).</b>
+    <button class="btn" hx-post="/restart" hx-target="#updatebox" hx-swap="outerHTML" hx-confirm="Redémarrer les services d'Argonis ? Le dashboard sera indisponible quelques secondes.">Redémarrer</button>
   {{else if .Checking}}<span class="dot busy"></span> <span class="muted small">Recherche d'une nouvelle version…</span>
   {{else}}<span class="muted small">Argonis {{.Version}}{{if .Latest}} · à jour{{if not .Checked.IsZero}} (vérifié {{ago .Checked}}){{end}}{{else}} · version la plus récente pas encore vérifiée{{end}}.</span>
-    <button class="btn secondary" hx-post="/update/check" hx-target="#updatebox" hx-swap="outerHTML">Vérifier maintenant</button>{{end}}
+    <button class="btn secondary" hx-post="/update/check" hx-target="#updatebox" hx-swap="outerHTML">Vérifier maintenant</button>
+    {{if .Restart}}<button class="btn secondary" hx-post="/restart" hx-target="#updatebox" hx-swap="outerHTML" hx-confirm="Redémarrer les services d'Argonis (collecteur et dashboard) ? Le dashboard sera indisponible quelques secondes.">Redémarrer</button>{{end}}{{end}}
   {{if .Error}}<span class="err-text small">Dernière mise à jour en échec : {{.Error}}</span>{{end}}
 </div>{{end}}
 

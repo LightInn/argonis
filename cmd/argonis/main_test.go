@@ -71,3 +71,21 @@ func TestBumpApplyReadsEffectiveSettings(t *testing.T) {
 		t.Errorf("inconnu : %q", got)
 	}
 }
+
+// argonis restart ne redémarre que les services installés, collecteur avant dashboard.
+func TestMachineUnits(t *testing.T) {
+	old := unitDir
+	unitDir = t.TempDir()
+	defer func() { unitDir = old }()
+	if u := machineUnits(); len(u) != 0 {
+		t.Fatalf("aucune unité installée : %v", u)
+	}
+	for _, u := range []string{"argonis-web.service", "argonis-collector.service"} {
+		if err := os.WriteFile(filepath.Join(unitDir, u), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u := machineUnits(); len(u) != 2 || u[0] != "argonis-collector.service" || u[1] != "argonis-web.service" {
+		t.Fatalf("principal : %v", u)
+	}
+}

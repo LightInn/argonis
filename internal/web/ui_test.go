@@ -71,3 +71,31 @@ func TestUpdateBox(t *testing.T) {
 		t.Fatal("demande non enregistrée")
 	}
 }
+
+// Le bouton « Redémarrer » dépose une demande que le collecteur (root) consomme, et la
+// boîte attend son retour pour recharger la page.
+func TestRestartRequest(t *testing.T) {
+	st := seed(t)
+	ctx := context.Background()
+	s, _ := New(st, "", "0.2.0")
+	_, body, _ := get(t, s.Handler(), "GET", "/update", nil)
+	if !strings.Contains(body, `hx-post="/restart"`) {
+		t.Fatalf("bouton de redémarrage absent:\n%s", body)
+	}
+	if c, _, _ := get(t, s.Handler(), "POST", "/restart", nil); c != 403 {
+		t.Fatalf("POST sans htmx accepté: %d", c)
+	}
+	_, body, _ = get(t, s.Handler(), "POST", "/restart", map[string]string{"HX-Request": "true"})
+	if !strings.Contains(body, "Redémarrage d'Argonis") || !strings.Contains(body, "was=restart") {
+		t.Fatalf("attente du redémarrage absente:\n%s", body)
+	}
+	if v, _ := st.Meta(ctx, "restart_request"); v == "" {
+		t.Fatal("demande non enregistrée")
+	}
+	// Demande prise par le collecteur, services revenus : la page se recharge.
+	_, _ = st.TakeMeta(ctx, "restart_request")
+	_, _, hdr := get(t, s.Handler(), "GET", "/update?was=restart", nil)
+	if hdr.Get("HX-Refresh") != "true" {
+		t.Fatal("la page doit se recharger après le redémarrage")
+	}
+}

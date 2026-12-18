@@ -73,3 +73,25 @@ func TestUpdateRequestFailureIsReported(t *testing.T) {
 		t.Fatalf("état %q message %q", s, m)
 	}
 }
+
+// Le redémarrage demandé depuis le dashboard est lancé par le collecteur, hors de la
+// boucle des analyses, et la demande est consommée.
+func TestRestartRequestIsTaken(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := storetest.Open(t)
+	started := make(chan struct{}, 1)
+	c := &Collector{Store: st, RestartStart: func(context.Context) error { started <- struct{}{}; return nil }}
+	go c.watchUpdateRequests(ctx, 10*time.Millisecond)
+	if err := st.SetMeta(ctx, store.MetaRestartRequest, "maintenant"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("la demande de redémarrage n'a pas été prise")
+	}
+	if v, _ := st.Meta(ctx, store.MetaRestartRequest); v != "" {
+		t.Fatalf("demande non consommée : %q", v)
+	}
+}

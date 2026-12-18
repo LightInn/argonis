@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 )
 
@@ -91,5 +93,39 @@ func TestBadChecksumRefused(t *testing.T) {
 	c, rel := fakeRelease(t, "x", true)
 	if _, err := c.Download(context.Background(), rel, t.TempDir()); err == nil {
 		t.Fatal("une somme invalide doit être refusée")
+	}
+}
+
+// Un processus dont le binaire a été remplacé (mise à jour sans redémarrage) est repéré.
+func TestStale(t *testing.T) {
+	if Stale("self") {
+		t.Fatal("le binaire des tests n'a pas été remplacé")
+	}
+	src, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("sleep absent")
+	}
+	bin := filepath.Join(t.TempDir(), "sleep")
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), bin, "30")
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	pid := strconv.Itoa(cmd.Process.Pid)
+	if Stale(pid) {
+		t.Fatal("binaire en place pris pour remplacé")
+	}
+	if err := Install(src, bin); err != nil { // remplacement atomique, comme argonis update
+		t.Fatal(err)
+	}
+	if !Stale(pid) {
+		t.Fatal("binaire remplacé non repéré")
 	}
 }

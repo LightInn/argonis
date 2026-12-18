@@ -81,6 +81,8 @@ type Collector struct {
 	// de `argonis update` hors du service quand le dashboard le demande.
 	UpdateCheck func(ctx context.Context) (string, error)
 	UpdateStart func(ctx context.Context) error
+	// RestartStart redémarre les services de cette machine (nil : demande ignorée).
+	RestartStart func(ctx context.Context) error
 }
 
 // IntelAPI est la partie du client KEV / EPSS utilisée ici. Un champ d'adresse vide

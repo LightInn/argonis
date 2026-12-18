@@ -113,6 +113,7 @@ func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
 	if d.Update, err = s.updateData(r); err != nil {
 		return d, err
 	}
+	d.Update.Restart = false // le bouton vit dans les réglages ; ici, seulement si le service est en retard
 	for _, n := range nodes {
 		if n.Silent(d.Now) {
 			d.Silent = append(d.Silent, n)

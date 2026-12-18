@@ -92,6 +92,19 @@ func (c *Collector) takeUpdateRequest(ctx context.Context) {
 	}
 }
 
+// takeRestartRequest lance le redémarrage demandé depuis le dashboard. Le redémarrage
+// emporte ce processus : il est mené par une unité systemd à part (voir RestartStart).
+func (c *Collector) takeRestartRequest(ctx context.Context) {
+	req, err := c.Store.TakeMeta(ctx, store.MetaRestartRequest)
+	if err != nil || req == "" || c.RestartStart == nil {
+		return
+	}
+	slog.Info("redémarrage demandé depuis le dashboard")
+	if err := c.RestartStart(ctx); err != nil {
+		slog.Error("redémarrage", "erreur", err)
+	}
+}
+
 // watchUpdateRequests surveille la demande du dashboard à part de la boucle des analyses :
 // une analyse dure des minutes, et la demande attendait sa fin. Elle ne touche à aucun
 // réglage rechargé par la boucle : seul le lancement se fait ici.
@@ -100,6 +113,7 @@ func (c *Collector) watchUpdateRequests(ctx context.Context, every time.Duration
 	defer t.Stop()
 	for {
 		c.takeUpdateRequest(ctx)
+		c.takeRestartRequest(ctx)
 		select {
 		case <-ctx.Done():
 			return

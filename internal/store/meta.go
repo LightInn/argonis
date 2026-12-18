@@ -25,6 +25,7 @@ const (
 	MetaUpdateChangelog  = "update_changelog"     // JSON : dernières releases et leurs notes
 	MetaUpdateAuto       = "update_auto_tag"      // dernière version déjà tentée en installation automatique
 	MetaNotifyTest       = "notify_test_request"  // demande d'un message de test, consommée par le collecteur
+	MetaRestartRequest   = "restart_request"      // demande de redémarrage des services, consommée par le collecteur
 	MetaNotifyTestRes    = "notify_test_result"   // résultat du dernier test
 	MetaIntrusionRequest = "intrusion_request"    // demande d'un contrôle d'intrusion immédiat, consommée par le collecteur
 	MetaIntrusionLast    = "intrusion_last_run"   // début du dernier contrôle d'intrusion (RFC 3339)

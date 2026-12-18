@@ -27,7 +27,9 @@ QR code / lien : `argonis://pair?v=1&url=<url https encodée>&pin=<64 hexa>&code
 `DELETE /api/v1/pair/{device_id}` (Bearer) : l'appareil se révoque lui-même (« Oublier ce serveur »). Un appareil ne peut révoquer que lui-même.
 
 ## Lecture seule (synthèses uniquement, jamais les inventaires bruts ni les secrets)
-`GET /api/v1/summary` → `{instance, generated_at, counts{critical,high,medium,low,unknown,fixable}, urgent, exploited, dismissed, last_scan{kind,status,finished_at,message}, nodes[{name,role,last_seen,silent,revoked,version,targets}], targets[{id,node,kind,name,image,state,public_ports[],packages,counts{…},coolify{name,kind,project,fqdn,git}}]}`
+`GET /api/v1/summary` → `{instance, generated_at, counts{critical,high,medium,low,unknown,fixable}, urgent, exploited, dismissed, last_scan{kind,status,finished_at,message}, nodes[{name,role,last_seen,silent,revoked,version,targets,last_error}], targets[{id,node,kind,name,image,state,public_ports[],packages,counts{…},coolify{name,kind,project,fqdn,git}}]}`
+
+`nodes[].last_error` (ajouté, absent si vide) : les avertissements du dernier envoi ou, pour une machine `silent`, la raison du dernier échec que le secondaire a signalée (principal injoignable, inventaire refusé…).
 
 `GET /api/v1/findings?target=&severity=&q=&fixable=1&kev=1&priority=&dismissed=1&limit=` → `{findings[{target_id,node,target_name,coolify_name,coolify_project,ecosystem,package,version,vuln_id,cves[],summary,severity,score,fixed,first_seen,priority,priority_level,kev,ransomware,epss,exposed,status,status_note,postponed_until,criticality}]}`
 

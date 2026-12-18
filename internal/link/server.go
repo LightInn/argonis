@@ -46,6 +46,12 @@ type ReportResponse struct {
 	PrimaryVersion string `json:"primary_version,omitempty"`
 }
 
+// StatusRequest signale au principal qu'un tour du secondaire a échoué, et pourquoi.
+type StatusRequest struct {
+	Error   string `json:"error"`
+	Version string `json:"version"`
+}
+
 // MissingRequest demande quelles images analyser.
 type MissingRequest struct {
 	ImageIDs []string `json:"image_ids"`
@@ -62,6 +68,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/join", s.join)
 	mux.HandleFunc("POST /v1/images/missing", s.signed(s.missing))
 	mux.HandleFunc("POST /v1/report", s.signed(s.report))
+	mux.HandleFunc("POST /v1/status", s.signed(s.status))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	return mux
 }
@@ -185,6 +192,7 @@ func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string,
 	}
 	if err := ingest.Apply(ctx, s.Store, node, store.RoleSecondary, rep); err != nil {
 		slog.Warn("inventaire refusé", "machine", node, "erreur", err)
+		_ = s.Store.NoteNodeError(ctx, node, rep.Version, "inventaire refusé par le principal : "+err.Error())
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -194,4 +202,22 @@ func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string,
 	}
 	slog.Info("inventaire reçu", "machine", node, "conteneurs", len(rep.Containers), "images analysées", len(rep.Images))
 	_ = json.NewEncoder(w).Encode(ReportResponse{Status: "ok", PrimaryVersion: s.Version})
+}
+
+// status enregistre l'échec signalé par un secondaire : le dashboard dit pourquoi il se tait.
+func (s *Server) status(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
+	var req StatusRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		httpError(w, http.StatusBadRequest, "requête illisible")
+		return
+	}
+	if len(req.Version) > 64 {
+		req.Version = req.Version[:64]
+	}
+	if err := s.Store.NoteNodeError(ctx, node, req.Version, req.Error); err != nil {
+		httpError(w, http.StatusInternalServerError, "erreur interne")
+		return
+	}
+	slog.Warn("un secondaire signale un échec", "machine", node, "erreur", req.Error)
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }

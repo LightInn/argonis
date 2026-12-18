@@ -259,6 +259,14 @@ func Install(src, target string) error {
 	return nil
 }
 
+// Stale dit si le processus pid ("self" pour celui-ci) tourne sur un binaire remplacé
+// depuis son lancement : le noyau marque alors son exécutable « (deleted) ». C'est le
+// cas d'un service qui n'a pas été redémarré après une mise à jour.
+func Stale(pid string) bool {
+	exe, err := os.Readlink("/proc/" + pid + "/exe")
+	return err == nil && strings.HasSuffix(exe, " (deleted)")
+}
+
 // Note est une entrée du changelog : une release et son texte.
 type Note struct {
 	Tag   string `json:"tag"`

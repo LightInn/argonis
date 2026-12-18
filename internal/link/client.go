@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -79,6 +80,40 @@ func (c *Client) Send(ctx context.Context, r report.Report) error {
 	return nil
 }
 
+// ReportError signale au principal l'échec d'un tour. Un principal antérieur à ce point
+// d'entrée répond 404 : ce n'est pas une erreur.
+func (c *Client) ReportError(ctx context.Context, version string, failure error) error {
+	b, _ := json.Marshal(StatusRequest{Error: failure.Error(), Version: version})
+	err := c.signed(ctx, "/v1/status", b, false, nil)
+	var he *HTTPError
+	if errors.As(err, &he) && he.Code == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
+// Healthz vérifie que le principal répond, avec le bon certificat.
+func (c *Client) Healthz(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/healthz", http.NoBody)
+	if err != nil {
+		return err
+	}
+	return c.do(req, nil)
+}
+
+// HTTPError est une réponse refusée par le principal.
+type HTTPError struct {
+	Code int
+	Msg  string
+}
+
+func (e *HTTPError) Error() string {
+	if e.Msg != "" {
+		return fmt.Sprintf("principal: %s (HTTP %d)", e.Msg, e.Code)
+	}
+	return fmt.Sprintf("principal: HTTP %d", e.Code)
+}
+
 func (c *Client) signed(ctx context.Context, path string, body []byte, gz bool, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(body))
 	if err != nil {
@@ -106,12 +141,10 @@ func (c *Client) do(req *http.Request, out any) error {
 		var e struct {
 			Error string `json:"error"`
 		}
-		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			return fmt.Errorf("principal: %s (HTTP %d)", e.Error, resp.StatusCode)
-		}
-		return fmt.Errorf("principal: HTTP %d", resp.StatusCode)
+		_ = json.Unmarshal(b, &e)
+		return &HTTPError{Code: resp.StatusCode, Msg: e.Error}
 	}
-	if out != nil {
+	if out != nil && req.URL.Path != "/healthz" {
 		return json.Unmarshal(b, out)
 	}
 	return nil

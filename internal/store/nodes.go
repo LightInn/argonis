@@ -120,6 +120,17 @@ func (s *Store) TouchNode(ctx context.Context, name, role, version string, inter
 	return err
 }
 
+// NoteNodeError note la raison pour laquelle un secondaire n'a pas pu envoyer son
+// inventaire, sans compter l'envoi comme reçu : la machine reste silencieuse, avec sa raison.
+func (s *Store) NoteNodeError(ctx context.Context, name, version, msg string) error {
+	if len(msg) > 2000 {
+		msg = msg[:2000]
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET last_error=?, version=CASE WHEN ?='' THEN version ELSE ? END
+		WHERE name=? AND revoked=0`, msg, version, version, name)
+	return err
+}
+
 // RevokeNode révoque un secondaire : ses envois sont refusés et ses cibles retirées.
 func (s *Store) RevokeNode(ctx context.Context, name string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {

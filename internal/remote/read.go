@@ -45,6 +45,9 @@ type Node struct {
 	Revoked  bool      `json:"revoked"`
 	Version  string    `json:"version"`
 	Targets  int       `json:"targets"`
+	// LastError : avertissements du dernier envoi, ou raison du dernier échec signalé
+	// par le secondaire (machine silencieuse).
+	LastError string `json:"last_error,omitempty"`
 }
 
 // Coolify décrit la ressource Coolify d'une cible.
@@ -224,7 +227,7 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	for _, n := range nodes {
 		out.Nodes = append(out.Nodes, Node{
 			Name: n.Name, Role: n.Role, LastSeen: n.LastSeen.UTC(), Silent: n.Silent(now),
-			Revoked: n.Revoked, Version: n.Version, Targets: n.Targets,
+			Revoked: n.Revoked, Version: n.Version, Targets: n.Targets, LastError: n.LastError,
 		})
 	}
 	for _, t := range ov.Targets {

@@ -127,6 +127,15 @@ func runUpdate(ctx context.Context, args []string) error {
 			return errors.New(outMsg)
 		}
 		fmt.Println(outMsg)
+		// Binaire à jour, mais un service peut encore tourner sur l'ancien : une mise à jour
+		// dont le redémarrage a échoué. Le redémarrer termine la mise à jour.
+		if stale := staleUnits(ctx, machineUnits()); len(stale) > 0 {
+			fmt.Printf("Mais %s tourne encore sur l'ancienne version.\n", strings.Join(stale, ", "))
+			if os.Geteuid() != 0 {
+				return errors.New("redémarrage nécessaire : sudo argonis restart")
+			}
+			return restartUnits(ctx, stale)
+		}
 		return nil
 	}
 

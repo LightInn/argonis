@@ -155,6 +155,7 @@ func (s *Server) routes() []route {
 		{"POST /intrusions/triage", s.triageIntrusion},
 		{"POST /update", s.selfUpdate},
 		{"POST /update/check", s.requestUpdateCheck},
+		{"POST /restart", s.selfRestart},
 		{"POST /nodes/token", s.createToken},
 		{"GET /devices", s.devicesFragment},
 		{"POST /devices/pair", s.pairDevice},
@@ -177,6 +178,15 @@ func (s *Server) selfUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.requestUpdate(w, r)
+}
+
+// selfRestart dépose la demande de redémarrage, sauf quand le déploiement s'en charge.
+func (s *Server) selfRestart(w http.ResponseWriter, r *http.Request) {
+	if s.NoSelfUpdate {
+		http.Error(w, "redémarrage géré par le déploiement (Flux, Helm…)", http.StatusNotFound)
+		return
+	}
+	s.requestRestart(w, r)
 }
 
 // secure ajoute les en-têtes de sécurité et l'authentification optionnelle.

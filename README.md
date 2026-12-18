@@ -158,9 +158,10 @@ Une première analyse démarre aussitôt. Elle prend quelques minutes si beaucou
 sudo argonis update            # installe la dernière release et redémarre les services
 argonis update --check         # dit seulement s'il y a une version plus récente
 sudo argonis update --version v0.3.0
+sudo argonis restart           # redémarre les services Argonis de cette machine
 ```
 
-La commande télécharge la release GitHub, vérifie sa somme SHA-256, contrôle que le nouveau binaire démarre, le remplace atomiquement, puis relance l'assistant en mode `--yes` (configuration conservée, unités systemd réécrites, services redémarrés). Elle marche aussi sur les secondaires.
+La commande télécharge la release GitHub, vérifie sa somme SHA-256, contrôle que le nouveau binaire démarre, le remplace atomiquement, puis relance l'assistant en mode `--yes` (configuration conservée, unités systemd réécrites, services redémarrés). Elle marche aussi sur les secondaires. Si le binaire est déjà à jour mais qu'un service tourne encore sur l'ancien (redémarrage raté), `argonis update` le redémarre. Le bouton **Redémarrer** de l'onglet Mises à jour des réglages fait la même chose que `sudo argonis restart`, mené par le collecteur dans une unité temporaire (`journalctl -u argonis-restart`).
 
 Le dashboard vérifie toutes les 6 h s'il existe une version plus récente et affiche alors un bandeau **Mettre à jour** : le clic dépose une demande que le collecteur (root) exécute dans une unité systemd temporaire (`journalctl -u argonis-update`).
 
@@ -261,6 +262,8 @@ argonis mcp                     # serveur MCP en lecture seule (stdin/stdout)
 # Secondaire
 argonis secondary join --token argonis1.… [--join https://vps1:8485] [--name vps2]
 argonis secondary run           # le service argonis-secondary
+sudo argonis secondary status   # vérifie le lien : principal joignable, certificat, machine reconnue
+sudo argonis scan               # sur un secondaire : envoie un inventaire au principal tout de suite
 
 argonis version
 ```
@@ -269,7 +272,7 @@ Les commandes `token`, `node` et `device` lisent d'elles-mêmes `/etc/argonis/ar
 
 Pour tester sans rien installer : `sudo ARGONIS_DB=./argonis.db ARGONIS_TMP_DIR=/tmp ./argonis scan`.
 
-Journaux : `journalctl -u argonis-collector -f`, `journalctl -u argonis-web -f`, et sur un secondaire `journalctl -u argonis-secondary -f`.
+Journaux : `journalctl -u argonis-collector -f`, `journalctl -u argonis-web -f`, et sur un secondaire `journalctl -u argonis-secondary -f`. Le secondaire envoie d'abord l'hôte et la liste des conteneurs (la machine apparaît tout de suite au principal), puis les images par lots de 5 ; un échec est signalé au principal, qui l'affiche sous le nom de la machine silencieuse.
 
 Mise à niveau depuis la v0.1 : la base est migrée automatiquement ; l'inventaire repart de zéro à la première analyse (les cibles sont désormais rattachées à une machine).
 

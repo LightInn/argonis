@@ -16,11 +16,17 @@ type updateData struct {
 	Error     string
 	Checked   time.Time
 	Checking  bool // vérification demandée, pas encore faite par le collecteur
+	// Restarting : redémarrage demandé, pas encore lancé par le collecteur.
+	Restarting bool
+	// Stale : le binaire a été remplacé mais ce service tourne encore sur l'ancien.
+	Stale bool
+	// Restart : proposer le bouton « Redémarrer » quand tout va bien (réglages).
+	Restart bool
 }
 
 func (s *Server) updateData(r *http.Request) (updateData, error) {
 	ctx := r.Context()
-	d := updateData{Version: s.Version}
+	d := updateData{Version: s.Version, Restart: true}
 	var err error
 	if d.Latest, err = s.Store.Meta(ctx, store.MetaUpdateLatest); err != nil {
 		return d, err
@@ -35,6 +41,9 @@ func (s *Server) updateData(r *http.Request) (updateData, error) {
 		d.Error = msg
 	}
 	d.Available = d.Latest != "" && update.Newer(s.Version, d.Latest)
+	rr, _ := s.Store.Meta(ctx, store.MetaRestartRequest)
+	d.Restarting = rr != ""
+	d.Stale = update.Stale("self")
 	return d, nil
 }
 
@@ -46,7 +55,7 @@ func (s *Server) updateStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	// Une fois la mise à jour terminée (le service a redémarré), on recharge la page.
 	// Après une vérification, la boîte suffit : elle se redessine d'elle-même.
-	if r.URL.Query().Get("was") == "busy" && !d.Running {
+	if was := r.URL.Query().Get("was"); (was == "busy" && !d.Running) || (was == "restart" && !d.Restarting) {
 		w.Header().Set("HX-Refresh", "true")
 	}
 	s.render(w, "partials", "updatebox", d)
@@ -85,6 +94,25 @@ func (s *Server) requestUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Store.SetMeta(r.Context(), store.MetaUpdateCheckReq, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		s.fail(w, err)
+		return
+	}
+	d, err := s.updateData(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "partials", "updatebox", d)
+}
+
+// requestRestart dépose la demande de redémarrage ; c'est le collecteur (root) qui
+// redémarre les services, le dashboard n'en a pas les droits.
+func (s *Server) requestRestart(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("HX-Request") != "true" {
+		http.Error(w, "requête refusée", http.StatusForbidden)
+		return
+	}
+	if err := s.Store.SetMeta(r.Context(), store.MetaRestartRequest, time.Now().UTC().Format(time.RFC3339)); err != nil {
 		s.fail(w, err)
 		return
 	}

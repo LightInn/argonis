@@ -15,7 +15,7 @@
   </div>
 </header>
 
-{{if and (not .NoSelfUpdate) (or .Update.Available .Update.Running .Update.Error)}}{{template "updatebox" .Update}}{{end}}
+{{if and (not .NoSelfUpdate) (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting)}}{{template "updatebox" .Update}}{{end}}
 {{template "status" .Status}}
 {{range .Silent}}<p class="alert">La machine <b>{{.Name}}</b> n'a rien envoyé depuis {{ago .LastSeen}} : son inventaire n'est plus à jour.<span class="lively"> Dans le pré, la brume monte avec les jours de silence.</span></p>{{end}}
 
@@ -101,7 +101,7 @@
 </section>
 {{end}}
 
-{{if and (not .NoSelfUpdate) (not (or .Update.Available .Update.Running .Update.Error))}}<div class="page-foot">{{template "updatebox" .Update}}</div>{{end}}
+{{if and (not .NoSelfUpdate) (not (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting))}}<div class="page-foot">{{template "updatebox" .Update}}</div>{{end}}
 <p class="muted small page-foot">{{.Overview.Counts.Total}} failles brutes sur {{len .Overview.Targets}} cibles : seules celles qui vous concernent comptent ici, <a href="/failles?relevance=noise">{{.Overview.Noise}} sont écartées</a> avec leur raison (code jamais exécuté, outil de build…).
   {{range $name := feedNames}}{{$f := index $.Overview.Feeds $name}}{{if not $f.FetchedAt.IsZero}}{{upper $name}} à jour {{ago $f.FetchedAt}}.{{else}}{{upper $name}} pas encore chargé.{{end}} {{end}}</p>
 {{end}}

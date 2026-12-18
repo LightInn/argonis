@@ -197,7 +197,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "windows",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winresource",
 ]
 

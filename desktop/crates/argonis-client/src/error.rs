@@ -1,3 +1,5 @@
+//! Erreurs du client et codes d'erreur de l'API.
+
 use std::fmt;
 
 /// Résultat des opérations du client.
@@ -6,20 +8,32 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Code d'erreur renvoyé par le serveur, dans le champ `code`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiCode {
+    /// Requête illisible ou champ invalide
     InvalidRequest,
+    /// Code d'appairage faux, expiré ou déjà utilisé
     InvalidCode,
+    /// Défi expiré ou réponse fausse : redemander un défi
     Expired,
+    /// Appareil en attente de confirmation
     Pending,
+    /// Appairage refusé dans le dashboard
     Rejected,
+    /// Appareil révoqué
     Revoked,
+    /// Jeton absent, inconnu ou expiré : refaire le défi
     Unauthorized,
+    /// Appareil, faille ou constat inconnus
     NotFound,
+    /// Trop de requêtes non authentifiées
     RateLimited,
+    /// Erreur du serveur
     Internal,
+    /// Code inconnu de ce client
     Other(String),
 }
 
 impl ApiCode {
+    /// Le code d'une réponse d'erreur ; un code inconnu donne `Other`.
     #[must_use]
     pub fn parse(s: &str) -> Self {
         match s {
@@ -41,22 +55,42 @@ impl ApiCode {
 /// Erreurs du client.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Lien d'appairage illisible
     #[error("lien d'appairage invalide : {0}")]
     InvalidLink(String),
     #[error(
         "le code de vérification calculé ({ours}) ne correspond pas à celui du serveur ({theirs}) : appairage annulé"
     )]
-    VerificationMismatch { ours: String, theirs: String },
+    /// Le code à 6 chiffres diffère : quelqu'un s'est interposé
+    VerificationMismatch {
+        /// Code calculé ici
+        ours: String,
+        /// Code renvoyé par le serveur
+        theirs: String,
+    },
+    /// Réseau ou TLS
     #[error("connexion impossible : {0}")]
     Transport(String),
     #[error("{message}")]
-    Api { status: u16, code: ApiCode, message: String },
+    /// Réponse d'erreur du serveur
+    Api {
+        /// Statut HTTP
+        status: u16,
+        /// Code stable de l'API
+        code: ApiCode,
+        /// Message lisible
+        message: String,
+    },
+    /// Réponse au format inattendu
     #[error("réponse du serveur illisible : {0}")]
     Decode(String),
+    /// Défi impossible à déchiffrer
     #[error("défi illisible : {0}")]
     Challenge(String),
+    /// Lecture ou écriture d'un fichier local
     #[error("fichier local : {0}")]
     Io(#[from] std::io::Error),
+    /// Profil enregistré illisible
     #[error("profil local illisible : {0}")]
     Profile(String),
 }
@@ -67,7 +101,13 @@ impl Error {
     pub const fn api_code(&self) -> Option<&ApiCode> {
         match self {
             Self::Api { code, .. } => Some(code),
-            _ => None,
+            Self::InvalidLink(_)
+            | Self::VerificationMismatch { .. }
+            | Self::Transport(_)
+            | Self::Decode(_)
+            | Self::Challenge(_)
+            | Self::Io(_)
+            | Self::Profile(_) => None,
         }
     }
 

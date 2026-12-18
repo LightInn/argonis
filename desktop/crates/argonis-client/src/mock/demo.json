@@ -1,0 +1,728 @@
+{
+  "targets": [
+    {
+      "id": "vps1:host",
+      "node": "vps1",
+      "kind": "host",
+      "name": "vps1 (Debian 12)",
+      "state": "running",
+      "packages": 412
+    },
+    {
+      "id": "vps1:c:blog",
+      "node": "vps1",
+      "kind": "container",
+      "name": "blog-x8k2",
+      "image": "ghcr.io/lightinn/blog:2026.12.01",
+      "state": "running",
+      "public_ports": [
+        "443"
+      ],
+      "packages": 286,
+      "coolify": {
+        "name": "Blog",
+        "kind": "application",
+        "project": "Perso",
+        "fqdn": "https://blog.example.org",
+        "git": "github.com/example/blog@4f2c1a9"
+      }
+    },
+    {
+      "id": "vps1:c:api",
+      "node": "vps1",
+      "kind": "container",
+      "name": "api-m31q",
+      "image": "ghcr.io/lightinn/api:1.8.3",
+      "state": "running",
+      "public_ports": [
+        "443"
+      ],
+      "packages": 530,
+      "coolify": {
+        "name": "API Notes",
+        "kind": "application",
+        "project": "Perso",
+        "fqdn": "https://api.example.org",
+        "git": "github.com/example/notes-api@91be0d2"
+      }
+    },
+    {
+      "id": "vps1:c:pg",
+      "node": "vps1",
+      "kind": "container",
+      "name": "postgres-a1",
+      "image": "postgres:16.4",
+      "state": "running",
+      "packages": 138,
+      "coolify": {
+        "name": "Base Notes",
+        "kind": "application",
+        "project": "Perso",
+        "fqdn": "",
+        "git": ""
+      }
+    },
+    {
+      "id": "vps2:host",
+      "node": "vps2",
+      "kind": "host",
+      "name": "vps2 (Ubuntu 24.04)",
+      "state": "running",
+      "packages": 498
+    },
+    {
+      "id": "vps2:c:shop",
+      "node": "vps2",
+      "kind": "container",
+      "name": "shop-p0w9",
+      "image": "ghcr.io/lightinn/shop:3.2.0",
+      "state": "running",
+      "public_ports": [
+        "443",
+        "8080"
+      ],
+      "packages": 712,
+      "coolify": {
+        "name": "Boutique",
+        "kind": "application",
+        "project": "Travail",
+        "fqdn": "https://shop.example.com",
+        "git": "github.com/example/shop@c03e77f"
+      }
+    },
+    {
+      "id": "vps2:c:redis",
+      "node": "vps2",
+      "kind": "container",
+      "name": "redis-k2",
+      "image": "redis:7.2.4",
+      "state": "running",
+      "packages": 41,
+      "coolify": {
+        "name": "Cache Boutique",
+        "kind": "application",
+        "project": "Travail",
+        "fqdn": "",
+        "git": ""
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "name": "vps1",
+      "role": "primary",
+      "version": "0.1.0",
+      "targets": 4,
+      "seen_minutes_ago": 4
+    },
+    {
+      "name": "vps2",
+      "role": "secondary",
+      "version": "0.1.0",
+      "targets": 3,
+      "seen_minutes_ago": 38
+    }
+  ],
+  "vulns": [
+    {
+      "id": "DEMO-2026-0001",
+      "severity": "CRITICAL",
+      "score": 9.8,
+      "summary": "Exécution de code à distance via un en-tête HTTP mal formé",
+      "details": "Données de démonstration. Un en-tête trop long provoque un débordement dans l'analyseur HTTP, exploitable sans authentification.\n\nCorrigé en 4.21.2.",
+      "days_ago": 1,
+      "kev": true,
+      "epss": 0.62,
+      "relevance": "relevant",
+      "findings": [
+        {
+          "target": "vps2:c:shop",
+          "ecosystem": "npm",
+          "package": "fastparse-http",
+          "version": "4.19.0",
+          "fixed": "4.21.2"
+        },
+        {
+          "target": "vps1:c:api",
+          "ecosystem": "npm",
+          "package": "fastparse-http",
+          "version": "4.20.1",
+          "fixed": "4.21.2"
+        }
+      ]
+    },
+    {
+      "id": "DEMO-2026-0002",
+      "severity": "HIGH",
+      "score": 8.1,
+      "summary": "Contournement d'authentification dans le middleware de session",
+      "details": "Données de démonstration. Une signature de cookie vide est acceptée.",
+      "days_ago": 3,
+      "kev": false,
+      "epss": 0.31,
+      "relevance": "relevant",
+      "findings": [
+        {
+          "target": "vps1:c:api",
+          "ecosystem": "npm",
+          "package": "session-guard",
+          "version": "2.3.0",
+          "fixed": "2.3.4"
+        }
+      ]
+    },
+    {
+      "id": "DEMO-2026-0003",
+      "severity": "HIGH",
+      "score": 7.5,
+      "summary": "Déni de service par expression régulière",
+      "details": "Données de démonstration.",
+      "days_ago": 6,
+      "kev": false,
+      "epss": 0.0,
+      "relevance": "relevant",
+      "findings": [
+        {
+          "target": "vps1:c:blog",
+          "ecosystem": "npm",
+          "package": "md-render",
+          "version": "11.0.2",
+          "fixed": ""
+        },
+        {
+          "target": "vps2:c:shop",
+          "ecosystem": "npm",
+          "package": "md-render",
+          "version": "11.0.2",
+          "fixed": ""
+        }
+      ]
+    },
+    {
+      "id": "DEMO-2026-0004",
+      "severity": "MEDIUM",
+      "score": 6.5,
+      "summary": "Lecture hors limites dans la bibliothèque de compression",
+      "details": "Données de démonstration.",
+      "days_ago": 9,
+      "kev": false,
+      "epss": 0.02,
+      "relevance": "relevant",
+      "findings": [
+        {
+          "target": "vps1:host",
+          "ecosystem": "Debian:12",
+          "package": "libzstd1",
+          "version": "1.5.4+dfsg2-5",
+          "fixed": "1.5.4+dfsg2-5+deb12u1"
+        },
+        {
+          "target": "vps1:c:pg",
+          "ecosystem": "Debian:12",
+          "package": "libzstd1",
+          "version": "1.5.4+dfsg2-5",
+          "fixed": "1.5.4+dfsg2-5+deb12u1"
+        }
+      ]
+    },
+    {
+      "id": "DEMO-2026-0005",
+      "severity": "MEDIUM",
+      "score": 5.9,
+      "summary": "Fuite de mémoire lors de la renégociation TLS",
+      "details": "Données de démonstration.",
+      "days_ago": 12,
+      "kev": false,
+      "epss": 0.0,
+      "relevance": "relevant",
+      "findings": [
+        {
+          "target": "vps2:host",
+          "ecosystem": "Ubuntu:24.04",
+          "package": "libssl3t64",
+          "version": "3.0.13-0ubuntu3.4",
+          "fixed": "3.0.13-0ubuntu3.5"
+        },
+        {
+          "target": "vps2:c:redis",
+          "ecosystem": "Debian:12",
+          "package": "libssl3",
+          "version": "3.0.15-1~deb12u1",
+          "fixed": ""
+        }
+      ]
+    },
+    {
+      "id": "DEMO-2026-0006",
+      "severity": "LOW",
+      "score": 3.1,
+      "summary": "Message d'erreur trop bavard",
+      "details": "Données de démonstration.",
+      "days_ago": 20,
+      "kev": false,
+      "epss": 0.0,
+      "relevance": "unlikely",
+      "findings": [
+        {
+          "target": "vps1:c:pg",
+          "ecosystem": "Debian:12",
+          "package": "postgresql-16",
+          "version": "16.4-1",
+          "fixed": "16.6-1"
+        }
+      ]
+    },
+    {
+      "id": "DEMO-2026-0007",
+      "severity": "UNKNOWN",
+      "score": 0.0,
+      "summary": "Avis sans score publié",
+      "details": "Données de démonstration.",
+      "days_ago": 2,
+      "kev": false,
+      "epss": 0.0,
+      "relevance": "unused",
+      "findings": [
+        {
+          "target": "vps2:c:redis",
+          "ecosystem": "Debian:12",
+          "package": "redis-tools",
+          "version": "7.2.4",
+          "fixed": ""
+        }
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "vuln": "DEMO-2026-0002",
+      "target": "",
+      "status": "in_progress",
+      "note": "Mise à jour prévue avec la 1.9.0",
+      "postponed_hours": 0
+    },
+    {
+      "vuln": "DEMO-2026-0006",
+      "target": "",
+      "status": "false_positive",
+      "note": "Messages d'erreur désactivés en production",
+      "postponed_hours": 0
+    },
+    {
+      "vuln": "DEMO-2026-0004",
+      "target": "vps1:host",
+      "status": "postponed",
+      "note": "Attente de la fenêtre de maintenance",
+      "postponed_hours": 168
+    }
+  ],
+  "history": [
+    {
+      "days_ago": 0,
+      "hour": 9,
+      "kind": "fixed",
+      "vuln": "DEMO-2026-0009",
+      "target": "vps1:c:api",
+      "target_name": "API Notes",
+      "project": "Travail",
+      "package": "undici",
+      "version": "6.19.2",
+      "to_version": "6.21.1",
+      "severity": "HIGH",
+      "priority": 62,
+      "relevance": "relevant",
+      "open_days": 6
+    },
+    {
+      "days_ago": 0,
+      "hour": 9,
+      "kind": "new",
+      "vuln": "DEMO-2026-0001",
+      "target": "vps2:c:shop",
+      "target_name": "Boutique",
+      "project": "Perso",
+      "package": "fastparse-http",
+      "version": "4.19.0",
+      "to_version": "",
+      "severity": "CRITICAL",
+      "priority": 99,
+      "relevance": "relevant",
+      "open_days": 0
+    },
+    {
+      "days_ago": 1,
+      "hour": 14,
+      "kind": "triage",
+      "vuln": "DEMO-2026-0002",
+      "target": "vps1:c:api",
+      "target_name": "API Notes",
+      "project": "Travail",
+      "package": "",
+      "version": "",
+      "to_version": "",
+      "severity": "",
+      "priority": 0,
+      "relevance": "",
+      "open_days": 0
+    },
+    {
+      "days_ago": 1,
+      "hour": 10,
+      "kind": "fixed",
+      "vuln": "DEMO-2026-0010",
+      "target": "vps1:host",
+      "target_name": "vps1 (Debian 12)",
+      "project": "",
+      "package": "openssh-server",
+      "version": "1:9.2p1-2",
+      "to_version": "1:9.2p1-2+deb12u3",
+      "severity": "HIGH",
+      "priority": 58,
+      "relevance": "relevant",
+      "open_days": 12
+    },
+    {
+      "days_ago": 1,
+      "hour": 10,
+      "kind": "fixed",
+      "vuln": "DEMO-2026-0011",
+      "target": "vps1:host",
+      "target_name": "vps1 (Debian 12)",
+      "project": "",
+      "package": "libexpat1",
+      "version": "2.5.0-1",
+      "to_version": "2.5.0-1+deb12u1",
+      "severity": "MEDIUM",
+      "priority": 34,
+      "relevance": "relevant",
+      "open_days": 12
+    },
+    {
+      "days_ago": 2,
+      "hour": 16,
+      "kind": "new",
+      "vuln": "DEMO-2026-0002",
+      "target": "vps1:c:api",
+      "target_name": "API Notes",
+      "project": "Travail",
+      "package": "session-guard",
+      "version": "2.3.0",
+      "to_version": "",
+      "severity": "HIGH",
+      "priority": 55,
+      "relevance": "relevant",
+      "open_days": 0
+    },
+    {
+      "days_ago": 3,
+      "hour": 11,
+      "kind": "gone",
+      "vuln": "DEMO-2026-0012",
+      "target": "vps2:c:old",
+      "target_name": "Ancienne boutique",
+      "project": "Perso",
+      "package": "lodash",
+      "version": "4.17.15",
+      "to_version": "",
+      "severity": "HIGH",
+      "priority": 48,
+      "relevance": "relevant",
+      "open_days": 40
+    },
+    {
+      "days_ago": 3,
+      "hour": 11,
+      "kind": "gone",
+      "vuln": "DEMO-2026-0013",
+      "target": "vps2:c:old",
+      "target_name": "Ancienne boutique",
+      "project": "Perso",
+      "package": "minimist",
+      "version": "1.2.5",
+      "to_version": "",
+      "severity": "CRITICAL",
+      "priority": 71,
+      "relevance": "relevant",
+      "open_days": 40
+    },
+    {
+      "days_ago": 4,
+      "hour": 8,
+      "kind": "new",
+      "vuln": "DEMO-2026-0003",
+      "target": "vps1:c:blog",
+      "target_name": "Blog",
+      "project": "Perso",
+      "package": "md-render",
+      "version": "11.0.2",
+      "to_version": "",
+      "severity": "HIGH",
+      "priority": 40,
+      "relevance": "relevant",
+      "open_days": 0
+    },
+    {
+      "days_ago": 4,
+      "hour": 8,
+      "kind": "new",
+      "vuln": "DEMO-2026-0003",
+      "target": "vps2:c:shop",
+      "target_name": "Boutique",
+      "project": "Perso",
+      "package": "md-render",
+      "version": "11.0.2",
+      "to_version": "",
+      "severity": "HIGH",
+      "priority": 40,
+      "relevance": "relevant",
+      "open_days": 0
+    },
+    {
+      "days_ago": 5,
+      "hour": 13,
+      "kind": "withdrawn",
+      "vuln": "DEMO-2026-0014",
+      "target": "vps1:c:pg",
+      "target_name": "Base Notes",
+      "project": "Travail",
+      "package": "libpq5",
+      "version": "15.4-0+deb12u1",
+      "to_version": "",
+      "severity": "MEDIUM",
+      "priority": 27,
+      "relevance": "relevant",
+      "open_days": 9
+    },
+    {
+      "days_ago": 6,
+      "hour": 15,
+      "kind": "new",
+      "vuln": "DEMO-2026-0004",
+      "target": "vps1:c:pg",
+      "target_name": "Base Notes",
+      "project": "Travail",
+      "package": "libzstd1",
+      "version": "1.5.4+dfsg2-5",
+      "to_version": "",
+      "severity": "MEDIUM",
+      "priority": 27,
+      "relevance": "relevant",
+      "open_days": 0
+    },
+    {
+      "days_ago": 6,
+      "hour": 15,
+      "kind": "new",
+      "vuln": "DEMO-2026-0007",
+      "target": "vps2:c:shop",
+      "target_name": "Boutique",
+      "project": "Perso",
+      "package": "devtool-cli",
+      "version": "2.1.0",
+      "to_version": "",
+      "severity": "LOW",
+      "priority": 12,
+      "relevance": "unused",
+      "open_days": 0
+    },
+    {
+      "days_ago": 8,
+      "hour": 9,
+      "kind": "fixed",
+      "vuln": "DEMO-2026-0015",
+      "target": "vps2:host",
+      "target_name": "vps2 (Ubuntu 24.04)",
+      "project": "",
+      "package": "linux-image-generic",
+      "version": "6.8.0-45",
+      "to_version": "6.8.0-49",
+      "severity": "HIGH",
+      "priority": 64,
+      "relevance": "relevant",
+      "open_days": 21
+    },
+    {
+      "days_ago": 9,
+      "hour": 17,
+      "kind": "triage",
+      "vuln": "DEMO-2026-0006",
+      "target": "vps2:c:redis",
+      "target_name": "Cache Boutique",
+      "project": "Perso",
+      "package": "",
+      "version": "",
+      "to_version": "",
+      "severity": "",
+      "priority": 0,
+      "relevance": "",
+      "open_days": 0
+    },
+    {
+      "days_ago": 11,
+      "hour": 10,
+      "kind": "fixed",
+      "vuln": "DEMO-2026-0016",
+      "target": "vps1:c:blog",
+      "target_name": "Blog",
+      "project": "Perso",
+      "package": "sharp",
+      "version": "0.32.1",
+      "to_version": "0.33.5",
+      "severity": "HIGH",
+      "priority": 52,
+      "relevance": "relevant",
+      "open_days": 3
+    },
+    {
+      "days_ago": 12,
+      "hour": 12,
+      "kind": "new",
+      "vuln": "DEMO-2026-0005",
+      "target": "vps2:host",
+      "target_name": "vps2 (Ubuntu 24.04)",
+      "project": "",
+      "package": "libssl3t64",
+      "version": "3.0.13-0ubuntu3.4",
+      "to_version": "",
+      "severity": "MEDIUM",
+      "priority": 24,
+      "relevance": "relevant",
+      "open_days": 0
+    },
+    {
+      "days_ago": 15,
+      "hour": 9,
+      "kind": "fixed",
+      "vuln": "DEMO-2026-0017",
+      "target": "vps1:c:api",
+      "target_name": "API Notes",
+      "project": "Travail",
+      "package": "jsonwebtoken",
+      "version": "8.5.1",
+      "to_version": "9.0.2",
+      "severity": "CRITICAL",
+      "priority": 82,
+      "relevance": "relevant",
+      "open_days": 2
+    },
+    {
+      "days_ago": 17,
+      "hour": 9,
+      "kind": "new",
+      "vuln": "DEMO-2026-0017",
+      "target": "vps1:c:api",
+      "target_name": "API Notes",
+      "project": "Travail",
+      "package": "jsonwebtoken",
+      "version": "8.5.1",
+      "to_version": "",
+      "severity": "CRITICAL",
+      "priority": 82,
+      "relevance": "relevant",
+      "open_days": 0
+    },
+    {
+      "days_ago": 20,
+      "hour": 14,
+      "kind": "fixed",
+      "vuln": "DEMO-2026-0018",
+      "target": "vps2:c:shop",
+      "target_name": "Boutique",
+      "project": "Perso",
+      "package": "axios",
+      "version": "1.6.0",
+      "to_version": "1.7.4",
+      "severity": "HIGH",
+      "priority": 50,
+      "relevance": "relevant",
+      "open_days": 8
+    },
+    {
+      "days_ago": 24,
+      "hour": 11,
+      "kind": "fixed",
+      "vuln": "DEMO-2026-0019",
+      "target": "vps1:host",
+      "target_name": "vps1 (Debian 12)",
+      "project": "",
+      "package": "sudo",
+      "version": "1.9.13p3-1",
+      "to_version": "1.9.13p3-1+deb12u1",
+      "severity": "HIGH",
+      "priority": 57,
+      "relevance": "relevant",
+      "open_days": 5
+    },
+    {
+      "days_ago": 27,
+      "hour": 16,
+      "kind": "new",
+      "vuln": "DEMO-2026-0020",
+      "target": "vps2:c:shop",
+      "target_name": "Boutique",
+      "project": "Perso",
+      "package": "path-to-regexp",
+      "version": "0.1.7",
+      "to_version": "",
+      "severity": "HIGH",
+      "priority": 45,
+      "relevance": "relevant",
+      "open_days": 0
+    }
+  ],
+  "intrusion": {
+    "nodes": [
+      {
+        "node": "hote-incus",
+        "run_hours_ago": 3,
+        "baseline": true,
+        "validated": true
+      },
+      {
+        "node": "k3s-dev",
+        "run_hours_ago": 5,
+        "baseline": true,
+        "validated": false,
+        "pending": 2,
+        "unreadable": {
+          "journal-ssh": "journal absent"
+        },
+        "pending_entries": [
+          {
+            "check": "cles-ssh",
+            "key": "deploy@ed25519:SHA256:demo",
+            "title": "Clé SSH de deploy",
+            "path": "/home/deploy/.ssh/authorized_keys"
+          },
+          {
+            "check": "taches",
+            "key": "cron:/etc/cron.d/backup",
+            "title": "Tâche planifiée backup",
+            "path": "/etc/cron.d/backup"
+          }
+        ],
+        "pending_digest": "demo-digest"
+      }
+    ],
+    "signals": [
+      {
+        "id": 1,
+        "node": "hote-incus",
+        "check": "comptes",
+        "change": "rule",
+        "severity": "critique",
+        "title": "Second compte d'UID 0",
+        "detail": "Le compte « support » a l'UID 0 dans /etc/passwd."
+      },
+      {
+        "id": 2,
+        "node": "hote-incus",
+        "check": "cles-ssh",
+        "change": "added",
+        "severity": "haute",
+        "title": "Nouvelle clé SSH pour root",
+        "detail": "SHA256:demoDEMOdemo ajoutée à /root/.ssh/authorized_keys."
+      }
+    ]
+  }
+}

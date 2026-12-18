@@ -21,6 +21,10 @@ pub struct PairingLink {
 impl PairingLink {
     /// Lit un lien `argonis://pair?v=1&url=...&pin=...&code=...&name=...`.
     /// Les espaces autour (copier-coller) sont ignorés.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidLink`, avec le motif, si le lien est mal formé ou incomplet.
     pub fn parse(s: &str) -> Result<Self> {
         let bad = |m: &str| Error::InvalidLink(m.to_owned());
         let u = Url::parse(s.trim()).map_err(|_| bad("ce n'est pas un lien argonis://pair"))?;
@@ -64,14 +68,14 @@ impl PairingLink {
     /// Reconstruit le lien (utile pour les tests et le faux serveur).
     #[must_use]
     pub fn to_link(&self) -> String {
-        let mut u = Url::parse("argonis://pair").expect("constante");
-        u.query_pairs_mut()
+        let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("v", "1")
             .append_pair("url", self.url.as_str())
             .append_pair("pin", &self.pin)
             .append_pair("code", &self.code)
-            .append_pair("name", &self.name);
-        u.to_string()
+            .append_pair("name", &self.name)
+            .finish();
+        format!("argonis://pair?{query}")
     }
 }
 
@@ -84,15 +88,17 @@ pub fn verification_code(code: &str, recipient: &str) -> String {
     h.update(code.as_bytes());
     h.update(b"\n");
     h.update(recipient.as_bytes());
-    let d = h.finalize();
-    let n = u64::from_be_bytes(d[..8].try_into().expect("8 octets"));
+    let n = h.finalize().iter().take(8).fold(0_u64, |acc, &b| (acc << 8) | u64::from(b));
     format!("{:06}", n % 1_000_000)
 }
 
 /// Présente un code de vérification "123456" en "123 456".
 #[must_use]
 pub fn format_verification(v: &str) -> String {
-    if v.len() == 6 { format!("{} {}", &v[..3], &v[3..]) } else { v.to_owned() }
+    match v.split_at_checked(3) {
+        Some((head, tail)) if v.len() == 6 => format!("{head} {tail}"),
+        _ => v.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -119,8 +125,8 @@ mod tests {
         for bad in [
             ok.replace("v=1", "v=2"),
             ok.replace("https%3A", "http%3A"),
-            ok.replace(PIN, &PIN[..60]),
-            ok.replace(&PIN[..2], "zz"),
+            ok.replace(PIN, PIN.split_at(60).0),
+            ok.replace(PIN.split_at(2).0, "zz"),
             ok.replace("code=abc", "code="),
             ok.replace("code=abc", "code=a%20b"),
             ok.replace("argonis://pair", "argonis://other"),

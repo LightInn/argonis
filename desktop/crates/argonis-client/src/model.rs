@@ -27,18 +27,26 @@ pub fn priority_rank(level: &str) -> usize {
 /// Sévérités, de la plus grave à la moins grave.
 pub const SEVERITIES: [&str; 5] = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"];
 
+/// Nombre de constats par sévérité.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Counts {
+    /// Critiques
     pub critical: u32,
+    /// Hautes
     pub high: u32,
+    /// Moyennes
     pub medium: u32,
+    /// Basses
     pub low: u32,
+    /// Sans sévérité connue
     pub unknown: u32,
+    /// Dont une version corrigée est publiée
     pub fixable: u32,
 }
 
 impl Counts {
+    /// Tous les constats, quelle que soit leur sévérité.
     #[must_use]
     pub const fn total(&self) -> u32 {
         self.critical + self.high + self.medium + self.low + self.unknown
@@ -57,49 +65,79 @@ impl Counts {
     }
 }
 
+/// La dernière analyse du serveur.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastScan {
+    /// Type d'analyse (complète, rapide…)
     pub kind: String,
+    /// Issue : ok ou error
     pub status: String,
+    /// Fin, RFC 3339
     pub finished_at: String,
+    /// Message d'erreur ou résumé
     pub message: String,
 }
 
+/// Une machine (principal ou secondaire) qui envoie ses inventaires.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Node {
+    /// Nom de la machine
     pub name: String,
+    /// primary ou secondary
     pub role: String,
+    /// Dernier inventaire reçu, RFC 3339
     pub last_seen: String,
+    /// Plus d'inventaire depuis trop longtemps
     pub silent: bool,
+    /// Jeton révoqué dans le dashboard
     pub revoked: bool,
+    /// Version d'Argonis qui y tourne
     pub version: String,
+    /// Cibles analysées sur cette machine
     pub targets: u32,
 }
 
+/// L'application Coolify d'une cible.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Coolify {
+    /// Nom de l'application
     pub name: String,
+    /// application, service ou database
     pub kind: String,
+    /// Projet Coolify
     pub project: String,
+    /// Domaines publics
     pub fqdn: String,
+    /// Dépôt git, quand Coolify le connaît
     pub git: String,
 }
 
+/// Une cible analysée : l'hôte, un conteneur ou un pod.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Target {
+    /// Identifiant stable
     pub id: String,
+    /// Machine qui la porte
     pub node: String,
+    /// host, container ou pod
     pub kind: String,
+    /// Nom du conteneur, du pod ou de l'hôte
     pub name: String,
+    /// Image (vide pour un hôte)
     pub image: String,
+    /// running, exited…
     pub state: String,
+    /// Ports publiés hors boucle locale
     pub public_ports: Vec<String>,
+    /// Paquets inventoriés
     pub packages: u32,
+    /// Constats par sévérité
     pub counts: Counts,
+    /// Application Coolify, si la cible en vient
     pub coolify: Option<Coolify>,
 }
 
@@ -120,14 +158,21 @@ impl Target {
     }
 }
 
+/// `GET /api/v1/summary` : la vue d'ensemble du serveur.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Summary {
+    /// Nom de l'instance Argonis
     pub instance: String,
+    /// Calcul de la synthèse, RFC 3339
     pub generated_at: String,
+    /// Constats par sévérité (gravité brute)
     pub counts: Counts,
+    /// Dernière analyse, si une a eu lieu
     pub last_scan: Option<LastScan>,
+    /// Machines reliées
     pub nodes: Vec<Node>,
+    /// Cibles analysées
     pub targets: Vec<Target>,
     /// Constats de priorité « urgent » (v0.2).
     pub urgent: u32,
@@ -141,35 +186,57 @@ pub struct Summary {
     pub urgent_relevant: u32,
 }
 
+/// Un constat : un paquet vulnérable sur une cible.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Finding {
+    /// Cible
     pub target_id: String,
+    /// Machine de la cible
     pub node: String,
+    /// Nom de la cible
     pub target_name: String,
+    /// Application Coolify (vide sinon)
     pub coolify_name: String,
+    /// Projet Coolify (vide sinon)
     pub coolify_project: String,
+    /// Écosystème du paquet (Debian, npm, Go…)
     pub ecosystem: String,
+    /// Paquet vulnérable
     pub package: String,
+    /// Version installée
     pub version: String,
+    /// Identifiant de l'avis (OSV, GHSA…)
     pub vuln_id: String,
+    /// CVE de l'avis
     pub cves: Vec<String>,
+    /// Résumé de l'avis
     pub summary: String,
+    /// CRITICAL, HIGH, MEDIUM, LOW ou UNKNOWN
     pub severity: String,
+    /// Score CVSS
     pub score: f64,
+    /// Première version corrigée (vide : aucune)
     pub fixed: String,
+    /// Première détection, RFC 3339
     pub first_seen: String,
     /// Priorité de 0 à 100 (v0.2) : CVSS, KEV, EPSS, exposition.
     pub priority: u32,
     /// urgent, haute, moyenne ou basse (vide sur un serveur plus ancien).
     pub priority_level: String,
+    /// Exploitée (catalogue KEV de la CISA)
     pub kev: bool,
+    /// Utilisée par des rançongiciels (KEV)
     pub ransomware: bool,
+    /// Probabilité d'exploitation EPSS (0 à 1 ; 0 : inconnue)
     pub epss: f64,
+    /// La cible est exposée (port public, domaine)
     pub exposed: bool,
     /// Suivi décidé dans le dashboard : open, `in_progress`, postponed, accepted, `false_positive`.
     pub status: String,
+    /// Justification du suivi
     pub status_note: String,
+    /// Fin du report, RFC 3339
     pub postponed_until: String,
     /// Criticité déclarée de la cible : critique, normale, faible.
     pub criticality: String,
@@ -190,17 +257,27 @@ pub struct Finding {
 pub struct History {
     /// Début du suivi (vide : aucune analyse suivie encore)
     pub since: String,
+    /// Aujourd'hui
     pub today: HistoryTotals,
+    /// Les 7 derniers jours
     pub week: HistoryTotals,
+    /// Les 30 derniers jours
     pub month: HistoryTotals,
     /// Les 30 derniers jours, du plus ancien au plus récent
     pub days: Vec<HistoryDay>,
+    /// Failles pertinentes ouvertes au dernier relevé
     pub open: u32,
+    /// Dont urgentes
     pub urgent: u32,
+    /// Délai médian entre apparition et disparition, en heures
     pub median_fix_hours: f64,
+    /// Apparues cette semaine
     pub opened_this_week: u32,
+    /// Disparues depuis le début du suivi
     pub resolved_all_time: u32,
+    /// Le journal, le plus récent d'abord
     pub events: Vec<HistoryEvent>,
+    /// Il reste des événements après cette page
     pub more: bool,
     /// Le décalage de l'heure du serveur, qui découpe les jours
     pub utc_offset_minutes: i32,
@@ -210,11 +287,17 @@ pub struct History {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistoryTotals {
+    /// Apparues
     pub new: u32,
+    /// Disparues
     pub resolved: u32,
+    /// Corrigées (mise à jour, paquet retiré, avis révisé)
     pub fixed: u32,
+    /// Cible retirée
     pub gone: u32,
+    /// Décisions de suivi
     pub triaged: u32,
+    /// Urgentes ou exploitées disparues
     pub urgent: u32,
 }
 
@@ -224,12 +307,17 @@ pub struct HistoryTotals {
 pub struct HistoryDay {
     /// AAAA-MM-JJ
     pub day: String,
+    /// Apparues
     pub new: u32,
+    /// La plus grave des nouvelles
     pub new_severity: String,
+    /// Disparues
     pub resolved: u32,
+    /// Décisions de suivi
     pub triaged: u32,
     /// -1 : pas de relevé ce jour-là
     pub open: i64,
+    /// Urgentes ouvertes (-1 : pas de relevé)
     pub urgent: i64,
 }
 
@@ -237,24 +325,43 @@ pub struct HistoryDay {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistoryEvent {
+    /// Moment de l'événement, RFC 3339
     pub at: String,
+    /// new, fixed, removed, gone, withdrawn ou triage
     pub kind: String,
+    /// Libellé français
     pub label: String,
+    /// Cible
     pub target_id: String,
+    /// Nom de la cible
     pub target_name: String,
+    /// Projet de la cible
     pub project: String,
+    /// Identifiant de l'avis
     pub vuln_id: String,
+    /// Paquet
     pub package: String,
+    /// Version au moment de l'événement
     pub version: String,
+    /// Version installée maintenant (fixed)
     pub to_version: String,
+    /// Sévérité
     pub severity: String,
+    /// Priorité de 0 à 100
     pub priority: u32,
+    /// urgent, haute, moyenne ou basse
     pub priority_level: String,
+    /// relevant, unlikely ou unused
     pub relevance: String,
+    /// Exploitée (KEV)
     pub kev: bool,
+    /// Apparition de la faille, RFC 3339
     pub opened_at: String,
+    /// Depuis combien d'heures la faille était là
     pub open_hours: f64,
+    /// Décision de suivi (triage)
     pub status: String,
+    /// Justification de la décision
     pub note: String,
 }
 
@@ -270,15 +377,22 @@ impl HistoryEvent {
 /// `day` : AAAA-MM-JJ, qui l'emporte sur la période).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HistoryQuery {
+    /// "", resolved, new ou triage
     pub kind: String,
+    /// 1, 7, 30 ou all
     pub period: String,
+    /// AAAA-MM-JJ, qui l'emporte sur la période
     pub day: String,
+    /// Bruit compris
     pub noise: bool,
+    /// Une seule cible
     pub target: String,
+    /// Pagination
     pub offset: u32,
 }
 
 impl HistoryQuery {
+    /// Les paramètres de `GET /api/v1/history`.
     #[must_use]
     pub fn to_query(&self) -> Vec<(&'static str, String)> {
         let mut q = Vec::new();
@@ -306,6 +420,7 @@ impl HistoryQuery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plan {
+    /// Les gestes, prêts à fusionner puis urgents d'abord
     pub actions: Vec<Action>,
     /// Actions urgentes
     pub urgent: u32,
@@ -315,37 +430,60 @@ pub struct Plan {
     pub fixable: u32,
     /// Sans correctif publié : rien à faire pour l'instant
     pub waiting: u32,
+    /// Dont exploitées en vrai
     pub waiting_exploited: u32,
     /// Actions dont une PR est prête à fusionner (en tête de `actions`)
     pub ready: u32,
 }
 
 /// Un geste et ce qu'il corrige.
+#[expect(clippy::struct_excessive_bools, reason = "miroir de la réponse JSON : chaque drapeau est un champ de l'API")]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Action {
+    /// Identifiant, pour l'ouverture de PR
     pub id: String,
     /// host, image, rebuild, dep, deps, mitigate
     pub kind: String,
+    /// Titre français
     pub title: String,
+    /// Projet concerné
     pub project: String,
+    /// Cibles touchées
     pub targets: Vec<ActionTarget>,
+    /// Écosystème du paquet
     pub ecosystem: String,
+    /// Paquet ou image
     pub package: String,
+    /// Version actuelle
     pub from: String,
+    /// Version à installer
     pub to: String,
+    /// Dépendances directes qui tirent le paquet (deps)
     pub via: Vec<String>,
+    /// Failles corrigées (30 identifiants au plus)
     pub vulns: Vec<String>,
+    /// Failles distinctes corrigées
     pub fixes: u32,
+    /// Failles de ces cibles avant le geste
     pub before: u32,
+    /// Et après
     pub after: u32,
+    /// « Jusqu'à » : selon ce que la nouvelle image embarque
     pub up_to: bool,
+    /// Failles exploitées corrigées
     pub exploited: u32,
+    /// Action urgente
     pub urgent: bool,
+    /// Priorité de ce qu'elle corrige, de 0 à 100
     pub priority: u32,
+    /// urgent, haute, moyenne ou basse
     pub priority_level: String,
+    /// Comment faire, étape par étape
     pub steps: Vec<String>,
+    /// Commande à lancer (vide quand une PR attend)
     pub command: String,
+    /// Vers Coolify ou le dépôt
     pub links: Vec<ActionLink>,
     /// Une déclaration n'a aucune PR : Argonis peut en ouvrir une (`argonis_open_pr`)
     pub can_open_pr: bool,
@@ -353,48 +491,72 @@ pub struct Action {
     pub ready_to_merge: bool,
 }
 
+/// Une cible touchée par une action.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ActionTarget {
+    /// Identifiant de la cible
     pub id: String,
+    /// Nom affiché
     pub name: String,
+    /// Machine
     pub node: String,
 }
 
+/// Un lien d'une action (Coolify, dépôt).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ActionLink {
+    /// Libellé
     pub label: String,
+    /// Adresse
     pub url: String,
 }
 
+/// `GET /api/v1/findings`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Findings {
+    /// Les constats, par priorité décroissante
     pub findings: Vec<Finding>,
 }
 
+/// `GET /api/v1/vulns/{id}` : la fiche d'une faille et ses constats.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Vuln {
+    /// Identifiant de l'avis
     pub id: String,
+    /// Résumé
     pub summary: String,
+    /// Description complète
     pub details: String,
+    /// Sévérité
     pub severity: String,
+    /// Score CVSS
     pub score: f64,
+    /// CVE
     pub cves: Vec<String>,
+    /// Publication, RFC 3339
     pub published: String,
+    /// Dernière révision, RFC 3339
     pub modified: String,
+    /// Liens de l'avis
     pub references: Vec<String>,
+    /// Les constats de cette faille
     pub findings: Vec<Finding>,
 }
 
 /// Filtre de `GET /api/v1/findings`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FindingFilter {
+    /// Une seule cible
     pub target: String,
+    /// Une seule sévérité
     pub severity: String,
+    /// Recherche libre
     pub query: String,
+    /// Seulement les corrigeables
     pub fixable_only: bool,
     /// Seulement les failles exploitées (KEV).
     pub kev_only: bool,
@@ -404,6 +566,7 @@ pub struct FindingFilter {
     pub dismissed: bool,
     /// Vide : les pertinentes seulement (le bruit est masqué) ; `noise` ou `all` pour le voir.
     pub relevance: String,
+    /// Nombre maximal (0 : défaut du serveur)
     pub limit: u32,
 }
 
@@ -443,78 +606,112 @@ impl FindingFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeviceStatus {
+    /// En attente de confirmation dans le dashboard
     Pending,
+    /// Confirmé
     Approved,
+    /// Refusé
     Rejected,
+    /// Révoqué
     Revoked,
 }
 
+/// `POST /api/v1/pair`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PairRequest {
+    /// Code d'appairage du dashboard
     pub code: String,
+    /// Nom de l'appareil
     pub device_name: String,
+    /// Clé publique age de l'appareil
     pub recipient: String,
 }
 
+/// Réponse à l'appairage.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PairResponse {
+    /// Identifiant de l'appareil
     pub device_id: String,
+    /// Code à comparer dans le dashboard
     pub verification: String,
+    /// État de l'appareil
     pub status: DeviceStatus,
 }
 
+/// `GET /api/v1/pair/{id}`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StatusResponse {
+    /// État de l'appareil
     pub status: DeviceStatus,
 }
 
+/// `POST /api/v1/challenge`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChallengeRequest {
+    /// Identifiant de l'appareil
     pub device_id: String,
 }
 
+/// Un défi chiffré pour la clé de l'appareil.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChallengeResponse {
+    /// Identifiant du défi
     pub challenge_id: String,
+    /// Défi chiffré (age, base64)
     pub ciphertext: String,
 }
 
+/// `POST /api/v1/session` : la réponse au défi.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionRequest {
+    /// Identifiant de l'appareil
     pub device_id: String,
+    /// Identifiant du défi
     pub challenge_id: String,
+    /// Défi déchiffré
     pub response: String,
 }
 
+/// Une session ouverte.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionResponse {
+    /// Jeton Bearer
     pub token: String,
+    /// Expiration, RFC 3339
     pub expires_at: String,
 }
 
+/// Corps d'une réponse d'erreur.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ApiError {
+    /// Message lisible
     pub error: String,
+    /// Code stable (voir l'API)
     pub code: String,
 }
 
 /// Date RFC 3339 en UTC, sans dépendance de calendrier.
 #[must_use]
 pub fn rfc3339(t: std::time::SystemTime) -> String {
-    let secs = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
+    let secs = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // Algorithme de Howard Hinnant (civil_from_days).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// Année, mois et jour d'un nombre de jours depuis 1970-01-01 (algorithme de Howard Hinnant).
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
+    let month = if march_month < 10 { march_month + 3 } else { march_month - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
 }
 
 #[cfg(test)]
@@ -529,7 +726,7 @@ mod tests {
         .unwrap();
         assert_eq!(s.counts.total(), 3);
         assert_eq!(s.targets[0].display_name(), "web");
-        assert!(s.nodes.is_empty());
+        assert_eq!(s.nodes, Vec::<Node>::new());
     }
 }
 
@@ -538,7 +735,9 @@ mod tests {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntrusionReport {
+    /// Une entrée par machine
     pub nodes: Vec<IntrusionNode>,
+    /// Les signaux, ouverts (et clos sur demande)
     pub signals: Vec<IntrusionSignal>,
 }
 
@@ -548,20 +747,29 @@ pub struct IntrusionReport {
 pub struct IntrusionRun {
     /// Fin du passage, RFC 3339
     pub at: String,
+    /// Durée, en millisecondes
     pub duration_ms: u64,
+    /// Le passage a abouti
     pub ok: bool,
     /// Budget de temps épuisé : les contrôles de `skipped` sont refaits au passage suivant
     pub incomplete: bool,
+    /// Fichiers lus
     pub files: u64,
+    /// Octets lus
     pub bytes: u64,
+    /// Temps processeur, en millisecondes
     pub cpu_ms: u64,
+    /// Motif d'un échec
     pub message: String,
 }
 
+/// Les contrôles d'intrusion d'une machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntrusionNode {
+    /// Machine
     pub node: String,
+    /// Le dernier passage
     pub last_run: Option<IntrusionRun>,
     /// Une référence existe
     pub baseline: bool,
@@ -571,6 +779,7 @@ pub struct IntrusionNode {
     pub pending: u32,
     /// Contrôles impossibles et leur motif : jamais « propres »
     pub unreadable: std::collections::BTreeMap<String, String>,
+    /// Contrôles refaits au passage suivant
     pub skipped: Vec<String>,
     /// Ce que valider la référence validerait : à relire avant de valider
     pub pending_entries: Vec<IntrusionEntry>,
@@ -578,12 +787,17 @@ pub struct IntrusionNode {
     pub pending_digest: String,
 }
 
+/// Un élément de la référence en attente de validation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntrusionEntry {
+    /// Contrôle (comptes, clés SSH…)
     pub check: String,
+    /// Clé stable de l'élément
     pub key: String,
+    /// Libellé
     pub title: String,
+    /// Fichier lu
     pub path: String,
 }
 
@@ -592,17 +806,30 @@ pub struct IntrusionEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntrusionSignal {
+    /// Identifiant
     pub id: i64,
+    /// Machine
     pub node: String,
+    /// Contrôle
     pub check: String,
+    /// Clé de l'élément
     pub key: String,
+    /// rule, added, modified ou removed
     pub change: String,
+    /// critique, haute, moyenne ou basse
     pub severity: String,
+    /// Libellé
     pub title: String,
+    /// Détail
     pub detail: String,
+    /// Suivi
     pub status: String,
+    /// Justification du suivi
     pub status_note: String,
+    /// Première détection, RFC 3339
     pub first_seen: String,
+    /// Dernière détection, RFC 3339
     pub last_seen: String,
+    /// Signal clos
     pub closed: bool,
 }

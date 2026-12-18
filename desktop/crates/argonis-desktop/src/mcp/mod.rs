@@ -999,7 +999,8 @@ fn demo_store() -> Result<(argonis_client::mock::MockServer, ProfileStore), Stri
     let srv = argonis_client::mock::MockServer::start("Démo Argonis").map_err(|e| e.to_string())?;
     srv.set_auto_approve(true);
     let now = argonis_client::model::rfc3339(std::time::SystemTime::now());
-    let p = argonis_client::Client::pair(&srv.pairing_link(), "démo MCP", &now).map_err(|e| e.to_string())?;
+    let p = argonis_client::Client::pair(&srv.pairing_link().map_err(|e| e.to_string())?, "démo MCP", &now)
+        .map_err(|e| e.to_string())?;
     // Un fichier par appel : plusieurs démonstrations peuvent tourner ensemble (tests)
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

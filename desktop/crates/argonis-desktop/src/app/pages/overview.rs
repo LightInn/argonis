@@ -257,7 +257,7 @@ fn atlas_card(ui: &mut egui::Ui, s: &Summary, plan: &Plan) -> Option<Go> {
     for t in &s.targets {
         let n = island_of(t);
         if let Some(i) = names.iter().position(|x| *x == n) {
-            by[i].push(t)
+            by[i].push(t);
         } else {
             names.push(n);
             by.push(vec![t]);

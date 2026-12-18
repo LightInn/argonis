@@ -225,7 +225,9 @@ impl App {
         };
         if let Some(d) = &demo {
             // En démonstration, le lien est prérempli et le faux dashboard confirme tout seul.
-            pair.link = d.pairing_link().to_link();
+            if let Ok(link) = d.pairing_link() {
+                pair.link = link.to_link();
+            }
         }
         let current = profiles
             .iter()
@@ -640,7 +642,9 @@ impl App {
                                 std::thread::sleep(Duration::from_secs(4));
                                 d2.approve(&id2);
                             });
-                            self.pair.link = d.pairing_link().to_link();
+                            if let Ok(link) = d.pairing_link() {
+                                self.pair.link = link.to_link();
+                            }
                         }
                         self.current = Some(id.clone());
                         self.go(Page::Overview);

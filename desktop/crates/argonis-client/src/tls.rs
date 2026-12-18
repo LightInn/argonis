@@ -77,15 +77,17 @@ impl ServerCertVerifier for PinnedVerifier {
 }
 
 /// Configuration TLS du client pour un principal dont on connaît l'empreinte.
-#[must_use]
-pub fn client_config(pin: &str) -> rustls::ClientConfig {
+///
+/// # Errors
+///
+/// Si le fournisseur cryptographique refuse TLS 1.3 (ce qu'aws-lc-rs ne fait pas).
+pub fn client_config(pin: &str) -> Result<rustls::ClientConfig, rustls::Error> {
     let provider = provider();
     let verifier =
         Arc::new(PinnedVerifier { pin: pin.to_ascii_lowercase(), algs: provider.signature_verification_algorithms });
-    rustls::ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .expect("TLS 1.3 pris en charge par aws-lc-rs")
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
         .dangerous() // seulement pour remplacer la vérification par autorité par l'épinglage
         .with_custom_certificate_verifier(verifier)
-        .with_no_client_auth()
+        .with_no_client_auth())
 }

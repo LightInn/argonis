@@ -29,6 +29,17 @@ type Node struct {
 	Interval     time.Duration // fréquence d'envoi annoncée
 	Revoked      bool
 	Targets      int
+	// LastPoll : dernière fois que le secondaire est venu chercher ses tâches (zéro : jamais,
+	// version ancienne ou pilotage coupé par ARGONIS_REMOTE_CONTROL=false).
+	LastPoll time.Time
+	// Task : la dernière tâche demandée à cette machine (nil : aucune).
+	Task *NodeTask
+}
+
+// Controllable dit si le secondaire se laisse piloter : il est venu chercher ses tâches
+// il y a peu (il interroge le principal chaque minute).
+func (n Node) Controllable(now time.Time) bool {
+	return n.Role == RoleSecondary && !n.Revoked && !n.LastPoll.IsZero() && now.Sub(n.LastPoll) < 3*time.Minute
 }
 
 // Silent indique qu'une machine n'a rien envoyé depuis plus de trois intervalles
@@ -150,7 +161,7 @@ func (s *Store) RevokeNode(ctx context.Context, name string) error {
 func (s *Store) Nodes(ctx context.Context) ([]Node, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT n.name, n.role, n.public_key, n.registered_at, n.last_seen, n.last_error, n.version, n.interval_s, n.revoked,
-	(SELECT COUNT(*) FROM targets t WHERE t.node = n.name AND t.present = 1)
+	(SELECT COUNT(*) FROM targets t WHERE t.node = n.name AND t.present = 1), n.last_poll
 FROM nodes n ORDER BY n.role = 'secondary', n.revoked, n.name`)
 	if err != nil {
 		return nil, err
@@ -159,16 +170,29 @@ FROM nodes n ORDER BY n.role = 'secondary', n.revoked, n.name`)
 	var out []Node
 	for rows.Next() {
 		var n Node
-		var reg, seen string
+		var reg, seen, poll string
 		var interval int64
-		if err := rows.Scan(&n.Name, &n.Role, &n.PublicKey, &reg, &seen, &n.LastError, &n.Version, &interval, &n.Revoked, &n.Targets); err != nil {
+		if err := rows.Scan(&n.Name, &n.Role, &n.PublicKey, &reg, &seen, &n.LastError, &n.Version, &interval, &n.Revoked, &n.Targets, &poll); err != nil {
 			return nil, err
 		}
-		n.RegisteredAt, n.LastSeen = ParseTime(reg), ParseTime(seen)
+		n.RegisteredAt, n.LastSeen, n.LastPoll = ParseTime(reg), ParseTime(seen), ParseTime(poll)
 		n.Interval = time.Duration(interval) * time.Second
 		out = append(out, n)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	last, err := s.lastNodeTasks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if t, ok := last[out[i].Name]; ok {
+			out[i].Task = &t
+		}
+	}
+	return out, nil
 }
 
 // CoolifyResource est une ressource Coolify mémorisée par le collecteur, pour que

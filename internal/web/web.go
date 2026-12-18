@@ -157,6 +157,8 @@ func (s *Server) routes() []route {
 		{"POST /update/check", s.requestUpdateCheck},
 		{"POST /restart", s.selfRestart},
 		{"POST /nodes/token", s.createToken},
+		{"GET /nodes", s.nodesFragment},
+		{"POST /nodes/{name}/task/{kind}", s.requestNodeTask},
 		{"GET /devices", s.devicesFragment},
 		{"POST /devices/pair", s.pairDevice},
 		{"POST /devices/pair/close", s.closePair},
@@ -782,15 +784,50 @@ var funcs = template.FuncMap{
 		}
 		return ago(t)
 	},
-	"dur":        dur,
-	"days":       days,
-	"dayLabel":   dayLabel,
-	"count":      count,
-	"today":      func() string { return time.Now().Format(time.DateOnly) },
-	"periods":    func() []historyPeriod { return historyPeriods },
-	"since":      scanDuration,
-	"isNew":      func(t, now time.Time) bool { return !t.IsZero() && now.Sub(t) < 24*time.Hour },
-	"silent":     func(n store.Node, now time.Time) bool { return n.Silent(now) },
+	"dur":          dur,
+	"days":         days,
+	"dayLabel":     dayLabel,
+	"count":        count,
+	"today":        func() string { return time.Now().Format(time.DateOnly) },
+	"periods":      func() []historyPeriod { return historyPeriods },
+	"since":        scanDuration,
+	"isNew":        func(t, now time.Time) bool { return !t.IsZero() && now.Sub(t) < 24*time.Hour },
+	"silent":       func(n store.Node, now time.Time) bool { return n.Silent(now) },
+	"controllable": func(n store.Node, now time.Time) bool { return n.Controllable(now) },
+	"taskKinds":    func() []string { return store.TaskKinds },
+	"anyTask": func(ns []store.Node) bool {
+		for _, n := range ns {
+			if n.Task != nil && n.Task.Active() {
+				return true
+			}
+		}
+		return false
+	},
+	"taskLabel": func(kind string) string {
+		switch kind {
+		case store.TaskScan:
+			return "Scanner"
+		case store.TaskRestart:
+			return "Redémarrer"
+		case store.TaskUpdate:
+			return "Mettre à jour"
+		}
+		return kind
+	},
+	"taskState": func(t store.NodeTask) string {
+		what := map[string]string{store.TaskScan: "Inventaire", store.TaskRestart: "Redémarrage", store.TaskUpdate: "Mise à jour"}[t.Kind]
+		switch t.Status {
+		case store.TaskPending:
+			return what + " demandé, en attente du secondaire (moins d'une minute)"
+		case store.TaskRunning:
+			return what + " en cours"
+		case store.TaskOK:
+			return what + " : " + t.Message
+		case store.TaskExpired:
+			return what + " abandonné : " + t.Message
+		}
+		return what + " en échec : " + t.Message
+	},
 	"hasPrefix":  strings.HasPrefix,
 	"join":       strings.Join,
 	"pathEsc":    url.PathEscape,

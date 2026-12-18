@@ -185,3 +185,53 @@ func TestReportErrorKeepsNodeSilent(t *testing.T) {
 		t.Fatalf("404 doit être ignoré : %v", err)
 	}
 }
+
+// Une tâche demandée depuis le dashboard est remise au secondaire, exécutée, et son
+// issue revient au principal.
+func TestTasksFromPrimary(t *testing.T) {
+	ctx := context.Background()
+	p := startPrimary(t)
+	var hostScans atomic.Int32
+	a := newAgent(t, p, 2, &hostScans, npm)
+	restarted := 0
+	a.Restart = func(context.Context) error { restarted++; return nil }
+	a.Update = func(context.Context) error { return errors.New("systemd-run absent") }
+
+	run := func(kind string) store.NodeTask {
+		t.Helper()
+		if _, err := p.st.RequestNodeTask(ctx, "vps2", kind); err != nil {
+			t.Fatal(err)
+		}
+		task, err := p.client.Poll(ctx, "test")
+		if err != nil || task == nil || task.Kind != kind {
+			t.Fatalf("tâche %s non remise : %+v %v", kind, task, err)
+		}
+		a.do(ctx, *task)
+		nodes, _ := p.st.Nodes(ctx)
+		return *nodes[0].Task
+	}
+	if got := run(store.TaskScan); got.Status != store.TaskOK || p.reports.Load() == 0 {
+		t.Fatalf("scan : %+v, %d envois", got, p.reports.Load())
+	}
+	if got := run(store.TaskRestart); got.Status != store.TaskOK || restarted != 1 {
+		t.Fatalf("redémarrage : %+v (%d)", got, restarted)
+	}
+	if got := run(store.TaskUpdate); got.Status != store.TaskError || !strings.Contains(got.Message, "systemd-run absent") {
+		t.Fatalf("l'échec du lancement doit remonter : %+v", got)
+	}
+	if task, err := p.client.Poll(ctx, "test"); err != nil || task != nil {
+		t.Fatalf("plus rien à faire : %+v %v", task, err)
+	}
+	nodes, _ := p.st.Nodes(ctx)
+	if !nodes[0].Controllable(time.Now()) {
+		t.Fatal("le secondaire vient de passer : il doit être pilotable")
+	}
+
+	// Un principal plus ancien ne pilote pas : le secondaire le sait et n'insiste pas.
+	old := httptest.NewTLSServer(http.NotFoundHandler())
+	defer old.Close()
+	c := link.NewClient(old.URL, link.Fingerprint(old.Certificate().Raw), "vps2", p.client.Key)
+	if _, err := c.Poll(ctx, "test"); !errors.Is(err, link.ErrNoTasks) {
+		t.Fatalf("404 : %v", err)
+	}
+}

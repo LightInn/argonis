@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -52,6 +53,30 @@ type StatusRequest struct {
 	Version string `json:"version"`
 }
 
+// TasksRequest : le secondaire vient chercher ses tâches (chaque minute).
+type TasksRequest struct {
+	Version string `json:"version"`
+}
+
+// Task est une tâche de la liste fermée (store.TaskKinds) : jamais une commande libre.
+type Task struct {
+	ID   int64  `json:"id"`
+	Kind string `json:"kind"`
+}
+
+// TasksResponse donne au plus une tâche à faire.
+type TasksResponse struct {
+	Task           *Task  `json:"task,omitempty"`
+	PrimaryVersion string `json:"primary_version,omitempty"`
+}
+
+// TaskDoneRequest rapporte l'issue d'une tâche.
+type TaskDoneRequest struct {
+	ID      int64  `json:"id"`
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+}
+
 // MissingRequest demande quelles images analyser.
 type MissingRequest struct {
 	ImageIDs []string `json:"image_ids"`
@@ -69,6 +94,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/images/missing", s.signed(s.missing))
 	mux.HandleFunc("POST /v1/report", s.signed(s.report))
 	mux.HandleFunc("POST /v1/status", s.signed(s.status))
+	mux.HandleFunc("POST /v1/tasks", s.signed(s.tasks))
+	mux.HandleFunc("POST /v1/tasks/done", s.signed(s.taskDone))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	return mux
 }
@@ -219,5 +246,45 @@ func (s *Server) status(ctx context.Context, w http.ResponseWriter, node string,
 		return
 	}
 	slog.Warn("un secondaire signale un échec", "machine", node, "erreur", req.Error)
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
+// tasks remet au secondaire sa prochaine tâche, demandée depuis le dashboard.
+func (s *Server) tasks(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
+	var req TasksRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		httpError(w, http.StatusBadRequest, "requête illisible")
+		return
+	}
+	t, ok, err := s.Store.TakeNodeTask(ctx, node)
+	if err != nil {
+		slog.Error("tâches d'un secondaire", "machine", node, "erreur", err)
+		httpError(w, http.StatusInternalServerError, "erreur interne")
+		return
+	}
+	resp := TasksResponse{PrimaryVersion: s.Version}
+	if ok {
+		resp.Task = &Task{ID: t.ID, Kind: t.Kind}
+		slog.Info("tâche remise à un secondaire", "machine", node, "tâche", t.Kind)
+	}
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// taskDone enregistre l'issue d'une tâche.
+func (s *Server) taskDone(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
+	var req TaskDoneRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		httpError(w, http.StatusBadRequest, "requête illisible")
+		return
+	}
+	err := s.Store.FinishNodeTask(ctx, node, req.ID, req.OK, req.Message)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpError(w, http.StatusNotFound, "tâche inconnue")
+		return
+	}
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "erreur interne")
+		return
+	}
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }

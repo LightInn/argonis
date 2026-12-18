@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPairPanelSurvivesPolling(t *testing.T) {
@@ -97,5 +98,39 @@ func TestRestartRequest(t *testing.T) {
 	_, _, hdr := get(t, s.Handler(), "GET", "/update?was=restart", nil)
 	if hdr.Get("HX-Refresh") != "true" {
 		t.Fatal("la page doit se recharger après le redémarrage")
+	}
+}
+
+// Les boutons d'un secondaire déposent une tâche de la liste fermée, et rien d'autre.
+func TestNodeTaskButtons(t *testing.T) {
+	st := seed(t)
+	ctx := context.Background()
+	secret, _, _ := st.CreateJoinToken(ctx, time.Hour)
+	if err := st.JoinNode(ctx, secret, "vps2", "clé", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := New(st, "", "0.2.0")
+	h := s.Handler()
+	_, body, _ := get(t, h, "GET", "/nodes", nil)
+	if !strings.Contains(body, "pilotage indisponible") {
+		t.Fatalf("un secondaire jamais passé n'est pas pilotable:\n%s", body)
+	}
+	if _, _, err := st.TakeNodeTask(ctx, "vps2"); err != nil { // le secondaire passe
+		t.Fatal(err)
+	}
+	_, body, _ = get(t, h, "GET", "/nodes", nil)
+	if !strings.Contains(body, `hx-post="/nodes/vps2/task/restart"`) {
+		t.Fatalf("boutons absents:\n%s", body)
+	}
+	if c, _, _ := get(t, h, "POST", "/nodes/vps2/task/scan", nil); c != 403 {
+		t.Fatalf("POST sans htmx accepté: %d", c)
+	}
+	hx := map[string]string{"HX-Request": "true"}
+	if c, _, _ := get(t, h, "POST", "/nodes/vps2/task/shell", hx); c != 400 {
+		t.Fatalf("tâche hors liste acceptée: %d", c)
+	}
+	c, body, _ := get(t, h, "POST", "/nodes/vps2/task/scan", hx)
+	if c != 200 || !strings.Contains(body, "en attente du secondaire") || !strings.Contains(body, `hx-get="/nodes"`) {
+		t.Fatalf("demande %d:\n%s", c, body)
 	}
 }

@@ -113,6 +113,17 @@ CREATE TABLE IF NOT EXISTS nodes (
 	interval_s INTEGER NOT NULL DEFAULT 0,
 	revoked INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS node_tasks (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	node TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	requested_at TEXT NOT NULL,
+	taken_at TEXT NOT NULL DEFAULT '',
+	done_at TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	message TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS node_tasks_node ON node_tasks(node, id);
 CREATE TABLE IF NOT EXISTS join_tokens (
 	hash TEXT PRIMARY KEY,
 	created_at TEXT NOT NULL,
@@ -228,6 +239,7 @@ var columnMigrations = []columnMigration{
 	addColumn("bumps", "namespace", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("targets", "kernel_pkgs", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("targets", "reboot_required", `INTEGER NOT NULL DEFAULT 0`),
+	addColumn("nodes", "last_poll", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

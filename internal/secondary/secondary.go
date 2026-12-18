@@ -4,6 +4,7 @@ package secondary
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/update"
 )
 
@@ -59,6 +61,14 @@ type Agent struct {
 	Interval time.Duration
 	// ImageBatch : images analysées puis envoyées par envoi (0 : ImageBatch).
 	ImageBatch int
+
+	// RemoteControl : venir chercher les tâches demandées depuis le dashboard du principal
+	// (scanner, redémarrer, mettre à jour). ARGONIS_REMOTE_CONTROL=false le coupe.
+	RemoteControl bool
+	PollEvery     time.Duration // 0 : PollEvery
+	// Restart et Update lancent le redémarrage du service et la mise à jour vers la
+	// dernière release officielle (nil : tâche refusée).
+	Restart, Update func(ctx context.Context) error
 
 	// Follow lance la mise à jour de cette machine quand le principal tourne sur une
 	// version plus récente (nil : ne rien faire).
@@ -164,21 +174,46 @@ func onceHost(scan func(ctx context.Context, root string) ([]inventory.Package, 
 	}
 }
 
+// PollEvery est la fréquence à laquelle le secondaire vient chercher ses tâches.
+const PollEvery = time.Minute
+
 // Loop envoie un inventaire au démarrage puis à chaque intervalle ; en cas d'échec,
-// nouvel essai au bout de 5 minutes.
+// nouvel essai au bout de 5 minutes. Entre deux, si le pilotage est actif, il vient
+// chercher chaque minute les tâches demandées depuis le dashboard du principal.
 func (a *Agent) Loop(ctx context.Context) error {
+	poll := a.PollEvery
+	if poll <= 0 {
+		poll = PollEvery
+	}
+	polling := a.RemoteControl
+	var next time.Time // prochain inventaire dû (zéro : tout de suite)
 	for {
-		wait := a.Interval
-		if err := a.RunOnce(ctx); err != nil {
-			if ctx.Err() != nil {
-				return nil
+		if !time.Now().Before(next) {
+			next = time.Now().Add(a.round(ctx))
+		}
+		if stopped(ctx) {
+			return nil
+		}
+		if polling {
+			t, err := a.Client.Poll(ctx, a.Version)
+			switch {
+			case errors.Is(err, link.ErrNoTasks):
+				slog.Info("pilotage indisponible : " + err.Error())
+				polling = false
+			case err != nil:
+				if stopped(ctx) {
+					return nil
+				}
+				slog.Debug("tâches du principal", "erreur", err)
+			case t != nil:
+				if a.do(ctx, *t) {
+					next = time.Now().Add(a.Interval)
+				}
 			}
-			slog.Error("envoi au principal", "erreur", err)
-			// Le principal saura pourquoi cette machine se tait (s'il est joignable).
-			if rerr := a.Client.ReportError(ctx, a.Version, err); rerr != nil {
-				slog.Warn("échec non signalé au principal", "erreur", rerr)
-			}
-			wait = min(a.Interval, 5*time.Minute)
+		}
+		wait := time.Until(next)
+		if polling && wait > poll {
+			wait = poll
 		}
 		select {
 		case <-ctx.Done():
@@ -187,3 +222,68 @@ func (a *Agent) Loop(ctx context.Context) error {
 		}
 	}
 }
+
+// round fait un tour d'inventaire et renvoie l'attente avant le suivant.
+func (a *Agent) round(ctx context.Context) time.Duration {
+	err := a.RunOnce(ctx)
+	if err == nil || ctx.Err() != nil {
+		return a.Interval
+	}
+	a.reportError(ctx, err)
+	return min(a.Interval, 5*time.Minute)
+}
+
+func (a *Agent) reportError(ctx context.Context, err error) {
+	slog.Error("envoi au principal", "erreur", err)
+	// Le principal saura pourquoi cette machine se tait (s'il est joignable).
+	if rerr := a.Client.ReportError(ctx, a.Version, err); rerr != nil {
+		slog.Warn("échec non signalé au principal", "erreur", rerr)
+	}
+}
+
+// do exécute une tâche de la liste fermée et en rapporte l'issue. Il renvoie vrai si un
+// inventaire vient d'être envoyé.
+func (a *Agent) do(ctx context.Context, t link.Task) (inventoried bool) {
+	slog.Info("tâche demandée par le principal", "tâche", t.Kind)
+	done := func(ok bool, msg string) {
+		if err := a.Client.Done(context.WithoutCancel(ctx), t.ID, ok, msg); err != nil {
+			slog.Warn("issue de la tâche non rapportée", "tâche", t.Kind, "erreur", err)
+		}
+	}
+	// Redémarrage et mise à jour emportent ce processus : l'issue est rapportée avant,
+	// la réussite se lit ensuite dans la version et le dernier inventaire de la machine.
+	launch := func(f func(context.Context) error, what string) {
+		if f == nil {
+			done(false, what+" impossible sur cette machine (service non géré par systemd)")
+			return
+		}
+		done(true, what+" lancé(e) depuis "+a.Version)
+		if err := f(ctx); err != nil {
+			slog.Error(what, "erreur", err)
+			done(false, what+" : "+err.Error())
+		}
+	}
+	switch t.Kind {
+	case store.TaskScan:
+		start := time.Now()
+		if err := a.RunOnce(ctx); err != nil {
+			if ctx.Err() == nil {
+				a.reportError(ctx, err)
+			}
+			done(false, err.Error())
+			return false
+		}
+		done(true, "inventaire envoyé en "+time.Since(start).Round(time.Second).String())
+		return true
+	case store.TaskRestart:
+		launch(a.Restart, "redémarrage")
+	case store.TaskUpdate:
+		launch(a.Update, "mise à jour")
+	default:
+		done(false, "tâche inconnue de cette version ("+a.Version+") : "+t.Kind)
+	}
+	return false
+}
+
+// stopped dit si le service s'arrête : une fin demandée, pas une erreur.
+func stopped(ctx context.Context) bool { return ctx.Err() != nil }

@@ -703,7 +703,11 @@ func runSecondary(ctx context.Context, args []string) error {
 		if !strings.EqualFold(strings.TrimSpace(os.Getenv("ARGONIS_FOLLOW_PRIMARY")), "false") {
 			a.Follow = startUpdate
 		}
-		slog.Info("secondaire démarré", "version", version, "machine", cfg.NodeName, "principal", cfg.PrimaryURL, "intervalle", cfg.ScanInterval)
+		// Pilotage depuis le principal : liste fermée de tâches, venues chercher chaque minute.
+		a.RemoteControl = !strings.EqualFold(strings.TrimSpace(os.Getenv("ARGONIS_REMOTE_CONTROL")), "false")
+		a.Restart, a.Update = startRestart, startUpdate
+		slog.Info("secondaire démarré", "version", version, "machine", cfg.NodeName, "principal", cfg.PrimaryURL, "intervalle", cfg.ScanInterval,
+			"pilotage", a.RemoteControl)
 		return a.Loop(ctx)
 	case "status":
 		return secondaryStatus(ctx, cfg)

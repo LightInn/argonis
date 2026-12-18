@@ -302,6 +302,8 @@ progress.indeterminate::-webkit-progress-bar { background: var(--track); }
 
 /* Appairage, commandes */
 .join { margin-top: 12px; padding: 18px 22px; }
+.node-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.node-actions .btn:disabled { opacity: .45; cursor: default; }
 .cmd { white-space: pre-wrap; word-break: break-all; font: 12.5px/19px var(--mono); color: var(--t2); background: var(--s1);
   padding: 12px 14px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); user-select: all; margin: 10px 0 0; overflow-x: auto; }
 .cmd code { font: 12.5px/19px var(--mono); color: var(--tx); }

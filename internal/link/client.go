@@ -92,6 +92,33 @@ func (c *Client) ReportError(ctx context.Context, version string, failure error)
 	return err
 }
 
+// ErrNoTasks : le principal, plus ancien, ne sait pas piloter ses secondaires.
+var ErrNoTasks = errors.New("le principal ne pilote pas ses secondaires (version ancienne)")
+
+// Poll vient chercher la prochaine tâche demandée par le principal (nil : rien à faire).
+func (c *Client) Poll(ctx context.Context, version string) (*Task, error) {
+	b, _ := json.Marshal(TasksRequest{Version: version})
+	var resp TasksResponse
+	err := c.signed(ctx, "/v1/tasks", b, false, &resp)
+	var he *HTTPError
+	if errors.As(err, &he) && he.Code == http.StatusNotFound {
+		return nil, ErrNoTasks
+	}
+	if err != nil {
+		return nil, err
+	}
+	if resp.PrimaryVersion != "" {
+		c.PrimaryVersion = resp.PrimaryVersion
+	}
+	return resp.Task, nil
+}
+
+// Done rapporte l'issue d'une tâche.
+func (c *Client) Done(ctx context.Context, id int64, ok bool, msg string) error {
+	b, _ := json.Marshal(TaskDoneRequest{ID: id, OK: ok, Message: msg})
+	return c.signed(ctx, "/v1/tasks/done", b, false, nil)
+}
+
 // Healthz vérifie que le principal répond, avec le bon certificat.
 func (c *Client) Healthz(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/healthz", http.NoBody)

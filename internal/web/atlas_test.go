@@ -20,7 +20,7 @@ func TestAtlasRoutes(t *testing.T) {
 	if code != 200 || json.Unmarshal([]byte(body), &sc) != nil {
 		t.Fatalf("scène %d : %s", code, body)
 	}
-	for _, k := range []string{"critical", "running", "fog", "alerts"} {
+	for _, k := range []string{"critical", "urgent", "running", "fog", "alerts"} {
 		if _, ok := sc[k]; !ok {
 			t.Errorf("scène sans %q : %s", k, body)
 		}

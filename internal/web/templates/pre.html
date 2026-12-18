@@ -8,7 +8,7 @@
   <p class="hero-sub">{{if $s.Running}}Une analyse est en cours. {{end}}{{range $s.Silent}}{{.Name}} est muette depuis {{.Days}} j. {{end}}{{.Overview.Relevant.Total}} failles pertinentes sur {{len .Overview.Targets}} cibles.</p>
 <div class="grammar lively" aria-label="Ce que dit le pré">
   <div class="t-blue"><i></i><b>Le ciel</b><span>l'heure qu'il est, de 18 h 30 à 6 h 30</span></div>
-  <div class="t-lan{{if not $s.Critical}} off{{end}}"><i></i><b>{{if $s.Critical}}{{$s.Critical}} {{plural $s.Critical "lanterne" "lanternes"}}{{else}}Aucune lanterne{{end}}</b><span>une par faille critique ouverte{{if gt $s.Critical 24}} (24 au plus){{end}}</span></div>
+  <div class="t-lan{{if not $s.Urgent}} off{{end}}"><i></i><b>{{if $s.Urgent}}{{$s.Urgent}} {{plural $s.Urgent "lanterne" "lanternes"}}{{else}}Aucune lanterne{{end}}</b><span>une par geste urgent à faire, éteinte quand il est fait{{if gt $s.Urgent 12}} (12 au plus){{end}}</span></div>
   <div class="t-basse{{if not $s.Running}} off{{end}}"><i></i><b>{{if $s.Running}}Des lucioles{{else}}Pas de lucioles{{end}}</b><span>une collecte est en cours</span></div>
   <div class="t-haute{{if not $s.Fog}} off{{end}}"><i></i><b>{{if $s.Fog}}La brume, {{$s.Fog}} j{{else}}Pas de brume{{end}}</b><span>un serveur est muet ; elle monte avec les jours de silence</span></div>
   <div class="t-moy{{if not $s.LastFix}} off{{end}}"><i></i><b>L'étoile filante</b><span>une faille vient d'être éteinte</span></div>

@@ -34,10 +34,10 @@
   {{if eq .Tab "historique"}}<a class="d-only" href="/historique" aria-current="page">{{template "icon" "historique"}}<span>Historique</span></a>
   {{else if eq .Tab "veille"}}<a class="d-only" href="/veille" aria-current="page">{{template "icon" "veille"}}<span>Veille</span></a>
   {{else if eq .Tab "bumps"}}<a class="d-only" href="/bumps" aria-current="page">{{template "icon" "versions"}}<span>Versions</span></a>
-  {{else if eq .Tab "intrusions"}}<a class="d-only" href="/intrusions" aria-current="page">{{template "icon" "intrusions"}}<span>Intrusions</span></a>
-  {{else if eq .Tab "settings"}}<a class="d-only" href="/parametres" aria-current="page">{{template "icon" "settings"}}<span>Réglages</span></a>{{end}}
+  {{else if eq .Tab "intrusions"}}<a class="d-only" href="/intrusions" aria-current="page">{{template "icon" "intrusions"}}<span>Intrusions</span></a>{{end}}
   <a class="m-only" href="/parametres"{{if eq .Tab "settings"}} aria-current="page"{{end}}>{{template "icon" "settings"}}<span>Réglages</span></a>
   <span class="sep" aria-hidden="true"></span>
+  <a class="d-only icon-only" href="/parametres" aria-label="Réglages" title="Réglages"{{if eq .Tab "settings"}} aria-current="page"{{end}}>{{template "icon" "settings"}}</a>
   <button type="button" class="d-only" data-palette aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Tout Argonis : pages, cibles, failles, commandes">{{template "icon" "search"}}<span class="kbd">⌘K</span></button>
   <button type="button" class="d-only" data-alerts aria-haspopup="dialog" aria-label="Alertes">{{template "icon" "alerts"}}<span>Alertes</span><i class="badge" hidden></i></button>
 </nav>{{end}}

@@ -68,8 +68,8 @@ p { margin: 8px 0; }
 .cap, h3, .eyebrow { font: 400 11px/16px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--t3); }
 h3 { margin: 24px 0 8px; }
 
-/* ---- Le pré : décor muet derrière le haut de page. Ce qu'il dit est aussi écrit dans la page. */
-.scene { position: absolute; inset: 0 0 auto 0; height: 440px; overflow: hidden; z-index: 0; pointer-events: none; }
+/* ---- Le pré : décor muet, fixe, derrière tout l'écran. Ce qu'il dit est aussi écrit dans la page. */
+.scene { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none; }
 .scene canvas { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
 .scene .sc-clouds, .scene .sc-fog { animation: drift 300s steps(1280) infinite; }
 .scene .sc-fog { animation-duration: 600s; }
@@ -79,7 +79,6 @@ h3 { margin: 24px 0 8px; }
 @keyframes flicker { 0%, 55% { visibility: visible; } 56%, 100% { visibility: hidden; } }
 .scene .sc-fly { position: absolute; width: 2px; height: 2px; background: #C9D97A; animation: float 5s steps(10) infinite alternate; }
 @keyframes float { 0% { transform: translate(0, 0); } 50% { transform: translate(4px, -5px); } 100% { transform: translate(-3px, 5px); } }
-.scene::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--bg); }
 [data-theme="light"] .scene { display: none; }
 @media (prefers-reduced-motion: reduce) { .scene * { animation: none !important; } }
 [data-still="1"] .scene * { animation: none !important; }
@@ -483,6 +482,7 @@ tbody tr.day-row:hover th { background: var(--s1); }
 [data-theme="light"] .dock a:hover, [data-theme="light"] .dock button:hover { background: rgba(18, 21, 28, .06); }
 .dock a[aria-current="page"] { background: var(--dock-on); color: var(--on-dock-on); font-weight: 600; }
 .dock .logo { padding: 0 12px; }
+.dock .icon-only { padding: 0 14px; }
 .dock .logo svg { width: 20px; height: 20px; }
 .dock .sep { width: 1px; height: 28px; background: var(--dock-sep); margin: 0 6px; flex: none; }
 .dock .kbd { font: 400 12px/1 var(--mono); color: var(--t2); }
@@ -544,7 +544,6 @@ dialog::backdrop { background: var(--veil); }
 
 /* ---- Le pré en plein écran (écran de veille) */
 body.pre-page { overflow: hidden; }
-body.pre-page .scene { position: fixed; inset: 0; height: 100vh; }
 body.pre-page main { max-width: none; padding: 0; position: fixed; inset: 0; pointer-events: none; }
 .pre { position: absolute; left: 56px; top: 48px; right: 56px; display: flex; flex-direction: column; gap: 14px; pointer-events: auto; }
 .pre .clock { font: 500 96px/1 var(--mono); letter-spacing: -.04em; color: var(--tx); }
@@ -561,7 +560,6 @@ body.pre-page main { max-width: none; padding: 0; position: fixed; inset: 0; poi
 /* ---- Mobile : la même matière, une autre composition */
 @media (max-width: 760px) {
   main { padding: 0 20px 112px; }
-  .scene { height: 300px; }
   .hero { min-height: 200px; padding: 24px 0 0; margin-bottom: 96px; grid-template-columns: 1fr; }
   .hero h1 { font-size: 32px; letter-spacing: -.025em; margin-top: 36px; }
   .hero h1.mono { font-size: 28px; }

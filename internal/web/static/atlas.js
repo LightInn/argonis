@@ -363,42 +363,58 @@
     });
     var H = y + rowH + 4;
     var s = surface(canvas, W, H);
-    paintOwner(s, metaSquares(s.W, s.H, rects, { k: 24, close: 12, blend: 9 }), rects);
+    paintOwner(s, metaSquares(s.W, s.H, rects, { k: 18, close: 9, blend: 10, soft: true }), rects);
     s.after = function (ctx) { labels.forEach(function (l) { label(ctx, l.text, l.x, l.y, { max: l.max, c: l.hot ? "tx" : "t3" }); }); };
     appear(s);
     hits(canvas, list);
   };
 
   // Anneau carré : les parts suivent le périmètre d'un carré depuis le coin haut-gauche,
-  // de la plus grave à la moins grave, dans le sens horaire.
+  // de la plus grave à la moins grave, dans le sens horaire. Chaque pixel de l'anneau prend
+  // sa position sur le périmètre (les coins sont partagés en diagonale : aucune part ne
+  // déborde sur sa voisine) ; là où deux gravités se touchent, la trame Atkinson les mélange
+  // sur blend pixels, comme les barres fusionnées.
   K.ring = function (canvas, data) {
-    var size = Math.min(data.size || 168, widthOf(canvas, 120)), th = data.thick || 14, gap = 3;
+    var size = Math.min(data.size || 168, widthOf(canvas, 120)), th = data.thick || 14;
     var s = surface(canvas, size, size);
     var parts = (data.parts || []).filter(function (p) { return p.v > 0; });
     var total = parts.reduce(function (a, p) { return a + p.v; }, 0);
-    var side = size - th, P = 4 * side;
-    // un point du périmètre (milieu du trait) → rectangle épais
-    function seg(a, b, c) {
-      // côtés : haut (0..side), droite, bas, gauche
-      for (var k = 0; k < 4; k++) {
-        var s0 = k * side, s1 = s0 + side, lo = Math.max(a, s0), hi = Math.min(b, s1);
-        if (hi <= lo) continue;
-        var u0 = lo - s0, u1 = hi - s0;
-        if (k === 0) s.rect(u0, 0, u1 - u0 + th, th, c);
-        else if (k === 1) s.rect(side, u0, th, u1 - u0 + th, c);
-        else if (k === 2) s.rect(side - u1, side, u1 - u0 + th, th, c);
-        else s.rect(0, side - u1, th, u1 - u0 + th, c);
-      }
+    var side = size - th, P = 4 * side, h = th / 2;
+    // position (0..P) d'un pixel de l'anneau sur la ligne médiane, -1 hors de l'anneau
+    function along(x, y) {
+      var px = x + 0.5, py = y + 0.5;
+      if (px > th && px < size - th && py > th && py < size - th) return -1;
+      var cx = Math.min(Math.max(px - h, 0), side), cy = Math.min(Math.max(py - h, 0), side);
+      var dT = py, dR = size - px, dB = size - py, dL = px, m = Math.min(dT, dR, dB, dL);
+      if (m === dT && dL > dT) return cx;
+      if (m === dR) return side + cy;
+      if (m === dB) return 2 * side + (side - cx);
+      if (m === dL) return 3 * side + (side - cy);
+      return cx;
     }
-    if (!total) seg(0, P, tok("track"));
-    else {
-      var a = 0;
-      parts.forEach(function (p) {
-        var b = a + p.v / total * P;
-        if (b - a > gap + 1) seg(a + gap / 2, b - gap / 2, sevColor(p.c));
-        else seg(a, b, sevColor(p.c));
-        a = b;
+    if (!total) {
+      for (var y = 0; y < size; y++) for (var x = 0; x < size; x++) if (along(x, y) >= 0) s.px(x, y, tok("track"));
+    } else {
+      // bornes des parts et largeur de chaque passage (jamais plus du tiers de la plus petite)
+      var ends = [], a = 0;
+      parts.forEach(function (p) { a += p.v / total * P; ends.push(a); });
+      var blend = data.blend || 18, cols = parts.map(function (p) { return sevColor(p.c); });
+      var widths = ends.slice(0, -1).map(function (e, i) {
+        var lenA = e - (i ? ends[i - 1] : 0), lenB = ends[i + 1] - e;
+        return Math.max(2, Math.min(blend, lenA / 3 * 2, lenB / 3 * 2));
       });
+      // niveau continu : i à l'intérieur de la part i, rampe linéaire autour de chaque borne
+      var L = atkLevels(size, size, function (x, y) {
+        var t = along(x, y);
+        if (t < 0) return -1;
+        var i = 0;
+        while (i < ends.length - 1 && t >= ends[i]) i++;
+        var lv = i;
+        if (i < widths.length && t > ends[i] - widths[i] / 2) lv = i + 0.5 + (t - ends[i]) / widths[i];
+        else if (i > 0 && t < ends[i - 1] + widths[i - 1] / 2) lv = i - 0.5 + (t - ends[i - 1]) / widths[i - 1];
+        return parts.length > 1 ? lv / (parts.length - 1) : 0;
+      }, Math.max(parts.length - 1, 1));
+      for (var j = 0; j < L.length; j++) if (L[j] !== 255) s.px(j % size, Math.floor(j / size), cols[Math.min(L[j], cols.length - 1)]);
     }
     s.after = function (ctx) {
       label(ctx, data.center || String(total), size / 2, size / 2 - 6, { size: 34, c: "tx", align: "center", base: "alphabetic" });
@@ -705,7 +721,7 @@
   };
 
   // ---------------------------------------------------------------- le pré de nuit
-  // Grammaire : le ciel dit l'heure, chaque lanterne une faille critique ouverte, les lucioles
+  // Grammaire : le ciel dit l'heure, chaque lanterne un geste urgent à faire, les lucioles
   // une collecte en cours, la brume un serveur muet (elle monte avec les jours de silence),
   // l'étoile filante une faille qui vient d'être éteinte. Rien n'est allumé sans état réel.
   var PAL = {
@@ -786,17 +802,23 @@
     cl.canvas.style.setProperty("--tile", TILE + "px");
 
     // crêtes : du plus loin au plus proche, corps, ombre, liseré
-    var rd = layer("sc-ridges");
+    var rd = layer("sc-ridges"), near = mix(pal.hills[2], pal.hills[1], 0.6);
     for (var ri = 0; ri < 3; ri++) {
-      var body = ri === 2 ? pal.hills[2] : at(pal.hills[ri]);
+      var body = ri === 2 ? near : at(pal.hills[ri]);
       var shade = mix(body, [0, 0, 0, 255], 0.18), rim = ri === 2 ? mix(body, pal.rim, 0.35) : at(mix(pal.hills[ri], pal.rim, 0.55));
       for (var x = 0; x < W; x++) {
         var top = ridgeTop(ri, x, H, seed, RS);
         rd.rect(x, top, 1, H - top, body);
-        if (ri < 2) rd.rect(x, top + Math.round(H * 0.05), 1, Math.round(H * 0.02), shade);
+        if (ri < 2) rd.rect(x, top + Math.round((RS[ri + 1][0] - RS[ri][0]) * H * 0.55), 1, Math.max(2, Math.round((RS[ri + 1][0] - RS[ri][0]) * H * 0.2)), shade);
         rd.px(x, top, rim);
       }
     }
+    // sous la crête la plus proche, le pré descend jusqu'en bas de la fenêtre : bandes en
+    // aplat, de la couleur de la crête vers la nuit
+    var low = 0;
+    for (x = 0; x < W; x++) low = Math.max(low, ridgeTop(2, x, H, seed, RS));
+    var groundY = low + Math.round(H * 0.06);
+    if (groundY < H - 40) bands(rd, 0, groundY, W, H - groundY, [near, mix(near, hex("#05070D"), 0.6), hex("#05070D")], 10);
     rd.flush();
 
     // brume : une traînée par jour de silence (jusqu'à sept), plus haute avec les jours
@@ -812,8 +834,8 @@
       fg.canvas.style.setProperty("--tile", TILE + "px");
     }
 
-    // lanternes : une par faille critique ouverte, posées sur la crête du milieu
-    var n = Math.min(st.critical || 0, 24);
+    // lanternes : une par geste urgent du plan d'action (12 au plus), posées sur la crête du milieu
+    var n = Math.min(st.urgent || 0, 12);
     if (n > 0) {
       var lA = layer("sc-lan sc-lan-a"), lB = layer("sc-lan sc-lan-b"), lan = tok("lan"), glow = mix(lan, pal.sky[2], 0.35);
       for (i = 0; i < n; i++) {
@@ -882,10 +904,12 @@
     });
   }
   function onTheme() { tokenCache = {}; if (shown) shown = new WeakSet(); renderAll(); }
-  var t = null, lastW = window.innerWidth;
+  var t = null, lastW = window.innerWidth, lastH = window.innerHeight;
   function soon() {
-    if (window.innerWidth === lastW) return;
-    lastW = window.innerWidth;
+    // la hauteur seule ne compte que pour le pré, et seulement si elle change franchement
+    // (la barre d'adresse d'un mobile qui se replie ne redessine rien)
+    if (window.innerWidth === lastW && Math.abs(window.innerHeight - lastH) < 80) return;
+    lastW = window.innerWidth; lastH = window.innerHeight;
     clearTimeout(t); t = setTimeout(function () { renderAll(); document.dispatchEvent(new Event("argonis:resize")); }, 160);
   }
   window.addEventListener("resize", soon);

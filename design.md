@@ -209,14 +209,14 @@ function bands({ w, h, stops, n = 12, ease = t => t }) {
 
 ## Fonds et paysages en pixel art
 
-Le fond est un pré de nuit en vrai pixel art : des aplats, des marches d’un pixel, aucune trame sauf le halo des lanternes. Il est atténué de 28 % vers la couleur du ciel pour que le contenu passe devant. Il bouge lentement, par pas d’un pixel.
+Le fond est un pré de nuit en vrai pixel art : des aplats, des marches d’un pixel, aucune trame sauf le halo des lanternes. Il occupe tout l’écran, fixe derrière le contenu qui défile devant : le ciel en haut, les crêtes et leurs lanternes dans la marge laissée sous le titre-réponse (là où aucune carte ne les cache), puis le pré qui descend en bandes jusqu’en bas de la fenêtre. Il est atténué de 28 % vers la couleur du ciel pour que le contenu passe devant. Il bouge lentement, par pas d’un pixel.
 
 ### Grammaire du pré : un élément, un sens
 
 | Élément | Ce qu’il dit | Comportement |
 | --- | --- | --- |
 | Ciel | L’heure de l’interface | Palette interpolée de 18 h 30 à 6 h 30 |
-| Lanterne | Une faille critique ouverte, une seule par critique | Vacille (deux halos alternés), ne clignote pas |
+| Lanterne | Un geste urgent à faire (plan d’action, priorité ≥ 70), une par geste, 12 au plus | Vacille (deux halos alternés), ne clignote pas ; s’éteint quand le geste est fait |
 | Lucioles | Une collecte est en cours | S’arrêtent avec elle |
 | Brume | Un serveur est muet | Monte avec les jours de silence |
 | Étoile filante | Une faille vient d’être éteinte | Une fois, en 10 pas |
@@ -327,7 +327,7 @@ La navigation est un dock flottant en bas de l’écran, en verre dépoli doux. 
 | --- | --- | --- |
 | Taille | 660 × 64 px, centré, 24 px du bas | 356 × 64 px, 16 px du bas |
 | Rayon dock / item | 22 / 15 px | 24 / 18 px |
-| Items | Logo · Aperçu, Failles, Correctifs, Projets · ⌘K, Alertes | Aperçu, Failles, Correctifs, Réglages |
+| Items | Logo · Aperçu, Failles, Correctifs, Projets · Réglages (icône), ⌘K, Alertes | Aperçu, Failles, Correctifs, Réglages |
 | Item | 48 px de haut, icône 14 + libellé 13 px | 52 px de haut, icône 16 au-dessus du libellé 11 px |
 
 ```css
@@ -382,6 +382,8 @@ function angPts(pts) {
 ```
 
 ### Anneau carré
+
+Chaque pixel de l’anneau prend sa position sur le périmètre (les coins se partagent en diagonale : aucune part ne déborde sur sa voisine). Les parts se suivent sans espace ; là où deux gravités se touchent, la trame Atkinson les mélange sur 18 px au plus (le tiers de la plus petite des deux).
 
 ```js
 function squareRing(cx, cy, size, thickness, parts, gap = 2) {
@@ -497,7 +499,7 @@ L’accessibilité est une contrainte de design, pas une passe finale. Chaque ef
 - **Heure réelle** : le ciel suit l’heure locale, ou une heure fixée dans les réglages.
 - **Fond figé** : un réglage « paysage immobile » en plus de `prefers-reduced-motion`.
 - **Autres trames** : Bayer, cluster, void-and-cluster existent dans la bibliothèque. Atkinson reste la trame par défaut ; une autre ne s’utilise que pour un effet nommé et isolé.
-- **Métacarré doux au repos** : seulement pour une démo ou une illustration, jamais pour une donnée.
+- **Métacarré doux au repos** : la carte des cibles l’utilise (`k` 18, `blend` 10) : les ponts entre cases et les passages d’une gravité à l’autre sont tramés, les bords extérieurs restent nets.
 
 ### Pistes à explorer
 
@@ -509,4 +511,4 @@ L’accessibilité est une contrainte de design, pas une passe finale. Chaque ef
 ### Questions ouvertes
 
 - Le dock remplace-t-il aussi la barre du haut sur les écrans clairs ?
-- Quel est le comportement du pré quand il y a plus de \[N\] critiques ouvertes : une lanterne chacune, ou un regroupement ?
+- ~~Le comportement du pré au-delà de N critiques~~ : tranché, la lanterne suit les gestes urgents et non les critiques (un serveur ordinaire en compte des dizaines, un cluster des milliers : une lanterne par critique restait toujours allumée).

@@ -179,7 +179,8 @@ type sceneSilent struct {
 }
 
 type sceneJSON struct {
-	Critical int           `json:"critical"` // lanternes : une par faille critique pertinente ouverte
+	Critical int           `json:"critical"` // failles critiques pertinentes ouvertes (écrit, pas dessiné)
+	Urgent   int           `json:"urgent"`   // lanternes : une par geste urgent du plan d'action
 	Running  bool          `json:"running"`  // lucioles : une collecte est en cours
 	Fog      int           `json:"fog"`      // brume : jours de silence du serveur le plus muet
 	Silent   []sceneSilent `json:"silent"`
@@ -195,6 +196,14 @@ func (s *Server) sceneData(r *http.Request) (sceneJSON, error) {
 		return d, err
 	}
 	d.Critical = ov.Relevant.Critical
+	// Une lanterne par critique restait toujours allumée : un serveur ordinaire en compte des
+	// dizaines, un cluster des milliers. Elle dit plutôt ce qu'on peut faire tout de suite :
+	// un geste urgent (corrigeable, priorité ≥ 70), et s'éteint quand il est fait.
+	plan, err := s.Store.Actions(ctx, "", "")
+	if err != nil {
+		return d, err
+	}
+	d.Urgent = plan.Urgent
 	st, err := s.statusData(r)
 	if err != nil {
 		return d, err

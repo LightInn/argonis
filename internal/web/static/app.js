@@ -36,31 +36,31 @@
   var sceneState = null, sceneKey = "", sceneHour = -1;
   function drawScene(force) {
     var el = $("#scene");
-    if (el && root.getAttribute("data-sober") === "1") { el.textContent = ""; el.style.height = ""; sceneKey = ""; return; }
+    if (el && root.getAttribute("data-sober") === "1") { el.textContent = ""; sceneKey = ""; return; }
     if (!el || !window.Atlas || !sceneState || root.getAttribute("data-theme") === "light") return;
-    // le pré commence sous le titre-réponse : les crêtes ne passent jamais derrière du texte
-    // Le bandeau : les trois crêtes tiennent dans la marge laissée sous le titre-réponse.
-    var hero = $(".hero"), ridges = null;
+    // Le pré occupe tout l'écran, fixe derrière le contenu, qui défile devant. Les crêtes (et
+    // leurs lanternes) tiennent dans la marge laissée sous le titre-réponse, là où rien ne les
+    // cache ; le pré descend ensuite jusqu'en bas de la fenêtre. Sur le pré en plein écran,
+    // les crêtes par défaut.
+    var hero = $(".hero"), ridges = null, H = el.clientHeight || window.innerHeight;
     if (hero && !doc.body.classList.contains("pre-page")) {
       var hb = Math.round(hero.getBoundingClientRect().bottom + window.scrollY), band = parseFloat(getComputedStyle(hero).marginBottom) || 120;
-      var H = Math.round(hb + band + 24);
-      el.style.height = H + "px";
-      ridges = [[(hb + band * 0.32) / H, (band * 0.11) / H, 0.011], [(hb + band * 0.6) / H, (band * 0.09) / H, 0.017], [(hb + band * 0.86) / H, (band * 0.07) / H, 0.026]];
-    } else el.style.height = "";
-    var key = JSON.stringify([sceneState.critical, sceneState.running, sceneState.fog, el.clientWidth, hero ? Math.round(hero.getBoundingClientRect().bottom + window.scrollY) : 0]);
+      if (hb + band < H) ridges = [[(hb + band * 0.32) / H, (band * 0.11) / H, 0.011], [(hb + band * 0.6) / H, (band * 0.09) / H, 0.017], [(hb + band * 0.86) / H, (band * 0.07) / H, 0.026]];
+    }
+    var key = JSON.stringify([sceneState.urgent, sceneState.running, sceneState.fog, el.clientWidth, H, ridges ? ridges[0][0] : 0]);
     var h = new Date().getHours();
     if (!force && key === sceneKey && h === sceneHour && el.childElementCount) return;
     var lastFix = sceneState.last_fix || "", seen = store("argonis-lastfix") || "";
     var star = lastFix && seen && lastFix > seen;
     if (lastFix && lastFix !== seen) store("argonis-lastfix", lastFix);
-    window.Atlas.scene(el, { critical: sceneState.critical, running: sceneState.running, fog: sceneState.fog, star: star, starSeed: lastFix.length, hour: -1, ridges: ridges });
+    window.Atlas.scene(el, { urgent: sceneState.urgent || 0, running: sceneState.running, fog: sceneState.fog, star: star, starSeed: lastFix.length, hour: -1, ridges: ridges });
     sceneKey = key; sceneHour = h;
   }
   function sayScene(s) {
     var t = $("#scene-text");
     if (!t) return;
     var parts = [];
-    parts.push(s.critical ? s.critical + (s.critical > 1 ? " failles critiques ouvertes" : " faille critique ouverte") : "aucune faille critique ouverte");
+    parts.push(s.urgent ? s.urgent + (s.urgent > 1 ? " gestes urgents à faire" : " geste urgent à faire") : "aucun geste urgent");
     if (s.running) parts.push("une analyse est en cours");
     (s.silent || []).forEach(function (m) { parts.push("la machine " + m.name + " est muette depuis " + m.days + " j"); });
     t.textContent = "Paysage : " + parts.join(", ") + ".";

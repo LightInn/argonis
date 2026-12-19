@@ -1,5 +1,11 @@
 # Changelog — Argonis Desktop
 
+## [0.8.1] - 2026-12-19
+
+### Corrections
+
+- **Taille :** le faux serveur de la démo génère son certificat avec la bibliothèque cryptographique déjà utilisée pour TLS ; la seconde (ring) n'est plus embarquée.
+
 ## [0.8.0] - 2026-12-18
 
 ### Added

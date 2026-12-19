@@ -37,6 +37,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked --profile fast
+      # Budgets : crates compilées, crates écartées (ring, OpenSSL, wgpu)
+      - run: bash tools/perf/check.sh
 
   # Les tests propres à Windows et macOS, hors tags
   test-other:
@@ -96,6 +98,9 @@ jobs:
           fi
       - name: binaire
         run: cargo build --release --locked --target ${{ matrix.target }} -p argonis-desktop
+      - name: budget de taille
+        if: runner.os == 'Linux'
+        run: bash tools/perf/check.sh target/${{ matrix.target }}/release/argonis-desktop
       - name: archive
         shell: bash
         env:

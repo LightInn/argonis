@@ -23,11 +23,16 @@ jobs:
       - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.16.0
+      # Tests, budgets d'allocation compris (internal/store et internal/web budget_test.go)
       - run: go test ./...
       - name: build linux amd64 et arm64
         run: |
           make build VERSION=ci
           make build-arm64 VERSION=ci
+      # Mesures réelles du binaire construit (taille, démarrage, mémoire, CPU au repos)
+      # comparées à tools/perf/budgets.env ; le tableau s'affiche dans le résumé du job.
+      - name: budgets de performance
+        run: tools/perf/measure.sh ./argonis
       - name: syntaxe des scripts
         run: sh -n install.sh && sh -n deploy/install.sh
       - name: chart Helm

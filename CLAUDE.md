@@ -36,7 +36,7 @@ Flux de données : `inventory` (SCALIBR) → `report` (format d'échange) → `s
 
 ## Arborescence
 
-Go à la racine (`go.mod`, `cmd/`, `internal/`), desktop Rust dans `desktop/`, déploiement dans `deploy/` (`deploy/systemd/` est un paquet Go : ses unités et `.env` sont embarqués par `go:embed`), documentation dans `docs/` (`api.md`, `design/atlas.md` la bible de design, `conception/` les specs et plans, `images/`). `install.sh` reste à la racine : son URL raw est publiée. Ne rien ajouter d'autre à la racine.
+Go à la racine (`go.mod`, `cmd/`, `internal/`), desktop Rust dans `desktop/`, déploiement dans `deploy/` (`deploy/systemd/` est un paquet Go : ses unités et `.env` sont embarqués par `go:embed`), documentation dans `docs/` (`api.md`, `design/atlas.md` la bible de design, `conception/` les specs et plans, `images/`). `install.sh` reste à la racine : son URL raw est publiée. À la racine, seulement ce que les outils y cherchent (`go.mod`, `Makefile`, `Dockerfile`, configurations de lint et de versions).
 
 ## Conventions du dépôt
 

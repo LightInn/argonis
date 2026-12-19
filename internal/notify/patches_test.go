@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,12 +55,6 @@ func (e *patchEnv) vuln(id, pkg string, score float64, kev bool, fixed string) {
 	if kev {
 		e.must(e.st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-" + id}}))
 	}
-}
-
-func (e *patchEnv) content() string {
-	var d struct{ Content string }
-	_ = json.Unmarshal([]byte(e.bodies[len(e.bodies)-1]), &d)
-	return d.Content
 }
 
 // Premier passage : amorçage silencieux, même avec des failles déjà corrigeables.

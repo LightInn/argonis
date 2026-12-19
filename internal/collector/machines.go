@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/LightInn/argonis/internal/ingest"
@@ -33,7 +34,7 @@ func (c *Collector) inventoryMachine(ctx context.Context, name string, iv *Inven
 	r, err := iv.Build(ctx, func(ctx context.Context, ids []string) ([]string, error) {
 		return ingest.MissingImages(ctx, c.Store, name, ids)
 	})
-	warnings := append(prior, r.Warnings...)
+	warnings := slices.Concat(prior, r.Warnings)
 	if err != nil {
 		return warnings, err
 	}

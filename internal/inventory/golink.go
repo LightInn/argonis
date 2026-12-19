@@ -80,11 +80,11 @@ func GoLinked(ra io.ReaderAt) (map[string][]string, error) {
 func funcPackage(sym string) string {
 	if i := strings.IndexAny(sym, "[("); i >= 0 {
 		// Le nom d'un type générique ou d'un récepteur peut contenir des « / » et des « . ».
-		if j := strings.LastIndex(sym[:i], "."); j >= 0 {
-			sym = sym[:j+1]
-		} else {
+		j := strings.LastIndex(sym[:i], ".")
+		if j < 0 {
 			return ""
 		}
+		sym = sym[:j+1]
 	}
 	slash := strings.LastIndex(sym, "/")
 	dot := strings.Index(sym[slash+1:], ".")

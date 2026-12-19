@@ -19,7 +19,7 @@ func healthy() map[string]string {
 	}
 }
 
-func with(base map[string]string, extra map[string]string) map[string]string {
+func with(base, extra map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range base {
 		out[k] = v
@@ -30,16 +30,16 @@ func with(base map[string]string, extra map[string]string) map[string]string {
 	return out
 }
 
-func runCheck(t *testing.T, c Check, files map[string]string) ([]Observation, error, *MemReader) {
+func runCheck(t *testing.T, c Check, files map[string]string) ([]Observation, *MemReader, error) {
 	t.Helper()
 	r := NewMemReader(files)
 	obs, err := c.Run(context.Background(), NewEnv(r, nil, nil))
-	return obs, err, r
+	return obs, r, err
 }
 
 func mustRun(t *testing.T, c Check, files map[string]string) []Observation {
 	t.Helper()
-	obs, err, _ := runCheck(t, c, files)
+	obs, _, err := runCheck(t, c, files)
 	if err != nil {
 		t.Fatalf("%s : %v", c.ID, err)
 	}

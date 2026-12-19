@@ -1,6 +1,9 @@
 package bump
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 const patchInfisicalTag = `@@ -17,7 +17,7 @@ spec:
    values:
@@ -25,14 +28,14 @@ const patchInfisicalChart = `@@ -8,7 +8,7 @@ spec:
 func TestParsePatchInfisicalTag(t *testing.T) {
 	cs := ParsePatch("flux/tooling/apps/infisical/helmrelease.yaml", patchInfisicalTag)
 	if len(cs) != 1 || cs[0].Old != "v0.167.23" || cs[0].New != "v0.167.28" || cs[0].File != "flux/tooling/apps/infisical/helmrelease.yaml" ||
-		!contains(cs[0].Context, "infisical/infisical") {
+		!strings.Contains(cs[0].Context, "infisical/infisical") {
 		t.Fatalf("%+v", cs)
 	}
 }
 
 func TestParsePatchChartVersion(t *testing.T) {
 	cs := ParsePatch("h.yaml", patchInfisicalChart)
-	if len(cs) != 1 || cs[0].Old != "1.12.13" || cs[0].New != "1.12.18" || !contains(cs[0].Context, "infisical-standalone") {
+	if len(cs) != 1 || cs[0].Old != "1.12.13" || cs[0].New != "1.12.18" || !strings.Contains(cs[0].Context, "infisical-standalone") {
 		t.Fatalf("%+v", cs)
 	}
 }
@@ -80,19 +83,6 @@ func TestMatchesRequiresNameAndFile(t *testing.T) {
 	if Matches(c, other) {
 		t.Error("autre version actuelle : pas de correspondance")
 	}
-}
-
-func contains(s, sub string) bool {
-	return len(sub) == 0 || (len(s) >= len(sub) && indexOf(s, sub) >= 0)
-}
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
 }
 
 // Final #5 : le nom doit être celui de la ligne modifiée, pas n'importe quel mot du hunk.

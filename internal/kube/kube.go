@@ -83,14 +83,14 @@ func InCluster() (*Client, error) {
 		if host == "" || port == "" {
 			return nil, fmt.Errorf("pas dans un cluster Kubernetes (définissez ARGONIS_KUBE_API pour en viser un)")
 		}
-		base = "https://" + net_JoinHostPort(host, port)
+		base = "https://" + net.JoinHostPort(host, port)
 	}
 	pool := x509.NewCertPool()
-	if ca, err := os.ReadFile(caFile); err == nil {
-		pool.AppendCertsFromPEM(ca)
-	} else {
+	ca, err := os.ReadFile(caFile)
+	if err != nil {
 		return nil, fmt.Errorf("certificat du cluster : %w", err)
 	}
+	pool.AppendCertsFromPEM(ca)
 	if _, err := os.ReadFile(tokenFile); err != nil {
 		return nil, fmt.Errorf("jeton du compte de service : %w", err)
 	}
@@ -129,13 +129,6 @@ func WithClientCert(base string, ca, cert, key []byte, token, serverName string)
 		pulls:  map[string]pull{},
 		secret: map[string]authn.Keychain{},
 	}, nil
-}
-
-func net_JoinHostPort(h, p string) string {
-	if strings.Contains(h, ":") {
-		return "[" + h + "]:" + p
-	}
-	return h + ":" + p
 }
 
 func envOr(k, d string) string {
@@ -249,10 +242,10 @@ type serviceList struct {
 			Type     string            `json:"type"`
 			Selector map[string]string `json:"selector"`
 			Ports    []struct {
-				Port       int         `json:"port"`
-				NodePort   int         `json:"nodePort"`
-				TargetPort interface{} `json:"targetPort"`
-				Protocol   string      `json:"protocol"`
+				Port       int    `json:"port"`
+				NodePort   int    `json:"nodePort"`
+				TargetPort any    `json:"targetPort"`
+				Protocol   string `json:"protocol"`
 			} `json:"ports"`
 		} `json:"spec"`
 	} `json:"items"`

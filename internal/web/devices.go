@@ -103,7 +103,7 @@ func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Pair = &pairData{Link: link, QR: template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png)), Expires: exp} //nolint:gosec // G203 : URL data: fabriquée ici, du base64 seul
-	d.Watch, d.OOB = true, true // le panneau va dans #pair-slot, la liste surveille l'arrivée
+	d.Watch, d.OOB = true, true                                                                                                       // le panneau va dans #pair-slot, la liste surveille l'arrivée
 	s.render(w, "partials", "pairresponse", d)
 }
 

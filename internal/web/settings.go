@@ -215,7 +215,7 @@ func (s *Server) listAction(w http.ResponseWriter, r *http.Request) {
 	case "add":
 		v := strings.TrimSpace(r.PostForm.Get("value"))
 		if v == "" {
-			s.settingsPanel(w, r, f.Group, "", errString("Saisissez une valeur à ajouter."))
+			s.settingsPanel(w, r, f.Group, "", inputError("Saisissez une valeur à ajouter."))
 			return
 		}
 		ch.Append = map[string]string{key: v}
@@ -253,7 +253,7 @@ func (s *Server) webhookAction(w http.ResponseWriter, r *http.Request) {
 	case "add":
 		u := r.PostForm.Get("url")
 		if u == "" {
-			s.settingsPanel(w, r, settings.GroupAlerts, "", errString("Collez l'adresse de la destination."))
+			s.settingsPanel(w, r, settings.GroupAlerts, "", inputError("Collez l'adresse de la destination."))
 			return
 		}
 		if _, err := settings.Save(ctx, s.Store, s.Fallback, settings.Change{Append: map[string]string{key: u}}); err != nil {
@@ -295,6 +295,7 @@ func (s *Server) connectorTest(w http.ResponseWriter, r *http.Request) {
 	s.settingsPanel(w, r, settings.GroupConnectors, "Test du connecteur demandé : le collecteur le lance sous 10 secondes.", nil)
 }
 
-type errString string
+// inputError est une saisie refusée, montrée telle quelle.
+type inputError string
 
-func (e errString) Error() string { return string(e) }
+func (e inputError) Error() string { return string(e) }

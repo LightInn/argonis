@@ -320,9 +320,10 @@ type verdict struct {
 // lookup interroge les sources, en parallèle et sans interroger deux fois le même composant.
 // unresolved : composants dont la dernière version n'a pas pu être déterminée sans risque
 // (pas une panne, donc pas dans failed).
-func (b *Bumper) lookup(ctx context.Context, deps []bump.Dep) (res map[depKey]verdict, failed []string, failedKeys map[depKey]bool) {
-	res = map[depKey]verdict{}
-	failedKeys = map[depKey]bool{}
+func (b *Bumper) lookup(ctx context.Context, deps []bump.Dep) (map[depKey]verdict, []string, map[depKey]bool) {
+	res := map[depKey]verdict{}
+	failedKeys := map[depKey]bool{}
+	var failed []string
 	var order []depKey
 	for _, d := range deps {
 		k := depKey{d.Kind, d.Name, d.Registry, d.Current}
@@ -473,8 +474,8 @@ func (b *Bumper) Charts(ctx context.Context) (string, error) {
 		deps = append(deps, bump.Dep{Kind: bump.KindHelm, Name: c.Name, Current: c.Version})
 	}
 	res, failed, failedKeys := b.lookup(ctx, deps)
-	if ctx.Err() != nil {
-		return "", nil
+	if stopping(ctx) {
+		return "", nil // arrêt demandé : rien à enregistrer, ce n'est pas une panne
 	}
 	prev := map[depKey]store.LatestVersion{}
 	for _, o := range old {
@@ -601,3 +602,6 @@ func FileLink(repoURL, branch, file string, line int) string {
 	}
 	return u + "/blob/" + ref + "/" + file + anchor
 }
+
+// stopping : le collecteur s'arrête (contexte annulé).
+func stopping(ctx context.Context) bool { return ctx.Err() != nil }

@@ -40,11 +40,11 @@ func (s *Server) settingsView(ctx context.Context) (SettingsView, error) {
 		return SettingsView{}, err
 	}
 	v := SettingsView{Groups: settings.Groups, Fields: cur, TestAlert: settings.LastTest(ctx, s.Store), ConnectorTest: settings.LastConnectorTest(ctx, s.Store), PRSync: settings.LastPRSync(ctx, s.Store)}
-	v.Update, err = s.updateInfo(ctx)
-	return v, err
+	v.Update = s.updateInfo(ctx)
+	return v, nil
 }
 
-func (s *Server) updateInfo(ctx context.Context) (UpdateInfo, error) {
+func (s *Server) updateInfo(ctx context.Context) UpdateInfo {
 	u := UpdateInfo{Version: s.Version, Changelog: settings.Changelog(ctx, s.Store)}
 	if u.Changelog == nil {
 		u.Changelog = []update.Note{}
@@ -60,7 +60,7 @@ func (s *Server) updateInfo(ctx context.Context) (UpdateInfo, error) {
 		u.Error = msg
 	}
 	u.Available = u.Latest != "" && update.Newer(s.Version, u.Latest)
-	return u, nil
+	return u
 }
 
 func (s *Server) getSettings(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
@@ -109,11 +109,7 @@ func (s *Server) testConnector(ctx context.Context, w http.ResponseWriter, _ *ht
 
 // requestUpdate demande l'installation de la dernière version ; le collecteur (root) s'en charge.
 func (s *Server) requestUpdate(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
-	u, err := s.updateInfo(ctx)
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
+	u := s.updateInfo(ctx)
 	if u.Running {
 		fail(w, http.StatusConflict, "update_running", "une mise à jour est déjà en cours")
 		return

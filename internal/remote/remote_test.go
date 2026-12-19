@@ -40,7 +40,7 @@ func (e *env) call(method, path, token string, body any) (int, map[string]any) {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
+	req, _ := http.NewRequestWithContext(e.t.Context(), method, e.srv.URL+path, rd)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -177,7 +177,7 @@ func TestPairingFlow(t *testing.T) {
 
 func TestX25519Accepted(t *testing.T) {
 	e := setup(t)
-	id, _ := age.GenerateX25519Identity()
+	id, _ := age.GenerateX25519Identity() //nolint:staticcheck // SA1019 : on vérifie justement que les anciennes clés restent acceptées
 	pc, _, _ := e.st.CreatePairCode(context.Background())
 	code, out := e.call("POST", "/api/v1/pair", "", map[string]string{"code": pc, "device_name": "PC", "recipient": id.Recipient().String()})
 	if code != 200 {

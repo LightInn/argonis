@@ -35,7 +35,7 @@ func (e Event) Body() string {
 }
 
 func (a Alert) ntfyEvents() []ntfyMsg {
-	var out []ntfyMsg
+	out := make([]ntfyMsg, 0, len(a.Events))
 	for _, e := range a.Events {
 		pr := "default"
 		if e.Urgent {

@@ -196,17 +196,15 @@ func loadProject(eco, root, loc string, open opener) *project {
 		}
 		pr.via = viaFrom(graph, pr.direct)
 	case "PyPI":
-		{
-			if b := readFile(open, join(root, "pyproject.toml")); b != nil {
-				add(pyprojectNames(b)...)
-			}
-			if b := readFile(open, join(root, "Pipfile")); b != nil {
-				add(tomlKeys(b, "packages", "dev-packages")...)
-			}
-			if !pr.known {
-				for _, r := range []string{"requirements.txt", "requirements/base.txt", "requirements/prod.txt"} {
-					add(requirementNames(readFile(open, join(root, r)))...)
-				}
+		if b := readFile(open, join(root, "pyproject.toml")); b != nil {
+			add(pyprojectNames(b)...)
+		}
+		if b := readFile(open, join(root, "Pipfile")); b != nil {
+			add(tomlKeys(b, "packages", "dev-packages")...)
+		}
+		if !pr.known {
+			for _, r := range []string{"requirements.txt", "requirements/base.txt", "requirements/prod.txt"} {
+				add(requirementNames(readFile(open, join(root, r)))...)
 			}
 		}
 	case "Go":

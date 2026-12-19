@@ -139,13 +139,13 @@ func applyPrimary(sys Sys, p Plan) error {
 		sys.say("utilisateur système argonis créé")
 	}
 	// Données : groupe argonis, bit setgid pour que la base créée par root reste partagée.
-	if err := sys.mkdir("/var/lib/argonis", os.ModeSetgid|0o770, "root", "argonis"); err != nil {
+	if err := sys.mkdir("/var/lib/argonis", os.ModeSetgid|0o770, "argonis"); err != nil {
 		return err
 	}
-	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, "root", "root"); err != nil {
+	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, "root"); err != nil {
 		return err
 	}
-	if err := sys.mkdir("/etc/argonis", 0o755, "root", "root"); err != nil {
+	if err := sys.mkdir("/etc/argonis", 0o755, "root"); err != nil {
 		return err
 	}
 
@@ -206,13 +206,13 @@ func applyPrimary(sys Sys, p Plan) error {
 
 func applySecondary(ctx context.Context, sys Sys, p Plan) error {
 	// Ni utilisateur dédié ni base : le secondaire tourne en root et n'ouvre aucun port.
-	if err := sys.mkdir("/var/lib/argonis", 0o700, "root", "root"); err != nil {
+	if err := sys.mkdir("/var/lib/argonis", 0o700, "root"); err != nil {
 		return err
 	}
-	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, "root", "root"); err != nil {
+	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, "root"); err != nil {
 		return err
 	}
-	if err := sys.mkdir("/etc/argonis", 0o755, "root", "root"); err != nil {
+	if err := sys.mkdir("/etc/argonis", 0o755, "root"); err != nil {
 		return err
 	}
 	if err := sys.writeEnv(envFile{"argonis.env", 0o644, "root", map[string]string{
@@ -326,13 +326,14 @@ func writeFileMode(path string, b []byte, mode os.FileMode) error {
 	return os.Rename(tmp, path)
 }
 
-func (s Sys) mkdir(p string, mode os.FileMode, owner, group string) error {
+// mkdir crée un dossier appartenant à root, du groupe donné.
+func (s Sys) mkdir(p string, mode os.FileMode, group string) error {
 	dst := s.path(p)
 	if err := os.MkdirAll(dst, 0o755); err != nil { //nolint:gosec // G301 : les droits voulus sont posés par Chmod juste après
 		return err
 	}
 	if s.Chown != nil { // avant chmod : chown peut retirer le bit setgid
-		if err := s.Chown(dst, owner, group); err != nil {
+		if err := s.Chown(dst, "root", group); err != nil {
 			return err
 		}
 	}
@@ -358,7 +359,7 @@ func (s Sys) installUnits(units ...string) error {
 // disable arrête un service de l'autre rôle s'il était installé.
 func (s Sys) disable(unit string) error {
 	path := s.path("/etc/systemd/system/" + unit)
-	if _, err := os.Stat(path); err != nil {
+	if !exists(path) {
 		return nil
 	}
 	_ = s.Run("systemctl", "disable", "--now", "--quiet", unit)

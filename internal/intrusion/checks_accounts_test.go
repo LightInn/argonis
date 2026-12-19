@@ -66,7 +66,7 @@ func TestAccountsStateKeys(t *testing.T) {
 }
 
 func TestAccountsPasswdMissingIsUnreadable(t *testing.T) {
-	_, err, _ := runCheck(t, CheckAccounts, map[string]string{})
+	_, _, err := runCheck(t, CheckAccounts, map[string]string{})
 	if !isUnreadable(err) {
 		t.Fatalf("err = %v, attendu ErrUnreadable", err)
 	}

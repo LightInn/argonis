@@ -12,7 +12,7 @@ import (
 
 func TestClientOverUnixSocket(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "u.sock")
-	l, err := net.Listen("unix", sock)
+	l, err := new(net.ListenConfig).Listen(t.Context(), "unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}

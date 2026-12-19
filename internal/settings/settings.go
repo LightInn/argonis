@@ -700,7 +700,7 @@ func Merge(published []Current, stored Values) []Current {
 					hosts = append(hosts, h)
 				}
 			}
-			cur.Hosts = append(hosts, byKey[f.Key].Hosts...)
+			cur.Hosts = slices.Concat(hosts, byKey[f.Key].Hosts)
 			cur.Set = len(cur.Hosts) > 0
 		case set:
 			cur = byKey[f.Key]

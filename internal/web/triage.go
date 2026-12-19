@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -62,31 +63,25 @@ func (s *Server) setTriage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "partials", "triagecell", c)
 }
 
-// setCriticality règle la criticité manuelle d'une cible.
+// setCriticality règle la criticité manuelle d'une cible : la priorité de tous ses constats change.
 func (s *Server) setCriticality(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("HX-Request") != "true" {
-		http.Error(w, "requête refusée", http.StatusForbidden)
-		return
-	}
-	if err := s.Store.SetCriticality(r.Context(), r.PathValue("id"), r.FormValue("criticality")); err != nil {
-		if errors.Is(err, store.ErrInvalid) {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		s.fail(w, err)
-		return
-	}
-	w.Header().Set("HX-Refresh", "true") // la priorité de tous les constats change
-	w.WriteHeader(http.StatusNoContent)
+	s.setTarget(w, r, s.Store.SetCriticality, "criticality")
 }
 
-// setOrigin indique si une cible est développée par l'utilisateur ou utilisée telle quelle.
+// setOrigin indique si une cible est développée par l'utilisateur ou utilisée telle quelle :
+// la pertinence de tous ses constats change.
 func (s *Server) setOrigin(w http.ResponseWriter, r *http.Request) {
+	s.setTarget(w, r, s.Store.SetOrigin, "origin")
+}
+
+// setTarget enregistre un réglage d'une cible puis fait recharger la page, dont tous les
+// constats changent.
+func (s *Server) setTarget(w http.ResponseWriter, r *http.Request, set func(ctx context.Context, id, value string) error, field string) {
 	if r.Header.Get("HX-Request") != "true" {
 		http.Error(w, "requête refusée", http.StatusForbidden)
 		return
 	}
-	if err := s.Store.SetOrigin(r.Context(), r.PathValue("id"), r.FormValue("origin")); err != nil {
+	if err := set(r.Context(), r.PathValue("id"), r.FormValue(field)); err != nil {
 		if errors.Is(err, store.ErrInvalid) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -94,7 +89,7 @@ func (s *Server) setOrigin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	w.Header().Set("HX-Refresh", "true") // la pertinence de tous les constats change
+	w.Header().Set("HX-Refresh", "true")
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -52,7 +52,7 @@ func BenchmarkPages(b *testing.B) {
 		b.Run(p, func(b *testing.B) {
 			for b.Loop() {
 				rec := httptest.NewRecorder()
-				h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+				h.ServeHTTP(rec, httptest.NewRequestWithContext(b.Context(), http.MethodGet, p, http.NoBody))
 				if rec.Code != 200 {
 					b.Fatalf("%s : %d %s", p, rec.Code, rec.Body.String())
 				}
@@ -82,7 +82,7 @@ func BenchmarkPagesRender(b *testing.B) {
 			for b.Loop() {
 				i++
 				rec := httptest.NewRecorder()
-				h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("%s%s_=%d", p, sep, i), nil))
+				h.ServeHTTP(rec, httptest.NewRequestWithContext(b.Context(), http.MethodGet, fmt.Sprintf("%s%s_=%d", p, sep, i), http.NoBody))
 				if rec.Code != 200 {
 					b.Fatalf("%s : %d", p, rec.Code)
 				}
@@ -112,7 +112,7 @@ func BenchmarkPagesAfterWrite(b *testing.B) {
 				st.InvalidateReadCache()
 				b.StartTimer()
 				rec := httptest.NewRecorder()
-				h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+				h.ServeHTTP(rec, httptest.NewRequestWithContext(b.Context(), http.MethodGet, p, http.NoBody))
 				if rec.Code != 200 {
 					b.Fatalf("%s : %d", p, rec.Code)
 				}

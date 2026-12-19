@@ -69,16 +69,16 @@ type APIInfo struct {
 const InstallScript = "https://raw.githubusercontent.com/LightInn/argonis/main/install.sh"
 
 // JoinCommand renvoie la commande à coller sur une nouvelle machine, sans question.
-func JoinCommand(url, token string) string {
+func JoinCommand(primary, token string) string {
 	cmd := "curl -fsSL " + InstallScript + " | sudo sh -s -- secondaire --token " + token
 	if t, err := link.ParseToken(token); err == nil && t.URL == "" {
-		cmd += " --join " + url
+		cmd += " --join " + primary
 	}
 	return cmd
 }
 
 // placeholder indique une adresse du principal non configurée.
-func placeholder(url string) bool { return strings.Contains(url, "ADRESSE-DU-PRINCIPAL") }
+func placeholder(addr string) bool { return strings.Contains(addr, "ADRESSE-DU-PRINCIPAL") }
 
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
@@ -385,22 +385,6 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 
 // ---- Pages ----
 
-type indexData struct {
-	Resolved     []store.Resolved
-	Version      string
-	Devices      devicesData
-	Nodes        []store.Node
-	Join         JoinInfo
-	Overview     store.Overview
-	Status       statusData
-	Update       updateData
-	NoSelfUpdate bool
-	Groups       []targetGroup
-	Filter       store.FindingFilter
-	Findings     []store.Finding
-	Now          time.Time
-}
-
 type targetGroup struct {
 	Title    string
 	Kind     string // machines, project, other, platform
@@ -446,7 +430,8 @@ func groupTargets(ts []store.TargetSummary) []targetGroup {
 		g.add(t)
 	}
 	slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	ordered := []*targetGroup{&machines}
+	ordered := make([]*targetGroup, 0, 1+len(names)+2)
+	ordered = append(ordered, &machines)
 	for _, n := range names {
 		ordered = append(ordered, projects[n])
 	}
@@ -531,9 +516,9 @@ func isNoiseView(r string) bool {
 func (s *Server) findingsPage(r *http.Request, f store.FindingFilter, q url.Values) ([]store.Finding, string, error) {
 	want := f.Limit
 	f.Limit++
-	fs, err := s.Store.Findings(r.Context(), f)
-	if err != nil || len(fs) <= want || isNoiseView(f.Relevance) {
-		return fs[:min(len(fs), want)], "", err
+	found, err := s.Store.Findings(r.Context(), f)
+	if err != nil || len(found) <= want || isNoiseView(f.Relevance) {
+		return found[:min(len(found), want)], "", err
 	}
 	next := url.Values{}
 	for k, v := range q {
@@ -541,7 +526,7 @@ func (s *Server) findingsPage(r *http.Request, f store.FindingFilter, q url.Valu
 	}
 	next.Set("offset", strconv.Itoa(f.Offset+want))
 	next.Set("rows", "1")
-	return fs[:want], "/findings?" + next.Encode(), nil
+	return found[:want], "/findings?" + next.Encode(), nil
 }
 
 type findingsData struct {
@@ -558,12 +543,12 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	f := filterFrom(q)
-	fs, more, err := s.findingsPage(r, f, q)
+	found, more, err := s.findingsPage(r, f, q)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	d := findingsData{Filter: f, Findings: fs, More: more, Now: time.Now()}
+	d := findingsData{Filter: f, Findings: found, More: more, Now: time.Now()}
 	if q.Get("rows") == "1" {
 		s.renderCached(w, r, key, "partials", "findingrows", d)
 		return
@@ -598,7 +583,7 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	q.Set("target", t.ID)
 	f := filterFrom(q)
-	fs, more, err := s.findingsPage(r, f, q)
+	found, more, err := s.findingsPage(r, f, q)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -623,7 +608,7 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, "target", "layout", targetData{Tab: "projets", Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Findings: fs, More: more, Now: time.Now(), Actions: plan.Actions})
+	s.renderCached(w, r, key, "target", "layout", targetData{Tab: "projets", Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Findings: found, More: more, Now: time.Now(), Actions: plan.Actions})
 }
 
 type vulnData struct {
@@ -655,7 +640,7 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := store.FindingFilter{VulnID: v.ID, Limit: 1000}
-	fs, err := s.Store.Findings(r.Context(), f)
+	found, err := s.Store.Findings(r.Context(), f)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -667,20 +652,20 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 			fixed = a.Fixed[0]
 		}
 	}
-	for _, f := range fs {
+	for _, f := range found {
 		if f.Fixed != "" {
 			fixed = f.Fixed
 		}
 	}
 	d := vulnData{
-		Tab: "failles", Version: s.Version, Vuln: v, Filter: f, Findings: fs, Now: time.Now(),
+		Tab: "failles", Version: s.Version, Vuln: v, Filter: f, Findings: found, Now: time.Now(),
 		Impact: impact.Classify(v.ID, v.Summary, v.Details), Status: impact.Status(v.CVEs, fixed), Affected: aff,
 	}
-	d.Life, d.LifeAt = lifeScene(fs, v.Published, v.Severity)
-	d.Path, d.PathText = pathScene(fs, v.ID, d.Impact.Label)
+	d.Life, d.LifeAt = lifeScene(found, v.Published, v.Severity)
+	d.Path, d.PathText = pathScene(found, v.ID, d.Impact.Label)
 	d.SevBar = js(map[string]any{"kind": "sevbar", "score": v.Score})
 	seen := map[string]bool{}
-	for _, x := range fs {
+	for _, x := range found {
 		seen[x.TargetID] = true
 	}
 	d.Targets = len(seen)

@@ -31,7 +31,7 @@ func TestPortsParsesTCPAndUDP(t *testing.T) {
 }
 
 func TestPortsAllMissingUnreadable(t *testing.T) {
-	_, err, _ := runCheck(t, CheckPorts, map[string]string{})
+	_, _, err := runCheck(t, CheckPorts, map[string]string{})
 	if !isUnreadable(err) {
 		t.Fatalf("err = %v", err)
 	}
@@ -67,7 +67,7 @@ func TestSSHRootPasswordRule(t *testing.T) {
 }
 
 func TestSSHLogMissingUnreadable(t *testing.T) {
-	_, err, _ := runCheck(t, CheckSSHLogins, map[string]string{})
+	_, _, err := runCheck(t, CheckSSHLogins, map[string]string{})
 	if !isUnreadable(err) || !strings.Contains(err.Error(), "journal") {
 		t.Fatalf("err = %v", err)
 	}
@@ -114,7 +114,7 @@ func TestPortsSkipEphemeralNoise(t *testing.T) {
 }
 
 func TestPortsEmptyProcIsUnreadable(t *testing.T) {
-	_, err, _ := runCheck(t, CheckPorts, map[string]string{"/proc/net/tcp": "", "/proc/net/udp": ""})
+	_, _, err := runCheck(t, CheckPorts, map[string]string{"/proc/net/tcp": "", "/proc/net/udp": ""})
 	if !isUnreadable(err) {
 		t.Fatalf("un /proc/net vide n'est pas « aucun port » : err = %v", err)
 	}

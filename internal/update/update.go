@@ -244,7 +244,7 @@ func Install(src, target string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = in.Close() }() // lecture seule : la fermeture n'a rien à signaler
+	defer func() { _ = in.Close() }()                                       // lecture seule : la fermeture n'a rien à signaler
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755) //nolint:gosec // G302 : c'est un exécutable
 	if err != nil {
 		return err

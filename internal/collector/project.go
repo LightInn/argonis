@@ -94,7 +94,7 @@ func DeployOf(labels map[string]string) *report.Deploy {
 
 // splitChart : « postgresql-12.1.2 » → « postgresql », « 12.1.2 ». Le label helm.sh/chart
 // colle le nom et la version ; la version commence au premier tiret suivi de « 1.2 ».
-func splitChart(s string) (string, string) {
+func splitChart(s string) (name, version string) {
 	if m := chartRe.FindStringSubmatch(s); m != nil {
 		return m[1], m[2]
 	}

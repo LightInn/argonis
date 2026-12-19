@@ -100,9 +100,9 @@ func (c *Client) QueryBatch(ctx context.Context, pkgs []Package) ([][]Ref, error
 		idx   int
 		token string
 	}
-	queue := make([]pending, len(pkgs))
+	queue := make([]pending, 0, len(pkgs))
 	for i := range pkgs {
-		queue[i] = pending{idx: i}
+		queue = append(queue, pending{idx: i})
 	}
 	for len(queue) > 0 {
 		// Un tour : toute la file, découpée en lots traités par batchParallel appels.

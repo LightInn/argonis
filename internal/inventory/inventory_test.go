@@ -41,9 +41,9 @@ const packageLock = `{
   }
 }`
 
-func has(pkgs []Package, eco, name, version string) bool {
+func has(pkgs []Package, eco, pkg, version string) bool {
 	for _, p := range pkgs {
-		if p.Ecosystem == eco && p.Name == name && p.Version == version {
+		if p.Ecosystem == eco && p.Name == pkg && p.Version == version {
 			return true
 		}
 	}

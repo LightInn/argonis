@@ -35,9 +35,9 @@ func openFastImage(tarPath string) (v1.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := img.ConfigFile()
-	if err != nil {
-		return img, nil // sans configuration : chemin d'origine
+	cfg, _ := img.ConfigFile()
+	if cfg == nil {
+		return img, nil // sans configuration lisible : chemin d'origine
 	}
 	layers, err := img.Layers()
 	if err != nil {

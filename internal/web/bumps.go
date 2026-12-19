@@ -42,11 +42,9 @@ func (s *Server) bumpsPage(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			i = len(d.Groups)
 			idx[b.Scope] = i
-			title := b.Scope
+			title := "Dépôt " + b.Scope
 			if b.Scope == "conteneurs" {
 				title = "Conteneurs en cours d'exécution"
-			} else {
-				title = "Dépôt " + b.Scope
 			}
 			d.Groups = append(d.Groups, bumpGroup{Title: title})
 		}

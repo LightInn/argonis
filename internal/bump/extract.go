@@ -30,7 +30,7 @@ func ScanDir(root, repo string) ([]Dep, error) {
 	err = fs.WalkDir(rt.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
-			return nil // dossier illisible : on passe
+			return fs.SkipDir // dossier illisible : on le saute
 		case d.IsDir() && skipDirs[d.Name()] && rel != ".":
 			return filepath.SkipDir
 		case !d.IsDir():
@@ -124,8 +124,6 @@ type yamlResult struct {
 	}
 	helmRepos map[string]string // URL → nom (inversé plus haut)
 }
-
-var errNotYAML = errors.New("pas du YAML")
 
 // extractYAML parcourt tous les documents d'un fichier YAML (manifestes Kubernetes,
 // Flux, Kustomize, docker-compose).
@@ -241,6 +239,7 @@ func walk(n *yaml.Node, f func(key string, v *yaml.Node)) {
 		for _, c := range n.Content {
 			walk(c, f)
 		}
+	case yaml.ScalarNode, yaml.AliasNode: // feuilles : rien dessous
 	}
 }
 
@@ -288,8 +287,6 @@ func splitImage(ref string) (name, tag string, ok bool) {
 	}
 	return ref[:colon], ref[colon+1:], true
 }
-
-var tfBlock = regexp.MustCompile(`(?m)^\s*(?:source|version)\s*=`)
 
 var (
 	tfSource  = regexp.MustCompile(`^\s*source\s*=\s*"([^"]+)"`)
@@ -373,7 +370,7 @@ func extractDockerfile(b []byte) []Dep {
 	var deps []Dep
 	for i, ln := range strings.Split(string(b), "\n") {
 		m := dockerFrom.FindStringSubmatch(ln)
-		if m == nil || strings.EqualFold(m[1], "scratch") {
+		if len(m) < 2 || strings.EqualFold(m[1], "scratch") {
 			continue
 		}
 		if name, tag, ok := splitImage(m[1]); ok {

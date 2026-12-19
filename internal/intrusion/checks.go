@@ -45,8 +45,9 @@ func listDir(ctx context.Context, e *Env, dir string) ([]string, error) {
 	return names, nil
 }
 
-// stateFile observe un fichier par son empreinte (passage incrémental). nil : fichier absent.
-func stateFile(ctx context.Context, e *Env, check, prefix, title, path string, sev Severity) (*Observation, error) {
+// stateFile observe un fichier par son empreinte (passage incrémental). Aucune
+// observation : fichier absent.
+func stateFile(ctx context.Context, e *Env, check, prefix, title, path string, sev Severity) ([]Observation, error) {
 	fp, info, err := e.Fingerprint(ctx, path)
 	if skippable(err) {
 		return nil, nil
@@ -54,10 +55,10 @@ func stateFile(ctx context.Context, e *Env, check, prefix, title, path string, s
 	if err != nil {
 		return nil, fmt.Errorf("%s : %w", path, err)
 	}
-	return &Observation{
+	return []Observation{{
 		Check: check, Key: prefix + path, Kind: KindState, Severity: sev, Title: title + path,
 		Fingerprint: fp, Path: path, Size: info.Size, ModTime: info.ModTime,
-	}, nil
+	}}, nil
 }
 
 // filesState observe une liste de fichiers fixes puis le contenu plat de dossiers.
@@ -65,9 +66,7 @@ func filesState(ctx context.Context, e *Env, check, prefix, title string, sev Se
 	var out []Observation
 	add := func(p string) error {
 		o, err := stateFile(ctx, e, check, prefix, title, p, sev)
-		if o != nil {
-			out = append(out, *o)
-		}
+		out = append(out, o...)
 		return err
 	}
 	for _, f := range files {

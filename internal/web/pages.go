@@ -116,11 +116,12 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	d := overviewData{Tab: "overview", Version: s.Version, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Status: st, Overview: ov, Now: now, Silent: silent, Plan: plan, Patches: patches}
 	var rest []store.Action
 	for _, a := range plan.Actions {
-		if a.ReadyToMerge() {
+		switch {
+		case a.ReadyToMerge():
 			d.Ready = append(d.Ready, a) // déjà trié par priorité de ce qu'elles corrigent
-		} else if a.Urgent {
+		case a.Urgent:
 			d.Now1 = append(d.Now1, a)
-		} else {
+		default:
 			rest = append(rest, a)
 		}
 	}

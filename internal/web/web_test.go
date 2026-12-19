@@ -38,7 +38,7 @@ func seed(t *testing.T) *store.Store {
 
 func get(t *testing.T, h http.Handler, method, path string, hdr map[string]string) (int, string, http.Header) {
 	t.Helper()
-	req := httptest.NewRequest(method, path, nil)
+	req := httptest.NewRequestWithContext(t.Context(), method, path, http.NoBody)
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
@@ -123,7 +123,7 @@ func TestBasicAuth(t *testing.T) {
 	if code, _, _ := get(t, h, "GET", "/", nil); code != 401 {
 		t.Fatalf("sans mot de passe: %d", code)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
 	req.SetBasicAuth("argonis", "s3cret")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -149,7 +149,7 @@ func TestBumpsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/bumps", nil))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bumps", http.NoBody))
 	body := rec.Body.String()
 	if rec.Code != 200 || !strings.Contains(body, "getmeili/meilisearch") || !strings.Contains(body, "v1.12.0") || !strings.Contains(body, "épinglez-la") {
 		t.Fatalf("page des versions (%d) : %s", rec.Code, body)

@@ -132,7 +132,7 @@ func ParseRecipient(s string) (age.Recipient, bool, error) {
 		r, err := age.ParseHybridRecipient(s)
 		return r, true, err
 	}
-	r, err := age.ParseX25519Recipient(s)
+	r, err := age.ParseX25519Recipient(s) //nolint:staticcheck // SA1019 : les appareils appairés avant les clés hybrides gardent leur clé X25519
 	return r, false, err
 }
 
@@ -146,25 +146,25 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, CodeInvalid, "nom d'appareil invalide (1 à 64 caractères)")
 		return
 	}
-	if _, pq, err := ParseRecipient(req.Recipient); err != nil {
+	_, pq, err := ParseRecipient(req.Recipient)
+	if err != nil {
 		fail(w, http.StatusBadRequest, CodeInvalid, "clé age invalide")
 		return
-	} else {
-		d, err := s.Store.PairDevice(r.Context(), req.Code, name, req.Recipient, pq, clientIP(r))
-		switch {
-		case errors.Is(err, store.ErrBadPairCode):
-			fail(w, http.StatusForbidden, CodeInvalidCode, err.Error())
-			return
-		case errors.Is(err, store.ErrPendingDevice):
-			fail(w, http.StatusTooManyRequests, CodeRateLimited, err.Error())
-			return
-		case err != nil:
-			s.internal(w, err)
-			return
-		}
-		slog.Info("appareil en attente de confirmation", "appareil", d.Name, "adresse", d.RemoteAddr, "post-quantique", pq)
-		writeJSON(w, http.StatusOK, map[string]string{"device_id": d.ID, "verification": d.Verification, "status": d.Status})
 	}
+	d, err := s.Store.PairDevice(r.Context(), req.Code, name, req.Recipient, pq, clientIP(r))
+	switch {
+	case errors.Is(err, store.ErrBadPairCode):
+		fail(w, http.StatusForbidden, CodeInvalidCode, err.Error())
+		return
+	case errors.Is(err, store.ErrPendingDevice):
+		fail(w, http.StatusTooManyRequests, CodeRateLimited, err.Error())
+		return
+	case err != nil:
+		s.internal(w, err)
+		return
+	}
+	slog.Info("appareil en attente de confirmation", "appareil", d.Name, "adresse", d.RemoteAddr, "post-quantique", pq)
+	writeJSON(w, http.StatusOK, map[string]string{"device_id": d.ID, "verification": d.Verification, "status": d.Status})
 }
 
 func (s *Server) pairStatus(w http.ResponseWriter, r *http.Request) {

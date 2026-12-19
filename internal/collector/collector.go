@@ -198,11 +198,11 @@ func (c *Collector) refreshIntel(ctx context.Context, kev, epss bool) []string {
 		return nil
 	}
 	var warnings []string
-	feeds, err := c.Store.Feeds(ctx)
+	known, err := c.Store.Feeds(ctx)
 	if err != nil {
 		return []string{err.Error()}
 	}
-	if kev && time.Since(feeds["kev"].FetchedAt) > KEVMaxAge {
+	if kev && time.Since(known["kev"].FetchedAt) > KEVMaxAge {
 		entries, err := c.Intel.KEVCatalog(ctx)
 		if err == nil {
 			err = c.Store.ReplaceKEV(ctx, entries)

@@ -50,7 +50,7 @@ func BenchmarkScanImage(b *testing.B) {
 			if err := tarball.WriteToFile(path, tag, img); err != nil {
 				b.Fatal(err)
 			}
-			files, data = nil, nil
+			data = nil // l'ouvreur de couche la capture : on la relâche avant de mesurer
 			runtime.GC()
 			var base runtime.MemStats
 			runtime.ReadMemStats(&base)

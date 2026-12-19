@@ -81,8 +81,9 @@ func cvssScore(s *osvschema.Severity) (float64, bool) {
 			return 0, false
 		}
 		return c.Score(), true
+	default: // v2 et sévérités propres à une distribution : pas de score retenu
+		return 0, false
 	}
-	return 0, false
 }
 
 func levelFromScore(s float64) string {

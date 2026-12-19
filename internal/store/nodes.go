@@ -213,27 +213,12 @@ func (s *Store) CoolifyResources(ctx context.Context) ([]CoolifyResource, error)
 func (s *Store) ForgetMachines(ctx context.Context, prefix string, keep map[string]bool) ([]string, error) {
 	var gone []string
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if err := eachRow(ctx, tx, func(rows *sql.Rows) error {
-			var n string
-			if err := rows.Scan(&n); err != nil {
-				return err
-			}
-			if !keep[n] {
-				gone = append(gone, n)
-			}
-			return nil
-		}, `SELECT name FROM nodes WHERE role = ? AND substr(name, 1, ?) = ?`, RolePrimary, len(prefix), prefix); err != nil {
+		var err error
+		gone, err = idsNotIn(ctx, tx, keep, `SELECT name FROM nodes WHERE role = ? AND substr(name, 1, ?) = ?`, RolePrimary, len(prefix), prefix)
+		if err != nil {
 			return err
 		}
-		for _, n := range gone {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM targets WHERE node = ?`, n); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE name = ?`, n); err != nil {
-				return err
-			}
-		}
-		return nil
+		return execEach(ctx, tx, gone, `DELETE FROM targets WHERE node = ?`, `DELETE FROM nodes WHERE name = ?`)
 	})
 	if err != nil || len(gone) == 0 {
 		return gone, err

@@ -58,23 +58,31 @@ func (s *Store) ReplaceRepoPRs(ctx context.Context, scope string, prs []RepoPR) 
 			}
 		}
 		for _, p := range prs {
-			merged := ""
-			if !p.MergedAt.IsZero() {
-				merged = ts(p.MergedAt)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO repo_prs(scope,number,title,url,branch,draft,merged,conflict,ci,updated_at,merged_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-				scope, p.Number, p.Title, p.URL, p.Branch, b2i(p.Draft), b2i(p.Merged), b2i(p.Conflict), p.CI, ts(p.UpdatedAt), merged); err != nil {
+			if err := insertRepoPR(ctx, tx, scope, p); err != nil {
 				return err
-			}
-			for _, c := range p.Changes {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO repo_pr_changes(scope,number,file,old,new,context) VALUES(?,?,?,?,?,?)`,
-					scope, p.Number, c.File, c.Old, c.New, c.Context); err != nil {
-					return err
-				}
 			}
 		}
 		return nil
 	})
+}
+
+// insertRepoPR écrit une PR et ses changements.
+func insertRepoPR(ctx context.Context, tx *sql.Tx, scope string, p RepoPR) error {
+	merged := ""
+	if !p.MergedAt.IsZero() {
+		merged = ts(p.MergedAt)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO repo_prs(scope,number,title,url,branch,draft,merged,conflict,ci,updated_at,merged_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		scope, p.Number, p.Title, p.URL, p.Branch, b2i(p.Draft), b2i(p.Merged), b2i(p.Conflict), p.CI, ts(p.UpdatedAt), merged); err != nil {
+		return err
+	}
+	for _, c := range p.Changes {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO repo_pr_changes(scope,number,file,old,new,context) VALUES(?,?,?,?,?,?)`,
+			scope, p.Number, c.File, c.Old, c.New, c.Context); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RepoPRs rend toutes les PR connues, avec leurs changements.

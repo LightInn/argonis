@@ -95,20 +95,9 @@ func (s *Store) SetTriage(ctx context.Context, targetID, vulnID, status, note st
 	if len(note) > 1000 {
 		note = note[:1000]
 	}
-	untilS := ""
-	switch status {
-	case StatusOpen, StatusInProgress:
-	case StatusPostponed:
-		if !until.After(time.Now()) {
-			return fmt.Errorf("%w : date de report dans le passé", ErrInvalid)
-		}
-		untilS = until.UTC().Format(time.RFC3339)
-	case StatusAccepted, StatusFalsePositive:
-		if note == "" {
-			return ErrNote
-		}
-	default:
-		return fmt.Errorf("%w : statut %q", ErrInvalid, status)
+	untilS, err := triageUntil(status, note, until)
+	if err != nil {
+		return err
 	}
 	ts := now()
 	return s.tx(ctx, func(tx *sql.Tx) error {
@@ -131,6 +120,25 @@ VALUES (?, ?, ?, ?, ?, ?)`, targetID, vulnID, status, note, untilS, ts); err != 
 			targetID, vulnID, status, note, untilS, ts)
 		return err
 	})
+}
+
+// triageUntil vérifie la décision et rend la date de fin d'un report ("" sinon).
+func triageUntil(status, note string, until time.Time) (string, error) {
+	switch status {
+	case StatusOpen, StatusInProgress:
+	case StatusPostponed:
+		if !until.After(time.Now()) {
+			return "", fmt.Errorf("%w : date de report dans le passé", ErrInvalid)
+		}
+		return until.UTC().Format(time.RFC3339), nil
+	case StatusAccepted, StatusFalsePositive:
+		if note == "" {
+			return "", ErrNote
+		}
+	default:
+		return "", fmt.Errorf("%w : statut %q", ErrInvalid, status)
+	}
+	return "", nil
 }
 
 // TriageEvent est une ligne de l'historique de suivi.

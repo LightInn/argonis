@@ -154,24 +154,29 @@ func (s *Store) SetDeviceStatus(ctx context.Context, id, status string) error {
 		if err := tx.QueryRowContext(ctx, `SELECT status FROM devices WHERE id=?`, id).Scan(&cur); err != nil {
 			return err
 		}
-		switch {
-		case (status == DeviceApproved || status == DeviceRejected) && cur != DevicePending:
-			return fmt.Errorf("appareil déjà %s", cur)
-		case status == DeviceRevoked && cur != DeviceApproved && cur != DevicePending:
+		if !deviceMove(cur, status) {
 			return fmt.Errorf("appareil déjà %s", cur)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE devices SET status=?, decided_at=? WHERE id=?`, status, now(), id); err != nil {
 			return err
 		}
-		if status != DeviceApproved {
-			for _, q := range []string{`DELETE FROM sessions WHERE device_id=?`, `DELETE FROM challenges WHERE device_id=?`} {
-				if _, err := tx.ExecContext(ctx, q, id); err != nil {
-					return err
-				}
-			}
+		if status == DeviceApproved {
+			return nil
 		}
-		return nil
+		return execEach(ctx, tx, []string{id}, `DELETE FROM sessions WHERE device_id=?`, `DELETE FROM challenges WHERE device_id=?`)
 	})
+}
+
+// deviceMove : une demande en attente s'approuve ou se refuse ; un appareil en attente ou
+// approuvé se révoque.
+func deviceMove(cur, status string) bool {
+	switch status {
+	case DeviceApproved, DeviceRejected:
+		return cur == DevicePending
+	case DeviceRevoked:
+		return cur == DeviceApproved || cur == DevicePending
+	}
+	return true
 }
 
 // GetDevice lit un appareil.
@@ -267,23 +272,30 @@ func (s *Store) OpenSession(ctx context.Context, deviceID, challengeID, answer s
 		if ParseTime(expires).Before(time.Now()) || !constantTimeEqual(hash, hashOf(answer)) {
 			return ErrBadChallenge
 		}
-		if token, err = randomToken(32); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, now()); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions(hash, device_id, expires_at) VALUES (?, ?, ?)`,
-			hashOf(token), deviceID, exp.Format(time.RFC3339)); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE devices SET last_used=? WHERE id=?`, now(), deviceID)
+		token, err = newSession(ctx, tx, deviceID, exp)
 		return err
 	})
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	return token, exp, nil
+}
+
+// newSession crée une session pour l'appareil (et oublie les sessions expirées).
+func newSession(ctx context.Context, tx *sql.Tx, deviceID string, exp time.Time) (string, error) {
+	token, err := randomToken(32)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, now()); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions(hash, device_id, expires_at) VALUES (?, ?, ?)`,
+		hashOf(token), deviceID, exp.Format(time.RFC3339)); err != nil {
+		return "", err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE devices SET last_used=? WHERE id=?`, now(), deviceID)
+	return token, err
 }
 
 // CheckSession renvoie l'appareil d'une session valide.

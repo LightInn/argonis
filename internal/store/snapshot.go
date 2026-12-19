@@ -716,6 +716,34 @@ func eachRow(ctx context.Context, q querier, fn func(*sql.Rows) error, query str
 	return rows.Err()
 }
 
+// idsNotIn : les valeurs de la première colonne de query absentes de keep.
+func idsNotIn(ctx context.Context, q querier, keep map[string]bool, query string, args ...any) ([]string, error) {
+	var out []string
+	err := eachRow(ctx, q, func(rows *sql.Rows) error {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		if !keep[id] {
+			out = append(out, id)
+		}
+		return nil
+	}, query, args...)
+	return out, err
+}
+
+// execEach exécute chaque requête (un seul paramètre) pour chaque valeur.
+func execEach(ctx context.Context, tx *sql.Tx, values []string, queries ...string) error {
+	for _, v := range values {
+		for _, q := range queries {
+			if _, err := tx.ExecContext(ctx, q, v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // ---- Lecture ----
 
 // matcher renvoie le test d'appartenance d'un constat au filtre (sans limite ni décalage).

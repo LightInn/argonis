@@ -76,34 +76,32 @@ func (s *Store) RequestOpenPR(ctx context.Context, actionID, repo, file string) 
 	if err != nil {
 		return OpenPRRequest{}, err
 	}
-	for _, a := range plan.Actions {
-		if a.ID != actionID {
-			continue
-		}
-		for _, d := range a.Declared {
-			if d.Repo != repo || d.File != file {
-				continue
-			}
-			if !d.CanOpenPR() {
-				return OpenPRRequest{}, ErrOpenPRNotOpenable
-			}
-			req := OpenPRRequest{
-				Repo: d.Repo, File: d.File, Name: d.Name, Line: d.Line, Current: d.Current, Latest: d.Latest,
-				ActionID: a.ID, ActionTitle: a.Title, Vulns: a.Vulns, Fixes: a.Fixes, Exploited: a.Exploited, Priority: a.Priority, At: time.Now().UTC(),
-			}
-			if pending, _ := s.Meta(ctx, MetaOpenPRRequest); pending != "" {
-				return OpenPRRequest{}, ErrOpenPRBusy
-			}
-			raw, _ := json.Marshal(req)
-			if err := s.SetMeta(ctx, MetaOpenPRRequest, string(raw)); err != nil {
-				return OpenPRRequest{}, err
-			}
-			_ = s.SetOpenPRResult(ctx, req.Repo, req.File, req.Name, OpenPRResult{State: "pending", At: req.At})
-			return req, nil
-		}
+	i := slices.IndexFunc(plan.Actions, func(a Action) bool { return a.ID == actionID })
+	if i < 0 {
 		return OpenPRRequest{}, ErrOpenPRNotFound
 	}
-	return OpenPRRequest{}, ErrOpenPRNotFound
+	a := plan.Actions[i]
+	j := slices.IndexFunc(a.Declared, func(d ActionDecl) bool { return d.Repo == repo && d.File == file })
+	if j < 0 {
+		return OpenPRRequest{}, ErrOpenPRNotFound
+	}
+	d := a.Declared[j]
+	if !d.CanOpenPR() {
+		return OpenPRRequest{}, ErrOpenPRNotOpenable
+	}
+	req := OpenPRRequest{
+		Repo: d.Repo, File: d.File, Name: d.Name, Line: d.Line, Current: d.Current, Latest: d.Latest,
+		ActionID: a.ID, ActionTitle: a.Title, Vulns: a.Vulns, Fixes: a.Fixes, Exploited: a.Exploited, Priority: a.Priority, At: time.Now().UTC(),
+	}
+	if pending, _ := s.Meta(ctx, MetaOpenPRRequest); pending != "" {
+		return OpenPRRequest{}, ErrOpenPRBusy
+	}
+	raw, _ := json.Marshal(req)
+	if err := s.SetMeta(ctx, MetaOpenPRRequest, string(raw)); err != nil {
+		return OpenPRRequest{}, err
+	}
+	_ = s.SetOpenPRResult(ctx, req.Repo, req.File, req.Name, OpenPRResult{State: "pending", At: req.At})
+	return req, nil
 }
 
 // TakeOpenPRRequest prend la demande en attente (collecteur).

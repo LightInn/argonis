@@ -134,30 +134,53 @@ func (w Wizard) yesNo(ctx context.Context, title, desc string, value *bool, yes,
 
 // Ask remplit le plan. Rien n'est écrit sur la machine.
 func (w Wizard) Ask(ctx context.Context, p *Plan) error {
-	cur := w.D.Current
 	_, _ = fmt.Fprintln(w.Out, "\n  Argonis : installation\n  Flèches pour choisir, Entrée pour valider, Échap pour quitter sans rien modifier.")
 
 	if w.D.Existing != "" {
-		role := "principal"
-		if w.D.Existing == Secondary {
-			role = "secondaire"
-		}
-		action := choiceKeep
-		if err := w.choose(ctx, "Argonis est déjà installé ici ("+role+").", "Que voulez-vous faire ?", &action,
-			huh.NewOption("Mettre à jour, en gardant la configuration", choiceKeep),
-			huh.NewOption("Reconfigurer (l'ancienne configuration est gardée en .bak)", "reconfigure"),
-			huh.NewOption("Quitter", "quit")); err != nil {
+		if keep, err := w.askExisting(ctx, p); err != nil || keep {
 			return err
 		}
-		switch action {
-		case "quit":
-			return ErrAborted
-		case choiceKeep:
-			p.Role, p.Keep = w.D.Existing, true
-			return nil
-		}
 	}
+	if err := w.askIdentity(ctx, p); err != nil {
+		return err
+	}
+	p.Docker = w.D.Docker
+	if p.Role == Secondary {
+		if err := w.askJoin(ctx, p); err != nil {
+			return err
+		}
+	} else if err := w.askPrimary(ctx, p); err != nil {
+		return err
+	}
+	return w.confirm(ctx, *p)
+}
 
+// askExisting : Argonis est déjà installé. keep dit qu'on le met à jour en gardant tout.
+func (w Wizard) askExisting(ctx context.Context, p *Plan) (keep bool, err error) {
+	role := "principal"
+	if w.D.Existing == Secondary {
+		role = "secondaire"
+	}
+	action := choiceKeep
+	if err := w.choose(ctx, "Argonis est déjà installé ici ("+role+").", "Que voulez-vous faire ?", &action,
+		huh.NewOption("Mettre à jour, en gardant la configuration", choiceKeep),
+		huh.NewOption("Reconfigurer (l'ancienne configuration est gardée en .bak)", "reconfigure"),
+		huh.NewOption("Quitter", "quit")); err != nil {
+		return false, err
+	}
+	switch action {
+	case "quit":
+		return false, ErrAborted
+	case choiceKeep:
+		p.Role, p.Keep = w.D.Existing, true
+		return true, nil
+	}
+	return false, nil
+}
+
+// askIdentity demande le rôle de la machine et son nom dans le dashboard.
+func (w Wizard) askIdentity(ctx context.Context, p *Plan) error {
+	cur := w.D.Current
 	p.Role = Primary
 	if w.D.Existing == Secondary || cur["ARGONIS_PRIMARY_URL"] != "" {
 		p.Role = Secondary
@@ -170,24 +193,12 @@ func (w Wizard) Ask(ctx context.Context, p *Plan) error {
 	}
 
 	p.NodeName = first(cur["ARGONIS_NODE_NAME"], w.D.Hostname)
-	if err := w.input(ctx, huh.NewInput().Validate(func(s string) error {
+	return w.input(ctx, huh.NewInput().Validate(func(s string) error {
 		if !ValidNodeName(strings.TrimSpace(s)) {
 			return errors.New("lettres, chiffres, . _ - uniquement (64 caractères au plus)")
 		}
 		return nil
-	}), "Nom de cette machine dans le dashboard", &p.NodeName, false); err != nil {
-		return err
-	}
-	p.Docker = w.D.Docker
-
-	if p.Role == Secondary {
-		if err := w.askJoin(ctx, p); err != nil {
-			return err
-		}
-	} else if err := w.askPrimary(ctx, p); err != nil {
-		return err
-	}
-	return w.confirm(ctx, *p)
+	}), "Nom de cette machine dans le dashboard", &p.NodeName, false)
 }
 
 func (w Wizard) askJoin(ctx context.Context, p *Plan) error {
@@ -219,54 +230,9 @@ func (w Wizard) askPrimary(ctx context.Context, p *Plan) error {
 		return err
 	}
 
-	// Dashboard
-	access := "local"
-	if l := cur["ARGONIS_LISTEN"]; l != "" && !strings.HasPrefix(l, "127.0.0.1:") {
-		access = "network"
-	}
-	if err := w.choose(ctx, "Accès au dashboard",
-		"Le dashboard est en HTTP simple : sur le réseau, réservez-le à un VPN ou mettez-le derrière un proxy HTTPS.", &access,
-		huh.NewOption("Local uniquement, par tunnel SSH (recommandé)", "local"),
-		huh.NewOption("Sur le réseau, protégé par mot de passe", "network")); err != nil {
+	if err := w.askDashboard(ctx, p); err != nil {
 		return err
 	}
-	p.Listen = "127.0.0.1:" + DashboardPort
-	if access == "network" {
-		p.Listen = "0.0.0.0:" + DashboardPort
-		how := "generate"
-		if cur["ARGONIS_PASSWORD"] != "" {
-			how = choiceKeep
-		}
-		opts := []huh.Option[string]{
-			huh.NewOption("En générer un (affiché à la fin)", "generate"),
-			huh.NewOption("Choisir le mien", "own"),
-		}
-		if cur["ARGONIS_PASSWORD"] != "" {
-			opts = append([]huh.Option[string]{huh.NewOption("Garder le mot de passe actuel", choiceKeep)}, opts...)
-		}
-		if err := w.choose(ctx, "Mot de passe du dashboard", "Utilisateur : argonis", &how, opts...); err != nil {
-			return err
-		}
-		switch how {
-		case choiceKeep:
-			p.Password = cur["ARGONIS_PASSWORD"]
-		case "generate":
-			p.Password = GeneratePassword()
-		default:
-			if err := w.input(ctx, huh.NewInput().Validate(func(s string) error {
-				if len(s) < 12 {
-					return errors.New("12 caractères au moins")
-				}
-				if strings.ContainsAny(s, "\n\r\"' ") {
-					return errors.New("ni espace ni guillemet")
-				}
-				return nil
-			}), "Mot de passe", &p.Password, true); err != nil {
-				return err
-			}
-		}
-	}
-
 	if err := w.askAlerts(ctx, p); err != nil {
 		return err
 	}
@@ -288,6 +254,60 @@ func (w Wizard) askPrimary(ctx context.Context, p *Plan) error {
 		return w.askAddress(ctx, p)
 	}
 	return nil
+}
+
+// askDashboard demande comment joindre le dashboard et, sur le réseau, son mot de passe.
+func (w Wizard) askDashboard(ctx context.Context, p *Plan) error {
+	access := "local"
+	if l := w.D.Current["ARGONIS_LISTEN"]; l != "" && !strings.HasPrefix(l, "127.0.0.1:") {
+		access = "network"
+	}
+	if err := w.choose(ctx, "Accès au dashboard",
+		"Le dashboard est en HTTP simple : sur le réseau, réservez-le à un VPN ou mettez-le derrière un proxy HTTPS.", &access,
+		huh.NewOption("Local uniquement, par tunnel SSH (recommandé)", "local"),
+		huh.NewOption("Sur le réseau, protégé par mot de passe", "network")); err != nil {
+		return err
+	}
+	p.Listen = "127.0.0.1:" + DashboardPort
+	if access != "network" {
+		return nil
+	}
+	p.Listen = "0.0.0.0:" + DashboardPort
+	return w.askPassword(ctx, p)
+}
+
+// askPassword : garder le mot de passe actuel, en générer un ou choisir le sien.
+func (w Wizard) askPassword(ctx context.Context, p *Plan) error {
+	current := w.D.Current["ARGONIS_PASSWORD"]
+	how := "generate"
+	opts := []huh.Option[string]{
+		huh.NewOption("En générer un (affiché à la fin)", "generate"),
+		huh.NewOption("Choisir le mien", "own"),
+	}
+	if current != "" {
+		how = choiceKeep
+		opts = append([]huh.Option[string]{huh.NewOption("Garder le mot de passe actuel", choiceKeep)}, opts...)
+	}
+	if err := w.choose(ctx, "Mot de passe du dashboard", "Utilisateur : argonis", &how, opts...); err != nil {
+		return err
+	}
+	switch how {
+	case choiceKeep:
+		p.Password = current
+		return nil
+	case "generate":
+		p.Password = GeneratePassword()
+		return nil
+	}
+	return w.input(ctx, huh.NewInput().Validate(func(s string) error {
+		if len(s) < 12 {
+			return errors.New("12 caractères au moins")
+		}
+		if strings.ContainsAny(s, "\n\r\"' ") {
+			return errors.New("ni espace ni guillemet")
+		}
+		return nil
+	}), "Mot de passe", &p.Password, true)
 }
 
 func (w Wizard) askAlerts(ctx context.Context, p *Plan) error {
@@ -317,49 +337,9 @@ func (w Wizard) askAlerts(ctx context.Context, p *Plan) error {
 		p.Webhooks, p.NotifyMin = cur["ARGONIS_WEBHOOKS"], cur["ARGONIS_NOTIFY_MIN"]
 		return nil
 	}
-	help := map[string]string{
-		"discord": "Salon Discord > Modifier > Intégrations > Webhooks > Copier l'URL.",
-		"slack":   "api.slack.com/apps > Incoming Webhooks > Copier l'URL.",
-		"ntfy":    "Adresse du sujet, ex. https://ntfy.sh/un-nom-difficile-a-deviner (abonnez-vous dans l'appli ntfy).",
-		"json":    "Reçoit un POST JSON {title, text, findings[…]}.",
-	}[kind]
-	var hook string
-	for {
-		if err := w.input(ctx, huh.NewInput().Description(help).Placeholder("https://…").Validate(func(s string) error {
-			s = strings.TrimSpace(s)
-			if !strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "http://") {
-				return errors.New("adresse http(s) attendue")
-			}
-			if strings.ContainsAny(s, " \"'") {
-				return errors.New("sans espace ni guillemet")
-			}
-			return nil
-		}), "Adresse du webhook", &hook, true); err != nil {
-			return err
-		}
-		hook = kind + ":" + hook
-		if w.Test == nil {
-			break
-		}
-		err := w.Test(ctx, hook)
-		if err == nil {
-			w.done("Alertes", "message de test envoyé, vérifiez qu'il est arrivé")
-			break
-		}
-		next := "retry"
-		if err := w.choose(ctx, "Message de test non envoyé", err.Error(), &next,
-			huh.NewOption("Ressaisir l'adresse", "retry"),
-			huh.NewOption("Garder quand même", choiceKeep),
-			huh.NewOption("Pas d'alertes", choiceNone)); err != nil {
-			return err
-		}
-		if next == choiceKeep {
-			break
-		}
-		if next == choiceNone {
-			return nil
-		}
-		hook = ""
+	hook, err := w.askHook(ctx, kind)
+	if err != nil || hook == "" {
+		return err
 	}
 	p.Webhooks = hook
 	p.NotifyMin = first(cur["ARGONIS_NOTIFY_MIN"], "urgent")
@@ -368,6 +348,59 @@ func (w Wizard) askAlerts(ctx context.Context, p *Plan) error {
 		huh.NewOption("Urgente seulement (recommandé)", "urgent"),
 		huh.NewOption("Haute et urgente", "haute"),
 		huh.NewOption("Moyenne et plus (beaucoup de messages)", "moyenne"))
+}
+
+// hookHelp dit où trouver l'adresse du webhook, par type de destination.
+var hookHelp = map[string]string{
+	"discord": "Salon Discord > Modifier > Intégrations > Webhooks > Copier l'URL.",
+	"slack":   "api.slack.com/apps > Incoming Webhooks > Copier l'URL.",
+	"ntfy":    "Adresse du sujet, ex. https://ntfy.sh/un-nom-difficile-a-deviner (abonnez-vous dans l'appli ntfy).",
+	"json":    "Reçoit un POST JSON {title, text, findings[…]}.",
+}
+
+// askHook demande l'adresse du webhook et envoie un message de test, jusqu'à ce qu'il
+// parte ou que l'utilisateur garde l'adresse quand même. Vide : pas d'alertes.
+func (w Wizard) askHook(ctx context.Context, kind string) (string, error) {
+	for {
+		var hook string
+		if err := w.input(ctx, huh.NewInput().Description(hookHelp[kind]).Placeholder("https://…").Validate(validWebhook),
+			"Adresse du webhook", &hook, true); err != nil {
+			return "", err
+		}
+		hook = kind + ":" + hook
+		if w.Test == nil {
+			return hook, nil
+		}
+		err := w.Test(ctx, hook)
+		if err == nil {
+			w.done("Alertes", "message de test envoyé, vérifiez qu'il est arrivé")
+			return hook, nil
+		}
+		next := "retry"
+		if err := w.choose(ctx, "Message de test non envoyé", err.Error(), &next,
+			huh.NewOption("Ressaisir l'adresse", "retry"),
+			huh.NewOption("Garder quand même", choiceKeep),
+			huh.NewOption("Pas d'alertes", choiceNone)); err != nil {
+			return "", err
+		}
+		switch next {
+		case choiceKeep:
+			return hook, nil
+		case choiceNone:
+			return "", nil
+		}
+	}
+}
+
+func validWebhook(s string) error {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "http://") {
+		return errors.New("adresse http(s) attendue")
+	}
+	if strings.ContainsAny(s, " \"'") {
+		return errors.New("sans espace ni guillemet")
+	}
+	return nil
 }
 
 func (w Wizard) askCoolify(ctx context.Context, p *Plan) error {
@@ -396,18 +429,18 @@ func (w Wizard) askCoolify(ctx context.Context, p *Plan) error {
 		p.CoolifyURL = cur["ARGONIS_COOLIFY_URL"]
 	default:
 		p.CoolifyURL = "http://127.0.0.1:8000"
-		if err := w.input(ctx, huh.NewInput().Validate(func(s string) error {
-			s = strings.TrimSpace(s)
-			if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
-				return errors.New("l'adresse doit commencer par http:// ou https://")
-			}
-			return nil
-		}), "Adresse de Coolify", &p.CoolifyURL, false); err != nil {
+		if err := w.input(ctx, huh.NewInput().Validate(validCoolifyURL), "Adresse de Coolify", &p.CoolifyURL, false); err != nil {
 			return err
 		}
 	}
 	p.CoolifyURL = strings.TrimRight(strings.TrimSpace(p.CoolifyURL), "/")
 	p.CoolifyToken = cur["ARGONIS_COOLIFY_TOKEN"]
+	return w.askCoolifyToken(ctx, p)
+}
+
+// askCoolifyToken demande le jeton d'API et le vérifie auprès de Coolify, jusqu'à ce qu'il
+// soit accepté ou que l'utilisateur passe outre.
+func (w Wizard) askCoolifyToken(ctx context.Context, p *Plan) error {
 	for {
 		if err := w.input(ctx, huh.NewInput().
 			Description("Coolify > Keys & Tokens > API tokens, permission « read » suffit. Il reste sur cette machine (fichier 0600).").
@@ -443,6 +476,14 @@ func (w Wizard) askCoolify(ctx context.Context, p *Plan) error {
 		}
 		p.CoolifyToken = ""
 	}
+}
+
+func validCoolifyURL(s string) error {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
+		return errors.New("l'adresse doit commencer par http:// ou https://")
+	}
+	return nil
 }
 
 func (w Wizard) askAddress(ctx context.Context, p *Plan) error {

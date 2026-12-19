@@ -4,6 +4,7 @@
 package setup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -90,6 +91,11 @@ func (p Plan) Validate() error {
 		}
 		return nil
 	}
+	return p.validatePrimary()
+}
+
+// validatePrimary vérifie ce que seul un principal configure : Coolify, dashboard, ports ouverts.
+func (p Plan) validatePrimary() error {
 	if p.CoolifyURL != "" && !strings.HasPrefix(p.CoolifyURL, "http://") && !strings.HasPrefix(p.CoolifyURL, "https://") {
 		return fmt.Errorf("adresse Coolify invalide : %q", p.CoolifyURL)
 	}
@@ -131,24 +137,42 @@ func Apply(ctx context.Context, sys Sys, p Plan) error {
 }
 
 func applyPrimary(sys Sys, p Plan) error {
-	if sys.Run("id", "argonis") != nil {
-		if err := sys.Run("useradd", "--system", "--no-create-home", "--home-dir", "/var/lib/argonis",
+	if err := sys.primaryDirs(); err != nil {
+		return err
+	}
+	for _, f := range primaryEnv(p) {
+		if err := sys.writeEnv(f, p.Keep); err != nil {
+			return err
+		}
+	}
+	if err := sys.disable("argonis-secondary.service"); err != nil {
+		return err
+	}
+	return sys.startPrimary()
+}
+
+// primaryDirs crée l'utilisateur argonis et les dossiers du principal.
+func (s Sys) primaryDirs() error {
+	if s.Run("id", "argonis") != nil {
+		if err := s.Run("useradd", "--system", "--no-create-home", "--home-dir", "/var/lib/argonis",
 			"--shell", "/usr/sbin/nologin", "argonis"); err != nil {
 			return fmt.Errorf("création de l'utilisateur argonis : %w", err)
 		}
-		sys.say("utilisateur système argonis créé")
+		s.say("utilisateur système argonis créé")
 	}
 	// Données : groupe argonis, bit setgid pour que la base créée par root reste partagée.
-	if err := sys.mkdir("/var/lib/argonis", os.ModeSetgid|0o770, "argonis"); err != nil {
+	if err := s.mkdir("/var/lib/argonis", os.ModeSetgid|0o770, "argonis"); err != nil {
 		return err
 	}
-	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, rootUser); err != nil {
+	if err := s.mkdir("/var/lib/argonis/tmp", 0o700, rootUser); err != nil {
 		return err
 	}
-	if err := sys.mkdir("/etc/argonis", 0o755, rootUser); err != nil {
-		return err
-	}
+	return s.mkdir("/etc/argonis", 0o755, rootUser)
+}
 
+// primaryEnv décrit les fichiers d'environnement du principal : commun, collecteur (secrets
+// de Coolify et des alertes, root seul), dashboard (mot de passe, groupe argonis).
+func primaryEnv(p Plan) []envFile {
 	listenIngest, listenAPI, publicURL, apiURL := "", "", "", ""
 	if p.Ingest {
 		listenIngest, publicURL = "0.0.0.0:"+IngestPort, p.PublicURL()
@@ -156,7 +180,7 @@ func applyPrimary(sys Sys, p Plan) error {
 	if p.API {
 		listenAPI, apiURL = "0.0.0.0:"+APIPort, p.APIURL()
 	}
-	files := []envFile{
+	return []envFile{
 		{envFileMain, 0o644, rootUser, map[string]string{
 			"ARGONIS_NODE_NAME":     p.NodeName,
 			"ARGONIS_LISTEN":        p.Listen,
@@ -177,30 +201,25 @@ func applyPrimary(sys Sys, p Plan) error {
 			"ARGONIS_PASSWORD": p.Password,
 		}},
 	}
-	for _, f := range files {
-		if err := sys.writeEnv(f, p.Keep); err != nil {
-			return err
-		}
-	}
+}
 
-	if err := sys.disable("argonis-secondary.service"); err != nil {
-		return err
-	}
+// startPrimary installe, active et démarre le collecteur puis le dashboard.
+func (s Sys) startPrimary() error {
 	units := []string{"argonis-collector.service", "argonis-web.service"}
-	if err := sys.installUnits(units...); err != nil {
+	if err := s.installUnits(units...); err != nil {
 		return err
 	}
-	if err := sys.Run("systemctl", "enable", "--quiet", units[0], units[1]); err != nil {
+	if err := s.Run("systemctl", "enable", "--quiet", units[0], units[1]); err != nil {
 		return err
 	}
-	if err := sys.Run("systemctl", "restart", units[0]); err != nil {
+	if err := s.Run("systemctl", "restart", units[0]); err != nil {
 		return fmt.Errorf("démarrage du collecteur : %w (journalctl -u argonis-collector)", err)
 	}
-	time.Sleep(sys.Wait) // le collecteur crée la base avant que le dashboard ne l'ouvre
-	if err := sys.Run("systemctl", "restart", units[1]); err != nil {
+	time.Sleep(s.Wait) // le collecteur crée la base avant que le dashboard ne l'ouvre
+	if err := s.Run("systemctl", "restart", units[1]); err != nil {
 		return fmt.Errorf("démarrage du dashboard : %w (journalctl -u argonis-web)", err)
 	}
-	sys.say("services argonis-collector et argonis-web démarrés")
+	s.say("services argonis-collector et argonis-web démarrés")
 	return nil
 }
 
@@ -221,23 +240,9 @@ func applySecondary(ctx context.Context, sys Sys, p Plan) error {
 	}}, p.Keep); err != nil {
 		return err
 	}
-	conf := sys.path("/etc/argonis/secondary.env")
-	if !p.Keep {
-		url := p.JoinURL
-		if url == "" {
-			url = TokenURL(p.JoinToken)
-		}
-		if url == "" {
-			return errors.New("ce jeton ne contient pas l'adresse du principal : précisez-la (--join https://principal:8485)")
-		}
-		if err := sys.Join(ctx, url, p.JoinToken, p.NodeName, sys.path("/var/lib/argonis/node.key"), conf); err != nil {
-			return fmt.Errorf("enregistrement auprès du principal : %w", err)
-		}
-		sys.say("machine %s enregistrée auprès de %s", p.NodeName, url)
-	} else if _, err := os.Stat(conf); err != nil {
-		return errors.New("secondaire non enregistré : relancez l'assistant et collez le jeton du principal")
+	if err := sys.register(ctx, p); err != nil {
+		return err
 	}
-
 	for _, u := range []string{"argonis-collector.service", "argonis-web.service"} {
 		if err := sys.disable(u); err != nil {
 			return err
@@ -254,6 +259,27 @@ func applySecondary(ctx context.Context, sys Sys, p Plan) error {
 		return fmt.Errorf("démarrage du secondaire : %w (journalctl -u argonis-secondary)", err)
 	}
 	sys.say("service argonis-secondary démarré")
+	return nil
+}
+
+// register enregistre le secondaire auprès du principal ; en gardant la configuration, il
+// vérifie seulement qu'il l'a déjà été.
+func (s Sys) register(ctx context.Context, p Plan) error {
+	conf := s.path("/etc/argonis/secondary.env")
+	if p.Keep {
+		if _, err := os.Stat(conf); err != nil {
+			return errors.New("secondaire non enregistré : relancez l'assistant et collez le jeton du principal")
+		}
+		return nil
+	}
+	url := cmp.Or(p.JoinURL, TokenURL(p.JoinToken))
+	if url == "" {
+		return errors.New("ce jeton ne contient pas l'adresse du principal : précisez-la (--join https://principal:8485)")
+	}
+	if err := s.Join(ctx, url, p.JoinToken, p.NodeName, s.path("/var/lib/argonis/node.key"), conf); err != nil {
+		return fmt.Errorf("enregistrement auprès du principal : %w", err)
+	}
+	s.say("machine %s enregistrée auprès de %s", p.NodeName, url)
 	return nil
 }
 

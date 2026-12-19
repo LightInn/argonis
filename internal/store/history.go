@@ -135,159 +135,212 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cur := map[historyKey]*historyRow{}
-	day := dailyCounts{}
+	h := &historyRun{present: map[string]bool{}, installed: map[[3]string][]string{}}
+	h.current(sn)
+	// L'état précédent est lu avant la transaction (une seule connexion : on ne peut pas lire
+	// à côté d'elle) ; seul le collecteur écrit cette table.
+	if h.old, err = s.historyOpen(ctx); err != nil {
+		return err
+	}
+	// Ce qui est installé maintenant ne sert qu'à dire pourquoi une faille a disparu : on ne
+	// lit les paquets de toutes les cibles que s'il y en a une.
+	if h.anyGone() {
+		if err := s.loadInstalled(ctx, h.present, h.installed); err != nil {
+			return err
+		}
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		h.ts = now()
+		var since string
+		_ = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, MetaHistorySince).Scan(&since)
+		h.first = since == ""
+		opened, err := h.closeGone(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := h.writeOpen(ctx, tx, opened); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO history_daily(day, open, relevant, urgent, kev, fixable) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(day) DO UPDATE SET open=excluded.open, relevant=excluded.relevant, urgent=excluded.urgent, kev=excluded.kev, fixable=excluded.fixable`,
+			h.ts[:10], h.day.open, h.day.relevant, h.day.urgent, h.day.kev, h.day.fixable); err != nil {
+			return err
+		}
+		if h.first {
+			_, err = tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, MetaHistorySince, h.ts)
+		}
+		return err
+	})
+}
+
+// historyRun compare les constats présents (cur) à ceux de l'analyse précédente (old).
+type historyRun struct {
+	cur, old  map[historyKey]*historyRow
+	day       dailyCounts
+	present   map[string]bool        // cibles présentes
+	installed map[[3]string][]string // cible, écosystème, paquet → versions installées
+	ts        string                 // horodatage de ce passage
+	first     bool                   // toute première analyse : on retient l'état sans rien inscrire
+}
+
+// current lit les constats présents, une ligne par cible, faille et paquet, et compte ceux du jour.
+func (h *historyRun) current(sn *snapshot) {
+	h.cur = map[historyKey]*historyRow{}
 	sn.each(FindingFilter{All: true}, func(f *Finding) {
 		k := historyKey{f.TargetID, f.VulnID, f.Ecosystem, f.Package}
-		if r, ok := cur[k]; ok {
+		if r, ok := h.cur[k]; ok {
 			if !strings.Contains(", "+r.version+", ", ", "+f.Version+", ") {
 				r.version += ", " + f.Version
 			}
 			r.priority = max(r.priority, f.Priority)
 			return
 		}
-		cur[k] = &historyRow{
+		h.cur[k] = &historyRow{
 			historyKey: k, version: f.Version, name: cmpName(f), project: f.Project, severity: f.Severity,
 			relevance: f.Relevance, priority: f.Priority, kev: f.KEV,
 		}
-		if f.Dismissed() {
-			return
-		}
-		day.open++
-		if f.Relevance == relevance.Relevant {
-			day.relevant++
-			if f.Priority >= 70 || f.KEV {
-				day.urgent++
-			}
-			if f.KEV {
-				day.kev++
-			}
-			if f.Fixed != "" {
-				day.fixable++
-			}
+		if !f.Dismissed() {
+			h.day.count(f)
 		}
 	})
-	// L'état précédent est lu avant la transaction (une seule connexion : on ne peut pas lire
-	// à côté d'elle) ; seul le collecteur écrit cette table.
+}
+
+// count ajoute un constat ouvert aux comptes du jour.
+func (d *dailyCounts) count(f *Finding) {
+	d.open++
+	if f.Relevance != relevance.Relevant {
+		return
+	}
+	d.relevant++
+	if f.Priority >= 70 || f.KEV {
+		d.urgent++
+	}
+	if f.KEV {
+		d.kev++
+	}
+	if f.Fixed != "" {
+		d.fixable++
+	}
+}
+
+// historyOpen lit les constats ouverts à l'analyse précédente.
+func (s *Store) historyOpen(ctx context.Context) (map[historyKey]*historyRow, error) {
 	old := map[historyKey]*historyRow{}
-	if err := s.each(ctx, `SELECT target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at FROM history_open`, func(rows *sql.Rows) error {
+	err := s.each(ctx, `SELECT target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at FROM history_open`, func(rows *sql.Rows) error {
 		r := &historyRow{}
 		if err := rows.Scan(&r.target, &r.vuln, &r.eco, &r.pkg, &r.version, &r.name, &r.project, &r.severity, &r.priority, &r.relevance, &r.kev, &r.opened); err != nil {
 			return err
 		}
 		old[r.historyKey] = r
 		return nil
-	}); err != nil {
-		return err
+	})
+	return old, err
+}
+
+// anyGone dit si un constat de l'analyse précédente a disparu.
+func (h *historyRun) anyGone() bool {
+	for k := range h.old {
+		if _, still := h.cur[k]; !still {
+			return true
+		}
 	}
-	// Ce qui est installé maintenant ne sert qu'à dire pourquoi une faille a disparu : on ne
-	// lit les paquets de toutes les cibles que s'il y en a une.
-	present := map[string]bool{}
-	installed := map[[3]string][]string{} // cible, écosystème, paquet → versions installées
-	for k := range old {
-		if _, still := cur[k]; still {
+	return false
+}
+
+func (h *historyRun) event(ctx context.Context, tx *sql.Tx, kind string, r *historyRow, to string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO history_events(at, kind, target_id, target_name, project, vuln_id, ecosystem, package, version, to_version, severity, priority, relevance, kev, opened_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		h.ts, kind, r.target, r.name, r.project, r.vuln, r.eco, r.pkg, r.version, to, r.severity, r.priority, r.relevance, r.kev, r.opened)
+	return err
+}
+
+// closeGone inscrit la disparition des constats qui ne sont plus là, et rend la date
+// d'apparition de ceux qui continuent.
+func (h *historyRun) closeGone(ctx context.Context, tx *sql.Tx) (map[historyKey]string, error) {
+	opened := map[historyKey]string{}
+	for k, r := range h.old {
+		if _, still := h.cur[k]; still {
+			opened[k] = r.opened
 			continue
 		}
-		if err := s.loadInstalled(ctx, present, installed); err != nil {
-			return err
-		}
-		break
-	}
-
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		ts := now()
-		var since string
-		_ = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, MetaHistorySince).Scan(&since)
-		first := since == ""
-		event := func(kind string, r *historyRow, to string) error {
-			_, err := tx.ExecContext(ctx, `INSERT INTO history_events(at, kind, target_id, target_name, project, vuln_id, ecosystem, package, version, to_version, severity, priority, relevance, kev, opened_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				ts, kind, r.target, r.name, r.project, r.vuln, r.eco, r.pkg, r.version, to, r.severity, r.priority, r.relevance, r.kev, r.opened)
-			return err
-		}
-		opened := map[historyKey]string{}
-		for k, r := range old {
-			if _, still := cur[k]; still {
-				opened[k] = r.opened
-				continue
-			}
-			// Même cible sous son nom stable : le constat continue, ce n'est ni une correction
-			// ni une nouvelle faille.
-			if moved := (historyKey{stableTargetID(k.target), k.vuln, k.eco, k.pkg}); moved != k {
-				if _, ok := cur[moved]; ok {
-					if _, seen := opened[moved]; !seen {
-						opened[moved] = r.opened
-					}
-					continue
+		// Même cible sous son nom stable : le constat continue, ce n'est ni une correction
+		// ni une nouvelle faille.
+		if moved := (historyKey{stableTargetID(k.target), k.vuln, k.eco, k.pkg}); moved != k {
+			if _, ok := h.cur[moved]; ok {
+				if _, seen := opened[moved]; !seen {
+					opened[moved] = r.opened
 				}
-			}
-			if first {
 				continue
 			}
-			kind, to := EventFixed, ""
-			switch vs := installed[[3]string{k.target, k.eco, k.pkg}]; {
-			case !present[k.target]:
-				kind = EventGone
-			case len(vs) == 0:
-				kind = EventRemoved
-			case slices.Contains(vs, r.version):
-				kind = EventWithdrawn
-			default:
-				to = strings.Join(vs, ", ")
-			}
-			if err := event(kind, r, to); err != nil {
+		}
+		if h.first {
+			continue
+		}
+		kind, to := h.whyGone(k, r)
+		if err := h.event(ctx, tx, kind, r, to); err != nil {
+			return nil, err
+		}
+	}
+	return opened, nil
+}
+
+// whyGone : corrigée (et vers quelle version), cible disparue, paquet retiré, ou fiche
+// retirée (la version installée n'a pas changé).
+func (h *historyRun) whyGone(k historyKey, r *historyRow) (kind, to string) {
+	vs := h.installed[[3]string{k.target, k.eco, k.pkg}]
+	switch {
+	case !h.present[k.target]:
+		return EventGone, ""
+	case len(vs) == 0:
+		return EventRemoved, ""
+	case slices.Contains(vs, r.version):
+		return EventWithdrawn, ""
+	}
+	return EventFixed, strings.Join(vs, ", ")
+}
+
+// writeOpen met à jour la table des constats ouverts et inscrit les nouveaux. Seule la
+// différence avec l'analyse précédente est écrite : d'une analyse à l'autre, presque rien
+// ne bouge, et réécrire toute la table coûtait plus que tout le reste.
+func (h *historyRun) writeOpen(ctx context.Context, tx *sql.Tx, opened map[historyKey]string) error {
+	del, err := tx.PrepareContext(ctx, `DELETE FROM history_open WHERE target_id = ? AND vuln_id = ? AND ecosystem = ? AND package = ?`)
+	if err != nil {
+		return err
+	}
+	defer del.Close()
+	for k := range h.old {
+		if _, still := h.cur[k]; !still {
+			if _, err := del.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg); err != nil {
 				return err
 			}
 		}
-		// Seule la différence avec l'analyse précédente est écrite : d'une analyse à l'autre,
-		// presque rien ne bouge, et réécrire toute la table coûtait plus que tout le reste.
-		del, err := tx.PrepareContext(ctx, `DELETE FROM history_open WHERE target_id = ? AND vuln_id = ? AND ecosystem = ? AND package = ?`)
-		if err != nil {
-			return err
-		}
-		defer del.Close()
-		for k := range old {
-			if _, still := cur[k]; !still {
-				if _, err := del.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg); err != nil {
+	}
+	up, err := tx.PrepareContext(ctx, `INSERT INTO history_open(target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(target_id, vuln_id, ecosystem, package) DO UPDATE SET version=excluded.version, target_name=excluded.target_name,
+			project=excluded.project, severity=excluded.severity, priority=excluded.priority, relevance=excluded.relevance, kev=excluded.kev, opened_at=excluded.opened_at`)
+	if err != nil {
+		return err
+	}
+	defer up.Close()
+	for k, r := range h.cur {
+		r.opened = opened[k]
+		if r.opened == "" {
+			r.opened = h.ts
+			if !h.first {
+				if err := h.event(ctx, tx, EventNew, r, ""); err != nil {
 					return err
 				}
 			}
 		}
-		up, err := tx.PrepareContext(ctx, `INSERT INTO history_open(target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(target_id, vuln_id, ecosystem, package) DO UPDATE SET version=excluded.version, target_name=excluded.target_name,
-				project=excluded.project, severity=excluded.severity, priority=excluded.priority, relevance=excluded.relevance, kev=excluded.kev, opened_at=excluded.opened_at`)
-		if err != nil {
+		if prev, had := h.old[k]; had && prev.sameRow(r) {
+			continue
+		}
+		if _, err := up.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg, r.version, r.name, r.project, r.severity, r.priority, r.relevance, r.kev, r.opened); err != nil {
 			return err
 		}
-		defer up.Close()
-		for k, r := range cur {
-			r.opened = opened[k]
-			if r.opened == "" {
-				r.opened = ts
-				if !first {
-					if err := event(EventNew, r, ""); err != nil {
-						return err
-					}
-				}
-			}
-			if prev, had := old[k]; had && prev.sameRow(r) {
-				continue
-			}
-			if _, err := up.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg, r.version, r.name, r.project, r.severity, r.priority, r.relevance, r.kev, r.opened); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO history_daily(day, open, relevant, urgent, kev, fixable) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(day) DO UPDATE SET open=excluded.open, relevant=excluded.relevant, urgent=excluded.urgent, kev=excluded.kev, fixable=excluded.fixable`,
-			ts[:10], day.open, day.relevant, day.urgent, day.kev, day.fixable); err != nil {
-			return err
-		}
-		if first {
-			_, err = tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, MetaHistorySince, ts)
-		}
-		return err
-	})
+	}
+	return nil
 }
 
 func cmpName(f *Finding) string {
@@ -361,44 +414,15 @@ func (s *Store) History(ctx context.Context, f HistoryFilter) ([]HistoryEvent, b
 	if !f.Until.IsZero() {
 		until = f.Until.UTC().Format(time.RFC3339)
 	}
-	var kinds []string
-	switch f.Kind {
-	case "":
-		kinds = []string{EventNew, EventFixed, EventRemoved, EventGone, EventWithdrawn}
-	case "resolved":
-		kinds = []string{EventFixed, EventRemoved, EventGone, EventWithdrawn}
-	case EventTriage:
-	default:
-		kinds = []string{f.Kind}
-	}
 	var q []string
 	var args []any
-	if len(kinds) > 0 {
-		cond := `SELECT at, kind, target_id, target_name, project, vuln_id, package, version, to_version, severity, priority, relevance, kev, opened_at, '' AS status, '' AS note
-			FROM history_events WHERE kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `) AND at >= ? AND at < ?`
-		for _, k := range kinds {
-			args = append(args, k)
-		}
-		args = append(args, since, until)
-		if !f.Noise {
-			cond += ` AND relevance = ?`
-			args = append(args, relevance.Relevant)
-		}
-		if f.TargetID != "" {
-			cond += ` AND target_id = ?`
-			args = append(args, f.TargetID)
-		}
-		q = append(q, cond)
+	if kinds := historyKinds(f.Kind); len(kinds) > 0 {
+		cond, a := eventsQuery(f, kinds, since, until)
+		q, args = append(q, cond), append(args, a...)
 	}
 	if f.Kind == "" || f.Kind == EventTriage {
-		cond := `SELECT l.at, 'triage', l.target_id, COALESCE(NULLIF(t.coolify_name, ''), t.name, l.target_id), COALESCE(t.project, ''), l.vuln_id, '', '', '', '', 0, '', 0, '', l.status, l.note
-			FROM triage_log l LEFT JOIN targets t ON t.id = l.target_id WHERE l.at >= ? AND l.at < ?`
-		args = append(args, since, until)
-		if f.TargetID != "" {
-			cond += ` AND l.target_id = ?`
-			args = append(args, f.TargetID)
-		}
-		q = append(q, cond)
+		cond, a := triageQuery(f, since, until)
+		q, args = append(q, cond), append(args, a...)
 	}
 	args = append(args, limit+1, f.Offset)
 	var out []HistoryEvent
@@ -418,6 +442,52 @@ func (s *Store) History(ctx context.Context, f HistoryFilter) ([]HistoryEvent, b
 		out = out[:limit]
 	}
 	return out, more, err
+}
+
+// historyKinds : les genres d'événements demandés ("" : tous ; « resolved » : les
+// disparitions ; les décisions viennent d'une autre table).
+func historyKinds(kind string) []string {
+	switch kind {
+	case "":
+		return []string{EventNew, EventFixed, EventRemoved, EventGone, EventWithdrawn}
+	case "resolved":
+		return []string{EventFixed, EventRemoved, EventGone, EventWithdrawn}
+	case EventTriage:
+		return nil
+	}
+	return []string{kind}
+}
+
+// eventsQuery : les failles apparues et disparues de la période.
+func eventsQuery(f HistoryFilter, kinds []string, since, until string) (string, []any) {
+	cond := `SELECT at, kind, target_id, target_name, project, vuln_id, package, version, to_version, severity, priority, relevance, kev, opened_at, '' AS status, '' AS note
+		FROM history_events WHERE kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `) AND at >= ? AND at < ?`
+	args := make([]any, 0, len(kinds)+4)
+	for _, k := range kinds {
+		args = append(args, k)
+	}
+	args = append(args, since, until)
+	if !f.Noise {
+		cond += ` AND relevance = ?`
+		args = append(args, relevance.Relevant)
+	}
+	if f.TargetID != "" {
+		cond += ` AND target_id = ?`
+		args = append(args, f.TargetID)
+	}
+	return cond, args
+}
+
+// triageQuery : les décisions de suivi de la période.
+func triageQuery(f HistoryFilter, since, until string) (string, []any) {
+	cond := `SELECT l.at, 'triage', l.target_id, COALESCE(NULLIF(t.coolify_name, ''), t.name, l.target_id), COALESCE(t.project, ''), l.vuln_id, '', '', '', '', 0, '', 0, '', l.status, l.note
+		FROM triage_log l LEFT JOIN targets t ON t.id = l.target_id WHERE l.at >= ? AND l.at < ?`
+	args := []any{since, until}
+	if f.TargetID != "" {
+		cond += ` AND l.target_id = ?`
+		args = append(args, f.TargetID)
+	}
+	return cond, args
 }
 
 // HistoryDay résume une journée.
@@ -458,72 +528,17 @@ func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) 
 	if v, _ := s.Meta(ctx, MetaHistorySince); v != "" {
 		st.Since = ParseTime(v)
 	}
-	nowT := time.Now().In(loc)
-	today := time.Date(nowT.Year(), nowT.Month(), nowT.Day(), 0, 0, 0, 0, loc)
-	start := today.AddDate(0, 0, -(days - 1))
-	st.Days = make([]HistoryDay, days)
-	idx := map[string]int{}
-	for i := range st.Days {
-		d := start.AddDate(0, 0, i)
-		st.Days[i] = HistoryDay{Day: d, Open: -1}
-		idx[d.Format(time.DateOnly)] = i
+	w := newStatsWindow(&st, days, loc)
+	fromS := w.start.UTC().Format(time.RFC3339)
+	if w.month.Before(w.start) {
+		fromS = w.month.UTC().Format(time.RFC3339)
 	}
-	week, month := today.AddDate(0, 0, -6), today.AddDate(0, 0, -29)
-	add := func(t time.Time, apply func(*HistoryTotals)) {
-		if !t.Before(today) {
-			apply(&st.Today)
-		}
-		if !t.Before(week) {
-			apply(&st.Week)
-		}
-		if !t.Before(month) {
-			apply(&st.Month)
-		}
-	}
-	from := start
-	if month.Before(from) {
-		from = month
-	}
-	fromS := from.UTC().Format(time.RFC3339)
-	var ages []time.Duration
 	if err := s.each(ctx, `SELECT at, kind, opened_at, priority, kev, severity FROM history_events WHERE relevance = ? AND at >= ?`, func(r *sql.Rows) error {
-		var at, kind, opened, sev string
-		var prio int
-		var kev bool
-		if err := r.Scan(&at, &kind, &opened, &prio, &kev, &sev); err != nil {
+		var e statsEvent
+		if err := r.Scan(&e.at, &e.kind, &e.opened, &e.prio, &e.kev, &e.sev); err != nil {
 			return err
 		}
-		t := ParseTime(at).In(loc)
-		i, inRange := idx[t.Format(time.DateOnly)]
-		switch {
-		case kind == EventNew:
-			add(t, func(x *HistoryTotals) { x.New++ })
-			if inRange {
-				d := &st.Days[i]
-				d.New++
-				if d.NewSeverity == "" || osv.SeverityRank(sev) < osv.SeverityRank(d.NewSeverity) {
-					d.NewSeverity = sev
-				}
-			}
-		case Resolves(kind):
-			add(t, func(x *HistoryTotals) {
-				x.Resolved++
-				if kind == EventGone {
-					x.Gone++
-				} else {
-					x.Fixed++
-				}
-				if prio >= 70 || kev {
-					x.Urgent++
-				}
-			})
-			if inRange {
-				st.Days[i].Resolved++
-			}
-			if o := ParseTime(opened); !o.IsZero() {
-				ages = append(ages, ParseTime(at).Sub(o))
-			}
-		}
+		w.event(e)
 		return nil
 	}, relevance.Relevant, fromS); err != nil {
 		return st, err
@@ -533,11 +548,7 @@ func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) 
 		if err := r.Scan(&at); err != nil {
 			return err
 		}
-		t := ParseTime(at).In(loc)
-		add(t, func(x *HistoryTotals) { x.Triaged++ })
-		if i, ok := idx[t.Format(time.DateOnly)]; ok {
-			st.Days[i].Triaged++
-		}
+		w.triage(ParseTime(at).In(loc))
 		return nil
 	}, fromS); err != nil {
 		return st, err
@@ -548,25 +559,123 @@ func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) 
 		if err := r.Scan(&day, &open, &urgent); err != nil {
 			return err
 		}
-		if i, ok := idx[day]; ok {
+		if i, ok := w.idx[day]; ok {
 			st.Days[i].Open, st.Days[i].Urgent = open, urgent
 		}
 		st.Open, st.Urgent = open, urgent
 		return nil
-	}, start.AddDate(0, 0, -1).Format(time.DateOnly)); err != nil {
+	}, w.start.AddDate(0, 0, -1).Format(time.DateOnly)); err != nil {
 		return st, err
 	}
-	if len(ages) > 0 {
-		slices.Sort(ages)
-		st.MedianFixAge = ages[len(ages)/2]
+	if len(w.ages) > 0 {
+		slices.Sort(w.ages)
+		st.MedianFixAge = w.ages[len(w.ages)/2]
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_open WHERE relevance = ? AND opened_at >= ? AND opened_at > ?`,
-		relevance.Relevant, week.UTC().Format(time.RFC3339), st.Since.UTC().Format(time.RFC3339)).Scan(&st.OpenedThisWeek); err != nil {
+		relevance.Relevant, w.week.UTC().Format(time.RFC3339), st.Since.UTC().Format(time.RFC3339)).Scan(&st.OpenedThisWeek); err != nil {
 		return st, err
 	}
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_events WHERE relevance = ? AND kind IN (?, ?, ?, ?)`,
 		relevance.Relevant, EventFixed, EventRemoved, EventGone, EventWithdrawn).Scan(&st.ResolvedAllTime)
 	return st, err
+}
+
+// statsWindow range les événements des derniers jours : par jour, et dans les totaux du
+// jour, de la semaine et du mois.
+type statsWindow struct {
+	st                        *HistoryStats
+	loc                       *time.Location
+	idx                       map[string]int // jour → index dans st.Days
+	start, today, week, month time.Time
+	ages                      []time.Duration // durées de vie des failles disparues
+}
+
+func newStatsWindow(st *HistoryStats, days int, loc *time.Location) *statsWindow {
+	nowT := time.Now().In(loc)
+	today := time.Date(nowT.Year(), nowT.Month(), nowT.Day(), 0, 0, 0, 0, loc)
+	w := &statsWindow{
+		st: st, loc: loc, idx: map[string]int{}, start: today.AddDate(0, 0, -(days - 1)),
+		today: today, week: today.AddDate(0, 0, -6), month: today.AddDate(0, 0, -29),
+	}
+	st.Days = make([]HistoryDay, days)
+	for i := range st.Days {
+		d := w.start.AddDate(0, 0, i)
+		st.Days[i] = HistoryDay{Day: d, Open: -1}
+		w.idx[d.Format(time.DateOnly)] = i
+	}
+	return w
+}
+
+// add applique apply aux totaux des périodes qui contiennent t.
+func (w *statsWindow) add(t time.Time, apply func(*HistoryTotals)) {
+	if !t.Before(w.today) {
+		apply(&w.st.Today)
+	}
+	if !t.Before(w.week) {
+		apply(&w.st.Week)
+	}
+	if !t.Before(w.month) {
+		apply(&w.st.Month)
+	}
+}
+
+// day : la journée de t, si elle est affichée.
+func (w *statsWindow) day(t time.Time) (*HistoryDay, bool) {
+	i, ok := w.idx[t.Format(time.DateOnly)]
+	if !ok {
+		return nil, false
+	}
+	return &w.st.Days[i], true
+}
+
+// statsEvent est une ligne de history_events, réduite à ce que les compteurs lisent.
+type statsEvent struct {
+	at, kind, opened, sev string
+	prio                  int
+	kev                   bool
+}
+
+func (w *statsWindow) event(e statsEvent) {
+	t := ParseTime(e.at).In(w.loc)
+	d, inRange := w.day(t)
+	switch {
+	case e.kind == EventNew:
+		w.add(t, func(x *HistoryTotals) { x.New++ })
+		if inRange {
+			d.New++
+			if d.NewSeverity == "" || osv.SeverityRank(e.sev) < osv.SeverityRank(d.NewSeverity) {
+				d.NewSeverity = e.sev
+			}
+		}
+	case Resolves(e.kind):
+		w.add(t, func(x *HistoryTotals) { x.resolved(e) })
+		if inRange {
+			d.Resolved++
+		}
+		if o := ParseTime(e.opened); !o.IsZero() {
+			w.ages = append(w.ages, ParseTime(e.at).Sub(o))
+		}
+	}
+}
+
+// resolved compte une disparition : corrigée ou cible disparue, urgente ou non.
+func (x *HistoryTotals) resolved(e statsEvent) {
+	x.Resolved++
+	if e.kind == EventGone {
+		x.Gone++
+	} else {
+		x.Fixed++
+	}
+	if e.prio >= 70 || e.kev {
+		x.Urgent++
+	}
+}
+
+func (w *statsWindow) triage(t time.Time) {
+	w.add(t, func(x *HistoryTotals) { x.Triaged++ })
+	if d, ok := w.day(t); ok {
+		d.Triaged++
+	}
 }
 
 // loadInstalled remplit present (la cible est-elle encore là) et installed (versions installées

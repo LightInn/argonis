@@ -68,7 +68,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             act = Some(Act::Open(id));
         }
         ui.add_space(theme::GAP);
-        w::grid(ui, 360.0, 3, theme::GAP, projects.len(), |ui, n, _| {
+        w::grid(ui, (360.0, 3), theme::GAP, projects.len(), |ui, n, _| {
             if let Some(r) = projects.get(n) {
                 let renaming = renaming.as_ref().is_some_and(|(id, _)| *id == r.p.device_id);
                 if let Some(a) = project_card(ui, r, renaming, &mut buffer) {

@@ -63,43 +63,53 @@ pub fn toasts(ctx: &egui::Context, list: &mut Vec<Toast>) {
             for (i, t) in list.iter().enumerate().rev() {
                 let age = num::f32_of_f64(now - t.born.unwrap_or(now));
                 let hold = if t.kind == ToastKind::Error { 8.0 } else { 3.2 };
-                let still = !motion::enabled();
-                let k = if still || (IN..IN + hold).contains(&age) {
-                    1.0
-                } else if age < IN {
-                    egui::emath::easing::cubic_out(age / IN)
-                } else {
-                    1.0 - egui::emath::easing::quadratic_in((age - IN - hold) / OUT)
-                };
+                let k = toast_opacity(age, hold);
                 ctx.request_repaint_after(std::time::Duration::from_millis(if k < 1.0 { 16 } else { 250 }));
-                ui.scope(|ui| {
-                    ui.set_opacity(k);
-                    let c = t.kind.color();
-                    let r = egui::Frame::new()
-                        .fill(theme::POPUP)
-                        .stroke(stroke(theme::lerp(theme::BORDER_HI, c, 0.5)))
-                        .corner_radius(theme::r(theme::R_MD))
-                        .shadow(theme::SHADOW_LG)
-                        .inner_margin(egui::Margin::symmetric(14, 10))
-                        .show(ui, |ui| {
-                            ui.set_max_width(420.0);
-                            ui.horizontal(|ui| {
-                                let (d, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-                                ui.painter().circle_filled(d.center(), 9.0, c.gamma_multiply(0.16));
-                                let icon = if t.kind == ToastKind::Success { Icon::Check } else { Icon::Warning };
-                                super::super::icons::paint(ui.painter(), icon, d.shrink(3.5), c);
-                                ui.add(egui::Label::new(theme::T_13.rich(&t.text, theme::TEXT)).wrap());
-                            });
-                        });
-                    if ui.interact(r.response.rect, ui.scope_id().with(("toast", i)), Sense::click()).clicked() {
-                        dismiss = Some(i);
-                    }
-                });
+                if toast(ui, (i, t), k) {
+                    dismiss = Some(i);
+                }
             }
         });
     if let Some(i) = dismiss {
         list.remove(i);
     }
+}
+
+/// L'opacité d'un avis d'âge `age` : il entre, reste `hold` secondes, puis s'efface
+fn toast_opacity(age: f32, hold: f32) -> f32 {
+    if !motion::enabled() || (IN..IN + hold).contains(&age) {
+        1.0
+    } else if age < IN {
+        egui::emath::easing::cubic_out(age / IN)
+    } else {
+        1.0 - egui::emath::easing::quadratic_in((age - IN - hold) / OUT)
+    }
+}
+
+/// Un avis, à l'opacité `k` ; rend vrai s'il a été cliqué (pour le fermer)
+fn toast(ui: &mut egui::Ui, (i, t): (usize, &Toast), k: f32) -> bool {
+    ui.scope(|ui| {
+        ui.set_opacity(k);
+        let ink = t.kind.color();
+        let frame = egui::Frame::new()
+            .fill(theme::POPUP)
+            .stroke(stroke(theme::lerp(theme::BORDER_HI, ink, 0.5)))
+            .corner_radius(theme::r(theme::R_MD))
+            .shadow(theme::SHADOW_LG)
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.set_max_width(420.0);
+                ui.horizontal(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 9.0, ink.gamma_multiply(0.16));
+                    let icon = if t.kind == ToastKind::Success { Icon::Check } else { Icon::Warning };
+                    super::super::icons::paint(ui.painter(), icon, dot.shrink(3.5), ink);
+                    ui.add(egui::Label::new(theme::T_13.rich(&t.text, theme::TEXT)).wrap());
+                });
+            });
+        ui.interact(frame.response.rect, ui.scope_id().with(("toast", i)), Sense::click()).clicked()
+    })
+    .inner
 }
 
 /// Une action destructrice en deux temps, sur place : un bouton rouge ; une fois cliqué, « Sûr ? »

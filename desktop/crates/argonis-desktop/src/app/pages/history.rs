@@ -246,9 +246,7 @@ fn atlas_card(ui: &mut egui::Ui, p: &Page<'_>, go: &mut Option<Go>) {
         let mut picked: Option<usize> = None;
         w::columns2(
             ui,
-            820.0,
-            theme::S6,
-            0.6,
+            (820.0, theme::S6, 0.6),
             |ui| {
                 let days: Vec<atlas::Day> = h.days.iter().map(|d| frieze_day(d, p.clock)).collect();
                 let selected = h.days.iter().position(|d| !q.day.is_empty() && d.day == q.day);
@@ -393,7 +391,7 @@ fn kpi_tile(ui: &mut egui::Ui, cw: f32, tile: &Tile<'_>, q: &HistoryQuery, today
     let (caption, value, color, hint) = tile;
     ui.allocate_ui_with_layout(egui::vec2(cw, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_width(cw);
-        let r = w::stat_tile(ui, ("hist_kpi", caption), caption, *value, *color, hint);
+        let r = w::stat_tile(ui, ("hist_kpi", caption), caption, (*value, *color), hint);
         r.clicked().then(|| match *caption {
             "À traiter" => Go::Findings(FindingFilter::default()),
             c if c.ends_with("aujourd'hui") => Go::Query(with_day(q, today.to_owned())),
@@ -532,9 +530,9 @@ fn day_head(ui: &mut egui::Ui, clock: &Clock, day: i64, evs: &[(i64, &HistoryEve
     }
     let x = egui::Rangef::new(rect.left() + w::TABLE_PAD, rect.right() - w::TABLE_PAD);
     let head = clock.label(day).to_uppercase();
-    w::cell_text(ui, x, rect.center().y, egui::Align::Min, &head, theme::T_CARD_HEAD, theme::TEXT);
+    w::cell_text(ui, (x, rect.center().y), egui::Align::Min, &head, (theme::T_CARD_HEAD, theme::TEXT));
     if !note.is_empty() {
-        w::cell_text(ui, x, rect.center().y, egui::Align::Max, &note.join(" · "), theme::T_XS, theme::SUB);
+        w::cell_text(ui, (x, rect.center().y), egui::Align::Max, &note.join(" · "), (theme::T_XS, theme::SUB));
     }
 }
 
@@ -579,7 +577,7 @@ fn row(
     row_cells(ui, xs, y, secs, e);
     if tall && let Some(x) = col(xs, 2) {
         let span = egui::Rangef::new(x.min, rect.right() - w::TABLE_PAD);
-        w::cell_text(ui, span, rect.bottom() - 13.0, egui::Align::Min, &e.note, theme::T_XS, theme::SUB);
+        w::cell_text(ui, (span, rect.bottom() - 13.0), egui::Align::Min, &e.note, (theme::T_XS, theme::SUB));
     }
     let resp = resp.on_hover_text("Ouvrir la fiche de la faille · clic droit : le journal de cette cible");
     if resp.clicked() {
@@ -594,7 +592,7 @@ fn row(
 fn row_cells(ui: &egui::Ui, xs: &[Option<egui::Rangef>], y: f32, secs: i64, e: &HistoryEvent) {
     if let Some(x) = col(xs, 0) {
         let t = format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60);
-        w::cell_text(ui, x, y, egui::Align::Min, &t, theme::T_MONO_XS, theme::SUB);
+        w::cell_text(ui, (x, y), egui::Align::Min, &t, (theme::T_MONO_XS, theme::SUB));
     }
     if let Some(x) = col(xs, 1) {
         let (label, color) = event_label(e);
@@ -608,23 +606,23 @@ fn row_cells(ui: &egui::Ui, xs: &[Option<egui::Rangef>], y: f32, secs: i64, e: &
         if e.kev {
             sub += if sub.is_empty() { "exploitée" } else { " · exploitée" };
         }
-        w::cell_two_lines(ui, x, y, &e.vuln_id, theme::T_MONO, theme::TEXT, &sub);
+        w::cell_two_lines(ui, (x, y), &e.vuln_id, (theme::T_MONO, theme::TEXT), &sub);
     }
     if let Some(x) = col(xs, 3)
         && !e.package.is_empty()
     {
         let ver =
             if e.to_version.is_empty() { e.version.clone() } else { format!("{} → {}", e.version, e.to_version) };
-        w::cell_two_lines(ui, x, y, &e.package, theme::T_SM.strong(), theme::TEXT, &ver);
+        w::cell_two_lines(ui, (x, y), &e.package, (theme::T_SM.strong(), theme::TEXT), &ver);
     }
     if let Some(x) = col(xs, 4) {
-        w::cell_two_lines(ui, x, y, &e.target_name, theme::T_SM, theme::TEXT, &e.project);
+        w::cell_two_lines(ui, (x, y), &e.target_name, (theme::T_SM, theme::TEXT), &e.project);
     }
     if let Some(x) = col(xs, 5)
         && e.resolves()
         && e.open_hours > 0.0
     {
-        w::cell_text(ui, x, y, egui::Align::Max, &days_text(e.open_hours), theme::T_MONO_XS, theme::SUB);
+        w::cell_text(ui, (x, y), egui::Align::Max, &days_text(e.open_hours), (theme::T_MONO_XS, theme::SUB));
     }
 }
 

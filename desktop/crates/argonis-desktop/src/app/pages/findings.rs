@@ -42,9 +42,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     ui,
                     card,
                     crate::ui::gel::Style::Raised,
-                    f32::from(theme::R_LG),
-                    theme::PANEL,
-                    0.0,
+                    (f32::from(theme::R_LG), theme::PANEL),
                     0.0,
                 );
                 // (peinte avant le contenu du panneau : elle passe dessous)
@@ -212,46 +210,42 @@ fn paint_row(ui: &egui::Ui, xs: &[Option<egui::Rangef>], y: f32, f: &Finding) {
     }
     if let Some(x) = at(COL_SCORE) {
         let t = if f.score > 0.0 { format!("{:.1}", f.score) } else { "–".into() };
-        w::cell_text(ui, x, y, egui::Align::Max, &t, theme::F_SM, theme::TEXT);
+        w::cell_text(ui, (x, y), egui::Align::Max, &t, (theme::F_SM, theme::TEXT));
     }
     if let Some(x) = at(COL_ID) {
         w::cell_two_lines(
             ui,
-            x,
-            y,
+            (x, y),
             &f.vuln_id,
-            theme::T_XS.mono().strong(),
-            theme::TEXT,
+            (theme::T_XS.mono().strong(), theme::TEXT),
             f.cves.first().map_or("", |c| c.as_str()),
         );
     }
     if let Some(x) = at(COL_SUMMARY) {
-        w::cell_text(ui, x, y, egui::Align::Min, &f.summary, theme::T_SM, theme::SUB2);
+        w::cell_text(ui, (x, y), egui::Align::Min, &f.summary, (theme::T_SM, theme::SUB2));
     }
     if let Some(x) = at(COL_PACKAGE) {
         w::cell_two_lines(
             ui,
-            x,
-            y,
+            (x, y),
             &f.package,
-            theme::T_SM.strong(),
-            theme::TEXT,
+            (theme::T_SM.strong(), theme::TEXT),
             &format!("{} · {}", f.version, f.ecosystem),
         );
     }
     if let Some(x) = at(COL_FIXED) {
         if f.fixed.is_empty() {
-            w::cell_text(ui, x, y, egui::Align::Min, "aucun correctif", theme::T_XS, theme::SUB);
+            w::cell_text(ui, (x, y), egui::Align::Min, "aucun correctif", (theme::T_XS, theme::SUB));
         } else {
-            w::cell_text(ui, x, y, egui::Align::Min, &f.fixed, theme::T_XS.mono(), theme::GREEN);
+            w::cell_text(ui, (x, y), egui::Align::Min, &f.fixed, (theme::T_XS.mono(), theme::GREEN));
         }
     }
     if let Some(x) = at(COL_TARGET) {
         let name = if f.coolify_name.is_empty() { &f.target_name } else { &f.coolify_name };
-        w::cell_two_lines(ui, x, y, name, theme::T_SM, theme::SUB2, &f.node);
+        w::cell_two_lines(ui, (x, y), name, (theme::T_SM, theme::SUB2), &f.node);
     }
     if let Some(x) = at(COL_SEEN) {
-        w::cell_text(ui, x, y, egui::Align::Max, &time::ago(&f.first_seen), theme::T_XS, theme::SUB);
+        w::cell_text(ui, (x, y), egui::Align::Max, &time::ago(&f.first_seen), (theme::T_XS, theme::SUB));
     }
 }
 
@@ -279,7 +273,7 @@ pub fn priority_text(f: &Finding) -> (String, String) {
 
 fn priority_cell(ui: &egui::Ui, x: egui::Rangef, y: f32, f: &Finding) {
     if f.priority_level.is_empty() {
-        w::cell_text(ui, x, y, egui::Align::Min, "–", theme::T_SM, theme::SUB); // serveur antérieur à la priorisation
+        w::cell_text(ui, (x, y), egui::Align::Min, "–", (theme::T_SM, theme::SUB)); // serveur antérieur à la priorisation
         return;
     }
     let (head, second) = priority_text(f);
@@ -292,9 +286,9 @@ fn priority_cell(ui: &egui::Ui, x: egui::Rangef, y: f32, f: &Finding) {
     } else {
         theme::SUB
     };
-    w::cell_two_lines(ui, x, y, &head, theme::T_XS.strong(), c, "");
+    w::cell_two_lines(ui, (x, y), &head, (theme::T_XS.strong(), c), "");
     if !second.is_empty() {
-        w::cell_text(ui, x, y + 9.0, egui::Align::Min, &second, theme::T_AXIS, second_color);
+        w::cell_text(ui, (x, y + 9.0), egui::Align::Min, &second, (theme::T_AXIS, second_color));
     }
 }
 

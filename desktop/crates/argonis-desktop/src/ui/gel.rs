@@ -37,9 +37,9 @@ fn shape(rect: Rect, style: Style, radius: f32, color: Color32, hover: f32) -> S
     Shape::Rect(egui::epaint::RectShape::new(rect, radius, color, stroke, StrokeKind::Inside))
 }
 
-/// Peint une surface maintenant. `hover` (0..1) éclaire son filet ; `_lift` est gardé pour les
-/// appelants de l'ancienne matière et ne fait rien.
-pub fn surface(ui: &egui::Ui, rect: Rect, style: Style, radius: f32, color: Color32, hover: f32, _lift: f32) {
+/// Peint une surface maintenant, de rayon et de couleur `(radius, color)`. `hover` (0..1)
+/// éclaire son filet.
+pub fn surface(ui: &egui::Ui, rect: Rect, style: Style, (radius, color): (f32, Color32), hover: f32) {
     if !rect.intersects(ui.clip_rect()) {
         return;
     }
@@ -52,6 +52,12 @@ pub fn reserve(ui: &egui::Ui) -> ShapeIdx {
 }
 
 /// Remplit une place réservée par `reserve`.
-pub fn surface_at(ui: &egui::Ui, idx: ShapeIdx, rect: Rect, style: Style, radius: f32, color: Color32, hover: f32) {
+pub fn surface_at(
+    ui: &egui::Ui,
+    (idx, rect): (ShapeIdx, Rect),
+    style: Style,
+    (radius, color): (f32, Color32),
+    hover: f32,
+) {
     ui.painter().set(idx, shape(rect, style, radius, color, hover));
 }

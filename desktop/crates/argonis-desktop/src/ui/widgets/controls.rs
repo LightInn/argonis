@@ -1,6 +1,6 @@
 //! Boutons, contrôles segmentés, pastilles à cocher, interrupteurs, champs.
 
-use super::{Color32, Icon, Rect, Sense, Vec2, egui, galley, gel, hand, hover_t, lift, motion, text_width, theme};
+use super::{Color32, Icon, Rect, Sense, Vec2, egui, galley, gel, hand, hover_t, motion, text_width, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -16,13 +16,13 @@ pub enum ButtonKind {
 pub fn button_ex(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, kind: ButtonKind, enabled: bool) -> egui::Response {
     let ty = theme::T_13.strong();
     // Couleur laissée en blanc de substitution : l'encre de l'état est choisie à la peinture
-    let g = galley(ui, ty, text, Color32::PLACEHOLDER, f32::INFINITY);
+    let label = galley(ui, ty, text, Color32::PLACEHOLDER, f32::INFINITY);
     let icon_w = if icon.is_some() { 16.0 + theme::S2 } else { 0.0 };
     let pad = 14.0;
-    let w = g.size().x + icon_w + pad * 2.0;
+    let width = label.size().x + icon_w + pad * 2.0;
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(
-        Vec2::new(w.max(if text.is_empty() { theme::CONTROL_H } else { 0.0 }), theme::CONTROL_H),
+        Vec2::new(width.max(if text.is_empty() { theme::CONTROL_H } else { 0.0 }), theme::CONTROL_H),
         sense,
     );
     if ui.is_rect_visible(rect) {
@@ -43,16 +43,16 @@ pub fn button_ex(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, kind: Button
         let dim = |c: Color32| if enabled { c } else { c.gamma_multiply(0.42) };
         let style = if kind == ButtonKind::Ghost { gel::Style::Wash } else { gel::Style::Raised };
         if kind != ButtonKind::Ghost || t > 0.01 {
-            gel::surface(ui, rect, style, 4.0, dim(fill), t, lift(ui, &resp, enabled));
+            gel::surface(ui, rect, style, (4.0, dim(fill)), t);
         }
         let p = ui.painter();
-        let mut x = rect.left() + (rect.width() - g.size().x - icon_w) / 2.0;
+        let mut x = rect.left() + (rect.width() - label.size().x - icon_w) / 2.0;
         if let Some(i) = icon {
             let r = Rect::from_center_size(egui::pos2(x + 8.0, rect.center().y), Vec2::splat(16.0));
             super::super::icons::paint(p, i, r, dim(ink));
             x += icon_w;
         }
-        p.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, dim(ink));
+        p.galley(egui::pos2(x, rect.center().y - label.size().y / 2.0), label, dim(ink));
         if resp.has_focus() {
             theme::focus_ring(p, rect, theme::R_MD + 4);
         }
@@ -77,15 +77,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> egui::Response {
     if ui.is_rect_visible(rect) {
         let t = hover_t(ui, resp.id, resp.hovered());
         if t > 0.01 {
-            gel::surface(
-                ui,
-                rect,
-                gel::Style::Raised,
-                4.0,
-                theme::lerp(theme::PANEL, theme::CARD_HI, t),
-                t,
-                lift(ui, &resp, true),
-            );
+            gel::surface(ui, rect, gel::Style::Raised, (4.0, theme::lerp(theme::PANEL, theme::CARD_HI, t)), t);
         }
         super::super::icons::paint(
             ui.painter(),
@@ -119,7 +111,7 @@ pub fn pill(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
             s,
         );
         let ink = theme::lerp(theme::lerp(theme::SUB2, theme::TEXT, t), theme::TEXT, s);
-        gel::surface(ui, rect, gel::Style::Raised, 4.0, fill, t.max(s * 0.6), lift(ui, &resp, true));
+        gel::surface(ui, rect, gel::Style::Raised, (4.0, fill), t.max(s * 0.6));
         let g = galley(ui, ty, text, ink, f32::INFINITY);
         ui.painter().galley(egui::pos2(rect.left() + 13.0, rect.center().y - g.size().y / 2.0), g, ink);
         if resp.has_focus() {
@@ -146,7 +138,7 @@ pub fn segmented(
     if !ui.is_rect_visible(rect) {
         return None;
     }
-    gel::surface(ui, rect, gel::Style::Inset, 4.0, theme::INSET, 0.0, 0.0);
+    gel::surface(ui, rect, gel::Style::Inset, (4.0, theme::INSET), 0.0);
     // Position du pouce, animée
     let mut x = rect.left() + 4.0;
     let mut spans = Vec::new();
@@ -158,7 +150,7 @@ pub fn segmented(
     let thumb_l = motion::ease(ui.ctx(), id.with("l"), cur.0, motion::MOVE);
     let thumb_r = motion::ease(ui.ctx(), id.with("r"), cur.1, motion::MOVE);
     let thumb = Rect::from_min_max(egui::pos2(thumb_l, rect.top() + 3.0), egui::pos2(thumb_r, rect.bottom() - 3.0));
-    gel::surface(ui, thumb, gel::Style::Raised, 3.0, theme::CARD_HI, 1.0, 0.0);
+    gel::surface(ui, thumb, gel::Style::Raised, (3.0, theme::CARD_HI), 1.0);
     for (i, ((l, r), label)) in spans.iter().zip(labels).enumerate() {
         let cell = Rect::from_min_max(egui::pos2(*l, rect.top()), egui::pos2(*r, rect.bottom()));
         let resp = ui.interact(cell, id.with(i), Sense::click());
@@ -189,7 +181,7 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
         );
         let t = hover_t(ui, resp.id, resp.hovered());
         let track = theme::lerp(theme::INSET, theme::PRIMARY, k);
-        gel::surface(ui, rect, gel::Style::Inset, 0.0, track, t, 0.0);
+        gel::surface(ui, rect, gel::Style::Inset, (0.0, track), t);
         // Le curseur est un carré qui glisse
         let x = rect.left() + 10.0 + 16.0 * k;
         let knob = Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::splat(14.0));
@@ -238,11 +230,9 @@ pub fn text_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32)
     let focus = resp.has_focus();
     gel::surface_at(
         ui,
-        idx,
-        rect,
+        (idx, rect),
         gel::Style::Inset,
-        f32::from(theme::R_MD),
-        if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.08) } else { theme::FIELD },
+        (f32::from(theme::R_MD), if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.08) } else { theme::FIELD }),
         0.0,
     );
     if focus {
@@ -268,11 +258,9 @@ pub fn search_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f3
     let focus = resp.has_focus();
     gel::surface_at(
         ui,
-        idx,
-        rect,
+        (idx, rect),
         gel::Style::Inset,
-        f32::from(theme::R_MD),
-        if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.08) } else { theme::FIELD },
+        (f32::from(theme::R_MD), if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.08) } else { theme::FIELD }),
         0.0,
     );
     if focus {

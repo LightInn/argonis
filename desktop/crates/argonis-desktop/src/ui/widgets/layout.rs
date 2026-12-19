@@ -103,11 +103,11 @@ pub fn grid_fit(avail: f32, min_w: f32, gap: f32, max_cols: usize) -> (usize, f3
     (n, ((avail - gap * num::f32_of(n - 1)) / num::f32_of(n)).max(1.0))
 }
 
-/// Une grille responsive : autant de colonnes que la largeur en permet.
+/// Une grille responsive : autant de colonnes (`max_cols` au plus, `min_w` de large au moins) que
+/// la largeur en permet.
 pub fn grid(
     ui: &mut egui::Ui,
-    min_w: f32,
-    max_cols: usize,
+    (min_w, max_cols): (f32, usize),
     gap: f32,
     n: usize,
     mut cell: impl FnMut(&mut egui::Ui, usize, f32),
@@ -134,12 +134,11 @@ pub fn grid(
     }
 }
 
-/// Deux colonnes côte à côte, l'une sous l'autre quand la place manque.
+/// Deux colonnes côte à côte (`left_share` de la largeur à gauche), l'une sous l'autre quand la
+/// largeur est sous `min_total`.
 pub fn columns2(
     ui: &mut egui::Ui,
-    min_total: f32,
-    gap: f32,
-    left_share: f32,
+    (min_total, gap, left_share): (f32, f32, f32),
     left: impl FnOnce(&mut egui::Ui),
     right: impl FnOnce(&mut egui::Ui),
 ) {

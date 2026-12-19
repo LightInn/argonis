@@ -286,9 +286,7 @@ fn atlas_card(ui: &mut egui::Ui, s: &Summary, plan: &Plan) -> Option<Go> {
     let mut go_text = None;
     w::columns2(
         ui,
-        860.0,
-        theme::GAP,
-        0.56,
+        (860.0, theme::GAP, 0.56),
         |ui| {
             w::card(ui, |ui| {
                 if !islands.is_empty()

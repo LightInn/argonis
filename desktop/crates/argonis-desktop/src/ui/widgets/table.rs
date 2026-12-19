@@ -56,81 +56,105 @@ pub const TABLE_PAD: f32 = 12.0;
 /// sont écrasées proportionnellement. Pur et testé.
 pub fn table_layout(left: f32, width: f32, cols: &[Col]) -> Vec<Option<egui::Rangef>> {
     let inner = width - 2.0 * TABLE_PAD;
-    let mut shown: Vec<bool> = vec![true; cols.len()];
+    let shown = shown_columns(cols, inner);
+    let n = shown.iter().filter(|s| **s).count();
+    let room = inner - COL_GAP * num::f32_of(n.saturating_sub(1));
+    let min: f32 = cols.iter().zip(&shown).filter(|(_, s)| **s).map(|(c, _)| c.min).sum();
+    let squeeze = if room < min { (room / min.max(1.0)).max(0.0) } else { 1.0 };
+    let mut slots: Vec<Slot<'_>> = cols
+        .iter()
+        .zip(&shown)
+        .map(|(c, &shown)| Slot { c, shown, width: c.min * squeeze, open: shown && c.grow > 0.0 })
+        .collect();
+    let (extra, capped) = grow(&mut slots, (room - min).max(0.0));
+    if capped && extra > 0.01 {
+        // Ce que les colonnes plafonnées n'ont pas pris va aux colonnes sans plafond
+        let free: f32 = slots.iter().filter(|s| s.shown && s.c.max <= 0.0).map(|s| s.c.min).sum();
+        if free > 0.0 {
+            for s in slots.iter_mut().filter(|s| s.shown && s.c.max <= 0.0) {
+                s.width += extra * s.c.min / free;
+            }
+        }
+    }
+    let mut x = left + TABLE_PAD;
+    slots
+        .iter()
+        .map(|s| {
+            s.shown.then(|| {
+                let r = egui::Rangef::new(x, x + s.width);
+                x += s.width + COL_GAP;
+                r
+            })
+        })
+        .collect()
+}
+
+/// Une colonne en cours de placement
+struct Slot<'a> {
+    c: &'a Col,
+    shown: bool,
+    width: f32,
+    /// Peut encore grandir
+    open: bool,
+}
+
+/// Les colonnes gardées : on retire la plus grande `priority` (la plus à droite à égalité)
+/// tant que minimums et écarts dépassent `inner`.
+fn shown_columns(cols: &[Col], inner: f32) -> Vec<bool> {
+    let mut shown = vec![true; cols.len()];
     let need = |shown: &[bool]| {
         let n = shown.iter().filter(|s| **s).count();
         cols.iter().zip(shown).filter(|(_, s)| **s).map(|(c, _)| c.min).sum::<f32>()
             + COL_GAP * num::f32_of(n.saturating_sub(1))
     };
-    while need(&shown) > inner {
+    // Chaque tour retire une colonne : au plus autant de tours que de colonnes
+    for _ in 0..cols.len() {
+        if need(&shown) <= inner {
+            break;
+        }
         let drop = cols
             .iter()
+            .zip(&shown)
             .enumerate()
-            .filter(|(i, c)| shown[*i] && c.priority > 0)
-            .max_by_key(|(i, c)| (c.priority, *i))
+            .filter(|(_, (c, s))| **s && c.priority > 0)
+            .max_by_key(|(i, (c, _))| (c.priority, *i))
             .map(|(i, _)| i);
-        match drop {
-            Some(i) => shown[i] = false,
+        match drop.and_then(|i| shown.get_mut(i)) {
+            Some(s) => *s = false,
             None => break,
         }
     }
-    let n = shown.iter().filter(|s| **s).count();
-    let room = inner - COL_GAP * num::f32_of(n.saturating_sub(1));
-    let min: f32 = cols.iter().zip(&shown).filter(|(_, s)| **s).map(|(c, _)| c.min).sum();
-    let squeeze = if room < min { (room / min.max(1.0)).max(0.0) } else { 1.0 };
-    let mut widths: Vec<f32> = cols.iter().map(|c| c.min * squeeze).collect();
-    let mut open: Vec<bool> = cols.iter().zip(&shown).map(|(c, s)| *s && c.grow > 0.0).collect();
-    let mut extra = (room - min).max(0.0);
+    shown
+}
+
+/// Répartit `extra` selon `grow`. Une colonne qui atteint son `max` s'arrête et le reste se
+/// répartit à nouveau entre les autres. Rend ce qui reste, et si une colonne a été plafonnée.
+fn grow(slots: &mut [Slot<'_>], mut extra: f32) -> (f32, bool) {
     let mut capped_any = false;
-    for _ in 0..cols.len() {
-        let grow: f32 = cols.iter().zip(&open).filter(|(_, o)| **o).map(|(c, _)| c.grow).sum();
+    for _ in 0..slots.len() {
+        let grow: f32 = slots.iter().filter(|s| s.open).map(|s| s.c.grow).sum();
         if extra <= 0.01 || grow <= 0.0 {
             break;
         }
         let mut used = 0.0;
         let mut capped = false;
-        for (i, c) in cols.iter().enumerate() {
-            if !open[i] {
-                continue;
-            }
-            let mut add = extra * c.grow / grow;
-            if c.max > 0.0 && widths[i] + add >= c.max {
-                add = (c.max - widths[i]).max(0.0);
-                open[i] = false;
+        for s in slots.iter_mut().filter(|s| s.open) {
+            let mut add = extra * s.c.grow / grow;
+            if s.c.max > 0.0 && s.width + add >= s.c.max {
+                add = (s.c.max - s.width).max(0.0);
+                s.open = false;
                 capped = true;
-                capped_any = true;
             }
-            widths[i] += add;
+            s.width += add;
             used += add;
         }
         extra -= used;
+        capped_any |= capped;
         if !capped {
             break;
         }
     }
-    if capped_any && extra > 0.01 {
-        let free: f32 = cols.iter().zip(&shown).filter(|(c, s)| **s && c.max <= 0.0).map(|(c, _)| c.min).sum();
-        if free > 0.0 {
-            for (i, c) in cols.iter().enumerate() {
-                if shown[i] && c.max <= 0.0 {
-                    widths[i] += extra * c.min / free;
-                }
-            }
-        }
-    }
-    let mut x = left + TABLE_PAD;
-    cols.iter()
-        .zip(&shown)
-        .enumerate()
-        .map(|(i, (_, s))| {
-            if !*s {
-                return None;
-            }
-            let r = egui::Rangef::new(x, x + widths[i]);
-            x += widths[i] + COL_GAP;
-            Some(r)
-        })
-        .collect()
+    (extra, capped_any)
 }
 
 /// La ligne de titres (`TABLE_HEAD_H`) à la position courante : un clic sur un titre triable
@@ -225,7 +249,7 @@ pub fn table_row(
         );
         let inset = rect.shrink2(Vec2::new(1.0, 0.0));
         if s > 0.0 {
-            gel::surface(ui, inset, gel::Style::Wash, 0.0, theme::PRIMARY.gamma_multiply(s * 0.12), s, 0.0);
+            gel::surface(ui, inset, gel::Style::Wash, (0.0, theme::PRIMARY.gamma_multiply(s * 0.12)), s);
             ui.painter().rect_filled(
                 Rect::from_min_size(inset.left_top(), Vec2::new(3.0, inset.height())),
                 0.0,
@@ -233,7 +257,7 @@ pub fn table_row(
             );
         }
         if t > 0.0 {
-            gel::surface(ui, inset, gel::Style::Wash, 0.0, theme::HOVER_ROW.gamma_multiply(t), t, 0.0);
+            gel::surface(ui, inset, gel::Style::Wash, (0.0, theme::HOVER_ROW.gamma_multiply(t)), t);
             let c = Rect::from_center_size(
                 egui::pos2(rect.right() - TABLE_PAD / 2.0 - 3.0, rect.center().y),
                 Vec2::splat(8.0),
@@ -256,7 +280,13 @@ pub fn table_row_static(ui: &mut egui::Ui, h: f32) -> Rect {
 }
 
 /// Une cellule de texte dans la colonne `x`, centrée verticalement sur `y`, coupée par « … ».
-pub fn cell_text(ui: &egui::Ui, x: egui::Rangef, y: f32, align: egui::Align, text: &str, ty: Type, color: Color32) {
+pub fn cell_text(
+    ui: &egui::Ui,
+    (x, y): (egui::Rangef, f32),
+    align: egui::Align,
+    text: &str,
+    (ty, color): (Type, Color32),
+) {
     let g = galley(ui, ty, text, color, x.span());
     let px = match align {
         egui::Align::Min => x.min,
@@ -269,16 +299,14 @@ pub fn cell_text(ui: &egui::Ui, x: egui::Rangef, y: f32, align: egui::Align, tex
 /// Une cellule à deux lignes : texte principal puis sous-texte discret.
 pub fn cell_two_lines(
     ui: &egui::Ui,
-    x: egui::Rangef,
-    y: f32,
+    (x, y): (egui::Rangef, f32),
     main: &str,
-    main_ty: Type,
-    main_color: Color32,
+    (main_ty, main_color): (Type, Color32),
     sub: &str,
 ) {
-    cell_text(ui, x, y - 9.0, egui::Align::Min, main, main_ty, main_color);
+    cell_text(ui, (x, y - 9.0), egui::Align::Min, main, (main_ty, main_color));
     if !sub.is_empty() {
-        cell_text(ui, x, y + 9.0, egui::Align::Min, sub, theme::T_XS, theme::SUB);
+        cell_text(ui, (x, y + 9.0), egui::Align::Min, sub, (theme::T_XS, theme::SUB));
     }
 }
 
@@ -302,6 +330,6 @@ pub fn table_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -
         ui.spacing_mut().item_spacing.y = 0.0;
         add(ui)
     });
-    gel::surface_at(ui, idx, out.response.rect, gel::Style::Raised, f32::from(theme::R_LG), theme::PANEL, 0.0);
+    gel::surface_at(ui, (idx, out.response.rect), gel::Style::Raised, (f32::from(theme::R_LG), theme::PANEL), 0.0);
     out.inner
 }

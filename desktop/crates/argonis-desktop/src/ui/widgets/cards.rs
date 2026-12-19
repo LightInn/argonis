@@ -20,7 +20,7 @@ pub fn card_with<R>(
         ui.set_width(ui.available_width());
         add(ui)
     });
-    gel::surface_at(ui, idx, out.response.rect, Style::Raised, f32::from(theme::R_LG), fill, 0.0);
+    gel::surface_at(ui, (idx, out.response.rect), Style::Raised, (f32::from(theme::R_LG), fill), 0.0);
     out.inner
 }
 
@@ -28,7 +28,7 @@ pub fn card_with<R>(
 pub fn inset_box<R>(ui: &mut egui::Ui, margin: egui::Margin, radius: u8, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let idx = gel::reserve(ui);
     let out = egui::Frame::new().inner_margin(margin).show(ui, add);
-    gel::surface_at(ui, idx, out.response.rect, Style::Inset, f32::from(radius), theme::INSET, 0.0);
+    gel::surface_at(ui, (idx, out.response.rect), Style::Inset, (f32::from(radius), theme::INSET), 0.0);
     out.inner
 }
 
@@ -54,7 +54,7 @@ pub fn click_card<R>(
         ui.ctx().animate_bool_with_time(id.with("sel"), selected, if motion::enabled() { motion::HOVER } else { 0.0 });
     let tone = accent.map_or(theme::PANEL, |a| theme::lerp(theme::PANEL, a, 0.10));
     let fill = theme::lerp(theme::lerp(tone, theme::CARD_HI, t), theme::lerp(theme::PANEL, theme::PRIMARY, 0.16), s);
-    gel::surface_at(ui, idx, rect, Style::Raised, f32::from(theme::R_LG), fill, t.max(s));
+    gel::surface_at(ui, (idx, rect), Style::Raised, (f32::from(theme::R_LG), fill), t.max(s));
     if s > 0.01 {
         ui.painter().rect_stroke(
             rect,
@@ -120,8 +120,7 @@ pub fn stat_tile(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     caption: &str,
-    value: u32,
-    color: Color32,
+    (value, color): (u32, Color32),
     hint: &str,
 ) -> egui::Response {
     let (resp, ()) = click_card(ui, id, false, None, |ui| {

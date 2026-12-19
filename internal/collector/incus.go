@@ -77,31 +77,43 @@ func (s *IncusSource) Machines(ctx context.Context, host string, base Inventorie
 			continue
 		}
 
-		iv := base
-		iv.HostName, iv.SkipHost = in.Name, false
-		iv.HostDeploy = &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: in.Name, IncusProject: in.Project}
-		iv.Runtime = nil // le Docker de l'hôte n'est pas celui de l'instance
-		iv.ScanHost = func(ctx context.Context, _ string) ([]inventory.Package, error) {
-			return s.scanInstance(ctx, in)
-		}
-		if kc, err := s.kubeconfig(ctx, in); err == nil {
-			open := s.Kube
-			if open == nil {
-				open = openK3s
-			}
-			if rt, err := open(in, kc); err == nil {
-				if cl, ok := rt.(*kube.Client); ok {
-					cl.Registries = s.registries(ctx, in)
-				}
-				iv.Runtime = rt
-			} else {
-				warnings = append(warnings, fmt.Sprintf("Incus %s : k3s injoignable : %v", in.Name, err))
-			}
+		iv, warn := s.inventorier(ctx, base, in)
+		if warn != "" {
+			warnings = append(warnings, warn)
 		}
 		slog.Info("instance Incus", "instance", in.Name, "type", in.Type, "k3s", iv.Runtime != nil)
 		machines = append(machines, Machine{Name: node, Inventorier: iv})
 	}
 	return machines, warnings, nil
+}
+
+// inventorier prépare l'inventaire d'une instance : ses paquets, lus par l'agent Incus, et
+// son k3s s'il en a un (injoignable : système seul, avec un avertissement).
+func (s *IncusSource) inventorier(ctx context.Context, base Inventorier, in incus.Instance) (iv Inventorier, warn string) {
+	iv = base
+	iv.HostName, iv.SkipHost = in.Name, false
+	iv.HostDeploy = &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: in.Name, IncusProject: in.Project}
+	iv.Runtime = nil // le Docker de l'hôte n'est pas celui de l'instance
+	iv.ScanHost = func(ctx context.Context, _ string) ([]inventory.Package, error) {
+		return s.scanInstance(ctx, in)
+	}
+	kc, err := s.kubeconfig(ctx, in)
+	if err != nil {
+		return iv, "" // pas de k3s
+	}
+	open := s.Kube
+	if open == nil {
+		open = openK3s
+	}
+	rt, err := open(in, kc)
+	if err != nil {
+		return iv, fmt.Sprintf("Incus %s : k3s injoignable : %v", in.Name, err)
+	}
+	if cl, ok := rt.(*kube.Client); ok {
+		cl.Registries = s.registries(ctx, in)
+	}
+	iv.Runtime = rt
+	return iv, ""
 }
 
 // scanInstance recopie les bases de paquets de l'instance dans un dossier temporaire,
@@ -112,26 +124,9 @@ func (s *IncusSource) scanInstance(ctx context.Context, in incus.Instance) ([]in
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(root) }() // dossier temporaire : best effort
-	found := 0
-	for _, p := range packageDBs {
-		b, err := s.API.ReadFile(ctx, in, p)
-		if errors.Is(err, incus.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			if found == 0 && p == packageDBs[0] {
-				return nil, fmt.Errorf("lecture de %s (agent Incus démarré dans la VM ?) : %w", p, err)
-			}
-			continue
-		}
-		dst := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(p, "/")))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(dst, b, 0o600); err != nil {
-			return nil, err
-		}
-		found++
+	found, err := s.copyDBs(ctx, in, root)
+	if err != nil {
+		return nil, err
 	}
 	if found == 0 {
 		return nil, fmt.Errorf("aucune base de paquets lisible")
@@ -141,6 +136,33 @@ func (s *IncusSource) scanInstance(ctx context.Context, in incus.Instance) ([]in
 		scan = inventory.ScanHost
 	}
 	return scan(ctx, root)
+}
+
+// copyDBs recopie sous root les bases de paquets que l'instance a, et rend leur nombre.
+// La première illisible (et non absente) dit que l'agent ne répond pas.
+func (s *IncusSource) copyDBs(ctx context.Context, in incus.Instance, root string) (int, error) {
+	found := 0
+	for _, p := range packageDBs {
+		b, err := s.API.ReadFile(ctx, in, p)
+		if errors.Is(err, incus.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			if found == 0 && p == packageDBs[0] {
+				return 0, fmt.Errorf("lecture de %s (agent Incus démarré dans la VM ?) : %w", p, err)
+			}
+			continue
+		}
+		dst := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(p, "/")))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return 0, err
+		}
+		if err := os.WriteFile(dst, b, 0o600); err != nil {
+			return 0, err
+		}
+		found++
+	}
+	return found, nil
 }
 
 // kubeconfig lit celui de k3s dans l'instance (absent : pas de cluster).

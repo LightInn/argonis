@@ -46,45 +46,15 @@ type MissingFunc func(ctx context.Context, imageIDs []string) ([]string, error)
 // Build inventorie l'hôte et les conteneurs. Seules les images que missing désigne
 // sont exportées et analysées. Les problèmes non bloquants vont dans Warnings.
 func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.Report, error) {
-	var r report.Report
-	warn := func(format string, a ...any) {
-		w := fmt.Sprintf(format, a...)
-		slog.Warn(w)
-		r.Warnings = append(r.Warnings, w)
-	}
-	scanHost := iv.ScanHost
-	if scanHost == nil {
-		scanHost = inventory.ScanHost
-	}
-	scanImage := iv.ScanImage
-	if scanImage == nil {
-		scanImage = inventory.ScanImageTarball
-	}
-
-	r.HostName = iv.HostName
+	r := report.Report{HostName: iv.HostName, HostDeploy: iv.HostDeploy, Images: map[string]report.Inventory{}}
 	if r.HostName == "" {
 		r.HostName, _ = os.Hostname()
 	}
-	r.HostDeploy = iv.HostDeploy
 	if iv.SkipHost {
 		r.NoHost = true
-	} else {
-		progress(ctx, PhaseHost, "", 0, 0)
-		pkgs, err := scanHost(ctx, iv.HostRoot)
-		if err != nil {
-			if ctx.Err() != nil {
-				return r, ctx.Err()
-			}
-			warn("inventaire de l'hôte: %v", err)
-			r.Host.Error = err.Error()
-		} else {
-			r.Host.Packages = toReport(pkgs)
-			k := inventory.RunningKernel(iv.HostRoot)
-			r.KernelPkgs, r.RebootRequired = k.Packages, k.RebootRequired
-		}
+	} else if err := iv.host(ctx, &r); err != nil {
+		return r, err
 	}
-
-	r.Images = map[string]report.Inventory{}
 	if iv.Runtime == nil {
 		r.DockerOK = true
 		return r, nil
@@ -92,12 +62,52 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 	containers, err := iv.Runtime.Containers(ctx)
 	if err != nil {
 		// Sans liste, les cibles existantes sont conservées telles quelles.
-		warn("%v", err)
+		warnf(&r, "%v", err)
 		return r, nil
 	}
 	r.DockerOK = true
-	var ids []string
-	byImage := map[string]docker.Container{}
+	byImage, ids := iv.containers(&r, containers)
+	todo, err := missing(ctx, ids)
+	if err != nil {
+		return r, fmt.Errorf("liste des images à analyser: %w", err)
+	}
+	err = iv.images(ctx, &r, byImage, todo) // avant de rendre r : il y ajoute ses avertissements
+	return r, err
+}
+
+// warnf note un problème non bloquant dans le rapport et le journal.
+func warnf(r *report.Report, format string, a ...any) {
+	w := fmt.Sprintf(format, a...)
+	slog.Warn(w)
+	r.Warnings = append(r.Warnings, w)
+}
+
+// host inventorie l'hôte et son noyau en cours ; un échec n'est qu'un avertissement (le
+// principal garde alors l'inventaire précédent), sauf à l'arrêt.
+func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
+	scanHost := iv.ScanHost
+	if scanHost == nil {
+		scanHost = inventory.ScanHost
+	}
+	progress(ctx, PhaseHost, "", 0, 0)
+	pkgs, err := scanHost(ctx, iv.HostRoot)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		warnf(r, "inventaire de l'hôte: %v", err)
+		r.Host.Error = err.Error()
+		return nil
+	}
+	r.Host.Packages = toReport(pkgs)
+	k := inventory.RunningKernel(iv.HostRoot)
+	r.KernelPkgs, r.RebootRequired = k.Packages, k.RebootRequired
+	return nil
+}
+
+// containers décrit les conteneurs et rend leurs images distinctes (une par condensat).
+func (iv *Inventorier) containers(r *report.Report, containers []docker.Container) (byImage map[string]docker.Container, ids []string) {
+	byImage = map[string]docker.Container{}
 	for _, c := range containers {
 		project, platform := ProjectOf(c.Labels)
 		r.Containers = append(r.Containers, report.Container{
@@ -110,28 +120,33 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 			ids = append(ids, c.ImageID)
 		}
 	}
-	todo, err := missing(ctx, ids)
-	if err != nil {
-		return r, fmt.Errorf("liste des images à analyser: %w", err)
+	return byImage, ids
+}
+
+// images exporte et analyse les images à faire ; une image illisible n'arrête pas les autres.
+func (iv *Inventorier) images(ctx context.Context, r *report.Report, byImage map[string]docker.Container, todo []string) error {
+	scanImage := iv.ScanImage
+	if scanImage == nil {
+		scanImage = inventory.ScanImageTarball
 	}
 	for n, id := range todo {
 		if ctx.Err() != nil {
-			return r, ctx.Err()
+			return ctx.Err()
 		}
 		c := byImage[id]
 		progress(ctx, PhaseImages, c.Image, n, len(todo))
 		pkgs, err := iv.scanImage(ctx, c, scanImage)
 		if err != nil {
 			if ctx.Err() != nil {
-				return r, ctx.Err()
+				return ctx.Err()
 			}
-			warn("image %s (%s): %v", c.Image, c.Name, err)
+			warnf(r, "image %s (%s): %v", c.Image, c.Name, err)
 			r.Images[id] = report.Inventory{Error: err.Error()}
 			continue
 		}
 		r.Images[id] = report.Inventory{Packages: toReport(pkgs)}
 	}
-	return r, nil
+	return nil
 }
 
 func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,

@@ -213,20 +213,25 @@ func (c *Collector) refreshIntel(ctx context.Context, kev, epss bool) []string {
 		}
 	}
 	if epss {
-		cves, err := c.Store.CVEsForEPSS(ctx, EPSSMaxAge)
-		if err == nil && len(cves) > 0 {
-			var scores []intel.EPSS
-			scores, err = c.Intel.Scores(ctx, cves)
-			if err == nil {
-				err = c.Store.SaveEPSS(ctx, cves, scores)
-			}
-		}
-		if err != nil {
+		if err := c.refreshEPSS(ctx); err != nil {
 			_ = c.Store.FeedError(ctx, "epss", err.Error())
 			warnings = append(warnings, "scores EPSS : "+err.Error())
 		}
 	}
 	return warnings
+}
+
+// refreshEPSS demande les scores des CVE dont le score est absent ou trop ancien.
+func (c *Collector) refreshEPSS(ctx context.Context) error {
+	cves, err := c.Store.CVEsForEPSS(ctx, EPSSMaxAge)
+	if err != nil || len(cves) == 0 {
+		return err
+	}
+	scores, err := c.Intel.Scores(ctx, cves)
+	if err != nil {
+		return err
+	}
+	return c.Store.SaveEPSS(ctx, cves, scores)
 }
 
 // Kinds d'exécution.
@@ -262,24 +267,9 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 		}
 	}
 	if err == nil {
-		progress(ctx, PhaseIntel, "", 0, 0)
-		warnings = append(warnings, c.refreshIntel(ctx, c.KEV, c.EPSS)...)
-		warnings = append(warnings, c.refreshNVD(ctx)...)
-		warnings = append(warnings, c.refreshFeeds(ctx)...)
-		// Les données sont à jour : alertes, correctifs et historique lisent tous les constats,
-		// un seul instantané les sert (il se recalcule seul si une écriture le change).
-		pctx = c.Store.PinSnapshot(ctx)
-		if c.Notifier != nil {
-			if nerr := c.Notifier.Run(pctx); nerr != nil {
-				warnings = append(warnings, nerr.Error())
-			}
-			if nerr := c.Notifier.Announcements(ctx); nerr != nil {
-				warnings = append(warnings, nerr.Error())
-			}
-		}
-		if nerr := notify.WatchPatches(pctx, c.Store, c.Notifier, c.PatchAlerts, time.Now()); nerr != nil {
-			warnings = append(warnings, "correctifs : "+nerr.Error())
-		}
+		var w []string
+		pctx, w = c.afterMatch(ctx)
+		warnings = append(warnings, w...)
 	}
 	// Après un rapprochement partiel, une faille absente peut n'être qu'une faille pas vue :
 	// l'historique attend l'analyse suivante pour ne pas inscrire de fausses corrections.
@@ -300,6 +290,30 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 	return err
 }
 
+// afterMatch rafraîchit les sources de priorité (KEV, EPSS, NVD, veille), puis envoie les
+// alertes et note les correctifs. Il rend le contexte qui porte l'instantané des constats :
+// les données sont à jour, alertes, correctifs et historique lisent tous les constats, un
+// seul instantané les sert (il se recalcule seul si une écriture le change).
+func (c *Collector) afterMatch(ctx context.Context) (context.Context, []string) {
+	progress(ctx, PhaseIntel, "", 0, 0)
+	warnings := c.refreshIntel(ctx, c.KEV, c.EPSS)
+	warnings = append(warnings, c.refreshNVD(ctx)...)
+	warnings = append(warnings, c.refreshFeeds(ctx)...)
+	pctx := c.Store.PinSnapshot(ctx)
+	if c.Notifier != nil {
+		if err := c.Notifier.Run(pctx); err != nil {
+			warnings = append(warnings, err.Error())
+		}
+		if err := c.Notifier.Announcements(ctx); err != nil {
+			warnings = append(warnings, err.Error())
+		}
+	}
+	if err := notify.WatchPatches(pctx, c.Store, c.Notifier, c.PatchAlerts, time.Now()); err != nil {
+		warnings = append(warnings, "correctifs : "+err.Error())
+	}
+	return pctx, warnings
+}
+
 // NodeName renvoie le nom de cette machine.
 func (c *Collector) NodeName() string {
 	if c.Node != "" {
@@ -316,56 +330,75 @@ func (c *Collector) NodeName() string {
 // Les problèmes non bloquants (une image illisible, Coolify injoignable) sont renvoyés
 // comme avertissements.
 func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
-	var warnings []string
-	if c.Coolify != nil {
-		progress(ctx, PhaseCoolify, "", 0, 0)
-		resources, err := c.Coolify.Resources(ctx)
-		if err != nil {
-			w := fmt.Sprintf("Coolify: %v", err)
-			slog.Warn(w)
-			warnings = append(warnings, w)
-		} else if err := c.Store.SaveCoolifyResources(ctx, toStoreResources(resources)); err != nil {
-			return warnings, err
-		}
+	warnings, err := c.refreshCoolify(ctx)
+	if err != nil {
+		return warnings, err
 	}
-	warnings, err := c.inventoryMachine(ctx, c.NodeName(), &c.Inventorier, warnings)
+	warnings, err = c.inventoryMachine(ctx, c.NodeName(), &c.Inventorier, warnings)
 	if err != nil {
 		return warnings, err
 	}
 	for _, src := range c.Sources {
-		machines, w, err := src.Machines(ctx, c.NodeName(), c.Inventorier)
+		w, err := c.inventorySource(ctx, src)
 		warnings = append(warnings, w...)
 		if err != nil {
-			warnings = append(warnings, err.Error())
-		} else {
-			listed := map[string]bool{}
-			for _, m := range machines {
-				listed[m.Name] = true
-			}
-			gone, err := c.Store.ForgetMachines(ctx, c.NodeName()+".", listed)
-			if err != nil {
-				return warnings, err
-			}
-			for _, n := range gone {
-				slog.Info("machine retirée (instance arrêtée ou supprimée)", "machine", n)
-			}
-		}
-		for _, m := range machines {
-			if ctx.Err() != nil {
-				return warnings, ctx.Err()
-			}
-			// L'échec d'une machine n'arrête pas les autres.
-			iv := m.Inventorier
-			w, err := c.inventoryMachine(ctx, m.Name, &iv, nil)
-			for _, x := range w {
-				warnings = append(warnings, m.Name+" : "+x)
-			}
-			if err != nil {
-				warnings = append(warnings, m.Name+" : "+err.Error())
-			}
+			return warnings, err
 		}
 	}
 	return warnings, nil
+}
+
+// refreshCoolify relit les ressources de Coolify ; Coolify injoignable n'est qu'un avertissement.
+func (c *Collector) refreshCoolify(ctx context.Context) ([]string, error) {
+	if c.Coolify == nil {
+		return nil, nil
+	}
+	progress(ctx, PhaseCoolify, "", 0, 0)
+	resources, err := c.Coolify.Resources(ctx)
+	if err != nil {
+		w := fmt.Sprintf("Coolify: %v", err)
+		slog.Warn(w)
+		return []string{w}, nil
+	}
+	return nil, c.Store.SaveCoolifyResources(ctx, toStoreResources(resources))
+}
+
+// inventorySource inventorie les machines d'une source (instances Incus…) et oublie celles
+// qu'elle ne liste plus. L'échec d'une machine n'arrête pas les autres.
+func (c *Collector) inventorySource(ctx context.Context, src MachineSource) ([]string, error) {
+	machines, warnings, err := src.Machines(ctx, c.NodeName(), c.Inventorier)
+	if err != nil {
+		warnings = append(warnings, err.Error())
+	} else if err := c.forgetUnlisted(ctx, machines); err != nil {
+		return warnings, err
+	}
+	for _, m := range machines {
+		if ctx.Err() != nil {
+			return warnings, ctx.Err()
+		}
+		iv := m.Inventorier
+		w, err := c.inventoryMachine(ctx, m.Name, &iv, nil)
+		for _, x := range w {
+			warnings = append(warnings, m.Name+" : "+x)
+		}
+		if err != nil {
+			warnings = append(warnings, m.Name+" : "+err.Error())
+		}
+	}
+	return warnings, nil
+}
+
+// forgetUnlisted retire les machines de cette machine qui ne sont plus listées.
+func (c *Collector) forgetUnlisted(ctx context.Context, machines []Machine) error {
+	listed := map[string]bool{}
+	for _, m := range machines {
+		listed[m.Name] = true
+	}
+	gone, err := c.Store.ForgetMachines(ctx, c.NodeName()+".", listed)
+	for _, n := range gone {
+		slog.Info("machine retirée (instance arrêtée ou supprimée)", "machine", n)
+	}
+	return err
 }
 
 func toStoreResources(rs []coolify.Resource) []store.CoolifyResource {
@@ -418,70 +451,113 @@ func (c *Collector) Match(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("correspondance OSV: %w", err)
 	}
+	m := newMatchRun(c, keys, query, results)
+	stale, err := m.staleVulns(ctx)
+	if err != nil {
+		return err
+	}
+	if err := m.downloadAll(ctx, stale); err != nil {
+		return err
+	}
+	if err := m.loadKnown(ctx); err != nil {
+		return err
+	}
+	return m.link(ctx)
+}
 
-	// Failles distinctes, et lesquelles sont à télécharger : une seule requête SQL pour
-	// savoir ce que la base connaît déjà.
-	wanted := map[string]time.Time{}
-	for _, refs := range results {
+// matchRun est un rapprochement en cours : les réponses d'OSV pour chaque paquet, et ce
+// qu'on a tiré de chaque fiche.
+//
+// Une fiche n'est gardée que le temps d'en tirer ce que le rattachement utilise : la
+// version corrigée pour chaque paquet concerné, et si elle est retirée. Garder les
+// fiches décodées (certaines pèsent plusieurs Mo, celles du noyau Linux par exemple)
+// faisait grossir la mémoire de toutes les fiches de la base, jusqu'à l'OOM.
+type matchRun struct {
+	c       *Collector
+	keys    []store.PkgKey
+	query   []osv.Package
+	results [][]osv.Ref
+	byVuln  map[string][]int // fiche → paquets (index) qu'elle touche
+
+	mu        sync.Mutex
+	fixedOf   map[pairKey]string
+	withdrawn map[string]bool
+	digested  map[string]bool
+	failed    map[string]error // téléchargement en échec
+	loadErr   map[string]error // fiche en base illisible
+}
+
+// pairKey désigne une faille sur un paquet (par son index).
+type pairKey struct {
+	pkg int
+	id  string
+}
+
+func newMatchRun(c *Collector, keys []store.PkgKey, query []osv.Package, results [][]osv.Ref) *matchRun {
+	m := &matchRun{
+		c: c, keys: keys, query: query, results: results, byVuln: map[string][]int{},
+		fixedOf: map[pairKey]string{}, withdrawn: map[string]bool{}, digested: map[string]bool{},
+		failed: map[string]error{}, loadErr: map[string]error{},
+	}
+	for i, refs := range results {
 		for _, r := range refs {
-			if m, ok := wanted[r.ID]; !ok || r.Modified.After(m) {
+			m.byVuln[r.ID] = append(m.byVuln[r.ID], i)
+		}
+	}
+	return m
+}
+
+// staleVulns : les failles à télécharger, nouvelles ou modifiées. Une seule requête SQL
+// pour savoir ce que la base connaît déjà.
+func (m *matchRun) staleVulns(ctx context.Context) ([]string, error) {
+	wanted := map[string]time.Time{}
+	for _, refs := range m.results {
+		for _, r := range refs {
+			if t, ok := wanted[r.ID]; !ok || r.Modified.After(t) {
 				wanted[r.ID] = r.Modified
 			}
 		}
 	}
-	known, err := c.Store.VulnsModified(ctx)
+	known, err := m.c.Store.VulnsModified(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var stale []string
-	for id, m := range wanted {
+	for id, t := range wanted {
 		// La base garde les dates à la seconde, OSV les donne avec des fractions : sans
 		// arrondi, chaque fiche paraîtrait modifiée et serait retéléchargée à chaque passage.
-		if km, ok := known[id]; !ok || m.Truncate(time.Second).After(km) {
+		if kt, ok := known[id]; !ok || t.Truncate(time.Second).After(kt) {
 			stale = append(stale, id)
 		}
 	}
 	slices.Sort(stale)
+	return stale, nil
+}
 
-	// Une fiche n'est gardée que le temps d'en tirer ce que le rattachement utilise : la
-	// version corrigée pour chaque paquet concerné, et si elle est retirée. Garder les
-	// fiches décodées (certaines pèsent plusieurs Mo, celles du noyau Linux par exemple)
-	// faisait grossir la mémoire de toutes les fiches de la base, jusqu'à l'OOM.
-	byVuln := map[string][]int{}
-	for i, refs := range results {
-		for _, r := range refs {
-			byVuln[r.ID] = append(byVuln[r.ID], i)
+// digest tire d'une fiche la version corrigée pour chaque paquet touché, et si elle est retirée.
+func (m *matchRun) digest(id string, v *osvschema.Vulnerability) {
+	w := v.GetWithdrawn() != nil
+	fx := make([]string, len(m.byVuln[id]))
+	if !w {
+		for k, i := range m.byVuln[id] {
+			fx[k] = osv.FixedVersion(v, m.query[i])
 		}
 	}
-	type pairKey struct {
-		pkg int
-		id  string
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.digested[id] = true
+	m.withdrawn[id] = w
+	for k, i := range m.byVuln[id] {
+		m.fixedOf[pairKey{i, id}] = fx[k]
 	}
-	fixedOf := map[pairKey]string{}
-	withdrawn := map[string]bool{}
-	digested := map[string]bool{}
-	failed := map[string]error{}
-	var mu sync.Mutex
-	digest := func(id string, v *osvschema.Vulnerability) {
-		w := v.GetWithdrawn() != nil
-		fx := make([]string, len(byVuln[id]))
-		if !w {
-			for k, i := range byVuln[id] {
-				fx[k] = osv.FixedVersion(v, query[i])
-			}
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		digested[id] = true
-		withdrawn[id] = w
-		for k, i := range byVuln[id] {
-			fixedOf[pairKey{i, id}] = fx[k]
-		}
-	}
+}
 
+// downloadAll télécharge les fiches en parallèle et les enregistre une à une : une analyse
+// interrompue reprend où elle s'était arrêtée.
+func (m *matchRun) downloadAll(ctx context.Context, stale []string) error {
 	var done atomic.Int64
 	progress(ctx, PhaseVulns, "", 0, len(stale))
-	workers := c.Workers
+	workers := m.c.Workers
 	if workers <= 0 {
 		workers = DefaultWorkers
 	}
@@ -492,13 +568,12 @@ func (c *Collector) Match(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			for id := range jobs {
-				v, err := c.download(ctx, id)
-				if err != nil {
-					mu.Lock()
-					failed[id] = err
-					mu.Unlock()
+				if v, err := m.c.download(ctx, id); err != nil {
+					m.mu.Lock()
+					m.failed[id] = err
+					m.mu.Unlock()
 				} else {
-					digest(id, v)
+					m.digest(id, v)
 				}
 				progress(ctx, PhaseVulns, "", int(done.Add(1)), len(stale))
 			}
@@ -514,61 +589,50 @@ feed:
 	}
 	close(jobs)
 	wg.Wait()
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
+	return ctx.Err()
+}
 
-	// Fiches déjà à jour en base : relues une à une.
-	loadErr := map[string]error{}
-	for id := range byVuln {
-		if digested[id] || failed[id] != nil {
+// loadKnown relit une à une les fiches déjà à jour en base.
+func (m *matchRun) loadKnown(ctx context.Context) error {
+	for id := range m.byVuln {
+		if m.digested[id] || m.failed[id] != nil {
 			continue
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		sv, err := c.Store.GetVuln(ctx, id)
+		sv, err := m.c.Store.GetVuln(ctx, id)
 		var v *osvschema.Vulnerability
 		if err == nil {
 			v, err = osv.ParseVuln([]byte(sv.Raw))
 		}
 		if err != nil {
-			loadErr[id] = fmt.Errorf("%s: %w", id, err)
+			m.loadErr[id] = fmt.Errorf("%s: %w", id, err)
 			continue
 		}
-		digest(id, v)
+		m.digest(id, v)
 	}
+	return nil
+}
 
-	// Rattachement aux paquets. Un paquet dont une fiche manque garde ses anciennes
-	// failles plutôt que d'en perdre.
+// link rattache les failles aux paquets. Un paquet dont une fiche manque garde ses
+// anciennes failles plutôt que d'en perdre ; il est compté dans la PartialError.
+func (m *matchRun) link(ctx context.Context) error {
 	var firstErr error
 	skipped := map[string]bool{}
-	for i, refs := range results {
-		progress(ctx, PhaseLink, "", i, len(results))
-		var pvs []store.PkgVuln
-		complete := true
-		for _, r := range refs {
-			err := failed[r.ID]
-			if err == nil {
-				err = loadErr[r.ID]
+	for i, refs := range m.results {
+		progress(ctx, PhaseLink, "", i, len(m.results))
+		pvs, missing := m.pkgVulns(i, refs)
+		for _, id := range missing {
+			skipped[id] = true
+			if firstErr == nil {
+				firstErr = m.errOf(id)
 			}
-			if err != nil {
-				complete = false
-				skipped[r.ID] = true
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-			if withdrawn[r.ID] {
-				continue
-			}
-			pvs = append(pvs, store.PkgVuln{VulnID: r.ID, Fixed: fixedOf[pairKey{i, r.ID}]})
 		}
-		if !complete {
+		if len(missing) > 0 {
 			continue
 		}
-		if err := c.Store.SetPackageVulns(ctx, keys[i], pvs); err != nil {
+		if err := m.c.Store.SetPackageVulns(ctx, m.keys[i], pvs); err != nil {
 			return err
 		}
 	}
@@ -576,6 +640,27 @@ feed:
 		return &PartialError{Failed: len(skipped), First: firstErr}
 	}
 	return nil
+}
+
+// pkgVulns : les failles d'un paquet (fiches retirées exclues), et celles dont la fiche manque.
+func (m *matchRun) pkgVulns(i int, refs []osv.Ref) (pvs []store.PkgVuln, missing []string) {
+	for _, r := range refs {
+		switch {
+		case m.errOf(r.ID) != nil:
+			missing = append(missing, r.ID)
+		case !m.withdrawn[r.ID]:
+			pvs = append(pvs, store.PkgVuln{VulnID: r.ID, Fixed: m.fixedOf[pairKey{i, r.ID}]})
+		}
+	}
+	return pvs, missing
+}
+
+// errOf : pourquoi la fiche manque (téléchargement ou lecture), nil si elle est là.
+func (m *matchRun) errOf(id string) error {
+	if err := m.failed[id]; err != nil {
+		return err
+	}
+	return m.loadErr[id]
 }
 
 // download récupère une fiche chez OSV et l'enregistre.
@@ -620,48 +705,17 @@ func (c *Collector) download(ctx context.Context, id string) (*osvschema.Vulnera
 func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duration) error {
 	const tick = 10 * time.Second
 	const retryDelay = 10 * time.Minute
-	if err := c.Store.MarkInterrupted(ctx); err != nil {
+	if err := c.restart(ctx); err != nil {
 		return err
-	}
-	// Un redémarrage met fin à toute mise à jour en cours.
-	if st, _ := c.Store.Meta(ctx, store.MetaUpdateState); st == "running" {
-		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "")
 	}
 	var lastFail, lastCheck time.Time
 	go c.watchUpdateRequests(ctx, 3*time.Second)
 	t := time.NewTicker(tick)
 	defer t.Stop()
-	baseScan, baseMatch := scanEvery, matchEvery
 	for {
-		if c.Reload != nil {
-			if err := c.Reload(ctx); err != nil {
-				slog.Warn("réglages", "erreur", err)
-			}
-		}
-		scanEvery, matchEvery = baseScan, baseMatch
-		if c.ScanEvery > 0 {
-			scanEvery = c.ScanEvery
-		}
-		if c.MatchEvery > 0 {
-			matchEvery = c.MatchEvery
-		}
-		c.updateTick(ctx, &lastCheck)
-		c.testAlertTick(ctx)
-		c.startIntrusion(ctx)
-		if c.Notifier != nil {
-			if err := c.Notifier.Machines(ctx, time.Now()); err != nil {
-				slog.Warn("alerte machine silencieuse", "erreur", err)
-			}
-		}
-		kind, err := c.due(ctx, scanEvery, matchEvery)
-		if err != nil {
-			slog.Error("lecture de la base", "erreur", err)
-		}
-		reqKind, _ := c.Store.TakeScanRequests(ctx)
-		requested := reqKind != ""
-		if reqKind == KindFull || kind == "" {
-			kind = reqKind
-		}
+		scan, match := c.intervals(ctx, scanEvery, matchEvery)
+		c.chores(ctx, &lastCheck)
+		kind, requested := c.nextScan(ctx, scan, match)
 		if kind != "" && (requested || time.Since(lastFail) > retryDelay) {
 			if err := c.Run(ctx, kind); err != nil {
 				if errors.Is(err, context.Canceled) {
@@ -676,6 +730,62 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 		case <-t.C:
 		}
 	}
+}
+
+// restart clôt ce qu'un arrêt a interrompu : analyses en cours, mise à jour en cours.
+func (c *Collector) restart(ctx context.Context) error {
+	if err := c.Store.MarkInterrupted(ctx); err != nil {
+		return err
+	}
+	if st, _ := c.Store.Meta(ctx, store.MetaUpdateState); st == "running" {
+		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "")
+	}
+	return nil
+}
+
+// intervals relit les réglages et rend les fréquences d'analyse : celles des réglages,
+// sinon celles du démarrage.
+func (c *Collector) intervals(ctx context.Context, scanEvery, matchEvery time.Duration) (scan, match time.Duration) {
+	if c.Reload != nil {
+		if err := c.Reload(ctx); err != nil {
+			slog.Warn("réglages", "erreur", err)
+		}
+	}
+	scan, match = scanEvery, matchEvery
+	if c.ScanEvery > 0 {
+		scan = c.ScanEvery
+	}
+	if c.MatchEvery > 0 {
+		match = c.MatchEvery
+	}
+	return scan, match
+}
+
+// chores : ce que chaque tour fait en plus des analyses (mise à jour, alerte de test,
+// contrôle d'intrusion, machines silencieuses).
+func (c *Collector) chores(ctx context.Context, lastCheck *time.Time) {
+	c.updateTick(ctx, lastCheck)
+	c.testAlertTick(ctx)
+	c.startIntrusion(ctx)
+	if c.Notifier != nil {
+		if err := c.Notifier.Machines(ctx, time.Now()); err != nil {
+			slog.Warn("alerte machine silencieuse", "erreur", err)
+		}
+	}
+}
+
+// nextScan : l'analyse à lancer, due ou demandée par le dashboard (une demande d'analyse
+// complète l'emporte).
+func (c *Collector) nextScan(ctx context.Context, scanEvery, matchEvery time.Duration) (kind string, requested bool) {
+	kind, err := c.due(ctx, scanEvery, matchEvery)
+	if err != nil {
+		slog.Error("lecture de la base", "erreur", err)
+	}
+	reqKind, _ := c.Store.TakeScanRequests(ctx)
+	if reqKind == KindFull || kind == "" {
+		kind = reqKind
+	}
+	return kind, reqKind != ""
 }
 
 func (c *Collector) due(ctx context.Context, scanEvery, matchEvery time.Duration) (string, error) {

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -253,23 +254,58 @@ func recordRules(ctx context.Context, tx *sql.Tx, node, check string, rules []In
 type baseRow struct{ fp, title string }
 
 func recordStates(ctx context.Context, tx *sql.Tx, node, check string, removal bool, states []IntrusionObs, now string) ([]IntrusionSignal, error) {
-	// Mode : référence à construire (en attente) ou à comparer (validée).
-	var validatedAt string
-	err := tx.QueryRowContext(ctx, `SELECT validated_at FROM intrusion_checks WHERE node=? AND check_id=?`, node, check).Scan(&validatedAt)
-	var pending bool
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		pending = true
-		if _, err := tx.ExecContext(ctx, `INSERT INTO intrusion_checks(node,check_id,seeded_at) VALUES(?,?,?)`, node, check, now); err != nil {
+	st := stateCheck{tx: tx, node: node, check: check, now: now, keep: map[string]bool{}, obs: map[string]IntrusionObs{}}
+	pending, err := st.pending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if st.rows, err = st.baseline(ctx); err != nil {
+		return nil, err
+	}
+	for _, o := range states {
+		st.obs[o.Key] = o
+	}
+	if pending {
+		return nil, st.seed(ctx)
+	}
+	if err := st.compare(ctx); err != nil {
+		return nil, err
+	}
+	if removal {
+		if err := st.removed(ctx); err != nil {
 			return nil, err
 		}
-	case err != nil:
-		return nil, err
-	default:
-		pending = validatedAt == ""
 	}
+	return st.fresh, closeStale(ctx, tx, node, check, false, st.keep, now)
+}
+
+// stateCheck compare l'état observé d'un contrôle (obs) à sa référence (rows).
+type stateCheck struct {
+	tx               *sql.Tx
+	node, check, now string
+	rows             map[string]baseRow
+	obs              map[string]IntrusionObs
+	keep             map[string]bool // signaux encore d'actualité (clé, genre)
+	fresh            []IntrusionSignal
+}
+
+// pending : la référence est à construire (en attente de validation) ou à comparer.
+func (st *stateCheck) pending(ctx context.Context) (bool, error) {
+	var validatedAt string
+	err := st.tx.QueryRowContext(ctx, `SELECT validated_at FROM intrusion_checks WHERE node=? AND check_id=?`, st.node, st.check).Scan(&validatedAt)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		_, err := st.tx.ExecContext(ctx, `INSERT INTO intrusion_checks(node,check_id,seeded_at) VALUES(?,?,?)`, st.node, st.check, st.now)
+		return true, err
+	case err != nil:
+		return false, err
+	}
+	return validatedAt == "", nil
+}
+
+func (st *stateCheck) baseline(ctx context.Context) (map[string]baseRow, error) {
 	rows := map[string]baseRow{}
-	if err := eachRow(ctx, tx, func(rs *sql.Rows) error {
+	err := eachRow(ctx, st.tx, func(rs *sql.Rows) error {
 		var k string
 		var r baseRow
 		if err := rs.Scan(&k, &r.fp, &r.title); err != nil {
@@ -277,83 +313,79 @@ func recordStates(ctx context.Context, tx *sql.Tx, node, check string, removal b
 		}
 		rows[k] = r
 		return nil
-	}, `SELECT key, fingerprint, title FROM intrusion_baselines WHERE node=? AND check_id=?`, node, check); err != nil {
-		return nil, err
-	}
-	obs := map[string]IntrusionObs{}
-	for _, o := range states {
-		obs[o.Key] = o
-	}
-	mtime := func(o IntrusionObs) string {
-		if o.ModTime.IsZero() {
-			return ""
-		}
-		return ts(o.ModTime)
-	}
+	}, `SELECT key, fingerprint, title FROM intrusion_baselines WHERE node=? AND check_id=?`, st.node, st.check)
+	return rows, err
+}
 
-	if pending {
-		for k, o := range obs {
-			_, err := tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,size,mtime,first_seen) VALUES(?,?,?,?,?,?,?,?,?)
-				ON CONFLICT(node,check_id,key) DO UPDATE SET fingerprint=excluded.fingerprint,title=excluded.title,path=excluded.path,size=excluded.size,mtime=excluded.mtime`,
-				node, check, k, o.Fingerprint, o.Title, o.Path, o.Size, mtime(o), now)
-			if err != nil {
-				return nil, err
+func mtimeOf(o IntrusionObs) string {
+	if o.ModTime.IsZero() {
+		return ""
+	}
+	return ts(o.ModTime)
+}
+
+// seed construit la référence en attente : elle suit ce que la machine contient, sans signal.
+func (st *stateCheck) seed(ctx context.Context) error {
+	for k, o := range st.obs {
+		_, err := st.tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,size,mtime,first_seen) VALUES(?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(node,check_id,key) DO UPDATE SET fingerprint=excluded.fingerprint,title=excluded.title,path=excluded.path,size=excluded.size,mtime=excluded.mtime`,
+			st.node, st.check, k, o.Fingerprint, o.Title, o.Path, o.Size, mtimeOf(o), st.now)
+		if err != nil {
+			return err
+		}
+	}
+	for k := range st.rows {
+		if _, ok := st.obs[k]; !ok {
+			if _, err := st.tx.ExecContext(ctx, `DELETE FROM intrusion_baselines WHERE node=? AND check_id=? AND key=? AND validated_at=''`, st.node, st.check, k); err != nil {
+				return err
 			}
 		}
-		for k := range rows {
-			if _, ok := obs[k]; !ok {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM intrusion_baselines WHERE node=? AND check_id=? AND key=? AND validated_at=''`, node, check, k); err != nil {
-					return nil, err
-				}
-			}
-		}
-		return nil, nil
 	}
+	return nil
+}
 
-	var fresh []IntrusionSignal
-	keep := map[string]bool{}
-	open := func(key, change, sev, title, detail, fp, path string) error {
-		keep[key+"\x00"+change] = true
-		sig, isNew, err := upsertSignal(ctx, tx, node, check, key, change, sev, title, detail, fp, path, now)
-		if isNew {
-			fresh = append(fresh, sig)
-		}
-		return err
+// open ouvre (ou garde ouvert) un signal.
+func (st *stateCheck) open(ctx context.Context, key, change, sev, title, detail, fp, path string) error {
+	st.keep[key+"\x00"+change] = true
+	sig, isNew, err := upsertSignal(ctx, st.tx, st.node, st.check, key, change, sev, title, detail, fp, path, st.now)
+	if isNew {
+		st.fresh = append(st.fresh, sig)
 	}
-	for k, o := range obs {
-		r, ok := rows[k]
+	return err
+}
+
+// compare signale ce qui est nouveau ou modifié par rapport à la référence validée.
+func (st *stateCheck) compare(ctx context.Context) error {
+	for k, o := range st.obs {
+		r, ok := st.rows[k]
+		var err error
 		switch {
 		case !ok:
-			if err := open(k, "added", o.Severity, "Nouveau : "+o.Title, o.Detail, o.Fingerprint, o.Path); err != nil {
-				return nil, err
-			}
+			err = st.open(ctx, k, "added", o.Severity, "Nouveau : "+o.Title, o.Detail, o.Fingerprint, o.Path)
 		case r.fp != o.Fingerprint:
-			if err := open(k, "modified", o.Severity, "Modifié : "+o.Title, o.Detail, o.Fingerprint, o.Path); err != nil {
-				return nil, err
-			}
-		default: // identique : on rafraîchit la taille et la date pour ne pas relire le fichier
-			if o.Path != "" {
-				if _, err := tx.ExecContext(ctx, `UPDATE intrusion_baselines SET size=?, mtime=? WHERE node=? AND check_id=? AND key=?`, o.Size, mtime(o), node, check, k); err != nil {
-					return nil, err
-				}
-			}
+			err = st.open(ctx, k, "modified", o.Severity, "Modifié : "+o.Title, o.Detail, o.Fingerprint, o.Path)
+		case o.Path != "": // identique : on rafraîchit la taille et la date pour ne pas relire le fichier
+			_, err = st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET size=?, mtime=? WHERE node=? AND check_id=? AND key=?`, o.Size, mtimeOf(o), st.node, st.check, k)
+		}
+		if err != nil {
+			return err
 		}
 	}
-	if removal {
-		for k, r := range rows {
-			if _, ok := obs[k]; ok {
-				continue
-			}
-			t := r.title
-			if t == "" {
-				t = k
-			}
-			if err := open(k, "removed", "moyenne", "Disparu : "+t, "Présent dans la référence, introuvable maintenant.", "", ""); err != nil {
-				return nil, err
-			}
+	return nil
+}
+
+// removed signale ce que la référence contient et que la machine n'a plus.
+func (st *stateCheck) removed(ctx context.Context) error {
+	for k, r := range st.rows {
+		if _, ok := st.obs[k]; ok {
+			continue
+		}
+		t := cmp.Or(r.title, k)
+		if err := st.open(ctx, k, "removed", "moyenne", "Disparu : "+t, "Présent dans la référence, introuvable maintenant.", "", ""); err != nil {
+			return err
 		}
 	}
-	return fresh, closeStale(ctx, tx, node, check, false, keep, now)
+	return nil
 }
 
 // SaveIntrusionRun garde le dernier passage de la machine.

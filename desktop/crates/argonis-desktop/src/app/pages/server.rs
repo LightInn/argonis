@@ -45,26 +45,31 @@ pub fn gate(app: &mut App, ui: &mut egui::Ui) -> Option<String> {
         }
         DeviceStatus::Approved => {
             if app.view(&id).summary.is_none() {
-                let err = app.view(&id).error.clone();
-                w::page(ui, |ui| {
-                    w::page_header(ui, "Serveur", p.label(), &p.url, |_| {});
-                    if let Some(e) = err {
-                        if w::error_banner(ui, &e, Some("Réessayer")) {
-                            app.view(&id).error = None;
-                            app.connect(&id);
-                        }
-                    } else {
-                        w::loading(ui, "Ouverture de la session (défi age)…");
-                        ui.add_space(theme::S3);
-                        w::skeleton_card(ui, 3);
-                    }
-                });
+                connecting(app, ui, &p, &id);
                 None
             } else {
                 Some(id)
             }
         }
     }
+}
+
+/// Pas encore de résumé : la session s'ouvre, ou n'a pas pu s'ouvrir
+fn connecting(app: &mut App, ui: &mut egui::Ui, p: &Profile, id: &str) {
+    let err = app.view(id).error.clone();
+    w::page(ui, |ui| {
+        w::page_header(ui, "Serveur", p.label(), &p.url, |_| {});
+        let Some(e) = err else {
+            w::loading(ui, "Ouverture de la session (défi age)…");
+            ui.add_space(theme::S3);
+            w::skeleton_card(ui, 3);
+            return;
+        };
+        if w::error_banner(ui, &e, Some("Réessayer")) {
+            app.view(id).error = None;
+            app.connect(id);
+        }
+    });
 }
 
 fn pending(ui: &mut egui::Ui, p: &Profile) {

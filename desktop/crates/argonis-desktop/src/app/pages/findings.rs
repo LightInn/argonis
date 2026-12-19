@@ -100,7 +100,21 @@ fn list(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let n = rows.len();
     w::result_count(ui, n, v.filter.limit as usize);
 
-    let cols = [
+    let cols = columns();
+    let (open, new_sort) = table(ui, &rows, &cols, selected.as_deref(), sort);
+    if let Some(key) = new_sort {
+        let desc_first = cols.iter().find(|c| c.key == key).is_some_and(|c| c.desc_first);
+        let v = app.view(id);
+        v.sort = if v.sort.0 == key { (key, !v.sort.1) } else { (key, desc_first) };
+    }
+    if let Some(vid) = open {
+        app.open_vuln(id, &vid);
+    }
+}
+
+/// Les colonnes du tableau des failles ; les moins utiles disparaissent les premières
+fn columns() -> [Col; 9] {
+    [
         Col {
             key: COL_PRIORITY,
             title: "Priorité",
@@ -151,34 +165,43 @@ fn list(app: &mut App, ui: &mut egui::Ui, id: &str) {
             priority: 3,
             ..Default::default()
         },
-    ];
+    ]
+}
+
+/// Le tableau : rend la faille cliquée et la colonne dont le titre a été cliqué
+fn table(
+    ui: &mut egui::Ui,
+    rows: &[&Finding],
+    cols: &[Col],
+    selected: Option<&str>,
+    sort: (u8, bool),
+) -> (Option<String>, Option<u8>) {
     let mut open: Option<String> = None;
     let mut new_sort = None;
     w::table_frame(ui, |ui| {
-        let xs = w::table_layout(ui.cursor().left(), ui.available_width(), &cols);
-        new_sort = w::table_head(ui, "findings", &cols, &xs, sort);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, theme::TABLE_ROW_H, n, |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (i, &f) in rows.iter().enumerate().skip(range.start).take(range.len()) {
-                let on = selected.as_deref() == Some(f.vuln_id.as_str());
-                let (rect, resp) = w::table_row(ui, (i, &f.vuln_id, &f.target_id, &f.package), theme::TABLE_ROW_H, on);
-                if ui.is_rect_visible(rect) {
-                    paint_row(ui, &xs, rect.center().y, f);
+        let xs = w::table_layout(ui.cursor().left(), ui.available_width(), cols);
+        new_sort = w::table_head(ui, "findings", cols, &xs, sort);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(
+            ui,
+            theme::TABLE_ROW_H,
+            rows.len(),
+            |ui, range| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (i, &f) in rows.iter().enumerate().skip(range.start).take(range.len()) {
+                    let on = selected == Some(f.vuln_id.as_str());
+                    let (rect, resp) =
+                        w::table_row(ui, (i, &f.vuln_id, &f.target_id, &f.package), theme::TABLE_ROW_H, on);
+                    if ui.is_rect_visible(rect) {
+                        paint_row(ui, &xs, rect.center().y, f);
+                    }
+                    if resp.clicked() {
+                        open = Some(f.vuln_id.clone());
+                    }
                 }
-                if resp.clicked() {
-                    open = Some(f.vuln_id.clone());
-                }
-            }
-        });
+            },
+        );
     });
-    if let Some(key) = new_sort {
-        let desc_first = cols.iter().find(|c| c.key == key).is_some_and(|c| c.desc_first);
-        let v = app.view(id);
-        v.sort = if v.sort.0 == key { (key, !v.sort.1) } else { (key, desc_first) };
-    }
-    if let Some(vid) = open {
-        app.open_vuln(id, &vid);
-    }
+    (open, new_sort)
 }
 
 fn sort_rows(rows: &mut [&Finding], (key, desc): (u8, bool)) {
@@ -292,6 +315,54 @@ fn priority_cell(ui: &egui::Ui, x: egui::Rangef, y: f32, f: &Finding) {
     }
 }
 
+/// Les bascules (exploitées, corrigeables, bruit, écartées) et l'effacement : rend vrai quand
+/// la liste doit être relue tout de suite
+fn toggles(ui: &mut egui::Ui, f: &mut FindingFilter) -> bool {
+    let mut immediate = false;
+    w::toolbar(ui, |ui| {
+        if w::pill(ui, "Exploitée (KEV)", f.kev_only).clicked() {
+            f.kev_only = !f.kev_only;
+            immediate = true;
+        }
+        if w::pill(ui, "Correctif disponible", f.fixable_only).clicked() {
+            f.fixable_only = !f.fixable_only;
+            immediate = true;
+        }
+        let noise = f.relevance == "noise";
+        if w::pill(ui, "Bruit", noise)
+            .on_hover_text(
+                "Masquées par défaut : probablement non atteignables ou non utilisées ici (code jamais \
+                 exécuté, outil de build, fonctionnalité annexe). Jamais supprimées.",
+            )
+            .clicked()
+        {
+            f.relevance = if noise { String::new() } else { "noise".into() };
+            immediate = true;
+        }
+        if w::pill(ui, "Écartées", f.dismissed)
+            .on_hover_text("Faux positifs, risques acceptés et reports en cours, décidés dans le dashboard.")
+            .clicked()
+        {
+            f.dismissed = !f.dismissed;
+            immediate = true;
+        }
+        let any = !f.query.is_empty()
+            || !f.severity.is_empty()
+            || !f.target.is_empty()
+            || f.fixable_only
+            || f.kev_only
+            || f.dismissed
+            || !f.relevance.is_empty()
+            || !f.priority.is_empty();
+        if any && w::button(ui, "Effacer les filtres", ButtonKind::Ghost).clicked() {
+            let limit = f.limit;
+            *f = FindingFilter { limit, ..Default::default() };
+            immediate = true;
+        }
+    });
+    immediate
+}
+
 fn filters(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let targets: Vec<(String, String)> = app
         .view(id)
@@ -325,47 +396,7 @@ fn filters(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 .collect();
             immediate |= w::select(ui, "prio", &mut v.filter.priority, &prio, 160.0);
         });
-        w::toolbar(ui, |ui| {
-            if w::pill(ui, "Exploitée (KEV)", v.filter.kev_only).clicked() {
-                v.filter.kev_only = !v.filter.kev_only;
-                immediate = true;
-            }
-            if w::pill(ui, "Correctif disponible", v.filter.fixable_only).clicked() {
-                v.filter.fixable_only = !v.filter.fixable_only;
-                immediate = true;
-            }
-            let noise = v.filter.relevance == "noise";
-            if w::pill(ui, "Bruit", noise)
-                .on_hover_text(
-                    "Masquées par défaut : probablement non atteignables ou non utilisées ici (code jamais \
-                     exécuté, outil de build, fonctionnalité annexe). Jamais supprimées.",
-                )
-                .clicked()
-            {
-                v.filter.relevance = if noise { String::new() } else { "noise".into() };
-                immediate = true;
-            }
-            if w::pill(ui, "Écartées", v.filter.dismissed)
-                .on_hover_text("Faux positifs, risques acceptés et reports en cours, décidés dans le dashboard.")
-                .clicked()
-            {
-                v.filter.dismissed = !v.filter.dismissed;
-                immediate = true;
-            }
-            let any = !v.filter.query.is_empty()
-                || !v.filter.severity.is_empty()
-                || !v.filter.target.is_empty()
-                || v.filter.fixable_only
-                || v.filter.kev_only
-                || v.filter.dismissed
-                || !v.filter.relevance.is_empty()
-                || !v.filter.priority.is_empty();
-            if any && w::button(ui, "Effacer les filtres", ButtonKind::Ghost).clicked() {
-                let limit = v.filter.limit;
-                v.filter = FindingFilter { limit, ..Default::default() };
-                immediate = true;
-            }
-        });
+        immediate |= toggles(ui, &mut v.filter);
         if changed_text {
             v.filter_dirty = Some(std::time::Instant::now());
         }

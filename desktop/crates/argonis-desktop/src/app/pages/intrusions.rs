@@ -186,36 +186,40 @@ fn node_card(ui: &mut egui::Ui, n: &IntrusionNode, now: SystemTime, act: &mut Op
             ui.label(theme::T_XS.rich(format!("Contrôle impossible : {check} ({why})"), theme::WARNING));
         }
         if !n.validated && n.baseline {
-            ui.add_space(theme::S2);
-            w::rule(ui);
-            ui.add_space(theme::S2);
-            ui.label(theme::T_SM.rich(
-                format!(
-                    "Le premier passage dresse ce que la machine contient ({} éléments). Tant que vous ne l'avez pas relu, \
-                     seules les règles absolues produisent un signal.",
-                    n.pending
-                ),
-                theme::SUB2,
-            ));
-            ui.add_space(theme::S2);
-            for e in &n.pending_entries {
-                ui.horizontal(|ui| {
-                    ui.label(theme::T_2XS.rich(&e.check, theme::SUB));
-                    ui.label(theme::T_13.rich(&e.title, theme::TEXT));
-                    if !e.path.is_empty() {
-                        ui.label(theme::T_XS.mono().rich(&e.path, theme::SUB));
-                    }
-                });
-            }
-            ui.add_space(theme::S2);
-            if !n.pending_digest.is_empty()
-                && w::button_ex(ui, Some(Icon::Check), "J'ai relu : valider la référence", ButtonKind::Primary, true)
-                    .clicked()
-            {
-                *act = Some(Act::Validate(n.node.clone(), n.pending_digest.clone()));
-            }
+            baseline_review(ui, n, act);
         }
     });
+}
+
+/// La référence à relire : ce que contient la machine, et le bouton qui la valide
+fn baseline_review(ui: &mut egui::Ui, n: &IntrusionNode, act: &mut Option<Act>) {
+    ui.add_space(theme::S2);
+    w::rule(ui);
+    ui.add_space(theme::S2);
+    ui.label(theme::T_SM.rich(
+        format!(
+            "Le premier passage dresse ce que la machine contient ({} éléments). Tant que vous ne l'avez pas relu, \
+             seules les règles absolues produisent un signal.",
+            n.pending
+        ),
+        theme::SUB2,
+    ));
+    ui.add_space(theme::S2);
+    for e in &n.pending_entries {
+        ui.horizontal(|ui| {
+            ui.label(theme::T_2XS.rich(&e.check, theme::SUB));
+            ui.label(theme::T_13.rich(&e.title, theme::TEXT));
+            if !e.path.is_empty() {
+                ui.label(theme::T_XS.mono().rich(&e.path, theme::SUB));
+            }
+        });
+    }
+    ui.add_space(theme::S2);
+    if !n.pending_digest.is_empty()
+        && w::button_ex(ui, Some(Icon::Check), "J'ai relu : valider la référence", ButtonKind::Primary, true).clicked()
+    {
+        *act = Some(Act::Validate(n.node.clone(), n.pending_digest.clone()));
+    }
 }
 
 fn signal_card(ui: &mut egui::Ui, g: &IntrusionSignal, act: &mut Option<Act>) {

@@ -379,86 +379,94 @@ pub fn apply(ctx: &egui::Context) {
     // Toujours sombre, quel que soit le thème du système
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|style| {
-        let v = &mut style.visuals;
-        *v = egui::Visuals::dark();
-        v.panel_fill = BG;
-        v.window_fill = POPUP;
-        v.window_stroke = Stroke::new(1.0, CONTROL_BORDER);
-        v.extreme_bg_color = FIELD;
-        v.faint_bg_color = PANEL;
-        v.override_text_color = Some(TEXT);
-        v.hyperlink_color = PRIMARY;
-        v.warn_fg_color = GOLD;
-        v.error_fg_color = ROSE;
-        v.selection.bg_fill = PRIMARY.gamma_multiply(0.45);
-        v.selection.stroke = Stroke::new(1.0, PRIMARY);
-        v.widgets.noninteractive.bg_fill = PANEL;
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, SUB2);
-        v.widgets.inactive.bg_fill = CARD_HI;
-        v.widgets.inactive.weak_bg_fill = CARD;
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, CONTROL_BORDER);
-        v.widgets.inactive.fg_stroke = Stroke::new(1.5, SUB2);
-        v.widgets.hovered.bg_fill = HOVER_CTRL;
-        v.widgets.hovered.weak_bg_fill = CARD_HI;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_HI);
-        v.widgets.hovered.fg_stroke = Stroke::new(1.5, TEXT);
-        v.widgets.hovered.expansion = 0.0;
-        v.widgets.active.bg_fill = HOVER_CTRL;
-        v.widgets.active.weak_bg_fill = HOVER_CTRL;
-        v.widgets.active.bg_stroke = Stroke::new(1.0, PRIMARY);
-        v.widgets.active.fg_stroke = Stroke::new(1.5, TEXT);
-        v.widgets.active.expansion = 0.0;
-        v.widgets.open.bg_fill = CARD_HI;
-        v.widgets.open.weak_bg_fill = CARD_HI;
-        v.widgets.open.bg_stroke = Stroke::new(1.0, selected_stroke());
-        v.widgets.open.fg_stroke = Stroke::new(1.5, TEXT);
-        v.widgets.open.expansion = 0.0;
-        for w in [
-            &mut v.widgets.noninteractive,
-            &mut v.widgets.inactive,
-            &mut v.widgets.hovered,
-            &mut v.widgets.active,
-            &mut v.widgets.open,
-        ] {
-            w.corner_radius = r(R_MD);
-        }
-        v.window_corner_radius = r(R_LG);
-        v.menu_corner_radius = r(R_LG);
-        v.popup_shadow = SHADOW_LG;
-        v.window_shadow = egui::epaint::Shadow::NONE;
-        v.slider_trailing_fill = true;
-        v.interact_cursor = Some(egui::CursorIcon::PointingHand);
-        v.indent_has_left_vline = false;
-        v.collapsing_header_frame = false;
-        v.image_loading_spinners = false;
-        style.animation_time = 0.14;
-        // Un tableau de bord, pas un document : le texte n'est pas sélectionnable, le pointeur
-        // reste une flèche sur les légendes et devient une main sur ce qui se clique.
-        style.interaction.selectable_labels = false;
-        style.spacing.item_spacing = egui::vec2(S2, S2);
-        style.spacing.button_padding = egui::vec2(14.0, 6.0);
-        style.spacing.interact_size = egui::vec2(40.0, CONTROL_H);
-        style.spacing.menu_margin = egui::Margin::same(num::i8_of(S3));
-        style.spacing.window_margin = egui::Margin::same(num::i8_of(S3));
-        style.spacing.icon_width = 18.0;
-        style.spacing.icon_width_inner = 10.0;
-        style.spacing.icon_spacing = S2;
-        style.spacing.slider_rail_height = 4.0;
-        style.spacing.combo_width = 120.0;
-        style.spacing.combo_height = 320.0;
-        style.spacing.indent = 18.0;
-        style.spacing.tooltip_width = 360.0;
-        style.spacing.scroll.bar_width = 8.0;
-        style.spacing.scroll.floating_width = 3.0;
-        style.spacing.scroll.bar_outer_margin = 4.0;
-        style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
-        style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(13.0));
-        style.text_styles.insert(egui::TextStyle::Small, FontId::proportional(12.0));
-        style.text_styles.insert(egui::TextStyle::Monospace, FontId::monospace(13.0));
-        style.text_styles.insert(egui::TextStyle::Heading, display_font(24.0));
-        style.visuals.text_cursor.stroke = Stroke::new(1.5, PRIMARY);
+        visuals(&mut style.visuals);
+        widget_states(&mut style.visuals.widgets);
+        text_and_spacing(style);
     });
+}
+
+/// Les couleurs et les rayons des fonds, des fenêtres et de la sélection
+fn visuals(v: &mut egui::Visuals) {
+    *v = egui::Visuals::dark();
+    v.panel_fill = BG;
+    v.window_fill = POPUP;
+    v.window_stroke = Stroke::new(1.0, CONTROL_BORDER);
+    v.extreme_bg_color = FIELD;
+    v.faint_bg_color = PANEL;
+    v.override_text_color = Some(TEXT);
+    v.hyperlink_color = PRIMARY;
+    v.warn_fg_color = GOLD;
+    v.error_fg_color = ROSE;
+    v.selection.bg_fill = PRIMARY.gamma_multiply(0.45);
+    v.selection.stroke = Stroke::new(1.0, PRIMARY);
+    v.window_corner_radius = r(R_LG);
+    v.menu_corner_radius = r(R_LG);
+    v.popup_shadow = SHADOW_LG;
+    v.window_shadow = egui::epaint::Shadow::NONE;
+    v.slider_trailing_fill = true;
+    v.interact_cursor = Some(egui::CursorIcon::PointingHand);
+    v.indent_has_left_vline = false;
+    v.collapsing_header_frame = false;
+    v.image_loading_spinners = false;
+}
+
+/// Les états des widgets d'origine : au repos, survolé, actif, ouvert
+fn widget_states(w: &mut egui::style::Widgets) {
+    w.noninteractive.bg_fill = PANEL;
+    w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
+    w.noninteractive.fg_stroke = Stroke::new(1.0, SUB2);
+    w.inactive.bg_fill = CARD_HI;
+    w.inactive.weak_bg_fill = CARD;
+    w.inactive.bg_stroke = Stroke::new(1.0, CONTROL_BORDER);
+    w.inactive.fg_stroke = Stroke::new(1.5, SUB2);
+    w.hovered.bg_fill = HOVER_CTRL;
+    w.hovered.weak_bg_fill = CARD_HI;
+    w.hovered.bg_stroke = Stroke::new(1.0, BORDER_HI);
+    w.hovered.fg_stroke = Stroke::new(1.5, TEXT);
+    w.hovered.expansion = 0.0;
+    w.active.bg_fill = HOVER_CTRL;
+    w.active.weak_bg_fill = HOVER_CTRL;
+    w.active.bg_stroke = Stroke::new(1.0, PRIMARY);
+    w.active.fg_stroke = Stroke::new(1.5, TEXT);
+    w.active.expansion = 0.0;
+    w.open.bg_fill = CARD_HI;
+    w.open.weak_bg_fill = CARD_HI;
+    w.open.bg_stroke = Stroke::new(1.0, selected_stroke());
+    w.open.fg_stroke = Stroke::new(1.5, TEXT);
+    w.open.expansion = 0.0;
+    for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        state.corner_radius = r(R_MD);
+    }
+}
+
+/// Le comportement, les espacements et les tailles de texte
+fn text_and_spacing(style: &mut egui::Style) {
+    style.animation_time = 0.14;
+    // Un tableau de bord, pas un document : le texte n'est pas sélectionnable, le pointeur
+    // reste une flèche sur les légendes et devient une main sur ce qui se clique.
+    style.interaction.selectable_labels = false;
+    style.spacing.item_spacing = egui::vec2(S2, S2);
+    style.spacing.button_padding = egui::vec2(14.0, 6.0);
+    style.spacing.interact_size = egui::vec2(40.0, CONTROL_H);
+    style.spacing.menu_margin = egui::Margin::same(num::i8_of(S3));
+    style.spacing.window_margin = egui::Margin::same(num::i8_of(S3));
+    style.spacing.icon_width = 18.0;
+    style.spacing.icon_width_inner = 10.0;
+    style.spacing.icon_spacing = S2;
+    style.spacing.slider_rail_height = 4.0;
+    style.spacing.combo_width = 120.0;
+    style.spacing.combo_height = 320.0;
+    style.spacing.indent = 18.0;
+    style.spacing.tooltip_width = 360.0;
+    style.spacing.scroll.bar_width = 8.0;
+    style.spacing.scroll.floating_width = 3.0;
+    style.spacing.scroll.bar_outer_margin = 4.0;
+    style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
+    style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(13.0));
+    style.text_styles.insert(egui::TextStyle::Small, FontId::proportional(12.0));
+    style.text_styles.insert(egui::TextStyle::Monospace, FontId::monospace(13.0));
+    style.text_styles.insert(egui::TextStyle::Heading, display_font(24.0));
+    style.visuals.text_cursor.stroke = Stroke::new(1.5, PRIMARY);
 }
 
 /// Deux dimensions à partir d'un côté

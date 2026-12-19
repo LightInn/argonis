@@ -20,62 +20,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             block += 1;
             block - 1
         };
-        w::enter_block(ui, next(), |ui| {
-            w::section_title(ui, "AFFICHAGE", "");
-            w::card(ui, |ui| {
-                if w::switch_row(
-                    ui,
-                    &mut app.settings.sober,
-                    "Mode sobre",
-                    "Ni paysage, ni animation, ni graphique décoratif : une interface prévisible, légère et discrète. La navigation reste en haut de la fenêtre.",
-                ) {
-                    motion::set_enabled(!app.settings.reduce_motion && !app.settings.sober);
-                    app.settings.save();
-                }
-                theme::divide_h(ui.painter(), ui.max_rect().x_range(), ui.cursor().top() + 4.0);
-                ui.add_space(theme::S3);
-                if w::switch_row(
-                    ui,
-                    &mut app.settings.reduce_motion,
-                    "Réduire les animations",
-                    "Chaque élément apparaît dans son état final ; seules les couleurs se fondent.",
-                ) {
-                    motion::set_enabled(!app.settings.reduce_motion);
-                    app.settings.save();
-                }
-                theme::divide_h(ui.painter(), ui.max_rect().x_range(), ui.cursor().top() + 4.0);
-                ui.add_space(theme::S3);
-                if w::switch_row(
-                    ui,
-                    &mut app.settings.landscape,
-                    "Paysage",
-                    "Le bandeau de la vue d'ensemble : une lanterne par faille critique.",
-                ) {
-                    app.settings.save();
-                }
-            });
-        });
+        w::enter_block(ui, next(), |ui| display(app, ui));
         ui.add_space(theme::S4);
-        w::enter_block(ui, next(), |ui| {
-            w::section_title(ui, "DONNÉES", "");
-            w::card(ui, |ui| {
-                let mut chosen = app.settings.refresh;
-                w::setting_row(
-                    ui,
-                    "Actualisation automatique",
-                    "Pour le serveur ouvert, tant que la fenêtre est active.",
-                    |ui| {
-                        let opts: Vec<(Refresh, String)> =
-                            Refresh::ALL.iter().map(|r| (*r, r.label().to_owned())).collect();
-                        w::select(ui, "refresh", &mut chosen, &opts, 220.0);
-                    },
-                );
-                if chosen != app.settings.refresh {
-                    app.settings.refresh = chosen;
-                    app.settings.save();
-                }
-            });
-        });
+        w::enter_block(ui, next(), |ui| data(app, ui));
         ui.add_space(theme::S4);
         w::enter_block(ui, next(), |ui| updates(app, ui));
         ui.add_space(theme::S4);
@@ -84,6 +31,64 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         w::enter_block(ui, next(), |ui| assistant(app, ui));
         ui.add_space(theme::S4);
         w::enter_block(ui, next(), about);
+    });
+}
+
+/// Affichage : mode sobre, animations, paysage
+fn display(app: &mut App, ui: &mut egui::Ui) {
+    w::section_title(ui, "AFFICHAGE", "");
+    w::card(ui, |ui| {
+        if w::switch_row(
+            ui,
+            &mut app.settings.sober,
+            "Mode sobre",
+            "Ni paysage, ni animation, ni graphique décoratif : une interface prévisible, légère et discrète. La navigation reste en haut de la fenêtre.",
+        ) {
+            motion::set_enabled(!app.settings.reduce_motion && !app.settings.sober);
+            app.settings.save();
+        }
+        theme::divide_h(ui.painter(), ui.max_rect().x_range(), ui.cursor().top() + 4.0);
+        ui.add_space(theme::S3);
+        if w::switch_row(
+            ui,
+            &mut app.settings.reduce_motion,
+            "Réduire les animations",
+            "Chaque élément apparaît dans son état final ; seules les couleurs se fondent.",
+        ) {
+            motion::set_enabled(!app.settings.reduce_motion);
+            app.settings.save();
+        }
+        theme::divide_h(ui.painter(), ui.max_rect().x_range(), ui.cursor().top() + 4.0);
+        ui.add_space(theme::S3);
+        if w::switch_row(
+            ui,
+            &mut app.settings.landscape,
+            "Paysage",
+            "Le bandeau de la vue d'ensemble : une lanterne par faille critique.",
+        ) {
+            app.settings.save();
+        }
+    });
+}
+
+/// Données : l'actualisation automatique
+fn data(app: &mut App, ui: &mut egui::Ui) {
+    w::section_title(ui, "DONNÉES", "");
+    w::card(ui, |ui| {
+        let mut chosen = app.settings.refresh;
+        w::setting_row(
+            ui,
+            "Actualisation automatique",
+            "Pour le serveur ouvert, tant que la fenêtre est active.",
+            |ui| {
+                let opts: Vec<(Refresh, String)> = Refresh::ALL.iter().map(|r| (*r, r.label().to_owned())).collect();
+                w::select(ui, "refresh", &mut chosen, &opts, 220.0);
+            },
+        );
+        if chosen != app.settings.refresh {
+            app.settings.refresh = chosen;
+            app.settings.save();
+        }
     });
 }
 

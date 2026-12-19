@@ -209,6 +209,14 @@ pub fn describe(e: &Error) -> String {
     }
 }
 
+/// Faut-il proposer d'installer ce programme (voir `install::offer`)
+fn offer_install(settings: &Settings) -> bool {
+    let exe = std::env::current_exe().ok();
+    let at_home = install::Places::of_this_pc().zip(exe).is_some_and(|(p, e)| p.is_home(&e));
+    let released = update::Version::parse(crate::common::version::VERSION).is_some_and(|v| v.follows_releases());
+    install::offer(settings.install_asked, released, at_home)
+}
+
 impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -242,10 +250,7 @@ impl App {
             .map(|p| p.device_id.clone());
         let page = if current.is_some() { Page::Overview } else { Page::Pair };
 
-        let exe = std::env::current_exe().ok();
-        let at_home = install::Places::of_this_pc().zip(exe).is_some_and(|(p, e)| p.is_home(&e));
-        let released = update::Version::parse(crate::common::version::VERSION).is_some_and(|v| v.follows_releases());
-        let install_state = if !quiet && demo.is_none() && install::offer(settings.install_asked, released, at_home) {
+        let install_state = if !quiet && demo.is_none() && offer_install(&settings) {
             InstallState::Offered
         } else {
             InstallState::None
@@ -617,199 +622,231 @@ impl App {
 
     fn handle(&mut self, m: Msg) {
         match m {
-            Msg::QrDecoded(r) => {
-                self.pair.decoding = false;
-                match r {
-                    Ok(link) => {
-                        self.pair.link = link;
-                        self.pair.error = None;
+            Msg::QrDecoded(r) => self.on_qr_decoded(r),
+            Msg::Paired(r) => self.on_paired(r),
+            Msg::Status(id, r) => self.on_status(&id, r),
+            Msg::Connected(id, r) => self.on_connected(&id, r),
+            Msg::Summary(id, r) => self.on_summary(&id, r),
+            Msg::Findings(id, generation, r) => self.on_findings(&id, generation, r),
+            Msg::Plan(id, r) => self.on_plan(&id, r),
+            Msg::History(id, more, r) => self.on_history(&id, more, r),
+            Msg::Intrusion(id, r) => self.on_intrusion(&id, r),
+            Msg::IntrusionDone(id, r) => self.on_intrusion_done(&id, r),
+            Msg::Vuln(id, r) => self.on_vuln(&id, r),
+            Msg::Forgot(id, r) => self.on_forgot(&id, r),
+            Msg::Installed(r) => self.on_installed(r),
+            Msg::Mcp(report, clients) => self.on_mcp(report, clients),
+        }
+    }
+
+    fn on_qr_decoded(&mut self, r: Result<String, String>) {
+        self.pair.decoding = false;
+        match r {
+            Ok(link) => {
+                self.pair.link = link;
+                self.pair.error = None;
+            }
+            Err(e) if e.is_empty() => {} // sélection annulée
+            Err(e) => self.pair.error = Some(e),
+        }
+    }
+
+    fn on_paired(&mut self, r: Result<Profile, Error>) {
+        self.pair.busy = false;
+        match r {
+            Ok(p) => {
+                let id = p.device_id.clone();
+                self.save_profile(&p);
+                self.pair.link.clear();
+                if let Some(d) = &self.demo {
+                    // Le faux dashboard confirme au bout de quelques secondes.
+                    let (d2, id2) = (d.clone(), id.clone());
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(4));
+                        d2.approve(&id2);
+                    });
+                    if let Ok(link) = d.pairing_link() {
+                        self.pair.link = link.to_link();
                     }
-                    Err(e) if e.is_empty() => {} // sélection annulée
-                    Err(e) => self.pair.error = Some(e),
+                }
+                self.current = Some(id.clone());
+                self.go(Page::Overview);
+                self.select(&id);
+                if matches!(self.run, RunMode::Screenshot { .. }) {
+                    self.start_page_from_env();
                 }
             }
-            Msg::Paired(r) => {
-                self.pair.busy = false;
-                match r {
-                    Ok(p) => {
-                        let id = p.device_id.clone();
-                        self.save_profile(&p);
-                        self.pair.link.clear();
-                        if let Some(d) = &self.demo {
-                            // Le faux dashboard confirme au bout de quelques secondes.
-                            let (d2, id2) = (d.clone(), id.clone());
-                            std::thread::spawn(move || {
-                                std::thread::sleep(Duration::from_secs(4));
-                                d2.approve(&id2);
-                            });
-                            if let Ok(link) = d.pairing_link() {
-                                self.pair.link = link.to_link();
-                            }
-                        }
-                        self.current = Some(id.clone());
-                        self.go(Page::Overview);
-                        self.select(&id);
-                        if matches!(self.run, RunMode::Screenshot { .. }) {
-                            self.start_page_from_env();
-                        }
+            Err(e) => self.pair.error = Some(describe(&e)),
+        }
+    }
+
+    fn on_status(&mut self, id: &str, r: Result<DeviceStatus, Error>) {
+        match r {
+            Ok(st) => {
+                if let Some(mut p) = self.profile(id).cloned()
+                    && p.status != st
+                {
+                    p.status = st;
+                    self.save_profile(&p);
+                    if st == DeviceStatus::Approved {
+                        self.notify(format!("Appareil confirmé sur {}", p.name));
+                        self.connect(id);
                     }
-                    Err(e) => self.pair.error = Some(describe(&e)),
                 }
             }
-            Msg::Status(id, r) => match r {
-                Ok(st) => {
-                    if let Some(mut p) = self.profile(&id).cloned()
-                        && p.status != st
-                    {
-                        p.status = st;
-                        self.save_profile(&p);
-                        if st == DeviceStatus::Approved {
-                            self.notify(format!("Appareil confirmé sur {}", p.name));
-                            self.connect(&id);
-                        }
-                    }
-                }
-                Err(e) => self.view(&id).error = Some(describe(&e)),
-            },
-            Msg::Connected(id, r) => {
-                let v = self.view(&id);
-                v.connecting = false;
-                match r {
-                    Ok(c) => {
-                        v.conn = Some(Arc::new(Mutex::new(c)));
-                        self.refresh(&id);
-                    }
-                    Err(e) => self.on_error(&id, &e),
-                }
+            Err(e) => self.view(id).error = Some(describe(&e)),
+        }
+    }
+
+    fn on_connected(&mut self, id: &str, r: Result<Connection, Error>) {
+        let v = self.view(id);
+        v.connecting = false;
+        match r {
+            Ok(c) => {
+                v.conn = Some(Arc::new(Mutex::new(c)));
+                self.refresh(id);
             }
-            Msg::Summary(id, r) => {
-                let v = self.view(&id);
-                v.loading = v.loading.saturating_sub(1);
-                match r {
-                    Ok(s) => {
-                        v.summary = Some(s);
-                        v.error = None;
-                    }
-                    Err(e) => self.on_error(&id, &e),
-                }
+            Err(e) => self.on_error(id, &e),
+        }
+    }
+
+    fn on_summary(&mut self, id: &str, r: Result<Summary, Error>) {
+        let v = self.view(id);
+        v.loading = v.loading.saturating_sub(1);
+        match r {
+            Ok(s) => {
+                v.summary = Some(s);
+                v.error = None;
             }
-            Msg::Findings(id, generation, r) => {
-                let v = self.view(&id);
-                v.loading = v.loading.saturating_sub(1);
-                if generation != v.findings_gen {
-                    return; // réponse d'un filtre déjà remplacé
-                }
-                match r {
-                    Ok(f) => {
-                        v.findings = f;
-                        v.findings_loaded = true;
-                    }
-                    Err(e) => self.on_error(&id, &e),
-                }
+            Err(e) => self.on_error(id, &e),
+        }
+    }
+
+    fn on_findings(&mut self, id: &str, generation: u64, r: Result<Vec<Finding>, Error>) {
+        let v = self.view(id);
+        v.loading = v.loading.saturating_sub(1);
+        if generation != v.findings_gen {
+            return; // réponse d'un filtre déjà remplacé
+        }
+        match r {
+            Ok(f) => {
+                v.findings = f;
+                v.findings_loaded = true;
             }
-            Msg::Plan(id, r) => {
-                let v = self.view(&id);
-                v.loading = v.loading.saturating_sub(1);
-                match r {
-                    Ok(p) => {
-                        v.plan = Some(p);
-                        v.plan_unsupported = false;
-                    }
-                    // Un serveur d'avant le plan d'action : la vue d'ensemble le dit, sans erreur
-                    Err(Error::Api { status: 404 | 405, .. }) => v.plan_unsupported = true,
-                    Err(e) => self.on_error(&id, &e),
-                }
+            Err(e) => self.on_error(id, &e),
+        }
+    }
+
+    fn on_plan(&mut self, id: &str, r: Result<argonis_client::model::Plan, Error>) {
+        let v = self.view(id);
+        v.loading = v.loading.saturating_sub(1);
+        match r {
+            Ok(p) => {
+                v.plan = Some(p);
+                v.plan_unsupported = false;
             }
-            Msg::History(id, more, r) => {
-                let v = self.view(&id);
-                v.history_busy = false;
-                match r {
-                    Ok(mut x) => {
-                        if more && let Some(old) = v.history.take() {
-                            let mut evs = old.events;
-                            evs.append(&mut x.events);
-                            x.events = evs;
-                        }
-                        v.history = Some(x);
-                        v.history_unsupported = false;
-                    }
-                    Err(Error::Api { status: 404 | 405, .. }) => v.history_unsupported = true,
-                    Err(e) => self.on_error(&id, &e),
+            // Un serveur d'avant le plan d'action : la vue d'ensemble le dit, sans erreur
+            Err(Error::Api { status: 404 | 405, .. }) => v.plan_unsupported = true,
+            Err(e) => self.on_error(id, &e),
+        }
+    }
+
+    fn on_history(&mut self, id: &str, more: bool, r: Result<argonis_client::model::History, Error>) {
+        let v = self.view(id);
+        v.history_busy = false;
+        match r {
+            Ok(mut x) => {
+                if more && let Some(old) = v.history.take() {
+                    let mut evs = old.events;
+                    evs.append(&mut x.events);
+                    x.events = evs;
                 }
+                v.history = Some(x);
+                v.history_unsupported = false;
             }
-            Msg::Intrusion(id, r) => {
-                let v = self.view(&id);
-                v.intrusion_busy = false;
-                match r {
-                    Ok(x) => {
-                        v.intrusion = Some(x);
-                        v.intrusion_unsupported = false;
-                    }
-                    Err(Error::Api { status: 404 | 405, .. }) => v.intrusion_unsupported = true,
-                    Err(e) => self.on_error(&id, &e),
-                }
+            Err(Error::Api { status: 404 | 405, .. }) => v.history_unsupported = true,
+            Err(e) => self.on_error(id, &e),
+        }
+    }
+
+    fn on_intrusion(&mut self, id: &str, r: Result<IntrusionReport, Error>) {
+        let v = self.view(id);
+        v.intrusion_busy = false;
+        match r {
+            Ok(x) => {
+                v.intrusion = Some(x);
+                v.intrusion_unsupported = false;
             }
-            Msg::IntrusionDone(id, r) => match r {
-                Ok(text) => {
-                    self.notify(text);
-                    self.refresh_intrusion(&id);
-                }
-                Err(e) => {
-                    self.view(&id).intrusion_busy = false;
-                    let stale = matches!(e.api_code(), Some(argonis_client::error::ApiCode::Other(c)) if c == "stale");
-                    if stale {
-                        self.warn("La référence a changé depuis votre relecture : relisez la liste, puis validez.");
-                        self.refresh_intrusion(&id);
-                    } else {
-                        self.fail(describe(&e));
-                    }
-                }
-            },
-            Msg::Vuln(id, r) => {
-                let v = self.view(&id);
-                v.vuln_loading = false;
-                match r {
-                    Ok(x) => v.vuln = Some(x),
-                    Err(e) => self.on_error(&id, &e),
-                }
+            Err(Error::Api { status: 404 | 405, .. }) => v.intrusion_unsupported = true,
+            Err(e) => self.on_error(id, &e),
+        }
+    }
+
+    fn on_intrusion_done(&mut self, id: &str, r: Result<String, Error>) {
+        match r {
+            Ok(text) => {
+                self.notify(text);
+                self.refresh_intrusion(id);
             }
-            Msg::Forgot(id, r) => {
-                if let Err(e) = r {
-                    // Le profil local est supprimé quand même : la clé disparaît du poste.
-                    self.warn(format!(
-                        "Révocation côté serveur impossible ({}) : pensez à révoquer l'appareil dans le dashboard.",
-                        describe(&e)
-                    ));
+            Err(e) => {
+                self.view(id).intrusion_busy = false;
+                let stale = matches!(e.api_code(), Some(argonis_client::error::ApiCode::Other(c)) if c == "stale");
+                if stale {
+                    self.warn("La référence a changé depuis votre relecture : relisez la liste, puis validez.");
+                    self.refresh_intrusion(id);
                 } else {
-                    self.notify("Appareil révoqué et oublié.");
-                }
-                self.remove_local(&id);
-            }
-            Msg::Installed(r) => {
-                self.install = InstallState::None;
-                match r {
-                    Ok(done) => {
-                        for f in &done.failed {
-                            self.warn(format!("Raccourci non créé : {f}"));
-                        }
-                        if done.moved {
-                            // Le programme installé prend le relais : celui-ci se ferme.
-                            let _ = std::process::Command::new(&done.program).spawn();
-                            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        } else {
-                            self.notify("Argonis est installé sur ce poste.");
-                        }
-                    }
-                    Err(e) => self.fail(format!("Installation impossible : {e}")),
+                    self.fail(describe(&e));
                 }
             }
-            Msg::Mcp(report, clients) => {
-                self.mcp.busy = false;
-                self.mcp.clients = Some(clients);
-                if let Some(r) = report {
-                    self.mcp.report = Some(crate::mcp::setup::report(&r));
+        }
+    }
+
+    fn on_vuln(&mut self, id: &str, r: Result<Vuln, Error>) {
+        let v = self.view(id);
+        v.vuln_loading = false;
+        match r {
+            Ok(x) => v.vuln = Some(x),
+            Err(e) => self.on_error(id, &e),
+        }
+    }
+
+    fn on_forgot(&mut self, id: &str, r: Result<(), Error>) {
+        if let Err(e) = r {
+            // Le profil local est supprimé quand même : la clé disparaît du poste.
+            self.warn(format!(
+                "Révocation côté serveur impossible ({}) : pensez à révoquer l'appareil dans le dashboard.",
+                describe(&e)
+            ));
+        } else {
+            self.notify("Appareil révoqué et oublié.");
+        }
+        self.remove_local(id);
+    }
+
+    fn on_installed(&mut self, r: Result<install::Installed, String>) {
+        self.install = InstallState::None;
+        match r {
+            Ok(done) => {
+                for f in &done.failed {
+                    self.warn(format!("Raccourci non créé : {f}"));
+                }
+                if done.moved {
+                    // Le programme installé prend le relais : celui-ci se ferme.
+                    let _ = std::process::Command::new(&done.program).spawn();
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else {
+                    self.notify("Argonis est installé sur ce poste.");
                 }
             }
+            Err(e) => self.fail(format!("Installation impossible : {e}")),
+        }
+    }
+
+    fn on_mcp(&mut self, report: Option<Vec<Result<String, String>>>, clients: Vec<crate::mcp::setup::Client>) {
+        self.mcp.busy = false;
+        self.mcp.clients = Some(clients);
+        if let Some(r) = report {
+            self.mcp.report = Some(crate::mcp::setup::report(&r));
         }
     }
 

@@ -127,6 +127,27 @@ pub fn identicon(p: &egui::Painter, rect: egui::Rect, hex: &str) {
     }
 }
 
+/// Ce que dit le lien collé : l'instance, son adresse et l'empreinte de son certificat
+fn link_preview(ui: &mut egui::Ui, l: &argonis_client::PairingLink) {
+    ui.add_space(theme::S3);
+    w::inset_box(ui, egui::Margin::same(14), theme::R_MD, |ui| {
+        ui.set_width(ui.available_width());
+        w::key_value(ui, "Instance", |ui| {
+            ui.label(theme::T_SM.strong().rich(&l.name, theme::TEXT));
+        });
+        w::key_value(ui, "Adresse", |ui| {
+            ui.label(theme::T_XS.mono().rich(l.url.as_str(), theme::SUB2));
+        });
+        w::key_value(ui, "Empreinte", |ui| {
+            ui.label(theme::T_XS.mono().rich(
+                format!("{}…{}", l.pin.get(..16).unwrap_or_default(), l.pin.get(48..).unwrap_or_default()),
+                theme::SUB2,
+            ))
+            .on_hover_text(&l.pin);
+        });
+    });
+}
+
 fn form(app: &mut App, ui: &mut egui::Ui) {
     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
         step(ui, 1, "Récupérer le QR code");
@@ -170,23 +191,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
         ui.label(theme::T_XS.rich("Ce nom apparaîtra dans la liste des appareils du dashboard.", theme::SUB));
 
         if let Ok(l) = argonis_client::PairingLink::parse(&app.pair.link) {
-            ui.add_space(theme::S3);
-            w::inset_box(ui, egui::Margin::same(14), theme::R_MD, |ui| {
-                ui.set_width(ui.available_width());
-                w::key_value(ui, "Instance", |ui| {
-                    ui.label(theme::T_SM.strong().rich(&l.name, theme::TEXT));
-                });
-                w::key_value(ui, "Adresse", |ui| {
-                    ui.label(theme::T_XS.mono().rich(l.url.as_str(), theme::SUB2));
-                });
-                w::key_value(ui, "Empreinte", |ui| {
-                    ui.label(theme::T_XS.mono().rich(
-                        format!("{}…{}", l.pin.get(..16).unwrap_or_default(), l.pin.get(48..).unwrap_or_default()),
-                        theme::SUB2,
-                    ))
-                    .on_hover_text(&l.pin);
-                });
-            });
+            link_preview(ui, &l);
         }
 
         if let Some(e) = app.pair.error.clone() {

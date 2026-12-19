@@ -79,13 +79,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut act: Option<Act> = None;
     w::page(ui, |ui| {
-        let sub = match &report {
-            Some(r) => {
-                let open = r.signals.iter().filter(|g| !g.closed).count();
-                format!("{} machine(s) · {open} signal(aux) ouvert(s)", r.nodes.len())
-            }
-            None => String::new(),
-        };
+        let sub = report.as_ref().map_or_else(String::new, |r| {
+            let open = r.signals.iter().filter(|g| !g.closed).count();
+            format!("{} machine(s) · {open} signal(aux) ouvert(s)", r.nodes.len())
+        });
         w::page_header(ui, "Sécurité", "Intrusions", &sub, |ui| {
             if w::button_ex(ui, Some(Icon::Refresh), "Actualiser", ButtonKind::Secondary, !busy).clicked() {
                 act = Some(Act::Refresh);

@@ -101,6 +101,10 @@ pub struct PairForm {
 }
 
 /// Ce qu'on affiche d'un serveur appairé.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "des états indépendants de la vue (connexion, chargements, versions du serveur)"
+)]
 pub struct ServerView {
     pub conn: Option<Arc<Mutex<Connection>>>,
     pub connecting: bool,
@@ -148,7 +152,7 @@ impl Default for ServerView {
             filter_dirty: None,
             findings_gen: 0,
             history: None,
-            history_q: Default::default(),
+            history_q: argonis_client::model::HistoryQuery::default(),
             history_unsupported: false,
             history_busy: false,
             intrusion: None,
@@ -234,7 +238,7 @@ impl App {
         let current = profiles
             .iter()
             .find(|p| p.device_id == settings.last_server)
-            .or(profiles.first())
+            .or_else(|| profiles.first())
             .map(|p| p.device_id.clone());
         let page = if current.is_some() { Page::Overview } else { Page::Pair };
 
@@ -262,7 +266,7 @@ impl App {
             updater,
             install: install_state,
             mcp: McpState::default(),
-            palette: Default::default(),
+            palette: shell::Palette::default(),
             run,
             restarting: false,
             tx,
@@ -363,14 +367,11 @@ impl App {
                 .set_title("Image du QR code d'appairage")
                 .add_filter("Images", &["png", "jpg", "jpeg", "bmp", "webp"])
                 .pick_file();
-            Msg::QrDecoded(match file {
-                Some(f) => crate::common::qr::decode_file(&f),
-                None => Err(String::new()),
-            })
+            Msg::QrDecoded(file.map_or_else(|| Err(String::new()), |f| crate::common::qr::decode_file(&f)))
         });
     }
 
-    fn save(&mut self, p: &Profile) {
+    fn save_profile(&mut self, p: &Profile) {
         match self.store.upsert(p) {
             Ok(all) => self.profiles = all,
             Err(e) => self.fail(format!("Enregistrement impossible : {e}")),
@@ -418,7 +419,7 @@ impl App {
         v.last_refresh = Some(Instant::now());
         v.loading += 1;
         let id2 = id.to_owned();
-        let c = conn.clone();
+        let c = Arc::clone(&conn);
         self.spawn(move || Msg::Summary(id2, sync::lock(&c).summary()));
         let (id3, c) = (id.to_owned(), conn);
         self.view(id).loading += 1;
@@ -513,10 +514,7 @@ impl App {
         let conn = self.view(id).conn.clone();
         let id2 = id.to_owned();
         self.spawn(move || {
-            let r = match conn {
-                Some(c) => sync::lock(&c).forget(),
-                None => Ok(()),
-            };
+            let r = conn.map_or(Ok(()), |c| sync::lock(&c).forget());
             Msg::Forgot(id2, r)
         });
     }
@@ -537,7 +535,7 @@ impl App {
     pub fn select(&mut self, id: &str) {
         self.current = Some(id.to_owned());
         if self.settings.last_server != id {
-            self.settings.last_server = id.to_owned();
+            id.clone_into(&mut self.settings.last_server);
             self.settings.save();
         }
         if matches!(self.page, Page::Pair | Page::Settings | Page::Projects) {
@@ -635,7 +633,7 @@ impl App {
                 match r {
                     Ok(p) => {
                         let id = p.device_id.clone();
-                        self.save(&p);
+                        self.save_profile(&p);
                         self.pair.link.clear();
                         if let Some(d) = &self.demo {
                             // Le faux dashboard confirme au bout de quelques secondes.
@@ -664,7 +662,7 @@ impl App {
                         && p.status != st
                     {
                         p.status = st;
-                        self.save(&p);
+                        self.save_profile(&p);
                         if st == DeviceStatus::Approved {
                             self.notify(format!("Appareil confirmé sur {}", p.name));
                             self.connect(&id);
@@ -681,7 +679,7 @@ impl App {
                         v.conn = Some(Arc::new(Mutex::new(c)));
                         self.refresh(&id);
                     }
-                    Err(e) => self.on_error(&id, e),
+                    Err(e) => self.on_error(&id, &e),
                 }
             }
             Msg::Summary(id, r) => {
@@ -692,7 +690,7 @@ impl App {
                         v.summary = Some(s);
                         v.error = None;
                     }
-                    Err(e) => self.on_error(&id, e),
+                    Err(e) => self.on_error(&id, &e),
                 }
             }
             Msg::Findings(id, generation, r) => {
@@ -706,7 +704,7 @@ impl App {
                         v.findings = f;
                         v.findings_loaded = true;
                     }
-                    Err(e) => self.on_error(&id, e),
+                    Err(e) => self.on_error(&id, &e),
                 }
             }
             Msg::Plan(id, r) => {
@@ -719,7 +717,7 @@ impl App {
                     }
                     // Un serveur d'avant le plan d'action : la vue d'ensemble le dit, sans erreur
                     Err(Error::Api { status: 404 | 405, .. }) => v.plan_unsupported = true,
-                    Err(e) => self.on_error(&id, e),
+                    Err(e) => self.on_error(&id, &e),
                 }
             }
             Msg::History(id, more, r) => {
@@ -736,7 +734,7 @@ impl App {
                         v.history_unsupported = false;
                     }
                     Err(Error::Api { status: 404 | 405, .. }) => v.history_unsupported = true,
-                    Err(e) => self.on_error(&id, e),
+                    Err(e) => self.on_error(&id, &e),
                 }
             }
             Msg::Intrusion(id, r) => {
@@ -748,7 +746,7 @@ impl App {
                         v.intrusion_unsupported = false;
                     }
                     Err(Error::Api { status: 404 | 405, .. }) => v.intrusion_unsupported = true,
-                    Err(e) => self.on_error(&id, e),
+                    Err(e) => self.on_error(&id, &e),
                 }
             }
             Msg::IntrusionDone(id, r) => match r {
@@ -772,7 +770,7 @@ impl App {
                 v.vuln_loading = false;
                 match r {
                     Ok(x) => v.vuln = Some(x),
-                    Err(e) => self.on_error(&id, e),
+                    Err(e) => self.on_error(&id, &e),
                 }
             }
             Msg::Forgot(id, r) => {
@@ -815,7 +813,7 @@ impl App {
         }
     }
 
-    fn on_error(&mut self, id: &str, e: Error) {
+    fn on_error(&mut self, id: &str, e: &Error) {
         use argonis_client::error::ApiCode;
         let status = match e.api_code() {
             Some(ApiCode::Pending) => Some(DeviceStatus::Pending),
@@ -823,14 +821,14 @@ impl App {
             Some(ApiCode::Revoked) => Some(DeviceStatus::Revoked),
             _ => None,
         };
-        let msg = describe(&e);
+        let msg = describe(e);
         let v = self.view(id);
         v.error = Some(msg);
         if let Some(st) = status {
             v.conn = None;
             if let Some(mut p) = self.profile(id).cloned() {
                 p.status = st;
-                self.save(&p);
+                self.save_profile(&p);
             }
         }
     }
@@ -911,7 +909,7 @@ impl App {
         }
         // Le temps de se connecter au faux serveur et de charger ses données
         if *frames == 150 {
-            let (path, done) = (path.clone(), done.clone());
+            let (path, done) = (path.clone(), Arc::clone(done));
             ctx.request_screenshot(move |img| {
                 let [w, h] = img.resolution();
                 let raw: Vec<u8> = img.pixels().iter().flat_map(egui::Color32::to_array).collect();

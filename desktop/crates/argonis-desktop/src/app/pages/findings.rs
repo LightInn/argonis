@@ -5,7 +5,7 @@
 
 use crate::common::num;
 use argonis_client::model::{Finding, FindingFilter, SEVERITIES};
-use eframe::egui::{self, Sense};
+use eframe::egui;
 
 use super::{detail, server};
 use crate::app::App;
@@ -161,8 +161,7 @@ fn list(app: &mut App, ui: &mut egui::Ui, id: &str) {
         new_sort = w::table_head(ui, "findings", &cols, &xs, sort);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, theme::TABLE_ROW_H, n, |ui, range| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for i in range {
-                let f = rows[i];
+            for (i, &f) in rows.iter().enumerate().skip(range.start).take(range.len()) {
                 let on = selected.as_deref() == Some(f.vuln_id.as_str());
                 let (rect, resp) = w::table_row(ui, (i, &f.vuln_id, &f.target_id, &f.package), theme::TABLE_ROW_H, on);
                 if ui.is_rect_visible(rect) {
@@ -204,7 +203,7 @@ fn sort_rows(rows: &mut [&Finding], (key, desc): (u8, bool)) {
 }
 
 fn paint_row(ui: &egui::Ui, xs: &[Option<egui::Rangef>], y: f32, f: &Finding) {
-    let at = |key: u8| xs[key as usize];
+    let at = |key: u8| xs.get(usize::from(key)).copied().flatten();
     if let Some(x) = at(COL_PRIORITY) {
         priority_cell(ui, x, y, f);
     }

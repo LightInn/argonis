@@ -45,10 +45,7 @@ pub fn release_tag(version: &str) -> Option<String> {
 
 /// La page des notes d'une version : sa publication si elle en a une, sinon la liste.
 pub fn notes_url_for(version: &str) -> String {
-    match release_tag(version) {
-        Some(tag) => format!("{RELEASES_URL}/tag/{tag}"),
-        None => RELEASES_URL.to_owned(),
-    }
+    release_tag(version).map_or_else(|| RELEASES_URL.to_owned(), |tag| format!("{RELEASES_URL}/tag/{tag}"))
 }
 
 /// Les notes de ce binaire.

@@ -8,7 +8,7 @@ use super::findings::priority_text;
 use crate::app::App;
 use crate::common::time;
 use crate::ui::icons::Icon;
-use crate::ui::widgets::{self as w};
+use crate::ui::widgets as w;
 use crate::ui::{atlas, theme};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
@@ -128,7 +128,7 @@ fn affected(ui: &mut egui::Ui, f: &Finding) {
     if !status.is_empty() {
         let mut t = format!("Suivi : {status}");
         if !f.postponed_until.is_empty() {
-            t.push_str(&format!(" jusqu'au {}", time::date(&f.postponed_until)));
+            t = format!("{t} jusqu'au {}", time::date(&f.postponed_until));
         }
         ui.label(theme::T_XS.rich(t, theme::PRIMARY));
         if !f.status_note.is_empty() {

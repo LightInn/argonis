@@ -90,7 +90,7 @@ pub fn rule(ui: &mut egui::Ui) {
     theme::divide_h(ui.painter(), rect.x_range(), rect.top());
 }
 
-pub fn dither(ui: &mut egui::Ui, rect: Rect) {
+pub fn dither(ui: &egui::Ui, rect: Rect) {
     fx::dither_rule(ui.painter(), rect, theme::MUTED);
 }
 
@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn table_drops_low_priority_columns_first() {
         let shown =
-            |width: f32, cols: &[Col]| table_layout(0.0, width, cols).iter().map(|x| x.is_some()).collect::<Vec<_>>();
+            |width: f32, cols: &[Col]| table_layout(0.0, width, cols).iter().map(Option::is_some).collect::<Vec<_>>();
         let cols = [col(200.0, 0), col(100.0, 2), col(100.0, 3), col(100.0, 1), col(100.0, 0)];
         // Tout tient : 600 de minimums + 4 écarts de 16 + 2 marges de 12 = 688
         assert_eq!(shown(688.0, &cols), vec![true; 5]);

@@ -19,10 +19,9 @@ pub fn dev_version(cargo: &str, exact_tag: Option<&str>, sha7: Option<&str>) -> 
             return v.to_owned();
         }
     }
-    match sha7.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(sha) => format!("{cargo}-dev+{sha}"),
-        None => format!("{cargo}-dev"),
-    }
+    sha7.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| format!("{cargo}-dev"), |sha| format!("{cargo}-dev+{sha}"))
 }
 
 /// `X.Y.Z.0` pour le `FileVersion` numérique de Windows, depuis le `X.Y.Z` d'une version

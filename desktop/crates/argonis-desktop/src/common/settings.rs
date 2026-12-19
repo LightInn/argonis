@@ -59,6 +59,10 @@ impl Refresh {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "le fichier de réglages : chaque case à cocher de la page Réglages y est un booléen"
+)]
 pub struct Settings {
     /// Moins de mouvement : tout montre son état final, seules les couleurs se fondent.
     pub reduce_motion: bool,
@@ -94,33 +98,25 @@ impl Settings {
     /// Lit les réglages : les valeurs lisibles sont gardées une à une.
     /// Le second champ dit si le fichier était abîmé et a été remplacé.
     pub fn load() -> (Self, bool) {
-        match dir() {
-            Some(d) => Self::load_from(&d),
-            None => (Self::default(), false),
-        }
+        dir().map_or_else(|| (Self::default(), false), |d| Self::load_from(&d))
     }
 
     pub fn load_from(dir: &Path) -> (Self, bool) {
         let file = dir.join("settings.json");
         let backup = dir.join("settings.bak.json");
-        let text = match std::fs::read_to_string(&file) {
-            Ok(t) => t,
-            Err(_) => return (Self::default(), false),
-        };
-        if let Ok(v) = serde_json::from_str::<Value>(&text) {
-            let s = Self::salvage(&v);
-            // Copie du dernier bon démarrage
-            let _ = write_whole(&backup, text.as_bytes());
-            (s, false)
-        } else {
+        let Ok(text) = std::fs::read_to_string(&file) else { return (Self::default(), false) };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
             let _ = std::fs::rename(&file, dir.join("settings.broken.json"));
             let s = std::fs::read_to_string(&backup)
                 .ok()
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok())
                 .map(|v| Self::salvage(&v))
                 .unwrap_or_default();
-            (s, true)
-        }
+            return (s, true);
+        };
+        // Copie du dernier bon démarrage
+        let _ = write_whole(&backup, text.as_bytes());
+        (Self::salvage(&v), false)
     }
 
     /// Champ par champ : une valeur illisible redevient celle par défaut sans emporter les autres.

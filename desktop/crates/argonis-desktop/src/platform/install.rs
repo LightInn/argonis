@@ -118,6 +118,10 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// Faut-il proposer l'installation : une fois (`asked`), à une version publiée (la compilation d'un
 /// développeur se lance de son dossier de build exprès), quand ce programme n'est pas déjà
 /// l'installé, et si la plateforme sait faire (pas un `AppImage` ni un paquet système)
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "trois faits indépendants, que l'appelant lit chacun ailleurs ; testés en table"
+)]
 pub fn offer(asked: bool, released: bool, at_home: bool) -> bool {
     sys::supported() && !asked && released && !at_home
 }
@@ -150,12 +154,12 @@ pub fn place_program(exe: &Path, places: &Places) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(&places.home)?;
     // Copié entier à côté de sa place d'abord : l'installé est l'ancien ou le nouveau
     let part = beside(&program, "part");
-    let placed = std::fs::copy(exe, &part)
+    let copied = std::fs::copy(exe, &part)
         .and_then(|_| if program.exists() { swap(&program, &part) } else { std::fs::rename(&part, &program) });
-    if placed.is_err() {
+    if copied.is_err() {
         let _ = std::fs::remove_file(&part);
     }
-    placed.map(|()| program)
+    copied.map(|()| program)
 }
 
 /// Les raccourcis que la personne veut

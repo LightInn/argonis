@@ -199,6 +199,7 @@ pub fn severity_plural(s: &str) -> &'static str {
 
 /// Un cran de l'échelle typographique : taille / interligne / graisse
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[expect(clippy::struct_excessive_bools, reason = "des attributs de texte indépendants, comme ceux d'egui")]
 pub struct Type {
     pub size: f32,
     pub line: f32,

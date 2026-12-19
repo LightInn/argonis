@@ -154,7 +154,7 @@ pub fn segmented(
         spans.push((x, x + w));
         x += w;
     }
-    let cur = spans.get(current).copied().unwrap_or((rect.left(), rect.left()));
+    let cur = spans.get(current).copied().unwrap_or_else(|| (rect.left(), rect.left()));
     let thumb_l = motion::ease(ui.ctx(), id.with("l"), cur.0, motion::MOVE);
     let thumb_r = motion::ease(ui.ctx(), id.with("r"), cur.1, motion::MOVE);
     let thumb = Rect::from_min_max(egui::pos2(thumb_l, rect.top() + 3.0), egui::pos2(thumb_r, rect.bottom() - 3.0));

@@ -76,7 +76,7 @@ fn fusion(app: &App, ui: &mut egui::Ui) {
     p.text(
         area.min + egui::vec2(b.center().x, b.bottom() + 26.0),
         egui::Align2::CENTER_CENTER,
-        link.as_ref().map_or("SERVEUR".to_owned(), |l| l.name.to_uppercase()),
+        link.as_ref().map_or_else(|| "SERVEUR".to_owned(), |l| l.name.to_uppercase()),
         theme::T_2XS.font(),
         theme::SUB,
     );
@@ -106,16 +106,14 @@ fn fusion(app: &App, ui: &mut egui::Ui) {
 pub fn identicon(p: &egui::Painter, rect: egui::Rect, hex: &str) {
     let bytes: Vec<u8> =
         (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect();
-    if bytes.len() < 8 {
-        return;
-    }
+    let Some((&first, bits)) = bytes.split_first().filter(|_| bytes.len() >= 8) else { return };
     let palette = [theme::PRIMARY, theme::GREEN, theme::GOLD, theme::ORANGE, theme::SAGE, theme::ROSE_SOFT];
-    let ink = palette[bytes[0] as usize % palette.len()];
+    let ink = palette.get(usize::from(first) % palette.len()).copied().unwrap_or(theme::PRIMARY);
     p.rect_filled(rect, 0.0, theme::INSET);
     let c = rect.width() / 8.0;
     for y in 0..8 {
         for x in 0..4 {
-            let bit = (bytes[(y * 4 + x) / 8 + 1] >> ((y * 4 + x) % 8)) & 1;
+            let bit = bits.get((y * 4 + x) / 8).map_or(0, |b| (b >> ((y * 4 + x) % 8)) & 1);
             if bit == 1 {
                 for xx in [x, 7 - x] {
                     let r = egui::Rect::from_min_size(
@@ -182,8 +180,11 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
                     ui.label(theme::T_XS.mono().rich(l.url.as_str(), theme::SUB2));
                 });
                 w::key_value(ui, "Empreinte", |ui| {
-                    ui.label(theme::T_XS.mono().rich(format!("{}…{}", &l.pin[..16], &l.pin[48..]), theme::SUB2))
-                        .on_hover_text(&l.pin);
+                    ui.label(theme::T_XS.mono().rich(
+                        format!("{}…{}", l.pin.get(..16).unwrap_or_default(), l.pin.get(48..).unwrap_or_default()),
+                        theme::SUB2,
+                    ))
+                    .on_hover_text(&l.pin);
                 });
             });
         }

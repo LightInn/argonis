@@ -2,7 +2,6 @@ package web
 
 import (
 	"cmp"
-	"encoding/json"
 	"net/url"
 
 	"github.com/LightInn/argonis/internal/store"
@@ -59,8 +58,7 @@ func mapScene(targets []store.TargetSummary, actions []store.Action) string {
 		}
 		islands[i].Tiles = append(islands[i].Tiles, metaTile{S: s, Href: "/targets/" + url.PathEscape(t.ID), Label: cmp.Or(t.CoolifyName, t.Name)})
 	}
-	b, _ := json.Marshal(map[string]any{"kind": "map", "islands": islands})
-	return string(b)
+	return js(map[string]any{"kind": "map", "islands": islands})
 }
 
 // islandOf : le projet de la cible, sinon son projet Coolify, sa machine (hôte), la
@@ -92,6 +90,5 @@ func actionTile(a store.Action) int {
 
 // gaugeScene : la barre d'une action, avant → après.
 func gaugeScene(a store.Action) string {
-	b, _ := json.Marshal(map[string]any{"kind": "gauge", "before": a.Before, "fixes": a.Fixes, "s": actionTile(a)})
-	return string(b)
+	return js(map[string]any{"kind": "gauge", "before": a.Before, "fixes": a.Fixes, "s": actionTile(a)})
 }

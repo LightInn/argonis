@@ -208,7 +208,10 @@ func (pr *project) add(names ...string) {
 // dépendance indirecte.
 func (pr *project) loadNpm(root string, open opener) {
 	var m struct {
-		Dependencies, DevDependencies, OptionalDependencies, PeerDependencies map[string]any
+		Dependencies         map[string]any `json:"dependencies"`
+		DevDependencies      map[string]any `json:"devDependencies"`
+		OptionalDependencies map[string]any `json:"optionalDependencies"`
+		PeerDependencies     map[string]any `json:"peerDependencies"`
 	}
 	if b := readFile(open, join(root, "package.json")); b == nil || json.Unmarshal(b, &m) != nil {
 		return
@@ -266,7 +269,10 @@ func (pr *project) loadGo(loc string, open opener) {
 
 // loadComposer lit composer.json.
 func (pr *project) loadComposer(root string, open opener) {
-	var m struct{ Require, RequireDev map[string]any }
+	var m struct {
+		Require    map[string]any `json:"require"`
+		RequireDev map[string]any `json:"require-dev"`
+	}
 	if b := readFile(open, join(root, "composer.json")); b == nil || json.Unmarshal(b, &m) != nil {
 		return
 	}
@@ -282,9 +288,11 @@ func (pr *project) loadComposer(root string, open opener) {
 func npmLockGraph(b []byte) map[string][]string {
 	var lock struct {
 		Packages map[string]struct {
-			Dependencies, OptionalDependencies, PeerDependencies map[string]string
-		}
-		Dependencies map[string]npmV1 // v1
+			Dependencies         map[string]string `json:"dependencies"`
+			OptionalDependencies map[string]string `json:"optionalDependencies"`
+			PeerDependencies     map[string]string `json:"peerDependencies"`
+		} `json:"packages"`
+		Dependencies map[string]npmV1 `json:"dependencies"` // v1
 	}
 	if json.Unmarshal(b, &lock) != nil {
 		return nil
@@ -315,8 +323,8 @@ func npmLockGraph(b []byte) map[string][]string {
 }
 
 type npmV1 struct {
-	Requires     map[string]string
-	Dependencies map[string]npmV1
+	Requires     map[string]string `json:"requires"`
+	Dependencies map[string]npmV1  `json:"dependencies"`
 }
 
 // pnpmLockGraph lit pnpm-lock.yaml (v6 à v9) : nom → noms de ses dépendances.
@@ -443,16 +451,18 @@ func requirementNames(b []byte) []string {
 func pyprojectNames(b []byte) []string {
 	var m struct {
 		Project struct {
-			Dependencies         []string
+			Dependencies         []string            `toml:"dependencies"`
 			OptionalDependencies map[string][]string `toml:"optional-dependencies"`
-		}
+		} `toml:"project"`
 		Tool struct {
 			Poetry struct {
-				Dependencies    map[string]any
+				Dependencies    map[string]any `toml:"dependencies"`
 				DevDependencies map[string]any `toml:"dev-dependencies"`
-				Group           map[string]struct{ Dependencies map[string]any }
-			}
-		}
+				Group           map[string]struct {
+					Dependencies map[string]any `toml:"dependencies"`
+				} `toml:"group"`
+			} `toml:"poetry"`
+		} `toml:"tool"`
 		DependencyGroups map[string][]any `toml:"dependency-groups"`
 	}
 	if _, err := toml.Decode(string(b), &m); err != nil {

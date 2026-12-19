@@ -76,7 +76,7 @@ func TestPRFilesPagination(t *testing.T) {
 		if page == "2" {
 			n = 3
 		}
-		for i := 0; i < n; i++ {
+		for i := range n {
 			files = append(files, map[string]string{"filename": fmt.Sprintf("f%s-%d.yaml", page, i), "patch": "@@ -1 +1 @@\n-a\n+b"})
 		}
 		_ = json.NewEncoder(w).Encode(files)
@@ -156,8 +156,8 @@ func TestPRsOpenQueryIsPaginatedAndSeparate(t *testing.T) {
 	var states []string
 	c := server(t, func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Query     string
-			Variables map[string]any
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		st := fmt.Sprint(body.Variables["s"])
@@ -207,7 +207,9 @@ func TestNotAccessibleExplainsTheToken(t *testing.T) {
 func TestPRsWithoutCIPermission(t *testing.T) {
 	queries := 0
 	c := server(t, func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Query string }
+		var req struct {
+			Query string `json:"query"`
+		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		queries++
 		if strings.Contains(req.Query, "statusCheckRollup") {

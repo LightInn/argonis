@@ -4,10 +4,12 @@ package inventory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 
 	scalibr "github.com/google/osv-scalibr"
 	"github.com/google/osv-scalibr/artifact/image/layerscanning/image"
@@ -47,11 +49,11 @@ var hostPaths = []string{
 	"var/lib/pacman/local",
 }
 
-func init() {
-	scalibrlog.SetLogger(slogAdapter{})
-}
+// routeLogs envoie les journaux de SCALIBR dans slog, une fois, avant la première analyse.
+var routeLogs = sync.OnceFunc(func() { scalibrlog.SetLogger(slogAdapter{}) })
 
 func plugins(collection string, capab *plugin.Capabilities) ([]plugin.Plugin, error) {
+	routeLogs()
 	exs, err := list.ExtractorsFromName(collection, &config.PluginConfig{})
 	if err != nil {
 		return nil, err
@@ -126,7 +128,7 @@ func scanImage(ctx context.Context, img *image.Image) ([]Package, error) {
 
 func fromResult(res *scalibr.ScanResult, open opener) ([]Package, error) {
 	if res == nil {
-		return nil, fmt.Errorf("inventaire: aucun résultat")
+		return nil, errors.New("inventaire: aucun résultat")
 	}
 	if res.Status != nil && res.Status.Status == plugin.ScanStatusFailed {
 		return nil, fmt.Errorf("inventaire: %s", res.Status.FailureReason)

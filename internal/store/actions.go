@@ -326,7 +326,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	c := newPlanCounts()
 	for i := range sn.findings {
 		f := &sn.findings[i]
-		if f.dismissedAt(now) || f.Relevance == relevance.Unused {
+		if dismissedAt(f, now) || f.Relevance == relevance.Unused {
 			continue
 		}
 		if f.Fixed == "" {

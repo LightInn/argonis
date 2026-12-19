@@ -79,7 +79,9 @@ func TestNotifierSendsOncePerHook(t *testing.T) {
 	if len(got) != 4 {
 		t.Fatalf("%d envois", len(got))
 	}
-	var d struct{ Content string }
+	var d struct {
+		Content string `json:"content"`
+	}
 	_ = json.Unmarshal([]byte(got[0].body), &d)
 	lines := strings.Split(d.Content, "\n")
 	if len(lines) != 3 || lines[0] != "ARGONIS [9.8/10] #VULN - perso / blog" ||
@@ -92,12 +94,12 @@ func TestNotifierSendsOncePerHook(t *testing.T) {
 	}
 	var j struct {
 		Alerts []struct {
-			ID       string
-			Tag      string
-			Status   string
-			Priority int
-			KEV      bool
-		}
+			ID       string `json:"id"`
+			Tag      string `json:"tag"`
+			Status   string `json:"status"`
+			Priority int    `json:"priority"`
+			KEV      bool   `json:"kev"`
+		} `json:"alerts"`
 	}
 	_ = json.Unmarshal([]byte(got[3].body), &j)
 	if len(j.Alerts) != 1 || j.Alerts[0].ID != "GHSA-kev" || !j.Alerts[0].KEV || j.Alerts[0].Priority < 70 || j.Alerts[0].Status != "patchée" {

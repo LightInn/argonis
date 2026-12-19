@@ -6,6 +6,7 @@ package incus
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -43,7 +44,7 @@ func New(socket, project string) (*Client, error) {
 		socket = Detect()
 	}
 	if socket == "" {
-		return nil, fmt.Errorf("socket Incus introuvable (ARGONIS_INCUS_SOCKET)")
+		return nil, errors.New("socket Incus introuvable (ARGONIS_INCUS_SOCKET)")
 	}
 	return &Client{Project: project, http: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -123,7 +124,7 @@ func (m instanceJSON) globalIPv4() map[string][]string {
 }
 
 // ErrNotFound : le fichier n'existe pas dans l'instance.
-var ErrNotFound = fmt.Errorf("fichier absent")
+var ErrNotFound = errors.New("fichier absent")
 
 // ReadFile lit un fichier de l'instance (via l'agent pour une VM).
 func (c *Client) ReadFile(ctx context.Context, in Instance, path string) ([]byte, error) {
@@ -144,7 +145,7 @@ type FileStat struct {
 }
 
 // ErrTooLarge : le fichier dépasse la taille qu'on accepte de lire.
-var ErrTooLarge = fmt.Errorf("fichier trop gros")
+var ErrTooLarge = errors.New("fichier trop gros")
 
 func (c *Client) filesRequest(ctx context.Context, method string, in Instance, path string) (*http.Response, error) {
 	project := in.Project

@@ -55,7 +55,6 @@ func (c *Client) Fetch(ctx context.Context, url string) ([]Item, error) {
 }
 
 type doc struct {
-	XMLName xml.Name
 	// RSS 2.0
 	Channel struct {
 		Items []struct {

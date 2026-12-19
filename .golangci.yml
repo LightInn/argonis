@@ -54,7 +54,47 @@ linters:
     - dupl
     - goconst
     - prealloc
+    # Rigueur supplémentaire : formes modernes (intrange, perfsprint, exptostd), tests
+    # (thelper, usetesting, tparallel), JSON (errchkjson, musttag), récepteurs homogènes
+    # (recvcheck), commentaires de déclaration finis par un point (godot), et des règles
+    # qui ne trouvent rien aujourd'hui mais empêchent d'y revenir.
+    - asasalint
+    - asciicheck
+    - bidichk
+    - containedctx
+    - dogsled
+    - embeddedstructfieldcheck
+    - errchkjson
+    - exptostd
+    - fatcontext
+    - gocheckcompilerdirectives
+    - gochecknoinits
+    - gochecksumtype
+    - godot
+    - inamedparam
+    - interfacebloat
+    - intrange
+    - iotamixing
+    - loggercheck
+    - mirror
+    - musttag
+    - nakedret
+    - nilnesserr
+    - nosprintfhostport
+    - perfsprint
+    - recvcheck
+    - reassign
+    - sloglint
+    - thelper
+    - tparallel
+    - usetesting
+    - whitespace
   settings:
+    errchkjson:
+      # Une erreur impossible (types sûrs : chaînes, nombres, structures de ceux-ci) peut être
+      # ignorée ; une erreur possible (any, interfaces, écriture sur un io.Writer) doit être
+      # vérifiée, et une vérification inutile est signalée.
+      check-error-free-encoding: true
     cyclop:
       max-complexity: 15
       package-average: 8
@@ -222,6 +262,11 @@ linters:
       - path: _test\.go
         linters:
           - forcetypeassert
+      # Un faux serveur de test (httptest) qui n'arrive pas à écrire sa réponse fait échouer
+      # le test qui l'interroge : vérifier l'erreur de son encodage n'ajoute rien.
+      - path: _test\.go
+        linters:
+          - errchkjson
 
 formatters:
   enable:

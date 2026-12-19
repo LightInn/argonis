@@ -105,6 +105,7 @@ type historyKey struct{ target, vuln, eco, pkg string }
 
 type historyRow struct {
 	historyKey
+
 	version, name, project, severity, relevance, opened string
 	priority                                            int
 	kev                                                 bool

@@ -34,6 +34,7 @@ func prNode(n int, author, branch string, updated time.Time) string {
 const tagPatch = "@@ -17,7 +17,7 @@\\n         repository: infisical/infisical\\n-        tag: \\\"v0.167.23\\\"\\n+        tag: \\\"v0.167.28\\\"\\n         pullPolicy: IfNotPresent"
 
 func (f *fakeGH) start(t *testing.T) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		prs, status, delay, orgs := f.prs, f.status, f.delay, f.orgs
@@ -182,7 +183,7 @@ func TestSyncNeverOverlaps(t *testing.T) {
 	f := &fakeGH{prs: prNode(1, "renovate[bot]", "renovate/x", upd), files: map[string]string{"1": tagPatch}, delay: 150 * time.Millisecond}
 	b, _ := prBumper(t, f.start(t), infraRepo)
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		wg.Add(1)
 		go func() { defer wg.Done(); _ = b.SyncPRs(context.Background()) }()
 	}

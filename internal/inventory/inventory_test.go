@@ -75,8 +75,8 @@ func TestScanHost(t *testing.T) {
 	}
 }
 
-func layer(t testing.TB, files map[string]string) []byte {
-	t.Helper()
+func layer(tb testing.TB, files map[string]string) []byte {
+	tb.Helper()
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	dirs := map[string]bool{}
@@ -84,18 +84,18 @@ func layer(t testing.TB, files map[string]string) []byte {
 		for d := filepath.Dir(path); d != "." && !dirs[d]; d = filepath.Dir(d) {
 			dirs[d] = true
 			if err := tw.WriteHeader(&tar.Header{Name: d + "/", Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
-				t.Fatal(err)
+				tb.Fatal(err)
 			}
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: path, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(content))}); err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
 		if _, err := tw.Write([]byte(content)); err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
 	}
 	if err := tw.Close(); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	return buf.Bytes()
 }

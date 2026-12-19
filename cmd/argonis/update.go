@@ -48,9 +48,8 @@ func checkUpdate(ctx context.Context, st *store.Store) (string, error) {
 		_ = st.SetMeta(ctx, store.MetaUpdateLatest, rel.Tag)
 		_ = st.SetMeta(ctx, store.MetaUpdateCheckedAt, time.Now().UTC().Format(time.RFC3339))
 		if recent, err := up.Recent(ctx, 8); err == nil {
-			if b, err := json.Marshal(recent); err == nil {
-				_ = st.SetMeta(ctx, store.MetaUpdateChangelog, string(b))
-			}
+			b, _ := json.Marshal(recent) // types sûrs : aucune erreur possible
+			_ = st.SetMeta(ctx, store.MetaUpdateChangelog, string(b))
 		}
 	}
 	return rel.Tag, nil

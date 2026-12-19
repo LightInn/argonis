@@ -256,7 +256,10 @@ func (c *Client) prPageQuery(ctx context.Context, query, owner, repo, state stri
 	if after != nil {
 		vars["a"] = after
 	}
-	body, _ := json.Marshal(map[string]any{"query": query, "variables": vars})
+	body, err := json.Marshal(map[string]any{"query": query, "variables": vars})
+	if err != nil {
+		return nil, "", err
+	}
 	var resp struct {
 		Data struct {
 			Repository *struct {

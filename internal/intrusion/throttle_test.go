@@ -44,7 +44,7 @@ func TestThrottleBytesPerSecond(t *testing.T) {
 	c := newFake()
 	start := c.t
 	th := NewThrottle(0, 5<<20, c)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if err := th.WaitBytes(context.Background(), 5<<20); err != nil {
 			t.Fatal(err)
 		}

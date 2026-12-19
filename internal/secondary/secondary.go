@@ -56,6 +56,7 @@ const ImageBatch = 5
 // Agent envoie l'inventaire au principal à intervalle régulier.
 type Agent struct {
 	collector.Inventorier
+
 	Client   *link.Client
 	Version  string
 	Interval time.Duration

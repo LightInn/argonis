@@ -47,12 +47,13 @@ func BenchmarkAfterScan(b *testing.B) {
 			_ = st.RecordHistory(ctx)
 			builds := st.SnapshotBuilds()
 			for b.Loop() {
+				pass := ctx
 				if shared {
-					ctx = st.PinSnapshot(context.Background())
+					pass = st.PinSnapshot(context.Background())
 				}
-				_ = n.Run(ctx)
-				_ = notify.WatchPatches(ctx, st, n, true, time.Now())
-				if err := st.RecordHistory(ctx); err != nil {
+				_ = n.Run(pass)
+				_ = notify.WatchPatches(pass, st, n, true, time.Now())
+				if err := st.RecordHistory(pass); err != nil {
 					b.Fatal(err)
 				}
 			}

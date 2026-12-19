@@ -76,7 +76,7 @@ func TestPickAddresses(t *testing.T) {
 		"veth1a2b":  {"10.9.9.9"},
 		"enp5s0":    {"10.233.158.5"},
 	}
-	for i := 0; i < 50; i++ { // l'ordre d'une map Go est aléatoire : le résultat ne doit pas l'être
+	for i := range 50 { // l'ordre d'une map Go est aléatoire : le résultat ne doit pas l'être
 		got := pickAddresses(ifaces)
 		if len(got) != 1 || got[0] != "10.233.158.5" {
 			t.Fatalf("tour %d : %v", i, got)

@@ -98,7 +98,7 @@ func (sd *seeder) image(base []basePkg) []store.Pkg {
 		}
 		ps = append(ps, store.Pkg{Ecosystem: b.eco, Name: b.name, Version: v, Location: "var/lib/dpkg/status"})
 	}
-	for j := 0; j < sd.sc.AppPackages; j++ {
+	for range sd.sc.AppPackages {
 		// Les dépendances npm se recoupent beaucoup d'un projet à l'autre.
 		n := r.IntN(sd.sc.AppPackages * 3)
 		ps = append(ps, store.Pkg{
@@ -114,7 +114,7 @@ var sevs = []string{osv.Critical, osv.High, osv.High, osv.Medium, osv.Medium, os
 // vulns : les fiches de failles.
 func (sd *seeder) vulns(ctx context.Context) error {
 	r := sd.r
-	for i := 0; i < sd.sc.Vulns; i++ {
+	for i := range sd.sc.Vulns {
 		cve := fmt.Sprintf("CVE-%d-%05d", 2018+i%8, i)
 		sd.cves = append(sd.cves, cve)
 		sev := sevs[r.IntN(len(sevs))]
@@ -156,7 +156,7 @@ func (sd *seeder) matches(ctx context.Context) error {
 			n = 1 + r.IntN(3)
 		}
 		pv := make([]store.PkgVuln, 0, n)
-		for j := 0; j < n; j++ {
+		for range n {
 			fixed := ""
 			if r.IntN(2) == 0 {
 				fixed = "9.9.9"
@@ -175,7 +175,7 @@ func srcID(node, img int) string { return fmt.Sprintf("node%d/image:sha256-%04d"
 // targets : un hôte par machine et des conteneurs répartis.
 func (sd *seeder) targets(ctx context.Context) error {
 	written := map[string]bool{}
-	for n := 0; n < sd.sc.Nodes; n++ {
+	for n := range sd.sc.Nodes {
 		node := fmt.Sprintf("node%d", n)
 		if n == 0 {
 			node = "principal"
@@ -236,7 +236,7 @@ func (sd *seeder) intel(ctx context.Context) error {
 
 // triage : quelques décisions de suivi.
 func (sd *seeder) triage(ctx context.Context) error {
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		t := fmt.Sprintf("principal/ctr-%03d", (i*sd.sc.Nodes)%max(sd.sc.Targets, 1))
 		if err := sd.st.SetTriage(ctx, t, sd.vulnID(sd.r.IntN(sd.sc.Vulns)), store.StatusFalsePositive, "test", time.Time{}); err != nil {
 			return err
@@ -257,5 +257,5 @@ func dedup(pv []store.PkgVuln) []store.PkgVuln {
 	return out
 }
 
-// ecoNpm : écosystème des paquets d'application générés
+// ecoNpm : écosystème des paquets d'application générés.
 const ecoNpm = "npm"

@@ -40,6 +40,7 @@ type OSVAPI interface {
 // Collector orchestre une analyse sur le principal.
 type Collector struct {
 	Inventorier
+
 	Store    *store.Store
 	Coolify  CoolifyAPI // nil : pas de Coolify
 	OSV      OSVAPI
@@ -808,5 +809,5 @@ func (c *Collector) due(ctx context.Context, scanEvery, matchEvery time.Duration
 	return "", nil
 }
 
-// stateError : état « en échec » d'une demande ou d'un tour (méta, analyse, PR)
+// stateError : état « en échec » d'une demande ou d'un tour (méta, analyse, PR).
 const stateError = "error"

@@ -46,7 +46,7 @@ func parseBumpArgs(ctx context.Context, args []string) (bumpOpts, error) {
 	return bumpOpts{mode: args[0], dir: repoDir(ctx, fs.Arg(0)), types: *types, base: *base, pr: *pr, notes: *notes}, nil
 }
 
-// runBump : argonis bump check|apply <dépôt>
+// runBump : argonis bump check|apply <dépôt>.
 func runBump(ctx context.Context, args []string) error {
 	o, err := parseBumpArgs(ctx, args)
 	if err != nil {

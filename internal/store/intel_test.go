@@ -28,6 +28,7 @@ func must(t *testing.T, err error) {
 
 // Deux cibles : une exposée (domaine Coolify), une interne. Trois failles.
 func seedPriority(t *testing.T) *Store {
+	t.Helper()
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:web", []Pkg{{Ecosystem: "npm", Name: "lodash", Version: "1"}, {Ecosystem: "npm", Name: "vite", Version: "5"}}, ""))

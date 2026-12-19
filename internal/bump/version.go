@@ -25,7 +25,7 @@ var verRe = regexp.MustCompile(`^(v?)(\d+(?:\.\d+){0,3})(?:-([0-9A-Za-z.\-]+))?(
 
 var preWords = regexp.MustCompile(`(?i)^(alpha|beta|rc|pre|preview|dev|snapshot|nightly|canary|next|test)`)
 
-// ParseVersion lit une version ; ok vaut false pour « latest », une branche, un condensat…
+// ParseVersion lit une version ; ok vaut false pour « latest », une branche, un condensat….
 func ParseVersion(s string) (Version, bool) {
 	s = strings.TrimSpace(s)
 	m := verRe.FindStringSubmatch(s)
@@ -56,7 +56,7 @@ func (v Version) Stable() bool { return v.Pre == "" }
 
 // Compare renvoie -1, 0 ou 1.
 func Compare(a, b Version) int {
-	for i := 0; i < max(len(a.Nums), len(b.Nums)); i++ {
+	for i := range max(len(a.Nums), len(b.Nums)) {
 		x, y := 0, 0
 		if i < len(a.Nums) {
 			x = a.Nums[i]

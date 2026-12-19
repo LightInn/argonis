@@ -110,7 +110,14 @@ func (s *Server) now() time.Time {
 func httpError(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	writeJSON(w, map[string]string{"error": msg})
+}
+
+// writeJSON envoie une réponse JSON ; un secondaire parti entre-temps n'a plus rien à recevoir.
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Debug("réponse non envoyée", "erreur", err)
+	}
 }
 
 func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
@@ -153,7 +160,7 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("machine enregistrée", "machine", req.Name, "adresse", r.RemoteAddr)
-	_ = json.NewEncoder(w).Encode(map[string]string{"node": req.Name})
+	writeJSON(w, map[string]string{"node": req.Name})
 }
 
 type signedHandler func(ctx context.Context, w http.ResponseWriter, node string, body []byte)
@@ -236,7 +243,7 @@ func (s *Server) missing(ctx context.Context, w http.ResponseWriter, node string
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = json.NewEncoder(w).Encode(MissingResponse{Missing: missing})
+	writeJSON(w, MissingResponse{Missing: missing})
 }
 
 func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
@@ -256,7 +263,7 @@ func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string,
 		slog.Error("demande de correspondance", "erreur", err)
 	}
 	slog.Info("inventaire reçu", "machine", node, "conteneurs", len(rep.Containers), "images analysées", len(rep.Images))
-	_ = json.NewEncoder(w).Encode(ReportResponse{Status: "ok", PrimaryVersion: s.Version})
+	writeJSON(w, ReportResponse{Status: "ok", PrimaryVersion: s.Version})
 }
 
 // status enregistre l'échec signalé par un secondaire : le dashboard dit pourquoi il se tait.
@@ -274,7 +281,7 @@ func (s *Server) status(ctx context.Context, w http.ResponseWriter, node string,
 		return
 	}
 	slog.Warn("un secondaire signale un échec", "machine", node, "erreur", req.Error)
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	writeJSON(w, map[string]string{"status": "ok"})
 }
 
 // tasks remet au secondaire sa prochaine tâche, demandée depuis le dashboard.
@@ -295,7 +302,7 @@ func (s *Server) tasks(ctx context.Context, w http.ResponseWriter, node string, 
 		resp.Task = &Task{ID: t.ID, Kind: t.Kind}
 		slog.Info("tâche remise à un secondaire", "machine", node, "tâche", t.Kind)
 	}
-	_ = json.NewEncoder(w).Encode(resp)
+	writeJSON(w, resp)
 }
 
 // taskDone enregistre l'issue d'une tâche.
@@ -314,5 +321,5 @@ func (s *Server) taskDone(ctx context.Context, w http.ResponseWriter, node strin
 		httpError(w, http.StatusInternalServerError, "erreur interne")
 		return
 	}
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	writeJSON(w, map[string]string{"status": "ok"})
 }

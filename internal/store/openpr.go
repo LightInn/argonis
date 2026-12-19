@@ -27,16 +27,22 @@ var (
 
 // OpenPRRequest : la ligne de version à monter, et de quoi dire pourquoi dans le corps de la PR.
 // Tout vient du plan d'action calculé par le serveur, jamais du client.
+// Les clés JSON gardent le nom des champs : une demande en attente écrite par une version
+// précédente reste lisible.
 type OpenPRRequest struct {
-	Repo, File, Name string
-	Line             int
-	Current, Latest  string
-	ActionID         string
-	ActionTitle      string
-	Vulns            []string
-	Fixes, Exploited int
-	Priority         int
-	At               time.Time
+	Repo        string    `json:"Repo"`
+	File        string    `json:"File"`
+	Name        string    `json:"Name"`
+	Line        int       `json:"Line"`
+	Current     string    `json:"Current"`
+	Latest      string    `json:"Latest"`
+	ActionID    string    `json:"ActionID"`
+	ActionTitle string    `json:"ActionTitle"`
+	Vulns       []string  `json:"Vulns"`
+	Fixes       int       `json:"Fixes"`
+	Exploited   int       `json:"Exploited"`
+	Priority    int       `json:"Priority"`
+	At          time.Time `json:"At"`
 }
 
 // OpenPRResult : l'issue d'une demande. State : pending, ok ou error.
@@ -65,7 +71,7 @@ func (d ActionDecl) CanOpenPR() bool {
 }
 
 // CanOpenPR : une des déclarations de l'action se prête à l'ouverture d'une PR.
-func (a Action) CanOpenPR() bool {
+func (a *Action) CanOpenPR() bool {
 	return slices.ContainsFunc(a.Declared, ActionDecl.CanOpenPR)
 }
 
@@ -96,7 +102,10 @@ func (s *Store) RequestOpenPR(ctx context.Context, actionID, repo, file string) 
 	if pending, _ := s.Meta(ctx, MetaOpenPRRequest); pending != "" {
 		return OpenPRRequest{}, ErrOpenPRBusy
 	}
-	raw, _ := json.Marshal(req)
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return OpenPRRequest{}, err
+	}
 	if err := s.SetMeta(ctx, MetaOpenPRRequest, string(raw)); err != nil {
 		return OpenPRRequest{}, err
 	}
@@ -119,7 +128,10 @@ func (s *Store) TakeOpenPRRequest(ctx context.Context) (OpenPRRequest, bool, err
 
 // SetOpenPRResult enregistre l'issue d'une demande.
 func (s *Store) SetOpenPRResult(ctx context.Context, repo, file, name string, r OpenPRResult) error {
-	raw, _ := json.Marshal(r)
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
 	return s.SetMeta(ctx, MetaOpenPRResultPrefix+DeclKey(repo, file, name), string(raw))
 }
 
@@ -137,7 +149,7 @@ func (s *Store) OpenPRResultFor(ctx context.Context, repo, file, name string) (O
 }
 
 // ReadyToMerge : une PR ouverte (ni brouillon ni conflit) dont le CI est vert : à fusionner maintenant.
-func (a Action) ReadyToMerge() bool {
+func (a *Action) ReadyToMerge() bool {
 	return slices.ContainsFunc(a.Declared, func(d ActionDecl) bool {
 		return d.PR != nil && d.PR.State == prOpen && d.PR.CI == "success"
 	})

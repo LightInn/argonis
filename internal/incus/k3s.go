@@ -2,7 +2,7 @@ package incus
 
 import (
 	"encoding/base64"
-	"fmt"
+	"errors"
 
 	"gopkg.in/yaml.v3"
 )
@@ -33,13 +33,13 @@ func ParseKubeconfig(b []byte) (Kubeconfig, error) {
 		return Kubeconfig{}, err
 	}
 	if len(f.Clusters) == 0 || len(f.Users) == 0 {
-		return Kubeconfig{}, fmt.Errorf("kubeconfig sans cluster ou sans utilisateur")
+		return Kubeconfig{}, errors.New("kubeconfig sans cluster ou sans utilisateur")
 	}
 	dec := func(s string) []byte { d, _ := base64.StdEncoding.DecodeString(s); return d }
 	u := f.Users[0].User
 	k := Kubeconfig{CA: dec(f.Clusters[0].Cluster.CA), Cert: dec(u.Cert), Key: dec(u.Key), Token: u.Token}
 	if len(k.CA) == 0 || (len(k.Cert) == 0 && k.Token == "") {
-		return k, fmt.Errorf("kubeconfig incomplet")
+		return k, errors.New("kubeconfig incomplet")
 	}
 	return k, nil
 }

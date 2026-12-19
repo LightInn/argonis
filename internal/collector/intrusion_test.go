@@ -235,6 +235,7 @@ func TestIntrusionAlertThreshold(t *testing.T) {
 
 type countingReader struct {
 	intrusion.Reader
+
 	active, peak *atomic.Int32
 }
 
@@ -269,6 +270,7 @@ func TestIntrusionOneTargetAtATime(t *testing.T) {
 
 type gatedReader struct {
 	intrusion.Reader
+
 	gate chan struct{}
 }
 
@@ -375,7 +377,7 @@ func TestIntrusionDueDoesNotDrift(t *testing.T) {
 			last := time.Date(2026, 12, 1, startHour, 0, 0, 0, time.Local)
 			now := last
 			var landed []int
-			for i := 0; i < 8; i++ {
+			for range 8 {
 				for !intrusionDue(now, last, 24*time.Hour, hour) {
 					now = now.Add(10 * time.Minute)
 					if now.Sub(last) > 72*time.Hour {

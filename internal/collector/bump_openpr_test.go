@@ -35,6 +35,7 @@ type ghWrite struct {
 }
 
 func (f *ghWrite) start(t *testing.T) *httptest.Server {
+	t.Helper()
 	f.bodies = map[string]string{}
 	if f.fileContent == "" {
 		f.fileContent = opContent

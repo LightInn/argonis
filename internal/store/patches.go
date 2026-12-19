@@ -54,10 +54,7 @@ func (s *Store) SetPatchSet(ctx context.Context, key string, set map[string]bool
 		l = append(l, k)
 	}
 	sort.Strings(l)
-	b, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
+	b, _ := json.Marshal(l) // []string : aucune erreur possible
 	return s.SetMeta(ctx, key, string(b))
 }
 

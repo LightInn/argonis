@@ -19,7 +19,7 @@ func TestKnownVulnNotRefetched(t *testing.T) {
 	}
 	fo := &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 123456789, time.UTC)}
 	c := &Collector{Store: st, OSV: fo, Node: "srv"}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if err := c.Match(ctx); err != nil {
 			t.Fatal(err)
 		}

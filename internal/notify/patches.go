@@ -60,6 +60,7 @@ func WatchPatches(ctx context.Context, st *store.Store, n *Notifier, _ bool, now
 
 type patchEvent struct {
 	Event
+
 	send bool
 	log  store.PatchEvent
 }
@@ -219,5 +220,5 @@ func versionSummary(b store.Bump) string {
 	return sum + " (" + where + ")"
 }
 
-// kindHelm : mise à jour d'un chart Helm (store.Bump.Kind)
+// kindHelm : mise à jour d'un chart Helm (store.Bump.Kind).
 const kindHelm = "helm"

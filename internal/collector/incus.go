@@ -129,7 +129,7 @@ func (s *IncusSource) scanInstance(ctx context.Context, in incus.Instance) ([]in
 		return nil, err
 	}
 	if found == 0 {
-		return nil, fmt.Errorf("aucune base de paquets lisible")
+		return nil, errors.New("aucune base de paquets lisible")
 	}
 	scan := s.ScanTree
 	if scan == nil {
@@ -188,7 +188,7 @@ func (s *IncusSource) registries(ctx context.Context, in incus.Instance) authn.K
 
 func openK3s(in incus.Instance, kc incus.Kubeconfig) (Runtime, error) {
 	if len(in.Addresses) == 0 {
-		return nil, fmt.Errorf("pas d'adresse IP")
+		return nil, errors.New("pas d'adresse IP")
 	}
 	cl, err := kube.WithClientCert("https://"+net.JoinHostPort(in.Addresses[0], "6443"), kc.CA, kc.Cert, kc.Key, kc.Token, "127.0.0.1")
 	if err != nil {

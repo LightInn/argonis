@@ -6,6 +6,7 @@ package intel
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -90,7 +91,7 @@ func (c *Client) KEVCatalog(ctx context.Context) ([]KEV, error) {
 		return nil, fmt.Errorf("kev: %w", err)
 	}
 	if len(doc.Vulnerabilities) == 0 {
-		return nil, fmt.Errorf("kev: catalogue vide")
+		return nil, errors.New("kev: catalogue vide")
 	}
 	out := make([]KEV, 0, len(doc.Vulnerabilities))
 	for _, v := range doc.Vulnerabilities {

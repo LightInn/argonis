@@ -27,6 +27,7 @@ type env struct {
 }
 
 func setup(t *testing.T) *env {
+	t.Helper()
 	st := storetest.Open(t)
 	srv := httptest.NewServer((&Server{Store: st, Instance: "vps1", Version: "test"}).Handler())
 	t.Cleanup(srv.Close)

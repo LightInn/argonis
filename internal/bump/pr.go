@@ -112,7 +112,10 @@ type prRequest struct {
 // open ouvre la demande et renvoie son adresse ; une demande déjà ouverte pour cette
 // branche vient d'être mise à jour par le push.
 func (p prRequest) open(ctx context.Context) (string, error) {
-	body, _ := json.Marshal(map[string]any{"title": p.title, "head": p.head, "base": p.base, "body": p.body})
+	body, err := json.Marshal(map[string]any{"title": p.title, "head": p.head, "base": p.base, "body": p.body})
+	if err != nil {
+		return "", err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/repos/%s/%s/pulls", p.api, p.owner, p.repo), bytes.NewReader(body))
 	if err != nil {
 		return "", err

@@ -81,7 +81,7 @@ func InCluster() (*Client, error) {
 	if base == "" {
 		host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
 		if host == "" || port == "" {
-			return nil, fmt.Errorf("pas dans un cluster Kubernetes (définissez ARGONIS_KUBE_API pour en viser un)")
+			return nil, errors.New("pas dans un cluster Kubernetes (définissez ARGONIS_KUBE_API pour en viser un)")
 		}
 		base = "https://" + net.JoinHostPort(host, port)
 	}
@@ -112,7 +112,7 @@ func InCluster() (*Client, error) {
 func WithClientCert(base string, ca, cert, key []byte, token, serverName string) (*Client, error) {
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(ca) {
-		return nil, fmt.Errorf("certificat du cluster illisible")
+		return nil, errors.New("certificat du cluster illisible")
 	}
 	cfg := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, ServerName: serverName}
 	if len(cert) > 0 {

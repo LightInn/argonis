@@ -178,6 +178,7 @@ func (d settingsData) Pick(keys ...string) subForm {
 // listView est une liste (dépôts, règles, flux…) présentée élément par élément.
 type listView struct {
 	settings.Current
+
 	Items     []string
 	Removable bool // enregistrée ici : on peut en retirer un élément ; sinon elle vient de l'environnement du serveur
 }

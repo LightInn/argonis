@@ -82,6 +82,7 @@ func startPrimary(t *testing.T) *primary {
 }
 
 func newAgent(t *testing.T, p *primary, images int, hostScans *atomic.Int32, scanImage func(context.Context, string) ([]inventory.Package, error)) *Agent {
+	t.Helper()
 	return &Agent{
 		Inventorier: collector.Inventorier{
 			Runtime: fakeRuntime{images}, HostName: "vps2", TmpDir: t.TempDir(),

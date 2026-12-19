@@ -27,6 +27,7 @@ import (
 // téléchargé) : l'image vient du moteur local, qui les a déjà vérifiés.
 type fastImage struct {
 	v1.Image
+
 	layers []v1.Layer
 }
 
@@ -57,6 +58,7 @@ func (f *fastImage) Layers() ([]v1.Layer, error) { return f.layers, nil }
 
 type fastLayer struct {
 	v1.Layer
+
 	diffID v1.Hash
 }
 
@@ -91,6 +93,7 @@ func (l *fastLayer) Uncompressed() (io.ReadCloser, error) {
 
 type readCloser struct {
 	io.Reader
+
 	close func() error
 }
 

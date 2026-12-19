@@ -175,55 +175,93 @@ func (s *Sender) Send(ctx context.Context, h Hook, a Alert) error {
 		}
 		return nil
 	}
-	text := Text(a)
-	var body []byte
-	switch h.Kind {
+	body, err := jsonBody(h.Kind, a, Text(a))
+	if err != nil {
+		return err
+	}
+	return s.post(ctx, h, body, "application/json", nil)
+}
+
+// discordMsg : un message Discord, sans mention de personne.
+type discordMsg struct {
+	Content         string `json:"content"`
+	AllowedMentions struct {
+		Parse []string `json:"parse"`
+	} `json:"allowed_mentions"`
+}
+
+// slackMsg : un message Slack (webhook entrant).
+type slackMsg struct {
+	Text string `json:"text"`
+}
+
+// jsonBody : le corps JSON d'une alerte pour une destination Discord, Slack ou générique.
+func jsonBody(kind string, a Alert, text string) ([]byte, error) {
+	switch kind {
 	case Discord:
 		if len(text) > 1900 {
 			text = text[:1900] + "…"
 		}
-		body, _ = json.Marshal(map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}})
+		m := discordMsg{Content: text}
+		m.AllowedMentions.Parse = []string{}
+		return json.Marshal(m)
 	case Slack:
-		body, _ = json.Marshal(map[string]string{"text": text})
-	default:
-		type item struct {
-			ID       string   `json:"id"`
-			Score    float64  `json:"score"`
-			Tag      string   `json:"tag"`
-			Project  string   `json:"project"`
-			Summary  string   `json:"summary"`
-			Link     string   `json:"link"`
-			Status   string   `json:"status"`
-			Targets  []string `json:"targets"`
-			CVEs     []string `json:"cves"`
-			Package  string   `json:"package"`
-			Version  string   `json:"version"`
-			Priority int      `json:"priority"`
-			Level    string   `json:"level"`
-			KEV      bool     `json:"kev"`
-			EPSS     float64  `json:"epss"`
-			Exposed  bool     `json:"exposed"`
-			Fixed    string   `json:"fixed"`
-		}
-		items := []item{}
-		for _, i := range a.Items {
-			items = append(items, item{
-				ID: i.ID, Score: i.Score, Tag: i.Tag.Code, Project: i.Project, Summary: i.Summary,
-				Link: i.Link, Status: i.Status, Targets: i.Targets, CVEs: i.Finding.CVEs, Package: i.Finding.Package,
-				Version: i.Finding.Version, Priority: i.Priority, Level: i.Level, KEV: i.KEV, EPSS: i.EPSS,
-				Exposed: i.Exposed, Fixed: i.Fixed,
-			})
-		}
-		events := []map[string]string{}
-		for _, e := range a.Events {
-			events = append(events, map[string]string{"tag": e.Tag, "subject": e.Subject, "summary": e.Summary, "link": e.Link, "status": e.Status})
-		}
-		body, _ = json.Marshal(map[string]any{
-			"source": "argonis", "title": a.Title, "text": text,
-			"test": a.Test, "alerts": items, "events": events, "more": a.More, "link": a.Link,
+		return json.Marshal(slackMsg{Text: text})
+	}
+	return json.Marshal(genericBody(a, text))
+}
+
+// webhookItem : une faille de l'alerte générique.
+type webhookItem struct {
+	ID       string   `json:"id"`
+	Score    float64  `json:"score"`
+	Tag      string   `json:"tag"`
+	Project  string   `json:"project"`
+	Summary  string   `json:"summary"`
+	Link     string   `json:"link"`
+	Status   string   `json:"status"`
+	Targets  []string `json:"targets"`
+	CVEs     []string `json:"cves"`
+	Package  string   `json:"package"`
+	Version  string   `json:"version"`
+	Priority int      `json:"priority"`
+	Level    string   `json:"level"`
+	KEV      bool     `json:"kev"`
+	EPSS     float64  `json:"epss"`
+	Exposed  bool     `json:"exposed"`
+	Fixed    string   `json:"fixed"`
+}
+
+// webhookBody : l'alerte générique, pour un webhook quelconque.
+type webhookBody struct {
+	Source string              `json:"source"`
+	Title  string              `json:"title"`
+	Text   string              `json:"text"`
+	Test   bool                `json:"test"`
+	Alerts []webhookItem       `json:"alerts"`
+	Events []map[string]string `json:"events"`
+	More   int                 `json:"more"`
+	Link   string              `json:"link"`
+}
+
+func genericBody(a Alert, text string) webhookBody {
+	items := make([]webhookItem, 0, len(a.Items))
+	for _, i := range a.Items {
+		items = append(items, webhookItem{
+			ID: i.ID, Score: i.Score, Tag: i.Tag.Code, Project: i.Project, Summary: i.Summary,
+			Link: i.Link, Status: i.Status, Targets: i.Targets, CVEs: i.Finding.CVEs, Package: i.Finding.Package,
+			Version: i.Finding.Version, Priority: i.Priority, Level: i.Level, KEV: i.KEV, EPSS: i.EPSS,
+			Exposed: i.Exposed, Fixed: i.Fixed,
 		})
 	}
-	return s.post(ctx, h, body, "application/json", nil)
+	events := make([]map[string]string, 0, len(a.Events))
+	for _, e := range a.Events {
+		events = append(events, map[string]string{"tag": e.Tag, "subject": e.Subject, "summary": e.Summary, "link": e.Link, "status": e.Status})
+	}
+	return webhookBody{
+		Source: "argonis", Title: a.Title, Text: text,
+		Test: a.Test, Alerts: items, Events: events, More: a.More, Link: a.Link,
+	}
 }
 
 type ntfyMsg struct {

@@ -157,6 +157,7 @@ func compress(next http.Handler) http.Handler {
 
 type gzipWriter struct {
 	http.ResponseWriter
+
 	zw      *gzip.Writer
 	decided bool
 }

@@ -17,11 +17,13 @@ type intrusionReason struct{ Check, Reason string }
 
 type intrusionSignalView struct {
 	store.IntrusionSignal
+
 	StatusLabel string
 }
 
 type intrusionMachine struct {
 	store.IntrusionNode
+
 	Cost        string
 	Entries     []store.BaselineEntry
 	Digest      string // empreinte de la liste affichée, renvoyée à la validation

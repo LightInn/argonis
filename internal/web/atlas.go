@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,9 +37,24 @@ func sevIndex(s string) int {
 	return 0
 }
 
+// js sérialise les données d'un dessin ; une donnée non sérialisable (une erreur de
+// programmation) donne un dessin vide plutôt qu'une page en erreur.
 func js(v any) string {
-	b, _ := json.Marshal(v)
+	b, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("dessin non sérialisable", "erreur", err)
+		return "null"
+	}
 	return string(b)
+}
+
+// writeJSON envoie une réponse JSON ; un client parti entre-temps n'a plus rien à recevoir.
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Debug("réponse non envoyée", "erreur", err)
+	}
 }
 
 type part struct {
@@ -48,7 +65,7 @@ type part struct {
 // ringScene : l'anneau carré des gravités, de la plus grave à la moins grave.
 func ringScene(c store.Counts, caption string, size int) string {
 	return js(map[string]any{
-		"kind": "ring", "size": size, "caption": caption, "center": fmt.Sprint(c.Total()),
+		"kind": "ring", "size": size, "caption": caption, "center": strconv.Itoa(c.Total()),
 		"parts": []part{{c.Critical, 4}, {c.High, 3}, {c.Medium, 2}, {c.Low, 1}, {c.Unknown, 0}},
 	})
 }
@@ -142,7 +159,7 @@ func waffleOf(fs []store.Finding, maxCells int) (string, []waffleGroup, int) {
 	for i := range gs {
 		c := gs[i].Counts
 		for _, p := range []part{{c.Critical, 4}, {c.High, 3}, {c.Medium, 2}, {c.Low, 1}, {c.Unknown, 0}} {
-			for k := 0; k < (p.V+per-1)/per; k++ {
+			for range (p.V + per - 1) / per {
 				gs[i].Cells = append(gs[i].Cells, p.C)
 			}
 		}
@@ -249,9 +266,7 @@ func (s *Server) scene(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(d)
+	writeJSON(w, d)
 }
 
 // ---- /palette : l'index de la palette ⌘K (les cibles)
@@ -291,9 +306,7 @@ func (s *Server) palette(w http.ResponseWriter, r *http.Request) {
 			Href: "/targets/" + url.PathEscape(t.ID), Crit: t.Relevant.Critical,
 		})
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(out)
+	writeJSON(w, out)
 }
 
 // ---- /alertes : le tiroir
@@ -587,7 +600,7 @@ func lifeScene(fs []store.Finding, published time.Time, sev string) (scene, stag
 	}
 	since := ""
 	if !published.IsZero() {
-		since = "publiée le " + shortDay(published) + " " + fmt.Sprint(published.Year())
+		since = "publiée le " + shortDay(published) + " " + strconv.Itoa(published.Year())
 	}
 	return js(map[string]any{"kind": "life", "stages": labels, "current": cur, "c": max(sevIndex(sev), 2), "since": since}), labels[cur]
 }

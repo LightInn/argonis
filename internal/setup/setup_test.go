@@ -17,11 +17,13 @@ import (
 
 type fakeSys struct {
 	Sys
+
 	cmds  []string
 	users map[string]bool
 }
 
 func newFake(t *testing.T) *fakeSys {
+	t.Helper()
 	f := &fakeSys{users: map[string]bool{}}
 	f.Sys = Sys{
 		Root: t.TempDir(),

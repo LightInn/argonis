@@ -75,8 +75,9 @@ func TestFriezeScene(t *testing.T) {
 	day := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
 	hist := []store.HistoryDay{{Day: day.AddDate(0, 0, -1), Open: -1}, {Day: day, New: 2, NewSeverity: "CRITICAL", Resolved: 3, Open: 40}}
 	var sc struct {
-		Kind, First string
-		Days        []friezeDay
+		Kind  string      `json:"kind"`
+		First string      `json:"first"`
+		Days  []friezeDay `json:"days"`
 	}
 	if err := json.Unmarshal([]byte(friezeScene(historyData{Period: "7", Day: day}, hist)), &sc); err != nil {
 		t.Fatal(err)

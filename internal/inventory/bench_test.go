@@ -29,7 +29,7 @@ func BenchmarkScanImage(b *testing.B) {
 				"app/package-lock.json": packageLock,
 			}
 			per := 64 << 10
-			for i := 0; i < mb*(1<<20)/per; i++ {
+			for i := range mb * (1 << 20) / per {
 				buf := make([]byte, per)
 				for j := range buf {
 					buf[j] = byte(r.Uint32())

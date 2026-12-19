@@ -102,7 +102,7 @@ func (st *dpkgStanza) set(line string) {
 }
 
 // kernelEntry : « paquet-source version » si l'entrée est un paquet installé du noyau release.
-func (st dpkgStanza) kernelEntry(release string) (string, bool) {
+func (st *dpkgStanza) kernelEntry(release string) (string, bool) {
 	if st.pkg == "" || !strings.Contains(st.status, " installed") || st.version == "" {
 		return "", false
 	}

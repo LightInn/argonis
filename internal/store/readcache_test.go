@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -233,7 +234,7 @@ func TestBackgroundRebuildIsThrottled(t *testing.T) {
 	// Rafale d'écritures du collecteur pendant 1,6 s, avec des lectures entre chacune.
 	end := time.Now().Add(1600 * time.Millisecond)
 	for i := 0; time.Now().Before(end); i++ {
-		if err := collector.SetMeta(ctx, "x", fmt.Sprint(i)); err != nil {
+		if err := collector.SetMeta(ctx, "x", strconv.Itoa(i)); err != nil {
 			t.Fatal(err)
 		}
 		if err := collector.UpsertVuln(ctx, Vuln{ID: fmt.Sprintf("GHSA-n%d", i), Summary: "x", Severity: "LOW", Score: 1}); err != nil {

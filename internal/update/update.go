@@ -115,7 +115,7 @@ func parse(v string) (n [3]int, suffix string, ok bool) {
 	if m == nil {
 		return n, "", false
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		n[i], _ = strconv.Atoi(m[i+1])
 	}
 	return n, m[4], true
@@ -135,7 +135,7 @@ func Newer(current, latest string) bool {
 	if c == l {
 		return suffix != "" // 0.2.1-local < 0.2.1
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if l[i] != c[i] {
 			return l[i] > c[i]
 		}

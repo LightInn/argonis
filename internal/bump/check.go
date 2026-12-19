@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -150,7 +151,7 @@ func formatLike(cur, latest Version, image bool, raw string) string {
 	}
 	parts := make([]string, n)
 	for i := range n {
-		parts[i] = fmt.Sprint(latest.Nums[i])
+		parts[i] = strconv.Itoa(latest.Nums[i])
 	}
 	return cur.Prefix + strings.Join(parts, ".")
 }

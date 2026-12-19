@@ -263,6 +263,7 @@ func offIf(s string) string {
 // Current est la valeur d'un champ telle que l'affiche l'interface.
 type Current struct {
 	Field
+
 	Value  string `json:"value,omitempty"` // vide pour un secret
 	Set    bool   `json:"set"`             // une valeur est définie (secret compris)
 	Source string `json:"source"`          // "réglage" ou "environnement"

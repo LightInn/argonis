@@ -659,6 +659,7 @@ func priority(score float64, severity string, kev bool, epss float64, exposed bo
 // targetRow est une cible lue en base, avant les compteurs.
 type targetRow struct {
 	TargetSummary
+
 	exposedFlag    bool
 	kernelPkgs     []string // hôte : paquets du noyau qui tourne (vide : inconnu)
 	rebootRequired bool
@@ -781,7 +782,7 @@ func (m *findingMatch) fields(x *Finding) bool {
 // state : suivi (écarté ou non), pertinence, nouveauté.
 func (m *findingMatch) state(x *Finding) bool {
 	f := m.f
-	dismissed := x.dismissedAt(m.now)
+	dismissed := dismissedAt(x, m.now)
 	if f.Dismissed && !dismissed || !f.Dismissed && !f.All && dismissed {
 		return false
 	}
@@ -885,7 +886,7 @@ func containsFold(s, q string) bool {
 	return false
 }
 
-func (f *Finding) dismissedAt(now time.Time) bool {
+func dismissedAt(f *Finding, now time.Time) bool {
 	return f.Status == StatusAccepted || f.Status == StatusFalsePositive || (f.Status == StatusPostponed && f.Until.After(now))
 }
 
@@ -923,7 +924,7 @@ type overviewAcc struct {
 
 func (acc *overviewAcc) add(f *Finding, now time.Time) {
 	o := &acc.o
-	if f.dismissedAt(now) {
+	if dismissedAt(f, now) {
 		o.Dismissed++
 		return
 	}
@@ -966,15 +967,15 @@ func (acc *overviewAcc) finish() Overview {
 			continue
 		}
 		t := &o.Targets[i]
-		t.Counts.add(st.sev, st.fixable)
-		o.Counts.add(st.sev, st.fixable)
+		addCount(&t.Counts, st.sev, st.fixable)
+		addCount(&o.Counts, st.sev, st.fixable)
 		if relevance.Noise(st.level) {
 			t.Noise++
 			o.Noise++
 			continue
 		}
-		t.Relevant.add(st.sev, st.fixable)
-		o.Relevant.add(st.sev, st.fixable)
+		addCount(&t.Relevant, st.sev, st.fixable)
+		addCount(&o.Relevant, st.sev, st.fixable)
 	}
 	return *o
 }
@@ -1002,7 +1003,7 @@ func (s *Store) Risks(ctx context.Context) ([]ProjectRisk, error) {
 		now := time.Now()
 		var fs []Finding
 		for i := range sn.findings {
-			if f := &sn.findings[i]; f.Relevance == relevance.Relevant && !f.dismissedAt(now) {
+			if f := &sn.findings[i]; f.Relevance == relevance.Relevant && !dismissedAt(f, now) {
 				fs = append(fs, *f)
 			}
 		}
@@ -1023,7 +1024,7 @@ func (s *Store) Recent(ctx context.Context, since time.Time, top int) (int, []Fi
 	var out []Finding
 	for i := range sn.findings {
 		f := &sn.findings[i]
-		if f.Relevance != relevance.Relevant || f.dismissedAt(now) || f.FirstSeen.IsZero() || f.FirstSeen.Before(since) {
+		if f.Relevance != relevance.Relevant || dismissedAt(f, now) || f.FirstSeen.IsZero() || f.FirstSeen.Before(since) {
 			continue
 		}
 		seen[f.VulnID] = true

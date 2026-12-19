@@ -49,6 +49,7 @@ type Release struct {
 // Update est une mise à jour disponible.
 type Update struct {
 	Dep
+
 	Latest    string
 	Type      string // major, minor, patch, other
 	SourceURL string

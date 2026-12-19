@@ -110,7 +110,7 @@ func HistoryOf(st store.HistoryStats, evs []store.HistoryEvent, more bool) Histo
 	return h
 }
 
-// history : GET /api/v1/history?kind=&period=&day=&noise=1&target=&offset=&limit=
+// history : GET /api/v1/history?kind=&period=&day=&noise=1&target=&offset=&limit=.
 func (s *Server) history(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
 	q := r.URL.Query()
 	f := store.HistoryFilter{Kind: q.Get("kind"), Noise: q.Get("noise") == "1", TargetID: q.Get("target"), Limit: 100}

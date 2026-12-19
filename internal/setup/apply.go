@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -184,7 +185,7 @@ func primaryEnv(p Plan) []envFile {
 		{envFileMain, 0o644, rootUser, map[string]string{
 			"ARGONIS_NODE_NAME":     p.NodeName,
 			"ARGONIS_LISTEN":        p.Listen,
-			envDocker:               fmt.Sprint(p.Docker),
+			envDocker:               strconv.FormatBool(p.Docker),
 			"ARGONIS_INGEST_LISTEN": listenIngest,
 			"ARGONIS_PUBLIC_URL":    publicURL,
 			"ARGONIS_API_LISTEN":    listenAPI,
@@ -193,7 +194,7 @@ func primaryEnv(p Plan) []envFile {
 		{"collector.env", 0o600, rootUser, map[string]string{
 			"ARGONIS_COOLIFY_URL":   strings.TrimRight(p.CoolifyURL, "/"),
 			"ARGONIS_COOLIFY_TOKEN": p.CoolifyToken,
-			envDocker:               fmt.Sprint(p.Docker),
+			envDocker:               strconv.FormatBool(p.Docker),
 			"ARGONIS_WEBHOOKS":      p.Webhooks,
 			"ARGONIS_NOTIFY_MIN":    first(p.NotifyMin, "urgent"),
 		}},
@@ -236,7 +237,7 @@ func applySecondary(ctx context.Context, sys Sys, p Plan) error {
 	}
 	if err := sys.writeEnv(envFile{envFileMain, 0o644, rootUser, map[string]string{
 		"ARGONIS_NODE_NAME": p.NodeName,
-		envDocker:           fmt.Sprint(p.Docker),
+		envDocker:           strconv.FormatBool(p.Docker),
 	}}, p.Keep); err != nil {
 		return err
 	}
@@ -439,5 +440,5 @@ func ReadEnv(path string) map[string]string {
 	return out
 }
 
-// rootUser : propriétaire des fichiers installés
+// rootUser : propriétaire des fichiers installés.
 const rootUser = "root"

@@ -1,7 +1,6 @@
 package web
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -170,8 +169,7 @@ func friezeScene(d historyData, hist []store.HistoryDay) string {
 	if len(hist) > 0 {
 		first = shortDay(hist[0].Day)
 	}
-	b, _ := json.Marshal(map[string]any{"kind": "frieze", "days": out, "first": first, "last": "aujourd'hui"})
-	return string(b)
+	return js(map[string]any{"kind": "frieze", "days": out, "first": first, "last": "aujourd'hui"})
 }
 
 func count(n int, one, many string) string {

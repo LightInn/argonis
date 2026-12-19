@@ -162,7 +162,7 @@ func TestKeychainOrder(t *testing.T) {
 	}
 	c := clientWith(pull{})
 	c.RegistriesFiles = []string{filepath.Join(t.TempDir(), "absent.yaml")}
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		if got := user(c); got != "robot-aaa" {
 			t.Fatalf("tour %d : learned doit être déterministe (clé triée) : %q", i, got)
 		}

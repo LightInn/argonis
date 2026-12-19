@@ -222,6 +222,7 @@ func TestActionsStoppedContainer(t *testing.T) {
 }
 
 func kernelFixture(t *testing.T, kernelPkgs []string, reboot bool) *Store {
+	t.Helper()
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "host:h1", []Pkg{

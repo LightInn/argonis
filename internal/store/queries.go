@@ -19,7 +19,7 @@ type Counts struct {
 // Total renvoie le nombre total de failles.
 func (c Counts) Total() int { return c.Critical + c.High + c.Medium + c.Low + c.Unknown }
 
-func (c *Counts) add(sev string, fixable bool) {
+func addCount(c *Counts, sev string, fixable bool) {
 	switch sev {
 	case osv.Critical:
 		c.Critical++
@@ -40,6 +40,7 @@ func (c *Counts) add(sev string, fixable bool) {
 // TargetSummary est une ligne du tableau des cibles.
 type TargetSummary struct {
 	Target
+
 	Packages    int
 	Counts      Counts
 	Relevant    Counts // failles pertinentes seulement (voir internal/relevance)

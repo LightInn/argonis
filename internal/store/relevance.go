@@ -10,9 +10,8 @@ import (
 
 func encodeFeatures(f relevance.Features) (av, imports string) {
 	if len(f.Imports) > 0 {
-		if b, err := json.Marshal(f.Imports); err == nil {
-			imports = string(b)
-		}
+		b, _ := json.Marshal(f.Imports) // []string : aucune erreur possible
+		imports = string(b)
 	}
 	return f.AV, imports
 }

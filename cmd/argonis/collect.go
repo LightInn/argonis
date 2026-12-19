@@ -78,9 +78,8 @@ func (r *settingsReloader) reload(ctx context.Context) error {
 	}
 	// Le dashboard (autre processus, sans accès à l'environnement du collecteur) affiche
 	// ce que le collecteur applique vraiment.
-	if b, err := json.Marshal(settings.View(r.base, settings.Parse(raw))); err == nil {
-		_ = r.st.SetMeta(ctx, settings.MetaView, string(b))
-	}
+	b, _ := json.Marshal(settings.View(r.base, settings.Parse(raw))) // types sûrs : aucune erreur possible
+	_ = r.st.SetMeta(ctx, settings.MetaView, string(b))
 	if r.loaded {
 		slog.Info("réglages rechargés")
 	}

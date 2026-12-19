@@ -43,7 +43,7 @@ func TestKEVAndEPSS(t *testing.T) {
 		t.Fatalf("KEV : %+v, %v", kev, err)
 	}
 	cves := []string{"CVE-2026-2"}
-	for i := 0; i < 230; i++ {
+	for i := range 230 {
 		cves = append(cves, fmt.Sprintf("CVE-2025-%d", 10000+i))
 	}
 	scores, err := c.Scores(context.Background(), cves)

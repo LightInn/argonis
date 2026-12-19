@@ -24,7 +24,7 @@ func TestLocalReaderDoesNotBlockOnFIFO(t *testing.T) {
 	done := make(chan error, 2)
 	go func() { _, err := r.Read(context.Background(), "/home/a/.ssh/authorized_keys", 10); done <- err }()
 	go func() { _, err := r.Tail(context.Background(), "/home/a/.ssh/authorized_keys", 10); done <- err }()
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		select {
 		case err := <-done:
 			if !errors.Is(err, ErrNotRegular) {

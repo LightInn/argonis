@@ -353,7 +353,9 @@ func TestVerifyHelmArtifactHub(t *testing.T) {
 	}
 	// Dépôt connu : ArtifactHub n'est pas interrogé.
 	before := calls
-	_, _, _ = c.Verify(ctx, Dep{Kind: KindHelm, Name: "gatus", Current: "1.5.0", Registry: srv.URL + "/charts"})
+	if _, _, err := c.Verify(ctx, Dep{Kind: KindHelm, Name: "gatus", Current: "1.5.0", Registry: srv.URL + "/charts"}); err == nil {
+		t.Error("index du dépôt en 404 : une erreur est attendue")
+	}
 	if calls != before+1 { // l'index du dépôt (404 ici), pas ArtifactHub
 		t.Errorf("appels : %d → %d", before, calls)
 	}

@@ -90,49 +90,49 @@ func seedNoisy(t *testing.T, st *Store) *seeded {
 		"curl: MQTT message length integer overflow",
 		"curl: GnuTLS session resume bypasses certificate checks",
 	}
-	for i := 0; i < 36; i++ {
+	for i := range 36 {
 		sev := []string{"CRITICAL", "HIGH", "HIGH", "MEDIUM"}[i%4]
 		link("curl-minor", deb, "curl", "7.88.1", sev, vNet, fmt.Sprintf("%s (variante %d)", curlTexts[i%len(curlTexts)], i/len(curlTexts)))
 	}
-	for i := 0; i < 8; i++ { // failles curl du cœur HTTP : à garder
+	for i := range 8 { // failles curl du cœur HTTP : à garder
 		link("curl-http", deb, "curl", "7.88.1", "HIGH", vNet, fmt.Sprintf("curl: HTTP/2 stream reset use-after-free in libcurl (cas %d)", i))
 	}
-	for i := 0; i < 14; i++ {
+	for i := range 14 {
 		link("perl", deb, "perl", "5.36.0", []string{"CRITICAL", "HIGH", "MEDIUM"}[i%3], vNet, fmt.Sprintf("perl: Archive::Tar path traversal (cas %d)", i))
 	}
-	for i := 0; i < 24; i++ { // en-têtes du noyau livrés dans l'image
+	for i := range 24 { // en-têtes du noyau livrés dans l'image
 		link("kernel", deb, "linux", "6.1.0", []string{"CRITICAL", "HIGH", "HIGH", "MEDIUM"}[i%4], vLocal, fmt.Sprintf("linux: netfilter use-after-free (cas %d)", i))
 	}
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		link("util-linux", deb, "util-linux", "2.38.1", "HIGH", vLocal, fmt.Sprintf("util-linux: mount privilege escalation (cas %d)", i))
 	}
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		link("tar-git", deb, []string{"tar", "git", "systemd"}[i%3], "1.0", "HIGH", vNet, fmt.Sprintf("outil système: dépassement (cas %d)", i))
 	}
-	for i := 0; i < 12; i++ { // glibc : iconv et nscd
+	for i := range 12 { // glibc : iconv et nscd
 		link("glibc-minor", deb, "glibc", "2.36", []string{"HIGH", "MEDIUM", "CRITICAL"}[i%3], vNet, fmt.Sprintf("glibc: iconv ISO-2022 conversion overflow (cas %d)", i))
 	}
 	// Bibliothèques chargées par l'application : à garder.
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		link("openssl-core", deb, "openssl", "3.0.11", "HIGH", vNet, fmt.Sprintf("openssl: TLS handshake denial of service (cas %d)", i))
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		link("libxml2", deb, "libxml2", "2.9.14", "MEDIUM", vNet, fmt.Sprintf("libxml2: parser use-after-free (cas %d)", i))
 	}
 	// Dépendances npm de l'application exposée.
 	link("app-prod", "npm", "express", "4.17.1", "HIGH", vNet, "express: open redirect")
 	link("app-prod", "npm", "jsonwebtoken", "8.5.0", "CRITICAL", vNet, "jsonwebtoken: signature bypass")
-	for i := 0; i < 8; i++ { // outils de test
+	for i := range 8 { // outils de test
 		link("app-dev", "npm", fmt.Sprintf("jest-dep-%d", i), "1.0.0", "HIGH", vNet, "dépendance de test: ReDoS")
 	}
-	for i := 0; i < 10; i++ { // npm embarqué dans l'image Node
+	for i := range 10 { // npm embarqué dans l'image Node
 		link("npm-internal", "npm", fmt.Sprintf("npm-dep-%d", i), "1.0.0", "HIGH", vNet, "dépendance interne de npm: ReDoS")
 	}
 	// Binaire Go (Argonis lui-même ou un outil) : stdlib, une partie seulement liée.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		link("go-linked", "Go", "stdlib", "1.22.0", "HIGH", vNet, fmt.Sprintf("net/http: HTTP/2 rapid reset (cas %d)", i), "net/http")
 	}
-	for i := 0; i < 14; i++ {
+	for i := range 14 {
 		link("go-not-linked", "Go", "stdlib", "1.22.0", "CRITICAL", vNet, fmt.Sprintf("archive/tar: allocation excessive (cas %d)", i), "archive/tar")
 	}
 
@@ -154,10 +154,10 @@ func seedNoisy(t *testing.T, st *Store) *seeded {
 		pk(deb, "glibc", "2.36", "var/lib/dpkg/status", nil), pk(deb, "openssl", "3.0.11", "var/lib/dpkg/status", nil), pk(deb, "libxml2", "2.9.14", "var/lib/dpkg/status", nil),
 		pk("npm", "express", "4.17.1", "app/package-lock.json", nil), pk("npm", "jsonwebtoken", "8.5.0", "app/package-lock.json", nil),
 	}
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		web = append(web, pk("npm", fmt.Sprintf("jest-dep-%d", i), "1.0.0", "app/package-lock.json", func(p *Pkg) { p.DevOnly = true }))
 	}
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		web = append(web, pk("npm", fmt.Sprintf("npm-dep-%d", i), "1.0.0", fmt.Sprintf("usr/local/lib/node_modules/npm/node_modules/npm-dep-%d/package.json", i), nil))
 	}
 	must(t, st.ReplacePackages(ctx, "image:web", web, ""))
@@ -177,7 +177,7 @@ func seedNoisy(t *testing.T, st *Store) *seeded {
 	var scores []intel.EPSS
 	for i, c := range cves {
 		sc := 0.0004
-		if lbl := sd.byName[idOf(c, st, t)]; lbl == "curl-http" || lbl == "app-prod" || lbl == "go-linked" || lbl == "openssl-core" {
+		if lbl := sd.byName[idOf(t, c, st)]; lbl == "curl-http" || lbl == "app-prod" || lbl == "go-linked" || lbl == "openssl-core" {
 			sc = 0.2 + float64(i%5)*0.1
 		}
 		scores = append(scores, intel.EPSS{CVE: c, Score: sc, Percentile: 0.5})
@@ -187,7 +187,7 @@ func seedNoisy(t *testing.T, st *Store) *seeded {
 }
 
 // idOf retrouve l'identifiant de faille d'une CVE du jeu de test.
-func idOf(cve string, st *Store, t *testing.T) string {
+func idOf(t *testing.T, cve string, st *Store) string {
 	t.Helper()
 	var id string
 	if err := st.db.QueryRowContext(t.Context(), `SELECT vuln_id FROM vuln_cves WHERE cve=?`, cve).Scan(&id); err != nil {
@@ -281,7 +281,7 @@ func TestKEVOverridesAssumption(t *testing.T) {
 	st := openTest(t)
 	seedNoisy(t, st)
 	ctx := context.Background()
-	id := idOf("CVE-2026-0001", st, t) // première faille curl mineure
+	id := idOf(t, "CVE-2026-0001", st) // première faille curl mineure
 	must(t, st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2026-0001"}}))
 	fs, err := st.Findings(ctx, FindingFilter{VulnID: id, Limit: 10})
 	must(t, err)

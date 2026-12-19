@@ -100,7 +100,10 @@ func (c *Client) FileAt(ctx context.Context, owner, repo, path, ref string) ([]b
 }
 
 func (c *Client) send(ctx context.Context, method, path string, payload, out any) error {
-	body, _ := json.Marshal(payload)
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
 	return c.do(ctx, method, path, body, out)
 }
 

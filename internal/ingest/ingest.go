@@ -3,6 +3,7 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -60,7 +61,36 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	if err := validate(&r); err != nil {
 		return err
 	}
-	// Hôte : un inventaire en échec conserve le précédent.
+	if err := storePackages(ctx, st, node, &r); err != nil {
+		return err
+	}
+	resources, err := coolifyResources(ctx, st)
+	if err != nil {
+		return err
+	}
+	var targets []store.Target
+	if !r.NoHost {
+		targets = append(targets, store.Target{ID: TargetID(node, store.KindHost, ""), Kind: store.KindHost, Name: cmp.Or(r.HostName, node), Source: HostSource(node), State: "running", Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired})
+	}
+	scope := ""
+	if !r.DockerOK {
+		scope = store.KindHost // liste des conteneurs indisponible : on garde les cibles connues
+	}
+	for _, c := range r.Containers {
+		targets = append(targets, containerTarget(node, c, resources))
+	}
+	if err := st.SyncTargets(ctx, node, targets, scope); err != nil {
+		return err
+	}
+	if err := st.PruneSources(ctx); err != nil {
+		return err
+	}
+	return st.TouchNode(ctx, node, role, r.Version, time.Duration(r.IntervalS)*time.Second, strings.Join(r.Warnings, " ; "))
+}
+
+// storePackages enregistre les paquets de l'hôte et des images. Hôte : un inventaire en
+// échec conserve le précédent.
+func storePackages(ctx context.Context, st *store.Store, node string, r *report.Report) error {
 	switch {
 	case r.NoHost:
 	case r.Host.Error != "":
@@ -77,59 +107,38 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 			return err
 		}
 	}
+	return nil
+}
 
-	resources, err := coolifyResources(ctx, st)
-	if err != nil {
-		return err
+// containerTarget décrit un conteneur, complété par sa ressource Coolify s'il en a une.
+func containerTarget(node string, c report.Container, resources []coolify.Resource) store.Target {
+	t := store.Target{
+		ID:          TargetID(node, store.KindContainer, c.Name),
+		Kind:        store.KindContainer,
+		Name:        c.Name,
+		Image:       c.Image,
+		Source:      ImageSource(node, c.ImageID),
+		State:       c.State,
+		PublicPorts: c.PublicPorts,
+		Platform:    coolify.IsPlatform(c.Name) || c.Platform,
+		Own:         c.Own,
+		Project:     c.Project,
+		Deploy:      clipDeploy(c.Deploy),
 	}
-	hostName := r.HostName
-	if hostName == "" {
-		hostName = node
+	res, ok := coolify.Match(c.Name, c.Labels, resources)
+	if !ok {
+		return t
 	}
-	var targets []store.Target
-	if !r.NoHost {
-		targets = append(targets, store.Target{ID: TargetID(node, store.KindHost, ""), Kind: store.KindHost, Name: hostName, Source: HostSource(node), State: "running", Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired})
+	t.CoolifyUUID, t.CoolifyName, t.CoolifyKind = res.UUID, res.Name, res.Kind
+	t.CoolifyProject, t.CoolifyFQDN = res.Project, res.FQDN
+	t.Project = cmp.Or(res.Project, t.Project)
+	if t.Deploy != nil && t.Deploy.Runtime == report.RuntimeDocker {
+		t.Deploy.Manager = report.ManagerCoolify
 	}
-	scope := ""
-	if !r.DockerOK {
-		scope = store.KindHost // liste des conteneurs indisponible : on garde les cibles connues
+	if res.GitRepository != "" {
+		t.CoolifyGit = strings.TrimSpace(res.GitRepository + " " + res.GitBranch + " " + shortSHA(res.GitCommit))
 	}
-	for _, c := range r.Containers {
-		t := store.Target{
-			ID:          TargetID(node, store.KindContainer, c.Name),
-			Kind:        store.KindContainer,
-			Name:        c.Name,
-			Image:       c.Image,
-			Source:      ImageSource(node, c.ImageID),
-			State:       c.State,
-			PublicPorts: c.PublicPorts,
-			Platform:    coolify.IsPlatform(c.Name) || c.Platform,
-			Own:         c.Own,
-			Project:     c.Project,
-			Deploy:      clipDeploy(c.Deploy),
-		}
-		if res, ok := coolify.Match(c.Name, c.Labels, resources); ok {
-			t.CoolifyUUID, t.CoolifyName, t.CoolifyKind = res.UUID, res.Name, res.Kind
-			t.CoolifyProject, t.CoolifyFQDN = res.Project, res.FQDN
-			if res.Project != "" {
-				t.Project = res.Project
-			}
-			if t.Deploy != nil && t.Deploy.Runtime == report.RuntimeDocker {
-				t.Deploy.Manager = report.ManagerCoolify
-			}
-			if res.GitRepository != "" {
-				t.CoolifyGit = strings.TrimSpace(res.GitRepository + " " + res.GitBranch + " " + shortSHA(res.GitCommit))
-			}
-		}
-		targets = append(targets, t)
-	}
-	if err := st.SyncTargets(ctx, node, targets, scope); err != nil {
-		return err
-	}
-	if err := st.PruneSources(ctx); err != nil {
-		return err
-	}
-	return st.TouchNode(ctx, node, role, r.Version, time.Duration(r.IntervalS)*time.Second, strings.Join(r.Warnings, " ; "))
+	return t
 }
 
 func coolifyResources(ctx context.Context, st *store.Store) ([]coolify.Resource, error) {

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -31,13 +32,14 @@ func patchKey(f store.Finding) string {
 // (pas de déluge au démarrage ni après une mise à jour d'Argonis). Les correctifs vont au
 // journal que le dashboard affiche et à la page des mises à jour, JAMAIS en message : une
 // version publiée n'est pas une urgence. Ce qu'on peut faire maintenant (exploitée ou exposée,
-// avec un correctif) est signalé par Run, dans la limite d'un message par jour.
-func WatchPatches(ctx context.Context, st *store.Store, n *Notifier, alert bool, now time.Time) error {
-	vulnEvents, waiting, err := watchVulns(ctx, st, n, alert)
+// avec un correctif) est signalé par Run, dans la limite d'un message par jour. Le booléen,
+// qui demandait autrefois l'envoi des correctifs en message, n'est plus lu.
+func WatchPatches(ctx context.Context, st *store.Store, n *Notifier, _ bool, now time.Time) error {
+	vulnEvents, waiting, err := watchVulns(ctx, st, n)
 	if err != nil {
 		return err
 	}
-	verEvents, seen, err := watchVersions(ctx, st, n, alert)
+	verEvents, seen, err := watchVersions(ctx, st, n)
 	if err != nil {
 		return err
 	}
@@ -62,7 +64,7 @@ type patchEvent struct {
 	log  store.PatchEvent
 }
 
-func watchVulns(ctx context.Context, st *store.Store, n *Notifier, alert bool) (events []patchEvent, waiting map[string]bool, err error) {
+func watchVulns(ctx context.Context, st *store.Store, n *Notifier) (events []patchEvent, waiting map[string]bool, err error) {
 	prev, known, err := st.PatchSet(ctx, store.MetaPatchWaiting)
 	if err != nil {
 		return nil, nil, err
@@ -71,14 +73,34 @@ func watchVulns(ctx context.Context, st *store.Store, n *Notifier, alert bool) (
 	if err != nil {
 		return nil, nil, err
 	}
-	waiting = map[string]bool{}
-	type group struct {
-		name   string
-		fs     []store.Finding
-		urgent bool
+	groups, waiting := fixedGroups(fs, prev, known)
+	link := ""
+	if n != nil && n.Link != "" {
+		link = strings.TrimRight(n.Link, "/") + "/"
 	}
-	var groups []*group
-	byTarget := map[string]*group{}
+	for _, g := range groups {
+		sum, ids, kev := summarizeFixes(g.fs)
+		events = append(events, patchEvent{
+			Event: Event{Tag: "PATCH", Subject: g.name, Summary: sum, Link: link, Status: "corrigeable", Urgent: g.urgent},
+			send:  false, // journal seulement : Run alerte quand c'est à faire maintenant (Actionable)
+			log:   store.PatchEvent{At: time.Now().UTC(), Kind: "vuln", Subject: g.name, Summary: sum, IDs: ids, Urgent: g.urgent || kev > 0},
+		})
+	}
+	return events, waiting, nil
+}
+
+// fixGroup rassemble les failles d'une cible devenues corrigeables.
+type fixGroup struct {
+	name   string
+	fs     []store.Finding
+	urgent bool
+}
+
+// fixedGroups range par cible les failles qui attendaient un correctif au tour précédent
+// (prev) et en ont un maintenant ; waiting est la nouvelle liste de celles qui attendent.
+func fixedGroups(fs []store.Finding, prev map[string]bool, known bool) (groups []*fixGroup, waiting map[string]bool) {
+	waiting = map[string]bool{}
+	byTarget := map[string]*fixGroup{}
 	for _, f := range fs {
 		if !patchQualifies(f) {
 			continue
@@ -93,26 +115,14 @@ func watchVulns(ctx context.Context, st *store.Store, n *Notifier, alert bool) (
 		}
 		g := byTarget[f.TargetID]
 		if g == nil {
-			g = &group{name: DisplayName(f)}
+			g = &fixGroup{name: DisplayName(f)}
 			byTarget[f.TargetID] = g
 			groups = append(groups, g)
 		}
 		g.fs = append(g.fs, f)
 		g.urgent = g.urgent || f.KEV || f.Priority >= store.MinPriority(store.PriorityUrgent)
 	}
-	link := ""
-	if n != nil && n.Link != "" {
-		link = strings.TrimRight(n.Link, "/") + "/"
-	}
-	for _, g := range groups {
-		sum, ids, kev := summarizeFixes(g.fs)
-		events = append(events, patchEvent{
-			Event: Event{Tag: "PATCH", Subject: g.name, Summary: sum, Link: link, Status: "corrigeable", Urgent: g.urgent},
-			send:  false, // journal seulement : Run alerte quand c'est à faire maintenant (Actionable)
-			log:   store.PatchEvent{At: time.Now().UTC(), Kind: "vuln", Subject: g.name, Summary: sum, IDs: ids, Urgent: g.urgent || kev > 0},
-		})
-	}
-	return events, waiting, nil
+	return groups, waiting
 }
 
 // summarizeFixes : « 3 failles corrigeables (dont 1 exploitée) : axios → 1.0.1, vite → 5.1 ».
@@ -153,7 +163,7 @@ func summarizeFixes(fs []store.Finding) (summary string, ids []string, kev int) 
 	return summary, ids, kev
 }
 
-func watchVersions(ctx context.Context, st *store.Store, n *Notifier, alert bool) (events []patchEvent, seen map[string]bool, err error) {
+func watchVersions(ctx context.Context, st *store.Store, n *Notifier) (events []patchEvent, seen map[string]bool, err error) {
 	prev, known, err := st.PatchSet(ctx, store.MetaPatchBumps)
 	if err != nil {
 		return nil, nil, err
@@ -183,32 +193,30 @@ func watchVersions(ctx context.Context, st *store.Store, n *Notifier, alert bool
 			continue
 		}
 		done[g] = true
-		what := "image"
-		if b.Kind == kindHelm {
-			what = "chart"
-		}
-		sum := fmt.Sprintf("Nouvelle version de l'%s %s : %s → %s", what, b.Name, b.Current, b.Latest)
-		if b.Kind == kindHelm {
-			sum = fmt.Sprintf("Nouvelle version du chart %s : %s → %s", b.Name, b.Current, b.Latest)
-		}
-		if b.Owner != "" {
-			sum += " (" + b.Owner
-			if b.Namespace != "" {
-				sum += ", " + b.Namespace
-			}
-			sum += ")"
-		}
-		l := link
-		if b.URL != "" {
-			l = b.URL
-		}
+		sum := versionSummary(b)
 		events = append(events, patchEvent{
-			Event: Event{Tag: "PATCH", Subject: b.Name, Summary: sum, Link: l, Status: "version publiée"},
+			Event: Event{Tag: "PATCH", Subject: b.Name, Summary: sum, Link: cmp.Or(b.URL, link), Status: "version publiée"},
 			send:  false, // jamais poussée : une version publiée n'est pas une urgence (page des mises à jour)
 			log:   store.PatchEvent{At: time.Now().UTC(), Kind: "version", Subject: b.Name, Summary: sum},
 		})
 	}
 	return events, seen, nil
+}
+
+// versionSummary : « Nouvelle version du chart x : 1.0 → 1.1 (owner, espace) ».
+func versionSummary(b store.Bump) string {
+	sum := fmt.Sprintf("Nouvelle version de l'image %s : %s → %s", b.Name, b.Current, b.Latest)
+	if b.Kind == kindHelm {
+		sum = fmt.Sprintf("Nouvelle version du chart %s : %s → %s", b.Name, b.Current, b.Latest)
+	}
+	if b.Owner == "" {
+		return sum
+	}
+	where := b.Owner
+	if b.Namespace != "" {
+		where += ", " + b.Namespace
+	}
+	return sum + " (" + where + ")"
 }
 
 // kindHelm : mise à jour d'un chart Helm (store.Bump.Kind)

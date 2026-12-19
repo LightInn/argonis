@@ -5,6 +5,7 @@ package notify
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -69,21 +70,23 @@ func ParseHooks(s string) ([]Hook, error) {
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 			return nil, fmt.Errorf("webhook invalide : %q (adresse http(s) attendue)", redact(f))
 		}
-		if h.Kind == "" {
-			switch {
-			case strings.HasSuffix(u.Host, "discord.com") || strings.HasSuffix(u.Host, "discordapp.com"):
-				h.Kind = Discord
-			case u.Host == "hooks.slack.com":
-				h.Kind = Slack
-			case strings.Contains(u.Host, "ntfy"):
-				h.Kind = Ntfy
-			default:
-				h.Kind = JSON
-			}
-		}
+		h.Kind = cmp.Or(h.Kind, kindOfHost(u.Host))
 		out = append(out, h)
 	}
 	return out, nil
+}
+
+// kindOfHost déduit le type d'une destination de son hôte.
+func kindOfHost(host string) string {
+	switch {
+	case strings.HasSuffix(host, "discord.com") || strings.HasSuffix(host, "discordapp.com"):
+		return Discord
+	case host == "hooks.slack.com":
+		return Slack
+	case strings.Contains(host, "ntfy"):
+		return Ntfy
+	}
+	return JSON
 }
 
 func redact(s string) string {
@@ -412,48 +415,52 @@ func (n *Notifier) now() time.Time {
 	return time.Now()
 }
 
+// sendTo envoie à une destination les failles qu'elle n'a pas encore reçues. Une erreur
+// d'envoi (sent) n'arrête pas les autres destinations ; une erreur de la base, si.
+func (n *Notifier) sendTo(ctx context.Context, h Hook, findings []store.Finding) (sent, err error) {
+	fresh, err := n.Store.Unnotified(ctx, h.ID(), findings)
+	if err != nil || len(fresh) == 0 {
+		return nil, err
+	}
+	if !slices.ContainsFunc(fresh, Critical) {
+		last, ok, err := n.Store.LastNotified(ctx, h.ID())
+		if err != nil {
+			return nil, err
+		}
+		if ok && n.now().Sub(last) < DigestEvery {
+			return nil, nil // retenu : il partira, avec les autres, dans le prochain message
+		}
+	}
+	items := n.Items(ctx, fresh)
+	a := Alert{Items: items, Link: n.Link}
+	if len(items) > MaxListed {
+		a.Items, a.More = items[:MaxListed], len(items)-MaxListed
+	}
+	if err := n.Sender.Send(ctx, h, a); err != nil {
+		return err, nil
+	}
+	return nil, n.Store.MarkNotified(ctx, h.ID(), fresh)
+}
+
 // Run envoie, pour chaque destination, les failles pas encore signalées sur lesquelles on
 // peut agir.
 func (n *Notifier) Run(ctx context.Context) error {
 	if len(n.Hooks) == 0 {
 		return nil
 	}
-	floor := n.Min
-	if floor == "" {
-		floor = store.PriorityUrgent
-	}
-	findings, err := n.Store.Findings(ctx, store.FindingFilter{Priority: floor, Relevance: relevance.Relevant, Limit: 5000})
+	findings, err := n.Store.Findings(ctx, store.FindingFilter{Priority: cmp.Or(n.Min, store.PriorityUrgent), Relevance: relevance.Relevant, Limit: 5000})
 	if err != nil {
 		return err
 	}
 	findings = slices.DeleteFunc(findings, func(f store.Finding) bool { return !Actionable(f) })
 	var errs []string
 	for _, h := range n.Hooks {
-		fresh, err := n.Store.Unnotified(ctx, h.ID(), findings)
+		sent, err := n.sendTo(ctx, h, findings)
 		if err != nil {
 			return err
 		}
-		if len(fresh) == 0 {
-			continue
-		}
-		if !slices.ContainsFunc(fresh, Critical) {
-			if last, ok, err := n.Store.LastNotified(ctx, h.ID()); err != nil {
-				return err
-			} else if ok && n.now().Sub(last) < DigestEvery {
-				continue // retenu : il partira, avec les autres, dans le prochain message
-			}
-		}
-		items := n.Items(ctx, fresh)
-		a := Alert{Items: items, Link: n.Link}
-		if len(items) > MaxListed {
-			a.Items, a.More = items[:MaxListed], len(items)-MaxListed
-		}
-		if err := n.Sender.Send(ctx, h, a); err != nil {
-			errs = append(errs, err.Error())
-			continue
-		}
-		if err := n.Store.MarkNotified(ctx, h.ID(), fresh); err != nil {
-			return err
+		if sent != nil {
+			errs = append(errs, sent.Error())
 		}
 	}
 	if len(errs) > 0 {

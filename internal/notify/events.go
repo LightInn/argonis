@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/LightInn/argonis/internal/store"
 )
 
 // Event est une alerte qui n'est pas une faille : machine silencieuse ou revenue,
@@ -90,16 +92,7 @@ func (n *Notifier) Machines(ctx context.Context, now time.Time) error {
 		_, was := known[nd.Name]
 		switch silent := nd.Silent(now); {
 		case silent && !was:
-			since := "jamais inventoriée"
-			if !nd.LastSeen.IsZero() {
-				since = "aucun inventaire depuis " + roundDur(now.Sub(nd.LastSeen))
-			}
-			expect := ""
-			if nd.Interval > 0 {
-				expect = " (attendu toutes les " + roundDur(nd.Interval) + ")"
-			}
-			events = append(events, Event{Tag: "SILENCE", Subject: nd.Name, Summary: "Machine silencieuse : " + since + expect +
-				". Ses failles ne sont plus à jour.", Link: link, Status: "silencieuse", Urgent: true})
+			events = append(events, Event{Tag: "SILENCE", Subject: nd.Name, Summary: silenceSummary(nd, now), Link: link, Status: "silencieuse", Urgent: true})
 			silenced = append(silenced, nd.Name)
 		case !silent && was:
 			events = append(events, Event{Tag: "RETOUR", Subject: nd.Name, Summary: "La machine envoie de nouveau son inventaire.", Link: link, Status: "revenue"})
@@ -115,6 +108,19 @@ func (n *Notifier) Machines(ctx context.Context, now time.Time) error {
 		return err // réessayé au tour suivant : rien n'est noté
 	}
 	return n.Store.SetSilentNodes(ctx, silenced, back, now)
+}
+
+// silenceSummary dit depuis quand la machine se tait, et à quel rythme elle devait parler.
+func silenceSummary(nd store.Node, now time.Time) string {
+	since := "jamais inventoriée"
+	if !nd.LastSeen.IsZero() {
+		since = "aucun inventaire depuis " + roundDur(now.Sub(nd.LastSeen))
+	}
+	expect := ""
+	if nd.Interval > 0 {
+		expect = " (attendu toutes les " + roundDur(nd.Interval) + ")"
+	}
+	return "Machine silencieuse : " + since + expect + ". Ses failles ne sont plus à jour."
 }
 
 func roundDur(d time.Duration) string {

@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -220,20 +221,27 @@ type VulnOutput struct {
 	Findings   []remote.Finding `json:"findings" jsonschema:"cibles touchées, écartées comprises"`
 }
 
+// citingCVE cherche, parmi les failles présentes, la fiche OSV qui cite cette CVE ("" sinon).
+func (h handlers) citingCVE(ctx context.Context, cve string) string {
+	fs, err := h.st.Findings(ctx, store.FindingFilter{Query: cve, All: true, Limit: 50})
+	if err != nil {
+		return ""
+	}
+	found := ""
+	for _, f := range fs {
+		if slices.ContainsFunc(f.CVEs, func(c string) bool { return strings.EqualFold(c, cve) }) {
+			found = f.VulnID
+		}
+	}
+	return found
+}
+
 func (h handlers) vuln(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, VulnOutput, error) {
 	id := strings.TrimSpace(in.ID)
 	v, err := h.st.GetVuln(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) && strings.HasPrefix(strings.ToUpper(id), "CVE-") {
-		// Une CVE : chercher la fiche OSV qui la cite parmi les failles présentes.
-		fs, ferr := h.st.Findings(ctx, store.FindingFilter{Query: id, All: true, Limit: 50})
-		if ferr == nil {
-			for _, f := range fs {
-				for _, c := range f.CVEs {
-					if strings.EqualFold(c, id) {
-						v, err = h.st.GetVuln(ctx, f.VulnID)
-					}
-				}
-			}
+		if osvID := h.citingCVE(ctx, id); osvID != "" {
+			v, err = h.st.GetVuln(ctx, osvID)
 		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {

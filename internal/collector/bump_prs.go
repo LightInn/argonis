@@ -47,22 +47,9 @@ func (b *Bumper) repos(ctx context.Context) ([]BumpRepo, []string) {
 			add(r)
 			continue
 		}
-		b.mu.Lock()
-		e, ok := b.expanded[r.Group]
-		b.mu.Unlock()
-		if !ok || time.Since(e.at) > expansionTTL {
-			names, err := b.gh().OrgRepos(ctx, r.Group)
-			if err != nil {
-				warns = append(warns, fmt.Sprintf("github:%s/* : %v", r.Group, err))
-			} else {
-				e = expansion{repos: names, at: time.Now()}
-				b.mu.Lock()
-				if b.expanded == nil {
-					b.expanded = map[string]expansion{}
-				}
-				b.expanded[r.Group] = e
-				b.mu.Unlock()
-			}
+		e, warn := b.expand(ctx, r.Group)
+		if warn != "" {
+			warns = append(warns, warn)
 		}
 		for _, full := range e.repos {
 			_, name, _ := strings.Cut(full, "/")
@@ -70,6 +57,29 @@ func (b *Bumper) repos(ctx context.Context) ([]BumpRepo, []string) {
 		}
 	}
 	return out, warns
+}
+
+// expand développe un groupe github:org/* ; le résultat est gardé expansionTTL. Un groupe
+// illisible garde son dernier résultat connu, et warn dit pourquoi.
+func (b *Bumper) expand(ctx context.Context, group string) (e expansion, warn string) {
+	b.mu.Lock()
+	e, ok := b.expanded[group]
+	b.mu.Unlock()
+	if ok && time.Since(e.at) <= expansionTTL {
+		return e, ""
+	}
+	names, err := b.gh().OrgRepos(ctx, group)
+	if err != nil {
+		return e, fmt.Sprintf("github:%s/* : %v", group, err)
+	}
+	e = expansion{repos: names, at: time.Now()}
+	b.mu.Lock()
+	if b.expanded == nil {
+		b.expanded = map[string]expansion{}
+	}
+	b.expanded[group] = e
+	b.mu.Unlock()
+	return e, ""
 }
 
 // isTracked : les PR dont on suit les lignes modifiées : celles de Renovate et celles qu'Argonis a ouvertes.
@@ -133,6 +143,21 @@ func (b *Bumper) SyncPRs(ctx context.Context) error {
 	return nil
 }
 
+// prChanges lit les lignes de version modifiées par une PR.
+func prChanges(ctx context.Context, gh *github.Client, owner, name string, number int) ([]store.PRChange, error) {
+	files, err := gh.PRFiles(ctx, owner, name, number)
+	if err != nil {
+		return nil, err
+	}
+	var out []store.PRChange
+	for _, f := range files {
+		for _, c := range bump.ParsePatch(f.File, f.Patch) {
+			out = append(out, store.PRChange{File: c.File, Old: c.Old, New: c.New, Context: c.Context})
+		}
+	}
+	return out, nil
+}
+
 func (b *Bumper) syncRepoPRs(ctx context.Context, gh *github.Client, scope, owner, name string) error {
 	prs, err := gh.PRs(ctx, owner, name)
 	if err != nil {
@@ -159,16 +184,8 @@ func (b *Bumper) syncRepoPRs(ctx context.Context, gh *github.Client, scope, owne
 		}
 		if o, ok := prev[p.Number]; ok && o.UpdatedAt.Equal(p.UpdatedAt) && o.Merged == p.Merged {
 			rp.Changes = o.Changes // inchangée : on ne relit pas ses fichiers
-		} else {
-			files, err := gh.PRFiles(ctx, owner, name, p.Number)
-			if err != nil {
-				return err
-			}
-			for _, f := range files {
-				for _, c := range bump.ParsePatch(f.File, f.Patch) {
-					rp.Changes = append(rp.Changes, store.PRChange{File: c.File, Old: c.Old, New: c.New, Context: c.Context})
-				}
-			}
+		} else if rp.Changes, err = prChanges(ctx, gh, owner, name, p.Number); err != nil {
+			return err
 		}
 		out = append(out, rp)
 	}

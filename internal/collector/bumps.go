@@ -41,31 +41,39 @@ func ParseBumpRepos(s string) ([]BumpRepo, error) {
 		if item == "" {
 			continue
 		}
-		if org, ok := strings.CutPrefix(item, "github:"); ok {
-			org = strings.TrimSuffix(org, "/*")
-			if org == "" || strings.ContainsAny(org, "/*= ") {
-				return nil, fmt.Errorf("groupe %q : attendu github:organisation/*", item)
-			}
-			out = append(out, BumpRepo{Group: org})
-			continue
-		}
-		name, loc, ok := strings.Cut(item, "=")
-		if !ok || name == "" || loc == "" {
-			return nil, fmt.Errorf("dépôt %q : attendu nom=url ou nom=/chemin", item)
-		}
-		r := BumpRepo{Name: strings.TrimSpace(name)}
-		loc = strings.TrimSpace(loc)
-		if i := strings.LastIndex(loc, "@"); i > 0 && !strings.Contains(loc[i:], "/") && strings.Contains(loc[:i], "://") {
-			loc, r.Branch = loc[:i], loc[i+1:]
-		}
-		if strings.Contains(loc, "://") || strings.HasPrefix(loc, "git@") {
-			r.URL = loc
-		} else {
-			r.Path = loc
+		r, err := parseBumpRepo(item)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// parseBumpRepo lit une entrée : github:org/*, nom=url[@branche] ou nom=/chemin.
+func parseBumpRepo(item string) (BumpRepo, error) {
+	if org, ok := strings.CutPrefix(item, "github:"); ok {
+		org = strings.TrimSuffix(org, "/*")
+		if org == "" || strings.ContainsAny(org, "/*= ") {
+			return BumpRepo{}, fmt.Errorf("groupe %q : attendu github:organisation/*", item)
+		}
+		return BumpRepo{Group: org}, nil
+	}
+	name, loc, ok := strings.Cut(item, "=")
+	if !ok || name == "" || loc == "" {
+		return BumpRepo{}, fmt.Errorf("dépôt %q : attendu nom=url ou nom=/chemin", item)
+	}
+	r := BumpRepo{Name: strings.TrimSpace(name)}
+	loc = strings.TrimSpace(loc)
+	if i := strings.LastIndex(loc, "@"); i > 0 && !strings.Contains(loc[i:], "/") && strings.Contains(loc[:i], "://") {
+		loc, r.Branch = loc[:i], loc[i+1:]
+	}
+	if strings.Contains(loc, "://") || strings.HasPrefix(loc, "git@") {
+		r.URL = loc
+	} else {
+		r.Path = loc
+	}
+	return r, nil
 }
 
 // BumperConfig est la configuration du surveillant de versions, remplaçable à chaud.
@@ -175,23 +183,12 @@ func (b *Bumper) Loop(ctx context.Context) {
 		cfg := b.snapshot()
 		req, _ := b.Store.TakeMeta(ctx, store.MetaBumpRequest)
 		if req != "" || (cfg.Every > 0 && time.Since(lastBump) >= cfg.Every) {
-			if err := b.Once(ctx); err != nil && ctx.Err() == nil {
-				slog.Warn("surveillance des versions", "erreur", err)
-			}
+			b.full(ctx)
 			lastBump = time.Now()
 		} else if cfg.Every > 0 && b.containersChanged(ctx) {
-			if e, err := b.Containers(ctx); err != nil && ctx.Err() == nil {
-				slog.Warn("surveillance des versions des conteneurs", "erreur", err)
-			} else if e != "" {
-				slog.Warn("surveillance des versions des conteneurs", "erreur", e)
-			}
+			b.containersOnly(ctx)
 		}
-		if b.openBusy.CompareAndSwap(false, true) {
-			go func() { defer b.openBusy.Store(false); b.openPRTick(ctx) }()
-		}
-		if b.testBusy.CompareAndSwap(false, true) {
-			go func() { defer b.testBusy.Store(false); b.testTick(ctx) }()
-		}
+		b.background(ctx)
 		if req != "" || (cfg.PREvery > 0 && time.Since(lastPR) >= cfg.PREvery) {
 			b.startPRSync(ctx)
 			lastPR = time.Now()
@@ -201,6 +198,35 @@ func (b *Bumper) Loop(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// full vérifie tous les périmètres ; l'erreur est journalisée, sauf à l'arrêt.
+func (b *Bumper) full(ctx context.Context) {
+	if err := b.Once(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("surveillance des versions", "erreur", err)
+	}
+}
+
+// containersOnly revérifie les seuls conteneurs, qui ont changé depuis le dernier tour.
+func (b *Bumper) containersOnly(ctx context.Context) {
+	e, err := b.Containers(ctx)
+	switch {
+	case err != nil && ctx.Err() == nil:
+		slog.Warn("surveillance des versions des conteneurs", "erreur", err)
+	case err == nil && e != "":
+		slog.Warn("surveillance des versions des conteneurs", "erreur", e)
+	}
+}
+
+// background lance, s'ils ne tournent pas déjà, les ouvertures de PR et les tests de
+// connecteur demandés par le dashboard.
+func (b *Bumper) background(ctx context.Context) {
+	if b.openBusy.CompareAndSwap(false, true) {
+		go func() { defer b.openBusy.Store(false); b.openPRTick(ctx) }()
+	}
+	if b.testBusy.CompareAndSwap(false, true) {
+		go func() { defer b.testBusy.Store(false); b.testTick(ctx) }()
 	}
 }
 
@@ -321,18 +347,15 @@ type verdict struct {
 // unresolved : composants dont la dernière version n'a pas pu être déterminée sans risque
 // (pas une panne, donc pas dans failed).
 func (b *Bumper) lookup(ctx context.Context, deps []bump.Dep) (map[depKey]verdict, []string, map[depKey]bool) {
-	res := map[depKey]verdict{}
-	failedKeys := map[depKey]bool{}
-	var failed []string
+	lk := lookups{res: map[depKey]verdict{}, failedKeys: map[depKey]bool{}}
 	var order []depKey
 	for _, d := range deps {
 		k := depKey{d.Kind, d.Name, d.Registry, d.Current}
-		if _, seen := res[k]; !seen {
-			res[k] = verdict{}
+		if _, seen := lk.res[k]; !seen {
+			lk.res[k] = verdict{}
 			order = append(order, k)
 		}
 	}
-	var mu sync.Mutex
 	jobs := make(chan depKey)
 	var wg sync.WaitGroup
 	workers := b.Workers
@@ -345,15 +368,7 @@ func (b *Bumper) lookup(ctx context.Context, deps []bump.Dep) (map[depKey]verdic
 			defer wg.Done()
 			for k := range jobs {
 				u, up, err := b.Checker.Verify(ctx, bump.Dep{Kind: k.kind, Name: k.name, Registry: k.registry, Current: k.current})
-				mu.Lock()
-				if err != nil {
-					failedKeys[k] = true
-					if !errors.Is(err, bump.ErrUnresolved) {
-						failed = append(failed, err.Error())
-					}
-				}
-				res[k] = verdict{u, up}
-				mu.Unlock()
+				lk.record(k, verdict{u, up}, err)
 			}
 		}()
 	}
@@ -365,7 +380,27 @@ func (b *Bumper) lookup(ctx context.Context, deps []bump.Dep) (map[depKey]verdic
 	}
 	close(jobs)
 	wg.Wait()
-	return res, failed, failedKeys
+	return lk.res, lk.failed, lk.failedKeys
+}
+
+// lookups rassemble, sous verrou, les réponses des vérifications parallèles.
+type lookups struct {
+	mu         sync.Mutex
+	res        map[depKey]verdict
+	failed     []string // erreurs à signaler (pas celles d'un composant introuvable)
+	failedKeys map[depKey]bool
+}
+
+func (lk *lookups) record(k depKey, v verdict, err error) {
+	lk.mu.Lock()
+	defer lk.mu.Unlock()
+	if err != nil {
+		lk.failedKeys[k] = true
+		if !errors.Is(err, bump.ErrUnresolved) {
+			lk.failed = append(lk.failed, err.Error())
+		}
+	}
+	lk.res[k] = v
 }
 
 // check cherche les nouvelles versions d'une liste de composants.
@@ -446,6 +481,40 @@ const scopeCharts = "charts"
 // chartsFresh : un chart vérifié depuis moins longtemps n'est pas redemandé à ArtifactHub.
 const chartsFresh = 20 * time.Hour
 
+// staleCharts sépare les charts à revérifier (deps) de ceux dont la réponse est encore
+// fraîche (keep).
+func staleCharts(charts []store.ChartRef, old []store.LatestVersion) (deps []bump.Dep, keep []store.LatestVersion) {
+	fresh := map[depKey]store.LatestVersion{}
+	for _, o := range old {
+		if time.Since(o.CheckedAt) < chartsFresh {
+			fresh[depKey{kind: o.Kind, name: o.Name, current: o.Current}] = o
+		}
+	}
+	for _, c := range charts {
+		if o, ok := fresh[depKey{kind: bump.KindHelm, name: c.Name, current: c.Version}]; ok {
+			keep = append(keep, o)
+			continue
+		}
+		deps = append(deps, bump.Dep{Kind: bump.KindHelm, Name: c.Name, Current: c.Version})
+	}
+	return deps, keep
+}
+
+// chartRow est la ligne enregistrée pour un chart : sa dernière version, lui-même s'il est
+// à jour, ou, si la vérification a échoué, la réponse précédente tant qu'elle est récente.
+func chartRow(d bump.Dep, v verdict, failed bool, prev map[depKey]store.LatestVersion) (store.LatestVersion, bool) {
+	switch {
+	case v.u != nil:
+		return store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Latest: v.u.Latest}, true
+	case v.up:
+		return store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Latest: d.Current}, true
+	case failed:
+		o, ok := prev[depKey{kind: d.Kind, name: d.Name, current: d.Current}]
+		return o, ok && time.Since(o.CheckedAt) < verifiedGrace
+	}
+	return store.LatestVersion{}, false
+}
+
 // Charts cherche la dernière version de chaque chart Helm qui tourne, qu'il soit écrit dans un dépôt
 // surveillé ou non (un chart sans dépôt connu se cherche sur ArtifactHub). Les résultats récents
 // sont gardés : l'API publique est partagée et les charts changent rarement.
@@ -458,21 +527,7 @@ func (b *Bumper) Charts(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fresh := map[depKey]store.LatestVersion{}
-	for _, o := range old {
-		if time.Since(o.CheckedAt) < chartsFresh {
-			fresh[depKey{kind: o.Kind, name: o.Name, current: o.Current}] = o
-		}
-	}
-	var deps []bump.Dep
-	var keep []store.LatestVersion
-	for _, c := range charts {
-		if o, ok := fresh[depKey{kind: bump.KindHelm, name: c.Name, current: c.Version}]; ok {
-			keep = append(keep, o)
-			continue
-		}
-		deps = append(deps, bump.Dep{Kind: bump.KindHelm, Name: c.Name, Current: c.Version})
-	}
+	deps, keep := staleCharts(charts, old)
 	res, failed, failedKeys := b.lookup(ctx, deps)
 	if stopping(ctx) {
 		return "", nil // arrêt demandé : rien à enregistrer, ce n'est pas une panne
@@ -484,17 +539,8 @@ func (b *Bumper) Charts(ctx context.Context) (string, error) {
 	rows := keep
 	for _, d := range deps {
 		k := depKey{d.Kind, d.Name, d.Registry, d.Current}
-		pk := depKey{kind: d.Kind, name: d.Name, current: d.Current}
-		v := res[k]
-		switch {
-		case v.u != nil:
-			rows = append(rows, store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Latest: v.u.Latest})
-		case v.up:
-			rows = append(rows, store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Latest: d.Current})
-		case failedKeys[k]:
-			if o, ok := prev[pk]; ok && time.Since(o.CheckedAt) < verifiedGrace {
-				rows = append(rows, o)
-			}
+		if row, ok := chartRow(d, res[k], failedKeys[k], prev); ok {
+			rows = append(rows, row)
 		}
 	}
 	if err := b.Store.ReplaceLatestVersions(ctx, scopeCharts, rows); err != nil {

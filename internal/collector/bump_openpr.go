@@ -60,117 +60,159 @@ func (b *Bumper) OpenPR(ctx context.Context, req store.OpenPRRequest) store.Open
 	case cfg.WriteToken == "":
 		return fail("aucun jeton d'écriture GitHub : créez-en un avec « Contents : Read and write » et « Pull requests : Read and write » (réglages, Connecteurs)")
 	}
-	repos, _ := b.repos(ctx)
-	var repo *BumpRepo
-	for i := range repos {
-		if repos[i].Name == req.Repo {
-			repo = &repos[i]
+	job := prJob{gh: &github.Client{Base: cfg.GitHubBase, Token: cfg.WriteToken}, req: req, branch: openPRBranch(req)}
+	repo, err := b.prRepo(ctx, &job)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if err := b.prBump(ctx, &job); err != nil {
+		return fail("%v", err)
+	}
+	// Une PR d'Argonis déjà ouverte pour cette ligne et cette version : on la rend, on n'écrit rien.
+	if res, found, err := job.existing(ctx); err != nil || found {
+		if err != nil {
+			return fail("%v", err)
 		}
+		return res
 	}
-	if repo == nil {
-		return fail("dépôt %q inconnu : il n'est plus surveillé", req.Repo)
+	base, err := job.push(ctx, repo.Branch)
+	if err != nil {
+		return fail("%v", err)
 	}
-	m := githubSlug.FindStringSubmatch(repo.URL)
-	if m == nil {
-		return fail("dépôt %q hors GitHub : Argonis n'ouvre des PR que sur GitHub", req.Repo)
+	title := fmt.Sprintf("Mettre à jour %s %s → %s", req.Name, req.Current, req.Latest)
+	pr, err := job.gh.OpenPR(ctx, job.owner, job.name, job.branch, base, title, openPRBody(req, job.bm))
+	if err != nil {
+		return fail("%v", err)
 	}
-	owner, name := m[1], m[2]
+	return store.OpenPRResult{State: "ok", URL: pr.URL, Number: pr.Number, At: nowUTC(), Message: fmt.Sprintf("PR #%d ouverte, à relire et à fusionner par vous", pr.Number)}
+}
 
-	// La ligne doit encore être telle que le plan la montrait.
+// prJob est une PR à ouvrir : le dépôt GitHub, la ligne à monter et la branche qui la porte.
+type prJob struct {
+	gh                  *github.Client
+	owner, name, branch string
+	req                 store.OpenPRRequest
+	bm                  store.Bump
+}
+
+// prRepo retrouve le dépôt surveillé de la demande ; seul GitHub accueille des PR d'Argonis.
+func (b *Bumper) prRepo(ctx context.Context, job *prJob) (BumpRepo, error) {
+	repos, _ := b.repos(ctx)
+	i := lastIndex(repos, func(r BumpRepo) bool { return r.Name == job.req.Repo })
+	if i < 0 {
+		return BumpRepo{}, fmt.Errorf("dépôt %q inconnu : il n'est plus surveillé", job.req.Repo)
+	}
+	m := githubSlug.FindStringSubmatch(repos[i].URL)
+	if m == nil {
+		return BumpRepo{}, fmt.Errorf("dépôt %q hors GitHub : Argonis n'ouvre des PR que sur GitHub", job.req.Repo)
+	}
+	job.owner, job.name = m[1], m[2]
+	return repos[i], nil
+}
+
+// prBump vérifie que la ligne est encore telle que le plan la montrait, et qu'aucune PR
+// ouverte ne la modifie déjà.
+func (b *Bumper) prBump(ctx context.Context, job *prJob) error {
+	req := job.req
 	bumps, err := b.Store.Bumps(ctx, false)
 	if err != nil {
-		return fail("lecture des versions impossible : %v", err)
+		return fmt.Errorf("lecture des versions impossible : %w", err)
 	}
-	var bm *store.Bump
-	for i := range bumps {
-		x := &bumps[i]
-		if x.Scope == req.Repo && x.File == req.File && x.Name == req.Name && x.Current == req.Current && x.Latest == req.Latest {
-			bm = x
-		}
+	i := lastIndex(bumps, func(x store.Bump) bool {
+		return x.Scope == req.Repo && x.File == req.File && x.Name == req.Name && x.Current == req.Current && x.Latest == req.Latest
+	})
+	if i < 0 {
+		return errors.New("le plan a changé depuis la demande (version ou ligne différente) : rechargez et recommencez")
 	}
-	if bm == nil {
-		return fail("le plan a changé depuis la demande (version ou ligne différente) : rechargez et recommencez")
-	}
+	job.bm = bumps[i]
 	prs, err := b.Store.RepoPRs(ctx)
 	if err != nil {
-		return fail("lecture des PR impossible : %v", err)
+		return fmt.Errorf("lecture des PR impossible : %w", err)
 	}
-	dep := bump.Dep{Kind: bm.Kind, Name: bm.Name, Current: bm.Current, File: bm.File}
+	dep := bump.Dep{Kind: job.bm.Kind, Name: job.bm.Name, Current: job.bm.Current, File: job.bm.File}
 	for _, p := range prs {
 		if p.Scope != req.Repo || p.Merged {
 			continue
 		}
 		for _, c := range p.Changes {
 			if bump.Matches(bump.Change{File: c.File, Old: c.Old, New: c.New, Context: c.Context}, dep) {
-				return fail("une PR modifie déjà cette ligne : #%d (%s)", p.Number, p.URL)
+				return fmt.Errorf("une PR modifie déjà cette ligne : #%d (%s)", p.Number, p.URL)
 			}
 		}
 	}
+	return nil
+}
 
-	gh := &github.Client{Base: cfg.GitHubBase, Token: cfg.WriteToken}
-	branch := openPRBranch(req)
-	// Une PR d'Argonis déjà ouverte pour cette ligne et cette version : on la rend, on n'écrit rien.
-	open, err := gh.PRs(ctx, owner, name)
+// lastIndex : l'index du dernier élément qui convient, -1 sinon.
+func lastIndex[T any](s []T, ok func(T) bool) int {
+	for i := len(s) - 1; i >= 0; i-- {
+		if ok(s[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// existing rend la PR d'Argonis déjà ouverte depuis cette branche, s'il y en a une.
+func (job *prJob) existing(ctx context.Context) (store.OpenPRResult, bool, error) {
+	open, err := job.gh.PRs(ctx, job.owner, job.name)
 	if err != nil {
-		return fail("%v", err)
+		return store.OpenPRResult{}, false, err
 	}
 	for _, p := range open {
-		if !p.Merged && p.Branch == branch {
+		if !p.Merged && p.Branch == job.branch {
 			return store.OpenPRResult{
 				State: "ok", URL: p.URL, Number: p.Number, Existing: true, At: nowUTC(),
 				Message: fmt.Sprintf("la PR #%d existe déjà pour cette ligne et cette version", p.Number),
-			}
+			}, true, nil
 		}
 	}
+	return store.OpenPRResult{}, false, nil
+}
 
-	base := repo.Branch
+// push écrit le changement sur la branche, créée depuis base (par défaut celle du dépôt),
+// et rend la branche de base.
+func (job *prJob) push(ctx context.Context, base string) (string, error) {
+	gh, owner, name, req := job.gh, job.owner, job.name, job.req
+	var err error
 	if base == "" {
 		if base, err = gh.DefaultBranch(ctx, owner, name); err != nil {
-			return fail("%v", err)
+			return "", err
 		}
 	}
 	baseSHA, ok, err := gh.BranchSHA(ctx, owner, name, base)
 	if err != nil {
-		return fail("%v", err)
+		return "", err
 	}
 	if !ok {
-		return fail("branche %q introuvable dans %s/%s", base, owner, name)
+		return "", fmt.Errorf("branche %q introuvable dans %s/%s", base, owner, name)
 	}
 	cur, blob, err := gh.FileAt(ctx, owner, name, req.File, base)
 	if err != nil {
-		return fail("lecture de %s : %v", req.File, err)
+		return "", fmt.Errorf("lecture de %s : %w", req.File, err)
 	}
-	want, err := rewriteOne(cur, *bm)
+	want, err := rewriteOne(cur, job.bm)
 	if err != nil {
-		return fail("%v", err)
+		return "", err
 	}
-
 	// La branche peut exister (échec entre le commit et la PR) : si elle porte déjà exactement le
 	// changement attendu, on ne recommence pas le commit.
-	_, exists, err := gh.BranchSHA(ctx, owner, name, branch)
+	_, exists, err := gh.BranchSHA(ctx, owner, name, job.branch)
 	if err != nil {
-		return fail("%v", err)
+		return "", err
 	}
 	if exists {
-		onBranch, _, err := gh.FileAt(ctx, owner, name, req.File, branch)
+		onBranch, _, err := gh.FileAt(ctx, owner, name, req.File, job.branch)
 		if err != nil || !bytes.Equal(onBranch, want) {
-			return fail("la branche %s existe déjà avec un autre contenu : supprimez-la dans GitHub, puis recommencez", branch)
+			return "", fmt.Errorf("la branche %s existe déjà avec un autre contenu : supprimez-la dans GitHub, puis recommencez", job.branch)
 		}
-	} else {
-		if err := gh.CreateBranch(ctx, owner, name, branch, baseSHA); err != nil {
-			return fail("%v", err)
-		}
-		msg := fmt.Sprintf("Mettre à jour %s %s → %s", req.Name, req.Current, req.Latest)
-		if err := gh.CommitFile(ctx, owner, name, branch, req.File, want, blob, msg); err != nil {
-			return fail("%v", err)
-		}
+		return base, nil
 	}
-	title := fmt.Sprintf("Mettre à jour %s %s → %s", req.Name, req.Current, req.Latest)
-	pr, err := gh.OpenPR(ctx, owner, name, branch, base, title, openPRBody(req, *bm))
-	if err != nil {
-		return fail("%v", err)
+	if err := gh.CreateBranch(ctx, owner, name, job.branch, baseSHA); err != nil {
+		return "", err
 	}
-	return store.OpenPRResult{State: "ok", URL: pr.URL, Number: pr.Number, At: nowUTC(), Message: fmt.Sprintf("PR #%d ouverte, à relire et à fusionner par vous", pr.Number)}
+	msg := fmt.Sprintf("Mettre à jour %s %s → %s", req.Name, req.Current, req.Latest)
+	return base, gh.CommitFile(ctx, owner, name, job.branch, req.File, want, blob, msg)
 }
 
 // rewriteOne remplace la version de la seule ligne repérée, en réutilisant la réécriture de « bump apply ».

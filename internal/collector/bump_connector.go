@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/github"
+
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -36,37 +38,8 @@ func (b *Bumper) TestConnector(ctx context.Context) store.ConnectorTest {
 	gh := b.gh()
 	ok := len(warns) == 0
 	for _, r := range repos {
-		cr := store.ConnectorRepo{Name: r.Name}
-		m := githubSlug.FindStringSubmatch(r.URL)
-		switch {
-		case r.Path != "":
-			if st, err := os.Stat(r.Path); err != nil || !st.IsDir() {
-				cr.Message = "dossier introuvable : " + r.Path
-			} else {
-				cr.OK, cr.Message = true, "dossier local lisible"
-			}
-		case m == nil:
-			cr.OK, cr.Message = true, "dépôt hors GitHub : cloné, sans suivi des PR"
-		default:
-			msg, err := gh.Check(ctx, m[1], m[2])
-			if err != nil {
-				cr.Message = err.Error()
-				break
-			}
-			cr.OK, cr.Message = true, msg
-			if prs, err := gh.PRs(ctx, m[1], m[2]); err != nil {
-				cr.OK, cr.Message = false, "dépôt lisible mais PR illisibles : "+err.Error()
-			} else {
-				n := 0
-				for _, p := range prs {
-					if isRenovate(p) {
-						n++
-					}
-				}
-				res.PRs += n
-				cr.Message += fmt.Sprintf(", %d PR de Renovate", n)
-			}
-		}
+		cr, prs := checkRepo(ctx, gh, r)
+		res.PRs += prs
 		ok = ok && cr.OK
 		res.Repos = append(res.Repos, cr)
 	}
@@ -83,4 +56,40 @@ func (b *Bumper) TestConnector(ctx context.Context) store.ConnectorTest {
 		res.Message += " (aucun jeton : dépôts publics seulement)"
 	}
 	return res
+}
+
+// checkRepo vérifie un dépôt : dossier local lisible, ou dépôt GitHub et ses PR de Renovate
+// (prs, leur nombre).
+func checkRepo(ctx context.Context, gh *github.Client, r BumpRepo) (cr store.ConnectorRepo, prs int) {
+	cr = store.ConnectorRepo{Name: r.Name}
+	m := githubSlug.FindStringSubmatch(r.URL)
+	switch {
+	case r.Path != "":
+		if st, err := os.Stat(r.Path); err != nil || !st.IsDir() {
+			cr.Message = "dossier introuvable : " + r.Path
+		} else {
+			cr.OK, cr.Message = true, "dossier local lisible"
+		}
+		return cr, 0
+	case m == nil:
+		cr.OK, cr.Message = true, "dépôt hors GitHub : cloné, sans suivi des PR"
+		return cr, 0
+	}
+	msg, err := gh.Check(ctx, m[1], m[2])
+	if err != nil {
+		cr.Message = err.Error()
+		return cr, 0
+	}
+	all, err := gh.PRs(ctx, m[1], m[2])
+	if err != nil {
+		cr.Message = "dépôt lisible mais PR illisibles : " + err.Error()
+		return cr, 0
+	}
+	for _, p := range all {
+		if isRenovate(p) {
+			prs++
+		}
+	}
+	cr.OK, cr.Message = true, msg+fmt.Sprintf(", %d PR de Renovate", prs)
+	return cr, prs
 }

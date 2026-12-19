@@ -1,6 +1,7 @@
 //! Les icônes, dessinées au trait dans un carré de 0 à 1 (aucune image à embarquer, nette à
 //! toute échelle) : `paint(painter, icon, rect, couleur)`.
 
+use crate::common::num;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +43,7 @@ pub fn paint(p: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
     let closed = |pts: &[(f32, f32)]| {
         p.add(Shape::closed_line(pts.iter().map(|&(x, y)| pt(x, y)).collect(), stroke));
     };
-    let round = (s * 0.09) as u8;
+    let round = num::u8_of(s * 0.09);
     match icon {
         Icon::Overview => {
             for (x, y) in [(0.12, 0.12), (0.56, 0.12), (0.12, 0.56), (0.56, 0.56)] {
@@ -91,7 +92,7 @@ pub fn paint(p: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
             let n = 20;
             let pts: Vec<Pos2> = (0..=n)
                 .map(|i| {
-                    let a = -0.6 + (i as f32 / n as f32) * 5.0;
+                    let a = -0.6 + (num::f32_of(i) / num::f32_of(n)) * 5.0;
                     c + Vec2::new(a.cos(), a.sin()) * rad
                 })
                 .collect();
@@ -150,13 +151,13 @@ pub fn paint(p: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
         Icon::Link => {
             p.rect_stroke(
                 Rect::from_min_size(pt(0.08, 0.34), Vec2::new(s * 0.46, s * 0.32)),
-                (s * 0.16) as u8,
+                num::u8_of(s * 0.16),
                 stroke,
                 egui::StrokeKind::Inside,
             );
             p.rect_stroke(
                 Rect::from_min_size(pt(0.46, 0.34), Vec2::new(s * 0.46, s * 0.32)),
-                (s * 0.16) as u8,
+                num::u8_of(s * 0.16),
                 stroke,
                 egui::StrokeKind::Inside,
             );

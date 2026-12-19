@@ -10,6 +10,7 @@
 mod pages;
 mod shell;
 
+use crate::common::num;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -461,7 +462,7 @@ impl App {
         let v = self.view(id);
         let Some(conn) = v.conn.clone() else { return };
         let mut q = v.history_q.clone();
-        q.offset = if more { v.history.as_ref().map_or(0, |h| h.events.len() as u32) } else { 0 };
+        q.offset = if more { v.history.as_ref().map_or(0, |h| num::u32_of_len(h.events.len())) } else { 0 };
         v.history_busy = true;
         let id = id.to_owned();
         self.spawn(move || Msg::History(id, more, conn.lock().unwrap().history(&q)));
@@ -913,7 +914,7 @@ impl App {
             ctx.request_screenshot(move |img| {
                 let [w, h] = img.resolution();
                 let raw: Vec<u8> = img.pixels().iter().flat_map(egui::Color32::to_array).collect();
-                if let Some(out) = image::RgbaImage::from_raw(w as u32, h as u32, raw) {
+                if let Some(out) = image::RgbaImage::from_raw(num::u32_of_len(w), num::u32_of_len(h), raw) {
                     let _ = out.save(&path);
                 }
                 done.store(true, Ordering::Relaxed);

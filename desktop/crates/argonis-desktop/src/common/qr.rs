@@ -1,11 +1,13 @@
 //! Lecture du QR code d'appairage : depuis une image (fichier, capture d'écran collée) ou
 //! depuis une image brute de la webcam.
 
+use crate::common::num;
+
 /// Cherche un QR code contenant un lien `argonis://pair` dans une image en niveaux de gris.
 pub fn decode_luma(img: &image::GrayImage) -> Option<String> {
     let mut prepared =
         rqrr::PreparedImage::prepare_from_greyscale(img.width() as usize, img.height() as usize, |x, y| {
-            img.get_pixel(x as u32, y as u32)[0]
+            img.get_pixel(num::u32_of_len(x), num::u32_of_len(y))[0]
         });
     for grid in prepared.detect_grids() {
         if let Ok((_, text)) = grid.decode()
@@ -48,8 +50,9 @@ pub fn from_clipboard() -> Result<String, String> {
         return Ok(t.trim().to_owned());
     }
     let img = cb.get_image().map_err(|_| "le presse-papiers ne contient ni lien argonis://pair ni image".to_owned())?;
-    let rgba = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
-        .ok_or("image du presse-papiers illisible")?;
+    let rgba =
+        image::RgbaImage::from_raw(num::u32_of_len(img.width), num::u32_of_len(img.height), img.bytes.into_owned())
+            .ok_or("image du presse-papiers illisible")?;
     decode_image(&image::DynamicImage::ImageRgba8(rgba))
 }
 

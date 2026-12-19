@@ -1,6 +1,7 @@
 //! La page, ses en-têtes, ses grilles.
 
 use super::{Rect, Sense, Vec2, egui, fx, galley, theme};
+use crate::common::num;
 
 static SHOT_SCROLL: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
 
@@ -28,7 +29,7 @@ pub fn page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
                 ui.set_width(w);
                 ui.add_space(theme::S5);
                 let r = add(ui);
-                ui.add_space(theme::S6 + DOCK_ROOM.load(std::sync::atomic::Ordering::Relaxed) as f32);
+                ui.add_space(theme::S6 + num::f32_of_u32(DOCK_ROOM.load(std::sync::atomic::Ordering::Relaxed)));
                 r
             })
             .inner
@@ -98,8 +99,8 @@ pub fn toolbar<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R 
 
 /// Combien de colonnes de `min_w` au moins tiennent dans `avail`, et leur largeur.
 pub fn grid_fit(avail: f32, min_w: f32, gap: f32, max_cols: usize) -> (usize, f32) {
-    let n = (((avail + gap) / (min_w + gap)).floor() as usize).clamp(1, max_cols.max(1));
-    (n, ((avail - gap * (n - 1) as f32) / n as f32).max(1.0))
+    let n = num::usize_of(((avail + gap) / (min_w + gap)).floor()).clamp(1, max_cols.max(1));
+    (n, ((avail - gap * num::f32_of(n - 1)) / num::f32_of(n)).max(1.0))
 }
 
 /// Une grille responsive : autant de colonnes que la largeur en permet.

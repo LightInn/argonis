@@ -1,5 +1,6 @@
 //! Le panneau d'une faille : résumé, applications concernées, texte de l'avis, références.
 
+use crate::common::num;
 use argonis_client::model::{Finding, Vuln};
 use eframe::egui;
 
@@ -158,7 +159,7 @@ pub fn priority_parts(f: &Finding) -> Vec<atlas::Part> {
             _ => 4.0,
         }
     };
-    let part = |label: &str, value: f64, fill| atlas::Part { label: label.into(), value: value as f32, fill };
+    let part = |label: &str, value: f64, fill| atlas::Part { label: label.into(), value: num::f32_of_f64(value), fill };
     let mut v = vec![part(&format!("CVSS {:.0}", base * 4.0), base * 4.0, theme::severity(&f.severity))];
     if f.kev {
         v.push(part("KEV 30", 30.0, theme::ROSE_SOFT));

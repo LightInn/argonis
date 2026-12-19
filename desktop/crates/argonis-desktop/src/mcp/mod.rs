@@ -492,10 +492,10 @@ impl Hub {
                     q.push(("offset", offset.to_string()));
                 }
                 let mut v = self.read(server, &["api", "v1", "findings"], &q)?;
-                let n = v.get("findings").and_then(Value::as_array).map_or(0, Vec::len) as i64;
+                let n = v.get("findings").and_then(Value::as_array).map_or(0, Vec::len);
                 if let Some(o) = v.as_object_mut() {
                     o.insert("count".into(), json!(n));
-                    if n == limit {
+                    if usize::try_from(limit).is_ok_and(|l| l == n) {
                         o.insert("next_offset".into(), json!(offset + limit));
                     }
                 }
@@ -660,8 +660,8 @@ impl Hub {
                 if until.is_empty()
                     && let Some(d) = int("days")
                 {
-                    let at =
-                        std::time::SystemTime::now() + std::time::Duration::from_secs(d.clamp(1, 3650) as u64 * 86_400);
+                    let at = std::time::SystemTime::now()
+                        + std::time::Duration::from_secs(d.clamp(1, 3650).unsigned_abs() * 86_400);
                     until = argonis_client::model::rfc3339(at);
                 }
                 let body = json!({"target_id": t, "vuln_id": v, "status": st, "note": text("note"), "until": until});

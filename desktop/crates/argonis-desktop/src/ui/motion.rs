@@ -6,6 +6,7 @@
 //! environ 6 %, puis le repos), l'opacité sur `cubic_out`. Les blocs d'une page arrivent les uns
 //! après les autres (`STAGGER`) en fondu.
 
+use crate::common::num;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui::{self, Context, Id};
@@ -55,7 +56,7 @@ pub fn progress(now: f64, t0: f64, secs: f32) -> f32 {
     if secs <= 0.0 {
         return 1.0;
     }
-    (((now - t0) as f32) / secs).clamp(0.0, 1.0)
+    (num::f32_of_f64(now - t0) / secs).clamp(0.0, 1.0)
 }
 
 /// Une valeur qui rejoint `target` en `secs` (survol, barre, chiffre) ; instantanée sans mouvement.
@@ -88,7 +89,7 @@ pub fn enter_progress(ctx: &Context, index: usize) -> f32 {
     }
     let t0 = ctx.data(|d| d.get_temp::<f64>(page_clock(ctx))).unwrap_or(f64::NEG_INFINITY);
     let now = ctx.input(|i| i.time);
-    let t = progress(now, t0 + index as f64 * f64::from(STAGGER), REVEAL);
+    let t = progress(now, t0 + num::f64_of(index) * f64::from(STAGGER), REVEAL);
     if t < 1.0 {
         ctx.request_repaint();
     }
@@ -103,7 +104,7 @@ pub fn cycle(ctx: &Context, secs: f32) -> Option<f32> {
     }
     ctx.request_repaint_after(std::time::Duration::from_millis(33));
     let t = ctx.input(|i| i.time);
-    Some(((t / f64::from(secs)).fract()) as f32)
+    Some(num::f32_of_f64((t / f64::from(secs)).fract()))
 }
 
 #[cfg(test)]
@@ -114,7 +115,7 @@ mod tests {
     fn spring_starts_at_zero_ends_at_one_and_overshoots_a_little() {
         assert_eq!(spring(0.0), 0.0);
         assert_eq!(spring(1.0), 1.0);
-        let peak = (0..=100).map(|i| spring(i as f32 / 100.0)).fold(0.0_f32, f32::max);
+        let peak = (0..=100_u8).map(|i| spring(f32::from(i) / 100.0)).fold(0.0_f32, f32::max);
         assert!(peak > 1.0 && peak < 1.12, "{peak}");
     }
 

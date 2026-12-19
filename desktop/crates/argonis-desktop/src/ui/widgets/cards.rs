@@ -1,6 +1,7 @@
 //! Cartes, pastilles et petits repères.
 
 use super::{Color32, Rect, Sense, Stroke, Style, Type, Vec2, egui, galley, gel, hand, hover_t, motion, stroke, theme};
+use crate::common::num;
 
 /// Une carte : fond `PANEL`, bordure fine, rayon `R_LG`. Prend toute la largeur disponible.
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -15,7 +16,7 @@ pub fn card_with<R>(
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let idx = gel::reserve(ui);
-    let out = egui::Frame::new().inner_margin(egui::Margin::same(pad as i8)).show(ui, |ui| {
+    let out = egui::Frame::new().inner_margin(egui::Margin::same(num::i8_of(pad))).show(ui, |ui| {
         ui.set_width(ui.available_width());
         add(ui)
     });
@@ -42,7 +43,7 @@ pub fn click_card<R>(
 ) -> (egui::Response, R) {
     let id = ui.scope_id().with(("click_card", id_salt));
     let idx = gel::reserve(ui);
-    let inner = egui::Frame::new().inner_margin(egui::Margin::same(theme::CARD_PAD as i8 - 2)).show(ui, |ui| {
+    let inner = egui::Frame::new().inner_margin(egui::Margin::same(num::i8_of(theme::CARD_PAD) - 2)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         add(ui)
     });
@@ -130,7 +131,8 @@ pub fn stat_tile(
             ui.label(theme::T_2XS.rich(caption, theme::SUB));
         });
         let shown =
-            motion::ease(ui.ctx(), ui.scope_id().with(("count", caption)), value as f32, motion::DATA).round() as u32;
+            motion::ease(ui.ctx(), ui.scope_id().with(("count", caption)), num::f32_of_u32(value), motion::DATA)
+                .round();
         ui.label(theme::F_XL.rich(shown.to_string(), if value == 0 { theme::MUTED } else { color }));
         ui.label(theme::T_XS.rich(hint, theme::SUB));
     });

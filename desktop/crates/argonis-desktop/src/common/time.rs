@@ -38,7 +38,9 @@ pub fn parse(s: &str) -> Option<SystemTime> {
 
 /// Jours entiers écoulés depuis `s` (0 si la date est illisible ou dans le futur)
 pub fn days_since(s: &str) -> u32 {
-    parse(s).and_then(|t| SystemTime::now().duration_since(t).ok()).map_or(0, |d| (d.as_secs() / 86_400) as u32)
+    parse(s)
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .map_or(0, |d| u32::try_from(d.as_secs() / 86_400).unwrap_or(u32::MAX))
 }
 
 /// "à l'instant", "il y a 5 min", "il y a 3 h", "il y a 2 j".

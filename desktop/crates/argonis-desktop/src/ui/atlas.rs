@@ -3,6 +3,7 @@
 //! empilée (une part par cause). Elles peignent la forme ; la sélection, le survol et les
 //! libellés passent par-dessus, sans recalculer la scène.
 
+use crate::common::num;
 use eframe::egui::{self, Color32, Rect, Sense, Vec2};
 
 use super::meta::{self, Opts, Shadow, Sq};
@@ -33,7 +34,7 @@ const LABEL_H: f32 = 26.0;
 
 /// La coordonnée d'une case : la lettre de l'île, le numéro de la case (« B03 »).
 pub fn coord(island: usize, tile: usize) -> String {
-    let letter = (b'A' + (island % 26) as u8) as char;
+    let letter = char::from(b'A' + u8::try_from(island % 26).unwrap_or(0));
     format!("{letter}{:02}", tile + 1)
 }
 
@@ -48,11 +49,11 @@ fn layout(islands: &[Island], width: f32) -> (f32, Placed) {
     let (tile, pitch) = grid(islands.iter().map(|i| i.tiles.len()).sum());
     for (i, isl) in islands.iter().enumerate() {
         let n = isl.tiles.len().max(1);
-        let max_cols = (((width + pitch - tile) / pitch).floor() as usize).max(1);
-        let cols = ((n as f32 * 1.6).sqrt().ceil() as usize).clamp(1, max_cols).max(n.min(3).min(max_cols));
+        let max_cols = num::usize_of(((width + pitch - tile) / pitch).floor()).max(1);
+        let cols = num::usize_of((num::f32_of(n) * 1.6).sqrt().ceil()).clamp(1, max_cols).max(n.min(3).min(max_cols));
         let rows = n.div_ceil(cols);
-        let w = cols as f32 * pitch - (pitch - tile);
-        let h = LABEL_H + rows as f32 * pitch - (pitch - tile);
+        let w = num::f32_of(cols) * pitch - (pitch - tile);
+        let h = LABEL_H + num::f32_of(rows) * pitch - (pitch - tile);
         if x > 0.0 && x + w > width {
             x = 0.0;
             y += row_h + ISLAND_GAP;
@@ -60,7 +61,7 @@ fn layout(islands: &[Island], width: f32) -> (f32, Placed) {
         }
         titles.push((i, egui::pos2(x, y)));
         for (t, _) in isl.tiles.iter().enumerate() {
-            let (cx, cy) = ((t % cols) as f32, (t / cols) as f32);
+            let (cx, cy) = (num::f32_of(t % cols), num::f32_of(t / cols));
             out.push((
                 i,
                 t,
@@ -78,7 +79,8 @@ pub fn island_map(ui: &mut egui::Ui, islands: &[Island], selected: Option<(usize
     let width = ui.available_width();
     let (h, (tiles, titles)) = layout(islands, width);
     let (area, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
-    let squares: Vec<Sq> = tiles.iter().map(|(i, t, r)| Sq::new(*r, islands[*i].tiles[*t].fill, *i as u32)).collect();
+    let squares: Vec<Sq> =
+        tiles.iter().map(|(i, t, r)| Sq::new(*r, islands[*i].tiles[*t].fill, num::u32_of_len(*i))).collect();
     let gap = {
         let total = islands.iter().map(|i| i.tiles.len()).sum();
         let (t, p) = grid(total);
@@ -148,9 +150,9 @@ pub fn strip(ui: &mut egui::Ui, bars: &[Bar], height: f32, selected: Option<usiz
     if bars.is_empty() {
         return None;
     }
-    let groups = bars.windows(2).filter(|w| w[0].group != w[1].group).count() as f32;
+    let groups = bars.windows(2).filter(|w| w[0].group != w[1].group).count();
     let (col, gap, ggap) = (8.0f32, 2.0f32, 14.0f32);
-    let need = bars.len() as f32 * (col + gap) + groups * (ggap - gap);
+    let need = num::f32_of(bars.len()) * (col + gap) + num::f32_of(groups) * (ggap - gap);
     let s = (width / need).min(2.0);
     let (col, gap, ggap) = ((col * s).max(2.0), (gap * s).max(1.0), (ggap * s).max(6.0));
     let mut x = 0.0f32;
@@ -254,17 +256,21 @@ pub fn frieze(ui: &mut egui::Ui, days: &[Day], selected: Option<usize>, first: &
     if days.is_empty() {
         return None;
     }
-    let slot = width / days.len() as f32;
+    let slot = width / num::f32_of(days.len());
     let col = (slot * 0.58).clamp(4.0, 20.0).round();
-    let top = days.iter().map(|d| d.resolved.max(d.new)).max().unwrap_or(0).max(1) as f32;
+    let top = days.iter().map(|d| d.resolved.max(d.new)).max().unwrap_or(0).max(1);
     let mut squares = Vec::new();
     let mut xs = Vec::with_capacity(days.len());
     for (i, d) in days.iter().enumerate() {
-        let x = (i as f32 * slot + (slot - col) / 2.0).round();
+        let x = (num::f32_of(i) * slot + (slot - col) / 2.0).round();
         xs.push(x);
-        let hr = if d.resolved > 0 { (up * d.resolved as f32 / top).round().max(6.0) } else { 0.0 };
-        let hn = if d.new > 0 { (down * d.new as f32 / top).round().max(6.0) } else { 0.0 };
-        let g = i as u32;
+        let hr = if d.resolved > 0 {
+            (up * num::f32_of_u32(d.resolved) / num::f32_of_u32(top)).round().max(6.0)
+        } else {
+            0.0
+        };
+        let hn = if d.new > 0 { (down * num::f32_of_u32(d.new) / num::f32_of_u32(top)).round().max(6.0) } else { 0.0 };
+        let g = num::u32_of_len(i);
         if hr > 0.0 {
             squares.push(Sq::new(Rect::from_min_size(egui::pos2(x, up - hr), Vec2::new(col, hr)), theme::GREEN, g));
         }
@@ -282,7 +288,7 @@ pub fn frieze(ui: &mut egui::Ui, days: &[Day], selected: Option<usize>, first: &
     let mut clicked = None;
     for (i, d) in days.iter().enumerate() {
         let hit = Rect::from_min_size(
-            egui::pos2(area.left() + i as f32 * slot, area.top()),
+            egui::pos2(area.left() + num::f32_of(i) * slot, area.top()),
             Vec2::new(slot.ceil(), up + down + 8.0),
         );
         let resp = ui.interact(hit, ui.scope_id().with(("day", i)), Sense::click());

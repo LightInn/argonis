@@ -3,6 +3,7 @@
 //! de commandes (Ctrl+K) et les toasts. Pas de barre latérale : tout passe par les onglets, la
 //! palette et le clavier.
 
+use crate::common::num;
 use argonis_client::model::DeviceStatus;
 use eframe::egui::{self, Color32, Vec2};
 
@@ -102,12 +103,12 @@ fn dock(app: &mut App, ctx: &egui::Context) {
     };
     let widths: Vec<f32> = TABS.iter().map(|(_, l)| item_w(l)).collect();
     let (pad, h, tool) = (8.0, 60.0, 44.0);
-    let total = pad * 2.0 + widths.iter().sum::<f32>() + 2.0 * TABS.len() as f32 + 13.0 + tool * 2.0 + 2.0;
+    let total = pad * 2.0 + widths.iter().sum::<f32>() + 2.0 * num::f32_of(TABS.len()) + 13.0 + tool * 2.0 + 2.0;
     let rect = egui::Rect::from_min_size(
         egui::pos2((screen.center().x - total / 2.0).round(), screen.bottom() - 24.0 - h),
         Vec2::new(total, h),
     );
-    w::DOCK_ROOM.store((h + 24.0) as u32, std::sync::atomic::Ordering::Relaxed);
+    w::DOCK_ROOM.store(num::u32_of(h + 24.0), std::sync::atomic::Ordering::Relaxed);
     let mut go: Option<Page> = None;
     let mut open_palette = false;
     egui::Area::new(egui::Id::unique("dock")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
@@ -135,7 +136,7 @@ fn dock(app: &mut App, ctx: &egui::Context) {
             if on {
                 p.rect_filled(cell, theme::r(14), theme::DOCK_ON);
             } else if t > 0.01 {
-                p.rect_filled(cell, theme::r(14), Color32::from_white_alpha((t * 14.0) as u8));
+                p.rect_filled(cell, theme::r(14), Color32::from_white_alpha(num::u8_of(t * 14.0)));
             }
             let ink = if on {
                 theme::BG
@@ -177,7 +178,7 @@ fn dock(app: &mut App, ctx: &egui::Context) {
             if on {
                 p.rect_filled(cell, theme::r(14), theme::DOCK_ON);
             } else if t > 0.01 {
-                p.rect_filled(cell, theme::r(14), Color32::from_white_alpha((t * 14.0) as u8));
+                p.rect_filled(cell, theme::r(14), Color32::from_white_alpha(num::u8_of(t * 14.0)));
             }
             let ink = if on { theme::BG } else { theme::lerp(theme::SUB2, theme::TEXT, t) };
             icons::paint(&p, icon, egui::Rect::from_center_size(cell.center(), Vec2::splat(14.0)), ink);
@@ -678,10 +679,10 @@ fn window_buttons(ui: &mut egui::Ui, bar: egui::Rect) -> f32 {
         ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
     let kinds = ["min", "max", "close"];
     let gap = 2.0;
-    let total = kinds.len() as f32 * WIN_BTN + (kinds.len() as f32 - 1.0) * gap;
+    let total = num::f32_of(kinds.len()) * WIN_BTN + (num::f32_of(kinds.len()) - 1.0) * gap;
     for (i, what) in kinds.iter().enumerate() {
         let rect = egui::Rect::from_center_size(
-            egui::pos2(bar.right() - total + 4.0 + i as f32 * (WIN_BTN + gap), bar.center().y),
+            egui::pos2(bar.right() - total + 4.0 + num::f32_of(i) * (WIN_BTN + gap), bar.center().y),
             Vec2::splat(WIN_BTN),
         );
         let resp = ui.interact(rect, ui.scope_id().with(("win", *what)), egui::Sense::click());
@@ -996,7 +997,7 @@ fn palette(app: &mut App, ctx: &egui::Context) {
                 .stroke(w::stroke(theme::CONTROL_BORDER))
                 .corner_radius(theme::r(theme::R_LG))
                 .shadow(theme::SHADOW_LG)
-                .inner_margin(egui::Margin::same(theme::S2 as i8))
+                .inner_margin(egui::Margin::same(num::i8_of(theme::S2)))
                 .show(ui, |ui| {
                     ui.set_width(width);
                     let resp =

@@ -3,6 +3,7 @@
 //! propre que si son dernier passage est complet, récent et sans contrôle impossible. Valider une
 //! référence est un geste d'humain : la liste de ce qu'elle contient est sous les yeux.
 
+use crate::common::num;
 use std::time::SystemTime;
 
 use argonis_client::model::{IntrusionNode, IntrusionReport, IntrusionSignal};
@@ -176,10 +177,10 @@ fn node_card(ui: &mut egui::Ui, n: &IntrusionNode, now: SystemTime, act: &mut Op
                 format!(
                     "Dernier passage {} · {:.0} s · {} fichiers · {} Mo lus · {:.1} s de CPU",
                     time::ago(&r.at),
-                    r.duration_ms as f64 / 1000.0,
+                    num::f64_of_u64(r.duration_ms) / 1000.0,
                     r.files,
                     r.bytes >> 20,
-                    r.cpu_ms as f64 / 1000.0
+                    num::f64_of_u64(r.cpu_ms) / 1000.0
                 ),
                 theme::SUB,
             ));

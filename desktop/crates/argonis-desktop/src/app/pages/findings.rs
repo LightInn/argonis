@@ -3,6 +3,7 @@
 //! exécuté, outil de build…) et les constats écartés ont chacun leur filtre. Ce qu'il y a à faire
 //! est sur la vue d'ensemble ; ici, on cherche et on lit.
 
+use crate::common::num;
 use argonis_client::model::{Finding, FindingFilter, SEVERITIES};
 use eframe::egui::{self, Sense};
 
@@ -53,10 +54,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
     }
     let margin = if ui.available_width() < 700.0 { theme::S3 } else { theme::GUTTER };
-    egui::Frame::new().inner_margin(egui::Margin::symmetric(margin as i8, theme::S4 as i8)).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = theme::S2;
-        list(app, ui, &id);
-    });
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(num::i8_of(margin), num::i8_of(theme::S4))).show(
+        ui,
+        |ui| {
+            ui.spacing_mut().item_spacing.y = theme::S2;
+            list(app, ui, &id);
+        },
+    );
 }
 
 fn list(app: &mut App, ui: &mut egui::Ui, id: &str) {

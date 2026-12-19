@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn une_forme_seule_reste_un_rectangle_exact() {
-        let mut img = render(Vec2::new(60.0, 60.0), &[sq(10.0, 10.0, 30.0, 20.0, Color32::RED)], &Opts::default(), 1.0);
+        let img = render(Vec2::new(60.0, 60.0), &[sq(10.0, 10.0, 30.0, 20.0, Color32::RED)], &Opts::default(), 1.0);
         for y in 0..60 {
             for x in 0..60 {
                 let inside = (10..40).contains(&x) && (10..30).contains(&y);
@@ -536,7 +536,7 @@ mod tests {
     #[test]
     fn deux_formes_proches_se_rejoignent_par_un_pont_trame() {
         let o = Opts { k: 24.0, ..Default::default() };
-        let mut img = render(
+        let img = render(
             Vec2::new(100.0, 40.0),
             &[sq(10.0, 10.0, 30.0, 20.0, Color32::RED), sq(48.0, 10.0, 30.0, 20.0, Color32::RED)],
             &o,
@@ -553,7 +553,7 @@ mod tests {
     #[test]
     fn deux_formes_lointaines_ne_fusionnent_pas() {
         let o = Opts { k: 12.0, ..Default::default() };
-        let mut img = render(
+        let img = render(
             Vec2::new(120.0, 40.0),
             &[sq(10.0, 10.0, 30.0, 20.0, Color32::RED), sq(70.0, 10.0, 30.0, 20.0, Color32::RED)],
             &o,
@@ -565,7 +565,7 @@ mod tests {
     #[test]
     fn le_passage_de_couleur_reste_pres_de_la_jonction() {
         let o = Opts { k: 20.0, blend: 8.0, shadow: None };
-        let mut img = render(
+        let img = render(
             Vec2::new(100.0, 40.0),
             &[sq(10.0, 10.0, 40.0, 20.0, Color32::RED), sq(50.0, 10.0, 40.0, 20.0, Color32::BLUE)],
             &o,

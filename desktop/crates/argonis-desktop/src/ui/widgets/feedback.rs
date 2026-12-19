@@ -1,6 +1,7 @@
 //! Toasts et confirmation en place.
 
 use super::{ButtonKind, Color32, Icon, Sense, Vec2, button, egui, motion, stroke, theme};
+use crate::common::num;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastKind {
@@ -48,7 +49,7 @@ pub fn toasts(ctx: &egui::Context, list: &mut Vec<Toast>) {
     }
     list.retain(|t| {
         let hold = if t.kind == ToastKind::Error { 8.0 } else { 3.2 };
-        ((now - t.born.unwrap_or(now)) as f32) < IN + hold + OUT
+        num::f32_of_f64(now - t.born.unwrap_or(now)) < IN + hold + OUT
     });
     if list.is_empty() {
         return;
@@ -60,7 +61,7 @@ pub fn toasts(ctx: &egui::Context, list: &mut Vec<Toast>) {
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = theme::S2;
             for (i, t) in list.iter().enumerate().rev() {
-                let age = (now - t.born.unwrap_or(now)) as f32;
+                let age = num::f32_of_f64(now - t.born.unwrap_or(now));
                 let hold = if t.kind == ToastKind::Error { 8.0 } else { 3.2 };
                 let still = !motion::enabled();
                 let k = if still || (IN..IN + hold).contains(&age) {

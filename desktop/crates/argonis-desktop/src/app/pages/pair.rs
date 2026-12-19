@@ -1,5 +1,6 @@
 //! Appairer un serveur : récupérer le QR code (capture, image ou lien), nommer ce poste.
 
+use crate::common::num;
 use eframe::egui;
 
 use crate::app::App;
@@ -117,8 +118,10 @@ pub fn identicon(p: &egui::Painter, rect: egui::Rect, hex: &str) {
             let bit = (bytes[(y * 4 + x) / 8 + 1] >> ((y * 4 + x) % 8)) & 1;
             if bit == 1 {
                 for xx in [x, 7 - x] {
-                    let r =
-                        egui::Rect::from_min_size(rect.min + egui::vec2(xx as f32 * c, y as f32 * c), egui::vec2(c, c));
+                    let r = egui::Rect::from_min_size(
+                        rect.min + egui::vec2(num::f32_of(xx) * c, num::f32_of(y) * c),
+                        egui::vec2(c, c),
+                    );
                     p.rect_filled(r, 0.0, ink);
                 }
             }

@@ -5,6 +5,7 @@
 //! posé (une carte, un champ de texte), on réserve sa place avant le contenu (`reserve`) et on
 //! la remplit après (`surface_at`), comme le fait `egui::Frame`.
 
+use crate::common::num;
 use eframe::egui::{self, Color32, Rect, Shape, Stroke, StrokeKind, layers::ShapeIdx};
 
 use super::theme;
@@ -23,11 +24,11 @@ pub enum Style {
 /// À appeler en premier à chaque image : pose le fond de la fenêtre.
 pub fn begin_frame(ui: &egui::Ui, window_radius: f32) {
     let screen = ui.ctx().content_rect();
-    ui.painter().rect_filled(screen, theme::r(window_radius as u8), theme::BG);
+    ui.painter().rect_filled(screen, theme::r(num::u8_of(window_radius)), theme::BG);
 }
 
 fn shape(rect: Rect, style: Style, radius: f32, color: Color32, hover: f32) -> Shape {
-    let radius = theme::r(radius.clamp(0.0, f32::from(theme::R_LG)) as u8);
+    let radius = theme::r(num::u8_of(radius.clamp(0.0, f32::from(theme::R_LG))));
     let stroke = match style {
         Style::Raised => Stroke::new(1.0, theme::lerp(theme::BORDER, theme::BORDER_HI, hover)),
         Style::Inset => Stroke::new(1.0, theme::lerp(theme::BORDER, theme::CONTROL_BORDER, hover)),

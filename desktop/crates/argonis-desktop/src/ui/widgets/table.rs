@@ -3,6 +3,7 @@
 //! toutes les autres.
 
 use super::{Color32, Icon, Rect, Sense, Type, Vec2, egui, galley, gel, hand, hover_t, motion, theme};
+use crate::common::num;
 
 /// Une colonne d'un `table`
 #[derive(Clone, Copy, Debug)]
@@ -59,7 +60,7 @@ pub fn table_layout(left: f32, width: f32, cols: &[Col]) -> Vec<Option<egui::Ran
     let need = |shown: &[bool]| {
         let n = shown.iter().filter(|s| **s).count();
         cols.iter().zip(shown).filter(|(_, s)| **s).map(|(c, _)| c.min).sum::<f32>()
-            + COL_GAP * n.saturating_sub(1) as f32
+            + COL_GAP * num::f32_of(n.saturating_sub(1))
     };
     while need(&shown) > inner {
         let drop = cols
@@ -74,7 +75,7 @@ pub fn table_layout(left: f32, width: f32, cols: &[Col]) -> Vec<Option<egui::Ran
         }
     }
     let n = shown.iter().filter(|s| **s).count();
-    let room = inner - COL_GAP * n.saturating_sub(1) as f32;
+    let room = inner - COL_GAP * num::f32_of(n.saturating_sub(1));
     let min: f32 = cols.iter().zip(&shown).filter(|(_, s)| **s).map(|(c, _)| c.min).sum();
     let squeeze = if room < min { (room / min.max(1.0)).max(0.0) } else { 1.0 };
     let mut widths: Vec<f32> = cols.iter().map(|c| c.min * squeeze).collect();

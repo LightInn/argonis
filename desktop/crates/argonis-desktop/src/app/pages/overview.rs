@@ -9,6 +9,7 @@
 //! En haut : la carte (une île par projet, une case par cible, de la couleur de ce qu'il y a à y
 //! faire) et une phrase qui résume ; puis les actions « Maintenant », puis les autres par projet.
 
+use crate::common::num;
 use std::collections::HashMap;
 
 use argonis_client::model::{Action, FindingFilter, Plan, Summary, Target};
@@ -427,8 +428,8 @@ fn action_card(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + 
             // La jauge : la part des failles de ces cibles que le geste fait disparaître
             ui.scope(|ui| {
                 ui.set_max_width(ui.available_width().min(360.0));
-                let part = atlas::Part { label: String::new(), value: a.fixes as f32, fill: accent };
-                atlas::stack(ui, &[part], a.before.max(a.fixes) as f32, 6.0);
+                let part = atlas::Part { label: String::new(), value: num::f32_of_u32(a.fixes), fill: accent };
+                atlas::stack(ui, &[part], num::f32_of_u32(a.before.max(a.fixes)), 6.0);
             });
             if !a.steps.is_empty() {
                 ui.scope(|ui| {

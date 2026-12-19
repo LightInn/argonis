@@ -13,6 +13,7 @@
 //!
 //! Polices : Geist et Geist Mono, SIL Open Font License, dans `assets/fonts`.
 
+use crate::common::num;
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Rect, RichText, Stroke, Vec2};
 
 // ---- Échelle d'espacement
@@ -300,7 +301,7 @@ pub fn semibold_font(size: f32) -> FontId {
 
 pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
-    let m = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    let m = |x: u8, y: u8| num::u8_of((f32::from(x) + (f32::from(y) - f32::from(x)) * t).round());
     Color32::from_rgba_unmultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), m(a.a(), b.a()))
 }
 
@@ -437,8 +438,8 @@ pub fn apply(ctx: &egui::Context) {
         style.spacing.item_spacing = egui::vec2(S2, S2);
         style.spacing.button_padding = egui::vec2(14.0, 6.0);
         style.spacing.interact_size = egui::vec2(40.0, CONTROL_H);
-        style.spacing.menu_margin = egui::Margin::same(S3 as i8);
-        style.spacing.window_margin = egui::Margin::same(S3 as i8);
+        style.spacing.menu_margin = egui::Margin::same(num::i8_of(S3));
+        style.spacing.window_margin = egui::Margin::same(num::i8_of(S3));
         style.spacing.icon_width = 18.0;
         style.spacing.icon_width_inner = 10.0;
         style.spacing.icon_spacing = S2;

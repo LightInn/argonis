@@ -35,6 +35,34 @@ type readCache struct {
 	genMu    sync.Mutex
 	genAt    time.Time
 	genValue int64
+
+	release   func()      // rend la mémoire libre au système (ReleaseAfterBuild)
+	releasing atomic.Bool // un rendu est déjà programmé
+}
+
+// releaseDelay : un recalcul est suivi des vues qu'il sert (vue d'ensemble, plan d'action,
+// pages) ; la mémoire est rendue une fois ces déchets-là produits aussi.
+const releaseDelay = 3 * time.Second
+
+// ReleaseAfterBuild fait appeler release (en général debug.FreeOSMemory) peu après chaque
+// recalcul de l'instantané. Un recalcul jette plusieurs dizaines de Mo que le runtime garde
+// sinon tant que sa limite est loin : rares (quelques fois par heure), les rendre coûte un
+// ramasse-miettes de quelques millisecondes et garde le dashboard au plus près de ses données.
+func (s *Store) ReleaseAfterBuild(release func()) {
+	if s.cache != nil {
+		s.cache.release = release
+	}
+}
+
+// releaseSoon programme un rendu de mémoire, un seul à la fois.
+func (c *readCache) releaseSoon() {
+	if c.release == nil || !c.releasing.CompareAndSwap(false, true) {
+		return
+	}
+	time.AfterFunc(releaseDelay, func() {
+		c.releasing.Store(false)
+		c.release()
+	})
 }
 
 // minRebuildGap est le délai minimal entre deux recalculs en arrière-plan : pendant une analyse,
@@ -68,8 +96,20 @@ func (s *Store) InvalidateReadCache() {
 
 // Warm calcule l'instantané tout de suite (au démarrage), pour que la première page n'attende pas.
 func (s *Store) Warm(ctx context.Context) error {
-	_, err := s.snap(ctx)
-	return err
+	if _, err := s.snap(ctx); err != nil {
+		return err
+	}
+	s.warmViews(ctx)
+	return nil
+}
+
+// warmViews calcule d'avance ce que la vue d'ensemble demande à chaque nouvel instantané
+// (synthèse, plan d'action, risques) : gardé avec l'instantané, le premier visiteur ne
+// l'attend plus. Une erreur ici se retrouvera à la lecture : elle n'est pas remontée.
+func (s *Store) warmViews(ctx context.Context) {
+	_, _ = s.Overview(ctx)
+	_, _ = s.Actions(ctx, "", "")
+	_, _ = s.Risks(ctx)
 }
 
 func (c *readCache) generation(ctx context.Context, s *Store) (int64, error) {
@@ -148,6 +188,7 @@ func (s *Store) rebuild(ctx context.Context, gen int64) (*snapshot, error) {
 	c.cur.Store(sn)
 	c.lastDur.Store(int64(time.Since(t0)))
 	c.lastBuild.Store(time.Now().UnixNano())
+	c.releaseSoon()
 	return sn, nil
 }
 
@@ -179,7 +220,9 @@ func (s *Store) rebuildNow(ctx context.Context) {
 		defer c.bgActive.Store(false)
 		g, err := s.DataGeneration(ctx)
 		if err == nil {
-			_, _ = s.rebuild(ctx, g)
+			if _, err = s.rebuild(ctx, g); err == nil {
+				s.warmViews(ctx)
+			}
 		}
 	}()
 }

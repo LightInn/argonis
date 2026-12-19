@@ -88,6 +88,15 @@ type pkgAgg struct {
 	linked   []string
 	dep      string // direct l'emporte sur indirect, qui l'emporte sur system
 	via      []string
+	view     *FindingPackage // partie commune des constats de ce paquet, faite au premier
+}
+
+// findingPackage : la partie commune des constats du paquet k (une fois par paquet et source).
+func (a *pkgAgg) findingPackage(k PkgKey) *FindingPackage {
+	if a.view == nil {
+		a.view = &FindingPackage{Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs, Dep: a.dep, Via: a.via}
+	}
+	return a.view
 }
 
 func depRank(d string) int {
@@ -120,6 +129,18 @@ type vulnRow struct {
 	epssKnown                      bool
 	otherPlatform                  *bool
 	impact                         string
+	view                           *FindingVuln // partie commune des constats de la faille, faite au premier
+}
+
+// findingVuln : la partie commune des constats de la faille (une fois par faille).
+func (v *vulnRow) findingVuln() *FindingVuln {
+	if v.view == nil {
+		v.view = &FindingVuln{
+			VulnID: v.id, CVEs: v.cves, Summary: v.summary, Severity: v.severity, Score: v.score,
+			KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown, Published: v.published, Impact: v.impact,
+		}
+	}
+	return v.view
 }
 
 type targetSetting struct{ criticality, origin, role, outage string }
@@ -444,6 +465,11 @@ func (as *assembly) target(t *targetRow) {
 	stopped := t.Kind == KindContainer && relevance.Stopped(t.State)
 	kernel := t.Kind == KindHost && len(t.kernelPkgs) > 0
 	tTriage := as.in.triage[t.ID]
+	ft := &FindingTarget{
+		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
+		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
+		Image: t.Image, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy, rebootPending: t.rebootRequired,
+	}
 	for k, a := range as.in.bySource[t.Source] {
 		for _, pv := range as.in.pvs[k] {
 			v := as.in.vulns[pv.vuln]
@@ -451,13 +477,8 @@ func (as *assembly) target(t *targetRow) {
 				continue
 			}
 			f := Finding{
-				TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
-				Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
-				VulnID: v.id, CVEs: v.cves, Summary: v.summary, Severity: v.severity, Score: v.score, Fixed: pv.fixed,
-				FirstSeen: pv.firstSeen, KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown,
-				Exposed: t.exposedFlag, Criticality: crit, Status: StatusOpen, Published: v.published, Origin: t.Origin,
-				Impact: v.impact, Kind: t.Kind, Role: role, Outage: set.outage, Dep: a.dep, Via: a.via,
-				Image: t.Image, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy, rebootPending: t.rebootRequired,
+				FindingTarget: ft, FindingVuln: v.findingVuln(), FindingPackage: a.findingPackage(k),
+				Fixed: pv.fixed, FirstSeen: pv.firstSeen, Status: StatusOpen,
 			}
 			if tr, ok := tTriage[v.id]; ok {
 				f.Status, f.Note, f.Until = tr.status, tr.note, tr.until
@@ -496,31 +517,47 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 // s'arrêtent là, sans toucher aux chaînes. Les noms sont remplacés par leur rang
 // alphabétique, tassé dans deux autres entiers : le tri ne compare plus que des nombres.
 func sortFindings(all []Finding) {
-	tnames, pnames, tids, versions, vids := ranker{}, ranker{}, ranker{}, ranker{}, ranker{}
-	for i := range all {
-		f := &all[i]
-		tnames.add(f.TargetName)
-		pnames.add(f.Package)
-		tids.add(f.TargetID)
-		versions.add(f.Version)
-		vids.add(f.VulnID)
-	}
-	for _, r := range []ranker{tnames, pnames, tids, versions, vids} {
-		r.rank()
-	}
+	rankParts(all)
 	order := make([]sortEntry, len(all))
 	for i := range all {
 		f := &all[i]
 		order[i] = sortEntry{
 			sortKey(f),
-			tnames[f.TargetName]<<42 | pnames[f.Package]<<21 | tids[f.TargetID],
-			versions[f.Version]<<21 | vids[f.VulnID], int32(i),
+			f.FindingTarget.rankName<<42 | f.FindingPackage.rankName<<21 | f.rankID,
+			f.rankVersion<<21 | f.rank, int32(i),
 		}
 	}
 	slices.SortFunc(order, func(a, b sortEntry) int {
 		return cmp.Or(cmp.Compare(a.k1, b.k1), cmp.Compare(a.k2, b.k2), cmp.Compare(a.k3, b.k3))
 	})
 	permute(all, order)
+}
+
+// rankParts range dans chaque partie partagée le rang alphabétique de ses noms. Une cible,
+// une faille ou un paquet se classe une fois, quel que soit son nombre de constats : le tri
+// ne hache plus aucune chaîne par constat.
+func rankParts(all []Finding) {
+	ts, vs, ps := map[*FindingTarget]bool{}, map[*FindingVuln]bool{}, map[*FindingPackage]bool{}
+	for i := range all {
+		ts[all[i].FindingTarget], vs[all[i].FindingVuln], ps[all[i].FindingPackage] = true, true, true
+	}
+	rankBy(ts, func(t *FindingTarget) string { return t.TargetName }, func(t *FindingTarget, r uint64) { t.rankName = r })
+	rankBy(ts, func(t *FindingTarget) string { return t.TargetID }, func(t *FindingTarget, r uint64) { t.rankID = r })
+	rankBy(vs, func(v *FindingVuln) string { return v.VulnID }, func(v *FindingVuln, r uint64) { v.rank = r })
+	rankBy(ps, func(p *FindingPackage) string { return p.Package }, func(p *FindingPackage, r uint64) { p.rankName = r })
+	rankBy(ps, func(p *FindingPackage) string { return p.Version }, func(p *FindingPackage, r uint64) { p.rankVersion = r })
+}
+
+// rankBy donne à chaque partie le rang de key(partie) parmi les valeurs distinctes.
+func rankBy[P comparable](parts map[P]bool, key func(P) string, set func(P, uint64)) {
+	r := make(ranker, len(parts))
+	for p := range parts {
+		r.add(key(p))
+	}
+	r.rank()
+	for p := range parts {
+		set(p, r[key(p)])
+	}
 }
 
 type sortEntry struct {
@@ -812,26 +849,38 @@ func (sn *snapshot) each(f FindingFilter, fn func(*Finding)) {
 // l'appelant peut la trier ou la tronquer. Les tranches internes des constats
 // (Locations, CVEs, Reasons) sont partagées et ne doivent pas être modifiées.
 func (sn *snapshot) filter(f FindingFilter) []Finding {
+	var out []Finding
+	sn.selectInto(f, func(x *Finding) int { out = append(out, *x); return len(out) })
+	return out
+}
+
+// refs : comme filter, sans copie.
+func (sn *snapshot) refs(f FindingFilter) []*Finding {
+	var out []*Finding
+	sn.selectInto(f, func(x *Finding) int { out = append(out, x); return len(out) })
+	return out
+}
+
+// select_ passe à keep les constats retenus (décalage et limite appliqués) ; keep renvoie le
+// nombre de constats gardés jusque-là.
+func (sn *snapshot) selectInto(f FindingFilter, keep func(*Finding) int) {
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 500
 	}
 	match := sn.matcher(f)
-	var out []Finding
 	skip := max(f.Offset, 0)
-	visit := func(i int) bool {
+	sn.walk(f, func(i int) bool {
 		x := &sn.findings[i]
-		if match(x) {
-			if skip > 0 {
-				skip--
-				return true
-			}
-			out = append(out, *x)
+		if !match(x) {
+			return true
 		}
-		return len(out) < limit
-	}
-	sn.walk(f, visit)
-	return out
+		if skip > 0 {
+			skip--
+			return true
+		}
+		return keep(x) < limit
+	})
 }
 
 // walk passe à visit les index des constats candidats (ceux de la cible, de la faille, ou
@@ -901,7 +950,7 @@ func (sn *snapshot) overviewOf() Overview {
 func (sn *snapshot) computeOverview() Overview {
 	acc := overviewAcc{
 		o:   Overview{Targets: slices.Clone(sn.targets), Feeds: sn.feeds},
-		per: map[[2]string]*pairState{},
+		per: make(map[pairKey]int32, len(sn.findings)),
 	}
 	now := time.Now()
 	for i := range sn.findings {
@@ -912,14 +961,22 @@ func (sn *snapshot) computeOverview() Overview {
 
 // pairState : une faille sur une cible, tous paquets confondus.
 type pairState struct {
+	target     string
 	sev, level string
 	fixable    bool
 }
 
+// pairKey : le couple (cible, faille) par ses parties partagées, une seule par cible et par
+// faille dans un instantané : comparer deux pointeurs coûte moins que hacher deux chaînes.
+type pairKey struct {
+	t *FindingTarget
+	v *FindingVuln
+}
+
 type overviewAcc struct {
-	o     Overview
-	per   map[[2]string]*pairState
-	order [][2]string // ordre d'apparition des couples (cible, faille)
+	o      Overview
+	per    map[pairKey]int32 // couple → index dans states
+	states []pairState       // dans l'ordre d'apparition des couples
 }
 
 func (acc *overviewAcc) add(f *Finding, now time.Time) {
@@ -939,13 +996,14 @@ func (acc *overviewAcc) add(f *Finding, now time.Time) {
 	}
 	// Une faille présente sur plusieurs paquets d'une cible compte une fois, pertinente
 	// dès qu'un seul de ces paquets l'est, corrigeable dès qu'un correctif existe pour l'un.
-	k := [2]string{f.TargetID, f.VulnID}
-	st := acc.per[k]
-	if st == nil {
-		acc.per[k] = &pairState{f.Severity, f.Relevance, f.Fixed != ""}
-		acc.order = append(acc.order, k)
+	k := pairKey{f.FindingTarget, f.FindingVuln}
+	i, seen := acc.per[k]
+	if !seen {
+		acc.per[k] = int32(len(acc.states)) //nolint:gosec // G115 : moins de 2^31 constats
+		acc.states = append(acc.states, pairState{f.TargetID, f.Severity, f.Relevance, f.Fixed != ""})
 		return
 	}
+	st := &acc.states[i]
 	st.fixable = st.fixable || f.Fixed != ""
 	if relevance.Rank(f.Relevance) < relevance.Rank(st.level) {
 		st.level = f.Relevance
@@ -960,9 +1018,9 @@ func (acc *overviewAcc) finish() Overview {
 		idx[t.ID] = i
 		o.Packages += t.Packages
 	}
-	for _, k := range acc.order {
-		st := acc.per[k]
-		i, ok := idx[k[0]]
+	for j := range acc.states {
+		st := &acc.states[j]
+		i, ok := idx[st.target]
 		if !ok {
 			continue
 		}

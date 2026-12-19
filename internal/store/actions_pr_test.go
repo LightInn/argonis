@@ -197,12 +197,12 @@ func TestMergedPRHonoursRepoMapRules(t *testing.T) {
 	must(t, st.SetMeta(ctx, MetaRepoMap, "infra:flux/tooling/=*prod*"))
 	idx := &bumpIndex{merged: []RepoPR{merged}, rules: ParseRepoMap("infra:flux/tooling/=*prod*")}
 	var a Action
-	a.addMerged(idx, &Finding{TargetID: "dev-inf", TargetName: "dev-inf"}, "infisical/infisical", "v0.167.23")
+	a.addMerged(idx, &Finding{FindingTarget: &FindingTarget{TargetID: "dev-inf", TargetName: "dev-inf"}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}, "infisical/infisical", "v0.167.23")
 	if len(a.Declared) != 0 {
 		t.Errorf("exclue par la règle : %+v", a.Declared)
 	}
 	a = Action{}
-	a.addMerged(idx, &Finding{TargetID: "prod-inf", TargetName: "prod-inf"}, "infisical/infisical", "v0.167.23")
+	a.addMerged(idx, &Finding{FindingTarget: &FindingTarget{TargetID: "prod-inf", TargetName: "prod-inf"}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}, "infisical/infisical", "v0.167.23")
 	if len(a.Declared) != 1 {
 		t.Errorf("désignée par la règle : %+v", a.Declared)
 	}
@@ -212,7 +212,7 @@ func TestMergedPRHonoursRepoMapRules(t *testing.T) {
 func TestPinnedValuesImageChecksNamespace(t *testing.T) {
 	idx := &bumpIndex{}
 	pins := []Bump{decl("infra", "a.yaml", "infisical", "autre-ns"), decl("infra", "b.yaml", "infisical", "infisical")}
-	f := &Finding{Deploy: &report.Deploy{Manager: report.ManagerFluxHelm, Release: "infisical", Namespace: "infisical"}}
+	f := &Finding{FindingTarget: &FindingTarget{Deploy: &report.Deploy{Manager: report.ManagerFluxHelm, Release: "infisical", Namespace: "infisical"}}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}
 	var a Action
 	a.addPins(idx, f, pins)
 	if len(a.Declared) != 1 || a.Declared[0].File != "b.yaml" || a.DeclAmbiguous {
@@ -220,7 +220,7 @@ func TestPinnedValuesImageChecksNamespace(t *testing.T) {
 	}
 	twin := []Bump{decl("infra", "flux/staging/a.yaml", "infisical", "infisical"), decl("infra", "flux/prod/a.yaml", "infisical", "infisical")}
 	a = Action{}
-	a.addPins(idx, &Finding{Node: "srv", Deploy: f.Deploy}, twin)
+	a.addPins(idx, &Finding{FindingTarget: &FindingTarget{Node: "srv", Deploy: f.Deploy}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}, twin)
 	if !a.DeclAmbiguous || len(a.Declared) != 2 {
 		t.Errorf("la même release dans deux clusters : ambiguë : %+v", a)
 	}

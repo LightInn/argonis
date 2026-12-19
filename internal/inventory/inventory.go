@@ -4,22 +4,22 @@ package inventory
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 
-	scalibr "github.com/google/osv-scalibr"
 	"github.com/google/osv-scalibr/artifact/image/layerscanning/image"
+	"github.com/google/osv-scalibr/artifact/image/layerscanning/trace"
+	cpb "github.com/google/osv-scalibr/binary/proto/config_go_proto"
 	"github.com/google/osv-scalibr/enricher/vulnmatch/osvutil"
 	"github.com/google/osv-scalibr/extractor"
-	"github.com/google/osv-scalibr/extractor/filesystem/list"
+	"github.com/google/osv-scalibr/extractor/filesystem"
 	scalibrfs "github.com/google/osv-scalibr/fs"
 	scalibrlog "github.com/google/osv-scalibr/log"
 	"github.com/google/osv-scalibr/plugin"
-	"github.com/google/osv-scalibr/plugin/config"
+	"github.com/google/osv-scalibr/stats"
 )
 
 // Package est un paquet installé, normalisé pour OSV.
@@ -52,17 +52,23 @@ var hostPaths = []string{
 // routeLogs envoie les journaux de SCALIBR dans slog, une fois, avant la première analyse.
 var routeLogs = sync.OnceFunc(func() { scalibrlog.SetLogger(slogAdapter{}) })
 
-func plugins(collection string, capab *plugin.Capabilities) ([]plugin.Plugin, error) {
+// extractors construit les extracteurs voulus et ne garde que ceux que capab autorise.
+func extractors(capab *plugin.Capabilities, sets ...[]newExtractor) ([]filesystem.Extractor, error) {
 	routeLogs()
-	exs, err := list.ExtractorsFromName(collection, &config.PluginConfig{})
-	if err != nil {
-		return nil, err
+	cfg := &cpb.PluginConfig{}
+	out := make([]filesystem.Extractor, 0, len(osExtractors)+len(langExtractors))
+	for _, set := range sets {
+		for _, mk := range set {
+			e, err := mk(cfg)
+			if err != nil {
+				return nil, err
+			}
+			if plugin.ValidateRequirements(e, capab) == nil {
+				out = append(out, e)
+			}
+		}
 	}
-	pl := make([]plugin.Plugin, 0, len(exs))
-	for _, e := range exs {
-		pl = append(pl, e)
-	}
-	return plugin.FilterByCapabilities(pl, capab), nil
+	return out, nil
 }
 
 // ScanHost inventorie les paquets du système monté en root (en général "/").
@@ -73,7 +79,7 @@ func ScanHost(ctx context.Context, root string) ([]Package, error) {
 		DirectFS:      true,
 		RunningSystem: root == "/",
 	}
-	pl, err := plugins("os", capab)
+	exs, err := extractors(capab, osExtractors)
 	if err != nil {
 		return nil, err
 	}
@@ -81,13 +87,17 @@ func ScanHost(ctx context.Context, root string) ([]Package, error) {
 	for _, p := range hostPaths {
 		paths = append(paths, strings.TrimRight(root, "/")+"/"+p)
 	}
-	res := scalibr.New().Scan(ctx, &scalibr.ScanConfig{
-		Plugins:        pl,
-		Capabilities:   capab,
-		ScanRoots:      scalibrfs.RealFSScanRoots(root),
+	roots := scalibrfs.RealFSScanRoots(root)
+	inv, _, err := filesystem.Run(ctx, &filesystem.Config{
+		Stats:          stats.NoopCollector{},
+		Extractors:     exs,
+		ScanRoots:      roots,
 		PathsToExtract: paths,
 	})
-	return fromResult(res, hostOpener(root))
+	if err != nil {
+		return nil, fmt.Errorf("inventaire: %w", err)
+	}
+	return fromPackages(inv.Packages, hostOpener(root)), nil
 }
 
 // ScanImageTarball inventorie une image enregistrée par `docker save`.
@@ -103,6 +113,8 @@ func ScanImageTarball(ctx context.Context, tarPath string) ([]Package, error) {
 	return scanImage(ctx, img)
 }
 
+// scanImage parcourt le système de fichiers final de l'image, puis retrouve la couche qui a
+// installé chaque paquet (ce que faisait ScanContainer de SCALIBR, sans ses détecteurs).
 func scanImage(ctx context.Context, img *image.Image) ([]Package, error) {
 	defer func() { _ = img.CleanUp() }()
 
@@ -112,31 +124,32 @@ func scanImage(ctx context.Context, img *image.Image) ([]Package, error) {
 		DirectFS:      false,
 		RunningSystem: false,
 	}
-	pl, err := plugins("default", capab)
+	exs, err := extractors(capab, osExtractors, langExtractors)
 	if err != nil {
 		return nil, err
 	}
-	res, err := scalibr.New().ScanContainer(ctx, img, &scalibr.ScanConfig{
-		Plugins:      pl,
-		Capabilities: capab,
-	})
+	layers, err := img.ChainLayers()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("couches de l'image : %w", err)
 	}
-	return fromResult(res, fsOpener(img.FS()))
+	cfg := &filesystem.Config{
+		Stats:      stats.NoopCollector{},
+		Extractors: exs,
+		ScanRoots:  []*scalibrfs.ScanRoot{{FS: img.FS()}},
+	}
+	inv, _, err := filesystem.Run(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("inventaire: %w", err)
+	}
+	trace.PopulateLayerDetails(ctx, &inv, layers, exs, cfg)
+	return fromPackages(inv.Packages, fsOpener(img.FS())), nil
 }
 
-func fromResult(res *scalibr.ScanResult, open opener) ([]Package, error) {
-	if res == nil {
-		return nil, errors.New("inventaire: aucun résultat")
-	}
-	if res.Status != nil && res.Status.Status == plugin.ScanStatusFailed {
-		return nil, fmt.Errorf("inventaire: %s", res.Status.FailureReason)
-	}
-	pkgs := Normalize(res.Inventory.Packages)
+func fromPackages(found []*extractor.Package, open opener) []Package {
+	pkgs := Normalize(found)
 	annotateGo(pkgs, open)
 	annotateDeps(pkgs, open)
-	return pkgs, nil
+	return pkgs
 }
 
 // Normalize convertit les paquets SCALIBR et retire les doublons

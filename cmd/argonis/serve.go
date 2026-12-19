@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"time"
 
 	"github.com/LightInn/argonis/internal/config"
@@ -80,6 +81,7 @@ func runServe(ctx context.Context) (err error) {
 // le démarrage pour que la première page n'attende pas.
 func warmReadCache(ctx context.Context, st *store.Store) {
 	st.EnableReadCache(5*time.Minute, 4)
+	st.ReleaseAfterBuild(debug.FreeOSMemory)
 	go func() {
 		if err := st.Warm(ctx); err != nil {
 			slog.Warn("calcul initial des constats", "erreur", err)

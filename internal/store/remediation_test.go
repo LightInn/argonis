@@ -55,7 +55,7 @@ func recommended(rs []Remedy) string {
 }
 
 func TestStageAndRemedies(t *testing.T) {
-	own := Finding{Kind: "container", Origin: OriginOwn, Package: "vite", Version: "5.0", Fixed: "5.1", Relevance: "relevant", Role: RoleApp}
+	own := Finding{FindingTarget: &FindingTarget{Kind: "container", Origin: OriginOwn, Role: RoleApp}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{Package: "vite", Version: "5.0"}, Fixed: "5.1", Relevance: "relevant"}
 	if own.Stage() != StageAvailable {
 		t.Errorf("étape : %s", own.Stage())
 	}
@@ -68,7 +68,7 @@ func TestStageAndRemedies(t *testing.T) {
 		t.Errorf("image tierce : %s", used.Stage())
 	}
 	// Aucun correctif, exposée, exploitée : réduire l'exposition d'abord, ne pas reporter.
-	hot := Finding{Kind: "container", Origin: OriginOwn, Package: "x", Version: "1", Exposed: true, KEV: true, Relevance: "relevant", Role: RoleApp}
+	hot := Finding{FindingTarget: &FindingTarget{Kind: "container", Origin: OriginOwn, Exposed: true, Role: RoleApp}, FindingVuln: &FindingVuln{KEV: true}, FindingPackage: &FindingPackage{Package: "x", Version: "1"}, Relevance: "relevant"}
 	if hot.Stage() != StageExposed {
 		t.Errorf("étape : %s", hot.Stage())
 	}

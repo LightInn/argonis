@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	"github.com/LightInn/argonis/internal/bump"
@@ -220,6 +221,7 @@ func runCollect(ctx context.Context) (err error) {
 		c.UpdateStart = startUpdate
 		c.RestartStart = startRestart
 	}
+	c.Release = debug.FreeOSMemory
 	bumper := newBumper(cfg, st)
 	c.Reload = withBumper(c.Reload, cfg, st, bumper)
 	if err := c.Reload(ctx); err != nil {

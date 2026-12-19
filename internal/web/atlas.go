@@ -86,7 +86,7 @@ type reliefData struct {
 	Above int    // notes ≥ 9
 }
 
-func reliefOf(fs []store.Finding) reliefData {
+func reliefOf(fs []*store.Finding) reliefData {
 	var d reliefData
 	for _, f := range fs {
 		if f.Score <= 0 {
@@ -139,7 +139,7 @@ type waffleGroup struct {
 
 // waffleOf range les failles par famille, une case par faille (ou par lot quand il y en a
 // trop pour rester lisible), de la plus grave à la moins grave.
-func waffleOf(fs []store.Finding, maxCells int) (string, []waffleGroup, int) {
+func waffleOf(fs []*store.Finding, maxCells int) (string, []waffleGroup, int) {
 	idx := map[string]int{}
 	var gs []waffleGroup
 	for _, f := range fs {
@@ -569,8 +569,8 @@ func (s *Server) pre(w http.ResponseWriter, r *http.Request) {
 }
 
 // relevantFindings : toutes les failles pertinentes, pour les dessins (relief, gaufre).
-func (s *Server) relevantFindings(r *http.Request) ([]store.Finding, error) {
-	return s.Store.Findings(r.Context(), store.FindingFilter{Relevance: relevance.Relevant, Limit: 200000})
+func (s *Server) relevantFindings(r *http.Request) ([]*store.Finding, error) {
+	return s.Store.FindingRefs(r.Context(), store.FindingFilter{Relevance: relevance.Relevant, Limit: 200000})
 }
 
 func addSev(c *store.Counts, sev string) {

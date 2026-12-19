@@ -84,6 +84,9 @@ type Collector struct {
 	UpdateStart func(ctx context.Context) error
 	// RestartStart redémarre les services de cette machine (nil : demande ignorée).
 	RestartStart func(ctx context.Context) error
+	// Release rend au système la mémoire libérée par une analyse (nil : le runtime la garde
+	// jusqu'à sa limite). Un inventaire d'images alloue des centaines de Mo, jetés à la fin.
+	Release func()
 }
 
 // IntelAPI est la partie du client KEV / EPSS utilisée ici. Un champ d'adresse vide
@@ -720,7 +723,7 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 		c.chores(ctx, &lastCheck)
 		kind, requested := c.nextScan(ctx, scan, match)
 		if kind != "" && (requested || time.Since(lastFail) > retryDelay) {
-			if err := c.Run(ctx, kind); err != nil {
+			if err := c.pass(ctx, kind); err != nil {
 				if errors.Is(err, context.Canceled) {
 					return nil
 				}
@@ -733,6 +736,15 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 		case <-t.C:
 		}
 	}
+}
+
+// pass lance une analyse, puis rend au système la mémoire qu'elle a jetée.
+func (c *Collector) pass(ctx context.Context, kind string) error {
+	err := c.Run(ctx, kind)
+	if c.Release != nil {
+		c.Release()
+	}
+	return err
 }
 
 // restart clôt ce qu'un arrêt a interrompu : analyses en cours, mise à jour en cours.

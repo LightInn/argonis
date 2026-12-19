@@ -11,7 +11,7 @@ func decl(scope, file, owner, ns string) Bump {
 }
 
 func TestDeclaredForFluxRelease(t *testing.T) {
-	f := &Finding{Node: "infra.tooling.tooling-manager-01", Deploy: &report.Deploy{Manager: report.ManagerFluxHelm, Release: "infisical", Namespace: "infisical"}}
+	f := &Finding{FindingTarget: &FindingTarget{Node: "infra.tooling.tooling-manager-01", Deploy: &report.Deploy{Manager: report.ManagerFluxHelm, Release: "infisical", Namespace: "infisical"}}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}
 	cands := []Bump{
 		decl("infra", "flux/staging/apps/infisical/helmrelease.yaml", "infisical", "infisical"),
 		decl("infra", "flux/tooling/apps/other/helmrelease.yaml", "autre", "infisical"),
@@ -35,12 +35,12 @@ func TestDeclaredForRepoMapRule(t *testing.T) {
 		decl("fluxcd-calebasse", "apps/overlays/dev/kustomization.yaml", "", ""),
 		decl("fluxcd-calebasse", "apps/overlays/prod/kustomization.yaml", "", ""),
 	}
-	prod := &Finding{TargetID: "docker:calebasse-prod-redis", TargetName: "calebasse-prod-redis", Node: "srv1"}
+	prod := &Finding{FindingTarget: &FindingTarget{TargetID: "docker:calebasse-prod-redis", TargetName: "calebasse-prod-redis", Node: "srv1"}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}
 	got, amb := declaredFor(prod, cands, rules)
 	if amb || len(got) != 1 || got[0].File != "apps/overlays/prod/kustomization.yaml" {
 		t.Fatalf("prod : %+v amb=%v", got, amb)
 	}
-	dev := &Finding{TargetID: "docker:calebasse-dev-redis", TargetName: "calebasse-dev-redis", Node: "srv1"}
+	dev := &Finding{FindingTarget: &FindingTarget{TargetID: "docker:calebasse-dev-redis", TargetName: "calebasse-dev-redis", Node: "srv1"}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}
 	got, amb = declaredFor(dev, cands, rules)
 	if len(got) != 1 || got[0].File != "apps/overlays/dev/kustomization.yaml" || amb {
 		t.Fatalf("dev : la règle prod ne le concerne pas : %+v amb=%v", got, amb)
@@ -48,7 +48,7 @@ func TestDeclaredForRepoMapRule(t *testing.T) {
 }
 
 func TestDeclaredForClusterPathSegment(t *testing.T) {
-	f := &Finding{Node: "infra.tooling.tooling-manager-01"}
+	f := &Finding{FindingTarget: &FindingTarget{Node: "infra.tooling.tooling-manager-01"}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}
 	cands := []Bump{decl("infra", "flux/tooling/apps/a.yaml", "", ""), decl("infra", "flux/staging/apps/a.yaml", "", "")}
 	got, amb := declaredFor(f, cands, nil)
 	if amb || len(got) != 1 || got[0].File != "flux/tooling/apps/a.yaml" {
@@ -57,7 +57,7 @@ func TestDeclaredForClusterPathSegment(t *testing.T) {
 }
 
 func TestDeclaredForAmbiguous(t *testing.T) {
-	f := &Finding{Node: "srv1", TargetName: "redis"}
+	f := &Finding{FindingTarget: &FindingTarget{Node: "srv1", TargetName: "redis"}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}
 	cands := []Bump{decl("a", "x/redis.yaml", "", ""), decl("b", "y/redis.yaml", "", "")}
 	got, amb := declaredFor(f, cands, nil)
 	if !amb || len(got) != 2 {
@@ -95,16 +95,16 @@ func TestBumpKeepsOwnerAndNamespace(t *testing.T) {
 // Final #2 : une seule candidate n'est pas rattachée sans vérification.
 func TestDeclaredForSingleCandidateStillFiltered(t *testing.T) {
 	rules := ParseRepoMap("fluxcd:apps/prod/=*prod*")
-	staging := &Finding{TargetID: "staging-pg", TargetName: "staging-pg"}
+	staging := &Finding{FindingTarget: &FindingTarget{TargetID: "staging-pg", TargetName: "staging-pg"}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}
 	got, _ := declaredFor(staging, []Bump{decl("fluxcd", "apps/prod/pg.yaml", "", "")}, rules)
 	if len(got) != 0 {
 		t.Errorf("la règle exclut la cible staging : %+v", got)
 	}
-	compose := &Finding{Deploy: &report.Deploy{Manager: report.ManagerCompose}}
+	compose := &Finding{FindingTarget: &FindingTarget{Deploy: &report.Deploy{Manager: report.ManagerCompose}}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}
 	if got, _ := declaredFor(compose, []Bump{decl("infra", "flux/x.yaml", "", "")}, nil); len(got) != 0 {
 		t.Errorf("une cible docker compose n'est pas déclarée dans un dépôt Flux : %+v", got)
 	}
-	flux := &Finding{Deploy: &report.Deploy{Manager: report.ManagerFluxHelm, Release: "redis", Namespace: "db"}}
+	flux := &Finding{FindingTarget: &FindingTarget{Deploy: &report.Deploy{Manager: report.ManagerFluxHelm, Release: "redis", Namespace: "db"}}, FindingVuln: &FindingVuln{}, FindingPackage: &FindingPackage{}}
 	if got, _ := declaredFor(flux, []Bump{decl("infra", "flux/x.yaml", "autre", "db")}, nil); len(got) != 0 {
 		t.Errorf("release Flux connue et différente : %+v", got)
 	}

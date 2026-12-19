@@ -140,7 +140,7 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 	h.current(sn)
 	// L'état précédent est lu avant la transaction (une seule connexion : on ne peut pas lire
 	// à côté d'elle) ; seul le collecteur écrit cette table.
-	if h.old, err = s.historyOpen(ctx); err != nil {
+	if h.old, err = s.historyOpen(ctx, len(h.cur)); err != nil {
 		return err
 	}
 	// Ce qui est installé maintenant ne sert qu'à dire pourquoi une faille a disparu : on ne
@@ -186,7 +186,7 @@ type historyRun struct {
 
 // current lit les constats présents, une ligne par cible, faille et paquet, et compte ceux du jour.
 func (h *historyRun) current(sn *snapshot) {
-	h.cur = map[historyKey]*historyRow{}
+	h.cur = make(map[historyKey]*historyRow, len(sn.findings))
 	sn.each(FindingFilter{All: true}, func(f *Finding) {
 		k := historyKey{f.TargetID, f.VulnID, f.Ecosystem, f.Package}
 		if r, ok := h.cur[k]; ok {
@@ -227,8 +227,10 @@ func (d *dailyCounts) count(f *Finding) {
 }
 
 // historyOpen lit les constats ouverts à l'analyse précédente.
-func (s *Store) historyOpen(ctx context.Context) (map[historyKey]*historyRow, error) {
-	old := map[historyKey]*historyRow{}
+// size : le nombre de lignes attendu (celui du passage en cours, en général presque le même),
+// pour ne pas faire grandir la table 17 fois en la remplissant.
+func (s *Store) historyOpen(ctx context.Context, size int) (map[historyKey]*historyRow, error) {
+	old := make(map[historyKey]*historyRow, size)
 	err := s.each(ctx, `SELECT target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at FROM history_open`, func(rows *sql.Rows) error {
 		r := &historyRow{}
 		if err := rows.Scan(&r.target, &r.vuln, &r.eco, &r.pkg, &r.version, &r.name, &r.project, &r.severity, &r.priority, &r.relevance, &r.kev, &r.opened); err != nil {
@@ -287,7 +289,7 @@ func (h *historyRun) event(ctx context.Context, tx *sql.Tx, kind string, r *hist
 // closeGone inscrit la disparition des constats qui ne sont plus là, et rend la date
 // d'apparition de ceux qui continuent.
 func (h *historyRun) closeGone(ctx context.Context, tx *sql.Tx) (map[historyKey]string, error) {
-	opened := map[historyKey]string{}
+	opened := make(map[historyKey]string, len(h.old))
 	for k, r := range h.old {
 		if _, still := h.cur[k]; still {
 			opened[k] = r.opened

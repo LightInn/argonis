@@ -301,14 +301,14 @@ func (s *Server) veille(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	fs, err := s.Store.Findings(ctx, store.FindingFilter{Relevance: relevance.Relevant, Limit: 5000})
+	fs, err := s.Store.FindingRefs(ctx, store.FindingFilter{Relevance: relevance.Relevant, Limit: 5000})
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	for _, f := range fs {
 		if len(f.CVEs) == 0 && len(d.NoCVE) < 50 {
-			d.NoCVE = append(d.NoCVE, f)
+			d.NoCVE = append(d.NoCVE, *f)
 		}
 	}
 	s.renderCached(w, r, key, pageVeille, "layout", d)

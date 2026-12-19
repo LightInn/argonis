@@ -103,8 +103,30 @@ func (s *Store) TargetSummary(ctx context.Context, id string) (TargetSummary, er
 
 // Finding est une faille sur un paquet d'une cible.
 type Finding struct {
+	// Les trois parties communes à beaucoup de constats sont partagées, pas recopiées :
+	// 75 000 constats tenaient 45 Mo quand chacun portait sa copie (600 octets), 13 Mo
+	// ainsi. Leurs champs se lisent comme ceux du constat (f.TargetName, {{.Score}}) ;
+	// elles appartiennent à l'instantané et ne se modifient jamais.
+	*FindingTarget
+	*FindingVuln
+	*FindingPackage
+
+	Fixed     string
+	FirstSeen time.Time
+	Priority  int    // 0 à 100
+	Status    string // suivi : open, in_progress, postponed, accepted, false_positive
+	Note      string // justification du statut
+	Until     time.Time
+
+	Relevance string             // pertinente, probablement non atteignable ou non utilisée (voir internal/relevance)
+	Reasons   []relevance.Reason // pourquoi
+}
+
+// FindingTarget : ce qu'un constat sait de sa cible, commun à tous les constats de la cible.
+type FindingTarget struct {
 	// rebootPending : la cible attend un redémarrage (noyau plus récent installé, pas démarré).
 	rebootPending  bool
+	Exposed        bool // cible joignable de l'extérieur
 	TargetID       string
 	Node           string
 	TargetName     string
@@ -113,41 +135,45 @@ type Finding struct {
 	Project        string         // projet de la cible (voir Target.Project)
 	CoolifyGit     string         // dépôt git de la cible (Coolify), s'il y en a un
 	Deploy         *report.Deploy // comment la cible est déployée (partagé : ne pas modifier)
-	Ecosystem      string
-	Package        string
-	Version        string
-	Locations      []string
-	VulnID         string
-	CVEs           []string
-	Summary        string
-	Severity       string
-	Score          float64
-	Fixed          string
-	FirstSeen      time.Time
-	KEV            bool    // dans le catalogue des failles exploitées (CISA)
-	Ransomware     bool    // exploitée par des rançongiciels
-	EPSS           float64 // probabilité d'exploitation à 30 jours, 0 si inconnue
-	Exposed        bool    // cible joignable de l'extérieur
-	Priority       int     // 0 à 100
-	Criticality    string  // criticité manuelle de la cible
-	Status         string  // suivi : open, in_progress, postponed, accepted, false_positive
-	Note           string  // justification du statut
-	Until          time.Time
-
-	EPSSKnown bool               // un score EPSS existe (0 sinon : inconnu)
-	Published time.Time          // date de publication de la faille
-	Origin    string             // own ou used (voir origin.go)
-	Relevance string             // pertinente, probablement non atteignable ou non utilisée (voir internal/relevance)
-	Reasons   []relevance.Reason // pourquoi
-	Impact    string             // catégorie d'impact : RCE, TAKEOVER, CLIENT, DB, LEAK, CORRUPTION, BLACKOUT, VULN (voir internal/impact)
+	Criticality    string         // criticité manuelle de la cible
+	Origin         string         // own ou used (voir origin.go)
 
 	Kind   string // type de cible : host, container…
 	Role   string // rôle déclaré ou deviné (voir topology.go)
 	Outage string // coupure tolérée déclarée ("" : non déclarée)
+	Image  string // image de la cible (conteneur)
 
-	Dep   string   // rôle du paquet dans le projet : direct, indirect, system ("" : inconnu)
-	Via   []string // dépendance indirecte : dépendances directes qui la tirent
-	Image string   // image de la cible (conteneur)
+	rankName, rankID uint64 // rangs alphabétiques de TargetName et TargetID (tri, voir rankParts)
+}
+
+// FindingVuln : ce qu'un constat sait de sa faille, commun à tous les constats de la faille.
+type FindingVuln struct {
+	VulnID     string
+	CVEs       []string
+	Summary    string
+	Severity   string
+	Score      float64
+	KEV        bool    // dans le catalogue des failles exploitées (CISA)
+	Ransomware bool    // exploitée par des rançongiciels
+	EPSSKnown  bool    // un score EPSS existe (0 sinon : inconnu)
+	EPSS       float64 // probabilité d'exploitation à 30 jours, 0 si inconnue
+	Published  time.Time
+	Impact     string // catégorie d'impact : RCE, TAKEOVER, CLIENT, DB, LEAK, CORRUPTION, BLACKOUT, VULN (voir internal/impact)
+
+	rank uint64 // rang alphabétique de VulnID (tri, voir rankParts)
+}
+
+// FindingPackage : le paquet en cause, commun aux constats de ce paquet dans une même source
+// (les répliques d'une image le partagent).
+type FindingPackage struct {
+	Ecosystem string
+	Package   string
+	Version   string
+	Locations []string
+	Dep       string   // rôle du paquet dans le projet : direct, indirect, system ("" : inconnu)
+	Via       []string // dépendance indirecte : dépendances directes qui la tirent
+
+	rankName, rankVersion uint64 // rangs alphabétiques de Package et Version (tri, voir rankParts)
 }
 
 // RelevanceLabel renvoie le libellé du niveau de pertinence.
@@ -195,6 +221,17 @@ func (s *Store) Findings(ctx context.Context, f FindingFilter) ([]Finding, error
 		return nil, err
 	}
 	return sn.filter(f), nil
+}
+
+// FindingRefs renvoie, sans les copier, les constats qui passent le filtre : des pointeurs
+// dans l'instantané partagé, à lire sans jamais les modifier. Pour parcourir beaucoup de
+// constats (un dessin sur toutes les failles), là où Findings copierait chacun.
+func (s *Store) FindingRefs(ctx context.Context, f FindingFilter) ([]*Finding, error) {
+	sn, err := s.snap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return sn.refs(f), nil
 }
 
 // matches applique le filtre de pertinence ("" : tout).

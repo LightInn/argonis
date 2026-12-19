@@ -10,10 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -218,54 +218,12 @@ func Apply(ctx context.Context, st *store.Store, base config.Config, c Change) (
 	if err != nil {
 		return nil, err
 	}
-	next := Values{}
-	for k, v := range cur {
-		next[k] = v
+	next := maps.Clone(cur)
+	if next == nil {
+		next = Values{}
 	}
-	for _, k := range c.Clear {
-		if _, ok := Lookup(k); !ok {
-			return nil, fmt.Errorf("réglage inconnu : %q", k)
-		}
-		delete(next, k)
-	}
-	for k, v := range c.Append {
-		f, ok := Lookup(k)
-		if !ok || f.Kind != List {
-			return nil, fmt.Errorf("réglage non extensible : %q", k)
-		}
-		nv, err := Validate(f, strings.TrimSpace(next[k]+"\n"+v))
-		if err != nil {
-			return nil, fmt.Errorf("%s : %w", f.Label, err)
-		}
-		next[k] = nv
-	}
-	for k, idx := range c.Drop {
-		f, ok := Lookup(k)
-		if !ok || f.Kind != List {
-			return nil, fmt.Errorf("réglage non extensible : %q", k)
-		}
-		var keep []string
-		for i, line := range splitLines(next[k]) {
-			if !slices.Contains(idx, i) {
-				keep = append(keep, line)
-			}
-		}
-		if len(keep) == 0 {
-			delete(next, k)
-		} else {
-			next[k] = strings.Join(keep, "\n")
-		}
-	}
-	for k, v := range c.Set {
-		f, ok := Lookup(k)
-		if !ok {
-			return nil, fmt.Errorf("réglage inconnu : %q", k)
-		}
-		nv, err := Validate(f, v)
-		if err != nil {
-			return nil, fmt.Errorf("%s : %w", f.Label, err)
-		}
-		next[k] = nv
+	if err := next.change(c); err != nil {
+		return nil, err
 	}
 	// Les réglages ensemble doivent rester cohérents.
 	if _, err := Effective(base, next); err != nil {
@@ -277,246 +235,6 @@ func Apply(ctx context.Context, st *store.Store, base config.Config, c Change) (
 	_ = st.SetMeta(ctx, MetaKey+"_at", time.Now().UTC().Format(time.RFC3339))
 	st.TouchData(ctx) // les actions (commande d'un hôte) en dépendent
 	return next, nil
-}
-
-// Validate contrôle et normalise la valeur d'un champ.
-func Validate(f Field, v string) (string, error) {
-	v = strings.TrimSpace(v)
-	switch f.Key {
-	case keyPRInterval:
-		if v == valueOff {
-			return v, nil
-		}
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return "", errors.New("durée illisible (exemples : 1h, 30m) ou off")
-		}
-		if d < 5*time.Minute {
-			return "", errors.New("au moins 5 minutes")
-		}
-		return d.String(), nil
-	case keyIntrusionEvery:
-		if v == valueOff {
-			return v, nil
-		}
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return "", errors.New("durée illisible (exemples : 24h, 12h) ou off")
-		}
-		if d < time.Hour {
-			return "", errors.New("au moins 1 heure")
-		}
-		return d.String(), nil
-	case keyIntrusionHour:
-		h, err := strconv.Atoi(v)
-		if err != nil || h < 0 || h > 23 {
-			return "", errors.New("heure entre 0 et 23")
-		}
-		return strconv.Itoa(h), nil
-	}
-	switch f.Kind {
-	case Bool:
-		switch strings.ToLower(v) {
-		case "true", "1", "on", "oui":
-			return "true", nil
-		case "false", "0", valueOff, "non", "":
-			return "false", nil
-		}
-		return "", errors.New("oui ou non attendu")
-	case Duration:
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return "", errors.New("durée illisible (exemples : 30m, 1h)")
-		}
-		if d < time.Minute {
-			return "", errors.New("au moins 1 minute")
-		}
-		return d.String(), nil
-	case Select:
-		for _, o := range f.Options {
-			if v == o {
-				return v, nil
-			}
-		}
-		return "", fmt.Errorf("valeur parmi %s", strings.Join(f.Options, ", "))
-	case List:
-		if f.Key == keyWebhooks {
-			hooks, err := notify.ParseHooks(v)
-			if err != nil {
-				return "", err
-			}
-			lines := make([]string, len(hooks))
-			for i, h := range hooks {
-				lines[i] = h.Kind + ":" + h.URL
-			}
-			return strings.Join(lines, "\n"), nil
-		}
-		if f.Key == keyRepos {
-			return validateRepoLines(v)
-		}
-		if f.Key == keyRepoMap {
-			var out []string
-			for _, l := range splitLines(v) {
-				if strings.HasPrefix(l, "#") {
-					continue
-				}
-				left, glob, ok := strings.Cut(l, "=")
-				repo, _, ok2 := strings.Cut(left, ":")
-				if !ok || !ok2 || strings.TrimSpace(repo) == "" || strings.TrimSpace(glob) == "" {
-					return "", fmt.Errorf("une règle par ligne, sous la forme dépôt:préfixe=motif : %q", l)
-				}
-				out = append(out, l)
-			}
-			return strings.Join(out, "\n"), nil
-		}
-		if f.Key == keyHostCommands {
-			for _, l := range splitLines(v) {
-				if strings.HasPrefix(l, "#") {
-					continue
-				}
-				if t, c, ok := strings.Cut(l, "="); !ok || strings.TrimSpace(t) == "" || strings.TrimSpace(c) == "" {
-					return "", fmt.Errorf("une ligne par machine, sous la forme nom=commande : %q", l)
-				}
-			}
-			return strings.Join(splitLines(v), "\n"), nil
-		}
-		if f.Key == keyFeeds {
-			var lines []string
-			for _, l := range strings.Fields(v) {
-				u, err := url.Parse(l)
-				if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-					return "", fmt.Errorf("adresse http(s) attendue : %q", l)
-				}
-				lines = append(lines, l)
-			}
-			return strings.Join(lines, "\n"), nil
-		}
-		return v, nil
-	}
-	if strings.HasSuffix(f.Key, "_url") && v != "" {
-		u, err := url.Parse(v)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return "", errors.New("adresse http(s) attendue")
-		}
-		return strings.TrimRight(v, "/"), nil
-	}
-	if len(v) > 4096 {
-		return "", errors.New("trop long")
-	}
-	return v, nil
-}
-
-// Effective superpose les réglages enregistrés à la configuration de l'environnement.
-func Effective(base config.Config, v Values) (config.Config, error) {
-	c := base
-	if s, ok := v[keyWebhooks]; ok && s != "" {
-		c.Webhooks = strings.TrimSpace(base.Webhooks + "\n" + s)
-	}
-	if s, ok := v["alerts.min"]; ok {
-		c.NotifyMin = s
-	}
-	if s, ok := v["alerts.patch"]; ok {
-		c.NotifyPatch = s == "true"
-	}
-	if s, ok := v["alerts.dashboard_url"]; ok {
-		c.DashboardURL = s
-	}
-	if s, ok := v[keyCoolifyURL]; ok {
-		c.CoolifyURL = s
-	}
-	if s, ok := v[keyCoolifyToken]; ok {
-		c.CoolifyToken = s
-	}
-	if s, ok := v["connectors.osv_url"]; ok && s != "" {
-		c.OSVURL = s
-	}
-	if s, ok := v["connectors.kev"]; ok {
-		c.KEVURL = offIf(s)
-	}
-	if s, ok := v["connectors.epss"]; ok {
-		c.EPSSURL = offIf(s)
-	}
-	if s, ok := v["connectors.nvd"]; ok {
-		c.NVDURL = offIf(s)
-	}
-	if s, ok := v[keyFeeds]; ok && s != "" {
-		c.Feeds = strings.TrimSpace(base.Feeds + "\n" + s)
-	}
-	if s, ok := v[keyHostCommands]; ok {
-		c.HostCommands = strings.Join(splitLines(s), "\n")
-	}
-	if s, ok := v["origin.own_images"]; ok {
-		c.OwnImages = mergePatterns(base.OwnImages, s)
-	}
-	if s, ok := v["connectors.github_token"]; ok {
-		c.GitHubReadToken = s
-	}
-	if s, ok := v[keyGitHubWrite]; ok {
-		c.GitHubWriteToken = s
-	}
-	if s, ok := v[keyOpenPR]; ok {
-		c.OpenPR = s == "true"
-	}
-	if s, ok := v[keyRepos]; ok {
-		c.BumpRepos = strings.Join(splitLines(s), "\n")
-	}
-	if s, ok := v[keyRepoMap]; ok {
-		c.RepoMap = strings.Join(splitLines(s), "\n")
-	}
-	if s, ok := v[keyPRInterval]; ok {
-		if s == valueOff {
-			c.PRInterval = 0
-		} else {
-			d, err := time.ParseDuration(s)
-			if err != nil || d < 5*time.Minute {
-				return c, fmt.Errorf("connectors.pr_interval : durée invalide")
-			}
-			c.PRInterval = d
-		}
-	}
-	if s, ok := v[keyIntrusionEvery]; ok {
-		if s == valueOff {
-			c.IntrusionEvery = 0
-		} else {
-			d, err := time.ParseDuration(s)
-			if err != nil || d < time.Hour {
-				return c, fmt.Errorf("intrusion.interval : durée invalide")
-			}
-			c.IntrusionEvery = d
-		}
-	}
-	if s, ok := v[keyIntrusionHour]; ok {
-		h, err := strconv.Atoi(s)
-		if err != nil || h < 0 || h > 23 {
-			return c, fmt.Errorf("intrusion.hour : heure invalide")
-		}
-		c.IntrusionHour = h
-	}
-	if s, ok := v["intrusion.alert_min"]; ok {
-		c.IntrusionAlertMin = s
-	}
-	for key, dst := range map[string]*time.Duration{keyScanInterval: &c.ScanInterval, keyMatchInterval: &c.MatchInterval} {
-		if s, ok := v[key]; ok {
-			d, err := time.ParseDuration(s)
-			if err != nil || d < time.Minute {
-				return c, fmt.Errorf("%s : durée invalide", key)
-			}
-			*dst = d
-		}
-	}
-	if s, ok := v["updates.auto"]; ok {
-		c.AutoUpdate = s == "true"
-	}
-	if s, ok := v["display.sober"]; ok {
-		c.Sober = s == "true"
-	}
-	if (c.CoolifyURL == "") != (c.CoolifyToken == "") {
-		return c, errors.New("Coolify : l'adresse et le jeton vont ensemble")
-	}
-	if _, err := notify.ParseHooks(c.Webhooks); err != nil {
-		return c, err
-	}
-	return c, nil
 }
 
 // mergePatterns réunit deux listes de motifs (virgules, points-virgules, espaces ou lignes)
@@ -558,6 +276,81 @@ type Hook struct {
 	Host    string `json:"host"`
 	Managed bool   `json:"managed,omitempty"` // fixée par l'environnement du serveur, non modifiable ici
 	Index   int    `json:"index"`             // position dans la liste enregistrée (pour Drop)
+}
+
+// change applique à v, dans l'ordre, retraits, ajouts, suppressions et remplacements.
+func (v Values) change(c Change) error {
+	for _, k := range c.Clear {
+		if _, ok := Lookup(k); !ok {
+			return fmt.Errorf("réglage inconnu : %q", k)
+		}
+		delete(v, k)
+	}
+	for k, add := range c.Append {
+		f, err := listField(k)
+		if err != nil {
+			return err
+		}
+		if err := v.validated(f, strings.TrimSpace(v[k]+"\n"+add)); err != nil {
+			return err
+		}
+	}
+	for k, idx := range c.Drop {
+		if _, err := listField(k); err != nil {
+			return err
+		}
+		v.drop(k, idx)
+	}
+	return v.setAll(c.Set)
+}
+
+// listField est le champ d'une liste, la seule sorte de réglage qu'on étend ou raccourcit.
+func listField(k string) (Field, error) {
+	f, ok := Lookup(k)
+	if !ok || f.Kind != List {
+		return f, fmt.Errorf("réglage non extensible : %q", k)
+	}
+	return f, nil
+}
+
+// setAll remplace les valeurs données, après validation.
+func (v Values) setAll(set map[string]string) error {
+	for k, val := range set {
+		f, ok := Lookup(k)
+		if !ok {
+			return fmt.Errorf("réglage inconnu : %q", k)
+		}
+		if err := v.validated(f, val); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validated enregistre la valeur normalisée du champ, si elle est valide.
+func (v Values) validated(f Field, val string) error {
+	nv, err := Validate(f, val)
+	if err != nil {
+		return fmt.Errorf("%s : %w", f.Label, err)
+	}
+	v[f.Key] = nv
+	return nil
+}
+
+// drop retire d'une liste les lignes dont on donne la position ; une liste vidée revient
+// à la valeur de l'environnement.
+func (v Values) drop(k string, idx []int) {
+	var keep []string
+	for i, line := range splitLines(v[k]) {
+		if !slices.Contains(idx, i) {
+			keep = append(keep, line)
+		}
+	}
+	if len(keep) == 0 {
+		delete(v, k)
+		return
+	}
+	v[k] = strings.Join(keep, "\n")
 }
 
 func splitLines(s string) []string {
@@ -606,70 +399,6 @@ func View(base config.Config, v Values) []Current {
 		out = append(out, c)
 	}
 	return out
-}
-
-func valueOf(key string, c config.Config) string {
-	switch key {
-	case keyWebhooks:
-		return c.Webhooks
-	case "alerts.min":
-		return c.NotifyMin
-	case "alerts.patch":
-		return fmt.Sprint(c.NotifyPatch)
-	case "alerts.dashboard_url":
-		return c.DashboardURL
-	case keyCoolifyURL:
-		return c.CoolifyURL
-	case keyCoolifyToken:
-		return c.CoolifyToken
-	case "connectors.osv_url":
-		return c.OSVURL
-	case "connectors.kev":
-		return fmt.Sprint(c.KEVURL != valueOff)
-	case "connectors.epss":
-		return fmt.Sprint(c.EPSSURL != valueOff)
-	case "connectors.nvd":
-		return fmt.Sprint(c.NVDURL != valueOff)
-	case keyFeeds:
-		return c.Feeds
-	case keyHostCommands:
-		return c.HostCommands
-	case "origin.own_images":
-		return mergePatterns(c.OwnImages, "")
-	case "connectors.github_token":
-		return c.GitHubReadToken
-	case keyGitHubWrite:
-		return c.GitHubWriteToken
-	case keyOpenPR:
-		return fmt.Sprint(c.OpenPR)
-	case keyRepos:
-		return maskUserinfo(c.BumpRepos)
-	case keyRepoMap:
-		return c.RepoMap
-	case keyPRInterval:
-		if c.PRInterval == 0 {
-			return valueOff
-		}
-		return c.PRInterval.String()
-	case keyIntrusionEvery:
-		if c.IntrusionEvery == 0 {
-			return valueOff
-		}
-		return c.IntrusionEvery.String()
-	case keyIntrusionHour:
-		return strconv.Itoa(c.IntrusionHour)
-	case "intrusion.alert_min":
-		return c.IntrusionAlertMin
-	case keyScanInterval:
-		return c.ScanInterval.String()
-	case keyMatchInterval:
-		return c.MatchInterval.String()
-	case "updates.auto":
-		return fmt.Sprint(c.AutoUpdate)
-	case "display.sober":
-		return fmt.Sprint(c.Sober)
-	}
-	return ""
 }
 
 // Merge complète la vue publiée par le collecteur (qui connaît l'environnement) avec les
@@ -721,26 +450,33 @@ func validateRepoLines(v string) (string, error) {
 		if strings.HasPrefix(l, "#") {
 			continue
 		}
-		if strings.HasPrefix(l, "github:") {
-			if !githubGroup.MatchString(l) {
-				return "", fmt.Errorf("groupe de dépôts : github:organisation/* attendu, pas %q", l)
-			}
-			out = append(out, l)
-			continue
-		}
-		name, loc, ok := strings.Cut(l, "=")
-		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(loc) == "" {
-			return "", fmt.Errorf("une ligne par dépôt, sous la forme nom=adresse ou github:org/* : %q", l)
-		}
-		if i := strings.Index(loc, "://"); i >= 0 {
-			rest := loc[i+3:]
-			if at := strings.Index(rest, "@"); at >= 0 && at < strings.Index(rest+"/", "/") {
-				return "", errors.New("pas de jeton ni d'identifiant dans l'adresse d'un dépôt : utilisez le réglage « GitHub : jeton »")
-			}
+		if err := checkRepoLine(l); err != nil {
+			return "", err
 		}
 		out = append(out, l)
 	}
 	return strings.Join(out, "\n"), nil
+}
+
+// checkRepoLine vérifie une ligne de la liste des dépôts.
+func checkRepoLine(l string) error {
+	if strings.HasPrefix(l, "github:") {
+		if !githubGroup.MatchString(l) {
+			return fmt.Errorf("groupe de dépôts : github:organisation/* attendu, pas %q", l)
+		}
+		return nil
+	}
+	name, loc, ok := strings.Cut(l, "=")
+	if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(loc) == "" {
+		return fmt.Errorf("une ligne par dépôt, sous la forme nom=adresse ou github:org/* : %q", l)
+	}
+	if i := strings.Index(loc, "://"); i >= 0 {
+		rest := loc[i+3:]
+		if at := strings.Index(rest, "@"); at >= 0 && at < strings.Index(rest+"/", "/") {
+			return errors.New("pas de jeton ni d'identifiant dans l'adresse d'un dépôt : utilisez le réglage « GitHub : jeton »")
+		}
+	}
+	return nil
 }
 
 var userinfoRe = regexp.MustCompile(`(://)[^/@\s]+@`)

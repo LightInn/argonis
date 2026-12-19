@@ -43,7 +43,7 @@ ARGONIS_PRIMARY_PIN=%s
 ARGONIS_NODE_NAME=%s
 ARGONIS_NODE_KEY=%s
 `, time.Now().Format("2006-01-02 15:04"), strings.TrimRight(primaryURL, "/"), tok.Pin, node, keyPath)
-	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil { //nolint:gosec // G301 : /etc/argonis, lisible comme /etc ; le fichier, lui, est en 0600
 		return err
 	}
 	return os.WriteFile(configPath, []byte(conf), 0o600)
@@ -81,78 +81,110 @@ type Agent struct {
 // coupure (redémarrage, manque de mémoire) ne fait pas tout recommencer au tour suivant.
 func (a *Agent) RunOnce(ctx context.Context) error {
 	start := time.Now()
-	batch := a.ImageBatch
-	if batch <= 0 {
-		batch = ImageBatch
-	}
-	iv := a.Inventorier
-	iv.ScanHost = onceHost(iv.ScanHost) // l'hôte n'est lu qu'une fois par tour
-	var warnings []string
-	send := func(r report.Report) error {
-		r.Node, r.Version, r.IntervalS = a.Client.Node, a.Version, int64(a.Interval/time.Second)
-		warnings = append(warnings, r.Warnings...)
-		r.Warnings = warnings // le principal garde les avertissements du dernier envoi : tous ceux du tour
-		return a.Client.Send(ctx, r)
-	}
-
-	none := func(context.Context, []string) ([]string, error) { return nil, nil }
-	r, err := iv.Build(ctx, none)
+	t := a.newTour()
+	r, err := t.iv.Build(ctx, noImages)
 	if err != nil {
 		return err
 	}
-	if err := send(r); err != nil {
+	if err := t.send(ctx, r); err != nil {
 		return err
 	}
-	containers, images := len(r.Containers), 0
-	sent := map[string]bool{}
-	for {
-		var more bool
-		pick := func(ctx context.Context, ids []string) ([]string, error) {
-			missing, err := a.Client.Missing(ctx, ids)
-			if err != nil {
-				return nil, err
-			}
-			var out []string
-			for _, id := range missing {
-				if sent[id] { // déjà envoyée dans ce tour : le principal ne l'a pas gardée
-					continue
-				}
-				if len(out) == batch {
-					more = true
-					break
-				}
-				out = append(out, id)
-			}
-			return out, nil
-		}
-		r, err := iv.Build(ctx, pick)
+	images := 0
+	for more := true; more; {
+		n, m, err := t.nextBatch(ctx)
 		if err != nil {
 			return err
 		}
-		if len(r.Images) == 0 {
-			break
+		if n > 0 {
+			images += n
+			slog.Info("lot d'images envoyé", "images", n, "total", images)
 		}
-		if err := send(r); err != nil {
-			return err
-		}
-		for id := range r.Images {
-			sent[id] = true
-		}
-		images += len(r.Images)
-		slog.Info("lot d'images envoyé", "images", len(r.Images), "total", images)
-		if !more {
-			break
-		}
+		more = m
 	}
-	slog.Info("inventaire envoyé", "conteneurs", containers, "images analysées", images,
+	slog.Info("inventaire envoyé", "conteneurs", len(r.Containers), "images analysées", images,
 		"durée", time.Since(start).Round(time.Second))
-	if a.Follow != nil && update.Newer(a.Version, a.Client.PrimaryVersion) {
-		slog.Info("le principal est sur une version plus récente, mise à jour", "locale", a.Version, "principal", a.Client.PrimaryVersion)
-		if err := a.Follow(ctx); err != nil {
-			slog.Error("mise à jour suivant le principal", "erreur", err)
-		}
-	}
+	a.followPrimary(ctx)
 	return nil
+}
+
+// followPrimary met cette machine à jour quand le principal tourne sur une version plus
+// récente (si Follow est donné).
+func (a *Agent) followPrimary(ctx context.Context) {
+	if a.Follow == nil || !update.Newer(a.Version, a.Client.PrimaryVersion) {
+		return
+	}
+	slog.Info("le principal est sur une version plus récente, mise à jour", "locale", a.Version, "principal", a.Client.PrimaryVersion)
+	if err := a.Follow(ctx); err != nil {
+		slog.Error("mise à jour suivant le principal", "erreur", err)
+	}
+}
+
+// noImages : premier envoi d'un tour, l'hôte et les conteneurs sans aucune image.
+func noImages(context.Context, []string) ([]string, error) { return nil, nil }
+
+// tour : un passage d'inventaire, envoyé au principal en plusieurs fois.
+type tour struct {
+	a        *Agent
+	iv       collector.Inventorier
+	batch    int
+	warnings []string        // avertissements cumulés depuis le début du tour
+	sent     map[string]bool // images déjà envoyées pendant ce tour
+	more     bool            // le dernier lot choisi en a laissé d'autres
+}
+
+func (a *Agent) newTour() *tour {
+	t := &tour{a: a, iv: a.Inventorier, batch: a.ImageBatch, sent: map[string]bool{}}
+	if t.batch <= 0 {
+		t.batch = ImageBatch
+	}
+	t.iv.ScanHost = onceHost(t.iv.ScanHost) // l'hôte n'est lu qu'une fois par tour
+	return t
+}
+
+// send envoie une partie du tour ; le principal garde les avertissements du dernier envoi,
+// chacun porte donc tous ceux du tour.
+func (t *tour) send(ctx context.Context, r report.Report) error {
+	r.Node, r.Version, r.IntervalS = t.a.Client.Node, t.a.Version, int64(t.a.Interval/time.Second)
+	t.warnings = append(t.warnings, r.Warnings...)
+	r.Warnings = t.warnings
+	return t.a.Client.Send(ctx, r)
+}
+
+// nextBatch analyse et envoie le lot d'images suivant ; il renvoie le nombre d'images
+// envoyées et s'il en reste.
+func (t *tour) nextBatch(ctx context.Context) (n int, more bool, err error) {
+	t.more = false
+	r, err := t.iv.Build(ctx, t.pick)
+	if err != nil || len(r.Images) == 0 {
+		return 0, false, err
+	}
+	if err := t.send(ctx, r); err != nil {
+		return 0, false, err
+	}
+	for id := range r.Images {
+		t.sent[id] = true
+	}
+	return len(r.Images), t.more, nil
+}
+
+// pick choisit le lot parmi les images que le principal n'a pas encore.
+func (t *tour) pick(ctx context.Context, ids []string) ([]string, error) {
+	missing, err := t.a.Client.Missing(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, id := range missing {
+		if t.sent[id] { // déjà envoyée dans ce tour : le principal ne l'a pas gardée
+			continue
+		}
+		if len(out) == t.batch {
+			t.more = true
+			break
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 // onceHost garde le premier inventaire de l'hôte et le resservira aux lots suivants.
@@ -194,26 +226,13 @@ func (a *Agent) Loop(ctx context.Context) error {
 		if stopped(ctx) {
 			return nil
 		}
-		if polling {
-			t, err := a.Client.Poll(ctx, a.Version)
-			switch {
-			case errors.Is(err, link.ErrNoTasks):
-				slog.Info("pilotage indisponible : " + err.Error())
-				polling = false
-			case err != nil:
-				if stopped(ctx) {
-					return nil
-				}
-				slog.Debug("tâches du principal", "erreur", err)
-			case t != nil:
-				if a.do(ctx, *t) {
-					next = time.Now().Add(a.Interval)
-				}
-			}
-		}
 		wait := time.Until(next)
-		if polling && wait > poll {
-			wait = poll
+		if polling {
+			var inventoried bool
+			if polling, inventoried = a.pollTask(ctx); inventoried {
+				next = time.Now().Add(a.Interval)
+			}
+			wait = min(time.Until(next), poll)
 		}
 		select {
 		case <-ctx.Done():
@@ -221,6 +240,26 @@ func (a *Agent) Loop(ctx context.Context) error {
 		case <-time.After(wait):
 		}
 	}
+}
+
+// pollTask vient chercher une tâche chez le principal et l'exécute. Il renvoie si le
+// pilotage reste possible (un principal trop ancien ne le connaît pas) et si un
+// inventaire vient d'être envoyé.
+func (a *Agent) pollTask(ctx context.Context) (keep, inventoried bool) {
+	t, err := a.Client.Poll(ctx, a.Version)
+	switch {
+	case errors.Is(err, link.ErrNoTasks):
+		slog.Info("pilotage indisponible", "raison", err)
+		return false, false
+	case err != nil:
+		if !stopped(ctx) {
+			slog.Debug("tâches du principal", "erreur", err)
+		}
+		return true, false
+	case t != nil:
+		return true, a.do(ctx, *t)
+	}
+	return true, false
 }
 
 // round fait un tour d'inventaire et renvoie l'attente avant le suivant.

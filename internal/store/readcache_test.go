@@ -13,12 +13,12 @@ func cacheFixture(t *testing.T) (web, collector *Store) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "a.db")
 	var err error
-	web, err = Open(path)
+	web, err = Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = web.Close() })
-	collector, err = Open(path) // l'autre processus
+	collector, err = Open(context.Background(), path) // l'autre processus
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestPriorityFormula(t *testing.T) {
 
 func TestSnapshotOrder(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "a.db"))
+	st, err := Open(context.Background(), filepath.Join(t.TempDir(), "a.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

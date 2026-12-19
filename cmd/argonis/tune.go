@@ -66,28 +66,42 @@ func memLimitFor(def, cgroup int64) int64 {
 // processus et de ses parents (cgroup v2), ou 0 si elle est inconnue ou absente. root est
 // /sys/fs/cgroup et self le contenu de /proc/self/cgroup.
 func cgroupMemLimit(root, self string) int64 {
+	rel := cgroupPath(self)
+	if rel == "" {
+		return 0
+	}
+	var limit int64
+	for dir := filepath.Clean("/" + rel); ; dir = filepath.Dir(dir) {
+		if n := dirMemLimit(root, dir); n > 0 && (limit == 0 || n < limit) {
+			limit = n
+		}
+		if dir == "/" || dir == "." {
+			return limit
+		}
+	}
+}
+
+// cgroupPath : le chemin du cgroup v2 du processus (ligne « 0:: » de /proc/self/cgroup).
+func cgroupPath(self string) string {
 	rel := ""
 	for _, l := range strings.Split(self, "\n") {
 		if p, ok := strings.CutPrefix(l, "0::"); ok {
 			rel = strings.TrimSpace(p)
 		}
 	}
-	if rel == "" {
-		return 0
-	}
+	return rel
+}
+
+// dirMemLimit : la plus basse des limites memory.max et memory.high d'un cgroup, ou 0.
+func dirMemLimit(root, dir string) int64 {
 	var limit int64
-	for dir := filepath.Clean("/" + rel); ; dir = filepath.Dir(dir) {
-		for _, f := range []string{"memory.max", "memory.high"} {
-			b, err := os.ReadFile(filepath.Join(root, dir, f))
-			if err != nil {
-				continue
-			}
-			if n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil && n > 0 && (limit == 0 || n < limit) {
-				limit = n
-			}
+	for _, f := range []string{"memory.max", "memory.high"} {
+		b, err := os.ReadFile(filepath.Join(root, dir, f))
+		if err != nil {
+			continue
 		}
-		if dir == "/" || dir == "." {
-			break
+		if n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil && n > 0 && (limit == 0 || n < limit) {
+			limit = n
 		}
 	}
 	return limit

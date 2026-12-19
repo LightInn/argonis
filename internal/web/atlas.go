@@ -299,53 +299,92 @@ func (s *Server) palette(w http.ResponseWriter, r *http.Request) {
 // ---- /alertes : le tiroir
 
 type alertItem struct {
-	Level string // crit, haute, moy, basse, info
+	Level string // alertCrit, alertHigh, alertMedium, alertInfo (classes CSS du tiroir)
 	Title string
 	Text  string
 	Href  string
 	Link  string
 }
 
+// Niveaux d'une alerte du tiroir, repris tels quels par la feuille de style.
+const (
+	alertCrit   = "crit"
+	alertHigh   = "haute"
+	alertMedium = "moy"
+	alertInfo   = "info"
+)
+
 func (s *Server) alertItems(r *http.Request) ([]alertItem, error) {
 	ctx := r.Context()
-	var out []alertItem
 	now := time.Now()
 	st, err := s.statusData(r)
 	if err != nil {
 		return nil, err
 	}
-	if st.Last != nil && st.Last.Status != "ok" && !st.Running {
-		out = append(out, alertItem{"crit", "La dernière analyse a échoué", "Terminée " + ago(st.Last.FinishedAt) + " : les résultats ne sont plus à jour.", "/", "Voir l'état"})
-	}
-	if st.Run != nil && st.Run.Stalled {
-		out = append(out, alertItem{"haute", "L'analyse en cours ne donne plus signe de vie", "Le collecteur semble bloqué : journalctl -u argonis-collector.", "/", "Voir l'état"})
-	}
+	out := scanAlerts(st)
 	nodes, err := s.Store.Nodes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, n := range nodes {
-		if n.Silent(now) {
-			out = append(out, alertItem{"haute", n.Name + " est muette", "Rien reçu depuis " + ago(n.LastSeen) + " : son inventaire n'est plus à jour.", "/parametres?tab=cluster", "Machines"})
-		}
-	}
+	out = append(out, nodeAlerts(nodes, now)...)
 	sigs, err := s.Store.IntrusionSignals(ctx, "", false)
 	if err != nil {
 		return nil, err
 	}
-	if n := len(sigs); n > 0 {
-		lvl := "haute"
-		for _, g := range sigs {
-			if g.Severity == "critique" {
-				lvl = "crit"
-			}
-		}
-		out = append(out, alertItem{lvl, count(n, "signal d'intrusion ouvert", "signaux d'intrusion ouverts"), sigs[0].Node + " : " + sigs[0].Title, "/intrusions", "Intrusions"})
-	}
+	out = append(out, intrusionAlerts(sigs)...)
 	evs, _, err := s.Store.History(ctx, store.HistoryFilter{Since: now.Add(-24 * time.Hour), Kind: store.EventNew, Limit: 500})
 	if err != nil {
 		return nil, err
 	}
+	out = append(out, newVulnAlerts(evs)...)
+	ann, err := s.Store.Announcements(ctx, true, 20)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, announceAlerts(ann, now)...)
+	upd, err := s.updateAlerts(r)
+	return append(out, upd...), err
+}
+
+// scanAlerts : la dernière analyse a échoué, ou celle en cours est bloquée.
+func scanAlerts(st statusData) []alertItem {
+	var out []alertItem
+	if st.Last != nil && st.Last.Status != "ok" && !st.Running {
+		out = append(out, alertItem{alertCrit, "La dernière analyse a échoué", "Terminée " + ago(st.Last.FinishedAt) + " : les résultats ne sont plus à jour.", "/", "Voir l'état"})
+	}
+	if st.Run != nil && st.Run.Stalled {
+		out = append(out, alertItem{alertHigh, "L'analyse en cours ne donne plus signe de vie", "Le collecteur semble bloqué : journalctl -u argonis-collector.", "/", "Voir l'état"})
+	}
+	return out
+}
+
+// nodeAlerts : une alerte par machine muette.
+func nodeAlerts(nodes []store.Node, now time.Time) []alertItem {
+	var out []alertItem
+	for _, n := range nodes {
+		if n.Silent(now) {
+			out = append(out, alertItem{alertHigh, n.Name + " est muette", "Rien reçu depuis " + ago(n.LastSeen) + " : son inventaire n'est plus à jour.", "/parametres?tab=cluster", "Machines"})
+		}
+	}
+	return out
+}
+
+// intrusionAlerts : les signaux d'intrusion ouverts, en une alerte, critique si l'un l'est.
+func intrusionAlerts(sigs []store.IntrusionSignal) []alertItem {
+	if len(sigs) == 0 {
+		return nil
+	}
+	lvl := alertHigh
+	for _, g := range sigs {
+		if g.Severity == "critique" {
+			lvl = alertCrit
+		}
+	}
+	return []alertItem{{lvl, count(len(sigs), "signal d'intrusion ouvert", "signaux d'intrusion ouverts"), sigs[0].Node + " : " + sigs[0].Title, "/intrusions", "Intrusions"}}
+}
+
+// newVulnAlerts : les failles critiques et les failles exploitées apparues (24 h).
+func newVulnAlerts(evs []store.HistoryEvent) []alertItem {
 	crit, kev := 0, 0
 	for _, e := range evs {
 		if e.Severity == osv.Critical {
@@ -355,35 +394,40 @@ func (s *Server) alertItems(r *http.Request) ([]alertItem, error) {
 			kev++
 		}
 	}
+	var out []alertItem
 	if crit > 0 {
-		out = append(out, alertItem{"crit", count(crit, "faille critique apparue", "failles critiques apparues") + " en 24 h", "Une lanterne de plus dans le pré pour chacune.", "/failles?severity=CRITICAL&since=1#findings", "Les voir"})
+		out = append(out, alertItem{alertCrit, count(crit, "faille critique apparue", "failles critiques apparues") + " en 24 h", "Une lanterne de plus dans le pré pour chacune.", "/failles?severity=CRITICAL&since=1#findings", "Les voir"})
 	}
 	if kev > 0 {
-		out = append(out, alertItem{"crit", count(kev, "faille exploitée apparue", "failles exploitées apparues") + " en 24 h", "Catalogue KEV de la CISA : exploitée en conditions réelles.", "/failles?kev=1&since=1#findings", "Les voir"})
+		out = append(out, alertItem{alertCrit, count(kev, "faille exploitée apparue", "failles exploitées apparues") + " en 24 h", "Catalogue KEV de la CISA : exploitée en conditions réelles.", "/failles?kev=1&since=1#findings", "Les voir"})
 	}
-	ann, err := s.Store.Announcements(ctx, true, 20)
-	if err != nil {
-		return nil, err
-	}
+	return out
+}
+
+// announceAlerts : les pré-annonces qui concernent l'inventaire, des 7 derniers jours.
+func announceAlerts(ann []store.Announcement, now time.Time) []alertItem {
 	recent := 0
 	for _, a := range ann {
 		if now.Sub(a.When()) < 7*24*time.Hour {
 			recent++
 		}
 	}
-	if recent > 0 {
-		out = append(out, alertItem{"moy", count(recent, "pré-annonce vous concerne", "pré-annonces vous concernent"), "Annoncées ces 7 derniers jours, avant les versions touchées.", "/veille", "Veille"})
+	if recent == 0 {
+		return nil
 	}
-	if !s.NoSelfUpdate {
-		upd, err := s.updateData(r)
-		if err != nil {
-			return nil, err
-		}
-		if upd.Available {
-			out = append(out, alertItem{"info", "Argonis " + upd.Latest + " est disponible", "Installée : " + upd.Version + ".", "/parametres?tab=updates", "Mettre à jour"})
-		}
+	return []alertItem{{alertMedium, count(recent, "pré-annonce vous concerne", "pré-annonces vous concernent"), "Annoncées ces 7 derniers jours, avant les versions touchées.", "/veille", "Veille"}}
+}
+
+// updateAlerts : une version d'Argonis plus récente, quand la mise à jour passe par ici.
+func (s *Server) updateAlerts(r *http.Request) ([]alertItem, error) {
+	if s.NoSelfUpdate {
+		return nil, nil
 	}
-	return out, nil
+	upd, err := s.updateData(r)
+	if err != nil || !upd.Available {
+		return nil, err
+	}
+	return []alertItem{{alertInfo, "Argonis " + upd.Latest + " est disponible", "Installée : " + upd.Version + ".", "/parametres?tab=updates", "Mettre à jour"}}, nil
 }
 
 func (s *Server) alertes(w http.ResponseWriter, r *http.Request) {
@@ -437,47 +481,55 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := correctifsData{Tab: "correctifs", Version: s.Version, Plan: plan, Kind: r.URL.Query().Get("kind"), Overview: ov}
+	rest := d.sortActions()
+	d.Groups = urgentFirst(rest)
+	d.Steps = stepsScene(0, 1)
+	if plan.Open > 0 {
+		d.Steps = stepsScene(float64(plan.Fixable)/float64(plan.Open), 1)
+	}
+	s.renderCached(w, r, key, "correctifs", "layout", d)
+}
+
+// sortActions compte les actions par geste, met de côté celles prêtes à fusionner et
+// renvoie les autres, filtrées sur le geste demandé.
+func (d *correctifsData) sortActions() []store.Action {
 	counts := map[string]int{}
 	var rest []store.Action
-	for _, a := range plan.Actions {
+	for _, a := range d.Plan.Actions {
 		counts[a.Kind]++
-		if d.Kind != "" && a.Kind != d.Kind {
-			continue
-		}
-		if a.ReadyToMerge() {
+		switch {
+		case d.Kind != "" && a.Kind != d.Kind:
+		case a.ReadyToMerge():
 			d.Ready = append(d.Ready, a)
-			continue
+		default:
+			rest = append(rest, a)
 		}
-		rest = append(rest, a)
 	}
 	for _, k := range []string{store.ActHost, store.ActImage, store.ActRebuild, store.ActDep, store.ActDeps, store.ActMitigate} {
 		if counts[k] > 0 {
 			d.Kinds = append(d.Kinds, kindCount{k, actionKindLabels[k], counts[k]})
 		}
 	}
-	// Urgentes d'abord, puis par projet.
-	var urgent, other []store.Action
-	for _, a := range rest {
-		if a.Urgent {
-			urgent = append(urgent, a)
-		} else {
+	return rest
+}
+
+// urgentFirst groupe les actions : les urgentes d'abord (« Maintenant »), puis par projet.
+func urgentFirst(actions []store.Action) []actionGroup {
+	now := actionGroup{Project: "Maintenant"}
+	var other []store.Action
+	for _, a := range actions {
+		if !a.Urgent {
 			other = append(other, a)
+			continue
 		}
+		now.Actions = append(now.Actions, a)
+		now.Fixes += a.Fixes
 	}
-	if len(urgent) > 0 {
-		d.Groups = append(d.Groups, actionGroup{Project: "Maintenant", Actions: urgent})
-		for _, a := range urgent {
-			d.Groups[0].Fixes += a.Fixes
-		}
+	var groups []actionGroup
+	if len(now.Actions) > 0 {
+		groups = append(groups, now)
 	}
-	d.Groups = append(d.Groups, groupActions(other)...)
-	open := plan.Open
-	if open > 0 {
-		d.Steps = stepsScene(float64(plan.Fixable)/float64(open), 1)
-	} else {
-		d.Steps = stepsScene(0, 1)
-	}
-	s.renderCached(w, r, key, "correctifs", "layout", d)
+	return append(groups, groupActions(other)...)
 }
 
 // ---- /pre : le pré en plein écran, lisible de loin (écran de veille)
@@ -527,21 +579,8 @@ func addSev(c *store.Counts, sev string) {
 // est celle du constat le moins avancé : c'est lui qui reste à faire.
 var lifeStages = []string{store.StageAnnounced, store.StageExposed, store.StageUpstream, store.StageAvailable, store.StageDeployed}
 
-func lifeScene(fs []store.Finding, published time.Time, sev string) (string, string) {
-	cur := -1
-	for _, f := range fs {
-		st := f.Stage()
-		i := slices.Index(lifeStages, st)
-		if i < 0 && st == store.StageVerified {
-			i = len(lifeStages) - 1
-		}
-		if i >= 0 && (cur < 0 || i < cur) {
-			cur = i
-		}
-	}
-	if cur < 0 {
-		cur = 0
-	}
+func lifeScene(fs []store.Finding, published time.Time, sev string) (scene, stage string) {
+	cur := currentStage(fs)
 	labels := make([]string, len(lifeStages))
 	for i, st := range lifeStages {
 		labels[i] = store.StageLabel(st)
@@ -553,9 +592,25 @@ func lifeScene(fs []store.Finding, published time.Time, sev string) (string, str
 	return js(map[string]any{"kind": "life", "stages": labels, "current": cur, "c": max(sevIndex(sev), 2), "since": since}), labels[cur]
 }
 
+// currentStage : l'indice dans lifeStages du constat le moins avancé (0 sans constat).
+func currentStage(fs []store.Finding) int {
+	cur := -1
+	for _, f := range fs {
+		st := f.Stage()
+		i := slices.Index(lifeStages, st)
+		if i < 0 && st == store.StageVerified {
+			i = len(lifeStages) - 1
+		}
+		if i >= 0 && (cur < 0 || i < cur) {
+			cur = i
+		}
+	}
+	return max(cur, 0)
+}
+
 // pathScene : le chemin d'exposition du constat le plus prioritaire, de dehors jusqu'au
 // code vulnérable.
-func pathScene(fs []store.Finding, vulnID, impactLabel string) (string, string) {
+func pathScene(fs []store.Finding, vulnID, impactLabel string) (scene, text string) {
 	if len(fs) == 0 {
 		return "", ""
 	}
@@ -578,6 +633,6 @@ func pathScene(fs []store.Finding, vulnID, impactLabel string) (string, string) 
 	ns = append(ns, node{name, f.Node, map[bool]string{true: "net", false: ""}[f.Exposed]},
 		node{f.Package + " " + f.Version, family(f.Ecosystem), "warn"},
 		node{vulnID, impactLabel, "crit"})
-	text := ns[0].Label + " → " + name + " → " + f.Package + " " + f.Version + " → " + vulnID
+	text = ns[0].Label + " → " + name + " → " + f.Package + " " + f.Version + " → " + vulnID
 	return js(map[string]any{"kind": "path", "nodes": ns}), text
 }

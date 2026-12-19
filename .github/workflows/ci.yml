@@ -19,6 +19,10 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
+      # Règles de .golangci.yml (complexité, erreurs, gosec…) : zéro avertissement.
+      - uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16.0
       - run: go test ./...
       - name: build linux amd64 et arm64
         run: |

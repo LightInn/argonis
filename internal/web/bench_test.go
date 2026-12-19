@@ -24,7 +24,7 @@ func benchStore(b *testing.B) *store.Store {
 		path = filepath.Join(b.TempDir(), "bench.db")
 	}
 	_, statErr := os.Stat(path)
-	st, err := store.Open(path)
+	st, err := store.Open(context.Background(), path)
 	if err != nil {
 		b.Fatal(err)
 	}

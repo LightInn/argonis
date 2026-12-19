@@ -156,7 +156,7 @@ CREATE TABLE IF NOT EXISTS vulns (
 `
 
 // Open ouvre (et crée au besoin) la base.
-func Open(path string) (*Store, error) {
+func Open(ctx context.Context, path string) (*Store, error) {
 	// SQLite crée la base en 0644 et donne ses droits aux fichiers -wal et -shm.
 	// On la crée nous-mêmes en 0660 (moins l'umask) pour que le dashboard, du groupe
 	// argonis, puisse écrire ses demandes d'analyse.
@@ -173,8 +173,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)       // SQLite : un seul écrivain, on évite les verrous entre connexions
-	ctx := context.Background() // ouverture : avant toute requête, rien à annuler
+	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
 	if _, err := db.ExecContext(ctx, schema+devicesSchema+intelSchema+triageSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+genSchema()); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
 	}
@@ -707,7 +706,7 @@ func splitNonEmpty(s, sep string) []string {
 // OpenReadOnly ouvre une base existante sans pouvoir y écrire (PRAGMA query_only) :
 // pour le serveur MCP, qui ne fait que lire. Le schéma doit déjà être à jour, ce que
 // fait le collecteur à son démarrage.
-func OpenReadOnly(path string) (*Store, error) {
+func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
@@ -717,7 +716,7 @@ func OpenReadOnly(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := db.PingContext(context.Background()); err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: %w", err), db.Close())
 	}
 	return &Store{db: db}, nil

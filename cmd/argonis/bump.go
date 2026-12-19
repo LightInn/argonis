@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,62 +22,94 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 )
 
-// runBump : argonis bump check|apply <dépôt>
-func runBump(ctx context.Context, args []string) error {
+// bumpOpts : les options de argonis bump.
+type bumpOpts struct {
+	mode, dir, types, base string
+	pr, notes              bool
+}
+
+func parseBumpArgs(ctx context.Context, args []string) (bumpOpts, error) {
 	if len(args) == 0 || (args[0] != "check" && args[0] != "apply") {
-		return errors.New("usage : argonis bump check|apply <dépôt> [--types patch,minor] [--pr]")
+		return bumpOpts{}, errors.New("usage : argonis bump check|apply <dépôt> [--types patch,minor] [--pr]")
 	}
-	mode := args[0]
-	fs := flag.NewFlagSet("bump "+mode, flag.ContinueOnError)
+	fs := flag.NewFlagSet("bump "+args[0], flag.ContinueOnError)
 	types := fs.String("types", "patch,minor,other", "types de mise à jour à appliquer (major, minor, patch, other)")
 	pr := fs.Bool("pr", false, "ouvre une demande de fusion GitHub (jeton ARGONIS_GITHUB_TOKEN)")
 	base := fs.String("base", "", "branche cible de la demande de fusion")
 	notes := fs.Bool("notes", false, "affiche les notes de version")
 	if err := fs.Parse(reorder(args[1:])); err != nil {
-		return err
+		return bumpOpts{}, err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("indiquez le dépôt (dossier local)")
+		return bumpOpts{}, errors.New("indiquez le dépôt (dossier local)")
 	}
-	dir := repoDir(fs.Arg(0))
-	deps, err := bump.ScanDir(dir, "")
+	return bumpOpts{mode: args[0], dir: repoDir(ctx, fs.Arg(0)), types: *types, base: *base, pr: *pr, notes: *notes}, nil
+}
+
+// runBump : argonis bump check|apply <dépôt>
+func runBump(ctx context.Context, args []string) error {
+	o, err := parseBumpArgs(ctx, args)
 	if err != nil {
 		return err
 	}
-	tok := githubToken()
-	checker := bump.NewChecker(tok)
+	deps, err := bump.ScanDir(o.dir, "")
+	if err != nil {
+		return err
+	}
+	checker := bump.NewChecker(githubToken())
 	checker.Keychain = authn.NewMultiKeychain(bump.RegistriesKeychain(bump.RegistriesFiles...), authn.DefaultKeychain)
 	ups, failed := collectUpdates(ctx, checker, deps)
 	slices.SortFunc(ups, func(a, b bump.Update) int {
 		return strings.Compare(a.Type+a.File+a.Name, b.Type+b.File+b.Name)
 	})
-	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(tw, "TYPE\tCOMPOSANT\tVERSION\tDISPONIBLE\tFICHIER\n")
-	for _, u := range ups {
-		fl := ""
-		if u.Floating {
-			fl = " (à épingler)"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s%s\t%s:%d\n", u.Type, u.Name, u.Current, u.Latest, fl, u.File, u.Line)
+	if err := printUpdates(os.Stdout, ups); err != nil {
+		return err
 	}
-	tw.Flush()
-	if *notes {
-		for _, u := range ups {
-			if u.Notes != "" {
-				fmt.Printf("\n=== %s %s → %s ===\n%s\n", u.Name, u.Current, u.Latest, u.Notes)
-			}
-		}
+	if o.notes {
+		printNotes(ups)
 	}
 	fmt.Printf("\n%d composant(s) repéré(s), %d mise(s) à jour disponible(s)", len(deps), len(ups))
 	if failed > 0 {
 		fmt.Printf(", %d vérification(s) en échec", failed)
 	}
 	fmt.Println()
-	if mode == "check" {
+	if o.mode == "check" {
 		return nil
 	}
+	return applyUpdates(ctx, o, ups)
+}
 
-	allowed := strings.Split(*types, ",")
+// printUpdates affiche le tableau des mises à jour disponibles.
+func printUpdates(w io.Writer, ups []bump.Update) error {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	if _, err := fmt.Fprintln(tw, "TYPE\tCOMPOSANT\tVERSION\tDISPONIBLE\tFICHIER"); err != nil {
+		return err
+	}
+	for _, u := range ups {
+		fl := ""
+		if u.Floating {
+			fl = " (à épingler)"
+		}
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s%s\t%s:%d\n", u.Type, u.Name, u.Current, u.Latest, fl, u.File, u.Line); err != nil {
+			return err
+		}
+	}
+	return tw.Flush()
+}
+
+// printNotes affiche les notes de version de chaque mise à jour qui en a.
+func printNotes(ups []bump.Update) {
+	for _, u := range ups {
+		if u.Notes != "" {
+			fmt.Printf("\n=== %s %s → %s ===\n%s\n", u.Name, u.Current, u.Latest, u.Notes)
+		}
+	}
+}
+
+// applyUpdates réécrit les fichiers pour les types demandés et, avec --pr, ouvre la
+// demande de fusion.
+func applyUpdates(ctx context.Context, o bumpOpts, ups []bump.Update) error {
+	allowed := strings.Split(o.types, ",")
 	var todo []bump.Update
 	for _, u := range ups {
 		if slices.Contains(allowed, u.Type) {
@@ -87,7 +120,7 @@ func runBump(ctx context.Context, args []string) error {
 		fmt.Println("Rien à appliquer pour les types demandés.")
 		return nil
 	}
-	applied, skipped, err := bump.Rewrite(dir, todo)
+	applied, skipped, err := bump.Rewrite(o.dir, todo)
 	if err != nil {
 		return err
 	}
@@ -95,16 +128,18 @@ func runBump(ctx context.Context, args []string) error {
 		fmt.Printf("ignoré (ligne modifiée) : %s %s:%d\n", u.Name, u.File, u.Line)
 	}
 	fmt.Printf("%d fichier(s) mis à jour.\n", len(applied))
-	if *pr && len(applied) > 0 {
-		if tok == "" {
-			return errors.New("ARGONIS_GITHUB_TOKEN est nécessaire pour ouvrir une demande de fusion")
-		}
-		url, err := bump.OpenPR(ctx, dir, applied, bump.PROptions{Base: *base, Token: tok})
-		if err != nil {
-			return err
-		}
-		fmt.Println("Demande de fusion :", url)
+	if !o.pr || len(applied) == 0 {
+		return nil
 	}
+	tok := githubToken()
+	if tok == "" {
+		return errors.New("ARGONIS_GITHUB_TOKEN est nécessaire pour ouvrir une demande de fusion")
+	}
+	url, err := bump.OpenPR(ctx, o.dir, applied, bump.PROptions{Base: o.base, Token: tok})
+	if err != nil {
+		return err
+	}
+	fmt.Println("Demande de fusion :", url)
 	return nil
 }
 
@@ -172,26 +207,34 @@ func collectUpdates(ctx context.Context, c *bump.Checker, deps []bump.Dep) ([]bu
 
 // repoDir : un dossier, ou le nom d'un dépôt de ARGONIS_BUMP_REPOS (celui que donnent les
 // actions du dashboard) : son chemin local, ou le clone tenu par le collecteur.
-func repoDir(arg string) string {
+func repoDir(ctx context.Context, arg string) string {
 	if st, err := os.Stat(arg); err == nil && st.IsDir() {
 		return arg
 	}
-	loadEnvFile("/etc/argonis/collector.env")
+	loadEnvFile(envCollector)
 	cfg, err := config.FromEnv()
 	if err != nil {
 		return arg
 	}
-	// Les dépôts ajoutés depuis le dashboard, l'application desktop ou le MCP sont dans les
-	// réglages de la base, pas dans l'environnement.
-	if st, err := store.Open(cfg.DBPath); err == nil {
-		defer st.Close()
-		if stored, err := settings.Load(context.Background(), st); err == nil {
-			if eff, err := settings.Effective(cfg, stored); err == nil {
-				cfg = eff
-			}
-		}
+	return repoDirIn(arg, storedConfig(ctx, cfg))
+}
+
+// storedConfig ajoute à cfg les réglages de la base : les dépôts ajoutés depuis le
+// dashboard, l'application desktop ou le MCP y sont, pas dans l'environnement. Sans base
+// lisible, cfg est rendu tel quel.
+func storedConfig(ctx context.Context, cfg config.Config) config.Config {
+	st, err := store.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return cfg
 	}
-	return repoDirIn(arg, cfg)
+	stored, err := settings.Load(ctx, st)
+	if err = errors.Join(err, st.Close()); err != nil {
+		return cfg
+	}
+	if eff, err := settings.Effective(cfg, stored); err == nil {
+		return eff
+	}
+	return cfg
 }
 
 // repoDirIn : le dossier du dépôt « arg » parmi ceux de la configuration. Un dépôt d'un

@@ -102,7 +102,7 @@ func createCert(dir, certPath, keyPath string) error {
 	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
 		return err
 	}
-	return os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+	return os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644) //nolint:gosec // G306 : un certificat est public, lu par les commandes de l'administrateur
 }
 
 // ServerTLS renvoie la configuration TLS du principal.
@@ -114,10 +114,11 @@ func ServerTLS(cert tls.Certificate) *tls.Config {
 func ClientTLS(pin string) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
-		// La vérification par autorité est remplacée par l'épinglage ci-dessous.
-		InsecureSkipVerify: true, //nolint:gosec
-		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-			if len(raw) == 0 || Fingerprint(raw[0]) != strings.ToLower(pin) {
+		// La vérification par autorité est remplacée par l'épinglage ci-dessous, contrôlé à
+		// chaque connexion, reprise de session comprise (VerifyConnection).
+		InsecureSkipVerify: true, //nolint:gosec // G402 : l'autorité est remplacée par l'épinglage de VerifyConnection
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 || Fingerprint(cs.PeerCertificates[0].Raw) != strings.ToLower(pin) {
 				return errors.New("certificat du principal inattendu (empreinte différente du jeton)")
 			}
 			return nil
@@ -203,7 +204,8 @@ func LoadOrCreateKey(path string) (ed25519.PrivateKey, error) {
 
 // PublicKeyString encode une clé publique.
 func PublicKeyString(priv ed25519.PrivateKey) string {
-	return base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
+	// Les 32 derniers octets d'une clé privée Ed25519 sont sa clé publique (crypto/ed25519).
+	return base64.StdEncoding.EncodeToString(priv[ed25519.SeedSize:])
 }
 
 // ValidPublicKey vérifie l'encodage d'une clé publique Ed25519.
@@ -235,7 +237,7 @@ func Sign(priv ed25519.PrivateKey, method, path, node string, ts int64, body []b
 }
 
 // Verify contrôle la signature et la fraîcheur d'une requête.
-func Verify(pub string, method, path, node, tsHeader, sig string, body []byte, now time.Time) error {
+func Verify(pub, method, path, node, tsHeader, sig string, body []byte, now time.Time) error {
 	key, err := base64.StdEncoding.DecodeString(pub)
 	if err != nil || len(key) != ed25519.PublicKeySize {
 		return errors.New("clé publique invalide")

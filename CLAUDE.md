@@ -9,6 +9,7 @@ Argonis : un binaire Go qui inventorie les paquets d'une machine, de ses contene
 ```sh
 make test                                   # go test ./... (SCALIBR réel sur une image générée : prend quelques secondes)
 make vet                                    # go vet ./...
+make lint                                   # golangci-lint (.golangci.yml) : la CI échoue au moindre avertissement
 gofmt -l .                                  # la CI échoue si cette liste n'est pas vide
 go test ./internal/web -run TestSettings    # un seul test
 make build                                  # binaire statique linux/amd64 (CGO_ENABLED=0)

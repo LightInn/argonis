@@ -1,0 +1,165 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/ingest"
+	"github.com/LightInn/argonis/internal/link"
+	"github.com/LightInn/argonis/internal/secondary"
+)
+
+// secondaryOnce : sous-commande « argonis secondary once », un seul envoi au principal.
+const secondaryOnce = "once"
+
+var errSecondaryUsage = errors.New("usage : argonis secondary join … | argonis secondary run | argonis secondary status")
+
+func runSecondary(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errSecondaryUsage
+	}
+	if args[0] != "join" { // lancé à la main : la configuration que systemd donnerait au service
+		loadEnvFile(envMain)
+		loadEnvFile(envSecondary)
+	}
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "join":
+		return secondaryJoin(ctx, cfg, args[1:])
+	case secondaryOnce:
+		return secondarySendOnce(ctx, cfg)
+	case "run":
+		return secondaryRun(ctx, cfg)
+	case "status":
+		return secondaryStatus(ctx, cfg)
+	}
+	return errSecondaryUsage
+}
+
+// secondaryJoin enregistre cette machine auprès du principal.
+func secondaryJoin(ctx context.Context, cfg config.Config, args []string) error {
+	fs := flag.NewFlagSet("secondary join", flag.ExitOnError)
+	primary := fs.String("join", "", "adresse du principal, ex. https://vps1.exemple.org:8485")
+	token := fs.String("token", "", "jeton donné par le principal (argonis1.…)")
+	name := fs.String("name", cfg.NodeName, "nom de cette machine")
+	conf := fs.String("config", envSecondary, "fichier de configuration à écrire")
+	_ = fs.Parse(args)
+	if *primary == "" {
+		if t, err := link.ParseToken(*token); err == nil {
+			*primary = t.URL
+		}
+	}
+	if *primary == "" || *token == "" {
+		return errors.New("--token est obligatoire, et --join si le jeton ne contient pas l'adresse du principal")
+	}
+	if !ingest.ValidNodeName(*name) {
+		return fmt.Errorf("nom de machine invalide : %q", *name)
+	}
+	if err := secondary.Join(ctx, *primary, *token, *name, cfg.NodeKey, *conf, version); err != nil {
+		return err
+	}
+	fmt.Printf("%s enregistrée auprès de %s. Configuration écrite dans %s.\n", *name, *primary, *conf)
+	return nil
+}
+
+// secondarySendOnce envoie un inventaire au principal tout de suite ; un échec lui est signalé.
+func secondarySendOnce(ctx context.Context, cfg config.Config) error {
+	a, cleanup, err := newAgent(cfg)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	fmt.Printf("Cette machine est un secondaire : inventaire envoyé à %s (le service argonis-secondary le fait toutes les %s).\n", cfg.PrimaryURL, cfg.ScanInterval)
+	if err := a.RunOnce(ctx); err != nil {
+		if rerr := a.Client.ReportError(context.WithoutCancel(ctx), version, err); rerr != nil {
+			slog.Warn("échec non signalé au principal", "erreur", rerr)
+		}
+		return fmt.Errorf("envoi au principal : %w", err)
+	}
+	fmt.Println("Inventaire reçu par le principal : la machine apparaît dans son dashboard, les failles sous quelques secondes.")
+	return nil
+}
+
+// secondaryRun : le service du secondaire, inventaire et envoi en boucle.
+func secondaryRun(ctx context.Context, cfg config.Config) error {
+	a, cleanup, err := newAgent(cfg)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if envEnabled("ARGONIS_FOLLOW_PRIMARY") {
+		a.Follow = startUpdate
+	}
+	// Pilotage depuis le principal : liste fermée de tâches, venues chercher chaque minute.
+	a.RemoteControl = envEnabled("ARGONIS_REMOTE_CONTROL")
+	a.Restart, a.Update = startRestart, startUpdate
+	slog.Info("secondaire démarré", "version", version, "machine", cfg.NodeName, "principal", cfg.PrimaryURL, "intervalle", cfg.ScanInterval,
+		"pilotage", a.RemoteControl)
+	return a.Loop(ctx)
+}
+
+// envEnabled : une option activée sauf si la variable vaut « false ».
+func envEnabled(name string) bool {
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv(name)), "false")
+}
+
+// newAgent prépare l'agent du secondaire à partir de sa configuration.
+func newAgent(cfg config.Config) (*secondary.Agent, func(), error) {
+	if cfg.PrimaryURL == "" || cfg.PrimaryPin == "" {
+		return nil, nil, errors.New("secondaire non enregistré : lancez d'abord argonis secondary join (ou sudo argonis setup)")
+	}
+	key, err := link.LoadOrCreateKey(cfg.NodeKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	iv, cleanup, err := newInventorier(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &secondary.Agent{
+		Inventorier: iv,
+		Client:      link.NewClient(cfg.PrimaryURL, cfg.PrimaryPin, cfg.NodeName, key),
+		Version:     version,
+		Interval:    cfg.ScanInterval,
+	}, cleanup, nil
+}
+
+// secondaryStatus vérifie, étape par étape, que ce secondaire peut parler au principal.
+func secondaryStatus(ctx context.Context, cfg config.Config) error {
+	if cfg.PrimaryURL == "" || cfg.PrimaryPin == "" {
+		return errors.New("secondaire non enregistré : lancez sudo argonis setup et collez le jeton du principal")
+	}
+	fmt.Printf("Machine   %s\nPrincipal %s\n", cfg.NodeName, cfg.PrimaryURL)
+	key, err := link.LoadOrCreateKey(cfg.NodeKey)
+	if err != nil {
+		return fmt.Errorf("clé de la machine (%s) : %w", cfg.NodeKey, err)
+	}
+	c := link.NewClient(cfg.PrimaryURL, cfg.PrimaryPin, cfg.NodeName, key)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := c.Healthz(ctx); err != nil {
+		return fmt.Errorf("principal injoignable ou certificat inattendu : %w (pare-feu du port 8485 ? adresse ?)", err)
+	}
+	fmt.Println("  ✓ principal joignable, certificat conforme au jeton")
+	if _, err := c.Missing(ctx, nil); err != nil {
+		var he *link.HTTPError
+		if errors.As(err, &he) && he.Code == http.StatusUnauthorized {
+			return fmt.Errorf("le principal ne reconnaît pas cette machine : %w (machine révoquée, horloge décalée, ou clé %s changée depuis l'enregistrement : relancez sudo argonis setup)", err, cfg.NodeKey)
+		}
+		return err
+	}
+	fmt.Println("  ✓ machine reconnue par le principal")
+	fmt.Println("Pour envoyer un inventaire maintenant : sudo argonis scan ; journal du service : journalctl -u argonis-secondary")
+	return nil
+}

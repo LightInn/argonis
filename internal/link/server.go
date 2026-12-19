@@ -167,34 +167,62 @@ func (s *Server) signed(next signedHandler) http.HandlerFunc {
 			return
 		}
 		node := r.Header.Get(HeaderNode)
-		key, ok, err := s.Store.NodeKey(r.Context(), node)
-		if err != nil {
-			httpError(w, http.StatusInternalServerError, "erreur interne")
-			return
-		}
-		if !ok {
-			httpError(w, http.StatusUnauthorized, "machine inconnue ou révoquée")
-			return
-		}
-		if err := Verify(key, r.Method, r.URL.Path, node, r.Header.Get(HeaderTime), r.Header.Get(HeaderSignature), body, s.now()); err != nil {
-			slog.Warn("requête refusée", "machine", node, "adresse", r.RemoteAddr, "raison", err)
-			httpError(w, http.StatusUnauthorized, err.Error())
+		if code, msg := s.authenticate(r, node, body); code != 0 {
+			httpError(w, code, msg)
 			return
 		}
 		if r.Header.Get("Content-Encoding") == "gzip" {
-			zr, err := gzip.NewReader(bytes.NewReader(body))
-			if err != nil {
-				httpError(w, http.StatusBadRequest, "gzip illisible")
-				return
-			}
-			body, err = io.ReadAll(io.LimitReader(zr, maxUncompressed+1))
-			if err != nil || len(body) > maxUncompressed {
-				httpError(w, http.StatusRequestEntityTooLarge, "inventaire trop grand")
+			if body, err = gunzip(body); err != nil {
+				httpError(w, gzipStatus(err), err.Error())
 				return
 			}
 		}
 		next(r.Context(), w, node, body)
 	}
+}
+
+// authenticate vérifie que la requête est signée par la clé de la machine node ; en cas de
+// refus, il renvoie le statut HTTP et le message à répondre (code 0 : acceptée).
+func (s *Server) authenticate(r *http.Request, node string, body []byte) (code int, msg string) {
+	key, ok, err := s.Store.NodeKey(r.Context(), node)
+	if err != nil {
+		return http.StatusInternalServerError, "erreur interne"
+	}
+	if !ok {
+		return http.StatusUnauthorized, "machine inconnue ou révoquée"
+	}
+	if err := Verify(key, r.Method, r.URL.Path, node, r.Header.Get(HeaderTime), r.Header.Get(HeaderSignature), body, s.now()); err != nil {
+		slog.Warn("requête refusée", "machine", node, "adresse", r.RemoteAddr, "raison", err)
+		return http.StatusUnauthorized, err.Error()
+	}
+	return 0, ""
+}
+
+// Refus d'un corps compressé.
+var (
+	errBadGzip  = errors.New("gzip illisible")
+	errTooLarge = errors.New("inventaire trop grand")
+)
+
+// gunzip décompresse un corps signé, borné à maxUncompressed.
+func gunzip(body []byte) ([]byte, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		return nil, errBadGzip
+	}
+	out, err := io.ReadAll(io.LimitReader(zr, maxUncompressed+1))
+	if err != nil || len(out) > maxUncompressed {
+		return nil, errTooLarge
+	}
+	return out, nil
+}
+
+// gzipStatus : le statut HTTP d'un refus de gunzip.
+func gzipStatus(err error) int {
+	if errors.Is(err, errBadGzip) {
+		return http.StatusBadRequest
+	}
+	return http.StatusRequestEntityTooLarge
 }
 
 func (s *Server) missing(ctx context.Context, w http.ResponseWriter, node string, body []byte) {

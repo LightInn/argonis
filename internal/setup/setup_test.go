@@ -26,7 +26,7 @@ func newFake(t *testing.T) *fakeSys {
 	f.Sys = Sys{
 		Root: t.TempDir(),
 		Out:  io.Discard,
-		Run: func(name string, args ...string) error {
+		Run: func(_ context.Context, name string, args ...string) error {
 			f.cmds = append(f.cmds, strings.TrimSpace(name+" "+strings.Join(args, " ")))
 			switch name {
 			case "id":

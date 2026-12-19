@@ -70,7 +70,7 @@ func prBumper(t *testing.T, gh *httptest.Server, repos ...BumpRepo) (*Bumper, *s
 	t.Helper()
 	st := storetest.Open(t)
 	b := &Bumper{Store: st, Dir: t.TempDir()}
-	b.Apply(BumperConfig{Repos: repos, Token: "ghp_SECRETREAD", Every: time.Hour, PREvery: time.Hour, GitHubBase: gh.URL})
+	b.Apply(context.Background(), BumperConfig{Repos: repos, Token: "ghp_SECRETREAD", Every: time.Hour, PREvery: time.Hour, GitHubBase: gh.URL})
 	return b, st
 }
 
@@ -168,7 +168,7 @@ func TestApplyRemovesRepoData(t *testing.T) {
 	ctx := context.Background()
 	_ = b.SyncPRs(ctx)
 	_ = st.ReplaceBumps(ctx, "infra", []store.Bump{{ID: "i1", Scope: "infra", Kind: "image", Name: "x", Current: "1", Latest: "2"}})
-	b.Apply(BumperConfig{Repos: nil, Every: time.Hour, PREvery: time.Hour})
+	b.Apply(context.Background(), BumperConfig{Repos: nil, Every: time.Hour, PREvery: time.Hour})
 	if prs, _ := st.RepoPRs(ctx); len(prs) != 0 {
 		t.Errorf("PR du dépôt retiré : %+v", prs)
 	}

@@ -31,7 +31,7 @@ func TestMigrateFromV01(t *testing.T) {
 	}
 	_ = db.Close()
 
-	st, err := Open(path)
+	st, err := Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestMigrateFromV01(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = st.Close()
-	st2, err := Open(path)
+	st2, err := Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

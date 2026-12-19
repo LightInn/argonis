@@ -43,7 +43,10 @@ func NewClient(baseURL, pin, node string, key ed25519.PrivateKey) *Client {
 
 // Join enregistre cette machine auprès du principal.
 func (c *Client) Join(ctx context.Context, secret, version string) error {
-	b, _ := json.Marshal(JoinRequest{Name: c.Node, PublicKey: PublicKeyString(c.Key), Secret: secret, Version: version})
+	b, err := json.Marshal(JoinRequest{Name: c.Node, PublicKey: PublicKeyString(c.Key), Secret: secret, Version: version}) //nolint:gosec // G117 : le secret d'enregistrement est fait pour être envoyé au principal, en TLS épinglé
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/v1/join", bytes.NewReader(b))
 	if err != nil {
 		return err

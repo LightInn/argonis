@@ -68,119 +68,179 @@ func updateOutcome(newer, force bool, explicitTag string, euid int, current stri
 	return true, "", ""
 }
 
-func runUpdate(ctx context.Context, args []string) error {
+// updateOpts : les options de argonis update.
+type updateOpts struct {
+	check, force bool
+	tag          string
+}
+
+func parseUpdateArgs(args []string) (updateOpts, error) {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, updateUsage) }
 	check := fs.Bool("check", false, "vérifier seulement")
 	tag := fs.String("version", "", "version précise")
 	force := fs.Bool("force", false, "réinstaller même si à jour")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	loadEnvFile("/etc/argonis/argonis.env")
-	loadEnvFile("/etc/argonis/collector.env")
-	loadEnvFile("/etc/argonis/secondary.env")
+	err := fs.Parse(args)
+	return updateOpts{check: *check, force: *force, tag: *tag}, err
+}
 
-	var st *store.Store
-	if cfg, err := config.FromEnv(); err != nil {
-		fmt.Fprintln(os.Stderr, "attention : configuration illisible, l'état de la mise à jour ne sera pas écrit :", err)
-	} else if _, serr := os.Stat(cfg.DBPath); serr != nil {
-		fmt.Fprintln(os.Stderr, "attention : base introuvable, l'état de la mise à jour ne sera pas écrit :", serr)
-	} else if s, oerr := store.Open(cfg.DBPath); oerr != nil {
-		fmt.Fprintln(os.Stderr, "attention : base illisible, l'état de la mise à jour ne sera pas écrit :", oerr)
-	} else {
-		st = s
-		defer st.Close()
-	}
-	state := func(s, msg string) {
-		if st != nil && s == "running" {
-			_ = st.StartUpdate(context.WithoutCancel(ctx), msg)
-		} else if st != nil {
-			_ = st.SetMeta(context.WithoutCancel(ctx), store.MetaUpdateState, s)
-			_ = st.SetMeta(context.WithoutCancel(ctx), store.MetaUpdateMessage, msg)
-		}
-	}
+// updateReport écrit l'état de la mise à jour dans la base, que le dashboard affiche ;
+// sans base (st nil), il n'écrit rien.
+type updateReport struct{ st *store.Store }
 
-	c := newUpdater()
-	rel, err := c.Find(ctx, *tag)
+func (r updateReport) set(ctx context.Context, state, msg string) {
+	if r.st == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx) // l'état final doit être écrit même après une interruption
+	if state == "running" {
+		_ = r.st.StartUpdate(ctx, msg)
+		return
+	}
+	_ = r.st.SetMeta(ctx, store.MetaUpdateState, state)
+	_ = r.st.SetMeta(ctx, store.MetaUpdateMessage, msg)
+}
+
+// fail écrit l'échec et le renvoie.
+func (r updateReport) fail(ctx context.Context, err error) error {
+	r.set(ctx, "error", err.Error())
+	return err
+}
+
+// openUpdateStore ouvre la base pour y écrire l'état de la mise à jour ; une base absente ou
+// illisible n'empêche pas la mise à jour (st nil).
+func openUpdateStore(ctx context.Context) *store.Store {
+	cfg, err := config.FromEnv()
 	if err != nil {
-		state("error", err.Error())
-		return err
-	}
-	if st != nil && *tag == "" {
-		_ = st.SetMeta(ctx, store.MetaUpdateLatest, rel.Tag)
-		_ = st.SetMeta(ctx, store.MetaUpdateCheckedAt, time.Now().UTC().Format(time.RFC3339))
-	}
-	newer := update.Newer(version, rel.Tag)
-	if *check {
-		if newer {
-			fmt.Printf("Version %s disponible (installée : %s). Lancez : sudo argonis update\n", rel.Tag, version)
-		} else {
-			fmt.Printf("Argonis %s est à jour.\n", version)
-		}
+		fmt.Fprintln(os.Stderr, "attention : configuration illisible, l'état de la mise à jour ne sera pas écrit :", err)
 		return nil
 	}
-	proceed, outState, outMsg := updateOutcome(newer, *force, *tag, os.Geteuid(), version)
+	if _, err := os.Stat(cfg.DBPath); err != nil {
+		fmt.Fprintln(os.Stderr, "attention : base introuvable, l'état de la mise à jour ne sera pas écrit :", err)
+		return nil
+	}
+	st, err := store.Open(ctx, cfg.DBPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "attention : base illisible, l'état de la mise à jour ne sera pas écrit :", err)
+		return nil
+	}
+	return st
+}
+
+func runUpdate(ctx context.Context, args []string) (err error) {
+	o, err := parseUpdateArgs(args)
+	if err != nil {
+		return err
+	}
+	loadEnvFile(envMain)
+	loadEnvFile(envCollector)
+	loadEnvFile(envSecondary)
+	rep := updateReport{st: openUpdateStore(ctx)}
+	if rep.st != nil {
+		defer func() { err = errors.Join(err, rep.st.Close()) }()
+	}
+	c := newUpdater()
+	rel, err := c.Find(ctx, o.tag)
+	if err != nil {
+		return rep.fail(ctx, err)
+	}
+	if rep.st != nil && o.tag == "" {
+		_ = rep.st.SetMeta(ctx, store.MetaUpdateLatest, rel.Tag)
+		_ = rep.st.SetMeta(ctx, store.MetaUpdateCheckedAt, time.Now().UTC().Format(time.RFC3339))
+	}
+	newer := update.Newer(version, rel.Tag)
+	if o.check {
+		printUpdateCheck(newer, rel.Tag)
+		return nil
+	}
+	proceed, outState, outMsg := updateOutcome(newer, o.force, o.tag, os.Geteuid(), version)
 	if !proceed {
-		state(outState, outMsg)
+		rep.set(ctx, outState, outMsg)
 		if outState == "error" {
 			return errors.New(outMsg)
 		}
 		fmt.Println(outMsg)
-		// Binaire à jour, mais un service peut encore tourner sur l'ancien : une mise à jour
-		// dont le redémarrage a échoué. Le redémarrer termine la mise à jour.
-		if stale := staleUnits(ctx, machineUnits()); len(stale) > 0 {
-			fmt.Printf("Mais %s tourne encore sur l'ancienne version.\n", strings.Join(stale, ", "))
-			if os.Geteuid() != 0 {
-				return errors.New("redémarrage nécessaire : sudo argonis restart")
-			}
-			return restartUnits(ctx, stale)
-		}
+		return restartStale(ctx)
+	}
+	return installRelease(ctx, c, rel, rep)
+}
+
+// printUpdateCheck répond à argonis update --check.
+func printUpdateCheck(newer bool, tag string) {
+	if newer {
+		fmt.Printf("Version %s disponible (installée : %s). Lancez : sudo argonis update\n", tag, version)
+		return
+	}
+	fmt.Printf("Argonis %s est à jour.\n", version)
+}
+
+// restartStale : binaire à jour, mais un service peut encore tourner sur l'ancien (une mise
+// à jour dont le redémarrage a échoué). Le redémarrer termine la mise à jour.
+func restartStale(ctx context.Context) error {
+	stale := staleUnits(ctx, machineUnits())
+	if len(stale) == 0 {
 		return nil
 	}
+	fmt.Printf("Mais %s tourne encore sur l'ancienne version.\n", strings.Join(stale, ", "))
+	if os.Geteuid() != 0 {
+		return errors.New("redémarrage nécessaire : sudo argonis restart")
+	}
+	return restartUnits(ctx, stale)
+}
 
-	state("running", "téléchargement de "+rel.Tag)
-	fail := func(err error) error { state("error", err.Error()); return err }
+// installRelease télécharge la version, vérifie qu'elle démarre, remplace le binaire et
+// laisse le nouveau binaire réécrire les unités et redémarrer les services.
+func installRelease(ctx context.Context, c *update.Client, rel update.Release, rep updateReport) error {
+	rep.set(ctx, "running", "téléchargement de "+rel.Tag)
 	fmt.Printf("Téléchargement d'Argonis %s…\n", rel.Tag)
 	dir, err := os.MkdirTemp("", "argonis-update-")
 	if err != nil {
-		return fail(err)
+		return rep.fail(ctx, err)
 	}
-	defer os.RemoveAll(dir)
-	// Un téléchargement qui n'avance plus ne doit pas laisser l'écran sur « en cours ».
+	defer func() { _ = os.RemoveAll(dir) }() // dossier temporaire : rien à faire d'un échec
+	bin, err := downloadChecked(ctx, c, rel, dir)
+	if err != nil {
+		return rep.fail(ctx, err)
+	}
+	target, err := os.Executable()
+	if err != nil {
+		return rep.fail(ctx, err)
+	}
+	if target, err = filepath.EvalSymlinks(target); err != nil {
+		return rep.fail(ctx, err)
+	}
+	if err := update.Install(bin, target); err != nil {
+		return rep.fail(ctx, err)
+	}
+	fmt.Printf("Binaire remplacé (%s). Redémarrage des services…\n", target)
+	rep.set(ctx, "ok", "installé : "+rel.Tag)
+
+	// Le nouveau binaire réécrit les unités systemd si besoin, garde la configuration
+	// et redémarre les services de cette machine.
+	cmd := exec.CommandContext(ctx, target, "setup", "--yes") //nolint:gosec // G204 : target est ce binaire-ci, remplacé à l'instant
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return rep.fail(ctx, fmt.Errorf("binaire installé mais redémarrage en échec: %w", err))
+	}
+	fmt.Printf("Argonis %s installé.\n", rel.Tag)
+	return nil
+}
+
+// downloadChecked télécharge la version (10 min au plus : un téléchargement qui n'avance
+// plus ne doit pas laisser l'écran sur « en cours ») puis vérifie, garde-fou, que le
+// nouveau binaire démarre et annonce la bonne version.
+func downloadChecked(ctx context.Context, c *update.Client, rel update.Release, dir string) (string, error) {
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	bin, err := c.Download(dctx, rel, dir)
 	if err != nil {
-		return fail(err)
+		return "", err
 	}
-	// Garde-fou : le nouveau binaire doit démarrer et annoncer la bonne version.
-	out, err := exec.CommandContext(ctx, bin, "version").Output()
+	out, err := exec.CommandContext(ctx, bin, "version").Output() //nolint:gosec // G204 : binaire vérifié par SHA-256, lancé sans shell
 	if err != nil || strings.TrimSpace(string(out)) != rel.Tag {
-		return fail(fmt.Errorf("le binaire téléchargé ne répond pas comme attendu (version %q)", strings.TrimSpace(string(out))))
+		return "", fmt.Errorf("le binaire téléchargé ne répond pas comme attendu (version %q)", strings.TrimSpace(string(out)))
 	}
-	target, err := os.Executable()
-	if err != nil {
-		return fail(err)
-	}
-	if target, err = filepath.EvalSymlinks(target); err != nil {
-		return fail(err)
-	}
-	if err := update.Install(bin, target); err != nil {
-		return fail(err)
-	}
-	fmt.Printf("Binaire remplacé (%s). Redémarrage des services…\n", target)
-	state("ok", "installé : "+rel.Tag)
-
-	// Le nouveau binaire réécrit les unités systemd si besoin, garde la configuration
-	// et redémarre les services de cette machine.
-	cmd := exec.CommandContext(ctx, target, "setup", "--yes")
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fail(fmt.Errorf("binaire installé mais redémarrage en échec: %w", err))
-	}
-	fmt.Printf("Argonis %s installé.\n", rel.Tag)
-	return nil
+	return bin, nil
 }
 
 // startUpdate lance `argonis update` dans une unité systemd temporaire : le service du
@@ -194,10 +254,10 @@ func startUpdate(ctx context.Context) error {
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return err
 	}
-	out, err := exec.CommandContext(ctx, "systemd-run", "--collect", "--quiet", "--unit=argonis-update",
+	out, err := exec.CommandContext(ctx, "systemd-run", "--collect", "--quiet", "--unit=argonis-update", //nolint:gosec // G204 : systemd-run en dur, exe est ce binaire-ci
 		"--description=Mise à jour d'Argonis", exe, "update").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("systemd-run: %v: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("systemd-run: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

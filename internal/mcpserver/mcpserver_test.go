@@ -19,7 +19,7 @@ func seed(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "a.db")
-	st, err := store.Open(path)
+	st, err := store.Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func call(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any,
 }
 
 func TestTools(t *testing.T) {
-	st, err := store.OpenReadOnly(seed(t))
+	st, err := store.OpenReadOnly(context.Background(), seed(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestTools(t *testing.T) {
 }
 
 func TestReadOnly(t *testing.T) {
-	st, err := store.OpenReadOnly(seed(t))
+	st, err := store.OpenReadOnly(context.Background(), seed(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestReadOnly(t *testing.T) {
 	if err := st.RequestScan(context.Background(), "full"); err == nil {
 		t.Error("écriture acceptée sur une base en lecture seule")
 	}
-	if _, err := store.OpenReadOnly(filepath.Join(t.TempDir(), "absente.db")); err == nil {
+	if _, err := store.OpenReadOnly(context.Background(), filepath.Join(t.TempDir(), "absente.db")); err == nil {
 		t.Error("base absente acceptée")
 	}
 }
@@ -160,7 +160,7 @@ func TestReadOnly(t *testing.T) {
 func TestMCPIntrusionReadOnlyAndOutput(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "a.db")
-	w, err := store.Open(path)
+	w, err := store.Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestMCPIntrusionReadOnlyAndOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = w.Close()
-	st, err := store.OpenReadOnly(path)
+	st, err := store.OpenReadOnly(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

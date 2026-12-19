@@ -30,64 +30,50 @@ Sans option, un assistant pose les questions. Options pour une installation sans
   --dry-run            pose les questions et affiche le résultat sans rien modifier
 `
 
-func runSetup(ctx context.Context, args []string) error {
-	role := ""
+// setupOpts : les options de argonis setup.
+type setupOpts struct {
+	role, token, join, name string
+	yes, dry                bool
+}
+
+func parseSetupArgs(args []string) (setupOpts, error) {
+	var o setupOpts
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		switch args[0] {
 		case "primary", "principal":
-			role = setup.Primary
+			o.role = setup.Primary
 		case "secondary", "secondaire":
-			role = setup.Secondary
+			o.role = setup.Secondary
 		default:
-			return errors.New(setupUsage)
+			return o, errors.New(setupUsage)
 		}
 		args = args[1:]
 	}
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, setupUsage) }
-	token := fs.String("token", "", "jeton d'ajout donné par le principal")
-	join := fs.String("join", "", "adresse du principal")
-	name := fs.String("name", "", "nom de cette machine")
-	yes := fs.Bool("yes", false, "aucune question")
-	dry := fs.Bool("dry-run", false, "ne rien modifier")
-	if err := fs.Parse(args); err != nil {
+	fs.StringVar(&o.token, "token", "", "jeton d'ajout donné par le principal")
+	fs.StringVar(&o.join, "join", "", "adresse du principal")
+	fs.StringVar(&o.name, "name", "", "nom de cette machine")
+	fs.BoolVar(&o.yes, "yes", false, "aucune question")
+	fs.BoolVar(&o.dry, "dry-run", false, "ne rien modifier")
+	err := fs.Parse(args)
+	return o, err
+}
+
+func runSetup(ctx context.Context, args []string) error {
+	o, err := parseSetupArgs(args)
+	if err != nil {
 		return err
 	}
-	if os.Geteuid() != 0 && !*dry {
+	if os.Geteuid() != 0 && !o.dry {
 		return errors.New("à lancer en root : sudo argonis setup")
 	}
-
 	d := setup.Detect(ctx, "/")
-	interactive := !*yes && *token == "" && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
-	var p setup.Plan
-	if interactive {
-		w := setup.Wizard{In: os.Stdin, Out: os.Stdout, D: d, Check: setup.CheckCoolify, Test: testHook}
-		if err := w.Ask(ctx, &p); err != nil {
-			return err
-		}
-	} else {
-		if role == "" {
-			switch {
-			case *token != "":
-				role = setup.Secondary
-			case d.Existing != "":
-				role = d.Existing
-			default:
-				role = setup.Primary
-			}
-		}
-		p = setup.Defaults(d, role)
-		p.Keep = d.Existing == role && *token == ""
-		if *name != "" {
-			p.NodeName = *name
-		}
-		p.JoinToken, p.JoinURL = strings.TrimSpace(*token), *join
-		if role == setup.Secondary && !p.Keep && p.JoinToken == "" {
-			return errors.New("secondaire : précisez --token (donné par le principal : sudo argonis token)")
-		}
+	p, err := setupPlan(ctx, o, d)
+	if err != nil {
+		return err
 	}
-
-	if *dry {
+	if o.dry {
 		if err := p.Validate(); err != nil {
 			return err
 		}
@@ -108,11 +94,47 @@ func runSetup(ctx context.Context, args []string) error {
 	if err := setup.Apply(ctx, sys, p); err != nil {
 		return err
 	}
-	finishSetup(p, d)
+	finishSetup(ctx, p, d)
 	return nil
 }
 
-func finishSetup(p setup.Plan, d setup.Detected) {
+// setupPlan : les réponses de l'assistant sur un terminal, sinon le plan tiré des options
+// et de ce qui est déjà installé.
+func setupPlan(ctx context.Context, o setupOpts, d setup.Detected) (setup.Plan, error) {
+	var p setup.Plan
+	if !o.yes && o.token == "" && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+		w := setup.Wizard{In: os.Stdin, Out: os.Stdout, D: d, Check: setup.CheckCoolify, Test: testHook}
+		err := w.Ask(ctx, &p)
+		return p, err
+	}
+	role := setupRole(o, d)
+	p = setup.Defaults(d, role)
+	p.Keep = d.Existing == role && o.token == ""
+	if o.name != "" {
+		p.NodeName = o.name
+	}
+	p.JoinToken, p.JoinURL = strings.TrimSpace(o.token), o.join
+	if role == setup.Secondary && !p.Keep && p.JoinToken == "" {
+		return p, errors.New("secondaire : précisez --token (donné par le principal : sudo argonis token)")
+	}
+	return p, nil
+}
+
+// setupRole : le rôle demandé, sinon secondaire avec un jeton, sinon le rôle déjà
+// installé, sinon principal.
+func setupRole(o setupOpts, d setup.Detected) string {
+	switch {
+	case o.role != "":
+		return o.role
+	case o.token != "":
+		return setup.Secondary
+	case d.Existing != "":
+		return d.Existing
+	}
+	return setup.Primary
+}
+
+func finishSetup(ctx context.Context, p setup.Plan, d setup.Detected) {
 	fmt.Printf("\n  Argonis %s est installé", version)
 	if p.Role == setup.Secondary {
 		fmt.Print(" en secondaire. Son premier inventaire arrive sur le principal dans quelques minutes.\n")
@@ -124,6 +146,23 @@ func finishSetup(p setup.Plan, d setup.Detected) {
 		fmt.Print("\n  Configuration inchangée. Pour la modifier : sudo argonis setup\n\n")
 		return
 	}
+	printDashboardAccess(p, d)
+	if p.CoolifyURL == "" {
+		fmt.Println("\n  Coolify non relié. Pour le faire plus tard : sudo argonis setup")
+	}
+	if p.Ingest {
+		printJoinToken(ctx)
+	}
+	if p.API {
+		fmt.Println("\n  Application desktop")
+		fmt.Println("    Appairer : sudo argonis device pair, ou le bouton « Appairer un appareil » du dashboard.")
+	}
+	fmt.Print("\n  Journaux : journalctl -u argonis-collector -u argonis-web -f\n\n")
+}
+
+// printDashboardAccess dit comment ouvrir le dashboard : tunnel SSH s'il n'écoute qu'en
+// local, adresse et mot de passe sinon.
+func printDashboardAccess(p setup.Plan, d setup.Detected) {
 	addr := "ADRESSE-DE-CE-SERVEUR"
 	if p.Address != "" {
 		addr = p.Address
@@ -134,35 +173,32 @@ func finishSetup(p setup.Plan, d setup.Detected) {
 	if strings.HasPrefix(p.Listen, "127.0.0.1:") {
 		fmt.Printf("    Depuis votre poste : ssh -L %s:127.0.0.1:%s root@%s\n", setup.DashboardPort, setup.DashboardPort, addr)
 		fmt.Printf("    puis ouvrez http://localhost:%s\n", setup.DashboardPort)
-	} else {
-		fmt.Printf("    http://%s:%s  (utilisateur argonis, mot de passe : %s)\n", addr, setup.DashboardPort, p.Password)
+		return
 	}
-	if p.CoolifyURL == "" {
-		fmt.Println("\n  Coolify non relié. Pour le faire plus tard : sudo argonis setup")
+	fmt.Printf("    http://%s:%s  (utilisateur argonis, mot de passe : %s)\n", addr, setup.DashboardPort, p.Password)
+}
+
+// printJoinToken affiche un premier jeton d'ajout de machine, une fois le certificat créé
+// par le dashboard (10 s au plus).
+func printJoinToken(ctx context.Context) {
+	fmt.Println("\n  Ajouter une machine")
+	self, _ := os.Executable()
+	cert := filepath.Join("/var/lib/argonis/tls", "cert.pem")
+	for i := 0; i < 20 && !fileExists(cert); i++ {
+		time.Sleep(500 * time.Millisecond)
 	}
-	if p.Ingest {
-		fmt.Println("\n  Ajouter une machine")
-		self, _ := os.Executable()
-		cert := filepath.Join("/var/lib/argonis/tls", "cert.pem")
-		for i := 0; i < 20 && !fileExists(cert); i++ {
-			time.Sleep(500 * time.Millisecond)
-		}
-		if err := runCommand(self, "token"); err != nil {
-			fmt.Println("    Jeton indisponible pour l'instant : relancez sudo argonis token dans un moment.")
-		}
-		fmt.Printf("    Pare-feu : ouvrez le port %s aux seules adresses de vos secondaires.\n", setup.IngestPort)
+	if err := runCommand(ctx, self, "token"); err != nil {
+		fmt.Println("    Jeton indisponible pour l'instant : relancez sudo argonis token dans un moment.")
 	}
-	if p.API {
-		fmt.Println("\n  Application desktop")
-		fmt.Println("    Appairer : sudo argonis device pair, ou le bouton « Appairer un appareil » du dashboard.")
-	}
-	fmt.Print("\n  Journaux : journalctl -u argonis-collector -u argonis-web -f\n\n")
+	fmt.Printf("    Pare-feu : ouvrez le port %s aux seules adresses de vos secondaires.\n", setup.IngestPort)
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-func runCommand(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
+// runCommand lance une commande système (setup.Sys.Run) : un nom en dur de l'installation
+// (id, useradd, systemctl) ou ce binaire-ci.
+func runCommand(ctx context.Context, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204 : noms en dur de l'installation, arguments sans shell
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if name == "id" {
 		cmd.Stdout, cmd.Stderr = nil, nil

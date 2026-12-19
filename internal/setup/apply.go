@@ -113,9 +113,9 @@ func (p Plan) validatePrimary() error {
 
 // Sys regroupe les accès au système, remplacés dans les tests.
 type Sys struct {
-	Root  string                                  // "/" en production
-	Run   func(name string, args ...string) error // commande système
-	Chown func(path, owner, group string) error   // nil : propriétaires inchangés
+	Root  string                                                       // "/" en production
+	Run   func(ctx context.Context, name string, args ...string) error // commande système
+	Chown func(path, owner, group string) error                        // nil : propriétaires inchangés
 	Join  func(ctx context.Context, url, token, name, keyPath, configPath string) error
 	Out   io.Writer
 	Wait  time.Duration // pause entre collecteur et dashboard
@@ -133,11 +133,11 @@ func Apply(ctx context.Context, sys Sys, p Plan) error {
 	if p.Role == Secondary {
 		return applySecondary(ctx, sys, p)
 	}
-	return applyPrimary(sys, p)
+	return applyPrimary(ctx, sys, p)
 }
 
-func applyPrimary(sys Sys, p Plan) error {
-	if err := sys.primaryDirs(); err != nil {
+func applyPrimary(ctx context.Context, sys Sys, p Plan) error {
+	if err := sys.primaryDirs(ctx); err != nil {
 		return err
 	}
 	for _, f := range primaryEnv(p) {
@@ -145,16 +145,16 @@ func applyPrimary(sys Sys, p Plan) error {
 			return err
 		}
 	}
-	if err := sys.disable("argonis-secondary.service"); err != nil {
+	if err := sys.disable(ctx, "argonis-secondary.service"); err != nil {
 		return err
 	}
-	return sys.startPrimary()
+	return sys.startPrimary(ctx)
 }
 
 // primaryDirs crée l'utilisateur argonis et les dossiers du principal.
-func (s Sys) primaryDirs() error {
-	if s.Run("id", "argonis") != nil {
-		if err := s.Run("useradd", "--system", "--no-create-home", "--home-dir", "/var/lib/argonis",
+func (s Sys) primaryDirs(ctx context.Context) error {
+	if s.Run(ctx, "id", "argonis") != nil {
+		if err := s.Run(ctx, "useradd", "--system", "--no-create-home", "--home-dir", "/var/lib/argonis",
 			"--shell", "/usr/sbin/nologin", "argonis"); err != nil {
 			return fmt.Errorf("création de l'utilisateur argonis : %w", err)
 		}
@@ -204,19 +204,19 @@ func primaryEnv(p Plan) []envFile {
 }
 
 // startPrimary installe, active et démarre le collecteur puis le dashboard.
-func (s Sys) startPrimary() error {
+func (s Sys) startPrimary(ctx context.Context) error {
 	units := []string{"argonis-collector.service", "argonis-web.service"}
-	if err := s.installUnits(units...); err != nil {
+	if err := s.installUnits(ctx, units...); err != nil {
 		return err
 	}
-	if err := s.Run("systemctl", "enable", "--quiet", units[0], units[1]); err != nil {
+	if err := s.Run(ctx, "systemctl", "enable", "--quiet", units[0], units[1]); err != nil {
 		return err
 	}
-	if err := s.Run("systemctl", "restart", units[0]); err != nil {
+	if err := s.Run(ctx, "systemctl", "restart", units[0]); err != nil {
 		return fmt.Errorf("démarrage du collecteur : %w (journalctl -u argonis-collector)", err)
 	}
 	time.Sleep(s.Wait) // le collecteur crée la base avant que le dashboard ne l'ouvre
-	if err := s.Run("systemctl", "restart", units[1]); err != nil {
+	if err := s.Run(ctx, "systemctl", "restart", units[1]); err != nil {
 		return fmt.Errorf("démarrage du dashboard : %w (journalctl -u argonis-web)", err)
 	}
 	s.say("services argonis-collector et argonis-web démarrés")
@@ -244,18 +244,18 @@ func applySecondary(ctx context.Context, sys Sys, p Plan) error {
 		return err
 	}
 	for _, u := range []string{"argonis-collector.service", "argonis-web.service"} {
-		if err := sys.disable(u); err != nil {
+		if err := sys.disable(ctx, u); err != nil {
 			return err
 		}
 	}
 	const unit = "argonis-secondary.service"
-	if err := sys.installUnits(unit); err != nil {
+	if err := sys.installUnits(ctx, unit); err != nil {
 		return err
 	}
-	if err := sys.Run("systemctl", "enable", "--quiet", unit); err != nil {
+	if err := sys.Run(ctx, "systemctl", "enable", "--quiet", unit); err != nil {
 		return err
 	}
-	if err := sys.Run("systemctl", "restart", unit); err != nil {
+	if err := sys.Run(ctx, "systemctl", "restart", unit); err != nil {
 		return fmt.Errorf("démarrage du secondaire : %w (journalctl -u argonis-secondary)", err)
 	}
 	sys.say("service argonis-secondary démarré")
@@ -366,7 +366,7 @@ func (s Sys) mkdir(p string, mode os.FileMode, group string) error {
 	return os.Chmod(dst, mode)
 }
 
-func (s Sys) installUnits(units ...string) error {
+func (s Sys) installUnits(ctx context.Context, units ...string) error {
 	if err := os.MkdirAll(s.path("/etc/systemd/system"), 0o755); err != nil { //nolint:gosec // G301 : dossier système, 0755 comme le veut systemd
 		return err
 	}
@@ -379,16 +379,16 @@ func (s Sys) installUnits(units ...string) error {
 			return err
 		}
 	}
-	return s.Run("systemctl", "daemon-reload")
+	return s.Run(ctx, "systemctl", "daemon-reload")
 }
 
 // disable arrête un service de l'autre rôle s'il était installé.
-func (s Sys) disable(unit string) error {
+func (s Sys) disable(ctx context.Context, unit string) error {
 	path := s.path("/etc/systemd/system/" + unit)
 	if !exists(path) {
 		return nil
 	}
-	_ = s.Run("systemctl", "disable", "--now", "--quiet", unit)
+	_ = s.Run(ctx, "systemctl", "disable", "--now", "--quiet", unit)
 	if err := os.Remove(path); err != nil {
 		return err
 	}

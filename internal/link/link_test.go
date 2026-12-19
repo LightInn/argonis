@@ -11,6 +11,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 func TestTokenRoundTrip(t *testing.T) {
@@ -66,11 +67,7 @@ type primary struct {
 
 func startPrimary(t *testing.T) primary {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	cert, pin, err := LoadOrCreateCert(filepath.Join(t.TempDir(), "tls"))
 	if err != nil {
 		t.Fatal(err)
@@ -136,8 +133,10 @@ func TestJoinAndReport(t *testing.T) {
 	rep := report.Report{
 		Version: "test", IntervalS: 3600, HostName: "vps2.exemple.org", DockerOK: true,
 		Host: report.Inventory{Packages: []report.Package{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.11-1~deb12u2"}}},
-		Containers: []report.Container{{Name: "app999-123456789012", Image: "api:latest", ImageID: "sha256:api", State: "running",
-			Labels: map[string]string{"coolify.applicationId": "3"}}},
+		Containers: []report.Container{{
+			Name: "app999-123456789012", Image: "api:latest", ImageID: "sha256:api", State: "running",
+			Labels: map[string]string{"coolify.applicationId": "3"},
+		}},
 		Images: map[string]report.Inventory{"sha256:api": {Packages: []report.Package{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"}}}},
 	}
 	if err := c.Send(ctx, rep); err != nil {

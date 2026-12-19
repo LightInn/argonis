@@ -100,7 +100,7 @@ func openPRBumper(t *testing.T, f *ghWrite, mod func(*BumperConfig)) (*Bumper, *
 	if mod != nil {
 		mod(&cfg)
 	}
-	b.Apply(cfg)
+	b.Apply(context.Background(), cfg)
 	if err := st.ReplaceBumps(context.Background(), "infra", []store.Bump{{
 		ID: "i1", Scope: "infra", Repo: "infra", File: opFile, Line: 4, Kind: "image",
 		Name: "infisical/infisical", Current: "v0.167.23", Latest: "v0.167.28", Type: "patch", URL: "https://github.com/Infisical/infisical/releases/tag/v0.167.28", Notes: "correctifs divers",

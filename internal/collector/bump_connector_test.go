@@ -73,17 +73,17 @@ func TestApplyRequestsAScanWhenTheRepoListChanges(t *testing.T) {
 		t.Fatal("un premier dépôt connecté doit demander un scan")
 	}
 	cfg := b.snapshot()
-	b.Apply(cfg) // même liste (redémarrage du collecteur, rechargement des réglages)
+	b.Apply(context.Background(), cfg) // même liste (redémarrage du collecteur, rechargement des réglages)
 	if took() {
 		t.Error("une liste inchangée ne doit pas relancer de scan")
 	}
 	cfg.Repos = append(cfg.Repos, BumpRepo{Name: "calebasse", URL: "https://github.com/o/calebasse.git", Branch: "main"})
-	b.Apply(cfg)
+	b.Apply(context.Background(), cfg)
 	if !took() {
 		t.Error("un dépôt ajouté doit demander un scan")
 	}
 	cfg.Repos = nil
-	b.Apply(cfg)
+	b.Apply(context.Background(), cfg)
 	if took() {
 		t.Error("retirer tous les dépôts n'a rien à scanner")
 	}

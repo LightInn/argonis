@@ -95,7 +95,7 @@ func TestStageAndRemedies(t *testing.T) {
 
 func TestSetTopology(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "a.db"))
+	st, err := Open(context.Background(), filepath.Join(t.TempDir(), "a.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

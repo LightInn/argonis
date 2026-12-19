@@ -30,9 +30,13 @@ func TestLoadEnvFile(t *testing.T) {
 	}
 	t.Setenv("ARGONIS_T3", "déjà")
 	t.Setenv("ARGONIS_T1", "")
-	os.Unsetenv("ARGONIS_T1")
+	if err := os.Unsetenv("ARGONIS_T1"); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("ARGONIS_T2", "")
-	os.Unsetenv("ARGONIS_T2")
+	if err := os.Unsetenv("ARGONIS_T2"); err != nil {
+		t.Fatal(err)
+	}
 	loadEnvFile(p)
 	if os.Getenv("ARGONIS_T1") != "un" || os.Getenv("ARGONIS_T2") != "deux" || os.Getenv("ARGONIS_T3") != "déjà" {
 		t.Fatal(os.Getenv("ARGONIS_T1"), os.Getenv("ARGONIS_T2"), os.Getenv("ARGONIS_T3"))
@@ -46,7 +50,7 @@ func TestBumpApplyReadsEffectiveSettings(t *testing.T) {
 	t.Setenv("ARGONIS_DB", filepath.Join(dir, "a.db"))
 	t.Setenv("ARGONIS_BUMP_DIR", filepath.Join(dir, "repos"))
 	t.Setenv("ARGONIS_BUMP_REPOS", "")
-	st, err := store.Open(filepath.Join(dir, "a.db"))
+	st, err := store.Open(context.Background(), filepath.Join(dir, "a.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,9 +58,11 @@ func TestBumpApplyReadsEffectiveSettings(t *testing.T) {
 	if _, err := settings.Save(context.Background(), st, cfg, settings.Change{Set: map[string]string{"connectors.repos": "infra=https://github.com/o/infra.git"}}); err != nil {
 		t.Fatal(err)
 	}
-	st.Close()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
 	want := filepath.Join(dir, "repos", collector.SafeName("infra"))
-	if got := repoDir("infra"); got != want {
+	if got := repoDir(context.Background(), "infra"); got != want {
 		t.Errorf("repoDir = %q, attendu %q", got, want)
 	}
 	// Un dépôt d'un groupe github:org/* : on retrouve son clone s'il existe.
@@ -64,10 +70,10 @@ func TestBumpApplyReadsEffectiveSettings(t *testing.T) {
 	if err := os.MkdirAll(clone, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := repoDir("calebasse"); got != clone {
+	if got := repoDir(context.Background(), "calebasse"); got != clone {
 		t.Errorf("clone d'un groupe : %q", got)
 	}
-	if got := repoDir("inconnu"); got != "inconnu" {
+	if got := repoDir(context.Background(), "inconnu"); got != "inconnu" {
 		t.Errorf("inconnu : %q", got)
 	}
 }

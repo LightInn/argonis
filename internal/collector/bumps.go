@@ -110,7 +110,7 @@ const scopeContainers = "conteneurs"
 
 // Apply remplace la configuration (sûr en concurrence) : dépôts, jeton, intervalles. Les
 // données d'un dépôt retiré sont purgées.
-func (b *Bumper) Apply(c BumperConfig) {
+func (b *Bumper) Apply(ctx context.Context, c BumperConfig) {
 	b.mu.Lock()
 	b.cfg = c
 	b.mu.Unlock()
@@ -118,21 +118,21 @@ func (b *Bumper) Apply(c BumperConfig) {
 		return
 	}
 	if n := strconv.Itoa(len(c.Repos)); true {
-		if old, _ := b.Store.Meta(context.Background(), store.MetaRepoCount); old != n {
-			_ = b.Store.SetMeta(context.Background(), store.MetaRepoCount, n)
-			b.Store.TouchData(context.Background())
+		if old, _ := b.Store.Meta(ctx, store.MetaRepoCount); old != n {
+			_ = b.Store.SetMeta(ctx, store.MetaRepoCount, n)
+			b.Store.TouchData(ctx)
 		}
 	}
-	if old, _ := b.Store.Meta(context.Background(), store.MetaRepoMap); old != c.RepoMap {
-		_ = b.Store.SetMeta(context.Background(), store.MetaRepoMap, c.RepoMap)
-		b.Store.TouchData(context.Background()) // les actions déjà calculées changent
+	if old, _ := b.Store.Meta(ctx, store.MetaRepoMap); old != c.RepoMap {
+		_ = b.Store.SetMeta(ctx, store.MetaRepoMap, c.RepoMap)
+		b.Store.TouchData(ctx) // les actions déjà calculées changent
 	}
 	// Une liste de dépôts nouvelle ou modifiée se scanne tout de suite, sans attendre le prochain
 	// passage (jusqu'à 24 h) : sinon les fichiers et les PR des actions manquent entre-temps.
 	if sig := repoSig(c.Repos); sig != "" {
-		if old, _ := b.Store.Meta(context.Background(), store.MetaRepoSig); old != sig {
-			_ = b.Store.SetMeta(context.Background(), store.MetaRepoSig, sig)
-			_ = b.Store.SetMeta(context.Background(), store.MetaBumpRequest, time.Now().UTC().Format(time.RFC3339))
+		if old, _ := b.Store.Meta(ctx, store.MetaRepoSig); old != sig {
+			_ = b.Store.SetMeta(ctx, store.MetaRepoSig, sig)
+			_ = b.Store.SetMeta(ctx, store.MetaBumpRequest, time.Now().UTC().Format(time.RFC3339))
 		}
 	}
 	var keep []string
@@ -142,7 +142,7 @@ func (b *Bumper) Apply(c BumperConfig) {
 		}
 		keep = append(keep, r.Name)
 	}
-	b.purge(context.Background(), keep)
+	b.purge(ctx, keep)
 }
 
 // repoSig résume la liste des dépôts (vide s'il n'y en a pas) ; un condensat, car une adresse

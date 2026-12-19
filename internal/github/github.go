@@ -196,31 +196,45 @@ type prNode struct {
 func (c *Client) PRs(ctx context.Context, owner, repo string) ([]PR, error) {
 	var out []PR
 	seen := map[int]bool{}
-	for _, q := range []struct {
-		state string
-		n     int
-		pages int
-	}{{"OPEN", 100, 10}, {"MERGED", 30, 1}} {
-		var after any
-		for page := 0; page < q.pages; page++ {
-			nodes, next, err := c.prPage(ctx, owner, repo, q.state, q.n, after)
-			if err != nil {
-				return nil, err
+	for _, q := range []prListing{{"OPEN", 100, 10}, {"MERGED", 30, 1}} {
+		nodes, err := c.prNodes(ctx, owner, repo, q)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range nodes {
+			if seen[n.Number] || (n.Merged && time.Since(n.MergedAt) > MergedKeep) {
+				continue
 			}
-			for _, n := range nodes {
-				if seen[n.Number] || (n.Merged && time.Since(n.MergedAt) > MergedKeep) {
-					continue
-				}
-				seen[n.Number] = true
-				out = append(out, c.prOf(n))
-			}
-			if next == "" {
-				break
-			}
-			after = next
+			seen[n.Number] = true
+			out = append(out, c.prOf(n))
 		}
 	}
 	return out, nil
+}
+
+// prListing est une famille de requêtes de liste : un état, la taille d'une page, le nombre
+// de pages au plus.
+type prListing struct {
+	state    string
+	n, pages int
+}
+
+// prNodes lit les pages d'une famille, jusqu'à la dernière ou à la borne.
+func (c *Client) prNodes(ctx context.Context, owner, repo string, q prListing) ([]prNode, error) {
+	var all []prNode
+	var after any
+	for range q.pages {
+		nodes, next, err := c.prPage(ctx, owner, repo, q.state, q.n, after)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, nodes...)
+		if next == "" {
+			break
+		}
+		after = next
+	}
+	return all, nil
 }
 
 // prPage lit une page de PR avec l'état du CI ; si le jeton n'a pas le droit de le lire (GitHub répond

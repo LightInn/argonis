@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -96,68 +97,92 @@ const batchParallel = 4
 // Les réponses paginées sont suivies jusqu'au bout ; les lots partent en parallèle.
 func (c *Client) QueryBatch(ctx context.Context, pkgs []Package) ([][]Ref, error) {
 	out := make([][]Ref, len(pkgs))
-	type pending struct {
-		idx   int
-		token string
-	}
-	queue := make([]pending, 0, len(pkgs))
+	queue := make([]pendingQuery, 0, len(pkgs))
 	for i := range pkgs {
-		queue = append(queue, pending{idx: i})
+		queue = append(queue, pendingQuery{idx: i})
 	}
 	for len(queue) > 0 {
 		// Un tour : toute la file, découpée en lots traités par batchParallel appels.
-		var chunks [][]pending
-		for rest := queue; len(rest) > 0; {
-			n := min(batchSize, len(rest))
-			chunks = append(chunks, rest[:n])
-			rest = rest[n:]
+		chunks := chunked(queue, batchSize)
+		resps, err := c.sendChunks(ctx, pkgs, chunks)
+		if err != nil {
+			return nil, err
 		}
 		queue = nil
-		resps := make([]batchResponse, len(chunks))
-		errs := make([]error, len(chunks))
-		sem := make(chan struct{}, batchParallel)
-		var wg sync.WaitGroup
 		for ci, chunk := range chunks {
-			wg.Add(1)
-			sem <- struct{}{}
-			go func() {
-				defer wg.Done()
-				defer func() { <-sem }()
-				body := struct {
-					Queries []batchQuery `json:"queries"`
-				}{}
-				for _, p := range chunk {
-					pk := pkgs[p.idx]
-					body.Queries = append(body.Queries, batchQuery{
-						Package:   &queryPackage{Name: pk.Name, Ecosystem: pk.Ecosystem},
-						Version:   pk.Version,
-						PageToken: p.token,
-					})
-				}
-				errs[ci] = c.post(ctx, "/v1/querybatch", body, &resps[ci])
-			}()
-		}
-		wg.Wait()
-		for ci, chunk := range chunks {
-			if errs[ci] != nil {
-				return nil, errs[ci]
+			next, err := collect(out, chunk, resps[ci])
+			if err != nil {
+				return nil, err
 			}
-			resp := resps[ci]
-			if len(resp.Results) != len(chunk) {
-				return nil, fmt.Errorf("osv querybatch: %d résultats pour %d requêtes", len(resp.Results), len(chunk))
-			}
-			for i, r := range resp.Results {
-				idx := chunk[i].idx
-				for _, v := range r.Vulns {
-					out[idx] = append(out[idx], Ref{ID: v.ID, Modified: v.Modified})
-				}
-				if r.NextPageToken != "" {
-					queue = append(queue, pending{idx: idx, token: r.NextPageToken})
-				}
-			}
+			queue = append(queue, next...)
 		}
 	}
 	return out, nil
+}
+
+// collect range les failles d'une réponse sous leurs paquets et rend les pages suivantes à demander.
+func collect(out [][]Ref, chunk []pendingQuery, resp batchResponse) ([]pendingQuery, error) {
+	if len(resp.Results) != len(chunk) {
+		return nil, fmt.Errorf("osv querybatch: %d résultats pour %d requêtes", len(resp.Results), len(chunk))
+	}
+	var next []pendingQuery
+	for i, r := range resp.Results {
+		idx := chunk[i].idx
+		for _, v := range r.Vulns {
+			out[idx] = append(out[idx], Ref{ID: v.ID, Modified: v.Modified})
+		}
+		if r.NextPageToken != "" {
+			next = append(next, pendingQuery{idx: idx, token: r.NextPageToken})
+		}
+	}
+	return next, nil
+}
+
+// pendingQuery est une requête à envoyer : un paquet (par son index) et la page voulue.
+type pendingQuery struct {
+	idx   int
+	token string
+}
+
+// chunked découpe la file en lots d'au plus n requêtes.
+func chunked(queue []pendingQuery, n int) [][]pendingQuery {
+	var chunks [][]pendingQuery
+	for rest := queue; len(rest) > 0; {
+		k := min(n, len(rest))
+		chunks = append(chunks, rest[:k])
+		rest = rest[k:]
+	}
+	return chunks
+}
+
+// sendChunks envoie les lots, batchParallel à la fois, et rend leurs réponses dans l'ordre.
+func (c *Client) sendChunks(ctx context.Context, pkgs []Package, chunks [][]pendingQuery) ([]batchResponse, error) {
+	resps := make([]batchResponse, len(chunks))
+	errs := make([]error, len(chunks))
+	sem := make(chan struct{}, batchParallel)
+	var wg sync.WaitGroup
+	for ci, chunk := range chunks {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			body := struct {
+				Queries []batchQuery `json:"queries"`
+			}{}
+			for _, p := range chunk {
+				pk := pkgs[p.idx]
+				body.Queries = append(body.Queries, batchQuery{
+					Package:   &queryPackage{Name: pk.Name, Ecosystem: pk.Ecosystem},
+					Version:   pk.Version,
+					PageToken: p.token,
+				})
+			}
+			errs[ci] = c.post(ctx, "/v1/querybatch", body, &resps[ci])
+		}()
+	}
+	wg.Wait()
+	return resps, errors.Join(errs...)
 }
 
 // GetVuln renvoie la fiche complète d'une faille et son JSON brut.
@@ -217,25 +242,31 @@ func (c *Client) do(req *http.Request) ([]byte, error) {
 				req.Body, _ = req.GetBody()
 			}
 		}
-		resp, err := c.HTTPClient.Do(req)
-		if err != nil {
-			lastErr = err
-			continue
+		raw, retry, err := c.once(req)
+		if !retry {
+			return raw, err
 		}
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-		resp.Body.Close()
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			lastErr = fmt.Errorf("osv %s: HTTP %d", req.URL.Path, resp.StatusCode)
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("osv %s: HTTP %d", req.URL.Path, resp.StatusCode)
-		}
-		return raw, nil
+		lastErr = err
 	}
 	return nil, lastErr
+}
+
+// once envoie la requête une fois ; retry dit si l'échec vaut une nouvelle tentative
+// (réseau, 429, 5xx).
+func (c *Client) once(req *http.Request) (raw []byte, retry bool, err error) {
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, true, err
+	}
+	raw, err = io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	resp.Body.Close()
+	switch {
+	case err != nil:
+		return nil, true, err
+	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+		return nil, true, fmt.Errorf("osv %s: HTTP %d", req.URL.Path, resp.StatusCode)
+	case resp.StatusCode != http.StatusOK:
+		return nil, false, fmt.Errorf("osv %s: HTTP %d", req.URL.Path, resp.StatusCode)
+	}
+	return raw, false, nil
 }

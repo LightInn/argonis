@@ -155,22 +155,7 @@ func CVEs(v *osvschema.Vulnerability) []string {
 // FixedVersion renvoie la plus petite version corrigée supérieure à la version
 // installée, pour ce paquet. Chaîne vide si aucun correctif n'est publié.
 func FixedVersion(v *osvschema.Vulnerability, p Package) string {
-	var fixes []string
-	for _, a := range v.GetAffected() {
-		if !samePackage(a.GetPackage(), p) {
-			continue
-		}
-		for _, r := range a.GetRanges() {
-			if r.GetType() == osvschema.Range_GIT {
-				continue
-			}
-			for _, e := range r.GetEvents() {
-				if e.GetFixed() != "" && !slices.Contains(fixes, e.GetFixed()) {
-					fixes = append(fixes, e.GetFixed())
-				}
-			}
-		}
-	}
+	fixes := fixedEvents(v, p)
 	if len(fixes) == 0 {
 		return ""
 	}
@@ -182,22 +167,48 @@ func FixedVersion(v *osvschema.Vulnerability, p Package) string {
 	var bestV semantic.Version
 	for _, f := range fixes {
 		fv, err := semantic.Parse(f, p.Ecosystem)
-		if err != nil {
-			continue
+		if err != nil || !less(cur, fv) {
+			continue // illisible, ou correctif plus ancien que la version installée : autre branche
 		}
-		if c, err := cur.Compare(fv); err != nil || c >= 0 {
-			continue // correctif plus ancien que la version installée : autre branche
-		}
-		if best == "" {
-			best, bestV = f, fv
-			continue
-		}
-		if c, err := fv.Compare(bestV); err == nil && c < 0 {
+		if best == "" || less(fv, bestV) {
 			best, bestV = f, fv
 		}
 	}
 	// Aucun correctif au-dessus de la version installée : on n'en invente pas.
 	return best
+}
+
+// less dit si a précède strictement b (faux si elles ne se comparent pas).
+func less(a, b semantic.Version) bool {
+	c, err := a.Compare(b)
+	return err == nil && c < 0
+}
+
+// fixedEvents liste, sans doublon, les versions « fixed » des plages non git qui
+// concernent ce paquet.
+func fixedEvents(v *osvschema.Vulnerability, p Package) []string {
+	var fixes []string
+	for _, a := range v.GetAffected() {
+		if !samePackage(a.GetPackage(), p) {
+			continue
+		}
+		for _, r := range a.GetRanges() {
+			if r.GetType() != osvschema.Range_GIT {
+				fixes = addFixed(fixes, r.GetEvents())
+			}
+		}
+	}
+	return fixes
+}
+
+// addFixed ajoute à fixes les versions « fixed » des événements qu'il n'a pas encore.
+func addFixed(fixes []string, events []*osvschema.Event) []string {
+	for _, e := range events {
+		if e.GetFixed() != "" && !slices.Contains(fixes, e.GetFixed()) {
+			fixes = append(fixes, e.GetFixed())
+		}
+	}
+	return fixes
 }
 
 func samePackage(ap *osvschema.Package, p Package) bool {

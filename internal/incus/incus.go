@@ -68,22 +68,7 @@ func (i Instance) Running() bool { return strings.EqualFold(i.Status, "Running")
 // Instances liste les instances du projet.
 func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 	var env struct {
-		Metadata []struct {
-			Name         string `json:"name"`
-			Project      string `json:"project"`
-			Type         string `json:"type"`
-			Status       string `json:"status"`
-			Architecture string `json:"architecture"`
-			State        struct {
-				Network map[string]struct {
-					Addresses []struct {
-						Family  string `json:"family"`
-						Address string `json:"address"`
-						Scope   string `json:"scope"`
-					} `json:"addresses"`
-				} `json:"network"`
-			} `json:"state"`
-		} `json:"metadata"`
+		Metadata []instanceJSON `json:"metadata"`
 	}
 	q := url.Values{"recursion": {"2"}}
 	if c.Project != "" {
@@ -100,18 +85,41 @@ func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 		if in.Project == "" {
 			in.Project = c.Project
 		}
-		ifaces := map[string][]string{}
-		for ifname, n := range m.State.Network {
-			for _, a := range n.Addresses {
-				if a.Family == "inet" && a.Scope == "global" {
-					ifaces[ifname] = append(ifaces[ifname], a.Address)
-				}
-			}
-		}
-		in.Addresses = pickAddresses(ifaces)
+		in.Addresses = pickAddresses(m.globalIPv4())
 		out = append(out, in)
 	}
 	return out, nil
+}
+
+// instanceJSON est une instance telle que l'API Incus la décrit (recursion=2).
+type instanceJSON struct {
+	Name         string `json:"name"`
+	Project      string `json:"project"`
+	Type         string `json:"type"`
+	Status       string `json:"status"`
+	Architecture string `json:"architecture"`
+	State        struct {
+		Network map[string]struct {
+			Addresses []struct {
+				Family  string `json:"family"`
+				Address string `json:"address"`
+				Scope   string `json:"scope"`
+			} `json:"addresses"`
+		} `json:"network"`
+	} `json:"state"`
+}
+
+// globalIPv4 regroupe les adresses IPv4 globales par interface.
+func (m instanceJSON) globalIPv4() map[string][]string {
+	ifaces := map[string][]string{}
+	for ifname, n := range m.State.Network {
+		for _, a := range n.Addresses {
+			if a.Family == "inet" && a.Scope == "global" {
+				ifaces[ifname] = append(ifaces[ifname], a.Address)
+			}
+		}
+	}
+	return ifaces
 }
 
 // ErrNotFound : le fichier n'existe pas dans l'instance.

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -34,42 +35,37 @@ func RiskRanking(fs []Finding) []ProjectRisk {
 		}
 		i, ok := idx[f.TargetID]
 		if !ok {
-			name := f.CoolifyName
-			if name == "" {
-				name = f.TargetName
-			}
-			idx[f.TargetID] = len(out)
-			out = append(out, ProjectRisk{ID: f.TargetID, Name: name, Project: f.CoolifyProject, Node: f.Node, Top: f})
-			i = len(out) - 1
+			i = len(out)
+			idx[f.TargetID] = i
+			out = append(out, ProjectRisk{ID: f.TargetID, Name: cmp.Or(f.CoolifyName, f.TargetName), Project: f.CoolifyProject, Node: f.Node, Top: f})
 		}
-		r := &out[i]
-		r.Total++
-		if f.Level() == PriorityUrgent {
-			r.Urgent++
-		}
-		if f.KEV {
-			r.KEV++
-		}
-		switch f.Severity {
-		case osv.Critical:
-			r.Critical++
-		case osv.High:
-			r.High++
-		}
-		r.Exposed = r.Exposed || f.Exposed
-		if f.Priority > r.Max {
-			r.Max, r.Top = f.Priority, f
-		}
+		out[i].add(f)
 	}
 	slices.SortStableFunc(out, func(a, b ProjectRisk) int {
-		for _, d := range []int{b.Urgent - a.Urgent, b.KEV - a.KEV, b.Max - a.Max, b.Total - a.Total} {
-			if d != 0 {
-				return d
-			}
-		}
-		return 0
+		return cmp.Or(cmp.Compare(b.Urgent, a.Urgent), cmp.Compare(b.KEV, a.KEV), cmp.Compare(b.Max, a.Max), cmp.Compare(b.Total, a.Total))
 	})
 	return out
+}
+
+// add compte un constat de la cible.
+func (r *ProjectRisk) add(f Finding) {
+	r.Total++
+	if f.Level() == PriorityUrgent {
+		r.Urgent++
+	}
+	if f.KEV {
+		r.KEV++
+	}
+	switch f.Severity {
+	case osv.Critical:
+		r.Critical++
+	case osv.High:
+		r.High++
+	}
+	r.Exposed = r.Exposed || f.Exposed
+	if f.Priority > r.Max {
+		r.Max, r.Top = f.Priority, f
+	}
 }
 
 // NewSince compte et renvoie les constats apparus depuis since, du plus pressant au moins pressant.

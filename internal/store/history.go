@@ -205,6 +205,8 @@ func (h *historyRun) current(sn *snapshot) {
 	})
 }
 
+type dailyCounts struct{ open, relevant, urgent, kev, fixable int }
+
 // count ajoute un constat ouvert aux comptes du jour.
 func (d *dailyCounts) count(f *Finding) {
 	d.open++
@@ -247,6 +249,33 @@ func (h *historyRun) anyGone() bool {
 	return false
 }
 
+// deleteGone retire de la table les constats disparus.
+func (h *historyRun) deleteGone(ctx context.Context, tx *sql.Tx) error {
+	del, err := tx.PrepareContext(ctx, `DELETE FROM history_open WHERE target_id = ? AND vuln_id = ? AND ecosystem = ? AND package = ?`)
+	if err != nil {
+		return err
+	}
+	defer del.Close()
+	for k := range h.old {
+		if _, still := h.cur[k]; still {
+			continue
+		}
+		if _, err := del.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// opens date l'apparition d'un constat et l'inscrit au journal (sauf à la première analyse).
+func (h *historyRun) opens(ctx context.Context, tx *sql.Tx, r *historyRow) error {
+	r.opened = h.ts
+	if h.first {
+		return nil
+	}
+	return h.event(ctx, tx, EventNew, r, "")
+}
+
 func (h *historyRun) event(ctx context.Context, tx *sql.Tx, kind string, r *historyRow, to string) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO history_events(at, kind, target_id, target_name, project, vuln_id, ecosystem, package, version, to_version, severity, priority, relevance, kev, opened_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -265,13 +294,11 @@ func (h *historyRun) closeGone(ctx context.Context, tx *sql.Tx) (map[historyKey]
 		}
 		// Même cible sous son nom stable : le constat continue, ce n'est ni une correction
 		// ni une nouvelle faille.
-		if moved := (historyKey{stableTargetID(k.target), k.vuln, k.eco, k.pkg}); moved != k {
-			if _, ok := h.cur[moved]; ok {
-				if _, seen := opened[moved]; !seen {
-					opened[moved] = r.opened
-				}
-				continue
+		if moved, ok := h.renamed(k); ok {
+			if _, seen := opened[moved]; !seen {
+				opened[moved] = r.opened
 			}
+			continue
 		}
 		if h.first {
 			continue
@@ -282,6 +309,16 @@ func (h *historyRun) closeGone(ctx context.Context, tx *sql.Tx) (map[historyKey]
 		}
 	}
 	return opened, nil
+}
+
+// renamed : la clé du même constat sous le nom stable de sa cible, s'il est encore là.
+func (h *historyRun) renamed(k historyKey) (historyKey, bool) {
+	moved := historyKey{stableTargetID(k.target), k.vuln, k.eco, k.pkg}
+	if moved == k {
+		return k, false
+	}
+	_, ok := h.cur[moved]
+	return moved, ok
 }
 
 // whyGone : corrigée (et vers quelle version), cible disparue, paquet retiré, ou fiche
@@ -303,17 +340,8 @@ func (h *historyRun) whyGone(k historyKey, r *historyRow) (kind, to string) {
 // différence avec l'analyse précédente est écrite : d'une analyse à l'autre, presque rien
 // ne bouge, et réécrire toute la table coûtait plus que tout le reste.
 func (h *historyRun) writeOpen(ctx context.Context, tx *sql.Tx, opened map[historyKey]string) error {
-	del, err := tx.PrepareContext(ctx, `DELETE FROM history_open WHERE target_id = ? AND vuln_id = ? AND ecosystem = ? AND package = ?`)
-	if err != nil {
+	if err := h.deleteGone(ctx, tx); err != nil {
 		return err
-	}
-	defer del.Close()
-	for k := range h.old {
-		if _, still := h.cur[k]; !still {
-			if _, err := del.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg); err != nil {
-				return err
-			}
-		}
 	}
 	up, err := tx.PrepareContext(ctx, `INSERT INTO history_open(target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -326,11 +354,8 @@ func (h *historyRun) writeOpen(ctx context.Context, tx *sql.Tx, opened map[histo
 	for k, r := range h.cur {
 		r.opened = opened[k]
 		if r.opened == "" {
-			r.opened = h.ts
-			if !h.first {
-				if err := h.event(ctx, tx, EventNew, r, ""); err != nil {
-					return err
-				}
+			if err := h.opens(ctx, tx, r); err != nil {
+				return err
 			}
 		}
 		if prev, had := h.old[k]; had && prev.sameRow(r) {
@@ -349,8 +374,6 @@ func cmpName(f *Finding) string {
 	}
 	return f.TargetName
 }
-
-type dailyCounts struct{ open, relevant, urgent, kev, fixable int }
 
 // HistoryEvent est une ligne du journal : une faille apparue ou disparue, ou une décision.
 type HistoryEvent struct {
@@ -571,13 +594,19 @@ func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) 
 		slices.Sort(w.ages)
 		st.MedianFixAge = w.ages[len(w.ages)/2]
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_open WHERE relevance = ? AND opened_at >= ? AND opened_at > ?`,
-		relevance.Relevant, w.week.UTC().Format(time.RFC3339), st.Since.UTC().Format(time.RFC3339)).Scan(&st.OpenedThisWeek); err != nil {
-		return st, err
-	}
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_events WHERE relevance = ? AND kind IN (?, ?, ?, ?)`,
-		relevance.Relevant, EventFixed, EventRemoved, EventGone, EventWithdrawn).Scan(&st.ResolvedAllTime)
+	err := s.historyTotals(ctx, &st, w.week)
 	return st, err
+}
+
+// historyTotals : les failles apparues cette semaine et toujours ouvertes, et toutes celles
+// disparues depuis le début du suivi.
+func (s *Store) historyTotals(ctx context.Context, st *HistoryStats, week time.Time) error {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_open WHERE relevance = ? AND opened_at >= ? AND opened_at > ?`,
+		relevance.Relevant, week.UTC().Format(time.RFC3339), st.Since.UTC().Format(time.RFC3339)).Scan(&st.OpenedThisWeek); err != nil {
+		return err
+	}
+	return s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_events WHERE relevance = ? AND kind IN (?, ?, ?, ?)`,
+		relevance.Relevant, EventFixed, EventRemoved, EventGone, EventWithdrawn).Scan(&st.ResolvedAllTime)
 }
 
 // statsWindow range les événements des derniers jours : par jour, et dans les totaux du

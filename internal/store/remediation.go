@@ -101,8 +101,19 @@ func Workaround(details string) string {
 // sa topologie déclarée. La plus adaptée est marquée Recommended.
 func (f Finding) Remedies(details string) []Remedy {
 	urgent := f.KEV || f.Priority >= 70
-	out := make([]Remedy, 0, 6)
+	up, wa, red, cut := f.updateRemedy(), workaroundRemedy(details), f.reduceRemedy(), f.cutRemedy()
+	out := []Remedy{up, wa, red, cut, {
+		Kind: FixPostpone, Label: "Reporter", Possible: !urgent, Status: StatusPostponed,
+		Detail: map[bool]string{true: "Déconseillé : faille exploitée ou priorité élevée.", false: "Revoir la faille plus tard (7, 30 ou 90 jours) ; elle quitte la liste jusque-là."}[urgent],
+	}, f.notAffectedRemedy()}
+	pick := f.pickRemedy(urgent, up.Possible, wa.Possible, red.Possible, cut.Possible)
+	for i := range out {
+		out[i].Recommended = out[i].Kind == pick
+	}
+	return out
+}
 
+func (f Finding) updateRemedy() Remedy {
 	up := Remedy{Kind: FixUpdate, Label: "Mettre à jour", Status: StatusInProgress}
 	switch f.Stage() {
 	case StageAvailable:
@@ -117,16 +128,20 @@ func (f Finding) Remedies(details string) []Remedy {
 	default:
 		up.Detail = "Aucune version corrigée n'est publiée pour " + f.Package + " : surveiller l'avis."
 	}
-	out = append(out, up)
+	return up
+}
 
+func workaroundRemedy(details string) Remedy {
 	wa := Remedy{Kind: FixWorkaround, Label: "Contourner", Status: StatusInProgress}
 	if w := Workaround(details); w != "" {
 		wa.Possible, wa.Detail = true, "Contournement indiqué par l'avis : "+w
 	} else {
 		wa.Detail = "L'avis ne décrit pas de contournement : désactiver la fonction touchée si elle n'est pas utilisée."
 	}
-	out = append(out, wa)
+	return wa
+}
 
+func (f Finding) reduceRemedy() Remedy {
 	red := Remedy{Kind: FixReduce, Label: "Réduire l'exposition", Status: StatusInProgress}
 	switch {
 	case f.Exposed && f.Role == RoleProxy:
@@ -138,8 +153,10 @@ func (f Finding) Remedies(details string) []Remedy {
 	default:
 		red.Detail = "La cible n'est pas exposée à Internet : l'exposition est déjà réduite."
 	}
-	out = append(out, red)
+	return red
+}
 
+func (f Finding) cutRemedy() Remedy {
 	cut := Remedy{Kind: FixCut, Label: "Couper", Status: StatusInProgress}
 	switch f.Outage {
 	case OutageAny, OutageHours:
@@ -156,11 +173,10 @@ func (f Finding) Remedies(details string) []Remedy {
 			cut.Detail += " Couper un(e) " + RoleLabel(f.Role) + " arrête les applications qui en dépendent."
 		}
 	}
-	out = append(out, cut, Remedy{
-		Kind: FixPostpone, Label: "Reporter", Possible: !urgent, Status: StatusPostponed,
-		Detail: map[bool]string{true: "Déconseillé : faille exploitée ou priorité élevée.", false: "Revoir la faille plus tard (7, 30 ou 90 jours) ; elle quitte la liste jusque-là."}[urgent],
-	})
+	return cut
+}
 
+func (f Finding) notAffectedRemedy() Remedy {
 	na := Remedy{
 		Kind: FixNotAffect, Label: "Non concerné", Status: StatusFalsePositive,
 		Detail: "Le code vulnérable n'est pas utilisé ici : le noter avec sa justification.",
@@ -171,35 +187,30 @@ func (f Finding) Remedies(details string) []Remedy {
 	} else {
 		na.Detail += " Rien ne l'indique pour l'instant."
 	}
-	out = append(out, na)
+	return na
+}
 
-	// Conseil : corriger si on peut, sinon réduire ou contourner en attendant ; écarter le bruit.
-	var pick string
+// pickRemedy : corriger si on peut, sinon réduire ou contourner en attendant ; écarter le bruit.
+func (f Finding) pickRemedy(urgent, update, workaround, reduce, cut bool) string {
 	switch {
 	case f.Noisy():
-		pick = FixNotAffect
-	case up.Possible && (f.Stage() == StageAvailable || !f.Exposed):
-		pick = FixUpdate
-	case red.Possible && urgent:
-		pick = FixReduce
-	case wa.Possible:
-		pick = FixWorkaround
-	case up.Possible:
-		pick = FixUpdate
-	case red.Possible:
-		pick = FixReduce
-	case urgent && cut.Possible:
-		pick = FixCut
-	default:
-		pick = FixPostpone
-		if urgent {
-			pick = FixWorkaround
-		}
+		return FixNotAffect
+	case update && (f.Stage() == StageAvailable || !f.Exposed):
+		return FixUpdate
+	case reduce && urgent:
+		return FixReduce
+	case workaround:
+		return FixWorkaround
+	case update:
+		return FixUpdate
+	case reduce:
+		return FixReduce
+	case urgent && cut:
+		return FixCut
+	case urgent:
+		return FixWorkaround
 	}
-	for i := range out {
-		out[i].Recommended = out[i].Kind == pick
-	}
-	return out
+	return FixPostpone
 }
 
 func firstReason(f Finding) string {

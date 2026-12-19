@@ -312,8 +312,23 @@ func (a *pkgAgg) merge(r pkgRow) {
 // loadVulnRows lit les fiches des failles rencontrées, puis leur ajoute KEV, EPSS et, pour
 // celles qui n'ont pas de score, celui du NIST.
 func (s *Store) loadVulnRows(ctx context.Context) (map[string]*vulnRow, error) {
+	vulns, err := s.vulnSheets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.addExploitation(ctx, vulns); err != nil {
+		return nil, err
+	}
+	if err := s.addNVDScores(ctx, vulns); err != nil {
+		return nil, err
+	}
+	return vulns, nil
+}
+
+// vulnSheets : les fiches des failles rencontrées.
+func (s *Store) vulnSheets(ctx context.Context) (map[string]*vulnRow, error) {
 	vulns := map[string]*vulnRow{}
-	if err := s.each(ctx, `SELECT id, summary, severity, score, cves, substr(details, 1, 4000), published, av, imports
+	err := s.each(ctx, `SELECT id, summary, severity, score, cves, substr(details, 1, 4000), published, av, imports
 FROM vulns WHERE id IN (SELECT vuln_id FROM package_vulns)`, func(r *sql.Rows) error {
 		v := &vulnRow{}
 		var cves, av, imports, published string
@@ -327,10 +342,13 @@ FROM vulns WHERE id IN (SELECT vuln_id FROM package_vulns)`, func(r *sql.Rows) e
 		v.impact = derived.tag(v.id, v.summary, v.details).Code
 		vulns[v.id] = v
 		return nil
-	}); err != nil {
-		return nil, err
-	}
-	if err := s.each(ctx, `SELECT vc.vuln_id, k.ransomware, e.score FROM vuln_cves vc
+	})
+	return vulns, err
+}
+
+// addExploitation : catalogue KEV et EPSS des CVE de chaque faille.
+func (s *Store) addExploitation(ctx context.Context, vulns map[string]*vulnRow) error {
+	return s.each(ctx, `SELECT vc.vuln_id, k.ransomware, e.score FROM vuln_cves vc
 LEFT JOIN kev k ON k.cve = vc.cve LEFT JOIN epss e ON e.cve = vc.cve
 WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 		var id string
@@ -339,23 +357,15 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 		if err := r.Scan(&id, &ransom, &epss); err != nil {
 			return err
 		}
-		v := vulns[id]
-		if v == nil {
-			return nil
-		}
-		if ransom.Valid {
-			v.kev = true
-			v.ransomware = v.ransomware || ransom.Int64 > 0
-		}
-		if epss.Valid {
-			v.epssKnown = true
-			v.epss = max(v.epss, epss.Float64)
+		if v := vulns[id]; v != nil {
+			v.exploitation(ransom, epss)
 		}
 		return nil
-	}); err != nil {
-		return nil, err
-	}
-	// Score du NIST pour les avis OSV qui n'en portent pas encore.
+	})
+}
+
+// addNVDScores : score du NIST pour les avis OSV qui n'en portent pas encore.
+func (s *Store) addNVDScores(ctx context.Context, vulns map[string]*vulnRow) error {
 	if err := s.each(ctx, `SELECT vc.vuln_id, n.severity, n.score FROM vuln_cves vc JOIN nvd n ON n.cve = vc.cve WHERE n.score > 0`, func(r *sql.Rows) error {
 		var id, sev string
 		var score float64
@@ -364,23 +374,31 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 		}
 		if v := vulns[id]; v != nil && v.score == 0 && score > v.nvdScore {
 			v.nvdScore = score
-			if sev != "" {
-				v.nvdSeverity = sev
-			}
+			v.nvdSeverity = cmp.Or(sev, v.nvdSeverity)
 		}
 		return nil
 	}); err != nil {
-		return nil, err
+		return err
 	}
 	for _, v := range vulns {
 		if v.score == 0 && v.nvdScore > 0 {
 			v.score = v.nvdScore
-			if v.nvdSeverity != "" {
-				v.severity = v.nvdSeverity
-			}
+			v.severity = cmp.Or(v.nvdSeverity, v.severity)
 		}
 	}
-	return vulns, nil
+	return nil
+}
+
+// exploitation ajoute à la faille une CVE du catalogue KEV (ransom valide) ou notée par EPSS.
+func (v *vulnRow) exploitation(ransom sql.NullInt64, epss sql.NullFloat64) {
+	if ransom.Valid {
+		v.kev = true
+		v.ransomware = v.ransomware || ransom.Int64 > 0
+	}
+	if epss.Valid {
+		v.epssKnown = true
+		v.epss = max(v.epss, epss.Float64)
+	}
 }
 
 // assemble croise cible × paquet vulnérable × faille.
@@ -701,44 +719,52 @@ func eachRow(ctx context.Context, q querier, fn func(*sql.Rows) error, query str
 // ---- Lecture ----
 
 // matcher renvoie le test d'appartenance d'un constat au filtre (sans limite ni décalage).
-func (sn *snapshot) matcher(f FindingFilter) func(*Finding) bool {
-	minPrio := MinPriority(f.Priority)
-	q := strings.ToLower(strings.TrimSpace(f.Query))
-	now := time.Now()
-	return func(x *Finding) bool {
-		if f.Project != "" && x.Project != f.Project {
-			return false
-		}
-		if f.Severity != "" && x.Severity != f.Severity {
-			return false
-		}
-		if f.WaitingOnly && x.Fixed != "" {
-			return false
-		}
-		if f.FixableOnly && x.Fixed == "" {
-			return false
-		}
-		if f.KEVOnly && !x.KEV {
-			return false
-		}
-		if x.Priority < minPrio {
-			return false
-		}
-		dismissed := x.dismissedAt(now)
-		if f.Dismissed && !dismissed || !f.Dismissed && !f.All && dismissed {
-			return false
-		}
-		if !x.matches(f.Relevance) {
-			return false
-		}
-		if !f.Since.IsZero() && x.FirstSeen.Before(f.Since) {
-			return false
-		}
-		if q != "" && !containsFold(x.VulnID, q) && !containsFold(x.Package, q) && !containsFold(x.Summary, q) && !slices.ContainsFunc(x.CVEs, func(c string) bool { return containsFold(c, q) }) {
-			return false
-		}
-		return true
+func (*snapshot) matcher(f FindingFilter) func(*Finding) bool {
+	m := &findingMatch{f: f, minPrio: MinPriority(f.Priority), q: strings.ToLower(strings.TrimSpace(f.Query)), now: time.Now()}
+	return m.match
+}
+
+// findingMatch est un filtre de constats prêt à servir.
+type findingMatch struct {
+	f       FindingFilter
+	minPrio int
+	q       string // recherche, en minuscules
+	now     time.Time
+}
+
+func (m *findingMatch) match(x *Finding) bool {
+	return m.fields(x) && m.state(x) && m.text(x)
+}
+
+// fields : projet, gravité, correctif, exploitation, priorité.
+func (m *findingMatch) fields(x *Finding) bool {
+	f := m.f
+	switch {
+	case f.Project != "" && x.Project != f.Project,
+		f.Severity != "" && x.Severity != f.Severity,
+		f.WaitingOnly && x.Fixed != "",
+		f.FixableOnly && x.Fixed == "",
+		f.KEVOnly && !x.KEV:
+		return false
 	}
+	return x.Priority >= m.minPrio
+}
+
+// state : suivi (écarté ou non), pertinence, nouveauté.
+func (m *findingMatch) state(x *Finding) bool {
+	f := m.f
+	dismissed := x.dismissedAt(m.now)
+	if f.Dismissed && !dismissed || !f.Dismissed && !f.All && dismissed {
+		return false
+	}
+	return x.matches(f.Relevance) && (f.Since.IsZero() || !x.FirstSeen.Before(f.Since))
+}
+
+// text : la recherche, dans l'identifiant, le paquet, le résumé ou les CVE.
+func (m *findingMatch) text(x *Finding) bool {
+	q := m.q
+	return q == "" || containsFold(x.VulnID, q) || containsFold(x.Package, q) || containsFold(x.Summary, q) ||
+		slices.ContainsFunc(x.CVEs, func(c string) bool { return containsFold(c, q) })
 }
 
 // each visite sans copie les constats du filtre (limite et décalage ignorés) : pour ceux qui
@@ -775,27 +801,36 @@ func (sn *snapshot) filter(f FindingFilter) []Finding {
 		}
 		return len(out) < limit
 	}
+	sn.walk(f, visit)
+	return out
+}
+
+// walk passe à visit les index des constats candidats (ceux de la cible, de la faille, ou
+// tous), jusqu'à ce qu'il réponde false.
+func (sn *snapshot) walk(f FindingFilter, visit func(int) bool) {
 	switch {
 	case f.TargetID != "":
-		for _, i := range sn.byTarget[f.TargetID] {
-			if (f.VulnID == "" || sn.findings[i].VulnID == f.VulnID) && !visit(i) {
-				break
-			}
-		}
+		visitWhile(sn.byTarget[f.TargetID], func(i int) bool {
+			return f.VulnID != "" && sn.findings[i].VulnID != f.VulnID || visit(i)
+		})
 	case f.VulnID != "":
-		for _, i := range sn.byVuln[f.VulnID] {
-			if !visit(i) {
-				break
-			}
-		}
+		visitWhile(sn.byVuln[f.VulnID], visit)
 	default:
 		for i := range sn.findings {
 			if !visit(i) {
-				break
+				return
 			}
 		}
 	}
-	return out
+}
+
+// visitWhile passe les index à visit jusqu'à ce qu'il réponde false.
+func visitWhile(idx []int, visit func(int) bool) {
+	for _, i := range idx {
+		if !visit(i) {
+			return
+		}
+	}
 }
 
 // containsFold cherche q (déjà en minuscules) dans s sans tenir compte de la casse ASCII,
@@ -828,71 +863,92 @@ func (f *Finding) dismissedAt(now time.Time) bool {
 
 // overviewOf calcule la vue d'ensemble, une fois par instantané.
 func (sn *snapshot) overviewOf() Overview {
-	sn.overviewOnce.Do(func() {
-		o := Overview{Targets: slices.Clone(sn.targets), Feeds: sn.feeds}
-		idx := make(map[string]int, len(o.Targets))
-		for i, t := range o.Targets {
-			idx[t.ID] = i
-			o.Packages += t.Packages
-		}
-		type state struct {
-			sev, level string
-			fixable    bool
-		}
-		per := map[[2]string]*state{}
-		order := [][2]string{}
-		now := time.Now()
-		for i := range sn.findings {
-			f := &sn.findings[i]
-			if f.dismissedAt(now) {
-				o.Dismissed++
-				continue
-			}
-			if f.Priority >= MinPriority(PriorityUrgent) {
-				o.Urgent++
-				if f.Relevance == relevance.Relevant {
-					o.UrgentRelevant++
-				}
-			}
-			if f.KEV {
-				o.Exploited++
-			}
-			// Une faille présente sur plusieurs paquets d'une cible compte une fois, pertinente
-			// dès qu'un seul de ces paquets l'est, corrigeable dès qu'un correctif existe pour l'un.
-			k := [2]string{f.TargetID, f.VulnID}
-			st := per[k]
-			if st == nil {
-				per[k] = &state{f.Severity, f.Relevance, f.Fixed != ""}
-				order = append(order, k)
-				continue
-			}
-			st.fixable = st.fixable || f.Fixed != ""
-			if relevance.Rank(f.Relevance) < relevance.Rank(st.level) {
-				st.level = f.Relevance
-			}
-		}
-		for _, k := range order {
-			st := per[k]
-			i, ok := idx[k[0]]
-			if !ok {
-				continue
-			}
-			t := &o.Targets[i]
-			t.Counts.add(st.sev, st.fixable)
-			o.Counts.add(st.sev, st.fixable)
-			if relevance.Noise(st.level) {
-				t.Noise++
-				o.Noise++
-				continue
-			}
-			t.Relevant.add(st.sev, st.fixable)
-			o.Relevant.add(st.sev, st.fixable)
-		}
-		sn.overview = o
-	})
+	sn.overviewOnce.Do(func() { sn.overview = sn.computeOverview() })
 	o := sn.overview
 	o.Targets = slices.Clone(o.Targets) // l'appelant peut trier sa copie
 	return o
+}
+
+func (sn *snapshot) computeOverview() Overview {
+	acc := overviewAcc{
+		o:   Overview{Targets: slices.Clone(sn.targets), Feeds: sn.feeds},
+		per: map[[2]string]*pairState{},
+	}
+	now := time.Now()
+	for i := range sn.findings {
+		acc.add(&sn.findings[i], now)
+	}
+	return acc.finish()
+}
+
+// pairState : une faille sur une cible, tous paquets confondus.
+type pairState struct {
+	sev, level string
+	fixable    bool
+}
+
+type overviewAcc struct {
+	o     Overview
+	per   map[[2]string]*pairState
+	order [][2]string // ordre d'apparition des couples (cible, faille)
+}
+
+func (acc *overviewAcc) add(f *Finding, now time.Time) {
+	o := &acc.o
+	if f.dismissedAt(now) {
+		o.Dismissed++
+		return
+	}
+	if f.Priority >= MinPriority(PriorityUrgent) {
+		o.Urgent++
+		if f.Relevance == relevance.Relevant {
+			o.UrgentRelevant++
+		}
+	}
+	if f.KEV {
+		o.Exploited++
+	}
+	// Une faille présente sur plusieurs paquets d'une cible compte une fois, pertinente
+	// dès qu'un seul de ces paquets l'est, corrigeable dès qu'un correctif existe pour l'un.
+	k := [2]string{f.TargetID, f.VulnID}
+	st := acc.per[k]
+	if st == nil {
+		acc.per[k] = &pairState{f.Severity, f.Relevance, f.Fixed != ""}
+		acc.order = append(acc.order, k)
+		return
+	}
+	st.fixable = st.fixable || f.Fixed != ""
+	if relevance.Rank(f.Relevance) < relevance.Rank(st.level) {
+		st.level = f.Relevance
+	}
+}
+
+// finish reporte les couples comptés sur leur cible et sur l'ensemble.
+func (acc *overviewAcc) finish() Overview {
+	o := &acc.o
+	idx := make(map[string]int, len(o.Targets))
+	for i, t := range o.Targets {
+		idx[t.ID] = i
+		o.Packages += t.Packages
+	}
+	for _, k := range acc.order {
+		st := acc.per[k]
+		i, ok := idx[k[0]]
+		if !ok {
+			continue
+		}
+		t := &o.Targets[i]
+		t.Counts.add(st.sev, st.fixable)
+		o.Counts.add(st.sev, st.fixable)
+		if relevance.Noise(st.level) {
+			t.Noise++
+			o.Noise++
+			continue
+		}
+		t.Relevant.add(st.sev, st.fixable)
+		o.Relevant.add(st.sev, st.fixable)
+	}
+	return *o
 }
 
 // has indique si le couple (cible, faille) est un constat présent.

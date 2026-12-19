@@ -228,32 +228,44 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 		})
 	}
 	for _, t := range ov.Targets {
-		tt := Target{
-			ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
-			PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts),
-			Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform,
-		}
-		if t.CoolifyUUID != "" {
-			tt.Coolify = &Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
-		}
-		out.Targets = append(out.Targets, tt)
+		out.Targets = append(out.Targets, targetOf(t))
 	}
-	// Calculés sur tous les constats (et non les 5 000 premiers), une fois par instantané.
-	if out.New24h, _, err = st.Recent(ctx, now.Add(-24*time.Hour), 0); err != nil {
+	if err := addTrends(ctx, st, &out, now); err != nil {
 		return Summary{}, err
+	}
+	return out, nil
+}
+
+// targetOf décrit une cible de la vue d'ensemble.
+func targetOf(t store.TargetSummary) Target {
+	tt := Target{
+		ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
+		PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts),
+		Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform,
+	}
+	if t.CoolifyUUID != "" {
+		tt.Coolify = &Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
+	}
+	return tt
+}
+
+// addTrends ajoute les nouveautés (24 h, 7 j), les cinq cibles les plus à risque et le
+// journal des correctifs. Calculés sur tous les constats (et non les 5 000 premiers), une
+// fois par instantané.
+func addTrends(ctx context.Context, st *store.Store, out *Summary, now time.Time) error {
+	var err error
+	if out.New24h, _, err = st.Recent(ctx, now.Add(-24*time.Hour), 0); err != nil {
+		return err
 	}
 	if out.New7d, _, err = st.Recent(ctx, now.Add(-7*24*time.Hour), 0); err != nil {
-		return Summary{}, err
+		return err
 	}
 	risks, err := st.Risks(ctx)
 	if err != nil {
-		return Summary{}, err
+		return err
 	}
 	out.TopRisks = []Risk{}
-	for _, r := range risks {
-		if len(out.TopRisks) == 5 {
-			break
-		}
+	for _, r := range risks[:min(5, len(risks))] {
 		out.TopRisks = append(out.TopRisks, Risk{
 			TargetID: r.ID, Name: r.Name, Project: r.Project, Node: r.Node, Urgent: r.Urgent,
 			KEV: r.KEV, Total: r.Total, MaxPriority: r.Max, Exposed: r.Exposed,
@@ -262,12 +274,12 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	out.Patches = []Patch{}
 	patches, err := st.PatchLog(ctx, now.Add(-store.PatchKeep))
 	if err != nil {
-		return Summary{}, err
+		return err
 	}
 	for _, p := range patches {
 		out.Patches = append(out.Patches, Patch{At: p.At.UTC(), Kind: p.Kind, Subject: p.Subject, Summary: p.Summary, IDs: nonNil(p.IDs), Urgent: p.Urgent})
 	}
-	return out, nil
+	return nil
 }
 
 // FindingsOf convertit des constats au format de l'API.

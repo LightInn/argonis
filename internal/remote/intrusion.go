@@ -71,6 +71,31 @@ type IntrusionReport struct {
 	Signals []IntrusionSignal `json:"signals"`
 }
 
+// intrusionNode décrit une machine : son dernier passage et, tant que sa référence n'est
+// pas validée, ce qu'elle contient.
+func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode) (IntrusionNode, error) {
+	o := IntrusionNode{Node: n.Node, Baseline: n.Baseline, Validated: n.Validated, Pending: n.Pending}
+	if r := n.LastRun; r != nil {
+		o.LastRun = &IntrusionRun{
+			At: r.FinishedAt.UTC().Format(time.RFC3339), DurationMS: r.FinishedAt.Sub(r.StartedAt).Milliseconds(),
+			OK: r.OK, Incomplete: r.Incomplete, Files: r.Files, Bytes: r.Bytes, CPUms: r.CPUms, Message: r.Message,
+		}
+		o.Unreadable, o.Skipped = r.Unreadable, r.Skipped
+	}
+	if n.Validated {
+		return o, nil
+	}
+	pend, err := st.PendingBaseline(ctx, n.Node)
+	if err != nil {
+		return o, err
+	}
+	for _, e := range pend {
+		o.PendingEntries = append(o.PendingEntries, IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path})
+	}
+	o.PendingDigest = store.PendingDigest(pend)
+	return o, nil
+}
+
 // BuildIntrusion lit l'état des contrôles. node vide : toutes les machines ; closed : avec les signaux clos.
 func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bool) (IntrusionReport, error) {
 	out := IntrusionReport{Nodes: []IntrusionNode{}, Signals: []IntrusionSignal{}}
@@ -82,23 +107,9 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 		if node != "" && n.Node != node {
 			continue
 		}
-		o := IntrusionNode{Node: n.Node, Baseline: n.Baseline, Validated: n.Validated, Pending: n.Pending}
-		if r := n.LastRun; r != nil {
-			o.LastRun = &IntrusionRun{
-				At: r.FinishedAt.UTC().Format(time.RFC3339), DurationMS: r.FinishedAt.Sub(r.StartedAt).Milliseconds(),
-				OK: r.OK, Incomplete: r.Incomplete, Files: r.Files, Bytes: r.Bytes, CPUms: r.CPUms, Message: r.Message,
-			}
-			o.Unreadable, o.Skipped = r.Unreadable, r.Skipped
-		}
-		if !n.Validated {
-			pend, err := st.PendingBaseline(ctx, n.Node)
-			if err != nil {
-				return out, err
-			}
-			for _, e := range pend {
-				o.PendingEntries = append(o.PendingEntries, IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path})
-			}
-			o.PendingDigest = store.PendingDigest(pend)
+		o, err := intrusionNode(ctx, st, n)
+		if err != nil {
+			return out, err
 		}
 		out.Nodes = append(out.Nodes, o)
 	}

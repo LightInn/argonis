@@ -217,3 +217,9 @@ func clipCmd(s string) string {
 	}
 	return s
 }
+
+// Littéraux du paquet, nommés une fois.
+const (
+	ecoNpm  = "npm"  // écosystème npm
+	ecoPyPI = "PyPI" // écosystème PyPI
+)

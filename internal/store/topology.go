@@ -77,7 +77,7 @@ var roleHints = []struct {
 
 // GuessRole devine le rôle d'une cible d'après son type, son image et son nom.
 func GuessRole(kind, image, name string) string {
-	if kind == "host" || kind == "vm" {
+	if kind == KindHost || kind == "vm" {
 		return RoleInfra
 	}
 	s := strings.ToLower(image + " " + name)

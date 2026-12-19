@@ -3,6 +3,8 @@ package store
 import (
 	"slices"
 	"time"
+
+	"github.com/LightInn/argonis/internal/osv"
 )
 
 // ProjectRisk résume ce qui menace une cible, pour trouver la plus exposée.
@@ -49,9 +51,9 @@ func RiskRanking(fs []Finding) []ProjectRisk {
 			r.KEV++
 		}
 		switch f.Severity {
-		case "CRITICAL":
+		case osv.Critical:
 			r.Critical++
-		case "HIGH":
+		case osv.High:
 			r.High++
 		}
 		r.Exposed = r.Exposed || f.Exposed

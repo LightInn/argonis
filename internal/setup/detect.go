@@ -32,7 +32,7 @@ func Detect(ctx context.Context, root string) Detected {
 	if h, err := os.Hostname(); err == nil {
 		d.Hostname = config.SanitizeNodeName(h)
 	}
-	for _, f := range []string{"argonis.env", "collector.env", "web.env", "secondary.env"} {
+	for _, f := range []string{envFileMain, "collector.env", "web.env", "secondary.env"} {
 		for k, v := range ReadEnv(sys.path("/etc/argonis/" + f)) {
 			d.Current[k] = v
 		}

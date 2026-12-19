@@ -141,7 +141,7 @@ func (s *Store) OpenPRResultFor(ctx context.Context, repo, file, name string) (O
 // ReadyToMerge : une PR ouverte (ni brouillon ni conflit) dont le CI est vert : à fusionner maintenant.
 func (a Action) ReadyToMerge() bool {
 	return slices.ContainsFunc(a.Declared, func(d ActionDecl) bool {
-		return d.PR != nil && d.PR.State == "open" && d.PR.CI == "success"
+		return d.PR != nil && d.PR.State == prOpen && d.PR.CI == "success"
 	})
 }
 

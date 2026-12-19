@@ -58,7 +58,7 @@ func rewriteLine(line string, u Update) (string, bool) {
 	switch u.Kind {
 	case KindImage:
 		// « image: nginx:1.25 » ou « newTag: 1.25 » ; sans tag, on l'ajoute.
-		if u.Current == "latest" && !strings.Contains(line, u.Name+":") {
+		if u.Current == tagLatest && !strings.Contains(line, u.Name+":") {
 			if i := strings.Index(line, u.Name); i >= 0 {
 				j := i + len(u.Name)
 				return line[:j] + ":" + latest + line[j:], true

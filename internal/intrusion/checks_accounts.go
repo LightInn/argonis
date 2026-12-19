@@ -18,7 +18,7 @@ type account struct {
 
 // isService : compte système, qui ne devrait ni avoir de mot de passe ni ouvrir de session.
 func (a account) isService() bool {
-	return a.name != "root" && (a.uid < 1000 || a.uid == 65534)
+	return a.name != rootUser && (a.uid < 1000 || a.uid == 65534)
 }
 
 // expectedLogin : comptes système qui ouvrent une session ou reçoivent des clés par conception
@@ -68,7 +68,7 @@ func shellAllowsLogin(sh string) bool {
 // CheckAccounts : comptes anormaux (règles) et liste des comptes et groupes (état).
 // Le champ « mot de passe » de shadow n'est lu que pour savoir s'il est vide ou défini : il
 // n'est ni gardé, ni recopié.
-var CheckAccounts = Check{ID: "comptes", Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+var CheckAccounts = Check{ID: checkAccounts, Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
 	accs, err := readAccounts(ctx, e)
 	if err != nil {
 		return nil, err
@@ -89,10 +89,10 @@ var CheckAccounts = Check{ID: "comptes", Removal: true, Run: func(ctx context.Co
 	}
 	var out []Observation
 	rule := func(key string, sev Severity, title, detail string) {
-		out = append(out, Observation{Check: "comptes", Key: key, Kind: KindRule, Severity: sev, Title: title, Detail: detail})
+		out = append(out, Observation{Check: checkAccounts, Key: key, Kind: KindRule, Severity: sev, Title: title, Detail: detail})
 	}
 	for _, a := range accs {
-		if a.uid == 0 && a.name != "root" {
+		if a.uid == 0 && a.name != rootUser {
 			rule("uid0:"+a.name, SevCritical, "Compte "+a.name+" avec les droits de root (UID 0)", "Un compte autre que root a l'identifiant 0.")
 		}
 		if a.isService() && shellAllowsLogin(a.shell) {
@@ -106,7 +106,7 @@ var CheckAccounts = Check{ID: "comptes", Removal: true, Run: func(ctx context.Co
 			}
 		}
 		out = append(out, Observation{
-			Check: "comptes", Key: "user:" + a.name, Kind: KindState, Severity: SevHigh,
+			Check: checkAccounts, Key: "user:" + a.name, Kind: KindState, Severity: SevHigh,
 			Title:       "Compte " + a.name,
 			Detail:      fmt.Sprintf("uid %d, gid %d, dossier %s, shell %s", a.uid, a.gid, a.home, a.shell),
 			Fingerprint: fmt.Sprintf("%d:%d:%s:%s", a.uid, a.gid, a.home, a.shell),
@@ -125,7 +125,7 @@ var CheckAccounts = Check{ID: "comptes", Removal: true, Run: func(ctx context.Co
 		}
 		sort.Strings(members)
 		out = append(out, Observation{
-			Check: "comptes", Key: "group:" + f[0], Kind: KindState, Severity: SevMedium,
+			Check: checkAccounts, Key: "group:" + f[0], Kind: KindState, Severity: SevMedium,
 			Title: "Groupe " + f[0], Detail: "membres : " + strings.Join(members, ", "),
 			Fingerprint: f[2] + ":" + strings.Join(members, ","),
 		})

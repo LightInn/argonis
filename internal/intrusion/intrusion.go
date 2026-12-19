@@ -85,3 +85,13 @@ var (
 	// jamais « propre ».
 	ErrUnreadable = errors.New("contrôle impossible")
 )
+
+// Littéraux du paquet, nommés une fois.
+const (
+	checkAccounts  = "comptes"        // contrôle des comptes
+	checkSSHLogins = "connexions-ssh" // contrôle des connexions SSH
+	checkPreload   = "preload"        // contrôle de /etc/ld.so.preload
+	rootUser       = "root"           // le compte root
+	protoTCP       = "tcp"            // protocole des sockets écoutées
+	protoUDP       = "udp"            // protocole des sockets écoutées
+)

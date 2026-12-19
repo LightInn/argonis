@@ -82,7 +82,7 @@ func declaredIn(eco, loc string) bool {
 	switch eco {
 	case "Maven":
 		return b == "pom.xml" || strings.HasSuffix(b, ".gradle") || strings.HasSuffix(b, ".gradle.kts")
-	case "PyPI":
+	case ecoPyPI:
 		return strings.HasPrefix(b, "requirements") && strings.HasSuffix(b, ".txt")
 	}
 	return false
@@ -104,7 +104,7 @@ func IsOSEcosystem(eco string) bool {
 // projectRoot donne le dossier du projet auquel appartient un emplacement.
 func projectRoot(eco, loc string) string {
 	loc = strings.TrimPrefix(loc, "/")
-	if eco == "npm" {
+	if eco == ecoNpm {
 		if i := strings.Index(loc, "node_modules/"); i >= 0 {
 			return strings.TrimSuffix(loc[:i], "/")
 		}
@@ -117,13 +117,13 @@ func projectRoot(eco, loc string) string {
 func systemRoot(eco, root, loc string) bool {
 	loc = strings.TrimPrefix(loc, "/")
 	switch eco {
-	case "npm":
+	case ecoNpm:
 		for _, p := range []string{"usr/local/lib", "usr/lib", "opt/yarn", "usr/local/share/.config/yarn/global", "root/.npm", "usr/local/share/npm"} {
 			if root == p || strings.HasPrefix(loc, p+"/node_modules/") {
 				return true
 			}
 		}
-	case "PyPI":
+	case ecoPyPI:
 		return strings.HasPrefix(loc, "usr/lib/python") || strings.HasPrefix(loc, "usr/share/python")
 	case "RubyGems":
 		return strings.HasPrefix(loc, "usr/lib/ruby") || strings.HasPrefix(loc, "usr/share/rubygems")
@@ -133,7 +133,7 @@ func systemRoot(eco, root, loc string) bool {
 
 func normName(eco, n string) string {
 	switch eco {
-	case "PyPI":
+	case ecoPyPI:
 		return strings.NewReplacer("_", "-", ".", "-").Replace(strings.ToLower(n))
 	case "Packagist", "NuGet":
 		return strings.ToLower(n)
@@ -173,7 +173,7 @@ func loadProject(eco, root, loc string, open opener) *project {
 	}
 	base := path.Base(strings.TrimPrefix(loc, "/"))
 	switch eco {
-	case "npm":
+	case ecoNpm:
 		var m struct {
 			Dependencies, DevDependencies, OptionalDependencies, PeerDependencies map[string]any
 		}
@@ -195,7 +195,7 @@ func loadProject(eco, root, loc string, open opener) *project {
 			graph = pnpmLockGraph(b)
 		}
 		pr.via = viaFrom(graph, pr.direct)
-	case "PyPI":
+	case ecoPyPI:
 		if b := readFile(open, join(root, "pyproject.toml")); b != nil {
 			add(pyprojectNames(b)...)
 		}

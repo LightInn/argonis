@@ -23,7 +23,7 @@ func ImageSource(node, imageID string) string { return "image:" + node + ":" + i
 
 // TargetID nomme une cible de façon stable d'un déploiement à l'autre.
 func TargetID(node, kind, name string) string {
-	if kind == "host" {
+	if kind == store.KindHost {
 		return node + "/host"
 	}
 	return node + "/container:" + StableName(name)
@@ -88,16 +88,16 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	}
 	var targets []store.Target
 	if !r.NoHost {
-		targets = append(targets, store.Target{ID: TargetID(node, "host", ""), Kind: "host", Name: hostName, Source: HostSource(node), State: "running", Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired})
+		targets = append(targets, store.Target{ID: TargetID(node, store.KindHost, ""), Kind: store.KindHost, Name: hostName, Source: HostSource(node), State: "running", Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired})
 	}
 	scope := ""
 	if !r.DockerOK {
-		scope = "host" // liste des conteneurs indisponible : on garde les cibles connues
+		scope = store.KindHost // liste des conteneurs indisponible : on garde les cibles connues
 	}
 	for _, c := range r.Containers {
 		t := store.Target{
-			ID:          TargetID(node, "container", c.Name),
-			Kind:        "container",
+			ID:          TargetID(node, store.KindContainer, c.Name),
+			Kind:        store.KindContainer,
 			Name:        c.Name,
 			Image:       c.Image,
 			Source:      ImageSource(node, c.ImageID),

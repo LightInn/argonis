@@ -49,7 +49,7 @@ var CheckPorts = Check{ID: "ports", Removal: false, Run: func(ctx context.Contex
 	seen := map[string]bool{}
 	found := 0
 	for _, f := range []struct{ file, proto, state string }{
-		{"tcp", "tcp", "0A"}, {"tcp6", "tcp", "0A"}, {"udp", "udp", "07"}, {"udp6", "udp", "07"},
+		{protoTCP, protoTCP, "0A"}, {"tcp6", protoTCP, "0A"}, {protoUDP, protoUDP, "07"}, {"udp6", protoUDP, "07"},
 	} {
 		b, err := e.Read(ctx, "/proc/net/"+f.file)
 		if skippable(err) {
@@ -74,7 +74,7 @@ var CheckPorts = Check{ID: "ports", Removal: false, Run: func(ctx context.Contex
 			}
 			// Bruit : les ports éphémères de la boucle locale (CRI de containerd…) et l'UDP éphémère
 			// changent chaque jour. Un port TCP ouvert à tout le réseau reste toujours suivi.
-			if port >= 32768 && (f.proto == "udp" || host == "127.0.0.1" || host == "::1") {
+			if port >= 32768 && (f.proto == protoUDP || host == "127.0.0.1" || host == "::1") {
 				continue
 			}
 			addr := hostPort(host, port)
@@ -100,7 +100,7 @@ var sshAccepted = regexp.MustCompile(`Accepted (\S+) for (\S+) from (\S+) port \
 // CheckSSHLogins suit qui se connecte en SSH et d'où (fin du journal d'authentification), et
 // signale un accès root par mot de passe. Un journal absent ou trop gros rend le contrôle
 // impossible : il n'est jamais lu en entier.
-var CheckSSHLogins = Check{ID: "connexions-ssh", Removal: false, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+var CheckSSHLogins = Check{ID: checkSSHLogins, Removal: false, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
 	b, err := e.Tail(ctx, "/var/log/auth.log")
 	switch {
 	case errors.Is(err, ErrNotExist):
@@ -121,14 +121,14 @@ var CheckSSHLogins = Check{ID: "connexions-ssh", Removal: false, Run: func(ctx c
 		if key := "ssh:" + acct + "@" + ip; !seen[key] {
 			seen[key] = true
 			out = append(out, Observation{
-				Check: "connexions-ssh", Key: key, Kind: KindState, Severity: SevMedium,
+				Check: checkSSHLogins, Key: key, Kind: KindState, Severity: SevMedium,
 				Title: "Connexion SSH de " + acct + " depuis " + ip, Detail: "dernières connexions du journal, méthode " + method, Fingerprint: key,
 			})
 		}
-		if key := "sshroot:" + ip; acct == "root" && (method == "password" || strings.HasPrefix(method, "keyboard-interactive")) && !seen[key] {
+		if key := "sshroot:" + ip; acct == rootUser && (method == "password" || strings.HasPrefix(method, "keyboard-interactive")) && !seen[key] {
 			seen[key] = true
 			out = append(out, Observation{
-				Check: "connexions-ssh", Key: key, Kind: KindRule, Severity: SevHigh,
+				Check: checkSSHLogins, Key: key, Kind: KindRule, Severity: SevHigh,
 				Title: "Connexion de root par mot de passe depuis " + ip, Detail: "méthode " + method,
 			})
 		}

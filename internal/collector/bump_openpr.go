@@ -46,7 +46,7 @@ func openPRBranch(req store.OpenPRRequest) string {
 }
 
 func fail(format string, a ...any) store.OpenPRResult {
-	return store.OpenPRResult{State: "error", Message: fmt.Sprintf(format, a...), At: nowUTC()}
+	return store.OpenPRResult{State: stateError, Message: fmt.Sprintf(format, a...), At: nowUTC()}
 }
 
 // OpenPR ouvre une PR qui monte une seule ligne de version : branche « argonis/… » créée depuis la branche

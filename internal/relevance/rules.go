@@ -15,19 +15,45 @@ func isKernel(pkg string) bool {
 // Debian/Ubuntu/Alpine) qu'une application n'invoque normalement pas. Les
 // bibliothèques liées par les programmes (openssl, zlib, glibc, libxml2…) n'y
 // figurent volontairement pas : une application peut les charger.
-var systemTools = map[string]string{
-	"perl": "interpréteur requis par dpkg/apt", "tar": "archivage", "cpio": "archivage", "patch": "outil de patch",
-	"gzip": "compression", "bzip2": "compression", "xz-utils": "compression", "unzip": "archivage", "zip": "archivage",
-	"findutils": "utilitaires", "diffutils": "utilitaires", "coreutils": "utilitaires", "grep": "utilitaires", "sed": "utilitaires",
-	"gawk": "utilitaires", "less": "pager", "procps": "utilitaires", "util-linux": "utilitaires système", "shadow": "gestion des comptes",
-	"pam": "authentification locale", "sudo": "élévation de droits", "login": "connexion locale", "e2fsprogs": "systèmes de fichiers",
-	"mount": "montage", "systemd": "init", "udev": "gestion des périphériques", "dbus": "bus local", "sysvinit": "init", "ncurses": "terminal",
-	"gnupg2": "signature de paquets", "gnupg": "signature de paquets", "gpgv": "signature de paquets", "apt": "gestionnaire de paquets",
-	"dpkg": "gestionnaire de paquets", "apk-tools": "gestionnaire de paquets", "git": "client git", "binutils": "chaîne de compilation",
-	"make-dfsg": "chaîne de compilation", "make": "chaîne de compilation", "build-essential": "chaîne de compilation", "debianutils": "utilitaires",
-	"bash": "shell", "dash": "shell", "busybox": "utilitaires", "iptables": "pare-feu", "nano": "éditeur", "vim": "éditeur",
-	"man-db": "documentation", "groff": "documentation", "texinfo": "documentation", "tzdata": "données", "mawk": "utilitaires",
-	"sensible-utils": "utilitaires", "init-system-helpers": "init", "ucf": "utilitaires", "ca-certificates": "certificats", "lsb": "utilitaires",
+var systemTools = byPackage(map[string][]string{
+	"interpréteur requis par dpkg/apt": {"perl"},
+	"archivage":                        {"tar", "cpio", "unzip", "zip"},
+	"outil de patch":                   {"patch"},
+	"compression":                      {"gzip", "bzip2", "xz-utils"},
+	"utilitaires":                      {"findutils", "diffutils", "coreutils", "grep", "sed", "gawk", "procps", "debianutils", "busybox", "mawk", "sensible-utils", "ucf", "lsb"},
+	"pager":                            {"less"},
+	"utilitaires système":              {"util-linux"},
+	"gestion des comptes":              {"shadow"},
+	"authentification locale":          {"pam"},
+	"élévation de droits":              {"sudo"},
+	"connexion locale":                 {"login"},
+	"systèmes de fichiers":             {"e2fsprogs"},
+	"montage":                          {"mount"},
+	"init":                             {"systemd", "sysvinit", "init-system-helpers"},
+	"gestion des périphériques":        {"udev"},
+	"bus local":                        {"dbus"},
+	"terminal":                         {"ncurses"},
+	"signature de paquets":             {"gnupg2", "gnupg", "gpgv"},
+	"gestionnaire de paquets":          {"apt", "dpkg", "apk-tools"},
+	"client git":                       {"git"},
+	useToolchain:                       {"binutils", "make-dfsg", "make", "build-essential"},
+	"shell":                            {"bash", "dash"},
+	"pare-feu":                         {"iptables"},
+	"éditeur":                          {"nano", "vim"},
+	"documentation":                    {"man-db", "groff", "texinfo"},
+	"données":                          {"tzdata"},
+	"certificats":                      {"ca-certificates"},
+})
+
+// byPackage inverse une liste « usage → paquets » en « paquet → usage ».
+func byPackage(groups map[string][]string) map[string]string {
+	out := map[string]string{}
+	for use, pkgs := range groups {
+		for _, p := range pkgs {
+			out[p] = use
+		}
+	}
+	return out
 }
 
 func systemTool(pkg string) (string, bool) {
@@ -36,7 +62,7 @@ func systemTool(pkg string) (string, bool) {
 		return why, true
 	}
 	if strings.HasPrefix(p, "gcc") || strings.HasPrefix(p, "g++") || strings.HasPrefix(p, "binutils") {
-		return "chaîne de compilation", true
+		return useToolchain, true
 	}
 	return "", false
 }
@@ -64,7 +90,7 @@ var minorFeatures = map[string][]featureRule{
 		{"nscd", `\bnscd\b`},
 		{"une variable d'environnement du chargeur (exploitation locale)", `(glibc_tunables|ld_library_path|ld\.so)`},
 	},
-	"python3": {
+	pkgPython: {
 		{"un module peu utilisé de la bibliothèque standard (IDLE, tkinter, ftplib, telnetlib, imaplib…)", `\b(idle|tkinter|turtle|ftplib|telnetlib|nntplib|poplib|imaplib|ensurepip|distutils|http\.server|wsgiref|xmlrpc)\b`},
 	},
 	"libxml2": {
@@ -110,7 +136,7 @@ func minorFeature(pkg, text string) (string, bool) {
 	for _, r := range featureRes[name] {
 		if m := r.re.FindString(text); m != "" {
 			// « HTTP » ou « TLS » dans le texte : la faille touche le cœur de la bibliothèque.
-			if coreRe.MatchString(stripFeature(text, m)) && name != "python3" {
+			if coreRe.MatchString(stripFeature(text, m)) && name != pkgPython {
 				return "", false
 			}
 			return r.label, true
@@ -122,7 +148,7 @@ func minorFeature(pkg, text string) (string, bool) {
 func featureName(pkg string) string {
 	name := strings.ToLower(pkg)
 	if i := strings.IndexAny(name, "0123456789"); i > 0 && name[:i] == "python" {
-		name = "python3"
+		name = pkgPython
 	}
 	return name
 }
@@ -177,3 +203,9 @@ func toolingLocation(locs []string) (string, bool) {
 	}
 	return label, true
 }
+
+// Littéraux du paquet, nommés une fois.
+const (
+	useToolchain = "chaîne de compilation" // outils de construction, absents à l'exécution
+	pkgPython    = "python3"               // paquet source de Python
+)

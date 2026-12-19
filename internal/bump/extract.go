@@ -176,7 +176,7 @@ func extractYAML(b []byte) yamlResult {
 						return
 					}
 					cur := strings.TrimSpace(t.Value)
-					if cur == "" || cur == "latest" || strings.ContainsAny(cur, "${}") {
+					if cur == "" || cur == tagLatest || strings.ContainsAny(cur, "${}") {
 						return
 					}
 					if reg := scalar(mapGet(v, "registry")); reg != "" {
@@ -283,7 +283,7 @@ func splitImage(ref string) (name, tag string, ok bool) {
 	slash := strings.LastIndex(ref, "/")
 	colon := strings.LastIndex(ref, ":")
 	if colon <= slash {
-		return ref, "latest", true // sans tag : équivaut à latest
+		return ref, tagLatest, true // sans tag : équivaut à latest
 	}
 	return ref[:colon], ref[colon+1:], true
 }
@@ -312,22 +312,22 @@ func extractTerraform(b []byte) []Dep {
 		}
 		switch {
 		case tfModule.MatchString(ln):
-			mode, provDepth = "module", depth+1
+			mode, provDepth = blockModule, depth+1
 			flush()
 		case tfReqProv.MatchString(ln):
-			mode, provDepth = "providers", depth+1
-		case mode == "providers" && depth == provDepth && tfProvDef.MatchString(ln):
-			mode, provDepth = "provider", depth+1
+			mode, provDepth = blockProviders, depth+1
+		case mode == blockProviders && depth == provDepth && tfProvDef.MatchString(ln):
+			mode, provDepth = blockProvider, depth+1
 			flush()
 		}
 		switch mode {
-		case "module", "provider":
+		case blockModule, blockProvider:
 			if m := tfSource.FindStringSubmatch(ln); m != nil {
 				curSrc, srcLine = m[1], i+1
 			}
 			if m := tfVersion.FindStringSubmatch(ln); m != nil && curSrc != "" {
 				kind := KindProvider
-				if mode == "module" {
+				if mode == blockModule {
 					kind = KindModule
 				}
 				if isRegistrySource(curSrc, kind) && isExact(m[2]) {
@@ -336,14 +336,14 @@ func extractTerraform(b []byte) []Dep {
 			}
 		}
 		depth += strings.Count(ln, "{") - strings.Count(ln, "}")
-		if (mode == "module" || mode == "provider") && depth < provDepth {
-			if mode == "provider" {
-				mode, provDepth = "providers", provDepth-1
+		if (mode == blockModule || mode == blockProvider) && depth < provDepth {
+			if mode == blockProvider {
+				mode, provDepth = blockProviders, provDepth-1
 			} else {
 				mode, provDepth = "", -1
 			}
 			flush()
-		} else if mode == "providers" && depth < provDepth {
+		} else if mode == blockProviders && depth < provDepth {
 			mode, provDepth = "", -1
 		}
 	}
@@ -419,3 +419,11 @@ func extractAnsible(b []byte) []Dep {
 	}
 	return deps
 }
+
+// Littéraux du paquet, nommés une fois.
+const (
+	tagLatest      = "latest"    // tag flottant : aucune version précise
+	blockModule    = "module"    // bloc module de Terraform
+	blockProvider  = "provider"  // bloc provider de Terraform
+	blockProviders = "providers" // bloc required_providers, et catégorie du registre Terraform
+)

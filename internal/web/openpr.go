@@ -40,12 +40,12 @@ func (s *Server) openPR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ok, why := settings.OpenPRStatus(cur); !ok {
-		s.renderOpenPR(w, openPRView{State: "error", Message: "Impossible : " + why + "."})
+		s.renderOpenPR(w, openPRView{State: stateError, Message: "Impossible : " + why + "."})
 		return
 	}
 	req, err := s.Store.RequestOpenPR(r.Context(), r.FormValue("action"), r.FormValue("repo"), r.FormValue("file"))
 	if err != nil {
-		s.renderOpenPR(w, openPRView{State: "error", Message: err.Error()})
+		s.renderOpenPR(w, openPRView{State: stateError, Message: err.Error()})
 		return
 	}
 	s.renderOpenPR(w, openPRView{State: "pending", StatusURL: statusURL(req.Repo, req.File, req.Name)})
@@ -61,7 +61,7 @@ func (s *Server) openPRStatus(w http.ResponseWriter, r *http.Request) {
 	repo, file, name := q.Get("repo"), q.Get("file"), q.Get("name")
 	res, ok := s.Store.OpenPRResultFor(r.Context(), repo, file, name)
 	if !ok {
-		s.renderOpenPR(w, openPRView{State: "error", Message: "aucune demande en cours pour cette ligne"})
+		s.renderOpenPR(w, openPRView{State: stateError, Message: "aucune demande en cours pour cette ligne"})
 		return
 	}
 	v := openPRView{State: res.State, URL: res.URL, Number: res.Number, Existing: res.Existing, Message: res.Message}
@@ -69,7 +69,7 @@ func (s *Server) openPRStatus(w http.ResponseWriter, r *http.Request) {
 		v.StatusURL = statusURL(repo, file, name)
 		// Une demande restée sans réponse plus de 2 minutes : le collecteur ne tourne sans doute pas.
 		if !res.At.IsZero() && time.Since(res.At) > 2*time.Minute {
-			v = openPRView{State: "error", Message: "le collecteur n'a pas répondu : est-il démarré ?"}
+			v = openPRView{State: stateError, Message: "le collecteur n'a pas répondu : est-il démarré ?"}
 		}
 	}
 	s.renderOpenPR(w, v)

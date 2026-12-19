@@ -121,7 +121,7 @@ type FileStamp struct {
 	ModTime     time.Time
 }
 
-var intrusionStatuses = map[string]bool{"open": true, "in_progress": true, "accepted": true, "false_positive": true}
+var intrusionStatuses = map[string]bool{StatusOpen: true, "in_progress": true, "accepted": true, "false_positive": true}
 
 func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
@@ -175,7 +175,7 @@ func (s *Store) RecordIntrusion(ctx context.Context, node string, ran map[string
 // upsertSignal ouvre le signal, le rouvre s'il était clos, ou le rafraîchit. fresh : nouveau ou rouvert.
 func upsertSignal(ctx context.Context, tx *sql.Tx, node, check, key, change, sev, title, detail, fp, path, now string) (IntrusionSignal, bool, error) {
 	sig := IntrusionSignal{
-		Node: node, Check: check, Key: key, Change: change, Severity: sev, Title: title, Detail: detail, Status: "open",
+		Node: node, Check: check, Key: key, Change: change, Severity: sev, Title: title, Detail: detail, Status: StatusOpen,
 		FirstSeen: parseTS(now), LastSeen: parseTS(now),
 	}
 	var id int64

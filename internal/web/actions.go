@@ -54,7 +54,7 @@ func mapScene(targets []store.TargetSummary, actions []store.Action) string {
 		case name != "":
 		case t.CoolifyProject != "":
 			name = t.CoolifyProject
-		case t.Kind == "host":
+		case t.Kind == store.KindHost:
 			name = t.Node
 		case t.Platform:
 			name = "Coolify"

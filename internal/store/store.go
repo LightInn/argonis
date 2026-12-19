@@ -729,3 +729,29 @@ func parseDeploy(s string) *report.Deploy {
 	}
 	return &d
 }
+
+// Types de cible.
+const (
+	KindHost      = "host"      // la machine elle-même
+	KindContainer = "container" // un conteneur ou un pod
+)
+
+// Littéraux du paquet, nommés une fois.
+const (
+	floatingTag = "latest" // tag flottant, qui ne désigne aucune version
+	prOpen      = "open"   // PR ouverte
+	prMerged    = "merged" // PR fusionnée
+	goStdlib    = "stdlib" // bibliothèque standard de Go
+)
+
+// Écosystèmes (noms d'OSV).
+const (
+	ecoNpm       = "npm"
+	ecoPyPI      = "PyPI"
+	ecoGo        = "Go"
+	ecoMaven     = "Maven"
+	ecoCrates    = "crates.io"
+	ecoRubyGems  = "RubyGems"
+	ecoPackagist = "Packagist"
+	ecoNuGet     = "NuGet"
+)

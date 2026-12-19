@@ -47,7 +47,7 @@ func (f Finding) Stage() string {
 	switch {
 	case f.Fixed == "":
 		return StageExposed
-	case f.Kind == "container" && f.Origin == OriginUsed:
+	case f.Kind == KindContainer && f.Origin == OriginUsed:
 		// Image utilisée telle quelle : le correctif existe, mais c'est à l'éditeur de
 		// l'image de le livrer (ou à vous de reconstruire par-dessus).
 		return StageUpstream
@@ -108,7 +108,7 @@ func (f Finding) Remedies(details string) []Remedy {
 	case StageAvailable:
 		up.Possible = true
 		up.Detail = "Passer " + f.Package + " de " + f.Version + " à " + f.Fixed + " ou plus, puis redéployer."
-		if f.Ecosystem != "" && f.Kind == "container" {
+		if f.Ecosystem != "" && f.Kind == KindContainer {
 			up.Detail += " Le paquet vient de l'image : reconstruire l'image avec une base à jour suffit souvent."
 		}
 	case StageUpstream:

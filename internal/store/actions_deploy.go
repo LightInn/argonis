@@ -84,7 +84,7 @@ func imageSteps(a *Action) ([]string, string) {
 		steps = append(steps, "Argonis n'a pas pu vérifier si une version plus récente existe pour le chart "+a.Package+" (vous avez "+verOr(a.From)+") : regarder les versions publiées par son dépôt avant de monter. Une nouvelle version apporte les images à jour de l'éditeur.")
 	case a.To != "":
 		steps = append(steps, fmt.Sprintf("Une version plus récente existe : %s (vous avez %s).", a.To, orLatest(a.From)))
-	case a.From == "" || a.From == "latest":
+	case a.From == "" || a.From == floatingTag:
 		steps = append(steps, "Le tag suit la dernière version : il suffit de retélécharger l'image.")
 	default:
 		steps = append(steps, "Argonis n'a pas pu vérifier s'il existe une version plus récente de l'image (vous avez "+a.From+") : regarder les versions publiées avant de monter.")
@@ -181,7 +181,7 @@ func declSteps(a *Action) []string {
 func prSteps(a *Action, d ActionDecl) []string {
 	pr := d.PR
 	name := cmpStr(d.Name, "version")
-	if pr.State == "merged" {
+	if pr.State == prMerged {
 		return []string{fmt.Sprintf("PR #%d fusionnée, en attente du déploiement par %s (%s %s → %s).", pr.Number, deployerName(a), name, d.Current, pr.To)}
 	}
 	out := []string{fmt.Sprintf("Fusionner la PR #%d : %s %s → %s (%#q ligne %d).", pr.Number, name, d.Current, pr.To, d.File, d.Line)}
@@ -205,7 +205,7 @@ func prSteps(a *Action, d ActionDecl) []string {
 	if len(d.PRs) > 1 {
 		var others []string
 		for _, p := range d.PRs {
-			if p.Number != pr.Number && p.State != "merged" {
+			if p.Number != pr.Number && p.State != prMerged {
 				others = append(others, fmt.Sprintf("#%d (→ %s)", p.Number, p.To))
 			}
 		}
@@ -230,7 +230,7 @@ func deployerName(a *Action) string {
 
 // prPending : une PR attend d'être fusionnée (ou corrigée) : la commande n'a pas de sens avant.
 func prPending(a *Action) bool {
-	return slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.PR != nil && d.PR.State != "merged" })
+	return slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.PR != nil && d.PR.State != prMerged })
 }
 
 // redeploySteps : après reconstruction ou mise à jour d'une dépendance, publier puis

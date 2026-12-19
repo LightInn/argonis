@@ -22,7 +22,7 @@ const (
 // AutoOrigin devine l'origine d'une cible : l'hôte, les conteneurs construits depuis
 // un dépôt git (Coolify) et ceux que vous avez désignés (own) sont à vous, tout le reste est utilisé tel quel.
 func AutoOrigin(kind, coolifyGit string, own bool) string {
-	if kind == "host" || own || strings.TrimSpace(coolifyGit) != "" {
+	if kind == KindHost || own || strings.TrimSpace(coolifyGit) != "" {
 		return OriginOwn
 	}
 	return OriginUsed

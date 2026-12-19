@@ -89,7 +89,7 @@ func (c *Checker) Verify(ctx context.Context, d Dep) (u *Update, upToDate bool, 
 	case KindHelm:
 		versions, source, err = c.helmVersions(ctx, d)
 	case KindProvider:
-		versions, source, err = c.terraformVersions(ctx, "providers", providerPath(d.Name), "versions")
+		versions, source, err = c.terraformVersions(ctx, blockProviders, providerPath(d.Name), "versions")
 	case KindModule:
 		versions, source, err = c.terraformVersions(ctx, "modules", d.Name, "versions")
 	case KindCollection:
@@ -291,7 +291,7 @@ func (c *Checker) terraformVersions(ctx context.Context, kind, path, last string
 		return nil, "", err
 	}
 	var vs []string
-	if kind == "providers" {
+	if kind == blockProviders {
 		var r struct {
 			Versions []struct {
 				Version string `json:"version"`

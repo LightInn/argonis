@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
 )
@@ -20,13 +21,13 @@ func (c Counts) Total() int { return c.Critical + c.High + c.Medium + c.Low + c.
 
 func (c *Counts) add(sev string, fixable bool) {
 	switch sev {
-	case "CRITICAL":
+	case osv.Critical:
 		c.Critical++
-	case "HIGH":
+	case osv.High:
 		c.High++
-	case "MEDIUM":
+	case osv.Medium:
 		c.Medium++
-	case "LOW":
+	case osv.Low:
 		c.Low++
 	default:
 		c.Unknown++

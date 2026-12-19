@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/relevance"
 )
 
@@ -343,8 +344,8 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 			crit = CriticalityNormal
 		}
 		exposed := t.exposedFlag
-		stopped := t.Kind == "container" && relevance.Stopped(t.State)
-		kernel := t.Kind == "host" && len(t.kernelPkgs) > 0
+		stopped := t.Kind == KindContainer && relevance.Stopped(t.State)
+		kernel := t.Kind == KindHost && len(t.kernelPkgs) > 0
 		role := set.role
 		if role == "" {
 			role = GuessRole(t.Kind, t.Image, t.Name)
@@ -375,7 +376,7 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 					f.Status, f.Note, f.Until = tr.status, tr.note, tr.until
 				}
 				f.Priority = priority(f.Score, f.Severity, f.KEV, f.EPSS, f.Exposed, f.Criticality)
-				ak := assessKey{a, v, t.Kind == "container", f.Origin == OriginUsed, f.Exposed, stopped, kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version)}
+				ak := assessKey{a, v, t.Kind == KindContainer, f.Origin == OriginUsed, f.Exposed, stopped, kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version)}
 				res, ok := assessed[ak]
 				if !ok {
 					res = relevance.Assess(relevance.Input{
@@ -540,13 +541,13 @@ func priority(score float64, severity string, kev bool, epss float64, exposed bo
 	base := score
 	if base <= 0 {
 		switch severity {
-		case "CRITICAL":
+		case osv.Critical:
 			base = 9.5
-		case "HIGH":
+		case osv.High:
 			base = 7.5
-		case "MEDIUM":
+		case osv.Medium:
 			base = 5
-		case "LOW":
+		case osv.Low:
 			base = 2.5
 		default:
 			base = 4

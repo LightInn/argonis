@@ -195,8 +195,8 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, "projets", "layout", projetsData{
-		Tab: "projets", Version: s.Version, Overview: ov, Groups: groupTargets(ov.Targets), Now: time.Now(),
+	s.renderCached(w, r, key, pageProjets, "layout", projetsData{
+		Tab: pageProjets, Version: s.Version, Overview: ov, Groups: groupTargets(ov.Targets), Now: time.Now(),
 		Map: mapScene(ov.Targets, plan.Actions), Ring: ringScene(ov.Relevant, "pertinentes", 148),
 	})
 }
@@ -240,7 +240,7 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := faillesData{Tab: "failles", Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Findings: fs, More: more, Now: time.Now()}
+	d := faillesData{Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Findings: fs, More: more, Now: time.Now()}
 	all, err := s.relevantFindings(r)
 	if err != nil {
 		s.fail(w, err)
@@ -248,7 +248,7 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Waffle, d.Families, d.Per = waffleOf(all, 480)
 	d.Fused = fusedScene(ov.Relevant, 0, false)
-	s.renderCached(w, r, key, "failles", "layout", d)
+	s.renderCached(w, r, key, pageFailles, "layout", d)
 }
 
 // settingsPanelGet rafraîchit un panneau (suivi d'un message d'essai en attente).
@@ -273,7 +273,7 @@ func (s *Server) veille(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	d := veilleData{Tab: "veille", Version: s.Version, Now: time.Now()}
+	d := veilleData{Tab: pageVeille, Version: s.Version, Now: time.Now()}
 	var err error
 	if d.Feeds, err = s.Store.Feeds(ctx); err != nil {
 		s.fail(w, err)
@@ -297,5 +297,5 @@ func (s *Server) veille(w http.ResponseWriter, r *http.Request) {
 			d.NoCVE = append(d.NoCVE, f)
 		}
 	}
-	s.renderCached(w, r, key, "veille", "layout", d)
+	s.renderCached(w, r, key, pageVeille, "layout", d)
 }

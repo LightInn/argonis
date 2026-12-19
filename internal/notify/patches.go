@@ -170,7 +170,7 @@ func watchVersions(ctx context.Context, st *store.Store, n *Notifier, alert bool
 	done := map[string]bool{}
 	for _, b := range bumps {
 		// Seuls comptent les composants qui tournent : images et charts, versions épinglées.
-		if (b.Kind != "image" && b.Kind != "helm") || b.Floating || b.Latest == "" {
+		if (b.Kind != "image" && b.Kind != kindHelm) || b.Floating || b.Latest == "" {
 			continue
 		}
 		k := b.ID + "→" + b.Latest
@@ -184,11 +184,11 @@ func watchVersions(ctx context.Context, st *store.Store, n *Notifier, alert bool
 		}
 		done[g] = true
 		what := "image"
-		if b.Kind == "helm" {
+		if b.Kind == kindHelm {
 			what = "chart"
 		}
 		sum := fmt.Sprintf("Nouvelle version de l'%s %s : %s → %s", what, b.Name, b.Current, b.Latest)
-		if b.Kind == "helm" {
+		if b.Kind == kindHelm {
 			sum = fmt.Sprintf("Nouvelle version du chart %s : %s → %s", b.Name, b.Current, b.Latest)
 		}
 		if b.Owner != "" {
@@ -210,3 +210,6 @@ func watchVersions(ctx context.Context, st *store.Store, n *Notifier, alert bool
 	}
 	return events, seen, nil
 }
+
+// kindHelm : mise à jour d'un chart Helm (store.Bump.Kind)
+const kindHelm = "helm"

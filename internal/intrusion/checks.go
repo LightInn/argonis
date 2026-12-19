@@ -161,7 +161,7 @@ var CheckStartup = Check{ID: "demarrage", Removal: true, Run: func(ctx context.C
 }}
 
 // CheckPreload : /etc/ld.so.preload doit être vide ou absent (technique classique de rootkit).
-var CheckPreload = Check{ID: "preload", Removal: false, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+var CheckPreload = Check{ID: checkPreload, Removal: false, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
 	b, err := e.Read(ctx, "/etc/ld.so.preload")
 	if skippable(err) {
 		return nil, nil
@@ -172,7 +172,7 @@ var CheckPreload = Check{ID: "preload", Removal: false, Run: func(ctx context.Co
 	for _, l := range strings.Split(string(b), "\n") {
 		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
 			return []Observation{{
-				Check: "preload", Key: "preload", Kind: KindRule, Severity: SevCritical,
+				Check: checkPreload, Key: checkPreload, Kind: KindRule, Severity: SevCritical,
 				Title:  "/etc/ld.so.preload n'est pas vide",
 				Detail: "Une bibliothèque est injectée dans tous les programmes lancés sur la machine.",
 			}}, nil

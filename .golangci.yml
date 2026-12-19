@@ -75,6 +75,10 @@ linters:
     goconst:
       min-len: 3
       min-occurrences: 3
+      # Clés de JSON, d'en-têtes HTTP (HTMX, ntfy) et de paramètres d'URL : le littéral est
+      # le contrat d'échange, une constante le cacherait.
+      ignore-string-values:
+        - "^(true|kind|status|requested|limit|Click|Title|Tags|Priority)$"
     errcheck:
       # Les assertions de type sont vérifiées par forcetypeassert.
       check-type-assertions: false

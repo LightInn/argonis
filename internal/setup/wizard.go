@@ -80,7 +80,7 @@ func (w Wizard) choose(ctx context.Context, title, desc string, value *string, o
 var recap = map[string]string{ //nolint:gosec // G101 : libellés de questions, aucun secret
 	"Quel rôle pour cette machine ?":                    "Rôle",
 	"Nom de cette machine dans le dashboard":            "Nom",
-	"Relier Argonis à Coolify ?":                        "Coolify",
+	"Relier Argonis à Coolify ?":                        labelCoolify,
 	"Adresse de Coolify":                                "Adresse de Coolify",
 	"Jeton d'API Coolify":                               "Jeton Coolify",
 	"Accès au dashboard":                                "Dashboard",
@@ -91,7 +91,7 @@ var recap = map[string]string{ //nolint:gosec // G101 : libellés de questions, 
 	"Adresse (IP ou nom de domaine)":                    "Adresse",
 	"Jeton d'ajout":                                     "Jeton d'ajout",
 	"Adresse du principal":                              "Principal",
-	"Coolify":                                           "Coolify",
+	labelCoolify:                                        labelCoolify,
 }
 
 // done garde à l'écran la réponse donnée, l'assistant effaçant chaque question.
@@ -121,14 +121,14 @@ func (w Wizard) input(ctx context.Context, in *huh.Input, title string, value *s
 }
 
 func (w Wizard) yesNo(ctx context.Context, title, desc string, value *bool, yes, no string) error {
-	v := "non"
+	v := answerNo
 	if *value {
-		v = "oui"
+		v = answerYes
 	}
-	if err := w.choose(ctx, title, desc, &v, huh.NewOption(yes, "oui"), huh.NewOption(no, "non")); err != nil {
+	if err := w.choose(ctx, title, desc, &v, huh.NewOption(yes, answerYes), huh.NewOption(no, answerNo)); err != nil {
 		return err
 	}
-	*value = v == "oui"
+	*value = v == answerYes
 	return nil
 }
 
@@ -142,9 +142,9 @@ func (w Wizard) Ask(ctx context.Context, p *Plan) error {
 		if w.D.Existing == Secondary {
 			role = "secondaire"
 		}
-		action := "keep"
+		action := choiceKeep
 		if err := w.choose(ctx, "Argonis est déjà installé ici ("+role+").", "Que voulez-vous faire ?", &action,
-			huh.NewOption("Mettre à jour, en gardant la configuration", "keep"),
+			huh.NewOption("Mettre à jour, en gardant la configuration", choiceKeep),
 			huh.NewOption("Reconfigurer (l'ancienne configuration est gardée en .bak)", "reconfigure"),
 			huh.NewOption("Quitter", "quit")); err != nil {
 			return err
@@ -152,7 +152,7 @@ func (w Wizard) Ask(ctx context.Context, p *Plan) error {
 		switch action {
 		case "quit":
 			return ErrAborted
-		case "keep":
+		case choiceKeep:
 			p.Role, p.Keep = w.D.Existing, true
 			return nil
 		}
@@ -235,20 +235,20 @@ func (w Wizard) askPrimary(ctx context.Context, p *Plan) error {
 		p.Listen = "0.0.0.0:" + DashboardPort
 		how := "generate"
 		if cur["ARGONIS_PASSWORD"] != "" {
-			how = "keep"
+			how = choiceKeep
 		}
 		opts := []huh.Option[string]{
 			huh.NewOption("En générer un (affiché à la fin)", "generate"),
 			huh.NewOption("Choisir le mien", "own"),
 		}
 		if cur["ARGONIS_PASSWORD"] != "" {
-			opts = append([]huh.Option[string]{huh.NewOption("Garder le mot de passe actuel", "keep")}, opts...)
+			opts = append([]huh.Option[string]{huh.NewOption("Garder le mot de passe actuel", choiceKeep)}, opts...)
 		}
 		if err := w.choose(ctx, "Mot de passe du dashboard", "Utilisateur : argonis", &how, opts...); err != nil {
 			return err
 		}
 		switch how {
-		case "keep":
+		case choiceKeep:
 			p.Password = cur["ARGONIS_PASSWORD"]
 		case "generate":
 			p.Password = GeneratePassword()
@@ -292,28 +292,28 @@ func (w Wizard) askPrimary(ctx context.Context, p *Plan) error {
 
 func (w Wizard) askAlerts(ctx context.Context, p *Plan) error {
 	cur := w.D.Current
-	kind := "none"
+	kind := choiceNone
 	if cur["ARGONIS_WEBHOOKS"] != "" {
-		kind = "keep"
+		kind = choiceKeep
 	}
 	opts := []huh.Option[string]{
 		huh.NewOption("Discord", "discord"),
 		huh.NewOption("Slack", "slack"),
 		huh.NewOption("ntfy (notification sur le téléphone)", "ntfy"),
 		huh.NewOption("Autre webhook (JSON)", "json"),
-		huh.NewOption("Non, je regarderai le dashboard", "none"),
+		huh.NewOption("Non, je regarderai le dashboard", choiceNone),
 	}
-	if kind == "keep" {
-		opts = append([]huh.Option[string]{huh.NewOption("Garder les alertes actuelles", "keep")}, opts...)
+	if kind == choiceKeep {
+		opts = append([]huh.Option[string]{huh.NewOption("Garder les alertes actuelles", choiceKeep)}, opts...)
 	}
 	if err := w.choose(ctx, "Recevoir des alertes ?",
 		"Un message quand une faille urgente apparaît (exploitée, exposée, grave). Une seule fois par faille.", &kind, opts...); err != nil {
 		return err
 	}
 	switch kind {
-	case "none":
+	case choiceNone:
 		return nil
-	case "keep":
+	case choiceKeep:
 		p.Webhooks, p.NotifyMin = cur["ARGONIS_WEBHOOKS"], cur["ARGONIS_NOTIFY_MIN"]
 		return nil
 	}
@@ -349,14 +349,14 @@ func (w Wizard) askAlerts(ctx context.Context, p *Plan) error {
 		next := "retry"
 		if err := w.choose(ctx, "Message de test non envoyé", err.Error(), &next,
 			huh.NewOption("Ressaisir l'adresse", "retry"),
-			huh.NewOption("Garder quand même", "keep"),
-			huh.NewOption("Pas d'alertes", "none")); err != nil {
+			huh.NewOption("Garder quand même", choiceKeep),
+			huh.NewOption("Pas d'alertes", choiceNone)); err != nil {
 			return err
 		}
-		if next == "keep" {
+		if next == choiceKeep {
 			break
 		}
-		if next == "none" {
+		if next == choiceNone {
 			return nil
 		}
 		hook = ""
@@ -372,7 +372,7 @@ func (w Wizard) askAlerts(ctx context.Context, p *Plan) error {
 
 func (w Wizard) askCoolify(ctx context.Context, p *Plan) error {
 	cur := w.D.Current
-	mode := "none"
+	mode := choiceNone
 	var opts []huh.Option[string]
 	if w.D.CoolifyURL != "" {
 		mode = "detected"
@@ -382,13 +382,13 @@ func (w Wizard) askCoolify(ctx context.Context, p *Plan) error {
 		mode = "current"
 		opts = append([]huh.Option[string]{huh.NewOption("Oui, garder "+cur["ARGONIS_COOLIFY_URL"], "current")}, opts...)
 	}
-	opts = append(opts, huh.NewOption("Oui, saisir son adresse", "other"), huh.NewOption("Non, pas de Coolify", "none"))
+	opts = append(opts, huh.NewOption("Oui, saisir son adresse", "other"), huh.NewOption("Non, pas de Coolify", choiceNone))
 	if err := w.choose(ctx, "Relier Argonis à Coolify ?",
 		"Les failles sont alors rangées par application, projet et environnement Coolify.", &mode, opts...); err != nil {
 		return err
 	}
 	switch mode {
-	case "none":
+	case choiceNone:
 		return nil
 	case "detected":
 		p.CoolifyURL = w.D.CoolifyURL
@@ -424,20 +424,20 @@ func (w Wizard) askCoolify(ctx context.Context, p *Plan) error {
 		}
 		err := w.Check(ctx, p.CoolifyURL, p.CoolifyToken)
 		if err == nil {
-			w.done("Coolify", "connecté, jeton accepté")
+			w.done(labelCoolify, "connecté, jeton accepté")
 			return nil
 		}
 		next := "retry"
 		if err := w.choose(ctx, "Vérification de Coolify impossible", err.Error(), &next,
 			huh.NewOption("Ressaisir le jeton", "retry"),
-			huh.NewOption("Garder quand même", "keep"),
-			huh.NewOption("Continuer sans Coolify", "none")); err != nil {
+			huh.NewOption("Garder quand même", choiceKeep),
+			huh.NewOption("Continuer sans Coolify", choiceNone)); err != nil {
 			return err
 		}
 		switch next {
-		case "keep":
+		case choiceKeep:
 			return nil
-		case "none":
+		case choiceNone:
 			p.CoolifyURL, p.CoolifyToken = "", ""
 			return nil
 		}
@@ -508,13 +508,13 @@ func Summary(p Plan, _ Detected) string {
 	} else {
 		line("Rôle", "principal")
 		line("Machine", p.NodeName)
-		line("Coolify", first(p.CoolifyURL, "non"))
+		line(labelCoolify, first(p.CoolifyURL, answerNo))
 		dash := "local (tunnel SSH), port " + DashboardPort
 		if !strings.HasPrefix(p.Listen, "127.0.0.1:") {
 			dash = "réseau, port " + DashboardPort + ", mot de passe"
 		}
 		line("Dashboard", dash)
-		alerts := "non"
+		alerts := answerNo
 		if p.Webhooks != "" {
 			kind, _, _ := strings.Cut(p.Webhooks, ":")
 			alerts = kind + ", priorité " + first(p.NotifyMin, "urgent") + " et plus"
@@ -523,7 +523,7 @@ func Summary(p Plan, _ Detected) string {
 		line("Secondaires", yes(p.Ingest, p.PublicURL()))
 		line("Application desktop", yes(p.API, p.APIURL()))
 	}
-	docker := "oui"
+	docker := answerYes
 	if !p.Docker {
 		docker = "non détecté (hôte seul)"
 	}
@@ -535,7 +535,7 @@ func yes(on bool, detail string) string {
 	if on {
 		return "oui, " + detail
 	}
-	return "non"
+	return answerNo
 }
 
 func first(vals ...string) string {
@@ -572,3 +572,14 @@ func Defaults(d Detected, role string) Plan {
 	p.Webhooks, p.NotifyMin = cur["ARGONIS_WEBHOOKS"], cur["ARGONIS_NOTIFY_MIN"]
 	return p
 }
+
+// Littéraux du paquet, nommés une fois.
+const (
+	choiceKeep   = "keep"           // garder ce qui est installé ou configuré
+	choiceNone   = "none"           // aucune (alertes, connecteur)
+	answerYes    = "oui"            // réponse affichée « oui »
+	answerNo     = "non"            // réponse affichée « non »
+	labelCoolify = "Coolify"        // libellé du connecteur Coolify
+	envDocker    = "ARGONIS_DOCKER" // variable qui active Docker
+	envFileMain  = "argonis.env"    // fichier de configuration commun
+)

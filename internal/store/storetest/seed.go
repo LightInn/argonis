@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/intel"
+	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -64,7 +65,7 @@ func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
 			// Les dépendances npm se recoupent beaucoup d'un projet à l'autre.
 			n := r.IntN(sc.AppPackages * 3)
 			ps = append(ps, store.Pkg{
-				Ecosystem: "npm", Name: fmt.Sprintf("npm-lib-%04d", n), Version: fmt.Sprintf("%d.%d.0", n%5, r.IntN(4)),
+				Ecosystem: ecoNpm, Name: fmt.Sprintf("npm-lib-%04d", n), Version: fmt.Sprintf("%d.%d.0", n%5, r.IntN(4)),
 				Location: "app/package-lock.json", DevOnly: r.IntN(5) == 0,
 			})
 		}
@@ -79,7 +80,7 @@ func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
 	}
 
 	// Fiches de failles.
-	sevs := []string{"CRITICAL", "HIGH", "HIGH", "MEDIUM", "MEDIUM", "MEDIUM", "LOW", "LOW", ""}
+	sevs := []string{osv.Critical, osv.High, osv.High, osv.Medium, osv.Medium, osv.Medium, osv.Low, osv.Low, ""}
 	var cves []string
 	for i := 0; i < sc.Vulns; i++ {
 		cve := fmt.Sprintf("CVE-%d-%05d", 2018+i%8, i)
@@ -89,7 +90,7 @@ func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
 			id = fmt.Sprintf("GHSA-%04x-%04x-%04x", i, i*7, i*13)
 		}
 		sev := sevs[r.IntN(len(sevs))]
-		score := map[string]float64{"CRITICAL": 9.8, "HIGH": 7.5, "MEDIUM": 5.3, "LOW": 3.1}[sev]
+		score := map[string]float64{osv.Critical: 9.8, osv.High: 7.5, osv.Medium: 5.3, osv.Low: 3.1}[sev]
 		details := strings.Repeat(lorem, 2+r.IntN(8))
 		if i%11 == 0 {
 			details += " This only affects Windows installations."
@@ -115,9 +116,9 @@ func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
 	for _, k := range keys {
 		var n int
 		switch {
-		case k.Ecosystem != "npm" && r.IntN(3) == 0:
+		case k.Ecosystem != ecoNpm && r.IntN(3) == 0:
 			n = 1 + r.IntN(8)
-		case k.Ecosystem == "npm" && r.IntN(25) == 0:
+		case k.Ecosystem == ecoNpm && r.IntN(25) == 0:
 			n = 1 + r.IntN(3)
 		}
 		var pv []store.PkgVuln
@@ -207,3 +208,6 @@ func dedup(pv []store.PkgVuln) []store.PkgVuln {
 	}
 	return out
 }
+
+// ecoNpm : écosystème des paquets d'application générés
+const ecoNpm = "npm"

@@ -290,7 +290,7 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 	}
 	status, msg := "ok", strings.Join(warnings, " ; ")
 	if err != nil {
-		status, msg = "error", strings.Join(append([]string{err.Error()}, warnings...), " ; ")
+		status, msg = stateError, strings.Join(append([]string{err.Error()}, warnings...), " ; ")
 	}
 	// Contexte indépendant : l'historique doit être clos même à l'arrêt du service.
 	if ferr := c.Store.FinishScan(context.WithoutCancel(ctx), id, status, msg); ferr != nil && err == nil {
@@ -695,3 +695,6 @@ func (c *Collector) due(ctx context.Context, scanEvery, matchEvery time.Duration
 	}
 	return "", nil
 }
+
+// stateError : état « en échec » d'une demande ou d'un tour (méta, analyse, PR)
+const stateError = "error"

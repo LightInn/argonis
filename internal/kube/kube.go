@@ -270,13 +270,13 @@ func workloadKind(m meta) string {
 	for _, o := range m.Owners {
 		switch o.Kind {
 		case "ReplicaSet":
-			return "Deployment"
-		case "Job":
+			return kindDeployment
+		case kindJob:
 			if jobSuffix.MatchString(o.Name) {
 				return "CronJob"
 			}
-			return "Job"
-		case "StatefulSet", "DaemonSet", "ReplicationController":
+			return kindJob
+		case kindStatefulSet, kindDaemonSet, "ReplicationController":
 			return o.Kind
 		}
 	}
@@ -288,9 +288,9 @@ func workload(m meta) string {
 		switch o.Kind {
 		case "ReplicaSet":
 			return hashSuffix.ReplaceAllString(o.Name, "")
-		case "Job":
+		case kindJob:
 			return jobSuffix.ReplaceAllString(o.Name, "")
-		case "StatefulSet", "DaemonSet", "ReplicationController":
+		case kindStatefulSet, kindDaemonSet, "ReplicationController":
 			return o.Name
 		}
 	}
@@ -426,7 +426,7 @@ type workloadList struct {
 func (c *Client) workloadLabels(ctx context.Context) map[string]map[string]string {
 	out := map[string]map[string]string{}
 	for _, k := range []struct{ path, kind string }{
-		{"/apis/apps/v1/deployments", "Deployment"}, {"/apis/apps/v1/statefulsets", "StatefulSet"}, {"/apis/apps/v1/daemonsets", "DaemonSet"},
+		{"/apis/apps/v1/deployments", kindDeployment}, {"/apis/apps/v1/statefulsets", kindStatefulSet}, {"/apis/apps/v1/daemonsets", kindDaemonSet},
 	} {
 		q := url.Values{"limit": {"500"}}
 		for page := 0; page < 100; page++ {
@@ -767,3 +767,11 @@ func (l *learnedKeychain) Resolve(r authn.Resource) (authn.Authenticator, error)
 
 // PullSecrets renvoie les identifiants appris des imagePullSecrets des pods.
 func PullSecrets() authn.Keychain { return learned }
+
+// Littéraux du paquet, nommés une fois.
+const (
+	kindJob         = "Job"         // ressource Job
+	kindDaemonSet   = "DaemonSet"   // ressource DaemonSet
+	kindStatefulSet = "StatefulSet" // ressource StatefulSet
+	kindDeployment  = "Deployment"  // ressource Deployment
+)

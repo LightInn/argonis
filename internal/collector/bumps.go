@@ -233,7 +233,7 @@ func (b *Bumper) Once(ctx context.Context) error {
 	_ = b.Store.SetMeta(ctx, store.MetaBumpCheckedAt, time.Now().UTC().Format(time.RFC3339))
 	state, msg := "ok", strings.Join(errs, " ; ")
 	if msg != "" {
-		state = "error"
+		state = stateError
 	}
 	_ = b.Store.SetMeta(ctx, store.MetaBumpState, state)
 	_ = b.Store.SetMeta(ctx, store.MetaBumpMessage, msg)

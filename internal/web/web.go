@@ -83,7 +83,7 @@ func placeholder(addr string) bool { return strings.Contains(addr, "ADRESSE-DU-P
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
-	for _, page := range []string{"index", "projets", "failles", "settings", "target", "vuln", "bumps", "veille", "intrusions", "historique", "correctifs", "pre"} {
+	for _, page := range []string{"index", pageProjets, pageFailles, pageSettings, "target", "vuln", "bumps", pageVeille, pageIntrusions, pageHistorique, pageCorrectifs, pagePre} {
 		t, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"sober": s.sober}).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -234,9 +234,9 @@ type stepDef struct{ phase, label string }
 
 var fullSteps = []stepDef{
 	{"coolify", "Coolify"},
-	{"host", "Hôte"},
+	{store.KindHost, "Hôte"},
 	{"images", "Images"},
-	{"osv", "Correspondance OSV"},
+	{phaseOSV, "Correspondance OSV"},
 	{"vulns", "Téléchargement des fiches"},
 	{"link", "Analyse des résultats"},
 	{"intel", "KEV / EPSS"},
@@ -268,7 +268,7 @@ func newRunView(sc store.Scan, now time.Time) *runView {
 		v.Label = "Démarrage…"
 	case sc.Phase == "images":
 		v.Label = fmt.Sprintf("Analyse des images : %d sur %d", sc.Done+1, sc.Total)
-	case sc.Phase == "osv":
+	case sc.Phase == phaseOSV:
 		v.Label = fmt.Sprintf("Interrogation d'OSV pour %d paquets", sc.Total)
 	case sc.Phase == "vulns":
 		if sc.Total == 0 {
@@ -281,7 +281,7 @@ func newRunView(sc store.Scan, now time.Time) *runView {
 	default:
 		v.Label = defs[cur].label + "…"
 	}
-	if sc.Total > 0 && sc.Phase != "osv" {
+	if sc.Total > 0 && sc.Phase != phaseOSV {
 		v.Percent = min(100, sc.Done*100/sc.Total)
 	}
 	if cur >= 0 {
@@ -413,7 +413,7 @@ func groupTargets(ts []store.TargetSummary) []targetGroup {
 		}
 		var g *targetGroup
 		switch {
-		case t.Kind == "host":
+		case t.Kind == store.KindHost:
 			g = &machines
 		case t.Platform:
 			g = &platform
@@ -493,7 +493,7 @@ func filterFrom(q url.Values) store.FindingFilter {
 // sont listées ; « all » les montre toutes.
 func relevanceParam(v string) string {
 	switch v {
-	case "all":
+	case periodAll:
 		return ""
 	case "noise", relevance.Unlikely, relevance.Unused:
 		return v
@@ -608,7 +608,7 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, "target", "layout", targetData{Tab: "projets", Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Findings: found, More: more, Now: time.Now(), Actions: plan.Actions})
+	s.renderCached(w, r, key, "target", "layout", targetData{Tab: pageProjets, Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Findings: found, More: more, Now: time.Now(), Actions: plan.Actions})
 }
 
 type vulnData struct {
@@ -658,7 +658,7 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d := vulnData{
-		Tab: "failles", Version: s.Version, Vuln: v, Filter: f, Findings: found, Now: time.Now(),
+		Tab: pageFailles, Version: s.Version, Vuln: v, Filter: f, Findings: found, Now: time.Now(),
 		Impact: impact.Classify(v.ID, v.Summary, v.Details), Status: impact.Status(v.CVEs, fixed), Affected: aff,
 	}
 	d.Life, d.LifeAt = lifeScene(found, v.Published, v.Severity)
@@ -765,7 +765,7 @@ var funcs = template.FuncMap{
 	"ringScene":  func(c store.Counts, caption string) string { return ringScene(c, caption, 132) },
 	"sevIndex":   sevIndex,
 	"iconNames": func() []string {
-		return []string{"overview", "failles", "correctifs", "projets", "historique", "veille", "versions", "intrusions", "settings", "search", "pre", "scan"}
+		return []string{"overview", pageFailles, pageCorrectifs, pageProjets, pageHistorique, pageVeille, "versions", pageIntrusions, pageSettings, "search", pagePre, "scan"}
 	},
 	"pctOf": func(a, b int) int {
 		if b <= 0 {
@@ -786,7 +786,7 @@ var funcs = template.FuncMap{
 		}
 		return s
 	},
-	"host": func(u string) string {
+	store.KindHost: func(u string) string {
 		if p, err := url.Parse(u); err == nil && p.Host != "" {
 			return p.Host
 		}
@@ -851,3 +851,23 @@ func ago(t time.Time) string {
 		return fmt.Sprintf("il y a %d j", int(d.Hours()/24))
 	}
 }
+
+// Littéraux du paquet, nommés une fois.
+const (
+	pageProjets    = "projets"    // onglet et gabarit Projets
+	pageFailles    = "failles"    // onglet et gabarit Failles
+	pageSettings   = "settings"   // onglet et gabarit Réglages
+	pageVeille     = "veille"     // onglet et gabarit Veille
+	pageIntrusions = "intrusions" // onglet et gabarit Intrusions
+	pageHistorique = "historique" // onglet et gabarit Historique
+	pageCorrectifs = "correctifs" // onglet et gabarit Correctifs
+	periodAll      = "all"        // période « tout l'historique »
+	stateError     = "error"      // état d'une demande en échec
+	phaseOSV       = "osv"        // phase de correspondance OSV d'une analyse
+)
+
+// Littéraux du paquet, nommés une fois.
+const (
+	pagePre     = "pre"    // gabarit du pré (vue d'ensemble illustrée)
+	paramPeriod = "period" // paramètre d'URL de la période de l'historique
+)

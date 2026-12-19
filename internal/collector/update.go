@@ -30,7 +30,7 @@ func (c *Collector) autoUpdate(ctx context.Context, latest string) {
 	_ = c.Store.StartUpdate(ctx, "")
 	if err := c.UpdateStart(ctx); err != nil {
 		slog.Error("mise à jour automatique", "erreur", err)
-		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "error")
+		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, stateError)
 		_ = c.Store.SetMeta(ctx, store.MetaUpdateMessage, err.Error())
 	}
 }
@@ -87,7 +87,7 @@ func (c *Collector) takeUpdateRequest(ctx context.Context) {
 	slog.Info("mise à jour demandée depuis le dashboard")
 	if err := c.UpdateStart(ctx); err != nil {
 		slog.Error("mise à jour", "erreur", err)
-		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "error")
+		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, stateError)
 		_ = c.Store.SetMeta(ctx, store.MetaUpdateMessage, err.Error())
 	}
 }

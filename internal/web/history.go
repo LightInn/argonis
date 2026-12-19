@@ -30,23 +30,23 @@ type historyData struct {
 // With : l'adresse du journal avec un filtre changé, les autres gardés. Choisir une période
 // quitte le jour choisi, et inversement.
 func (d historyData) With(key, val string) string {
-	v := map[string]string{"kind": d.Kind, "period": d.Period, "target": d.Target}
+	v := map[string]string{"kind": d.Kind, paramPeriod: d.Period, "target": d.Target}
 	if d.Noise {
 		v["noise"] = "1"
 	}
 	if !d.Day.IsZero() {
-		v["day"], v["period"] = d.Day.Format(time.DateOnly), ""
+		v["day"], v[paramPeriod] = d.Day.Format(time.DateOnly), ""
 	}
 	v[key] = val
 	switch {
-	case key == "period":
+	case key == paramPeriod:
 		v["day"] = ""
 	case key == "day" && val != "":
-		v["period"] = ""
+		v[paramPeriod] = ""
 	}
 	q := url.Values{}
 	for k, s := range v {
-		if s != "" && (k != "period" || s != "7") {
+		if s != "" && (k != paramPeriod || s != "7") {
 			q.Set(k, s)
 		}
 	}
@@ -58,7 +58,7 @@ func (d historyData) With(key, val string) string {
 
 type historyPeriod struct{ Value, Label string }
 
-var historyPeriods = []historyPeriod{{"1", "Aujourd'hui"}, {"7", "7 jours"}, {"30", "30 jours"}, {"all", "Tout"}}
+var historyPeriods = []historyPeriod{{"1", "Aujourd'hui"}, {"7", "7 jours"}, {"30", "30 jours"}, {periodAll, "Tout"}}
 
 type historyGroup struct {
 	Day    time.Time
@@ -71,13 +71,13 @@ type historyGroup struct {
 func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
-	d := historyData{Tab: "historique", Version: s.Version, Kind: q.Get("kind"), Period: q.Get("period"), Noise: q.Get("noise") == "1", Target: q.Get("target")}
+	d := historyData{Tab: pageHistorique, Version: s.Version, Kind: q.Get("kind"), Period: q.Get(paramPeriod), Noise: q.Get("noise") == "1", Target: q.Get("target")}
 	switch d.Kind {
 	case "", "resolved", store.EventNew, store.EventTriage:
 	default:
 		d.Kind = ""
 	}
-	if _, ok := map[string]bool{"1": true, "7": true, "30": true, "all": true}[d.Period]; !ok {
+	if _, ok := map[string]bool{"1": true, "7": true, "30": true, periodAll: true}[d.Period]; !ok {
 		d.Period = "7"
 	}
 	if day, err := time.ParseInLocation(time.DateOnly, q.Get("day"), time.Local); err == nil {
@@ -112,7 +112,7 @@ func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 		next.Set("offset", strconv.Itoa(f.Offset+len(evs)))
 		d.More = "/historique?" + next.Encode() + "#journal"
 	}
-	s.renderCached(w, r, "", "historique", "layout", d)
+	s.renderCached(w, r, "", pageHistorique, "layout", d)
 }
 
 func startOfDay(t time.Time) time.Time {

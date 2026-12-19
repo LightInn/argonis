@@ -38,13 +38,13 @@ func Snapshot(ctx context.Context, st *store.Store, fallback config.Config) ([]C
 func BaseFromView(cur []Current) config.Config {
 	c := config.Config{NotifyMin: "urgent", NotifyPatch: true, ScanInterval: time.Hour, MatchInterval: 30 * time.Minute}
 	for _, f := range cur {
-		if f.Source != "environnement" {
+		if f.Source != sourceEnv {
 			continue
 		}
 		switch f.Key {
-		case "connectors.coolify_url":
+		case keyCoolifyURL:
 			c.CoolifyURL = f.Value
-		case "connectors.coolify_token":
+		case keyCoolifyToken:
 			if f.Set {
 				c.CoolifyToken = "défini"
 			}

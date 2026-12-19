@@ -62,7 +62,7 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := intrusionData{Tab: "intrusions", Version: s.Version, Closed: closed}
+	d := intrusionData{Tab: pageIntrusions, Version: s.Version, Closed: closed}
 	for _, n := range nodes {
 		m := intrusionMachine{IntrusionNode: n}
 		if !n.Validated {
@@ -89,7 +89,7 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		d.Machines = append(d.Machines, m)
 	}
-	s.render(w, "intrusions", "layout", d)
+	s.render(w, pageIntrusions, "layout", d)
 }
 
 func hxOnly(w http.ResponseWriter, r *http.Request) bool {

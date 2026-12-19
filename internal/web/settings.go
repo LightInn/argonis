@@ -63,7 +63,7 @@ func sectionOf(id string) section {
 func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) {
 	ctx := r.Context()
 	sec := sectionOf(id)
-	d := settingsData{Tab: "settings", Version: s.Version, Section: sec.ID, Sections: sections, Panel: sec, Now: time.Now(), Join: s.Join, NoSelfUpdate: s.NoSelfUpdate, Impacts: impact.All}
+	d := settingsData{Tab: pageSettings, Version: s.Version, Section: sec.ID, Sections: sections, Panel: sec, Now: time.Now(), Join: s.Join, NoSelfUpdate: s.NoSelfUpdate, Impacts: impact.All}
 	cur, _, err := settings.Snapshot(ctx, s.Store, s.Fallback)
 	if err != nil {
 		return d, err
@@ -98,7 +98,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "settings", "layout", d)
+	s.render(w, pageSettings, "layout", d)
 }
 
 // settingsPanel renvoie le panneau d'un onglet avec le résultat de l'action (htmx).
@@ -112,7 +112,7 @@ func (s *Server) settingsPanel(w http.ResponseWriter, r *http.Request, id, msg s
 	if actionErr != nil {
 		d.Error = actionErr.Error()
 	}
-	s.render(w, "settings", "settingspanel", d)
+	s.render(w, pageSettings, "settingspanel", d)
 }
 
 // guard n'accepte que les requêtes htmx : un autre site ne peut pas en fabriquer.

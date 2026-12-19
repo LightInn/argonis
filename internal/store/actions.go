@@ -384,7 +384,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		if a.Kind == ActDep {
 			a.To = highestVersion(x.fixes, a.Ecosystem)
 			a.Title = "Mettre à jour " + a.Package + " " + a.From + " → " + a.To
-			if a.Package == "stdlib" && a.Ecosystem == "Go" {
+			if a.Package == goStdlib && a.Ecosystem == ecoGo {
 				a.From = ""
 				a.Title = "Recompiler avec Go " + strings.TrimPrefix(a.To, "v") + " ou plus récent"
 			}
@@ -430,10 +430,10 @@ func boolCmp(a, b bool) int {
 func scopeOf(f *Finding) string {
 	// Deux applications construites depuis le même dépôt (ex. production et préproduction
 	// d'une même image) se corrigent par le même geste.
-	if r := gitRepo(f); f.Kind == "container" && r != "" {
+	if r := gitRepo(f); f.Kind == KindContainer && r != "" {
 		return f.Node + "|git:" + strings.ToLower(r)
 	}
-	if f.Kind == "container" && f.Image != "" {
+	if f.Kind == KindContainer && f.Image != "" {
 		return f.Node + "|" + NormImage(f.Image)
 	}
 	return f.TargetID
@@ -443,7 +443,7 @@ func mitigateKey(f *Finding) string { return ActMitigate + "|" + f.TargetID }
 
 func actionKey(f *Finding) string {
 	switch {
-	case f.Kind != "container":
+	case f.Kind != KindContainer:
 		if isOSPackage(f) {
 			return ActHost + "|" + f.TargetID
 		}
@@ -457,7 +457,7 @@ func actionKey(f *Finding) string {
 	case isOSPackage(f):
 		return ActRebuild + "|" + scopeOf(f)
 	}
-	if f.Ecosystem == "Go" && f.Package == "stdlib" {
+	if f.Ecosystem == ecoGo && f.Package == goStdlib {
 		// La bibliothèque standard vient de la version de Go qui a compilé le binaire.
 		return ActDep + "|" + scopeOf(f) + "|Go|stdlib"
 	}
@@ -475,7 +475,7 @@ func isOSPackage(f *Finding) bool {
 func osEcosystem(eco string) bool {
 	base, _, _ := strings.Cut(eco, ":")
 	switch base {
-	case "npm", "PyPI", "Go", "Maven", "crates.io", "RubyGems", "Packagist", "NuGet", "Hex", "Pub", "CRAN", "SwiftURL", "Hackage", "GitHub Actions", "Bitnami", "":
+	case ecoNpm, ecoPyPI, ecoGo, ecoMaven, ecoCrates, ecoRubyGems, ecoPackagist, ecoNuGet, "Hex", "Pub", "CRAN", "SwiftURL", "Hackage", "GitHub Actions", "Bitnami", "":
 		return false
 	}
 	return true
@@ -487,7 +487,7 @@ func projectOf(f *Finding) string {
 		return f.Project
 	case f.CoolifyProject != "":
 		return f.CoolifyProject
-	case f.Kind == "host":
+	case f.Kind == KindHost:
 		return f.Node
 	}
 	return f.TargetName
@@ -558,7 +558,7 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 		}
 		a.Deploy = f.Deploy
 		// Votre image est écrite dans un dépôt GitOps : après reconstruction, y monter le tag.
-		if (kind == ActRebuild || kind == ActDep || kind == ActDeps) && f.Kind == "container" && f.Image != "" {
+		if (kind == ActRebuild || kind == ActDep || kind == ActDeps) && f.Kind == KindContainer && f.Image != "" {
 			ms, amb := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
 			for _, b := range ms {
 				a.Declared = append(a.Declared, bumps.declOf(b))
@@ -697,7 +697,7 @@ func (a *Action) setVersionCheck() {
 // deux textes qui ne sont pas des versions (« latest », « main »).
 func sameVersion(x, y string) bool {
 	if x == y {
-		return x != "" && x != "latest" // un tag flottant ne prouve jamais qu'on est à jour
+		return x != "" && x != floatingTag // un tag flottant ne prouve jamais qu'on est à jour
 	}
 	vx, okx := bump.ParseVersion(x)
 	vy, oky := bump.ParseVersion(y)
@@ -778,10 +778,10 @@ func (idx *bumpIndex) declOf(b Bump) ActionDecl {
 }
 
 func actionPR(p RepoPR, c PRChange) ActionPR {
-	st := "open"
+	st := prOpen
 	switch {
 	case p.Merged:
-		st = "merged"
+		st = prMerged
 	case p.Draft:
 		st = "draft"
 	case p.Conflict:
@@ -821,7 +821,7 @@ func prsFor(b Bump, all []RepoPR) []ActionPR {
 func pickPR(prs []ActionPR, latest string) *ActionPR {
 	var live []ActionPR
 	for _, p := range prs {
-		if p.State != "merged" {
+		if p.State != prMerged {
 			live = append(live, p)
 		}
 	}
@@ -852,7 +852,7 @@ func gitRepo(f *Finding) string {
 
 // displayScope : le dépôt quand plusieurs applications en sont construites, sinon la cible.
 func displayScope(f *Finding) string {
-	if r := gitRepo(f); f.Kind == "container" && r != "" {
+	if r := gitRepo(f); f.Kind == KindContainer && r != "" {
 		return r[strings.LastIndexAny(r, "/:")+1:]
 	}
 	return displayTarget(f)
@@ -867,15 +867,15 @@ func displayTarget(f *Finding) string {
 
 func ecoLabel(eco string) string {
 	switch eco {
-	case "PyPI":
+	case ecoPyPI:
 		return "Python"
-	case "crates.io":
+	case ecoCrates:
 		return "Rust"
-	case "Packagist":
+	case ecoPackagist:
 		return "PHP"
-	case "RubyGems":
+	case ecoRubyGems:
 		return "Ruby"
-	case "NuGet":
+	case ecoNuGet:
 		return ".NET"
 	}
 	return eco
@@ -922,7 +922,7 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		}, redeploySteps(a)...)
 		return steps, "docker build --pull --no-cache ."
 	case ActDep:
-		if a.Package == "stdlib" && a.Ecosystem == "Go" {
+		if a.Package == goStdlib && a.Ecosystem == ecoGo {
 			return []string{
 				"Ces failles sont dans la bibliothèque standard de Go, figée dans le binaire à la compilation.",
 				"Monter la version de Go de l'image de build (ligne FROM golang:… du Dockerfile, ou directive go/toolchain de go.mod), puis reconstruire.",
@@ -948,7 +948,7 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 
 func orLatest(s string) string {
 	if s == "" {
-		return "latest"
+		return floatingTag
 	}
 	return s
 }
@@ -965,7 +965,7 @@ func hasPrefixKey(m map[string]bool, p string) bool {
 func depCommand(a *Action, x *actAcc) string {
 	p, v := a.Package, a.To
 	switch a.Ecosystem {
-	case "npm":
+	case ecoNpm:
 		switch {
 		case x.managers["pnpm"]:
 			return "pnpm add " + p + "@" + v
@@ -973,7 +973,7 @@ func depCommand(a *Action, x *actAcc) string {
 			return "yarn add " + p + "@" + v
 		}
 		return "npm install " + p + "@" + v
-	case "PyPI":
+	case ecoPyPI:
 		switch {
 		case x.managers["poetry"]:
 			return "poetry add '" + p + ">=" + v + "'"
@@ -981,15 +981,15 @@ func depCommand(a *Action, x *actAcc) string {
 			return "uv add '" + p + ">=" + v + "'"
 		}
 		return "pip install '" + p + ">=" + v + "'  # puis reporter la version dans requirements.txt"
-	case "Go":
+	case ecoGo:
 		return "go get " + p + "@v" + strings.TrimPrefix(v, "v") + " && go mod tidy"
-	case "crates.io":
+	case ecoCrates:
 		return "cargo add " + p + "@" + v
-	case "Packagist":
+	case ecoPackagist:
 		return "composer require " + p + ":^" + v
-	case "RubyGems":
+	case ecoRubyGems:
 		return "bundle update " + p
-	case "NuGet":
+	case ecoNuGet:
 		return "dotnet add package " + p + " --version " + v
 	}
 	return ""
@@ -997,7 +997,7 @@ func depCommand(a *Action, x *actAcc) string {
 
 func depsCommand(a *Action, x *actAcc) string {
 	switch a.Ecosystem {
-	case "npm":
+	case ecoNpm:
 		switch {
 		case x.managers["pnpm"]:
 			return "pnpm update"
@@ -1005,7 +1005,7 @@ func depsCommand(a *Action, x *actAcc) string {
 			return "yarn up"
 		}
 		return "npm update && npm audit fix"
-	case "PyPI":
+	case ecoPyPI:
 		switch {
 		case x.managers["poetry"]:
 			return "poetry update"
@@ -1013,13 +1013,13 @@ func depsCommand(a *Action, x *actAcc) string {
 			return "uv lock --upgrade"
 		}
 		return "pip install --upgrade -r requirements.txt"
-	case "Go":
+	case ecoGo:
 		return "go get -u ./... && go mod tidy"
-	case "crates.io":
+	case ecoCrates:
 		return "cargo update"
-	case "Packagist":
+	case ecoPackagist:
 		return "composer update"
-	case "RubyGems":
+	case ecoRubyGems:
 		return "bundle update"
 	}
 	return ""

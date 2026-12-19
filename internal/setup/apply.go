@@ -142,10 +142,10 @@ func applyPrimary(sys Sys, p Plan) error {
 	if err := sys.mkdir("/var/lib/argonis", os.ModeSetgid|0o770, "argonis"); err != nil {
 		return err
 	}
-	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, "root"); err != nil {
+	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, rootUser); err != nil {
 		return err
 	}
-	if err := sys.mkdir("/etc/argonis", 0o755, "root"); err != nil {
+	if err := sys.mkdir("/etc/argonis", 0o755, rootUser); err != nil {
 		return err
 	}
 
@@ -157,19 +157,19 @@ func applyPrimary(sys Sys, p Plan) error {
 		listenAPI, apiURL = "0.0.0.0:"+APIPort, p.APIURL()
 	}
 	files := []envFile{
-		{"argonis.env", 0o644, "root", map[string]string{
+		{envFileMain, 0o644, rootUser, map[string]string{
 			"ARGONIS_NODE_NAME":     p.NodeName,
 			"ARGONIS_LISTEN":        p.Listen,
-			"ARGONIS_DOCKER":        fmt.Sprint(p.Docker),
+			envDocker:               fmt.Sprint(p.Docker),
 			"ARGONIS_INGEST_LISTEN": listenIngest,
 			"ARGONIS_PUBLIC_URL":    publicURL,
 			"ARGONIS_API_LISTEN":    listenAPI,
 			"ARGONIS_API_URL":       apiURL,
 		}},
-		{"collector.env", 0o600, "root", map[string]string{
+		{"collector.env", 0o600, rootUser, map[string]string{
 			"ARGONIS_COOLIFY_URL":   strings.TrimRight(p.CoolifyURL, "/"),
 			"ARGONIS_COOLIFY_TOKEN": p.CoolifyToken,
-			"ARGONIS_DOCKER":        fmt.Sprint(p.Docker),
+			envDocker:               fmt.Sprint(p.Docker),
 			"ARGONIS_WEBHOOKS":      p.Webhooks,
 			"ARGONIS_NOTIFY_MIN":    first(p.NotifyMin, "urgent"),
 		}},
@@ -206,18 +206,18 @@ func applyPrimary(sys Sys, p Plan) error {
 
 func applySecondary(ctx context.Context, sys Sys, p Plan) error {
 	// Ni utilisateur dédié ni base : le secondaire tourne en root et n'ouvre aucun port.
-	if err := sys.mkdir("/var/lib/argonis", 0o700, "root"); err != nil {
+	if err := sys.mkdir("/var/lib/argonis", 0o700, rootUser); err != nil {
 		return err
 	}
-	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, "root"); err != nil {
+	if err := sys.mkdir("/var/lib/argonis/tmp", 0o700, rootUser); err != nil {
 		return err
 	}
-	if err := sys.mkdir("/etc/argonis", 0o755, "root"); err != nil {
+	if err := sys.mkdir("/etc/argonis", 0o755, rootUser); err != nil {
 		return err
 	}
-	if err := sys.writeEnv(envFile{"argonis.env", 0o644, "root", map[string]string{
+	if err := sys.writeEnv(envFile{envFileMain, 0o644, rootUser, map[string]string{
 		"ARGONIS_NODE_NAME": p.NodeName,
-		"ARGONIS_DOCKER":    fmt.Sprint(p.Docker),
+		envDocker:           fmt.Sprint(p.Docker),
 	}}, p.Keep); err != nil {
 		return err
 	}
@@ -298,7 +298,7 @@ func (s Sys) writeEnv(f envFile, keep bool) error {
 		return err
 	}
 	if s.Chown != nil {
-		if err := s.Chown(dst, "root", f.group); err != nil {
+		if err := s.Chown(dst, rootUser, f.group); err != nil {
 			return err
 		}
 	}
@@ -333,7 +333,7 @@ func (s Sys) mkdir(p string, mode os.FileMode, group string) error {
 		return err
 	}
 	if s.Chown != nil { // avant chmod : chown peut retirer le bit setgid
-		if err := s.Chown(dst, "root", group); err != nil {
+		if err := s.Chown(dst, rootUser, group); err != nil {
 			return err
 		}
 	}
@@ -412,3 +412,6 @@ func ReadEnv(path string) map[string]string {
 	}
 	return out
 }
+
+// rootUser : propriétaire des fichiers installés
+const rootUser = "root"

@@ -31,7 +31,7 @@ func (s *Server) updateData(r *http.Request) (updateData, error) {
 	d.Running = state == "running"
 	req, _ := s.Store.Meta(ctx, store.MetaUpdateCheckReq)
 	d.Checking = req != ""
-	if state == "error" {
+	if state == stateError {
 		d.Error = msg
 	}
 	d.Available = d.Latest != "" && update.Newer(s.Version, d.Latest)

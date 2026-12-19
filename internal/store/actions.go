@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -165,8 +166,21 @@ type bumpIndex struct {
 }
 
 func (s *Store) actionLinks(ctx context.Context) (map[string]targetLinks, *bumpIndex, error) {
+	links, err := s.targetLinks(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	idx, err := s.bumpIndex(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return links, idx, nil
+}
+
+// targetLinks : pour chaque cible, sa page Coolify et l'adresse web de son dépôt.
+func (s *Store) targetLinks(ctx context.Context) (map[string]targetLinks, error) {
 	links := map[string]targetLinks{}
-	if err := s.each(ctx, `SELECT t.id, COALESCE(c.link, ''), COALESCE(NULLIF(c.git_repository, ''), t.coolify_git), COALESCE(c.git_branch, '')
+	err := s.each(ctx, `SELECT t.id, COALESCE(c.link, ''), COALESCE(NULLIF(c.git_repository, ''), t.coolify_git), COALESCE(c.git_branch, '')
 FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.coolify_uuid <> ''`, func(r *sql.Rows) error {
 		var id, link, repo, branch string
 		if err := r.Scan(&id, &link, &repo, &branch); err != nil {
@@ -181,13 +195,17 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 		}
 		links[id] = targetLinks{coolify: link, repo: RepoURL(repo, branch)}
 		return nil
-	}); err != nil {
-		return nil, nil, err
-	}
-	idx := &bumpIndex{running: map[string]Bump{}, declared: map[string][]Bump{}, charts: map[string][]Bump{}}
+	})
+	return links, err
+}
+
+// bumpIndex range les versions connues : ce qui tourne, ce que les dépôts déclarent, les
+// charts, et les demandes de fusion de chaque déclaration.
+func (s *Store) bumpIndex(ctx context.Context) (*bumpIndex, error) {
+	idx := &bumpIndex{running: map[string]Bump{}, declared: map[string][]Bump{}, charts: map[string][]Bump{}, prs: map[string][]ActionPR{}}
 	var err error
 	if idx.verified, err = s.latestVersionIndex(ctx); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if raw, err := s.Meta(ctx, MetaRepoMap); err == nil {
 		idx.rules = ParseRepoMap(raw)
@@ -195,10 +213,9 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 	if n, _ := s.Meta(ctx, MetaRepoCount); n != "" && n != "0" {
 		idx.hasRepos = true
 	}
-	idx.prs = map[string][]ActionPR{}
 	rprs, err := s.RepoPRs(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, p := range rprs {
 		if p.Merged {
@@ -207,27 +224,32 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 	}
 	bs, err := s.Bumps(ctx, false)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, b := range bs {
-		if b.Latest == "" {
-			continue
-		}
-		if b.Repo != "" {
-			idx.prs[b.ID] = prsFor(b, rprs)
-		}
-		switch {
-		case b.Kind == "image" && b.Repo == "":
-			idx.running[NormImage(b.Name)] = b
-		case b.Kind == "image":
-			k := NormImage(b.Name)
-			idx.declared[k] = append(idx.declared[k], b)
-		case b.Kind == "helm":
-			k := chartKey(b.Name)
-			idx.charts[k] = append(idx.charts[k], b)
+		if b.Latest != "" {
+			idx.add(b, rprs)
 		}
 	}
-	return links, idx, nil
+	return idx, nil
+}
+
+// add range une version connue sous ce qui tourne (image sans dépôt), ce qu'un dépôt
+// déclare (image), ou les charts.
+func (idx *bumpIndex) add(b Bump, rprs []RepoPR) {
+	if b.Repo != "" {
+		idx.prs[b.ID] = prsFor(b, rprs)
+	}
+	switch {
+	case b.Kind == "image" && b.Repo == "":
+		idx.running[NormImage(b.Name)] = b
+	case b.Kind == "image":
+		k := NormImage(b.Name)
+		idx.declared[k] = append(idx.declared[k], b)
+	case b.Kind == "helm":
+		k := chartKey(b.Name)
+		idx.charts[k] = append(idx.charts[k], b)
+	}
 }
 
 // NormImage : le même nom pour « nginx », « docker.io/library/nginx » et
@@ -301,108 +323,28 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	now := time.Now()
 	hostCmds := s.HostCommands(ctx)
 	acc := map[string]*actAcc{}
-	scopeVulns := map[string]map[string]bool{} // cible → failles distinctes ouvertes
-	open, fixable, waiting, waitingKEV := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
-	fixableBy := map[string]map[string]bool{} // faille corrigeable → gestes qui la corrigent
-	kevVuln := map[string]bool{}
+	c := newPlanCounts()
 	for i := range sn.findings {
 		f := &sn.findings[i]
 		if f.dismissedAt(now) || f.Relevance == relevance.Unused {
 			continue
 		}
-		key := f.VulnID
-		open[key] = true
-		if scopeVulns[f.TargetID] == nil {
-			scopeVulns[f.TargetID] = map[string]bool{}
-		}
-		scopeVulns[f.TargetID][key] = true
-		relevant := f.Relevance == relevance.Relevant
 		if f.Fixed == "" {
-			waiting[key] = true
-			if f.KEV {
-				waitingKEV[key] = true
-			}
-			if relevant && f.KEV && f.Exposed {
+			c.waits(f)
+			if f.Relevance == relevance.Relevant && f.KEV && f.Exposed {
 				s.addAction(acc, mitigateKey(f), f, links, bumps)
 			}
 			continue
 		}
-		fixable[key] = true
 		ak := actionKey(f)
-		if fixableBy[key] == nil {
-			fixableBy[key] = map[string]bool{}
-		}
-		fixableBy[key][ak] = true
-		kevVuln[key] = kevVuln[key] || f.KEV
+		c.fixableBy(f, ak)
 		s.addAction(acc, ak, f, links, bumps)
 	}
-	// Une image déjà à la dernière version publiée n'a plus de geste : le correctif existe en amont
-	// (Debian…) mais l'éditeur ne l'a pas encore livré. Ces failles sont « en attente », comme celles
-	// sans correctif, et l'action quitte la liste. Une faille que d'autres gestes corrigent reste à faire.
-	for k, x := range acc {
-		if !x.a.OnLatest {
-			continue
-		}
-		for v := range x.vulns {
-			delete(fixableBy[v], k)
-		}
-		delete(acc, k)
-	}
-	for v, by := range fixableBy {
-		if len(by) == 0 {
-			delete(fixable, v)
-			waiting[v] = true
-			if kevVuln[v] {
-				waitingKEV[v] = true
-			}
-		}
-	}
-	for k := range fixable {
-		delete(waiting, k)
-		delete(waitingKEV, k)
-	}
-
-	plan := ActionPlan{Open: len(open), Fixable: len(fixable), Waiting: len(waiting), WaitingExploited: len(waitingKEV)}
+	c.dropOnLatest(acc)
+	c.settle()
+	plan := ActionPlan{Open: len(c.open), Fixable: len(c.fixable), Waiting: len(c.waiting), WaitingExploited: len(c.waitingKEV)}
 	for _, x := range acc {
-		a := x.a
-		before := map[string]bool{}
-		for t := range x.targets {
-			for v := range scopeVulns[t] {
-				before[v] = true
-			}
-		}
-		a.Before, a.Fixes = len(before), len(x.vulns)
-		a.After = max(a.Before-a.Fixes, 0)
-		for v := range x.vulns {
-			a.Vulns = append(a.Vulns, v)
-		}
-		slices.Sort(a.Vulns)
-		if len(a.Vulns) > 30 {
-			a.Vulns = a.Vulns[:30]
-		}
-		slices.SortFunc(a.Targets, func(p, q ActionTarget) int { return cmp.Compare(p.Name, q.Name) })
-		if a.Kind == ActDep {
-			a.To = highestVersion(x.fixes, a.Ecosystem)
-			a.Title = "Mettre à jour " + a.Package + " " + a.From + " → " + a.To
-			if a.Package == goStdlib && a.Ecosystem == ecoGo {
-				a.From = ""
-				a.Title = "Recompiler avec Go " + strings.TrimPrefix(a.To, "v") + " ou plus récent"
-			}
-		}
-		if a.Kind == ActDeps && len(x.via) > 0 {
-			type kv struct {
-				k string
-				n int
-			}
-			var vs []kv
-			for k, n := range x.via {
-				vs = append(vs, kv{k, n})
-			}
-			slices.SortFunc(vs, func(p, q kv) int { return cmp.Or(cmp.Compare(q.n, p.n), cmp.Compare(p.k, q.k)) })
-			for _, v := range vs[:min(len(vs), 5)] {
-				a.Via = append(a.Via, v.k)
-			}
-		}
+		a := x.finish(c.scopeVulns)
 		a.Steps, a.Command = howTo(&a, x, hostCmds)
 		plan.Actions = append(plan.Actions, a)
 		if a.Urgent {
@@ -414,6 +356,124 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 			cmp.Compare(q.Fixes, p.Fixes), cmp.Compare(p.Title, q.Title))
 	})
 	return plan, nil
+}
+
+// planCounts compte les failles distinctes du plan : ouvertes, corrigeables (et par quels
+// gestes), en attente d'un correctif.
+type planCounts struct {
+	scopeVulns                                  map[string]map[string]bool // cible → failles distinctes ouvertes
+	open, fixable, waiting, waitingKEV, kevVuln map[string]bool
+	by                                          map[string]map[string]bool // faille corrigeable → gestes qui la corrigent
+}
+
+func newPlanCounts() *planCounts {
+	return &planCounts{
+		scopeVulns: map[string]map[string]bool{}, by: map[string]map[string]bool{},
+		open: map[string]bool{}, fixable: map[string]bool{}, waiting: map[string]bool{}, waitingKEV: map[string]bool{}, kevVuln: map[string]bool{},
+	}
+}
+
+// see compte une faille ouverte sur sa cible.
+func (c *planCounts) see(f *Finding) {
+	c.open[f.VulnID] = true
+	if c.scopeVulns[f.TargetID] == nil {
+		c.scopeVulns[f.TargetID] = map[string]bool{}
+	}
+	c.scopeVulns[f.TargetID][f.VulnID] = true
+}
+
+// waits compte une faille sans correctif publié.
+func (c *planCounts) waits(f *Finding) {
+	c.see(f)
+	c.waiting[f.VulnID] = true
+	if f.KEV {
+		c.waitingKEV[f.VulnID] = true
+	}
+}
+
+// fixableBy compte une faille corrigeable, et le geste ak qui la corrige.
+func (c *planCounts) fixableBy(f *Finding, ak string) {
+	c.see(f)
+	key := f.VulnID
+	c.fixable[key] = true
+	if c.by[key] == nil {
+		c.by[key] = map[string]bool{}
+	}
+	c.by[key][ak] = true
+	c.kevVuln[key] = c.kevVuln[key] || f.KEV
+}
+
+// dropOnLatest : une image déjà à la dernière version publiée n'a plus de geste : le correctif
+// existe en amont (Debian…) mais l'éditeur ne l'a pas encore livré. L'action quitte la liste.
+func (c *planCounts) dropOnLatest(acc map[string]*actAcc) {
+	for k, x := range acc {
+		if !x.a.OnLatest {
+			continue
+		}
+		for v := range x.vulns {
+			delete(c.by[v], k)
+		}
+		delete(acc, k)
+	}
+}
+
+// settle : une faille qu'aucun geste ne corrige plus est « en attente », comme celles sans
+// correctif ; une faille que d'autres gestes corrigent reste à faire.
+func (c *planCounts) settle() {
+	for v, by := range c.by {
+		if len(by) == 0 {
+			delete(c.fixable, v)
+			c.waiting[v] = true
+			if c.kevVuln[v] {
+				c.waitingKEV[v] = true
+			}
+		}
+	}
+	for k := range c.fixable {
+		delete(c.waiting, k)
+		delete(c.waitingKEV, k)
+	}
+}
+
+// finish complète l'action : failles avant et après, les trente premières, cibles triées,
+// version visée d'une dépendance directe, dépendances directes qui amènent les indirectes.
+func (x *actAcc) finish(scopeVulns map[string]map[string]bool) Action {
+	a := x.a
+	before := map[string]bool{}
+	for t := range x.targets {
+		for v := range scopeVulns[t] {
+			before[v] = true
+		}
+	}
+	a.Before, a.Fixes = len(before), len(x.vulns)
+	a.After = max(a.Before-a.Fixes, 0)
+	for v := range x.vulns {
+		a.Vulns = append(a.Vulns, v)
+	}
+	slices.Sort(a.Vulns)
+	if len(a.Vulns) > 30 {
+		a.Vulns = a.Vulns[:30]
+	}
+	slices.SortFunc(a.Targets, func(p, q ActionTarget) int { return cmp.Compare(p.Name, q.Name) })
+	if a.Kind == ActDep {
+		a.To = highestVersion(x.fixes, a.Ecosystem)
+		a.Title = "Mettre à jour " + a.Package + " " + a.From + " → " + a.To
+		if a.Package == goStdlib && a.Ecosystem == ecoGo {
+			a.From = ""
+			a.Title = "Recompiler avec Go " + strings.TrimPrefix(a.To, "v") + " ou plus récent"
+		}
+	}
+	if a.Kind == ActDeps {
+		a.Via = topVia(x.via, 5)
+	}
+	return a
+}
+
+// topVia : les n dépendances directes qui amènent le plus de paquets vulnérables.
+func topVia(via map[string]int, n int) []string {
+	keys := slices.Collect(maps.Keys(via))
+	slices.SortFunc(keys, func(p, q string) int { return cmp.Or(cmp.Compare(via[q], via[p]), cmp.Compare(p, q)) })
+	return keys[:min(len(keys), n)]
 }
 
 func boolCmp(a, b bool) int {
@@ -493,91 +553,136 @@ func projectOf(f *Finding) string {
 	return f.TargetName
 }
 
-func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links map[string]targetLinks, bumps *bumpIndex) {
+func (*Store) addAction(acc map[string]*actAcc, key string, f *Finding, links map[string]targetLinks, bumps *bumpIndex) {
 	x := acc[key]
 	if x == nil {
-		kind, _, _ := strings.Cut(key, "|")
-		x = &actAcc{
-			a:     Action{ID: key, Kind: kind, Project: projectOf(f), Ecosystem: f.Ecosystem},
-			vulns: map[string]bool{}, targets: map[string]bool{}, via: map[string]int{}, ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{},
-		}
-		a := &x.a
-		img, tag := imageName(f.Image)
-		switch kind {
-		case ActHost:
-			a.Title = "Mettre à jour les paquets système de " + f.TargetName
-		case ActImage:
-			a.UpTo = true
-			if d := f.Deploy; d != nil && d.Chart != "" && strings.Contains(key, "|chart:") {
-				a.Title = "Mettre à jour le chart Helm " + d.Chart
-				a.Package, a.From = d.Chart, d.ChartVersion
-				ms, amb := declaredFor(f, bumps.charts[chartKey(d.Chart)], bumps.rules)
-				a.addDeclared(bumps, ms, amb)
-				// L'image épinglée dans les values de cette même release prime sur le chart : c'est
-				// son tag qu'il faut monter (le chart n'y est pour rien).
-				a.addPins(bumps, f, bumps.declared[NormImage(img)])
-				a.NoRepo = !bumps.hasRepos
-				a.addMerged(bumps, f, img, tag)
-				a.useVerified(bumps.verified["helm|"+chartKey(d.Chart)+"|"+d.ChartVersion])
-				a.markChartOnLatest()
-				if !newerVersion(a.To, a.From) {
-					a.To = ""
-				}
-				a.setVersionCheck()
-				break
-			}
-			a.Title = "Mettre à jour l'image " + img
-			a.From = tag
-			if b, ok := bumps.running[NormImage(img)]; ok {
-				a.To = b.Latest
-			} else {
-				a.useVerified(bumps.verified["image|"+NormImage(img)+"|"+tag])
-			}
-			ms, amb := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
-			a.addDeclared(bumps, ms, amb)
-			a.addMerged(bumps, f, img, tag)
-			a.NoRepo = !bumps.hasRepos
-			a.markOnLatest()
-			// La vérification des versions a pu passer avant que l'image ne soit montée : sa
-			// « dernière version » est alors celle qui tourne déjà, voire plus ancienne.
-			if !newerVersion(a.To, a.From) {
-				a.To = ""
-			}
-			a.setVersionCheck()
-		case ActRebuild:
-			a.Title = "Reconstruire l'image de " + displayScope(f) + " sur une base à jour"
-		case ActDep:
-			a.Package, a.From = f.Package, f.Version
-		case ActDeps:
-			a.Title = "Mettre à jour les dépendances " + ecoLabel(f.Ecosystem) + " indirectes de " + displayScope(f)
-			if f.Dep == "" {
-				a.Title = "Mettre à jour les dépendances " + ecoLabel(f.Ecosystem) + " de " + displayScope(f)
-			}
-		case ActMitigate:
-			a.Title = "Réduire l'exposition de " + displayTarget(f) + " en attendant un correctif"
-		}
-		a.Deploy = f.Deploy
-		// Votre image est écrite dans un dépôt GitOps : après reconstruction, y monter le tag.
-		if (kind == ActRebuild || kind == ActDep || kind == ActDeps) && f.Kind == KindContainer && f.Image != "" {
-			ms, amb := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
-			for _, b := range ms {
-				a.Declared = append(a.Declared, bumps.declOf(b))
-			}
-			a.DeclAmbiguous = amb
-		}
+		x = newAction(key, f, bumps)
 		acc[key] = x
 	}
-	a := &x.a
-	if !x.targets[f.TargetID] {
-		x.targets[f.TargetID] = true
-		a.Targets = append(a.Targets, ActionTarget{ID: f.TargetID, Name: displayTarget(f), Node: f.Node})
-		if l := links[f.TargetID]; l.coolify != "" && !hasLink(a.Links, l.coolify) {
-			a.Links = append(a.Links, ActionLink{Label: "Coolify : " + displayTarget(f), URL: l.coolify})
-		}
-		if l := links[f.TargetID]; l.repo != "" && a.Kind != ActImage && !hasLink(a.Links, l.repo) {
-			a.Links = append(a.Links, ActionLink{Label: "Dépôt", URL: l.repo})
-		}
+	x.addTarget(f, links)
+	x.add(f)
+}
+
+// newAction crée l'action de la clé key, décrite à partir de son premier constat.
+func newAction(key string, f *Finding, bumps *bumpIndex) *actAcc {
+	kind, _, _ := strings.Cut(key, "|")
+	x := &actAcc{
+		a:     Action{ID: key, Kind: kind, Project: projectOf(f), Ecosystem: f.Ecosystem},
+		vulns: map[string]bool{}, targets: map[string]bool{}, via: map[string]int{}, ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{},
 	}
+	a := &x.a
+	img, _ := imageName(f.Image)
+	switch kind {
+	case ActHost:
+		a.Title = "Mettre à jour les paquets système de " + f.TargetName
+	case ActImage:
+		a.UpTo = true
+		if d := f.Deploy; d != nil && d.Chart != "" && strings.Contains(key, "|chart:") {
+			a.chartUpdate(f, bumps)
+		} else {
+			a.imageUpdate(f, bumps)
+		}
+	case ActRebuild:
+		a.Title = "Reconstruire l'image de " + displayScope(f) + " sur une base à jour"
+	case ActDep:
+		a.Package, a.From = f.Package, f.Version
+	case ActDeps:
+		a.Title = depsTitle(f)
+	case ActMitigate:
+		a.Title = "Réduire l'exposition de " + displayTarget(f) + " en attendant un correctif"
+	}
+	a.Deploy = f.Deploy
+	if kind == ActRebuild || kind == ActDep || kind == ActDeps {
+		a.ownImage(f, img, bumps)
+	}
+	return x
+}
+
+// depsTitle : « Mettre à jour les dépendances npm (indirectes) de … ».
+func depsTitle(f *Finding) string {
+	if f.Dep == "" {
+		return "Mettre à jour les dépendances " + ecoLabel(f.Ecosystem) + " de " + displayScope(f)
+	}
+	return "Mettre à jour les dépendances " + ecoLabel(f.Ecosystem) + " indirectes de " + displayScope(f)
+}
+
+// ownImage : votre image est écrite dans un dépôt GitOps : après reconstruction, y monter le tag.
+func (a *Action) ownImage(f *Finding, img string, bumps *bumpIndex) {
+	if f.Kind != KindContainer || f.Image == "" {
+		return
+	}
+	ms, amb := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
+	for _, b := range ms {
+		a.Declared = append(a.Declared, bumps.declOf(b))
+	}
+	a.DeclAmbiguous = amb
+}
+
+// chartUpdate : logiciel tiers installé par un chart Helm, qui se met à jour par le chart.
+func (a *Action) chartUpdate(f *Finding, bumps *bumpIndex) {
+	d := f.Deploy
+	img, tag := imageName(f.Image)
+	a.Title = "Mettre à jour le chart Helm " + d.Chart
+	a.Package, a.From = d.Chart, d.ChartVersion
+	ms, amb := declaredFor(f, bumps.charts[chartKey(d.Chart)], bumps.rules)
+	a.addDeclared(bumps, ms, amb)
+	// L'image épinglée dans les values de cette même release prime sur le chart : c'est
+	// son tag qu'il faut monter (le chart n'y est pour rien).
+	a.addPins(bumps, f, bumps.declared[NormImage(img)])
+	a.NoRepo = !bumps.hasRepos
+	a.addMerged(bumps, f, img, tag)
+	a.useVerified(bumps.verified["helm|"+chartKey(d.Chart)+"|"+d.ChartVersion])
+	a.markChartOnLatest()
+	if !newerVersion(a.To, a.From) {
+		a.To = ""
+	}
+	a.setVersionCheck()
+}
+
+// imageUpdate : logiciel tiers utilisé tel quel, qui se met à jour par une image plus récente.
+func (a *Action) imageUpdate(f *Finding, bumps *bumpIndex) {
+	img, tag := imageName(f.Image)
+	a.Title = "Mettre à jour l'image " + img
+	a.From = tag
+	if b, ok := bumps.running[NormImage(img)]; ok {
+		a.To = b.Latest
+	} else {
+		a.useVerified(bumps.verified["image|"+NormImage(img)+"|"+tag])
+	}
+	ms, amb := declaredFor(f, bumps.declared[NormImage(img)], bumps.rules)
+	a.addDeclared(bumps, ms, amb)
+	a.addMerged(bumps, f, img, tag)
+	a.NoRepo = !bumps.hasRepos
+	a.markOnLatest()
+	// La vérification des versions a pu passer avant que l'image ne soit montée : sa
+	// « dernière version » est alors celle qui tourne déjà, voire plus ancienne.
+	if !newerVersion(a.To, a.From) {
+		a.To = ""
+	}
+	a.setVersionCheck()
+}
+
+// addTarget ajoute la cible du constat, une fois, avec ses liens (Coolify, dépôt).
+func (x *actAcc) addTarget(f *Finding, links map[string]targetLinks) {
+	a := &x.a
+	if x.targets[f.TargetID] {
+		return
+	}
+	x.targets[f.TargetID] = true
+	a.Targets = append(a.Targets, ActionTarget{ID: f.TargetID, Name: displayTarget(f), Node: f.Node})
+	l := links[f.TargetID]
+	if l.coolify != "" && !hasLink(a.Links, l.coolify) {
+		a.Links = append(a.Links, ActionLink{Label: "Coolify : " + displayTarget(f), URL: l.coolify})
+	}
+	if l.repo != "" && a.Kind != ActImage && !hasLink(a.Links, l.repo) {
+		a.Links = append(a.Links, ActionLink{Label: "Dépôt", URL: l.repo})
+	}
+}
+
+// add compte le constat dans l'action : faille, urgence, priorité, versions corrigées,
+// paquets et gestionnaires concernés.
+func (x *actAcc) add(f *Finding) {
+	a := &x.a
 	if !x.vulns[f.VulnID] {
 		x.vulns[f.VulnID] = true
 		if f.KEV {
@@ -590,36 +695,46 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 	if f.Relevance == relevance.Relevant || a.Kind == ActImage {
 		a.Priority = max(a.Priority, f.Priority)
 	}
-	if f.Fixed != "" {
-		for _, v := range strings.Split(f.Fixed, ", ") {
-			if !slices.Contains(x.fixes, v) {
-				x.fixes = append(x.fixes, v)
-			}
-		}
-	}
+	x.addFixes(f.Fixed)
 	for _, v := range f.Via {
 		x.via[v]++
 	}
 	x.ecos[f.Ecosystem] = true
 	x.pkgs[f.Package] = true
-	if f.rebootPending {
-		x.reboot = true
-	}
-	if !isKernelSource(f.Package) {
-		x.userland = true
-	}
+	x.reboot = x.reboot || f.rebootPending
+	x.userland = x.userland || !isKernelSource(f.Package)
 	for _, l := range f.Locations {
-		switch {
-		case strings.HasSuffix(l, "pnpm-lock.yaml") || strings.Contains(l, "/.pnpm/"):
-			x.managers["pnpm"] = true
-		case strings.HasSuffix(l, "yarn.lock"):
-			x.managers["yarn"] = true
-		case strings.HasSuffix(l, "poetry.lock"):
-			x.managers["poetry"] = true
-		case strings.HasSuffix(l, "uv.lock"):
-			x.managers["uv"] = true
+		if m := lockManager(l); m != "" {
+			x.managers[m] = true
 		}
 	}
+}
+
+// addFixes note les versions corrigées (« 1.2.3, 2.0.1 ») pas encore vues.
+func (x *actAcc) addFixes(fixed string) {
+	if fixed == "" {
+		return
+	}
+	for _, v := range strings.Split(fixed, ", ") {
+		if !slices.Contains(x.fixes, v) {
+			x.fixes = append(x.fixes, v)
+		}
+	}
+}
+
+// lockManager : le gestionnaire de paquets qu'indique un lockfile ("" pour npm et les autres).
+func lockManager(loc string) string {
+	switch {
+	case strings.HasSuffix(loc, "pnpm-lock.yaml") || strings.Contains(loc, "/.pnpm/"):
+		return "pnpm"
+	case strings.HasSuffix(loc, "yarn.lock"):
+		return "yarn"
+	case strings.HasSuffix(loc, "poetry.lock"):
+		return "poetry"
+	case strings.HasSuffix(loc, "uv.lock"):
+		return "uv"
+	}
+	return ""
 }
 
 // newerVersion dit si to est une montée par rapport à from. Un tag qui ne se compare pas

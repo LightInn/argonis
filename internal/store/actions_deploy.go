@@ -14,13 +14,13 @@ import (
 // (« nouvelle image ») ne se fait pas au même endroit selon l'outil, et un outil GitOps
 // remettrait en place une modification faite à la main dans le cluster.
 
-// hostSteps : override est la commande de votre outil de déploiement pour cette cible
-// (réglage host.update_commands) ; vide, on donne celle du gestionnaire de paquets.
 // isKernelSource : paquet source du noyau Linux (le « linux » d'une distribution et ses variantes).
 func isKernelSource(pkg string) bool {
 	return pkg == "linux" || strings.HasPrefix(pkg, "linux-") && !strings.HasPrefix(pkg, "linux-firmware")
 }
 
+// hostSteps : override est la commande de votre outil de déploiement pour cette cible
+// (réglage host.update_commands) ; vide, on donne celle du gestionnaire de paquets.
 func hostSteps(a *Action, x *actAcc, target, override string) ([]string, string) {
 	// Un redémarrage attend et seul le noyau est concerné : les paquets sont déjà à jour, le
 	// correctif est installé mais ce n'est pas lui qui tourne. Rejouer la mise à jour ne change rien.
@@ -30,27 +30,40 @@ func hostSteps(a *Action, x *actAcc, target, override string) ([]string, string)
 			"Redémarrer " + target + " (hors heures d'usage : ses services s'interrompent le temps du redémarrage).",
 		}, "sudo reboot"
 	}
-	if override != "" {
-		steps := []string{"Lancer la procédure de mise à jour de " + target + " avec votre outil de déploiement (voir la commande)."}
-		if x.pkgs["linux"] || hasPrefixKey(x.pkgs, "linux-image") || x.pkgs["kernel"] {
-			steps = append(steps, "Redémarrer si le noyau a été mis à jour.")
-		}
-		return steps, override
-	}
-	var cmd string
-	switch {
-	case hasPrefixKey(x.ecos, "Alpine"):
-		cmd = "apk upgrade --available"
-	case hasPrefixKey(x.ecos, "Debian") || hasPrefixKey(x.ecos, "Ubuntu"):
-		cmd = "apt update && apt upgrade -y"
-	case hasPrefixKey(x.ecos, "Red Hat") || hasPrefixKey(x.ecos, "Rocky Linux") || hasPrefixKey(x.ecos, "AlmaLinux") || hasPrefixKey(x.ecos, "Fedora"):
-		cmd = "dnf upgrade -y"
-	case hasPrefixKey(x.ecos, "SUSE") || hasPrefixKey(x.ecos, "openSUSE"):
-		cmd = "zypper update -y"
-	}
 	var steps []string
-	if d := a.Deploy; d != nil && d.Runtime == report.RuntimeIncusHost {
-		steps = append(steps, "Instance Incus : la mettre à jour depuis l'hôte, sans s'y connecter.")
+	cmd := override
+	if override != "" {
+		steps = []string{"Lancer la procédure de mise à jour de " + target + " avec votre outil de déploiement (voir la commande)."}
+	} else {
+		var step string
+		step, cmd = upgradeOn(a.Deploy, target, upgradeCmd(x.ecos))
+		steps = []string{step}
+	}
+	if x.pkgs["linux"] || hasPrefixKey(x.pkgs, "linux-image") || x.pkgs["kernel"] {
+		steps = append(steps, "Redémarrer si le noyau a été mis à jour.")
+	}
+	return steps, cmd
+}
+
+// upgradeCmd : la mise à jour des paquets selon la distribution ("" si inconnue).
+func upgradeCmd(ecos map[string]bool) string {
+	switch {
+	case hasPrefixKey(ecos, "Alpine"):
+		return "apk upgrade --available"
+	case hasPrefixKey(ecos, "Debian") || hasPrefixKey(ecos, "Ubuntu"):
+		return "apt update && apt upgrade -y"
+	case hasPrefixKey(ecos, "Red Hat") || hasPrefixKey(ecos, "Rocky Linux") || hasPrefixKey(ecos, "AlmaLinux") || hasPrefixKey(ecos, "Fedora"):
+		return "dnf upgrade -y"
+	case hasPrefixKey(ecos, "SUSE") || hasPrefixKey(ecos, "openSUSE"):
+		return "zypper update -y"
+	}
+	return ""
+}
+
+// upgradeOn dit où lancer la mise à jour : depuis l'hôte Incus pour une instance, sinon sur
+// la machine elle-même, avec sudo (sauf apk, lancé en root sur Alpine).
+func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
+	if d != nil && d.Runtime == report.RuntimeIncusHost {
 		if cmd != "" {
 			proj := ""
 			if d.IncusProject != "" && d.IncusProject != "default" {
@@ -58,16 +71,12 @@ func hostSteps(a *Action, x *actAcc, target, override string) ([]string, string)
 			}
 			cmd = "incus exec" + proj + " " + d.Instance + " -- sh -c '" + cmd + "'"
 		}
-	} else {
-		steps = append(steps, "Se connecter à "+target+" et mettre à jour les paquets.")
-		if cmd != "" && !strings.HasPrefix(cmd, "apk") {
-			cmd = "sudo " + strings.ReplaceAll(cmd, "&& ", "&& sudo ")
-		}
+		return "Instance Incus : la mettre à jour depuis l'hôte, sans s'y connecter.", cmd
 	}
-	if x.pkgs["linux"] || hasPrefixKey(x.pkgs, "linux-image") || x.pkgs["kernel"] {
-		steps = append(steps, "Redémarrer si le noyau a été mis à jour.")
+	if cmd != "" && !strings.HasPrefix(cmd, "apk") {
+		cmd = "sudo " + strings.ReplaceAll(cmd, "&& ", "&& sudo ")
 	}
-	return steps, cmd
+	return "Se connecter à " + target + " et mettre à jour les paquets.", cmd
 }
 
 func imageSteps(a *Action) ([]string, string) {
@@ -76,21 +85,35 @@ func imageSteps(a *Action) ([]string, string) {
 		d = &report.Deploy{}
 	}
 	chart := strings.HasPrefix(a.Title, "Mettre à jour le chart")
-	var steps []string
+	steps := append([]string{versionStep(a, chart)}, declSteps(a)...)
+	more, cmd := deploySteps(a, d, chart)
+	steps = append(steps, more...)
+	if prPending(a) {
+		cmd = "" // fusionner la PR d'abord : l'outil de déploiement applique ensuite
+	} else if len(a.Declared) > 0 && cmd == "" && slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.PR == nil }) {
+		cmd = "argonis bump apply " + a.Declared[0].Repo + " --pr"
+	}
+	steps = append(steps, "Le nombre de failles corrigées dépend de ce que l'éditeur a intégré dans la nouvelle version.")
+	return steps, cmd
+}
+
+// versionStep : la version plus récente, ou ce qu'Argonis n'a pas pu vérifier.
+func versionStep(a *Action, chart bool) string {
 	switch {
 	case chart && a.To != "":
-		steps = append(steps, fmt.Sprintf("Le chart %s a une version plus récente : %s (vous avez %s). Il apporte les images à jour de l'éditeur.", a.Package, a.To, verOr(a.From)))
+		return fmt.Sprintf("Le chart %s a une version plus récente : %s (vous avez %s). Il apporte les images à jour de l'éditeur.", a.Package, a.To, verOr(a.From))
 	case chart:
-		steps = append(steps, "Argonis n'a pas pu vérifier si une version plus récente existe pour le chart "+a.Package+" (vous avez "+verOr(a.From)+") : regarder les versions publiées par son dépôt avant de monter. Une nouvelle version apporte les images à jour de l'éditeur.")
+		return "Argonis n'a pas pu vérifier si une version plus récente existe pour le chart " + a.Package + " (vous avez " + verOr(a.From) + ") : regarder les versions publiées par son dépôt avant de monter. Une nouvelle version apporte les images à jour de l'éditeur."
 	case a.To != "":
-		steps = append(steps, fmt.Sprintf("Une version plus récente existe : %s (vous avez %s).", a.To, orLatest(a.From)))
+		return fmt.Sprintf("Une version plus récente existe : %s (vous avez %s).", a.To, orLatest(a.From))
 	case a.From == "" || a.From == floatingTag:
-		steps = append(steps, "Le tag suit la dernière version : il suffit de retélécharger l'image.")
-	default:
-		steps = append(steps, "Argonis n'a pas pu vérifier s'il existe une version plus récente de l'image (vous avez "+a.From+") : regarder les versions publiées avant de monter.")
+		return "Le tag suit la dernière version : il suffit de retélécharger l'image."
 	}
-	steps = append(steps, declSteps(a)...)
-	cmd := ""
+	return "Argonis n'a pas pu vérifier s'il existe une version plus récente de l'image (vous avez " + a.From + ") : regarder les versions publiées avant de monter."
+}
+
+// deploySteps : où et comment changer la version, selon l'outil qui déploie la cible.
+func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd string) {
 	ref := a.Title[strings.LastIndex(a.Title, " ")+1:] // l'image (ou le chart) nommée dans le titre
 	tag := cmpStr(a.To, a.From)
 	switch d.Manager {
@@ -112,17 +135,8 @@ func imageSteps(a *Action) ([]string, string) {
 			"Ne pas modifier à la main dans le cluster : Argo CD le signalerait comme dérive et le remettrait.")
 		cmd = "argocd app sync " + d.Release
 	case report.ManagerHelm:
-		if chart {
-			v := ""
-			if a.To != "" {
-				v = " --version " + a.To
-			}
-			steps = append(steps, "Release Helm installée à la main : la mettre à jour en gardant ses valeurs.")
-			cmd = fmt.Sprintf("helm repo update && helm upgrade %s <dépôt>/%s -n %s --reuse-values%s", cmpStr(d.Release, a.Package), a.Package, d.Namespace, v)
-		} else {
-			steps = append(steps, "Image fixée dans les values de la release Helm : changer image.tag, puis mettre à jour la release.")
-			cmd = fmt.Sprintf("helm upgrade %s <chart> -n %s --reuse-values --set image.tag=%s", d.Release, d.Namespace, tag)
-		}
+		step, c := helmSteps(a, d, chart, tag)
+		steps, cmd = append(steps, step), c
 	case report.ManagerKubectl:
 		cmd = kubectlImageCmd(d, ref, a.To, a.From)
 		steps = append(steps, "Manifeste appliqué à la main : changer l'image de la charge de travail, ou la redémarrer si le tag est flottant.")
@@ -132,13 +146,21 @@ func imageSteps(a *Action) ([]string, string) {
 			cmd = "docker pull " + ref + ":" + orLatest(tag)
 		}
 	}
-	if prPending(a) {
-		cmd = "" // fusionner la PR d'abord : l'outil de déploiement applique ensuite
-	} else if len(a.Declared) > 0 && cmd == "" && slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.PR == nil }) {
-		cmd = "argonis bump apply " + a.Declared[0].Repo + " --pr"
-	}
-	steps = append(steps, "Le nombre de failles corrigées dépend de ce que l'éditeur a intégré dans la nouvelle version.")
 	return steps, cmd
+}
+
+// helmSteps : une release Helm installée à la main, mise à jour en gardant ses valeurs.
+func helmSteps(a *Action, d *report.Deploy, chart bool, tag string) (step, cmd string) {
+	if !chart {
+		return "Image fixée dans les values de la release Helm : changer image.tag, puis mettre à jour la release.",
+			fmt.Sprintf("helm upgrade %s <chart> -n %s --reuse-values --set image.tag=%s", d.Release, d.Namespace, tag)
+	}
+	v := ""
+	if a.To != "" {
+		v = " --version " + a.To
+	}
+	return "Release Helm installée à la main : la mettre à jour en gardant ses valeurs.",
+		fmt.Sprintf("helm repo update && helm upgrade %s <dépôt>/%s -n %s --reuse-values%s", cmpStr(d.Release, a.Package), a.Package, d.Namespace, v)
 }
 
 // declSteps : où la version est écrite dans vos dépôts, la demande de fusion à faire (celle de
@@ -185,6 +207,27 @@ func prSteps(a *Action, d ActionDecl) []string {
 		return []string{fmt.Sprintf("PR #%d fusionnée, en attente du déploiement par %s (%s %s → %s).", pr.Number, deployerName(a), name, d.Current, pr.To)}
 	}
 	out := []string{fmt.Sprintf("Fusionner la PR #%d : %s %s → %s (%#q ligne %d).", pr.Number, name, d.Current, pr.To, d.File, d.Line)}
+	out = append(out, prState(pr)...)
+	if lv, ok := bump.ParseVersion(d.Latest); ok {
+		if tv, ok := bump.ParseVersion(pr.To); ok && bump.Compare(tv, lv) < 0 {
+			out = append(out, fmt.Sprintf("Cette PR ne monte que vers %[2]s : une version plus récente existe (%[1]s).", d.Latest, pr.To))
+		}
+	}
+	var others []string
+	for _, p := range d.PRs {
+		if p.Number != pr.Number && p.State != prMerged {
+			others = append(others, fmt.Sprintf("#%d (→ %s)", p.Number, p.To))
+		}
+	}
+	if len(others) > 0 {
+		out = append(out, "D'autres PR touchent cette ligne : "+strings.Join(others, ", ")+".")
+	}
+	return out
+}
+
+// prState : ce qui empêche encore de fusionner (brouillon, conflit, CI).
+func prState(pr *ActionPR) []string {
+	var out []string
 	switch pr.State {
 	case "draft":
 		out = append(out, "La PR est en brouillon : la passer en « prête à relire » avant de la fusionner.")
@@ -196,22 +239,6 @@ func prSteps(a *Action, d ActionDecl) []string {
 		out = append(out, "La CI de la PR est en échec : corriger avant de fusionner.")
 	case "pending":
 		out = append(out, "La CI de la PR est encore en cours.")
-	}
-	if lv, ok := bump.ParseVersion(d.Latest); ok {
-		if tv, ok := bump.ParseVersion(pr.To); ok && bump.Compare(tv, lv) < 0 {
-			out = append(out, fmt.Sprintf("Cette PR ne monte que vers %[2]s : une version plus récente existe (%[1]s).", d.Latest, pr.To))
-		}
-	}
-	if len(d.PRs) > 1 {
-		var others []string
-		for _, p := range d.PRs {
-			if p.Number != pr.Number && p.State != prMerged {
-				others = append(others, fmt.Sprintf("#%d (→ %s)", p.Number, p.To))
-			}
-		}
-		if len(others) > 0 {
-			out = append(out, "D'autres PR touchent cette ligne : "+strings.Join(others, ", ")+".")
-		}
 	}
 	return out
 }

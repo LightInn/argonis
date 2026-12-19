@@ -39,81 +39,115 @@ const lorem = "A flaw was found in the parsing routine. When processing a crafte
 
 // Seed remplit st. Le résultat ne dépend que de seed.
 func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
-	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)) //nolint:gosec // G404 : données de test reproductibles, pas de secret
-	now := time.Now().UTC()
-
-	// Paquets : une base Debian commune (versions qui varient un peu d'une image à l'autre)
-	// et des paquets npm propres à chaque application.
-	type pkg struct{ eco, name, version string }
-	base := make([]pkg, sc.BasePackages)
-	for i := range base {
-		base[i] = pkg{"Debian:12", fmt.Sprintf("libdeb%03d", i), fmt.Sprintf("1.%d.%d-1", i%7, r.IntN(3))}
+	sd := &seeder{
+		st: st, sc: sc, now: time.Now().UTC(), seen: map[store.PkgKey]bool{},
+		r: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), //nolint:gosec // G404 : données de test reproductibles, pas de secret
 	}
-	var keys []store.PkgKey
-	seen := map[store.PkgKey]bool{}
-	sources := make([][]store.Pkg, sc.Images)
-	for img := range sources {
-		var ps []store.Pkg
-		for _, b := range base {
-			v := b.version
-			if r.IntN(10) == 0 { // image plus ancienne : autre version
-				v = strings.Replace(v, "-1", "-0", 1)
-			}
-			ps = append(ps, store.Pkg{Ecosystem: b.eco, Name: b.name, Version: v, Location: "var/lib/dpkg/status"})
+	sd.packages()
+	for _, step := range []func(context.Context) error{sd.vulns, sd.matches, sd.targets, sd.intel, sd.triage} {
+		if err := step(ctx); err != nil {
+			return err
 		}
-		for j := 0; j < sc.AppPackages; j++ {
-			// Les dépendances npm se recoupent beaucoup d'un projet à l'autre.
-			n := r.IntN(sc.AppPackages * 3)
-			ps = append(ps, store.Pkg{
-				Ecosystem: ecoNpm, Name: fmt.Sprintf("npm-lib-%04d", n), Version: fmt.Sprintf("%d.%d.0", n%5, r.IntN(4)),
-				Location: "app/package-lock.json", DevOnly: r.IntN(5) == 0,
-			})
-		}
+	}
+	return nil
+}
+
+// seeder génère le parc, étape par étape (l'ordre des tirages fixe le résultat).
+type seeder struct {
+	st      *store.Store
+	sc      Scale
+	r       *rand.Rand
+	now     time.Time
+	keys    []store.PkgKey // paquets distincts, dans l'ordre d'apparition
+	seen    map[store.PkgKey]bool
+	sources [][]store.Pkg // paquets de chaque image
+	cves    []string
+}
+
+type basePkg struct{ eco, name, version string }
+
+// packages : une base Debian commune (versions qui varient un peu d'une image à l'autre)
+// et des paquets npm propres à chaque application.
+func (sd *seeder) packages() {
+	base := make([]basePkg, sd.sc.BasePackages)
+	for i := range base {
+		base[i] = basePkg{"Debian:12", fmt.Sprintf("libdeb%03d", i), fmt.Sprintf("1.%d.%d-1", i%7, sd.r.IntN(3))}
+	}
+	sd.sources = make([][]store.Pkg, sd.sc.Images)
+	for img := range sd.sources {
+		ps := sd.image(base)
 		for _, p := range ps {
 			k := store.PkgKey{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version}
-			if !seen[k] {
-				seen[k] = true
-				keys = append(keys, k)
+			if !sd.seen[k] {
+				sd.seen[k] = true
+				sd.keys = append(sd.keys, k)
 			}
 		}
-		sources[img] = ps
+		sd.sources[img] = ps
 	}
+}
 
-	// Fiches de failles.
-	sevs := []string{osv.Critical, osv.High, osv.High, osv.Medium, osv.Medium, osv.Medium, osv.Low, osv.Low, ""}
-	var cves []string
-	for i := 0; i < sc.Vulns; i++ {
-		cve := fmt.Sprintf("CVE-%d-%05d", 2018+i%8, i)
-		cves = append(cves, cve)
-		id := cve
-		if i%3 == 0 {
-			id = fmt.Sprintf("GHSA-%04x-%04x-%04x", i, i*7, i*13)
+// image : les paquets d'une image.
+func (sd *seeder) image(base []basePkg) []store.Pkg {
+	r := sd.r
+	ps := make([]store.Pkg, 0, len(base)+sd.sc.AppPackages)
+	for _, b := range base {
+		v := b.version
+		if r.IntN(10) == 0 { // image plus ancienne : autre version
+			v = strings.Replace(v, "-1", "-0", 1)
 		}
+		ps = append(ps, store.Pkg{Ecosystem: b.eco, Name: b.name, Version: v, Location: "var/lib/dpkg/status"})
+	}
+	for j := 0; j < sd.sc.AppPackages; j++ {
+		// Les dépendances npm se recoupent beaucoup d'un projet à l'autre.
+		n := r.IntN(sd.sc.AppPackages * 3)
+		ps = append(ps, store.Pkg{
+			Ecosystem: ecoNpm, Name: fmt.Sprintf("npm-lib-%04d", n), Version: fmt.Sprintf("%d.%d.0", n%5, r.IntN(4)),
+			Location: "app/package-lock.json", DevOnly: r.IntN(5) == 0,
+		})
+	}
+	return ps
+}
+
+var sevs = []string{osv.Critical, osv.High, osv.High, osv.Medium, osv.Medium, osv.Medium, osv.Low, osv.Low, ""}
+
+// vulns : les fiches de failles.
+func (sd *seeder) vulns(ctx context.Context) error {
+	r := sd.r
+	for i := 0; i < sd.sc.Vulns; i++ {
+		cve := fmt.Sprintf("CVE-%d-%05d", 2018+i%8, i)
+		sd.cves = append(sd.cves, cve)
 		sev := sevs[r.IntN(len(sevs))]
 		score := map[string]float64{osv.Critical: 9.8, osv.High: 7.5, osv.Medium: 5.3, osv.Low: 3.1}[sev]
 		details := strings.Repeat(lorem, 2+r.IntN(8))
 		if i%11 == 0 {
 			details += " This only affects Windows installations."
 		}
+		id := sd.vulnID(i)
 		raw := fmt.Sprintf(`{"id":%q,"summary":"Flaw %d","severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}]}`, id, i)
-		err := st.UpsertVuln(ctx, store.Vuln{
+		err := sd.st.UpsertVuln(ctx, store.Vuln{
 			ID: id, Summary: fmt.Sprintf("Out-of-bounds read in component %d allows denial of service", i),
-			Details: details, Severity: sev, Score: score, CVEs: []string{cve}, Published: now.Add(-time.Duration(r.IntN(900*24)) * time.Hour),
-			Modified: now, Raw: raw,
+			Details: details, Severity: sev, Score: score, CVEs: []string{cve}, Published: sd.now.Add(-time.Duration(r.IntN(900*24)) * time.Hour),
+			Modified: sd.now, Raw: raw,
 		})
 		if err != nil {
 			return err
 		}
 	}
-	vulnID := func(i int) string {
-		if i%3 == 0 {
-			return fmt.Sprintf("GHSA-%04x-%04x-%04x", i, i*7, i*13)
-		}
-		return cves[i]
-	}
+	return nil
+}
 
-	// Rapprochement : les paquets Debian ont beaucoup de failles, les paquets npm peu.
-	for _, k := range keys {
+func (sd *seeder) vulnID(i int) string {
+	if i%3 == 0 {
+		return fmt.Sprintf("GHSA-%04x-%04x-%04x", i, i*7, i*13)
+	}
+	return sd.cves[i]
+}
+
+// matches : les paquets Debian ont beaucoup de failles, les paquets npm peu.
+func (sd *seeder) matches(ctx context.Context) error {
+	r := sd.r
+	for _, k := range sd.keys {
 		var n int
 		switch {
 		case k.Ecosystem != ecoNpm && r.IntN(3) == 0:
@@ -121,43 +155,33 @@ func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
 		case k.Ecosystem == ecoNpm && r.IntN(25) == 0:
 			n = 1 + r.IntN(3)
 		}
-		var pv []store.PkgVuln
+		pv := make([]store.PkgVuln, 0, n)
 		for j := 0; j < n; j++ {
 			fixed := ""
 			if r.IntN(2) == 0 {
 				fixed = "9.9.9"
 			}
-			pv = append(pv, store.PkgVuln{VulnID: vulnID(r.IntN(sc.Vulns)), Fixed: fixed})
+			pv = append(pv, store.PkgVuln{VulnID: sd.vulnID(r.IntN(sd.sc.Vulns)), Fixed: fixed})
 		}
-		if err := st.SetPackageVulns(ctx, k, dedup(pv)); err != nil {
+		if err := sd.st.SetPackageVulns(ctx, k, dedup(pv)); err != nil {
 			return err
 		}
 	}
+	return nil
+}
 
-	// Cibles : un hôte par machine et des conteneurs répartis.
-	srcID := func(node, img int) string { return fmt.Sprintf("node%d/image:sha256-%04d", node, img) }
+func srcID(node, img int) string { return fmt.Sprintf("node%d/image:sha256-%04d", node, img) }
+
+// targets : un hôte par machine et des conteneurs répartis.
+func (sd *seeder) targets(ctx context.Context) error {
 	written := map[string]bool{}
-	for n := 0; n < sc.Nodes; n++ {
+	for n := 0; n < sd.sc.Nodes; n++ {
 		node := fmt.Sprintf("node%d", n)
 		if n == 0 {
 			node = "principal"
 		}
-		ts := []store.Target{{ID: node + "/host", Kind: "host", Name: node, Source: srcID(n, 0)}}
-		for t := n; t < sc.Targets; t += sc.Nodes {
-			img := t % sc.Images
-			tg := store.Target{
-				ID: fmt.Sprintf("%s/ctr-%03d", node, t), Kind: "container", Name: fmt.Sprintf("app-%03d", t),
-				Image: fmt.Sprintf("registry.local/app-%02d:latest", img), Source: srcID(n, img), State: "running",
-			}
-			if t%4 == 0 {
-				tg.CoolifyName, tg.CoolifyProject, tg.CoolifyGit = fmt.Sprintf("projet-%02d", img), fmt.Sprintf("Projet %d", img%12), "git@github.com:me/app.git"
-			}
-			if t%5 == 0 {
-				tg.CoolifyFQDN = fmt.Sprintf("https://app%d.example.org", t)
-			}
-			ts = append(ts, tg)
-		}
-		if err := st.SyncTargets(ctx, node, ts, ""); err != nil {
+		ts := sd.nodeTargets(n, node)
+		if err := sd.st.SyncTargets(ctx, node, ts, ""); err != nil {
 			return err
 		}
 		for _, tg := range ts {
@@ -166,31 +190,55 @@ func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
 			}
 			written[tg.Source] = true
 			img, _ := strconv.Atoi(tg.Source[strings.LastIndex(tg.Source, "-")+1:]) // nom fabriqué par Seed
-			if err := st.ReplacePackages(ctx, tg.Source, sources[img%len(sources)], ""); err != nil {
+			if err := sd.st.ReplacePackages(ctx, tg.Source, sd.sources[img%len(sd.sources)], ""); err != nil {
 				return err
 			}
 		}
 	}
+	return nil
+}
 
-	// KEV et EPSS.
+func (sd *seeder) nodeTargets(n int, node string) []store.Target {
+	ts := []store.Target{{ID: node + "/host", Kind: "host", Name: node, Source: srcID(n, 0)}}
+	for t := n; t < sd.sc.Targets; t += sd.sc.Nodes {
+		img := t % sd.sc.Images
+		tg := store.Target{
+			ID: fmt.Sprintf("%s/ctr-%03d", node, t), Kind: "container", Name: fmt.Sprintf("app-%03d", t),
+			Image: fmt.Sprintf("registry.local/app-%02d:latest", img), Source: srcID(n, img), State: "running",
+		}
+		if t%4 == 0 {
+			tg.CoolifyName, tg.CoolifyProject, tg.CoolifyGit = fmt.Sprintf("projet-%02d", img), fmt.Sprintf("Projet %d", img%12), "git@github.com:me/app.git"
+		}
+		if t%5 == 0 {
+			tg.CoolifyFQDN = fmt.Sprintf("https://app%d.example.org", t)
+		}
+		ts = append(ts, tg)
+	}
+	return ts
+}
+
+// intel : KEV et EPSS.
+func (sd *seeder) intel(ctx context.Context) error {
+	r := sd.r
 	var kev []intel.KEV
-	var epss []intel.EPSS
-	for i, c := range cves {
+	epss := make([]intel.EPSS, 0, len(sd.cves))
+	for i, c := range sd.cves {
 		if i%97 == 0 {
 			kev = append(kev, intel.KEV{CVE: c, Name: "exploited", Ransomware: i%3 == 0})
 		}
 		epss = append(epss, intel.EPSS{CVE: c, Score: r.Float64() * r.Float64() * r.Float64(), Percentile: r.Float64()})
 	}
-	if err := st.ReplaceKEV(ctx, kev); err != nil {
+	if err := sd.st.ReplaceKEV(ctx, kev); err != nil {
 		return err
 	}
-	if err := st.SaveEPSS(ctx, cves, epss); err != nil {
-		return err
-	}
-	// Quelques décisions de suivi.
+	return sd.st.SaveEPSS(ctx, sd.cves, epss)
+}
+
+// triage : quelques décisions de suivi.
+func (sd *seeder) triage(ctx context.Context) error {
 	for i := 0; i < 40; i++ {
-		t := fmt.Sprintf("principal/ctr-%03d", (i*sc.Nodes)%max(sc.Targets, 1))
-		if err := st.SetTriage(ctx, t, vulnID(r.IntN(sc.Vulns)), store.StatusFalsePositive, "test", time.Time{}); err != nil {
+		t := fmt.Sprintf("principal/ctr-%03d", (i*sd.sc.Nodes)%max(sd.sc.Targets, 1))
+		if err := sd.st.SetTriage(ctx, t, sd.vulnID(sd.r.IntN(sd.sc.Vulns)), store.StatusFalsePositive, "test", time.Time{}); err != nil {
 			return err
 		}
 	}

@@ -137,14 +137,71 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 		gen = -1 // base pas encore migrée : l'instantané ne sera pas gardé
 	}
 	sn := &snapshot{gen: gen}
-
-	// Cibles présentes, dans l'ordre d'affichage.
-	targets, err := s.loadTargets(ctx, "t.present = 1")
+	in, err := s.snapInputs(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if sn.feeds, err = s.Feeds(ctx); err != nil {
+		return nil, err
+	}
+	sn.findings = in.assemble(time.Now())
+	sortFindings(sn.findings)
+	sn.byTarget = map[string][]int{}
+	sn.byVuln = map[string][]int{}
+	for i, f := range sn.findings {
+		sn.byTarget[f.TargetID] = append(sn.byTarget[f.TargetID], i)
+		sn.byVuln[f.VulnID] = append(sn.byVuln[f.VulnID], i)
+	}
+	sn.targets = make([]TargetSummary, len(in.targets))
+	for i, t := range in.targets {
+		sn.targets[i] = t.TargetSummary
+	}
+	sn.builtAt = time.Now()
+	snapshotBuilt(time.Since(start), len(sn.findings))
+	return sn, nil
+}
+
+// snapInputs : ce que la base sait, lu une fois par instantané.
+type snapInputs struct {
+	targets  []targetRow                     // cibles présentes, dans l'ordre d'affichage
+	settings map[string]targetSetting        // réglages par cible
+	triage   map[string]map[string]triageRow // cible → faille → suivi
+	pvs      map[PkgKey][]pvRow              // failles connues par paquet
+	bySource map[string]map[PkgKey]*pkgAgg   // paquets vulnérables de chaque source
+	vulns    map[string]*vulnRow             // fiches des failles rencontrées, avec KEV, EPSS et NVD
+}
+
+func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
+	in := &snapInputs{}
+	var err error
+	if in.targets, err = s.loadTargets(ctx, "t.present = 1"); err != nil {
+		return nil, err
+	}
+	if in.settings, err = s.loadTargetSettings(ctx); err != nil {
+		return nil, err
+	}
+	if in.triage, err = s.loadTriage(ctx); err != nil {
+		return nil, err
+	}
+	if in.pvs, err = s.loadPkgVulns(ctx); err != nil {
+		return nil, err
+	}
+	used := map[string]bool{}
+	for _, t := range in.targets {
+		used[t.Source] = true
+	}
+	if in.bySource, err = s.loadVulnerablePkgs(ctx, used); err != nil {
+		return nil, err
+	}
+	if in.vulns, err = s.loadVulnRows(ctx); err != nil {
+		return nil, err
+	}
+	return in, nil
+}
+
+func (s *Store) loadTargetSettings(ctx context.Context) (map[string]targetSetting, error) {
 	settings := map[string]targetSetting{}
-	if err := s.each(ctx, `SELECT target_id, criticality, origin, role, outage FROM target_settings`, func(r *sql.Rows) error {
+	err := s.each(ctx, `SELECT target_id, criticality, origin, role, outage FROM target_settings`, func(r *sql.Rows) error {
 		var id string
 		var ts targetSetting
 		if err := r.Scan(&id, &ts.criticality, &ts.origin, &ts.role, &ts.outage); err != nil {
@@ -152,11 +209,13 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 		}
 		settings[id] = ts
 		return nil
-	}); err != nil {
-		return nil, err
-	}
-	triage := map[string]map[string]triageRow{} // cible → faille → suivi
-	if err := s.each(ctx, `SELECT target_id, vuln_id, status, note, until FROM triage`, func(r *sql.Rows) error {
+	})
+	return settings, err
+}
+
+func (s *Store) loadTriage(ctx context.Context) (map[string]map[string]triageRow, error) {
+	triage := map[string]map[string]triageRow{}
+	err := s.each(ctx, `SELECT target_id, vuln_id, status, note, until FROM triage`, func(r *sql.Rows) error {
 		var t, v, until string
 		var tr triageRow
 		if err := r.Scan(&t, &v, &tr.status, &tr.note, &until); err != nil {
@@ -168,13 +227,13 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 		}
 		triage[t][v] = tr
 		return nil
-	}); err != nil {
-		return nil, err
-	}
+	})
+	return triage, err
+}
 
-	// Failles connues par paquet.
+func (s *Store) loadPkgVulns(ctx context.Context) (map[PkgKey][]pvRow, error) {
 	pvs := map[PkgKey][]pvRow{}
-	if err := s.each(ctx, `SELECT ecosystem, name, version, vuln_id, fixed, first_seen FROM package_vulns`, func(r *sql.Rows) error {
+	err := s.each(ctx, `SELECT ecosystem, name, version, vuln_id, fixed, first_seen FROM package_vulns`, func(r *sql.Rows) error {
 		var k PkgKey
 		var p pvRow
 		var first string
@@ -184,66 +243,75 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 		p.firstSeen = ParseTime(first)
 		pvs[k] = append(pvs[k], p)
 		return nil
-	}); err != nil {
-		return nil, err
-	}
+	})
+	return pvs, err
+}
 
-	// Paquets vulnérables des sources : parcourus depuis les clés de package_vulns (index
-	// packages_key), pas depuis les dizaines de milliers de paquets sains.
-	used := map[string]bool{}
-	for _, t := range targets {
-		used[t.Source] = true
-	}
+// loadVulnerablePkgs : les paquets vulnérables des sources utilisées, parcourus depuis les
+// clés de package_vulns (index packages_key), pas depuis les dizaines de milliers de
+// paquets sains.
+func (s *Store) loadVulnerablePkgs(ctx context.Context, used map[string]bool) (map[string]map[PkgKey]*pkgAgg, error) {
 	bySource := map[string]map[PkgKey]*pkgAgg{}
-	if err := s.each(ctx, `SELECT p.source, p.ecosystem, p.name, p.version, p.location, p.dev, p.layer_cmd, p.reach, p.linked, p.dep, p.via
+	err := s.each(ctx, `SELECT p.source, p.ecosystem, p.name, p.version, p.location, p.dev, p.layer_cmd, p.reach, p.linked, p.dep, p.via
 FROM (SELECT DISTINCT ecosystem, name, version FROM package_vulns) k
 CROSS JOIN packages p ON p.ecosystem = k.ecosystem AND p.name = k.name AND p.version = k.version`, func(r *sql.Rows) error {
-		var src, loc, layer, linked, dep, via string
-		var k PkgKey
-		var dev, reach bool
-		if err := r.Scan(&src, &k.Ecosystem, &k.Name, &k.Version, &loc, &dev, &layer, &reach, &linked, &dep, &via); err != nil {
+		var row pkgRow
+		if err := r.Scan(&row.src, &row.k.Ecosystem, &row.k.Name, &row.k.Version, &row.loc, &row.dev, &row.layer, &row.reach, &row.linked, &row.dep, &row.via); err != nil {
 			return err
 		}
-		if !used[src] {
+		if !used[row.src] {
 			return nil
 		}
-		m := bySource[src]
+		m := bySource[row.src]
 		if m == nil {
 			m = map[PkgKey]*pkgAgg{}
-			bySource[src] = m
+			bySource[row.src] = m
 		}
-		a := m[k]
+		a := m[row.k]
 		if a == nil {
-			a = &pkgAgg{dev: dev, reach: reach, layerCmd: layer}
-			m[k] = a
-		} else {
-			// Mêmes règles que l'ancien GROUP BY : MIN(dev), MAX(layer_cmd), MIN(reach).
-			a.dev = a.dev && dev
-			a.reach = a.reach && reach
-			a.layerCmd = max(a.layerCmd, layer)
+			a = &pkgAgg{dev: row.dev, reach: row.reach, layerCmd: row.layer}
+			m[row.k] = a
 		}
-		if depRank(dep) > depRank(a.dep) {
-			a.dep = dep
-		}
-		for _, v := range strings.Split(via, "\n") {
-			if v != "" && !slices.Contains(a.via, v) {
-				a.via = append(a.via, v)
-			}
-		}
-		if loc != "" && !slices.Contains(a.locs, loc) {
-			a.locs = append(a.locs, loc)
-		}
-		for _, l := range strings.Split(linked, "\n") {
-			if l != "" {
-				a.linked = append(a.linked, l)
-			}
-		}
+		a.merge(row)
 		return nil
-	}); err != nil {
-		return nil, err
-	}
+	})
+	return bySource, err
+}
 
-	// Fiches des failles rencontrées, avec KEV et EPSS.
+// pkgRow est une installation d'un paquet dans une source.
+type pkgRow struct {
+	src, loc, layer, linked, dep, via string
+	k                                 PkgKey
+	dev, reach                        bool
+}
+
+// merge cumule une installation de plus du même paquet dans la source. Mêmes règles que
+// l'ancien GROUP BY : MIN(dev), MAX(layer_cmd), MIN(reach).
+func (a *pkgAgg) merge(r pkgRow) {
+	a.dev = a.dev && r.dev
+	a.reach = a.reach && r.reach
+	a.layerCmd = max(a.layerCmd, r.layer)
+	if depRank(r.dep) > depRank(a.dep) {
+		a.dep = r.dep
+	}
+	for _, v := range strings.Split(r.via, "\n") {
+		if v != "" && !slices.Contains(a.via, v) {
+			a.via = append(a.via, v)
+		}
+	}
+	if r.loc != "" && !slices.Contains(a.locs, r.loc) {
+		a.locs = append(a.locs, r.loc)
+	}
+	for _, l := range strings.Split(r.linked, "\n") {
+		if l != "" {
+			a.linked = append(a.linked, l)
+		}
+	}
+}
+
+// loadVulnRows lit les fiches des failles rencontrées, puis leur ajoute KEV, EPSS et, pour
+// celles qui n'ont pas de score, celui du NIST.
+func (s *Store) loadVulnRows(ctx context.Context) (map[string]*vulnRow, error) {
 	vulns := map[string]*vulnRow{}
 	if err := s.each(ctx, `SELECT id, summary, severity, score, cves, substr(details, 1, 4000), published, av, imports
 FROM vulns WHERE id IN (SELECT vuln_id FROM package_vulns)`, func(r *sql.Rows) error {
@@ -312,95 +380,104 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 			}
 		}
 	}
-	if sn.feeds, err = s.Feeds(ctx); err != nil {
-		return nil, err
-	}
+	return vulns, nil
+}
 
-	// Assemblage : cible × paquet vulnérable × faille.
-	now := time.Now()
-	// Le verdict de pertinence ne dépend que du paquet dans sa source, de la faille et de
-	// quatre traits de la cible : les répliques d'une même image le partagent.
-	type assessKey struct {
-		pkg                       *pkgAgg
-		vuln                      *vulnRow
-		container, third, exposed bool
-		stopped, notBooted        bool
-	}
-	assessed := map[assessKey]relevance.Result{}
+// assemble croise cible × paquet vulnérable × faille.
+func (in *snapInputs) assemble(now time.Time) []Finding {
 	total := 0
-	for _, t := range targets {
-		for k := range bySource[t.Source] {
-			total += len(pvs[k])
+	for _, t := range in.targets {
+		for k := range in.bySource[t.Source] {
+			total += len(in.pvs[k])
 		}
 	}
-	all := make([]Finding, 0, total)
-	keys := make([]PkgKey, 0, 64)
-	for i := range targets {
-		t := &targets[i]
-		set := settings[t.ID]
-		t.Origin = originOf(set.origin, t.Kind, t.CoolifyGit, t.Own)
-		crit := set.criticality
-		if crit == "" {
-			crit = CriticalityNormal
-		}
-		exposed := t.exposedFlag
-		stopped := t.Kind == KindContainer && relevance.Stopped(t.State)
-		kernel := t.Kind == KindHost && len(t.kernelPkgs) > 0
-		role := set.role
-		if role == "" {
-			role = GuessRole(t.Kind, t.Image, t.Name)
-		}
-		tTriage := triage[t.ID]
-		pkgs := bySource[t.Source]
-		keys = keys[:0]
-		for k := range pkgs {
-			keys = append(keys, k)
-		}
-		for _, k := range keys {
-			a := pkgs[k]
-			for _, pv := range pvs[k] {
-				v := vulns[pv.vuln]
-				if v == nil {
-					continue
-				}
-				f := Finding{
-					TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
-					Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
-					VulnID: v.id, CVEs: v.cves, Summary: v.summary, Severity: v.severity, Score: v.score, Fixed: pv.fixed,
-					FirstSeen: pv.firstSeen, KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown,
-					Exposed: exposed, Criticality: crit, Status: StatusOpen, Published: v.published, Origin: t.Origin,
-					Impact: v.impact, Kind: t.Kind, Role: role, Outage: set.outage, Dep: a.dep, Via: a.via,
-					Image: t.Image, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy, rebootPending: t.rebootRequired,
-				}
-				if tr, ok := tTriage[v.id]; ok {
-					f.Status, f.Note, f.Until = tr.status, tr.note, tr.until
-				}
-				f.Priority = priority(f.Score, f.Severity, f.KEV, f.EPSS, f.Exposed, f.Criticality)
-				ak := assessKey{a, v, t.Kind == KindContainer, f.Origin == OriginUsed, f.Exposed, stopped, kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version)}
-				res, ok := assessed[ak]
-				if !ok {
-					res = relevance.Assess(relevance.Input{
-						OtherPlatform: v.otherPlatform,
-						Ecosystem:     k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
-						Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
-						Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features,
-						Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked},
-						Now:   now,
-					})
-					assessed[ak] = res
-				}
-				f.Relevance, f.Reasons = res.Level, res.Reasons
-				all = append(all, f)
+	as := assembly{in: in, now: now, all: make([]Finding, 0, total), assessed: map[assessKey]relevance.Result{}}
+	for i := range in.targets {
+		as.target(&in.targets[i])
+	}
+	return as.all
+}
+
+// assessKey : le verdict de pertinence ne dépend que du paquet dans sa source, de la faille
+// et de quelques traits de la cible : les répliques d'une même image le partagent.
+type assessKey struct {
+	pkg                       *pkgAgg
+	vuln                      *vulnRow
+	container, third, exposed bool
+	stopped, notBooted        bool
+}
+
+type assembly struct {
+	in       *snapInputs
+	now      time.Time
+	all      []Finding
+	assessed map[assessKey]relevance.Result
+}
+
+// target ajoute les constats d'une cible.
+func (as *assembly) target(t *targetRow) {
+	set := as.in.settings[t.ID]
+	t.Origin = originOf(set.origin, t.Kind, t.CoolifyGit, t.Own)
+	crit := cmp.Or(set.criticality, CriticalityNormal)
+	role := set.role
+	if role == "" {
+		role = GuessRole(t.Kind, t.Image, t.Name)
+	}
+	stopped := t.Kind == KindContainer && relevance.Stopped(t.State)
+	kernel := t.Kind == KindHost && len(t.kernelPkgs) > 0
+	tTriage := as.in.triage[t.ID]
+	for k, a := range as.in.bySource[t.Source] {
+		for _, pv := range as.in.pvs[k] {
+			v := as.in.vulns[pv.vuln]
+			if v == nil {
+				continue
 			}
+			f := Finding{
+				TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
+				Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
+				VulnID: v.id, CVEs: v.cves, Summary: v.summary, Severity: v.severity, Score: v.score, Fixed: pv.fixed,
+				FirstSeen: pv.firstSeen, KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown,
+				Exposed: t.exposedFlag, Criticality: crit, Status: StatusOpen, Published: v.published, Origin: t.Origin,
+				Impact: v.impact, Kind: t.Kind, Role: role, Outage: set.outage, Dep: a.dep, Via: a.via,
+				Image: t.Image, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy, rebootPending: t.rebootRequired,
+			}
+			if tr, ok := tTriage[v.id]; ok {
+				f.Status, f.Note, f.Until = tr.status, tr.note, tr.until
+			}
+			f.Priority = priority(f.Score, f.Severity, f.KEV, f.EPSS, f.Exposed, f.Criticality)
+			ak := assessKey{a, v, t.Kind == KindContainer, f.Origin == OriginUsed, f.Exposed, stopped, kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version)}
+			res := as.assess(ak, k, &f)
+			f.Relevance, f.Reasons = res.Level, res.Reasons
+			as.all = append(as.all, f)
 		}
 	}
-	// Ordre d'affichage : pertinence, priorité, score, nouveauté, puis noms (stable d'un
-	// calcul à l'autre). On trie des index, pas les constats eux-mêmes (plusieurs centaines
-	// d'octets chacun), puis on recopie une fois dans l'ordre.
-	// Les critères numériques sont tassés dans un entier : la plupart des comparaisons
-	// s'arrêtent là, sans toucher aux chaînes.
-	// Les noms sont remplacés par leur rang alphabétique, tassé dans deux autres entiers :
-	// le tri ne compare plus que des nombres.
+}
+
+// assess calcule la pertinence, une fois par clé.
+func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result {
+	if res, ok := as.assessed[ak]; ok {
+		return res
+	}
+	a, v := ak.pkg, ak.vuln
+	res := relevance.Assess(relevance.Input{
+		OtherPlatform: v.otherPlatform,
+		Ecosystem:     k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
+		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
+		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features,
+		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked},
+		Now:   as.now,
+	})
+	as.assessed[ak] = res
+	return res
+}
+
+// sortFindings range les constats dans l'ordre d'affichage : pertinence, priorité, score,
+// nouveauté, puis noms (stable d'un calcul à l'autre). On trie des index, pas les constats
+// eux-mêmes (plusieurs centaines d'octets chacun), puis on les permute une fois en place.
+// Les critères numériques sont tassés dans un entier : la plupart des comparaisons
+// s'arrêtent là, sans toucher aux chaînes. Les noms sont remplacés par leur rang
+// alphabétique, tassé dans deux autres entiers : le tri ne compare plus que des nombres.
+func sortFindings(all []Finding) {
 	tnames, pnames, tids, versions, vids := ranker{}, ranker{}, ranker{}, ranker{}, ranker{}
 	for i := range all {
 		f := &all[i]
@@ -413,24 +490,29 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 	for _, r := range []ranker{tnames, pnames, tids, versions, vids} {
 		r.rank()
 	}
-	type entry struct {
-		k1, k2, k3 uint64
-		idx        int32
-	}
-	order := make([]entry, len(all))
+	order := make([]sortEntry, len(all))
 	for i := range all {
 		f := &all[i]
-		order[i] = entry{
+		order[i] = sortEntry{
 			sortKey(f),
 			tnames[f.TargetName]<<42 | pnames[f.Package]<<21 | tids[f.TargetID],
 			versions[f.Version]<<21 | vids[f.VulnID], int32(i),
 		}
 	}
-	slices.SortFunc(order, func(a, b entry) int {
+	slices.SortFunc(order, func(a, b sortEntry) int {
 		return cmp.Or(cmp.Compare(a.k1, b.k1), cmp.Compare(a.k2, b.k2), cmp.Compare(a.k3, b.k3))
 	})
-	// Permutation en place (par cycles) : une seconde copie des constats coûtait 48 Mo pour
-	// 75 000 constats, jetés aussitôt. Le constat de rang j est all[order[j].idx].
+	permute(all, order)
+}
+
+type sortEntry struct {
+	k1, k2, k3 uint64
+	idx        int32
+}
+
+// permute place en j le constat all[order[j].idx], par cycles et en place : une seconde
+// copie des constats coûtait 48 Mo pour 75 000 constats, jetés aussitôt.
+func permute(all []Finding, order []sortEntry) {
 	done := make([]bool, len(all))
 	for i := range all {
 		if done[i] {
@@ -448,20 +530,6 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 			j = src
 		}
 	}
-	sn.findings = all
-	sn.byTarget = map[string][]int{}
-	sn.byVuln = map[string][]int{}
-	for i, f := range sn.findings {
-		sn.byTarget[f.TargetID] = append(sn.byTarget[f.TargetID], i)
-		sn.byVuln[f.VulnID] = append(sn.byVuln[f.VulnID], i)
-	}
-	sn.targets = make([]TargetSummary, len(targets))
-	for i, t := range targets {
-		sn.targets[i] = t.TargetSummary
-	}
-	sn.builtAt = time.Now()
-	snapshotBuilt(time.Since(start), len(sn.findings))
-	return sn, nil
 }
 
 // sortKey range les critères numériques de compareFindings, du plus fort au plus faible :

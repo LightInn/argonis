@@ -224,7 +224,7 @@ func (f *fakeIntel) KEVCatalog(context.Context) ([]intel.KEV, error) {
 	return []intel.KEV{{CVE: "CVE-2026-1111"}}, nil
 }
 
-func (f *fakeIntel) Scores(_ context.Context, cves []string) ([]intel.EPSS, error) {
+func (f *fakeIntel) Scores(_ context.Context, _ []string) ([]intel.EPSS, error) {
 	f.epssCalls++
 	return []intel.EPSS{{CVE: "CVE-2026-1111", Score: 0.6}}, nil
 }

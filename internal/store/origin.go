@@ -76,20 +76,3 @@ func originOf(override, kind, coolifyGit string, own bool) string {
 	}
 	return AutoOrigin(kind, coolifyGit, own)
 }
-
-func (s *Store) originOverrides(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT target_id, origin FROM target_settings WHERE origin <> ''`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var id, o string
-		if err := rows.Scan(&id, &o); err != nil {
-			return nil, err
-		}
-		out[id] = o
-	}
-	return out, rows.Err()
-}

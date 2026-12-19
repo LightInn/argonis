@@ -195,7 +195,7 @@ func (s *Server) render(w http.ResponseWriter, page, name string, data any) {
 	}
 }
 
-func (s *Server) fail(w http.ResponseWriter, err error) {
+func (*Server) fail(w http.ResponseWriter, err error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "introuvable", http.StatusNotFound)
 		return

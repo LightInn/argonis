@@ -88,7 +88,7 @@ func TestEndToEndInfisicalAction(t *testing.T) {
 	b, st := prBumper(t, f.start(t), infraRepo)
 	b.Checker = &bump.Checker{
 		HTTP: &http.Client{Transport: noNetwork{}},
-		ListTags: func(_ context.Context, repo string) ([]string, error) {
+		ListTags: func(_ context.Context, _ string) ([]string, error) {
 			return []string{"v0.167.23", "v0.167.28"}, nil
 		},
 	}

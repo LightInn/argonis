@@ -26,7 +26,7 @@ func newPatchEnv(t *testing.T) *patchEnv {
 	t.Helper()
 	st := storetest.Open(t)
 	e := &patchEnv{t: t, st: st}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		e.bodies = append(e.bodies, string(b))
 	}))

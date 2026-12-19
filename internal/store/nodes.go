@@ -213,22 +213,16 @@ func (s *Store) CoolifyResources(ctx context.Context) ([]CoolifyResource, error)
 func (s *Store) ForgetMachines(ctx context.Context, prefix string, keep map[string]bool) ([]string, error) {
 	var gone []string
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT name FROM nodes WHERE role = ? AND substr(name, 1, ?) = ?`, RolePrimary, len(prefix), prefix)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
+		if err := eachRow(ctx, tx, func(rows *sql.Rows) error {
 			var n string
 			if err := rows.Scan(&n); err != nil {
-				rows.Close()
 				return err
 			}
 			if !keep[n] {
 				gone = append(gone, n)
 			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+			return nil
+		}, `SELECT name FROM nodes WHERE role = ? AND substr(name, 1, ?) = ?`, RolePrimary, len(prefix), prefix); err != nil {
 			return err
 		}
 		for _, n := range gone {

@@ -61,7 +61,7 @@ func TestIncusInventory(t *testing.T) {
 			scanned[string(b)] = true
 			return []inventory.Package{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.11-1"}}, nil
 		},
-		Kube: func(in incus.Instance, kc incus.Kubeconfig) (Runtime, error) {
+		Kube: func(_ incus.Instance, kc incus.Kubeconfig) (Runtime, error) {
 			return fakeK8s{}, nil
 		},
 	}

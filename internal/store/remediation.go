@@ -156,9 +156,7 @@ func (f Finding) Remedies(details string) []Remedy {
 			cut.Detail += " Couper un(e) " + RoleLabel(f.Role) + " arrête les applications qui en dépendent."
 		}
 	}
-	out = append(out, cut)
-
-	out = append(out, Remedy{
+	out = append(out, cut, Remedy{
 		Kind: FixPostpone, Label: "Reporter", Possible: !urgent, Status: StatusPostponed,
 		Detail: map[bool]string{true: "Déconseillé : faille exploitée ou priorité élevée.", false: "Revoir la faille plus tard (7, 30 ou 90 jours) ; elle quitte la liste jusque-là."}[urgent],
 	})
@@ -176,7 +174,7 @@ func (f Finding) Remedies(details string) []Remedy {
 	out = append(out, na)
 
 	// Conseil : corriger si on peut, sinon réduire ou contourner en attendant ; écarter le bruit.
-	pick := ""
+	var pick string
 	switch {
 	case f.Noisy():
 		pick = FixNotAffect

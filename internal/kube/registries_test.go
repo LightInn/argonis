@@ -49,7 +49,7 @@ func TestSaveImageUsesRegistriesFile(t *testing.T) {
 
 func TestSaveImageUnauthorizedMessage(t *testing.T) {
 	host := testRegistry(t, func(http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
 			http.Error(w, `{"errors":[{"code":"UNAUTHORIZED","message":"no"}]}`, http.StatusUnauthorized)
 		})

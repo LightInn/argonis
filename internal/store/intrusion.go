@@ -173,7 +173,7 @@ func (s *Store) RecordIntrusion(ctx context.Context, node string, ran map[string
 }
 
 // upsertSignal ouvre le signal, le rouvre s'il était clos, ou le rafraîchit. fresh : nouveau ou rouvert.
-func upsertSignal(ctx context.Context, tx *sql.Tx, node, check, key, change string, sev, title, detail, fp, path, now string) (IntrusionSignal, bool, error) {
+func upsertSignal(ctx context.Context, tx *sql.Tx, node, check, key, change, sev, title, detail, fp, path, now string) (IntrusionSignal, bool, error) {
 	sig := IntrusionSignal{
 		Node: node, Check: check, Key: key, Change: change, Severity: sev, Title: title, Detail: detail, Status: "open",
 		FirstSeen: parseTS(now), LastSeen: parseTS(now),
@@ -212,23 +212,20 @@ func closeStale(ctx context.Context, tx *sql.Tx, node, check string, rule bool, 
 	} else {
 		q += `!='rule'`
 	}
-	rows, err := tx.QueryContext(ctx, q, node, check)
-	if err != nil {
-		return err
-	}
 	var stale []int64
-	for rows.Next() {
+	if err := eachRow(ctx, tx, func(rows *sql.Rows) error {
 		var id int64
 		var key, change string
 		if err := rows.Scan(&id, &key, &change); err != nil {
-			rows.Close()
 			return err
 		}
 		if !keep[key+"\x00"+change] {
 			stale = append(stale, id)
 		}
+		return nil
+	}, q, node, check); err != nil {
+		return err
 	}
-	rows.Close()
 	for _, id := range stale {
 		if _, err := tx.ExecContext(ctx, `UPDATE intrusion_signals SET closed_at=? WHERE id=?`, now, id); err != nil {
 			return err
@@ -259,7 +256,7 @@ func recordStates(ctx context.Context, tx *sql.Tx, node, check string, removal b
 	// Mode : référence à construire (en attente) ou à comparer (validée).
 	var validatedAt string
 	err := tx.QueryRowContext(ctx, `SELECT validated_at FROM intrusion_checks WHERE node=? AND check_id=?`, node, check).Scan(&validatedAt)
-	pending := false
+	var pending bool
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		pending = true
@@ -272,20 +269,17 @@ func recordStates(ctx context.Context, tx *sql.Tx, node, check string, removal b
 		pending = validatedAt == ""
 	}
 	rows := map[string]baseRow{}
-	rs, err := tx.QueryContext(ctx, `SELECT key, fingerprint, title FROM intrusion_baselines WHERE node=? AND check_id=?`, node, check)
-	if err != nil {
-		return nil, err
-	}
-	for rs.Next() {
+	if err := eachRow(ctx, tx, func(rs *sql.Rows) error {
 		var k string
 		var r baseRow
 		if err := rs.Scan(&k, &r.fp, &r.title); err != nil {
-			rs.Close()
-			return nil, err
+			return err
 		}
 		rows[k] = r
+		return nil
+	}, `SELECT key, fingerprint, title FROM intrusion_baselines WHERE node=? AND check_id=?`, node, check); err != nil {
+		return nil, err
 	}
-	rs.Close()
 	obs := map[string]IntrusionObs{}
 	for _, o := range states {
 		obs[o.Key] = o
@@ -396,20 +390,17 @@ func b2i(b bool) int {
 
 // IntrusionNodes liste les machines contrôlées (ou en cours de référencement), par nom.
 func (s *Store) IntrusionNodes(ctx context.Context) ([]IntrusionNode, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT node FROM intrusion_runs UNION SELECT node FROM intrusion_checks ORDER BY node`)
-	if err != nil {
-		return nil, err
-	}
 	var names []string
-	for rs.Next() {
+	if err := eachRow(ctx, s.db, func(rs *sql.Rows) error {
 		var n string
 		if err := rs.Scan(&n); err != nil {
-			rs.Close()
-			return nil, err
+			return err
 		}
 		names = append(names, n)
+		return nil
+	}, `SELECT node FROM intrusion_runs UNION SELECT node FROM intrusion_checks ORDER BY node`); err != nil {
+		return nil, err
 	}
-	rs.Close()
 	out := make([]IntrusionNode, 0, len(names))
 	for _, n := range names {
 		node := IntrusionNode{Node: n}
@@ -509,21 +500,15 @@ func (s *Store) ValidateIntrusionBaseline(ctx context.Context, node, digest stri
 		return err
 	}
 	defer tx.Rollback()
-	rs, err := tx.QueryContext(ctx, `SELECT check_id,key,title,fingerprint,path FROM intrusion_baselines WHERE node=? AND validated_at='' ORDER BY check_id,key`, node)
-	if err != nil {
-		return err
-	}
 	var pend []BaselineEntry
-	for rs.Next() {
+	if err := eachRow(ctx, tx, func(rs *sql.Rows) error {
 		var e BaselineEntry
 		if err := rs.Scan(&e.Check, &e.Key, &e.Title, &e.Fingerprint, &e.Path); err != nil {
-			rs.Close()
 			return err
 		}
 		pend = append(pend, e)
-	}
-	rs.Close()
-	if err := rs.Err(); err != nil {
+		return nil
+	}, `SELECT check_id,key,title,fingerprint,path FROM intrusion_baselines WHERE node=? AND validated_at='' ORDER BY check_id,key`, node); err != nil {
 		return err
 	}
 	if digest != PendingDigest(pend) {

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"time"
 )
@@ -36,7 +37,7 @@ func (s *Store) PatchSet(ctx context.Context, key string) (set map[string]bool, 
 		return nil, false, err
 	}
 	var l []string
-	if err := json.Unmarshal([]byte(raw), &l); err != nil {
+	if !readableJSON(raw, &l) {
 		return nil, false, nil // état illisible : on repart d'un amorçage silencieux
 	}
 	set = make(map[string]bool, len(l))
@@ -67,8 +68,8 @@ func (s *Store) PatchLog(ctx context.Context, since time.Time) ([]PatchEvent, er
 		return nil, err
 	}
 	var all []PatchEvent
-	if err := json.Unmarshal([]byte(raw), &all); err != nil {
-		return nil, nil
+	if !readableJSON(raw, &all) {
+		return nil, nil // journal illisible : vide
 	}
 	var out []PatchEvent
 	for _, e := range all {
@@ -86,7 +87,7 @@ func (s *Store) AppendPatchLog(ctx context.Context, now time.Time, events []Patc
 	if err != nil {
 		return err
 	}
-	all := append(events, old...)
+	all := slices.Concat(events, old)
 	if len(all) > 300 {
 		all = all[:300]
 	}
@@ -96,3 +97,6 @@ func (s *Store) AppendPatchLog(ctx context.Context, now time.Time, events []Patc
 	}
 	return s.SetMeta(ctx, MetaPatchLog, string(b))
 }
+
+// readableJSON décode un état enregistré ; false s'il est illisible (écrit par une autre version).
+func readableJSON(raw string, v any) bool { return json.Unmarshal([]byte(raw), v) == nil }

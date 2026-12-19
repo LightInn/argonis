@@ -12,7 +12,7 @@ import (
 type IncusFiles interface {
 	StatFile(ctx context.Context, in incus.Instance, path string) (incus.FileStat, error)
 	ListDir(ctx context.Context, in incus.Instance, path string) ([]string, error)
-	ReadFileMax(ctx context.Context, in incus.Instance, path string, max int64) ([]byte, error)
+	ReadFileMax(ctx context.Context, in incus.Instance, path string, limit int64) ([]byte, error)
 }
 
 // IncusReader lit les fichiers d'une instance Incus pour les contrôles d'intrusion.
@@ -31,6 +31,7 @@ func incusErr(err error) error {
 	return err
 }
 
+// Stat décrit un fichier de l'instance.
 func (r IncusReader) Stat(ctx context.Context, path string) (intrusion.FileInfo, error) {
 	st, err := r.API.StatFile(ctx, r.In, path)
 	if err != nil {
@@ -39,16 +40,18 @@ func (r IncusReader) Stat(ctx context.Context, path string) (intrusion.FileInfo,
 	return intrusion.FileInfo{Size: st.Size, ModTime: st.ModTime, IsDir: st.Type == "directory"}, nil
 }
 
-func (r IncusReader) Read(ctx context.Context, path string, max int64) ([]byte, error) {
-	b, err := r.API.ReadFileMax(ctx, r.In, path, max)
+// Read lit un fichier de l'instance, d'au plus limit octets.
+func (r IncusReader) Read(ctx context.Context, path string, limit int64) ([]byte, error) {
+	b, err := r.API.ReadFileMax(ctx, r.In, path, limit)
 	return b, incusErr(err)
 }
 
 // Tail : l'API des fichiers d'Incus ne sait pas lire une fin de fichier.
-func (r IncusReader) Tail(context.Context, string, int64) ([]byte, error) {
+func (IncusReader) Tail(context.Context, string, int64) ([]byte, error) {
 	return nil, intrusion.ErrUnsupported
 }
 
+// List renvoie les noms d'un dossier de l'instance.
 func (r IncusReader) List(ctx context.Context, dir string) ([]string, error) {
 	l, err := r.API.ListDir(ctx, r.In, dir)
 	return l, incusErr(err)

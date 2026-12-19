@@ -182,27 +182,27 @@ func keys(m map[string]Dep) []string {
 
 func TestCheckers(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/providers/hashicorp/aws/versions", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1/providers/hashicorp/aws/versions", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"versions": []map[string]string{{"version": "5.0.0"}, {"version": "5.9.0"}, {"version": "6.1.0"}, {"version": "6.2.0-beta1"}}})
 	})
-	mux.HandleFunc("/v1/providers/hashicorp/aws", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1/providers/hashicorp/aws", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"source": "https://github.com/hashicorp/terraform-provider-aws"})
 	})
-	mux.HandleFunc("/repos/hashicorp/terraform-provider-aws/releases", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/repos/hashicorp/terraform-provider-aws/releases", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode([]map[string]any{
 			{"tag_name": "v6.1.0", "body": "Nouveautés 6.1", "html_url": "https://github.com/x/y/releases/tag/v6.1.0"},
 			{"tag_name": "v5.9.0", "body": "Correctifs 5.9"},
 			{"tag_name": "v5.0.0", "body": "ancienne"},
 		})
 	})
-	mux.HandleFunc("/index.yaml", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/index.yaml", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("entries:\n  redis:\n    - version: 19.2.0\n      sources: [https://example.org/none]\n    - version: 19.0.1\n    - version: 20.0.0-rc1\n"))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	c := NewChecker("")
 	c.TerraformAPI, c.GitHubAPI = srv.URL, srv.URL
-	c.ListTags = func(_ context.Context, repo string) ([]string, error) {
+	c.ListTags = func(_ context.Context, _ string) ([]string, error) {
 		return []string{"v1.9.0", "v1.12.0", "v1.12.1-rc1", "latest"}, nil
 	}
 	c.Labels = func(context.Context, string) map[string]string {

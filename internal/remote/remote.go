@@ -324,7 +324,7 @@ func (s *Server) auth(next authedHandler) http.HandlerFunc {
 	}
 }
 
-func (s *Server) internal(w http.ResponseWriter, err error) {
+func (*Server) internal(w http.ResponseWriter, err error) {
 	slog.Error("api distante", "erreur", err)
 	fail(w, http.StatusInternalServerError, CodeInternal, "erreur interne")
 }

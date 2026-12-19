@@ -33,14 +33,14 @@ func fmtInt(n int) string {
 }
 
 // L'image Infisical tourne sous Flux (HelmRelease infisical), son tag est écrit dans les values.
-func infisicalAction(t *testing.T, prs []RepoPR, repos string, latest string) Action {
+func infisicalAction(t *testing.T, prs []RepoPR, repos, latest string) Action {
 	t.Helper()
 	return infisicalActionAt(t, "v0.167.23", prs, repos, latest)
 }
 
 // infisicalActionAt : comme infisicalAction, mais l'image tourne dans la version `running` ; la ligne
 // des values vue par le dernier balayage des dépôts, elle, dit toujours v0.167.23.
-func infisicalPlanAt(t *testing.T, running, chart string, prs []RepoPR, repos string, latest string) ActionPlan {
+func infisicalPlanAt(t *testing.T, running, chart string, prs []RepoPR, repos, latest string) ActionPlan {
 	t.Helper()
 	ctx := context.Background()
 	st := openTest(t)
@@ -66,7 +66,7 @@ func infisicalPlanAt(t *testing.T, running, chart string, prs []RepoPR, repos st
 	return plan
 }
 
-func infisicalActionAt(t *testing.T, running string, prs []RepoPR, repos string, latest string) Action {
+func infisicalActionAt(t *testing.T, running string, prs []RepoPR, repos, latest string) Action {
 	t.Helper()
 	acts := infisicalPlanAt(t, running, "infisical-standalone", prs, repos, latest).Actions
 	for _, a := range acts {

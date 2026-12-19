@@ -418,11 +418,11 @@ func (n *Notifier) Run(ctx context.Context) error {
 	if len(n.Hooks) == 0 {
 		return nil
 	}
-	min := n.Min
-	if min == "" {
-		min = store.PriorityUrgent
+	floor := n.Min
+	if floor == "" {
+		floor = store.PriorityUrgent
 	}
-	findings, err := n.Store.Findings(ctx, store.FindingFilter{Priority: min, Relevance: relevance.Relevant, Limit: 5000})
+	findings, err := n.Store.Findings(ctx, store.FindingFilter{Priority: floor, Relevance: relevance.Relevant, Limit: 5000})
 	if err != nil {
 		return err
 	}

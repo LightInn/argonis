@@ -156,7 +156,7 @@ func TestApplySecondary(t *testing.T) {
 	f := newFake(t)
 	tok := link.Token{Pin: strings.Repeat("ab", 32), Secret: "s3cr3t", URL: "https://vps1.exemple.org:8485"}.String()
 	var gotURL, gotName string
-	f.Join = func(_ context.Context, url, token, name, key, conf string) error {
+	f.Join = func(_ context.Context, url, _, name, key, conf string) error {
 		gotURL, gotName = url, name
 		return os.WriteFile(conf, []byte("ARGONIS_PRIMARY_URL="+url+"\n"), 0o600)
 	}

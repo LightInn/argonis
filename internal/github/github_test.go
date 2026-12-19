@@ -88,7 +88,7 @@ func TestPRFilesPagination(t *testing.T) {
 }
 
 func TestOrgReposSkipsArchived(t *testing.T) {
-	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+	c := server(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `[{"full_name":"org/infra","archived":false},{"full_name":"org/old","archived":true},{"full_name":"org/app","archived":false}]`)
 	})
 	got, err := c.OrgRepos(context.Background(), "org")
@@ -98,7 +98,7 @@ func TestOrgReposSkipsArchived(t *testing.T) {
 }
 
 func TestRateLimitedError(t *testing.T) {
-	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+	c := server(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-RateLimit-Remaining", "0")
 		w.Header().Set("X-RateLimit-Reset", "1900000000")
 		http.Error(w, `{"message":"API rate limit exceeded"}`, http.StatusForbidden)
@@ -112,7 +112,7 @@ func TestRateLimitedError(t *testing.T) {
 
 func TestStatusMessages(t *testing.T) {
 	for code, want := range map[int]string{401: "jeton refusé", 404: "introuvable ou jeton sans accès"} {
-		c := server(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, `{"message":"x"}`, code) })
+		c := server(t, func(w http.ResponseWriter, _ *http.Request) { http.Error(w, `{"message":"x"}`, code) })
 		_, err := c.OrgRepos(context.Background(), "org")
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%d : %v", code, err)
@@ -121,7 +121,7 @@ func TestStatusMessages(t *testing.T) {
 }
 
 func TestTokenNotInError(t *testing.T) {
-	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+	c := server(t, func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "boom ghp_SECRETTOKEN", http.StatusBadGateway)
 	})
 	for _, f := range []func() error{
@@ -184,7 +184,7 @@ func TestPRsOpenQueryIsPaginatedAndSeparate(t *testing.T) {
 // Un jeton à portée limitée (« fine-grained ») lit un dépôt public sans pouvoir y lister les PR :
 // GitHub répond « Resource not accessible ». Le message doit dire quoi corriger, pas seulement l'erreur.
 func TestNotAccessibleExplainsTheToken(t *testing.T) {
-	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+	c := server(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by personal access token"}]}`)
 	})
 	c.Token = "ghp_SECRET"

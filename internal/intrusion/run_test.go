@@ -16,7 +16,7 @@ func fakeEnv(c *fakeClock) *Env {
 func TestRunSequentialAndCounts(t *testing.T) {
 	var active, peak atomic.Int32
 	mk := func(id string) Check {
-		return Check{ID: id, Removal: id == "b", Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+		return Check{ID: id, Removal: id == "b", Run: func(_ context.Context, e *Env) ([]Observation, error) {
 			n := active.Add(1)
 			if n > peak.Load() {
 				peak.Store(n)

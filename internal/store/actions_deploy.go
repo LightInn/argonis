@@ -184,7 +184,7 @@ func prSteps(a *Action, d ActionDecl) []string {
 	if pr.State == "merged" {
 		return []string{fmt.Sprintf("PR #%d fusionnée, en attente du déploiement par %s (%s %s → %s).", pr.Number, deployerName(a), name, d.Current, pr.To)}
 	}
-	out := []string{fmt.Sprintf("Fusionner la PR #%d : %s %s → %s (`%s` ligne %d).", pr.Number, name, d.Current, pr.To, d.File, d.Line)}
+	out := []string{fmt.Sprintf("Fusionner la PR #%d : %s %s → %s (%#q ligne %d).", pr.Number, name, d.Current, pr.To, d.File, d.Line)}
 	switch pr.State {
 	case "draft":
 		out = append(out, "La PR est en brouillon : la passer en « prête à relire » avant de la fusionner.")

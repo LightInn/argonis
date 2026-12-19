@@ -93,6 +93,8 @@ linters:
       disable:
         # L'ordre des champs suit le sens, pas l'alignement mémoire.
         - fieldalignment
+        # « if err := f(); err != nil » dans une fonction qui a déjà un err est l'idiome Go.
+        - shadow
     gocritic:
       enable-all: true
       disabled-checks:
@@ -104,6 +106,10 @@ linters:
         # coûte peu à côté d'une requête SQL ou réseau.
         - hugeParam
         - rangeValCopy
+        # Argonis ne tourne que sous Linux : filepath.Join(root, "etc/passwd") y est juste.
+        - filepathJoin
+        # Doublon de revive confusing-results, qui ne le demande que pour des résultats de même type.
+        - unnamedResult
     gosec:
       excludes:
         # G104 double errcheck, qui connaît les fermetures sans conséquence (voir plus haut).
@@ -112,12 +118,13 @@ linters:
       require-explanation: true
       require-specific: true
     revive:
+      # bool-literal-in-expr n'est pas retenue : staticcheck (S1002) couvre déjà les booléens,
+      # et elle se trompe sur les valeurs « any » d'un JSON décodé (out["ok"] != true).
       enable-all-rules: false
       rules:
         - name: atomic
         - name: bare-return
         - name: blank-imports
-        - name: bool-literal-in-expr
         - name: call-to-gc
         - name: confusing-results
         - name: constant-logical-expr
@@ -175,6 +182,10 @@ linters:
         linters:
           - goconst
           - dupl
+          # Un assistant de test qui reçoit toujours la même valeur reste lisible ;
+          # préallouer une tranche de test n'a aucun intérêt.
+          - unparam
+          - prealloc
       # Un test écrit ses fichiers dans t.TempDir() et ses faux secrets sont des données de test.
       - path: _test\.go
         linters:

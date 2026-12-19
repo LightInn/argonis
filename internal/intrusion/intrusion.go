@@ -15,6 +15,7 @@ import (
 // Severity est la gravité d'une observation.
 type Severity string
 
+// Gravités, de la plus haute à la plus basse.
 const (
 	SevCritical Severity = "critique"
 	SevHigh     Severity = "haute"
@@ -25,6 +26,7 @@ const (
 // Kind distingue une règle absolue (toujours anormale) d'un état à comparer à la référence.
 type Kind string
 
+// Une règle absolue, ou un état comparé à la référence.
 const (
 	KindRule  Kind = "rule"
 	KindState Kind = "state"
@@ -62,14 +64,15 @@ type FileInfo struct {
 // Reader lit les fichiers d'une machine (locale ou instance Incus).
 type Reader interface {
 	Stat(ctx context.Context, path string) (FileInfo, error)
-	// Read lit un fichier d'au plus max octets, sinon ErrTooLarge.
-	Read(ctx context.Context, path string, max int64) ([]byte, error)
-	// Tail lit la fin d'un fichier (au plus max octets), ou ErrUnsupported.
-	Tail(ctx context.Context, path string, max int64) ([]byte, error)
+	// Read lit un fichier d'au plus limit octets, sinon ErrTooLarge.
+	Read(ctx context.Context, path string, limit int64) ([]byte, error)
+	// Tail lit la fin d'un fichier (au plus limit octets), ou ErrUnsupported.
+	Tail(ctx context.Context, path string, limit int64) ([]byte, error)
 	// List renvoie les noms d'un seul niveau, triés.
 	List(ctx context.Context, dir string) ([]string, error)
 }
 
+// Erreurs de lecture communes à tous les Reader.
 var (
 	ErrNotExist    = errors.New("fichier absent")
 	ErrTooLarge    = errors.New("fichier trop gros")

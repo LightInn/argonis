@@ -498,7 +498,7 @@ func (w Wizard) confirm(ctx context.Context, p Plan) error {
 }
 
 // Summary résume le plan avant installation.
-func Summary(p Plan, d Detected) string {
+func Summary(p Plan, _ Detected) string {
 	var b strings.Builder
 	line := func(k, v string) { fmt.Fprintf(&b, "%-22s %s\n", k, v) }
 	if p.Role == Secondary {

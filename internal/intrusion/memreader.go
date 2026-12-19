@@ -18,10 +18,12 @@ type MemReader struct {
 	StatCalls int
 }
 
+// NewMemReader sert les fichiers donnés (chemin → contenu).
 func NewMemReader(files map[string]string) *MemReader {
 	return &MemReader{Files: files, Mods: map[string]time.Time{}}
 }
 
+// SetMod fixe la date de modification d'un fichier.
 func (m *MemReader) SetMod(path string, t time.Time) { m.Mods[path] = t }
 
 func (m *MemReader) isDir(p string) bool {
@@ -34,6 +36,7 @@ func (m *MemReader) isDir(p string) bool {
 	return false
 }
 
+// Stat décrit un fichier ; un dossier existe dès qu'un fichier y est.
 func (m *MemReader) Stat(_ context.Context, path string) (FileInfo, error) {
 	m.StatCalls++
 	if c, ok := m.Files[path]; ok {
@@ -45,19 +48,20 @@ func (m *MemReader) Stat(_ context.Context, path string) (FileInfo, error) {
 	return FileInfo{}, ErrNotExist
 }
 
-func (m *MemReader) Read(_ context.Context, path string, max int64) ([]byte, error) {
+func (m *MemReader) Read(_ context.Context, path string, limit int64) ([]byte, error) {
 	c, ok := m.Files[path]
 	if !ok {
 		return nil, ErrNotExist
 	}
 	m.Reads = append(m.Reads, path)
-	if int64(len(c)) > max {
+	if int64(len(c)) > limit {
 		return nil, ErrTooLarge
 	}
 	return []byte(c), nil
 }
 
-func (m *MemReader) Tail(_ context.Context, path string, max int64) ([]byte, error) {
+// Tail lit la fin d'un fichier si SupportTail.
+func (m *MemReader) Tail(_ context.Context, path string, limit int64) ([]byte, error) {
 	if !m.SupportTail {
 		return nil, ErrUnsupported
 	}
@@ -66,12 +70,13 @@ func (m *MemReader) Tail(_ context.Context, path string, max int64) ([]byte, err
 		return nil, ErrNotExist
 	}
 	m.Reads = append(m.Reads, path)
-	if int64(len(c)) > max {
-		c = c[int64(len(c))-max:]
+	if int64(len(c)) > limit {
+		c = c[int64(len(c))-limit:]
 	}
 	return []byte(c), nil
 }
 
+// List renvoie les noms d'un dossier, triés.
 func (m *MemReader) List(_ context.Context, dir string) ([]string, error) {
 	m.Lists = append(m.Lists, dir)
 	pre := strings.TrimRight(dir, "/") + "/"

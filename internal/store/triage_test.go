@@ -50,7 +50,7 @@ func TestTriage(t *testing.T) {
 	}
 
 	// Report échu : la faille revient.
-	_, err = st.db.Exec(`UPDATE triage SET until='2020-01-01T00:00:00Z' WHERE vuln_id='GHSA-low'`)
+	_, err = st.db.ExecContext(t.Context(), `UPDATE triage SET until='2020-01-01T00:00:00Z' WHERE vuln_id='GHSA-low'`)
 	must(t, err)
 	if open, _ := st.Findings(ctx, FindingFilter{}); len(open) != 2 {
 		t.Errorf("report échu non revenu : %d", len(open))

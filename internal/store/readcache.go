@@ -98,7 +98,7 @@ type pinned struct {
 // données ne changent pas (data_gen). Pour le collecteur, sans cache, qui enchaîne après une
 // analyse des lecteurs de tous les constats (alertes, correctifs, historique) : chacun
 // recalculait l'instantané complet (100 ms et 140 Mo sur 30 000 constats).
-func (s *Store) PinSnapshot(ctx context.Context) context.Context {
+func (*Store) PinSnapshot(ctx context.Context) context.Context {
 	return context.WithValue(ctx, pinnedKey{}, &pinned{})
 }
 
@@ -125,7 +125,7 @@ func (s *Store) snap(ctx context.Context) (*snapshot, error) {
 		return cur, nil
 	}
 	if cur != nil && !c.dirty.Load() {
-		s.rebuildInBackground()
+		s.rebuildInBackground(ctx)
 		return cur, nil
 	}
 	return s.rebuild(ctx, gen)
@@ -154,29 +154,29 @@ func (s *Store) rebuild(ctx context.Context, gen int64) (*snapshot, error) {
 // rebuildInBackground recalcule l'instantané sans faire attendre personne, au plus tôt un
 // intervalle après le précédent : trop tôt, le recalcul est différé (un seul à la fois) plutôt
 // que perdu, pour qu'une écriture finisse toujours par se voir sans nouvelle visite.
-func (s *Store) rebuildInBackground() {
+// rebuildInBackground : ctx est déjà détaché de la requête (WithoutCancel).
+func (s *Store) rebuildInBackground(ctx context.Context) {
 	c := s.cache
 	gap := max(minRebuildGap, 8*time.Duration(c.lastDur.Load()))
 	if since := time.Since(time.Unix(0, c.lastBuild.Load())); since < gap {
 		if c.deferred.CompareAndSwap(false, true) {
 			time.AfterFunc(gap-since, func() {
 				c.deferred.Store(false)
-				s.rebuildNow()
+				s.rebuildNow(ctx)
 			})
 		}
 		return
 	}
-	s.rebuildNow()
+	s.rebuildNow(ctx)
 }
 
-func (s *Store) rebuildNow() {
+func (s *Store) rebuildNow(ctx context.Context) {
 	c := s.cache
 	if !c.bgActive.CompareAndSwap(false, true) {
 		return
 	}
 	go func() {
 		defer c.bgActive.Store(false)
-		ctx := context.Background()
 		g, err := s.DataGeneration(ctx)
 		if err == nil {
 			_, _ = s.rebuild(ctx, g)

@@ -269,7 +269,7 @@ func RepoURL(repo, branch string) string {
 }
 
 // imageName : « ghcr.io/x/runner:2.3@sha256:… » → « ghcr.io/x/runner », et le tag.
-func imageName(ref string) (string, string) {
+func imageName(ref string) (name, tag string) {
 	if i := strings.Index(ref, "@"); i >= 0 {
 		ref = ref[:i]
 	}
@@ -916,9 +916,10 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 	case ActImage:
 		return imageSteps(a)
 	case ActRebuild:
-		steps := []string{"Les paquets viennent de l'image de base (ligne FROM du Dockerfile) : la reconstruire sans cache récupère leurs correctifs."}
-		steps = append(steps, "Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.")
-		steps = append(steps, redeploySteps(a)...)
+		steps := append([]string{
+			"Les paquets viennent de l'image de base (ligne FROM du Dockerfile) : la reconstruire sans cache récupère leurs correctifs.",
+			"Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.",
+		}, redeploySteps(a)...)
 		return steps, "docker build --pull --no-cache ."
 	case ActDep:
 		if a.Package == "stdlib" && a.Ecosystem == "Go" {

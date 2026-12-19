@@ -89,8 +89,8 @@ func setVulnCVEs(ctx context.Context, tx *sql.Tx, id string, cves []string) erro
 }
 
 // backfillVulnCVEs remplit vuln_cves pour une base créée avant son introduction.
-func backfillVulnCVEs(db *sql.DB) error {
-	_, err := db.Exec(`
+func backfillVulnCVEs(ctx context.Context, db *sql.DB) error {
+	_, err := db.ExecContext(ctx, `
 WITH RECURSIVE split(id, cve, rest) AS (
 	SELECT id, '', cves || ',' FROM vulns WHERE cves <> '' AND id NOT IN (SELECT vuln_id FROM vuln_cves)
 	UNION ALL
@@ -116,7 +116,7 @@ func (s *Store) ReplaceKEV(ctx context.Context, entries []intel.KEV) error {
 				return err
 			}
 		}
-		return setFeed(ctx, tx, "kev", "", len(entries))
+		return setFeed(ctx, tx, "kev", len(entries))
 	})
 }
 
@@ -146,7 +146,7 @@ ON CONFLICT(cve) DO UPDATE SET fetched_at=excluded.fetched_at`, c, ts); err != n
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM epss WHERE score > 0`).Scan(&n); err != nil {
 			return err
 		}
-		return setFeed(ctx, tx, "epss", "", n)
+		return setFeed(ctx, tx, "epss", n)
 	})
 }
 
@@ -211,9 +211,10 @@ func (s *Store) FeedError(ctx context.Context, name, msg string) error {
 	return err
 }
 
-func setFeed(ctx context.Context, tx *sql.Tx, name, msg string, count int) error {
+// setFeed note un téléchargement réussi : l'erreur précédente s'efface.
+func setFeed(ctx context.Context, tx *sql.Tx, name string, count int) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO feeds(name, fetched_at, error, count) VALUES (?, ?, ?, ?)
-ON CONFLICT(name) DO UPDATE SET fetched_at=excluded.fetched_at, error=excluded.error, count=excluded.count`, name, now(), msg, count)
+ON CONFLICT(name) DO UPDATE SET fetched_at=excluded.fetched_at, error=excluded.error, count=excluded.count`, name, now(), "", count)
 	return err
 }
 
@@ -294,11 +295,10 @@ func (s *Store) LastNotified(ctx context.Context, hook string) (time.Time, bool,
 	if !ts.Valid {
 		return time.Time{}, false, nil
 	}
-	t, err := time.Parse(time.RFC3339, ts.String)
-	if err != nil {
-		return time.Time{}, false, nil
+	if t, err := time.Parse(time.RFC3339, ts.String); err == nil {
+		return t, true, nil
 	}
-	return t, true, nil
+	return time.Time{}, false, nil // date illisible : comme si rien n'avait été envoyé
 }
 
 // MarkNotified note les constats signalés à cette destination.
@@ -360,6 +360,6 @@ func (s *Store) SaveNVD(ctx context.Context, scores []intel.CVSS) error {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM nvd WHERE score > 0`).Scan(&n); err != nil {
 			return err
 		}
-		return setFeed(ctx, tx, "nvd", "", n)
+		return setFeed(ctx, tx, "nvd", n)
 	})
 }

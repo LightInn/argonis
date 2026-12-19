@@ -67,7 +67,7 @@ func TestContainers(t *testing.T) {
 			},
 		}})
 	})
-	mux.HandleFunc("/api/v1/services", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/services", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{"metadata": map[string]any{"namespace": "prod"}, "spec": map[string]any{
 				"type": "LoadBalancer", "selector": map[string]string{"app": "web"},
@@ -137,7 +137,7 @@ func kubeTest(t *testing.T, mux *http.ServeMux) *Client {
 // Le pod d'Infisical ne porte aucun label Flux : ils sont sur le Deployment que Flux a créé.
 func infisicalMux(deployments http.HandlerFunc) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/pods", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{
 				"metadata": map[string]any{
@@ -152,7 +152,7 @@ func infisicalMux(deployments http.HandlerFunc) *http.ServeMux {
 	})
 	mux.HandleFunc("/apis/apps/v1/deployments", deployments)
 	for _, p := range []string{"/apis/apps/v1/statefulsets", "/apis/apps/v1/daemonsets"} {
-		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc(p, func(w http.ResponseWriter, _ *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 		})
 	}
@@ -160,7 +160,7 @@ func infisicalMux(deployments http.HandlerFunc) *http.ServeMux {
 }
 
 func TestContainersMergeWorkloadLabels(t *testing.T) {
-	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, r *http.Request) {
+	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{"metadata": map[string]any{"name": "infisical-infisical-standalone-infisical", "namespace": "infisical", "labels": map[string]string{
 				"helm.toolkit.fluxcd.io/name": "infisical", "helm.toolkit.fluxcd.io/namespace": "infisical",
@@ -186,7 +186,7 @@ func TestContainersMergeWorkloadLabels(t *testing.T) {
 }
 
 func TestWorkloadListForbiddenIsHarmless(t *testing.T) {
-	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, r *http.Request) {
+	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"message":"forbidden"}`, http.StatusForbidden)
 	}))
 	cs, err := c.Containers(context.Background())

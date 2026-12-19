@@ -323,7 +323,7 @@ CREATE TRIGGER wc_d AFTER DELETE ON history_open BEGIN INSERT INTO wc VALUES ('d
 	must(t, err)
 	count := func() (n int) {
 		must(t, st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM wc`).Scan(&n))
-		return
+		return n
 	}
 	must(t, st.RecordHistory(ctx))
 	if n := count(); n != 0 {

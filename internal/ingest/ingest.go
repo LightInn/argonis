@@ -14,9 +14,11 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-// HostSource et ImageSource nomment les sources de paquets. Elles sont propres à chaque
+// HostSource nomme la source des paquets de l'hôte. Les sources sont propres à chaque
 // machine : un secondaire ne peut ni lire ni altérer l'inventaire d'une autre.
-func HostSource(node string) string           { return "host:" + node }
+func HostSource(node string) string { return "host:" + node }
+
+// ImageSource nomme la source des paquets d'une image, propre à la machine.
 func ImageSource(node, imageID string) string { return "image:" + node + ":" + imageID }
 
 // TargetID nomme une cible de façon stable d'un déploiement à l'autre.

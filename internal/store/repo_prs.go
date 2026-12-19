@@ -79,27 +79,21 @@ func (s *Store) ReplaceRepoPRs(ctx context.Context, scope string, prs []RepoPR) 
 
 // RepoPRs rend toutes les PR connues, avec leurs changements.
 func (s *Store) RepoPRs(ctx context.Context) ([]RepoPR, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT scope,number,title,url,branch,draft,merged,conflict,ci,updated_at,merged_at FROM repo_prs ORDER BY scope, number DESC`)
-	if err != nil {
-		return nil, err
-	}
 	var out []RepoPR
 	idx := map[string]int{}
-	for rs.Next() {
+	if err := eachRow(ctx, s.db, func(rs *sql.Rows) error {
 		var p RepoPR
 		var draft, merged, conflict int
 		var upd, mrg string
 		if err := rs.Scan(&p.Scope, &p.Number, &p.Title, &p.URL, &p.Branch, &draft, &merged, &conflict, &p.CI, &upd, &mrg); err != nil {
-			rs.Close()
-			return nil, err
+			return err
 		}
 		p.Draft, p.Merged, p.Conflict = draft == 1, merged == 1, conflict == 1
 		p.UpdatedAt, p.MergedAt = parseTS(upd), parseTS(mrg)
 		idx[prKey(p.Scope, p.Number)] = len(out)
 		out = append(out, p)
-	}
-	rs.Close()
-	if err := rs.Err(); err != nil {
+		return nil
+	}, `SELECT scope,number,title,url,branch,draft,merged,conflict,ci,updated_at,merged_at FROM repo_prs ORDER BY scope, number DESC`); err != nil {
 		return nil, err
 	}
 	cs, err := s.db.QueryContext(ctx, `SELECT scope,number,file,old,new,context FROM repo_pr_changes ORDER BY rowid`)

@@ -18,21 +18,21 @@ type Counts struct {
 // Total renvoie le nombre total de failles.
 func (c Counts) Total() int { return c.Critical + c.High + c.Medium + c.Low + c.Unknown }
 
-func (c *Counts) add(sev string, fixable bool, n int) {
+func (c *Counts) add(sev string, fixable bool) {
 	switch sev {
 	case "CRITICAL":
-		c.Critical += n
+		c.Critical++
 	case "HIGH":
-		c.High += n
+		c.High++
 	case "MEDIUM":
-		c.Medium += n
+		c.Medium++
 	case "LOW":
-		c.Low += n
+		c.Low++
 	default:
-		c.Unknown += n
+		c.Unknown++
 	}
 	if fixable {
-		c.Fixable += n
+		c.Fixable++
 	}
 }
 

@@ -190,7 +190,7 @@ func seedNoisy(t *testing.T, st *Store) *seeded {
 func idOf(cve string, st *Store, t *testing.T) string {
 	t.Helper()
 	var id string
-	if err := st.db.QueryRow(`SELECT vuln_id FROM vuln_cves WHERE cve=?`, cve).Scan(&id); err != nil {
+	if err := st.db.QueryRowContext(t.Context(), `SELECT vuln_id FROM vuln_cves WHERE cve=?`, cve).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -297,11 +297,11 @@ func TestFeaturesBackfill(t *testing.T) {
 	ctx := context.Background()
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "GO-1", Severity: "HIGH", Raw: osvJSON(t, "GO-1", vLocal, "Go", "stdlib", "net/http")}))
 	// Simule une base antérieure : colonnes vides, version d'extraction 0.
-	_, err := st.db.Exec(`UPDATE vulns SET av='', imports='', feat_v=0`)
+	_, err := st.db.ExecContext(t.Context(), `UPDATE vulns SET av='', imports='', feat_v=0`)
 	must(t, err)
-	must(t, backfillVulnFeatures(st.db))
+	must(t, backfillVulnFeatures(t.Context(), st.db))
 	var av, imp string
-	must(t, st.db.QueryRow(`SELECT av, imports FROM vulns WHERE id='GO-1'`).Scan(&av, &imp))
+	must(t, st.db.QueryRowContext(t.Context(), `SELECT av, imports FROM vulns WHERE id='GO-1'`).Scan(&av, &imp))
 	if av != "L" || !strings.Contains(imp, "net/http") {
 		t.Errorf("après rattrapage: av=%q imports=%q", av, imp)
 	}

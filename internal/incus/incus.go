@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// Sockets cherchés, dans l'ordre.
+// DefaultSockets sont les sockets cherchés, dans l'ordre.
 var DefaultSockets = []string{"/var/lib/incus/unix.socket", "/run/incus/unix.socket"}
 
 // Client parle à l'API Incus.
@@ -199,17 +199,17 @@ func (c *Client) ListDir(ctx context.Context, in Instance, path string) ([]strin
 
 // ReadFileMax lit au plus max octets : au-delà de max+1 octets la connexion est coupée et
 // ErrTooLarge rendu, sans jamais charger le fichier entier.
-func (c *Client) ReadFileMax(ctx context.Context, in Instance, path string, max int64) ([]byte, error) {
+func (c *Client) ReadFileMax(ctx context.Context, in Instance, path string, limit int64) ([]byte, error) {
 	resp, err := c.filesRequest(ctx, http.MethodGet, in, path)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(b)) > max {
+	if int64(len(b)) > limit {
 		return nil, ErrTooLarge
 	}
 	return b, nil
@@ -264,15 +264,15 @@ func pickAddresses(ifaces map[string][]string) []string {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	var real, all []string
+	var resolved, all []string
 	for _, n := range names {
 		all = append(all, ifaces[n]...)
 		if !virtualIface(n) {
-			real = append(real, ifaces[n]...)
+			resolved = append(resolved, ifaces[n]...)
 		}
 	}
-	if len(real) > 0 {
-		return real
+	if len(resolved) > 0 {
+		return resolved
 	}
 	return all
 }

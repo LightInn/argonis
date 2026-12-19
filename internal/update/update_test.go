@@ -59,7 +59,7 @@ func fakeRelease(t *testing.T, bin string, corrupt bool) (*Client, Release) {
 		}
 		_, _ = w.Write(buf.Bytes())
 	})
-	mux.HandleFunc("/sums", func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprintf(w, "%s  %s\n", hexsum, name) })
+	mux.HandleFunc("/sums", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, "%s  %s\n", hexsum, name) })
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &Client{Token: "tok", HTTP: srv.Client()}, Release{Tag: "v9.9.9", Assets: map[string]string{name: srv.URL + "/archive", "SHA256SUMS": srv.URL + "/sums"}}

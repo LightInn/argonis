@@ -605,7 +605,18 @@ ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coo
 
 // each exécute une requête et appelle fn pour chaque ligne.
 func (s *Store) each(ctx context.Context, q string, fn func(*sql.Rows) error, args ...any) error {
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	return eachRow(ctx, s.db, fn, q, args...)
+}
+
+// querier : une base ou une transaction.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// eachRow appelle fn pour chaque ligne, puis ferme le curseur : une transaction peut
+// enchaîner sur une autre requête (une seule connexion SQLite).
+func eachRow(ctx context.Context, q querier, fn func(*sql.Rows) error, query string, args ...any) error {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -798,15 +809,15 @@ func (sn *snapshot) overviewOf() Overview {
 				continue
 			}
 			t := &o.Targets[i]
-			t.Counts.add(st.sev, st.fixable, 1)
-			o.Counts.add(st.sev, st.fixable, 1)
+			t.Counts.add(st.sev, st.fixable)
+			o.Counts.add(st.sev, st.fixable)
 			if relevance.Noise(st.level) {
 				t.Noise++
 				o.Noise++
 				continue
 			}
-			t.Relevant.add(st.sev, st.fixable, 1)
-			o.Relevant.add(st.sev, st.fixable, 1)
+			t.Relevant.add(st.sev, st.fixable)
+			o.Relevant.add(st.sev, st.fixable)
 		}
 		sn.overview = o
 	})

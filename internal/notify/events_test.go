@@ -20,7 +20,7 @@ func TestMachinesSilenceThenBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	var bodies []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		bodies = append(bodies, string(b))
 	}))

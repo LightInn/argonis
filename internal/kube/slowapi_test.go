@@ -16,7 +16,7 @@ func podsClient(t *testing.T, h http.HandlerFunc, timeout time.Duration) *Client
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/pods", h)
-	mux.HandleFunc("/api/v1/services", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/services", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 	})
 	srv := httptest.NewServer(mux)
@@ -26,7 +26,7 @@ func podsClient(t *testing.T, h http.HandlerFunc, timeout time.Duration) *Client
 	return &Client{base: srv.URL, token: func() string { return "" }, http: hc, pulls: map[string]pull{}}
 }
 
-func emptyPods(w http.ResponseWriter, r *http.Request) {
+func emptyPods(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 }
 
@@ -62,7 +62,7 @@ func TestContainersRetriesOnceOnTimeout(t *testing.T) {
 
 func TestContainersNoRetryOnForbidden(t *testing.T) {
 	var calls atomic.Int32
-	c := podsClient(t, func(w http.ResponseWriter, r *http.Request) {
+	c := podsClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		http.Error(w, "interdit", http.StatusForbidden)
 	}, 5*time.Second)

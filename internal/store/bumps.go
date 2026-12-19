@@ -97,22 +97,19 @@ ON CONFLICT(id) DO UPDATE SET line=excluded.line, link=excluded.link, owner=excl
 				return err
 			}
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM bumps WHERE scope=?`, scope)
-		if err != nil {
-			return err
-		}
 		var drop []string
-		for rows.Next() {
+		if err := eachRow(ctx, tx, func(rows *sql.Rows) error {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				rows.Close()
 				return err
 			}
 			if !keep[id] {
 				drop = append(drop, id)
 			}
+			return nil
+		}, `SELECT id FROM bumps WHERE scope=?`, scope); err != nil {
+			return err
 		}
-		rows.Close()
 		for _, id := range drop {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM bumps WHERE id=?`, id); err != nil {
 				return err

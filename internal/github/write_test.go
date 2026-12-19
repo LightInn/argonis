@@ -94,7 +94,7 @@ func TestWriteFlow(t *testing.T) {
 
 // Jamais d'écriture ailleurs que sur une branche argonis/ : la branche principale est intouchable.
 func TestWriteRefusesNonArgonisBranches(t *testing.T) {
-	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+	c := server(t, func(_ http.ResponseWriter, r *http.Request) {
 		t.Errorf("aucun appel attendu : %s %s", r.Method, r.URL.Path)
 	})
 	ctx := context.Background()
@@ -112,7 +112,7 @@ func TestWriteRefusesNonArgonisBranches(t *testing.T) {
 }
 
 func TestWritePermissionErrorIsExplicitAndHidesToken(t *testing.T) {
-	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+	c := server(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = fmt.Fprint(w, `{"message":"Resource not accessible by personal access token ghp_SECRETTOKEN"}`)
 	})
@@ -130,14 +130,14 @@ func TestWritePermissionErrorIsExplicitAndHidesToken(t *testing.T) {
 		t.Errorf("jeton dans l'erreur : %s", err)
 	}
 	// Un 404 en écriture (GitHub le renvoie à un jeton sans accès) donne la même aide.
-	c404 := server(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	c404 := server(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
 	if err := c404.CommitFile(context.Background(), "o", "r", "argonis/x", "f", []byte("x"), "s", "m"); err == nil || !strings.Contains(err.Error(), "Contents") {
 		t.Errorf("404 en écriture : %v", err)
 	}
 }
 
 func TestOpenPRAlreadyExistsIsReported(t *testing.T) {
-	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+	c := server(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = fmt.Fprint(w, `{"message":"Validation Failed","errors":[{"message":"A pull request already exists for o:argonis/x."}]}`)
 	})

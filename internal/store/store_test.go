@@ -25,7 +25,7 @@ func TestMigrateFromV01(t *testing.T) {
 		`INSERT INTO targets(id, kind, name, source, last_seen) VALUES ('host', 'host', 'srv', 'host', '2026-12-01T00:00:00Z')`,
 		`INSERT INTO scan_requests(requested_at) VALUES ('2026-12-01T00:00:00Z')`,
 	} {
-		if _, err := db.Exec(q); err != nil {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}
 	}

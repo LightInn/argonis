@@ -280,7 +280,7 @@ func (c *Client) prPageQuery(ctx context.Context, query, owner, repo, state stri
 	return pr.Nodes, next, nil
 }
 
-func (c *Client) prOf(n prNode) PR {
+func (*Client) prOf(n prNode) PR {
 	p := PR{
 		Number: n.Number, Title: n.Title, URL: n.URL, Branch: n.Branch, Draft: n.IsDraft, Merged: n.Merged,
 		Conflict: n.Mergeable == "CONFLICTING", UpdatedAt: n.UpdatedAt, MergedAt: n.MergedAt,

@@ -277,7 +277,7 @@ func secret(name string) (string, error) {
 		return v, nil
 	}
 	if p := strings.TrimSpace(os.Getenv(name + "_FILE")); p != "" {
-		b, err := os.ReadFile(filepath.Clean(p)) //nolint:gosec // G703 : le chemin vient de la configuration écrite par root, c'est son rôle
+		b, err := os.ReadFile(filepath.Clean(p))
 		if err != nil {
 			return "", fmt.Errorf("%s_FILE: %w", name, err)
 		}

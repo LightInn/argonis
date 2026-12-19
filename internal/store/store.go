@@ -162,129 +162,107 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
-	if _, err := db.Exec(schema + devicesSchema + intelSchema + triageSchema + intrusionSchema + repoPRsSchema + metaSchema + bumpsSchema + latestVersionsSchema + nodeAlertsSchema + announceSchema + historySchema + genSchema()); err != nil {
+	db.SetMaxOpenConns(1)       // SQLite : un seul écrivain, on évite les verrous entre connexions
+	ctx := context.Background() // ouverture : avant toute requête, rien à annuler
+	if _, err := db.ExecContext(ctx, schema+devicesSchema+intelSchema+triageSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+genSchema()); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
 	}
-	if err := migrate(db); err != nil {
+	if err := migrate(ctx, db); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: migration: %w", err), db.Close())
 	}
 	return &Store{db: db}, nil
 }
 
-// migrate met à niveau une base créée par une version antérieure.
-func migrate(db *sql.DB) error {
-	has := func(table, col string) (bool, error) {
-		var n int
-		err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, col).Scan(&n)
-		return n > 0, err
-	}
+// columnMigration ajoute une colonne absente ; ddl peut d'abord vider des tables.
+type columnMigration struct {
+	table, col string
+	ddl        []string
+}
+
+func addColumn(table, col, decl string) columnMigration {
+	return columnMigration{table, col, []string{`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + decl}}
+}
+
+// columnMigrations, dans l'ordre où les versions les ont ajoutées.
+var columnMigrations = []columnMigration{
 	// v0.1 : une seule machine. Les cibles sont désormais rattachées à une machine et
 	// les sources nommées par machine : on repart d'un inventaire vide, recréé à la
 	// prochaine analyse (les fiches de failles sont conservées).
-	if ok, err := has("targets", "node"); err != nil {
-		return err
-	} else if !ok {
-		for _, q := range []string{
-			`DELETE FROM targets`,
-			`DELETE FROM sources`,
-			`DELETE FROM packages`,
-			`ALTER TABLE targets ADD COLUMN node TEXT NOT NULL DEFAULT ''`,
-		} {
-			if _, err := db.Exec(q); err != nil {
-				return err
-			}
-		}
-	}
-	if ok, err := has("scan_requests", "kind"); err != nil {
-		return err
-	} else if !ok {
-		if _, err := db.Exec(`ALTER TABLE scan_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'full'`); err != nil {
-			return err
-		}
-	}
-	if ok, err := has("scans", "phase"); err != nil {
-		return err
-	} else if !ok {
-		for _, q := range []string{
-			`ALTER TABLE scans ADD COLUMN phase TEXT NOT NULL DEFAULT ''`,
-			`ALTER TABLE scans ADD COLUMN detail TEXT NOT NULL DEFAULT ''`,
-			`ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0`,
-			`ALTER TABLE scans ADD COLUMN total INTEGER NOT NULL DEFAULT 0`,
-			`ALTER TABLE scans ADD COLUMN progress_at TEXT NOT NULL DEFAULT ''`,
-		} {
-			if _, err := db.Exec(q); err != nil {
-				return err
-			}
-		}
-	}
-	if ok, err := has("targets", "exposed"); err != nil {
-		return err
-	} else if !ok {
-		if _, err := db.Exec(`ALTER TABLE targets ADD COLUMN exposed INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-	if ok, err := has("targets", "own"); err != nil {
-		return err
-	} else if !ok {
-		if _, err := db.Exec(`ALTER TABLE targets ADD COLUMN own INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-	if ok, err := has("target_settings", "origin"); err != nil {
-		return err
-	} else if !ok {
-		if _, err := db.Exec(`ALTER TABLE target_settings ADD COLUMN origin TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
-	}
+	{"targets", "node", []string{
+		`DELETE FROM targets`,
+		`DELETE FROM sources`,
+		`DELETE FROM packages`,
+		`ALTER TABLE targets ADD COLUMN node TEXT NOT NULL DEFAULT ''`,
+	}},
+	addColumn("scan_requests", "kind", `TEXT NOT NULL DEFAULT 'full'`),
+	{"scans", "phase", []string{
+		`ALTER TABLE scans ADD COLUMN phase TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE scans ADD COLUMN detail TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE scans ADD COLUMN total INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE scans ADD COLUMN progress_at TEXT NOT NULL DEFAULT ''`,
+	}},
+	addColumn("targets", "exposed", `INTEGER NOT NULL DEFAULT 0`),
+	addColumn("targets", "own", `INTEGER NOT NULL DEFAULT 0`),
+	addColumn("target_settings", "origin", `TEXT NOT NULL DEFAULT ''`),
 	// Pertinence : faits observés sur les paquets, attributs extraits des fiches de failles.
 	// Topologie déclarée : rôle et coupure tolérée de chaque cible.
-	for _, c := range []struct{ table, col, ddl string }{
-		{"target_settings", "role", `ALTER TABLE target_settings ADD COLUMN role TEXT NOT NULL DEFAULT ''`},
-		{"target_settings", "outage", `ALTER TABLE target_settings ADD COLUMN outage TEXT NOT NULL DEFAULT ''`},
-		{"packages", "dev", `ALTER TABLE packages ADD COLUMN dev INTEGER NOT NULL DEFAULT 0`},
-		{"packages", "layer_cmd", `ALTER TABLE packages ADD COLUMN layer_cmd TEXT NOT NULL DEFAULT ''`},
-		{"packages", "reach", `ALTER TABLE packages ADD COLUMN reach INTEGER NOT NULL DEFAULT 0`},
-		{"packages", "linked", `ALTER TABLE packages ADD COLUMN linked TEXT NOT NULL DEFAULT ''`},
-		{"vulns", "av", `ALTER TABLE vulns ADD COLUMN av TEXT NOT NULL DEFAULT ''`},
-		{"vulns", "imports", `ALTER TABLE vulns ADD COLUMN imports TEXT NOT NULL DEFAULT ''`},
-		{"vulns", "feat_v", `ALTER TABLE vulns ADD COLUMN feat_v INTEGER NOT NULL DEFAULT 0`},
-		{"sources", "pkg_count", `ALTER TABLE sources ADD COLUMN pkg_count INTEGER NOT NULL DEFAULT -1`},
-		{"targets", "project", `ALTER TABLE targets ADD COLUMN project TEXT NOT NULL DEFAULT ''`},
-		{"coolify_resources", "link", `ALTER TABLE coolify_resources ADD COLUMN link TEXT NOT NULL DEFAULT ''`},
-		{"packages", "dep", `ALTER TABLE packages ADD COLUMN dep TEXT NOT NULL DEFAULT ''`},
-		{"packages", "via", `ALTER TABLE packages ADD COLUMN via TEXT NOT NULL DEFAULT ''`},
-		{"sources", "inv_v", `ALTER TABLE sources ADD COLUMN inv_v INTEGER NOT NULL DEFAULT 0`},
-		{"targets", "deploy", `ALTER TABLE targets ADD COLUMN deploy TEXT NOT NULL DEFAULT ''`},
-		{"bumps", "link", `ALTER TABLE bumps ADD COLUMN link TEXT NOT NULL DEFAULT ''`},
-		{"bumps", "owner", `ALTER TABLE bumps ADD COLUMN owner TEXT NOT NULL DEFAULT ''`},
-		{"bumps", "namespace", `ALTER TABLE bumps ADD COLUMN namespace TEXT NOT NULL DEFAULT ''`},
-		{"targets", "kernel_pkgs", `ALTER TABLE targets ADD COLUMN kernel_pkgs TEXT NOT NULL DEFAULT ''`},
-		{"targets", "reboot_required", `ALTER TABLE targets ADD COLUMN reboot_required INTEGER NOT NULL DEFAULT 0`},
-	} {
-		if ok, err := has(c.table, c.col); err != nil {
+	addColumn("target_settings", "role", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("target_settings", "outage", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("packages", "dev", `INTEGER NOT NULL DEFAULT 0`),
+	addColumn("packages", "layer_cmd", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("packages", "reach", `INTEGER NOT NULL DEFAULT 0`),
+	addColumn("packages", "linked", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("vulns", "av", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("vulns", "imports", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("vulns", "feat_v", `INTEGER NOT NULL DEFAULT 0`),
+	addColumn("sources", "pkg_count", `INTEGER NOT NULL DEFAULT -1`),
+	addColumn("targets", "project", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("coolify_resources", "link", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("packages", "dep", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("packages", "via", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("sources", "inv_v", `INTEGER NOT NULL DEFAULT 0`),
+	addColumn("targets", "deploy", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("bumps", "link", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("bumps", "owner", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("bumps", "namespace", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("targets", "kernel_pkgs", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("targets", "reboot_required", `INTEGER NOT NULL DEFAULT 0`),
+}
+
+func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, m.table, m.col).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	for _, q := range m.ddl {
+		if _, err := db.ExecContext(ctx, q); err != nil {
 			return err
-		} else if !ok {
-			if _, err := db.Exec(c.ddl); err != nil {
-				return err
-			}
+		}
+	}
+	return nil
+}
+
+// migrate met à niveau une base créée par une version antérieure.
+func migrate(ctx context.Context, db *sql.DB) error {
+	for _, m := range columnMigrations {
+		if err := m.apply(ctx, db); err != nil {
+			return err
 		}
 	}
 	// Nombre de paquets distincts par source, tenu à jour par ReplacePackages (le compter
 	// à chaque affichage parcourait tout l'inventaire).
-	if _, err := db.Exec(`UPDATE sources SET pkg_count = (SELECT COUNT(*) FROM (SELECT DISTINCT ecosystem, name, version
+	if _, err := db.ExecContext(ctx, `UPDATE sources SET pkg_count = (SELECT COUNT(*) FROM (SELECT DISTINCT ecosystem, name, version
 		FROM packages WHERE packages.source = sources.id)) WHERE pkg_count < 0`); err != nil {
 		return err
 	}
-	if err := backfillVulnFeatures(db); err != nil {
+	if err := backfillVulnFeatures(ctx, db); err != nil {
 		return err
 	}
-	if err := backfillVulnCVEs(db); err != nil {
+	if err := backfillVulnCVEs(ctx, db); err != nil {
 		return err
 	}
-	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS targets_node ON targets(node)`)
+	_, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS targets_node ON targets(node)`)
 	return err
 }
 
@@ -727,7 +705,7 @@ func OpenReadOnly(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(context.Background()); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: %w", err), db.Close())
 	}
 	return &Store{db: db}, nil

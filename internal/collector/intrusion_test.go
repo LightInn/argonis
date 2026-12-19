@@ -22,7 +22,7 @@ import (
 )
 
 func TestIntrusionDue(t *testing.T) {
-	at := func(day, hour, min int) time.Time { return time.Date(2026, 12, day, hour, min, 0, 0, time.Local) }
+	at := func(day, hour, floor int) time.Time { return time.Date(2026, 12, day, hour, floor, 0, 0, time.Local) }
 	cases := []struct {
 		name      string
 		now, last time.Time
@@ -63,7 +63,7 @@ type fakeIntrusionSource struct {
 	calls   atomic.Int32
 }
 
-func (f *fakeIntrusionSource) Machines(context.Context, string, Inventorier) ([]Machine, []string, error) {
+func (*fakeIntrusionSource) Machines(context.Context, string, Inventorier) ([]Machine, []string, error) {
 	return nil, nil, nil
 }
 
@@ -107,7 +107,7 @@ func newIntrusionCollector(t *testing.T, src *fakeIntrusionSource) (*Collector, 
 	t.Helper()
 	st := storetest.Open(t)
 	got := &alerts{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		got.mu.Lock()
 		got.bodies = append(got.bodies, string(b))
@@ -238,7 +238,7 @@ type countingReader struct {
 	active, peak *atomic.Int32
 }
 
-func (r countingReader) Read(ctx context.Context, p string, max int64) ([]byte, error) {
+func (r countingReader) Read(ctx context.Context, p string, limit int64) ([]byte, error) {
 	n := r.active.Add(1)
 	for {
 		old := r.peak.Load()
@@ -248,7 +248,7 @@ func (r countingReader) Read(ctx context.Context, p string, max int64) ([]byte, 
 	}
 	time.Sleep(time.Millisecond)
 	defer r.active.Add(-1)
-	return r.Reader.Read(ctx, p, max)
+	return r.Reader.Read(ctx, p, limit)
 }
 
 func TestIntrusionOneTargetAtATime(t *testing.T) {
@@ -272,12 +272,12 @@ type gatedReader struct {
 	gate chan struct{}
 }
 
-func (r gatedReader) Read(ctx context.Context, p string, max int64) ([]byte, error) {
+func (r gatedReader) Read(ctx context.Context, p string, limit int64) ([]byte, error) {
 	select {
 	case <-r.gate:
 	case <-ctx.Done():
 	}
-	return r.Reader.Read(ctx, p, max)
+	return r.Reader.Read(ctx, p, limit)
 }
 
 func TestIntrusionRunOncePerRequest(t *testing.T) {

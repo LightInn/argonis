@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// Bornes des lectures d'un contrôle.
 const (
 	MaxFile = 1 << 20   // taille maximale lue pour un fichier
 	MaxTail = 256 << 10 // fin de journal lue
@@ -35,6 +36,8 @@ type Env struct {
 	files, nbytes int64
 }
 
+// NewEnv prépare les lectures d'un passage : r lit la machine, cache évite de relire un
+// fichier qui n'a pas bougé, t limite le débit.
 func NewEnv(r Reader, cache FileCache, t *Throttle) *Env {
 	return &Env{r: r, cache: cache, th: t}
 }
@@ -45,6 +48,7 @@ func (e *Env) Clock() Clock { return e.th.Clock() }
 // Counters : fichiers ouverts et octets lus depuis la création de l'Env.
 func (e *Env) Counters() (files, bytes int64) { return e.files, e.nbytes }
 
+// Stat décrit un fichier, au rythme du limiteur.
 func (e *Env) Stat(ctx context.Context, path string) (FileInfo, error) {
 	if err := e.th.WaitFile(ctx); err != nil {
 		return FileInfo{}, err
@@ -90,6 +94,7 @@ func (e *Env) Tail(ctx context.Context, path string) ([]byte, error) {
 	return b, e.th.WaitBytes(ctx, len(b))
 }
 
+// List renvoie les noms d'un dossier, au rythme du limiteur.
 func (e *Env) List(ctx context.Context, dir string) ([]string, error) {
 	if err := e.th.WaitFile(ctx); err != nil {
 		return nil, err

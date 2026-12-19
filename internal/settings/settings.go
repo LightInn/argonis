@@ -160,7 +160,7 @@ var Fields = []Field{
 	},
 }
 
-// Field renvoie la description d'un réglage.
+// Lookup renvoie la description d'un réglage.
 func Lookup(key string) (Field, bool) {
 	for _, f := range Fields {
 		if f.Key == key {

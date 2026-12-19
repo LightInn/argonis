@@ -8,16 +8,17 @@ import (
 	"time"
 )
 
-func cacheFixture(t *testing.T) (*Store, *Store) {
+func cacheFixture(t *testing.T) (web, collector *Store) {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "a.db")
-	web, err := Open(path)
+	var err error
+	web, err = Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = web.Close() })
-	collector, err := Open(path) // l'autre processus
+	collector, err = Open(path) // l'autre processus
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,9 +1,9 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
-	"strings"
 
 	"github.com/LightInn/argonis/internal/relevance"
 )
@@ -27,45 +27,42 @@ func decodeFeatures(av, imports string) relevance.Features {
 
 // backfillVulnFeatures extrait les attributs de pertinence des fiches enregistrées
 // avant leur introduction (ou avec une version plus ancienne de l'extraction).
-func backfillVulnFeatures(db *sql.DB) error {
-	rows, err := db.Query(`SELECT id, raw FROM vulns WHERE feat_v < ?`, relevance.FeaturesVersion)
-	if err != nil {
+func backfillVulnFeatures(ctx context.Context, db *sql.DB) error {
+	todo, err := staleFeatures(ctx, db)
+	if err != nil || len(todo) == 0 {
 		return err
 	}
-	type row struct{ id, av, imports string }
-	var todo []row
-	for rows.Next() {
-		var id, raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			rows.Close()
-			return err
-		}
-		av, imp := encodeFeatures(relevance.ParseFeatures(raw))
-		todo = append(todo, row{id, av, imp})
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil || len(todo) == 0 {
-		return err
-	}
-	tx, err := db.Begin()
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	for _, r := range todo {
-		if _, err := tx.Exec(`UPDATE vulns SET av=?, imports=?, feat_v=? WHERE id=?`, r.av, r.imports, relevance.FeaturesVersion, r.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE vulns SET av=?, imports=?, feat_v=? WHERE id=?`, r.av, r.imports, relevance.FeaturesVersion, r.id); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-func splitLines(s string) []string {
-	var out []string
-	for _, l := range strings.Split(s, "\n") {
-		if l != "" {
-			out = append(out, l)
-		}
+// featureRow : attributs recalculés d'une fiche.
+type featureRow struct{ id, av, imports string }
+
+// staleFeatures recalcule les attributs des fiches extraites par une version antérieure.
+func staleFeatures(ctx context.Context, db *sql.DB) ([]featureRow, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id, raw FROM vulns WHERE feat_v < ?`, relevance.FeaturesVersion)
+	if err != nil {
+		return nil, err
 	}
-	return out
+	defer rows.Close()
+	var todo []featureRow
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		av, imp := encodeFeatures(relevance.ParseFeatures(raw))
+		todo = append(todo, featureRow{id, av, imp})
+	}
+	return todo, rows.Err()
 }

@@ -158,5 +158,5 @@ func (s *Store) MarkAnnouncementsNotified(ctx context.Context, ids []string) err
 
 // FeedOK note une actualisation réussie d'une source.
 func (s *Store) FeedOK(ctx context.Context, name string, count int) error {
-	return s.tx(ctx, func(tx *sql.Tx) error { return setFeed(ctx, tx, name, "", count) })
+	return s.tx(ctx, func(tx *sql.Tx) error { return setFeed(ctx, tx, name, count) })
 }

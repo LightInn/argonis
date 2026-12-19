@@ -130,7 +130,7 @@ func (c *Collector) startIntrusion(ctx context.Context) {
 
 // intrusionTargets : l'hôte local (hors d'un cluster Kubernetes, où l'on ne lirait que le
 // conteneur du collecteur), puis les machines des sources qui savent se laisser lire.
-func (c *Collector) intrusionTargets(ctx context.Context, cfg intrusionConfig) ([]IntrusionTarget, []string) {
+func (*Collector) intrusionTargets(ctx context.Context, cfg intrusionConfig) ([]IntrusionTarget, []string) {
 	var out []IntrusionTarget
 	var warns []string
 	host := cfg.node
@@ -250,13 +250,13 @@ func sevRank(s string) int {
 // (toujours anormale) d'une gravité suffisante : c'est la seule chose dont on soit sûr que ce
 // n'est pas un faux positif. Un écart à la référence (nouveau port, tâche planifiée, clé SSH,
 // fichier modifié) est souvent légitime : il reste au dashboard, sans message.
-func (c *Collector) alertIntrusion(ctx context.Context, cfg intrusionConfig, fresh []store.IntrusionSignal) {
+func (*Collector) alertIntrusion(ctx context.Context, cfg intrusionConfig, fresh []store.IntrusionSignal) {
 	if cfg.notifier == nil || len(fresh) == 0 {
 		return
 	}
-	min := sevRank(cfg.alertMin)
-	if min == 0 {
-		min = sevRank("haute")
+	floor := sevRank(cfg.alertMin)
+	if floor == 0 {
+		floor = sevRank("haute")
 	}
 	link := ""
 	if cfg.notifier.Link != "" {
@@ -265,7 +265,7 @@ func (c *Collector) alertIntrusion(ctx context.Context, cfg intrusionConfig, fre
 	var order []string
 	byNode := map[string][]store.IntrusionSignal{}
 	for _, s := range fresh {
-		if s.Change != "rule" || sevRank(s.Severity) < min {
+		if s.Change != "rule" || sevRank(s.Severity) < floor {
 			continue
 		}
 		if _, ok := byNode[s.Node]; !ok {

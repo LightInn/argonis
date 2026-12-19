@@ -156,11 +156,11 @@ func TestNotifiedOnce(t *testing.T) {
 
 func TestBackfillVulnCVEs(t *testing.T) {
 	st := openTest(t)
-	_, err := st.db.Exec(`INSERT INTO vulns(id, severity, cves) VALUES ('OLD-1', 'HIGH', 'CVE-1,CVE-2')`)
+	_, err := st.db.ExecContext(t.Context(), `INSERT INTO vulns(id, severity, cves) VALUES ('OLD-1', 'HIGH', 'CVE-1,CVE-2')`)
 	must(t, err)
-	must(t, backfillVulnCVEs(st.db))
+	must(t, backfillVulnCVEs(t.Context(), st.db))
 	var n int
-	must(t, st.db.QueryRow(`SELECT COUNT(*) FROM vuln_cves WHERE vuln_id='OLD-1'`).Scan(&n))
+	must(t, st.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM vuln_cves WHERE vuln_id='OLD-1'`).Scan(&n))
 	if n != 2 {
 		t.Errorf("%d CVE reprises", n)
 	}

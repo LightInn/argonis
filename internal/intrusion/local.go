@@ -51,6 +51,7 @@ func openRegular(p string) (*os.File, error) {
 	return f, nil
 }
 
+// Stat décrit un fichier de la machine.
 func (l LocalReader) Stat(_ context.Context, path string) (FileInfo, error) {
 	p, err := l.resolve(path)
 	if err != nil {
@@ -63,8 +64,8 @@ func (l LocalReader) Stat(_ context.Context, path string) (FileInfo, error) {
 	return FileInfo{Size: fi.Size(), ModTime: fi.ModTime(), IsDir: fi.IsDir()}, nil
 }
 
-// Read lit au plus max+1 octets : jamais le fichier entier s'il est gros.
-func (l LocalReader) Read(_ context.Context, path string, max int64) ([]byte, error) {
+// Read lit au plus limit+1 octets : jamais le fichier entier s'il est gros.
+func (l LocalReader) Read(_ context.Context, path string, limit int64) ([]byte, error) {
 	p, err := l.resolve(path)
 	if err != nil {
 		return nil, err
@@ -74,17 +75,18 @@ func (l LocalReader) Read(_ context.Context, path string, max int64) ([]byte, er
 		return nil, err
 	}
 	defer func() { _ = f.Close() }() // lecture seule : la fermeture n'a rien à signaler
-	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(b)) > max {
+	if int64(len(b)) > limit {
 		return nil, ErrTooLarge
 	}
 	return b, nil
 }
 
-func (l LocalReader) Tail(_ context.Context, path string, max int64) ([]byte, error) {
+// Tail lit la fin d'un fichier, au plus limit octets.
+func (l LocalReader) Tail(_ context.Context, path string, limit int64) ([]byte, error) {
 	p, err := l.resolve(path)
 	if err != nil {
 		return nil, err
@@ -98,14 +100,15 @@ func (l LocalReader) Tail(_ context.Context, path string, max int64) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	if fi.Size() > max {
-		if _, err := f.Seek(fi.Size()-max, io.SeekStart); err != nil {
+	if fi.Size() > limit {
+		if _, err := f.Seek(fi.Size()-limit, io.SeekStart); err != nil {
 			return nil, err
 		}
 	}
-	return io.ReadAll(io.LimitReader(f, max))
+	return io.ReadAll(io.LimitReader(f, limit))
 }
 
+// List renvoie les noms d'un dossier de la machine, triés.
 func (l LocalReader) List(_ context.Context, dir string) ([]string, error) {
 	p, err := l.resolve(dir)
 	if err != nil {

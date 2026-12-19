@@ -81,13 +81,13 @@ func BenchmarkSnapshotRetained(b *testing.B) {
 	ctx := context.Background()
 	st.EnableReadCache(time.Hour, 4)
 	var m0, m1 runtime.MemStats
-	runtime.GC()
+	runtime.GC() //nolint:revive // mesure de la mémoire retenue : partir d'un tas propre
 	runtime.ReadMemStats(&m0)
 	fs, err := st.Findings(ctx, store.FindingFilter{Limit: 1 << 30, All: true})
 	if err != nil {
 		b.Fatal(err)
 	}
-	runtime.GC()
+	runtime.GC() //nolint:revive // idem, après le calcul
 	runtime.ReadMemStats(&m1)
 	for b.Loop() {
 	}

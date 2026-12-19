@@ -48,7 +48,7 @@ func TestStatFileHeaders(t *testing.T) {
 }
 
 func TestStatFileWithoutLength(t *testing.T) {
-	c := serveFiles(t, func(w http.ResponseWriter, r *http.Request) {
+	c := serveFiles(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Incus-type", "directory")
 	})
 	st, err := c.StatFile(context.Background(), vm1, "/etc")
@@ -65,7 +65,7 @@ func TestStatFileNotFound(t *testing.T) {
 }
 
 func TestListDir(t *testing.T) {
-	c := serveFiles(t, func(w http.ResponseWriter, r *http.Request) {
+	c := serveFiles(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"type":"sync","metadata":["b","a"]}`))
 	})
 	got, err := c.ListDir(context.Background(), vm1, "/etc/cron.d")
@@ -76,7 +76,7 @@ func TestListDir(t *testing.T) {
 
 func TestReadFileMaxTooLarge(t *testing.T) {
 	werr := make(chan error, 1)
-	c := serveFiles(t, func(w http.ResponseWriter, r *http.Request) {
+	c := serveFiles(t, func(w http.ResponseWriter, _ *http.Request) {
 		chunk := []byte(strings.Repeat("x", 64<<10))
 		var err error
 		for i := 0; i < 48 && err == nil; i++ { // 3 Mio
@@ -101,7 +101,7 @@ func TestReadFileMaxTooLarge(t *testing.T) {
 }
 
 func TestReadFileMaxSmall(t *testing.T) {
-	c := serveFiles(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	c := serveFiles(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	b, err := c.ReadFileMax(context.Background(), vm1, "/f", 1<<20)
 	if err != nil || string(b) != "ok\n" {
 		t.Fatalf("%q %v", b, err)

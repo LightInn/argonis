@@ -40,7 +40,7 @@ import (
 
 const saDir = "/var/run/secrets/kubernetes.io/serviceaccount"
 
-// OwnAnnotation, posée sur un pod ou son gabarit, désigne un logiciel développé par vous.
+// OwnAnnotation est l'annotation qui, posée sur un pod ou son gabarit, désigne un logiciel développé par vous.
 const OwnAnnotation = "argonis.io/own"
 
 // Client lit l'API Kubernetes (lecture seule).

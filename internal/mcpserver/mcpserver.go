@@ -144,7 +144,6 @@ func filter(in FindingsInput) (store.FindingFilter, error) {
 	return f, nil
 }
 
-// IDInput désigne une cible ou une faille.
 // RemediationInput désigne un constat.
 type RemediationInput struct {
 	Target string `json:"target" jsonschema:"identifiant de la cible (target_id d'un constat)"`
@@ -156,6 +155,7 @@ func (h handlers) remediation(ctx context.Context, _ *mcp.CallToolRequest, in Re
 	return nil, out, err
 }
 
+// IDInput désigne une cible ou une faille.
 type IDInput struct {
 	ID string `json:"id" jsonschema:"identifiant"`
 }

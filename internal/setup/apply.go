@@ -328,7 +328,7 @@ func writeFileMode(path string, b []byte, mode os.FileMode) error {
 
 func (s Sys) mkdir(p string, mode os.FileMode, owner, group string) error {
 	dst := s.path(p)
-	if err := os.MkdirAll(dst, 0o755); err != nil {
+	if err := os.MkdirAll(dst, 0o755); err != nil { //nolint:gosec // G301 : les droits voulus sont posés par Chmod juste après
 		return err
 	}
 	if s.Chown != nil { // avant chmod : chown peut retirer le bit setgid
@@ -340,7 +340,7 @@ func (s Sys) mkdir(p string, mode os.FileMode, owner, group string) error {
 }
 
 func (s Sys) installUnits(units ...string) error {
-	if err := os.MkdirAll(s.path("/etc/systemd/system"), 0o755); err != nil {
+	if err := os.MkdirAll(s.path("/etc/systemd/system"), 0o755); err != nil { //nolint:gosec // G301 : dossier système, 0755 comme le veut systemd
 		return err
 	}
 	for _, u := range units {

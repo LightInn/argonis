@@ -791,7 +791,7 @@ var funcs = template.FuncMap{
 	"severities": func() []string { return osv.Severities },
 	"safeURL": func(u string) template.URL {
 		if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
-			return template.URL(u)
+			return template.URL(u) //nolint:gosec // G203 : schéma http(s) vérifié juste au-dessus
 		}
 		return "#"
 	},

@@ -529,7 +529,7 @@ func SafeName(s string) string {
 
 func (b *Bumper) syncRepo(ctx context.Context, r BumpRepo, dir string) error {
 	git := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204 : git en dur, arguments passés sans shell
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 		if tok := b.snapshot().Token; tok != "" && strings.HasPrefix(r.URL, "https://github.com/") {
 			cred := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))

@@ -38,7 +38,7 @@ const lorem = "A flaw was found in the parsing routine. When processing a crafte
 
 // Seed remplit st. Le résultat ne dépend que de seed.
 func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
-	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)) //nolint:gosec // G404 : données de test reproductibles, pas de secret
 	now := time.Now().UTC()
 
 	// Paquets : une base Debian commune (versions qui varient un peu d'une image à l'autre)

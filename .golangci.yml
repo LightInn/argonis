@@ -104,6 +104,10 @@ linters:
         # coûte peu à côté d'une requête SQL ou réseau.
         - hugeParam
         - rangeValCopy
+    gosec:
+      excludes:
+        # G104 double errcheck, qui connaît les fermetures sans conséquence (voir plus haut).
+        - G104
     nolintlint:
       require-explanation: true
       require-specific: true
@@ -171,6 +175,17 @@ linters:
         linters:
           - goconst
           - dupl
+      # Un test écrit ses fichiers dans t.TempDir() et ses faux secrets sont des données de test.
+      - path: _test\.go
+        linters:
+          - gosec
+      # Le collecteur lit par conception les fichiers de l'hôte et des images : ses chemins
+      # viennent de la configuration de root ou d'une racine d'inventaire, jamais d'une requête.
+      # Le web et l'API, eux, reçoivent des requêtes : la règle y reste.
+      - linters:
+          - gosec
+        text: "G304|G703"
+        path-except: internal/(web|remote|ingest|mcpserver)/
       # Dans un test, une assertion de type fausse fait échouer le test : c'est l'assertion.
       - path: _test\.go
         linters:

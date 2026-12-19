@@ -150,7 +150,7 @@ func Open(path string) (*Store, error) {
 	// On la crée nous-mêmes en 0660 (moins l'umask) pour que le dashboard, du groupe
 	// argonis, puisse écrire ses demandes d'analyse.
 	// Chmod explicite : une commande lancée à la main (umask 022) ne doit pas la créer en 0640.
-	if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o660); err == nil {
+	if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o660); err == nil { //nolint:gosec // G302 : le dashboard, du groupe argonis, doit pouvoir y écrire
 		if err := errors.Join(f.Chmod(0o660), f.Close()); err != nil {
 			return nil, fmt.Errorf("store: %w", err)
 		}
@@ -554,6 +554,7 @@ func (s *Store) PruneSources(ctx context.Context) error {
 			return err
 		}
 		for _, t := range []string{"package_vulns", "package_checks"} {
+			//nolint:gosec // G202 : t parcourt une liste de tables en dur
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE NOT EXISTS (SELECT 1 FROM packages p
 				WHERE p.ecosystem=`+t+`.ecosystem AND p.name=`+t+`.name AND p.version=`+t+`.version)`); err != nil {
 				return err
@@ -612,7 +613,7 @@ func (s *Store) SetPackageVulns(ctx context.Context, k PkgKey, vulns []PkgVuln) 
 		}
 		q := `DELETE FROM package_vulns WHERE ecosystem=? AND name=? AND version=?`
 		if len(vulns) > 0 {
-			q += ` AND vuln_id NOT IN (?` + strings.Repeat(",?", len(vulns)-1) + `)`
+			q += ` AND vuln_id NOT IN (?` + strings.Repeat(",?", len(vulns)-1) + `)` //nolint:gosec // G202 : seulement des marqueurs « ? »
 		}
 		if _, err := tx.ExecContext(ctx, q, ids...); err != nil {
 			return err

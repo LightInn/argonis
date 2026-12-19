@@ -161,7 +161,7 @@ func (s *Store) purgeScopes(ctx context.Context, keep []string, tables ...string
 			args[i] = k
 		}
 		for _, t := range tables {
-			q := `DELETE FROM ` + t
+			q := `DELETE FROM ` + t //nolint:gosec // G202 : t parcourt une liste de tables en dur
 			if len(keep) > 0 {
 				q += ` WHERE scope NOT IN (` + marks + `)`
 			}

@@ -77,7 +77,7 @@ func (w Wizard) choose(ctx context.Context, title, desc string, value *string, o
 }
 
 // recap donne le libellé court de chaque question dans la liste des réponses.
-var recap = map[string]string{
+var recap = map[string]string{ //nolint:gosec // G101 : libellés de questions, aucun secret
 	"Quel rôle pour cette machine ?":                    "Rôle",
 	"Nom de cette machine dans le dashboard":            "Nom",
 	"Relier Argonis à Coolify ?":                        "Coolify",

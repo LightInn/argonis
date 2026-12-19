@@ -21,7 +21,7 @@ type Git struct {
 }
 
 func (g Git) run(ctx context.Context, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", g.Dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", g.Dir}, args...)...) //nolint:gosec // G204 : git en dur, arguments passés sans shell
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	if g.Token != "" {
 		cred := base64Std("x-access-token:" + g.Token)

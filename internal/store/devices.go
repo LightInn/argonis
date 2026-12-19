@@ -201,6 +201,7 @@ func (s *Store) Devices(ctx context.Context) ([]Device, error) {
 }
 
 func (s *Store) devices(ctx context.Context, where string, args ...any) ([]Device, error) {
+	//nolint:gosec // G202 : where est une constante de ce paquet, les valeurs passent par args
 	rows, err := s.db.QueryContext(ctx, `SELECT id, name, recipient, post_quantum, verification, status, created_at, decided_at,
 		last_used, remote_addr FROM devices `+where, args...)
 	if err != nil {

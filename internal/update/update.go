@@ -224,7 +224,7 @@ func extractBinary(archive, dest string) (string, error) {
 		if h.Typeflag != tar.TypeReg || path.Base(h.Name) != "argonis" || strings.Count(strings.Trim(h.Name, "/"), "/") != 1 {
 			continue
 		}
-		out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755) //nolint:gosec // G302 : c'est un exécutable
 		if err != nil {
 			return "", err
 		}
@@ -245,7 +245,7 @@ func Install(src, target string) error {
 		return err
 	}
 	defer func() { _ = in.Close() }() // lecture seule : la fermeture n'a rien à signaler
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755) //nolint:gosec // G302 : c'est un exécutable
 	if err != nil {
 		return err
 	}

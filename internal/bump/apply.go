@@ -45,7 +45,7 @@ func Rewrite(root string, updates []Update) (applied, skipped []Update, err erro
 		if crlf && !strings.Contains(out, "\r\n") {
 			out = strings.ReplaceAll(out, "\n", "\r\n")
 		}
-		if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(out), 0o644); err != nil { //nolint:gosec // G306 : fichier d'un dépôt git, lisible comme ses voisins
 			return applied, skipped, err
 		}
 	}

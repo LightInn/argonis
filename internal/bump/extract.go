@@ -18,92 +18,102 @@ var skipDirs = map[string]bool{".git": true, "node_modules": true, ".terraform":
 
 const maxFile = 2 << 20
 
-// ScanDir repère les composants versionnés d'un dépôt d'infrastructure.
+// ScanDir repère les composants versionnés d'un dépôt d'infrastructure. Le dépôt est lu
+// à travers os.Root : un lien symbolique ne peut pas faire sortir la lecture du dépôt.
 func ScanDir(root, repo string) ([]Dep, error) {
-	var deps []Dep
-	helmRepos := map[string]string{} // nom du HelmRepository → URL
-	type pendingHelm struct {
-		d       Dep
-		srcName string
+	rt, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
 	}
-	var pending []pendingHelm
-
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if skipDirs[d.Name()] && path != root {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > maxFile {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		name := d.Name()
-		lower := strings.ToLower(name)
-		ext := filepath.Ext(lower)
+	defer func() { _ = rt.Close() }() // lecture seule
+	sc := &scan{root: rt, repo: repo, helmRepos: map[string]string{}}
+	err = fs.WalkDir(rt.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		switch {
-		case ext == ".yaml" || ext == ".yml":
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return nil
-			}
-			var found []Dep
-			if strings.Contains(rel, ".github/workflows/") {
-				found = append(found, extractActions(b)...)
-			}
-			if lower == "requirements.yml" || lower == "requirements.yaml" || strings.Contains(string(b), "collections:") || strings.Contains(string(b), "roles:") {
-				found = append(found, extractAnsible(b)...)
-			}
-			y := extractYAML(b)
-			for url, n := range y.helmRepos {
-				helmRepos[n] = url
-			}
-			found = append(found, y.deps...)
-			for _, h := range y.helm {
-				h.d.File, h.d.Repo = rel, repo
-				pending = append(pending, pendingHelm{h.d, h.srcName})
-			}
-			for _, f := range found {
-				f.File, f.Repo = rel, repo
-				deps = append(deps, f)
-			}
-		case ext == ".tf":
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return nil
-			}
-			for _, f := range extractTerraform(b) {
-				f.File, f.Repo = rel, repo
-				deps = append(deps, f)
-			}
-		case lower == "dockerfile" || strings.HasPrefix(lower, "dockerfile.") || strings.HasSuffix(lower, ".dockerfile") || lower == "containerfile":
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return nil
-			}
-			for _, f := range extractDockerfile(b) {
-				f.File, f.Repo = rel, repo
-				deps = append(deps, f)
-			}
+		case err != nil:
+			return nil // dossier illisible : on passe
+		case d.IsDir() && skipDirs[d.Name()] && rel != ".":
+			return filepath.SkipDir
+		case !d.IsDir():
+			sc.file(rel, d)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range pending {
-		if u, ok := helmRepos[p.srcName]; ok {
+	for _, p := range sc.pending {
+		if u, ok := sc.helmRepos[p.srcName]; ok {
 			p.d.Registry = u
-			deps = append(deps, p.d)
+			sc.deps = append(sc.deps, p.d)
 		}
 	}
-	return deps, nil
+	return sc.deps, nil
+}
+
+// pendingHelm attend l'URL de son HelmRepository, qui peut être dans un autre fichier.
+type pendingHelm struct {
+	d       Dep
+	srcName string
+}
+
+// scan accumule ce que ScanDir trouve dans un dépôt.
+type scan struct {
+	root      *os.Root
+	repo      string
+	deps      []Dep
+	helmRepos map[string]string // nom du HelmRepository → URL
+	pending   []pendingHelm
+}
+
+// file lit un fichier du dépôt s'il est d'un type connu (rel : chemin relatif, en « / »).
+func (sc *scan) file(rel string, d fs.DirEntry) {
+	info, err := d.Info()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxFile {
+		return
+	}
+	lower := strings.ToLower(d.Name())
+	var parse func(rel, lower string, b []byte)
+	switch ext := filepath.Ext(lower); {
+	case ext == ".yaml" || ext == ".yml":
+		parse = sc.yamlFile
+	case ext == ".tf":
+		parse = func(rel, _ string, b []byte) { sc.add(rel, extractTerraform(b)) }
+	case lower == "dockerfile" || strings.HasPrefix(lower, "dockerfile.") || strings.HasSuffix(lower, ".dockerfile") || lower == "containerfile":
+		parse = func(rel, _ string, b []byte) { sc.add(rel, extractDockerfile(b)) }
+	default:
+		return
+	}
+	b, err := sc.root.ReadFile(filepath.FromSlash(rel))
+	if err != nil {
+		return
+	}
+	parse(rel, lower, b)
+}
+
+func (sc *scan) yamlFile(rel, lower string, b []byte) {
+	if strings.Contains(rel, ".github/workflows/") {
+		sc.add(rel, extractActions(b))
+	}
+	if lower == "requirements.yml" || lower == "requirements.yaml" || bytes.Contains(b, []byte("collections:")) || bytes.Contains(b, []byte("roles:")) {
+		sc.add(rel, extractAnsible(b))
+	}
+	y := extractYAML(b)
+	for url, n := range y.helmRepos {
+		sc.helmRepos[n] = url
+	}
+	sc.add(rel, y.deps)
+	for _, h := range y.helm {
+		h.d.File, h.d.Repo = rel, sc.repo
+		sc.pending = append(sc.pending, pendingHelm(h))
+	}
+}
+
+// add range des composants trouvés dans rel.
+func (sc *scan) add(rel string, found []Dep) {
+	for _, f := range found {
+		f.File, f.Repo = rel, sc.repo
+		sc.deps = append(sc.deps, f)
+	}
 }
 
 type yamlResult struct {

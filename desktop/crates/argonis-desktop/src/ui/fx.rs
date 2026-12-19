@@ -18,16 +18,16 @@ pub fn groove_h(p: &egui::Painter, x: egui::Rangef, y: f32) {
 /// Une veine de marbre : un filet qui ondule doucement et s'estompe vers la droite (la queue d'un
 /// titre de section)
 pub fn dither_rule(p: &egui::Painter, rect: Rect, color: Color32) {
-    let n = num::usize_of(rect.width() / 6.0).clamp(2, 160);
-    let y = rect.center().y;
+    let steps = num::usize_of(rect.width() / 6.0).clamp(2, 160);
+    let mid = rect.center().y;
     let mut prev: Option<egui::Pos2> = None;
-    for i in 0..=n {
-        let k = num::f32_of(i) / num::f32_of(n);
-        let x = rect.left() + k * rect.width();
-        let at = egui::pos2(x, y + (x * 0.045).sin() * 1.6 + (x * 0.017).sin() * 1.2);
-        if let Some(a) = prev {
-            let fade = (1.0 - k).powf(1.4);
-            p.line_segment([a, at], Stroke::new(1.3, color.gamma_multiply(fade * 0.9)));
+    for i in 0..=steps {
+        let t = num::f32_of(i) / num::f32_of(steps);
+        let x = rect.left() + t * rect.width();
+        let at = egui::pos2(x, mid + (x * 0.045).sin() * 1.6 + (x * 0.017).sin() * 1.2);
+        if let Some(from) = prev {
+            let fade = (1.0 - t).powf(1.4);
+            p.line_segment([from, at], Stroke::new(1.3, color.gamma_multiply(fade * 0.9)));
         }
         prev = Some(at);
     }

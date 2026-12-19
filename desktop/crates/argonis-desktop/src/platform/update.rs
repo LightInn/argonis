@@ -189,20 +189,22 @@ fn offer(manifest: &str, current: Version, target: &str) -> Result<Option<(Strin
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
 }
 
 /// Le SHA-256 d'un fichier, None quand il est illisible
 fn file_sha256(path: &Path) -> Option<String> {
     let mut f = std::fs::File::open(path).ok()?;
     let mut h = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = vec![0u8; 64 * 1024];
     loop {
         let n = Read::read(&mut f, &mut buf).ok()?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
+        let Some(read) = buf.get(..n).filter(|r| !r.is_empty()) else { break };
+        h.update(read);
     }
     Some(hex(&h.finalize()))
 }
@@ -230,11 +232,9 @@ fn stage(body: impl Read, asset: &Asset, to: &Path) -> Result<(), String> {
         let mut size = 0u64;
         loop {
             let n = gz.read(&mut buf).map_err(|e| format!("téléchargement coupé : {e}"))?;
-            if n == 0 {
-                break;
-            }
-            h.update(&buf[..n]);
-            out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            let Some(read) = buf.get(..n).filter(|r| !r.is_empty()) else { break };
+            h.update(read);
+            out.write_all(read).map_err(|e| e.to_string())?;
             size += n as u64;
         }
         out.sync_all().map_err(|e| e.to_string())?;
@@ -330,9 +330,15 @@ struct Shared {
 
 impl Shared {
     fn set(&self, s: Status) {
-        let mut cur = sync::lock(&self.status);
-        if *cur != s {
-            *cur = s;
+        let changed = {
+            let mut cur = sync::lock(&self.status);
+            let changed = *cur != s;
+            if changed {
+                *cur = s;
+            }
+            changed
+        };
+        if changed {
             self.ctx.request_repaint();
         }
     }
@@ -368,7 +374,7 @@ impl Updater {
             ctx,
         });
         let exe = std::env::current_exe().ok();
-        let none = |why| Self { shared: shared.clone(), wake: None, exe: exe.clone(), why_not: Some(why) };
+        let none = |why| Self { shared: Arc::clone(&shared), wake: None, exe: exe.clone(), why_not: Some(why) };
         let Some(current) = Version::parse(VERSION).filter(Version::follows_releases) else {
             return none(Why::NotReleased);
         };
@@ -381,7 +387,7 @@ impl Updater {
             return none(Why::ReadOnly);
         }
         let (tx, rx) = channel::<()>();
-        let sh = shared.clone();
+        let sh = Arc::clone(&shared);
         let _ = std::thread::Builder::new().name("update".into()).spawn(move || {
             let mut wait = FIRST;
             loop {
@@ -401,11 +407,8 @@ impl Updater {
                 match look(&sh, current, target, &path) {
                     Ok(s) => sh.set(s),
                     // Une version déjà en attente reste proposée quand un coup d'œil ultérieur échoue
-                    Err(e) => {
-                        if !matches!(*sync::lock(&sh.status), Status::Ready(_)) {
-                            sh.set(Status::Failed(e));
-                        }
-                    }
+                    Err(e) if !matches!(*sync::lock(&sh.status), Status::Ready(_)) => sh.set(Status::Failed(e)),
+                    Err(_) => {}
                 }
             }
         });

@@ -66,21 +66,21 @@ pub struct Client {
 
 /// Où en est l'inscription, assistant par assistant.
 pub fn status() -> Vec<Client> {
-    let code = match claude_cli() {
-        None => Client { name: "Claude Code", registered: None, detail: "commande claude introuvable".into() },
-        Some(cli) => {
+    let code = claude_cli().map_or_else(
+        || Client { name: "Claude Code", registered: None, detail: "commande claude introuvable".into() },
+        |cli| {
             let ok = Command::new(&cli).args(["mcp", "get", NAME]).output().is_ok_and(|o| o.status.success());
             Client { name: "Claude Code", registered: Some(ok), detail: cli.display().to_string() }
-        }
-    };
-    let desk = match desktop_config() {
-        None => Client { name: "Claude Desktop", registered: None, detail: "non installé".into() },
-        Some(path) => {
+        },
+    );
+    let desk = desktop_config().map_or_else(
+        || Client { name: "Claude Desktop", registered: None, detail: "non installé".into() },
+        |path| {
             let cfg = read_json(&path).unwrap_or(Value::Null);
             let ok = cfg.pointer(&format!("/mcpServers/{NAME}")).is_some();
             Client { name: "Claude Desktop", registered: Some(ok), detail: path.display().to_string() }
-        }
-    };
+        },
+    );
     vec![code, desk]
 }
 

@@ -115,40 +115,70 @@ fn install_panic_hook() {
     }));
 }
 
-fn main() -> eframe::Result {
-    install_panic_hook();
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    if argv.first().is_some_and(|a| a == "mcp") {
-        std::process::exit(mcp_main(&argv[1..]));
-    }
-    let mut demo = false;
-    let mut profiles: Option<PathBuf> = None;
-    let mut shot: Option<PathBuf> = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(a) = args.next() {
-        match a.as_str() {
-            "--demo" => demo = true,
-            "--profiles" => profiles = args.next().map(PathBuf::from),
-            "--screenshot" => shot = args.next().map(PathBuf::from),
-            "--install" => {
-                let code = platform::install::install_cli();
-                std::process::exit(code);
-            }
+/// Ce que demande la ligne de commande de la fenêtre
+#[derive(Default)]
+struct Args {
+    demo: bool,
+    profiles: Option<PathBuf>,
+    shot: Option<PathBuf>,
+}
+
+/// Lit les options de la fenêtre. Les commandes qui finissent tout de suite (`--install`,
+/// `--version`, l'aide…) rendent leur code de sortie en `Err`.
+fn parse_args(argv: &[String]) -> Result<Args, i32> {
+    let mut out = Args::default();
+    let mut rest = argv.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--demo" => out.demo = true,
+            "--profiles" => out.profiles = rest.next().map(PathBuf::from),
+            "--screenshot" => out.shot = rest.next().map(PathBuf::from),
+            "--install" => return Err(platform::install::install_cli()),
             "--uninstall" => {
                 let code = platform::install::uninstall();
                 settings::forget_install();
-                std::process::exit(code);
+                return Err(code);
             }
             "--version" | "-V" => {
                 cli::out(format_args!("argonis-desktop {}", version::VERSION));
-                return Ok(());
+                return Err(0);
             }
             _ => {
                 cli::out(HELP.trim_end());
-                return Ok(());
+                return Err(0);
             }
         }
     }
+    Ok(out)
+}
+
+/// La fenêtre : sans décorations du système (la barre de titre est celle d'Argonis), avec l'icône
+fn viewport() -> egui::ViewportBuilder {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Argonis")
+        .with_app_id("argonis-desktop")
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([720.0, 520.0])
+        // La barre de titre est celle d'Argonis (voir `app/shell.rs`), la fenêtre a des coins arrondis
+        .with_decorations(false)
+        .with_transparent(true);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/argonis.png")) {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
+    viewport
+}
+
+fn main() -> eframe::Result {
+    install_panic_hook();
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(("mcp", rest)) = argv.split_first().map(|(first, rest)| (first.as_str(), rest)) {
+        std::process::exit(mcp_main(rest));
+    }
+    let Args { demo, profiles, shot } = match parse_args(&argv) {
+        Ok(a) => a,
+        Err(0) => return Ok(()),
+        Err(code) => std::process::exit(code),
+    };
     let quiet = shot.is_some();
     if !quiet {
         // Ce programme vient peut-être d'une mise à jour : l'ancien se retire, le système apprend la version
@@ -166,6 +196,7 @@ fn main() -> eframe::Result {
     }));
 
     let demo = if demo || quiet {
+        // Le faux serveur de la démonstration ; sans lui, rien à montrer : on s'arrête
         match argonis_client::mock::MockServer::start("Démo Argonis") {
             Ok(s) => Some(s),
             Err(e) => {
@@ -183,22 +214,13 @@ fn main() -> eframe::Result {
     if std::env::var("ARGONIS_SOBER").is_ok_and(|v| v == "1" || v == "true") {
         loaded.sober = true;
     }
-    let run = match shot {
-        Some(path) => RunMode::Screenshot { path, frames: 0, done: Arc::new(AtomicBool::new(false)) },
-        None => RunMode::Normal,
-    };
+    let run = shot.map_or(RunMode::Normal, |path| RunMode::Screenshot {
+        path,
+        frames: 0,
+        done: Arc::new(AtomicBool::new(false)),
+    });
 
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Argonis")
-        .with_app_id("argonis-desktop")
-        .with_inner_size([1280.0, 800.0])
-        .with_min_inner_size([720.0, 520.0])
-        // La barre de titre est celle d'Argonis (voir `app/shell.rs`), la fenêtre a des coins arrondis
-        .with_decorations(false)
-        .with_transparent(true);
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/argonis.png")) {
-        viewport = viewport.with_icon(Arc::new(icon));
-    }
+    let viewport = viewport();
     let options = eframe::NativeOptions { viewport, persist_window: !quiet, ..Default::default() };
     eframe::run_native(
         "Argonis",

@@ -112,7 +112,7 @@ func BenchmarkPagesAfterWrite(b *testing.B) {
 				st.InvalidateReadCache()
 				b.StartTimer()
 				rec := httptest.NewRecorder()
-				h.ServeHTTP(rec, httptest.NewRequestWithContext(b.Context(), http.MethodGet, p, http.NoBody))
+				h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, p, http.NoBody))
 				if rec.Code != 200 {
 					b.Fatalf("%s : %d", p, rec.Code)
 				}

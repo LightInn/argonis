@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/url"
 
@@ -32,15 +33,8 @@ type metaIsland struct {
 func mapScene(targets []store.TargetSummary, actions []store.Action) string {
 	state := map[string]int{}
 	for _, a := range actions {
-		s := tileMinor
-		switch {
-		case a.Urgent:
-			s = tileUrgent
-		case a.Priority >= 50:
-			s = tileHigh
-		}
 		for _, t := range a.Targets {
-			state[t.ID] = max(state[t.ID], s)
+			state[t.ID] = max(state[t.ID], actionTile(a))
 		}
 	}
 	var islands []metaIsland
@@ -49,18 +43,7 @@ func mapScene(targets []store.TargetSummary, actions []store.Action) string {
 		if !t.Present {
 			continue
 		}
-		name := t.Project
-		switch {
-		case name != "":
-		case t.CoolifyProject != "":
-			name = t.CoolifyProject
-		case t.Kind == store.KindHost:
-			name = t.Node
-		case t.Platform:
-			name = "Coolify"
-		default:
-			name = "Autres conteneurs"
-		}
+		name := islandOf(t)
 		i, ok := idx[name]
 		if !ok {
 			i = len(islands)
@@ -74,25 +57,41 @@ func mapScene(targets []store.TargetSummary, actions []store.Action) string {
 				s = tileUnknown
 			}
 		}
-		label := t.Name
-		if t.CoolifyName != "" {
-			label = t.CoolifyName
-		}
-		islands[i].Tiles = append(islands[i].Tiles, metaTile{S: s, Href: "/targets/" + url.PathEscape(t.ID), Label: label})
+		islands[i].Tiles = append(islands[i].Tiles, metaTile{S: s, Href: "/targets/" + url.PathEscape(t.ID), Label: cmp.Or(t.CoolifyName, t.Name)})
 	}
 	b, _ := json.Marshal(map[string]any{"kind": "map", "islands": islands})
 	return string(b)
 }
 
-// gaugeScene : la barre d'une action, avant → après.
-func gaugeScene(a store.Action) string {
-	s := tileMinor
+// islandOf : le projet de la cible, sinon son projet Coolify, sa machine (hôte), la
+// plateforme Coolify elle-même, ou les autres conteneurs.
+func islandOf(t store.TargetSummary) string {
+	switch {
+	case t.Project != "":
+		return t.Project
+	case t.CoolifyProject != "":
+		return t.CoolifyProject
+	case t.Kind == store.KindHost:
+		return t.Node
+	case t.Platform:
+		return "Coolify"
+	}
+	return "Autres conteneurs"
+}
+
+// actionTile : la couleur d'une action, selon son urgence.
+func actionTile(a store.Action) int {
 	switch {
 	case a.Urgent:
-		s = tileUrgent
+		return tileUrgent
 	case a.Priority >= 50:
-		s = tileHigh
+		return tileHigh
 	}
-	b, _ := json.Marshal(map[string]any{"kind": "gauge", "before": a.Before, "fixes": a.Fixes, "s": s})
+	return tileMinor
+}
+
+// gaugeScene : la barre d'une action, avant → après.
+func gaugeScene(a store.Action) string {
+	b, _ := json.Marshal(map[string]any{"kind": "gauge", "before": a.Before, "fixes": a.Fixes, "s": actionTile(a)})
 	return string(b)
 }

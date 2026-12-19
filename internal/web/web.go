@@ -109,56 +109,74 @@ func (s *Server) Handler() http.Handler {
 		http.ServeFileFS(w, r, static, "favicon.ico")
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
-	mux.HandleFunc("GET /{$}", s.overview)
-	mux.HandleFunc("GET /projets", s.projets)
-	mux.HandleFunc("GET /failles", s.failles)
-	mux.HandleFunc("GET /veille", s.veille)
-	mux.HandleFunc("GET /historique", s.historique)
-	mux.HandleFunc("GET /correctifs", s.correctifs)
-	mux.HandleFunc("GET /pre", s.pre)
-	mux.HandleFunc("GET /scene", s.scene)
-	mux.HandleFunc("GET /palette", s.palette)
-	mux.HandleFunc("GET /alertes", s.alertes)
-	mux.HandleFunc("GET /parametres", s.settingsPage)
-	mux.HandleFunc("GET /parametres/panel", s.settingsPanelGet)
-	mux.HandleFunc("POST /parametres", s.saveSettings)
-	mux.HandleFunc("POST /parametres/destinations/{action}", s.webhookAction)
-	mux.HandleFunc("POST /parametres/liste/{action}", s.listAction)
-	mux.HandleFunc("POST /parametres/connecteur/test", s.connectorTest)
-	mux.HandleFunc("GET /findings", s.findings)
-	mux.HandleFunc("GET /status", s.status)
-	mux.HandleFunc("POST /scan", s.requestScan)
-	mux.HandleFunc("GET /update", s.updateStatus)
-	mux.HandleFunc("GET /bumps", s.bumpsPage)
-	mux.HandleFunc("POST /bumps/check", s.requestBumpCheck)
-	mux.HandleFunc("POST /bumps/ignore", s.ignoreBump)
-	mux.HandleFunc("POST /actions/open-pr", s.openPR)
-	mux.HandleFunc("GET /actions/open-pr/status", s.openPRStatus)
-	mux.HandleFunc("GET /intrusions", s.intrusionsPage)
-	mux.HandleFunc("POST /intrusions/check", s.requestIntrusionCheck)
-	mux.HandleFunc("POST /intrusions/validate", s.validateIntrusion)
-	mux.HandleFunc("POST /intrusions/triage", s.triageIntrusion)
-	mux.HandleFunc("POST /update", func(w http.ResponseWriter, r *http.Request) {
-		if s.NoSelfUpdate {
-			http.Error(w, "mise à jour gérée par le déploiement (Flux, Helm…)", http.StatusNotFound)
-			return
-		}
-		s.requestUpdate(w, r)
-	})
-	mux.HandleFunc("POST /update/check", s.requestUpdateCheck)
-	mux.HandleFunc("POST /nodes/token", s.createToken)
-	mux.HandleFunc("GET /devices", s.devicesFragment)
-	mux.HandleFunc("POST /devices/pair", s.pairDevice)
-	mux.HandleFunc("POST /devices/pair/close", s.closePair)
-	mux.HandleFunc("POST /devices/{id}/{action}", s.deviceAction)
-	mux.HandleFunc("GET /targets/{id}", s.target)
-	mux.HandleFunc("POST /targets/{id}/criticality", s.setCriticality)
-	mux.HandleFunc("POST /targets/{id}/origin", s.setOrigin)
-	mux.HandleFunc("POST /targets/{id}/topology", s.setTopology)
-	mux.HandleFunc("POST /triage", s.setTriage)
-	mux.HandleFunc("GET /triage/form", s.triageForm)
-	mux.HandleFunc("GET /vulns/{id}", s.vuln)
+	for _, rt := range s.routes() {
+		mux.HandleFunc(rt.pattern, rt.handler)
+	}
 	return s.secure(compress(mux))
+}
+
+// route associe un motif d'adresse à sa page ou à son action.
+type route struct {
+	pattern string
+	handler http.HandlerFunc
+}
+
+// routes : les pages, fragments et actions du dashboard.
+func (s *Server) routes() []route {
+	return []route{
+		{"GET /{$}", s.overview},
+		{"GET /projets", s.projets},
+		{"GET /failles", s.failles},
+		{"GET /veille", s.veille},
+		{"GET /historique", s.historique},
+		{"GET /correctifs", s.correctifs},
+		{"GET /pre", s.pre},
+		{"GET /scene", s.scene},
+		{"GET /palette", s.palette},
+		{"GET /alertes", s.alertes},
+		{"GET /parametres", s.settingsPage},
+		{"GET /parametres/panel", s.settingsPanelGet},
+		{"POST /parametres", s.saveSettings},
+		{"POST /parametres/destinations/{action}", s.webhookAction},
+		{"POST /parametres/liste/{action}", s.listAction},
+		{"POST /parametres/connecteur/test", s.connectorTest},
+		{"GET /findings", s.findings},
+		{"GET /status", s.status},
+		{"POST /scan", s.requestScan},
+		{"GET /update", s.updateStatus},
+		{"GET /bumps", s.bumpsPage},
+		{"POST /bumps/check", s.requestBumpCheck},
+		{"POST /bumps/ignore", s.ignoreBump},
+		{"POST /actions/open-pr", s.openPR},
+		{"GET /actions/open-pr/status", s.openPRStatus},
+		{"GET /intrusions", s.intrusionsPage},
+		{"POST /intrusions/check", s.requestIntrusionCheck},
+		{"POST /intrusions/validate", s.validateIntrusion},
+		{"POST /intrusions/triage", s.triageIntrusion},
+		{"POST /update", s.selfUpdate},
+		{"POST /update/check", s.requestUpdateCheck},
+		{"POST /nodes/token", s.createToken},
+		{"GET /devices", s.devicesFragment},
+		{"POST /devices/pair", s.pairDevice},
+		{"POST /devices/pair/close", s.closePair},
+		{"POST /devices/{id}/{action}", s.deviceAction},
+		{"GET /targets/{id}", s.target},
+		{"POST /targets/{id}/criticality", s.setCriticality},
+		{"POST /targets/{id}/origin", s.setOrigin},
+		{"POST /targets/{id}/topology", s.setTopology},
+		{"POST /triage", s.setTriage},
+		{"GET /triage/form", s.triageForm},
+		{"GET /vulns/{id}", s.vuln},
+	}
+}
+
+// selfUpdate dépose la demande de mise à jour, sauf quand le déploiement s'en charge.
+func (s *Server) selfUpdate(w http.ResponseWriter, r *http.Request) {
+	if s.NoSelfUpdate {
+		http.Error(w, "mise à jour gérée par le déploiement (Flux, Helm…)", http.StatusNotFound)
+		return
+	}
+	s.requestUpdate(w, r)
 }
 
 // secure ajoute les en-têtes de sécurité et l'authentification optionnelle.
@@ -242,6 +260,35 @@ var fullSteps = []stepDef{
 	{"intel", "KEV / EPSS"},
 }
 
+// stepState : l'étape i est faite, en cours ou à venir quand l'analyse en est à cur.
+func stepState(i, cur int) string {
+	switch {
+	case cur >= 0 && i < cur:
+		return "done"
+	case i == cur:
+		return "active"
+	}
+	return "todo"
+}
+
+// phaseLabel dit où en est la phase en cours.
+func phaseLabel(sc store.Scan, step string) string {
+	switch sc.Phase {
+	case "images":
+		return fmt.Sprintf("Analyse des images : %d sur %d", sc.Done+1, sc.Total)
+	case phaseOSV:
+		return fmt.Sprintf("Interrogation d'OSV pour %d paquets", sc.Total)
+	case "vulns":
+		if sc.Total == 0 {
+			return "Aucune fiche à télécharger : toutes sont à jour"
+		}
+		return fmt.Sprintf("Fiches téléchargées : %d sur %d (seules les fiches nouvelles ou modifiées)", sc.Done, sc.Total)
+	case "link":
+		return fmt.Sprintf("Rattachement aux paquets : %d sur %d", sc.Done, sc.Total)
+	}
+	return step + "…"
+}
+
 func newRunView(sc store.Scan, now time.Time) *runView {
 	defs := fullSteps
 	if sc.Kind == "match" {
@@ -255,31 +302,11 @@ func newRunView(sc store.Scan, now time.Time) *runView {
 	}
 	v := &runView{Percent: -1, Elapsed: now.Sub(sc.StartedAt).Round(time.Second), Detail: sc.Detail}
 	for i, d := range defs {
-		st := "todo"
-		if cur >= 0 && i < cur {
-			st = "done"
-		} else if i == cur {
-			st = "active"
-		}
-		v.Steps = append(v.Steps, stepView{d.label, st})
+		v.Steps = append(v.Steps, stepView{d.label, stepState(i, cur)})
 	}
-	switch {
-	case cur < 0:
-		v.Label = "Démarrage…"
-	case sc.Phase == "images":
-		v.Label = fmt.Sprintf("Analyse des images : %d sur %d", sc.Done+1, sc.Total)
-	case sc.Phase == phaseOSV:
-		v.Label = fmt.Sprintf("Interrogation d'OSV pour %d paquets", sc.Total)
-	case sc.Phase == "vulns":
-		if sc.Total == 0 {
-			v.Label = "Aucune fiche à télécharger : toutes sont à jour"
-		} else {
-			v.Label = fmt.Sprintf("Fiches téléchargées : %d sur %d (seules les fiches nouvelles ou modifiées)", sc.Done, sc.Total)
-		}
-	case sc.Phase == "link":
-		v.Label = fmt.Sprintf("Rattachement aux paquets : %d sur %d", sc.Done, sc.Total)
-	default:
-		v.Label = defs[cur].label + "…"
+	v.Label = "Démarrage…"
+	if cur >= 0 {
+		v.Label = phaseLabel(sc, defs[cur].label)
 	}
 	if sc.Total > 0 && sc.Phase != phaseOSV {
 		v.Percent = min(100, sc.Done*100/sc.Total)

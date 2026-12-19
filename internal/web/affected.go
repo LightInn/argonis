@@ -43,25 +43,7 @@ func affectedOf(raw string) []affectedPkg {
 	for _, a := range v.Affected {
 		p := affectedPkg{Ecosystem: a.Package.Ecosystem, Name: a.Package.Name}
 		for _, r := range a.Ranges {
-			from := ""
-			for _, e := range r.Events {
-				switch {
-				case e["introduced"] != "":
-					from = e["introduced"]
-				case e["fixed"] != "":
-					p.Ranges = append(p.Ranges, rangeText(from, "à avant "+e["fixed"]))
-					if !slices.Contains(p.Fixed, e["fixed"]) {
-						p.Fixed = append(p.Fixed, e["fixed"])
-					}
-					from = ""
-				case e["last_affected"] != "":
-					p.Ranges = append(p.Ranges, rangeText(from, "jusqu'à "+e["last_affected"]))
-					from = ""
-				}
-			}
-			if from != "" {
-				p.Ranges = append(p.Ranges, rangeText(from, "et suivantes (pas de correctif connu)"))
-			}
+			p.addRange(r.Events)
 		}
 		p.Versions = a.Versions
 		if len(p.Versions) > maxVersionsShown {
@@ -73,6 +55,29 @@ func affectedOf(raw string) []affectedPkg {
 		}
 	}
 	return out
+}
+
+// addRange décrit en clair les intervalles d'une plage OSV et note ses versions corrigées.
+func (p *affectedPkg) addRange(events []map[string]string) {
+	from := ""
+	for _, e := range events {
+		switch {
+		case e["introduced"] != "":
+			from = e["introduced"]
+		case e["fixed"] != "":
+			p.Ranges = append(p.Ranges, rangeText(from, "à avant "+e["fixed"]))
+			if !slices.Contains(p.Fixed, e["fixed"]) {
+				p.Fixed = append(p.Fixed, e["fixed"])
+			}
+			from = ""
+		case e["last_affected"] != "":
+			p.Ranges = append(p.Ranges, rangeText(from, "jusqu'à "+e["last_affected"]))
+			from = ""
+		}
+	}
+	if from != "" {
+		p.Ranges = append(p.Ranges, rangeText(from, "et suivantes (pas de correctif connu)"))
+	}
 }
 
 func rangeText(from, to string) string {

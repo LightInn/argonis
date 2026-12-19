@@ -66,56 +66,67 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	// D'abord ce qui bouge sans toucher aux constats (analyse en cours, machines, mise à
 	// jour) : peu coûteux, et ça entre dans la clé du cache de la page.
-	st, err := s.statusData(r)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	nodes, err := s.Store.Nodes(ctx)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	upd, err := s.updateData(r)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	now := time.Now()
-	var silent []store.Node
-	for _, n := range nodes {
-		if n.Silent(now) {
-			silent = append(silent, n)
-		}
-	}
-	patches, err := s.Store.PatchLog(ctx, now.Add(-store.PatchKeep))
+	d, err := s.overviewHead(r)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	key := s.pageKey(r)
 	if key != "" {
-		key += "|" + volatileKey(st, upd, silent) + fmt.Sprintf("|p%d", len(patches))
-		if len(patches) > 0 {
-			key += patches[0].At.Format(time.RFC3339Nano)
+		key += "|" + volatileKey(d.Status, d.Update, d.Silent) + fmt.Sprintf("|p%d", len(d.Patches))
+		if len(d.Patches) > 0 {
+			key += d.Patches[0].At.Format(time.RFC3339Nano)
 		}
 	}
 	if s.serveCached(w, r, key) {
 		return
 	}
-	ov, err := s.Store.Overview(ctx)
-	if err != nil {
+	if d.Overview, err = s.Store.Overview(ctx); err != nil {
 		s.fail(w, err)
 		return
 	}
-	plan, err := s.Store.Actions(ctx, "", "")
-	if err != nil {
+	if d.Plan, err = s.Store.Actions(ctx, "", ""); err != nil {
 		s.fail(w, err)
 		return
 	}
-	d := overviewData{Tab: "overview", Version: s.Version, Update: upd, NoSelfUpdate: s.NoSelfUpdate, Status: st, Overview: ov, Now: now, Silent: silent, Plan: plan, Patches: patches}
+	d.sortActions()
+	if err := s.overviewScenes(r, &d); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.renderCached(w, r, key, "index", "layout", d)
+}
+
+// overviewHead lit ce qui change sans que les constats changent : état des analyses,
+// machines silencieuses, mise à jour, journal des correctifs.
+func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
+	ctx := r.Context()
+	d := overviewData{Tab: "overview", Version: s.Version, NoSelfUpdate: s.NoSelfUpdate, Now: time.Now()}
+	var err error
+	if d.Status, err = s.statusData(r); err != nil {
+		return d, err
+	}
+	nodes, err := s.Store.Nodes(ctx)
+	if err != nil {
+		return d, err
+	}
+	if d.Update, err = s.updateData(r); err != nil {
+		return d, err
+	}
+	for _, n := range nodes {
+		if n.Silent(d.Now) {
+			d.Silent = append(d.Silent, n)
+		}
+	}
+	d.Patches, err = s.Store.PatchLog(ctx, d.Now.Add(-store.PatchKeep))
+	return d, err
+}
+
+// sortActions range le plan : prêtes à fusionner, urgentes (trois au plus), puis les
+// suivantes, regroupées.
+func (d *overviewData) sortActions() {
 	var rest []store.Action
-	for _, a := range plan.Actions {
+	for _, a := range d.Plan.Actions {
 		switch {
 		case a.ReadyToMerge():
 			d.Ready = append(d.Ready, a) // déjà trié par priorité de ce qu'elles corrigent
@@ -132,25 +143,27 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		d.More += len(d.Now1) - 3
 		d.Now1 = d.Now1[:3]
 	}
-	d.Map = mapScene(ov.Targets, plan.Actions)
-	d.Ring = ringScene(ov.Relevant, "pertinentes", 168)
+}
+
+// overviewScenes prépare les illustrations : carte, anneau, relief, courbe, marches.
+func (s *Server) overviewScenes(r *http.Request, d *overviewData) error {
+	d.Map = mapScene(d.Overview.Targets, d.Plan.Actions)
+	d.Ring = ringScene(d.Overview.Relevant, "pertinentes", 168)
 	fs, err := s.relevantFindings(r)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return err
 	}
 	d.Relief = reliefOf(fs)
-	if d.History, err = s.Store.HistoryStats(ctx, historyDays, time.Local); err != nil {
-		s.fail(w, err)
-		return
+	if d.History, err = s.Store.HistoryStats(r.Context(), historyDays, time.Local); err != nil {
+		return err
 	}
 	d.Line = lineScene(d.History.Days)
-	if plan.Open > 0 {
-		d.FixSteps = stepsScene(float64(plan.Fixable)/float64(plan.Open), 1)
-	} else {
-		d.FixSteps = stepsScene(0, 1)
+	ratio := 0.0
+	if d.Plan.Open > 0 {
+		ratio = float64(d.Plan.Fixable) / float64(d.Plan.Open)
 	}
-	s.renderCached(w, r, key, "index", "layout", d)
+	d.FixSteps = stepsScene(ratio, 1)
+	return nil
 }
 
 // volatileKey résume ce qui, sur la vue d'ensemble, change sans que les constats changent.

@@ -81,116 +81,78 @@ const fn tab_icon(p: Page) -> Icon {
         Page::Findings => Icon::Findings,
         Page::History => Icon::History,
         Page::Intrusions => Icon::Shield,
-        _ => Icon::Server,
+        Page::Pair | Page::Settings | Page::Projects => Icon::Server,
     }
 }
+
+/// Ce qu'un onglet doit savoir pour se dessiner : la page ouverte, si un serveur l'est, et (dans
+/// le dock seulement) si la place manque pour les libellés
+#[derive(Clone, Copy)]
+struct TabState {
+    page: Page,
+    has_server: bool,
+    narrow: bool,
+}
+
+impl TabState {
+    /// Les pages d'un serveur demandent un serveur ouvert ; « Projets » est toujours là
+    const fn enabled(self, page: Page) -> bool {
+        self.has_server || matches!(page, Page::Projects)
+    }
+}
+
+// ---- Dock
+
+/// Le dock : marge intérieure, hauteur, largeur d'un bouton outil
+const DOCK_PAD: f32 = 8.0;
+const DOCK_H: f32 = 60.0;
+const DOCK_TOOL: f32 = 44.0;
 
 /// Le dock en verre (docs/design/atlas.md, Navigation) : posé en bas, au centre, la seule surface avec une
 /// ombre. L'onglet actif est un aplat clair, texte en nuit ; à droite, la recherche et les
 /// réglages. Le mode sobre le remplace par les onglets plats de la barre du haut.
 fn dock(app: &mut App, ctx: &egui::Context) {
     let screen = ctx.content_rect();
-    let page = app.page;
-    let has_server = app.current.is_some();
-    let ty = theme::T_13.strong();
-    let narrow = screen.width() < 900.0;
-    let item_w = |label: &str| -> f32 {
-        if narrow {
-            48.0
-        } else {
-            ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), ty.font(), theme::TEXT).size().x) + 46.0
-        }
-    };
-    let widths: Vec<f32> = TABS.iter().map(|(_, l)| item_w(l)).collect();
-    let (pad, h, tool) = (8.0, 60.0, 44.0);
-    let total = pad * 2.0 + widths.iter().sum::<f32>() + 2.0 * num::f32_of(TABS.len()) + 13.0 + tool * 2.0 + 2.0;
+    let tabs = TabState { page: app.page, has_server: app.current.is_some(), narrow: screen.width() < 900.0 };
+    let widths: Vec<f32> = TABS.iter().map(|(_, label)| dock_item_width(ctx, label, tabs.narrow)).collect();
+    let total =
+        DOCK_PAD * 2.0 + widths.iter().sum::<f32>() + 2.0 * num::f32_of(TABS.len()) + 13.0 + DOCK_TOOL * 2.0 + 2.0;
     let rect = egui::Rect::from_min_size(
-        egui::pos2((screen.center().x - total / 2.0).round(), screen.bottom() - 24.0 - h),
-        Vec2::new(total, h),
+        egui::pos2((screen.center().x - total / 2.0).round(), screen.bottom() - 24.0 - DOCK_H),
+        Vec2::new(total, DOCK_H),
     );
-    w::DOCK_ROOM.store(num::u32_of(h + 24.0), std::sync::atomic::Ordering::Relaxed);
+    w::DOCK_ROOM.store(num::u32_of(DOCK_H + 24.0), std::sync::atomic::Ordering::Relaxed);
     let mut go: Option<Page> = None;
     let mut open_palette = false;
     egui::Area::new(egui::Id::unique("dock")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
-        let p = ui.painter().clone();
-        let rad = theme::r(20);
-        p.add(
-            egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(115) }
-                .as_shape(rect, rad),
-        );
-        p.rect(rect, rad, theme::DOCK, egui::Stroke::new(1.0, theme::DOCK_LINE), egui::StrokeKind::Inside);
-        p.hline(rect.x_range().shrink(20.0), rect.top() + 1.5, egui::Stroke::new(1.0, Color32::from_white_alpha(10)));
-        let y = rect.center().y;
-        let mut x = rect.left() + pad;
-        for (i, ((pg, label), wd)) in TABS.iter().zip(&widths).enumerate() {
-            let cell = egui::Rect::from_min_size(egui::pos2(x, y - 22.0), Vec2::new(*wd, 44.0));
-            x += wd + 2.0;
-            let enabled = has_server || *pg == Page::Projects;
-            let resp = ui.interact(
-                cell,
-                ui.scope_id().with(("dock", i)),
-                if enabled { egui::Sense::click() } else { egui::Sense::hover() },
-            );
-            let t = if enabled { w::hover_t(ui, resp.id, resp.hovered()) } else { 0.0 };
-            let on = page == *pg;
-            if on {
-                p.rect_filled(cell, theme::r(14), theme::DOCK_ON);
-            } else if t > 0.01 {
-                p.rect_filled(cell, theme::r(14), Color32::from_white_alpha(num::u8_of(t * 14.0)));
-            }
-            let ink = if on {
-                theme::BG
-            } else if enabled {
-                theme::lerp(theme::SUB2, theme::TEXT, t)
-            } else {
-                theme::MUTED
-            };
-            let ic = if narrow { cell.center().x } else { cell.left() + 21.0 };
-            icons::paint(&p, tab_icon(*pg), egui::Rect::from_center_size(egui::pos2(ic, y), Vec2::splat(14.0)), ink);
-            if !narrow {
-                let font = if on { ty.font() } else { theme::T_13.font() };
-                p.text(egui::pos2(cell.left() + 35.0, y), egui::Align2::LEFT_CENTER, *label, font, ink);
-            }
-            if enabled {
-                w::hand(ui, &resp);
-                if resp.clicked() {
-                    go = Some(*pg);
-                }
-                resp.on_hover_text(if narrow {
-                    format!("{label}  (touche {})", i + 1)
-                } else {
-                    format!("Touche {}", i + 1)
-                });
+        let painter = ui.painter().clone();
+        dock_glass(&painter, rect);
+        let mid_y = rect.center().y;
+        let mut x = rect.left() + DOCK_PAD;
+        for (index, ((page, label), width)) in TABS.iter().zip(&widths).enumerate() {
+            let cell = egui::Rect::from_min_size(egui::pos2(x, mid_y - 22.0), Vec2::new(*width, 44.0));
+            x += width + 2.0;
+            if dock_tab(ui, &painter, (cell, mid_y), (index, *page, label), tabs) {
+                go = Some(*page);
             }
         }
         x += 5.0;
-        p.vline(x, egui::Rangef::new(y - 14.0, y + 14.0), egui::Stroke::new(1.0, theme::DOCK_LINE));
+        painter.vline(x, egui::Rangef::new(mid_y - 14.0, mid_y + 14.0), egui::Stroke::new(1.0, theme::DOCK_LINE));
         x += 8.0;
-        for (k, icon, tip) in [
+        for (tool, icon, tip) in [
             (0, Icon::Search, "Tout Argonis : pages, projets, commandes  (Ctrl K)"),
             (1, Icon::Settings, "Réglages  ( , )"),
         ] {
-            let cell = egui::Rect::from_min_size(egui::pos2(x, y - 22.0), Vec2::new(tool, 44.0));
-            x += tool + 2.0;
-            let resp = ui.interact(cell, ui.scope_id().with(("dock_tool", k)), egui::Sense::click());
-            let t = w::hover_t(ui, resp.id, resp.hovered());
-            let on = k == 1 && page == Page::Settings;
-            if on {
-                p.rect_filled(cell, theme::r(14), theme::DOCK_ON);
-            } else if t > 0.01 {
-                p.rect_filled(cell, theme::r(14), Color32::from_white_alpha(num::u8_of(t * 14.0)));
-            }
-            let ink = if on { theme::BG } else { theme::lerp(theme::SUB2, theme::TEXT, t) };
-            icons::paint(&p, icon, egui::Rect::from_center_size(cell.center(), Vec2::splat(14.0)), ink);
-            w::hand(ui, &resp);
-            if resp.clicked() {
-                if k == 0 {
+            let cell = egui::Rect::from_min_size(egui::pos2(x, mid_y - 22.0), Vec2::new(DOCK_TOOL, 44.0));
+            x += DOCK_TOOL + 2.0;
+            let on = tool == 1 && tabs.page == Page::Settings;
+            if dock_tool(ui, &painter, cell, (tool, icon, tip), on) {
+                if tool == 0 {
                     open_palette = true;
                 } else {
                     go = Some(Page::Settings);
                 }
             }
-            resp.on_hover_text(tip);
         }
     });
     if let Some(p) = go {
@@ -199,6 +161,98 @@ fn dock(app: &mut App, ctx: &egui::Context) {
     if open_palette {
         toggle_palette(app);
     }
+}
+
+/// La largeur d'un onglet du dock : l'icône seule si la place manque, sinon l'icône et le libellé
+fn dock_item_width(ctx: &egui::Context, label: &str, narrow: bool) -> f32 {
+    if narrow {
+        48.0
+    } else {
+        ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), theme::T_13.strong().font(), theme::TEXT).size().x) + 46.0
+    }
+}
+
+/// Le verre du dock : son ombre, son fond, son filet et le reflet du haut
+fn dock_glass(painter: &egui::Painter, rect: egui::Rect) {
+    let rad = theme::r(20);
+    painter.add(
+        egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(115) }
+            .as_shape(rect, rad),
+    );
+    painter.rect(rect, rad, theme::DOCK, egui::Stroke::new(1.0, theme::DOCK_LINE), egui::StrokeKind::Inside);
+    painter.hline(rect.x_range().shrink(20.0), rect.top() + 1.5, egui::Stroke::new(1.0, Color32::from_white_alpha(10)));
+}
+
+/// Le fond d'une case du dock : un aplat clair si elle est active, un voile qui monte au survol
+fn dock_cell_fill(painter: &egui::Painter, cell: egui::Rect, on: bool, hover: f32) {
+    if on {
+        painter.rect_filled(cell, theme::r(14), theme::DOCK_ON);
+    } else if hover > 0.01 {
+        painter.rect_filled(cell, theme::r(14), Color32::from_white_alpha(num::u8_of(hover * 14.0)));
+    }
+}
+
+/// Un onglet du dock `(case, milieu)`, `(rang, page, libellé)` ; rend vrai s'il vient d'être cliqué
+fn dock_tab(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    (cell, mid_y): (egui::Rect, f32),
+    (index, page, label): (usize, Page, &str),
+    tabs: TabState,
+) -> bool {
+    let enabled = tabs.enabled(page);
+    let resp = ui.interact(
+        cell,
+        ui.scope_id().with(("dock", index)),
+        if enabled { egui::Sense::click() } else { egui::Sense::hover() },
+    );
+    let hover = if enabled { w::hover_t(ui, resp.id, resp.hovered()) } else { 0.0 };
+    let on = tabs.page == page;
+    dock_cell_fill(painter, cell, on, hover);
+    let ink = if on {
+        theme::BG
+    } else if enabled {
+        theme::lerp(theme::SUB2, theme::TEXT, hover)
+    } else {
+        theme::MUTED
+    };
+    let icon_x = if tabs.narrow { cell.center().x } else { cell.left() + 21.0 };
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(icon_x, mid_y), Vec2::splat(14.0));
+    icons::paint(painter, tab_icon(page), icon_rect, ink);
+    if !tabs.narrow {
+        let font = if on { theme::T_13.strong().font() } else { theme::T_13.font() };
+        painter.text(egui::pos2(cell.left() + 35.0, mid_y), egui::Align2::LEFT_CENTER, label, font, ink);
+    }
+    if !enabled {
+        return false;
+    }
+    w::hand(ui, &resp);
+    let clicked = resp.clicked();
+    resp.on_hover_text(if tabs.narrow {
+        format!("{label}  (touche {})", index + 1)
+    } else {
+        format!("Touche {}", index + 1)
+    });
+    clicked
+}
+
+/// Un bouton outil du dock (recherche, réglages) ; rend vrai s'il vient d'être cliqué
+fn dock_tool(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    cell: egui::Rect,
+    (tool, icon, tip): (i32, Icon, &str),
+    on: bool,
+) -> bool {
+    let resp = ui.interact(cell, ui.scope_id().with(("dock_tool", tool)), egui::Sense::click());
+    let hover = w::hover_t(ui, resp.id, resp.hovered());
+    dock_cell_fill(painter, cell, on, hover);
+    let ink = if on { theme::BG } else { theme::lerp(theme::SUB2, theme::TEXT, hover) };
+    icons::paint(painter, icon, egui::Rect::from_center_size(cell.center(), Vec2::splat(14.0)), ink);
+    w::hand(ui, &resp);
+    let clicked = resp.clicked();
+    resp.on_hover_text(tip);
+    clicked
 }
 
 // ---- Clavier
@@ -289,264 +343,401 @@ pub fn logo(p: &egui::Painter, at: egui::Pos2, size: f32) {
     }
 }
 
+/// Le projet ouvert, tel que son bouton le montre dans la barre du haut
+struct ProjectBadge {
+    label: String,
+    dot: Color32,
+    encrypted: bool,
+    demo: bool,
+}
+
+impl ProjectBadge {
+    fn of(app: &mut App) -> Self {
+        let current = app.current.clone().and_then(|id| app.profile(&id).cloned());
+        let (label, dot) = current.as_ref().map_or_else(
+            || ("Aucun projet".to_owned(), theme::MUTED),
+            |c| (c.label().to_owned(), status_dot(c.status).0),
+        );
+        let encrypted = app.current.clone().is_some_and(|id| app.view(&id).conn.is_some());
+        Self { label, dot, encrypted, demo: app.demo.is_some() }
+    }
+}
+
+/// Ce qui a été cliqué dans la barre du haut, appliqué une fois la barre dessinée
+#[derive(Default)]
+struct TitleClicks {
+    update: bool,
+    home: bool,
+    palette: bool,
+    go: Option<Page>,
+    /// Le bouton du projet, quand il ouvre ou ferme son menu
+    menu: Option<egui::Rect>,
+}
+
 fn title_bar(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    let current = app.current.clone().and_then(|id| app.profile(&id).cloned());
+    let project = ProjectBadge::of(app);
     let loading = app.current.clone().is_some_and(|id| {
         let v = app.view(&id);
         v.loading > 0 || v.connecting
     });
-    let encrypted = app.current.clone().is_some_and(|id| app.view(&id).conn.is_some());
     let status = app.updater.status();
-    let page = app.page;
-    let has_server = app.current.is_some();
-    let demo = app.demo.is_some();
+    let tabs = TabState { page: app.page, has_server: app.current.is_some(), narrow: false };
     let sober = app.settings.sober;
     if sober {
         w::DOCK_ROOM.store(0, std::sync::atomic::Ordering::Relaxed);
     }
-    let mut open_update = false;
-    let mut home = false;
-    let mut go: Option<Page> = None;
-    let mut open_palette = false;
-    let mut menu_btn: Option<egui::Rect> = None;
+    let mut clicks = TitleClicks::default();
     egui::Panel::top("title_bar").exact_size(TITLE_H).frame(egui::Frame::new()).show_separator_line(false).show(
         ui,
         |ui| {
-            let rect = ui.max_rect();
-            let p = ui.painter().clone();
-            let y = rect.center().y;
-            theme::divide_h(&p, rect.x_range(), rect.bottom() - 0.5);
-            let drag = ui.interact(rect, ui.scope_id().with("title_drag"), egui::Sense::click_and_drag());
-            if drag.drag_started_by(egui::PointerButton::Primary) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            if drag.double_clicked() {
-                let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
-            }
-
-            // À droite, de droite à gauche : fenêtre, réglages, recherche, mise à jour, chargement
-            let mut rx = rect.right() - theme::S3;
-            rx -= window_buttons(
-                ui,
-                egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top()), egui::pos2(rx, rect.bottom())),
-            );
-            rx -= theme::S4;
-            let gear = egui::Rect::from_center_size(egui::pos2(rx - 16.0, y), Vec2::splat(32.0));
-            let gr = ui.interact(gear, ui.scope_id().with("title_gear"), egui::Sense::click());
-            let gt = w::hover_t(ui, gr.id, gr.hovered());
-            let on = page == Page::Settings;
-            if gt > 0.01 || on {
-                gel::surface(ui, gear, gel::Style::Raised, (f32::from(theme::R_MD), theme::CARD_HI), gt);
-            }
-            icons::paint(
-                &p,
-                Icon::Settings,
-                egui::Rect::from_center_size(gear.center(), Vec2::splat(16.0)),
-                if on { theme::TEXT } else { theme::lerp(theme::SUB, theme::TEXT, gt) },
-            );
-            w::hand(ui, &gr);
-            if gr.clicked() {
-                go = Some(Page::Settings);
-            }
-            gr.on_hover_text("Réglages  ( , )");
-            rx = gear.left() - theme::S2;
-
-            let narrow = rect.width() < 1180.0;
-            let sw = if narrow { 40.0 } else { 248.0 };
-            let search = egui::Rect::from_min_size(egui::pos2(rx - sw, y - 16.0), Vec2::new(sw, 32.0));
-            let sr = ui.interact(search, ui.scope_id().with("title_search"), egui::Sense::click());
-            let st = w::hover_t(ui, sr.id, sr.hovered());
-            gel::surface(ui, search, gel::Style::Inset, (f32::from(theme::R_MD), theme::FIELD), st);
-            icons::paint(
-                &p,
-                Icon::Search,
-                egui::Rect::from_center_size(
-                    egui::pos2(if narrow { search.center().x } else { search.left() + 16.0 }, y),
-                    Vec2::splat(13.0),
-                ),
-                theme::lerp(theme::SUB, theme::TEXT, st),
-            );
-            if !narrow {
-                p.text(
-                    egui::pos2(search.left() + 32.0, y),
-                    egui::Align2::LEFT_CENTER,
-                    "Rechercher, aller à…",
-                    theme::T_13.font(),
-                    theme::lerp(theme::SUB, theme::SUB2, st),
-                );
-                let k = egui::Rect::from_min_size(egui::pos2(search.right() - 50.0, y - 10.0), Vec2::new(42.0, 20.0));
-                p.rect_stroke(k, theme::r(theme::R_XS), w::stroke(theme::CONTROL_BORDER), egui::StrokeKind::Inside);
-                p.text(k.center(), egui::Align2::CENTER_CENTER, "Ctrl K", theme::T_MONO_XS.font(), theme::SUB);
-            }
-            w::hand(ui, &sr);
-            open_palette = sr.clicked();
-            rx = search.left() - theme::S3;
-
-            let update_text = match &status {
-                Status::Ready(v) => Some((format!("Version {} prête — redémarrer", update::short(v)), true)),
-                Status::Downloading(v) => Some((format!("Téléchargement de la {}…", update::short(v)), false)),
-                _ => None,
-            };
-            if let Some((text, clickable)) = update_text {
-                let color = if clickable { theme::TEXT } else { theme::SUB };
-                let g = p.layout_no_wrap(text, theme::T_XS.font(), color);
-                let wd = g.size().x;
-                let r = egui::Rect::from_min_size(egui::pos2(rx - wd - 28.0, y - 14.0), Vec2::new(wd + 28.0, 28.0));
-                let resp = ui.interact(r, ui.scope_id().with("title_update"), egui::Sense::click());
-                if clickable {
-                    let t = w::hover_t(ui, resp.id, resp.hovered());
-                    gel::surface(ui, r, gel::Style::Raised, (f32::from(theme::R_MD), theme::PANEL), t);
-                    p.rect_filled(
-                        egui::Rect::from_center_size(egui::pos2(r.left() + 12.0, y), Vec2::splat(6.0)),
-                        0.0,
-                        theme::PRIMARY,
-                    );
-                    w::hand(ui, &resp);
-                    open_update = resp.clicked();
-                }
-                p.galley(egui::pos2(r.left() + 22.0, y - g.size().y / 2.0), g, color);
-                rx = r.left() - theme::S3;
-            }
-            if loading {
-                let mut ui2 = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(egui::Rect::from_min_max(
-                            egui::pos2(rx - 56.0, rect.top()),
-                            egui::pos2(rx, rect.bottom()),
-                        ))
-                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                );
-                fx::ascii_loader(&mut ui2, 8, theme::SUB);
-                rx -= 64.0;
-            }
-
-            // À gauche : la marque, puis le projet ouvert (un menu)
-            let mut x = rect.left() + theme::S5;
-            let mark = egui::Rect::from_min_size(egui::pos2(x, y - 10.0), Vec2::new(98.0, 20.0));
-            let mr = ui.interact(mark, ui.scope_id().with("title_logo"), egui::Sense::click());
-            logo(&p, egui::pos2(x, y - 8.0), 16.0);
-            x += 26.0;
-            let g = p.layout_no_wrap("Argonis".into(), theme::semibold_font(16.0), theme::TEXT);
-            let wd = g.size().x;
-            p.galley(egui::pos2(x, y - g.size().y / 2.0), g, theme::TEXT);
-            w::hand(ui, &mr);
-            home = mr.clicked();
-            x += wd + theme::S4;
-            p.vline(x, egui::Rangef::new(y - 10.0, y + 10.0), egui::Stroke::new(1.0, theme::BORDER));
-            x += theme::S3;
-            let (label, dot) = match &current {
-                Some(c) => (c.label().to_owned(), status_dot(c.status).0),
-                None => ("Aucun projet".to_owned(), theme::MUTED),
-            };
-            let name = p.layout_no_wrap(label, theme::T_13.strong().font(), theme::TEXT);
-            let nw = name.size().x.min(220.0);
-            let extra = if demo { 46.0 } else { 0.0 } + if encrypted { 18.0 } else { 0.0 };
-            let btn = egui::Rect::from_min_size(egui::pos2(x, y - 15.0), Vec2::new(nw + 54.0 + extra, 30.0));
-            let br = ui.interact(btn, ui.scope_id().with("title_project"), egui::Sense::click());
-            let bt = w::hover_t(ui, br.id, br.hovered());
-            if bt > 0.01 {
-                gel::surface(ui, btn, gel::Style::Raised, (f32::from(theme::R_MD), theme::CARD_HI), bt);
-            }
-            let mut cx = btn.left() + 12.0;
-            p.rect_filled(egui::Rect::from_center_size(egui::pos2(cx + 3.0, y), Vec2::splat(7.0)), 0.0, dot);
-            cx += 16.0;
-            p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(cx, rect.top()), egui::pos2(cx + nw, rect.bottom())))
-                .galley(egui::pos2(cx, y - name.size().y / 2.0), name, theme::TEXT);
-            cx += nw + 8.0;
-            if encrypted {
-                icons::paint(
-                    &p,
-                    Icon::Lock,
-                    egui::Rect::from_center_size(egui::pos2(cx + 5.0, y), Vec2::splat(11.0)),
-                    theme::SUB,
-                );
-                cx += 18.0;
-            }
-            if demo {
-                let r = egui::Rect::from_min_size(egui::pos2(cx, y - 9.0), Vec2::new(40.0, 18.0));
-                p.rect_stroke(r, theme::r(theme::R_XS), w::stroke(theme::CONTROL_BORDER), egui::StrokeKind::Inside);
-                p.text(r.center(), egui::Align2::CENTER_CENTER, "DÉMO", theme::T_MONO_XS.font(), theme::GOLD);
-                cx += 46.0;
-            }
-            icons::paint(
-                &p,
-                Icon::ChevronUpDown,
-                egui::Rect::from_center_size(egui::pos2(cx + 5.0, y), Vec2::splat(11.0)),
-                theme::SUB,
-            );
-            w::hand(ui, &br);
-            if br.clicked() {
-                menu_btn = Some(btn);
-            }
-            let left_end = btn.right() + theme::S5;
-            if encrypted {
-                br.on_hover_text("Connecté par une session chiffrée");
-            }
-
+            let bar = ui.max_rect();
+            let painter = ui.painter().clone();
+            theme::divide_h(&painter, bar.x_range(), bar.bottom() - 0.5);
+            title_drag(ui, bar);
+            let right = title_right(ui, &painter, bar, (&status, loading, tabs.page), &mut clicks);
+            let left_end = title_left(ui, &painter, bar, &project, &mut clicks);
             // Au centre : les onglets, en mode sobre seulement (sinon, le dock en bas)
-            let ty = theme::T_13.strong();
-            let flat_tabs: &[(Page, &str)] = if sober { &TABS } else { &[] };
-            let widths: Vec<f32> = flat_tabs.iter().map(|(_, l)| w::text_width(ui, ty, l) + 32.0).collect();
-            let total = widths.iter().sum::<f32>() + 6.0;
-            let mut tx = (rect.center().x - total / 2.0).max(left_end);
-            if tx + total > rx {
-                tx = left_end;
-            }
-            if !flat_tabs.is_empty() && tx + total <= rx + 1.0 {
-                let track = egui::Rect::from_min_size(egui::pos2(tx, y - 17.0), Vec2::new(total, 34.0));
-                gel::surface(ui, track, gel::Style::Inset, (f32::from(theme::R_MD) + 2.0, theme::INSET), 0.0);
-                let mut sx = track.left() + 3.0;
-                for (i, ((pg, label), wd)) in flat_tabs.iter().zip(&widths).enumerate() {
-                    let cell = egui::Rect::from_min_size(egui::pos2(sx, track.top() + 3.0), Vec2::new(*wd, 28.0));
-                    sx += wd;
-                    let enabled = has_server || *pg == Page::Projects;
-                    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
-                    let resp = ui.interact(cell, ui.scope_id().with(("tab", i)), sense);
-                    let t = if enabled { w::hover_t(ui, resp.id, resp.hovered()) } else { 0.0 };
-                    let on = page == *pg;
-                    if on {
-                        gel::surface(ui, cell, gel::Style::Raised, (f32::from(theme::R_MD), theme::CARD_HI), 1.0);
-                    }
-                    let ink = if on {
-                        theme::TEXT
-                    } else if enabled {
-                        theme::lerp(theme::SUB, theme::TEXT, t)
-                    } else {
-                        theme::MUTED
-                    };
-                    p.text(cell.center(), egui::Align2::CENTER_CENTER, *label, ty.font(), ink);
-                    if enabled {
-                        w::hand(ui, &resp);
-                        if resp.clicked() {
-                            go = Some(*pg);
-                        }
-                        resp.on_hover_text(format!("Touche {}", i + 1));
-                    }
-                }
+            if sober && let Some(page) = flat_tabs(ui, &painter, (bar, left_end, right), tabs) {
+                clicks.go = Some(page);
             }
         },
     );
-    if let Some(btn) = menu_btn {
-        let id = egui::Id::unique("project_menu");
-        let open: bool = ctx.data(|d| d.get_temp(id)).unwrap_or(false);
-        ctx.data_mut(|d| d.insert_temp(id, !open));
-        ctx.data_mut(|d| d.insert_temp(id.with("at"), btn.left_bottom()));
+    if let Some(btn) = clicks.menu {
+        toggle_project_menu(&ctx, btn);
     }
     project_menu(app, &ctx);
-    if home {
+    if clicks.home {
         app.go(if app.current.is_some() { Page::Overview } else { Page::Pair });
     }
-    if let Some(p) = go {
+    if let Some(p) = clicks.go {
         app.go(p);
     }
-    if open_palette {
+    if clicks.palette {
         toggle_palette(app);
     }
-    if open_update {
+    if clicks.update {
         app.install_update();
     }
+}
+
+/// Le vide de la barre déplace la fenêtre ; un double clic l'agrandit ou la restaure
+fn title_drag(ui: &egui::Ui, bar: egui::Rect) {
+    let ctx = ui.ctx();
+    let drag = ui.interact(bar, ui.scope_id().with("title_drag"), egui::Sense::click_and_drag());
+    if drag.drag_started_by(egui::PointerButton::Primary) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if drag.double_clicked() {
+        let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+    }
+}
+
+/// À droite, de droite à gauche : fenêtre, réglages, recherche, mise à jour, chargement
+/// `(état de la mise à jour, chargement, page ouverte)`. Rend l'abscisse où s'arrête ce qui est posé.
+fn title_right(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    bar: egui::Rect,
+    (status, loading, page): (&Status, bool, Page),
+    clicks: &mut TitleClicks,
+) -> f32 {
+    let mut rx = bar.right() - theme::S3;
+    rx -= window_buttons(ui, egui::Rect::from_min_max(egui::pos2(bar.left(), bar.top()), egui::pos2(rx, bar.bottom())));
+    rx -= theme::S4;
+    let gear = egui::Rect::from_center_size(egui::pos2(rx - 16.0, bar.center().y), Vec2::splat(32.0));
+    if title_gear(ui, painter, gear, page == Page::Settings) {
+        clicks.go = Some(Page::Settings);
+    }
+    rx = gear.left() - theme::S2;
+    let (search, palette) = title_search(ui, painter, bar, rx);
+    clicks.palette = palette;
+    rx = search.left() - theme::S3;
+    if let Some((pill, update)) = title_update(ui, painter, bar, rx, status) {
+        clicks.update = update;
+        rx = pill.left() - theme::S3;
+    }
+    if loading {
+        title_loader(ui, bar, rx);
+        rx -= 64.0;
+    }
+    rx
+}
+
+/// Le bouton des réglages ; rend vrai s'il vient d'être cliqué
+fn title_gear(ui: &egui::Ui, painter: &egui::Painter, gear: egui::Rect, on: bool) -> bool {
+    let resp = ui.interact(gear, ui.scope_id().with("title_gear"), egui::Sense::click());
+    let hover = w::hover_t(ui, resp.id, resp.hovered());
+    if hover > 0.01 || on {
+        gel::surface(ui, gear, gel::Style::Raised, (f32::from(theme::R_MD), theme::CARD_HI), hover);
+    }
+    icons::paint(
+        painter,
+        Icon::Settings,
+        egui::Rect::from_center_size(gear.center(), Vec2::splat(16.0)),
+        if on { theme::TEXT } else { theme::lerp(theme::SUB, theme::TEXT, hover) },
+    );
+    w::hand(ui, &resp);
+    let clicked = resp.clicked();
+    resp.on_hover_text("Réglages  ( , )");
+    clicked
+}
+
+/// Le champ de recherche, posé avant `right` : il ouvre la palette. Une loupe seule si la place
+/// manque. Rend sa place et s'il vient d'être cliqué.
+fn title_search(ui: &egui::Ui, painter: &egui::Painter, bar: egui::Rect, right: f32) -> (egui::Rect, bool) {
+    let mid_y = bar.center().y;
+    let narrow = bar.width() < 1180.0;
+    let width = if narrow { 40.0 } else { 248.0 };
+    let search = egui::Rect::from_min_size(egui::pos2(right - width, mid_y - 16.0), Vec2::new(width, 32.0));
+    let resp = ui.interact(search, ui.scope_id().with("title_search"), egui::Sense::click());
+    let hover = w::hover_t(ui, resp.id, resp.hovered());
+    gel::surface(ui, search, gel::Style::Inset, (f32::from(theme::R_MD), theme::FIELD), hover);
+    icons::paint(
+        painter,
+        Icon::Search,
+        egui::Rect::from_center_size(
+            egui::pos2(if narrow { search.center().x } else { search.left() + 16.0 }, mid_y),
+            Vec2::splat(13.0),
+        ),
+        theme::lerp(theme::SUB, theme::TEXT, hover),
+    );
+    if !narrow {
+        painter.text(
+            egui::pos2(search.left() + 32.0, mid_y),
+            egui::Align2::LEFT_CENTER,
+            "Rechercher, aller à…",
+            theme::T_13.font(),
+            theme::lerp(theme::SUB, theme::SUB2, hover),
+        );
+        let keycap = egui::Rect::from_min_size(egui::pos2(search.right() - 50.0, mid_y - 10.0), Vec2::new(42.0, 20.0));
+        painter.rect_stroke(keycap, theme::r(theme::R_XS), w::stroke(theme::CONTROL_BORDER), egui::StrokeKind::Inside);
+        painter.text(keycap.center(), egui::Align2::CENTER_CENTER, "Ctrl K", theme::T_MONO_XS.font(), theme::SUB);
+    }
+    w::hand(ui, &resp);
+    (search, resp.clicked())
+}
+
+/// La mise à jour en cours de téléchargement, ou prête (cliquable : elle redémarre), posée avant
+/// `right`. Rend sa place et si elle vient d'être cliquée ; rien sans mise à jour en vue.
+fn title_update(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    bar: egui::Rect,
+    right: f32,
+    status: &Status,
+) -> Option<(egui::Rect, bool)> {
+    let (text, clickable) = match status {
+        Status::Ready(v) => (format!("Version {} prête — redémarrer", update::short(v)), true),
+        Status::Downloading(v) => (format!("Téléchargement de la {}…", update::short(v)), false),
+        Status::Idle | Status::UpToDate | Status::Failed(_) => return None,
+    };
+    let mid_y = bar.center().y;
+    let color = if clickable { theme::TEXT } else { theme::SUB };
+    let galley = painter.layout_no_wrap(text, theme::T_XS.font(), color);
+    let width = galley.size().x;
+    let pill = egui::Rect::from_min_size(egui::pos2(right - width - 28.0, mid_y - 14.0), Vec2::new(width + 28.0, 28.0));
+    let resp = ui.interact(pill, ui.scope_id().with("title_update"), egui::Sense::click());
+    let clicked = clickable && update_pill_ready(ui, painter, (pill, mid_y), &resp);
+    painter.galley(egui::pos2(pill.left() + 22.0, mid_y - galley.size().y / 2.0), galley, color);
+    Some((pill, clicked))
+}
+
+/// La mise à jour prête `(place, milieu)` est un bouton : son relief au survol et son point. Rend
+/// vrai s'il vient d'être cliqué.
+fn update_pill_ready(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    (pill, mid_y): (egui::Rect, f32),
+    resp: &egui::Response,
+) -> bool {
+    let hover = w::hover_t(ui, resp.id, resp.hovered());
+    gel::surface(ui, pill, gel::Style::Raised, (f32::from(theme::R_MD), theme::PANEL), hover);
+    painter.rect_filled(
+        egui::Rect::from_center_size(egui::pos2(pill.left() + 12.0, mid_y), Vec2::splat(6.0)),
+        0.0,
+        theme::PRIMARY,
+    );
+    w::hand(ui, resp);
+    resp.clicked()
+}
+
+/// Le chargement en cours, posé juste avant `right`
+fn title_loader(ui: &mut egui::Ui, bar: egui::Rect, right: f32) {
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(egui::Rect::from_min_max(egui::pos2(right - 56.0, bar.top()), egui::pos2(right, bar.bottom())))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    fx::ascii_loader(&mut child, 8, theme::SUB);
+}
+
+/// À gauche : la marque, puis le projet ouvert (un menu). Rend l'abscisse où le centre peut
+/// commencer.
+fn title_left(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    bar: egui::Rect,
+    project: &ProjectBadge,
+    clicks: &mut TitleClicks,
+) -> f32 {
+    let mid_y = bar.center().y;
+    let (mut x, home) = title_brand(ui, painter, bar.left() + theme::S5, mid_y);
+    clicks.home = home;
+    painter.vline(x, egui::Rangef::new(mid_y - 10.0, mid_y + 10.0), egui::Stroke::new(1.0, theme::BORDER));
+    x += theme::S3;
+    let (btn, clicked) = project_button(ui, painter, bar, x, project);
+    if clicked {
+        clicks.menu = Some(btn);
+    }
+    btn.right() + theme::S5
+}
+
+/// La marque (le logo et « Argonis », qui ramène à l'accueil), posée à partir de `x`. Rend
+/// l'abscisse du filet qui la suit et si elle vient d'être cliquée.
+fn title_brand(ui: &egui::Ui, painter: &egui::Painter, mut x: f32, mid_y: f32) -> (f32, bool) {
+    let mark = egui::Rect::from_min_size(egui::pos2(x, mid_y - 10.0), Vec2::new(98.0, 20.0));
+    let resp = ui.interact(mark, ui.scope_id().with("title_logo"), egui::Sense::click());
+    logo(painter, egui::pos2(x, mid_y - 8.0), 16.0);
+    x += 26.0;
+    let galley = painter.layout_no_wrap("Argonis".into(), theme::semibold_font(16.0), theme::TEXT);
+    let width = galley.size().x;
+    painter.galley(egui::pos2(x, mid_y - galley.size().y / 2.0), galley, theme::TEXT);
+    w::hand(ui, &resp);
+    x += width + theme::S4;
+    (x, resp.clicked())
+}
+
+/// Le bouton du projet ouvert, posé à partir de `x`. Rend sa place et s'il vient d'être cliqué.
+fn project_button(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    bar: egui::Rect,
+    x: f32,
+    project: &ProjectBadge,
+) -> (egui::Rect, bool) {
+    let name = painter.layout_no_wrap(project.label.clone(), theme::T_13.strong().font(), theme::TEXT);
+    let name_w = name.size().x.min(220.0);
+    let extra = if project.demo { 46.0 } else { 0.0 } + if project.encrypted { 18.0 } else { 0.0 };
+    let btn = egui::Rect::from_min_size(egui::pos2(x, bar.center().y - 15.0), Vec2::new(name_w + 54.0 + extra, 30.0));
+    let resp = ui.interact(btn, ui.scope_id().with("title_project"), egui::Sense::click());
+    let hover = w::hover_t(ui, resp.id, resp.hovered());
+    if hover > 0.01 {
+        gel::surface(ui, btn, gel::Style::Raised, (f32::from(theme::R_MD), theme::CARD_HI), hover);
+    }
+    project_button_contents(painter, (btn, bar), (name, name_w), project);
+    w::hand(ui, &resp);
+    let clicked = resp.clicked();
+    if project.encrypted {
+        resp.on_hover_text("Connecté par une session chiffrée");
+    }
+    (btn, clicked)
+}
+
+/// Le contenu du bouton de projet, de gauche à droite : le point d'état, le nom (coupé à sa
+/// largeur), le cadenas d'une session chiffrée, l'étiquette DÉMO, le chevron du menu
+fn project_button_contents(
+    painter: &egui::Painter,
+    (btn, bar): (egui::Rect, egui::Rect),
+    (name, name_w): (std::sync::Arc<egui::Galley>, f32),
+    project: &ProjectBadge,
+) {
+    let mid_y = bar.center().y;
+    let mut cx = btn.left() + 12.0;
+    painter.rect_filled(egui::Rect::from_center_size(egui::pos2(cx + 3.0, mid_y), Vec2::splat(7.0)), 0.0, project.dot);
+    cx += 16.0;
+    painter
+        .with_clip_rect(egui::Rect::from_min_max(egui::pos2(cx, bar.top()), egui::pos2(cx + name_w, bar.bottom())))
+        .galley(egui::pos2(cx, mid_y - name.size().y / 2.0), name, theme::TEXT);
+    cx += name_w + 8.0;
+    if project.encrypted {
+        let lock = egui::Rect::from_center_size(egui::pos2(cx + 5.0, mid_y), Vec2::splat(11.0));
+        icons::paint(painter, Icon::Lock, lock, theme::SUB);
+        cx += 18.0;
+    }
+    if project.demo {
+        let tag = egui::Rect::from_min_size(egui::pos2(cx, mid_y - 9.0), Vec2::new(40.0, 18.0));
+        painter.rect_stroke(tag, theme::r(theme::R_XS), w::stroke(theme::CONTROL_BORDER), egui::StrokeKind::Inside);
+        painter.text(tag.center(), egui::Align2::CENTER_CENTER, "DÉMO", theme::T_MONO_XS.font(), theme::GOLD);
+        cx += 46.0;
+    }
+    let chevron = egui::Rect::from_center_size(egui::pos2(cx + 5.0, mid_y), Vec2::splat(11.0));
+    icons::paint(painter, Icon::ChevronUpDown, chevron, theme::SUB);
+}
+
+/// Les onglets plats du mode sobre `(barre, début, fin)` : centrés s'il y a la place, sinon
+/// collés au projet, et absents s'ils ne tiennent pas. Rend la page cliquée.
+fn flat_tabs(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    (bar, left_end, rx): (egui::Rect, f32, f32),
+    tabs: TabState,
+) -> Option<Page> {
+    let ty = theme::T_13.strong();
+    let widths: Vec<f32> = TABS.iter().map(|(_, label)| w::text_width(ui, ty, label) + 32.0).collect();
+    let total = widths.iter().sum::<f32>() + 6.0;
+    let mut tx = (bar.center().x - total / 2.0).max(left_end);
+    if tx + total > rx {
+        tx = left_end;
+    }
+    let mut go = None;
+    if tx + total <= rx + 1.0 {
+        let track = egui::Rect::from_min_size(egui::pos2(tx, bar.center().y - 17.0), Vec2::new(total, 34.0));
+        gel::surface(ui, track, gel::Style::Inset, (f32::from(theme::R_MD) + 2.0, theme::INSET), 0.0);
+        let mut sx = track.left() + 3.0;
+        for (index, ((page, label), width)) in TABS.iter().zip(&widths).enumerate() {
+            let cell = egui::Rect::from_min_size(egui::pos2(sx, track.top() + 3.0), Vec2::new(*width, 28.0));
+            sx += width;
+            if flat_tab(ui, painter, cell, (index, *page, label), tabs) {
+                go = Some(*page);
+            }
+        }
+    }
+    go
+}
+
+/// Un onglet plat `(rang, page, libellé)` ; rend vrai s'il vient d'être cliqué
+fn flat_tab(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    cell: egui::Rect,
+    (index, page, label): (usize, Page, &str),
+    tabs: TabState,
+) -> bool {
+    let enabled = tabs.enabled(page);
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let resp = ui.interact(cell, ui.scope_id().with(("tab", index)), sense);
+    let hover = if enabled { w::hover_t(ui, resp.id, resp.hovered()) } else { 0.0 };
+    let on = tabs.page == page;
+    if on {
+        gel::surface(ui, cell, gel::Style::Raised, (f32::from(theme::R_MD), theme::CARD_HI), 1.0);
+    }
+    let ink = if on {
+        theme::TEXT
+    } else if enabled {
+        theme::lerp(theme::SUB, theme::TEXT, hover)
+    } else {
+        theme::MUTED
+    };
+    painter.text(cell.center(), egui::Align2::CENTER_CENTER, label, theme::T_13.strong().font(), ink);
+    if !enabled {
+        return false;
+    }
+    w::hand(ui, &resp);
+    let clicked = resp.clicked();
+    resp.on_hover_text(format!("Touche {}", index + 1));
+    clicked
+}
+
+// ---- Menu du projet
+
+/// Ouvre ou ferme le menu du projet, posé sous son bouton
+fn toggle_project_menu(ctx: &egui::Context, btn: egui::Rect) {
+    let id = egui::Id::unique("project_menu");
+    let open: bool = ctx.data(|d| d.get_temp(id)).unwrap_or(false);
+    ctx.data_mut(|d| d.insert_temp(id, !open));
+    ctx.data_mut(|d| d.insert_temp(id.with("at"), btn.left_bottom()));
 }
 
 /// Le menu du projet ouvert : les projets appairés, puis « Tous les projets » et « Ajouter ».
@@ -569,94 +760,9 @@ fn project_menu(app: &mut App, ctx: &egui::Context) {
                 .stroke(w::stroke(theme::CONTROL_BORDER))
                 .corner_radius(theme::r(theme::R_LG))
                 .inner_margin(egui::Margin::same(6))
-                .show(ui, |ui| {
-                    ui.set_width(280.0);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    let row = |ui: &mut egui::Ui, mark: Option<Color32>, icon: Option<Icon>, label: &str, on: bool| {
-                        let (r, resp) = ui.allocate_exact_size(Vec2::new(280.0, 34.0), egui::Sense::click());
-                        let t = w::hover_t(ui, resp.id, resp.hovered());
-                        if t > 0.01 || on {
-                            ui.painter().rect_filled(
-                                r,
-                                theme::r(theme::R_MD),
-                                if on {
-                                    theme::PRIMARY.gamma_multiply(0.14)
-                                } else {
-                                    theme::HOVER_ROW.gamma_multiply(t)
-                                },
-                            );
-                        }
-                        let c = egui::pos2(r.left() + 16.0, r.center().y);
-                        if let Some(m) = mark {
-                            ui.painter().rect_filled(egui::Rect::from_center_size(c, Vec2::splat(7.0)), 0.0, m);
-                        }
-                        if let Some(i) = icon {
-                            icons::paint(
-                                ui.painter(),
-                                i,
-                                egui::Rect::from_center_size(c, Vec2::splat(14.0)),
-                                theme::SUB,
-                            );
-                        }
-                        ui.painter().text(
-                            egui::pos2(r.left() + 34.0, r.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            label,
-                            theme::T_13.font(),
-                            if on { theme::TEXT } else { theme::lerp(theme::SUB2, theme::TEXT, t) },
-                        );
-                        if on {
-                            icons::paint(
-                                ui.painter(),
-                                Icon::Check,
-                                egui::Rect::from_center_size(
-                                    r.right_center() - Vec2::new(16.0, 0.0),
-                                    Vec2::splat(12.0),
-                                ),
-                                theme::PRIMARY,
-                            );
-                        }
-                        w::hand(ui, &resp);
-                        resp.clicked()
-                    };
-                    let (hr, _) = ui.allocate_exact_size(Vec2::new(280.0, 26.0), egui::Sense::hover());
-                    ui.painter().text(
-                        egui::pos2(hr.left() + 10.0, hr.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        "PROJETS",
-                        theme::T_2XS.font(),
-                        theme::SUB,
-                    );
-                    for (pid, name, st) in &profiles {
-                        if row(ui, Some(status_dot(*st).0), None, name, current.as_deref() == Some(pid.as_str())) {
-                            select = Some(pid.clone());
-                        }
-                    }
-                    ui.add_space(4.0);
-                    theme::divide_h(
-                        ui.painter(),
-                        egui::Rangef::new(ui.cursor().left(), ui.cursor().left() + 280.0),
-                        ui.cursor().top(),
-                    );
-                    ui.add_space(4.0);
-                    if row(ui, None, Some(Icon::Server), "Tous les projets", false) {
-                        go = Some(Page::Projects);
-                    }
-                    if row(ui, None, Some(Icon::Plus), "Ajouter un projet", false) {
-                        go = Some(Page::Pair);
-                    }
-                });
+                .show(ui, |ui| (select, go) = menu_body(ui, &profiles, current.as_deref()));
         });
-    let close = select.is_some()
-        || go.is_some()
-        || ctx.input(|i| i.key_pressed(egui::Key::Escape))
-        || (ctx.input(|i| i.pointer.any_pressed())
-            && !ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| area.response.rect.contains(p))
-            && ctx.cumulative_frame_nr() > 0
-            && !ctx
-                .input(|i| i.pointer.interact_pos())
-                .is_some_and(|p| p.y < at.y && p.x >= at.x - 2.0 && p.x <= at.x + 400.0));
-    if close {
+    if select.is_some() || go.is_some() || menu_closes(ctx, area.response.rect, at) {
         ctx.data_mut(|d| d.insert_temp(id, false));
     }
     if let Some(sid) = select {
@@ -670,9 +776,89 @@ fn project_menu(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// Le contenu du menu : l'en-tête, un rang par projet `(id, nom, état)`, puis « Tous les projets »
+/// et « Ajouter ». Rend le projet choisi et la page demandée.
+fn menu_body(
+    ui: &mut egui::Ui,
+    profiles: &[(String, String, DeviceStatus)],
+    current: Option<&str>,
+) -> (Option<String>, Option<Page>) {
+    ui.set_width(280.0);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let (mut select, mut go) = (None, None);
+    let (header, _) = ui.allocate_exact_size(Vec2::new(280.0, 26.0), egui::Sense::hover());
+    ui.painter().text(
+        egui::pos2(header.left() + 10.0, header.center().y),
+        egui::Align2::LEFT_CENTER,
+        "PROJETS",
+        theme::T_2XS.font(),
+        theme::SUB,
+    );
+    for (pid, name, status) in profiles {
+        if menu_row(ui, (Some(status_dot(*status).0), None), name, current == Some(pid.as_str())) {
+            select = Some(pid.clone());
+        }
+    }
+    ui.add_space(4.0);
+    theme::divide_h(ui.painter(), egui::Rangef::new(ui.cursor().left(), ui.cursor().left() + 280.0), ui.cursor().top());
+    ui.add_space(4.0);
+    if menu_row(ui, (None, Some(Icon::Server)), "Tous les projets", false) {
+        go = Some(Page::Projects);
+    }
+    if menu_row(ui, (None, Some(Icon::Plus)), "Ajouter un projet", false) {
+        go = Some(Page::Pair);
+    }
+    (select, go)
+}
+
+/// Un rang du menu `(marque d'état, icône)` : le libellé, et une coche s'il est le projet ouvert.
+/// Rend vrai s'il vient d'être cliqué.
+fn menu_row(ui: &mut egui::Ui, (mark, icon): (Option<Color32>, Option<Icon>), label: &str, on: bool) -> bool {
+    let (row, resp) = ui.allocate_exact_size(Vec2::new(280.0, 34.0), egui::Sense::click());
+    let hover = w::hover_t(ui, resp.id, resp.hovered());
+    if hover > 0.01 || on {
+        let fill = if on { theme::PRIMARY.gamma_multiply(0.14) } else { theme::HOVER_ROW.gamma_multiply(hover) };
+        ui.painter().rect_filled(row, theme::r(theme::R_MD), fill);
+    }
+    let lead = egui::pos2(row.left() + 16.0, row.center().y);
+    if let Some(color) = mark {
+        ui.painter().rect_filled(egui::Rect::from_center_size(lead, Vec2::splat(7.0)), 0.0, color);
+    }
+    if let Some(icon) = icon {
+        icons::paint(ui.painter(), icon, egui::Rect::from_center_size(lead, Vec2::splat(14.0)), theme::SUB);
+    }
+    ui.painter().text(
+        egui::pos2(row.left() + 34.0, row.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        theme::T_13.font(),
+        if on { theme::TEXT } else { theme::lerp(theme::SUB2, theme::TEXT, hover) },
+    );
+    if on {
+        let check = egui::Rect::from_center_size(row.right_center() - Vec2::new(16.0, 0.0), Vec2::splat(12.0));
+        icons::paint(ui.painter(), Icon::Check, check, theme::PRIMARY);
+    }
+    w::hand(ui, &resp);
+    resp.clicked()
+}
+
+/// Le menu se ferme sur Échap, ou sur un clic hors de lui et hors de la barre au-dessus de lui
+/// (où son bouton le ferme déjà)
+fn menu_closes(ctx: &egui::Context, menu: egui::Rect, at: egui::Pos2) -> bool {
+    ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        || (ctx.input(|i| i.pointer.any_pressed())
+            && !ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| menu.contains(p))
+            && ctx.cumulative_frame_nr() > 0
+            && !ctx
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| p.y < at.y && p.x >= at.x - 2.0 && p.x <= at.x + 400.0))
+}
+
+// ---- Fenêtre
+
 /// Réduire, agrandir ou restaurer, fermer : trois gouttes rondes à droite de la barre. Rend la
 /// place qu'elles prennent.
-fn window_buttons(ui: &mut egui::Ui, bar: egui::Rect) -> f32 {
+fn window_buttons(ui: &egui::Ui, bar: egui::Rect) -> f32 {
     use egui::ViewportCommand as V;
     let ctx = ui.ctx().clone();
     let (maximized, fullscreen) =
@@ -740,10 +926,15 @@ fn window_edges(app: &App, ctx: &egui::Context) {
         return;
     }
     let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
-    let r = ctx.content_rect();
-    let e = 5.0;
-    let (l, rt, t, b) = (pos.x < r.left() + e, pos.x > r.right() - e, pos.y < r.top() + e, pos.y > r.bottom() - e);
-    let dir = match (l, rt, t, b) {
+    let screen = ctx.content_rect();
+    let edge = 5.0;
+    let (left, right, top, bottom) = (
+        pos.x < screen.left() + edge,
+        pos.x > screen.right() - edge,
+        pos.y < screen.top() + edge,
+        pos.y > screen.bottom() - edge,
+    );
+    let dir = match (left, right, top, bottom) {
         (true, _, true, _) => Some((D::NorthWest, egui::CursorIcon::ResizeNwSe)),
         (_, true, true, _) => Some((D::NorthEast, egui::CursorIcon::ResizeNeSw)),
         (true, _, _, true) => Some((D::SouthWest, egui::CursorIcon::ResizeNeSw)),
@@ -754,10 +945,10 @@ fn window_edges(app: &App, ctx: &egui::Context) {
         (_, _, _, true) => Some((D::South, egui::CursorIcon::ResizeVertical)),
         _ => None,
     };
-    if let Some((d, cursor)) = dir {
+    if let Some((direction, cursor)) = dir {
         ctx.set_cursor_icon(cursor);
         if ctx.input(|i| i.pointer.primary_pressed()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
         }
     }
 }
@@ -776,17 +967,14 @@ const fn status_dot(st: DeviceStatus) -> (Color32, &'static str) {
 fn banners(app: &mut App, ui: &mut egui::Ui) {
     let ready = match app.updater.status() {
         Status::Ready(v) => Some(v),
-        _ => None,
+        Status::Idle | Status::UpToDate | Status::Downloading(_) | Status::Failed(_) => None,
     };
     let offer = app.install == InstallState::Offered;
     let working = app.install == InstallState::Working;
     if ready.is_none() && !offer && !working {
         return;
     }
-    let mut do_update = false;
-    let mut do_install = None;
-    let mut decline = false;
-    let mut notes = false;
+    let (mut restart, mut notes, mut install, mut decline) = (false, false, false, false);
     egui::Panel::top("banners")
         .frame(egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 0, bottom: 8 }))
         .show_separator_line(false)
@@ -795,49 +983,21 @@ fn banners(app: &mut App, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::S3;
                     if let Some(v) = &ready {
-                        w::icon_square(ui, Icon::Download, 16.0, theme::PRIMARY);
-                        ui.label(
-                            theme::T_SM
-                                .strong()
-                                .rich(format!("Argonis Desktop {} est prêt.", update::short(v)), theme::TEXT),
-                        );
-                        ui.label(
-                            theme::T_SM.rich("Elle s'installe en un instant et l'application redémarre.", theme::SUB),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if w::button(ui, "Redémarrer maintenant", ButtonKind::Primary).clicked() {
-                                do_update = true;
-                            }
-                            if w::button(ui, "Notes de version", ButtonKind::Ghost).clicked() {
-                                notes = true;
-                            }
-                        });
+                        (restart, notes) = update_banner(ui, v);
                     } else if working {
                         w::loading(ui, "Installation en cours…");
                     } else {
-                        w::icon_square(ui, Icon::Download, 16.0, theme::PRIMARY);
-                        ui.label(theme::T_SM.strong().rich("Installer Argonis sur ce poste ?", theme::TEXT));
-                        ui.label(theme::T_SM.rich(
-                            "Il rejoint le menu des applications ; les mises à jour restent automatiques.",
-                            theme::SUB,
-                        ));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if w::button(ui, "Installer", ButtonKind::Primary).clicked() {
-                                do_install = Some((true, true));
-                            }
-                            if w::button(ui, "Non merci", ButtonKind::Ghost).clicked() {
-                                decline = true;
-                            }
-                        });
+                        (install, decline) = install_banner(ui);
                     }
                 })
             });
         });
-    if do_update {
+    if restart {
         app.install_update();
     }
-    if let Some((menu, desktop)) = do_install {
-        app.start_install(menu, desktop);
+    if install {
+        // Au menu des applications et sur le bureau
+        app.start_install(true, true);
     }
     if decline {
         app.decline_install();
@@ -847,74 +1007,72 @@ fn banners(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// La bannière d'une mise à jour prête. Rend (redémarrer, notes de version).
+fn update_banner(ui: &mut egui::Ui, ready: &str) -> (bool, bool) {
+    w::icon_square(ui, Icon::Download, 16.0, theme::PRIMARY);
+    ui.label(theme::T_SM.strong().rich(format!("Argonis Desktop {} est prêt.", update::short(ready)), theme::TEXT));
+    ui.label(theme::T_SM.rich("Elle s'installe en un instant et l'application redémarre.", theme::SUB));
+    let (mut restart, mut notes) = (false, false);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        restart = w::button(ui, "Redémarrer maintenant", ButtonKind::Primary).clicked();
+        notes = w::button(ui, "Notes de version", ButtonKind::Ghost).clicked();
+    });
+    (restart, notes)
+}
+
+/// La bannière qui propose d'installer Argonis sur ce poste. Rend (installer, non merci).
+fn install_banner(ui: &mut egui::Ui) -> (bool, bool) {
+    w::icon_square(ui, Icon::Download, 16.0, theme::PRIMARY);
+    ui.label(theme::T_SM.strong().rich("Installer Argonis sur ce poste ?", theme::TEXT));
+    ui.label(
+        theme::T_SM.rich("Il rejoint le menu des applications ; les mises à jour restent automatiques.", theme::SUB),
+    );
+    let (mut install, mut decline) = (false, false);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        install = w::button(ui, "Installer", ButtonKind::Primary).clicked();
+        decline = w::button(ui, "Non merci", ButtonKind::Ghost).clicked();
+    });
+    (install, decline)
+}
+
 // ---- Palette de commandes
 
-fn entries(app: &mut App) -> Vec<Entry> {
-    let mut v = vec![
-        Entry {
-            label: "Vue d'ensemble".into(),
+/// Les pages de la palette, dans l'ordre : (libellé, icône, touche, page)
+const PAGE_ENTRIES: [(&str, Icon, &str, Page); 7] = [
+    ("Vue d'ensemble", Icon::Overview, "1", Page::Overview),
+    ("Liste des failles", Icon::Findings, "2", Page::Findings),
+    ("Historique", Icon::History, "3", Page::History),
+    ("Intrusions", Icon::Shield, "4", Page::Intrusions),
+    ("Tous les projets", Icon::Server, "5", Page::Projects),
+    ("Ajouter un projet", Icon::Plus, "", Page::Pair),
+    ("Réglages", Icon::Settings, ",", Page::Settings),
+];
+
+fn entries(app: &App) -> Vec<Entry> {
+    let mut list: Vec<Entry> = PAGE_ENTRIES
+        .iter()
+        .map(|&(label, icon, key, page)| Entry {
+            label: label.into(),
             hint: "Page".into(),
-            icon: Icon::Overview,
-            key: "1",
-            cmd: Cmd::Go(Page::Overview),
-        },
-        Entry {
-            label: "Liste des failles".into(),
-            hint: "Page".into(),
-            icon: Icon::Findings,
-            key: "2",
-            cmd: Cmd::Go(Page::Findings),
-        },
-        Entry {
-            label: "Historique".into(),
-            hint: "Page".into(),
-            icon: Icon::History,
-            key: "3",
-            cmd: Cmd::Go(Page::History),
-        },
-        Entry {
-            label: "Intrusions".into(),
-            hint: "Page".into(),
-            icon: Icon::Shield,
-            key: "4",
-            cmd: Cmd::Go(Page::Intrusions),
-        },
-        Entry {
-            label: "Tous les projets".into(),
-            hint: "Page".into(),
-            icon: Icon::Server,
-            key: "5",
-            cmd: Cmd::Go(Page::Projects),
-        },
-        Entry {
-            label: "Ajouter un projet".into(),
-            hint: "Page".into(),
-            icon: Icon::Plus,
-            key: "",
-            cmd: Cmd::Go(Page::Pair),
-        },
-        Entry {
-            label: "Réglages".into(),
-            hint: "Page".into(),
-            icon: Icon::Settings,
-            key: ",",
-            cmd: Cmd::Go(Page::Settings),
-        },
-    ];
+            icon,
+            key,
+            cmd: Cmd::Go(page),
+        })
+        .collect();
     if app.current.is_none() {
-        v.retain(|e| !matches!(e.cmd, Cmd::Go(Page::Overview | Page::Findings | Page::History | Page::Intrusions)));
+        list.retain(|e| !matches!(e.cmd, Cmd::Go(Page::Overview | Page::Findings | Page::History | Page::Intrusions)));
     }
-    for p in &app.profiles {
-        v.push(Entry {
-            label: format!("Ouvrir {}", p.label()),
+    for profile in &app.profiles {
+        list.push(Entry {
+            label: format!("Ouvrir {}", profile.label()),
             hint: "Projet".into(),
             icon: Icon::Server,
             key: "",
-            cmd: Cmd::Server(p.device_id.clone()),
+            cmd: Cmd::Server(profile.device_id.clone()),
         });
     }
     if app.current.is_some() {
-        v.push(Entry {
+        list.push(Entry {
             label: "Actualiser les données".into(),
             hint: "Action".into(),
             icon: Icon::Refresh,
@@ -923,7 +1081,7 @@ fn entries(app: &mut App) -> Vec<Entry> {
         });
     }
     if app.updater.follows() {
-        v.push(Entry {
+        list.push(Entry {
             label: "Chercher une mise à jour".into(),
             hint: "Action".into(),
             icon: Icon::Download,
@@ -931,7 +1089,7 @@ fn entries(app: &mut App) -> Vec<Entry> {
             cmd: Cmd::CheckUpdate,
         });
     }
-    v
+    list
 }
 
 /// Minuscules sans accents, pour chercher « reglages » et trouver « Réglages ».
@@ -955,10 +1113,33 @@ fn palette(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let all = entries(app);
-    let q = fold(app.palette.query.trim());
-    let shown: Vec<&Entry> = all.iter().filter(|e| q.is_empty() || fold(&e.label).contains(&q)).collect();
+    let query = fold(app.palette.query.trim());
+    let shown: Vec<&Entry> = all.iter().filter(|e| query.is_empty() || fold(&e.label).contains(&query)).collect();
     app.palette.pick = app.palette.pick.min(shown.len().saturating_sub(1));
-    let (up, down, enter, esc) = ctx.input(|i| {
+    let (enter, mut close) = palette_keys(ctx, &mut app.palette, shown.len());
+    let mut run: Option<Cmd> = enter.then(|| shown.get(app.palette.pick).map(|e| e.cmd.clone())).flatten();
+
+    let screen = ctx.content_rect();
+    if palette_scrim(ctx, screen) {
+        close = true;
+    }
+    let width = (screen.width() - 48.0).clamp(280.0, 560.0);
+    if let Some(cmd) = palette_box(ctx, &mut app.palette, &shown, (screen, width)) {
+        run = Some(cmd);
+    }
+
+    if let Some(cmd) = run {
+        close = true;
+        run_command(app, cmd);
+    }
+    if close {
+        app.palette.open = false;
+    }
+}
+
+/// Les flèches déplacent la ligne choisie parmi `count`. Rend (Entrée, Échap).
+fn palette_keys(ctx: &egui::Context, palette: &mut Palette, count: usize) -> (bool, bool) {
+    let (up, down, enter, escape) = ctx.input(|i| {
         (
             i.key_pressed(egui::Key::ArrowUp),
             i.key_pressed(egui::Key::ArrowDown),
@@ -966,28 +1147,38 @@ fn palette(app: &mut App, ctx: &egui::Context) {
             i.key_pressed(egui::Key::Escape),
         )
     });
-    if up && app.palette.pick > 0 {
-        app.palette.pick -= 1;
+    if up && palette.pick > 0 {
+        palette.pick -= 1;
     }
-    if down && app.palette.pick + 1 < shown.len() {
-        app.palette.pick += 1;
+    if down && palette.pick + 1 < count {
+        palette.pick += 1;
     }
-    let mut run: Option<Cmd> = enter.then(|| shown.get(app.palette.pick).map(|e| e.cmd.clone())).flatten();
-    let mut close = esc;
+    (enter, escape)
+}
 
-    // Voile
-    let screen = ctx.content_rect();
+/// Le voile sous la palette ; rend vrai s'il vient d'être cliqué (la palette se ferme)
+fn palette_scrim(ctx: &egui::Context, screen: egui::Rect) -> bool {
+    let mut clicked = false;
     egui::Area::new(egui::Id::unique("palette_scrim")).order(egui::Order::Foreground).fixed_pos(screen.min).show(
         ctx,
         |ui| {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
             ui.painter().rect_filled(rect, 0, Color32::from_black_alpha(160));
-            if resp.clicked() {
-                close = true;
-            }
+            clicked = resp.clicked();
         },
     );
-    let width = (screen.width() - 48.0).clamp(280.0, 560.0);
+    clicked
+}
+
+/// La boîte de la palette `(écran, largeur)` : le champ, puis une ligne par commande. Rend la
+/// commande cliquée.
+fn palette_box(
+    ctx: &egui::Context,
+    palette: &mut Palette,
+    shown: &[&Entry],
+    (screen, width): (egui::Rect, f32),
+) -> Option<Cmd> {
+    let mut clicked = None;
     egui::Area::new(egui::Id::unique("palette_box"))
         .order(egui::Order::Tooltip)
         .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, screen.height() * 0.16))
@@ -1000,83 +1191,96 @@ fn palette(app: &mut App, ctx: &egui::Context) {
                 .inner_margin(egui::Margin::same(num::i8_of(theme::S2)))
                 .show(ui, |ui| {
                     ui.set_width(width);
-                    let resp =
-                        w::search_field(ui, &mut app.palette.query, "Aller à une page, un projet, une action…", width);
-                    if app.palette.focus {
-                        resp.request_focus();
-                        app.palette.focus = false;
-                    }
-                    if resp.changed() {
-                        app.palette.pick = 0;
-                    }
+                    palette_field(ui, palette, width);
                     ui.add_space(theme::S2);
                     if shown.is_empty() {
-                        ui.add_space(theme::S2);
-                        ui.vertical_centered(|ui| {
-                            ui.label(theme::T_SM.rich("Aucune commande ne correspond.", theme::SUB))
-                        });
-                        ui.add_space(theme::S2);
+                        palette_empty(ui);
                     }
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    for (i, e) in shown.iter().enumerate() {
-                        let (rect, r) = ui.allocate_exact_size(Vec2::new(width, 34.0), egui::Sense::click());
-                        if r.hovered() && ctx.input(|i| i.pointer.delta() != Vec2::ZERO) {
-                            app.palette.pick = i;
-                        }
-                        let on = app.palette.pick == i;
-                        if on {
-                            ui.painter().rect_filled(rect, theme::r(theme::R_MD), theme::selected_fill());
-                            ui.painter().rect_filled(
-                                egui::Rect::from_min_size(
-                                    egui::pos2(rect.left(), rect.center().y - 8.0),
-                                    Vec2::new(3.0, 16.0),
-                                ),
-                                theme::r(2),
-                                theme::PRIMARY,
-                            );
-                        }
-                        icons::paint(
-                            ui.painter(),
-                            e.icon,
-                            egui::Rect::from_center_size(rect.left_center() + Vec2::new(20.0, 0.0), Vec2::splat(16.0)),
-                            if on { theme::PRIMARY } else { theme::SUB },
-                        );
-                        ui.painter().text(
-                            rect.left_center() + Vec2::new(40.0, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            &e.label,
-                            theme::T_SM.font(),
-                            if on { theme::TEXT } else { theme::SUB2 },
-                        );
-                        let right = if e.key.is_empty() { e.hint.as_str() } else { e.key };
-                        ui.painter().text(
-                            rect.right_center() - Vec2::new(12.0, 0.0),
-                            egui::Align2::RIGHT_CENTER,
-                            right,
-                            egui::FontId::proportional(11.5),
-                            theme::DISABLED_TEXT,
-                        );
-                        w::hand(ui, &r);
-                        if r.clicked() {
-                            run = Some(e.cmd.clone());
+                    for (index, &entry) in shown.iter().enumerate() {
+                        if palette_row(ui, palette, (index, entry), width) {
+                            clicked = Some(entry.cmd.clone());
                         }
                     }
                 });
         });
+    clicked
+}
 
-    if let Some(cmd) = run {
-        close = true;
-        match cmd {
-            Cmd::Go(p) => app.go(p),
-            Cmd::Server(id) => app.select(&id),
-            Cmd::Refresh => app.refresh_current(),
-            Cmd::CheckUpdate => {
-                app.updater.check_now();
-                app.notify("Recherche d'une mise à jour…");
-            }
-        }
+/// Le champ de la palette : il prend le clavier à l'ouverture, et revient à la première ligne
+/// quand ce qui est tapé change
+fn palette_field(ui: &mut egui::Ui, palette: &mut Palette, width: f32) {
+    let resp = w::search_field(ui, &mut palette.query, "Aller à une page, un projet, une action…", width);
+    if palette.focus {
+        resp.request_focus();
+        palette.focus = false;
     }
-    if close {
-        app.palette.open = false;
+    if resp.changed() {
+        palette.pick = 0;
+    }
+}
+
+/// Rien ne correspond à ce qui est tapé
+fn palette_empty(ui: &mut egui::Ui) {
+    ui.add_space(theme::S2);
+    ui.vertical_centered(|ui| ui.label(theme::T_SM.rich("Aucune commande ne correspond.", theme::SUB)));
+    ui.add_space(theme::S2);
+}
+
+/// Une ligne de la palette `(rang, commande)` : le survol la choisit. Rend vrai si elle vient
+/// d'être cliquée.
+fn palette_row(ui: &mut egui::Ui, palette: &mut Palette, (index, entry): (usize, &Entry), width: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 34.0), egui::Sense::click());
+    if resp.hovered() && ui.ctx().input(|i| i.pointer.delta() != Vec2::ZERO) {
+        palette.pick = index;
+    }
+    paint_palette_row(ui.painter(), rect, entry, palette.pick == index);
+    w::hand(ui, &resp);
+    resp.clicked()
+}
+
+/// Le dessin d'une ligne : la sélection et son trait, l'icône, le libellé, la touche ou le genre
+fn paint_palette_row(painter: &egui::Painter, rect: egui::Rect, entry: &Entry, on: bool) {
+    if on {
+        painter.rect_filled(rect, theme::r(theme::R_MD), theme::selected_fill());
+        painter.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - 8.0), Vec2::new(3.0, 16.0)),
+            theme::r(2),
+            theme::PRIMARY,
+        );
+    }
+    icons::paint(
+        painter,
+        entry.icon,
+        egui::Rect::from_center_size(rect.left_center() + Vec2::new(20.0, 0.0), Vec2::splat(16.0)),
+        if on { theme::PRIMARY } else { theme::SUB },
+    );
+    painter.text(
+        rect.left_center() + Vec2::new(40.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        &entry.label,
+        theme::T_SM.font(),
+        if on { theme::TEXT } else { theme::SUB2 },
+    );
+    let right = if entry.key.is_empty() { entry.hint.as_str() } else { entry.key };
+    painter.text(
+        rect.right_center() - Vec2::new(12.0, 0.0),
+        egui::Align2::RIGHT_CENTER,
+        right,
+        egui::FontId::proportional(11.5),
+        theme::DISABLED_TEXT,
+    );
+}
+
+/// Lance une commande de la palette
+fn run_command(app: &mut App, cmd: Cmd) {
+    match cmd {
+        Cmd::Go(p) => app.go(p),
+        Cmd::Server(id) => app.select(&id),
+        Cmd::Refresh => app.refresh_current(),
+        Cmd::CheckUpdate => {
+            app.updater.check_now();
+            app.notify("Recherche d'une mise à jour…");
+        }
     }
 }

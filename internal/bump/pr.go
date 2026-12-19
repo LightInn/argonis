@@ -2,6 +2,7 @@ package bump
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -58,10 +59,7 @@ func OpenPR(ctx context.Context, dir string, applied []Update, o PROptions) (str
 		}
 		base = b
 	}
-	branch := o.Branch
-	if branch == "" {
-		branch = "argonis/bump-" + time.Now().Format("20060102")
-	}
+	branch := cmp.Or(o.Branch, "argonis/bump-"+time.Now().Format("20060102"))
 	remoteURL, err := g.run(ctx, "remote", "get-url", "origin")
 	if err != nil {
 		return "", err
@@ -70,10 +68,23 @@ func OpenPR(ctx context.Context, dir string, applied []Update, o PROptions) (str
 	if m == nil {
 		return "", fmt.Errorf("le dépôt distant %q n'est pas un dépôt GitHub", remoteURL)
 	}
-	if _, err := g.run(ctx, "checkout", "-B", branch); err != nil {
+	title := cmp.Or(o.Title, fmt.Sprintf("Mettre à jour %d composant(s)", len(applied)))
+	if err := g.pushBranch(ctx, branch, title, applied); err != nil {
 		return "", err
 	}
-	// Seuls les fichiers réécrits sont ajoutés : le reste du dépôt n'est pas touché.
+	pr := prRequest{
+		api: cmp.Or(o.API, "https://api.github.com"), owner: m[1], repo: m[2], token: o.Token,
+		title: title, head: branch, base: base, body: PRBody(applied),
+	}
+	return pr.open(ctx)
+}
+
+// pushBranch crée la branche, y commite les seuls fichiers réécrits (le reste du dépôt
+// n'est pas touché) et la pousse.
+func (g Git) pushBranch(ctx context.Context, branch, title string, applied []Update) error {
+	if _, err := g.run(ctx, "checkout", "-B", branch); err != nil {
+		return err
+	}
 	files := []string{"add", "--"}
 	seen := map[string]bool{}
 	for _, u := range applied {
@@ -83,28 +94,30 @@ func OpenPR(ctx context.Context, dir string, applied []Update, o PROptions) (str
 		}
 	}
 	if _, err := g.run(ctx, files...); err != nil {
-		return "", err
-	}
-	title := o.Title
-	if title == "" {
-		title = fmt.Sprintf("Mettre à jour %d composant(s)", len(applied))
+		return err
 	}
 	if _, err := g.run(ctx, "-c", "user.name=argonis", "-c", "user.email=argonis@users.noreply.github.com", "commit", "-m", title); err != nil {
-		return "", err
+		return err
 	}
-	if _, err := g.run(ctx, "push", "--force-with-lease", "-u", "origin", branch); err != nil {
-		return "", err
-	}
-	api := o.API
-	if api == "" {
-		api = "https://api.github.com"
-	}
-	body, _ := json.Marshal(map[string]any{"title": title, "head": branch, "base": base, "body": PRBody(applied)})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/repos/%s/%s/pulls", api, m[1], m[2]), bytes.NewReader(body))
+	_, err := g.run(ctx, "push", "--force-with-lease", "-u", "origin", branch)
+	return err
+}
+
+// prRequest est une demande de fusion à ouvrir par l'API GitHub.
+type prRequest struct {
+	api, owner, repo, token string
+	title, head, base, body string
+}
+
+// open ouvre la demande et renvoie son adresse ; une demande déjà ouverte pour cette
+// branche vient d'être mise à jour par le push.
+func (p prRequest) open(ctx context.Context) (string, error) {
+	body, _ := json.Marshal(map[string]any{"title": p.title, "head": p.head, "base": p.base, "body": p.body})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/repos/%s/%s/pulls", p.api, p.owner, p.repo), bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+o.Token)
+	req.Header.Set("Authorization", "Bearer "+p.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "argonis")
 	resp, err := http.DefaultClient.Do(req)
@@ -119,7 +132,7 @@ func OpenPR(ctx context.Context, dir string, applied []Update, o PROptions) (str
 	}
 	_ = json.Unmarshal(raw, &out)
 	if resp.StatusCode == http.StatusUnprocessableEntity && strings.Contains(string(raw), "already exists") {
-		return fmt.Sprintf("https://github.com/%s/%s/tree/%s (demande déjà ouverte, branche mise à jour)", m[1], m[2], branch), nil
+		return fmt.Sprintf("https://github.com/%s/%s/tree/%s (demande déjà ouverte, branche mise à jour)", p.owner, p.repo, p.head), nil
 	}
 	if resp.StatusCode != http.StatusCreated {
 		return "", fmt.Errorf("GitHub a refusé la demande de fusion (HTTP %d) : %s", resp.StatusCode, out.Message)

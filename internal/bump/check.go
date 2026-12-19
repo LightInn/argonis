@@ -1,6 +1,7 @@
 package bump
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -81,50 +83,18 @@ func (c *Checker) Verify(ctx context.Context, d Dep) (u *Update, upToDate bool, 
 	if floating && d.Kind != KindImage {
 		return nil, false, nil // plage ou référence non versionnée : on n'y touche pas
 	}
-	var versions []string
-	var source string
-	switch d.Kind {
-	case KindImage:
-		versions, source, err = c.imageTags(ctx, d)
-	case KindHelm:
-		versions, source, err = c.helmVersions(ctx, d)
-	case KindProvider:
-		versions, source, err = c.terraformVersions(ctx, blockProviders, providerPath(d.Name), "versions")
-	case KindModule:
-		versions, source, err = c.terraformVersions(ctx, "modules", d.Name, "versions")
-	case KindCollection:
-		versions, err = c.collectionVersions(ctx, d.Name)
-		source = ""
-	case KindRole:
-		versions, source, err = c.roleVersions(ctx, d.Name)
-	case KindAction:
-		versions, err = c.githubTags(ctx, d.Name)
-		source = "https://github.com/" + d.Name
-	default:
-		return nil, false, fmt.Errorf("genre %q inconnu", d.Kind)
-	}
+	versions, source, err := c.published(ctx, d)
 	if err != nil {
 		return nil, false, err
 	}
-
 	u = &Update{Dep: d, CheckedAt: time.Now(), SourceURL: source}
 	if floating {
 		// « latest » ou aucun tag : on propose la plus récente version numérotée.
-		var best Version
-		bestRaw := ""
-		for _, t := range versions {
-			v, ok := ParseVersion(t)
-			if !ok || !v.Stable() || v.Suffix != "" || len(v.Nums) < 2 {
-				continue
-			}
-			if bestRaw == "" || Compare(v, best) > 0 {
-				best, bestRaw = v, t
-			}
-		}
-		if bestRaw == "" {
+		best := newestNumbered(versions)
+		if best == "" {
 			return nil, false, nil
 		}
-		u.Latest, u.Floating, u.Type = bestRaw, true, Other
+		u.Latest, u.Floating, u.Type = best, true, Other
 		c.fillNotes(ctx, u, Version{})
 		return u, false, nil
 	}
@@ -205,27 +175,69 @@ func (c *Checker) imageTags(ctx context.Context, d Dep) ([]string, string, error
 	return tags, c.imageSource(ctx, d.Name+":"+d.Current), nil
 }
 
+// published renvoie les versions publiées d'un composant et l'adresse de son projet.
+func (c *Checker) published(ctx context.Context, d Dep) (versions []string, source string, err error) {
+	switch d.Kind {
+	case KindImage:
+		return c.imageTags(ctx, d)
+	case KindHelm:
+		return c.helmVersions(ctx, d)
+	case KindProvider:
+		return c.terraformVersions(ctx, blockProviders, providerPath(d.Name), "versions")
+	case KindModule:
+		return c.terraformVersions(ctx, "modules", d.Name, "versions")
+	case KindCollection:
+		versions, err = c.collectionVersions(ctx, d.Name)
+		return versions, "", err
+	case KindRole:
+		return c.roleVersions(ctx, d.Name)
+	case KindAction:
+		versions, err = c.githubTags(ctx, d.Name)
+		return versions, "https://github.com/" + d.Name, err
+	}
+	return nil, "", fmt.Errorf("genre %q inconnu", d.Kind)
+}
+
+// newestNumbered est la plus récente version stable et numérotée (au moins x.y), "" sinon.
+func newestNumbered(versions []string) string {
+	var best Version
+	bestRaw := ""
+	for _, t := range versions {
+		v, ok := ParseVersion(t)
+		if !ok || !v.Stable() || v.Suffix != "" || len(v.Nums) < 2 {
+			continue
+		}
+		if bestRaw == "" || Compare(v, best) > 0 {
+			best, bestRaw = v, t
+		}
+	}
+	return bestRaw
+}
+
 // imageSource lit l'étiquette OCI qui désigne le dépôt du projet.
 func (c *Checker) imageSource(ctx context.Context, ref string) string {
-	var labels map[string]string
-	if c.Labels != nil {
-		labels = c.Labels(ctx, ref)
-	} else {
-		r, err := name.ParseReference(ref)
-		if err != nil {
-			return ""
-		}
-		img, err := remote.Image(r, remote.WithContext(ctx), remote.WithAuthFromKeychain(c.keychain()))
-		if err != nil {
-			return ""
-		}
-		cfg, err := img.ConfigFile()
-		if err != nil || cfg == nil {
-			return ""
-		}
-		labels = cfg.Config.Labels
+	labels := c.Labels
+	if labels == nil {
+		labels = c.remoteLabels
 	}
-	return labels["org.opencontainers.image.source"]
+	return labels(ctx, ref)["org.opencontainers.image.source"]
+}
+
+// remoteLabels lit les étiquettes d'une image dans son registre (nil si illisible).
+func (c *Checker) remoteLabels(ctx context.Context, ref string) map[string]string {
+	r, err := name.ParseReference(ref)
+	if err != nil {
+		return nil
+	}
+	img, err := remote.Image(r, remote.WithContext(ctx), remote.WithAuthFromKeychain(c.keychain()))
+	if err != nil {
+		return nil
+	}
+	cfg, err := img.ConfigFile()
+	if err != nil || cfg == nil {
+		return nil
+	}
+	return cfg.Config.Labels
 }
 
 // ---- Helm ----
@@ -243,12 +255,7 @@ func (c *Checker) helmVersions(ctx context.Context, d Dep) ([]string, string, er
 		return nil, "", err
 	}
 	var idx struct {
-		Entries map[string][]struct {
-			Version    string   `yaml:"version"`
-			Deprecated bool     `yaml:"deprecated"`
-			Sources    []string `yaml:"sources"`
-			Home       string   `yaml:"home"`
-		} `yaml:"entries"`
+		Entries map[string][]helmEntry `yaml:"entries"`
 	}
 	if err := yaml.Unmarshal(raw, &idx); err != nil {
 		return nil, "", fmt.Errorf("index Helm illisible : %w", err)
@@ -260,14 +267,7 @@ func (c *Checker) helmVersions(ctx context.Context, d Dep) ([]string, string, er
 			continue
 		}
 		vs = append(vs, e.Version)
-		if source == "" {
-			for _, s := range append(append([]string{}, e.Sources...), e.Home) {
-				if strings.Contains(s, "github.com/") {
-					source = s
-					break
-				}
-			}
-		}
+		source = cmp.Or(source, e.githubSource())
 	}
 	if len(vs) == 0 {
 		return nil, "", fmt.Errorf("chart %s introuvable dans %s", d.Name, d.Registry)
@@ -275,7 +275,61 @@ func (c *Checker) helmVersions(ctx context.Context, d Dep) ([]string, string, er
 	return vs, source, nil
 }
 
+// helmEntry est une version d'un chart dans un index Helm.
+type helmEntry struct {
+	Version    string   `yaml:"version"`
+	Deprecated bool     `yaml:"deprecated"`
+	Sources    []string `yaml:"sources"`
+	Home       string   `yaml:"home"`
+}
+
+// githubSource est la première adresse GitHub du chart (sources, puis page d'accueil).
+func (e helmEntry) githubSource() string {
+	for _, s := range append(slices.Clone(e.Sources), e.Home) {
+		if strings.Contains(s, "github.com/") {
+			return s
+		}
+	}
+	return ""
+}
+
 // ---- Terraform / OpenTofu ----
+
+// tfVersions est la liste des versions d'un fournisseur ou d'un module du registre.
+type tfVersions struct {
+	Versions []struct {
+		Version string `json:"version"`
+	} `json:"versions"`
+}
+
+func (r tfVersions) list() []string {
+	out := make([]string, 0, len(r.Versions))
+	for _, v := range r.Versions {
+		out = append(out, v.Version)
+	}
+	return out
+}
+
+// terraformList lit la réponse « versions » du registre : directe pour un fournisseur,
+// par module sinon.
+func terraformList(kind string, raw []byte) ([]string, error) {
+	if kind == blockProviders {
+		var r tfVersions
+		err := json.Unmarshal(raw, &r)
+		return r.list(), err
+	}
+	var r struct {
+		Modules []tfVersions `json:"modules"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return nil, err
+	}
+	var vs []string
+	for _, m := range r.Modules {
+		vs = append(vs, m.list()...)
+	}
+	return vs, nil
+}
 
 func providerPath(src string) string {
 	parts := strings.Split(src, "/")
@@ -290,35 +344,9 @@ func (c *Checker) terraformVersions(ctx context.Context, kind, path, last string
 	if err != nil {
 		return nil, "", err
 	}
-	var vs []string
-	if kind == blockProviders {
-		var r struct {
-			Versions []struct {
-				Version string `json:"version"`
-			} `json:"versions"`
-		}
-		if err := json.Unmarshal(raw, &r); err != nil {
-			return nil, "", err
-		}
-		for _, v := range r.Versions {
-			vs = append(vs, v.Version)
-		}
-	} else {
-		var r struct {
-			Modules []struct {
-				Versions []struct {
-					Version string `json:"version"`
-				} `json:"versions"`
-			} `json:"modules"`
-		}
-		if err := json.Unmarshal(raw, &r); err != nil {
-			return nil, "", err
-		}
-		for _, m := range r.Modules {
-			for _, v := range m.Versions {
-				vs = append(vs, v.Version)
-			}
-		}
+	vs, err := terraformList(kind, raw)
+	if err != nil {
+		return nil, "", err
 	}
 	source := ""
 	if det, err := c.get(ctx, fmt.Sprintf("%s/v1/%s/%s", c.tfAPI(), kind, path), nil); err == nil {
@@ -442,48 +470,61 @@ func (c *Checker) fillNotes(ctx context.Context, u *Update, cur Version) {
 	if err != nil {
 		return
 	}
-	var rels []struct {
-		Tag        string `json:"tag_name"`
-		Name       string `json:"name"`
-		Body       string `json:"body"`
-		URL        string `json:"html_url"`
-		Prerelease bool   `json:"prerelease"`
-	}
+	var rels []ghRelease
 	if json.Unmarshal(raw, &rels) != nil {
 		return
 	}
 	latest, _ := ParseVersion(u.Latest)
-	type note struct {
-		v    Version
-		text string
-	}
-	var notes []note
+	var notes []releaseNote
 	for _, r := range rels {
-		if r.Prerelease {
-			continue
-		}
-		tag := r.Tag
-		// « helm-chart-1.2.3 », « release/v1.2.3 » : on garde la fin numérique.
-		if i := strings.LastIndexAny(tag, "-/@"); i >= 0 && !strings.HasPrefix(tag[i+1:], "v") {
-			if _, ok := ParseVersion(tag[i+1:]); ok {
-				tag = tag[i+1:]
-			}
-		}
-		v, ok := ParseVersion(tag)
-		if !ok || !v.Stable() {
-			continue
-		}
-		if len(cur.Nums) > 0 && Compare(v, cur) <= 0 {
-			continue
-		}
-		if Compare(v, latest) > 0 {
+		v, ok := r.version()
+		if !ok || (len(cur.Nums) > 0 && Compare(v, cur) <= 0) || Compare(v, latest) > 0 {
 			continue
 		}
 		if Compare(v, latest) == 0 {
 			u.URL = r.URL
 		}
-		notes = append(notes, note{v, "## " + r.Tag + "\n" + strings.TrimSpace(r.Body)})
+		notes = append(notes, releaseNote{v, "## " + r.Tag + "\n" + strings.TrimSpace(r.Body)})
 	}
+	u.Notes = joinNotes(notes)
+	if u.URL == "" {
+		u.URL = u.SourceURL + "/releases"
+	}
+}
+
+// ghRelease est une publication GitHub.
+type ghRelease struct {
+	Tag        string `json:"tag_name"`
+	Name       string `json:"name"`
+	Body       string `json:"body"`
+	URL        string `json:"html_url"`
+	Prerelease bool   `json:"prerelease"`
+}
+
+// version lit la version stable d'une publication. « helm-chart-1.2.3 »,
+// « release/v1.2.3 » : on garde la fin numérique.
+func (r ghRelease) version() (Version, bool) {
+	if r.Prerelease {
+		return Version{}, false
+	}
+	tag := r.Tag
+	if i := strings.LastIndexAny(tag, "-/@"); i >= 0 && !strings.HasPrefix(tag[i+1:], "v") {
+		if _, ok := ParseVersion(tag[i+1:]); ok {
+			tag = tag[i+1:]
+		}
+	}
+	v, ok := ParseVersion(tag)
+	return v, ok && v.Stable()
+}
+
+// releaseNote est le texte d'une publication, rangé par version.
+type releaseNote struct {
+	v    Version
+	text string
+}
+
+// joinNotes assemble les notes, la plus récente d'abord, en s'arrêtant vers 8 000 caractères.
+func joinNotes(notes []releaseNote) string {
 	sort.Slice(notes, func(i, j int) bool { return Compare(notes[i].v, notes[j].v) > 0 })
 	var sb strings.Builder
 	for _, n := range notes {
@@ -493,10 +534,7 @@ func (c *Checker) fillNotes(ctx context.Context, u *Update, cur Version) {
 		}
 		sb.WriteString(n.text + "\n\n")
 	}
-	u.Notes = strings.TrimSpace(sb.String())
-	if u.URL == "" {
-		u.URL = u.SourceURL + "/releases"
-	}
+	return strings.TrimSpace(sb.String())
 }
 
 func (c *Checker) get(ctx context.Context, u string, h map[string]string) ([]byte, error) {
@@ -538,66 +576,21 @@ func (c *Checker) keychain() authn.Keychain {
 // jamais un choix au hasard.
 func (c *Checker) artifactHubVersions(ctx context.Context, d Dep) ([]string, string, error) {
 	cur, ok := ParseVersion(d.Current)
-	if !ok || (len(cur.Nums) >= 2 && cur.Nums[0] == 0 && cur.Nums[1] == 0) {
-		// « 0.0.1 » (ou « 40.1.3_up40.1.0 ») : trop générique pour reconnaître un chart par son seul nom.
+	if !ok || generic(cur) {
 		return nil, "", fmt.Errorf("chart %s : version %q trop peu distinctive : %w", d.Name, d.Current, ErrUnresolved)
 	}
-	raw, err := c.ahGet(ctx, fmt.Sprintf("%s/api/v1/packages/search?ts_query_web=%s&kind=0&limit=60&facets=false", c.ahAPI(), url.QueryEscape(d.Name)))
+	pkgs, err := c.ahSearch(ctx, d.Name)
 	if err != nil {
 		return nil, "", err
 	}
-	var found struct {
-		Packages []struct {
-			Name       string `json:"name"`
-			Normalized string `json:"normalized_name"`
-			Stars      int    `json:"stars"`
-			Repository struct {
-				Name string `json:"name"`
-			} `json:"repository"`
-		} `json:"packages"`
-	}
-	if err := json.Unmarshal(raw, &found); err != nil {
-		return nil, "", fmt.Errorf("ArtifactHub illisible : %w", err)
-	}
-	// Les plus suivis d'abord : ce sont les plus probables, et le nombre d'appels est borné.
-	sort.SliceStable(found.Packages, func(i, j int) bool { return found.Packages[i].Stars > found.Packages[j].Stars })
 	var match []string // versions du paquet retenu
 	best := ""
-	n := 0
-	for _, p := range found.Packages {
-		if !strings.EqualFold(p.Name, d.Name) || p.Repository.Name == "" || n >= 15 {
-			continue
-		}
-		n++
-		pkg := orDefault(p.Normalized, strings.ToLower(p.Name))
-		raw, err := c.ahGet(ctx, fmt.Sprintf("%s/api/v1/packages/helm/%s/%s", c.ahAPI(), url.PathEscape(p.Repository.Name), url.PathEscape(pkg)))
+	for _, p := range pkgs {
+		vs, err := c.ahVersions(ctx, p, cur)
 		if err != nil {
-			if strings.Contains(err.Error(), "HTTP 404") {
-				continue // paquet retiré entre la recherche et la lecture
-			}
 			return nil, "", err
 		}
-		var det struct {
-			Versions []struct {
-				Version    string `json:"version"`
-				Prerelease bool   `json:"prerelease"`
-			} `json:"available_versions"`
-		}
-		if json.Unmarshal(raw, &det) != nil {
-			continue
-		}
-		var vs []string
-		has := false
-		for _, v := range det.Versions {
-			if v.Prerelease {
-				continue
-			}
-			vs = append(vs, v.Version)
-			if pv, ok := ParseVersion(v.Version); ok && Compare(pv, cur) == 0 {
-				has = true
-			}
-		}
-		if !has {
+		if vs == nil {
 			continue
 		}
 		top := highest(vs)
@@ -613,6 +606,78 @@ func (c *Checker) artifactHubVersions(ctx context.Context, d Dep) ([]string, str
 	}
 	return match, "", nil
 }
+
+// ahPackage est un résultat de recherche ArtifactHub.
+type ahPackage struct {
+	Name       string `json:"name"`
+	Normalized string `json:"normalized_name"`
+	Stars      int    `json:"stars"`
+	Repository struct {
+		Name string `json:"name"`
+	} `json:"repository"`
+}
+
+// ahSearch cherche les charts de ce nom exact, les plus suivis d'abord (les plus probables),
+// quinze au plus : le nombre d'appels est borné.
+func (c *Checker) ahSearch(ctx context.Context, chart string) ([]ahPackage, error) {
+	raw, err := c.ahGet(ctx, fmt.Sprintf("%s/api/v1/packages/search?ts_query_web=%s&kind=0&limit=60&facets=false", c.ahAPI(), url.QueryEscape(chart)))
+	if err != nil {
+		return nil, err
+	}
+	var found struct {
+		Packages []ahPackage `json:"packages"`
+	}
+	if err := json.Unmarshal(raw, &found); err != nil {
+		return nil, fmt.Errorf("ArtifactHub illisible : %w", err)
+	}
+	sort.SliceStable(found.Packages, func(i, j int) bool { return found.Packages[i].Stars > found.Packages[j].Stars })
+	var out []ahPackage
+	for _, p := range found.Packages {
+		if strings.EqualFold(p.Name, chart) && p.Repository.Name != "" && len(out) < 15 {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// ahVersions renvoie les versions stables d'un paquet, ou nil s'il ne publie pas cur
+// (ou s'il a été retiré entre la recherche et la lecture).
+func (c *Checker) ahVersions(ctx context.Context, p ahPackage, cur Version) ([]string, error) {
+	pkg := orDefault(p.Normalized, strings.ToLower(p.Name))
+	raw, err := c.ahGet(ctx, fmt.Sprintf("%s/api/v1/packages/helm/%s/%s", c.ahAPI(), url.PathEscape(p.Repository.Name), url.PathEscape(pkg)))
+	if err != nil {
+		if strings.Contains(err.Error(), "HTTP 404") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var det struct {
+		Versions []struct {
+			Version    string `json:"version"`
+			Prerelease bool   `json:"prerelease"`
+		} `json:"available_versions"`
+	}
+	_ = json.Unmarshal(raw, &det) // illisible : aucune version, donc paquet écarté
+	var vs []string
+	has := false
+	for _, v := range det.Versions {
+		if v.Prerelease {
+			continue
+		}
+		vs = append(vs, v.Version)
+		if pv, ok := ParseVersion(v.Version); ok && Compare(pv, cur) == 0 {
+			has = true
+		}
+	}
+	if !has {
+		return nil, nil
+	}
+	return vs, nil
+}
+
+// generic : « 0.0.1 » (ou « 40.1.3_up40.1.0 », illisible) est trop générique pour
+// reconnaître un chart par son seul nom.
+func generic(v Version) bool { return len(v.Nums) >= 2 && v.Nums[0] == 0 && v.Nums[1] == 0 }
 
 func mustParse(s string) Version { v, _ := ParseVersion(s); return v }
 

@@ -197,6 +197,16 @@ linters:
           # préallouer une tranche de test n'a aucun intérêt.
           - unparam
           - prealloc
+      # Un test est un scénario lu de haut en bas : chaque vérification (if … { t.Errorf })
+      # compte comme une branche, sans rendre le test plus difficile à suivre.
+      - path: _test\.go
+        linters:
+          - gocognit
+          - gocyclo
+          - cyclop
+          - funlen
+          - nestif
+          - maintidx
       # Un test écrit ses fichiers dans t.TempDir() et ses faux secrets sont des données de test.
       - path: _test\.go
         linters:

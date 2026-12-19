@@ -10,37 +10,12 @@ type Change struct{ File, Old, New, Context string }
 // Une entrée par paire de lignes supprimée / ajoutée ; la valeur est la version, pas la ligne.
 func ParsePatch(file, patch string) []Change {
 	var out []Change
-	var hunk []string
-	flush := func() {
-		if len(hunk) == 0 {
-			return
-		}
-		for i := 0; i < len(hunk); {
-			if hunk[i][0] != '-' {
-				i++
-				continue
-			}
-			var minus, plus []string
-			for ; i < len(hunk) && hunk[i][0] == '-'; i++ {
-				minus = append(minus, hunk[i][1:])
-			}
-			for ; i < len(hunk) && hunk[i][0] == '+'; i++ {
-				plus = append(plus, hunk[i][1:])
-			}
-			start := i - len(plus) - len(minus)
-			for k := 0; k < len(minus) && k < len(plus); k++ {
-				o, n := versionOf(minus[k]), versionOf(plus[k])
-				if o != "" && n != "" && o != n {
-					out = append(out, Change{File: file, Old: o, New: n, Context: blockContext(hunk, start+k)})
-				}
-			}
-		}
-		hunk = nil
-	}
+	hunk := make([]string, 0, 32)
 	for _, l := range strings.Split(patch, "\n") {
 		switch {
 		case strings.HasPrefix(l, "@@"):
-			flush()
+			out = append(out, hunkChanges(file, hunk)...)
+			hunk = hunk[:0]
 		case strings.HasPrefix(l, "\\"):
 		case l == "":
 			hunk = append(hunk, " ")
@@ -48,8 +23,38 @@ func ParsePatch(file, patch string) []Change {
 			hunk = append(hunk, l)
 		}
 	}
-	flush()
+	return append(out, hunkChanges(file, hunk)...)
+}
+
+// hunkChanges apparie, dans un hunk, chaque suite de lignes supprimées à la suite de lignes
+// ajoutées qui la suit, ligne à ligne.
+func hunkChanges(file string, hunk []string) []Change {
+	var out []Change
+	for i := 0; i < len(hunk); {
+		if hunk[i][0] != '-' {
+			i++
+			continue
+		}
+		start := i
+		minus := takeRun(hunk, &i, '-')
+		plus := takeRun(hunk, &i, '+')
+		for k := 0; k < len(minus) && k < len(plus); k++ {
+			o, n := versionOf(minus[k]), versionOf(plus[k])
+			if o != "" && n != "" && o != n {
+				out = append(out, Change{File: file, Old: o, New: n, Context: blockContext(hunk, start+k)})
+			}
+		}
+	}
 	return out
+}
+
+// takeRun lit les lignes consécutives qui commencent par mark, sans ce signe.
+func takeRun(hunk []string, i *int, mark byte) []string {
+	var run []string
+	for ; *i < len(hunk) && hunk[*i][0] == mark; *i++ {
+		run = append(run, hunk[*i][1:])
+	}
+	return run
 }
 
 // versionOf : la valeur de version d'une ligne « clé: valeur », « clé = "valeur" » ou

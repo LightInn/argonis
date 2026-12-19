@@ -2,8 +2,7 @@ package bump
 
 import (
 	"bytes"
-	"errors"
-	"io"
+	"cmp"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -104,7 +103,7 @@ func (sc *scan) yamlFile(rel, lower string, b []byte) {
 	sc.add(rel, y.deps)
 	for _, h := range y.helm {
 		h.d.File, h.d.Repo = rel, sc.repo
-		sc.pending = append(sc.pending, pendingHelm(h))
+		sc.pending = append(sc.pending, h)
 	}
 }
 
@@ -117,11 +116,8 @@ func (sc *scan) add(rel string, found []Dep) {
 }
 
 type yamlResult struct {
-	deps []Dep
-	helm []struct {
-		d       Dep
-		srcName string
-	}
+	deps      []Dep
+	helm      []pendingHelm
 	helmRepos map[string]string // URL → nom (inversé plus haut)
 }
 
@@ -132,100 +128,106 @@ func extractYAML(b []byte) yamlResult {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	for {
 		var doc yaml.Node
-		if err := dec.Decode(&doc); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			break // fichier non YAML (gabarit Helm…) : on garde ce qui a été lu
+		if dec.Decode(&doc) != nil {
+			break // fin du fichier, ou fichier non YAML (gabarit Helm…) : on garde ce qui a été lu
 		}
-		if len(doc.Content) == 0 {
-			continue
-		}
-		root := doc.Content[0]
-		kind := scalar(mapGet(root, "kind"))
-		owner := scalar(mapGet(mapGet(root, "metadata"), "name"))
-		ns := scalar(mapGet(mapGet(root, "metadata"), "namespace"))
-		first, firstHelm := len(res.deps), len(res.helm)
-		switch kind {
-		case "HelmRepository":
-			spec := mapGet(root, "spec")
-			name := scalar(mapGet(mapGet(root, "metadata"), "name"))
-			if u := scalar(mapGet(spec, "url")); u != "" && name != "" {
-				res.helmRepos[strings.TrimRight(u, "/")] = name
-			}
-		case "HelmRelease":
-			cs := mapGet(mapGet(mapGet(root, "spec"), "chart"), "spec")
-			ver := mapGet(cs, "version")
-			chart := scalar(mapGet(cs, "chart"))
-			src := scalar(mapGet(mapGet(cs, "sourceRef"), "name"))
-			if ver != nil && chart != "" && isExact(scalar(ver)) {
-				res.helm = append(res.helm, struct {
-					d       Dep
-					srcName string
-				}{Dep{Kind: KindHelm, Name: chart, Current: scalar(ver), Line: ver.Line}, src})
-			}
-			// Image écrite dans les values : image: {repository, tag} (Infisical, Bitnami…).
-			if vals := mapGet(mapGet(root, "spec"), "values"); vals != nil {
-				walk(vals, func(key string, v *yaml.Node) {
-					if !strings.HasSuffix(strings.ToLower(key), "image") || v.Kind != yaml.MappingNode {
-						return
-					}
-					repo := scalar(mapGet(v, "repository"))
-					t := mapGet(v, "tag")
-					if repo == "" || t == nil || t.Kind != yaml.ScalarNode {
-						return
-					}
-					cur := strings.TrimSpace(t.Value)
-					if cur == "" || cur == tagLatest || strings.ContainsAny(cur, "${}") {
-						return
-					}
-					if reg := scalar(mapGet(v, "registry")); reg != "" {
-						repo = strings.TrimRight(reg, "/") + "/" + repo
-					}
-					res.deps = append(res.deps, Dep{Kind: KindImage, Name: repo, Current: cur, Line: t.Line})
-				})
-			}
-		case "OCIRepository":
-			spec := mapGet(root, "spec")
-			url := strings.TrimPrefix(scalar(mapGet(spec, "url")), "oci://")
-			tag := mapGet(mapGet(spec, "ref"), "tag")
-			if tag != nil && url != "" && isExact(scalar(tag)) {
-				res.deps = append(res.deps, Dep{Kind: KindImage, Name: url, Current: scalar(tag), Line: tag.Line})
-			}
-		}
-		// Kustomize : images: [{name, newName, newTag}]
-		if imgs := mapGet(root, "images"); imgs != nil && imgs.Kind == yaml.SequenceNode {
-			for _, it := range imgs.Content {
-				tag := mapGet(it, "newTag")
-				if tag == nil {
-					continue
-				}
-				n := scalar(mapGet(it, "newName"))
-				if n == "" {
-					n = scalar(mapGet(it, "name"))
-				}
-				if n != "" && scalar(tag) != "" {
-					res.deps = append(res.deps, Dep{Kind: KindImage, Name: n, Current: scalar(tag), Line: tag.Line})
-				}
-			}
-		}
-		// Tout champ « image: » (Deployment, StatefulSet, CronJob, docker-compose…).
-		walk(root, func(key string, v *yaml.Node) {
-			if key != "image" || v.Kind != yaml.ScalarNode {
-				return
-			}
-			if name, tag, ok := splitImage(v.Value); ok {
-				res.deps = append(res.deps, Dep{Kind: KindImage, Name: name, Current: tag, Line: v.Line})
-			}
-		})
-		for i := first; i < len(res.deps); i++ {
-			res.deps[i].Owner, res.deps[i].Namespace = owner, ns
-		}
-		for i := firstHelm; i < len(res.helm); i++ {
-			res.helm[i].d.Owner, res.helm[i].d.Namespace = owner, ns
+		if len(doc.Content) > 0 {
+			res.document(doc.Content[0])
 		}
 	}
 	return res
+}
+
+// document lit un document YAML ; ses composants portent le nom et l'espace de noms de
+// la ressource qui les déclare.
+func (res *yamlResult) document(root *yaml.Node) {
+	owner := scalar(mapGet(mapGet(root, "metadata"), "name"))
+	ns := scalar(mapGet(mapGet(root, "metadata"), "namespace"))
+	first, firstHelm := len(res.deps), len(res.helm)
+	switch scalar(mapGet(root, "kind")) {
+	case "HelmRepository":
+		if u := scalar(mapGet(mapGet(root, "spec"), "url")); u != "" && owner != "" {
+			res.helmRepos[strings.TrimRight(u, "/")] = owner
+		}
+	case "HelmRelease":
+		res.helmRelease(root)
+	case "OCIRepository":
+		spec := mapGet(root, "spec")
+		url := strings.TrimPrefix(scalar(mapGet(spec, "url")), "oci://")
+		tag := mapGet(mapGet(spec, "ref"), "tag")
+		if tag != nil && url != "" && isExact(scalar(tag)) {
+			res.deps = append(res.deps, Dep{Kind: KindImage, Name: url, Current: scalar(tag), Line: tag.Line})
+		}
+	}
+	res.kustomizeImages(mapGet(root, "images"))
+	// Tout champ « image: » (Deployment, StatefulSet, CronJob, docker-compose…).
+	walk(root, func(key string, v *yaml.Node) {
+		if key != "image" || v.Kind != yaml.ScalarNode {
+			return
+		}
+		if name, tag, ok := splitImage(v.Value); ok {
+			res.deps = append(res.deps, Dep{Kind: KindImage, Name: name, Current: tag, Line: v.Line})
+		}
+	})
+	for i := first; i < len(res.deps); i++ {
+		res.deps[i].Owner, res.deps[i].Namespace = owner, ns
+	}
+	for i := firstHelm; i < len(res.helm); i++ {
+		res.helm[i].d.Owner, res.helm[i].d.Namespace = owner, ns
+	}
+}
+
+// helmRelease lit le chart d'une HelmRelease (Flux) et les images écrites dans ses values.
+func (res *yamlResult) helmRelease(root *yaml.Node) {
+	cs := mapGet(mapGet(mapGet(root, "spec"), "chart"), "spec")
+	ver := mapGet(cs, "version")
+	chart := scalar(mapGet(cs, "chart"))
+	src := scalar(mapGet(mapGet(cs, "sourceRef"), "name"))
+	if ver != nil && chart != "" && isExact(scalar(ver)) {
+		res.helm = append(res.helm, pendingHelm{Dep{Kind: KindHelm, Name: chart, Current: scalar(ver), Line: ver.Line}, src})
+	}
+	if vals := mapGet(mapGet(root, "spec"), "values"); vals != nil {
+		walk(vals, func(key string, v *yaml.Node) {
+			if d, ok := valuesImage(key, v); ok {
+				res.deps = append(res.deps, d)
+			}
+		})
+	}
+}
+
+// valuesImage reconnaît une image écrite dans des values : image: {registry, repository, tag}
+// (Infisical, Bitnami…).
+func valuesImage(key string, v *yaml.Node) (Dep, bool) {
+	if !strings.HasSuffix(strings.ToLower(key), "image") || v.Kind != yaml.MappingNode {
+		return Dep{}, false
+	}
+	repo := scalar(mapGet(v, "repository"))
+	t := mapGet(v, "tag")
+	if repo == "" || t == nil || t.Kind != yaml.ScalarNode {
+		return Dep{}, false
+	}
+	cur := strings.TrimSpace(t.Value)
+	if cur == "" || cur == tagLatest || strings.ContainsAny(cur, "${}") {
+		return Dep{}, false
+	}
+	if reg := scalar(mapGet(v, "registry")); reg != "" {
+		repo = strings.TrimRight(reg, "/") + "/" + repo
+	}
+	return Dep{Kind: KindImage, Name: repo, Current: cur, Line: t.Line}, true
+}
+
+// kustomizeImages lit images: [{name, newName, newTag}] de Kustomize.
+func (res *yamlResult) kustomizeImages(imgs *yaml.Node) {
+	if imgs == nil || imgs.Kind != yaml.SequenceNode {
+		return
+	}
+	for _, it := range imgs.Content {
+		tag := mapGet(it, "newTag")
+		n := cmp.Or(scalar(mapGet(it, "newName")), scalar(mapGet(it, "name")))
+		if tag != nil && n != "" && scalar(tag) != "" {
+			res.deps = append(res.deps, Dep{Kind: KindImage, Name: n, Current: scalar(tag), Line: tag.Line})
+		}
+	}
 }
 
 func walk(n *yaml.Node, f func(key string, v *yaml.Node)) {
@@ -299,56 +301,74 @@ var (
 // extractTerraform lit les providers (required_providers) et les modules du registre.
 // Analyse volontairement légère : un bloc à la fois, ligne par ligne.
 func extractTerraform(b []byte) []Dep {
-	var deps []Dep
-	lines := strings.Split(string(b), "\n")
-	depth, mode, provDepth := 0, "", -1
-	var curSrc string
-	var srcLine int
-	flush := func() { curSrc, srcLine = "", 0 }
-	for i, ln := range lines {
+	t := tfScanner{provDepth: -1}
+	for i, ln := range strings.Split(string(b), "\n") {
 		trim := strings.TrimSpace(ln)
 		if strings.HasPrefix(trim, "#") || strings.HasPrefix(trim, "//") {
 			continue
 		}
-		switch {
-		case tfModule.MatchString(ln):
-			mode, provDepth = blockModule, depth+1
-			flush()
-		case tfReqProv.MatchString(ln):
-			mode, provDepth = blockProviders, depth+1
-		case mode == blockProviders && depth == provDepth && tfProvDef.MatchString(ln):
-			mode, provDepth = blockProvider, depth+1
-			flush()
-		}
-		switch mode {
-		case blockModule, blockProvider:
-			if m := tfSource.FindStringSubmatch(ln); m != nil {
-				curSrc, srcLine = m[1], i+1
-			}
-			if m := tfVersion.FindStringSubmatch(ln); m != nil && curSrc != "" {
-				kind := KindProvider
-				if mode == blockModule {
-					kind = KindModule
-				}
-				if isRegistrySource(curSrc, kind) && isExact(m[2]) {
-					deps = append(deps, Dep{Kind: kind, Name: curSrc, Current: m[2], Constraint: m[1], Line: i + 1})
-				}
-			}
-		}
-		depth += strings.Count(ln, "{") - strings.Count(ln, "}")
-		if (mode == blockModule || mode == blockProvider) && depth < provDepth {
-			if mode == blockProvider {
-				mode, provDepth = blockProviders, provDepth-1
-			} else {
-				mode, provDepth = "", -1
-			}
-			flush()
-		} else if mode == blockProviders && depth < provDepth {
-			mode, provDepth = "", -1
-		}
+		t.enter(ln)
+		t.collect(i+1, ln)
+		t.leave(ln)
 	}
-	_ = srcLine
-	return deps
+	return t.deps
+}
+
+// tfScanner suit les blocs module, required_providers et leurs fournisseurs, ligne à ligne.
+type tfScanner struct {
+	depth, provDepth int
+	mode             string // "", blockModule, blockProviders ou blockProvider
+	src              string // source du bloc en cours
+	deps             []Dep
+}
+
+// enter repère l'ouverture d'un bloc intéressant.
+func (t *tfScanner) enter(ln string) {
+	switch {
+	case tfModule.MatchString(ln):
+		t.mode, t.provDepth, t.src = blockModule, t.depth+1, ""
+	case tfReqProv.MatchString(ln):
+		t.mode, t.provDepth = blockProviders, t.depth+1
+	case t.mode == blockProviders && t.depth == t.provDepth && tfProvDef.MatchString(ln):
+		t.mode, t.provDepth, t.src = blockProvider, t.depth+1, ""
+	}
+}
+
+// collect lit source et version dans un bloc module ou fournisseur.
+func (t *tfScanner) collect(line int, ln string) {
+	if t.mode != blockModule && t.mode != blockProvider {
+		return
+	}
+	if m := tfSource.FindStringSubmatch(ln); m != nil {
+		t.src = m[1]
+	}
+	m := tfVersion.FindStringSubmatch(ln)
+	if m == nil || t.src == "" {
+		return
+	}
+	kind := KindProvider
+	if t.mode == blockModule {
+		kind = KindModule
+	}
+	if isRegistrySource(t.src, kind) && isExact(m[2]) {
+		t.deps = append(t.deps, Dep{Kind: kind, Name: t.src, Current: m[2], Constraint: m[1], Line: line})
+	}
+}
+
+// leave suit la profondeur des accolades et referme les blocs quittés.
+func (t *tfScanner) leave(ln string) {
+	t.depth += strings.Count(ln, "{") - strings.Count(ln, "}")
+	if t.depth >= t.provDepth {
+		return
+	}
+	switch t.mode {
+	case blockProvider:
+		t.mode, t.provDepth, t.src = blockProviders, t.provDepth-1, ""
+	case blockModule:
+		t.mode, t.provDepth, t.src = "", -1, ""
+	case blockProviders:
+		t.mode, t.provDepth = "", -1
+	}
 }
 
 // isRegistrySource écarte les sources git, locales et http.

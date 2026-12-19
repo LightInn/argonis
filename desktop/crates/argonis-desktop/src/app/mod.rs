@@ -912,7 +912,7 @@ impl App {
             let (path, done) = (path.clone(), done.clone());
             ctx.request_screenshot(move |img| {
                 let [w, h] = img.resolution();
-                let raw: Vec<u8> = img.pixels().iter().flat_map(eframe::egui::Color32::to_array).collect();
+                let raw: Vec<u8> = img.pixels().iter().flat_map(egui::Color32::to_array).collect();
                 if let Some(out) = image::RgbaImage::from_raw(w as u32, h as u32, raw) {
                     let _ = out.save(&path);
                 }

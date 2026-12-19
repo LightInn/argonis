@@ -197,7 +197,7 @@ fn file_sha256(path: &Path) -> Option<String> {
     let mut h = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = std::io::Read::read(&mut f, &mut buf).ok()?;
+        let n = Read::read(&mut f, &mut buf).ok()?;
         if n == 0 {
             break;
         }

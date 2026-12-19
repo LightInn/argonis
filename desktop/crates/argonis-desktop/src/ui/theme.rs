@@ -361,7 +361,7 @@ pub fn install_fonts(ctx: &egui::Context) {
         fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
     }
     let chain = |first: &[&str]| -> Vec<String> {
-        first.iter().map(std::string::ToString::to_string).chain(symbols.iter().cloned()).collect()
+        first.iter().map(ToString::to_string).chain(symbols.iter().cloned()).collect()
     };
     fonts.families.insert(FontFamily::Proportional, chain(&["geist"]));
     fonts.families.insert(FontFamily::Monospace, chain(&["geist_mono", "geist"]));

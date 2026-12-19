@@ -50,7 +50,7 @@ pub fn window_radius(ctx: &egui::Context) -> f32 {
 
 pub fn root(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    crate::ui::gel::begin_frame(ui, window_radius(&ctx));
+    gel::begin_frame(ui, window_radius(&ctx));
     keys(app, &ctx);
     window_edges(app, &ctx);
     title_bar(app, ui);
@@ -281,7 +281,7 @@ const TABS: [(Page, &str); 5] = [
 /// gauche, en bas à droite) et un sourd en haut à droite
 pub fn logo(p: &egui::Painter, at: egui::Pos2, size: f32) {
     let u = size / 17.0;
-    let muted = egui::Color32::from_rgb(0x4d, 0x53, 0x4c);
+    let muted = Color32::from_rgb(0x4d, 0x53, 0x4c);
     for (dx, dy, c) in [(0.0, 0.0, theme::TEXT), (10.0, 0.0, muted), (10.0, 10.0, theme::TEXT)] {
         let r = egui::Rect::from_min_size(at + Vec2::new(dx * u, dy * u), Vec2::splat(7.0 * u));
         p.rect_filled(r, 0.0, c);

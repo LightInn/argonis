@@ -16,6 +16,18 @@
 //! puis l'image est posée comme texture filtrée au plus proche. Les images sont gardées en cache
 //! selon leur contenu : une scène qui ne change pas ne se recalcule pas.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_wrap,
+    clippy::many_single_char_names,
+    reason = "noyau pixel : grilles de taille connue indexées par (x, y), et conversions \
+              entre coordonnées entières et flottantes bornées par la taille de l'image ; \
+              les noms courts (x, y, w, h, k) sont ceux des formules"
+)]
+
 use std::collections::BTreeMap;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Mutex;
@@ -69,6 +81,10 @@ impl Default for Opts {
 
 // ---- Distance euclidienne exacte (Felzenszwalb et Huttenlocher), au carré
 
+#[expect(
+    clippy::while_float,
+    reason = "z est borné par la sentinelle INF : la boucle s'arrête toujours sur la dernière parabole"
+)]
 fn edt(grid: &[bool], w: usize, h: usize) -> Vec<f64> {
     const INF: f64 = 1e12;
     let mut d: Vec<f64> = grid.iter().map(|&g| if g { 0.0 } else { INF }).collect();
@@ -141,18 +157,20 @@ pub fn atkinson(dens: &[f32], w: usize, h: usize) -> Vec<bool> {
             let o = v >= 0.5;
             on[j] = o;
             let err = (v - if o { 1.0 } else { 0.0 }) / 8.0;
-            for (dx, dy) in KER {
-                let (xx, yy) = (x as i32 + dx, y as i32 + dy);
-                if xx >= 0 && (xx as usize) < w && (yy as usize) < h {
-                    let k = yy as usize * w + xx as usize;
-                    if dens[k] >= 0.0 {
-                        e[k] += err;
-                    }
+            for k in KER.iter().filter_map(|&d| neighbour((x, y), d, (w, h))) {
+                if dens[k] >= 0.0 {
+                    e[k] += err;
                 }
             }
         }
     }
     on
+}
+
+/// L'index de la case voisine de (x, y) au décalage d, si elle est dans la grille w × h
+fn neighbour((x, y): (usize, usize), (dx, dy): (i32, i32), (w, h): (usize, usize)) -> Option<usize> {
+    let (xx, yy) = (x as i32 + dx, y as i32 + dy);
+    (xx >= 0 && (xx as usize) < w && (yy as usize) < h).then(|| yy as usize * w + xx as usize)
 }
 
 /// Les rectangles en pixels de la grille (déjà décalés de la marge)
@@ -174,34 +192,106 @@ impl R {
 /// Calcule une scène de `size` points à l'échelle `scale` (pixels par point). Renvoie l'image,
 /// transparente hors des formes et de l'ombre.
 pub fn render(size: Vec2, squares: &[Sq], o: &Opts, scale: f32) -> ColorImage {
-    let k = (o.k * scale).max(1.0);
-    let pad = k.ceil() as usize + 2;
-    let ow = (size.x * scale).ceil().max(1.0) as usize;
-    let oh = (size.y * scale).ceil().max(1.0) as usize;
-    let (cw, ch) = (ow + 2 * pad, oh + 2 * pad);
-    let n = cw * ch;
-    let off = pad as f32;
-    let rects: Vec<R> = squares
-        .iter()
-        .map(|q| R {
-            x: (q.rect.left() * scale).round() + off,
-            y: (q.rect.top() * scale).round() + off,
-            w: (q.rect.width() * scale).round().max(1.0),
-            h: (q.rect.height() * scale).round().max(1.0),
-            fill: q.fill,
-        })
-        .collect();
-    let mut owner = vec![-1i32; n];
+    let g = Grid::new(size, squares, o, scale);
+    let mut owner = vec![-1i32; g.cw * g.ch];
     let mut groups: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (i, q) in squares.iter().enumerate() {
         groups.entry(q.group).or_default().push(i);
     }
-    let blend = o.blend * scale;
     for idx in groups.values() {
-        // Chaque groupe ne calcule que sa boîte (ses formes et la portée de la fusion)
+        g.fuse(idx, &mut owner);
+    }
+    g.paint(&owner, o.shadow, scale)
+}
+
+/// La grille de calcul : l'image et sa marge (la portée de la fusion), en pixels
+struct Grid {
+    /// Portée de la fusion
+    k: f32,
+    /// Largeur du passage entre deux couleurs
+    blend: f32,
+    pad: usize,
+    /// Taille de l'image
+    ow: usize,
+    oh: usize,
+    /// Taille de la grille, marge comprise
+    cw: usize,
+    ch: usize,
+    rects: Vec<R>,
+}
+
+/// La boîte d'un groupe dans la grille : son coin et sa taille
+#[derive(Clone, Copy)]
+struct Area {
+    gx: usize,
+    gy: usize,
+    lw: usize,
+    lh: usize,
+}
+
+/// Les distances d'un groupe, case par case : l'union lisse, la forme la plus proche et la plus
+/// proche d'une autre couleur (de quoi tramer le passage de l'une à l'autre)
+struct Field {
+    dist: Vec<f32>,
+    raw: Vec<f32>,
+    arg: Vec<i32>,
+    raw2: Vec<f32>,
+    arg2: Vec<i32>,
+}
+
+impl Field {
+    fn new(n: usize) -> Self {
+        Self { dist: vec![1e9; n], raw: vec![1e9; n], arg: vec![-1; n], raw2: vec![1e9; n], arg2: vec![-1; n] }
+    }
+
+    /// Tient compte de la forme `i`, à la distance `d` de la case `j`
+    fn nearest(&mut self, j: usize, d: f32, i: usize, rects: &[R]) {
+        let fill = rects[i].fill;
+        let ii = i as i32;
+        let other = |a: i32| a >= 0 && rects[a as usize].fill != fill;
+        if d < self.raw[j] {
+            if other(self.arg[j]) {
+                self.raw2[j] = self.raw[j];
+                self.arg2[j] = self.arg[j];
+            } else if self.arg2[j] >= 0 && !other(self.arg2[j]) {
+                self.raw2[j] = 1e9;
+                self.arg2[j] = -1;
+            }
+            self.raw[j] = d;
+            self.arg[j] = ii;
+        } else if other(self.arg[j]) && d < self.raw2[j] {
+            self.raw2[j] = d;
+            self.arg2[j] = ii;
+        }
+    }
+}
+
+impl Grid {
+    fn new(size: Vec2, squares: &[Sq], o: &Opts, scale: f32) -> Self {
+        let k = (o.k * scale).max(1.0);
+        let pad = k.ceil() as usize + 2;
+        let ow = (size.x * scale).ceil().max(1.0) as usize;
+        let oh = (size.y * scale).ceil().max(1.0) as usize;
+        let off = pad as f32;
+        let rects = squares
+            .iter()
+            .map(|q| R {
+                x: (q.rect.left() * scale).round() + off,
+                y: (q.rect.top() * scale).round() + off,
+                w: (q.rect.width() * scale).round().max(1.0),
+                h: (q.rect.height() * scale).round().max(1.0),
+                fill: q.fill,
+            })
+            .collect();
+        Self { k, blend: o.blend * scale, pad, ow, oh, cw: ow + 2 * pad, ch: oh + 2 * pad, rects }
+    }
+
+    /// Chaque groupe ne calcule que sa boîte (ses formes et la portée de la fusion)
+    fn area(&self, idx: &[usize]) -> Option<Area> {
+        let k = self.k;
         let (mut bx0, mut by0, mut bx1, mut by1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for &i in idx {
-            let q = rects[i];
+            let q = self.rects[i];
             bx0 = bx0.min(q.x - k);
             by0 = by0.min(q.y - k);
             bx1 = bx1.max(q.x + q.w + k);
@@ -209,137 +299,141 @@ pub fn render(size: Vec2, squares: &[Sq], o: &Opts, scale: f32) -> ColorImage {
         }
         let gx = bx0.floor().max(0.0) as usize;
         let gy = by0.floor().max(0.0) as usize;
-        let lw = ((bx1.ceil() as usize + 1).min(cw)).saturating_sub(gx);
-        let lh = ((by1.ceil() as usize + 1).min(ch)).saturating_sub(gy);
-        if lw == 0 || lh == 0 {
-            continue;
-        }
-        let ln = lw * lh;
-        let mut dist = vec![1e9f32; ln];
-        let mut raw = vec![1e9f32; ln];
-        let mut arg = vec![-1i32; ln];
-        let mut raw2 = vec![1e9f32; ln];
-        let mut arg2 = vec![-1i32; ln];
+        let lw = ((bx1.ceil() as usize + 1).min(self.cw)).saturating_sub(gx);
+        let lh = ((by1.ceil() as usize + 1).min(self.ch)).saturating_sub(gy);
+        (lw > 0 && lh > 0).then_some(Area { gx, gy, lw, lh })
+    }
+
+    /// Fusionne un groupe et inscrit dans `owner` la forme qui colore chaque case
+    fn fuse(&self, idx: &[usize], owner: &mut [i32]) {
+        let Some(b) = self.area(idx) else { return };
+        let mut f = Field::new(b.lw * b.lh);
         for &i in idx {
-            let q = rects[i];
-            let (hw, hh) = (q.w / 2.0, q.h / 2.0);
-            let (cx, cy) = (q.x + hw, q.y + hh);
-            let x0 = ((q.x - k).floor().max(gx as f32)) as usize;
-            let x1 = ((q.x + q.w + k).ceil() as usize).min(gx + lw - 1);
-            let y0 = ((q.y - k).floor().max(gy as f32)) as usize;
-            let y1 = ((q.y + q.h + k).ceil() as usize).min(gy + lh - 1);
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    let qx = (x as f32 + 0.5 - cx).abs() - hw;
-                    let qy = (y as f32 + 0.5 - cy).abs() - hh;
-                    let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0);
-                    let j = (y - gy) * lw + (x - gx);
-                    let a = dist[j];
-                    let hk = (k - (a - d).abs()).max(0.0) / k;
-                    dist[j] = a.min(d) - hk * hk * k * 0.25;
-                    // Le plus proche, et le plus proche d'une autre couleur : de quoi tramer le
-                    // passage de l'une à l'autre
-                    let ii = i as i32;
-                    if d < raw[j] {
-                        if arg[j] >= 0 && rects[arg[j] as usize].fill != q.fill {
-                            raw2[j] = raw[j];
-                            arg2[j] = arg[j];
-                        } else if arg2[j] >= 0 && rects[arg2[j] as usize].fill == q.fill {
-                            raw2[j] = 1e9;
-                            arg2[j] = -1;
-                        }
-                        raw[j] = d;
-                        arg[j] = ii;
-                    } else if rects[arg[j] as usize].fill != q.fill && d < raw2[j] {
-                        raw2[j] = d;
-                        arg2[j] = ii;
-                    }
-                }
-            }
+            self.distances(i, b, &mut f);
         }
-        let in_u: Vec<bool> = raw.iter().map(|&r| r <= 0.0).collect();
-        let r = k * 0.5;
-        let r2 = f64::from(r * r);
-        let d1 = edt(&in_u, lw, lh);
-        let out_d: Vec<bool> = d1.iter().map(|&d| d >= r2).collect();
-        let d2 = edt(&out_d, lw, lh);
-        // Les congés : une densité par case, puis la trame choisit les cases allumées
-        let mut dens = vec![-1.0f32; ln];
-        for j in 0..ln {
-            if arg[j] < 0 || in_u[j] || dist[j] > 0.0 || d2[j] < r2 {
-                continue;
-            }
-            let dep = (-dist[j] / (k * 0.25)).min(1.0);
-            if dep < 0.04 {
-                continue;
-            }
-            let near = 1.0 - raw[j] / (raw[j] - dist[j] + 1e-6);
-            dens[j] = dep * 0.45 + near * 0.55;
+        let filled = self.fillets(&f, b);
+        let swap = atkinson(&self.front(&f, b, &filled), b.lw, b.lh);
+        for (j, _) in filled.iter().enumerate().filter(|(_, on)| **on) {
+            let gj = (b.gy + j / b.lw) * self.cw + b.gx + j % b.lw;
+            owner[gj] = if swap[j] { f.arg2[j] } else { f.arg[j] };
         }
-        let on = atkinson(&dens, lw, lh);
-        let filled: Vec<bool> = (0..ln).map(|j| in_u[j] || on[j]).collect();
-        // Deux couleurs : un front droit centré sur la jonction, large de `blend` ou du pont
-        let mut mix = vec![-1.0f32; ln];
-        if blend > 0.0 {
-            for j in 0..ln {
-                if !filled[j] || arg2[j] < 0 || raw2[j] >= 1e8 {
-                    continue;
-                }
-                let px = (gx + j % lw) as f32 + 0.5;
-                let py = (gy + j / lw) as f32 + 0.5;
-                let a = rects[arg[j] as usize];
-                let b = rects[arg2[j] as usize];
-                let (ca, cb) = (a.cheb(px, py), b.cheb(px, py));
-                let gap_x = (b.x - (a.x + a.w)).max(a.x - (b.x + b.w));
-                let gap_y = (b.y - (a.y + a.h)).max(a.y - (b.y + b.h));
-                let g = gap_x.max(gap_y).max(0.0);
-                let p = 0.5 + (ca - cb) / (2.0 * blend.max(g));
-                if p > 0.0 {
-                    mix[j] = p.min(1.0);
-                }
-            }
-        }
-        let swap = atkinson(&mix, lw, lh);
-        for j in 0..ln {
-            if filled[j] {
-                let gj = (gy + j / lw) * cw + gx + j % lw;
-                owner[gj] = if swap[j] { arg2[j] } else { arg[j] };
+    }
+
+    /// La distance signée de la forme `i` sur sa boîte, unie aux autres par l'union lisse
+    fn distances(&self, i: usize, b: Area, f: &mut Field) {
+        let (k, q) = (self.k, self.rects[i]);
+        let (hw, hh) = (q.w / 2.0, q.h / 2.0);
+        let (cx, cy) = (q.x + hw, q.y + hh);
+        let x0 = ((q.x - k).floor().max(b.gx as f32)) as usize;
+        let x1 = ((q.x + q.w + k).ceil() as usize).min(b.gx + b.lw - 1);
+        let y0 = ((q.y - k).floor().max(b.gy as f32)) as usize;
+        let y1 = ((q.y + q.h + k).ceil() as usize).min(b.gy + b.lh - 1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let qx = (x as f32 + 0.5 - cx).abs() - hw;
+                let qy = (y as f32 + 0.5 - cy).abs() - hh;
+                let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0);
+                let j = (y - b.gy) * b.lw + (x - b.gx);
+                let a = f.dist[j];
+                let hk = (k - (a - d).abs()).max(0.0) / k;
+                f.dist[j] = a.min(d) - hk * hk * k * 0.25;
+                f.nearest(j, d, i, &self.rects);
             }
         }
     }
 
-    let mut img = ColorImage::filled([ow, oh], Color32::TRANSPARENT);
-    if let Some(sd) = o.shadow {
+    /// Les congés : l'union exacte, plus les cases que la trame allume dans la fermeture
+    fn fillets(&self, f: &Field, b: Area) -> Vec<bool> {
+        let (k, ln) = (self.k, b.lw * b.lh);
+        let in_u: Vec<bool> = f.raw.iter().map(|&r| r <= 0.0).collect();
+        let r = k * 0.5;
+        let r2 = f64::from(r * r);
+        let d1 = edt(&in_u, b.lw, b.lh);
+        let out_d: Vec<bool> = d1.iter().map(|&d| d >= r2).collect();
+        let d2 = edt(&out_d, b.lw, b.lh);
+        let mut dens = vec![-1.0f32; ln];
+        for j in 0..ln {
+            if f.arg[j] < 0 || in_u[j] || f.dist[j] > 0.0 || d2[j] < r2 {
+                continue;
+            }
+            let dep = (-f.dist[j] / (k * 0.25)).min(1.0);
+            if dep >= 0.04 {
+                let near = 1.0 - f.raw[j] / (f.raw[j] - f.dist[j] + 1e-6);
+                dens[j] = dep * 0.45 + near * 0.55;
+            }
+        }
+        let on = atkinson(&dens, b.lw, b.lh);
+        (0..ln).map(|j| in_u[j] || on[j]).collect()
+    }
+
+    /// Deux couleurs : un front droit centré sur la jonction, large de `blend` ou du pont
+    fn front(&self, f: &Field, b: Area, filled: &[bool]) -> Vec<f32> {
+        let ln = b.lw * b.lh;
+        let mut mix = vec![-1.0f32; ln];
+        if self.blend <= 0.0 {
+            return mix;
+        }
+        for j in 0..ln {
+            if !filled[j] || f.arg2[j] < 0 || f.raw2[j] >= 1e8 {
+                continue;
+            }
+            let px = (b.gx + j % b.lw) as f32 + 0.5;
+            let py = (b.gy + j / b.lw) as f32 + 0.5;
+            let p = self.rects[f.arg[j] as usize];
+            let q = self.rects[f.arg2[j] as usize];
+            let gap_x = (q.x - (p.x + p.w)).max(p.x - (q.x + q.w));
+            let gap_y = (q.y - (p.y + p.h)).max(p.y - (q.y + q.h));
+            let g = gap_x.max(gap_y).max(0.0);
+            let t = 0.5 + (p.cheb(px, py) - q.cheb(px, py)) / (2.0 * self.blend.max(g));
+            if t > 0.0 {
+                mix[j] = t.min(1.0);
+            }
+        }
+        mix
+    }
+
+    /// L'image : l'ombre éventuelle, puis les formes
+    fn paint(&self, owner: &[i32], shadow: Option<Shadow>, scale: f32) -> ColorImage {
+        let (ow, oh, pad, cw) = (self.ow, self.oh, self.pad, self.cw);
+        let mut img = ColorImage::filled([ow, oh], Color32::TRANSPARENT);
+        if let Some(sd) = shadow {
+            let son = atkinson(&self.shadow(owner, sd, scale), ow, oh);
+            for (p, s) in img.pixels_mut().iter_mut().zip(son) {
+                if s {
+                    *p = sd.color;
+                }
+            }
+        }
+        for y in 0..oh {
+            for x in 0..ow {
+                let i = owner[(y + pad) * cw + x + pad];
+                if i >= 0 {
+                    img.pixels_mut()[y * ow + x] = self.rects[i as usize].fill;
+                }
+            }
+        }
+        img
+    }
+
+    /// L'ombre : le masque décalé, hors des formes, à la densité `level`
+    fn shadow(&self, owner: &[i32], sd: Shadow, scale: f32) -> Vec<f32> {
+        let (ow, oh, pad, cw, ch) = (self.ow, self.oh, self.pad, self.cw, self.ch);
         let (sx, sy) = ((sd.dx * scale).round() as isize, (sd.dy * scale).round() as isize);
         let mut sdens = vec![-1.0f32; ow * oh];
         for y in 0..oh {
             for x in 0..ow {
-                let (gxp, gyp) = (x + pad, y + pad);
-                let (srcx, srcy) = (gxp as isize - sx, gyp as isize - sy);
-                if srcx < 0 || srcy < 0 || srcx as usize >= cw || srcy as usize >= ch {
+                let (tx, ty) = (x + pad, y + pad);
+                let (fx, fy) = (tx as isize - sx, ty as isize - sy);
+                if fx < 0 || fy < 0 || fx as usize >= cw || fy as usize >= ch {
                     continue;
                 }
-                if owner[srcy as usize * cw + srcx as usize] >= 0 && owner[gyp * cw + gxp] < 0 {
+                if owner[fy as usize * cw + fx as usize] >= 0 && owner[ty * cw + tx] < 0 {
                     sdens[y * ow + x] = sd.level;
                 }
             }
         }
-        let son = atkinson(&sdens, ow, oh);
-        for (p, s) in img.pixels_mut().iter_mut().zip(son) {
-            if s {
-                *p = sd.color;
-            }
-        }
+        sdens
     }
-    for y in 0..oh {
-        for x in 0..ow {
-            let i = owner[(y + pad) * cw + x + pad];
-            if i >= 0 {
-                img.pixels_mut()[y * ow + x] = rects[i as usize].fill;
-            }
-        }
-    }
-    img
 }
 
 // ---- Cache des textures
@@ -381,7 +475,7 @@ fn key(size: Vec2, squares: &[Sq], o: &Opts, scale: f32, salt: u32) -> u64 {
 /// Une texture tirée du cache, ou calculée par `make` puis gardée.
 pub fn cached(ctx: &egui::Context, key: u64, make: impl FnOnce() -> ColorImage) -> TextureHandle {
     let frame = ctx.cumulative_frame_nr();
-    let mut c = CACHE.lock().unwrap();
+    let mut c = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(e) = c.iter_mut().find(|e| e.key == key) {
         e.used = frame;
         return e.tex.clone();
@@ -430,7 +524,7 @@ mod tests {
 
     #[test]
     fn une_forme_seule_reste_un_rectangle_exact() {
-        let img = render(Vec2::new(60.0, 60.0), &[sq(10.0, 10.0, 30.0, 20.0, Color32::RED)], &Opts::default(), 1.0);
+        let mut img = render(Vec2::new(60.0, 60.0), &[sq(10.0, 10.0, 30.0, 20.0, Color32::RED)], &Opts::default(), 1.0);
         for y in 0..60 {
             for x in 0..60 {
                 let inside = (10..40).contains(&x) && (10..30).contains(&y);
@@ -442,7 +536,7 @@ mod tests {
     #[test]
     fn deux_formes_proches_se_rejoignent_par_un_pont_trame() {
         let o = Opts { k: 24.0, ..Default::default() };
-        let img = render(
+        let mut img = render(
             Vec2::new(100.0, 40.0),
             &[sq(10.0, 10.0, 30.0, 20.0, Color32::RED), sq(48.0, 10.0, 30.0, 20.0, Color32::RED)],
             &o,
@@ -459,7 +553,7 @@ mod tests {
     #[test]
     fn deux_formes_lointaines_ne_fusionnent_pas() {
         let o = Opts { k: 12.0, ..Default::default() };
-        let img = render(
+        let mut img = render(
             Vec2::new(120.0, 40.0),
             &[sq(10.0, 10.0, 30.0, 20.0, Color32::RED), sq(70.0, 10.0, 30.0, 20.0, Color32::RED)],
             &o,
@@ -471,7 +565,7 @@ mod tests {
     #[test]
     fn le_passage_de_couleur_reste_pres_de_la_jonction() {
         let o = Opts { k: 20.0, blend: 8.0, shadow: None };
-        let img = render(
+        let mut img = render(
             Vec2::new(100.0, 40.0),
             &[sq(10.0, 10.0, 40.0, 20.0, Color32::RED), sq(50.0, 10.0, 40.0, 20.0, Color32::BLUE)],
             &o,

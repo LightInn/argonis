@@ -11,7 +11,9 @@ age = { version = "0.13", default-features = false }
 base64 = "0.23.1"
 getrandom = "0.4.4"
 hex = "0.4.3"
-rcgen = { version = "0.14.12", optional = true }
+# Sur aws-lc-rs, déjà là pour TLS : avec son défaut (ring), le binaire embarquait une
+# seconde bibliothèque cryptographique complète pour le seul certificat de la démo.
+rcgen = { version = "0.14.12", optional = true, default-features = false, features = ["aws_lc_rs"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "query", "blocking"] }
 rustls = "0.23"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -21,7 +23,7 @@ thiserror = "2.0.21"
 url = "2.5.9"
 
 [dev-dependencies]
-rcgen = "0.14.12"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 
 [features]
 # Faux serveur Argonis pour les tests et la démonstration (`argonis-desktop --demo`).

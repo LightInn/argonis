@@ -15,6 +15,7 @@ pub mod setup;
 
 use crate::common::cli;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::io::{BufRead, Write};
 
 use argonis_client::error::ApiCode;
@@ -100,6 +101,30 @@ fn server_prop() -> (String, Value) {
     )
 }
 
+/// Les arguments d'un appel d'outil
+struct Args<'a> {
+    map: &'a Map<String, Value>,
+    /// Le serveur demandé, sinon le premier approuvé
+    server: Option<&'a str>,
+}
+
+impl Args<'_> {
+    /// Un texte, sans les blancs autour ; vide s'il manque
+    fn text(&self, k: &str) -> String {
+        self.map.get(k).and_then(Value::as_str).map_or("", str::trim).to_owned()
+    }
+
+    fn flag(&self, k: &str) -> Option<bool> {
+        self.map.get(k).and_then(Value::as_bool)
+    }
+
+    /// Un entier, donné comme nombre ou comme texte
+    fn int(&self, k: &str) -> Option<i64> {
+        self.map.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+    }
+}
+
+#[expect(clippy::too_many_lines, reason = "la table des outils : une entrée déclarative par outil, sans logique")]
 fn tools() -> Vec<Tool> {
     let s = |t: &str, d: &str| json!({"type": t, "description": d});
     vec![
@@ -366,7 +391,12 @@ impl Hub {
         let all = self.profiles()?;
         let wanted = server.map(str::trim).filter(|s| !s.is_empty());
         let Some(w) = wanted else {
-            return Ok(all.iter().find(|p| p.status == DeviceStatus::Approved).unwrap_or(&all[0]).clone());
+            return all
+                .iter()
+                .find(|p| p.status == DeviceStatus::Approved)
+                .or_else(|| all.first())
+                .cloned()
+                .ok_or_else(|| "aucun serveur appairé".to_owned());
         };
         let lw = w.to_lowercase();
         all.iter()
@@ -381,11 +411,11 @@ impl Hub {
 
     fn conn(&mut self, server: Option<&str>) -> Result<(String, &mut Connection), Fail> {
         let p = self.pick(server)?;
-        if !self.conns.contains_key(&p.device_id) {
-            let c = Connection::open(&p).map_err(|e| explain(&p, &e))?;
-            self.conns.insert(p.device_id.clone(), c);
-        }
-        Ok((p.label().to_owned(), self.conns.get_mut(&p.device_id).expect("ouverte juste avant")))
+        let c = match self.conns.entry(p.device_id.clone()) {
+            Entry::Occupied(o) => o.into_mut(),
+            Entry::Vacant(v) => v.insert(Connection::open(&p).map_err(|e| explain(&p, &e))?),
+        };
+        Ok((p.label().to_owned(), c))
     }
 
     /// Une lecture, avec le nom du serveur ajouté à la réponse. Une session perdue est rouverte une fois.
@@ -408,362 +438,380 @@ impl Hub {
 
     /// Exécute un outil ; Err est une erreur d'outil (isError), pas de protocole.
     pub fn call(&mut self, name: &str, args: &Map<String, Value>) -> Result<Value, Fail> {
-        let text = |k: &str| args.get(k).and_then(Value::as_str).map_or("", str::trim).to_owned();
-        let flag = |k: &str| args.get(k).and_then(Value::as_bool);
-        let int = |k: &str| args.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
-        let server = args.get("server").and_then(Value::as_str);
+        let a = Args { map: args, server: args.get("server").and_then(Value::as_str) };
         match name {
-            "argonis_guide" => {
-                let servers = self.servers().unwrap_or_else(|e| json!({"error": e}));
-                Ok(json!({"guide": INSTRUCTIONS, "servers": servers}))
-            }
+            "argonis_guide" => Ok(self.tool_guide()),
             "argonis_servers" => self.servers(),
-            "argonis_summary" => self.read(server, &["api", "v1", "summary"], &[]),
-            "argonis_actions" => {
-                let mut q: Vec<(&str, String)> = Vec::new();
-                for k in ["project", "target"] {
-                    let v = text(k);
-                    if !v.is_empty() {
-                        q.push((k, v));
-                    }
-                }
-                let mut v = self.read(server, &["api", "v1", "actions"], &q).map_err(|e| {
-                    if e.contains("404") {
-                        format!("{e} : ce serveur Argonis ne calcule pas encore le plan d'action ; mettez-le à jour, ou utilisez argonis_findings")
-                    } else {
-                        e
-                    }
-                })?;
-                if flag("urgent_only") == Some(true)
-                    && let Some(a) = v.get_mut("actions").and_then(Value::as_array_mut)
-                {
-                    a.retain(|x| x.get("urgent").and_then(Value::as_bool) == Some(true));
-                }
-                Ok(v)
-            }
-            "argonis_history" => {
-                let mut q: Vec<(&str, String)> = Vec::new();
-                for k in ["kind", "period", "day", "target"] {
-                    let v = text(k);
-                    if !v.is_empty() {
-                        q.push((k, v));
-                    }
-                }
-                if flag("noise") == Some(true) {
-                    q.push(("noise", "1".into()));
-                }
-                let int = |k: &str| args.get(k).and_then(Value::as_u64);
-                q.push(("limit", int("limit").unwrap_or(30).clamp(1, 500).to_string()));
-                if let Some(o) = int("offset") {
-                    q.push(("offset", o.to_string()));
-                }
-                self.read(server, &["api", "v1", "history"], &q).map_err(|e| {
-                    if e.contains("404") {
-                        format!("{e} : ce serveur Argonis ne tient pas encore d'historique ; mettez-le à jour")
-                    } else {
-                        e
-                    }
-                })
-            }
-            "argonis_findings" => {
-                let mut q: Vec<(&str, String)> = Vec::new();
-                for (arg, key) in
-                    [("priority", "priority"), ("target", "target"), ("project", "project"), ("query", "q")]
-                {
-                    let v = text(arg);
-                    if !v.is_empty() {
-                        q.push((key, v));
-                    }
-                }
-                let sev = text("severity").to_uppercase();
-                if !sev.is_empty() {
-                    q.push(("severity", sev));
-                }
-                for k in ["kev", "fixable", "dismissed"] {
-                    if flag(k) == Some(true) {
-                        q.push((k, "1".into()));
-                    }
-                }
-                let rel = text("relevance");
-                q.push(("relevance", if rel.is_empty() { "relevant".into() } else { rel }));
-                let limit = int("limit").unwrap_or(20).clamp(1, 200);
-                let offset = int("offset").unwrap_or(0).max(0);
-                q.push(("limit", limit.to_string()));
-                if offset > 0 {
-                    q.push(("offset", offset.to_string()));
-                }
-                let mut v = self.read(server, &["api", "v1", "findings"], &q)?;
-                let n = v.get("findings").and_then(Value::as_array).map_or(0, Vec::len);
-                if let Some(o) = v.as_object_mut() {
-                    o.insert("count".into(), json!(n));
-                    if usize::try_from(limit).is_ok_and(|l| l == n) {
-                        o.insert("next_offset".into(), json!(offset + limit));
-                    }
-                }
-                Ok(v)
-            }
-            "argonis_target" => {
-                let want = text("target");
-                if want.is_empty() {
-                    return Err("target est requis".into());
-                }
-                let sum = self.read(server, &["api", "v1", "summary"], &[])?;
-                let targets = sum.get("targets").and_then(Value::as_array).cloned().unwrap_or_default();
-                let lw = want.to_lowercase();
-                let field = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).unwrap_or("").to_lowercase();
-                let coolify =
-                    |t: &Value| t.pointer("/coolify/name").and_then(Value::as_str).unwrap_or("").to_lowercase();
-                let found = targets
-                    .iter()
-                    .find(|t| field(t, "id") == lw)
-                    .or_else(|| targets.iter().find(|t| field(t, "name") == lw || coolify(t) == lw))
-                    .or_else(|| targets.iter().find(|t| field(t, "name").contains(&lw) || coolify(t).contains(&lw)))
-                    .cloned()
-                    .ok_or_else(|| format!("cible inconnue : {want:?} (voir targets dans argonis_summary)"))?;
-                let id = found.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
-                let q = [("target", id.clone()), ("relevance", "all".into()), ("limit", "2000".into())];
-                let fs = self.read(server, &["api", "v1", "findings"], &q)?;
-                let all = fs.get("findings").and_then(Value::as_array).cloned().unwrap_or_default();
-                let mut out = target_digest(&all);
-                if let Some(o) = out.as_object_mut() {
-                    o.insert("server".into(), sum.get("server").cloned().unwrap_or(Value::Null));
-                    o.insert("target".into(), found);
-                    o.insert(
-                        "more".into(),
-                        json!(format!(
-                            "constats complets : argonis_findings avec target={id:?} (relevance=all pour le bruit)"
-                        )),
-                    );
-                }
-                Ok(out)
-            }
-            "argonis_vuln" => {
-                let id = text("id");
-                if id.is_empty() {
-                    return Err("id est requis".into());
-                }
-                self.read(server, &["api", "v1", "vulns", &id], &[])
-            }
-            "argonis_remediation" => {
-                let (t, v) = (text("target"), text("vuln"));
-                if t.is_empty() || v.is_empty() {
-                    return Err("target et vuln sont requis".into());
-                }
-                self.read(server, &["api", "v1", "remediation"], &[("target", t), ("vuln", v)])
-            }
-            "argonis_announcements" => {
-                let mut q = vec![("limit", int("limit").unwrap_or(20).clamp(1, 200).to_string())];
-                if flag("matched") != Some(false) {
-                    q.push(("matched", "1".into()));
-                }
-                self.read(server, &["api", "v1", "announcements"], &q)
-            }
-            "argonis_settings" => {
-                let mut v = self.read(server, &["api", "v1", "settings"], &[])?;
-                brief_settings(&mut v);
-                Ok(v)
-            }
-            "argonis_open_pr" => {
-                let (action, repo, file) = (text("action"), text("repo"), text("file"));
-                if action.is_empty() || repo.is_empty() || file.is_empty() {
-                    return Err("action, repo et file sont requis (voir declared[] dans argonis_actions)".into());
-                }
-                let (polls, wait) = (self.open_pr_polls, self.open_pr_wait);
-                let p = self.pick(server)?;
-                let (label, c) = self.conn(server)?;
-                let accepted = match c.post_json(
-                    &["api", "v1", "actions", "open-pr"],
-                    &json!({"action": action, "repo": repo, "file": file}),
-                ) {
-                    Ok(v) => v,
-                    Err(e @ Error::Api { status: 404 | 405, .. }) if e.api_code() != Some(&ApiCode::NotFound) => {
-                        return Err(format!(
-                            "{} : ce serveur Argonis ne sait pas encore ouvrir de PR ; mettez-le à jour.",
-                            explain(&p, &e)
-                        ));
-                    }
-                    Err(e) => return Err(explain(&p, &e)),
-                };
-                let name = accepted.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
-                // Le collecteur prend la demande sous ~10 s : on attend un peu le résultat.
-                let mut result = json!({"state": "pending"});
-                for i in 0..polls {
-                    if i > 0 {
-                        std::thread::sleep(wait);
-                    }
-                    match c.get_json(
-                        &["api", "v1", "actions", "open-pr"],
-                        &[("repo", repo.clone()), ("file", file.clone()), ("name", name.clone())],
-                    ) {
-                        Ok(v) => {
-                            let done = v.get("state").and_then(Value::as_str) != Some("pending");
-                            result = v;
-                            if done {
-                                break;
-                            }
-                        }
-                        Err(e) => return Err(explain(&p, &e)),
-                    }
-                }
-                Ok(json!({"server": label, "requested": accepted, "result": result}))
-            }
-            "argonis_settings_update" => {
-                let set = args.get("set").and_then(Value::as_object).cloned().unwrap_or_default();
-                let clear: Vec<Value> = args.get("clear").and_then(Value::as_array).cloned().unwrap_or_default();
-                let test = flag("test_connector") == Some(true);
-                if set.is_empty() && clear.is_empty() && !test {
-                    return Err("set, clear ou test_connector est requis".into());
-                }
-                if let Some((k, _)) = set.iter().find(|(_, v)| !v.is_string()) {
-                    return Err(format!("{k} : la valeur doit être du texte (une ligne par élément pour une liste)"));
-                }
-                if clear.iter().any(|k| !k.is_string()) {
-                    return Err("clear : une liste de clés (texte)".into());
-                }
-                let p = self.pick(server)?;
-                let (label, c) = self.conn(server)?;
-                let mut out = json!({"server": label});
-                if !set.is_empty() || !clear.is_empty() {
-                    match c.patch_json(&["api", "v1", "settings"], &json!({"set": set, "clear": clear})) {
-                        Ok(mut v) => {
-                            brief_settings(&mut v);
-                            out["settings"] = v;
-                        }
-                        Err(e @ Error::Api { status: 404 | 405, .. }) => {
-                            return Err(format!(
-                                "{} : ce serveur Argonis ne sait pas encore modifier ses réglages ; mettez-le à jour.",
-                                explain(&p, &e)
-                            ));
-                        }
-                        Err(e) => return Err(explain(&p, &e)),
-                    }
-                }
-                if test {
-                    match c.post_json(&["api", "v1", "settings", "test-connector"], &json!({})) {
-                        Ok(v) => out["connector_test_requested"] = v,
-                        Err(e @ Error::Api { status: 404 | 405, .. }) => {
-                            return Err(format!(
-                                "{} : ce serveur n'a pas le test du connecteur de dépôts (v0.6.0 au moins) ; mettez-le à jour.",
-                                explain(&p, &e)
-                            ));
-                        }
-                        Err(e) => return Err(explain(&p, &e)),
-                    }
-                }
-                Ok(out)
-            }
-            "argonis_triage" => {
-                let (t, v, st) = (text("target"), text("vuln"), text("status"));
-                if t.is_empty() || v.is_empty() || st.is_empty() {
-                    return Err("target, vuln et status sont requis".into());
-                }
-                let mut until = text("until");
-                if until.is_empty()
-                    && let Some(d) = int("days")
-                {
-                    let at = std::time::SystemTime::now()
-                        + std::time::Duration::from_secs(d.clamp(1, 3650).unsigned_abs() * 86_400);
-                    until = argonis_client::model::rfc3339(at);
-                }
-                let body = json!({"target_id": t, "vuln_id": v, "status": st, "note": text("note"), "until": until});
-                let p = self.pick(server)?;
-                let (label, c) = self.conn(server)?;
-                match c.post_json(&["api", "v1", "triage"], &body) {
-                    Ok(mut out) => {
-                        if let Some(o) = out.as_object_mut() {
-                            o.insert("server".into(), Value::String(label));
-                        }
-                        Ok(out)
-                    }
-                    Err(e @ Error::Api { status: 404 | 405, .. }) if !e.to_string().contains("inconnu") => {
-                        Err(format!(
-                            "{} : ce serveur Argonis ne connaît pas encore les décisions depuis l'appareil ; mettez-le à jour (Réglages → Mises à jour du serveur).",
-                            explain(&p, &e)
-                        ))
-                    }
-                    Err(e) => Err(explain(&p, &e)),
-                }
-            }
-            "argonis_intrusion" => {
-                let mut q: Vec<(&str, String)> = Vec::new();
-                if !text("node").is_empty() {
-                    q.push(("node", text("node")));
-                }
-                if flag("closed") == Some(true) {
-                    q.push(("closed", "1".into()));
-                }
-                let min = if text("min_severity").is_empty() { 4 } else { severity_rank(&text("min_severity")) };
-                let mut v = self.read(server, &["api", "v1", "intrusion"], &q).map_err(|e| {
-                    if e.contains("404") {
-                        format!("{e} : ce serveur Argonis n'a pas encore les contrôles d'intrusion ; mettez-le à jour")
-                    } else {
-                        e
-                    }
-                })?;
-                mark_unverified(&mut v);
-                if let Some(a) = v.get_mut("signals").and_then(Value::as_array_mut) {
-                    let rank = |g: &Value| severity_rank(g.get("severity").and_then(Value::as_str).unwrap_or(""));
-                    a.retain(|g| rank(g) <= min);
-                    a.sort_by_key(rank);
-                }
-                Ok(v)
-            }
-            "argonis_intrusion_triage" => {
-                let (st, note) = (text("status"), text("note"));
-                let Some(id) = int("id").filter(|i| *i > 0) else {
-                    return Err("id est requis (voir argonis_intrusion)".into());
-                };
-                if !["open", "in_progress", "accepted", "false_positive"].contains(&st.as_str()) {
-                    return Err("status : open, in_progress, accepted ou false_positive".into());
-                }
-                if matches!(st.as_str(), "accepted" | "false_positive") && note.is_empty() {
-                    return Err("accepted et false_positive exigent une note qui justifie la décision".into());
-                }
-                let p = self.pick(server)?;
-                let (label, c) = self.conn(server)?;
-                match c.intrusion_triage(id, &st, &note) {
-                    Ok(mut out) => {
-                        if let Some(o) = out.as_object_mut() {
-                            o.insert("server".into(), Value::String(label));
-                        }
-                        Ok(out)
-                    }
-                    Err(e @ Error::Api { status: 404 | 405, .. }) => Err(format!(
-                        "{} : ce serveur Argonis n'a pas encore les contrôles d'intrusion ; mettez-le à jour.",
-                        explain(&p, &e)
-                    )),
-                    Err(e) => Err(explain(&p, &e)),
-                }
-            }
-            "argonis_intrusion_validate" => {
-                let (node, digest) = (text("node"), text("digest"));
-                if node.is_empty() || digest.is_empty() {
-                    return Err(
-                        "node et digest sont requis : le pending_digest de la liste relue (voir argonis_intrusion)"
-                            .into(),
-                    );
-                }
-                let p = self.pick(server)?;
-                let (label, c) = self.conn(server)?;
-                match c.intrusion_validate(&node, &digest) {
-                    Ok(mut out) => {
-                        if let Some(o) = out.as_object_mut() {
-                            o.insert("server".into(), Value::String(label));
-                        }
-                        Ok(out)
-                    }
-                    Err(e @ Error::Api { status: 409, .. }) => Err(format!(
-                        "{} : la référence a changé depuis la liste relue ; rappelez argonis_intrusion, montrez la nouvelle liste à l'utilisateur et redemandez son accord.",
-                        explain(&p, &e)
-                    )),
-                    Err(e @ Error::Api { status: 404 | 405, .. }) => Err(format!(
-                        "{} : ce serveur Argonis n'a pas encore les contrôles d'intrusion ; mettez-le à jour.",
-                        explain(&p, &e)
-                    )),
-                    Err(e) => Err(explain(&p, &e)),
-                }
-            }
+            "argonis_summary" => self.read(a.server, &["api", "v1", "summary"], &[]),
+            "argonis_actions" => self.tool_actions(&a),
+            "argonis_history" => self.tool_history(&a),
+            "argonis_findings" => self.tool_findings(&a),
+            "argonis_target" => self.tool_target(&a),
+            "argonis_vuln" => self.tool_vuln(&a),
+            "argonis_remediation" => self.tool_remediation(&a),
+            "argonis_announcements" => self.tool_announcements(&a),
+            "argonis_settings" => self.tool_settings(&a),
+            "argonis_open_pr" => self.tool_open_pr(&a),
+            "argonis_settings_update" => self.tool_settings_update(&a),
+            "argonis_triage" => self.tool_triage(&a),
+            "argonis_intrusion" => self.tool_intrusion(&a),
+            "argonis_intrusion_triage" => self.tool_intrusion_triage(&a),
+            "argonis_intrusion_validate" => self.tool_intrusion_validate(&a),
             _ => Err(format!("outil inconnu : {name}")),
+        }
+    }
+
+    fn tool_guide(&self) -> Value {
+        let servers = self.servers().unwrap_or_else(|e| json!({"error": e}));
+        json!({"guide": INSTRUCTIONS, "servers": servers})
+    }
+
+    fn tool_actions(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let mut q: Vec<(&str, String)> = Vec::new();
+        for k in ["project", "target"] {
+            let v = a.text(k);
+            if !v.is_empty() {
+                q.push((k, v));
+            }
+        }
+        let mut v = self.read(a.server, &["api", "v1", "actions"], &q).map_err(|e| {
+            if e.contains("404") {
+                format!("{e} : ce serveur Argonis ne calcule pas encore le plan d'action ; mettez-le à jour, ou utilisez argonis_findings")
+            } else {
+                e
+            }
+        })?;
+        if a.flag("urgent_only") == Some(true)
+            && let Some(a) = v.get_mut("actions").and_then(Value::as_array_mut)
+        {
+            a.retain(|x| x.get("urgent").and_then(Value::as_bool) == Some(true));
+        }
+        Ok(v)
+    }
+
+    fn tool_history(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let mut q: Vec<(&str, String)> = Vec::new();
+        for k in ["kind", "period", "day", "target"] {
+            let v = a.text(k);
+            if !v.is_empty() {
+                q.push((k, v));
+            }
+        }
+        if a.flag("noise") == Some(true) {
+            q.push(("noise", "1".into()));
+        }
+        let uint = |k: &str| a.map.get(k).and_then(Value::as_u64);
+        q.push(("limit", uint("limit").unwrap_or(30).clamp(1, 500).to_string()));
+        if let Some(o) = uint("offset") {
+            q.push(("offset", o.to_string()));
+        }
+        self.read(a.server, &["api", "v1", "history"], &q).map_err(|e| {
+            if e.contains("404") {
+                format!("{e} : ce serveur Argonis ne tient pas encore d'historique ; mettez-le à jour")
+            } else {
+                e
+            }
+        })
+    }
+
+    fn tool_findings(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let mut q: Vec<(&str, String)> = Vec::new();
+        for (arg, key) in [("priority", "priority"), ("target", "target"), ("project", "project"), ("query", "q")] {
+            let v = a.text(arg);
+            if !v.is_empty() {
+                q.push((key, v));
+            }
+        }
+        let sev = a.text("severity").to_uppercase();
+        if !sev.is_empty() {
+            q.push(("severity", sev));
+        }
+        for k in ["kev", "fixable", "dismissed"] {
+            if a.flag(k) == Some(true) {
+                q.push((k, "1".into()));
+            }
+        }
+        let rel = a.text("relevance");
+        q.push(("relevance", if rel.is_empty() { "relevant".into() } else { rel }));
+        let limit = a.int("limit").unwrap_or(20).clamp(1, 200);
+        let offset = a.int("offset").unwrap_or(0).max(0);
+        q.push(("limit", limit.to_string()));
+        if offset > 0 {
+            q.push(("offset", offset.to_string()));
+        }
+        let mut v = self.read(a.server, &["api", "v1", "findings"], &q)?;
+        let n = v.get("findings").and_then(Value::as_array).map_or(0, Vec::len);
+        if let Some(o) = v.as_object_mut() {
+            o.insert("count".into(), json!(n));
+            if usize::try_from(limit).is_ok_and(|l| l == n) {
+                o.insert("next_offset".into(), json!(offset + limit));
+            }
+        }
+        Ok(v)
+    }
+
+    fn tool_target(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let want = a.text("target");
+        if want.is_empty() {
+            return Err("target est requis".into());
+        }
+        let sum = self.read(a.server, &["api", "v1", "summary"], &[])?;
+        let targets = sum.get("targets").and_then(Value::as_array).cloned().unwrap_or_default();
+        let lw = want.to_lowercase();
+        let field = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).unwrap_or("").to_lowercase();
+        let coolify = |t: &Value| t.pointer("/coolify/name").and_then(Value::as_str).unwrap_or("").to_lowercase();
+        let found = targets
+            .iter()
+            .find(|t| field(t, "id") == lw)
+            .or_else(|| targets.iter().find(|t| field(t, "name") == lw || coolify(t) == lw))
+            .or_else(|| targets.iter().find(|t| field(t, "name").contains(&lw) || coolify(t).contains(&lw)))
+            .cloned()
+            .ok_or_else(|| format!("cible inconnue : {want:?} (voir targets dans argonis_summary)"))?;
+        let id = found.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+        let q = [("target", id.clone()), ("relevance", "all".into()), ("limit", "2000".into())];
+        let fs = self.read(a.server, &["api", "v1", "findings"], &q)?;
+        let all = fs.get("findings").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut out = target_digest(&all);
+        if let Some(o) = out.as_object_mut() {
+            o.insert("server".into(), sum.get("server").cloned().unwrap_or(Value::Null));
+            o.insert("target".into(), found);
+            o.insert(
+                "more".into(),
+                json!(format!("constats complets : argonis_findings avec target={id:?} (relevance=all pour le bruit)")),
+            );
+        }
+        Ok(out)
+    }
+
+    fn tool_vuln(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let id = a.text("id");
+        if id.is_empty() {
+            return Err("id est requis".into());
+        }
+        self.read(a.server, &["api", "v1", "vulns", &id], &[])
+    }
+
+    fn tool_remediation(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let (t, v) = (a.text("target"), a.text("vuln"));
+        if t.is_empty() || v.is_empty() {
+            return Err("target et vuln sont requis".into());
+        }
+        self.read(a.server, &["api", "v1", "remediation"], &[("target", t), ("vuln", v)])
+    }
+
+    fn tool_announcements(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let mut q = vec![("limit", a.int("limit").unwrap_or(20).clamp(1, 200).to_string())];
+        if a.flag("matched") != Some(false) {
+            q.push(("matched", "1".into()));
+        }
+        self.read(a.server, &["api", "v1", "announcements"], &q)
+    }
+
+    fn tool_settings(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let mut v = self.read(a.server, &["api", "v1", "settings"], &[])?;
+        brief_settings(&mut v);
+        Ok(v)
+    }
+
+    fn tool_open_pr(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let (action, repo, file) = (a.text("action"), a.text("repo"), a.text("file"));
+        if action.is_empty() || repo.is_empty() || file.is_empty() {
+            return Err("action, repo et file sont requis (voir declared[] dans argonis_actions)".into());
+        }
+        let (polls, wait) = (self.open_pr_polls, self.open_pr_wait);
+        let p = self.pick(a.server)?;
+        let (label, c) = self.conn(a.server)?;
+        let accepted = match c
+            .post_json(&["api", "v1", "actions", "open-pr"], &json!({"action": action, "repo": repo, "file": file}))
+        {
+            Ok(v) => v,
+            Err(e @ Error::Api { status: 404 | 405, .. }) if e.api_code() != Some(&ApiCode::NotFound) => {
+                return Err(format!(
+                    "{} : ce serveur Argonis ne sait pas encore ouvrir de PR ; mettez-le à jour.",
+                    explain(&p, &e)
+                ));
+            }
+            Err(e) => return Err(explain(&p, &e)),
+        };
+        let name = accepted.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+        // Le collecteur prend la demande sous ~10 s : on attend un peu le résultat.
+        let mut result = json!({"state": "pending"});
+        for i in 0..polls {
+            if i > 0 {
+                std::thread::sleep(wait);
+            }
+            match c.get_json(
+                &["api", "v1", "actions", "open-pr"],
+                &[("repo", repo.clone()), ("file", file.clone()), ("name", name.clone())],
+            ) {
+                Ok(v) => {
+                    let done = v.get("state").and_then(Value::as_str) != Some("pending");
+                    result = v;
+                    if done {
+                        break;
+                    }
+                }
+                Err(e) => return Err(explain(&p, &e)),
+            }
+        }
+        Ok(json!({"server": label, "requested": accepted, "result": result}))
+    }
+
+    fn tool_settings_update(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let set = a.map.get("set").and_then(Value::as_object).cloned().unwrap_or_default();
+        let clear: Vec<Value> = a.map.get("clear").and_then(Value::as_array).cloned().unwrap_or_default();
+        let test = a.flag("test_connector") == Some(true);
+        if set.is_empty() && clear.is_empty() && !test {
+            return Err("set, clear ou test_connector est requis".into());
+        }
+        if let Some((k, _)) = set.iter().find(|(_, v)| !v.is_string()) {
+            return Err(format!("{k} : la valeur doit être du texte (une ligne par élément pour une liste)"));
+        }
+        if clear.iter().any(|k| !k.is_string()) {
+            return Err("clear : une liste de clés (texte)".into());
+        }
+        let p = self.pick(a.server)?;
+        let (label, c) = self.conn(a.server)?;
+        let mut out = json!({"server": label});
+        if !set.is_empty() || !clear.is_empty() {
+            match c.patch_json(&["api", "v1", "settings"], &json!({"set": set, "clear": clear})) {
+                Ok(mut v) => {
+                    brief_settings(&mut v);
+                    put(&mut out, "settings", v);
+                }
+                Err(e @ Error::Api { status: 404 | 405, .. }) => {
+                    return Err(format!(
+                        "{} : ce serveur Argonis ne sait pas encore modifier ses réglages ; mettez-le à jour.",
+                        explain(&p, &e)
+                    ));
+                }
+                Err(e) => return Err(explain(&p, &e)),
+            }
+        }
+        if test {
+            match c.post_json(&["api", "v1", "settings", "test-connector"], &json!({})) {
+                Ok(v) => put(&mut out, "connector_test_requested", v),
+                Err(e @ Error::Api { status: 404 | 405, .. }) => {
+                    return Err(format!(
+                        "{} : ce serveur n'a pas le test du connecteur de dépôts (v0.6.0 au moins) ; mettez-le à jour.",
+                        explain(&p, &e)
+                    ));
+                }
+                Err(e) => return Err(explain(&p, &e)),
+            }
+        }
+        Ok(out)
+    }
+
+    fn tool_triage(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let (target, vuln, st) = (a.text("target"), a.text("vuln"), a.text("status"));
+        if target.is_empty() || vuln.is_empty() || st.is_empty() {
+            return Err("target, vuln et status sont requis".into());
+        }
+        let mut until = a.text("until");
+        if until.is_empty()
+            && let Some(days) = a.int("days")
+        {
+            let at = std::time::SystemTime::now()
+                + std::time::Duration::from_secs(days.clamp(1, 3650).unsigned_abs() * 86_400);
+            until = argonis_client::model::rfc3339(at);
+        }
+        let body = json!({"target_id": target, "vuln_id": vuln, "status": st, "note": a.text("note"), "until": until});
+        let p = self.pick(a.server)?;
+        let (label, c) = self.conn(a.server)?;
+        match c.post_json(&["api", "v1", "triage"], &body) {
+            Ok(mut out) => {
+                if let Some(o) = out.as_object_mut() {
+                    o.insert("server".into(), Value::String(label));
+                }
+                Ok(out)
+            }
+            Err(e @ Error::Api { status: 404 | 405, .. }) if !e.to_string().contains("inconnu") => Err(format!(
+                "{} : ce serveur Argonis ne connaît pas encore les décisions depuis l'appareil ; mettez-le à jour (Réglages → Mises à jour du serveur).",
+                explain(&p, &e)
+            )),
+            Err(e) => Err(explain(&p, &e)),
+        }
+    }
+
+    fn tool_intrusion(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let mut q: Vec<(&str, String)> = Vec::new();
+        if !a.text("node").is_empty() {
+            q.push(("node", a.text("node")));
+        }
+        if a.flag("closed") == Some(true) {
+            q.push(("closed", "1".into()));
+        }
+        let min = if a.text("min_severity").is_empty() { 4 } else { severity_rank(&a.text("min_severity")) };
+        let mut v = self.read(a.server, &["api", "v1", "intrusion"], &q).map_err(|e| {
+            if e.contains("404") {
+                format!("{e} : ce serveur Argonis n'a pas encore les contrôles d'intrusion ; mettez-le à jour")
+            } else {
+                e
+            }
+        })?;
+        mark_unverified(&mut v);
+        if let Some(a) = v.get_mut("signals").and_then(Value::as_array_mut) {
+            let rank = |g: &Value| severity_rank(g.get("severity").and_then(Value::as_str).unwrap_or(""));
+            a.retain(|g| rank(g) <= min);
+            a.sort_by_key(rank);
+        }
+        Ok(v)
+    }
+
+    fn tool_intrusion_triage(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let (st, note) = (a.text("status"), a.text("note"));
+        let Some(id) = a.int("id").filter(|i| *i > 0) else {
+            return Err("id est requis (voir argonis_intrusion)".into());
+        };
+        if !["open", "in_progress", "accepted", "false_positive"].contains(&st.as_str()) {
+            return Err("status : open, in_progress, accepted ou false_positive".into());
+        }
+        if matches!(st.as_str(), "accepted" | "false_positive") && note.is_empty() {
+            return Err("accepted et false_positive exigent une note qui justifie la décision".into());
+        }
+        let p = self.pick(a.server)?;
+        let (label, c) = self.conn(a.server)?;
+        match c.intrusion_triage(id, &st, &note) {
+            Ok(mut out) => {
+                if let Some(o) = out.as_object_mut() {
+                    o.insert("server".into(), Value::String(label));
+                }
+                Ok(out)
+            }
+            Err(e @ Error::Api { status: 404 | 405, .. }) => Err(format!(
+                "{} : ce serveur Argonis n'a pas encore les contrôles d'intrusion ; mettez-le à jour.",
+                explain(&p, &e)
+            )),
+            Err(e) => Err(explain(&p, &e)),
+        }
+    }
+
+    fn tool_intrusion_validate(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let (node, digest) = (a.text("node"), a.text("digest"));
+        if node.is_empty() || digest.is_empty() {
+            return Err(
+                "node et digest sont requis : le pending_digest de la liste relue (voir argonis_intrusion)".into()
+            );
+        }
+        let p = self.pick(a.server)?;
+        let (label, c) = self.conn(a.server)?;
+        match c.intrusion_validate(&node, &digest) {
+            Ok(mut out) => {
+                if let Some(o) = out.as_object_mut() {
+                    o.insert("server".into(), Value::String(label));
+                }
+                Ok(out)
+            }
+            Err(e @ Error::Api { status: 409, .. }) => Err(format!(
+                "{} : la référence a changé depuis la liste relue ; rappelez argonis_intrusion, montrez la nouvelle liste à l'utilisateur et redemandez son accord.",
+                explain(&p, &e)
+            )),
+            Err(e @ Error::Api { status: 404 | 405, .. }) => Err(format!(
+                "{} : ce serveur Argonis n'a pas encore les contrôles d'intrusion ; mettez-le à jour.",
+                explain(&p, &e)
+            )),
+            Err(e) => Err(explain(&p, &e)),
         }
     }
 
@@ -836,8 +884,8 @@ const BRIEF: [&str; 13] = [
 fn target_digest(all: &[Value]) -> Value {
     let str_of = |f: &Value, k: &str| f.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
     let prio = |f: &Value| f.get("priority").and_then(Value::as_i64).unwrap_or(0);
-    let mut by_relevance: std::collections::BTreeMap<String, u64> = Default::default();
-    let mut by_severity: std::collections::BTreeMap<String, u64> = Default::default();
+    let mut by_relevance: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    let mut by_severity: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
     // paquet@version → (constats pertinents, priorité max, version corrigée, kev)
     let mut packages: HashMap<String, (u64, i64, String, bool)> = HashMap::new();
     for f in all {
@@ -915,7 +963,7 @@ pub fn serve(hub: &mut Hub, input: impl BufRead, mut output: impl Write) -> std:
                 (!out.is_empty()).then_some(Value::Array(out))
             }
             Ok(msg) => handle(hub, &msg),
-            Err(e) => Some(error(Value::Null, -32700, &format!("JSON illisible : {e}"))),
+            Err(e) => Some(error(&Value::Null, -32700, &format!("JSON illisible : {e}"))),
         };
         if let Some(r) = reply {
             serde_json::to_writer(&mut output, &r)?;
@@ -926,7 +974,14 @@ pub fn serve(hub: &mut Hub, input: impl BufRead, mut output: impl Write) -> std:
     Ok(())
 }
 
-fn error(id: Value, code: i64, message: &str) -> Value {
+/// Ajoute `k` à un objet JSON
+fn put(out: &mut Value, k: &str, v: Value) {
+    if let Some(o) = out.as_object_mut() {
+        o.insert(k.to_owned(), v);
+    }
+}
+
+fn error(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
@@ -952,7 +1007,7 @@ fn handle(hub: &mut Hub, msg: &Value) -> Option<Value> {
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             if !tools().iter().any(|t| t.name == name) {
-                return Some(error(id, -32602, &format!("outil inconnu : {name}")));
+                return Some(error(&id, -32602, &format!("outil inconnu : {name}")));
             }
             let args = params.get("arguments").and_then(Value::as_object).cloned().unwrap_or_default();
             match hub.call(name, &args) {
@@ -967,7 +1022,7 @@ fn handle(hub: &mut Hub, msg: &Value) -> Option<Value> {
         "resources/list" => ok(json!({"resources": []})),
         "resources/templates/list" => ok(json!({"resourceTemplates": []})),
         "prompts/list" => ok(json!({"prompts": []})),
-        _ => Some(error(id, -32601, &format!("méthode inconnue : {method}"))),
+        _ => Some(error(&id, -32601, &format!("méthode inconnue : {method}"))),
     }
 }
 
@@ -997,13 +1052,13 @@ pub fn run(store: ProfileStore, demo: bool) -> i32 {
 }
 
 fn demo_store() -> Result<(argonis_client::mock::MockServer, ProfileStore), String> {
+    // Un fichier par appel : plusieurs démonstrations peuvent tourner ensemble (tests)
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let srv = argonis_client::mock::MockServer::start("Démo Argonis").map_err(|e| e.to_string())?;
     srv.set_auto_approve(true);
     let now = argonis_client::model::rfc3339(std::time::SystemTime::now());
     let p = argonis_client::Client::pair(&srv.pairing_link().map_err(|e| e.to_string())?, "démo MCP", &now)
         .map_err(|e| e.to_string())?;
-    // Un fichier par appel : plusieurs démonstrations peuvent tourner ensemble (tests)
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let file = format!("argonis-mcp-demo-{}-{n}.json", std::process::id());
     let store = ProfileStore::new(std::env::temp_dir().join(file));
@@ -1018,7 +1073,7 @@ mod tests {
     fn session(lines: &[Value]) -> Vec<Value> {
         let (srv, store) = demo_store().unwrap();
         let mut hub = Hub::new(store);
-        let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let input: String = lines.iter().map(|l| l.to_string() + "\n").collect();
         let mut out = Vec::new();
         serve(&mut hub, input.as_bytes(), &mut out).unwrap();
         drop(srv);
@@ -1026,7 +1081,9 @@ mod tests {
     }
 
     fn call(id: u32, name: &str, args: Value) -> Value {
-        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}})
+        let mut msg = json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name}});
+        msg["params"]["arguments"] = args;
+        msg
     }
 
     fn result(r: &Value) -> &Value {
@@ -1139,10 +1196,10 @@ mod tests {
         let t = result(&out[3]);
         assert_eq!(t["target"]["coolify"]["name"], "Blog");
         assert!(t["findings_total"].as_u64().unwrap() >= 1);
-        assert!(!t["top_findings"].as_array().unwrap().is_empty());
+        assert_ne!(t["top_findings"].as_array().unwrap().len(), 0);
         assert!(t["top_findings"][0].get("cves").is_none(), "survol compact");
         assert_eq!(result(&out[4])["id"], "DEMO-2026-0001");
-        assert!(!result(&out[5])["announcements"].as_array().unwrap().is_empty());
+        assert_ne!(result(&out[5])["announcements"].as_array().unwrap().len(), 0);
         for f in result(&out[6])["findings"].as_array().unwrap() {
             assert_eq!(f["severity"], "CRITICAL");
         }

@@ -20,13 +20,13 @@ check() {
 	if [ "$2" -gt "$3" ]; then verdict="ÉCHEC"; failed=1; fi
 	printf '%-36s %7s  budget %7s  %s\n' "$1" "$2" "$3" "$verdict"
 }
-crates() { cargo tree --locked -e normal --prefix none -p argonis-desktop "$@" | sed 's/ (.*//' | sort -u; }
+crates() { cargo tree --locked --color never -e normal --prefix none -p argonis-desktop "$@" | sed 's/ (.*//' | sort -u; }
 
 all=$(crates --target all)
 for c in $FORBIDDEN; do
 	if grep -q "^$c v" <<<"$all"; then
 		echo "ÉCHEC : $c est compilée ; chemin :" >&2
-		cargo tree --locked -e normal --target all -i "$c" >&2 || true
+		cargo tree --locked --color never -e normal --target all -i "$c" >&2 || true
 		failed=1
 	fi
 done

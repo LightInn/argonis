@@ -49,99 +49,34 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             block - 1
         };
         w::enter_block(ui, next(), |ui| {
-            let sub = format!("{}  ·  mis à jour {}", profile.url, time::ago(&s.generated_at));
-            w::page_header(ui, "Vue d'ensemble", profile.label(), &sub, |ui| {
-                if w::button_ex(ui, Some(Icon::Refresh), "Actualiser", ButtonKind::Secondary, !busy).clicked() {
-                    refresh = true;
-                }
-            });
-            if let Some(e) = &error {
-                retry = w::error_banner(ui, e, Some("Réessayer"));
-                ui.add_space(theme::S2);
-            }
-            // Une machine muette : son inventaire vieillit, c'est la seule chose à dire sur les machines
-            for n in s.nodes.iter().filter(|n| n.silent && !n.revoked) {
-                w::card_with(ui, theme::PANEL, theme::BORDER, theme::S3, |ui| {
-                    ui.horizontal(|ui| {
-                        w::dot(ui, theme::WARNING);
-                        ui.label(theme::T_SM.rich(
-                            format!(
-                                "La machine {} n'a rien envoyé depuis {} : son inventaire n'est plus à jour.",
-                                n.name,
-                                time::ago(&n.last_seen)
-                            ),
-                            theme::SUB2,
-                        ));
-                    });
-                });
-                ui.add_space(theme::S2);
-            }
+            (refresh, retry) = header(ui, &profile, &s, busy, error.as_deref());
         });
-
+        let mut keep = |g: Option<Go>| {
+            if g.is_some() {
+                go = g;
+            }
+        };
         if unsupported {
-            w::enter_block(ui, next(), |ui| {
-                if let Some(g) = old_server(ui, &s) {
-                    go = Some(g);
-                }
-            });
+            w::enter_block(ui, next(), |ui| keep(old_server(ui, &s)));
         } else if let Some(plan) = &plan {
             if show_band {
                 w::enter_block(ui, next(), |ui| band(ui, &s));
             }
             // La carte des cibles redit le plan : le mode sobre n'en garde que la phrase
-            w::enter_block(ui, next(), |ui| {
-                let g = if sober { plan_text(ui, plan) } else { atlas_card(ui, &s, plan) };
-                if g.is_some() {
-                    go = g;
-                }
-            });
+            w::enter_block(ui, next(), |ui| keep(if sober { plan_text(ui, plan) } else { atlas_card(ui, &s, plan) }));
             let (now, rest): (Vec<&Action>, Vec<&Action>) = plan.actions.iter().partition(|a| a.urgent);
             if !now.is_empty() {
-                w::enter_block(ui, next(), |ui| {
-                    ui.add_space(theme::S5);
-                    let note = format!("{} {}", now.len(), plural(now.len(), "action urgente", "actions urgentes"));
-                    w::section_title(ui, "Maintenant", &note);
-                    ui.add_space(theme::S2);
-                    for (i, a) in now.iter().enumerate() {
-                        if let Some(g) = action_card(ui, ("now", i), a) {
-                            go = Some(g);
-                        }
-                        ui.add_space(theme::GAP);
-                    }
-                });
+                let note = format!("{} {}", now.len(), plural(now.len(), "action urgente", "actions urgentes"));
+                w::enter_block(ui, next(), |ui| keep(section(ui, ("Maintenant", &note, theme::S5), "now", &now)));
             }
             for (gi, (project, acts)) in group(&rest).into_iter().enumerate() {
-                w::enter_block(ui, next(), |ui| {
-                    ui.add_space(theme::S4);
-                    let fixes: u32 = acts.iter().map(|a| a.fixes).sum();
-                    let note = format!(
-                        "{} {}  ·  {} {}",
-                        acts.len(),
-                        plural(acts.len(), "action", "actions"),
-                        fixes,
-                        plural(fixes as usize, "faille corrigée", "failles corrigées")
-                    );
-                    w::section_title(ui, &project, &note);
-                    ui.add_space(theme::S2);
-                    for (i, a) in acts.iter().enumerate() {
-                        if let Some(g) = action_card(ui, (gi, i), a) {
-                            go = Some(g);
-                        }
-                        ui.add_space(theme::GAP);
-                    }
-                });
+                let note = project_note(&acts);
+                w::enter_block(ui, next(), |ui| keep(section(ui, (&project, &note, theme::S4), gi, &acts)));
             }
-            w::enter_block(ui, next(), |ui| {
-                ui.add_space(theme::S4);
-                if let Some(g) = foot(ui, &s) {
-                    go = Some(g);
-                }
-            });
+            w::enter_block(ui, next(), |ui| keep(foot(ui, &s)));
         } else {
             w::enter_block(ui, next(), |ui| {
-                w::card(ui, |ui| {
-                    ui.label(theme::T_SM.rich("Calcul du plan d'action…", theme::SUB));
-                });
+                w::card(ui, |ui| ui.label(theme::T_SM.rich("Calcul du plan d'action…", theme::SUB)))
             });
         }
     });
@@ -150,18 +85,91 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.refresh(&id);
     }
     if retry {
-        let v = app.view(&id);
-        v.error = None;
+        app.view(&id).error = None;
         app.connect(&id);
     }
-    match go {
-        Some(Go::Findings(f)) => app.show_findings(&id, f),
-        Some(Go::Vuln(vid)) => {
-            app.show_findings(&id, FindingFilter { query: vid.clone(), ..Default::default() });
-            app.open_vuln(&id, &vid);
-        }
-        None => {}
+    if let Some(go) = go {
+        follow(app, &id, go);
     }
+}
+
+fn follow(app: &mut App, id: &str, go: Go) {
+    match go {
+        Go::Findings(f) => app.show_findings(id, f),
+        Go::Vuln(vid) => {
+            app.show_findings(id, FindingFilter { query: vid.clone(), ..Default::default() });
+            app.open_vuln(id, &vid);
+        }
+    }
+}
+
+/// Le titre, l'erreur éventuelle et les machines muettes. Rend (actualiser, réessayer).
+fn header(
+    ui: &mut egui::Ui,
+    profile: &argonis_client::Profile,
+    s: &Summary,
+    busy: bool,
+    error: Option<&str>,
+) -> (bool, bool) {
+    let (mut refresh, mut retry) = (false, false);
+    let sub = format!("{}  ·  mis à jour {}", profile.url, time::ago(&s.generated_at));
+    w::page_header(ui, "Vue d'ensemble", profile.label(), &sub, |ui| {
+        if w::button_ex(ui, Some(Icon::Refresh), "Actualiser", ButtonKind::Secondary, !busy).clicked() {
+            refresh = true;
+        }
+    });
+    if let Some(e) = error {
+        retry = w::error_banner(ui, e, Some("Réessayer"));
+        ui.add_space(theme::S2);
+    }
+    // Une machine muette : son inventaire vieillit, c'est la seule chose à dire sur les machines
+    for n in s.nodes.iter().filter(|n| n.silent && !n.revoked) {
+        let text = format!(
+            "La machine {} n'a rien envoyé depuis {} : son inventaire n'est plus à jour.",
+            n.name,
+            time::ago(&n.last_seen)
+        );
+        w::card_with(ui, theme::PANEL, theme::BORDER, theme::S3, |ui| {
+            ui.horizontal(|ui| {
+                w::dot(ui, theme::WARNING);
+                ui.label(theme::T_SM.rich(text, theme::SUB2));
+            });
+        });
+        ui.add_space(theme::S2);
+    }
+    (refresh, retry)
+}
+
+/// Une section d'actions : son titre `(titre, note, espace au-dessus)`, puis une carte par action
+fn section(
+    ui: &mut egui::Ui,
+    (title, note, above): (&str, &str, f32),
+    key: impl std::hash::Hash + std::fmt::Debug + Copy,
+    acts: &[&Action],
+) -> Option<Go> {
+    ui.add_space(above);
+    w::section_title(ui, title, note);
+    ui.add_space(theme::S2);
+    let mut go = None;
+    for (i, a) in acts.iter().enumerate() {
+        if let Some(g) = action_card(ui, (key, i), a) {
+            go = Some(g);
+        }
+        ui.add_space(theme::GAP);
+    }
+    go
+}
+
+/// « 3 actions  ·  12 failles corrigées »
+fn project_note(acts: &[&Action]) -> String {
+    let fixes: u32 = acts.iter().map(|a| a.fixes).sum();
+    format!(
+        "{} {}  ·  {} {}",
+        acts.len(),
+        plural(acts.len(), "action", "actions"),
+        fixes,
+        plural(fixes as usize, "faille corrigée", "failles corrigées")
+    )
 }
 
 const fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
@@ -253,24 +261,21 @@ fn atlas_card(ui: &mut egui::Ui, s: &Summary, plan: &Plan) -> Option<Go> {
             *e = (*e).max(State::of(a));
         }
     }
-    let mut names: Vec<String> = Vec::new();
-    let mut by: Vec<Vec<&Target>> = Vec::new();
+    // Les cibles par île, dans l'ordre où les îles apparaissent
+    let mut by: Vec<(String, Vec<&Target>)> = Vec::new();
     for t in &s.targets {
         let n = island_of(t);
-        if let Some(i) = names.iter().position(|x| *x == n) {
-            by[i].push(t);
-        } else {
-            names.push(n);
-            by.push(vec![t]);
+        match by.iter_mut().find(|(x, _)| *x == n) {
+            Some((_, ts)) => ts.push(t),
+            None => by.push((n, vec![t])),
         }
     }
     let st = |t: &Target| state.get(t.id.as_str()).copied().unwrap_or(State::Nothing);
-    for ts in &mut by {
+    for (_, ts) in &mut by {
         ts.sort_by_key(|t| (std::cmp::Reverse(st(t)), t.display_name().to_owned()));
     }
-    let islands: Vec<atlas::Island> = names
+    let islands: Vec<atlas::Island> = by
         .iter()
-        .zip(&by)
         .map(|(n, ts)| atlas::Island {
             title: n.clone(),
             tiles: ts
@@ -292,7 +297,10 @@ fn atlas_card(ui: &mut egui::Ui, s: &Summary, plan: &Plan) -> Option<Go> {
                 if !islands.is_empty()
                     && let Some((i, t)) = atlas::island_map(ui, &islands, None)
                 {
-                    go_map = Some(Go::Findings(FindingFilter { target: by[i][t].id.clone(), ..Default::default() }));
+                    go_map = by
+                        .get(i)
+                        .and_then(|(_, ts)| ts.get(t))
+                        .map(|t| Go::Findings(FindingFilter { target: t.id.clone(), ..Default::default() }));
                 }
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::S4;
@@ -336,19 +344,12 @@ fn plan_text(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
         }
         if plan.waiting > 0 {
             ui.add_space(theme::S2);
-            let mut t = format!(
-                "{} {} un correctif de l'éditeur",
+            let t = format!(
+                "{} {} un correctif de l'éditeur{} : rien à faire pour l'instant, Argonis vous préviendra quand il sortira.",
                 plan.waiting,
-                plural(plan.waiting as usize, "autre attend", "autres attendent")
+                plural(plan.waiting as usize, "autre attend", "autres attendent"),
+                exploited_note(plan.waiting_exploited)
             );
-            if plan.waiting_exploited > 0 {
-                t += &format!(
-                    ", dont {} {} en vrai",
-                    plan.waiting_exploited,
-                    plural(plan.waiting_exploited as usize, "exploitée", "exploitées")
-                );
-            }
-            t += " : rien à faire pour l'instant, Argonis vous préviendra quand il sortira.";
             ui.label(theme::T_SM.rich(t, theme::SUB));
             let r = ui.link(theme::T_SM.rich("Les voir", theme::PRIMARY));
             if r.clicked() {
@@ -357,6 +358,14 @@ fn plan_text(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
         }
     });
     go
+}
+
+/// « , dont N exploitées en vrai », ou rien
+fn exploited_note(n: u32) -> String {
+    if n == 0 {
+        return String::new();
+    }
+    format!(", dont {n} {} en vrai", plural(n as usize, "exploitée", "exploitées"))
 }
 
 /// Les actions non urgentes, par projet (dans l'ordre du plan)
@@ -379,109 +388,25 @@ fn action_card(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + 
     let r = ui.scope(|ui| {
         w::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = theme::S1;
-            ui.horizontal(|ui| {
-                ui.label(theme::F_MD.rich(&a.title, theme::TEXT));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if w::button_ex(ui, Some(Icon::ChevronRight), "Ses failles", ButtonKind::Secondary, true).clicked()
-                        && let Some(t) = a.targets.first()
-                    {
-                        go = Some(Go::Findings(FindingFilter { target: t.id.clone(), ..Default::default() }));
-                    }
-                });
-            });
-            // Où : les cibles, sauf quand le titre le dit déjà
-            let where_: Vec<&str> = a.targets.iter().map(|t| t.name.as_str()).collect();
-            if !(where_.len() == 1 && a.title.contains(where_[0])) {
-                ui.label(theme::T_SM.rich(where_.join(", "), theme::SUB));
-            }
+            go = action_head(ui, a);
             ui.add_space(theme::S3);
-
-            // Le gain : combien de failles disparaissent, et ce qui reste ensuite
-            let mut gain = format!(
-                "{}{} {}",
-                if a.up_to { "jusqu'à " } else { "" },
-                a.fixes,
-                plural(a.fixes as usize, "faille corrigée", "failles corrigées")
-            );
-            if a.exploited > 0 {
-                gain += &format!(
-                    ", dont {} {} en vrai",
-                    a.exploited,
-                    plural(a.exploited as usize, "exploitée", "exploitées")
-                );
-            }
-            ui.horizontal_wrapped(|ui| {
-                ui.label(theme::T_BASE.rich(gain, if a.exploited > 0 { theme::ROSE } else { theme::TEXT }));
-                ui.label(theme::T_SM.rich(
-                    format!(
-                        "·  {} → {} sur {}",
-                        a.before,
-                        a.after,
-                        plural(a.targets.len(), "cette cible", "ces cibles")
-                    ),
-                    theme::SUB,
-                ));
-            });
-            ui.add_space(theme::S1);
-            // La jauge : la part des failles de ces cibles que le geste fait disparaître
-            ui.scope(|ui| {
-                ui.set_max_width(ui.available_width().min(360.0));
-                let part = atlas::Part { label: String::new(), value: num::f32_of_u32(a.fixes), fill: accent };
-                atlas::stack(ui, &[part], num::f32_of_u32(a.before.max(a.fixes)), 6.0);
-            });
+            gain(ui, a, accent);
             if !a.steps.is_empty() {
-                ui.scope(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.spacing_mut().interact_size.y = 20.0;
-                    for (i, step) in a.steps.iter().enumerate() {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = theme::S2;
-                            ui.label(theme::T_MONO_XS.rich(format!("{}.", i + 1), theme::SUB));
-                            ui.label(theme::T_SM.rich(step, theme::SUB2));
-                        });
-                    }
-                });
+                steps(ui, &a.steps);
             }
             if !a.command.is_empty() {
                 ui.add_space(theme::S2);
-                w::inset_box(ui, egui::Margin::symmetric(12, 10), theme::R_SM, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Label::new(theme::T_MONO.rich(&a.command, theme::TEXT)).wrap());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if w::button_ex(ui, None, "Copier", ButtonKind::Secondary, true).clicked() {
-                                ui.ctx().copy_text(a.command.clone());
-                            }
-                        });
-                    });
-                });
+                command_box(ui, &a.command);
             }
             if !a.links.is_empty() {
                 ui.add_space(theme::S2);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = theme::S4;
-                    for l in &a.links {
-                        ui.hyperlink_to(theme::T_SM.rich(format!("{} ↗", l.label), theme::PRIMARY), &l.url);
-                    }
-                });
+                links(ui, a);
             }
             if !a.vulns.is_empty() {
                 ui.add_space(theme::S1);
-                egui::CollapsingHeader::new(theme::T_XS.rich("Voir les failles", theme::SUB))
-                    .id_salt(("act_vulns", key))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            for v in &a.vulns {
-                                if ui.link(theme::T_MONO_XS.rich(v, theme::SUB2)).clicked() {
-                                    go = Some(Go::Vuln(v.clone()));
-                                }
-                            }
-                            let more = a.fixes as usize - a.vulns.len().min(a.fixes as usize);
-                            if more > 0 {
-                                ui.label(theme::T_XS.rich(format!("et {more} autres"), theme::SUB));
-                            }
-                        });
-                    });
+                if let Some(g) = vulns(ui, key, a) {
+                    go = Some(g);
+                }
             }
         });
     });
@@ -494,8 +419,118 @@ fn action_card(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + 
     go
 }
 
+/// Le titre de l'action, le bouton vers ses failles, et où elle s'applique
+fn action_head(ui: &mut egui::Ui, a: &Action) -> Option<Go> {
+    let mut go = None;
+    ui.horizontal(|ui| {
+        ui.label(theme::F_MD.rich(&a.title, theme::TEXT));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if w::button_ex(ui, Some(Icon::ChevronRight), "Ses failles", ButtonKind::Secondary, true).clicked()
+                && let Some(t) = a.targets.first()
+            {
+                go = Some(Go::Findings(FindingFilter { target: t.id.clone(), ..Default::default() }));
+            }
+        });
+    });
+    // Où : les cibles, sauf quand le titre le dit déjà
+    let where_: Vec<&str> = a.targets.iter().map(|t| t.name.as_str()).collect();
+    let said = matches!(where_.as_slice(), [only] if a.title.contains(only));
+    if !said {
+        ui.label(theme::T_SM.rich(where_.join(", "), theme::SUB));
+    }
+    go
+}
+
+/// Le gain : combien de failles disparaissent, ce qui reste ensuite, et la jauge
+fn gain(ui: &mut egui::Ui, a: &Action, accent: Color32) {
+    let text = format!(
+        "{}{} {}{}",
+        if a.up_to { "jusqu'à " } else { "" },
+        a.fixes,
+        plural(a.fixes as usize, "faille corrigée", "failles corrigées"),
+        exploited_note(a.exploited)
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.label(theme::T_BASE.rich(text, if a.exploited > 0 { theme::ROSE } else { theme::TEXT }));
+        ui.label(theme::T_SM.rich(
+            format!("·  {} → {} sur {}", a.before, a.after, plural(a.targets.len(), "cette cible", "ces cibles")),
+            theme::SUB,
+        ));
+    });
+    ui.add_space(theme::S1);
+    // La jauge : la part des failles de ces cibles que le geste fait disparaître
+    ui.scope(|ui| {
+        ui.set_max_width(ui.available_width().min(360.0));
+        let part = atlas::Part { label: String::new(), value: num::f32_of_u32(a.fixes), fill: accent };
+        atlas::stack(ui, &[part], num::f32_of_u32(a.before.max(a.fixes)), 6.0);
+    });
+}
+
+/// Les liens de l'action (avis, notes de version)
+fn links(ui: &mut egui::Ui, a: &Action) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::S4;
+        for l in &a.links {
+            ui.hyperlink_to(theme::T_SM.rich(format!("{} ↗", l.label), theme::PRIMARY), &l.url);
+        }
+    });
+}
+
+/// Les étapes, numérotées
+fn steps(ui: &mut egui::Ui, steps: &[String]) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().interact_size.y = 20.0;
+        for (i, step) in steps.iter().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::S2;
+                ui.label(theme::T_MONO_XS.rich(format!("{}.", i + 1), theme::SUB));
+                ui.label(theme::T_SM.rich(step, theme::SUB2));
+            });
+        }
+    });
+}
+
+/// La commande, avec un bouton qui la copie
+fn command_box(ui: &mut egui::Ui, command: &str) {
+    w::inset_box(ui, egui::Margin::symmetric(12, 10), theme::R_SM, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.add(egui::Label::new(theme::T_MONO.rich(command, theme::TEXT)).wrap());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if w::button_ex(ui, None, "Copier", ButtonKind::Secondary, true).clicked() {
+                    ui.ctx().copy_text(command.to_owned());
+                }
+            });
+        });
+    });
+}
+
+/// Les failles que corrige l'action, repliées ; un clic en ouvre une
+fn vulns(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, a: &Action) -> Option<Go> {
+    let mut go = None;
+    egui::CollapsingHeader::new(theme::T_XS.rich("Voir les failles", theme::SUB)).id_salt(("act_vulns", key)).show(
+        ui,
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for v in &a.vulns {
+                    if ui.link(theme::T_MONO_XS.rich(v, theme::SUB2)).clicked() {
+                        go = Some(Go::Vuln(v.clone()));
+                    }
+                }
+                let more = a.fixes as usize - a.vulns.len().min(a.fixes as usize);
+                if more > 0 {
+                    ui.label(theme::T_XS.rich(format!("et {more} autres"), theme::SUB));
+                }
+            });
+        },
+    );
+    go
+}
+
 /// Le pied : d'où viennent les chiffres, et où est le reste.
 fn foot(ui: &mut egui::Ui, s: &Summary) -> Option<Go> {
+    ui.add_space(theme::S4);
     let mut go = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;

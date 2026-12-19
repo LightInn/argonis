@@ -31,11 +31,16 @@ func TestActions(t *testing.T) {
 		{ID: "vps1/container:app", Kind: "container", Name: "app", Image: "ghcr.io/moi/app:1", Source: "image:app", CoolifyGit: "moi/app", Project: "app"},
 	}, ""))
 	for _, v := range []Vuln{
-		{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}, {ID: "DEBIAN-2", Severity: "MEDIUM", Score: 5},
-		{ID: "DEBIAN-3", Severity: "LOW", Score: 3}, {ID: "DEBIAN-Z", Severity: "HIGH", Score: 7.1},
-		{ID: "GHSA-express-1", Severity: "HIGH", Score: 7.5}, {ID: "GHSA-express-2", Severity: "MEDIUM", Score: 5.3},
-		{ID: "GHSA-qs", Severity: "HIGH", Score: 7.5}, {ID: "GHSA-semver", Severity: "MEDIUM", Score: 5.3},
-		{ID: "GHSA-bundled", Severity: "LOW", Score: 3.1}, {ID: "USN-sudo", Severity: "HIGH", Score: 7.8},
+		{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5},
+		{ID: "DEBIAN-2", Severity: "MEDIUM", Score: 5},
+		{ID: "DEBIAN-3", Severity: "LOW", Score: 3},
+		{ID: "DEBIAN-Z", Severity: "HIGH", Score: 7.1},
+		{ID: "GHSA-express-1", Severity: "HIGH", Score: 7.5},
+		{ID: "GHSA-express-2", Severity: "MEDIUM", Score: 5.3},
+		{ID: "GHSA-qs", Severity: "HIGH", Score: 7.5},
+		{ID: "GHSA-semver", Severity: "MEDIUM", Score: 5.3},
+		{ID: "GHSA-bundled", Severity: "LOW", Score: 3.1},
+		{ID: "USN-sudo", Severity: "HIGH", Score: 7.8},
 	} {
 		must(t, st.UpsertVuln(ctx, v))
 	}

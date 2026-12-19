@@ -44,7 +44,7 @@ func (f *ghWrite) start(t *testing.T) *httptest.Server {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		key := r.Method + " " + r.URL.Path
-		if r.Method != "GET" && r.URL.Path != "/graphql" {
+		if r.Method != http.MethodGet && r.URL.Path != "/graphql" {
 			f.writes = append(f.writes, key)
 			f.bodies[key] = string(body)
 		}
@@ -63,25 +63,25 @@ func (f *ghWrite) start(t *testing.T) *httptest.Server {
 				fmt.Fprintf(w, `{"object":{"sha":%q}}`, sha)
 				return
 			}
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 			fmt.Fprint(w, `{"message":"Not Found"}`)
-		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/repos/o/r/contents/"):
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/o/r/contents/"):
 			c := f.fileContent
 			if r.URL.Query().Get("ref") != "main" && f.branchFile != "" {
 				c = f.branchFile
 			}
 			fmt.Fprintf(w, `{"sha":"blob1","encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(c)))
 		case key == "POST /repos/o/r/git/refs":
-			w.WriteHeader(201)
+			w.WriteHeader(http.StatusCreated)
 			fmt.Fprint(w, `{}`)
-		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/repos/o/r/contents/"):
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/repos/o/r/contents/"):
 			fmt.Fprint(w, `{"commit":{"sha":"c1"}}`)
 		case key == "POST /repos/o/r/pulls":
-			w.WriteHeader(201)
+			w.WriteHeader(http.StatusCreated)
 			fmt.Fprint(w, `{"number":31,"html_url":"https://github.com/o/r/pull/31","title":"t"}`)
 		default:
 			t.Errorf("appel inattendu : %s", key)
-			w.WriteHeader(500)
+			w.WriteHeader(http.StatusInternalServerError)
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -101,16 +101,20 @@ func openPRBumper(t *testing.T, f *ghWrite, mod func(*BumperConfig)) (*Bumper, *
 		mod(&cfg)
 	}
 	b.Apply(cfg)
-	if err := st.ReplaceBumps(context.Background(), "infra", []store.Bump{{ID: "i1", Scope: "infra", Repo: "infra", File: opFile, Line: 4, Kind: "image",
-		Name: "infisical/infisical", Current: "v0.167.23", Latest: "v0.167.28", Type: "patch", URL: "https://github.com/Infisical/infisical/releases/tag/v0.167.28", Notes: "correctifs divers"}}); err != nil {
+	if err := st.ReplaceBumps(context.Background(), "infra", []store.Bump{{
+		ID: "i1", Scope: "infra", Repo: "infra", File: opFile, Line: 4, Kind: "image",
+		Name: "infisical/infisical", Current: "v0.167.23", Latest: "v0.167.28", Type: "patch", URL: "https://github.com/Infisical/infisical/releases/tag/v0.167.28", Notes: "correctifs divers",
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	return b, st
 }
 
 func opReq() store.OpenPRRequest {
-	return store.OpenPRRequest{Repo: "infra", File: opFile, Name: "infisical/infisical", Line: 4, Current: "v0.167.23", Latest: "v0.167.28",
-		ActionID: "a1", ActionTitle: "Mettre à jour infisical/infisical", Vulns: []string{"CVE-2026-0001", "CVE-2026-0002"}, Fixes: 2, Exploited: 1, Priority: 91}
+	return store.OpenPRRequest{
+		Repo: "infra", File: opFile, Name: "infisical/infisical", Line: 4, Current: "v0.167.23", Latest: "v0.167.28",
+		ActionID: "a1", ActionTitle: "Mettre à jour infisical/infisical", Vulns: []string{"CVE-2026-0001", "CVE-2026-0002"}, Fixes: 2, Exploited: 1, Priority: 91,
+	}
 }
 
 func TestOpenPRHappyPath(t *testing.T) {
@@ -195,8 +199,10 @@ func TestOpenPRIdempotentExistingArgonisPR(t *testing.T) {
 func TestOpenPRRefusesWhenRenovatePROpen(t *testing.T) {
 	f := &ghWrite{}
 	b, st := openPRBumper(t, f, nil)
-	pr := store.RepoPR{Scope: "infra", Number: 457, Title: "update", URL: "https://github.com/o/r/pull/457", Branch: "renovate/x", UpdatedAt: time.Now(),
-		Changes: []store.PRChange{{File: opFile, Old: "v0.167.23", New: "v0.167.28", Context: "repository: infisical/infisical\n tag: v0.167.23"}}}
+	pr := store.RepoPR{
+		Scope: "infra", Number: 457, Title: "update", URL: "https://github.com/o/r/pull/457", Branch: "renovate/x", UpdatedAt: time.Now(),
+		Changes: []store.PRChange{{File: opFile, Old: "v0.167.23", New: "v0.167.28", Context: "repository: infisical/infisical\n tag: v0.167.23"}},
+	}
 	if err := st.ReplaceRepoPRs(context.Background(), "infra", []store.RepoPR{pr}); err != nil {
 		t.Fatal(err)
 	}
@@ -303,8 +309,10 @@ func TestOpenPRForHelmChartMajorBump(t *testing.T) {
 	content := "spec:\n  chart:\n    spec:\n      chart: signoz\n      version: \"0.151.0\"\n  values:\n    image:\n      tag: 0.151.0\n"
 	f := &ghWrite{fileContent: content}
 	b, st := openPRBumper(t, f, nil)
-	if err := st.ReplaceBumps(context.Background(), "infra", []store.Bump{{ID: "c1", Scope: "infra", Repo: "infra", File: file, Line: 5, Kind: "helm", Name: "signoz",
-		Registry: "https://charts.signoz.io", Current: "0.151.0", Latest: "1.1.1", Type: "major"}}); err != nil {
+	if err := st.ReplaceBumps(context.Background(), "infra", []store.Bump{{
+		ID: "c1", Scope: "infra", Repo: "infra", File: file, Line: 5, Kind: "helm", Name: "signoz",
+		Registry: "https://charts.signoz.io", Current: "0.151.0", Latest: "1.1.1", Type: "major",
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	req := store.OpenPRRequest{Repo: "infra", File: file, Name: "signoz", Line: 5, Current: "0.151.0", Latest: "1.1.1", ActionTitle: "Mettre à jour signoz 0.151.0 → 1.1.1", Fixes: 1, Vulns: []string{"CVE-2026-1"}, Priority: 70}

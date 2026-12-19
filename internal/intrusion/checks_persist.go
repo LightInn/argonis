@@ -101,12 +101,16 @@ func contentChecks(ctx context.Context, e *Env, check, statePrefix, rulePrefix, 
 		if check == "systemd" {
 			stateKey, ruleKey = statePrefix+short, rulePrefix+short
 		}
-		out = append(out, Observation{Check: check, Key: stateKey, Kind: KindState, Severity: SevMedium, Title: title + p,
-			Fingerprint: fp, Path: p, Size: int64(len(data))})
+		out = append(out, Observation{
+			Check: check, Key: stateKey, Kind: KindState, Severity: SevMedium, Title: title + p,
+			Fingerprint: fp, Path: p, Size: int64(len(data)),
+		})
 		if line, hit := bad(p, string(data)); hit {
-			out = append(out, Observation{Check: check, Key: ruleKey, Kind: KindRule, Severity: SevHigh,
+			out = append(out, Observation{
+				Check: check, Key: ruleKey, Kind: KindRule, Severity: SevHigh,
 				Title:  title + p + " lance un fichier temporaire ou caché",
-				Detail: fmt.Sprintf("ligne %d de %s (dossier /tmp, /var/tmp, /dev/shm ou caché)", line, p), Path: p})
+				Detail: fmt.Sprintf("ligne %d de %s (dossier /tmp, /var/tmp, /dev/shm ou caché)", line, p), Path: p,
+			})
 		}
 	}
 	return out, nil

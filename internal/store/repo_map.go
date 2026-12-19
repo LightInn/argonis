@@ -129,7 +129,7 @@ func declaredFor(f *Finding, cands []Bump, rules []RepoMapRule) (matched []Bump,
 		var m []Bump
 		for _, b := range cands {
 			for _, seg := range strings.Split(strings.ToLower(b.File), "/") {
-				if seg != "" && seg != strings.ToLower(b.Scope) && contains(parts, seg) {
+				if seg != "" && !strings.EqualFold(seg, b.Scope) && contains(parts, seg) {
 					m = append(m, b)
 					break
 				}

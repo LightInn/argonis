@@ -84,8 +84,10 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 		}
 		o := IntrusionNode{Node: n.Node, Baseline: n.Baseline, Validated: n.Validated, Pending: n.Pending}
 		if r := n.LastRun; r != nil {
-			o.LastRun = &IntrusionRun{At: r.FinishedAt.UTC().Format(time.RFC3339), DurationMS: r.FinishedAt.Sub(r.StartedAt).Milliseconds(),
-				OK: r.OK, Incomplete: r.Incomplete, Files: r.Files, Bytes: r.Bytes, CPUms: r.CPUms, Message: r.Message}
+			o.LastRun = &IntrusionRun{
+				At: r.FinishedAt.UTC().Format(time.RFC3339), DurationMS: r.FinishedAt.Sub(r.StartedAt).Milliseconds(),
+				OK: r.OK, Incomplete: r.Incomplete, Files: r.Files, Bytes: r.Bytes, CPUms: r.CPUms, Message: r.Message,
+			}
 			o.Unreadable, o.Skipped = r.Unreadable, r.Skipped
 		}
 		if !n.Validated {
@@ -105,9 +107,11 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 		return out, err
 	}
 	for _, g := range sigs {
-		out.Signals = append(out.Signals, IntrusionSignal{ID: g.ID, Node: g.Node, Check: g.Check, Key: g.Key, Change: g.Change, Severity: g.Severity,
+		out.Signals = append(out.Signals, IntrusionSignal{
+			ID: g.ID, Node: g.Node, Check: g.Check, Key: g.Key, Change: g.Change, Severity: g.Severity,
 			Title: g.Title, Detail: g.Detail, Status: g.Status, StatusNote: g.StatusNote,
-			FirstSeen: g.FirstSeen.UTC().Format(time.RFC3339), LastSeen: g.LastSeen.UTC().Format(time.RFC3339), Closed: g.Closed})
+			FirstSeen: g.FirstSeen.UTC().Format(time.RFC3339), LastSeen: g.LastSeen.UTC().Format(time.RFC3339), Closed: g.Closed,
+		})
 	}
 	return out, nil
 }

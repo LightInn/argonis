@@ -28,8 +28,10 @@ func TestProjectOf(t *testing.T) {
 }
 
 func TestDeployOfFluxLabelsFromWorkload(t *testing.T) {
-	d := DeployOf(map[string]string{NamespaceLabel: "infisical", "argonis.io/workload": "Deployment/infisical-infisical-standalone-infisical",
-		"helm.toolkit.fluxcd.io/name": "infisical", "helm.toolkit.fluxcd.io/namespace": "infisical", "helm.sh/chart": "infisical-standalone-1.12.13"})
+	d := DeployOf(map[string]string{
+		NamespaceLabel: "infisical", "argonis.io/workload": "Deployment/infisical-infisical-standalone-infisical",
+		"helm.toolkit.fluxcd.io/name": "infisical", "helm.toolkit.fluxcd.io/namespace": "infisical", "helm.sh/chart": "infisical-standalone-1.12.13",
+	})
 	if d.Manager != report.ManagerFluxHelm || d.Release != "infisical" || d.Chart != "infisical-standalone" || d.ChartVersion != "1.12.13" || d.Namespace != "infisical" {
 		t.Fatalf("%+v", d)
 	}

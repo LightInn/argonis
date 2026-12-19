@@ -9,6 +9,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,10 +17,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"encoding/json"
+	_ "modernc.org/sqlite" // pilote SQLite en Go pur
+
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
-	_ "modernc.org/sqlite" // pilote SQLite en Go pur
 )
 
 // Store est la base Argonis.

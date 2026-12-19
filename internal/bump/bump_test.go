@@ -145,7 +145,7 @@ module "git" {
 		{Dep: have["image|registry.io/app"], Latest: "3.2.0"},
 		{Dep: have["github-action|docker/build-push-action"], Latest: "v6.2.0"},
 	}
-	ups[0].Dep.Repo = ""
+	ups[0].Repo = ""
 	applied, skipped, err := Rewrite(dir, ups)
 	if err != nil || len(skipped) != 0 || len(applied) != len(ups) {
 		t.Fatalf("applied=%d skipped=%d err=%v", len(applied), len(skipped), err)

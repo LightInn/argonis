@@ -37,8 +37,10 @@ func (f *fakeDocker) SaveImage(_ context.Context, id, dir string) (string, error
 type fakeCoolify struct{}
 
 func (fakeCoolify) Resources(context.Context) ([]coolify.Resource, error) {
-	return []coolify.Resource{{ID: 7, UUID: "app123", Name: "blog", Kind: "application", Project: "Perso / production",
-		GitRepository: "LightInn/blog", GitBranch: "main", GitCommit: "0123456789abcdef"}}, nil
+	return []coolify.Resource{{
+		ID: 7, UUID: "app123", Name: "blog", Kind: "application", Project: "Perso / production",
+		GitRepository: "LightInn/blog", GitBranch: "main", GitCommit: "0123456789abcdef",
+	}}, nil
 }
 
 // fakeOSV renvoie les fiches de ../osv/testdata pour les paquets qui y figurent.
@@ -90,8 +92,10 @@ func TestFullCycle(t *testing.T) {
 	defer st.Close()
 
 	dk := &fakeDocker{containers: []docker.Container{
-		{Name: "app123-104512345678", Image: "ghcr.io/lightinn/blog:latest", ImageID: "sha256:blog", State: "running",
-			PublicPorts: []string{"0.0.0.0:3000->3000/tcp"}},
+		{
+			Name: "app123-104512345678", Image: "ghcr.io/lightinn/blog:latest", ImageID: "sha256:blog", State: "running",
+			PublicPorts: []string{"0.0.0.0:3000->3000/tcp"},
+		},
 		{Name: "coolify-proxy", Image: "traefik:v3", ImageID: "sha256:traefik", State: "running"},
 	}}
 	fo := &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}
@@ -188,7 +192,8 @@ func TestDockerUnavailableKeepsContainers(t *testing.T) {
 	defer st.Close()
 	dk := &fakeDocker{containers: []docker.Container{{Name: "web", Image: "nginx", ImageID: "sha256:n", State: "running"}}}
 	c := &Collector{Store: st, OSV: &fakeOSV{t: t}, Node: "srv"}
-	c.Inventorier = Inventorier{Runtime: dk, TmpDir: t.TempDir(),
+	c.Inventorier = Inventorier{
+		Runtime: dk, TmpDir: t.TempDir(),
 		ScanHost:  func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
 		ScanImage: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
 	}
@@ -214,6 +219,7 @@ type brokenDocker struct{}
 func (brokenDocker) Containers(context.Context) ([]docker.Container, error) {
 	return nil, errors.New("docker injoignable")
 }
+
 func (brokenDocker) SaveImage(context.Context, string, string) (string, error) {
 	return "", errors.New("non")
 }
@@ -238,11 +244,15 @@ func TestIntelRaisesPriority(t *testing.T) {
 	}
 	defer st.Close()
 	fi := &fakeIntel{}
-	c := &Collector{Store: st, OSV: &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}, Node: "srv",
-		Intel: fi, KEV: true, EPSS: true}
+	c := &Collector{
+		Store: st, OSV: &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}, Node: "srv",
+		Intel: fi, KEV: true, EPSS: true,
+	}
 	c.Inventorier = Inventorier{
-		Runtime: &fakeDocker{containers: []docker.Container{{Name: "blog", ImageID: "sha256:blog", State: "running",
-			PublicPorts: []string{"0.0.0.0:3000->3000/tcp"}}}},
+		Runtime: &fakeDocker{containers: []docker.Container{{
+			Name: "blog", ImageID: "sha256:blog", State: "running",
+			PublicPorts: []string{"0.0.0.0:3000->3000/tcp"},
+		}}},
 		HostName: "srv", TmpDir: t.TempDir(),
 		ScanHost: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
 		ScanImage: func(context.Context, string) ([]inventory.Package, error) {

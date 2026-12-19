@@ -33,8 +33,10 @@ type Client struct {
 
 // New renvoie un client pour le dépôt d'Argonis.
 func New(token string) *Client {
-	return &Client{Repo: "LightInn/argonis", API: "https://api.github.com", Token: token,
-		HTTP: &http.Client{Timeout: 10 * time.Minute}}
+	return &Client{
+		Repo: "LightInn/argonis", API: "https://api.github.com", Token: token,
+		HTTP: &http.Client{Timeout: 10 * time.Minute},
+	}
 }
 
 // Release est une version publiée.
@@ -46,7 +48,7 @@ type Release struct {
 }
 
 func (c *Client) get(ctx context.Context, url, accept string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return nil, err
 	}

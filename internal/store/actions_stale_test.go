@@ -18,8 +18,10 @@ func runnerAction(t *testing.T, checkedCurrent, latest string) Action {
 	}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
-	must(t, st.ReplaceBumps(ctx, "conteneurs", []Bump{{ID: "|conteneur|image|myoung34/github-runner|", Scope: "conteneurs", File: "conteneur",
-		Kind: "image", Name: "myoung34/github-runner", Current: checkedCurrent, Latest: latest}}))
+	must(t, st.ReplaceBumps(ctx, "conteneurs", []Bump{{
+		ID: "|conteneur|image|myoung34/github-runner|", Scope: "conteneurs", File: "conteneur",
+		Kind: "image", Name: "myoung34/github-runner", Current: checkedCurrent, Latest: latest,
+	}}))
 	plan, err := st.Actions(ctx, "", "")
 	must(t, err)
 	for _, a := range plan.Actions {
@@ -51,8 +53,10 @@ func TestActionImageOnLatestLeavesTheList(t *testing.T) {
 	}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
-	must(t, st.ReplaceBumps(ctx, "conteneurs", []Bump{{ID: "|conteneur|image|myoung34/github-runner|", Scope: "conteneurs", File: "conteneur",
-		Kind: "image", Name: "myoung34/github-runner", Current: "2.338.0", Latest: "2.339.0"}}))
+	must(t, st.ReplaceBumps(ctx, "conteneurs", []Bump{{
+		ID: "|conteneur|image|myoung34/github-runner|", Scope: "conteneurs", File: "conteneur",
+		Kind: "image", Name: "myoung34/github-runner", Current: "2.338.0", Latest: "2.339.0",
+	}}))
 	plan, err := st.Actions(ctx, "", "")
 	must(t, err)
 	for _, a := range plan.Actions {
@@ -88,8 +92,13 @@ func TestNewerVersion(t *testing.T) {
 		to, from string
 		want     bool
 	}{
-		{"", "1.0", false}, {"1.0", "1.0", false}, {"1.0", "1.1", false}, {"1.1", "1.0", true},
-		{"v2.0.0", "v1.9.9", true}, {"1.2", "latest", true}, {"main", "latest", true},
+		{"", "1.0", false},
+		{"1.0", "1.0", false},
+		{"1.0", "1.1", false},
+		{"1.1", "1.0", true},
+		{"v2.0.0", "v1.9.9", true},
+		{"1.2", "latest", true},
+		{"main", "latest", true},
 	} {
 		if got := newerVersion(c.to, c.from); got != c.want {
 			t.Errorf("newerVersion(%q, %q) = %v", c.to, c.from, got)

@@ -87,8 +87,10 @@ func (s *Store) RequestOpenPR(ctx context.Context, actionID, repo, file string) 
 			if !d.CanOpenPR() {
 				return OpenPRRequest{}, ErrOpenPRNotOpenable
 			}
-			req := OpenPRRequest{Repo: d.Repo, File: d.File, Name: d.Name, Line: d.Line, Current: d.Current, Latest: d.Latest,
-				ActionID: a.ID, ActionTitle: a.Title, Vulns: a.Vulns, Fixes: a.Fixes, Exploited: a.Exploited, Priority: a.Priority, At: time.Now().UTC()}
+			req := OpenPRRequest{
+				Repo: d.Repo, File: d.File, Name: d.Name, Line: d.Line, Current: d.Current, Latest: d.Latest,
+				ActionID: a.ID, ActionTitle: a.Title, Vulns: a.Vulns, Fixes: a.Fixes, Exploited: a.Exploited, Priority: a.Priority, At: time.Now().UTC(),
+			}
 			if pending, _ := s.Meta(ctx, MetaOpenPRRequest); pending != "" {
 				return OpenPRRequest{}, ErrOpenPRBusy
 			}

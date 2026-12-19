@@ -3,6 +3,7 @@ package incus
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -48,7 +49,7 @@ func TestClientOverUnixSocket(t *testing.T) {
 	if err != nil || string(b) != "ID=debian\n" {
 		t.Fatalf("%q %v", b, err)
 	}
-	if _, err := c.ReadFile(context.Background(), ins[0], "/nope"); err != ErrNotFound {
+	if _, err := c.ReadFile(context.Background(), ins[0], "/nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("attendu ErrNotFound : %v", err)
 	}
 }

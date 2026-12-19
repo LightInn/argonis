@@ -111,11 +111,13 @@ func PlanOf(p store.ActionPlan) Plan {
 	store.ReadyFirst(p.Actions)
 	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions)}
 	for _, a := range p.Actions {
-		x := Action{ID: a.ID, Kind: a.Kind, Title: a.Title, Project: a.Project, Ecosystem: a.Ecosystem, Package: a.Package,
+		x := Action{
+			ID: a.ID, Kind: a.Kind, Title: a.Title, Project: a.Project, Ecosystem: a.Ecosystem, Package: a.Package,
 			From: a.From, To: a.To, Via: nonNil(a.Via), Vulns: nonNil(a.Vulns), Fixes: a.Fixes, Before: a.Before, After: a.After,
 			UpTo: a.UpTo, Exploited: a.Exploited, Urgent: a.Urgent, Priority: a.Priority, Level: store.PriorityLevel(a.Priority),
 			Steps: nonNil(a.Steps), Command: a.Command, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
-			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge()}
+			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge(),
+		}
 		for _, t := range a.Targets {
 			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node})
 		}

@@ -44,7 +44,7 @@ func throttled(f ProgressFunc) ProgressFunc {
 		mu.Lock()
 		defer mu.Unlock()
 		now := time.Now()
-		if phase == lastPhase && !(total > 0 && done >= total) && now.Sub(last) < 500*time.Millisecond {
+		if phase == lastPhase && (total <= 0 || done < total) && now.Sub(last) < 500*time.Millisecond {
 			return
 		}
 		lastPhase, last = phase, now

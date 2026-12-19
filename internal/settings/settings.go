@@ -74,53 +74,90 @@ type Field struct {
 
 // Fields liste tous les réglages.
 var Fields = []Field{
-	{Key: "alerts.webhooks", Group: GroupAlerts, Label: "Destinations des alertes", Kind: List, Secret: true,
-		Help: "Une adresse par ligne : Discord, Slack, ntfy ou JSON. Préfixe facultatif discord: slack: ntfy: json:. Les adresses contiennent un secret : elles ne sont jamais réaffichées."},
-	{Key: "alerts.min", Group: GroupAlerts, Label: "Seuil d'alerte", Kind: Select, Options: []string{"urgent", "haute", "moyenne"},
-		Help: "Niveau de priorité minimal pour qu'une faille déclenche une alerte."},
-	{Key: "alerts.patch", Group: GroupAlerts, Label: "Alerter quand un correctif sort (obsolète)", Kind: Bool,
-		Help: "Sans effet : les correctifs et les nouvelles versions vont au journal et à la page des mises à jour, jamais en message. Une faille exploitée ou exposée avec un correctif est signalée par le seuil ci-dessus, au plus une fois par jour."},
-	{Key: "alerts.dashboard_url", Group: GroupAlerts, Label: "Adresse du dashboard", Kind: Text,
-		Help: "Base des liens mis dans les alertes (https://argonis.exemple.fr). Sans elle, le lien pointe vers osv.dev."},
+	{
+		Key: "alerts.webhooks", Group: GroupAlerts, Label: "Destinations des alertes", Kind: List, Secret: true,
+		Help: "Une adresse par ligne : Discord, Slack, ntfy ou JSON. Préfixe facultatif discord: slack: ntfy: json:. Les adresses contiennent un secret : elles ne sont jamais réaffichées.",
+	},
+	{
+		Key: "alerts.min", Group: GroupAlerts, Label: "Seuil d'alerte", Kind: Select, Options: []string{"urgent", "haute", "moyenne"},
+		Help: "Niveau de priorité minimal pour qu'une faille déclenche une alerte.",
+	},
+	{
+		Key: "alerts.patch", Group: GroupAlerts, Label: "Alerter quand un correctif sort (obsolète)", Kind: Bool,
+		Help: "Sans effet : les correctifs et les nouvelles versions vont au journal et à la page des mises à jour, jamais en message. Une faille exploitée ou exposée avec un correctif est signalée par le seuil ci-dessus, au plus une fois par jour.",
+	},
+	{
+		Key: "alerts.dashboard_url", Group: GroupAlerts, Label: "Adresse du dashboard", Kind: Text,
+		Help: "Base des liens mis dans les alertes (https://argonis.exemple.fr). Sans elle, le lien pointe vers osv.dev.",
+	},
 
 	{Key: "connectors.coolify_url", Group: GroupConnectors, Label: "Coolify : adresse", Kind: Text, Help: "Vide : pas de Coolify."},
 	{Key: "connectors.coolify_token", Group: GroupConnectors, Label: "Coolify : jeton d'API", Kind: Secret, Secret: true, Help: "Jeton en lecture seule."},
-	{Key: "connectors.github_token", Group: GroupConnectors, Label: "GitHub : jeton (lecture)", Kind: Secret, Secret: true,
-		Help: "Jeton en lecture seule : « Contents » et « Pull requests » en Read-only ; « Commit statuses » est facultatif (état du CI affiché sur les PR). Sert à cloner vos dépôts d'infrastructure et à lister les PR de Renovate. Il ne peut rien écrire : pour qu'Argonis ouvre des PR, voir le jeton d'écriture ci-dessous."},
-	{Key: "connectors.github_write_token", Group: GroupConnectors, Label: "GitHub : jeton (écriture, pour ouvrir des PR)", Kind: Secret, Secret: true,
-		Help: "Jeton distinct, à créer en « Fine-grained token » limité à vos dépôts d'infrastructure : « Contents : Read and write » (créer la branche argonis/… et y commiter la ligne de version) et « Pull requests : Read and write » (ouvrir la PR). Rien de plus : Argonis ne fusionne jamais et n'écrit jamais sur la branche principale. Sans ces droits, GitHub refuse et Argonis affiche l'erreur."},
-	{Key: "connectors.open_pr", Group: GroupConnectors, Label: "Ouvrir des PR depuis Argonis", Kind: Bool,
-		Help: "Désactivé par défaut. Le bouton « Ouvrir la PR » est toujours visible sur les actions qui ont une version cible connue mais aucune PR (Renovate n'en a pas ouvert) ; tant que ce réglage est désactivé ou que le jeton d'écriture manque, il dit ce qui manque au lieu d'agir. Argonis ne fusionne rien : vous relisez et fusionnez."}, {Key: "connectors.repos", Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List, Example: "infra=https://github.com/organisation/infra.git@main",
-		Help: "Une ligne par dépôt : nom=https://github.com/org/depot.git@branche, ou github:org/* pour tous les dépôts non archivés d'une organisation. Argonis y retrouve le fichier qui déclare chaque image ou chart, et les PR de Renovate. Ne mettez pas le jeton dans l'adresse."},
-	{Key: "connectors.repo_map", Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List, Example: "fluxcd-calebasse:apps/overlays/prod/=*prod*",
-		Help: "Une ligne par règle : dépôt:préfixe-de-chemin=motif (ex. fluxcd-calebasse:apps/overlays/prod/=*prod*). Limite une déclaration aux cibles dont le nom correspond au motif, quand deux clusters partagent une image. Sans règle, Argonis rattache par la release Flux puis par le dossier de cluster."},
-	{Key: "connectors.pr_interval", Group: GroupConnectors, Label: "PR Renovate : fréquence", Kind: Text,
-		Help: "Fréquence de lecture des PR des dépôts (au moins 5m, ex. 1h) ; off pour la couper."},
+	{
+		Key: "connectors.github_token", Group: GroupConnectors, Label: "GitHub : jeton (lecture)", Kind: Secret, Secret: true,
+		Help: "Jeton en lecture seule : « Contents » et « Pull requests » en Read-only ; « Commit statuses » est facultatif (état du CI affiché sur les PR). Sert à cloner vos dépôts d'infrastructure et à lister les PR de Renovate. Il ne peut rien écrire : pour qu'Argonis ouvre des PR, voir le jeton d'écriture ci-dessous.",
+	},
+	{
+		Key: "connectors.github_write_token", Group: GroupConnectors, Label: "GitHub : jeton (écriture, pour ouvrir des PR)", Kind: Secret, Secret: true,
+		Help: "Jeton distinct, à créer en « Fine-grained token » limité à vos dépôts d'infrastructure : « Contents : Read and write » (créer la branche argonis/… et y commiter la ligne de version) et « Pull requests : Read and write » (ouvrir la PR). Rien de plus : Argonis ne fusionne jamais et n'écrit jamais sur la branche principale. Sans ces droits, GitHub refuse et Argonis affiche l'erreur.",
+	},
+	{
+		Key: "connectors.open_pr", Group: GroupConnectors, Label: "Ouvrir des PR depuis Argonis", Kind: Bool,
+		Help: "Désactivé par défaut. Le bouton « Ouvrir la PR » est toujours visible sur les actions qui ont une version cible connue mais aucune PR (Renovate n'en a pas ouvert) ; tant que ce réglage est désactivé ou que le jeton d'écriture manque, il dit ce qui manque au lieu d'agir. Argonis ne fusionne rien : vous relisez et fusionnez.",
+	},
+	{
+		Key: "connectors.repos", Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List, Example: "infra=https://github.com/organisation/infra.git@main",
+		Help: "Une ligne par dépôt : nom=https://github.com/org/depot.git@branche, ou github:org/* pour tous les dépôts non archivés d'une organisation. Argonis y retrouve le fichier qui déclare chaque image ou chart, et les PR de Renovate. Ne mettez pas le jeton dans l'adresse.",
+	},
+	{
+		Key: "connectors.repo_map", Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List, Example: "fluxcd-calebasse:apps/overlays/prod/=*prod*",
+		Help: "Une ligne par règle : dépôt:préfixe-de-chemin=motif (ex. fluxcd-calebasse:apps/overlays/prod/=*prod*). Limite une déclaration aux cibles dont le nom correspond au motif, quand deux clusters partagent une image. Sans règle, Argonis rattache par la release Flux puis par le dossier de cluster.",
+	},
+	{
+		Key: "connectors.pr_interval", Group: GroupConnectors, Label: "PR Renovate : fréquence", Kind: Text,
+		Help: "Fréquence de lecture des PR des dépôts (au moins 5m, ex. 1h) ; off pour la couper.",
+	},
 	{Key: "connectors.osv_url", Group: GroupConnectors, Label: "OSV : adresse de l'API", Kind: Text},
 	{Key: "connectors.kev", Group: GroupConnectors, Label: "Catalogue KEV (CISA)", Kind: Bool, Help: "Failles activement exploitées."},
 	{Key: "connectors.epss", Group: GroupConnectors, Label: "Scores EPSS", Kind: Bool, Help: "Probabilité d'exploitation à 30 jours."},
 	{Key: "connectors.nvd", Group: GroupConnectors, Label: "Scores NVD (NIST)", Kind: Bool, Help: "Sévérité CVSS des failles dont l'avis OSV n'a pas encore de score."},
-	{Key: "watch.feeds", Group: GroupConnectors, Label: "Veille : flux RSS ou Atom", Kind: List, Example: "https://www.openwall.com/lists/oss-security/feed/",
-		Help: "Une adresse par ligne (bulletins d'éditeurs, listes de diffusion publiées en flux comme oss-security). Les annonces qui citent un paquet ou une image installés sont signalées avant OSV."},
+	{
+		Key: "watch.feeds", Group: GroupConnectors, Label: "Veille : flux RSS ou Atom", Kind: List, Example: "https://www.openwall.com/lists/oss-security/feed/",
+		Help: "Une adresse par ligne (bulletins d'éditeurs, listes de diffusion publiées en flux comme oss-security). Les annonces qui citent un paquet ou une image installés sont signalées avant OSV.",
+	},
 
-	{Key: "origin.own_images", Group: GroupScan, Label: "Images développées par vous", Kind: List, Example: "harbor.exemple.fr/calebasse/*",
-		Help: "Un motif par ligne (harbor.exemple.fr/calebasse/*). Les images d'un registre privé sont déjà comptées comme les vôtres, sauf celles des projets de cache ou de miroir (proxy, library, mirror…) : ce réglage ajoute celles que cette règle manque, par exemple le projet library de Harbor quand il contient vos images. ARGONIS_OWN_IMAGES est conservé."},
-	{Key: "host.update_commands", Group: GroupScan, Label: "Mise à jour des machines (commandes)", Kind: List, Example: "infra=./cli.sh update host",
-		Help: "Une ligne par machine : nom=commande (ex. infra=./cli.sh update host). * vaut pour toutes. Sert quand vos machines se mettent à jour par Ansible, Terraform ou un script plutôt que par apt à la main."},
-	{Key: "intrusion.interval", Group: GroupScan, Label: "Contrôle d'intrusion : fréquence", Kind: Text,
-		Help: "Par exemple 24h (au moins 1h), ou off pour le couper. Le contrôle cherche des signes d'intrusion sur chaque machine ; il est lent et sobre par conception : un fichier à la fois, à priorité minimale, sans parcourir les disques."},
-	{Key: "intrusion.hour", Group: GroupScan, Label: "Contrôle d'intrusion : heure de lancement", Kind: Text,
-		Help: "Heure creuse (0 à 23, heure du serveur) où le contrôle démarre. S'il manque cette heure, il se rattrape dès que possible."},
-	{Key: "intrusion.alert_min", Group: GroupAlerts, Label: "Contrôle d'intrusion : seuil d'alerte", Kind: Select, Options: []string{"critique", "haute", "moyenne"},
-		Help: "Gravité minimale pour envoyer une alerte. Seules les règles absolues (toujours anormales : second compte root, LD_PRELOAD…) alertent, une fois par machine ; un écart à la référence reste visible dans l'onglet Intrusions, sans message."},
+	{
+		Key: "origin.own_images", Group: GroupScan, Label: "Images développées par vous", Kind: List, Example: "harbor.exemple.fr/calebasse/*",
+		Help: "Un motif par ligne (harbor.exemple.fr/calebasse/*). Les images d'un registre privé sont déjà comptées comme les vôtres, sauf celles des projets de cache ou de miroir (proxy, library, mirror…) : ce réglage ajoute celles que cette règle manque, par exemple le projet library de Harbor quand il contient vos images. ARGONIS_OWN_IMAGES est conservé.",
+	},
+	{
+		Key: "host.update_commands", Group: GroupScan, Label: "Mise à jour des machines (commandes)", Kind: List, Example: "infra=./cli.sh update host",
+		Help: "Une ligne par machine : nom=commande (ex. infra=./cli.sh update host). * vaut pour toutes. Sert quand vos machines se mettent à jour par Ansible, Terraform ou un script plutôt que par apt à la main.",
+	},
+	{
+		Key: "intrusion.interval", Group: GroupScan, Label: "Contrôle d'intrusion : fréquence", Kind: Text,
+		Help: "Par exemple 24h (au moins 1h), ou off pour le couper. Le contrôle cherche des signes d'intrusion sur chaque machine ; il est lent et sobre par conception : un fichier à la fois, à priorité minimale, sans parcourir les disques.",
+	},
+	{
+		Key: "intrusion.hour", Group: GroupScan, Label: "Contrôle d'intrusion : heure de lancement", Kind: Text,
+		Help: "Heure creuse (0 à 23, heure du serveur) où le contrôle démarre. S'il manque cette heure, il se rattrape dès que possible.",
+	},
+	{
+		Key: "intrusion.alert_min", Group: GroupAlerts, Label: "Contrôle d'intrusion : seuil d'alerte", Kind: Select, Options: []string{"critique", "haute", "moyenne"},
+		Help: "Gravité minimale pour envoyer une alerte. Seules les règles absolues (toujours anormales : second compte root, LD_PRELOAD…) alertent, une fois par machine ; un écart à la référence reste visible dans l'onglet Intrusions, sans message.",
+	},
 	{Key: "scan.interval", Group: GroupScan, Label: "Inventaire complet", Kind: Duration, Help: "Par exemple 1h, 30m. Au moins 1 minute."},
 	{Key: "scan.match_interval", Group: GroupScan, Label: "Nouvelle corrélation OSV", Kind: Duration, Help: "Sans nouvel inventaire. Au moins 1 minute."},
 
-	{Key: "updates.auto", Group: GroupUpdates, Label: "Installer automatiquement les nouvelles versions", Kind: Bool,
-		Help: "Le collecteur installe la dernière release dès qu'elle est publiée, puis redémarre. Les secondaires suivent le principal."},
+	{
+		Key: "updates.auto", Group: GroupUpdates, Label: "Installer automatiquement les nouvelles versions", Kind: Bool,
+		Help: "Le collecteur installe la dernière release dès qu'elle est publiée, puis redémarre. Les secondaires suivent le principal.",
+	},
 
-	{Key: "display.sober", Group: GroupDisplay, Label: "Mode sobre", Kind: Bool,
-		Help: "Pour tous les utilisateurs : ni paysage, ni animation, ni graphique décoratif. Les chiffres et les tableaux restent ; l'interface devient prévisible, légère et discrète. Chacun peut aussi l'activer pour son seul navigateur (⌘K, « Mode sobre »)."},
+	{
+		Key: "display.sober", Group: GroupDisplay, Label: "Mode sobre", Kind: Bool,
+		Help: "Pour tous les utilisateurs : ni paysage, ni animation, ni graphique décoratif. Les chiffres et les tableaux restent ; l'interface devient prévisible, légère et discrète. Chacun peut aussi l'activer pour son seul navigateur (⌘K, « Mode sobre »).",
+	},
 }
 
 // Field renvoie la description d'un réglage.

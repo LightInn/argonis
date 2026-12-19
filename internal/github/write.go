@@ -121,7 +121,8 @@ func (c *Client) CommitFile(ctx context.Context, owner, repo, branch, path strin
 	}
 	var out json.RawMessage
 	err := c.send(ctx, "PUT", repoPath(owner, repo)+"/contents/"+filePath(path), map[string]string{
-		"message": message, "content": base64.StdEncoding.EncodeToString(content), "sha": blobSHA, "branch": branch}, &out)
+		"message": message, "content": base64.StdEncoding.EncodeToString(content), "sha": blobSHA, "branch": branch,
+	}, &out)
 	return writeErr(err, owner, repo)
 }
 

@@ -30,7 +30,7 @@ func (g Git) run(ctx context.Context, args ...string) (string, error) {
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git %s : %v : %s", args[0], err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git %s : %w : %s", args[0], err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
 }

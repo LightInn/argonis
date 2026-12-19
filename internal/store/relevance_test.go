@@ -58,8 +58,10 @@ func seedNoisy(t *testing.T, st *Store) *seeded {
 		}
 		cve := fmt.Sprintf("CVE-2026-%04d", sd.n)
 		cves = append(cves, cve)
-		must(t, st.UpsertVuln(ctx, Vuln{ID: id, Summary: summary, Details: summary, Severity: sev, Score: score(sev), CVEs: []string{cve},
-			Published: time.Now().Add(-400 * 24 * time.Hour), Raw: osvJSON(t, id, vec, eco, name, imports...)}))
+		must(t, st.UpsertVuln(ctx, Vuln{
+			ID: id, Summary: summary, Details: summary, Severity: sev, Score: score(sev), CVEs: []string{cve},
+			Published: time.Now().Add(-400 * 24 * time.Hour), Raw: osvJSON(t, id, vec, eco, name, imports...),
+		}))
 		must(t, st.SetPackageVulns(ctx, PkgKey{eco, name, version}, []PkgVuln{}))
 		sd.byName[id] = label
 		return id
@@ -138,7 +140,7 @@ func seedNoisy(t *testing.T, st *Store) *seeded {
 		must(t, st.SetPackageVulns(ctx, k, v))
 	}
 
-	var pk = func(eco, name, version, loc string, f func(*Pkg)) Pkg {
+	pk := func(eco, name, version, loc string, f func(*Pkg)) Pkg {
 		p := Pkg{Ecosystem: eco, Name: name, Version: version, Location: loc}
 		if f != nil {
 			f(&p)

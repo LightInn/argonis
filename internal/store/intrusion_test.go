@@ -250,8 +250,10 @@ func TestRunsKeepLastPerNode(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	must(t, s.SaveIntrusionRun(ctx, IntrusionRun{Node: "n1", StartedAt: t0, FinishedAt: t0.Add(time.Minute), OK: true, Files: 5}))
-	must(t, s.SaveIntrusionRun(ctx, IntrusionRun{Node: "n1", StartedAt: t0.Add(time.Hour), FinishedAt: t0.Add(time.Hour + time.Minute), Incomplete: true,
-		Unreadable: map[string]string{"ssh": "journal absent"}, Skipped: []string{"cron"}, Files: 9, CPUms: 12}))
+	must(t, s.SaveIntrusionRun(ctx, IntrusionRun{
+		Node: "n1", StartedAt: t0.Add(time.Hour), FinishedAt: t0.Add(time.Hour + time.Minute), Incomplete: true,
+		Unreadable: map[string]string{"ssh": "journal absent"}, Skipped: []string{"cron"}, Files: 9, CPUms: 12,
+	}))
 	n := s.mustNodes(t)
 	if len(n) != 1 || n[0].LastRun == nil || n[0].LastRun.Files != 9 || !n[0].LastRun.Incomplete ||
 		n[0].LastRun.Unreadable["ssh"] != "journal absent" || n[0].LastRun.Skipped[0] != "cron" || n[0].LastRun.CPUms != 12 {

@@ -21,8 +21,13 @@ func TestNewer(t *testing.T) {
 		cur, latest string
 		want        bool
 	}{
-		{"v0.2.0", "v0.2.1", true}, {"0.2.1", "v0.2.1", false}, {"v0.3.0", "v0.2.9", false},
-		{"0.2.1-local", "v0.2.1", true}, {"dev", "v0.1.0", true}, {"v0.9.0", "v0.10.0", true}, {"v1.0.0", "nimportequoi", false},
+		{"v0.2.0", "v0.2.1", true},
+		{"0.2.1", "v0.2.1", false},
+		{"v0.3.0", "v0.2.9", false},
+		{"0.2.1-local", "v0.2.1", true},
+		{"dev", "v0.1.0", true},
+		{"v0.9.0", "v0.10.0", true},
+		{"v1.0.0", "nimportequoi", false},
 	} {
 		if got := Newer(c.cur, c.latest); got != c.want {
 			t.Errorf("Newer(%q, %q) = %v", c.cur, c.latest, got)
@@ -49,7 +54,7 @@ func fakeRelease(t *testing.T, bin string, corrupt bool) (*Client, Release) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/archive", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer tok" {
-			http.Error(w, "no", 401)
+			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
 		w.Write(buf.Bytes())

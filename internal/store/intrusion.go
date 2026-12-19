@@ -174,14 +174,16 @@ func (s *Store) RecordIntrusion(ctx context.Context, node string, ran map[string
 
 // upsertSignal ouvre le signal, le rouvre s'il était clos, ou le rafraîchit. fresh : nouveau ou rouvert.
 func upsertSignal(ctx context.Context, tx *sql.Tx, node, check, key, change string, sev, title, detail, fp, path, now string) (IntrusionSignal, bool, error) {
-	sig := IntrusionSignal{Node: node, Check: check, Key: key, Change: change, Severity: sev, Title: title, Detail: detail, Status: "open",
-		FirstSeen: parseTS(now), LastSeen: parseTS(now)}
+	sig := IntrusionSignal{
+		Node: node, Check: check, Key: key, Change: change, Severity: sev, Title: title, Detail: detail, Status: "open",
+		FirstSeen: parseTS(now), LastSeen: parseTS(now),
+	}
 	var id int64
 	var closed string
 	err := tx.QueryRowContext(ctx, `SELECT id, closed_at FROM intrusion_signals WHERE node=? AND check_id=? AND key=? AND change=?`,
 		node, check, key, change).Scan(&id, &closed)
 	switch {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, sql.ErrNoRows):
 		res, err := tx.ExecContext(ctx, `INSERT INTO intrusion_signals(node,check_id,key,change,severity,title,detail,fp,path,first_seen,last_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 			node, check, key, change, sev, title, detail, fp, path, now, now)
 		if err != nil {
@@ -259,7 +261,7 @@ func recordStates(ctx context.Context, tx *sql.Tx, node, check string, removal b
 	err := tx.QueryRowContext(ctx, `SELECT validated_at FROM intrusion_checks WHERE node=? AND check_id=?`, node, check).Scan(&validatedAt)
 	pending := false
 	switch {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, sql.ErrNoRows):
 		pending = true
 		if _, err := tx.ExecContext(ctx, `INSERT INTO intrusion_checks(node,check_id,seeded_at) VALUES(?,?,?)`, node, check, now); err != nil {
 			return nil, err
@@ -551,7 +553,7 @@ func (s *Store) TriageIntrusion(ctx context.Context, id int64, status, note stri
 	defer tx.Rollback()
 	var node, check, key, change, fp, path string
 	err = tx.QueryRowContext(ctx, `SELECT node,check_id,key,change,fp,path FROM intrusion_signals WHERE id=?`, id).Scan(&node, &check, &key, &change, &fp, &path)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w : signal %d introuvable", ErrInvalid, id)
 	}
 	if err != nil {

@@ -83,8 +83,10 @@ var CheckPorts = Check{ID: "ports", Removal: false, Run: func(ctx context.Contex
 				continue
 			}
 			seen[key] = true
-			out = append(out, Observation{Check: "ports", Key: key, Kind: KindState, Severity: SevMedium,
-				Title: "Port " + f.proto + " en écoute : " + addr, Detail: "en écoute sur " + addr, Fingerprint: key})
+			out = append(out, Observation{
+				Check: "ports", Key: key, Kind: KindState, Severity: SevMedium,
+				Title: "Port " + f.proto + " en écoute : " + addr, Detail: "en écoute sur " + addr, Fingerprint: key,
+			})
 		}
 	}
 	if found == 0 {
@@ -118,13 +120,17 @@ var CheckSSHLogins = Check{ID: "connexions-ssh", Removal: false, Run: func(ctx c
 		method, acct, ip := m[1], m[2], m[3]
 		if key := "ssh:" + acct + "@" + ip; !seen[key] {
 			seen[key] = true
-			out = append(out, Observation{Check: "connexions-ssh", Key: key, Kind: KindState, Severity: SevMedium,
-				Title: "Connexion SSH de " + acct + " depuis " + ip, Detail: "dernières connexions du journal, méthode " + method, Fingerprint: key})
+			out = append(out, Observation{
+				Check: "connexions-ssh", Key: key, Kind: KindState, Severity: SevMedium,
+				Title: "Connexion SSH de " + acct + " depuis " + ip, Detail: "dernières connexions du journal, méthode " + method, Fingerprint: key,
+			})
 		}
 		if key := "sshroot:" + ip; acct == "root" && (method == "password" || strings.HasPrefix(method, "keyboard-interactive")) && !seen[key] {
 			seen[key] = true
-			out = append(out, Observation{Check: "connexions-ssh", Key: key, Kind: KindRule, Severity: SevHigh,
-				Title: "Connexion de root par mot de passe depuis " + ip, Detail: "méthode " + method})
+			out = append(out, Observation{
+				Check: "connexions-ssh", Key: key, Kind: KindRule, Severity: SevHigh,
+				Title: "Connexion de root par mot de passe depuis " + ip, Detail: "méthode " + method,
+			})
 		}
 	}
 	return out, nil

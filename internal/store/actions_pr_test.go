@@ -12,9 +12,11 @@ import (
 const infFile = "flux/tooling/apps/infisical/helmrelease.yaml"
 
 func infPR(n int, to string, mod func(*RepoPR)) RepoPR {
-	p := RepoPR{Scope: "infra", Number: n, Title: "update infisical/infisical docker tag to " + to, URL: "https://github.com/rhyzom-io/infra/pull/" + itoa(n),
+	p := RepoPR{
+		Scope: "infra", Number: n, Title: "update infisical/infisical docker tag to " + to, URL: "https://github.com/rhyzom-io/infra/pull/" + itoa(n),
 		Branch: "renovate/infisical-infisical-0.x", CI: "success", UpdatedAt: time.Now().Add(-time.Hour),
-		Changes: []PRChange{{File: infFile, Old: "v0.167.23", New: to, Context: "repository: infisical/infisical\n tag: v0.167.23"}}}
+		Changes: []PRChange{{File: infFile, Old: "v0.167.23", New: to, Context: "repository: infisical/infisical\n tag: v0.167.23"}},
+	}
 	if mod != nil {
 		mod(&p)
 	}
@@ -49,8 +51,10 @@ func infisicalPlanAt(t *testing.T, running, chart string, prs []RepoPR, repos st
 	}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
-	must(t, st.ReplaceBumps(ctx, "infra", []Bump{{ID: "i1", Scope: "infra", Repo: "infra", File: infFile, Line: 20, Kind: "image", Name: "infisical/infisical",
-		Current: "v0.167.23", Latest: latest, Owner: "infisical", Namespace: "infisical"}}))
+	must(t, st.ReplaceBumps(ctx, "infra", []Bump{{
+		ID: "i1", Scope: "infra", Repo: "infra", File: infFile, Line: 20, Kind: "image", Name: "infisical/infisical",
+		Current: "v0.167.23", Latest: latest, Owner: "infisical", Namespace: "infisical",
+	}}))
 	if repos != "" {
 		must(t, st.SetMeta(ctx, MetaRepoCount, repos))
 	}
@@ -140,8 +144,10 @@ func TestNoRepoMentionsConnector(t *testing.T) {
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:inf", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
-	must(t, st.SyncTargets(ctx, "srv", []Target{{ID: "n/container:x", Kind: "container", Name: "x", Image: "infisical/infisical:v0.167.23", Source: "image:inf",
-		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerKubectl, Namespace: "infisical", Workload: "Deployment/x"}}}, ""))
+	must(t, st.SyncTargets(ctx, "srv", []Target{{
+		ID: "n/container:x", Kind: "container", Name: "x", Image: "infisical/infisical:v0.167.23", Source: "image:inf",
+		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerKubectl, Namespace: "infisical", Workload: "Deployment/x"},
+	}}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
 	plan, err := st.Actions(ctx, "", "")
@@ -161,8 +167,10 @@ func TestAmbiguousDeclarationsSaySo(t *testing.T) {
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:r", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
-	must(t, st.SyncTargets(ctx, "srv", []Target{{ID: "n/container:redis", Kind: "container", Name: "redis", Image: "redis:7-alpine", Source: "image:r",
-		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerKubectl, Namespace: "app", Workload: "Deployment/redis"}}}, ""))
+	must(t, st.SyncTargets(ctx, "srv", []Target{{
+		ID: "n/container:redis", Kind: "container", Name: "redis", Image: "redis:7-alpine", Source: "image:r",
+		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerKubectl, Namespace: "app", Workload: "Deployment/redis"},
+	}}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
 	must(t, st.ReplaceBumps(ctx, "a", []Bump{{ID: "a1", Scope: "a", Repo: "a", File: "x/redis.yaml", Line: 3, Kind: "image", Name: "redis", Current: "7-alpine", Latest: "8-alpine"}}))
@@ -256,8 +264,10 @@ func TestImageWithoutKnownLatestStaysAnAction(t *testing.T) {
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:inf", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
-	must(t, st.SyncTargets(ctx, "srv", []Target{{ID: "n/container:x", Kind: "container", Name: "x", Image: "infisical/infisical:v0.167.28", Source: "image:inf",
-		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerKubectl, Namespace: "infisical", Workload: "Deployment/x"}}}, ""))
+	must(t, st.SyncTargets(ctx, "srv", []Target{{
+		ID: "n/container:x", Kind: "container", Name: "x", Image: "infisical/infisical:v0.167.28", Source: "image:inf",
+		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerKubectl, Namespace: "infisical", Workload: "Deployment/x"},
+	}}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
 	plan, err := st.Actions(ctx, "", "")

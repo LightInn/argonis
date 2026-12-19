@@ -12,8 +12,10 @@ import (
 
 func TestConnectorTestReportsPerRepo(t *testing.T) {
 	upd := time.Now().Add(-time.Hour)
-	f := &fakeGH{prs: prNode(457, "renovate[bot]", "renovate/x", upd) + "," + prNode(458, "renovate[bot]", "renovate/y", upd), files: map[string]string{"457": tagPatch, "458": tagPatch},
-		repoCode: map[string]int{"o/prive": 404}}
+	f := &fakeGH{
+		prs: prNode(457, "renovate[bot]", "renovate/x", upd) + "," + prNode(458, "renovate[bot]", "renovate/y", upd), files: map[string]string{"457": tagPatch, "458": tagPatch},
+		repoCode: map[string]int{"o/prive": 404},
+	}
 	b, _ := prBumper(t, f.start(t),
 		BumpRepo{Name: "ok", URL: "https://github.com/o/ok.git"},
 		BumpRepo{Name: "prive", URL: "https://github.com/o/prive.git"},

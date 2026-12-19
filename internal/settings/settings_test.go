@@ -300,11 +300,19 @@ func TestValidateIntrusion(t *testing.T) {
 		key, in string
 		ok      bool
 	}{
-		{"intrusion.interval", "off", true}, {"intrusion.interval", "24h", true}, {"intrusion.interval", "1h", true},
-		{"intrusion.interval", "30m", false}, {"intrusion.interval", "abc", false},
-		{"intrusion.hour", "0", true}, {"intrusion.hour", "23", true}, {"intrusion.hour", "24", false},
-		{"intrusion.hour", "-1", false}, {"intrusion.hour", "abc", false},
-		{"intrusion.alert_min", "critique", true}, {"intrusion.alert_min", "haute", true}, {"intrusion.alert_min", "moyenne", true},
+		{"intrusion.interval", "off", true},
+		{"intrusion.interval", "24h", true},
+		{"intrusion.interval", "1h", true},
+		{"intrusion.interval", "30m", false},
+		{"intrusion.interval", "abc", false},
+		{"intrusion.hour", "0", true},
+		{"intrusion.hour", "23", true},
+		{"intrusion.hour", "24", false},
+		{"intrusion.hour", "-1", false},
+		{"intrusion.hour", "abc", false},
+		{"intrusion.alert_min", "critique", true},
+		{"intrusion.alert_min", "haute", true},
+		{"intrusion.alert_min", "moyenne", true},
 		{"intrusion.alert_min", "urgent", false},
 	}
 	for _, c := range cases {

@@ -28,12 +28,16 @@ func infisicalStore(t *testing.T, prs []store.RepoPR) (*store.Store, store.Actio
 	}
 	must(st.ReplacePackages(ctx, "image:inf", []store.Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
 	flux := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerFluxHelm, Namespace: "infisical", Workload: "Deployment/infisical", Container: "infisical", Release: "infisical", Chart: "infisical-standalone"}
-	must(st.SyncTargets(ctx, "infra.tooling.m1", []store.Target{{ID: "n/container:infisical/infisical", Kind: "container", Name: "infisical/infisical",
-		Image: "infisical/infisical:v0.167.23", Source: "image:inf", Project: "infisical", Deploy: flux}}, ""))
+	must(st.SyncTargets(ctx, "infra.tooling.m1", []store.Target{{
+		ID: "n/container:infisical/infisical", Kind: "container", Name: "infisical/infisical",
+		Image: "infisical/infisical:v0.167.23", Source: "image:inf", Project: "infisical", Deploy: flux,
+	}}, ""))
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}, []store.PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
-	must(st.ReplaceBumps(ctx, "infra", []store.Bump{{ID: "i1", Scope: "infra", Repo: "infra", File: opFile, Line: 20, Kind: "image", Name: "infisical/infisical",
-		Current: "v0.167.23", Latest: "v0.167.28", Owner: "infisical", Namespace: "infisical"}}))
+	must(st.ReplaceBumps(ctx, "infra", []store.Bump{{
+		ID: "i1", Scope: "infra", Repo: "infra", File: opFile, Line: 20, Kind: "image", Name: "infisical/infisical",
+		Current: "v0.167.23", Latest: "v0.167.28", Owner: "infisical", Namespace: "infisical",
+	}}))
 	must(st.SetMeta(ctx, store.MetaRepoCount, "1"))
 	if len(prs) > 0 {
 		must(st.ReplaceRepoPRs(ctx, "infra", prs))
@@ -50,14 +54,17 @@ func infisicalStore(t *testing.T, prs []store.RepoPR) (*store.Store, store.Actio
 }
 
 func renovatePR(ci string) store.RepoPR {
-	return store.RepoPR{Scope: "infra", Number: 457, Title: "update infisical", URL: "https://github.com/o/infra/pull/457", Branch: "renovate/infisical",
-		CI: ci, UpdatedAt: time.Now(), Changes: []store.PRChange{{File: opFile, Old: "v0.167.23", New: "v0.167.28", Context: "repository: infisical/infisical\n tag: v0.167.23"}}}
+	return store.RepoPR{
+		Scope: "infra", Number: 457, Title: "update infisical", URL: "https://github.com/o/infra/pull/457", Branch: "renovate/infisical",
+		CI: ci, UpdatedAt: time.Now(), Changes: []store.PRChange{{File: opFile, Old: "v0.167.23", New: "v0.167.28", Context: "repository: infisical/infisical\n tag: v0.167.23"}},
+	}
 }
 
 func enableOpenPR(t *testing.T, st *store.Store) {
 	t.Helper()
 	if _, err := settings.Apply(context.Background(), st, settings.BaseFromView(nil), settings.Change{Set: map[string]string{
-		"connectors.open_pr": "true", "connectors.github_write_token": "ghp_SECRETWRITE"}}); err != nil {
+		"connectors.open_pr": "true", "connectors.github_write_token": "ghp_SECRETWRITE",
+	}}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -122,7 +122,7 @@ func TokenURL(token string) string {
 func CheckCoolify(ctx context.Context, url, token string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(url, "/")+"/api/v1/version", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(url, "/")+"/api/v1/version", http.NoBody)
 	if err != nil {
 		return err
 	}

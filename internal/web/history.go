@@ -46,7 +46,7 @@ func (d historyData) With(key, val string) string {
 	}
 	q := url.Values{}
 	for k, s := range v {
-		if s != "" && !(k == "period" && s == "7") {
+		if s != "" && (k != "period" || s != "7") {
 			q.Set(k, s)
 		}
 	}
@@ -161,8 +161,10 @@ func friezeScene(d historyData, hist []store.HistoryDay) string {
 		if h.Open >= 0 {
 			tip += " · " + strconv.Itoa(h.Open) + " à traiter le soir"
 		}
-		out[i] = friezeDay{Res: h.Resolved, New: h.New, Color: sevToken(h.NewSeverity), Tip: tip,
-			Href: d.With("day", h.Day.Format(time.DateOnly)), On: !d.Day.IsZero() && h.Day.Equal(d.Day)}
+		out[i] = friezeDay{
+			Res: h.Resolved, New: h.New, Color: sevToken(h.NewSeverity), Tip: tip,
+			Href: d.With("day", h.Day.Format(time.DateOnly)), On: !d.Day.IsZero() && h.Day.Equal(d.Day),
+		}
 	}
 	first := ""
 	if len(hist) > 0 {

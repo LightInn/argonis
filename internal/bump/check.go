@@ -500,7 +500,7 @@ func (c *Checker) fillNotes(ctx context.Context, u *Update, cur Version) {
 }
 
 func (c *Checker) get(ctx context.Context, u string, h map[string]string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
 		return nil, err
 	}

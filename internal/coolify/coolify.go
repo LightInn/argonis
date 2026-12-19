@@ -132,7 +132,7 @@ func (c *Client) environments(ctx context.Context) map[int]envInfo {
 }
 
 func (c *Client) get(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, http.NoBody)
 	if err != nil {
 		return err
 	}

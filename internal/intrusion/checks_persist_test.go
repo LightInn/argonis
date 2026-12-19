@@ -151,9 +151,11 @@ func TestStage1NeverListsRoot(t *testing.T) {
 		"/etc/sudoers": "x", "/etc/sudoers.d/a": "x", "/etc/cron.d/a": "x", "/etc/systemd/system/a.service": "[Service]\n",
 		"/etc/pam.d/a": "x", "/home/alice/.ssh/authorized_keys": l, "/home/bob/file": "x", "/usr/lib/x": "x",
 	})
-	allowed := map[string]bool{"/etc/sudoers.d": true, "/etc/cron.d": true, "/etc/cron.hourly": true, "/etc/cron.daily": true,
+	allowed := map[string]bool{
+		"/etc/sudoers.d": true, "/etc/cron.d": true, "/etc/cron.hourly": true, "/etc/cron.daily": true,
 		"/etc/cron.weekly": true, "/etc/cron.monthly": true, "/var/spool/cron/crontabs": true, "/etc/systemd/system": true,
-		"/etc/profile.d": true, "/etc/ld.so.conf.d": true, "/etc/pam.d": true, "/etc/ssh/sshd_config.d": true}
+		"/etc/profile.d": true, "/etc/ld.so.conf.d": true, "/etc/pam.d": true, "/etc/ssh/sshd_config.d": true,
+	}
 	r := NewMemReader(f)
 	e := NewEnv(r, nil, nil)
 	for _, c := range Stage1() {

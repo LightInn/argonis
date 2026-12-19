@@ -122,8 +122,10 @@ func TestApplyPrimary(t *testing.T) {
 		}
 	}
 	joined := strings.Join(f.cmds, "\n")
-	for _, c := range []string{"useradd", "systemctl daemon-reload", "systemctl enable --quiet argonis-collector.service argonis-web.service",
-		"systemctl restart argonis-collector.service", "systemctl restart argonis-web.service"} {
+	for _, c := range []string{
+		"useradd", "systemctl daemon-reload", "systemctl enable --quiet argonis-collector.service argonis-web.service",
+		"systemctl restart argonis-collector.service", "systemctl restart argonis-web.service",
+	} {
 		if !strings.Contains(joined, c) {
 			t.Errorf("commande %q absente :\n%s", c, joined)
 		}

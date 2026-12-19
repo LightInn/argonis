@@ -19,7 +19,7 @@ func TestFuncPackage(t *testing.T) {
 		"runtime.goexit":                                       "runtime",
 		"type:.eq.[2]string":                                   "type:",
 	} {
-		if got := funcPackage(in); got != want && !(want == "type:" && got == "") {
+		if got := funcPackage(in); got != want && (want != "type:" || got != "") {
 			t.Errorf("funcPackage(%q) = %q, attendu %q", in, got, want)
 		}
 	}

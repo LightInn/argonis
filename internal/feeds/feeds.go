@@ -37,7 +37,7 @@ func New(version string) *Client {
 
 // Fetch lit un flux.
 func (c *Client) Fetch(ctx context.Context, url string) ([]Item, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return nil, err
 	}

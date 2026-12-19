@@ -230,8 +230,10 @@ func Assess(in Input) Result {
 	// avant la prochaine version de l'éditeur. Posé après les exceptions ci-dessus : même
 	// un paquet vu dans le binaire n'est pas corrigeable par vous.
 	if in.ThirdParty && !in.KEV && !(in.EPSSKnown && in.EPSS >= 0.1) {
-		assumedUnlikely = append(assumedUnlikely, Reason{"third_party",
-			"Logiciel utilisé tel quel : cette dépendance ne se corrige que par une nouvelle version de l'éditeur, à installer quand elle sort.", Assumed})
+		assumedUnlikely = append(assumedUnlikely, Reason{
+			"third_party",
+			"Logiciel utilisé tel quel : cette dépendance ne se corrige que par une nouvelle version de l'éditeur, à installer quand elle sort.", Assumed,
+		})
 	}
 	// Le niveau retenu est le plus fort parmi les raisons qui restent ; toutes les raisons
 	// de bruit sont affichées, les faits observés d'abord.

@@ -31,8 +31,10 @@ func (s *Server) setTriage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "formulaire illisible", http.StatusBadRequest)
 		return
 	}
-	c := triageCell{TargetID: r.PostForm.Get("target"), VulnID: r.PostForm.Get("vuln"),
-		Status: r.PostForm.Get("status"), Note: r.PostForm.Get("note")}
+	c := triageCell{
+		TargetID: r.PostForm.Get("target"), VulnID: r.PostForm.Get("vuln"),
+		Status: r.PostForm.Get("status"), Note: r.PostForm.Get("note"),
+	}
 	var until time.Time
 	if c.Status == store.StatusPostponed {
 		days, err := strconv.Atoi(r.PostForm.Get("days"))

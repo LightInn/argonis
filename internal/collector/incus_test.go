@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LightInn/argonis/internal/docker"
 	"github.com/google/go-containerregistry/pkg/name"
+
+	"github.com/LightInn/argonis/internal/docker"
 
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/inventory"
@@ -69,11 +70,13 @@ func TestIncusInventory(t *testing.T) {
 		},
 	}
 	c := &Collector{Store: st, Node: "hote", Version: "t", Interval: time.Hour, Sources: []MachineSource{src}}
-	c.Inventorier = Inventorier{TmpDir: t.TempDir(), HostRoot: "/", HostName: "hote",
+	c.Inventorier = Inventorier{
+		TmpDir: t.TempDir(), HostRoot: "/", HostName: "hote",
 		ScanHost: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
 		ScanImage: func(context.Context, string) ([]inventory.Package, error) {
 			return []inventory.Package{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"}}, nil
-		}}
+		},
+	}
 	if w, err := c.Inventory(ctx); err != nil || len(w) != 0 {
 		t.Fatalf("avertissements : %v, %v", w, err)
 	}
@@ -122,9 +125,12 @@ func TestIncusInventory(t *testing.T) {
 type fakeK8s struct{}
 
 func (fakeK8s) Containers(context.Context) ([]docker.Container, error) {
-	return []docker.Container{{Name: "prod/api", Image: "ghcr.io/me/api:1", ImageID: "sha256:aa", State: "running",
-		Labels: map[string]string{NamespaceLabel: "prod", "app.kubernetes.io/part-of": "shop"}}}, nil
+	return []docker.Container{{
+		Name: "prod/api", Image: "ghcr.io/me/api:1", ImageID: "sha256:aa", State: "running",
+		Labels: map[string]string{NamespaceLabel: "prod", "app.kubernetes.io/part-of": "shop"},
+	}}, nil
 }
+
 func (fakeK8s) SaveImage(_ context.Context, id, dir string) (string, error) {
 	p := filepath.Join(dir, "i.tar")
 	return p, os.WriteFile(p, []byte(id), 0o600)
@@ -136,9 +142,11 @@ func TestIncusReadsRegistriesFromInstance(t *testing.T) {
 	ctx := context.Background()
 	osr := "ID=debian\nVERSION_ID=12\n"
 	files := map[string]map[string]string{
-		"k3s-1": {"/etc/os-release": osr, "/var/lib/dpkg/status": "x",
+		"k3s-1": {
+			"/etc/os-release": osr, "/var/lib/dpkg/status": "x",
 			k3sKubeconfig:                      "clusters:\n- cluster: {certificate-authority-data: Zm9v}\nusers:\n- user: {token: abc}\n",
-			"/etc/rancher/k3s/registries.yaml": "configs:\n  harbor.x:\n    auth: {username: robot, password: pw}\n"},
+			"/etc/rancher/k3s/registries.yaml": "configs:\n  harbor.x:\n    auth: {username: robot, password: pw}\n",
+		},
 	}
 	webDown := false
 	src := &IncusSource{

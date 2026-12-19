@@ -71,7 +71,8 @@ func (e *env) login(deviceID string, id age.Identity) (int, map[string]any) {
 	}
 	secret, _ := io.ReadAll(r)
 	return e.call("POST", "/api/v1/session", "", map[string]string{
-		"device_id": deviceID, "challenge_id": ch["challenge_id"].(string), "response": base64.StdEncoding.EncodeToString(secret)})
+		"device_id": deviceID, "challenge_id": ch["challenge_id"].(string), "response": base64.StdEncoding.EncodeToString(secret),
+	})
 }
 
 func TestVerificationCodeFormula(t *testing.T) {
@@ -134,8 +135,10 @@ func TestPairingFlow(t *testing.T) {
 	if _, err := age.Decrypt(bytes.NewReader(ct), other); err == nil {
 		t.Fatal("défi lisible sans la clé de l'appareil")
 	}
-	if code, out := e.call("POST", "/api/v1/session", "", map[string]string{"device_id": devID, "challenge_id": ch["challenge_id"].(string),
-		"response": base64.StdEncoding.EncodeToString(make([]byte, 32))}); code != 401 || out["code"] != CodeExpired {
+	if code, out := e.call("POST", "/api/v1/session", "", map[string]string{
+		"device_id": devID, "challenge_id": ch["challenge_id"].(string),
+		"response": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+	}); code != 401 || out["code"] != CodeExpired {
 		t.Fatalf("mauvaise réponse: %d %v", code, out)
 	}
 

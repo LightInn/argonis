@@ -537,7 +537,7 @@ func (b *Bumper) syncRepo(ctx context.Context, r BumpRepo, dir string) error {
 				"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic "+cred)
 		}
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("git %s : %v : %s", args[0], err, strings.TrimSpace(string(out)))
+			return fmt.Errorf("git %s : %w : %s", args[0], err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}

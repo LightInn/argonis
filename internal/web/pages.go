@@ -194,8 +194,10 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, "projets", "layout", projetsData{Tab: "projets", Version: s.Version, Overview: ov, Groups: groupTargets(ov.Targets), Now: time.Now(),
-		Map: mapScene(ov.Targets, plan.Actions), Ring: ringScene(ov.Relevant, "pertinentes", 148)})
+	s.renderCached(w, r, key, "projets", "layout", projetsData{
+		Tab: "projets", Version: s.Version, Overview: ov, Groups: groupTargets(ov.Targets), Now: time.Now(),
+		Map: mapScene(ov.Targets, plan.Actions), Ring: ringScene(ov.Relevant, "pertinentes", 148),
+	})
 }
 
 type faillesData struct {

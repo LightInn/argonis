@@ -94,13 +94,17 @@ func TestEndToEndInfisicalAction(t *testing.T) {
 	}
 
 	// Le cluster : le pod d'Infisical, déployé par la HelmRelease « infisical ».
-	flux := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerFluxHelm, Namespace: "infisical", Release: "infisical",
-		Workload: "Deployment/infisical-infisical-standalone-infisical", Container: "infisical", Chart: "infisical-standalone", ChartVersion: "1.12.18"}
+	flux := &report.Deploy{
+		Runtime: report.RuntimeKube, Manager: report.ManagerFluxHelm, Namespace: "infisical", Release: "infisical",
+		Workload: "Deployment/infisical-infisical-standalone-infisical", Container: "infisical", Chart: "infisical-standalone", ChartVersion: "1.12.18",
+	}
 	if err := st.ReplacePackages(ctx, "image:inf", []store.Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SyncTargets(ctx, "infra.tooling.tooling-manager-01", []store.Target{{ID: "n/container:infisical/infisical", Kind: "container",
-		Name: "infisical/infisical", Image: "infisical/infisical:v0.167.23", Source: "image:inf", Project: "infisical", Deploy: flux}}, ""); err != nil {
+	if err := st.SyncTargets(ctx, "infra.tooling.tooling-manager-01", []store.Target{{
+		ID: "n/container:infisical/infisical", Kind: "container",
+		Name: "infisical/infisical", Image: "infisical/infisical:v0.167.23", Source: "image:inf", Project: "infisical", Deploy: flux,
+	}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.UpsertVuln(ctx, store.Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}); err != nil {

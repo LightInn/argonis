@@ -54,8 +54,10 @@ func stateFile(ctx context.Context, e *Env, check, prefix, title, path string, s
 	if err != nil {
 		return nil, fmt.Errorf("%s : %w", path, err)
 	}
-	return &Observation{Check: check, Key: prefix + path, Kind: KindState, Severity: sev, Title: title + path,
-		Fingerprint: fp, Path: path, Size: info.Size, ModTime: info.ModTime}, nil
+	return &Observation{
+		Check: check, Key: prefix + path, Kind: KindState, Severity: sev, Title: title + path,
+		Fingerprint: fp, Path: path, Size: info.Size, ModTime: info.ModTime,
+	}, nil
 }
 
 // filesState observe une liste de fichiers fixes puis le contenu plat de dossiers.
@@ -170,9 +172,11 @@ var CheckPreload = Check{ID: "preload", Removal: false, Run: func(ctx context.Co
 	}
 	for _, l := range strings.Split(string(b), "\n") {
 		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
-			return []Observation{{Check: "preload", Key: "preload", Kind: KindRule, Severity: SevCritical,
+			return []Observation{{
+				Check: "preload", Key: "preload", Kind: KindRule, Severity: SevCritical,
 				Title:  "/etc/ld.so.preload n'est pas vide",
-				Detail: "Une bibliothèque est injectée dans tous les programmes lancés sur la machine."}}, nil
+				Detail: "Une bibliothèque est injectée dans tous les programmes lancés sur la machine.",
+			}}, nil
 		}
 	}
 	return nil, nil

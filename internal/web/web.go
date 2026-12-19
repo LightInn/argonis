@@ -232,8 +232,13 @@ type stepView struct {
 type stepDef struct{ phase, label string }
 
 var fullSteps = []stepDef{
-	{"coolify", "Coolify"}, {"host", "Hôte"}, {"images", "Images"},
-	{"osv", "Correspondance OSV"}, {"vulns", "Téléchargement des fiches"}, {"link", "Analyse des résultats"}, {"intel", "KEV / EPSS"},
+	{"coolify", "Coolify"},
+	{"host", "Hôte"},
+	{"images", "Images"},
+	{"osv", "Correspondance OSV"},
+	{"vulns", "Téléchargement des fiches"},
+	{"link", "Analyse des résultats"},
+	{"intel", "KEV / EPSS"},
 }
 
 func newRunView(sc store.Scan, now time.Time) *runView {
@@ -371,8 +376,10 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		t.URL = s.Join.URL
 	}
 	tok := t.String()
-	s.render(w, "partials", "token", tokenData{Token: tok, Install: "curl -fsSL " + InstallScript + " | sudo sh",
-		Command: JoinCommand(s.Join.URL, tok), Expires: exp, Join: s.Join})
+	s.render(w, "partials", "token", tokenData{
+		Token: tok, Install: "curl -fsSL " + InstallScript + " | sudo sh",
+		Command: JoinCommand(s.Join.URL, tok), Expires: exp, Join: s.Join,
+	})
 }
 
 // ---- Pages ----
@@ -664,8 +671,10 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 			fixed = f.Fixed
 		}
 	}
-	d := vulnData{Tab: "failles", Version: s.Version, Vuln: v, Filter: f, Findings: fs, Now: time.Now(),
-		Impact: impact.Classify(v.ID, v.Summary, v.Details), Status: impact.Status(v.CVEs, fixed), Affected: aff}
+	d := vulnData{
+		Tab: "failles", Version: s.Version, Vuln: v, Filter: f, Findings: fs, Now: time.Now(),
+		Impact: impact.Classify(v.ID, v.Summary, v.Details), Status: impact.Status(v.CVEs, fixed), Affected: aff,
+	}
 	d.Life, d.LifeAt = lifeScene(fs, v.Published, v.Severity)
 	d.Path, d.PathText = pathScene(fs, v.ID, d.Impact.Label)
 	d.SevBar = js(map[string]any{"kind": "sevbar", "score": v.Score})

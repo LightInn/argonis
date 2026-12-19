@@ -50,7 +50,7 @@ type CVSS struct {
 
 // Score renvoie le score CVSS le plus récent (v4, v3.1, v3.0, puis v2) d'une CVE.
 func (n *NVD) Score(ctx context.Context, cve string) (CVSS, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.URL+"?cveId="+url.QueryEscape(cve), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.URL+"?cveId="+url.QueryEscape(cve), http.NoBody)
 	if err != nil {
 		return CVSS{}, err
 	}

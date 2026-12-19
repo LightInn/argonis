@@ -76,7 +76,7 @@ func (s *IncusSource) Machines(ctx context.Context, host string, base Inventorie
 			warnings = append(warnings, fmt.Sprintf("Incus : nom d'instance %q inutilisable", in.Name))
 			continue
 		}
-		in := in
+
 		iv := base
 		iv.HostName, iv.SkipHost = in.Name, false
 		iv.HostDeploy = &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: in.Name, IncusProject: in.Project}

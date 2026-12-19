@@ -183,12 +183,15 @@ type brokenReader struct{}
 func (brokenReader) Stat(context.Context, string) (intrusion.FileInfo, error) {
 	return intrusion.FileInfo{}, errors.New("API Incus hors service")
 }
+
 func (brokenReader) Read(context.Context, string, int64) ([]byte, error) {
 	return nil, errors.New("API Incus hors service")
 }
+
 func (brokenReader) Tail(context.Context, string, int64) ([]byte, error) {
 	return nil, errors.New("API Incus hors service")
 }
+
 func (brokenReader) List(context.Context, string) ([]string, error) {
 	return nil, errors.New("API Incus hors service")
 }
@@ -196,7 +199,8 @@ func (brokenReader) List(context.Context, string) ([]string, error) {
 func TestIntrusionUnreachableTargetCreatesNothing(t *testing.T) {
 	src := &fakeIntrusionSource{}
 	src.set(IntrusionTarget{Node: "infra.vm1", Reader: intrusion.NewMemReader(fsWith(map[string]string{
-		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/root:/bin/sh\n", "/etc/shadow": healthyFS()["/etc/shadow"] + "toor:!:1:::::\n"}))})
+		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/root:/bin/sh\n", "/etc/shadow": healthyFS()["/etc/shadow"] + "toor:!:1:::::\n",
+	}))})
 	c, st, _ := newIntrusionCollector(t, src)
 	c.runIntrusion(context.Background())
 	before, _ := st.IntrusionSignals(context.Background(), "infra.vm1", false)
@@ -219,7 +223,8 @@ func TestIntrusionUnreachableTargetCreatesNothing(t *testing.T) {
 func TestIntrusionAlertThreshold(t *testing.T) {
 	src := &fakeIntrusionSource{}
 	src.set(IntrusionTarget{Node: "infra.vm1", Reader: intrusion.NewMemReader(fsWith(map[string]string{
-		"/etc/passwd": healthyFS()["/etc/passwd"] + "backdoor:x:998:998::/var/x:/bin/bash\n", "/etc/shadow": healthyFS()["/etc/shadow"] + "backdoor:!:1:::::\n"}))})
+		"/etc/passwd": healthyFS()["/etc/passwd"] + "backdoor:x:998:998::/var/x:/bin/bash\n", "/etc/shadow": healthyFS()["/etc/shadow"] + "backdoor:!:1:::::\n",
+	}))})
 	c, st, al := newIntrusionCollector(t, src)
 	c.IntrusionAlertMin = "critique"
 	c.runIntrusion(context.Background())
@@ -314,9 +319,11 @@ type fakeIncusFiles struct{ fakeIncus }
 func (fakeIncusFiles) StatFile(context.Context, incus.Instance, string) (incus.FileStat, error) {
 	return incus.FileStat{Size: -1}, nil
 }
+
 func (fakeIncusFiles) ListDir(context.Context, incus.Instance, string) ([]string, error) {
 	return nil, incus.ErrNotFound
 }
+
 func (fakeIncusFiles) ReadFileMax(context.Context, incus.Instance, string, int64) ([]byte, error) {
 	return nil, incus.ErrNotFound
 }
@@ -419,7 +426,8 @@ func TestIntrusionPassKeepsItsSettingsWhenReloaded(t *testing.T) {
 	gate := make(chan struct{})
 	src := &fakeIntrusionSource{}
 	src.set(IntrusionTarget{Node: "infra.a", Reader: gatedReader{Reader: intrusion.NewMemReader(fsWith(map[string]string{
-		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/root:/usr/sbin/nologin\n", "/etc/shadow": healthyFS()["/etc/shadow"] + "toor:!:1:::::\n"})), gate: gate}})
+		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/root:/usr/sbin/nologin\n", "/etc/shadow": healthyFS()["/etc/shadow"] + "toor:!:1:::::\n",
+	})), gate: gate}})
 	c, _, al := newIntrusionCollector(t, src)
 	c.startIntrusion(context.Background())
 	// le rechargement des réglages (boucle principale) remplace les champs pendant le passage

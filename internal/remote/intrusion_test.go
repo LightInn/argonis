@@ -20,8 +20,10 @@ func seedIntrusion(t *testing.T, e *env) {
 	if _, err := e.st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"ports": false, "comptes": true}, obs, tR); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.SaveIntrusionRun(ctx, store.IntrusionRun{Node: "infra.vm1", StartedAt: tR, FinishedAt: tR.Add(5 * time.Second), OK: true,
-		Unreadable: map[string]string{"connexions-ssh": "journal absent"}, Files: 12, Bytes: 2048, CPUms: 7}); err != nil {
+	if err := e.st.SaveIntrusionRun(ctx, store.IntrusionRun{
+		Node: "infra.vm1", StartedAt: tR, FinishedAt: tR.Add(5 * time.Second), OK: true,
+		Unreadable: map[string]string{"connexions-ssh": "journal absent"}, Files: 12, Bytes: 2048, CPUms: 7,
+	}); err != nil {
 		t.Fatal(err)
 	}
 }

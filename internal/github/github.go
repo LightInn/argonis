@@ -105,9 +105,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, out a
 func (c *Client) apiError(resp *http.Response, raw []byte) error {
 	e := &APIError{Status: resp.StatusCode}
 	switch {
-	case resp.StatusCode == 401:
+	case resp.StatusCode == http.StatusUnauthorized:
 		e.Message = "jeton refusé par GitHub (401) : absent, expiré ou révoqué"
-	case resp.StatusCode == 403 && resp.Header.Get("X-RateLimit-Remaining") == "0":
+	case resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0":
 		e.RateLimited = true
 		if n, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
 			e.Reset = time.Unix(n, 0)
@@ -116,9 +116,9 @@ func (c *Client) apiError(resp *http.Response, raw []byte) error {
 		if !e.Reset.IsZero() {
 			e.Message += ", reprise à " + e.Reset.Format("15:04")
 		}
-	case resp.StatusCode == 404:
+	case resp.StatusCode == http.StatusNotFound:
 		e.Message = "dépôt introuvable ou jeton sans accès (404)"
-	case resp.StatusCode == 403 && strings.Contains(string(raw), "not accessible"):
+	case resp.StatusCode == http.StatusForbidden && strings.Contains(string(raw), "not accessible"):
 		e.NotAccessible = true
 		e.Message = "GitHub : accès refusé au jeton (403)"
 	default:
@@ -281,8 +281,10 @@ func (c *Client) prPageQuery(ctx context.Context, query, owner, repo, state stri
 }
 
 func (c *Client) prOf(n prNode) PR {
-	p := PR{Number: n.Number, Title: n.Title, URL: n.URL, Branch: n.Branch, Draft: n.IsDraft, Merged: n.Merged,
-		Conflict: n.Mergeable == "CONFLICTING", UpdatedAt: n.UpdatedAt, MergedAt: n.MergedAt}
+	p := PR{
+		Number: n.Number, Title: n.Title, URL: n.URL, Branch: n.Branch, Draft: n.IsDraft, Merged: n.Merged,
+		Conflict: n.Mergeable == "CONFLICTING", UpdatedAt: n.UpdatedAt, MergedAt: n.MergedAt,
+	}
 	if n.Author != nil {
 		p.Author = n.Author.Login
 	}

@@ -9,8 +9,10 @@ import (
 var tPR = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 
 func samplePR(n int, file string) RepoPR {
-	return RepoPR{Scope: "infra", Number: n, Title: "update", URL: "https://github.com/o/r/pull/1", Branch: "renovate/x",
-		CI: "success", UpdatedAt: tPR, Changes: []PRChange{{File: file, Old: "v1", New: "v2", Context: "repository: a/b"}}}
+	return RepoPR{
+		Scope: "infra", Number: n, Title: "update", URL: "https://github.com/o/r/pull/1", Branch: "renovate/x",
+		CI: "success", UpdatedAt: tPR, Changes: []PRChange{{File: file, Old: "v1", New: "v2", Context: "repository: a/b"}},
+	}
 }
 
 func TestReplaceRepoPRsIsPerScope(t *testing.T) {

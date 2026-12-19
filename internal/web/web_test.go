@@ -27,10 +27,14 @@ func seed(t *testing.T) *store.Store {
 		}
 	}
 	must(st.ReplacePackages(ctx, "image:sha256:blog", []store.Pkg{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"}}, ""))
-	must(st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:app123", Kind: "container", Name: "app123-1", Image: "blog:latest",
-		Source: "image:sha256:blog", State: "running", CoolifyUUID: "app123", CoolifyName: "Mon <blog>", CoolifyProject: "Perso / production", CoolifyGit: "me/blog main abc1234"}}, ""))
-	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-aaaa-bbbb-cccc", Summary: "Prototype pollution", Severity: "CRITICAL", Score: 9.8,
-		CVEs: []string{"CVE-2026-1111"}, References: []string{"https://example.org/a", "javascript:alert(1)"}}))
+	must(st.SyncTargets(ctx, "vps1", []store.Target{{
+		ID: "vps1/container:app123", Kind: "container", Name: "app123-1", Image: "blog:latest",
+		Source: "image:sha256:blog", State: "running", CoolifyUUID: "app123", CoolifyName: "Mon <blog>", CoolifyProject: "Perso / production", CoolifyGit: "me/blog main abc1234",
+	}}, ""))
+	must(st.UpsertVuln(ctx, store.Vuln{
+		ID: "GHSA-aaaa-bbbb-cccc", Summary: "Prototype pollution", Severity: "CRITICAL", Score: 9.8,
+		CVEs: []string{"CVE-2026-1111"}, References: []string{"https://example.org/a", "javascript:alert(1)"},
+	}))
 	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"},
 		[]store.PkgVuln{{VulnID: "GHSA-aaaa-bbbb-cccc", Fixed: "4.17.21"}}))
 	return st
@@ -123,7 +127,7 @@ func TestBasicAuth(t *testing.T) {
 	if code, _, _ := get(t, h, "GET", "/", nil); code != 401 {
 		t.Fatalf("sans mot de passe: %d", code)
 	}
-	req := httptest.NewRequest("GET", "/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.SetBasicAuth("argonis", "s3cret")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -142,8 +146,10 @@ func TestBumpsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err := st.ReplaceBumps(ctx, "gitops", []store.Bump{{ID: "a", Repo: "gitops", File: "apps.yaml", Line: 4, Kind: "image", Name: "getmeili/meilisearch",
-		Current: "latest", Latest: "v1.12.0", Type: "other", Floating: true, Notes: "## v1.12.0\nNouveautés <b>"}}); err != nil {
+	if err := st.ReplaceBumps(ctx, "gitops", []store.Bump{{
+		ID: "a", Repo: "gitops", File: "apps.yaml", Line: 4, Kind: "image", Name: "getmeili/meilisearch",
+		Current: "latest", Latest: "v1.12.0", Type: "other", Floating: true, Notes: "## v1.12.0\nNouveautés <b>",
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	srv, err := New(st, "", "test")
@@ -151,7 +157,7 @@ func TestBumpsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/bumps", nil))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/bumps", nil))
 	body := rec.Body.String()
 	if rec.Code != 200 || !strings.Contains(body, "getmeili/meilisearch") || !strings.Contains(body, "v1.12.0") || !strings.Contains(body, "épinglez-la") {
 		t.Fatalf("page des versions (%d) : %s", rec.Code, body)

@@ -137,8 +137,10 @@ func coolifyResources(ctx context.Context, st *store.Store) ([]coolify.Resource,
 	}
 	out := make([]coolify.Resource, len(rs))
 	for i, r := range rs {
-		out[i] = coolify.Resource{ID: r.ID, UUID: r.UUID, Name: r.Name, Kind: r.Kind, Project: r.Project, FQDN: r.FQDN,
-			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, GitCommit: r.Git}
+		out[i] = coolify.Resource{
+			ID: r.ID, UUID: r.UUID, Name: r.Name, Kind: r.Kind, Project: r.Project, FQDN: r.FQDN,
+			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, GitCommit: r.Git,
+		}
 	}
 	return out, nil
 }
@@ -236,8 +238,10 @@ func shortSHA(s string) string {
 func toStore(pkgs []report.Package) []store.Pkg {
 	out := make([]store.Pkg, len(pkgs))
 	for i, p := range pkgs {
-		out[i] = store.Pkg{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location,
-			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via}
+		out[i] = store.Pkg{
+			Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location,
+			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via,
+		}
 	}
 	return out
 }
@@ -248,8 +252,10 @@ func clipDeploy(d *report.Deploy) *report.Deploy {
 		return nil
 	}
 	c := *d
-	for _, f := range []*string{&c.Runtime, &c.Manager, &c.Namespace, &c.Workload, &c.Container, &c.Chart, &c.ChartVersion,
-		&c.Release, &c.ComposeProject, &c.ComposeDir, &c.Service, &c.Instance, &c.IncusProject} {
+	for _, f := range []*string{
+		&c.Runtime, &c.Manager, &c.Namespace, &c.Workload, &c.Container, &c.Chart, &c.ChartVersion,
+		&c.Release, &c.ComposeProject, &c.ComposeDir, &c.Service, &c.Instance, &c.IncusProject,
+	} {
 		if len(*f) > 256 {
 			*f = (*f)[:256]
 		}

@@ -77,9 +77,11 @@ type intrusionConfig struct {
 }
 
 func (c *Collector) intrusionSnapshot() intrusionConfig {
-	cfg := intrusionConfig{sources: append([]MachineSource(nil), c.Sources...), notifier: c.Notifier, alertMin: c.IntrusionAlertMin,
+	cfg := intrusionConfig{
+		sources: append([]MachineSource(nil), c.Sources...), notifier: c.Notifier, alertMin: c.IntrusionAlertMin,
 		hostRoot: c.HostRoot, local: c.IntrusionLocal, checks: c.IntrusionChecks, budget: c.IntrusionBudget, pause: c.IntrusionPause,
-		files: c.IntrusionRate.FilesPerSec, bytes: c.IntrusionRate.BytesPerSec, node: c.NodeName()}
+		files: c.IntrusionRate.FilesPerSec, bytes: c.IntrusionRate.BytesPerSec, node: c.NodeName(),
+	}
 	if cfg.files == 0 && cfg.bytes == 0 {
 		cfg.files, cfg.bytes = defaultIntrusionFilesPerSec, defaultIntrusionBytesPerSec
 	}
@@ -194,16 +196,20 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 	res := intrusion.Run(rctx, cfg.checks, env, cfg.budget)
 	cpu := intrusion.ThreadCPU() - cpu0
 
-	run := store.IntrusionRun{Node: tg.Node, StartedAt: started, FinishedAt: time.Now(), OK: len(res.Ran) > 0,
+	run := store.IntrusionRun{
+		Node: tg.Node, StartedAt: started, FinishedAt: time.Now(), OK: len(res.Ran) > 0,
 		Incomplete: res.Incomplete, Unreadable: res.Unreadable, Skipped: res.Skipped,
-		Files: res.Files, Bytes: res.Bytes, CPUms: cpu.Milliseconds()}
+		Files: res.Files, Bytes: res.Bytes, CPUms: cpu.Milliseconds(),
+	}
 	var fresh []store.IntrusionSignal
 	switch {
 	case len(res.Ran) > 0:
 		obs := make([]store.IntrusionObs, len(res.Observations))
 		for i, o := range res.Observations {
-			obs[i] = store.IntrusionObs{Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
-				Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime}
+			obs[i] = store.IntrusionObs{
+				Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
+				Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
+			}
 		}
 		ran := map[string]bool{}
 		for _, id := range res.Ran {

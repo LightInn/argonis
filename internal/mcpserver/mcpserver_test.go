@@ -31,8 +31,10 @@ func seed(t *testing.T) string {
 		}
 	}
 	must(st.ReplacePackages(ctx, "image:web", []store.Pkg{{Ecosystem: "npm", Name: "vite", Version: "5"}, {Ecosystem: "npm", Name: "lodash", Version: "1"}}, ""))
-	must(st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:web", Kind: "container", Name: "web-1", Source: "image:web",
-		CoolifyUUID: "abc", CoolifyName: "blog", CoolifyFQDN: "https://blog.exemple.org", CoolifyGit: "me/blog main abc1234"}}, ""))
+	must(st.SyncTargets(ctx, "vps1", []store.Target{{
+		ID: "vps1/container:web", Kind: "container", Name: "web-1", Source: "image:web",
+		CoolifyUUID: "abc", CoolifyName: "blog", CoolifyFQDN: "https://blog.exemple.org", CoolifyGit: "me/blog main abc1234",
+	}}, ""))
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-kev", Summary: "lecture de fichiers", Severity: "HIGH", Score: 7.5, CVEs: []string{"CVE-2026-9"}}))
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-low", Severity: "LOW", Score: 2}))
 	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "vite", Version: "5"}, []store.PkgVuln{{VulnID: "GHSA-kev", Fixed: "5.1"}}))
@@ -164,7 +166,8 @@ func TestMCPIntrusionReadOnlyAndOutput(t *testing.T) {
 	}
 	at := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
 	if _, err := w.RecordIntrusion(ctx, "vps1.vm", map[string]bool{"comptes": true}, []store.IntrusionObs{
-		{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor (UID 0)"}}, at); err != nil {
+		{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor (UID 0)"},
+	}, at); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.SaveIntrusionRun(ctx, store.IntrusionRun{Node: "vps1.vm", StartedAt: at, FinishedAt: at.Add(time.Second), OK: true, Files: 3}); err != nil {

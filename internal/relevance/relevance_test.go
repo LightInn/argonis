@@ -60,14 +60,20 @@ func TestAssess(t *testing.T) {
 		{"dépendance de prod", Input{Ecosystem: "npm", Package: "express", Exposed: true}, Relevant, "exposed"},
 		{"npm interne à l'image Node", Input{Ecosystem: "npm", Package: "tar", Locations: []string{"usr/local/lib/node_modules/npm/node_modules/tar/package.json"}}, Unlikely, "tooling_location"},
 		{"un exemplaire hors outil garde la faille pertinente", Input{Ecosystem: "npm", Package: "tar", Locations: []string{"usr/local/lib/node_modules/npm/node_modules/tar/package.json", "app/package-lock.json"}}, Relevant, ""},
-		{"Go : package vulnérable non lié", Input{Ecosystem: "Go", Package: "stdlib", Vuln: Features{Imports: map[string][]string{"stdlib": {"archive/tar"}}},
-			Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}}}, Unused, "go_not_linked"},
-		{"Go : package vulnérable lié", Input{Ecosystem: "Go", Package: "stdlib", Vuln: Features{Imports: map[string][]string{"stdlib": {"net/http"}}},
-			Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}}}, Relevant, "go_linked"},
+		{"Go : package vulnérable non lié", Input{
+			Ecosystem: "Go", Package: "stdlib", Vuln: Features{Imports: map[string][]string{"stdlib": {"archive/tar"}}},
+			Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}},
+		}, Unused, "go_not_linked"},
+		{"Go : package vulnérable lié", Input{
+			Ecosystem: "Go", Package: "stdlib", Vuln: Features{Imports: map[string][]string{"stdlib": {"net/http"}}},
+			Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}},
+		}, Relevant, "go_linked"},
 		{"Go : binaire non analysé", Input{Ecosystem: "Go", Package: "stdlib", Vuln: Features{Imports: map[string][]string{"stdlib": {"archive/tar"}}}}, Relevant, ""},
 		{"Go : fiche sans imports", Input{Ecosystem: "Go", Package: "x", Facts: PkgFacts{Reach: true}}, Relevant, ""},
-		{"Go : non lié mais KEV reste non utilisé (fait observé)", Input{Ecosystem: "Go", Package: "stdlib", KEV: true, Vuln: Features{Imports: map[string][]string{"stdlib": {"archive/tar"}}},
-			Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}}}, Unused, "go_not_linked"},
+		{"Go : non lié mais KEV reste non utilisé (fait observé)", Input{
+			Ecosystem: "Go", Package: "stdlib", KEV: true, Vuln: Features{Imports: map[string][]string{"stdlib": {"archive/tar"}}},
+			Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}},
+		}, Unused, "go_not_linked"},
 		{"Windows seulement", Input{Ecosystem: "npm", Package: "x", Summary: "Only affects Windows systems"}, Unused, "other_platform"},
 		{"Windows et Linux", Input{Ecosystem: "npm", Package: "x", Summary: "Affects Windows and Linux systems"}, Relevant, ""},
 	}
@@ -94,9 +100,11 @@ func TestAssess(t *testing.T) {
 
 // Un paquet vu dans le binaire ne tombe jamais sur une simple hypothèse.
 func TestLinkedBlocksAssumptions(t *testing.T) {
-	in := Input{Ecosystem: "Go", Package: "stdlib", Container: true, EPSSKnown: true, EPSS: 0.0001, Published: time.Now().Add(-1000 * time.Hour),
+	in := Input{
+		Ecosystem: "Go", Package: "stdlib", Container: true, EPSSKnown: true, EPSS: 0.0001, Published: time.Now().Add(-1000 * time.Hour),
 		Vuln:  Features{Imports: map[string][]string{"stdlib": {"net/http"}}},
-		Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}}}
+		Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}},
+	}
 	if r := Assess(in); r.Level != Relevant {
 		t.Errorf("niveau %s", r.Level)
 	}
@@ -131,8 +139,10 @@ func TestIsOS(t *testing.T) {
 }
 
 func TestThirdPartyIsNoiseUnlessExploited(t *testing.T) {
-	base := Input{Ecosystem: "Alpine:v3.22", Package: "openssl", Version: "3.5.6-r0", Container: true, ThirdParty: true,
-		Summary: "TLS handshake flaw", EPSSKnown: true, EPSS: 0.02}
+	base := Input{
+		Ecosystem: "Alpine:v3.22", Package: "openssl", Version: "3.5.6-r0", Container: true, ThirdParty: true,
+		Summary: "TLS handshake flaw", EPSSKnown: true, EPSS: 0.02,
+	}
 	r := Assess(base)
 	if r.Level != Unlikely || r.Reasons[0].Code != "third_party" {
 		t.Fatalf("logiciel tiers : %+v", r)

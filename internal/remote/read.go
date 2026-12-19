@@ -211,8 +211,10 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 		return Summary{}, err
 	}
 	now := time.Now()
-	out := Summary{Instance: instance, Version: version, GeneratedAt: now.UTC(), Counts: countsOf(ov.Counts),
-		Relevant: countsOf(ov.Relevant), Noise: ov.Noise, UrgentRel: ov.UrgentRelevant, Urgent: ov.Urgent, Exploited: ov.Exploited, Dismissed: ov.Dismissed, Nodes: []Node{}, Targets: []Target{}}
+	out := Summary{
+		Instance: instance, Version: version, GeneratedAt: now.UTC(), Counts: countsOf(ov.Counts),
+		Relevant: countsOf(ov.Relevant), Noise: ov.Noise, UrgentRel: ov.UrgentRelevant, Urgent: ov.Urgent, Exploited: ov.Exploited, Dismissed: ov.Dismissed, Nodes: []Node{}, Targets: []Target{},
+	}
 	for _, sc := range scans {
 		if sc.Status != "running" {
 			out.LastScan = &Scan{Kind: sc.Kind, Status: sc.Status, FinishedAt: sc.FinishedAt.UTC(), Message: sc.Message}
@@ -220,13 +222,17 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 		}
 	}
 	for _, n := range nodes {
-		out.Nodes = append(out.Nodes, Node{Name: n.Name, Role: n.Role, LastSeen: n.LastSeen.UTC(), Silent: n.Silent(now),
-			Revoked: n.Revoked, Version: n.Version, Targets: n.Targets})
+		out.Nodes = append(out.Nodes, Node{
+			Name: n.Name, Role: n.Role, LastSeen: n.LastSeen.UTC(), Silent: n.Silent(now),
+			Revoked: n.Revoked, Version: n.Version, Targets: n.Targets,
+		})
 	}
 	for _, t := range ov.Targets {
-		tt := Target{ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
+		tt := Target{
+			ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
 			PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts),
-			Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform}
+			Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform,
+		}
 		if t.CoolifyUUID != "" {
 			tt.Coolify = &Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
 		}
@@ -248,8 +254,10 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 		if len(out.TopRisks) == 5 {
 			break
 		}
-		out.TopRisks = append(out.TopRisks, Risk{TargetID: r.ID, Name: r.Name, Project: r.Project, Node: r.Node, Urgent: r.Urgent,
-			KEV: r.KEV, Total: r.Total, MaxPriority: r.Max, Exposed: r.Exposed})
+		out.TopRisks = append(out.TopRisks, Risk{
+			TargetID: r.ID, Name: r.Name, Project: r.Project, Node: r.Node, Urgent: r.Urgent,
+			KEV: r.KEV, Total: r.Total, MaxPriority: r.Max, Exposed: r.Exposed,
+		})
 	}
 	out.Patches = []Patch{}
 	patches, err := st.PatchLog(ctx, now.Add(-store.PatchKeep))
@@ -266,12 +274,14 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 func FindingsOf(fs []store.Finding) []Finding {
 	out := make([]Finding, 0, len(fs))
 	for _, f := range fs {
-		out = append(out, Finding{TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
+		out = append(out, Finding{
+			TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
 			CoolifyProject: f.CoolifyProject, Project: f.Project, Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, VulnID: f.VulnID,
 			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
 			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed,
 			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,
-			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed), Stage: f.Stage()})
+			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed), Stage: f.Stage(),
+		})
 	}
 	return out
 }
@@ -348,8 +358,10 @@ type Announcement struct {
 func AnnouncementsOf(as []store.Announcement) []Announcement {
 	out := make([]Announcement, 0, len(as))
 	for _, a := range as {
-		out = append(out, Announcement{Title: a.Title, Link: a.Link, Summary: a.Summary, Feed: a.Feed, Published: timePtr(a.Published),
-			SeenAt: a.SeenAt.UTC(), Matches: nonNil(a.Matches)})
+		out = append(out, Announcement{
+			Title: a.Title, Link: a.Link, Summary: a.Summary, Feed: a.Feed, Published: timePtr(a.Published),
+			SeenAt: a.SeenAt.UTC(), Matches: nonNil(a.Matches),
+		})
 	}
 	return out
 }
@@ -380,8 +392,10 @@ func BuildRemediation(ctx context.Context, st *store.Store, targetID, vulnID str
 	if v, err := st.GetVuln(ctx, f.VulnID); err == nil {
 		details = v.Details
 	}
-	return Remediation{Finding: FindingsOf(fs)[0], Stage: f.Stage(), StageLabel: f.StageLabel(), Role: f.Role, Outage: f.Outage,
-		Remedies: f.Remedies(details)}, nil
+	return Remediation{
+		Finding: FindingsOf(fs)[0], Stage: f.Stage(), StageLabel: f.StageLabel(), Role: f.Role, Outage: f.Outage,
+		Remedies: f.Remedies(details),
+	}, nil
 }
 
 func (s *Server) remediation(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
@@ -413,9 +427,11 @@ func (s *Server) vuln(ctx context.Context, w http.ResponseWriter, r *http.Reques
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, Vuln{ID: v.ID, Summary: v.Summary, Details: v.Details, Severity: v.Severity, Score: v.Score,
+	writeJSON(w, http.StatusOK, Vuln{
+		ID: v.ID, Summary: v.Summary, Details: v.Details, Severity: v.Severity, Score: v.Score,
 		CVEs: nonNil(v.CVEs), Published: v.Published.UTC(), Modified: v.Modified.UTC(), References: nonNil(v.References),
-		Findings: FindingsOf(fs)})
+		Findings: FindingsOf(fs),
+	})
 }
 
 func timePtr(t time.Time) *time.Time {

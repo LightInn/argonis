@@ -158,11 +158,15 @@ func (f Finding) Remedies(details string) []Remedy {
 	}
 	out = append(out, cut)
 
-	out = append(out, Remedy{Kind: FixPostpone, Label: "Reporter", Possible: !urgent, Status: StatusPostponed,
-		Detail: map[bool]string{true: "Déconseillé : faille exploitée ou priorité élevée.", false: "Revoir la faille plus tard (7, 30 ou 90 jours) ; elle quitte la liste jusque-là."}[urgent]})
+	out = append(out, Remedy{
+		Kind: FixPostpone, Label: "Reporter", Possible: !urgent, Status: StatusPostponed,
+		Detail: map[bool]string{true: "Déconseillé : faille exploitée ou priorité élevée.", false: "Revoir la faille plus tard (7, 30 ou 90 jours) ; elle quitte la liste jusque-là."}[urgent],
+	})
 
-	na := Remedy{Kind: FixNotAffect, Label: "Non concerné", Status: StatusFalsePositive,
-		Detail: "Le code vulnérable n'est pas utilisé ici : le noter avec sa justification."}
+	na := Remedy{
+		Kind: FixNotAffect, Label: "Non concerné", Status: StatusFalsePositive,
+		Detail: "Le code vulnérable n'est pas utilisé ici : le noter avec sa justification.",
+	}
 	if f.Noisy() {
 		na.Possible = true
 		na.Detail = "Probablement non concerné : " + firstReason(f) + " À confirmer, puis le noter."

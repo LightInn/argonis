@@ -24,7 +24,7 @@ const absentDigest = "sha256:000000000000000000000000000000000000000000000000000
 // renvoie son hôte (127.0.0.1:port, atteint en http par go-containerregistry).
 func testRegistry(t *testing.T, wrap func(http.Handler) http.Handler) string {
 	t.Helper()
-	var h http.Handler = registry.New()
+	h := registry.New()
 	if wrap != nil {
 		h = wrap(h)
 	}

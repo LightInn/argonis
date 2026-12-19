@@ -6,9 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/LightInn/argonis/internal/feeds"
-	"github.com/LightInn/argonis/internal/intel"
-	"github.com/LightInn/argonis/internal/notify"
 	"log/slog"
 	"os"
 	"slices"
@@ -16,6 +13,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/LightInn/argonis/internal/feeds"
+	"github.com/LightInn/argonis/internal/intel"
+	"github.com/LightInn/argonis/internal/notify"
 
 	"github.com/ossf/osv-schema/bindings/go/osvschema"
 
@@ -123,8 +124,10 @@ func (c *Collector) refreshFeeds(ctx context.Context) []string {
 		}
 		as := make([]store.Announcement, 0, len(items))
 		for _, it := range items {
-			as = append(as, store.Announcement{ID: it.ID, Title: it.Title, Link: it.Link, Summary: it.Summary, Published: it.Published,
-				Matches: feeds.Match(it, names)})
+			as = append(as, store.Announcement{
+				ID: it.ID, Title: it.Title, Link: it.Link, Summary: it.Summary, Published: it.Published,
+				Matches: feeds.Match(it, names),
+			})
 		}
 		n, err := c.Store.SaveAnnouncements(ctx, u, as)
 		if err != nil {
@@ -368,8 +371,10 @@ func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
 func toStoreResources(rs []coolify.Resource) []store.CoolifyResource {
 	out := make([]store.CoolifyResource, len(rs))
 	for i, r := range rs {
-		out[i] = store.CoolifyResource{ID: r.ID, UUID: r.UUID, Name: r.Name, Kind: r.Kind, Project: r.Project, FQDN: r.FQDN,
-			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, Git: r.GitCommit, Link: r.Link}
+		out[i] = store.CoolifyResource{
+			ID: r.ID, UUID: r.UUID, Name: r.Name, Kind: r.Kind, Project: r.Project, FQDN: r.FQDN,
+			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, Git: r.GitCommit, Link: r.Link,
+		}
 	}
 	return out
 }

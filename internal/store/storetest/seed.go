@@ -62,8 +62,10 @@ func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
 		for j := 0; j < sc.AppPackages; j++ {
 			// Les dépendances npm se recoupent beaucoup d'un projet à l'autre.
 			n := r.IntN(sc.AppPackages * 3)
-			ps = append(ps, store.Pkg{Ecosystem: "npm", Name: fmt.Sprintf("npm-lib-%04d", n), Version: fmt.Sprintf("%d.%d.0", n%5, r.IntN(4)),
-				Location: "app/package-lock.json", DevOnly: r.IntN(5) == 0})
+			ps = append(ps, store.Pkg{
+				Ecosystem: "npm", Name: fmt.Sprintf("npm-lib-%04d", n), Version: fmt.Sprintf("%d.%d.0", n%5, r.IntN(4)),
+				Location: "app/package-lock.json", DevOnly: r.IntN(5) == 0,
+			})
 		}
 		for _, p := range ps {
 			k := store.PkgKey{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version}
@@ -92,9 +94,11 @@ func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
 			details += " This only affects Windows installations."
 		}
 		raw := fmt.Sprintf(`{"id":%q,"summary":"Flaw %d","severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}]}`, id, i)
-		err := st.UpsertVuln(ctx, store.Vuln{ID: id, Summary: fmt.Sprintf("Out-of-bounds read in component %d allows denial of service", i),
+		err := st.UpsertVuln(ctx, store.Vuln{
+			ID: id, Summary: fmt.Sprintf("Out-of-bounds read in component %d allows denial of service", i),
 			Details: details, Severity: sev, Score: score, CVEs: []string{cve}, Published: now.Add(-time.Duration(r.IntN(900*24)) * time.Hour),
-			Modified: now, Raw: raw})
+			Modified: now, Raw: raw,
+		})
 		if err != nil {
 			return err
 		}
@@ -139,8 +143,10 @@ func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
 		ts := []store.Target{{ID: node + "/host", Kind: "host", Name: node, Source: srcID(n, 0)}}
 		for t := n; t < sc.Targets; t += sc.Nodes {
 			img := t % sc.Images
-			tg := store.Target{ID: fmt.Sprintf("%s/ctr-%03d", node, t), Kind: "container", Name: fmt.Sprintf("app-%03d", t),
-				Image: fmt.Sprintf("registry.local/app-%02d:latest", img), Source: srcID(n, img), State: "running"}
+			tg := store.Target{
+				ID: fmt.Sprintf("%s/ctr-%03d", node, t), Kind: "container", Name: fmt.Sprintf("app-%03d", t),
+				Image: fmt.Sprintf("registry.local/app-%02d:latest", img), Source: srcID(n, img), State: "running",
+			}
 			if t%4 == 0 {
 				tg.CoolifyName, tg.CoolifyProject, tg.CoolifyGit = fmt.Sprintf("projet-%02d", img), fmt.Sprintf("Projet %d", img%12), "git@github.com:me/app.git"
 			}

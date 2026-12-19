@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -203,17 +204,21 @@ func (s *Sender) Send(ctx context.Context, h Hook, a Alert) error {
 		}
 		items := []item{}
 		for _, i := range a.Items {
-			items = append(items, item{ID: i.ID, Score: i.Score, Tag: i.Tag.Code, Project: i.Project, Summary: i.Summary,
+			items = append(items, item{
+				ID: i.ID, Score: i.Score, Tag: i.Tag.Code, Project: i.Project, Summary: i.Summary,
 				Link: i.Link, Status: i.Status, Targets: i.Targets, CVEs: i.Finding.CVEs, Package: i.Finding.Package,
 				Version: i.Finding.Version, Priority: i.Priority, Level: i.Level, KEV: i.KEV, EPSS: i.EPSS,
-				Exposed: i.Exposed, Fixed: i.Fixed})
+				Exposed: i.Exposed, Fixed: i.Fixed,
+			})
 		}
 		events := []map[string]string{}
 		for _, e := range a.Events {
 			events = append(events, map[string]string{"tag": e.Tag, "subject": e.Subject, "summary": e.Summary, "link": e.Link, "status": e.Status})
 		}
-		body, _ = json.Marshal(map[string]any{"source": "argonis", "title": a.Title, "text": text,
-			"test": a.Test, "alerts": items, "events": events, "more": a.More, "link": a.Link})
+		body, _ = json.Marshal(map[string]any{
+			"source": "argonis", "title": a.Title, "text": text,
+			"test": a.Test, "alerts": items, "events": events, "more": a.More, "link": a.Link,
+		})
 	}
 	return s.post(ctx, h, body, "application/json", nil)
 }
@@ -267,7 +272,7 @@ func (s *Sender) post(ctx context.Context, h Hook, body []byte, ctype string, he
 
 // stripURL retire l'adresse (et son secret) des erreurs réseau.
 func stripURL(err error) error {
-	if ue, ok := err.(*url.Error); ok {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
 		return ue.Err
 	}
 	return err
@@ -346,9 +351,11 @@ func (n *Notifier) Items(ctx context.Context, fresh []store.Finding) []Item {
 	for _, f := range fresh {
 		k, ok := idx[f.VulnID]
 		if !ok {
-			it := Item{ID: f.VulnID, Score: f.Score, Summary: f.Summary, Status: impact.Status(f.CVEs, f.Fixed),
+			it := Item{
+				ID: f.VulnID, Score: f.Score, Summary: f.Summary, Status: impact.Status(f.CVEs, f.Fixed),
 				Priority: f.Priority, Level: f.Level(), KEV: f.KEV, EPSS: f.EPSS, Exposed: f.Exposed, Fixed: f.Fixed,
-				Link: LinkFor(n.Link, f.VulnID), Finding: f}
+				Link: LinkFor(n.Link, f.VulnID), Finding: f,
+			}
 			details := ""
 			if v, err := n.Store.GetVuln(ctx, f.VulnID); err == nil {
 				details = v.Details

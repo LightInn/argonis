@@ -2,6 +2,7 @@ package incus
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -58,7 +59,7 @@ func TestStatFileWithoutLength(t *testing.T) {
 
 func TestStatFileNotFound(t *testing.T) {
 	c := serveFiles(t, func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	if _, err := c.StatFile(context.Background(), vm1, "/x"); err != ErrNotFound {
+	if _, err := c.StatFile(context.Background(), vm1, "/x"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -86,7 +87,7 @@ func TestReadFileMaxTooLarge(t *testing.T) {
 		}
 		werr <- err
 	})
-	if _, err := c.ReadFileMax(context.Background(), vm1, "/var/log/big", 1<<20); err != ErrTooLarge {
+	if _, err := c.ReadFileMax(context.Background(), vm1, "/var/log/big", 1<<20); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("err = %v", err)
 	}
 	select {

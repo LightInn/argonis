@@ -116,8 +116,10 @@ func (b *Bumper) OpenPR(ctx context.Context, req store.OpenPRRequest) store.Open
 	}
 	for _, p := range open {
 		if !p.Merged && p.Branch == branch {
-			return store.OpenPRResult{State: "ok", URL: p.URL, Number: p.Number, Existing: true, At: nowUTC(),
-				Message: fmt.Sprintf("la PR #%d existe déjà pour cette ligne et cette version", p.Number)}
+			return store.OpenPRResult{
+				State: "ok", URL: p.URL, Number: p.Number, Existing: true, At: nowUTC(),
+				Message: fmt.Sprintf("la PR #%d existe déjà pour cette ligne et cette version", p.Number),
+			}
 		}
 	}
 
@@ -185,8 +187,10 @@ func rewriteOne(content []byte, b store.Bump) ([]byte, error) {
 	if err := os.WriteFile(path, content, 0o600); err != nil {
 		return nil, err
 	}
-	u := bump.Update{Dep: bump.Dep{Kind: b.Kind, Name: b.Name, Current: b.Current, Repo: b.Repo, File: b.File, Line: b.Line, Registry: b.Registry, Constraint: b.Constraint},
-		Latest: b.Latest, Type: b.Type, SourceURL: b.SourceURL, Notes: b.Notes, URL: b.URL, Floating: b.Floating}
+	u := bump.Update{
+		Dep:    bump.Dep{Kind: b.Kind, Name: b.Name, Current: b.Current, Repo: b.Repo, File: b.File, Line: b.Line, Registry: b.Registry, Constraint: b.Constraint},
+		Latest: b.Latest, Type: b.Type, SourceURL: b.SourceURL, Notes: b.Notes, URL: b.URL, Floating: b.Floating,
+	}
 	applied, _, err := bump.Rewrite(dir, []bump.Update{u})
 	if err != nil {
 		return nil, err

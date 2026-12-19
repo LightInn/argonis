@@ -146,8 +146,10 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 			r.priority = max(r.priority, f.Priority)
 			return
 		}
-		cur[k] = &historyRow{historyKey: k, version: f.Version, name: cmpName(f), project: f.Project, severity: f.Severity,
-			relevance: f.Relevance, priority: f.Priority, kev: f.KEV}
+		cur[k] = &historyRow{
+			historyKey: k, version: f.Version, name: cmpName(f), project: f.Project, severity: f.Severity,
+			relevance: f.Relevance, priority: f.Priority, kev: f.KEV,
+		}
 		if f.Dismissed() {
 			return
 		}

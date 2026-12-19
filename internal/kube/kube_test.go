@@ -42,27 +42,37 @@ func TestContainers(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer tok" {
-			http.Error(w, "no", 401)
+			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
-			{"metadata": map[string]any{"name": "web-7d9f8c6b5d-abcde", "namespace": "prod", "labels": map[string]string{"app": "web"},
-				"annotations":     map[string]string{OwnAnnotation: "true"},
-				"ownerReferences": []map[string]string{{"kind": "ReplicaSet", "name": "web-7d9f8c6b5d"}}},
+			{
+				"metadata": map[string]any{
+					"name": "web-7d9f8c6b5d-abcde", "namespace": "prod", "labels": map[string]string{"app": "web"},
+					"annotations":     map[string]string{OwnAnnotation: "true"},
+					"ownerReferences": []map[string]string{{"kind": "ReplicaSet", "name": "web-7d9f8c6b5d"}},
+				},
 				"spec":   map[string]any{"containers": []map[string]string{{"name": "web", "image": "ghcr.io/me/web:1.2"}}},
-				"status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "web", "imageID": "ghcr.io/me/web@sha256:aaa", "state": map[string]any{"running": map[string]any{}}}}}},
-			{"metadata": map[string]any{"name": "web-7d9f8c6b5d-zzzzz", "namespace": "prod", "ownerReferences": []map[string]string{{"kind": "ReplicaSet", "name": "web-7d9f8c6b5d"}}},
-				"spec":   map[string]any{"containers": []map[string]string{{"name": "web", "image": "ghcr.io/me/web:1.2"}}},
-				"status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "web", "imageID": "ghcr.io/me/web@sha256:aaa"}}}},
-			{"metadata": map[string]any{"name": "kube-dns-1", "namespace": "kube-system"},
-				"spec":   map[string]any{"containers": []map[string]string{{"name": "dns", "image": "coredns:1"}}},
-				"status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "dns", "imageID": "coredns@sha256:bbb"}}}},
+				"status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "web", "imageID": "ghcr.io/me/web@sha256:aaa", "state": map[string]any{"running": map[string]any{}}}}},
+			},
+			{
+				"metadata": map[string]any{"name": "web-7d9f8c6b5d-zzzzz", "namespace": "prod", "ownerReferences": []map[string]string{{"kind": "ReplicaSet", "name": "web-7d9f8c6b5d"}}},
+				"spec":     map[string]any{"containers": []map[string]string{{"name": "web", "image": "ghcr.io/me/web:1.2"}}},
+				"status":   map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "web", "imageID": "ghcr.io/me/web@sha256:aaa"}}},
+			},
+			{
+				"metadata": map[string]any{"name": "kube-dns-1", "namespace": "kube-system"},
+				"spec":     map[string]any{"containers": []map[string]string{{"name": "dns", "image": "coredns:1"}}},
+				"status":   map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "dns", "imageID": "coredns@sha256:bbb"}}},
+			},
 		}})
 	})
 	mux.HandleFunc("/api/v1/services", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
-			{"metadata": map[string]any{"namespace": "prod"}, "spec": map[string]any{"type": "LoadBalancer", "selector": map[string]string{"app": "web"},
-				"ports": []map[string]any{{"port": 443, "targetPort": 8443, "protocol": "TCP"}}}},
+			{"metadata": map[string]any{"namespace": "prod"}, "spec": map[string]any{
+				"type": "LoadBalancer", "selector": map[string]string{"app": "web"},
+				"ports": []map[string]any{{"port": 443, "targetPort": 8443, "protocol": "TCP"}},
+			}},
 		}})
 	})
 	srv := httptest.NewServer(mux)
@@ -121,11 +131,15 @@ func infisicalMux(deployments http.HandlerFunc) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
-			{"metadata": map[string]any{"name": "infisical-infisical-standalone-infisical-6c9d5b7f4-abcde", "namespace": "infisical",
-				"labels":          map[string]string{"app.kubernetes.io/name": "infisical", "helm.sh/chart": "pod-chart-9.9.9"},
-				"ownerReferences": []map[string]string{{"kind": "ReplicaSet", "name": "infisical-infisical-standalone-infisical-6c9d5b7f4"}}},
+			{
+				"metadata": map[string]any{
+					"name": "infisical-infisical-standalone-infisical-6c9d5b7f4-abcde", "namespace": "infisical",
+					"labels":          map[string]string{"app.kubernetes.io/name": "infisical", "helm.sh/chart": "pod-chart-9.9.9"},
+					"ownerReferences": []map[string]string{{"kind": "ReplicaSet", "name": "infisical-infisical-standalone-infisical-6c9d5b7f4"}},
+				},
 				"spec":   map[string]any{"containers": []map[string]string{{"name": "infisical", "image": "infisical/infisical:v0.167.23"}}},
-				"status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "infisical", "imageID": "infisical/infisical@sha256:aaa", "state": map[string]any{"running": map[string]any{}}}}}},
+				"status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "infisical", "imageID": "infisical/infisical@sha256:aaa", "state": map[string]any{"running": map[string]any{}}}}},
+			},
 		}})
 	})
 	mux.HandleFunc("/apis/apps/v1/deployments", deployments)
@@ -142,7 +156,8 @@ func TestContainersMergeWorkloadLabels(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{"metadata": map[string]any{"name": "infisical-infisical-standalone-infisical", "namespace": "infisical", "labels": map[string]string{
 				"helm.toolkit.fluxcd.io/name": "infisical", "helm.toolkit.fluxcd.io/namespace": "infisical",
-				"helm.sh/chart": "infisical-standalone-1.12.13", "app.kubernetes.io/managed-by": "Helm"}}},
+				"helm.sh/chart": "infisical-standalone-1.12.13", "app.kubernetes.io/managed-by": "Helm",
+			}}},
 			{"metadata": map[string]any{"name": "autre", "namespace": "infisical", "labels": map[string]string{"helm.toolkit.fluxcd.io/name": "pas-moi"}}},
 		}})
 	}))
@@ -163,7 +178,9 @@ func TestContainersMergeWorkloadLabels(t *testing.T) {
 }
 
 func TestWorkloadListForbiddenIsHarmless(t *testing.T) {
-	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, r *http.Request) { http.Error(w, `{"message":"forbidden"}`, 403) }))
+	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"forbidden"}`, http.StatusForbidden)
+	}))
 	cs, err := c.Containers(context.Background())
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("sans droit sur les Deployments, rien ne change : %v %+v", err, cs)

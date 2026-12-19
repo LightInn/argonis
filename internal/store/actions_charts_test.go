@@ -15,8 +15,10 @@ func chartPlan(t *testing.T, running, latest string) ActionPlan {
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:graf", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
-	flux := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerFluxHelm, Namespace: "monitoring", Workload: "Deployment/grafana",
-		Container: "grafana", Release: "grafana", Chart: "grafana", ChartVersion: running}
+	flux := &report.Deploy{
+		Runtime: report.RuntimeKube, Manager: report.ManagerFluxHelm, Namespace: "monitoring", Workload: "Deployment/grafana",
+		Container: "grafana", Release: "grafana", Chart: "grafana", ChartVersion: running,
+	}
 	must(t, st.SyncTargets(ctx, "srv", []Target{{ID: "n/container:grafana", Kind: "container", Name: "grafana", Image: "grafana/grafana:11.0.0", Source: "image:graf", Deploy: flux}}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 9.1}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
@@ -77,8 +79,10 @@ func TestImageVerifiedUpToDateWithoutBump(t *testing.T) {
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:x", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
-	must(t, st.SyncTargets(ctx, "srv", []Target{{ID: "n/container:x", Kind: "container", Name: "x", Image: "excalidraw/excalidraw:latest", Source: "image:x"},
-		{ID: "n/container:y", Kind: "container", Name: "y", Image: "docker.io/library/zk:3.9.1", Source: "image:x"}}, ""))
+	must(t, st.SyncTargets(ctx, "srv", []Target{
+		{ID: "n/container:x", Kind: "container", Name: "x", Image: "excalidraw/excalidraw:latest", Source: "image:x"},
+		{ID: "n/container:y", Kind: "container", Name: "y", Image: "docker.io/library/zk:3.9.1", Source: "image:x"},
+	}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
 	must(t, st.ReplaceLatestVersions(ctx, "conteneurs", []LatestVersion{{Kind: "image", Name: "zk", Current: "3.9.1", Latest: "3.9.1"}}))

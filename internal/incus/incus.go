@@ -144,7 +144,7 @@ func (c *Client) filesRequest(ctx context.Context, method string, in Instance, p
 		project = "default"
 	}
 	q := url.Values{"path": {path}, "project": {project}}
-	req, err := http.NewRequestWithContext(ctx, method, "http://incus/1.0/instances/"+url.PathEscape(in.Name)+"/files?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, method, "http://incus/1.0/instances/"+url.PathEscape(in.Name)+"/files?"+q.Encode(), http.NoBody)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (c *Client) ReadFileMax(ctx context.Context, in Instance, path string, max 
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any, raw *[]byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://incus"+path+"?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://incus"+path+"?"+q.Encode(), http.NoBody)
 	if err != nil {
 		return err
 	}

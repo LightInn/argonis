@@ -21,8 +21,10 @@ func TestHistoryAPI(t *testing.T) {
 	}
 	deploy := func(v string) {
 		must(e.st.ReplacePackages(ctx, "image:app", pkg(v), ""))
-		must(e.st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:app", Kind: "container", Name: "app", Image: "app:1",
-			Source: "image:app", CoolifyGit: "moi/app", CoolifyName: "app", Project: "prod"}}, ""))
+		must(e.st.SyncTargets(ctx, "vps1", []store.Target{{
+			ID: "vps1/container:app", Kind: "container", Name: "app", Image: "app:1",
+			Source: "image:app", CoolifyGit: "moi/app", CoolifyName: "app", Project: "prod",
+		}}, ""))
 	}
 	must(e.st.UpsertVuln(ctx, store.Vuln{ID: "CVE-A", Severity: "HIGH", Score: 7.5}))
 	must(e.st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "tar", Version: "7.5.23"}, []store.PkgVuln{{VulnID: "CVE-A", Fixed: "8.0.0"}}))

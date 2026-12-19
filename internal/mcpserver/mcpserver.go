@@ -36,24 +36,36 @@ func New(st *store.Store, instance, version string) *mcp.Server {
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false)}
 	h := handlers{st: st, instance: instance, version: version}
 
-	mcp.AddTool(s, &mcp.Tool{Name: "argonis_summary", Title: "Vue d'ensemble",
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "argonis_summary", Title: "Vue d'ensemble",
 		Description: "Compteurs par sévérité, failles urgentes et exploitées, machines (dont silencieuses), cibles et dernière analyse.",
-		Annotations: ro}, h.summary)
-	mcp.AddTool(s, &mcp.Tool{Name: "argonis_findings", Title: "Failles priorisées",
+		Annotations: ro,
+	}, h.summary)
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "argonis_findings", Title: "Failles priorisées",
 		Description: "Liste les constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres.",
-		Annotations: ro}, h.findings)
-	mcp.AddTool(s, &mcp.Tool{Name: "argonis_target", Title: "Détail d'une cible",
+		Annotations: ro,
+	}, h.findings)
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "argonis_target", Title: "Détail d'une cible",
 		Description: "Une cible (hôte ou conteneur, avec son application Coolify) et ses failles. L'identifiant vient de argonis_summary.",
-		Annotations: ro}, h.target)
-	mcp.AddTool(s, &mcp.Tool{Name: "argonis_vuln", Title: "Fiche d'une faille",
+		Annotations: ro,
+	}, h.target)
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "argonis_vuln", Title: "Fiche d'une faille",
 		Description: "Fiche OSV d'une faille (résumé, détails, références) et les cibles touchées. Accepte un identifiant OSV, GHSA ou CVE.",
-		Annotations: ro}, h.vuln)
-	mcp.AddTool(s, &mcp.Tool{Name: "argonis_remediation", Title: "Options de remédiation",
+		Annotations: ro,
+	}, h.vuln)
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "argonis_remediation", Title: "Options de remédiation",
 		Description: "Pour un constat (cible + faille) : étape du cycle de vie et options (mettre à jour, contourner, réduire l'exposition, couper, reporter, non concerné), avec la plus adaptée marquée recommended. Tient compte du correctif, du contournement décrit par l'avis, de l'exposition et de la topologie déclarée.",
-		Annotations: ro}, h.remediation)
-	mcp.AddTool(s, &mcp.Tool{Name: "argonis_intrusion", Title: "Contrôle d'intrusion",
+		Annotations: ro,
+	}, h.remediation)
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "argonis_intrusion", Title: "Contrôle d'intrusion",
 		Description: "Résultat du contrôle quotidien des signes d'intrusion sur chaque machine (comptes ou clés SSH ajoutés, tâches planifiées, ports, connexions) : dernier passage et ce qu'il a coûté, contrôles impossibles, référence à valider, et signaux ouverts avec leur gravité. Lecture seule : valider une référence ou trier un signal se fait dans le dashboard.",
-		Annotations: ro}, h.intrusion)
+		Annotations: ro,
+	}, h.intrusion)
 	return s
 }
 
@@ -110,8 +122,10 @@ func filter(in FindingsInput) (store.FindingFilter, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	f := store.FindingFilter{TargetID: in.Target, Project: in.Project, Severity: strings.ToUpper(in.Severity), Query: in.Query, KEVOnly: in.KEV,
-		FixableOnly: in.Fixable, Dismissed: in.Dismiss, Priority: in.Priority, Limit: min(limit, 500) + 1}
+	f := store.FindingFilter{
+		TargetID: in.Target, Project: in.Project, Severity: strings.ToUpper(in.Severity), Query: in.Query, KEVOnly: in.KEV,
+		FixableOnly: in.Fixable, Dismissed: in.Dismiss, Priority: in.Priority, Limit: min(limit, 500) + 1,
+	}
 	switch in.Relevant {
 	case "", relevance.Relevant:
 		f.Relevance = relevance.Relevant
@@ -182,10 +196,12 @@ func (h handlers) target(ctx context.Context, _ *mcp.CallToolRequest, in IDInput
 		return nil, TargetOutput{}, err
 	}
 	c := t.Counts
-	out := TargetOutput{ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State, Present: t.Present,
+	out := TargetOutput{
+		ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State, Present: t.Present,
 		PublicPorts: append([]string{}, t.PublicPorts...), Exposed: store.Exposed(t.PublicPorts, t.CoolifyFQDN), Criticality: crit,
 		Packages: t.Packages, ScanError: t.SourceError, Findings: remote.FindingsOf(fs),
-		Counts: remote.Counts{Critical: c.Critical, High: c.High, Medium: c.Medium, Low: c.Low, Unknown: c.Unknown, Fixable: c.Fixable}}
+		Counts: remote.Counts{Critical: c.Critical, High: c.High, Medium: c.Medium, Low: c.Low, Unknown: c.Unknown, Fixable: c.Fixable},
+	}
 	if t.CoolifyUUID != "" {
 		out.Coolify = &remote.Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
 	}
@@ -230,6 +246,8 @@ func (h handlers) vuln(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) 
 	if err != nil {
 		return nil, VulnOutput{}, err
 	}
-	return nil, VulnOutput{ID: v.ID, Summary: v.Summary, Details: v.Details, Severity: v.Severity, Score: v.Score,
-		CVEs: append([]string{}, v.CVEs...), References: append([]string{}, v.References...), Findings: remote.FindingsOf(fs)}, nil
+	return nil, VulnOutput{
+		ID: v.ID, Summary: v.Summary, Details: v.Details, Severity: v.Severity, Score: v.Score,
+		CVEs: append([]string{}, v.CVEs...), References: append([]string{}, v.References...), Findings: remote.FindingsOf(fs),
+	}, nil
 }

@@ -58,7 +58,7 @@ func New(kevURL, epssURL, version string) *Client {
 }
 
 func (c *Client) get(ctx context.Context, u string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
 		return err
 	}
@@ -97,8 +97,10 @@ func (c *Client) KEVCatalog(ctx context.Context) ([]KEV, error) {
 		if !strings.HasPrefix(v.CVE, "CVE-") {
 			continue
 		}
-		out = append(out, KEV{CVE: v.CVE, Name: v.Name, Added: v.Added, Due: v.Due,
-			Ransomware: strings.EqualFold(v.Ransomware, "Known")})
+		out = append(out, KEV{
+			CVE: v.CVE, Name: v.Name, Added: v.Added, Due: v.Due,
+			Ransomware: strings.EqualFold(v.Ransomware, "Known"),
+		})
 	}
 	return out, nil
 }

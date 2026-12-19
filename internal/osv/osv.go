@@ -158,7 +158,7 @@ func (c *Client) QueryBatch(ctx context.Context, pkgs []Package) ([][]Ref, error
 
 // GetVuln renvoie la fiche complète d'une faille et son JSON brut.
 func (c *Client) GetVuln(ctx context.Context, id string) (*osvschema.Vulnerability, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v1/vulns/"+url.PathEscape(id), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v1/vulns/"+url.PathEscape(id), http.NoBody)
 	if err != nil {
 		return nil, nil, err
 	}

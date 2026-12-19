@@ -136,8 +136,10 @@ func (s *Store) PairDevice(ctx context.Context, code, name, recipient string, pq
 		if err != nil {
 			return err
 		}
-		d = Device{ID: id, Name: name, Recipient: recipient, PostQuantum: pq, Verification: VerificationCode(code, recipient),
-			Status: DevicePending, CreatedAt: time.Now().UTC(), RemoteAddr: remote}
+		d = Device{
+			ID: id, Name: name, Recipient: recipient, PostQuantum: pq, Verification: VerificationCode(code, recipient),
+			Status: DevicePending, CreatedAt: time.Now().UTC(), RemoteAddr: remote,
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO devices(id, name, recipient, post_quantum, verification, status, created_at, remote_addr)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, d.ID, d.Name, d.Recipient, d.PostQuantum, d.Verification, d.Status, now(), remote)
 		return err

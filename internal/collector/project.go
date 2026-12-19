@@ -104,21 +104,25 @@ func splitChart(s string) (string, string) {
 var chartRe = regexp.MustCompile(`^(.+?)-(v?\d+\.\d+.*)$`)
 
 // Registres publics : une image qui en vient est a priori celle d'un éditeur.
-var publicRegistries = []string{"docker.io", "index.docker.io", "registry-1.docker.io", "ghcr.io", "quay.io", "gcr.io", "registry.k8s.io",
+var publicRegistries = []string{
+	"docker.io", "index.docker.io", "registry-1.docker.io", "ghcr.io", "quay.io", "gcr.io", "registry.k8s.io",
 	"k8s.gcr.io", "public.ecr.aws", "mcr.microsoft.com", "lscr.io", "docker.elastic.co", "registry.gitlab.com", "cgr.dev", "nvcr.io",
-	"docker.n8n.io", "codeberg.org", "registry.opensource.zalan.do", "registry.suse.com", "registry.access.redhat.com", "registry.redhat.io"}
+	"docker.n8n.io", "codeberg.org", "registry.opensource.zalan.do", "registry.suse.com", "registry.access.redhat.com", "registry.redhat.io",
+}
 
 // Premiers segments d'un cache ou miroir (projet « proxy cache » de Harbor, Nexus…) :
 // les images qu'ils servent viennent d'un registre public.
-var mirrorPaths = map[string]bool{"dockerhub": true, "docker-hub": true, "docker.io": true, "hub": true, "proxy": true, "cache": true,
+var mirrorPaths = map[string]bool{
+	"dockerhub": true, "docker-hub": true, "docker.io": true, "hub": true, "proxy": true, "cache": true,
 	"mirror": true, "mirrors": true, "ghcr": true, "ghcr.io": true, "quay": true, "quay.io": true, "gcr": true, "k8s": true,
-	"registry.k8s.io": true, "library": true, "dockerhub-proxy": true, "docker-proxy": true, "public": true}
+	"registry.k8s.io": true, "library": true, "dockerhub-proxy": true, "docker-proxy": true, "public": true,
+}
 
 // PrivateImage : l'image vient d'un registre privé (Harbor, registre local…) et pas d'un
 // cache de registre public. Celles-là sont presque toujours construites par vous.
 func PrivateImage(ref string) bool {
 	host, rest, ok := strings.Cut(ref, "/")
-	if !ok || !(strings.ContainsAny(host, ".:") || host == "localhost") {
+	if !ok || (!strings.ContainsAny(host, ".:") && host != "localhost") {
 		return false // image Docker Hub (« nginx », « bitnami/redis ») ou locale
 	}
 	host = strings.ToLower(host)

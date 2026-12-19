@@ -497,8 +497,10 @@ func (s *Store) addAction(acc map[string]*actAcc, key string, f *Finding, links 
 	x := acc[key]
 	if x == nil {
 		kind, _, _ := strings.Cut(key, "|")
-		x = &actAcc{a: Action{ID: key, Kind: kind, Project: projectOf(f), Ecosystem: f.Ecosystem},
-			vulns: map[string]bool{}, targets: map[string]bool{}, via: map[string]int{}, ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{}}
+		x = &actAcc{
+			a:     Action{ID: key, Kind: kind, Project: projectOf(f), Ecosystem: f.Ecosystem},
+			vulns: map[string]bool{}, targets: map[string]bool{}, via: map[string]int{}, ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{},
+		}
 		a := &x.a
 		img, tag := imageName(f.Image)
 		switch kind {

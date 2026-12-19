@@ -84,18 +84,24 @@ func totals(t store.HistoryTotals) HistoryTotals {
 
 // HistoryOf met l'historique au format de l'API.
 func HistoryOf(st store.HistoryStats, evs []store.HistoryEvent, more bool) History {
-	h := History{Since: rfc(st.Since), Today: totals(st.Today), Week: totals(st.Week), Month: totals(st.Month),
+	h := History{
+		Since: rfc(st.Since), Today: totals(st.Today), Week: totals(st.Week), Month: totals(st.Month),
 		Open: st.Open, Urgent: st.Urgent, MedianFixHours: st.MedianFixAge.Hours(), OpenedThisWeek: st.OpenedThisWeek,
-		ResolvedAllTime: st.ResolvedAllTime, Days: []HistoryDay{}, Events: []HistoryEvent{}, More: more}
+		ResolvedAllTime: st.ResolvedAllTime, Days: []HistoryDay{}, Events: []HistoryEvent{}, More: more,
+	}
 	for _, d := range st.Days {
-		h.Days = append(h.Days, HistoryDay{Day: d.Day.Format(time.DateOnly), New: d.New, NewSeverity: d.NewSeverity,
-			Resolved: d.Resolved, Triaged: d.Triaged, Open: d.Open, Urgent: d.Urgent})
+		h.Days = append(h.Days, HistoryDay{
+			Day: d.Day.Format(time.DateOnly), New: d.New, NewSeverity: d.NewSeverity,
+			Resolved: d.Resolved, Triaged: d.Triaged, Open: d.Open, Urgent: d.Urgent,
+		})
 	}
 	for _, e := range evs {
-		x := HistoryEvent{At: rfc(e.At), Kind: e.Kind, Label: e.Label(), TargetID: e.TargetID, TargetName: e.TargetName,
+		x := HistoryEvent{
+			At: rfc(e.At), Kind: e.Kind, Label: e.Label(), TargetID: e.TargetID, TargetName: e.TargetName,
 			Project: e.Project, VulnID: e.VulnID, Package: e.Package, Version: e.Version, ToVersion: e.ToVersion,
 			Severity: e.Severity, Priority: e.Priority, Relevance: e.Relevance, KEV: e.KEV, OpenedAt: rfc(e.OpenedAt),
-			OpenHours: e.Open().Hours(), Status: e.Status, Note: e.Note}
+			OpenHours: e.Open().Hours(), Status: e.Status, Note: e.Note,
+		}
 		if e.Kind != store.EventTriage {
 			x.PriorityLevel = store.PriorityLevel(e.Priority)
 		}

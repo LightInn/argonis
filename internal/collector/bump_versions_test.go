@@ -58,7 +58,8 @@ func TestContainersRecordsUpToDateImagesAndCharts(t *testing.T) {
 	}, ""); err != nil {
 		t.Fatal(err)
 	}
-	b := &Bumper{Store: st, Checker: &bump.Checker{HTTP: srv.Client(), ArtifactHubAPI: srv.URL, ArtifactHubEvery: -1,
+	b := &Bumper{Store: st, Checker: &bump.Checker{
+		HTTP: srv.Client(), ArtifactHubAPI: srv.URL, ArtifactHubEvery: -1,
 		Labels: func(context.Context, string) map[string]string { return nil },
 		ListTags: func(_ context.Context, repo string) ([]string, error) {
 			switch repo {
@@ -68,7 +69,8 @@ func TestContainersRecordsUpToDateImagesAndCharts(t *testing.T) {
 				return []string{"1.0.0", "1.1.0"}, nil
 			}
 			return []string{"v5"}, nil
-		}}}
+		},
+	}}
 	if e, err := b.Containers(ctx); err != nil || e != "" {
 		t.Fatalf("e=%q err=%v", e, err)
 	}
@@ -110,14 +112,16 @@ func TestVerifiedKeptOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	fail := false
-	b := &Bumper{Store: st, Checker: &bump.Checker{HTTP: http.DefaultClient,
+	b := &Bumper{Store: st, Checker: &bump.Checker{
+		HTTP:   http.DefaultClient,
 		Labels: func(context.Context, string) map[string]string { return nil },
 		ListTags: func(context.Context, string) ([]string, error) {
 			if fail {
 				return nil, context.DeadlineExceeded
 			}
 			return []string{"3.9.1"}, nil
-		}}}
+		},
+	}}
 	if _, err := b.Containers(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -151,9 +151,11 @@ func TestPatchesNewVersion(t *testing.T) {
 	e := newPatchEnv(t)
 	now := time.Now()
 	bump := func(latest string) store.Bump {
-		return store.Bump{ID: "b1", Scope: "conteneurs", Kind: "image", Name: "traefik", Current: "3.1.0", Latest: latest, Type: "minor",
+		return store.Bump{
+			ID: "b1", Scope: "conteneurs", Kind: "image", Name: "traefik", Current: "3.1.0", Latest: latest, Type: "minor",
 			Owner: "traefik", Namespace: "kube-system", URL: "https://github.com/traefik/traefik/releases/tag/v" + latest,
-			FirstSeen: now, CheckedAt: now}
+			FirstSeen: now, CheckedAt: now,
+		}
 	}
 	floating := store.Bump{ID: "b2", Scope: "conteneurs", Kind: "image", Name: "redis", Current: "latest", Latest: "8.0", Floating: true, FirstSeen: now, CheckedAt: now}
 	action := store.Bump{ID: "b3", Scope: "infra", Kind: "github-action", Name: "actions/checkout", Current: "v3", Latest: "v4", Type: "major", FirstSeen: now, CheckedAt: now}

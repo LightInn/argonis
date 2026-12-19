@@ -62,8 +62,10 @@ func TestIntrusionsPageShowsPendingBaseline(t *testing.T) {
 
 func TestIntrusionsPageShowsUnreadable(t *testing.T) {
 	st, h := intrusionServer(t)
-	seedRun(t, st, "infra.vm1", store.IntrusionRun{OK: true, Incomplete: true,
-		Unreadable: map[string]string{"connexions-ssh": "journal d'authentification absent"}, Skipped: []string{"cron"}})
+	seedRun(t, st, "infra.vm1", store.IntrusionRun{
+		OK: true, Incomplete: true,
+		Unreadable: map[string]string{"connexions-ssh": "journal d'authentification absent"}, Skipped: []string{"cron"},
+	})
 	seedRun(t, st, "infra.vm2", store.IntrusionRun{OK: false, Message: "aucun contrôle n'a pu s'exécuter : machine injoignable ?"})
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{"journal d&#39;authentification absent", "contrôle impossible", "incomplet", "cron", "machine injoignable"} {
@@ -154,7 +156,8 @@ func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 func TestIntrusionsEscapesHTML(t *testing.T) {
 	st, h := intrusionServer(t)
 	_, err := st.RecordIntrusion(context.Background(), "infra.vm1", map[string]bool{"comptes": true}, []store.IntrusionObs{
-		{Check: "comptes", Key: "x", Kind: "rule", Severity: "critique", Title: "<script>alert(1)</script>", Detail: "<b>x</b>"}}, tI)
+		{Check: "comptes", Key: "x", Kind: "rule", Severity: "critique", Title: "<script>alert(1)</script>", Detail: "<b>x</b>"},
+	}, tI)
 	if err != nil {
 		t.Fatal(err)
 	}

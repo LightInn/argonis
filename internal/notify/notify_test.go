@@ -55,8 +55,10 @@ func TestNotifierSendsOncePerHook(t *testing.T) {
 		}
 	}
 	must(st.ReplacePackages(ctx, "image:web", []store.Pkg{{Ecosystem: "npm", Name: "vite", Version: "5"}, {Ecosystem: "npm", Name: "lodash", Version: "1"}}, ""))
-	must(st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:web", Kind: "container", Name: "web-1", Source: "image:web",
-		CoolifyName: "blog", CoolifyProject: "perso", CoolifyFQDN: "https://blog.exemple.org"}}, ""))
+	must(st.SyncTargets(ctx, "vps1", []store.Target{{
+		ID: "vps1/container:web", Kind: "container", Name: "web-1", Source: "image:web",
+		CoolifyName: "blog", CoolifyProject: "perso", CoolifyFQDN: "https://blog.exemple.org",
+	}}, ""))
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-kev", Severity: "CRITICAL", Score: 9.8, CVEs: []string{"CVE-2026-9"}}))
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-low", Severity: "LOW", Score: 2}))
 	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "vite", Version: "5"}, []store.PkgVuln{{VulnID: "GHSA-kev", Fixed: "5.1"}}))
@@ -143,8 +145,10 @@ func TestNotifierSkipsNoise(t *testing.T) {
 		}
 	}
 	must(st.ReplacePackages(ctx, "image:web", []store.Pkg{{Ecosystem: "Debian:12", Name: "perl", Version: "5.36"}}, ""))
-	must(st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:web", Kind: "container", Name: "web-1", Source: "image:web",
-		CoolifyFQDN: "https://blog.exemple.org"}}, ""))
+	must(st.SyncTargets(ctx, "vps1", []store.Target{{
+		ID: "vps1/container:web", Kind: "container", Name: "web-1", Source: "image:web",
+		CoolifyFQDN: "https://blog.exemple.org",
+	}}, ""))
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "DEBIAN-CVE-2026-7", Severity: "CRITICAL", Score: 9.8, CVEs: []string{"CVE-2026-7"}}))
 	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:12", Name: "perl", Version: "5.36"}, []store.PkgVuln{{VulnID: "DEBIAN-CVE-2026-7"}}))
 	if fs, _ := st.Findings(ctx, store.FindingFilter{Priority: store.PriorityMedium, Limit: 10}); len(fs) != 1 {

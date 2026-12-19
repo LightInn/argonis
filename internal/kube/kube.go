@@ -183,7 +183,7 @@ func (c *Client) getJSONOnce(ctx context.Context, path string, q url.Values, out
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
 		return err
 	}
@@ -258,8 +258,10 @@ type serviceList struct {
 	} `json:"items"`
 }
 
-var hashSuffix = regexp.MustCompile(`-[a-z0-9]{5,10}$`)
-var jobSuffix = regexp.MustCompile(`-\d{6,}$`)
+var (
+	hashSuffix = regexp.MustCompile(`-[a-z0-9]{5,10}$`)
+	jobSuffix  = regexp.MustCompile(`-\d{6,}$`)
+)
 
 // workload donne le nom de la charge de travail qui porte le pod (Deployment,
 // StatefulSet, DaemonSet, CronJob), ou le nom du pod à défaut.
@@ -388,9 +390,11 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 // appartient, et ajoute son espace de noms (voir collector.ProjectOf).
 func projectLabels(ns string, labels, annotations map[string]string) map[string]string {
 	out := map[string]string{"io.kubernetes.pod.namespace": ns}
-	for _, k := range []string{"app.kubernetes.io/part-of", "app.kubernetes.io/instance", "release",
+	for _, k := range []string{
+		"app.kubernetes.io/part-of", "app.kubernetes.io/instance", "release",
 		"helm.toolkit.fluxcd.io/name", "helm.toolkit.fluxcd.io/namespace", "kustomize.toolkit.fluxcd.io/name",
-		"helm.sh/chart", "chart", "app.kubernetes.io/managed-by", "heritage"} {
+		"helm.sh/chart", "chart", "app.kubernetes.io/managed-by", "heritage",
+	} {
 		if v := labels[k]; v != "" {
 			out[k] = v
 		}
@@ -406,9 +410,11 @@ func projectLabels(ns string, labels, annotations map[string]string) map[string]
 }
 
 // workloadLabelKeys : les labels de la charge de travail qui disent qui la déploie.
-var workloadLabelKeys = []string{"helm.toolkit.fluxcd.io/name", "helm.toolkit.fluxcd.io/namespace",
+var workloadLabelKeys = []string{
+	"helm.toolkit.fluxcd.io/name", "helm.toolkit.fluxcd.io/namespace",
 	"kustomize.toolkit.fluxcd.io/name", "kustomize.toolkit.fluxcd.io/namespace", "argocd.argoproj.io/instance",
-	"helm.sh/chart", "app.kubernetes.io/managed-by"}
+	"helm.sh/chart", "app.kubernetes.io/managed-by",
+}
 
 type workloadList struct {
 	Metadata struct {
@@ -534,7 +540,8 @@ func exposure(svcs []struct {
 	ns       string
 	selector map[string]string
 	ports    []string
-}, ns string, labels map[string]string) []string {
+}, ns string, labels map[string]string,
+) []string {
 	var out []string
 	for _, s := range svcs {
 		if s.ns != ns {
@@ -604,13 +611,13 @@ func (c *Client) SaveImage(ctx context.Context, imageID, dir string) (string, er
 	img, ref, err := c.fetch(ctx, p.ref, p)
 	if err != nil && notFound(err) {
 		if p.tagRef == "" {
-			return "", fmt.Errorf("%w : %s (retirée du registre, nettoyée ou chargée à la main) : %v", ErrImageMissing, p.ref, err)
+			return "", fmt.Errorf("%w : %s (retirée du registre, nettoyée ou chargée à la main) : %w", ErrImageMissing, p.ref, err)
 		}
 		slog.Warn("condensat absent du registre, analyse du tag actuel, qui peut différer de l'image exécutée", "image", p.ref, "tag", p.tagRef)
 		var terr error
 		img, ref, terr = c.fetch(ctx, p.tagRef, p)
 		if terr != nil && notFound(terr) {
-			return "", fmt.Errorf("%w : %s (retirée du registre, nettoyée ou chargée à la main) : %v", ErrImageMissing, p.ref, err)
+			return "", fmt.Errorf("%w : %s (retirée du registre, nettoyée ou chargée à la main) : %w", ErrImageMissing, p.ref, err)
 		}
 		err = terr
 	}

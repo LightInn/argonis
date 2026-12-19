@@ -20,9 +20,11 @@ type fakeFiles struct {
 func (f fakeFiles) StatFile(context.Context, incus.Instance, string) (incus.FileStat, error) {
 	return f.stat, f.err
 }
+
 func (f fakeFiles) ListDir(context.Context, incus.Instance, string) ([]string, error) {
 	return f.list, f.err
 }
+
 func (f fakeFiles) ReadFileMax(context.Context, incus.Instance, string, int64) ([]byte, error) {
 	return f.body, f.err
 }

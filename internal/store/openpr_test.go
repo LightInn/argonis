@@ -11,8 +11,10 @@ import (
 const opFile = "flux/tooling/apps/infisical/helmrelease.yaml"
 
 func opPR(n int, mod func(*RepoPR)) RepoPR {
-	p := RepoPR{Scope: "infra", Number: n, Title: "update infisical", URL: "https://github.com/o/infra/pull/" + string(rune('0'+n%10)), Branch: "renovate/infisical",
-		CI: "success", UpdatedAt: time.Now(), Changes: []PRChange{{File: opFile, Old: "v0.167.23", New: "v0.167.28", Context: "repository: infisical/infisical\n tag: v0.167.23"}}}
+	p := RepoPR{
+		Scope: "infra", Number: n, Title: "update infisical", URL: "https://github.com/o/infra/pull/" + string(rune('0'+n%10)), Branch: "renovate/infisical",
+		CI: "success", UpdatedAt: time.Now(), Changes: []PRChange{{File: opFile, Old: "v0.167.23", New: "v0.167.28", Context: "repository: infisical/infisical\n tag: v0.167.23"}},
+	}
 	if mod != nil {
 		mod(&p)
 	}
@@ -28,8 +30,10 @@ func opPlan(t *testing.T, st *Store, prs []RepoPR) ActionPlan {
 	must(t, st.SyncTargets(ctx, "infra.m1", []Target{{ID: "n/container:infisical/infisical", Kind: "container", Name: "infisical/infisical", Image: "infisical/infisical:v0.167.23", Source: "image:inf", Project: "infisical", Deploy: flux}}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
-	must(t, st.ReplaceBumps(ctx, "infra", []Bump{{ID: "i1", Scope: "infra", Repo: "infra", File: opFile, Line: 20, Kind: "image", Name: "infisical/infisical",
-		Current: "v0.167.23", Latest: "v0.167.28", Owner: "infisical", Namespace: "infisical"}}))
+	must(t, st.ReplaceBumps(ctx, "infra", []Bump{{
+		ID: "i1", Scope: "infra", Repo: "infra", File: opFile, Line: 20, Kind: "image", Name: "infisical/infisical",
+		Current: "v0.167.23", Latest: "v0.167.28", Owner: "infisical", Namespace: "infisical",
+	}}))
 	must(t, st.SetMeta(ctx, MetaRepoCount, "1"))
 	if len(prs) > 0 {
 		must(t, st.ReplaceRepoPRs(ctx, "infra", prs))
@@ -119,8 +123,10 @@ func TestReadyFirst(t *testing.T) {
 		}
 		return a
 	}
-	acts := []Action{mk("hot", 99, "", ""), mk("red", 90, "open", "failure"), mk("ready-low", 40, "open", "success"),
-		mk("ready-high", 80, "open", "success"), mk("conflict", 70, "conflict", "success"), mk("draft", 60, "draft", "success")}
+	acts := []Action{
+		mk("hot", 99, "", ""), mk("red", 90, "open", "failure"), mk("ready-low", 40, "open", "success"),
+		mk("ready-high", 80, "open", "success"), mk("conflict", 70, "conflict", "success"), mk("draft", 60, "draft", "success"),
+	}
 	// Entrée déjà triée par priorité décroissante, comme le plan.
 	ReadyFirst([]Action{}) // pas de panique sur vide
 	sortByPrio(acts)

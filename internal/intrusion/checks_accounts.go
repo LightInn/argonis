@@ -105,10 +105,12 @@ var CheckAccounts = Check{ID: "comptes", Removal: true, Run: func(ctx context.Co
 				rule("syspw:"+a.name, SevHigh, "Compte de service "+a.name+" avec un mot de passe défini", "Un compte système n'a normalement pas de mot de passe.")
 			}
 		}
-		out = append(out, Observation{Check: "comptes", Key: "user:" + a.name, Kind: KindState, Severity: SevHigh,
+		out = append(out, Observation{
+			Check: "comptes", Key: "user:" + a.name, Kind: KindState, Severity: SevHigh,
 			Title:       "Compte " + a.name,
 			Detail:      fmt.Sprintf("uid %d, gid %d, dossier %s, shell %s", a.uid, a.gid, a.home, a.shell),
-			Fingerprint: fmt.Sprintf("%d:%d:%s:%s", a.uid, a.gid, a.home, a.shell)})
+			Fingerprint: fmt.Sprintf("%d:%d:%s:%s", a.uid, a.gid, a.home, a.shell),
+		})
 	}
 	for _, l := range strings.Split(string(gb), "\n") {
 		f := strings.Split(strings.TrimSpace(l), ":")
@@ -122,9 +124,11 @@ var CheckAccounts = Check{ID: "comptes", Removal: true, Run: func(ctx context.Co
 			}
 		}
 		sort.Strings(members)
-		out = append(out, Observation{Check: "comptes", Key: "group:" + f[0], Kind: KindState, Severity: SevMedium,
+		out = append(out, Observation{
+			Check: "comptes", Key: "group:" + f[0], Kind: KindState, Severity: SevMedium,
 			Title: "Groupe " + f[0], Detail: "membres : " + strings.Join(members, ", "),
-			Fingerprint: f[2] + ":" + strings.Join(members, ",")})
+			Fingerprint: f[2] + ":" + strings.Join(members, ","),
+		})
 	}
 	return out, nil
 }}
@@ -215,8 +219,10 @@ var CheckSSHKeys = Check{ID: "cles-ssh", Removal: true, Run: func(ctx context.Co
 				if c := strings.Join(tok[i+2:], " "); c != "" {
 					detail += ", " + trunc(c, 60)
 				}
-				o := Observation{Check: "cles-ssh", Key: key, Severity: a.loginSeverity(), Title: "Clé SSH autorisée pour " + a.name + " (" + fp + ")",
-					Detail: detail, Path: path}
+				o := Observation{
+					Check: "cles-ssh", Key: key, Severity: a.loginSeverity(), Title: "Clé SSH autorisée pour " + a.name + " (" + fp + ")",
+					Detail: detail, Path: path,
+				}
 				if a.isService() {
 					o.Kind = KindRule
 				} else {

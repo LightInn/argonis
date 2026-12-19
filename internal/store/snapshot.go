@@ -419,9 +419,11 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 	order := make([]entry, len(all))
 	for i := range all {
 		f := &all[i]
-		order[i] = entry{sortKey(f),
+		order[i] = entry{
+			sortKey(f),
 			tnames[f.TargetName]<<42 | pnames[f.Package]<<21 | tids[f.TargetID],
-			versions[f.Version]<<21 | vids[f.VulnID], int32(i)}
+			versions[f.Version]<<21 | vids[f.VulnID], int32(i),
+		}
 	}
 	slices.SortFunc(order, func(a, b entry) int {
 		return cmp.Or(cmp.Compare(a.k1, b.k1), cmp.Compare(a.k2, b.k2), cmp.Compare(a.k3, b.k3))

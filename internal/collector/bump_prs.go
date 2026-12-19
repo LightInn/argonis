@@ -153,8 +153,10 @@ func (b *Bumper) syncRepoPRs(ctx context.Context, gh *github.Client, scope, owne
 		if !isTracked(p) {
 			continue
 		}
-		rp := store.RepoPR{Scope: scope, Number: p.Number, Title: p.Title, URL: p.URL, Branch: p.Branch, Draft: p.Draft,
-			Merged: p.Merged, Conflict: p.Conflict, CI: p.CI, UpdatedAt: p.UpdatedAt, MergedAt: p.MergedAt}
+		rp := store.RepoPR{
+			Scope: scope, Number: p.Number, Title: p.Title, URL: p.URL, Branch: p.Branch, Draft: p.Draft,
+			Merged: p.Merged, Conflict: p.Conflict, CI: p.CI, UpdatedAt: p.UpdatedAt, MergedAt: p.MergedAt,
+		}
 		if o, ok := prev[p.Number]; ok && o.UpdatedAt.Equal(p.UpdatedAt) && o.Merged == p.Merged {
 			rp.Changes = o.Changes // inchangée : on ne relit pas ses fichiers
 		} else {

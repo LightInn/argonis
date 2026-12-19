@@ -3,7 +3,6 @@ package collector
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 // flakyOSV connaît beaucoup de failles ; certaines fiches échouent.
@@ -56,11 +56,7 @@ func (f *flakyOSV) GetVuln(ctx context.Context, i string) (*osvschema.Vulnerabil
 
 func TestMatchParallelAndPartialFailure(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	pkgs := make([]store.Pkg, 60)
 	for i := range pkgs {
 		pkgs[i] = store.Pkg{Ecosystem: "npm", Name: "p" + id(i), Version: "1.0.0"}
@@ -73,7 +69,7 @@ func TestMatchParallelAndPartialFailure(t *testing.T) {
 	}
 	fo := &flakyOSV{inner: &fakeOSV{t: t, mod: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, n: 40, bad: map[string]bool{id(3): true}}
 	c := &Collector{Store: st, OSV: fo, Workers: 8}
-	err = c.Match(ctx)
+	err := c.Match(ctx)
 	var partial *PartialError
 	if !errors.As(err, &partial) || partial.Failed != 1 {
 		t.Fatalf("erreur attendue: une fiche en échec, reçu %v", err)

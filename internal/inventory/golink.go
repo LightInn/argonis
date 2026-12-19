@@ -162,10 +162,9 @@ func hostOpener(root string) opener {
 		}
 		st, err := f.Stat()
 		if err != nil || !st.Mode().IsRegular() || st.Size() > maxBinarySize {
-			f.Close()
-			return nil, nil, errors.New("fichier non analysable")
+			return nil, nil, errors.Join(errors.New("fichier non analysable"), f.Close())
 		}
-		return f, func() { f.Close() }, nil
+		return f, func() { _ = f.Close() }, nil
 	}
 }
 
@@ -177,9 +176,9 @@ func fsOpener(fsys fs.FS) opener {
 			return nil, nil, err
 		}
 		if ra, ok := f.(io.ReaderAt); ok {
-			return ra, func() { f.Close() }, nil
+			return ra, func() { _ = f.Close() }, nil
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }() // lecture seule
 		b, err := io.ReadAll(io.LimitReader(f, maxBinarySize+1))
 		if err != nil || len(b) > maxBinarySize {
 			return nil, nil, errors.New("fichier non analysable")

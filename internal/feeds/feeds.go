@@ -70,16 +70,13 @@ type doc struct {
 	} `xml:"channel"`
 	// Atom
 	Entries []struct {
-		Title string `xml:"title"`
-		ID    string `xml:"id"`
-		Links []struct {
-			Href string `xml:"href,attr"`
-			Rel  string `xml:"rel,attr"`
-		} `xml:"link"`
-		Summary   string `xml:"summary"`
-		Content   string `xml:"content"`
-		Updated   string `xml:"updated"`
-		Published string `xml:"published"`
+		Title     string        `xml:"title"`
+		ID        string        `xml:"id"`
+		Links     []atomLinkTag `xml:"link"`
+		Summary   string        `xml:"summary"`
+		Content   string        `xml:"content"`
+		Updated   string        `xml:"updated"`
+		Published string        `xml:"published"`
 	} `xml:"entry"`
 }
 
@@ -92,37 +89,38 @@ func Parse(r io.Reader) ([]Item, error) {
 	if err := dec.Decode(&d); err != nil {
 		return nil, fmt.Errorf("flux illisible : %w", err)
 	}
-	var out []Item
+	out := make([]Item, 0, len(d.Channel.Items)+len(d.Entries))
 	for _, it := range d.Channel.Items {
-		body := it.Description
-		if body == "" {
-			body = it.Encoded
-		}
-		date := it.PubDate
-		if date == "" {
-			date = it.Date
-		}
-		out = append(out, item(it.GUID, it.Title, strings.TrimSpace(it.Link), body, date))
+		out = append(out, item(it.GUID, it.Title, strings.TrimSpace(it.Link), or(it.Description, it.Encoded), or(it.PubDate, it.Date)))
 	}
 	for _, e := range d.Entries {
-		link := ""
-		for _, l := range e.Links {
-			if l.Rel == "" || l.Rel == "alternate" {
-				link = l.Href
-				break
-			}
-		}
-		body := e.Summary
-		if body == "" {
-			body = e.Content
-		}
-		date := e.Published
-		if date == "" {
-			date = e.Updated
-		}
-		out = append(out, item(e.ID, e.Title, link, body, date))
+		out = append(out, item(e.ID, e.Title, atomLink(e.Links), or(e.Summary, e.Content), or(e.Published, e.Updated)))
 	}
 	return out, nil
+}
+
+// or renvoie a, ou b si a est vide.
+func or(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a
+}
+
+// atomLinkTag est une balise <link> d'une entrée Atom.
+type atomLinkTag struct {
+	Href string `xml:"href,attr"`
+	Rel  string `xml:"rel,attr"`
+}
+
+// atomLink est le lien principal d'une entrée Atom (sans rel ou rel="alternate").
+func atomLink(links []atomLinkTag) string {
+	for _, l := range links {
+		if l.Rel == "" || l.Rel == "alternate" {
+			return l.Href
+		}
+	}
+	return ""
 }
 
 var tagRe = regexp.MustCompile(`<[^>]*>`)

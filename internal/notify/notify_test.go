@@ -6,13 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 func TestParseHooks(t *testing.T) {
@@ -43,11 +43,7 @@ type received struct {
 
 func TestNotifierSendsOncePerHook(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -133,11 +129,7 @@ func TestNotifierSendsOncePerHook(t *testing.T) {
 // Une faille urgente d'après la seule gravité, mais dans un outil système de l'image, n'alerte personne.
 func TestNotifierSkipsNoise(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -210,11 +202,7 @@ func TestProjectsAndLink(t *testing.T) {
 // pas d'alerte. Elle part quand la version corrigée sort.
 func TestNotifierWaitsForFix(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

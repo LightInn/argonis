@@ -58,7 +58,11 @@ func NewClient(baseURL string) *Client {
 
 // transport garde assez de connexions ouvertes pour les téléchargements en parallèle.
 func transport() http.RoundTripper {
-	t := http.DefaultTransport.(*http.Transport).Clone()
+	def, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return http.DefaultTransport
+	}
+	t := def.Clone()
 	t.MaxIdleConns = 64
 	t.MaxIdleConnsPerHost = 32
 	return t

@@ -111,7 +111,7 @@ func (s *IncusSource) scanInstance(ctx context.Context, in incus.Instance) ([]in
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(root)
+	defer func() { _ = os.RemoveAll(root) }() // dossier temporaire : best effort
 	found := 0
 	for _, p := range packageDBs {
 		b, err := s.API.ReadFile(ctx, in, p)

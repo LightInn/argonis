@@ -145,7 +145,11 @@ func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(tar)
+	defer func() {
+		if err := os.Remove(tar); err != nil {
+			slog.Warn("export d'image non supprimé", "fichier", tar, "err", err)
+		}
+	}()
 	return scan(ctx, tar)
 }
 

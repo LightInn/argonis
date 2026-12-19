@@ -11,13 +11,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"filippo.io/age"
 
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 type env struct {
@@ -27,11 +27,7 @@ type env struct {
 }
 
 func setup(t *testing.T) *env {
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	srv := httptest.NewServer((&Server{Store: st, Instance: "vps1", Version: "test"}).Handler())
 	t.Cleanup(srv.Close)
 	return &env{t: t, st: st, srv: srv}

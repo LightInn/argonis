@@ -76,7 +76,9 @@ func TestExtractAndRewrite(t *testing.T) {
 	write := func(p, s string) {
 		t.Helper()
 		full := filepath.Join(dir, p)
-		os.MkdirAll(filepath.Dir(full), 0o755)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(full, []byte(s), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -181,20 +183,20 @@ func keys(m map[string]Dep) []string {
 func TestCheckers(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/providers/hashicorp/aws/versions", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"versions": []map[string]string{{"version": "5.0.0"}, {"version": "5.9.0"}, {"version": "6.1.0"}, {"version": "6.2.0-beta1"}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"versions": []map[string]string{{"version": "5.0.0"}, {"version": "5.9.0"}, {"version": "6.1.0"}, {"version": "6.2.0-beta1"}}})
 	})
 	mux.HandleFunc("/v1/providers/hashicorp/aws", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]string{"source": "https://github.com/hashicorp/terraform-provider-aws"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"source": "https://github.com/hashicorp/terraform-provider-aws"})
 	})
 	mux.HandleFunc("/repos/hashicorp/terraform-provider-aws/releases", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode([]map[string]any{
+		_ = json.NewEncoder(w).Encode([]map[string]any{
 			{"tag_name": "v6.1.0", "body": "Nouveautés 6.1", "html_url": "https://github.com/x/y/releases/tag/v6.1.0"},
 			{"tag_name": "v5.9.0", "body": "Correctifs 5.9"},
 			{"tag_name": "v5.0.0", "body": "ancienne"},
 		})
 	})
 	mux.HandleFunc("/index.yaml", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("entries:\n  redis:\n    - version: 19.2.0\n      sources: [https://example.org/none]\n    - version: 19.0.1\n    - version: 20.0.0-rc1\n"))
+		_, _ = w.Write([]byte("entries:\n  redis:\n    - version: 19.2.0\n      sources: [https://example.org/none]\n    - version: 19.0.1\n    - version: 20.0.0-rc1\n"))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -314,14 +316,14 @@ func TestVerifyHelmArtifactHub(t *testing.T) {
 			if r.URL.Query().Get("kind") != "0" || r.URL.Query().Get("ts_query_web") != "gatus" {
 				t.Errorf("requête : %s", r.URL.RawQuery)
 			}
-			w.Write([]byte(`{"packages":[
+			_, _ = w.Write([]byte(`{"packages":[
 				{"name":"gatus","repository":{"name":"twin"}},
 				{"name":"gatus","repository":{"name":"geek-cookbook"}},
 				{"name":"status-stack","repository":{"name":"quench"}}]}`))
 		case "/api/v1/packages/helm/twin/gatus":
-			w.Write([]byte(`{"available_versions":[{"version":"1.5.0"},{"version":"1.4.5"},{"version":"1.6.0-rc1","prerelease":true}]}`))
+			_, _ = w.Write([]byte(`{"available_versions":[{"version":"1.5.0"},{"version":"1.4.5"},{"version":"1.6.0-rc1","prerelease":true}]}`))
 		case "/api/v1/packages/helm/geek-cookbook/gatus":
-			w.Write([]byte(`{"available_versions":[{"version":"1.1.2"},{"version":"1.0.0"}]}`))
+			_, _ = w.Write([]byte(`{"available_versions":[{"version":"1.1.2"},{"version":"1.0.0"}]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -351,7 +353,7 @@ func TestVerifyHelmArtifactHub(t *testing.T) {
 	}
 	// Dépôt connu : ArtifactHub n'est pas interrogé.
 	before := calls
-	c.Verify(ctx, Dep{Kind: KindHelm, Name: "gatus", Current: "1.5.0", Registry: srv.URL + "/charts"})
+	_, _, _ = c.Verify(ctx, Dep{Kind: KindHelm, Name: "gatus", Current: "1.5.0", Registry: srv.URL + "/charts"})
 	if calls != before+1 { // l'index du dépôt (404 ici), pas ArtifactHub
 		t.Errorf("appels : %d → %d", before, calls)
 	}

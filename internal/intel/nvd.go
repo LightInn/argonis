@@ -1,6 +1,7 @@
 package intel
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -66,24 +67,15 @@ func (n *NVD) Score(ctx context.Context, cve string) (CVSS, error) {
 	if res.StatusCode != http.StatusOK {
 		return CVSS{}, fmt.Errorf("NVD %s : HTTP %d", cve, res.StatusCode)
 	}
-	type metric struct {
-		Type     string `json:"type"`
-		CVSSData struct {
-			BaseScore    float64 `json:"baseScore"`
-			BaseSeverity string  `json:"baseSeverity"`
-			Vector       string  `json:"vectorString"`
-		} `json:"cvssData"`
-		BaseSeverity string `json:"baseSeverity"` // v2 : à côté de cvssData
-	}
 	var doc struct {
 		Vulnerabilities []struct {
 			CVE struct {
 				ID      string `json:"id"`
 				Metrics struct {
-					V40 []metric `json:"cvssMetricV40"`
-					V31 []metric `json:"cvssMetricV31"`
-					V30 []metric `json:"cvssMetricV30"`
-					V2  []metric `json:"cvssMetricV2"`
+					V40 []nvdMetric `json:"cvssMetricV40"`
+					V31 []nvdMetric `json:"cvssMetricV31"`
+					V30 []nvdMetric `json:"cvssMetricV30"`
+					V2  []nvdMetric `json:"cvssMetricV2"`
 				} `json:"metrics"`
 			} `json:"cve"`
 		} `json:"vulnerabilities"`
@@ -96,23 +88,34 @@ func (n *NVD) Score(ctx context.Context, cve string) (CVSS, error) {
 		return out, nil
 	}
 	m := doc.Vulnerabilities[0].CVE.Metrics
-	for _, set := range [][]metric{m.V40, m.V31, m.V30, m.V2} {
-		if len(set) == 0 {
-			continue
+	for _, set := range [][]nvdMetric{m.V40, m.V31, m.V30, m.V2} {
+		if len(set) > 0 {
+			pick := primary(set)
+			out.Score, out.Vector = pick.CVSSData.BaseScore, pick.CVSSData.Vector
+			out.Severity = strings.ToUpper(cmp.Or(pick.CVSSData.BaseSeverity, pick.BaseSeverity))
+			break
 		}
-		pick := set[0]
-		for _, x := range set { // la fiche du NIST (Primary) l'emporte sur celle de l'éditeur
-			if x.Type == "Primary" {
-				pick = x
-				break
-			}
-		}
-		out.Score, out.Vector = pick.CVSSData.BaseScore, pick.CVSSData.Vector
-		out.Severity = strings.ToUpper(pick.CVSSData.BaseSeverity)
-		if out.Severity == "" {
-			out.Severity = strings.ToUpper(pick.BaseSeverity)
-		}
-		break
 	}
 	return out, nil
+}
+
+// nvdMetric est une mesure CVSS d'une fiche du NIST.
+type nvdMetric struct {
+	Type     string `json:"type"`
+	CVSSData struct {
+		BaseScore    float64 `json:"baseScore"`
+		BaseSeverity string  `json:"baseSeverity"`
+		Vector       string  `json:"vectorString"`
+	} `json:"cvssData"`
+	BaseSeverity string `json:"baseSeverity"` // v2 : à côté de cvssData
+}
+
+// primary choisit la mesure du NIST (Primary), sinon la première (celle de l'éditeur).
+func primary(set []nvdMetric) nvdMetric {
+	for _, x := range set {
+		if x.Type == "Primary" {
+			return x
+		}
+	}
+	return set[0]
 }

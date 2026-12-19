@@ -35,7 +35,7 @@ func TestGoLinkedOnTestBinary(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if _, err := elf.NewFile(f); err != nil {
 		t.Skip("pas un exécutable ELF")
 	}

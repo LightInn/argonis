@@ -100,7 +100,7 @@ func (w Wizard) done(title, answer string) {
 	if !ok {
 		return
 	}
-	fmt.Fprintf(w.Out, "  \x1b[32m✓\x1b[0m %-20s \x1b[1m%s\x1b[0m\n", label, answer)
+	_, _ = fmt.Fprintf(w.Out, "  \x1b[32m✓\x1b[0m %-20s \x1b[1m%s\x1b[0m\n", label, answer)
 }
 
 func (w Wizard) input(ctx context.Context, in *huh.Input, title string, value *string, secret bool) error {
@@ -135,7 +135,7 @@ func (w Wizard) yesNo(ctx context.Context, title, desc string, value *bool, yes,
 // Ask remplit le plan. Rien n'est écrit sur la machine.
 func (w Wizard) Ask(ctx context.Context, p *Plan) error {
 	cur := w.D.Current
-	fmt.Fprintln(w.Out, "\n  Argonis : installation\n  Flèches pour choisir, Entrée pour valider, Échap pour quitter sans rien modifier.")
+	_, _ = fmt.Fprintln(w.Out, "\n  Argonis : installation\n  Flèches pour choisir, Entrée pour valider, Échap pour quitter sans rien modifier.")
 
 	if w.D.Existing != "" {
 		role := "principal"

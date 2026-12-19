@@ -3,12 +3,12 @@ package collector
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/feeds"
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 type fakeFeeds struct {
@@ -34,11 +34,7 @@ func (f *fakeNVD) Score(_ context.Context, cve string) (intel.CVSS, error) {
 
 func TestRefreshFeedsAndNVD(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

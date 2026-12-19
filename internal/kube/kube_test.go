@@ -45,7 +45,7 @@ func TestContainers(t *testing.T) {
 			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{
 				"metadata": map[string]any{
 					"name": "web-7d9f8c6b5d-abcde", "namespace": "prod", "labels": map[string]string{"app": "web"},
@@ -68,7 +68,7 @@ func TestContainers(t *testing.T) {
 		}})
 	})
 	mux.HandleFunc("/api/v1/services", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{"metadata": map[string]any{"namespace": "prod"}, "spec": map[string]any{
 				"type": "LoadBalancer", "selector": map[string]string{"app": "web"},
 				"ports": []map[string]any{{"port": 443, "targetPort": 8443, "protocol": "TCP"}},
@@ -79,9 +79,13 @@ func TestContainers(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	tok := filepath.Join(dir, "token")
-	os.WriteFile(tok, []byte("tok\n"), 0o600)
+	if err := os.WriteFile(tok, []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	ca := filepath.Join(dir, "ca.crt")
-	os.WriteFile(ca, []byte("-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUJx\n-----END CERTIFICATE-----\n"), 0o600)
+	if err := os.WriteFile(ca, []byte("-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUJx\n-----END CERTIFICATE-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("ARGONIS_KUBE_API", srv.URL)
 	t.Setenv("ARGONIS_KUBE_TOKEN_FILE", tok)
 	t.Setenv("ARGONIS_KUBE_CA_FILE", ca)
@@ -112,9 +116,13 @@ func kubeTest(t *testing.T, mux *http.ServeMux) *Client {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	tok := filepath.Join(dir, "token")
-	os.WriteFile(tok, []byte("tok\n"), 0o600)
+	if err := os.WriteFile(tok, []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	ca := filepath.Join(dir, "ca.crt")
-	os.WriteFile(ca, []byte("-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUJx\n-----END CERTIFICATE-----\n"), 0o600)
+	if err := os.WriteFile(ca, []byte("-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUJx\n-----END CERTIFICATE-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("ARGONIS_KUBE_API", srv.URL)
 	t.Setenv("ARGONIS_KUBE_TOKEN_FILE", tok)
 	t.Setenv("ARGONIS_KUBE_CA_FILE", ca)
@@ -130,7 +138,7 @@ func kubeTest(t *testing.T, mux *http.ServeMux) *Client {
 func infisicalMux(deployments http.HandlerFunc) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{
 				"metadata": map[string]any{
 					"name": "infisical-infisical-standalone-infisical-6c9d5b7f4-abcde", "namespace": "infisical",
@@ -145,7 +153,7 @@ func infisicalMux(deployments http.HandlerFunc) *http.ServeMux {
 	mux.HandleFunc("/apis/apps/v1/deployments", deployments)
 	for _, p := range []string{"/apis/apps/v1/statefulsets", "/apis/apps/v1/daemonsets"} {
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 		})
 	}
 	return mux
@@ -153,7 +161,7 @@ func infisicalMux(deployments http.HandlerFunc) *http.ServeMux {
 
 func TestContainersMergeWorkloadLabels(t *testing.T) {
 	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{"metadata": map[string]any{"name": "infisical-infisical-standalone-infisical", "namespace": "infisical", "labels": map[string]string{
 				"helm.toolkit.fluxcd.io/name": "infisical", "helm.toolkit.fluxcd.io/namespace": "infisical",
 				"helm.sh/chart": "infisical-standalone-1.12.13", "app.kubernetes.io/managed-by": "Helm",

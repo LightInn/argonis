@@ -179,7 +179,7 @@ func rewriteOne(content []byte, b store.Bump) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }() // dossier temporaire : best effort
 	path := filepath.Join(dir, filepath.FromSlash(b.File))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err

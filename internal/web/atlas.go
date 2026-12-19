@@ -47,14 +47,18 @@ type part struct {
 
 // ringScene : l'anneau carré des gravités, de la plus grave à la moins grave.
 func ringScene(c store.Counts, caption string, size int) string {
-	return js(map[string]any{"kind": "ring", "size": size, "caption": caption, "center": fmt.Sprint(c.Total()),
-		"parts": []part{{c.Critical, 4}, {c.High, 3}, {c.Medium, 2}, {c.Low, 1}, {c.Unknown, 0}}})
+	return js(map[string]any{
+		"kind": "ring", "size": size, "caption": caption, "center": fmt.Sprint(c.Total()),
+		"parts": []part{{c.Critical, 4}, {c.High, 3}, {c.Medium, 2}, {c.Low, 1}, {c.Unknown, 0}},
+	})
 }
 
 // fusedScene : les gravités bout à bout dans une barre.
 func fusedScene(c store.Counts, total int, dim bool) string {
-	return js(map[string]any{"kind": "fused", "dim": dim, "total": total,
-		"parts": []part{{c.Critical, 4}, {c.High, 3}, {c.Medium, 2}, {c.Low, 1}, {c.Unknown, 0}}})
+	return js(map[string]any{
+		"kind": "fused", "dim": dim, "total": total,
+		"parts": []part{{c.Critical, 4}, {c.High, 3}, {c.Medium, 2}, {c.Low, 1}, {c.Unknown, 0}},
+	})
 }
 
 // reliefData : la répartition des notes CVSS par demi-point, et la note la plus fréquente.
@@ -282,8 +286,10 @@ func (s *Server) palette(w http.ResponseWriter, r *http.Request) {
 		if project == "" {
 			project = t.CoolifyProject
 		}
-		out.Targets = append(out.Targets, paletteTarget{Name: name, Project: project, Node: t.Node, Image: t.Image,
-			Href: "/targets/" + url.PathEscape(t.ID), Crit: t.Relevant.Critical})
+		out.Targets = append(out.Targets, paletteTarget{
+			Name: name, Project: project, Node: t.Node, Image: t.Image,
+			Href: "/targets/" + url.PathEscape(t.ID), Crit: t.Relevant.Critical,
+		})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

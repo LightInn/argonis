@@ -50,35 +50,35 @@ func (f *ghWrite) start(t *testing.T) *httptest.Server {
 		}
 		if c := f.failStatus[key]; c != 0 {
 			w.WriteHeader(c)
-			fmt.Fprint(w, `{"message":"Resource not accessible by personal access token ghp_SECRETWRITE"}`)
+			_, _ = fmt.Fprint(w, `{"message":"Resource not accessible by personal access token ghp_SECRETWRITE"}`)
 			return
 		}
 		switch {
 		case r.URL.Path == "/graphql":
-			fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"nodes":[%s]}}}}`, f.prNodes)
+			_, _ = fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"nodes":[%s]}}}}`, f.prNodes)
 		case key == "GET /repos/o/r":
-			fmt.Fprint(w, `{"full_name":"o/r","default_branch":"main"}`)
+			_, _ = fmt.Fprint(w, `{"full_name":"o/r","default_branch":"main"}`)
 		case strings.HasPrefix(key, "GET /repos/o/r/git/ref/heads/"):
 			if sha, ok := f.branchSHAs[strings.TrimPrefix(r.URL.Path, "/repos/o/r/git/ref/heads/")]; ok {
-				fmt.Fprintf(w, `{"object":{"sha":%q}}`, sha)
+				_, _ = fmt.Fprintf(w, `{"object":{"sha":%q}}`, sha)
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
-			fmt.Fprint(w, `{"message":"Not Found"}`)
+			_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/o/r/contents/"):
 			c := f.fileContent
 			if r.URL.Query().Get("ref") != "main" && f.branchFile != "" {
 				c = f.branchFile
 			}
-			fmt.Fprintf(w, `{"sha":"blob1","encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(c)))
+			_, _ = fmt.Fprintf(w, `{"sha":"blob1","encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(c)))
 		case key == "POST /repos/o/r/git/refs":
 			w.WriteHeader(http.StatusCreated)
-			fmt.Fprint(w, `{}`)
+			_, _ = fmt.Fprint(w, `{}`)
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/repos/o/r/contents/"):
-			fmt.Fprint(w, `{"commit":{"sha":"c1"}}`)
+			_, _ = fmt.Fprint(w, `{"commit":{"sha":"c1"}}`)
 		case key == "POST /repos/o/r/pulls":
 			w.WriteHeader(http.StatusCreated)
-			fmt.Fprint(w, `{"number":31,"html_url":"https://github.com/o/r/pull/31","title":"t"}`)
+			_, _ = fmt.Fprint(w, `{"number":31,"html_url":"https://github.com/o/r/pull/31","title":"t"}`)
 		default:
 			t.Errorf("appel inattendu : %s", key)
 			w.WriteHeader(http.StatusInternalServerError)

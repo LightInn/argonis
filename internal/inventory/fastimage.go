@@ -3,6 +3,7 @@ package inventory
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 
@@ -75,7 +76,7 @@ func (l *fastLayer) Uncompressed() (io.ReadCloser, error) {
 			rc.Close()
 			return nil, fmt.Errorf("couche gzip: %w", err)
 		}
-		return readCloser{zr, func() error { zr.Close(); return rc.Close() }}, nil
+		return readCloser{zr, func() error { return errors.Join(zr.Close(), rc.Close()) }}, nil
 	case bytes.Equal(magic, []byte{0x28, 0xb5, 0x2f, 0xfd}):
 		zr, err := zstd.NewReader(br, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
 		if err != nil {

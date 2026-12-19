@@ -2,34 +2,38 @@ package coolify
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
 
+// coolifyRoutes sont les réponses du faux Coolify, par chemin.
+var coolifyRoutes = map[string]string{
+	"/api/v1/applications": `[{"id":7,"uuid":"app123","name":"blog","fqdn":"https://blog.example.org","status":"running:healthy",
+				"environment_id":3,"git_repository":"LightInn/blog","git_branch":"main","git_commit_sha":"HEAD"}]`,
+	"/api/v1/services":                 `[{"id":2,"uuid":"svc456","name":"umami","environment_id":3}]`,
+	"/api/v1/databases":                `[{"id":4,"uuid":"db789","name":"postgres","status":"running:healthy","environment_id":99}]`,
+	"/api/v1/projects":                 `[{"uuid":"p1","name":"Perso"}]`,
+	"/api/v1/projects/p1/environments": `[{"id":3,"name":"production"}]`,
+}
+
+func fakeCoolify(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer secret" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	body, ok := coolifyRoutes[r.URL.Path]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, body)
+}
+
 func TestResources(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer secret" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/api/v1/applications":
-			w.Write([]byte(`[{"id":7,"uuid":"app123","name":"blog","fqdn":"https://blog.example.org","status":"running:healthy",
-				"environment_id":3,"git_repository":"LightInn/blog","git_branch":"main","git_commit_sha":"HEAD"}]`))
-		case "/api/v1/services":
-			w.Write([]byte(`[{"id":2,"uuid":"svc456","name":"umami","environment_id":3}]`))
-		case "/api/v1/databases":
-			w.Write([]byte(`[{"id":4,"uuid":"db789","name":"postgres","status":"running:healthy","environment_id":99}]`))
-		case "/api/v1/projects":
-			w.Write([]byte(`[{"uuid":"p1","name":"Perso"}]`))
-		case "/api/v1/projects/p1/environments":
-			w.Write([]byte(`[{"id":3,"name":"production"}]`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
+	srv := httptest.NewServer(http.HandlerFunc(fakeCoolify))
 	defer srv.Close()
 
 	res, err := NewClient(srv.URL+"/", "secret").Resources(context.Background())

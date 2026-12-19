@@ -14,7 +14,7 @@ import (
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/kube"
-	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 type fakeIncus struct {
@@ -45,11 +45,7 @@ func (f fakeIncus) ReadFile(_ context.Context, inst incus.Instance, p string) ([
 
 func TestIncusInventory(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	osr := "ID=debian\nVERSION_ID=12\n"
 	files := map[string]map[string]string{
 		"web":   {"/etc/os-release": osr, "/var/lib/dpkg/status": "Package: openssl\n"},

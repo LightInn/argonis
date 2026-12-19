@@ -4,6 +4,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -91,13 +92,10 @@ func (d *Client) SaveImage(ctx context.Context, imageID, dir string) (string, er
 		return "", err
 	}
 	if _, err := io.Copy(f, r); err != nil {
-		f.Close()
-		os.Remove(f.Name())
-		return "", fmt.Errorf("docker: export de %s: %w", imageID, err)
+		return "", errors.Join(fmt.Errorf("docker: export de %s: %w", imageID, err), f.Close(), os.Remove(f.Name()))
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(f.Name())
-		return "", err
+		return "", errors.Join(err, os.Remove(f.Name()))
 	}
 	return f.Name(), nil
 }

@@ -496,7 +496,7 @@ var ErrStale = errors.New("la référence a changé depuis son affichage : relis
 func PendingDigest(entries []BaselineEntry) string {
 	h := sha256.New()
 	for _, e := range entries {
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\n", e.Check, e.Key, e.Fingerprint, e.Path)
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\n", e.Check, e.Key, e.Fingerprint, e.Path)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:24]
 }

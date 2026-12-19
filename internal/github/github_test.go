@@ -44,7 +44,7 @@ func TestPRsParsesOpenAndRecentlyMerged(t *testing.T) {
 		if r.URL.Path != "/graphql" || r.Header.Get("Authorization") != "Bearer ghp_SECRETTOKEN" {
 			t.Errorf("requête inattendue : %s %q", r.URL.Path, r.Header.Get("Authorization"))
 		}
-		fmt.Fprint(w, graphqlPRs(now))
+		_, _ = fmt.Fprint(w, graphqlPRs(now))
 	})
 	prs, err := c.PRs(context.Background(), "o", "r")
 	if err != nil {
@@ -89,7 +89,7 @@ func TestPRFilesPagination(t *testing.T) {
 
 func TestOrgReposSkipsArchived(t *testing.T) {
 	c := server(t, func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `[{"full_name":"org/infra","archived":false},{"full_name":"org/old","archived":true},{"full_name":"org/app","archived":false}]`)
+		_, _ = fmt.Fprint(w, `[{"full_name":"org/infra","archived":false},{"full_name":"org/old","archived":true},{"full_name":"org/app","archived":false}]`)
 	})
 	got, err := c.OrgRepos(context.Background(), "org")
 	if err != nil || strings.Join(got, ",") != "org/infra,org/app" {
@@ -140,9 +140,9 @@ func TestCheck(t *testing.T) {
 	c := server(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/user":
-			fmt.Fprint(w, `{"login":"breval"}`)
+			_, _ = fmt.Fprint(w, `{"login":"breval"}`)
 		case "/repos/o/r":
-			fmt.Fprint(w, `{"full_name":"o/r","default_branch":"main"}`)
+			_, _ = fmt.Fprint(w, `{"full_name":"o/r","default_branch":"main"}`)
 		}
 	})
 	msg, err := c.Check(context.Background(), "o", "r")
@@ -168,11 +168,11 @@ func TestPRsOpenQueryIsPaginatedAndSeparate(t *testing.T) {
 		}
 		switch {
 		case st == "[OPEN]" && after == "<nil>":
-			fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[%s]}}}}`, node(1))
+			_, _ = fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[%s]}}}}`, node(1))
 		case st == "[OPEN]":
-			fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}`, node(2))
+			_, _ = fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}`, node(2))
 		default:
-			fmt.Fprint(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`)
+			_, _ = fmt.Fprint(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`)
 		}
 	})
 	prs, err := c.PRs(context.Background(), "o", "r")
@@ -185,7 +185,7 @@ func TestPRsOpenQueryIsPaginatedAndSeparate(t *testing.T) {
 // GitHub répond « Resource not accessible ». Le message doit dire quoi corriger, pas seulement l'erreur.
 func TestNotAccessibleExplainsTheToken(t *testing.T) {
 	c := server(t, func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by personal access token"}]}`)
+		_, _ = fmt.Fprint(w, `{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by personal access token"}]}`)
 	})
 	c.Token = "ghp_SECRET"
 	_, err := c.PRs(context.Background(), "org", "infra")
@@ -211,10 +211,10 @@ func TestPRsWithoutCIPermission(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		queries++
 		if strings.Contains(req.Query, "statusCheckRollup") {
-			fmt.Fprint(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[null]}}},"errors":[{"type":"FORBIDDEN","path":["repository","pullRequests","nodes",0,"commits","nodes",0,"commit","statusCheckRollup"],"message":"Resource not accessible by personal access token"}]}`)
+			_, _ = fmt.Fprint(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[null]}}},"errors":[{"type":"FORBIDDEN","path":["repository","pullRequests","nodes",0,"commits","nodes",0,"commit","statusCheckRollup"],"message":"Resource not accessible by personal access token"}]}`)
 			return
 		}
-		fmt.Fprint(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":7,"title":"Update x","url":"https://github.com/o/r/pull/7","headRefName":"renovate/x","isDraft":false,"merged":false,"updatedAt":"2026-12-16T10:00:00Z","mergeable":"MERGEABLE","author":{"login":"renovate[bot]"}}]}}}}`)
+		_, _ = fmt.Fprint(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":7,"title":"Update x","url":"https://github.com/o/r/pull/7","headRefName":"renovate/x","isDraft":false,"merged":false,"updatedAt":"2026-12-16T10:00:00Z","mergeable":"MERGEABLE","author":{"login":"renovate[bot]"}}]}}}}`)
 	})
 	prs, err := c.PRs(context.Background(), "o", "r")
 	if err != nil || len(prs) != 1 || prs[0].Number != 7 || prs[0].CI != "" {

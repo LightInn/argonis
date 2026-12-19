@@ -4,24 +4,20 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 var tI = time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
 
 func intrusionServer(t *testing.T) (*store.Store, http.Handler) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	srv, err := New(st, "", "test")
 	if err != nil {
 		t.Fatal(err)

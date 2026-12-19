@@ -41,10 +41,10 @@ func fakeRelease(t *testing.T, bin string, corrupt bool) (*Client, Release) {
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	dir := "argonis_v9.9.9_linux_" + runtime.GOARCH
-	tw.WriteHeader(&tar.Header{Name: dir + "/argonis", Mode: 0o755, Size: int64(len(bin)), Typeflag: tar.TypeReg})
-	tw.Write([]byte(bin))
-	tw.Close()
-	gz.Close()
+	_ = tw.WriteHeader(&tar.Header{Name: dir + "/argonis", Mode: 0o755, Size: int64(len(bin)), Typeflag: tar.TypeReg})
+	_, _ = tw.Write([]byte(bin))
+	_ = tw.Close()
+	_ = gz.Close()
 	sum := sha256.Sum256(buf.Bytes())
 	hexsum := hex.EncodeToString(sum[:])
 	if corrupt {
@@ -57,9 +57,9 @@ func fakeRelease(t *testing.T, bin string, corrupt bool) (*Client, Release) {
 			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
-		w.Write(buf.Bytes())
+		_, _ = w.Write(buf.Bytes())
 	})
-	mux.HandleFunc("/sums", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "%s  %s\n", hexsum, name) })
+	mux.HandleFunc("/sums", func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprintf(w, "%s  %s\n", hexsum, name) })
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &Client{Token: "tok", HTTP: srv.Client()}, Release{Tag: "v9.9.9", Assets: map[string]string{name: srv.URL + "/archive", "SHA256SUMS": srv.URL + "/sums"}}
@@ -73,7 +73,9 @@ func TestDownloadAndInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(t.TempDir(), "argonis")
-	os.WriteFile(target, []byte("ancien"), 0o755)
+	if err := os.WriteFile(target, []byte("ancien"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := Install(bin, target); err != nil {
 		t.Fatal(err)
 	}

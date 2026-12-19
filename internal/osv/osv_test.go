@@ -104,7 +104,7 @@ func TestClientQueryBatchPagination(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"results": res})
 		case strings.HasPrefix(r.URL.Path, "/v1/vulns/"):
-			w.Write(load(t, "GHSA-test.json"))
+			_, _ = w.Write(load(t, "GHSA-test.json"))
 		default:
 			http.NotFound(w, r)
 		}

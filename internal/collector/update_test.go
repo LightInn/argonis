@@ -3,23 +3,19 @@ package collector
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 // « Vérifier maintenant » dans le dashboard : la vérification part au tour suivant,
 // sans attendre l'intervalle, et la demande est consommée.
 func TestUpdateCheckRequestForcesCheck(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	calls := 0
 	c := &Collector{Store: st, UpdateCheck: func(context.Context) (string, error) { calls++; return "v9.9.9", nil }}
 	last := time.Now() // vérification toute récente : rien n'est dû
@@ -48,11 +44,7 @@ func TestUpdateCheckRequestForcesCheck(t *testing.T) {
 func TestUpdateRequestIsTakenWhileAScanRuns(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	started := make(chan struct{}, 1)
 	c := &Collector{Store: st, UpdateStart: func(context.Context) error { started <- struct{}{}; return nil }}
 	go c.watchUpdateRequests(ctx, 10*time.Millisecond)
@@ -72,11 +64,7 @@ func TestUpdateRequestIsTakenWhileAScanRuns(t *testing.T) {
 // Si le lancement échoue, l'échec est visible : l'écran ne reste pas sur « en cours ».
 func TestUpdateRequestFailureIsReported(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	c := &Collector{Store: st, UpdateStart: func(context.Context) error { return errors.New("systemd-run: absent") }}
 	_ = st.StartUpdate(ctx, "")
 	_ = st.SetMeta(ctx, store.MetaUpdateRequest, "x")

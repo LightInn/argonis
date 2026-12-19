@@ -23,7 +23,7 @@ func seed(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -55,7 +55,7 @@ func connect(t *testing.T, st *store.Store) *mcp.ClientSession {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cs.Close() })
+	t.Cleanup(func() { _ = cs.Close() })
 	return cs
 }
 
@@ -79,7 +79,7 @@ func TestTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	cs := connect(t, st)
 
 	tools, err := cs.ListTools(context.Background(), nil)
@@ -148,7 +148,7 @@ func TestReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	if err := st.RequestScan(context.Background(), "full"); err == nil {
 		t.Error("écriture acceptée sur une base en lecture seule")
 	}
@@ -173,12 +173,12 @@ func TestMCPIntrusionReadOnlyAndOutput(t *testing.T) {
 	if err := w.SaveIntrusionRun(ctx, store.IntrusionRun{Node: "vps1.vm", StartedAt: at, FinishedAt: at.Add(time.Second), OK: true, Files: 3}); err != nil {
 		t.Fatal(err)
 	}
-	w.Close()
+	_ = w.Close()
 	st, err := store.OpenReadOnly(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	cs := connect(t, st)
 
 	tools, err := cs.ListTools(ctx, nil)

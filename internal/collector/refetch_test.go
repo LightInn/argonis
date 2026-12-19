@@ -2,22 +2,18 @@ package collector
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 // OSV date ses fiches avec des fractions de seconde ; la base les garde à la seconde.
 // Une fiche déjà connue ne doit pas être retéléchargée à chaque passage.
 func TestKnownVulnNotRefetched(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	if err := st.ReplacePackages(ctx, "image:x", []store.Pkg{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15"}}, ""); err != nil {
 		t.Fatal(err)
 	}

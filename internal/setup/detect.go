@@ -49,7 +49,7 @@ func Detect(ctx context.Context, root string) Detected {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		if c, err := docker.New(); err == nil {
-			defer c.Close()
+			defer func() { _ = c.Close() }() // simple détection
 			if cs, err := c.Containers(ctx); err == nil {
 				d.Docker = true
 				d.CoolifyURL = coolifyURL(cs)

@@ -3,12 +3,12 @@ package ingest
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 func TestStableName(t *testing.T) {
@@ -38,11 +38,7 @@ func TestValidNodeName(t *testing.T) {
 }
 
 func TestFactsSurviveIngest(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	ctx := context.Background()
 	linked := make([]string, report.MaxLinkedPaths+10)
 	for i := range linked {

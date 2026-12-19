@@ -632,10 +632,11 @@ func (c *Client) SaveImage(ctx context.Context, imageID, dir string) (string, er
 		return "", err
 	}
 	path := f.Name()
-	f.Close()
+	if err := f.Close(); err != nil {
+		return "", errors.Join(err, os.Remove(path))
+	}
 	if err := tarball.WriteToFile(path, ref, img); err != nil {
-		os.Remove(path)
-		return "", err
+		return "", errors.Join(err, os.Remove(path))
 	}
 	return path, nil
 }

@@ -16,12 +16,12 @@ func cacheFixture(t *testing.T) (*Store, *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { web.Close() })
+	t.Cleanup(func() { _ = web.Close() })
 	collector, err := Open(path) // l'autre processus
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { collector.Close() })
+	t.Cleanup(func() { _ = collector.Close() })
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -144,7 +144,7 @@ func TestSnapshotOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	pkgs := []Pkg{{Ecosystem: "npm", Name: "b", Version: "1"}, {Ecosystem: "npm", Name: "a", Version: "1"}, {Ecosystem: "npm", Name: "a", Version: "2"}}
 	if err := st.ReplacePackages(ctx, "img", pkgs, ""); err != nil {
 		t.Fatal(err)

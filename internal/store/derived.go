@@ -29,7 +29,9 @@ var derived derivedCache
 func (c *derivedCache) tag(id, summary, details string) impact.Tag {
 	k := vulnKey{id, len(summary), len(details)}
 	if v, ok := c.tags.Load(k); ok {
-		return v.(impact.Tag)
+		if t, ok := v.(impact.Tag); ok {
+			return t
+		}
 	}
 	t := impact.Classify(id, summary, details)
 	c.tags.Store(k, t)
@@ -39,7 +41,9 @@ func (c *derivedCache) tag(id, summary, details string) impact.Tag {
 func (c *derivedCache) otherPlatform(id, summary, details string) *bool {
 	k := vulnKey{id, len(summary), len(details)}
 	if v, ok := c.platform.Load(k); ok {
-		return v.(*bool)
+		if b, ok := v.(*bool); ok {
+			return b
+		}
 	}
 	b := relevance.OtherPlatform(summary, details)
 	c.platform.Store(k, &b)

@@ -128,7 +128,17 @@ func acceptsGzip(r *http.Request) bool {
 
 // ---- Compression ----
 
-var gzPool = sync.Pool{New: func() any { w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed); return w }}
+var gzPool = sync.Pool{New: func() any { return newGzip() }}
+
+// newGzip : BestSpeed est un niveau valide, NewWriterLevel ne peut pas échouer.
+func newGzip() *gzip.Writer { w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed); return w }
+
+func pooledGzip() *gzip.Writer {
+	if w, ok := gzPool.Get().(*gzip.Writer); ok {
+		return w
+	}
+	return newGzip()
+}
 
 // compress compresse les réponses texte (HTML, CSS, JS) pour les navigateurs qui
 // l'acceptent : une liste de failles passe d'environ 100 Ko à 10 Ko, ce qui compte à
@@ -161,7 +171,7 @@ func (g *gzipWriter) WriteHeader(code int) {
 			h.Del("Content-Length")
 			h.Set("Content-Encoding", "gzip")
 			h.Add("Vary", "Accept-Encoding")
-			g.zw = gzPool.Get().(*gzip.Writer)
+			g.zw = pooledGzip()
 			g.zw.Reset(g.ResponseWriter)
 		}
 	}

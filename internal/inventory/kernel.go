@@ -52,7 +52,7 @@ func runningKernel(root string, osrelease ...string) Kernel {
 	if err != nil {
 		return k
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // lecture seule : la fermeture n'a rien à signaler
 	seen := map[string]bool{}
 	var pkg, status, source, version string
 	flush := func() {

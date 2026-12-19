@@ -4,12 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 func latestOf(t *testing.T, st *store.Store, scope string) map[string]string {
@@ -29,19 +29,15 @@ func latestOf(t *testing.T, st *store.Store, scope string) map[string]string {
 // déjà à jour est retenue comme telle (sans mise à jour à lister).
 func TestContainersRecordsUpToDateImagesAndCharts(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	ah := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ah++
 		switch r.URL.Path {
 		case "/api/v1/packages/search":
-			w.Write([]byte(`{"packages":[{"name":"gatus","repository":{"name":"twin"}}]}`))
+			_, _ = w.Write([]byte(`{"packages":[{"name":"gatus","repository":{"name":"twin"}}]}`))
 		case "/api/v1/packages/helm/twin/gatus":
-			w.Write([]byte(`{"available_versions":[{"version":"1.5.0"},{"version":"1.4.0"}]}`))
+			_, _ = w.Write([]byte(`{"available_versions":[{"version":"1.5.0"},{"version":"1.4.0"}]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -103,11 +99,7 @@ func TestContainersRecordsUpToDateImagesAndCharts(t *testing.T) {
 // revenir un geste urgent.
 func TestVerifiedKeptOnFailure(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	if err := st.SyncTargets(ctx, "srv", []store.Target{{ID: "n/container:a", Kind: "container", Name: "a", Image: "zk:3.9.1"}}, ""); err != nil {
 		t.Fatal(err)
 	}

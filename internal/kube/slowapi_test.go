@@ -17,7 +17,7 @@ func podsClient(t *testing.T, h http.HandlerFunc, timeout time.Duration) *Client
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/pods", h)
 	mux.HandleFunc("/api/v1/services", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -27,7 +27,7 @@ func podsClient(t *testing.T, h http.HandlerFunc, timeout time.Duration) *Client
 }
 
 func emptyPods(w http.ResponseWriter, r *http.Request) {
-	json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 }
 
 func TestContainersPagesBy100(t *testing.T) {

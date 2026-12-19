@@ -29,13 +29,13 @@ func TestMigrateFromV01(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db.Close()
+	_ = db.Close()
 
 	st, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	ctx := context.Background()
 	ov, err := st.Overview(ctx)
 	if err != nil || len(ov.Targets) != 0 {
@@ -48,12 +48,12 @@ func TestMigrateFromV01(t *testing.T) {
 	if err := st.SyncTargets(ctx, "srv", []Target{{ID: "srv/host", Kind: "host", Name: "srv", Source: "host:srv"}}, ""); err != nil {
 		t.Fatal(err)
 	}
-	st.Close()
+	_ = st.Close()
 	st2, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st2.Close()
+	defer func() { _ = st2.Close() }()
 	ov, _ = st2.Overview(ctx)
 	if len(ov.Targets) != 1 {
 		t.Fatal("la migration ne doit s'appliquer qu'une fois")

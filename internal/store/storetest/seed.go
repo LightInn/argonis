@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"time"
 
@@ -163,8 +164,7 @@ func Seed(ctx context.Context, st *store.Store, sc Scale, seed uint64) error {
 				continue
 			}
 			written[tg.Source] = true
-			img := 0
-			fmt.Sscanf(tg.Source[strings.LastIndex(tg.Source, "-")+1:], "%d", &img)
+			img, _ := strconv.Atoi(tg.Source[strings.LastIndex(tg.Source, "-")+1:]) // nom fabriqué par Seed
 			if err := st.ReplacePackages(ctx, tg.Source, sources[img%len(sources)], ""); err != nil {
 				return err
 			}

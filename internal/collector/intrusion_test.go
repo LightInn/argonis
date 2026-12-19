@@ -18,6 +18,7 @@ import (
 	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/notify"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 func TestIntrusionDue(t *testing.T) {
@@ -104,11 +105,7 @@ func (a *alerts) all() []string {
 
 func newIntrusionCollector(t *testing.T, src *fakeIntrusionSource) (*Collector, *store.Store, *alerts) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	got := &alerts{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)

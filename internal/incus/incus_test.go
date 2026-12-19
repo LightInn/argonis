@@ -21,7 +21,7 @@ func TestClientOverUnixSocket(t *testing.T) {
 		if r.URL.Query().Get("all-projects") != "true" {
 			t.Errorf("tous les projets attendus : %q", r.URL.RawQuery)
 		}
-		w.Write([]byte(`{"metadata":[{"name":"vm1","project":"lab","type":"virtual-machine","status":"Running","architecture":"aarch64",
+		_, _ = w.Write([]byte(`{"metadata":[{"name":"vm1","project":"lab","type":"virtual-machine","status":"Running","architecture":"aarch64",
 			"state":{"network":{"lo":{"addresses":[{"family":"inet","address":"127.0.0.1","scope":"local"}]},
 			"enp5s0":{"addresses":[{"family":"inet6","address":"fe80::1","scope":"link"},{"family":"inet","address":"10.1.2.3","scope":"global"}]}}}}]}`))
 	})
@@ -30,13 +30,13 @@ func TestClientOverUnixSocket(t *testing.T) {
 			t.Errorf("projet de l'instance : %q", r.URL.Query().Get("project"))
 		}
 		if r.URL.Query().Get("path") == "/etc/os-release" {
-			w.Write([]byte("ID=debian\n"))
+			_, _ = w.Write([]byte("ID=debian\n"))
 			return
 		}
 		http.NotFound(w, r)
 	})
-	go http.Serve(l, mux)
-	defer l.Close()
+	go func() { _ = http.Serve(l, mux) }()
+	defer func() { _ = l.Close() }()
 	c, err := New(sock, "")
 	if err != nil {
 		t.Fatal(err)

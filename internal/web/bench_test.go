@@ -28,7 +28,7 @@ func benchStore(b *testing.B) *store.Store {
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.Cleanup(func() { st.Close() })
+	b.Cleanup(func() { _ = st.Close() })
 	if statErr != nil {
 		if err := storetest.Seed(context.Background(), st, storetest.Realistic, 1); err != nil {
 			b.Fatal(err)

@@ -40,16 +40,13 @@ func openRegular(p string) (*os.File, error) {
 	}
 	fi, err := f.Stat()
 	if err != nil {
-		f.Close()
-		return nil, err
+		return nil, errors.Join(err, f.Close())
 	}
 	switch {
 	case fi.IsDir():
-		f.Close()
-		return nil, ErrIsDir
+		return nil, errors.Join(ErrIsDir, f.Close())
 	case !fi.Mode().IsRegular():
-		f.Close()
-		return nil, ErrNotRegular
+		return nil, errors.Join(ErrNotRegular, f.Close())
 	}
 	return f, nil
 }
@@ -76,7 +73,7 @@ func (l LocalReader) Read(_ context.Context, path string, max int64) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // lecture seule : la fermeture n'a rien à signaler
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
@@ -96,7 +93,7 @@ func (l LocalReader) Tail(_ context.Context, path string, max int64) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // lecture seule : la fermeture n'a rien à signaler
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err

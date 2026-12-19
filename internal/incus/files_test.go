@@ -21,8 +21,8 @@ func serveFiles(t *testing.T, h http.HandlerFunc) *Client {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/1.0/instances/vm1/files", h)
-	go http.Serve(l, mux)
-	t.Cleanup(func() { l.Close() })
+	go func() { _ = http.Serve(l, mux) }()
+	t.Cleanup(func() { _ = l.Close() })
 	c, err := New(sock, "")
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestStatFileNotFound(t *testing.T) {
 
 func TestListDir(t *testing.T) {
 	c := serveFiles(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"type":"sync","metadata":["b","a"]}`))
+		_, _ = w.Write([]byte(`{"type":"sync","metadata":["b","a"]}`))
 	})
 	got, err := c.ListDir(context.Background(), vm1, "/etc/cron.d")
 	if err != nil || strings.Join(got, ",") != "a,b" {
@@ -101,7 +101,7 @@ func TestReadFileMaxTooLarge(t *testing.T) {
 }
 
 func TestReadFileMaxSmall(t *testing.T) {
-	c := serveFiles(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
+	c := serveFiles(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	b, err := c.ReadFileMax(context.Background(), vm1, "/f", 1<<20)
 	if err != nil || string(b) != "ok\n" {
 		t.Fatalf("%q %v", b, err)

@@ -117,7 +117,7 @@ type Sys struct {
 
 func (s Sys) path(p string) string { return filepath.Join(s.Root, p) }
 
-func (s Sys) say(format string, a ...any) { fmt.Fprintf(s.Out, "  ✓ "+format+"\n", a...) }
+func (s Sys) say(format string, a ...any) { _, _ = fmt.Fprintf(s.Out, "  ✓ "+format+"\n", a...) }
 
 // Apply installe Argonis selon le plan.
 func Apply(ctx context.Context, sys Sys, p Plan) error {
@@ -315,12 +315,10 @@ func writeFileMode(path string, b []byte, mode os.FileMode) error {
 		return err
 	}
 	if _, err := fh.Write(b); err != nil {
-		fh.Close()
-		return err
+		return errors.Join(err, fh.Close())
 	}
 	if err := fh.Chmod(mode); err != nil { // umask
-		fh.Close()
-		return err
+		return errors.Join(err, fh.Close())
 	}
 	if err := fh.Close(); err != nil {
 		return err

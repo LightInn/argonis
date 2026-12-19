@@ -5,21 +5,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 func seed(t *testing.T) *store.Store {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -141,11 +137,7 @@ func TestBasicAuth(t *testing.T) {
 
 func TestBumpsPage(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	if err := st.ReplaceBumps(ctx, "gitops", []store.Bump{{
 		ID: "a", Repo: "gitops", File: "apps.yaml", Line: 4, Kind: "image", Name: "getmeili/meilisearch",
 		Current: "latest", Latest: "v1.12.0", Type: "other", Floating: true, Notes: "## v1.12.0\nNouveautés <b>",

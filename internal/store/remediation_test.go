@@ -99,7 +99,7 @@ func TestSetTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	if err := st.SyncTargets(ctx, "vps1", []Target{{ID: "vps1/container:db", Kind: "container", Name: "db", Image: "postgres:16", Source: "image:pg"}}, ""); err != nil {
 		t.Fatal(err)
 	}

@@ -151,8 +151,9 @@ func Open(path string) (*Store, error) {
 	// argonis, puisse écrire ses demandes d'analyse.
 	// Chmod explicite : une commande lancée à la main (umask 022) ne doit pas la créer en 0640.
 	if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o660); err == nil {
-		_ = f.Chmod(0o660)
-		f.Close()
+		if err := errors.Join(f.Chmod(0o660), f.Close()); err != nil {
+			return nil, fmt.Errorf("store: %w", err)
+		}
 	} else if !os.IsExist(err) && !os.IsPermission(err) {
 		return nil, fmt.Errorf("store: %w", err)
 	}
@@ -163,12 +164,10 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
 	if _, err := db.Exec(schema + devicesSchema + intelSchema + triageSchema + intrusionSchema + repoPRsSchema + metaSchema + bumpsSchema + latestVersionsSchema + nodeAlertsSchema + announceSchema + historySchema + genSchema()); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("store: création du schéma: %w", err)
+		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
 	}
 	if err := migrate(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("store: migration: %w", err)
+		return nil, errors.Join(fmt.Errorf("store: migration: %w", err), db.Close())
 	}
 	return &Store{db: db}, nil
 }
@@ -728,8 +727,7 @@ func OpenReadOnly(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if err := db.Ping(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("store: %w", err)
+		return nil, errors.Join(fmt.Errorf("store: %w", err), db.Close())
 	}
 	return &Store{db: db}, nil
 }

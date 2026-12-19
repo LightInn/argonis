@@ -2,19 +2,15 @@ package collector
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 func TestContainersRecheckWhenAnImageIsUpgraded(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	b := &Bumper{Store: st}
 	runner := func(tag string) {
 		if err := st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:runner", Kind: "container", Name: "runner", Image: "myoung34/github-runner:" + tag}}, ""); err != nil {

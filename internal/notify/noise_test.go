@@ -4,12 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 // noiseEnv : un notifieur vers un seul hook qui compte les messages reçus, et une horloge réglable.
@@ -27,11 +27,7 @@ type noiseEnv struct {
 
 func newNoiseEnv(t *testing.T) *noiseEnv {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	e := &noiseEnv{t: t, st: st, now: time.Now(), pkgs: map[string][]store.Pkg{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { e.calls++ }))
 	t.Cleanup(srv.Close)

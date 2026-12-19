@@ -17,6 +17,7 @@ import (
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 type fakeDocker struct {
@@ -85,11 +86,7 @@ func (f *fakeOSV) GetVuln(_ context.Context, id string) (*osvschema.Vulnerabilit
 
 func TestFullCycle(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 
 	dk := &fakeDocker{containers: []docker.Container{
 		{
@@ -185,11 +182,7 @@ func TestFullCycle(t *testing.T) {
 
 func TestDockerUnavailableKeepsContainers(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	dk := &fakeDocker{containers: []docker.Container{{Name: "web", Image: "nginx", ImageID: "sha256:n", State: "running"}}}
 	c := &Collector{Store: st, OSV: &fakeOSV{t: t}, Node: "srv"}
 	c.Inventorier = Inventorier{
@@ -238,11 +231,7 @@ func (f *fakeIntel) Scores(_ context.Context, cves []string) ([]intel.EPSS, erro
 
 func TestIntelRaisesPriority(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := storetest.Open(t)
 	fi := &fakeIntel{}
 	c := &Collector{
 		Store: st, OSV: &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}, Node: "srv",

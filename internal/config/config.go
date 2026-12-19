@@ -3,8 +3,10 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -113,95 +115,153 @@ func FromEnv() (Config, error) {
 		h, _ := os.Hostname()
 		c.NodeName = SanitizeNodeName(h)
 	}
-	switch c.NotifyMin {
-	case "urgent", "haute", "moyenne":
-	default:
-		return c, fmt.Errorf("ARGONIS_NOTIFY_MIN: %q (urgent, haute ou moyenne)", c.NotifyMin)
+	for _, step := range []func(*Config) error{parseAlerts, parseIntervals, parseConnectors, parseIntrusion, parseRuntimes, parseSecrets} {
+		if err := step(&c); err != nil {
+			return c, err
+		}
+	}
+	return c, nil
+}
+
+// off désactive une fonctionnalité dont le réglage est une durée.
+const off = "off"
+
+// envBool lit un booléen, avec sa valeur par défaut.
+func envBool(k string, def bool) (bool, error) {
+	v, err := strconv.ParseBool(env(k, strconv.FormatBool(def)))
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", k, err)
+	}
+	return v, nil
+}
+
+// envAuto lit un booléen qui accepte aussi « auto » : la valeur détectée.
+func envAuto(k string, detected func() bool) (bool, error) {
+	v := env(k, "auto")
+	if v == "auto" {
+		return detected(), nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%s: %q (true, false ou auto)", k, v)
+	}
+	return b, nil
+}
+
+// envEvery lit une durée d'au moins `least`, ou « off » (0 : désactivé).
+func envEvery(k, def string, least time.Duration, hint string) (time.Duration, error) {
+	v := env(k, def)
+	if v == off {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < least {
+		return 0, fmt.Errorf("%s: %q (durée d'au moins %s, ou « off »)", k, v, hint)
+	}
+	return d, nil
+}
+
+// oneOf vérifie qu'une valeur fait partie de la liste.
+func oneOf(k, v string, allowed ...string) error {
+	for _, a := range allowed {
+		if v == a {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: %q (%s ou %s)", k, v, strings.Join(allowed[:len(allowed)-1], ", "), allowed[len(allowed)-1])
+}
+
+func parseAlerts(c *Config) error {
+	if err := oneOf("ARGONIS_NOTIFY_MIN", c.NotifyMin, "urgent", "haute", "moyenne"); err != nil {
+		return err
 	}
 	var err error
-	if c.NotifyPatch, err = strconv.ParseBool(env("ARGONIS_NOTIFY_PATCH", "true")); err != nil {
-		return c, fmt.Errorf("ARGONIS_NOTIFY_PATCH: %w", err)
+	if c.NotifyPatch, err = envBool("ARGONIS_NOTIFY_PATCH", true); err != nil {
+		return err
 	}
-	if c.AutoUpdate, err = strconv.ParseBool(env("ARGONIS_AUTO_UPDATE", "false")); err != nil {
-		return c, fmt.Errorf("ARGONIS_AUTO_UPDATE: %w", err)
+	if c.AutoUpdate, err = envBool("ARGONIS_AUTO_UPDATE", false); err != nil {
+		return err
 	}
-	if c.Sober, err = strconv.ParseBool(env("ARGONIS_SOBER", "false")); err != nil {
-		return c, fmt.Errorf("ARGONIS_SOBER: %w", err)
-	}
-	if c.Docker, err = strconv.ParseBool(env("ARGONIS_DOCKER", strconv.FormatBool(os.Getenv("KUBERNETES_SERVICE_HOST") == ""))); err != nil {
-		return c, fmt.Errorf("ARGONIS_DOCKER: %w", err)
-	}
+	c.Sober, err = envBool("ARGONIS_SOBER", false)
+	return err
+}
+
+func parseIntervals(c *Config) error {
+	var err error
 	if c.ScanInterval, err = time.ParseDuration(env("ARGONIS_SCAN_INTERVAL", "1h")); err != nil {
-		return c, fmt.Errorf("ARGONIS_SCAN_INTERVAL: %w", err)
+		return fmt.Errorf("ARGONIS_SCAN_INTERVAL: %w", err)
 	}
 	if c.MatchInterval, err = time.ParseDuration(env("ARGONIS_MATCH_INTERVAL", "30m")); err != nil {
-		return c, fmt.Errorf("ARGONIS_MATCH_INTERVAL: %w", err)
+		return fmt.Errorf("ARGONIS_MATCH_INTERVAL: %w", err)
 	}
 	if c.ScanInterval < time.Minute || c.MatchInterval < time.Minute {
-		return c, fmt.Errorf("les intervalles doivent être d'au moins 1 minute")
+		return errors.New("les intervalles doivent être d'au moins 1 minute")
 	}
-	if v := env("ARGONIS_BUMP_INTERVAL", "24h"); v != "off" {
-		if c.BumpInterval, err = time.ParseDuration(v); err != nil || c.BumpInterval < time.Minute {
-			return c, fmt.Errorf("ARGONIS_BUMP_INTERVAL: %q (durée d'au moins 1 minute, ou « off »)", v)
-		}
+	if c.BumpInterval, err = envEvery("ARGONIS_BUMP_INTERVAL", "24h", time.Minute, "1 minute"); err != nil {
+		return err
 	}
-	if v := env("ARGONIS_PR_INTERVAL", "1h"); v != "off" {
-		if c.PRInterval, err = time.ParseDuration(v); err != nil || c.PRInterval < 5*time.Minute {
-			return c, fmt.Errorf("ARGONIS_PR_INTERVAL: %q (durée d'au moins 5 minutes, ou « off »)", v)
-		}
-	}
+	c.PRInterval, err = envEvery("ARGONIS_PR_INTERVAL", "1h", 5*time.Minute, "5 minutes")
+	return err
+}
+
+func parseConnectors(c *Config) error {
 	c.GitHubReadToken = os.Getenv("ARGONIS_GITHUB_READ_TOKEN")
 	c.GitHubWriteToken = os.Getenv("ARGONIS_GITHUB_WRITE_TOKEN")
 	c.OpenPR = env("ARGONIS_OPEN_PR", "false") == "true"
 	c.RepoMap = os.Getenv("ARGONIS_REPO_MAP")
-	if v := env("ARGONIS_INTRUSION_INTERVAL", "24h"); v != "off" {
-		if c.IntrusionEvery, err = time.ParseDuration(v); err != nil || c.IntrusionEvery < time.Hour {
-			return c, fmt.Errorf("ARGONIS_INTRUSION_INTERVAL: %q (durée d'au moins 1 heure, ou « off »)", v)
-		}
-	}
-	if c.IntrusionHour, err = strconv.Atoi(env("ARGONIS_INTRUSION_HOUR", "3")); err != nil || c.IntrusionHour < 0 || c.IntrusionHour > 23 {
-		return c, fmt.Errorf("ARGONIS_INTRUSION_HOUR: heure entre 0 et 23")
-	}
-	switch c.IntrusionAlertMin = env("ARGONIS_INTRUSION_ALERT_MIN", "haute"); c.IntrusionAlertMin {
-	case "critique", "haute", "moyenne":
-	default:
-		return c, fmt.Errorf("ARGONIS_INTRUSION_ALERT_MIN: %q (critique, haute ou moyenne)", c.IntrusionAlertMin)
-	}
-	c.IncusSocket, c.IncusProject = os.Getenv("ARGONIS_INCUS_SOCKET"), env("ARGONIS_INCUS_PROJECT", "")
-	inc := env("ARGONIS_INCUS", "auto")
-	if inc == "auto" {
-		_, err := os.Stat(firstNonEmpty(c.IncusSocket, "/var/lib/incus/unix.socket"))
-		inc = strconv.FormatBool(err == nil)
-	}
-	if c.Incus, err = strconv.ParseBool(inc); err != nil {
-		return c, fmt.Errorf("ARGONIS_INCUS: %q (true, false ou auto)", inc)
-	}
 	c.OwnImages = os.Getenv("ARGONIS_OWN_IMAGES")
 	c.KubeIgnoreNS = os.Getenv("ARGONIS_KUBE_IGNORE_NAMESPACES")
-	kube := env("ARGONIS_KUBERNETES", "auto")
-	if kube == "auto" {
-		kube = strconv.FormatBool(os.Getenv("KUBERNETES_SERVICE_HOST") != "")
+	c.IncusSocket, c.IncusProject = os.Getenv("ARGONIS_INCUS_SOCKET"), env("ARGONIS_INCUS_PROJECT", "")
+	return nil
+}
+
+func parseIntrusion(c *Config) error {
+	var err error
+	if c.IntrusionEvery, err = envEvery("ARGONIS_INTRUSION_INTERVAL", "24h", time.Hour, "1 heure"); err != nil {
+		return err
 	}
-	if c.Kubernetes, err = strconv.ParseBool(kube); err != nil {
-		return c, fmt.Errorf("ARGONIS_KUBERNETES: %q (true, false ou auto)", kube)
+	if c.IntrusionHour, err = strconv.Atoi(env("ARGONIS_INTRUSION_HOUR", "3")); err != nil || c.IntrusionHour < 0 || c.IntrusionHour > 23 {
+		return errors.New("ARGONIS_INTRUSION_HOUR: heure entre 0 et 23")
+	}
+	c.IntrusionAlertMin = env("ARGONIS_INTRUSION_ALERT_MIN", "haute")
+	return oneOf("ARGONIS_INTRUSION_ALERT_MIN", c.IntrusionAlertMin, "critique", "haute", "moyenne")
+}
+
+// parseRuntimes choisit les moteurs inventoriés : Docker hors d'un pod, Kubernetes dedans,
+// Incus quand son socket est là.
+func parseRuntimes(c *Config) error {
+	inPod := os.Getenv("KUBERNETES_SERVICE_HOST") != ""
+	var err error
+	if c.Docker, err = envBool("ARGONIS_DOCKER", !inPod); err != nil {
+		return err
+	}
+	socket := filepath.Clean(firstNonEmpty(c.IncusSocket, "/var/lib/incus/unix.socket"))
+	if c.Incus, err = envAuto("ARGONIS_INCUS", func() bool { _, statErr := os.Stat(socket); return statErr == nil }); err != nil {
+		return err
+	}
+	if c.Kubernetes, err = envAuto("ARGONIS_KUBERNETES", func() bool { return inPod }); err != nil {
+		return err
 	}
 	// Dans un cluster, c'est Flux (ou Helm) qui change la version, pas l'application.
-	if c.SelfUpdate, err = strconv.ParseBool(env("ARGONIS_SELF_UPDATE", strconv.FormatBool(!c.Kubernetes))); err != nil {
-		return c, fmt.Errorf("ARGONIS_SELF_UPDATE: %w", err)
-	}
+	c.SelfUpdate, err = envBool("ARGONIS_SELF_UPDATE", !c.Kubernetes)
+	return err
+}
+
+func parseSecrets(c *Config) error {
+	var err error
 	if c.CoolifyToken, err = secret("ARGONIS_COOLIFY_TOKEN"); err != nil {
-		return c, err
+		return err
 	}
 	if c.NVDKey, err = secret("ARGONIS_NVD_KEY"); err != nil {
-		return c, err
+		return err
 	}
 	if c.Password, err = secret("ARGONIS_PASSWORD"); err != nil {
-		return c, err
+		return err
 	}
 	if (c.CoolifyURL == "") != (c.CoolifyToken == "") {
-		return c, fmt.Errorf("ARGONIS_COOLIFY_URL et ARGONIS_COOLIFY_TOKEN vont ensemble")
+		return errors.New("ARGONIS_COOLIFY_URL et ARGONIS_COOLIFY_TOKEN vont ensemble")
 	}
-	return c, nil
+	return nil
 }
 
 func env(k, def string) string {
@@ -217,7 +277,7 @@ func secret(name string) (string, error) {
 		return v, nil
 	}
 	if p := strings.TrimSpace(os.Getenv(name + "_FILE")); p != "" {
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(filepath.Clean(p)) //nolint:gosec // G703 : le chemin vient de la configuration écrite par root, c'est son rôle
 		if err != nil {
 			return "", fmt.Errorf("%s_FILE: %w", name, err)
 		}

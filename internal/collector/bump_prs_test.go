@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 type fakeGH struct {
@@ -46,20 +46,20 @@ func (f *fakeGH) start(t *testing.T) *httptest.Server {
 		switch {
 		case r.URL.Path == "/graphql":
 			f.gql.Add(1)
-			fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"nodes":[%s]}}}}`, prs)
+			_, _ = fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"nodes":[%s]}}}}`, prs)
 		case strings.HasPrefix(r.URL.Path, "/orgs/"):
-			fmt.Fprint(w, orgs)
+			_, _ = fmt.Fprint(w, orgs)
 		case strings.Count(r.URL.Path, "/") == 3 && strings.HasPrefix(r.URL.Path, "/repos/"):
 			if c := f.repoCode[strings.TrimPrefix(r.URL.Path, "/repos/")]; c != 0 {
 				http.Error(w, `{"message":"Not Found"}`, c)
 				return
 			}
-			fmt.Fprintf(w, `{"full_name":%q,"default_branch":"main"}`, strings.TrimPrefix(r.URL.Path, "/repos/"))
+			_, _ = fmt.Fprintf(w, `{"full_name":%q,"default_branch":"main"}`, strings.TrimPrefix(r.URL.Path, "/repos/"))
 		case strings.Contains(r.URL.Path, "/files"):
 			f.fil.Add(1)
 			parts := strings.Split(r.URL.Path, "/")
 			n := parts[len(parts)-2]
-			fmt.Fprintf(w, `[{"filename":"flux/tooling/apps/infisical/helmrelease.yaml","patch":"%s"}]`, f.files[n])
+			_, _ = fmt.Fprintf(w, `[{"filename":"flux/tooling/apps/infisical/helmrelease.yaml","patch":"%s"}]`, f.files[n])
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -68,11 +68,7 @@ func (f *fakeGH) start(t *testing.T) *httptest.Server {
 
 func prBumper(t *testing.T, gh *httptest.Server, repos ...BumpRepo) (*Bumper, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	b := &Bumper{Store: st, Dir: t.TempDir()}
 	b.Apply(BumperConfig{Repos: repos, Token: "ghp_SECRETREAD", Every: time.Hour, PREvery: time.Hour, GitHubBase: gh.URL})
 	return b, st

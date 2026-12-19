@@ -15,7 +15,7 @@ func TestNVDFillsMissingScore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

@@ -31,15 +31,7 @@ func RunningKernelAt(root string) Kernel {
 }
 
 func runningKernel(root string, osrelease ...string) Kernel {
-	var k Kernel
-	for _, p := range osrelease {
-		if b, err := os.ReadFile(p); err == nil {
-			if r := strings.TrimSpace(string(b)); r != "" {
-				k.Release = r
-				break
-			}
-		}
-	}
+	k := Kernel{Release: firstLine(osrelease)}
 	for _, p := range []string{"var/run/reboot-required", "run/reboot-required"} {
 		if _, err := os.Stat(filepath.Join(root, p)); err == nil {
 			k.RebootRequired = true
@@ -54,26 +46,13 @@ func runningKernel(root string, osrelease ...string) Kernel {
 	}
 	defer func() { _ = f.Close() }() // lecture seule : la fermeture n'a rien à signaler
 	seen := map[string]bool{}
-	var pkg, status, source, version string
+	var st dpkgStanza
 	flush := func() {
-		defer func() { pkg, status, source, version = "", "", "", "" }()
-		if pkg == "" || !strings.Contains(status, " installed") || version == "" {
-			return
-		}
-		if !strings.HasPrefix(pkg, "linux-") || !strings.HasSuffix(pkg, "-"+k.Release) {
-			return
-		}
-		name, ver := pkg, version
-		if source != "" {
-			name = source
-			if i := strings.Index(source, " ("); i > 0 && strings.HasSuffix(source, ")") {
-				name, ver = source[:i], source[i+2:len(source)-1]
-			}
-		}
-		if e := name + " " + ver; !seen[e] {
+		if e, ok := st.kernelEntry(k.Release); ok && !seen[e] {
 			seen[e] = true
 			k.Packages = append(k.Packages, e)
 		}
+		st = dpkgStanza{}
 	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
@@ -83,19 +62,59 @@ func runningKernel(root string, osrelease ...string) Kernel {
 			flush()
 			continue
 		}
-		if key, v, ok := strings.Cut(line, ": "); ok {
-			switch key {
-			case "Package":
-				pkg = v
-			case "Status":
-				status = v
-			case "Source":
-				source = v
-			case "Version":
-				version = v
-			}
-		}
+		st.set(line)
 	}
 	flush()
 	return k
+}
+
+// firstLine renvoie le contenu du premier de ces fichiers qui en a un.
+func firstLine(paths []string) string {
+	for _, p := range paths {
+		if b, err := os.ReadFile(p); err == nil {
+			if r := strings.TrimSpace(string(b)); r != "" {
+				return r
+			}
+		}
+	}
+	return ""
+}
+
+// dpkgStanza est une entrée de /var/lib/dpkg/status, réduite aux champs utiles.
+type dpkgStanza struct{ pkg, status, source, version string }
+
+// set lit une ligne « Champ: valeur ».
+func (st *dpkgStanza) set(line string) {
+	key, v, ok := strings.Cut(line, ": ")
+	if !ok {
+		return
+	}
+	switch key {
+	case "Package":
+		st.pkg = v
+	case "Status":
+		st.status = v
+	case "Source":
+		st.source = v
+	case "Version":
+		st.version = v
+	}
+}
+
+// kernelEntry : « paquet-source version » si l'entrée est un paquet installé du noyau release.
+func (st dpkgStanza) kernelEntry(release string) (string, bool) {
+	if st.pkg == "" || !strings.Contains(st.status, " installed") || st.version == "" {
+		return "", false
+	}
+	if !strings.HasPrefix(st.pkg, "linux-") || !strings.HasSuffix(st.pkg, "-"+release) {
+		return "", false
+	}
+	name, ver := st.pkg, st.version
+	if st.source != "" {
+		name = st.source
+		if i := strings.Index(st.source, " ("); i > 0 && strings.HasSuffix(st.source, ")") {
+			name, ver = st.source[:i], st.source[i+2:len(st.source)-1]
+		}
+	}
+	return name + " " + ver, true
 }

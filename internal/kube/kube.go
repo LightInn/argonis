@@ -215,24 +215,43 @@ type owner struct {
 }
 
 type podList struct {
-	Items []struct {
-		Metadata meta `json:"metadata"`
-		Spec     struct {
-			Containers       []struct{ Name, Image string } `json:"containers"`
-			ImagePullSecrets []struct{ Name string }        `json:"imagePullSecrets"`
-		} `json:"spec"`
-		Status struct {
-			Phase             string `json:"phase"`
-			ContainerStatuses []struct {
-				Name    string                     `json:"name"`
-				ImageID string                     `json:"imageID"`
-				State   map[string]json.RawMessage `json:"state"`
-			} `json:"containerStatuses"`
-		} `json:"status"`
-	} `json:"items"`
+	Items    []pod `json:"items"`
 	Metadata struct {
 		Continue string `json:"continue"`
 	} `json:"metadata"`
+}
+
+// pod est un pod tel que l'API le décrit, réduit aux champs lus.
+type pod struct {
+	Metadata meta `json:"metadata"`
+	Spec     struct {
+		Containers       []struct{ Name, Image string } `json:"containers"`
+		ImagePullSecrets []struct{ Name string }        `json:"imagePullSecrets"`
+	} `json:"spec"`
+	Status struct {
+		Phase             string `json:"phase"`
+		ContainerStatuses []struct {
+			Name    string                     `json:"name"`
+			ImageID string                     `json:"imageID"`
+			State   map[string]json.RawMessage `json:"state"`
+		} `json:"containerStatuses"`
+	} `json:"status"`
+}
+
+// containerStatus : l'image réellement exécutée par un conteneur du pod et son état.
+type containerStatus struct{ id, state string }
+
+// statuses indexe l'état des conteneurs par nom (« waiting » tant qu'aucun n'est donné).
+func (p *pod) statuses() map[string]containerStatus {
+	out := map[string]containerStatus{}
+	for _, s := range p.Status.ContainerStatuses {
+		state := "waiting"
+		for k := range s.State {
+			state = k
+		}
+		out[s.Name] = containerStatus{s.ImageID, state}
+	}
+	return out
 }
 
 type serviceList struct {
@@ -299,84 +318,100 @@ func workload(m meta) string {
 
 // Containers liste les conteneurs du cluster, un par couple (charge de travail, conteneur).
 func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
-	var pods podList
-	var all []podList
+	pods, err := c.pods(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sc := podScan{
+		c:       c,
+		svcs:    c.services(ctx),       // facultatif : sans droit, aucune exposition n'est signalée
+		wlabels: c.workloadLabels(ctx), // facultatif aussi : Flux et Helm étiquettent la charge de travail, pas le pod
+		pulls:   map[string]pull{},
+		seen:    map[string]bool{},
+	}
+	for i := range pods {
+		p := &pods[i]
+		if c.ignored(p.Metadata.Namespace) || p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
+			continue
+		}
+		sc.pod(ctx, p)
+	}
+	sort.Slice(sc.out, func(i, j int) bool { return sc.out[i].Name < sc.out[j].Name })
+	c.mu.Lock()
+	c.pulls = sc.pulls
+	c.mu.Unlock()
+	return sc.out, nil
+}
+
+// pods lit tous les pods, page par page.
+func (c *Client) pods(ctx context.Context) ([]pod, error) {
+	var all []pod
 	q := url.Values{"limit": {strconv.Itoa(podPageSize)}}
 	for {
 		var page podList
 		if err := c.getJSON(ctx, "/api/v1/pods", q, &page); err != nil {
 			return nil, fmt.Errorf("kubernetes : liste des pods : %w", err)
 		}
-		all = append(all, page)
+		all = append(all, page.Items...)
 		if page.Metadata.Continue == "" {
-			break
+			return all, nil
 		}
 		q.Set("continue", page.Metadata.Continue)
 	}
-	for _, p := range all {
-		pods.Items = append(pods.Items, p.Items...)
-	}
-	svcs := c.services(ctx)          // facultatif : sans droit, aucune exposition n'est signalée
-	wlabels := c.workloadLabels(ctx) // facultatif aussi : Flux et Helm étiquettent la charge de travail, pas le pod
+}
 
-	pulls := map[string]pull{}
-	seen := map[string]bool{}
-	var out []docker.Container
-	for _, p := range pods.Items {
-		ns := p.Metadata.Namespace
-		if c.ignored(ns) || p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
+// podScan accumule les conteneurs des pods et les images à télécharger.
+type podScan struct {
+	c       *Client
+	svcs    []exposedService
+	wlabels map[string]map[string]string
+	pulls   map[string]pull
+	seen    map[string]bool
+	out     []docker.Container
+}
+
+// pod ajoute les conteneurs d'un pod ; les répliques d'une même charge de travail n'en
+// font qu'un.
+func (sc *podScan) pod(ctx context.Context, p *pod) {
+	ns := p.Metadata.Namespace
+	wl := workload(p.Metadata)
+	kind := workloadKind(p.Metadata)
+	own := strings.EqualFold(p.Metadata.Annotations[OwnAnnotation], "true")
+	secrets := make([]string, 0, len(p.Spec.ImagePullSecrets))
+	for _, s := range p.Spec.ImagePullSecrets {
+		secrets = append(secrets, s.Name)
+		sc.c.pullSecret(ctx, ns, s.Name) // en cache : lu une fois par secret
+	}
+	status := p.statuses()
+	for _, ct := range p.Spec.Containers {
+		st := status[ct.Name]
+		digest := digestOf(st.id)
+		if digest == "" {
+			continue // image pas encore téléchargée par le nœud
+		}
+		nm := ns + "/" + wl
+		if len(p.Spec.Containers) > 1 {
+			nm += "/" + ct.Name
+		}
+		if sc.seen[nm] {
 			continue
 		}
-		wl := workload(p.Metadata)
-		own := strings.EqualFold(p.Metadata.Annotations[OwnAnnotation], "true")
-		var secrets []string
-		for _, s := range p.Spec.ImagePullSecrets {
-			secrets = append(secrets, s.Name)
-			c.pullSecret(ctx, ns, s.Name) // en cache : lu une fois par secret
+		sc.seen[nm] = true
+		sc.pulls[digest] = pull{ref: pullRef(st.id, ct.Image), tagRef: tagRefOf(ct.Image), namespace: ns, secrets: secrets}
+		labels := projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations)
+		for k, v := range sc.wlabels[ns+"/"+kind+"/"+wl] {
+			if _, ok := labels[k]; !ok {
+				labels[k] = v
+			}
 		}
-		status := map[string]struct{ id, state string }{}
-		for _, s := range p.Status.ContainerStatuses {
-			state := "waiting"
-			for k := range s.State {
-				state = k
-			}
-			status[s.Name] = struct{ id, state string }{s.ImageID, state}
-		}
-		for _, ct := range p.Spec.Containers {
-			st := status[ct.Name]
-			digest := digestOf(st.id)
-			if digest == "" {
-				continue // image pas encore téléchargée par le nœud
-			}
-			nm := ns + "/" + wl
-			if len(p.Spec.Containers) > 1 {
-				nm += "/" + ct.Name
-			}
-			if seen[nm] {
-				continue
-			}
-			seen[nm] = true
-			pulls[digest] = pull{ref: pullRef(st.id, ct.Image), tagRef: tagRefOf(ct.Image), namespace: ns, secrets: secrets}
-			labels := projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations)
-			for k, v := range wlabels[ns+"/"+workloadKind(p.Metadata)+"/"+wl] {
-				if _, ok := labels[k]; !ok {
-					labels[k] = v
-				}
-			}
-			labels[WorkloadLabel] = workloadKind(p.Metadata) + "/" + wl
-			labels[ContainerLabel] = ct.Name
-			out = append(out, docker.Container{
-				Name: nm, Image: ct.Image, ImageID: digest, State: st.state, Own: own,
-				PublicPorts: exposure(svcs, ns, p.Metadata.Labels),
-				Labels:      labels,
-			})
-		}
+		labels[WorkloadLabel] = kind + "/" + wl
+		labels[ContainerLabel] = ct.Name
+		sc.out = append(sc.out, docker.Container{
+			Name: nm, Image: ct.Image, ImageID: digest, State: st.state, Own: own,
+			PublicPorts: exposure(sc.svcs, ns, p.Metadata.Labels),
+			Labels:      labels,
+		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	c.mu.Lock()
-	c.pulls = pulls
-	c.mu.Unlock()
-	return out, nil
 }
 
 // projectLabels garde, des labels du pod, ceux qui disent à quelle application il
@@ -428,35 +463,50 @@ func (c *Client) workloadLabels(ctx context.Context) map[string]map[string]strin
 	for _, k := range []struct{ path, kind string }{
 		{"/apis/apps/v1/deployments", kindDeployment}, {"/apis/apps/v1/statefulsets", kindStatefulSet}, {"/apis/apps/v1/daemonsets", kindDaemonSet},
 	} {
-		q := url.Values{"limit": {"500"}}
-		for page := 0; page < 100; page++ {
-			var l workloadList
-			if err := c.getJSON(ctx, k.path, q, &l); err != nil {
-				break
+		for _, m := range c.workloads(ctx, k.path) {
+			if ls := deployLabels(m); len(ls) > 0 {
+				out[m.Namespace+"/"+k.kind+"/"+m.Name] = ls
 			}
-			for _, it := range l.Items {
-				m := it.Metadata
-				ls := map[string]string{}
-				for _, key := range workloadLabelKeys {
-					if v := m.Labels[key]; v != "" {
-						ls[key] = v
-					}
-				}
-				if v := m.Annotations["argocd.argoproj.io/tracking-id"]; v != "" && ls["argocd.argoproj.io/instance"] == "" {
-					app, _, _ := strings.Cut(v, ":")
-					ls["argocd.argoproj.io/instance"] = app
-				}
-				if len(ls) > 0 {
-					out[m.Namespace+"/"+k.kind+"/"+m.Name] = ls
-				}
-			}
-			if l.Metadata.Continue == "" {
-				break
-			}
-			q.Set("continue", l.Metadata.Continue)
 		}
 	}
 	return out
+}
+
+// workloads lit les métadonnées d'un genre de charge de travail (100 pages au plus) ; une
+// erreur arrête la lecture sans la signaler.
+func (c *Client) workloads(ctx context.Context, path string) []meta {
+	var out []meta
+	q := url.Values{"limit": {"500"}}
+	for range 100 {
+		var l workloadList
+		if err := c.getJSON(ctx, path, q, &l); err != nil {
+			break
+		}
+		for _, it := range l.Items {
+			out = append(out, it.Metadata)
+		}
+		if l.Metadata.Continue == "" {
+			break
+		}
+		q.Set("continue", l.Metadata.Continue)
+	}
+	return out
+}
+
+// deployLabels garde les labels qui disent qui déploie ; l'identifiant de suivi d'Argo CD
+// (« app:groupe/genre:espace/nom ») tient lieu de label d'instance.
+func deployLabels(m meta) map[string]string {
+	ls := map[string]string{}
+	for _, key := range workloadLabelKeys {
+		if v := m.Labels[key]; v != "" {
+			ls[key] = v
+		}
+	}
+	if v := m.Annotations["argocd.argoproj.io/tracking-id"]; v != "" && ls["argocd.argoproj.io/instance"] == "" {
+		app, _, _ := strings.Cut(v, ":")
+		ls["argocd.argoproj.io/instance"] = app
+	}
+	return ls
 }
 
 func (c *Client) ignored(ns string) bool {
@@ -490,20 +540,19 @@ func pullRef(imageID, image string) string {
 	return repo + "@" + d
 }
 
-func (c *Client) services(ctx context.Context) []struct {
+// exposedService est un service LoadBalancer ou NodePort : ses pods sont joignables de l'extérieur.
+type exposedService struct {
 	ns       string
 	selector map[string]string
 	ports    []string
-} {
+}
+
+func (c *Client) services(ctx context.Context) []exposedService {
 	var l serviceList
 	if err := c.getJSON(ctx, "/api/v1/services", url.Values{"limit": {"1000"}}, &l); err != nil {
 		return nil
 	}
-	var out []struct {
-		ns       string
-		selector map[string]string
-		ports    []string
-	}
+	var out []exposedService
 	for _, s := range l.Items {
 		if (s.Spec.Type != "LoadBalancer" && s.Spec.Type != "NodePort") || len(s.Spec.Selector) == 0 {
 			continue
@@ -520,21 +569,12 @@ func (c *Client) services(ctx context.Context) []struct {
 			}
 			ports = append(ports, "0.0.0.0:"+strconv.Itoa(pub)+"->"+fmt.Sprint(p.TargetPort)+"/"+proto)
 		}
-		out = append(out, struct {
-			ns       string
-			selector map[string]string
-			ports    []string
-		}{s.Metadata.Namespace, s.Spec.Selector, ports})
+		out = append(out, exposedService{s.Metadata.Namespace, s.Spec.Selector, ports})
 	}
 	return out
 }
 
-func exposure(svcs []struct {
-	ns       string
-	selector map[string]string
-	ports    []string
-}, ns string, labels map[string]string,
-) []string {
+func exposure(svcs []exposedService, ns string, labels map[string]string) []string {
 	var out []string
 	for _, s := range svcs {
 		if s.ns != ns {

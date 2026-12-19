@@ -17,6 +17,7 @@
 //! nouveau à sa place et le lance une fois la fenêtre fermée ; le démarrage suivant attend la
 //! disparition de l'ancien et supprime le `.old` (`settle`).
 
+use crate::common::sync;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -329,7 +330,7 @@ struct Shared {
 
 impl Shared {
     fn set(&self, s: Status) {
-        let mut cur = self.status.lock().unwrap();
+        let mut cur = sync::lock(&self.status);
         if *cur != s {
             *cur = s;
             self.ctx.request_repaint();
@@ -401,7 +402,7 @@ impl Updater {
                     Ok(s) => sh.set(s),
                     // Une version déjà en attente reste proposée quand un coup d'œil ultérieur échoue
                     Err(e) => {
-                        if !matches!(*sh.status.lock().unwrap(), Status::Ready(_)) {
+                        if !matches!(*sync::lock(&sh.status), Status::Ready(_)) {
                             sh.set(Status::Failed(e));
                         }
                     }
@@ -417,7 +418,7 @@ impl Updater {
     }
 
     pub fn status(&self) -> Status {
-        self.shared.status.lock().unwrap().clone()
+        sync::lock(&self.shared.status).clone()
     }
 
     /// Ni coup d'œil ni téléchargement tant que c'est en pause : la personne a coupé les mises à jour
@@ -496,7 +497,7 @@ fn look(sh: &Shared, current: Version, target: &str, exe: &Path) -> Result<Statu
     if file_sha256(&staged).is_some_and(|h| h.eq_ignore_ascii_case(&asset.sha256)) {
         return Ok(Status::Ready(version));
     }
-    if !matches!(*sh.status.lock().unwrap(), Status::Ready(_)) {
+    if !matches!(*sync::lock(&sh.status), Status::Ready(_)) {
         sh.set(Status::Downloading(version.clone()));
     }
     let body = client

@@ -15,6 +15,7 @@ mod mcp;
 mod platform;
 mod ui;
 
+use crate::common::cli;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -61,34 +62,34 @@ fn mcp_main(args: &[String]) -> i32 {
             "--profiles" => profiles = it.next().map(PathBuf::from),
             "install" | "uninstall" | "status" | "serve" => action = a.as_str(),
             _ => {
-                eprint!("{HELP}");
+                cli::err(HELP.trim_end());
                 return 2;
             }
         }
     }
     let print = |lines: Vec<Result<String, String>>| {
         let (ok, text) = mcp::setup::report(&lines);
-        println!("{text}");
+        cli::out(text);
         i32::from(!ok)
     };
     match action {
         "install" => {
             let code = print(mcp::setup::register());
             if code == 0 {
-                println!("\nDans une session : « utilise le MCP d'Argonis ».");
+                cli::out(format_args!("\nDans une session : « utilise le MCP d'Argonis »."));
             }
             code
         }
         "uninstall" => print(mcp::setup::unregister()),
         "status" => {
-            println!("programme : {}", mcp::setup::program().display());
+            cli::out(format_args!("programme : {}", mcp::setup::program().display()));
             for c in mcp::setup::status() {
                 let state = match c.registered {
                     Some(true) => "inscrit",
                     Some(false) => "non inscrit",
                     None => "absent",
                 };
-                println!("{} : {state} ({})", c.name, c.detail);
+                cli::out(format_args!("{} : {state} ({})", c.name, c.detail));
             }
             0
         }
@@ -139,11 +140,11 @@ fn main() -> eframe::Result {
                 std::process::exit(code);
             }
             "--version" | "-V" => {
-                println!("argonis-desktop {}", version::VERSION);
+                cli::out(format_args!("argonis-desktop {}", version::VERSION));
                 return Ok(());
             }
             _ => {
-                print!("{HELP}");
+                cli::out(HELP.trim_end());
                 return Ok(());
             }
         }
@@ -168,7 +169,7 @@ fn main() -> eframe::Result {
         match argonis_client::mock::MockServer::start("Démo Argonis") {
             Ok(s) => Some(s),
             Err(e) => {
-                eprintln!("démonstration impossible : {e}");
+                cli::err(format_args!("démonstration impossible : {e}"));
                 std::process::exit(1);
             }
         }

@@ -13,6 +13,7 @@
 
 pub mod setup;
 
+use crate::common::cli;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 
@@ -977,7 +978,7 @@ pub fn run(store: ProfileStore, demo: bool) -> i32 {
         match demo_store() {
             Ok((s, st)) => (Some(s), st),
             Err(e) => {
-                eprintln!("démonstration impossible : {e}");
+                cli::err(format_args!("démonstration impossible : {e}"));
                 return 1;
             }
         }
@@ -989,7 +990,7 @@ pub fn run(store: ProfileStore, demo: bool) -> i32 {
     match serve(&mut hub, stdin.lock(), std::io::stdout().lock()) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("argonis mcp : {e}");
+            cli::err(format_args!("argonis mcp : {e}"));
             1
         }
     }

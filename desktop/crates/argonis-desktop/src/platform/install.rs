@@ -20,6 +20,7 @@
 //! Les déplacements de fichiers sont du `std::fs` simple, testés partout ; ce que seul un système a
 //! (un fichier `.lnk`, le registre, une boîte de message) est dans `sys`.
 
+use crate::common::cli;
 use std::path::{Path, PathBuf};
 
 use super::update::{beside, swap};
@@ -250,18 +251,18 @@ pub fn remove(places: &Places) -> Vec<PathBuf> {
 /// `argonis-desktop --install` : l'installation sans fenêtre, avec le raccourci du menu. Le code de sortie.
 pub fn install_cli() -> i32 {
     let (Some(places), Ok(exe)) = (Places::of_this_pc(), std::env::current_exe()) else {
-        eprintln!("installation impossible sur ce système");
+        cli::err(format_args!("installation impossible sur ce système"));
         return 1;
     };
     match install(&exe, &places, Choice { menu: true, desktop: false }) {
         Ok(done) => {
             crate::common::settings::mark_install_asked();
-            println!("Argonis Desktop installé : {}", done.program.display());
-            done.failed.iter().for_each(|f| eprintln!("raccourci manquant : {f}"));
+            cli::out(format_args!("Argonis Desktop installé : {}", done.program.display()));
+            done.failed.iter().for_each(|f| cli::err(format_args!("raccourci manquant : {f}")));
             i32::from(!done.failed.is_empty())
         }
         Err(e) => {
-            eprintln!("{e}");
+            cli::err(e);
             1
         }
     }
@@ -497,7 +498,7 @@ mod sys {
     pub const fn register(_program: &Path, _home: &Path) {}
     pub const fn unregister() {}
     pub fn say(text: &str) {
-        println!("{text}");
+        crate::common::cli::out(text);
     }
 
     /// Sous Linux et macOS, un programme en marche peut supprimer son propre fichier. Sous macOS,

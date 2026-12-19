@@ -11,6 +11,7 @@ mod pages;
 mod shell;
 
 use crate::common::num;
+use crate::common::sync;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -418,10 +419,10 @@ impl App {
         v.loading += 1;
         let id2 = id.to_owned();
         let c = conn.clone();
-        self.spawn(move || Msg::Summary(id2, c.lock().unwrap().summary()));
+        self.spawn(move || Msg::Summary(id2, sync::lock(&c).summary()));
         let (id3, c) = (id.to_owned(), conn);
         self.view(id).loading += 1;
-        self.spawn(move || Msg::Plan(id3, c.lock().unwrap().actions()));
+        self.spawn(move || Msg::Plan(id3, sync::lock(&c).actions()));
         self.load_findings(id);
         self.refresh_intrusion(id);
     }
@@ -436,7 +437,7 @@ impl App {
         v.last_refresh = Some(Instant::now());
         v.loading += 1;
         let id2 = id.to_owned();
-        self.spawn(move || Msg::Summary(id2, conn.lock().unwrap().summary()));
+        self.spawn(move || Msg::Summary(id2, sync::lock(&conn).summary()));
     }
 
     /// Donne un nom au projet.
@@ -454,7 +455,7 @@ impl App {
         v.findings_gen += 1;
         v.loading += 1;
         let (filter, generation, id) = (v.filter.clone(), v.findings_gen, id.to_owned());
-        self.spawn(move || Msg::Findings(id, generation, conn.lock().unwrap().findings(&filter)));
+        self.spawn(move || Msg::Findings(id, generation, sync::lock(&conn).findings(&filter)));
     }
 
     /// Relit l'historique avec ses filtres ; `more` : la page suivante du journal, à ajouter.
@@ -465,7 +466,7 @@ impl App {
         q.offset = if more { v.history.as_ref().map_or(0, |h| num::u32_of_len(h.events.len())) } else { 0 };
         v.history_busy = true;
         let id = id.to_owned();
-        self.spawn(move || Msg::History(id, more, conn.lock().unwrap().history(&q)));
+        self.spawn(move || Msg::History(id, more, sync::lock(&conn).history(&q)));
     }
 
     /// Relit les contrôles d'intrusion du serveur.
@@ -474,7 +475,7 @@ impl App {
         let Some(conn) = v.conn.clone() else { return };
         v.intrusion_busy = true;
         let id = id.to_owned();
-        self.spawn(move || Msg::Intrusion(id, conn.lock().unwrap().intrusion(false)));
+        self.spawn(move || Msg::Intrusion(id, sync::lock(&conn).intrusion(false)));
     }
 
     /// Enregistre une décision sur un signal, puis relit l'état.
@@ -483,7 +484,7 @@ impl App {
         self.view(id).intrusion_busy = true;
         let (id, note) = (id.to_owned(), note.to_owned());
         self.spawn(move || {
-            let r = conn.lock().unwrap().intrusion_triage(signal, status, &note);
+            let r = sync::lock(&conn).intrusion_triage(signal, status, &note);
             Msg::IntrusionDone(id, r.map(|_| "Décision enregistrée.".to_owned()))
         });
     }
@@ -494,7 +495,7 @@ impl App {
         self.view(id).intrusion_busy = true;
         let (id, node, digest) = (id.to_owned(), node.to_owned(), digest.to_owned());
         self.spawn(move || {
-            let r = conn.lock().unwrap().intrusion_validate(&node, &digest);
+            let r = sync::lock(&conn).intrusion_validate(&node, &digest);
             Msg::IntrusionDone(id, r.map(|_| format!("Référence de {node} validée.")))
         });
     }
@@ -504,7 +505,7 @@ impl App {
         let Some(conn) = v.conn.clone() else { return };
         v.vuln_loading = true;
         let (id, vid) = (id.to_owned(), vuln_id.to_owned());
-        self.spawn(move || Msg::Vuln(id, conn.lock().unwrap().vuln(&vid)));
+        self.spawn(move || Msg::Vuln(id, sync::lock(&conn).vuln(&vid)));
     }
 
     /// Révoque l'appareil sur le serveur (si possible) puis supprime le profil local.
@@ -513,7 +514,7 @@ impl App {
         let id2 = id.to_owned();
         self.spawn(move || {
             let r = match conn {
-                Some(c) => c.lock().unwrap().forget(),
+                Some(c) => sync::lock(&c).forget(),
                 None => Ok(()),
             };
             Msg::Forgot(id2, r)

@@ -381,8 +381,3 @@ fn filters(app: &mut App, ui: &mut egui::Ui, id: &str) {
         app.load_findings(id);
     }
 }
-
-#[expect(dead_code)]
-fn _sense() -> Sense {
-    Sense::click()
-}

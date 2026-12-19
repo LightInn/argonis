@@ -147,36 +147,38 @@ func Assess(in Input) Result {
 		now = time.Now()
 	}
 	os := IsOS(in.Ecosystem)
-	var detectedUnused, detectedUnlikely, assumedUnused, assumedUnlikely, positive []Reason
-
-	// ---- Faits observés ----
-	linked := false
-	if in.Ecosystem == "Go" && in.Facts.Reach {
-		if paths := in.Vuln.Imports[in.Package]; len(paths) > 0 {
-			hit := intersect(paths, in.Facts.Linked)
-			if len(hit) == 0 {
-				detectedUnused = append(detectedUnused, Reason{"go_not_linked", fmt.Sprintf(
-					"Le code vulnérable (%s) n'est pas lié dans le binaire : il a été écarté à la compilation.", list(paths, 3)), Detected})
-			} else {
-				linked = true
-				positive = append(positive, Reason{"go_linked", fmt.Sprintf("Le package vulnérable (%s) est lié dans le binaire.", list(hit, 3)), Detected})
-			}
-		}
+	var as assessment
+	as.observe(in)
+	if in.Container && os {
+		as.assume(in, now)
 	}
+	return as.verdict(in, os)
+}
+
+// assessment rassemble les raisons d'un constat : faits observés (detected), hypothèses
+// (assumed), et raisons de le garder (positive).
+type assessment struct {
+	detectedUnused, detectedUnlikely, assumedUnused, assumedUnlikely, positive []Reason
+	linked                                                                     bool // code Go vulnérable lié dans le binaire
+}
+
+// observe relève les faits observés.
+func (as *assessment) observe(in Input) {
+	as.goReach(in)
 	if in.Facts.DevOnly {
-		detectedUnlikely = append(detectedUnlikely, Reason{"dev_only", "Dépendance de développement uniquement (groupe « dev » du lockfile) : absente de l'application en production.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"dev_only", "Dépendance de développement uniquement (groupe « dev » du lockfile) : absente de l'application en production.", Detected})
 	}
 	if where, ok := toolingLocation(in.Locations); ok {
-		detectedUnlikely = append(detectedUnlikely, Reason{"tooling_location", "Embarqué dans " + where + " : outil de build de l'image, pas du code de l'application.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"tooling_location", "Embarqué dans " + where + " : outil de build de l'image, pas du code de l'application.", Detected})
 	}
 	if in.Container && (in.Vuln.AV == "L" || in.Vuln.AV == "P") && !in.KEV {
-		detectedUnlikely = append(detectedUnlikely, Reason{"local_only", "Exploitation locale uniquement (vecteur CVSS AV:" + in.Vuln.AV + ") : exige déjà un accès au conteneur.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"local_only", "Exploitation locale uniquement (vecteur CVSS AV:" + in.Vuln.AV + ") : exige déjà un accès au conteneur.", Detected})
 	}
 	if in.NotBooted {
-		detectedUnused = append(detectedUnused, Reason{"kernel_not_booted", "Noyau installé mais pas démarré : ses failles ne comptent pas tant que la machine ne démarre pas dessus (le noyau en cours est à jour ou en attente de redémarrage).", Detected})
+		as.detectedUnused = append(as.detectedUnused, Reason{"kernel_not_booted", "Noyau installé mais pas démarré : ses failles ne comptent pas tant que la machine ne démarre pas dessus (le noyau en cours est à jour ou en attente de redémarrage).", Detected})
 	}
 	if in.Stopped {
-		detectedUnused = append(detectedUnused, Reason{"stopped", "Conteneur arrêté : rien ne s'exécute. Ses failles comptent à nouveau s'il redémarre.", Detected})
+		as.detectedUnused = append(as.detectedUnused, Reason{"stopped", "Conteneur arrêté : rien ne s'exécute. Ses failles comptent à nouveau s'il redémarre.", Detected})
 	}
 	other := in.OtherPlatform
 	if other == nil {
@@ -184,65 +186,90 @@ func Assess(in Input) Result {
 		other = &o
 	}
 	if *other {
-		detectedUnused = append(detectedUnused, Reason{"other_platform", "Ne concerne qu'une autre plateforme (Windows ou macOS) que ce système Linux.", Detected})
+		as.detectedUnused = append(as.detectedUnused, Reason{"other_platform", "Ne concerne qu'une autre plateforme (Windows ou macOS) que ce système Linux.", Detected})
 	}
+}
 
-	// ---- Hypothèses ----
-	if in.Container && os {
-		explicit := explicitInstall(in.Facts.LayerCmd, in.Package)
-		switch {
-		case isKernel(in.Package):
-			// Un fait, pas une hypothèse : même exploitée ailleurs, une faille du noyau ne
-			// s'exécute pas depuis les fichiers d'un conteneur (il tourne sur le noyau de l'hôte).
-			detectedUnused = append(detectedUnused, Reason{"kernel_in_container", "Fichiers du noyau dans un conteneur : le conteneur utilise le noyau de l'hôte, ceux-ci ne sont jamais exécutés.", Detected})
-		case explicit:
-			positive = append(positive, Reason{"explicit_install", "Installé explicitement par le Dockerfile (« " + clip(in.Facts.LayerCmd, 80) + " »).", Detected})
-		default:
-			if tool, ok := systemTool(in.Package); ok {
-				assumedUnlikely = append(assumedUnlikely, Reason{"system_tool", fmt.Sprintf(
-					"%s est un outil de la couche de base (%s) : l'application ne l'appelle normalement pas.", in.Package, tool), Assumed})
-			}
-			// Le texte de la faille (plusieurs Ko) n'est assemblé que pour les quelques paquets qui ont des règles.
-			if hasMinorFeatures(in.Package) {
-				if feat, ok := minorFeature(in.Package, in.Summary+" "+in.Details); ok {
-					assumedUnlikely = append(assumedUnlikely, Reason{"minor_feature", fmt.Sprintf(
-						"Ne concerne que %s de %s, fonctionnalité annexe rarement utilisée par une application.", feat, in.Package), Assumed})
-				}
-			}
-			if in.EPSSKnown && in.EPSS < 0.01 && !in.KEV && !newCVE(in.Published, now) {
-				assumedUnlikely = append(assumedUnlikely, Reason{"low_epss", fmt.Sprintf(
-					"Probabilité d'exploitation très faible (EPSS %.2f %%) sur un paquet système que rien n'indique comme utilisé.", in.EPSS*100), Assumed})
-			}
+// goReach : pour un binaire Go analysé, le package vulnérable y est-il lié ?
+func (as *assessment) goReach(in Input) {
+	if in.Ecosystem != "Go" || !in.Facts.Reach {
+		return
+	}
+	paths := in.Vuln.Imports[in.Package]
+	if len(paths) == 0 {
+		return
+	}
+	hit := intersect(paths, in.Facts.Linked)
+	if len(hit) == 0 {
+		as.detectedUnused = append(as.detectedUnused, Reason{"go_not_linked", fmt.Sprintf(
+			"Le code vulnérable (%s) n'est pas lié dans le binaire : il a été écarté à la compilation.", list(paths, 3)), Detected})
+		return
+	}
+	as.linked = true
+	as.positive = append(as.positive, Reason{"go_linked", fmt.Sprintf("Le package vulnérable (%s) est lié dans le binaire.", list(hit, 3)), Detected})
+}
+
+// assume pose les hypothèses sur un paquet système dans un conteneur.
+func (as *assessment) assume(in Input, now time.Time) {
+	switch {
+	case isKernel(in.Package):
+		// Un fait, pas une hypothèse : même exploitée ailleurs, une faille du noyau ne
+		// s'exécute pas depuis les fichiers d'un conteneur (il tourne sur le noyau de l'hôte).
+		as.detectedUnused = append(as.detectedUnused, Reason{"kernel_in_container", "Fichiers du noyau dans un conteneur : le conteneur utilise le noyau de l'hôte, ceux-ci ne sont jamais exécutés.", Detected})
+		return
+	case explicitInstall(in.Facts.LayerCmd, in.Package):
+		as.positive = append(as.positive, Reason{"explicit_install", "Installé explicitement par le Dockerfile (« " + clip(in.Facts.LayerCmd, 80) + " »).", Detected})
+		return
+	}
+	if tool, ok := systemTool(in.Package); ok {
+		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"system_tool", fmt.Sprintf(
+			"%s est un outil de la couche de base (%s) : l'application ne l'appelle normalement pas.", in.Package, tool), Assumed})
+	}
+	// Le texte de la faille (plusieurs Ko) n'est assemblé que pour les quelques paquets qui ont des règles.
+	if hasMinorFeatures(in.Package) {
+		if feat, ok := minorFeature(in.Package, in.Summary+" "+in.Details); ok {
+			as.assumedUnlikely = append(as.assumedUnlikely, Reason{"minor_feature", fmt.Sprintf(
+				"Ne concerne que %s de %s, fonctionnalité annexe rarement utilisée par une application.", feat, in.Package), Assumed})
 		}
 	}
+	if in.EPSSKnown && in.EPSS < 0.01 && !in.KEV && !newCVE(in.Published, now) {
+		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"low_epss", fmt.Sprintf(
+			"Probabilité d'exploitation très faible (EPSS %.2f %%) sur un paquet système que rien n'indique comme utilisé.", in.EPSS*100), Assumed})
+	}
+}
 
-	// ---- Verdict ----
+// verdict retient le niveau le plus fort parmi les raisons qui restent ; toutes les raisons
+// de bruit sont affichées, les faits observés d'abord.
+func (as *assessment) verdict(in Input, os bool) Result {
 	// Un paquet vu dans le binaire ou une faille exploitée en vrai ne tombe jamais
 	// sur une simple hypothèse.
 	if in.KEV {
-		positive = append(positive, Reason{"kev", "Exploitée en vrai (catalogue KEV de la CISA).", Detected})
-		assumedUnused, assumedUnlikely = nil, nil
+		as.positive = append(as.positive, Reason{"kev", "Exploitée en vrai (catalogue KEV de la CISA).", Detected})
 	}
-	if linked {
-		assumedUnused, assumedUnlikely = nil, nil
+	if in.KEV || as.linked {
+		as.assumedUnused, as.assumedUnlikely = nil, nil
 	}
 	// Logiciel tiers : seule une exploitation avérée ou très probable justifie d'agir
 	// avant la prochaine version de l'éditeur. Posé après les exceptions ci-dessus : même
 	// un paquet vu dans le binaire n'est pas corrigeable par vous.
 	if in.ThirdParty && !in.KEV && !(in.EPSSKnown && in.EPSS >= 0.1) {
-		assumedUnlikely = append(assumedUnlikely, Reason{
+		as.assumedUnlikely = append(as.assumedUnlikely, Reason{
 			"third_party",
 			"Logiciel utilisé tel quel : cette dépendance ne se corrige que par une nouvelle version de l'éditeur, à installer quand elle sort.", Assumed,
 		})
 	}
-	// Le niveau retenu est le plus fort parmi les raisons qui restent ; toutes les raisons
-	// de bruit sont affichées, les faits observés d'abord.
-	if unused := slices.Concat(detectedUnused, assumedUnused); len(unused) > 0 {
-		return Result{Unused, slices.Concat(unused, detectedUnlikely, assumedUnlikely)}
+	if unused := slices.Concat(as.detectedUnused, as.assumedUnused); len(unused) > 0 {
+		return Result{Unused, slices.Concat(unused, as.detectedUnlikely, as.assumedUnlikely)}
 	}
-	if unlikely := slices.Concat(detectedUnlikely, assumedUnlikely); len(unlikely) > 0 {
+	if unlikely := slices.Concat(as.detectedUnlikely, as.assumedUnlikely); len(unlikely) > 0 {
 		return Result{Unlikely, unlikely}
 	}
+	return Result{Relevant, as.keepReasons(in, os)}
+}
+
+// keepReasons dit pourquoi un constat pertinent mérite qu'on s'y arrête.
+func (as *assessment) keepReasons(in Input, os bool) []Reason {
+	positive := as.positive
 	if in.Exposed {
 		positive = append(positive, Reason{"exposed", "La cible est joignable de l'extérieur.", Detected})
 	}
@@ -252,7 +279,7 @@ func Assess(in Input) Result {
 	if !os && !in.Facts.DevOnly && len(positive) == 0 {
 		positive = append(positive, Reason{"app_dependency", "Dépendance de l'application.", Assumed})
 	}
-	return Result{Relevant, positive}
+	return positive
 }
 
 func intersect(a, b []string) []string {

@@ -62,19 +62,22 @@ func ParseFeatures(raw string) Features {
 		for _, s := range a.Severity {
 			see(s.Score)
 		}
-		if len(a.EcosystemSpecific.Imports) == 0 {
-			continue
-		}
-		if f.Imports == nil {
-			f.Imports = map[string][]string{}
-		}
 		for _, im := range a.EcosystemSpecific.Imports {
-			if im.Path != "" {
-				f.Imports[a.Package.Name] = appendUnique(f.Imports[a.Package.Name], im.Path)
-			}
+			f.addImport(a.Package.Name, im.Path)
 		}
 	}
 	return f
+}
+
+// addImport note un package Go vulnérable du module name.
+func (f *Features) addImport(name, path string) {
+	if path == "" {
+		return
+	}
+	if f.Imports == nil {
+		f.Imports = map[string][]string{}
+	}
+	f.Imports[name] = appendUnique(f.Imports[name], path)
 }
 
 func appendUnique(s []string, v string) []string {

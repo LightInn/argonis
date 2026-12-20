@@ -389,6 +389,9 @@ func TestAssessDistro(t *testing.T) {
 		{"postponed", Unlikely, "distro_postponed", "Debian reporte le correctif : impact mineur.", with(func(i *Input) { i.Distro = Distro{"postponed", "Minor issue; will be fixed via point release"} })},
 		{"no-dsa", Unlikely, "distro_nodsa", "Debian ne publiera pas d'avis : impact mineur.", with(func(i *Input) { i.Distro = Distro{"no-dsa", "Minor issue"} })},
 		{"end-of-life", Unlikely, "distro_eol", "Debian ne suit plus ce paquet en sécurité.", with(func(i *Input) { i.Distro = Distro{"end-of-life", ""} })},
+		{"correctif trop lourd (Ubuntu)", Unlikely, "distro_ignored", "Ubuntu ne corrigera pas : correctif trop lourd pour cette version.", with(func(i *Input) {
+			i.Ecosystem, i.Distro = "Ubuntu:24.04", Distro{"ignored", "backport too intrusive"}
+		})},
 		{"raison inconnue citée", Unlikely, "distro_ignored", "Debian ne corrigera pas : « Thunderbird in Trixie uses the vendored rnp ».", with(func(i *Input) {
 			i.Distro.Note = "Thunderbird in Trixie uses the vendored rnp"
 		})},

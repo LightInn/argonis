@@ -22,7 +22,9 @@ const ubuntuSample = `{"id":"CVE-2016-20012","packages":[
  {"release_codename":"jammy","status":"not-affected","description":"code not present"}]},
 {"name":"libxml2","statuses":[
  {"release_codename":"noble","status":"deferred","description":"waiting on upstream"},
- {"release_codename":"jammy","status":"released","description":"2.9.13+dfsg-1ubuntu0.4"}]}]}`
+ {"release_codename":"jammy","status":"released","description":"2.9.13+dfsg-1ubuntu0.4"}]},
+{"name":"openssl","statuses":[
+ {"release_codename":"noble","status":"deferred","description":"https://github.com/openssl/openssl/pull/33652"}]}]}`
 
 func TestParseUbuntuCVE(t *testing.T) {
 	ecos := []string{"Ubuntu:22.04:LTS", "Ubuntu:24.04", "Ubuntu:Pro:20.04:LTS", "Debian:12"}
@@ -34,6 +36,7 @@ func TestParseUbuntuCVE(t *testing.T) {
 		{Ecosystem: "Ubuntu:22.04:LTS", Source: "openssh", CVE: "CVE-2016-20012", Status: DistroIgnored},
 		{Ecosystem: "Ubuntu:24.04", Source: "openssh", CVE: "CVE-2016-20012", Status: DistroPostponed},
 		{Ecosystem: "Ubuntu:24.04", Source: "libxml2", CVE: "CVE-2016-20012", Status: DistroPostponed, Note: "waiting on upstream"},
+		{Ecosystem: "Ubuntu:24.04", Source: "openssl", CVE: "CVE-2016-20012", Status: DistroPostponed}, // lien amont : pas de note
 	}
 	// focal « end of life » ne vaut pas pour Ubuntu Pro (qui corrige encore) ; trusty, upstream
 	// et Debian ne sont pas demandés ; needed, not-affected et released ne sont pas des décisions.

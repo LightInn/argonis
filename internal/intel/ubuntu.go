@@ -122,6 +122,9 @@ func appendUbuntu(out []DistroStatus, ecosystems []string, ver string, d DistroS
 
 func ubuntuDecision(status, desc string) (st, note string) {
 	d := strings.ToLower(desc)
+	if strings.HasPrefix(d, "http://") || strings.HasPrefix(d, "https://") {
+		desc = "" // lien vers le correctif amont : rien à lire dans une raison
+	}
 	switch status {
 	case "ignored":
 		if strings.Contains(d, "end of life") || strings.Contains(d, "end of standard support") {

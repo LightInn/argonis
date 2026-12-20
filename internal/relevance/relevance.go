@@ -338,6 +338,8 @@ func distroNote(note string) string {
 		return "correctif à la prochaine version intermédiaire"
 	case strings.Contains(n, "fixed upstream"):
 		return "en attente du correctif amont"
+	case strings.Contains(n, "intrusive"):
+		return "correctif trop lourd pour cette version"
 	}
 	return "« " + clip(note, 50) + " »"
 }

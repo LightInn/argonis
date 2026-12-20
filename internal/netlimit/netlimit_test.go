@@ -50,7 +50,7 @@ func accept(t *testing.T, l net.Listener, fake *fakeListener, addr string) (net.
 
 func TestPerAddrLimit(t *testing.T) {
 	fake := &fakeListener{}
-	l := Listen(fake, 2)
+	l := Listen(fake, 2, nil)
 	a1, _ := accept(t, l, fake, "203.0.113.5:1000")
 	accept(t, l, fake, "203.0.113.5:1001")
 	// La troisième de la même adresse est fermée ; Accept passe à la suivante.
@@ -74,7 +74,7 @@ func TestPerAddrLimit(t *testing.T) {
 
 func TestIPv6PrefixAndLoopback(t *testing.T) {
 	fake := &fakeListener{}
-	l := Listen(fake, 1)
+	l := Listen(fake, 1, nil)
 	accept(t, l, fake, "[2001:db8:1:2::1]:1000")
 	if _, fc := accept(t, l, fake, "[2001:db8:1:2::ffff]:1000"); !fc.closed {
 		t.Fatal("une autre adresse du même /64 contourne la limite")
@@ -83,5 +83,28 @@ func TestIPv6PrefixAndLoopback(t *testing.T) {
 		if _, fc := accept(t, l, fake, "127.0.0.1:"+string(rune('0'+i))); fc.closed {
 			t.Fatal("un proxy local ne doit pas être limité")
 		}
+	}
+}
+
+// Un proxy inverse de confiance (réseau Docker, réseau local) porte les connexions de tous
+// les visiteurs : il n'est pas limité ; une autre adresse privée l'est.
+func TestTrustedProxies(t *testing.T) {
+	trusted, err := ParsePrefixes("172.16.0.0/12, 192.168.1.10 ;fd00::/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeListener{}
+	l := Listen(fake, 1, trusted)
+	for _, addr := range []string{"172.18.0.5:1", "172.18.0.5:2", "192.168.1.10:1", "192.168.1.10:2", "[fd00::3]:1", "[fd00::3]:2"} {
+		if _, fc := accept(t, l, fake, addr); fc.closed {
+			t.Fatalf("%s : proxy de confiance limité", addr)
+		}
+	}
+	accept(t, l, fake, "192.168.1.11:1")
+	if _, fc := accept(t, l, fake, "192.168.1.11:2"); !fc.closed {
+		t.Fatal("une adresse privée hors liste échappe à la limite")
+	}
+	if _, err := ParsePrefixes("172.16.0.0/12, traefik"); err == nil {
+		t.Fatal("entrée invalide acceptée")
 	}
 }

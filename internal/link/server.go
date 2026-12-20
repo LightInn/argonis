@@ -2,6 +2,7 @@ package link
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"database/sql"
@@ -26,6 +27,13 @@ const (
 	maxSmall        = 1 << 20   // autres requêtes signées
 	maxJoin         = 64 << 10  // enregistrement
 	maxLogged       = 500       // caractères d'un message de secondaire repris dans le journal
+
+	// Un inventaire se lit en entier avant que sa signature soit vérifiable, et le nom d'une
+	// machine n'est pas un secret : sans ces places, quiconque le connaît ferait lire au
+	// processus web 64 Mo par connexion. reportSlots inventaires au plus sont lus en même
+	// temps, un seul par machine ; les autres attendent reportWait leur tour, puis 429.
+	reportSlots = 2
+	reportWait  = 2 * time.Minute
 )
 
 // Server reçoit les secondaires. Il tourne dans le processus du dashboard (sans
@@ -35,9 +43,54 @@ type Server struct {
 	Version string           // version du principal, annoncée aux secondaires
 	Now     func() time.Time // remplaçable dans les tests
 
+	// ReportWait : attente d'une place de lecture d'inventaire (0 : reportWait).
+	ReportWait time.Duration
+
 	// reports : un seul inventaire décodé à la fois. Le décodage d'un gros inventaire coûte
 	// plusieurs fois sa taille en mémoire ; plusieurs en parallèle feraient tomber le dashboard.
 	reports sync.Mutex
+
+	slotsOnce sync.Once
+	slots     chan struct{} // places de lecture d'inventaire
+	sendingMu sync.Mutex
+	sending   map[string]bool // machines dont un inventaire est en cours de lecture
+}
+
+// gate réserve, avant la lecture du corps, une place pour l'inventaire de node : une par
+// machine (429 à la deuxième), reportSlots en tout (attente, puis 429). ok faux : la réponse
+// est déjà envoyée.
+func (s *Server) gate(w http.ResponseWriter, r *http.Request, node string) (release func(), ok bool) {
+	s.slotsOnce.Do(func() { s.slots = make(chan struct{}, reportSlots) })
+	s.sendingMu.Lock()
+	if s.sending == nil {
+		s.sending = map[string]bool{}
+	}
+	busy := s.sending[node]
+	s.sending[node] = true
+	s.sendingMu.Unlock()
+	if busy {
+		w.Header().Set("Retry-After", "60")
+		httpError(w, http.StatusTooManyRequests, "un inventaire de cette machine est déjà en cours d'envoi")
+		return nil, false
+	}
+	done := func() {
+		s.sendingMu.Lock()
+		delete(s.sending, node)
+		s.sendingMu.Unlock()
+	}
+	wait := cmp.Or(s.ReportWait, reportWait)
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case s.slots <- struct{}{}:
+		return func() { <-s.slots; done() }, true
+	case <-t.C:
+		w.Header().Set("Retry-After", "60")
+		httpError(w, http.StatusTooManyRequests, "principal occupé par d'autres inventaires : réessai au prochain envoi")
+	case <-r.Context().Done():
+	}
+	done()
+	return nil, false
 }
 
 // JoinRequest est la demande d'enregistrement d'un secondaire.
@@ -193,20 +246,35 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 
 type signedHandler func(ctx context.Context, w http.ResponseWriter, node string, body io.Reader)
 
+// nodeKey renvoie la clé publique de node ; ok faux : machine inconnue, révoquée ou erreur,
+// réponse déjà envoyée.
+func (s *Server) nodeKey(w http.ResponseWriter, r *http.Request, node string) (string, bool) {
+	key, ok, err := s.Store.NodeKey(r.Context(), node)
+	switch {
+	case err != nil:
+		httpError(w, http.StatusInternalServerError, "erreur interne")
+	case !ok:
+		httpError(w, http.StatusUnauthorized, "machine inconnue ou révoquée")
+	}
+	return key, err == nil && ok
+}
+
 // signed vérifie l'identité du secondaire avant de traiter la requête. Une machine inconnue
 // est refusée avant la lecture du corps ; le corps, borné à limit, est lu pour vérifier sa
 // signature, puis décompressé au fil du décodage (jamais en entier en mémoire).
 func (s *Server) signed(limit int64, next signedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		node := r.Header.Get(HeaderNode)
-		key, ok, err := s.Store.NodeKey(r.Context(), node)
-		switch {
-		case err != nil:
-			httpError(w, http.StatusInternalServerError, "erreur interne")
+		key, ok := s.nodeKey(w, r, node)
+		if !ok {
 			return
-		case !ok:
-			httpError(w, http.StatusUnauthorized, "machine inconnue ou révoquée")
-			return
+		}
+		if limit > maxSmall { // inventaire : une place avant de lire quoi que ce soit
+			release, ok := s.gate(w, r, node)
+			if !ok {
+				return
+			}
+			defer release()
 		}
 		body, err := readBody(w, r, limit)
 		if err != nil {
@@ -218,18 +286,27 @@ func (s *Server) signed(limit int64, next signedHandler) http.HandlerFunc {
 			httpError(w, http.StatusUnauthorized, err.Error())
 			return
 		}
-		var in io.Reader = bytes.NewReader(body)
-		if r.Header.Get("Content-Encoding") == "gzip" {
-			zr, err := gzip.NewReader(in)
-			if err != nil {
-				httpError(w, http.StatusBadRequest, errBadGzip.Error())
-				return
-			}
-			defer func() { _ = zr.Close() }()
-			in = &capped{r: zr, left: maxUncompressed}
+		in, err := decoded(r, body)
+		if err != nil {
+			httpError(w, http.StatusBadRequest, err.Error())
+			return
 		}
 		next(r.Context(), w, node, in)
 	}
+}
+
+// decoded lit body selon son Content-Encoding : le gzip est décompressé au fil de la lecture,
+// borné à maxUncompressed.
+func decoded(r *http.Request, body []byte) (io.Reader, error) {
+	in := bytes.NewReader(body)
+	if r.Header.Get("Content-Encoding") != "gzip" {
+		return in, nil
+	}
+	zr, err := gzip.NewReader(in)
+	if err != nil {
+		return nil, errBadGzip
+	}
+	return &capped{r: zr, left: maxUncompressed}, nil
 }
 
 // Refus d'un corps compressé.

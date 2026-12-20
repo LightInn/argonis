@@ -62,11 +62,23 @@ type authState struct {
 	swept      time.Time // dernière purge de fails
 }
 
-// maxTracked : adresses suivies une à une pour les échecs ; au-delà, elles partagent overflowKey.
-const (
-	maxTracked  = 4096
-	overflowKey = "*"
-)
+// maxTracked : adresses suivies une à une pour les échecs ; au-delà, les nouvelles partagent
+// le compteur de leur réseau (overflowKey).
+const maxTracked = 4096
+
+// overflowKey : le compteur partagé d'une adresse en trop, par /24 en IPv4 et /48 en IPv6.
+// Un compteur unique laisserait un seul /48 (gratuit chez les fournisseurs de tunnels)
+// bloquer toute adresse nouvelle, le propriétaire compris.
+func overflowKey(ip string) string {
+	p := net.ParseIP(ip)
+	switch {
+	case p == nil:
+		return "*"
+	case p.To4() != nil:
+		return "*" + p.Mask(net.CIDRMask(24, 32)).String() + "/24"
+	}
+	return "*" + p.Mask(net.CIDRMask(48, 128)).String() + "/48"
+}
 
 type failCount struct {
 	n     int
@@ -89,18 +101,29 @@ func byPasskey(r *http.Request) bool {
 
 // clientIP : l'adresse du client. Derrière un proxy inverse de la même machine, c'est la
 // dernière adresse de X-Forwarded-For, celle que le proxy a ajoutée lui-même.
-func clientIP(r *http.Request) string {
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		xff := r.Header.Values("X-Forwarded-For")
-		if len(xff) > 0 {
-			parts := strings.Split(xff[len(xff)-1], ",")
-			if last := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(last) != nil {
-				return last
-			}
+	if !netlimit.Trusted(host, s.TrustedProxies) {
+		return host
+	}
+	// Derrière un ou plusieurs proxys de confiance : le client est la dernière adresse de
+	// X-Forwarded-For qui n'est pas elle-même un proxy de confiance (les précédentes viennent
+	// du client, qui les écrit à sa guise).
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop := strings.TrimSpace(hops[i])
+		if net.ParseIP(hop) == nil {
+			break
+		}
+		host = hop
+		if !netlimit.Trusted(hop, s.TrustedProxies) {
+			break
 		}
 	}
 	return host
@@ -111,19 +134,20 @@ func limitKey(ip string) string { return netlimit.Key(ip) }
 
 // blocked renvoie le temps d'attente imposé à une adresse (0 : aucune).
 func (a *authState) blocked(ip string) time.Duration {
-	ip = limitKey(ip)
+	key := limitKey(ip)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	f := a.fails[ip]
+	f := a.fails[key]
 	if f == nil && len(a.fails) >= maxTracked {
-		f = a.fails[overflowKey]
+		key = overflowKey(ip)
+		f = a.fails[key]
 	}
 	if f == nil {
 		return 0
 	}
 	left := time.Until(f.until)
 	if left <= 0 {
-		delete(a.fails, ip)
+		delete(a.fails, key)
 		return 0
 	}
 	if f.n < maxFails {
@@ -133,8 +157,8 @@ func (a *authState) blocked(ip string) time.Duration {
 }
 
 // fail compte une tentative ratée.
-func (a *authState) fail(ip string) {
-	ip = limitKey(ip)
+func (a *authState) fail(addr string) {
+	ip := limitKey(addr)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
@@ -142,7 +166,8 @@ func (a *authState) fail(ip string) {
 		a.fails = map[string]*failCount{}
 	}
 	// Un balayage d'adresses (un /48 IPv6 contient 65 536 /64) ne fait pas grossir la table
-	// sans fin : purge au plus toutes les 30 s, puis les adresses en trop partagent un compteur.
+	// sans fin : purge au plus toutes les 30 s, puis les adresses en trop partagent le compteur
+	// de leur réseau.
 	if len(a.fails) >= maxTracked && now.Sub(a.swept) > 30*time.Second {
 		a.swept = now
 		for k, f := range a.fails {
@@ -152,7 +177,7 @@ func (a *authState) fail(ip string) {
 		}
 	}
 	if _, known := a.fails[ip]; !known && len(a.fails) >= maxTracked {
-		ip = overflowKey
+		ip = overflowKey(addr)
 	}
 	f := a.fails[ip]
 	if f == nil || now.After(f.until) {
@@ -164,7 +189,7 @@ func (a *authState) fail(ip string) {
 
 // tooMany répond 429 si l'adresse a épuisé ses tentatives.
 func (s *Server) tooMany(w http.ResponseWriter, r *http.Request) bool {
-	wait := s.auth.blocked(clientIP(r))
+	wait := s.auth.blocked(s.clientIP(r))
 	if wait <= 0 {
 		return false
 	}
@@ -395,13 +420,13 @@ func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) int {
 	case ok:
 		return authOK
 	}
-	s.auth.fail(clientIP(r))
+	s.auth.fail(s.clientIP(r))
 	return authNone
 }
 
 // startSession ouvre une session et pose son cookie.
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method, passkeyID string) error {
-	token, exp, err := s.Store.CreateWebSession(r.Context(), method, passkeyID, clientIP(r))
+	token, exp, err := s.Store.CreateWebSession(r.Context(), method, passkeyID, s.clientIP(r))
 	if err != nil {
 		return err
 	}
@@ -410,7 +435,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method, pa
 		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(store.WebSessionMax.Seconds()),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
-	slog.Info("connexion au dashboard", "méthode", method, "depuis", clientIP(r))
+	slog.Info("connexion au dashboard", "méthode", method, "depuis", s.clientIP(r))
 	return nil
 }
 
@@ -444,7 +469,7 @@ func (s *Server) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	ok, tried := s.passwordOK(r)
 	if !ok {
 		if tried {
-			s.auth.fail(clientIP(r))
+			s.auth.fail(s.clientIP(r))
 		}
 		w.Header().Set("WWW-Authenticate", `Basic realm="Argonis", charset="UTF-8"`)
 		http.Error(w, "authentification requise", http.StatusUnauthorized)

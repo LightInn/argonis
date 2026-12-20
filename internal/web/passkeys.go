@@ -220,7 +220,7 @@ func (s *Server) codeOK(w http.ResponseWriter, r *http.Request, code string) boo
 		return false
 	}
 	if !ok {
-		s.auth.fail(clientIP(r))
+		s.auth.fail(s.clientIP(r))
 		jsonError(w, http.StatusForbidden, msgBadCode)
 	}
 	return ok
@@ -250,7 +250,7 @@ func (s *Server) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 		ceremonyFail(w, err)
 		return
 	}
-	id, err := s.auth.put(ceremony{kind: kindRegister, from: limitKey(clientIP(r)), rpID: rp.ID, code: in.Code, session: *session})
+	id, err := s.auth.put(ceremony{kind: kindRegister, from: limitKey(s.clientIP(r)), rpID: rp.ID, code: in.Code, session: *session})
 	if err != nil {
 		ceremonyFail(w, err)
 		return
@@ -307,7 +307,7 @@ func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
 			ceremonyFail(w, err)
 			return
 		}
-		slog.Warn("enregistrement de passkey refusé", "depuis", clientIP(r), "erreur", err)
+		slog.Warn("enregistrement de passkey refusé", "depuis", s.clientIP(r), "erreur", err)
 		jsonError(w, http.StatusBadRequest, "L'enregistrement de la passkey a échoué.")
 		return
 	}
@@ -316,7 +316,7 @@ func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
 	}, c.code)
 	switch {
 	case errors.Is(err, store.ErrBadPasskeyCode):
-		s.auth.fail(clientIP(r))
+		s.auth.fail(s.clientIP(r))
 		jsonError(w, http.StatusForbidden, msgBadCode)
 		return
 	case errors.Is(err, store.ErrTooManyPasskeys), errors.Is(err, store.ErrPasskeyExists):
@@ -327,7 +327,7 @@ func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.forgetPasskeys()
-	slog.Info("passkey enregistrée", "id", p.ID, "nom", p.Name, "domaine", p.RPID, "depuis", clientIP(r))
+	slog.Info("passkey enregistrée", "id", p.ID, "nom", p.Name, "domaine", p.RPID, "depuis", s.clientIP(r))
 	if !byPasskey(r) {
 		if err := s.startSession(w, r, store.SessionPasskey, p.ID); err != nil {
 			ceremonyFail(w, err)
@@ -360,7 +360,7 @@ func (s *Server) loginOptions(w http.ResponseWriter, r *http.Request) {
 		ceremonyFail(w, err)
 		return
 	}
-	id, err := s.auth.put(ceremony{kind: kindLogin, from: limitKey(clientIP(r)), rpID: rp.ID, session: *session})
+	id, err := s.auth.put(ceremony{kind: kindLogin, from: limitKey(s.clientIP(r)), rpID: rp.ID, session: *session})
 	if err != nil {
 		ceremonyFail(w, err)
 		return
@@ -418,8 +418,8 @@ func (s *Server) loginVerify(w http.ResponseWriter, r *http.Request) {
 		ceremonyFail(w, err)
 		return
 	case err != nil:
-		s.auth.fail(clientIP(r))
-		slog.Warn("connexion par passkey refusée", "depuis", clientIP(r), "erreur", err)
+		s.auth.fail(s.clientIP(r))
+		slog.Warn("connexion par passkey refusée", "depuis", s.clientIP(r), "erreur", err)
 		jsonError(w, http.StatusUnauthorized, "Connexion refusée.")
 		return
 	}
@@ -594,7 +594,7 @@ func (s *Server) revokePasskey(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	default:
-		slog.Info("passkey révoquée", "id", id, "depuis", clientIP(r))
+		slog.Info("passkey révoquée", "id", id, "depuis", s.clientIP(r))
 	}
 	s.forgetPasskeys()
 	if id == d.Current { // sa propre clé : la session vient d'être fermée
@@ -625,7 +625,7 @@ func (s *Server) closeSession(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	default:
-		slog.Info("session du dashboard fermée", "session", id, "depuis", clientIP(r))
+		slog.Info("session du dashboard fermée", "session", id, "depuis", s.clientIP(r))
 	}
 	s.passkeysFragment(w, r)
 }
@@ -641,7 +641,7 @@ func (s *Server) closeOtherSessions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	slog.Info("autres sessions du dashboard fermées", "nombre", n, "depuis", clientIP(r))
+	slog.Info("autres sessions du dashboard fermées", "nombre", n, "depuis", s.clientIP(r))
 	s.passkeysFragment(w, r)
 }
 

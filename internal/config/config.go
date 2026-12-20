@@ -5,11 +5,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/LightInn/argonis/internal/netlimit"
 )
 
 // Config regroupe tous les réglages. Chaque processus n'utilise que les siens.
@@ -76,8 +79,11 @@ type Config struct {
 	Sober             bool          // ARGONIS_SOBER : interface sobre (ni paysage, ni animation, ni graphique décoratif)
 
 	// Dashboard (utilisateur sans privilèges)
-	Listen   string // ARGONIS_LISTEN
-	Password string // ARGONIS_PASSWORD ou ARGONIS_PASSWORD_FILE (HTTP Basic, utilisateur "argonis") : tant qu'aucune passkey n'existe
+	Listen string // ARGONIS_LISTEN
+	// TrustedProxies : ARGONIS_TRUSTED_PROXIES, réseaux des proxys inverses (Traefik, Caddy…)
+	// dont X-Forwarded-For est cru et dont les connexions ne sont pas limitées par adresse.
+	TrustedProxies []netip.Prefix
+	Password       string // ARGONIS_PASSWORD ou ARGONIS_PASSWORD_FILE (HTTP Basic, utilisateur "argonis") : tant qu'aucune passkey n'existe
 	// PasswordFallback : ARGONIS_PASSWORD_FALLBACK, le mot de passe reste accepté malgré une passkey du domaine du dashboard.
 	PasswordFallback bool
 
@@ -132,6 +138,10 @@ func FromEnv() (Config, error) {
 	if c.NodeName == "" {
 		h, _ := os.Hostname()
 		c.NodeName = SanitizeNodeName(h)
+	}
+	var err error
+	if c.TrustedProxies, err = netlimit.ParsePrefixes(os.Getenv("ARGONIS_TRUSTED_PROXIES")); err != nil {
+		return c, fmt.Errorf("ARGONIS_TRUSTED_PROXIES: %w", err)
 	}
 	for _, step := range []func(*Config) error{parseAlerts, parseIntervals, parseConnectors, parseIntrusion, parseRuntimes, parseSecrets} {
 		if err := step(&c); err != nil {

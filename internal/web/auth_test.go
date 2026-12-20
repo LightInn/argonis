@@ -21,6 +21,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 
+	"github.com/LightInn/argonis/internal/netlimit"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
@@ -669,8 +670,18 @@ func TestFailTableBounded(t *testing.T) {
 	if n := len(a.fails); n > maxTracked+1 {
 		t.Fatalf("%d adresses suivies", n)
 	}
-	if a.blocked("2001:db8:ffff:1::1") == 0 {
-		t.Fatal("une adresse en trop échappe à la limite")
+	if a.blocked("2001:db8:0:ffff::1") == 0 {
+		t.Fatal("une adresse en trop du même /48 échappe à la limite")
+	}
+	// Ce /48 en débordement ne bloque ni un autre /48, ni une adresse IPv4.
+	if a.blocked("2001:db8:1:1::1") != 0 || a.blocked("198.51.100.7") != 0 {
+		t.Fatal("le débordement d'un /48 bloque les autres adresses")
+	}
+	for range maxFails {
+		a.fail("198.51.100.7")
+	}
+	if a.blocked("198.51.100.200") == 0 || a.blocked("198.51.101.1") != 0 {
+		t.Fatal("en débordement, une adresse IPv4 compte pour son /24, et seulement lui")
 	}
 }
 
@@ -772,5 +783,33 @@ func TestUnreadableSettingsKeepPasswordCut(t *testing.T) {
 	o.host = "192.0.2.1:8484"
 	if rec := o.do(http.MethodGet, "/failles", nil, basicHdr("secret")); rec.Code == http.StatusOK {
 		t.Fatal("mot de passe rouvert par des réglages illisibles")
+	}
+}
+
+// L'adresse du client ne se lit dans X-Forwarded-For que derrière un proxy de confiance, en
+// partant de la fin et en sautant les proxys : ce que le client y écrit lui-même ne compte pas.
+func TestClientIPBehindProxies(t *testing.T) {
+	srv, _ := authServer(t, "", false)
+	trusted, err := netlimit.ParsePrefixes("172.16.0.0/12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.TrustedProxies = trusted
+	for _, c := range []struct{ remote, xff, want string }{
+		{"203.0.113.9:1", "198.51.100.1", "203.0.113.9"},                      // pas un proxy : en-tête ignoré
+		{"172.18.0.5:1", "198.51.100.1", "198.51.100.1"},                      // Traefik dans Docker
+		{"172.18.0.5:1", "6.6.6.6, 198.51.100.1, 172.18.0.2", "198.51.100.1"}, // deux proxys, client menteur
+		{"127.0.0.1:1", "198.51.100.1", "198.51.100.1"},                       // proxy local
+		{"192.168.1.20:1", "198.51.100.1", "192.168.1.20"},                    // privée mais pas déclarée
+		{"172.18.0.5:1", "", "172.18.0.5"},
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+		r.RemoteAddr = c.remote
+		if c.xff != "" {
+			r.Header.Set("X-Forwarded-For", c.xff)
+		}
+		if got := srv.clientIP(r); got != c.want {
+			t.Errorf("%s + %q : %s, attendu %s", c.remote, c.xff, got, c.want)
+		}
 	}
 }

@@ -21,9 +21,9 @@
 | Sessions | Cookie `HttpOnly`, `Secure`, `SameSite=Lax`. Jeton haché en base. 7 jours sans visite, 30 au plus. Liste et fermeture dans **Réglages → Accès** ou par `argonis passkey sessions`. |
 | Envois du dashboard | En-tête `HX-Request` obligatoire et `Sec-Fetch-Site` vérifié (CSRF). CSP sans script ni style en ligne, `X-Frame-Options: DENY`, `nosniff`. |
 | Tentatives | 10 échecs en 5 min par adresse (IPv6 : par /64). Comparaisons en temps constant. Codes et jetons de 128 bits ou plus. |
-| Connexions | 64 connexions simultanées au plus par adresse (IPv6 : par /64) sur chaque port, hors connexions locales d'un proxy. Délais de lecture et d'écriture sur chaque serveur. |
+| Connexions | 64 connexions simultanées au plus par adresse (IPv6 : par /64) sur chaque port, hors connexions de la machine et des proxys listés dans `ARGONIS_TRUSTED_PROXIES` : un proxy porte les connexions de tous les visiteurs. Délais de lecture et d'écriture sur chaque serveur. |
 | Appareils appairés | Code d'appairage à usage unique, confirmation humaine par un code à 6 chiffres, puis défi chiffré pour la clé age (post-quantique) de l'appareil à chaque session (15 min). Certificat épinglé. |
-| Secondaires | TLS 1.3 avec certificat épinglé. Requêtes signées et horodatées. Machine inconnue refusée avant lecture du corps. 64 Ko pour l'enregistrement, 1 Mo par requête, 64 Mo par inventaire (128 Mo décompressé), un seul inventaire décodé à la fois. |
+| Secondaires | TLS 1.3 avec certificat épinglé. Requêtes signées et horodatées. Machine inconnue refusée avant lecture du corps. 64 Ko pour l'enregistrement, 1 Mo par requête, 64 Mo par inventaire (128 Mo décompressé), deux inventaires lus en même temps au plus, un seul par machine (429 au-delà), avant la vérification de la signature ; un seul décodé à la fois. |
 
 ## Ce qui ne l'est pas
 

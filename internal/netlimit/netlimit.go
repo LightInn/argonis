@@ -5,7 +5,10 @@
 package netlimit
 
 import (
+	"fmt"
 	"net"
+	"net/netip"
+	"strings"
 	"sync"
 )
 
@@ -23,19 +26,56 @@ func Key(ip string) string {
 	return p.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
+// ParsePrefixes lit une liste de réseaux (CIDR) ou d'adresses, séparés par des virgules,
+// des points-virgules ou des blancs : ARGONIS_TRUSTED_PROXIES.
+func ParsePrefixes(s string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' }) {
+		if p, err := netip.ParsePrefix(f); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(f)
+		if err != nil {
+			return nil, fmt.Errorf("%q : ni réseau (172.16.0.0/12) ni adresse", f)
+		}
+		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+	}
+	return out, nil
+}
+
+// Trusted dit si ip est la boucle locale ou appartient à l'un des réseaux de confiance.
+func Trusted(ip string, trusted []netip.Prefix) bool {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	if a.IsLoopback() {
+		return true
+	}
+	for _, p := range trusted {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
 // Listen enveloppe l : au-delà de max connexions ouvertes par une adresse, les suivantes
-// sont fermées dès l'acceptation. Les connexions locales (un proxy inverse sur la machine)
-// ne sont pas comptées.
-func Listen(l net.Listener, limit int) net.Listener {
-	return &listener{Listener: l, max: limit, open: map[string]int{}}
+// sont fermées dès l'acceptation. Les connexions locales et celles des proxys de confiance
+// (trusted) ne sont pas comptées : un proxy inverse porte celles de tous les visiteurs.
+func Listen(l net.Listener, limit int, trusted []netip.Prefix) net.Listener {
+	return &listener{Listener: l, max: limit, trusted: trusted, open: map[string]int{}}
 }
 
 type listener struct {
 	net.Listener
 
-	max  int
-	mu   sync.Mutex
-	open map[string]int
+	max     int
+	trusted []netip.Prefix
+	mu      sync.Mutex
+	open    map[string]int
 }
 
 func (l *listener) Accept() (net.Conn, error) {
@@ -62,7 +102,7 @@ func (l *listener) admit(a net.Addr) (key string, ok bool) {
 	if err != nil {
 		host = a.String()
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	if Trusted(host, l.trusted) {
 		return "", true
 	}
 	key = Key(host)

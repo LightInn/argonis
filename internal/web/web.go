@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -40,6 +41,9 @@ type Server struct {
 	// PasswordFallback garde le mot de passe valable une fois une passkey enregistrée
 	// (ARGONIS_PASSWORD_FALLBACK). Par défaut, la première passkey le remplace.
 	PasswordFallback bool
+	// TrustedProxies : proxys inverses dont X-Forwarded-For donne l'adresse du client (la
+	// boucle locale l'est toujours).
+	TrustedProxies []netip.Prefix
 	// Locked ferme le dashboard à qui n'a pas de session même sans passkey ni mot de passe :
 	// écoute réseau, première passkey à enregistrer avec un code émis sur le serveur.
 	Locked  bool

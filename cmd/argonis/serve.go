@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"runtime/debug"
 	"time"
@@ -33,14 +34,15 @@ type listener struct {
 	attrs []any
 }
 
-// serve écoute, au plus netlimit.PerAddr connexions par adresse distante.
-func (l listener) serve(ctx context.Context) error {
+// serve écoute, au plus netlimit.PerAddr connexions par adresse distante (hors proxys de
+// confiance).
+func (l listener) serve(ctx context.Context, trusted []netip.Prefix) error {
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", l.srv.Addr)
 	if err != nil {
 		return err
 	}
 	slog.Info(l.msg, l.attrs...)
-	ln = netlimit.Listen(ln, netlimit.PerAddr)
+	ln = netlimit.Listen(ln, netlimit.PerAddr, trusted)
 	if l.tls {
 		return l.srv.ServeTLS(ln, "", "")
 	}
@@ -69,6 +71,7 @@ func runServe(ctx context.Context) (err error) {
 		}
 	}
 	srv.PasswordFallback = cfg.PasswordFallback
+	srv.TrustedProxies = cfg.TrustedProxies
 	srv.Fallback = cfg
 	srv.NoSelfUpdate = !cfg.SelfUpdate
 	links, err := linkListeners(cfg, st, srv)
@@ -87,7 +90,7 @@ func runServe(ctx context.Context) (err error) {
 		msg:   "dashboard démarré",
 		attrs: []any{logAddr, "http://" + cfg.Listen, "version", version},
 	}
-	return serveAll(ctx, append([]listener{dashboard}, links...))
+	return serveAll(ctx, append([]listener{dashboard}, links...), cfg.TrustedProxies)
 }
 
 // warmReadCache : le dashboard ne fait que lire presque tout le temps. L'instantané des
@@ -149,10 +152,10 @@ func linkListeners(cfg config.Config, st *store.Store, srv *web.Server) ([]liste
 
 // serveAll lance les serveurs jusqu'à l'arrêt demandé ou à la panne de l'un d'eux, puis
 // les arrête tous (5 s au plus).
-func serveAll(ctx context.Context, ls []listener) error {
+func serveAll(ctx context.Context, ls []listener, trusted []netip.Prefix) error {
 	errc := make(chan error, len(ls))
 	for _, l := range ls {
-		go func() { errc <- l.serve(ctx) }()
+		go func() { errc <- l.serve(ctx, trusted) }()
 	}
 	var err error
 	select {

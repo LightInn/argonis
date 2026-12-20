@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/deploy/systemd"
+	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
@@ -170,8 +173,73 @@ func TestReportFitsWebMemory(t *testing.T) {
 	if limit == 0 {
 		t.Fatal("MemoryMax absent de argonis-web.service")
 	}
-	// Corps compressé + texte décompressé + structures décodées (deux fois le texte).
-	if need := int64(maxCompressed + 3*maxUncompressed); need > limit/2 {
+	// Corps lus en même temps + texte décompressé + structures décodées (deux fois le texte),
+	// un seul décodage à la fois.
+	if need := int64(reportSlots*maxCompressed + 3*maxUncompressed); need > limit/2 {
 		t.Fatalf("un inventaire maximal demande %d Mo, plus de la moitié de MemoryMax (%d Mo)", need>>20, limit>>20)
+	}
+}
+
+// register enregistre une machine directement en base et renvoie sa clé.
+func register(t *testing.T, st *store.Store, name string) {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, _, err := st.CreateJoinToken(t.Context(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.JoinNode(t.Context(), secret, name, PublicKeyString(priv), "test"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// hold commence l'envoi d'un inventaire dont le corps n'arrive jamais, jusqu'à la fin du test.
+func hold(t *testing.T, srv *Server, h http.Handler, node string) {
+	t.Helper()
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { _ = pw.Close() })
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/report", pr)
+	req.Header.Set(HeaderNode, node)
+	go h.ServeHTTP(httptest.NewRecorder(), req)
+	for range 200 {
+		srv.sendingMu.Lock()
+		on := srv.sending[node]
+		srv.sendingMu.Unlock()
+		if on {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("l'envoi de %s n'a pas commencé", node)
+}
+
+// Les inventaires sont lus avant de pouvoir vérifier leur signature : un nom de machine
+// connu (il n'est pas secret) ne permet ni d'en lire plusieurs pour elle, ni plus de
+// reportSlots en tout. L'envoi en trop est refusé sans que son corps soit lu.
+func TestReportReadsBounded(t *testing.T) {
+	st := storetest.Open(t)
+	srv := &Server{Store: st, ReportWait: 50 * time.Millisecond}
+	h := srv.Handler()
+	for _, n := range []string{"vps1", "vps2", "vps3"} {
+		register(t, st, n)
+	}
+	send := func(node string) (int, int) {
+		body := &countingReader{r: bytes.NewReader(make([]byte, 8<<20))}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/report", body)
+		req.Header.Set(HeaderNode, node)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code, body.n
+	}
+	hold(t, srv, h, "vps1")
+	if code, n := send("vps1"); code != http.StatusTooManyRequests || n != 0 {
+		t.Fatalf("second envoi de la même machine : %d, %d octets lus", code, n)
+	}
+	hold(t, srv, h, "vps2")
+	if code, n := send("vps3"); code != http.StatusTooManyRequests || n != 0 {
+		t.Fatalf("envoi au-delà des places : %d, %d octets lus", code, n)
 	}
 }

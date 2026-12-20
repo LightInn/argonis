@@ -110,14 +110,14 @@ func (s *Store) SetTopology(ctx context.Context, targetID, role, outage string) 
 	if outage != "" && OutageLabel(outage) == "non déclarée" {
 		return fmt.Errorf("%w : coupure %q", ErrInvalid, outage)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE targets SET id=id WHERE id=?`, targetID)
+	res, err := s.exec(ctx, `UPDATE targets SET id=id WHERE id=?`, targetID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO target_settings(target_id, role, outage) VALUES (?, ?, ?)
+	_, err = s.exec(ctx, `INSERT INTO target_settings(target_id, role, outage) VALUES (?, ?, ?)
 		ON CONFLICT(target_id) DO UPDATE SET role=excluded.role, outage=excluded.outage`, targetID, role, outage)
 	return err
 }

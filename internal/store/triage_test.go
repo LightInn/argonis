@@ -66,8 +66,19 @@ func TestTriage(t *testing.T) {
 	// Constat suivi qui disparaît : listé comme corrigé.
 	must(t, st.SetPackageVulns(ctx, PkgKey{"npm", "vite", "5"}, nil))
 	res, _ := st.ResolvedTriage(ctx)
-	if len(res) != 1 || res[0].VulnID != "GHSA-kev" {
+	if len(res) != 1 || res[0].VulnID != "GHSA-kev" || res[0].Stage != StageDeployed {
 		t.Errorf("corrigés : %+v", res)
+	}
+
+	// Un jour plus tard, la machine a envoyé un nouvel inventaire et la cible, inchangée, est
+	// toujours là : la correction est vérifiée (même si la cible n'a pas été réécrite).
+	_, err = st.db.ExecContext(ctx, `UPDATE triage SET updated_at=? WHERE vuln_id='GHSA-kev'`, time.Now().UTC().Add(-25*time.Hour).Format(time.RFC3339))
+	must(t, err)
+	_, err = st.db.ExecContext(ctx, `UPDATE targets SET last_seen=? WHERE id='vps1/container:web'`, time.Now().UTC().Add(-26*time.Hour).Format(time.RFC3339))
+	must(t, err)
+	must(t, st.TouchNode(ctx, "vps1", RolePrimary, "test", time.Hour, ""))
+	if res, _ := st.ResolvedTriage(ctx); len(res) != 1 || res[0].Stage != StageVerified {
+		t.Errorf("corrigés, un jour plus tard : %+v", res)
 	}
 }
 

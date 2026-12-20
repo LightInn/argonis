@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -27,8 +29,10 @@ import (
 // Store est la base Argonis.
 type Store struct {
 	db     *sql.DB
-	cache  *readCache   // nil : pas de cache (voir EnableReadCache)
-	builds atomic.Int64 // instantanés calculés (mesures et tests)
+	cache  *readCache                 // nil : pas de cache (voir EnableReadCache)
+	builds atomic.Int64               // instantanés calculés (mesures et tests)
+	trace  atomic.Pointer[WriteTrace] // nil : écritures non relevées (voir TraceWrites)
+	pace   pacer                      // laisse passer l'autre processus entre deux rafales d'écritures
 }
 
 const schema = `
@@ -172,7 +176,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// Deux processus écrivent (collecteur, web qui reçoit les secondaires) : l'envoi d'une grosse
 	// machine peut tenir le verrou plus de dix secondes, et le collecteur perdait alors des fiches
 	// (« database is locked »). Une minute d'attente vaut mieux qu'une écriture perdue.
-	dsn := "file:" + path + "?_pragma=busy_timeout(60000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+	dsn := "file:" + path + "?_pragma=busy_timeout(60000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -186,6 +190,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	if err := migrate(ctx, db); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: migration: %w", err), db.Close())
+	}
+	if err := genTriggers(ctx, db); err != nil {
+		return nil, errors.Join(fmt.Errorf("store: déclencheurs: %w", err), db.Close())
 	}
 	return &Store{db: db}, nil
 }
@@ -344,10 +351,27 @@ func ParseTime(v string) time.Time {
 	return t
 }
 
+// tx exécute f dans une transaction d'écriture. Elle commence par BEGIN IMMEDIATE (_txlock
+// de l'ouverture) : le verrou d'écriture est pris d'entrée, en attendant son tour (busy_timeout,
+// puis quelques nouvelles tentatives : rien n'est perdu si l'autre processus écrit longtemps).
+// Une transaction différée qui lit puis écrit échouait au contraire en SQLITE_BUSY, sans
+// attendre, dès que l'autre processus avait écrit entre-temps. f doit rester courte : pas
+// d'appel réseau ni de gros calcul dedans, l'autre processus attend.
 func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	if err := s.pace.wait(ctx); err != nil {
+		return err
+	}
+	defer s.pace.done()
+	var tx *sql.Tx
+	err := retryBusy(ctx, func() (err error) {
+		tx, err = s.db.BeginTx(ctx, nil)
+		return err
+	})
 	if err != nil {
 		return err
+	}
+	if t := s.trace.Load(); t != nil {
+		defer traced(t, time.Now())
 	}
 	if err := f(tx); err != nil {
 		_ = tx.Rollback()
@@ -361,7 +385,7 @@ func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
 // RequestScan enregistre une demande d'analyse : "full" (bouton du dashboard) ou
 // "match" (nouvel inventaire reçu d'un secondaire, à croiser avec OSV).
 func (s *Store) RequestScan(ctx context.Context, kind string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) VALUES (?, ?)`, now(), kind)
+	_, err := s.exec(ctx, `INSERT INTO scan_requests(requested_at, kind) VALUES (?, ?)`, now(), kind)
 	return err
 }
 
@@ -410,13 +434,13 @@ type Scan struct {
 
 // SetScanProgress met à jour l'étape en cours d'une exécution.
 func (s *Store) SetScanProgress(ctx context.Context, id int64, phase, detail string, done, total int) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE scans SET phase=?, detail=?, done=?, total=?, progress_at=? WHERE id=?`, phase, detail, done, total, now(), id)
+	_, err := s.exec(ctx, `UPDATE scans SET phase=?, detail=?, done=?, total=?, progress_at=? WHERE id=?`, phase, detail, done, total, now(), id)
 	return err
 }
 
 // StartScan ouvre une exécution.
 func (s *Store) StartScan(ctx context.Context, kind string) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO scans(kind, started_at, status) VALUES (?, ?, 'running')`, kind, now())
+	res, err := s.exec(ctx, `INSERT INTO scans(kind, started_at, status) VALUES (?, ?, 'running')`, kind, now())
 	if err != nil {
 		return 0, err
 	}
@@ -425,13 +449,13 @@ func (s *Store) StartScan(ctx context.Context, kind string) (int64, error) {
 
 // FinishScan clôt une exécution.
 func (s *Store) FinishScan(ctx context.Context, id int64, status, message string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE scans SET finished_at=?, status=?, message=? WHERE id=?`, now(), status, message, id)
+	_, err := s.exec(ctx, `UPDATE scans SET finished_at=?, status=?, message=? WHERE id=?`, now(), status, message, id)
 	return err
 }
 
 // MarkInterrupted clôt les exécutions restées "running" (arrêt brutal du collecteur).
 func (s *Store) MarkInterrupted(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE scans SET finished_at=?, status='error', message='interrompue' WHERE status='running'`, now())
+	_, err := s.exec(ctx, `UPDATE scans SET finished_at=?, status='error', message='interrompue' WHERE status='running'`, now())
 	return err
 }
 
@@ -498,13 +522,23 @@ type Target struct {
 // SyncTargets enregistre les cibles d'une machine vues lors de l'analyse et marque
 // absentes les autres cibles de cette machine. Si onlyKind est donné, seules les
 // cibles de ce type peuvent être marquées absentes (liste des conteneurs indisponible).
+//
+// Seul ce qui change est écrit : une cible apparue, modifiée ou disparue. Une cible présente
+// et inchangée ne l'est pas, sa date de dernière présence non plus : last_seen ne sert qu'aux
+// cibles absentes, et prend alors la date où l'absence est constatée.
 func (s *Store) SyncTargets(ctx context.Context, node string, targets []Target, onlyKind string) error {
+	known, err := s.syncedTargets(ctx, node)
+	if err != nil {
+		return err
+	}
+	upserts, gone := targetChanges(node, known, targets, onlyKind)
+	ts := now()
+	cutoff := time.Now().UTC().Add(-7 * 24 * time.Hour).Format(time.RFC3339)
+	if len(upserts)+len(gone) == 0 && !anyAbsentSince(known, cutoff) {
+		return nil
+	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE targets SET present=0 WHERE node=? AND (?='' OR kind=?)`, node, onlyKind, onlyKind); err != nil {
-			return err
-		}
-		ts := now()
-		for _, t := range targets {
+		for _, t := range upserts {
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
 	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest)
@@ -522,11 +556,86 @@ ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=exclu
 				return err
 			}
 		}
+		for _, id := range gone {
+			if _, err := tx.ExecContext(ctx, `UPDATE targets SET present=0, last_seen=? WHERE id=?`, ts, id); err != nil {
+				return err
+			}
+		}
 		// Les cibles disparues depuis plus de 7 jours sont oubliées.
-		cutoff := time.Now().UTC().Add(-7 * 24 * time.Hour).Format(time.RFC3339)
 		_, err := tx.ExecContext(ctx, `DELETE FROM targets WHERE node=? AND present=0 AND last_seen < ?`, node, cutoff)
 		return err
 	})
+}
+
+// targetChanges : les cibles à écrire (apparues, modifiées, revenues) et celles disparues.
+func targetChanges(node string, known map[string]syncedTarget, targets []Target, onlyKind string) (upserts []Target, gone []string) {
+	seen := make(map[string]bool, len(targets))
+	for _, t := range targets {
+		seen[t.ID] = true
+		if k, ok := known[t.ID]; !ok || !k.present || k.sig != targetSig(node, t) {
+			upserts = append(upserts, t)
+		}
+	}
+	for id, k := range known {
+		if k.present && !seen[id] && (onlyKind == "" || k.kind == onlyKind) {
+			gone = append(gone, id)
+		}
+	}
+	slices.Sort(gone)
+	return upserts, gone
+}
+
+// anyAbsentSince dit si une cible est absente depuis avant cutoff (à oublier).
+func anyAbsentSince(known map[string]syncedTarget, cutoff string) bool {
+	for _, k := range known {
+		if !k.present && k.lastSeen < cutoff {
+			return true
+		}
+	}
+	return false
+}
+
+// syncedTarget : ce que SyncTargets sait d'une cible enregistrée.
+type syncedTarget struct {
+	kind, sig, lastSeen string
+	present             bool
+}
+
+// syncedTargets lit les cibles enregistrées d'une machine.
+func (s *Store) syncedTargets(ctx context.Context, node string) (map[string]syncedTarget, error) {
+	out := map[string]syncedTarget{}
+	err := s.each(ctx, `SELECT id, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
+	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest
+	FROM targets WHERE node=?`, func(rows *sql.Rows) error {
+		var id string
+		var t Target
+		var ports, kernel, deploy string
+		var exposed bool
+		var r syncedTarget
+		if err := rows.Scan(&id, &t.Kind, &t.Name, &t.Image, &t.Source, &t.State, &ports, &t.CoolifyUUID, &t.CoolifyName, &t.CoolifyKind,
+			&t.CoolifyProject, &t.CoolifyFQDN, &t.CoolifyGit, &t.Platform, &t.Own, &exposed, &r.present, &r.lastSeen, &t.Project, &deploy,
+			&kernel, &t.RebootRequired, &t.ImageDigest); err != nil {
+			return err
+		}
+		r.kind = t.Kind
+		r.sig = rowSig(node, t, ports, kernel, deploy, exposed)
+		out[id] = r
+		return nil
+	}, node)
+	return out, err
+}
+
+// targetSig : l'empreinte des colonnes d'une cible telle qu'elle serait écrite.
+func targetSig(node string, t Target) string {
+	return rowSig(node, t, strings.Join(t.PublicPorts, ","), strings.Join(t.KernelPkgs, "\n"), deployJSON(t.Deploy), Exposed(t.PublicPorts, t.CoolifyFQDN))
+}
+
+func rowSig(node string, t Target, ports, kernel, deploy string, exposed bool) string {
+	return strings.Join([]string{
+		node, t.Kind, t.Name, t.Image, t.Source, t.State, ports, t.CoolifyUUID, t.CoolifyName, t.CoolifyKind,
+		t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, strconv.FormatBool(t.Platform), strconv.FormatBool(t.Own), strconv.FormatBool(exposed),
+		t.Project, deploy, kernel, strconv.FormatBool(t.RebootRequired), t.ImageDigest,
+	}, "\x1f")
 }
 
 // HasSource indique si une source a déjà été inventoriée avec succès, au format actuel.
@@ -554,61 +663,174 @@ type Pkg struct {
 const InventoryVersion = 2
 
 // ReplacePackages remplace l'inventaire d'une source. scanErr non vide note un échec
-// (l'inventaire précédent est alors conservé).
+// (l'inventaire précédent est alors conservé). Un inventaire identique au précédent (celui
+// de l'hôte, refait à chaque tour) n'est pas réécrit : seule sa date l'est.
 func (s *Store) ReplacePackages(ctx context.Context, source string, pkgs []Pkg, scanErr string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		if scanErr != "" {
-			_, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error) VALUES (?, ?, ?)
-				ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error=excluded.error`, source, now(), scanErr)
+	if scanErr != "" {
+		_, err := s.exec(ctx, `INSERT INTO sources(id, scanned_at, error) VALUES (?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error=excluded.error`, source, now(), scanErr)
+		return err
+	}
+	same, err := s.samePackages(ctx, source, pkgs)
+	if err != nil {
+		return err
+	}
+	if same {
+		_, err := s.exec(ctx, `UPDATE sources SET scanned_at=? WHERE id=?`, now(), source)
+		return err
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error { return writePackages(ctx, tx, source, pkgs) })
+}
+
+// writePackages remplace les paquets d'une source. packages n'a pas de déclencheur de
+// data_gen (des dizaines de milliers de lignes) : le compteur avance ici, une fois. On n'arrive
+// ici que si l'inventaire a changé (ReplacePackages) ; une version mise à jour sans que le
+// nombre de paquets bouge ne laisse aucune trace dans sources.
+func writePackages(ctx context.Context, tx *sql.Tx, source string, pkgs []Pkg) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE data_gen SET n = n + 1 WHERE id = 1`); err != nil {
+		return err
+	}
+	distinct := map[PkgKey]bool{}
+	for _, p := range pkgs {
+		distinct[PkgKey{p.Ecosystem, p.Name, p.Version}] = true
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error, pkg_count, inv_v) VALUES (?, ?, '', ?, ?)
+		ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error='', pkg_count=excluded.pkg_count, inv_v=excluded.inv_v`,
+		source, now(), len(distinct), InventoryVersion); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM packages WHERE source=?`, source); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO packages(source, ecosystem, name, version, purl, location, dev, layer_cmd, reach, linked, dep, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, p := range pkgs {
+		if _, err := stmt.ExecContext(ctx, source, p.Ecosystem, p.Name, p.Version, p.PURL, p.Location,
+			p.DevOnly, p.LayerCmd, p.Reach, strings.Join(p.Linked, "\n"), p.Dep, strings.Join(p.Via, "\n")); err != nil {
 			return err
 		}
-		distinct := map[PkgKey]bool{}
-		for _, p := range pkgs {
-			distinct[PkgKey{p.Ecosystem, p.Name, p.Version}] = true
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error, pkg_count, inv_v) VALUES (?, ?, '', ?, ?)
-			ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error='', pkg_count=excluded.pkg_count, inv_v=excluded.inv_v`,
-			source, now(), len(distinct), InventoryVersion); err != nil {
+	}
+	return nil
+}
+
+// samePackages dit si la source est déjà inventoriée, sans erreur, au format actuel, avec
+// exactement ces paquets.
+func (s *Store) samePackages(ctx context.Context, source string, pkgs []Pkg) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE id=? AND error='' AND inv_v >= ?`, source, InventoryVersion).Scan(&n)
+	if err != nil || n == 0 {
+		return false, err
+	}
+	want := make([]string, len(pkgs))
+	for i, p := range pkgs {
+		want[i] = pkgSig(p)
+	}
+	have := make([]string, 0, len(pkgs))
+	err = s.each(ctx, `SELECT ecosystem, name, version, purl, location, dev, layer_cmd, reach, linked, dep, via FROM packages WHERE source=?`, func(rows *sql.Rows) error {
+		var p Pkg
+		var linked, via string
+		if err := rows.Scan(&p.Ecosystem, &p.Name, &p.Version, &p.PURL, &p.Location, &p.DevOnly, &p.LayerCmd, &p.Reach, &linked, &p.Dep, &via); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM packages WHERE source=?`, source); err != nil {
-			return err
-		}
-		stmt, err := tx.PrepareContext(ctx, `INSERT INTO packages(source, ecosystem, name, version, purl, location, dev, layer_cmd, reach, linked, dep, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		for _, p := range pkgs {
-			if _, err := stmt.ExecContext(ctx, source, p.Ecosystem, p.Name, p.Version, p.PURL, p.Location,
-				p.DevOnly, p.LayerCmd, p.Reach, strings.Join(p.Linked, "\n"), p.Dep, strings.Join(p.Via, "\n")); err != nil {
-				return err
-			}
-		}
+		p.Linked, p.Via = splitNonEmpty(linked, "\n"), splitNonEmpty(via, "\n")
+		have = append(have, pkgSig(p))
 		return nil
-	})
+	}, source)
+	if err != nil || len(have) != len(want) {
+		return false, err
+	}
+	slices.Sort(want)
+	slices.Sort(have)
+	return slices.Equal(want, have), nil
+}
+
+// pkgSig : l'empreinte d'un paquet tel qu'il est écrit.
+func pkgSig(p Pkg) string {
+	return strings.Join([]string{
+		p.Ecosystem, p.Name, p.Version, p.PURL, p.Location, strconv.FormatBool(p.DevOnly), p.LayerCmd,
+		strconv.FormatBool(p.Reach), strings.Join(p.Linked, "\n"), p.Dep, strings.Join(p.Via, "\n"),
+	}, "\x1f")
 }
 
 // PruneSources supprime les sources qu'aucune cible n'utilise plus (images supprimées),
-// ainsi que les failles de paquets qui n'existent plus nulle part.
+// ainsi que les failles de paquets qui n'existent plus nulle part. Ce qui est à supprimer est
+// cherché d'abord, en lecture : la plupart du temps il n'y a rien, et rien n'est écrit (les
+// DELETE à sous-requête parcouraient des tables entières en tenant le verrou d'écriture).
+// Chaque suppression revérifie sa condition : une cible apparue entre-temps garde sa source.
 func (s *Store) PruneSources(ctx context.Context) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM sources WHERE id NOT IN (SELECT source FROM targets)`); err != nil {
+	var sources, vulnIDs []string
+	var keys []prunedKey
+	scanKey := func(rows *sql.Rows) error {
+		var k prunedKey
+		err := rows.Scan(&k.table, &k.Ecosystem, &k.Name, &k.Version)
+		keys = append(keys, k)
+		return err
+	}
+	err := errors.Join(
+		s.each(ctx, `SELECT id FROM sources WHERE id NOT IN (SELECT source FROM targets)
+			UNION SELECT DISTINCT source FROM packages WHERE source NOT IN (SELECT id FROM sources)`, func(rows *sql.Rows) error {
+			var id string
+			err := rows.Scan(&id)
+			sources = append(sources, id)
+			return err
+		}),
+		s.each(ctx, orphanKeysQuery, scanKey),
+	)
+	if err != nil {
+		return err
+	}
+	if err := s.batched(ctx, len(sources), func(tx *sql.Tx, i int) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sources WHERE id=? AND id NOT IN (SELECT source FROM targets)`, sources[i]); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM packages WHERE source NOT IN (SELECT id FROM sources)`); err != nil {
+		_, err := tx.ExecContext(ctx, `DELETE FROM packages WHERE source=? AND source NOT IN (SELECT id FROM sources)`, sources[i])
+		return err
+	}); err != nil {
+		return err
+	}
+	if len(sources) > 0 { // les paquets supprimés ont pu rendre d'autres failles orphelines
+		keys = keys[:0]
+		if err := s.each(ctx, orphanKeysQuery, scanKey); err != nil {
 			return err
 		}
-		for _, t := range []string{"package_vulns", "package_checks"} {
-			//nolint:gosec // G202 : t parcourt une liste de tables en dur
-			if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE NOT EXISTS (SELECT 1 FROM packages p
-				WHERE p.ecosystem=`+t+`.ecosystem AND p.name=`+t+`.name AND p.version=`+t+`.version)`); err != nil {
-				return err
-			}
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM vulns WHERE id NOT IN (SELECT vuln_id FROM package_vulns)`)
+	}
+	if err := s.batched(ctx, len(keys), func(tx *sql.Tx, i int) error {
+		k := keys[i]
+		//nolint:gosec // G202 : k.table vient de la requête ci-dessus, une liste de tables en dur
+		_, err := tx.ExecContext(ctx, `DELETE FROM `+k.table+` WHERE ecosystem=? AND name=? AND version=? AND NOT EXISTS (SELECT 1 FROM packages p
+			WHERE p.ecosystem=? AND p.name=? AND p.version=?)`, k.Ecosystem, k.Name, k.Version, k.Ecosystem, k.Name, k.Version)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := s.each(ctx, `SELECT id FROM vulns WHERE id NOT IN (SELECT vuln_id FROM package_vulns)`, func(rows *sql.Rows) error {
+		var id string
+		err := rows.Scan(&id)
+		vulnIDs = append(vulnIDs, id)
+		return err
+	}); err != nil {
+		return err
+	}
+	return s.batched(ctx, len(vulnIDs), func(tx *sql.Tx, i int) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM vulns WHERE id=? AND id NOT IN (SELECT vuln_id FROM package_vulns)`, vulnIDs[i])
 		return err
 	})
+}
+
+// orphanKeysQuery : les paquets disparus dont package_vulns ou package_checks gardent des lignes.
+const orphanKeysQuery = `SELECT 'package_vulns', ecosystem, name, version FROM package_vulns t WHERE NOT EXISTS (SELECT 1 FROM packages p
+	WHERE p.ecosystem=t.ecosystem AND p.name=t.name AND p.version=t.version) GROUP BY ecosystem, name, version
+UNION ALL SELECT 'package_checks', ecosystem, name, version FROM package_checks t WHERE NOT EXISTS (SELECT 1 FROM packages p
+	WHERE p.ecosystem=t.ecosystem AND p.name=t.name AND p.version=t.version)`
+
+// prunedKey : un paquet disparu dont une table garde encore des lignes.
+type prunedKey struct {
+	PkgKey
+
+	table string
 }
 
 // PkgKey identifie un paquet pour OSV.
@@ -644,30 +866,105 @@ type PkgVuln struct {
 
 // SetPackageVulns remplace les failles connues d'un paquet, en gardant la date de première détection.
 func (s *Store) SetPackageVulns(ctx context.Context, k PkgKey, vulns []PkgVuln) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		ts := now()
-		ids := make([]any, 0, len(vulns)+3)
-		ids = append(ids, k.Ecosystem, k.Name, k.Version)
-		for _, v := range vulns {
-			_, err := tx.ExecContext(ctx, `INSERT INTO package_vulns(ecosystem, name, version, vuln_id, fixed, first_seen)
+	return s.LinkVulns(ctx, []PackageVulns{{Key: k, Vulns: vulns}})
+}
+
+// PackageVulns : les failles d'un paquet.
+type PackageVulns struct {
+	Key   PkgKey
+	Vulns []PkgVuln
+}
+
+// linkChange : ce qui change dans les failles d'un paquet.
+type linkChange struct {
+	key    PkgKey
+	upsert []PkgVuln // nouvelles, ou version corrigée changée
+	drop   []string  // plus concernées
+}
+
+// LinkVulns enregistre les failles de chaque paquet, en gardant la date de première
+// détection. Seuls les changements sont écrits : d'un tour à l'autre presque rien ne bouge,
+// et réécrire les dizaines de milliers de liens tenait le verrou d'écriture plusieurs
+// secondes, à chaque tour, et faisait recalculer tous les constats au dashboard.
+func (s *Store) LinkVulns(ctx context.Context, sets []PackageVulns) error {
+	known, err := s.knownLinks(ctx, sets)
+	if err != nil {
+		return err
+	}
+	changes := linkChanges(sets, known)
+	ts := now()
+	return s.batched(ctx, len(changes), func(tx *sql.Tx, i int) error {
+		c := changes[i]
+		for _, v := range c.upsert {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO package_vulns(ecosystem, name, version, vuln_id, fixed, first_seen)
 				VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET fixed=excluded.fixed`,
-				k.Ecosystem, k.Name, k.Version, v.VulnID, v.Fixed, ts)
-			if err != nil {
+				c.key.Ecosystem, c.key.Name, c.key.Version, v.VulnID, v.Fixed, ts); err != nil {
 				return err
 			}
-			ids = append(ids, v.VulnID)
 		}
-		q := `DELETE FROM package_vulns WHERE ecosystem=? AND name=? AND version=?`
-		if len(vulns) > 0 {
-			q += ` AND vuln_id NOT IN (?` + strings.Repeat(",?", len(vulns)-1) + `)` //nolint:gosec // G202 : seulement des marqueurs « ? »
+		for _, id := range c.drop {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM package_vulns WHERE ecosystem=? AND name=? AND version=? AND vuln_id=?`,
+				c.key.Ecosystem, c.key.Name, c.key.Version, id); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.ExecContext(ctx, q, ids...); err != nil {
+		return nil
+	})
+}
+
+// linkChanges : ce qui change dans les failles de chaque paquet.
+func linkChanges(sets []PackageVulns, known map[PkgKey]map[string]string) []linkChange {
+	var changes []linkChange
+	for _, set := range sets {
+		old := known[set.Key]
+		c := linkChange{key: set.Key}
+		keep := make(map[string]bool, len(set.Vulns))
+		for _, v := range set.Vulns {
+			keep[v.VulnID] = true
+			if fixed, ok := old[v.VulnID]; !ok || fixed != v.Fixed {
+				c.upsert = append(c.upsert, v)
+			}
+		}
+		for id := range old {
+			if !keep[id] {
+				c.drop = append(c.drop, id)
+			}
+		}
+		if len(c.upsert)+len(c.drop) > 0 {
+			changes = append(changes, c)
+		}
+	}
+	return changes
+}
+
+// knownLinks lit les failles déjà rattachées aux paquets donnés (faille → version corrigée) :
+// tous les liens d'une traite pour un rapprochement complet, paquet par paquet sinon.
+func (s *Store) knownLinks(ctx context.Context, sets []PackageVulns) (map[PkgKey]map[string]string, error) {
+	out := make(map[PkgKey]map[string]string, len(sets))
+	scan := func(rows *sql.Rows) error {
+		var k PkgKey
+		var id, fixed string
+		if err := rows.Scan(&k.Ecosystem, &k.Name, &k.Version, &id, &fixed); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO package_checks(ecosystem, name, version, checked_at) VALUES (?, ?, ?, ?)
-			ON CONFLICT DO UPDATE SET checked_at=excluded.checked_at`, k.Ecosystem, k.Name, k.Version, ts)
-		return err
-	})
+		m := out[k]
+		if m == nil {
+			m = map[string]string{}
+			out[k] = m
+		}
+		m[id] = fixed
+		return nil
+	}
+	const q = `SELECT ecosystem, name, version, vuln_id, fixed FROM package_vulns`
+	if len(sets) > 64 {
+		return out, s.each(ctx, q, scan)
+	}
+	for _, set := range sets {
+		if err := s.each(ctx, q+` WHERE ecosystem=? AND name=? AND version=?`, scan, set.Key.Ecosystem, set.Key.Name, set.Key.Version); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // Vuln est une fiche de faille simplifiée.
@@ -714,8 +1011,19 @@ func (s *Store) VulnsModified(ctx context.Context) (map[string]time.Time, error)
 
 // UpsertVuln enregistre ou met à jour une fiche.
 func (s *Store) UpsertVuln(ctx context.Context, v Vuln) error {
-	av, imports, minor := encodeFeatures(relevance.ParseFeatures(v.Raw))
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.UpsertVulns(ctx, []Vuln{v})
+}
+
+// UpsertVulns enregistre ou met à jour des fiches, par lots. Les attributs de pertinence
+// sont extraits avant d'écrire : la transaction ne fait qu'écrire.
+func (s *Store) UpsertVulns(ctx context.Context, vs []Vuln) error {
+	type feats struct{ av, imports, minor string }
+	fs := make([]feats, len(vs))
+	for i, v := range vs {
+		fs[i].av, fs[i].imports, fs[i].minor = encodeFeatures(relevance.ParseFeatures(v.Raw))
+	}
+	return s.batched(ctx, len(vs), func(tx *sql.Tx, i int) error {
+		v, f := vs[i], fs[i]
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO vulns(id, summary, details, severity, score, cves, published, modified, refs, raw, av, imports, minor, feat_v)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -723,7 +1031,7 @@ ON CONFLICT(id) DO UPDATE SET summary=excluded.summary, details=excluded.details
 	score=excluded.score, cves=excluded.cves, published=excluded.published, modified=excluded.modified,
 	refs=excluded.refs, raw=excluded.raw, av=excluded.av, imports=excluded.imports, minor=excluded.minor, feat_v=excluded.feat_v`,
 			v.ID, osv.ShortSummary(v.Summary, v.Details), v.Details, v.Severity, v.Score, strings.Join(v.CVEs, ","), fmtTime(v.Published),
-			fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw, av, imports, minor, relevance.FeaturesVersion)
+			fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw, f.av, f.imports, f.minor, relevance.FeaturesVersion)
 		if err != nil {
 			return err
 		}

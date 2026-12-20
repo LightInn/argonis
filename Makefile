@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build build-arm64 test unit perf vet lint clean
+.PHONY: build build-arm64 test unit perf locks vet lint clean
 
 build:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o argonis ./cmd/argonis
@@ -18,6 +18,11 @@ unit:
 
 perf:
 	tools/perf/measure.sh
+
+# Verrous d'écriture avec les vrais binaires : le dashboard pendant un rapprochement, le collecteur
+# pendant l'envoi d'un gros secondaire (environ 1 min 30).
+locks:
+	tools/perf/locks.sh
 
 vet:
 	go vet ./...

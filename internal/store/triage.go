@@ -178,14 +178,14 @@ func (s *Store) SetCriticality(ctx context.Context, targetID, c string) error {
 	default:
 		return fmt.Errorf("%w : criticité %q", ErrInvalid, c)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE targets SET id=id WHERE id=?`, targetID)
+	res, err := s.exec(ctx, `UPDATE targets SET id=id WHERE id=?`, targetID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO target_settings(target_id, criticality) VALUES (?, ?)
+	_, err = s.exec(ctx, `INSERT INTO target_settings(target_id, criticality) VALUES (?, ?)
 		ON CONFLICT(target_id) DO UPDATE SET criticality=excluded.criticality`, targetID, c)
 	return err
 }
@@ -223,8 +223,12 @@ func (s *Store) ResolvedTriage(ctx context.Context) ([]Resolved, error) {
 		return nil, err
 	}
 	var out []Resolved
-	err = s.each(ctx, `SELECT tr.target_id, tr.vuln_id, tr.status, tr.updated_at, COALESCE(t.present, 0), COALESCE(t.last_seen, '')
-		FROM triage tr LEFT JOIN targets t ON t.id = tr.target_id ORDER BY tr.updated_at DESC`, func(r *sql.Rows) error {
+	// « Toujours inventoriée » : la cible est présente et sa machine a envoyé un inventaire depuis
+	// (nodes.last_seen avance à chaque tour ; targets.last_seen ne bouge plus pour une cible
+	// présente qui ne change pas).
+	err = s.each(ctx, `SELECT tr.target_id, tr.vuln_id, tr.status, tr.updated_at, COALESCE(t.present, 0), COALESCE(n.last_seen, '')
+		FROM triage tr LEFT JOIN targets t ON t.id = tr.target_id LEFT JOIN nodes n ON n.name = t.node
+		ORDER BY tr.updated_at DESC`, func(r *sql.Rows) error {
 		var x Resolved
 		var at, seen string
 		var present bool

@@ -207,7 +207,7 @@ func (s *Store) Feeds(ctx context.Context) (map[string]Feed, error) {
 
 // FeedError note l'échec d'une actualisation sans effacer la dernière réussite.
 func (s *Store) FeedError(ctx context.Context, name, msg string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO feeds(name, error) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET error=excluded.error`, name, msg)
+	_, err := s.exec(ctx, `INSERT INTO feeds(name, error) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET error=excluded.error`, name, msg)
 	return err
 }
 

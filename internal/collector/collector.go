@@ -563,8 +563,9 @@ func (m *matchRun) digest(id string, v *osvschema.Vulnerability) {
 	}
 }
 
-// downloadAll télécharge les fiches en parallèle et les enregistre une à une : une analyse
-// interrompue reprend où elle s'était arrêtée.
+// downloadAll télécharge les fiches en parallèle ; un seul écrivain les enregistre, par lots
+// (une transaction par fiche, des milliers à la suite, affamait l'autre processus). Une analyse
+// interrompue reprend où elle s'était arrêtée : chaque lot enregistré est acquis.
 func (m *matchRun) downloadAll(ctx context.Context, stale []string) error {
 	var done atomic.Int64
 	progress(ctx, PhaseVulns, "", 0, len(stale))
@@ -573,18 +574,22 @@ func (m *matchRun) downloadAll(ctx context.Context, stale []string) error {
 		workers = DefaultWorkers
 	}
 	jobs := make(chan string)
+	fetched := make(chan fetchedVuln, 2*workers)
+	saved := make(chan struct{})
+	go func() {
+		defer close(saved)
+		m.saveAll(ctx, fetched)
+	}()
 	var wg sync.WaitGroup
 	for range min(workers, max(len(stale), 1)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for id := range jobs {
-				if v, err := m.c.download(ctx, id); err != nil {
-					m.mu.Lock()
-					m.failed[id] = err
-					m.mu.Unlock()
+				if v, sv, err := m.c.fetch(ctx, id); err != nil {
+					m.fail(id, err)
 				} else {
-					m.digest(id, v)
+					fetched <- fetchedVuln{id, v, sv}
 				}
 				progress(ctx, PhaseVulns, "", int(done.Add(1)), len(stale))
 			}
@@ -600,7 +605,62 @@ feed:
 	}
 	close(jobs)
 	wg.Wait()
+	close(fetched)
+	<-saved
 	return ctx.Err()
+}
+
+// fetchedVuln : une fiche téléchargée, pas encore enregistrée.
+type fetchedVuln struct {
+	id string
+	v  *osvschema.Vulnerability
+	sv store.Vuln
+}
+
+// maxSaveBatch borne un enregistrement de fiches (la mémoire des fiches décodées en attente).
+const maxSaveBatch = 500
+
+// saveAll enregistre les fiches à mesure qu'elles arrivent : tout ce qui attend part ensemble.
+// Une fiche n'est exploitée (digest) qu'une fois enregistrée ; celles qu'on n'a pas pu
+// enregistrer sont retentées au prochain passage.
+func (m *matchRun) saveAll(ctx context.Context, in <-chan fetchedVuln) {
+	for first := range in {
+		batch := drain(in, []fetchedVuln{first})
+		vs := make([]store.Vuln, len(batch))
+		for i, f := range batch {
+			vs[i] = f.sv
+		}
+		err := m.c.Store.UpsertVulns(ctx, vs)
+		for _, f := range batch {
+			if err != nil {
+				m.fail(f.id, fmt.Errorf("%s: %w", f.id, err))
+			} else {
+				m.digest(f.id, f.v)
+			}
+		}
+	}
+}
+
+// drain ajoute au lot les fiches déjà arrivées, sans attendre les suivantes.
+func drain(in <-chan fetchedVuln, batch []fetchedVuln) []fetchedVuln {
+	for len(batch) < maxSaveBatch {
+		select {
+		case f, ok := <-in:
+			if !ok {
+				return batch
+			}
+			batch = append(batch, f)
+		default:
+			return batch
+		}
+	}
+	return batch
+}
+
+func (m *matchRun) fail(id string, err error) {
+	m.mu.Lock()
+	m.failed[id] = err
+	m.mu.Unlock()
 }
 
 // loadKnown relit une à une les fiches déjà à jour en base.
@@ -627,12 +687,13 @@ func (m *matchRun) loadKnown(ctx context.Context) error {
 }
 
 // link rattache les failles aux paquets. Un paquet dont une fiche manque garde ses
-// anciennes failles plutôt que d'en perdre ; il est compté dans la PartialError.
+// anciennes failles plutôt que d'en perdre ; il est compté dans la PartialError. Les liens
+// sont calculés d'abord, puis écrits d'une traite : seul ce qui a changé l'est.
 func (m *matchRun) link(ctx context.Context) error {
 	var firstErr error
 	skipped := map[string]bool{}
+	sets := make([]store.PackageVulns, 0, len(m.results))
 	for i, refs := range m.results {
-		progress(ctx, PhaseLink, "", i, len(m.results))
 		pvs, missing := m.pkgVulns(i, refs)
 		for _, id := range missing {
 			skipped[id] = true
@@ -640,12 +701,13 @@ func (m *matchRun) link(ctx context.Context) error {
 				firstErr = m.errOf(id)
 			}
 		}
-		if len(missing) > 0 {
-			continue
+		if len(missing) == 0 {
+			sets = append(sets, store.PackageVulns{Key: m.keys[i], Vulns: pvs})
 		}
-		if err := m.c.Store.SetPackageVulns(ctx, m.keys[i], pvs); err != nil {
-			return err
-		}
+	}
+	progress(ctx, PhaseLink, "", 0, len(m.results))
+	if err := m.c.Store.LinkVulns(ctx, sets); err != nil {
+		return err
 	}
 	if len(skipped) > 0 {
 		return &PartialError{Failed: len(skipped), First: firstErr}
@@ -674,11 +736,11 @@ func (m *matchRun) errOf(id string) error {
 	return m.loadErr[id]
 }
 
-// download récupère une fiche chez OSV et l'enregistre.
-func (c *Collector) download(ctx context.Context, id string) (*osvschema.Vulnerability, error) {
+// fetch récupère une fiche chez OSV, prête à enregistrer.
+func (c *Collector) fetch(ctx context.Context, id string) (*osvschema.Vulnerability, store.Vuln, error) {
 	v, raw, err := c.OSV.GetVuln(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", id, err)
+		return nil, store.Vuln{}, fmt.Errorf("%s: %w", id, err)
 	}
 	sev, score := osv.Severity(v)
 	var refs []string
@@ -705,10 +767,7 @@ func (c *Collector) download(ctx context.Context, id string) (*osvschema.Vulnera
 	if v.GetPublished() == nil {
 		sv.Published = time.Time{}
 	}
-	if err := c.Store.UpsertVuln(ctx, sv); err != nil {
-		return nil, err
-	}
-	return v, nil
+	return v, sv, nil
 }
 
 // Loop exécute les analyses à intervalle régulier et à la demande du dashboard.

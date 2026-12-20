@@ -192,7 +192,7 @@ func (s *Store) HasPasskeys(ctx context.Context) (bool, error) {
 // TouchPasskey note une connexion réussie : date, et enregistrement WebAuthn mis à jour
 // (compteur de signatures).
 func (s *Store) TouchPasskey(ctx context.Context, id string, credential []byte) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE passkeys SET last_used=?, credential=? WHERE id=?`, now(), string(credential), id)
+	_, err := s.exec(ctx, `UPDATE passkeys SET last_used=?, credential=? WHERE id=?`, now(), string(credential), id)
 	return err
 }
 
@@ -256,7 +256,7 @@ func (s *Store) WebSessionOf(ctx context.Context, token string) (WebSession, err
 		if limit := ws.CreatedAt.Add(WebSessionMax); ws.ExpiresAt.After(limit) {
 			ws.ExpiresAt = limit
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE web_sessions SET last_seen=?, expires_at=? WHERE hash=?`, ts(t), ts(ws.ExpiresAt), hash); err != nil {
+		if _, err := s.exec(ctx, `UPDATE web_sessions SET last_seen=?, expires_at=? WHERE hash=?`, ts(t), ts(ws.ExpiresAt), hash); err != nil {
 			return ws, err
 		}
 	}
@@ -265,12 +265,12 @@ func (s *Store) WebSessionOf(ctx context.Context, token string) (WebSession, err
 
 // DeleteWebSession ferme une session (déconnexion).
 func (s *Store) DeleteWebSession(ctx context.Context, token string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM web_sessions WHERE hash=?`, hashOf(token))
+	_, err := s.exec(ctx, `DELETE FROM web_sessions WHERE hash=?`, hashOf(token))
 	return err
 }
 
 // ExpireWebSession avance l'expiration d'une session, pour les tests et les fermetures forcées.
 func (s *Store) ExpireWebSession(ctx context.Context, token string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE web_sessions SET expires_at=? WHERE hash=?`, ts(at), hashOf(token))
+	_, err := s.exec(ctx, `UPDATE web_sessions SET expires_at=? WHERE hash=?`, ts(at), hashOf(token))
 	return err
 }

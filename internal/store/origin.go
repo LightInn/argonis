@@ -47,14 +47,14 @@ func (s *Store) SetOrigin(ctx context.Context, targetID, origin string) error {
 	default:
 		return fmt.Errorf("%w : origine %q", ErrInvalid, origin)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE targets SET id=id WHERE id=?`, targetID)
+	res, err := s.exec(ctx, `UPDATE targets SET id=id WHERE id=?`, targetID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO target_settings(target_id, origin) VALUES (?, ?)
+	_, err = s.exec(ctx, `INSERT INTO target_settings(target_id, origin) VALUES (?, ?)
 		ON CONFLICT(target_id) DO UPDATE SET origin=excluded.origin`, targetID, origin)
 	return err
 }

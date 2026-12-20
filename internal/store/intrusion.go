@@ -406,7 +406,7 @@ func (s *Store) SaveIntrusionRun(ctx context.Context, r IntrusionRun) error {
 	un, _ := json.Marshal(nonNilMap(r.Unreadable))
 	ua, _ := json.Marshal(nonNilMap(r.Unavailable))
 	sk, _ := json.Marshal(nonNilSlice(r.Skipped))
-	_, err := s.db.ExecContext(ctx, `INSERT INTO intrusion_runs(node,started_at,finished_at,ok,incomplete,unreadable,unavailable,skipped,files,bytes,cpu_ms,message) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.exec(ctx, `INSERT INTO intrusion_runs(node,started_at,finished_at,ok,incomplete,unreadable,unavailable,skipped,files,bytes,cpu_ms,message) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(node) DO UPDATE SET started_at=excluded.started_at,finished_at=excluded.finished_at,ok=excluded.ok,incomplete=excluded.incomplete,
 		unreadable=excluded.unreadable,unavailable=excluded.unavailable,skipped=excluded.skipped,files=excluded.files,bytes=excluded.bytes,cpu_ms=excluded.cpu_ms,message=excluded.message`,
 		r.Node, ts(r.StartedAt), ts(r.FinishedAt), b2i(r.OK), b2i(r.Incomplete), string(un), string(ua), string(sk), r.Files, r.Bytes, r.CPUms, r.Message)

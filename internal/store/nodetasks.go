@@ -158,7 +158,7 @@ func (s *Store) FinishNodeTask(ctx context.Context, node string, id int64, ok bo
 	if !ok {
 		status = TaskError
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE node_tasks SET status=?, done_at=?, message=? WHERE id=? AND node=? AND status IN (?, ?, ?)`,
+	res, err := s.exec(ctx, `UPDATE node_tasks SET status=?, done_at=?, message=? WHERE id=? AND node=? AND status IN (?, ?, ?)`,
 		status, now(), msg, id, node, TaskRunning, TaskOK, TaskError)
 	if err != nil {
 		return err

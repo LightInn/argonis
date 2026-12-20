@@ -102,7 +102,7 @@ func (s *Store) CreateJoinToken(ctx context.Context, ttl time.Duration) (string,
 	}
 	secret := base64.RawURLEncoding.EncodeToString(b)
 	exp := time.Now().UTC().Add(ttl)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO join_tokens(hash, created_at, expires_at) VALUES (?, ?, ?)`,
+	_, err := s.exec(ctx, `INSERT INTO join_tokens(hash, created_at, expires_at) VALUES (?, ?, ?)`,
 		tokenHash(secret), now(), exp.Format(time.RFC3339))
 	return secret, exp, err
 }
@@ -161,18 +161,18 @@ func (s *Store) TouchNode(ctx context.Context, name, role, version string, inter
 	if role == RoleSecondary {
 		// Un secondaire n'existe que par son enregistrement (JoinNode) : un envoi encore en
 		// cours pendant sa suppression ou sa révocation ne doit pas le faire revenir.
-		res, err := s.db.ExecContext(ctx, `UPDATE nodes SET last_seen=?, last_error=?, version=?, interval_s=?
+		res, err := s.exec(ctx, `UPDATE nodes SET last_seen=?, last_error=?, version=?, interval_s=?
 			WHERE name=? AND role=? AND revoked=0`, now(), errMsg, version, int64(interval/time.Second), name, RoleSecondary)
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			// Supprimé ou révoqué pendant l'envoi : les cibles qu'il vient d'écrire partent aussi.
-			_, err = s.db.ExecContext(ctx, `DELETE FROM targets WHERE node=?`, name)
+			_, err = s.exec(ctx, `DELETE FROM targets WHERE node=?`, name)
 		}
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO nodes(name, role, registered_at, last_seen, last_error, version, interval_s)
+	_, err := s.exec(ctx, `INSERT INTO nodes(name, role, registered_at, last_seen, last_error, version, interval_s)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET last_seen=excluded.last_seen, last_error=excluded.last_error,
 			version=excluded.version, interval_s=excluded.interval_s`,
@@ -186,7 +186,7 @@ func (s *Store) NoteNodeError(ctx context.Context, name, version, msg string) er
 	if len(msg) > 2000 {
 		msg = msg[:2000]
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET last_error=?, version=CASE WHEN ?='' THEN version ELSE ? END
+	_, err := s.exec(ctx, `UPDATE nodes SET last_error=?, version=CASE WHEN ?='' THEN version ELSE ? END
 		WHERE name=? AND revoked=0`, msg, version, version, name)
 	return err
 }

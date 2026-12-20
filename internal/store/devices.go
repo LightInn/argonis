@@ -106,7 +106,7 @@ func (s *Store) CreatePairCode(ctx context.Context) (string, time.Time, error) {
 		return "", time.Time{}, err
 	}
 	exp := time.Now().UTC().Add(PairCodeTTL)
-	_, err = s.db.ExecContext(ctx, `INSERT INTO pair_codes(hash, created_at, expires_at) VALUES (?, ?, ?)`,
+	_, err = s.exec(ctx, `INSERT INTO pair_codes(hash, created_at, expires_at) VALUES (?, ?, ?)`,
 		hashOf(code), now(), exp.Format(time.RFC3339))
 	return code, exp, err
 }
@@ -194,12 +194,12 @@ func (s *Store) GetDevice(ctx context.Context, id string) (Device, error) {
 // Devices liste les appareils, en attente d'abord. Les appareils refusés sont oubliés après un jour.
 func (s *Store) Devices(ctx context.Context) ([]Device, error) {
 	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE status=? AND decided_at < ?`, DeviceRejected, cutoff); err != nil {
+	if _, err := s.exec(ctx, `DELETE FROM devices WHERE status=? AND decided_at < ?`, DeviceRejected, cutoff); err != nil {
 		return nil, err
 	}
 	// Une demande non confirmée en 30 min expire.
 	exp := time.Now().UTC().Add(-30 * time.Minute).Format(time.RFC3339)
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE status=? AND created_at < ?`, DevicePending, exp); err != nil {
+	if _, err := s.exec(ctx, `DELETE FROM devices WHERE status=? AND created_at < ?`, DevicePending, exp); err != nil {
 		return nil, err
 	}
 	return s.devices(ctx, `ORDER BY status <> 'pending', status <> 'approved', created_at DESC`)
@@ -240,10 +240,10 @@ func (s *Store) CreateChallenge(ctx context.Context, deviceID, answer string) (s
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM challenges WHERE expires_at < ?`, now()); err != nil {
+	if _, err := s.exec(ctx, `DELETE FROM challenges WHERE expires_at < ?`, now()); err != nil {
 		return "", err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO challenges(id, device_id, answer_hash, expires_at) VALUES (?, ?, ?, ?)`,
+	_, err = s.exec(ctx, `INSERT INTO challenges(id, device_id, answer_hash, expires_at) VALUES (?, ?, ?, ?)`,
 		id, deviceID, hashOf(answer), time.Now().UTC().Add(ChallengeTTL).Format(time.RFC3339))
 	return id, err
 }
@@ -317,7 +317,7 @@ func (s *Store) CheckSession(ctx context.Context, token string) (string, error) 
 
 // CloseSession ferme une session.
 func (s *Store) CloseSession(ctx context.Context, token string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE hash=?`, hashOf(token))
+	_, err := s.exec(ctx, `DELETE FROM sessions WHERE hash=?`, hashOf(token))
 	return err
 }
 

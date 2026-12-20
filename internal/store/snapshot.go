@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/url"
 	"slices"
@@ -32,21 +33,117 @@ import (
 // dashboard, sans que personne n'ait à penser à l'incrémenter.
 
 // genTables sont les tables lues par l'instantané. packages n'y est pas : il n'est écrit
-// que par ReplacePackages, qui écrit aussi sources dans la même transaction (et
+// que par ReplacePackages, qui fait avancer data_gen lui-même dans la même transaction (et
 // PruneSources ne supprime que des paquets orphelins, invisibles des cibles).
 var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles"}
 
 func genSchema() string {
-	var b strings.Builder
-	b.WriteString(`CREATE TABLE IF NOT EXISTS data_gen (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
-`)
-	for _, t := range genTables {
-		for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
-			fmt.Fprintf(&b, "CREATE TRIGGER IF NOT EXISTS gen_%s_%s AFTER %s ON %s BEGIN UPDATE data_gen SET n = n + 1 WHERE id = 1; END;\n",
-				t, strings.ToLower(op), op, t)
+	return `CREATE TABLE IF NOT EXISTS data_gen (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
+`
+}
+
+// genVolatile : colonnes que l'instantané lit sans qu'un changement doive le faire recalculer.
+// Elles bougent à chaque tour sans rien changer aux constats (dernière présence d'une cible,
+// date d'inventaire d'une source) ; le cache du dashboard se recalcule de toute façon au plus
+// tard après quelques minutes (EnableReadCache).
+var genVolatile = map[string]bool{"targets.last_seen": true, "sources.scanned_at": true}
+
+// genTriggers met les déclencheurs de data_gen à jour. Celui des UPDATE ne compte que les
+// lignes qui changent vraiment : une réécriture à l'identique (upsert d'un tour où rien n'a
+// bougé) ne fait pas recalculer tous les constats au dashboard. Les colonnes sont lues dans la
+// base, une colonne ajoutée par une migration est donc suivie d'office. Rien n'est écrit
+// quand les déclencheurs sont déjà à jour (ouvrir la base ne doit pas prendre le verrou).
+func genTriggers(ctx context.Context, db *sql.DB) error {
+	want, err := wantedGenTriggers(ctx, db)
+	if err != nil {
+		return err
+	}
+	have, err := genTriggersInBase(ctx, db)
+	if err != nil {
+		return err
+	}
+	var ddl []string
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if have[name] != want[name] {
+			ddl = append(ddl, "DROP TRIGGER IF EXISTS "+name, want[name])
 		}
 	}
-	return b.String()
+	if len(ddl) == 0 {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range ddl {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// wantedGenTriggers : les déclencheurs attendus, par nom.
+func wantedGenTriggers(ctx context.Context, db *sql.DB) (map[string]string, error) {
+	want := map[string]string{}
+	for _, t := range genTables {
+		cols, err := tableColumns(ctx, db, t)
+		if err != nil {
+			return nil, err
+		}
+		var changed []string
+		for _, c := range cols {
+			if !genVolatile[t+"."+c] {
+				changed = append(changed, fmt.Sprintf(`NEW.%q IS NOT OLD.%q`, c, c))
+			}
+		}
+		for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+			when := ""
+			if op == "UPDATE" {
+				when = " WHEN " + strings.Join(changed, " OR ")
+			}
+			name := "gen_" + t + "_" + strings.ToLower(op)
+			want[name] = fmt.Sprintf("CREATE TRIGGER %s AFTER %s ON %s%s BEGIN UPDATE data_gen SET n = n + 1 WHERE id = 1; END", name, op, t, when)
+		}
+	}
+	return want, nil
+}
+
+// genTriggersInBase : les déclencheurs de data_gen présents dans la base, par nom.
+func genTriggersInBase(ctx context.Context, db *sql.DB) (map[string]string, error) {
+	have := map[string]string{}
+	rows, err := db.QueryContext(ctx, `SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'gen\_%' ESCAPE '\'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, q string
+		if err := rows.Scan(&name, &q); err != nil {
+			return nil, err
+		}
+		have[name] = q
+	}
+	return have, rows.Err()
+}
+
+// tableColumns renvoie les colonnes d'une table, dans l'ordre.
+func tableColumns(ctx context.Context, db *sql.DB, table string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // DataGeneration renvoie le compteur de modifications des données des constats.

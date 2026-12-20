@@ -150,26 +150,29 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 			return err
 		}
 	}
+	since, err := s.Meta(ctx, MetaHistorySince)
+	if err != nil {
+		return err
+	}
+	h.ts, h.first = now(), since == ""
+	// Chaque constat qui change s'écrit d'un bloc (son événement et sa ligne), par lots : une
+	// analyse qui fait apparaître des milliers de constats (premier envoi d'un secondaire) ne
+	// tient pas le verrou d'écriture d'un seul tenant, et une écriture interrompue reste juste
+	// (un constat déjà écrit ne sera pas compté deux fois, les autres le seront au passage suivant).
+	ops := h.plan()
+	if err := s.batched(ctx, len(ops), func(tx *sql.Tx, i int) error { return h.apply(ctx, tx, ops[i]) }); err != nil {
+		return err
+	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		h.ts = now()
-		var since string
-		_ = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, MetaHistorySince).Scan(&since)
-		h.first = since == ""
-		opened, err := h.closeGone(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if err := h.writeOpen(ctx, tx, opened); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO history_daily(day, open, relevant, urgent, kev, fixable) VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT(day) DO UPDATE SET open=excluded.open, relevant=excluded.relevant, urgent=excluded.urgent, kev=excluded.kev, fixable=excluded.fixable`,
 			h.ts[:10], h.day.open, h.day.relevant, h.day.urgent, h.day.kev, h.day.fixable); err != nil {
 			return err
 		}
-		if h.first {
-			_, err = tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, MetaHistorySince, h.ts)
+		if !h.first {
+			return nil
 		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, MetaHistorySince, h.ts)
 		return err
 	})
 }
@@ -252,31 +255,88 @@ func (h *historyRun) anyGone() bool {
 	return false
 }
 
-// deleteGone retire de la table les constats disparus.
-func (h *historyRun) deleteGone(ctx context.Context, tx *sql.Tx) error {
-	del, err := tx.PrepareContext(ctx, `DELETE FROM history_open WHERE target_id = ? AND vuln_id = ? AND ecosystem = ? AND package = ?`)
-	if err != nil {
-		return err
+// historyOp : ce qui s'écrit pour un constat.
+type historyOp struct {
+	key    historyKey
+	row    *historyRow
+	event  string // événement à inscrire ("" : aucun)
+	to     string // corrigée : version installée maintenant
+	del    bool   // retirer la ligne (constat disparu)
+	upsert bool   // écrire la ligne (constat apparu ou changé)
+}
+
+// plan compare les constats à ceux de l'analyse précédente. Seule la différence est écrite :
+// d'une analyse à l'autre presque rien ne bouge, et réécrire toute la table coûtait plus que
+// tout le reste. À la première analyse, l'état est retenu sans événement.
+//
+// Les constats présents s'écrivent avant les suppressions : pour une cible renommée, la ligne
+// sous le nouveau nom (qui reprend la date d'apparition) existe avant que l'ancienne parte. Une
+// écriture interrompue entre deux lots ne fait donc pas passer le constat pour nouveau.
+func (h *historyRun) plan() []historyOp {
+	gone, opened := h.planGone()
+	var ops []historyOp
+	for k, r := range h.cur {
+		op := historyOp{key: k, row: r}
+		r.opened = opened[k]
+		if r.opened == "" {
+			r.opened = h.ts
+			if !h.first {
+				op.event = EventNew
+			}
+		}
+		prev, had := h.old[k]
+		op.upsert = !had || !prev.sameRow(r)
+		if op.upsert || op.event != "" {
+			ops = append(ops, op)
+		}
 	}
-	defer del.Close()
-	for k := range h.old {
+	return append(ops, gone...)
+}
+
+// planGone : les constats disparus, et la date d'apparition de ceux qui continuent.
+func (h *historyRun) planGone() (ops []historyOp, opened map[historyKey]string) {
+	opened = make(map[historyKey]string, len(h.old))
+	for k, r := range h.old {
 		if _, still := h.cur[k]; still {
+			opened[k] = r.opened
 			continue
 		}
-		if _, err := del.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg); err != nil {
+		op := historyOp{key: k, row: r, del: true}
+		// Même cible sous son nom stable : le constat continue, ce n'est ni une correction
+		// ni une nouvelle faille.
+		if moved, ok := h.renamed(k); ok {
+			if _, seen := opened[moved]; !seen {
+				opened[moved] = r.opened
+			}
+		} else if !h.first {
+			op.event, op.to = h.whyGone(k, r)
+		}
+		ops = append(ops, op)
+	}
+	return ops, opened
+}
+
+// apply écrit un constat : son événement et sa ligne, ensemble.
+func (h *historyRun) apply(ctx context.Context, tx *sql.Tx, op historyOp) error {
+	if op.event != "" {
+		if err := h.event(ctx, tx, op.event, op.row, op.to); err != nil {
 			return err
 		}
 	}
-	return nil
-}
-
-// opens date l'apparition d'un constat et l'inscrit au journal (sauf à la première analyse).
-func (h *historyRun) opens(ctx context.Context, tx *sql.Tx, r *historyRow) error {
-	r.opened = h.ts
-	if h.first {
-		return nil
+	k, r := op.key, op.row
+	switch {
+	case op.del:
+		_, err := tx.ExecContext(ctx, `DELETE FROM history_open WHERE target_id = ? AND vuln_id = ? AND ecosystem = ? AND package = ?`, k.target, k.vuln, k.eco, k.pkg)
+		return err
+	case op.upsert:
+		_, err := tx.ExecContext(ctx, `INSERT INTO history_open(target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(target_id, vuln_id, ecosystem, package) DO UPDATE SET version=excluded.version, target_name=excluded.target_name,
+			project=excluded.project, severity=excluded.severity, priority=excluded.priority, relevance=excluded.relevance, kev=excluded.kev, opened_at=excluded.opened_at`,
+			k.target, k.vuln, k.eco, k.pkg, r.version, r.name, r.project, r.severity, r.priority, r.relevance, r.kev, r.opened)
+		return err
 	}
-	return h.event(ctx, tx, EventNew, r, "")
+	return nil
 }
 
 func (h *historyRun) event(ctx context.Context, tx *sql.Tx, kind string, r *historyRow, to string) error {
@@ -284,34 +344,6 @@ func (h *historyRun) event(ctx context.Context, tx *sql.Tx, kind string, r *hist
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		h.ts, kind, r.target, r.name, r.project, r.vuln, r.eco, r.pkg, r.version, to, r.severity, r.priority, r.relevance, r.kev, r.opened)
 	return err
-}
-
-// closeGone inscrit la disparition des constats qui ne sont plus là, et rend la date
-// d'apparition de ceux qui continuent.
-func (h *historyRun) closeGone(ctx context.Context, tx *sql.Tx) (map[historyKey]string, error) {
-	opened := make(map[historyKey]string, len(h.old))
-	for k, r := range h.old {
-		if _, still := h.cur[k]; still {
-			opened[k] = r.opened
-			continue
-		}
-		// Même cible sous son nom stable : le constat continue, ce n'est ni une correction
-		// ni une nouvelle faille.
-		if moved, ok := h.renamed(k); ok {
-			if _, seen := opened[moved]; !seen {
-				opened[moved] = r.opened
-			}
-			continue
-		}
-		if h.first {
-			continue
-		}
-		kind, to := h.whyGone(k, r)
-		if err := h.event(ctx, tx, kind, r, to); err != nil {
-			return nil, err
-		}
-	}
-	return opened, nil
 }
 
 // renamed : la clé du même constat sous le nom stable de sa cible, s'il est encore là.
@@ -337,38 +369,6 @@ func (h *historyRun) whyGone(k historyKey, r *historyRow) (kind, to string) {
 		return EventWithdrawn, ""
 	}
 	return EventFixed, strings.Join(vs, ", ")
-}
-
-// writeOpen met à jour la table des constats ouverts et inscrit les nouveaux. Seule la
-// différence avec l'analyse précédente est écrite : d'une analyse à l'autre, presque rien
-// ne bouge, et réécrire toute la table coûtait plus que tout le reste.
-func (h *historyRun) writeOpen(ctx context.Context, tx *sql.Tx, opened map[historyKey]string) error {
-	if err := h.deleteGone(ctx, tx); err != nil {
-		return err
-	}
-	up, err := tx.PrepareContext(ctx, `INSERT INTO history_open(target_id, vuln_id, ecosystem, package, version, target_name, project, severity, priority, relevance, kev, opened_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(target_id, vuln_id, ecosystem, package) DO UPDATE SET version=excluded.version, target_name=excluded.target_name,
-			project=excluded.project, severity=excluded.severity, priority=excluded.priority, relevance=excluded.relevance, kev=excluded.kev, opened_at=excluded.opened_at`)
-	if err != nil {
-		return err
-	}
-	defer up.Close()
-	for k, r := range h.cur {
-		r.opened = opened[k]
-		if r.opened == "" {
-			if err := h.opens(ctx, tx, r); err != nil {
-				return err
-			}
-		}
-		if prev, had := h.old[k]; had && prev.sameRow(r) {
-			continue
-		}
-		if _, err := up.ExecContext(ctx, k.target, k.vuln, k.eco, k.pkg, r.version, r.name, r.project, r.severity, r.priority, r.relevance, r.kev, r.opened); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func cmpName(f *Finding) string {

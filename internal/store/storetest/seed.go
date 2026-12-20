@@ -71,7 +71,7 @@ type basePkg struct{ eco, name, version string }
 func (sd *seeder) packages() {
 	base := make([]basePkg, sd.sc.BasePackages)
 	for i := range base {
-		base[i] = basePkg{"Debian:12", fmt.Sprintf("libdeb%03d", i), fmt.Sprintf("1.%d.%d-1", i%7, sd.r.IntN(3))}
+		base[i] = basePkg{ecoDebian12, fmt.Sprintf("libdeb%03d", i), fmt.Sprintf("1.%d.%d-1", i%7, sd.r.IntN(3))}
 	}
 	sd.sources = make([][]store.Pkg, sd.sc.Images)
 	for img := range sd.sources {
@@ -96,14 +96,14 @@ func (sd *seeder) image(base []basePkg) []store.Pkg {
 		if r.IntN(10) == 0 { // image plus ancienne : autre version
 			v = strings.Replace(v, "-1", "-0", 1)
 		}
-		ps = append(ps, store.Pkg{Ecosystem: b.eco, Name: b.name, Version: v, Location: "var/lib/dpkg/status"})
+		ps = append(ps, store.Pkg{Ecosystem: b.eco, Name: b.name, Version: v, Location: dpkgStatus})
 	}
 	for range sd.sc.AppPackages {
 		// Les dépendances npm se recoupent beaucoup d'un projet à l'autre.
 		n := r.IntN(sd.sc.AppPackages * 3)
 		ps = append(ps, store.Pkg{
 			Ecosystem: ecoNpm, Name: fmt.Sprintf("npm-lib-%04d", n), Version: fmt.Sprintf("%d.%d.0", n%5, r.IntN(4)),
-			Location: "app/package-lock.json", DevOnly: r.IntN(5) == 0,
+			Location: npmLock, DevOnly: r.IntN(5) == 0,
 		})
 	}
 	return ps
@@ -204,7 +204,7 @@ func (sd *seeder) nodeTargets(n int, node string) []store.Target {
 		img := t % sd.sc.Images
 		tg := store.Target{
 			ID: fmt.Sprintf("%s/ctr-%03d", node, t), Kind: "container", Name: fmt.Sprintf("app-%03d", t),
-			Image: fmt.Sprintf("registry.local/app-%02d:latest", img), Source: srcID(n, img), State: "running",
+			Image: fmt.Sprintf("registry.local/app-%02d:latest", img), Source: srcID(n, img), State: stateRunning,
 		}
 		if t%4 == 0 {
 			tg.CoolifyName, tg.CoolifyProject, tg.CoolifyGit = fmt.Sprintf("projet-%02d", img), fmt.Sprintf("Projet %d", img%12), "git@github.com:me/app.git"

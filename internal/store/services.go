@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -115,7 +116,14 @@ func (h HostService) Ports() []string {
 
 // ReplaceServices remplace les services d'une cible (hôte). L'exposition est recalculée ici
 // d'après les adresses d'écoute, sans se fier à ce qu'envoie un secondaire.
+//
+// Rien n'est écrit quand les services n'ont pas changé (le cas de presque tous les tours) :
+// services compte dans data_gen, les réécrire faisait recalculer tous les constats au dashboard.
 func (s *Store) ReplaceServices(ctx context.Context, targetID string, svcs []report.Service) error {
+	same, err := s.sameServices(ctx, targetID, svcs)
+	if err != nil || same {
+		return err
+	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE target_id = ? OR target_id NOT IN (SELECT id FROM targets)`, targetID); err != nil {
 			return err
@@ -134,6 +142,41 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 		}
 		return nil
 	})
+}
+
+// sameServices dit si la cible a déjà exactement ces services, et aucun service orphelin
+// (cible oubliée) n'attend d'être retiré.
+func (s *Store) sameServices(ctx context.Context, targetID string, svcs []report.Service) (bool, error) {
+	if orphan, err := exists(ctx, s.db, `SELECT 1 FROM services WHERE target_id NOT IN (SELECT id FROM targets) LIMIT 1`); err != nil || orphan {
+		return false, err
+	}
+	want := map[[3]string]string{} // clé primaire (sans la cible) → colonnes écrites ; le premier l'emporte, comme ON CONFLICT DO NOTHING
+	for _, v := range svcs {
+		k := [3]string{v.Name, v.Package, v.Version}
+		if _, dup := want[k]; !dup && services.Valid(v) {
+			want[k] = serviceSig(v.Source, v.Ecosystem, v.State, strings.Join(v.Listen, ","), services.Public(v.Listen), v.Vendor, strings.Join(v.Binaries, " "))
+		}
+	}
+	n := 0
+	same := true
+	err := s.each(ctx, `SELECT name, package, version, source, ecosystem, state, listen, public, vendor, binaries FROM services WHERE target_id = ?`, func(rows *sql.Rows) error {
+		var k [3]string
+		var source, eco, state, listen, binaries string
+		var public, vendor bool
+		if err := rows.Scan(&k[0], &k[1], &k[2], &source, &eco, &state, &listen, &public, &vendor, &binaries); err != nil {
+			return err
+		}
+		n++
+		if sig, ok := want[k]; !ok || sig != serviceSig(source, eco, state, listen, public, vendor, binaries) {
+			same = false
+		}
+		return nil
+	}, targetID)
+	return same && n == len(want), err
+}
+
+func serviceSig(source, eco, state, listen string, public, vendor bool, binaries string) string {
+	return strings.Join([]string{source, eco, state, listen, strconv.FormatBool(public), strconv.FormatBool(vendor), binaries}, "\x1f")
 }
 
 // EOLCycle est une branche d'un produit et sa fin de support.

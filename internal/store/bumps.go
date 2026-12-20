@@ -131,7 +131,7 @@ func (s *Store) Bumps(ctx context.Context, withIgnored bool) ([]Bump, error) {
 
 // SetBumpIgnored écarte (ou rétablit) une mise à jour.
 func (s *Store) SetBumpIgnored(ctx context.Context, id string, ignored bool) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE bumps SET ignored=? WHERE id=?`, ignored, id)
+	res, err := s.exec(ctx, `UPDATE bumps SET ignored=? WHERE id=?`, ignored, id)
 	if err != nil {
 		return err
 	}

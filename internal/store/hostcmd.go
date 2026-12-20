@@ -60,6 +60,6 @@ func hostCommandFor(cmds map[string]string, keys ...string) string {
 // une table des constats (un réglage, par exemple) : le compteur data_gen avance et le cache
 // de lecture est invalidé. Sans compteur (base pas encore migrée), il n'y a pas de cache à vider.
 func (s *Store) TouchData(ctx context.Context) {
-	_, _ = s.db.ExecContext(ctx, `UPDATE data_gen SET n = n + 1 WHERE id = 1`)
+	_, _ = s.exec(ctx, `UPDATE data_gen SET n = n + 1 WHERE id = 1`)
 	s.InvalidateReadCache()
 }

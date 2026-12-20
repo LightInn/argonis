@@ -33,7 +33,7 @@ func TestHistoryPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, body, _ := get(t, h, "GET", "/historique", nil)
-	for _, want := range []string{"GHSA-aaaa-bbbb-cccc", "4.17.15", `→ <span class="fix">4.17.21</span>`, "corrigée", "Aujourd&#39;hui", "traitées aujourd'hui", `class="meta-frieze"`, "&#34;kind&#34;:&#34;frieze&#34;", "Mon &lt;blog&gt;"} {
+	for _, want := range []string{"GHSA-aaaa-bbbb-cccc", "4.17.15", `→ <span class="fix">4.17.21</span>`, "corrigée", "Aujourd&#39;hui", "en 7 jours", `class="meta-frieze"`, "&#34;kind&#34;:&#34;frieze&#34;", "Mon &lt;blog&gt;"} {
 		if code != 200 || !strings.Contains(body, want) {
 			t.Errorf("%q absent (%d)", want, code)
 		}

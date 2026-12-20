@@ -4,35 +4,17 @@
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Historique</span></p>
   {{if .Stats.Since.IsZero}}<h1>Le suivi commence bientôt</h1>
-  <p class="hero-sub">Rien à montrer pour l'instant.</p>
-  {{else}}<h1>{{count $w.Resolved "faille traitée" "failles traitées"}} <span class="quiet">en 7 jours</span></h1>
-  <p class="hero-sub">{{count $w.New "nouvelle" "nouvelles"}} dans le même temps :
-    {{if gt $net 0}}<b class="ok-text">{{$net}} de moins</b>{{else if lt $net 0}}<b class="err-text">{{sub 0 $net}} de plus</b>{{else}}autant qu'avant{{end}}.
-    Suivi depuis le {{date .Stats.Since}} ; seules les failles pertinentes comptent.</p>{{end}}
+  <p class="hero-sub">Argonis retiendra les failles présentes à la prochaine analyse complète, puis notera celles qui partent et celles qui arrivent.</p>
+  {{else}}<h1>{{if gt $net 0}}<em class="ok">{{$net}}</em> {{plural $net "faille de moins" "failles de moins"}}{{else if lt $net 0}}<em>{{sub 0 $net}}</em> {{plural (sub 0 $net) "faille de plus" "failles de plus"}}{{else}}Autant de failles qu'avant{{end}} <span class="quiet">en 7 jours</span></h1>
+  <p class="hero-sub">{{count $w.Resolved "traitée" "traitées"}}, {{count $w.New "nouvelle" "nouvelles"}} ; {{.Stats.Open}} à traiter ce soir.</p>{{end}}
 </header>
 
-{{if .Stats.Since.IsZero}}
-<p class="empty">Le suivi commence à la prochaine analyse complète : Argonis retiendra alors les failles présentes, puis notera à chaque analyse celles qui disparaissent et celles qui arrivent.</p>
-{{else}}
-<div class="board">
-  <section class="card span-8 frieze deco" aria-labelledby="fr-t">
-    <header class="card-head"><h2 id="fr-t">Les 30 derniers jours</h2><span class="cap">cliquez un jour</span></header>
-    <canvas class="meta-frieze" data-meta="{{.Frieze}}" role="img" aria-label="Les 30 derniers jours : failles traitées vers le haut, nouvelles vers le bas. Cliquez un jour pour son journal."></canvas>
-    <p class="legend"><i class="sw sw-res"></i>traitées <i class="sw s4"></i><i class="sw s3"></i><i class="sw s2"></i>nouvelles, à la couleur de la plus grave</p>
-  </section>
-  <section class="card span-4" aria-labelledby="hl-t">
-    <header class="card-head"><h2 id="hl-t">À traiter chaque soir</h2></header>
-    <canvas data-meta="{{.Line}}" role="img" aria-label="Failles pertinentes ouvertes en fin de journée ; {{.Stats.Open}} aujourd'hui."></canvas>
-    <p class="foot-note">{{if .Stats.OpenedThisWeek}}{{count .Stats.OpenedThisWeek "apparue cette semaine est encore ouverte" "apparues cette semaine sont encore ouvertes"}}. {{end}}Sur 30 jours : {{count .Stats.Month.Resolved "traitée" "traitées"}}, dont {{.Stats.Month.Fixed}} par une mise à jour et {{.Stats.Month.Gone}} avec la cible retirée ; {{count .Stats.Month.New "nouvelle" "nouvelles"}}.</p>
-  </section>
-</div>
-
-<div class="kpis history-kpis">
-  <a class="kpi{{if .Stats.Urgent}} hot{{end}}" href="/failles"><b>{{.Stats.Open}}</b><span>à traiter{{if .Stats.Urgent}}, dont {{.Stats.Urgent}} {{plural .Stats.Urgent "urgente" "urgentes"}}{{end}}</span></a>
-  <a class="kpi done" href="{{.With "day" (today)}}"><b>{{.Stats.Today.Resolved}}</b><span>traitées aujourd'hui</span></a>
-  <a class="kpi" href="{{.With "day" (today)}}"><b>{{.Stats.Today.New}}</b><span>nouvelles aujourd'hui</span></a>
-  <div class="kpi"><b>{{days .Stats.MedianFixAge}}</b><span>délai médian de correction{{if .Stats.ResolvedAllTime}}, sur {{.Stats.ResolvedAllTime}}{{end}}</span></div>
-</div>
+{{if not .Stats.Since.IsZero}}
+<section class="card frieze deco" aria-labelledby="fr-t">
+  <header class="card-head"><h2 id="fr-t">30 jours</h2><span class="cap">un jour : son journal</span></header>
+  <canvas class="meta-frieze" data-meta="{{.Frieze}}" role="img" aria-label="Les 30 derniers jours : failles traitées vers le haut, nouvelles vers le bas. Cliquez un jour pour son journal."></canvas>
+  <p class="legend"><i class="sw sw-res"></i>traitées <i class="sw s4"></i><i class="sw s3"></i><i class="sw s2"></i>nouvelles, à la couleur de la plus grave</p>
+</section>
 {{end}}
 
 <section id="journal">
@@ -53,18 +35,15 @@
 </div>
 {{if .Groups}}
 <div class="card flush"><table class="history">
-  <thead><tr><th>Heure</th><th>Évènement</th><th>Faille</th><th>Paquet</th><th>Cible</th><th>Ouverte</th></tr></thead>
   {{range .Groups}}<tbody>
-  <tr class="day-row"><th colspan="6">{{dayLabel .Day}}{{if or .Fixed .New}}<span>{{if .Fixed}}{{count .Fixed "traitée" "traitées"}}{{end}}{{if and .Fixed .New}} · {{end}}{{if .New}}{{count .New "nouvelle" "nouvelles"}}{{end}}</span>{{end}}</th></tr>
+  <tr class="day-row"><th colspan="4">{{dayLabel .Day}}{{if or .Fixed .New}}<span>{{if .Fixed}}{{count .Fixed "traitée" "traitées"}}{{end}}{{if and .Fixed .New}} · {{end}}{{if .New}}{{count .New "nouvelle" "nouvelles"}}{{end}}</span>{{end}}</th></tr>
   {{range .Events}}<tr>
     <td class="mono muted when">{{(.At.Local).Format "15:04"}}</td>
-    <td><span class="ev ev-{{.Kind}}">{{if eq .Kind "triage"}}{{statusLabel .Status}}{{else}}{{.Label}}{{end}}</span></td>
-    <td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>
-      <div class="tags">{{if .Severity}}<span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}}<span class="tag tag-kev">exploitée</span>{{end}}</div>
+    <td class="ev-cell"><span class="ev ev-{{.Kind}}">{{if eq .Kind "triage"}}{{statusLabel .Status}}{{else}}{{.Label}}{{end}}</span></td>
+    <td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{if .Severity}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}} <span class="tag tag-kev">exploitée</span>{{end}}
+      {{if .Package}}<div class="mono small muted"><code>{{.Package}}</code> {{.Version}}{{if .ToVersion}} → <span class="fix">{{.ToVersion}}</span>{{end}}{{if .Resolves}}{{if .Open}} · ouverte {{days .Open}}{{end}}{{end}}</div>{{end}}
       {{if .Note}}<div class="muted small note">{{.Note}}</div>{{end}}</td>
-    <td>{{if .Package}}<code>{{.Package}}</code><div class="mono small muted">{{.Version}}{{if .ToVersion}} → <span class="fix">{{.ToVersion}}</span>{{end}}</div>{{end}}</td>
-    <td><a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a>{{if .Project}}<div class="muted small">{{.Project}}</div>{{end}}</td>
-    <td class="mono small muted">{{if .Resolves}}{{if .Open}}{{days .Open}}{{end}}{{end}}</td>
+    <td class="ev-where"><a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a>{{if .Project}}<div class="muted small">{{.Project}}</div>{{end}}</td>
   </tr>{{end}}
   </tbody>{{end}}
 </table></div>

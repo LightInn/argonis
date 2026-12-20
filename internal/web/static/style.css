@@ -105,6 +105,7 @@ main { position: relative; z-index: 1; max-width: 1360px; margin: 0 auto; paddin
 .hero h1 { margin: 56px 0 0; font-size: 56px; line-height: 1.02; letter-spacing: -.034em; font-weight: 600; max-width: 18ch; text-wrap: balance; }
 .hero h1.mono { font: 500 52px/1.05 var(--mono); letter-spacing: -.03em; max-width: none; overflow-wrap: anywhere; }
 .hero h1 em { font-style: normal; color: var(--crit); }
+.hero h1 em.ok { color: var(--basse); }
 .hero h1 .quiet { color: var(--t2); font-weight: 500; }
 .hero-sub { margin: 10px 0 0; font-size: 15px; line-height: 23px; color: var(--t2); max-width: 70ch; }
 .hero-sub b { color: var(--tx); }
@@ -461,7 +462,8 @@ tbody tr.day-row:hover th { background: var(--s1); }
 .ev-gone::before { background: var(--rang); box-shadow: none; }
 .ev-new::before { background: var(--haute); box-shadow: none; }
 .ev-triage { color: var(--t2); }
-@media (max-width: 760px) { .switch { margin-left: 0; } table.history th:nth-child(6), table.history td:nth-child(6) { display: none; } }
+table.history td.ev-cell { width: 130px; }
+@media (max-width: 760px) { .switch { margin-left: 0; } table.history td.when { display: none; } table.history td.ev-cell { width: auto; } table.history .ev { white-space: normal; } table.history td.ev-where { max-width: 30vw; overflow-wrap: anywhere; } }
 
 /* ---- Intrusions */
 .machine { padding: 22px 24px; margin: 0 0 16px; }

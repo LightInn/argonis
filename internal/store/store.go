@@ -182,7 +182,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
-	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+intelSchema+triageSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+servicesSchema+distroSchema+fleetSchema+genSchema()); err != nil {
+	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+intelSchema+triageSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+servicesSchema+distroSchema+fleetSchema+cpeSchema+genSchema()); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
 	}
 	if err := seedGen(ctx, db); err != nil {
@@ -815,7 +815,7 @@ func (s *Store) PruneSources(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.each(ctx, `SELECT id FROM vulns WHERE id NOT IN (SELECT vuln_id FROM package_vulns)`, func(rows *sql.Rows) error {
+	if err := s.each(ctx, `SELECT id FROM vulns WHERE id NOT IN (SELECT vuln_id FROM package_vulns) AND id NOT IN (SELECT cve FROM cpe_ranges)`, func(rows *sql.Rows) error {
 		var id string
 		err := rows.Scan(&id)
 		vulnIDs = append(vulnIDs, id)
@@ -824,7 +824,7 @@ func (s *Store) PruneSources(ctx context.Context) error {
 		return err
 	}
 	return s.batched(ctx, len(vulnIDs), func(tx *sql.Tx, i int) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM vulns WHERE id=? AND id NOT IN (SELECT vuln_id FROM package_vulns)`, vulnIDs[i])
+		_, err := tx.ExecContext(ctx, `DELETE FROM vulns WHERE id=? AND id NOT IN (SELECT vuln_id FROM package_vulns) AND id NOT IN (SELECT cve FROM cpe_ranges)`, vulnIDs[i])
 		return err
 	})
 }

@@ -353,6 +353,15 @@ func serviceOf(svcs map[string][]HostService, f *Finding) *HostService {
 		return nil
 	}
 	hs := svcs[f.TargetID]
+	if f.Ecosystem == EcoNVD {
+		k := PkgKey{f.Ecosystem, f.Package, f.Version}
+		for i := range hs {
+			if hs[i].ByCPE() && cpeKey(&hs[i]) == k {
+				return &hs[i]
+			}
+		}
+		return nil
+	}
 	for i := range hs {
 		// Sans la liste des binaires de la source (secondaire plus ancien), la commande du geste
 		// ne corrigerait pas forcément la faille : elle reste au geste de l'hôte.
@@ -388,7 +397,7 @@ func pkgTarget(ft, public *FindingTarget, exposed map[string]bool, pkg string) *
 // paquets d'un service quittent le geste de l'hôte).
 func actionKeyOf(sn *snapshot, f *Finding) (string, *HostService) {
 	ak := actionKey(f)
-	if h := serviceOf(sn.services, f); h != nil && strings.HasPrefix(ak, ActHost+"|") {
+	if h := serviceOf(sn.services, f); h != nil && (strings.HasPrefix(ak, ActHost+"|") || f.Ecosystem == EcoNVD) {
 		return serviceKey(h), h
 	}
 	return ak, nil

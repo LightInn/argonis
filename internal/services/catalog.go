@@ -53,12 +53,17 @@ type Product struct {
 	BranchInPackage bool
 	// MajorOnly : la branche est le premier nombre de la version (PostgreSQL 10 et suivants).
 	MajorOnly bool
+	// CPE : « éditeur:produit » au NIST (NVD), pour les serveurs qu'OSV ne connaît pas (dépôt de
+	// l'éditeur, installation à la main). Vide : pas de rapprochement par CPE (OpenSSH : ses
+	// versions « 9.2p1 » ne se comparent pas sûrement aux plages du NIST).
+	CPE []string
 }
 
 // Catalog : les services reconnus, du plus courant au moins courant.
 var Catalog = []Product{
 	{
 		ID: idPostgreSQL, Label: "PostgreSQL", Category: CatDB, EOL: idPostgreSQL, MajorOnly: true, BranchInPackage: true,
+		CPE: []string{"postgresql:postgresql"},
 		// Debian/Ubuntu : postgresql-15 ; RPM : postgresql-server, postgresql16-server (PGDG) ;
 		// Alpine : postgresql16 ; Arch : postgresql. Le paquet « postgresql » de Debian est un
 		// métapaquet de postgresql-common : il ne compte que s'il n'y a rien de plus précis.
@@ -68,6 +73,7 @@ var Catalog = []Product{
 	},
 	{
 		ID: "mariadb", Label: "MariaDB", Category: CatDB, EOL: "mariadb",
+		CPE:        []string{"mariadb:mariadb"},
 		Packages:   regexp.MustCompile(`(?i)^mariadb-server(-core)?(-\d[\d.]*)?$`),
 		Exes:       []string{"mariadbd", "mysqld"},
 		Vendor:     []string{"+maria~", "maria~"},
@@ -75,6 +81,7 @@ var Catalog = []Product{
 	},
 	{
 		ID: "mysql", Label: "MySQL", Category: CatDB, EOL: "mysql",
+		CPE:        []string{"oracle:mysql", "oracle:mysql_server"},
 		Packages:   regexp.MustCompile(`^(mysql-server(-core)?(-\d[\d.]*)?|mysql-community-server(-core)?)$`),
 		Exes:       []string{"mysqld"},
 		Vendor:     []string{"debian1", "ubuntu2"}, // dépôt MySQL : « 8.0.36-1debian12 »
@@ -82,38 +89,45 @@ var Catalog = []Product{
 	},
 	{
 		ID: "mongodb", Label: "MongoDB", Category: CatDB, EOL: "mongodb", AlwaysVendor: true, NoCommand: true,
+		CPE:      []string{"mongodb:mongodb"},
 		Packages: regexp.MustCompile(`^(mongodb-org-server|mongodb-enterprise-server|mongodb-server|mongodb)$`),
 		Exes:     []string{"mongod"},
 	},
 	{
 		ID: "redis", Label: "Redis", Category: CatCache, EOL: "redis",
+		CPE:      []string{"redis:redis"},
 		Packages: regexp.MustCompile(`^(redis-server|redis\d*)$`),
 		Exes:     []string{"redis-server"},
 		Vendor:   []string{"rl1~"}, // dépôt packages.redis.io : « 6:7.2.4-1rl1~jammy1 »
 	},
 	{
 		ID: "valkey", Label: "Valkey", Category: CatCache, EOL: "valkey",
+		CPE:      []string{"lfprojects:valkey"},
 		Packages: regexp.MustCompile(`^(valkey-server|valkey)$`),
 		Exes:     []string{"valkey-server"},
 	},
 	{
 		ID: "memcached", Label: "Memcached", Category: CatCache,
+		CPE:      []string{"memcached:memcached"},
 		Packages: regexp.MustCompile(`^memcached$`),
 		Exes:     []string{"memcached"},
 	},
 	{
 		ID: idNginx, Label: idNginx, Category: CatWeb, EOL: idNginx,
+		CPE:      []string{"f5:nginx", "nginx:nginx"},
 		Packages: regexp.MustCompile(`^(nginx|nginx-(core|full|light|extras))$`),
 		Exes:     []string{idNginx},
 		Vendor:   []string{"~bookworm", "~bullseye", "~trixie", "~jammy", "~noble", "~focal", ".ngx"},
 	},
 	{
 		ID: "apache", Label: "Apache httpd", Category: CatWeb, EOL: "apache-http-server",
+		CPE:      []string{"apache:http_server"},
 		Packages: regexp.MustCompile(`^(apache2|httpd|apache)$`),
 		Exes:     []string{"apache2", "httpd"},
 	},
 	{
 		ID: idHAProxy, Label: "HAProxy", Category: CatProxy, EOL: idHAProxy,
+		CPE:      []string{"haproxy:haproxy"},
 		Packages: regexp.MustCompile(`^haproxy\d*$`),
 		Exes:     []string{idHAProxy},
 	},

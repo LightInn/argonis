@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,6 +23,53 @@ type NVD struct {
 	URL  string
 	Key  string // clé d'API facultative : 50 requêtes par 30 s au lieu de 5
 	UA   string
+
+	// Rythme du NIST, partagé par toutes les lectures de ce client (scores et produits) :
+	// au plus 5 requêtes (50 avec une clé) par fenêtre de 30 s.
+	mu     sync.Mutex
+	sent   []time.Time
+	window time.Duration // 0 : 30 s
+}
+
+// Limit : le nombre de requêtes permises par fenêtre de 30 s.
+func (n *NVD) Limit() int {
+	if n.Key != "" {
+		return 50
+	}
+	return 5
+}
+
+// wait attend qu'une requête de plus tienne dans la fenêtre, puis la compte.
+func (n *NVD) wait(ctx context.Context) error {
+	window := n.window
+	if window == 0 {
+		window = 30 * time.Second
+	}
+	for {
+		n.mu.Lock()
+		now := time.Now()
+		kept := n.sent[:0]
+		for _, t := range n.sent {
+			if now.Sub(t) < window {
+				kept = append(kept, t)
+			}
+		}
+		n.sent = kept
+		if len(n.sent) < n.Limit() {
+			n.sent = append(n.sent, now)
+			n.mu.Unlock()
+			return nil
+		}
+		delay := window - now.Sub(n.sent[0])
+		n.mu.Unlock()
+		t := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
 }
 
 // NewNVD renvoie un client NVD ; une adresse vide prend celle par défaut.
@@ -53,6 +101,9 @@ type CVSS struct {
 
 // Score renvoie le score CVSS le plus récent (v4, v3.1, v3.0, puis v2) d'une CVE.
 func (n *NVD) Score(ctx context.Context, cve string) (CVSS, error) {
+	if err := n.wait(ctx); err != nil {
+		return CVSS{}, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.URL+"?cveId="+url.QueryEscape(cve), http.NoBody)
 	if err != nil {
 		return CVSS{}, err

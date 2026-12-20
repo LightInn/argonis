@@ -51,6 +51,7 @@ type Collector struct {
 	NVD      NVDAPI        // nil : pas de score du NIST pour les avis qui n'en ont pas
 	EOL      EOLAPI        // nil : pas de fins de support des services de l'hôte
 	Distro   DistroAPI     // nil : pas de suivi de sécurité de Debian
+	CPE      CPEAPI        // nil : pas de failles par CPE pour les serveurs hors distribution
 	Feeds    FeedAPI       // flux de veille (pré-annonces)
 	FeedURLs []string
 	KEV      bool // source KEV activée
@@ -331,6 +332,7 @@ func (c *Collector) afterMatch(ctx context.Context) (context.Context, []string) 
 	// Suivi de Debian : lu après les alertes, lui aussi (17 Mo à télécharger). Ses décisions
 	// rangent les failles à partir du tour suivant.
 	warnings = append(warnings, c.refreshDistro(ctx)...)
+	warnings = append(warnings, c.refreshCPE(ctx)...)
 	return pctx, warnings
 }
 

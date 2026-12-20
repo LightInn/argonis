@@ -168,7 +168,10 @@ JOIN packages p ON p.ecosystem = pv.ecosystem AND p.name = pv.name AND p.version
 JOIN targets t ON t.source = p.source AND t.present = 1
 LEFT JOIN epss e ON e.cve = vc.cve
 WHERE e.cve IS NULL OR e.fetched_at < ?
-ORDER BY vc.cve`, cutoff)
+UNION
+SELECT DISTINCT r.cve FROM cpe_ranges r LEFT JOIN epss e ON e.cve = r.cve
+WHERE e.cve IS NULL OR e.fetched_at < ?
+ORDER BY 1`, cutoff, cutoff)
 	if err != nil {
 		return nil, err
 	}

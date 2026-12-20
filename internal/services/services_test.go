@@ -223,7 +223,7 @@ func TestPublicAddr(t *testing.T) {
 // Ce qu'envoie un secondaire passe la même vérification qu'une détection locale.
 func TestValid(t *testing.T) {
 	ok := report.Service{Name: "nginx", Version: "1.22.1", Package: "nginx", Source: "nginx", Ecosystem: "Debian:12", Listen: []string{"0.0.0.0:443", "[::]:443"}, Binaries: []string{"nginx", "nginx-common"}}
-	if !Valid(ok) || !Valid(report.Service{Name: "mongodb", State: "running"}) {
+	if !Valid(ok) || !Valid(report.Service{Name: "mongodb", State: "running"}) || !Valid(report.Service{Name: "redis", Version: "7.2.4"}) {
 		t.Fatal("service valide rejeté")
 	}
 	for name, mut := range map[string]func(*report.Service){
@@ -238,6 +238,9 @@ func TestValid(t *testing.T) {
 		"écoute":              func(s *report.Service) { s.Listen = []string{"nulle-part:80"} },
 		"port":                func(s *report.Service) { s.Listen = []string{"0.0.0.0:99999"} },
 		"sans paquet, source": func(s *report.Service) { s.Package = "" },
+		"sans paquet, binaires": func(s *report.Service) {
+			s.Package, s.Source, s.Ecosystem = "", "", ""
+		},
 	} {
 		s := ok
 		s.Binaries = slices.Clone(ok.Binaries)

@@ -47,10 +47,11 @@ func Valid(s report.Service) bool {
 }
 
 // validPackage : paquet du serveur reconnu par le catalogue, source et écosystème sans
-// caractère étranger. Un serveur sans paquet (installé à la main) n'a rien d'autre.
+// caractère étranger. Un serveur sans paquet (installé à la main) n'a ni source ni binaires ;
+// sa version, lue sur le binaire, est vérifiée comme les autres.
 func validPackage(prod Product, s report.Service) bool {
 	if s.Package == "" {
-		return s.Source == "" && s.Version == "" && len(s.Binaries) == 0
+		return s.Source == "" && s.Ecosystem == "" && len(s.Binaries) == 0
 	}
 	return prod.Packages.MatchString(s.Package) && ValidName(s.Source) && ecoName.MatchString(s.Ecosystem)
 }

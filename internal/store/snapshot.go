@@ -35,7 +35,7 @@ import (
 // genTables sont les tables lues par l'instantané. packages n'y est pas : il n'est écrit
 // que par ReplacePackages, qui fait avancer data_gen lui-même dans la même transaction (et
 // PruneSources ne supprime que des paquets orphelins, invisibles des cibles).
-var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status", "fleet_rules"}
+var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status", "fleet_rules", "cpe_ranges"}
 
 func genSchema() string {
 	return `CREATE TABLE IF NOT EXISTS data_gen (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
@@ -300,6 +300,7 @@ type snapInputs struct {
 	exposed   map[string]map[string]bool      // cible → paquets des services qui écoutent en public
 	listening map[string]map[string]bool      // cible → paquets des services qui écoutent (toute adresse)
 	distro    map[distroKey]distroNote        // décisions des distributions sur les failles non corrigées
+	cpe       map[string][]cpeHit             // cible → services rapprochés par CPE et touchés (services_cpe.go)
 }
 
 func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
@@ -339,6 +340,11 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	if in.distro, err = s.loadDistroStatus(ctx); err != nil {
 		return nil, err
 	}
+	ranges, err := s.loadCPERanges(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in.addCPE(ranges)
 	return in, nil
 }
 
@@ -546,7 +552,7 @@ func (s *Store) addNVDDescriptions(ctx context.Context, vulns map[string]*vulnRo
 func (s *Store) vulnSheets(ctx context.Context) (map[string]*vulnRow, error) {
 	vulns := map[string]*vulnRow{}
 	err := s.each(ctx, `SELECT id, summary, severity, score, cves, substr(details, 1, 4000), published, av, imports, minor
-FROM vulns WHERE id IN (SELECT vuln_id FROM package_vulns)`, func(r *sql.Rows) error {
+FROM vulns WHERE id IN (SELECT vuln_id FROM package_vulns UNION SELECT cve FROM cpe_ranges)`, func(r *sql.Rows) error {
 		v := &vulnRow{}
 		var cves, av, imports, minor, published string
 		if err := r.Scan(&v.id, &v.summary, &v.severity, &v.score, &cves, &v.details, &published, &av, &imports, &minor); err != nil {
@@ -638,11 +644,11 @@ func (in *snapInputs) assemble(now time.Time) []Finding {
 // assessKey : le verdict de pertinence ne dépend que du paquet dans sa source, de la faille
 // et de quelques traits de la cible : les répliques d'une même image le partagent.
 type assessKey struct {
-	pkg                       *pkgAgg
-	vuln                      *vulnRow
-	container, third, exposed bool
-	stopped, notBooted        bool
-	listening                 bool // ce paquet fournit un service de l'hôte qui écoute
+	pkgTraits
+
+	pkg            *pkgAgg
+	vuln           *vulnRow
+	third, exposed bool
 }
 
 type assembly struct {
@@ -711,27 +717,45 @@ func (as *assembly) target(t *targetRow) {
 		Folder: t.Folder, Labels: t.Labels,
 	}
 	ftPublic := publicTarget(ft, as.in.exposed[t.ID])
+	from := len(as.all)
 	for k, a := range as.in.bySource[t.Source] {
 		pft := pkgTarget(ft, ftPublic, as.in.exposed[t.ID], k.Name)
+		tr := pkgTraits{
+			container: t.Kind == KindContainer, stopped: stopped, listening: listening[k.Name],
+			notBooted: kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version),
+		}
 		for _, pv := range as.in.pvs[k] {
-			v := as.in.vulns[pv.vuln]
-			if v == nil {
-				continue
-			}
-			f := Finding{
-				FindingTarget: pft, FindingVuln: v.findingVuln(), FindingPackage: a.findingPackage(k),
-				Fixed: pv.fixed, FirstSeen: pv.firstSeen, Status: StatusOpen,
-			}
-			if tr, ok := tTriage[v.id]; ok {
-				f.Status, f.Note, f.Until = tr.status, tr.note, tr.until
-			}
-			f.Priority = priority(f.Score, f.Severity, f.KEV, f.EPSS, f.Exposed, f.Criticality)
-			ak := assessKey{a, v, t.Kind == KindContainer, f.Origin == OriginUsed, f.Exposed, stopped, kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version), listening[k.Name]}
-			res := as.assess(ak, k, &f)
-			f.Relevance, f.Reasons = res.Level, res.Reasons
-			as.all = append(as.all, f)
+			as.add(pft, a, k, pv, tTriage, tr)
 		}
 	}
+	as.cpeFindings(t.ID, ft, ftPublic, from, tTriage)
+}
+
+// pkgTraits : ce qui, du paquet dans sa cible, compte pour la pertinence.
+type pkgTraits struct {
+	container, stopped, notBooted bool
+	listening                     bool // ce paquet fournit un service de l'hôte qui écoute
+	cpe                           bool // serveur rapproché par CPE (services_cpe.go)
+}
+
+// add ajoute le constat d'une faille d'un paquet.
+func (as *assembly) add(pft *FindingTarget, a *pkgAgg, k PkgKey, pv pvRow, tTriage map[string]triageRow, tr pkgTraits) {
+	v := as.in.vulns[pv.vuln]
+	if v == nil {
+		return
+	}
+	f := Finding{
+		FindingTarget: pft, FindingVuln: v.findingVuln(), FindingPackage: a.findingPackage(k),
+		Fixed: pv.fixed, FirstSeen: pv.firstSeen, Status: StatusOpen,
+	}
+	if t, ok := tTriage[v.id]; ok {
+		f.Status, f.Note, f.Until = t.status, t.note, t.until
+	}
+	f.Priority = priority(f.Score, f.Severity, f.KEV, f.EPSS, f.Exposed, f.Criticality)
+	ak := assessKey{pkg: a, vuln: v, third: f.Origin == OriginUsed, exposed: f.Exposed, pkgTraits: tr}
+	res := as.assess(ak, k, &f)
+	f.Relevance, f.Reasons = res.Level, res.Reasons
+	as.all = append(as.all, f)
 }
 
 // assess calcule la pertinence, une fois par clé.
@@ -745,7 +769,7 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 		Distro:        relevance.Distro{Status: dn.status, Note: dn.note},
 		OtherPlatform: v.otherPlatform, Disputed: v.disputed, Fixed: f.Fixed,
 		Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
-		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
+		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ByCPE: ak.cpe, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
 		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features,
 		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked, Binaries: a.binaries()},
 		Now:   as.now,

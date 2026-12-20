@@ -120,7 +120,9 @@ func applyConfig(c *collector.Collector, cfg config.Config, st *store.Store) err
 	c.IntrusionLocal = os.Getenv("KUBERNETES_SERVICE_HOST") == ""
 	c.KEV, c.EPSS = cfg.KEVURL != sourceOff, cfg.EPSSURL != sourceOff
 	c.Intel = intelClient(cfg)
-	c.NVD = nvdClient(cfg)
+	if n := nvdClient(cfg); n != nil {
+		c.NVD, c.CPE = n, n // un seul client : scores et produits partagent le rythme du NIST
+	}
 	c.EOL = eolClient(cfg)
 	c.Distro = debianClient(cfg)
 	c.FeedURLs = strings.Fields(cfg.Feeds)
@@ -154,7 +156,7 @@ func intelClient(cfg config.Config) collector.IntelAPI {
 }
 
 // nvdClient renvoie le client du NIST, ou nil quand il est désactivé.
-func nvdClient(cfg config.Config) collector.NVDAPI {
+func nvdClient(cfg config.Config) *intel.NVD {
 	if cfg.NVDURL == sourceOff {
 		return nil
 	}

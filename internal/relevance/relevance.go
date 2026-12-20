@@ -125,7 +125,10 @@ type Input struct {
 	Listening     bool
 	// Distro : décision de la distribution sur cette faille non corrigée (suivi de sécurité
 	// de Debian), vide si elle n'en a pas pris.
-	Distro    Distro
+	Distro Distro
+	// ByCPE : la faille vise un serveur installé hors des paquets de la distribution (dépôt de
+	// l'éditeur, installation à la main), rapproché par sa version dans les plages du NIST.
+	ByCPE     bool
 	KEV       bool
 	EPSS      float64
 	EPSSKnown bool
@@ -422,6 +425,9 @@ func (as *assessment) keepReasons(in Input, os bool) []Reason {
 	positive := as.positive
 	if in.Exposed {
 		positive = append(positive, Reason{"exposed", "La cible est joignable de l'extérieur.", Detected})
+	}
+	if in.ByCPE {
+		positive = append(positive, Reason{"server_version", "Version du serveur (" + in.Version + ") dans les versions touchées selon le NIST.", Detected})
 	}
 	if in.EPSSKnown && in.EPSS >= 0.1 {
 		positive = append(positive, Reason{"epss_high", fmt.Sprintf("Exploitation probable (EPSS %s).", pct(in.EPSS)), Detected})

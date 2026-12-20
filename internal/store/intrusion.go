@@ -489,6 +489,13 @@ func (st *stateCheck) removed(ctx context.Context) error {
 	return nil
 }
 
+// IntrusionRunSeen dit si la machine a déjà un passage enregistré (ce n'est pas sa mise en route).
+func (s *Store) IntrusionRunSeen(ctx context.Context, node string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM intrusion_runs WHERE node=?`, node).Scan(&n)
+	return n > 0, err
+}
+
 // SaveIntrusionRun garde le dernier passage de la machine.
 func (s *Store) SaveIntrusionRun(ctx context.Context, r IntrusionRun) error {
 	un, _ := json.Marshal(nonNilMap(r.Unreadable))

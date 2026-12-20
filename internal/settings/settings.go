@@ -168,7 +168,7 @@ var Fields = []Field{
 	},
 	{
 		Key: "intrusion.alert_min", Group: GroupAlerts, Label: "Contrôle d'intrusion : seuil d'alerte", Kind: Select, Options: []string{"critique", "haute", "moyenne"},
-		Help: "Gravité minimale pour envoyer une alerte. Seules les règles absolues (toujours anormales : second compte root, LD_PRELOAD…) alertent, une fois par machine ; un écart à la référence reste visible dans l'onglet Intrusions, sans message.",
+		Help: "Gravité minimale pour envoyer une alerte : une par machine et par contrôle, pour ce qui vient de changer (règle absolue, ou écart à la référence validée), avec quoi faire si ce n'est pas vous. Une mise à jour de paquets n'en produit pas ; la mise en route et le premier contrôle après une mise à jour d'Argonis n'envoient qu'un message pour tout le parc.",
 	},
 	{Key: keyScanInterval, Group: GroupScan, Label: "Inventaire complet", Kind: Duration, Help: "Par exemple 1h, 30m. Au moins 1 minute."},
 	{Key: keyMatchInterval, Group: GroupScan, Label: "Nouvelle corrélation OSV", Kind: Duration, Help: "Sans nouvel inventaire. Au moins 1 minute."},

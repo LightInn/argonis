@@ -74,13 +74,14 @@ type intrusionConfig struct {
 	budget, pause time.Duration
 	files, bytes  int
 	node          string
+	version       string // version d'Argonis : une mise à jour regroupe les alertes du tour
 }
 
 func (c *Collector) intrusionSnapshot() intrusionConfig {
 	cfg := intrusionConfig{
 		sources: append([]MachineSource(nil), c.Sources...), notifier: c.Notifier, alertMin: c.IntrusionAlertMin,
 		hostRoot: c.HostRoot, local: c.IntrusionLocal, checks: c.IntrusionChecks, budget: c.IntrusionBudget, pause: c.IntrusionPause,
-		files: c.IntrusionRate.FilesPerSec, bytes: c.IntrusionRate.BytesPerSec, node: c.NodeName(),
+		files: c.IntrusionRate.FilesPerSec, bytes: c.IntrusionRate.BytesPerSec, node: c.NodeName(), version: c.Version,
 	}
 	if cfg.files == 0 && cfg.bytes == 0 {
 		cfg.files, cfg.bytes = defaultIntrusionFilesPerSec, defaultIntrusionBytesPerSec
@@ -164,6 +165,12 @@ func (c *Collector) runIntrusionWith(ctx context.Context, cfg intrusionConfig) {
 	for _, w := range warns {
 		slog.Warn("contrôle d'intrusion", "avertissement", w)
 	}
+	// Juste après une mise à jour d'Argonis, un contrôle qui lit autrement peut faire bouger
+	// toutes les machines à la fois : les alertes du tour sont alors regroupées en une seule.
+	prev, _ := c.Store.Meta(ctx, store.MetaIntrusionVersion)
+	updated := prev != "" && cfg.version != "" && prev != cfg.version
+	var held []notify.Event
+	defer func() { c.flushIntrusionAlerts(context.WithoutCancel(ctx), cfg, held, updated) }()
 	pause := cfg.pause
 	for i, tg := range targets {
 		if ctx.Err() != nil {
@@ -174,12 +181,26 @@ func (c *Collector) runIntrusionWith(ctx context.Context, cfg intrusionConfig) {
 				return
 			}
 		}
-		c.intrusionPass(ctx, cfg, tg)
+		ev, ok, first := c.intrusionPass(ctx, cfg, tg)
+		switch {
+		case !ok:
+		case first || updated: // mise en route ou mise à jour : regroupées en fin de tour
+			held = append(held, ev)
+		default:
+			c.sendIntrusion(context.WithoutCancel(ctx), cfg, ev)
+		}
+	}
+	if cfg.version != "" {
+		_ = c.Store.SetMeta(context.WithoutCancel(ctx), store.MetaIntrusionVersion, cfg.version)
 	}
 }
 
-func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg IntrusionTarget) {
+// intrusionPass contrôle une machine et enregistre le passage. Il rend l'alerte du passage
+// (ok : il y en a une) et dit si c'était le premier passage de la machine (sa mise en route).
+func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg IntrusionTarget) (ev notify.Event, ok, first bool) {
 	wctx := context.WithoutCancel(ctx) // on enregistre ce qui a été fait même si l'arrêt est demandé
+	seen, err := c.Store.IntrusionRunSeen(wctx, tg.Node)
+	first = err == nil && !seen
 	started := time.Now()
 	cache := intrusion.FileCache{}
 	if stamps, err := c.Store.IntrusionFileCache(wctx, tg.Node); err == nil {
@@ -239,7 +260,8 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 	}
 	slog.Info("contrôle d'intrusion", "machine", tg.Node, "contrôles", len(res.Ran), "impossibles", len(res.Unreadable), "indisponibles", len(res.Unavailable),
 		"fichiers", res.Files, "octets", res.Bytes, "durée", res.Elapsed.Round(time.Millisecond), "cpu", cpu.Round(time.Millisecond))
-	c.alertIntrusion(wctx, cfg, fresh)
+	ev, ok = intrusionAlert(cfg, tg.Node, fresh)
+	return ev, ok, first
 }
 
 func sevRank(s string) int {
@@ -254,44 +276,110 @@ func sevRank(s string) int {
 	return 0
 }
 
-// alertIntrusion envoie au plus une alerte par machine, et seulement pour une règle absolue
-// (toujours anormale) d'une gravité suffisante : c'est la seule chose dont on soit sûr que ce
-// n'est pas un faux positif. Un écart à la référence (nouveau port, tâche planifiée, clé SSH,
-// fichier modifié) est souvent légitime : il reste au dashboard, sans message.
-func (*Collector) alertIntrusion(ctx context.Context, cfg intrusionConfig, fresh []store.IntrusionSignal) {
-	if cfg.notifier == nil || len(fresh) == 0 {
-		return
-	}
+// intrusionAlert : au plus une alerte par machine et par passage, pour ce qui vient de changer
+// (règle absolue ou écart à la référence validée) à partir du seuil de gravité. Elle se lit
+// seule : la machine (sujet), le changement le plus grave, combien d'autres, et que faire si
+// ce n'est pas vous. Un ajout d'origine (gravité basse) et une mise à jour de paquets
+// ordinaire (aucun signal) n'en produisent pas.
+func intrusionAlert(cfg intrusionConfig, node string, fresh []store.IntrusionSignal) (notify.Event, bool) {
 	floor := sevRank(cfg.alertMin)
 	if floor == 0 {
 		floor = sevRank("haute")
 	}
-	link := ""
-	if cfg.notifier.Link != "" {
-		link = strings.TrimRight(cfg.notifier.Link, "/") + "/intrusions"
-	}
-	var order []string
-	byNode := map[string][]store.IntrusionSignal{}
+	var ss []store.IntrusionSignal
 	for _, s := range fresh {
-		if s.Change != "rule" || sevRank(s.Severity) < floor {
-			continue
+		if sevRank(s.Severity) >= floor {
+			ss = append(ss, s)
 		}
-		if _, ok := byNode[s.Node]; !ok {
-			order = append(order, s.Node)
-		}
-		byNode[s.Node] = append(byNode[s.Node], s)
 	}
-	var evs []notify.Event
-	for _, node := range order {
-		ss := byNode[node]
-		sort.SliceStable(ss, func(i, j int) bool { return sevRank(ss[i].Severity) > sevRank(ss[j].Severity) })
-		sum := "[" + ss[0].Severity + "] " + ss[0].Title
-		if len(ss) > 1 {
-			sum += fmt.Sprintf(" (+%d)", len(ss)-1)
+	if len(ss) == 0 {
+		return notify.Event{}, false
+	}
+	sort.SliceStable(ss, func(i, j int) bool {
+		if a, b := sevRank(ss[i].Severity), sevRank(ss[j].Severity); a != b {
+			return a > b
 		}
-		evs = append(evs, notify.Event{Tag: "INTRUSION", Subject: node, Summary: sum, Link: link, Status: "ouvert", Urgent: ss[0].Severity == "critique"})
+		return ss[i].Change == store.ChangeRule && ss[j].Change != store.ChangeRule
+	})
+	top := ss[0]
+	sum := "[" + top.Severity + "] " + alertTitle(top.Title)
+	if len(ss) > 1 {
+		sum += fmt.Sprintf(" (+%d)", len(ss)-1)
+	}
+	if act := notMineAction(top); act != "" {
+		sum = fitSummary(sum + ". Pas vous : " + act)
+	}
+	return notify.Event{Tag: "INTRUSION", Subject: node, Summary: sum, Link: intrusionLink(cfg), Status: "ouvert", Urgent: top.Severity == "critique"}, true
+}
+
+// alertSummaryMax : la longueur d'un résumé d'alerte (notify.Event.Body le coupe au-delà).
+const alertSummaryMax = 160
+
+// fitSummary : un résumé trop long perd d'abord sa dernière parenthèse (la commande, qui est
+// sur la page), plutôt que d'être coupé au milieu d'un mot.
+func fitSummary(sum string) string {
+	if len([]rune(sum)) <= alertSummaryMax {
+		return sum
+	}
+	if i := strings.LastIndex(sum, " ("); i > 0 && len([]rune(sum[:i])) <= alertSummaryMax {
+		return sum[:i]
+	}
+	return sum
+}
+
+// alertTitle retire d'un titre l'empreinte d'une clé, illisible dans un message court.
+func alertTitle(t string) string {
+	if i := strings.Index(t, " (SHA256:"); i > 0 {
+		return t[:i]
+	}
+	return t
+}
+
+// notMineAction : le premier geste si le changement n'est pas de l'utilisateur.
+func notMineAction(s store.IntrusionSignal) string {
+	if s.Change == "removed" {
+		return "remettez-le tel qu'il était, la page dit comment"
+	}
+	return intrusion.IfNotMine(s.Check, s.Key, s.Path)
+}
+
+func intrusionLink(cfg intrusionConfig) string {
+	if cfg.notifier == nil || cfg.notifier.Link == "" {
+		return ""
+	}
+	return strings.TrimRight(cfg.notifier.Link, "/") + "/intrusions"
+}
+
+func (*Collector) sendIntrusion(ctx context.Context, cfg intrusionConfig, evs ...notify.Event) {
+	if cfg.notifier == nil || len(evs) == 0 {
+		return
 	}
 	if err := cfg.notifier.Broadcast(ctx, evs); err != nil {
 		slog.Warn("alerte d'intrusion", "erreur", err)
 	}
+}
+
+// flushIntrusionAlerts envoie les alertes retenues pendant le tour : celle d'une seule machine
+// telle quelle, celles de plusieurs machines en un seul message (mise en route du contrôle,
+// ou premier tour après une mise à jour d'Argonis), jamais une rafale.
+func (c *Collector) flushIntrusionAlerts(ctx context.Context, cfg intrusionConfig, held []notify.Event, updated bool) {
+	if len(held) <= 1 {
+		c.sendIntrusion(ctx, cfg, held...)
+		return
+	}
+	why := "Contrôle mis en route"
+	if updated {
+		why = "Après la mise à jour d'Argonis"
+	}
+	urgent := false
+	parts := make([]string, 0, len(held))
+	for _, e := range held {
+		urgent = urgent || e.Urgent
+		first, _, _ := strings.Cut(e.Summary, ". Pas vous")
+		parts = append(parts, e.Subject+" "+first)
+	}
+	c.sendIntrusion(ctx, cfg, notify.Event{
+		Tag: "INTRUSION", Subject: fmt.Sprintf("%d machines", len(held)), Summary: why + " : " + strings.Join(parts, " ; "),
+		Link: intrusionLink(cfg), Status: "ouvert", Urgent: urgent,
+	})
 }

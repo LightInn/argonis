@@ -29,6 +29,7 @@ const (
 	MetaNotifyTestRes    = "notify_test_result"   // résultat du dernier test
 	MetaIntrusionRequest = "intrusion_request"    // demande d'un contrôle d'intrusion immédiat, consommée par le collecteur
 	MetaIntrusionLast    = "intrusion_last_run"   // début du dernier contrôle d'intrusion (RFC 3339)
+	MetaIntrusionVersion = "intrusion_version"    // version d'Argonis du dernier contrôle d'intrusion complet
 	MetaReportRequest    = "report_request"       // demande d'envoi du rapport de la semaine, consommée par le collecteur
 	MetaReportLast       = "report_last"          // préfixe : « report_last:<destination> », dernier rapport reçu à son heure (RFC 3339)
 	MetaReportResult     = "report_result"        // résultat du dernier envoi : « date|message »

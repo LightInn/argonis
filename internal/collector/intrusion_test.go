@@ -452,28 +452,89 @@ func TestIntrusionStoppedInstanceIsRecordedNotClean(t *testing.T) {
 	}
 }
 
-// Une alerte d'intrusion n'est envoyée que lorsqu'on est sûr que ce n'est pas un faux positif :
-// une règle absolue (toujours anormale : second compte root, LD_PRELOAD…). Un écart à la
-// référence (nouveau port, tâche planifiée, clé SSH, fichier modifié) est souvent légitime :
-// il reste au dashboard, sans message.
-func TestIntrusionAlertsOnlyAbsoluteRules(t *testing.T) {
-	c, _, al := newIntrusionCollector(t, &fakeIntrusionSource{})
-	cfg := intrusionConfig{notifier: c.Notifier, alertMin: "haute"}
-	c.alertIntrusion(context.Background(), cfg, []store.IntrusionSignal{
-		{Node: "infra.vm1", Change: "added", Severity: "critique", Title: "Nouveau port en écoute 4444"},
-		{Node: "infra.vm1", Change: "modified", Severity: "haute", Title: "Clé SSH modifiée"},
+// Une alerte par machine et par passage, pour ce qui vient de changer (règle ou écart) à
+// partir du seuil : elle se lit seule (machine, changement, combien d'autres, que faire).
+func TestIntrusionAlertOnePerMachine(t *testing.T) {
+	cfg := intrusionConfig{notifier: &notify.Notifier{Link: "https://argonis.exemple.org"}, alertMin: "haute"}
+	key := "Clé SSH autorisée pour root (SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA)"
+	ev, ok := intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{
+		{Check: "cron", Key: "cron:/etc/cron.d/x", Change: "added", Severity: "moyenne", Title: "Nouveau : tâche"},
+		{Check: "cles-ssh", Key: "key:root:SHA256:A", Path: "/root/.ssh/authorized_keys", Change: "added", Severity: "haute", Title: "Nouveau : " + key},
+		{Check: "comptes", Key: "user:bob", Change: "added", Severity: "haute", Title: "Nouveau : Compte bob"},
+		{Check: "cron", Key: "cron:/etc/cron.d/certbot", Change: "added", Severity: "basse", Title: "Nouveau : certbot"},
 	})
-	if len(al.all()) != 0 {
-		t.Fatalf("alerte pour un simple écart à la référence : %v", al.all())
+	want := "[haute] Nouveau : Clé SSH autorisée pour root (+1). Pas vous : retirez sa ligne de /root/.ssh/authorized_keys"
+	if !ok || ev.Subject != "infra.vm1" || ev.Summary != want || ev.Link != "https://argonis.exemple.org/intrusions" || ev.Urgent {
+		t.Fatalf("alerte = %+v", ev)
 	}
-	c.alertIntrusion(context.Background(), cfg, []store.IntrusionSignal{
-		{Node: "infra.vm1", Change: "rule", Severity: "critique", Title: "Second compte UID 0 : toor"},
-		{Node: "infra.vm1", Change: "rule", Severity: "haute", Title: "LD_PRELOAD défini"},
-		{Node: "infra.vm1", Change: "added", Severity: "critique", Title: "Nouveau port en écoute 4444"},
+	if len([]rune(ev.Summary)) > alertSummaryMax || strings.Contains(ev.Body(), "…") {
+		t.Fatalf("résumé coupé : %q", ev.Body())
+	}
+	ev, _ = intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{
+		{Check: "ports", Key: "tcp:0.0.0.0:4444", Change: "added", Severity: "haute", Title: "Nouveau : port 4444"},
+		{Check: "comptes", Key: "uid0:toor", Change: "rule", Severity: "critique", Title: "Second compte UID 0 : toor"},
 	})
+	if !strings.HasPrefix(ev.Summary, "[critique] Second compte UID 0 : toor (+1). Pas vous : ") || !ev.Urgent {
+		t.Fatalf("la règle d'abord : %+v", ev)
+	}
+	if _, ok := intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{{Change: "added", Severity: "basse", Title: "Nouveau : certbot"}}); ok {
+		t.Fatal("alerte sous le seuil")
+	}
+}
+
+// Mise en route sur plusieurs machines, puis premier tour après une mise à jour d'Argonis : un
+// seul message pour le tour, jamais une rafale. Ensuite, une machine qui change : son alerte.
+func TestIntrusionAlertsNeverBurst(t *testing.T) {
+	src := &fakeIntrusionSource{}
+	toor := fsWith(map[string]string{
+		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/root:/bin/sh\n",
+		"/etc/shadow": healthyFS()["/etc/shadow"] + "toor:!:1:::::\n",
+	})
+	readers := map[string]*intrusion.MemReader{}
+	var targets []IntrusionTarget
+	for _, n := range []string{"infra.vm1", "infra.vm2", "infra.vm3"} {
+		readers[n] = intrusion.NewMemReader(fsWith(toor))
+		targets = append(targets, IntrusionTarget{Node: n, Reader: readers[n]})
+	}
+	src.set(targets...)
+	c, st, al := newIntrusionCollector(t, src)
+	c.Version = "1.4.0"
+	ctx := context.Background()
+	c.runIntrusion(ctx)
 	bodies := al.all()
-	if len(bodies) != 1 || !strings.Contains(bodies[0], "toor") || !strings.Contains(bodies[0], "+1") || strings.Contains(bodies[0], "4444") {
-		t.Fatalf("un seul message par machine, règles seulement : %v", bodies)
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "3 machines") || !strings.Contains(bodies[0], "Contrôle mis en route : infra.vm1 [critique]") {
+		t.Fatalf("mise en route : %v", bodies)
+	}
+	for n := range readers {
+		pend, _ := st.PendingBaseline(ctx, n)
+		if err := st.ValidateIntrusionBaseline(ctx, n, store.PendingDigest(pend), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.runIntrusion(ctx)
+	if len(al.all()) != 1 {
+		t.Fatalf("rien n'a changé : %v", al.all()[1:])
+	}
+
+	// Mise à jour d'Argonis, et chaque machine bouge à la fois : un seul message.
+	c.Version = "1.5.0"
+	for _, r := range readers {
+		r.Files["/etc/cron.d/nouveau"] = "* * * * * root /tmp/x\n"
+		r.Files["/etc/passwd"] += "eve:x:1001:1001::/home/eve:/bin/bash\n"
+	}
+	c.runIntrusion(ctx)
+	bodies = al.all()[1:]
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "Après la mise à jour d&#39;Argonis") && !strings.Contains(bodies[0], "Après la mise à jour d'Argonis") {
+		t.Fatalf("après la mise à jour : %v", bodies)
+	}
+
+	// Ensuite, une machine change : son alerte, seule, lisible.
+	readers["infra.vm2"].Files["/root/.ssh/authorized_keys"] = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl intrus\n"
+	c.runIntrusion(ctx)
+	bodies = al.all()[2:]
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "#INTRUSION - infra.vm2") || !strings.Contains(bodies[0], "Pas vous : retirez sa ligne de /root/.ssh/authorized_keys") ||
+		strings.Contains(bodies[0], "SHA256") {
+		t.Fatalf("une machine qui change : %v", bodies)
 	}
 }
 

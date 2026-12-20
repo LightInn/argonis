@@ -126,11 +126,20 @@ type client struct {
 	h       http.Handler
 	cookies map[string]*http.Cookie
 	ip      string
+	host    string // en-tête Host (testHost par défaut)
+}
+
+// origin : l'origine du navigateur, en HTTPS hors localhost comme l'exigent les passkeys.
+func (c *client) origin() string {
+	if hostOnly(c.host) == "localhost" {
+		return "http://" + c.host
+	}
+	return "https://" + c.host
 }
 
 func newClient(t *testing.T, h http.Handler) *client {
 	t.Helper()
-	return &client{t: t, h: h, cookies: map[string]*http.Cookie{}, ip: "192.0.2.10"}
+	return &client{t: t, h: h, cookies: map[string]*http.Cookie{}, ip: "192.0.2.10", host: testHost}
 }
 
 func (c *client) do(method, path string, body any, hdr map[string]string) *httptest.ResponseRecorder {
@@ -140,7 +149,7 @@ func (c *client) do(method, path string, body any, hdr map[string]string) *httpt
 		b, _ := json.Marshal(body)
 		r = bytes.NewReader(b)
 	}
-	req := httptest.NewRequestWithContext(c.t.Context(), method, "http://"+testHost+path, r)
+	req := httptest.NewRequestWithContext(c.t.Context(), method, "http://"+c.host+path, r)
 	req.RemoteAddr = c.ip + ":5555"
 	if method == http.MethodPost {
 		req.Header.Set("HX-Request", "true")
@@ -183,7 +192,7 @@ func (c *client) enroll(a *authenticator, code, name string) (int, map[string]an
 	if code0 != http.StatusOK {
 		return code0, opts
 	}
-	return c.json(http.MethodPost, "/passkeys/verifier", map[string]any{"id": opts["id"], "name": name, "credential": a.create(c.t, opts, "http://"+testHost)})
+	return c.json(http.MethodPost, "/passkeys/verifier", map[string]any{"id": opts["id"], "name": name, "credential": a.create(c.t, opts, c.origin())})
 }
 
 func (c *client) login(a *authenticator) (int, map[string]any) {
@@ -192,7 +201,7 @@ func (c *client) login(a *authenticator) (int, map[string]any) {
 	if code != http.StatusOK {
 		return code, opts
 	}
-	return c.json(http.MethodPost, "/connexion/verifier", map[string]any{"id": opts["id"], "credential": a.get(c.t, opts, "http://"+testHost)})
+	return c.json(http.MethodPost, "/connexion/verifier", map[string]any{"id": opts["id"], "credential": a.get(c.t, opts, c.origin())})
 }
 
 func authServer(t *testing.T, password string, locked bool) (*Server, *store.Store) {
@@ -333,43 +342,111 @@ func TestPasskeyRegisterLoginRevoke(t *testing.T) {
 	}
 }
 
-func TestPasswordUntilPasskey(t *testing.T) {
-	srv, st := authServer(t, "secret", false)
-	h := srv.Handler()
-	basic := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("argonis:secret")), "Accept": "text/html"}
+// basicHdr : l'en-tête HTTP Basic d'un navigateur ou d'un script avec le mot de passe.
+func basicHdr(pass string) map[string]string {
+	return map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("argonis:"+pass)), "Accept": "text/html"}
+}
 
-	c := newClient(t, h)
+// Aucune passkey : le mot de passe fonctionne comme avant, et la page dit ce que changera la première.
+func TestPasswordWithoutPasskey(t *testing.T) {
+	srv, _ := authServer(t, "secret", false)
+	c := newClient(t, srv.Handler())
 	if rec := c.page("/"); rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") == "" {
 		t.Fatalf("sans mot de passe : %d", rec.Code)
 	}
-	if rec := c.do(http.MethodGet, "/", nil, basic); rec.Code != http.StatusOK {
+	if rec := c.do(http.MethodGet, "/", nil, basicHdr("faux")); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("mauvais mot de passe : %d", rec.Code)
+	}
+	if rec := c.do(http.MethodGet, "/", nil, basicHdr("secret")); rec.Code != http.StatusOK {
 		t.Fatalf("mot de passe refusé avant toute passkey : %d", rec.Code)
 	}
 	if rec := c.do(http.MethodGet, "/healthz", nil, nil); rec.Code != http.StatusOK {
 		t.Fatal("/healthz")
 	}
+	if body := c.page(pathLogin).Body.String(); !strings.Contains(body, "restera accepté") {
+		t.Fatal("la page de connexion ne dit pas qu'une passkey localhost garde le mot de passe")
+	}
+}
 
+// Une passkey localhost (tunnel SSH) seule ne coupe pas le mot de passe : ni sur l'adresse
+// habituelle, ni sur le domaine déclaré, ni pour les scripts en HTTP Basic.
+func TestLocalhostPasskeyKeepsPassword(t *testing.T) {
+	srv, st := authServer(t, "secret", false)
+	srv.Fallback.DashboardURL = "https://argonis.exemple.fr"
+	h := srv.Handler()
+	c := newClient(t, h)
 	code, _, _ := st.CreatePasskeyCode(t.Context(), time.Minute)
-	if s, out := c.enroll(newAuthenticator(t), code, "clé"); s != http.StatusOK {
+	if s, out := c.enroll(newAuthenticator(t), code, "tunnel"); s != http.StatusOK {
 		t.Fatalf("enregistrement : %d %v", s, out)
 	}
 	srv.forgetPasskeys()
-	o := newClient(t, h)
-	if rec := o.do(http.MethodGet, "/", nil, basic); rec.Code != http.StatusSeeOther {
-		t.Fatalf("mot de passe accepté malgré la passkey : %d", rec.Code)
+	for _, host := range []string{"192.0.2.1:8484", "argonis.exemple.fr", testHost} {
+		o := newClient(t, h)
+		o.host = host
+		if rec := o.do(http.MethodGet, "/failles", nil, basicHdr("secret")); rec.Code != http.StatusOK {
+			t.Fatalf("%s : mot de passe refusé à cause d'une passkey localhost : %d", host, rec.Code)
+		}
 	}
-	if rec := o.do(http.MethodGet, pathBasic, nil, basic); rec.Code != http.StatusNotFound {
-		t.Fatalf("connexion par mot de passe encore ouverte : %d", rec.Code)
+	// Sans mot de passe présenté : l'invite HTTP Basic là où aucune passkey ne vaut, la page de
+	// connexion (passkey ou mot de passe) sur localhost.
+	o := newClient(t, h)
+	o.host = "argonis.exemple.fr"
+	if rec := o.page("/failles"); rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") == "" {
+		t.Fatalf("adresse habituelle sans mot de passe : %d", rec.Code)
+	}
+	l := newClient(t, h)
+	if rec := l.page("/failles"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("localhost sans session : %d", rec.Code)
+	}
+	if body := l.page(pathLogin).Body.String(); !strings.Contains(body, "connexion par mot de passe") || strings.Contains(body, "Mot de passe refusé") {
+		t.Fatal("la page de connexion localhost doit garder la connexion par mot de passe")
+	}
+}
+
+// Une passkey du domaine déclaré coupe le mot de passe partout, quel que soit l'en-tête Host ;
+// la page l'annonce avant, et nomme ensuite les secours. Le repli le garde.
+func TestDashboardPasskeyCutsPassword(t *testing.T) {
+	srv, st := authServer(t, "secret", false)
+	srv.Fallback.DashboardURL = "https://argonis.exemple.fr"
+	h := srv.Handler()
+	c := newClient(t, h)
+	c.host = "argonis.exemple.fr"
+	if body := c.page(pathLogin).Body.String(); !strings.Contains(body, "le mot de passe sera refusé") {
+		t.Fatal("la page n'annonce pas que la passkey coupera le mot de passe")
+	}
+	code, _, _ := st.CreatePasskeyCode(t.Context(), time.Minute)
+	if s, out := c.enroll(newAuthenticator(t), code, "portable"); s != http.StatusOK {
+		t.Fatalf("enregistrement : %d %v", s, out)
+	}
+	srv.forgetPasskeys()
+	for _, host := range []string{"argonis.exemple.fr", "192.0.2.1:8484", testHost, "autre.exemple.org"} {
+		o := newClient(t, h)
+		o.host = host
+		if rec := o.do(http.MethodGet, "/failles", nil, basicHdr("secret")); rec.Code == http.StatusOK {
+			t.Fatalf("%s : mot de passe accepté malgré la passkey du dashboard", host)
+		}
+		if rec := o.do(http.MethodGet, pathBasic, nil, basicHdr("secret")); rec.Code != http.StatusNotFound {
+			t.Fatalf("%s : connexion par mot de passe encore ouverte : %d", host, rec.Code)
+		}
+	}
+	o := newClient(t, h)
+	o.host = "argonis.exemple.fr"
+	body := o.page(pathLogin).Body.String()
+	for _, want := range []string{"Mot de passe refusé", "argonis passkey revoke", "ARGONIS_PASSWORD_FALLBACK=true"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("page de connexion sans %q", want)
+		}
 	}
 
+	// Repli : le mot de passe reste valable en secours, mais ne révoque pas de passkey et
+	// n'en ajoute pas sans code.
 	srv.PasswordFallback = true
-	if rec := o.do(http.MethodGet, "/", nil, basic); rec.Code != http.StatusOK {
+	if rec := o.do(http.MethodGet, "/", nil, basicHdr("secret")); rec.Code != http.StatusOK {
 		t.Fatalf("secours par mot de passe refusé : %d", rec.Code)
 	}
-	if rec := o.do(http.MethodGet, pathBasic, nil, basic); rec.Code != http.StatusSeeOther || o.cookies[sessionCookie] == nil {
+	if rec := o.do(http.MethodGet, pathBasic, nil, basicHdr("secret")); rec.Code != http.StatusSeeOther || o.cookies[sessionCookie] == nil {
 		t.Fatalf("session par mot de passe : %d", rec.Code)
 	}
-	// Une session par mot de passe ne révoque pas de passkey et n'en ajoute pas sans code.
 	keys, _ := st.Passkeys(t.Context())
 	o.do(http.MethodPost, "/passkeys/"+keys[0].ID+"/revoquer", nil, nil)
 	if has, _ := st.HasPasskeys(t.Context()); !has {
@@ -377,6 +454,17 @@ func TestPasswordUntilPasskey(t *testing.T) {
 	}
 	if s, _ := o.enroll(newAuthenticator(t), "", "x"); s != http.StatusForbidden {
 		t.Fatalf("ajout sans code depuis une session de mot de passe : %d", s)
+	}
+
+	// L'adresse du dashboard change : la passkey de l'ancien domaine n'y vaut plus, le mot
+	// de passe revient (sans quoi le propriétaire serait enfermé dehors).
+	srv.PasswordFallback = false
+	srv.Fallback.DashboardURL = "https://nouveau.exemple.fr"
+	srv.forgetPasskeys()
+	n := newClient(t, h)
+	n.host = "nouveau.exemple.fr"
+	if rec := n.do(http.MethodGet, "/failles", nil, basicHdr("secret")); rec.Code != http.StatusOK {
+		t.Fatalf("nouvelle adresse : %d", rec.Code)
 	}
 }
 

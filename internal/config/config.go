@@ -66,7 +66,7 @@ type Config struct {
 	// Dashboard (utilisateur sans privilèges)
 	Listen   string // ARGONIS_LISTEN
 	Password string // ARGONIS_PASSWORD ou ARGONIS_PASSWORD_FILE (HTTP Basic, utilisateur "argonis") : tant qu'aucune passkey n'existe
-	// PasswordFallback : ARGONIS_PASSWORD_FALLBACK, le mot de passe reste accepté une fois une passkey enregistrée.
+	// PasswordFallback : ARGONIS_PASSWORD_FALLBACK, le mot de passe reste accepté malgré une passkey du domaine du dashboard.
 	PasswordFallback bool
 
 	// Lien avec les secondaires, côté principal (même processus que le dashboard)

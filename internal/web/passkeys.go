@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
@@ -429,6 +430,8 @@ type loginData struct {
 	Problem  string // adresse inutilisable pour les passkeys
 	Next     string // où revenir après la connexion (chemin local)
 	NextQ    string // le même, pour une adresse (« ?suite=… » ou vide)
+	Refused  string // le mot de passe est refusé à cause d'une passkey de ce domaine
+	Effect   string // ce que change l'enregistrement d'une passkey ici, en une phrase
 }
 
 const pageLogin = "connexion"
@@ -453,6 +456,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Domain, d.HasKeys = rp.ID, len(keys) > 0
+	d.Refused, d.Effect = s.passwordRefused(r.Context()), s.enrollEffect(r.Context(), rp.ID)
 	w.Header().Set("Cache-Control", "no-store")
 	s.render(w, pageLogin, "layout", d)
 }
@@ -469,6 +473,8 @@ type passkeysData struct {
 	Problem  string
 	Error    string
 	Now      time.Time
+	Refused  string // le mot de passe est refusé à cause d'une passkey de ce domaine
+	Effect   string // ce que change l'ajout d'une passkey ici, en une phrase
 }
 
 func (s *Server) passkeysData(r *http.Request) (passkeysData, error) {
@@ -486,7 +492,33 @@ func (s *Server) passkeysData(r *http.Request) (passkeysData, error) {
 		d.Problem = rpe.msg
 	}
 	d.Domain = rp.ID
+	d.Refused, d.Effect = s.passwordRefused(r.Context()), s.enrollEffect(r.Context(), rp.ID)
 	return d, nil
+}
+
+// enrollEffect dit, avant l'enregistrement, ce que change une passkey pour le domaine rpID :
+// seule une passkey du domaine déclaré du dashboard coupe le mot de passe.
+func (s *Server) enrollEffect(ctx context.Context, rpID string) string {
+	k := s.keyState(ctx)
+	switch {
+	case rpID == "":
+		return ""
+	case s.Password == "":
+		if !k.any {
+			return "À partir de maintenant, le dashboard demandera une passkey."
+		}
+		return ""
+	case k.cut:
+		return "" // déjà refusé
+	case rpID == k.dash && rpID != hostLocal:
+		if s.PasswordFallback {
+			return "Le mot de passe restera accepté, en secours (ARGONIS_PASSWORD_FALLBACK)."
+		}
+		return "À partir de maintenant, le mot de passe sera refusé, à toutes les adresses du dashboard."
+	case k.dash == "" || k.dash == hostLocal:
+		return "Le mot de passe restera accepté : seule une passkey pour l'adresse déclarée du dashboard (réglage « Adresse du dashboard ») le coupera."
+	}
+	return "Le mot de passe restera accepté : seule une passkey pour " + k.dash + " le coupera."
 }
 
 func (s *Server) passkeysFragment(w http.ResponseWriter, r *http.Request) {

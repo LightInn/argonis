@@ -18,11 +18,14 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-// Connexion au dashboard. Trois états, dans l'ordre :
+// Connexion au dashboard. Une session (ouverte par passkey ou par mot de passe) suffit
+// toujours ; sans session :
 //
-//   - une passkey est enregistrée : il faut une session, ouverte par passkey (ou par le mot de
-//     passe si PasswordFallback le permet) ;
-//   - aucune passkey mais un mot de passe : HTTP Basic, comme avant les passkeys ;
+//   - un mot de passe est défini : HTTP Basic, comme avant les passkeys, jusqu'à ce qu'une
+//     passkey existe pour le domaine déclaré du dashboard (passwordCut ; PasswordFallback
+//     le garde en secours). Une passkey « localhost » (tunnel SSH) ne le coupe jamais : le
+//     propriétaire ne pourrait plus entrer par son adresse habituelle ;
+//   - sinon, une passkey existe : il faut une session ;
 //   - ni l'un ni l'autre : accès libre sur une écoute locale, dashboard verrouillé sinon
 //     (seule la page de connexion répond, pour enregistrer la première passkey).
 //
@@ -51,7 +54,7 @@ const (
 type authState struct {
 	mu         sync.Mutex
 	keysAt     time.Time
-	hasKeys    bool
+	keys       keyState
 	ceremonies map[string]ceremony
 	fails      map[string]*failCount
 }
@@ -159,22 +162,51 @@ func (s *Server) tooMany(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// hasPasskeys dit si une passkey existe. Gardé quelques secondes : la question est posée à
-// chaque requête sans session, et une révocation en ligne de commande vient d'un autre processus.
-func (s *Server) hasPasskeys(ctx context.Context) bool {
+// hostLocal : le domaine des passkeys d'un dashboard ouvert par un tunnel SSH.
+const hostLocal = "localhost"
+
+// keyState : ce que permettent les passkeys enregistrées.
+type keyState struct {
+	any   bool            // au moins une passkey
+	rpIDs map[string]bool // domaines qui ont une passkey
+	dash  string          // domaine déclaré du dashboard ("" : aucun)
+	cut   bool            // une passkey existe pour dash (hors localhost) : le mot de passe est coupé
+}
+
+// usableAt dit si une passkey vaut pour l'adresse de la requête (choix de l'écran seulement :
+// l'en-tête Host vient du client, il ne décide jamais de ce qui est accepté).
+func (k keyState) usableAt(r *http.Request) bool {
+	host := hostOnly(r.Host)
+	if host == hostLocal {
+		return k.rpIDs[host]
+	}
+	return k.dash != "" && (host == k.dash || strings.HasSuffix(host, "."+k.dash)) && k.rpIDs[k.dash]
+}
+
+// keyState lit l'état des passkeys. Gardé quelques secondes : la question est posée à chaque
+// requête sans session, et une révocation en ligne de commande vient d'un autre processus.
+func (s *Server) keyState(ctx context.Context) keyState {
 	s.auth.mu.Lock()
 	defer s.auth.mu.Unlock()
 	if time.Since(s.auth.keysAt) < 3*time.Second {
-		return s.auth.hasKeys
+		return s.auth.keys
 	}
-	has, err := s.Store.HasPasskeys(ctx)
+	keys, err := s.Store.Passkeys(ctx)
 	if err != nil {
 		slog.Error("lecture des passkeys", "erreur", err)
-		return true // dans le doute, exiger une session
+		return keyState{any: true, cut: true} // dans le doute, exiger une passkey
 	}
-	s.auth.keysAt, s.auth.hasKeys = time.Now(), has
-	return has
+	k := keyState{any: len(keys) > 0, rpIDs: map[string]bool{}, dash: s.dashboardHost(ctx)}
+	for _, p := range keys {
+		k.rpIDs[p.RPID] = true
+	}
+	k.cut = k.dash != "" && k.dash != hostLocal && k.rpIDs[k.dash]
+	s.auth.keysAt, s.auth.keys = time.Now(), k
+	return k
 }
+
+// hasPasskeys dit si une passkey existe, pour un domaine ou un autre.
+func (s *Server) hasPasskeys(ctx context.Context) bool { return s.keyState(ctx).any }
 
 func (s *Server) forgetPasskeys() {
 	s.auth.mu.Lock()
@@ -182,10 +214,19 @@ func (s *Server) forgetPasskeys() {
 	s.auth.mu.Unlock()
 }
 
-// passwordAllowed : le mot de passe ouvre le dashboard tant qu'aucune passkey n'existe, puis
-// seulement si ARGONIS_PASSWORD_FALLBACK l'autorise.
+// passwordAllowed : le mot de passe ouvre le dashboard tant qu'aucune passkey n'existe pour le
+// domaine déclaré du dashboard, puis seulement si ARGONIS_PASSWORD_FALLBACK l'autorise.
 func (s *Server) passwordAllowed(ctx context.Context) bool {
-	return s.Password != "" && (s.PasswordFallback || !s.hasPasskeys(ctx))
+	return s.Password != "" && (s.PasswordFallback || !s.keyState(ctx).cut)
+}
+
+// passwordRefused renvoie le domaine dont la passkey coupe le mot de passe ("" : il n'est pas
+// refusé, ou il n'y en a pas).
+func (s *Server) passwordRefused(ctx context.Context) string {
+	if s.Password == "" || s.passwordAllowed(ctx) {
+		return ""
+	}
+	return s.keyState(ctx).dash
 }
 
 // passwordOK vérifie l'en-tête HTTP Basic. tried est vrai quand un mot de passe a été présenté.
@@ -231,21 +272,23 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) *http.Requ
 		return r.WithContext(context.WithValue(r.Context(), ctxKey{}, &ws))
 	}
 	public := publicPath(r.URL.Path)
-	hasKeys := s.hasPasskeys(r.Context())
-	if s.Password != "" && (s.PasswordFallback || !hasKeys) && r.URL.Path != pathBasic {
+	keys := s.keyState(r.Context())
+	if s.passwordAllowed(r.Context()) && r.URL.Path != pathBasic {
 		switch s.basicAuth(w, r) {
 		case authOK:
 			return r
 		case authDone:
 			return nil
 		}
-		if !hasKeys && !public {
+		// Sans passkey utilisable à cette adresse, le navigateur demande le mot de passe,
+		// comme avant les passkeys ; sinon, la page de connexion propose les deux.
+		if !public && !keys.usableAt(r) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Argonis", charset="UTF-8"`)
 			http.Error(w, "authentification requise", http.StatusUnauthorized)
 			return nil
 		}
 	}
-	if public || (!hasKeys && s.Password == "" && !s.Locked) {
+	if public || (!keys.any && s.Password == "" && !s.Locked) {
 		return r
 	}
 	toLogin(w, r)
@@ -375,7 +418,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // passwordLogin : connexion de secours par mot de passe (HTTP Basic), qui ouvre une session.
 func (s *Server) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.passwordAllowed(r.Context()) {
-		http.Error(w, "connexion par mot de passe désactivée : une passkey est enregistrée (ARGONIS_PASSWORD_FALLBACK=true pour la garder en secours)", http.StatusNotFound)
+		http.Error(w, "connexion par mot de passe désactivée : une passkey existe pour "+s.keyState(r.Context()).dash+
+			" (secours sur le serveur : sudo argonis passkey revoke <id>, ou ARGONIS_PASSWORD_FALLBACK=true)", http.StatusNotFound)
 		return
 	}
 	if s.tooMany(w, r) {
@@ -440,7 +484,7 @@ func (s *Server) dashboardHost(ctx context.Context) string {
 // doit porter. Une passkey ne vaut que pour le domaine où elle a été enregistrée.
 func (s *Server) relyingPartyOf(r *http.Request) (relyingParty, error) {
 	host := hostOnly(r.Host)
-	if host == "localhost" {
+	if host == hostLocal {
 		return relyingParty{ID: host, Origins: []string{"http://" + r.Host, "https://" + r.Host}}, nil
 	}
 	declared := s.dashboardHost(r.Context())

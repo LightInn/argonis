@@ -18,3 +18,5 @@ Chaque élément à relire dit, en une phrase, ce qu'il est, pourquoi il est mon
 Après la validation, une mise à jour de paquets ordinaire ne produit plus aucun signal : un fichier qui redevient exactement celui de son paquet met la référence à jour. Ce que vous ajoutez vous-même arrive en signal qui dit ce qui a changé (avant → après) : clé SSH, tâche planifiée, compte, membre d'un groupe, port. Un ajout démontrablement d'origine, comme le fichier d'un paquet que vous venez d'installer, reste signalé, mais en gravité basse.
 
 Alertes d'intrusion : une par machine et par contrôle, pour ce qui vient réellement de changer (règle absolue, ou écart à la référence validée, à partir du seuil), lisible seule : la machine, le changement, combien d'autres, et « Pas vous : » suivi du premier geste. La mise en route sur plusieurs machines et le premier contrôle après une mise à jour d'Argonis n'envoient qu'un message pour tout le parc.
+
+Ce que le contrôle ne voit pas est dit une fois, replié en bas de la page : un rootkit dans le noyau, ce qui ne vit qu'en mémoire, l'intérieur des conteneurs et des pods, un attaquant root qui réécrit ses traces jusqu'à la base des paquets.

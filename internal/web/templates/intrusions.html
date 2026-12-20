@@ -30,9 +30,16 @@
 
 {{range .Machines}}{{if not .Active}}{{template "intrusion-machine" .}}{{end}}{{end}}
 
-<details class="small card gap-top"><summary>Comment fonctionne ce contrôle, et ce qu'il ne voit pas</summary>
-<p class="muted">Au moins une fois par 24 h, à l'heure creuse, chaque machine est relue : une machine et un fichier à la fois, à priorité minimale, sans parcourir les disques. Le premier passage dresse la référence ; pour l'alléger, ce qui est démontrablement d'origine (fichier d'un paquet de la distribution non modifié, compte système sans shell ni mot de passe) est replié, le reste est à regarder. Les connexions SSH sont lues dans le journal d'authentification ou, à défaut, dans le journal de systemd.</p>
-<p class="muted">Il lit des fichiers : un attaquant devenu root peut les falsifier. Il ne vérifie pas l'intégrité des programmes ni les processus en cours, et ne regarde pas dans les conteneurs ni les pods. Un contrôle qui n'a pas pu lire ses fichiers est « impossible » et la machine n'est jamais déclarée saine ; un contrôle « indisponible ici » (la machine n'a rien à lire, par exemple aucun journal) est dit, sans plus. Dans le doute, un élément de la référence est à regarder.</p></details>
+<details class="small card gap-top" id="limites"><summary>Comment fonctionne ce contrôle, et ce qu'il ne voit pas</summary>
+<p class="muted">Au moins une fois par 24 h, à l'heure creuse, chaque machine est relue : une machine et un fichier à la fois, à priorité minimale, sans parcourir les disques. Le premier passage dresse la référence. Ce qui est démontrablement d'origine est replié, avec sa provenance : fichier d'un paquet non modifié, compte système sans shell ni mot de passe, fichier écrit par pam-auth-update, cloud-init, Coolify ou le script de k3s sous sa forme exacte. Le reste est à regarder. Une mise à jour de paquets ne produit aucun signal ; ce que vous ajoutez en produit un. Les connexions SSH sont lues dans le journal d'authentification ou, à défaut, dans le journal de systemd.</p>
+<p class="muted">Ce qu'il ne voit pas :</p>
+<ul class="muted">
+<li><b>Un rootkit dans le noyau.</b> Le contrôle lit les fichiers tels que le noyau les montre : un module malveillant peut cacher un fichier, un compte ou un port.</li>
+<li><b>Ce qui ne vit qu'en mémoire.</b> Un programme lancé puis effacé, ou injecté dans un processus, ne laisse rien dans les fichiers relus. Les processus en cours et l'intégrité des programmes ne sont pas vérifiés.</li>
+<li><b>L'intérieur des conteneurs et des pods.</b> Seuls les ports qu'ils publient sur l'hôte sont vus ; pour eux, un outil qui observe à l'exécution (Falco, CrowdSec) est le bon complément.</li>
+<li><b>Un attaquant devenu root qui efface ses traces.</b> Il peut réécrire les fichiers relus, et même la base des paquets sur laquelle repose « d'origine ».</li>
+</ul>
+<p class="muted">Un contrôle qui n'a pas pu lire ses fichiers est « impossible », et la machine n'est jamais déclarée saine. Un contrôle « indisponible ici » (la machine n'a rien à lire, par exemple aucun journal) est signalé tel quel. Dans le doute, un élément de la référence est à regarder.</p></details>
 {{end}}
 
 {{define "intrusion-machine"}}

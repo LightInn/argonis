@@ -553,3 +553,31 @@ func TestOverviewSaysIntrusion(t *testing.T) {
 		t.Fatal("le bandeau passe avant les gestes")
 	}
 }
+
+// Ce que le contrôle ne voit pas est dit une fois, replié, honnêtement.
+func TestIntrusionsLimitsSaidOnce(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	for _, n := range []string{"web-1", "web-2"} {
+		if err := intrusiontest.Pass(ctx, st, n, intrusiontest.FreshDebian("debian", 1, "203.0.113.10"), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if n := strings.Count(body, "ce qu'il ne voit pas"); n != 1 {
+		t.Fatalf("les limites sont dites %d fois", n)
+	}
+	i := strings.Index(body, `<details class="small card gap-top" id="limites">`)
+	if i < 0 {
+		t.Fatal("limites non repliées")
+	}
+	fold := body[i : i+strings.Index(body[i:], "</details>")]
+	for _, want := range []string{"rootkit dans le noyau", "en mémoire", "conteneurs et des pods", "base des paquets"} {
+		if !strings.Contains(fold, want) {
+			t.Errorf("limites sans %q", want)
+		}
+	}
+	if strings.Count(body, "rootkit") != 1 {
+		t.Error("les limites débordent du pli")
+	}
+}

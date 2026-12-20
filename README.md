@@ -691,8 +691,10 @@ Rien d'autre ne cherche un attaquant **déjà présent** : Argonis lit les faill
 ### Ce que ce contrôle ne voit pas
 
 - Il lit des fichiers : un attaquant qui a pris **root** sur une machine peut les falsifier. Il peut aussi remettre à l'identique la taille et la date d'un fichier modifié, et ce fichier ne sera alors pas relu. Un contrôle fait depuis l'hôte n'est pas une preuve contre un attaquant qui contrôle l'hôte.
+- Un **rootkit dans le noyau** peut cacher un fichier, un compte ou un port au contrôle, qui lit les fichiers tels que le noyau les montre. « D'origine » repose sur la base des paquets, qu'un attaquant root peut aussi réécrire.
+- Ce qui ne vit qu'**en mémoire** (programme lancé puis effacé, code injecté dans un processus) ne laisse rien dans les fichiers relus.
 - Il ne vérifie pas encore l'intégrité des programmes (`dpkg --verify`), les processus en cours, les fichiers SUID ni les modules du noyau : c'est l'étape suivante, plus coûteuse, qui devra être répartie sur plusieurs jours.
-- Il ne regarde ni les conteneurs ni les pods : pour cela, Falco et CrowdSec, quand ils tournent déjà dans vos clusters.
+- Il ne regarde pas à l'intérieur des conteneurs ni des pods (seuls les ports qu'ils publient sur l'hôte sont vus) : pour cela, Falco et CrowdSec, quand ils tournent déjà dans vos clusters.
 - Il ne bloque rien et ne nettoie rien : il alerte, la réponse est à vous.
 - Dans un cluster Kubernetes, le collecteur ne contrôle pas son propre conteneur ; il contrôle les instances Incus qu'il peut lire.
 

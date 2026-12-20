@@ -440,3 +440,27 @@ func TestIntrusionsDeviationTwoPaths(t *testing.T) {
 		t.Fatal("la clé de root, non acceptée, reste signalée")
 	}
 }
+
+// Une règle absolue n'a pas de bouton « c'est moi » : la justification est obligatoire.
+func TestIntrusionsRuleHasNoOneClickAccept(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	rule := store.IntrusionObs{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor avec les droits de root (UID 0)"}
+	sigs, err := st.RecordIntrusion(ctx, "srv", map[string]bool{"comptes": true}, []store.IntrusionObs{rule}, time.Now())
+	if err != nil || len(sigs) != 1 {
+		t.Fatal(sigs, err)
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if strings.Contains(body, "C&#39;est moi") || !strings.Contains(body, "justification obligatoire") || !strings.Contains(body, "(obligatoire)\" required") {
+		t.Fatal("règle absolue : pas d'acceptation d'un clic, justification exigée")
+	}
+	form := url.Values{"id": {strconv.FormatInt(sigs[0].ID, 10)}, "status": {"accepted"}, "note": {"c'est moi"}}
+	if w := post(t, h, "/intrusions/triage", form, true); w.Code >= 300 {
+		t.Fatalf("avec une note : %d", w.Code)
+	}
+	form.Set("note", "")
+	form.Set("status", "false_positive")
+	if w := post(t, h, "/intrusions/triage", form, true); w.Code != http.StatusBadRequest {
+		t.Fatalf("sans note : %d", w.Code)
+	}
+}

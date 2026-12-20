@@ -557,3 +557,24 @@ func TestIntrusionDeltaReadable(t *testing.T) {
 		}
 	}
 }
+
+// Une règle absolue ne s'accepte (ni ne se dit fausse) qu'avec une justification écrite.
+func TestTriageRuleNeedsNote(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	rule := stObs("comptes", "uid0:toor", "")
+	rule.Kind, rule.Severity = "rule", "critique"
+	sigs := record(t, s, "n1", ranOK("comptes"), t0, rule)
+	id := sigs[0].ID
+	for _, st := range []string{"accepted", "false_positive"} {
+		if err := s.TriageIntrusion(ctx, id, st, "  ", t0); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s sans note : %v", st, err)
+		}
+	}
+	if err := s.TriageIntrusion(ctx, id, "in_progress", "", t0); err != nil {
+		t.Fatalf("en cours sans note : %v", err)
+	}
+	if err := s.TriageIntrusion(ctx, id, "accepted", "compte de secours voulu, voir ticket 12", t0); err != nil {
+		t.Fatal(err)
+	}
+}

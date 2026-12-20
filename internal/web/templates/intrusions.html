@@ -76,7 +76,7 @@
   <td>{{.Title}}{{if .Detail}}<div class="muted small">{{.Detail}}</div>{{end}}{{if .Closed}}<div class="muted small">clos</div>{{end}}
     {{if or .Before .After}}<div class="small gap-top"><span class="muted">avant :</span> {{.Before}} <span aria-hidden="true">→</span><span class="sr-only">, </span> <span class="muted">après :</span> {{.After}}</div>{{end}}
     {{if .Package}}<div class="small"><span class="muted">paquet :</span> {{.Package}}</div>{{end}}
-    {{if not .Closed}}<div class="gap-top"><form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form></div>
+    {{if not .Closed}}{{if .Mine}}<div class="gap-top"><form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form></div>{{else}}<p class="small muted gap-top">Règle absolue : si c'est voulu, dites pourquoi dans le suivi (risque accepté ou faux positif, justification obligatoire).</p>{{end}}
     <details class="small gap-top"><summary>Ce n'est pas moi : que faire</summary>
     <ol>{{range .NotMe}}<li>{{.}}</li>{{end}}</ol>
     <form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="in_progress"><input type="hidden" name="note" value="ce n'est pas moi : en cours de traitement"><button type="submit" class="plain">Je m'en occupe</button></form></details>{{end}}</td>
@@ -85,7 +85,7 @@
     {{if not .Closed}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline">
       <input type="hidden" name="id" value="{{.ID}}">
       <select name="status" aria-label="Suivi"><option value="in_progress">en cours</option><option value="accepted">risque accepté</option><option value="false_positive">faux positif</option><option value="open">rouvrir</option></select>
-      <input type="text" name="note" placeholder="pourquoi ?" maxlength="500">
+      <input type="text" name="note" maxlength="500" aria-label="Justification"{{if eq .Change "rule"}} placeholder="pourquoi ? (obligatoire)" required{{else}} placeholder="pourquoi ?"{{end}}>
       <button type="submit" class="plain">enregistrer</button></form>{{end}}</td>
 </tr>
 {{end}}

@@ -38,10 +38,11 @@ type intrusionSignalView struct {
 	NotMe       []string // « ce n'est pas moi » : trois étapes concrètes
 }
 
-// mineLabels : ce qu'accepter un signal fait, selon son genre.
+// mineLabels : ce qu'accepter un écart fait de la référence. Une règle absolue n'en a pas :
+// elle ne s'accepte qu'avec une justification écrite, par la liste de suivi.
 var mineLabels = map[string]string{
 	"added": "C'est moi : l'intégrer à la référence", "modified": "C'est moi : l'intégrer à la référence",
-	"removed": "C'est moi : le retirer de la référence", "rule": "C'est moi : accepter ce risque",
+	"removed": "C'est moi : le retirer de la référence",
 }
 
 func signalView(g store.IntrusionSignal) intrusionSignalView {

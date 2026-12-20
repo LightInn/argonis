@@ -178,7 +178,7 @@ func (s *Store) RecordIntrusion(ctx context.Context, node string, ran map[string
 	for _, id := range ids {
 		var rules, states []IntrusionObs
 		for _, o := range by[id] {
-			if o.Kind == "rule" {
+			if o.Kind == ChangeRule {
 				rules = append(rules, o)
 			} else {
 				states = append(states, o)
@@ -293,7 +293,7 @@ func recordRules(ctx context.Context, tx *sql.Tx, node, check string, rules []In
 	keep := map[string]bool{}
 	for _, o := range rules {
 		keep[o.Key+"\x00rule"] = true
-		sig, isNew, err := upsertSignal(ctx, tx, node, check, o.Key, "rule", o.Severity, o.Title, o.Detail, "", o.Path, now, delta{pkg: o.Package})
+		sig, isNew, err := upsertSignal(ctx, tx, node, check, o.Key, ChangeRule, o.Severity, o.Title, o.Detail, "", o.Path, now, delta{pkg: o.Package})
 		if err != nil {
 			return nil, err
 		}
@@ -725,28 +725,22 @@ func (s *Store) TriageIntrusion(ctx context.Context, id int64, status, note stri
 		return err
 	}
 	defer tx.Rollback()
-	var node, check, key, change, fp, path, title, detail, reason, pkg string
+	var g triagedSignal
 	err = tx.QueryRowContext(ctx, `SELECT node,check_id,key,change,fp,path,title,detail,reason,package FROM intrusion_signals WHERE id=?`, id).Scan(
-		&node, &check, &key, &change, &fp, &path, &title, &detail, &reason, &pkg)
+		&g.node, &g.check, &g.key, &g.change, &g.fp, &g.path, &g.title, &g.detail, &g.reason, &g.pkg)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w : signal %d introuvable", ErrInvalid, id)
 	}
 	if err != nil {
 		return err
 	}
-	if status == "accepted" && change != "rule" {
-		switch change {
-		case "removed":
-			_, err = tx.ExecContext(ctx, `DELETE FROM intrusion_baselines WHERE node=? AND check_id=? AND key=?`, node, check, key)
-		default:
-			// La référence reprend l'état accepté, lisible pour un prochain écart.
-			title = strings.TrimPrefix(strings.TrimPrefix(title, "Nouveau : "), "Modifié : ")
-			_, err = tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,first_seen,validated_at,detail,reason,package) VALUES(?,?,?,?,?,?,?,?,?,?,?)
-				ON CONFLICT(node,check_id,key) DO UPDATE SET fingerprint=excluded.fingerprint,title=excluded.title,path=excluded.path,size=0,mtime='',
-				validated_at=excluded.validated_at,detail=excluded.detail,reason=excluded.reason,package=excluded.package`,
-				node, check, key, fp, title, path, ts(now), ts(now), detail, reason, pkg)
-		}
-		if err != nil {
+	// Une règle absolue (second compte root, unité qui lance /tmp…) ne s'écarte pas d'un clic :
+	// l'accepter ou la dire fausse demande une justification écrite.
+	if g.change == ChangeRule && (status == StatusAccepted || status == StatusFalsePositive) && strings.TrimSpace(note) == "" {
+		return fmt.Errorf("%w : une règle absolue ne s'accepte qu'avec une justification", ErrInvalid)
+	}
+	if status == StatusAccepted && g.change != ChangeRule {
+		if err := g.intoBaseline(ctx, tx, now); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE intrusion_signals SET closed_at=? WHERE id=?`, ts(now), id); err != nil {
@@ -757,6 +751,29 @@ func (s *Store) TriageIntrusion(ctx context.Context, id int64, status, note stri
 		return err
 	}
 	return tx.Commit()
+}
+
+// ChangeRule : le genre d'un signal de règle absolue (les écarts sont added, modified, removed).
+const ChangeRule = "rule"
+
+// triagedSignal : ce qu'il faut d'un écart accepté pour l'intégrer à la référence.
+type triagedSignal struct {
+	node, check, key, change, fp, path, title, detail, reason, pkg string
+}
+
+// intoBaseline intègre l'écart accepté à la référence : un retrait l'en ôte ; un ajout ou une
+// modification y entre avec son état, lisible pour un prochain écart.
+func (g triagedSignal) intoBaseline(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	if g.change == "removed" {
+		_, err := tx.ExecContext(ctx, `DELETE FROM intrusion_baselines WHERE node=? AND check_id=? AND key=?`, g.node, g.check, g.key)
+		return err
+	}
+	title := strings.TrimPrefix(strings.TrimPrefix(g.title, "Nouveau : "), "Modifié : ")
+	_, err := tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,first_seen,validated_at,detail,reason,package) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(node,check_id,key) DO UPDATE SET fingerprint=excluded.fingerprint,title=excluded.title,path=excluded.path,size=0,mtime='',
+		validated_at=excluded.validated_at,detail=excluded.detail,reason=excluded.reason,package=excluded.package`,
+		g.node, g.check, g.key, g.fp, title, g.path, ts(now), ts(now), g.detail, g.reason, g.pkg)
+	return err
 }
 
 // IntrusionFileCache donne, pour chaque fichier validé de la référence, ce qui permet de ne

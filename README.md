@@ -259,6 +259,7 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_NVD_URL` | API CVE 2.0 du NIST | scores CVSS des avis qui n'en ont pas ; `off` pour désactiver |
 | `ARGONIS_EOL_URL` | API d'endoflife.date | fins de support et dernières versions des services de l'hôte (PostgreSQL, MongoDB…) ; `off` pour désactiver |
 | `ARGONIS_DEBIAN_TRACKER_URL` | export JSON du suivi de sécurité de Debian | failles que Debian ne corrigera pas ou reporte (no-dsa, ignored, postponed, fin de suivi), lues une fois par jour et rangées avec la raison de Debian ; `off` pour désactiver |
+| `ARGONIS_UBUNTU_TRACKER_URL` | préfixe des fiches par CVE du suivi de sécurité d'Ubuntu | failles qu'Ubuntu ne corrigera pas ou reporte (ignored, deferred, fin de support standard), lues une CVE à la fois pour les seules failles sans correctif des paquets Ubuntu (200 au plus par analyse, relues chaque semaine) ; `off` pour désactiver |
 | `ARGONIS_NVD_KEY` / `ARGONIS_NVD_KEY_FILE` | vide | clé d'API NIST facultative (40 CVE par passage au lieu de 5) |
 | `ARGONIS_FEEDS` | vide | flux RSS ou Atom de veille, séparés par des espaces |
 | `ARGONIS_CLUSTER_NAMESPACE` | `argonis` | espace de noms de la release Helm d'Argonis : sur un agent k3s, seul un Argonis de cet espace lui fait céder ses pods |

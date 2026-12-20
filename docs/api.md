@@ -150,6 +150,7 @@ Tout appareil appairé et connecté peut lire et modifier les réglages du serve
 - Ajoutés en v0.5 : `connectors.nvd` (booléen) et `watch.feeds` (liste d'adresses de flux RSS ou Atom, non secrète).
 - Ajouté en v0.11 : `connectors.eol` (booléen) : fins de support et dernières versions des services de l'hôte (endoflife.date). Coupé, les données déjà lues sont oubliées et aucun geste de fin de support n'apparaît.
 - Ajouté : `connectors.debian` (booléen, `ARGONIS_DEBIAN_TRACKER_URL=off` pour couper) : suivi de sécurité de Debian, lu une fois par jour après les alertes. Coupé, les décisions déjà lues sont oubliées.
+- Ajouté : `connectors.ubuntu` (booléen, `ARGONIS_UBUNTU_TRACKER_URL=off` pour couper) : suivi de sécurité d'Ubuntu, une fiche par CVE sans correctif des paquets Ubuntu, au plus 200 par analyse, relue chaque semaine. Coupé, les décisions déjà lues sont oubliées.
 - `alerts.webhooks` est une liste de destinations : `hosts[{kind,host,managed,index}]` (jamais l'adresse complète, qui contient un secret). `managed` : fixée par l'environnement du serveur, non modifiable.
 
 `PATCH /api/v1/settings` `{set:{clé:valeur}, clear:[clé], append:{clé:valeur}, drop:{clé:[index]}}` : tout est validé avant d'enregistrer quoi que ce soit ; la réponse est celle du GET. `set` remplace, `clear` revient à la valeur du serveur, `append` ajoute une destination d'alerte (`alerts.webhooks`), `drop` en retire par `index`. Erreur 400 `invalid_request` avec le motif en français. Le collecteur applique les changements sous 10 secondes, sans redémarrage.

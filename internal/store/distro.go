@@ -60,10 +60,10 @@ func (s *Store) ReplaceDistroStatus(ctx context.Context, ecosystems []string, st
 	})
 }
 
-// ClearDistroStatus oublie les décisions (source coupée par le réglage).
+// ClearDistroStatus oublie les décisions de Debian (source coupée par le réglage).
 func (s *Store) ClearDistroStatus(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM distro_status`); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM distro_status WHERE ecosystem LIKE 'Debian:%'`); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM feeds WHERE name = ?`, FeedDebian)

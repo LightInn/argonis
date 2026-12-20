@@ -52,6 +52,7 @@ type Collector struct {
 	EOL      EOLAPI        // nil : pas de fins de support des services de l'hôte
 	Distro   DistroAPI     // nil : pas de suivi de sécurité de Debian
 	CPE      CPEAPI        // nil : pas de failles par CPE pour les serveurs hors distribution
+	Ubuntu   UbuntuAPI     // nil : pas de suivi de sécurité d'Ubuntu
 	Feeds    FeedAPI       // flux de veille (pré-annonces)
 	FeedURLs []string
 	KEV      bool // source KEV activée
@@ -82,6 +83,7 @@ type Collector struct {
 	intrusionBusy     atomic.Bool                            // un passage est en cours
 	eolRetry          time.Time                              // fins de support : pas de nouvel essai avant (après un échec)
 	distroRetry       time.Time                              // suivi de Debian : idem
+	ubuntuRetry       time.Time                              // suivi d'Ubuntu : idem
 
 	// Report : le rapport de la semaine (voir report.go).
 	Report      ReportConfig
@@ -333,6 +335,7 @@ func (c *Collector) afterMatch(ctx context.Context) (context.Context, []string) 
 	// rangent les failles à partir du tour suivant.
 	warnings = append(warnings, c.refreshDistro(ctx)...)
 	warnings = append(warnings, c.refreshCPE(ctx)...)
+	warnings = append(warnings, c.refreshUbuntu(ctx)...)
 	return pctx, warnings
 }
 

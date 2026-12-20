@@ -134,6 +134,7 @@ var Fields = []Field{
 	{Key: "connectors.nvd", Group: GroupConnectors, Label: "Scores NVD (NIST)", Kind: Bool, Help: "Sévérité CVSS des failles dont l'avis OSV n'a pas encore de score."},
 	{Key: "connectors.eol", Group: GroupConnectors, Label: "Fins de support (endoflife.date)", Kind: Bool, Help: "Branche maintenue et dernière version des services de l'hôte (PostgreSQL, MongoDB…)."},
 	{Key: "connectors.debian", Group: GroupConnectors, Label: "Suivi de sécurité Debian", Kind: Bool, Help: "Failles que Debian ne corrigera pas ou reporte (no-dsa, ignored, postponed) : rangées avec la raison de Debian."},
+	{Key: "connectors.ubuntu", Group: GroupConnectors, Label: "Suivi de sécurité Ubuntu", Kind: Bool, Help: "Failles qu'Ubuntu ne corrigera pas ou reporte (ignored, deferred) : une fiche lue par faille sans correctif, au plus 200 par analyse."},
 	{
 		Key: keyFeeds, Group: GroupConnectors, Label: "Veille : flux RSS ou Atom", Kind: List, Example: "https://www.openwall.com/lists/oss-security/feed/",
 		Help: "Les annonces qui citent un paquet ou une image installés sont signalées avant OSV.",

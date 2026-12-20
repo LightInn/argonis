@@ -38,6 +38,7 @@ var bindings = map[string]binding{
 	"connectors.nvd":          feed(func(c *config.Config) *string { return &c.NVDURL }),
 	"connectors.eol":          feed(func(c *config.Config) *string { return &c.EOLURL }),
 	"connectors.debian":       feed(func(c *config.Config) *string { return &c.DebianURL }),
+	"connectors.ubuntu":       feed(func(c *config.Config) *string { return &c.UbuntuURL }),
 	keyFeeds:                  added(func(c *config.Config) *string { return &c.Feeds }),
 	keyHostCommands:           lines(func(c *config.Config) *string { return &c.HostCommands }),
 	keyOwnImages:              ownImages(),

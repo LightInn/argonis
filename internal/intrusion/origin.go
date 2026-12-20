@@ -7,6 +7,7 @@ import (
 	"crypto/sha1" //nolint:gosec // apk note ses fichiers en SHA-1 : on compare, on ne protège rien
 	"encoding/base64"
 	"encoding/hex"
+	"slices"
 	"strings"
 )
 
@@ -259,22 +260,36 @@ func (e *Env) origin(ctx context.Context, path string, data []byte) (bool, strin
 		if !ix.read {
 			e.loadUnits(ctx, ix)
 		}
-		if u, ok := pickUnit(ix.units[strings.TrimPrefix(m, "md5:")], baseName(path)); ok {
-			return true, "identique à " + u.path + ", livré par le paquet " + u.pkg + " (unité activée)"
+		if u, alias, ok := pickUnit(ix.units[strings.TrimPrefix(m, "md5:")], baseName(path), data); ok {
+			return true, "identique à " + u.path + alias + ", livré par le paquet " + u.pkg + " (unité activée)"
 		}
 	}
 	return false, "n'appartient à aucun paquet"
 }
 
-// pickUnit préfère l'unité livrée du même nom (un alias en porte souvent un autre).
-func pickUnit(us []unitFile, name string) (unitFile, bool) {
+// pickUnit ne retient qu'une unité livrée sous le même nom, ou dont le contenu (identique)
+// déclare ce nom comme alias (Alias= de [Install] : sshd.service pour ssh.service). Un contenu
+// identique sous un autre nom ne prouve rien : debug-shell.service copié sur ssh.service ferait
+// tourner un shell root sous un nom déjà activé.
+func pickUnit(us []unitFile, name string, data []byte) (unitFile, string, bool) {
 	for _, u := range us {
 		if baseName(u.path) == name {
-			return u, true
+			return u, "", true
 		}
 	}
-	if len(us) > 0 {
-		return us[0], true
+	if len(us) > 0 && declaresAlias(string(data), name) {
+		return us[0], " dont c'est un alias déclaré", true
 	}
-	return unitFile{}, false
+	return unitFile{}, "", false
+}
+
+// declaresAlias : une ligne Alias= de l'unité nomme name.
+func declaresAlias(unit, name string) bool {
+	for _, l := range strings.Split(unit, "\n") {
+		v, ok := strings.CutPrefix(strings.TrimSpace(l), "Alias=")
+		if ok && slices.Contains(strings.Fields(v), name) {
+			return true
+		}
+	}
+	return false
 }

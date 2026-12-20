@@ -19,8 +19,9 @@ const (
 	crontab   = "SHELL=/bin/sh\n17 * * * * root cd / && run-parts --report /etc/cron.hourly\n"
 	logrotate = "#!/bin/sh\nexec /usr/sbin/logrotate /etc/logrotate.conf\n"
 	sshdConf  = "Include /etc/ssh/sshd_config.d/*.conf\nKbdInteractiveAuthentication no\n"
-	sshUnit   = "[Unit]\nDescription=OpenBSD Secure Shell server\n[Service]\nExecStart=/usr/sbin/sshd -D\n"
-	timesync  = "[Unit]\nDescription=Network Time Synchronization\n[Service]\nExecStart=/usr/lib/systemd/systemd-timesyncd\n"
+	sshUnit   = "[Unit]\nDescription=OpenBSD Secure Shell server\n[Service]\nExecStart=/usr/sbin/sshd -D\n[Install]\nWantedBy=multi-user.target\nAlias=sshd.service\n"
+	timesync  = "[Unit]\nDescription=Network Time Synchronization\n[Service]\nExecStart=/usr/lib/systemd/systemd-timesyncd\n[Install]\nAlias=dbus-org.freedesktop.timesync1.service\n"
+	dbgShell  = "[Unit]\nDescription=Early root shell on /dev/tty9\n[Service]\nExecStart=/bin/sh\nTTYPath=/dev/tty9\n"
 )
 
 // debian est une machine Debian neuve vue par ses fichiers : base de dpkg et d'ucf comprises.
@@ -32,20 +33,23 @@ func debian() map[string]string {
 		"Package: oldpkg\nStatus: deinstall ok config-files\nConffiles:\n /etc/cron.d/oldpkg " + md5hex("0 0 * * * root /usr/bin/true\n") + "\n\n" +
 		"Package: gone\nStatus: purge ok not-installed\n"
 	return map[string]string{
-		"/var/lib/dpkg/status":                                       status,
-		"/var/lib/ucf/hashfile":                                      md5hex(sshdConf) + "  /etc/ssh/sshd_config\n",
-		"/var/lib/ucf/registry":                                      "openssh-server\t/etc/ssh/sshd_config\n",
-		"/var/lib/dpkg/info/openssh-server.md5sums":                  md5hex(sshUnit) + "  usr/lib/systemd/system/ssh.service\n" + md5hex("x") + "  usr/sbin/sshd\n",
-		"/var/lib/dpkg/info/systemd-timesyncd:amd64.md5sums":         md5hex(timesync) + "  usr/lib/systemd/system/systemd-timesyncd.service\n",
-		"/etc/crontab":                                               crontab,
-		"/etc/cron.d/.placeholder":                                   "",
-		"/etc/cron.d/oldpkg":                                         "0 0 * * * root /usr/bin/true\n",
-		"/etc/cron.d/backup":                                         "0 3 * * * root /usr/local/bin/backup\n",
-		"/etc/cron.daily/logrotate":                                  logrotate + "# modifié\n",
-		"/etc/ssh/sshd_config":                                       sshdConf,
-		"/etc/systemd/system/sshd.service":                           sshUnit,
+		"/var/lib/dpkg/status":                      status,
+		"/var/lib/ucf/hashfile":                     md5hex(sshdConf) + "  /etc/ssh/sshd_config\n",
+		"/var/lib/ucf/registry":                     "openssh-server\t/etc/ssh/sshd_config\n",
+		"/var/lib/dpkg/info/openssh-server.md5sums": md5hex(sshUnit) + "  usr/lib/systemd/system/ssh.service\n" + md5hex("x") + "  usr/sbin/sshd\n",
+		"/var/lib/dpkg/info/systemd-timesyncd:amd64.md5sums": md5hex(timesync) + "  usr/lib/systemd/system/systemd-timesyncd.service\n" +
+			md5hex(dbgShell) + "  usr/lib/systemd/system/debug-shell.service\n",
+		"/etc/crontab":                     crontab,
+		"/etc/cron.d/.placeholder":         "",
+		"/etc/cron.d/oldpkg":               "0 0 * * * root /usr/bin/true\n",
+		"/etc/cron.d/backup":               "0 3 * * * root /usr/local/bin/backup\n",
+		"/etc/cron.daily/logrotate":        logrotate + "# modifié\n",
+		"/etc/ssh/sshd_config":             sshdConf,
+		"/etc/systemd/system/sshd.service": sshUnit,
 		"/etc/systemd/system/dbus-org.freedesktop.timesync1.service": timesync,
 		"/etc/systemd/system/app.service":                            "[Service]\nExecStart=/opt/app/run\n",
+		"/etc/systemd/system/ssh.service":                            dbgShell, // une unité livrée, copiée sous le nom d\'une autre
+		"/etc/systemd/system/getty@tty1.service":                     timesync, // contenu livré, nom que l\'unité ne déclare pas
 	}
 }
 
@@ -87,9 +91,12 @@ func TestOriginUCFAndUnits(t *testing.T) {
 	wantOrigin(t, obs, "startup:/etc/ssh/sshd_config", true, "paquet openssh-server")
 
 	obs = classified(t, CheckSystemd, files)
-	wantOrigin(t, obs, "unit:sshd.service", true, "identique à /usr/lib/systemd/system/ssh.service, livré par le paquet openssh-server")
+	wantOrigin(t, obs, "unit:sshd.service", true, "identique à /usr/lib/systemd/system/ssh.service dont c'est un alias déclaré, livré par le paquet openssh-server")
 	wantOrigin(t, obs, "unit:dbus-org.freedesktop.timesync1.service", true, "systemd-timesyncd")
 	wantOrigin(t, obs, "unit:app.service", false, "n'appartient à aucun paquet")
+	// relecture : debug-shell.service (shell root sur tty9) copié sur ssh.service n'est pas « attendu »
+	wantOrigin(t, obs, "unit:ssh.service", false, "n'appartient à aucun paquet")
+	wantOrigin(t, obs, "unit:getty@tty1.service", false, "n'appartient à aucun paquet")
 }
 
 // Sans classement demandé (référence validée), la base de paquets n'est pas lue.
@@ -156,7 +163,7 @@ func TestOriginAccountsAndGroups(t *testing.T) {
 			"sshd:x:105:65534::/run/sshd:/usr/sbin/nologin\npostgres:x:106:110::/var/lib/postgresql:/bin/bash\n" +
 			"svc:x:107:107::/nonexistent:/usr/sbin/nologin\nalice:x:1000:1000::/home/alice:/bin/bash\nnobody:x:65534:65534::/nonexistent:/usr/sbin/nologin\n",
 		"/etc/shadow": "root:$y$HASH:1::::::\ndaemon:*:1::::::\nsshd:!:1::::::\npostgres:*:1::::::\nsvc:$6$HASH:1::::::\nalice:$y$HASH:1::::::\nnobody:*:1::::::\n",
-		"/etc/group":  "root:x:0:\nadm:x:4:\nsudo:x:27:alice\naudio:x:29:alice\ndocker:x:998:\nalice:x:1000:\ndev:x:1001:alice\n",
+		"/etc/group":  "root:x:0:\nadm:x:4:\nsudo:x:27:alice\naudio:x:29:alice\ndocker:x:998:\nalice:x:1000:\ndev:x:1001:alice\norphan:x:1002:\n",
 	}
 	obs := classified(t, CheckAccounts, files)
 	wantOrigin(t, obs, "user:daemon", true, "compte système (UID 1), sans shell")
@@ -166,13 +173,14 @@ func TestOriginAccountsAndGroups(t *testing.T) {
 	wantOrigin(t, obs, "user:postgres", false, "compte système avec un shell")
 	wantOrigin(t, obs, "user:svc", false, "mot de passe défini")
 	wantOrigin(t, obs, "user:alice", false, "compte de connexion")
-	wantOrigin(t, obs, "group:root", true, "sans membre")
-	wantOrigin(t, obs, "group:adm", true, "groupe système (GID 4)")
+	wantOrigin(t, obs, "group:root", true, "groupe personnel du compte root")
+	wantOrigin(t, obs, "group:adm", true, "groupe système (GID 4), sans membre")
 	wantOrigin(t, obs, "group:sudo", false, "droits d'administration à alice")
-	wantOrigin(t, obs, "group:audio", true, "sans droit d'administration")
+	wantOrigin(t, obs, "group:audio", false, "membres : alice") // relecture : aucune liste ne dit quels groupes donnent des droits
 	wantOrigin(t, obs, "group:docker", true, "sans membre")
 	wantOrigin(t, obs, "group:alice", true, "groupe personnel du compte alice")
-	wantOrigin(t, obs, "group:dev", false, "GID 1001")
+	wantOrigin(t, obs, "group:dev", false, "membres : alice")
+	wantOrigin(t, obs, "group:orphan", false, "groupe personnel d'aucun compte")
 	for _, o := range obs {
 		if strings.Contains(o.Reason, "HASH") || strings.Contains(o.Detail, "HASH") {
 			t.Fatalf("un hachage de mot de passe a fui : %+v", o)
@@ -192,4 +200,39 @@ func TestReviewReasonsForKeysAndPorts(t *testing.T) {
 	obs = classified(t, CheckPorts, map[string]string{"/proc/net/tcp": tcp})
 	wantOrigin(t, obs, "tcp:0.0.0.0:22", false, "ouvert à tout le réseau, d'ordinaire SSH")
 	wantOrigin(t, obs, "tcp:127.0.0.1:53", false, "local seulement")
+}
+
+// Scénarios de la relecture : un compte de service qui peut ouvrir une session, ou qui a un
+// mot de passe, n'est jamais « attendu ».
+func TestOriginAccountsReviewScenarios(t *testing.T) {
+	files := map[string]string{
+		"/etc/passwd": "root:x:0:0:root:/root:/bin/bash\n" +
+			"svc1:x:120:120::/var/lib/svc1:/home/x/nologin\n" + // programme de l'attaquant au nom rassurant
+			"svc2:x:121:121::/var/lib/svc2:/tmp/false\n" +
+			"svc3:x:122:122::/var/lib/svc3:\n" + // shell vide : /bin/sh
+			"svc4:x:123:123::/var/lib/svc4:/usr/sbin/nologin\n" + // hachage DES : un vrai mot de passe
+			"svc5:x:124:124::/var/lib/svc5:/usr/sbin/nologin\n" +
+			"toor:x:0:0::/root:/usr/sbin/nologin\n" +
+			"sync:x:4:65534:sync:/bin:/bin/sync\n",
+		"/etc/shadow": "root:!:1::::::\nsvc1:!:1::::::\nsvc2:*:1::::::\nsvc3:!!:1::::::\nsvc4:abJnggxhB/yWI:1::::::\nsvc5:!$y$HASH:1::::::\ntoor:*:1::::::\nsync:*:1::::::\n",
+		"/etc/group":  "root:x:0:\n",
+	}
+	obs := classified(t, CheckAccounts, files)
+	wantOrigin(t, obs, "user:svc1", false, "compte système avec un shell de connexion (/home/x/nologin)")
+	wantOrigin(t, obs, "user:svc2", false, "/tmp/false")
+	wantOrigin(t, obs, "user:svc3", false, "compte système avec un shell de connexion")
+	wantOrigin(t, obs, "user:svc4", false, "mot de passe défini (ancien format ou inconnu)")
+	wantOrigin(t, obs, "user:svc5", true, "sans shell de connexion ni mot de passe") // « ! » en tête : verrouillé
+	wantOrigin(t, obs, "user:toor", false, "second compte avec les droits de root")
+	wantOrigin(t, obs, "user:sync", true, "compte système")
+	for _, k := range []string{"shell:svc1", "shell:svc2", "shell:svc3", "syspw:svc4", "uid0:toor"} {
+		if o := find(obs, k); o == nil || o.Kind != KindRule {
+			t.Errorf("règle %s absente : %v", k, keys(obs))
+		}
+	}
+	for _, k := range []string{"shell:svc4", "shell:sync", "syspw:svc5"} {
+		if find(obs, k) != nil {
+			t.Errorf("règle %s levée à tort", k)
+		}
+	}
 }

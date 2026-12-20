@@ -12,7 +12,7 @@
 <section class="machine">
 <div class="machine-head"><h2>{{.Node}}</h2>{{if .Active}}<span class="chip-s t-crit">{{.Active}} {{plural .Active "signal" "signaux"}}</span>{{else if .Unverified}}<span class="chip-s t-moy">non vérifiée</span>{{else if .Clean}}<span class="chip-s t-basse">rien d'anormal</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">référence à valider</span>{{end}}</div>
 <p class="small muted">{{if .LastRun}}Contrôlée {{ago .LastRun.FinishedAt}}{{if .LastRun.Incomplete}}, passage incomplet{{end}}.{{if .Stale}} C'est trop ancien pour la dire saine.{{end}}{{else}}Jamais contrôlée.{{end}}
-  {{range .Unavailables}}Les {{.Label}} ne sont pas lisibles sur cette machine : ce contrôle est indisponible ici, les autres comptent.{{end}}</p>
+  {{range .Unavailables}}Les {{.Label}} ne sont pas suivies : cette machine n'en garde aucun journal. Ce contrôle est indisponible ici, les autres comptent.{{end}}</p>
 {{if .LastRun}}{{if not .LastRun.OK}}<p class="err-text small">{{.LastRun.Message}}</p>{{end}}
 {{range .Impossibles}}<p class="err-text small">Contrôle des {{.Label}} impossible : {{.Reason}}</p>{{end}}{{end}}
 
@@ -62,5 +62,5 @@
 
 <details class="small card gap-top"><summary>Comment fonctionne ce contrôle, et ce qu'il ne voit pas</summary>
 <p class="muted">Au moins une fois par 24 h, à l'heure creuse, chaque machine est relue : une machine et un fichier à la fois, à priorité minimale, sans parcourir les disques. Le premier passage dresse la référence ; pour l'alléger, ce qui est démontrablement d'origine (fichier d'un paquet de la distribution non modifié, compte système sans shell ni mot de passe) est replié, le reste est à regarder. Les connexions SSH sont lues dans le journal d'authentification ou, à défaut, dans le journal de systemd.</p>
-<p class="muted">Il lit des fichiers : un attaquant devenu root peut les falsifier. Il ne vérifie pas l'intégrité des programmes ni les processus en cours, et ne regarde pas dans les conteneurs ni les pods. Un contrôle qui n'a pas pu lire ses fichiers est « impossible » et la machine n'est jamais déclarée saine ; un contrôle « indisponible ici » (rien à lire sur cette machine) est dit, sans plus.</p></details>
+<p class="muted">Il lit des fichiers : un attaquant devenu root peut les falsifier. Il ne vérifie pas l'intégrité des programmes ni les processus en cours, et ne regarde pas dans les conteneurs ni les pods. Un contrôle qui n'a pas pu lire ses fichiers est « impossible » et la machine n'est jamais déclarée saine ; un contrôle « indisponible ici » (la machine n'a rien à lire, par exemple aucun journal) est dit, sans plus. Dans le doute, un élément de la référence est à regarder.</p></details>
 {{end}}

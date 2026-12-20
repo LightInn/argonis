@@ -131,9 +131,27 @@ func TestSSHLoginsAuthLogBeforeJournald(t *testing.T) {
 	}
 }
 
+// Scénario de la relecture : journald présent sur la machine mais illisible d'ici (journalctl
+// absent ou supprimé, lecteur Incus qui ne sait pas le lire) : le contrôle est impossible, la
+// machine reste non vérifiée. Seule une machine sans aucun journal le rend indisponible.
+func TestSSHLoginsJournaldPresentButUnreadable(t *testing.T) {
+	for _, dir := range journalDirs {
+		files := map[string]string{dir + "/0123/system.journal": "binaire"}
+		for name, r := range map[string]Reader{
+			"lecteur sans journald":  NewMemReader(files),
+			"journalctl introuvable": &journalReader{MemReader: NewMemReader(files), err: ErrUnsupported},
+		} {
+			res := Run(context.Background(), []Check{CheckSSHLogins}, NewEnv(r, nil, nil), 0)
+			if res.Unreadable[checkSSHLogins] == "" || len(res.Unavailable) != 0 || !strings.Contains(res.Unreadable[checkSSHLogins], dir) {
+				t.Errorf("%s, %s : %+v", dir, name, res)
+			}
+		}
+	}
+}
+
 // journalctl présent mais en échec : le contrôle est impossible, pas indisponible.
 func TestSSHLoginsJournaldFailureUnreadable(t *testing.T) {
-	jr := &journalReader{MemReader: NewMemReader(map[string]string{}), err: errors.New("journalctl : Failed to open journal")}
+	jr := &journalReader{MemReader: NewMemReader(map[string]string{"/var/log/journal/x/system.journal": "j"}), err: errors.New("journalctl : Failed to open journal")}
 	_, err := CheckSSHLogins.Run(context.Background(), NewEnv(jr, nil, nil))
 	if err == nil || errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err = %v", err)

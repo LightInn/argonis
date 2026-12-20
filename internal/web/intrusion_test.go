@@ -84,7 +84,7 @@ func TestIntrusionsHeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	for _, want := range []string{"Rien d'anormal sur 1 machine", "connexions SSH ne sont pas lisibles", "indisponible ici"} {
+	for _, want := range []string{"Rien d'anormal sur 1 machine", "connexions SSH ne sont pas suivies", "indisponible ici"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("machine saine, SSH indisponible : page sans %q", want)
 		}

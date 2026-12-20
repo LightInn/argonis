@@ -165,10 +165,35 @@ func sshLogLines(ctx context.Context, e *Env) ([]string, error) {
 		return journalMessages(b), nil
 	case tooBig != nil:
 		return nil, tooBig
-	case errors.Is(err, ErrUnsupported):
-		return nil, fmt.Errorf("ni %s, ni journal de systemd lisible d'ici : %w", strings.Join(authLogs, " ni "), ErrUnavailable)
 	}
-	return nil, fmt.Errorf("journal de systemd : %w", err)
+	// Le journal de systemd n'est pas lisible d'ici. S'il existe sur la machine, le contrôle est
+	// impossible (machine non vérifiée) : on ne perd pas le suivi des connexions sans le dire.
+	// Seule une machine sans aucun journal rend le contrôle indisponible.
+	dir, serr := journalDir(ctx, e)
+	switch {
+	case serr != nil:
+		return nil, fmt.Errorf("journal de systemd : %w ; %w", serr, ErrUnreadable)
+	case dir != "":
+		return nil, fmt.Errorf("journal de systemd présent (%s) mais illisible d'ici : %w : %w", dir, err, ErrUnreadable)
+	}
+	return nil, fmt.Errorf("aucun journal sur cette machine (ni %s, ni journal de systemd) : %w", strings.Join(authLogs, ", "), ErrUnavailable)
+}
+
+// journalDirs : où journald écrit, de façon persistante ou non.
+var journalDirs = []string{"/var/log/journal", "/run/log/journal"}
+
+// journalDir rend le premier dossier de journald présent, ou "" s'il n'y en a aucun.
+func journalDir(ctx context.Context, e *Env) (string, error) {
+	for _, d := range journalDirs {
+		_, err := e.Stat(ctx, d)
+		switch {
+		case err == nil:
+			return d, nil
+		case !errors.Is(err, ErrNotExist):
+			return "", fmt.Errorf("%s : %w", d, err)
+		}
+	}
+	return "", nil
 }
 
 // journalMessages extrait le champ MESSAGE de chaque ligne de « journalctl --output=json ».

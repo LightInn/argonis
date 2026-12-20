@@ -1,7 +1,6 @@
 package intrusion
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -57,14 +56,21 @@ func readAccounts(ctx context.Context, e *Env) ([]account, error) {
 	return out, nil
 }
 
-var noLoginShells = map[string]bool{"nologin": true, "false": true, "sync": true, "halt": true, "shutdown": true}
-
-func shellAllowsLogin(sh string) bool {
-	if sh == "" {
-		return false
-	}
-	return !noLoginShells[sh[strings.LastIndex(sh, "/")+1:]]
+// noLoginShells : liste fermée, par chemin complet, des programmes qui n'ouvrent pas de
+// session. Le nom seul ne suffit pas (/tmp/nologin serait le programme de n'importe qui), et un
+// shell vide vaut /bin/sh : connexion possible.
+var noLoginShells = map[string]bool{
+	"/usr/sbin/nologin": true, "/sbin/nologin": true, "/usr/bin/nologin": true, "/bin/nologin": true,
+	"/bin/false": true, "/usr/bin/false": true, "/bin/sync": true, "/usr/bin/sync": true,
+	"/sbin/halt": true, "/usr/sbin/halt": true, "/sbin/shutdown": true, "/usr/sbin/shutdown": true,
 }
+
+func shellAllowsLogin(sh string) bool { return !noLoginShells[sh] }
+
+// passwordLocked : le champ de shadow ne contient aucun hachage utilisable (« * », « ! »,
+// « !! », ou un hachage désactivé par « ! » en tête). Tout autre contenu, hachage DES de 13
+// caractères compris, est un mot de passe.
+func passwordLocked(p string) bool { return p == "*" || strings.HasPrefix(p, "!") }
 
 // CheckAccounts : comptes anormaux (règles) et liste des comptes et groupes (état).
 // Le champ « mot de passe » de shadow n'est lu que pour savoir s'il est vide ou défini : il
@@ -102,7 +108,7 @@ var CheckAccounts = Check{ID: checkAccounts, Removal: true, Run: func(ctx contex
 		if p, ok := pw[a.name]; ok {
 			if p == "" {
 				rule("emptypw:"+a.name, SevCritical, "Compte "+a.name+" sans mot de passe", "Le champ mot de passe est vide : connexion possible sans secret.")
-			} else if a.isService() && strings.HasPrefix(p, "$") {
+			} else if a.isService() && !passwordLocked(p) {
 				rule("syspw:"+a.name, SevHigh, "Compte de service "+a.name+" avec un mot de passe défini", "Un compte système n'a normalement pas de mot de passe.")
 			}
 		}
@@ -150,18 +156,22 @@ func passwordState(p string, known bool) string {
 		return "mot de passe inconnu (absent de /etc/shadow)"
 	case p == "":
 		return "sans mot de passe"
+	case passwordLocked(p):
+		return "mot de passe verrouillé"
 	case strings.HasPrefix(p, "$"):
 		return "mot de passe défini"
 	}
-	return "mot de passe verrouillé"
+	return "mot de passe défini (ancien format ou inconnu)"
 }
 
 // accountOrigin : un compte système (UID < 1000) sans shell de connexion ni mot de passe est
 // attendu ; tout compte qui peut ouvrir une session mérite un regard, root compris.
 func accountOrigin(a account, pw string, known bool) (bool, string) {
 	pass := passwordState(pw, known)
-	locked := known && pw != "" && !strings.HasPrefix(pw, "$")
+	locked := known && passwordLocked(pw)
 	switch {
+	case a.uid == 0 && a.name != rootUser:
+		return false, "second compte avec les droits de root (UID 0)"
 	case a.isService() && !shellAllowsLogin(a.shell) && locked:
 		return true, fmt.Sprintf("compte système (UID %d), sans shell de connexion ni mot de passe", a.uid)
 	case a.name == rootUser:
@@ -184,27 +194,30 @@ var adminGroups = map[string]bool{
 	"kmem": true, "staff": true, "docker": true, "lxd": true, "incus-admin": true, "libvirt": true, "systemd-journal": true,
 }
 
-// groupOrigin : un groupe système (GID < 1000) est attendu, sauf s'il donne des droits
-// d'administration à quelqu'un ; un groupe d'utilisateur l'est s'il est le groupe personnel d'un
-// compte (même nom, groupe principal de ce compte), lequel est relu de son côté.
+// groupOrigin : un groupe sans membre est attendu s'il est système (GID < 1000) ou le groupe
+// personnel d'un compte (même nom, groupe principal de ce compte), lequel est relu de son côté.
+// Un groupe avec membres reste à regarder : aucune liste ne dit quels groupes donnent des droits
+// (un groupe nommé dans /etc/sudoers.d, celui d'un outil…).
 func groupOrigin(name, gidField string, members []string, primary map[string]int) (bool, string) {
 	gid, err := strconv.Atoi(gidField)
 	if err != nil {
 		return false, "identifiant de groupe illisible"
 	}
-	if adminGroups[name] && len(members) > 0 {
-		return false, "donne des droits d'administration à " + strings.Join(members, ", ")
-	}
-	if gid < 1000 || gid == 65534 {
-		if len(members) == 0 {
-			return true, fmt.Sprintf("groupe système (GID %d), sans membre", gid)
-		}
-		return true, fmt.Sprintf("groupe système (GID %d), sans droit d'administration", gid)
-	}
+	personal := false
 	if g, ok := primary[name]; ok && g == gid {
-		return true, "groupe personnel du compte " + name
+		personal = true
 	}
-	return false, fmt.Sprintf("groupe d'utilisateurs (GID %d) : %s", gid, cmp.Or(strings.Join(members, ", "), "aucun membre"))
+	switch {
+	case len(members) > 0 && adminGroups[name]:
+		return false, "donne des droits d'administration à " + strings.Join(members, ", ")
+	case len(members) > 0 && !personal:
+		return false, "membres : " + strings.Join(members, ", ") + " : vérifiez ce que ce groupe permet"
+	case personal:
+		return true, "groupe personnel du compte " + name
+	case gid < 1000 || gid == 65534:
+		return true, fmt.Sprintf("groupe système (GID %d), sans membre", gid)
+	}
+	return false, fmt.Sprintf("groupe d'utilisateurs (GID %d) sans membre, qui n'est le groupe personnel d'aucun compte", gid)
 }
 
 func splitFields(s string) []string {

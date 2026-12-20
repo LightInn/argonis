@@ -155,11 +155,13 @@ fn body(ui: &mut egui::Ui, report: &IntrusionReport, act: &mut Option<Act>) {
     if report.nodes.is_empty() {
         w::empty_state(ui, Icon::Shield, "Aucun passage", "Le collecteur contrôle les machines une fois par jour.");
     }
-    // Les machines qui demandent quelque chose en carte, les autres en une ligne
+    // Les machines qui demandent quelque chose en carte, les autres en une ligne ; une machine
+    // qui a un signal ouvert n'est jamais dite propre
+    let open = |n: &IntrusionNode| report.signals.iter().filter(|g| !g.closed && g.node == n.node).count();
     let (calm, busy): (Vec<&IntrusionNode>, Vec<&IntrusionNode>) =
-        report.nodes.iter().partition(|n| n.validated && intrusion::unverified(n, now).is_none());
+        report.nodes.iter().partition(|n| n.validated && intrusion::unverified(n, now).is_none() && open(n) == 0);
     for n in busy {
-        node_card(ui, n, now, act);
+        node_card(ui, n, open(n), now, act);
         ui.add_space(theme::S2);
     }
     for n in calm {
@@ -200,23 +202,24 @@ fn run_text(r: &argonis_client::model::IntrusionRun) -> String {
     )
 }
 
-fn node_card(ui: &mut egui::Ui, n: &IntrusionNode, now: SystemTime, act: &mut Option<Act>) {
+fn node_card(ui: &mut egui::Ui, n: &IntrusionNode, open: usize, now: SystemTime, act: &mut Option<Act>) {
+    let unverified = intrusion::unverified(n, now);
     w::card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(theme::T_BASE.rich(&n.node, theme::TEXT));
-            match intrusion::unverified(n, now) {
-                None => {
-                    w::chip(ui, "Propre au dernier passage", theme::SAGE);
-                }
-                Some(_) => {
-                    w::chip(ui, "Non vérifié", theme::WARNING);
-                }
+            if open > 0 {
+                w::chip(ui, &signal_chip(open), theme::ROSE);
+            }
+            if unverified.is_some() {
+                w::chip(ui, "Non vérifié", theme::WARNING);
+            } else if open == 0 {
+                w::chip(ui, "Propre au dernier passage", theme::SAGE);
             }
             if !n.validated {
                 w::chip(ui, "Référence à valider", theme::PRIMARY);
             }
         });
-        if let Some(why) = intrusion::unverified(n, now).filter(|_| n.unreadable.is_empty()) {
+        if let Some(why) = unverified.as_ref().filter(|_| n.unreadable.is_empty()) {
             ui.add(egui::Label::new(theme::T_SM.rich(why, theme::WARNING)).wrap());
         }
         if let Some(r) = &n.last_run {
@@ -230,18 +233,18 @@ fn node_card(ui: &mut egui::Ui, n: &IntrusionNode, now: SystemTime, act: &mut Op
             ui.label(theme::T_XS.rich(t, theme::SUB)).on_hover_text(why_unavailable(n));
         }
         if !n.validated && n.baseline {
-            baseline_review(ui, n, act);
+            baseline_review(ui, n, unverified.is_none(), act);
         }
     });
 }
 
 /// La référence à relire : ce que contient la machine, et le bouton qui la valide
-fn baseline_review(ui: &mut egui::Ui, n: &IntrusionNode, act: &mut Option<Act>) {
+fn baseline_review(ui: &mut egui::Ui, n: &IntrusionNode, complete: bool, act: &mut Option<Act>) {
     ui.add_space(theme::S2);
     w::rule(ui);
     ui.add_space(theme::S2);
     let (review, expected) = review_counts(n);
-    ui.label(theme::T_SM.rich(review_head(review, expected), theme::SUB2))
+    ui.label(theme::T_SM.rich(review_head(review, expected, complete), theme::SUB2))
         .on_hover_text("Tant que la référence n'est pas validée, seules les règles absolues produisent un signal.");
     ui.add_space(theme::S2);
     // Ce qui mérite un regard d'abord ; l'origine démontrée, repliée
@@ -275,12 +278,19 @@ fn review_counts(n: &IntrusionNode) -> (usize, usize) {
     (n.pending_entries.len() - expected, expected)
 }
 
-/// « À relire : 2 à regarder, 3 attendus. »
-fn review_head(review: usize, expected: usize) -> String {
+/// « 1 signal ouvert », « 2 signaux ouverts »
+fn signal_chip(open: usize) -> String {
+    if open > 1 { format!("{open} signaux ouverts") } else { "1 signal ouvert".to_owned() }
+}
+
+/// « À relire : 2 à regarder, 3 attendus. » Sur une machine non vérifiée, la liste peut manquer
+/// d'éléments : « rien d'inhabituel » n'y est jamais affirmé.
+fn review_head(review: usize, expected: usize, complete: bool) -> String {
     match (review, expected) {
         (0, e) => format!(
-            "À relire : {e} {}, rien d'inhabituel.",
-            if e > 1 { "éléments attendus" } else { "élément attendu" }
+            "À relire : {e} {}, {}.",
+            if e > 1 { "éléments attendus" } else { "élément attendu" },
+            if complete { "rien d'inhabituel" } else { "liste peut-être incomplète" }
         ),
         (r, 0) => format!("À relire : {r} {}.", if r > 1 { "éléments à regarder" } else { "élément à regarder" }),
         (r, e) => format!("À relire : {r} à regarder, {e} {}.", if e > 1 { "attendus" } else { "attendu" }),
@@ -381,9 +391,12 @@ mod tests {
         n.pending_review = 4;
         n.pending_expected = 9;
         assert_eq!(review_counts(&n), (4, 9));
-        assert_eq!(review_head(2, 3), "À relire : 2 à regarder, 3 attendus.");
-        assert_eq!(review_head(0, 1), "À relire : 1 élément attendu, rien d'inhabituel.");
-        assert_eq!(review_head(2, 0), "À relire : 2 éléments à regarder.");
+        assert_eq!(review_head(2, 3, true), "À relire : 2 à regarder, 3 attendus.");
+        assert_eq!(review_head(0, 1, true), "À relire : 1 élément attendu, rien d'inhabituel.");
+        assert_eq!(review_head(0, 2, false), "À relire : 2 éléments attendus, liste peut-être incomplète.");
+        assert_eq!(review_head(2, 0, true), "À relire : 2 éléments à regarder.");
+        assert_eq!(signal_chip(1), "1 signal ouvert");
+        assert_eq!(signal_chip(3), "3 signaux ouverts");
         n.unavailable.insert("journal-ssh".into(), "aucun journal".into());
         assert_eq!(unavailable_text(&n).as_deref(), Some("journal-ssh indisponible ici"));
     }

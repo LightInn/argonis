@@ -300,7 +300,7 @@ func TestParseKubeconfigErrors(t *testing.T) {
 // la main en mode auto.
 func TestNodeYieldsToClusterReader(t *testing.T) {
 	reader := false
-	image, mode := "ghcr.io/lightinn/argonis:1.4.0", "true"
+	image, mode, readerNS := "ghcr.io/lightinn/argonis:1.4.0", "true", "argonis"
 	var bindings []map[string]any // nil : liaisons RBAC illisibles (identité du kubelet)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", func(w http.ResponseWriter, _ *http.Request) {
@@ -312,10 +312,13 @@ func TestNodeYieldsToClusterReader(t *testing.T) {
 	})
 	mux.HandleFunc("/api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("labelSelector") == "app.kubernetes.io/name=argonis" {
+			if r.URL.Query().Has("limit") {
+				t.Error("la liste des pods Argonis ne doit pas être tronquée")
+			}
 			var items []map[string]any
 			if reader {
 				items = append(items, map[string]any{
-					"metadata": map[string]any{"name": "argonis-0", "namespace": "argonis"},
+					"metadata": map[string]any{"name": "argonis-0", "namespace": readerNS},
 					"spec": map[string]any{"serviceAccountName": "argonis", "containers": []map[string]any{
 						{"name": "collector", "image": image, "env": []map[string]string{{"name": "ARGONIS_KUBERNETES", "value": mode}}},
 					}},
@@ -354,16 +357,23 @@ func TestNodeYieldsToClusterReader(t *testing.T) {
 		t.Fatalf("avertissement attendu : %v", w)
 	}
 
-	// Imposteurs : le label seul ne suffit pas.
-	for _, tc := range []struct{ image, mode, why string }{
-		{"busybox:1", "true", "autre image"},
-		{"ghcr.io/lightinn/argonis:1.4.0", "false", "pas en mode cluster"},
+	// Imposteurs : le label seul ne suffit pas. Sur un agent (liaisons illisibles), l'image
+	// officielle en mode cluster dans l'espace d'un locataire ne suffit pas non plus.
+	for _, tc := range []struct{ image, mode, ns, why string }{
+		{"busybox:1", "true", "argonis", "autre image"},
+		{"ghcr.io/lightinn/argonis:1.4.0", "false", "argonis", "pas en mode cluster"},
+		{"ghcr.io/lightinn/argonis:1.4.0", "true", "locataire", "hors de l'espace de la release"},
 	} {
-		image, mode = tc.image, tc.mode
+		image, mode, readerNS = tc.image, tc.mode, tc.ns
 		if cs, err = c.Containers(ctx); err != nil || len(cs) != 1 {
 			t.Fatalf("%s : le nœud ne doit pas céder (%+v %v)", tc.why, cs, err)
 		}
 	}
+	c.ClusterNamespace = "locataire" // ARGONIS_CLUSTER_NAMESPACE : release installée là
+	if cs, err = c.Containers(ctx); err != nil || len(cs) != 0 {
+		t.Fatalf("espace de la release réglé : le nœud doit céder (%+v %v)", cs, err)
+	}
+	c.ClusterNamespace, readerNS = "", "argonis"
 	image, mode = "registry.example.com/miroir/lightinn/argonis@sha256:abc", "true" // miroir : accepté
 	// Liaisons lisibles : le compte de service doit être lié à un rôle de cluster.
 	bindings = []map[string]any{{"subjects": []map[string]string{{"kind": "ServiceAccount", "name": "autre", "namespace": "argonis"}}}}

@@ -76,6 +76,9 @@ type Client struct {
 	// YieldToCluster : sur un nœud, céder la place à un Argonis qui lit déjà tout le cluster
 	// depuis un pod (chart Helm) : ses pods ne sont alors pas rapportés ici.
 	YieldToCluster bool
+	// ClusterNamespace : espace de noms de la release Helm d'Argonis (défaut : argonis). Sur un
+	// agent, qui ne lit pas les liaisons RBAC, seul un Argonis de cet espace fait céder le nœud.
+	ClusterNamespace string
 	// Cluster : nom du cluster porté par ses pods (ARGONIS_CLUSTER_NAME). Vide : l'empreinte
 	// de son autorité (voir ClusterName).
 	Cluster string
@@ -526,17 +529,21 @@ func caIdentity(pemData []byte) string {
 
 // clusterReader rend « espace/nom » d'un Argonis qui lit tout le cluster depuis un pod, "" s'il
 // n'y en a pas ou si la liste est refusée. Un label se pose sur n'importe quel pod : il faut
-// aussi l'image officielle lancée en mode cluster (ARGONIS_KUBERNETES=true), et, quand les
-// liaisons RBAC sont lisibles (kubeconfig administrateur), un compte de service lié à un rôle
-// de cluster, sans quoi ce pod ne lirait rien.
+// aussi l'image officielle lancée en mode cluster (ARGONIS_KUBERNETES=true), et un compte de
+// service lié à un rôle de cluster, sans quoi ce pod ne lirait rien. Sur un agent, l'identité
+// du kubelet ne lit pas les liaisons RBAC : le pod doit alors être dans l'espace de noms de la
+// release (ClusterNamespace), où un locataire ne crée pas de pods.
 func (c *Client) clusterReader(ctx context.Context) string {
 	var l struct {
 		Items []readerPod `json:"items"`
 	}
-	q := url.Values{"labelSelector": {"app.kubernetes.io/name=argonis"}, "limit": {"10"}}
+	// Pas de limite : des secondaires en DaemonSet portent le même label, le lecteur du
+	// cluster peut venir après eux.
+	q := url.Values{"labelSelector": {"app.kubernetes.io/name=argonis"}, "fieldSelector": {"status.phase=Running"}}
 	if err := c.getJSON(ctx, "/api/v1/pods", q, &l); err != nil {
 		return ""
 	}
+	ns := cmp.Or(c.ClusterNamespace, "argonis")
 	var bound map[string]bool // nil : liaisons illisibles (identité du kubelet)
 	for _, p := range l.Items {
 		if p.Status.Phase != "Running" || !p.clusterMode() {
@@ -547,6 +554,9 @@ func (c *Client) clusterReader(ctx context.Context) string {
 		}
 		sa := cmp.Or(p.Spec.ServiceAccountName, "default")
 		if len(bound) > 0 && !bound[p.Metadata.Namespace+"/"+sa] {
+			continue
+		}
+		if len(bound) == 0 && p.Metadata.Namespace != ns {
 			continue
 		}
 		return p.Metadata.Namespace + "/" + p.Metadata.Name

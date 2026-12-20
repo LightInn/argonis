@@ -210,7 +210,7 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{end}}
 
 {{define "fleet"}}
-<p class="muted small">Une règle par ligne : <code>dossier=motif,motif</code>. Par exemple <code>client-a=project:shop*,node:db1*</code> range dans « client-a » les projets Coolify qui commencent par shop et tout ce qui tourne sur les machines db1… ; <code>env:prod=namespace:prod*</code> étiquette « env:prod » les espaces de noms de production. Chaque règle dit ce qu'elle désigne aujourd'hui. Pour une cible à part, son dossier se choisit sur la page <a href="/projets">Projets</a> et l'emporte sur les règles.</p>
+<p class="muted small">Chaque règle dit les cibles qu'elle désigne. Des rangements tout faits sont proposés sur la page <a href="/projets">Projets</a>, où un dossier choisi pour une cible l'emporte sur les règles.</p>
 {{template "listeditor" (.List "fleet.folders")}}
 {{template "listeditor" (.List "fleet.labels")}}
 {{end}}

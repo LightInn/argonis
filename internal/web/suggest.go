@@ -64,7 +64,35 @@ func (s *Server) addRules(ctx context.Context, key string, lines []string) error
 		return err
 	}
 	s.forgetSober()
-	return s.Store.SetFleetRules(ctx, folders, labels)
+	return s.publishFleetRules(ctx, key)
+}
+
+// publishFleetRules publie tout de suite les règles enregistrées, sans attendre que le
+// collecteur relise les réglages (jusqu'à 10 s) : une règle ajoutée range les cibles dès la
+// page suivante, et ?dossier=nouveau ne passe pas pour un dossier disparu. Une liste revenue à
+// l'environnement (key n'est plus un réglage) attend le collecteur, seul à le connaître.
+func (s *Server) publishFleetRules(ctx context.Context, key string) error {
+	cur, _, err := settings.Snapshot(ctx, s.Store, s.Fallback)
+	if err != nil {
+		return err
+	}
+	rules := map[string]string{}
+	for _, c := range cur {
+		if c.Key != settings.KeyFolders && c.Key != settings.KeyLabels {
+			continue
+		}
+		if c.Key == key && c.Source != sourceSetting {
+			return nil
+		}
+		var lines []string
+		for l := range strings.SplitSeq(c.Value, "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				lines = append(lines, l)
+			}
+		}
+		rules[c.Key] = strings.Join(lines, "\n")
+	}
+	return s.Store.SetFleetRules(ctx, rules[settings.KeyFolders], rules[settings.KeyLabels])
 }
 
 // suggestions : les rangements proposés sur Projets, hors d'un dossier.

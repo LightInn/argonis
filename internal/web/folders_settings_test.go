@@ -46,6 +46,10 @@ func TestFleetRulesSettings(t *testing.T) {
 	if body := w.Body.String(); !strings.Contains(body, "client-a=project:perso*") || !strings.Contains(body, "désigne 1 cible : app123-1 (vps1)") {
 		t.Errorf("aperçu de la règle :\n%s", body)
 	}
+	// La règle vaut tout de suite, sans attendre que le collecteur relise les réglages.
+	if _, body, _ := get(t, h, "GET", "/failles?dossier=client-a", nil); strings.Contains(body, "folder-missing") || !strings.Contains(body, "Dossier <b>client-a</b>") {
+		t.Error("une règle ajoutée doit valoir dès la page suivante")
+	}
 	// La saisie en cours dit aussi ce qu'elle désignerait.
 	w = post(t, h, "/parametres/liste/check", url.Values{"key": {"fleet.labels"}, "value": {"env:prod=node:nulle-part"}}, true)
 	if !strings.Contains(w.Body.String(), "ne désigne aucune cible pour l&#39;instant") {

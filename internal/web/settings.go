@@ -348,6 +348,9 @@ type listView struct {
 // statusPending : une vérification ou une demande attend le collecteur.
 const statusPending = "pending"
 
+// sourceSetting : la valeur d'un réglage vient de la base (et non de l'environnement).
+const sourceSetting = "réglage"
+
 // statusInfo : un renseignement sur l'élément (ce qu'une règle désigne), ni bon ni mauvais.
 const statusInfo = "info"
 
@@ -362,7 +365,7 @@ type listItem struct {
 func (d settingsData) List(key string) listView {
 	for _, c := range d.Fields {
 		if c.Key == key {
-			return listView{Current: c.Current, Removable: c.Source == "réglage", Placeholder: cmp.Or(d.example(key), c.Example), Items: d.items(c.Current)}
+			return listView{Current: c.Current, Removable: c.Source == sourceSetting, Placeholder: cmp.Or(d.example(key), c.Example), Items: d.items(c.Current)}
 		}
 	}
 	return listView{}
@@ -460,14 +463,23 @@ func (s *Server) listAction(w http.ResponseWriter, r *http.Request) {
 		s.settingsPanel(w, r, f.Group, "", err)
 		return
 	}
-	if key == keyRepos {
-		// Chaque dépôt est vérifié avec le jeton dès que le collecteur a relu la liste.
-		if err := settings.RequestConnectorTest(ctx, s.Store); err != nil {
-			s.fail(w, err)
-			return
-		}
+	if err := s.afterListSave(ctx, f); err != nil {
+		s.fail(w, err)
+		return
 	}
 	s.settingsPanel(w, r, f.Group, done, nil)
+}
+
+// afterListSave : ce qu'une liste enregistrée déclenche aussitôt.
+func (s *Server) afterListSave(ctx context.Context, f settings.Field) error {
+	switch {
+	case f.Group == settings.GroupFleet:
+		return s.publishFleetRules(ctx, f.Key) // les règles valent dès la page suivante
+	case f.Key == keyRepos:
+		// Chaque dépôt est vérifié avec le jeton dès que le collecteur a relu la liste.
+		return settings.RequestConnectorTest(ctx, s.Store)
+	}
+	return nil
 }
 
 // listQuery traite les actions qui n'enregistrent rien : vérifier une saisie, relire les dépôts

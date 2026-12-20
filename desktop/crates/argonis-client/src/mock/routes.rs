@@ -129,7 +129,8 @@ fn authed_route(st: &mut State, device: &str, ctx: &Ctx<'_>) -> Reply {
         ("GET", ["api", "v1", "history"]) => history(ctx),
         ("POST", ["api", "v1", "triage"]) => triage(st, ctx),
         ("PATCH", ["api", "v1", "settings"]) => settings(ctx),
-        ("POST", ["api", "v1", "settings", "test-connector"]) => (202, json!({"requested": true})),
+        // Le test du connecteur et la liste des dépôts du jeton sont deux demandes au collecteur
+        ("POST", ["api", "v1", "settings", "test-connector" | "repo-catalog"]) => (202, json!({"requested": true})),
         ("GET", ["api", "v1", "intrusion"]) => intrusion(st, ctx),
         ("POST", ["api", "v1", "intrusion", "validate"]) => intrusion_validate(st, ctx),
         ("POST", ["api", "v1", "intrusion", "triage"]) => intrusion_triage(st, ctx),
@@ -415,6 +416,8 @@ fn intrusion_validate(st: &mut State, ctx: &Ctx<'_>) -> Reply {
     }
     n.validated = true;
     n.pending = 0;
+    n.pending_review = 0;
+    n.pending_expected = 0;
     n.pending_entries.clear();
     n.pending_digest.clear();
     (200, json!({"node": node, "validated": true}))

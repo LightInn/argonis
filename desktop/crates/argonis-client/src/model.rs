@@ -472,7 +472,7 @@ pub struct Action {
     /// Failles distinctes corrigées
     pub fixes: u32,
     /// Parmi elles, celles qui concernent l'utilisateur ; zéro : geste d'entretien. Absent
-    /// d'un serveur d'avant la v0.11, qui ne le calcule pas : le geste compte alors comme utile.
+    /// d'un serveur d'avant la v0.12, qui ne le calcule pas : le geste compte alors comme utile.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relevant: Option<u32>,
     /// Failles de ces cibles avant le geste
@@ -810,8 +810,15 @@ pub struct IntrusionNode {
     pub validated: bool,
     /// Éléments qui attendent la validation
     pub pending: u32,
+    /// Dont à regarder (comptes avec shell, clés SSH, tâches hors paquet…)
+    pub pending_review: u32,
+    /// Dont attendus : démontrablement d'origine (livrés par un paquet et non modifiés…)
+    pub pending_expected: u32,
     /// Contrôles impossibles et leur motif : jamais « propres »
     pub unreadable: std::collections::BTreeMap<String, String>,
+    /// Contrôles indisponibles ici (rien à lire sur cette machine) : à dire, la machine peut
+    /// rester saine
+    pub unavailable: std::collections::BTreeMap<String, String>,
     /// Contrôles refaits au passage suivant
     pub skipped: Vec<String>,
     /// Ce que valider la référence validerait : à relire avant de valider
@@ -832,6 +839,10 @@ pub struct IntrusionEntry {
     pub title: String,
     /// Fichier lu
     pub path: String,
+    /// Démontrablement d'origine (livré par un paquet, non modifié…) ; sinon à regarder
+    pub expected: bool,
+    /// Pourquoi il est attendu, ou ce qui mérite un regard
+    pub reason: String,
 }
 
 /// Un signe d'intrusion. `change` : rule, added, modified ou removed ; `severity` : critique,

@@ -175,6 +175,9 @@ fn calm_line(ui: &mut egui::Ui, n: &IntrusionNode) {
         ui.label(theme::T_SM.rich(&n.node, theme::TEXT));
         let when = n.last_run.as_ref().map_or_else(String::new, |r| format!(", {}", time::ago(&r.at)));
         ui.label(theme::T_SM.rich(format!("propre au dernier passage{when}"), theme::SUB));
+        if let Some(t) = unavailable_text(n) {
+            ui.label(theme::T_SM.rich(format!("·  {t}"), theme::SUB)).on_hover_text(why_unavailable(n));
+        }
     });
     if let Some(run) = &n.last_run {
         r.response.on_hover_text(run_text(run));
@@ -182,6 +185,10 @@ fn calm_line(ui: &mut egui::Ui, n: &IntrusionNode) {
 }
 
 /// Le détail d'un passage : durée, fichiers, octets, CPU
+fn why_unavailable(n: &IntrusionNode) -> String {
+    n.unavailable.iter().map(|(c, why)| format!("{c} : {why}")).collect::<Vec<_>>().join("\n")
+}
+
 fn run_text(r: &argonis_client::model::IntrusionRun) -> String {
     format!(
         "Dernier passage {} · {:.0} s · {} fichiers · {} Mo lus · {:.1} s de CPU",
@@ -219,6 +226,9 @@ fn node_card(ui: &mut egui::Ui, n: &IntrusionNode, now: SystemTime, act: &mut Op
         for (check, why) in &n.unreadable {
             ui.label(theme::T_XS.rich(format!("Contrôle impossible : {check} ({why})"), theme::WARNING));
         }
+        if let Some(t) = unavailable_text(n) {
+            ui.label(theme::T_XS.rich(t, theme::SUB)).on_hover_text(why_unavailable(n));
+        }
         if !n.validated && n.baseline {
             baseline_review(ui, n, act);
         }
@@ -230,24 +240,74 @@ fn baseline_review(ui: &mut egui::Ui, n: &IntrusionNode, act: &mut Option<Act>) 
     ui.add_space(theme::S2);
     w::rule(ui);
     ui.add_space(theme::S2);
-    ui.label(theme::T_SM.rich(format!("À relire : ce que la machine contient ({} éléments).", n.pending), theme::SUB2))
+    let (review, expected) = review_counts(n);
+    ui.label(theme::T_SM.rich(review_head(review, expected), theme::SUB2))
         .on_hover_text("Tant que la référence n'est pas validée, seules les règles absolues produisent un signal.");
     ui.add_space(theme::S2);
-    for e in &n.pending_entries {
-        ui.horizontal(|ui| {
-            ui.label(theme::T_2XS.rich(&e.check, theme::SUB));
-            ui.label(theme::T_13.rich(&e.title, theme::TEXT));
-            if !e.path.is_empty() {
-                ui.label(theme::T_XS.mono().rich(&e.path, theme::SUB));
+    // Ce qui mérite un regard d'abord ; l'origine démontrée, repliée
+    for e in n.pending_entries.iter().filter(|e| !e.expected) {
+        entry_row(ui, e);
+    }
+    if expected > 0 {
+        let head = format!("{expected} {}", if expected > 1 { "attendus" } else { "attendu" });
+        egui::CollapsingHeader::new(theme::T_XS.rich(head, theme::SUB)).id_salt(("expected", &n.node)).show(ui, |ui| {
+            for e in n.pending_entries.iter().filter(|e| e.expected) {
+                entry_row(ui, e);
             }
         });
     }
     ui.add_space(theme::S2);
-    if !n.pending_digest.is_empty()
-        && w::button_ex(ui, Some(Icon::Check), "J'ai relu : valider la référence", ButtonKind::Primary, true).clicked()
+    // La validation porte sur la liste entière, repliée comprise : le bouton le dit
+    let label = format!("J'ai relu : valider les {} éléments", n.pending_entries.len().max(n.pending as usize));
+    if !n.pending_digest.is_empty() && w::button_ex(ui, Some(Icon::Check), &label, ButtonKind::Primary, true).clicked()
     {
         *act = Some(Act::Validate(n.node.clone(), n.pending_digest.clone()));
     }
+}
+
+/// (à regarder, attendus) : les compteurs du serveur, sinon la liste ; un serveur qui ne classe
+/// pas encore met tout « à regarder »
+fn review_counts(n: &IntrusionNode) -> (usize, usize) {
+    if n.pending_review + n.pending_expected > 0 {
+        return (n.pending_review as usize, n.pending_expected as usize);
+    }
+    let expected = n.pending_entries.iter().filter(|e| e.expected).count();
+    (n.pending_entries.len() - expected, expected)
+}
+
+/// « À relire : 2 à regarder, 3 attendus. »
+fn review_head(review: usize, expected: usize) -> String {
+    match (review, expected) {
+        (0, e) => format!(
+            "À relire : {e} {}, rien d'inhabituel.",
+            if e > 1 { "éléments attendus" } else { "élément attendu" }
+        ),
+        (r, 0) => format!("À relire : {r} {}.", if r > 1 { "éléments à regarder" } else { "élément à regarder" }),
+        (r, e) => format!("À relire : {r} à regarder, {e} {}.", if e > 1 { "attendus" } else { "attendu" }),
+    }
+}
+
+/// Un élément de la référence : son contrôle, son nom, pourquoi (le fichier au survol)
+fn entry_row(ui: &mut egui::Ui, e: &argonis_client::model::IntrusionEntry) {
+    let r = ui.horizontal(|ui| {
+        ui.label(theme::T_2XS.rich(&e.check, theme::SUB));
+        ui.label(theme::T_13.rich(&e.title, theme::TEXT));
+        if !e.reason.is_empty() {
+            ui.label(theme::T_XS.rich(&e.reason, theme::SUB));
+        } else if !e.path.is_empty() {
+            ui.label(theme::T_XS.mono().rich(&e.path, theme::SUB));
+        }
+    });
+    if !e.path.is_empty() && !e.reason.is_empty() {
+        r.response.on_hover_text(&e.path);
+    }
+}
+
+/// « journal-ssh indisponible ici » : la machine n'offre rien à lire pour ces contrôles ; elle
+/// peut rester saine, mais on le dit
+fn unavailable_text(n: &IntrusionNode) -> Option<String> {
+    let checks: Vec<&str> = n.unavailable.keys().map(String::as_str).collect();
+    (!checks.is_empty()).then(|| format!("{} indisponible ici", checks.join(", ")))
 }
 
 /// Ce qu'implique « Accepter le risque » pour un signal de ce genre ; rien pour une règle absolue
@@ -309,6 +369,24 @@ fn signal_card(ui: &mut egui::Ui, g: &IntrusionSignal, act: &mut Option<Act>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn baseline_review_counts_what_to_look_at() {
+        use argonis_client::model::IntrusionEntry;
+        let entry = |expected| IntrusionEntry { expected, ..Default::default() };
+        let mut n =
+            IntrusionNode { pending_entries: vec![entry(false), entry(true), entry(true)], ..Default::default() };
+        // Sans compteurs du serveur : la liste ; un serveur qui ne classe pas met tout « à regarder »
+        assert_eq!(review_counts(&n), (1, 2));
+        n.pending_review = 4;
+        n.pending_expected = 9;
+        assert_eq!(review_counts(&n), (4, 9));
+        assert_eq!(review_head(2, 3), "À relire : 2 à regarder, 3 attendus.");
+        assert_eq!(review_head(0, 1), "À relire : 1 élément attendu, rien d'inhabituel.");
+        assert_eq!(review_head(2, 0), "À relire : 2 éléments à regarder.");
+        n.unavailable.insert("journal-ssh".into(), "aucun journal".into());
+        assert_eq!(unavailable_text(&n).as_deref(), Some("journal-ssh indisponible ici"));
+    }
 
     #[test]
     fn accepting_a_deviation_says_what_it_does() {

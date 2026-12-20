@@ -78,9 +78,13 @@ validée), une severity (critique, haute, moyenne, basse) et un status (open, in
 false_positive). Ne présentez jamais une machine comme propre quand argonis_intrusion la marque unverified \
 (passage raté, incomplet, trop ancien ou contrôle impossible) : dites-le. Tant que la référence d'une machine \
 n'est pas validée (validated=false), seules les règles absolues produisent un signal : la liste pending_entries \
-est ce que la machine contient, à relire avec l'utilisateur. Valider une référence (argonis_intrusion_validate) \
-engage : tout ce qu'elle contient devient « normal » et ne produira plus de signal. Montrez d'abord à \
-l'utilisateur la liste pending_entries entière, obtenez son accord pour cette liste-là, puis validez avec le \
+est ce que la machine contient, à relire avec l'utilisateur. Chaque élément y est classé : expected=true quand il \
+est démontrablement d'origine (livré par un paquet et non modifié, compte système sans shell…), sinon à regarder ; \
+reason dit pourquoi. Présentez d'abord les éléments à regarder (pending_review), puis le nombre d'attendus \
+(pending_expected), qu'on peut résumer. Un contrôle unavailable (rien à lire sur cette machine, par exemple aucun \
+journal de connexions SSH) se dit, sans rendre la machine douteuse ; un contrôle unreadable, si. Valider une référence (argonis_intrusion_validate) \
+engage : tout ce qu'elle contient, attendus compris, devient « normal » et ne produira plus de signal. Montrez \
+d'abord à l'utilisateur la liste pending_entries entière, obtenez son accord pour cette liste-là, puis validez avec le \
 pending_digest lu dans la même réponse ; si le serveur répond « stale », un élément est apparu entre-temps : \
 relisez et redemandez. argonis_intrusion_triage enregistre une décision sur un signal \
 (accepted sur un écart l'intègre à la référence et le clôt, donc justifiez) : seulement avec l'accord de \
@@ -152,7 +156,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_actions",
             title: "Plan d'action",
-            description: "Ce qu'il y a à faire, geste par geste (comme la vue d'ensemble du dashboard) : chaque action dit quoi faire et où (hôte, image, dépendance), combien de failles elle corrige (fixes, dont exploitées ; before → after sur ces cibles), si elle est urgente, les étapes, la commande et les liens. open / fixable / waiting : failles à traiter, dont corrigeables, et en attente d'un correctif de l'éditeur. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales de chaque geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. À appeler en premier.",
+            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part.",
             props: json!({
                 "project": s("string", "restreindre à un projet (champ project des actions)"),
                 "target": s("string", "restreindre à une cible (target_id)"),
@@ -246,7 +250,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_settings",
             title: "Réglages du serveur",
-            description: "Les réglages effectifs du serveur (alertes, connecteurs, analyses, veille) et l'état de ses mises à jour. Jamais de secret.",
+            description: "Les réglages effectifs du serveur (alertes, connecteurs, analyses, veille) et l'état de ses mises à jour. Jamais de secret. connector_test.repos[].missing : droits qui manquent au jeton sur un dépôt ; repo_catalog : les dépôts que le jeton GitHub peut lire (demandez-le avec argonis_settings_update repo_catalog).",
             props: json!({}),
             required: &[],
             read_only: true,
@@ -254,11 +258,12 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_settings_update",
             title: "Modifier les réglages du serveur",
-            description: "Modifie les réglages du serveur Argonis, comme la page Paramètres (appliqués sans redémarrage, validés avant d'être enregistrés : rien n'est écrit si une valeur est refusée). set : {clé: valeur} avec les clés vues dans argonis_settings. Une liste (connectors.repos, connectors.repo_map, origin.own_images, watch.feeds…) se donne en texte, une ligne par élément, et REMPLACE la liste entière : relisez la liste avec argonis_settings et renvoyez-la complète. Dépôts : connectors.repos, une ligne « nom=https://github.com/org/depot.git@branche » ou « github:organisation/* » ; connectors.github_token, jeton GitHub en lecture seule (secret : jamais relu, jamais affiché, ne le répétez pas) ; connectors.repo_map, lignes « dépôt:préfixe=motif » ; connectors.pr_interval (1h, 5m au moins, off). clear : clés à remettre à la valeur du serveur. test_connector : demande le test des dépôts (résultat sous une dizaine de secondes dans connector_test d'argonis_settings). À n'utiliser qu'avec l'accord de l'utilisateur ; ne passez jamais un secret que l'utilisateur ne vous a pas donné dans cette conversation.",
+            description: "Modifie les réglages du serveur Argonis, comme la page Paramètres (appliqués sans redémarrage, validés avant d'être enregistrés : rien n'est écrit si une valeur est refusée). set : {clé: valeur} avec les clés vues dans argonis_settings. Une liste (connectors.repos, connectors.repo_map, origin.own_images, watch.feeds…) se donne en texte, une ligne par élément, et REMPLACE la liste entière : relisez la liste avec argonis_settings et renvoyez-la complète. Dépôts : connectors.repos, une ligne « nom=https://github.com/org/depot.git@branche » ou « github:organisation/* » ; connectors.github_token, jeton GitHub en lecture seule (secret : jamais relu, jamais affiché, ne le répétez pas) ; connectors.repo_map, lignes « dépôt:préfixe=motif » ; connectors.pr_interval (1h, 5m au moins, off). clear : clés à remettre à la valeur du serveur. test_connector : demande le test des dépôts (résultat sous une dizaine de secondes dans connector_test d'argonis_settings). repo_catalog : demande la liste des dépôts que le jeton peut lire (repo_catalog d'argonis_settings) ; pour en surveiller un, ajoutez « nom=https://github.com/full_name.git@branch » à connectors.repos. À n'utiliser qu'avec l'accord de l'utilisateur ; ne passez jamais un secret que l'utilisateur ne vous a pas donné dans cette conversation.",
             props: json!({
                 "set": {"type": "object", "description": "réglages à enregistrer : clé → valeur (texte ; une ligne par élément pour une liste)", "additionalProperties": {"type": "string"}},
                 "clear": {"type": "array", "items": {"type": "string"}, "description": "clés à remettre à la valeur du serveur"},
                 "test_connector": s("boolean", "demander le test du connecteur de dépôts après l'enregistrement"),
+                "repo_catalog": s("boolean", "demander la liste des dépôts que le jeton GitHub peut lire"),
             }),
             required: &[],
             read_only: false,
@@ -293,7 +298,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_intrusion",
             title: "Contrôles d'intrusion",
-            description: "L'état des contrôles d'intrusion : par machine, le dernier passage (réussi, complet, coût), la référence (validée ? éléments à relire dans pending_entries), les contrôles impossibles, et si la machine peut être dite propre (unverified donne le motif sinon) ; puis les signaux, du plus grave au moins grave. Ne dites jamais « propre » d'une machine unverified.",
+            description: "Les contrôles d'intrusion : par machine, le dernier passage, la référence (validated ; pending_entries classés expected ou à regarder, avec reason ; pending_review / pending_expected les comptent), les contrôles impossibles (unreadable) ou indisponibles ici (unavailable), et unverified (le motif quand on ne peut pas dire la machine propre) ; puis les signaux, du plus grave au moins grave. Ne dites jamais « propre » d'une machine unverified.",
             props: json!({
                 "node": s("string", "une machine (nom vu dans nodes) ; vide : toutes"),
                 "closed": s("boolean", "inclure aussi les signaux clos (acceptés, faux positifs)"),
@@ -317,7 +322,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_intrusion_validate",
             title: "Valider la référence d'une machine",
-            description: "Valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Ne l'appelez qu'après avoir montré cette liste entière à l'utilisateur et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Si un passage a ajouté un élément depuis, le serveur refuse (stale) : relisez la liste avec l'utilisateur.",
+            description: "Valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Les attendus (expected) en font partie. Ne l'appelez qu'après avoir montré cette liste à l'utilisateur (à regarder d'abord, attendus au moins comptés) et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Si un passage a ajouté un élément depuis, le serveur refuse (stale) : relisez la liste avec l'utilisateur.",
             props: json!({
                 "node": s("string", "la machine (nom vu dans argonis_intrusion)"),
                 "digest": s("string", "le pending_digest de la liste relue, tel quel"),
@@ -666,8 +671,9 @@ impl Hub {
         let set = a.map.get("set").and_then(Value::as_object).cloned().unwrap_or_default();
         let clear: Vec<Value> = a.map.get("clear").and_then(Value::as_array).cloned().unwrap_or_default();
         let test = a.flag("test_connector") == Some(true);
-        if set.is_empty() && clear.is_empty() && !test {
-            return Err("set, clear ou test_connector est requis".into());
+        let catalog = a.flag("repo_catalog") == Some(true);
+        if set.is_empty() && clear.is_empty() && !test && !catalog {
+            return Err("set, clear, test_connector ou repo_catalog est requis".into());
         }
         if let Some((k, _)) = set.iter().find(|(_, v)| !v.is_string()) {
             return Err(format!("{k} : la valeur doit être du texte (une ligne par élément pour une liste)"));
@@ -699,6 +705,18 @@ impl Hub {
                 Err(e @ Error::Api { status: 404 | 405, .. }) => {
                     return Err(format!(
                         "{} : ce serveur n'a pas le test du connecteur de dépôts (v0.6.0 au moins) ; mettez-le à jour.",
+                        explain(&p, &e)
+                    ));
+                }
+                Err(e) => return Err(explain(&p, &e)),
+            }
+        }
+        if catalog {
+            match c.post_json(&["api", "v1", "settings", "repo-catalog"], &json!({})) {
+                Ok(v) => put(&mut out, "repo_catalog_requested", v),
+                Err(e @ Error::Api { status: 404 | 405, .. }) => {
+                    return Err(format!(
+                        "{} : ce serveur ne sait pas encore lister les dépôts du jeton (v0.12 au moins) ; mettez-le à jour.",
                         explain(&p, &e)
                     ));
                 }
@@ -1154,6 +1172,7 @@ mod tests {
                 json!({"set": {"connectors.repos": "infra=https://github.com/o/infra.git@main", "connectors.github_token": "ghp_SECRET-TOKEN"}, "test_connector": true}),
             ),
             call(4, "argonis_settings_update", json!({"set": {"connectors.pr_interval": "10s"}})),
+            call(5, "argonis_settings_update", json!({"repo_catalog": true})),
         ]);
         assert_eq!(out[0]["result"]["isError"], true, "sans rien à faire : refusé");
         assert_eq!(out[1]["result"]["isError"], true, "valeur non textuelle : refusée");
@@ -1164,6 +1183,11 @@ mod tests {
         assert!(!out[2].to_string().contains("ghp_SECRET-TOKEN"), "le secret ne revient jamais");
         assert_eq!(out[3]["result"]["isError"], true, "le refus du serveur est remonté");
         assert!(out[3].to_string().contains("au moins 5 minutes"));
+        assert_eq!(
+            result(&out[4])["repo_catalog_requested"]["requested"],
+            true,
+            "la liste des dépôts se demande seule"
+        );
     }
 
     #[test]
@@ -1253,9 +1277,17 @@ mod tests {
         let all = result(&out[0]);
         let nodes = all["nodes"].as_array().unwrap();
         let dev = nodes.iter().find(|n| n["node"] == "k3s-dev").unwrap();
-        assert!(dev["unverified"].as_str().unwrap().contains("journal-ssh"), "{dev}");
+        // Un contrôle indisponible ici se dit, sans empêcher la machine d'être vérifiée
+        assert_eq!(dev["unverified"], false, "{dev}");
+        assert!(dev["unavailable"]["journal-ssh"].is_string(), "{dev}");
         assert_eq!(dev["validated"], false);
-        assert_eq!(dev["pending_entries"].as_array().unwrap().len(), 2);
+        // La référence classée est relayée : à regarder d'abord, attendus avec leur raison
+        let entries = dev["pending_entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 5);
+        assert_eq!((dev["pending_review"].as_u64(), dev["pending_expected"].as_u64()), (Some(2), Some(3)));
+        assert!(
+            entries.iter().any(|e| e["expected"] == true && e["reason"].as_str().is_some_and(|r| r.contains("paquet")))
+        );
         let host = nodes.iter().find(|n| n["node"] == "hote-incus").unwrap();
         assert_eq!(host["unverified"], false);
         assert_eq!(all["signals"][0]["severity"], "critique", "du plus grave au moins grave");

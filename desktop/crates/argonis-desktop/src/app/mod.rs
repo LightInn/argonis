@@ -115,6 +115,8 @@ pub struct ServerView {
     pub plan: Option<argonis_client::model::Plan>,
     /// Le serveur est trop ancien pour calculer le plan (avant l'API v0.6)
     pub plan_unsupported: bool,
+    /// Le plan a échoué (erreur du serveur autre qu'une route absente) : le message
+    pub plan_error: Option<String>,
     pub findings: Vec<Finding>,
     pub findings_loaded: bool,
     pub filter: FindingFilter,
@@ -151,6 +153,7 @@ impl Default for ServerView {
             summary: None,
             plan: None,
             plan_unsupported: false,
+            plan_error: None,
             findings: Vec::new(),
             findings_loaded: false,
             filter: FindingFilter { limit: 500, ..Default::default() },
@@ -803,11 +806,18 @@ impl App {
             Ok(p) => {
                 v.plan = Some(p);
                 v.plan_unsupported = false;
+                v.plan_error = None;
                 v.unreachable = None;
             }
             // Un serveur d'avant le plan d'action : la vue d'ensemble le dit, sans erreur
-            Err(Error::Api { status: 404 | 405, .. }) => v.plan_unsupported = true,
-            Err(e) => self.on_error(id, &e),
+            Err(Error::Api { status: 404 | 405, .. }) => {
+                v.plan_unsupported = true;
+                v.plan_error = None;
+            }
+            Err(e) => {
+                v.plan_error = Some(describe(&e));
+                self.on_error(id, &e);
+            }
         }
     }
 

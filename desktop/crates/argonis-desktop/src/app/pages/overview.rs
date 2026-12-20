@@ -37,7 +37,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(s) = app.view(&id).summary.clone() else { return };
     let (busy, error, plan, unsupported) = {
         let v = app.view(&id);
-        (v.loading > 0 || v.connecting, v.error.clone(), v.plan.clone(), v.plan_unsupported)
+        // Une erreur du plan reste dite même quand le résumé, lui, est revenu
+        let error = v.error.clone().or_else(|| v.plan_error.clone().filter(|_| v.plan.is_none()));
+        (v.loading > 0 || v.connecting, error, v.plan.clone(), v.plan_unsupported)
     };
     let others = others(app, &id);
     let show_band = app.settings.landscape && !app.settings.sober;
@@ -138,6 +140,7 @@ fn header(ui: &mut egui::Ui, h: &Head<'_>, others: &[Other]) -> ((bool, bool), O
             0 => "Rien d'urgent".to_owned(),
             n => format!("{n} {}", plural(n as usize, "faille urgente", "failles urgentes")),
         },
+        None if h.error.is_some() => "Plan d'action en erreur".to_owned(),
         None => "Calcul du plan d'action…".to_owned(),
     };
     let sub = format!("{}  ·  mis à jour {}", h.label, time::ago(&h.s.generated_at));

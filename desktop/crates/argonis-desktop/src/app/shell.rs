@@ -369,7 +369,7 @@ impl ProjectBadge {
             .iter()
             .filter(|p| Some(&p.device_id) != open.as_ref())
             .map(|p| Need::of(p, app.view(&p.device_id)))
-            .filter(|n| matches!(n, Need::Urgent(_) | Need::Unreachable))
+            .filter(|n| n.presses())
             .min()
             .map(Need::color);
         Self { label, dot, encrypted, demo: app.demo.is_some(), elsewhere }

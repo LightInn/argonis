@@ -40,7 +40,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let v = app.view(&p.device_id);
             let need = Need::of(&p, v);
             // L'échec de transport d'abord : c'est lui qui rend le projet injoignable
-            let error = v.unreachable.clone().or_else(|| v.error.clone());
+            let error = v.unreachable.clone().or_else(|| v.plan_error.clone()).or_else(|| v.error.clone());
             Project { summary: v.summary.clone(), plan: v.plan.clone(), error, need, p }
         })
         .collect();
@@ -282,12 +282,14 @@ fn status_lines(ui: &mut egui::Ui, r: &Project) {
         Need::Urgent(_) => theme::ROSE,
         Need::Outdated(n) if n > 0 => theme::ROSE,
         Need::Nothing | Need::Unknown => theme::SUB2,
-        Need::Unreachable | Need::Outdated(_) | Need::Silent(_) | Need::Todo(_) | Need::Pending => theme::TEXT,
+        Need::Unreachable | Need::PlanFailed | Need::Outdated(_) | Need::Silent(_) | Need::Todo(_) | Need::Pending => {
+            theme::TEXT
+        }
     };
     ui.add_space(theme::S1);
     ui.label(theme::F_MD.rich(r.need.sentence(), ink));
     let detail = match (&r.summary, &r.error) {
-        (_, Some(e)) if r.need == Need::Unreachable => e.clone(),
+        (_, Some(e)) if matches!(r.need, Need::Unreachable | Need::PlanFailed) => e.clone(),
         (Some(s), _) => {
             let scan = s.last_scan.as_ref().map_or_else(
                 || "pas encore analysé".to_owned(),

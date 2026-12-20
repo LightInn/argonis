@@ -15,6 +15,8 @@ pub enum Need {
     Urgent(usize),
     /// Le serveur ne répond pas, ou refuse ce poste
     Unreachable,
+    /// Le plan d'action a échoué côté serveur : on ne sait pas ce qu'il y a à faire
+    PlanFailed,
     /// Serveur trop ancien pour le plan d'action : ses failles urgentes, faute de gestes
     Outdated(usize),
     /// Des machines se taisent : leurs failles ne sont plus suivies
@@ -50,6 +52,7 @@ impl Need {
         let plan = match (&v.plan, v.plan_unsupported) {
             (Some(p), _) => Plan::Received(p),
             (None, true) => Plan::Unsupported,
+            (None, false) if v.plan_error.is_some() => return Self::PlanFailed,
             // Le résumé arrive avant le plan : rien à conclure encore
             (None, false) => return Self::Unknown,
         };
@@ -83,7 +86,7 @@ impl Need {
         match self {
             Self::Urgent(_) => theme::ROSE,
             Self::Outdated(n) if n > 0 => theme::ROSE,
-            Self::Unreachable | Self::Silent(_) => theme::ORANGE,
+            Self::Unreachable | Self::PlanFailed | Self::Silent(_) => theme::ORANGE,
             Self::Outdated(_) | Self::Todo(_) | Self::Pending => theme::GOLD,
             Self::Unknown => theme::MUTED,
             Self::Nothing => theme::GREEN,
@@ -95,6 +98,7 @@ impl Need {
         match self {
             Self::Urgent(n) => format!("{n} {}", plural(n, "urgent", "urgents")),
             Self::Unreachable => "injoignable".into(),
+            Self::PlanFailed => "plan en erreur".into(),
             Self::Outdated(0) => "à voir".into(),
             Self::Outdated(n) => format!("{n} {}", plural(n, "faille urgente", "failles urgentes")),
             Self::Silent(n) => format!("{n} {}", plural(n, "machine muette", "machines muettes")),
@@ -110,6 +114,7 @@ impl Need {
         match self {
             Self::Urgent(n) => format!("{n} {} à faire", plural(n, "geste urgent", "gestes urgents")),
             Self::Unreachable => "Injoignable".into(),
+            Self::PlanFailed => "Plan d'action en erreur".into(),
             Self::Outdated(0) => "À voir : serveur trop ancien pour le plan d'action".into(),
             Self::Outdated(n) => format!("{n} {}", plural(n, "faille urgente", "failles urgentes")),
             Self::Silent(n) => format!("{n} {} sans nouvelles", plural(n, "machine", "machines")),
@@ -124,8 +129,21 @@ impl Need {
     pub const fn asks(self) -> bool {
         matches!(
             self,
-            Self::Urgent(_) | Self::Unreachable | Self::Outdated(_) | Self::Silent(_) | Self::Todo(_) | Self::Pending
+            Self::Urgent(_)
+                | Self::Unreachable
+                | Self::PlanFailed
+                | Self::Outdated(_)
+                | Self::Silent(_)
+                | Self::Todo(_)
+                | Self::Pending
         )
+    }
+
+    /// Presse au point d'être signalé depuis un autre serveur : une urgence, ou un serveur
+    /// qu'on ne peut plus lire
+    pub const fn presses(self) -> bool {
+        matches!(self, Self::Urgent(_) | Self::Unreachable | Self::PlanFailed)
+            || matches!(self, Self::Outdated(n) if n > 0)
     }
 }
 
@@ -173,7 +191,7 @@ mod tests {
 
     #[test]
     fn old_server_without_relevant_counts_as_useful() {
-        // Un serveur d'avant la v0.11 n'envoie pas `relevant` : ses gestes ne sont pas de l'entretien
+        // Un serveur d'avant la v0.12 n'envoie pas `relevant` : ses gestes ne sont pas de l'entretien
         let a: Action = serde_json::from_str(r#"{"title":"x","fixes":3}"#).unwrap();
         assert!(a.useful());
         assert_eq!(need(&Summary::default(), &plan(vec![a])), Need::Todo(1));
@@ -195,6 +213,16 @@ mod tests {
         v.unreachable = Some("connexion impossible : délai dépassé".into());
         assert_eq!(Need::of_view(DeviceStatus::Approved, &v), Need::Unreachable);
         assert!(Need::Unreachable.asks());
+    }
+
+    #[test]
+    fn plan_error_is_shown_and_old_urgent_server_presses() {
+        let mut v = ServerView { summary: Some(Summary::default()), ..Default::default() };
+        v.plan_error = Some("erreur interne du serveur".into());
+        let n = Need::of_view(DeviceStatus::Approved, &v);
+        assert_eq!(n, Need::PlanFailed);
+        assert!(n.asks() && n.presses() && n.color() != theme::MUTED);
+        assert!(Need::Outdated(2).presses() && !Need::Outdated(0).presses() && !Need::Todo(3).presses());
     }
 
     #[test]

@@ -61,7 +61,7 @@ fn body(ui: &mut egui::Ui, x: &Vuln) {
 
     if let Some(top) = x.findings.iter().max_by_key(|f| f.priority) {
         ui.add_space(theme::S4);
-        w::section_title(ui, "PRIORITÉ", "la cible la plus exposée");
+        w::section_title(ui, "PRIORITÉ", "");
         ui.add_space(theme::S1);
         ui.horizontal(|ui| {
             ui.label(theme::F_XL.rich(top.priority.to_string(), theme::TEXT));
@@ -87,7 +87,7 @@ fn body(ui: &mut egui::Ui, x: &Vuln) {
 
     if !x.details.is_empty() {
         ui.add_space(theme::S3);
-        w::section_title(ui, "DÉTAILS", "avis publié, affiché tel quel");
+        w::section_title(ui, "DÉTAILS", "");
         // Texte externe non fiable : affiché comme texte brut, jamais interprété.
         ui.add(egui::Label::new(theme::T_SM.rich(x.details.as_str(), theme::SUB2)).wrap());
     }

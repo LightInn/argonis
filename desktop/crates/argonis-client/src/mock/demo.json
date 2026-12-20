@@ -683,22 +683,50 @@
         "run_hours_ago": 5,
         "baseline": true,
         "validated": false,
-        "pending": 2,
-        "unreadable": {
-          "journal-ssh": "journal absent"
+        "pending": 5,
+        "pending_review": 2,
+        "pending_expected": 3,
+        "unavailable": {
+          "journal-ssh": "aucun journal de connexions sur cette machine"
         },
         "pending_entries": [
           {
             "check": "cles-ssh",
             "key": "deploy@ed25519:SHA256:demo",
             "title": "Clé SSH de deploy",
-            "path": "/home/deploy/.ssh/authorized_keys"
+            "path": "/home/deploy/.ssh/authorized_keys",
+            "reason": "clé SSH : à reconnaître"
           },
           {
             "check": "taches",
             "key": "cron:/etc/cron.d/backup",
             "title": "Tâche planifiée backup",
-            "path": "/etc/cron.d/backup"
+            "path": "/etc/cron.d/backup",
+            "reason": "tâche hors paquet"
+          },
+          {
+            "check": "taches",
+            "key": "cron:/etc/cron.d/e2scrub_all",
+            "title": "Tâche planifiée e2scrub_all",
+            "path": "/etc/cron.d/e2scrub_all",
+            "expected": true,
+            "reason": "livré par le paquet e2fsprogs, non modifié"
+          },
+          {
+            "check": "demarrage",
+            "key": "unit:ssh.service",
+            "title": "Unité ssh.service",
+            "path": "/lib/systemd/system/ssh.service",
+            "expected": true,
+            "reason": "livré par le paquet openssh-server, non modifié"
+          },
+          {
+            "check": "comptes",
+            "key": "user:_apt",
+            "title": "Compte _apt",
+            "path": "/etc/passwd",
+            "expected": true,
+            "reason": "compte système sans shell ni mot de passe"
           }
         ],
         "pending_digest": "demo-digest"

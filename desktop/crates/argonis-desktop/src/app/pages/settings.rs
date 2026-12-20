@@ -42,7 +42,7 @@ fn display(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &mut app.settings.sober,
             "Mode sobre",
-            "Ni paysage, ni animation, ni graphique décoratif : une interface prévisible, légère et discrète. La navigation reste en haut de la fenêtre.",
+            "Ni paysage ni animation. La navigation reste en haut de la fenêtre.",
         ) {
             motion::set_enabled(!app.settings.reduce_motion && !app.settings.sober);
             app.settings.save();

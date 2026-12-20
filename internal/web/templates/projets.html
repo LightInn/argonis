@@ -11,7 +11,7 @@
 <details class="pgroup{{if .Urgent}} urgent{{end}}" id="g-{{anchor .Title}}"{{if .Urgent}} open{{end}}>
   <summary>
     <span class="pg-title">{{.Title}}</span>
-    <span class="pg-gestes">{{if .Gestes}}<a href="/correctifs">{{.Gestes}} {{plural .Gestes "geste" "gestes"}}</a>{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
+    <span class="pg-gestes">{{if .Gestes}}{{.Gestes}} {{plural .Gestes "geste" "gestes"}}{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
     <span class="pg-count muted">{{len .Targets}} {{plural (len .Targets) "cible" "cibles"}}{{if eq .Kind "project"}} · {{join .Nodes ", "}}{{end}}</span>
     <span class="pg-pills">{{template "pills" .Relevant}}</span>
   </summary>
@@ -22,8 +22,8 @@
       {{if .PublicPorts}}<span class="exposed small" title="Ports publiés : {{join .PublicPorts ", "}}">exposée</span>{{end}}
       {{if eq .Origin "used"}}<span class="muted small" title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">telle quelle</span>{{end}}
       {{if .SourceError}}<span class="err-text small" title="{{.SourceError}}">inventaire en échec</span>{{end}}</span>
-    <span class="pt-gestes small">{{if $n}}{{$n}} {{plural $n "geste" "gestes"}}{{end}}</span>
-    <span class="pt-pills">{{template "tpills" .}}</span>
+    <span class="pt-gestes small">{{if $n}}<a href="/targets/{{pathEsc .ID}}#actions">{{$n}} {{plural $n "geste" "gestes"}}</a>{{end}}</span>
+    <span class="pt-pills small muted">{{if .Relevant.Total}}{{.Relevant.Total}} {{plural .Relevant.Total "faille" "failles"}}{{else}}aucune faille{{end}}{{if .Noise}} <span title="Probablement non atteignables ou non utilisées">(+{{.Noise}} masquées)</span>{{end}}</span>
   </li>{{end}}
   </ul>
 </details>

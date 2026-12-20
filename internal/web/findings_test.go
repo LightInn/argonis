@@ -80,3 +80,20 @@ func TestFixedOf(t *testing.T) {
 	}
 }
 
+// À faire : une remarque répétée par trois gestes est dite une fois ; les consignes restent.
+func TestCommonSteps(t *testing.T) {
+	note, step := "Aucun dépôt connecté à Argonis.", "Retélécharger l'image et recréer le conteneur."
+	acts := []store.Action{{Steps: []string{step, note}}, {Steps: []string{step, note}}, {Steps: []string{note, step}}, {Steps: []string{step}}}
+	common, out := commonSteps(acts)
+	if len(common) != 1 || common[0] != note {
+		t.Fatalf("remarques communes : %q", common)
+	}
+	for i, a := range out {
+		if len(a.Steps) != 1 || a.Steps[0] != step {
+			t.Errorf("geste %d : %q", i, a.Steps)
+		}
+	}
+	if len(acts[0].Steps) != 2 {
+		t.Error("les étapes du plan partagé ont été modifiées")
+	}
+}

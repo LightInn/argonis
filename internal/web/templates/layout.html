@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#070A12">
-<meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false}'>
+<meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "historyCacheSize": 0, "refreshOnHistoryMiss": true}'>
 <title>{{template "title" .}} · Argonis</title>
 <link rel="icon" href="/static/favicon.svg?v={{.Version}}" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -40,6 +40,7 @@
   <button type="button" class="d-only" data-palette aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Chercher une page, une cible, une faille">{{template "icon" "search"}}<span class="kbd">⌘K</span></button>
   <button type="button" class="d-only" data-alerts aria-haspopup="dialog" aria-label="Alertes">{{template "icon" "alerts"}}<span>Alertes</span><i class="badge" hidden></i></button>
   <a href="/parametres"{{if eq .Tab "settings"}} aria-current="page"{{end}}>{{template "icon" "settings"}}<span>Réglages</span></a>
+  <button type="button" class="m-only" data-palette aria-haspopup="dialog" aria-label="Plus : pages, alertes, recherche">{{template "icon" "search"}}<span>Plus</span><i class="badge" hidden></i></button>
 </nav>{{end}}
 {{template "palicons"}}
 <dialog class="palette" id="palette" aria-label="Palette de commandes">

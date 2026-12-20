@@ -321,7 +321,9 @@ type correctifsData struct {
 	Tab, Version string
 	Plan         store.ActionPlan
 	Ready        []store.Action
-	Groups       []actionGroup
+	Now          []store.Action // urgents : en entier
+	Later        []actionGroup  // les autres, par projet : une ligne chacun, dépliable
+	Common       []string       // étapes répétées dans plusieurs gestes : dites une fois
 	Kinds        []kindCount
 	Kind         string
 	Before       int // failles distinctes sur les cibles touchées
@@ -358,7 +360,16 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 	}
 	d := correctifsData{Tab: "correctifs", Version: s.Version, Plan: plan, Kind: r.URL.Query().Get("kind"), Overview: ov}
 	rest := d.sortActions()
-	d.Groups = urgentFirst(rest)
+	d.Common, rest = commonSteps(rest)
+	var later []store.Action
+	for _, a := range rest {
+		if a.Urgent {
+			d.Now = append(d.Now, a)
+		} else {
+			later = append(later, a)
+		}
+	}
+	d.Later = groupActions(later)
 	s.renderCached(w, r, key, "correctifs", "layout", d)
 }
 
@@ -385,23 +396,59 @@ func (d *correctifsData) sortActions() []store.Action {
 	return rest
 }
 
-// urgentFirst groupe les actions : les urgentes d'abord (« Maintenant »), puis par projet.
-func urgentFirst(actions []store.Action) []actionGroup {
-	now := actionGroup{Project: "Maintenant"}
-	var other []store.Action
-	for _, a := range actions {
-		if !a.Urgent {
-			other = append(other, a)
-			continue
+// commonSteps sort des gestes les remarques que trois gestes ou plus répètent mot pour mot
+// (« Aucun dépôt connecté… », « Le nombre de failles corrigées dépend… ») : la page les dit
+// une fois, en tête. Les consignes (« Retélécharger l'image… », « Sinon, … ») restent dans
+// chaque geste, qui doit se suivre seul. Les gestes rendus sont des copies dont seule la
+// liste d'étapes change : celles du plan, partagées, ne sont pas touchées.
+func commonSteps(actions []store.Action) ([]string, []store.Action) {
+	common := repeatedNotes(actions)
+	if len(common) == 0 {
+		return nil, actions
+	}
+	out := make([]store.Action, len(actions))
+	for i, a := range actions {
+		var kept []string
+		for j, st := range a.Steps {
+			if slices.Contains(common, st) && (j+1 == len(a.Steps) || !strings.HasPrefix(a.Steps[j+1], "Sinon")) {
+				continue
+			}
+			kept = append(kept, st)
 		}
-		now.Actions = append(now.Actions, a)
-		now.Fixes += a.Fixes
+		a.Steps = kept
+		out[i] = a
 	}
-	var groups []actionGroup
-	if len(now.Actions) > 0 {
-		groups = append(groups, now)
+	return common, out
+}
+
+// repeatedNotes : les remarques présentes dans trois gestes ou plus, dans l'ordre où elles
+// apparaissent.
+func repeatedNotes(actions []store.Action) []string {
+	seen := map[string]int{}
+	var order []string
+	for _, a := range actions {
+		for _, st := range slices.Compact(slices.Sorted(slices.Values(a.Steps))) {
+			if !isNote(st) {
+				continue
+			}
+			if seen[st] == 0 {
+				order = append(order, st)
+			}
+			seen[st]++
+		}
 	}
-	return append(groups, groupActions(other)...)
+	return slices.DeleteFunc(order, func(st string) bool { return seen[st] < 3 })
+}
+
+// isNote : une étape qui explique au lieu de dire quoi faire. Les consignes des gestes
+// commencent par un verbe (« Retirer », « Reconstruire ») ou une condition (« Si », « Sinon »).
+func isNote(step string) bool {
+	for _, p := range []string{"Aucun", "Le ", "La ", "Les ", "Ces ", "Ce ", "L'"} {
+		if strings.HasPrefix(step, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- /pre : le pré en plein écran, lisible de loin (écran de veille)

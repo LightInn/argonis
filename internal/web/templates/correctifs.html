@@ -3,8 +3,8 @@
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>À faire</span></p>
   {{with .Plan}}
-  <h1>{{if .Actions}}{{len .Actions}} {{plural (len .Actions) "geste" "gestes"}} <span class="quiet">pour {{.Fixable}} {{plural .Fixable "faille" "failles"}}</span>{{else}}Rien à corriger pour l'instant{{end}}</h1>
-  <p class="hero-sub">Les urgents d'abord{{if lt .Useful (len .Actions)}}, l'entretien à la fin{{end}}.{{if .Waiting}} <b>{{.Waiting}}</b> {{plural .Waiting "faille attend" "failles attendent"}} un correctif de l'éditeur : rien à faire.{{end}}</p>
+  <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} <span class="quiet">sur {{len .Actions}}</span>{{else if .Actions}}{{len .Actions}} {{plural (len .Actions) "geste" "gestes"}}, rien d'urgent{{else}}Rien à corriger pour l'instant{{end}}</h1>
+  <p class="hero-sub">{{if .Actions}}Ensemble, ils corrigent {{.Fixable}} {{plural .Fixable "faille" "failles"}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "autre attend" "autres attendent"}} un correctif de l'éditeur{{end}}.{{else if .Waiting}}{{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}} un correctif de l'éditeur : rien à faire.{{end}}</p>
   {{end}}
   <div class="hero-actions"><a class="btn secondary" href="/failles">Toutes les failles</a></div>
 </header>
@@ -14,6 +14,9 @@
   {{range .Kinds}}<a href="/correctifs?kind={{.Kind}}"{{if eq $.Kind .Kind}} class="on" aria-current="true"{{end}}>{{.Label}} <span class="mono small">{{.N}}</span></a>{{end}}
 </nav>
 
+{{if .Common}}<details class="fold common-steps"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>
+  <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
+
 {{if .Ready}}
 <section>
   <h2 class="section">À fusionner maintenant <span class="cap">{{len .Ready}} {{plural (len .Ready) "PR prête" "PR prêtes"}}</span></h2>
@@ -21,11 +24,18 @@
 </section>
 {{end}}
 
-{{range .Groups}}
-<section class="act-group">
-  <h2 class="section">{{.Project}} <span class="cap">{{len .Actions}} {{plural (len .Actions) "geste" "gestes"}} · {{.Fixes}} {{plural .Fixes "faille" "failles"}}</span></h2>
-  {{range .Actions}}{{template "action" .}}{{end}}
+{{if .Now}}
+<section>
+  <h2 class="section">Maintenant <span class="cap">{{len .Now}} {{plural (len .Now) "geste urgent" "gestes urgents"}}</span></h2>
+  {{range .Now}}{{template "action" .}}{{end}}
 </section>
-{{else}}{{if not .Ready}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
 {{end}}
+
+{{if .Later}}
+<section>
+  <h2 class="section">Ensuite <span class="cap">une ligne par geste, par projet, à déplier</span></h2>
+  <div class="act-lines">{{range .Later}}{{range .Actions}}{{template "actionline" .}}{{end}}{{end}}</div>
+</section>
+{{end}}
+{{if not (or .Ready .Now .Later)}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
 {{end}}

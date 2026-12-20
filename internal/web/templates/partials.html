@@ -50,7 +50,7 @@
 
 {{define "tpills"}}{{template "pills" .Relevant}}{{if .Noise}}<span class="muted small" title="Probablement non atteignables ou non utilisées">+{{.Noise}} masquées</span>{{end}}{{end}}
 
-{{define "pills"}}{{if .Critical}}<span class="pill sev-critical">{{.Critical}}</span>{{end}}{{if .High}}<span class="pill sev-high">{{.High}}</span>{{end}}{{if .Medium}}<span class="pill sev-medium">{{.Medium}}</span>{{end}}{{if .Low}}<span class="pill sev-low">{{.Low}}</span>{{end}}{{if .Unknown}}<span class="pill sev-unknown">{{.Unknown}}</span>{{end}}{{if not .Total}}<span class="muted">aucune</span>{{end}}{{end}}
+{{define "pills"}}{{if .Critical}}<span class="pill sev-critical" title="{{count .Critical "faille critique" "failles critiques"}}">{{.Critical}}</span>{{end}}{{if .High}}<span class="pill sev-high" title="{{count .High "faille haute" "failles hautes"}}">{{.High}}</span>{{end}}{{if .Medium}}<span class="pill sev-medium" title="{{count .Medium "faille moyenne" "failles moyennes"}}">{{.Medium}}</span>{{end}}{{if .Low}}<span class="pill sev-low" title="{{count .Low "faille basse" "failles basses"}}">{{.Low}}</span>{{end}}{{if .Unknown}}<span class="pill sev-unknown" title="{{count .Unknown "faille de gravité inconnue" "failles de gravité inconnue"}}">{{.Unknown}}</span>{{end}}{{if not .Total}}<span class="muted">aucune</span>{{end}}{{end}}
 
 {{define "filters"}}<form class="filters" hx-get="/findings" hx-target="#findings-table" hx-swap="outerHTML"
   hx-trigger="change, input from:#q delay:300ms, submit" hx-push-url="false">
@@ -260,13 +260,23 @@
 </div>{{end}}
 
 {{define "action"}}
-<article class="action{{if .Urgent}} urgent{{end}}" id="{{anchor .ID}}">
+<article class="action{{if .Urgent}} urgent{{end}}" id="{{anchor .ID}}">{{template "actionbody" .}}</article>
+{{end}}
+
+{{define "actionline"}}<details class="act-line" id="{{anchor .ID}}">
+  <summary><span class="al-title">{{.Title}}</span>
+    <span class="al-where muted small">{{if .Project}}<b>{{.Project}}</b> · {{end}}{{range $i, $t := .Targets}}{{if lt $i 2}}{{if $i}}, {{end}}{{$t.Name}}{{end}}{{end}}{{if gt (len .Targets) 2}} +{{sub (len .Targets) 2}}{{end}}</span>
+    <span class="al-gain small">{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{if eq .Kind "mitigate"}}{{plural .Fixes "contenue" "contenues"}}{{else}}{{plural .Fixes "corrigée" "corrigées"}}{{end}}</span></summary>
+  <article class="action">{{template "actionbody" .}}</article>
+</details>{{end}}
+
+{{define "actionbody"}}
   <div class="act-head">
     <h3>{{.Title}}</h3>
     <p class="act-where">{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}</p>
   </div>
   <div class="act-gain">
-    <p><b>{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{plural .Fixes "faille corrigée" "failles corrigées"}}</b>{{if .Exploited}}, dont <span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{end}}</p>
+    <p><b>{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{if eq .Kind "mitigate"}}{{plural .Fixes "faille contenue" "failles contenues"}}{{else}}{{plural .Fixes "faille corrigée" "failles corrigées"}}{{end}}</b>{{if .Exploited}}, dont <span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{end}}</p>
     <p class="muted small">{{if .Relevant}}{{if lt .Relevant .Fixes}}dont {{.Relevant}} qui vous {{plural .Relevant "concerne" "concernent"}}{{end}}{{else}}Entretien : aucune ne vous concerne directement (code hors d'atteinte ici).{{end}}</p>
     <canvas class="meta-gauge" data-meta="{{gauge .}}" data-alt="0" role="img" aria-label="{{.Fixes}} des {{.Before}} failles de {{plural (len .Targets) "cette cible" "ces cibles"}}"></canvas>
     <p class="delta"><span>avant {{.Before}}</span><span>après {{.After}}</span></p>

@@ -33,7 +33,7 @@
   // ---------------------------------------------------------------- le pré
   // Le serveur dit l'état ; la scène le traduit, une seule fois par heure tant qu'il ne change
   // pas. Ce que dit le paysage est aussi écrit pour les lecteurs d'écran (#scene-text).
-  var sceneState = null, sceneKey = "", sceneHour = -1;
+  var sceneState = null, sceneKey = "", sceneHour = -1, alertCount = 0;
   // Le ciel suit l'heure : le pré se redessine à chaque demi-heure (et la météo change par
   // tranches de trois heures, des multiples de la demi-heure).
   function halfHour() { var d = new Date(); return d.getHours() * 2 + (d.getMinutes() >= 30 ? 1 : 0); }
@@ -75,11 +75,10 @@
       sceneState = s;
       drawScene(false);
       sayScene(s);
-      var b = $(".dock .badge"), btn = $("[data-alerts]");
-      if (b && btn) {
-        b.hidden = !s.alerts;
-        btn.setAttribute("aria-label", s.alerts ? "Alertes, " + s.alerts + (s.alerts > 1 ? " en cours" : " en cours") : "Alertes, aucune");
-      }
+      alertCount = s.alerts || 0;
+      $$(".dock .badge").forEach(function (b) { b.hidden = !alertCount; });
+      var btn = $("[data-alerts]");
+      if (btn) btn.setAttribute("aria-label", alertCount ? "Alertes, " + alertCount + " en cours" : "Alertes, aucune");
     }).catch(function () {});
   }
 
@@ -118,6 +117,7 @@
     var pages = PAGES.map(function (p) { return { s: score(q, p.t), p: p }; }).filter(function (x) { return x.s > 0; })
       .sort(function (a, b) { return b.s - a.s; }).map(function (x) { return { label: x.p.t, href: x.p.h, hint: x.p.k || "", ic: x.p.i }; });
     var cmds = [
+      { label: alertCount ? "Alertes : " + alertCount + " en cours" : "Alertes", run: "alerts", hint: "tiroir", ic: "alerts", top: true },
       { label: "Lancer une analyse maintenant", run: "scan", hint: "collecteur", ic: "scan" },
       { label: root.getAttribute("data-theme") === "light" ? "Passer au thème de nuit" : "Passer au thème clair", run: "theme", hint: "thème", ic: "pre" },
       { label: root.getAttribute("data-still") === "1" ? "Ranimer le paysage" : "Paysage immobile", run: "still", hint: "mouvement", ic: "pre", lively: true },
@@ -137,6 +137,9 @@
       if (hits.length) groups.push({ name: "Cibles", items: hits });
     }
     if (q) groups.push({ name: "Recherche", items: [{ label: "Chercher « " + qRaw + " » dans les failles", href: "/failles?q=" + encodeURIComponent(qRaw) + "#findings", hint: "failles", ic: "search" }] });
+    // Sans recherche, les alertes passent en tête : sur téléphone, le bouton « Plus » du dock
+    // est le seul chemin vers elles.
+    if (!q && alertCount) { groups.unshift({ name: "Alertes", items: cmds.filter(function (c) { return c.top; }) }); cmds = cmds.filter(function (c) { return !c.top; }); }
     if (cmds.length) groups.push({ name: "Commandes", items: cmds });
     list.innerHTML = "";
     palItems = [];
@@ -184,7 +187,8 @@
         if (st && window.htmx) window.htmx.ajax("GET", "/status?was=busy", { target: "#status", swap: "outerHTML" });
         fetchScene();
       });
-    } else if (c === "theme") toggleTheme();
+    } else if (c === "alerts") openAlerts();
+    else if (c === "theme") toggleTheme();
     else if (c === "still") {
       var v = root.getAttribute("data-still") === "1" ? "0" : "1";
       root.setAttribute("data-still", v); store("argonis-still", v);
@@ -322,6 +326,13 @@
   }, true);
   doc.addEventListener("input", function (e) { if (e.target.id === "pal-q") { palSel = 0; palRender(); } });
 
+  // Une ancre vers un pli fermé (un geste replié de À faire) l'ouvre.
+  function openHash() {
+    var id = location.hash ? decodeURIComponent(location.hash.slice(1)) : "", el = id && doc.getElementById(id);
+    if (el && el.tagName === "DETAILS" && !el.open) { el.open = true; el.scrollIntoView({ block: "start" }); }
+  }
+  window.addEventListener("hashchange", openHash);
+
   // ---------------------------------------------------------------- démarrage
   function boot() {
     if (store("argonis-still") === "1") root.setAttribute("data-still", "1");
@@ -330,6 +341,7 @@
     fetchScene();
     idle();
     syncSober();
+    openHash();
     if (doc.body.classList.contains("pre-page")) setInterval(fetchScene, 60000);
   }
   // ---------------------------------------------------------------- filtre des listes à cocher
@@ -345,7 +357,7 @@
   doc.addEventListener("DOMContentLoaded", boot);
   doc.addEventListener("htmx:afterSettle", function (e) {
     clock(); magnets(); syncSober();
-    if (e.target === doc.body) { fetchScene(); window.scrollTo(0, 0); }
+    if (e.target === doc.body) { fetchScene(); window.scrollTo(0, 0); openHash(); }
   });
   doc.addEventListener("argonis:resize", function () { drawScene(true); });
   setInterval(clock, 15000);

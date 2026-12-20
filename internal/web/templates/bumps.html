@@ -2,8 +2,8 @@
 {{define "content"}}
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Versions</span></p>
-  <h1>{{if .Bumps}}{{len .Bumps}} {{plural (len .Bumps) "mise à jour disponible" "mises à jour disponibles"}}{{else}}Tout est à jour{{end}}</h1>
-  <p class="hero-sub">{{if eq .State "running"}}Vérification en cours…{{else if not .Checked.IsZero}}Vérifié {{ago .Checked}}.{{else}}Pas encore vérifié.{{end}}</p>
+  <h1>{{if .Bumps}}{{len .Bumps}} {{plural (len .Bumps) "mise à jour disponible" "mises à jour disponibles"}}{{else if eq .State "running"}}Vérification en cours{{else if .Checked.IsZero}}Pas encore vérifié{{else}}Tout est à jour{{end}}</h1>
+  <p class="hero-sub">{{if eq .State "running"}}{{if .Bumps}}Vérification en cours…{{else}}Les versions publiées sont en cours de lecture.{{end}}{{else if not .Checked.IsZero}}Vérifié {{ago .Checked}}.{{else if .Bumps}}Pas encore vérifié.{{else}}Le collecteur compare les versions à la prochaine vérification, ou maintenant :{{end}}</p>
   <div class="hero-actions"><button type="button" class="btn secondary" hx-post="/bumps/check" hx-swap="none">Vérifier maintenant</button>
     <a class="btn ghost" href="/bumps{{if not .Ignored}}?ignored=1{{end}}">{{if .Ignored}}masquer les écartées{{else}}afficher les écartées{{end}}</a></div>
 </header>

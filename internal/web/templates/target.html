@@ -13,7 +13,7 @@
 {{template "host-services" .Services}}
 
 {{if .Actions}}
-<section>
+<section id="actions">
 <h2 class="section">À faire <span class="cap">{{len .Actions}} {{plural (len .Actions) "geste" "gestes"}}</span></h2>
 {{range .Actions}}{{template "action" .}}{{end}}
 </section>

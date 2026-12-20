@@ -4,7 +4,7 @@
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Veille</span></p>
   <h1>{{if .Matched}}{{len .Matched}} {{plural (len .Matched) "annonce cite" "annonces citent"}} <span class="quiet">vos paquets</span>{{else}}Rien d'annoncé pour vous{{end}}</h1>
-  <p class="hero-sub">{{if .Matched}}Rapprochées par le nom, avant qu'OSV ne publie les versions touchées : vérifiez l'annonce.{{else if $v.FetchedAt.IsZero}}Aucun flux de veille lu : ajoutez-en dans les <a href="/parametres">réglages</a>.{{else}}Flux lus {{ago $v.FetchedAt}}.{{end}}</p>
+  <p class="hero-sub">{{if .Matched}}Rapprochées par le nom, avant qu'OSV ne publie les versions touchées : vérifiez l'annonce.{{else if $v.Error}}Flux de veille en échec : voir <a href="#sources">les sources</a>.{{else if $v.FetchedAt.IsZero}}Aucun flux de veille lu : ajoutez-en dans les <a href="/parametres">réglages</a>.{{else}}Flux lus {{ago $v.FetchedAt}}.{{end}}</p>
 </header>
 
 {{if .Matched}}

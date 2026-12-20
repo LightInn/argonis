@@ -15,6 +15,7 @@ const historyDays = 30
 type historyData struct {
 	Tab, Version string
 	Stats        store.HistoryStats
+	Urgent       int    // gestes urgents du plan d'action : le même total que l'aperçu et À faire
 	Frieze       string // scène des metasquares (JSON), voir static/atlas.js
 	Groups       []historyGroup
 	Kind         string    // filtre du journal : "", resolved, new, triage
@@ -86,6 +87,12 @@ func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	plan, err := s.Store.Actions(ctx, "", "")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.Urgent = plan.Urgent
 	d.Frieze = friezeScene(d, d.Stats.Days)
 	f := store.HistoryFilter{Kind: d.Kind, Noise: d.Noise, TargetID: d.Target, Limit: 200}
 	f.Offset, _ = strconv.Atoi(q.Get("offset"))

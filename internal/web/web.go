@@ -855,7 +855,7 @@ var funcs = template.FuncMap{
 	"shortDay":  shortDay,
 	"progScene": func(p int) string { return js(map[string]any{"kind": "progress", "pct": p}) },
 	"iconNames": func() []string {
-		return []string{"overview", pageFailles, pageCorrectifs, pageProjets, pageHistorique, pageVeille, "versions", pageIntrusions, pageSettings, "search", pagePre, "scan"}
+		return []string{"overview", pageFailles, pageCorrectifs, pageProjets, pageHistorique, pageVeille, "versions", pageIntrusions, pageSettings, "search", pagePre, "scan", "alerts"}
 	},
 	"pctOf": func(a, b int) int {
 		if b <= 0 {

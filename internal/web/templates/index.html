@@ -25,8 +25,9 @@
 
 {{if .Now1}}
 <section>
-  <h2 class="section">Maintenant <span class="cap">{{len .Now1}} {{plural (len .Now1) "geste" "gestes"}} urgents</span></h2>
+  <h2 class="section">Maintenant <span class="cap">{{if lt (len .Now1) .Plan.Urgent}}{{len .Now1}} des {{.Plan.Urgent}} gestes urgents{{else}}{{len .Now1}} {{plural (len .Now1) "geste urgent" "gestes urgents"}}{{end}}</span></h2>
   {{range .Now1}}{{template "action" .}}{{end}}
+  {{if lt (len .Now1) .Plan.Urgent}}<p class="more-link"><a href="/correctifs">Les {{.Plan.Urgent}} gestes urgents →</a></p>{{end}}
 </section>
 {{end}}
 

@@ -1,0 +1,5 @@
+---
+"argonis": patch
+---
+
+**Dashboard disponible dès son démarrage :** le classement du texte de chaque fiche de faille (catégorie d'impact, « Windows ou macOS seulement », faille contestée) est calculé une fois par le collecteur quand il l'enregistre, et rangé avec elle. Le dashboard ne repasse plus d'expressions régulières sur toutes les fiches à chaque démarrage : la première page passe de 7 s à 0,14 s sur un parc de 116 cibles, et de 12 s à 0,4 s sur 318 cibles (CPU du démarrage 13 s → 1 s, pic de mémoire 220 → 138 Mo). Le texte complet des fiches n'est plus lu qu'à bon escient : un recalcul des constats alloue moitié moins. Pendant un calcul, une page n'attend jamais plus d'un instant : elle sert les constats précédents, ou une page « calcul en cours » qui se recharge d'elle-même juste après le démarrage. `/healthz` répond sans lire la base, et la nouvelle commande `argonis status` dit en une ligne par service s'il tourne, sa version, la dernière analyse et l'état de la base. Après la mise à jour, le collecteur reclasse les fiches existantes une fois, par lots courts.

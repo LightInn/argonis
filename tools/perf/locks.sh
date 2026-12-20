@@ -8,9 +8,11 @@
 #     collecteur se termine sans perdre une écriture (ni fiche non récupérée, ni « locked »).
 #
 #   tools/perf/locks.sh [binaire]     sans argument : construit le binaire
+#   SECONDAIRES=3 tools/perf/locks.sh  parc trois fois plus gros (318 cibles, 44 000 constats)
 #
 # Pendant le rapprochement, les pages sont visitées en boucle : aucune ne doit attendre plus de
-# PAGE_MAX_MS (le dashboard sert l'instantané précédent pendant un calcul).
+# PAGE_MAX_MS (le dashboard sert l'instantané précédent pendant un calcul). En fin de parcours,
+# le pic de mémoire de chaque processus reste sous la moitié du MemoryHigh de son unité systemd.
 #
 # OSV est joué en local (tools/perf/locks) ; KEV, EPSS et NVD pointent sur un port fermé.
 set -euo pipefail
@@ -25,7 +27,11 @@ cleanup() {
 }
 trap cleanup EXIT
 now_ms() { date +%s%3N; }
+peak_mb() { awk '/^VmHWM:/{print int($2/1024)}' "/proc/$1/status"; }
+secondaries=${SECONDAIRES:-1}
 PAGE_MAX_MS=2000
+SERVE_PEAK_MB=256   # moitié du MemoryHigh d'argonis-web (512M)
+COLLECT_PEAK_MB=512 # moitié du MemoryHigh d'argonis-collector (1G)
 failed=0
 fail() { echo "ÉCHEC : $*"; failed=1; }
 
@@ -37,11 +43,11 @@ fi
 go build -o "$tmp/locks" ./tools/perf/locks
 db=$tmp/argonis.db
 t0=$(now_ms)
-"$tmp/locks" seed "$db" 2>/dev/null
+"$tmp/locks" seed "$db" "$secondaries" 2>/dev/null
 echo "base du banc : $(( $(now_ms) - t0 )) ms"
 
 osv_port=$(( 20000 + RANDOM % 20000 ))
-"$tmp/locks" osv "127.0.0.1:$osv_port" &
+"$tmp/locks" osv "127.0.0.1:$osv_port" "$secondaries" &
 pids+=("$!")
 until curl -s -o /dev/null "http://127.0.0.1:$osv_port/v1/vulns/x"; do sleep 0.05; done
 
@@ -91,6 +97,9 @@ cat "$tmp/scan1"
 echo "serve : pire page pendant le rapprochement $worst ms ($worst_page, $visits tours de visite)"
 [ "$worst" -le "$PAGE_MAX_MS" ] || fail "$worst_page a attendu $worst ms pendant le rapprochement (au plus $PAGE_MAX_MS)"
 grep -qi "non récupérées\|locked\|busy" "$tmp/scan1" && fail "rapprochement : écritures perdues"
+mb=$(peak_mb "$serve")
+echo "serve : pic de mémoire $mb Mo"
+[ "$mb" -le "$SERVE_PEAK_MB" ] || fail "serve : pic de mémoire $mb Mo (au plus $SERVE_PEAK_MB)"
 kill "$serve"
 
 # --- 2. le collecteur ne perd rien pendant l'envoi d'un gros secondaire
@@ -101,6 +110,9 @@ sleep 1
 "$tmp/locks" wait "$db" done | tee "$tmp/scan2"
 grep -qi "non récupérées\|locked\|busy" "$tmp/scan2" && fail "rapprochement pendant l'envoi : écritures perdues"
 if grep -i "locked\|busy" "$tmp/collect.log" "$tmp/serve.log"; then fail "verrou dans les journaux"; fi
+mb=$(peak_mb "$collect")
+echo "collect : pic de mémoire $mb Mo"
+[ "$mb" -le "$COLLECT_PEAK_MB" ] || fail "collect : pic de mémoire $mb Mo (au plus $COLLECT_PEAK_MB)"
 
 [ "$failed" = 0 ] && echo "ok"
 exit "$failed"

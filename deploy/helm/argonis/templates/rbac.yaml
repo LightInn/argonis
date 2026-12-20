@@ -14,10 +14,11 @@ metadata:
   name: {{ include "argonis.name" . }}
   labels: {{- include "argonis.labels" . | nindent 4 }}
 rules:
-  # Lecture seule : les pods (images exécutées) et les services (exposition).
+  # Lecture seule, et seulement des listes : les pods (images exécutées) et les services
+  # (exposition). Rien d'autre n'est lu : ni nœuds, ni ConfigMaps, ni secrets (voir plus bas).
   - apiGroups: [""]
     resources: [pods, services]
-    verbs: [get, list]
+    verbs: [list]
   # Les Ingress (exposition des services qu'ils publient).
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]

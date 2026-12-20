@@ -113,6 +113,33 @@ ARGONIS_TEST_K0S_ROOT=$R go test ./internal/kube -run TestLocalK0sReal -v
 
 Résultat : `/var/lib/k0s/pki/admin.conf` est le vrai chemin. Il est détecté et le cluster répond. Le binaire est `/usr/local/bin/k0s`, et `k0s ctr` existe.
 
+## 4. Le chart Helm dans le cluster k3s (`TestInClusterRBACReal`)
+
+`helm` vient de l'image du contrôleur Helm de k3s (`rancher/klipper-helm:v0.9.5-build20250306`), sans rien installer sur le poste. Le rendu est validé par l'API du k3s de l'essai, puis le compte de service et le rôle du chart sont créés pour de vrai, et le client du collecteur lit le cluster avec leur jeton :
+
+```sh
+H() { docker run --rm -v $PWD/deploy/helm/argonis:/chart:ro --entrypoint helm rancher/klipper-helm:v0.9.5-build20250306 "$@"; }
+H lint /chart && H lint /chart --set secondaries.enabled=true
+H template argonis /chart -n argonis --set secondaries.enabled=true > rendu.yaml
+docker exec -i argonis-essai-k3s kubectl apply --dry-run=server -f - < rendu.yaml
+docker exec -i argonis-essai-k3s kubectl apply -f - < rendu.yaml   # compte, rôle, liaison
+docker exec argonis-essai-k3s kubectl -n argonis create token argonis > token
+docker exec argonis-essai-k3s cat /var/lib/rancher/k3s/server/tls/server-ca.crt > ca.crt
+ARGONIS_TEST_INCLUSTER=1 ARGONIS_KUBE_API=https://127.0.0.1:16443 ARGONIS_KUBE_TOKEN_FILE=$PWD/token \
+  ARGONIS_KUBE_CA_FILE=$PWD/ca.crt go test ./internal/kube -run TestInClusterRBACReal -v
+```
+
+Un CronJob `sauvegarde` (une exécution par minute, suspendu après deux) est ajouté à l'espace `boutique`. Ses pods sont liés au nœud puis terminés par la sous-ressource `status`, comme pour les autres pods.
+
+Résultats :
+
+- **droits minimaux** : des listes de pods, services, Ingress, Deployments, StatefulSets et DaemonSets suffisent (le `get` sur les pods et les services a été retiré du rôle). Les nœuds, les secrets, les ConfigMaps et la lecture d'un pod isolé sont refusés (403) ;
+- **charges de travail** : `boutique/web` (Deployment, 3 réplicas, exposé par son Ingress) et `boutique/db` (StatefulSet, 2 réplicas) sont une cible chacun ;
+- **Job terminé** : le pod `migration` (Succeeded) ne fait pas de cible ;
+- **CronJob entre deux exécutions** : `boutique/sauvegarde` reste une cible, à l'état `scheduled`, sans processus rattaché, avec la charge `CronJob/sauvegarde`.
+
+Pas essayé : le pod du chart lui-même (sans kubelet, rien ne démarre), donc ni le volume `local-path` ni la réception des secondaires sur l'adresse du service.
+
 ## Ce qui n'a pas pu être essayé ici
 
 - **Un kubelet et un containerd de k3s qui tournent pour de vrai** : socket `/run/k3s/containerd/containerd.sock`, `ctr` du nœud contre les images réellement tirées par le CRI. Il faut un conteneur privilégié (k3d, kind) ou une machine dédiée.

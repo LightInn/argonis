@@ -1,5 +1,6 @@
 # Argonis : un seul pod avec deux conteneurs (collecteur et dashboard) qui partagent
-# une base SQLite sur un volume.
+# une base SQLite sur un volume. Une seule release par cluster : elle lit les pods de tous
+# les nœuds, et une seconde ferait un second collecteur, avec sa propre base.
 
 image:
   repository: ghcr.io/lightinn/argonis
@@ -9,7 +10,10 @@ image:
 
 imagePullSecrets: []
 
-# Nom de ce cluster dans le dashboard.
+# Nom de ce cluster dans le dashboard, et de la machine qui porte ses pods (identifiants
+# « k3s/container:… »). Un nom par cluster (« prod-eu », « lab ») : deux clusters du même nom
+# se mélangeraient chez un même principal. Choisissez-le avant la première analyse : le
+# changer ensuite fait de nouvelles cibles, l'historique et le suivi restent sous l'ancien.
 clusterName: k3s
 
 # Mot de passe du dashboard (utilisateur « argonis »). Préférez un secret existant,
@@ -24,11 +28,30 @@ github:
   existingSecret: ""
   token: ""
 
+# La base (SQLite) : constats, suivi des failles, historique, réglages. Sous k3s, la classe
+# par défaut (local-path) écrit sur le disque du premier nœud choisi et y attache le pod
+# pour toujours : si ce nœud disparaît, la base aussi (une analyse refait l'inventaire, pas
+# le suivi ni l'historique). Une classe répliquée (Longhorn…) évite cela. Pas de NFS :
+# SQLite y verrouille mal. Désactivé : la base est perdue à chaque redémarrage du pod.
 persistence:
   enabled: true
   size: 2Gi
   storageClass: ""      # vide : classe par défaut (local-path sous k3s)
   existingClaim: ""
+
+# Les nœuds eux-mêmes (paquets du système, services de l'hôte) : Argonis installé en
+# secondaire sur chaque nœud (deploy/ansible) envoie son inventaire à cette release, sur un
+# port dédié en TLS épinglé. Les pods restent lus ici : le secondaire d'un nœud les laisse à
+# cette release si elle est dans l'espace de noms « argonis » (sinon, réglez
+# ARGONIS_CLUSTER_NAMESPACE sur les nœuds).
+secondaries:
+  enabled: false
+  port: 8485
+  # Adresse du lien vue des nœuds, reprise dans le jeton d'ajout : un nœud joint l'adresse
+  # du service (ClusterIP, connue après l'installation : voir NOTES), pas son nom DNS interne.
+  # Vide : chaque nœud la demande en rejoignant (« argonis secondary join --join … »).
+  publicURL: ""
+
 
 resources:
   collector:

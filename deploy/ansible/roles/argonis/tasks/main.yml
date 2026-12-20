@@ -103,7 +103,9 @@
 
 - name: Configurer comme secondaire
   ansible.builtin.command:
-    cmd: /usr/local/bin/argonis setup secondaire --token {{ argonis_join_token }} --name {{ argonis_node_name }}
+    cmd: >-
+      /usr/local/bin/argonis setup secondaire --token {{ argonis_join_token | quote }} --name {{ argonis_node_name | quote }}
+      {%- if argonis_primary_url %} --join {{ argonis_primary_url | quote }}{% endif %}
   when: argonis_role == 'secondary' and not argonis_conf.stat.exists
   no_log: true
   notify: restart argonis

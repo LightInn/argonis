@@ -5,8 +5,9 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels: {{- include "argonis.labels" . | nindent 4 }}
 spec:
+  # Un seul collecteur et une seule base SQLite : jamais deux pods en même temps, ni pendant
+  # une mise à jour (Recreate), ni par un autoscaler (pas de réplicas réglables).
   replicas: 1
-  # Une seule base SQLite : jamais deux pods en même temps.
   strategy: {type: Recreate}
   selector:
     matchLabels: {{- include "argonis.selector" . | nindent 6 }}
@@ -51,8 +52,17 @@ spec:
             - {name: ARGONIS_LISTEN, value: "0.0.0.0:{{ .Values.service.port }}"}
             - name: ARGONIS_PASSWORD
               valueFrom: {secretKeyRef: {name: {{ include "argonis.authSecret" . }}, key: password}}
+            {{- if .Values.secondaries.enabled }}
+            - {name: ARGONIS_INGEST_LISTEN, value: "0.0.0.0:{{ .Values.secondaries.port }}"}
+            {{- with .Values.secondaries.publicURL }}
+            - {name: ARGONIS_PUBLIC_URL, value: {{ . | quote }}}
+            {{- end }}
+            {{- end }}
           ports:
             - {name: http, containerPort: {{ .Values.service.port }}}
+            {{- if .Values.secondaries.enabled }}
+            - {name: ingest, containerPort: {{ .Values.secondaries.port }}}
+            {{- end }}
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
           livenessProbe: {httpGet: {path: /healthz, port: http}, initialDelaySeconds: 20, periodSeconds: 30}
           resources: {{- toYaml .Values.resources.web | nindent 12 }}

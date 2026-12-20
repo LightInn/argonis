@@ -560,12 +560,20 @@ Argonis s'installe aussi dans un cluster, et se met à jour comme le reste de vo
 | **Terraform** | `deploy/terraform` | module : espace de noms, mot de passe, `helm_release` |
 | **Ansible** | `deploy/ansible` | rôle : Argonis en secondaire sur chaque nœud (paquets du système), ou en principal |
 
-Dans le cluster, Argonis lit les pods par l'API Kubernetes (lecture seule : pods, services et Ingress), télécharge chaque image depuis son registre pour l'inventorier, et regroupe les réplicas par charge de travail (`espace/déploiement`). Il détecte l'exposition (Services `LoadBalancer` et `NodePort`, et les services publiés par un Ingress). Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du nœud : le pod est non privilégié, sans capacité, en lecture seule. Les images de registres privés demandent `rbac.readPullSecrets: true`. La mise à jour par le dashboard est masquée : c'est Flux ou Helm qui change la version.
+Dans le cluster, Argonis lit les pods par l'API Kubernetes (des listes seulement : pods, services, Ingress, et Deployments, StatefulSets et DaemonSets pour leurs labels), télécharge chaque image depuis son registre pour l'inventorier, et regroupe les réplicas par charge de travail (`espace/déploiement`). Il détecte l'exposition (Services `LoadBalancer` et `NodePort`, et les services publiés par un Ingress). Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du nœud : le pod est non privilégié, sans capacité, en lecture seule. Les images de registres privés demandent `rbac.readPullSecrets: true`. La mise à jour par le dashboard est masquée : c'est Flux ou Helm qui change la version.
 
 ```sh
 helm install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-namespace \
   --set clusterName=prod --set ownImages='ghcr.io/moi/*'
 ```
+
+**Première installation, par exemple trois nœuds k3s :**
+
+- **Une seule release par cluster**, dans l'espace de noms `argonis` : elle lit les pods de tous les nœuds. Le pod est unique (`replicas: 1`, mise à jour `Recreate`) car la base SQLite n'a qu'un écrivain ; une seconde release ferait un second collecteur avec sa propre base.
+- **Le nom du cluster** (`clusterName`) nomme aussi les cibles : choisissez-le avant la première analyse, un par cluster.
+- **La base** est sur un volume de 2 Go. Sous k3s, la classe par défaut (`local-path`) écrit sur le disque d'un nœud et y attache le pod : si ce nœud disparaît, le suivi et l'historique aussi (une analyse refait l'inventaire). Une classe répliquée (Longhorn…) l'évite ; pas de NFS, où SQLite verrouille mal.
+- **Les droits** : un `ClusterRole` en lecture seule, sans `get` ni secrets ; `rbac.readPullSecrets: true` ajoute la lecture des secrets, seulement pour les images de registres privés.
+- **Les paquets des nœuds eux-mêmes** (système, services de l'hôte) ne se voient pas depuis un pod : installez Argonis en secondaire sur chaque nœud (`deploy/ansible`) et ouvrez-lui la réception, `--set secondaries.enabled=true --set secondaries.publicURL=https://<ClusterIP du service>:8485` (les NOTES du chart donnent la commande qui lit cette adresse, joignable depuis chaque nœud). Le jeton se crée dans le dashboard (Machines, « Ajouter une machine »). Sur ces nœuds, le secondaire laisse les pods à la release, sans les compter deux fois, tant qu'elle est dans l'espace de noms `argonis` (sinon : `ARGONIS_CLUSTER_NAMESPACE`).
 
 ## K3s : Argonis installé sur un nœud
 

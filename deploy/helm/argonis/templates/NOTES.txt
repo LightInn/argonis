@@ -7,3 +7,28 @@ Accès rapide :
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "argonis.name" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
 
 La première analyse (téléchargement des images puis des fiches de failles) prend quelques minutes.
+
+Nom du cluster : {{ .Values.clusterName }} (clusterName). Il nomme aussi les cibles : changez-le
+maintenant si vous avez plusieurs clusters, pas après coup.
+{{- if not .Values.persistence.enabled }}
+
+Attention : persistence.enabled=false, la base est perdue à chaque redémarrage du pod.
+{{- end }}
+{{- if ne .Release.Namespace "argonis" }}
+
+Espace de noms « {{ .Release.Namespace }} » : sur les nœuds où Argonis tourne aussi en service,
+réglez ARGONIS_CLUSTER_NAMESPACE={{ .Release.Namespace }}, sinon un agent compterait ses pods
+une seconde fois.
+{{- end }}
+{{- if .Values.secondaries.enabled }}
+
+Nœuds en secondaires : adresse annoncée {{ .Values.secondaries.publicURL | default "aucune (secondaries.publicURL)" }}.
+L'adresse du service, joignable depuis chaque nœud (https://<cette adresse>:{{ .Values.secondaries.port }}) :
+  kubectl -n {{ .Release.Namespace }} get svc {{ include "argonis.name" . }} -o jsonpath='{.spec.clusterIP}'; echo
+Jeton d'ajout : dashboard, Réglages, Machines, « Ajouter une machine » (variable
+argonis_join_token du rôle Ansible).
+{{- else }}
+
+Paquets des nœuds eux-mêmes : Argonis en secondaire sur chaque nœud (deploy/ansible), avec
+secondaries.enabled=true et secondaries.publicURL=https://<ClusterIP du service>:{{ .Values.secondaries.port }}.
+{{- end }}

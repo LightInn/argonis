@@ -8,7 +8,9 @@ argonis_version: latest
 # inventaire au principal (les nœuds k3s, les autres machines).
 argonis_role: secondary
 
-# Rôle secondary : adresse du principal et jeton d'ajout (`argonis token create`).
+# Rôle secondary : jeton d'ajout (`sudo argonis token` sur le principal, ou « Ajouter une
+# machine » dans le dashboard) et, si le jeton n'en porte pas, adresse du principal
+# (https://hôte:8485 ; chart Helm : l'adresse du service, voir ses NOTES).
 # Mettez le jeton dans Ansible Vault, jamais en clair dans Git.
 argonis_primary_url: ""
 argonis_join_token: ""

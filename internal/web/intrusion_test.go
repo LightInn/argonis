@@ -4,11 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/LightInn/argonis/internal/intrusion/intrusiontest"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
@@ -56,7 +58,7 @@ func TestIntrusionsPageShowsPendingBaseline(t *testing.T) {
 	seedRun(t, st, "infra.vm1", store.IntrusionRun{OK: true, Files: 17, Bytes: 4096, CPUms: 12})
 	code, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{
-		"infra.vm1", "Référence à valider sur 1 machine", "À regarder avant de valider", "Port tcp:0.0.0.0:22",
+		"infra.vm1", "Référence à valider sur 1 machine", "Port tcp:0.0.0.0:22",
 		"d&#39;ordinaire SSH", "Port tcp:0.0.0.0:6443", "1 élément d&#39;origine", "isc-dhcp-client", "Valider les 3 éléments", "17 fichiers", "12 ms",
 	} {
 		if code != 200 || !strings.Contains(body, want) {
@@ -272,5 +274,42 @@ func TestIntrusionsUnverifiedSaysWhy(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)
 		}
+	}
+}
+
+// Un serveur Debian neuf se met en route d'un geste : la page compte les éléments attendus
+// et ceux à regarder, regroupe les lignes semblables, replie les attendus, et un seul bouton
+// valide le tout ; ensuite la machine est saine.
+func TestIntrusionsFreshServerOnboarding(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	if err := intrusiontest.Pass(ctx, st, "srv-neuf", intrusiontest.FreshDebian("debian", 1, "203.0.113.10"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	for _, want := range []string{
+		"98 éléments attendus, 21 à regarder en 9 lignes",
+		"Groupe audio, cdrom, dip, floppy, netdev, plugdev, users, video",
+		"/etc/pam.d/common-account, common-auth",
+		"Port tcp en écoute : 0.0.0.0:22, [::]:22",
+		"<summary>98 éléments d&#39;origine, repliés",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page sans %q", want)
+		}
+	}
+	if n := strings.Count(body, `hx-post="/intrusions/validate"`); n != 1 {
+		t.Fatalf("%d boutons de validation, un seul attendu", n)
+	}
+	digest := regexp.MustCompile(`name="digest" value="([^"]+)"`).FindStringSubmatch(body)
+	if digest == nil {
+		t.Fatal("empreinte de la liste absente")
+	}
+	form := url.Values{"node": {"srv-neuf"}, "digest": {digest[1]}}
+	if w := post(t, h, "/intrusions/validate", form, true); w.Code >= 300 {
+		t.Fatalf("validation : %d %s", w.Code, w.Body)
+	}
+	if _, body, _ = get(t, h, "GET", "/intrusions", nil); !strings.Contains(body, "Rien d'anormal sur 1 machine") {
+		t.Fatalf("après validation, machine saine attendue")
 	}
 }

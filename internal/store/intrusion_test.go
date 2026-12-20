@@ -300,7 +300,7 @@ func TestPendingBaselineKeepsClassification(t *testing.T) {
 	exp := stObs("c", "a", "fa")
 	exp.Expected, exp.Reason = true, "livré par le paquet sudo, non modifié"
 	rev := stObs("c", "b", "fb")
-	rev.Reason = "n'appartient à aucun paquet"
+	rev.Reason = "aucun paquet ne l'a livré tel quel"
 	record(t, s, "n1", ranOK("c"), t0, exp, rev)
 	p, err := s.PendingBaseline(context.Background(), "n1")
 	if err != nil || len(p) != 2 {

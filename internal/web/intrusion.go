@@ -41,6 +41,7 @@ type intrusionMachine struct {
 	Cost         string
 	Entries      []store.BaselineEntry // toute la référence en attente : c'est elle que l'on valide
 	Review       []store.BaselineEntry // ce qui mérite un regard
+	ReviewRows   []reviewRow           // Review, les lignes de même contrôle et même raison regroupées
 	Expected     []store.BaselineEntry // démontrablement d'origine, replié
 	Digest       string                // empreinte de la liste affichée, renvoyée à la validation
 	Signals      []intrusionSignalView
@@ -122,6 +123,7 @@ func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, si
 		}
 		m.Digest = store.PendingDigest(m.Entries)
 		m.Review, m.Expected = store.SplitPending(m.Entries)
+		m.ReviewRows = groupReview(m.Review)
 	}
 	for _, g := range sigs {
 		if g.Node == n.Node {
@@ -252,4 +254,54 @@ func (s *Server) triageIntrusion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refreshed(w)
+}
+
+// reviewRow est une ligne à relire : un élément, ou plusieurs de même contrôle et même raison
+// (les groupes où l'installation met le premier compte, les fichiers common-* de PAM…), qui
+// se relisent d'un coup.
+type reviewRow struct {
+	Title  string
+	Reason string
+	Count  int
+}
+
+// groupReview regroupe les éléments consécutifs de même contrôle et même raison ; le titre
+// garde le début commun des titres et énumère le reste.
+func groupReview(entries []store.BaselineEntry) []reviewRow {
+	var rows []reviewRow
+	for i := 0; i < len(entries); {
+		j := i + 1
+		for j < len(entries) && entries[j].Check == entries[i].Check && entries[j].Reason == entries[i].Reason {
+			j++
+		}
+		titles := make([]string, 0, j-i)
+		for _, e := range entries[i:j] {
+			titles = append(titles, e.Title)
+		}
+		rows = append(rows, reviewRow{Title: joinTitles(titles), Reason: entries[i].Reason, Count: j - i})
+		i = j
+	}
+	return rows
+}
+
+// joinTitles : « Groupe audio », « Groupe cdrom » → « Groupe audio, cdrom ». Le début commun
+// est coupé après une espace ou une barre oblique, pour ne jamais couper un mot.
+func joinTitles(titles []string) string {
+	if len(titles) == 1 {
+		return titles[0]
+	}
+	prefix := titles[0]
+	for _, t := range titles[1:] {
+		n := 0
+		for n < len(prefix) && n < len(t) && prefix[n] == t[n] {
+			n++
+		}
+		prefix = prefix[:n]
+	}
+	prefix = prefix[:strings.LastIndexAny(prefix, " /")+1]
+	rest := make([]string, len(titles))
+	for i, t := range titles {
+		rest[i] = t[len(prefix):]
+	}
+	return prefix + strings.Join(rest, ", ")
 }

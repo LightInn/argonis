@@ -81,7 +81,7 @@ func TestOriginDpkgConffiles(t *testing.T) {
 	wantOrigin(t, obs, "cron:/etc/crontab", true, "paquet cron-daemon-common, non modifié")
 	wantOrigin(t, obs, "cron:/etc/cron.d/.placeholder", true, "cron-daemon-common")
 	wantOrigin(t, obs, "cron:/etc/cron.d/oldpkg", true, "paquet oldpkg") // configuration restée d'un paquet retiré
-	wantOrigin(t, obs, "cron:/etc/cron.d/backup", false, "n'appartient à aucun paquet")
+	wantOrigin(t, obs, "cron:/etc/cron.d/backup", false, "aucun paquet ne l'a livré tel quel")
 	wantOrigin(t, obs, "cron:/etc/cron.daily/logrotate", false, "paquet logrotate, modifié")
 }
 
@@ -93,10 +93,10 @@ func TestOriginUCFAndUnits(t *testing.T) {
 	obs = classified(t, CheckSystemd, files)
 	wantOrigin(t, obs, "unit:sshd.service", true, "identique à /usr/lib/systemd/system/ssh.service dont c'est un alias déclaré, livré par le paquet openssh-server")
 	wantOrigin(t, obs, "unit:dbus-org.freedesktop.timesync1.service", true, "systemd-timesyncd")
-	wantOrigin(t, obs, "unit:app.service", false, "n'appartient à aucun paquet")
+	wantOrigin(t, obs, "unit:app.service", false, "aucun paquet ne l'a livré tel quel")
 	// relecture : debug-shell.service (shell root sur tty9) copié sur ssh.service n'est pas « attendu »
-	wantOrigin(t, obs, "unit:ssh.service", false, "n'appartient à aucun paquet")
-	wantOrigin(t, obs, "unit:getty@tty1.service", false, "n'appartient à aucun paquet")
+	wantOrigin(t, obs, "unit:ssh.service", false, "aucun paquet ne l'a livré tel quel")
+	wantOrigin(t, obs, "unit:getty@tty1.service", false, "aucun paquet ne l'a livré tel quel")
 }
 
 // Sans classement demandé (référence validée), la base de paquets n'est pas lue.
@@ -175,11 +175,11 @@ func TestOriginAccountsAndGroups(t *testing.T) {
 	wantOrigin(t, obs, "user:alice", false, "compte de connexion")
 	wantOrigin(t, obs, "group:root", true, "groupe personnel du compte root")
 	wantOrigin(t, obs, "group:adm", true, "groupe système (GID 4), sans membre")
-	wantOrigin(t, obs, "group:sudo", false, "droits d'administration à alice")
-	wantOrigin(t, obs, "group:audio", false, "membres : alice") // relecture : aucune liste ne dit quels groupes donnent des droits
+	wantOrigin(t, obs, "group:sudo", false, "droits d'administration, alice en est membre")
+	wantOrigin(t, obs, "group:audio", false, "alice en est membre") // relecture : aucune liste ne dit quels groupes donnent des droits
 	wantOrigin(t, obs, "group:docker", true, "sans membre")
 	wantOrigin(t, obs, "group:alice", true, "groupe personnel du compte alice")
-	wantOrigin(t, obs, "group:dev", false, "membres : alice")
+	wantOrigin(t, obs, "group:dev", false, "alice en est membre")
 	wantOrigin(t, obs, "group:orphan", false, "groupe personnel d'aucun compte")
 	wantOrigin(t, obs, "group:bob", true, "groupe personnel du compte bob") // le compte lui-même, en membre : sans effet
 	// contre-relecture : un autre membre du groupe personnel accède aux fichiers du compte

@@ -264,7 +264,27 @@ func (e *Env) origin(ctx context.Context, path string, data []byte) (bool, strin
 			return true, "identique à " + u.path + alias + ", livré par le paquet " + u.pkg + " (unité activée)"
 		}
 	}
-	return false, "n'appartient à aucun paquet"
+	return false, writtenHere(path)
+}
+
+// writers : fichiers que l'installation ou un outil courant écrit sur la machine. Ce n'est
+// qu'un indice pour relire : le fichier reste à regarder.
+var writers = map[string]string{
+	"/etc/pam.d/common-":                               "pam-auth-update, à l'installation",
+	"/etc/sudoers.d/90-cloud-init-users":               "cloud-init, pour le compte créé au premier démarrage",
+	"/etc/ssh/sshd_config.d/50-cloud-init.conf":        "cloud-init",
+	"/etc/ssh/sshd_config.d/60-cloudimg-settings.conf": "l'image cloud d'Ubuntu",
+}
+
+// writtenHere : aucun paquet n'a livré ce fichier tel quel ; il a été écrit sur la machine.
+func writtenHere(path string) string {
+	r := "aucun paquet ne l'a livré tel quel : écrit sur cette machine"
+	for prefix, who := range writers {
+		if strings.HasPrefix(path, prefix) {
+			return r + ", d'ordinaire par " + who
+		}
+	}
+	return r
 }
 
 // pickUnit ne retient qu'une unité livrée sous le même nom, ou dont le contenu (identique)

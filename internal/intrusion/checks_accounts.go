@@ -189,9 +189,53 @@ func accountOrigin(a account, pw string, known bool) (bool, string) {
 
 // adminGroups donnent, à leurs membres, root ou de quoi le devenir (sudo, docker, disque brut,
 // hachages des mots de passe, journaux…).
+// Groupes nommés plusieurs fois ci-dessous.
+const (
+	groupSudo = "sudo"
+	groupAdm  = "adm"
+)
+
 var adminGroups = map[string]bool{
-	rootUser: true, "sudo": true, "wheel": true, "admin": true, "adm": true, "shadow": true, "disk": true,
+	rootUser: true, groupSudo: true, "wheel": true, "admin": true, groupAdm: true, "shadow": true, "disk": true,
 	"kmem": true, "staff": true, "docker": true, "lxd": true, "incus-admin": true, "libvirt": true, "systemd-journal": true,
+}
+
+// groupUse dit ce que donne d'ordinaire un groupe courant, pour juger d'un coup d'œil ses
+// membres. Ce n'est qu'un indice : le groupe reste à regarder.
+var groupUse = map[string]string{
+	rootUser: "accès aux fichiers du groupe root", groupSudo: "toutes les commandes en root (sudo)", "wheel": "toutes les commandes en root (sudo)",
+	"admin": "l'administration (sudo, sur les anciennes Ubuntu)", groupAdm: "la lecture des journaux système", "shadow": "la lecture des hachages des mots de passe",
+	"disk": "accès aux disques bruts, donc root", "kmem": "accès à la mémoire du noyau", "staff": "l'écriture dans /usr/local, donc root",
+	"docker": "la commande de Docker, donc root", "lxd": "la commande de LXD, donc root", "incus-admin": "la commande d'Incus, donc root",
+	"libvirt": "la commande des machines virtuelles, donc root", "systemd-journal": "la lecture de tout le journal",
+	"audio": "accès au son", "cdrom": "accès aux lecteurs optiques", "floppy": "accès aux lecteurs de disquettes", "dip": "les connexions par modem",
+	"video": "accès à l'affichage et aux caméras", "plugdev": "accès aux périphériques amovibles", "users": "accès aux fichiers communs des utilisateurs",
+	"netdev": "les réglages du réseau (Wi-Fi)", "dialout": "accès aux ports série", "lpadmin": "l'administration des imprimantes",
+	"bluetooth": "accès au Bluetooth", "scanner": "accès aux scanners", "input": "accès aux claviers et souris", "render": "le calcul graphique",
+	"kvm": "la virtualisation",
+}
+
+// installerGroups : groupes où l'installateur de Debian et cloud-init mettent le premier compte.
+var installerGroups = map[string]bool{
+	"audio": true, "cdrom": true, "floppy": true, "dip": true, "video": true, "plugdev": true, "users": true, "netdev": true,
+	"dialout": true, "lpadmin": true, "bluetooth": true, "scanner": true, groupAdm: true, groupSudo: true,
+}
+
+// membersReason décrit les membres d'un groupe et ce qu'il leur donne. Pour les groupes où
+// l'installation met d'ordinaire le premier compte (son, vidéo, périphériques amovibles…), la
+// raison est la même pour tous, pour qu'ils se relisent d'un coup.
+func membersReason(name string, members []string) string {
+	r := strings.Join(members, ", ") + " en " + map[bool]string{true: "est membre", false: "sont membres"}[len(members) == 1]
+	if installerGroups[name] && !adminGroups[name] {
+		return r + ", comme l'installation y met d'ordinaire le premier compte (son, vidéo, périphériques…)"
+	}
+	if use, ok := groupUse[name]; ok {
+		r += " : " + use
+	}
+	if installerGroups[name] {
+		r += " (l'installation y met d'ordinaire le premier compte)"
+	}
+	return r
 }
 
 // others : les membres autres que le compte name.
@@ -221,9 +265,9 @@ func groupOrigin(name, gidField string, members []string, primary map[string]int
 	}
 	switch {
 	case len(members) > 0 && adminGroups[name]:
-		return false, "donne des droits d'administration à " + strings.Join(members, ", ")
+		return false, "droits d'administration, " + membersReason(name, members)
 	case len(members) > 0 && !personal:
-		return false, "membres : " + strings.Join(members, ", ") + " : vérifiez ce que ce groupe permet"
+		return false, membersReason(name, members)
 	case personal && len(others(members, name)) > 0:
 		return false, "groupe personnel de " + name + ", partagé avec " + strings.Join(others(members, name), ", ") + " : ils accèdent à ses fichiers"
 	case personal:

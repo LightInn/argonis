@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -526,8 +527,8 @@ func (s *Store) PendingBaseline(ctx context.Context, node string) ([]BaselineEnt
 	return out, rs.Err()
 }
 
-// SplitPending sépare une liste en attente : d'abord ce qui mérite un regard, puis ce qui est
-// démontrablement d'origine. L'ordre de chaque part est conservé.
+// SplitPending sépare une liste en attente : ce qui mérite un regard, du plus important au
+// moins important (reviewRank), puis ce qui est démontrablement d'origine, dans l'ordre reçu.
 func SplitPending(entries []BaselineEntry) (review, expected []BaselineEntry) {
 	for _, e := range entries {
 		if e.Expected {
@@ -536,7 +537,30 @@ func SplitPending(entries []BaselineEntry) (review, expected []BaselineEntry) {
 			review = append(review, e)
 		}
 	}
+	slices.SortStableFunc(review, func(a, b BaselineEntry) int { return cmp.Compare(reviewRank(a), reviewRank(b)) })
 	return review, expected
+}
+
+// reviewRank range ce qui est à relire : comptes (root d'abord), droits d'administration, clés
+// et sudoers, connexions, ports, fichiers, et enfin les autres appartenances à un groupe.
+func reviewRank(e BaselineEntry) int {
+	switch {
+	case e.Key == "user:root":
+		return 0
+	case strings.HasPrefix(e.Key, "user:"):
+		return 1
+	case strings.HasPrefix(e.Key, "group:") && strings.HasPrefix(e.Reason, "droits d'administration"):
+		return 2
+	case e.Check == "cles-ssh" || e.Check == "sudoers":
+		return 3
+	case e.Check == "connexions-ssh":
+		return 4
+	case e.Check == "ports":
+		return 5
+	case strings.HasPrefix(e.Key, "group:"):
+		return 7
+	}
+	return 6
 }
 
 // IntrusionClassify dit si le prochain passage sur la machine doit classer ce qu'il voit

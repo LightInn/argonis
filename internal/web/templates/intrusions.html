@@ -17,11 +17,12 @@
 {{range .Impossibles}}<p class="err-text small">Contrôle des {{.Label}} impossible : {{.Reason}}</p>{{end}}{{end}}
 
 {{if and .Baseline (not .Validated)}}
+<h3>Référence : {{len .Expected}} {{plural (len .Expected) "élément attendu" "éléments attendus"}}, {{len .Review}} à regarder{{if lt (len .ReviewRows) (len .Review)}} en {{len .ReviewRows}} {{plural (len .ReviewRows) "ligne" "lignes"}}{{end}}</h3>
 {{if .Review}}
-<h3>À regarder avant de valider</h3>
-<div class="scroll"><table><thead><tr><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
-{{range .Review}}<tr><td>{{.Title}}</td><td class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}</td></tr>{{end}}
-</tbody></table></div>
+<p class="small">Relisez {{plural (len .ReviewRows) "cette ligne" "ces lignes"}} : chacune dit pourquoi la regarder. Le reste est d'origine, replié plus bas.</p>
+<table><thead><tr><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
+{{range .ReviewRows}}<tr><td>{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}</td></tr>{{end}}
+</tbody></table>
 {{else}}<p class="small">Rien ne demande un regard particulier : tout ce que la machine contient est d'origine.</p>{{end}}
 {{if .Expected}}<details class="small gap-top"><summary>{{len .Expected}} {{plural (len .Expected) "élément d'origine" "éléments d'origine"}}, repliés : paquets non modifiés, comptes et groupes système</summary>
 <div class="scroll"><table><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>

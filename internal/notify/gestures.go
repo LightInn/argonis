@@ -16,25 +16,32 @@ import (
 // qui corrige plusieurs failles nouvelles fait une seule alerte, et un geste déjà annoncé
 // n'est pas réannoncé quand une faille de plus s'y ajoute, sauf si elle le rend plus pressant.
 
-// gestures : les gestes du plan, par identifiant.
-type gestures map[string]*store.Action
+// gestures : les gestes du plan, par identifiant, et le geste de chaque constat.
+type gestures struct {
+	by  map[string]*store.Action
+	key func(*store.Finding) string
+}
 
 func (n *Notifier) gestures(ctx context.Context) (gestures, error) {
 	plan, err := n.Store.Actions(ctx, "", "")
 	if err != nil {
-		return nil, err
+		return gestures{}, err
 	}
-	out := make(gestures, len(plan.Actions))
+	key, err := n.Store.GestureKeys(ctx)
+	if err != nil {
+		return gestures{}, err
+	}
+	g := gestures{by: make(map[string]*store.Action, len(plan.Actions)), key: key}
 	for i := range plan.Actions {
-		out[plan.Actions[i].ID] = &plan.Actions[i]
+		g.by[plan.Actions[i].ID] = &plan.Actions[i]
 	}
-	return out, nil
+	return g, nil
 }
 
 // of : le geste qui corrige ce constat, s'il est dans le plan.
 func (g gestures) of(f *store.Finding) (string, bool) {
-	k := store.GestureKey(f)
-	a, ok := g[k]
+	k := g.key(f)
+	a, ok := g.by[k]
 	return k, ok && a.Corrects(f.VulnID)
 }
 
@@ -93,7 +100,7 @@ func (n *Notifier) group(ctx context.Context, fresh []store.Finding, g gestures)
 	slices.Sort(keys)
 	out := make([]Item, 0, len(keys)+len(single))
 	for _, k := range keys {
-		out = append(out, n.gestureItem(ctx, g[k], by[k], len(vulns[k])))
+		out = append(out, n.gestureItem(ctx, g.by[k], by[k], len(vulns[k])))
 	}
 	out = append(out, n.Items(ctx, single)...)
 	slices.SortStableFunc(out, func(a, b Item) int {

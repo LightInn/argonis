@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -256,6 +257,23 @@ func TestReportCanBeSentNow(t *testing.T) {
 	}
 	if w := post(t, h, "/parametres/destinations/report", url.Values{}, false); w.Code != http.StatusForbidden {
 		t.Errorf("sans htmx : %d", w.Code)
+	}
+	// Sans aucune destination : bouton désactivé, demande refusée.
+	if !strings.Contains(b, `disabled title="Ajoutez d'abord une destination">Envoyer le rapport maintenant`) {
+		t.Error("sans destination, le bouton du rapport est désactivé")
+	}
+	if w := post(t, h, "/parametres/destinations/report", url.Values{}, true); !strings.Contains(w.Body.String(), "Aucune destination") {
+		t.Errorf("%s", w.Body.String())
+	}
+	if req, _ := st.Meta(context.Background(), store.MetaReportRequest); req != "" {
+		t.Error("aucun rapport ne doit être demandé")
+	}
+	// La destination dédiée suffit, sans destination d'alerte.
+	if _, err := settings.Save(context.Background(), st, config.Config{}, settings.Change{Set: map[string]string{"alerts.report_webhook": "https://ntfy.sh/rapport"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, b, _ = get(t, h, "GET", "/parametres?tab=alerts", nil); strings.Contains(b, `disabled title="Ajoutez d'abord une destination">Envoyer le rapport`) {
+		t.Error("avec une destination dédiée, le bouton du rapport est actif")
 	}
 	w := post(t, h, "/parametres/destinations/report", url.Values{}, true)
 	if !strings.Contains(w.Body.String(), "Rapport demandé") || !strings.Contains(w.Body.String(), "envoi en cours…") {

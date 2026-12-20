@@ -27,14 +27,16 @@ type Report struct {
 	Silent      []string // machines silencieuses
 	Unverified  []string // machines dont le contrôle d'intrusion ne prouve rien
 	Signals     int      // signaux d'intrusion à examiner
+	Checked     bool     // le contrôle d'intrusion est actif et a vérifié au moins une machine
 	Link        string
 }
 
 // reportListed : les gestes urgents nommés ; les suivants sont comptés.
 const reportListed = 5
 
-// BuildReport lit l'état de la semaine qui finit à now.
-func BuildReport(ctx context.Context, st *store.Store, now time.Time, link string) (Report, error) {
+// BuildReport lit l'état de la semaine qui finit à now. intrusion : le contrôle d'intrusion
+// est actif ; coupé, ses anciens passages ne rendent aucune machine « non vérifiée ».
+func BuildReport(ctx context.Context, st *store.Store, now time.Time, link string, intrusion bool) (Report, error) {
 	r := Report{From: now.AddDate(0, 0, -6), To: now, Link: link}
 	stats, err := st.HistoryStats(ctx, 7, now.Location())
 	if err != nil {
@@ -55,7 +57,7 @@ func BuildReport(ctx context.Context, st *store.Store, now time.Time, link strin
 			r.Silent = append(r.Silent, nd.Name)
 		}
 	}
-	err = addIntrusions(ctx, &r, st, now)
+	err = addIntrusions(ctx, &r, st, now, intrusion)
 	return r, err
 }
 
@@ -77,11 +79,15 @@ func addPlan(r *Report, plan store.ActionPlan) {
 	}
 }
 
-func addIntrusions(ctx context.Context, r *Report, st *store.Store, now time.Time) error {
+func addIntrusions(ctx context.Context, r *Report, st *store.Store, now time.Time, on bool) error {
 	ins, err := st.IntrusionNodes(ctx)
 	if err != nil {
 		return err
 	}
+	if !on {
+		ins = nil
+	}
+	r.Checked = len(ins) > 0
 	for _, n := range ins {
 		if n.Unverified(now) && !slices.Contains(r.Silent, n.Node) {
 			r.Unverified = append(r.Unverified, n.Node)
@@ -117,13 +123,20 @@ func (r Report) Title() string {
 //
 //	ARGONIS · semaine du 14 déc. au 20 déc.
 //	Rien à faire : aucun geste en attente, toutes les machines répondent et sont vérifiées.
+//
+// « et sont vérifiées » seulement quand le contrôle d'intrusion a vérifié les machines.
+//
 //	Cette semaine : 12 failles corrigées, 3 apparues.
 //	40 failles attendent un correctif de l'éditeur.
 //	https://argonis.exemple.fr/correctifs
 func (r Report) Text() string {
 	lines := []string{r.Title()}
 	if r.Quiet() {
-		lines = append(lines, "Rien à faire : aucun geste en attente, toutes les machines répondent et sont vérifiées.")
+		l := "Rien à faire : aucun geste en attente, toutes les machines répondent"
+		if r.Checked {
+			l += " et sont vérifiées"
+		}
+		lines = append(lines, l+".")
 	}
 	lines = append(lines, fmt.Sprintf("Cette semaine : %s corrigée%s, %s apparue%s.", plural(r.Fixed, "faille"), s(r.Fixed), plural(r.New, "faille"), s(r.New)))
 	lines = append(lines, r.todo()...)
@@ -193,17 +206,7 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %s", n, word)
 }
 
-// SendReport envoie le rapport aux destinations données. Une destination en panne n'empêche
-// pas les autres ; l'erreur les nomme, sans leur secret.
-func (n *Notifier) SendReport(ctx context.Context, hooks []Hook, r Report) error {
-	var errs []string
-	for _, h := range hooks {
-		if err := n.Sender.Send(ctx, h, Alert{Title: r.Title(), Report: r.Text(), Link: r.Link}); err != nil {
-			errs = append(errs, err.Error())
-		}
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("rapport non envoyé : %s", strings.Join(errs, " ; "))
-	}
-	return nil
+// SendReport envoie le rapport à une destination.
+func (n *Notifier) SendReport(ctx context.Context, h Hook, r Report) error {
+	return n.Sender.Send(ctx, h, Alert{Title: r.Title(), Report: r.Text(), Link: r.Link})
 }

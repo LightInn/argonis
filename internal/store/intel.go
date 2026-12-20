@@ -326,13 +326,21 @@ VALUES (?, ?, ?, ?, ?, ?)`, append(args, levelRank(f.Level()), ts)...); err != n
 	})
 }
 
-// GestureKey : le geste du plan d'action qui corrige ce constat (Action.ID), ou qui en
-// réduit l'exposition quand aucun correctif n'est publié.
-func GestureKey(f *Finding) string {
-	if f.Fixed == "" {
-		return mitigateKey(f)
+// GestureKeys rend la fonction qui donne, pour un constat, le geste du plan d'action qui le
+// corrige (Action.ID), ou qui en réduit l'exposition quand aucun correctif n'est publié. Elle
+// range les constats comme le plan (services de l'hôte compris), sur l'instantané courant.
+func (s *Store) GestureKeys(ctx context.Context) (func(f *Finding) string, error) {
+	sn, err := s.snap(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return actionKey(f)
+	return func(f *Finding) string {
+		if f.Fixed == "" {
+			return mitigateKey(f)
+		}
+		k, _ := actionKeyOf(sn, f)
+		return k
+	}, nil
 }
 
 // GesturesNotified : les gestes déjà annoncés à cette destination, avec le niveau annoncé.

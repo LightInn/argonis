@@ -395,7 +395,7 @@ Machines silencieuses : vps2.
 https://argonis.exemple.fr/correctifs
 ```
 
-Les gestes urgents sont nommés (cinq au plus), les autres comptés ; s'y ajoutent les machines silencieuses, celles dont le contrôle d'intrusion ne prouve rien (« non vérifiée ») et les signaux d'intrusion à examiner. Quand il n'y a rien à faire et que tout est vérifié, il le dit en deuxième ligne : « Rien à faire ». Il peut partir vers une destination dédiée, et le bouton **Envoyer le rapport maintenant** l'envoie tout de suite (sans décaler celui de la semaine). Son format est le sien (jamais `ARGONIS [score/10]`) : un filtre sur les alertes ne le prend pas pour une faille.
+Les gestes urgents sont nommés (cinq au plus), les autres comptés ; s'y ajoutent les machines silencieuses, celles dont le contrôle d'intrusion ne prouve rien (« non vérifiée ») et les signaux d'intrusion à examiner. Quand il n'y a rien à faire, il le dit en deuxième ligne : « Rien à faire » (« et sont vérifiées » seulement quand le contrôle d'intrusion est actif et a vérifié les machines). Il peut partir vers une destination dédiée, et le bouton **Envoyer le rapport maintenant** l'envoie tout de suite (sans décaler celui de la semaine). Une destination en panne est retentée seule, une fois par heure, sans renvoyer le rapport aux autres ; au créneau suivant, le rapport manqué est abandonné et le résultat affiché sous le bouton le dit. Son format est le sien (jamais `ARGONIS [score/10]`) : un filtre sur les alertes ne le prend pas pour une faille.
 
 ### Paramètres modifiables depuis le dashboard et l'application
 

@@ -49,7 +49,7 @@ func TestReportFormat(t *testing.T) {
 }
 
 func TestQuietReportSaysNothingToDo(t *testing.T) {
-	r := Report{From: reportWeek.AddDate(0, 0, -6), To: reportWeek, Fixed: 3, Waiting: 2, Maintenance: 1}
+	r := Report{From: reportWeek.AddDate(0, 0, -6), To: reportWeek, Fixed: 3, Waiting: 2, Maintenance: 1, Checked: true}
 	want := "ARGONIS · semaine du 15 déc. au 21 déc.\n" +
 		"Rien à faire : aucun geste en attente, toutes les machines répondent et sont vérifiées.\n" +
 		"Cette semaine : 3 failles corrigées, 0 faille apparue.\n" +
@@ -57,6 +57,10 @@ func TestQuietReportSaysNothingToDo(t *testing.T) {
 		"Attend l'éditeur : 2 failles sans correctif publié."
 	if !r.Quiet() || r.Text() != want {
 		t.Fatalf("%q", r.Text())
+	}
+	r.Checked = false // contrôle d'intrusion coupé ou jamais passé : ne pas dire « vérifiées »
+	if !strings.Contains(r.Text(), "toutes les machines répondent.\n") {
+		t.Errorf("%q", r.Text())
 	}
 	if (Report{Silent: []string{"x"}}).Quiet() || (Report{Unverified: []string{"x"}}).Quiet() || (Report{Signals: 1}).Quiet() {
 		t.Error("une machine muette, non vérifiée ou un signal d'intrusion n'est pas « rien à faire »")
@@ -77,9 +81,9 @@ func TestBuildReportReadsThePlan(t *testing.T) {
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-axios", Severity: "CRITICAL", Score: 9.8, CVEs: []string{"CVE-2026-11"}}))
 	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "axios", Version: "1.0.0"}, []store.PkgVuln{{VulnID: "GHSA-axios", Fixed: "1.0.1"}}))
 	must(st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2026-11"}}))
-	r, err := BuildReport(ctx, st, time.Now(), "")
+	r, err := BuildReport(ctx, st, time.Now(), "", true)
 	must(err)
-	if r.Quiet() || len(r.Urgent) != 1 || !strings.Contains(r.Urgent[0], "api") {
+	if r.Quiet() || len(r.Urgent) != 1 || !strings.Contains(r.Urgent[0], "api") || r.Checked {
 		t.Fatalf("%+v", r)
 	}
 
@@ -91,8 +95,30 @@ func TestBuildReportReadsThePlan(t *testing.T) {
 	defer srv.Close()
 	hooks, _ := ParseHooks("json:" + srv.URL)
 	n := &Notifier{Store: st, Sender: NewSender("test")}
-	must(n.SendReport(ctx, hooks, r))
+	must(n.SendReport(ctx, hooks[0], r))
 	if got["report"] != true || !strings.HasPrefix(got["text"].(string), "ARGONIS · semaine du") {
 		t.Fatalf("%v", got)
+	}
+}
+
+// « Vérifiées » ne se dit que si le contrôle d'intrusion a vérifié les machines ; coupé, ses
+// anciens passages ne rendent aucune machine « non vérifiée ».
+func TestReportChecksOnlyWithIntrusionControl(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	now := time.Now()
+	if err := st.SaveIntrusionRun(ctx, store.IntrusionRun{Node: "vps1", StartedAt: now.Add(-time.Hour), FinishedAt: now.Add(-50 * time.Minute), OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := BuildReport(ctx, st, now, "", true)
+	if err != nil || !r.Checked || len(r.Unverified) != 0 || !strings.Contains(r.Text(), "répondent et sont vérifiées.") {
+		t.Fatalf("contrôle actif et récent : %+v %v", r, err)
+	}
+	later := now.Add(72 * time.Hour) // passage trop ancien
+	if r, _ = BuildReport(ctx, st, later, "", true); r.Quiet() || len(r.Unverified) != 1 {
+		t.Fatalf("contrôle actif mais ancien : %+v", r)
+	}
+	if r, _ = BuildReport(ctx, st, later, "", false); !r.Quiet() || r.Checked || strings.Contains(r.Text(), "vérifiées") {
+		t.Fatalf("contrôle coupé : %+v", r)
 	}
 }

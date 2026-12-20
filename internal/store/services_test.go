@@ -167,3 +167,33 @@ func TestServiceDistroPackage(t *testing.T) {
 		t.Errorf("étapes nginx : %v", a.Steps)
 	}
 }
+
+// Les alertes rangent chaque constat sous son geste : la clé doit être celle du plan, y
+// compris pour un paquet de service (qui quitte le geste de l'hôte), et le geste le corriger.
+func TestGestureKeysMatchThePlan(t *testing.T) {
+	ctx := context.Background()
+	st := seedServices(t)
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	by := map[string]*Action{}
+	for i := range plan.Actions {
+		by[plan.Actions[i].ID] = &plan.Actions[i]
+	}
+	key, err := st.GestureKeys(ctx)
+	must(t, err)
+	fs, err := st.Findings(ctx, FindingFilter{})
+	must(t, err)
+	seen := map[string]bool{}
+	for i := range fs {
+		f := &fs[i]
+		a := by[key(f)]
+		if a == nil || !a.Corrects(f.VulnID) {
+			t.Errorf("%s sur %s : geste %q absent du plan ou qui ne la corrige pas", f.VulnID, f.TargetID, key(f))
+			continue
+		}
+		seen[a.Kind] = true
+	}
+	if !seen[ActService] || !seen[ActHost] {
+		t.Errorf("gestes vus : %v", seen)
+	}
+}

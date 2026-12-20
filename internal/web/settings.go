@@ -188,6 +188,16 @@ func (d settingsData) HasHooks() bool {
 	return false
 }
 
+// HasReportHook dit si le rapport de la semaine a une destination : la sienne ou celles des alertes.
+func (d settingsData) HasReportHook() bool {
+	for _, f := range d.Fields {
+		if f.Key == "alerts.report_webhook" && f.Set {
+			return true
+		}
+	}
+	return d.HasHooks()
+}
+
 // guard n'accepte que les requêtes htmx : un autre site ne peut pas en fabriquer.
 func guard(w http.ResponseWriter, r *http.Request) bool {
 	if r.Header.Get("HX-Request") != "true" {
@@ -586,6 +596,15 @@ func (s *Server) testAlert(w http.ResponseWriter, r *http.Request) {
 // sendReport demande au collecteur d'envoyer le rapport de la semaine tout de suite.
 func (s *Server) sendReport(w http.ResponseWriter, r *http.Request) {
 	if !guard(w, r) {
+		return
+	}
+	d, err := s.settingsData(r, settings.GroupAlerts)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if !d.HasReportHook() {
+		s.settingsPanel(w, r, settings.GroupAlerts, "", inputError("Aucune destination : ajoutez-en une d'abord."))
 		return
 	}
 	if err := settings.RequestReport(r.Context(), s.Store); err != nil {

@@ -118,7 +118,7 @@
 </form>
 
 <form class="inline" hx-post="/parametres/destinations/report" hx-target="#settings-panel" hx-swap="outerHTML">
-  <button class="btn secondary">Envoyer le rapport maintenant</button>
+  <button class="btn secondary"{{if not .HasReportHook}} disabled title="Ajoutez d'abord une destination"{{end}}>Envoyer le rapport maintenant</button>
   {{if .Report.Pending}}<span class="muted small">envoi en cours…</span>{{else if .Report.Message}}<span class="small {{if hasPrefix .Report.Message "ok"}}ok-text{{else}}err-text{{end}}">Dernier rapport {{ago .Report.At}} : {{.Report.Message}}</span>{{end}}
 </form>
 

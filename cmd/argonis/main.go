@@ -218,13 +218,16 @@ func envLine(line string) (key, value string, ok bool) {
 	return strings.TrimSpace(k), strings.Trim(strings.TrimSpace(v), `"'`), true
 }
 
+// hostLocal : le nom de la boucle locale.
+const hostLocal = "localhost"
+
 // isLoopback indique si l'adresse d'écoute n'est joignable que depuis la machine.
 func isLoopback(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return false
 	}
-	if host == "localhost" {
+	if host == hostLocal {
 		return true
 	}
 	ip := net.ParseIP(host)

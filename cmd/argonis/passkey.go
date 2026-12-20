@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
-	"strings"
 
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/store"
@@ -70,11 +70,26 @@ func loginURL(cfg config.Config) string {
 			return "https://" + u.Host + "/connexion"
 		}
 	}
-	port := "8484"
-	if i := strings.LastIndex(cfg.Listen, ":"); i >= 0 {
-		port = cfg.Listen[i+1:]
+	target, port := tunnelTarget(cfg.Listen)
+	return "http://localhost:" + port + "/connexion (tunnel SSH : ssh -L " + port + ":" + target + ":" + port + " serveur)"
+}
+
+// tunnelTarget : où le tunnel SSH doit aboutir, vu du serveur, pour joindre le dashboard. Une
+// écoute sur une adresse précise (VPN, réseau privé) ne répond pas sur localhost : le tunnel
+// vise alors cette adresse. Le navigateur, lui, ouvre toujours http://localhost:<port>.
+func tunnelTarget(listen string) (target, port string) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || port == "" {
+		port = "8484"
 	}
-	return "http://localhost:" + port + "/connexion (tunnel SSH : ssh -L " + port + ":localhost:" + port + " serveur)"
+	ip := net.ParseIP(host)
+	switch {
+	case host == "" || host == hostLocal || (ip != nil && (ip.IsUnspecified() || ip.Equal(net.IPv4(127, 0, 0, 1)))):
+		return hostLocal, port // toutes les adresses, ou la boucle locale IPv4
+	case ip != nil && ip.To4() == nil:
+		return "[" + host + "]", port // IPv6 (::1 compris), entre crochets pour ssh -L
+	}
+	return host, port
 }
 
 // passkeyList affiche les passkeys enregistrées.

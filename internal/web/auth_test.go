@@ -1,0 +1,446 @@
+package web
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
+
+	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
+)
+
+// authenticator est un authentificateur logiciel : une clé ES256, attestation « none ».
+type authenticator struct {
+	key   *ecdsa.PrivateKey
+	id    []byte
+	count uint32
+}
+
+func newAuthenticator(t *testing.T) *authenticator {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := make([]byte, 16)
+	_, _ = rand.Read(id)
+	return &authenticator{key: k, id: id}
+}
+
+var b64 = base64.RawURLEncoding
+
+func (a *authenticator) authData(rpID string, attested bool) []byte {
+	h := sha256.Sum256([]byte(rpID))
+	var b bytes.Buffer
+	b.Write(h[:])
+	flags := byte(0x01 | 0x04) // présence et vérification de l'utilisateur
+	if attested {
+		flags |= 0x40
+	}
+	b.WriteByte(flags)
+	a.count++
+	_ = binary.Write(&b, binary.BigEndian, a.count)
+	if attested {
+		b.Write(make([]byte, 16)) // AAGUID nul
+		_ = binary.Write(&b, binary.BigEndian, uint16(len(a.id)))
+		b.Write(a.id)
+		pub, err := a.key.PublicKey.Bytes() // 0x04 | X | Y
+		if err != nil {
+			panic(err)
+		}
+		cose, err := webauthncbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: pub[1:33], -3: pub[33:]})
+		if err != nil {
+			panic(err)
+		}
+		b.Write(cose)
+	}
+	return b.Bytes()
+}
+
+func clientData(kind, challenge, origin string) []byte {
+	b, _ := json.Marshal(map[string]any{"type": kind, "challenge": challenge, "origin": origin, "crossOrigin": false})
+	return b
+}
+
+// create répond à des options d'enregistrement.
+func (a *authenticator) create(t *testing.T, opts map[string]any, origin string) map[string]any {
+	t.Helper()
+	pk := opts["publicKey"].(map[string]any)
+	rpID := pk["rp"].(map[string]any)["id"].(string)
+	att, err := webauthncbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": a.authData(rpID, true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{
+		"id": b64.EncodeToString(a.id), "rawId": b64.EncodeToString(a.id), "type": "public-key",
+		"clientExtensionResults": map[string]any{},
+		"response": map[string]any{
+			"clientDataJSON":    b64.EncodeToString(clientData("webauthn.create", pk["challenge"].(string), origin)),
+			"attestationObject": b64.EncodeToString(att),
+		},
+	}
+}
+
+// get répond à des options de connexion.
+func (a *authenticator) get(t *testing.T, opts map[string]any, origin string) map[string]any {
+	t.Helper()
+	pk := opts["publicKey"].(map[string]any)
+	ad := a.authData(pk["rpId"].(string), false)
+	cd := clientData("webauthn.get", pk["challenge"].(string), origin)
+	h := sha256.Sum256(cd)
+	sum := sha256.Sum256(append(append([]byte{}, ad...), h[:]...))
+	sig, err := ecdsa.SignASN1(rand.Reader, a.key, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{
+		"id": b64.EncodeToString(a.id), "rawId": b64.EncodeToString(a.id), "type": "public-key",
+		"clientExtensionResults": map[string]any{},
+		"response": map[string]any{
+			"clientDataJSON": b64.EncodeToString(cd), "authenticatorData": b64.EncodeToString(ad),
+			"signature": b64.EncodeToString(sig), "userHandle": b64.EncodeToString([]byte("argonis")),
+		},
+	}
+}
+
+const testHost = "localhost:8484"
+
+// client garde les cookies de session entre les requêtes, comme un navigateur.
+type client struct {
+	t       *testing.T
+	h       http.Handler
+	cookies map[string]*http.Cookie
+	ip      string
+}
+
+func newClient(t *testing.T, h http.Handler) *client {
+	t.Helper()
+	return &client{t: t, h: h, cookies: map[string]*http.Cookie{}, ip: "192.0.2.10"}
+}
+
+func (c *client) do(method, path string, body any, hdr map[string]string) *httptest.ResponseRecorder {
+	c.t.Helper()
+	var r io.Reader = http.NoBody
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req := httptest.NewRequestWithContext(c.t.Context(), method, "http://"+testHost+path, r)
+	req.RemoteAddr = c.ip + ":5555"
+	if method == http.MethodPost {
+		req.Header.Set("HX-Request", "true")
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	for _, ck := range c.cookies {
+		req.AddCookie(ck)
+	}
+	rec := httptest.NewRecorder()
+	c.h.ServeHTTP(rec, req)
+	for _, ck := range rec.Result().Cookies() {
+		if ck.MaxAge < 0 {
+			delete(c.cookies, ck.Name)
+		} else {
+			c.cookies[ck.Name] = ck
+		}
+	}
+	return rec
+}
+
+func (c *client) json(method, path string, body any) (int, map[string]any) {
+	c.t.Helper()
+	rec := c.do(method, path, body, nil)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+// page demande une page comme un navigateur.
+func (c *client) page(path string) *httptest.ResponseRecorder {
+	return c.do(http.MethodGet, path, nil, map[string]string{"Accept": "text/html"})
+}
+
+// enroll enregistre une passkey (code vide : session déjà ouverte par passkey).
+func (c *client) enroll(a *authenticator, code, name string) (int, map[string]any) {
+	c.t.Helper()
+	code0, opts := c.json(http.MethodPost, "/passkeys/options", map[string]string{"code": code})
+	if code0 != http.StatusOK {
+		return code0, opts
+	}
+	return c.json(http.MethodPost, "/passkeys/verifier", map[string]any{"id": opts["id"], "name": name, "credential": a.create(c.t, opts, "http://"+testHost)})
+}
+
+func (c *client) login(a *authenticator) (int, map[string]any) {
+	c.t.Helper()
+	code, opts := c.json(http.MethodPost, "/connexion/options", nil)
+	if code != http.StatusOK {
+		return code, opts
+	}
+	return c.json(http.MethodPost, "/connexion/verifier", map[string]any{"id": opts["id"], "credential": a.get(c.t, opts, "http://"+testHost)})
+}
+
+func authServer(t *testing.T, password string, locked bool) (*Server, *store.Store) {
+	t.Helper()
+	st := storetest.Open(t)
+	srv, err := New(st, password, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Locked = locked
+	return srv, st
+}
+
+func TestPasskeyBootstrapNeedsCode(t *testing.T) {
+	srv, st := authServer(t, "", true)
+	c := newClient(t, srv.Handler())
+	a := newAuthenticator(t)
+
+	if rec := c.page("/"); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != pathLogin {
+		t.Fatalf("dashboard fermé attendu : %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, p := range []string{"/healthz", "/static/passkey.js", pathLogin} {
+		if rec := c.page(p); rec.Code != http.StatusOK {
+			t.Errorf("%s sans session : %d", p, rec.Code)
+		}
+	}
+	if code, out := c.enroll(a, "", "intrus"); code != http.StatusForbidden {
+		t.Fatalf("enregistrement sans code : %d %v", code, out)
+	}
+	if code, out := c.enroll(a, "ABCD-EFGH-JKMN-PQRS", "intrus"); code != http.StatusForbidden {
+		t.Fatalf("enregistrement avec un faux code : %d %v", code, out)
+	}
+	if has, _ := st.HasPasskeys(t.Context()); has {
+		t.Fatal("une passkey a été enregistrée sans code")
+	}
+	// Une demande valide au départ dont le code a servi entre-temps est refusée à la fin.
+	code, _, _ := st.CreatePasskeyCode(t.Context(), time.Minute)
+	_, opts := c.json(http.MethodPost, "/passkeys/options", map[string]string{"code": code})
+	other := newClient(t, srv.Handler())
+	if s, out := other.enroll(newAuthenticator(t), code, "premier"); s != http.StatusOK {
+		t.Fatalf("enregistrement avec code : %d %v", s, out)
+	}
+	if s, out := c.json(http.MethodPost, "/passkeys/verifier", map[string]any{"id": opts["id"], "credential": a.create(t, opts, "http://"+testHost)}); s != http.StatusForbidden {
+		t.Fatalf("code consommé deux fois : %d %v", s, out)
+	}
+}
+
+func TestPasskeyRegisterLoginRevoke(t *testing.T) {
+	srv, st := authServer(t, "", true)
+	h := srv.Handler()
+	ctx := t.Context()
+	a := newAuthenticator(t)
+
+	// Enregistrement avec un code : la session s'ouvre.
+	c := newClient(t, h)
+	code, _, err := st.CreatePasskeyCode(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, out := c.enroll(a, code, "Portable\x00 <test>"); s != http.StatusOK {
+		t.Fatalf("enregistrement : %d %v", s, out)
+	}
+	ck := c.cookies[sessionCookie]
+	if ck == nil || !ck.HttpOnly || !ck.Secure || ck.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("cookie de session : %+v", ck)
+	}
+	if rec := c.page("/"); rec.Code != http.StatusOK {
+		t.Fatalf("dashboard après enregistrement : %d", rec.Code)
+	}
+	keys, _ := st.Passkeys(ctx)
+	if len(keys) != 1 || keys[0].Name != "Portable <test>" || keys[0].RPID != "localhost" {
+		t.Fatalf("passkeys : %+v", keys)
+	}
+	if rec := c.page("/parametres?tab=acces"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Portable &lt;test&gt;") || !strings.Contains(rec.Body.String(), "cette session") {
+		t.Fatalf("liste des passkeys : %d", rec.Code)
+	}
+
+	// Une seconde passkey, ajoutée depuis la session, sans code.
+	b := newAuthenticator(t)
+	if s, out := c.enroll(b, "", "Clé"); s != http.StatusOK {
+		t.Fatalf("seconde passkey : %d %v", s, out)
+	}
+
+	// Connexion par passkey depuis un autre navigateur.
+	d := newClient(t, h)
+	d.ip = "192.0.2.20"
+	if rec := d.page("/failles"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("sans session : %d", rec.Code)
+	}
+	if s, out := d.login(b); s != http.StatusOK {
+		t.Fatalf("connexion : %d %v", s, out)
+	}
+	if rec := d.page("/failles"); rec.Code != http.StatusOK {
+		t.Fatalf("après connexion : %d", rec.Code)
+	}
+	// Un fragment htmx sans session reçoit 401 et l'ordre de revenir à la connexion.
+	e := newClient(t, h)
+	if rec := e.do(http.MethodGet, "/status", nil, map[string]string{"HX-Request": "true"}); rec.Code != http.StatusUnauthorized || rec.Header().Get("HX-Redirect") != pathLogin {
+		t.Fatalf("fragment sans session : %d %v", rec.Code, rec.Header())
+	}
+
+	// Session expirée.
+	if err := st.ExpireWebSession(ctx, d.cookies[sessionCookie].Value, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if rec := d.page("/failles"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("session expirée acceptée : %d", rec.Code)
+	}
+
+	// Révocation : la passkey b ne connecte plus, et ses sessions sont fermées.
+	if s, _ := d.login(b); s != http.StatusOK {
+		t.Fatal("reconnexion")
+	}
+	var bID string
+	keys, _ = st.Passkeys(ctx)
+	for _, k := range keys {
+		if k.Name == "Clé" {
+			bID = k.ID
+		}
+	}
+	if rec := c.do(http.MethodPost, "/passkeys/"+bID+"/revoquer", nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("révocation : %d %s", rec.Code, rec.Body)
+	}
+	srv.forgetPasskeys()
+	if rec := d.page("/failles"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("session d'une passkey révoquée : %d", rec.Code)
+	}
+	if s, _ := d.login(b); s != http.StatusUnauthorized && s != http.StatusConflict {
+		t.Fatalf("connexion avec une passkey révoquée : %d", s)
+	}
+
+	// Déconnexion.
+	if rec := c.do(http.MethodPost, "/deconnexion", nil, nil); rec.Header().Get("HX-Redirect") != pathLogin {
+		t.Fatalf("déconnexion : %d", rec.Code)
+	}
+	if rec := c.page("/"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("après déconnexion : %d", rec.Code)
+	}
+}
+
+func TestPasswordUntilPasskey(t *testing.T) {
+	srv, st := authServer(t, "secret", false)
+	h := srv.Handler()
+	basic := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("argonis:secret")), "Accept": "text/html"}
+
+	c := newClient(t, h)
+	if rec := c.page("/"); rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") == "" {
+		t.Fatalf("sans mot de passe : %d", rec.Code)
+	}
+	if rec := c.do(http.MethodGet, "/", nil, basic); rec.Code != http.StatusOK {
+		t.Fatalf("mot de passe refusé avant toute passkey : %d", rec.Code)
+	}
+	if rec := c.do(http.MethodGet, "/healthz", nil, nil); rec.Code != http.StatusOK {
+		t.Fatal("/healthz")
+	}
+
+	code, _, _ := st.CreatePasskeyCode(t.Context(), time.Minute)
+	if s, out := c.enroll(newAuthenticator(t), code, "clé"); s != http.StatusOK {
+		t.Fatalf("enregistrement : %d %v", s, out)
+	}
+	srv.forgetPasskeys()
+	o := newClient(t, h)
+	if rec := o.do(http.MethodGet, "/", nil, basic); rec.Code != http.StatusSeeOther {
+		t.Fatalf("mot de passe accepté malgré la passkey : %d", rec.Code)
+	}
+	if rec := o.do(http.MethodGet, pathBasic, nil, basic); rec.Code != http.StatusNotFound {
+		t.Fatalf("connexion par mot de passe encore ouverte : %d", rec.Code)
+	}
+
+	srv.PasswordFallback = true
+	if rec := o.do(http.MethodGet, "/", nil, basic); rec.Code != http.StatusOK {
+		t.Fatalf("secours par mot de passe refusé : %d", rec.Code)
+	}
+	if rec := o.do(http.MethodGet, pathBasic, nil, basic); rec.Code != http.StatusSeeOther || o.cookies[sessionCookie] == nil {
+		t.Fatalf("session par mot de passe : %d", rec.Code)
+	}
+	// Une session par mot de passe ne révoque pas de passkey et n'en ajoute pas sans code.
+	keys, _ := st.Passkeys(t.Context())
+	o.do(http.MethodPost, "/passkeys/"+keys[0].ID+"/revoquer", nil, nil)
+	if has, _ := st.HasPasskeys(t.Context()); !has {
+		t.Fatal("passkey révoquée par une session de mot de passe")
+	}
+	if s, _ := o.enroll(newAuthenticator(t), "", "x"); s != http.StatusForbidden {
+		t.Fatalf("ajout sans code depuis une session de mot de passe : %d", s)
+	}
+}
+
+func TestLoginRateLimit(t *testing.T) {
+	srv, _ := authServer(t, "secret", false)
+	c := newClient(t, srv.Handler())
+	bad := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("argonis:faux"))}
+	for range maxFails {
+		if rec := c.do(http.MethodGet, "/", nil, bad); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("mauvais mot de passe : %d", rec.Code)
+		}
+	}
+	good := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("argonis:secret"))}
+	if rec := c.do(http.MethodGet, "/", nil, good); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("pas de limite : %d", rec.Code)
+	}
+	if s, _ := c.json(http.MethodPost, "/passkeys/options", map[string]string{"code": "x"}); s != http.StatusTooManyRequests {
+		t.Fatalf("codes non limités : %d", s)
+	}
+	// Une autre adresse n'est pas touchée.
+	d := newClient(t, srv.Handler())
+	d.ip = "198.51.100.7"
+	if rec := d.do(http.MethodGet, "/", nil, good); rec.Code != http.StatusOK {
+		t.Fatalf("autre adresse bloquée : %d", rec.Code)
+	}
+}
+
+func TestCrossSiteRefused(t *testing.T) {
+	srv, _ := authServer(t, "", false)
+	c := newClient(t, srv.Handler())
+	// Un formulaire d'un autre site ne peut pas poser HX-Request.
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+testHost+"/scan", http.NoBody)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("POST sans HX-Request : %d", rec.Code)
+	}
+	if rec := c.do(http.MethodPost, "/deconnexion", nil, map[string]string{"Sec-Fetch-Site": "cross-site"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("POST d'un autre site : %d", rec.Code)
+	}
+}
+
+func TestRelyingParty(t *testing.T) {
+	srv, _ := authServer(t, "", false)
+	req := func(host string) *http.Request {
+		return httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+host+"/connexion", http.NoBody)
+	}
+	if rp, err := srv.relyingPartyOf(req("localhost:8484")); err != nil || rp.ID != "localhost" {
+		t.Fatalf("localhost : %+v %v", rp, err)
+	}
+	if _, err := srv.relyingPartyOf(req("192.0.2.1:8484")); err == nil || !strings.Contains(err.Error(), "ARGONIS_DASHBOARD_URL") {
+		t.Fatalf("sans adresse déclarée : %v", err)
+	}
+	srv.Fallback.DashboardURL = "https://argonis.exemple.fr"
+	if rp, err := srv.relyingPartyOf(req("argonis.exemple.fr")); err != nil || rp.ID != "argonis.exemple.fr" || rp.Origins[0] != "https://argonis.exemple.fr" {
+		t.Fatalf("domaine déclaré : %+v %v", rp, err)
+	}
+	if _, err := srv.relyingPartyOf(req("autre.exemple.org")); err == nil {
+		t.Fatal("domaine étranger accepté")
+	}
+	// La page de connexion dit ce qui manque.
+	r := req("192.0.2.1:8484")
+	srv.Fallback.DashboardURL = ""
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ARGONIS_DASHBOARD_URL") {
+		t.Fatalf("page de connexion sans domaine : %d", rec.Code)
+	}
+}

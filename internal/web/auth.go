@@ -1,0 +1,405 @@
+package web
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/LightInn/argonis/internal/settings"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// Connexion au dashboard. Trois états, dans l'ordre :
+//
+//   - une passkey est enregistrée : il faut une session, ouverte par passkey (ou par le mot de
+//     passe si PasswordFallback le permet) ;
+//   - aucune passkey mais un mot de passe : HTTP Basic, comme avant les passkeys ;
+//   - ni l'un ni l'autre : accès libre sur une écoute locale, dashboard verrouillé sinon
+//     (seule la page de connexion répond, pour enregistrer la première passkey).
+//
+// Enregistrer une passkey demande une session ouverte par passkey, ou un code à usage unique
+// émis sur le serveur (argonis passkey add).
+
+// sessionCookie : le cookie de session, HttpOnly, Secure et SameSite=Strict.
+const sessionCookie = "argonis_session"
+
+// Adresses de la connexion.
+const (
+	pathLogin = "/connexion"
+	pathBasic = "/connexion/mot-de-passe"
+)
+
+// Limite des tentatives : au-delà de maxFails échecs en failWindow, l'adresse attend la fin
+// de la fenêtre.
+const (
+	maxFails   = 10
+	failWindow = 5 * time.Minute
+)
+
+// authState : ce que la connexion garde en mémoire (cérémonies en cours, échecs récents).
+type authState struct {
+	mu         sync.Mutex
+	keysAt     time.Time
+	hasKeys    bool
+	ceremonies map[string]ceremony
+	fails      map[string]*failCount
+}
+
+type failCount struct {
+	n     int
+	until time.Time
+}
+
+type ctxKey struct{}
+
+// sessionFrom renvoie la session de la requête (nil : aucune).
+func sessionFrom(ctx context.Context) *store.WebSession {
+	ws, _ := ctx.Value(ctxKey{}).(*store.WebSession)
+	return ws
+}
+
+// byPasskey dit si la requête vient d'une session ouverte par passkey.
+func byPasskey(r *http.Request) bool {
+	ws := sessionFrom(r.Context())
+	return ws != nil && ws.Method == store.SessionPasskey
+}
+
+// clientIP : l'adresse du client. Derrière un proxy inverse de la même machine, c'est la
+// dernière adresse de X-Forwarded-For, celle que le proxy a ajoutée lui-même.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		xff := r.Header.Values("X-Forwarded-For")
+		if len(xff) > 0 {
+			parts := strings.Split(xff[len(xff)-1], ",")
+			if last := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(last) != nil {
+				return last
+			}
+		}
+	}
+	return host
+}
+
+// blocked renvoie le temps d'attente imposé à une adresse (0 : aucune).
+func (a *authState) blocked(ip string) time.Duration {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	f := a.fails[ip]
+	if f == nil {
+		return 0
+	}
+	left := time.Until(f.until)
+	if left <= 0 {
+		delete(a.fails, ip)
+		return 0
+	}
+	if f.n < maxFails {
+		return 0
+	}
+	return left
+}
+
+// fail compte une tentative ratée.
+func (a *authState) fail(ip string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	if a.fails == nil {
+		a.fails = map[string]*failCount{}
+	}
+	if len(a.fails) > 4096 { // un balayage d'adresses ne fait pas grossir la table sans fin
+		for k, f := range a.fails {
+			if now.After(f.until) {
+				delete(a.fails, k)
+			}
+		}
+	}
+	f := a.fails[ip]
+	if f == nil || now.After(f.until) {
+		f = &failCount{until: now.Add(failWindow)}
+		a.fails[ip] = f
+	}
+	f.n++
+}
+
+// tooMany répond 429 si l'adresse a épuisé ses tentatives.
+func (s *Server) tooMany(w http.ResponseWriter, r *http.Request) bool {
+	wait := s.auth.blocked(clientIP(r))
+	if wait <= 0 {
+		return false
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+	jsonError(w, http.StatusTooManyRequests, fmt.Sprintf("Trop de tentatives. Réessayez dans %s.", dur(wait)))
+	return true
+}
+
+// hasPasskeys dit si une passkey existe. Gardé quelques secondes : la question est posée à
+// chaque requête sans session, et une révocation en ligne de commande vient d'un autre processus.
+func (s *Server) hasPasskeys(ctx context.Context) bool {
+	s.auth.mu.Lock()
+	defer s.auth.mu.Unlock()
+	if time.Since(s.auth.keysAt) < 3*time.Second {
+		return s.auth.hasKeys
+	}
+	has, err := s.Store.HasPasskeys(ctx)
+	if err != nil {
+		slog.Error("lecture des passkeys", "erreur", err)
+		return true // dans le doute, exiger une session
+	}
+	s.auth.keysAt, s.auth.hasKeys = time.Now(), has
+	return has
+}
+
+func (s *Server) forgetPasskeys() {
+	s.auth.mu.Lock()
+	s.auth.keysAt = time.Time{}
+	s.auth.mu.Unlock()
+}
+
+// passwordAllowed : le mot de passe ouvre le dashboard tant qu'aucune passkey n'existe, puis
+// seulement si ARGONIS_PASSWORD_FALLBACK l'autorise.
+func (s *Server) passwordAllowed(ctx context.Context) bool {
+	return s.Password != "" && (s.PasswordFallback || !s.hasPasskeys(ctx))
+}
+
+// passwordOK vérifie l'en-tête HTTP Basic. tried est vrai quand un mot de passe a été présenté.
+func (s *Server) passwordOK(r *http.Request) (ok, tried bool) {
+	_, pass, has := r.BasicAuth()
+	if !has {
+		return false, false
+	}
+	return subtle.ConstantTimeCompare([]byte(pass), []byte(s.Password)) == 1, true
+}
+
+// publicPath : ce qui répond sans session. Les adresses de connexion et d'enregistrement
+// vérifient elles-mêmes ce qu'elles autorisent.
+func publicPath(p string) bool {
+	return p == "/healthz" || p == "/favicon.ico" || strings.HasPrefix(p, "/static/") ||
+		p == pathLogin || strings.HasPrefix(p, pathLogin+"/") || p == "/passkeys/options" || p == "/passkeys/verifier"
+}
+
+// sameSite refuse les requêtes qui modifient quelque chose sans venir du dashboard lui-même.
+// L'en-tête HX-Request ne peut pas être posé par un autre site sans accord CORS, que le
+// serveur ne donne jamais ; Sec-Fetch-Site, quand le navigateur l'envoie, le confirme. Avec
+// un cookie SameSite=Strict, c'est une garde en plus : le cookie ne part déjà pas d'un autre site.
+func sameSite(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return true
+	}
+	if r.Header.Get("HX-Request") != "true" {
+		return false
+	}
+	site := r.Header.Get("Sec-Fetch-Site")
+	return site == "" || site == "same-origin" || site == "none"
+}
+
+// authenticate laisse passer la requête, ou répond lui-même (401, 429 ou renvoi vers la
+// page de connexion) et renvoie nil.
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) *http.Request {
+	ws, ok, err := s.cookieSession(r)
+	switch {
+	case err != nil:
+		s.fail(w, err)
+		return nil
+	case ok:
+		return r.WithContext(context.WithValue(r.Context(), ctxKey{}, &ws))
+	}
+	public := publicPath(r.URL.Path)
+	hasKeys := s.hasPasskeys(r.Context())
+	if s.Password != "" && (s.PasswordFallback || !hasKeys) && r.URL.Path != pathBasic {
+		switch s.basicAuth(w, r) {
+		case authOK:
+			return r
+		case authDone:
+			return nil
+		}
+		if !hasKeys && !public {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Argonis", charset="UTF-8"`)
+			http.Error(w, "authentification requise", http.StatusUnauthorized)
+			return nil
+		}
+	}
+	if public || (!hasKeys && s.Password == "" && !s.Locked) {
+		return r
+	}
+	toLogin(w, r)
+	return nil
+}
+
+// toLogin renvoie une page demandée par le navigateur vers la connexion ; un fragment htmx
+// ou un appel de script reçoit 401, et htmx suit HX-Redirect.
+func toLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.Header.Get("HX-Request") != "true" && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		http.Redirect(w, r, pathLogin, http.StatusSeeOther)
+		return
+	}
+	w.Header().Set("HX-Redirect", pathLogin)
+	http.Error(w, "connexion requise", http.StatusUnauthorized)
+}
+
+// cookieSession lit la session du cookie (ok faux : aucune session valable). Une session
+// ouverte par mot de passe ne vaut plus quand le mot de passe n'est plus accepté.
+func (s *Server) cookieSession(r *http.Request) (store.WebSession, bool, error) {
+	token := ""
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		token = c.Value
+	}
+	if token == "" {
+		return store.WebSession{}, false, nil
+	}
+	ws, err := s.Store.WebSessionOf(r.Context(), token)
+	switch {
+	case errors.Is(err, store.ErrBadSession):
+		return ws, false, nil
+	case err != nil:
+		return ws, false, err
+	}
+	return ws, ws.Method == store.SessionPasskey || s.passwordAllowed(r.Context()), nil
+}
+
+// Issues de la vérification HTTP Basic.
+const (
+	authNone = iota // pas de mot de passe présenté, ou mauvais
+	authOK          // mot de passe juste
+	authDone        // réponse déjà envoyée (trop de tentatives)
+)
+
+// basicAuth vérifie le mot de passe présenté, en comptant les échecs.
+func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) int {
+	ok, tried := s.passwordOK(r)
+	switch {
+	case !tried:
+		return authNone
+	case s.tooMany(w, r):
+		return authDone
+	case ok:
+		return authOK
+	}
+	s.auth.fail(clientIP(r))
+	return authNone
+}
+
+// startSession ouvre une session et pose son cookie.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method, passkeyID string) error {
+	token, exp, err := s.Store.CreateWebSession(r.Context(), method, passkeyID, clientIP(r))
+	if err != nil {
+		return err
+	}
+	_ = exp // le cookie dure le maximum ; c'est la base qui décide de l'expiration
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(store.WebSessionMax.Seconds()),
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+	slog.Info("connexion au dashboard", "méthode", method, "depuis", clientIP(r))
+	return nil
+}
+
+func clearSession(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+}
+
+// logout ferme la session et renvoie vers la page de connexion.
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		if err := s.Store.DeleteWebSession(r.Context(), c.Value); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	clearSession(w)
+	w.Header().Set("HX-Redirect", pathLogin)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// passwordLogin : connexion de secours par mot de passe (HTTP Basic), qui ouvre une session.
+func (s *Server) passwordLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.passwordAllowed(r.Context()) {
+		http.Error(w, "connexion par mot de passe désactivée : une passkey est enregistrée (ARGONIS_PASSWORD_FALLBACK=true pour la garder en secours)", http.StatusNotFound)
+		return
+	}
+	if s.tooMany(w, r) {
+		return
+	}
+	ok, tried := s.passwordOK(r)
+	if !ok {
+		if tried {
+			s.auth.fail(clientIP(r))
+		}
+		w.Header().Set("WWW-Authenticate", `Basic realm="Argonis", charset="UTF-8"`)
+		http.Error(w, "authentification requise", http.StatusUnauthorized)
+		return
+	}
+	if err := s.startSession(w, r, store.SessionPassword, ""); err != nil {
+		s.fail(w, err)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// relyingParty est le domaine pour lequel les passkeys valent, et l'origine attendue.
+type relyingParty struct {
+	ID      string
+	Origins []string
+}
+
+// errNoRP : WebAuthn exige un nom de domaine stable et HTTPS.
+type rpError struct{ msg string }
+
+func (e rpError) Error() string { return e.msg }
+
+// hostOnly retire le port d'un en-tête Host.
+func hostOnly(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return strings.ToLower(h)
+	}
+	return strings.ToLower(strings.Trim(hostport, "[]"))
+}
+
+// dashboardHost : le domaine déclaré du dashboard (réglage « Adresse du dashboard » ou
+// ARGONIS_DASHBOARD_URL), sinon celui d'ARGONIS_PUBLIC_URL.
+func (s *Server) dashboardHost(ctx context.Context) string {
+	candidates := []string{s.Fallback.DashboardURL, s.Fallback.PublicURL}
+	if cur, _, err := settings.Snapshot(ctx, s.Store, s.Fallback); err == nil {
+		for _, f := range cur {
+			if f.Key == "alerts.dashboard_url" && f.Value != "" {
+				candidates[0] = f.Value
+			}
+		}
+	}
+	for _, c := range candidates {
+		if u, err := url.Parse(c); err == nil && u.Hostname() != "" && net.ParseIP(u.Hostname()) == nil {
+			return strings.ToLower(u.Hostname())
+		}
+	}
+	return ""
+}
+
+// relyingPartyOf choisit le domaine des passkeys pour cette requête : « localhost » quand le
+// dashboard est ouvert par là (tunnel SSH), sinon le domaine déclaré, que l'adresse demandée
+// doit porter. Une passkey ne vaut que pour le domaine où elle a été enregistrée.
+func (s *Server) relyingPartyOf(r *http.Request) (relyingParty, error) {
+	host := hostOnly(r.Host)
+	if host == "localhost" {
+		return relyingParty{ID: host, Origins: []string{"http://" + r.Host, "https://" + r.Host}}, nil
+	}
+	declared := s.dashboardHost(r.Context())
+	switch {
+	case declared == "":
+		return relyingParty{}, rpError{"Les passkeys demandent une adresse stable en HTTPS : indiquez celle du dashboard (réglage « Adresse du dashboard », ARGONIS_DASHBOARD_URL ou ARGONIS_PUBLIC_URL), ou ouvrez-le par http://localhost (tunnel SSH)."}
+	case host != declared && !strings.HasSuffix(host, "."+declared):
+		return relyingParty{}, rpError{fmt.Sprintf("Les passkeys de ce dashboard valent pour %s : ouvrez-le par https://%s (cette page est servie sous %s).", declared, declared, host)}
+	}
+	return relyingParty{ID: declared, Origins: []string{"https://" + r.Host}}, nil
+}

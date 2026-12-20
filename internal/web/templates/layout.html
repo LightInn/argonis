@@ -16,6 +16,7 @@
 <script src="/static/htmx.min.js?v={{.Version}}" defer></script>
 <script src="/static/atlas.js?v={{.Version}}" defer></script>
 <script src="/static/app.js?v={{.Version}}" defer></script>
+<script src="/static/passkey.js?v={{.Version}}" defer></script>
 </head>
 <body data-tab="{{.Tab}}"{{if eq .Tab "pre"}} class="pre-page"{{end}}>
 <a class="skip" href="#main">Aller au contenu</a>
@@ -24,7 +25,7 @@
 <main id="main">
 {{template "content" .}}
 </main>
-{{if ne .Tab "pre"}}<nav class="dock" aria-label="Navigation principale" hx-boost="true">
+{{if and (ne .Tab "pre") (ne .Tab "connexion")}}<nav class="dock" aria-label="Navigation principale" hx-boost="true">
   <a class="logo" href="/" aria-label="Argonis, aperçu">{{template "icon" "logo"}}</a>
   <span class="sep" aria-hidden="true"></span>
   <a href="/"{{if eq .Tab "overview"}} aria-current="page"{{end}}>{{template "icon" "overview"}}<span>Aperçu</span></a>

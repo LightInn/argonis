@@ -301,3 +301,33 @@
 {{else}}<p class="calm">Rien à signaler : aucune machine muette, aucun signal d'intrusion, aucune critique apparue ces dernières 24 h.</p>{{end}}{{end}}
 
 {{define "palicons"}}<div id="pal-icons" hidden>{{range $n := iconNames}}<span data-i="{{$n}}">{{template "icon" $n}}</span>{{end}}</div>{{end}}
+
+{{define "passkeys"}}<section id="passkeys" aria-labelledby="passkeys-t">
+<h2 id="passkeys-t">Passkeys</h2>
+<p class="muted small">Les passkeys ouvrent le dashboard sans mot de passe. Chacune vaut pour un domaine{{if .Domain}} (ici <code>{{.Domain}}</code>){{end}}.
+{{if .Password}}{{if .Passkeys}}{{if .Fallback}} Le mot de passe (ARGONIS_PASSWORD) reste accepté en secours : ARGONIS_PASSWORD_FALLBACK=true.{{else}} Le mot de passe (ARGONIS_PASSWORD) est refusé depuis l'enregistrement de la première passkey.{{end}}{{else}} Tant qu'aucune passkey n'existe, le mot de passe (ARGONIS_PASSWORD) reste valable ; la première passkey le remplace.{{end}}{{end}}</p>
+{{if .Problem}}<p class="notice bad">{{.Problem}}</p>{{end}}
+{{if .Error}}<p class="notice bad">{{.Error}}</p>{{end}}
+{{if .Passkeys}}<div class="scroll"><table class="targets">
+<thead><tr><th>Passkey</th><th>Domaine</th><th>Enregistrée</th><th>Dernière connexion</th><th></th></tr></thead>
+<tbody>
+{{range .Passkeys}}<tr>
+  <td><b>{{.Name}}</b>{{if eq .ID $.Current}} <span class="tag">cette session</span>{{end}}<div class="muted small mono">{{.ID}}</div></td>
+  <td class="small">{{.RPID}}</td>
+  <td class="small">{{date .CreatedAt}}</td>
+  <td class="small">{{if .LastUsed.IsZero}}jamais{{else}}{{ago .LastUsed}}{{end}}</td>
+  <td class="actions">{{if $.ByKey}}<button class="btn danger" hx-post="/passkeys/{{pathEsc .ID}}/revoquer" hx-target="#passkeys" hx-swap="outerHTML"
+    hx-confirm="Révoquer la passkey « {{.Name}} » ? Ses sessions sont fermées immédiatement.">Révoquer</button>{{end}}</td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">Aucune passkey enregistrée.</p>{{end}}
+{{if not .Problem}}<form class="settings-form gap-top" data-passkey-register data-next="/parametres?tab=acces">
+  <h3>Ajouter une passkey</h3>
+  {{if not .ByKey}}<p class="muted small">Sur le serveur : <code>sudo argonis passkey add</code> affiche un code à usage unique.</p>
+  <div class="field"><label for="pk-code">Code</label><div class="control"><input id="pk-code" type="text" name="code" required autocomplete="one-time-code" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></div></div>{{end}}
+  <div class="field"><label for="pk-name">Nom</label><div class="control"><input id="pk-name" type="text" name="name" maxlength="60" autocomplete="off" placeholder="ex. MacBook, YubiKey, téléphone"></div></div>
+  <p class="notice bad" id="passkey-error" role="alert" hidden></p>
+  <button class="btn" type="submit">Ajouter une passkey</button>
+</form>{{end}}
+{{if .Session}}<p class="gap-top"><button class="btn secondary" hx-post="/deconnexion" hx-swap="none">Se déconnecter</button></p>{{end}}
+</section>{{end}}

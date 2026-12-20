@@ -64,7 +64,9 @@ type Config struct {
 
 	// Dashboard (utilisateur sans privilèges)
 	Listen   string // ARGONIS_LISTEN
-	Password string // ARGONIS_PASSWORD ou ARGONIS_PASSWORD_FILE (authentification HTTP Basic, utilisateur "argonis")
+	Password string // ARGONIS_PASSWORD ou ARGONIS_PASSWORD_FILE (HTTP Basic, utilisateur "argonis") : tant qu'aucune passkey n'existe
+	// PasswordFallback : ARGONIS_PASSWORD_FALLBACK, le mot de passe reste accepté une fois une passkey enregistrée.
+	PasswordFallback bool
 
 	// Lien avec les secondaires, côté principal (même processus que le dashboard)
 	IngestListen string // ARGONIS_INGEST_LISTEN, vide : pas de secondaires
@@ -263,6 +265,9 @@ func parseSecrets(c *Config) error {
 		return err
 	}
 	if c.Password, err = secret("ARGONIS_PASSWORD"); err != nil {
+		return err
+	}
+	if c.PasswordFallback, err = envBool("ARGONIS_PASSWORD_FALLBACK", false); err != nil {
 		return err
 	}
 	if (c.CoolifyURL == "") != (c.CoolifyToken == "") {

@@ -1,0 +1,276 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+)
+
+// Connexion au dashboard : passkeys (WebAuthn), codes d'enregistrement à usage unique émis
+// en ligne de commande, et sessions du navigateur. Les jetons et les codes ne sont gardés
+// que sous forme d'empreinte.
+const passkeysSchema = `
+CREATE TABLE IF NOT EXISTS passkeys (
+	id TEXT PRIMARY KEY,
+	cred_id TEXT NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	rp_id TEXT NOT NULL,
+	credential TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	last_used TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS passkey_codes (
+	hash TEXT PRIMARY KEY,
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS web_sessions (
+	hash TEXT PRIMARY KEY,
+	method TEXT NOT NULL,
+	passkey_id TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL,
+	last_seen TEXT NOT NULL,
+	remote_addr TEXT NOT NULL DEFAULT ''
+);
+`
+
+// Façons d'ouvrir une session du dashboard.
+const (
+	SessionPasskey  = "passkey"
+	SessionPassword = "password"
+)
+
+// Durées de la connexion au dashboard.
+const (
+	PasskeyCodeTTL    = 15 * time.Minute
+	WebSessionIdle    = 7 * 24 * time.Hour  // sans visite, la session expire
+	WebSessionMax     = 30 * 24 * time.Hour // durée de vie maximale, visites ou non
+	webSessionRefresh = 10 * time.Minute    // la date de dernière visite n'est pas réécrite plus souvent
+	maxPasskeys       = 20
+)
+
+// Erreurs de la connexion au dashboard.
+var (
+	ErrBadPasskeyCode  = errors.New("code d'enregistrement invalide, expiré ou déjà utilisé")
+	ErrTooManyPasskeys = errors.New("trop de passkeys enregistrées : révoquez-en une d'abord")
+	ErrPasskeyExists   = errors.New("cette passkey est déjà enregistrée")
+)
+
+// Passkey est une clé d'accès enregistrée pour le dashboard.
+type Passkey struct {
+	ID         string // identifiant court, pour l'interface et la ligne de commande
+	CredID     string // identifiant WebAuthn de la clé, en base64url
+	Name       string
+	RPID       string // domaine pour lequel la clé est valable
+	Credential []byte // enregistrement WebAuthn (JSON), opaque pour le store
+	CreatedAt  time.Time
+	LastUsed   time.Time
+}
+
+// WebSession est une session ouverte du dashboard.
+type WebSession struct {
+	Method    string // SessionPasskey ou SessionPassword
+	PasskeyID string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+// codeAlphabet : sans 0, O, 1, I ni L, pour un code lu à l'écran et retapé.
+const codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+// normalizeCode retire les tirets et les espaces d'un code retapé et le met en majuscules.
+func normalizeCode(code string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(code)))
+}
+
+// CreatePasskeyCode crée un code à usage unique (XXXX-XXXX-XXXX-XXXX, 79 bits) qui autorise
+// l'enregistrement d'une passkey. Seule son empreinte est conservée.
+func (s *Store) CreatePasskeyCode(ctx context.Context, ttl time.Duration) (string, time.Time, error) {
+	raw := make([]byte, 16)
+	var b strings.Builder
+	for b.Len() < len(raw) {
+		if _, err := rand.Read(raw); err != nil {
+			return "", time.Time{}, err
+		}
+		for _, c := range raw {
+			// Tirage sans biais : 248 est le plus grand multiple de 31 sous 256.
+			if c < 248 && b.Len() < len(raw) {
+				b.WriteByte(codeAlphabet[int(c)%len(codeAlphabet)])
+			}
+		}
+	}
+	code := b.String()
+	exp := time.Now().UTC().Add(ttl)
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM passkey_codes WHERE expires_at < ?`, now()); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO passkey_codes(hash, created_at, expires_at) VALUES (?, ?, ?)`,
+			hashOf(code), now(), ts(exp))
+		return err
+	})
+	return code[:4] + "-" + code[4:8] + "-" + code[8:12] + "-" + code[12:], exp, err
+}
+
+// PasskeyCodeValid dit si le code existe et n'a pas expiré, sans le consommer.
+func (s *Store) PasskeyCodeValid(ctx context.Context, code string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM passkey_codes WHERE hash=? AND expires_at >= ?`,
+		hashOf(normalizeCode(code)), now()).Scan(&n)
+	return n > 0, err
+}
+
+// AddPasskey enregistre une passkey. Un code non vide est consommé dans la même transaction
+// (ErrBadPasskeyCode s'il ne vaut plus rien) ; un code vide veut dire que l'appelant a déjà
+// vérifié le droit d'en ajouter une (session ouverte par passkey).
+func (s *Store) AddPasskey(ctx context.Context, p Passkey, code string) (Passkey, error) {
+	id, err := randomToken(6)
+	if err != nil {
+		return p, err
+	}
+	p.ID, p.CreatedAt = id, time.Now().UTC()
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if code != "" {
+			res, err := tx.ExecContext(ctx, `DELETE FROM passkey_codes WHERE hash=? AND expires_at >= ?`, hashOf(normalizeCode(code)), now())
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return ErrBadPasskeyCode
+			}
+		}
+		var count, same int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(cred_id=?), 0) FROM passkeys`, p.CredID).Scan(&count, &same); err != nil {
+			return err
+		}
+		if same > 0 {
+			return ErrPasskeyExists
+		}
+		if count >= maxPasskeys {
+			return ErrTooManyPasskeys
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO passkeys(id, cred_id, name, rp_id, credential, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			p.ID, p.CredID, p.Name, p.RPID, string(p.Credential), ts(p.CreatedAt))
+		return err
+	})
+	return p, err
+}
+
+// Passkeys liste les passkeys, la plus ancienne d'abord.
+func (s *Store) Passkeys(ctx context.Context) ([]Passkey, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, cred_id, name, rp_id, credential, created_at, last_used FROM passkeys ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Passkey
+	for rows.Next() {
+		var p Passkey
+		var cred, created, used string
+		if err := rows.Scan(&p.ID, &p.CredID, &p.Name, &p.RPID, &cred, &created, &used); err != nil {
+			return nil, err
+		}
+		p.Credential = []byte(cred)
+		p.CreatedAt, _ = time.Parse(time.RFC3339, created)
+		p.LastUsed, _ = time.Parse(time.RFC3339, used)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// HasPasskeys dit si au moins une passkey est enregistrée.
+func (s *Store) HasPasskeys(ctx context.Context) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM passkeys)`).Scan(&n)
+	return n > 0, err
+}
+
+// TouchPasskey note une connexion réussie : date, et enregistrement WebAuthn mis à jour
+// (compteur de signatures).
+func (s *Store) TouchPasskey(ctx context.Context, id string, credential []byte) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE passkeys SET last_used=?, credential=? WHERE id=?`, now(), string(credential), id)
+	return err
+}
+
+// DeletePasskey révoque une passkey et ferme les sessions qu'elle a ouvertes.
+func (s *Store) DeletePasskey(ctx context.Context, id string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM passkeys WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return sql.ErrNoRows
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE passkey_id=?`, id)
+		return err
+	})
+}
+
+// CreateWebSession ouvre une session du dashboard et renvoie son jeton, dont seule
+// l'empreinte est conservée.
+func (s *Store) CreateWebSession(ctx context.Context, method, passkeyID, remote string) (string, time.Time, error) {
+	token, err := randomToken(32)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	exp := time.Now().UTC().Add(WebSessionIdle)
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE expires_at < ?`, now()); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO web_sessions(hash, method, passkey_id, created_at, expires_at, last_seen, remote_addr)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, hashOf(token), method, passkeyID, now(), ts(exp), now(), remote)
+		return err
+	})
+	return token, exp, err
+}
+
+// WebSessionOf vérifie un jeton de session (ErrBadSession s'il est inconnu ou expiré) et
+// repousse son expiration : une session utilisée reste ouverte, dans la limite de WebSessionMax.
+func (s *Store) WebSessionOf(ctx context.Context, token string) (WebSession, error) {
+	var ws WebSession
+	var created, expires, seen string
+	hash := hashOf(token)
+	err := s.db.QueryRowContext(ctx, `SELECT method, passkey_id, created_at, expires_at, last_seen FROM web_sessions WHERE hash=?`, hash).
+		Scan(&ws.Method, &ws.PasskeyID, &created, &expires, &seen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ws, ErrBadSession
+	}
+	if err != nil {
+		return ws, err
+	}
+	ws.CreatedAt, _ = time.Parse(time.RFC3339, created)
+	ws.ExpiresAt, _ = time.Parse(time.RFC3339, expires)
+	last, _ := time.Parse(time.RFC3339, seen)
+	t := time.Now().UTC()
+	if !t.Before(ws.ExpiresAt) {
+		return ws, ErrBadSession
+	}
+	if t.Sub(last) >= webSessionRefresh {
+		ws.ExpiresAt = t.Add(WebSessionIdle)
+		if limit := ws.CreatedAt.Add(WebSessionMax); ws.ExpiresAt.After(limit) {
+			ws.ExpiresAt = limit
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE web_sessions SET last_seen=?, expires_at=? WHERE hash=?`, ts(t), ts(ws.ExpiresAt), hash); err != nil {
+			return ws, err
+		}
+	}
+	return ws, nil
+}
+
+// DeleteWebSession ferme une session (déconnexion).
+func (s *Store) DeleteWebSession(ctx context.Context, token string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM web_sessions WHERE hash=?`, hashOf(token))
+	return err
+}
+
+// ExpireWebSession avance l'expiration d'une session, pour les tests et les fermetures forcées.
+func (s *Store) ExpireWebSession(ctx context.Context, token string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE web_sessions SET expires_at=? WHERE hash=?`, ts(at), hashOf(token))
+	return err
+}

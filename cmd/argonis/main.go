@@ -26,6 +26,7 @@ const (
 	envMain      = "/etc/argonis/argonis.env"
 	envCollector = "/etc/argonis/collector.env"
 	envSecondary = "/etc/argonis/secondary.env"
+	envWeb       = "/etc/argonis/web.env"
 )
 
 const usage = `argonis %s
@@ -43,6 +44,9 @@ Principal :
   argonis device pair              QR code pour appairer l'application desktop
   argonis device list              appareils appairés
   argonis device approve|revoke <id>
+  argonis passkey add              code à usage unique pour enregistrer une passkey du dashboard
+  argonis passkey list             passkeys du dashboard
+  argonis passkey revoke <id>      révoque une passkey et ferme ses sessions
   argonis notify test              message de test vers chaque destination d'alerte
   argonis mcp                      serveur MCP en lecture seule sur stdin/stdout (assistants IA)
 
@@ -109,6 +113,7 @@ func commands() map[string]command {
 		"token":     withEnv(runToken, envMain),
 		"node":      withEnv(runNode, envMain),
 		"device":    withEnv(runDevice, envMain),
+		"passkey":   withEnv(runPasskey, envMain, envWeb),
 		"secondary": runSecondary,
 		"update":    runUpdate,
 		"bump":      runBump,

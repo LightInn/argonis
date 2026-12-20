@@ -4,7 +4,6 @@
 package web
 
 import (
-	"crypto/subtle"
 	"database/sql"
 	"embed"
 	"errors"
@@ -37,10 +36,16 @@ var staticFS embed.FS
 // Server est le serveur HTTP du dashboard.
 type Server struct {
 	Store    *store.Store
-	Password string // vide : pas d'authentification (écoute locale ou VPN conseillée)
-	Version  string
-	Join     JoinInfo
-	API      APIInfo
+	Password string // vide : pas de mot de passe (écoute locale, ou passkeys seules)
+	// PasswordFallback garde le mot de passe valable une fois une passkey enregistrée
+	// (ARGONIS_PASSWORD_FALLBACK). Par défaut, la première passkey le remplace.
+	PasswordFallback bool
+	// Locked ferme le dashboard à qui n'a pas de session même sans passkey ni mot de passe :
+	// écoute réseau, première passkey à enregistrer avec un code émis sur le serveur.
+	Locked  bool
+	Version string
+	Join    JoinInfo
+	API     APIInfo
 	// NoSelfUpdate masque la mise à jour par le dashboard (déploiement géré par Flux, Helm…).
 	NoSelfUpdate bool
 	Fallback     config.Config // réglages par défaut affichés tant que le collecteur n'a rien publié
@@ -48,6 +53,7 @@ type Server struct {
 	pages  map[string]*template.Template
 	cache  pageCache
 	soberC soberCache
+	auth   authState
 }
 
 // JoinInfo décrit le lien avec les secondaires, pour afficher la commande d'ajout.
@@ -83,7 +89,7 @@ func placeholder(addr string) bool { return strings.Contains(addr, "ADRESSE-DU-P
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
-	for _, page := range []string{"index", pageProjets, pageFailles, pageSettings, "target", "vuln", "bumps", pageVeille, pageIntrusions, pageHistorique, pageCorrectifs, pagePre} {
+	for _, page := range []string{"index", pageProjets, pageFailles, pageSettings, "target", "vuln", "bumps", pageLogin, pageVeille, pageIntrusions, pageHistorique, pageCorrectifs, pagePre} {
 		t, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"sober": s.sober}).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -124,6 +130,15 @@ type route struct {
 // routes : les pages, fragments et actions du dashboard.
 func (s *Server) routes() []route {
 	return []route{
+		{"GET " + pathLogin, s.loginPage},
+		{"GET " + pathBasic, s.passwordLogin},
+		{"POST " + pathLogin + "/options", s.loginOptions},
+		{"POST " + pathLogin + "/verifier", s.loginVerify},
+		{"POST /deconnexion", s.logout},
+		{"GET /passkeys", s.passkeysFragment},
+		{"POST /passkeys/options", s.passkeyOptions},
+		{"POST /passkeys/verifier", s.passkeyVerify},
+		{"POST /passkeys/{id}/revoquer", s.revokePasskey},
 		{"GET /{$}", s.overview},
 		{"GET /projets", s.projets},
 		{"GET /failles", s.failles},
@@ -192,7 +207,8 @@ func (s *Server) selfRestart(w http.ResponseWriter, r *http.Request) {
 	s.requestRestart(w, r)
 }
 
-// secure ajoute les en-têtes de sécurité et l'authentification optionnelle.
+// secure ajoute les en-têtes de sécurité, refuse les envois venus d'un autre site et
+// vérifie la connexion (auth.go).
 func (s *Server) secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -200,15 +216,13 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
-		if s.Password != "" && r.URL.Path != "/healthz" {
-			_, pass, ok := r.BasicAuth()
-			if !ok || subtle.ConstantTimeCompare([]byte(pass), []byte(s.Password)) != 1 {
-				h.Set("WWW-Authenticate", `Basic realm="Argonis", charset="UTF-8"`)
-				http.Error(w, "authentification requise", http.StatusUnauthorized)
-				return
-			}
+		if !sameSite(r) {
+			http.Error(w, "requête refusée", http.StatusForbidden)
+			return
 		}
-		next.ServeHTTP(w, r)
+		if r = s.authenticate(w, r); r != nil {
+			next.ServeHTTP(w, r)
+		}
 	})
 }
 

@@ -69,7 +69,7 @@
     t.textContent = "Paysage : " + parts.join(", ") + ".";
   }
   function fetchScene() {
-    if (!$("#scene")) return;
+    if (!$("#scene") || doc.body.getAttribute("data-tab") === "connexion") return; // pas de session : rien à dire
     fetch("/scene", { headers: { Accept: "application/json" }, credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {
       if (!s) return;
       sceneState = s;

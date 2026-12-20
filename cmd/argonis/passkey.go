@@ -1,0 +1,95 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+
+	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// runPasskey gère les passkeys du dashboard : un code à usage unique pour en enregistrer une
+// (la première ne peut pas l'être autrement), leur liste et leur révocation.
+func runPasskey(ctx context.Context, args []string) (err error) {
+	usage := errors.New("usage : argonis passkey add | argonis passkey list | argonis passkey revoke <id>")
+	if len(args) == 0 {
+		return usage
+	}
+	cfg, st, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, st.Close()) }()
+	switch args[0] {
+	case "add":
+		if len(args) != 1 {
+			return usage
+		}
+		return passkeyAdd(ctx, cfg, st)
+	case actionList:
+		return passkeyList(ctx, st)
+	case actionRevoke:
+		if len(args) != 2 {
+			return usage
+		}
+		if err := st.DeletePasskey(ctx, args[1]); err != nil {
+			return fmt.Errorf("révocation de la passkey %s: %w", args[1], err)
+		}
+		fmt.Printf("Passkey %s révoquée : ses sessions sont fermées.\n", args[1])
+		return nil
+	}
+	return usage
+}
+
+// passkeyAdd émet le code et dit où le saisir.
+func passkeyAdd(ctx context.Context, cfg config.Config, st *store.Store) error {
+	if os.Geteuid() != 0 {
+		fmt.Fprintln(os.Stderr, "Conseil : lancez cette commande en root (sudo) ; seul l'administrateur du serveur doit pouvoir émettre ces codes.")
+	}
+	code, exp, err := st.CreatePasskeyCode(ctx, store.PasskeyCodeTTL)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("    Code d'enregistrement d'une passkey, à usage unique, valable jusqu'à %s :\n\n      %s\n\n", exp.Local().Format("15:04"), code)
+	fmt.Printf("    Ouvrez la page de connexion du dashboard, collez ce code et suivez le navigateur :\n\n      %s\n\n", loginURL(cfg))
+	fmt.Println("    Les passkeys demandent HTTPS et un nom de domaine stable (ARGONIS_DASHBOARD_URL), ou http://localhost par un tunnel SSH.")
+	return nil
+}
+
+// loginURL : l'adresse de la page de connexion, d'après ce que la configuration en dit.
+func loginURL(cfg config.Config) string {
+	for _, base := range []string{cfg.DashboardURL, cfg.PublicURL} {
+		if u, err := url.Parse(base); err == nil && u.Hostname() != "" {
+			return "https://" + u.Host + "/connexion"
+		}
+	}
+	port := "8484"
+	if i := strings.LastIndex(cfg.Listen, ":"); i >= 0 {
+		port = cfg.Listen[i+1:]
+	}
+	return "http://localhost:" + port + "/connexion (tunnel SSH : ssh -L " + port + ":localhost:" + port + " serveur)"
+}
+
+// passkeyList affiche les passkeys enregistrées.
+func passkeyList(ctx context.Context, st *store.Store) error {
+	ps, err := st.Passkeys(ctx)
+	if err != nil {
+		return err
+	}
+	if len(ps) == 0 {
+		fmt.Println("Aucune passkey enregistrée.")
+		return nil
+	}
+	for _, p := range ps {
+		used := "jamais utilisée"
+		if !p.LastUsed.IsZero() {
+			used = "utilisée le " + p.LastUsed.Local().Format("02/01 15:04")
+		}
+		fmt.Printf("%-10s %-30s %-28s ajoutée le %s, %s\n", p.ID, p.Name, p.RPID, p.CreatedAt.Local().Format("02/01/2006"), used)
+	}
+	return nil
+}

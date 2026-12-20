@@ -194,7 +194,23 @@ ssh -L 8484:127.0.0.1:8484 votre-serveur
 # puis http://localhost:8484
 ```
 
-Pour y accéder par un VPN (Tailscale, WireGuard), recommandé par la synthèse, mettez l'adresse VPN du serveur dans `ARGONIS_LISTEN` et un mot de passe dans `/etc/argonis/web.env` (`ARGONIS_PASSWORD`, utilisateur HTTP `argonis`). Le dashboard **refuse de démarrer** sur une adresse non locale sans mot de passe. Ne l'exposez pas directement sur Internet : il liste toutes les faiblesses de la machine.
+Pour y accéder par un VPN (Tailscale, WireGuard), recommandé par la synthèse, mettez l'adresse VPN du serveur dans `ARGONIS_LISTEN` et protégez-le par des **passkeys** (ci-dessous) ou un mot de passe dans `/etc/argonis/web.env` (`ARGONIS_PASSWORD`, utilisateur HTTP `argonis`). Sur une adresse non locale sans mot de passe, le dashboard est **fermé** : seule la page de connexion répond, le temps d'enregistrer la première passkey. Ne l'exposez pas directement sur Internet : il liste toutes les faiblesses de la machine.
+
+### Connexion par passkey
+
+Une passkey (WebAuthn : empreinte, visage, code du téléphone, clé de sécurité) remplace le mot de passe. La première ne peut pas être enregistrée par n'importe qui : il faut un code à usage unique émis **sur le serveur**.
+
+```sh
+sudo argonis passkey add       # affiche un code XXXX-XXXX-XXXX-XXXX, valable 15 minutes
+```
+
+Ouvrez `/connexion`, collez le code, nommez la passkey et suivez le navigateur : la session s'ouvre. Les suivantes s'ajoutent depuis **Réglages → Accès** (sans code, depuis une session ouverte par passkey), où elles sont listées et révocables ; en ligne de commande : `argonis passkey list` et `argonis passkey revoke <id>` (ses sessions sont fermées aussitôt).
+
+- **Adresse** : une passkey vaut pour un domaine et exige HTTPS. Argonis prend le domaine de l'adresse du dashboard (réglage « Adresse du dashboard », `ARGONIS_DASHBOARD_URL`, à défaut `ARGONIS_PUBLIC_URL`) ; mettez le dashboard derrière un proxy inverse en HTTPS sur ce domaine. Par un tunnel SSH, `http://localhost:8484` fonctionne aussi (domaine `localhost`, passkeys distinctes). Sans adresse utilisable, la page de connexion dit ce qui manque.
+- **Session** : cookie `HttpOnly`, `Secure`, `SameSite=Strict`, jeton gardé haché en base ; elle expire après 7 jours sans visite et 30 jours au plus. « Se déconnecter » est dans Réglages → Accès.
+- **Mot de passe** : tant qu'aucune passkey n'existe, `ARGONIS_PASSWORD` fonctionne comme avant (HTTP Basic). Dès la première passkey, il est refusé, sauf avec `ARGONIS_PASSWORD_FALLBACK=true` (secours : lien « connexion par mot de passe » sur la page de connexion ; une session par mot de passe ne peut ni révoquer une passkey ni en ajouter une sans code).
+- **Tentatives** : au-delà de 10 échecs en 5 minutes (mot de passe, code ou passkey), l'adresse attend la fin de la fenêtre. Derrière un proxy de la même machine, l'adresse retenue est la dernière de `X-Forwarded-For`.
+- Les envois du dashboard exigent l'en-tête `HX-Request` (qu'un autre site ne peut pas poser) et sont refusés si le navigateur les signale venus d'un autre site (`Sec-Fetch-Site`).
 
 ## Configuration
 
@@ -204,7 +220,8 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | --- | --- | --- |
 | `ARGONIS_DB` | `/var/lib/argonis/argonis.db` | base SQLite |
 | `ARGONIS_LISTEN` | `127.0.0.1:8484` | adresse du dashboard |
-| `ARGONIS_PASSWORD` / `ARGONIS_PASSWORD_FILE` | vide | mot de passe HTTP Basic du dashboard |
+| `ARGONIS_PASSWORD` / `ARGONIS_PASSWORD_FILE` | vide | mot de passe HTTP Basic du dashboard, tant qu'aucune passkey n'est enregistrée |
+| `ARGONIS_PASSWORD_FALLBACK` | `false` | garde le mot de passe valable en secours une fois une passkey enregistrée |
 | `ARGONIS_SCAN_INTERVAL` | `1h` | inventaire complet (principal) ou envoi (secondaire) |
 | `ARGONIS_MATCH_INTERVAL` | `30m` | correspondance OSV seule |
 | `ARGONIS_NODE_NAME` | nom d'hôte | nom de la machine dans le dashboard |
@@ -257,6 +274,9 @@ argonis node revoke <nom>       # révoque une machine
 argonis device pair             # QR code d'appairage dans le terminal
 argonis device list             # appareils appairés
 argonis device approve|revoke <id>
+sudo argonis passkey add        # code à usage unique pour enregistrer une passkey du dashboard
+argonis passkey list            # passkeys du dashboard
+argonis passkey revoke <id>     # révoque une passkey et ferme ses sessions
 argonis notify test             # message de test vers chaque destination d'alerte
 argonis mcp                     # serveur MCP en lecture seule (stdin/stdout)
 
@@ -346,7 +366,7 @@ Une faille n'est signalée qu'une fois par destination, **même si elle apparaî
 
 ### Paramètres modifiables depuis le dashboard et l'application
 
-L'onglet **Paramètres** regroupe : **Alertes** (destinations, seuil, adresse des liens, message d'essai), **Connecteurs** (Coolify, OSV, KEV, EPSS et leur état), **Analyses** (fréquences), **Cluster** (machines, appareils, ajout d'une machine) **Mises à jour** (installation automatique, journal des changements) et **Interface** (mode sobre). Les variables d'environnement donnent les valeurs par défaut ; un réglage enregistré dans la base les remplace et chaque champ dit d'où vient sa valeur. Le collecteur relit les réglages toutes les 10 secondes : aucun redémarrage. Les secrets (adresses d'alerte, jeton Coolify) ne sont jamais réaffichés, ni dans le dashboard ni dans l'API ; un champ secret laissé vide reste inchangé, et « valeur du serveur » revient à l'environnement. Le mot de passe du dashboard, l'écoute réseau, le socket Docker et les certificats restent réservés à l'environnement. Avec `ARGONIS_AUTO_UPDATE=true` (ou le réglage correspondant), le collecteur installe de lui-même la dernière release officielle, une seule tentative par version. Le **mode sobre** (`ARGONIS_SOBER`, réglage « Interface → Mode sobre », ou pour un seul navigateur ⌘K « Mode sobre ») retire le paysage, les animations, l'effet de verre et les graphiques décoratifs : chaque graphique utile est remplacé par sa phrase, les chiffres et tableaux restent, la navigation devient une barre plate en haut de page.
+L'onglet **Paramètres** regroupe : **Alertes** (destinations, seuil, adresse des liens, message d'essai), **Connecteurs** (Coolify, OSV, KEV, EPSS et leur état), **Analyses** (fréquences), **Cluster** (machines, appareils, ajout d'une machine), **Accès** (passkeys, déconnexion), **Mises à jour** (installation automatique, journal des changements) et **Interface** (mode sobre). Les variables d'environnement donnent les valeurs par défaut ; un réglage enregistré dans la base les remplace et chaque champ dit d'où vient sa valeur. Le collecteur relit les réglages toutes les 10 secondes : aucun redémarrage. Les secrets (adresses d'alerte, jeton Coolify) ne sont jamais réaffichés, ni dans le dashboard ni dans l'API ; un champ secret laissé vide reste inchangé, et « valeur du serveur » revient à l'environnement. Le mot de passe du dashboard et son secours, l'écoute réseau, le socket Docker et les certificats restent réservés à l'environnement. Avec `ARGONIS_AUTO_UPDATE=true` (ou le réglage correspondant), le collecteur installe de lui-même la dernière release officielle, une seule tentative par version. Le **mode sobre** (`ARGONIS_SOBER`, réglage « Interface → Mode sobre », ou pour un seul navigateur ⌘K « Mode sobre ») retire le paysage, les animations, l'effet de verre et les graphiques décoratifs : chaque graphique utile est remplacé par sa phrase, les chiffres et tableaux restent, la navigation devient une barre plate en haut de page.
 
 
 ## Suivre les failles

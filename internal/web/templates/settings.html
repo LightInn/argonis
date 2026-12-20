@@ -19,6 +19,7 @@
 {{else if eq .Section "connectors"}}{{template "connectors" .}}
 {{else if eq .Section "scan"}}{{template "scanpanel" .}}
 {{else if eq .Section "cluster"}}{{template "cluster" .}}
+{{else if eq .Section "acces"}}{{template "passkeys" .Passkeys}}
 {{else if eq .Section "updates"}}{{template "updates" .}}
 {{else if eq .Section "display"}}{{template "display" .}}{{end}}
 </div>{{end}}

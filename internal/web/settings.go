@@ -15,6 +15,9 @@ import (
 	"github.com/LightInn/argonis/internal/update"
 )
 
+// sectionAccess : l'onglet de la connexion (passkeys).
+const sectionAccess = "acces"
+
 // section est un onglet de la page Paramètres.
 type section struct{ ID, Label, Help string }
 
@@ -24,6 +27,7 @@ const labelMachines = "Machines"
 var sections = []section{
 	{settings.GroupAlerts, "Alertes", "Où Argonis vous prévient, et à partir de quelle gravité."},
 	{"cluster", labelMachines, "Les serveurs surveillés et les appareils qui consultent Argonis."},
+	{sectionAccess, "Accès", "Qui ouvre le dashboard : passkeys et session."},
 	{settings.GroupConnectors, "Connecteurs", "Coolify, GitHub et les sources de failles."},
 	{settings.GroupScan, "Analyses", "À quelle fréquence Argonis inventorie et contrôle les machines."},
 	{settings.GroupDisplay, "Apparence", "L'allure du dashboard."},
@@ -55,6 +59,8 @@ type settingsData struct {
 	Repos   []settings.RepoChoice      // les mêmes, face à la liste enregistrée
 	Decls   []store.DeclChoice         // rattachements dépôt → cible qu'Argonis ne sait pas trancher
 	Images  []settings.ImageSuggestion // préfixes d'images vus, pas encore comptés comme les vôtres
+	// Accès
+	Passkeys passkeysData
 
 	// Connecteurs et mises à jour
 	Feeds        map[string]store.Feed
@@ -105,6 +111,8 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 		if d.Nodes, err = s.Store.Nodes(ctx); err == nil {
 			d.Devices, err = s.devicesData(r)
 		}
+	case sectionAccess:
+		d.Passkeys, err = s.passkeysData(r)
 	case settings.GroupUpdates:
 		if d.Update, err = s.updateData(r); err == nil {
 			d.Changelog = settings.Changelog(ctx, s.Store)

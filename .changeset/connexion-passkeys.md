@@ -1,0 +1,5 @@
+---
+"argonis": minor
+---
+
+**Connexion :** le dashboard se protège par passkey (WebAuthn) au lieu du seul mot de passe HTTP Basic. La première passkey s'enregistre avec un code à usage unique émis sur le serveur (`sudo argonis passkey add`), sur la nouvelle page `/connexion` ; les suivantes s'ajoutent, se listent et se révoquent dans **Réglages → Accès** (ou `argonis passkey list|revoke`). La session tient dans un cookie `HttpOnly`, `Secure`, `SameSite=Strict`, gardé haché en base, avec expiration et déconnexion ; les tentatives ratées sont limitées par adresse. `ARGONIS_PASSWORD` fonctionne tant qu'aucune passkey n'existe, puis est refusé, sauf avec `ARGONIS_PASSWORD_FALLBACK=true`. Les passkeys valent pour le domaine de l'adresse du dashboard (`ARGONIS_DASHBOARD_URL`, à défaut `ARGONIS_PUBLIC_URL`) en HTTPS, ou pour `localhost` par un tunnel SSH. Sur une adresse réseau sans mot de passe, le dashboard démarre désormais fermé (seule la page de connexion répond) au lieu de refuser de démarrer.

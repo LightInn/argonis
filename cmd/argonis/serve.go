@@ -47,14 +47,21 @@ func runServe(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
-	if cfg.Password == "" && !isLoopback(cfg.Listen) {
-		return fmt.Errorf("ARGONIS_LISTEN=%s n'est pas une adresse locale : définissez ARGONIS_PASSWORD", cfg.Listen)
-	}
 	warmReadCache(ctx, st)
 	srv, err := web.New(st, cfg.Password, version)
 	if err != nil {
 		return err
 	}
+	// Sur une adresse réseau sans mot de passe, le dashboard est fermé à qui n'a pas de
+	// session : seule la page de connexion répond, et la première passkey s'enregistre avec
+	// un code émis sur le serveur (argonis passkey add).
+	srv.Locked = cfg.Password == "" && !isLoopback(cfg.Listen)
+	if srv.Locked {
+		if has, err := st.HasPasskeys(ctx); err == nil && !has {
+			slog.Warn("dashboard fermé : ni mot de passe ni passkey ; enregistrez une passkey avec le code de « sudo argonis passkey add »", logAddr, cfg.Listen)
+		}
+	}
+	srv.PasswordFallback = cfg.PasswordFallback
 	srv.Fallback = cfg
 	srv.NoSelfUpdate = !cfg.SelfUpdate
 	links, err := linkListeners(cfg, st, srv)

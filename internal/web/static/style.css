@@ -693,3 +693,7 @@ table.findings td { min-height: 56px; }
 .pick .decl-file code { word-break: break-all; }
 .list-check { min-height: 1.4em; margin: 0 0 4px; max-width: 860px; }
 .field.invalid input, .field.invalid select { border-color: var(--crit); }
+
+/* Connexion (passkeys) */
+.login { max-width: 640px; }
+.login .settings-form .btn, .login form .btn.lantern { margin-top: 8px; }

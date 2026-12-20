@@ -1,0 +1,506 @@
+package web
+
+import (
+	"bytes"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// Cérémonies WebAuthn : le navigateur demande des options (un défi), fait signer
+// l'authentificateur, puis renvoie la réponse. Le défi reste côté serveur, en mémoire,
+// le temps de la cérémonie.
+
+// msgBadCode : la réponse à un code d'enregistrement refusé.
+const msgBadCode = "Code invalide, expiré ou déjà utilisé. Émettez-en un sur le serveur : sudo argonis passkey add"
+
+const (
+	ceremonyTTL      = 5 * time.Minute
+	maxCeremonies    = 256
+	kindRegister     = "register"
+	kindLogin        = "login"
+	maxPasskeyName   = 60
+	maxCeremonyBytes = 64 << 10
+)
+
+// ceremony est une cérémonie commencée, en attente de la réponse du navigateur.
+type ceremony struct {
+	kind    string
+	rpID    string
+	code    string // code d'enregistrement présenté, consommé à la fin ("" : session par passkey)
+	session webauthn.SessionData
+	expires time.Time
+}
+
+// put garde une cérémonie et renvoie son identifiant.
+func (a *authState) put(c ceremony) (string, error) {
+	b := make([]byte, 18)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	id := base64.RawURLEncoding.EncodeToString(b)
+	c.expires = time.Now().Add(ceremonyTTL)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ceremonies == nil {
+		a.ceremonies = map[string]ceremony{}
+	}
+	for k, old := range a.ceremonies {
+		if time.Now().After(old.expires) {
+			delete(a.ceremonies, k)
+		}
+	}
+	// Plein : la plus proche de sa fin cède la place (des demandes en rafale ne gardent rien).
+	if len(a.ceremonies) >= maxCeremonies {
+		var oldest string
+		for k, old := range a.ceremonies {
+			if oldest == "" || old.expires.Before(a.ceremonies[oldest].expires) {
+				oldest = k
+			}
+		}
+		delete(a.ceremonies, oldest)
+	}
+	a.ceremonies[id] = c
+	return id, nil
+}
+
+// take reprend une cérémonie, qui ne sert qu'une fois.
+func (a *authState) take(id, kind string) (ceremony, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c, ok := a.ceremonies[id]
+	delete(a.ceremonies, id)
+	return c, ok && c.kind == kind && time.Now().Before(c.expires)
+}
+
+// passkeyUser : l'unique compte du dashboard, avec les passkeys d'un domaine.
+type passkeyUser struct{ creds []webauthn.Credential }
+
+func (passkeyUser) WebAuthnID() []byte                           { return []byte("argonis") }
+func (passkeyUser) WebAuthnName() string                         { return "argonis" }
+func (passkeyUser) WebAuthnDisplayName() string                  { return "Argonis" }
+func (u passkeyUser) WebAuthnCredentials() []webauthn.Credential { return u.creds }
+
+// webauthnFor prépare WebAuthn pour le domaine de la requête, avec ses passkeys.
+func (s *Server) webauthnFor(r *http.Request) (*webauthn.WebAuthn, relyingParty, []store.Passkey, passkeyUser, error) {
+	var u passkeyUser
+	rp, err := s.relyingPartyOf(r)
+	if err != nil {
+		return nil, rp, nil, u, err
+	}
+	wa, err := webauthn.New(&webauthn.Config{
+		RPID: rp.ID, RPDisplayName: "Argonis", RPOrigins: rp.Origins,
+		AuthenticatorSelection: protocol.AuthenticatorSelection{
+			ResidentKey:      protocol.ResidentKeyRequirementPreferred,
+			UserVerification: protocol.VerificationRequired,
+		},
+	})
+	if err != nil {
+		return nil, rp, nil, u, rpError{"Adresse du dashboard inutilisable pour les passkeys (" + rp.ID + ") : " + err.Error()}
+	}
+	all, err := s.Store.Passkeys(r.Context())
+	if err != nil {
+		return nil, rp, nil, u, err
+	}
+	var keys []store.Passkey
+	for _, p := range all {
+		var c webauthn.Credential
+		if p.RPID != rp.ID || json.Unmarshal(p.Credential, &c) != nil {
+			continue
+		}
+		keys = append(keys, p)
+		u.creds = append(u.creds, c)
+	}
+	return wa, rp, keys, u, nil
+}
+
+func jsonError(w http.ResponseWriter, code int, msg string) {
+	replyJSON(w, code, map[string]string{"error": msg})
+}
+
+// replyJSON envoie une réponse JSON avec son code.
+func replyJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Debug("réponse JSON", "erreur", err)
+	}
+}
+
+// readJSON lit le corps d'une requête de cérémonie.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCeremonyBytes))
+	if err != nil || (len(bytes.TrimSpace(b)) > 0 && json.Unmarshal(b, v) != nil) {
+		jsonError(w, http.StatusBadRequest, "Requête illisible.")
+		return false
+	}
+	return true
+}
+
+// ceremonyFail répond à une erreur de préparation : adresse inutilisable (409) ou panne.
+func ceremonyFail(w http.ResponseWriter, err error) {
+	var rpe rpError
+	if errors.As(err, &rpe) {
+		jsonError(w, http.StatusConflict, rpe.msg)
+		return
+	}
+	slog.Error("passkeys", "erreur", err)
+	jsonError(w, http.StatusInternalServerError, "Erreur interne.")
+}
+
+// cleanName garde un nom de passkey court et affichable.
+func cleanName(name string) string {
+	name = strings.Join(strings.FieldsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " ")
+	if r := []rune(name); len(r) > maxPasskeyName {
+		name = string(r[:maxPasskeyName])
+	}
+	if name == "" {
+		return "Passkey du " + time.Now().Format("02/01/2006")
+	}
+	return name
+}
+
+// codeOK vérifie un code d'enregistrement sans le consommer, ou répond lui-même.
+func (s *Server) codeOK(w http.ResponseWriter, r *http.Request, code string) bool {
+	if s.tooMany(w, r) {
+		return false
+	}
+	ok, err := s.Store.PasskeyCodeValid(r.Context(), code)
+	if err != nil {
+		ceremonyFail(w, err)
+		return false
+	}
+	if !ok {
+		s.auth.fail(clientIP(r))
+		jsonError(w, http.StatusForbidden, msgBadCode)
+	}
+	return ok
+}
+
+// passkeyOptions commence l'enregistrement d'une passkey : il faut une session ouverte par
+// passkey, ou un code à usage unique émis sur le serveur.
+func (s *Server) passkeyOptions(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Code string `json:"code"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if byPasskey(r) {
+		in.Code = ""
+	} else if !s.codeOK(w, r, in.Code) {
+		return
+	}
+	wa, rp, _, user, err := s.webauthnFor(r)
+	if err != nil {
+		ceremonyFail(w, err)
+		return
+	}
+	creation, session, err := wa.BeginRegistration(user, webauthn.WithExclusions(webauthn.Credentials(user.creds).CredentialDescriptors()))
+	if err != nil {
+		ceremonyFail(w, err)
+		return
+	}
+	id, err := s.auth.put(ceremony{kind: kindRegister, rpID: rp.ID, code: in.Code, session: *session})
+	if err != nil {
+		ceremonyFail(w, err)
+		return
+	}
+	replyJSON(w, http.StatusOK, map[string]any{"id": id, "publicKey": creation.Response})
+}
+
+// verifyAttestation vérifie la réponse de l'authentificateur à une demande d'enregistrement
+// et renvoie l'enregistrement WebAuthn à garder (JSON) et l'identifiant de la clé.
+func (s *Server) verifyAttestation(r *http.Request, c ceremony, raw json.RawMessage) (relyingParty, []byte, string, error) {
+	wa, rp, _, user, err := s.webauthnFor(r)
+	if err != nil {
+		return rp, nil, "", err
+	}
+	parsed, err := protocol.ParseCredentialCreationResponseBytes(raw)
+	if err != nil {
+		return rp, nil, "", err
+	}
+	if rp.ID != c.rpID {
+		return rp, nil, "", errors.New("domaine différent de celui de la demande")
+	}
+	cred, err := wa.CreateCredential(user, c.session, parsed)
+	if err != nil {
+		return rp, nil, "", err
+	}
+	blob, _ := json.Marshal(cred)
+	return rp, blob, base64.RawURLEncoding.EncodeToString(cred.ID), nil
+}
+
+// passkeyVerify termine l'enregistrement : la réponse de l'authentificateur est vérifiée, le
+// code consommé, et un visiteur sans session est connecté avec sa nouvelle passkey.
+func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID         string          `json:"id"`
+		Name       string          `json:"name"`
+		Credential json.RawMessage `json:"credential"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	c, ok := s.auth.take(in.ID, kindRegister)
+	if !ok {
+		jsonError(w, http.StatusBadRequest, "Demande expirée : recommencez.")
+		return
+	}
+	if c.code == "" && !byPasskey(r) {
+		jsonError(w, http.StatusForbidden, "Session fermée : reconnectez-vous.")
+		return
+	}
+	rp, blob, credID, err := s.verifyAttestation(r, c, in.Credential)
+	if err != nil {
+		var rpe rpError
+		if errors.As(err, &rpe) {
+			ceremonyFail(w, err)
+			return
+		}
+		slog.Warn("enregistrement de passkey refusé", "depuis", clientIP(r), "erreur", err)
+		jsonError(w, http.StatusBadRequest, "L'enregistrement de la passkey a échoué.")
+		return
+	}
+	p, err := s.Store.AddPasskey(r.Context(), store.Passkey{
+		CredID: credID, Name: cleanName(in.Name), RPID: rp.ID, Credential: blob,
+	}, c.code)
+	switch {
+	case errors.Is(err, store.ErrBadPasskeyCode):
+		s.auth.fail(clientIP(r))
+		jsonError(w, http.StatusForbidden, msgBadCode)
+		return
+	case errors.Is(err, store.ErrTooManyPasskeys), errors.Is(err, store.ErrPasskeyExists):
+		jsonError(w, http.StatusConflict, err.Error())
+		return
+	case err != nil:
+		ceremonyFail(w, err)
+		return
+	}
+	s.forgetPasskeys()
+	slog.Info("passkey enregistrée", "id", p.ID, "nom", p.Name, "domaine", p.RPID, "depuis", clientIP(r))
+	if !byPasskey(r) {
+		if err := s.startSession(w, r, store.SessionPasskey, p.ID); err != nil {
+			ceremonyFail(w, err)
+			return
+		}
+	}
+	replyJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// loginOptions commence une connexion par passkey.
+func (s *Server) loginOptions(w http.ResponseWriter, r *http.Request) {
+	if s.tooMany(w, r) {
+		return
+	}
+	wa, rp, keys, user, err := s.webauthnFor(r)
+	if err != nil {
+		ceremonyFail(w, err)
+		return
+	}
+	if len(keys) == 0 {
+		jsonError(w, http.StatusConflict, "Aucune passkey n'est enregistrée pour "+rp.ID+". Enregistrez-en une avec un code émis sur le serveur : sudo argonis passkey add")
+		return
+	}
+	assertion, session, err := wa.BeginLogin(user)
+	if err != nil {
+		ceremonyFail(w, err)
+		return
+	}
+	id, err := s.auth.put(ceremony{kind: kindLogin, rpID: rp.ID, session: *session})
+	if err != nil {
+		ceremonyFail(w, err)
+		return
+	}
+	replyJSON(w, http.StatusOK, map[string]any{"id": id, "publicKey": assertion.Response})
+}
+
+// verifyAssertion vérifie la signature d'une connexion et retrouve la passkey utilisée.
+func (s *Server) verifyAssertion(r *http.Request, c ceremony, raw json.RawMessage) (*webauthn.Credential, *store.Passkey, error) {
+	wa, rp, keys, user, err := s.webauthnFor(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rp.ID != c.rpID {
+		return nil, nil, errors.New("domaine différent de celui de la demande")
+	}
+	cred, err := wa.ValidateLogin(user, c.session, parsed)
+	if err != nil {
+		return nil, nil, err
+	}
+	id := base64.RawURLEncoding.EncodeToString(cred.ID)
+	for i := range keys {
+		if keys[i].CredID == id {
+			return cred, &keys[i], nil
+		}
+	}
+	return nil, nil, errors.New("passkey inconnue")
+}
+
+// loginVerify termine la connexion : signature vérifiée, session ouverte.
+func (s *Server) loginVerify(w http.ResponseWriter, r *http.Request) {
+	if s.tooMany(w, r) {
+		return
+	}
+	var in struct {
+		ID         string          `json:"id"`
+		Credential json.RawMessage `json:"credential"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	c, ok := s.auth.take(in.ID, kindLogin)
+	if !ok {
+		jsonError(w, http.StatusBadRequest, "Demande expirée : recommencez.")
+		return
+	}
+	cred, key, err := s.verifyAssertion(r, c, in.Credential)
+	var rpe rpError
+	switch {
+	case errors.As(err, &rpe):
+		ceremonyFail(w, err)
+		return
+	case err != nil:
+		s.auth.fail(clientIP(r))
+		slog.Warn("connexion par passkey refusée", "depuis", clientIP(r), "erreur", err)
+		jsonError(w, http.StatusUnauthorized, "Connexion refusée.")
+		return
+	}
+	if cred.Authenticator.CloneWarning {
+		slog.Warn("passkey : compteur de signatures en recul, la clé a peut-être été copiée", "id", key.ID, "nom", key.Name)
+	}
+	blob, _ := json.Marshal(cred)
+	if err := s.Store.TouchPasskey(r.Context(), key.ID, blob); err != nil {
+		slog.Warn("passkey : dernière connexion non notée", "erreur", err)
+	}
+	if err := s.startSession(w, r, store.SessionPasskey, key.ID); err != nil {
+		ceremonyFail(w, err)
+		return
+	}
+	replyJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// ---- Page de connexion et liste des passkeys ----
+
+type loginData struct {
+	Tab      string
+	Version  string
+	HasKeys  bool   // une passkey vaut pour l'adresse de cette page
+	AnyKeys  bool   // une passkey existe, pour cette adresse ou une autre
+	Password bool   // la connexion par mot de passe est permise
+	Domain   string // domaine des passkeys
+	Problem  string // adresse inutilisable pour les passkeys
+}
+
+const pageLogin = "connexion"
+
+func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
+	if sessionFrom(r.Context()) != nil {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	d := loginData{Tab: pageLogin, Version: s.Version, Password: s.passwordAllowed(r.Context()), AnyKeys: s.hasPasskeys(r.Context())}
+	_, rp, keys, _, err := s.webauthnFor(r)
+	var rpe rpError
+	switch {
+	case errors.As(err, &rpe):
+		d.Problem = rpe.msg
+	case err != nil:
+		s.fail(w, err)
+		return
+	}
+	d.Domain, d.HasKeys = rp.ID, len(keys) > 0
+	w.Header().Set("Cache-Control", "no-store")
+	s.render(w, pageLogin, "layout", d)
+}
+
+// passkeysData : la liste des passkeys, dans les réglages.
+type passkeysData struct {
+	Passkeys []store.Passkey
+	Current  string // la passkey de cette session
+	ByKey    bool   // session ouverte par passkey : ajout sans code, révocation permise
+	Session  bool   // une session est ouverte (bouton de déconnexion)
+	Password bool   // un mot de passe est défini
+	Fallback bool   // et il reste accepté malgré les passkeys
+	Domain   string
+	Problem  string
+	Error    string
+	Now      time.Time
+}
+
+func (s *Server) passkeysData(r *http.Request) (passkeysData, error) {
+	d := passkeysData{ByKey: byPasskey(r), Password: s.Password != "", Fallback: s.PasswordFallback, Now: time.Now()}
+	if ws := sessionFrom(r.Context()); ws != nil {
+		d.Session, d.Current = true, ws.PasskeyID
+	}
+	var err error
+	if d.Passkeys, err = s.Store.Passkeys(r.Context()); err != nil {
+		return d, err
+	}
+	rp, err := s.relyingPartyOf(r)
+	var rpe rpError
+	if errors.As(err, &rpe) {
+		d.Problem = rpe.msg
+	}
+	d.Domain = rp.ID
+	return d, nil
+}
+
+func (s *Server) passkeysFragment(w http.ResponseWriter, r *http.Request) {
+	d, err := s.passkeysData(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "partials", "passkeys", d)
+}
+
+// revokePasskey révoque une passkey et ferme ses sessions. Réservé aux sessions ouvertes par
+// passkey : un mot de passe de secours ne doit pas pouvoir retirer les passkeys.
+func (s *Server) revokePasskey(w http.ResponseWriter, r *http.Request) {
+	d, err := s.passkeysData(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if !d.ByKey {
+		d.Error = "Révoquer une passkey demande une session ouverte par passkey (ou, sur le serveur : sudo argonis passkey revoke <id>)."
+		s.render(w, "partials", "passkeys", d)
+		return
+	}
+	id := r.PathValue("id")
+	switch err := s.Store.DeletePasskey(r.Context(), id); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		s.fail(w, err)
+		return
+	default:
+		slog.Info("passkey révoquée", "id", id, "depuis", clientIP(r))
+	}
+	s.forgetPasskeys()
+	if id == d.Current { // sa propre clé : la session vient d'être fermée
+		clearSession(w)
+		w.Header().Set("HX-Redirect", pathLogin)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	s.passkeysFragment(w, r)
+}

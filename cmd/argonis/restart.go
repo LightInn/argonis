@@ -58,9 +58,10 @@ const (
 )
 
 // settleWindow : durée pendant laquelle un service doit rester en marche, sans redémarrage,
-// pour être dit reparti. Un dashboard qui n'obtient pas la base abandonne au bout de dix
-// secondes sur les versions qui écrivaient à l'ouverture. Limite connue : un service qui
-// attendrait la base plus longtemps que cette fenêtre passerait pour reparti.
+// pour être dit reparti. Un dashboard qui écoute en attendant sa base (le collecteur la tient
+// pour une mise à niveau) est en marche : il répond, sa page d'attente se recharge seule, et il
+// ouvrira la base sans aide (runServe). Seul un dashboard qui s'arrête ou boucle (port pris,
+// panne, version antérieure qui sortait faute de base) fait arrêter le collecteur par settle.
 var settleWindow, settlePoll = 15 * time.Second, time.Second
 
 // restartUnits redémarre les services donnés, dans l'ordre, puis vérifie qu'ils sont repartis.

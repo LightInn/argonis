@@ -98,7 +98,7 @@ func placeholder(addr string) bool { return strings.Contains(addr, "ADRESSE-DU-P
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
 	for _, page := range []string{"index", pageProjets, pageFailles, pageSettings, "target", "vuln", "bumps", pageLogin, pageVeille, pageIntrusions, pageHistorique, pageCorrectifs, pagePre, pageMissing, pageAttente} {
-		t, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"sober": s.sober}).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
+		t, err := parsePage(page, s.sober)
 		if err != nil {
 			return nil, err
 		}
@@ -111,6 +111,12 @@ func New(st *store.Store, password, version string) (*Server, error) {
 	}
 	s.pages["partials"] = t
 	return s, nil
+}
+
+// parsePage lit le gabarit d'une page, avec le layout et les partiels.
+func parsePage(page string, sober func() bool) (*template.Template, error) {
+	return template.New("").Funcs(funcs).Funcs(template.FuncMap{"sober": sober}).
+		ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 }
 
 // Handler renvoie le routeur complet.
@@ -129,7 +135,7 @@ func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Avant toute lecture de la base (session, passkeys) : /healthz répond tout de suite,
 		// même quand les connexions sont toutes prises par un calcul.
-		if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
+		if r.URL.Path == pathHealthz && r.Method == http.MethodGet {
 			s.healthz(w)
 			return
 		}
@@ -317,15 +323,18 @@ func (s *Server) pending(w http.ResponseWriter) {
 	h.Set("Retry-After", "3")
 	h.Set("Refresh", "3")
 	w.WriteHeader(http.StatusServiceUnavailable)
-	if err := s.pages[pageAttente].ExecuteTemplate(w, "layout", pageMeta{Tab: pageAttente, Version: s.Version}); err != nil {
+	if err := s.pages[pageAttente].ExecuteTemplate(w, "layout", waitData{Tab: pageAttente, Version: s.Version}); err != nil {
 		slog.Error("rendu", "page", pageAttente, "erreur", err)
 	}
 }
 
-// pageMeta : ce que le layout lit d'une page sans données.
-type pageMeta struct {
+// waitData : la page d'attente (calcul des constats, ou ouverture de la base : opening.go).
+type waitData struct {
 	Tab     string
 	Version string
+	Opening bool   // la base n'est pas encore ouverte
+	Cause   string // pourquoi le dernier essai d'ouverture a échoué
+	Retry   string // quand le prochain essai aura lieu
 }
 
 // ---- Statut des analyses ----
@@ -1061,7 +1070,8 @@ const (
 
 // Littéraux du paquet, nommés une fois.
 const (
-	pagePre     = "pre"     // gabarit du pré (vue d'ensemble illustrée)
-	pageAttente = "attente" // gabarit « calcul en cours » (ErrSnapshotPending)
-	paramPeriod = "period"  // paramètre d'URL de la période de l'historique
+	pagePre     = "pre"      // gabarit du pré (vue d'ensemble illustrée)
+	pageAttente = "attente"  // gabarit « calcul en cours » (ErrSnapshotPending)
+	pathHealthz = "/healthz" // sonde de vie, sans base ni session
+	paramPeriod = "period"   // paramètre d'URL de la période de l'historique
 )

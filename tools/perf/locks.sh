@@ -46,6 +46,66 @@ t0=$(now_ms)
 "$tmp/locks" seed "$db" "$secondaries" 2>/dev/null
 echo "base du banc : $(( $(now_ms) - t0 )) ms"
 
+# --- 0. serve écoute tout de suite, base tenue ou impossible à ouvrir
+# start_serve <base> : lance serve, attend /healthz, rend le délai ; $serve est son processus.
+start_serve() {
+	port=$(( 20000 + RANDOM % 20000 ))
+	local t0
+	t0=$(now_ms)
+	ARGONIS_DB=$1 ARGONIS_LISTEN=127.0.0.1:$port "$bin" serve >>"$tmp/serve0.log" 2>&1 &
+	serve=$!
+	pids+=("$serve")
+	until curl -s -o /dev/null "http://127.0.0.1:$port/healthz"; do
+		kill -0 "$serve" 2>/dev/null || { cat "$tmp/serve0.log"; fail "serve s'est arrêté"; exit 1; }
+		sleep 0.01
+	done
+	listen=$(( $(now_ms) - t0 ))
+}
+# wait_page <secondes> : attend que / réponde 200, rend le délai en ms dans $waited.
+wait_page() {
+	local t0 code
+	t0=$(now_ms)
+	while :; do
+		code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/")
+		[ "$code" = 200 ] && break
+		[ $(( $(now_ms) - t0 )) -gt $(( $1 * 1000 )) ] && break
+		sleep 0.1
+	done
+	waited=$(( $(now_ms) - t0 ))
+	[ "$code" = 200 ]
+}
+
+"$tmp/locks" hold "$db" 8 >"$tmp/hold.out" 2>&1 &
+holder=$!
+pids+=("$holder")
+until grep -q tenu "$tmp/hold.out"; do sleep 0.05; done
+start_serve "$db"
+echo "serve : en écoute en $listen ms, verrou tenu par une mise à niveau"
+[ "$listen" -le 2000 ] || fail "serve a mis $listen ms à écouter, base tenue (au plus 2000)"
+state=$(curl -s -D - -o /dev/null "http://127.0.0.1:$port/healthz" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-argonis-state"{print $2}')
+[ "$state" = ouverture ] || fail "/healthz, base tenue : état « $state » (ouverture attendu)"
+body=$(curl -s -w '\n%{http_code}' "http://127.0.0.1:$port/failles")
+case "$body" in *"Ouverture de la base"*503) echo "serve : page d'attente servie pendant l'ouverture" ;; *) fail "/failles, base tenue : pas de page d'attente" ;; esac
+wait "$holder"
+wait_page 15 || fail "/ ne répond pas 15 s après la fin de la mise à niveau"
+echo "serve : / → 200, $waited ms après la fin de la mise à niveau"
+kill "$serve"
+wait "$serve" 2>/dev/null || true
+
+absent=$tmp/absent/argonis.db
+start_serve "$absent"
+sleep 3
+kill -0 "$serve" 2>/dev/null || fail "serve est sorti faute de base (boucle de redémarrages)"
+cause=$(curl -s -D - -o /dev/null "http://127.0.0.1:$port/healthz" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-argonis-cause"{print $2}')
+echo "serve : base impossible à ouvrir, toujours en marche ; cause affichée : $cause"
+[ -n "$cause" ] || fail "/healthz, ouverture en échec : pas de cause"
+curl -s "http://127.0.0.1:$port/" | grep -q "Dernier essai" || fail "/, ouverture en échec : cause absente de la page"
+mkdir "$tmp/absent"
+wait_page 40 || fail "/ ne répond pas 40 s après que la base est devenue possible"
+echo "serve : base ouverte au nouvel essai automatique, / → 200 $waited ms après"
+kill "$serve"
+wait "$serve" 2>/dev/null || true
+
 osv_port=$(( 20000 + RANDOM % 20000 ))
 "$tmp/locks" osv "127.0.0.1:$osv_port" "$secondaries" &
 pids+=("$!")
@@ -82,6 +142,8 @@ for page in / /failles /projets /historique /parametres; do
 	# 503 : la page « calcul en cours », honnête, si le premier calcul dépasse l'attente d'une page.
 	[ "$code" = 200 ] || [ "$code" = 503 ] || fail "$page a répondu $code"
 done
+wait_page 30 || fail "/ ne répond pas 30 s après le démarrage, pendant le rapprochement"
+echo "serve : / → 200 $waited ms après ces visites"
 "$tmp/locks" wait "$db" done >"$tmp/scan1" 2>&1 &
 waiter=$!
 worst=0 worst_page=- visits=0

@@ -316,7 +316,7 @@ func (s *Server) passwordOK(r *http.Request) (ok, tried bool) {
 // publicPath : ce qui répond sans session. Les adresses de connexion et d'enregistrement
 // vérifient elles-mêmes ce qu'elles autorisent.
 func publicPath(p string) bool {
-	return p == "/healthz" || p == "/favicon.ico" || strings.HasPrefix(p, "/static/") ||
+	return p == pathHealthz || p == "/favicon.ico" || strings.HasPrefix(p, "/static/") ||
 		p == pathLogin || strings.HasPrefix(p, pathLogin+"/") || p == "/passkeys/options" || p == "/passkeys/verifier"
 }
 

@@ -1,8 +1,14 @@
-{{define "title"}}Calcul en cours{{end}}
+{{define "title"}}{{if .Opening}}Ouverture de la base{{else}}Calcul en cours{{end}}{{end}}
 {{define "content"}}
 <header class="hero short">
   <p class="hero-meta"><span>Argonis</span><span aria-hidden="true">·</span><span>Démarrage</span></p>
+{{if .Opening}}
+  <h1>Ouverture de la base</h1>
+  <p class="hero-sub">Le dashboard est démarré et attend sa base, qu'une mise à niveau du collecteur peut tenir quelques instants. La page se recharge d'elle-même.</p>
+{{else}}
   <h1>Calcul des constats en cours</h1>
   <p class="hero-sub">Le dashboard vient de démarrer : il croise l'inventaire des machines et les fiches de failles. La page se recharge d'elle-même dans quelques secondes.</p>
+{{end}}
 </header>
+{{if .Cause}}<p class="notice bad" role="status">Dernier essai : {{.Cause}}. Nouvel essai automatique {{.Retry}}.</p>{{end}}
 {{end}}

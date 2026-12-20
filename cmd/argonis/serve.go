@@ -9,7 +9,10 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"runtime/debug"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/LightInn/argonis/internal/config"
@@ -51,15 +54,59 @@ func (l listener) serve(ctx context.Context, trusted []netip.Prefix) error {
 
 func runServe(ctx context.Context) (err error) {
 	tuneRuntime(512<<20, 2)
-	cfg, st, err := openStore(ctx)
+	cfg, err := config.FromEnv()
 	if err != nil {
 		return err
 	}
+	// Le dashboard écoute avant d'ouvrir la base : le collecteur peut la tenir (mise à niveau),
+	// et un port fermé se lit « injoignable » dans le navigateur. En attendant, /healthz
+	// répond et toute page est une page d'attente (web.Opening).
+	opening, err := web.NewOpening(version)
+	if err != nil {
+		return err
+	}
+	g := &gate{}
+	g.set(opening)
+	run := &servers{ctx: ctx, trusted: cfg.TrustedProxies, errc: make(chan error, 4)}
+	run.start(listener{
+		srv: &http.Server{
+			Addr:              cfg.Listen,
+			Handler:           g,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       120 * time.Second,
+		},
+		msg:   "dashboard démarré",
+		attrs: []any{logAddr, "http://" + cfg.Listen, "version", version},
+	})
+	st, err := openWhileServing(ctx, cfg.DBPath, opening, run.errc)
+	if errors.Is(err, context.Canceled) {
+		return run.stop(ctx, nil) // arrêt demandé pendant l'ouverture
+	}
+	if err != nil {
+		return run.stop(ctx, err)
+	}
 	defer func() { err = errors.Join(err, st.Close()) }()
+	slog.Info("base ouverte", "base", cfg.DBPath)
+	srv, links, err := dashboardFor(ctx, cfg, st)
+	if err != nil {
+		return run.stop(ctx, err)
+	}
+	g.set(srv.Handler())
+	for _, l := range links {
+		run.start(l)
+	}
+	return run.wait(ctx)
+}
+
+// dashboardFor prépare le dashboard et les écoutes qui ont besoin de la base (API des
+// appareils, réception des secondaires), une fois celle-ci ouverte.
+func dashboardFor(ctx context.Context, cfg config.Config, st *store.Store) (*web.Server, []listener, error) {
 	warmReadCache(ctx, st)
 	srv, err := web.New(st, cfg.Password, version)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	// Sur une adresse réseau sans mot de passe, le dashboard est fermé à qui n'a pas de
 	// session : seule la page de connexion répond, et la première passkey s'enregistre avec
@@ -76,22 +123,109 @@ func runServe(ctx context.Context) (err error) {
 	srv.Fallback = cfg
 	srv.NoSelfUpdate = !cfg.SelfUpdate
 	links, err := linkListeners(cfg, st, srv)
-	if err != nil {
+	return srv, links, err
+}
+
+// gate : le gestionnaire du dashboard, remplacé quand la base est ouverte.
+type gate struct{ h atomic.Pointer[http.Handler] }
+
+func (g *gate) set(h http.Handler) { g.h.Store(&h) }
+
+func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) { (*g.h.Load()).ServeHTTP(w, r) }
+
+// openRetryMax : le plus long délai entre deux essais d'ouverture de la base.
+var openRetryFirst, openRetryMax = time.Second, 30 * time.Second
+
+// openWhileServing ouvre la base, en réessayant sans fin : un échec (base tenue au-delà du
+// délai d'attente, droits, dossier absent) est affiché par la page d'attente et journalisé,
+// et le processus reste en marche au lieu de boucler en redémarrages. S'arrête sur l'arrêt
+// demandé (erreur du contexte) ou la panne d'une écoute.
+func openWhileServing(ctx context.Context, path string, opening *web.Opening, errc <-chan error) (*store.Store, error) {
+	type opened struct {
+		st  *store.Store
+		err error
+	}
+	delay := openRetryFirst
+	for {
+		res := make(chan opened, 1)
+		go func() {
+			st, err := store.Open(ctx, path)
+			res <- opened{st, err}
+		}()
+		var err error
+		select {
+		case o := <-res:
+			if o.err == nil {
+				return o.st, nil
+			}
+			err = o.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case err := <-errc:
+			return nil, err
+		}
+		slog.Warn("ouverture de la base", "erreur", err, "nouvel essai dans", delay)
+		opening.Failed(openCause(err), time.Now().Add(delay))
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case err := <-errc:
+			return nil, err
+		}
+		delay = min(2*delay, openRetryMax)
+	}
+}
+
+// openCause : la cause d'un échec d'ouverture, dite sans chemin ni détail interne (la page
+// d'attente est publique ; le journal a l'erreur complète).
+func openCause(err error) string {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "locked") || strings.Contains(msg, "busy"):
+		return "la base est tenue par une autre écriture (mise à niveau du collecteur ?)"
+	case os.IsPermission(err) || strings.Contains(msg, "permission denied") || strings.Contains(msg, "readonly"):
+		return "accès à la base refusé (droits du fichier ou du dossier)"
+	case os.IsNotExist(err) || strings.Contains(msg, "no such file") || strings.Contains(msg, "unable to open"):
+		return "base introuvable ou impossible à créer (dossier absent ?)"
+	}
+	return "erreur à l'ouverture de la base (journalctl -u argonis-web)"
+}
+
+// servers : les écoutes en cours ; la panne de l'une les arrête toutes.
+type servers struct {
+	ctx     context.Context //nolint:containedctx // le contexte du processus, pour les écoutes lancées en cours de route
+	trusted []netip.Prefix  // proxys de confiance (netlimit)
+	ls      []listener
+	errc    chan error
+}
+
+func (s *servers) start(l listener) {
+	s.ls = append(s.ls, l)
+	go func() { s.errc <- l.serve(s.ctx, s.trusted) }()
+}
+
+// wait sert jusqu'à l'arrêt demandé ou la panne d'une écoute.
+func (s *servers) wait(ctx context.Context) error {
+	var err error
+	select {
+	case <-ctx.Done():
+	case err = <-s.errc:
+	}
+	return s.stop(ctx, err)
+}
+
+// stop arrête toutes les écoutes (5 s au plus) ; err est la cause de l'arrêt (nil : demandé).
+func (s *servers) stop(ctx context.Context, err error) error {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	for _, l := range s.ls {
+		_ = l.srv.Shutdown(sctx)
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
-	dashboard := listener{
-		srv: &http.Server{
-			Addr:              cfg.Listen,
-			Handler:           srv.Handler(),
-			ReadHeaderTimeout: 10 * time.Second,
-			ReadTimeout:       30 * time.Second,
-			WriteTimeout:      60 * time.Second,
-			IdleTimeout:       120 * time.Second,
-		},
-		msg:   "dashboard démarré",
-		attrs: []any{logAddr, "http://" + cfg.Listen, "version", version},
-	}
-	return serveAll(ctx, append([]listener{dashboard}, links...), cfg.TrustedProxies)
+	return nil
 }
 
 // warmReadCache : le dashboard ne fait que lire presque tout le temps. L'instantané des
@@ -149,29 +283,6 @@ func linkListeners(cfg config.Config, st *store.Store, srv *web.Server) ([]liste
 		})
 	}
 	return out, nil
-}
-
-// serveAll lance les serveurs jusqu'à l'arrêt demandé ou à la panne de l'un d'eux, puis
-// les arrête tous (5 s au plus).
-func serveAll(ctx context.Context, ls []listener, trusted []netip.Prefix) error {
-	errc := make(chan error, len(ls))
-	for _, l := range ls {
-		go func() { errc <- l.serve(ctx, trusted) }()
-	}
-	var err error
-	select {
-	case <-ctx.Done():
-	case err = <-errc:
-	}
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	for _, l := range ls {
-		_ = l.srv.Shutdown(sctx)
-	}
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
 }
 
 func apiURL(cfg config.Config) string {

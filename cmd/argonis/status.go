@@ -174,7 +174,12 @@ func statusWeb(ctx context.Context, listen string, now time.Time, hc *http.Clien
 	l.state, l.ok = "en marche", true
 	l.version = resp.Header.Get("X-Argonis-Version")
 	l.detail = fmt.Sprintf("/healthz en %d ms", time.Since(t0).Milliseconds())
-	if at := store.ParseTime(resp.Header.Get("X-Argonis-Snapshot")); !at.IsZero() {
+	if resp.Header.Get("X-Argonis-State") == "ouverture" {
+		l.base = "base en cours d'ouverture"
+		if c := resp.Header.Get("X-Argonis-Cause"); c != "" {
+			l.base += " : " + c
+		}
+	} else if at := store.ParseTime(resp.Header.Get("X-Argonis-Snapshot")); !at.IsZero() {
 		l.base = "constats calculés il y a " + ago(now.Sub(at))
 	} else {
 		l.base = "premier calcul des constats en cours"

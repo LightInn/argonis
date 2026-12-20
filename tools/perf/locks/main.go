@@ -12,6 +12,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +59,11 @@ func main() {
 		err = withStore(ctx, os.Args[2], func(st *store.Store) error { return st.RequestScan(ctx, arg3()) })
 	case "wait":
 		err = withStore(ctx, os.Args[2], func(st *store.Store) error { return wait(ctx, st, arg3()) })
+	case "hold": // hold base secondes : une mise à niveau à faire, et le verrou d'écriture tenu
+		var secs int
+		if secs, err = strconv.Atoi(arg3()); err == nil {
+			err = hold(ctx, os.Args[2], time.Duration(secs)*time.Second)
+		}
 	case "ingest":
 		err = withStore(ctx, os.Args[2], func(st *store.Store) error { return ingestAll(ctx, st) })
 	default:
@@ -159,6 +165,32 @@ func seed(ctx context.Context, path string, secondaries int) error {
 		}
 		return st.FinishScan(ctx, id, "ok", "")
 	})
+}
+
+// hold retire l'index vulns_sheet (Open le recrée : une écriture de mise à niveau à faire),
+// puis tient le verrou d'écriture d de plus, comme un collecteur qui migre une grosse base.
+// « tenu » s'affiche quand le verrou est pris.
+func hold(ctx context.Context, path string, d time.Duration) error {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, `DROP INDEX IF EXISTS vulns_sheet`); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return err
+	}
+	fmt.Println("tenu")
+	time.Sleep(d)
+	_, err = conn.ExecContext(ctx, `COMMIT`)
+	return err
 }
 
 // joinAll enregistre les secondaires du parc.

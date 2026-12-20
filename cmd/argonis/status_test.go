@@ -72,6 +72,21 @@ func TestStatus(t *testing.T) {
 	}
 }
 
+// Dashboard qui écoute en attendant sa base : en marche, et la ligne le dit.
+func TestStatusWhileOpening(t *testing.T) {
+	o, err := web.NewOpening("9.9.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Failed("la base est tenue par une autre écriture", time.Now().Add(time.Second))
+	ts := httptest.NewServer(o)
+	defer ts.Close()
+	l := statusWeb(context.Background(), ts.Listener.Addr().String(), time.Now(), &http.Client{Timeout: time.Second})
+	if !l.ok || l.version != "9.9.9" || l.base != "base en cours d'ouverture : la base est tenue par une autre écriture" {
+		t.Fatalf("%+v", l)
+	}
+}
+
 func TestLocalAddr(t *testing.T) {
 	for in, want := range map[string]string{":8484": "127.0.0.1:8484", "0.0.0.0:8484": "127.0.0.1:8484", "[::]:8484": "[::1]:8484", "10.0.0.2:80": "10.0.0.2:80"} {
 		if got := localAddr(in); got != want {

@@ -86,3 +86,34 @@ func TestRestartSaysWhichServiceDoesNotHold(t *testing.T) {
 		t.Errorf("erreur attendue avec le journal à lire : %v", err)
 	}
 }
+
+// Un dashboard qui écoute en attendant la base reste sous le même processus : il est en marche,
+// et le collecteur, qui fait sa mise à niveau, n'est pas arrêté pour lui.
+func TestRestartLeavesCollectorAloneWhileDashboardWaits(t *testing.T) {
+	oldCtl, oldWin, oldPoll := systemctl, settleWindow, settlePoll
+	defer func() { systemctl, settleWindow, settlePoll = oldCtl, oldWin, oldPoll }()
+	settleWindow, settlePoll = 3*time.Millisecond, time.Millisecond
+	var calls []string
+	systemctl = func(_ context.Context, args ...string) (string, error) {
+		if args[0] == "show" {
+			return "MainPID=42\nNRestarts=0\nActiveState=active", nil
+		}
+		calls = append(calls, args[0]+" "+args[len(args)-1])
+		return "", nil
+	}
+	dir := t.TempDir()
+	for _, u := range []string{collectorUnit, webUnit} {
+		if err := os.WriteFile(filepath.Join(dir, u), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldDir := unitDir
+	unitDir = dir
+	defer func() { unitDir = oldDir }()
+	if err := restartUnits(context.Background(), []string{collectorUnit, webUnit}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(calls, ", "), "restart "+collectorUnit+", restart "+webUnit; got != want {
+		t.Errorf("appels : %s\nattendu : %s", got, want)
+	}
+}

@@ -38,6 +38,9 @@ type Config struct {
 	IncusSocket   string        // ARGONIS_INCUS_SOCKET
 	IncusProject  string        // ARGONIS_INCUS_PROJECT (défaut : tous les projets Incus)
 	Kubernetes    bool          // ARGONIS_KUBERNETES : inventaire d'un cluster (auto : détecté dans un pod)
+	Proxmox       string        // ARGONIS_PROXMOX : conteneurs LXC du nœud Proxmox VE (auto : /etc/pve et jeton présents, true, false)
+	ProxmoxURL    string        // ARGONIS_PROXMOX_URL (défaut : https://127.0.0.1:8006)
+	ProxmoxToken  string        // ARGONIS_PROXMOX_TOKEN ou _FILE : jeton d'API « utilisateur@royaume!nom=secret » (PVEAuditor)
 	ClusterName   string        // ARGONIS_CLUSTER_NAME : nom du cluster Kubernetes (défaut : son premier nœud serveur)
 	K3s           string        // ARGONIS_K3S : pods du nœud Kubernetes de cette machine : k3s, RKE2, k0s, MicroK8s, kubeadm (auto, true, false)
 	KubeIgnoreNS  string        // ARGONIS_KUBE_IGNORE_NAMESPACES : espaces de noms laissés de côté (liste)
@@ -252,6 +255,10 @@ func parseRuntimes(c *Config) error {
 	// dépend de la distribution).
 	c.K3s = env("ARGONIS_K3S", "auto")
 	c.ClusterName = strings.TrimSpace(os.Getenv("ARGONIS_CLUSTER_NAME"))
+	c.Proxmox, c.ProxmoxURL = env("ARGONIS_PROXMOX", "auto"), env("ARGONIS_PROXMOX_URL", "https://127.0.0.1:8006")
+	if err := oneOf("ARGONIS_PROXMOX", c.Proxmox, "auto", "true", "false"); err != nil {
+		return err
+	}
 	if err := oneOf("ARGONIS_K3S", c.K3s, "auto", "true", "false"); err != nil {
 		return err
 	}
@@ -266,6 +273,9 @@ func parseSecrets(c *Config) error {
 		return err
 	}
 	if c.NVDKey, err = secret("ARGONIS_NVD_KEY"); err != nil {
+		return err
+	}
+	if c.ProxmoxToken, err = secret("ARGONIS_PROXMOX_TOKEN"); err != nil {
 		return err
 	}
 	if c.Password, err = secret("ARGONIS_PASSWORD"); err != nil {

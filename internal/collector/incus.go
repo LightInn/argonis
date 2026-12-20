@@ -200,7 +200,7 @@ func (s *IncusSource) leavePods(ctx context.Context, in incus.Instance) (leave b
 	if s.Now != nil {
 		now = s.Now()
 	}
-	if _, ok := liveSecondary(ctx, s.Nodes, name, now); ok {
+	if liveSecondary(ctx, s.Nodes, name, now) {
 		return true, ""
 	}
 	return false, fmt.Sprintf("Incus %s : un secondaire Argonis y est installé (machine « %s ») mais n'a rien envoyé récemment : ses pods sont lus par le principal en attendant", in.Name, name)

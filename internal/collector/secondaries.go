@@ -18,22 +18,22 @@ func silentAfter(n store.Node) time.Duration {
 	return max(3*n.Interval, 3*time.Hour)
 }
 
-// liveSecondary rend le secondaire « name » s'il est appairé, non révoqué, et a envoyé un
+// liveSecondary dit si le secondaire « name » est appairé, non révoqué, et a envoyé un
 // inventaire récemment. Sans liste (nodes nil), aucun n'est tenu pour vivant.
-func liveSecondary(ctx context.Context, nodes NodeLister, name string, now time.Time) (store.Node, bool) {
+func liveSecondary(ctx context.Context, nodes NodeLister, name string, now time.Time) bool {
 	if nodes == nil || name == "" {
-		return store.Node{}, false
+		return false
 	}
 	list, err := nodes(ctx)
 	if err != nil {
-		return store.Node{}, false
+		return false
 	}
 	for _, n := range list {
 		if n.Name == name && n.Role == store.RoleSecondary && !n.Revoked {
-			return n, !n.LastSeen.IsZero() && now.Sub(n.LastSeen) < silentAfter(n)
+			return !n.LastSeen.IsZero() && now.Sub(n.LastSeen) < silentAfter(n)
 		}
 	}
-	return store.Node{}, false
+	return false
 }
 
 // envValue lit la dernière valeur de k dans des fichiers d'environnement (les suivants l'emportent).

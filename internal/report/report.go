@@ -55,9 +55,11 @@ const (
 	ManagerArgoCD    = "argocd"         // Application Argo CD
 	ManagerKubectl   = "kubectl"        // manifeste appliqué à la main
 	ManagerIncus     = "incus"          // instance Incus (machine)
+	ManagerProxmox   = "proxmox"        // conteneur LXC de Proxmox VE (machine)
 	RuntimeDocker    = "docker"
 	RuntimeKube      = "kubernetes"
 	RuntimeIncusHost = "incus"
+	RuntimeProxmox   = "proxmox" // Instance : le numéro (vmid) du conteneur
 )
 
 // Deploy décrit le déploiement d'une cible. Tous les champs sont facultatifs.

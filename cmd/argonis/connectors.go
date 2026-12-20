@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/config"
@@ -16,6 +17,7 @@ import (
 	"github.com/LightInn/argonis/internal/docker"
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/kube"
+	"github.com/LightInn/argonis/internal/proxmox"
 )
 
 func newInventorier(cfg config.Config) (collector.Inventorier, func(), error) {
@@ -109,15 +111,45 @@ func coolifyClient(cfg config.Config) collector.CoolifyAPI {
 	return coolify.NewClient(cfg.CoolifyURL, cfg.CoolifyToken)
 }
 
-// machineSources renvoie les sources de machines supplémentaires (hôte Incus).
+// machineSources renvoie les sources de machines supplémentaires (hôte Incus, nœud Proxmox).
 func machineSources(cfg config.Config, nodes collector.NodeLister) []collector.MachineSource {
-	if !cfg.Incus || cfg.Kubernetes {
+	if cfg.Kubernetes {
 		return nil
 	}
-	ic, err := incus.New(cfg.IncusSocket, cfg.IncusProject)
+	var out []collector.MachineSource
+	if cfg.Incus {
+		if ic, err := incus.New(cfg.IncusSocket, cfg.IncusProject); err != nil {
+			slog.Warn("Incus ignoré", "erreur", err)
+		} else {
+			out = append(out, &collector.IncusSource{API: ic, Nodes: nodes})
+		}
+	}
+	if src := proxmoxSource(cfg, nodes); src != nil {
+		out = append(out, src)
+	}
+	return out
+}
+
+// proxmoxSource ouvre le nœud Proxmox VE local : ARGONIS_PROXMOX=auto le prend quand
+// /etc/pve est là et qu'un jeton est donné, true l'exige (sinon un avertissement), false l'ignore.
+func proxmoxSource(cfg config.Config, nodes collector.NodeLister) collector.MachineSource {
+	if cfg.Proxmox == "false" {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(cfg.HostRoot, proxmox.ConfigDir)); err != nil {
+		if cfg.Proxmox == "true" {
+			slog.Warn("ARGONIS_PROXMOX=true : ce n'est pas un nœud Proxmox VE (" + proxmox.ConfigDir + " absent)")
+		}
+		return nil
+	}
+	if cfg.ProxmoxToken == "" {
+		slog.Info("nœud Proxmox VE : donnez un jeton d'API en lecture seule (réglage connectors.proxmox_token ou ARGONIS_PROXMOX_TOKEN) pour inventorier ses conteneurs LXC")
+		return nil
+	}
+	pc, err := proxmox.Open(cfg.HostRoot, cfg.ProxmoxURL, cfg.ProxmoxToken, proxmox.LocalNode())
 	if err != nil {
-		slog.Warn("Incus ignoré", "erreur", err)
+		slog.Warn("Proxmox ignoré", "erreur", err)
 		return nil
 	}
-	return []collector.MachineSource{&collector.IncusSource{API: ic, Nodes: nodes}}
+	return &collector.ProxmoxSource{API: pc, Root: cfg.HostRoot, Nodes: nodes}
 }

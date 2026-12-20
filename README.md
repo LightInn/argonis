@@ -253,6 +253,9 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_INCUS` | `auto` | inventaire des instances Incus (`auto` : socket détecté) |
 | `ARGONIS_INCUS_SOCKET` | `/var/lib/incus/unix.socket` | socket de l'API Incus |
 | `ARGONIS_INCUS_PROJECT` | vide | projet Incus à inventorier ; vide : tous |
+| `ARGONIS_PROXMOX` | `auto` | conteneurs LXC d'un nœud Proxmox VE (`auto` : `/etc/pve` présent et jeton donné) |
+| `ARGONIS_PROXMOX_URL` | `https://127.0.0.1:8006` | API du nœud (certificat vérifié par `/etc/pve/pve-root-ca.pem`) |
+| `ARGONIS_PROXMOX_TOKEN` / `ARGONIS_PROXMOX_TOKEN_FILE` | vide | jeton d'API Proxmox en lecture seule (`utilisateur@royaume!nom=secret`) ; réglage `connectors.proxmox_token` |
 | `ARGONIS_HOST_ROOT` | `/` | racine du système à inventorier |
 | `ARGONIS_INTRUSION_INTERVAL` | `24h` | fréquence du contrôle d'intrusion (au moins `1h`) ; `off` pour le couper |
 | `ARGONIS_INTRUSION_HOUR` | `3` | heure creuse de lancement (0 à 23, heure du serveur) |
@@ -581,6 +584,7 @@ Argonis ne devine pas vos dépôts : on les lui donne, depuis **Paramètres → 
 | Réglage | Rôle |
 | --- | --- |
 | `connectors.github_token` | jeton GitHub **en lecture seule** (droits *Contents* et *Pull requests* en lecture, *Commit statuses* en lecture facultatif pour l'état du CI) : cloner, lister les PR. Secret : jamais affiché, ni dans le HTML, ni dans l'API, ni dans les journaux. |
+| `connectors.proxmox_token` | jeton d'API d'un nœud Proxmox VE (`utilisateur@royaume!nom=secret`, rôle *PVEAuditor*) : inventaire des conteneurs LXC. Secret, comme le jeton GitHub. |
 | `connectors.repos` | une ligne par dépôt : `nom=https://github.com/org/depot.git@branche` (ou un chemin local), ou `github:org/*` pour tous les dépôts non archivés d'une organisation. |
 | `connectors.repo_map` | rattachement dépôt → cible, quand le chemin ne suffit pas : `dépôt:préfixe=motif`, par exemple `fluxcd-calebasse:apps/overlays/prod/=*prod*` (le motif se lit sur l'identifiant, le nom ou le nœud de la cible). |
 | `connectors.pr_interval` | fréquence de lecture des PR (1 h par défaut, 5 min au plus court, `off`). |
@@ -661,3 +665,20 @@ Sur un hôte Incus, le collecteur détecte le socket (`/var/lib/incus/unix.socke
 - si l'instance porte un **cluster k3s** (`/etc/rancher/k3s/k3s.yaml` présent), les images exécutées par ses pods. Les pods sont regroupés par **projet** (`app.kubernetes.io/part-of`, Argo CD, Flux, Helm, sinon l'espace de noms) ; les espaces de noms système (`kube-system`…) vont dans « Plateforme Kubernetes ». Le collecteur joint l'API du cluster à l'adresse IP de la VM (port 6443) avec le certificat du kubeconfig.
 
 Une instance arrêtée ou supprimée disparaît de la liste au tour suivant (ses failles avec elle). Réglages : `ARGONIS_INCUS=auto|true|false`, `ARGONIS_INCUS_PROJECT` (vide : tous les projets ; un nom : ce projet seulement). Limites : sur le principal seulement ; les conteneurs **Docker** lancés *dans* une VM ne sont pas visibles par l'API Incus : installez un secondaire dans la VM (`argonis secondary --join …`) pour eux.
+
+## Nœud Proxmox VE (conteneurs LXC et VM)
+
+Installé en service systemd sur un nœud Proxmox VE, le collecteur lit la liste des invités **du nœud local** par l'API de Proxmox, en lecture seule. Créez un jeton dédié, sans séparation de privilèges ou avec le rôle *PVEAuditor* sur `/` :
+
+```sh
+pveum user add argonis@pve
+pveum acl modify / --users argonis@pve --roles PVEAuditor
+pveum user token add argonis@pve lecture --privsep 0
+```
+
+puis donnez-le au collecteur : réglage « Proxmox : jeton d'API » du dashboard (`connectors.proxmox_token`), ou `ARGONIS_PROXMOX_TOKEN=argonis@pve!lecture=<secret>` dans `/etc/argonis/collector.env`. Le certificat de l'API est vérifié avec l'autorité de la grappe (`/etc/pve/pve-root-ca.pem`).
+
+- Chaque **conteneur LXC démarré** devient une machine à part (`nœud.nom`, ou `nœud.ct101` sans nom) : les **paquets de son système** (bases dpkg, apk, rpm) sont lus depuis le nœud dans son système de fichiers (`/proc/<pid>/root`, sinon `/var/lib/lxc/<vmid>/rootfs`), sans rien exécuter dedans. La lecture est confinée à la racine du conteneur : un lien symbolique qui en sort n'est pas suivi. La mise à jour proposée se lance depuis le nœud (`pct exec <vmid> -- …`).
+- Une **VM démarrée** ne se lit pas de l'extérieur : le rapport dit d'y installer un secondaire (`argonis secondary join …`). L'avertissement se tait dès qu'un secondaire portant le nom de la VM envoie ses inventaires.
+
+Un invité arrêté ou supprimé disparaît au tour suivant. `ARGONIS_PROXMOX=false` coupe la source ; `true` signale un nœud introuvable. Non pris en charge : les conteneurs Docker lancés dans un LXC (installez-y un secondaire), les autres nœuds de la grappe (installez Argonis sur chacun), le stockage des invités et les VM arrêtées. Testé sur une API et des systèmes de fichiers factices, pas encore sur un vrai nœud.

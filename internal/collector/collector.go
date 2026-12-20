@@ -349,14 +349,8 @@ func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return warnings, err
 	}
-	for _, src := range c.Sources {
-		w, err := c.inventorySource(ctx, src)
-		warnings = append(warnings, w...)
-		if err != nil {
-			return warnings, err
-		}
-	}
-	return warnings, nil
+	w, err := c.inventorySources(ctx)
+	return append(warnings, w...), err
 }
 
 // refreshCoolify relit les ressources de Coolify ; Coolify injoignable n'est qu'un avertissement.
@@ -374,16 +368,30 @@ func (c *Collector) refreshCoolify(ctx context.Context) ([]string, error) {
 	return nil, c.Store.SaveCoolifyResources(ctx, toStoreResources(resources))
 }
 
-// inventorySource inventorie les machines d'une source (instances Incus…) et oublie celles
-// qu'elle ne liste plus. L'échec d'une machine n'arrête pas les autres.
-func (c *Collector) inventorySource(ctx context.Context, src MachineSource) ([]string, error) {
-	machines, warnings, err := src.Machines(ctx, c.NodeName(), c.Inventorier)
-	if err != nil {
-		warnings = append(warnings, err.Error())
-	} else if err := c.forgetUnlisted(ctx, machines); err != nil {
-		return warnings, err
+// inventorySources inventorie les machines de toutes les sources (instances Incus,
+// conteneurs Proxmox…) et oublie celles qu'aucune ne liste plus. Une source illisible
+// suspend l'oubli pour ce tour : ses machines ne disparaissent pas sur une panne. L'échec
+// d'une machine n'arrête pas les autres.
+func (c *Collector) inventorySources(ctx context.Context) ([]string, error) {
+	var warnings []string
+	var all []Machine
+	complete := true
+	for _, src := range c.Sources {
+		machines, w, err := src.Machines(ctx, c.NodeName(), c.Inventorier)
+		warnings = append(warnings, w...)
+		if err != nil {
+			warnings = append(warnings, err.Error())
+			complete = false
+			continue
+		}
+		all = append(all, machines...)
 	}
-	for _, m := range machines {
+	if complete && len(c.Sources) > 0 {
+		if err := c.forgetUnlisted(ctx, all); err != nil {
+			return warnings, err
+		}
+	}
+	for _, m := range all {
 		if ctx.Err() != nil {
 			return warnings, ctx.Err()
 		}

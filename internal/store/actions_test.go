@@ -344,3 +344,12 @@ CREATE TRIGGER wc_d AFTER DELETE ON history_open BEGIN INSERT INTO wc VALUES ('d
 		t.Fatalf("%d constats suivis, attendu 2", open)
 	}
 }
+
+// Un conteneur LXC de Proxmox se met à jour depuis le nœud, par son numéro.
+func TestUpgradeOnProxmox(t *testing.T) {
+	d := &report.Deploy{Runtime: report.RuntimeProxmox, Manager: report.ManagerProxmox, Instance: "101"}
+	step, cmd := upgradeOn(d, "pve1.web", "apt update && apt upgrade -y")
+	if cmd != "pct exec 101 -- sh -c 'apt update && apt upgrade -y'" || !strings.Contains(step, "Proxmox") {
+		t.Fatalf("%q / %q", step, cmd)
+	}
+}

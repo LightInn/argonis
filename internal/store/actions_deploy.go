@@ -75,6 +75,12 @@ func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
 		}
 		return "Instance Incus : la mettre à jour depuis l'hôte, sans s'y connecter.", cmd
 	}
+	if d != nil && d.Runtime == report.RuntimeProxmox {
+		if cmd != "" {
+			cmd = "pct exec " + d.Instance + " -- sh -c '" + cmd + "'"
+		}
+		return "Conteneur Proxmox : le mettre à jour depuis le nœud, sans s'y connecter.", cmd
+	}
 	if cmd != "" && !strings.HasPrefix(cmd, "apk") {
 		cmd = "sudo " + strings.ReplaceAll(cmd, "&& ", "&& sudo ")
 	}

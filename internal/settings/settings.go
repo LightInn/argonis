@@ -89,7 +89,7 @@ var Fields = []Field{
 	},
 	{
 		Key: "alerts.dashboard_url", Group: GroupAlerts, Label: "Adresse du dashboard", Kind: Text,
-		Help: "Base des liens mis dans les alertes (https://argonis.exemple.fr). Sans elle, le lien pointe vers osv.dev.",
+		Help: "Base des liens mis dans les alertes (https://argonis.exemple.fr). Sans elle, le lien pointe vers osv.dev. C'est aussi le domaine des passkeys : une passkey pour ce domaine coupe le mot de passe (ARGONIS_PASSWORD), et changer de domaine le rend valable jusqu'à une passkey pour le nouveau.",
 	},
 
 	{Key: keyCoolifyURL, Group: GroupConnectors, Label: "Coolify : adresse", Kind: Text, Help: "Vide : pas de Coolify."},

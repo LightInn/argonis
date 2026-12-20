@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -196,7 +197,12 @@ func (s *Server) keyState(ctx context.Context) keyState {
 		slog.Error("lecture des passkeys", "erreur", err)
 		return keyState{any: true, cut: true} // dans le doute, exiger une passkey
 	}
-	k := keyState{any: len(keys) > 0, rpIDs: map[string]bool{}, dash: s.dashboardHost(ctx)}
+	dash, err := s.dashboardHost(ctx)
+	if err != nil {
+		slog.Error("lecture de l'adresse du dashboard", "erreur", err)
+		return keyState{any: true, cut: true} // idem : sans domaine sûr, pas de mot de passe
+	}
+	k := keyState{any: len(keys) > 0, rpIDs: map[string]bool{}, dash: dash}
 	for _, p := range keys {
 		k.rpIDs[p.RPID] = true
 	}
@@ -461,22 +467,33 @@ func hostOnly(hostport string) string {
 }
 
 // dashboardHost : le domaine déclaré du dashboard (réglage « Adresse du dashboard » ou
-// ARGONIS_DASHBOARD_URL), sinon celui d'ARGONIS_PUBLIC_URL.
-func (s *Server) dashboardHost(ctx context.Context) string {
+// ARGONIS_DASHBOARD_URL), sinon celui d'ARGONIS_PUBLIC_URL. Une erreur de lecture des
+// réglages est rendue, jamais remplacée par l'environnement : ce domaine décide si le mot de
+// passe est coupé.
+func (s *Server) dashboardHost(ctx context.Context) (string, error) {
+	// settings.Parse lit un JSON illisible comme des réglages vides : ici, ce serait oublier
+	// le domaine et rouvrir le mot de passe.
+	if raw, err := s.Store.Meta(ctx, settings.MetaKey); err != nil {
+		return "", err
+	} else if raw != "" && !json.Valid([]byte(raw)) {
+		return "", errors.New("réglages enregistrés illisibles (meta.settings)")
+	}
+	cur, _, err := settings.Snapshot(ctx, s.Store, s.Fallback)
+	if err != nil {
+		return "", err
+	}
 	candidates := []string{s.Fallback.DashboardURL, s.Fallback.PublicURL}
-	if cur, _, err := settings.Snapshot(ctx, s.Store, s.Fallback); err == nil {
-		for _, f := range cur {
-			if f.Key == "alerts.dashboard_url" && f.Value != "" {
-				candidates[0] = f.Value
-			}
+	for _, f := range cur {
+		if f.Key == "alerts.dashboard_url" && f.Value != "" {
+			candidates[0] = f.Value
 		}
 	}
 	for _, c := range candidates {
 		if u, err := url.Parse(c); err == nil && u.Hostname() != "" && net.ParseIP(u.Hostname()) == nil {
-			return strings.ToLower(u.Hostname())
+			return strings.ToLower(u.Hostname()), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // relyingPartyOf choisit le domaine des passkeys pour cette requête : « localhost » quand le
@@ -487,7 +504,10 @@ func (s *Server) relyingPartyOf(r *http.Request) (relyingParty, error) {
 	if host == hostLocal {
 		return relyingParty{ID: host, Origins: []string{"http://" + r.Host, "https://" + r.Host}}, nil
 	}
-	declared := s.dashboardHost(r.Context())
+	declared, err := s.dashboardHost(r.Context())
+	if err != nil {
+		return relyingParty{}, err
+	}
 	switch {
 	case declared == "":
 		return relyingParty{}, rpError{"Les passkeys demandent une adresse stable en HTTPS : indiquez celle du dashboard (réglage « Adresse du dashboard », ARGONIS_DASHBOARD_URL ou ARGONIS_PUBLIC_URL), ou ouvrez-le par http://localhost (tunnel SSH)."}

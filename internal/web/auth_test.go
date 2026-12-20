@@ -20,6 +20,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 
+	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
@@ -633,5 +634,31 @@ func TestRateLimitIPv6Prefix(t *testing.T) {
 	}
 	if a.blocked("198.51.100.2") != 0 {
 		t.Fatal("IPv4 : une adresse voisine est bloquée")
+	}
+}
+
+// Le domaine des passkeys déclaré dans les réglages ne peut pas être perdu en silence : des
+// réglages illisibles gardent le mot de passe coupé au lieu de le rouvrir.
+func TestUnreadableSettingsKeepPasswordCut(t *testing.T) {
+	srv, st := authServer(t, "secret", false)
+	ctx := t.Context()
+	if _, err := settings.Apply(ctx, st, srv.Fallback, settings.Change{Set: map[string]string{"alerts.dashboard_url": "https://argonis.exemple.fr"}}); err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	c := newClient(t, h)
+	c.host = "argonis.exemple.fr"
+	code, _, _ := st.CreatePasskeyCode(ctx, time.Minute)
+	if s, out := c.enroll(newAuthenticator(t), code, "portable"); s != http.StatusOK {
+		t.Fatalf("enregistrement : %d %v", s, out)
+	}
+	if err := st.SetMeta(ctx, settings.MetaKey, "{illisible"); err != nil {
+		t.Fatal(err)
+	}
+	srv.forgetPasskeys()
+	o := newClient(t, h)
+	o.host = "192.0.2.1:8484"
+	if rec := o.do(http.MethodGet, "/failles", nil, basicHdr("secret")); rec.Code == http.StatusOK {
+		t.Fatal("mot de passe rouvert par des réglages illisibles")
 	}
 }

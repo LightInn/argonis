@@ -123,7 +123,8 @@
 </div>{{end}}
 
 {{/* familyrow : plusieurs failles du même paquet, à la même version, repliées en une ligne
-     (le noyau d'une machine). Les failles exploitées en vrai n'y sont jamais. */}}
+     (le noyau d'une machine, ou des dizaines de failles sans correctif d'un paquet). Les
+     failles exploitées en vrai n'y sont jamais. */}}
 {{define "familyrow"}}{{$g := .Group}}{{$f := $g.First}}
 <details class="frow frow-family family-{{$g.Family}} prio-{{$f.Level}}">
   <summary>
@@ -133,7 +134,7 @@
     <span class="f-fix">{{if $g.Fixable}}<span class="fix">{{$g.Fixable}} {{plural $g.Fixable "corrigée" "corrigées"}} en amont</span>{{else}}<span class="muted">pas de correctif</span>{{end}}</span>
   </summary>
   <div class="f-more">
-    {{if eq $g.Family "kernel"}}<p class="f-summary">Failles du noyau qui tourne, regroupées : un seul geste les traite, une mise à jour du noyau suivie d'un redémarrage, ou rien avant le prochain noyau de la distribution. Voir <a href="/correctifs">À faire</a>. Les failles du noyau exploitées en vrai restent des lignes à part.</p>{{end}}
+    {{if eq $g.Family "kernel"}}<p class="f-summary">Failles du noyau qui tourne, regroupées : un seul geste les traite, une mise à jour du noyau suivie d'un redémarrage, ou rien avant le prochain noyau de la distribution. Voir <a href="/correctifs">À faire</a>. Les failles du noyau exploitées en vrai restent des lignes à part.</p>{{else}}<p class="f-summary">Failles de ce paquet sans correctif publié, regroupées : rien à faire avant une version corrigée, sinon remplacer ou retirer le paquet. Les failles exploitées en vrai restent des lignes à part.</p>{{end}}
     <ul class="f-family">{{range $g.Members}}<li><a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
       <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} <b>{{score .Score}}</b>{{end}}</span>
       {{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{end}} <span class="summary">{{.Summary}}</span></li>{{end}}

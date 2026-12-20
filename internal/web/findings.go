@@ -24,7 +24,7 @@ type findingGroup struct {
 	New     bool            // au moins un constat est apparu depuis moins de 24 h
 	Tracked int             // constats suivis (statut autre qu'ouvert)
 
-	Family  string   // famille repliée : familyKernel ; "" pour une seule faille
+	Family  string   // famille repliée : familyKernel, familyPackage ; "" pour une seule faille
 	Rows    int      // famille : failles distinctes repliées
 	Fixable int      // famille : failles distinctes dont une version corrigée est publiée
 	Targets []string // famille : cibles touchées (noms affichés, sans doublon)
@@ -47,10 +47,15 @@ const (
 	// familyKernel : les failles du noyau d'une machine, hors failles exploitées en vrai, qui
 	// restent des lignes à part. Le geste qui les traite est sur la page À faire.
 	familyKernel = "kernel"
+	// familyPackage : les failles sans correctif publié d'un même paquet (paquet source pour
+	// les paquets système), à la même version : des dizaines d'avis sur une bibliothèque que
+	// la distribution ne corrige pas. Rien à faire avant une version corrigée.
+	familyPackage = "package"
 )
 
-// familyMin : failles distinctes à partir desquelles une famille se replie.
-var familyMin = map[string]int{familyKernel: 2}
+// familyMin : failles distinctes à partir desquelles une famille se replie. En dessous, les
+// failles d'un paquet se lisent une à une.
+var familyMin = map[string]int{familyKernel: 2, familyPackage: 10}
 
 // shownFamily : failles montrées au dépliage d'une famille ; au-delà, un lien vers la liste
 // filtrée sur le paquet.
@@ -63,6 +68,9 @@ func familyOf(x *store.Finding) string {
 	}
 	if store.IsKernelFinding(x) {
 		return familyKernel
+	}
+	if x.Fixed == "" {
+		return familyPackage
 	}
 	return ""
 }

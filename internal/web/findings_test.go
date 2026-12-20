@@ -144,3 +144,29 @@ func TestGroupRefsFoldsKernel(t *testing.T) {
 		t.Errorf("une faille seule : %+v", one.Groups)
 	}
 }
+
+// Des dizaines de failles sans correctif d'un même paquet se replient ; celles qui ont un
+// correctif, ou les exploitées en vrai, restent des lignes ; sous le seuil, rien ne se replie.
+func TestGroupRefsFoldsPackageFamily(t *testing.T) {
+	now := time.Now()
+	ctr := &store.FindingTarget{TargetID: "vps1/container:a", TargetName: "a", Kind: "container"}
+	img := &store.FindingPackage{Ecosystem: "Debian:12", Package: "imagemagick", Version: "8:6.9.11"}
+	fs := []store.Finding{
+		{FindingTarget: ctr, FindingVuln: &store.FindingVuln{VulnID: "FIXED"}, FindingPackage: img, Fixed: "8:6.9.12"},
+		{FindingTarget: ctr, FindingVuln: &store.FindingVuln{VulnID: "KEV", KEV: true}, FindingPackage: img},
+	}
+	for i := range familyMin[familyPackage] {
+		fs = append(fs, store.Finding{FindingTarget: ctr, FindingVuln: &store.FindingVuln{VulnID: "IM-" + string(rune('A'+i))}, FindingPackage: img})
+	}
+	refs := make([]*store.Finding, len(fs))
+	for i := range fs {
+		refs[i] = &fs[i]
+	}
+	p := groupRefs(refs, 0, 50, now)
+	if p.Total != len(fs) || p.Lines != 3 || p.Groups[2].Family != familyPackage || p.Groups[2].Rows != familyMin[familyPackage] || p.Groups[2].Fixable != 0 {
+		t.Fatalf("total %d, lignes %d : %+v", p.Total, p.Lines, p.Groups)
+	}
+	if below := groupRefs(refs[:len(refs)-1], 0, 50, now); below.Lines != len(refs)-1 {
+		t.Errorf("sous le seuil : %d lignes", below.Lines)
+	}
+}

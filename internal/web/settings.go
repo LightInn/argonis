@@ -15,8 +15,12 @@ import (
 	"github.com/LightInn/argonis/internal/update"
 )
 
-// sectionAccess : l'onglet de la connexion (passkeys).
-const sectionAccess = "acces"
+// sectionAccess : l'onglet de la connexion (passkeys) ; sectionMachines : celui des
+// machines et des appareils.
+const (
+	sectionAccess   = "acces"
+	sectionMachines = "cluster"
+)
 
 // section est un onglet de la page Paramètres.
 type section struct{ ID, Label, Help string }
@@ -26,7 +30,7 @@ const labelMachines = "Machines"
 
 var sections = []section{
 	{settings.GroupAlerts, "Alertes", "Où Argonis vous prévient, et à partir de quelle gravité."},
-	{"cluster", labelMachines, "Les serveurs surveillés et les appareils qui consultent Argonis."},
+	{sectionMachines, labelMachines, "Les serveurs surveillés et les appareils qui consultent Argonis."},
 	{sectionAccess, "Accès", "Qui ouvre le dashboard : passkeys et session."},
 	{settings.GroupConnectors, "Connecteurs", "Coolify, GitHub et les sources de failles."},
 	{settings.GroupScan, "Analyses", "À quelle fréquence Argonis inventorie et contrôle les machines."},
@@ -71,7 +75,7 @@ type settingsData struct {
 
 func sectionOf(id string) section {
 	if id == "machines" { // lien des alertes « machine muette » déjà envoyées
-		id = "cluster"
+		id = sectionMachines
 	}
 	for _, s := range sections {
 		if s.ID == id {
@@ -110,7 +114,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 		if seen, err = s.Store.SeenImages(ctx); err == nil {
 			d.Images = settings.ImageSuggestions(seen, d.value(keyOwnImages))
 		}
-	case "cluster":
+	case sectionMachines:
 		if d.Nodes, err = s.Store.Nodes(ctx); err == nil {
 			d.Devices, err = s.devicesData(r)
 		}

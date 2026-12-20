@@ -238,6 +238,10 @@ type projetsData struct {
 	Nodes    int           // machines
 	Targets  int           // cibles affichées (les réplicas d'une charge de travail comptent pour une)
 	Now      time.Time
+	// Machines : la vue de flotte, une ligne par machine, la plus pressante d'abord (à partir
+	// de deux machines ; nil sinon). Asking : celles qui demandent quelque chose.
+	Machines []store.Machine
+	Asking   int
 }
 
 // projectGroup : un groupe de la page Projets, avec ce qu'il y a à y faire.
@@ -280,6 +284,10 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		d.Names = append(d.Names, f.Name)
 	}
 	d.showPlacement()
+	if err := d.fleet(r.Context(), s.Store); err != nil {
+		s.fail(w, err)
+		return
+	}
 	nodes := map[string]bool{}
 	for _, t := range ov.Targets {
 		nodes[t.Node] = true
@@ -294,6 +302,21 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.renderCached(w, r, key, pageProjets, "layout", d)
+}
+
+// fleet : la vue de flotte, dès deux machines.
+func (d *projetsData) fleet(ctx context.Context, st *store.Store) error {
+	ms, err := st.Machines(ctx, d.Now)
+	if err != nil || len(ms) < 2 {
+		return err
+	}
+	d.Machines = ms
+	for i := range ms {
+		if ms[i].Needs() {
+			d.Asking++
+		}
+	}
+	return nil
 }
 
 // showPlacement : dès qu'un dossier existe, chaque groupe a son pli « Ranger dans un

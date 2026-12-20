@@ -29,6 +29,10 @@ func TestFolders(t *testing.T) {
 		strings.Count(body, "Ranger dans un dossier") != 1 || !strings.Contains(body, `<option>Perso / production</option>`) {
 		t.Fatal("sans dossier, rien ne doit changer à l'écran, sauf une entrée pour ranger")
 	}
+	// Deux machines : la vue de flotte, une ligne par machine, la plus pressante d'abord.
+	if strings.Count(body, `<li class="fleet-row`) != 2 || !strings.Contains(body, `href="/targets/vps2/host">vps2</a>`) {
+		t.Error("vue de flotte absente")
+	}
 	// Cette entrée range un groupe entier par son nom.
 	if code := postForm(t, h, "/projets/ranger", url.Values{"group": {"Perso / production"}, "folder": {"blog"}}, true); code != http.StatusNoContent {
 		t.Fatalf("ranger un groupe : %d", code)

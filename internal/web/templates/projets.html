@@ -6,6 +6,20 @@
   {{if .Overview.Targets}}<p class="hero-sub">{{with .Folders}}{{len .}} {{plural (len .) "dossier" "dossiers"}}, {{end}}{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}}, {{.Targets}} {{plural .Targets "cible" "cibles"}} sur {{.Nodes}} {{plural .Nodes "machine" "machines"}}.</p>{{end}}
 </header>
 
+{{with .Machines}}<section class="fleet" aria-labelledby="fleet-h">
+  <h2 id="fleet-h">Flotte <span class="muted small">{{if $.Asking}}{{$.Asking}} sur {{len .}} {{plural $.Asking "demande" "demandent"}} quelque chose{{else}}{{len .}} machines, rien à faire{{end}}</span></h2>
+  <ul class="fleet-rows">
+  {{range .}}<li class="fleet-row{{if lt .Rank 3}} urgent{{end}}">
+    <span class="fr-name"><a href="/targets/{{pathEsc .Name}}/host">{{.Name}}</a>
+      <span class="muted small">{{.Role}}{{if .Kube}} · nœud {{if .Clusters}}{{join .Clusters ", "}}{{else}}de cluster{{end}}{{end}}</span>
+      {{range .Folders}}{{if .}}<a class="tag" href="?dossier={{urlquery .}}">{{.}}</a>{{end}}{{end}}</span>
+    <span class="fr-seen small{{if .Silent}} err-text{{else}} muted{{end}}">{{if not .Known}}{{else if .LastSeen.IsZero}}jamais de nouvelle{{else if .Silent}}silencieuse, {{ago .LastSeen}}{{else}}{{ago .LastSeen}}{{end}}</span>
+    <span class="fr-gestes small">{{if .Gestes}}{{.Gestes}} {{plural .Gestes "geste" "gestes"}}{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
+    <span class="fr-intrusion small">{{if eq .Intrusion "watch"}}<a class="err-text" href="/intrusions#m-{{anchor .Name}}">intrusion : {{.Signals}} {{plural .Signals "signal" "signaux"}}</a>{{else if eq .Intrusion "unverified"}}<a href="/intrusions#m-{{anchor .Name}}">contrôle non vérifié</a>{{else if eq .Intrusion "pending"}}<a href="/intrusions#m-{{anchor .Name}}">référence à valider</a>{{else if eq .Intrusion "healthy"}}<span class="muted">vérifiée</span>{{end}}</span>
+  </li>{{end}}
+  </ul>
+</section>{{end}}
+
 {{if .Names}}<datalist id="dossiers">{{range .Names}}<option value="{{.}}">{{end}}</datalist>{{end}}
 {{if .Folders}}{{range .Folders}}
 <details class="pfolder{{if .Urgent}} urgent{{end}}" id="d-{{anchor .Name}}">

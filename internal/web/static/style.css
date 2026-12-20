@@ -675,6 +675,17 @@ table.bumps td.b-act { text-align: right; white-space: nowrap; }
 @media (max-width: 760px) { .pfolder > summary { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 16px; } .pfolder .pg-count { display: none; } .pf-filter { grid-column: 2; justify-self: end; }
   .pg-place > summary { padding: 10px 16px; } .pg-place form { padding: 0 16px 14px; } }
 
+/* ---- Vue de flotte (Projets) : une ligne par machine, la plus pressante d'abord. */
+.fleet-rows { list-style: none; margin: 0 0 28px; padding: 0; background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; overflow: hidden; }
+.fleet-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1fr); gap: 6px 20px; align-items: center; min-height: 52px; padding: 8px 22px; border-bottom: 1px solid var(--line); }
+.fleet-row:last-child { border-bottom: 0; }
+.fleet-row.urgent { box-shadow: inset 3px 0 0 var(--crit); }
+.fr-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.fr-name > a:first-child { font-weight: 500; }
+.fr-name .tag { color: var(--t2); }
+.fr-intrusion a:not(.err-text) { color: var(--t2); }
+@media (max-width: 760px) { .fleet-row { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; } .fr-seen { grid-column: 2; grid-row: 1; justify-self: end; } }
+
 /* ---- Liste des failles : une ligne lisible d'un regard (quoi, où, gravité, correctif),
    le reste au dépliage. Une faille répétée sur plusieurs cibles tient en une ligne. */
 .flist { background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; overflow: hidden; }

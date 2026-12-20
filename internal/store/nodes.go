@@ -161,8 +161,15 @@ func (s *Store) TouchNode(ctx context.Context, name, role, version string, inter
 	if role == RoleSecondary {
 		// Un secondaire n'existe que par son enregistrement (JoinNode) : un envoi encore en
 		// cours pendant sa suppression ou sa révocation ne doit pas le faire revenir.
-		_, err := s.db.ExecContext(ctx, `UPDATE nodes SET last_seen=?, last_error=?, version=?, interval_s=?
+		res, err := s.db.ExecContext(ctx, `UPDATE nodes SET last_seen=?, last_error=?, version=?, interval_s=?
 			WHERE name=? AND role=? AND revoked=0`, now(), errMsg, version, int64(interval/time.Second), name, RoleSecondary)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			// Supprimé ou révoqué pendant l'envoi : les cibles qu'il vient d'écrire partent aussi.
+			_, err = s.db.ExecContext(ctx, `DELETE FROM targets WHERE node=?`, name)
+		}
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO nodes(name, role, registered_at, last_seen, last_error, version, interval_s)

@@ -152,10 +152,17 @@ func TestTouchNodeDoesNotResurrectASecondary(t *testing.T) {
 	st := openTest(t)
 	joinedNode(t, st, "nexus")
 	must(t, st.RemoveNode(ctx, "nexus"))
+	// l'envoi en cours écrit ses cibles, puis se signale
+	must(t, st.SyncTargets(ctx, "nexus", []Target{{ID: "nexus/host", Kind: KindHost, Name: "nexus", Source: "host:nexus"}}, ""))
 	must(t, st.TouchNode(ctx, "nexus", RoleSecondary, "v1", time.Hour, ""))
 	nodes, err := st.Nodes(ctx)
 	must(t, err)
 	if len(nodes) != 0 {
 		t.Fatalf("la machine supprimée est revenue : %+v", nodes)
+	}
+	var left int
+	must(t, st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM targets WHERE node='nexus'`).Scan(&left))
+	if left != 0 {
+		t.Errorf("%d cible(s) orpheline(s) d'une machine supprimée", left)
 	}
 }

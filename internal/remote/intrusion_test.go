@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LightInn/argonis/internal/intrusion/intrusiontest"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -159,5 +160,48 @@ func TestAPIIntrusionClassification(t *testing.T) {
 	pend, _ := e.st.PendingBaseline(ctx, "infra.vm1")
 	if n["pending_digest"] != store.PendingDigest(pend) {
 		t.Fatal("l'empreinte doit couvrir la liste entière")
+	}
+}
+
+// Le parc : état de chaque machine, résumé, éléments partagés, et validation de plusieurs
+// références d'un coup (toutes ou aucune).
+func TestAPIIntrusionFleet(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	for _, n := range []string{"web-1", "web-2"} {
+		if err := intrusiontest.Pass(ctx, e.st, n, intrusiontest.FreshDebian("debian", 1, "203.0.113.10"), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tok := e.session()
+	_, out := e.call("GET", "/api/v1/intrusion", tok, nil)
+	fleet := out["fleet"].(map[string]any)
+	if fleet["pending"] != float64(2) || fleet["healthy"] != float64(0) || fleet["summary"] != "2 machines à valider" {
+		t.Fatalf("fleet = %v", fleet)
+	}
+	nodes := out["nodes"].([]any)
+	if nodes[0].(map[string]any)["state"] != "pending" {
+		t.Fatalf("state = %v", nodes[0])
+	}
+	shared := out["shared_pending"].([]any)
+	first := shared[0].(map[string]any)
+	if len(shared) != 21 || first["key"] != "user:root" || len(first["nodes"].([]any)) != 2 {
+		t.Fatalf("shared_pending = %d %v", len(shared), first)
+	}
+	var req []map[string]string
+	for _, n := range nodes {
+		n := n.(map[string]any)
+		req = append(req, map[string]string{"node": n["node"].(string), "digest": n["pending_digest"].(string)})
+	}
+	bad := []map[string]string{req[0], {"node": "web-2", "digest": "périmée"}}
+	if code, out := e.call("POST", "/api/v1/intrusion/validate", tok, map[string]any{"nodes": bad}); code != 409 || out["code"] != "stale" {
+		t.Fatalf("liste changée : %d %v", code, out)
+	}
+	if code, out := e.call("POST", "/api/v1/intrusion/validate", tok, map[string]any{"nodes": req}); code != 200 || len(out["nodes"].([]any)) != 2 {
+		t.Fatalf("validation du parc : %d %v", code, out)
+	}
+	_, out = e.call("GET", "/api/v1/intrusion", tok, nil)
+	if f := out["fleet"].(map[string]any); f["healthy"] != float64(2) || f["summary"] != "2 machines saines" || out["shared_pending"] != nil {
+		t.Fatalf("après validation : %v", out)
 	}
 }

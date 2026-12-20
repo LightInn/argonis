@@ -3,12 +3,38 @@
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Intrusions</span></p>
   <h1>{{if .Active}}<em>{{.Active}}</em> {{plural .Active "signal" "signaux"}} à regarder{{else if .Pending}}Référence à valider sur {{.Pending}} {{plural .Pending "machine" "machines"}}{{else if not .Machines}}Aucun contrôle pour l'instant{{else if .Unverified}}<em>{{.Unverified}}</em> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}{{else}}Rien d'anormal sur {{len .Machines}} {{plural (len .Machines) "machine" "machines"}}{{end}}</h1>
-  <p class="hero-sub">{{if .Machines}}{{if not .LastAt.IsZero}}Dernier contrôle {{ago .LastAt}}. {{end}}{{if and .Active .Pending}}Référence à valider sur <b>{{.Pending}}</b> {{plural .Pending "machine" "machines"}}. {{end}}{{if and (or .Active .Pending) .Unverified}}<b>{{.Unverified}}</b> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}. {{end}}Comptes, clés SSH, tâches planifiées, démarrage, ports et connexions, comparés chaque jour à la référence que vous avez validée.{{else}}Le premier passage démarre peu après l'activation du collecteur.{{end}}</p>
+  <p class="hero-sub">{{if .Machines}}{{if .Summary}}<b>{{.Summary}}</b>. {{end}}{{if not .LastAt.IsZero}}Dernier contrôle {{ago .LastAt}}. {{end}}{{if not .Summary}}{{if and .Active .Pending}}Référence à valider sur <b>{{.Pending}}</b> {{plural .Pending "machine" "machines"}}. {{end}}{{if and (or .Active .Pending) .Unverified}}<b>{{.Unverified}}</b> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}. {{end}}{{end}}Comptes, clés SSH, tâches planifiées, démarrage, ports et connexions, comparés chaque jour à la référence que vous avez validée.{{else}}Le premier passage démarre peu après l'activation du collecteur.{{end}}</p>
   <div class="hero-actions"><button type="button" class="btn secondary" hx-post="/intrusions/check" hx-swap="none">Contrôler maintenant</button>
     <a class="btn ghost" href="/intrusions{{if not .Closed}}?closed=1{{end}}">{{if .Closed}}masquer les signaux clos{{else}}afficher les signaux clos{{end}}</a></div>
 </header>
 
-{{range .Machines}}
+{{range .Machines}}{{if .Active}}{{template "intrusion-machine" .}}{{end}}{{end}}
+
+{{with .Fleet}}
+<section class="machine">
+<div class="machine-head"><h2>Références à valider sur {{len .Nodes}} machines</h2></div>
+<p class="small">{{.Expected}} éléments attendus, repliés sous chaque machine ; {{.Review}} à regarder, en {{.Lines}} {{plural .Lines "ligne" "lignes"}} : ce que plusieurs machines ont à l'identique (même élément, même contenu) se relit une fois.</p>
+{{if .Shared}}<h3>Communs à plusieurs machines</h3>
+<table><thead><tr><th>Élément</th><th>Pourquoi le regarder</th><th>Machines</th></tr></thead><tbody>
+{{range .Shared}}<tr><td>{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}</td><td class="small">{{.Nodes}}</td></tr>{{end}}
+</tbody></table>{{end}}
+{{range .Own}}<h3>Propre à {{.Node}}</h3>
+<table><thead><tr><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
+{{range .Rows}}<tr><td>{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}</td></tr>{{end}}
+</tbody></table>{{end}}
+<form hx-post="/intrusions/validate" hx-swap="none" class="inline gap-top">{{range .Nodes}}<input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}">{{end}}<button type="submit" class="btn">Valider les références des {{len .Nodes}} machines</button></form>
+<p class="small muted">Valider dit que tout cela est normal sur chacune ; ensuite, chaque ajout, modification ou retrait est signalé. Si une liste a changé depuis l'affichage, rien n'est validé et la page se relit.</p>
+</section>
+{{end}}
+
+{{range .Machines}}{{if not .Active}}{{template "intrusion-machine" .}}{{end}}{{end}}
+
+<details class="small card gap-top"><summary>Comment fonctionne ce contrôle, et ce qu'il ne voit pas</summary>
+<p class="muted">Au moins une fois par 24 h, à l'heure creuse, chaque machine est relue : une machine et un fichier à la fois, à priorité minimale, sans parcourir les disques. Le premier passage dresse la référence ; pour l'alléger, ce qui est démontrablement d'origine (fichier d'un paquet de la distribution non modifié, compte système sans shell ni mot de passe) est replié, le reste est à regarder. Les connexions SSH sont lues dans le journal d'authentification ou, à défaut, dans le journal de systemd.</p>
+<p class="muted">Il lit des fichiers : un attaquant devenu root peut les falsifier. Il ne vérifie pas l'intégrité des programmes ni les processus en cours, et ne regarde pas dans les conteneurs ni les pods. Un contrôle qui n'a pas pu lire ses fichiers est « impossible » et la machine n'est jamais déclarée saine ; un contrôle « indisponible ici » (la machine n'a rien à lire, par exemple aucun journal) est dit, sans plus. Dans le doute, un élément de la référence est à regarder.</p></details>
+{{end}}
+
+{{define "intrusion-machine"}}
 <section class="machine">
 <div class="machine-head"><h2>{{.Node}}</h2>{{if .Active}}<span class="chip-s t-crit">{{.Active}} {{plural .Active "signal" "signaux"}}</span>{{end}}{{if .Unverified}}<span class="chip-s t-moy">non vérifiée</span><span class="small muted">{{.Why}}</span>{{else if .Clean}}<span class="chip-s t-basse">rien d'anormal</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">référence à valider</span>{{end}}</div>
 <p class="small muted">{{if .LastRun}}Contrôlée {{ago .LastRun.FinishedAt}}{{if .LastRun.Incomplete}}, passage incomplet{{end}}.{{if .Stale}} C'est trop ancien pour la dire saine.{{end}}{{else}}Jamais contrôlée.{{end}}
@@ -17,6 +43,12 @@
 {{range .Impossibles}}<p class="err-text small">Contrôle des {{.Label}} impossible : {{.Reason}}</p>{{end}}{{end}}
 
 {{if and .Baseline (not .Validated)}}
+{{if .InFleet}}<p class="small">Référence à valider avec les autres machines, plus haut : {{len .Expected}} {{plural (len .Expected) "élément attendu" "éléments attendus"}}, {{len .Review}} à regarder.</p>
+{{if .Expected}}<details class="small"><summary>{{len .Expected}} {{plural (len .Expected) "élément d'origine" "éléments d'origine"}}, repliés</summary>
+<div class="scroll"><table><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>
+{{range .Expected}}<tr><td>{{.Title}}</td><td class="muted">{{.Reason}}</td></tr>{{end}}
+</tbody></table></div></details>{{end}}
+{{else}}
 <h3>Référence : {{len .Expected}} {{plural (len .Expected) "élément attendu" "éléments attendus"}}, {{len .Review}} à regarder{{if lt (len .ReviewRows) (len .Review)}} en {{len .ReviewRows}} {{plural (len .ReviewRows) "ligne" "lignes"}}{{end}}</h3>
 {{if .Review}}
 <p class="small">Relisez {{plural (len .ReviewRows) "cette ligne" "ces lignes"}} : chacune dit pourquoi la regarder. Le reste est d'origine, replié plus bas.</p>
@@ -30,6 +62,7 @@
 </tbody></table></div></details>{{end}}
 <form hx-post="/intrusions/validate" hx-swap="none" class="inline gap-top"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}"><button type="submit" class="btn">Valider les {{len .Entries}} éléments</button></form>
 <p class="small muted">Valider dit que tout cela est normal ; ensuite, chaque ajout, modification ou retrait est signalé. D'ici là, seules les règles absolues (un second compte root…) signalent.</p>
+{{end}}
 {{end}}
 
 {{if .Signals}}
@@ -59,9 +92,4 @@
 {{range .Unavailables}}<p class="muted">Indisponible : <code>{{.Check}}</code> — {{.Reason}}</p>{{end}}
 </details>{{end}}
 </section>
-{{end}}
-
-<details class="small card gap-top"><summary>Comment fonctionne ce contrôle, et ce qu'il ne voit pas</summary>
-<p class="muted">Au moins une fois par 24 h, à l'heure creuse, chaque machine est relue : une machine et un fichier à la fois, à priorité minimale, sans parcourir les disques. Le premier passage dresse la référence ; pour l'alléger, ce qui est démontrablement d'origine (fichier d'un paquet de la distribution non modifié, compte système sans shell ni mot de passe) est replié, le reste est à regarder. Les connexions SSH sont lues dans le journal d'authentification ou, à défaut, dans le journal de systemd.</p>
-<p class="muted">Il lit des fichiers : un attaquant devenu root peut les falsifier. Il ne vérifie pas l'intégrité des programmes ni les processus en cours, et ne regarde pas dans les conteneurs ni les pods. Un contrôle qui n'a pas pu lire ses fichiers est « impossible » et la machine n'est jamais déclarée saine ; un contrôle « indisponible ici » (la machine n'a rien à lire, par exemple aucun journal) est dit, sans plus. Dans le doute, un élément de la référence est à regarder.</p></details>
 {{end}}

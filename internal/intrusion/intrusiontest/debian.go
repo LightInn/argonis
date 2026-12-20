@@ -178,6 +178,17 @@ const (
 // depuis admin.
 func FreshDebian(user string, seed byte, admin string) *Machine {
 	key := PubKey(seed, user+"@poste")
+	return NewMachine(FreshDebianFiles(user, seed), "Accepted publickey for "+user+" from "+admin+" port 50122 ssh2: ED25519 "+KeyFingerprint(key))
+}
+
+// NewMachine sert files et, comme journal du serveur SSH, les lignes journal.
+func NewMachine(files map[string]string, journal ...string) *Machine {
+	return &Machine{MemReader: intrusion.NewMemReader(files), JournalLines: journal}
+}
+
+// FreshDebianFiles : les fichiers de FreshDebian, à modifier avant NewMachine.
+func FreshDebianFiles(user string, seed byte) map[string]string {
+	key := PubKey(seed, user+"@poste")
 	files := map[string]string{
 		"/etc/passwd": passwd + user + ":x:1000:1000:" + user + ",,,:/home/" + user + ":/bin/bash\n",
 		"/etc/shadow": shadow(user),
@@ -218,10 +229,7 @@ func FreshDebian(user string, seed byte, admin string) *Machine {
 	for _, path := range generated {
 		files[path] = "# écrit par pam-auth-update\n"
 	}
-	return &Machine{
-		MemReader:    intrusion.NewMemReader(files),
-		JournalLines: []string{"Accepted publickey for " + user + " from " + admin + " port 50122 ssh2: ED25519 " + KeyFingerprint(key)},
-	}
+	return files
 }
 
 func shadow(user string) string {

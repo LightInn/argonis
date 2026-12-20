@@ -39,3 +39,12 @@ func Pass(ctx context.Context, st *store.Store, node string, r intrusion.Reader,
 		Unreadable: res.Unreadable, Unavailable: res.Unavailable, Skipped: res.Skipped, Files: files, Bytes: bytes, CPUms: 40,
 	})
 }
+
+// Validate valide la référence en attente de node telle qu'elle est.
+func Validate(ctx context.Context, st *store.Store, node string, at time.Time) error {
+	pend, err := st.PendingBaseline(ctx, node)
+	if err != nil {
+		return err
+	}
+	return st.ValidateIntrusionBaseline(ctx, node, store.PendingDigest(pend), at)
+}

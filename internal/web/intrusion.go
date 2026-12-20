@@ -52,6 +52,7 @@ type intrusionMachine struct {
 	Stale        bool   // dernier passage plus vieux que 36 h
 	Unverified   bool   // jamais contrôlée, passage raté, incomplet, impossible ou trop ancien
 	Why          string // si non vérifiée : pourquoi, en une ligne
+	InFleet      bool   // sa référence se relit avec le parc, plus haut
 }
 
 type intrusionData struct {
@@ -63,6 +64,29 @@ type intrusionData struct {
 	// machines non vérifiées ; sinon, rien d'anormal.
 	Active, Pending, Unverified int
 	LastAt                      time.Time // passage le plus récent, toutes machines
+	// Résumé du parc (« 3 machines saines, 1 à regarder… »), à partir de deux machines.
+	Summary string
+	// Plusieurs références à valider : relues ensemble, chaque élément partagé une fois.
+	Fleet *fleetReview
+}
+
+// fleetReview : les références en attente de plusieurs machines, relues d'un coup. Ce que
+// plusieurs machines partagent à l'identique (même clé, même empreinte) se relit une fois ;
+// ce qui est propre à une machine est listé sous son nom. Un seul bouton les valide toutes.
+type fleetReview struct {
+	Nodes    []fleetNode
+	Shared   []reviewRow
+	Own      []fleetOwn
+	Review   int // éléments à regarder, toutes machines
+	Lines    int // lignes à relire
+	Expected int // éléments attendus, toutes machines
+}
+
+type fleetNode struct{ Node, Digest string }
+
+type fleetOwn struct {
+	Node string
+	Rows []reviewRow
 }
 
 var statusLabels = map[string]string{"open": "ouvert", "in_progress": "en cours", "accepted": "risque accepté", "false_positive": "faux positif"}
@@ -91,6 +115,8 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := intrusionData{Tab: pageIntrusions, Version: s.Version, Closed: closed}
+	var fleet store.Fleet
+	now := time.Now()
 	for _, n := range nodes {
 		m, err := s.intrusionMachine(ctx, n, sigs)
 		if err != nil {
@@ -98,6 +124,7 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.Machines = append(d.Machines, m)
+		fleet.Add(n.State(m.Active, now))
 		d.Active += m.Active
 		if m.Baseline && !m.Validated {
 			d.Pending++
@@ -109,7 +136,45 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 			d.LastAt = m.LastRun.FinishedAt
 		}
 	}
+	if len(d.Machines) > 1 {
+		d.Summary = fleet.Summary()
+	}
+	d.Fleet = newFleetReview(d.Machines)
 	s.render(w, pageIntrusions, "layout", d)
+}
+
+// newFleetReview rassemble les références en attente, à partir de deux machines (nil sinon).
+func newFleetReview(machines []intrusionMachine) *fleetReview {
+	byNode := map[string][]store.BaselineEntry{}
+	f := &fleetReview{}
+	for _, m := range machines {
+		if m.Baseline && !m.Validated && len(m.Entries) > 0 {
+			byNode[m.Node] = m.Entries
+			f.Nodes = append(f.Nodes, fleetNode{m.Node, m.Digest})
+			f.Review += len(m.Review)
+			f.Expected += len(m.Expected)
+		}
+	}
+	if len(f.Nodes) < 2 {
+		return nil
+	}
+	for i := range machines {
+		if _, ok := byNode[machines[i].Node]; ok {
+			machines[i].InFleet = true
+		}
+	}
+	shared, own := store.SharePending(byNode)
+	f.Shared = groupRows(len(shared), func(i int) (store.BaselineEntry, string) {
+		return shared[i].BaselineEntry, strings.Join(shared[i].Nodes, ", ")
+	})
+	f.Lines = len(f.Shared)
+	for _, n := range f.Nodes {
+		if rows := groupReview(own[n.Node]); len(rows) > 0 {
+			f.Own = append(f.Own, fleetOwn{n.Node, rows})
+			f.Lines += len(rows)
+		}
+	}
+	return f
 }
 
 // intrusionMachine décrit une machine : ce que sa référence contient tant qu'elle n'est pas
@@ -149,8 +214,8 @@ func (m *intrusionMachine) lastRun(r *store.IntrusionRun) {
 	m.Cost = fmt.Sprintf("%d fichiers, %s lus, %d ms de CPU, en %s", r.Files, humanBytes(r.Bytes), r.CPUms,
 		r.FinishedAt.Sub(r.StartedAt).Round(time.Second))
 	m.Impossibles, m.Unavailables = reasons(r.Unreadable), reasons(r.Unavailable)
-	m.Stale = time.Since(r.FinishedAt) > 36*time.Hour
-	m.Unverified = m.Stale || !r.OK || r.Incomplete || len(r.Unreadable) > 0
+	m.Stale = time.Since(r.FinishedAt) > store.StaleAfter
+	m.Unverified = !m.Verified(time.Now())
 	m.Why = unverifiedWhy(m, r)
 }
 
@@ -208,21 +273,31 @@ func (s *Server) requestIntrusionCheck(w http.ResponseWriter, r *http.Request) {
 	refreshed(w)
 }
 
+// validateIntrusion valide une ou plusieurs références (la relecture du parc envoie chaque
+// machine avec l'empreinte de sa liste). Si une liste a changé depuis l'affichage, rien n'est
+// validé : la page se relit.
 func (s *Server) validateIntrusion(w http.ResponseWriter, r *http.Request) {
 	if !hxOnly(w, r) {
 		return
 	}
-	node := strings.TrimSpace(r.FormValue("node"))
-	if node == "" {
-		http.Error(w, "machine manquante", http.StatusBadRequest)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "formulaire illisible", http.StatusBadRequest)
 		return
 	}
-	digest := strings.TrimSpace(r.FormValue("digest"))
-	if digest == "" {
-		http.Error(w, "empreinte de la liste manquante", http.StatusBadRequest)
+	nodes, digests := r.PostForm["node"], r.PostForm["digest"]
+	if len(nodes) == 0 || len(nodes) != len(digests) || len(nodes) > 500 {
+		http.Error(w, "machine ou empreinte de la liste manquante", http.StatusBadRequest)
 		return
 	}
-	if err := s.Store.ValidateIntrusionBaseline(r.Context(), node, digest, time.Now()); errors.Is(err, store.ErrStale) {
+	pairs := make([]store.NodeDigest, len(nodes))
+	for i := range nodes {
+		pairs[i] = store.NodeDigest{Node: strings.TrimSpace(nodes[i]), Digest: strings.TrimSpace(digests[i])}
+		if pairs[i].Node == "" || pairs[i].Digest == "" {
+			http.Error(w, "machine ou empreinte de la liste manquante", http.StatusBadRequest)
+			return
+		}
+	}
+	if err := s.Store.ValidateIntrusionBaselines(r.Context(), pairs, time.Now()); errors.Is(err, store.ErrStale) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	} else if err != nil {
@@ -263,22 +338,31 @@ type reviewRow struct {
 	Title  string
 	Reason string
 	Count  int
+	Nodes  string // machines qui partagent ces éléments, dans la relecture du parc
 }
 
 // groupReview regroupe les éléments consécutifs de même contrôle et même raison ; le titre
 // garde le début commun des titres et énumère le reste.
 func groupReview(entries []store.BaselineEntry) []reviewRow {
+	return groupRows(len(entries), func(i int) (store.BaselineEntry, string) { return entries[i], "" })
+}
+
+// groupRows regroupe les n éléments que donne at (l'élément et les machines qui le
+// partagent) : consécutifs, de même contrôle, même raison et mêmes machines.
+func groupRows(n int, at func(int) (store.BaselineEntry, string)) []reviewRow {
 	var rows []reviewRow
-	for i := 0; i < len(entries); {
+	for i := 0; i < n; {
+		first, nodes := at(i)
+		titles := []string{first.Title}
 		j := i + 1
-		for j < len(entries) && entries[j].Check == entries[i].Check && entries[j].Reason == entries[i].Reason {
-			j++
-		}
-		titles := make([]string, 0, j-i)
-		for _, e := range entries[i:j] {
+		for ; j < n; j++ {
+			e, en := at(j)
+			if e.Check != first.Check || e.Reason != first.Reason || en != nodes {
+				break
+			}
 			titles = append(titles, e.Title)
 		}
-		rows = append(rows, reviewRow{Title: joinTitles(titles), Reason: entries[i].Reason, Count: j - i})
+		rows = append(rows, reviewRow{Title: joinTitles(titles), Reason: first.Reason, Count: j - i, Nodes: nodes})
 		i = j
 	}
 	return rows

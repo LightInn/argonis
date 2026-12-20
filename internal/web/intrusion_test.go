@@ -313,3 +313,67 @@ func TestIntrusionsFreshServerOnboarding(t *testing.T) {
 		t.Fatalf("après validation, machine saine attendue")
 	}
 }
+
+// Plusieurs serveurs semblables : un résumé du parc en tête, ce qu'ils ont à l'identique se
+// relit une fois, ce qui est propre à l'un est listé sous son nom, et un seul bouton valide
+// toutes les références.
+func TestIntrusionsFleetReview(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	now := time.Now()
+	fresh := func() *intrusiontest.Machine { return intrusiontest.FreshDebian("debian", 1, "203.0.113.10") }
+	for _, n := range []string{"web-1", "web-2"} {
+		if err := intrusiontest.Pass(ctx, st, n, fresh(), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	web3 := intrusiontest.FreshDebianFiles("debian", 1)
+	web3["/home/debian/.ssh/authorized_keys"] += intrusiontest.PubKey(9, "deploy@ci") + "\n"
+	if err := intrusiontest.Pass(ctx, st, "web-3", intrusiontest.NewMachine(web3), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := intrusiontest.Pass(ctx, st, "db-1", fresh(), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := intrusiontest.Validate(ctx, st, "db-1", now); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	for _, want := range []string{
+		"<b>1 machine saine, 3 à valider</b>",
+		"Références à valider sur 3 machines",
+		"Compte root</td><td class=\"small\">root : shell /bin/bash, mot de passe verrouillé</td><td class=\"small\">web-1, web-2, web-3</td>",
+		"Connexion SSH de debian depuis 203.0.113.10</td><td class=\"small\">connexion réussie vue dans le journal : vérifiez que c&#39;était vous</td><td class=\"small\">web-1, web-2</td>",
+		"Propre à web-3", intrusiontest.KeyFingerprint(intrusiontest.PubKey(9, "deploy@ci")),
+		"Valider les références des 3 machines",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page sans %q", want)
+		}
+	}
+	if strings.Contains(body, "Propre à web-1") || strings.Count(body, "Compte root</td>") != 1 {
+		t.Error("un élément partagé ne se relit qu'une fois")
+	}
+	if n := strings.Count(body, `hx-post="/intrusions/validate"`); n != 1 {
+		t.Fatalf("%d boutons de validation, un seul attendu", n)
+	}
+	form := url.Values{}
+	for _, n := range []string{"web-1", "web-2", "web-3"} {
+		pend, _ := st.PendingBaseline(ctx, n)
+		form.Add("node", n)
+		form.Add("digest", store.PendingDigest(pend))
+	}
+	stale := url.Values{"node": form["node"], "digest": append(append([]string{}, form["digest"][:2]...), "périmée")}
+	if w := post(t, h, "/intrusions/validate", stale, true); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "web-3") {
+		t.Fatalf("liste changée : %d %s", w.Code, w.Body)
+	}
+	if nodes, _ := st.IntrusionNodes(ctx); nodes[1].Validated {
+		t.Fatal("rien ne doit être validé quand une liste a changé")
+	}
+	if w := post(t, h, "/intrusions/validate", form, true); w.Code >= 300 {
+		t.Fatalf("validation : %d %s", w.Code, w.Body)
+	}
+	if _, body, _ = get(t, h, "GET", "/intrusions", nil); !strings.Contains(body, "Rien d'anormal sur 4 machines") || !strings.Contains(body, "<b>4 machines saines</b>") {
+		t.Fatal("après validation, le parc doit être sain")
+	}
+}

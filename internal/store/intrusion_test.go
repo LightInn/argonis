@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -423,5 +424,87 @@ func TestMigrateIntrusionClassification(t *testing.T) {
 	n := st.mustNodes(t)
 	if n[0].LastRun == nil || len(n[0].LastRun.Unavailable) != 0 {
 		t.Fatalf("%+v", n[0].LastRun)
+	}
+}
+
+// Ce que plusieurs machines ont à l'identique (même contrôle, même clé, même empreinte) se
+// relit une fois ; une même clé au contenu différent reste propre à chaque machine, et les
+// éléments attendus n'entrent pas dans la relecture.
+func TestSharePending(t *testing.T) {
+	e := func(key, fp string, expected bool) BaselineEntry {
+		return BaselineEntry{Check: "comptes", Key: key, Title: key, Fingerprint: fp, Expected: expected}
+	}
+	shared, own := SharePending(map[string][]BaselineEntry{
+		"web-2": {e("user:root", "r", false), e("user:debian", "d", false), e("group:audio", "a", false), e("user:daemon", "x", true)},
+		"web-1": {e("group:audio", "a", false), e("user:root", "r", false), e("user:debian", "d2", false), e("user:daemon", "x", true)},
+		"db-1":  {e("user:root", "r", false), e("user:pg", "p", false)},
+	})
+	if len(shared) != 2 || shared[0].Key != "user:root" || strings.Join(shared[0].Nodes, ",") != "db-1,web-1,web-2" ||
+		shared[1].Key != "group:audio" || strings.Join(shared[1].Nodes, ",") != "web-1,web-2" {
+		t.Fatalf("partagés : %+v", shared)
+	}
+	if len(own["web-1"]) != 1 || own["web-1"][0].Fingerprint != "d2" || len(own["web-2"]) != 1 || own["web-2"][0].Fingerprint != "d" ||
+		len(own["db-1"]) != 1 || own["db-1"][0].Key != "user:pg" {
+		t.Fatalf("propres : %+v", own)
+	}
+}
+
+// Une machine n'est saine qu'avec un passage complet, récent, sa référence validée et aucun
+// signal ; le résumé du parc compte chaque machine une fois.
+func TestFleetStates(t *testing.T) {
+	now := time.Now()
+	ok := &IntrusionRun{OK: true, FinishedAt: now.Add(-time.Hour)}
+	cases := []struct {
+		n      IntrusionNode
+		active int
+		want   string
+	}{
+		{IntrusionNode{Validated: true, LastRun: ok}, 0, StateHealthy},
+		{IntrusionNode{Validated: true, LastRun: ok}, 2, StateWatch},
+		{IntrusionNode{Validated: true}, 0, StateUnverified},
+		{IntrusionNode{Validated: true, LastRun: &IntrusionRun{OK: true, Incomplete: true, FinishedAt: now}}, 0, StateUnverified},
+		{IntrusionNode{Validated: true, LastRun: &IntrusionRun{OK: true, Unreadable: map[string]string{"ports": "x"}, FinishedAt: now}}, 0, StateUnverified},
+		{IntrusionNode{Validated: true, LastRun: &IntrusionRun{OK: true, FinishedAt: now.Add(-40 * time.Hour)}}, 0, StateUnverified},
+		{IntrusionNode{Validated: true, LastRun: &IntrusionRun{OK: true, Unavailable: map[string]string{"connexions-ssh": "x"}, FinishedAt: now}}, 0, StateHealthy},
+		{IntrusionNode{Baseline: true, LastRun: ok}, 0, StatePending},
+	}
+	var f Fleet
+	for i, c := range cases {
+		got := c.n.State(c.active, now)
+		if got != c.want {
+			t.Errorf("cas %d : %s, attendu %s", i, got, c.want)
+		}
+		f.Add(got)
+	}
+	if s := f.Summary(); s != "2 machines saines, 1 à regarder, 4 non vérifiées, 1 à valider" {
+		t.Errorf("résumé : %q", s)
+	}
+	if s := (&Fleet{Watch: 1, Unverified: 1}).Summary(); s != "1 machine à regarder, 1 non vérifiée" {
+		t.Errorf("résumé : %q", s)
+	}
+}
+
+// Valider plusieurs références : toutes ou aucune.
+func TestValidateIntrusionBaselinesAllOrNothing(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	record(t, s, "n1", ranOK("c"), t0, stObs("c", "a", "fa"))
+	record(t, s, "n2", ranOK("c"), t0, stObs("c", "a", "fa"))
+	digest := func(n string) string {
+		p, _ := s.PendingBaseline(ctx, n)
+		return PendingDigest(p)
+	}
+	err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{{"n1", digest("n1")}, {"n2", "périmée"}}, t0)
+	if !errors.Is(err, ErrStale) || !strings.Contains(err.Error(), "n2") {
+		t.Fatalf("liste changée : %v", err)
+	}
+	if nodes, _ := s.IntrusionNodes(ctx); nodes[0].Validated || nodes[1].Validated {
+		t.Fatal("rien ne doit être validé quand une liste a changé")
+	}
+	if err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{{"n1", digest("n1")}, {"n2", digest("n2")}}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if nodes, _ := s.IntrusionNodes(ctx); !nodes[0].Validated || !nodes[1].Validated {
+		t.Fatal("les deux références doivent être validées")
 	}
 }

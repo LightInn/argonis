@@ -27,7 +27,11 @@ type IntrusionRun struct {
 
 // IntrusionNode résume une machine : dernier passage et état de sa référence.
 type IntrusionNode struct {
-	Node       string            `json:"node"`
+	Node string `json:"node"`
+	// État pour le résumé du parc, le premier qui s'applique : watch (signaux ouverts ou en
+	// cours), unverified (jamais contrôlée, passage raté, incomplet, impossible ou plus vieux
+	// que 36 h), pending (référence à valider), healthy. Jamais healthy sans contrôle complet.
+	State      string            `json:"state"`
 	LastRun    *IntrusionRun     `json:"last_run,omitempty"`
 	Baseline   bool              `json:"baseline"`             // une référence existe
 	Validated  bool              `json:"validated"`            // elle est validée en entier
@@ -44,6 +48,8 @@ type IntrusionNode struct {
 	PendingReview  int              `json:"pending_review"`           // éléments en attente qui méritent un regard
 	// Éléments en attente démontrablement d'origine (paquet non modifié, compte système…).
 	PendingExpected int `json:"pending_expected"`
+
+	pending []store.BaselineEntry // pour les éléments partagés du parc
 }
 
 // IntrusionEntry est un élément en attente de validation (aucun secret : titre, clé, chemin).
@@ -80,12 +86,36 @@ type IntrusionSignal struct {
 type IntrusionReport struct {
 	Nodes   []IntrusionNode   `json:"nodes"`
 	Signals []IntrusionSignal `json:"signals"`
+	// Fleet compte les machines par état (state) ; summary le dit en une phrase.
+	Fleet IntrusionFleet `json:"fleet"`
+	// Éléments à regarder que plusieurs références en attente ont à l'identique (même
+	// contrôle, même clé, même contenu) : à relire une fois pour toutes ces machines.
+	SharedPending []IntrusionShared `json:"shared_pending,omitempty"`
+}
+
+// IntrusionFleet résume le parc : « 3 machines saines, 1 à regarder, 1 non vérifiée ».
+type IntrusionFleet struct {
+	Healthy    int    `json:"healthy"`
+	Watch      int    `json:"watch"`
+	Unverified int    `json:"unverified"`
+	Pending    int    `json:"pending"`
+	Summary    string `json:"summary"`
+}
+
+// IntrusionShared est un élément à regarder présent à l'identique sur plusieurs machines.
+type IntrusionShared struct {
+	Check  string   `json:"check"`
+	Key    string   `json:"key"`
+	Title  string   `json:"title"`
+	Reason string   `json:"reason,omitempty"`
+	Nodes  []string `json:"nodes"`
 }
 
 // intrusionNode décrit une machine : son dernier passage et, tant que sa référence n'est
 // pas validée, ce qu'elle contient.
-func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode) (IntrusionNode, error) {
+func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, active int) (IntrusionNode, error) {
 	o := IntrusionNode{Node: n.Node, Baseline: n.Baseline, Validated: n.Validated, Pending: n.Pending}
+	o.State = n.State(active, time.Now())
 	if r := n.LastRun; r != nil {
 		o.LastRun = &IntrusionRun{
 			At: r.FinishedAt.UTC().Format(time.RFC3339), DurationMS: r.FinishedAt.Sub(r.StartedAt).Milliseconds(),
@@ -100,6 +130,7 @@ func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode) 
 	if err != nil {
 		return o, err
 	}
+	o.pending = pend
 	review, expected := store.SplitPending(pend)
 	for _, e := range append(review, expected...) {
 		o.PendingEntries = append(o.PendingEntries, IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path, Expected: e.Expected, Reason: e.Reason})
@@ -123,20 +154,29 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 	if err != nil {
 		return out, err
 	}
-	for _, n := range nodes {
-		if node != "" && n.Node != node {
-			continue
-		}
-		o, err := intrusionNode(ctx, st, n)
-		if err != nil {
-			return out, err
-		}
-		out.Nodes = append(out.Nodes, o)
-	}
 	sigs, err := st.IntrusionSignals(ctx, node, closed)
 	if err != nil {
 		return out, err
 	}
+	active := activeByNode(sigs)
+	var fleet store.Fleet
+	byNode := map[string][]store.BaselineEntry{}
+	for _, n := range nodes {
+		if node != "" && n.Node != node {
+			continue
+		}
+		o, err := intrusionNode(ctx, st, n, active[n.Node])
+		if err != nil {
+			return out, err
+		}
+		fleet.Add(o.State)
+		if len(o.pending) > 0 {
+			byNode[o.Node] = o.pending
+		}
+		out.Nodes = append(out.Nodes, o)
+	}
+	out.Fleet = IntrusionFleet{fleet.Healthy, fleet.Watch, fleet.Unverified, fleet.Pending, fleet.Summary()}
+	out.SharedPending = sharedPending(byNode)
 	for _, g := range sigs {
 		out.Signals = append(out.Signals, IntrusionSignal{
 			ID: g.ID, Node: g.Node, Check: g.Check, Key: g.Key, Change: g.Change, Severity: g.Severity,
@@ -145,6 +185,33 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 		})
 	}
 	return out, nil
+}
+
+// activeByNode compte les signaux ouverts ou en cours de chaque machine.
+func activeByNode(sigs []store.IntrusionSignal) map[string]int {
+	active := map[string]int{}
+	for _, g := range sigs {
+		if !g.Closed && (g.Status == store.StatusOpen || g.Status == "in_progress") {
+			active[g.Node]++
+		}
+	}
+	return active
+}
+
+// sharedPending : les éléments à regarder que plusieurs références en attente partagent.
+func sharedPending(byNode map[string][]store.BaselineEntry) []IntrusionShared {
+	if len(byNode) < 2 {
+		return nil
+	}
+	shared, _ := store.SharePending(byNode)
+	out := make([]IntrusionShared, 0, len(shared))
+	for _, e := range shared {
+		out = append(out, IntrusionShared{e.Check, e.Key, e.Title, e.Reason, e.Nodes})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (s *Server) intrusion(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
@@ -158,9 +225,17 @@ func (s *Server) intrusion(ctx context.Context, w http.ResponseWriter, r *http.R
 }
 
 // IntrusionValidateRequest valide la référence en attente d'une machine : geste humain, voulu.
+// Nodes valide plusieurs machines d'un coup (la relecture du parc), toutes ou aucune.
 type IntrusionValidateRequest struct {
+	Node   string                  `json:"node,omitempty"`
+	Digest string                  `json:"digest,omitempty"` // pending_digest de la liste que l'utilisateur a relue
+	Nodes  []IntrusionValidateNode `json:"nodes,omitempty"`
+}
+
+// IntrusionValidateNode : une machine et le pending_digest de sa liste relue.
+type IntrusionValidateNode struct {
 	Node   string `json:"node"`
-	Digest string `json:"digest"` // pending_digest de la liste que l'utilisateur a relue
+	Digest string `json:"digest"`
 }
 
 func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
@@ -168,22 +243,50 @@ func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r
 	if !decode(w, r, &req) {
 		return
 	}
-	if req.Node = strings.TrimSpace(req.Node); req.Node == "" {
-		fail(w, http.StatusBadRequest, CodeInvalid, "node est requis")
+	if req.Node != "" || req.Digest != "" {
+		req.Nodes = append(req.Nodes, IntrusionValidateNode{req.Node, req.Digest})
+	}
+	pairs, msg := validatePairs(req.Nodes)
+	if msg != "" {
+		fail(w, http.StatusBadRequest, CodeInvalid, msg)
 		return
 	}
-	if req.Digest == "" {
-		fail(w, http.StatusBadRequest, CodeInvalid, "digest est requis : c'est le pending_digest de la liste relue")
-		return
-	}
-	if err := s.Store.ValidateIntrusionBaseline(ctx, req.Node, req.Digest, time.Now()); errors.Is(err, store.ErrStale) {
+	if err := s.Store.ValidateIntrusionBaselines(ctx, pairs, time.Now()); errors.Is(err, store.ErrStale) {
 		fail(w, http.StatusConflict, CodeStale, err.Error())
 		return
 	} else if err != nil {
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"node": req.Node, "validated": true})
+	resp := map[string]any{"validated": true}
+	if len(pairs) == 1 {
+		resp["node"] = pairs[0].Node
+	} else {
+		names := make([]string, len(pairs))
+		for i, p := range pairs {
+			names[i] = p.Node
+		}
+		resp["nodes"] = names
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// validatePairs vérifie les machines à valider ; un message non vide dit ce qui manque.
+func validatePairs(nodes []IntrusionValidateNode) ([]store.NodeDigest, string) {
+	if len(nodes) == 0 || len(nodes) > 500 {
+		return nil, "node et digest, ou nodes, sont requis"
+	}
+	pairs := make([]store.NodeDigest, len(nodes))
+	for i, n := range nodes {
+		pairs[i] = store.NodeDigest{Node: strings.TrimSpace(n.Node), Digest: n.Digest}
+		if pairs[i].Node == "" {
+			return nil, "node est requis"
+		}
+		if pairs[i].Digest == "" {
+			return nil, "digest est requis : c'est le pending_digest de la liste relue"
+		}
+	}
+	return pairs, ""
 }
 
 // IntrusionTriageRequest enregistre la décision de l'utilisateur sur un signal.

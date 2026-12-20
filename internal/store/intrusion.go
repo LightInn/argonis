@@ -594,11 +594,32 @@ func PendingDigest(entries []BaselineEntry) string {
 // ValidateIntrusionBaseline valide la référence en attente de la machine, si elle est toujours
 // celle dont digest est l'empreinte (PendingDigest de la liste affichée).
 func (s *Store) ValidateIntrusionBaseline(ctx context.Context, node, digest string, now time.Time) error {
+	return s.ValidateIntrusionBaselines(ctx, []NodeDigest{{node, digest}}, now)
+}
+
+// NodeDigest : une machine et l'empreinte de la liste en attente que l'utilisateur a relue.
+type NodeDigest struct{ Node, Digest string }
+
+// ValidateIntrusionBaselines valide plusieurs références d'un coup (la relecture du parc) :
+// toutes ou aucune. Si une liste a changé depuis son affichage, rien n'est validé et l'erreur
+// (ErrStale) nomme la machine.
+func (s *Store) ValidateIntrusionBaselines(ctx context.Context, nodes []NodeDigest, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	for _, nd := range nodes {
+		if err := validateBaselineTx(ctx, tx, nd, len(nodes) > 1, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// validateBaselineTx valide la référence en attente d'une machine si sa liste est bien celle
+// que l'utilisateur a relue ; named : l'erreur nomme la machine.
+func validateBaselineTx(ctx context.Context, tx *sql.Tx, nd NodeDigest, named bool, now time.Time) error {
 	var pend []BaselineEntry
 	if err := eachRow(ctx, tx, func(rs *sql.Rows) error {
 		var e BaselineEntry
@@ -607,21 +628,24 @@ func (s *Store) ValidateIntrusionBaseline(ctx context.Context, node, digest stri
 		}
 		pend = append(pend, e)
 		return nil
-	}, `SELECT check_id,key,title,fingerprint,path FROM intrusion_baselines WHERE node=? AND validated_at='' ORDER BY check_id,key`, node); err != nil {
+	}, `SELECT check_id,key,title,fingerprint,path FROM intrusion_baselines WHERE node=? AND validated_at='' ORDER BY check_id,key`, nd.Node); err != nil {
 		return err
 	}
-	if digest != PendingDigest(pend) {
+	if nd.Digest != PendingDigest(pend) {
+		if named {
+			return fmt.Errorf("%s : %w", nd.Node, ErrStale)
+		}
 		return ErrStale
 	}
 	for _, q := range []string{
 		`UPDATE intrusion_baselines SET validated_at=? WHERE node=? AND validated_at=''`,
 		`UPDATE intrusion_checks SET validated_at=? WHERE node=? AND validated_at=''`,
 	} {
-		if _, err := tx.ExecContext(ctx, q, ts(now), node); err != nil {
+		if _, err := tx.ExecContext(ctx, q, ts(now), nd.Node); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // TriageIntrusion enregistre la décision de l'utilisateur sur un signal. « accepted » sur un

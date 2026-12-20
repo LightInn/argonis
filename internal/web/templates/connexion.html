@@ -7,6 +7,7 @@
 </header>
 <div class="login">
 {{if .Problem}}<p class="notice bad">{{.Problem}}</p>{{end}}
+{{if .Broken}}<p class="notice bad">{{.Broken}}</p>{{end}}
 <p class="notice bad" id="passkey-error" role="alert" hidden></p>
 
 {{if .HasKeys}}<section class="card" aria-labelledby="login-t">
@@ -28,6 +29,6 @@
 {{if .HasKeys}}</details>{{else}}</section>{{end}}{{end}}
 
 {{if .Refused}}<p class="notice gap-top">Mot de passe refusé : une passkey existe pour {{.Refused}}. Secours, sur le serveur : <code>sudo argonis passkey revoke &lt;id&gt;</code> (identifiants : <code>sudo argonis passkey list</code>), ou <code>ARGONIS_PASSWORD_FALLBACK=true</code> dans /etc/argonis/web.env.</p>{{end}}
-{{if .Password}}<p class="muted small gap-top">Sans passkey : <a href="/connexion/mot-de-passe{{.NextQ}}">connexion par mot de passe</a> (utilisateur <code>argonis</code>{{if .AnyKeys}}, gardée en secours par ARGONIS_PASSWORD_FALLBACK{{end}}).</p>{{end}}
+{{if .Password}}<p class="muted small gap-top">Sans passkey : <a href="/connexion/mot-de-passe{{.NextQ}}">connexion par mot de passe</a> (utilisateur <code>argonis</code>{{if .Rescue}}, gardée en secours par ARGONIS_PASSWORD_FALLBACK{{end}}).</p>{{end}}
 </div>
 {{end}}

@@ -207,7 +207,20 @@ type keyState struct {
 	rpIDs map[string]bool // domaines qui ont une passkey
 	dash  string          // domaine déclaré du dashboard ("" : aucun)
 	cut   bool            // une passkey existe pour dash (hors localhost) : le mot de passe est coupé
+	// broken : pourquoi l'état n'a pas pu être lu en entier, quand cela ferme le mot de passe
+	// ("" : rien d'anormal). La page de connexion le dit, avec la réparation.
+	broken string
 }
+
+// Causes d'un état des passkeys illisible, dites sur la page de connexion.
+const (
+	brokenKeys     = "Les passkeys enregistrées n'ont pas pu être lues : seule une session déjà ouverte passe. Réessayez dans un instant ; si cela dure, voyez journalctl -u argonis-web sur le serveur."
+	brokenRead     = "Les réglages n'ont pas pu être lus : sans l'adresse du dashboard, le mot de passe est refusé tant que des passkeys existent. Réessayez dans un instant ; si cela dure, voyez journalctl -u argonis-web sur le serveur."
+	brokenSettings = "Les réglages enregistrés sont illisibles (meta.settings) : sans l'adresse du dashboard, le mot de passe est refusé tant que des passkeys existent. Sur le serveur : sudo argonis settings repair (le contenu illisible est mis de côté dans un fichier), puis rechargez cette page."
+)
+
+// errSettingsUnreadable : meta.settings n'est pas du JSON.
+var errSettingsUnreadable = errors.New("réglages enregistrés illisibles (meta.settings)")
 
 // usableAt dit si une passkey vaut pour l'adresse de la requête (choix de l'écran seulement :
 // l'en-tête Host vient du client, il ne décide jamais de ce qui est accepté).
@@ -230,17 +243,29 @@ func (s *Server) keyState(ctx context.Context) keyState {
 	keys, err := s.Store.Passkeys(ctx)
 	if err != nil {
 		slog.Error("lecture des passkeys", "erreur", err)
-		return keyState{any: true, cut: true} // dans le doute, exiger une passkey
+		return keyState{any: true, cut: true, broken: brokenKeys} // dans le doute, exiger une passkey
 	}
-	dash, err := s.dashboardHost(ctx)
-	if err != nil {
-		slog.Error("lecture de l'adresse du dashboard", "erreur", err)
-		return keyState{any: true, cut: true} // idem : sans domaine sûr, pas de mot de passe
-	}
-	k := keyState{any: len(keys) > 0, rpIDs: map[string]bool{}, dash: dash}
+	k := keyState{any: len(keys) > 0, rpIDs: map[string]bool{}}
 	for _, p := range keys {
 		k.rpIDs[p.RPID] = true
 	}
+	dash, err := s.dashboardHost(ctx)
+	switch {
+	case err != nil && !k.any:
+		// Aucune passkey : il n'y a rien à protéger en fermant, et fermer enfermerait dehors le
+		// propriétaire. Sans domaine lu, rien ne coupe le mot de passe.
+		slog.Error("lecture de l'adresse du dashboard (sans passkey, le mot de passe reste accepté)", "erreur", err)
+		return k
+	case err != nil:
+		// Des passkeys existent : sans domaine sûr, l'une d'elles coupe peut-être le mot de passe.
+		slog.Error("lecture de l'adresse du dashboard (mot de passe refusé)", "erreur", err)
+		k.cut, k.broken = true, brokenRead
+		if errors.Is(err, errSettingsUnreadable) {
+			k.broken = brokenSettings
+		}
+		return k
+	}
+	k.dash = dash
 	k.cut = k.dash != "" && k.dash != hostLocal && k.rpIDs[k.dash]
 	s.auth.keysAt, s.auth.keys = time.Now(), k
 	return k
@@ -511,7 +536,7 @@ func (s *Server) dashboardHost(ctx context.Context) (string, error) {
 	if raw, err := s.Store.Meta(ctx, settings.MetaKey); err != nil {
 		return "", err
 	} else if raw != "" && !json.Valid([]byte(raw)) {
-		return "", errors.New("réglages enregistrés illisibles (meta.settings)")
+		return "", errSettingsUnreadable
 	}
 	cur, _, err := settings.Snapshot(ctx, s.Store, s.Fallback)
 	if err != nil {
@@ -539,9 +564,18 @@ func (s *Server) relyingPartyOf(r *http.Request) (relyingParty, error) {
 	if host == hostLocal {
 		return relyingParty{ID: host, Origins: []string{"http://" + r.Host, "https://" + r.Host}}, nil
 	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		// 127.0.0.1 : la même machine, mais une passkey ne vaut pas pour une adresse IP.
+		return relyingParty{}, rpError{fmt.Sprintf("Les passkeys ne valent pas pour une adresse IP : ouvrez ce dashboard par %s (même machine ou tunnel SSH).", localURL(r.Host))}
+	}
 	declared, err := s.dashboardHost(r.Context())
-	if err != nil {
+	switch {
+	case errors.Is(err, errSettingsUnreadable):
+		return relyingParty{}, rpError{brokenSettings}
+	case err != nil:
 		return relyingParty{}, err
+	case declared == hostLocal:
+		return relyingParty{}, rpError{fmt.Sprintf("L'adresse déclarée du dashboard est localhost : ses passkeys ne valent que par %s (même machine ou tunnel SSH).", localURL(r.Host))}
 	}
 	switch {
 	case declared == "":
@@ -550,4 +584,13 @@ func (s *Server) relyingPartyOf(r *http.Request) (relyingParty, error) {
 		return relyingParty{}, rpError{fmt.Sprintf("Les passkeys de ce dashboard valent pour %s : ouvrez-le par https://%s (cette page est servie sous %s).", declared, declared, host)}
 	}
 	return relyingParty{ID: declared, Origins: []string{"https://" + r.Host}}, nil
+}
+
+// localURL : l'adresse locale du dashboard, au port de la requête (8484 s'il n'en a pas).
+func localURL(host string) string {
+	port := "8484"
+	if _, p, err := net.SplitHostPort(host); err == nil && p != "" {
+		port = p
+	}
+	return "http://localhost:" + port
 }

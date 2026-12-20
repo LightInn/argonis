@@ -48,6 +48,7 @@ Principal :
   argonis passkey list             passkeys du dashboard
   argonis passkey revoke <id>      révoque une passkey et ferme ses sessions
   argonis passkey sessions [--close <id>|--close-all]  sessions ouvertes du dashboard
+  argonis settings repair          met de côté des réglages enregistrés illisibles (connexion refusée)
   argonis notify test              message de test vers chaque destination d'alerte
   argonis mcp                      serveur MCP en lecture seule sur stdin/stdout (assistants IA)
   argonis export [--format csv|json] [--all]  les failles de la base (pertinentes, ou toutes)
@@ -125,6 +126,7 @@ func commands() map[string]command {
 		"node":      withEnv(runNode, envMain),
 		"device":    withEnv(runDevice, envMain),
 		"passkey":   withEnv(runPasskey, envMain, envWeb),
+		"settings":  withEnv(runSettings, envMain),
 		"secondary": runSecondary,
 		"update":    runUpdate,
 		"bump":      runBump,

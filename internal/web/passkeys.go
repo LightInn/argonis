@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -451,6 +452,8 @@ type loginData struct {
 	NextQ    string // le même, pour une adresse (« ?suite=… » ou vide)
 	Refused  string // le mot de passe est refusé à cause d'une passkey de ce domaine
 	Effect   string // ce que change l'enregistrement d'une passkey ici, en une phrase
+	Broken   string // l'état des passkeys n'a pas pu être lu en entier : la cause et la réparation
+	Rescue   bool   // le mot de passe n'est accepté qu'en secours (ARGONIS_PASSWORD_FALLBACK)
 }
 
 const pageLogin = "connexion"
@@ -465,18 +468,30 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	if next != "/" {
 		d.NextQ = "?" + paramNext + "=" + url.QueryEscape(next)
 	}
+	ks := s.keyState(r.Context())
+	d.Broken, d.Rescue = ks.broken, s.PasswordFallback && ks.cut && ks.broken == ""
+	status := http.StatusOK
 	_, rp, keys, _, err := s.webauthnFor(r)
 	var rpe rpError
 	switch {
 	case errors.As(err, &rpe):
 		d.Problem = rpe.msg
 	case err != nil:
-		s.fail(w, err)
-		return
+		// Jamais un 500 muet : le propriétaire doit savoir pourquoi il ne peut pas entrer.
+		slog.Error("page de connexion", "erreur", err)
+		d.Problem, status = cmp.Or(ks.broken, brokenKeys), http.StatusServiceUnavailable
+	}
+	if d.Problem == d.Broken {
+		d.Broken = "" // déjà dit
+	}
+	if ks.broken == brokenKeys {
+		status = http.StatusServiceUnavailable // la base répond mal : à réessayer
 	}
 	d.Domain, d.HasKeys = rp.ID, len(keys) > 0
 	d.Refused, d.Effect = s.passwordRefused(r.Context()), s.enrollEffect(r.Context(), rp.ID)
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	s.render(w, pageLogin, "layout", d)
 }
 

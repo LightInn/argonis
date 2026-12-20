@@ -236,6 +236,11 @@ func (s *Server) secure(next http.Handler) http.Handler {
 			return
 		}
 		if r = s.authenticate(w, r); r != nil {
+			if !publicPath(r.URL.Path) {
+				// Rien de ce qui demande une connexion ne reste dans le cache du navigateur :
+				// après la déconnexion, « Retour » ne doit pas réafficher la page.
+				h.Set("Cache-Control", "no-store")
+			}
 			next.ServeHTTP(w, r)
 		}
 	})

@@ -110,7 +110,9 @@ func writePage(w http.ResponseWriter, r *http.Request, p *renderedPage) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("ETag", p.etag)
-	h.Set("Cache-Control", "no-cache") // le navigateur garde la page mais revalide à chaque visite
+	if h.Get("Cache-Control") == "" {
+		h.Set("Cache-Control", "no-cache") // le navigateur garde la page mais revalide à chaque visite
+	}
 	h.Add("Vary", "Accept-Encoding")
 	if inm := r.Header.Get("If-None-Match"); inm != "" && strings.Contains(inm, p.etag) {
 		w.WriteHeader(http.StatusNotModified)

@@ -23,6 +23,7 @@
 <div class="scene" id="scene" hx-preserve="true" aria-hidden="true"></div>
 <p class="sr-only" id="scene-text" hx-preserve="true" aria-live="polite"></p>
 <main id="main">
+{{with fleetWideOf .}}<p class="folder-scope"><span class="chip"><span>Toute la flotte : le dossier <b>{{folderLabel .}}</b> ne s'applique pas ici</span></span></p>{{end}}
 {{with folderOf .}}<p class="folder-scope"><span class="chip">Dossier <b>{{folderLabel .Folder}}</b> <a href="{{.Clear}}" aria-label="Tous les dossiers" title="Tous les dossiers">×</a></span></p>{{end}}
 {{with folderOf .}}{{if .Missing}}<header class="hero folder-missing">
   <h1>Aucune cible <span class="quiet">{{if eq .Folder "-"}}sans dossier{{else}}dans le dossier {{.Folder}}{{end}}</span></h1>

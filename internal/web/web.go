@@ -882,13 +882,14 @@ var funcs = template.FuncMap{
 		}
 		return what + " en échec : " + t.Message
 	},
-	"hasPrefix": strings.HasPrefix,
-	"join":      strings.Join,
-	"pathEsc":   url.PathEscape,
-	"date":      func(t time.Time) string { return t.Local().Format("02/01/2006 15:04") },
-	"score":     func(f float64) string { return frNum(f, 1) },
-	"shortDay":  shortDay,
-	"progScene": func(p int) string { return js(map[string]any{"kind": "progress", "pct": p}) },
+	"hasPrefix":   strings.HasPrefix,
+	"join":        strings.Join,
+	"pathEsc":     url.PathEscape,
+	"fleetWideOf": fleetWideOf,
+	"date":        func(t time.Time) string { return t.Local().Format("02/01/2006 15:04") },
+	"score":       func(f float64) string { return frNum(f, 1) },
+	"shortDay":    shortDay,
+	"progScene":   func(p int) string { return js(map[string]any{"kind": "progress", "pct": p}) },
 	"iconNames": func() []string {
 		return []string{"overview", pageFailles, pageCorrectifs, pageProjets, pageHistorique, pageVeille, "versions", pageIntrusions, pageSettings, "search", pagePre, "scan", "alerts"}
 	},

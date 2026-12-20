@@ -75,7 +75,7 @@ func (s *Server) scoped(h http.HandlerFunc) http.HandlerFunc {
 		folder, asked := requestedFolder(r)
 		missing := folder != "" && !s.hasFolder(r.Context(), folder)
 		if asked || missing {
-			c := &http.Cookie{Name: cookieFolder, Value: url.QueryEscape(folder), Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: true}
+			c := &http.Cookie{Name: cookieFolder, Value: url.QueryEscape(folder), Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPS(r)} //nolint:gosec // G124 : Secure seulement en HTTPS, sinon le navigateur refuse le cookie (dashboard en http://<ip>) ; il ne porte qu'un nom de dossier
 			if folder == "" || missing {
 				c.Value, c.MaxAge = "", -1
 			}
@@ -90,6 +90,49 @@ func (s *Server) scoped(h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r)
 	}
+}
+
+// isHTTPS dit si le navigateur parle en HTTPS : directement, ou à un proxy inverse qui le dit
+// (X-Forwarded-Proto, Forwarded). Un cookie Secure posé en HTTP simple (dashboard ouvert par
+// http://<ip>:8484) serait refusé par le navigateur. Le cookie du dossier n'est pas un
+// secret : croire l'en-tête sans vérifier le proxy ne coûte au pire que le filtre.
+func isHTTPS(r *http.Request) bool {
+	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https") {
+		return true
+	}
+	for f := range strings.SplitSeq(strings.Split(r.Header.Get("Forwarded"), ",")[0], ";") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(f), "="); ok && strings.EqualFold(k, "proto") {
+			return strings.EqualFold(strings.Trim(v, `"`), "https")
+		}
+	}
+	return false
+}
+
+// fleetWide : une page qui montre toute la flotte, même quand un dossier est mémorisé
+// (Historique, Intrusions) ; le layout le dit, pour qu'aucun chiffre ne passe pour celui du
+// dossier.
+type fleetWide struct {
+	Remembered string // le dossier mémorisé ("" : aucun)
+}
+
+func (f fleetWide) fleetWideFolder() string { return f.Remembered }
+
+// fleetWideOf renvoie le dossier mémorisé qu'une page ignore ("" : aucun, ou page restreinte).
+func fleetWideOf(d any) string {
+	if f, ok := d.(interface{ fleetWideFolder() string }); ok {
+		return f.fleetWideFolder()
+	}
+	return ""
+}
+
+// rememberedFolder : le dossier du cookie, sans le choisir ni le vérifier.
+func rememberedFolder(r *http.Request) fleetWide {
+	c, err := r.Cookie(cookieFolder)
+	if err != nil {
+		return fleetWide{}
+	}
+	f, _ := url.QueryUnescape(c.Value)
+	return fleetWide{Remembered: strings.TrimSpace(f)}
 }
 
 // requestedFolder : le dossier de ?dossier= (asked : le paramètre est là, même vide), sinon

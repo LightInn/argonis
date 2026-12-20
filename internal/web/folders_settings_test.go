@@ -96,3 +96,53 @@ func TestMissingFolder(t *testing.T) {
 		t.Errorf("dossier existant : %q", hdr.Get("Set-Cookie"))
 	}
 }
+
+// TestFolderCookieSecure : le cookie du dossier n'est Secure qu'en HTTPS (direct ou derrière un
+// proxy qui le dit) : en HTTP simple par une adresse IP, le navigateur le refuserait.
+func TestFolderCookieSecure(t *testing.T) {
+	st := seed(t)
+	if err := st.SetFleetRules(context.Background(), "client-a=project:perso*", ""); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	for _, c := range []struct {
+		hdr    map[string]string
+		secure bool
+	}{
+		{nil, false},
+		{map[string]string{"X-Forwarded-Proto": "https"}, true},
+		{map[string]string{"X-Forwarded-Proto": "http"}, false},
+		{map[string]string{"Forwarded": `for=10.0.0.2;proto="https";host=argonis.exemple.org`}, true},
+		{map[string]string{"Forwarded": "for=10.0.0.2;proto=http"}, false},
+	} {
+		_, _, hdr := get(t, h, "GET", "/failles?dossier=client-a", c.hdr)
+		cookie := hdr.Get("Set-Cookie")
+		if !strings.HasPrefix(cookie, cookieFolder+"=client-a") || strings.Contains(cookie, "; Secure") != c.secure {
+			t.Errorf("%v : %q", c.hdr, cookie)
+		}
+	}
+}
+
+// TestFleetWidePages : Historique et Intrusions montrent toute la flotte et le disent quand un
+// dossier est mémorisé ; sans dossier, rien de plus.
+func TestFleetWidePages(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	for _, path := range []string{"/historique", "/intrusions"} {
+		_, body, _ := get(t, h, "GET", path, map[string]string{"Cookie": cookieFolder + "=client-a"})
+		if !strings.Contains(body, "Toute la flotte : le dossier <b>client-a</b> ne s'applique pas ici") || strings.Contains(body, "Dossier <b>") {
+			t.Errorf("%s : le dossier mémorisé doit être dit ignoré", path)
+		}
+		if _, body, _ = get(t, h, "GET", path, nil); strings.Contains(body, "Toute la flotte") {
+			t.Errorf("%s : sans dossier, pas de mention", path)
+		}
+	}
+}

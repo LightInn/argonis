@@ -211,7 +211,9 @@ func TestSettingsListEditor(t *testing.T) {
 
 	// Le jeton s'enregistre depuis son formulaire et n'est jamais réaffiché.
 	w = post(t, h, "/parametres", url.Values{"group": {"connectors"}, "connectors.github_token": {"ghp_TOP-SECRET-TOKEN"}}, true)
-	if !strings.Contains(w.Body.String(), "Réglages enregistrés") || strings.Contains(w.Body.String(), "ghp_TOP-SECRET-TOKEN") {
+	// essai immédiat : la liste des dépôts du jeton est demandée, le panneau l'attend
+	if !strings.Contains(w.Body.String(), "Jeton enregistré : Argonis lit vos dépôts") || strings.Contains(w.Body.String(), "ghp_TOP-SECRET-TOKEN") ||
+		!st.RepoCatalog(context.Background()).Pending {
 		t.Errorf("jeton : %s", w.Body.String())
 	}
 	if load()["connectors.github_token"] != "ghp_TOP-SECRET-TOKEN" {

@@ -68,8 +68,11 @@ type Config struct {
 	// ARGONIS_OPEN_PR). Désactivé par défaut ; le jeton de lecture ne sert jamais à écrire.
 	GitHubWriteToken string
 	OpenPR           bool
-	PRInterval       time.Duration // ARGONIS_PR_INTERVAL
-	RepoMap          string        // ARGONIS_REPO_MAP
+	// Forge en plus de GitHub (ARGONIS_FORGE : gitlab ou forgejo, ARGONIS_FORGE_URL,
+	// ARGONIS_FORGE_TOKEN ou ARGONIS_FORGE_TOKEN_FILE) : jeton en lecture pour cloner ses dépôts.
+	Forge, ForgeURL, ForgeToken string
+	PRInterval                  time.Duration // ARGONIS_PR_INTERVAL
+	RepoMap                     string        // ARGONIS_REPO_MAP
 	// Folders et Labels : règles qui rangent les cibles en dossiers et leur donnent des
 	// étiquettes (ARGONIS_FOLDERS, ARGONIS_LABELS ; voir store.ParseFleetRules).
 	Folders string
@@ -272,6 +275,14 @@ func parseIntervals(c *Config) error {
 func parseConnectors(c *Config) error {
 	c.GitHubReadToken = os.Getenv("ARGONIS_GITHUB_READ_TOKEN")
 	c.GitHubWriteToken = os.Getenv("ARGONIS_GITHUB_WRITE_TOKEN")
+	c.Forge, c.ForgeURL = env("ARGONIS_FORGE", "aucune"), strings.TrimRight(os.Getenv("ARGONIS_FORGE_URL"), "/")
+	var err error
+	if c.ForgeToken, err = secret("ARGONIS_FORGE_TOKEN"); err != nil {
+		return err
+	}
+	if err := oneOf("ARGONIS_FORGE", c.Forge, "aucune", "gitlab", "forgejo"); err != nil {
+		return err
+	}
 	c.OpenPR = env("ARGONIS_OPEN_PR", "false") == "true"
 	c.RepoMap = os.Getenv("ARGONIS_REPO_MAP")
 	c.Folders, c.Labels = os.Getenv("ARGONIS_FOLDERS"), os.Getenv("ARGONIS_LABELS")

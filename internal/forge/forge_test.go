@@ -1,0 +1,101 @@
+package forge
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// fakeGitLab : un GitLab dont le jeton a les droits donnés.
+func fakeGitLab(t *testing.T, scopes, expires string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("PRIVATE-TOKEN") != "glpat-bon" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.URL.Path == "/api/v4/personal_access_tokens/self":
+			_, _ = w.Write([]byte(`{"active":true,"revoked":false,"expires_at":"` + expires + `","scopes":[` + scopes + `]}`))
+		case r.URL.Path == "/api/v4/projects":
+			_, _ = w.Write([]byte(`[{"path_with_namespace":"infra/sous/k8s","default_branch":"main","visibility":"private","http_url_to_repo":"https://gitlab.exemple.fr/infra/sous/k8s.git"}]`))
+		case r.URL.RawPath == "/api/v4/projects/infra%2Fsous%2Fk8s":
+			_, _ = w.Write([]byte(`{"path_with_namespace":"infra/sous/k8s","default_branch":"main","visibility":"private","http_url_to_repo":"https://gitlab.exemple.fr/infra/sous/k8s.git"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestGitLabListsAndChecks(t *testing.T) {
+	ctx := context.Background()
+	srv := fakeGitLab(t, `"read_api","read_repository"`, "2099-01-01")
+	c := &Client{Kind: GitLab, Base: srv.URL, Token: "glpat-bon"}
+	rs, err := c.Repos(ctx)
+	if err != nil || len(rs) != 1 || rs[0].FullName != "infra/sous/k8s" || !rs[0].Private || rs[0].CloneURL == "" {
+		t.Fatalf("%+v %v", rs, err)
+	}
+	if r, err := c.Check(ctx, "infra/sous/k8s.git"); err != nil || r.Branch != "main" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err := c.Check(ctx, "infra/absent"); err == nil || !strings.Contains(err.Error(), "dépôt infra/absent introuvable") {
+		t.Errorf("dépôt introuvable : %v", err)
+	}
+}
+
+// Chaque erreur dit quoi corriger, sans jamais citer le jeton.
+func TestErrorsSayWhatToFix(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		scopes, expires, token, want string
+	}{
+		"jeton faux":     {`"read_api","read_repository"`, "2099-01-01", "glpat-faux", "jeton refusé par GitLab"},
+		"jeton expiré":   {`"read_api","read_repository"`, "2020-01-01", "glpat-bon", "jeton expiré ou révoqué"},
+		"droit manquant": {`"read_api"`, "2099-01-01", "glpat-bon", "droit manquant au jeton : read_repository"},
+	} {
+		srv := fakeGitLab(t, c.scopes, c.expires)
+		cl := &Client{Kind: GitLab, Base: srv.URL, Token: c.token}
+		_, err := cl.Repos(ctx)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s : %v", name, err)
+			continue
+		}
+		if strings.Contains(err.Error(), c.token) {
+			t.Errorf("%s : le jeton apparaît dans le message", name)
+		}
+		if name != "jeton faux" && !strings.Contains(err.Error(), "/-/user_settings/personal_access_tokens?name=Argonis&scopes=read_api,read_repository") {
+			t.Errorf("%s : le lien de création pré-rempli manque : %v", name, err)
+		}
+	}
+	if _, err := (&Client{Kind: GitLab, Base: "http://127.0.0.1:1", Token: "x"}).Repos(ctx); err == nil || !strings.Contains(err.Error(), "injoignable") {
+		t.Errorf("forge injoignable : %v", err)
+	}
+}
+
+func TestForgejoListsAndExplainsScopes(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "token bon":
+			_, _ = w.Write([]byte(`[{"full_name":"moi/infra","default_branch":"main","private":true,"clone_url":"https://codeberg.org/moi/infra.git"},{"full_name":"moi/vieux","archived":true}]`))
+		case "token sans-droit":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"token does not have at least one of required scope(s): [read:repository]"}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+	rs, err := (&Client{Kind: Forgejo, Base: srv.URL, Token: "bon"}).Repos(ctx)
+	if err != nil || len(rs) != 1 || rs[0].FullName != "moi/infra" {
+		t.Fatalf("les dépôts archivés sont écartés : %+v %v", rs, err)
+	}
+	_, err = (&Client{Kind: Forgejo, Base: srv.URL, Token: "sans-droit"}).Repos(ctx)
+	if err == nil || !strings.Contains(err.Error(), "droit manquant au jeton : il lui faut repository : Read, user : Read") {
+		t.Errorf("%v", err)
+	}
+}

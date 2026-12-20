@@ -15,6 +15,7 @@ import (
 	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/feeds"
+	"github.com/LightInn/argonis/internal/forge"
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/kube"
 	"github.com/LightInn/argonis/internal/notify"
@@ -330,10 +331,14 @@ func bumperConfig(cfg config.Config) (collector.BumperConfig, error) {
 	if tok == "" {
 		tok = githubToken()
 	}
-	return collector.BumperConfig{
+	bc := collector.BumperConfig{
 		Repos: repos, Token: tok, Every: cfg.BumpInterval, PREvery: cfg.PRInterval, RepoMap: cfg.RepoMap,
 		WriteToken: cfg.GitHubWriteToken, OpenPR: cfg.OpenPR,
-	}, nil
+	}
+	if cfg.Forge != "aucune" && cfg.Forge != "" && cfg.ForgeURL != "" {
+		bc.Forge = forge.Client{Kind: cfg.Forge, Base: cfg.ForgeURL, Token: cfg.ForgeToken, UserAgent: "argonis/" + version}
+	}
+	return bc, nil
 }
 
 func runScan(ctx context.Context) (err error) {

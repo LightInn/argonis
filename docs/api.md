@@ -166,6 +166,11 @@ Ajoutés en v0.12 (additifs) :
 - `connector_test.repos[]` gagne `missing[]` : les droits qui manquent au jeton sur ce dépôt (`"Contents : Read-only"`, `"Pull requests : Read-only"`), quand il voit le dépôt sans pouvoir le lire en entier.
 - `connectors.repos` accepte aussi `organisation/nom` ou l'adresse GitHub seule : la ligne est enregistrée sous la forme `nom=https://github.com/organisation/nom.git`. `origin.own_images` est validé (motifs `registre/projet/*`, sans `https://` ni tag) et normalisé à un motif par ligne.
 
+Autre forge (additifs) :
+
+- Réglages `connectors.forge` (`select` : `aucune`, `gitlab`, `forgejo`), `connectors.forge_url` (adresse https de la forge, sans chemin d'API ni jeton) et `connectors.forge_token` (secret : jeton en lecture).
+- `repo_catalog.repos[]` gagne `url` (adresse de clonage, pour un dépôt hors GitHub) et `forge` (« GitLab gitlab.com ») ; un dépôt de la forge s'ajoute à `connectors.repos` sous la forme `nom=url@branche`. `repo_catalog.message` dit quoi corriger (jeton refusé ou expiré avec le lien pour en recréer un, droit manquant, forge injoignable), préfixé par la forge en cause.
+
 Rapport de la semaine (additifs) :
 
 - Réglages `alerts.report` (booléen, défaut vrai), `alerts.report_day` (`select` : `lundi` … `dimanche`), `alerts.report_hour` (0 à 23, heure du serveur) et `alerts.report_webhook` (secret facultatif : une seule destination ; vide, le rapport part vers `alerts.webhooks`).

@@ -125,3 +125,11 @@ func Slug(s string) (owner, repo string, ok bool) {
 	}
 	return owner, repo, true
 }
+
+// ReadRights : les droits du jeton en lecture, tels que GitHub les nomme (jeton « fine-grained »).
+var ReadRights = []string{"Contents : Read-only", "Pull requests : Read-only"}
+
+// ReadTokenLink ouvre la création d'un jeton « fine-grained » pré-rempli : son nom, sa
+// description et ses deux droits en lecture. Il reste à choisir les dépôts.
+const ReadTokenLink = //nolint:gosec // G101 : une adresse de page, pas un secret
+"https://github.com/settings/personal-access-tokens/new?name=Argonis&description=Lecture+des+d%C3%A9p%C3%B4ts+d%27infrastructure&contents=read&pull_requests=read"

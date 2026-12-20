@@ -394,6 +394,9 @@ h3.stepno { display: block; margin: 32px 0 8px; }
 .items li:last-child { border-bottom: 0; }
 .items code { word-break: break-all; }
 details.adv { max-width: 860px; margin: 16px 0; }
+details.forge-card { max-width: 860px; margin: 10px 0; padding: 4px 14px; border: 1px solid var(--card-line); border-radius: 10px; }
+details.forge-card > summary { font-weight: 600; padding: 8px 0; cursor: pointer; }
+details.forge-card .btn { white-space: normal; }
 details.adv > summary { color: var(--t2); font-size: 13px; padding: 6px 0; }
 .field { display: grid; grid-template-columns: 260px 1fr; gap: 0 24px; padding: 18px 0; border-bottom: 1px solid var(--line); align-items: start; }
 .field > label { font-weight: 600; padding-top: 9px; }

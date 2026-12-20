@@ -30,7 +30,7 @@ func TestRepoPickerChecksTokenRepos(t *testing.T) {
 		t.Fatal("bouton de lecture des dépôts absent")
 	}
 	w := post(t, h, "/parametres/liste/catalog", url.Values{"key": {"connectors.repos"}}, true)
-	if !st.RepoCatalog(ctx).Pending || !strings.Contains(w.Body.String(), "Lecture des dépôts du jeton") || !strings.Contains(w.Body.String(), `hx-trigger="every 3s"`) {
+	if !st.RepoCatalog(ctx).Pending || !strings.Contains(w.Body.String(), "Lecture de vos dépôts avec le jeton") || !strings.Contains(w.Body.String(), `hx-trigger="every 3s"`) {
 		t.Fatalf("demande : %s", w.Body.String())
 	}
 
@@ -287,5 +287,51 @@ func TestReportCanBeSentNow(t *testing.T) {
 	_, b, _ = get(t, h, "GET", "/parametres?tab=alerts", nil)
 	if !strings.Contains(b, "Dernier rapport") || !strings.Contains(b, "échec : aucune destination") {
 		t.Error("le résultat du dernier envoi doit être affiché")
+	}
+}
+
+// Un dépôt GitLab privé se connecte sans documentation : les droits et le lien de création du
+// jeton sont sur la page, la case cochée écrit l'adresse de clonage de la forge.
+func TestForgeRepoCanBeConnected(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, b, _ := get(t, h, "GET", "/parametres?tab=connectors", nil)
+	for _, want := range []string{"personal-access-tokens/new?name=Argonis", "<b>Contents</b> et <b>Pull requests</b> en <b>Read-only</b>", "read_api</b> et <b>read_repository", "Choisissez le type et l'adresse"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("manque %q", want)
+		}
+	}
+	w := post(t, h, "/parametres", url.Values{"group": {"connectors"}, "connectors.forge": {"gitlab"}, "connectors.forge_url": {"https://gitlab.exemple.fr/"}}, true)
+	if !strings.Contains(w.Body.String(), `href="https://gitlab.exemple.fr/-/user_settings/personal_access_tokens?name=Argonis&amp;scopes=read_api,read_repository"`) ||
+		!strings.Contains(w.Body.String(), "nom et droits pré-remplis") {
+		t.Fatalf("lien de création du jeton GitLab : %s", w.Body.String())
+	}
+	if w := post(t, h, "/parametres", url.Values{"group": {"connectors"}, "connectors.forge_url": {"https://oauth2:glpat@gitlab.exemple.fr"}}, true); !strings.Contains(w.Body.String(), "pas de jeton dans l&#39;adresse") {
+		t.Errorf("jeton dans l'adresse : %s", w.Body.String())
+	}
+
+	if err := st.SetRepoCatalog(ctx, store.RepoCatalog{Repos: []store.CatalogRepo{
+		{FullName: "infra/sous/k8s", Branch: "main", Private: true, URL: "https://gitlab.exemple.fr/infra/sous/k8s.git", Forge: "GitLab gitlab.exemple.fr"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.TakeMeta(ctx, store.MetaRepoCatalogReq)
+	_, b, _ = get(t, h, "GET", "/parametres?tab=connectors", nil)
+	if !strings.Contains(b, `value="gitlab.exemple.fr/infra/sous/k8s"`) || !strings.Contains(b, "GitLab gitlab.exemple.fr") {
+		t.Fatal("la case du dépôt GitLab manque")
+	}
+	post(t, h, "/parametres/liste/pick", url.Values{"key": {"connectors.repos"}, "repo": {"gitlab.exemple.fr/infra/sous/k8s"}}, true)
+	v, _ := settings.Load(ctx, st)
+	if v["connectors.repos"] != "k8s=https://gitlab.exemple.fr/infra/sous/k8s.git@main" {
+		t.Fatalf("ligne écrite : %q", v["connectors.repos"])
+	}
+	_, b, _ = get(t, h, "GET", "/parametres?tab=connectors", nil)
+	if !strings.Contains(b, `value="gitlab.exemple.fr/infra/sous/k8s" checked`) {
+		t.Error("la case reste cochée")
 	}
 }

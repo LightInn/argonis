@@ -113,6 +113,15 @@ var Fields = []Field{
 		Help: "Jeton distinct, à créer en « Fine-grained token » limité à vos dépôts d'infrastructure : « Contents : Read and write » (créer la branche argonis/… et y commiter la ligne de version) et « Pull requests : Read and write » (ouvrir la PR). Rien de plus : Argonis ne fusionne jamais et n'écrit jamais sur la branche principale. Sans ces droits, GitHub refuse et Argonis affiche l'erreur.",
 	},
 	{
+		Key: keyForge, Group: GroupConnectors, Label: "Autre forge : type", Kind: Select, Options: []string{"aucune", "gitlab", "forgejo"},
+		Help: "GitLab (gitlab.com ou auto-hébergé), ou Forgejo, Gitea et Codeberg (même API). Ses dépôts sont clonés et lus comme ceux de GitHub, sans le suivi des PR de Renovate.",
+	},
+	{Key: keyForgeURL, Group: GroupConnectors, Label: "Autre forge : adresse", Kind: Text, Example: "https://gitlab.com"},
+	{
+		Key: keyForgeToken, Group: GroupConnectors, Label: "Autre forge : jeton (lecture)", Kind: Secret, Secret: true,
+		Help: "GitLab : read_api et read_repository. Forgejo, Gitea : repository et user en lecture. Rien de plus : Argonis ne fait que lire.",
+	},
+	{
 		Key: keyOpenPR, Group: GroupConnectors, Label: "Ouvrir des PR depuis Argonis", Kind: Bool,
 		Help: "Désactivé par défaut. Le bouton « Ouvrir la PR » est toujours visible sur les actions qui ont une version cible connue mais aucune PR (Renovate n'en a pas ouvert) ; tant que ce réglage est désactivé ou que le jeton d'écriture manque, il dit ce qui manque au lieu d'agir. Argonis ne fusionne rien : vous relisez et fusionnez.",
 	},
@@ -567,6 +576,9 @@ const (
 	keyProxmoxToken   = "connectors.proxmox_token"      //nolint:gosec // nom du réglage qui porte le jeton Proxmox, pas un secret
 	keyProxmoxIgnore  = "connectors.proxmox_ignore"     // invités Proxmox laissés de côté
 	keyGitHubWrite    = "connectors.github_write_token" // jeton GitHub en écriture
+	keyForge          = "connectors.forge"              // autre forge : gitlab ou forgejo
+	keyForgeURL       = "connectors.forge_url"          // son adresse
+	keyForgeToken     = "connectors.forge_token"        // son jeton en lecture
 	keyOpenPR         = "connectors.open_pr"            // ouvrir des PR depuis Argonis
 	keyPRInterval     = "connectors.pr_interval"        // fréquence de synchronisation des PR
 	keyRepoMap        = "connectors.repo_map"           // rattachement des dépôts aux cibles

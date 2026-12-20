@@ -109,7 +109,7 @@ func (c *Client) apiError(resp *http.Response, raw []byte) error {
 	e := &APIError{Status: resp.StatusCode}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		e.Message = "jeton refusé par GitHub (401) : absent, expiré ou révoqué"
+		e.Message = "jeton refusé par GitHub (401) : absent, expiré ou révoqué — créez-en un nouveau (" + ReadTokenLink + ")"
 	case resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0":
 		e.RateLimited = true
 		if n, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
@@ -120,10 +120,10 @@ func (c *Client) apiError(resp *http.Response, raw []byte) error {
 			e.Message += ", reprise à " + e.Reset.Format("15:04")
 		}
 	case resp.StatusCode == http.StatusNotFound:
-		e.Message = "dépôt introuvable ou jeton sans accès (404)"
+		e.Message = "dépôt introuvable ou jeton sans accès (404) : vérifiez son nom, ou ajoutez-le au « Repository access » du jeton"
 	case resp.StatusCode == http.StatusForbidden && strings.Contains(string(raw), "not accessible"):
 		e.NotAccessible = true
-		e.Message = "GitHub : accès refusé au jeton (403)"
+		e.Message = "GitHub : accès refusé au jeton (403) : il lui faut " + strings.Join(ReadRights, " et ")
 	default:
 		var m struct {
 			Message string `json:"message"`

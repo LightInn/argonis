@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -28,6 +29,31 @@ type CatalogRepo struct {
 	FullName string `json:"full_name"` // « organisation/nom »
 	Branch   string `json:"branch"`    // branche principale
 	Private  bool   `json:"private"`
+	// URL : adresse de clonage d'un dépôt hors GitHub (vide : https://github.com/FullName.git) ;
+	// Forge le nomme pour l'affichage (« GitLab gitlab.com »).
+	URL   string `json:"url,omitempty"`
+	Forge string `json:"forge,omitempty"`
+}
+
+// Key désigne le dépôt dans une sélection : « organisation/nom » pour GitHub, « hôte/chemin »
+// ailleurs (deux forges peuvent avoir le même « organisation/nom »).
+func (r CatalogRepo) Key() string {
+	if r.URL == "" {
+		return strings.ToLower(r.FullName)
+	}
+	return RepoURLKey(r.URL)
+}
+
+// RepoURLKey : « hôte/chemin » d'une adresse de dépôt, sans schéma, « .git » ni branche.
+func RepoURLKey(u string) string {
+	u = strings.ToLower(strings.TrimSpace(u))
+	if i := strings.Index(u, "://"); i >= 0 {
+		u = u[i+3:]
+	}
+	if i := strings.LastIndex(u, "@"); i > 0 && !strings.Contains(u[i:], "/") {
+		u = u[:i] // @branche
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(u, "/"), ".git")
 }
 
 // RequestRepoCatalog demande au collecteur de relire la liste des dépôts du jeton.

@@ -645,11 +645,14 @@ Argonis ne devine pas vos dépôts : on les lui donne, depuis **Paramètres → 
 | Réglage | Rôle |
 | --- | --- |
 | `connectors.github_token` | jeton GitHub **en lecture seule** (droits *Contents* et *Pull requests* en lecture, *Commit statuses* en lecture facultatif pour l'état du CI) : cloner, lister les PR. Secret : jamais affiché, ni dans le HTML, ni dans l'API, ni dans les journaux. |
+| `connectors.forge`, `connectors.forge_url`, `connectors.forge_token` | une forge en plus de GitHub : `gitlab` (gitlab.com ou auto-hébergé) ou `forgejo` (Forgejo, Gitea, Codeberg), son adresse (`https://gitlab.com`) et un jeton **en lecture** (GitLab : *read_api* et *read_repository* ; Forgejo : *repository* et *user* en lecture). Ses dépôts sont listés, clonés et testés comme ceux de GitHub, sans le suivi des PR de Renovate. Secret, comme le jeton GitHub. |
 | `connectors.proxmox_token` | jeton d'API d'un nœud Proxmox VE (`utilisateur@royaume!nom=secret`, rôle *PVEAuditor*) : inventaire des conteneurs LXC. Secret, comme le jeton GitHub. |
 | `connectors.proxmox_ignore` | VM et conteneurs Proxmox à laisser de côté, par numéro ou par nom, séparés par des virgules. |
 | `connectors.repos` | une ligne par dépôt : `nom=https://github.com/org/depot.git@branche` (ou un chemin local), ou `github:org/*` pour tous les dépôts non archivés d'une organisation. |
 | `connectors.repo_map` | rattachement dépôt → cible, quand le chemin ne suffit pas : `dépôt:préfixe=motif`, par exemple `fluxcd-calebasse:apps/overlays/prod/=*prod*` (le motif se lit sur l'identifiant, le nom ou le nœud de la cible). |
 | `connectors.pr_interval` | fréquence de lecture des PR (1 h par défaut, 5 min au plus court, `off`). |
+
+**Un dépôt privé, sans lire de documentation.** L'onglet donne, pour GitHub comme pour GitLab ou Forgejo, les droits minimaux du jeton et un bouton qui ouvre sa page de création (pré-remplie avec le nom et les droits sur GitHub et GitLab). Dès que le jeton est collé, Argonis lit les dépôts qu'il voit et les propose en cases à cocher ; une erreur dit quoi corriger : jeton refusé ou expiré (avec le lien pour en recréer un), droit manquant (lequel), dépôt introuvable, forge injoignable.
 
 **« Tester le connecteur »** (Paramètres, ou `POST /api/v1/settings/test-connector`) dit, dépôt par dépôt, s'il est lisible avec ce jeton et combien de PR de Renovate sont vues ; une erreur dit pourquoi (« dépôt introuvable ou jeton sans accès »).
 

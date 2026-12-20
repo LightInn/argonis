@@ -30,11 +30,13 @@ func repoRef(line string) string {
 	if i := strings.LastIndex(loc, "@"); i > 0 && !strings.Contains(loc[i:], "/") && strings.Contains(loc[:i], "://") {
 		loc = loc[:i]
 	}
-	o, r, ok := github.Slug(loc)
-	if !ok {
-		return ""
+	if o, r, ok := github.Slug(loc); ok {
+		return strings.ToLower(o + "/" + r)
 	}
-	return strings.ToLower(o + "/" + r)
+	if strings.Contains(loc, "://") {
+		return store.RepoURLKey(loc)
+	}
+	return ""
 }
 
 // RepoChoices présente la liste des dépôts du jeton face aux lignes déjà enregistrées.
@@ -51,9 +53,12 @@ func RepoChoices(lines string, cat store.RepoCatalog) []RepoChoice {
 	}
 	out := make([]RepoChoice, 0, len(cat.Repos))
 	for _, r := range cat.Repos {
-		full := strings.ToLower(r.FullName)
-		org, _, _ := strings.Cut(full, "/")
-		out = append(out, RepoChoice{CatalogRepo: r, Checked: have[full], Group: groups[org]})
+		c := RepoChoice{CatalogRepo: r, Checked: have[r.Key()]}
+		if r.URL == "" { // un groupe github:organisation/* ne couvre que GitHub
+			org, _, _ := strings.Cut(strings.ToLower(r.FullName), "/")
+			c.Group = groups[org]
+		}
+		out = append(out, c)
 	}
 	return out
 }
@@ -68,7 +73,7 @@ func PickRepos(lines string, cat store.RepoCatalog, picked []string) string {
 	}
 	out, names, kept := keptRepoLines(lines, cat, want)
 	for _, r := range cat.Repos {
-		ref := strings.ToLower(r.FullName)
+		ref := r.Key()
 		if want[ref] && !kept[ref] {
 			out = append(out, newRepoLine(r, names))
 		}
@@ -81,7 +86,7 @@ func PickRepos(lines string, cat store.RepoCatalog, picked []string) string {
 func keptRepoLines(lines string, cat store.RepoCatalog, want map[string]bool) (out []string, names, kept map[string]bool) {
 	inCat := map[string]bool{}
 	for _, r := range cat.Repos {
-		inCat[strings.ToLower(r.FullName)] = true
+		inCat[r.Key()] = true
 	}
 	names, kept = map[string]bool{}, map[string]bool{}
 	for _, l := range splitLines(lines) {
@@ -99,12 +104,19 @@ func keptRepoLines(lines string, cat store.RepoCatalog, want map[string]bool) (o
 
 // newRepoLine écrit la ligne d'un dépôt coché ; un nom déjà pris est préfixé par l'organisation.
 func newRepoLine(r store.CatalogRepo, names map[string]bool) string {
-	owner, name, _ := strings.Cut(r.FullName, "/")
+	owner, name := "", r.FullName
+	if i := strings.LastIndex(r.FullName, "/"); i >= 0 {
+		owner, name = strings.ReplaceAll(r.FullName[:i], "/", "-"), r.FullName[i+1:]
+	}
 	if names[name] {
 		name = owner + "-" + name
 	}
 	names[name] = true
-	l := name + "=https://github.com/" + r.FullName + ".git"
+	u := r.URL
+	if u == "" {
+		u = "https://github.com/" + r.FullName + ".git"
+	}
+	l := name + "=" + u
 	if r.Branch != "" {
 		l += "@" + r.Branch
 	}

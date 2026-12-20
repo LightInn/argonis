@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/bump"
+	"github.com/LightInn/argonis/internal/forge"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -89,6 +90,9 @@ type BumperConfig struct {
 	// requests en écriture) ne sert qu'à cela ; sans l'interrupteur, rien n'est jamais écrit.
 	WriteToken string
 	OpenPR     bool
+	// Forge : une forge GitLab ou Forgejo en plus de GitHub (Kind vide : aucune). Son jeton en
+	// lecture sert à lister et cloner ses dépôts, par l'environnement de git comme celui de GitHub.
+	Forge forge.Client
 	// ReadAt : quand les réglages de cette configuration ont été lus (zéro : à l'appel d'Apply).
 	// Une demande du dashboard attend une configuration lue après les réglages qu'elle suppose.
 	ReadAt time.Time
@@ -117,7 +121,7 @@ const scopeContainers = "conteneurs"
 // données d'un dépôt retiré sont purgées.
 func (b *Bumper) Apply(ctx context.Context, c BumperConfig) {
 	b.mu.Lock()
-	oldToken := b.cfg.Token
+	oldToken, oldForge := b.cfg.Token, b.cfg.Forge
 	b.cfg = c
 	b.appliedAt = c.ReadAt
 	if b.appliedAt.IsZero() {
@@ -128,8 +132,8 @@ func (b *Bumper) Apply(ctx context.Context, c BumperConfig) {
 	if b.Store == nil {
 		return
 	}
-	if c.Token != oldToken {
-		b.tokenChanged(ctx, c.Token, at)
+	if c.Token != oldToken || c.Forge.Kind != oldForge.Kind || c.Forge.Base != oldForge.Base || c.Forge.Token != oldForge.Token {
+		b.tokenChanged(ctx, c.Token+c.Forge.Token, at)
 	}
 	if n := strconv.Itoa(len(c.Repos)); true {
 		if old, _ := b.Store.Meta(ctx, store.MetaRepoCount); old != n {
@@ -672,6 +676,22 @@ func (b *Bumper) repoDeps(ctx context.Context, r BumpRepo) ([]bump.Dep, error) {
 	return bump.ScanDir(dir, r.Name)
 }
 
+// gitAuth : l'en-tête d'authentification de git pour ce dépôt, par l'environnement (jamais
+// dans les arguments ni l'adresse) : le jeton GitHub pour github.com, celui de l'autre forge
+// pour son hôte (GitLab et Forgejo acceptent le jeton comme mot de passe).
+func (b *Bumper) gitAuth(repoURL string) []string {
+	c := b.snapshot()
+	prefix, user, tok := "https://github.com/", "x-access-token", c.Token
+	if f := c.Forge; f.Kind != "" && f.Token != "" && strings.HasPrefix(repoURL, strings.TrimRight(f.Base, "/")+"/") {
+		prefix, user, tok = strings.TrimRight(f.Base, "/")+"/", "oauth2", f.Token
+	}
+	if tok == "" || !strings.HasPrefix(repoURL, prefix) {
+		return nil
+	}
+	cred := base64.StdEncoding.EncodeToString([]byte(user + ":" + tok))
+	return []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http." + prefix + ".extraheader", "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic " + cred}
+}
+
 // SafeName : un nom de dépôt utilisable comme nom de dossier.
 func SafeName(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -686,11 +706,7 @@ func (b *Bumper) syncRepo(ctx context.Context, r BumpRepo, dir string) error {
 	git := func(args ...string) error {
 		cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204 : git en dur, arguments passés sans shell
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		if tok := b.snapshot().Token; tok != "" && strings.HasPrefix(r.URL, "https://github.com/") {
-			cred := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
-			cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
-				"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic "+cred)
-		}
+		cmd.Env = append(cmd.Env, b.gitAuth(r.URL)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("git %s : %w : %s", args[0], err, strings.TrimSpace(string(out)))
 		}

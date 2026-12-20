@@ -22,6 +22,7 @@ var keyValidators = map[string]func(string) (string, error){
 	keyIntrusionHour:  validateHour,
 	keyReportHour:     validateHour,
 	keyReportHook:     validateWebhook,
+	keyForgeURL:       validateForgeURL,
 	keyWebhooks:       validateWebhooks,
 	keyRepos:          validateRepoLines,
 	keyRepoMap:        validateRepoMap,
@@ -181,6 +182,24 @@ func validateFeeds(v string) (string, error) {
 		lines = append(lines, l)
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+// validateForgeURL : l'adresse d'une forge, sans chemin d'API ni jeton (https://gitlab.com).
+func validateForgeURL(v string) (string, error) {
+	v = strings.TrimRight(strings.TrimSpace(v), "/")
+	if v == "" {
+		return "", nil
+	}
+	u, err := url.Parse(v)
+	switch {
+	case err != nil || !httpURL(v):
+		return "", errors.New("adresse https de la forge attendue, par exemple https://gitlab.com ou https://codeberg.org")
+	case u.User != nil:
+		return "", errors.New("pas de jeton dans l'adresse : collez-le dans le champ du jeton")
+	case strings.Contains(u.Path, "/api/"):
+		return "", errors.New("l'adresse de la forge seule, sans /api/… (https://gitlab.com)")
+	}
+	return v, nil
 }
 
 func httpURL(v string) bool {

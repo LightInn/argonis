@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/forge"
+	"github.com/LightInn/argonis/internal/github"
 	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
@@ -236,12 +238,54 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.forgetSober()
+	if tokenSaved(ch) {
+		// essai immédiat : la liste des dépôts du jeton se lit dès que le collecteur l'a reçu
+		if err := s.Store.RequestRepoCatalog(r.Context()); err == nil {
+			s.settingsPanel(w, r, group, "Jeton enregistré : Argonis lit vos dépôts avec lui, la liste apparaît ci-dessous dans quelques secondes.", nil)
+			return
+		}
+	}
 	if group == settings.GroupDisplay {
 		// l'apparence se lit sur toute la page, pas seulement dans le panneau
 		w.Header().Set("HX-Refresh", "true")
 	}
 	s.settingsPanel(w, r, group, "Réglages enregistrés. Le collecteur les applique dans les 10 secondes, sans redémarrage.", nil)
 }
+
+// tokenSaved : un jeton en lecture ou la forge viennent de changer (la liste des dépôts est à relire).
+func tokenSaved(ch settings.Change) bool {
+	for _, k := range []string{"connectors.github_token", "connectors.forge", "connectors.forge_url", "connectors.forge_token"} {
+		if _, ok := ch.Set[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// GitHubTokenLink : la création du jeton GitHub en lecture, pré-remplie.
+func (settingsData) GitHubTokenLink() string { return github.ReadTokenLink }
+
+// Forge : l'autre forge réglée (type vide : aucune), pour sa carte et son lien de création de jeton.
+func (d settingsData) Forge() forgeView {
+	v := forgeView{Kind: d.value("connectors.forge"), URL: d.value("connectors.forge_url")}
+	if v.Kind == "aucune" {
+		v.Kind = ""
+	}
+	if v.Kind != "" && v.URL != "" {
+		c := forge.Client{Kind: v.Kind, Base: v.URL}
+		v.Name, v.Link = c.Name(), c.TokenLink()
+	}
+	return v
+}
+
+// forgeView : la carte de l'autre forge.
+type forgeView struct {
+	Kind, URL  string
+	Name, Link string // vides tant que le type et l'adresse manquent
+}
+
+// Prefilled : la forge pré-remplit le jeton (nom et droits) depuis le lien.
+func (f forgeView) Prefilled() bool { return f.Kind == forge.GitLab }
 
 // subForm est un sous-ensemble des champs d'un onglet, enregistré par son propre formulaire.
 type subForm struct {
@@ -288,7 +332,7 @@ func (d settingsData) value(key string) string {
 
 // Polling : le panneau se recharge tant qu'une demande attend le collecteur.
 func (d settingsData) Polling() bool {
-	return d.Test.Pending || d.ConnTest.Pending || d.Catalog.Pending
+	return d.Test.Pending || d.ConnTest.Pending || d.Catalog.Pending || d.Report.Pending
 }
 
 // listView est une liste (dépôts, règles, flux…) présentée élément par élément.

@@ -64,14 +64,14 @@
 {{define "listcheck"}}{{if .Msg}}<span class="{{if .OK}}ok-text{{else}}err-text{{end}}">{{.Msg}}</span>{{end}}{{end}}
 
 {{define "repopicker"}}
-{{if .Catalog.Pending}}<p class="muted small">Lecture des dépôts du jeton…</p>
-{{else if .Catalog.Message}}<p class="small err-text">{{.Catalog.Message}}</p>{{end}}
+{{if .Catalog.Pending}}<p class="muted small" role="status">Lecture de vos dépôts avec le jeton…</p>
+{{else if .Catalog.Message}}<p class="small err-text" role="alert">{{.Catalog.Message}}</p>{{end}}
 {{if .Repos}}<form class="list-card pick" hx-post="/parametres/liste/pick" hx-target="#settings-panel" hx-swap="outerHTML">
   <input type="hidden" name="key" value="connectors.repos">
   <fieldset><legend>Dépôts lisibles avec ce jeton</legend>
   {{if gt (len .Repos) 30}}<input id="repo-filter" class="filter" type="search" placeholder="Filtrer les {{len .Repos}} dépôts" aria-label="Filtrer les dépôts" data-filter="#repo-checks" hx-preserve="true" autocomplete="off" spellcheck="false">{{end}}
   <div id="repo-checks" class="checks">
-  {{range .Repos}}<label><input type="checkbox" name="repo" value="{{.FullName}}"{{if or .Checked .Group}} checked{{end}}{{if and .Group (not .Checked)}} disabled{{end}}> <code>{{.FullName}}</code>{{if .Private}} <span class="tag">privé</span>{{end}}{{if .Group}} <span class="muted small">via {{.Group}}</span>{{end}}</label>
+  {{range .Repos}}<label><input type="checkbox" name="repo" value="{{.Key}}"{{if or .Checked .Group}} checked{{end}}{{if and .Group (not .Checked)}} disabled{{end}}> <code>{{.FullName}}</code>{{if .Forge}} <span class="muted small">{{.Forge}}</span>{{end}}{{if .Private}} <span class="tag">privé</span>{{end}}{{if .Group}} <span class="muted small">via {{.Group}}</span>{{end}}</label>
   {{end}}</div></fieldset>
   <button class="btn">Enregistrer la sélection</button>
   <button type="button" class="btn secondary btn-small" hx-post="/parametres/liste/catalog" hx-target="#settings-panel" hx-swap="outerHTML">Actualiser</button>
@@ -145,11 +145,22 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{end}}
 
 {{define "connectors"}}
-<h2>GitHub et Renovate</h2>
-<p class="muted">Connectez les dépôts qui décrivent votre infrastructure (manifestes, Helm, Flux). Argonis y retrouve le fichier à modifier pour chaque mise à jour et relie les pull requests ouvertes par Renovate.</p>
-<h3 class="stepno">1. Jeton GitHub</h3>
-{{template "fieldform" (.Pick "connectors.github_token")}}
-<h3 class="stepno">2. Dépôts</h3>
+<h2>Dépôts d'infrastructure</h2>
+<p class="muted">Les dépôts qui décrivent votre infrastructure (manifestes, Helm, Flux, Terraform) : Argonis y retrouve le fichier à modifier pour chaque mise à jour et relie les pull requests de Renovate.</p>
+<h3 class="stepno">1. Un jeton en lecture</h3>
+{{$f := .Forge}}
+<details class="forge-card"{{if not $f.Kind}} open{{end}}><summary>GitHub</summary>
+  <p class="small">Droits, sur vos dépôts d'infrastructure seulement : <b>Contents</b> et <b>Pull requests</b> en <b>Read-only</b>. Rien d'autre.</p>
+  <p><a class="btn secondary btn-small" href="{{.GitHubTokenLink}}" target="_blank" rel="noopener noreferrer">Créer le jeton sur GitHub</a> <span class="muted small">nom et droits pré-remplis : choisissez les dépôts, générez, collez-le ici.</span></p>
+  {{template "fieldform" (.Pick "connectors.github_token")}}
+</details>
+<details class="forge-card"{{if $f.Kind}} open{{end}}><summary>GitLab, Forgejo, Gitea ou Codeberg</summary>
+  <p class="small">Droits : GitLab <b>read_api</b> et <b>read_repository</b> ; Forgejo, Gitea, Codeberg <b>repository</b> et <b>user</b> en lecture. Rien d'autre.</p>
+  {{if $f.Link}}<p><a class="btn secondary btn-small" href="{{$f.Link}}" target="_blank" rel="noopener noreferrer">Créer le jeton sur {{$f.Name}}</a> <span class="muted small">{{if $f.Prefilled}}nom et droits pré-remplis : générez, collez-le ici.{{else}}« Générer un jeton », cochez ces deux droits en lecture, collez-le ici.{{end}}</span></p>
+  {{else}}<p class="muted small">Choisissez le type et l'adresse, enregistrez : le lien de création du jeton apparaît.</p>{{end}}
+  {{template "fieldform" (.Pick "connectors.forge" "connectors.forge_url" "connectors.forge_token")}}
+</details>
+<h3 class="stepno">2. Cochez vos dépôts</h3>
 {{template "repopicker" .}}
 {{template "listeditor" (.List "connectors.repos")}}
 {{template "declchoices" .}}

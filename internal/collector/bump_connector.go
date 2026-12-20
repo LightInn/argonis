@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/forge"
 	"github.com/LightInn/argonis/internal/github"
 
 	"github.com/LightInn/argonis/internal/store"
@@ -39,9 +40,10 @@ func (b *Bumper) TestConnector(ctx context.Context) store.ConnectorTest {
 		return res
 	}
 	gh := b.gh()
+	forgeCfg := b.snapshot().Forge
 	ok := len(warns) == 0
 	for _, r := range repos {
-		cr, prs := checkRepo(ctx, gh, r)
+		cr, prs := checkRepo(ctx, gh, &forgeCfg, r)
 		res.PRs += prs
 		ok = ok && cr.OK
 		res.Repos = append(res.Repos, cr)
@@ -55,7 +57,7 @@ func (b *Bumper) TestConnector(ctx context.Context) store.ConnectorTest {
 	default:
 		res.Message = "au moins un dépôt n'est pas lisible"
 	}
-	if b.snapshot().Token == "" {
+	if c := b.snapshot(); c.Token == "" && c.Forge.Token == "" {
 		res.Message += " (aucun jeton : dépôts publics seulement)"
 	}
 	return res
@@ -63,7 +65,7 @@ func (b *Bumper) TestConnector(ctx context.Context) store.ConnectorTest {
 
 // checkRepo vérifie un dépôt : dossier local lisible, ou dépôt GitHub et ses PR de Renovate
 // (prs, leur nombre).
-func checkRepo(ctx context.Context, gh *github.Client, r BumpRepo) (cr store.ConnectorRepo, prs int) {
+func checkRepo(ctx context.Context, gh *github.Client, f *forge.Client, r BumpRepo) (cr store.ConnectorRepo, prs int) {
 	cr = store.ConnectorRepo{Name: r.Name}
 	m := githubSlug.FindStringSubmatch(r.URL)
 	switch {
@@ -72,6 +74,14 @@ func checkRepo(ctx context.Context, gh *github.Client, r BumpRepo) (cr store.Con
 			cr.Message = "dossier introuvable : " + r.Path
 		} else {
 			cr.OK, cr.Message = true, "dossier local lisible"
+		}
+		return cr, 0
+	case m == nil && f.Kind != "" && f.Token != "" && strings.HasPrefix(r.URL, strings.TrimRight(f.Base, "/")+"/"):
+		path := strings.TrimPrefix(r.URL, strings.TrimRight(f.Base, "/")+"/")
+		if fr, err := f.Check(ctx, path); err != nil {
+			cr.Message = err.Error()
+		} else {
+			cr.OK, cr.Message = true, fmt.Sprintf("%s lisible sur %s (branche %s), sans suivi des PR", fr.FullName, f.Name(), fr.Branch)
 		}
 		return cr, 0
 	case m == nil:
@@ -101,6 +111,24 @@ func checkRepo(ctx context.Context, gh *github.Client, r BumpRepo) (cr store.Con
 	}
 	cr.OK, cr.Message = true, msg+fmt.Sprintf(", %d PR de Renovate", prs)
 	return cr, prs
+}
+
+func (b *Bumper) githubCatalog(ctx context.Context) ([]store.CatalogRepo, error) {
+	rs, err := b.gh().Repos(ctx)
+	out := make([]store.CatalogRepo, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, store.CatalogRepo{FullName: r.FullName, Branch: r.Branch, Private: r.Private})
+	}
+	return out, err
+}
+
+func forgeCatalog(ctx context.Context, f *forge.Client) ([]store.CatalogRepo, error) {
+	rs, err := f.Repos(ctx)
+	out := make([]store.CatalogRepo, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, store.CatalogRepo{FullName: r.FullName, Branch: r.Branch, Private: r.Private, URL: r.CloneURL, Forge: f.Name()})
+	}
+	return out, err
 }
 
 // requestWait : au-delà, une demande se traite même si les réglages enregistrés avant elle
@@ -133,7 +161,7 @@ func (b *Bumper) ready(ctx context.Context, key string) bool {
 // tokenChanged : un nouveau jeton en lecture appelle une nouvelle liste de ses dépôts ; sans
 // jeton, la liste est vidée.
 // La demande porte la date de cette configuration : elle est prête aussitôt.
-func (b *Bumper) tokenChanged(ctx context.Context, token string, at time.Time) {
+func (b *Bumper) tokenChanged(ctx context.Context, token string, at time.Time) { // token : tous les jetons en lecture, mis bout à bout
 	if token == "" {
 		_ = b.Store.SetRepoCatalog(ctx, store.RepoCatalog{At: time.Now().UTC(), Repos: []store.CatalogRepo{}})
 		return
@@ -153,21 +181,32 @@ func (b *Bumper) catalogTick(ctx context.Context) {
 	_ = b.Store.SetRepoCatalog(ctx, b.Catalog(ctx))
 }
 
-// Catalog liste les dépôts que le jeton en lecture peut lire. Les messages viennent du client
-// GitHub : sans le jeton.
+// Catalog liste les dépôts que les jetons en lecture (GitHub, autre forge) peuvent lire. Les
+// messages viennent des clients : sans le jeton.
 func (b *Bumper) Catalog(ctx context.Context) store.RepoCatalog {
 	res := store.RepoCatalog{At: time.Now().UTC(), Repos: []store.CatalogRepo{}}
-	if b.snapshot().Token == "" {
-		res.Message = "aucun jeton GitHub en lecture : collez-en un pour voir vos dépôts"
+	c := b.snapshot()
+	f := c.Forge
+	hasForge := f.Kind != "" && f.Base != "" && f.Token != ""
+	if c.Token == "" && !hasForge {
+		res.Message = "aucun jeton en lecture : collez-en un pour voir vos dépôts"
 		return res
 	}
-	rs, err := b.gh().Repos(ctx)
-	if err != nil {
-		res.Message = err.Error()
-		return res
+	var msgs []string
+	if c.Token != "" {
+		rs, err := b.githubCatalog(ctx)
+		res.Repos = append(res.Repos, rs...)
+		if err != nil {
+			msgs = append(msgs, "GitHub : "+err.Error())
+		}
 	}
-	for _, r := range rs {
-		res.Repos = append(res.Repos, store.CatalogRepo{FullName: r.FullName, Branch: r.Branch, Private: r.Private})
+	if hasForge {
+		rs, err := forgeCatalog(ctx, &f)
+		res.Repos = append(res.Repos, rs...)
+		if err != nil {
+			msgs = append(msgs, f.Name()+" : "+err.Error())
+		}
 	}
+	res.Message = strings.Join(msgs, " ; ")
 	return res
 }

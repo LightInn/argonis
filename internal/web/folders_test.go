@@ -31,7 +31,7 @@ func TestFolders(t *testing.T) {
 		t.Fatal("sans dossier, rien ne doit changer à l'écran, sauf une entrée pour ranger")
 	}
 	// Deux machines : la vue de flotte, une ligne par machine, la plus pressante d'abord.
-	if strings.Count(body, `<li class="fleet-row`) != 2 || !strings.Contains(body, `href="/targets/vps2/host">vps2</a>`) {
+	if strings.Count(body, `<li class="fleet-row`) != 2 || !strings.Contains(body, `href="/targets/vps2%2Fhost">vps2</a>`) {
 		t.Error("vue de flotte absente")
 	}
 	// Cette entrée range un groupe entier par son nom.

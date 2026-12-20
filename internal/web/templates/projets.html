@@ -10,7 +10,7 @@
   <h2 id="fleet-h">Flotte <span class="muted small">{{if $.Asking}}{{$.Asking}} sur {{len .}} {{plural $.Asking "demande" "demandent"}} quelque chose{{else}}{{len .}} machines, rien à faire{{end}}</span></h2>
   <ul class="fleet-rows">
   {{range .}}<li class="fleet-row{{if lt .Rank 3}} urgent{{end}}">
-    <span class="fr-name"><a href="/targets/{{pathEsc .Name}}/host">{{.Name}}</a>
+    <span class="fr-name"><a href="/targets/{{pathEsc (printf "%s/host" .Name)}}">{{.Name}}</a>
       <span class="muted small">{{.Role}}{{if .Kube}} · nœud {{if .Clusters}}{{join .Clusters ", "}}{{else}}de cluster{{end}}{{end}}</span>
       {{range .Folders}}{{if .}}<a class="tag" href="?dossier={{urlquery .}}">{{.}}</a>{{end}}{{end}}</span>
     <span class="fr-seen small{{if .Silent}} err-text{{else}} muted{{end}}">{{if not .Known}}{{else if .LastSeen.IsZero}}jamais de nouvelle{{else if .Silent}}silencieuse, {{ago .LastSeen}}{{else}}{{ago .LastSeen}}{{end}}</span>

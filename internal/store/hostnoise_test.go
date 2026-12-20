@@ -147,7 +147,7 @@ func TestDistroStatusInSnapshot(t *testing.T) {
 	st := openTest(t)
 	seedHost(t, st)
 	ctx := context.Background()
-	must(t, st.SaveEPSS(ctx, []string{"CVE-2025-1000"}, []intel.EPSS{{CVE: "CVE-2025-1000", Score: 0.3, Percentile: 0.9}}))
+	must(t, st.SaveEPSS(ctx, []string{"CVE-2025-1000"}, []intel.EPSS{{CVE: "CVE-2025-1000", Score: 0.05, Percentile: 0.9}}))
 	level := func(id string) (string, []relevance.Reason) {
 		fs, err := st.Findings(ctx, FindingFilter{All: true, VulnID: id, Limit: 10})
 		must(t, err)
@@ -157,7 +157,7 @@ func TestDistroStatusInSnapshot(t *testing.T) {
 		return fs[0].Relevance, fs[0].Reasons
 	}
 	if l, _ := level("DEBIAN-CVE-2025-1000"); l != relevance.Relevant {
-		t.Fatalf("EPSS 30 %% sans décision : %s", l)
+		t.Fatalf("EPSS 5 %% sans décision : %s", l)
 	}
 	must(t, st.ReplaceDistroStatus(ctx, []string{"Debian:13", "Debian:12"}, []intel.DistroStatus{
 		{Ecosystem: "Debian:13", Source: "binutils", CVE: "CVE-2025-1000", Status: intel.DistroIgnored, Note: "Minor issue"},
@@ -170,6 +170,11 @@ func TestDistroStatusInSnapshot(t *testing.T) {
 	}
 	if l, _ := level("DEBIAN-CVE-2025-1001"); l != relevance.Relevant {
 		t.Errorf("KEV : %s", l)
+	}
+	// Exploitation probable : la décision de Debian ne masque plus rien.
+	must(t, st.SaveEPSS(ctx, []string{"CVE-2025-1000"}, []intel.EPSS{{CVE: "CVE-2025-1000", Score: 0.6, Percentile: 0.99}}))
+	if l, _ := level("DEBIAN-CVE-2025-1000"); l != relevance.Relevant {
+		t.Errorf("EPSS 60 %% : %s", l)
 	}
 	if _, rs := level("DEBIAN-CVE-2025-2000"); slices.ContainsFunc(rs, func(r relevance.Reason) bool { return r.Code == "distro_ignored" }) {
 		t.Error("décision d'une autre version appliquée")

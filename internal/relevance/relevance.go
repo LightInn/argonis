@@ -265,10 +265,12 @@ var distroDecisions = map[string]struct{ code, verb string }{
 	"no-dsa":      {"distro_nodsa", "ne publiera pas d'avis"},
 }
 
-// distroApplies : la décision de la distribution peut ranger ce constat.
+// distroApplies : la décision de la distribution peut ranger ce constat. Comme les
+// hypothèses, elle s'efface devant une exploitation probable (EPSS ≥ 10 %, seuil de
+// third_party) et sur une cible exposée : Debian juge l'impact en général, pas ici.
 func distroApplies(in Input) bool {
 	switch {
-	case in.KEV, in.Fixed != "", in.Listening:
+	case in.KEV, in.Fixed != "", in.Listening, in.Exposed, in.EPSSKnown && in.EPSS >= 0.1:
 		return false
 	case isKernel(in.Package) && !in.NotBooted && !in.Container:
 		return false

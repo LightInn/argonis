@@ -373,9 +373,9 @@ func TestDisputed(t *testing.T) {
 // Décisions du suivi de sécurité de Debian (no-dsa, ignored, postponed, end-of-life).
 func TestAssessDistro(t *testing.T) {
 	old := time.Now().Add(-365 * 24 * time.Hour)
-	// EPSS élevé : seule la décision de Debian peut ranger la faille.
+	// EPSS de 5 % : seule la décision de Debian peut ranger la faille.
 	host := Input{
-		Ecosystem: "Debian:13", Package: "binutils", EPSSKnown: true, EPSS: 0.3, Published: old,
+		Ecosystem: "Debian:13", Package: "binutils", EPSSKnown: true, EPSS: 0.05, Published: old,
 		Distro: Distro{Status: "ignored", Note: "Minor issue"},
 	}
 	with := func(f func(*Input)) Input { in := host; f(&in); return in }
@@ -399,6 +399,9 @@ func TestAssessDistro(t *testing.T) {
 		{"démon possible, services non relevés", Relevant, "", "", with(func(i *Input) { i.Package = "openssh" })},
 		{"démon, services relevés, n'écoute pas", Unlikely, "distro_ignored", "", with(func(i *Input) { i.Package, i.ServicesKnown = "openssh", true })},
 		{"aucune décision", Relevant, "", "", with(func(i *Input) { i.Distro = Distro{} })},
+		{"exploitation probable (EPSS 60 %)", Relevant, "epss_high", "", with(func(i *Input) { i.Package, i.Distro, i.EPSS = "curl", Distro{"no-dsa", "Minor issue"}, 0.6 })},
+		{"EPSS juste sous 10 %", Unlikely, "distro_nodsa", "", with(func(i *Input) { i.Package, i.Distro, i.EPSS = "curl", Distro{"no-dsa", "Minor issue"}, 0.099 })},
+		{"cible exposée", Relevant, "exposed", "", with(func(i *Input) { i.Exposed = true })},
 		{"openssh-client seul : pas de démon", Unlikely, "distro_ignored", "", with(func(i *Input) { i.Package, i.Facts.Binaries = "openssh", []string{"openssh-client"} })},
 		{"openssh-server installé", Relevant, "", "", with(func(i *Input) { i.Package, i.Facts.Binaries = "openssh", []string{"openssh-client", "openssh-server"} })},
 		{"qemu-utils seul, sans correctif ni EPSS élevé", Unlikely, "no_fix_low_epss", "", with(func(i *Input) {

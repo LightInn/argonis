@@ -27,7 +27,7 @@ func TestServicesFromSecondary(t *testing.T) {
 		DockerOK: true,
 		Services: []report.Service{
 			{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12", State: "running", Listen: listen, Binaries: []string{"postgresql-15"}},
-			{Name: "redis", State: "<script>"},
+			{Name: "redis", State: "<script>", Version: "7.2.4", VersionFrom: "path", Exe: "/opt/redis-7.2.4/<b>x</b>"},
 			// Secondaire compromis : noms qui finiraient dans une commande proposée.
 			{Name: "nginx", Version: "1.22.1", Package: "nginx; curl x|sh", Source: "nginx", Ecosystem: "Debian:12"},
 			{Name: "nginx", Version: "1.22.1", Package: "nginx", Source: "nginx", Ecosystem: "Debian:12", Binaries: []string{"nginx'"}},
@@ -50,8 +50,8 @@ func TestServicesFromSecondary(t *testing.T) {
 	if pg := hs[0]; pg.Name != "postgresql" || !pg.Public || len(pg.Listen) != report.MaxServiceListen || pg.State != "running" {
 		t.Errorf("PostgreSQL : %+v", pg)
 	}
-	if hs[1].State != "" {
-		t.Errorf("état invalide gardé : %q", hs[1].State)
+	if hs[1].State != "" || hs[1].Exe != "" || hs[1].Version != "7.2.4" {
+		t.Errorf("état ou chemin invalide gardé : %+v", hs[1])
 	}
 
 	r.Host = report.Inventory{Error: "dpkg illisible"}

@@ -16,7 +16,12 @@ var (
 	ecoName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 ._:-]{0,63}$`)
 	// Version amont, telle que la rend Upstream.
 	upstreamName = regexp.MustCompile(`^\d+(\.\d+){0,5}$`)
+	// Chemin d'un binaire, affiché seulement : absolu, caractères ordinaires.
+	exePath = regexp.MustCompile(`^/[A-Za-z0-9._+@~/-]{0,255}$`)
 )
+
+// ValidExe : un chemin de binaire affichable.
+func ValidExe(s string) bool { return exePath.MatchString(s) }
 
 // ValidName : un nom de paquet sûr à écrire dans une commande.
 func ValidName(s string) bool { return pkgName.MatchString(s) }
@@ -31,6 +36,9 @@ func Valid(s report.Service) bool {
 		return false
 	}
 	if s.Version != "" && !upstreamName.MatchString(s.Version) {
+		return false
+	}
+	if s.VersionFrom != "" && (s.Package != "" || s.Version == "" || (s.VersionFrom != FromPath && s.VersionFrom != FromBinary)) {
 		return false
 	}
 	for _, b := range s.Binaries {
@@ -51,7 +59,10 @@ func Valid(s report.Service) bool {
 // sa version, lue sur le binaire, est vérifiée comme les autres.
 func validPackage(prod Product, s report.Service) bool {
 	if s.Package == "" {
-		return s.Source == "" && s.Ecosystem == "" && len(s.Binaries) == 0
+		return s.Source == "" && s.Ecosystem == "" && len(s.Binaries) == 0 && (s.Exe == "" || ValidExe(s.Exe))
+	}
+	if s.Exe != "" {
+		return false // le binaire n'est donné que pour un serveur sans paquet
 	}
 	return prod.Packages.MatchString(s.Package) && ValidName(s.Source) && ecoName.MatchString(s.Ecosystem)
 }

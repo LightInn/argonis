@@ -18,6 +18,7 @@ const (
 	idPostgreSQL = "postgresql"
 	idNginx      = "nginx"
 	idHAProxy    = "haproxy"
+	idMariaDB    = "mariadb"
 )
 
 // Catégories de services.
@@ -72,7 +73,7 @@ var Catalog = []Product{
 		Vendor:   []string{"pgdg"},
 	},
 	{
-		ID: "mariadb", Label: "MariaDB", Category: CatDB, EOL: "mariadb",
+		ID: idMariaDB, Label: "MariaDB", Category: CatDB, EOL: idMariaDB,
 		CPE:        []string{"mariadb:mariadb"},
 		Packages:   regexp.MustCompile(`(?i)^mariadb-server(-core)?(-\d[\d.]*)?$`),
 		Exes:       []string{"mariadbd", "mysqld"},

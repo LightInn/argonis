@@ -129,6 +129,11 @@ type Service struct {
 	// postgresql-client-15, libpq5) : les failles de la source ne sont corrigées qu'en les mettant
 	// tous à jour. Vide (secondaire plus ancien) : les failles restent au geste de l'hôte.
 	Binaries []string `json:"binaries,omitempty"`
+	// Serveur sans paquet (installé à la main) : son binaire, et d'où vient sa version, lue sans
+	// rien exécuter : "path" (nom d'un dossier ou du binaire) ou "binary" (marque écrite dans le
+	// binaire). Version vide : inconnue.
+	Exe         string `json:"exe,omitempty"`
+	VersionFrom string `json:"version_from,omitempty"`
 }
 
 // Limites d'un envoi, pour qu'un secondaire défaillant ou compromis ne puisse pas

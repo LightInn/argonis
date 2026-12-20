@@ -24,6 +24,9 @@ type Service struct {
 	Latest string `json:"latest,omitempty"` // dernière version publiée de la branche
 	EOL    string `json:"eol,omitempty"`    // fin de support de la branche (AAAA-MM-JJ)
 	Ended  bool   `json:"ended,omitempty"`  // la branche n'est plus maintenue par l'éditeur
+	// Serveur sans paquet : son binaire, et d'où vient sa version (« path », « binary »).
+	Exe         string `json:"exe,omitempty"`
+	VersionFrom string `json:"version_from,omitempty"`
 }
 
 // ActionService : le service d'un geste `service` (champ ajouté en v0.11).
@@ -40,6 +43,11 @@ type ActionService struct {
 	Public  bool     `json:"public"`
 	State   string   `json:"state"`
 	Ports   []string `json:"ports"`
+	// Serveur sans paquet (installé à la main) : pas de commande ; version inconnue quand
+	// Version est vide.
+	Unpackaged  bool   `json:"unpackaged,omitempty"`
+	Exe         string `json:"exe,omitempty"`
+	VersionFrom string `json:"version_from,omitempty"`
 }
 
 func date(t time.Time) string {
@@ -56,7 +64,7 @@ func ServicesOf(hs []store.HostService) []Service {
 		out = append(out, Service{
 			Name: h.Name, Label: h.Label, Category: h.Category, Version: h.Version, Package: h.Package, State: h.State,
 			Listen: nonNil(h.Listen), Public: h.Public, Vendor: h.Vendor, Branch: h.Branch,
-			Latest: h.Latest, EOL: date(h.EOL), Ended: h.Ended,
+			Latest: h.Latest, EOL: date(h.EOL), Ended: h.Ended, Exe: h.Exe, VersionFrom: h.VersionFrom,
 		})
 	}
 	return out
@@ -69,6 +77,7 @@ func actionServiceOf(s *store.ActionService) *ActionService {
 	return &ActionService{
 		Name: s.Name, Label: s.Label, Version: s.Version, Branch: s.Branch, Latest: s.Latest, EOL: date(s.EOL), Ended: s.Ended,
 		Migrate: s.Migrate, Vendor: s.Vendor, Public: s.Public, State: s.State, Ports: nonNil(s.Ports),
+		Unpackaged: s.Unpackaged, Exe: s.Exe, VersionFrom: s.VersionFrom,
 	}
 }
 

@@ -30,7 +30,9 @@ func Detect(pkgs []report.Package, procs []Process, procOK bool) []report.Servic
 				// un serveur sans paquet peut être celui d'un conteneur : pas de service fantôme.
 				continue
 			}
-			out = append(out, found{i, report.Service{Name: Catalog[i].ID}})
+			svc := report.Service{Name: Catalog[i].ID, Exe: cleanExe(pr.Exe)}
+			svc.Version, svc.VersionFrom = ExeVersion(Catalog[i], pr.Exe, pr.Open)
+			out = append(out, found{i, svc})
 			j = len(out) - 1
 		}
 		running[j] = true

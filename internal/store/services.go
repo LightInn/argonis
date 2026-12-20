@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS services (
 	public INTEGER NOT NULL DEFAULT 0,
 	vendor INTEGER NOT NULL DEFAULT 0,
 	binaries TEXT NOT NULL DEFAULT '',
+	exe TEXT NOT NULL DEFAULT '',
+	version_from TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (target_id, name, package, version)
 );
 CREATE TABLE IF NOT EXISTS eol_cycles (
@@ -58,6 +60,10 @@ type HostService struct {
 	Public    bool     // écoute sur toutes les interfaces ou une adresse publique
 	Vendor    bool     // paquet du dépôt de l'éditeur, hors distribution
 	Binaries  []string // paquets binaires installés de la source : ceux que le geste met à jour
+	// Serveur sans paquet (installé à la main) : son binaire, et d'où vient sa version
+	// (services.FromPath, services.FromBinary ; "" avec une version vide : inconnue).
+	Exe         string
+	VersionFrom string
 
 	// Fin de support (vide sans données : source coupée, produit inconnu d'endoflife.date).
 	Branch string    // branche de la version (« 15 », « 7.0 »)
@@ -132,10 +138,10 @@ func (s *Store) ReplaceServices(ctx context.Context, targetID string, svcs []rep
 			if !services.Valid(v) {
 				continue // produit inconnu de cette version (secondaire plus récent), ou noms invalides
 			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO services(target_id, name, package, version, source, ecosystem, state, listen, public, vendor, binaries)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			_, err := tx.ExecContext(ctx, `INSERT INTO services(target_id, name, package, version, source, ecosystem, state, listen, public, vendor, binaries, exe, version_from)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 				targetID, v.Name, v.Package, v.Version, v.Source, v.Ecosystem, v.State, strings.Join(v.Listen, ","), services.Public(v.Listen), v.Vendor,
-				strings.Join(v.Binaries, " "))
+				strings.Join(v.Binaries, " "), v.Exe, v.VersionFrom)
 			if err != nil {
 				return err
 			}
@@ -154,20 +160,20 @@ func (s *Store) sameServices(ctx context.Context, targetID string, svcs []report
 	for _, v := range svcs {
 		k := [3]string{v.Name, v.Package, v.Version}
 		if _, dup := want[k]; !dup && services.Valid(v) {
-			want[k] = serviceSig(v.Source, v.Ecosystem, v.State, strings.Join(v.Listen, ","), services.Public(v.Listen), v.Vendor, strings.Join(v.Binaries, " "))
+			want[k] = serviceSig(v.Source, v.Ecosystem, v.State, strings.Join(v.Listen, ","), services.Public(v.Listen), v.Vendor, strings.Join(v.Binaries, " "), v.Exe, v.VersionFrom)
 		}
 	}
 	n := 0
 	same := true
-	err := s.each(ctx, `SELECT name, package, version, source, ecosystem, state, listen, public, vendor, binaries FROM services WHERE target_id = ?`, func(rows *sql.Rows) error {
+	err := s.each(ctx, `SELECT name, package, version, source, ecosystem, state, listen, public, vendor, binaries, exe, version_from FROM services WHERE target_id = ?`, func(rows *sql.Rows) error {
 		var k [3]string
-		var source, eco, state, listen, binaries string
+		var source, eco, state, listen, binaries, exe, versionFrom string
 		var public, vendor bool
-		if err := rows.Scan(&k[0], &k[1], &k[2], &source, &eco, &state, &listen, &public, &vendor, &binaries); err != nil {
+		if err := rows.Scan(&k[0], &k[1], &k[2], &source, &eco, &state, &listen, &public, &vendor, &binaries, &exe, &versionFrom); err != nil {
 			return err
 		}
 		n++
-		if sig, ok := want[k]; !ok || sig != serviceSig(source, eco, state, listen, public, vendor, binaries) {
+		if sig, ok := want[k]; !ok || sig != serviceSig(source, eco, state, listen, public, vendor, binaries, exe, versionFrom) {
 			same = false
 		}
 		return nil
@@ -175,8 +181,8 @@ func (s *Store) sameServices(ctx context.Context, targetID string, svcs []report
 	return same && n == len(want), err
 }
 
-func serviceSig(source, eco, state, listen string, public, vendor bool, binaries string) string {
-	return strings.Join([]string{source, eco, state, listen, strconv.FormatBool(public), strconv.FormatBool(vendor), binaries}, "\x1f")
+func serviceSig(source, eco, state, listen string, public, vendor bool, binaries, exe, versionFrom string) string {
+	return strings.Join([]string{source, eco, state, listen, strconv.FormatBool(public), strconv.FormatBool(vendor), binaries, exe, versionFrom}, "\x1f")
 }
 
 // EOLCycle est une branche d'un produit et sa fin de support.
@@ -278,11 +284,11 @@ func (s *Store) loadServices(ctx context.Context, now time.Time) (map[string][]H
 		return nil, err
 	}
 	out := map[string][]HostService{}
-	err := s.each(ctx, `SELECT s.target_id, s.name, s.package, s.version, s.source, s.ecosystem, s.state, s.listen, s.public, s.vendor, s.binaries
+	err := s.each(ctx, `SELECT s.target_id, s.name, s.package, s.version, s.source, s.ecosystem, s.state, s.listen, s.public, s.vendor, s.binaries, s.exe, s.version_from
 FROM services s JOIN targets t ON t.id = s.target_id WHERE t.present = 1 ORDER BY s.target_id`, func(r *sql.Rows) error {
 		var h HostService
 		var listen, bins string
-		if err := r.Scan(&h.TargetID, &h.Name, &h.Package, &h.Version, &h.Source, &h.Ecosystem, &h.State, &listen, &h.Public, &h.Vendor, &bins); err != nil {
+		if err := r.Scan(&h.TargetID, &h.Name, &h.Package, &h.Version, &h.Source, &h.Ecosystem, &h.State, &listen, &h.Public, &h.Vendor, &bins, &h.Exe, &h.VersionFrom); err != nil {
 			return err
 		}
 		h.Listen, h.Binaries = splitNonEmpty(listen, ","), strings.Fields(bins)

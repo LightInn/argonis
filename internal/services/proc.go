@@ -14,9 +14,12 @@ import (
 // Process est un processus d'un service du catalogue, avec les adresses TCP sur lesquelles il
 // écoute.
 type Process struct {
-	PID    int
-	Name   string   // comm (« postgres »)
-	Exe    string   // chemin de l'exécutable ("" : illisible)
+	PID  int
+	Name string // comm (« postgres »)
+	Exe  string // chemin de l'exécutable ("" : illisible)
+	// Open : où lire l'exécutable (/proc/<pid>/exe : le fichier qui tourne, même remplacé
+	// depuis). Il n'est jamais exécuté.
+	Open   string
 	Listen []string // « 0.0.0.0:5432 », « [::1]:6379 »
 	// Host : le processus est dans l'espace de montage de l'hôte, vérifié. Faux quand cet
 	// espace est illisible (collecteur en conteneur sans CAP_SYS_PTRACE) : il peut alors
@@ -82,7 +85,7 @@ func readProcess(dir, hostNS string, wanted map[string]bool, listen map[string]s
 	if hostNS != "" && ns != "" && ns != hostNS {
 		return Process{}, false // conteneur
 	}
-	p := Process{PID: pid, Name: name, Exe: readLink(filepath.Join(dir, "exe")), Host: hostNS != "" && ns == hostNS}
+	p := Process{PID: pid, Name: name, Exe: readLink(filepath.Join(dir, "exe")), Open: filepath.Join(dir, "exe"), Host: hostNS != "" && ns == hostNS}
 	p.Listen = socketsOf(filepath.Join(dir, "fd"), listen)
 	return p, true
 }

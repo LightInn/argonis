@@ -365,6 +365,9 @@ func clipServices(r *report.Report) {
 		if v.State != services.StateRunning && v.State != services.StateStopped {
 			v.State = ""
 		}
+		if v.Package != "" || !services.ValidExe(v.Exe) {
+			v.Exe = "" // information seulement : un chemin étrange s'oublie, le service reste
+		}
 		if services.Valid(v) {
 			kept = append(kept, v)
 		}

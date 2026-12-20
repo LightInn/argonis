@@ -275,6 +275,9 @@ var columnMigrations = []columnMigration{
 	// Dossier et étiquettes choisis à la main (voir folders.go).
 	addColumn("target_settings", "folder", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("target_settings", "labels", `TEXT NOT NULL DEFAULT ''`),
+	// Serveur sans paquet : son binaire et d'où vient sa version (lue sans rien exécuter).
+	addColumn("services", "exe", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("services", "version_from", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

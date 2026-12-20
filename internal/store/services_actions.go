@@ -1,6 +1,7 @@
 package store
 
 import (
+	"path"
 	"strings"
 	"time"
 
@@ -31,16 +32,31 @@ type ActionService struct {
 	Public  bool // écoute en public
 	State   string
 	Ports   []string
+	// Serveur sans paquet (installé à la main) : son binaire, et d'où vient sa version
+	// (services.FromPath, services.FromBinary ; "" avec Version vide : inconnue).
+	Unpackaged  bool
+	Exe         string
+	VersionFrom string
 }
 
 func serviceKey(h *HostService) string {
 	return ActService + "|" + h.TargetID + "|" + h.Name + "|" + h.Package + "|" + h.Version
 }
 
-// needsVendorAction : un service du dépôt de l'éditeur dont la branche n'est plus maintenue ou
-// a une version plus récente publiée appelle un geste, même sans faille connue.
+// outsideDistro : le service ne vient pas de la distribution (dépôt de l'éditeur, ou pas de
+// paquet du tout) : la distribution ne le corrige pas, sa fin de support est la sienne.
+func (h HostService) outsideDistro() bool {
+	return h.Vendor || h.Package == ""
+}
+
+// needsVendorAction : un service hors distribution dont la branche n'est plus maintenue ou a
+// une version plus récente publiée appelle un geste, même sans faille connue. Un serveur qui
+// tourne sans paquet et dont la version n'a pas pu être lue aussi : rien ne dit ce qu'il a.
 func needsVendorAction(h *HostService) bool {
-	return h.Vendor && h.Known && h.Version != "" && (h.Ended || h.Behind())
+	if h.Package == "" && h.Version == "" {
+		return h.State == services.StateRunning
+	}
+	return h.outsideDistro() && h.Known && h.Version != "" && (h.Ended || h.Behind())
 }
 
 // serviceOnlyActions ajoute les gestes des services sans faille corrigeable connue.
@@ -87,7 +103,7 @@ func describeService(a *Action, x *actAcc) {
 			to = u
 		}
 	}
-	if h.Vendor && h.Known && newerVersion(h.Latest, to) {
+	if h.outsideDistro() && h.Known && newerVersion(h.Latest, to) {
 		to = h.Latest
 	}
 	if !newerVersion(to, h.Version) {
@@ -96,13 +112,16 @@ func describeService(a *Action, x *actAcc) {
 	a.Package, a.From, a.To = h.Package, h.Version, to
 	a.Service = &ActionService{
 		Name: h.Name, Label: h.Label, Version: h.Version, Branch: h.Branch, Latest: h.Latest, EOL: h.EOL, Ended: h.Ended,
-		Migrate: h.Vendor && h.Ended, Vendor: h.Vendor, Public: h.Public, State: h.State, Ports: h.Ports(),
+		Migrate: h.outsideDistro() && h.Ended, Vendor: h.Vendor, Public: h.Public, State: h.State, Ports: h.Ports(),
+		Unpackaged: h.Package == "", Exe: h.Exe, VersionFrom: h.VersionFrom,
 	}
 	where := ""
 	if len(a.Targets) > 0 {
 		where = " sur " + a.Targets[0].Name
 	}
 	switch {
+	case h.Version == "":
+		a.Title = "Vérifier " + h.Label + where + " (installé hors paquets, version inconnue)"
 	case a.Service.Migrate:
 		a.Title = "Migrer " + h.Label + " " + h.Branch + " (" + endedSince(h) + ")" + where
 	case to != "":
@@ -145,6 +164,9 @@ func serviceSteps(a *Action, x *actAcc, override string) ([]string, string) {
 	}
 	if sv.State == services.StateStopped {
 		steps = append(steps, h.Label+" est installé mais ne tourne pas : le désinstaller s'il ne sert plus.")
+	}
+	if h.Package == "" {
+		return append(steps, unpackagedSteps(h)...), ""
 	}
 	if sv.Migrate {
 		steps = append(steps, "La branche "+h.Branch+" de "+h.Label+" n'est plus maintenue par l'éditeur ("+endedSince(h)+") : aucun correctif de sécurité n'y sera plus publié.")
@@ -216,4 +238,48 @@ func migrateStep(h *HostService) string {
 		return "Sauvegarder (mysqldump ou mariadb-dump), installer une branche maintenue, puis lancer la mise à niveau des tables (mysql_upgrade ou mariadb-upgrade) et vérifier les applications."
 	}
 	return "Sauvegarder les données et la configuration, puis passer à une branche maintenue en suivant la procédure de l'éditeur."
+}
+
+// unpackagedSteps : un serveur qui tourne sans paquet (archive de l'éditeur, compilation) se
+// met à jour comme il a été installé ; Argonis ne propose pas de commande.
+func unpackagedSteps(h *HostService) []string {
+	bin := ""
+	if h.Exe != "" {
+		bin = " (" + h.Exe + ")"
+	}
+	if h.Version == "" {
+		return []string{
+			h.Label + " tourne sans paquet connu" + bin + " : sa version n'a pu être lue ni dans le chemin du binaire ni dans le binaire, et Argonis n'exécute rien pour la demander. Ses failles ne peuvent donc pas être rapprochées.",
+			"Relever la version (" + versionCommand(h) + "), puis l'installer de préférence depuis la distribution ou le dépôt de l'éditeur pour qu'elle soit suivie.",
+		}
+	}
+	from := "dans le chemin du binaire"
+	if h.VersionFrom == services.FromBinary {
+		from = "dans le binaire"
+	}
+	steps := []string{h.Label + " est installé hors des paquets" + bin + " ; version " + h.Version + " lue " + from + ", sans rien exécuter."}
+	if h.Ended {
+		steps = append(steps, "La branche "+h.Branch+" n'est plus maintenue ("+endedSince(h)+") : passer à une branche maintenue.", migrateStep(h))
+		return steps
+	}
+	return append(steps, "Le mettre à jour comme il a été installé (archive de l'éditeur, compilation), de préférence dans la même branche ; le service redémarre : courte coupure.")
+}
+
+// versionCommand : la commande qui affiche la version du serveur, à lancer soi-même.
+func versionCommand(h *HostService) string {
+	exe := path.Base(h.Exe)
+	if h.Exe == "" {
+		p, _ := services.Lookup(h.Name)
+		if len(p.Exes) == 0 {
+			return "voir sa documentation"
+		}
+		exe = p.Exes[0]
+	}
+	switch h.Name {
+	case "nginx", "apache", "haproxy":
+		return exe + " -v"
+	case "memcached":
+		return exe + " -V"
+	}
+	return exe + " --version"
 }

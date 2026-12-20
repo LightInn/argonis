@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
@@ -22,12 +23,17 @@ import (
 type exposure struct {
 	key string
 	t   *TargetSummary
-	svc *HostService
+	svc *HostService // base de l'hôte ; nil : base en conteneur, toute la cible
+	// Base en conteneur : le produit de l'image, ses publications ouvertes, et le relais
+	// Coolify qui la publie (« <uuid>-proxy », "" : le conteneur lui-même).
+	prod  services.Product
+	ports []string
+	relay string
 }
 
-// covers : le constat est celui de la base exposée (un paquet de son service).
+// covers : le constat est celui de la base exposée (un paquet de son service, ou le conteneur).
 func (e exposure) covers(sn *snapshot, f *Finding) bool {
-	return serviceOf(sn.services, f) == e.svc
+	return e.svc == nil || serviceOf(sn.services, f) == e.svc
 }
 
 // openDB : le service est une base ou un cache qui tourne et écoute en public.
@@ -48,6 +54,7 @@ func (sn *snapshot) openDBs() map[string][]exposure {
 				}
 			}
 		}
+		sn.containerDBs(sn.open)
 	})
 	return sn.open
 }
@@ -66,15 +73,22 @@ func (sn *snapshot) mitigateKeyOf(f *Finding) string {
 // exposeActions ajoute un geste par base ouverte sur Internet.
 func exposeActions(acc map[string]*actAcc, sn *snapshot) {
 	for _, es := range sn.openDBs() {
-		for _, e := range es {
-			h, t := e.svc, e.t
+		for i := range es {
+			e := &es[i]
+			t, ecos, eco, project := e.t, map[string]bool{}, "", e.t.Node
+			if e.svc != nil {
+				eco = e.svc.Ecosystem
+				ecos[eco] = true
+			} else {
+				project = cmp.Or(t.Project, t.CoolifyProject, t.Name) // comme projectOf
+			}
 			acc[e.key] = &actAcc{
 				a: Action{
-					ID: e.key, Kind: ActExpose, Project: t.Node, Ecosystem: h.Ecosystem, Deploy: t.Deploy,
+					ID: e.key, Kind: ActExpose, Project: project, Ecosystem: eco, Deploy: t.Deploy,
 					Targets: []ActionTarget{{ID: t.ID, Name: t.Name, Node: t.Node}},
 				},
-				vulns: map[string]bool{}, targets: map[string]bool{t.ID: true}, via: map[string]int{}, ecos: map[string]bool{h.Ecosystem: true},
-				pkgs: map[string]bool{}, managers: map[string]bool{}, svc: h,
+				vulns: map[string]bool{}, targets: map[string]bool{t.ID: true}, via: map[string]int{}, ecos: ecos,
+				pkgs: map[string]bool{}, managers: map[string]bool{}, svc: e.svc, exp: e,
 			}
 		}
 	}
@@ -119,6 +133,9 @@ func dbCategory(name string) bool {
 func exposeSteps(a *Action, x *actAcc) ([]string, string) {
 	h := x.svc
 	if h == nil {
+		if x.exp != nil {
+			return containerExposeSteps(a, x.exp)
+		}
 		return nil, ""
 	}
 	ports := h.Ports()

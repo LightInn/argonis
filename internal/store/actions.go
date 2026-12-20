@@ -396,6 +396,7 @@ type actAcc struct {
 	reboot  bool
 	restart *ActionRestart // machine ou services à redémarrer (voir restart_actions.go)
 	svc     *HostService   // geste d'un service de l'hôte
+	exp     *exposure      // geste d'une base ouverte sur Internet (hôte ou conteneur)
 	// users : cibles sans dépôt qui utilisent l'image construite sur place par le dépôt de l'action.
 	users []string
 	kev   []string // failles exploitées en vrai corrigées (noyau : nommées dans les étapes)

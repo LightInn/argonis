@@ -232,3 +232,32 @@ func (p Product) IsVendor(pkg, version string) bool {
 	}
 	return false
 }
+
+// imageRepos : dernier élément du nom d'image (sans registre ni tag) → produit. Images
+// officielles (postgres, mongo, redis…), de Bitnami (bitnami/postgresql), de l'éditeur
+// (mongodb/mongodb-community-server, mysql/mysql-server, valkey/valkey) et PostGIS.
+var imageRepos = map[string]string{
+	"postgres": idPostgreSQL, "postgresql": idPostgreSQL, "postgis": idPostgreSQL,
+	"mongo": idMongoDB, "mongodb": idMongoDB, "mongodb-community-server": idMongoDB, "mongodb-enterprise-server": idMongoDB,
+	"redis": idRedis, "redis-stack-server": idRedis,
+	"valkey":       idValkey,
+	"mysql":        idMySQL,
+	"mariadb":      idMariaDB,
+	"memcached":    idMemcached,
+	"mysql-server": idMySQL,
+}
+
+// ProductOfImage : le produit qu'une image de conteneur fait tourner (« postgres:16-alpine »,
+// « docker.io/bitnami/redis:7.2 »), faux pour toute autre image.
+func ProductOfImage(image string) (Product, bool) {
+	ref, _, _ := strings.Cut(image, "@")
+	if i := strings.LastIndex(ref, "/"); i >= 0 {
+		ref = ref[i+1:]
+	}
+	repo, _, _ := strings.Cut(ref, ":")
+	id, ok := imageRepos[strings.ToLower(repo)]
+	if !ok {
+		return Product{}, false
+	}
+	return Lookup(id)
+}

@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -22,9 +24,13 @@ const (
 
 // scope : le dossier auquel une page est restreinte ("" : aucun), lu par le layout.
 type scope struct {
-	Folder string
-	Clear  string // la même adresse sans le dossier, les autres filtres gardés
+	Folder  string
+	Clear   string // la même adresse sans le dossier, les autres filtres gardés
+	Missing bool   // aucune cible dans ce dossier (renommé, vidé, vieux lien) : la page le dit
 }
+
+// missingKey marque une requête restreinte à un dossier qui n'a aucune cible.
+type missingKey struct{}
 
 // folderScope : voir folderOf.
 func (s scope) folderScope() scope { return s }
@@ -56,32 +62,60 @@ func scopeOf(r *http.Request) scope {
 	q := r.URL.Query()
 	q.Set(paramFolder, "") // vide : oublie le dossier (et son cookie)
 	q.Del("offset")
-	return scope{Folder: f, Clear: r.URL.Path + "?" + q.Encode()}
+	missing, _ := r.Context().Value(missingKey{}).(bool)
+	return scope{Folder: f, Clear: r.URL.Path + "?" + q.Encode(), Missing: missing}
 }
 
 // scoped restreint une page au dossier demandé : ?dossier=x le choisit (et le garde dans
-// un cookie), ?dossier= l'oublie, sinon le cookie décide.
-func scoped(h http.HandlerFunc) http.HandlerFunc {
+// un cookie), ?dossier= l'oublie, sinon le cookie décide. Un dossier sans aucune cible
+// (renommé, vidé, vieux lien) n'est pas gardé : la page dit qu'il est vide, et le cookie
+// s'efface, la page suivante montre tout.
+func (s *Server) scoped(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		folder := ""
-		if v, ok := r.URL.Query()[paramFolder]; ok {
-			folder = strings.TrimSpace(v[0])
-			if len(folder) > maxFolderLen {
-				folder = ""
-			}
+		folder, asked := requestedFolder(r)
+		missing := folder != "" && !s.hasFolder(r.Context(), folder)
+		if asked || missing {
 			c := &http.Cookie{Name: cookieFolder, Value: url.QueryEscape(folder), Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: true}
-			if folder == "" {
-				c.MaxAge = -1
+			if folder == "" || missing {
+				c.Value, c.MaxAge = "", -1
 			}
 			http.SetCookie(w, c)
-		} else if c, err := r.Cookie(cookieFolder); err == nil {
-			folder, _ = url.QueryUnescape(c.Value)
 		}
 		if folder != "" {
-			r = r.WithContext(store.WithFolder(r.Context(), folder))
+			ctx := store.WithFolder(r.Context(), folder)
+			if missing {
+				ctx = context.WithValue(ctx, missingKey{}, true)
+			}
+			r = r.WithContext(ctx)
 		}
 		h(w, r)
 	}
+}
+
+// requestedFolder : le dossier de ?dossier= (asked : le paramètre est là, même vide), sinon
+// celui du cookie.
+func requestedFolder(r *http.Request) (folder string, asked bool) {
+	if v, ok := r.URL.Query()[paramFolder]; ok {
+		if folder = strings.TrimSpace(v[0]); len(folder) > maxFolderLen {
+			folder = ""
+		}
+		return folder, true
+	}
+	if c, err := r.Cookie(cookieFolder); err == nil {
+		folder, _ = url.QueryUnescape(c.Value)
+	}
+	return folder, false
+}
+
+// hasFolder : le dossier a au moins une cible. Dans le doute (base illisible), oui : la page
+// dira l'erreur elle-même.
+func (s *Server) hasFolder(ctx context.Context, folder string) bool {
+	ok, err := s.Store.HasFolder(ctx, folder)
+	if err != nil {
+		slog.Error("lecture des dossiers", "erreur", err)
+		return true
+	}
+	return ok
 }
 
 // folderGroup : un dossier de la page Projets, avec ses groupes.

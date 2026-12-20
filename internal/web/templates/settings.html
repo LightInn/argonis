@@ -21,7 +21,8 @@
 {{else if eq .Section "cluster"}}{{template "cluster" .}}
 {{else if eq .Section "acces"}}{{template "passkeys" .Passkeys}}
 {{else if eq .Section "updates"}}{{template "updates" .}}
-{{else if eq .Section "display"}}{{template "display" .}}{{end}}
+{{else if eq .Section "display"}}{{template "display" .}}
+{{else if eq .Section "fleet"}}{{template "fleet" .}}{{end}}
 </div>{{end}}
 
 {{define "field"}}<div class="field{{if .Error}} invalid{{end}}">
@@ -47,7 +48,7 @@
 {{define "listeditor"}}{{if .Key}}<section class="list-card">
   <h3>{{.Label}}</h3>
   {{if .Help}}<p class="muted small">{{.Help}}</p>{{end}}
-  {{if .Items}}<ul class="items">{{range $i, $it := .Items}}<li><span><code>{{$it.Text}}</code>{{if $it.Msg}}<br><span class="small {{if eq $it.Status "ok"}}ok-text{{else if eq $it.Status "pending"}}muted{{else}}err-text{{end}}">{{$it.Msg}}</span>{{end}}</span>
+  {{if .Items}}<ul class="items">{{range $i, $it := .Items}}<li><span><code>{{$it.Text}}</code>{{if $it.Msg}}<br><span class="small {{if eq $it.Status "ok"}}ok-text{{else if or (eq $it.Status "pending") (eq $it.Status "info")}}muted{{else}}err-text{{end}}">{{$it.Msg}}</span>{{end}}</span>
     {{if $.Removable}}<form class="inline" hx-post="/parametres/liste/drop" hx-target="#settings-panel" hx-swap="outerHTML"><input type="hidden" name="key" value="{{$.Key}}"><input type="hidden" name="index" value="{{$i}}"><button class="btn secondary btn-small" aria-label="Retirer {{$it.Text}}">Retirer</button></form>{{end}}</li>{{end}}</ul>
   {{if not .Removable}}<p class="muted small">Défini par l'environnement du serveur. En ajouter un ici le remplace par votre liste.</p>{{end}}
   {{else}}<p class="empty">Aucun élément pour l'instant.</p>{{end}}
@@ -197,6 +198,12 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{define "cluster"}}
 {{template "nodes" .}}
 {{template "devices" .Devices}}
+{{end}}
+
+{{define "fleet"}}
+<p class="muted small">Une règle par ligne : <code>dossier=motif,motif</code>. Par exemple <code>client-a=project:shop*,node:db1*</code> range dans « client-a » les projets Coolify qui commencent par shop et tout ce qui tourne sur les machines db1… ; <code>env:prod=namespace:prod*</code> étiquette « env:prod » les espaces de noms de production. Chaque règle dit ce qu'elle désigne aujourd'hui. Pour une cible à part, son dossier se choisit sur la page <a href="/projets">Projets</a> et l'emporte sur les règles.</p>
+{{template "listeditor" (.List "fleet.folders")}}
+{{template "listeditor" (.List "fleet.labels")}}
 {{end}}
 
 {{define "display"}}

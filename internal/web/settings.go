@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -31,6 +32,7 @@ const labelMachines = "Machines"
 var sections = []section{
 	{settings.GroupAlerts, "Alertes", "Où Argonis vous prévient, et à partir de quelle gravité."},
 	{sectionMachines, labelMachines, "Les serveurs surveillés et les appareils qui consultent Argonis."},
+	{settings.GroupFleet, "Dossiers", "Ranger la flotte : des règles qui mettent chaque cible dans un dossier et lui posent des étiquettes."},
 	{sectionAccess, "Accès", "Qui ouvre le dashboard : passkeys et session."},
 	{settings.GroupConnectors, "Connecteurs", "Coolify, GitHub et les sources de failles."},
 	{settings.GroupScan, "Analyses", "À quelle fréquence Argonis inventorie et contrôle les machines."},
@@ -66,6 +68,8 @@ type settingsData struct {
 	Images  []settings.ImageSuggestion // préfixes d'images vus, pas encore comptés comme les vôtres
 	// Accès
 	Passkeys passkeysData
+	// Dossiers : ce que désigne chaque règle enregistrée (clé : réglage, NUL, ligne)
+	Previews map[string]string
 
 	// Connecteurs et mises à jour
 	Feeds        map[string]store.Feed
@@ -116,6 +120,8 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 		if seen, err = s.Store.SeenImages(ctx); err == nil {
 			d.Images = settings.ImageSuggestions(seen, d.value(keyOwnImages))
 		}
+	case settings.GroupFleet:
+		d.Previews, err = s.rulePreviews(ctx, d.Fields)
 	case sectionMachines:
 		if d.Nodes, err = s.Store.Nodes(ctx); err == nil {
 			d.Devices, err = s.devicesData(r)
@@ -303,6 +309,9 @@ type listView struct {
 // statusPending : une vérification ou une demande attend le collecteur.
 const statusPending = "pending"
 
+// statusInfo : un renseignement sur l'élément (ce qu'une règle désigne), ni bon ni mauvais.
+const statusInfo = "info"
+
 // listItem est un élément de liste et, pour un dépôt, le résultat de sa dernière vérification.
 type listItem struct {
 	Text   string
@@ -334,6 +343,9 @@ func (d settingsData) items(c settings.Current) []listItem {
 			continue
 		}
 		it := listItem{Text: l}
+		if p, ok := d.Previews[c.Key+"\x00"+l]; ok {
+			it.Status, it.Msg = statusInfo, p
+		}
 		name, _, _ := strings.Cut(l, "=")
 		r, ok := checked[name]
 		switch {
@@ -424,7 +436,16 @@ func (s *Server) listAction(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listQuery(w http.ResponseWriter, r *http.Request, f settings.Field) bool {
 	switch r.PathValue("action") {
 	case "check":
-		s.render(w, pageSettings, "listcheck", checkInput(f, r.PostForm.Get("value")))
+		lc := checkInput(f, r.PostForm.Get("value"))
+		if lc.OK && f.Group == settings.GroupFleet {
+			p, err := s.rulePreview(r.Context(), r.PostForm.Get("value"))
+			if err != nil {
+				s.fail(w, err)
+				return true
+			}
+			lc.Msg = "format correct ; " + p
+		}
+		s.render(w, pageSettings, "listcheck", lc)
 	case "catalog":
 		if err := s.Store.RequestRepoCatalog(r.Context()); err != nil {
 			s.fail(w, err)
@@ -630,3 +651,47 @@ func (s *Server) connectorTest(w http.ResponseWriter, r *http.Request) {
 type inputError string
 
 func (e inputError) Error() string { return string(e) }
+
+// rulePreviewShown : cibles nommées dans l'aperçu d'une règle ; les suivantes sont comptées.
+const rulePreviewShown = 4
+
+// rulePreviews : ce que désigne chaque règle de dossier et d'étiquette enregistrée.
+func (s *Server) rulePreviews(ctx context.Context, fields []fieldView) (map[string]string, error) {
+	out := map[string]string{}
+	for _, f := range fields {
+		if f.Kind != settings.List {
+			continue
+		}
+		for _, l := range strings.Split(f.Value, "\n") {
+			if l = strings.TrimSpace(l); l == "" {
+				continue
+			}
+			p, err := s.rulePreview(ctx, l)
+			if err != nil {
+				return nil, err
+			}
+			out[f.Key+"\x00"+l] = p
+		}
+	}
+	return out, nil
+}
+
+// rulePreview dit en une phrase ce qu'une règle désigne aujourd'hui.
+func (s *Server) rulePreview(ctx context.Context, line string) (string, error) {
+	names, total, err := s.Store.RuleTargets(ctx, line, rulePreviewShown)
+	switch {
+	case err != nil:
+		return "", err
+	case total == 0:
+		return "ne désigne aucune cible pour l'instant", nil
+	}
+	noun := "cible"
+	if total > 1 {
+		noun = "cibles"
+	}
+	p := fmt.Sprintf("désigne %d %s : %s", total, noun, strings.Join(names, ", "))
+	if total > len(names) {
+		p += fmt.Sprintf(" et %d de plus", total-len(names))
+	}
+	return p, nil
+}

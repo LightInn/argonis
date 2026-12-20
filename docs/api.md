@@ -141,6 +141,7 @@ Tout appareil appairé et connecté peut lire et modifier les réglages du serve
 
 `GET /api/v1/settings` → `{groups[{id,label,help}], fields[{key,group,label,help,kind,options,secret,value,set,source,hosts[]}], test_alert{at,message,pending}, update{version,latest,available,running,error,checked_at,changelog[{tag,date,notes}]}}`
 
+- (v0.13) Un groupe `fleet` (Dossiers) porte `fleet.folders` et `fleet.labels` (listes de règles), qui étaient dans `display` : un client qui range les champs par groupe les trouve là.
 - (v0.8) Le groupe `display` (Interface) porte `display.sober` (booléen, mode sobre) : les clients graphiques peuvent le suivre pour adopter une interface sobre sur ce serveur.
 - `kind` : `text`, `secret`, `bool`, `duration`, `select`, `list`. Le client dessine ses formulaires à partir de `fields` : un nouveau réglage apparaît sans changer l'application.
 - `value` est la valeur effective (texte ; `true`/`false` pour un booléen, `30m` pour une durée), vide pour un secret ; `set` dit si une valeur existe. `source` : `réglage` (modifié par un client) ou `environnement`.

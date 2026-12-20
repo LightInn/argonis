@@ -151,14 +151,14 @@ func (s *Server) accessRoutes() []route {
 // routes : les pages, fragments et actions du dashboard.
 func (s *Server) routes() []route {
 	return append(s.accessRoutes(), []route{
-		{"GET /{$}", scoped(s.overview)},
-		{"GET /projets", scoped(s.projets)},
+		{"GET /{$}", s.scoped(s.overview)},
+		{"GET /projets", s.scoped(s.projets)},
 		{"POST /projets/ranger", s.place},
-		{"GET /failles", scoped(s.failles)},
-		{"GET /failles/export", scoped(s.exportFindings)},
+		{"GET /failles", s.scoped(s.failles)},
+		{"GET /failles/export", s.scoped(s.exportFindings)},
 		{"GET /veille", s.veille},
 		{"GET /historique", s.historique},
-		{"GET /correctifs", scoped(s.correctifs)},
+		{"GET /correctifs", s.scoped(s.correctifs)},
 		{"GET /pre", s.pre},
 		{"GET /scene", s.scene},
 		{"GET /palette", s.palette},
@@ -169,7 +169,7 @@ func (s *Server) routes() []route {
 		{"POST /parametres/destinations/{action}", s.webhookAction},
 		{"POST /parametres/liste/{action}", s.listAction},
 		{"POST /parametres/connecteur/test", s.connectorTest},
-		{"GET /findings", scoped(s.findings)},
+		{"GET /findings", s.scoped(s.findings)},
 		{"GET /status", s.status},
 		{"POST /scan", s.requestScan},
 		{"GET /update", s.updateStatus},

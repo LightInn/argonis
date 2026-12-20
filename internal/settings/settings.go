@@ -36,6 +36,7 @@ const (
 	GroupScan       = "scan"
 	GroupUpdates    = "updates"
 	GroupDisplay    = "display"
+	GroupFleet      = "fleet"
 )
 
 // Groups décrit les groupes, dans l'ordre d'affichage.
@@ -44,6 +45,7 @@ var Groups = []Group{
 	{GroupConnectors, "Connecteurs", "Sources de données : Coolify, OSV, KEV, EPSS, NVD, flux de veille."},
 	{GroupScan, "Analyses", "Fréquence des inventaires et des corrélations."},
 	{GroupUpdates, "Mises à jour", "Installation automatique des nouvelles versions."},
+	{GroupFleet, "Dossiers", "Règles qui rangent les cibles en dossiers et leur posent des étiquettes."},
 	{GroupDisplay, "Interface", "Apparence du dashboard et des applications."},
 }
 
@@ -176,11 +178,11 @@ var Fields = []Field{
 	},
 
 	{
-		Key: keyFolders, Group: GroupDisplay, Label: "Dossiers : règles", Kind: List, Example: "client-a=project:shop*,node:db1*",
+		Key: keyFolders, Group: GroupFleet, Label: "Dossiers : règles", Kind: List, Example: "client-a=project:shop*,node:db1*",
 		Help: "dossier=motif,motif. Un motif est project:, node:, namespace:, cluster:, image: ou name: suivi d'un nom (* pour n'importe quoi), ou un nom seul (cible, Coolify ou machine). La première règle qui désigne une cible la range ; un dossier choisi sur la page Projets l'emporte.",
 	},
 	{
-		Key: keyLabels, Group: GroupDisplay, Label: "Étiquettes : règles", Kind: List, Example: "env:prod=namespace:prod*",
+		Key: keyLabels, Group: GroupFleet, Label: "Étiquettes : règles", Kind: List, Example: "env:prod=namespace:prod*",
 		Help: "étiquette=motif,motif, mêmes motifs que les dossiers. Une cible porte toutes les étiquettes qui la désignent, plus celles choisies sur la page Projets.",
 	},
 	{

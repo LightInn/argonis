@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -142,6 +143,32 @@ func (p FleetPattern) matches(t *Target) bool {
 	return slices.ContainsFunc(vals, func(v string) bool { return v != "" && wildMatch(p.Glob, strings.ToLower(v)) })
 }
 
+// RuleTargets : les cibles présentes qu'une règle de dossier ou d'étiquette désigne, les
+// premières nommées (au plus shown), et leur nombre. L'aperçu d'une règle, saisie ou enregistrée :
+// pour un dossier, une cible déjà rangée par une règle plus haute ou à la main compte quand même.
+// Une règle mal formée ne désigne rien (la saisie les refuse, voir CheckFleetRule).
+func (s *Store) RuleTargets(ctx context.Context, line string, shown int) (names []string, total int, err error) {
+	r, _ := parseFleetRule(line) // mal formée : vide
+	if r.Name == "" {
+		return nil, 0, nil
+	}
+	sn, err := s.snapAll(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range sn.targets {
+		t := &sn.targets[i].Target
+		if !r.matches(t) {
+			continue
+		}
+		total++
+		if len(names) < shown {
+			names = append(names, cmp.Or(t.Name, t.ID)+" ("+t.Node+")")
+		}
+	}
+	return names, total, nil
+}
+
 // fleet : ce qui range les cibles, lu une fois par instantané.
 type fleet struct {
 	folders, labels []FleetRule
@@ -266,6 +293,16 @@ func InFolder(folder, want string) bool {
 		return folder == ""
 	}
 	return strings.EqualFold(folder, want)
+}
+
+// HasFolder dit si une cible présente est dans le dossier (NoFolder : sans dossier), sans le
+// filtre du contexte : un dossier renommé ou vidé n'en a plus.
+func (s *Store) HasFolder(ctx context.Context, folder string) (bool, error) {
+	sn, err := s.snapAll(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(sn.targets, func(t TargetSummary) bool { return InFolder(t.Folder, folder) }), nil
 }
 
 // snap renvoie l'instantané, restreint au dossier du contexte s'il y en a un.

@@ -26,7 +26,7 @@
     <label>Étiquettes <input type="text" name="labels" maxlength="200" placeholder="env:prod, client:x" autocomplete="off"></label>
     <button type="submit" class="btn secondary dense">Ranger</button>
   </form>
-  <p class="muted small">Ou des règles à motifs, pour toute la flotte : Réglages, Interface.</p></details>{{end}}
+  <p class="muted small">Ou des règles à motifs, pour toute la flotte : <a href="/parametres?tab=fleet">Réglages, Dossiers</a>.</p></details>{{end}}
 {{end}}
 
 {{define "pgroup"}}<details class="pgroup{{if .Urgent}} urgent{{end}}" id="g-{{anchor .Title}}"{{if .Urgent}} open{{end}}>

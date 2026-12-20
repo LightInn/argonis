@@ -1,0 +1,98 @@
+package web
+
+import (
+	"context"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/LightInn/argonis/internal/settings"
+)
+
+// TestFleetRulesSettings : les règles de dossiers et d'étiquettes se règlent dans Réglages,
+// onglet Dossiers, chacune avec ce qu'elle désigne ; Projets y mène.
+func TestFleetRulesSettings(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	if _, body, _ := get(t, h, "GET", "/projets", nil); !strings.Contains(body, `href="/parametres?tab=fleet">Réglages, Dossiers</a>`) {
+		t.Error("Projets doit mener à l'onglet des règles")
+	}
+	_, body, _ := get(t, h, "GET", "/parametres?tab=fleet", nil)
+	for _, want := range []string{
+		`aria-current="page">Dossiers`, "Dossiers : règles", "Étiquettes : règles",
+		`<input type="hidden" name="key" value="fleet.folders">`, `<input type="hidden" name="key" value="fleet.labels">`, "client-a=project:shop*",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("onglet Dossiers : %q absent", want)
+		}
+	}
+
+	// Ajouter une règle l'enregistre ; elle dit ce qu'elle désigne.
+	w := post(t, h, "/parametres/liste/add", url.Values{"key": {"fleet.folders"}, "value": {"client-a=project:perso*"}}, true)
+	if w.Code != 200 {
+		t.Fatalf("ajout : %d", w.Code)
+	}
+	if cur, _, err := settings.Snapshot(ctx, st, srv.Fallback); err != nil || value(cur, "fleet.folders") != "client-a=project:perso*" {
+		t.Fatalf("règle non enregistrée : %v", err)
+	}
+	if body := w.Body.String(); !strings.Contains(body, "client-a=project:perso*") || !strings.Contains(body, "désigne 1 cible : app123-1 (vps1)") {
+		t.Errorf("aperçu de la règle :\n%s", body)
+	}
+	// La saisie en cours dit aussi ce qu'elle désignerait.
+	w = post(t, h, "/parametres/liste/check", url.Values{"key": {"fleet.labels"}, "value": {"env:prod=node:nulle-part"}}, true)
+	if !strings.Contains(w.Body.String(), "ne désigne aucune cible pour l&#39;instant") {
+		t.Errorf("vérification : %s", w.Body.String())
+	}
+	if w = post(t, h, "/parametres/liste/check", url.Values{"key": {"fleet.labels"}, "value": {"sans-egal"}}, true); !strings.Contains(w.Body.String(), "err-text") {
+		t.Errorf("règle mal formée : %s", w.Body.String())
+	}
+}
+
+func value(cur []settings.Current, key string) string {
+	for _, c := range cur {
+		if c.Key == key {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+// TestMissingFolder : un dossier sans cible (renommé, vieux lien, cookie resté) ne passe pas
+// pour une base vide, et le cookie qui le désigne s'efface.
+func TestMissingFolder(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	if err := st.SetFleetRules(ctx, "client-a=project:perso*", ""); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	for _, path := range []string{"/", "/correctifs", "/failles", "/projets"} {
+		code, body, hdr := get(t, h, "GET", path+"?dossier=Inconnu", nil)
+		if code != 200 || !strings.Contains(body, "Aucune cible <span class=\"quiet\">dans le dossier Inconnu</span>") ||
+			!strings.Contains(body, `<a href="`+path+`?dossier=">Tout voir</a>`) || strings.Contains(body, "Rien d&#39;analysé") || strings.Contains(body, "rien d&#39;analysé") {
+			t.Errorf("%s : dossier inconnu (%d)", path, code)
+		}
+		if !strings.Contains(hdr.Get("Set-Cookie"), "Max-Age=0") {
+			t.Errorf("%s : un dossier inconnu ne doit pas être gardé : %q", path, hdr.Get("Set-Cookie"))
+		}
+	}
+	// Un cookie resté sur un dossier disparu s'efface ; un dossier qui existe reste gardé.
+	_, body, hdr := get(t, h, "GET", "/failles", map[string]string{"Cookie": cookieFolder + "=ancien"})
+	if !strings.Contains(hdr.Get("Set-Cookie"), cookieFolder+"=; Path=/; Max-Age=0") || !strings.Contains(body, "dans le dossier ancien") {
+		t.Errorf("cookie d'un dossier disparu : %q", hdr.Get("Set-Cookie"))
+	}
+	_, body, hdr = get(t, h, "GET", "/failles", map[string]string{"Cookie": cookieFolder + "=client-a"})
+	if hdr.Get("Set-Cookie") != "" || strings.Contains(body, "folder-missing") || !strings.Contains(body, "Dossier <b>client-a</b>") {
+		t.Errorf("dossier existant : %q", hdr.Get("Set-Cookie"))
+	}
+}

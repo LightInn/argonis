@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -35,9 +37,31 @@ func TestRestartHealsADashboardThatCannotStart(t *testing.T) {
 		calls = append(calls, args[0]+" "+unit)
 		return "", nil
 	}
-	if err := restartUnits(context.Background(), []string{collectorUnit, webUnit}); err != nil {
-		t.Fatal(err)
+	dir := t.TempDir() // les deux services sont installés sur la machine
+	for _, u := range []string{collectorUnit, webUnit} {
+		if err := os.WriteFile(filepath.Join(dir, u), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	oldDir := unitDir
+	unitDir = dir
+	defer func() { unitDir = oldDir }()
+	// Le contexte annulé pendant la réparation (Ctrl-C) ne laisse pas le collecteur à l'arrêt.
+	ctx, cancel := context.WithCancel(context.Background())
+	inner := systemctl
+	systemctl = func(c context.Context, args ...string) (string, error) {
+		if args[0] == "start" {
+			if c.Err() != nil {
+				t.Error("le collecteur est relancé avec un contexte annulé")
+			}
+		}
+		out, err := inner(c, args...)
+		if args[0] == "stop" {
+			defer cancel()
+		}
+		return out, err
+	}
+	_ = restartUnits(ctx, []string{collectorUnit, webUnit})
 	want := "restart " + collectorUnit + ", restart " + webUnit + ", stop " + collectorUnit + ", restart " + webUnit + ", start " + collectorUnit
 	if got := strings.Join(calls, ", "); got != want {
 		t.Errorf("ordre : %s\nattendu : %s", got, want)

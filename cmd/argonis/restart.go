@@ -59,7 +59,8 @@ const (
 
 // settleWindow : durée pendant laquelle un service doit rester en marche, sans redémarrage,
 // pour être dit reparti. Un dashboard qui n'obtient pas la base abandonne au bout de dix
-// secondes à une minute selon la version : la fenêtre couvre le cas court, le plus courant.
+// secondes sur les versions qui écrivaient à l'ouverture. Limite connue : un service qui
+// attendrait la base plus longtemps que cette fenêtre passerait pour reparti.
 var settleWindow, settlePoll = 15 * time.Second, time.Second
 
 // restartUnits redémarre les services donnés, dans l'ordre, puis vérifie qu'ils sont repartis.
@@ -87,7 +88,9 @@ func settle(ctx context.Context, units []string) error {
 		if stable(ctx, u) {
 			continue
 		}
-		if u != webUnit || !slices.Contains(units, collectorUnit) {
+		// Le collecteur compte même s'il n'était pas à redémarrer cette fois (dashboard seul
+		// resté sur l'ancien binaire) : c'est lui qui occupe la base.
+		if u != webUnit || !slices.Contains(machineUnits(), collectorUnit) {
 			failed = append(failed, u)
 			continue
 		}
@@ -95,7 +98,12 @@ func settle(ctx context.Context, units []string) error {
 		_, _ = systemctl(ctx, "stop", collectorUnit)
 		_, _ = systemctl(ctx, "restart", u)
 		ok := stable(ctx, u)
-		if out, err := systemctl(ctx, "start", collectorUnit); err != nil {
+		// Le collecteur repart quoi qu'il arrive, même si la commande est interrompue (Ctrl-C,
+		// arrêt de l'unité de redémarrage) : sinon plus d'analyse ni d'alerte.
+		startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		out, err := systemctl(startCtx, "start", collectorUnit)
+		cancel()
+		if err != nil {
 			return fmt.Errorf("relance de %s : %w %s", collectorUnit, err, out)
 		}
 		if !ok {

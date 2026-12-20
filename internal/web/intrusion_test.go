@@ -342,8 +342,8 @@ func TestIntrusionsFleetReview(t *testing.T) {
 	for _, want := range []string{
 		"<b>1 machine saine, 3 à valider</b>",
 		"Références à valider sur 3 machines",
-		"Compte root</td><td class=\"small\">root : shell /bin/bash, mot de passe verrouillé</td><td class=\"small\">web-1, web-2, web-3</td>",
-		"Connexion SSH de debian depuis 203.0.113.10</td><td class=\"small\">connexion réussie vue dans le journal : vérifiez que c&#39;était vous</td><td class=\"small\">web-1, web-2</td>",
+		"Compte root</td><td data-label=\"Pourquoi le regarder\" class=\"small\">root : shell /bin/bash, mot de passe verrouillé</td><td data-label=\"Machines\" class=\"small\">web-1, web-2, web-3</td>",
+		"Connexion SSH de debian depuis 203.0.113.10</td><td data-label=\"Pourquoi le regarder\" class=\"small\">connexion réussie vue dans le journal : vérifiez que c&#39;était vous</td><td data-label=\"Machines\" class=\"small\">web-1, web-2</td>",
 		"Propre à web-3", intrusiontest.KeyFingerprint(intrusiontest.PubKey(9, "deploy@ci")),
 		"Valider les références des 3 machines",
 	} {
@@ -462,5 +462,67 @@ func TestIntrusionsRuleHasNoOneClickAccept(t *testing.T) {
 	form.Set("status", "false_positive")
 	if w := post(t, h, "/intrusions/triage", form, true); w.Code != http.StatusBadRequest {
 		t.Fatalf("sans note : %d", w.Code)
+	}
+}
+
+// Sur un téléphone, chaque tableau de la page devient une liste de cartes : tous portent la
+// classe stack, et chaque cellule son étiquette de colonne.
+func TestIntrusionsTablesStackOnPhones(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	now := time.Now()
+	for _, n := range []string{"web-1", "web-2"} {
+		if err := intrusiontest.Pass(ctx, st, n, intrusiontest.FreshDebian("debian", 1, "203.0.113.10"), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if n := strings.Count(body, "<table"); n == 0 || n != strings.Count(body, `<table class="stack">`) {
+		t.Fatalf("%d tableaux, tous doivent porter stack", n)
+	}
+	if strings.Count(body, "<td>") != 0 || strings.Count(body, "<td ") != strings.Count(body, "<td data-label=") {
+		t.Fatal("chaque cellule doit porter son étiquette de colonne")
+	}
+}
+
+// Une machine non vérifiée n'est jamais dite « tout est d'origine », n'offre pas de valider
+// une liste vide, et la relecture du parc la marque à côté de son nom.
+func TestIntrusionsUnverifiedNotReassuring(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	now := time.Now()
+	if _, err := st.RecordIntrusion(ctx, "vide", map[string]bool{"comptes": true}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveIntrusionRun(ctx, store.IntrusionRun{Node: "vide", StartedAt: now, FinishedAt: now, OK: true, Incomplete: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if strings.Contains(body, "est d'origine") || strings.Contains(body, "Valider les 0") || !strings.Contains(body, "le passage n'a pas tout lu") {
+		t.Fatal("machine non vérifiée sans élément : ni phrase rassurante, ni bouton")
+	}
+	web := intrusiontest.FreshDebian("debian", 1, "203.0.113.10")
+	if err := intrusiontest.Pass(ctx, st, "web-1", web, now); err != nil {
+		t.Fatal(err)
+	}
+	vm := intrusiontest.FreshDebianFiles("debian", 1)
+	vm["/home/debian/.ssh/authorized_keys"] += intrusiontest.PubKey(9, "deploy@ci") + "\n"
+	if err := intrusiontest.Pass(ctx, st, "vm-1", intrusiontest.NewMachine(vm), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveIntrusionRun(ctx, store.IntrusionRun{
+		Node: "vm-1", StartedAt: now, FinishedAt: now, OK: true,
+		Unreadable: map[string]string{"connexions-ssh": "machine virtuelle : son journal ne se lit que de l'intérieur"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ = get(t, h, "GET", "/intrusions", nil)
+	for _, want := range []string{
+		"vm-1 : non vérifiée, contrôle des connexions SSH impossible : machine virtuelle",
+		`Propre à vm-1 <span class="chip-s t-moy">non vérifiée</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page sans %q", want)
+		}
 	}
 }

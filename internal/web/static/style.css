@@ -758,3 +758,19 @@ table.bumps td.b-act { text-align: right; white-space: nowrap; }
 /* Connexion (passkeys) */
 .login { max-width: 640px; }
 .login .settings-form .btn, .login form .btn.lantern { margin-top: 8px; }
+
+/* Intrusions : sous 600 px, chaque ligne d'un tableau devient une carte (étiquette de colonne
+   reprise de data-label), pour que rien ne sorte de l'écran. */
+table.stack td { vertical-align: top; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .machine { padding: 16px; }
+  table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; width: auto; }
+  table.stack thead { display: none; }
+  table.stack tr { padding: 10px 14px; border-top: 1px solid var(--line); }
+  table.stack tr:first-child { border-top: 0; }
+  table.stack td { padding: 3px 0; border: 0; }
+  table.stack td:first-child { font-weight: 600; }
+  table.stack td:not(:first-child)[data-label]::before { content: attr(data-label); display: block; font: 400 10.5px/16px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--t3); }
+  table.stack form.inline { display: flex; flex-wrap: wrap; gap: 6px; }
+  table.stack input[type="text"], table.stack select { max-width: 100%; }
+}

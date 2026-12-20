@@ -99,11 +99,13 @@ type fleetReview struct {
 	Expected int // éléments attendus, toutes machines
 }
 
-type fleetNode struct{ Node, Digest string }
+// fleetNode : une machine de la relecture ; Why, si elle est non vérifiée, dit pourquoi.
+type fleetNode struct{ Node, Digest, Why string }
 
 type fleetOwn struct {
-	Node string
-	Rows []reviewRow
+	Node       string
+	Unverified bool
+	Rows       []reviewRow
 }
 
 var statusLabels = map[string]string{"open": "ouvert", "in_progress": "en cours", "accepted": "risque accepté", "false_positive": "faux positif"}
@@ -165,12 +167,17 @@ func newFleetReview(machines []intrusionMachine) *fleetReview {
 	byNode := map[string][]store.BaselineEntry{}
 	f := &fleetReview{}
 	for _, m := range machines {
-		if m.Baseline && !m.Validated && len(m.Entries) > 0 {
-			byNode[m.Node] = m.Entries
-			f.Nodes = append(f.Nodes, fleetNode{m.Node, m.Digest})
-			f.Review += len(m.Review)
-			f.Expected += len(m.Expected)
+		if !m.Baseline || m.Validated || len(m.Entries) == 0 {
+			continue
 		}
+		byNode[m.Node] = m.Entries
+		why := ""
+		if m.Unverified {
+			why = cmp.Or(m.Why, "dernier passage incomplet")
+		}
+		f.Nodes = append(f.Nodes, fleetNode{m.Node, m.Digest, why})
+		f.Review += len(m.Review)
+		f.Expected += len(m.Expected)
 	}
 	if len(f.Nodes) < 2 {
 		return nil
@@ -187,7 +194,7 @@ func newFleetReview(machines []intrusionMachine) *fleetReview {
 	f.Lines = len(f.Shared)
 	for _, n := range f.Nodes {
 		if rows := groupReview(own[n.Node]); len(rows) > 0 {
-			f.Own = append(f.Own, fleetOwn{n.Node, rows})
+			f.Own = append(f.Own, fleetOwn{n.Node, n.Why != "", rows})
 			f.Lines += len(rows)
 		}
 	}

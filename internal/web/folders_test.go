@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -113,4 +114,41 @@ func postForm(t *testing.T, h http.Handler, path string, form url.Values, htmx b
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec.Code
+}
+
+func TestAdoptSuggestion(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	if err := st.SyncTargets(ctx, "vps2", []store.Target{{ID: "vps2/container:db", Kind: "container", Name: "db", Image: "postgres:16", Source: "image:db", State: "running"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, body, _ := get(t, h, "GET", "/projets", nil)
+	if !strings.Contains(body, "Rangements proposés") || !strings.Contains(body, "Un dossier par machine") || !strings.Contains(body, `<details class="pg-suggest" open>`) {
+		t.Fatal("sans dossier, les rangements proposés sont ouverts sur Projets")
+	}
+	if code := postForm(t, h, "/projets/regles", url.Values{"key": {store.SuggestNode}}, false); code != http.StatusForbidden {
+		t.Fatalf("sans HX-Request : %d", code)
+	}
+	if code := postForm(t, h, "/projets/regles", url.Values{"key": {"inconnue"}}, true); code != http.StatusConflict {
+		t.Fatalf("clé inconnue : %d", code)
+	}
+	if code := postForm(t, h, "/projets/regles", url.Values{"key": {store.SuggestNode}}, true); code != http.StatusNoContent {
+		t.Fatalf("accepter : %d", code)
+	}
+	folders, _, _ := st.FleetRules(ctx)
+	if folders != "vps1=node:vps1\nvps2=node:vps2" {
+		t.Fatalf("règles appliquées tout de suite : %q", folders)
+	}
+	if v, _ := settings.Load(ctx, st); v[settings.KeyFolders] != folders {
+		t.Fatalf("règles enregistrées comme réglage : %q", v[settings.KeyFolders])
+	}
+	_, body, _ = get(t, h, "GET", "/projets", nil)
+	if !strings.Contains(body, `class="pfolder`) || strings.Contains(body, "Un dossier par machine") {
+		t.Error("après l'accord : la page se range, la proposition disparaît")
+	}
 }

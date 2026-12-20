@@ -33,6 +33,17 @@
 </details>
 {{end}}{{else}}{{range .Groups}}{{template "pgroup" .}}
 {{else}}<p class="empty">Aucune cible : lancez la première analyse depuis l'<a href="/">Aperçu</a>.</p>{{end}}{{end}}
+{{with .Suggested}}<details class="pg-suggest"{{if not $.Names}} open{{end}}>
+  <summary>Rangements proposés <span class="muted small">d'après ce qu'Argonis voit, à accepter d'un clic</span></summary>
+  <ul class="suggest-list">
+  {{range .}}<li>
+    <span class="sg-title">{{.Title}}</span>
+    <span class="sg-folders small muted">{{range $i, $f := .Folders}}{{if lt $i 6}}{{if $i}}, {{end}}{{$f.Name}} ({{$f.Targets}}){{end}}{{end}}{{if gt (len .Folders) 6}}… {{len .Folders}} dossiers{{end}}{{if .Left}} · {{.Left}} {{plural .Left "cible reste" "cibles restent"}} sans dossier{{end}}</span>
+    <form hx-post="/projets/regles" hx-swap="none"><input type="hidden" name="key" value="{{.Key}}"><button type="submit" class="btn secondary dense">Ranger ainsi</button></form>
+  </li>{{end}}
+  </ul>
+  <p class="muted small">Les règles s'ajoutent à celles de <a href="/parametres?tab=fleet">Réglages, Dossiers</a>, où elles se relisent et se retirent. Un choix à la main l'emporte toujours.</p>
+</details>{{end}}
 {{if and .Groups (not .Names)}}<details class="pg-place pg-place-page"><summary class="muted small">Ranger dans un dossier</summary>
   <form hx-post="/projets/ranger" hx-swap="none">
     <label>Groupe <select name="group">{{range .Groups}}<option>{{.Title}}</option>{{end}}</select></label>

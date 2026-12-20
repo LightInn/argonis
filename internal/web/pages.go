@@ -242,6 +242,8 @@ type projetsData struct {
 	// de deux machines ; nil sinon). Asking : celles qui demandent quelque chose.
 	Machines []store.Machine
 	Asking   int
+	// Suggested : rangements proposés, à accepter d'un clic (hors d'un dossier).
+	Suggested []store.RuleSuggestion
 }
 
 // projectGroup : un groupe de la page Projets, avec ce qu'il y a à y faire.
@@ -285,6 +287,10 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 	}
 	d.showPlacement()
 	if err := d.fleet(r.Context(), s.Store); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if err := d.suggestions(r.Context(), s.Store); err != nil {
 		s.fail(w, err)
 		return
 	}

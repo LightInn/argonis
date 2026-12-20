@@ -188,11 +188,11 @@ var Fields = []Field{
 	},
 
 	{
-		Key: keyFolders, Group: GroupFleet, Label: "Dossiers : règles", Kind: List, Example: "client-a=project:shop*,node:db1*",
+		Key: KeyFolders, Group: GroupFleet, Label: "Dossiers : règles", Kind: List, Example: "client-a=project:shop*,node:db1*",
 		Help: "dossier=motif,motif. Un motif est project:, node:, namespace:, cluster:, image: ou name: suivi d'un nom (* pour n'importe quoi), ou un nom seul (cible, Coolify ou machine). La première règle qui désigne une cible la range ; un dossier choisi sur la page Projets l'emporte.",
 	},
 	{
-		Key: keyLabels, Group: GroupFleet, Label: "Étiquettes : règles", Kind: List, Example: "env:prod=namespace:prod*",
+		Key: KeyLabels, Group: GroupFleet, Label: "Étiquettes : règles", Kind: List, Example: "env:prod=namespace:prod*",
 		Help: "étiquette=motif,motif, mêmes motifs que les dossiers. Une cible porte toutes les étiquettes qui la désignent, plus celles choisies sur la page Projets.",
 	},
 	{
@@ -583,8 +583,8 @@ const (
 	keyPRInterval     = "connectors.pr_interval"        // fréquence de synchronisation des PR
 	keyRepoMap        = "connectors.repo_map"           // rattachement des dépôts aux cibles
 	keyRepos          = "connectors.repos"              // dépôts d'infrastructure
-	keyFolders        = "fleet.folders"                 // règles des dossiers
-	keyLabels         = "fleet.labels"                  // règles des étiquettes
+	KeyFolders        = "fleet.folders"                 // règles des dossiers (exporté : rangements proposés)
+	KeyLabels         = "fleet.labels"                  // règles des étiquettes (exporté : étiquettes proposées)
 	keyOwnImages      = "origin.own_images"             // images développées par vous
 	keyHostCommands   = "host.update_commands"          // commandes de mise à jour des machines
 	keyIntrusionHour  = "intrusion.hour"                // heure du contrôle d'intrusion

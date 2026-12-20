@@ -117,7 +117,7 @@ WHERE t.present = 1 AND s.version <> ''`, func(r *sql.Rows) error {
 
 // CPEError note l'échec de lecture d'un produit : il n'est retenté qu'après le délai d'attente.
 func (s *Store) CPEError(ctx context.Context, cpe, msg string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO cpe_products(cpe, error, tried_at) VALUES (?, ?, ?)
+	_, err := s.exec(ctx, `INSERT INTO cpe_products(cpe, error, tried_at) VALUES (?, ?, ?)
 ON CONFLICT(cpe) DO UPDATE SET error=excluded.error, tried_at=excluded.tried_at`, cpe, msg, now())
 	return err
 }

@@ -231,6 +231,14 @@ func (as *assessment) observe(in Input) {
 	}
 }
 
+// shortVersion borne une version citée dans une raison, qui tient sur une ligne.
+func shortVersion(v string) string {
+	if r := []rune(v); len(r) > 20 {
+		return string(r[:19]) + "…"
+	}
+	return v
+}
+
 // États d'un service de l'hôte qui l'éloignent du réseau (Input.Service).
 const (
 	ServiceStopped  = "stopped"
@@ -246,9 +254,9 @@ func (as *assessment) service(in Input) {
 	}
 	switch {
 	case in.Service == ServiceStopped:
-		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"service_stopped", "Service installé mais arrêté : le serveur ne tourne pas. La faille compte à nouveau s'il redémarre.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"service_stopped", "Service installé mais arrêté : la faille compte à nouveau s'il redémarre.", Detected})
 	case in.Service == ServiceLoopback && in.Vuln.AV != "L" && in.Vuln.AV != "P":
-		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"service_loopback", "Le service n'écoute que sur la boucle locale (127.0.0.1, ::1) : injoignable depuis le réseau, seulement depuis la machine.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"service_loopback", "Le service n'écoute qu'en local (127.0.0.1, ::1) : injoignable depuis le réseau.", Detected})
 	}
 }
 
@@ -453,7 +461,7 @@ func (as *assessment) keepReasons(in Input, os bool) []Reason {
 		positive = append(positive, Reason{"exposed", "La cible est joignable de l'extérieur.", Detected})
 	}
 	if in.ByCPE {
-		positive = append(positive, Reason{"server_version", "Version du serveur (" + in.Version + ") dans les versions touchées selon le NIST.", Detected})
+		positive = append(positive, Reason{"server_version", "Version du serveur (" + shortVersion(in.Version) + ") dans les versions touchées selon le NIST.", Detected})
 	}
 	if in.EPSSKnown && in.EPSS >= 0.1 {
 		positive = append(positive, Reason{"epss_high", fmt.Sprintf("Exploitation probable (EPSS %s).", pct(in.EPSS)), Detected})

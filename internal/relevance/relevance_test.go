@@ -437,6 +437,9 @@ func TestReasonTextsShort(t *testing.T) {
 		{Ecosystem: "Debian:13", Package: "glibc", Container: true, Summary: "GLIBC_TUNABLES overflow"},
 		{Ecosystem: "Go", Package: "stdlib", Vuln: Features{Imports: map[string][]string{"stdlib": {"archive/tar", "net/http/internal/chunked", "crypto/x509"}}}, Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}}},
 		{Ecosystem: "Debian:13", Package: "binutils", Distro: Distro{"postponed", "a very long and unusual explanation given by the Debian security team for this one"}},
+		{Ecosystem: "Debian:13", Package: "postgresql-15", Service: ServiceStopped},
+		{Ecosystem: "Debian:13", Package: "redis", Service: ServiceLoopback, Vuln: Features{AV: "N"}},
+		{Ecosystem: "NVD", Package: "mongodb-org-server", Version: "7.0.5-rc0-very-long-build-tag+20261220", ByCPE: true, Exposed: true},
 	}
 	for _, in := range inputs {
 		for _, r := range Assess(in).Reasons {

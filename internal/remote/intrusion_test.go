@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,5 +204,33 @@ func TestAPIIntrusionFleet(t *testing.T) {
 	_, out = e.call("GET", "/api/v1/intrusion", tok, nil)
 	if f := out["fleet"].(map[string]any); f["healthy"] != float64(2) || f["summary"] != "2 machines saines" || out["shared_pending"] != nil {
 		t.Fatalf("après validation : %v", out)
+	}
+}
+
+// Un écart dans l'API : avant, après, paquet et les trois étapes « ce n'est pas moi ».
+func TestAPIIntrusionDelta(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	day := time.Now().Add(-24 * time.Hour)
+	if err := intrusiontest.Pass(ctx, e.st, "srv", intrusiontest.FreshDebian("debian", 1, "203.0.113.10"), day); err != nil {
+		t.Fatal(err)
+	}
+	if err := intrusiontest.Validate(ctx, e.st, "srv", day); err != nil {
+		t.Fatal(err)
+	}
+	files := intrusiontest.FreshDebianFiles("debian", 1)
+	files["/etc/sudoers"] += "debian ALL=(ALL) NOPASSWD: ALL\n"
+	if err := intrusiontest.Pass(ctx, e.st, "srv", intrusiontest.NewMachine(files), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, out := e.call("GET", "/api/v1/intrusion", e.session(), nil)
+	g := out["signals"].([]any)[0].(map[string]any)
+	steps, _ := g["not_me"].([]any)
+	if g["change"] != "modified" || g["package"] != "sudo" || !strings.HasPrefix(g["before"].(string), "livré par le paquet sudo") ||
+		!strings.HasPrefix(g["after"].(string), "fichier du paquet sudo, modifié") || len(steps) != 3 {
+		t.Fatalf("signal = %v", g)
+	}
+	if n := out["nodes"].([]any)[0].(map[string]any); n["state"] != "watch" || out["fleet"].(map[string]any)["summary"] != "1 machine à regarder" {
+		t.Fatalf("état : %v %v", n["state"], out["fleet"])
 	}
 }

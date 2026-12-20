@@ -9,21 +9,31 @@ import (
 )
 
 // Pass fait un passage complet sur la machine, comme le collecteur : contrôles de l'étape 1,
-// classés tant que la référence attend d'être validée, enregistrés à l'instant at.
+// classés tant que la référence attend d'être validée (ensuite, seuls les fichiers changés),
+// enregistrés à l'instant at.
 func Pass(ctx context.Context, st *store.Store, node string, r intrusion.Reader, at time.Time) error {
-	env := intrusion.NewEnv(r, nil, nil)
+	stamps, err := st.IntrusionFileCache(ctx, node)
+	if err != nil {
+		return err
+	}
+	cache := intrusion.FileCache{}
+	for p, s := range stamps {
+		cache[p] = intrusion.FileStamp{Fingerprint: s.Fingerprint, Size: s.Size, ModTime: s.ModTime}
+	}
+	env := intrusion.NewEnv(r, cache, nil)
 	classify, err := st.IntrusionClassify(ctx, node)
 	if err != nil {
 		return err
 	}
 	env.Classify(classify)
+	env.ClassifyChanged(true)
 	res := intrusion.Run(ctx, intrusion.Stage1(), env, 0)
 	obs := make([]store.IntrusionObs, len(res.Observations))
 	for i, o := range res.Observations {
 		obs[i] = store.IntrusionObs{
 			Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
 			Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
-			Expected: o.Expected, Reason: o.Reason,
+			Expected: o.Expected, Reason: o.Reason, Package: o.Package,
 		}
 	}
 	ran := map[string]bool{}

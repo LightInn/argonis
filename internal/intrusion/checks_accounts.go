@@ -308,7 +308,7 @@ func isKeyType(t string) bool {
 
 // CheckSSHKeys suit les clés publiques autorisées, par empreinte. Sur un compte de service, la
 // présence d'une clé est anormale en soi.
-var CheckSSHKeys = Check{ID: "cles-ssh", Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+var CheckSSHKeys = Check{ID: checkSSHKeys, Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
 	accs, err := readAccounts(ctx, e)
 	if err != nil {
 		return nil, err
@@ -365,7 +365,7 @@ var CheckSSHKeys = Check{ID: "cles-ssh", Removal: true, Run: func(ctx context.Co
 					detail += ", " + trunc(c, 60)
 				}
 				o := Observation{
-					Check: "cles-ssh", Key: key, Severity: a.loginSeverity(), Title: "Clé SSH autorisée pour " + a.name + " (" + fp + ")",
+					Check: checkSSHKeys, Key: key, Severity: a.loginSeverity(), Title: "Clé SSH autorisée pour " + a.name + " (" + fp + ")",
 					Detail: detail, Path: path, Reason: "ouvre une session de " + a.name + " : vérifiez que c'est la vôtre",
 				}
 				if a.isService() {

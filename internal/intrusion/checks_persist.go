@@ -58,7 +58,7 @@ var CheckCron = Check{ID: "cron", Removal: true, Run: func(ctx context.Context, 
 }}
 
 // CheckSystemd suit les unités .service et .timer de /etc/systemd/system.
-var CheckSystemd = Check{ID: "systemd", Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+var CheckSystemd = Check{ID: checkSystemd, Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
 	names, err := listDir(ctx, e, "/etc/systemd/system")
 	if err != nil {
 		return nil, err
@@ -69,7 +69,7 @@ var CheckSystemd = Check{ID: "systemd", Removal: true, Run: func(ctx context.Con
 			paths = append(paths, "/etc/systemd/system/"+n)
 		}
 	}
-	return contentChecks(ctx, e, "systemd", "unit:", "unitexec:", "Unité systemd : ", paths, func(_, content string) (int, bool) {
+	return contentChecks(ctx, e, checkSystemd, "unit:", "unitexec:", "Unité systemd : ", paths, func(_, content string) (int, bool) {
 		for i, l := range strings.Split(content, "\n") {
 			l = strings.TrimSpace(l)
 			if !strings.HasPrefix(l, "ExecStart") {
@@ -98,13 +98,13 @@ func contentChecks(ctx context.Context, e *Env, check, statePrefix, rulePrefix, 
 		}
 		short := p[strings.LastIndex(p, "/")+1:]
 		stateKey, ruleKey := statePrefix+p, rulePrefix+p
-		if check == "systemd" {
+		if check == checkSystemd {
 			stateKey, ruleKey = statePrefix+short, rulePrefix+short
 		}
-		expected, reason := e.origin(ctx, p, data)
+		expected, reason, pkg := e.origin(ctx, p, fp, data)
 		out = append(out, Observation{
 			Check: check, Key: stateKey, Kind: KindState, Severity: SevMedium, Title: title + p,
-			Fingerprint: fp, Path: p, Size: int64(len(data)), Expected: expected, Reason: reason,
+			Fingerprint: fp, Path: p, Size: int64(len(data)), Expected: expected, Reason: reason, Package: pkg,
 		})
 		if line, hit := bad(p, string(data)); hit {
 			out = append(out, Observation{

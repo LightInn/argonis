@@ -45,7 +45,7 @@ func hostPort(host string, port uint64) string {
 
 // CheckPorts suit les ports en écoute (TCP en état LISTEN, UDP en état « non connecté »).
 // Un port qui se ferme n'est pas un changement : seul un nouveau port compte.
-var CheckPorts = Check{ID: "ports", Removal: false, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+var CheckPorts = Check{ID: checkPorts, Removal: false, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
 	var out []Observation
 	seen := map[string]bool{}
 	found := 0
@@ -85,7 +85,7 @@ var CheckPorts = Check{ID: "ports", Removal: false, Run: func(ctx context.Contex
 			}
 			seen[key] = true
 			out = append(out, Observation{
-				Check: "ports", Key: key, Kind: KindState, Severity: SevMedium,
+				Check: checkPorts, Key: key, Kind: KindState, Severity: SevMedium,
 				Title: "Port " + f.proto + " en écoute : " + addr, Detail: "en écoute sur " + addr, Fingerprint: key,
 				Reason: portReason(f.proto, host, port),
 			})

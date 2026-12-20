@@ -55,10 +55,10 @@ func stateFile(ctx context.Context, e *Env, check, prefix, title, path string, s
 	if err != nil {
 		return nil, fmt.Errorf("%s : %w", path, err)
 	}
-	expected, reason := e.origin(ctx, path, data)
+	expected, reason, pkg := e.origin(ctx, path, fp, data)
 	return []Observation{{
 		Check: check, Key: prefix + path, Kind: KindState, Severity: sev, Title: title + path,
-		Fingerprint: fp, Path: path, Size: info.Size, ModTime: info.ModTime, Expected: expected, Reason: reason,
+		Fingerprint: fp, Path: path, Size: info.Size, ModTime: info.ModTime, Expected: expected, Reason: reason, Package: pkg,
 	}}, nil
 }
 

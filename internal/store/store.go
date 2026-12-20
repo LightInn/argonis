@@ -266,6 +266,12 @@ var columnMigrations = []columnMigration{
 		`UPDATE nvd SET checked_at = ''`,
 	}},
 	addColumn("latest_versions", "series", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("intrusion_baselines", "detail", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("intrusion_baselines", "package", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("intrusion_signals", "before", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("intrusion_signals", "after", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("intrusion_signals", "package", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("intrusion_signals", "reason", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

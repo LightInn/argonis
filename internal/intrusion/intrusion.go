@@ -50,6 +50,7 @@ type Observation struct {
 	// qui mérite un regard. Ils aident à relire la référence ; ils ne changent rien aux signaux.
 	Expected bool
 	Reason   string
+	Package  string // paquet qui livre ce fichier, quand il est connu
 }
 
 // Check est un contrôle. Removal : la disparition d'une clé de la référence est un changement.
@@ -107,6 +108,9 @@ const (
 	checkAccounts  = "comptes"        // contrôle des comptes
 	checkSSHLogins = "connexions-ssh" // contrôle des connexions SSH
 	checkPreload   = "preload"        // contrôle de /etc/ld.so.preload
+	checkSSHKeys   = "cles-ssh"       // contrôle des clés SSH autorisées
+	checkPorts     = "ports"          // contrôle des ports en écoute
+	checkSystemd   = "systemd"        // contrôle des unités systemd
 	rootUser       = "root"           // le compte root
 	protoTCP       = "tcp"            // protocole des sockets écoutées
 	protoUDP       = "udp"            // protocole des sockets écoutées

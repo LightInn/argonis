@@ -508,3 +508,52 @@ func TestValidateIntrusionBaselinesAllOrNothing(t *testing.T) {
 		t.Fatal("les deux références doivent être validées")
 	}
 }
+
+// Un écart dit ce qui a changé, avant → après, et le paquet du fichier ; accepté (« c'est
+// moi »), il entre dans la référence avec son état, lisible au prochain écart.
+func TestIntrusionDeltaReadable(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	conf := stObs("sudoers", "sudoers:/etc/sudoers", "f1")
+	conf.Path, conf.Size, conf.ModTime = "/etc/sudoers", 32, t0
+	conf.Reason, conf.Package, conf.Expected = "livré par le paquet sudo, non modifié", "sudo", true
+	gone := stObs("sudoers", "sudoers:/etc/sudoers.d/README", "f2")
+	record(t, s, "n1", ranOK("sudoers"), t0, conf, gone)
+	validateAll(t, s, "n1", t0)
+
+	mod := conf
+	mod.Fingerprint, mod.Size, mod.ModTime = "f3", 63, t0.Add(48*time.Hour)
+	mod.Reason, mod.Expected = "fichier du paquet sudo, modifié depuis son installation", false
+	added := stObs("sudoers", "sudoers:/etc/sudoers.d/evil", "f4")
+	added.Detail = "debian ALL=(ALL) NOPASSWD: ALL"
+	record(t, s, "n1", ranOK("sudoers"), t0.Add(48*time.Hour), mod, added)
+	sigs, _ := s.IntrusionSignals(ctx, "n1", false)
+	by := map[string]IntrusionSignal{}
+	for _, g := range sigs {
+		by[g.Change] = g
+	}
+	m := by["modified"]
+	if m.Before != "livré par le paquet sudo, non modifié · 32 octets, modifié le 16/12/2026 à 03:00 UTC" ||
+		m.After != "fichier du paquet sudo, modifié depuis son installation · 63 octets, modifié le 18/12/2026 à 03:00 UTC" || m.Package != "sudo" || m.Path != "/etc/sudoers" {
+		t.Fatalf("modifié : %+v", m)
+	}
+	if a := by["added"]; a.Before != "absent" || a.After != "debian ALL=(ALL) NOPASSWD: ALL" {
+		t.Fatalf("ajouté : %+v", a)
+	}
+	if r := by["removed"]; r.After != "absent" || r.Before == "" {
+		t.Fatalf("disparu : %+v", r)
+	}
+	// « C'est moi » : la référence reprend l'état accepté.
+	if err := s.TriageIntrusion(ctx, m.ID, "accepted", "c'est moi", t0.Add(49*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	again := mod
+	again.Fingerprint, again.Detail = "f5", ""
+	record(t, s, "n1", ranOK("sudoers"), t0.Add(72*time.Hour), again, added)
+	sigs, _ = s.IntrusionSignals(ctx, "n1", false)
+	for _, g := range sigs {
+		if g.Change == "modified" && !strings.HasPrefix(g.Before, "fichier du paquet sudo, modifié depuis son installation") {
+			t.Fatalf("après acceptation, l'avant doit être l'état accepté : %+v", g)
+		}
+	}
+}

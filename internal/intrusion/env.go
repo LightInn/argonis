@@ -36,8 +36,11 @@ type Env struct {
 	cache         FileCache
 	th            *Throttle
 	files, nbytes int64
-	classify      bool      // dire l'origine des fichiers (référence à relire)
-	pkgs          *pkgIndex // base de paquets, lue au premier besoin
+	classify      bool // dire l'origine des fichiers (référence à relire)
+	// classifyChanged : la référence validée, dire l'origine des seuls fichiers qui ont
+	// changé depuis (ou qu'elle n'a pas) : le paquet qui les livre explique un écart.
+	classifyChanged bool
+	pkgs            *pkgIndex // base de paquets, lue au premier besoin
 }
 
 // NewEnv prépare les lectures d'un passage : r lit la machine, cache évite de relire un
@@ -50,6 +53,11 @@ func NewEnv(r Reader, cache FileCache, t *Throttle) *Env {
 // (Observation.Expected). Cela coûte la lecture de la base de paquets : le collecteur ne le
 // demande que tant que la référence de la machine attend d'être validée.
 func (e *Env) Classify(on bool) { e.classify = on }
+
+// ClassifyChanged demande de dire l'origine des seuls fichiers qui ont changé depuis la
+// référence validée (cache) ou qu'elle n'a pas : la base de paquets n'est lue que si
+// quelque chose a changé.
+func (e *Env) ClassifyChanged(on bool) { e.classifyChanged = on }
 
 // Clock est l'horloge du limiteur.
 func (e *Env) Clock() Clock { return e.th.Clock() }

@@ -56,9 +56,11 @@ func seed(ctx context.Context, path string) (err error) {
 	if err := passValidatePass(ctx, st, "db-1", fresh(), fresh(), day, now); err != nil {
 		return err
 	}
-	// backup-1 : référence validée hier ; depuis, une clé SSH inconnue et un service ajoutés.
+	// backup-1 : référence validée hier ; depuis, une clé SSH inconnue, un service ajoutés et
+	// /etc/sudoers modifié.
 	changed := intrusiontest.FreshDebianFiles("debian", 1)
 	changed["/root/.ssh/authorized_keys"] = intrusiontest.PubKey(7, "x@kali") + "\n"
+	changed["/etc/sudoers"] += "debian ALL=(ALL) NOPASSWD: ALL\n"
 	changed["/etc/systemd/system/dbus-update.service"] = "[Service]\nExecStart=/var/tmp/.cache/upd\n[Install]\nWantedBy=multi-user.target\n"
 	if err := passValidatePass(ctx, st, "backup-1", fresh(), intrusiontest.NewMachine(changed), day, now); err != nil {
 		return err

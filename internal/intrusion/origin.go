@@ -235,15 +235,17 @@ func sums(data []byte) (md5hex, sha1hex string) {
 	return "md5:" + hex.EncodeToString(m[:]), "sha1:" + hex.EncodeToString(s[:])
 }
 
-// origin dit si le contenu data du fichier path est celui qu'un paquet a livré, et pourquoi.
-// Sans classement demandé (référence déjà validée) ou sans contenu lu, rien n'est dit.
-func (e *Env) origin(ctx context.Context, path string, data []byte) (bool, string) {
-	if !e.classify || data == nil {
-		return false, ""
+// origin dit si le contenu data du fichier path (empreinte fp) est celui qu'un paquet a
+// livré, pourquoi, et quel paquet le livre s'il est connu. Tant que la référence attend
+// d'être validée, chaque fichier lu est classé ; ensuite, seuls ceux qui ont changé depuis la
+// référence (ou qu'elle n'a pas) le sont, pour dire d'un écart d'où vient le fichier.
+func (e *Env) origin(ctx context.Context, path, fp string, data []byte) (expected bool, reason, pkg string) {
+	if !e.classifies(path, fp, data) {
+		return false, "", ""
 	}
 	ix := e.packages(ctx)
 	if ix.kind == "" {
-		return false, "origine inconnue : " + ix.why
+		return false, "origine inconnue : " + ix.why, ""
 	}
 	m, s := sums(data)
 	if f, ok := ix.files[path]; ok {
@@ -252,19 +254,32 @@ func (e *Env) origin(ctx context.Context, path string, data []byte) (bool, strin
 			by = "d'un paquet"
 		}
 		if f.sum == m || f.sum == s {
-			return true, "livré par le paquet " + cmp.Or(f.pkg, "?") + ", non modifié"
+			return true, "livré par le paquet " + cmp.Or(f.pkg, "?") + ", non modifié", f.pkg
 		}
-		return false, "fichier " + by + ", modifié depuis son installation"
+		return false, "fichier " + by + ", modifié depuis son installation", f.pkg
 	}
 	if ix.kind == "dpkg" && strings.Contains(path, "/systemd/system/") {
 		if !ix.read {
 			e.loadUnits(ctx, ix)
 		}
 		if u, alias, ok := pickUnit(ix.units[strings.TrimPrefix(m, "md5:")], baseName(path), data); ok {
-			return true, "identique à " + u.path + alias + ", livré par le paquet " + u.pkg + " (unité activée)"
+			return true, "identique à " + u.path + alias + ", livré par le paquet " + u.pkg + " (unité activée)", u.pkg
 		}
 	}
-	return false, writtenHere(path)
+	return false, writtenHere(path), ""
+}
+
+// classifies : faut-il dire l'origine de ce fichier ? Tout fichier lu tant que la référence
+// attend ; ensuite (ClassifyChanged), ceux qui diffèrent de la référence validée.
+func (e *Env) classifies(path, fp string, data []byte) bool {
+	if data == nil {
+		return false
+	}
+	if e.classify {
+		return true
+	}
+	c, known := e.cache[path]
+	return e.classifyChanged && (!known || c.Fingerprint != fp)
 }
 
 // writers : fichiers que l'installation ou un outil courant écrit sur la machine. Ce n'est

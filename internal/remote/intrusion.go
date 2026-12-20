@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -80,6 +81,15 @@ type IntrusionSignal struct {
 	FirstSeen  string `json:"first_seen"`
 	LastSeen   string `json:"last_seen"`
 	Closed     bool   `json:"closed"`
+	// Écart à la référence, lisible : ce qu'elle contenait (before) et ce que la machine
+	// contient (after), « absent » d'un côté pour un ajout ou un retrait ; package : le paquet
+	// qui livre le fichier, s'il est connu.
+	Before  string `json:"before,omitempty"`
+	After   string `json:"after,omitempty"`
+	Package string `json:"package,omitempty"`
+	// NotMe : que faire si ce n'est pas le fait de l'utilisateur, en trois étapes concrètes.
+	// « C'est moi » : triage accepted (un écart est alors intégré à la référence).
+	NotMe []string `json:"not_me"`
 }
 
 // IntrusionReport est la réponse de GET /api/v1/intrusion et de l'outil MCP argonis_intrusion.
@@ -182,6 +192,8 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 			ID: g.ID, Node: g.Node, Check: g.Check, Key: g.Key, Change: g.Change, Severity: g.Severity,
 			Title: g.Title, Detail: g.Detail, Status: g.Status, StatusNote: g.StatusNote,
 			FirstSeen: g.FirstSeen.UTC().Format(time.RFC3339), LastSeen: g.LastSeen.UTC().Format(time.RFC3339), Closed: g.Closed,
+			Before: g.Before, After: g.After, Package: g.Package,
+			NotMe: intrusion.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
 		})
 	}
 	return out, nil

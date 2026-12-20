@@ -67,13 +67,19 @@
 
 {{if .Signals}}
 <h3>Signaux</h3>
-<div class="scroll"><table>
+<table>
 <thead><tr><th>Gravité</th><th>Constat</th><th>Depuis</th><th>Suivi</th></tr></thead>
 <tbody>
 {{range .Signals}}
 <tr{{if .Closed}} class="muted"{{end}}>
   <td><b>{{.Severity}}</b></td>
-  <td>{{.Title}}{{if .Detail}}<div class="muted small">{{.Detail}}</div>{{end}}{{if .Closed}}<div class="muted small">clos</div>{{end}}</td>
+  <td>{{.Title}}{{if .Detail}}<div class="muted small">{{.Detail}}</div>{{end}}{{if .Closed}}<div class="muted small">clos</div>{{end}}
+    {{if or .Before .After}}<div class="small gap-top"><span class="muted">avant :</span> {{.Before}} <span aria-hidden="true">→</span><span class="sr-only">, </span> <span class="muted">après :</span> {{.After}}</div>{{end}}
+    {{if .Package}}<div class="small"><span class="muted">paquet :</span> {{.Package}}</div>{{end}}
+    {{if not .Closed}}<div class="gap-top"><form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form></div>
+    <details class="small gap-top"><summary>Ce n'est pas moi : que faire</summary>
+    <ol>{{range .NotMe}}<li>{{.}}</li>{{end}}</ol>
+    <form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="in_progress"><input type="hidden" name="note" value="ce n'est pas moi : en cours de traitement"><button type="submit" class="plain">Je m'en occupe</button></form></details>{{end}}</td>
   <td class="small">{{ago .FirstSeen}}</td>
   <td class="small">{{.StatusLabel}}{{if .StatusNote}} : {{.StatusNote}}{{end}}
     {{if not .Closed}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline">
@@ -83,7 +89,7 @@
       <button type="submit" class="plain">enregistrer</button></form>{{end}}</td>
 </tr>
 {{end}}
-</tbody></table></div>
+</tbody></table>
 {{end}}
 
 {{if .LastRun}}<details class="small gap-top"><summary>Détail du dernier passage</summary>

@@ -193,10 +193,12 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 	defer cancel()
 	env := intrusion.NewEnv(tg.Reader, cache, intrusion.NewThrottle(cfg.files, cfg.bytes, nil))
 	// Tant que la référence attend d'être relue, chaque élément est classé (attendu ou à
-	// regarder) : cela coûte la lecture de la base de paquets, inutile ensuite.
+	// regarder) : cela coûte la lecture de la base de paquets. Ensuite, seuls les fichiers qui
+	// ont changé le sont, pour dire d'un écart quel paquet livre le fichier.
 	if classify, err := c.Store.IntrusionClassify(wctx, tg.Node); err == nil {
 		env.Classify(classify)
 	}
+	env.ClassifyChanged(true)
 	cpu0 := intrusion.ThreadCPU()
 	res := intrusion.Run(rctx, cfg.checks, env, cfg.budget)
 	cpu := intrusion.ThreadCPU() - cpu0
@@ -214,7 +216,7 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 			obs[i] = store.IntrusionObs{
 				Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
 				Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
-				Expected: o.Expected, Reason: o.Reason,
+				Expected: o.Expected, Reason: o.Reason, Package: o.Package,
 			}
 		}
 		ran := map[string]bool{}

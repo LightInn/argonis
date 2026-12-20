@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -33,6 +34,21 @@ type intrusionSignalView struct {
 	store.IntrusionSignal
 
 	StatusLabel string
+	Mine        string   // le bouton « c'est moi » : ce qu'accepter fait de la référence
+	NotMe       []string // « ce n'est pas moi » : trois étapes concrètes
+}
+
+// mineLabels : ce qu'accepter un signal fait, selon son genre.
+var mineLabels = map[string]string{
+	"added": "C'est moi : l'intégrer à la référence", "modified": "C'est moi : l'intégrer à la référence",
+	"removed": "C'est moi : le retirer de la référence", "rule": "C'est moi : accepter ce risque",
+}
+
+func signalView(g store.IntrusionSignal) intrusionSignalView {
+	return intrusionSignalView{
+		g, statusLabels[g.Status], mineLabels[g.Change],
+		intrusion.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
+	}
 }
 
 type intrusionMachine struct {
@@ -192,7 +208,7 @@ func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, si
 	}
 	for _, g := range sigs {
 		if g.Node == n.Node {
-			m.Signals = append(m.Signals, intrusionSignalView{g, statusLabels[g.Status]})
+			m.Signals = append(m.Signals, signalView(g))
 			if !g.Closed && (g.Status == store.StatusOpen || g.Status == "in_progress") {
 				m.Active++
 			}

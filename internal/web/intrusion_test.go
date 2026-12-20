@@ -377,3 +377,66 @@ func TestIntrusionsFleetReview(t *testing.T) {
 		t.Fatal("après validation, le parc doit être sain")
 	}
 }
+
+// Après validation, un écart dit ce qui a changé (avant → après, paquet) et propose les deux
+// suites ; « c'est moi » l'intègre à la référence : le passage suivant ne le signale plus.
+func TestIntrusionsDeviationTwoPaths(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	day := time.Now().Add(-24 * time.Hour)
+	if err := intrusiontest.Pass(ctx, st, "srv", intrusiontest.FreshDebian("debian", 1, "203.0.113.10"), day); err != nil {
+		t.Fatal(err)
+	}
+	if err := intrusiontest.Validate(ctx, st, "srv", day); err != nil {
+		t.Fatal(err)
+	}
+	files := intrusiontest.FreshDebianFiles("debian", 1)
+	files["/etc/sudoers"] += "debian ALL=(ALL) NOPASSWD: ALL\n"
+	files["/root/.ssh/authorized_keys"] = intrusiontest.PubKey(7, "x@kali") + "\n"
+	changed := intrusiontest.NewMachine(files)
+	if err := intrusiontest.Pass(ctx, st, "srv", changed, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	for _, want := range []string{
+		"Modifié : Fichier sudoers : /etc/sudoers",
+		"<span class=\"muted\">avant :</span> livré par le paquet sudo, non modifié",
+		"<span class=\"muted\">après :</span> fichier du paquet sudo, modifié depuis son installation",
+		"<span class=\"muted\">paquet :</span> sudo",
+		"C&#39;est moi : l&#39;intégrer à la référence",
+		"Ce n'est pas moi : que faire",
+		"visudo -f /etc/sudoers",
+		"Retirez la clé du fichier authorized_keys de root",
+		"Je m'en occupe",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page sans %q", want)
+		}
+	}
+	sigs, _ := st.IntrusionSignals(ctx, "srv", false)
+	var id int64
+	for _, g := range sigs {
+		if g.Key == "sudoers:/etc/sudoers" {
+			id = g.ID
+		}
+	}
+	if id == 0 {
+		t.Fatalf("signal du sudoers absent : %+v", sigs)
+	}
+	form := url.Values{"id": {strconv.FormatInt(id, 10)}, "status": {"accepted"}, "note": {"c'est moi"}}
+	if w := post(t, h, "/intrusions/triage", form, true); w.Code >= 300 {
+		t.Fatalf("c'est moi : %d %s", w.Code, w.Body)
+	}
+	if err := intrusiontest.Pass(ctx, st, "srv", changed, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	sigs, _ = st.IntrusionSignals(ctx, "srv", false)
+	for _, g := range sigs {
+		if g.Key == "sudoers:/etc/sudoers" {
+			t.Fatalf("accepté, l'écart ne doit plus être signalé : %+v", g)
+		}
+	}
+	if len(sigs) == 0 {
+		t.Fatal("la clé de root, non acceptée, reste signalée")
+	}
+}

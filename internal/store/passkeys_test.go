@@ -102,3 +102,58 @@ func TestWebSessions(t *testing.T) {
 		t.Fatal("passkey révoquée encore listée")
 	}
 }
+
+// Un code de lecture donne une passkey de lecture, et les sessions qu'elle ouvre le restent ;
+// un code ordinaire ou un ajout par session donne une passkey d'administration.
+func TestReaderPasskeyRole(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	code, _, err := st.CreatePasskeyCodeFor(ctx, time.Minute, store.RoleReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if role, ok, err := st.PasskeyCodeRole(ctx, code); err != nil || !ok || role != store.RoleReader {
+		t.Fatalf("code : %q %v %v", role, ok, err)
+	}
+	reader, err := st.AddPasskey(ctx, store.Passkey{CredID: "r", Name: "collègue", RPID: "localhost", Credential: []byte("{}")}, code)
+	if err != nil || !reader.Reader() {
+		t.Fatalf("passkey de lecture : %+v %v", reader, err)
+	}
+	admin, err := st.AddPasskey(ctx, store.Passkey{CredID: "a", Name: "moi", RPID: "localhost", Credential: []byte("{}")}, "")
+	if err != nil || admin.Role != store.RoleAdmin {
+		t.Fatalf("passkey d'administration : %+v %v", admin, err)
+	}
+	if _, _, err := st.CreatePasskeyCodeFor(ctx, time.Minute, "root"); err == nil {
+		t.Error("niveau inconnu accepté")
+	}
+	for _, c := range []struct {
+		method, id, want string
+	}{{store.SessionPasskey, reader.ID, store.RoleReader}, {store.SessionPasskey, admin.ID, store.RoleAdmin}, {store.SessionPassword, "", store.RoleAdmin}} {
+		tok, _, err := st.CreateWebSession(ctx, c.method, c.id, "192.0.2.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws, err := st.WebSessionOf(ctx, tok)
+		if err != nil || ws.Role != c.want {
+			t.Errorf("session %s %s : %q %v", c.method, c.id, ws.Role, err)
+		}
+	}
+	// Une session de passkey dont la passkey n'existe plus (suppression qui aurait oublié les
+	// sessions, base restaurée en partie) est refusée, jamais promue administrateur.
+	tok, _, err := st.CreateWebSession(ctx, store.SessionPasskey, "disparue", "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws, err := st.WebSessionOf(ctx, tok); !errors.Is(err, store.ErrBadSession) {
+		t.Errorf("session de passkey disparue : %q %v", ws.Role, err)
+	}
+	keys, err := st.Passkeys(ctx)
+	if err != nil || len(keys) != 2 {
+		t.Fatalf("liste : %+v %v", keys, err)
+	}
+	for _, k := range keys {
+		if k.Reader() != (k.CredID == "r") {
+			t.Errorf("liste : %s est %s", k.Name, k.Role)
+		}
+	}
+}

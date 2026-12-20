@@ -20,12 +20,14 @@ CREATE TABLE IF NOT EXISTS passkeys (
 	rp_id TEXT NOT NULL,
 	credential TEXT NOT NULL,
 	created_at TEXT NOT NULL,
-	last_used TEXT NOT NULL DEFAULT ''
+	last_used TEXT NOT NULL DEFAULT '',
+	role TEXT NOT NULL DEFAULT 'admin'
 );
 CREATE TABLE IF NOT EXISTS passkey_codes (
 	hash TEXT PRIMARY KEY,
 	created_at TEXT NOT NULL,
-	expires_at TEXT NOT NULL
+	expires_at TEXT NOT NULL,
+	role TEXT NOT NULL DEFAULT 'admin'
 );
 CREATE TABLE IF NOT EXISTS web_sessions (
 	hash TEXT PRIMARY KEY,
@@ -37,6 +39,13 @@ CREATE TABLE IF NOT EXISTS web_sessions (
 	remote_addr TEXT NOT NULL DEFAULT ''
 );
 `
+
+// Niveaux d'accès d'une passkey. Une passkey de lecture montre l'état du parc à un collègue :
+// pas de réglages, pas de suivi, aucune écriture.
+const (
+	RoleAdmin  = "admin"
+	RoleReader = "lecture"
+)
 
 // Façons d'ouvrir une session du dashboard.
 const (
@@ -69,13 +78,18 @@ type Passkey struct {
 	Credential []byte // enregistrement WebAuthn (JSON), opaque pour le store
 	CreatedAt  time.Time
 	LastUsed   time.Time
+	Role       string // RoleAdmin ou RoleReader
 }
+
+// Reader dit si la passkey ne donne qu'un accès en lecture.
+func (p Passkey) Reader() bool { return p.Role == RoleReader }
 
 // WebSession est une session ouverte du dashboard.
 type WebSession struct {
 	ID        string // identifiant public (début de l'empreinte du jeton), pour la liste et la fermeture
 	Method    string // SessionPasskey ou SessionPassword
 	PasskeyID string
+	Role      string // RoleAdmin, ou RoleReader pour une session ouverte par passkey de lecture
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }
@@ -89,8 +103,16 @@ func normalizeCode(code string) string {
 }
 
 // CreatePasskeyCode crée un code à usage unique (XXXX-XXXX-XXXX-XXXX, 79 bits) qui autorise
-// l'enregistrement d'une passkey. Seule son empreinte est conservée.
+// l'enregistrement d'une passkey d'administration. Seule son empreinte est conservée.
 func (s *Store) CreatePasskeyCode(ctx context.Context, ttl time.Duration) (string, time.Time, error) {
+	return s.CreatePasskeyCodeFor(ctx, ttl, RoleAdmin)
+}
+
+// CreatePasskeyCodeFor crée un code pour une passkey du niveau role (RoleAdmin, RoleReader).
+func (s *Store) CreatePasskeyCodeFor(ctx context.Context, ttl time.Duration, role string) (string, time.Time, error) {
+	if role != RoleAdmin && role != RoleReader {
+		return "", time.Time{}, errors.New("niveau d'accès inconnu : " + role)
+	}
 	raw := make([]byte, 16)
 	var b strings.Builder
 	for b.Len() < len(raw) {
@@ -110,8 +132,8 @@ func (s *Store) CreatePasskeyCode(ctx context.Context, ttl time.Duration) (strin
 		if _, err := tx.ExecContext(ctx, `DELETE FROM passkey_codes WHERE expires_at < ?`, now()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO passkey_codes(hash, created_at, expires_at) VALUES (?, ?, ?)`,
-			hashOf(code), now(), ts(exp))
+		_, err := tx.ExecContext(ctx, `INSERT INTO passkey_codes(hash, created_at, expires_at, role) VALUES (?, ?, ?, ?)`,
+			hashOf(code), now(), ts(exp), role)
 		return err
 	})
 	return code[:4] + "-" + code[4:8] + "-" + code[8:12] + "-" + code[12:], exp, err
@@ -119,30 +141,41 @@ func (s *Store) CreatePasskeyCode(ctx context.Context, ttl time.Duration) (strin
 
 // PasskeyCodeValid dit si le code existe et n'a pas expiré, sans le consommer.
 func (s *Store) PasskeyCodeValid(ctx context.Context, code string) (bool, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM passkey_codes WHERE hash=? AND expires_at >= ?`,
-		hashOf(normalizeCode(code)), now()).Scan(&n)
-	return n > 0, err
+	_, ok, err := s.PasskeyCodeRole(ctx, code)
+	return ok, err
+}
+
+// PasskeyCodeRole renvoie le niveau d'accès que donnera le code, s'il vaut encore.
+func (s *Store) PasskeyCodeRole(ctx context.Context, code string) (string, bool, error) {
+	var role string
+	err := s.db.QueryRowContext(ctx, `SELECT role FROM passkey_codes WHERE hash=? AND expires_at >= ?`,
+		hashOf(normalizeCode(code)), now()).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return role, err == nil, err
 }
 
 // AddPasskey enregistre une passkey. Un code non vide est consommé dans la même transaction
-// (ErrBadPasskeyCode s'il ne vaut plus rien) ; un code vide veut dire que l'appelant a déjà
-// vérifié le droit d'en ajouter une (session ouverte par passkey).
+// (ErrBadPasskeyCode s'il ne vaut plus rien) et donne son niveau d'accès à la passkey ; un code
+// vide veut dire que l'appelant a déjà vérifié le droit d'en ajouter une (session ouverte par
+// passkey d'administration), et p.Role est gardé (administration s'il est vide).
 func (s *Store) AddPasskey(ctx context.Context, p Passkey, code string) (Passkey, error) {
 	id, err := randomToken(6)
 	if err != nil {
 		return p, err
 	}
 	p.ID, p.CreatedAt = id, time.Now().UTC()
+	if p.Role == "" {
+		p.Role = RoleAdmin
+	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		if code != "" {
-			res, err := tx.ExecContext(ctx, `DELETE FROM passkey_codes WHERE hash=? AND expires_at >= ?`, hashOf(normalizeCode(code)), now())
+			role, err := takeCode(ctx, tx, code)
 			if err != nil {
 				return err
 			}
-			if n, _ := res.RowsAffected(); n == 0 {
-				return ErrBadPasskeyCode
-			}
+			p.Role = role
 		}
 		var count, same int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(cred_id=?), 0) FROM passkeys`, p.CredID).Scan(&count, &same); err != nil {
@@ -154,16 +187,27 @@ func (s *Store) AddPasskey(ctx context.Context, p Passkey, code string) (Passkey
 		if count >= maxPasskeys {
 			return ErrTooManyPasskeys
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO passkeys(id, cred_id, name, rp_id, credential, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			p.ID, p.CredID, p.Name, p.RPID, string(p.Credential), ts(p.CreatedAt))
+		_, err := tx.ExecContext(ctx, `INSERT INTO passkeys(id, cred_id, name, rp_id, credential, created_at, role) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			p.ID, p.CredID, p.Name, p.RPID, string(p.Credential), ts(p.CreatedAt), p.Role)
 		return err
 	})
 	return p, err
 }
 
+// takeCode consomme un code d'enregistrement et renvoie le niveau d'accès qu'il donne
+// (ErrBadPasskeyCode s'il ne vaut plus rien).
+func takeCode(ctx context.Context, tx *sql.Tx, code string) (string, error) {
+	var role string
+	err := tx.QueryRowContext(ctx, `DELETE FROM passkey_codes WHERE hash=? AND expires_at >= ? RETURNING role`, hashOf(normalizeCode(code)), now()).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrBadPasskeyCode
+	}
+	return role, err
+}
+
 // Passkeys liste les passkeys, la plus ancienne d'abord.
 func (s *Store) Passkeys(ctx context.Context) ([]Passkey, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, cred_id, name, rp_id, credential, created_at, last_used FROM passkeys ORDER BY created_at, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, cred_id, name, rp_id, credential, created_at, last_used, role FROM passkeys ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +216,7 @@ func (s *Store) Passkeys(ctx context.Context) ([]Passkey, error) {
 	for rows.Next() {
 		var p Passkey
 		var cred, created, used string
-		if err := rows.Scan(&p.ID, &p.CredID, &p.Name, &p.RPID, &cred, &created, &used); err != nil {
+		if err := rows.Scan(&p.ID, &p.CredID, &p.Name, &p.RPID, &cred, &created, &used, &p.Role); err != nil {
 			return nil, err
 		}
 		p.Credential = []byte(cred)
@@ -233,17 +277,29 @@ func (s *Store) CreateWebSession(ctx context.Context, method, passkeyID, remote 
 
 // WebSessionOf vérifie un jeton de session (ErrBadSession s'il est inconnu ou expiré) et
 // repousse son expiration : une session utilisée reste ouverte, dans la limite de WebSessionMax.
+// Le rôle vient de la passkey : une session de passkey dont la passkey n'existe plus est
+// refusée, jamais promue ; seule une session par mot de passe est d'administration d'office.
 func (s *Store) WebSessionOf(ctx context.Context, token string) (WebSession, error) {
 	var ws WebSession
 	var created, expires, seen string
+	var role sql.NullString
 	hash := hashOf(token)
-	err := s.db.QueryRowContext(ctx, `SELECT method, passkey_id, created_at, expires_at, last_seen FROM web_sessions WHERE hash=?`, hash).
-		Scan(&ws.Method, &ws.PasskeyID, &created, &expires, &seen)
+	err := s.db.QueryRowContext(ctx, `SELECT w.method, w.passkey_id, w.created_at, w.expires_at, w.last_seen, p.role
+		FROM web_sessions w LEFT JOIN passkeys p ON p.id = w.passkey_id AND w.passkey_id <> '' WHERE w.hash=?`, hash).
+		Scan(&ws.Method, &ws.PasskeyID, &created, &expires, &seen, &role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ws, ErrBadSession
 	}
 	if err != nil {
 		return ws, err
+	}
+	switch {
+	case role.Valid:
+		ws.Role = role.String
+	case ws.Method == SessionPassword:
+		ws.Role = RoleAdmin
+	default:
+		return ws, ErrBadSession // passkey disparue, ou méthode inconnue
 	}
 	ws.ID = hash[:sessionIDLen]
 	ws.CreatedAt, _ = time.Parse(time.RFC3339, created)
@@ -275,6 +331,7 @@ type WebSessionInfo struct {
 	Method      string
 	PasskeyID   string
 	PasskeyName string // "" : session par mot de passe, ou passkey révoquée depuis
+	Role        string // RoleAdmin ou RoleReader
 	CreatedAt   time.Time
 	LastSeen    time.Time
 	ExpiresAt   time.Time
@@ -283,9 +340,9 @@ type WebSessionInfo struct {
 
 // WebSessions liste les sessions ouvertes, la plus récemment utilisée d'abord.
 func (s *Store) WebSessions(ctx context.Context) ([]WebSessionInfo, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT substr(w.hash, 1, ?), w.method, w.passkey_id, COALESCE(p.name, ''), w.created_at, w.last_seen, w.expires_at, w.remote_addr
+	rows, err := s.db.QueryContext(ctx, `SELECT substr(w.hash, 1, ?), w.method, w.passkey_id, COALESCE(p.name, ''), CASE WHEN w.method = ? THEN 'admin' ELSE COALESCE(p.role, '') END, w.created_at, w.last_seen, w.expires_at, w.remote_addr
 		FROM web_sessions w LEFT JOIN passkeys p ON p.id = w.passkey_id
-		WHERE w.expires_at >= ? ORDER BY w.last_seen DESC`, sessionIDLen, now())
+		WHERE w.expires_at >= ? ORDER BY w.last_seen DESC`, sessionIDLen, SessionPassword, now())
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +351,7 @@ func (s *Store) WebSessions(ctx context.Context) ([]WebSessionInfo, error) {
 	for rows.Next() {
 		var w WebSessionInfo
 		var created, seen, expires string
-		if err := rows.Scan(&w.ID, &w.Method, &w.PasskeyID, &w.PasskeyName, &created, &seen, &expires, &w.RemoteAddr); err != nil {
+		if err := rows.Scan(&w.ID, &w.Method, &w.PasskeyID, &w.PasskeyName, &w.Role, &created, &seen, &expires, &w.RemoteAddr); err != nil {
 			return nil, err
 		}
 		w.CreatedAt, _ = time.Parse(time.RFC3339, created)

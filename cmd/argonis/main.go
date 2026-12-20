@@ -45,6 +45,7 @@ Principal :
   argonis device list              appareils appairés
   argonis device approve|revoke <id>
   argonis passkey add              code à usage unique pour enregistrer une passkey du dashboard
+  argonis passkey add --lecture    même chose, pour un collègue en lecture seule
   argonis passkey list             passkeys du dashboard
   argonis passkey revoke <id>      révoque une passkey et ferme ses sessions
   argonis passkey sessions [--close <id>|--close-all]  sessions ouvertes du dashboard

@@ -278,6 +278,9 @@ var columnMigrations = []columnMigration{
 	// Serveur sans paquet : son binaire et d'où vient sa version (lue sans rien exécuter).
 	addColumn("services", "exe", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("services", "version_from", `TEXT NOT NULL DEFAULT ''`),
+	// v0.13 : passkeys de lecture seule (collègue qui voit l'état sans les réglages).
+	addColumn("passkeys", "role", `TEXT NOT NULL DEFAULT 'admin'`),
+	addColumn("passkey_codes", "role", `TEXT NOT NULL DEFAULT 'admin'`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

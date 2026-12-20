@@ -16,7 +16,7 @@ import (
 // runPasskey gère les passkeys du dashboard : un code à usage unique pour en enregistrer une
 // (la première ne peut pas l'être autrement), leur liste et leur révocation.
 func runPasskey(ctx context.Context, args []string) (err error) {
-	usage := errors.New("usage : argonis passkey add | list | revoke <id> | sessions [--close <id> | --close-all]")
+	usage := errors.New("usage : argonis passkey add [--lecture] | list | revoke <id> | sessions [--close <id> | --close-all]")
 	if len(args) == 0 {
 		return usage
 	}
@@ -27,10 +27,13 @@ func runPasskey(ctx context.Context, args []string) (err error) {
 	defer func() { err = errors.Join(err, st.Close()) }()
 	switch args[0] {
 	case "add":
-		if len(args) != 1 {
-			return usage
+		switch {
+		case len(args) == 1:
+			return passkeyAdd(ctx, cfg, st, store.RoleAdmin)
+		case len(args) == 2 && args[1] == "--lecture":
+			return passkeyAdd(ctx, cfg, st, store.RoleReader)
 		}
-		return passkeyAdd(ctx, cfg, st)
+		return usage
 	case actionList:
 		return passkeyList(ctx, st)
 	case "sessions":
@@ -48,16 +51,21 @@ func runPasskey(ctx context.Context, args []string) (err error) {
 	return usage
 }
 
-// passkeyAdd émet le code et dit où le saisir.
-func passkeyAdd(ctx context.Context, cfg config.Config, st *store.Store) error {
+// passkeyAdd émet le code et dit où le saisir. Avec role RoleReader, la passkey enregistrée ne
+// donnera qu'un accès en lecture (un collègue).
+func passkeyAdd(ctx context.Context, cfg config.Config, st *store.Store, role string) error {
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(os.Stderr, "Conseil : lancez cette commande en root (sudo) ; seul l'administrateur du serveur doit pouvoir émettre ces codes.")
 	}
-	code, exp, err := st.CreatePasskeyCode(ctx, store.PasskeyCodeTTL)
+	code, exp, err := st.CreatePasskeyCodeFor(ctx, store.PasskeyCodeTTL, role)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("    Code d'enregistrement d'une passkey, à usage unique, valable jusqu'à %s :\n\n      %s\n\n", exp.Local().Format("15:04"), code)
+	what := "d'une passkey"
+	if role == store.RoleReader {
+		what = "d'une passkey en lecture seule (sans réglages ni suivi, aucune modification)"
+	}
+	fmt.Printf("    Code d'enregistrement %s, à usage unique, valable jusqu'à %s :\n\n      %s\n\n", what, exp.Local().Format("15:04"), code)
 	fmt.Printf("    Ouvrez la page de connexion du dashboard, collez ce code et suivez le navigateur :\n\n      %s\n\n", loginURL(cfg))
 	fmt.Println("    Les passkeys demandent HTTPS et un nom de domaine stable (ARGONIS_DASHBOARD_URL), ou http://localhost par un tunnel SSH.")
 	return nil
@@ -107,7 +115,11 @@ func passkeyList(ctx context.Context, st *store.Store) error {
 		if !p.LastUsed.IsZero() {
 			used = "utilisée le " + p.LastUsed.Local().Format("02/01 15:04")
 		}
-		fmt.Printf("%-10s %-30s %-28s ajoutée le %s, %s\n", p.ID, p.Name, p.RPID, p.CreatedAt.Local().Format("02/01/2006"), used)
+		name := p.Name
+		if p.Reader() {
+			name += " (lecture)"
+		}
+		fmt.Printf("%-10s %-30s %-28s ajoutée le %s, %s\n", p.ID, name, p.RPID, p.CreatedAt.Local().Format("02/01/2006"), used)
 	}
 	return nil
 }

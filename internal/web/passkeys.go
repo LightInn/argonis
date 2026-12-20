@@ -330,7 +330,7 @@ func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
 	s.forgetPasskeys()
 	slog.Info("passkey enregistrée", "id", p.ID, "nom", p.Name, "domaine", p.RPID, "depuis", s.clientIP(r))
 	if !byPasskey(r) {
-		if err := s.startSession(w, r, store.SessionPasskey, p.ID); err != nil {
+		if err := s.startSession(w, r, store.SessionPasskey, p.ID, p.Reader()); err != nil {
 			ceremonyFail(w, err)
 			return
 		}
@@ -431,7 +431,7 @@ func (s *Server) loginVerify(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.TouchPasskey(r.Context(), key.ID, blob); err != nil {
 		slog.Warn("passkey : dernière connexion non notée", "erreur", err)
 	}
-	if err := s.startSession(w, r, store.SessionPasskey, key.ID); err != nil {
+	if err := s.startSession(w, r, store.SessionPasskey, key.ID, key.Reader()); err != nil {
 		ceremonyFail(w, err)
 		return
 	}
@@ -517,6 +517,11 @@ type passkeysData struct {
 	Others    int                    // sessions autres que celle-ci
 	Locked    bool                   // sans passkey ni mot de passe, le dashboard est fermé
 	Exposure  exposure               // la page est-elle servie en clair, et comment l'éviter
+
+	Invite      string // code d'invitation en lecture seule qui vient d'être créé
+	InviteUntil string // son heure d'expiration
+	InviteURL   string // page de connexion à donner au collègue
+	InviteLocal bool   // passkeys pour localhost : le collègue passera par un tunnel SSH
 }
 
 // PasswordState dit en quelques mots ce que vaut le mot de passe, pour la page Accès.

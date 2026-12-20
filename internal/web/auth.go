@@ -93,10 +93,11 @@ func sessionFrom(ctx context.Context) *store.WebSession {
 	return ws
 }
 
-// byPasskey dit si la requête vient d'une session ouverte par passkey.
+// byPasskey dit si la requête vient d'une session ouverte par passkey d'administration (une
+// passkey de lecture ne donne aucun de ses droits).
 func byPasskey(r *http.Request) bool {
 	ws := sessionFrom(r.Context())
-	return ws != nil && ws.Method == store.SessionPasskey
+	return ws != nil && ws.Method == store.SessionPasskey && ws.Role != store.RoleReader
 }
 
 // clientIP : l'adresse du client. Derrière un proxy inverse de la même machine, c'est la
@@ -203,10 +204,10 @@ const hostLocal = "localhost"
 
 // keyState : ce que permettent les passkeys enregistrées.
 type keyState struct {
-	any   bool            // au moins une passkey
-	rpIDs map[string]bool // domaines qui ont une passkey
+	any   bool            // au moins une passkey d'administration
+	rpIDs map[string]bool // domaines qui ont une passkey, de lecture comprise (écran de connexion)
 	dash  string          // domaine déclaré du dashboard ("" : aucun)
-	cut   bool            // une passkey existe pour dash (hors localhost) : le mot de passe est coupé
+	cut   bool            // une passkey d'administration existe pour dash (hors localhost) : le mot de passe est coupé
 	// broken : pourquoi l'état n'a pas pu être lu en entier, quand cela ferme le mot de passe
 	// ("" : rien d'anormal). La page de connexion le dit, avec la réparation.
 	broken string
@@ -245,14 +246,20 @@ func (s *Server) keyState(ctx context.Context) keyState {
 		slog.Error("lecture des passkeys", "erreur", err)
 		return keyState{any: true, cut: true, broken: brokenKeys} // dans le doute, exiger une passkey
 	}
-	k := keyState{any: len(keys) > 0, rpIDs: map[string]bool{}}
+	// Une passkey de lecture ne décide de rien : inviter un collègue ne coupe pas le mot de
+	// passe du propriétaire et ne ferme pas l'accès local.
+	k := keyState{rpIDs: map[string]bool{}}
+	admin := map[string]bool{}
 	for _, p := range keys {
 		k.rpIDs[p.RPID] = true
+		if !p.Reader() {
+			k.any, admin[p.RPID] = true, true
+		}
 	}
 	dash, err := s.dashboardHost(ctx)
 	switch {
 	case err != nil && !k.any:
-		// Aucune passkey : il n'y a rien à protéger en fermant, et fermer enfermerait dehors le
+		// Aucune passkey d'administration : il n'y a rien à protéger en fermant, et fermer enfermerait dehors le
 		// propriétaire. Sans domaine lu, rien ne coupe le mot de passe.
 		slog.Error("lecture de l'adresse du dashboard (sans passkey, le mot de passe reste accepté)", "erreur", err)
 		return k
@@ -266,12 +273,12 @@ func (s *Server) keyState(ctx context.Context) keyState {
 		return k
 	}
 	k.dash = dash
-	k.cut = k.dash != "" && k.dash != hostLocal && k.rpIDs[k.dash]
+	k.cut = k.dash != "" && k.dash != hostLocal && admin[k.dash]
 	s.auth.keysAt, s.auth.keys = time.Now(), k
 	return k
 }
 
-// hasPasskeys dit si une passkey existe, pour un domaine ou un autre.
+// hasPasskeys dit si une passkey d'administration existe, pour un domaine ou un autre.
 func (s *Server) hasPasskeys(ctx context.Context) bool { return s.keyState(ctx).any }
 
 func (s *Server) forgetPasskeys() {
@@ -464,7 +471,7 @@ func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) int {
 }
 
 // startSession ouvre une session et pose son cookie.
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method, passkeyID string) error {
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method, passkeyID string, reader bool) error {
 	token, exp, err := s.Store.CreateWebSession(r.Context(), method, passkeyID, s.clientIP(r))
 	if err != nil {
 		return err
@@ -474,12 +481,14 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method, pa
 		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(store.WebSessionMax.Seconds()),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
-	slog.Info("connexion au dashboard", "méthode", method, "depuis", s.clientIP(r))
+	markReader(w, reader)
+	slog.Info("connexion au dashboard", "méthode", method, "lecture", reader, "depuis", s.clientIP(r))
 	return nil
 }
 
 func clearSession(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+	markReader(w, false)
 }
 
 // logout ferme la session et renvoie vers la page de connexion.
@@ -514,7 +523,7 @@ func (s *Server) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "authentification requise", http.StatusUnauthorized)
 		return
 	}
-	if err := s.startSession(w, r, store.SessionPassword, ""); err != nil {
+	if err := s.startSession(w, r, store.SessionPassword, "", false); err != nil {
 		s.fail(w, err)
 		return
 	}

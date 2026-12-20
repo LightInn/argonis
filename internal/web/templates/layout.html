@@ -47,7 +47,9 @@
   <button type="button" class="d-only" data-alerts aria-haspopup="dialog" aria-label="Alertes">{{template "icon" "alerts"}}<span>Alertes</span><i class="badge" hidden></i></button>
   <a href="/parametres"{{if eq .Tab "settings"}} aria-current="page"{{end}}>{{template "icon" "settings"}}<span>Réglages</span></a>
   <button type="button" class="m-only{{if or (eq .Tab "projets") (eq .Tab "historique") (eq .Tab "veille") (eq .Tab "bumps") (eq .Tab "intrusions")}} on{{end}}" data-palette aria-haspopup="dialog" aria-label="Plus : pages, alertes, recherche{{if or (eq .Tab "projets") (eq .Tab "historique") (eq .Tab "veille") (eq .Tab "bumps") (eq .Tab "intrusions")}} (vous y êtes){{end}}">{{template "icon" "search"}}<span>Plus</span><i class="badge" hidden></i></button>
-</nav>{{end}}
+</nav>
+<p class="reader-banner" data-reader hidden>Accès en lecture seule : vous voyez l'état du parc, sans réglages ni suivi.
+  <button type="button" class="btn secondary dense" hx-post="/deconnexion" hx-swap="none">Se déconnecter</button></p>{{end}}
 {{template "palicons"}}
 <dialog class="palette" id="palette" aria-label="Palette de commandes">
   <div class="pal-in">{{template "icon" "search"}}<input type="text" id="pal-q" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list"

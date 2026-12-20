@@ -123,7 +123,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	for _, rt := range s.routes() {
-		mux.HandleFunc(rt.pattern, rt.handler)
+		mux.HandleFunc(rt.pattern, byRole(rt.pattern, rt.handler))
 	}
 	return s.secure(compress(mux))
 }
@@ -146,6 +146,7 @@ func (s *Server) accessRoutes() []route {
 		{"POST /passkeys/options", s.passkeyOptions},
 		{"POST /passkeys/verifier", s.passkeyVerify},
 		{"POST /passkeys/{id}/revoquer", s.revokePasskey},
+		{"POST /passkeys/lecture", s.inviteReader},
 		{"POST /sessions/autres/fermer", s.closeOtherSessions},
 		{"POST /sessions/{id}/fermer", s.closeSession},
 	}

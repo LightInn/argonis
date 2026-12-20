@@ -380,7 +380,7 @@
 <thead><tr><th>Nom</th><th>Domaine</th><th>Ajoutée</th><th>Dernière connexion</th><th></th></tr></thead>
 <tbody>
 {{range .Passkeys}}<tr>
-  <td><b>{{.Name}}</b>{{if eq .ID $.Current}} <span class="tag">la vôtre</span>{{end}}<div class="muted small mono">{{.ID}}</div></td>
+  <td><b>{{.Name}}</b>{{if eq .ID $.Current}} <span class="tag">la vôtre</span>{{end}}{{if .Reader}} <span class="tag">lecture seule</span>{{end}}<div class="muted small mono">{{.ID}}</div></td>
   <td class="small">{{.RPID}}</td>
   <td class="small">{{date .CreatedAt}}</td>
   <td class="small">{{if .LastUsed.IsZero}}jamais{{else}}{{ago .LastUsed}}{{end}}</td>
@@ -405,7 +405,7 @@
 <thead><tr><th>Ouverte par</th><th>Depuis</th><th>Ouverte</th><th>Dernière visite</th><th></th></tr></thead>
 <tbody>
 {{range .Sessions}}<tr>
-  <td>{{if eq .Method "passkey"}}passkey <b>{{if .PasskeyName}}{{.PasskeyName}}{{else}}révoquée{{end}}</b>{{else}}mot de passe{{end}}{{if eq .ID $.SessionID}} <span class="tag">cette session</span>{{end}}</td>
+  <td>{{if eq .Method "passkey"}}passkey <b>{{if .PasskeyName}}{{.PasskeyName}}{{else}}révoquée{{end}}</b>{{else}}mot de passe{{end}}{{if eq .Role "lecture"}} <span class="tag">lecture seule</span>{{end}}{{if eq .ID $.SessionID}} <span class="tag">cette session</span>{{end}}</td>
   <td class="small mono">{{.RemoteAddr}}</td>
   <td class="small">{{date .CreatedAt}}</td>
   <td class="small">{{ago .LastSeen}}</td>
@@ -416,6 +416,14 @@
 {{if and .ByKey .Others}}<p><button class="btn danger" hx-post="/sessions/autres/fermer" hx-target="#passkeys" hx-swap="outerHTML"
   hx-confirm="{{if eq .Others 1}}Fermer l'autre session ? Ce navigateur devra{{else}}Fermer les {{.Others}} autres sessions ? Ces navigateurs devront{{end}} se reconnecter.">{{if eq .Others 1}}Fermer l'autre session{{else}}Fermer les {{.Others}} autres sessions{{end}}</button></p>{{end}}
 {{else}}<p class="empty">Aucune session ouverte.</p>{{end}}
+
+<h3 class="gap-top">Accès en lecture seule</h3>
+<p class="muted small">Pour montrer l'état du parc à un collègue : il voit les failles, les machines et l'historique, sans les réglages ni le suivi, et ne peut rien modifier. Il enregistre sa propre passkey avec un code ; la révoquer ici lui retire l'accès.</p>
+{{if .Invite}}<div class="notice" role="status"><p>Code d'invitation, valable jusqu'à {{.InviteUntil}}, une seule fois : <code class="invite-code">{{.Invite}}</code></p>
+  <p class="small">Le collègue ouvre <code>{{.InviteURL}}</code>, choisit « Passkey perdue ou nouvel appareil : en ajouter une avec un code » et tape ce code.</p>
+  {{if .InviteLocal}}<p class="small">Vous êtes connecté par localhost : sa passkey ne vaudra que par là, donc par un tunnel SSH vers ce serveur. Pour un collègue sans accès SSH, déclarez d'abord l'adresse HTTPS du dashboard (réglage « Adresse du dashboard ») et invitez-le depuis cette adresse.</p>{{end}}</div>
+{{else if .ByKey}}<p><button class="btn secondary" hx-post="/passkeys/lecture" hx-target="#passkeys" hx-swap="outerHTML">Créer un code d'invitation en lecture</button></p>
+{{else}}<p class="muted small">Sur le serveur : <code>sudo argonis passkey add --lecture</code> (ou ici, une fois connecté par passkey).</p>{{end}}
 
 <details class="gap-top">
   <summary>Passkey perdue ?</summary>

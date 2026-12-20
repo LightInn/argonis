@@ -339,8 +339,18 @@
   }
   window.addEventListener("hashchange", openHash);
 
+  // ---------------------------------------------------------------- lecture seule
+  // Session ouverte par une passkey de lecture : bandeau, et commandes d'écriture masquées. Le
+  // serveur les refuserait de toute façon ; ceci n'évite que des boutons inutiles.
+  function readerMode() {
+    var on = (";" + doc.cookie.replace(/\s/g, "") + ";").indexOf(";argonis_lecture=1;") >= 0;
+    doc.body.classList.toggle("lecture", on);
+    $$("[data-reader]").forEach(function (el) { el.hidden = !on; });
+  }
+
   // ---------------------------------------------------------------- démarrage
   function boot() {
+    readerMode();
     if (store("argonis-still") === "1") root.setAttribute("data-still", "1");
     clock();
     magnets();
@@ -362,7 +372,7 @@
 
   doc.addEventListener("DOMContentLoaded", boot);
   doc.addEventListener("htmx:afterSettle", function (e) {
-    clock(); magnets(); syncSober();
+    clock(); magnets(); syncSober(); readerMode();
     if (e.target === doc.body) { fetchScene(); window.scrollTo(0, 0); openHash(); }
   });
   doc.addEventListener("argonis:resize", function () { drawScene(true); });

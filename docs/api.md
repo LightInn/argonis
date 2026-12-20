@@ -169,7 +169,7 @@ Ajoutés en v0.12 (additifs) :
 Rapport de la semaine (additifs) :
 
 - Réglages `alerts.report` (booléen, défaut vrai), `alerts.report_day` (`select` : `lundi` … `dimanche`), `alerts.report_hour` (0 à 23, heure du serveur) et `alerts.report_webhook` (secret facultatif : une seule destination ; vide, le rapport part vers `alerts.webhooks`).
-- `POST /api/v1/settings/report` → 202 : demande l'envoi du rapport tout de suite (sans décaler l'envoi de la semaine) ; le résultat se lit dans `report{at, message, pending}` de `GET /api/v1/settings`, comme `test_alert`.
+- `POST /api/v1/settings/report` → 202 : demande l'envoi du rapport tout de suite (sans décaler l'envoi de la semaine) ; le résultat se lit dans `report{at, message, pending}` de `GET /api/v1/settings`, comme `test_alert`. Sans aucune destination (ni `alerts.report_webhook`, ni `alerts.webhooks`), la demande est refusée comme dans le dashboard : 409 `no_destination`, rien n'est demandé au collecteur.
 
 `POST /api/v1/update` → 202 : installe la dernière version et redémarre le service. 409 `up_to_date` ou `update_running` sinon.
 
@@ -189,6 +189,7 @@ Rapport de la semaine (additifs) :
 | `expired` | 401 | défi expiré, déjà utilisé ou réponse fausse : redemander un défi |
 | `unauthorized` | 401 | Bearer absent, inconnu ou expiré : refaire le défi |
 | `not_found` | 404 | appareil, faille ou constat inconnus |
+| `no_destination` | 409 | envoi demandé (rapport de la semaine) sans aucune destination : en ajouter une d'abord |
 | `rate_limited` | 429 | plus de 30 requêtes non authentifiées par minute et par adresse (`Retry-After: 60`) |
 | `internal` | 500 | erreur du serveur |
 - Des champs seront ajoutés (kev, epss, priority, status, criticality) : ignorer les champs inconnus.

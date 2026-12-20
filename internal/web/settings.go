@@ -185,23 +185,17 @@ func (s *Server) settingsInvalid(w http.ResponseWriter, r *http.Request, id stri
 }
 
 // HasHooks dit si une destination d'alerte existe (sinon, pas de message d'essai possible).
-func (d settingsData) HasHooks() bool {
-	for _, f := range d.Fields {
-		if f.Key == "alerts.webhooks" {
-			return len(f.Hosts) > 0
-		}
-	}
-	return false
-}
+func (d settingsData) HasHooks() bool { return settings.HasHooks(d.current()) }
 
 // HasReportHook dit si le rapport de la semaine a une destination : la sienne ou celles des alertes.
-func (d settingsData) HasReportHook() bool {
-	for _, f := range d.Fields {
-		if f.Key == "alerts.report_webhook" && f.Set {
-			return true
-		}
+func (d settingsData) HasReportHook() bool { return settings.HasReportHook(d.current()) }
+
+func (d settingsData) current() []settings.Current {
+	out := make([]settings.Current, len(d.Fields))
+	for i, f := range d.Fields {
+		out[i] = f.Current
 	}
-	return d.HasHooks()
+	return out
 }
 
 // guard n'accepte que les requêtes htmx : un autre site ne peut pas en fabriquer.

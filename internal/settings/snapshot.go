@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strings"
 	"time"
@@ -143,6 +144,29 @@ func LastTest(ctx context.Context, st *store.Store) TestResult {
 func LastReport(ctx context.Context, st *store.Store) TestResult {
 	return lastSend(ctx, st, store.MetaReportRequest, store.MetaReportResult)
 }
+
+// HasHooks dit si une destination d'alerte existe.
+func HasHooks(cur []Current) bool {
+	for _, c := range cur {
+		if c.Key == keyWebhooks {
+			return len(c.Hosts) > 0
+		}
+	}
+	return false
+}
+
+// HasReportHook dit si le rapport de la semaine a une destination : la sienne ou celles des alertes.
+func HasReportHook(cur []Current) bool {
+	for _, c := range cur {
+		if c.Key == keyReportHook && c.Set {
+			return true
+		}
+	}
+	return HasHooks(cur)
+}
+
+// ErrNoDestination : un envoi demandé sans aucune destination.
+var ErrNoDestination = errors.New("aucune destination : ajoutez-en une d'abord")
 
 // RequestReport demande au collecteur d'envoyer le rapport de la semaine tout de suite.
 func RequestReport(ctx context.Context, st *store.Store) error {

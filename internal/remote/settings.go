@@ -104,6 +104,15 @@ func (s *Server) testAlert(ctx context.Context, w http.ResponseWriter, _ *http.R
 }
 
 func (s *Server) sendReport(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
+	cur, _, err := settings.Snapshot(ctx, s.Store, s.Fallback)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if !settings.HasReportHook(cur) {
+		fail(w, http.StatusConflict, CodeNoHook, settings.ErrNoDestination.Error())
+		return
+	}
 	if err := settings.RequestReport(ctx, s.Store); err != nil {
 		s.internal(w, err)
 		return

@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,26 @@ func TestSettingsAPI(t *testing.T) {
 	}
 	if _, out := e.call("GET", "/api/v1/settings", tok, nil); out["report"].(map[string]any)["pending"] != true {
 		t.Errorf("rapport non demandé : %v", out["report"])
+	}
+}
+
+// Sans destination, l'API refuse le rapport comme le dashboard, avec un code stable.
+func TestReportNeedsADestination(t *testing.T) {
+	e := setup(t)
+	tok := e.session()
+	code, out := e.call("POST", "/api/v1/settings/report", tok, nil)
+	if code != http.StatusConflict || out["code"] != CodeNoHook || !strings.Contains(out["error"].(string), "aucune destination") {
+		t.Fatalf("%d %v", code, out)
+	}
+	if req, _ := e.st.Meta(context.Background(), store.MetaReportRequest); req != "" {
+		t.Error("aucun rapport ne doit être demandé")
+	}
+	// La destination dédiée suffit.
+	if code, _ := e.call("PATCH", "/api/v1/settings", tok, map[string]any{"set": map[string]string{"alerts.report_webhook": "https://ntfy.sh/rapport"}}); code != 200 {
+		t.Fatalf("patch : %d", code)
+	}
+	if code, _ := e.call("POST", "/api/v1/settings/report", tok, nil); code != http.StatusAccepted {
+		t.Errorf("avec destination dédiée : %d", code)
 	}
 }
 

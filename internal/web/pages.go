@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -21,6 +22,9 @@ type overviewData struct {
 	Overview     store.Overview
 	Silent       []store.Node
 	Now          time.Time
+	// Machines qui ont un signal d'intrusion critique ou haut, ouvert ou en cours : plus
+	// urgent qu'une faille, dit en tête de page.
+	Intrusions []intrusionAlert
 
 	Plan   store.ActionPlan
 	Ready  []store.Action // PR prêtes à fusionner (ouvertes, CI vert, sans conflit) : un clic, avant le reste
@@ -82,7 +86,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	key := s.pageKey(r)
 	if key != "" {
-		key += "|" + volatileKey(d.Status, d.Update, d.Silent) + fmt.Sprintf("|p%d", len(d.Patches))
+		key += "|" + volatileKey(d.Status, d.Update, d.Silent) + fmt.Sprintf("|p%d|i%v", len(d.Patches), d.Intrusions)
 		if len(d.Patches) > 0 {
 			key += d.Patches[0].At.Format(time.RFC3339Nano)
 		}
@@ -128,8 +132,50 @@ func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
 			d.Silent = append(d.Silent, n)
 		}
 	}
+	if d.Intrusions, err = s.intrusionAlerts(ctx); err != nil {
+		return d, err
+	}
 	d.Patches, err = s.Store.PatchLog(ctx, d.Now.Add(-store.PatchKeep))
 	return d, err
+}
+
+// intrusionAlert : une machine dont un signal d'intrusion grave attend qu'on le regarde.
+type intrusionAlert struct {
+	Node          string
+	Active, Grave int // signaux ouverts ou en cours ; dont critiques ou hauts
+}
+
+// intrusionAlerts liste, par machine, les signaux d'intrusion actifs dès que l'un d'eux est
+// critique ou haut.
+func (s *Server) intrusionAlerts(ctx context.Context) ([]intrusionAlert, error) {
+	sigs, err := s.Store.IntrusionSignals(ctx, "", false)
+	if err != nil {
+		return nil, err
+	}
+	var out []intrusionAlert
+	idx := map[string]int{}
+	for _, g := range sigs {
+		if g.Closed || (g.Status != store.StatusOpen && g.Status != store.StatusInProgress) {
+			continue
+		}
+		i, ok := idx[g.Node]
+		if !ok {
+			i = len(out)
+			idx[g.Node] = i
+			out = append(out, intrusionAlert{Node: g.Node})
+		}
+		out[i].Active++
+		if g.Severity == "critique" || g.Severity == "haute" {
+			out[i].Grave++
+		}
+	}
+	grave := out[:0]
+	for _, a := range out {
+		if a.Grave > 0 {
+			grave = append(grave, a)
+		}
+	}
+	return grave, nil
 }
 
 // sortActions range le plan : prêtes à fusionner, urgentes (trois au plus), puis les

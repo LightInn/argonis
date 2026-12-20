@@ -4,7 +4,7 @@
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Aperçu</span></p>
   {{with .Plan}}
   {{$useful := .Useful}}
-  <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} à faire{{else if $useful}}<em>{{$useful}}</em> {{plural $useful "geste" "gestes"}} à faire, rien d'urgent{{else if .Actions}}Rien à faire qui vous concerne{{else}}Le pré est calme{{end}}</h1>
+  <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} à faire{{else if $useful}}<em>{{$useful}}</em> {{plural $useful "geste" "gestes"}} à faire, rien d'urgent{{else if .Actions}}Rien à faire qui vous concerne{{else if $.Intrusions}}Aucune faille à corriger{{else}}Le pré est calme{{end}}</h1>
   <p class="hero-sub">{{if .Actions}}{{if lt $useful (len .Actions)}}Plus <b>{{sub (len .Actions) $useful}}</b> {{plural (sub (len .Actions) $useful) "geste" "gestes"}} d'entretien, sans urgence. {{end}}{{else}}Aucune faille n'a de correctif publié. {{end}}{{if .Waiting}}<b>{{.Waiting}}</b> {{plural .Waiting "faille attend" "failles attendent"}} un correctif de l'éditeur : rien à faire.{{end}}</p>
   {{end}}
   <div class="hero-actions">
@@ -14,6 +14,7 @@
 
 {{if and (not .NoSelfUpdate) (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting)}}{{template "updatebox" .Update}}{{end}}
 {{template "status" .Status}}
+{{range .Intrusions}}<p class="alert"><b>{{.Node}}</b> : {{.Active}} {{plural .Active "signal" "signaux"}} d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}
 {{range .Silent}}<p class="alert">La machine <b>{{.Name}}</b> n'a rien envoyé depuis {{ago .LastSeen}} : ses failles ne sont plus suivies. <a href="/parametres?tab=cluster">Voir la machine</a></p>{{end}}
 
 {{if .Ready}}

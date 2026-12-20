@@ -526,3 +526,28 @@ func TestIntrusionsUnverifiedNotReassuring(t *testing.T) {
 		}
 	}
 }
+
+// Un signal d'intrusion grave et ouvert se dit en tête de l'Aperçu, au-dessus des gestes ;
+// la page ne dit plus « Le pré est calme ».
+func TestOverviewSaysIntrusion(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	_, body, _ := get(t, h, "GET", "/", nil)
+	if strings.Contains(body, "d'intrusion à regarder") {
+		t.Fatal("sans signal, pas de bandeau")
+	}
+	obs := []store.IntrusionObs{
+		{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor avec les droits de root (UID 0)"},
+		{Check: "comptes", Key: "shell:daemon", Kind: "rule", Severity: "moyenne", Title: "Compte de service daemon avec un shell"},
+	}
+	if _, err := st.RecordIntrusion(ctx, "backup-1", map[string]bool{"comptes": true}, obs, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ = get(t, h, "GET", "/", nil)
+	if !strings.Contains(body, "<b>backup-1</b> : 2 signaux d'intrusion à regarder, dont 1 grave.") || strings.Contains(body, "Le pré est calme") {
+		t.Fatal("bandeau d'intrusion attendu en tête de l'Aperçu")
+	}
+	if i, j := strings.Index(body, "d'intrusion à regarder"), strings.Index(body, `class="section"`); j >= 0 && i > j {
+		t.Fatal("le bandeau passe avant les gestes")
+	}
+}

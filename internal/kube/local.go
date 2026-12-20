@@ -1,0 +1,271 @@
+package kube
+
+// Argonis installé en service sur un nœud k3s (ou RKE2) : le cluster est lu avec le
+// kubeconfig du nœud, seuls les pods de ce nœud sont rapportés, et leurs images sont
+// exportées du containerd du nœud par son propre `ctr`, sans passer par le registre.
+
+import (
+	"bytes"
+	"context"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Distro décrit où une distribution Kubernetes « tout-en-un » range ses fichiers sur un nœud.
+type Distro struct {
+	Name string
+	// Kubeconfig : celui de l'administrateur, présent sur les nœuds serveurs seulement.
+	Kubeconfig string
+	// AgentKubeconfig : l'identité du kubelet, présente sur tous les nœuds. Ses droits
+	// suffisent : lire les pods et services, et les secrets des pods du nœud.
+	AgentKubeconfig string
+	// KubeletCert : certificat client du kubelet, dont le CN (« system:node:nom ») donne le nom du nœud.
+	KubeletCert string
+	// Config : fichier de configuration (« node-name »).
+	Config string
+	// Socket : le containerd du nœud.
+	Socket string
+	// Ctr : commandes candidates pour `ctr` (la première trouvée sert).
+	Ctr [][]string
+}
+
+const ctrCmd = "ctr" // sous-commande de k3s
+
+// Distros : k3s, puis RKE2 (mêmes conventions, autres dossiers).
+var Distros = []Distro{
+	{
+		Name:            "k3s",
+		Kubeconfig:      "/etc/rancher/k3s/k3s.yaml",
+		AgentKubeconfig: "/var/lib/rancher/k3s/agent/kubelet.kubeconfig",
+		KubeletCert:     "/var/lib/rancher/k3s/agent/client-kubelet.crt",
+		Config:          "/etc/rancher/k3s/config.yaml",
+		Socket:          "/run/k3s/containerd/containerd.sock",
+		Ctr:             [][]string{{"/usr/local/bin/k3s", ctrCmd}, {"/usr/bin/k3s", ctrCmd}, {"k3s", ctrCmd}},
+	},
+	{
+		Name:            "rke2",
+		Kubeconfig:      "/etc/rancher/rke2/rke2.yaml",
+		AgentKubeconfig: "/var/lib/rancher/rke2/agent/kubelet.kubeconfig",
+		KubeletCert:     "/var/lib/rancher/rke2/agent/client-kubelet.crt",
+		Config:          "/etc/rancher/rke2/config.yaml",
+		Socket:          "/run/k3s/containerd/containerd.sock",
+		Ctr:             [][]string{{"/var/lib/rancher/rke2/bin/ctr"}},
+	},
+}
+
+// DetectLocal dit si un nœud k3s (ou RKE2) tourne sur la machine montée en root : un de ses
+// kubeconfig est présent. Le socket containerd seul ne suffit pas : sans kubeconfig, ni
+// projet, ni charge de travail, ni exposition.
+func DetectLocal(root string) (Distro, bool) {
+	for _, d := range Distros {
+		for _, p := range []string{d.Kubeconfig, d.AgentKubeconfig} {
+			if _, err := os.Stat(filepath.Join(root, p)); err == nil {
+				return d, true
+			}
+		}
+	}
+	return Distro{}, false
+}
+
+// OpenLocal ouvre le cluster du nœud local : kubeconfig de l'administrateur s'il est là
+// (serveur), sinon celui du kubelet (agent). Le client ne lit que les pods de ce nœud et
+// exporte leurs images du containerd local.
+func OpenLocal(root string, d Distro) (*Client, error) {
+	kc, err := localKubeconfig(root, d)
+	if err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(kc.Server)
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("%s : adresse de l'API illisible (%q)", d.Name, kc.Server)
+	}
+	cl, err := WithClientCert(kc.Server, kc.CA, kc.Cert, kc.Key, kc.Token, u.Hostname())
+	if err != nil {
+		return nil, fmt.Errorf("%s : %w", d.Name, err)
+	}
+	cl.NodeName = NodeName(root, d)
+	if ctr := findCtr(root, d); ctr != nil {
+		cl.Local = &Ctr{Cmd: ctr, Socket: filepath.Join(root, d.Socket)}
+	}
+	return cl, nil
+}
+
+// Kubeconfig : l'essentiel d'un kubeconfig, certificats lus (données en ligne ou fichiers).
+type Kubeconfig struct {
+	Server        string
+	CA, Cert, Key []byte
+	Token         string
+}
+
+// localKubeconfig lit le premier kubeconfig utilisable de la distribution.
+func localKubeconfig(root string, d Distro) (Kubeconfig, error) {
+	var errs []error
+	for _, p := range []string{d.Kubeconfig, d.AgentKubeconfig} {
+		b, err := os.ReadFile(filepath.Join(root, p))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		kc, err := ParseKubeconfig(b, root)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s : %w", p, err))
+			continue
+		}
+		return kc, nil
+	}
+	return Kubeconfig{}, fmt.Errorf("%s : aucun kubeconfig utilisable : %w", d.Name, errors.Join(errs...))
+}
+
+// ParseKubeconfig lit le premier cluster et le premier utilisateur d'un kubeconfig. Les
+// chemins de fichiers (kubeconfig du kubelet) sont lus sous root.
+func ParseKubeconfig(b []byte, root string) (Kubeconfig, error) {
+	var f struct {
+		Clusters []struct {
+			Cluster struct {
+				Server string `yaml:"server"`
+				CAData string `yaml:"certificate-authority-data"`
+				CA     string `yaml:"certificate-authority"`
+			} `yaml:"cluster"`
+		} `yaml:"clusters"`
+		Users []struct {
+			User struct {
+				CertData string `yaml:"client-certificate-data"`
+				Cert     string `yaml:"client-certificate"`
+				KeyData  string `yaml:"client-key-data"`
+				Key      string `yaml:"client-key"`
+				Token    string `yaml:"token"`
+			} `yaml:"user"`
+		} `yaml:"users"`
+	}
+	if err := yaml.Unmarshal(b, &f); err != nil {
+		return Kubeconfig{}, err
+	}
+	if len(f.Clusters) == 0 || len(f.Users) == 0 {
+		return Kubeconfig{}, errors.New("kubeconfig sans cluster ou sans utilisateur")
+	}
+	var errs []error
+	read := func(data, file string) []byte {
+		if data != "" {
+			d, err := base64.StdEncoding.DecodeString(data)
+			errs = append(errs, err)
+			return d
+		}
+		if file == "" {
+			return nil
+		}
+		d, err := os.ReadFile(filepath.Join(root, file))
+		errs = append(errs, err)
+		return d
+	}
+	c, u := f.Clusters[0].Cluster, f.Users[0].User
+	kc := Kubeconfig{
+		Server: c.Server, CA: read(c.CAData, c.CA),
+		Cert: read(u.CertData, u.Cert), Key: read(u.KeyData, u.Key), Token: u.Token,
+	}
+	if err := errors.Join(errs...); err != nil {
+		return kc, err
+	}
+	if len(kc.CA) == 0 || (len(kc.Cert) == 0 && kc.Token == "") {
+		return kc, errors.New("kubeconfig incomplet")
+	}
+	return kc, nil
+}
+
+// NodeName : le nom du nœud dans le cluster. Le CN du certificat du kubelet
+// (« system:node:nom ») fait foi ; à défaut « node-name » de la configuration, puis le nom
+// d'hôte (en minuscules, comme k3s).
+func NodeName(root string, d Distro) string {
+	if n := certNodeName(filepath.Join(root, d.KubeletCert)); n != "" {
+		return n
+	}
+	if b, err := os.ReadFile(filepath.Join(root, d.Config)); err == nil {
+		var c struct {
+			NodeName string `yaml:"node-name"`
+		}
+		if yaml.Unmarshal(b, &c) == nil && c.NodeName != "" {
+			return c.NodeName
+		}
+	}
+	h, _ := os.Hostname()
+	return strings.ToLower(h)
+}
+
+// certNodeName : le nœud que nomme un certificat de kubelet (« system:node:nom »), "" sinon.
+func certNodeName(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	blk, _ := pem.Decode(b)
+	if blk == nil {
+		return ""
+	}
+	cert, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		return ""
+	}
+	n, ok := strings.CutPrefix(cert.Subject.CommonName, "system:node:")
+	if !ok {
+		return ""
+	}
+	return n
+}
+
+// findCtr rend la première commande `ctr` disponible de la distribution, ou nil.
+func findCtr(root string, d Distro) []string {
+	for _, cmd := range d.Ctr {
+		if filepath.IsAbs(cmd[0]) {
+			p := filepath.Join(root, cmd[0])
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return append([]string{p}, cmd[1:]...)
+			}
+			continue
+		}
+		if p, err := exec.LookPath(cmd[0]); err == nil {
+			return append([]string{p}, cmd[1:]...)
+		}
+	}
+	return nil
+}
+
+// LocalImages exporte une image du magasin du nœud en archive tar (format de `docker save`,
+// lisible par l'analyse d'images).
+type LocalImages interface {
+	Export(ctx context.Context, ref, arch, path string) error
+}
+
+// Ctr exporte par le `ctr` du nœud, dans l'espace de noms de containerd où vivent les
+// images des pods (k8s.io). Aucune dépendance Go : la commande est celle que k3s fournit.
+type Ctr struct {
+	Cmd    []string // ex. {"/usr/local/bin/k3s", "ctr"}
+	Socket string
+}
+
+// Export écrit l'image ref (nom ou condensat connu de containerd) dans path, pour
+// l'architecture du nœud seulement (les autres ne sont pas téléchargées).
+func (x *Ctr) Export(ctx context.Context, ref, arch, path string) error {
+	args := append(append([]string{}, x.Cmd[1:]...),
+		"--address", x.Socket, "--namespace", "k8s.io",
+		"images", "export", "--platform", "linux/"+arch, path, ref)
+	cmd := exec.CommandContext(ctx, x.Cmd[0], args...) //nolint:gosec // commande fixe de la distribution, référence tirée de l'API
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(out.String())
+		if len(msg) > 300 {
+			msg = msg[:300] + "…"
+		}
+		return fmt.Errorf("%s images export %s : %w : %s", filepath.Base(x.Cmd[0]), ref, err, msg)
+	}
+	return nil
+}

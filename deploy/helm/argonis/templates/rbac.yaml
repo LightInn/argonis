@@ -18,6 +18,10 @@ rules:
   - apiGroups: [""]
     resources: [pods, services]
     verbs: [get, list]
+  # Les Ingress (exposition des services qu'ils publient).
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [list]
   # Flux, Argo CD et Helm posent leurs labels sur la charge de travail, pas sur le pod.
   - apiGroups: [apps]
     resources: [deployments, statefulsets, daemonsets]

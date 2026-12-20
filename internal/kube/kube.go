@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,6 +60,12 @@ type Client struct {
 	// Registries : identifiants déjà lus sur le nœud (collecteur sur l'hôte Incus : le
 	// registries.yaml est dans la VM, pas sur l'hôte). Passent avant les autres sources.
 	Registries authn.Keychain
+	// NodeName : ne lire que les pods de ce nœud (Argonis installé sur un nœud k3s : chaque
+	// nœud rapporte ses propres pods, aucun n'est compté deux fois). Vide : tout le cluster.
+	NodeName string
+	// Local : magasin d'images du nœud (containerd de k3s). Une image y est exportée telle
+	// qu'elle tourne, sans registre ; le registre reste le recours.
+	Local LocalImages
 
 	mu     sync.Mutex
 	pulls  map[string]pull // imageID → comment la télécharger
@@ -67,6 +74,7 @@ type Client struct {
 
 type pull struct {
 	ref       string
+	local     string // nom de l'image dans le containerd du nœud (imageID du statut, sans schéma)
 	tagRef    string // « dépôt:tag » de l'image demandée ; vide si elle n'est donnée que par condensat
 	namespace string
 	secrets   []string
@@ -347,6 +355,9 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 func (c *Client) pods(ctx context.Context) ([]pod, error) {
 	var all []pod
 	q := url.Values{"limit": {strconv.Itoa(podPageSize)}}
+	if c.NodeName != "" {
+		q.Set("fieldSelector", "spec.nodeName="+c.NodeName)
+	}
 	for {
 		var page podList
 		if err := c.getJSON(ctx, "/api/v1/pods", q, &page); err != nil {
@@ -397,7 +408,7 @@ func (sc *podScan) pod(ctx context.Context, p *pod) {
 			continue
 		}
 		sc.seen[nm] = true
-		sc.pulls[digest] = pull{ref: pullRef(st.id, ct.Image), tagRef: tagRefOf(ct.Image), namespace: ns, secrets: secrets}
+		sc.pulls[digest] = pull{ref: pullRef(st.id, ct.Image), local: localRef(st.id), tagRef: tagRefOf(ct.Image), namespace: ns, secrets: secrets}
 		labels := projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations)
 		for k, v := range sc.wlabels[ns+"/"+kind+"/"+wl] {
 			if _, ok := labels[k]; !ok {
@@ -540,6 +551,15 @@ func pullRef(imageID, image string) string {
 	return repo + "@" + d
 }
 
+// localRef : le nom de l'image dans le containerd du nœud, tiré de l'imageID du statut
+// (« docker.io/library/nginx@sha256:… », ou « sha256:… » pour une image importée).
+func localRef(imageID string) string {
+	if _, rest, ok := strings.Cut(imageID, "://"); ok {
+		return rest
+	}
+	return imageID
+}
+
 // exposedService est un service LoadBalancer ou NodePort : ses pods sont joignables de l'extérieur.
 type exposedService struct {
 	ns       string
@@ -547,14 +567,21 @@ type exposedService struct {
 	ports    []string
 }
 
+// services rend les services joignables de l'extérieur : LoadBalancer et NodePort, et ceux
+// qu'un Ingress publie (le contrôleur d'Ingress, Traefik sous k3s, les relaie).
 func (c *Client) services(ctx context.Context) []exposedService {
 	var l serviceList
 	if err := c.getJSON(ctx, "/api/v1/services", url.Values{"limit": {"1000"}}, &l); err != nil {
 		return nil
 	}
 	var out []exposedService
+	selectors := map[string]map[string]string{} // « espace/nom » → sélecteur, pour les Ingress
 	for _, s := range l.Items {
-		if (s.Spec.Type != "LoadBalancer" && s.Spec.Type != "NodePort") || len(s.Spec.Selector) == 0 {
+		if len(s.Spec.Selector) == 0 {
+			continue
+		}
+		selectors[s.Metadata.Namespace+"/"+s.Metadata.Name] = s.Spec.Selector
+		if s.Spec.Type != "LoadBalancer" && s.Spec.Type != "NodePort" {
 			continue
 		}
 		var ports []string
@@ -571,27 +598,99 @@ func (c *Client) services(ctx context.Context) []exposedService {
 		}
 		out = append(out, exposedService{s.Metadata.Namespace, s.Spec.Selector, ports})
 	}
+	return append(out, c.ingresses(ctx, selectors)...)
+}
+
+type ingressBackend struct {
+	Service struct {
+		Name string `json:"name"`
+	} `json:"service"`
+}
+
+type ingressList struct {
+	Items []ingress `json:"items"`
+}
+
+type ingress struct {
+	Metadata meta `json:"metadata"`
+	Spec     struct {
+		DefaultBackend *ingressBackend   `json:"defaultBackend"`
+		TLS            []json.RawMessage `json:"tls"`
+		Rules          []struct {
+			Host string `json:"host"`
+			HTTP struct {
+				Paths []struct {
+					Backend ingressBackend `json:"backend"`
+				} `json:"paths"`
+			} `json:"http"`
+		} `json:"rules"`
+	} `json:"spec"`
+}
+
+// backends rend les couples (hôte, service) qu'un Ingress publie ; « * » pour le service par défaut.
+func (in *ingress) backends() [][2]string {
+	var out [][2]string
+	if b := in.Spec.DefaultBackend; b != nil {
+		out = append(out, [2]string{"*", b.Service.Name})
+	}
+	for _, r := range in.Spec.Rules {
+		host := r.Host
+		if host == "" {
+			host = "*"
+		}
+		for _, p := range r.HTTP.Paths {
+			out = append(out, [2]string{host, p.Backend.Service.Name})
+		}
+	}
+	return out
+}
+
+// ingresses rend, pour chaque Ingress, les services qu'il publie, avec un port lisible
+// (« 0.0.0.0:443->app.example.com (Ingress web) »). Facultatif : sans droit de lecture, rien.
+func (c *Client) ingresses(ctx context.Context, selectors map[string]map[string]string) []exposedService {
+	var l ingressList
+	if err := c.getJSON(ctx, "/apis/networking.k8s.io/v1/ingresses", url.Values{"limit": {"1000"}}, &l); err != nil {
+		return nil
+	}
+	var out []exposedService
+	for i := range l.Items {
+		in := &l.Items[i]
+		ns, port := in.Metadata.Namespace, "80"
+		if len(in.Spec.TLS) > 0 {
+			port = "443"
+		}
+		for _, b := range in.backends() {
+			if sel := selectors[ns+"/"+b[1]]; sel != nil {
+				out = append(out, exposedService{ns, sel, []string{"0.0.0.0:" + port + "->" + b[0] + " (Ingress " + in.Metadata.Name + ")"}})
+			}
+		}
+	}
 	return out
 }
 
 func exposure(svcs []exposedService, ns string, labels map[string]string) []string {
 	var out []string
 	for _, s := range svcs {
-		if s.ns != ns {
+		if s.ns != ns || !selects(s.selector, labels) {
 			continue
 		}
-		match := true
-		for k, v := range s.selector {
-			if labels[k] != v {
-				match = false
-				break
+		for _, p := range s.ports {
+			if !slices.Contains(out, p) {
+				out = append(out, p)
 			}
-		}
-		if match {
-			out = append(out, s.ports...)
 		}
 	}
 	return out
+}
+
+// selects : le sélecteur d'un service désigne un pod portant ces labels.
+func selects(selector, labels map[string]string) bool {
+	for k, v := range selector {
+		if labels[k] != v {
+			return false
+		}
+	}
+	return true
 }
 
 // ErrImageMissing : ni le condensat exécuté ni le tag de l'image ne sont dans le registre.
@@ -641,6 +740,44 @@ func (c *Client) SaveImage(ctx context.Context, imageID, dir string) (string, er
 	if !ok {
 		return "", fmt.Errorf("image %s inconnue du cluster", imageID)
 	}
+	var localErr error
+	if c.Local != nil && p.local != "" {
+		path, err := c.saveLocal(ctx, p.local, dir)
+		if err == nil {
+			return path, nil
+		}
+		localErr = err
+		slog.Warn("export depuis le containerd du nœud impossible, téléchargement depuis le registre", "image", p.local, "err", err)
+	}
+	path, err := c.saveRemote(ctx, p, dir)
+	if err != nil && localErr != nil {
+		return "", fmt.Errorf("%w (export local : %w)", err, localErr)
+	}
+	return path, err
+}
+
+// saveLocal exporte l'image depuis le magasin du nœud dans un fichier de dir.
+func (c *Client) saveLocal(ctx context.Context, ref, dir string) (string, error) {
+	f, err := os.CreateTemp(dir, "kube-*.tar")
+	if err != nil {
+		return "", err
+	}
+	path := f.Name()
+	if err := f.Close(); err != nil {
+		return "", errors.Join(err, os.Remove(path))
+	}
+	arch := c.Arch
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	if err := c.Local.Export(ctx, ref, arch, path); err != nil {
+		return "", errors.Join(err, os.Remove(path))
+	}
+	return path, nil
+}
+
+// saveRemote télécharge l'image depuis son registre (condensat, sinon tag).
+func (c *Client) saveRemote(ctx context.Context, p pull, dir string) (string, error) {
 	img, ref, err := c.fetch(ctx, p.ref, p)
 	if err != nil && notFound(err) {
 		if p.tagRef == "" {

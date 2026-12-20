@@ -1,0 +1,283 @@
+package kube
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/random"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+)
+
+// fakeK3s : l'API d'un cluster de deux nœuds. Elle applique le filtre spec.nodeName comme
+// la vraie : sans lui, les pods de l'autre nœud reviendraient aussi.
+func fakeK3s(t *testing.T, image, imageID string) *httptest.Server {
+	t.Helper()
+	pod := func(nm, node, img, id string) map[string]any {
+		return map[string]any{
+			"metadata": map[string]any{
+				"name": nm, "namespace": "prod", "labels": map[string]string{"app": "web", "app.kubernetes.io/part-of": "boutique"},
+				"ownerReferences": []map[string]string{{"kind": "ReplicaSet", "name": "web-7d9f8c6b5d"}},
+			},
+			"spec": map[string]any{"nodeName": node, "containers": []map[string]string{{"name": "web", "image": img}}},
+			"status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{
+				{"name": "web", "imageID": id, "state": map[string]any{"running": map[string]any{}}},
+			}},
+		}
+	}
+	pods := []map[string]any{
+		pod("web-7d9f8c6b5d-aaaaa", "noeud-1", image, imageID),
+		// Registre injoignable (port 1) : aucun accès réseau réel dans les tests.
+		pod("web-7d9f8c6b5d-bbbbb", "noeud-2", "127.0.0.1:1/autre/app:2", "127.0.0.1:1/autre/app@sha256:"+strings.Repeat("b", 64)),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		var items []map[string]any
+		node, _ := strings.CutPrefix(r.URL.Query().Get("fieldSelector"), "spec.nodeName=")
+		for _, p := range pods {
+			if node == "" || p["spec"].(map[string]any)["nodeName"] == node {
+				items = append(items, p)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+	})
+	mux.HandleFunc("/api/v1/services", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
+			{"metadata": map[string]any{"namespace": "prod", "name": "web"}, "spec": map[string]any{
+				"type": "ClusterIP", "selector": map[string]string{"app": "web"},
+				"ports": []map[string]any{{"port": 80, "targetPort": 8080}},
+			}},
+		}})
+	})
+	mux.HandleFunc("/apis/networking.k8s.io/v1/ingresses", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
+			{"metadata": map[string]any{"namespace": "prod", "name": "web"}, "spec": map[string]any{
+				"tls": []map[string]any{{"hosts": []string{"app.example.com"}}},
+				"rules": []map[string]any{{"host": "app.example.com", "http": map[string]any{"paths": []map[string]any{
+					{"path": "/", "backend": map[string]any{"service": map[string]any{"name": "web"}}},
+				}}}},
+			}},
+		}})
+	})
+	srv := httptest.NewTLSServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func writeFile(t *testing.T, path string, b []byte, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func certPEM(srv *httptest.Server) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+}
+
+// kubeletCert : un certificat client de kubelet, dont le CN nomme le nœud.
+func kubeletCert(t *testing.T, cn string) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: cn, Organization: []string{"system:nodes"}},
+		NotBefore:    time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// fakeCtr pose un faux `k3s` sous root : il note ses arguments et recopie srcTar dans
+// l'archive demandée, ou échoue si fail.
+func fakeCtr(t *testing.T, root, srcTar string, fail bool) (argsFile string) {
+	t.Helper()
+	argsFile = filepath.Join(t.TempDir(), "args")
+	script := "#!/bin/sh\necho \"$@\" > '" + argsFile + "'\n"
+	if fail {
+		script += "echo 'ctr: image \"x\": not found' >&2\nexit 1\n"
+	} else {
+		script += "for a; do out=$prev; prev=$a; done\ncp '" + srcTar + "' \"$out\"\n"
+	}
+	writeFile(t, filepath.Join(root, "usr/local/bin/k3s"), []byte(script), 0o700)
+	return argsFile
+}
+
+func randomTar(t *testing.T) string {
+	t.Helper()
+	img, err := random.Image(64, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "src.tar")
+	if err := tarball.WriteToFile(p, name.MustParseReference("docker.io/library/nginx:1.27"), img); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Nœud serveur : kubeconfig de l'administrateur, nom du nœud tiré du certificat du kubelet,
+// pods de ce nœud seulement, exposition par Ingress, image exportée du containerd local.
+func TestLocalK3sServerNode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("script shell")
+	}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	srv := fakeK3s(t, "nginx:1.27", "docker.io/library/nginx@"+digest)
+	root := t.TempDir()
+	kubeconfig := "apiVersion: v1\nclusters:\n- cluster:\n    certificate-authority-data: " + base64.StdEncoding.EncodeToString(certPEM(srv)) +
+		"\n    server: " + srv.URL + "\n  name: default\nusers:\n- name: default\n  user:\n    token: tok\n"
+	writeFile(t, filepath.Join(root, "etc/rancher/k3s/k3s.yaml"), []byte(kubeconfig), 0o600)
+	writeFile(t, filepath.Join(root, "var/lib/rancher/k3s/agent/client-kubelet.crt"), kubeletCert(t, "system:node:noeud-1"), 0o600)
+	argsFile := fakeCtr(t, root, randomTar(t), false)
+
+	d, ok := DetectLocal(root)
+	if !ok || d.Name != "k3s" {
+		t.Fatalf("k3s non détecté : %+v", d)
+	}
+	if _, ok := DetectLocal(t.TempDir()); ok {
+		t.Fatal("détecté sans kubeconfig")
+	}
+	c, err := OpenLocal(root, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.NodeName != "noeud-1" || c.Local == nil {
+		t.Fatalf("nœud %q, export local %v", c.NodeName, c.Local)
+	}
+	ctx := context.Background()
+	cs, err := c.Containers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cs) != 1 {
+		t.Fatalf("seuls les pods de noeud-1 attendus : %+v", cs)
+	}
+	got := cs[0]
+	if got.Name != "prod/web" || got.ImageID != digest || got.Labels[WorkloadLabel] != "Deployment/web" ||
+		got.Labels["app.kubernetes.io/part-of"] != "boutique" || got.Labels["io.kubernetes.pod.namespace"] != "prod" {
+		t.Fatalf("conteneur : %+v", got)
+	}
+	if len(got.PublicPorts) != 1 || got.PublicPorts[0] != "0.0.0.0:443->app.example.com (Ingress web)" {
+		t.Fatalf("exposition par l'Ingress attendue : %v", got.PublicPorts)
+	}
+
+	dir := t.TempDir()
+	tar, err := c.SaveImage(ctx, digest, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tarball.ImageFromPath(tar, nil); err != nil {
+		t.Fatalf("archive exportée illisible : %v", err)
+	}
+	args, _ := os.ReadFile(argsFile)
+	want := "ctr --address " + filepath.Join(root, "run/k3s/containerd/containerd.sock") + " --namespace k8s.io images export --platform linux/" +
+		runtime.GOARCH + " " + tar + " docker.io/library/nginx@" + digest
+	if strings.TrimSpace(string(args)) != want {
+		t.Fatalf("ctr appelé avec\n%s\nattendu\n%s", args, want)
+	}
+}
+
+// Nœud agent : pas de k3s.yaml, kubeconfig du kubelet qui pointe vers des fichiers, nom du
+// nœud dans config.yaml. Le ctr échoue (image importée puis supprimée…) : recours au registre.
+func TestLocalK3sAgentNodeFallsBackToRegistry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("script shell")
+	}
+	host := testRegistry(t, nil)
+	pushTag(t, host+"/moi/web:1")
+	tag, err := name.ParseReference(host + "/moi/web:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc, err := remote.Head(tag, remote.WithAuth(authn.Anonymous))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := fakeK3s(t, host+"/moi/web:1", host+"/moi/web@"+desc.Digest.String())
+	root := t.TempDir()
+	agent := "/var/lib/rancher/k3s/agent/"
+	writeFile(t, filepath.Join(root, agent, "server-ca.crt"), certPEM(srv), 0o600)
+	kubeconfig := "clusters:\n- cluster:\n    certificate-authority: " + agent + "server-ca.crt\n    server: " + srv.URL +
+		"\nusers:\n- user:\n    token: tok\n"
+	writeFile(t, filepath.Join(root, agent, "kubelet.kubeconfig"), []byte(kubeconfig), 0o600)
+	writeFile(t, filepath.Join(root, "etc/rancher/k3s/config.yaml"), []byte("node-name: noeud-2\n"), 0o600)
+	fakeCtr(t, root, "", true)
+
+	d, ok := DetectLocal(root)
+	if !ok {
+		t.Fatal("agent k3s non détecté")
+	}
+	c, err := OpenLocal(root, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.NodeName != "noeud-2" {
+		t.Fatalf("nœud %q", c.NodeName)
+	}
+	ctx := context.Background()
+	cs, err := c.Containers(ctx)
+	if err != nil || len(cs) != 1 || cs[0].Image != "127.0.0.1:1/autre/app:2" {
+		t.Fatalf("pods de noeud-2 : %+v %v", cs, err)
+	}
+	// Le pod de noeud-2 vient d'un registre injoignable : l'échec dit aussi pourquoi l'export local n'a pas marché.
+	_, err = c.SaveImage(ctx, cs[0].ImageID, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "export local") || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("erreur attendue avec la cause locale : %v", err)
+	}
+
+	// Même nœud vu comme noeud-1 : son image est dans le registre de test, le recours marche.
+	c.NodeName = "noeud-1"
+	cs, err = c.Containers(ctx)
+	if err != nil || len(cs) != 1 {
+		t.Fatalf("pods de noeud-1 : %+v %v", cs, err)
+	}
+	tar, err := c.SaveImage(ctx, cs[0].ImageID, t.TempDir())
+	if err != nil {
+		t.Fatalf("recours au registre : %v", err)
+	}
+	if _, err := tarball.ImageFromPath(tar, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseKubeconfigErrors(t *testing.T) {
+	if _, err := ParseKubeconfig([]byte("clusters: []\n"), "/"); err == nil {
+		t.Fatal("kubeconfig vide accepté")
+	}
+	b := "clusters:\n- cluster:\n    certificate-authority: /absent.crt\n    server: https://127.0.0.1:6443\nusers:\n- user:\n    token: x\n"
+	if _, err := ParseKubeconfig([]byte(b), t.TempDir()); err == nil {
+		t.Fatal("fichier de certificat absent accepté")
+	}
+}

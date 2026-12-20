@@ -47,7 +47,7 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 ## Sommaire
 
 - [Fonctionnement](#fonctionnement) · [Plusieurs machines](#plusieurs-machines-cluster-coolify) · [Application desktop](#application-desktop-et-appairage)
-- [Installation](#installation-sur-le-serveur-coolify) · [Kubernetes, Flux, Terraform, Ansible](#kubernetes-k3s-flux-terraform-ansible) · [Configuration](#configuration) · [Commandes](#commandes)
+- [Installation](#installation-sur-le-serveur-coolify) · [Kubernetes, Flux, Terraform, Ansible](#kubernetes-k3s-flux-terraform-ansible) · [K3s sur un nœud](#k3s--argonis-installé-sur-un-nœud) · [Configuration](#configuration) · [Commandes](#commandes)
 - [Priorisation et alertes](#priorisation-et-alertes) · [Paramètres modifiables](#paramètres-modifiables-depuis-le-dashboard-et-lapplication) · [Suivi](#suivre-les-failles) · [Pertinence](#pertinence--réduire-le-bruit)
 - [Cycle de vie et remédiation](#cycle-de-vie-et-options-de-remédiation) · [Veille](#veille--pré-annonces-avis-sans-cve-machines-silencieuses) · [Incus](#hôte-incus-vm-et-k3s-dans-les-vm) · [Intrusions](#détecter-une-intrusion) · [Performances](#performances)
 - [Assistant IA (MCP)](#assistant-ia-mcp) · [Versions à suivre](#suivre-les-nouvelles-versions-à-la-renovate) · [Développement](#développement)
@@ -229,6 +229,7 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_NVD_URL` | API CVE 2.0 du NIST | scores CVSS des avis qui n'en ont pas ; `off` pour désactiver |
 | `ARGONIS_NVD_KEY` / `ARGONIS_NVD_KEY_FILE` | vide | clé d'API NIST facultative (40 CVE par passage au lieu de 5) |
 | `ARGONIS_FEEDS` | vide | flux RSS ou Atom de veille, séparés par des espaces |
+| `ARGONIS_K3S` | `auto` | pods du nœud k3s ou RKE2 de la machine (`auto` : kubeconfig détecté, voir [K3s](#k3s--argonis-installé-sur-un-nœud)) |
 | `ARGONIS_INCUS` | `auto` | inventaire des instances Incus (`auto` : socket détecté) |
 | `ARGONIS_INCUS_SOCKET` | `/var/lib/incus/unix.socket` | socket de l'API Incus |
 | `ARGONIS_INCUS_PROJECT` | vide | projet Incus à inventorier ; vide : tous |
@@ -483,12 +484,22 @@ Argonis s'installe aussi dans un cluster, et se met à jour comme le reste de vo
 | **Terraform** | `deploy/terraform` | module : espace de noms, mot de passe, `helm_release` |
 | **Ansible** | `deploy/ansible` | rôle : Argonis en secondaire sur chaque nœud (paquets du système), ou en principal |
 
-Dans le cluster, Argonis lit les pods par l'API Kubernetes (lecture seule : pods et services), télécharge chaque image depuis son registre pour l'inventorier, et regroupe les réplicas par charge de travail (`espace/déploiement`). Il détecte l'exposition (Services `LoadBalancer` et `NodePort`). Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du nœud : le pod est non privilégié, sans capacité, en lecture seule. Les images de registres privés demandent `rbac.readPullSecrets: true`. La mise à jour par le dashboard est masquée : c'est Flux ou Helm qui change la version.
+Dans le cluster, Argonis lit les pods par l'API Kubernetes (lecture seule : pods, services et Ingress), télécharge chaque image depuis son registre pour l'inventorier, et regroupe les réplicas par charge de travail (`espace/déploiement`). Il détecte l'exposition (Services `LoadBalancer` et `NodePort`, et les services publiés par un Ingress). Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du nœud : le pod est non privilégié, sans capacité, en lecture seule. Les images de registres privés demandent `rbac.readPullSecrets: true`. La mise à jour par le dashboard est masquée : c'est Flux ou Helm qui change la version.
 
 ```sh
 helm install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-namespace \
   --set clusterName=prod --set ownImages='ghcr.io/moi/*'
 ```
+
+## K3s : Argonis installé sur un nœud
+
+Installé en service (principal ou secondaire) sur un nœud **k3s** ou **RKE2**, Argonis inventorie, en plus du système, les pods qui tournent **sur ce nœud**, sans réglage : il détecte `/etc/rancher/k3s/k3s.yaml` (nœud serveur) ou `/var/lib/rancher/k3s/agent/kubelet.kubeconfig` (nœud agent ; idem sous `rke2`).
+
+- **Chaque nœud rapporte ses propres pods** (filtre `spec.nodeName`, nom lu dans le certificat du kubelet). Avec un Argonis par nœud, aucun pod n'est compté deux fois, les droits du kubelet suffisent sur un agent, et un nœud éteint n'emporte que ses pods. Un déploiement réparti sur trois nœuds apparaît sur chacun des trois, comme une même image sur trois hôtes Docker.
+- **Les images sont exportées du containerd du nœud** par son `k3s ctr` (`images export`, architecture du nœud) : c'est l'image qui tourne, sans réseau ni identifiants de registre, y compris une image importée à la main. Si l'export échoue, Argonis la télécharge depuis son registre, comme dans le cluster.
+- Projet, charge de travail, exposition (Services `LoadBalancer` et `NodePort`, et Ingress) et origine sont lus comme dans le cluster. Docker peut tourner à côté : ses conteneurs s'ajoutent.
+
+`ARGONIS_K3S=false` coupe la détection, `true` l'exige (erreur au démarrage si le nœud est illisible). `ARGONIS_KUBE_IGNORE_NAMESPACES` vaut aussi ici. Un nœud sans Argonis n'est pas couvert : installez un secondaire sur chacun (`deploy/ansible` le fait).
 
 ## Ce que vous développez, et ce que vous utilisez
 

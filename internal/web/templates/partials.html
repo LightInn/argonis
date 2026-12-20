@@ -417,6 +417,22 @@
   hx-confirm="{{if eq .Others 1}}Fermer l'autre session ? Ce navigateur devra{{else}}Fermer les {{.Others}} autres sessions ? Ces navigateurs devront{{end}} se reconnecter.">{{if eq .Others 1}}Fermer l'autre session{{else}}Fermer les {{.Others}} autres sessions{{end}}</button></p>{{end}}
 {{else}}<p class="empty">Aucune session ouverte.</p>{{end}}
 
+<h3 class="gap-top">Journal des accès</h3>
+{{if .Access}}<div class="scroll"><table class="targets">
+<thead><tr><th>Quand</th><th>Événement</th><th>Qui</th><th>Depuis</th></tr></thead>
+<tbody>
+{{range .Access}}<tr{{if eq .Kind "failed"}} class="access-failed"{{end}}>
+  <td class="small" title="{{date .At}}">{{ago .At}}</td>
+  <td>{{.What}}{{if gt .Count 1}} <span class="tag">× {{.Count}}</span>{{end}}{{if eq .Alert "new_address"}} <span class="tag">adresse nouvelle</span>{{end}}</td>
+  <td>{{if .Who}}<b>{{.Who}}</b>{{else if eq .Method "password"}}mot de passe{{else}}<span class="muted">-</span>{{end}}{{if eq .Role "lecture"}} <span class="tag">lecture seule</span>{{end}}</td>
+  <td class="small mono">{{.Addr}}</td>
+</tr>{{end}}
+</tbody></table></div>
+<p class="muted small">Les dix dernières lignes.{{if not .NoAlerts}} Une passkey ajoutée, ou une connexion depuis une adresse jamais vue, part aussi en alerte.{{end}}</p>
+{{else}}<p class="empty">Aucun accès noté pour l'instant.</p>{{end}}
+
+{{if .NoAlerts}}<p class="notice">Aucune destination d'alerte : une passkey ajoutée ou une connexion depuis une adresse jamais vue ne vous sera pas signalée. Ajoutez-en une dans Réglages › Alertes (ntfy, Discord, Slack…).</p>{{end}}
+
 <h3 class="gap-top">Accès en lecture seule</h3>
 <p class="muted small">Pour montrer l'état du parc à un collègue : il voit les failles, les machines et l'historique, sans les réglages ni le suivi, et ne peut rien modifier. Il enregistre sa propre passkey avec un code ; la révoquer ici lui retire l'accès.</p>
 {{if .Invite}}<div class="notice" role="status"><p>Code d'invitation, valable jusqu'à {{.InviteUntil}}, une seule fois : <code class="invite-code">{{.Invite}}</code></p>

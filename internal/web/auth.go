@@ -59,7 +59,9 @@ type authState struct {
 	keys       keyState
 	ceremonies map[string]ceremony
 	fails      map[string]*failCount
-	swept      time.Time // dernière purge de fails
+	swept      time.Time            // dernière purge de fails
+	basic      map[string]time.Time // dernière connexion HTTP Basic notée, par adresse
+	failLog    failLog              // débit des échecs écrits au journal (accesslog.go)
 }
 
 // maxTracked : adresses suivies une à une pour les échecs ; au-delà, les nouvelles partagent
@@ -464,14 +466,19 @@ func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) int {
 	case s.tooMany(w, r):
 		return authDone
 	case ok:
+		s.basicSeen(r)
 		return authOK
 	}
-	s.auth.fail(s.clientIP(r))
+	s.failed(r, viaPassword)
 	return authNone
 }
 
 // startSession ouvre une session et pose son cookie.
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method, passkeyID string, reader bool) error {
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method string, key *store.Passkey) error {
+	passkeyID, reader := "", false
+	if key != nil {
+		passkeyID, reader = key.ID, key.Reader()
+	}
 	token, exp, err := s.Store.CreateWebSession(r.Context(), method, passkeyID, s.clientIP(r))
 	if err != nil {
 		return err
@@ -483,6 +490,11 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method, pa
 	})
 	markReader(w, reader)
 	slog.Info("connexion au dashboard", "méthode", method, "lecture", reader, "depuis", s.clientIP(r))
+	via := viaPassword
+	if key != nil {
+		via = viaPasskey
+	}
+	s.loggedIn(r, via, key)
 	return nil
 }
 
@@ -517,13 +529,13 @@ func (s *Server) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	ok, tried := s.passwordOK(r)
 	if !ok {
 		if tried {
-			s.auth.fail(s.clientIP(r))
+			s.failed(r, viaPassword)
 		}
 		w.Header().Set("WWW-Authenticate", `Basic realm="Argonis", charset="UTF-8"`)
 		http.Error(w, "authentification requise", http.StatusUnauthorized)
 		return
 	}
-	if err := s.startSession(w, r, store.SessionPassword, "", false); err != nil {
+	if err := s.startSession(w, r, store.SessionPassword, nil); err != nil {
 		s.fail(w, err)
 		return
 	}

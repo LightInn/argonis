@@ -157,3 +157,29 @@ func TestReaderPasskeyRole(t *testing.T) {
 		}
 	}
 }
+
+// Le journal des accès regroupe les échecs d'une adresse et ne garde que les dernières lignes.
+func TestAccessLog(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	for range 5 {
+		if err := st.LogAccess(ctx, store.AccessEvent{Kind: store.AccessFailed, Method: "password", Addr: "198.51.100.66"}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.LogAccess(ctx, store.AccessEvent{Kind: store.AccessFailed, Method: "code", Addr: "198.51.100.66"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	log, err := st.AccessLog(ctx, 10)
+	if err != nil || len(log) != 2 || log[1].Count != 5 || log[1].What() != "échecs par mot de passe" || log[0].What() != "échec avec un code" {
+		t.Fatalf("journal : %+v %v", log, err)
+	}
+	for i := range 600 {
+		if err := st.LogAccess(ctx, store.AccessEvent{Kind: store.AccessLogin, Method: "passkey", Addr: "192.0.2.1"}, ""); err != nil {
+			t.Fatalf("connexion %d : %v", i, err)
+		}
+	}
+	if log, _ := st.AccessLog(ctx, 1000); len(log) > 501 {
+		t.Errorf("%d lignes gardées", len(log))
+	}
+}

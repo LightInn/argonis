@@ -45,6 +45,9 @@ func runPasskey(ctx context.Context, args []string) (err error) {
 		if err := st.DeletePasskey(ctx, args[1]); err != nil {
 			return fmt.Errorf("révocation de la passkey %s: %w", args[1], err)
 		}
+		if err := st.LogAccess(ctx, store.AccessEvent{Kind: store.AccessPasskeyRevoke, Method: "commande", Who: args[1], Addr: "serveur"}, ""); err != nil {
+			fmt.Fprintln(os.Stderr, "journal des accès non écrit :", err)
+		}
 		fmt.Printf("Passkey %s révoquée : ses sessions sont fermées.\n", args[1])
 		return nil
 	}

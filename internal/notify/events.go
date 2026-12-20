@@ -172,3 +172,58 @@ func (n *Notifier) Announcements(ctx context.Context) error {
 	}
 	return n.Store.MarkAnnouncementsNotified(ctx, ids)
 }
+
+// Access signale les événements du journal des accès qui le demandent : passkey ajoutée,
+// connexion depuis une adresse jamais vue. Appelée à chaque tour du collecteur : sans
+// événement, une seule lecture et aucune écriture. Un événement de plus d'une heure (resté en
+// attente faute de destination) est marqué sans être envoyé : pas de rafale périmée le jour
+// où une destination est ajoutée.
+func (n *Notifier) Access(ctx context.Context) error {
+	evs, err := n.Store.UnalertedAccess(ctx)
+	if err != nil || len(evs) == 0 {
+		return err
+	}
+	link := ""
+	if n.Link != "" {
+		link = strings.TrimRight(n.Link, "/") + "/parametres?tab=acces"
+	}
+	events := make([]Event, 0, len(evs))
+	ids := make([]int64, 0, len(evs))
+	for _, e := range evs {
+		ids = append(ids, e.ID)
+		if time.Since(e.At) > accessFresh {
+			continue // en attente pendant qu'il n'y avait aucune destination : trop tard pour alerter
+		}
+		events = append(events, accessEvent(e, link))
+	}
+	if err := n.Broadcast(ctx, events); err != nil {
+		return err
+	}
+	return n.Store.MarkAccessAlerted(ctx, ids)
+}
+
+// accessFresh : au-delà, un événement d'accès n'est plus signalé (il reste au journal).
+const accessFresh = time.Hour
+
+// accessEvent met un événement d'accès au format des alertes.
+func accessEvent(e store.AccessEvent, link string) Event {
+	who := e.Who
+	if who == "" {
+		who = "mot de passe"
+	} else {
+		who = "passkey « " + who + " »"
+	}
+	if e.Role == store.RoleReader {
+		who += " (lecture seule)"
+	}
+	if e.Alert == store.AlertNewPasskey {
+		return Event{
+			Tag: "ACCES", Subject: "nouvelle passkey", Urgent: true, Link: link, Status: "à vérifier",
+			Summary: fmt.Sprintf("%s ajoutée depuis %s. Si ce n'est pas vous, révoquez-la (Réglages › Accès, ou sudo argonis passkey revoke).", strings.ToUpper(who[:1])+who[1:], e.Addr),
+		}
+	}
+	return Event{
+		Tag: "ACCES", Subject: "adresse nouvelle", Link: link, Status: "à vérifier",
+		Summary: fmt.Sprintf("Connexion au dashboard depuis %s, jamais vue jusqu'ici (%s). Si ce n'est pas vous, fermez la session et révoquez la passkey.", e.Addr, who),
+	}
+}

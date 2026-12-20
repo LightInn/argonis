@@ -870,6 +870,9 @@ func (c *Collector) chores(ctx context.Context, lastCheck *time.Time) {
 		if err := c.Notifier.Machines(ctx, time.Now()); err != nil {
 			slog.Warn("alerte machine silencieuse", "erreur", err)
 		}
+		if err := c.Notifier.Access(ctx); err != nil {
+			slog.Warn("alerte d'accès au dashboard", "erreur", err)
+		}
 	}
 }
 

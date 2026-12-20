@@ -221,7 +221,7 @@ func (s *Server) codeOK(w http.ResponseWriter, r *http.Request, code string) boo
 		return false
 	}
 	if !ok {
-		s.auth.fail(s.clientIP(r))
+		s.failed(r, viaCode)
 		jsonError(w, http.StatusForbidden, msgBadCode)
 	}
 	return ok
@@ -317,7 +317,7 @@ func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
 	}, c.code)
 	switch {
 	case errors.Is(err, store.ErrBadPasskeyCode):
-		s.auth.fail(s.clientIP(r))
+		s.failed(r, viaCode)
 		jsonError(w, http.StatusForbidden, msgBadCode)
 		return
 	case errors.Is(err, store.ErrTooManyPasskeys), errors.Is(err, store.ErrPasskeyExists):
@@ -327,10 +327,9 @@ func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
 		ceremonyFail(w, err)
 		return
 	}
-	s.forgetPasskeys()
-	slog.Info("passkey enregistrée", "id", p.ID, "nom", p.Name, "domaine", p.RPID, "depuis", s.clientIP(r))
+	s.enrolled(r, p, c.code != "")
 	if !byPasskey(r) {
-		if err := s.startSession(w, r, store.SessionPasskey, p.ID, p.Reader()); err != nil {
+		if err := s.startSession(w, r, store.SessionPasskey, &p); err != nil {
 			ceremonyFail(w, err)
 			return
 		}
@@ -340,6 +339,17 @@ func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	replyJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// enrolled note une passkey qui vient d'être enregistrée, au journal et dans les journaux.
+func (s *Server) enrolled(r *http.Request, p store.Passkey, withCode bool) {
+	s.forgetPasskeys()
+	slog.Info("passkey enregistrée", "id", p.ID, "nom", p.Name, "domaine", p.RPID, "lecture", p.Reader(), "depuis", s.clientIP(r))
+	via := viaPasskey
+	if withCode {
+		via = viaCode
+	}
+	s.logAccess(r, store.AccessEvent{Kind: store.AccessPasskeyAdded, Method: via, Who: p.Name, Role: p.Role})
 }
 
 // loginOptions commence une connexion par passkey.
@@ -419,7 +429,7 @@ func (s *Server) loginVerify(w http.ResponseWriter, r *http.Request) {
 		ceremonyFail(w, err)
 		return
 	case err != nil:
-		s.auth.fail(s.clientIP(r))
+		s.failed(r, viaPasskey)
 		slog.Warn("connexion par passkey refusée", "depuis", s.clientIP(r), "erreur", err)
 		jsonError(w, http.StatusUnauthorized, "Connexion refusée.")
 		return
@@ -431,7 +441,7 @@ func (s *Server) loginVerify(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.TouchPasskey(r.Context(), key.ID, blob); err != nil {
 		slog.Warn("passkey : dernière connexion non notée", "erreur", err)
 	}
-	if err := s.startSession(w, r, store.SessionPasskey, key.ID, key.Reader()); err != nil {
+	if err := s.startSession(w, r, store.SessionPasskey, key); err != nil {
 		ceremonyFail(w, err)
 		return
 	}
@@ -518,10 +528,12 @@ type passkeysData struct {
 	Locked    bool                   // sans passkey ni mot de passe, le dashboard est fermé
 	Exposure  exposure               // la page est-elle servie en clair, et comment l'éviter
 
-	Invite      string // code d'invitation en lecture seule qui vient d'être créé
-	InviteUntil string // son heure d'expiration
-	InviteURL   string // page de connexion à donner au collègue
-	InviteLocal bool   // passkeys pour localhost : le collègue passera par un tunnel SSH
+	Access      []store.AccessEvent // journal des accès, le plus récent d'abord
+	NoAlerts    bool                // aucune destination d'alerte : les alertes d'accès ne partent pas
+	Invite      string              // code d'invitation en lecture seule qui vient d'être créé
+	InviteUntil string              // son heure d'expiration
+	InviteURL   string              // page de connexion à donner au collègue
+	InviteLocal bool                // passkeys pour localhost : le collègue passera par un tunnel SSH
 }
 
 // PasswordState dit en quelques mots ce que vaut le mot de passe, pour la page Accès.
@@ -549,6 +561,10 @@ func (s *Server) passkeysData(r *http.Request) (passkeysData, error) {
 	if d.Sessions, err = s.Store.WebSessions(r.Context()); err != nil {
 		return d, err
 	}
+	if d.Access, err = s.Store.AccessLog(r.Context(), 10); err != nil {
+		return d, err
+	}
+	d.NoAlerts = !s.hasAlertHooks(r.Context())
 	for _, x := range d.Sessions {
 		if x.ID != d.SessionID {
 			d.Others++
@@ -619,6 +635,13 @@ func (s *Server) revokePasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	default:
 		slog.Info("passkey révoquée", "id", id, "depuis", s.clientIP(r))
+		e := store.AccessEvent{Kind: store.AccessPasskeyRevoke, Method: viaPasskey, Who: id}
+		for _, p := range d.Passkeys {
+			if p.ID == id {
+				e.Who, e.Role = p.Name, p.Role
+			}
+		}
+		s.logAccess(r, e)
 	}
 	s.forgetPasskeys()
 	if id == d.Current { // sa propre clé : la session vient d'être fermée

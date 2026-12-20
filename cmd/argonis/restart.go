@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,19 +46,95 @@ func staleUnits(ctx context.Context, units []string) []string {
 	return out
 }
 
-// restartUnits redémarre les services donnés, dans l'ordre.
+// systemctl lance systemctl et renvoie sa sortie ; remplacé dans les tests.
+var systemctl = func(ctx context.Context, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput() //nolint:gosec // G204 : systemctl en dur, arguments tirés de la liste fixe des services Argonis
+	return strings.TrimSpace(string(out)), err
+}
+
+const (
+	collectorUnit = "argonis-collector.service"
+	webUnit       = "argonis-web.service"
+)
+
+// settleWindow : durée pendant laquelle un service doit rester en marche, sans redémarrage,
+// pour être dit reparti. Un dashboard qui n'obtient pas la base abandonne au bout de dix
+// secondes à une minute selon la version : la fenêtre couvre le cas court, le plus courant.
+var settleWindow, settlePoll = 15 * time.Second, time.Second
+
+// restartUnits redémarre les services donnés, dans l'ordre, puis vérifie qu'ils sont repartis.
 func restartUnits(ctx context.Context, units []string) error {
-	for i, u := range units {
-		if i > 0 && units[i-1] == "argonis-collector.service" {
-			time.Sleep(time.Second) // le collecteur rouvre la base avant le dashboard
+	prev := ""
+	for _, u := range units {
+		if prev == collectorUnit {
+			time.Sleep(settlePoll) // le collecteur rouvre la base avant le dashboard
 		}
-		out, err := exec.CommandContext(ctx, "systemctl", "restart", u).CombinedOutput() //nolint:gosec // G204 : systemctl en dur, unité tirée de la liste fixe des services Argonis
-		if err != nil {
-			return fmt.Errorf("redémarrage de %s : %w %s (journalctl -u %s)", u, err, strings.TrimSpace(string(out)), strings.TrimSuffix(u, ".service"))
+		prev = u
+		if out, err := systemctl(ctx, "restart", u); err != nil {
+			return fmt.Errorf("redémarrage de %s : %w %s (journalctl -u %s)", u, err, out, strings.TrimSuffix(u, ".service"))
 		}
 		fmt.Printf("  ✓ %s redémarré\n", u)
 	}
+	return settle(ctx, units)
+}
+
+// settle vérifie que chaque service tient. Le dashboard qui ne repart pas (le collecteur,
+// relancé juste avant, occupe la base) est relancé seul, collecteur à l'arrêt, puis le
+// collecteur reprend : personne n'a à le faire à la main.
+func settle(ctx context.Context, units []string) error {
+	var failed []string
+	for _, u := range units {
+		if stable(ctx, u) {
+			continue
+		}
+		if u != webUnit || !slices.Contains(units, collectorUnit) {
+			failed = append(failed, u)
+			continue
+		}
+		fmt.Printf("  … %s ne repart pas pendant que le collecteur écrit : relance dans l'ordre\n", u)
+		_, _ = systemctl(ctx, "stop", collectorUnit)
+		_, _ = systemctl(ctx, "restart", u)
+		ok := stable(ctx, u)
+		if out, err := systemctl(ctx, "start", collectorUnit); err != nil {
+			return fmt.Errorf("relance de %s : %w %s", collectorUnit, err, out)
+		}
+		if !ok {
+			failed = append(failed, u)
+			continue
+		}
+		fmt.Printf("  ✓ %s reparti\n", u)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%s ne tient pas après son redémarrage (journalctl -u %s -n 30)",
+			strings.Join(failed, ", "), strings.TrimSuffix(failed[0], ".service"))
+	}
 	return nil
+}
+
+// stable dit si le service reste en marche, sous le même processus, pendant settleWindow.
+func stable(ctx context.Context, unit string) bool {
+	first := ""
+	for waited := time.Duration(0); ; waited += settlePoll {
+		state, _ := systemctl(ctx, "show", "--property=ActiveState,MainPID,NRestarts", unit)
+		lines := strings.Split(state, "\n")
+		if !slices.Contains(lines, "ActiveState=active") || slices.Contains(lines, "MainPID=0") {
+			return false // arrêté, en échec ou entre deux relances
+		}
+		if first == "" {
+			first = state
+		}
+		if state != first {
+			return false // relancé entre-temps : il boucle
+		}
+		if waited >= settleWindow {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(settlePoll):
+		}
+	}
 }
 
 // runRestart redémarre les services Argonis de cette machine.

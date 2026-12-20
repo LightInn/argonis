@@ -180,6 +180,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+intelSchema+triageSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+genSchema()); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
 	}
+	if err := seedGen(ctx, db); err != nil {
+		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
+	}
 	if err := migrate(ctx, db); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: migration: %w", err), db.Close())
 	}
@@ -272,18 +275,54 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	}
 	// Nombre de paquets distincts par source, tenu à jour par ReplacePackages (le compter
 	// à chaque affichage parcourait tout l'inventaire).
+	// Chaque rattrapage regarde d'abord s'il a quelque chose à faire : une écriture, même vide,
+	// prend le verrou de la base, et toute commande (argonis update, export…) attendait alors
+	// la fin de l'écriture en cours du collecteur.
+	if todo, err := exists(ctx, db, `SELECT 1 FROM sources WHERE pkg_count < 0 LIMIT 1`); err != nil || !todo {
+		return errors.Join(err, migrateVulns(ctx, db))
+	}
 	if _, err := db.ExecContext(ctx, `UPDATE sources SET pkg_count = (SELECT COUNT(*) FROM (SELECT DISTINCT ecosystem, name, version
 		FROM packages WHERE packages.source = sources.id)) WHERE pkg_count < 0`); err != nil {
 		return err
 	}
+	return migrateVulns(ctx, db)
+}
+
+// migrateVulns : rattrapages des fiches, puis l'index ajouté après coup.
+func migrateVulns(ctx context.Context, db *sql.DB) error {
 	if err := backfillVulnFeatures(ctx, db); err != nil {
 		return err
 	}
-	if err := backfillVulnCVEs(ctx, db); err != nil {
+	if todo, err := exists(ctx, db, `SELECT 1 FROM vulns WHERE cves <> '' AND id NOT IN (SELECT vuln_id FROM vuln_cves) LIMIT 1`); err != nil {
 		return err
+	} else if todo {
+		if err := backfillVulnCVEs(ctx, db); err != nil {
+			return err
+		}
 	}
 	_, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS targets_node ON targets(node)`)
 	return err
+}
+
+// seedGen pose le compteur de modifications à sa création (jamais d'écriture ensuite).
+func seedGen(ctx context.Context, db *sql.DB) error {
+	if seeded, err := exists(ctx, db, `SELECT 1 FROM data_gen LIMIT 1`); err != nil || seeded {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO data_gen(id, n) VALUES (1, 0)`)
+	return err
+}
+
+// exists dit si la requête renvoie une ligne.
+func exists(ctx context.Context, db *sql.DB, query string) (bool, error) {
+	var one int
+	switch err := db.QueryRowContext(ctx, query).Scan(&one); {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, nil
 }
 
 // Close ferme la base.

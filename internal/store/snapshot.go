@@ -38,7 +38,6 @@ var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_c
 func genSchema() string {
 	var b strings.Builder
 	b.WriteString(`CREATE TABLE IF NOT EXISTS data_gen (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
-INSERT OR IGNORE INTO data_gen(id, n) VALUES (1, 0);
 `)
 	for _, t := range genTables {
 		for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {

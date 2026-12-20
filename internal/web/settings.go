@@ -252,9 +252,10 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	s.settingsPanel(w, r, group, "Réglages enregistrés. Le collecteur les applique dans les 10 secondes, sans redémarrage.", nil)
 }
 
-// tokenSaved : un jeton en lecture ou la forge viennent de changer (la liste des dépôts est à relire).
+// tokenSaved : un jeton en lecture vient d'être collé (la liste de ses dépôts est à lire tout
+// de suite). Un changement de forge seule est vu par le collecteur, qui relit alors la liste.
 func tokenSaved(ch settings.Change) bool {
-	for _, k := range []string{"connectors.github_token", "connectors.forge", "connectors.forge_url", "connectors.forge_token"} {
+	for _, k := range []string{"connectors.github_token", "connectors.forge_token"} {
 		if _, ok := ch.Set[k]; ok {
 			return true
 		}

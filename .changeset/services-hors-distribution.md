@@ -9,3 +9,5 @@
 **Service arrêté ou local :** une faille d'un service de l'hôte installé mais arrêté, ou qui n'écoute que sur la boucle locale, est rangée « probablement non atteignable », avec cette raison (fait observé). Jamais pour une faille exploitée en vrai (KEV), et l'écoute locale ne change rien à une faille qui s'exploite déjà depuis la machine.
 
 **Noms Incus d'un secondaire :** les noms d'instance et de projet Incus envoyés par un secondaire sont vérifiés à l'ingestion et protégés dans la commande `incus exec` proposée.
+
+**Services d'une machine d'un regard :** la fiche d'une machine compte ses services qui tournent, ouverts sur Internet, en retard ou en fin de support, et donne pour chacun ses failles pertinentes ouvertes et d'où vient sa version. L'API desktop et `argonis_target` ajoutent les mêmes champs (`running`, `local_only`, `behind`, `vulns`, `urgent`, `priority`, `services_summary`).

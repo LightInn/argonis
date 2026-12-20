@@ -636,8 +636,12 @@ type targetData struct {
 	Filter      store.FindingFilter
 	Rows        rowPage
 	Now         time.Time
-	Actions     []store.Action      // ce qu'il y a à faire sur cette cible
-	Services    []store.HostService // machine : services installés hors conteneur
+	Actions     []store.Action // ce qu'il y a à faire sur cette cible
+	// Services : sur une machine, les services installés hors conteneur, d'un regard : List (dans
+	// l'ordre du catalogue : Label, Version, Running, Public, LocalOnly, Ports, Behind, Latest,
+	// Ended, EndNote, Vendor, Exe, VersionFrom, Vulns, Urgent, Priority) et Summary (Total,
+	// Running, Public, Behind, Ended, UnknownVersion, Vulnerable).
+	Services store.HostServicesView
 }
 
 func (s *Server) target(w http.ResponseWriter, r *http.Request) {
@@ -682,7 +686,7 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	svcs, err := s.Store.HostServices(r.Context(), t.ID)
+	svcs, err := s.Store.HostServicesView(r.Context(), t.ID)
 	if err != nil {
 		s.fail(w, err)
 		return

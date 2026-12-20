@@ -389,13 +389,13 @@
 </details>
 </section>{{end}}
 {{/* Services installés sur une machine (cible hôte) : bloc autonome de la fiche machine. */}}
-{{define "host-services"}}{{if .}}
+{{define "host-services"}}{{if .List}}{{$s := .Summary}}
 <div class="board">
   <section class="card" aria-labelledby="tsvc-t">
-    <header class="card-head"><h2 id="tsvc-t">Services de la machine</h2><span class="cap">{{len .}} {{plural (len .) "service" "services"}}</span></header>
+    <header class="card-head"><h2 id="tsvc-t">Services de la machine</h2><span class="cap">{{$s.Running}} sur {{$s.Total}} {{plural $s.Running "tourne" "tournent"}}{{if $s.Public}} · <span class="exposed">{{$s.Public}} ouvert{{if gt $s.Public 1}}s{{end}} sur Internet</span>{{end}}{{if $s.Ended}} · <span class="err-text">{{$s.Ended}} en fin de support</span>{{end}}{{if $s.Behind}} · {{$s.Behind}} en retard{{end}}</span></header>
     <dl class="facts">
-      {{range .}}<dt>{{.Label}}{{if .Version}} {{.Version}}{{end}}</dt>
-      <dd>{{if eq .State "running"}}tourne{{else if eq .State "stopped"}}installé, arrêté{{else}}état inconnu{{end}}{{if not .Version}} · version inconnue (hors paquets){{end}}{{if .Public}} · <span class="exposed">écoute en public : {{join .Ports ", "}}</span>{{else if .Listen}} · écoute en local : {{join .Ports ", "}}{{end}}{{if .Ended}} · <span class="err-text">branche {{.Branch}} {{.EndNote}}</span>{{else if .Behind}} · {{.Latest}} publiée{{end}}{{if .Vendor}} · <span class="muted">dépôt de l'éditeur</span>{{end}}</dd>
+      {{range .List}}<dt>{{.Label}}{{if .Version}} {{.Version}}{{end}}</dt>
+      <dd>{{if .Running}}tourne{{else if eq .State "stopped"}}installé, arrêté{{else}}état inconnu{{end}}{{if not .Version}} · version inconnue{{if .Exe}} ({{.Exe}}){{end}}{{else if eq .VersionFrom "path"}} · <span class="muted">hors paquets, version lue dans le chemin</span>{{else if eq .VersionFrom "binary"}} · <span class="muted">hors paquets, version lue dans le binaire</span>{{end}}{{if .Public}} · <span class="exposed">écoute en public : {{join .Ports ", "}}</span>{{else if .Listen}} · écoute en local : {{join .Ports ", "}}{{end}}{{if .Ended}} · <span class="err-text">branche {{.Branch}} {{.EndNote}}</span>{{else if .Behind}} · {{.Latest}} publiée{{end}}{{if .Vendor}} · <span class="muted">dépôt de l'éditeur</span>{{end}}{{if .Vulns}} · {{if .Urgent}}<span class="err-text">{{.Vulns}} {{plural .Vulns "faille" "failles"}}, dont {{.Urgent}} {{plural .Urgent "urgente" "urgentes"}}</span>{{else}}{{.Vulns}} {{plural .Vulns "faille" "failles"}}{{end}}{{end}}</dd>
       {{end}}
     </dl>
   </section>

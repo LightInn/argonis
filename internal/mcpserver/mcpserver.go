@@ -192,7 +192,8 @@ type TargetOutput struct {
 	Findings    []remote.Finding `json:"findings"`
 	// Services : sur une machine, les services installés hors conteneur (PostgreSQL, nginx…),
 	// leur état, leurs adresses d'écoute et la fin de support de leur branche.
-	Services []remote.Service `json:"services,omitempty"`
+	Services        []remote.Service        `json:"services,omitempty"`
+	ServicesSummary *remote.ServicesSummary `json:"services_summary,omitempty"`
 }
 
 func (h handlers) target(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, TargetOutput, error) {
@@ -222,13 +223,11 @@ func (h handlers) target(ctx context.Context, _ *mcp.CallToolRequest, in IDInput
 		out.Coolify = &remote.Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
 	}
 	if t.Kind == store.KindHost {
-		hs, err := h.st.HostServices(ctx, t.ID)
+		v, err := h.st.HostServicesView(ctx, t.ID)
 		if err != nil {
 			return nil, TargetOutput{}, err
 		}
-		if len(hs) > 0 {
-			out.Services = remote.ServicesOf(hs)
-		}
+		out.Services, out.ServicesSummary = remote.ServicesOf(v)
 	}
 	return nil, out, nil
 }

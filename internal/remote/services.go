@@ -27,6 +27,26 @@ type Service struct {
 	// Serveur sans paquet : son binaire, et d'où vient sa version (« path », « binary »).
 	Exe         string `json:"exe,omitempty"`
 	VersionFrom string `json:"version_from,omitempty"`
+	// D'un regard (champs ajoutés) : il tourne, n'écoute qu'en local, a une version plus
+	// récente publiée dans sa branche ; ses failles ouvertes pertinentes, dont urgentes ou
+	// exploitées, et la plus haute priorité.
+	Running   bool `json:"running"`
+	LocalOnly bool `json:"local_only"`
+	Behind    bool `json:"behind"`
+	Vulns     int  `json:"vulns"`
+	Urgent    int  `json:"urgent"`
+	Priority  int  `json:"priority"`
+}
+
+// ServicesSummary : les services d'une machine, comptés (champ ajouté).
+type ServicesSummary struct {
+	Total          int `json:"total"`
+	Running        int `json:"running"`
+	Public         int `json:"public"`
+	Behind         int `json:"behind"`
+	Ended          int `json:"ended"`
+	UnknownVersion int `json:"unknown_version"`
+	Vulnerable     int `json:"vulnerable"`
 }
 
 // ActionService : le service d'un geste `service` (champ ajouté en v0.11).
@@ -57,17 +77,26 @@ func date(t time.Time) string {
 	return t.Format(time.DateOnly)
 }
 
-// ServicesOf convertit les services d'une machine.
-func ServicesOf(hs []store.HostService) []Service {
-	out := make([]Service, 0, len(hs))
-	for _, h := range hs {
+// ServicesOf convertit les services d'une machine et leur compte (nil, nil sans service).
+func ServicesOf(v store.HostServicesView) ([]Service, *ServicesSummary) {
+	if len(v.List) == 0 {
+		return nil, nil
+	}
+	out := make([]Service, 0, len(v.List))
+	for _, x := range v.List {
+		h := x.HostService
 		out = append(out, Service{
 			Name: h.Name, Label: h.Label, Category: h.Category, Version: h.Version, Package: h.Package, State: h.State,
 			Listen: nonNil(h.Listen), Public: h.Public, Vendor: h.Vendor, Branch: h.Branch,
 			Latest: h.Latest, EOL: date(h.EOL), Ended: h.Ended, Exe: h.Exe, VersionFrom: h.VersionFrom,
+			Running: h.Running(), LocalOnly: h.LocalOnly(), Behind: h.Behind(), Vulns: x.Vulns, Urgent: x.Urgent, Priority: x.Priority,
 		})
 	}
-	return out
+	s := v.Summary
+	return out, &ServicesSummary{
+		Total: s.Total, Running: s.Running, Public: s.Public, Behind: s.Behind, Ended: s.Ended,
+		UnknownVersion: s.UnknownVersion, Vulnerable: s.Vulnerable,
+	}
 }
 
 func actionServiceOf(s *store.ActionService) *ActionService {
@@ -87,13 +116,11 @@ func addServices(ctx context.Context, st *store.Store, targets []Target) error {
 		if targets[i].Kind != store.KindHost {
 			continue
 		}
-		hs, err := st.HostServices(ctx, targets[i].ID)
+		v, err := st.HostServicesView(ctx, targets[i].ID)
 		if err != nil {
 			return err
 		}
-		if len(hs) > 0 {
-			targets[i].Services = ServicesOf(hs)
-		}
+		targets[i].Services, targets[i].ServicesSummary = ServicesOf(v)
 	}
 	return nil
 }

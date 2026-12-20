@@ -82,6 +82,8 @@ type Target struct {
 	Cluster     string    `json:"cluster,omitempty"`  // v0.12 : cluster Kubernetes d'un pod
 	Folder      string    `json:"folder,omitempty"`   // dossier de la cible (règles ou choix à la main)
 	Labels      []string  `json:"labels,omitempty"`   // étiquettes de la cible
+	// ServicesSummary : les services de la machine, comptés (absent sans service).
+	ServicesSummary *ServicesSummary `json:"services_summary,omitempty"`
 }
 
 // Summary est la vue d'ensemble.

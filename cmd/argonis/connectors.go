@@ -82,7 +82,13 @@ func localK3s(cfg config.Config) (*kube.Client, bool, error) {
 		return nil, false, nil
 	}
 	k.IgnoreNamespaces = splitList(cfg.KubeIgnoreNS)
+	// En auto, un Argonis qui lit déjà tout le cluster depuis un pod garde la main (pas de double compte).
+	k.YieldToCluster = cfg.K3s == "auto"
 	slog.Info("nœud Kubernetes local", "distribution", d.Name, "nœud", k.NodeName, "export containerd", k.Local != nil)
+	if k.KubeletIdentity {
+		slog.Warn("nœud agent : le cluster est lu avec l'identité du kubelet, qui ne permet de lire ni les Ingress ni les charges de travail : "+
+			"pas d'exposition par Ingress, ni de projet ou de gestionnaire (Flux, Argo CD, Helm) posés seulement sur le Deployment", "nœud", k.NodeName)
+	}
 	return k, true, nil
 }
 

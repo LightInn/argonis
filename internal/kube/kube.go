@@ -66,10 +66,17 @@ type Client struct {
 	// Local : magasin d'images du nœud (containerd de k3s). Une image y est exportée telle
 	// qu'elle tourne, sans registre ; le registre reste le recours.
 	Local LocalImages
+	// KubeletIdentity : le client lit le cluster avec l'identité du kubelet (nœud agent) :
+	// Ingress et labels des charges de travail lui sont refusés.
+	KubeletIdentity bool
+	// YieldToCluster : sur un nœud, céder la place à un Argonis qui lit déjà tout le cluster
+	// depuis un pod (chart Helm) : ses pods ne sont alors pas rapportés ici.
+	YieldToCluster bool
 
-	mu     sync.Mutex
-	pulls  map[string]pull // imageID → comment la télécharger
-	secret map[string]authn.Keychain
+	mu       sync.Mutex
+	pulls    map[string]pull // imageID → comment la télécharger
+	secret   map[string]authn.Keychain
+	warnings []string // ceux du dernier tour (voir Warnings)
 }
 
 type pull struct {
@@ -239,15 +246,16 @@ type pod struct {
 	Status struct {
 		Phase             string `json:"phase"`
 		ContainerStatuses []struct {
-			Name    string                     `json:"name"`
-			ImageID string                     `json:"imageID"`
-			State   map[string]json.RawMessage `json:"state"`
+			Name        string                     `json:"name"`
+			ImageID     string                     `json:"imageID"`
+			ContainerID string                     `json:"containerID"`
+			State       map[string]json.RawMessage `json:"state"`
 		} `json:"containerStatuses"`
 	} `json:"status"`
 }
 
 // containerStatus : l'image réellement exécutée par un conteneur du pod et son état.
-type containerStatus struct{ id, state string }
+type containerStatus struct{ id, state, containerID string }
 
 // statuses indexe l'état des conteneurs par nom (« waiting » tant qu'aucun n'est donné).
 func (p *pod) statuses() map[string]containerStatus {
@@ -257,7 +265,8 @@ func (p *pod) statuses() map[string]containerStatus {
 		for k := range s.State {
 			state = k
 		}
-		out[s.Name] = containerStatus{s.ImageID, state}
+		_, cid, _ := strings.Cut(s.ContainerID, "://") // « containerd://… », « docker://… »
+		out[s.Name] = containerStatus{s.ImageID, state, cid}
 	}
 	return out
 }
@@ -326,6 +335,16 @@ func workload(m meta) string {
 
 // Containers liste les conteneurs du cluster, un par couple (charge de travail, conteneur).
 func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
+	c.mu.Lock()
+	c.warnings = nil
+	c.mu.Unlock()
+	if c.YieldToCluster {
+		if reader := c.clusterReader(ctx); reader != "" {
+			c.warn("pods de ce nœud non rapportés : le cluster est déjà lu en entier par Argonis dans le pod " + reader +
+				" (ARGONIS_K3S=true pour les rapporter quand même)")
+			return nil, nil
+		}
+	}
 	pods, err := c.pods(ctx)
 	if err != nil {
 		return nil, err
@@ -335,7 +354,7 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 		svcs:    c.services(ctx),       // facultatif : sans droit, aucune exposition n'est signalée
 		wlabels: c.workloadLabels(ctx), // facultatif aussi : Flux et Helm étiquettent la charge de travail, pas le pod
 		pulls:   map[string]pull{},
-		seen:    map[string]bool{},
+		seen:    map[string]int{},
 	}
 	for i := range pods {
 		p := &pods[i]
@@ -377,7 +396,7 @@ type podScan struct {
 	svcs    []exposedService
 	wlabels map[string]map[string]string
 	pulls   map[string]pull
-	seen    map[string]bool
+	seen    map[string]int // nom → position dans out
 	out     []docker.Container
 }
 
@@ -404,26 +423,78 @@ func (sc *podScan) pod(ctx context.Context, p *pod) {
 		if len(p.Spec.Containers) > 1 {
 			nm += "/" + ct.Name
 		}
-		if sc.seen[nm] {
+		if i, ok := sc.seen[nm]; ok {
+			// Réplique : même cible, mais son conteneur est aussi à ce moteur (voir RuntimeIDs).
+			sc.out[i].RuntimeIDs = appendID(sc.out[i].RuntimeIDs, st.containerID)
 			continue
 		}
-		sc.seen[nm] = true
+		sc.seen[nm] = len(sc.out)
 		sc.pulls[digest] = pull{ref: pullRef(st.id, ct.Image), local: localRef(st.id), tagRef: tagRefOf(ct.Image), namespace: ns, secrets: secrets}
-		labels := projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations)
-		for k, v := range sc.wlabels[ns+"/"+kind+"/"+wl] {
-			if _, ok := labels[k]; !ok {
-				labels[k] = v
-			}
-		}
-		labels[WorkloadLabel] = kind + "/" + wl
-		labels[ContainerLabel] = ct.Name
 		sc.out = append(sc.out, docker.Container{
 			Name: nm, Image: ct.Image, ImageID: digest, Digest: registryDigest(st.id), State: st.state, Own: own,
 			PublicPorts: exposure(sc.svcs, ns, p.Metadata.Labels),
-			Labels:      labels,
+			Labels:      sc.labels(p, kind+"/"+wl, ct.Name), Pod: true, RuntimeIDs: appendID(nil, st.containerID),
 		})
 	}
 }
+
+// labels : ceux du projet, complétés par ceux de la charge de travail (« Genre/nom »), et les
+// labels synthétiques du connecteur.
+func (sc *podScan) labels(p *pod, wl, container string) map[string]string {
+	ns := p.Metadata.Namespace
+	kind, wlName, _ := strings.Cut(wl, "/")
+	labels := projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations)
+	for k, v := range sc.wlabels[ns+"/"+kind+"/"+wlName] {
+		if _, ok := labels[k]; !ok {
+			labels[k] = v
+		}
+	}
+	labels[WorkloadLabel] = wl
+	labels[ContainerLabel] = container
+	return labels
+}
+
+// appendID ajoute un identifiant de conteneur s'il est connu.
+func appendID(ids []string, id string) []string {
+	if id == "" {
+		return ids
+	}
+	return append(ids, id)
+}
+
+// clusterReader rend « espace/nom » d'un pod Argonis en marche dans le cluster (chart Helm :
+// il lit tous les nœuds), "" s'il n'y en a pas ou si la liste est refusée.
+func (c *Client) clusterReader(ctx context.Context) string {
+	var l podList
+	q := url.Values{"labelSelector": {"app.kubernetes.io/name=argonis"}, "limit": {"10"}}
+	if err := c.getJSON(ctx, "/api/v1/pods", q, &l); err != nil {
+		return ""
+	}
+	for _, p := range l.Items {
+		if p.Status.Phase == "Running" {
+			return p.Metadata.Namespace + "/" + p.Metadata.Name
+		}
+	}
+	return ""
+}
+
+func (c *Client) warn(w string) {
+	slog.Warn(w)
+	c.mu.Lock()
+	c.warnings = append(c.warnings, w)
+	c.mu.Unlock()
+}
+
+// Warnings rend les problèmes non bloquants du dernier tour, à joindre au rapport.
+func (c *Client) Warnings() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.warnings)
+}
+
+// NodeLocal : le client ne lit que les pods de ce nœud, qui sont aussi visibles par un
+// éventuel Docker de la même machine (k3s lancé avec --docker).
+func (c *Client) NodeLocal() bool { return c.NodeName != "" }
 
 // projectLabels garde, des labels du pod, ceux qui disent à quelle application il
 // appartient, et ajoute son espace de noms (voir collector.ProjectOf).

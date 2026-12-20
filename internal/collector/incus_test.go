@@ -172,3 +172,20 @@ func TestIncusReadsRegistriesFromInstance(t *testing.T) {
 		t.Fatal("aucune machine k3s")
 	}
 }
+
+// Un secondaire installé dans l'instance k3s rapporte déjà les pods de son nœud : le
+// principal ne les lit pas une seconde fois, sauf si ce secondaire a ARGONIS_K3S=false.
+func TestIncusLeavesPodsToInstanceSecondary(t *testing.T) {
+	ctx := context.Background()
+	kc := "clusters:\n- cluster: {certificate-authority-data: Zm9v}\nusers:\n- user: {token: abc}\n"
+	files := map[string]map[string]string{"k3s-1": {k3sKubeconfig: kc, "/etc/argonis/secondary.env": "ARGONIS_PRIMARY_URL=https://p:8485\n"}}
+	src := &IncusSource{API: fakeIncus{files: files}, Kube: func(incus.Instance, incus.Kubeconfig) (Runtime, error) { return fakeK8s{}, nil }}
+	in := incus.Instance{Name: "k3s-1", Status: "Running"}
+	if iv, _ := src.inventorier(ctx, Inventorier{}, in); iv.Runtime != nil {
+		t.Fatal("pods lus par le principal alors que le secondaire de l'instance les rapporte")
+	}
+	files["k3s-1"]["/etc/argonis/argonis.env"] = "ARGONIS_K3S=\"false\"\n"
+	if iv, _ := src.inventorier(ctx, Inventorier{}, in); iv.Runtime == nil {
+		t.Fatal("secondaire avec ARGONIS_K3S=false : le principal doit lire les pods")
+	}
+}

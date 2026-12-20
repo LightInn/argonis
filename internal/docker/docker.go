@@ -28,6 +28,12 @@ type Container struct {
 	// Digest : condensat de l'image dans son registre (« sha256:… », celui que le tag désignait
 	// au moment où elle a été téléchargée). Vide pour une image construite sur place.
 	Digest string
+	// Pod : conteneur d'un pod Kubernetes, lu par l'API du cluster.
+	Pod bool
+	// RuntimeIDs : pour un pod, les identifiants, dans le moteur du nœud, des conteneurs
+	// qu'il recouvre (une réplique chacun). Un Docker de la même machine qui les liste
+	// aussi (k3s lancé avec --docker) les cède au pod.
+	RuntimeIDs []string
 }
 
 // Client accède au démon Docker (DOCKER_HOST ou /var/run/docker.sock).

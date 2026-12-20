@@ -203,7 +203,7 @@ func TestLocalK3sServerNode(t *testing.T) {
 	}
 	args, _ := os.ReadFile(argsFile)
 	want := "ctr --address " + filepath.Join(root, "run/k3s/containerd/containerd.sock") + " --namespace k8s.io images export --platform linux/" +
-		runtime.GOARCH + " " + tar + " docker.io/library/nginx@" + digest
+		runtime.GOARCH + " -- " + tar + " docker.io/library/nginx@" + digest
 	if strings.TrimSpace(string(args)) != want {
 		t.Fatalf("ctr appelé avec\n%s\nattendu\n%s", args, want)
 	}
@@ -279,5 +279,55 @@ func TestParseKubeconfigErrors(t *testing.T) {
 	b := "clusters:\n- cluster:\n    certificate-authority: /absent.crt\n    server: https://127.0.0.1:6443\nusers:\n- user:\n    token: x\n"
 	if _, err := ParseKubeconfig([]byte(b), t.TempDir()); err == nil {
 		t.Fatal("fichier de certificat absent accepté")
+	}
+}
+
+// Sur un nœud : chaque réplique donne l'identifiant de son conteneur (pour qu'un Docker de
+// la même machine les cède), et un Argonis qui lit déjà tout le cluster depuis un pod garde
+// la main en mode auto.
+func TestNodeYieldsToClusterReader(t *testing.T) {
+	reader := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("labelSelector") == "app.kubernetes.io/name=argonis" {
+			var items []map[string]any
+			if reader {
+				items = append(items, map[string]any{"metadata": map[string]any{"name": "argonis-0", "namespace": "argonis"}, "status": map[string]any{"phase": "Running"}})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+			return
+		}
+		rep := func(nm, cid string) map[string]any {
+			return map[string]any{
+				"metadata": map[string]any{"name": nm, "namespace": "prod", "ownerReferences": []map[string]string{{"kind": "ReplicaSet", "name": "web-7d9f8c6b5d"}}},
+				"spec":     map[string]any{"containers": []map[string]string{{"name": "web", "image": "nginx:1"}}},
+				"status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{
+					{"name": "web", "imageID": "docker-pullable://nginx@sha256:aaa", "containerID": "docker://" + cid},
+				}},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{rep("web-7d9f8c6b5d-a", "c1"), rep("web-7d9f8c6b5d-b", "c2")}})
+	})
+	c := kubeTest(t, mux)
+	c.NodeName, c.YieldToCluster = "n1", true
+	ctx := context.Background()
+
+	cs, err := c.Containers(ctx)
+	if err != nil || len(cs) != 1 || !cs[0].Pod || strings.Join(cs[0].RuntimeIDs, ",") != "c1,c2" || len(c.Warnings()) != 0 {
+		t.Fatalf("répliques : %+v %v %v", cs, err, c.Warnings())
+	}
+
+	reader = true
+	cs, err = c.Containers(ctx)
+	if err != nil || len(cs) != 0 {
+		t.Fatalf("le nœud doit céder ses pods : %+v %v", cs, err)
+	}
+	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], "argonis/argonis-0") {
+		t.Fatalf("avertissement attendu : %v", w)
+	}
+
+	c.YieldToCluster = false // ARGONIS_K3S=true : rapportés quand même
+	if cs, err = c.Containers(ctx); err != nil || len(cs) != 1 || len(c.Warnings()) != 0 {
+		t.Fatalf("ARGONIS_K3S=true : %+v %v", cs, err)
 	}
 }

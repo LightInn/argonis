@@ -68,6 +68,9 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 		return r, nil
 	}
 	containers, err := iv.Runtime.Containers(ctx)
+	if w, ok := iv.Runtime.(warner); ok {
+		r.Warnings = append(r.Warnings, w.Warnings()...) // déjà au journal du moteur
+	}
 	if err != nil {
 		// Sans liste, les cibles existantes sont conservées telles quelles.
 		warnf(&r, "%v", err)

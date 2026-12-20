@@ -101,6 +101,12 @@ func (s *IncusSource) inventorier(ctx context.Context, base Inventorier, in incu
 	if err != nil {
 		return iv, "" // pas de k3s
 	}
+	if s.secondaryReadsPods(ctx, in) {
+		// Le secondaire de l'instance rapporte déjà les pods de son nœud : les lire ici aussi
+		// les compterait deux fois (sous « hôte.instance » et sous le nom du secondaire).
+		slog.Info("instance Incus : pods laissés au secondaire Argonis installé dedans", "instance", in.Name)
+		return iv, ""
+	}
 	open := s.Kube
 	if open == nil {
 		open = openK3s
@@ -163,6 +169,26 @@ func (s *IncusSource) copyDBs(ctx context.Context, in incus.Instance, root strin
 		found++
 	}
 	return found, nil
+}
+
+// secondaryReadsPods : un secondaire Argonis est installé dans l'instance (il rapporte les
+// pods de son nœud k3s), sauf s'il a ARGONIS_K3S=false.
+func (s *IncusSource) secondaryReadsPods(ctx context.Context, in incus.Instance) bool {
+	env, err := s.API.ReadFile(ctx, in, "/etc/argonis/secondary.env")
+	if err != nil {
+		return false
+	}
+	common, _ := s.API.ReadFile(ctx, in, "/etc/argonis/argonis.env") // facultatif
+	off := false
+	for _, b := range [][]byte{common, env} { // secondary.env est lu après : il l'emporte
+		for _, line := range strings.Split(string(b), "\n") {
+			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+			if ok && strings.TrimSpace(k) == "ARGONIS_K3S" {
+				off = strings.Trim(strings.TrimSpace(v), `"'`) == "false"
+			}
+		}
+	}
+	return !off
 }
 
 // kubeconfig lit celui de k3s dans l'instance (absent : pas de cluster).

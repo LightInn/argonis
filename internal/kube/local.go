@@ -93,7 +93,7 @@ func OpenLocal(root string, d Distro) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s : %w", d.Name, err)
 	}
-	cl.NodeName = NodeName(root, d)
+	cl.NodeName, cl.KubeletIdentity = NodeName(root, d), kc.Kubelet
 	if ctr := findCtr(root, d); ctr != nil {
 		cl.Local = &Ctr{Cmd: ctr, Socket: filepath.Join(root, d.Socket)}
 	}
@@ -105,6 +105,9 @@ type Kubeconfig struct {
 	Server        string
 	CA, Cert, Key []byte
 	Token         string
+	// Kubelet : identité du kubelet (nœud agent). Elle lit pods et services, mais ni les
+	// Ingress ni les charges de travail (labels Flux, Argo CD, Helm).
+	Kubelet bool
 }
 
 // localKubeconfig lit le premier kubeconfig utilisable de la distribution.
@@ -121,6 +124,7 @@ func localKubeconfig(root string, d Distro) (Kubeconfig, error) {
 			errs = append(errs, fmt.Errorf("%s : %w", p, err))
 			continue
 		}
+		kc.Kubelet = p == d.AgentKubeconfig
 		return kc, nil
 	}
 	return Kubeconfig{}, fmt.Errorf("%s : aucun kubeconfig utilisable : %w", d.Name, errors.Join(errs...))
@@ -256,7 +260,7 @@ type Ctr struct {
 func (x *Ctr) Export(ctx context.Context, ref, arch, path string) error {
 	args := append(append([]string{}, x.Cmd[1:]...),
 		"--address", x.Socket, "--namespace", "k8s.io",
-		"images", "export", "--platform", "linux/"+arch, path, ref)
+		"images", "export", "--platform", "linux/"+arch, "--", path, ref)
 	cmd := exec.CommandContext(ctx, x.Cmd[0], args...) //nolint:gosec // commande fixe de la distribution, référence tirée de l'API
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out

@@ -150,6 +150,11 @@ Ajoutés en v0.12 (additifs) :
 - `connector_test.repos[]` gagne `missing[]` : les droits qui manquent au jeton sur ce dépôt (`"Contents : Read-only"`, `"Pull requests : Read-only"`), quand il voit le dépôt sans pouvoir le lire en entier.
 - `connectors.repos` accepte aussi `organisation/nom` ou l'adresse GitHub seule : la ligne est enregistrée sous la forme `nom=https://github.com/organisation/nom.git`. `origin.own_images` est validé (motifs `registre/projet/*`, sans `https://` ni tag) et normalisé à un motif par ligne.
 
+Rapport de la semaine (additifs) :
+
+- Réglages `alerts.report` (booléen, défaut vrai), `alerts.report_day` (`select` : `lundi` … `dimanche`), `alerts.report_hour` (0 à 23, heure du serveur) et `alerts.report_webhook` (secret facultatif : une seule destination ; vide, le rapport part vers `alerts.webhooks`).
+- `POST /api/v1/settings/report` → 202 : demande l'envoi du rapport tout de suite (sans décaler l'envoi de la semaine) ; le résultat se lit dans `report{at, message, pending}` de `GET /api/v1/settings`, comme `test_alert`.
+
 `POST /api/v1/update` → 202 : installe la dernière version et redémarre le service. 409 `up_to_date` ou `update_running` sinon.
 
 `GET /api/v1/vulns/{id}` → `{id,summary,details,severity,score,cves[],published,modified,references[],findings[…]}`

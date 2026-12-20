@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/collector"
@@ -104,6 +105,9 @@ func applyConfig(c *collector.Collector, cfg config.Config, st *store.Store) err
 		return err
 	}
 	c.Notifier = n
+	if c.Report, err = reportConfig(cfg); err != nil {
+		return err
+	}
 	c.OSV = osv.NewClient(cfg.OSVURL)
 	c.Coolify = coolifyClient(cfg)
 	c.Sources = machineSources(cfg, st.Nodes)
@@ -121,6 +125,20 @@ func applyConfig(c *collector.Collector, cfg config.Config, st *store.Store) err
 	c.Interval, c.ScanEvery, c.MatchEvery = cfg.ScanInterval, cfg.ScanInterval, cfg.MatchInterval
 	c.AutoUpdate = cfg.AutoUpdate
 	return nil
+}
+
+// reportConfig : le rapport de la semaine, vers sa destination dédiée ou celles des alertes.
+func reportConfig(cfg config.Config) (collector.ReportConfig, error) {
+	day, _ := config.Weekday(cfg.ReportDay)
+	src := cfg.Webhooks
+	if cfg.ReportWebhook != "" {
+		src = cfg.ReportWebhook
+	}
+	hooks, err := notify.ParseHooks(src)
+	if err != nil {
+		return collector.ReportConfig{}, fmt.Errorf("rapport de la semaine : %w", err)
+	}
+	return collector.ReportConfig{On: cfg.Report, Day: day, Hour: cfg.ReportHour, Hooks: hooks, Link: cfg.DashboardURL}, nil
 }
 
 // intelClient renvoie le client KEV / EPSS, ou nil quand les deux sont désactivés.
@@ -266,6 +284,8 @@ func newBumper(cfg config.Config, st *store.Store) *collector.Bumper {
 func withBumper(reload func(context.Context) error, base config.Config, st *store.Store, b *collector.Bumper) func(context.Context) error {
 	return func(ctx context.Context) error {
 		err := reload(ctx)
+		// L'heure de lecture, pas celle d'Apply : un enregistrement fait entre les deux n'a pas été lu.
+		readAt := time.Now()
 		raw, e := st.Meta(ctx, settings.MetaKey)
 		if e != nil {
 			return err
@@ -278,6 +298,7 @@ func withBumper(reload func(context.Context) error, base config.Config, st *stor
 		if e != nil {
 			return fmt.Errorf("dépôts : %w", e)
 		}
+		bc.ReadAt = readAt
 		b.Apply(ctx, bc)
 		return err
 	}

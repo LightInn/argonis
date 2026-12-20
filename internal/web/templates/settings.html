@@ -29,8 +29,8 @@
   <div class="control">
   {{if eq .Kind "bool"}}<input type="hidden" name="{{.Key}}" value="false"><input id="f-{{.Key}}" type="checkbox" role="switch" name="{{.Key}}" value="true"{{if eq .Value "true"}} checked{{end}}><span class="sw-state" aria-hidden="true"></span>
   {{else if eq .Kind "select"}}<select id="f-{{.Key}}" name="{{.Key}}"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Key}}"{{end}}>{{$v := .Value}}{{range .Options}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
-  {{else if eq .Kind "secret"}}<input id="f-{{.Key}}" type="password" name="{{.Key}}" autocomplete="new-password"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Key}}"{{end}} placeholder="{{if .Set}}•••••••••••• (laisser vide pour le conserver){{else}}coller le jeton ici{{end}}">
-  <p class="secret-state {{if .Set}}is-set{{else}}is-unset{{end}}">{{if .Set}}Jeton enregistré{{else}}Aucun jeton enregistré{{end}}</p>
+  {{else if eq .Kind "secret"}}<input id="f-{{.Key}}" type="password" name="{{.Key}}" autocomplete="new-password"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Key}}"{{end}} placeholder="{{if .Set}}•••••••••••• (laisser vide pour le conserver){{else if .Example}}{{.Example}}{{else}}coller le jeton ici{{end}}">
+  <p class="secret-state {{if .Set}}is-set{{else}}is-unset{{end}}">{{if .Example}}{{if .Set}}Adresse enregistrée{{else}}Aucune adresse enregistrée{{end}}{{else if .Set}}Jeton enregistré{{else}}Aucun jeton enregistré{{end}}</p>
   {{else}}<input id="f-{{.Key}}" type="text" name="{{.Key}}" value="{{.Value}}" autocomplete="off" spellcheck="false"{{if .Error}} aria-invalid="true" aria-describedby="err-{{.Key}}"{{end}}>{{end}}
   </div>
   {{if .Error}}<p id="err-{{.Key}}" class="small err-text">{{.Error}}</p>{{end}}
@@ -117,7 +117,12 @@
   {{if .Test.Pending}}<span class="muted small">envoi en cours…</span>{{else if .Test.Message}}<span class="small {{if hasPrefix .Test.Message "ok"}}ok-text{{else}}err-text{{end}}">Dernier essai {{ago .Test.At}} : {{.Test.Message}}</span>{{end}}
 </form>
 
-<h2>Seuil et liens</h2>
+<form class="inline" hx-post="/parametres/destinations/report" hx-target="#settings-panel" hx-swap="outerHTML">
+  <button class="btn secondary">Envoyer le rapport maintenant</button>
+  {{if .Report.Pending}}<span class="muted small">envoi en cours…</span>{{else if .Report.Message}}<span class="small {{if hasPrefix .Report.Message "ok"}}ok-text{{else}}err-text{{end}}">Dernier rapport {{ago .Report.At}} : {{.Report.Message}}</span>{{end}}
+</form>
+
+<h2>Seuil, rapport et liens</h2>
 <form class="settings-form" hx-post="/parametres" hx-target="#settings-panel" hx-swap="outerHTML">
   <input type="hidden" name="group" value="alerts">
   {{range .Fields}}{{if ne .Key "alerts.webhooks"}}{{template "field" .}}{{end}}{{end}}

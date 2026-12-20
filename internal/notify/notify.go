@@ -116,6 +116,7 @@ type Item struct {
 	Fixed    string
 	Targets  []string
 	Finding  store.Finding // le constat le plus pressant
+	Gesture  string        // geste du plan d'action qui regroupe plusieurs failles (vide : une faille)
 }
 
 // Alert est le contenu d'un message.
@@ -126,6 +127,7 @@ type Alert struct {
 	More   int    // alertes en plus de celles listées
 	Link   string // adresse du dashboard, facultative
 	Test   bool
+	Report string // rapport de la semaine, déjà mis en forme (son titre dans Title)
 }
 
 // Header renvoie la première ligne : ARGONIS [9.8/10] #RCE - projet.
@@ -230,6 +232,7 @@ type webhookItem struct {
 	EPSS     float64  `json:"epss"`
 	Exposed  bool     `json:"exposed"`
 	Fixed    string   `json:"fixed"`
+	Gesture  string   `json:"gesture,omitempty"` // alerte d'un geste qui corrige plusieurs failles (id du plan d'action)
 }
 
 // webhookBody : l'alerte générique, pour un webhook quelconque.
@@ -238,6 +241,7 @@ type webhookBody struct {
 	Title  string              `json:"title"`
 	Text   string              `json:"text"`
 	Test   bool                `json:"test"`
+	Report bool                `json:"report"` // rapport de la semaine (text le contient en entier)
 	Alerts []webhookItem       `json:"alerts"`
 	Events []map[string]string `json:"events"`
 	More   int                 `json:"more"`
@@ -251,7 +255,7 @@ func genericBody(a Alert, text string) webhookBody {
 			ID: i.ID, Score: i.Score, Tag: i.Tag.Code, Project: i.Project, Summary: i.Summary,
 			Link: i.Link, Status: i.Status, Targets: i.Targets, CVEs: i.Finding.CVEs, Package: i.Finding.Package,
 			Version: i.Finding.Version, Priority: i.Priority, Level: i.Level, KEV: i.KEV, EPSS: i.EPSS,
-			Exposed: i.Exposed, Fixed: i.Fixed,
+			Exposed: i.Exposed, Fixed: i.Fixed, Gesture: i.Gesture,
 		})
 	}
 	events := make([]map[string]string, 0, len(a.Events))
@@ -260,7 +264,7 @@ func genericBody(a Alert, text string) webhookBody {
 	}
 	return webhookBody{
 		Source: "argonis", Title: a.Title, Text: text,
-		Test: a.Test, Alerts: items, Events: events, More: a.More, Link: a.Link,
+		Test: a.Test, Report: a.Report != "", Alerts: items, Events: events, More: a.More, Link: a.Link,
 	}
 }
 
@@ -270,6 +274,10 @@ type ntfyMsg struct {
 }
 
 func (a Alert) ntfy() []ntfyMsg {
+	if a.Report != "" {
+		_, body, _ := strings.Cut(a.Report, "\n")
+		return []ntfyMsg{{body: body, headers: map[string]string{"Title": a.Title, "Tags": "calendar", "Priority": "low", "Click": a.Link}}}
+	}
 	if a.Test {
 		return []ntfyMsg{{body: testBody, headers: map[string]string{"Title": a.Title, "Tags": "white_check_mark", "Priority": "default", "Click": a.Link}}}
 	}
@@ -339,6 +347,9 @@ const testBody = "Les alertes Argonis arrivent bien ici."
 //	résumé court de la faille
 //	https://dashboard/vulns/CVE-… (ouverte)
 func Text(a Alert) string {
+	if a.Report != "" {
+		return a.Report
+	}
 	if a.Test {
 		t := a.Title
 		if t == "" {
@@ -455,10 +466,18 @@ func (n *Notifier) now() time.Time {
 
 // sendTo envoie à une destination les failles qu'elle n'a pas encore reçues. Une erreur
 // d'envoi (sent) n'arrête pas les autres destinations ; une erreur de la base, si.
-func (n *Notifier) sendTo(ctx context.Context, h Hook, findings []store.Finding) (sent, err error) {
+func (n *Notifier) sendTo(ctx context.Context, h Hook, findings []store.Finding, g gestures) (sent, err error) {
 	fresh, err := n.Store.Unnotified(ctx, h.ID(), findings)
 	if err != nil || len(fresh) == 0 {
 		return nil, err
+	}
+	known, err := n.Store.GesturesNotified(ctx, h.ID())
+	if err != nil {
+		return nil, err
+	}
+	fresh, quiet := g.absorb(fresh, known)
+	if len(fresh) == 0 {
+		return nil, n.Store.MarkNotified(ctx, h.ID(), quiet) // geste déjà annoncé : rien de nouveau à faire
 	}
 	if !slices.ContainsFunc(fresh, Critical) {
 		last, ok, err := n.Store.LastNotified(ctx, h.ID())
@@ -469,7 +488,7 @@ func (n *Notifier) sendTo(ctx context.Context, h Hook, findings []store.Finding)
 			return nil, nil // retenu : il partira, avec les autres, dans le prochain message
 		}
 	}
-	items := n.Items(ctx, fresh)
+	items := n.group(ctx, fresh, g)
 	a := Alert{Items: items, Link: n.Link}
 	if len(items) > MaxListed {
 		a.Items, a.More = items[:MaxListed], len(items)-MaxListed
@@ -477,7 +496,10 @@ func (n *Notifier) sendTo(ctx context.Context, h Hook, findings []store.Finding)
 	if err := n.Sender.Send(ctx, h, a); err != nil {
 		return err, nil
 	}
-	return nil, n.Store.MarkNotified(ctx, h.ID(), fresh)
+	if err := n.Store.MarkNotified(ctx, h.ID(), append(fresh, quiet...)); err != nil {
+		return nil, err
+	}
+	return nil, n.Store.MarkGestures(ctx, h.ID(), g.announced(fresh))
 }
 
 // Run envoie, pour chaque destination, les failles pas encore signalées sur lesquelles on
@@ -491,10 +513,17 @@ func (n *Notifier) Run(ctx context.Context) error {
 		return err
 	}
 	findings = slices.DeleteFunc(findings, func(f store.Finding) bool { return !Actionable(f) })
+	g, err := n.gestures(ctx)
+	if err != nil {
+		return err
+	}
 	var errs []string
 	for _, h := range n.Hooks {
-		sent, err := n.sendTo(ctx, h, findings)
+		sent, err := n.sendTo(ctx, h, findings, g)
 		if err != nil {
+			return err
+		}
+		if err := n.Store.ForgetGestures(ctx, h.ID(), func(k string) bool { return g[k] != nil }); err != nil {
 			return err
 		}
 		if sent != nil {

@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/settings", s.auth(s.getSettings))
 	mux.HandleFunc("PATCH /api/v1/settings", s.auth(s.patchSettings))
 	mux.HandleFunc("POST /api/v1/settings/test-alert", s.auth(s.testAlert))
+	mux.HandleFunc("POST /api/v1/settings/report", s.auth(s.sendReport))
 	mux.HandleFunc("POST /api/v1/settings/test-connector", s.auth(s.testConnector))
 	mux.HandleFunc("POST /api/v1/settings/repo-catalog", s.auth(s.requestRepoCatalog))
 	mux.HandleFunc("POST /api/v1/update", s.auth(s.requestUpdate))

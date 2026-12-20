@@ -1,0 +1,128 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/LightInn/argonis/internal/intel"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// capture remplace la destination du notifieur par une qui garde le texte de chaque message.
+func capture(t *testing.T, e *noiseEnv) *[]string {
+	t.Helper()
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Text string `json:"text"`
+		}
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &b)
+		got = append(got, b.Text)
+	}))
+	t.Cleanup(srv.Close)
+	hooks, err := ParseHooks("json:" + srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.n.Hooks = hooks
+	return &got
+}
+
+// bigImage : une cible exposée dont l'image porte n paquets npm vulnérables, tous corrigés par
+// le même geste (ses dépendances npm). Les failles first… first+n-1 ; kev : la première est exploitée.
+func bigImage(e *noiseEnv, first, n int, kev bool) {
+	ctx := context.Background()
+	var pkgs []store.Pkg
+	for i := range first + n {
+		pkgs = append(pkgs, store.Pkg{Ecosystem: "npm", Name: fmt.Sprintf("p%d", i), Version: "1.0.0"})
+	}
+	e.must(e.st.ReplacePackages(ctx, "image:shop", pkgs, ""))
+	e.must(e.st.SyncTargets(ctx, "vps1", []store.Target{{ID: "vps1/container:shop", Kind: "container", Name: "shop", Source: "image:shop", CoolifyGit: "moi/shop", CoolifyFQDN: "https://shop.exemple.org"}}, ""))
+	for i := first; i < first+n; i++ {
+		id := fmt.Sprintf("GHSA-%03d", i)
+		e.must(e.st.UpsertVuln(ctx, store.Vuln{ID: id, Severity: "CRITICAL", Score: 9.8, CVEs: []string{"CVE-" + id}}))
+		e.must(e.st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: fmt.Sprintf("p%d", i), Version: "1.0.0"}, []store.PkgVuln{{VulnID: id, Fixed: "1.0.1"}}))
+	}
+	if kev {
+		e.kevs = append(e.kevs, intel.KEV{CVE: fmt.Sprintf("CVE-GHSA-%03d", first)})
+		e.must(e.st.ReplaceKEV(ctx, e.kevs))
+	}
+}
+
+// La même faille sur vingt cibles : une seule alerte, qui nomme les cibles.
+func TestOneVulnOnTwentyTargetsIsOneAlert(t *testing.T) {
+	e := newNoiseEnv(t)
+	got := capture(t, e)
+	for i := range 20 {
+		e.add(fmt.Sprintf("app%02d", i), "vite", "GHSA-v", true, true, "5.1")
+	}
+	e.must(e.n.Run(context.Background()))
+	if len(*got) != 1 {
+		t.Fatalf("%d messages", len(*got))
+	}
+	if blocks := strings.Count((*got)[0], "ARGONIS ["); blocks != 1 || !strings.Contains((*got)[0], "+18") {
+		t.Fatalf("une alerte pour la faille, avec ses vingt cibles :\n%s", (*got)[0])
+	}
+}
+
+// Un geste qui corrige cent failles : un seul message, une seule alerte, au format des alertes.
+func TestGestureFixingAHundredIsOneAlert(t *testing.T) {
+	e := newNoiseEnv(t)
+	got := capture(t, e)
+	bigImage(e, 0, 100, true)
+	e.must(e.n.Run(context.Background()))
+	if len(*got) != 1 {
+		t.Fatalf("%d messages", len(*got))
+	}
+	msg := (*got)[0]
+	lines := strings.Split(msg, "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "ARGONIS [9.8/10] #") || !strings.HasSuffix(lines[0], " - shop") ||
+		!strings.Contains(lines[1], "corrige 100 failles nouvelles, dont GHSA-000 (exploitée)") || strings.Contains(msg, "autres alertes") {
+		t.Fatalf("une alerte pour le geste :\n%s", msg)
+	}
+}
+
+// Un geste déjà annoncé n'est pas réannoncé quand une faille de plus s'y ajoute ; il l'est
+// quand elle le rend plus pressant (exploitée en vrai), et de nouveau une fois fait puis revenu.
+func TestAnnouncedGestureIsNotRepeated(t *testing.T) {
+	e := newNoiseEnv(t)
+	got := capture(t, e)
+	ctx := context.Background()
+	bigImage(e, 0, 3, false)
+	e.must(e.n.Run(ctx))
+	if len(*got) != 1 {
+		t.Fatalf("premier message : %d", len(*got))
+	}
+	e.now = e.now.Add(25 * time.Hour) // hors de la limite d'un message par jour
+	bigImage(e, 3, 1, false)
+	e.must(e.n.Run(ctx))
+	if len(*got) != 1 {
+		t.Fatalf("geste réannoncé pour une faille de plus au même niveau :\n%s", (*got)[len(*got)-1])
+	}
+	e.must(e.n.Run(ctx))
+	if len(*got) != 1 {
+		t.Fatal("la faille absorbée doit être notée : rien à la seconde analyse")
+	}
+
+	e.now = e.now.Add(25 * time.Hour)
+	bigImage(e, 4, 1, true) // exploitée en vrai : le geste devient urgent
+	e.must(e.n.Run(ctx))
+	if len(*got) != 2 || !strings.Contains((*got)[1], "GHSA-004") {
+		t.Fatalf("un geste devenu plus pressant est réannoncé : %q", *got)
+	}
+
+	// Fait (plus de paquet vulnérable), puis revenu : il est de nouveau annoncé.
+	e.must(e.st.ReplacePackages(ctx, "image:shop", nil, ""))
+	e.must(e.n.Run(ctx))
+	if known, _ := e.st.GesturesNotified(ctx, e.n.Hooks[0].ID()); len(known) != 0 {
+		t.Fatalf("un geste fait est oublié : %v", known)
+	}
+}

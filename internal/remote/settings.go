@@ -27,6 +27,7 @@ type SettingsView struct {
 	Groups    []settings.Group    `json:"groups"`
 	Fields    []settings.Current  `json:"fields"`
 	TestAlert settings.TestResult `json:"test_alert"`
+	Report    settings.TestResult `json:"report"` // rapport de la semaine demandé : en attente, ou dernier envoi
 	// ConnectorTest : le dernier test du connecteur de dépôts (ajouté en v0.7).
 	ConnectorTest store.ConnectorTest `json:"connector_test"`
 	// PRSync : date et erreur éventuelle de la dernière lecture des PR de Renovate (ajouté en v0.7).
@@ -41,7 +42,7 @@ func (s *Server) settingsView(ctx context.Context) (SettingsView, error) {
 	if err != nil {
 		return SettingsView{}, err
 	}
-	v := SettingsView{Groups: settings.Groups, Fields: cur, TestAlert: settings.LastTest(ctx, s.Store), ConnectorTest: settings.LastConnectorTest(ctx, s.Store), PRSync: settings.LastPRSync(ctx, s.Store)}
+	v := SettingsView{Groups: settings.Groups, Fields: cur, TestAlert: settings.LastTest(ctx, s.Store), Report: settings.LastReport(ctx, s.Store), ConnectorTest: settings.LastConnectorTest(ctx, s.Store), PRSync: settings.LastPRSync(ctx, s.Store)}
 	v.RepoCatalog = s.Store.RepoCatalog(ctx)
 	v.Update = s.updateInfo(ctx)
 	return v, nil
@@ -96,6 +97,14 @@ func (s *Server) patchSettings(ctx context.Context, w http.ResponseWriter, r *ht
 
 func (s *Server) testAlert(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
 	if err := settings.RequestTest(ctx, s.Store); err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]bool{"requested": true})
+}
+
+func (s *Server) sendReport(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
+	if err := settings.RequestReport(ctx, s.Store); err != nil {
 		s.internal(w, err)
 		return
 	}

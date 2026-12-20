@@ -500,6 +500,10 @@ func b2i(b bool) int {
 	return 0
 }
 
+// Unverified : la machine ne peut pas être dite saine (jamais contrôlée, passage raté,
+// incomplet, contrôle impossible ou trop ancien). L'inverse de Verified.
+func (n IntrusionNode) Unverified(now time.Time) bool { return !n.Verified(now) }
+
 // IntrusionNodes liste les machines contrôlées (ou en cours de référencement), par nom.
 func (s *Store) IntrusionNodes(ctx context.Context) ([]IntrusionNode, error) {
 	var names []string

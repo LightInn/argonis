@@ -89,6 +89,9 @@ type BumperConfig struct {
 	// requests en écriture) ne sert qu'à cela ; sans l'interrupteur, rien n'est jamais écrit.
 	WriteToken string
 	OpenPR     bool
+	// ReadAt : quand les réglages de cette configuration ont été lus (zéro : à l'appel d'Apply).
+	// Une demande du dashboard attend une configuration lue après les réglages qu'elle suppose.
+	ReadAt time.Time
 }
 
 // Bumper surveille les nouvelles versions des composants déployés et les PR de Renovate.
@@ -116,7 +119,10 @@ func (b *Bumper) Apply(ctx context.Context, c BumperConfig) {
 	b.mu.Lock()
 	oldToken := b.cfg.Token
 	b.cfg = c
-	b.appliedAt = time.Now()
+	b.appliedAt = c.ReadAt
+	if b.appliedAt.IsZero() {
+		b.appliedAt = time.Now()
+	}
 	at := b.appliedAt
 	b.mu.Unlock()
 	if b.Store == nil {

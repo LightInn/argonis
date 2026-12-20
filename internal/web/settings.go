@@ -48,6 +48,7 @@ type settingsData struct {
 	Message  string // enregistrement réussi
 	Error    string
 	Test     settings.TestResult
+	Report   settings.TestResult // rapport de la semaine demandé
 	ConnTest store.ConnectorTest
 	PRSync   settings.PRSync
 	Impacts  []impact.Tag
@@ -101,6 +102,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 	switch sec.ID {
 	case settings.GroupAlerts:
 		d.Test = settings.LastTest(ctx, s.Store)
+		d.Report = settings.LastReport(ctx, s.Store)
 	case settings.GroupConnectors:
 		d.ConnTest = settings.LastConnectorTest(ctx, s.Store)
 		d.PRSync = settings.LastPRSync(ctx, s.Store)
@@ -556,6 +558,8 @@ func (s *Server) webhookAction(w http.ResponseWriter, r *http.Request) {
 		s.settingsPanel(w, r, settings.GroupAlerts, "Destination retirée.", nil)
 	case "test":
 		s.testAlert(w, r)
+	case "report":
+		s.sendReport(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -577,6 +581,18 @@ func (s *Server) testAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.settingsPanel(w, r, settings.GroupAlerts, "Message d'essai demandé : le collecteur l'envoie sous 10 secondes.", nil)
+}
+
+// sendReport demande au collecteur d'envoyer le rapport de la semaine tout de suite.
+func (s *Server) sendReport(w http.ResponseWriter, r *http.Request) {
+	if !guard(w, r) {
+		return
+	}
+	if err := settings.RequestReport(r.Context(), s.Store); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.settingsPanel(w, r, settings.GroupAlerts, "Rapport demandé : le collecteur l'envoie sous 10 secondes.", nil)
 }
 
 // connectorTest demande au collecteur de tester les dépôts connectés.

@@ -105,6 +105,14 @@ func TestSettingsAPI(t *testing.T) {
 	if req, _ := e.st.Meta(context.Background(), store.MetaNotifyTest); req == "" {
 		t.Error("test non demandé")
 	}
+
+	// Rapport de la semaine envoyé tout de suite : la demande est visible dans les réglages.
+	if code, _ := e.call("POST", "/api/v1/settings/report", tok, nil); code != 202 {
+		t.Errorf("rapport : %d", code)
+	}
+	if _, out := e.call("GET", "/api/v1/settings", tok, nil); out["report"].(map[string]any)["pending"] != true {
+		t.Errorf("rapport non demandé : %v", out["report"])
+	}
 }
 
 func TestUpdateAPI(t *testing.T) {

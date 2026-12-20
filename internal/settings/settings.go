@@ -154,6 +154,16 @@ var Fields = []Field{
 		Help: "Heure creuse (0 à 23, heure du serveur) où le contrôle démarre. S'il manque cette heure, il se rattrape dès que possible.",
 	},
 	{
+		Key: keyReport, Group: GroupAlerts, Label: "Rapport de la semaine", Kind: Bool,
+		Help: "Un message par semaine, même quand tout va bien : ce qui a été corrigé, ce qui reste à faire.",
+	},
+	{Key: keyReportDay, Group: GroupAlerts, Label: "Rapport : jour", Kind: Select, Options: config.Weekdays},
+	{Key: keyReportHour, Group: GroupAlerts, Label: "Rapport : heure", Kind: Text, Help: "0 à 23, heure du serveur.", Example: "9"},
+	{
+		Key: keyReportHook, Group: GroupAlerts, Label: "Rapport : destination dédiée", Kind: Secret, Secret: true,
+		Help: "Facultative. Vide : les destinations des alertes.", Example: "https://ntfy.sh/mon-sujet",
+	},
+	{
 		Key: "intrusion.alert_min", Group: GroupAlerts, Label: "Contrôle d'intrusion : seuil d'alerte", Kind: Select, Options: []string{"critique", "haute", "moyenne"},
 		Help: "Gravité minimale pour envoyer une alerte. Seules les règles absolues (toujours anormales : second compte root, LD_PRELOAD…) alertent, une fois par machine ; un écart à la référence reste visible dans l'onglet Intrusions, sans message.",
 	},
@@ -536,6 +546,10 @@ func OpenPRStatus(cur []Current) (enabled bool, why string) {
 // Littéraux du paquet, nommés une fois.
 const (
 	keyWebhooks       = "alerts.webhooks"               // destinations des alertes
+	keyReport         = "alerts.report"                 // rapport de la semaine
+	keyReportDay      = "alerts.report_day"             // jour du rapport
+	keyReportHour     = "alerts.report_hour"            // heure du rapport
+	keyReportHook     = "alerts.report_webhook"         // destination dédiée du rapport
 	keyCoolifyURL     = "connectors.coolify_url"        // adresse de Coolify
 	keyCoolifyToken   = "connectors.coolify_token"      // jeton d'API de Coolify
 	keyProxmoxToken   = "connectors.proxmox_token"      //nolint:gosec // nom du réglage qui porte le jeton Proxmox, pas un secret

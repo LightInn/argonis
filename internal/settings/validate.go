@@ -19,6 +19,8 @@ var keyValidators = map[string]func(string) (string, error){
 	keyPRInterval:     durationOrOff(5*time.Minute, "durée illisible (exemples : 1h, 30m) ou off", "au moins 5 minutes"),
 	keyIntrusionEvery: durationOrOff(time.Hour, "durée illisible (exemples : 24h, 12h) ou off", "au moins 1 heure"),
 	keyIntrusionHour:  validateHour,
+	keyReportHour:     validateHour,
+	keyReportHook:     validateWebhook,
 	keyWebhooks:       validateWebhooks,
 	keyRepos:          validateRepoLines,
 	keyRepoMap:        validateRepoMap,
@@ -111,6 +113,18 @@ func validateWebhooks(v string) (string, error) {
 		lines[i] = h.Kind + ":" + h.URL
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+// validateWebhook : une seule destination, ou rien.
+func validateWebhook(v string) (string, error) {
+	if v == "" {
+		return "", nil
+	}
+	out, err := validateWebhooks(v)
+	if err == nil && strings.Contains(out, "\n") {
+		return "", errors.New("une seule destination")
+	}
+	return out, err
 }
 
 // validateRepoMap : une règle par ligne, dépôt:préfixe=motif ; les commentaires sont retirés.

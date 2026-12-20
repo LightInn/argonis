@@ -99,7 +99,12 @@ type Action struct {
 	Declared      []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
 	Deploy        *report.Deploy // déploiement de la première cible (partagé : ne pas modifier)
 	Service       *ActionService // geste d'un service de l'hôte (voir services_actions.go)
+
+	fixed map[string]bool // toutes les failles corrigées (Vulns n'en garde que trente)
 }
+
+// Corrects dit si le geste corrige cette faille (partagé : ne pas modifier).
+func (a *Action) Corrects(vuln string) bool { return a.fixed[vuln] }
 
 // État de la vérification des versions d'une action d'image ou de chart (Action.VersionCheck).
 const (
@@ -501,6 +506,7 @@ func (x *actAcc) finish(scopeVulns map[string]map[string]bool) Action {
 		}
 	}
 	a.Before, a.Fixes = len(before), len(x.vulns)
+	a.fixed = x.vulns
 	a.After = max(a.Before-a.Fixes, 0)
 	for v := range x.vulns {
 		a.Vulns = append(a.Vulns, v)

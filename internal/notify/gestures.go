@@ -1,0 +1,148 @@
+package notify
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/LightInn/argonis/internal/impact"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// Une faille n'est pas une tâche : la même mise à jour d'image en corrige cent. Les alertes
+// se rangent donc sous le geste du plan d'action qui les corrige (store.Actions) : un geste
+// qui corrige plusieurs failles nouvelles fait une seule alerte, et un geste déjà annoncé
+// n'est pas réannoncé quand une faille de plus s'y ajoute, sauf si elle le rend plus pressant.
+
+// gestures : les gestes du plan, par identifiant.
+type gestures map[string]*store.Action
+
+func (n *Notifier) gestures(ctx context.Context) (gestures, error) {
+	plan, err := n.Store.Actions(ctx, "", "")
+	if err != nil {
+		return nil, err
+	}
+	out := make(gestures, len(plan.Actions))
+	for i := range plan.Actions {
+		out[plan.Actions[i].ID] = &plan.Actions[i]
+	}
+	return out, nil
+}
+
+// of : le geste qui corrige ce constat, s'il est dans le plan.
+func (g gestures) of(f *store.Finding) (string, bool) {
+	k := store.GestureKey(f)
+	a, ok := g[k]
+	return k, ok && a.Corrects(f.VulnID)
+}
+
+// absorb sépare les constats à annoncer de ceux dont le geste a déjà été annoncé à ce
+// niveau : ces derniers sont notés sans message, le geste reste dans le plan et le rapport.
+func (g gestures) absorb(fresh []store.Finding, known map[string]int) (send, quiet []store.Finding) {
+	for _, f := range fresh {
+		if k, ok := g.of(&f); ok && known[k] >= store.LevelRank(f.Level()) {
+			quiet = append(quiet, f)
+			continue
+		}
+		send = append(send, f)
+	}
+	return send, quiet
+}
+
+// announced : les gestes que ces constats annoncent, avec leur niveau.
+func (g gestures) announced(sent []store.Finding) map[string]int {
+	out := map[string]int{}
+	for _, f := range sent {
+		if k, ok := g.of(&f); ok {
+			out[k] = max(out[k], store.LevelRank(f.Level()))
+		}
+	}
+	return out
+}
+
+// group range les constats : un geste qui corrige plusieurs failles nouvelles fait une seule
+// alerte ; les autres restent une alerte par faille (avec toutes ses cibles). Les alertes
+// les plus pressantes d'abord.
+func (n *Notifier) group(ctx context.Context, fresh []store.Finding, g gestures) []Item {
+	by := map[string][]store.Finding{}
+	vulns := map[string]map[string]bool{}
+	for _, f := range fresh {
+		if k, ok := g.of(&f); ok {
+			by[k] = append(by[k], f)
+			if vulns[k] == nil {
+				vulns[k] = map[string]bool{}
+			}
+			vulns[k][f.VulnID] = true
+		}
+	}
+	var single []store.Finding
+	for _, f := range fresh {
+		k, ok := g.of(&f)
+		if !ok || len(vulns[k]) < 2 {
+			single = append(single, f)
+		}
+	}
+	keys := make([]string, 0, len(by))
+	for k := range by {
+		if len(vulns[k]) >= 2 {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	out := make([]Item, 0, len(keys)+len(single))
+	for _, k := range keys {
+		out = append(out, n.gestureItem(ctx, g[k], by[k], len(vulns[k])))
+	}
+	out = append(out, n.Items(ctx, single)...)
+	slices.SortStableFunc(out, func(a, b Item) int {
+		return cmp.Or(boolCmp(Critical(b.Finding), Critical(a.Finding)), cmp.Compare(b.Priority, a.Priority))
+	})
+	return out
+}
+
+func boolCmp(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
+}
+
+// gestureItem : une alerte pour un geste. Son score, son impact et son statut sont ceux de la
+// faille la plus pressante ; le résumé dit le geste et ce qu'il corrige.
+//
+//	ARGONIS [9.8/10] #RCE - blog, api +3
+//	Mettre à jour l'image nginx : corrige 12 failles nouvelles, dont CVE-2026-1234 (exploitée).
+//	https://argonis.exemple.fr/correctifs (patchée)
+func (n *Notifier) gestureItem(ctx context.Context, a *store.Action, fs []store.Finding, count int) Item {
+	top := fs[0]
+	for _, f := range fs[1:] {
+		if boolCmp(Critical(f), Critical(top)) > 0 || (Critical(f) == Critical(top) && f.Priority > top.Priority) {
+			top = f
+		}
+	}
+	it := n.Items(ctx, []store.Finding{top})[0]
+	it.Gesture = a.ID
+	for _, f := range fs {
+		it.Score = max(it.Score, f.Score)
+		it.KEV, it.Exposed = it.KEV || f.KEV, it.Exposed || f.Exposed
+		if name := DisplayName(f); !slices.Contains(it.Targets, name) {
+			it.Targets = append(it.Targets, name)
+		}
+	}
+	it.Project = projects(it.Targets)
+	why := ""
+	if top.KEV {
+		why = " (exploitée)"
+	}
+	it.Summary = fmt.Sprintf("%s : corrige %d failles nouvelles, dont %s%s.", strings.TrimSuffix(a.Title, "."), count, top.VulnID, why)
+	if n.Link != "" {
+		it.Link = strings.TrimRight(n.Link, "/") + "/correctifs"
+	}
+	it.Status = impact.Status(top.CVEs, top.Fixed)
+	return it
+}

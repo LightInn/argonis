@@ -35,6 +35,11 @@ type Config struct {
 	Webhooks      string        // ARGONIS_WEBHOOKS : destinations des alertes
 	NotifyMin     string        // ARGONIS_NOTIFY_MIN : urgent (défaut), haute, moyenne
 	DashboardURL  string        // ARGONIS_DASHBOARD_URL : lien mis dans les alertes
+	// Rapport de la semaine : un message par semaine, même quand tout va bien.
+	Report        bool          // ARGONIS_REPORT : activé (défaut : oui)
+	ReportDay     string        // ARGONIS_REPORT_DAY : jour d'envoi (lundi… dimanche, défaut lundi)
+	ReportHour    int           // ARGONIS_REPORT_HOUR : heure d'envoi (0 à 23, heure du serveur, défaut 9)
+	ReportWebhook string        // ARGONIS_REPORT_WEBHOOK : destination dédiée (vide : celles des alertes)
 	Incus         bool          // ARGONIS_INCUS : inventorie les VM et conteneurs Incus (auto : socket détecté)
 	IncusSocket   string        // ARGONIS_INCUS_SOCKET
 	IncusProject  string        // ARGONIS_INCUS_PROJECT (défaut : tous les projets Incus)
@@ -195,8 +200,39 @@ func parseAlerts(c *Config) error {
 	if c.AutoUpdate, err = envBool("ARGONIS_AUTO_UPDATE", false); err != nil {
 		return err
 	}
-	c.Sober, err = envBool("ARGONIS_SOBER", false)
-	return err
+	if c.Sober, err = envBool("ARGONIS_SOBER", false); err != nil {
+		return err
+	}
+	return parseReport(c)
+}
+
+// Weekdays : les jours de la semaine dans l'ordre d'un calendrier français.
+var Weekdays = []string{"lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"}
+
+// Weekday traduit un jour (« lundi ») pour le paquet time.
+func Weekday(name string) (time.Weekday, bool) {
+	for i, d := range Weekdays {
+		if d == name {
+			return time.Weekday((i + 1) % 7), true
+		}
+	}
+	return time.Monday, false
+}
+
+func parseReport(c *Config) error {
+	var err error
+	if c.Report, err = envBool("ARGONIS_REPORT", true); err != nil {
+		return err
+	}
+	c.ReportDay = env("ARGONIS_REPORT_DAY", "lundi")
+	if _, ok := Weekday(c.ReportDay); !ok {
+		return fmt.Errorf("ARGONIS_REPORT_DAY: %q (lundi… dimanche)", c.ReportDay)
+	}
+	if c.ReportHour, err = strconv.Atoi(env("ARGONIS_REPORT_HOUR", "9")); err != nil || c.ReportHour < 0 || c.ReportHour > 23 {
+		return errors.New("ARGONIS_REPORT_HOUR: heure entre 0 et 23")
+	}
+	c.ReportWebhook = os.Getenv("ARGONIS_REPORT_WEBHOOK")
+	return nil
 }
 
 func parseIntervals(c *Config) error {

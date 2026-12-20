@@ -82,6 +82,10 @@ type Collector struct {
 	eolRetry          time.Time                              // fins de support : pas de nouvel essai avant (après un échec)
 	distroRetry       time.Time                              // suivi de Debian : idem
 
+	// Report : le rapport de la semaine (voir report.go).
+	Report      ReportConfig
+	reportTried time.Time // dernière tentative d'envoi à son heure
+
 	// Mise à jour (facultatif) : vérification de la dernière version, et lancement
 	// de `argonis update` hors du service quand le dashboard le demande.
 	UpdateCheck func(ctx context.Context) (string, error)
@@ -858,6 +862,7 @@ func (c *Collector) intervals(ctx context.Context, scanEvery, matchEvery time.Du
 func (c *Collector) chores(ctx context.Context, lastCheck *time.Time) {
 	c.updateTick(ctx, lastCheck)
 	c.testAlertTick(ctx)
+	c.reportTick(ctx, time.Now())
 	c.startIntrusion(ctx)
 	if c.Notifier != nil {
 		if err := c.Notifier.Machines(ctx, time.Now()); err != nil {

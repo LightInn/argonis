@@ -136,11 +136,26 @@ type TestResult struct {
 
 // LastTest lit l'état du test d'alerte : en attente, ou résultat du dernier envoi.
 func LastTest(ctx context.Context, st *store.Store) TestResult {
+	return lastSend(ctx, st, store.MetaNotifyTest, store.MetaNotifyTestRes)
+}
+
+// LastReport lit l'état du rapport de la semaine demandé : en attente, ou dernier envoi.
+func LastReport(ctx context.Context, st *store.Store) TestResult {
+	return lastSend(ctx, st, store.MetaReportRequest, store.MetaReportResult)
+}
+
+// RequestReport demande au collecteur d'envoyer le rapport de la semaine tout de suite.
+func RequestReport(ctx context.Context, st *store.Store) error {
+	return st.SetMeta(ctx, store.MetaReportRequest, time.Now().UTC().Format(time.RFC3339))
+}
+
+// lastSend : une demande d'envoi (clé req) et son résultat « date|message » (clé res).
+func lastSend(ctx context.Context, st *store.Store, req, res string) TestResult {
 	var r TestResult
-	if req, _ := st.Meta(ctx, store.MetaNotifyTest); req != "" {
+	if v, _ := st.Meta(ctx, req); v != "" {
 		r.Pending = true
 	}
-	if raw, _ := st.Meta(ctx, store.MetaNotifyTestRes); raw != "" {
+	if raw, _ := st.Meta(ctx, res); raw != "" {
 		at, msg, _ := strings.Cut(raw, "|")
 		r.At, _ = time.Parse(time.RFC3339, at)
 		r.Message = msg

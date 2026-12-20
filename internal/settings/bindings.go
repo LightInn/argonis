@@ -24,6 +24,10 @@ var bindings = map[string]binding{
 	"alerts.min":              text(func(c *config.Config) *string { return &c.NotifyMin }),
 	"alerts.patch":            flag(func(c *config.Config) *bool { return &c.NotifyPatch }),
 	"alerts.dashboard_url":    text(func(c *config.Config) *string { return &c.DashboardURL }),
+	keyReport:                 flag(func(c *config.Config) *bool { return &c.Report }),
+	keyReportDay:              text(func(c *config.Config) *string { return &c.ReportDay }),
+	keyReportHour:             hour(func(c *config.Config) *int { return &c.ReportHour }),
+	keyReportHook:             text(func(c *config.Config) *string { return &c.ReportWebhook }),
 	keyCoolifyURL:             text(func(c *config.Config) *string { return &c.CoolifyURL }),
 	keyCoolifyToken:           text(func(c *config.Config) *string { return &c.CoolifyToken }),
 	keyProxmoxToken:           text(func(c *config.Config) *string { return &c.ProxmoxToken }),
@@ -44,7 +48,7 @@ var bindings = map[string]binding{
 	keyRepoMap:                lines(func(c *config.Config) *string { return &c.RepoMap }),
 	keyPRInterval:             every(keyPRInterval, func(c *config.Config) *time.Duration { return &c.PRInterval }, 5*time.Minute, true),
 	keyIntrusionEvery:         every(keyIntrusionEvery, func(c *config.Config) *time.Duration { return &c.IntrusionEvery }, time.Hour, true),
-	keyIntrusionHour:          intrusionHour(),
+	keyIntrusionHour:          hour(func(c *config.Config) *int { return &c.IntrusionHour }),
 	"intrusion.alert_min":     text(func(c *config.Config) *string { return &c.IntrusionAlertMin }),
 	keyScanInterval:           every(keyScanInterval, func(c *config.Config) *time.Duration { return &c.ScanInterval }, time.Minute, false),
 	keyMatchInterval:          every(keyMatchInterval, func(c *config.Config) *time.Duration { return &c.MatchInterval }, time.Minute, false),
@@ -184,16 +188,16 @@ func ownImages() binding {
 	}
 }
 
-// intrusionHour : l'heure du contrôle d'intrusion, de 0 à 23.
-func intrusionHour() binding {
+// hour : une heure de 0 à 23.
+func hour(p func(*config.Config) *int) binding {
 	return binding{
-		get: func(c *config.Config) string { return strconv.Itoa(c.IntrusionHour) },
+		get: func(c *config.Config) string { return strconv.Itoa(*p(c)) },
 		set: func(c *config.Config, _ config.Config, s string) error {
 			h, err := strconv.Atoi(s)
 			if err != nil || h < 0 || h > 23 {
-				return errors.New("intrusion.hour : heure invalide")
+				return errors.New("heure invalide (0 à 23)")
 			}
-			c.IntrusionHour = h
+			*p(c) = h
 			return nil
 		},
 	}

@@ -161,3 +161,20 @@ func TestRequestWaitsOnlyForUnreadSettings(t *testing.T) {
 		t.Fatal("une demande ne doit jamais rester bloquée")
 	}
 }
+
+// Un enregistrement fait entre la lecture des réglages et Apply n'a pas été lu : la demande attend.
+func TestApplyIsDatedWhenSettingsWereRead(t *testing.T) {
+	b, st := prBumper(t, (&fakeGH{}).start(t), BumpRepo{Name: "ok", URL: "https://github.com/o/ok.git"})
+	ctx := context.Background()
+	read := time.Now()
+	saved := read.Add(time.Millisecond) // enregistré juste après la lecture
+	_ = st.SetMeta(ctx, store.MetaSettingsAt, saved.UTC().Format(time.RFC3339Nano))
+	cfg := b.snapshot()
+	cfg.ReadAt = read
+	b.Apply(ctx, cfg) // Apply tourne après l'enregistrement
+	_ = st.SetMeta(ctx, store.MetaConnTest, saved.Add(time.Millisecond).UTC().Format(time.RFC3339Nano))
+	b.testTick(ctx)
+	if req, _ := st.Meta(ctx, store.MetaConnTest); req == "" {
+		t.Fatal("la configuration a été lue avant l'enregistrement : la demande doit attendre")
+	}
+}

@@ -2,10 +2,12 @@ package web
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
@@ -236,5 +238,36 @@ func TestEmptyVersionsPagePointsToSettings(t *testing.T) {
 	_, b, _ := get(t, srv.Handler(), "GET", "/bumps", nil)
 	if strings.Contains(b, "ARGONIS_BUMP_REPOS") || (strings.Contains(b, "Aucune mise à jour disponible") && !strings.Contains(b, `href="/parametres?tab=connectors"`)) {
 		t.Error("la page Versions doit renvoyer aux réglages, pas à collector.env")
+	}
+}
+
+func TestReportCanBeSentNow(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, b, _ := get(t, h, "GET", "/parametres?tab=alerts", nil)
+	for _, want := range []string{"Envoyer le rapport maintenant", `name="alerts.report"`, `<option value="lundi"`, `placeholder="https://ntfy.sh/mon-sujet"`, "Aucune adresse enregistrée"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("manque %q", want)
+		}
+	}
+	if w := post(t, h, "/parametres/destinations/report", url.Values{}, false); w.Code != http.StatusForbidden {
+		t.Errorf("sans htmx : %d", w.Code)
+	}
+	w := post(t, h, "/parametres/destinations/report", url.Values{}, true)
+	if !strings.Contains(w.Body.String(), "Rapport demandé") || !strings.Contains(w.Body.String(), "envoi en cours…") {
+		t.Errorf("%s", w.Body.String())
+	}
+	if req, _ := st.Meta(context.Background(), store.MetaReportRequest); req == "" {
+		t.Error("rapport non demandé")
+	}
+	_ = st.SetMeta(context.Background(), store.MetaReportRequest, "")
+	_ = st.SetMeta(context.Background(), store.MetaReportResult, time.Now().UTC().Format(time.RFC3339)+"|échec : aucune destination")
+	_, b, _ = get(t, h, "GET", "/parametres?tab=alerts", nil)
+	if !strings.Contains(b, "Dernier rapport") || !strings.Contains(b, "échec : aucune destination") {
+		t.Error("le résultat du dernier envoi doit être affiché")
 	}
 }

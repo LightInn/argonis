@@ -242,6 +242,9 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_AUTO_UPDATE` | `false` | installer seul les nouvelles versions officielles |
 | `ARGONIS_SOBER` | `false` | mode sobre pour tous : ni paysage, ni animation, ni graphique décoratif |
 | `ARGONIS_DASHBOARD_URL` | vide | lien ajouté aux alertes |
+| `ARGONIS_REPORT` | `true` | rapport de la semaine, même quand tout va bien |
+| `ARGONIS_REPORT_DAY` / `ARGONIS_REPORT_HOUR` | `lundi` / `9` | jour et heure (du serveur) du rapport |
+| `ARGONIS_REPORT_WEBHOOK` | vide | destination dédiée au rapport (vide : celles des alertes) |
 | `ARGONIS_KEV_URL` | miroir GitHub de la CISA | catalogue KEV ; `off` pour désactiver |
 | `ARGONIS_EPSS_URL` | `https://api.first.org/data/v1/epss` | scores EPSS ; `off` pour désactiver |
 | `ARGONIS_NVD_URL` | API CVE 2.0 du NIST | scores CVSS des avis qui n'en ont pas ; `off` pour désactiver |
@@ -360,7 +363,7 @@ Niveaux : **urgent** à partir de 70, **haute** à 50, **moyenne** à 30, **bass
 
 Le catalogue KEV (lu sur le [miroir GitHub officiel de la CISA](https://github.com/cisagov/kev-data)) et les scores EPSS des CVE présentes sont actualisés une fois par jour par le collecteur. Une source injoignable est signalée dans le dashboard sans bloquer l'analyse.
 
-**Alertes** : l'assistant (`sudo argonis setup`) demande où les envoyer et envoie un message de test. Elles se règlent ensuite depuis le dashboard (onglet **Paramètres → Alertes**) ou l'application desktop, sans redémarrer ; `ARGONIS_WEBHOOKS` dans `/etc/argonis/collector.env` reste possible et les destinations ajoutées dans le dashboard s'y additionnent. `sudo argonis notify test` envoie un message d'essai. Après chaque analyse, chaque destination reçoit **un message par faille nouvelle** au-dessus du seuil **sur laquelle vous pouvez agir** (10 au plus, puis « et N autres ») : une version corrigée est publiée, ou la faille est exploitée en vrai sur une cible exposée (réduire l'exposition en attendant). Une faille sans correctif n'alerte pas tant qu'il n'y a rien à faire ; elle est signalée le jour où le correctif sort.
+**Alertes** : l'assistant (`sudo argonis setup`) demande où les envoyer et envoie un message de test. Elles se règlent ensuite depuis le dashboard (onglet **Paramètres → Alertes**) ou l'application desktop, sans redémarrer ; `ARGONIS_WEBHOOKS` dans `/etc/argonis/collector.env` reste possible et les destinations ajoutées dans le dashboard s'y additionnent. `sudo argonis notify test` envoie un message d'essai. Après chaque analyse, chaque destination reçoit **un message** qui liste les failles nouvelles au-dessus du seuil **sur lesquelles vous pouvez agir**, une alerte par faille ou par geste qui en corrige plusieurs (10 au plus, puis « et N autres ») : une version corrigée est publiée, ou la faille est exploitée en vrai sur une cible exposée (réduire l'exposition en attendant). Une faille sans correctif n'alerte pas tant qu'il n'y a rien à faire ; elle est signalée le jour où le correctif sort.
 
 ```
 ARGONIS [9.8/10] #RCE - perso / blog
@@ -378,9 +381,25 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)
 
 Une faille n'est signalée qu'une fois par destination, **même si elle apparaît sur une autre cible** (nouvel environnement, pod de plus), sauf si sa priorité monte d'un niveau (par exemple quand elle entre dans le catalogue KEV). Une destination en panne est réessayée à l'analyse suivante. Le bruit (voir *Pertinence*) n'alerte pas.
 
+**Une alerte par geste.** Les failles se rangent sous le geste du plan d'action qui les corrige : une mise à jour d'image qui corrige cent failles nouvelles fait **une** alerte (« Mettre à jour l'image nginx : corrige 100 failles nouvelles, dont CVE-… (exploitée) », lien vers la page Correctifs), au même format, avec le score et l'impact de la plus grave. Un geste déjà annoncé n'est pas réannoncé quand une faille de plus s'y ajoute : seulement s'il devient plus pressant (une faille exploitée, un niveau de plus), ou s'il revient après avoir été fait. Les clients JSON reçoivent `gesture` (l'identifiant du geste) sur ces alertes.
+
+**Rapport de la semaine.** Une fois par semaine (le lundi à 9 h par défaut, réglable dans **Paramètres → Alertes**), chaque destination reçoit un message qui tient en un écran, même quand tout va bien : la preuve qu'Argonis veille. Il ne calcule rien de plus que le dashboard : il lit le plan d'action, l'historique, les machines et les contrôles d'intrusion.
+
+```
+ARGONIS · semaine du 15 déc. au 21 déc.
+Cette semaine : 12 failles corrigées, 1 faille apparue.
+À faire : 4 gestes, dont 1 urgent (et 2 d'entretien).
+- Mettre à jour l'image nginx (blog)
+Attend l'éditeur : 40 failles sans correctif publié (dont 1 exploitée).
+Machines silencieuses : vps2.
+https://argonis.exemple.fr/correctifs
+```
+
+Les gestes urgents sont nommés (cinq au plus), les autres comptés ; s'y ajoutent les machines silencieuses, celles dont le contrôle d'intrusion ne prouve rien (« non vérifiée ») et les signaux d'intrusion à examiner. Quand il n'y a rien à faire et que tout est vérifié, il le dit en deuxième ligne : « Rien à faire ». Il peut partir vers une destination dédiée, et le bouton **Envoyer le rapport maintenant** l'envoie tout de suite (sans décaler celui de la semaine). Son format est le sien (jamais `ARGONIS [score/10]`) : un filtre sur les alertes ne le prend pas pour une faille.
+
 ### Paramètres modifiables depuis le dashboard et l'application
 
-L'onglet **Paramètres** regroupe : **Alertes** (destinations, seuil, adresse des liens, message d'essai), **Connecteurs** (Coolify, OSV, KEV, EPSS et leur état), **Analyses** (fréquences), **Cluster** (machines, appareils, ajout d'une machine), **Accès** (passkeys, déconnexion), **Mises à jour** (installation automatique, journal des changements) et **Interface** (mode sobre). Les variables d'environnement donnent les valeurs par défaut ; un réglage enregistré dans la base les remplace et chaque champ dit d'où vient sa valeur. Le collecteur relit les réglages toutes les 10 secondes : aucun redémarrage. Les secrets (adresses d'alerte, jeton Coolify) ne sont jamais réaffichés, ni dans le dashboard ni dans l'API ; un champ secret laissé vide reste inchangé, et « valeur du serveur » revient à l'environnement. Le mot de passe du dashboard et son secours, l'écoute réseau, le socket Docker et les certificats restent réservés à l'environnement. Avec `ARGONIS_AUTO_UPDATE=true` (ou le réglage correspondant), le collecteur installe de lui-même la dernière release officielle, une seule tentative par version. Le **mode sobre** (`ARGONIS_SOBER`, réglage « Interface → Mode sobre », ou pour un seul navigateur ⌘K « Mode sobre ») retire le paysage, les animations, l'effet de verre et les graphiques décoratifs : chaque graphique utile est remplacé par sa phrase, les chiffres et tableaux restent, la navigation devient une barre plate en haut de page.
+L'onglet **Paramètres** regroupe : **Alertes** (destinations, seuil, adresse des liens, message d'essai, rapport de la semaine), **Connecteurs** (Coolify, OSV, KEV, EPSS et leur état), **Analyses** (fréquences), **Cluster** (machines, appareils, ajout d'une machine), **Accès** (passkeys, déconnexion), **Mises à jour** (installation automatique, journal des changements) et **Interface** (mode sobre). Les variables d'environnement donnent les valeurs par défaut ; un réglage enregistré dans la base les remplace et chaque champ dit d'où vient sa valeur. Le collecteur relit les réglages toutes les 10 secondes : aucun redémarrage. Les secrets (adresses d'alerte, jeton Coolify) ne sont jamais réaffichés, ni dans le dashboard ni dans l'API ; un champ secret laissé vide reste inchangé, et « valeur du serveur » revient à l'environnement. Le mot de passe du dashboard et son secours, l'écoute réseau, le socket Docker et les certificats restent réservés à l'environnement. Avec `ARGONIS_AUTO_UPDATE=true` (ou le réglage correspondant), le collecteur installe de lui-même la dernière release officielle, une seule tentative par version. Le **mode sobre** (`ARGONIS_SOBER`, réglage « Interface → Mode sobre », ou pour un seul navigateur ⌘K « Mode sobre ») retire le paysage, les animations, l'effet de verre et les graphiques décoratifs : chaque graphique utile est remplacé par sa phrase, les chiffres et tableaux restent, la navigation devient une barre plate en haut de page.
 
 
 ## Suivre les failles

@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS notifications (
 	sent_at TEXT NOT NULL,
 	PRIMARY KEY (hook, target_id, vuln_id, package)
 );
+CREATE TABLE IF NOT EXISTS notified_gestures (
+	hook TEXT NOT NULL,
+	gesture TEXT NOT NULL,
+	rank INTEGER NOT NULL,
+	sent_at TEXT NOT NULL,
+	PRIMARY KEY (hook, gesture)
+);
 CREATE TABLE IF NOT EXISTS nvd (
 	cve TEXT PRIMARY KEY,
 	severity TEXT NOT NULL DEFAULT '',
@@ -318,6 +325,64 @@ VALUES (?, ?, ?, ?, ?, ?)`, append(args, levelRank(f.Level()), ts)...); err != n
 		return err
 	})
 }
+
+// GestureKey : le geste du plan d'action qui corrige ce constat (Action.ID), ou qui en
+// réduit l'exposition quand aucun correctif n'est publié.
+func GestureKey(f *Finding) string {
+	if f.Fixed == "" {
+		return mitigateKey(f)
+	}
+	return actionKey(f)
+}
+
+// GesturesNotified : les gestes déjà annoncés à cette destination, avec le niveau annoncé.
+func (s *Store) GesturesNotified(ctx context.Context, hook string) (map[string]int, error) {
+	out := map[string]int{}
+	err := s.each(ctx, `SELECT gesture, rank FROM notified_gestures WHERE hook = ?`, func(r *sql.Rows) error {
+		var g string
+		var rank int
+		if err := r.Scan(&g, &rank); err != nil {
+			return err
+		}
+		out[g] = rank
+		return nil
+	}, hook)
+	return out, err
+}
+
+// MarkGestures note les gestes annoncés à cette destination (geste → niveau).
+func (s *Store) MarkGestures(ctx context.Context, hook string, sent map[string]int) error {
+	ts := now()
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for g, rank := range sent {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO notified_gestures(hook, gesture, rank, sent_at) VALUES (?, ?, ?, ?)
+ON CONFLICT(hook, gesture) DO UPDATE SET rank = MAX(rank, excluded.rank), sent_at = excluded.sent_at`, hook, g, rank, ts); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ForgetGestures oublie les gestes annoncés qui ne sont plus dans le plan (keep faux) : fait
+// puis revenu, un geste est de nouveau annoncé.
+func (s *Store) ForgetGestures(ctx context.Context, hook string, keep func(string) bool) error {
+	known, err := s.GesturesNotified(ctx, hook)
+	if err != nil {
+		return err
+	}
+	for g := range known {
+		if !keep(g) {
+			if _, err := s.db.ExecContext(ctx, `DELETE FROM notified_gestures WHERE hook = ? AND gesture = ?`, hook, g); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// LevelRank : le rang d'un niveau de priorité (urgent 4 … basse 1), pour comparer deux annonces.
+func LevelRank(level string) int { return levelRank(level) }
 
 // CVEsForNVD liste au plus limit CVE de failles présentes sans score CVSS, que le NIST
 // n'a pas été interrogé à leur sujet depuis maxAge (ou dont on n'a pas encore la

@@ -90,6 +90,11 @@ relisez et redemandez. argonis_intrusion_triage enregistre une décision sur un 
 (accepted sur un écart l'intègre à la référence et le clôt, donc justifiez) : seulement avec l'accord de \
 l'utilisateur.
 
+Écriture : argonis_triage, argonis_intrusion_triage, argonis_intrusion_validate, argonis_settings_update et \
+argonis_open_pr changent l'état du serveur ou de GitHub. N'en appelez aucun sans l'accord explicite de \
+l'utilisateur pour cet appel-là (ce qui va changer, et pourquoi) : une analyse ou une recommandation n'est pas un \
+accord.
+
 Plusieurs serveurs peuvent être appairés : argonis_servers les liste ; chaque outil accepte server (nom ou \
 identifiant), sinon le premier serveur approuvé est utilisé. Les dates sont en RFC3339 UTC.";
 
@@ -140,7 +145,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_guide",
             title: "Mode d'emploi",
-            description: "Comment lire et traiter les données d'Argonis (priorité, pertinence, suivi), et les serveurs appairés. À appeler en premier si vous ne connaissez pas Argonis.",
+            description: "Le mode d'emploi : comment lire les données d'Argonis (gestes, priorité, pertinence, suivi) et les serveurs appairés. Pour savoir quoi faire, c'est argonis_actions.",
             props: json!({}),
             required: &[],
             read_only: true,
@@ -156,7 +161,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_actions",
             title: "Plan d'action",
-            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part.",
+            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Présentez ces gestes, pas des listes de failles. Chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. kind service : un service de la machine (PostgreSQL, MongoDB…) ; fixes à 0 et service.migrate : sa branche n'est plus maintenue, la migration se prépare (pas de commande).",
             props: json!({
                 "project": s("string", "restreindre à un projet (champ project des actions)"),
                 "target": s("string", "restreindre à une cible (target_id)"),
@@ -184,7 +189,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_summary",
             title: "Vue d'ensemble",
-            description: "Synthèse d'un serveur : compteurs par sévérité (bruts et pertinents), urgentes, exploitées, nouvelles sur 24 h / 7 j, cibles les plus menacées (top_risks), machines (silencieuses, versions), toutes les cibles avec leurs compteurs et leur projet, dernière analyse.",
+            description: "Le contexte d'un serveur : compteurs par sévérité (bruts et pertinents), urgentes, exploitées, nouvelles sur 24 h / 7 j, cibles les plus menacées (top_risks), machines (silencieuses, versions), cibles avec leurs compteurs, leur projet et, pour une machine, ses services (services[] : exposition, fin de support), dernière analyse. Ce qu'il y a à faire : argonis_actions.",
             props: json!({}),
             required: &[],
             read_only: true,
@@ -192,7 +197,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_findings",
             title: "Failles priorisées",
-            description: "Les constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres. Par défaut : pertinents seulement, non écartés, 20 au plus.",
+            description: "Le détail des constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres. Par défaut : pertinents seulement, non écartés, 20 au plus. Pour dire quoi faire, servez-vous d'argonis_actions : une faille n'est pas une tâche ; cet outil sert à détailler les failles d'un geste (target=…) ou à répondre à une question précise. binaries : les paquets réellement installés quand ils diffèrent du paquet source (« qemu », installé : « qemu-utils »).",
             props: json!({
                 "priority": s("string", "niveau minimal : urgent, haute ou moyenne"),
                 "severity": s("string", "CRITICAL, HIGH, MEDIUM, LOW ou UNKNOWN"),
@@ -212,7 +217,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_target",
             title: "Détail d'une cible",
-            description: "Une cible (hôte, conteneur, pod : image, ports publics, application Coolify, projet) en un coup d'œil : constats par pertinence et par gravité, paquets vulnérables (priorité max, version corrigée) et les 15 constats pertinents les plus prioritaires.",
+            description: "Une cible (hôte, conteneur, pod : image, ports publics, application Coolify, projet ; pour une machine, ses services) en un coup d'œil : constats par pertinence et par gravité, paquets vulnérables (priorité max, version corrigée) et les 15 constats pertinents les plus prioritaires. Ses gestes : argonis_actions target=….",
             props: json!({"target": s("string", "target_id, ou nom de la cible / de son application")}),
             required: &["target"],
             read_only: true,
@@ -258,7 +263,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_settings_update",
             title: "Modifier les réglages du serveur",
-            description: "Modifie les réglages du serveur Argonis, comme la page Paramètres (appliqués sans redémarrage, validés avant d'être enregistrés : rien n'est écrit si une valeur est refusée). set : {clé: valeur} avec les clés vues dans argonis_settings. Une liste (connectors.repos, connectors.repo_map, origin.own_images, watch.feeds…) se donne en texte, une ligne par élément, et REMPLACE la liste entière : relisez la liste avec argonis_settings et renvoyez-la complète. Dépôts : connectors.repos, une ligne « nom=https://github.com/org/depot.git@branche » ou « github:organisation/* » ; connectors.github_token, jeton GitHub en lecture seule (secret : jamais relu, jamais affiché, ne le répétez pas) ; connectors.repo_map, lignes « dépôt:préfixe=motif » ; connectors.pr_interval (1h, 5m au moins, off). clear : clés à remettre à la valeur du serveur. test_connector : demande le test des dépôts (résultat sous une dizaine de secondes dans connector_test d'argonis_settings). repo_catalog : demande la liste des dépôts que le jeton peut lire (repo_catalog d'argonis_settings) ; pour en surveiller un, ajoutez « nom=https://github.com/full_name.git@branch » à connectors.repos. À n'utiliser qu'avec l'accord de l'utilisateur ; ne passez jamais un secret que l'utilisateur ne vous a pas donné dans cette conversation.",
+            description: "ÉCRIT SUR LE SERVEUR : modifie les réglages du serveur Argonis, comme la page Paramètres (appliqués sans redémarrage, validés avant d'être enregistrés : rien n'est écrit si une valeur est refusée). set : {clé: valeur} avec les clés vues dans argonis_settings. Une liste (connectors.repos, connectors.repo_map, origin.own_images, watch.feeds…) se donne en texte, une ligne par élément, et REMPLACE la liste entière : relisez la liste avec argonis_settings et renvoyez-la complète. Dépôts : connectors.repos, une ligne « nom=https://github.com/org/depot.git@branche » ou « github:organisation/* » ; connectors.github_token, jeton GitHub en lecture seule (secret : jamais relu, jamais affiché, ne le répétez pas) ; connectors.repo_map, lignes « dépôt:préfixe=motif » ; connectors.pr_interval (1h, 5m au moins, off). clear : clés à remettre à la valeur du serveur. test_connector : demande le test des dépôts (résultat sous une dizaine de secondes dans connector_test d'argonis_settings). repo_catalog : demande la liste des dépôts que le jeton peut lire (repo_catalog d'argonis_settings) ; pour en surveiller un, ajoutez « nom=https://github.com/full_name.git@branch » à connectors.repos. N'appelez cet outil qu'après l'accord explicite de l'utilisateur pour ces valeurs-là, jamais de votre propre initiative ; ne passez jamais un secret que l'utilisateur ne vous a pas donné dans cette conversation.",
             props: json!({
                 "set": {"type": "object", "description": "réglages à enregistrer : clé → valeur (texte ; une ligne par élément pour une liste)", "additionalProperties": {"type": "string"}},
                 "clear": {"type": "array", "items": {"type": "string"}, "description": "clés à remettre à la valeur du serveur"},
@@ -283,7 +288,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_triage",
             title: "Enregistrer une décision",
-            description: "Change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. À n'utiliser qu'avec l'accord de l'utilisateur.",
+            description: "ÉCRIT SUR LE SERVEUR : change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. N'appelez cet outil qu'après l'accord explicite de l'utilisateur pour cette décision-là (constat, statut, justification), jamais de votre propre initiative.",
             props: json!({
                 "target": s("string", "target_id du constat"),
                 "vuln": s("string", "vuln_id du constat"),
@@ -310,7 +315,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_intrusion_triage",
             title: "Décision sur un signal d'intrusion",
-            description: "Enregistre une décision sur un signal d'intrusion (id vu dans argonis_intrusion) : open (rouvrir), in_progress (en cours), accepted (risque accepté : sur un écart, l'intègre à la référence et le clôt) ou false_positive. accepted et false_positive exigent une note qui justifie. À n'utiliser qu'avec l'accord de l'utilisateur ; ne valide pas la référence d'une machine.",
+            description: "ÉCRIT SUR LE SERVEUR : enregistre une décision sur un signal d'intrusion (id vu dans argonis_intrusion) : open (rouvrir), in_progress (en cours), accepted (risque accepté : sur un écart, l'intègre à la référence et le clôt) ou false_positive. accepted et false_positive exigent une note qui justifie. N'appelez cet outil qu'après l'accord explicite de l'utilisateur pour cette décision-là, jamais de votre propre initiative ; il ne valide pas la référence d'une machine.",
             props: json!({
                 "id": s("integer", "identifiant du signal"),
                 "status": {"type": "string", "enum": ["open", "in_progress", "accepted", "false_positive"]},
@@ -322,7 +327,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_intrusion_validate",
             title: "Valider la référence d'une machine",
-            description: "Valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Les attendus (expected) en font partie. Ne l'appelez qu'après avoir montré cette liste à l'utilisateur (à regarder d'abord, attendus au moins comptés) et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Si un passage a ajouté un élément depuis, le serveur refuse (stale) : relisez la liste avec l'utilisateur.",
+            description: "ÉCRIT SUR LE SERVEUR : valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Les attendus (expected) en font partie. Ne l'appelez qu'après avoir montré cette liste à l'utilisateur (à regarder d'abord, attendus au moins comptés) et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Si un passage a ajouté un élément depuis, le serveur refuse (stale) : relisez la liste avec l'utilisateur.",
             props: json!({
                 "node": s("string", "la machine (nom vu dans argonis_intrusion)"),
                 "digest": s("string", "le pending_digest de la liste relue, tel quel"),
@@ -360,9 +365,12 @@ fn tool_json(t: &Tool) -> Value {
         "annotations": {
             "title": t.title,
             "readOnlyHint": t.read_only,
-            "destructiveHint": false,
-            "idempotentHint": true,
-            "openWorldHint": false,
+            // Remplacer une liste de réglages, ou rendre « normal » tout ce que contient une
+            // machine, ne se défait pas d'un simple appel inverse
+            "destructiveHint": matches!(t.name, "argonis_settings_update" | "argonis_intrusion_validate"),
+            // Une PR de plus à chaque appel, sur GitHub
+            "idempotentHint": t.name != "argonis_open_pr",
+            "openWorldHint": t.name == "argonis_open_pr",
         },
     })
 }
@@ -1305,6 +1313,24 @@ mod tests {
         let after = &result(&out[10])["nodes"][0];
         assert_eq!(after["validated"], true);
         assert_eq!(after["pending"], 0);
+    }
+
+    #[test]
+    fn every_write_tool_asks_for_explicit_consent() {
+        let writes: Vec<Tool> = tools().into_iter().filter(|t| !t.read_only).collect();
+        assert_eq!(writes.len(), 5);
+        for t in &writes {
+            // Chaque outil d'écriture dit qu'il écrit, et qu'il attend un accord explicite
+            assert!(t.description.contains("ÉCRIT") || t.description.contains("(écriture)"), "{}", t.name);
+            assert!(t.description.contains("accord"), "{}", t.name);
+            assert!(INSTRUCTIONS.contains(t.name), "le mode d'emploi nomme {}", t.name);
+            assert_eq!(tool_json(t)["annotations"]["readOnlyHint"], false, "{}", t.name);
+        }
+        let pr = tool_json(writes.iter().find(|t| t.name == "argonis_open_pr").unwrap());
+        assert_eq!(
+            (pr["annotations"]["openWorldHint"].as_bool(), pr["annotations"]["idempotentHint"].as_bool()),
+            (Some(true), Some(false))
+        );
     }
 
     #[test]

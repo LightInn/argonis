@@ -192,7 +192,11 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
 
         if let Some(e) = app.pair.error.clone() {
             ui.add_space(theme::S3);
-            w::error_banner(ui, &e, None);
+            // Le détail technique, pour qui veut chercher plus loin
+            let r = ui.scope(|ui| w::error_banner(ui, &e, None)).response;
+            if let Some(d) = &app.pair.detail {
+                r.on_hover_text(d);
+            }
         }
 
         ui.add_space(theme::S4);

@@ -81,12 +81,8 @@ fn pending(ui: &mut egui::Ui, p: &Profile) {
                 ui.add_space(theme::S2);
                 ui.label(theme::T_BASE.rich("Confirmez ce poste dans le dashboard", theme::TEXT));
                 ui.add_space(theme::S2);
-                ui.add(
-                    egui::Label::new(theme::T_SM.rich(
-                        "Vérifiez que le dashboard affiche exactement le même code, puis cliquez sur « Confirmer ».",
-                        theme::SUB,
-                    ))
-                    .wrap(),
+                ui.label(theme::T_SM.rich("Même code ? Confirmez. Sinon, refusez.", theme::SUB)).on_hover_text(
+                    "Un code différent veut dire que quelqu'un s'est interposé entre ce poste et le serveur.",
                 );
                 ui.add_space(theme::S4);
                 // Le code, en grand, sur un fond en creux
@@ -94,16 +90,9 @@ fn pending(ui: &mut egui::Ui, p: &Profile) {
                     ui.label(theme::F_XL.rich(format_verification(&p.verification), theme::PRIMARY));
                 });
                 ui.add_space(theme::S4);
-                w::loading(ui, "En attente de confirmation…");
-                ui.add_space(theme::S2);
-                ui.label(theme::T_XS.rich(format!("Poste « {} »", p.device_name), theme::SUB));
-                ui.add(
-                    egui::Label::new(theme::T_XS.rich(
-                        "Si les codes diffèrent, refusez dans le dashboard : quelqu'un s'est interposé.",
-                        theme::SUB,
-                    ))
-                    .wrap(),
-                );
+                ui.scope(|ui| w::loading(ui, "En attente de confirmation…"))
+                    .response
+                    .on_hover_text(format!("Ce poste s'appelle « {} » dans le dashboard", p.device_name));
                 ui.add_space(theme::S2);
             });
         });
@@ -114,15 +103,16 @@ fn refused(app: &mut App, ui: &mut egui::Ui, p: &Profile) {
     w::page_header(ui, "Appairage", p.label(), &p.url, |_| {});
     let title =
         if p.status == DeviceStatus::Rejected { "L'appairage a été refusé" } else { "Ce poste a été révoqué" };
-    w::empty_state(
-        ui,
-        Icon::Warning,
-        title,
-        "Le serveur n'acceptera plus la clé de ce poste. Supprimez-le puis appairez-le à nouveau si besoin.",
-    );
+    w::empty_state(ui, Icon::Warning, title, "Le serveur n'accepte plus la clé de ce poste.");
     ui.vertical_centered(|ui| {
-        if w::button(ui, "Supprimer de la liste", ButtonKind::Danger).clicked() {
-            app.forget(&p.device_id);
-        }
+        ui.horizontal(|ui| {
+            // Un seul geste : oublier ce serveur et repartir sur l'appairage
+            if w::button(ui, "Appairer à nouveau", ButtonKind::Primary).clicked() {
+                app.pair_again(&p.device_id);
+            }
+            if w::button(ui, "Oublier ce serveur", ButtonKind::Secondary).clicked() {
+                app.forget(&p.device_id);
+            }
+        });
     });
 }

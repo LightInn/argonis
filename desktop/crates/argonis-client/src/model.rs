@@ -145,6 +145,10 @@ pub struct Target {
     pub counts: Counts,
     /// Application Coolify, si la cible en vient
     pub coolify: Option<Coolify>,
+    /// Services installés directement sur une machine (cible `host`, v0.12) : base de données,
+    /// serveur web, cache… avec leur exposition et leur fin de support.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<HostService>,
 }
 
 impl Target {
@@ -254,6 +258,55 @@ pub struct Finding {
     pub stage: String,
     /// RCE, TAKEOVER, CLIENT, DB, LEAK, CORRUPTION, BLACKOUT ou VULN (v0.4).
     pub impact: String,
+    /// Paquets binaires réellement installés pour le paquet source `package` (paquets système,
+    /// v0.12 ; vide si inconnu) : « qemu » quand seul « qemu-utils » l'est.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub binaries: Vec<String>,
+}
+
+impl Finding {
+    /// Le paquet tel qu'on le reconnaît sur la machine : « qemu (installé : qemu-utils) » quand
+    /// les paquets installés ne sont pas le paquet source lui-même.
+    #[must_use]
+    pub fn package_label(&self) -> String {
+        match self.binaries.as_slice() {
+            [] => self.package.clone(),
+            [only] if *only == self.package => self.package.clone(),
+            bins => format!("{} (installé : {})", self.package, bins.join(", ")),
+        }
+    }
+}
+
+/// Un service installé directement sur une machine, hors conteneur (v0.12).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HostService {
+    /// postgresql, mariadb, redis, nginx, openssh…
+    pub name: String,
+    /// Nom affiché
+    pub label: String,
+    /// db, cache, web, proxy, ssh
+    pub category: String,
+    /// Version amont installée (vide : serveur installé hors paquets)
+    pub version: String,
+    /// Paquet binaire du serveur
+    pub package: String,
+    /// running, stopped ou vide (inconnu)
+    pub state: String,
+    /// Adresses TCP en écoute
+    pub listen: Vec<String>,
+    /// Écoute sur toutes les interfaces ou une adresse publique : ses failles sont exposées
+    pub public: bool,
+    /// Paquet du dépôt de l'éditeur, hors distribution
+    pub vendor: bool,
+    /// Branche (« 15 », « 7.0 »)
+    pub branch: String,
+    /// Dernière version publiée de la branche (endoflife.date)
+    pub latest: String,
+    /// Fin de support de la branche, AAAA-MM-JJ
+    pub eol: String,
+    /// La branche n'est plus maintenue par l'éditeur
+    pub ended: bool,
 }
 
 /// `GET /api/v1/history` : ce qui a changé d'une analyse à l'autre (failles traitées,
@@ -440,6 +493,8 @@ pub struct Plan {
     pub waiting_exploited: u32,
     /// Actions dont une PR est prête à fusionner (en tête de `actions`)
     pub ready: u32,
+    /// Aucun dépôt d'infrastructure connecté (v0.11) : à dire une fois, pas à chaque geste
+    pub no_repo: bool,
 }
 
 /// Un geste et ce qu'il corrige.
@@ -499,6 +554,49 @@ pub struct Action {
     pub can_open_pr: bool,
     /// Une PR ouverte, au CI vert et sans conflit, attend d'être fusionnée
     pub ready_to_merge: bool,
+    /// Parmi `steps`, les remarques générales, les mêmes d'un geste à l'autre (v0.11) : à dire
+    /// une fois
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// La série de l'image n'a rien de plus récent : le seul geste est d'en changer, à
+    /// préparer à part (v0.11)
+    pub series_change: bool,
+    /// La dernière version, toutes séries confondues (pour information)
+    pub next_series: String,
+    /// Pour un geste `service` : le service de la machine (v0.12)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<ActionService>,
+}
+
+/// Le service d'un geste `service`.
+#[expect(clippy::struct_excessive_bools, reason = "miroir de la réponse JSON : chaque drapeau est un champ de l'API")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionService {
+    /// postgresql, mongodb…
+    pub name: String,
+    /// Nom affiché
+    pub label: String,
+    /// Version installée
+    pub version: String,
+    /// Branche
+    pub branch: String,
+    /// Dernière version de la branche
+    pub latest: String,
+    /// Fin de support, AAAA-MM-JJ
+    pub eol: String,
+    /// Branche plus maintenue
+    pub ended: bool,
+    /// Le geste est une migration vers une branche maintenue (pas de commande)
+    pub migrate: bool,
+    /// Dépôt de l'éditeur
+    pub vendor: bool,
+    /// Écoute en public
+    pub public: bool,
+    /// running, stopped ou vide
+    pub state: String,
+    /// Ports en écoute
+    pub ports: Vec<String>,
 }
 
 impl Action {

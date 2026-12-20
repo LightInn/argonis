@@ -68,7 +68,11 @@
       "kind": "host",
       "name": "vps2 (Ubuntu 24.04)",
       "state": "running",
-      "packages": 498
+      "packages": 498,
+      "services": [
+        {"name": "mongodb", "label": "MongoDB", "category": "db", "version": "5.0.26", "package": "mongodb-org-server", "state": "running", "listen": ["127.0.0.1:27017"], "public": false, "vendor": true, "branch": "5.0", "latest": "5.0.31", "eol": "2024-10-31", "ended": true},
+        {"name": "openssh", "label": "OpenSSH", "category": "ssh", "version": "9.6", "package": "openssh-server", "state": "running", "listen": ["0.0.0.0:22"], "public": true, "branch": "9.6"}
+      ]
     },
     {
       "id": "vps2:c:shop",
@@ -239,7 +243,8 @@
         {
           "target": "vps2:host",
           "ecosystem": "Ubuntu:24.04",
-          "package": "libssl3t64",
+          "package": "openssl",
+          "binaries": ["libssl3t64"],
           "version": "3.0.13-0ubuntu3.4",
           "fixed": "3.0.13-0ubuntu3.5"
         },

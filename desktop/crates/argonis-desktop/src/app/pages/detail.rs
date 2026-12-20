@@ -114,7 +114,7 @@ fn affected(ui: &mut egui::Ui, f: &Finding) {
         ui.label(theme::T_SM.strong().rich(name, theme::TEXT));
         ui.label(theme::T_XS.rich(format!("sur {}", f.node), theme::SUB));
     });
-    ui.label(theme::T_XS.mono().rich(format!("{} {}  ({})", f.package, f.version, f.ecosystem), theme::SUB2));
+    ui.label(theme::T_XS.mono().rich(format!("{} {}  ({})", f.package_label(), f.version, f.ecosystem), theme::SUB2));
     if !f.priority_level.is_empty() {
         let (head, second) = priority_text(f);
         ui.horizontal(|ui| {

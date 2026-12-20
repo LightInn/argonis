@@ -10,7 +10,7 @@
 //! geste d'entretien ne corrige que du bruit (`relevant` à zéro). Ce qui attend un correctif de
 //! l'éditeur tient en une phrase sous le titre.
 
-use argonis_client::model::{Action, FindingFilter, Node, Plan, Summary};
+use argonis_client::model::{Action, ActionService, FindingFilter, Node, Plan, Summary};
 use eframe::egui;
 
 use super::server;
@@ -75,7 +75,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 w::enter_block(ui, next(), |ui| keep(section(ui, i, part)));
             }
             w::enter_block(ui, next(), |ui| keep(upkeep(ui, plan)));
-            w::enter_block(ui, next(), |ui| keep(foot(ui, &s)));
+            w::enter_block(ui, next(), |ui| notes(ui, plan));
+            w::enter_block(ui, next(), |ui| keep(foot(ui, &s, plan)));
         }
     });
 
@@ -312,10 +313,9 @@ fn upkeep(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
     let mut go = None;
     ui.add_space(theme::S2);
     let n = acts.len();
-    let head = format!(
-        "Entretien  ·  {n} {} que des failles hors d'atteinte",
-        plural(n, "geste ne corrige", "gestes ne corrigent")
-    );
+    // Un geste d'entretien ne corrige rien qui vous concerne : du bruit, ou aucune faille connue
+    // (la migration d'un service plus maintenu)
+    let head = format!("Entretien  ·  {n} {}, rien qui vous concerne", plural(n, "geste", "gestes"));
     egui::CollapsingHeader::new(theme::T_SM.rich(head, theme::SUB)).id_salt("upkeep").default_open(false).show(
         ui,
         |ui| {
@@ -325,6 +325,13 @@ fn upkeep(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
     );
     go
 }
+
+/// Demande d'amener à l'écran le geste `action` à la prochaine image (clic sur une notification)
+pub fn focus(ctx: &egui::Context, action: &str) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(FOCUS), action.to_owned()));
+}
+
+const FOCUS: &str = "overview-focus-action";
 
 /// Une action : quoi faire, où, ce que ça corrige ; comment, déplié ou replié.
 fn action_card(
@@ -347,6 +354,12 @@ fn action_card(
             }
         });
     });
+    // Le geste d'une notification cliquée : amené en haut de l'écran, une fois
+    let id = egui::Id::unique(FOCUS);
+    if ui.ctx().data(|d| d.get_temp::<String>(id)).is_some_and(|f| f == a.id) {
+        ui.ctx().data_mut(|d| d.remove::<String>(id));
+        r.response.scroll_to_me(Some(egui::Align::TOP));
+    }
     // L'urgence se lit sur le bord : une barre rose, la seule couleur vive de la carte
     if a.urgent {
         let rect = r.response.rect;
@@ -358,9 +371,11 @@ fn action_card(
 
 /// Comment faire : les étapes, la commande, les liens, les failles corrigées
 fn how(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, a: &Action, go: &mut Option<Go>) {
-    if !a.steps.is_empty() {
+    // Les remarques communes à plusieurs gestes sont dites une fois, au pied de la page
+    let own: Vec<&String> = a.steps.iter().filter(|s| !a.notes.contains(s)).collect();
+    if !own.is_empty() {
         ui.add_space(theme::S2);
-        steps(ui, &a.steps);
+        steps(ui, &own);
     }
     if !a.command.is_empty() {
         ui.add_space(theme::S2);
@@ -399,12 +414,70 @@ fn action_head(ui: &mut egui::Ui, a: &Action) -> Option<Go> {
         if !matches!(where_.as_slice(), [only] if a.title.contains(only)) {
             ui.label(theme::T_SM.rich(format!("·  {}", where_.join(", ")), theme::SUB));
         }
+        if let Some(t) = a.service.as_ref().and_then(service_note) {
+            ui.label(theme::T_SM.rich(format!("·  {t}"), theme::SUB));
+        }
+        // Changer de série n'est pas un geste rapide : le dire, la version visée au survol
+        if a.series_change {
+            let r = ui.label(theme::T_SM.rich("·  changement de série, à préparer à part", theme::WARNING));
+            if !a.next_series.is_empty() {
+                r.on_hover_text(format!("Dernière version publiée : {}", a.next_series));
+            }
+        }
     });
     go
 }
 
-/// « 3 failles corrigées, dont 1 exploitée », ou « jusqu'à 12 failles corrigées »
+/// Ce qui compte d'un service pour décider : fin de support, exposition, arrêt
+fn service_note(s: &ActionService) -> Option<String> {
+    let mut parts = Vec::new();
+    if s.ended {
+        let since = day(&s.eol).map_or_else(String::new, |d| format!(" depuis le {d}"));
+        parts.push(format!("branche {} plus maintenue{since}", s.branch));
+    }
+    if s.public {
+        parts.push(if s.ports.is_empty() {
+            "écoute en public".to_owned()
+        } else {
+            format!("écoute en public sur {}", s.ports.join(", "))
+        });
+    }
+    if s.state == "stopped" {
+        parts.push("arrêté".to_owned());
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// « 31/10/2024 » depuis « 2024-10-31 »
+fn day(iso: &str) -> Option<String> {
+    let mut it = iso.splitn(3, '-');
+    let (y, m, d) = (it.next()?, it.next()?, it.next()?);
+    (y.len() == 4 && m.len() == 2 && d.len() == 2).then(|| format!("{d}/{m}/{y}"))
+}
+
+/// Les remarques communes à plusieurs gestes, dites une fois
+fn notes(ui: &mut egui::Ui, plan: &Plan) {
+    let mut seen: Vec<&String> = Vec::new();
+    for n in plan.actions.iter().flat_map(|a| &a.notes) {
+        if !seen.contains(&n) {
+            seen.push(n);
+        }
+    }
+    if seen.is_empty() {
+        return;
+    }
+    ui.add_space(theme::S3);
+    for n in seen {
+        ui.add(egui::Label::new(theme::T_XS.rich(n.as_str(), theme::SUB)).wrap());
+    }
+}
+
+/// « 3 failles corrigées, dont 1 exploitée », ou « jusqu'à 12 failles corrigées » ; une
+/// migration de service n'en corrige aucune connue
 fn gain(a: &Action) -> String {
+    if a.fixes == 0 {
+        return "aucune faille connue".to_owned();
+    }
     let exploited = match a.exploited {
         0 => String::new(),
         e => format!(", dont {e} {}", plural(e as usize, "exploitée", "exploitées")),
@@ -428,7 +501,7 @@ fn links(ui: &mut egui::Ui, a: &Action) {
 }
 
 /// Les étapes, numérotées
-fn steps(ui: &mut egui::Ui, steps: &[String]) {
+fn steps(ui: &mut egui::Ui, steps: &[&String]) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.spacing_mut().interact_size.y = 20.0;
@@ -436,7 +509,7 @@ fn steps(ui: &mut egui::Ui, steps: &[String]) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::S2;
                 ui.label(theme::T_MONO_XS.rich(format!("{}.", i + 1), theme::SUB));
-                ui.label(theme::T_SM.rich(step, theme::SUB2));
+                ui.label(theme::T_SM.rich(step.as_str(), theme::SUB2));
             });
         }
     });
@@ -499,8 +572,14 @@ fn band(ui: &mut egui::Ui, s: &Summary) {
     ui.add_space(theme::S4);
 }
 
-/// Le pied : le bruit écarté, et où le voir.
-fn foot(ui: &mut egui::Ui, s: &Summary) -> Option<Go> {
+/// Le pied : le bruit écarté, et où le voir ; l'absence de dépôt connecté, une fois.
+fn foot(ui: &mut egui::Ui, s: &Summary, plan: &Plan) -> Option<Go> {
+    if plan.no_repo {
+        ui.add_space(theme::S4);
+        ui.label(theme::T_XS.rich("Aucun dépôt d'infrastructure connecté.", theme::SUB)).on_hover_text(
+            "Ajoutez vos dépôts dans les réglages du serveur (dashboard, Réglages, Connecteurs) : chaque geste dira où la version est écrite et quelle PR de Renovate la monte.",
+        );
+    }
     if s.noise == 0 {
         return None;
     }
@@ -538,6 +617,27 @@ fn old_server(ui: &mut egui::Ui, s: &Summary) -> Option<Go> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_service_says_what_helps_decide() {
+        let mut svc = ActionService {
+            branch: "5.0".into(),
+            eol: "2024-10-31".into(),
+            ended: true,
+            public: true,
+            ports: vec!["27017".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            service_note(&svc).as_deref(),
+            Some("branche 5.0 plus maintenue depuis le 31/10/2024 · écoute en public sur 27017")
+        );
+        svc.ended = false;
+        svc.public = false;
+        assert_eq!(service_note(&svc), None, "rien d'utile à dire : rien d'affiché");
+        let migration = Action { fixes: 0, ..Default::default() };
+        assert_eq!(gain(&migration), "aucune faille connue");
+    }
 
     #[test]
     fn silent_machine_says_since_when() {

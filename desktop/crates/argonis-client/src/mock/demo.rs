@@ -10,9 +10,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 
 use crate::model::{
-    Action, ActionLink, ActionTarget, Counts, Finding, History, HistoryDay, HistoryEvent, HistoryQuery, HistoryTotals,
-    IntrusionNode, IntrusionReport, IntrusionRun, IntrusionSignal, LastScan, Node, Plan, Summary, Target, Vuln,
-    rfc3339,
+    Action, ActionLink, ActionService, ActionTarget, Counts, Finding, History, HistoryDay, HistoryEvent, HistoryQuery,
+    HistoryTotals, IntrusionNode, IntrusionReport, IntrusionRun, IntrusionSignal, LastScan, Node, Plan, Summary,
+    Target, Vuln, rfc3339,
 };
 
 #[derive(Debug, Default, Deserialize)]
@@ -57,6 +57,7 @@ struct DemoFinding {
     target: String,
     ecosystem: String,
     package: String,
+    binaries: Vec<String>,
     version: String,
     fixed: String,
 }
@@ -217,6 +218,7 @@ fn finding(v: &DemoVuln, f: &DemoFinding, t: &Target) -> Finding {
         coolify_project: t.project().to_owned(),
         ecosystem: f.ecosystem.clone(),
         package: f.package.clone(),
+        binaries: f.binaries.clone(),
         version: f.version.clone(),
         fixed: f.fixed.clone(),
         vuln_id: v.id.clone(),
@@ -322,6 +324,7 @@ pub(super) fn plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
         .into_iter()
         .filter_map(|(tid, fs)| Some(action(summary.targets.iter().find(|t| t.id == tid)?, &fs)))
         .flatten()
+        .chain(summary.targets.iter().flat_map(migrations))
         .collect();
     actions.sort_by(|a, b| {
         b.urgent
@@ -338,7 +341,44 @@ pub(super) fn plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
         waiting: distinct(&open) - distinct(&fixable),
         waiting_exploited: distinct(&waiting_exploited),
         ready: 0,
+        // La démonstration n'a aucun dépôt d'infrastructure connecté : la page le dit une fois
+        no_repo: true,
     }
+}
+
+/// Un service de l'éditeur dont la branche n'est plus maintenue : un geste sans faille connue,
+/// la migration (comme le serveur, sans commande : elle se prépare)
+fn migrations(t: &Target) -> impl Iterator<Item = Action> + '_ {
+    t.services.iter().filter(|s| s.vendor && s.ended).map(move |s| Action {
+        id: format!("service|{}|{}", t.id, s.name),
+        kind: "service".into(),
+        title: format!("Migrer {} {} (plus maintenu) sur {}", s.label, s.branch, t.node),
+        project: t.node.clone(),
+        targets: vec![ActionTarget { id: t.id.clone(), name: t.display_name().to_owned(), node: t.node.clone() }],
+        package: s.package.clone(),
+        from: s.version.clone(),
+        relevant: Some(0),
+        priority_level: "basse".into(),
+        steps: vec![
+            "Sauvegarder les bases".into(),
+            format!("Migrer vers une branche maintenue de {}, en suivant le guide de l'éditeur", s.label),
+        ],
+        service: Some(ActionService {
+            name: s.name.clone(),
+            label: s.label.clone(),
+            version: s.version.clone(),
+            branch: s.branch.clone(),
+            latest: s.latest.clone(),
+            eol: s.eol.clone(),
+            ended: true,
+            migrate: true,
+            vendor: true,
+            public: s.public,
+            state: s.state.clone(),
+            ports: s.listen.iter().filter_map(|l| l.rsplit(':').next()).map(str::to_owned).collect(),
+        }),
+        ..Default::default()
+    })
 }
 
 fn is_relevant(f: &Finding) -> bool {
@@ -380,6 +420,7 @@ fn action(t: &Target, fs: &[&Finding]) -> Option<Action> {
             level => level,
         }
         .into(),
+        notes: steps.iter().filter(|s| *s == REBUILD_NOTE).cloned().collect(),
         steps,
         command,
         links: t
@@ -392,6 +433,9 @@ fn action(t: &Target, fs: &[&Finding]) -> Option<Action> {
         ..Default::default()
     })
 }
+
+/// La remarque commune à toutes les reconstructions, que le serveur range aussi dans `notes`
+const REBUILD_NOTE: &str = "Le nombre de failles corrigées dépend de ce que la nouvelle base embarque.";
 
 /// Genre, titre, étapes et commande du geste qui corrige une cible.
 fn gesture(t: &Target, name: &str) -> (&'static str, String, Vec<String>, String) {
@@ -412,6 +456,7 @@ fn gesture(t: &Target, name: &str) -> (&'static str, String, Vec<String>, String
             vec![
                 "Mettre à jour l'image de base du Dockerfile (FROM)".to_owned(),
                 "Redéployer l'application depuis Coolify".into(),
+                REBUILD_NOTE.into(),
             ],
             String::new(),
         )

@@ -272,7 +272,7 @@ fn paint_row(ui: &egui::Ui, xs: &[Option<egui::Rangef>], y: f32, f: &Finding) {
         w::cell_two_lines(
             ui,
             (x, y),
-            &f.package,
+            &f.package_label(),
             (theme::T_SM.strong(), theme::TEXT),
             &format!("{} · {}", f.version, f.ecosystem),
         );

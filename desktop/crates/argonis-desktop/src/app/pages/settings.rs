@@ -79,7 +79,7 @@ fn data(app: &mut App, ui: &mut egui::Ui) {
         w::setting_row(
             ui,
             "Actualisation automatique",
-            "Pour le serveur ouvert, tant que la fenêtre est active.",
+            "Tous les serveurs appairés, tant que le programme est ouvert.",
             |ui| {
                 let opts: Vec<(Refresh, String)> = Refresh::ALL.iter().map(|r| (*r, r.label().to_owned())).collect();
                 w::select(ui, "refresh", &mut chosen, &opts, 220.0);
@@ -87,6 +87,16 @@ fn data(app: &mut App, ui: &mut egui::Ui) {
         );
         if chosen != app.settings.refresh {
             app.settings.refresh = chosen;
+            app.settings.save();
+        }
+        theme::divide_h(ui.painter(), ui.max_rect().x_range(), ui.cursor().top() + 4.0);
+        ui.add_space(theme::S3);
+        if w::switch_row(
+            ui,
+            &mut app.settings.notifications,
+            "Notifications",
+            "Une par geste urgent nouveau, discrète la nuit. Un clic ouvre le geste.",
+        ) {
             app.settings.save();
         }
     });

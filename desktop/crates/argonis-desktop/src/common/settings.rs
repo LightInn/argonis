@@ -78,6 +78,8 @@ pub struct Settings {
     /// Mode sobre : ni paysage, ni animation, ni graphique décoratif, ni dock flottant.
     /// L'interface devient prévisible et discrète, pour un poste de travail d'entreprise.
     pub sober: bool,
+    /// Une notification du système par geste urgent nouveau (discrète la nuit).
+    pub notifications: bool,
 }
 
 impl Default for Settings {
@@ -90,6 +92,7 @@ impl Default for Settings {
             last_server: String::new(),
             landscape: true,
             sober: false,
+            notifications: true,
         }
     }
 }

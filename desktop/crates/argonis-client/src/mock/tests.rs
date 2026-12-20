@@ -88,7 +88,15 @@ fn plan_and_vuln() {
     let plan = conn.actions().unwrap();
     assert!(!plan.actions.is_empty() && plan.actions[0].urgent);
     assert!(plan.fixable > 0 && plan.waiting > 0 && plan.fixable + plan.waiting == plan.open);
-    assert!(plan.actions.iter().all(|a| a.fixes > 0 && a.after + a.fixes == a.before && !a.targets.is_empty()));
+    // Chaque geste corrige quelque chose, sauf une migration de service : elle n'a pas de faille
+    // connue, seulement une branche plus maintenue
+    let (migrations, fixing): (Vec<&Action>, Vec<&Action>) = plan.actions.iter().partition(|a| a.kind == "service");
+    assert!(fixing.iter().all(|a| a.fixes > 0 && a.after + a.fixes == a.before && !a.targets.is_empty()));
+    assert!(migrations.iter().all(|a| a.fixes == 0 && a.service.as_ref().is_some_and(|s| s.migrate)));
+    assert_eq!(migrations.len(), 1);
+    // Ce que l'API a gagné en v0.11 et v0.12, présent dans la démonstration
+    assert!(plan.no_repo);
+    assert!(plan.actions.iter().any(|a| !a.notes.is_empty() && a.notes.iter().all(|n| a.steps.contains(n))));
     // Un geste d'entretien (il ne corrige que du bruit), rangé après les gestes utiles
     let upkeep = plan.actions.iter().position(|a| a.relevant == Some(0)).expect("un geste d'entretien");
     assert!(plan.actions[..upkeep].iter().all(Action::useful) && !plan.actions[upkeep].useful());

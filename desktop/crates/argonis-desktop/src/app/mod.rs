@@ -14,7 +14,7 @@ mod shell;
 
 use crate::common::num;
 use crate::common::sync;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -27,7 +27,7 @@ use argonis_client::{Client, Connection, Error, PairingLink, Profile, ProfileSto
 use eframe::egui;
 
 use crate::common::settings::Settings;
-use crate::platform::{install, update};
+use crate::platform::{install, notify, update};
 use crate::ui::motion;
 use crate::ui::widgets::{Toast, ToastKind};
 
@@ -52,6 +52,8 @@ pub enum Msg {
     Installed(Result<install::Installed, String>),
     /// L'inscription du serveur MCP auprès des assistants (puis leur état)
     Mcp(Option<Vec<Result<String, String>>>, Vec<crate::mcp::setup::Client>),
+    /// Un clic sur la notification d'un geste urgent : (serveur, geste)
+    OpenGesture(String, String),
 }
 
 /// Les pages de l'application. `Overview` et `Findings` sont celles du serveur ouvert.
@@ -98,6 +100,8 @@ pub struct PairForm {
     pub link: String,
     pub device_name: String,
     pub error: Option<String>,
+    /// Le détail technique de l'erreur, au survol
+    pub detail: Option<String>,
     pub busy: bool,
     pub decoding: bool,
 }
@@ -193,11 +197,16 @@ pub struct App {
     /// Un second faux serveur, calme (`ARGONIS_DEMO_SERVERS=2`) : la démonstration à plusieurs
     /// serveurs appairés, l'un qui demande quelque chose, l'autre rien.
     demo_quiet: Option<MockServer>,
+    /// Après l'oubli d'un serveur refusé, repartir sur l'appairage
+    repair: bool,
     pub toasts: Vec<Toast>,
     pub settings: Settings,
     pub updater: update::Updater,
     pub install: InstallState,
     pub mcp: McpState,
+    /// Par serveur, les gestes urgents déjà connus : seul un geste urgent nouveau se notifie
+    /// (le premier plan lu d'un serveur ne fait que remplir la liste)
+    urgent_seen: HashMap<String, BTreeSet<String>>,
     pub palette: shell::Palette,
     pub run: RunMode,
     /// La mise à jour a été installée : on ferme, `on_exit` lance le nouveau programme.
@@ -216,24 +225,105 @@ fn quiet_demo(demo: Option<&MockServer>) -> Option<MockServer> {
     }
 }
 
-/// L'erreur dit que le serveur n'a pas pu être joint (réseau, délai, TLS, ou un mandataire
-/// qui ne le joint plus), et non qu'il a répondu par une erreur.
-const fn unreachable(e: &Error) -> bool {
-    matches!(e, Error::Transport(_) | Error::Api { status: 502..=504, .. })
+/// Les gestes urgents du plan que `seen` ne connaît pas : (identifiant, titre). Le premier plan
+/// lu d'un serveur (`seen` absent) n'en a aucun de nouveau : on ne notifie pas ce qui était là.
+fn fresh_urgent(seen: Option<&BTreeSet<String>>, p: &argonis_client::model::Plan) -> Vec<(String, String)> {
+    let Some(seen) = seen else { return Vec::new() };
+    p.actions.iter().filter(|a| a.urgent && !seen.contains(&a.id)).map(|a| (a.id.clone(), a.title.clone())).collect()
 }
 
-/// Message d'erreur pour l'utilisateur.
+/// L'erreur dit que le serveur n'a pas pu être joint (réseau, délai, ou un mandataire qui ne
+/// le joint plus), et non qu'il a répondu par une erreur. Un certificat qui a changé n'est pas
+/// un serveur injoignable : c'est un serveur qu'on refuse de croire.
+fn unreachable(e: &Error) -> bool {
+    matches!(e, Error::Api { status: 502..=504, .. })
+        || (matches!(e, Error::Transport(_)) && transport(e) != Transport::Pin)
+}
+
+/// Ce qui a empêché de joindre le serveur, d'après le message de la pile réseau
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Transport {
+    /// Le certificat n'a pas l'empreinte épinglée
+    Pin,
+    /// Le nom ne se résout pas
+    Dns,
+    /// Rien n'écoute à cette adresse
+    Refused,
+    /// Pas de réponse à temps
+    Timeout,
+    /// Autre chose (TLS, réseau coupé…)
+    Other,
+}
+
+fn transport(e: &Error) -> Transport {
+    let Error::Transport(m) = e else {
+        return Transport::Other;
+    };
+    let m = m.to_lowercase();
+    if m.contains("empreinte") {
+        Transport::Pin
+    } else if m.contains("dns") || m.contains("lookup") || m.contains("name or service not known") {
+        Transport::Dns
+    } else if m.contains("refused") || m.contains("refusé") {
+        Transport::Refused
+    } else if m.contains("timed out") || m.contains("timeout") || m.contains("délai") {
+        Transport::Timeout
+    } else {
+        Transport::Other
+    }
+}
+
+/// L'erreur en une phrase qui dit quoi faire ; le détail technique reste dans `Error`.
 pub fn describe(e: &Error) -> String {
-    use argonis_client::error::ApiCode::{InvalidCode, Pending, RateLimited, Rejected, Revoked};
-    match e.api_code() {
-        Some(InvalidCode) => {
-            "Code d'appairage faux, expiré ou déjà utilisé : générez-en un nouveau dans le dashboard.".into()
+    use argonis_client::error::ApiCode::{
+        Expired, Internal, InvalidCode, Pending, RateLimited, Rejected, Revoked, Unauthorized,
+    };
+    let s = match (e, e.api_code()) {
+        (_, Some(InvalidCode)) => {
+            "Code d'appairage faux, expiré ou déjà utilisé : affichez un nouveau QR code dans le dashboard."
         }
-        Some(Pending) => "En attente de confirmation dans le dashboard.".into(),
-        Some(Rejected) => "L'appairage a été refusé dans le dashboard.".into(),
-        Some(Revoked) => "Cet appareil a été révoqué sur le serveur.".into(),
-        Some(RateLimited) => "Trop de tentatives : réessayez dans une minute.".into(),
-        _ => e.to_string(),
+        (_, Some(Pending)) => "Confirmez ce poste dans le dashboard du serveur.",
+        (_, Some(Rejected)) => "L'appairage a été refusé dans le dashboard : appairez à nouveau ce poste.",
+        (_, Some(Revoked)) => "Ce poste a été révoqué sur le serveur : appairez-le à nouveau.",
+        (_, Some(RateLimited)) => "Trop de tentatives : réessayez dans une minute.",
+        (_, Some(Unauthorized | Expired)) => {
+            "Le serveur ne reconnaît plus la session de ce poste : appairez-le à nouveau."
+        }
+        (Error::Api { status: 502..=504, .. }, _) => {
+            "Le serveur ne répond plus derrière son mandataire : vérifiez qu'Argonis tourne."
+        }
+        (_, Some(Internal)) | (Error::Api { status: 500.., .. }, _) => {
+            "Le serveur a rencontré une erreur : réessayez, et voyez ses journaux si elle revient."
+        }
+        (Error::Transport(_), _) => match transport(e) {
+            Transport::Pin => {
+                "Le certificat du serveur a changé depuis l'appairage : s'il a été réinstallé, appairez à nouveau ce poste ; sinon, n'allez pas plus loin."
+            }
+            Transport::Dns => "Adresse du serveur introuvable : vérifiez le réseau ou le VPN.",
+            Transport::Refused => {
+                "Le serveur refuse la connexion : vérifiez qu'Argonis tourne et que son port est ouvert."
+            }
+            Transport::Timeout => "Le serveur ne répond pas : vérifiez le réseau, le VPN ou le pare-feu.",
+            Transport::Other => "Serveur injoignable : vérifiez le réseau, le VPN ou l'adresse.",
+        },
+        (Error::Decode(_), _) => "Réponse inattendue du serveur : mettez à jour Argonis ou ce programme.",
+        (Error::VerificationMismatch { .. }, _) => {
+            "Les codes de vérification diffèrent : quelqu'un s'interpose peut-être. Appairage annulé ; recommencez depuis un réseau sûr."
+        }
+        _ => return e.to_string(),
+    };
+    s.to_owned()
+}
+
+/// Pendant l'appairage, un certificat qui ne correspond pas vient d'un QR code d'un autre
+/// serveur, ou périmé : pas d'un serveur réinstallé.
+pub fn describe_pairing(e: &Error) -> String {
+    if matches!(e, Error::InvalidLink(_)) {
+        "Lien illisible : copiez à nouveau le lien argonis://pair du dashboard.".to_owned()
+    } else if matches!(e, Error::Transport(_)) && transport(e) == Transport::Pin {
+        "Le certificat du serveur ne correspond pas au QR code : affichez-en un nouveau ; si cela revient, quelqu'un s'interpose peut-être.".to_owned()
+    } else {
+        describe(e)
     }
 }
 
@@ -296,11 +386,13 @@ impl App {
             views: HashMap::new(),
             demo,
             demo_quiet,
+            repair: false,
             toasts: Vec::new(),
             settings,
             updater,
             install: install_state,
             mcp: McpState::default(),
+            urgent_seen: HashMap::new(),
             palette: shell::Palette::default(),
             run,
             restarting: false,
@@ -380,7 +472,8 @@ impl App {
         let link = match PairingLink::parse(&self.pair.link) {
             Ok(l) => l,
             Err(e) => {
-                self.pair.error = Some(e.to_string());
+                self.pair.detail = Some(e.to_string());
+                self.pair.error = Some(describe_pairing(&e));
                 return;
             }
         };
@@ -390,6 +483,7 @@ impl App {
             return;
         }
         self.pair.error = None;
+        self.pair.detail = None;
         self.pair.busy = true;
         let name = if self.pair.device_name.trim().is_empty() {
             "Argonis Desktop".to_owned()
@@ -571,6 +665,12 @@ impl App {
         });
     }
 
+    /// Oublie un serveur qui refuse ce poste, puis ouvre l'appairage : un seul clic pour recommencer
+    pub fn pair_again(&mut self, id: &str) {
+        self.repair = true;
+        self.forget(id);
+    }
+
     fn remove_local(&mut self, id: &str) {
         match self.store.remove(id) {
             Ok(all) => self.profiles = all,
@@ -578,7 +678,8 @@ impl App {
         }
         self.views.remove(id);
         self.current = self.profiles.first().map(|p| p.device_id.clone());
-        let page = if self.current.is_some() { Page::Overview } else { Page::Pair };
+        let page =
+            if self.current.is_some() && !std::mem::take(&mut self.repair) { Page::Overview } else { Page::Pair };
         self.page = page;
         motion::restart_page(&self.ctx);
     }
@@ -676,11 +777,12 @@ impl App {
             Msg::Summary(id, r) => self.on_summary(&id, r),
             Msg::Findings(id, generation, r) => self.on_findings(&id, generation, r),
             Msg::Plan(id, r) => self.on_plan(&id, r),
+            Msg::OpenGesture(id, action) => self.open_gesture(&id, &action),
             Msg::History(id, more, r) => self.on_history(&id, more, r),
             Msg::Intrusion(id, r) => self.on_intrusion(&id, r),
             Msg::IntrusionDone(id, r) => self.on_intrusion_done(&id, r),
             Msg::Vuln(id, r) => self.on_vuln(&id, r),
-            Msg::Forgot(id, r) => self.on_forgot(&id, r),
+            Msg::Forgot(id, r) => self.on_forgot(&id, r.is_ok()),
             Msg::Installed(r) => self.on_installed(r),
             Msg::Mcp(report, clients) => self.on_mcp(report, clients),
         }
@@ -692,6 +794,7 @@ impl App {
             Ok(link) => {
                 self.pair.link = link;
                 self.pair.error = None;
+                self.pair.detail = None;
             }
             Err(e) if e.is_empty() => {} // sélection annulée
             Err(e) => self.pair.error = Some(e),
@@ -736,7 +839,10 @@ impl App {
                     self.start_page_from_env();
                 }
             }
-            Err(e) => self.pair.error = Some(describe(&e)),
+            Err(e) => {
+                self.pair.detail = Some(e.to_string());
+                self.pair.error = Some(describe_pairing(&e));
+            }
         }
     }
 
@@ -804,10 +910,15 @@ impl App {
         v.loading = v.loading.saturating_sub(1);
         match r {
             Ok(p) => {
+                let fresh = fresh_urgent(self.urgent_seen.get(id), &p);
+                self.urgent_seen
+                    .insert(id.to_owned(), p.actions.iter().filter(|a| a.urgent).map(|a| a.id.clone()).collect());
+                let v = self.view(id);
                 v.plan = Some(p);
                 v.plan_unsupported = false;
                 v.plan_error = None;
                 v.unreachable = None;
+                self.notify_urgent(id, &fresh);
             }
             // Un serveur d'avant le plan d'action : la vue d'ensemble le dit, sans erreur
             Err(Error::Api { status: 404 | 405, .. }) => {
@@ -819,6 +930,44 @@ impl App {
                 self.on_error(id, &e);
             }
         }
+    }
+
+    /// Une notification du système par geste urgent nouveau ; au-delà de trois d'un coup, une
+    /// seule qui les compte. Rien quand la fenêtre est au premier plan : la page le montre.
+    fn notify_urgent(&self, id: &str, fresh: &[(String, String)]) {
+        let focused = self.ctx.input(|i| i.viewport().focused) == Some(true);
+        if fresh.is_empty() || focused || !self.settings.notifications || self.is_screenshot() {
+            return;
+        }
+        let server = self.profiles.iter().find(|p| p.device_id == id).map_or("Argonis", |p| p.label());
+        let quiet = notify::night();
+        let notes: Vec<(notify::Note, &String)> = if let (true, Some((first, t))) = (fresh.len() > 3, fresh.first()) {
+            let body = format!("{t}, et {} autres", fresh.len() - 1);
+            let title = format!("{server} : {} gestes urgents", fresh.len());
+            vec![(notify::Note { title, body, quiet }, first)]
+        } else {
+            let title = format!("{server} : geste urgent");
+            fresh.iter().map(|(a, t)| (notify::Note { title: title.clone(), body: t.clone(), quiet }, a)).collect()
+        };
+        for (note, action) in notes {
+            let (tx, ctx, id, action) = (self.tx.clone(), self.ctx.clone(), id.to_owned(), action.clone());
+            notify::send(note, move || {
+                let _ = tx.send(Msg::OpenGesture(id, action));
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    /// Le clic sur une notification : la fenêtre revient, sur le geste
+    fn open_gesture(&mut self, id: &str, action: &str) {
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if self.profile(id).is_none() {
+            return;
+        }
+        self.select(id);
+        self.go(Page::Overview);
+        pages::overview::focus(&self.ctx, action);
     }
 
     fn on_history(&mut self, id: &str, more: bool, r: Result<argonis_client::model::History, Error>) {
@@ -880,15 +1029,12 @@ impl App {
         }
     }
 
-    fn on_forgot(&mut self, id: &str, r: Result<(), Error>) {
-        if let Err(e) = r {
-            // Le profil local est supprimé quand même : la clé disparaît du poste.
-            self.warn(format!(
-                "Révocation côté serveur impossible ({}) : pensez à révoquer l'appareil dans le dashboard.",
-                describe(&e)
-            ));
-        } else {
+    fn on_forgot(&mut self, id: &str, told: bool) {
+        if told {
             self.notify("Appareil révoqué et oublié.");
+        } else {
+            // Le profil local est supprimé quand même : la clé disparaît du poste.
+            self.warn("Oublié ici, mais le serveur n'a pas pu être prévenu : révoquez ce poste dans son dashboard.");
         }
         self.remove_local(id);
     }
@@ -1082,5 +1228,50 @@ mod tests {
         // Le serveur a répondu : une 404 (serveur ancien) ou une erreur d'API n'est pas une panne
         assert!(!unreachable(&api(404)));
         assert!(!unreachable(&Error::Decode("json".into())));
+        // Un certificat changé n'est pas une panne réseau : on refuse de croire le serveur
+        assert!(!unreachable(&Error::Transport(PIN.into())));
+    }
+
+    #[test]
+    fn only_a_new_urgent_gesture_is_notified() {
+        use argonis_client::model::{Action, Plan};
+        let act =
+            |id: &str, urgent| Action { id: id.into(), title: format!("geste {id}"), urgent, ..Default::default() };
+        let plan = Plan { actions: vec![act("a", true), act("b", true), act("c", false)], ..Default::default() };
+        // Le premier plan d'un serveur ne notifie rien : ce qui était là l'était déjà
+        assert_eq!(fresh_urgent(None, &plan), Vec::<(String, String)>::new());
+        let seen: BTreeSet<String> = ["a".to_owned()].into();
+        // Un geste urgent inconnu, une notification ; jamais pour un geste qui n'est pas urgent
+        assert_eq!(fresh_urgent(Some(&seen), &plan), vec![("b".to_owned(), "geste b".to_owned())]);
+    }
+
+    const PIN: &str =
+        "connexion impossible : certificat inattendu : l'empreinte ne correspond pas à celle de l'appairage";
+
+    #[test]
+    fn each_failure_says_what_to_do_in_one_sentence() {
+        let t = |m: &str| describe(&Error::Transport(m.into()));
+        assert!(t(PIN).contains("a changé depuis l'appairage"), "{}", t(PIN));
+        assert!(t("tcp connect error: Connection refused (os error 111)").contains("refuse la connexion"));
+        assert!(t("dns error: failed to lookup address information").contains("introuvable"));
+        assert!(t("operation timed out").contains("ne répond pas"));
+        assert!(t("network unreachable").starts_with("Serveur injoignable"));
+        let api = |status, code| Error::Api { status, code, message: "interne".into() };
+        assert!(describe(&api(401, ApiCode::Unauthorized)).contains("appairez-le à nouveau"));
+        assert!(describe(&api(500, ApiCode::Internal)).contains("journaux"));
+        assert!(describe(&api(502, ApiCode::Other(String::new()))).contains("mandataire"));
+        // Pendant l'appairage, le certificat vient du QR code
+        assert!(describe_pairing(&Error::Transport(PIN.into())).contains("QR code"));
+        for e in [
+            Error::Transport(PIN.into()),
+            Error::Transport("x".into()),
+            Error::Decode("json".into()),
+            api(401, ApiCode::Unauthorized),
+            api(400, ApiCode::InvalidCode),
+        ] {
+            let s = describe(&e);
+            // Une phrase, qui dit quoi faire après les deux-points
+            assert!(s.contains(" : ") && s.ends_with('.'), "{s}");
+        }
     }
 }

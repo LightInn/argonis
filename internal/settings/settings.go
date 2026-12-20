@@ -77,7 +77,7 @@ type Field struct {
 var Fields = []Field{
 	{
 		Key: keyWebhooks, Group: GroupAlerts, Label: "Destinations des alertes", Kind: List, Secret: true,
-		Help: "Discord, Slack, ntfy ou JSON, préfixe facultatif discord: slack: ntfy: json:. Ajoutez « dossier=nom » après l'adresse pour n'y envoyer que les failles d'un dossier. Les adresses contiennent un secret : elles ne sont jamais réaffichées.",
+		Help: "Discord, Slack, ntfy ou JSON, préfixe facultatif discord: slack: ntfy: json:. Ajoutez « dossier=nom » après l'adresse pour n'y envoyer que les failles d'un dossier (sans les événements de la flotte : machines, veille, intrusion). Les adresses contiennent un secret : elles ne sont jamais réaffichées.",
 	},
 	{
 		Key: "alerts.min", Group: GroupAlerts, Label: "Seuil d'alerte", Kind: Select, Options: []string{"urgent", "haute", "moyenne"},

@@ -66,3 +66,22 @@ func TestNotifierRoutesByFolder(t *testing.T) {
 		t.Errorf("sans option : %s", b)
 	}
 }
+
+// Les événements de la flotte ne vont pas aux destinations réservées à un dossier : le canal
+// d'un client n'apprend rien des machines des autres.
+func TestBroadcastSkipsFolderHooks(t *testing.T) {
+	paths := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { paths[r.URL.Path]++ }))
+	defer srv.Close()
+	hooks, err := ParseHooks("json:" + srv.URL + "/client dossier=client-a json:" + srv.URL + "/tout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &Notifier{Sender: NewSender("test"), Hooks: hooks}
+	if err := n.Broadcast(context.Background(), []Event{{Tag: "SILENCE", Subject: "db-client-b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if paths["/client"] != 0 || paths["/tout"] != 1 {
+		t.Errorf("%v", paths)
+	}
+}

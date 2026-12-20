@@ -271,6 +271,7 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 	for _, f := range folders {
 		d.Names = append(d.Names, f.Name)
 	}
+	d.showPlacement()
 	nodes := map[string]bool{}
 	for _, t := range ov.Targets {
 		nodes[t.Node] = true
@@ -285,6 +286,23 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.renderCached(w, r, key, pageProjets, "layout", d)
+}
+
+// showPlacement : dès qu'un dossier existe, chaque groupe a son pli « Ranger dans un
+// dossier » ; avant, une seule entrée sous la liste (le gabarit), pour ne pas en semer un
+// par groupe chez qui ne range rien.
+func (d *projetsData) showPlacement() {
+	if len(d.Names) == 0 {
+		return
+	}
+	for i := range d.Groups {
+		d.Groups[i].Place.Show = true
+	}
+	for i := range d.Folders {
+		for j := range d.Folders[i].Groups {
+			d.Folders[i].Groups[j].Place.Show = true
+		}
+	}
 }
 
 // projectGroups compte les gestes de chaque groupe et range d'abord les groupes où il y a

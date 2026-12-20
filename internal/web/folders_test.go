@@ -23,10 +23,21 @@ func TestFolders(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	// Sans règle : la page Projets reste celle d'avant.
+	// Sans règle : la page Projets reste celle d'avant, avec une seule entrée pour ranger.
 	_, body, _ := get(t, h, "GET", "/projets", nil)
-	if strings.Contains(body, `class="pfolder`) || strings.Contains(body, "folder-scope") || strings.Contains(body, "dossiers,") {
-		t.Fatal("sans dossier, rien ne doit changer à l'écran")
+	if strings.Contains(body, `class="pfolder`) || strings.Contains(body, "folder-scope") || strings.Contains(body, "dossiers,") ||
+		strings.Count(body, "Ranger dans un dossier") != 1 || !strings.Contains(body, `<option>Perso / production</option>`) {
+		t.Fatal("sans dossier, rien ne doit changer à l'écran, sauf une entrée pour ranger")
+	}
+	// Cette entrée range un groupe entier par son nom.
+	if code := postForm(t, h, "/projets/ranger", url.Values{"group": {"Perso / production"}, "folder": {"blog"}}, true); code != http.StatusNoContent {
+		t.Fatalf("ranger un groupe : %d", code)
+	}
+	if f, _, _ := st.Placement(ctx, "vps1/container:app123"); f != "blog" {
+		t.Fatalf("groupe non rangé : %q", f)
+	}
+	if err := st.SetPlacement(ctx, []string{"vps1/container:app123"}, "", ""); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := st.SetFleetRules(ctx, "client-a=project:perso*", "env:prod=node:vps1"); err != nil {
@@ -58,6 +69,10 @@ func TestFolders(t *testing.T) {
 	}
 	if _, body, _ = get(t, h, "GET", "/failles/export?format=json", map[string]string{"Cookie": cookieFolder + "=-"}); strings.TrimSpace(body) != "[]" {
 		t.Errorf("l'export suit le dossier : %s", body)
+	}
+	// Le « × » de la puce oublie le dossier et garde les autres filtres.
+	if _, body, _ = get(t, h, "GET", "/failles?q=lodash&kev=1", jar); !strings.Contains(body, `href="/failles?dossier=&amp;kev=1&amp;q=lodash"`) {
+		t.Error("le × de la puce doit garder les filtres de la page")
 	}
 	// ?dossier= vide l'oublie.
 	if _, _, hdr = get(t, h, "GET", "/?dossier=", jar); !strings.Contains(hdr.Get("Set-Cookie"), "Max-Age=0") {

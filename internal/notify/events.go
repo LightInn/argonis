@@ -49,13 +49,16 @@ func (a Alert) ntfyEvents() []ntfyMsg {
 	return out
 }
 
-// Broadcast envoie des événements à toutes les destinations.
+// Broadcast envoie des événements de la flotte (machine silencieuse, veille, intrusion)
+// aux destinations générales : une destination réservée à un dossier (celui d'un client)
+// ne doit pas recevoir ce qui se passe chez les autres.
 func (n *Notifier) Broadcast(ctx context.Context, events []Event) error {
-	if len(events) == 0 || len(n.Hooks) == 0 {
+	hooks := n.General()
+	if len(events) == 0 || len(hooks) == 0 {
 		return nil
 	}
 	var errs []string
-	for _, h := range n.Hooks {
+	for _, h := range hooks {
 		if err := n.Sender.Send(ctx, h, Alert{Events: events, Link: n.Link}); err != nil {
 			errs = append(errs, err.Error())
 		}

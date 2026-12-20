@@ -21,17 +21,22 @@ const (
 )
 
 // scope : le dossier auquel une page est restreinte ("" : aucun), lu par le layout.
-type scope struct{ Folder string }
+type scope struct {
+	Folder string
+	Clear  string // la même adresse sans le dossier, les autres filtres gardés
+}
 
-// FolderName : voir folderOf.
-func (s scope) FolderName() string { return s.Folder }
+// folderScope : voir folderOf.
+func (s scope) folderScope() scope { return s }
 
-// folderOf renvoie le dossier d'une page restreinte à un dossier ("" sinon).
-func folderOf(d any) string {
-	if f, ok := d.(interface{ FolderName() string }); ok {
-		return f.FolderName()
+// folderOf renvoie le dossier d'une page restreinte à un dossier (nil sinon).
+func folderOf(d any) *scope {
+	if f, ok := d.(interface{ folderScope() scope }); ok {
+		if s := f.folderScope(); s.Folder != "" {
+			return &s
+		}
 	}
-	return ""
+	return nil
 }
 
 // folderLabel : le nom d'un dossier tel qu'il s'affiche.
@@ -43,7 +48,16 @@ func folderLabel(f string) string {
 }
 
 // scopeOf : le dossier de la requête (voir scoped).
-func scopeOf(r *http.Request) scope { return scope{store.FolderScope(r.Context())} }
+func scopeOf(r *http.Request) scope {
+	f := store.FolderScope(r.Context())
+	if f == "" {
+		return scope{}
+	}
+	q := r.URL.Query()
+	q.Set(paramFolder, "") // vide : oublie le dossier (et son cookie)
+	q.Del("offset")
+	return scope{Folder: f, Clear: r.URL.Path + "?" + q.Encode()}
+}
 
 // scoped restreint une page au dossier demandé : ?dossier=x le choisit (et le garde dans
 // un cookie), ?dossier= l'oublie, sinon le cookie décide.
@@ -135,6 +149,7 @@ func compareFolders(a, b string) int {
 type placement struct {
 	Folder, Labels string
 	IDs            []string
+	Show           bool // le pli du groupe est montré (voir showPlacement)
 }
 
 func placementOf(ts []store.TargetSummary) placement {
@@ -166,9 +181,17 @@ func (s *Server) place(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	want := r.PostForm["id"]
+	if g := r.PostForm.Get("group"); g != "" { // entrée unique de la page : un groupe par son nom
+		for _, tg := range groupTargets(ov.Targets) {
+			if tg.Title == g {
+				want = append(want, placementOf(tg.Targets).IDs...)
+			}
+		}
+	}
 	var ids []string
 	for _, t := range ov.Targets {
-		if slices.Contains(r.PostForm["id"], t.ID) {
+		if slices.Contains(want, t.ID) {
 			ids = append(ids, t.ID)
 		}
 	}

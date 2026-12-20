@@ -666,6 +666,8 @@ table.bumps td.b-act { text-align: right; white-space: nowrap; }
 .pg-place > summary::-webkit-details-marker { display: none; }
 .pg-place form { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; padding: 0 22px 14px; }
 .pg-place label { display: grid; gap: 4px; font-size: 12.5px; color: var(--t2); flex: 1 1 180px; }
+.pg-place-page { border-top: 0; margin-top: 4px; }
+.pg-place.pg-place-page > summary, .pg-place.pg-place-page form, .pg-place.pg-place-page p { padding-left: 0; padding-right: 0; }
 .folder-scope { margin: 16px 0 0; }
 @media (max-width: 760px) { .pfolder > summary { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 16px; } .pfolder .pg-count { display: none; } .pf-filter { grid-column: 2; justify-self: end; }
   .pg-place > summary { padding: 10px 16px; } .pg-place form { padding: 0 16px 14px; } }

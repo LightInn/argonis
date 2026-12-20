@@ -19,6 +19,14 @@
 </details>
 {{end}}{{else}}{{range .Groups}}{{template "pgroup" .}}
 {{else}}<p class="empty">Aucune cible : lancez la première analyse depuis l'<a href="/">Aperçu</a>.</p>{{end}}{{end}}
+{{if and .Groups (not .Names)}}<details class="pg-place pg-place-page"><summary class="muted small">Ranger dans un dossier</summary>
+  <form hx-post="/projets/ranger" hx-swap="none">
+    <label>Groupe <select name="group">{{range .Groups}}<option>{{.Title}}</option>{{end}}</select></label>
+    <label>Dossier <input type="text" name="folder" maxlength="200" placeholder="client-a" autocomplete="off" required></label>
+    <label>Étiquettes <input type="text" name="labels" maxlength="200" placeholder="env:prod, client:x" autocomplete="off"></label>
+    <button type="submit" class="btn secondary dense">Ranger</button>
+  </form>
+  <p class="muted small">Ou des règles à motifs, pour toute la flotte : Réglages, Interface.</p></details>{{end}}
 {{end}}
 
 {{define "pgroup"}}<details class="pgroup{{if .Urgent}} urgent{{end}}" id="g-{{anchor .Title}}"{{if .Urgent}} open{{end}}>
@@ -40,12 +48,12 @@
     <span class="pt-pills small muted">{{if .Relevant.Total}}{{.Relevant.Total}} {{plural .Relevant.Total "faille" "failles"}}{{else}}aucune faille{{end}}{{if .Noise}} <span title="Probablement non atteignables ou non utilisées">(+{{.Noise}} masquées)</span>{{end}}</span>
   </li>{{end}}
   </ul>
-  <details class="pg-place"><summary class="muted small">Ranger dans un dossier</summary>
+  {{if .Place.Show}}<details class="pg-place"><summary class="muted small">Ranger dans un dossier</summary>
   <form hx-post="/projets/ranger" hx-swap="none">
     {{range .Place.IDs}}<input type="hidden" name="id" value="{{.}}">{{end}}
     <label>Dossier <input type="text" name="folder" value="{{.Place.Folder}}" list="dossiers" maxlength="200" placeholder="selon les règles" autocomplete="off"></label>
     <label>Étiquettes <input type="text" name="labels" value="{{.Place.Labels}}" maxlength="200" placeholder="env:prod, client:x" autocomplete="off"></label>
     <button type="submit" class="btn secondary dense">Ranger</button>
-  </form></details>
+  </form></details>{{end}}
 </details>
 {{end}}

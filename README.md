@@ -419,7 +419,7 @@ Pour ranger une flotte de projets (personnels, clients, travail) : chaque cible 
 - **À la main** : sur la page Projets, « Ranger dans un dossier » sous chaque groupe ; le dossier choisi l'emporte sur les règles, les étiquettes s'ajoutent. Un dossier vide rend la main aux règles.
 - **Page Projets** : une ligne par dossier, repliable, qui dit combien de gestes il porte et combien sont urgents ; « filtrer » restreint tout le dashboard à ce dossier.
 - **Filtre** : `?dossier=nom` (ou `?dossier=-`, les cibles sans dossier) restreint l'Aperçu, À faire, Failles, Projets et l'export ; il suit la navigation jusqu'à « × ». L'API et le MCP acceptent `folder` (voir [docs/api.md](docs/api.md)).
-- **Alertes par dossier** : `https://… dossier=client-a` dans les destinations n'y envoie que les failles de ce dossier ; `argonis export --dossier client-a` en sort la liste.
+- **Alertes par dossier** : `https://… dossier=client-a` dans les destinations n'y envoie que les failles de ce dossier (les événements de la flotte, machine silencieuse, veille ou intrusion, ne vont qu'aux destinations sans dossier) ; `argonis export --dossier client-a` en sort la liste.
 
 ## Suivre les failles
 

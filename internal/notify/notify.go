@@ -39,7 +39,8 @@ type Hook struct {
 	URL  string
 	// Folder : la destination ne reçoit que les failles de ce dossier (option « dossier=nom »,
 	// store.NoFolder : les cibles sans dossier) ; "" : toutes. Les événements de la flotte
-	// (machine silencieuse, veille, intrusion, mise à jour) vont à toutes les destinations.
+	// (machine silencieuse, veille, intrusion) et tout envoi qui couvre toute la flotte ne
+	// vont qu'aux destinations générales (General).
 	Folder string
 }
 
@@ -419,6 +420,18 @@ type Notifier struct {
 	Link   string           // adresse du dashboard
 	Patch  bool             // signaler les correctifs devenus disponibles (voir WatchPatches)
 	Now    func() time.Time // horloge (time.Now par défaut), réglable pour les tests
+}
+
+// General : les destinations qui ne sont réservées à aucun dossier, seules à recevoir ce
+// qui concerne toute la flotte.
+func (n *Notifier) General() []Hook {
+	var out []Hook
+	for _, h := range n.Hooks {
+		if h.Folder == "" {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // LinkFor renvoie l'adresse de la fiche : celle du dashboard si elle est connue, sinon osv.dev.

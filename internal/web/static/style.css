@@ -681,3 +681,12 @@ table.findings td { min-height: 56px; }
   [data-sober="1"] .dock .m-only { display: inline-flex; }
   [data-sober="1"] .dock a[aria-current="page"] { text-underline-offset: 6px; }
 }
+
+/* Réglages : sélections à cocher (dépôts du jeton, registres vus, rattachements à trancher) */
+.pick fieldset { border: 0; padding: 0; margin: 0 0 12px; }
+.pick legend { font: 600 15px/22px "Geist", sans-serif; color: var(--tx); margin-bottom: 8px; }
+.pick .checks { max-height: 320px; overflow-y: auto; }
+.pick .checks label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.pick .decl-file { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.pick .decl-file code { word-break: break-all; }
+.list-check { min-height: 1.4em; margin: 0 0 4px; max-width: 860px; }

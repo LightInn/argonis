@@ -98,12 +98,14 @@ type Bumper struct {
 	Dir     string // où cloner les dépôts
 	Workers int
 
-	mu       sync.Mutex
-	cfg      BumperConfig
-	prBusy   atomic.Bool
-	testBusy atomic.Bool
-	openBusy atomic.Bool
-	expanded map[string]expansion
+	mu          sync.Mutex
+	cfg         BumperConfig
+	appliedAt   time.Time // dernière configuration reçue (réglages relus par le collecteur)
+	prBusy      atomic.Bool
+	testBusy    atomic.Bool
+	openBusy    atomic.Bool
+	catalogBusy atomic.Bool
+	expanded    map[string]expansion
 }
 
 const scopeContainers = "conteneurs"
@@ -112,10 +114,16 @@ const scopeContainers = "conteneurs"
 // données d'un dépôt retiré sont purgées.
 func (b *Bumper) Apply(ctx context.Context, c BumperConfig) {
 	b.mu.Lock()
+	oldToken := b.cfg.Token
 	b.cfg = c
+	b.appliedAt = time.Now()
+	at := b.appliedAt
 	b.mu.Unlock()
 	if b.Store == nil {
 		return
+	}
+	if c.Token != oldToken {
+		b.tokenChanged(ctx, c.Token, at)
 	}
 	if n := strconv.Itoa(len(c.Repos)); true {
 		if old, _ := b.Store.Meta(ctx, store.MetaRepoCount); old != n {
@@ -227,6 +235,9 @@ func (b *Bumper) background(ctx context.Context) {
 	}
 	if b.testBusy.CompareAndSwap(false, true) {
 		go func() { defer b.testBusy.Store(false); b.testTick(ctx) }()
+	}
+	if b.catalogBusy.CompareAndSwap(false, true) {
+		go func() { defer b.catalogBusy.Store(false); b.catalogTick(ctx) }()
 	}
 }
 

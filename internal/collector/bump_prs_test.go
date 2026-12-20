@@ -23,7 +23,9 @@ type fakeGH struct {
 	delay    time.Duration
 	gql, fil atomic.Int32
 	orgs     string
-	repoCode map[string]int // /repos/o/n → code HTTP (404…) ; absent : 200
+	repoCode map[string]int  // /repos/o/n → code HTTP (404…) ; absent : 200
+	forbid   map[string]bool // chemins refusés au jeton (403 « not accessible »)
+	user     string          // réponse de /user/repos
 }
 
 func prNode(n int, author, branch string, updated time.Time) string {
@@ -45,6 +47,10 @@ func (f *fakeGH) start(t *testing.T) *httptest.Server {
 			return
 		}
 		switch {
+		case f.forbid[r.URL.Path]:
+			http.Error(w, `{"message":"Resource not accessible by personal access token"}`, http.StatusForbidden)
+		case r.URL.Path == "/user/repos":
+			_, _ = fmt.Fprint(w, f.user)
 		case r.URL.Path == "/graphql":
 			f.gql.Add(1)
 			_, _ = fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"nodes":[%s]}}}}`, prs)

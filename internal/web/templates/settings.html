@@ -10,7 +10,7 @@
 {{template "settingspanel" .}}
 {{end}}
 
-{{define "settingspanel"}}<div id="settings-panel" class="panel"{{if .Test.Pending}} hx-get="/parametres/panel?tab={{.Section}}" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+{{define "settingspanel"}}<div id="settings-panel" class="panel"{{if .Polling}} hx-get="/parametres/panel?tab={{.Section}}" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
 <p class="muted">{{.Panel.Help}}</p>
 {{if .Message}}<p class="notice ok">{{.Message}}</p>{{end}}
 {{if .Error}}<p class="notice bad">{{.Error}}</p>{{end}}
@@ -44,17 +44,54 @@
 
 {{define "listeditor"}}{{if .Key}}<section class="list-card">
   <h3>{{.Label}}</h3>
-  <p class="muted small">{{.Help}}</p>
-  {{if .Items}}<ul class="items">{{range $i, $it := .Items}}<li><code>{{$it}}</code>
-    {{if $.Removable}}<form class="inline" hx-post="/parametres/liste/drop" hx-target="#settings-panel" hx-swap="outerHTML"><input type="hidden" name="key" value="{{$.Key}}"><input type="hidden" name="index" value="{{$i}}"><button class="btn secondary btn-small" aria-label="Retirer {{$it}}">Retirer</button></form>{{end}}</li>{{end}}</ul>
+  {{if .Items}}<ul class="items">{{range $i, $it := .Items}}<li><span><code>{{$it.Text}}</code>{{if $it.Msg}}<br><span class="small {{if eq $it.Status "ok"}}ok-text{{else}}err-text{{end}}">{{$it.Msg}}</span>{{end}}</span>
+    {{if $.Removable}}<form class="inline" hx-post="/parametres/liste/drop" hx-target="#settings-panel" hx-swap="outerHTML"><input type="hidden" name="key" value="{{$.Key}}"><input type="hidden" name="index" value="{{$i}}"><button class="btn secondary btn-small" aria-label="Retirer {{$it.Text}}">Retirer</button></form>{{end}}</li>{{end}}</ul>
   {{if not .Removable}}<p class="muted small">Défini par l'environnement du serveur. En ajouter un ici le remplace par votre liste.</p>{{end}}
   {{else}}<p class="empty">Aucun élément pour l'instant.</p>{{end}}
   <form class="inline-add" hx-post="/parametres/liste/add" hx-target="#settings-panel" hx-swap="outerHTML">
     <input type="hidden" name="key" value="{{.Key}}">
-    <input type="text" name="value" placeholder="{{.Example}}" autocomplete="off" spellcheck="false" aria-label="{{.Label}} : nouvel élément">
+    <input type="text" name="value" placeholder="{{.Placeholder}}" autocomplete="off" spellcheck="false" aria-label="{{.Label}} : nouvel élément" aria-describedby="chk-{{.Key}}"
+      hx-post="/parametres/liste/check" hx-trigger="input changed delay:400ms" hx-target="next .list-check" hx-swap="innerHTML">
     <button class="btn">Ajouter</button>
   </form>
+  <p id="chk-{{.Key}}" class="small list-check" aria-live="polite"></p>
 </section>{{end}}{{end}}
+
+{{define "listcheck"}}{{if .Msg}}<span class="{{if .OK}}ok-text{{else}}err-text{{end}}">{{.Msg}}</span>{{end}}{{end}}
+
+{{define "repopicker"}}
+{{if .Catalog.Pending}}<p class="muted small">Lecture des dépôts du jeton…</p>
+{{else if .Catalog.Message}}<p class="small err-text">{{.Catalog.Message}}</p>{{end}}
+{{if .Repos}}<form class="list-card pick" hx-post="/parametres/liste/pick" hx-target="#settings-panel" hx-swap="outerHTML">
+  <input type="hidden" name="key" value="connectors.repos">
+  <fieldset class="checks"><legend>Dépôts lisibles avec ce jeton</legend>
+  {{range .Repos}}<label><input type="checkbox" name="repo" value="{{.FullName}}"{{if or .Checked .Group}} checked{{end}}{{if and .Group (not .Checked)}} disabled{{end}}> <code>{{.FullName}}</code>{{if .Private}} <span class="tag">privé</span>{{end}}{{if .Group}} <span class="muted small">via {{.Group}}</span>{{end}}</label>
+  {{end}}</fieldset>
+  <button class="btn">Enregistrer la sélection</button>
+  <button type="button" class="btn secondary btn-small" hx-post="/parametres/liste/catalog" hx-target="#settings-panel" hx-swap="outerHTML">Actualiser</button>
+</form>
+{{else if not .Catalog.Pending}}<form class="inline" hx-post="/parametres/liste/catalog" hx-target="#settings-panel" hx-swap="outerHTML">
+  <input type="hidden" name="key" value="connectors.repos"><button class="btn secondary btn-small">Lister les dépôts du jeton</button>
+</form>{{end}}
+{{end}}
+
+{{define "declchoices"}}{{if .Decls}}<form class="list-card pick" hx-post="/parametres/liste/pick" hx-target="#settings-panel" hx-swap="outerHTML">
+  <input type="hidden" name="key" value="connectors.repo_map">
+  <h3>À rattacher</h3>
+  {{range .Decls}}{{$c := .}}<fieldset class="decl"><legend><code>{{.Name}}</code></legend>
+  {{range .Files}}{{$f := .}}<label class="decl-file"><span><b>{{.Repo}}</b> <code>{{.File}}</code></span>
+    <select name="connectors.repo_map" aria-label="Cible déployée par {{.Repo}} {{.File}}"><option value="">—</option>{{range $c.Options}}<option value="{{$f.Repo}}:{{$f.File}}={{.Glob}}">{{.Label}}</option>{{end}}</select></label>
+  {{end}}</fieldset>{{end}}
+  <button class="btn">Enregistrer</button>
+</form>{{end}}{{end}}
+
+{{define "imagepicker"}}{{if .Images}}<form class="list-card pick" hx-post="/parametres/liste/pick" hx-target="#settings-panel" hx-swap="outerHTML">
+  <input type="hidden" name="key" value="origin.own_images">
+  <fieldset class="checks"><legend>Registres vus dans l'inventaire</legend>
+  {{range .Images}}<label><input type="checkbox" name="origin.own_images" value="{{.Pattern}}"> <code>{{.Pattern}}</code> <span class="muted small">{{.Images}} image{{if gt .Images 1}}s{{end}}, dont {{.Example}}</span></label>
+  {{end}}</fieldset>
+  <button class="btn">Ajouter aux vôtres</button>
+</form>{{end}}{{end}}
 
 {{define "alerts"}}
 <h2>Destinations</h2>
@@ -102,8 +139,10 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 <h3 class="stepno">1. Jeton GitHub</h3>
 {{template "fieldform" (.Pick "connectors.github_token")}}
 <h3 class="stepno">2. Dépôts</h3>
+{{template "repopicker" .}}
 {{template "listeditor" (.List "connectors.repos")}}
-<details class="adv"><summary>Réglages avancés : rattachement aux cibles, fréquence</summary>
+{{template "declchoices" .}}
+<details class="adv"><summary>Réglages avancés : règles de rattachement, fréquence</summary>
 {{template "listeditor" (.List "connectors.repo_map")}}
 {{template "fieldform" (.Pick "connectors.pr_interval")}}
 </details>
@@ -136,6 +175,7 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{define "scanpanel"}}
 {{template "fieldform" .}}
 <h2>Origine des images et mises à jour des machines</h2>
+{{template "imagepicker" .}}
 {{template "listeditor" (.List "origin.own_images")}}
 {{template "listeditor" (.List "host.update_commands")}}
 {{end}}

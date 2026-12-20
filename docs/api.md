@@ -120,6 +120,12 @@ Tout appareil appairé et connecté peut lire et modifier les réglages du serve
 `POST /api/v1/settings/test-alert` → 202 : demande un message d'essai à toutes les destinations ; le résultat se lit dans `test_alert`.
 `POST /api/v1/settings/test-connector` → 202 : demande au collecteur de tester les dépôts connectés (`connectors.repos`, jeton `connectors.github_token`) ; le résultat se lit dans `connector_test` de `GET /api/v1/settings` : `{at, ok, message, repos[{name, ok, message}], prs, pending}` (`pending` : un test attend le collecteur ; `prs` : PR de Renovate vues). Les réglages `connectors.repos` (une ligne `nom=url@branche` ou `github:organisation/*`), `connectors.repo_map` (`dépôt:préfixe=motif`), `connectors.pr_interval` et `connectors.github_token` (secret : jamais renvoyé, seulement `set`) suivent le format générique des champs. `GET /api/v1/settings` donne aussi `pr_sync{at, message}` : la date de la dernière lecture des PR et l'erreur éventuelle (jeton refusé, dépôt introuvable, limite de débit) ; un client l'affiche à côté des PR, car sans lui un plan peut montrer une PR fermée depuis.
 
+Ajoutés en v0.11 (additifs) :
+
+- `POST /api/v1/settings/repo-catalog` → 202 : demande au collecteur la liste des dépôts que le jeton `connectors.github_token` peut lire (il la relit aussi seul quand le jeton change). Elle se lit dans `repo_catalog{at, message, repos[{full_name, branch, private}], pending}` de `GET /api/v1/settings` : `message` donne l'erreur de la dernière lecture (jeton refusé…), `pending` qu'une lecture attend le collecteur. Pour surveiller un dépôt coché, ajoutez la ligne `nom=https://github.com/full_name.git@branch` à `connectors.repos`.
+- `connector_test.repos[]` gagne `missing[]` : les droits qui manquent au jeton sur ce dépôt (`"Contents : Read-only"`, `"Pull requests : Read-only"`), quand il voit le dépôt sans pouvoir le lire en entier.
+- `connectors.repos` accepte aussi `organisation/nom` ou l'adresse GitHub seule : la ligne est enregistrée sous la forme `nom=https://github.com/organisation/nom.git`. `origin.own_images` est validé (motifs `registre/projet/*`, sans `https://` ni tag) et normalisé à un motif par ligne.
+
 `POST /api/v1/update` → 202 : installe la dernière version et redémarre le service. 409 `up_to_date` ou `update_running` sinon.
 
 `GET /api/v1/vulns/{id}` → `{id,summary,details,severity,score,cves[],published,modified,references[],findings[…]}`

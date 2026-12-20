@@ -16,6 +16,9 @@ import (
 // testTick exécute le test du connecteur quand le dashboard ou l'API le demande. Le test passe
 // par le réseau : il tourne à part, sans retarder la boucle (et la demande est consommée d'abord).
 func (b *Bumper) testTick(ctx context.Context) {
+	if !b.ready(ctx, store.MetaConnTest) {
+		return
+	}
 	req, err := b.Store.TakeMeta(ctx, store.MetaConnTest)
 	if err != nil || req == "" {
 		return
@@ -75,11 +78,17 @@ func checkRepo(ctx context.Context, gh *github.Client, r BumpRepo) (cr store.Con
 		cr.OK, cr.Message = true, "dépôt hors GitHub : cloné, sans suivi des PR"
 		return cr, 0
 	}
-	msg, err := gh.Check(ctx, m[1], m[2])
+	acc, err := gh.Access(ctx, m[1], m[2])
 	if err != nil {
 		cr.Message = err.Error()
 		return cr, 0
 	}
+	if len(acc.Missing) > 0 {
+		cr.Missing = acc.Missing
+		cr.Message = github.MissingMessage(acc.FullName, acc.Missing)
+		return cr, 0
+	}
+	msg := fmt.Sprintf("%s lisible (branche %s)", acc.FullName, acc.Branch)
 	all, err := gh.PRs(ctx, m[1], m[2])
 	if err != nil {
 		cr.Message = "dépôt lisible mais PR illisibles : " + err.Error()
@@ -92,4 +101,63 @@ func checkRepo(ctx context.Context, gh *github.Client, r BumpRepo) (cr store.Con
 	}
 	cr.OK, cr.Message = true, msg+fmt.Sprintf(", %d PR de Renovate", prs)
 	return cr, prs
+}
+
+// ready dit si une demande du dashboard peut être traitée : les réglages enregistrés avant elle
+// (un dépôt ajouté, un jeton collé) doivent avoir été relus, sinon on testerait l'ancienne
+// configuration. Une demande sans date lisible se traite tout de suite.
+func (b *Bumper) ready(ctx context.Context, key string) bool {
+	req, err := b.Store.Meta(ctx, key)
+	if err != nil || req == "" {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, req)
+	if err != nil {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.appliedAt.Before(at)
+}
+
+// tokenChanged : un nouveau jeton en lecture appelle une nouvelle liste de ses dépôts ; sans
+// jeton, la liste est vidée.
+// La demande porte la date de cette configuration : elle est prête aussitôt.
+func (b *Bumper) tokenChanged(ctx context.Context, token string, at time.Time) {
+	if token == "" {
+		_ = b.Store.SetRepoCatalog(ctx, store.RepoCatalog{At: time.Now().UTC(), Repos: []store.CatalogRepo{}})
+		return
+	}
+	_ = b.Store.SetMeta(ctx, store.MetaRepoCatalogReq, at.UTC().Format(time.RFC3339Nano))
+}
+
+// catalogTick publie, à la demande du dashboard ou après un changement de jeton, la liste des
+// dépôts que le jeton en lecture peut lire.
+func (b *Bumper) catalogTick(ctx context.Context) {
+	if !b.ready(ctx, store.MetaRepoCatalogReq) {
+		return
+	}
+	if req, err := b.Store.TakeMeta(ctx, store.MetaRepoCatalogReq); err != nil || req == "" {
+		return
+	}
+	_ = b.Store.SetRepoCatalog(ctx, b.Catalog(ctx))
+}
+
+// Catalog liste les dépôts que le jeton en lecture peut lire. Les messages viennent du client
+// GitHub : sans le jeton.
+func (b *Bumper) Catalog(ctx context.Context) store.RepoCatalog {
+	res := store.RepoCatalog{At: time.Now().UTC(), Repos: []store.CatalogRepo{}}
+	if b.snapshot().Token == "" {
+		res.Message = "aucun jeton GitHub en lecture : collez-en un pour voir vos dépôts"
+		return res
+	}
+	rs, err := b.gh().Repos(ctx)
+	if err != nil {
+		res.Message = err.Error()
+		return res
+	}
+	for _, r := range rs {
+		res.Repos = append(res.Repos, store.CatalogRepo{FullName: r.FullName, Branch: r.Branch, Private: r.Private})
+	}
+	return res
 }

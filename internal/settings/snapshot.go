@@ -138,7 +138,8 @@ func RequestTest(ctx context.Context, st *store.Store) error {
 
 // RequestConnectorTest demande au collecteur de tester le connecteur de dépôts.
 func RequestConnectorTest(ctx context.Context, st *store.Store) error {
-	return st.SetMeta(ctx, store.MetaConnTest, time.Now().UTC().Format(time.RFC3339))
+	// à la nanoseconde : le collecteur attend d'avoir relu les réglages enregistrés avant la demande
+	return st.SetMeta(ctx, store.MetaConnTest, time.Now().UTC().Format(time.RFC3339Nano))
 }
 
 // LastConnectorTest lit le résultat du dernier test du connecteur (Pending : en attente).

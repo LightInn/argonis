@@ -32,7 +32,7 @@ var bindings = map[string]binding{
 	"connectors.nvd":          feed(func(c *config.Config) *string { return &c.NVDURL }),
 	keyFeeds:                  added(func(c *config.Config) *string { return &c.Feeds }),
 	keyHostCommands:           lines(func(c *config.Config) *string { return &c.HostCommands }),
-	"origin.own_images":       ownImages(),
+	keyOwnImages:              ownImages(),
 	"connectors.github_token": text(func(c *config.Config) *string { return &c.GitHubReadToken }),
 	keyGitHubWrite:            text(func(c *config.Config) *string { return &c.GitHubWriteToken }),
 	keyOpenPR:                 flag(func(c *config.Config) *bool { return &c.OpenPR }),

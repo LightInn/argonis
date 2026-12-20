@@ -212,3 +212,21 @@ func TestSettingsAPIShowsPRSyncStatus(t *testing.T) {
 		t.Fatalf("pr_sync : %v", out["pr_sync"])
 	}
 }
+
+func TestRepoCatalogAPI(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if code, _ := e.call("POST", "/api/v1/settings/repo-catalog", "", nil); code != 401 {
+		t.Fatalf("sans session : %d", code)
+	}
+	tok := e.session()
+	if code, _ := e.call("POST", "/api/v1/settings/repo-catalog", tok, nil); code != 202 {
+		t.Fatalf("demande : %d", code)
+	}
+	_ = e.st.SetRepoCatalog(ctx, store.RepoCatalog{Repos: []store.CatalogRepo{{FullName: "o/infra", Branch: "main", Private: true}}})
+	_, out := e.call("GET", "/api/v1/settings", tok, nil)
+	rc, ok := out["repo_catalog"].(map[string]any)
+	if !ok || rc["pending"] != true || len(rc["repos"].([]any)) != 1 || rc["repos"].([]any)[0].(map[string]any)["full_name"] != "o/infra" {
+		t.Fatalf("repo_catalog : %v", out["repo_catalog"])
+	}
+}

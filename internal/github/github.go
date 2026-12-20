@@ -96,6 +96,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, out a
 	if resp.StatusCode >= 300 {
 		return c.apiError(resp, raw)
 	}
+	if out == nil { // sonde : seul le code de réponse compte
+		return nil
+	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("réponse GitHub illisible : %w", err)
 	}

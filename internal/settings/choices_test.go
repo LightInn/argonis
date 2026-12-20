@@ -1,0 +1,100 @@
+package settings
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/LightInn/argonis/internal/store"
+)
+
+var catalog = store.RepoCatalog{Repos: []store.CatalogRepo{
+	{FullName: "o/infra", Branch: "main", Private: true},
+	{FullName: "o/gitops", Branch: "prod"},
+	{FullName: "autre/infra", Branch: "main"},
+	{FullName: "g/site", Branch: "main"},
+}}
+
+func TestRepoChoicesMarksConfiguredRepos(t *testing.T) {
+	lines := "infra=https://github.com/O/infra.git@main\nlocal=/srv/gitops\ngithub:g/*"
+	got := map[string]RepoChoice{}
+	for _, c := range RepoChoices(lines, catalog) {
+		got[c.FullName] = c
+	}
+	if !got["o/infra"].Checked || got["o/gitops"].Checked || got["autre/infra"].Checked {
+		t.Errorf("cases : %+v", got)
+	}
+	if got["g/site"].Group != "github:g/*" {
+		t.Errorf("un dépôt couvert par un groupe doit le dire : %+v", got["g/site"])
+	}
+}
+
+func TestPickReposAddsAndRemovesOnlyCatalogRepos(t *testing.T) {
+	lines := "infra=https://github.com/o/infra.git@main\nlocal=/srv/gitops\nforge=https://gitlab.com/o/x.git"
+	got := PickRepos(lines, catalog, []string{"o/gitops", "autre/infra"})
+	want := "local=/srv/gitops\nforge=https://gitlab.com/o/x.git\ngitops=https://github.com/o/gitops.git@prod\ninfra=https://github.com/autre/infra.git@main"
+	if got != want {
+		t.Fatalf("obtenu :\n%s\nattendu :\n%s", got, want)
+	}
+	// les noms en double sont préfixés par l'organisation, et la liste reste valide
+	got = PickRepos(lines, catalog, []string{"o/infra", "autre/infra"})
+	if !strings.Contains(got, "infra=https://github.com/o/infra.git@main") || !strings.Contains(got, "autre-infra=https://github.com/autre/infra.git@main") {
+		t.Fatalf("%s", got)
+	}
+	if _, err := validateRepoLines(got); err != nil {
+		t.Fatal(err)
+	}
+	// un nom hors de la liste du jeton n'est jamais ajouté
+	if got := PickRepos("", catalog, []string{"pirate/x"}); got != "" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestImageSuggestions(t *testing.T) {
+	seen := []store.SeenImage{
+		{Image: "harbor.x/calebasse/api:1.2"},
+		{Image: "harbor.x/calebasse/web@sha256:abc"},
+		{Image: "harbor.x/proxy/nginx:1", Own: true},
+		{Image: "ghcr.io/moi/outil:2"},
+		{Image: "nginx:1.27"},
+		{Image: "docker.io/library/redis:7"},
+		{Image: "bitnami/redis:7"},
+		{Image: "registry.local:5000/app:1"},
+		{Image: "deja.fr/p/app:1"},
+	}
+	got := ImageSuggestions(seen, "deja.fr/p/*")
+	var pats []string
+	for _, s := range got {
+		pats = append(pats, s.Pattern)
+	}
+	if strings.Join(pats, " ") != "harbor.x/calebasse/* bitnami/* ghcr.io/moi/* registry.local:5000/*" {
+		t.Fatalf("%v", pats)
+	}
+	if got[0].Images != 2 || got[0].Example != "harbor.x/calebasse/api" {
+		t.Errorf("%+v", got[0])
+	}
+}
+
+func TestListValidatorsExplainWithAnExample(t *testing.T) {
+	for _, c := range []struct{ key, in, want string }{
+		{keyRepos, "o/infra", "infra=https://github.com/o/infra.git"},
+		{keyRepos, "https://github.com/o/infra", "infra=https://github.com/o/infra.git"},
+		{keyRepos, "infra", "attendu organisation/nom"},
+		{keyRepos, "infra=https://user:ghp_x@github.com/o/infra.git", "pas de jeton"},
+		{keyRepoMap, "infra", "infra:clusters/prod/=*prod*"},
+		{keyOwnImages, "https://harbor.x/calebasse/api:1.2", "sans https://, par exemple harbor.x/calebasse/*"},
+		{keyOwnImages, "ghcr.io/moi/app:2", "sans tag"},
+		{keyOwnImages, "ghcr.io/moi/*, harbor.x/p/*", "ghcr.io/moi/*\nharbor.x/p/*"},
+		{keyOwnImages, "ghcr.io/[moi/*", "motif illisible"},
+		{keyFeeds, "oss-security", "par exemple https://"},
+	} {
+		f, _ := Lookup(c.key)
+		v, err := Validate(f, c.in)
+		got := v
+		if err != nil {
+			got = err.Error()
+		}
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%s %q : %q, attendu %q", c.key, c.in, got, c.want)
+		}
+	}
+}

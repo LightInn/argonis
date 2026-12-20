@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ var keyValidators = map[string]func(string) (string, error){
 	keyRepoMap:        validateRepoMap,
 	keyHostCommands:   validateHostCommands,
 	keyFeeds:          validateFeeds,
+	keyOwnImages:      validateImagePatterns,
 }
 
 // Validate contrôle et normalise la valeur d'un champ.
@@ -120,7 +122,7 @@ func validateRepoMap(v string) (string, error) {
 		left, glob, ok := strings.Cut(l, "=")
 		repo, _, ok2 := strings.Cut(left, ":")
 		if !ok || !ok2 || strings.TrimSpace(repo) == "" || strings.TrimSpace(glob) == "" {
-			return "", fmt.Errorf("une règle par ligne, sous la forme dépôt:préfixe=motif : %q", l)
+			return "", fmt.Errorf("%q : attendu dépôt:chemin=cible, par exemple infra:clusters/prod/=*prod*", l)
 		}
 		out = append(out, l)
 	}
@@ -134,7 +136,7 @@ func validateHostCommands(v string) (string, error) {
 			continue
 		}
 		if t, c, ok := strings.Cut(l, "="); !ok || strings.TrimSpace(t) == "" || strings.TrimSpace(c) == "" {
-			return "", fmt.Errorf("une ligne par machine, sous la forme nom=commande : %q", l)
+			return "", fmt.Errorf("%q : attendu machine=commande, par exemple infra=./cli.sh update host", l)
 		}
 	}
 	return strings.Join(splitLines(v), "\n"), nil
@@ -145,7 +147,7 @@ func validateFeeds(v string) (string, error) {
 	var lines []string
 	for _, l := range strings.Fields(v) {
 		if !httpURL(l) {
-			return "", fmt.Errorf("adresse http(s) attendue : %q", l)
+			return "", fmt.Errorf("%q : adresse http(s) d'un flux attendue, par exemple https://www.openwall.com/lists/oss-security/feed/", l)
 		}
 		lines = append(lines, l)
 	}
@@ -155,4 +157,34 @@ func validateFeeds(v string) (string, error) {
 func httpURL(v string) bool {
 	u, err := url.Parse(v)
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+}
+
+// validateImagePatterns : des motifs d'images (registre/projet/*), un par ligne, sans
+// schéma ni tag.
+func validateImagePatterns(v string) (string, error) {
+	var out []string
+	for _, p := range splitPatterns(v) {
+		switch {
+		case strings.Contains(p, "://"):
+			return "", fmt.Errorf("%q : sans https://, par exemple %s", p, imageExample(p))
+		case strings.ContainsAny(p, "@") || strings.LastIndex(p, ":") > strings.LastIndex(p, "/"):
+			return "", fmt.Errorf("%q : sans tag ni condensat, par exemple %s", p, imageExample(p))
+		}
+		if _, err := path.Match(p, ""); err != nil {
+			return "", fmt.Errorf("%q : motif illisible (seuls * et ? sont reconnus)", p)
+		}
+		out = append(out, p)
+	}
+	return mergePatterns(strings.Join(out, "\n"), ""), nil
+}
+
+// imageExample : le motif que la saisie voulait sans doute dire.
+func imageExample(p string) string {
+	if _, rest, ok := strings.Cut(p, "://"); ok {
+		p = rest
+	}
+	if pre := imagePrefix(p); pre != "" {
+		return pre
+	}
+	return "harbor.exemple.fr/projet/*"
 }

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/github"
 	"github.com/LightInn/argonis/internal/notify"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -106,8 +107,8 @@ var Fields = []Field{
 		Help: "Désactivé par défaut. Le bouton « Ouvrir la PR » est toujours visible sur les actions qui ont une version cible connue mais aucune PR (Renovate n'en a pas ouvert) ; tant que ce réglage est désactivé ou que le jeton d'écriture manque, il dit ce qui manque au lieu d'agir. Argonis ne fusionne rien : vous relisez et fusionnez.",
 	},
 	{
-		Key: keyRepos, Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List, Example: "infra=https://github.com/organisation/infra.git@main",
-		Help: "Une ligne par dépôt : nom=https://github.com/org/depot.git@branche, ou github:org/* pour tous les dépôts non archivés d'une organisation. Argonis y retrouve le fichier qui déclare chaque image ou chart, et les PR de Renovate. Ne mettez pas le jeton dans l'adresse.",
+		Key: keyRepos, Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List, Example: "organisation/infra",
+		Help: "Une ligne par dépôt : organisation/nom, nom=https://github.com/org/depot.git@branche, ou github:org/* pour tous les dépôts non archivés d'une organisation. Argonis y retrouve le fichier qui déclare chaque image ou chart, et les PR de Renovate. Ne mettez pas le jeton dans l'adresse.",
 	},
 	{
 		Key: keyRepoMap, Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List, Example: "fluxcd-calebasse:apps/overlays/prod/=*prod*",
@@ -127,7 +128,7 @@ var Fields = []Field{
 	},
 
 	{
-		Key: "origin.own_images", Group: GroupScan, Label: "Images développées par vous", Kind: List, Example: "harbor.exemple.fr/calebasse/*",
+		Key: keyOwnImages, Group: GroupScan, Label: "Images développées par vous", Kind: List, Example: "harbor.exemple.fr/calebasse/*",
 		Help: "Un motif par ligne (harbor.exemple.fr/calebasse/*). Les images d'un registre privé sont déjà comptées comme les vôtres, sauf celles des projets de cache ou de miroir (proxy, library, mirror…) : ce réglage ajoute celles que cette règle manque, par exemple le projet library de Harbor quand il contient vos images. ARGONIS_OWN_IMAGES est conservé.",
 	},
 	{
@@ -444,13 +445,15 @@ func Merge(published []Current, stored Values) []Current {
 var githubGroup = regexp.MustCompile(`^github:[A-Za-z0-9_.-]+/\*$`)
 
 // validateRepoLines vérifie la liste des dépôts : nom=adresse[@branche], nom=/chemin ou
-// github:org/*. Un jeton dans l'adresse est refusé : il irait dans la base et l'affichage.
+// github:org/*. « organisation/nom » ou l'adresse GitHub seule suffisent : le nom est déduit.
+// Un jeton dans l'adresse est refusé : il irait dans la base et l'affichage.
 func validateRepoLines(v string) (string, error) {
 	var out []string
 	for _, l := range splitLines(v) {
 		if strings.HasPrefix(l, "#") {
 			continue
 		}
+		l = expandRepoLine(l)
 		if err := checkRepoLine(l); err != nil {
 			return "", err
 		}
@@ -459,17 +462,29 @@ func validateRepoLines(v string) (string, error) {
 	return strings.Join(out, "\n"), nil
 }
 
+// expandRepoLine complète « organisation/nom » ou une adresse GitHub sans nom en
+// « nom=https://github.com/organisation/nom.git ».
+func expandRepoLine(l string) string {
+	if strings.Contains(l, "=") || strings.HasPrefix(l, "github:") {
+		return l
+	}
+	if o, r, ok := github.Slug(l); ok {
+		return r + "=https://github.com/" + o + "/" + r + ".git"
+	}
+	return l
+}
+
 // checkRepoLine vérifie une ligne de la liste des dépôts.
 func checkRepoLine(l string) error {
 	if strings.HasPrefix(l, "github:") {
 		if !githubGroup.MatchString(l) {
-			return fmt.Errorf("groupe de dépôts : github:organisation/* attendu, pas %q", l)
+			return fmt.Errorf("%q : attendu github:organisation/*", l)
 		}
 		return nil
 	}
 	name, loc, ok := strings.Cut(l, "=")
 	if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(loc) == "" {
-		return fmt.Errorf("une ligne par dépôt, sous la forme nom=adresse ou github:org/* : %q", l)
+		return fmt.Errorf("%q : attendu organisation/nom, nom=https://forge/organisation/nom.git@branche ou github:organisation/*", l)
 	}
 	if i := strings.Index(loc, "://"); i >= 0 {
 		rest := loc[i+3:]
@@ -517,6 +532,7 @@ const (
 	keyPRInterval     = "connectors.pr_interval"        // fréquence de synchronisation des PR
 	keyRepoMap        = "connectors.repo_map"           // rattachement des dépôts aux cibles
 	keyRepos          = "connectors.repos"              // dépôts d'infrastructure
+	keyOwnImages      = "origin.own_images"             // images développées par vous
 	keyHostCommands   = "host.update_commands"          // commandes de mise à jour des machines
 	keyIntrusionHour  = "intrusion.hour"                // heure du contrôle d'intrusion
 	keyIntrusionEvery = "intrusion.interval"            // fréquence du contrôle d'intrusion

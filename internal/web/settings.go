@@ -1,6 +1,8 @@
 package web
 
 import (
+	"cmp"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -47,6 +49,12 @@ type settingsData struct {
 	Devices devicesData
 	Now     time.Time
 
+	// Connecteurs : ce qu'Argonis propose à cocher plutôt qu'à taper
+	Catalog store.RepoCatalog          // dépôts lisibles avec le jeton (lus par le collecteur)
+	Repos   []settings.RepoChoice      // les mêmes, face à la liste enregistrée
+	Decls   []store.DeclChoice         // rattachements dépôt → cible qu'Argonis ne sait pas trancher
+	Images  []settings.ImageSuggestion // préfixes d'images vus, pas encore comptés comme les vôtres
+
 	// Connecteurs et mises à jour
 	Feeds        map[string]store.Feed
 	Update       updateData
@@ -82,7 +90,16 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 	case settings.GroupConnectors:
 		d.ConnTest = settings.LastConnectorTest(ctx, s.Store)
 		d.PRSync = settings.LastPRSync(ctx, s.Store)
-		d.Feeds, err = s.Store.Feeds(ctx)
+		d.Catalog = s.Store.RepoCatalog(ctx)
+		d.Repos = settings.RepoChoices(d.value(keyRepos), d.Catalog)
+		if d.Decls, err = s.Store.DeclChoices(ctx); err == nil {
+			d.Feeds, err = s.Store.Feeds(ctx)
+		}
+	case settings.GroupScan:
+		var seen []store.SeenImage
+		if seen, err = s.Store.SeenImages(ctx); err == nil {
+			d.Images = settings.ImageSuggestions(seen, d.value(keyOwnImages))
+		}
 	case "cluster":
 		if d.Nodes, err = s.Store.Nodes(ctx); err == nil {
 			d.Devices, err = s.devicesData(r)
@@ -178,31 +195,106 @@ func (d settingsData) Pick(keys ...string) subForm {
 	return out
 }
 
+// Listes de l'onglet qui ont une aide à la saisie.
+const (
+	keyRepos     = "connectors.repos"
+	keyRepoMap   = "connectors.repo_map"
+	keyOwnImages = "origin.own_images"
+)
+
+// value : la valeur effective d'un champ de l'onglet.
+func (d settingsData) value(key string) string {
+	for _, c := range d.Fields {
+		if c.Key == key {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+// Polling : le panneau se recharge tant qu'une demande attend le collecteur.
+func (d settingsData) Polling() bool {
+	return d.Test.Pending || d.ConnTest.Pending || d.Catalog.Pending
+}
+
 // listView est une liste (dépôts, règles, flux…) présentée élément par élément.
 type listView struct {
 	settings.Current
 
-	Items     []string
-	Removable bool // enregistrée ici : on peut en retirer un élément ; sinon elle vient de l'environnement du serveur
+	Items       []listItem
+	Removable   bool   // enregistrée ici : on peut en retirer un élément ; sinon elle vient de l'environnement du serveur
+	Placeholder string // un exemple tiré de ce qu'Argonis a vu, à défaut celui du champ
+}
+
+// listItem est un élément de liste et, pour un dépôt, le résultat de sa dernière vérification.
+type listItem struct {
+	Text   string
+	Status string // ok, bad ou "" (pas encore vérifié)
+	Msg    string
 }
 
 // List présente un champ de type liste de l'onglet.
 func (d settingsData) List(key string) listView {
 	for _, c := range d.Fields {
 		if c.Key == key {
-			v := listView{Current: c, Removable: c.Source == "réglage"}
-			for _, l := range strings.Split(c.Value, "\n") {
-				if l = strings.TrimSpace(l); l != "" {
-					v.Items = append(v.Items, l)
-				}
-			}
-			return v
+			return listView{Current: c, Removable: c.Source == "réglage", Placeholder: cmp.Or(d.example(key), c.Example), Items: d.items(c)}
 		}
 	}
 	return listView{}
 }
 
-// listAction ajoute un élément à une liste, ou en retire un (hors destinations d'alerte, qui ont leur circuit).
+// items découpe une liste en éléments ; un dépôt porte le résultat de sa dernière vérification.
+func (d settingsData) items(c settings.Current) []listItem {
+	checked := map[string]store.ConnectorRepo{}
+	if c.Key == keyRepos && !d.ConnTest.Pending {
+		for _, r := range d.ConnTest.Repos {
+			checked[r.Name] = r
+		}
+	}
+	var out []listItem
+	for _, l := range strings.Split(c.Value, "\n") {
+		if l = strings.TrimSpace(l); l == "" {
+			continue
+		}
+		it := listItem{Text: l}
+		name, _, _ := strings.Cut(l, "=")
+		if r, ok := checked[name]; ok {
+			it.Status, it.Msg = "bad", r.Message
+			if r.OK {
+				it.Status = "ok"
+			}
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+// example : un exemple réel pour la saisie d'une liste (un dépôt du jeton, une règle à trancher,
+// un préfixe d'image vu), ou "".
+func (d settingsData) example(key string) string {
+	switch key {
+	case keyRepos:
+		for _, r := range d.Repos {
+			if !r.Checked && r.Group == "" {
+				return r.FullName
+			}
+		}
+	case keyRepoMap:
+		for _, c := range d.Decls {
+			if len(c.Options) > 0 {
+				return settings.RepoMapRule(c.Files[0].Repo, c.Files[0].File, c.Options[0].Glob)
+			}
+		}
+	case keyOwnImages:
+		if len(d.Images) > 0 {
+			return d.Images[0].Pattern
+		}
+	}
+	return ""
+}
+
+// listAction ajoute un élément à une liste, en retire un, enregistre une sélection cochée, ou
+// vérifie une saisie (hors destinations d'alerte, qui ont leur circuit).
 func (s *Server) listAction(w http.ResponseWriter, r *http.Request) {
 	if !guard(w, r) {
 		return
@@ -213,37 +305,154 @@ func (s *Server) listAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "liste inconnue", http.StatusBadRequest)
 		return
 	}
-	var ch settings.Change
-	var done string
+	ctx := r.Context()
+	if s.listQuery(w, r, f) {
+		return
+	}
+	ch, done, err := s.listChange(r, f)
+	switch {
+	case errors.Is(err, errBadRequest):
+		http.Error(w, "position invalide", http.StatusBadRequest)
+		return
+	case errors.Is(err, errNotFound):
+		http.NotFound(w, r)
+		return
+	case err != nil:
+		s.settingsPanel(w, r, f.Group, "", err)
+		return
+	case done != "" && len(ch.Set)+len(ch.Clear)+len(ch.Append)+len(ch.Drop) == 0:
+		s.settingsPanel(w, r, f.Group, done, nil) // rien à enregistrer
+		return
+	}
+	if _, err := settings.Save(ctx, s.Store, s.Fallback, ch); err != nil {
+		s.settingsPanel(w, r, f.Group, "", err)
+		return
+	}
+	if key == keyRepos {
+		// Chaque dépôt est vérifié avec le jeton dès que le collecteur a relu la liste.
+		if err := settings.RequestConnectorTest(ctx, s.Store); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	s.settingsPanel(w, r, f.Group, done, nil)
+}
+
+// listQuery traite les actions qui n'enregistrent rien : vérifier une saisie, relire les dépôts
+// du jeton. Elle dit si elle a répondu.
+func (s *Server) listQuery(w http.ResponseWriter, r *http.Request, f settings.Field) bool {
+	switch r.PathValue("action") {
+	case "check":
+		s.render(w, pageSettings, "listcheck", checkInput(f, r.PostForm.Get("value")))
+	case "catalog":
+		if err := s.Store.RequestRepoCatalog(r.Context()); err != nil {
+			s.fail(w, err)
+		} else {
+			s.settingsPanel(w, r, f.Group, "", nil)
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// msgPicked : une sélection cochée a été enregistrée.
+const msgPicked = "Sélection enregistrée."
+
+var (
+	errBadRequest = errors.New("requête invalide")
+	errNotFound   = errors.New("action inconnue")
+)
+
+// listChange traduit une action sur une liste en modification, avec le message à montrer.
+// Une modification vide avec un message : rien à enregistrer.
+func (s *Server) listChange(r *http.Request, f settings.Field) (ch settings.Change, done string, err error) {
 	switch r.PathValue("action") {
 	case "add":
 		v := strings.TrimSpace(r.PostForm.Get("value"))
 		if v == "" {
-			s.settingsPanel(w, r, f.Group, "", inputError("Saisissez une valeur à ajouter."))
-			return
+			return ch, "", inputError("Saisissez une valeur à ajouter.")
 		}
-		ch.Append = map[string]string{key: v}
 		done = "Élément ajouté."
-		if key == "connectors.repos" {
-			done = "Dépôt ajouté. « Tester le connecteur » vérifie l'accès et compte les PR de Renovate."
+		if f.Key == keyRepos {
+			done = "Dépôt ajouté : vérification avec le jeton en cours."
 		}
+		return settings.Change{Append: map[string]string{f.Key: v}}, done, nil
+	case "pick":
+		return s.picked(r, f)
 	case "drop":
 		i, err := strconv.Atoi(r.PostForm.Get("index"))
 		if err != nil || i < 0 {
-			http.Error(w, "position invalide", http.StatusBadRequest)
-			return
+			return ch, "", errBadRequest
 		}
-		ch.Drop = map[string][]int{key: {i}}
-		done = "Élément retiré."
-	default:
-		http.NotFound(w, r)
-		return
+		return settings.Change{Drop: map[string][]int{f.Key: {i}}}, "Élément retiré.", nil
 	}
-	if _, err := settings.Save(r.Context(), s.Store, s.Fallback, ch); err != nil {
-		s.settingsPanel(w, r, f.Group, "", err)
-		return
+	return ch, "", errNotFound
+}
+
+// picked traduit une sélection cochée (dépôts du jeton, préfixes d'images, rattachements choisis)
+// en modification.
+func (s *Server) picked(r *http.Request, f settings.Field) (settings.Change, string, error) {
+	switch f.Key {
+	case keyRepos:
+		return s.pickedRepos(r)
+	case keyOwnImages, keyRepoMap:
+		var add []string
+		for _, v := range r.PostForm[f.Key] {
+			if v = strings.TrimSpace(v); v != "" {
+				add = append(add, v)
+			}
+		}
+		if len(add) == 0 {
+			return settings.Change{}, "Rien à enregistrer : aucune case cochée ni cible choisie.", nil
+		}
+		return settings.Change{Append: map[string]string{f.Key: strings.Join(add, "\n")}}, msgPicked, nil
 	}
-	s.settingsPanel(w, r, f.Group, done, nil)
+	return settings.Change{}, "", errNotFound
+}
+
+// pickedRepos : la liste des dépôts après une sélection parmi ceux du jeton.
+func (s *Server) pickedRepos(r *http.Request) (settings.Change, string, error) {
+	cur, _, err := settings.Snapshot(r.Context(), s.Store, s.Fallback)
+	if err != nil {
+		return settings.Change{}, "", err
+	}
+	var old string
+	for _, c := range cur {
+		if c.Key == keyRepos {
+			old = c.Value
+		}
+	}
+	next := settings.PickRepos(old, s.Store.RepoCatalog(r.Context()), r.PostForm["repo"])
+	switch {
+	case next == strings.Join(strings.Fields(old), "\n"):
+		return settings.Change{}, "Rien à enregistrer : la sélection n'a pas changé.", nil
+	case next == "":
+		return settings.Change{Clear: []string{keyRepos}}, msgPicked, nil
+	}
+	return settings.Change{Set: map[string]string{keyRepos: next}}, msgPicked, nil
+}
+
+// listCheck est le verdict sur une saisie en cours, montré sous le champ.
+type listCheck struct {
+	OK  bool
+	Msg string
+}
+
+// checkInput valide une saisie avant son ajout, et montre ce qui sera enregistré s'il diffère.
+func checkInput(f settings.Field, v string) listCheck {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return listCheck{}
+	}
+	nv, err := settings.Validate(f, v)
+	switch {
+	case err != nil:
+		return listCheck{Msg: err.Error()}
+	case nv != v:
+		return listCheck{OK: true, Msg: "sera enregistré : " + strings.ReplaceAll(nv, "\n", " · ")}
+	}
+	return listCheck{OK: true, Msg: "format correct"}
 }
 
 // webhookAction ajoute ou retire une destination d'alerte, ou demande un message d'essai.

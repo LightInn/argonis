@@ -31,7 +31,9 @@ type SettingsView struct {
 	ConnectorTest store.ConnectorTest `json:"connector_test"`
 	// PRSync : date et erreur éventuelle de la dernière lecture des PR de Renovate (ajouté en v0.7).
 	PRSync settings.PRSync `json:"pr_sync"`
-	Update UpdateInfo      `json:"update"`
+	// RepoCatalog : les dépôts lisibles avec le jeton GitHub en lecture, à proposer à cocher (ajouté en v0.11).
+	RepoCatalog store.RepoCatalog `json:"repo_catalog"`
+	Update      UpdateInfo        `json:"update"`
 }
 
 func (s *Server) settingsView(ctx context.Context) (SettingsView, error) {
@@ -40,6 +42,7 @@ func (s *Server) settingsView(ctx context.Context) (SettingsView, error) {
 		return SettingsView{}, err
 	}
 	v := SettingsView{Groups: settings.Groups, Fields: cur, TestAlert: settings.LastTest(ctx, s.Store), ConnectorTest: settings.LastConnectorTest(ctx, s.Store), PRSync: settings.LastPRSync(ctx, s.Store)}
+	v.RepoCatalog = s.Store.RepoCatalog(ctx)
 	v.Update = s.updateInfo(ctx)
 	return v, nil
 }
@@ -101,6 +104,15 @@ func (s *Server) testAlert(ctx context.Context, w http.ResponseWriter, _ *http.R
 
 func (s *Server) testConnector(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
 	if err := settings.RequestConnectorTest(ctx, s.Store); err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]bool{"requested": true})
+}
+
+// requestRepoCatalog demande au collecteur la liste des dépôts lisibles avec le jeton.
+func (s *Server) requestRepoCatalog(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
+	if err := s.Store.RequestRepoCatalog(ctx); err != nil {
 		s.internal(w, err)
 		return
 	}

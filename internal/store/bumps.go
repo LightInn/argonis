@@ -176,4 +176,6 @@ type ConnectorRepo struct {
 	Name    string `json:"name"`
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
+	// Missing : les droits qui manquent au jeton sur ce dépôt (« Contents : Read-only »…).
+	Missing []string `json:"missing,omitempty"`
 }

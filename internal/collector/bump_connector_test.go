@@ -28,7 +28,7 @@ func TestConnectorTestReportsPerRepo(t *testing.T) {
 	for _, r := range res.Repos {
 		by[r.Name] = r
 	}
-	if !by["ok"].OK || by["prive"].OK || !strings.Contains(by["prive"].Message, "dépôt introuvable ou jeton sans accès") || !by["local"].OK {
+	if !by["ok"].OK || by["prive"].OK || !strings.Contains(by["prive"].Message, "Repository access") || !by["local"].OK {
 		t.Errorf("%+v", res.Repos)
 	}
 	if res.PRs != 2 {
@@ -86,5 +86,57 @@ func TestApplyRequestsAScanWhenTheRepoListChanges(t *testing.T) {
 	b.Apply(context.Background(), cfg)
 	if took() {
 		t.Error("retirer tous les dépôts n'a rien à scanner")
+	}
+}
+
+func TestConnectorTestNamesMissingRights(t *testing.T) {
+	f := &fakeGH{forbid: map[string]bool{"/repos/o/ok/pulls": true}}
+	b, _ := prBumper(t, f.start(t), BumpRepo{Name: "ok", URL: "https://github.com/o/ok.git"})
+	res := b.TestConnector(context.Background())
+	if res.OK || len(res.Repos) != 1 || len(res.Repos[0].Missing) != 1 || !strings.Contains(res.Repos[0].Message, "Pull requests : Read-only") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestCatalogListsTokenRepos(t *testing.T) {
+	f := &fakeGH{user: `[{"full_name":"o/infra","default_branch":"prod","private":true},{"full_name":"o/vieux","archived":true}]`}
+	b, st := prBumper(t, f.start(t))
+	ctx := context.Background()
+	// le premier jeton reçu demande la liste
+	if c := st.RepoCatalog(ctx); !c.Pending {
+		t.Fatal("un nouveau jeton doit demander la liste de ses dépôts")
+	}
+	b.catalogTick(ctx)
+	c := st.RepoCatalog(ctx)
+	if c.Pending || c.Message != "" || len(c.Repos) != 1 || c.Repos[0] != (store.CatalogRepo{FullName: "o/infra", Branch: "prod", Private: true}) {
+		t.Fatalf("%+v", c)
+	}
+	raw, _ := st.Meta(ctx, store.MetaRepoCatalog)
+	if strings.Contains(raw, "SECRETREAD") {
+		t.Fatal("le jeton ne doit pas sortir")
+	}
+	// sans jeton : liste vide, et rien à demander
+	cfg := b.snapshot()
+	cfg.Token = ""
+	b.Apply(ctx, cfg)
+	if c := st.RepoCatalog(ctx); len(c.Repos) != 0 || c.Pending {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestRequestWaitsForReloadedSettings(t *testing.T) {
+	b, st := prBumper(t, (&fakeGH{}).start(t), BumpRepo{Name: "ok", URL: "https://github.com/o/ok.git"})
+	ctx := context.Background()
+	_ = st.SetMeta(ctx, store.MetaConnTest, time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano))
+	b.testTick(ctx)
+	if req, _ := st.Meta(ctx, store.MetaConnTest); req == "" {
+		t.Fatal("une demande postérieure aux derniers réglages reçus doit attendre leur relecture")
+	}
+	b.mu.Lock()
+	b.appliedAt = time.Now().Add(2 * time.Minute)
+	b.mu.Unlock()
+	b.testTick(ctx)
+	if req, _ := st.Meta(ctx, store.MetaConnTest); req != "" {
+		t.Fatal("la demande doit être traitée une fois les réglages relus")
 	}
 }

@@ -152,11 +152,8 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
         step(ui, 1, "Récupérer le QR code");
         ui.add_space(theme::S2);
-        ui.label(theme::T_XS.rich(
-            "Un QR code s'affiche avec un code à usage unique valable 10 minutes. Faites-en une capture d'écran \
-             (Impr. écran, ou Win+Maj+S sous Windows), puis collez-la ici.",
-            theme::SUB,
-        ));
+        ui.label(theme::T_XS.rich("Collez une capture du QR code, ou son lien. Il vaut 10 minutes.", theme::SUB))
+            .on_hover_text("Capture d'écran : Impr. écran, ou Win+Maj+S sous Windows.");
         ui.add_space(theme::S2);
         let busy = app.pair.decoding || app.pair.busy;
         w::toolbar(ui, |ui| {
@@ -173,8 +170,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
             }
         });
         ui.add_space(theme::S3);
-        ui.label(theme::T_XS.rich("ou collez le lien argonis://pair affiché sous le QR code :", theme::SUB));
-        ui.add_space(theme::S1);
+
         ui.add(
             egui::TextEdit::multiline(&mut app.pair.link)
                 .hint_text(theme::T_SM.mono().rich("argonis://pair?v=1&url=…", theme::DISABLED_TEXT))
@@ -187,8 +183,8 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(theme::S4);
         step(ui, 2, "Nommer ce poste");
         ui.add_space(theme::S2);
-        w::text_field(ui, &mut app.pair.device_name, "Nom de ce poste", ui.available_width());
-        ui.label(theme::T_XS.rich("Ce nom apparaîtra dans la liste des appareils du dashboard.", theme::SUB));
+        w::text_field(ui, &mut app.pair.device_name, "Nom de ce poste", ui.available_width())
+            .on_hover_text("Le nom de ce poste dans la liste des appareils du dashboard");
 
         if let Ok(l) = argonis_client::PairingLink::parse(&app.pair.link) {
             link_preview(ui, &l);
@@ -213,16 +209,14 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn security_note(ui: &mut egui::Ui) {
-    ui.horizontal_top(|ui| {
+    // Une ligne ; le détail cryptographique au survol
+    let r = ui.horizontal_top(|ui| {
         w::icon_square(ui, Icon::Lock, 14.0, theme::SUB);
-        ui.add(
-            egui::Label::new(theme::T_XS.rich(
-                "La clé de ce poste (age hybride post-quantique ML-KEM-768 + X25519) est générée ici et ne le quitte \
-                 jamais : seule sa partie publique est envoyée. La connexion se fait en TLS 1.3 avec échange de clés \
-                 X25519MLKEM768, vers le seul certificat dont l'empreinte est dans le QR code.",
-                theme::SUB,
-            ))
-            .wrap(),
-        );
+        ui.label(theme::T_XS.rich("La clé de ce poste ne le quitte jamais.", theme::SUB));
     });
+    r.response.on_hover_text(
+        "Clé age hybride post-quantique (ML-KEM-768 + X25519), générée ici : seule sa partie publique est \
+         envoyée. Connexion TLS 1.3 avec échange de clés X25519MLKEM768, vers le seul certificat dont \
+         l'empreinte est dans le QR code.",
+    );
 }

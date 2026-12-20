@@ -98,6 +98,20 @@ impl MockServer {
     ///
     /// Si le certificat ne se génère pas ou si l'adresse est prise.
     pub fn start_on(addr: &str, instance: &str) -> std::io::Result<Self> {
+        Self::start_with(addr, instance, false)
+    }
+
+    /// Un serveur calme sur 127.0.0.1 : les mêmes cibles, mais seulement du bruit (rien ne vous
+    /// y concerne). Pour la démonstration à plusieurs serveurs.
+    ///
+    /// # Errors
+    ///
+    /// Celles de [`Self::start_on`].
+    pub fn start_quiet(instance: &str) -> std::io::Result<Self> {
+        Self::start_with("127.0.0.1:0", instance, true)
+    }
+
+    fn start_with(addr: &str, instance: &str, quiet: bool) -> std::io::Result<Self> {
         let ck = rcgen::generate_simple_self_signed(vec!["argonis".into(), "localhost".into()])
             .map_err(std::io::Error::other)?;
         let der: CertificateDer<'static> = ck.cert.der().clone();
@@ -111,7 +125,7 @@ impl MockServer {
             .map_err(std::io::Error::other)?;
         let cfg = Arc::new(cfg);
         let listener = TcpListener::bind(addr)?;
-        let (summary, vulns) = demo::data(instance);
+        let (summary, vulns) = demo::data(instance, quiet);
         let state = Arc::new(Mutex::new(State { summary, vulns, intrusion: demo::intrusion(), ..Default::default() }));
         let addr = listener.local_addr()?;
         let url = Url::parse(&format!("https://{addr}")).map_err(std::io::Error::other)?;

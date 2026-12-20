@@ -4,9 +4,9 @@
 //! palette et le clavier.
 
 use crate::common::num;
-use argonis_client::model::DeviceStatus;
 use eframe::egui::{self, Color32, Vec2};
 
+use super::need::Need;
 use super::{App, InstallState, Page};
 use crate::common::version;
 use crate::platform::update::{self, Status};
@@ -349,6 +349,8 @@ struct ProjectBadge {
     dot: Color32,
     encrypted: bool,
     demo: bool,
+    /// Un autre projet demande quelque chose de pressant : la couleur de sa marque
+    elsewhere: Option<Color32>,
 }
 
 impl ProjectBadge {
@@ -356,10 +358,21 @@ impl ProjectBadge {
         let current = app.current.clone().and_then(|id| app.profile(&id).cloned());
         let (label, dot) = current.as_ref().map_or_else(
             || ("Aucun projet".to_owned(), theme::MUTED),
-            |c| (c.label().to_owned(), status_dot(c.status).0),
+            |c| (c.label().to_owned(), Need::of(c, app.view(&c.device_id)).color()),
         );
         let encrypted = app.current.clone().is_some_and(|id| app.view(&id).conn.is_some());
-        Self { label, dot, encrypted, demo: app.demo.is_some() }
+        // Seul ce qui presse ailleurs se signale ici : un geste urgent, un serveur injoignable
+        let open = app.current.clone();
+        let elsewhere = app
+            .profiles
+            .clone()
+            .iter()
+            .filter(|p| Some(&p.device_id) != open.as_ref())
+            .map(|p| Need::of(p, app.view(&p.device_id)))
+            .filter(|n| matches!(n, Need::Urgent(_) | Need::Unreachable))
+            .min()
+            .map(Need::color);
+        Self { label, dot, encrypted, demo: app.demo.is_some(), elsewhere }
     }
 }
 
@@ -664,6 +677,10 @@ fn project_button_contents(
     }
     let chevron = egui::Rect::from_center_size(egui::pos2(cx + 5.0, mid_y), Vec2::splat(11.0));
     icons::paint(painter, Icon::ChevronUpDown, chevron, theme::SUB);
+    // Un autre projet presse : une marque sur le chevron, le menu dit lequel
+    if let Some(color) = project.elsewhere {
+        painter.rect_filled(egui::Rect::from_center_size(chevron.right_top(), Vec2::splat(5.0)), 0.0, color);
+    }
 }
 
 /// Les onglets plats du mode sobre `(barre, début, fin)` : centrés s'il y a la place, sinon
@@ -747,7 +764,12 @@ fn project_menu(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let at: egui::Pos2 = ctx.data(|d| d.get_temp(id.with("at"))).unwrap_or_default();
-    let profiles: Vec<_> = app.profiles.iter().map(|p| (p.device_id.clone(), p.label().to_owned(), p.status)).collect();
+    let profiles: Vec<(String, String, Need)> = app
+        .profiles
+        .clone()
+        .iter()
+        .map(|p| (p.device_id.clone(), p.label().to_owned(), Need::of(p, app.view(&p.device_id))))
+        .collect();
     let current = app.current.clone();
     let mut select: Option<String> = None;
     let mut go: Option<Page> = None;
@@ -776,11 +798,11 @@ fn project_menu(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// Le contenu du menu : l'en-tête, un rang par projet `(id, nom, état)`, puis « Tous les projets »
-/// et « Ajouter ». Rend le projet choisi et la page demandée.
+/// Le contenu du menu : l'en-tête, un rang par projet `(id, nom, ce qu'il demande)`, puis « Tous
+/// les projets » et « Ajouter ». Rend le projet choisi et la page demandée.
 fn menu_body(
     ui: &mut egui::Ui,
-    profiles: &[(String, String, DeviceStatus)],
+    profiles: &[(String, String, Need)],
     current: Option<&str>,
 ) -> (Option<String>, Option<Page>) {
     ui.set_width(280.0);
@@ -794,26 +816,34 @@ fn menu_body(
         theme::T_2XS.font(),
         theme::SUB,
     );
-    for (pid, name, status) in profiles {
-        if menu_row(ui, (Some(status_dot(*status).0), None), name, current == Some(pid.as_str())) {
+    for (pid, name, need) in profiles {
+        let row = Row { mark: Some(need.color()), icon: None, label: name, note: &need.short() };
+        if menu_row(ui, &row, current == Some(pid.as_str())) {
             select = Some(pid.clone());
         }
     }
     ui.add_space(4.0);
     theme::divide_h(ui.painter(), egui::Rangef::new(ui.cursor().left(), ui.cursor().left() + 280.0), ui.cursor().top());
     ui.add_space(4.0);
-    if menu_row(ui, (None, Some(Icon::Server)), "Tous les projets", false) {
+    if menu_row(ui, &Row { mark: None, icon: Some(Icon::Server), label: "Tous les projets", note: "" }, false) {
         go = Some(Page::Projects);
     }
-    if menu_row(ui, (None, Some(Icon::Plus)), "Ajouter un projet", false) {
+    if menu_row(ui, &Row { mark: None, icon: Some(Icon::Plus), label: "Ajouter un projet", note: "" }, false) {
         go = Some(Page::Pair);
     }
     (select, go)
 }
 
-/// Un rang du menu `(marque d'état, icône)` : le libellé, et une coche s'il est le projet ouvert.
-/// Rend vrai s'il vient d'être cliqué.
-fn menu_row(ui: &mut egui::Ui, (mark, icon): (Option<Color32>, Option<Icon>), label: &str, on: bool) -> bool {
+/// Un rang du menu : sa marque d'état ou son icône, son libellé, et à droite ce qu'il demande
+struct Row<'a> {
+    mark: Option<Color32>,
+    icon: Option<Icon>,
+    label: &'a str,
+    note: &'a str,
+}
+
+/// Un rang du menu, et une coche s'il est le projet ouvert. Rend vrai s'il vient d'être cliqué.
+fn menu_row(ui: &mut egui::Ui, &Row { mark, icon, label, note }: &Row<'_>, on: bool) -> bool {
     let (row, resp) = ui.allocate_exact_size(Vec2::new(280.0, 34.0), egui::Sense::click());
     let hover = w::hover_t(ui, resp.id, resp.hovered());
     if hover > 0.01 || on {
@@ -837,6 +867,15 @@ fn menu_row(ui: &mut egui::Ui, (mark, icon): (Option<Color32>, Option<Icon>), la
     if on {
         let check = egui::Rect::from_center_size(row.right_center() - Vec2::new(16.0, 0.0), Vec2::splat(12.0));
         icons::paint(ui.painter(), Icon::Check, check, theme::PRIMARY);
+    }
+    if !note.is_empty() {
+        ui.painter().text(
+            row.right_center() - Vec2::new(32.0, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            note,
+            theme::T_XS.font(),
+            mark.unwrap_or(theme::SUB),
+        );
     }
     w::hand(ui, &resp);
     resp.clicked()
@@ -950,15 +989,6 @@ fn window_edges(app: &App, ctx: &egui::Context) {
         if ctx.input(|i| i.pointer.primary_pressed()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
         }
-    }
-}
-
-const fn status_dot(st: DeviceStatus) -> (Color32, &'static str) {
-    match st {
-        DeviceStatus::Approved => (theme::GREEN, "connecté"),
-        DeviceStatus::Pending => (theme::GOLD, "en attente"),
-        DeviceStatus::Rejected => (theme::ROSE, "refusé"),
-        DeviceStatus::Revoked => (theme::ROSE, "révoqué"),
     }
 }
 

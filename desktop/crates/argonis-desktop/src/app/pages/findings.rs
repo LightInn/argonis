@@ -62,13 +62,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn list(app: &mut App, ui: &mut egui::Ui, id: &str) {
-    let name = app.profile(id).map(|p| p.name.clone()).unwrap_or_default();
-    let busy = {
+    let name = app.profile(id).map(|p| p.label().to_owned()).unwrap_or_default();
+    let (busy, title) = {
         let v = app.view(id);
-        v.loading > 0 || v.connecting
+        (v.loading > 0 || v.connecting, title(v.findings_loaded.then_some(v.findings.len()), &v.filter))
     };
     let mut refresh = false;
-    w::page_header(ui, "Failles", &name, "", |ui| {
+    w::page_header(ui, "Failles", &title, &name, |ui| {
         if w::button_ex(ui, Some(Icon::Refresh), "Actualiser", ButtonKind::Secondary, !busy).clicked() {
             refresh = true;
         }
@@ -97,8 +97,11 @@ fn list(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let sort = v.sort;
     let mut rows: Vec<&Finding> = v.findings.iter().collect();
     sort_rows(&mut rows, sort);
-    let n = rows.len();
-    w::result_count(ui, n, v.filter.limit as usize);
+    // Le titre dit le nombre ; seule une liste tronquée le redit ici
+    let (n, limit) = (rows.len(), v.filter.limit as usize);
+    if limit > 0 && n >= limit {
+        w::result_count(ui, n, limit);
+    }
 
     let cols = columns();
     let (open, new_sort) = table(ui, &rows, &cols, selected.as_deref(), sort);
@@ -110,6 +113,21 @@ fn list(app: &mut App, ui: &mut egui::Ui, id: &str) {
     if let Some(vid) = open {
         app.open_vuln(id, &vid);
     }
+}
+
+/// Le titre : combien de failles pour ces filtres, et de quelle sorte
+fn title(n: Option<usize>, f: &FindingFilter) -> String {
+    let Some(n) = n else { return "Failles".to_owned() };
+    let what = if f.dismissed {
+        if n > 1 { "failles écartées" } else { "faille écartée" }
+    } else if f.relevance == "noise" {
+        if n > 1 { "failles rangées comme bruit" } else { "faille rangée comme bruit" }
+    } else if n > 1 {
+        "failles"
+    } else {
+        "faille"
+    };
+    if n == 0 { format!("Aucune {what}") } else { format!("{n} {what}") }
 }
 
 /// Les colonnes du tableau des failles ; les moins utiles disparaissent les premières

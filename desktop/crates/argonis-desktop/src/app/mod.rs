@@ -5,8 +5,10 @@
 //!
 //! * `mod.rs` (ce fichier) : l'état, les travaux, la boucle ;
 //! * `shell.rs` : ce qui entoure chaque page (rail, barre d'état, palette, bannières) ;
+//! * `need.rs` : ce qu'un serveur demande, en un mot (vue d'ensemble, projets, menu) ;
 //! * `pages/` : une page par fichier.
 
+mod need;
 mod pages;
 mod shell;
 
@@ -181,6 +183,9 @@ pub struct App {
     pub renaming: Option<(String, String)>,
     pub views: HashMap<String, ServerView>,
     pub demo: Option<MockServer>,
+    /// Un second faux serveur, calme (`ARGONIS_DEMO_SERVERS=2`) : la démonstration à plusieurs
+    /// serveurs appairés, l'un qui demande quelque chose, l'autre rien.
+    demo_quiet: Option<MockServer>,
     pub toasts: Vec<Toast>,
     pub settings: Settings,
     pub updater: update::Updater,
@@ -192,6 +197,16 @@ pub struct App {
     restarting: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
+}
+
+/// Le second faux serveur, calme, de la démonstration à plusieurs serveurs
+/// (`ARGONIS_DEMO_SERVERS=2`, avec `--demo` ou `--screenshot`).
+fn quiet_demo(demo: Option<&MockServer>) -> Option<MockServer> {
+    if demo.is_some() && std::env::var("ARGONIS_DEMO_SERVERS").is_ok_and(|v| v == "2") {
+        MockServer::start_quiet("Préproduction").ok()
+    } else {
+        None
+    }
 }
 
 /// Message d'erreur pour l'utilisateur.
@@ -227,6 +242,7 @@ impl App {
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
         let (tx, rx) = channel();
+        let demo_quiet = quiet_demo(demo.as_ref());
         let quiet = !matches!(run, RunMode::Normal);
         let (profiles, load_error) = match store.load() {
             Ok(p) => (p, None),
@@ -266,6 +282,7 @@ impl App {
             renaming: None,
             views: HashMap::new(),
             demo,
+            demo_quiet,
             toasts: Vec::new(),
             settings,
             updater,
@@ -278,14 +295,24 @@ impl App {
             rx,
         };
         app.start_page_from_env();
-        if matches!(app.run, RunMode::Screenshot { .. }) && app.demo.is_some() && app.profiles.is_empty() {
-            // Capture : le faux serveur confirme tout de suite, la page demandée s'affiche remplie.
-            if let Some(d) = &app.demo {
-                d.set_auto_approve(true);
-            }
-            app.start_pairing();
-        }
+        app.pair_for_screenshot();
         app
+    }
+
+    /// Capture sur la démonstration : les faux serveurs confirment tout de suite, la page
+    /// demandée s'affiche remplie.
+    fn pair_for_screenshot(&mut self) {
+        if !matches!(self.run, RunMode::Screenshot { .. }) || self.demo.is_none() || !self.profiles.is_empty() {
+            return;
+        }
+        for d in self.demo.iter().chain(&self.demo_quiet) {
+            d.set_auto_approve(true);
+        }
+        // Le serveur calme d'abord : le principal, appairé en dernier, reste ouvert
+        if let Some(link) = self.demo_quiet.as_ref().and_then(|d| d.pairing_link().ok()) {
+            self.pair.link = link.to_link();
+        }
+        self.start_pairing();
     }
 
     /// `ARGONIS_PAGE=overview|findings|pair|settings` (captures) : la page où l'on démarre.
@@ -433,7 +460,7 @@ impl App {
         self.refresh_intrusion(id);
     }
 
-    /// Actualise seulement les compteurs (les projets non ouverts n'ont pas besoin de la liste).
+    /// Actualise seulement le résumé et le plan (les projets non ouverts n'ont pas besoin de la liste).
     pub fn refresh_summary(&mut self, id: &str) {
         let Some(conn) = self.view(id).conn.clone() else {
             self.connect(id);
@@ -443,7 +470,14 @@ impl App {
         v.last_refresh = Some(Instant::now());
         v.loading += 1;
         let id2 = id.to_owned();
-        self.spawn(move || Msg::Summary(id2, sync::lock(&conn).summary()));
+        let c = Arc::clone(&conn);
+        self.spawn(move || Msg::Summary(id2, sync::lock(&c).summary()));
+        // Le plan aussi : c'est lui qui dit ce que le serveur demande (menu, page des projets)
+        if !self.view(id).plan_unsupported {
+            self.view(id).loading += 1;
+            let id3 = id.to_owned();
+            self.spawn(move || Msg::Plan(id3, sync::lock(&conn).actions()));
+        }
     }
 
     /// Donne un nom au projet.
@@ -658,16 +692,29 @@ impl App {
                 let id = p.device_id.clone();
                 self.save_profile(&p);
                 self.pair.link.clear();
-                if let Some(d) = &self.demo {
+                let quiet = self.demo_quiet.clone().filter(|q| p.url == q.url().as_str());
+                if let Some(d) = quiet.as_ref().or(self.demo.as_ref()) {
                     // Le faux dashboard confirme au bout de quelques secondes.
                     let (d2, id2) = (d.clone(), id.clone());
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_secs(4));
                         d2.approve(&id2);
                     });
-                    if let Ok(link) = d.pairing_link() {
-                        self.pair.link = link.to_link();
-                    }
+                }
+                // Le lien prérempli : le serveur de démonstration pas encore appairé
+                let next = self
+                    .demo
+                    .iter()
+                    .chain(&self.demo_quiet)
+                    .find(|d| !self.profiles.iter().any(|q| q.url == d.url().as_str()))
+                    .or(self.demo.as_ref());
+                if let Some(link) = next.and_then(|d| d.pairing_link().ok()) {
+                    self.pair.link = link.to_link();
+                }
+                if quiet.is_some() && self.is_screenshot() {
+                    // Capture à deux serveurs : le principal ensuite
+                    self.start_pairing();
+                    return;
                 }
                 self.current = Some(id.clone());
                 self.go(Page::Overview);

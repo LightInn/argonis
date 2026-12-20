@@ -137,9 +137,17 @@ fn is_dismissed(f: &Finding) -> bool {
 }
 
 /// La synthèse et les failles de la démonstration.
-pub(super) fn data(instance: &str) -> (Summary, Vec<Vuln>) {
+/// `quiet` : un serveur calme, qui ne garde que le bruit (rien ne vous y concerne), pour voir
+/// côte à côte un serveur qui demande quelque chose et un qui ne demande rien.
+pub(super) fn data(instance: &str, quiet: bool) -> (Summary, Vec<Vuln>) {
     let file = load();
     let mut vulns: Vec<Vuln> = file.vulns.iter().map(|v| vuln(v, &file.targets)).collect();
+    if quiet {
+        for v in &mut vulns {
+            v.findings.retain(|f| !matches!(f.relevance.as_str(), "" | "relevant"));
+        }
+        vulns.retain(|v| !v.findings.is_empty());
+    }
     apply_decisions(&mut vulns, &file.decisions);
     let mut targets = file.targets;
     let counts = count_by_target(&mut targets, &vulns);
@@ -299,15 +307,13 @@ fn distinct(fs: &[&Finding]) -> u32 {
 }
 
 /// Le plan d'action de la démonstration, déduit des constats comme le ferait le serveur (en
-/// plus simple) : un geste par cible, qui corrige ses failles pertinentes à correctif publié.
+/// plus simple) : un geste par cible, qui corrige ses failles à correctif publié. Celui qui ne
+/// corrige que du bruit est de l'entretien (`relevant` à zéro) et passe après les autres.
 pub(super) fn plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
-    let open: Vec<&Finding> = vulns
-        .iter()
-        .flat_map(|v| v.findings.iter())
-        .filter(|f| matches!(f.relevance.as_str(), "" | "relevant") && !is_dismissed(f))
-        .collect();
+    let all: Vec<&Finding> = vulns.iter().flat_map(|v| v.findings.iter()).filter(|f| !is_dismissed(f)).collect();
+    let open: Vec<&Finding> = all.iter().copied().filter(|f| is_relevant(f)).collect();
     let mut by_target: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
-    for f in &open {
+    for f in &all {
         by_target.entry(f.target_id.as_str()).or_default().push(f);
     }
     let fixable: Vec<&Finding> = open.iter().copied().filter(|f| !f.fixed.is_empty()).collect();
@@ -317,7 +323,13 @@ pub(super) fn plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
         .filter_map(|(tid, fs)| Some(action(summary.targets.iter().find(|t| t.id == tid)?, &fs)))
         .flatten()
         .collect();
-    actions.sort_by(|a, b| b.urgent.cmp(&a.urgent).then(b.priority.cmp(&a.priority)).then(b.fixes.cmp(&a.fixes)));
+    actions.sort_by(|a, b| {
+        b.urgent
+            .cmp(&a.urgent)
+            .then(b.useful().cmp(&a.useful()))
+            .then(b.priority.cmp(&a.priority))
+            .then(b.fixes.cmp(&a.fixes))
+    });
     Plan {
         urgent: count(actions.iter().filter(|a| a.urgent).count()),
         actions,
@@ -327,6 +339,10 @@ pub(super) fn plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
         waiting_exploited: distinct(&waiting_exploited),
         ready: 0,
     }
+}
+
+fn is_relevant(f: &Finding) -> bool {
+    matches!(f.relevance.as_str(), "" | "relevant")
 }
 
 /// Le geste qui corrige les failles de la cible `t` à correctif publié ; aucun s'il n'y en a pas.
@@ -342,8 +358,9 @@ fn action(t: &Target, fs: &[&Finding]) -> Option<Action> {
     vs.truncate(30);
     let fixes = count(vs.len());
     let before = distinct(fs);
-    let priority = fix.iter().map(|f| f.priority).max().unwrap_or(0);
-    let exploited: Vec<&Finding> = fix.iter().copied().filter(|f| f.kev).collect();
+    let useful: Vec<&Finding> = fix.iter().copied().filter(|f| is_relevant(f)).collect();
+    let priority = useful.iter().chain(&fix).map(|f| f.priority).max().unwrap_or(0);
+    let exploited: Vec<&Finding> = useful.iter().copied().filter(|f| f.kev).collect();
     Some(Action {
         id: format!("{kind}|{}", t.id),
         kind: kind.into(),
@@ -352,10 +369,11 @@ fn action(t: &Target, fs: &[&Finding]) -> Option<Action> {
         targets: vec![ActionTarget { id: t.id.clone(), name, node: t.node.clone() }],
         vulns: vs,
         fixes,
+        relevant: Some(distinct(&useful)),
         before,
         after: before - fixes,
         exploited: distinct(&exploited),
-        urgent: fix.iter().any(|f| f.priority_level == "urgent" || f.kev),
+        urgent: useful.iter().any(|f| f.priority_level == "urgent" || f.kev),
         priority,
         priority_level: match priority_level(priority) {
             "basse" => "moyenne",

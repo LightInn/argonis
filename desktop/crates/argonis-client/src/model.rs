@@ -471,8 +471,10 @@ pub struct Action {
     pub vulns: Vec<String>,
     /// Failles distinctes corrigées
     pub fixes: u32,
-    /// Parmi elles, celles qui concernent l'utilisateur ; zéro : geste d'entretien
-    pub relevant: u32,
+    /// Parmi elles, celles qui concernent l'utilisateur ; zéro : geste d'entretien. Absent
+    /// d'un serveur d'avant la v0.11, qui ne le calcule pas : le geste compte alors comme utile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relevant: Option<u32>,
     /// Failles de ces cibles avant le geste
     pub before: u32,
     /// Et après
@@ -497,6 +499,29 @@ pub struct Action {
     pub can_open_pr: bool,
     /// Une PR ouverte, au CI vert et sans conflit, attend d'être fusionnée
     pub ready_to_merge: bool,
+}
+
+impl Action {
+    /// Le geste corrige au moins une faille qui vous concerne ; sinon c'est de l'entretien
+    /// (il ne corrige que du bruit). Un serveur qui ne le dit pas : utile, par prudence.
+    #[must_use]
+    pub fn useful(&self) -> bool {
+        self.urgent || self.relevant.is_none_or(|n| n > 0)
+    }
+}
+
+impl Plan {
+    /// Les gestes utiles (urgents compris) ; les autres sont de l'entretien
+    #[must_use]
+    pub fn useful(&self) -> usize {
+        self.actions.iter().filter(|a| a.useful()).count()
+    }
+
+    /// Les gestes urgents
+    #[must_use]
+    pub fn urgent_count(&self) -> usize {
+        self.actions.iter().filter(|a| a.urgent).count()
+    }
 }
 
 /// Une cible touchée par une action.

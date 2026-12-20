@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::{MockServer, rfc3339};
 use crate::error::{ApiCode, Error};
-use crate::model::{DeviceStatus, FindingFilter, priority_rank};
+use crate::model::{Action, DeviceStatus, FindingFilter, priority_rank};
 use crate::{Client, Connection, PairingLink};
 
 fn pair(srv: &MockServer) -> crate::Profile {
@@ -89,6 +89,9 @@ fn plan_and_vuln() {
     assert!(!plan.actions.is_empty() && plan.actions[0].urgent);
     assert!(plan.fixable > 0 && plan.waiting > 0 && plan.fixable + plan.waiting == plan.open);
     assert!(plan.actions.iter().all(|a| a.fixes > 0 && a.after + a.fixes == a.before && !a.targets.is_empty()));
+    // Un geste d'entretien (il ne corrige que du bruit), rangé après les gestes utiles
+    let upkeep = plan.actions.iter().position(|a| a.relevant == Some(0)).expect("un geste d'entretien");
+    assert!(plan.actions[..upkeep].iter().all(Action::useful) && !plan.actions[upkeep].useful());
     let vuln = conn.vuln("DEMO-2026-0001").unwrap();
     assert_eq!(vuln.findings.len(), 2);
     assert_eq!(conn.vuln("inconnue").err().unwrap().api_code(), Some(&ApiCode::NotFound));

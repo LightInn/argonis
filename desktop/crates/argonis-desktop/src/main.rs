@@ -36,7 +36,8 @@ Usage : argonis-desktop [--demo] [--profiles <fichier>]
                          de configuration de l'utilisateur)
   --screenshot <png>     (vérification) enregistre une capture de la fenêtre puis quitte
                          (ARGONIS_PAGE=overview|findings|pair|settings choisit la page,
-                         ARGONIS_SOBER=1 le mode sobre)
+                         ARGONIS_SOBER=1 le mode sobre ; avec --demo aussi,
+                         ARGONIS_DEMO_SERVERS=2 ajoute un second serveur, calme)
   --install              installe le programme et son raccourci (macOS : ~/Applications/Argonis.app)
   --uninstall            retire les raccourcis et le programme installés (réglages gardés)
   --version              affiche la version

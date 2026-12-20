@@ -4,6 +4,7 @@
 //! référence est un geste d'humain : la liste de ce qu'elle contient est sous les yeux.
 
 use crate::common::num;
+use std::fmt::Write as _;
 use std::time::SystemTime;
 
 use argonis_client::model::{IntrusionNode, IntrusionReport, IntrusionSignal};
@@ -79,11 +80,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut act: Option<Act> = None;
     w::page(ui, |ui| {
-        let sub = report.as_ref().map_or_else(String::new, |r| {
-            let open = r.signals.iter().filter(|g| !g.closed).count();
-            format!("{} machine(s) · {open} signal(aux) ouvert(s)", r.nodes.len())
-        });
-        w::page_header(ui, "Sécurité", "Intrusions", &sub, |ui| {
+        let (title, sub) = report.as_ref().map_or_else(|| ("Intrusions".to_owned(), String::new()), heading);
+        w::page_header(ui, "Intrusions", &title, &sub, |ui| {
             if w::button_ex(ui, Some(Icon::Refresh), "Actualiser", ButtonKind::Secondary, !busy).clicked() {
                 act = Some(Act::Refresh);
             }
@@ -118,36 +116,81 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Le titre (ce qu'il y a à examiner) et le sous-titre (ce qui a été contrôlé)
+fn heading(r: &IntrusionReport) -> (String, String) {
+    let now = SystemTime::now();
+    let open = r.signals.iter().filter(|g| !g.closed).count();
+    let unverified = r.nodes.iter().filter(|n| intrusion::unverified(n, now).is_some()).count();
+    let title = match (open, unverified) {
+        (0, 0) if r.nodes.is_empty() => "Pas encore de contrôle".to_owned(),
+        (0, 0) => "Rien d'anormal".to_owned(),
+        (0, u) => format!("{u} {} à vérifier", if u > 1 { "machines" } else { "machine" }),
+        (n, _) => format!("{n} {} à examiner", if n > 1 { "signaux" } else { "signal" }),
+    };
+    let m = r.nodes.len();
+    let mut sub =
+        format!("{m} {}", if m > 1 { "machines contrôlées chaque jour" } else { "machine contrôlée chaque jour" });
+    if open > 0 && unverified > 0 {
+        let _ = write!(sub, ", dont {unverified} non {}", if unverified > 1 { "vérifiées" } else { "vérifiée" });
+    }
+    (title, sub)
+}
+
 fn body(ui: &mut egui::Ui, report: &IntrusionReport, act: &mut Option<Act>) {
     let now = SystemTime::now();
-    w::section_title(ui, "MACHINES", "");
-    for n in &report.nodes {
-        node_card(ui, n, now, act);
+    // Ce qu'il y a à examiner d'abord : les signaux, puis les machines
+    let mut signals: Vec<&IntrusionSignal> = report.signals.iter().filter(|g| !g.closed).collect();
+    signals.sort_by_key(|g| (rank(&g.severity), g.id));
+    if !signals.is_empty() {
+        w::section_title(ui, "Signaux", "");
         ui.add_space(theme::S2);
+        for g in signals {
+            signal_card(ui, g, act);
+            ui.add_space(theme::S2);
+        }
+        ui.add_space(theme::S3);
     }
+    w::section_title(ui, "Machines", "");
+    ui.add_space(theme::S2);
     if report.nodes.is_empty() {
         w::empty_state(ui, Icon::Shield, "Aucun passage", "Le collecteur contrôle les machines une fois par jour.");
     }
-    let mut signals: Vec<&IntrusionSignal> = report.signals.iter().filter(|g| !g.closed).collect();
-    signals.sort_by_key(|g| (rank(&g.severity), g.id));
-    ui.add_space(theme::S3);
-    w::section_title(ui, "SIGNAUX", "");
-    if signals.is_empty() {
-        let unverified = report.nodes.iter().any(|n| intrusion::unverified(n, now).is_some());
-        let (title, text) = if unverified {
-            (
-                "Aucun signal, mais tout n'a pas pu être vérifié",
-                "Une machine au moins n'a pas eu de contrôle complet : voir ci-dessus.",
-            )
-        } else {
-            ("Aucun signal ouvert", "Les contrôles du jour n'ont rien trouvé d'anormal.")
-        };
-        w::empty_state(ui, Icon::Shield, title, text);
-    }
-    for g in signals {
-        signal_card(ui, g, act);
+    // Les machines qui demandent quelque chose en carte, les autres en une ligne
+    let (calm, busy): (Vec<&IntrusionNode>, Vec<&IntrusionNode>) =
+        report.nodes.iter().partition(|n| n.validated && intrusion::unverified(n, now).is_none());
+    for n in busy {
+        node_card(ui, n, now, act);
         ui.add_space(theme::S2);
     }
+    for n in calm {
+        calm_line(ui, n);
+    }
+}
+
+/// Une machine propre au dernier passage : une ligne, le détail du passage au survol
+fn calm_line(ui: &mut egui::Ui, n: &IntrusionNode) {
+    let r = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::S2;
+        w::dot(ui, theme::SAGE);
+        ui.label(theme::T_SM.rich(&n.node, theme::TEXT));
+        let when = n.last_run.as_ref().map_or_else(String::new, |r| format!(", {}", time::ago(&r.at)));
+        ui.label(theme::T_SM.rich(format!("propre au dernier passage{when}"), theme::SUB));
+    });
+    if let Some(run) = &n.last_run {
+        r.response.on_hover_text(run_text(run));
+    }
+}
+
+/// Le détail d'un passage : durée, fichiers, octets, CPU
+fn run_text(r: &argonis_client::model::IntrusionRun) -> String {
+    format!(
+        "Dernier passage {} · {:.0} s · {} fichiers · {} Mo lus · {:.1} s de CPU",
+        time::ago(&r.at),
+        num::f64_of_u64(r.duration_ms) / 1000.0,
+        r.files,
+        r.bytes >> 20,
+        num::f64_of_u64(r.cpu_ms) / 1000.0
+    )
 }
 
 fn node_card(ui: &mut egui::Ui, n: &IntrusionNode, now: SystemTime, act: &mut Option<Act>) {
@@ -170,17 +213,8 @@ fn node_card(ui: &mut egui::Ui, n: &IntrusionNode, now: SystemTime, act: &mut Op
             ui.add(egui::Label::new(theme::T_SM.rich(why, theme::WARNING)).wrap());
         }
         if let Some(r) = &n.last_run {
-            ui.label(theme::T_XS.rich(
-                format!(
-                    "Dernier passage {} · {:.0} s · {} fichiers · {} Mo lus · {:.1} s de CPU",
-                    time::ago(&r.at),
-                    num::f64_of_u64(r.duration_ms) / 1000.0,
-                    r.files,
-                    r.bytes >> 20,
-                    num::f64_of_u64(r.cpu_ms) / 1000.0
-                ),
-                theme::SUB,
-            ));
+            ui.label(theme::T_XS.rich(format!("Dernier passage {}", time::ago(&r.at)), theme::SUB))
+                .on_hover_text(run_text(r));
         }
         for (check, why) in &n.unreadable {
             ui.label(theme::T_XS.rich(format!("Contrôle impossible : {check} ({why})"), theme::WARNING));
@@ -196,14 +230,8 @@ fn baseline_review(ui: &mut egui::Ui, n: &IntrusionNode, act: &mut Option<Act>) 
     ui.add_space(theme::S2);
     w::rule(ui);
     ui.add_space(theme::S2);
-    ui.label(theme::T_SM.rich(
-        format!(
-            "Le premier passage dresse ce que la machine contient ({} éléments). Tant que vous ne l'avez pas relu, \
-             seules les règles absolues produisent un signal.",
-            n.pending
-        ),
-        theme::SUB2,
-    ));
+    ui.label(theme::T_SM.rich(format!("À relire : ce que la machine contient ({} éléments).", n.pending), theme::SUB2))
+        .on_hover_text("Tant que la référence n'est pas validée, seules les règles absolues produisent un signal.");
     ui.add_space(theme::S2);
     for e in &n.pending_entries {
         ui.horizontal(|ui| {
@@ -230,15 +258,15 @@ fn signal_card(ui: &mut egui::Ui, g: &IntrusionSignal, act: &mut Option<Act>) {
         });
         ui.label(theme::T_XS.rich(
             format!(
-                "{} · {} · {} · vu {} · {}",
+                "{} · {} · vu {} · {}",
                 g.node,
-                g.check,
                 change_label(&g.change),
                 time::ago(&g.first_seen),
                 status_label(&g.status)
             ),
             theme::SUB,
-        ));
+        ))
+        .on_hover_text(format!("Contrôle : {}", g.check));
         if !g.detail.is_empty() {
             ui.add(egui::Label::new(theme::T_SM.rich(&g.detail, theme::SUB2)).wrap());
         }
@@ -252,22 +280,25 @@ fn signal_card(ui: &mut egui::Ui, g: &IntrusionSignal, act: &mut Option<Act>) {
             if g.status != "in_progress" && w::button(ui, "En cours", ButtonKind::Secondary).clicked() {
                 *act = Some(Act::Triage(g.id, "in_progress", note.trim().to_owned()));
             }
-            if w::text_field(ui, &mut note, "Justification (obligatoire pour accepter ou écarter)", 360.0).changed() {
+            if w::text_field(ui, &mut note, "Justification", 260.0)
+                .on_hover_text("Obligatoire pour accepter le risque ou déclarer un faux positif")
+                .changed()
+            {
                 ui.data_mut(|d| d.insert_temp(note_id, note.clone()));
             }
             let ready = !note.trim().is_empty();
-            if w::button_ex(ui, None, "Accepter le risque", ButtonKind::Secondary, ready).clicked() {
+            let accept = w::button_ex(ui, None, "Accepter le risque", ButtonKind::Secondary, ready);
+            let accept = if g.change == "rule" {
+                accept
+            } else {
+                accept.on_hover_text("Accepter un écart l'intègre à la référence de la machine et clôt le signal.")
+            };
+            if accept.clicked() {
                 *act = Some(Act::Triage(g.id, "accepted", note.trim().to_owned()));
             }
             if w::button_ex(ui, None, "Faux positif", ButtonKind::Secondary, ready).clicked() {
                 *act = Some(Act::Triage(g.id, "false_positive", note.trim().to_owned()));
             }
         });
-        if g.change != "rule" {
-            ui.label(
-                theme::T_XS
-                    .rich("Accepter un écart l'intègre à la référence de la machine et clôt le signal.", theme::SUB),
-            );
-        }
     });
 }

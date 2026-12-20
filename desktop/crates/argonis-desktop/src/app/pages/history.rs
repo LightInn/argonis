@@ -19,7 +19,6 @@ enum Go {
     Query(HistoryQuery),
     More,
     Refresh,
-    Findings(FindingFilter),
     Vuln(String),
 }
 
@@ -51,10 +50,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if hist.is_none() && !unsupported && !busy {
         app.refresh_history(&id, false);
     }
-    let name = app.profile(&id).map(|p| p.name.clone()).unwrap_or_default();
+    let name = app.profile(&id).map(|p| p.label().to_owned()).unwrap_or_default();
     let mut go: Option<Go> = None;
+    // Le titre est le bilan de la semaine ; sans historique, la page dit seulement ce qu'elle est
+    let week = hist.as_ref().filter(|h| !h.since.is_empty()).map(|h| (week_title(h), week_sub(h, &name)));
+    let (title, sub) = week.unwrap_or_else(|| ("Ce qui a changé".to_owned(), name));
     w::page(ui, |ui| {
-        w::page_header(ui, "Historique", &name, "Ce qui a changé d'une analyse à l'autre", |ui| {
+        w::page_header(ui, "Historique", &title, &sub, |ui| {
             if w::button_ex(ui, Some(Icon::Refresh), "Actualiser", ButtonKind::Secondary, !busy).clicked() {
                 go = Some(Go::Refresh);
             }
@@ -85,8 +87,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let clock = Clock::new(h.utc_offset_minutes);
         let p = Page { h: &h, q: &q, clock: &clock };
         atlas_card(ui, &p, &mut go);
-        ui.add_space(theme::S2);
-        kpis(ui, &p, &mut go);
         ui.add_space(theme::S4);
         journal(ui, &p, busy, &mut go);
     });
@@ -114,7 +114,6 @@ fn apply(app: &mut App, id: &str, go: Go) {
         }
         Go::More => app.refresh_history(id, true),
         Go::Refresh => app.refresh_history(id, false),
-        Go::Findings(f) => app.show_findings(id, f),
         Go::Vuln(vid) => {
             app.show_findings(id, FindingFilter { query: vid.clone(), relevance: "all".into(), ..Default::default() });
             app.open_vuln(id, &vid);
@@ -150,6 +149,7 @@ impl Clock {
         Some((t.div_euclid(86_400), t.rem_euclid(86_400)))
     }
 
+    #[cfg(test)]
     fn day_str(days: i64) -> String {
         let (y, m, d) = civil(days);
         format!("{y:04}-{m:02}-{d:02}")
@@ -243,19 +243,11 @@ fn with_day(q: &HistoryQuery, day: String) -> HistoryQuery {
 fn atlas_card(ui: &mut egui::Ui, p: &Page<'_>, go: &mut Option<Go>) {
     let (h, q) = (p.h, p.q);
     w::card(ui, |ui| {
-        let mut picked: Option<usize> = None;
-        w::columns2(
-            ui,
-            (820.0, theme::S6, 0.6),
-            |ui| {
-                let days: Vec<atlas::Day> = h.days.iter().map(|d| frieze_day(d, p.clock)).collect();
-                let selected = h.days.iter().position(|d| !q.day.is_empty() && d.day == q.day);
-                let first = h.days.first().map(|d| short_day(&d.day)).unwrap_or_default();
-                picked = atlas::frieze(ui, &days, selected, &first, "aujourd'hui");
-                frieze_legend(ui);
-            },
-            |ui| week_summary(ui, h),
-        );
+        let days: Vec<atlas::Day> = h.days.iter().map(|d| frieze_day(d, p.clock)).collect();
+        let selected = h.days.iter().position(|d| !q.day.is_empty() && d.day == q.day);
+        let first = h.days.first().map(|d| short_day(&d.day)).unwrap_or_default();
+        let picked = atlas::frieze(ui, &days, selected, &first, "aujourd'hui");
+        frieze_legend(ui);
         if let Some(day) = picked.and_then(|i| h.days.get(i)).map(|d| d.day.clone()) {
             // Un second clic sur le jour choisi revient à la semaine
             *go = Some(Go::Query(if q.day == day {
@@ -301,104 +293,24 @@ fn frieze_legend(ui: &mut egui::Ui) {
     });
 }
 
-/// Le bilan des 7 derniers jours, puis des 30
-fn week_summary(ui: &mut egui::Ui, h: &History) {
-    let wk = &h.week;
-    ui.label(theme::T_CARD_HEAD.rich("7 derniers jours", theme::SUB));
-    ui.add_space(theme::S1);
-    let net = i64::from(wk.resolved) - i64::from(wk.new);
-    let (tail, color) = match net {
-        n if n > 0 => (format!("{n} de moins."), theme::GREEN),
-        n if n < 0 => (format!("{} de plus.", -n), theme::ROSE),
-        _ => ("autant qu'avant.".to_owned(), theme::SUB2),
-    };
-    ui.label(theme::F_LG.rich(
-        format!(
-            "{}, {} :",
-            count(wk.resolved, "faille traitée", "failles traitées"),
-            count(wk.new, "nouvelle", "nouvelles")
-        ),
-        theme::TEXT,
-    ));
-    ui.label(theme::F_LG.rich(tail, color));
-    ui.add_space(theme::S2);
-    ui.label(theme::T_SM.rich(month_text(h), theme::SUB2));
-    ui.add_space(theme::S1);
-    ui.label(theme::T_XS.rich(
-        format!("Suivi depuis le {}. Seules les failles pertinentes comptent.", time::date(&h.since)),
-        theme::SUB,
-    ));
-}
-
-fn month_text(h: &History) -> String {
-    let mut text = String::new();
-    if h.opened_this_week > 0 {
-        let _ = write!(
-            text,
-            "{}. ",
-            count(
-                h.opened_this_week,
-                "apparue cette semaine est encore ouverte",
-                "apparues cette semaine sont encore ouvertes"
-            )
-        );
-    }
-    let _ = write!(
-        text,
-        "Sur 30 jours : {}, dont {} par une mise à jour et {} avec la cible retirée ; {}.",
-        count(h.month.resolved, "traitée", "traitées"),
-        h.month.fixed,
-        h.month.gone,
-        count(h.month.new, "nouvelle", "nouvelles")
-    );
-    text
-}
-
-type Tile<'a> = (&'a str, u32, egui::Color32, String);
-
-fn kpis(ui: &mut egui::Ui, p: &Page<'_>, go: &mut Option<Go>) {
-    let h = p.h;
-    let today = Clock::day_str(p.clock.today);
-    let urgent =
-        if h.urgent > 0 { format!("dont {}", count(h.urgent, "urgente", "urgentes")) } else { "rien d'urgent".into() };
-    let median_days = u32::try_from(num::i64_of((h.median_fix_hours / 24.0).round())).unwrap_or(0);
-    let median_hint = match (h.median_fix_hours, h.resolved_all_time) {
-        (x, _) if x <= 0.0 => "délai médian de correction".to_owned(),
-        (x, n) if x < 24.0 => format!("moins d'un jour : délai médian de correction, sur {n}"),
-        (_, n) => format!("jours : délai médian de correction, sur {n}"),
-    };
-    let (cols, cw) = w::grid_fit(ui.available_width(), 200.0, theme::GAP, 4);
-    let tiles: [Tile<'_>; 4] = [
-        ("À traiter", h.open, if h.urgent > 0 { theme::ROSE } else { theme::TEXT }, urgent),
-        ("Traitées aujourd'hui", h.today.resolved, theme::GREEN, "par une mise à jour ou un retrait".into()),
-        ("Nouvelles aujourd'hui", h.today.new, theme::ORANGE, "apparues à l'analyse".into()),
-        ("Délai médian", median_days, theme::TEXT, median_hint),
-    ];
-    for row in tiles.chunks(cols) {
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = theme::GAP;
-            for tile in row {
-                if let Some(g) = kpi_tile(ui, cw, tile, p.q, &today) {
-                    *go = Some(g);
-                }
-            }
-        });
+/// Le bilan de la semaine en une ligne : « 1 de moins en 7 jours »
+fn week_title(h: &History) -> String {
+    match i64::from(h.week.resolved) - i64::from(h.week.new) {
+        n if n > 0 => format!("{n} {} en 7 jours", if n > 1 { "failles de moins" } else { "faille de moins" }),
+        n if n < 0 => format!("{} {} en 7 jours", -n, if n < -1 { "failles de plus" } else { "faille de plus" }),
+        _ => "Autant de failles qu'il y a 7 jours".to_owned(),
     }
 }
 
-/// Une tuile de chiffre ; un clic mène à ce qu'elle compte
-fn kpi_tile(ui: &mut egui::Ui, cw: f32, tile: &Tile<'_>, q: &HistoryQuery, today: &str) -> Option<Go> {
-    let (caption, value, color, hint) = tile;
-    ui.allocate_ui_with_layout(egui::vec2(cw, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-        ui.set_width(cw);
-        let r = w::stat_tile(ui, ("hist_kpi", caption), caption, (*value, *color), hint);
-        r.clicked().then(|| match *caption {
-            "À traiter" => Go::Findings(FindingFilter::default()),
-            c if c.ends_with("aujourd'hui") => Go::Query(with_day(q, today.to_owned())),
-            _ => Go::Query(HistoryQuery { kind: "resolved".into(), ..q.clone() }),
-        })
-    })
-    .inner
+/// Ce qui fait le bilan : traitées, nouvelles, et le délai médian de correction
+fn week_sub(h: &History, name: &str) -> String {
+    let mut sub =
+        format!("{}, {}", count(h.week.resolved, "traitée", "traitées"), count(h.week.new, "nouvelle", "nouvelles"));
+    if h.median_fix_hours > 0.0 {
+        let _ = write!(sub, "  ·  corrigées en {} (médiane)", days_text(h.median_fix_hours));
+    }
+    let _ = write!(sub, "  ·  {name}");
+    sub
 }
 
 type DayGroup<'a> = (i64, Vec<(i64, &'a HistoryEvent)>);

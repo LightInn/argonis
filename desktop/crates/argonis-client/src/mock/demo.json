@@ -288,7 +288,7 @@
           "ecosystem": "Debian:12",
           "package": "redis-tools",
           "version": "7.2.4",
-          "fixed": ""
+          "fixed": "7.2.4-1+deb12u1"
         }
       ]
     }

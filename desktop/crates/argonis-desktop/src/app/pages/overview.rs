@@ -1,32 +1,35 @@
 //! La vue d'ensemble d'un serveur : ce qu'il y a à faire, pas la liste des failles.
 //!
-//! Comme le dashboard (`internal/web/templates/index.html`), elle montre le plan d'action du
-//! serveur (`GET /api/v1/actions`) : chaque faille corrigeable est rangée sous le geste qui la
-//! corrige (mettre à jour l'hôte, une image, une dépendance…), les urgentes d'abord. Ce qui n'a
-//! pas encore de correctif est compté « en attente » et n'appelle rien. Le bruit (code jamais
-//! exécuté, outil de build) est écarté, avec un lien pour le voir.
+//! Comme l'aperçu du dashboard (`internal/web/templates/index.html`), elle montre le plan
+//! d'action du serveur (`GET /api/v1/actions`) : chaque faille corrigeable est rangée sous le
+//! geste qui la corrige (mettre à jour l'hôte, une image, une dépendance…).
 //!
-//! En haut : la carte (une île par projet, une case par cible, de la couleur de ce qu'il y a à y
-//! faire) et une phrase qui résume ; puis les actions « Maintenant », puis les autres par projet.
+//! Le titre est l'information de l'écran : combien de gestes urgents, ou qu'il n'y a rien
+//! d'urgent, ou rien à faire. Puis les gestes, dans cet ordre : les PR prêtes à fusionner, les
+//! urgents (dépliés), les autres gestes utiles (repliés), et l'entretien à part, replié : un
+//! geste d'entretien ne corrige que du bruit (`relevant` à zéro). Ce qui attend un correctif de
+//! l'éditeur tient en une phrase sous le titre.
 
-use crate::common::num;
-use std::collections::HashMap;
-
-use argonis_client::model::{Action, FindingFilter, Plan, Summary, Target};
-use eframe::egui::{self, Color32, Sense, Vec2};
+use argonis_client::model::{Action, FindingFilter, Plan, Summary};
+use eframe::egui;
 
 use super::server;
 use crate::app::App;
+use crate::app::need::{Need, plural};
 use crate::common::time;
 use crate::ui::icons::Icon;
 use crate::ui::widgets::{self as w, ButtonKind};
-use crate::ui::{atlas, landscape, theme};
+use crate::ui::{landscape, theme};
 
 /// Où mène un clic de la vue d'ensemble
 enum Go {
     Findings(FindingFilter),
     Vuln(String),
+    Server(String),
 }
+
+/// Un autre serveur appairé qui demande quelque chose : (identifiant, nom, ce qu'il demande)
+type Other = (String, String, Need);
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(id) = server::gate(app, ui) else { return };
@@ -36,8 +39,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let v = app.view(&id);
         (v.loading > 0 || v.connecting, v.error.clone(), v.plan.clone(), v.plan_unsupported)
     };
+    let others = others(app, &id);
     let show_band = app.settings.landscape && !app.settings.sober;
-    let sober = app.settings.sober;
     let mut go: Option<Go> = None;
     let mut retry = false;
     let mut refresh = false;
@@ -48,36 +51,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             block += 1;
             block - 1
         };
-        w::enter_block(ui, next(), |ui| {
-            (refresh, retry) = header(ui, &profile, &s, busy, error.as_deref());
-        });
         let mut keep = |g: Option<Go>| {
             if g.is_some() {
                 go = g;
             }
         };
+        let head =
+            Head { label: profile.label(), s: &s, plan: plan.as_ref(), unsupported, busy, error: error.as_deref() };
+        w::enter_block(ui, next(), |ui| {
+            let (r, g) = header(ui, &head, &others);
+            (refresh, retry) = r;
+            keep(g);
+        });
+        if show_band {
+            w::enter_block(ui, next(), |ui| band(ui, &s));
+        }
         if unsupported {
             w::enter_block(ui, next(), |ui| keep(old_server(ui, &s)));
         } else if let Some(plan) = &plan {
-            if show_band {
-                w::enter_block(ui, next(), |ui| band(ui, &s));
+            for (i, part) in parts(plan).iter().enumerate() {
+                w::enter_block(ui, next(), |ui| keep(section(ui, i, part)));
             }
-            // La carte des cibles redit le plan : le mode sobre n'en garde que la phrase
-            w::enter_block(ui, next(), |ui| keep(if sober { plan_text(ui, plan) } else { atlas_card(ui, &s, plan) }));
-            let (now, rest): (Vec<&Action>, Vec<&Action>) = plan.actions.iter().partition(|a| a.urgent);
-            if !now.is_empty() {
-                let note = format!("{} {}", now.len(), plural(now.len(), "action urgente", "actions urgentes"));
-                w::enter_block(ui, next(), |ui| keep(section(ui, ("Maintenant", &note, theme::S5), "now", &now)));
-            }
-            for (gi, (project, acts)) in group(&rest).into_iter().enumerate() {
-                let note = project_note(&acts);
-                w::enter_block(ui, next(), |ui| keep(section(ui, (&project, &note, theme::S4), gi, &acts)));
-            }
+            w::enter_block(ui, next(), |ui| keep(upkeep(ui, plan)));
             w::enter_block(ui, next(), |ui| keep(foot(ui, &s)));
-        } else {
-            w::enter_block(ui, next(), |ui| {
-                w::card(ui, |ui| ui.label(theme::T_SM.rich("Calcul du plan d'action…", theme::SUB)))
-            });
         }
     });
 
@@ -93,6 +89,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Les autres serveurs appairés qui demandent quelque chose, les plus pressants d'abord
+fn others(app: &mut App, current: &str) -> Vec<Other> {
+    let profiles = app.profiles.clone();
+    let mut out: Vec<Other> = profiles
+        .iter()
+        .filter(|p| p.device_id != current)
+        .map(|p| (p.device_id.clone(), p.label().to_owned(), Need::of(p, app.view(&p.device_id))))
+        .filter(|(_, _, n)| n.asks())
+        .collect();
+    out.sort_by_key(|(_, _, n)| *n);
+    out
+}
+
 fn follow(app: &mut App, id: &str, go: Go) {
     match go {
         Go::Findings(f) => app.show_findings(id, f),
@@ -100,39 +109,103 @@ fn follow(app: &mut App, id: &str, go: Go) {
             app.show_findings(id, FindingFilter { query: vid.clone(), ..Default::default() });
             app.open_vuln(id, &vid);
         }
+        Go::Server(other) => app.select(&other),
     }
 }
 
-/// Le titre, l'erreur éventuelle et les machines muettes. Rend (actualiser, réessayer).
-fn header(
-    ui: &mut egui::Ui,
-    profile: &argonis_client::Profile,
-    s: &Summary,
+/// Ce que l'en-tête dit du serveur ouvert
+struct Head<'a> {
+    label: &'a str,
+    s: &'a Summary,
+    plan: Option<&'a Plan>,
+    unsupported: bool,
     busy: bool,
-    error: Option<&str>,
-) -> (bool, bool) {
-    let (mut refresh, mut retry) = (false, false);
-    let sub = format!("{}  ·  mis à jour {}", profile.url, time::ago(&s.generated_at));
-    w::page_header(ui, "Vue d'ensemble", profile.label(), &sub, |ui| {
-        if w::button_ex(ui, Some(Icon::Refresh), "Actualiser", ButtonKind::Secondary, !busy).clicked() {
+    error: Option<&'a str>,
+}
+
+/// Le titre (ce qu'il y a à faire), la phrase qui le complète, l'erreur éventuelle, les
+/// machines muettes et les autres serveurs qui demandent quelque chose. Rend
+/// ((actualiser, réessayer), où aller).
+fn header(ui: &mut egui::Ui, h: &Head<'_>, others: &[Other]) -> ((bool, bool), Option<Go>) {
+    let (mut refresh, mut retry, mut go) = (false, false, None);
+    let title = match h.plan {
+        Some(p) if p.urgent_count() > 0 => Need::Urgent(p.urgent_count()).sentence(),
+        Some(p) if p.useful() > 0 => Need::Todo(p.useful()).sentence(),
+        Some(p) if !p.actions.is_empty() => "Rien à faire qui vous concerne".to_owned(),
+        Some(_) => "Rien à faire".to_owned(),
+        // Un serveur d'avant le plan : ses failles urgentes, faute de gestes
+        None if h.unsupported => match if h.s.urgent_relevant > 0 { h.s.urgent_relevant } else { h.s.urgent } {
+            0 => "Rien d'urgent".to_owned(),
+            n => format!("{n} {}", plural(n as usize, "faille urgente", "failles urgentes")),
+        },
+        None => "Calcul du plan d'action…".to_owned(),
+    };
+    let sub = format!("{}  ·  mis à jour {}", h.label, time::ago(&h.s.generated_at));
+    w::page_header(ui, "Vue d'ensemble", &title, &sub, |ui| {
+        if w::button_ex(ui, Some(Icon::Refresh), "Actualiser", ButtonKind::Secondary, !h.busy).clicked() {
             refresh = true;
         }
     });
-    if let Some(e) = error {
+    if let Some(p) = h.plan
+        && let Some(g) = plan_line(ui, p)
+    {
+        go = Some(g);
+    }
+    if let Some(e) = h.error {
         retry = w::error_banner(ui, e, Some("Réessayer"));
         ui.add_space(theme::S2);
     }
-    // Une machine muette : son inventaire vieillit, c'est la seule chose à dire sur les machines
+    silent_nodes(ui, h.s);
+    if let Some(g) = others_line(ui, others) {
+        go = Some(g);
+    }
+    ((refresh, retry), go)
+}
+
+/// La phrase sous le titre : l'entretien en plus, et ce qui attend l'éditeur. Rien s'il n'y a
+/// rien à en dire.
+fn plan_line(ui: &mut egui::Ui, p: &Plan) -> Option<Go> {
+    let upkeep = p.actions.len() - p.useful();
+    let mut parts: Vec<String> = Vec::new();
+    if p.actions.is_empty() {
+        parts.push("Aucune faille qui vous concerne n'a de correctif publié.".into());
+    } else if upkeep > 0 && p.useful() > 0 {
+        parts.push(format!("Plus {upkeep} {} d'entretien, sans urgence.", plural(upkeep, "geste", "gestes")));
+    }
+    if p.waiting > 0 {
+        let n = p.waiting as usize;
+        let exploited = match p.waiting_exploited {
+            0 => String::new(),
+            e => format!(", dont {e} {}", plural(e as usize, "exploitée", "exploitées")),
+        };
+        parts.push(format!(
+            "{n} {} un correctif de l'éditeur{exploited} : rien à faire.",
+            plural(n, "faille attend", "failles attendent")
+        ));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut go = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::S2;
+        ui.label(theme::T_SM.rich(parts.join(" "), theme::SUB2));
+        if p.waiting > 0 && ui.link(theme::T_SM.rich("Les voir", theme::PRIMARY)).clicked() {
+            go = Some(Go::Findings(FindingFilter::default()));
+        }
+    });
+    ui.add_space(theme::S4);
+    go
+}
+
+/// Une machine muette : son inventaire vieillit, c'est la seule chose à dire sur les machines
+fn silent_nodes(ui: &mut egui::Ui, s: &Summary) {
     for n in s.nodes.iter().filter(|n| n.silent && !n.revoked) {
         let never = n.last_seen.is_empty() || n.last_seen.starts_with("0001-");
         let mut text = if never {
             format!("La machine {} n'a encore envoyé aucun inventaire.", n.name)
         } else {
-            format!(
-                "La machine {} n'a rien envoyé depuis {} : son inventaire n'est plus à jour.",
-                n.name,
-                time::ago(&n.last_seen)
-            )
+            format!("La machine {} n'a rien envoyé depuis {}.", n.name, time::ago(&n.last_seen))
         };
         // La raison signalée par la machine, sinon ce que le principal en sait
         let why = if n.last_error.is_empty() { &n.hint } else { &n.last_error };
@@ -142,28 +215,78 @@ fn header(
         }
         w::card_with(ui, theme::PANEL, theme::BORDER, theme::S3, |ui| {
             ui.horizontal(|ui| {
-                w::dot(ui, theme::WARNING);
-                ui.label(theme::T_SM.rich(text, theme::SUB2));
+                w::dot(ui, Need::Silent(1).color());
+                ui.add(egui::Label::new(theme::T_SM.rich(text, theme::SUB2)).wrap());
             });
         });
         ui.add_space(theme::S2);
     }
-    (refresh, retry)
 }
 
-/// Une section d'actions : son titre `(titre, note, espace au-dessus)`, puis une carte par action
-fn section(
-    ui: &mut egui::Ui,
-    (title, note, above): (&str, &str, f32),
-    key: impl std::hash::Hash + std::fmt::Debug + Copy,
-    acts: &[&Action],
-) -> Option<Go> {
-    ui.add_space(above);
-    w::section_title(ui, title, note);
+/// Les autres serveurs qui demandent quelque chose, en une ligne : un clic ouvre le serveur
+fn others_line(ui: &mut egui::Ui, others: &[Other]) -> Option<Go> {
+    if others.is_empty() {
+        return None;
+    }
+    let mut go = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::S3;
+        ui.label(theme::T_SM.rich("Ailleurs :", theme::SUB));
+        for (id, name, need) in others {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::S1;
+                w::dot(ui, need.color());
+                let r = ui.link(theme::T_SM.rich(format!("{name}, {}", need.short()), theme::SUB2));
+                if r.clicked() {
+                    go = Some(Go::Server(id.clone()));
+                }
+            });
+        }
+    });
+    ui.add_space(theme::S3);
+    go
+}
+
+/// Une part du plan : son titre, sa note, ses gestes, et s'ils sont dépliés
+struct Part<'a> {
+    title: &'static str,
+    note: String,
+    acts: Vec<&'a Action>,
+    open: bool,
+}
+
+/// Les gestes utiles, en trois parts : PR prêtes, urgents, puis le reste
+fn parts(plan: &Plan) -> Vec<Part<'_>> {
+    let (ready, rest): (Vec<&Action>, Vec<&Action>) =
+        plan.actions.iter().filter(|a| a.useful()).partition(|a| a.ready_to_merge);
+    let (now, next): (Vec<&Action>, Vec<&Action>) = rest.into_iter().partition(|a| a.urgent);
+    let mut out = Vec::new();
+    if !ready.is_empty() {
+        let note = format!("{} {}", ready.len(), plural(ready.len(), "PR prête", "PR prêtes"));
+        out.push(Part { title: "À fusionner", note, acts: ready, open: true });
+    }
+    if !now.is_empty() {
+        out.push(Part { title: "Maintenant", note: String::new(), acts: now, open: true });
+    }
+    if !next.is_empty() {
+        let title = if out.is_empty() { "À faire" } else { "Ensuite" };
+        out.push(Part { title, note: String::new(), acts: next, open: false });
+    }
+    out
+}
+
+/// Une part : son titre, puis une carte par geste
+fn section(ui: &mut egui::Ui, key: usize, part: &Part<'_>) -> Option<Go> {
     ui.add_space(theme::S2);
+    w::section_title(ui, part.title, &part.note);
+    ui.add_space(theme::S2);
+    cards(ui, ("part", key), &part.acts, part.open)
+}
+
+fn cards(ui: &mut egui::Ui, key: (&str, usize), acts: &[&Action], open: bool) -> Option<Go> {
     let mut go = None;
     for (i, a) in acts.iter().enumerate() {
-        if let Some(g) = action_card(ui, (key, i), a) {
+        if let Some(g) = action_card(ui, (key, i), a, open) {
             go = Some(g);
         }
         ui.add_space(theme::GAP);
@@ -171,310 +294,118 @@ fn section(
     go
 }
 
-/// « 3 actions  ·  12 failles corrigées »
-fn project_note(acts: &[&Action]) -> String {
-    let fixes: u32 = acts.iter().map(|a| a.fixes).sum();
-    format!(
-        "{} {}  ·  {} {}",
-        acts.len(),
-        plural(acts.len(), "action", "actions"),
-        fixes,
-        plural(fixes as usize, "faille corrigée", "failles corrigées")
-    )
-}
-
-const fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
-    if n > 1 { many } else { one }
-}
-
-/// Le bandeau du pré : une lanterne par faille critique ouverte, des lucioles pendant une
-/// collecte, la brume quand une machine se tait (docs/design/atlas.md, grammaire du pré).
-fn band(ui: &mut egui::Ui, s: &Summary) {
-    let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 132.0), Sense::hover());
-    let running = s.last_scan.as_ref().is_some_and(|l| l.status == "running");
-    let fog = s
-        .nodes
-        .iter()
-        .filter(|n| n.silent && !n.revoked)
-        .map(|n| time::days_since(&n.last_seen).max(1))
-        .max()
-        .unwrap_or(0);
-    let sc = landscape::Scene::now(s.counts.critical, running, fog);
-    landscape::paint(ui, rect, &sc);
-    ui.painter().rect_stroke(rect, theme::r(theme::R_LG), w::stroke(theme::BORDER), egui::StrokeKind::Inside);
-    resp.on_hover_text(landscape::says(&sc));
-    ui.add_space(theme::S4);
-}
-
-/// Ce qu'une case de la carte dit : ce qu'il y a à faire sur la cible.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum State {
-    Nothing,
-    Planned,
-    Important,
-    Now,
-}
-
-impl State {
-    const fn of(a: &Action) -> Self {
-        if a.urgent {
-            Self::Now
-        } else if a.priority >= 50 {
-            Self::Important
-        } else {
-            Self::Planned
-        }
+/// L'entretien : les gestes qui ne corrigent que du bruit, repliés sous une ligne
+fn upkeep(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
+    let acts: Vec<&Action> = plan.actions.iter().filter(|a| !a.useful()).collect();
+    if acts.is_empty() {
+        return None;
     }
-
-    const fn color(self) -> Color32 {
-        match self {
-            // la rampe éteinte des cases : le rouge critique reste la seule couleur vive
-            Self::Now => theme::MAP_CRIT,
-            Self::Important => theme::MAP_HAUTE,
-            Self::Planned => theme::MAP_MOY,
-            Self::Nothing => theme::MAP_RANG,
-        }
-    }
-
-    /// La couleur vive d'un état, hors de la carte (jauges, titres)
-    const fn ink(self) -> Color32 {
-        match self {
-            Self::Now => theme::ROSE,
-            Self::Important => theme::ORANGE,
-            Self::Planned => theme::GOLD,
-            Self::Nothing => theme::SUB,
-        }
-    }
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Now => "maintenant",
-            Self::Important => "important",
-            Self::Planned => "à prévoir",
-            Self::Nothing => "rien à faire",
-        }
-    }
-}
-
-/// L'île d'une cible : son projet, sinon sa machine
-fn island_of(t: &Target) -> String {
-    let p = t.project();
-    if p.is_empty() { t.node.clone() } else { p.to_owned() }
-}
-
-/// La carte et le résumé du plan ; un clic sur une case ouvre ses failles.
-fn atlas_card(ui: &mut egui::Ui, s: &Summary, plan: &Plan) -> Option<Go> {
-    let mut state: HashMap<&str, State> = HashMap::new();
-    for a in &plan.actions {
-        for t in &a.targets {
-            let e = state.entry(t.id.as_str()).or_insert(State::Nothing);
-            *e = (*e).max(State::of(a));
-        }
-    }
-    // Les cibles par île, dans l'ordre où les îles apparaissent
-    let mut by: Vec<(String, Vec<&Target>)> = Vec::new();
-    for t in &s.targets {
-        let n = island_of(t);
-        match by.iter_mut().find(|(x, _)| *x == n) {
-            Some((_, ts)) => ts.push(t),
-            None => by.push((n, vec![t])),
-        }
-    }
-    let st = |t: &Target| state.get(t.id.as_str()).copied().unwrap_or(State::Nothing);
-    for (_, ts) in &mut by {
-        ts.sort_by_key(|t| (std::cmp::Reverse(st(t)), t.display_name().to_owned()));
-    }
-    let islands: Vec<atlas::Island> = by
-        .iter()
-        .map(|(n, ts)| atlas::Island {
-            title: n.clone(),
-            tiles: ts
-                .iter()
-                .map(|t| atlas::Tile {
-                    fill: st(t).color(),
-                    tip: format!("{}  ·  {}", t.display_name(), st(t).label()),
-                })
-                .collect(),
-        })
-        .collect();
-    let mut go_map = None;
-    let mut go_text = None;
-    w::columns2(
+    let mut go = None;
+    ui.add_space(theme::S2);
+    let n = acts.len();
+    let head = format!(
+        "Entretien  ·  {n} {} que des failles hors d'atteinte",
+        plural(n, "geste ne corrige", "gestes ne corrigent")
+    );
+    egui::CollapsingHeader::new(theme::T_SM.rich(head, theme::SUB)).id_salt("upkeep").default_open(false).show(
         ui,
-        (860.0, theme::GAP, 0.56),
         |ui| {
-            w::card(ui, |ui| {
-                if !islands.is_empty()
-                    && let Some((i, t)) = atlas::island_map(ui, &islands, None)
-                {
-                    go_map = by
-                        .get(i)
-                        .and_then(|(_, ts)| ts.get(t))
-                        .map(|t| Go::Findings(FindingFilter { target: t.id.clone(), ..Default::default() }));
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = theme::S4;
-                    for s in [State::Now, State::Important, State::Planned, State::Nothing] {
-                        w::dot_label(ui, s.color(), s.label(), theme::T_XS, theme::SUB);
-                    }
-                });
-            });
-        },
-        |ui| {
-            go_text = plan_text(ui, plan);
+            ui.add_space(theme::S2);
+            go = cards(ui, ("upkeep", 0), &acts, false);
         },
     );
-    go_map.or(go_text)
-}
-
-/// La phrase du plan : combien d'actions, combien d'urgentes, ce qui attend l'éditeur
-fn plan_text(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
-    let mut go = None;
-    w::card(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = theme::S2;
-        let n = plan.actions.len();
-        if n == 0 {
-            ui.label(theme::F_LG.rich("Rien à faire.", theme::TEXT));
-            ui.label(theme::T_BASE.rich("Aucune faille à traiter n'a de correctif publié.", theme::SUB2));
-        } else {
-            ui.label(theme::F_LG.rich(
-                format!(
-                    "{n} {} {} des {} failles à traiter.",
-                    plural(n, "action corrige", "actions corrigent"),
-                    plan.fixable,
-                    plan.open
-                ),
-                theme::TEXT,
-            ));
-            let (text, color) = match plan.urgent {
-                0 => ("Rien d'urgent.".to_owned(), theme::SUB2),
-                u => (format!("{u} {}.", plural(u as usize, "est urgente", "sont urgentes")), theme::ROSE),
-            };
-            ui.label(theme::T_BASE.rich(text, color));
-        }
-        if plan.waiting > 0 {
-            ui.add_space(theme::S2);
-            let t = format!(
-                "{} {} un correctif de l'éditeur{} : rien à faire pour l'instant, Argonis vous préviendra quand il sortira.",
-                plan.waiting,
-                plural(plan.waiting as usize, "autre attend", "autres attendent"),
-                exploited_note(plan.waiting_exploited)
-            );
-            ui.label(theme::T_SM.rich(t, theme::SUB));
-            let r = ui.link(theme::T_SM.rich("Les voir", theme::PRIMARY));
-            if r.clicked() {
-                go = Some(Go::Findings(FindingFilter::default()));
-            }
-        }
-    });
     go
 }
 
-/// « , dont N exploitées en vrai », ou rien
-fn exploited_note(n: u32) -> String {
-    if n == 0 {
-        return String::new();
-    }
-    format!(", dont {n} {} en vrai", plural(n as usize, "exploitée", "exploitées"))
-}
-
-/// Les actions non urgentes, par projet (dans l'ordre du plan)
-fn group<'a>(acts: &[&'a Action]) -> Vec<(String, Vec<&'a Action>)> {
-    let mut out: Vec<(String, Vec<&Action>)> = Vec::new();
-    for a in acts {
-        let p = if a.project.is_empty() { "Autres".to_owned() } else { a.project.clone() };
-        match out.iter_mut().find(|(n, _)| *n == p) {
-            Some((_, v)) => v.push(a),
-            None => out.push((p, vec![a])),
-        }
-    }
-    out
-}
-
-/// Une action : quoi faire, où, ce que ça corrige, comment.
-fn action_card(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, a: &Action) -> Option<Go> {
+/// Une action : quoi faire, où, ce que ça corrige ; comment, déplié ou replié.
+fn action_card(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash + std::fmt::Debug + Copy,
+    a: &Action,
+    open: bool,
+) -> Option<Go> {
     let mut go = None;
-    let accent = State::of(a).ink();
     let r = ui.scope(|ui| {
         w::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = theme::S1;
             go = action_head(ui, a);
-            ui.add_space(theme::S3);
-            gain(ui, a, accent);
-            if !a.steps.is_empty() {
-                steps(ui, &a.steps);
-            }
-            if !a.command.is_empty() {
-                ui.add_space(theme::S2);
-                command_box(ui, &a.command);
-            }
-            if !a.links.is_empty() {
-                ui.add_space(theme::S2);
-                links(ui, a);
-            }
-            if !a.vulns.is_empty() {
-                ui.add_space(theme::S1);
-                if let Some(g) = vulns(ui, key, a) {
-                    go = Some(g);
-                }
+            if open {
+                how(ui, key, a, &mut go);
+            } else {
+                egui::CollapsingHeader::new(theme::T_XS.rich("Comment faire", theme::SUB))
+                    .id_salt(("act_how", key))
+                    .show(ui, |ui| how(ui, key, a, &mut go));
             }
         });
     });
-    // L'urgence se lit sur le bord : une barre de la couleur de ce qu'il y a à faire
+    // L'urgence se lit sur le bord : une barre rose, la seule couleur vive de la carte
     if a.urgent {
         let rect = r.response.rect;
         let bar = egui::Rect::from_min_max(rect.left_top(), egui::pos2(rect.left() + 3.0, rect.bottom()));
-        ui.painter().rect_filled(bar, 0.0, accent);
+        ui.painter().rect_filled(bar, 0.0, theme::ROSE);
     }
     go
 }
 
-/// Le titre de l'action, le bouton vers ses failles, et où elle s'applique
+/// Comment faire : les étapes, la commande, les liens, les failles corrigées
+fn how(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, a: &Action, go: &mut Option<Go>) {
+    if !a.steps.is_empty() {
+        ui.add_space(theme::S2);
+        steps(ui, &a.steps);
+    }
+    if !a.command.is_empty() {
+        ui.add_space(theme::S2);
+        command_box(ui, &a.command);
+    }
+    if !a.links.is_empty() {
+        ui.add_space(theme::S2);
+        links(ui, a);
+    }
+    if !a.vulns.is_empty() {
+        ui.add_space(theme::S1);
+        if let Some(g) = vulns(ui, key, a) {
+            *go = Some(g);
+        }
+    }
+}
+
+/// Le titre du geste, le bouton vers ses failles, et en une ligne : où, ce qu'il corrige
 fn action_head(ui: &mut egui::Ui, a: &Action) -> Option<Go> {
     let mut go = None;
     ui.horizontal(|ui| {
-        ui.label(theme::F_MD.rich(&a.title, theme::TEXT));
+        ui.add(egui::Label::new(theme::F_MD.rich(&a.title, theme::TEXT)).wrap());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if w::button_ex(ui, Some(Icon::ChevronRight), "Ses failles", ButtonKind::Secondary, true).clicked()
+            if w::button_ex(ui, Some(Icon::ChevronRight), "Ses failles", ButtonKind::Ghost, true).clicked()
                 && let Some(t) = a.targets.first()
             {
                 go = Some(Go::Findings(FindingFilter { target: t.id.clone(), ..Default::default() }));
             }
         });
     });
-    // Où : les cibles, sauf quand le titre le dit déjà
-    let where_: Vec<&str> = a.targets.iter().map(|t| t.name.as_str()).collect();
-    let said = matches!(where_.as_slice(), [only] if a.title.contains(only));
-    if !said {
-        ui.label(theme::T_SM.rich(where_.join(", "), theme::SUB));
-    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::S2;
+        ui.label(theme::T_SM.rich(gain(a), if a.exploited > 0 { theme::ROSE } else { theme::SUB2 }));
+        // Où : les cibles, sauf quand le titre le dit déjà
+        let where_: Vec<&str> = a.targets.iter().map(|t| t.name.as_str()).collect();
+        if !matches!(where_.as_slice(), [only] if a.title.contains(only)) {
+            ui.label(theme::T_SM.rich(format!("·  {}", where_.join(", ")), theme::SUB));
+        }
+    });
     go
 }
 
-/// Le gain : combien de failles disparaissent, ce qui reste ensuite, et la jauge
-fn gain(ui: &mut egui::Ui, a: &Action, accent: Color32) {
-    let text = format!(
-        "{}{} {}{}",
+/// « 3 failles corrigées, dont 1 exploitée », ou « jusqu'à 12 failles corrigées »
+fn gain(a: &Action) -> String {
+    let exploited = match a.exploited {
+        0 => String::new(),
+        e => format!(", dont {e} {}", plural(e as usize, "exploitée", "exploitées")),
+    };
+    format!(
+        "{}{} {}{exploited}",
         if a.up_to { "jusqu'à " } else { "" },
         a.fixes,
         plural(a.fixes as usize, "faille corrigée", "failles corrigées"),
-        exploited_note(a.exploited)
-    );
-    ui.horizontal_wrapped(|ui| {
-        ui.label(theme::T_BASE.rich(text, if a.exploited > 0 { theme::ROSE } else { theme::TEXT }));
-        ui.label(theme::T_SM.rich(
-            format!("·  {} → {} sur {}", a.before, a.after, plural(a.targets.len(), "cette cible", "ces cibles")),
-            theme::SUB,
-        ));
-    });
-    ui.add_space(theme::S1);
-    // La jauge : la part des failles de ces cibles que le geste fait disparaître
-    ui.scope(|ui| {
-        ui.set_max_width(ui.available_width().min(360.0));
-        let part = atlas::Part { label: String::new(), value: num::f32_of_u32(a.fixes), fill: accent };
-        atlas::stack(ui, &[part], num::f32_of_u32(a.before.max(a.fixes)), 6.0);
-    });
+    )
 }
 
 /// Les liens de l'action (avis, notes de version)
@@ -539,24 +470,41 @@ fn vulns(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, 
     go
 }
 
-/// Le pied : d'où viennent les chiffres, et où est le reste.
+/// Le bandeau du pré : une lanterne par faille critique ouverte, des lucioles pendant une
+/// collecte, la brume quand une machine se tait (docs/design/atlas.md, grammaire du pré).
+fn band(ui: &mut egui::Ui, s: &Summary) {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::new(width, 96.0), egui::Sense::hover());
+    let running = s.last_scan.as_ref().is_some_and(|l| l.status == "running");
+    let fog = s
+        .nodes
+        .iter()
+        .filter(|n| n.silent && !n.revoked)
+        .map(|n| time::days_since(&n.last_seen).max(1))
+        .max()
+        .unwrap_or(0);
+    let sc = landscape::Scene::now(s.counts.critical, running, fog);
+    landscape::paint(ui, rect, &sc);
+    ui.painter().rect_stroke(rect, theme::r(theme::R_LG), w::stroke(theme::BORDER), egui::StrokeKind::Inside);
+    resp.on_hover_text(landscape::says(&sc));
+    ui.add_space(theme::S4);
+}
+
+/// Le pied : le bruit écarté, et où le voir.
 fn foot(ui: &mut egui::Ui, s: &Summary) -> Option<Go> {
+    if s.noise == 0 {
+        return None;
+    }
     ui.add_space(theme::S4);
     let mut go = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        ui.label(theme::T_XS.rich(
-            format!(
-                "{} failles brutes sur {} cibles : seules celles qui vous concernent comptent ici,",
-                s.counts.total(),
-                s.targets.len()
-            ),
-            theme::SUB,
-        ));
-        if ui.link(theme::T_XS.rich(format!("{} sont écartées", s.noise), theme::SUB2)).clicked() {
+        let n = s.noise as usize;
+        let text =
+            format!("{n} {} comme bruit, chacune avec sa raison", plural(n, "faille écartée", "failles écartées"));
+        if ui.link(theme::T_XS.rich(text, theme::SUB)).clicked() {
             go = Some(Go::Findings(FindingFilter { relevance: "noise".into(), ..Default::default() }));
         }
-        ui.label(theme::T_XS.rich("avec leur raison (code jamais exécuté, outil de build…).", theme::SUB));
     });
     go
 }
@@ -566,19 +514,11 @@ fn old_server(ui: &mut egui::Ui, s: &Summary) -> Option<Go> {
     let mut go = None;
     w::card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = theme::S2;
-        let urgent = if s.urgent_relevant > 0 { s.urgent_relevant } else { s.urgent };
-        ui.label(theme::F_LG.rich(
-            match urgent {
-                0 => "Rien d'urgent.".to_owned(),
-                n => format!("{n} {} à traiter en urgence.", plural(n as usize, "faille", "failles")),
-            },
-            theme::TEXT,
-        ));
         ui.label(theme::T_SM.rich(
-            "Ce serveur Argonis est trop ancien pour calculer le plan d'action (ce qu'il y a à faire, \
-             geste par geste) : mettez-le à jour depuis son dashboard.",
+            "Ce serveur Argonis est trop ancien pour dire quoi faire, geste par geste : mettez-le à jour.",
             theme::SUB,
         ));
+        let urgent = if s.urgent_relevant > 0 { s.urgent_relevant } else { s.urgent };
         if urgent > 0 && w::button(ui, "Voir les failles urgentes", ButtonKind::Primary).clicked() {
             go = Some(Go::Findings(FindingFilter { priority: "urgent".into(), ..Default::default() }));
         }

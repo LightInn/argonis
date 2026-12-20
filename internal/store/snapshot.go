@@ -34,7 +34,7 @@ import (
 // genTables sont les tables lues par l'instantané. packages n'y est pas : il n'est écrit
 // que par ReplacePackages, qui écrit aussi sources dans la même transaction (et
 // PruneSources ne supprime que des paquets orphelins, invisibles des cibles).
-var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes"}
+var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles"}
 
 func genSchema() string {
 	var b strings.Builder
@@ -66,6 +66,7 @@ type snapshot struct {
 	byTarget map[string][]int // cible → index dans findings
 	byVuln   map[string][]int // faille → index dans findings
 	feeds    map[string]Feed
+	services map[string][]HostService // cible (hôte) → services installés
 
 	overviewOnce sync.Once
 	overview     Overview
@@ -170,6 +171,7 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 		return nil, err
 	}
 	sn.findings = in.assemble(time.Now())
+	sn.services = in.services
 	sortFindings(sn.findings)
 	sn.byTarget = map[string][]int{}
 	sn.byVuln = map[string][]int{}
@@ -194,6 +196,8 @@ type snapInputs struct {
 	pvs      map[PkgKey][]pvRow              // failles connues par paquet
 	bySource map[string]map[PkgKey]*pkgAgg   // paquets vulnérables de chaque source
 	vulns    map[string]*vulnRow             // fiches des failles rencontrées, avec KEV, EPSS et NVD
+	services map[string][]HostService        // services de l'hôte (voir services.go)
+	exposed  map[string]map[string]bool      // cible → paquets des services qui écoutent en public
 }
 
 func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
@@ -221,6 +225,10 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	if in.vulns, err = s.loadVulnRows(ctx); err != nil {
 		return nil, err
 	}
+	if in.services, err = s.loadServices(ctx, time.Now()); err != nil {
+		return nil, err
+	}
+	in.exposed = exposedPkgs(in.services)
 	return in, nil
 }
 
@@ -550,14 +558,16 @@ func (as *assembly) target(t *targetRow) {
 		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
 		Image: t.Image, ImageDigest: t.ImageDigest, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy, rebootPending: t.rebootRequired,
 	}
+	ftPublic := publicTarget(ft, as.in.exposed[t.ID])
 	for k, a := range as.in.bySource[t.Source] {
+		pft := pkgTarget(ft, ftPublic, as.in.exposed[t.ID], k.Name)
 		for _, pv := range as.in.pvs[k] {
 			v := as.in.vulns[pv.vuln]
 			if v == nil {
 				continue
 			}
 			f := Finding{
-				FindingTarget: ft, FindingVuln: v.findingVuln(), FindingPackage: a.findingPackage(k),
+				FindingTarget: pft, FindingVuln: v.findingVuln(), FindingPackage: a.findingPackage(k),
 				Fixed: pv.fixed, FirstSeen: pv.firstSeen, Status: StatusOpen,
 			}
 			if tr, ok := tTriage[v.id]; ok {

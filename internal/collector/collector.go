@@ -49,6 +49,7 @@ type Collector struct {
 	Interval time.Duration // intervalle d'inventaire, annoncé dans la liste des machines
 	Intel    IntelAPI      // nil : ni KEV ni EPSS
 	NVD      NVDAPI        // nil : pas de score du NIST pour les avis qui n'en ont pas
+	EOL      EOLAPI        // nil : pas de fins de support des services de l'hôte
 	Feeds    FeedAPI       // flux de veille (pré-annonces)
 	FeedURLs []string
 	KEV      bool // source KEV activée
@@ -304,6 +305,7 @@ func (c *Collector) afterMatch(ctx context.Context) (context.Context, []string) 
 	progress(ctx, PhaseIntel, "", 0, 0)
 	warnings := c.refreshIntel(ctx, c.KEV, c.EPSS)
 	warnings = append(warnings, c.refreshNVD(ctx)...)
+	warnings = append(warnings, c.refreshEOL(ctx)...)
 	warnings = append(warnings, c.refreshFeeds(ctx)...)
 	pctx := c.Store.PinSnapshot(ctx)
 	if c.Notifier != nil {

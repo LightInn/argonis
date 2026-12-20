@@ -12,6 +12,7 @@ import (
 	"github.com/LightInn/argonis/internal/docker"
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/services"
 )
 
 // Runtime est un moteur qui exécute des conteneurs : Docker, ou un cluster Kubernetes.
@@ -113,6 +114,7 @@ func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
 	r.Host.Packages = toReport(pkgs)
 	k := inventory.RunningKernel(iv.HostRoot)
 	r.KernelPkgs, r.RebootRequired = k.Packages, k.RebootRequired
+	r.Services = hostServices(iv.HostRoot, r.Host.Packages)
 	return nil
 }
 
@@ -244,4 +246,11 @@ func matchesAny(patterns []string, image string) bool {
 		}
 	}
 	return false
+}
+
+// hostServices reconnaît les services installés sur l'hôte (bases de données, serveurs web…),
+// leur état et leurs adresses d'écoute, lus dans le /proc de la racine inventoriée.
+func hostServices(root string, pkgs []report.Package) []report.Service {
+	procs, ok := services.ReadProc(path.Join(root, "proc"))
+	return services.Detect(pkgs, procs, ok)
 }

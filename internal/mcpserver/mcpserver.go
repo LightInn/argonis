@@ -49,7 +49,7 @@ func New(st *store.Store, instance, version string) *mcp.Server {
 	}, h.findings)
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "argonis_target", Title: "Détail d'une cible",
-		Description: "Une cible (hôte ou conteneur, avec son application Coolify) et ses failles. L'identifiant vient de argonis_summary.",
+		Description: "Une cible (hôte ou conteneur, avec son application Coolify) et ses failles ; pour une machine, ses services installés hors conteneur (version, écoute publique, fin de support). L'identifiant vient de argonis_summary.",
 		Annotations: ro,
 	}, h.target)
 	mcp.AddTool(s, &mcp.Tool{
@@ -178,6 +178,9 @@ type TargetOutput struct {
 	Counts      remote.Counts    `json:"counts"`
 	ScanError   string           `json:"scan_error,omitempty"`
 	Findings    []remote.Finding `json:"findings"`
+	// Services : sur une machine, les services installés hors conteneur (PostgreSQL, nginx…),
+	// leur état, leurs adresses d'écoute et la fin de support de leur branche.
+	Services []remote.Service `json:"services,omitempty"`
 }
 
 func (h handlers) target(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, TargetOutput, error) {
@@ -205,6 +208,15 @@ func (h handlers) target(ctx context.Context, _ *mcp.CallToolRequest, in IDInput
 	}
 	if t.CoolifyUUID != "" {
 		out.Coolify = &remote.Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
+	}
+	if t.Kind == store.KindHost {
+		hs, err := h.st.HostServices(ctx, t.ID)
+		if err != nil {
+			return nil, TargetOutput{}, err
+		}
+		if len(hs) > 0 {
+			out.Services = remote.ServicesOf(hs)
+		}
 	}
 	return nil, out, nil
 }

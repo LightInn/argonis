@@ -30,6 +30,7 @@ var bindings = map[string]binding{
 	"connectors.kev":          feed(func(c *config.Config) *string { return &c.KEVURL }),
 	"connectors.epss":         feed(func(c *config.Config) *string { return &c.EPSSURL }),
 	"connectors.nvd":          feed(func(c *config.Config) *string { return &c.NVDURL }),
+	"connectors.eol":          feed(func(c *config.Config) *string { return &c.EOLURL }),
 	keyFeeds:                  added(func(c *config.Config) *string { return &c.Feeds }),
 	keyHostCommands:           lines(func(c *config.Config) *string { return &c.HostCommands }),
 	keyOwnImages:              ownImages(),

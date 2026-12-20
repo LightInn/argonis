@@ -61,6 +61,8 @@ type Action struct {
 	// une PR ouverte, au CI vert et sans conflit attend d'être fusionnée.
 	CanOpenPR    bool `json:"can_open_pr"`
 	ReadyToMerge bool `json:"ready_to_merge"`
+	// Service : pour un geste `service`, le service de l'hôte concerné (ajouté en v0.11).
+	Service *ActionService `json:"service,omitempty"`
 }
 
 // ActionTarget est une cible touchée par une action.
@@ -140,6 +142,7 @@ func PlanOf(p store.ActionPlan) Plan {
 		}
 		x.DeclAmbiguous = a.DeclAmbiguous
 		x.VersionCheck = a.VersionCheck
+		x.Service = actionServiceOf(a.Service)
 		out.Actions = append(out.Actions, x)
 	}
 	return out

@@ -244,6 +244,7 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_KEV_URL` | miroir GitHub de la CISA | catalogue KEV ; `off` pour désactiver |
 | `ARGONIS_EPSS_URL` | `https://api.first.org/data/v1/epss` | scores EPSS ; `off` pour désactiver |
 | `ARGONIS_NVD_URL` | API CVE 2.0 du NIST | scores CVSS des avis qui n'en ont pas ; `off` pour désactiver |
+| `ARGONIS_EOL_URL` | API d'endoflife.date | fins de support et dernières versions des services de l'hôte (PostgreSQL, MongoDB…) ; `off` pour désactiver |
 | `ARGONIS_NVD_KEY` / `ARGONIS_NVD_KEY_FILE` | vide | clé d'API NIST facultative (40 CVE par passage au lieu de 5) |
 | `ARGONIS_FEEDS` | vide | flux RSS ou Atom de veille, séparés par des espaces |
 | `ARGONIS_K3S` | `auto` | pods du nœud k3s ou RKE2 de la machine (`auto` : kubeconfig détecté, voir [K3s](#k3s--argonis-installé-sur-un-nœud)) |

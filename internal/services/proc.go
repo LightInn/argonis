@@ -1,0 +1,185 @@
+package services
+
+import (
+	"bufio"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Process est un processus d'un service du catalogue, avec les adresses TCP sur lesquelles il
+// écoute.
+type Process struct {
+	PID    int
+	Name   string   // comm (« postgres »)
+	Exe    string   // chemin de l'exécutable ("" : illisible)
+	Listen []string // « 0.0.0.0:5432 », « [::1]:6379 »
+}
+
+// ReadProc lit, sous procDir (« /proc »), les processus du catalogue et leurs sockets TCP en
+// écoute. ok est faux quand les processus ne peuvent pas être lus (/proc absent, comme sous la
+// racine d'une instance Incus inventoriée de l'extérieur) : on ne sait alors pas si un service
+// tourne. Les processus d'un autre espace de montage (conteneurs) sont laissés de côté : un
+// PostgreSQL en conteneur n'est pas celui de l'hôte.
+//
+// Le coût est d'une lecture de /proc/<pid>/comm par processus, et du parcours des descripteurs
+// des seuls processus du catalogue : à faire une fois par inventaire.
+func ReadProc(procDir string) (procs []Process, ok bool) {
+	listen, readable := readListen(procDir)
+	entries, err := os.ReadDir(procDir)
+	if !readable || err != nil {
+		return nil, false
+	}
+	hostNS := readLink(filepath.Join(procDir, "1", "ns", "mnt"))
+	wanted := exeWanted()
+	for _, e := range entries {
+		if p, ok := readProcess(filepath.Join(procDir, e.Name()), hostNS, wanted, listen); ok {
+			procs = append(procs, p)
+		}
+	}
+	slices.SortFunc(procs, func(a, b Process) int { return a.PID - b.PID })
+	return procs, true
+}
+
+// readListen : les sockets TCP en écoute (inode → adresse) ; readable faux si /proc/net est illisible.
+func readListen(procDir string) (listen map[string]string, readable bool) {
+	listen = map[string]string{}
+	for _, f := range []string{"tcp", "tcp6"} {
+		b, err := os.ReadFile(filepath.Join(procDir, "net", f))
+		if err != nil || !strings.Contains(string(b), "local_address") {
+			continue
+		}
+		readable = true
+		parseListen(string(b), listen)
+	}
+	return listen, readable
+}
+
+// readProcess lit un processus du catalogue (ok faux pour tout autre processus, ou pour un
+// processus d'un autre espace de montage que celui de l'hôte).
+func readProcess(dir, hostNS string, wanted map[string]bool, listen map[string]string) (Process, bool) {
+	pid, err := strconv.Atoi(filepath.Base(dir))
+	if err != nil || pid <= 0 {
+		return Process{}, false
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "comm"))
+	if err != nil {
+		return Process{}, false
+	}
+	name := strings.TrimSpace(string(b))
+	if !wanted[name] {
+		return Process{}, false
+	}
+	if ns := readLink(filepath.Join(dir, "ns", "mnt")); hostNS != "" && ns != "" && ns != hostNS {
+		return Process{}, false // conteneur
+	}
+	p := Process{PID: pid, Name: name, Exe: readLink(filepath.Join(dir, "exe"))}
+	p.Listen = socketsOf(filepath.Join(dir, "fd"), listen)
+	return p, true
+}
+
+func readLink(p string) string {
+	s, _ := os.Readlink(p)
+	return s
+}
+
+// socketsOf : les adresses en écoute des descripteurs de fdDir.
+func socketsOf(fdDir string, listen map[string]string) []string {
+	fds, err := os.ReadDir(fdDir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, fd := range fds {
+		l := readLink(filepath.Join(fdDir, fd.Name()))
+		inode, ok := strings.CutPrefix(l, "socket:[")
+		if !ok {
+			continue
+		}
+		if a, ok := listen[strings.TrimSuffix(inode, "]")]; ok && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// parseListen ajoute à out les sockets en écoute (état 0A) d'un fichier /proc/net/tcp[6] :
+// inode → adresse.
+func parseListen(body string, out map[string]string) {
+	sc := bufio.NewScanner(strings.NewReader(body))
+	first := true
+	for sc.Scan() {
+		if first {
+			first = false
+			continue
+		}
+		fl := strings.Fields(sc.Text())
+		// sl local_address rem_address st tx:rx tr:when retrnsmt uid timeout inode
+		if len(fl) < 10 || fl[3] != "0A" {
+			continue
+		}
+		host, port, ok := decodeAddr(fl[1])
+		if !ok || fl[9] == "0" {
+			continue
+		}
+		out[fl[9]] = net.JoinHostPort(host, strconv.FormatUint(port, 10))
+	}
+}
+
+// decodeAddr lit « HEXIP:HEXPORT » de /proc/net : chaque mot de 32 bits de l'adresse est
+// écrit dans l'ordre des octets de la machine (petit-boutiste).
+func decodeAddr(s string) (host string, port uint64, ok bool) {
+	ipHex, portHex, ok := strings.Cut(s, ":")
+	if !ok || (len(ipHex) != 8 && len(ipHex) != 32) {
+		return "", 0, false
+	}
+	port, err := strconv.ParseUint(portHex, 16, 16)
+	if err != nil {
+		return "", 0, false
+	}
+	raw := make([]byte, len(ipHex)/2)
+	for i := range raw {
+		v, err := strconv.ParseUint(ipHex[2*i:2*i+2], 16, 8)
+		if err != nil {
+			return "", 0, false
+		}
+		raw[i] = byte(v)
+	}
+	for w := 0; w+4 <= len(raw); w += 4 {
+		raw[w], raw[w+1], raw[w+2], raw[w+3] = raw[w+3], raw[w+2], raw[w+1], raw[w]
+	}
+	a, _ := netip.AddrFromSlice(raw)
+	return a.Unmap().String(), port, true
+}
+
+// PublicAddr : une adresse d'écoute joignable de l'extérieur, c'est-à-dire liée à toutes les
+// interfaces (0.0.0.0, ::) ou à une adresse publique. Un pare-feu peut encore la filtrer :
+// Argonis ne le voit pas.
+func PublicAddr(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	return a.IsUnspecified() || (a.IsGlobalUnicast() && !a.IsPrivate())
+}
+
+// Public : au moins une adresse joignable de l'extérieur.
+func Public(listen []string) bool {
+	return slices.ContainsFunc(listen, PublicAddr)
+}
+
+// Port : le port d'une adresse d'écoute (« 0.0.0.0:5432 » → « 5432 »).
+func Port(listen string) string {
+	_, p, _ := net.SplitHostPort(listen)
+	return p
+}

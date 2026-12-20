@@ -81,7 +81,7 @@ if unshare -rn true 2>/dev/null; then offline=(unshare -rn); fi
 env ARGONIS_DB="$tmp/collect.db" HOME="$tmp" \
 	ARGONIS_DOCKER=false ARGONIS_KUBERNETES=false ARGONIS_INCUS=false \
 	ARGONIS_INTRUSION_INTERVAL=off ARGONIS_SELF_UPDATE=false \
-	ARGONIS_OSV_URL=$closed ARGONIS_KEV_URL=$closed ARGONIS_EPSS_URL=$closed ARGONIS_NVD_URL=$closed \
+	ARGONIS_OSV_URL=$closed ARGONIS_KEV_URL=$closed ARGONIS_EPSS_URL=$closed ARGONIS_NVD_URL=$closed ARGONIS_EOL_URL=$closed \
 	HTTP_PROXY=$closed HTTPS_PROXY=$closed NO_PROXY= \
 	"${offline[@]}" "$bin" collect >"$tmp/collect.log" 2>&1 &
 collect=$!

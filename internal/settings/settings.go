@@ -122,6 +122,7 @@ var Fields = []Field{
 	{Key: "connectors.kev", Group: GroupConnectors, Label: "Catalogue KEV (CISA)", Kind: Bool, Help: "Failles activement exploitées."},
 	{Key: "connectors.epss", Group: GroupConnectors, Label: "Scores EPSS", Kind: Bool, Help: "Probabilité d'exploitation à 30 jours."},
 	{Key: "connectors.nvd", Group: GroupConnectors, Label: "Scores NVD (NIST)", Kind: Bool, Help: "Sévérité CVSS des failles dont l'avis OSV n'a pas encore de score."},
+	{Key: "connectors.eol", Group: GroupConnectors, Label: "Fins de support (endoflife.date)", Kind: Bool, Help: "Branche maintenue et dernière version des services de l'hôte (PostgreSQL, MongoDB…)."},
 	{
 		Key: keyFeeds, Group: GroupConnectors, Label: "Veille : flux RSS ou Atom", Kind: List, Example: "https://www.openwall.com/lists/oss-security/feed/",
 		Help: "Les annonces qui citent un paquet ou une image installés sont signalées avant OSV.",

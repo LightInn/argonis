@@ -64,20 +64,21 @@ type Coolify struct {
 
 // Target résume une cible.
 type Target struct {
-	ID          string   `json:"id"`
-	Node        string   `json:"node"`
-	Kind        string   `json:"kind"`
-	Name        string   `json:"name"`
-	Image       string   `json:"image"`
-	State       string   `json:"state"`
-	PublicPorts []string `json:"public_ports"`
-	Packages    int      `json:"packages"`
-	Counts      Counts   `json:"counts"`
-	Relevant    Counts   `json:"relevant"` // failles pertinentes seulement
-	Noise       int      `json:"noise"`    // masquées : probablement non atteignables ou non utilisées
-	Coolify     *Coolify `json:"coolify,omitempty"`
-	Project     string   `json:"project,omitempty"`  // v0.5 : projet (Coolify, compose, Kubernetes)
-	Platform    bool     `json:"platform,omitempty"` // v0.5 : composant de la plateforme
+	ID          string    `json:"id"`
+	Node        string    `json:"node"`
+	Kind        string    `json:"kind"`
+	Name        string    `json:"name"`
+	Image       string    `json:"image"`
+	State       string    `json:"state"`
+	PublicPorts []string  `json:"public_ports"`
+	Packages    int       `json:"packages"`
+	Counts      Counts    `json:"counts"`
+	Relevant    Counts    `json:"relevant"` // failles pertinentes seulement
+	Noise       int       `json:"noise"`    // masquées : probablement non atteignables ou non utilisées
+	Coolify     *Coolify  `json:"coolify,omitempty"`
+	Project     string    `json:"project,omitempty"`  // v0.5 : projet (Coolify, compose, Kubernetes)
+	Platform    bool      `json:"platform,omitempty"` // v0.5 : composant de la plateforme
+	Services    []Service `json:"services,omitempty"` // v0.11 : services installés sur la machine (cible host)
 }
 
 // Summary est la vue d'ensemble.
@@ -236,6 +237,9 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	}
 	for _, t := range ov.Targets {
 		out.Targets = append(out.Targets, targetOf(t))
+	}
+	if err := addServices(ctx, st, out.Targets); err != nil {
+		return Summary{}, err
 	}
 	if err := addTrends(ctx, st, &out, now); err != nil {
 		return Summary{}, err

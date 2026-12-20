@@ -1,0 +1,313 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/services"
+)
+
+// Services de l'hôte (voir internal/services) : ce qui tourne directement sur une machine,
+// sa version, ses adresses d'écoute, et la fin de support de sa branche (endoflife.date, mise
+// en cache par le collecteur comme KEV et EPSS).
+const servicesSchema = `
+CREATE TABLE IF NOT EXISTS services (
+	target_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	package TEXT NOT NULL DEFAULT '',
+	version TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT '',
+	ecosystem TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL DEFAULT '',
+	listen TEXT NOT NULL DEFAULT '',
+	public INTEGER NOT NULL DEFAULT 0,
+	vendor INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (target_id, name, package, version)
+);
+CREATE TABLE IF NOT EXISTS eol_cycles (
+	product TEXT NOT NULL,
+	cycle TEXT NOT NULL,
+	eol TEXT NOT NULL DEFAULT '',
+	latest TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (product, cycle)
+);
+`
+
+// FeedEOL : nom de la source des fins de support dans la table feeds.
+const FeedEOL = "eol"
+
+// HostService est un service installé sur une machine, tel qu'enregistré.
+type HostService struct {
+	TargetID  string
+	Name      string // produit du catalogue (postgresql…)
+	Label     string // nom affiché (PostgreSQL)
+	Category  string // db, cache, web, proxy, ssh
+	Version   string // version amont ("" : inconnue)
+	Package   string // paquet binaire du serveur
+	Source    string // nom du paquet pour OSV : les failles de ce paquet sont celles du service
+	Ecosystem string
+	State     string   // running, stopped ou "" (inconnu)
+	Listen    []string // adresses TCP en écoute
+	Public    bool     // écoute sur toutes les interfaces ou une adresse publique
+	Vendor    bool     // paquet du dépôt de l'éditeur, hors distribution
+
+	// Fin de support (vide sans données : source coupée, produit inconnu d'endoflife.date).
+	Branch string    // branche de la version (« 15 », « 7.0 »)
+	Latest string    // dernière version publiée de la branche
+	EOL    time.Time // fin de support de la branche (zéro : pas de date)
+	Ended  bool      // la branche n'est plus maintenue
+	Known  bool      // la branche est connue d'endoflife.date
+}
+
+// Behind : une version plus récente de la même branche est publiée.
+func (h HostService) Behind() bool {
+	return h.Known && h.Version != "" && h.Latest != "" && newerVersion(h.Latest, h.Version)
+}
+
+// EndNote : « plus maintenue depuis nov. 2024 », ou « plus maintenue ».
+func (h HostService) EndNote() string {
+	return strings.Replace(endedSince(&h), "maintenu", "maintenue", 1)
+}
+
+// Ports : les ports en écoute, sans doublon (« 5432 » pour 0.0.0.0:5432 et [::]:5432).
+func (h HostService) Ports() []string {
+	var out []string
+	for _, l := range h.Listen {
+		if p := services.Port(l); p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ReplaceServices remplace les services d'une cible (hôte). L'exposition est recalculée ici
+// d'après les adresses d'écoute, sans se fier à ce qu'envoie un secondaire.
+func (s *Store) ReplaceServices(ctx context.Context, targetID string, svcs []report.Service) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE target_id = ? OR target_id NOT IN (SELECT id FROM targets)`, targetID); err != nil {
+			return err
+		}
+		for _, v := range svcs {
+			if _, ok := services.Lookup(v.Name); !ok {
+				continue // produit inconnu de cette version (secondaire plus récent)
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO services(target_id, name, package, version, source, ecosystem, state, listen, public, vendor)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+				targetID, v.Name, v.Package, v.Version, v.Source, v.Ecosystem, v.State, strings.Join(v.Listen, ","), services.Public(v.Listen), v.Vendor)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// EOLCycle est une branche d'un produit et sa fin de support.
+type EOLCycle struct {
+	Cycle  string    // « 15 », « 7.0 »
+	EOL    time.Time // fin de support (zéro : pas de date)
+	Ended  bool      // plus maintenue (sans date connue)
+	Latest string    // dernière version publiée de la branche
+}
+
+// eolText : la fin de support telle qu'enregistrée (date, « true » sans date, vide).
+func (c EOLCycle) eolText() string {
+	switch {
+	case !c.EOL.IsZero():
+		return c.EOL.UTC().Format(time.DateOnly)
+	case c.Ended:
+		return "true"
+	}
+	return ""
+}
+
+// ReplaceEOL enregistre les branches des produits téléchargés et note la source à jour.
+// Les produits absents de cycles gardent leurs données.
+func (s *Store) ReplaceEOL(ctx context.Context, cycles map[string][]EOLCycle) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		n := 0
+		for product, cs := range cycles {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM eol_cycles WHERE product = ?`, product); err != nil {
+				return err
+			}
+			for _, c := range cs {
+				if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO eol_cycles(product, cycle, eol, latest) VALUES (?, ?, ?, ?)`,
+					product, c.Cycle, c.eolText(), c.Latest); err != nil {
+					return err
+				}
+				n++
+			}
+		}
+		return setFeed(ctx, tx, FeedEOL, n)
+	})
+}
+
+// ClearEOL oublie les fins de support (source coupée par le réglage).
+func (s *Store) ClearEOL(ctx context.Context) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM eol_cycles`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM feeds WHERE name = ?`, FeedEOL)
+		return err
+	})
+}
+
+// ServiceProducts : les produits endoflife.date des services présents sur les machines.
+func (s *Store) ServiceProducts(ctx context.Context) ([]string, error) {
+	var out []string
+	err := s.each(ctx, `SELECT DISTINCT s.name FROM services s JOIN targets t ON t.id = s.target_id WHERE t.present = 1 ORDER BY 1`, func(r *sql.Rows) error {
+		var n string
+		if err := r.Scan(&n); err != nil {
+			return err
+		}
+		if p, ok := services.Lookup(n); ok && p.EOL != "" && !slices.Contains(out, p.EOL) {
+			out = append(out, p.EOL)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// loadServices : les services des cibles présentes, avec la fin de support de leur branche.
+func (s *Store) loadServices(ctx context.Context, now time.Time) (map[string][]HostService, error) {
+	cycles := map[string][]EOLCycle{}
+	if err := s.each(ctx, `SELECT product, cycle, eol, latest FROM eol_cycles`, func(r *sql.Rows) error {
+		var p, eol string
+		var c EOLCycle
+		if err := r.Scan(&p, &c.Cycle, &eol, &c.Latest); err != nil {
+			return err
+		}
+		if eol == "true" {
+			c.Ended = true
+		} else if t, err := time.Parse(time.DateOnly, eol); err == nil {
+			c.EOL = t
+		}
+		cycles[p] = append(cycles[p], c)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	out := map[string][]HostService{}
+	err := s.each(ctx, `SELECT s.target_id, s.name, s.package, s.version, s.source, s.ecosystem, s.state, s.listen, s.public, s.vendor
+FROM services s JOIN targets t ON t.id = s.target_id WHERE t.present = 1 ORDER BY s.target_id`, func(r *sql.Rows) error {
+		var h HostService
+		var listen string
+		if err := r.Scan(&h.TargetID, &h.Name, &h.Package, &h.Version, &h.Source, &h.Ecosystem, &h.State, &listen, &h.Public, &h.Vendor); err != nil {
+			return err
+		}
+		h.Listen = splitNonEmpty(listen, ",")
+		p, _ := services.Lookup(h.Name)
+		h.Label, h.Category = p.Label, p.Category
+		h.Branch = p.Branch(h.Version)
+		if c, ok := cycleOf(cycles[p.EOL], h.Version); ok && p.EOL != "" {
+			h.Branch, h.Latest, h.EOL, h.Known = c.Cycle, c.Latest, c.EOL, true
+			h.Ended = c.Ended || (!c.EOL.IsZero() && !now.Before(c.EOL))
+		}
+		out[h.TargetID] = append(out[h.TargetID], h)
+		return nil
+	})
+	for _, hs := range out {
+		slices.SortStableFunc(hs, func(a, b HostService) int {
+			return cmp.Or(cmp.Compare(services.Rank(a.Name), services.Rank(b.Name)), cmp.Compare(a.Package, b.Package))
+		})
+	}
+	return out, err
+}
+
+// cycleOf : la branche d'une version, la plus précise de celles qui la préfixent (« 10.11 »
+// pour MariaDB 10.11.6, « 15 » pour PostgreSQL 15.4).
+func cycleOf(cs []EOLCycle, version string) (EOLCycle, bool) {
+	var best EOLCycle
+	found := false
+	for _, c := range cs {
+		if (version == c.Cycle || strings.HasPrefix(version, c.Cycle+".")) && len(c.Cycle) > len(best.Cycle) {
+			best, found = c, true
+		}
+	}
+	return best, found
+}
+
+// HostServices : les services d'une machine (cible hôte présente), dans l'ordre du catalogue.
+func (s *Store) HostServices(ctx context.Context, targetID string) ([]HostService, error) {
+	sn, err := s.snap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return sn.services[targetID], nil
+}
+
+// exposedPkgs : pour chaque cible, les paquets (noms OSV) des services qui écoutent en public.
+// Leurs failles sont « exposées » même si la cible ne publie aucun port.
+func exposedPkgs(svcs map[string][]HostService) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for id, hs := range svcs {
+		for _, h := range hs {
+			if !h.Public || h.Source == "" {
+				continue
+			}
+			if out[id] == nil {
+				out[id] = map[string]bool{}
+			}
+			out[id][h.Source] = true
+		}
+	}
+	return out
+}
+
+// serviceOf : le service de la machine dont ce constat touche le paquet (nil : aucun).
+func serviceOf(svcs map[string][]HostService, f *Finding) *HostService {
+	if f.Kind != KindHost {
+		return nil
+	}
+	hs := svcs[f.TargetID]
+	for i := range hs {
+		if hs[i].Source != "" && hs[i].Source == f.Package && hs[i].Ecosystem == f.Ecosystem &&
+			(hs[i].Version == "" || hs[i].Version == services.Upstream(f.Version)) {
+			return &hs[i]
+		}
+	}
+	return nil
+}
+
+// publicTarget : la cible vue par les paquets d'un service qui écoute en public, exposée
+// (nil quand aucun service n'écoute en public, ou que la cible l'est déjà).
+func publicTarget(ft *FindingTarget, pkgs map[string]bool) *FindingTarget {
+	if len(pkgs) == 0 || ft.Exposed {
+		return nil
+	}
+	c := *ft
+	c.Exposed = true
+	return &c
+}
+
+// pkgTarget : la cible du constat d'un paquet, exposée quand le paquet est celui d'un service
+// qui écoute en public.
+func pkgTarget(ft, public *FindingTarget, exposed map[string]bool, pkg string) *FindingTarget {
+	if public != nil && exposed[pkg] {
+		return public
+	}
+	return ft
+}
+
+// actionKeyOf : le geste d'un constat, et son service quand c'est un geste de service (les
+// paquets d'un service quittent le geste de l'hôte).
+func actionKeyOf(sn *snapshot, f *Finding) (string, *HostService) {
+	ak := actionKey(f)
+	if h := serviceOf(sn.services, f); h != nil && strings.HasPrefix(ak, ActHost+"|") {
+		return serviceKey(h), h
+	}
+	return ak, nil
+}
+
+// attach rattache le service à son geste.
+func (x *actAcc) attach(h *HostService) {
+	if h != nil && x.svc == nil {
+		x.svc = h
+	}
+}

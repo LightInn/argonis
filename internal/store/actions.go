@@ -41,6 +41,7 @@ const (
 	ActDep      = "dep"
 	ActDeps     = "deps"
 	ActMitigate = "mitigate"
+	ActService  = "service" // service de l'hôte (PostgreSQL…) : le mettre à jour, ou le migrer s'il n'est plus maintenu
 )
 
 // Action est un geste à faire et ce qu'il corrige.
@@ -79,6 +80,7 @@ type Action struct {
 	DeclAmbiguous bool           // plusieurs déclarations possibles, aucune règle ne tranche
 	Declared      []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
 	Deploy        *report.Deploy // déploiement de la première cible (partagé : ne pas modifier)
+	Service       *ActionService // geste d'un service de l'hôte (voir services_actions.go)
 }
 
 // État de la vérification des versions d'une action d'image ou de chart (Action.VersionCheck).
@@ -333,6 +335,7 @@ type actAcc struct {
 	// reboot : une cible de l'action attend un redémarrage ; userland : l'action touche autre
 	// chose que le noyau (alors la mise à jour des paquets reste à faire).
 	reboot, userland bool
+	svc              *HostService // geste d'un service de l'hôte
 }
 
 func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, error) {
@@ -356,10 +359,12 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 			}
 			continue
 		}
-		ak := actionKey(f)
+		ak, h := actionKeyOf(sn, f)
 		c.fixableBy(f, ak)
 		s.addAction(acc, ak, f, links, bumps)
+		acc[ak].attach(h)
 	}
+	serviceOnlyActions(acc, sn)
 	c.dropOnLatest(acc)
 	c.settle()
 	plan := ActionPlan{Open: len(c.open), Fixable: len(c.fixable), Waiting: len(c.waiting), WaitingExploited: len(c.waitingKEV)}
@@ -1125,6 +1130,9 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		steps = append(steps, "Sinon, rafraîchir le lockfile dans les limites des versions déclarées.")
 		steps = append(steps, redeploySteps(a)...)
 		return steps, depsCommand(a, x)
+	case ActService:
+		describeService(a, x)
+		return serviceSteps(a, x, hostCommandFor(hostCmds, node, target, id))
 	case ActMitigate:
 		return []string{
 			"Aucune version corrigée n'est publiée, et la faille est exploitée en vrai sur une cible joignable d'Internet.",

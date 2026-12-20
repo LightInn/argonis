@@ -1,0 +1,201 @@
+package store
+
+import (
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/services"
+)
+
+// Gestes des services de l'hôte (ActService).
+//
+// Les failles des paquets d'un service (postgresql-15, mariadb…) quittent le geste « paquets de
+// l'hôte » : mettre à jour PostgreSQL n'est pas une mise à jour système comme une autre (coupure,
+// procédure propre, fin de support). Un service installé depuis le dépôt de son éditeur (PGDG,
+// MongoDB…) a en plus un geste sans faille connue quand une version plus récente de sa branche
+// est publiée, ou quand sa branche n'est plus maintenue : c'est le seul geste possible pour
+// MongoDB, que les avis des distributions ne décrivent pas. Un paquet de la distribution suit
+// les correctifs de la distribution : la fin de support amont n'y est qu'une information.
+
+// ActionService décrit le service d'un geste ActService.
+type ActionService struct {
+	Name    string // produit du catalogue (postgresql)
+	Label   string // PostgreSQL
+	Version string // version installée ("" : inconnue)
+	Branch  string // branche (« 15 »)
+	Latest  string // dernière version publiée de la branche ("" : inconnue)
+	EOL     time.Time
+	Ended   bool // la branche n'est plus maintenue par l'éditeur
+	Migrate bool // le geste est une migration vers une branche maintenue
+	Vendor  bool // paquet du dépôt de l'éditeur
+	Public  bool // écoute en public
+	State   string
+	Ports   []string
+}
+
+func serviceKey(h *HostService) string {
+	return ActService + "|" + h.TargetID + "|" + h.Name + "|" + h.Package + "|" + h.Version
+}
+
+// needsVendorAction : un service du dépôt de l'éditeur dont la branche n'est plus maintenue ou
+// a une version plus récente publiée appelle un geste, même sans faille connue.
+func needsVendorAction(h *HostService) bool {
+	return h.Vendor && h.Known && h.Version != "" && (h.Ended || h.Behind())
+}
+
+// serviceOnlyActions ajoute les gestes des services sans faille corrigeable connue.
+func serviceOnlyActions(acc map[string]*actAcc, sn *snapshot) {
+	if len(sn.services) == 0 {
+		return
+	}
+	names := make(map[string]TargetSummary, len(sn.targets))
+	for _, t := range sn.targets {
+		names[t.ID] = t
+	}
+	for id, hs := range sn.services {
+		t, ok := names[id]
+		if !ok {
+			continue
+		}
+		for i := range hs {
+			h := &hs[i]
+			k := serviceKey(h)
+			if _, done := acc[k]; done || !needsVendorAction(h) {
+				continue
+			}
+			acc[k] = &actAcc{
+				a: Action{
+					ID: k, Kind: ActService, Project: t.Node, Ecosystem: h.Ecosystem, Deploy: t.Deploy,
+					Targets: []ActionTarget{{ID: t.ID, Name: t.Name, Node: t.Node}},
+				},
+				vulns: map[string]bool{}, targets: map[string]bool{t.ID: true}, via: map[string]int{}, ecos: map[string]bool{h.Ecosystem: true},
+				pkgs: map[string]bool{}, managers: map[string]bool{}, svc: h,
+			}
+		}
+	}
+}
+
+// describeService donne au geste son titre, ses versions et son service.
+func describeService(a *Action, x *actAcc) {
+	h := x.svc
+	if h == nil {
+		return
+	}
+	to := ""
+	for _, v := range x.fixes {
+		if u := services.Upstream(v); newerVersion(u, to) {
+			to = u
+		}
+	}
+	if h.Vendor && h.Known && newerVersion(h.Latest, to) {
+		to = h.Latest
+	}
+	if !newerVersion(to, h.Version) {
+		to = ""
+	}
+	a.Package, a.From, a.To = h.Package, h.Version, to
+	a.Service = &ActionService{
+		Name: h.Name, Label: h.Label, Version: h.Version, Branch: h.Branch, Latest: h.Latest, EOL: h.EOL, Ended: h.Ended,
+		Migrate: h.Vendor && h.Ended, Vendor: h.Vendor, Public: h.Public, State: h.State, Ports: h.Ports(),
+	}
+	where := ""
+	if len(a.Targets) > 0 {
+		where = " sur " + a.Targets[0].Name
+	}
+	switch {
+	case a.Service.Migrate:
+		a.Title = "Migrer " + h.Label + " " + h.Branch + " (" + endedSince(h) + ")" + where
+	case to != "":
+		a.Title = "Mettre à jour " + h.Label + " " + h.Version + " → " + to + where
+	default:
+		a.Title = strings.TrimSpace("Mettre à jour "+h.Label+" "+h.Version) + where
+	}
+}
+
+// endedSince : « plus maintenu depuis nov. 2024 », ou « plus maintenu » sans date.
+func endedSince(h *HostService) string {
+	if h.EOL.IsZero() {
+		return "plus maintenu"
+	}
+	return "plus maintenu depuis " + monthYear(h.EOL)
+}
+
+var moisCourts = [...]string{"janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."}
+
+func monthYear(t time.Time) string {
+	return moisCourts[t.Month()-1] + " " + t.Format("2006")
+}
+
+// serviceSteps : les étapes d'un geste de service, et la commande quand elle est sûre (même
+// branche, paquet de la distribution ou dont le nom porte la branche).
+func serviceSteps(a *Action, x *actAcc, override string) ([]string, string) {
+	h, sv := x.svc, a.Service
+	if h == nil || sv == nil {
+		return nil, ""
+	}
+	prod, _ := services.Lookup(h.Name)
+	target := ""
+	if len(a.Targets) > 0 {
+		target = a.Targets[0].Name
+	}
+	var steps []string
+	if sv.Public {
+		steps = append(steps, h.Label+" écoute sur toutes les interfaces ou une adresse publique (port "+strings.Join(sv.Ports, ", ")+
+			") : ses failles sont exposées. S'il n'a pas à être joignable de l'extérieur, le lier à l'adresse locale ou au réseau privé, ou filtrer le port.")
+	}
+	if sv.State == services.StateStopped {
+		steps = append(steps, h.Label+" est installé mais ne tourne pas : le désinstaller s'il ne sert plus.")
+	}
+	if sv.Migrate {
+		steps = append(steps, "La branche "+h.Branch+" de "+h.Label+" n'est plus maintenue par l'éditeur ("+endedSince(h)+") : aucun correctif de sécurité n'y sera plus publié.")
+		return append(steps, migrateStep(h)), ""
+	}
+	if h.Ended {
+		steps = append(steps, "La branche "+h.Branch+" n'est plus maintenue en amont ("+endedSince(h)+") : la distribution peut encore la corriger, mais prévoir la migration vers une branche maintenue.")
+	}
+	if h.Vendor {
+		steps = append(steps, "Paquet du dépôt de l'éditeur, hors distribution : la mise à jour vient de ce dépôt, en restant sur la branche "+h.Branch+".")
+	}
+	steps = append(steps, "Mise à jour mineure de la même branche, sans migration des données ; le service redémarre : courte coupure.")
+	if override != "" {
+		return append(steps, "Lancer la procédure de mise à jour de "+target+" avec votre outil de déploiement (voir la commande)."), override
+	}
+	if prod.NoCommand || (h.Vendor && !prod.BranchInPackage) {
+		return append(steps, "Suivre la procédure de mise à jour de l'éditeur (tous les composants à la même version)."), ""
+	}
+	cmd := packageUpgrade(h.Ecosystem, h.Package)
+	if cmd == "" {
+		return steps, ""
+	}
+	step, cmd := upgradeOn(a.Deploy, target, cmd)
+	return append(steps, step), cmd
+}
+
+// packageUpgrade : la mise à jour d'un seul paquet, sans rien installer d'autre.
+func packageUpgrade(eco, pkg string) string {
+	base, _, _ := strings.Cut(eco, ":")
+	switch base {
+	case "Debian", "Ubuntu":
+		return "apt-get update && apt-get install --only-upgrade -y " + pkg
+	case "Red Hat", "Rocky Linux", "AlmaLinux", "Fedora":
+		return "dnf upgrade -y " + pkg
+	case "SUSE", "openSUSE":
+		return "zypper update -y " + pkg
+	case "Alpine":
+		return "apk upgrade " + pkg
+	}
+	return ""
+}
+
+// migrateStep : comment passer à une branche maintenue.
+func migrateStep(h *HostService) string {
+	switch h.Name {
+	case "postgresql":
+		return "Sauvegarder (pg_dumpall), installer une branche maintenue, puis migrer les données (pg_upgradecluster sur Debian et Ubuntu, pg_upgrade ailleurs) et vérifier les applications avant de supprimer l'ancienne."
+	case "mongodb":
+		return "Sauvegarder (mongodump), puis monter d'une branche à la fois (ex. 5.0 → 6.0 → 7.0) en suivant la procédure de MongoDB, avec featureCompatibilityVersion réglé à chaque étape."
+	case "mysql", "mariadb":
+		return "Sauvegarder (mysqldump ou mariadb-dump), installer une branche maintenue, puis lancer la mise à niveau des tables (mysql_upgrade ou mariadb-upgrade) et vérifier les applications."
+	}
+	return "Sauvegarder les données et la configuration, puis passer à une branche maintenue en suivant la procédure de l'éditeur."
+}

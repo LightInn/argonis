@@ -621,7 +621,8 @@ type targetData struct {
 	Findings    []store.Finding
 	More        string
 	Now         time.Time
-	Actions     []store.Action // ce qu'il y a à faire sur cette cible
+	Actions     []store.Action      // ce qu'il y a à faire sur cette cible
+	Services    []store.HostService // machine : services installés hors conteneur
 }
 
 func (s *Server) target(w http.ResponseWriter, r *http.Request) {
@@ -662,7 +663,12 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, "target", "layout", targetData{Tab: pageProjets, Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Findings: found, More: more, Now: time.Now(), Actions: plan.Actions})
+	svcs, err := s.Store.HostServices(r.Context(), t.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.renderCached(w, r, key, "target", "layout", targetData{Tab: pageProjets, Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Findings: found, More: more, Now: time.Now(), Actions: plan.Actions, Services: svcs})
 }
 
 type vulnData struct {

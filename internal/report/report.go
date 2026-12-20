@@ -107,6 +107,21 @@ type Report struct {
 	KernelPkgs []string `json:"kernel_pkgs,omitempty"`
 	// RebootRequired : un redémarrage attend (un noyau plus récent est installé, pas démarré).
 	RebootRequired bool `json:"reboot_required,omitempty"`
+	// Services : services reconnus sur l'hôte (bases de données, serveurs web…), voir
+	// internal/services. Absent d'un secondaire plus ancien.
+	Services []Service `json:"services,omitempty"`
+}
+
+// Service est un service installé directement sur l'hôte (hors conteneur).
+type Service struct {
+	Name      string   `json:"name"`                // produit du catalogue : postgresql, mongodb, nginx…
+	Version   string   `json:"version,omitempty"`   // version amont installée (« 15.4 ») ; vide : inconnue
+	Package   string   `json:"package,omitempty"`   // paquet binaire du serveur (« postgresql-15 »)
+	Source    string   `json:"source,omitempty"`    // nom du paquet pour OSV (source Debian) : ses failles sont celles du service
+	Ecosystem string   `json:"ecosystem,omitempty"` // écosystème du paquet (« Debian:12 »)
+	State     string   `json:"state,omitempty"`     // running ou stopped ; vide : inconnu (processus illisibles)
+	Listen    []string `json:"listen,omitempty"`    // adresses TCP en écoute (« 0.0.0.0:5432 », « [::1]:6379 »)
+	Vendor    bool     `json:"vendor,omitempty"`    // paquet du dépôt de l'éditeur, hors distribution
 }
 
 // Limites d'un envoi, pour qu'un secondaire défaillant ou compromis ne puisse pas
@@ -119,4 +134,6 @@ const (
 	MaxLinkedPaths    = 3000
 	MaxWarnings       = 50
 	MaxKernelPkgs     = 16
+	MaxServices       = 64
+	MaxServiceListen  = 32
 )

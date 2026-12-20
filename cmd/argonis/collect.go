@@ -113,6 +113,7 @@ func applyConfig(c *collector.Collector, cfg config.Config, st *store.Store) err
 	c.KEV, c.EPSS = cfg.KEVURL != sourceOff, cfg.EPSSURL != sourceOff
 	c.Intel = intelClient(cfg)
 	c.NVD = nvdClient(cfg)
+	c.EOL = eolClient(cfg)
 	c.FeedURLs = strings.Fields(cfg.Feeds)
 	c.Feeds = feedsClient(c.FeedURLs)
 	c.PatchAlerts = cfg.NotifyPatch
@@ -135,6 +136,14 @@ func nvdClient(cfg config.Config) collector.NVDAPI {
 		return nil
 	}
 	return intel.NewNVD(cfg.NVDURL, cfg.NVDKey, version)
+}
+
+// eolClient renvoie le client des fins de support, ou nil quand il est désactivé.
+func eolClient(cfg config.Config) collector.EOLAPI {
+	if cfg.EOLURL == sourceOff {
+		return nil
+	}
+	return intel.NewEOL(cfg.EOLURL, version)
 }
 
 // feedsClient renvoie le lecteur des flux de veille, ou nil sans flux.

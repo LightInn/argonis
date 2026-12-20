@@ -82,6 +82,12 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	if err := st.SyncTargets(ctx, node, targets, scope); err != nil {
 		return err
 	}
+	// Services de l'hôte : un inventaire en échec garde les précédents, comme les paquets.
+	if !r.NoHost && r.Host.Error == "" {
+		if err := st.ReplaceServices(ctx, TargetID(node, store.KindHost, ""), r.Services); err != nil {
+			return err
+		}
+	}
 	if err := st.PruneSources(ctx); err != nil {
 		return err
 	}
@@ -238,6 +244,7 @@ func validate(r *report.Report) error {
 	for i := range r.KernelPkgs {
 		r.KernelPkgs[i] = clip(r.KernelPkgs[i])
 	}
+	clipServices(r)
 	if len(r.Warnings) > report.MaxWarnings {
 		r.Warnings = r.Warnings[:report.MaxWarnings]
 	}
@@ -322,4 +329,25 @@ func clipDeploy(d *report.Deploy) *report.Deploy {
 		}, *f)
 	}
 	return &c
+}
+
+// clipServices borne les services envoyés par un secondaire.
+func clipServices(r *report.Report) {
+	if len(r.Services) > report.MaxServices {
+		r.Services = r.Services[:report.MaxServices]
+	}
+	for i := range r.Services {
+		v := &r.Services[i]
+		v.Name, v.Version, v.Package, v.Source = clip(v.Name), clip(v.Version), clip(v.Package), clip(v.Source)
+		v.Ecosystem = clip(v.Ecosystem)
+		if v.State != "running" && v.State != "stopped" {
+			v.State = ""
+		}
+		if len(v.Listen) > report.MaxServiceListen {
+			v.Listen = v.Listen[:report.MaxServiceListen]
+		}
+		for j := range v.Listen {
+			v.Listen[j] = clip(v.Listen[j])
+		}
+	}
 }

@@ -331,3 +331,16 @@
 </form>{{end}}
 {{if .Session}}<p class="gap-top"><button class="btn secondary" hx-post="/deconnexion" hx-swap="none">Se déconnecter</button></p>{{end}}
 </section>{{end}}
+{{/* Services installés sur une machine (cible hôte) : bloc autonome de la fiche machine. */}}
+{{define "host-services"}}{{if .}}
+<div class="board">
+  <section class="card" aria-labelledby="tsvc-t">
+    <header class="card-head"><h2 id="tsvc-t">Services de la machine</h2><span class="cap">{{len .}} {{plural (len .) "service" "services"}}</span></header>
+    <dl class="facts">
+      {{range .}}<dt>{{.Label}}{{if .Version}} {{.Version}}{{end}}</dt>
+      <dd>{{if eq .State "running"}}tourne{{else if eq .State "stopped"}}installé, arrêté{{else}}état inconnu{{end}}{{if not .Version}} · version inconnue (hors paquets){{end}}{{if .Public}} · <span class="exposed">écoute en public : {{join .Ports ", "}}</span>{{else if .Listen}} · écoute en local : {{join .Ports ", "}}{{end}}{{if .Ended}} · <span class="err-text">branche {{.Branch}} {{.EndNote}}</span>{{else if .Behind}} · {{.Latest}} publiée{{end}}{{if .Vendor}} · <span class="muted">dépôt de l'éditeur</span>{{end}}</dd>
+      {{end}}
+    </dl>
+  </section>
+</div>
+{{end}}{{end}}

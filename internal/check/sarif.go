@@ -1,7 +1,6 @@
 package check
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
@@ -116,10 +115,20 @@ type sarifRegion struct {
 var Version = "dev"
 
 func writeSARIF(w io.Writer, r *Result, all bool) error {
-	run := sarifRun{
+	run := newSARIFRun()
+	r.addSARIF(&run, map[string]bool{}, all)
+	return encode(w, sarifLog{Version: sarifVersion, Schema: sarifSchema, Runs: []sarifRun{run}})
+}
+
+func newSARIFRun() sarifRun {
+	return sarifRun{
 		Tool:    sarifTool{Driver: sarifDriver{Name: "Argonis", InformationURI: toolURI, Version: Version, Rules: []sarifRule{}}},
 		Results: []sarifResult{},
 	}
+}
+
+// addSARIF ajoute les constats du résultat à run ; rules : les failles qui ont déjà leur règle.
+func (r *Result) addSARIF(run *sarifRun, rules map[string]bool, all bool) {
 	block := map[*store.Finding]bool{}
 	for _, f := range r.Blocking {
 		block[f] = true
@@ -128,7 +137,6 @@ func writeSARIF(w io.Writer, r *Result, all bool) error {
 	for _, x := range r.Ignored {
 		ignored[x.Finding] = x.Rule
 	}
-	rules := map[string]bool{}
 	for _, f := range r.listed(all) {
 		if !rules[f.VulnID] {
 			rules[f.VulnID] = true
@@ -140,9 +148,6 @@ func writeSARIF(w io.Writer, r *Result, all bool) error {
 		}
 		run.Results = append(run.Results, res)
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(sarifLog{Version: sarifVersion, Schema: sarifSchema, Runs: []sarifRun{run}})
 }
 
 func ruleOf(f *store.Finding) sarifRule {

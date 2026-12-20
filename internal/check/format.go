@@ -34,6 +34,65 @@ func Write(w io.Writer, r *Result, format string, all bool) error {
 	return fmt.Errorf("format %q inconnu : text, json ou sarif", format)
 }
 
+// WriteAll écrit les résultats de plusieurs projets d'un même dépôt : un seul résultat s'écrit
+// comme avec Write ; plusieurs, le texte les met l'un après l'autre avec un bilan, le JSON en
+// fait une liste, le SARIF une seule exécution (une règle par faille, les emplacements disent
+// le projet), qu'un dépôt publie en un envoi.
+func WriteAll(w io.Writer, rs []*Result, format string, all bool) error {
+	if len(rs) == 1 {
+		return Write(w, rs[0], format, all)
+	}
+	switch format {
+	case FormatText, "":
+		return writeTexts(w, rs)
+	case FormatJSON:
+		out := make([]jsonResult, len(rs))
+		for i, r := range rs {
+			out[i] = jsonOf(r, all)
+		}
+		return encode(w, out)
+	case FormatSARIF:
+		run := newSARIFRun()
+		rules := map[string]bool{}
+		for _, r := range rs {
+			r.addSARIF(&run, rules, all)
+		}
+		return encode(w, sarifLog{Version: sarifVersion, Schema: sarifSchema, Runs: []sarifRun{run}})
+	}
+	return fmt.Errorf("format %q inconnu : text, json ou sarif", format)
+}
+
+// writeTexts : chaque projet, puis le bilan.
+func writeTexts(w io.Writer, rs []*Result) error {
+	var failed []string
+	for i, r := range rs {
+		if i > 0 {
+			if _, err := fmt.Fprintln(w); err != nil {
+				return err
+			}
+		}
+		if err := writeText(w, r); err != nil {
+			return err
+		}
+		if r.Failed() {
+			failed = append(failed, r.Name)
+		}
+	}
+	tw := &textWriter{w: w}
+	if len(failed) > 0 {
+		tw.printf("\nBilan : %d %s sur %d au-dessus du seuil : %s.\n", len(failed), plural(len(failed), "projet", "projets"), len(rs), strings.Join(failed, ", "))
+	} else {
+		tw.printf("\nBilan : %d projets, aucun au-dessus du seuil.\n", len(rs))
+	}
+	return tw.err
+}
+
+func encode(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
 // listed : les constats à lister (pertinents, ou tous avec all).
 func (r *Result) listed(all bool) []*store.Finding {
 	if all {
@@ -240,6 +299,10 @@ type jsonAction struct {
 }
 
 func writeJSON(w io.Writer, r *Result, all bool) error {
+	return encode(w, jsonOf(r, all))
+}
+
+func jsonOf(r *Result, all bool) jsonResult {
 	relevant := r.Relevant()
 	out := jsonResult{
 		Target: r.Name, Kind: r.Options.Kind, Path: r.Options.Path, Packages: r.Packages,
@@ -263,9 +326,7 @@ func writeJSON(w io.Writer, r *Result, all bool) error {
 			Vulns:    slices.Concat([]string{}, a.Vulns), Steps: slices.Concat([]string{}, a.Steps),
 		})
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return out
 }
 
 func rows(found []*store.Finding) []export.Row {

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/LightInn/argonis/internal/check"
 	"github.com/LightInn/argonis/internal/config"
@@ -32,13 +31,16 @@ const errAboveThreshold exitCodeError = 3
 // checkName : le nom de la commande dans la table de main.go.
 const checkName = "check"
 
-const checkUsage = `argonis check [dossier] [options]
+const checkUsage = `argonis check [dossier...] [options]
 argonis check --image app.tar [options]
 
 Analyse un dossier de projet (lockfiles) ou une image enregistrée par « docker save »,
 sans serveur ni base, et échoue (code 3) si une faille pertinente dépasse le seuil et
 appelle un geste (version corrigée installable) ou est exploitée en vrai. Code 1 : option
 invalide, aucun paquet trouvé, ou analyse incomplète (source injoignable).
+
+Plusieurs dossiers (argonis check apps/*/) : chaque projet d'un même dépôt a son verdict,
+ses exceptions et son nom ; la commande échoue si l'un d'eux échoue.
 
 Exceptions : fichier .argonis-ignore à la racine du dossier analysé (ou du dossier courant
 pour une image), une par ligne : identifiant, expiration facultative AAAA-MM-JJ, raison.
@@ -55,6 +57,8 @@ type checkFlags struct {
 	minFlag    string
 	ignores    []check.Ignore
 	ignoreFile string
+	paths      []string                  // dossiers analysés, un projet chacun (opts.Path : le premier)
+	ignoresBy  map[string][]check.Ignore // exceptions de chaque dossier
 }
 
 // parseCheck lit les options ; le dossier peut se trouver avant, entre ou après elles.
@@ -98,9 +102,15 @@ func (c *checkFlags) resolve(rest []string) error {
 	if err := c.resolveTarget(rest); err != nil {
 		return err
 	}
-	if err := c.loadIgnores(); err != nil {
-		return err
+	c.ignoresBy = map[string][]check.Ignore{}
+	for _, p := range c.paths {
+		ig, err := c.ignoresFor(p)
+		if err != nil {
+			return err
+		}
+		c.ignoresBy[p] = ig
 	}
+	c.opts.Ignores = c.ignoresBy[c.opts.Path]
 	switch c.minFlag {
 	case store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium:
 		c.opts.Min = c.minFlag
@@ -118,56 +128,71 @@ func (c *checkFlags) resolve(rest []string) error {
 	return fmt.Errorf("--format %q : text, json ou sarif", c.format)
 }
 
-// resolveTarget : un dossier (par défaut le dossier courant) ou une archive d'image.
+// resolveTarget : des dossiers (par défaut le dossier courant) ou une archive d'image.
 func (c *checkFlags) resolveTarget(rest []string) error {
 	switch {
-	case len(rest) > 1:
-		return fmt.Errorf("un seul dossier à analyser (reçu : %s)", strings.Join(rest, " "))
 	case c.image != "" && len(rest) > 0:
 		return errors.New("--image ou un dossier, pas les deux")
+	case len(rest) > 1 && c.opts.Name != "":
+		return errors.New("--name nomme un seul projet : chaque dossier prend son nom")
 	case c.image != "":
-		c.opts.Kind, c.opts.Path = check.KindImage, c.image
-	case len(rest) == 1:
-		c.opts.Kind, c.opts.Path = check.KindDir, rest[0]
+		c.opts.Kind, c.paths = check.KindImage, []string{c.image}
+	case len(rest) > 0:
+		c.opts.Kind, c.paths = check.KindDir, slices.Compact(rest)
 	default:
-		c.opts.Kind, c.opts.Path = check.KindDir, "."
+		c.opts.Kind, c.paths = check.KindDir, []string{"."}
 	}
-	st, err := os.Stat(c.opts.Path)
-	switch {
-	case err != nil:
-		return err
-	case c.opts.Kind == check.KindDir && !st.IsDir():
-		return fmt.Errorf("%s n'est pas un dossier (une image s'analyse avec --image)", c.opts.Path)
-	case c.opts.Kind == check.KindImage && st.IsDir():
-		return fmt.Errorf("%s est un dossier : --image attend l'archive de docker save", c.opts.Path)
+	c.opts.Path = c.paths[0]
+	for _, p := range c.paths {
+		st, err := os.Stat(p)
+		switch {
+		case err != nil:
+			return err
+		case c.opts.Kind == check.KindDir && !st.IsDir():
+			return fmt.Errorf("%s n'est pas un dossier (une image s'analyse avec --image)", p)
+		case c.opts.Kind == check.KindImage && st.IsDir():
+			return fmt.Errorf("%s est un dossier : --image attend l'archive de docker save", p)
+		}
 	}
 	return nil
 }
 
-// loadIgnores lit le fichier d'exceptions : celui donné doit exister, celui par défaut est facultatif.
-func (c *checkFlags) loadIgnores() error {
+// ignoresFor lit le fichier d'exceptions d'un projet : celui donné doit exister, celui par
+// défaut (à la racine du dossier analysé) est facultatif.
+func (c *checkFlags) ignoresFor(target string) ([]check.Ignore, error) {
 	path, explicit := c.ignoreFile, c.ignoreFile != ""
 	if !explicit {
 		path = check.IgnoreFile
 		if c.opts.Kind == check.KindDir {
-			path = filepath.Join(c.opts.Path, check.IgnoreFile)
+			path = filepath.Join(target, check.IgnoreFile)
 		}
 	}
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) && !explicit {
-		c.opts.Ignores = c.ignores
-		return nil
+		return c.ignores, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = f.Close() }() // lecture seule
 	fromFile, err := check.ParseIgnores(f, path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	c.opts.Ignores = slices.Concat(fromFile, c.ignores)
-	return nil
+	return slices.Concat(fromFile, c.ignores), nil
+}
+
+// projects : les options de chaque projet analysé (un seul : opts telles quelles).
+func (c *checkFlags) projects() []check.Options {
+	if len(c.paths) <= 1 {
+		return []check.Options{c.opts}
+	}
+	out := make([]check.Options, len(c.paths))
+	for i, p := range c.paths {
+		out[i] = c.opts
+		out[i].Path, out[i].Ignores = p, c.ignoresBy[p]
+	}
+	return out
 }
 
 // runCheck : `argonis check`.
@@ -194,13 +219,46 @@ func runCheck(ctx context.Context, args []string) error {
 	return checkWith(ctx, c, src, os.Stdout)
 }
 
-// checkWith analyse, écrit le résultat et rend errAboveThreshold si le seuil est dépassé.
+// checkWith analyse chaque projet, écrit les résultats et rend errAboveThreshold si l'un
+// dépasse le seuil. Un projet qui ne peut pas être analysé n'empêche pas les autres : son
+// erreur est rendue après eux (code 1, sauf si un autre projet dépasse le seuil).
 func checkWith(ctx context.Context, c checkFlags, src check.Sources, stdout io.Writer) (err error) {
 	check.Version = version
-	res, err := check.Run(ctx, c.opts, src)
-	if err != nil {
+	projects := c.projects()
+	var results []*check.Result
+	var errs []error
+	for _, o := range projects {
+		res, err := check.Run(ctx, o, src)
+		if err != nil && len(projects) == 1 {
+			return err
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s : %w", o.Path, err))
+			continue
+		}
+		results = append(results, res)
+	}
+	if len(results) == 0 {
+		return errors.Join(errs...)
+	}
+	failed := slices.ContainsFunc(results, (*check.Result).Failed)
+	if err := c.write(results, stdout); err != nil {
 		return err
 	}
+	for _, e := range errs {
+		_, _ = fmt.Fprintln(os.Stderr, "argonis check :", e)
+	}
+	switch {
+	case failed:
+		return errAboveThreshold
+	case len(errs) > 0:
+		return errors.Join(errs...)
+	}
+	return nil
+}
+
+// write écrit les résultats, dans le fichier demandé ou sur la sortie standard.
+func (c *checkFlags) write(results []*check.Result, stdout io.Writer) (err error) {
 	out := stdout
 	if c.output != "" {
 		f, err := os.Create(c.output)
@@ -210,17 +268,12 @@ func checkWith(ctx context.Context, c checkFlags, src check.Sources, stdout io.W
 		defer func() { err = errors.Join(err, f.Close()) }()
 		out = f
 	}
-	if err := check.Write(out, res, c.format, c.all); err != nil {
+	if err := check.WriteAll(out, results, c.format, c.all); err != nil {
 		return err
 	}
 	// Rapport écrit dans un fichier : le journal de la CI garde le résumé lisible.
 	if c.output != "" && c.format != check.FormatText {
-		if err := check.Write(stdout, res, check.FormatText, false); err != nil {
-			return err
-		}
-	}
-	if res.Failed() {
-		return errAboveThreshold
+		return check.WriteAll(stdout, results, check.FormatText, false)
 	}
 	return nil
 }

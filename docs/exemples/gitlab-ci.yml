@@ -1,0 +1,33 @@
+# Argonis dans GitLab CI : analyse des dépendances à chaque merge request, sur la branche
+# principale et en pipeline programmée, rapport JSON en artefact, échec au-dessus du seuil.
+# À copier dans .gitlab-ci.yml (ou à inclure). Voir docs/ci.md.
+argonis:
+  stage: test
+  image: debian:bookworm-slim
+  variables:
+    ARGONIS_VERSION: v0.12.0 # version épinglée : la monter par une merge request
+    PROJETS: "." # plusieurs projets du dépôt : "apps/api apps/web" (un verdict chacun)
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "schedule" # une faille publiée depuis le dernier push
+  before_script:
+    - apt-get update -qq && apt-get install -qq -y --no-install-recommends ca-certificates curl > /dev/null
+    # Hors du dépôt : l'archive contient un binaire Go qu'une analyse de « . » lirait.
+    - |
+      cd /tmp
+      archive="argonis_${ARGONIS_VERSION}_linux_amd64.tar.gz"
+      curl -fsSLO "https://github.com/LightInn/argonis/releases/download/${ARGONIS_VERSION}/${archive}"
+      curl -fsSLO "https://github.com/LightInn/argonis/releases/download/${ARGONIS_VERSION}/SHA256SUMS"
+      grep " ${archive}\$" SHA256SUMS | sha256sum -c -
+      tar -xzf "$archive"
+      install -m 0755 "argonis_${ARGONIS_VERSION}_linux_amd64/argonis" /usr/local/bin/argonis
+      cd "$CI_PROJECT_DIR"
+  script:
+    # Code 3 : une faille dépasse le seuil ; code 1 : pas de verdict (option, aucun paquet,
+    # source injoignable). Les deux font échouer le job ; le résumé reste dans le journal.
+    - argonis check $PROJETS --min moyenne --format json --output argonis.json
+  artifacts:
+    when: always
+    paths: [argonis.json]
+    expire_in: 30 days

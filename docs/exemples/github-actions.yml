@@ -31,6 +31,8 @@ jobs:
       # Pour analyser l'image construite plutôt que le dépôt :
       # - run: docker build -t app . && docker save app -o app.tar
       # et remplacer « . » par « --image app.tar » ci-dessous.
+      # Plusieurs projets dans le dépôt : remplacer « . » par leurs dossiers (apps/api apps/web,
+      # ou apps/*/) : un verdict chacun, un seul SARIF pour tous.
       - name: Analyser
         id: argonis
         run: |

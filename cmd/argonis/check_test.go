@@ -57,7 +57,8 @@ func TestParseCheck(t *testing.T) {
 	for _, bad := range [][]string{
 		{"--min", "basse", dir},
 		{"--format", "xml", dir},
-		{dir, dir},
+		{dir, dir, "--name", "x"},
+		{dir, img},
 		{"--image", img, dir},
 		{"--image", dir},
 		{img},
@@ -126,5 +127,58 @@ func TestCheckExitCode(t *testing.T) {
 	c.opts.AllowEmpty = true
 	if err := checkWith(t.Context(), c, empty, io.Discard); err != nil {
 		t.Fatalf("--allow-empty : %v", err)
+	}
+}
+
+// TestCheckProjects : plusieurs projets d'un même dépôt, chacun son verdict et ses exceptions ;
+// la commande échoue si l'un d'eux échoue, et un seul SARIF les porte tous.
+func TestCheckProjects(t *testing.T) {
+	t.Chdir(t.TempDir()) // chemins relatifs, comme dans une CI : les emplacements disent le projet
+	api, web := "api", "web"
+	for _, d := range []string{api, web} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(web, check.IgnoreFile), []byte("GHSA-lodash  accepté pour ce projet\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := check.Sources{OSV: oneVulnOSV{}, Scan: func(context.Context, check.Options) ([]inventory.Package, error) {
+		return []inventory.Package{{Ecosystem: "npm", Name: "lodash", Version: "4.17.20", Location: "package-lock.json", Dep: "direct"}}, nil
+	}}
+	c, err := parseCheck([]string{api, web, "--format", "sarif"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	if err := checkWith(t.Context(), c, src, &stdout); !errors.Is(err, errAboveThreshold) {
+		t.Fatalf("un projet au-dessus du seuil : %v", err)
+	}
+	sarif := stdout.String()
+	if strings.Count(sarif, `"driver"`) != 1 || strings.Count(sarif, `"ruleId": "GHSA-lodash"`) != 2 || !strings.Contains(sarif, "api/package-lock.json") || !strings.Contains(sarif, `"suppressions"`) {
+		t.Fatalf("un seul SARIF, une exécution, les deux projets :\n%s", sarif)
+	}
+	c.format = check.FormatText
+	stdout.Reset()
+	_ = checkWith(t.Context(), c, src, &stdout)
+	if txt := stdout.String(); strings.Count(txt, "Argonis check : ") != 2 || !strings.Contains(txt, "Bilan : 1 projet sur 2 au-dessus du seuil : api.") {
+		t.Fatalf("texte :\n%s", txt)
+	}
+	c.format = check.FormatJSON
+	stdout.Reset()
+	_ = checkWith(t.Context(), c, src, &stdout)
+	if js := strings.TrimSpace(stdout.String()); !strings.HasPrefix(js, "[") || strings.Count(js, `"failed": true`) != 1 {
+		t.Fatalf("JSON : une liste de résultats :\n%s", js)
+	}
+	// Un projet sans paquet n'empêche pas l'autre : code 1 s'il n'y a pas d'échec ailleurs.
+	empty := check.Sources{OSV: oneVulnOSV{}, Scan: func(_ context.Context, o check.Options) ([]inventory.Package, error) {
+		if o.Path == api {
+			return nil, nil
+		}
+		return []inventory.Package{{Ecosystem: "npm", Name: "lodash", Version: "4.17.20", Location: "package-lock.json", Dep: "direct"}}, nil
+	}}
+	stdout.Reset()
+	if err := checkWith(t.Context(), c, empty, &stdout); !errors.Is(err, check.ErrEmpty) || errors.Is(err, errAboveThreshold) || !strings.Contains(stdout.String(), `"target": "web"`) {
+		t.Fatalf("projet vide : %v\n%s", err, stdout.String())
 	}
 }

@@ -8,6 +8,7 @@ en CSV ou en JSON.
 
 ```sh
 argonis check [dossier]                    # dossier de projet (par défaut : le dossier courant)
+argonis check apps/api apps/web            # plusieurs projets d'un même dépôt, un verdict chacun
 argonis check --image app.tar              # image enregistrée par `docker save app:tag -o app.tar`
 ```
 
@@ -74,6 +75,16 @@ colonnes que l'export). Le SARIF
 résultat par paquet touché, en `error` s'il est au-dessus du seuil, `warning` sinon, `note` pour
 le bruit (avec `--all`).
 
+**Plusieurs projets.** Un dépôt qui porte plusieurs projets (`apps/api`, `apps/web`…) les
+donne tous en une commande : `argonis check apps/api apps/web`, ou `apps/*/`. Chacun est
+analysé à part, avec son nom (celui de son dossier), son fichier `.argonis-ignore` et son
+verdict ; la commande échoue (code 3) si l'un d'eux dépasse le seuil. Le texte les met l'un
+après l'autre, puis un bilan (« 1 projet sur 2 au-dessus du seuil : api ») ; le JSON est une
+liste de résultats ; le SARIF une seule exécution, dont les emplacements disent le projet
+(`apps/api/package-lock.json`), à publier en un envoi. Un projet qui ne peut pas être analysé
+(aucun paquet, sans `--allow-empty`) n'empêche pas les autres : son erreur est écrite à la fin
+et donne le code 1 si aucun autre projet ne dépasse le seuil. `--name` ne nomme qu'un projet.
+
 Les sources se règlent comme sur le serveur : `ARGONIS_OSV_URL`, et `ARGONIS_KEV_URL=off` /
 `ARGONIS_EPSS_URL=off` pour s'en passer (`--kev` exige KEV).
 
@@ -83,6 +94,15 @@ Exemple complet : [`exemples/github-actions.yml`](exemples/github-actions.yml), 
 `.github/workflows/argonis.yml`. Il analyse le dépôt à chaque push et chaque PR, publie le SARIF
 dans l'onglet Security (même quand le seuil est dépassé) puis échoue si besoin. Pour une image,
 construire puis `docker save` avant l'analyse (étape en commentaire dans l'exemple).
+
+### GitLab CI
+
+Exemple complet : [`exemples/gitlab-ci.yml`](exemples/gitlab-ci.yml), à copier dans
+`.gitlab-ci.yml`. Le job installe une version épinglée (`ARGONIS_VERSION`, archive vérifiée par
+`SHA256SUMS`, extraite hors du dépôt), analyse les projets de `PROJETS` (`.` par défaut) à
+chaque merge request, sur la branche principale et en pipeline programmée, garde le rapport
+JSON en artefact même en cas d'échec, et échoue au-dessus du seuil. Pour un job par projet
+plutôt qu'un seul, `parallel: matrix: [{PROJETS: [apps/api, apps/web]}]`.
 
 ## Export
 

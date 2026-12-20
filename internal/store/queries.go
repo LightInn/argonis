@@ -49,6 +49,11 @@ type TargetSummary struct {
 	Origin      string // own (développé par vous) ou used (utilisé tel quel)
 	SourceError string
 	ScannedAt   time.Time
+	Folder      string   // dossier de la cible ("" : aucun, voir folders.go)
+	Labels      []string // étiquettes de la cible
+	// OwnFolder et OwnLabels : le dossier et les étiquettes choisis à la main (SetPlacement).
+	OwnFolder string
+	OwnLabels string
 }
 
 // Overview regroupe les chiffres de la page d'accueil.
@@ -146,6 +151,8 @@ type FindingTarget struct {
 	Deploy      *report.Deploy // comment la cible est déployée (partagé : ne pas modifier)
 	Criticality string         // criticité manuelle de la cible
 	Origin      string         // own ou used (voir origin.go)
+	Folder      string         // dossier de la cible ("" : aucun, voir folders.go)
+	Labels      []string       // étiquettes de la cible (partagées : ne pas modifier)
 
 	Kind   string // type de cible : host, container…
 	Role   string // rôle déclaré ou deviné (voir topology.go)

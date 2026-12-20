@@ -1,0 +1,5 @@
+---
+"argonis": minor
+---
+
+**Dossiers et étiquettes :** pour ranger une flotte de projets, chaque cible peut aller dans un dossier et porter des étiquettes libres. Des règles à motifs les attribuent (réglages « Dossiers : règles » et « Étiquettes : règles », ou `ARGONIS_FOLDERS` / `ARGONIS_LABELS` : `client-a=project:shop*,node:db1*`, motifs `project:`, `node:`, `namespace:`, `cluster:`, `image:`, `name:` ou un nom seul) ; un choix à la main sur la page Projets (« Ranger dans un dossier ») l'emporte. La page Projets se range alors par dossier, une ligne repliable par dossier qui dit ses gestes et ses urgents ; `?dossier=nom` restreint l'Aperçu, À faire, Failles, Projets et l'export, et suit la navigation jusqu'à « × ». Une destination d'alerte suivie de `dossier=nom` ne reçoit que les failles de ce dossier ; `argonis export --dossier nom` en sort la liste. L'API et le MCP gagnent `folder` et `labels` sur les cibles et les constats, `folders` dans la synthèse et un paramètre `folder` (`docs/api.md`). Sans règle, rien ne change.

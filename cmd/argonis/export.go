@@ -26,6 +26,7 @@ func runExport(ctx context.Context, args []string) (err error) {
 	all := fset.Bool("all", false, "tous les constats : bruit et constats écartés compris (par défaut : les pertinents)")
 	output := fset.String("output", "", "fichier à écrire (par défaut : la sortie standard)")
 	sepFlag := fset.String("sep", ",", "séparateur des colonnes du CSV : « , », « ; » (Excel en français) ou « tab »")
+	folder := fset.String("dossier", "", "seulement les cibles de ce dossier (« - » : celles sans dossier)")
 	if err := fset.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -60,7 +61,7 @@ func runExport(ctx context.Context, args []string) (err error) {
 		defer func() { err = errors.Join(err, f.Close()) }()
 		out = f
 	}
-	if err := exportFindings(ctx, st, out, *format, sep, *all); err != nil {
+	if err := exportFindings(inFolder(ctx, *folder), st, out, *format, sep, *all); err != nil {
 		return err
 	}
 	last, err := st.LastSuccess(ctx, collector.KindMatch)
@@ -69,6 +70,14 @@ func runExport(ctx context.Context, args []string) (err error) {
 	}
 	_, err = fmt.Fprintln(os.Stderr, freshness(last, time.Now()))
 	return err
+}
+
+// inFolder restreint les lectures à un dossier ("" : toutes).
+func inFolder(ctx context.Context, folder string) context.Context {
+	if folder == "" {
+		return ctx
+	}
+	return store.WithFolder(ctx, folder)
 }
 
 // openExportStore ouvre la base en lecture seule, avec un message qui dit quoi faire.

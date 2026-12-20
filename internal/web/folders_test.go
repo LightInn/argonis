@@ -1,0 +1,97 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/LightInn/argonis/internal/store"
+)
+
+func TestFolders(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	if err := st.SyncTargets(ctx, "vps2", []store.Target{{ID: "vps2/container:db", Kind: "container", Name: "db", Image: "postgres:16", Source: "image:db", State: "running"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// Sans règle : la page Projets reste celle d'avant.
+	_, body, _ := get(t, h, "GET", "/projets", nil)
+	if strings.Contains(body, `class="pfolder`) || strings.Contains(body, "folder-scope") || strings.Contains(body, "dossiers,") {
+		t.Fatal("sans dossier, rien ne doit changer à l'écran")
+	}
+
+	if err := st.SetFleetRules(ctx, "client-a=project:perso*", "env:prod=node:vps1"); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ = get(t, h, "GET", "/projets", nil)
+	for _, want := range []string{`class="pfolder`, ">client-a<", ">Sans dossier<", `href="?dossier=client-a"`, `<span class="tag">env:prod</span>`, "2 dossiers, "} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Projets par dossier : %q absent", want)
+		}
+	}
+
+	// ?dossier= choisit le dossier et le garde : Aperçu, À faire et Failles le suivent.
+	code, body, hdr := get(t, h, "GET", "/failles?dossier=client-a", nil)
+	cookie := hdr.Get("Set-Cookie")
+	if code != 200 || !strings.Contains(cookie, cookieFolder+"=client-a") || !strings.Contains(body, "folder-scope") || !strings.Contains(body, "CVE-2026-1111") {
+		t.Fatalf("filtre : %d %q", code, cookie)
+	}
+	jar := map[string]string{"Cookie": strings.Split(cookie, ";")[0]}
+	for _, path := range []string{"/", "/correctifs", "/failles", "/projets"} {
+		if _, body, _ = get(t, h, "GET", path, jar); !strings.Contains(body, "Dossier <b>client-a</b>") {
+			t.Errorf("%s : le dossier ne suit pas la navigation", path)
+		}
+	}
+	// Le cache des pages distingue les dossiers.
+	_, body, _ = get(t, h, "GET", "/failles", map[string]string{"Cookie": cookieFolder + "=-"})
+	if strings.Contains(body, "CVE-2026-1111") || !strings.Contains(body, "Dossier <b>sans dossier</b>") {
+		t.Error("sans dossier : la faille du blog ne doit pas paraître")
+	}
+	if _, body, _ = get(t, h, "GET", "/failles/export?format=json", map[string]string{"Cookie": cookieFolder + "=-"}); strings.TrimSpace(body) != "[]" {
+		t.Errorf("l'export suit le dossier : %s", body)
+	}
+	// ?dossier= vide l'oublie.
+	if _, _, hdr = get(t, h, "GET", "/?dossier=", jar); !strings.Contains(hdr.Get("Set-Cookie"), "Max-Age=0") {
+		t.Errorf("cookie non effacé : %q", hdr.Get("Set-Cookie"))
+	}
+
+	// Ranger à la main depuis la page Projets.
+	form := url.Values{"id": {"vps2/container:db", "inconnue"}, "folder": {"perso"}, "labels": {"client:x"}}
+	if code := postForm(t, h, "/projets/ranger", form, false); code != http.StatusForbidden {
+		t.Fatalf("sans HX-Request : %d", code)
+	}
+	if code := postForm(t, h, "/projets/ranger", form, true); code != http.StatusNoContent {
+		t.Fatalf("ranger : %d", code)
+	}
+	if f, l, _ := st.Placement(ctx, "vps2/container:db"); f != "perso" || l != "client:x" {
+		t.Fatalf("%q %q", f, l)
+	}
+	if f, _, _ := st.Placement(ctx, "inconnue"); f != "" {
+		t.Fatal("une cible inconnue ne doit rien recevoir")
+	}
+	_, body, _ = get(t, h, "GET", "/projets?dossier=", nil)
+	if !strings.Contains(body, ">perso<") || strings.Contains(body, ">Sans dossier<") || !strings.Contains(body, `value="perso"`) {
+		t.Error("le dossier choisi à la main doit l'emporter")
+	}
+}
+
+func postForm(t *testing.T, h http.Handler, path string, form url.Values, htmx bool) int {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), "POST", path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Code
+}

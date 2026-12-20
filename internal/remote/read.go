@@ -80,6 +80,8 @@ type Target struct {
 	Platform    bool      `json:"platform,omitempty"` // v0.5 : composant de la plateforme
 	Services    []Service `json:"services,omitempty"` // v0.11 : services installés sur la machine (cible host)
 	Cluster     string    `json:"cluster,omitempty"`  // v0.12 : cluster Kubernetes d'un pod
+	Folder      string    `json:"folder,omitempty"`   // dossier de la cible (règles ou choix à la main)
+	Labels      []string  `json:"labels,omitempty"`   // étiquettes de la cible
 }
 
 // Summary est la vue d'ensemble.
@@ -101,6 +103,16 @@ type Summary struct {
 	New7d       int       `json:"new_7d"`    // ... depuis 7 jours
 	TopRisks    []Risk    `json:"top_risks"` // cibles les plus menacées, de la pire à la moins grave
 	Patches     []Patch   `json:"patches"`   // correctifs devenus disponibles ces 7 derniers jours
+	// Folders : les dossiers de la flotte, tous (même quand ?folder= restreint le reste).
+	Folders []Folder `json:"folders,omitempty"`
+	// Folder : le dossier auquel la réponse est restreinte (?folder=), "" : aucun.
+	Folder string `json:"folder,omitempty"`
+}
+
+// Folder résume un dossier.
+type Folder struct {
+	Name    string `json:"name"`
+	Targets int    `json:"targets"`
 }
 
 // Risk résume les failles pertinentes d'une cible.
@@ -156,6 +168,9 @@ type Finding struct {
 	AlertStatus string `json:"alert_status"`
 	// Stage : étape du cycle de vie (exposed, upstream, available), v0.5.
 	Stage string `json:"stage"`
+	// Folder et Labels : dossier et étiquettes de la cible.
+	Folder string   `json:"folder,omitempty"`
+	Labels []string `json:"labels,omitempty"`
 }
 
 // Patch est un correctif devenu disponible : des failles qui deviennent corrigeables
@@ -243,6 +258,14 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	if err := addServices(ctx, st, out.Targets); err != nil {
 		return Summary{}, err
 	}
+	folders, err := st.Folders(ctx)
+	if err != nil {
+		return Summary{}, err
+	}
+	for _, f := range folders {
+		out.Folders = append(out.Folders, Folder{Name: f.Name, Targets: f.Targets})
+	}
+	out.Folder = store.FolderScope(ctx)
 	if err := addTrends(ctx, st, &out, now); err != nil {
 		return Summary{}, err
 	}
@@ -255,6 +278,7 @@ func targetOf(t store.TargetSummary) Target {
 		ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
 		PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts),
 		Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform, Cluster: store.ClusterOf(t.Deploy),
+		Folder: t.Folder, Labels: t.Labels,
 	}
 	if t.CoolifyUUID != "" {
 		tt.Coolify = &Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
@@ -306,6 +330,7 @@ func FindingsOf(fs []store.Finding) []Finding {
 			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed,
 			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,
 			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed), Stage: f.Stage(),
+			Folder: f.Folder, Labels: f.Labels,
 		})
 	}
 	return out

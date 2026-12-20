@@ -330,6 +330,8 @@ func (s *Server) alertes(w http.ResponseWriter, r *http.Request) {
 // ---- /correctifs : le plan d'action complet
 
 type correctifsData struct {
+	scope
+
 	Tab, Version string
 	Plan         store.ActionPlan
 	Ready        []store.Action
@@ -370,7 +372,7 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := correctifsData{Tab: "correctifs", Version: s.Version, Plan: plan, Kind: r.URL.Query().Get("kind"), Overview: ov}
+	d := correctifsData{scope: scopeOf(r), Tab: "correctifs", Version: s.Version, Plan: plan, Kind: r.URL.Query().Get("kind"), Overview: ov}
 	rest := d.sortActions()
 	d.Common, rest = commonSteps(rest)
 	var now, later []store.Action

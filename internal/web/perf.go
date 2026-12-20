@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/LightInn/argonis/internal/store"
 )
 
 // ---- Cache des pages rendues ----
@@ -67,7 +69,7 @@ func (s *Server) pageKey(r *http.Request) string {
 	if err != nil {
 		return ""
 	}
-	return v + "|" + time.Now().Truncate(time.Minute).Format("1504") + "|" + r.URL.RequestURI()
+	return v + "|" + time.Now().Truncate(time.Minute).Format("1504") + "|" + store.FolderScope(r.Context()) + "|" + r.URL.RequestURI()
 }
 
 // serveCached répond depuis le cache si possible.

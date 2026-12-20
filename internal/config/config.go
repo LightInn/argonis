@@ -69,6 +69,10 @@ type Config struct {
 	OpenPR           bool
 	PRInterval       time.Duration // ARGONIS_PR_INTERVAL
 	RepoMap          string        // ARGONIS_REPO_MAP
+	// Folders et Labels : règles qui rangent les cibles en dossiers et leur donnent des
+	// étiquettes (ARGONIS_FOLDERS, ARGONIS_LABELS ; voir store.ParseFleetRules).
+	Folders string
+	Labels  string
 	// Contrôles d'intrusion (réglages intrusion.*) : lents et sobres par conception.
 	IntrusionEvery    time.Duration // ARGONIS_INTRUSION_INTERVAL : 0 = désactivé
 	IntrusionHour     int           // ARGONIS_INTRUSION_HOUR : heure creuse (0 à 23) de lancement
@@ -268,6 +272,7 @@ func parseConnectors(c *Config) error {
 	c.GitHubWriteToken = os.Getenv("ARGONIS_GITHUB_WRITE_TOKEN")
 	c.OpenPR = env("ARGONIS_OPEN_PR", "false") == "true"
 	c.RepoMap = os.Getenv("ARGONIS_REPO_MAP")
+	c.Folders, c.Labels = os.Getenv("ARGONIS_FOLDERS"), os.Getenv("ARGONIS_LABELS")
 	c.OwnImages = os.Getenv("ARGONIS_OWN_IMAGES")
 	c.KubeIgnoreNS = os.Getenv("ARGONIS_KUBE_IGNORE_NAMESPACES")
 	c.IncusSocket, c.IncusProject = os.Getenv("ARGONIS_INCUS_SOCKET"), env("ARGONIS_INCUS_PROJECT", "")

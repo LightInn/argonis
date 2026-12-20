@@ -77,7 +77,7 @@ type Field struct {
 var Fields = []Field{
 	{
 		Key: keyWebhooks, Group: GroupAlerts, Label: "Destinations des alertes", Kind: List, Secret: true,
-		Help: "Discord, Slack, ntfy ou JSON, préfixe facultatif discord: slack: ntfy: json:. Les adresses contiennent un secret : elles ne sont jamais réaffichées.",
+		Help: "Discord, Slack, ntfy ou JSON, préfixe facultatif discord: slack: ntfy: json:. Ajoutez « dossier=nom » après l'adresse pour n'y envoyer que les failles d'un dossier. Les adresses contiennent un secret : elles ne sont jamais réaffichées.",
 	},
 	{
 		Key: "alerts.min", Group: GroupAlerts, Label: "Seuil d'alerte", Kind: Select, Options: []string{"urgent", "haute", "moyenne"},
@@ -175,6 +175,14 @@ var Fields = []Field{
 		Help: "Le collecteur installe la dernière release dès qu'elle est publiée, puis redémarre. Les secondaires suivent le principal.",
 	},
 
+	{
+		Key: keyFolders, Group: GroupDisplay, Label: "Dossiers : règles", Kind: List, Example: "client-a=project:shop*,node:db1*",
+		Help: "dossier=motif,motif. Un motif est project:, node:, namespace:, cluster:, image: ou name: suivi d'un nom (* pour n'importe quoi), ou un nom seul (cible, Coolify ou machine). La première règle qui désigne une cible la range ; un dossier choisi sur la page Projets l'emporte.",
+	},
+	{
+		Key: keyLabels, Group: GroupDisplay, Label: "Étiquettes : règles", Kind: List, Example: "env:prod=namespace:prod*",
+		Help: "étiquette=motif,motif, mêmes motifs que les dossiers. Une cible porte toutes les étiquettes qui la désignent, plus celles choisies sur la page Projets.",
+	},
 	{
 		Key: "display.sober", Group: GroupDisplay, Label: "Mode sobre (noir et blanc)", Kind: Bool,
 		Help: "Pour tout le monde : fond noir, une seule police, ni paysage ni graphique. Seuls les chiffres et les tableaux restent.",
@@ -299,6 +307,7 @@ type Hook struct {
 	Host    string `json:"host"`
 	Managed bool   `json:"managed,omitempty"` // fixée par l'environnement du serveur, non modifiable ici
 	Index   int    `json:"index"`             // position dans la liste enregistrée (pour Drop)
+	Folder  string `json:"folder,omitempty"`  // réservée aux failles d'un dossier
 }
 
 // change applique à v, dans l'ordre, retraits, ajouts, suppressions et remplacements.
@@ -392,7 +401,7 @@ func hooksOf(s string, managed bool) []Hook {
 		hs, _ := notify.ParseHooks(l)
 		for _, h := range hs {
 			u, _ := url.Parse(h.URL)
-			out = append(out, Hook{Kind: h.Kind, Host: u.Host, Managed: managed, Index: i})
+			out = append(out, Hook{Kind: h.Kind, Host: u.Host, Managed: managed, Index: i, Folder: h.Folder})
 		}
 	}
 	return out
@@ -559,6 +568,8 @@ const (
 	keyPRInterval     = "connectors.pr_interval"        // fréquence de synchronisation des PR
 	keyRepoMap        = "connectors.repo_map"           // rattachement des dépôts aux cibles
 	keyRepos          = "connectors.repos"              // dépôts d'infrastructure
+	keyFolders        = "fleet.folders"                 // règles des dossiers
+	keyLabels         = "fleet.labels"                  // règles des étiquettes
 	keyOwnImages      = "origin.own_images"             // images développées par vous
 	keyHostCommands   = "host.update_commands"          // commandes de mise à jour des machines
 	keyIntrusionHour  = "intrusion.hour"                // heure du contrôle d'intrusion

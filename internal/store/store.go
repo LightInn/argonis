@@ -182,7 +182,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
-	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+intelSchema+triageSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+servicesSchema+distroSchema+genSchema()); err != nil {
+	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+intelSchema+triageSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+servicesSchema+distroSchema+fleetSchema+genSchema()); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
 	}
 	if err := seedGen(ctx, db); err != nil {
@@ -272,6 +272,9 @@ var columnMigrations = []columnMigration{
 	addColumn("intrusion_signals", "after", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_signals", "package", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_signals", "reason", `TEXT NOT NULL DEFAULT ''`),
+	// Dossier et étiquettes choisis à la main (voir folders.go).
+	addColumn("target_settings", "folder", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("target_settings", "labels", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

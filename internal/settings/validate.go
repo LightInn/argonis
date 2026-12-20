@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/notify"
+	"github.com/LightInn/argonis/internal/store"
 )
 
 // keyValidators : les champs dont la valeur suit une règle propre, avant celle de leur genre.
@@ -24,6 +25,8 @@ var keyValidators = map[string]func(string) (string, error){
 	keyWebhooks:       validateWebhooks,
 	keyRepos:          validateRepoLines,
 	keyRepoMap:        validateRepoMap,
+	keyFolders:        validateFleetRules,
+	keyLabels:         validateFleetRules,
 	keyHostCommands:   validateHostCommands,
 	keyFeeds:          validateFeeds,
 	keyOwnImages:      validateImagePatterns,
@@ -110,7 +113,7 @@ func validateWebhooks(v string) (string, error) {
 	}
 	lines := make([]string, len(hooks))
 	for i, h := range hooks {
-		lines[i] = h.Kind + ":" + h.URL
+		lines[i] = h.String()
 	}
 	return strings.Join(lines, "\n"), nil
 }
@@ -142,6 +145,17 @@ func validateRepoMap(v string) (string, error) {
 		out = append(out, l)
 	}
 	return strings.Join(out, "\n"), nil
+}
+
+// validateFleetRules : une règle par ligne, nom=motif,motif ; les commentaires sont gardés.
+func validateFleetRules(v string) (string, error) {
+	ls := splitLines(v)
+	for _, l := range ls {
+		if err := store.CheckFleetRule(l); err != nil {
+			return "", fmt.Errorf("%q : %w", l, err)
+		}
+	}
+	return strings.Join(ls, "\n"), nil
 }
 
 // validateHostCommands : une ligne par machine, nom=commande ; les commentaires sont gardés.

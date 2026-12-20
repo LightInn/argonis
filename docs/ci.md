@@ -89,6 +89,7 @@ construire puis `docker save` avant l'analyse (étape en commentaire dans l'exem
 ```sh
 sudo -u argonis argonis export --format csv > failles.csv    # les failles pertinentes (comme la page Failles)
 sudo -u argonis argonis export --format json --all           # tout : bruit et constats écartés compris
+sudo -u argonis argonis export --dossier client-a             # un dossier seulement (« - » : les cibles sans dossier)
 ```
 
 Sur le principal, base ouverte en lecture seule. La sortie d'erreur donne la date de la dernière

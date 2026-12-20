@@ -75,11 +75,22 @@ type handlers struct {
 	instance, version string
 }
 
-type empty struct{}
+// SummaryInput restreint la vue d'ensemble à un dossier.
+type SummaryInput struct {
+	Folder string `json:"folder,omitempty" jsonschema:"dossier (voir folders dans argonis_summary) ; - pour les cibles sans dossier"`
+}
 
-func (h handlers) summary(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, remote.Summary, error) {
-	out, err := remote.BuildSummary(ctx, h.st, h.instance, h.version)
+func (h handlers) summary(ctx context.Context, _ *mcp.CallToolRequest, in SummaryInput) (*mcp.CallToolResult, remote.Summary, error) {
+	out, err := remote.BuildSummary(inFolder(ctx, in.Folder), h.st, h.instance, h.version)
 	return nil, out, err
+}
+
+// inFolder restreint les lectures à un dossier ("" : toutes).
+func inFolder(ctx context.Context, folder string) context.Context {
+	if folder == "" {
+		return ctx
+	}
+	return store.WithFolder(ctx, folder)
 }
 
 // FindingsInput filtre les constats.
@@ -94,6 +105,7 @@ type FindingsInput struct {
 	Dismiss  bool   `json:"dismissed,omitempty" jsonschema:"seulement les failles écartées par un humain"`
 	Relevant string `json:"relevance,omitempty" jsonschema:"pertinence : relevant (défaut, masque le bruit), noise (failles probablement non atteignables ou non utilisées), unlikely, unused ou all"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"nombre maximal de constats, 50 par défaut, 500 au plus"`
+	Folder   string `json:"folder,omitempty" jsonschema:"dossier (voir folders dans argonis_summary) ; - pour les cibles sans dossier"`
 }
 
 // FindingsOutput est la liste renvoyée.
@@ -107,7 +119,7 @@ func (h handlers) findings(ctx context.Context, _ *mcp.CallToolRequest, in Findi
 	if err != nil {
 		return nil, FindingsOutput{}, err
 	}
-	fs, err := h.st.Findings(ctx, f)
+	fs, err := h.st.Findings(inFolder(ctx, in.Folder), f)
 	if err != nil {
 		return nil, FindingsOutput{}, err
 	}

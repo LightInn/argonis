@@ -324,7 +324,11 @@ func (s *Server) auth(next authedHandler) http.HandlerFunc {
 			s.internal(w, err)
 			return
 		}
-		next(r.Context(), w, r, id)
+		ctx := r.Context()
+		if f := r.URL.Query().Get("folder"); f != "" { // lectures restreintes à un dossier
+			ctx = store.WithFolder(ctx, f)
+		}
+		next(ctx, w, r, id)
 	}
 }
 

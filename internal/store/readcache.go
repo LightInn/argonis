@@ -145,8 +145,8 @@ func (*Store) PinSnapshot(ctx context.Context) context.Context {
 // SnapshotBuilds donne le nombre d'instantanés calculés par ce processus.
 func (s *Store) SnapshotBuilds() int64 { return s.builds.Load() }
 
-// snap renvoie l'instantané à utiliser pour une lecture.
-func (s *Store) snap(ctx context.Context) (*snapshot, error) {
+// snapAll renvoie l'instantané complet à utiliser pour une lecture (voir snap pour le filtre de dossier).
+func (s *Store) snapAll(ctx context.Context) (*snapshot, error) {
 	c := s.cache
 	if c == nil {
 		if p, ok := ctx.Value(pinnedKey{}).(*pinned); ok {

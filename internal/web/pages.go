@@ -15,6 +15,8 @@ import (
 
 // overviewData alimente la vue d'ensemble : ce qu'il y a à faire, pas la liste des failles.
 type overviewData struct {
+	scope
+
 	Tab          string
 	Version      string
 	Update       updateData
@@ -93,7 +95,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 // machines silencieuses, mise à jour, journal des correctifs.
 func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
 	ctx := r.Context()
-	d := overviewData{Tab: "overview", Version: s.Version, NoSelfUpdate: s.NoSelfUpdate, Now: time.Now()}
+	d := overviewData{scope: scopeOf(r), Tab: "overview", Version: s.Version, NoSelfUpdate: s.NoSelfUpdate, Now: time.Now()}
 	var err error
 	if d.Status, err = s.statusData(r); err != nil {
 		return d, err
@@ -218,13 +220,17 @@ func volatileKey(st statusData, upd updateData, silent []store.Node) string {
 }
 
 type projetsData struct {
+	scope
+
 	Tab      string
 	Version  string
 	Overview store.Overview
 	Groups   []projectGroup
-	Needy    int // groupes où il y a un geste à faire
-	Urgent   int // dont avec un geste urgent
-	Nodes    int // machines
+	Folders  []folderGroup // les groupes par dossier, s'il y a des dossiers (sinon nil)
+	Names    []string      // dossiers connus, proposés à la saisie
+	Needy    int           // groupes où il y a un geste à faire
+	Urgent   int           // dont avec un geste urgent
+	Nodes    int           // machines
 	Now      time.Time
 }
 
@@ -235,6 +241,7 @@ type projectGroup struct {
 	Gestes int            // gestes utiles qui touchent au moins une cible du groupe
 	Urgent int            // dont urgents
 	ByID   map[string]int // gestes utiles par cible
+	Place  placement      // dossier et étiquettes choisis à la main (formulaire)
 }
 
 func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
@@ -252,7 +259,18 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := projetsData{Tab: pageProjets, Version: s.Version, Overview: ov, Groups: projectGroups(groupTargets(ov.Targets), plan.Actions), Now: time.Now()}
+	d := projetsData{scope: scopeOf(r), Tab: pageProjets, Version: s.Version, Overview: ov, Groups: projectGroups(groupTargets(ov.Targets), plan.Actions), Now: time.Now()}
+	if d.Folder == "" {
+		d.Folders = folderGroups(ov.Targets, plan.Actions)
+	}
+	folders, err := s.Store.Folders(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	for _, f := range folders {
+		d.Names = append(d.Names, f.Name)
+	}
 	nodes := map[string]bool{}
 	for _, t := range ov.Targets {
 		nodes[t.Node] = true
@@ -276,7 +294,7 @@ func projectGroups(gs []targetGroup, actions []store.Action) []projectGroup {
 	where := map[string]int{} // cible → groupe
 	out := make([]projectGroup, len(gs))
 	for i, g := range gs {
-		out[i] = projectGroup{targetGroup: g, ByID: map[string]int{}}
+		out[i] = projectGroup{targetGroup: g, ByID: map[string]int{}, Place: placementOf(g.Targets)}
 		for _, t := range g.Targets {
 			where[t.ID] = i
 		}
@@ -320,6 +338,8 @@ func countAction(gs []projectGroup, where map[string]int, a store.Action) {
 }
 
 type faillesData struct {
+	scope
+
 	Tab      string
 	Version  string
 	Overview store.Overview
@@ -359,7 +379,7 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := faillesData{Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Filtered: filtered(f), Rows: rows, Now: time.Now()}
+	d := faillesData{scope: scopeOf(r), Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Filtered: filtered(f), Rows: rows, Now: time.Now()}
 	s.renderCached(w, r, key, pageFailles, "layout", d)
 }
 

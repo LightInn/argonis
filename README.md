@@ -268,6 +268,8 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_INTRUSION_INTERVAL` | `24h` | fréquence du contrôle d'intrusion (au moins `1h`) ; `off` pour le couper |
 | `ARGONIS_INTRUSION_HOUR` | `3` | heure creuse de lancement (0 à 23, heure du serveur) |
 | `ARGONIS_INTRUSION_ALERT_MIN` | `haute` | gravité minimale pour alerter : `critique`, `haute`, `moyenne`. Seules les règles absolues alertent (pas les écarts à la référence), un message par machine |
+| `ARGONIS_FOLDERS` | vide | règles des dossiers, une par ligne : `client-a=project:shop*,node:db1*` (voir [Dossiers](#dossiers-et-étiquettes)) |
+| `ARGONIS_LABELS` | vide | règles des étiquettes, même forme : `env:prod=namespace:prod*` |
 | `ARGONIS_TMP_DIR` | `/var/lib/argonis/tmp` | export temporaire des images (prévoir la taille de la plus grosse image) |
 | `ARGONIS_OSV_URL` | `https://api.osv.dev` | API OSV |
 | `ARGONIS_DEBUG` | vide | journaux détaillés, y compris ceux de SCALIBR |
@@ -293,7 +295,7 @@ argonis passkey list            # passkeys du dashboard
 argonis passkey revoke <id>     # révoque une passkey et ferme ses sessions
 argonis notify test             # message de test vers chaque destination d'alerte
 argonis mcp                     # serveur MCP en lecture seule (stdin/stdout)
-argonis export --format csv     # les failles pertinentes en CSV (ou json ; --all : tout ; --sep ';' pour Excel)
+argonis export --format csv     # les failles pertinentes en CSV (ou json ; --all : tout ; --sep ';' pour Excel ; --dossier nom)
 
 # CI, sans serveur (voir docs/ci.md)
 argonis check .                 # analyse le projet ; code 3 si une faille corrigeable ou exploitée dépasse le seuil
@@ -403,6 +405,21 @@ Les gestes urgents sont nommés (cinq au plus), les autres comptés ; s'y ajoute
 
 L'onglet **Paramètres** regroupe : **Alertes** (destinations, seuil, adresse des liens, message d'essai, rapport de la semaine), **Connecteurs** (Coolify, OSV, KEV, EPSS et leur état), **Analyses** (fréquences), **Cluster** (machines, appareils, ajout d'une machine), **Accès** (passkeys, déconnexion), **Mises à jour** (installation automatique, journal des changements) et **Interface** (mode sobre). Les variables d'environnement donnent les valeurs par défaut ; un réglage enregistré dans la base les remplace et chaque champ dit d'où vient sa valeur. Le collecteur relit les réglages toutes les 10 secondes : aucun redémarrage. Les secrets (adresses d'alerte, jeton Coolify) ne sont jamais réaffichés, ni dans le dashboard ni dans l'API ; un champ secret laissé vide reste inchangé, et « valeur du serveur » revient à l'environnement. Le mot de passe du dashboard et son secours, l'écoute réseau, le socket Docker et les certificats restent réservés à l'environnement. Avec `ARGONIS_AUTO_UPDATE=true` (ou le réglage correspondant), le collecteur installe de lui-même la dernière release officielle, une seule tentative par version. Le **mode sobre** (`ARGONIS_SOBER`, réglage « Interface → Mode sobre », ou pour un seul navigateur ⌘K « Mode sobre ») retire le paysage, les animations, l'effet de verre et les graphiques décoratifs : chaque graphique utile est remplacé par sa phrase, les chiffres et tableaux restent, la navigation devient une barre plate en haut de page.
 
+
+## Dossiers et étiquettes
+
+Pour ranger une flotte de projets (personnels, clients, travail) : chaque cible peut aller dans un dossier et porter des étiquettes libres. Sans règle, rien ne change à l'écran.
+
+- **Règles** (Réglages → Interface, ou `ARGONIS_FOLDERS` / `ARGONIS_LABELS`) : une par ligne, `nom=motif,motif`. Un motif est `project:`, `node:`, `namespace:`, `cluster:`, `image:` ou `name:` suivi d'un nom (`*` pour n'importe quoi, casse ignorée), ou un nom seul comparé à la cible, à l'application Coolify et à la machine. La première règle de dossier qui désigne une cible la range ; une cible porte toutes les étiquettes qui la désignent.
+  ```
+  client-a=project:shop*,node:db1*
+  perso=project:blog,name:vaultwarden
+  k3s=cluster:k3s-*
+  ```
+- **À la main** : sur la page Projets, « Ranger dans un dossier » sous chaque groupe ; le dossier choisi l'emporte sur les règles, les étiquettes s'ajoutent. Un dossier vide rend la main aux règles.
+- **Page Projets** : une ligne par dossier, repliable, qui dit combien de gestes il porte et combien sont urgents ; « filtrer » restreint tout le dashboard à ce dossier.
+- **Filtre** : `?dossier=nom` (ou `?dossier=-`, les cibles sans dossier) restreint l'Aperçu, À faire, Failles, Projets et l'export ; il suit la navigation jusqu'à « × ». L'API et le MCP acceptent `folder` (voir [docs/api.md](docs/api.md)).
+- **Alertes par dossier** : `https://… dossier=client-a` dans les destinations n'y envoie que les failles de ce dossier ; `argonis export --dossier client-a` en sort la liste.
 
 ## Suivre les failles
 

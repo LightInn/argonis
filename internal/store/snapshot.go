@@ -35,7 +35,7 @@ import (
 // genTables sont les tables lues par l'instantané. packages n'y est pas : il n'est écrit
 // que par ReplacePackages, qui fait avancer data_gen lui-même dans la même transaction (et
 // PruneSources ne supprime que des paquets orphelins, invisibles des cibles).
-var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status"}
+var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status", "fleet_rules"}
 
 func genSchema() string {
 	return `CREATE TABLE IF NOT EXISTS data_gen (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
@@ -174,6 +174,8 @@ type snapshot struct {
 	actionsOnce  sync.Once
 	actions      ActionPlan
 	actionsErr   error
+
+	folders folderSubs // instantanés dérivés par dossier (voir inFolder)
 }
 
 // ---- Construction ----
@@ -245,7 +247,7 @@ func (v *vulnRow) findingVuln() *FindingVuln {
 	return v.view
 }
 
-type targetSetting struct{ criticality, origin, role, outage string }
+type targetSetting struct{ criticality, origin, role, outage, folder, labels string }
 
 type triageRow struct {
 	status, note string
@@ -289,6 +291,7 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 type snapInputs struct {
 	targets   []targetRow                     // cibles présentes, dans l'ordre d'affichage
 	settings  map[string]targetSetting        // réglages par cible
+	fleet     fleet                           // règles de dossiers et d'étiquettes
 	triage    map[string]map[string]triageRow // cible → faille → suivi
 	pvs       map[PkgKey][]pvRow              // failles connues par paquet
 	bySource  map[string]map[PkgKey]*pkgAgg   // paquets vulnérables de chaque source
@@ -307,6 +310,9 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	}
 	qualifyProjects(in.targets)
 	if in.settings, err = s.loadTargetSettings(ctx); err != nil {
+		return nil, err
+	}
+	if in.fleet, err = s.loadFleet(ctx); err != nil {
 		return nil, err
 	}
 	if in.triage, err = s.loadTriage(ctx); err != nil {
@@ -338,10 +344,10 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 
 func (s *Store) loadTargetSettings(ctx context.Context) (map[string]targetSetting, error) {
 	settings := map[string]targetSetting{}
-	err := s.each(ctx, `SELECT target_id, criticality, origin, role, outage FROM target_settings`, func(r *sql.Rows) error {
+	err := s.each(ctx, `SELECT target_id, criticality, origin, role, outage, folder, labels FROM target_settings`, func(r *sql.Rows) error {
 		var id string
 		var ts targetSetting
-		if err := r.Scan(&id, &ts.criticality, &ts.origin, &ts.role, &ts.outage); err != nil {
+		if err := r.Scan(&id, &ts.criticality, &ts.origin, &ts.role, &ts.outage, &ts.folder, &ts.labels); err != nil {
 			return err
 		}
 		settings[id] = ts
@@ -684,6 +690,8 @@ func (as *assembly) target(t *targetRow) {
 		built = as.builtBy[t.Node+"|"+strings.ToLower(t.Image)]
 	}
 	t.Origin = originOf(set.origin, t.Kind, cmp.Or(t.CoolifyGit, built), t.Own)
+	t.Folder, t.Labels = as.in.fleet.place(&t.Target, set)
+	t.OwnFolder, t.OwnLabels = set.folder, set.labels
 	crit := cmp.Or(set.criticality, CriticalityNormal)
 	role := set.role
 	if role == "" {
@@ -700,6 +708,7 @@ func (as *assembly) target(t *targetRow) {
 		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
 		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
 		Image: t.Image, ImageDigest: t.ImageDigest, CoolifyGit: t.CoolifyGit, BuiltFrom: built, Deploy: t.Deploy, rebootPending: t.rebootRequired,
+		Folder: t.Folder, Labels: t.Labels,
 	}
 	ftPublic := publicTarget(ft, as.in.exposed[t.ID])
 	for k, a := range as.in.bySource[t.Source] {

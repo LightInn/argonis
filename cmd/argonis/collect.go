@@ -78,6 +78,10 @@ func (r *settingsReloader) reload(ctx context.Context) error {
 	if err := applyConfig(r.c, cfg, r.st); err != nil {
 		return err
 	}
+	// Les règles de dossiers et d'étiquettes vont dans une table lue par l'instantané.
+	if err := r.st.SetFleetRules(ctx, cfg.Folders, cfg.Labels); err != nil {
+		return err
+	}
 	// Le dashboard (autre processus, sans accès à l'environnement du collecteur) affiche
 	// ce que le collecteur applique vraiment.
 	b, _ := json.Marshal(settings.View(r.base, settings.Parse(raw))) // types sûrs : aucune erreur possible

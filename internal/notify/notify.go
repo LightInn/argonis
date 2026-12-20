@@ -37,6 +37,10 @@ const (
 type Hook struct {
 	Kind string
 	URL  string
+	// Folder : la destination ne reçoit que les failles de ce dossier (option « dossier=nom »,
+	// store.NoFolder : les cibles sans dossier) ; "" : toutes. Les événements de la flotte
+	// (machine silencieuse, veille, intrusion, mise à jour) vont à toutes les destinations.
+	Folder string
 }
 
 // ID identifie la destination sans révéler son adresse (qui contient souvent un secret).
@@ -56,24 +60,53 @@ func (h Hook) Name() string {
 
 // ParseHooks lit ARGONIS_WEBHOOKS : des adresses séparées par des espaces ou des
 // virgules, avec un préfixe facultatif discord:, slack:, ntfy: ou json:. Sans préfixe,
-// le type est déduit de l'adresse.
+// le type est déduit de l'adresse. « dossier=nom » après une adresse la réserve aux
+// failles d'un dossier.
 func ParseHooks(s string) ([]Hook, error) {
 	var out []Hook
 	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == ',' || r == '\n' || r == '\t' }) {
-		h := Hook{URL: f}
-		for _, k := range []string{Discord, Slack, Ntfy, JSON} {
-			if rest, ok := strings.CutPrefix(f, k+":"); ok && strings.HasPrefix(rest, "http") {
-				h = Hook{Kind: k, URL: rest}
+		if folder, ok := strings.CutPrefix(f, optFolder); ok {
+			if len(out) == 0 || folder == "" {
+				return nil, fmt.Errorf("%q : attendu après une adresse, avec un nom de dossier", f)
 			}
+			out[len(out)-1].Folder = folder
+			continue
 		}
-		u, err := url.Parse(h.URL)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return nil, fmt.Errorf("webhook invalide : %q (adresse http(s) attendue)", redact(f))
+		h, err := parseHook(f)
+		if err != nil {
+			return nil, err
 		}
-		h.Kind = cmp.Or(h.Kind, kindOfHost(u.Host))
 		out = append(out, h)
 	}
 	return out, nil
+}
+
+// parseHook lit une adresse, avec son préfixe de type facultatif.
+func parseHook(f string) (Hook, error) {
+	h := Hook{URL: f}
+	for _, k := range []string{Discord, Slack, Ntfy, JSON} {
+		if rest, ok := strings.CutPrefix(f, k+":"); ok && strings.HasPrefix(rest, "http") {
+			h = Hook{Kind: k, URL: rest}
+		}
+	}
+	u, err := url.Parse(h.URL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return Hook{}, fmt.Errorf("webhook invalide : %q (adresse http(s) attendue)", redact(f))
+	}
+	h.Kind = cmp.Or(h.Kind, kindOfHost(u.Host))
+	return h, nil
+}
+
+// optFolder : l'option qui réserve une destination à un dossier.
+const optFolder = "dossier="
+
+// String écrit la destination comme ParseHooks la lit (« type:adresse dossier=nom »).
+func (h Hook) String() string {
+	s := h.Kind + ":" + h.URL
+	if h.Folder != "" {
+		s += " " + optFolder + h.Folder
+	}
+	return s
 }
 
 // kindOfHost déduit le type d'une destination de son hôte.
@@ -519,7 +552,11 @@ func (n *Notifier) Run(ctx context.Context) error {
 	}
 	var errs []string
 	for _, h := range n.Hooks {
-		sent, err := n.sendTo(ctx, h, findings, g)
+		mine := findings
+		if h.Folder != "" {
+			mine = slices.DeleteFunc(slices.Clone(findings), func(f store.Finding) bool { return !store.InFolder(f.Folder, h.Folder) })
+		}
+		sent, err := n.sendTo(ctx, h, mine, g)
 		if err != nil {
 			return err
 		}

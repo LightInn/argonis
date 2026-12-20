@@ -3,12 +3,25 @@
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Projets</span></p>
   <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "groupe demande" "groupes demandent"}} un geste urgent{{else if .Needy}}{{.Needy}} {{plural .Needy "groupe a" "groupes ont"}} un geste à faire{{else if .Groups}}Rien à faire nulle part{{else}}Aucune cible pour l'instant{{end}}</h1>
-  {{if .Overview.Targets}}<p class="hero-sub">{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}}, {{len .Overview.Targets}} {{plural (len .Overview.Targets) "cible" "cibles"}} sur {{.Nodes}} {{plural .Nodes "machine" "machines"}}.</p>{{end}}
+  {{if .Overview.Targets}}<p class="hero-sub">{{with .Folders}}{{len .}} {{plural (len .) "dossier" "dossiers"}}, {{end}}{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}}, {{len .Overview.Targets}} {{plural (len .Overview.Targets) "cible" "cibles"}} sur {{.Nodes}} {{plural .Nodes "machine" "machines"}}.</p>{{end}}
 </header>
 
-{{$now := .Now}}
-{{range .Groups}}{{$by := .ByID}}
-<details class="pgroup{{if .Urgent}} urgent{{end}}" id="g-{{anchor .Title}}"{{if .Urgent}} open{{end}}>
+{{if .Names}}<datalist id="dossiers">{{range .Names}}<option value="{{.}}">{{end}}</datalist>{{end}}
+{{if .Folders}}{{range .Folders}}
+<details class="pfolder{{if .Urgent}} urgent{{end}}" id="d-{{anchor .Name}}">
+  <summary>
+    <span class="pf-title">{{if .Name}}{{.Name}}{{else}}Sans dossier{{end}}</span>
+    <span class="pg-gestes">{{if .Gestes}}{{.Gestes}} {{plural .Gestes "geste" "gestes"}}{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
+    <span class="pg-count muted">{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}} · {{.Targets}} {{plural .Targets "cible" "cibles"}}</span>
+    <a class="pf-filter small" href="?dossier={{if .Name}}{{urlquery .Name}}{{else}}-{{end}}">filtrer</a>
+  </summary>
+  {{range .Groups}}{{template "pgroup" .}}{{end}}
+</details>
+{{end}}{{else}}{{range .Groups}}{{template "pgroup" .}}
+{{else}}<p class="empty">Aucune cible : lancez la première analyse depuis l'<a href="/">Aperçu</a>.</p>{{end}}{{end}}
+{{end}}
+
+{{define "pgroup"}}<details class="pgroup{{if .Urgent}} urgent{{end}}" id="g-{{anchor .Title}}"{{if .Urgent}} open{{end}}>
   <summary>
     <span class="pg-title">{{.Title}}</span>
     <span class="pg-gestes">{{if .Gestes}}{{.Gestes}} {{plural .Gestes "geste" "gestes"}}{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
@@ -16,16 +29,23 @@
     <span class="pg-pills">{{template "pills" .Relevant}}</span>
   </summary>
   <ul class="pg-targets">
-  {{range .Targets}}{{$n := index $by .ID}}<li>
+  {{$by := .ByID}}{{range .Targets}}{{$n := index $by .ID}}<li>
     <span class="pt-name"><a href="/targets/{{pathEsc .ID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</a>
       <span class="muted small">{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{end}}{{if ne .Node .Name}} · {{.Node}}{{end}}</span>
       {{if .PublicPorts}}<span class="exposed small" title="Ports publiés : {{join .PublicPorts ", "}}">exposée</span>{{end}}
       {{if eq .Origin "used"}}<span class="muted small" title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">telle quelle</span>{{end}}
-      {{if .SourceError}}<span class="err-text small" title="{{.SourceError}}">inventaire en échec</span>{{end}}</span>
+      {{if .SourceError}}<span class="err-text small" title="{{.SourceError}}">inventaire en échec</span>{{end}}
+      {{range .Labels}}<span class="tag">{{.}}</span>{{end}}</span>
     <span class="pt-gestes small">{{if $n}}<a href="/targets/{{pathEsc .ID}}#actions">{{$n}} {{plural $n "geste" "gestes"}}</a>{{end}}</span>
     <span class="pt-pills small muted">{{if .Relevant.Total}}{{.Relevant.Total}} {{plural .Relevant.Total "faille" "failles"}}{{else}}aucune faille{{end}}{{if .Noise}} <span title="Probablement non atteignables ou non utilisées">(+{{.Noise}} masquées)</span>{{end}}</span>
   </li>{{end}}
   </ul>
+  <details class="pg-place"><summary class="muted small">Ranger dans un dossier</summary>
+  <form hx-post="/projets/ranger" hx-swap="none">
+    {{range .Place.IDs}}<input type="hidden" name="id" value="{{.}}">{{end}}
+    <label>Dossier <input type="text" name="folder" value="{{.Place.Folder}}" list="dossiers" maxlength="200" placeholder="selon les règles" autocomplete="off"></label>
+    <label>Étiquettes <input type="text" name="labels" value="{{.Place.Labels}}" maxlength="200" placeholder="env:prod, client:x" autocomplete="off"></label>
+    <button type="submit" class="btn secondary dense">Ranger</button>
+  </form></details>
 </details>
-{{else}}<p class="empty">Aucune cible : lancez la première analyse depuis l'<a href="/">Aperçu</a>.</p>{{end}}
 {{end}}

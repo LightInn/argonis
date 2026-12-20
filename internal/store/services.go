@@ -72,6 +72,7 @@ type HostService struct {
 	EOL    time.Time // fin de support de la branche (zéro : pas de date)
 	Ended  bool      // la branche n'est plus maintenue
 	Known  bool      // la branche est connue d'endoflife.date
+	Next   string    // branche maintenue la plus récente ("" : inconnue)
 }
 
 // Listening : le service tourne et écoute sur au moins une adresse TCP (publique ou non). Pour
@@ -366,9 +367,8 @@ FROM services s JOIN targets t ON t.id = s.target_id WHERE t.present = 1 ORDER B
 		p, _ := services.Lookup(h.Name)
 		h.Label, h.Category = p.Label, p.Category
 		h.Branch = p.Branch(h.Version)
-		if c, ok := cycleOf(cycles[p.EOL], h.Version); ok && p.EOL != "" {
-			h.Branch, h.Latest, h.EOL, h.Known = c.Cycle, c.Latest, c.EOL, true
-			h.Ended = c.Ended || (!c.EOL.IsZero() && !now.Before(c.EOL))
+		if p.EOL != "" {
+			applyEOL(&h, cycles[p.EOL], now)
 		}
 		out[h.TargetID] = append(out[h.TargetID], h)
 		return nil
@@ -379,6 +379,27 @@ FROM services s JOIN targets t ON t.id = s.target_id WHERE t.present = 1 ORDER B
 		})
 	}
 	return out, err
+}
+
+// applyEOL : la branche du service, sa fin de support, et la branche vers laquelle migrer.
+func applyEOL(h *HostService, cs []EOLCycle, now time.Time) {
+	if c, ok := cycleOf(cs, h.Version); ok {
+		h.Branch, h.Latest, h.EOL, h.Known = c.Cycle, c.Latest, c.EOL, true
+		h.Ended = c.Ended || (!c.EOL.IsZero() && !now.Before(c.EOL))
+	}
+	h.Next = nextBranch(cs, now)
+}
+
+// nextBranch : la branche maintenue la plus récente d'un produit, celle vers laquelle migrer.
+func nextBranch(cs []EOLCycle, now time.Time) string {
+	best := ""
+	for _, c := range cs {
+		maintained := !c.Ended && (c.EOL.IsZero() || now.Before(c.EOL))
+		if maintained && (best == "" || newerVersion(c.Cycle, best)) {
+			best = c.Cycle
+		}
+	}
+	return best
 }
 
 // cycleOf : la branche d'une version, la plus précise de celles qui la préfixent (« 10.11 »

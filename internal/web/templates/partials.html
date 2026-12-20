@@ -321,6 +321,7 @@
 {{define "steps"}}
   {{if .Steps}}<ol class="act-steps">{{range .Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
   {{if .Command}}<div class="cmd-wrap"><pre class="cmd" id="cmd-{{anchor .ID}}"><code>{{.Command}}</code></pre><button type="button" class="btn secondary copy" data-copy="#cmd-{{anchor .ID}}">Copier</button></div>{{end}}
+  {{if .Verify}}<p class="muted small">Vérifier après coup :</p><div class="cmd-wrap"><pre class="cmd" id="verify-{{anchor .ID}}"><code>{{.Verify}}</code></pre><button type="button" class="btn secondary copy" data-copy="#verify-{{anchor .ID}}">Copier</button></div>{{end}}
 {{end}}
 
 {{define "actionmore"}}

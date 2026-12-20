@@ -167,6 +167,8 @@ type snapshot struct {
 
 	overviewOnce sync.Once
 	overview     Overview
+	openOnce     sync.Once
+	open         map[string][]exposure // cible → bases joignables d'Internet (services_exposure.go)
 	presentOnce  sync.Once
 	present      map[[2]string]bool // couples (cible, faille) présents
 	risksOnce    sync.Once

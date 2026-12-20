@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
 )
 
@@ -157,20 +158,9 @@ func serviceSteps(a *Action, x *actAcc, override string) ([]string, string) {
 	if len(a.Targets) > 0 {
 		target = a.Targets[0].Name
 	}
-	var steps []string
-	if sv.Public {
-		steps = append(steps, h.Label+" écoute sur toutes les interfaces ou une adresse publique (port "+strings.Join(sv.Ports, ", ")+
-			") : ses failles sont exposées. S'il n'a pas à être joignable de l'extérieur, le lier à l'adresse locale ou au réseau privé, ou filtrer le port.")
-	}
-	if sv.State == services.StateStopped {
-		steps = append(steps, h.Label+" est installé mais ne tourne pas : le désinstaller s'il ne sert plus.")
-	}
-	if h.Package == "" {
-		return append(steps, unpackagedSteps(h)...), ""
-	}
-	if sv.Migrate {
-		steps = append(steps, "La branche "+h.Branch+" de "+h.Label+" n'est plus maintenue par l'éditeur ("+endedSince(h)+") : aucun correctif de sécurité n'y sera plus publié.")
-		return append(steps, migrateStep(h)), ""
+	steps := stateSteps(h, sv)
+	if h.Package == "" || sv.Migrate {
+		return migrateOrUnpackaged(a, h, steps)
 	}
 	if h.Ended {
 		steps = append(steps, "La branche "+h.Branch+" n'est plus maintenue en amont ("+endedSince(h)+") : la distribution peut encore la corriger, mais prévoir la migration vers une branche maintenue.")
@@ -227,14 +217,91 @@ func shellWord(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// migrateStep : comment passer à une branche maintenue.
-func migrateStep(h *HostService) string {
+// stateSteps : ce que l'état du service ajoute (écoute publique, arrêté).
+func stateSteps(h *HostService, sv *ActionService) []string {
+	var steps []string
+	if sv.Public && !openDB(h) { // une base ouverte a son propre geste (ActExpose)
+		steps = append(steps, h.Label+" écoute sur toutes les interfaces ou une adresse publique (port "+strings.Join(sv.Ports, ", ")+
+			") : ses failles sont exposées. S'il n'a pas à être joignable de l'extérieur, le lier à l'adresse locale ou au réseau privé, ou filtrer le port.")
+	}
+	if sv.State == services.StateStopped {
+		steps = append(steps, h.Label+" est installé mais ne tourne pas : le désinstaller s'il ne sert plus.")
+	}
+	return steps
+}
+
+// migrateOrUnpackaged : les étapes d'un serveur sans paquet, ou d'une migration vers une
+// branche maintenue (la sauvegarde d'abord, la version vérifiée après).
+func migrateOrUnpackaged(a *Action, h *HostService, steps []string) ([]string, string) {
+	migrate := a.Service.Migrate
+	if migrate {
+		a.Verify = versionCheck(h)
+	}
+	if h.Package == "" {
+		steps = append(steps, unpackagedSteps(h)...)
+	} else {
+		steps = append(steps, "La branche "+h.Branch+" de "+h.Label+" n'est plus maintenue par l'éditeur ("+endedSince(h)+") : aucun correctif de sécurité n'y sera plus publié.",
+			migrateStep(h), verifyMigrate)
+	}
+	if !migrate {
+		return steps, ""
+	}
+	return steps, backupCommand(h, a.Deploy)
+}
+
+const verifyMigrate = "Commencer par la sauvegarde (la commande), et la garder hors de la machine. Vérifier ensuite la version qui tourne (commande de vérification) : Argonis le constate au prochain inventaire."
+
+// backupCommand : la sauvegarde complète à faire avant une migration, la première commande
+// sûre de ce geste ("" : pas de commande sûre, ou instance : à faire dans l'invité).
+func backupCommand(h *HostService, d *report.Deploy) string {
+	if d != nil && (d.Runtime == report.RuntimeIncusHost || d.Runtime == report.RuntimeProxmox) {
+		return ""
+	}
+	file := h.Name + "-" + h.Branch + "-$(date +%F)"
 	switch h.Name {
-	case "postgresql":
+	case svcPostgreSQL:
+		return "sudo -u postgres pg_dumpall | gzip > " + file + ".sql.gz"
+	case svcMongoDB:
+		return "mongodump --archive=" + file + ".gz --gzip"
+	case svcMySQL, svcMariaDB:
+		return "sudo mysqldump --all-databases --single-transaction --routines --events | gzip > " + file + ".sql.gz"
+	case svcRedis, svcValkey:
+		return h.Name + "-cli --rdb " + file + ".rdb"
+	}
+	return ""
+}
+
+// versionCheck : la commande qui montre la version qui tourne, après coup.
+func versionCheck(h *HostService) string {
+	switch h.Name {
+	case svcPostgreSQL:
+		return "sudo -u postgres psql -tAc 'SHOW server_version'"
+	case svcMongoDB:
+		return "mongosh --quiet --eval 'db.version()'"
+	case svcMySQL, svcMariaDB:
+		return "sudo mysql -NBe 'SELECT VERSION()'"
+	case svcRedis, svcValkey:
+		return h.Name + "-cli INFO server | grep _version"
+	}
+	return versionCommand(h)
+}
+
+// migrateStep : comment passer à une branche maintenue (h.Next : la plus récente).
+func migrateStep(h *HostService) string {
+	to := "une branche maintenue"
+	if h.Next != "" {
+		to = "la branche " + h.Next + " (la plus récente maintenue)"
+	}
+	return strings.Replace(migrateHow(h), "une branche maintenue", to, 1)
+}
+
+func migrateHow(h *HostService) string {
+	switch h.Name {
+	case svcPostgreSQL:
 		return "Sauvegarder (pg_dumpall), installer une branche maintenue, puis migrer les données (pg_upgradecluster sur Debian et Ubuntu, pg_upgrade ailleurs) et vérifier les applications avant de supprimer l'ancienne."
-	case "mongodb":
-		return "Sauvegarder (mongodump), puis monter d'une branche à la fois (ex. 5.0 → 6.0 → 7.0) en suivant la procédure de MongoDB, avec featureCompatibilityVersion réglé à chaque étape."
-	case "mysql", "mariadb":
+	case svcMongoDB:
+		return "Sauvegarder (mongodump), puis monter d'une branche à la fois (ex. 5.0 → 6.0 → 7.0) jusqu'à une branche maintenue, en suivant la procédure de MongoDB, avec featureCompatibilityVersion réglé à chaque étape."
+	case svcMySQL, svcMariaDB:
 		return "Sauvegarder (mysqldump ou mariadb-dump), installer une branche maintenue, puis lancer la mise à niveau des tables (mysql_upgrade ou mariadb-upgrade) et vérifier les applications."
 	}
 	return "Sauvegarder les données et la configuration, puis passer à une branche maintenue en suivant la procédure de l'éditeur."
@@ -278,7 +345,7 @@ func versionCommand(h *HostService) string {
 	switch h.Name {
 	case "nginx", "apache", "haproxy":
 		return exe + " -v"
-	case "memcached":
+	case svcMemcached:
 		return exe + " -V"
 	}
 	return exe + " --version"

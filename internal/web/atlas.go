@@ -353,7 +353,7 @@ type kindCount struct {
 var actionKindLabels = map[string]string{
 	store.ActHost: "paquets de l'hôte", store.ActImage: "image plus récente", store.ActRebuild: "reconstruire",
 	store.ActDep: "dépendance directe", store.ActDeps: "dépendances indirectes", store.ActMitigate: "réduire l'exposition",
-	store.ActService: "services de l'hôte", store.ActKernel: "noyau", store.ActRestart: "redémarrages",
+	store.ActService: "services de l'hôte", store.ActKernel: "noyau", store.ActRestart: "redémarrages", store.ActExpose: "bases ouvertes sur Internet",
 }
 
 func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
@@ -402,7 +402,7 @@ func (d *correctifsData) sortActions() []store.Action {
 			rest = append(rest, a)
 		}
 	}
-	for _, k := range []string{store.ActKernel, store.ActRestart, store.ActHost, store.ActService, store.ActImage, store.ActRebuild, store.ActDep, store.ActDeps, store.ActMitigate} {
+	for _, k := range []string{store.ActExpose, store.ActKernel, store.ActRestart, store.ActHost, store.ActService, store.ActImage, store.ActRebuild, store.ActDep, store.ActDeps, store.ActMitigate} {
 		if counts[k] > 0 {
 			d.Kinds = append(d.Kinds, kindCount{k, actionKindLabels[k], counts[k]})
 		}

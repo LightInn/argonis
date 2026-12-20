@@ -339,7 +339,7 @@ func (s *Store) GestureKeys(ctx context.Context) (func(f *Finding) string, error
 	}
 	return func(f *Finding) string {
 		if f.Fixed == "" {
-			return mitigateKey(f)
+			return sn.mitigateKeyOf(f)
 		}
 		k, _ := actionKeyOf(sn, f)
 		return k

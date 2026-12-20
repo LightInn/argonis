@@ -44,6 +44,7 @@ const (
 	ActMitigate = "mitigate"
 	ActService  = "service" // service de l'hôte (PostgreSQL…) : le mettre à jour, ou le migrer s'il n'est plus maintenu
 	ActKernel   = "kernel"  // noyau d'une machine : le mettre à jour puis redémarrer, ou redémarrer (voir kernel_actions.go)
+	ActExpose   = "expose"  // base de données ou cache joignable d'Internet : la fermer (services_exposure.go)
 )
 
 // Action est un geste à faire et ce qu'il corrige.
@@ -75,7 +76,10 @@ type Action struct {
 	// pour mot d'un geste à l'autre : une page qui en montre plusieurs peut les dire une fois.
 	Notes   []string
 	Command string // commande à lancer, s'il y en a une
-	Links   []ActionLink
+	// Verify : la commande qui vérifie après coup que le geste a pris (adresse d'écoute,
+	// version) ; vide quand il n'y en a pas de sûre.
+	Verify string
+	Links  []ActionLink
 	// Floating : image suivie par un tag flottant (latest, stable…), vérifiée par condensat : le
 	// geste est de la retélécharger, pas de changer de version. Numbered : dernière version
 	// numérotée publiée, pour information ("" : inconnue).
@@ -404,6 +408,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	}
 	hostCmds := s.HostCommands(ctx)
 	acc := map[string]*actAcc{}
+	exposeActions(acc, sn)
 	c := newPlanCounts()
 	kern := newKernelAcc()
 	s.gather(sn, acc, c, kern, links, bumps)
@@ -419,6 +424,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		a := x.finish(c.scopeVulns)
 		a.Steps, a.Command = howTo(&a, x, hostCmds)
 		a.Notes = notesIn(a.Steps)
+		headline(&a)
 		plan.Actions = append(plan.Actions, a)
 		if a.Urgent {
 			plan.Urgent++
@@ -426,7 +432,9 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	}
 	slices.SortFunc(plan.Actions, func(p, q Action) int {
 		// Un geste qui ne corrige que du bruit passe après tous ceux qui corrigent une faille qui vous concerne.
-		return cmp.Or(boolCmp(q.Urgent, p.Urgent), cmp.Compare(q.Exploited, p.Exploited), boolCmp(q.Relevant > 0, p.Relevant > 0), cmp.Compare(q.Priority, p.Priority),
+		// Parmi les urgents, une base ouverte sur Internet puis une base en fin de support d'abord :
+		// elles se font prendre sans faille connue.
+		return cmp.Or(boolCmp(q.Urgent, p.Urgent), cmp.Compare(headRank(&q), headRank(&p)), cmp.Compare(q.Exploited, p.Exploited), boolCmp(q.Relevant > 0, p.Relevant > 0), cmp.Compare(q.Priority, p.Priority),
 			cmp.Compare(q.Fixes, p.Fixes), cmp.Compare(p.Title, q.Title))
 	})
 	return plan, nil
@@ -454,7 +462,7 @@ func (s *Store) gather(sn *snapshot, acc map[string]*actAcc, c *planCounts, kern
 		if f.Fixed == "" {
 			c.waits(f)
 			if f.Relevance == relevance.Relevant && f.KEV && f.Exposed {
-				s.addAction(acc, mitigateKey(f), f, links, bumps)
+				s.addAction(acc, sn.mitigateKeyOf(f), f, links, bumps)
 			}
 			continue
 		}
@@ -1321,6 +1329,8 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 	case ActService:
 		describeService(a, x)
 		return serviceSteps(a, x, hostCommandFor(hostCmds, node, target, id))
+	case ActExpose:
+		return exposeSteps(a, x)
 	case ActRestart:
 		return restartSteps(a, x.restart, target)
 	case ActMitigate:

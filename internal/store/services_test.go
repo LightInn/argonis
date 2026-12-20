@@ -100,14 +100,29 @@ func TestServiceActions(t *testing.T) {
 		pg.Command != "sudo apt-get update && sudo apt-get install --only-upgrade -y libpq5 postgresql-15 postgresql-client-15" {
 		t.Errorf("geste PostgreSQL : %+v / %+v", pg, pg.Service)
 	}
-	if !strings.Contains(strings.Join(pg.Steps, " "), "port 5432") {
-		t.Errorf("étapes PostgreSQL : %v", pg.Steps)
+	if strings.Contains(strings.Join(pg.Steps, " "), "port 5432") {
+		t.Errorf("étapes PostgreSQL : l'exposition a son propre geste : %v", pg.Steps)
+	}
+	// Base ouverte sur Internet, puis base en fin de support : en tête, urgentes.
+	open, ok := by["Fermer PostgreSQL à Internet sur db1 (port 5432 ouvert)"]
+	if !ok || open.Kind != ActExpose || !open.Urgent || open.Priority != prioExposed || open.Service == nil || !open.Service.Public {
+		t.Fatalf("geste d'exposition : %+v (%v)", open, keys(by))
+	}
+	if want := "sudo -u postgres psql -c \"ALTER SYSTEM SET listen_addresses = 'localhost'\" && sudo systemctl restart postgresql"; open.Command != want {
+		t.Errorf("commande :\n got %s\nwant %s", open.Command, want)
+	}
+	if open.Verify != "ss -ltn 'sport = :5432'" || !strings.Contains(strings.Join(open.Steps, " "), "0.0.0.0:5432") {
+		t.Errorf("vérification : %q, étapes %v", open.Verify, open.Steps)
+	}
+	if plan.Actions[0].ID != open.ID || !strings.HasPrefix(plan.Actions[1].Title, "Migrer MongoDB") {
+		t.Errorf("ordre : %q, %q", plan.Actions[0].Title, plan.Actions[1].Title)
 	}
 	mongo, ok := by["Migrer MongoDB 5.0 (plus maintenu depuis oct. 2024) sur db1"]
 	if !ok {
 		t.Fatalf("geste MongoDB manquant : %v", keys(by))
 	}
-	if mongo.Fixes != 0 || mongo.Command != "" || !mongo.Service.Migrate || len(mongo.Targets) != 1 || mongo.Targets[0].ID != "db1/host" {
+	if mongo.Fixes != 0 || mongo.Command != "mongodump --archive=mongodb-5.0-$(date +%F).gz --gzip" || !mongo.Urgent || mongo.Priority != prioEnded ||
+		mongo.Verify != "mongosh --quiet --eval 'db.version()'" || !mongo.Service.Migrate || len(mongo.Targets) != 1 || mongo.Targets[0].ID != "db1/host" {
 		t.Errorf("geste MongoDB : %+v", mongo)
 	}
 	if !strings.Contains(strings.Join(mongo.Steps, " "), "mongodump") {
@@ -116,7 +131,7 @@ func TestServiceActions(t *testing.T) {
 	// Filtre par cible : les gestes des services en font partie.
 	p2, err := st.Actions(ctx, "", "db1/host")
 	must(t, err)
-	if len(p2.Actions) != 3 {
+	if len(p2.Actions) != 4 {
 		t.Errorf("gestes de db1 : %d", len(p2.Actions))
 	}
 

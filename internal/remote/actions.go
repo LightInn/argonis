@@ -76,18 +76,21 @@ type Action struct {
 	Fixes     int            `json:"fixes"`
 	// Relevant : parmi les failles corrigées, celles qui concernent l'utilisateur (pertinentes).
 	// Zéro : geste d'entretien, il ne corrige que du bruit (ajouté en v0.11).
-	Relevant  int          `json:"relevant"`
-	Before    int          `json:"before"`
-	After     int          `json:"after"`
-	UpTo      bool         `json:"up_to"`
-	Exploited int          `json:"exploited"`
-	Urgent    bool         `json:"urgent"`
-	Priority  int          `json:"priority"`
-	Level     string       `json:"priority_level"`
-	Steps     []string     `json:"steps"`
-	Command   string       `json:"command"`
-	Links     []ActionLink `json:"links"`
-	Declared  []ActionDecl `json:"declared"`
+	Relevant  int      `json:"relevant"`
+	Before    int      `json:"before"`
+	After     int      `json:"after"`
+	UpTo      bool     `json:"up_to"`
+	Exploited int      `json:"exploited"`
+	Urgent    bool     `json:"urgent"`
+	Priority  int      `json:"priority"`
+	Level     string   `json:"priority_level"`
+	Steps     []string `json:"steps"`
+	Command   string   `json:"command"`
+	// Verify : la commande qui vérifie après coup que le geste a pris (champ ajouté, absent
+	// sinon) : adresse d'écoute d'une base fermée, version après une migration.
+	Verify   string       `json:"verify,omitempty"`
+	Links    []ActionLink `json:"links"`
+	Declared []ActionDecl `json:"declared"`
 	// DeclAmbiguous : plusieurs déclarations possibles, rien ne permet de choisir (ajouté en v0.7).
 	DeclAmbiguous bool `json:"declared_ambiguous,omitempty"`
 	// VersionCheck : pour une image ou un chart, ce qu'Argonis sait de la dernière version
@@ -186,7 +189,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			ID: a.ID, Kind: a.Kind, Title: a.Title, Project: a.Project, Ecosystem: a.Ecosystem, Package: a.Package,
 			From: a.From, To: a.To, Via: nonNil(a.Via), Vulns: nonNil(a.Vulns), Fixes: a.Fixes, Before: a.Before, After: a.After,
 			UpTo: a.UpTo, Relevant: a.Relevant, Exploited: a.Exploited, Urgent: a.Urgent, Priority: a.Priority, Level: store.PriorityLevel(a.Priority),
-			Steps: nonNil(a.Steps), Command: a.Command, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
+			Steps: nonNil(a.Steps), Command: a.Command, Verify: a.Verify, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
 			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge(),
 			Floating: a.Floating, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild, Notes: a.Notes,
 		}

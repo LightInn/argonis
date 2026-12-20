@@ -234,6 +234,7 @@ type meta struct {
 	Labels      map[string]string `json:"labels"`
 	Annotations map[string]string `json:"annotations"`
 	Owners      []owner           `json:"ownerReferences"`
+	Created     string            `json:"creationTimestamp"` // RFC 3339 : se trie comme du texte
 }
 
 type owner struct {
@@ -370,11 +371,28 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 		pulls:   map[string]pull{},
 		seen:    map[string]int{},
 	}
+	var done []*pod // pods de CronJob terminés : la tâche entre deux exécutions
 	for i := range pods {
 		p := &pods[i]
-		if c.ignored(p.Metadata.Namespace) || p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
+		if c.ignored(p.Metadata.Namespace) {
 			continue
 		}
+		if p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
+			// Un Job fini ne tourne plus : rien à corriger. Un CronJob, lui, repartira avec la
+			// même image : sans ses pods terminés, sa cible n'existerait que pendant ses
+			// exécutions et apparaîtrait puis disparaîtrait d'un tour à l'autre.
+			if workloadKind(p.Metadata) == "CronJob" {
+				done = append(done, p)
+			}
+			continue
+		}
+		sc.pod(ctx, p)
+	}
+	// Le plus récent d'abord (son image est celle de la prochaine exécution) ; un pod en cours
+	// a déjà pris la place.
+	sort.SliceStable(done, func(i, j int) bool { return done[i].Metadata.Created > done[j].Metadata.Created })
+	for _, p := range done {
+		sc.finished = true
 		sc.pod(ctx, p)
 	}
 	sort.Slice(sc.out, func(i, j int) bool { return sc.out[i].Name < sc.out[j].Name })
@@ -404,6 +422,10 @@ func (c *Client) pods(ctx context.Context) ([]pod, error) {
 	}
 }
 
+// StateScheduled : état d'un CronJob entre deux exécutions (son dernier pod est terminé). Il
+// n'est pas arrêté : ses failles comptent (voir relevance.Stopped).
+const StateScheduled = "scheduled"
+
 // podScan accumule les conteneurs des pods et les images à télécharger.
 type podScan struct {
 	c       *Client
@@ -413,6 +435,9 @@ type podScan struct {
 	pulls   map[string]pull
 	seen    map[string]int // nom → position dans out
 	out     []docker.Container
+	// finished : les pods suivants sont ceux, terminés, d'un CronJob ; sa cible est
+	// « scheduled » (en attente de sa prochaine exécution), pas arrêtée.
+	finished bool
 }
 
 // pod ajoute les conteneurs d'un pod ; les répliques d'une même charge de travail n'en
@@ -440,15 +465,21 @@ func (sc *podScan) pod(ctx context.Context, p *pod) {
 		}
 		if i, ok := sc.seen[nm]; ok {
 			// Réplique : même cible, mais son conteneur est aussi à ce moteur (voir RuntimeIDs).
-			sc.out[i].RuntimeIDs = appendID(sc.out[i].RuntimeIDs, st.containerID)
+			if !sc.finished {
+				sc.out[i].RuntimeIDs = appendID(sc.out[i].RuntimeIDs, st.containerID)
+			}
 			continue
+		}
+		state, ids := st.state, appendID(nil, st.containerID)
+		if sc.finished {
+			state, ids = StateScheduled, nil // plus de processus : rien à rapprocher au moteur
 		}
 		sc.seen[nm] = len(sc.out)
 		sc.pulls[digest] = pull{ref: pullRef(st.id, ct.Image), local: localRef(st.id), tagRef: tagRefOf(ct.Image), namespace: ns, secrets: secrets}
 		sc.out = append(sc.out, docker.Container{
-			Name: nm, Image: ct.Image, ImageID: digest, Digest: registryDigest(st.id), State: st.state, Own: own,
+			Name: nm, Image: ct.Image, ImageID: digest, Digest: registryDigest(st.id), State: state, Own: own,
 			PublicPorts: exposure(sc.svcs, ns, p.Metadata.Labels),
-			Labels:      sc.labels(p, kind+"/"+wl, ct.Name), Pod: true, RuntimeIDs: appendID(nil, st.containerID),
+			Labels:      sc.labels(p, kind+"/"+wl, ct.Name), Pod: true, RuntimeIDs: ids,
 		})
 	}
 }

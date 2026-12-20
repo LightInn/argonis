@@ -90,6 +90,9 @@ type ActionTarget struct {
 	Name    string `json:"name"`
 	Node    string `json:"node"`
 	Cluster string `json:"cluster,omitempty"` // v0.12 : cluster Kubernetes d'un pod
+	// Nodes : nœuds où tourne la même charge de travail Kubernetes, quand plusieurs en
+	// rapportent chacun ses réplicas (absent : un seul nœud).
+	Nodes []string `json:"nodes,omitempty"`
 }
 
 // ActionLink mène là où le geste se fait.
@@ -145,7 +148,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			Floating: a.Floating, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild, Notes: a.Notes,
 		}
 		for _, t := range a.Targets {
-			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node, Cluster: t.Cluster})
+			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node, Cluster: t.Cluster, Nodes: t.Nodes})
 		}
 		for _, l := range a.Links {
 			x.Links = append(x.Links, ActionLink{Label: l.Label, URL: l.URL})

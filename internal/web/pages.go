@@ -186,7 +186,7 @@ func (d *overviewData) sortActions() {
 // overviewScenes prépare les deux dessins de la vue d'ensemble : la carte des cibles et la
 // courbe des failles à traiter.
 func (s *Server) overviewScenes(r *http.Request, d *overviewData) error {
-	d.Map = mapScene(d.Overview.Targets, d.Plan.Actions)
+	d.Map = mapScene(store.MergeReplicas(d.Overview.Targets), d.Plan.Actions) // une case par charge de travail
 	var err error
 	if d.History, err = s.Store.HistoryStats(r.Context(), historyDays, time.Local); err != nil {
 		return err
@@ -231,6 +231,7 @@ type projetsData struct {
 	Needy    int           // groupes où il y a un geste à faire
 	Urgent   int           // dont avec un geste urgent
 	Nodes    int           // machines
+	Targets  int           // cibles affichées (les réplicas d'une charge de travail comptent pour une)
 	Now      time.Time
 }
 
@@ -259,9 +260,11 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := projetsData{scope: scopeOf(r), Tab: pageProjets, Version: s.Version, Overview: ov, Groups: projectGroups(groupTargets(ov.Targets), plan.Actions), Now: time.Now()}
+	// Les réplicas d'une charge de travail lus sur plusieurs nœuds forment une seule ligne.
+	rows := store.MergeReplicas(ov.Targets)
+	d := projetsData{scope: scopeOf(r), Tab: pageProjets, Version: s.Version, Overview: ov, Groups: projectGroups(groupTargets(rows), plan.Actions), Targets: len(rows), Now: time.Now()}
 	if d.Folder == "" {
-		d.Folders = folderGroups(ov.Targets, plan.Actions)
+		d.Folders = folderGroups(rows, plan.Actions)
 	}
 	folders, err := s.Store.Folders(r.Context())
 	if err != nil {

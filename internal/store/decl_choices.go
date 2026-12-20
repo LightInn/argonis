@@ -65,7 +65,7 @@ func (acc *declAcc) add(a Action) {
 		}
 	}
 	for _, t := range a.Targets {
-		if !slices.Contains(acc.targets, t) {
+		if !slices.ContainsFunc(acc.targets, func(u ActionTarget) bool { return u.ID == t.ID }) {
 			acc.targets = append(acc.targets, t)
 		}
 	}

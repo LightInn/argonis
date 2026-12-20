@@ -138,7 +138,15 @@ type ActionPR struct {
 type ActionTarget struct {
 	ID, Name, Node string
 	Cluster        string // cluster Kubernetes d'un pod ("" sinon)
+	// Nodes : les nœuds où tourne cette charge de travail Kubernetes quand plusieurs nœuds en
+	// rapportent chacun ses réplicas (voir WorkloadKey) ; ID et Node sont alors ceux de la
+	// plus petite. nil : un seul nœud.
+	Nodes []string
+	ids   []string // les cibles rassemblées (filtre par cible)
 }
+
+// has dit si la cible id est celle-ci ou l'un des réplicas rassemblés avec elle.
+func (t ActionTarget) has(id string) bool { return t.ID == id || slices.Contains(t.ids, id) }
 
 // ActionLink mène là où le geste se fait (Coolify, dépôt).
 type ActionLink struct{ Label, URL string }
@@ -190,7 +198,7 @@ func (s *Store) Actions(ctx context.Context, projectFilter, targetFilter string)
 		if projectFilter != "" && a.Project != projectFilter {
 			continue
 		}
-		if targetFilter != "" && !slices.ContainsFunc(a.Targets, func(t ActionTarget) bool { return t.ID == targetFilter }) {
+		if targetFilter != "" && !slices.ContainsFunc(a.Targets, func(t ActionTarget) bool { return t.has(targetFilter) }) {
 			continue
 		}
 		out.Actions = append(out.Actions, a)
@@ -359,6 +367,7 @@ type actAcc struct {
 	a        Action
 	vulns    map[string]bool // faille corrigée → pertinente sur au moins une cible
 	targets  map[string]bool
+	replicas map[string]int // charge de travail Kubernetes → sa cible dans a.Targets
 	via      map[string]int
 	fixes    []string // versions corrigées vues (dépendance directe)
 	ecos     map[string]bool
@@ -550,13 +559,19 @@ func boolCmp(a, b bool) int {
 
 // scopeOf : les cibles d'une même image construite par vous (répliques) partagent leurs actions.
 func scopeOf(f *Finding) string {
+	// Un pod se corrige pour tout son cluster : chaque nœud qui en porte un réplica tire la
+	// même image, un seul geste la reconstruit.
+	where := f.Node
+	if c := ClusterOf(f.Deploy); c != "" {
+		where = "k8s:" + c
+	}
 	// Deux applications construites depuis le même dépôt (ex. production et préproduction
 	// d'une même image) se corrigent par le même geste.
 	if r := gitRepo(f); f.Kind == KindContainer && r != "" {
-		return f.Node + "|git:" + strings.ToLower(r)
+		return where + "|git:" + strings.ToLower(r)
 	}
 	if f.Kind == KindContainer && f.Image != "" {
-		return f.Node + "|" + NormImage(f.Image)
+		return where + "|" + NormImage(f.Image)
 	}
 	return f.TargetID
 }
@@ -633,7 +648,7 @@ func newAction(key string, f *Finding, bumps *bumpIndex) *actAcc {
 	kind, _, _ := strings.Cut(key, "|")
 	x := &actAcc{
 		a:     Action{ID: key, Kind: kind, Project: projectOf(f), Ecosystem: f.Ecosystem},
-		vulns: map[string]bool{}, targets: map[string]bool{}, via: map[string]int{}, ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{},
+		vulns: map[string]bool{}, targets: map[string]bool{}, replicas: map[string]int{}, via: map[string]int{}, ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{},
 	}
 	a := &x.a
 	img, _ := imageName(f.Image)
@@ -835,12 +850,40 @@ func (a *Action) mergeFloating(f *Finding, bumps *bumpIndex) {
 }
 
 // addTarget ajoute la cible du constat, une fois, avec ses liens (Coolify, dépôt).
+// addReplica range f sous la cible de sa charge de travail Kubernetes si un autre nœud l'a
+// déjà apportée, et dit s'il l'a fait. La plus petite cible la représente, comme à l'écran.
+func (x *actAcc) addReplica(f *Finding) bool {
+	k := WorkloadKey(f.Deploy, f.Image, f.ImageDigest)
+	if k == "" {
+		return false
+	}
+	i, ok := x.replicas[k]
+	if !ok {
+		x.replicas[k] = len(x.a.Targets) // la cible que addTarget ajoute juste après
+		return false
+	}
+	t := &x.a.Targets[i]
+	if len(t.ids) == 0 {
+		t.ids, t.Nodes = []string{t.ID}, []string{t.Node}
+	}
+	t.ids, t.Nodes = append(t.ids, f.TargetID), append(t.Nodes, f.Node)
+	slices.Sort(t.Nodes)
+	t.Nodes = slices.Compact(t.Nodes)
+	if f.TargetID < t.ID {
+		t.ID, t.Node = f.TargetID, f.Node
+	}
+	return true
+}
+
 func (x *actAcc) addTarget(f *Finding, links map[string]targetLinks) {
 	a := &x.a
 	if x.targets[f.TargetID] {
 		return
 	}
 	x.targets[f.TargetID] = true
+	if x.addReplica(f) {
+		return // même charge de travail qu'une cible déjà là, sur un autre nœud
+	}
 	a.Targets = append(a.Targets, ActionTarget{ID: f.TargetID, Name: displayTarget(f), Node: f.Node, Cluster: ClusterOf(f.Deploy)})
 	if f.BuiltFrom != "" && f.CoolifyGit == "" {
 		x.users = append(x.users, displayTarget(f))

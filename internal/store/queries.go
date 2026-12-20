@@ -54,6 +54,9 @@ type TargetSummary struct {
 	// OwnFolder et OwnLabels : le dossier et les étiquettes choisis à la main (SetPlacement).
 	OwnFolder string
 	OwnLabels string
+	// Nodes : les nœuds où tourne la même charge de travail Kubernetes (voir MergeReplicas),
+	// nil si un seul.
+	Nodes []string
 }
 
 // Overview regroupe les chiffres de la page d'accueil.
@@ -85,8 +88,10 @@ func (s *Store) TargetSummary(ctx context.Context, id string) (TargetSummary, er
 	if err != nil {
 		return TargetSummary{}, err
 	}
-	for _, t := range sn.overviewOf().Targets {
+	all := sn.overviewOf().Targets
+	for _, t := range all {
 		if t.ID == id {
+			t.Nodes = replicaNodes(t, all)
 			return t, nil
 		}
 	}

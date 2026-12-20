@@ -25,6 +25,7 @@ import (
 	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/relevance"
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -886,7 +887,15 @@ var funcs = template.FuncMap{
 		}
 		return what + " en échec : " + t.Message
 	},
-	"hasPrefix":   strings.HasPrefix,
+	"hasPrefix": strings.HasPrefix,
+	// pod : le déploiement d'un pod Kubernetes (cluster, espace de noms, charge de travail),
+	// nil pour toute autre cible ; à lire avec {{with pod .Deploy}}.
+	"pod": func(d *report.Deploy) *report.Deploy {
+		if d == nil || d.Runtime != report.RuntimeKube {
+			return nil
+		}
+		return d
+	},
 	"join":        strings.Join,
 	"pathEsc":     url.PathEscape,
 	"fleetWideOf": fleetWideOf,

@@ -3,7 +3,7 @@
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Projets</span></p>
   <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "groupe demande" "groupes demandent"}} un geste urgent{{else if .Needy}}{{.Needy}} {{plural .Needy "groupe a" "groupes ont"}} un geste à faire{{else if .Groups}}Rien à faire nulle part{{else}}Aucune cible pour l'instant{{end}}</h1>
-  {{if .Overview.Targets}}<p class="hero-sub">{{with .Folders}}{{len .}} {{plural (len .) "dossier" "dossiers"}}, {{end}}{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}}, {{len .Overview.Targets}} {{plural (len .Overview.Targets) "cible" "cibles"}} sur {{.Nodes}} {{plural .Nodes "machine" "machines"}}.</p>{{end}}
+  {{if .Overview.Targets}}<p class="hero-sub">{{with .Folders}}{{len .}} {{plural (len .) "dossier" "dossiers"}}, {{end}}{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}}, {{.Targets}} {{plural .Targets "cible" "cibles"}} sur {{.Nodes}} {{plural .Nodes "machine" "machines"}}.</p>{{end}}
 </header>
 
 {{if .Names}}<datalist id="dossiers">{{range .Names}}<option value="{{.}}">{{end}}</datalist>{{end}}
@@ -39,7 +39,7 @@
   <ul class="pg-targets">
   {{$by := .ByID}}{{range .Targets}}{{$n := index $by .ID}}<li>
     <span class="pt-name"><a href="/targets/{{pathEsc .ID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</a>
-      <span class="muted small">{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{end}}{{if ne .Node .Name}} · {{.Node}}{{end}}</span>
+      <span class="muted small">{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{end}}{{with pod .Deploy}} · <span title="cluster / espace de noms">{{if .Cluster}}{{.Cluster}} / {{end}}{{.Namespace}}</span>{{end}}{{if .Nodes}} · <span title="{{join .Nodes ", "}}">sur {{len .Nodes}} nœuds</span>{{else if ne .Node .Name}} · {{.Node}}{{end}}</span>
       {{if .PublicPorts}}<span class="exposed small" title="Ports publiés : {{join .PublicPorts ", "}}">exposée</span>{{end}}
       {{if eq .Origin "used"}}<span class="muted small" title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">telle quelle</span>{{end}}
       {{if .SourceError}}<span class="err-text small" title="{{.SourceError}}">inventaire en échec</span>{{end}}

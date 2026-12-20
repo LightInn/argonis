@@ -46,13 +46,58 @@ func rec(t *testing.T, st *store.Store, node string, obs ...store.IntrusionObs) 
 
 func TestIntrusionsPageShowsPendingBaseline(t *testing.T) {
 	st, h := intrusionServer(t)
-	rec(t, st, "infra.vm1", stateObs("tcp:0.0.0.0:22", "k1"), stateObs("tcp:0.0.0.0:6443", "k2"))
+	expected := store.IntrusionObs{
+		Check: "ports", Key: "udp:0.0.0.0:68", Kind: "state", Severity: "moyenne", Title: "Port dhcp", Fingerprint: "k3",
+		Expected: true, Reason: "livré par le paquet isc-dhcp-client, non modifié",
+	}
+	review := stateObs("tcp:0.0.0.0:22", "k1")
+	review.Reason = "ouvert à tout le réseau, d'ordinaire SSH"
+	rec(t, st, "infra.vm1", review, stateObs("tcp:0.0.0.0:6443", "k2"), expected)
 	seedRun(t, st, "infra.vm1", store.IntrusionRun{OK: true, Files: 17, Bytes: 4096, CPUms: 12})
 	code, body, _ := get(t, h, "GET", "/intrusions", nil)
-	for _, want := range []string{"infra.vm1", "Référence à valider", "tcp:0.0.0.0:22", "tcp:0.0.0.0:6443", "Valider cette référence", "17 fichiers", "12 ms"} {
+	for _, want := range []string{
+		"infra.vm1", "Référence à valider sur 1 machine", "À regarder avant de valider", "Port tcp:0.0.0.0:22",
+		"d&#39;ordinaire SSH", "Port tcp:0.0.0.0:6443", "1 élément d&#39;origine", "isc-dhcp-client", "Valider les 3 éléments", "17 fichiers", "12 ms",
+	} {
 		if code != 200 || !strings.Contains(body, want) {
 			t.Errorf("page sans %q (code %d)", want, code)
 		}
+	}
+	// ce qui mérite un regard vient avant ce qui est d'origine, replié
+	if i, j := strings.Index(body, "Port tcp:0.0.0.0:6443"), strings.Index(body, "Port dhcp"); i < 0 || j < i || !strings.Contains(body[i:j], "<details") {
+		t.Error("les éléments d'origine doivent être repliés après ceux à regarder")
+	}
+}
+
+// Les titres : une seule information principale, la plus importante.
+func TestIntrusionsHeadline(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	rec(t, st, "infra.vm1", stateObs("a", "1"))
+	pend, _ := st.PendingBaseline(ctx, "infra.vm1")
+	_ = st.ValidateIntrusionBaseline(ctx, "infra.vm1", store.PendingDigest(pend), tI)
+	recent := store.IntrusionRun{
+		Node: "infra.vm1", StartedAt: time.Now().Add(-time.Hour), FinishedAt: time.Now().Add(-time.Hour), OK: true,
+		Unavailable: map[string]string{"connexions-ssh": "ni /var/log/auth.log, ni journal de systemd lisible d'ici"},
+	}
+	if err := st.SaveIntrusionRun(ctx, recent); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	for _, want := range []string{"Rien d'anormal sur 1 machine", "connexions SSH ne sont pas lisibles", "indisponible ici"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("machine saine, SSH indisponible : page sans %q", want)
+		}
+	}
+	if strings.Contains(body, "non vérifiée") {
+		t.Error("un contrôle indisponible ici ne rend pas la machine non vérifiée")
+	}
+	if _, err := st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"ports": false}, []store.IntrusionObs{stateObs("a", "1"), stateObs("b", "2")}, tI.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ = get(t, h, "GET", "/intrusions", nil)
+	if !strings.Contains(body, "<em>1</em> signal à regarder") {
+		t.Errorf("un signal ouvert doit faire le titre : %s", body)
 	}
 }
 
@@ -64,12 +109,15 @@ func TestIntrusionsPageShowsUnreadable(t *testing.T) {
 	})
 	seedRun(t, st, "infra.vm2", store.IntrusionRun{OK: false, Message: "aucun contrôle n'a pu s'exécuter : machine injoignable ?"})
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	for _, want := range []string{"journal d&#39;authentification absent", "contrôle impossible", "incomplet", "cron", "machine injoignable"} {
+	for _, want := range []string{
+		"journal d&#39;authentification absent", "Contrôle des connexions SSH impossible", "incomplet", "cron", "machine injoignable",
+		"<em>2</em> machines non vérifiées",
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)
 		}
 	}
-	if strings.Contains(body, "Rien à signaler") {
+	if strings.Contains(body, "Rien d'anormal") {
 		t.Error("une machine jamais lue ne doit pas être déclarée propre")
 	}
 }
@@ -197,7 +245,7 @@ func TestIntrusionsOldRunIsNotClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	if strings.Contains(body, "Rien à signaler") || !strings.Contains(body, "Dernier passage trop ancien") {
+	if strings.Contains(body, "Rien d'anormal") || !strings.Contains(body, "trop ancien") || !strings.Contains(body, "non vérifiée") {
 		t.Fatalf("un passage vieux de 4 jours ne doit pas passer pour propre : %s", body)
 	}
 }

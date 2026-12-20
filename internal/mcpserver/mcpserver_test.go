@@ -208,3 +208,39 @@ func TestMCPIntrusionReadOnlyAndOutput(t *testing.T) {
 		t.Fatalf("filtre par machine : %+v", out)
 	}
 }
+
+// Par défaut, une référence en attente se résume à ce qui mérite un regard ; expected=true
+// détaille aussi les éléments d'origine.
+func TestMCPIntrusionPendingReviewFirst(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "a.db")
+	w, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
+	if _, err := w.RecordIntrusion(ctx, "vps1", map[string]bool{"comptes": true}, []store.IntrusionObs{
+		{Check: "comptes", Key: "user:alice", Kind: "state", Severity: "haute", Title: "Compte alice", Fingerprint: "1", Reason: "compte de connexion"},
+		{Check: "comptes", Key: "user:daemon", Kind: "state", Severity: "haute", Title: "Compte daemon", Fingerprint: "2", Expected: true, Reason: "compte système"},
+		{Check: "comptes", Key: "user:sshd", Kind: "state", Severity: "haute", Title: "Compte sshd", Fingerprint: "3", Expected: true, Reason: "compte système"},
+	}, at); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	st, err := store.OpenReadOnly(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	cs := connect(t, st)
+	var out remote.IntrusionReport
+	call(t, cs, "argonis_intrusion", nil, &out)
+	n := out.Nodes[0]
+	if len(n.PendingEntries) != 1 || n.PendingEntries[0].Key != "user:alice" || n.PendingReview != 1 || n.PendingExpected != 2 || n.PendingDigest != "" {
+		t.Fatalf("résumé = %+v", n)
+	}
+	call(t, cs, "argonis_intrusion", map[string]any{"expected": true}, &out)
+	if n := out.Nodes[0]; len(n.PendingEntries) != 3 || n.PendingDigest == "" || !n.PendingEntries[2].Expected {
+		t.Fatalf("détail = %+v", n)
+	}
+}

@@ -48,16 +48,17 @@ func listDir(ctx context.Context, e *Env, dir string) ([]string, error) {
 // stateFile observe un fichier par son empreinte (passage incrémental). Aucune
 // observation : fichier absent.
 func stateFile(ctx context.Context, e *Env, check, prefix, title, path string, sev Severity) ([]Observation, error) {
-	fp, info, err := e.Fingerprint(ctx, path)
+	fp, info, data, err := e.fingerprint(ctx, path)
 	if skippable(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s : %w", path, err)
 	}
+	expected, reason := e.origin(ctx, path, data)
 	return []Observation{{
 		Check: check, Key: prefix + path, Kind: KindState, Severity: sev, Title: title + path,
-		Fingerprint: fp, Path: path, Size: info.Size, ModTime: info.ModTime,
+		Fingerprint: fp, Path: path, Size: info.Size, ModTime: info.ModTime, Expected: expected, Reason: reason,
 	}}, nil
 }
 

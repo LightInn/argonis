@@ -2,6 +2,7 @@ package intrusion
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -12,6 +13,7 @@ type Result struct {
 	Ran          []string          // contrôles terminés
 	Removal      map[string]bool   // pour chacun : la disparition d'une clé compte-t-elle ?
 	Unreadable   map[string]string // contrôles impossibles et leur motif
+	Unavailable  map[string]string // contrôles indisponibles sur cette machine et leur motif
 	Skipped      []string          // contrôles non lancés (budget épuisé ou arrêt)
 	Incomplete   bool
 	Files, Bytes int64
@@ -24,7 +26,7 @@ type Result struct {
 func Run(ctx context.Context, checks []Check, e *Env, budget time.Duration) Result {
 	clock := e.Clock()
 	start := clock.Now()
-	res := Result{Removal: map[string]bool{}, Unreadable: map[string]string{}}
+	res := Result{Removal: map[string]bool{}, Unreadable: map[string]string{}, Unavailable: map[string]string{}}
 	for _, c := range checks {
 		if ctx.Err() != nil || (budget > 0 && clock.Now().Sub(start) >= budget) {
 			res.Skipped = append(res.Skipped, c.ID)
@@ -36,6 +38,8 @@ func Run(ctx context.Context, checks []Check, e *Env, budget time.Duration) Resu
 		case err != nil && ctx.Err() != nil:
 			res.Skipped = append(res.Skipped, c.ID)
 			res.Incomplete = true
+		case errors.Is(err, ErrUnavailable):
+			res.Unavailable[c.ID] = err.Error()
 		case err != nil:
 			res.Unreadable[c.ID] = err.Error()
 		default:

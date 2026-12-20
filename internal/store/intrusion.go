@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 )
@@ -37,6 +38,8 @@ CREATE TABLE IF NOT EXISTS intrusion_baselines (
 	mtime TEXT NOT NULL DEFAULT '',
 	first_seen TEXT NOT NULL,
 	validated_at TEXT NOT NULL DEFAULT '',
+	expected INTEGER NOT NULL DEFAULT 0,
+	reason TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (node, check_id, key)
 );
 CREATE TABLE IF NOT EXISTS intrusion_signals (
@@ -64,6 +67,7 @@ CREATE TABLE IF NOT EXISTS intrusion_runs (
 	ok INTEGER NOT NULL,
 	incomplete INTEGER NOT NULL DEFAULT 0,
 	unreadable TEXT NOT NULL DEFAULT '{}',
+	unavailable TEXT NOT NULL DEFAULT '{}',
 	skipped TEXT NOT NULL DEFAULT '[]',
 	files INTEGER NOT NULL DEFAULT 0,
 	bytes INTEGER NOT NULL DEFAULT 0,
@@ -77,6 +81,10 @@ type IntrusionObs struct {
 	Check, Key, Kind, Severity, Title, Detail, Fingerprint, Path string
 	Size                                                         int64
 	ModTime                                                      time.Time
+	// Expected : élément démontrablement d'origine ; Reason dit pourquoi, ou ce qui mérite un
+	// regard. Gardés dans la référence en attente pour aider à la relire.
+	Expected bool
+	Reason   string
 }
 
 // IntrusionSignal est un écart à la référence ou une règle absolue enfreinte.
@@ -95,6 +103,7 @@ type IntrusionRun struct {
 	StartedAt, FinishedAt time.Time
 	OK, Incomplete        bool
 	Unreadable            map[string]string
+	Unavailable           map[string]string // contrôles indisponibles sur cette machine : n'empêchent pas de la dire saine
 	Skipped               []string
 	Files, Bytes, CPUms   int64
 	Message               string
@@ -109,10 +118,13 @@ type IntrusionNode struct {
 	Pending   int  // éléments en attente de validation
 }
 
-// BaselineEntry est un élément de la référence.
+// BaselineEntry est un élément de la référence. Expected : démontrablement d'origine (fichier
+// d'un paquet non modifié, compte système sans shell ni mot de passe) ; Reason dit pourquoi, ou
+// ce qui mérite un regard. Ni l'un ni l'autre n'entre dans PendingDigest.
 type BaselineEntry struct {
 	Check, Key, Title, Fingerprint, Path string
-	Validated                            bool
+	Validated, Expected                  bool
+	Reason                               string
 }
 
 // FileStamp : ce qu'on retient d'un fichier suivi pour ne pas le relire s'il n'a pas bougé.
@@ -327,9 +339,10 @@ func mtimeOf(o IntrusionObs) string {
 // seed construit la référence en attente : elle suit ce que la machine contient, sans signal.
 func (st *stateCheck) seed(ctx context.Context) error {
 	for k, o := range st.obs {
-		_, err := st.tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,size,mtime,first_seen) VALUES(?,?,?,?,?,?,?,?,?)
-			ON CONFLICT(node,check_id,key) DO UPDATE SET fingerprint=excluded.fingerprint,title=excluded.title,path=excluded.path,size=excluded.size,mtime=excluded.mtime`,
-			st.node, st.check, k, o.Fingerprint, o.Title, o.Path, o.Size, mtimeOf(o), st.now)
+		_, err := st.tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,size,mtime,first_seen,expected,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(node,check_id,key) DO UPDATE SET fingerprint=excluded.fingerprint,title=excluded.title,path=excluded.path,size=excluded.size,mtime=excluded.mtime,
+			expected=excluded.expected,reason=excluded.reason`,
+			st.node, st.check, k, o.Fingerprint, o.Title, o.Path, o.Size, mtimeOf(o), st.now, b2i(o.Expected), o.Reason)
 		if err != nil {
 			return err
 		}
@@ -391,11 +404,12 @@ func (st *stateCheck) removed(ctx context.Context) error {
 // SaveIntrusionRun garde le dernier passage de la machine.
 func (s *Store) SaveIntrusionRun(ctx context.Context, r IntrusionRun) error {
 	un, _ := json.Marshal(nonNilMap(r.Unreadable))
+	ua, _ := json.Marshal(nonNilMap(r.Unavailable))
 	sk, _ := json.Marshal(nonNilSlice(r.Skipped))
-	_, err := s.db.ExecContext(ctx, `INSERT INTO intrusion_runs(node,started_at,finished_at,ok,incomplete,unreadable,skipped,files,bytes,cpu_ms,message) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO intrusion_runs(node,started_at,finished_at,ok,incomplete,unreadable,unavailable,skipped,files,bytes,cpu_ms,message) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(node) DO UPDATE SET started_at=excluded.started_at,finished_at=excluded.finished_at,ok=excluded.ok,incomplete=excluded.incomplete,
-		unreadable=excluded.unreadable,skipped=excluded.skipped,files=excluded.files,bytes=excluded.bytes,cpu_ms=excluded.cpu_ms,message=excluded.message`,
-		r.Node, ts(r.StartedAt), ts(r.FinishedAt), b2i(r.OK), b2i(r.Incomplete), string(un), string(sk), r.Files, r.Bytes, r.CPUms, r.Message)
+		unreadable=excluded.unreadable,unavailable=excluded.unavailable,skipped=excluded.skipped,files=excluded.files,bytes=excluded.bytes,cpu_ms=excluded.cpu_ms,message=excluded.message`,
+		r.Node, ts(r.StartedAt), ts(r.FinishedAt), b2i(r.OK), b2i(r.Incomplete), string(un), string(ua), string(sk), r.Files, r.Bytes, r.CPUms, r.Message)
 	return err
 }
 
@@ -446,13 +460,14 @@ func (s *Store) IntrusionNodes(ctx context.Context) ([]IntrusionNode, error) {
 		node.Baseline = checks > 0
 		node.Validated = checks > 0 && pendingChecks == 0 && node.Pending == 0
 		var r IntrusionRun
-		var st, fin, un, sk string
+		var st, fin, un, ua, sk string
 		var ok, inc int
-		err := s.db.QueryRowContext(ctx, `SELECT started_at,finished_at,ok,incomplete,unreadable,skipped,files,bytes,cpu_ms,message FROM intrusion_runs WHERE node=?`, n).
-			Scan(&st, &fin, &ok, &inc, &un, &sk, &r.Files, &r.Bytes, &r.CPUms, &r.Message)
+		err := s.db.QueryRowContext(ctx, `SELECT started_at,finished_at,ok,incomplete,unreadable,unavailable,skipped,files,bytes,cpu_ms,message FROM intrusion_runs WHERE node=?`, n).
+			Scan(&st, &fin, &ok, &inc, &un, &ua, &sk, &r.Files, &r.Bytes, &r.CPUms, &r.Message)
 		if err == nil {
 			r.Node, r.StartedAt, r.FinishedAt, r.OK, r.Incomplete = n, parseTS(st), parseTS(fin), ok == 1, inc == 1
 			_ = json.Unmarshal([]byte(un), &r.Unreadable)
+			_ = json.Unmarshal([]byte(ua), &r.Unavailable)
 			_ = json.Unmarshal([]byte(sk), &r.Skipped)
 			node.LastRun = &r
 		} else if err != sql.ErrNoRows {
@@ -495,7 +510,7 @@ func (s *Store) IntrusionSignals(ctx context.Context, node string, includeClosed
 
 // PendingBaseline liste ce qui attend la validation de l'utilisateur.
 func (s *Store) PendingBaseline(ctx context.Context, node string) ([]BaselineEntry, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT check_id,key,title,fingerprint,path FROM intrusion_baselines WHERE node=? AND validated_at='' ORDER BY check_id,key`, node)
+	rs, err := s.db.QueryContext(ctx, `SELECT check_id,key,title,fingerprint,path,expected,reason FROM intrusion_baselines WHERE node=? AND validated_at='' ORDER BY check_id,key`, node)
 	if err != nil {
 		return nil, err
 	}
@@ -503,7 +518,7 @@ func (s *Store) PendingBaseline(ctx context.Context, node string) ([]BaselineEnt
 	var out []BaselineEntry
 	for rs.Next() {
 		var e BaselineEntry
-		if err := rs.Scan(&e.Check, &e.Key, &e.Title, &e.Fingerprint, &e.Path); err != nil {
+		if err := rs.Scan(&e.Check, &e.Key, &e.Title, &e.Fingerprint, &e.Path, &e.Expected, &e.Reason); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -511,12 +526,40 @@ func (s *Store) PendingBaseline(ctx context.Context, node string) ([]BaselineEnt
 	return out, rs.Err()
 }
 
+// SplitPending sépare une liste en attente : d'abord ce qui mérite un regard, puis ce qui est
+// démontrablement d'origine. L'ordre de chaque part est conservé.
+func SplitPending(entries []BaselineEntry) (review, expected []BaselineEntry) {
+	for _, e := range entries {
+		if e.Expected {
+			expected = append(expected, e)
+		} else {
+			review = append(review, e)
+		}
+	}
+	return review, expected
+}
+
+// IntrusionClassify dit si le prochain passage sur la machine doit classer ce qu'il voit
+// (attendu ou à regarder) : tant qu'elle n'a pas de référence, ou qu'une part attend d'être
+// validée. Un contrôle qui n'a jamais tourné (indisponible ici) n'y compte pas.
+func (s *Store) IntrusionClassify(ctx context.Context, node string) (bool, error) {
+	var checks, pending int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(validated_at=''),0) FROM intrusion_checks WHERE node=?`, node).Scan(&checks, &pending)
+	return checks == 0 || pending > 0, err
+}
+
 // ErrStale : la liste en attente n'est plus celle que l'utilisateur a vue.
 var ErrStale = errors.New("la référence a changé depuis son affichage : relisez-la")
 
 // PendingDigest résume une liste en attente. L'utilisateur valide ce qu'il a vu : le client
 // renvoie l'empreinte de la liste affichée, et la validation est refusée si elle a changé.
+// L'empreinte ne dépend ni de l'ordre d'affichage ni du classement (attendu ou à regarder) :
+// seulement des éléments eux-mêmes.
 func PendingDigest(entries []BaselineEntry) string {
+	entries = slices.Clone(entries)
+	slices.SortFunc(entries, func(a, b BaselineEntry) int {
+		return cmp.Or(cmp.Compare(a.Check, b.Check), cmp.Compare(a.Key, b.Key))
+	})
 	h := sha256.New()
 	for _, e := range entries {
 		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\n", e.Check, e.Key, e.Fingerprint, e.Path)

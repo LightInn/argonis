@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -288,5 +290,138 @@ func TestValidateRefusesAListThatChanged(t *testing.T) {
 	now, _ := s.PendingBaseline(ctx, "n1")
 	if err := s.ValidateIntrusionBaseline(ctx, "n1", PendingDigest(now), t0.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Le classement (attendu ou à regarder) est gardé avec la référence en attente, et la liste
+// se sépare en deux sans perdre d'élément.
+func TestPendingBaselineKeepsClassification(t *testing.T) {
+	s := openTest(t)
+	exp := stObs("c", "a", "fa")
+	exp.Expected, exp.Reason = true, "livré par le paquet sudo, non modifié"
+	rev := stObs("c", "b", "fb")
+	rev.Reason = "n'appartient à aucun paquet"
+	record(t, s, "n1", ranOK("c"), t0, exp, rev)
+	p, err := s.PendingBaseline(context.Background(), "n1")
+	if err != nil || len(p) != 2 {
+		t.Fatalf("%v %v", p, err)
+	}
+	review, expected := SplitPending(p)
+	if len(review) != 1 || review[0].Key != "b" || review[0].Reason != rev.Reason ||
+		len(expected) != 1 || expected[0].Key != "a" || !expected[0].Expected || expected[0].Reason != exp.Reason {
+		t.Fatalf("à regarder %+v, attendus %+v", review, expected)
+	}
+	// un passage suivant qui reclasse (base de paquets illisible ce jour-là) met la raison à jour
+	exp.Expected, exp.Reason = false, "origine inconnue"
+	record(t, s, "n1", ranOK("c"), t0.Add(time.Hour), exp, rev)
+	p, _ = s.PendingBaseline(context.Background(), "n1")
+	if _, e := SplitPending(p); len(e) != 0 {
+		t.Fatalf("le classement doit suivre le dernier passage : %+v", p)
+	}
+}
+
+// L'empreinte de la liste ne dépend ni de l'ordre d'affichage ni du classement : une page qui
+// montre d'abord les éléments à regarder valide la même liste, et un reclassement ne rend pas
+// la liste « périmée ».
+func TestPendingDigestStable(t *testing.T) {
+	a := BaselineEntry{Check: "comptes", Key: "user:root", Fingerprint: "0:0", Title: "Compte root"}
+	b := BaselineEntry{Check: "cron", Key: "cron:/etc/crontab", Fingerprint: "sha256:1", Path: "/etc/crontab", Expected: true, Reason: "paquet cron"}
+	c := BaselineEntry{Check: "ports", Key: "tcp:0.0.0.0:22", Fingerprint: "tcp:0.0.0.0:22"}
+	d := PendingDigest([]BaselineEntry{a, b, c})
+	if d2 := PendingDigest([]BaselineEntry{c, a, b}); d2 != d {
+		t.Fatal("l'ordre ne doit pas changer l'empreinte")
+	}
+	b2 := b
+	b2.Expected, b2.Reason, b2.Title = false, "", "autre libellé"
+	if PendingDigest([]BaselineEntry{a, b2, c}) != d {
+		t.Fatal("le classement et le libellé ne doivent pas changer l'empreinte")
+	}
+	c2 := c
+	c2.Fingerprint = "autre"
+	if PendingDigest([]BaselineEntry{a, b, c2}) == d || PendingDigest([]BaselineEntry{a, b}) == d {
+		t.Fatal("un élément changé ou retiré doit changer l'empreinte")
+	}
+	// valider avec l'empreinte d'une liste affichée dans un autre ordre
+	s := openTest(t)
+	exp := stObs("c", "a", "fa")
+	exp.Expected = true
+	record(t, s, "n1", ranOK("c"), t0, stObs("c", "b", "fb"), exp)
+	p, _ := s.PendingBaseline(context.Background(), "n1")
+	review, expected := SplitPending(p)
+	if err := s.ValidateIntrusionBaseline(context.Background(), "n1", PendingDigest(append(review, expected...)), t0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIntrusionClassifyUntilValidated(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	if on, err := s.IntrusionClassify(ctx, "n1"); err != nil || !on {
+		t.Fatalf("machine jamais vue : classer (%v, %v)", on, err)
+	}
+	record(t, s, "n1", ranOK("c"), t0, stObs("c", "a", "fa"))
+	if on, _ := s.IntrusionClassify(ctx, "n1"); !on {
+		t.Fatal("référence en attente : classer")
+	}
+	validateAll(t, s, "n1", t0)
+	if on, _ := s.IntrusionClassify(ctx, "n1"); on {
+		t.Fatal("référence validée : ne plus lire la base de paquets")
+	}
+	record(t, s, "n1", ranOK("c", "nouveau"), t0.Add(time.Hour), stObs("c", "a", "fa"), stObs("nouveau", "x", "fx"))
+	if on, _ := s.IntrusionClassify(ctx, "n1"); !on {
+		t.Fatal("un nouveau contrôle attend sa validation : classer")
+	}
+}
+
+func TestIntrusionRunKeepsUnavailable(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	err := s.SaveIntrusionRun(ctx, IntrusionRun{
+		Node: "n1", StartedAt: t0, FinishedAt: t0, OK: true,
+		Unavailable: map[string]string{"connexions-ssh": "rien à lire"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := s.mustNodes(t)
+	if n[0].LastRun == nil || n[0].LastRun.Unavailable["connexions-ssh"] != "rien à lire" || len(n[0].LastRun.Unreadable) != 0 {
+		t.Fatalf("%+v", n[0].LastRun)
+	}
+}
+
+// Une base d'avant le classement s'ouvre : sa référence en attente reste lisible, à regarder.
+func TestMigrateIntrusionClassification(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE intrusion_baselines (node TEXT NOT NULL, check_id TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT '', path TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, mtime TEXT NOT NULL DEFAULT '',
+			first_seen TEXT NOT NULL, validated_at TEXT NOT NULL DEFAULT '', PRIMARY KEY (node, check_id, key))`,
+		`CREATE TABLE intrusion_runs (node TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT NOT NULL, ok INTEGER NOT NULL,
+			incomplete INTEGER NOT NULL DEFAULT 0, unreadable TEXT NOT NULL DEFAULT '{}', skipped TEXT NOT NULL DEFAULT '[]',
+			files INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0, message TEXT NOT NULL DEFAULT '')`,
+		`INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,first_seen) VALUES ('n1','c','a','fa','2026-12-01T00:00:00Z')`,
+		`INSERT INTO intrusion_runs(node,started_at,finished_at,ok) VALUES ('n1','2026-12-01T00:00:00Z','2026-12-01T00:00:00Z',1)`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	st, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	p, err := st.PendingBaseline(context.Background(), "n1")
+	if err != nil || len(p) != 1 || p[0].Expected {
+		t.Fatalf("%+v %v", p, err)
+	}
+	n := st.mustNodes(t)
+	if n[0].LastRun == nil || len(n[0].LastRun.Unavailable) != 0 {
+		t.Fatalf("%+v", n[0].LastRun)
 	}
 }

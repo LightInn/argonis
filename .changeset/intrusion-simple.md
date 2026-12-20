@@ -1,0 +1,5 @@
+---
+"argonis": minor
+---
+
+Contrôle d'intrusion plus simple à mettre en route et à lire. La référence initiale classe chaque élément : ce qui est démontrablement d'origine (fichier d'un paquet dpkg ou apk non modifié, unité systemd identique à celle d'un paquet, compte système sans shell ni mot de passe, groupe système sans droit d'administration) est replié et compté, avec le paquet qui l'a livré ; il ne reste à relire que quelques lignes (comptes avec shell, membres de sudo ou docker, clés SSH, tâches et unités hors paquet, ports). La validation porte toujours sur la liste entière. Sur une machine sans journal d'authentification (Debian 12 et suivantes, journald seul), les connexions SSH sont lues dans le journal de systemd ; si rien n'est lisible, le contrôle est « indisponible ici » et la machine n'est plus condamnée à « non vérifiée ». La page Intrusions dit en titre l'essentiel (« Rien d'anormal sur 3 machines », « 2 signaux à regarder », « Référence à valider sur 1 machine »), le détail au dépliage. L'API ajoute `pending_review`, `pending_expected`, `unavailable` et, pour chaque élément en attente, `expected` et `reason`.

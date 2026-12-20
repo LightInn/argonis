@@ -126,3 +126,38 @@ func TestAPIIntrusionClosedFilter(t *testing.T) {
 		t.Fatalf("avec les clos : %v", out["signals"])
 	}
 }
+
+// La référence en attente porte son classement : ce qui mérite un regard d'abord, les éléments
+// d'origine ensuite avec leur raison ; l'empreinte est celle de la liste entière.
+func TestAPIIntrusionClassification(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	obs := []store.IntrusionObs{
+		{Check: "comptes", Key: "group:adm", Kind: "state", Severity: "moyenne", Title: "Groupe adm", Fingerprint: "4:", Expected: true, Reason: "groupe système (GID 4), sans membre"},
+		{Check: "ports", Key: "tcp:0.0.0.0:22", Kind: "state", Severity: "moyenne", Title: "Port tcp 22", Fingerprint: "k", Reason: "ouvert à tout le réseau"},
+	}
+	if _, err := e.st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"ports": false, "comptes": true}, obs, tR); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SaveIntrusionRun(ctx, store.IntrusionRun{
+		Node: "infra.vm1", StartedAt: tR, FinishedAt: tR, OK: true,
+		Unavailable: map[string]string{"connexions-ssh": "rien à lire"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, out := e.call("GET", "/api/v1/intrusion", e.session(), nil)
+	n := out["nodes"].([]any)[0].(map[string]any)
+	ents := n["pending_entries"].([]any)
+	first, second := ents[0].(map[string]any), ents[1].(map[string]any)
+	if first["key"] != "tcp:0.0.0.0:22" || first["expected"] != false || first["reason"] != "ouvert à tout le réseau" ||
+		second["key"] != "group:adm" || second["expected"] != true || second["reason"] != "groupe système (GID 4), sans membre" {
+		t.Fatalf("entrées = %v", ents)
+	}
+	if n["pending_review"] != float64(1) || n["pending_expected"] != float64(1) || n["unavailable"].(map[string]any)["connexions-ssh"] != "rien à lire" {
+		t.Fatalf("node = %v", n)
+	}
+	pend, _ := e.st.PendingBaseline(ctx, "infra.vm1")
+	if n["pending_digest"] != store.PendingDigest(pend) {
+		t.Fatal("l'empreinte doit couvrir la liste entière")
+	}
+}

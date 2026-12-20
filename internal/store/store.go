@@ -245,6 +245,9 @@ var columnMigrations = []columnMigration{
 	addColumn("nodes", "last_poll", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("targets", "image_digest", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("vulns", "minor", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("intrusion_baselines", "expected", `INTEGER NOT NULL DEFAULT 0`),
+	addColumn("intrusion_baselines", "reason", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("intrusion_runs", "unavailable", `TEXT NOT NULL DEFAULT '{}'`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

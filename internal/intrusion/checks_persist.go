@@ -101,9 +101,10 @@ func contentChecks(ctx context.Context, e *Env, check, statePrefix, rulePrefix, 
 		if check == "systemd" {
 			stateKey, ruleKey = statePrefix+short, rulePrefix+short
 		}
+		expected, reason := e.origin(ctx, p, data)
 		out = append(out, Observation{
 			Check: check, Key: stateKey, Kind: KindState, Severity: SevMedium, Title: title + p,
-			Fingerprint: fp, Path: p, Size: int64(len(data)),
+			Fingerprint: fp, Path: p, Size: int64(len(data)), Expected: expected, Reason: reason,
 		})
 		if line, hit := bad(p, string(data)); hit {
 			out = append(out, Observation{

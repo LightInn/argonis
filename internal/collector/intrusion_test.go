@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -473,5 +474,44 @@ func TestIntrusionAlertsOnlyAbsoluteRules(t *testing.T) {
 	bodies := al.all()
 	if len(bodies) != 1 || !strings.Contains(bodies[0], "toor") || !strings.Contains(bodies[0], "+1") || strings.Contains(bodies[0], "4444") {
 		t.Fatalf("un seul message par machine, règles seulement : %v", bodies)
+	}
+}
+
+// Premier passage sur une Debian sous journald seul : la référence est classée (comptes
+// système attendus, root à regarder) et les connexions SSH sont « indisponibles ici », pas
+// « impossibles ». Une fois la référence validée, la base de paquets n'est plus lue.
+func TestIntrusionFirstPassClassifiesAndSSHUnavailable(t *testing.T) {
+	src := &fakeIntrusionSource{}
+	r := intrusion.NewMemReader(fsWith(map[string]string{
+		"/var/lib/dpkg/status": "Package: cron-daemon-common\nStatus: install ok installed\n",
+		"/proc/net/tcp":        "  sl  local_address rem_address   st\n",
+		"/etc/crontab":         "# vide\n",
+	}))
+	src.set(IntrusionTarget{Node: "infra.vm1", Reader: r})
+	c, st, _ := newIntrusionCollector(t, src)
+	ctx := context.Background()
+	c.runIntrusion(ctx)
+
+	n := lastRun(t, st, "infra.vm1")
+	if n.LastRun == nil || !n.LastRun.OK || len(n.LastRun.Unreadable) != 0 || n.LastRun.Unavailable["connexions-ssh"] == "" {
+		t.Fatalf("passage = %+v", n.LastRun)
+	}
+	pend, _ := st.PendingBaseline(ctx, "infra.vm1")
+	review, expected := store.SplitPending(pend)
+	if len(review) == 0 || review[0].Key != "user:root" || len(expected) == 0 {
+		t.Fatalf("à regarder %+v, attendus %+v", review, expected)
+	}
+	if !slices.Contains(r.Reads, "/var/lib/dpkg/status") {
+		t.Fatalf("référence à relire : la base de paquets doit être lue (%v)", r.Reads)
+	}
+	if err := st.ValidateIntrusionBaseline(ctx, "infra.vm1", store.PendingDigest(pend), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r.Reads = nil
+	c.runIntrusion(ctx)
+	for _, p := range r.Reads {
+		if strings.HasPrefix(p, "/var/lib/dpkg") {
+			t.Fatalf("référence validée : base de paquets lue (%s)", p)
+		}
 	}
 }

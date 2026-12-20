@@ -2,35 +2,33 @@
 {{define "content"}}
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Intrusions</span></p>
-  <h1>Contrôle d'intrusion</h1>
-  <p class="hero-sub">{{len .Machines}} {{plural (len .Machines) "machine contrôlée" "machines contrôlées"}}. Une machine dont le contrôle a échoué n'est jamais déclarée propre.</p>
+  <h1>{{if .Active}}<em>{{.Active}}</em> {{plural .Active "signal" "signaux"}} à regarder{{else if .Pending}}Référence à valider sur {{.Pending}} {{plural .Pending "machine" "machines"}}{{else if not .Machines}}Aucun contrôle pour l'instant{{else if .Unverified}}<em>{{.Unverified}}</em> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}{{else}}Rien d'anormal sur {{len .Machines}} {{plural (len .Machines) "machine" "machines"}}{{end}}</h1>
+  <p class="hero-sub">{{if .Machines}}{{if not .LastAt.IsZero}}Dernier contrôle {{ago .LastAt}}. {{end}}{{if and .Active .Pending}}Référence à valider sur <b>{{.Pending}}</b> {{plural .Pending "machine" "machines"}}. {{end}}{{if and (or .Active .Pending) .Unverified}}<b>{{.Unverified}}</b> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}. {{end}}Comptes, clés SSH, tâches planifiées, démarrage, ports et connexions, comparés chaque jour à la référence que vous avez validée.{{else}}Le premier passage démarre peu après l'activation du collecteur.{{end}}</p>
   <div class="hero-actions"><button type="button" class="btn secondary" hx-post="/intrusions/check" hx-swap="none">Contrôler maintenant</button>
     <a class="btn ghost" href="/intrusions{{if not .Closed}}?closed=1{{end}}">{{if .Closed}}masquer les signaux clos{{else}}afficher les signaux clos{{end}}</a></div>
 </header>
-<p class="section-sub">Au moins une fois par 24 h, chaque machine est lue pour y chercher des signes d'une intrusion déjà en place : comptes et clés SSH ajoutés, tâches planifiées suspectes, ports en écoute, connexions inhabituelles.
-  Le contrôle est lent et sobre par conception : une machine et un fichier à la fois, priorité minimale, sans parcourir les disques. Ce qu'il a coûté est indiqué pour chaque machine.</p>
-<details class="small card gap-top"><summary>Ce que ce contrôle ne voit pas</summary>
-<p class="muted">Il lit des fichiers : un attaquant qui a pris le contrôle de root sur une machine peut les falsifier, ou remettre à l'identique la taille et la date d'un fichier qu'il a modifié. Il ne vérifie pas encore l'intégrité des programmes ni les processus en cours, et ne regarde pas dans les conteneurs ni les pods. Un contrôle qui n'a pas pu lire ses fichiers est signalé « impossible », jamais déclaré propre.</p></details>
+
 {{range .Machines}}
 <section class="machine">
-<div class="machine-head"><h2>{{.Node}}</h2>{{if .Signals}}<span class="chip-s t-crit">{{len .Signals}} {{plural (len .Signals) "signal" "signaux"}}</span>{{else if .Stale}}<span class="chip-s t-moy">non vérifiée</span>{{else if .Clean}}<span class="chip-s t-basse">rien à signaler</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">référence à valider</span>{{end}}</div>
-{{if .LastRun}}
-<p class="small muted">Dernier contrôle {{ago .LastRun.FinishedAt}} : {{.Cost}}.
-  {{if .LastRun.Incomplete}}<span class="tag">incomplet</span>{{end}}</p>
-{{if not .LastRun.OK}}<p class="err-text small">{{.LastRun.Message}}</p>
-{{else if .LastRun.Message}}<p class="muted small">{{.LastRun.Message}}</p>{{end}}
-{{range .Impossibles}}<p class="err-text small"><b>contrôle impossible</b> : <code>{{.Check}}</code> — {{.Reason}}</p>{{end}}
-{{if .LastRun.Skipped}}<p class="muted small">Non faits ce passage, repris au suivant : {{range $i, $c := .LastRun.Skipped}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.</p>{{end}}
-{{else}}<p class="muted small">Jamais contrôlée.</p>{{end}}
+<div class="machine-head"><h2>{{.Node}}</h2>{{if .Active}}<span class="chip-s t-crit">{{.Active}} {{plural .Active "signal" "signaux"}}</span>{{else if .Unverified}}<span class="chip-s t-moy">non vérifiée</span>{{else if .Clean}}<span class="chip-s t-basse">rien d'anormal</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">référence à valider</span>{{end}}</div>
+<p class="small muted">{{if .LastRun}}Contrôlée {{ago .LastRun.FinishedAt}}{{if .LastRun.Incomplete}}, passage incomplet{{end}}.{{if .Stale}} C'est trop ancien pour la dire saine.{{end}}{{else}}Jamais contrôlée.{{end}}
+  {{range .Unavailables}}Les {{.Label}} ne sont pas lisibles sur cette machine : ce contrôle est indisponible ici, les autres comptent.{{end}}</p>
+{{if .LastRun}}{{if not .LastRun.OK}}<p class="err-text small">{{.LastRun.Message}}</p>{{end}}
+{{range .Impossibles}}<p class="err-text small">Contrôle des {{.Label}} impossible : {{.Reason}}</p>{{end}}{{end}}
 
 {{if and .Baseline (not .Validated)}}
-<h3>Référence à valider</h3>
-<p class="small">Voici ce que le premier passage a trouvé sur cette machine. Relisez-le : si tout est normal, validez. Ensuite, tout écart sera signalé. Tant que ce n'est pas validé, seules les règles absolues (par exemple un second compte root) déclenchent un signal.</p>
-{{if .Entries}}<details open><summary class="small">{{len .Entries}} éléments en attente</summary>
-<div class="scroll"><table><thead><tr><th>Contrôle</th><th>Élément</th></tr></thead><tbody>
-{{range .Entries}}<tr><td><code>{{.Check}}</code></td><td>{{.Title}} <span class="muted small"><code>{{.Key}}</code></span></td></tr>{{end}}
+{{if .Review}}
+<h3>À regarder avant de valider</h3>
+<div class="scroll"><table><thead><tr><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
+{{range .Review}}<tr><td>{{.Title}}</td><td class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}</td></tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="small">Rien ne demande un regard particulier : tout ce que la machine contient est d'origine.</p>{{end}}
+{{if .Expected}}<details class="small gap-top"><summary>{{len .Expected}} {{plural (len .Expected) "élément d'origine" "éléments d'origine"}}, repliés : paquets non modifiés, comptes et groupes système</summary>
+<div class="scroll"><table><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>
+{{range .Expected}}<tr><td>{{.Title}}</td><td class="muted">{{.Reason}}</td></tr>{{end}}
 </tbody></table></div></details>{{end}}
-<form hx-post="/intrusions/validate" hx-swap="none" class="inline"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}"><button type="submit" class="btn">Valider cette référence</button></form>
+<form hx-post="/intrusions/validate" hx-swap="none" class="inline gap-top"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}"><button type="submit" class="btn">Valider les {{len .Entries}} éléments</button></form>
+<p class="small muted">Valider dit que tout cela est normal ; ensuite, chaque ajout, modification ou retrait est signalé. D'ici là, seules les règles absolues (un second compte root…) signalent.</p>
 {{end}}
 
 {{if .Signals}}
@@ -41,7 +39,7 @@
 {{range .Signals}}
 <tr{{if .Closed}} class="muted"{{end}}>
   <td><b>{{.Severity}}</b></td>
-  <td>{{.Title}}{{if .Detail}}<div class="muted small">{{.Detail}}</div>{{end}}<div class="muted small"><code>{{.Check}}</code> · <code>{{.Key}}</code>{{if .Closed}} · clos{{end}}</div></td>
+  <td>{{.Title}}{{if .Detail}}<div class="muted small">{{.Detail}}</div>{{end}}{{if .Closed}}<div class="muted small">clos</div>{{end}}</td>
   <td class="small">{{ago .FirstSeen}}</td>
   <td class="small">{{.StatusLabel}}{{if .StatusNote}} : {{.StatusNote}}{{end}}
     {{if not .Closed}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline">
@@ -52,9 +50,17 @@
 </tr>
 {{end}}
 </tbody></table></div>
-{{else if .Stale}}<p class="small">Dernier passage trop ancien : cette machine n'a pas été contrôlée récemment.</p>{{else if .Clean}}<p class="small">Rien à signaler.</p>{{end}}
-</section>
-{{else}}
-<p class="empty">Aucun contrôle effectué pour l'instant. Le premier passage démarre peu après l'activation du collecteur ; vous pouvez aussi cliquer sur « Contrôler maintenant ».</p>
 {{end}}
+
+{{if .LastRun}}<details class="small gap-top"><summary>Détail du dernier passage</summary>
+<p class="muted">{{.Cost}}.{{if and .LastRun.OK .LastRun.Message}} {{.LastRun.Message}}.{{end}}</p>
+{{if .LastRun.Skipped}}<p class="muted">Non faits ce passage, repris au suivant : {{range $i, $c := .LastRun.Skipped}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.</p>{{end}}
+{{range .Unavailables}}<p class="muted">Indisponible : <code>{{.Check}}</code> — {{.Reason}}</p>{{end}}
+</details>{{end}}
+</section>
+{{end}}
+
+<details class="small card gap-top"><summary>Comment fonctionne ce contrôle, et ce qu'il ne voit pas</summary>
+<p class="muted">Au moins une fois par 24 h, à l'heure creuse, chaque machine est relue : une machine et un fichier à la fois, à priorité minimale, sans parcourir les disques. Le premier passage dresse la référence ; pour l'alléger, ce qui est démontrablement d'origine (fichier d'un paquet de la distribution non modifié, compte système sans shell ni mot de passe) est replié, le reste est à regarder. Les connexions SSH sont lues dans le journal d'authentification ou, à défaut, dans le journal de systemd.</p>
+<p class="muted">Il lit des fichiers : un attaquant devenu root peut les falsifier. Il ne vérifie pas l'intégrité des programmes ni les processus en cours, et ne regarde pas dans les conteneurs ni les pods. Un contrôle qui n'a pas pu lire ses fichiers est « impossible » et la machine n'est jamais déclarée saine ; un contrôle « indisponible ici » (rien à lire sur cette machine) est dit, sans plus.</p></details>
 {{end}}

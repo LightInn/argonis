@@ -13,6 +13,8 @@ import (
 const (
 	MaxFile = 1 << 20   // taille maximale lue pour un fichier
 	MaxTail = 256 << 10 // fin de journal lue
+	// MaxJournal : sortie de journalctl lue au plus (JSON, plus bavard que le texte).
+	MaxJournal = 1 << 20
 	// MaxEntries : un dossier suivi qui en compte plus est refusé (contrôle impossible) plutôt
 	// que lu à 50 fichiers par seconde pendant des heures.
 	MaxEntries = 2000
@@ -34,6 +36,8 @@ type Env struct {
 	cache         FileCache
 	th            *Throttle
 	files, nbytes int64
+	classify      bool      // dire l'origine des fichiers (référence à relire)
+	pkgs          *pkgIndex // base de paquets, lue au premier besoin
 }
 
 // NewEnv prépare les lectures d'un passage : r lit la machine, cache évite de relire un
@@ -41,6 +45,11 @@ type Env struct {
 func NewEnv(r Reader, cache FileCache, t *Throttle) *Env {
 	return &Env{r: r, cache: cache, th: t}
 }
+
+// Classify demande de dire, pour chaque fichier suivi, s'il est livré tel quel par un paquet
+// (Observation.Expected). Cela coûte la lecture de la base de paquets : le collecteur ne le
+// demande que tant que la référence de la machine attend d'être validée.
+func (e *Env) Classify(on bool) { e.classify = on }
 
 // Clock est l'horloge du limiteur.
 func (e *Env) Clock() Clock { return e.th.Clock() }
@@ -57,13 +66,18 @@ func (e *Env) Stat(ctx context.Context, path string) (FileInfo, error) {
 }
 
 func (e *Env) Read(ctx context.Context, path string) ([]byte, error) {
+	return e.ReadMax(ctx, path, MaxFile)
+}
+
+// ReadMax lit un fichier d'au plus limit octets (une base de paquets dépasse MaxFile).
+func (e *Env) ReadMax(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if err := e.th.WaitFile(ctx); err != nil {
 		return nil, err
 	}
 	e.files++
-	b, err := e.r.Read(ctx, path, MaxFile)
+	b, err := e.r.Read(ctx, path, limit)
 	if errors.Is(err, ErrTooLarge) {
-		e.nbytes += MaxFile + 1 // le lecteur a lu au plus max+1 octets
+		e.nbytes += limit + 1 // le lecteur a lu au plus limit+1 octets
 		return nil, err
 	}
 	if err != nil {
@@ -94,6 +108,25 @@ func (e *Env) Tail(ctx context.Context, path string) ([]byte, error) {
 	return b, e.th.WaitBytes(ctx, len(b))
 }
 
+// Journal lit les entrées les plus récentes du journal de systemd pour ces unités, si le
+// lecteur le sait (JournalReader) ; sinon ErrUnsupported.
+func (e *Env) Journal(ctx context.Context, units []string, entries int) ([]byte, error) {
+	jr, ok := e.r.(JournalReader)
+	if !ok {
+		return nil, ErrUnsupported
+	}
+	if err := e.th.WaitFile(ctx); err != nil {
+		return nil, err
+	}
+	e.files++
+	b, err := jr.Journal(ctx, units, entries, MaxJournal)
+	if err != nil {
+		return nil, err
+	}
+	e.nbytes += int64(len(b))
+	return b, e.th.WaitBytes(ctx, len(b))
+}
+
 // List renvoie les noms d'un dossier, au rythme du limiteur.
 func (e *Env) List(ctx context.Context, dir string) ([]string, error) {
 	if err := e.th.WaitFile(ctx); err != nil {
@@ -109,22 +142,28 @@ func (e *Env) List(ctx context.Context, dir string) ([]string, error) {
 // Fingerprint rend « sha256:<hex> » du contenu. Si le cache a la même taille et la même date
 // (toutes deux connues), le fichier n'est pas relu.
 func (e *Env) Fingerprint(ctx context.Context, path string) (string, FileInfo, error) {
+	fp, info, _, err := e.fingerprint(ctx, path)
+	return fp, info, err
+}
+
+// fingerprint rend aussi le contenu lu (nil si le cache a évité la lecture).
+func (e *Env) fingerprint(ctx context.Context, path string) (string, FileInfo, []byte, error) {
 	info, err := e.Stat(ctx, path)
 	if err != nil {
-		return "", FileInfo{}, err
+		return "", FileInfo{}, nil, err
 	}
 	if info.IsDir {
-		return "", info, ErrIsDir
+		return "", info, nil, ErrIsDir
 	}
 	if c, ok := e.cache[path]; ok && info.Size >= 0 && !info.ModTime.IsZero() &&
 		c.Size == info.Size && c.ModTime.Equal(info.ModTime) && c.Fingerprint != "" {
-		return c.Fingerprint, info, nil
+		return c.Fingerprint, info, nil, nil
 	}
 	b, err := e.Read(ctx, path)
 	if err != nil {
-		return "", info, err
+		return "", info, nil, err
 	}
 	sum := sha256.Sum256(b)
 	info.Size = int64(len(b))
-	return "sha256:" + hex.EncodeToString(sum[:]), info, nil
+	return "sha256:" + hex.EncodeToString(sum[:]), info, b, nil
 }

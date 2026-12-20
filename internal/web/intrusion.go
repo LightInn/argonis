@@ -13,7 +13,20 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-type intrusionReason struct{ Check, Reason string }
+type intrusionReason struct{ Check, Label, Reason string }
+
+// checkLabels nomme les contrôles pour la page.
+var checkLabels = map[string]string{
+	"comptes": "comptes et groupes", "cles-ssh": "clés SSH", "cron": "tâches planifiées", "systemd": "unités systemd",
+	"demarrage": "fichiers de démarrage", "ports": "ports en écoute", "connexions-ssh": "connexions SSH",
+}
+
+func checkLabel(id string) string {
+	if l, ok := checkLabels[id]; ok {
+		return l
+	}
+	return id
+}
 
 type intrusionSignalView struct {
 	store.IntrusionSignal
@@ -24,13 +37,18 @@ type intrusionSignalView struct {
 type intrusionMachine struct {
 	store.IntrusionNode
 
-	Cost        string
-	Entries     []store.BaselineEntry
-	Digest      string // empreinte de la liste affichée, renvoyée à la validation
-	Signals     []intrusionSignalView
-	Impossibles []intrusionReason
-	Clean       bool
-	Stale       bool // dernier passage plus vieux que 36 h
+	Cost         string
+	Entries      []store.BaselineEntry // toute la référence en attente : c'est elle que l'on valide
+	Review       []store.BaselineEntry // ce qui mérite un regard
+	Expected     []store.BaselineEntry // démontrablement d'origine, replié
+	Digest       string                // empreinte de la liste affichée, renvoyée à la validation
+	Signals      []intrusionSignalView
+	Active       int // signaux ouverts ou en cours : à regarder
+	Impossibles  []intrusionReason
+	Unavailables []intrusionReason // contrôles indisponibles ici : n'empêchent pas de dire la machine saine
+	Clean        bool
+	Stale        bool // dernier passage plus vieux que 36 h
+	Unverified   bool // jamais contrôlée, passage raté, incomplet, impossible ou trop ancien
 }
 
 type intrusionData struct {
@@ -38,6 +56,10 @@ type intrusionData struct {
 	Version  string
 	Machines []intrusionMachine
 	Closed   bool
+	// L'information principale, dans cet ordre : signaux à regarder, références à valider,
+	// machines non vérifiées ; sinon, rien d'anormal.
+	Active, Pending, Unverified int
+	LastAt                      time.Time // passage le plus récent, toutes machines
 }
 
 var statusLabels = map[string]string{"open": "ouvert", "in_progress": "en cours", "accepted": "risque accepté", "false_positive": "faux positif"}
@@ -73,6 +95,16 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.Machines = append(d.Machines, m)
+		d.Active += m.Active
+		if m.Baseline && !m.Validated {
+			d.Pending++
+		}
+		if m.Unverified {
+			d.Unverified++
+		}
+		if m.LastRun != nil && m.LastRun.FinishedAt.After(d.LastAt) {
+			d.LastAt = m.LastRun.FinishedAt
+		}
 	}
 	s.render(w, pageIntrusions, "layout", d)
 }
@@ -87,25 +119,43 @@ func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, si
 			return m, err
 		}
 		m.Digest = store.PendingDigest(m.Entries)
+		m.Review, m.Expected = store.SplitPending(m.Entries)
 	}
 	for _, g := range sigs {
 		if g.Node == n.Node {
 			m.Signals = append(m.Signals, intrusionSignalView{g, statusLabels[g.Status]})
+			if !g.Closed && (g.Status == store.StatusOpen || g.Status == "in_progress") {
+				m.Active++
+			}
 		}
 	}
 	r := n.LastRun
 	if r == nil {
+		m.Unverified = true
 		return m, nil
 	}
+	m.lastRun(r)
+	m.Clean = !m.Unverified && n.Validated && m.Active == 0
+	return m, nil
+}
+
+// lastRun décrit le dernier passage : son coût, ses contrôles impossibles ou indisponibles,
+// et s'il permet de dire la machine vérifiée.
+func (m *intrusionMachine) lastRun(r *store.IntrusionRun) {
 	m.Cost = fmt.Sprintf("%d fichiers, %s lus, %d ms de CPU, en %s", r.Files, humanBytes(r.Bytes), r.CPUms,
 		r.FinishedAt.Sub(r.StartedAt).Round(time.Second))
-	for check, why := range r.Unreadable {
-		m.Impossibles = append(m.Impossibles, intrusionReason{check, why})
-	}
-	sort.Slice(m.Impossibles, func(i, j int) bool { return m.Impossibles[i].Check < m.Impossibles[j].Check })
+	m.Impossibles, m.Unavailables = reasons(r.Unreadable), reasons(r.Unavailable)
 	m.Stale = time.Since(r.FinishedAt) > 36*time.Hour
-	m.Clean = !m.Stale && r.OK && !r.Incomplete && len(r.Unreadable) == 0 && n.Validated && len(m.Signals) == 0
-	return m, nil
+	m.Unverified = m.Stale || !r.OK || r.Incomplete || len(r.Unreadable) > 0
+}
+
+func reasons(by map[string]string) []intrusionReason {
+	out := make([]intrusionReason, 0, len(by))
+	for check, why := range by {
+		out = append(out, intrusionReason{check, checkLabel(check), why})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Check < out[j].Check })
+	return out
 }
 
 func hxOnly(w http.ResponseWriter, r *http.Request) bool {

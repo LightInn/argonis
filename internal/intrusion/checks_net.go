@@ -2,6 +2,7 @@ package intrusion
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -86,6 +87,7 @@ var CheckPorts = Check{ID: "ports", Removal: false, Run: func(ctx context.Contex
 			out = append(out, Observation{
 				Check: "ports", Key: key, Kind: KindState, Severity: SevMedium,
 				Title: "Port " + f.proto + " en écoute : " + addr, Detail: "en écoute sur " + addr, Fingerprint: key,
+				Reason: portReason(f.proto, host, port),
 			})
 		}
 	}
@@ -95,24 +97,109 @@ var CheckPorts = Check{ID: "ports", Removal: false, Run: func(ctx context.Contex
 	return out, nil
 }}
 
+// usualPorts : services qu'un port désigne d'ordinaire. Ce n'est qu'un indice pour relire :
+// rattacher un port au programme qui l'ouvre demanderait de parcourir /proc.
+var usualPorts = map[string]string{
+	"tcp:22": "SSH", "tcp:25": "courrier (SMTP)", "tcp:53": "DNS", "udp:53": "DNS", "udp:67": "serveur DHCP",
+	"udp:68": "client DHCP", "tcp:80": "web (HTTP)", "tcp:443": "web (HTTPS)", "udp:443": "web (HTTP/3)",
+	"udp:123": "heure (NTP)", "udp:323": "heure (chrony)", "udp:546": "client DHCPv6", "tcp:5355": "noms locaux (LLMNR)",
+	"udp:5355": "noms locaux (LLMNR)", "udp:5353": "noms locaux (mDNS)", "tcp:6443": "API Kubernetes", "tcp:10250": "kubelet",
+	"tcp:8443": "API Incus", "tcp:2375": "API Docker sans chiffrement", "tcp:2376": "API Docker",
+}
+
+// portReason dit qui peut joindre le port et, s'il est courant, ce qu'il sert d'ordinaire.
+func portReason(proto, host string, port uint64) string {
+	r := "ouvert à tout le réseau"
+	switch {
+	case strings.HasPrefix(host, "127.") || host == "::1":
+		r = "local seulement (boucle locale)"
+	case host != "0.0.0.0" && host != "::":
+		r = "ouvert sur l'adresse " + host
+	}
+	if s, ok := usualPorts[fmt.Sprintf("%s:%d", proto, port)]; ok {
+		r += ", d'ordinaire " + s
+	}
+	return r + " : vérifiez que vous l'attendez"
+}
+
 var sshAccepted = regexp.MustCompile(`Accepted (\S+) for (\S+) from (\S+) port \d+`)
 
-// CheckSSHLogins suit qui se connecte en SSH et d'où (fin du journal d'authentification), et
-// signale un accès root par mot de passe. Un journal absent ou trop gros rend le contrôle
-// impossible : il n'est jamais lu en entier.
+// authLogs : journaux d'authentification de syslog (Debian et Ubuntu, puis Fedora et RHEL).
+var authLogs = []string{"/var/log/auth.log", "/var/log/secure"}
+
+// sshUnits : unités du serveur SSH (Debian et Ubuntu, puis les autres).
+var sshUnits = []string{"ssh.service", "sshd.service"}
+
+// journalEntries : entrées du journal de systemd lues au plus, les plus récentes.
+const journalEntries = 2000
+
+// CheckSSHLogins suit qui se connecte en SSH et d'où, et signale un accès root par mot de
+// passe. Il lit la fin du journal d'authentification de syslog ; à défaut (Debian 12 et
+// suivantes n'en ont plus : journald seul), le journal de systemd. Un journal trop gros rend le
+// contrôle impossible : il n'est jamais lu en entier. Une machine qui n'offre aucun des deux
+// rend le contrôle « indisponible ici », sans la déclarer pour autant non vérifiée.
 var CheckSSHLogins = Check{ID: checkSSHLogins, Removal: false, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
-	b, err := e.Tail(ctx, "/var/log/auth.log")
-	switch {
-	case errors.Is(err, ErrNotExist):
-		return nil, fmt.Errorf("journal d'authentification absent (journald seul ?) : %w", ErrUnreadable)
-	case errors.Is(err, ErrTooLarge):
-		return nil, fmt.Errorf("journal d'authentification trop gros pour être lu sans coût : %w", ErrUnreadable)
-	case err != nil:
-		return nil, fmt.Errorf("journal d'authentification : %w", err)
+	lines, err := sshLogLines(ctx, e)
+	if err != nil {
+		return nil, err
 	}
+	return sshLoginObs(lines), nil
+}}
+
+func sshLogLines(ctx context.Context, e *Env) ([]string, error) {
+	var tooBig error
+	for _, p := range authLogs {
+		b, err := e.Tail(ctx, p)
+		switch {
+		case err == nil:
+			return strings.Split(string(b), "\n"), nil
+		case errors.Is(err, ErrTooLarge):
+			tooBig = fmt.Errorf("%s trop gros pour être lu sans coût : %w", p, ErrUnreadable)
+		case !skippable(err):
+			return nil, fmt.Errorf("%s : %w", p, err)
+		}
+	}
+	b, err := e.Journal(ctx, sshUnits, journalEntries)
+	switch {
+	case err == nil:
+		return journalMessages(b), nil
+	case tooBig != nil:
+		return nil, tooBig
+	case errors.Is(err, ErrUnsupported):
+		return nil, fmt.Errorf("ni %s, ni journal de systemd lisible d'ici : %w", strings.Join(authLogs, " ni "), ErrUnavailable)
+	}
+	return nil, fmt.Errorf("journal de systemd : %w", err)
+}
+
+// journalMessages extrait le champ MESSAGE de chaque ligne de « journalctl --output=json ».
+// Un message qui n'est pas de l'UTF-8 y est un tableau d'octets. Une ligne illisible (la
+// dernière, coupée par la limite de lecture) est ignorée.
+func journalMessages(b []byte) []string {
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		var ent struct {
+			Message json.RawMessage `json:"MESSAGE"`
+		}
+		if l == "" || json.Unmarshal([]byte(l), &ent) != nil || len(ent.Message) == 0 {
+			continue
+		}
+		var s string
+		if json.Unmarshal(ent.Message, &s) != nil {
+			var raw []byte // un tableau JSON de nombres de 0 à 255
+			if json.Unmarshal(ent.Message, &raw) != nil {
+				continue
+			}
+			s = string(raw)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func sshLoginObs(lines []string) []Observation {
 	var out []Observation
 	seen := map[string]bool{}
-	for _, l := range strings.Split(string(b), "\n") {
+	for _, l := range lines {
 		m := sshAccepted.FindStringSubmatch(l)
 		if m == nil {
 			continue
@@ -123,6 +210,7 @@ var CheckSSHLogins = Check{ID: checkSSHLogins, Removal: false, Run: func(ctx con
 			out = append(out, Observation{
 				Check: checkSSHLogins, Key: key, Kind: KindState, Severity: SevMedium,
 				Title: "Connexion SSH de " + acct + " depuis " + ip, Detail: "dernières connexions du journal, méthode " + method, Fingerprint: key,
+				Reason: "connexion réussie vue dans le journal : vérifiez que c'était vous",
 			})
 		}
 		if key := "sshroot:" + ip; acct == rootUser && (method == "password" || strings.HasPrefix(method, "keyboard-interactive")) && !seen[key] {
@@ -133,5 +221,5 @@ var CheckSSHLogins = Check{ID: checkSSHLogins, Removal: false, Run: func(ctx con
 			})
 		}
 	}
-	return out, nil
-}}
+	return out
+}

@@ -45,6 +45,11 @@ type Observation struct {
 	Path        string // fichier suivi (passage incrémental)
 	Size        int64
 	ModTime     time.Time
+	// Expected : élément d'état démontrablement d'origine (fichier d'un paquet non modifié,
+	// compte système sans shell ni mot de passe…). Reason dit pourquoi il est attendu, ou ce
+	// qui mérite un regard. Ils aident à relire la référence ; ils ne changent rien aux signaux.
+	Expected bool
+	Reason   string
 }
 
 // Check est un contrôle. Removal : la disparition d'une clé de la référence est un changement.
@@ -84,7 +89,18 @@ var (
 	// ErrUnreadable : un fichier requis manque ou est illisible. Le contrôle est « impossible »,
 	// jamais « propre ».
 	ErrUnreadable = errors.New("contrôle impossible")
+	// ErrUnavailable : la machine n'offre pas ce que le contrôle lit (aucun journal
+	// d'authentification lisible, par exemple). Le contrôle est « indisponible ici » : la
+	// machine n'en est pas moins vérifiée par les autres contrôles.
+	ErrUnavailable = errors.New("contrôle indisponible ici")
 )
+
+// JournalReader est un Reader qui sait aussi lire le journal de systemd (journald) de la
+// machine. Journal rend la sortie de « journalctl --output=json » pour ces unités (au plus
+// limit octets, les entrées les plus récentes), ErrUnsupported si journald n'est pas lisible.
+type JournalReader interface {
+	Journal(ctx context.Context, units []string, entries int, limit int64) ([]byte, error)
+}
 
 // Littéraux du paquet, nommés une fois.
 const (

@@ -1,6 +1,7 @@
 package intrusion
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -105,12 +106,19 @@ var CheckAccounts = Check{ID: checkAccounts, Removal: true, Run: func(ctx contex
 				rule("syspw:"+a.name, SevHigh, "Compte de service "+a.name+" avec un mot de passe défini", "Un compte système n'a normalement pas de mot de passe.")
 			}
 		}
+		p, known := pw[a.name]
+		expected, reason := accountOrigin(a, p, known)
 		out = append(out, Observation{
 			Check: checkAccounts, Key: "user:" + a.name, Kind: KindState, Severity: SevHigh,
 			Title:       "Compte " + a.name,
 			Detail:      fmt.Sprintf("uid %d, gid %d, dossier %s, shell %s", a.uid, a.gid, a.home, a.shell),
 			Fingerprint: fmt.Sprintf("%d:%d:%s:%s", a.uid, a.gid, a.home, a.shell),
+			Expected:    expected, Reason: reason,
 		})
+	}
+	primary := map[string]int{} // compte → son groupe principal
+	for _, a := range accs {
+		primary[a.name] = a.gid
 	}
 	for _, l := range strings.Split(string(gb), "\n") {
 		f := strings.Split(strings.TrimSpace(l), ":")
@@ -124,14 +132,80 @@ var CheckAccounts = Check{ID: checkAccounts, Removal: true, Run: func(ctx contex
 			}
 		}
 		sort.Strings(members)
+		expected, reason := groupOrigin(f[0], f[2], members, primary)
 		out = append(out, Observation{
 			Check: checkAccounts, Key: "group:" + f[0], Kind: KindState, Severity: SevMedium,
 			Title: "Groupe " + f[0], Detail: "membres : " + strings.Join(members, ", "),
 			Fingerprint: f[2] + ":" + strings.Join(members, ","),
+			Expected:    expected, Reason: reason,
 		})
 	}
 	return out, nil
 }}
+
+// passwordState décrit le champ mot de passe de shadow sans jamais le recopier.
+func passwordState(p string, known bool) string {
+	switch {
+	case !known:
+		return "mot de passe inconnu (absent de /etc/shadow)"
+	case p == "":
+		return "sans mot de passe"
+	case strings.HasPrefix(p, "$"):
+		return "mot de passe défini"
+	}
+	return "mot de passe verrouillé"
+}
+
+// accountOrigin : un compte système (UID < 1000) sans shell de connexion ni mot de passe est
+// attendu ; tout compte qui peut ouvrir une session mérite un regard, root compris.
+func accountOrigin(a account, pw string, known bool) (bool, string) {
+	pass := passwordState(pw, known)
+	locked := known && pw != "" && !strings.HasPrefix(pw, "$")
+	switch {
+	case a.isService() && !shellAllowsLogin(a.shell) && locked:
+		return true, fmt.Sprintf("compte système (UID %d), sans shell de connexion ni mot de passe", a.uid)
+	case a.name == rootUser:
+		return false, "root : shell " + a.shell + ", " + pass
+	case shellAllowsLogin(a.shell):
+		if a.isService() {
+			return false, "compte système avec un shell de connexion (" + a.shell + "), " + pass
+		}
+		return false, "compte de connexion : shell " + a.shell + ", " + pass
+	case a.isService():
+		return false, fmt.Sprintf("compte système (UID %d) sans shell, mais %s", a.uid, pass)
+	}
+	return false, fmt.Sprintf("compte d'utilisateur (UID %d) sans shell de connexion, %s", a.uid, pass)
+}
+
+// adminGroups donnent, à leurs membres, root ou de quoi le devenir (sudo, docker, disque brut,
+// hachages des mots de passe, journaux…).
+var adminGroups = map[string]bool{
+	rootUser: true, "sudo": true, "wheel": true, "admin": true, "adm": true, "shadow": true, "disk": true,
+	"kmem": true, "staff": true, "docker": true, "lxd": true, "incus-admin": true, "libvirt": true, "systemd-journal": true,
+}
+
+// groupOrigin : un groupe système (GID < 1000) est attendu, sauf s'il donne des droits
+// d'administration à quelqu'un ; un groupe d'utilisateur l'est s'il est le groupe personnel d'un
+// compte (même nom, groupe principal de ce compte), lequel est relu de son côté.
+func groupOrigin(name, gidField string, members []string, primary map[string]int) (bool, string) {
+	gid, err := strconv.Atoi(gidField)
+	if err != nil {
+		return false, "identifiant de groupe illisible"
+	}
+	if adminGroups[name] && len(members) > 0 {
+		return false, "donne des droits d'administration à " + strings.Join(members, ", ")
+	}
+	if gid < 1000 || gid == 65534 {
+		if len(members) == 0 {
+			return true, fmt.Sprintf("groupe système (GID %d), sans membre", gid)
+		}
+		return true, fmt.Sprintf("groupe système (GID %d), sans droit d'administration", gid)
+	}
+	if g, ok := primary[name]; ok && g == gid {
+		return true, "groupe personnel du compte " + name
+	}
+	return false, fmt.Sprintf("groupe d'utilisateurs (GID %d) : %s", gid, cmp.Or(strings.Join(members, ", "), "aucun membre"))
+}
 
 func splitFields(s string) []string {
 	var out []string
@@ -221,7 +295,7 @@ var CheckSSHKeys = Check{ID: "cles-ssh", Removal: true, Run: func(ctx context.Co
 				}
 				o := Observation{
 					Check: "cles-ssh", Key: key, Severity: a.loginSeverity(), Title: "Clé SSH autorisée pour " + a.name + " (" + fp + ")",
-					Detail: detail, Path: path,
+					Detail: detail, Path: path, Reason: "ouvre une session de " + a.name + " : vérifiez que c'est la vôtre",
 				}
 				if a.isService() {
 					o.Kind = KindRule

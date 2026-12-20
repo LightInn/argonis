@@ -33,10 +33,17 @@ type IntrusionNode struct {
 	Validated  bool              `json:"validated"`            // elle est validée en entier
 	Pending    int               `json:"pending"`              // éléments en attente de validation
 	Unreadable map[string]string `json:"unreadable,omitempty"` // contrôles impossibles et leur motif
-	Skipped    []string          `json:"skipped,omitempty"`    // contrôles non faits (budget de temps épuisé)
-	// Ce que valider la référence validerait : à relire avant de valider.
+	// Contrôles indisponibles sur cette machine (rien à lire : pas de journal d'authentification
+	// ni de journald lisible…) et leur motif. Ils n'empêchent pas de la dire saine.
+	Unavailable map[string]string `json:"unavailable,omitempty"`
+	Skipped     []string          `json:"skipped,omitempty"` // contrôles non faits (budget de temps épuisé)
+	// Ce que valider la référence validerait : à relire avant de valider. Les éléments à
+	// regarder (expected faux) viennent d'abord, puis ceux qui sont démontrablement d'origine.
 	PendingEntries []IntrusionEntry `json:"pending_entries,omitempty"`
 	PendingDigest  string           `json:"pending_digest,omitempty"` // à renvoyer tel quel à la validation
+	PendingReview  int              `json:"pending_review"`           // éléments en attente qui méritent un regard
+	// Éléments en attente démontrablement d'origine (paquet non modifié, compte système…).
+	PendingExpected int `json:"pending_expected"`
 }
 
 // IntrusionEntry est un élément en attente de validation (aucun secret : titre, clé, chemin).
@@ -45,6 +52,10 @@ type IntrusionEntry struct {
 	Key   string `json:"key"`
 	Title string `json:"title"`
 	Path  string `json:"path,omitempty"`
+	// Expected : démontrablement d'origine. Reason dit pourquoi (quel paquet l'a livré), ou ce
+	// qui mérite un regard.
+	Expected bool   `json:"expected"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 // IntrusionSignal : change vaut rule, added, modified ou removed ; status open, in_progress,
@@ -80,7 +91,7 @@ func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode) 
 			At: r.FinishedAt.UTC().Format(time.RFC3339), DurationMS: r.FinishedAt.Sub(r.StartedAt).Milliseconds(),
 			OK: r.OK, Incomplete: r.Incomplete, Files: r.Files, Bytes: r.Bytes, CPUms: r.CPUms, Message: r.Message,
 		}
-		o.Unreadable, o.Skipped = r.Unreadable, r.Skipped
+		o.Unreadable, o.Unavailable, o.Skipped = r.Unreadable, nilIfEmpty(r.Unavailable), r.Skipped
 	}
 	if n.Validated {
 		return o, nil
@@ -89,11 +100,20 @@ func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode) 
 	if err != nil {
 		return o, err
 	}
-	for _, e := range pend {
-		o.PendingEntries = append(o.PendingEntries, IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path})
+	review, expected := store.SplitPending(pend)
+	for _, e := range append(review, expected...) {
+		o.PendingEntries = append(o.PendingEntries, IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path, Expected: e.Expected, Reason: e.Reason})
 	}
 	o.PendingDigest = store.PendingDigest(pend)
+	o.PendingReview, o.PendingExpected = len(review), len(expected)
 	return o, nil
+}
+
+func nilIfEmpty(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 // BuildIntrusion lit l'état des contrôles. node vide : toutes les machines ; closed : avec les signaux clos.

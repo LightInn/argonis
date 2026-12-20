@@ -192,13 +192,18 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 	rctx, cancel := context.WithTimeout(ctx, cfg.budget)
 	defer cancel()
 	env := intrusion.NewEnv(tg.Reader, cache, intrusion.NewThrottle(cfg.files, cfg.bytes, nil))
+	// Tant que la référence attend d'être relue, chaque élément est classé (attendu ou à
+	// regarder) : cela coûte la lecture de la base de paquets, inutile ensuite.
+	if classify, err := c.Store.IntrusionClassify(wctx, tg.Node); err == nil {
+		env.Classify(classify)
+	}
 	cpu0 := intrusion.ThreadCPU()
 	res := intrusion.Run(rctx, cfg.checks, env, cfg.budget)
 	cpu := intrusion.ThreadCPU() - cpu0
 
 	run := store.IntrusionRun{
 		Node: tg.Node, StartedAt: started, FinishedAt: time.Now(), OK: len(res.Ran) > 0,
-		Incomplete: res.Incomplete, Unreadable: res.Unreadable, Skipped: res.Skipped,
+		Incomplete: res.Incomplete, Unreadable: res.Unreadable, Unavailable: res.Unavailable, Skipped: res.Skipped,
 		Files: res.Files, Bytes: res.Bytes, CPUms: cpu.Milliseconds(),
 	}
 	var fresh []store.IntrusionSignal
@@ -209,6 +214,7 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 			obs[i] = store.IntrusionObs{
 				Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
 				Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
+				Expected: o.Expected, Reason: o.Reason,
 			}
 		}
 		ran := map[string]bool{}
@@ -229,7 +235,7 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 	if err := c.Store.SaveIntrusionRun(wctx, run); err != nil {
 		slog.Warn("contrôle d'intrusion : passage non enregistré", "machine", tg.Node, "erreur", err)
 	}
-	slog.Info("contrôle d'intrusion", "machine", tg.Node, "contrôles", len(res.Ran), "impossibles", len(res.Unreadable),
+	slog.Info("contrôle d'intrusion", "machine", tg.Node, "contrôles", len(res.Ran), "impossibles", len(res.Unreadable), "indisponibles", len(res.Unavailable),
 		"fichiers", res.Files, "octets", res.Bytes, "durée", res.Elapsed.Round(time.Millisecond), "cpu", cpu.Round(time.Millisecond))
 	c.alertIntrusion(wctx, cfg, fresh)
 }

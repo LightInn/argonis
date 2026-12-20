@@ -1,0 +1,280 @@
+package intrusion
+
+import (
+	"cmp"
+	"context"
+	"crypto/md5"  //nolint:gosec // dpkg note ses fichiers en MD5 : on compare, on ne protège rien
+	"crypto/sha1" //nolint:gosec // apk note ses fichiers en SHA-1 : on compare, on ne protège rien
+	"encoding/base64"
+	"encoding/hex"
+	"strings"
+)
+
+// Origine des fichiers suivis. Un fichier livré par un paquet de la distribution et non
+// modifié depuis est « attendu » : on le prouve avec la base du gestionnaire de paquets, lue
+// comme n'importe quel fichier (la même lecture sert l'hôte et les instances Incus).
+//   - dpkg (Debian, Ubuntu) : /var/lib/dpkg/status donne les fichiers de configuration de
+//     chaque paquet (« conffiles ») et leur MD5 ; /var/lib/ucf ceux que gère ucf (sshd_config) ;
+//     les /var/lib/dpkg/info/<paquet>.md5sums, lus seulement s'il le faut, les unités systemd
+//     livrées dans /usr/lib/systemd/system, dont /etc/systemd/system ne garde que des liens.
+//   - apk (Alpine) : /lib/apk/db/installed donne le SHA-1 de chaque fichier.
+// La base rpm (SQLite ou Berkeley DB d'en-têtes binaires) n'est pas lue : sur Fedora, RHEL ou
+// SUSE, les fichiers restent « à regarder ».
+
+// maxPkgDB borne la lecture d'une base de paquets (le fichier status d'un gros système fait
+// quelques Mio).
+const maxPkgDB = 16 << 20
+
+const (
+	dpkgStatus = "/var/lib/dpkg/status"
+	dpkgInfo   = "/var/lib/dpkg/info/"
+	ucfHashes  = "/var/lib/ucf/hashfile"
+	ucfReg     = "/var/lib/ucf/registry"
+	apkDB      = "/lib/apk/db/installed"
+)
+
+// pkgFile : le paquet qui a livré un fichier et la somme de son contenu d'origine
+// (« md5:<hex> » ou « sha1:<hex> »).
+type pkgFile struct{ pkg, sum string }
+
+// unitFile : une unité systemd livrée par un paquet (chemin absolu).
+type unitFile struct{ pkg, path string }
+
+type dpkgPkg struct{ name, file string } // file : nom du .md5sums dans /var/lib/dpkg/info
+
+// pkgIndex est la base de paquets d'une machine, lue une fois par passage.
+type pkgIndex struct {
+	kind  string             // "dpkg", "apk", ou vide : aucune base lisible
+	why   string             // si kind est vide : pourquoi
+	files map[string]pkgFile // chemin absolu → paquet et somme d'origine
+	pkgs  []dpkgPkg          // paquets installés (dpkg), pour lire leurs md5sums à la demande
+	units map[string][]unitFile
+	read  bool // units chargé
+}
+
+// packages charge la base de paquets au premier besoin.
+func (e *Env) packages(ctx context.Context) *pkgIndex {
+	if e.pkgs != nil {
+		return e.pkgs
+	}
+	ix := &pkgIndex{files: map[string]pkgFile{}}
+	e.pkgs = ix
+	b, err := e.ReadMax(ctx, dpkgStatus, maxPkgDB)
+	if err == nil {
+		ix.kind = "dpkg"
+		ix.pkgs = parseDpkgStatus(string(b), ix.files)
+		e.loadUCF(ctx, ix)
+		return ix
+	}
+	if !skippable(err) {
+		ix.why = "base des paquets illisible : " + err.Error()
+		return ix
+	}
+	b, err = e.ReadMax(ctx, apkDB, maxPkgDB)
+	switch {
+	case err == nil:
+		ix.kind = "apk"
+		parseApkInstalled(string(b), ix.files)
+	case skippable(err):
+		ix.why = "aucune base de paquets lisible (dpkg ou apk)"
+	default:
+		ix.why = "base des paquets illisible : " + err.Error()
+	}
+	return ix
+}
+
+// dpkgPara est un paragraphe de /var/lib/dpkg/status.
+type dpkgPara struct {
+	name, arch, multi, status string
+	conf                      []string // lignes « chemin md5 [obsolete] »
+}
+
+func parseDpkgPara(para string) dpkgPara {
+	var p dpkgPara
+	inConf := false
+	for _, l := range strings.Split(para, "\n") {
+		if strings.HasPrefix(l, " ") {
+			if inConf {
+				p.conf = append(p.conf, strings.TrimSpace(l))
+			}
+			continue
+		}
+		k, v, _ := strings.Cut(l, ":")
+		v = strings.TrimSpace(v)
+		inConf = k == "Conffiles"
+		switch k {
+		case "Package":
+			p.name = v
+		case "Architecture":
+			p.arch = v
+		case "Multi-Arch":
+			p.multi = v
+		case "Status":
+			p.status = v
+		}
+	}
+	return p
+}
+
+// addConffiles relève les fichiers de configuration du paquet, sauf ceux qu'il a abandonnés.
+func (p dpkgPara) addConffiles(files map[string]pkgFile) {
+	for _, c := range p.conf {
+		f := strings.Fields(c)
+		if len(f) < 2 || len(f) > 2 && f[2] == "obsolete" || len(f[1]) != 32 {
+			continue
+		}
+		files[f[0]] = pkgFile{pkg: p.name, sum: "md5:" + f[1]}
+	}
+}
+
+// parseDpkgStatus relève les fichiers de configuration des paquets présents (installés, ou
+// retirés en gardant leur configuration) et rend la liste des paquets installés.
+func parseDpkgStatus(s string, files map[string]pkgFile) []dpkgPkg {
+	var out []dpkgPkg
+	for _, para := range strings.Split(s, "\n\n") {
+		p := parseDpkgPara(para)
+		installed := strings.HasSuffix(p.status, " installed")
+		if p.name == "" || !installed && !strings.HasSuffix(p.status, " config-files") {
+			continue
+		}
+		p.addConffiles(files)
+		if !installed {
+			continue
+		}
+		file := p.name
+		if p.multi == "same" && p.arch != "" {
+			file += ":" + p.arch
+		}
+		out = append(out, dpkgPkg{name: p.name, file: file + ".md5sums"})
+	}
+	return out
+}
+
+// loadUCF ajoute les fichiers de configuration gérés par ucf (hors conffiles de dpkg).
+func (e *Env) loadUCF(ctx context.Context, ix *pkgIndex) {
+	hb, err := e.ReadMax(ctx, ucfHashes, maxPkgDB)
+	if err != nil {
+		return
+	}
+	owner := map[string]string{}
+	if rb, err := e.ReadMax(ctx, ucfReg, maxPkgDB); err == nil {
+		for _, l := range strings.Split(string(rb), "\n") {
+			if f := strings.Fields(l); len(f) == 2 {
+				owner[f[1]] = f[0]
+			}
+		}
+	}
+	for _, l := range strings.Split(string(hb), "\n") {
+		f := strings.Fields(l)
+		if len(f) != 2 || len(f[0]) != 32 {
+			continue
+		}
+		if _, ok := ix.files[f[1]]; !ok {
+			ix.files[f[1]] = pkgFile{pkg: owner[f[1]], sum: "md5:" + f[0]}
+		}
+	}
+}
+
+// parseApkInstalled relève les fichiers de la base d'apk : « P: » paquet, « F: » dossier,
+// « R: » fichier, « Z:Q1<base64> » son SHA-1.
+func parseApkInstalled(s string, files map[string]pkgFile) {
+	var pkg, dir, file string
+	for _, l := range strings.Split(s, "\n") {
+		if len(l) < 2 || l[1] != ':' {
+			continue
+		}
+		v := l[2:]
+		switch l[0] {
+		case 'P':
+			pkg, dir, file = v, "", ""
+		case 'F':
+			dir, file = v, ""
+		case 'R':
+			file = v
+		case 'Z':
+			raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(v, "Q1"))
+			if file == "" || !strings.HasPrefix(v, "Q1") || err != nil {
+				continue
+			}
+			p := "/" + file
+			if dir != "" {
+				p = "/" + dir + "/" + file
+			}
+			files[p] = pkgFile{pkg: pkg, sum: "sha1:" + hex.EncodeToString(raw)}
+		}
+	}
+}
+
+// loadUnits lit les md5sums des paquets installés et garde les unités systemd livrées,
+// indexées par MD5 du contenu.
+func (e *Env) loadUnits(ctx context.Context, ix *pkgIndex) {
+	ix.read = true
+	ix.units = map[string][]unitFile{}
+	for _, p := range ix.pkgs {
+		if ctx.Err() != nil {
+			return
+		}
+		b, err := e.Read(ctx, dpkgInfo+p.file)
+		if err != nil {
+			continue // paquet sans fichier, ou trop gros : ses unités ne seront pas reconnues
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			sum, path, ok := strings.Cut(l, "  ")
+			if !ok || len(sum) != 32 || !strings.Contains(path, "systemd/system/") {
+				continue
+			}
+			ix.units[sum] = append(ix.units[sum], unitFile{pkg: p.name, path: "/" + path})
+		}
+	}
+}
+
+func sums(data []byte) (md5hex, sha1hex string) {
+	m := md5.Sum(data)  //nolint:gosec // voir l'import
+	s := sha1.Sum(data) //nolint:gosec // voir l'import
+	return "md5:" + hex.EncodeToString(m[:]), "sha1:" + hex.EncodeToString(s[:])
+}
+
+// origin dit si le contenu data du fichier path est celui qu'un paquet a livré, et pourquoi.
+// Sans classement demandé (référence déjà validée) ou sans contenu lu, rien n'est dit.
+func (e *Env) origin(ctx context.Context, path string, data []byte) (bool, string) {
+	if !e.classify || data == nil {
+		return false, ""
+	}
+	ix := e.packages(ctx)
+	if ix.kind == "" {
+		return false, "origine inconnue : " + ix.why
+	}
+	m, s := sums(data)
+	if f, ok := ix.files[path]; ok {
+		by := "du paquet " + f.pkg
+		if f.pkg == "" {
+			by = "d'un paquet"
+		}
+		if f.sum == m || f.sum == s {
+			return true, "livré par le paquet " + cmp.Or(f.pkg, "?") + ", non modifié"
+		}
+		return false, "fichier " + by + ", modifié depuis son installation"
+	}
+	if ix.kind == "dpkg" && strings.Contains(path, "/systemd/system/") {
+		if !ix.read {
+			e.loadUnits(ctx, ix)
+		}
+		if u, ok := pickUnit(ix.units[strings.TrimPrefix(m, "md5:")], baseName(path)); ok {
+			return true, "identique à " + u.path + ", livré par le paquet " + u.pkg + " (unité activée)"
+		}
+	}
+	return false, "n'appartient à aucun paquet"
+}
+
+// pickUnit préfère l'unité livrée du même nom (un alias en porte souvent un autre).
+func pickUnit(us []unitFile, name string) (unitFile, bool) {
+	for _, u := range us {
+		if baseName(u.path) == name {
+			return u, true
+		}
+	}
+	if len(us) > 0 {
+		return us[0], true
+	}
+	return unitFile{}, false
+}

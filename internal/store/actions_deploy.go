@@ -60,6 +60,14 @@ func upgradeCmd(ecos map[string]bool) string {
 	return ""
 }
 
+// inGuest lance cmd dans une instance ou un conteneur depuis son hôte : « prefix -- sh -c '…' ».
+// La commande entière passe entre apostrophes : une apostrophe qu'elle contiendrait (nom de
+// paquet lu dans l'invité, commande réglée par l'utilisateur) n'en sort pas, et rien ne
+// s'exécute dans le shell de l'hôte.
+func inGuest(prefix, cmd string) string {
+	return prefix + " -- sh -c '" + strings.ReplaceAll(cmd, "'", `'\''`) + "'"
+}
+
 // upgradeOn dit où lancer la mise à jour : depuis l'hôte Incus pour une instance, sinon sur
 // la machine elle-même, avec sudo (sauf apk, lancé en root sur Alpine).
 func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
@@ -69,15 +77,13 @@ func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
 			if d.IncusProject != "" && d.IncusProject != "default" {
 				proj = " --project " + d.IncusProject
 			}
-			// La commande entière passe entre apostrophes : une apostrophe qu'elle contiendrait
-			// n'en sort pas.
-			cmd = "incus exec" + proj + " " + d.Instance + " -- sh -c '" + strings.ReplaceAll(cmd, "'", `'\''`) + "'"
+			cmd = inGuest("incus exec"+proj+" "+d.Instance, cmd)
 		}
 		return "Instance Incus : la mettre à jour depuis l'hôte, sans s'y connecter.", cmd
 	}
 	if d != nil && d.Runtime == report.RuntimeProxmox {
 		if cmd != "" {
-			cmd = "pct exec " + d.Instance + " -- sh -c '" + cmd + "'"
+			cmd = inGuest("pct exec "+d.Instance, cmd)
 		}
 		return "Conteneur Proxmox : le mettre à jour depuis le nœud, sans s'y connecter.", cmd
 	}

@@ -352,4 +352,9 @@ func TestUpgradeOnProxmox(t *testing.T) {
 	if cmd != "pct exec 101 -- sh -c 'apt update && apt upgrade -y'" || !strings.Contains(step, "Proxmox") {
 		t.Fatalf("%q / %q", step, cmd)
 	}
+	// Une apostrophe venue de l'invité ne sort pas du sh -c : le nœud n'exécute rien d'autre.
+	_, cmd = upgradeOn(d, "pve1.web", "apt install --only-upgrade 'x'; reboot")
+	if cmd != `pct exec 101 -- sh -c 'apt install --only-upgrade '\''x'\''; reboot'` {
+		t.Fatalf("échappement : %q", cmd)
+	}
 }

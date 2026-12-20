@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -96,20 +97,30 @@ func MissingMessage(full string, missing []string) string {
 		full, strings.Join(missing, " » ni « "))
 }
 
+// Noms GitHub : un propriétaire (lettres, chiffres, tirets) et un dépôt (plus « . » et « _ »).
+var (
+	ownerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+	repoName  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
 // Slug lit « organisation/nom » dans une adresse GitHub (https, ssh ou « organisation/nom »).
+// Un chemin local (« /srv/gitops », « ./infra ») n'en est pas un.
 func Slug(s string) (owner, repo string, ok bool) {
 	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, ".") || strings.HasPrefix(s, "~") {
+		return "", "", false
+	}
 	if rest, found := strings.CutPrefix(s, "git@github.com:"); found {
 		s = rest
 	} else if u, err := url.Parse(s); err == nil && u.Host != "" {
 		if !strings.EqualFold(u.Host, "github.com") && !strings.EqualFold(u.Host, "www.github.com") {
 			return "", "", false
 		}
-		s = u.Path
+		s = strings.TrimPrefix(u.Path, "/")
 	}
-	s = strings.TrimSuffix(strings.Trim(s, "/"), ".git")
+	s = strings.TrimSuffix(strings.TrimSuffix(s, "/"), ".git")
 	owner, repo, found := strings.Cut(s, "/")
-	if !found || owner == "" || repo == "" || strings.Contains(repo, "/") || strings.ContainsAny(s, " @:=*") {
+	if !found || !ownerName.MatchString(owner) || !repoName.MatchString(repo) || strings.Contains(repo, "..") || repo == "." {
 		return "", "", false
 	}
 	return owner, repo, true

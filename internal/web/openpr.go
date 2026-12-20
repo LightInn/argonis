@@ -48,7 +48,7 @@ func (s *Server) openPR(w http.ResponseWriter, r *http.Request) {
 		s.renderOpenPR(w, openPRView{State: stateError, Message: err.Error()})
 		return
 	}
-	s.renderOpenPR(w, openPRView{State: "pending", StatusURL: statusURL(req.Repo, req.File, req.Name)})
+	s.renderOpenPR(w, openPRView{State: statusPending, StatusURL: statusURL(req.Repo, req.File, req.Name)})
 }
 
 // openPRStatus rend l'état de la dernière demande pour une ligne.
@@ -65,7 +65,7 @@ func (s *Server) openPRStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := openPRView{State: res.State, URL: res.URL, Number: res.Number, Existing: res.Existing, Message: res.Message}
-	if res.State == "pending" {
+	if res.State == statusPending {
 		v.StatusURL = statusURL(repo, file, name)
 		// Une demande restée sans réponse plus de 2 minutes : le collecteur ne tourne sans doute pas.
 		if !res.At.IsZero() && time.Since(res.At) > 2*time.Minute {

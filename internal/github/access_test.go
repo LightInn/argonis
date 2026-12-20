@@ -83,6 +83,11 @@ func TestSlug(t *testing.T) {
 		"https://gitlab.com/o/infra.git": "",
 		"github:o/*":                     "",
 		"o/infra/sous":                   "",
+		"/srv/gitops":                    "",
+		"./infra":                        "",
+		"../o/infra":                     "",
+		"o/..":                           "",
+		"-o/infra":                       "",
 	} {
 		o, r, ok := Slug(in)
 		got := ""

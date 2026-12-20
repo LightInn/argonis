@@ -164,6 +164,9 @@ func httpURL(v string) bool {
 func validateImagePatterns(v string) (string, error) {
 	var out []string
 	for _, p := range splitPatterns(v) {
+		if registryOnly(p) {
+			p += "/*" // « registry.local:5000 » : tout le registre
+		}
 		switch {
 		case strings.Contains(p, "://"):
 			return "", fmt.Errorf("%q : sans https://, par exemple %s", p, imageExample(p))
@@ -176,6 +179,12 @@ func validateImagePatterns(v string) (string, error) {
 		out = append(out, p)
 	}
 	return mergePatterns(strings.Join(out, "\n"), ""), nil
+}
+
+// registryOnly : un registre seul, sans chemin (« registry.local:5000 », « harbor.exemple.fr »).
+func registryOnly(p string) bool {
+	return !strings.Contains(p, "/") && !strings.Contains(p, "://") && !strings.Contains(p, "*") &&
+		(strings.Contains(p, ".") || strings.Contains(p, ":") || p == "localhost")
 }
 
 // imageExample : le motif que la saisie voulait sans doute dire.

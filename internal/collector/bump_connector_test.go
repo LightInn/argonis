@@ -124,19 +124,40 @@ func TestCatalogListsTokenRepos(t *testing.T) {
 	}
 }
 
-func TestRequestWaitsForReloadedSettings(t *testing.T) {
+func TestRequestWaitsOnlyForUnreadSettings(t *testing.T) {
 	b, st := prBumper(t, (&fakeGH{}).start(t), BumpRepo{Name: "ok", URL: "https://github.com/o/ok.git"})
 	ctx := context.Background()
-	_ = st.SetMeta(ctx, store.MetaConnTest, time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano))
+	stamp := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339Nano) }
+	pending := func() bool { req, _ := st.Meta(ctx, store.MetaConnTest); return req != "" }
+
+	// Pendant une analyse, sans réglage enregistré depuis la dernière relecture : traitée tout de suite.
+	_ = st.SetMeta(ctx, store.MetaSettingsAt, stamp(-time.Hour))
+	_ = st.SetMeta(ctx, store.MetaConnTest, stamp(0))
 	b.testTick(ctx)
-	if req, _ := st.Meta(ctx, store.MetaConnTest); req == "" {
-		t.Fatal("une demande postérieure aux derniers réglages reçus doit attendre leur relecture")
+	if pending() {
+		t.Fatal("rien à relire : la demande doit être traitée")
+	}
+
+	// Un dépôt vient d'être ajouté, le collecteur ne l'a pas encore relu : elle attend.
+	_ = st.SetMeta(ctx, store.MetaSettingsAt, stamp(time.Second))
+	_ = st.SetMeta(ctx, store.MetaConnTest, stamp(2*time.Second))
+	b.testTick(ctx)
+	if !pending() {
+		t.Fatal("la demande doit attendre la relecture des réglages")
 	}
 	b.mu.Lock()
-	b.appliedAt = time.Now().Add(2 * time.Minute)
+	b.appliedAt = time.Now().Add(3 * time.Second)
 	b.mu.Unlock()
 	b.testTick(ctx)
-	if req, _ := st.Meta(ctx, store.MetaConnTest); req != "" {
-		t.Fatal("la demande doit être traitée une fois les réglages relus")
+	if pending() {
+		t.Fatal("réglages relus : la demande doit être traitée")
+	}
+
+	// La relecture n'arrive jamais (erreur de réglages) : traitée au bout de requestWait.
+	_ = st.SetMeta(ctx, store.MetaSettingsAt, stamp(time.Hour))
+	_ = st.SetMeta(ctx, store.MetaConnTest, stamp(-requestWait))
+	b.testTick(ctx)
+	if pending() {
+		t.Fatal("une demande ne doit jamais rester bloquée")
 	}
 }

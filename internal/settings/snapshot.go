@@ -66,6 +66,23 @@ func Save(ctx context.Context, st *store.Store, fallback config.Config, ch Chang
 	return cur, err
 }
 
+// FieldErrors valide chaque valeur à remplacer et rend toutes les erreurs, par clé (une
+// saisie refusée à la fois obligerait à corriger un champ par essai).
+func FieldErrors(ch Change) map[string]string {
+	errs := map[string]string{}
+	for k, v := range ch.Set {
+		f, ok := Lookup(k)
+		if !ok {
+			errs[k] = "réglage inconnu"
+			continue
+		}
+		if _, err := Validate(f, v); err != nil {
+			errs[k] = err.Error()
+		}
+	}
+	return errs
+}
+
 // FromForm traduit un formulaire de groupe en modification : seuls les champs qui
 // changent sont enregistrés. Un secret laissé vide reste inchangé ; la case « reset »
 // d'un champ le ramène à la valeur du serveur.

@@ -332,6 +332,16 @@
     syncSober();
     if (doc.body.classList.contains("pre-page")) setInterval(fetchScene, 60000);
   }
+  // ---------------------------------------------------------------- filtre des listes à cocher
+  // <input data-filter="#id"> masque les cases de #id dont le libellé ne contient pas la saisie.
+  function filterChecks(input) {
+    var q = input.value.trim().toLowerCase(), box = $(input.getAttribute("data-filter"));
+    if (!box) return;
+    $$("label", box).forEach(function (l) { l.hidden = q !== "" && l.textContent.toLowerCase().indexOf(q) < 0; });
+  }
+  doc.addEventListener("input", function (e) { if (e.target.hasAttribute && e.target.hasAttribute("data-filter")) filterChecks(e.target); });
+  doc.addEventListener("htmx:afterSettle", function () { $$("[data-filter]").forEach(filterChecks); });
+
   doc.addEventListener("DOMContentLoaded", boot);
   doc.addEventListener("htmx:afterSettle", function (e) {
     clock(); magnets(); syncSober();

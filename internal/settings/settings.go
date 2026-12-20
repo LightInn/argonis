@@ -77,7 +77,7 @@ type Field struct {
 var Fields = []Field{
 	{
 		Key: keyWebhooks, Group: GroupAlerts, Label: "Destinations des alertes", Kind: List, Secret: true,
-		Help: "Une adresse par ligne : Discord, Slack, ntfy ou JSON. Préfixe facultatif discord: slack: ntfy: json:. Les adresses contiennent un secret : elles ne sont jamais réaffichées.",
+		Help: "Discord, Slack, ntfy ou JSON, préfixe facultatif discord: slack: ntfy: json:. Les adresses contiennent un secret : elles ne sont jamais réaffichées.",
 	},
 	{
 		Key: "alerts.min", Group: GroupAlerts, Label: "Seuil d'alerte", Kind: Select, Options: []string{"urgent", "haute", "moyenne"},
@@ -108,11 +108,11 @@ var Fields = []Field{
 	},
 	{
 		Key: keyRepos, Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List, Example: "organisation/infra",
-		Help: "Une ligne par dépôt : organisation/nom, nom=https://github.com/org/depot.git@branche, ou github:org/* pour tous les dépôts non archivés d'une organisation. Argonis y retrouve le fichier qui déclare chaque image ou chart, et les PR de Renovate. Ne mettez pas le jeton dans l'adresse.",
+		Help: "organisation/nom, nom=adresse@branche, nom=/chemin (dossier local) ou github:organisation/* (tous ses dépôts). Jamais de jeton dans l'adresse.",
 	},
 	{
 		Key: keyRepoMap, Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List, Example: "fluxcd-calebasse:apps/overlays/prod/=*prod*",
-		Help: "Une ligne par règle : dépôt:préfixe-de-chemin=motif (ex. fluxcd-calebasse:apps/overlays/prod/=*prod*). Limite une déclaration aux cibles dont le nom correspond au motif, quand deux clusters partagent une image. Sans règle, Argonis rattache par la release Flux puis par le dossier de cluster.",
+		Help: "Sans règle, Argonis rattache par la release Flux puis par le dossier de cluster ; une règle dépôt:chemin=cible tranche quand deux clusters partagent une image.",
 	},
 	{
 		Key: keyPRInterval, Group: GroupConnectors, Label: "PR Renovate : fréquence", Kind: Text,
@@ -124,16 +124,16 @@ var Fields = []Field{
 	{Key: "connectors.nvd", Group: GroupConnectors, Label: "Scores NVD (NIST)", Kind: Bool, Help: "Sévérité CVSS des failles dont l'avis OSV n'a pas encore de score."},
 	{
 		Key: keyFeeds, Group: GroupConnectors, Label: "Veille : flux RSS ou Atom", Kind: List, Example: "https://www.openwall.com/lists/oss-security/feed/",
-		Help: "Une adresse par ligne (bulletins d'éditeurs, listes de diffusion publiées en flux comme oss-security). Les annonces qui citent un paquet ou une image installés sont signalées avant OSV.",
+		Help: "Les annonces qui citent un paquet ou une image installés sont signalées avant OSV.",
 	},
 
 	{
 		Key: keyOwnImages, Group: GroupScan, Label: "Images développées par vous", Kind: List, Example: "harbor.exemple.fr/calebasse/*",
-		Help: "Un motif par ligne (harbor.exemple.fr/calebasse/*). Les images d'un registre privé sont déjà comptées comme les vôtres, sauf celles des projets de cache ou de miroir (proxy, library, mirror…) : ce réglage ajoute celles que cette règle manque, par exemple le projet library de Harbor quand il contient vos images. ARGONIS_OWN_IMAGES est conservé.",
+		Help: "Les images d'un registre privé comptent déjà comme les vôtres, sauf ses projets de cache (proxy, library, mirror…).",
 	},
 	{
 		Key: keyHostCommands, Group: GroupScan, Label: "Mise à jour des machines (commandes)", Kind: List, Example: "infra=./cli.sh update host",
-		Help: "Une ligne par machine : nom=commande (ex. infra=./cli.sh update host). * vaut pour toutes. Sert quand vos machines se mettent à jour par Ansible, Terraform ou un script plutôt que par apt à la main.",
+		Help: "machine=commande ; * vaut pour toutes les machines. Pour qui met à jour ses machines par Ansible, Terraform ou un script.",
 	},
 	{
 		Key: keyIntrusionEvery, Group: GroupScan, Label: "Contrôle d'intrusion : fréquence", Kind: Text,
@@ -233,7 +233,8 @@ func Apply(ctx context.Context, st *store.Store, base config.Config, c Change) (
 	if err := st.SetMeta(ctx, MetaKey, next.Encode()); err != nil {
 		return nil, err
 	}
-	_ = st.SetMeta(ctx, MetaKey+"_at", time.Now().UTC().Format(time.RFC3339))
+	// à la nanoseconde : le collecteur compare cette date à celle de sa dernière relecture
+	_ = st.SetMeta(ctx, store.MetaSettingsAt, time.Now().UTC().Format(time.RFC3339Nano))
 	st.TouchData(ctx) // les actions (commande d'un hôte) en dépendent
 	return next, nil
 }
@@ -484,7 +485,7 @@ func checkRepoLine(l string) error {
 	}
 	name, loc, ok := strings.Cut(l, "=")
 	if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(loc) == "" {
-		return fmt.Errorf("%q : attendu organisation/nom, nom=https://forge/organisation/nom.git@branche ou github:organisation/*", l)
+		return fmt.Errorf("%q : attendu organisation/nom (GitHub), nom=https://forge/organisation/nom.git@branche, nom=/chemin (dossier local) ou github:organisation/*", l)
 	}
 	if i := strings.Index(loc, "://"); i >= 0 {
 		rest := loc[i+3:]

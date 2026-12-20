@@ -79,12 +79,18 @@ func TestListValidatorsExplainWithAnExample(t *testing.T) {
 		{keyRepos, "o/infra", "infra=https://github.com/o/infra.git"},
 		{keyRepos, "https://github.com/o/infra", "infra=https://github.com/o/infra.git"},
 		{keyRepos, "infra", "attendu organisation/nom"},
+		{keyRepos, "/srv/gitops", "nom=/chemin"},
+		{keyRepos, "./infra", "nom=/chemin"},
+		{keyRepos, "gitops=/srv/gitops", "gitops=/srv/gitops"},
+		{keyRepos, "infra/gitops", "gitops=https://github.com/infra/gitops.git"}, // forme courte GitHub, montrée à la saisie
 		{keyRepos, "infra=https://user:ghp_x@github.com/o/infra.git", "pas de jeton"},
 		{keyRepoMap, "infra", "infra:clusters/prod/=*prod*"},
 		{keyOwnImages, "https://harbor.x/calebasse/api:1.2", "sans https://, par exemple harbor.x/calebasse/*"},
 		{keyOwnImages, "ghcr.io/moi/app:2", "sans tag"},
 		{keyOwnImages, "ghcr.io/moi/*, harbor.x/p/*", "ghcr.io/moi/*\nharbor.x/p/*"},
 		{keyOwnImages, "ghcr.io/[moi/*", "motif illisible"},
+		{keyOwnImages, "registry.local:5000", "registry.local:5000/*"},
+		{keyOwnImages, "registry.local:5000/app:1", "par exemple registry.local:5000/*"},
 		{keyFeeds, "oss-security", "par exemple https://"},
 	} {
 		f, _ := Lookup(c.key)

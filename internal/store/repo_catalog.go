@@ -11,6 +11,8 @@ import (
 const (
 	MetaRepoCatalogReq = "repo_catalog_request" // demande, consommée par le collecteur
 	MetaRepoCatalog    = "repo_catalog"         // dernière liste (JSON RepoCatalog)
+	// MetaSettingsAt : date (RFC 3339 à la nanoseconde) du dernier enregistrement de réglages.
+	MetaSettingsAt = "settings_at"
 )
 
 // RepoCatalog est la liste des dépôts lisibles avec le jeton (jamais le jeton lui-même).

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -39,6 +40,9 @@ func TestRepoPickerChecksTokenRepos(t *testing.T) {
 		t.Fatal("les dépôts du jeton doivent être proposés à cocher, et servir d'exemple")
 	}
 
+	if strings.Contains(b, `data-filter="#repo-checks"`) {
+		t.Error("pas de filtre pour deux dépôts")
+	}
 	w = post(t, h, "/parametres/liste/pick", url.Values{"key": {"connectors.repos"}, "repo": {"o/infra"}}, true)
 	if load() != "infra=https://github.com/o/infra.git@main" || !strings.Contains(w.Body.String(), "Sélection enregistrée") {
 		t.Fatalf("sélection : %q %s", load(), w.Body.String())
@@ -48,6 +52,12 @@ func TestRepoPickerChecksTokenRepos(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), `name="repo" value="o/infra" checked`) {
 		t.Error("le dépôt choisi doit rester coché")
+	}
+	if !strings.Contains(w.Body.String(), "vérification…") {
+		t.Error("la vérification en cours doit se voir sous le dépôt")
+	}
+	if !strings.Contains(w.Body.String(), "nom=/chemin (dossier local)") {
+		t.Error("chaque liste garde une phrase d'aide")
 	}
 	if w = post(t, h, "/parametres/liste/pick", url.Values{"key": {"connectors.repos"}, "repo": {"o/infra"}}, true); !strings.Contains(w.Body.String(), "Rien à enregistrer") {
 		t.Error("même sélection : rien à enregistrer")
@@ -145,5 +155,86 @@ func TestAmbiguousDeclarationsAskForATarget(t *testing.T) {
 	v, _ := settings.Load(ctx, st)
 	if v["connectors.repo_map"] != "a:x/redis.yaml=redis" {
 		t.Fatalf("%v", v)
+	}
+}
+
+func TestLongRepoCatalogHasAFilter(t *testing.T) {
+	st := seed(t)
+	ctx := context.Background()
+	cat := store.RepoCatalog{}
+	for i := range 31 {
+		cat.Repos = append(cat.Repos, store.CatalogRepo{FullName: "o/r" + strconv.Itoa(i), Branch: "main"})
+	}
+	if err := st.SetRepoCatalog(ctx, cat); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, b, _ := get(t, srv.Handler(), "GET", "/parametres?tab=connectors", nil)
+	if !strings.Contains(b, `data-filter="#repo-checks"`) || !strings.Contains(b, "Filtrer les 31 dépôts") || strings.Contains(b, "<script>") {
+		t.Fatal("un long catalogue doit avoir un filtre, sans script en ligne")
+	}
+}
+
+func TestSettingsFormShowsEveryErrorOnItsField(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	w := post(t, h, "/parametres", url.Values{"group": {"scan"}, "scan.interval": {"abc"}, "scan.match_interval": {"-5m"}, "intrusion.hour": {"99"}}, true)
+	b := w.Body.String()
+	for _, want := range []string{"3 réglages à corriger", `id="err-scan.interval"`, `id="err-scan.match_interval"`, `id="err-intrusion.hour"`, `aria-invalid="true"`, `value="abc"`, "heure entre 0 et 23"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("absent : %s", want)
+		}
+	}
+	if v, _ := settings.Load(context.Background(), st); len(v) != 0 {
+		t.Errorf("rien ne doit être enregistré : %v", v)
+	}
+	// Adresse du dashboard : une URL http(s), sinon refusée sous le champ.
+	w = post(t, h, "/parametres", url.Values{"group": {"alerts"}, "alerts.dashboard_url": {"pas une url <script>"}}, true)
+	if b = w.Body.String(); !strings.Contains(b, `id="err-alerts.dashboard_url"`) || !strings.Contains(b, "adresse http(s) attendue") || strings.Contains(b, "<script>") {
+		t.Errorf("adresse du dashboard : %s", b)
+	}
+}
+
+func TestTestAlertNeedsADestination(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, b, _ := get(t, h, "GET", "/parametres?tab=alerts", nil)
+	if !strings.Contains(b, `disabled title="Ajoutez d'abord une destination"`) {
+		t.Error("sans destination, le bouton d'essai est désactivé")
+	}
+	w := post(t, h, "/parametres/destinations/test", url.Values{}, true)
+	if !strings.Contains(w.Body.String(), "Aucune destination") {
+		t.Errorf("%s", w.Body.String())
+	}
+	if req, _ := st.Meta(context.Background(), store.MetaNotifyTest); req != "" {
+		t.Error("aucun essai ne doit être demandé")
+	}
+	post(t, h, "/parametres/destinations/add", url.Values{"url": {"https://ntfy.sh/argonis-essai"}}, true)
+	w = post(t, h, "/parametres/destinations/test", url.Values{}, true)
+	if !strings.Contains(w.Body.String(), "Message d&#39;essai demandé") {
+		t.Errorf("%s", w.Body.String())
+	}
+}
+
+func TestEmptyVersionsPagePointsToSettings(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, b, _ := get(t, srv.Handler(), "GET", "/bumps", nil)
+	if strings.Contains(b, "ARGONIS_BUMP_REPOS") || (strings.Contains(b, "Aucune mise à jour disponible") && !strings.Contains(b, `href="/parametres?tab=connectors"`)) {
+		t.Error("la page Versions doit renvoyer aux réglages, pas à collector.env")
 	}
 }

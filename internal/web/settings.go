@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,7 +36,7 @@ type settingsData struct {
 	Section  string
 	Sections []section
 	Panel    section
-	Fields   []settings.Current
+	Fields   []fieldView
 	Message  string // enregistrement réussi
 	Error    string
 	Test     settings.TestResult
@@ -81,7 +82,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 	}
 	for _, c := range cur {
 		if c.Group == sec.ID {
-			d.Fields = append(d.Fields, c)
+			d.Fields = append(d.Fields, fieldView{Current: c})
 		}
 	}
 	switch sec.ID {
@@ -135,6 +136,41 @@ func (s *Server) settingsPanel(w http.ResponseWriter, r *http.Request, id, msg s
 	s.render(w, pageSettings, "settingspanel", d)
 }
 
+// settingsInvalid renvoie le panneau avec toutes les saisies refusées, chacune sous son champ
+// et gardée telle quelle (sauf un secret, jamais réaffiché).
+func (s *Server) settingsInvalid(w http.ResponseWriter, r *http.Request, id string, errs, typed map[string]string) {
+	d, err := s.settingsData(r, id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	for i, f := range d.Fields {
+		e, bad := errs[f.Key]
+		if !bad {
+			continue
+		}
+		d.Fields[i].Error = e
+		if f.Kind != settings.Secret {
+			d.Fields[i].Value = typed[f.Key]
+		}
+	}
+	d.Error = "Rien n'est enregistré : 1 réglage à corriger."
+	if len(errs) > 1 {
+		d.Error = fmt.Sprintf("Rien n'est enregistré : %d réglages à corriger.", len(errs))
+	}
+	s.render(w, pageSettings, "settingspanel", d)
+}
+
+// HasHooks dit si une destination d'alerte existe (sinon, pas de message d'essai possible).
+func (d settingsData) HasHooks() bool {
+	for _, f := range d.Fields {
+		if f.Key == "alerts.webhooks" {
+			return len(f.Hosts) > 0
+		}
+	}
+	return false
+}
+
 // guard n'accepte que les requêtes htmx : un autre site ne peut pas en fabriquer.
 func guard(w http.ResponseWriter, r *http.Request) bool {
 	if r.Header.Get("HX-Request") != "true" {
@@ -164,6 +200,10 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		s.settingsPanel(w, r, group, "Rien à enregistrer : aucun réglage n'a changé.", nil)
 		return
 	}
+	if errs := settings.FieldErrors(ch); len(errs) > 0 {
+		s.settingsInvalid(w, r, group, errs, ch.Set)
+		return
+	}
 	if _, err := settings.Save(r.Context(), s.Store, s.Fallback, ch); err != nil {
 		s.settingsPanel(w, r, group, "", err)
 		return
@@ -179,7 +219,14 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 // subForm est un sous-ensemble des champs d'un onglet, enregistré par son propre formulaire.
 type subForm struct {
 	Section string
-	Fields  []settings.Current
+	Fields  []fieldView
+}
+
+// fieldView est un champ de l'onglet, avec l'erreur de la dernière saisie refusée.
+type fieldView struct {
+	settings.Current
+
+	Error string
 }
 
 // Pick extrait quelques champs scalaires de l'onglet, dans l'ordre demandé.
@@ -226,10 +273,13 @@ type listView struct {
 	Placeholder string // un exemple tiré de ce qu'Argonis a vu, à défaut celui du champ
 }
 
+// statusPending : une vérification ou une demande attend le collecteur.
+const statusPending = "pending"
+
 // listItem est un élément de liste et, pour un dépôt, le résultat de sa dernière vérification.
 type listItem struct {
 	Text   string
-	Status string // ok, bad ou "" (pas encore vérifié)
+	Status string // ok, bad, pending (vérification en cours) ou "" (pas encore vérifié)
 	Msg    string
 }
 
@@ -237,7 +287,7 @@ type listItem struct {
 func (d settingsData) List(key string) listView {
 	for _, c := range d.Fields {
 		if c.Key == key {
-			return listView{Current: c, Removable: c.Source == "réglage", Placeholder: cmp.Or(d.example(key), c.Example), Items: d.items(c)}
+			return listView{Current: c.Current, Removable: c.Source == "réglage", Placeholder: cmp.Or(d.example(key), c.Example), Items: d.items(c.Current)}
 		}
 	}
 	return listView{}
@@ -246,7 +296,7 @@ func (d settingsData) List(key string) listView {
 // items découpe une liste en éléments ; un dépôt porte le résultat de sa dernière vérification.
 func (d settingsData) items(c settings.Current) []listItem {
 	checked := map[string]store.ConnectorRepo{}
-	if c.Key == keyRepos && !d.ConnTest.Pending {
+	if c.Key == keyRepos {
 		for _, r := range d.ConnTest.Repos {
 			checked[r.Name] = r
 		}
@@ -258,7 +308,11 @@ func (d settingsData) items(c settings.Current) []listItem {
 		}
 		it := listItem{Text: l}
 		name, _, _ := strings.Cut(l, "=")
-		if r, ok := checked[name]; ok {
+		r, ok := checked[name]
+		switch {
+		case c.Key == keyRepos && d.ConnTest.Pending:
+			it.Status, it.Msg = statusPending, "vérification…"
+		case ok:
 			it.Status, it.Msg = "bad", r.Message
 			if r.OK {
 				it.Status = "ok"
@@ -486,14 +540,28 @@ func (s *Server) webhookAction(w http.ResponseWriter, r *http.Request) {
 		}
 		s.settingsPanel(w, r, settings.GroupAlerts, "Destination retirée.", nil)
 	case "test":
-		if err := settings.RequestTest(ctx, s.Store); err != nil {
-			s.fail(w, err)
-			return
-		}
-		s.settingsPanel(w, r, settings.GroupAlerts, "Message d'essai demandé : le collecteur l'envoie sous 10 secondes.", nil)
+		s.testAlert(w, r)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// testAlert demande un message d'essai, s'il y a au moins une destination.
+func (s *Server) testAlert(w http.ResponseWriter, r *http.Request) {
+	d, err := s.settingsData(r, settings.GroupAlerts)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if !d.HasHooks() {
+		s.settingsPanel(w, r, settings.GroupAlerts, "", inputError("Aucune destination : ajoutez-en une d'abord."))
+		return
+	}
+	if err := settings.RequestTest(r.Context(), s.Store); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.settingsPanel(w, r, settings.GroupAlerts, "Message d'essai demandé : le collecteur l'envoie sous 10 secondes.", nil)
 }
 
 // connectorTest demande au collecteur de tester les dépôts connectés.

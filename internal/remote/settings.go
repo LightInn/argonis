@@ -31,7 +31,7 @@ type SettingsView struct {
 	ConnectorTest store.ConnectorTest `json:"connector_test"`
 	// PRSync : date et erreur éventuelle de la dernière lecture des PR de Renovate (ajouté en v0.7).
 	PRSync settings.PRSync `json:"pr_sync"`
-	// RepoCatalog : les dépôts lisibles avec le jeton GitHub en lecture, à proposer à cocher (ajouté en v0.11).
+	// RepoCatalog : les dépôts lisibles avec le jeton GitHub en lecture, à proposer à cocher (ajouté en v0.12).
 	RepoCatalog store.RepoCatalog `json:"repo_catalog"`
 	Update      UpdateInfo        `json:"update"`
 }

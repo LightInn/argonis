@@ -103,21 +103,31 @@ func checkRepo(ctx context.Context, gh *github.Client, r BumpRepo) (cr store.Con
 	return cr, prs
 }
 
-// ready dit si une demande du dashboard peut être traitée : les réglages enregistrés avant elle
-// (un dépôt ajouté, un jeton collé) doivent avoir été relus, sinon on testerait l'ancienne
-// configuration. Une demande sans date lisible se traite tout de suite.
+// requestWait : au-delà, une demande se traite même si les réglages enregistrés avant elle
+// n'ont pas encore été relus (une analyse en cours retarde la relecture, une erreur peut
+// l'empêcher) : mieux vaut un résultat sur l'ancienne configuration qu'une attente sans fin.
+const requestWait = 30 * time.Second
+
+// ready dit si une demande du dashboard peut être traitée. Elle attend seulement quand des
+// réglages ont été enregistrés après la dernière configuration reçue (un dépôt ajouté, un jeton
+// collé), et au plus requestWait. Une demande sans date lisible se traite tout de suite.
 func (b *Bumper) ready(ctx context.Context, key string) bool {
 	req, err := b.Store.Meta(ctx, key)
 	if err != nil || req == "" {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339Nano, req)
-	if err != nil {
+	if err != nil || time.Since(at) >= requestWait {
 		return true
+	}
+	raw, _ := b.Store.Meta(ctx, store.MetaSettingsAt)
+	saved, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return true // aucun réglage enregistré : rien à attendre
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return !b.appliedAt.Before(at)
+	return !b.appliedAt.Before(saved)
 }
 
 // tokenChanged : un nouveau jeton en lecture appelle une nouvelle liste de ses dépôts ; sans

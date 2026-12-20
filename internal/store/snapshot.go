@@ -35,7 +35,7 @@ import (
 // genTables sont les tables lues par l'instantané. packages n'y est pas : il n'est écrit
 // que par ReplacePackages, qui fait avancer data_gen lui-même dans la même transaction (et
 // PruneSources ne supprime que des paquets orphelins, invisibles des cibles).
-var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status", "fleet_rules", "cpe_ranges"}
+var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status", "fleet_rules", "cpe_ranges", "host_listen"}
 
 func genSchema() string {
 	return `CREATE TABLE IF NOT EXISTS data_gen (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
@@ -300,6 +300,7 @@ type snapInputs struct {
 	services  map[string][]HostService        // services de l'hôte (voir services.go)
 	exposed   map[string]map[string]bool      // cible → paquets des services qui écoutent en public
 	listening map[string]map[string]bool      // cible → paquets des services qui écoutent (toute adresse)
+	known     map[string]bool                 // cible → écoute entièrement relevée (host_listen)
 	distro    map[distroKey]distroNote        // décisions des distributions sur les failles non corrigées
 	cpe       map[string][]cpeHit             // cible → services rapprochés par CPE et touchés (services_cpe.go)
 	reach     map[string]map[string]string    // cible → paquets des services arrêtés ou qui n'écoutent qu'en local
@@ -342,6 +343,11 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	}
 	in.exposed = exposedPkgs(in.services)
 	in.listening = ListeningPackages(in.services)
+	hl, err := s.loadHostListen(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in.known = addListening(in.listening, hl)
 	if in.distro, err = s.loadDistroStatus(ctx); err != nil {
 		return nil, err
 	}
@@ -756,11 +762,13 @@ func (as *assembly) target(t *targetRow) {
 	stopped := t.Kind == KindContainer && relevance.Stopped(t.State)
 	kernel := t.Kind == KindHost && len(t.kernelPkgs) > 0
 	tTriage := as.in.triage[t.ID]
-	// Le paquet d'un service qui écoute reste à examiner (relevance.Input.Listening). On ne
-	// dit pas pour autant « services connus » : le catalogue ne reconnaît pas tous les démons,
-	// et un paquet à démon non reconnu doit rester pertinent.
+	// Le paquet d'un service qui écoute reste à examiner (relevance.Input.Listening). « Services
+	// connus » seulement quand le relevé d'écoute de l'hôte est complet (host_listen) : le
+	// catalogue ne reconnaît pas tous les démons, et un paquet à démon dont on ne sait pas s'il
+	// écoute reste pertinent.
 	listening := as.in.listening[t.ID]
 	reach := as.in.reach[t.ID]
+	known := as.in.known[t.ID] // seuls les hôtes ont un relevé d'écoute
 	ft := &FindingTarget{
 		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
 		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
@@ -773,7 +781,7 @@ func (as *assembly) target(t *targetRow) {
 		pft := pkgTarget(ft, ftPublic, as.in.exposed[t.ID], k.Name)
 		tr := pkgTraits{
 			container: t.Kind == KindContainer, stopped: stopped, listening: listening[k.Name], service: reach[k.Name],
-			notBooted: kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version),
+			notBooted: kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version), servicesKnown: known,
 		}
 		for _, pv := range as.in.pvs[k] {
 			as.add(pft, a, k, pv, tTriage, tr)
@@ -786,6 +794,7 @@ func (as *assembly) target(t *targetRow) {
 type pkgTraits struct {
 	container, stopped, notBooted bool
 	listening                     bool   // ce paquet fournit un service de l'hôte qui écoute
+	servicesKnown                 bool   // tous les paquets qui écoutent sur la cible sont connus (host_listen)
 	service                       string // ce service est arrêté ou n'écoute qu'en local (relevance.Input.Service)
 	cpe                           bool   // serveur rapproché par CPE (services_cpe.go)
 }
@@ -821,7 +830,7 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 		Distro:        relevance.Distro{Status: dn.status, Note: dn.note},
 		OtherPlatform: v.otherPlatform, Disputed: v.disputed, Fixed: f.Fixed,
 		Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
-		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, Service: ak.service, ByCPE: ak.cpe, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
+		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ServicesKnown: ak.servicesKnown, Service: ak.service, ByCPE: ak.cpe, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
 		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features,
 		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked, Binaries: a.binaries()},
 		Now:   as.now,

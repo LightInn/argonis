@@ -90,6 +90,9 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 		if err := st.ReplaceServices(ctx, TargetID(node, store.KindHost, ""), r.Services); err != nil {
 			return err
 		}
+		if err := st.ReplaceHostListen(ctx, TargetID(node, store.KindHost, ""), r.HostListen); err != nil {
+			return err
+		}
 	}
 	if err := st.PruneSources(ctx); err != nil {
 		return err
@@ -393,4 +396,26 @@ func clipServices(r *report.Report) {
 		}
 	}
 	r.Services = kept
+	clipListen(r)
+}
+
+// clipListen borne le relevé d'écoute d'un secondaire ; un nom de paquet invalide ou une
+// liste tronquée le rendent incomplet (écoute inconnue : rien n'est masqué de ce fait).
+func clipListen(r *report.Report) {
+	l := r.HostListen
+	if l == nil {
+		return
+	}
+	if len(l.Sources) > report.MaxListenSources {
+		l.Sources, l.Complete = l.Sources[:report.MaxListenSources], false
+	}
+	kept := l.Sources[:0]
+	for _, s := range l.Sources {
+		if services.ValidName(s) {
+			kept = append(kept, s)
+		} else {
+			l.Complete = false
+		}
+	}
+	l.Sources = kept
 }

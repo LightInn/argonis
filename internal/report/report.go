@@ -134,6 +134,18 @@ type Report struct {
 	// Services : services reconnus sur l'hôte (bases de données, serveurs web…), voir
 	// internal/services. Absent d'un secondaire plus ancien.
 	Services []Service `json:"services,omitempty"`
+	// HostListen : les paquets de l'hôte qui écoutent sur le réseau, et si ce relevé est
+	// complet. Absent (secondaire plus ancien, relevé impossible) : écoute inconnue.
+	HostListen *Listen `json:"host_listen,omitempty"`
+}
+
+// Listen : le relevé des sockets en écoute de l'hôte (TCP en écoute, UDP liées).
+type Listen struct {
+	// Complete : chaque socket en écoute a été rattachée à son processus, et chaque
+	// processus de l'hôte à un paquet de l'inventaire ou à un programme hors paquet.
+	Complete bool `json:"complete"`
+	// Sources : paquets sources (noms OSV) dont un programme écoute, sans doublon.
+	Sources []string `json:"sources,omitempty"`
 }
 
 // Service est un service installé directement sur l'hôte (hors conteneur).
@@ -170,4 +182,5 @@ const (
 	MaxServices       = 64
 	MaxServiceListen  = 32
 	MaxServiceBins    = 64
+	MaxListenSources  = 256
 )

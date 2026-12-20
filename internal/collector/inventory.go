@@ -115,6 +115,7 @@ func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
 	k := inventory.RunningKernel(iv.HostRoot)
 	r.KernelPkgs, r.RebootRequired = k.Packages, k.RebootRequired
 	r.Services = hostServices(iv.HostRoot, r.Host.Packages)
+	r.HostListen = hostListen(iv.HostRoot, r.Host.Packages)
 	return nil
 }
 
@@ -253,4 +254,15 @@ func matchesAny(patterns []string, image string) bool {
 func hostServices(root string, pkgs []report.Package) []report.Service {
 	procs, ok := services.ReadProc(path.Join(root, "proc"))
 	return services.Detect(pkgs, procs, ok)
+}
+
+// hostListen relève les paquets de l'hôte qui écoutent sur le réseau (voir
+// services.ListenSources) ; nil quand /proc est illisible.
+func hostListen(root string, pkgs []report.Package) *report.Listen {
+	ls, ok := services.ReadListeners(root)
+	if !ok {
+		return nil
+	}
+	sources, complete := services.ListenSources(ls, path.Join(root, "var", "lib", "dpkg", "info"), pkgs)
+	return &report.Listen{Complete: complete, Sources: sources}
 }

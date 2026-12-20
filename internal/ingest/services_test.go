@@ -63,3 +63,27 @@ func TestServicesFromSecondary(t *testing.T) {
 		t.Errorf("services perdus après un inventaire en échec : %+v", hs)
 	}
 }
+
+// Le relevé d'écoute d'un secondaire est borné ; un nom invalide ou une liste tronquée le
+// rendent incomplet : rien n'est alors masqué sur sa foi.
+func TestClipListen(t *testing.T) {
+	cases := []struct {
+		name string
+		in   report.Listen
+		want bool
+		n    int
+	}{
+		{"valide", report.Listen{Complete: true, Sources: []string{"openssh", "chrony"}}, true, 2},
+		{"nom invalide", report.Listen{Complete: true, Sources: []string{"openssh", "x; rm -rf /"}}, false, 1},
+		{"trop long", report.Listen{Complete: true, Sources: make([]string, report.MaxListenSources+1)}, false, 0},
+	}
+	for _, c := range cases {
+		r := report.Report{HostListen: &c.in}
+		clipListen(&r)
+		if r.HostListen.Complete != c.want || len(r.HostListen.Sources) != c.n {
+			t.Errorf("%s : %+v", c.name, r.HostListen)
+		}
+	}
+	r := report.Report{}
+	clipListen(&r) // secondaire plus ancien : rien à borner
+}

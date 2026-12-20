@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/google/osv-scalibr/semantic"
 )
 
 // Kernel décrit le noyau qui tourne sur la machine.
@@ -13,9 +16,11 @@ type Kernel struct {
 	// Packages : « source version » des paquets dpkg de ce noyau (« linux 6.8.0-155.155 »).
 	// Un paquet de la même source dans une autre version est un ancien noyau resté installé.
 	Packages []string
-	// RebootRequired : un redémarrage est en attente (/var/run/reboot-required) : un noyau
-	// plus récent est installé sans être démarré.
+	// RebootRequired : un redémarrage est en attente : /var/run/reboot-required (Ubuntu), ou un
+	// noyau plus récent que celui qui tourne est installé (Debian n'écrit pas ce fichier).
 	RebootRequired bool
+	// RebootPkgs : les paquets qui ont demandé le redémarrage (/var/run/reboot-required.pkgs).
+	RebootPkgs []string
 }
 
 // RunningKernel relève le noyau en cours sous la racine d'un hôte inventorié. Si cette racine
@@ -35,6 +40,8 @@ func runningKernel(root string, osrelease ...string) Kernel {
 	for _, p := range []string{"var/run/reboot-required", "run/reboot-required"} {
 		if _, err := os.Stat(filepath.Join(root, p)); err == nil {
 			k.RebootRequired = true
+			k.RebootPkgs = lines(filepath.Join(root, p+".pkgs"), 32)
+			break
 		}
 	}
 	if k.Release == "" {
@@ -47,11 +54,13 @@ func runningKernel(root string, osrelease ...string) Kernel {
 	defer func() { _ = f.Close() }() // lecture seule : la fermeture n'a rien à signaler
 	seen := map[string]bool{}
 	var st dpkgStanza
+	var images kernelImages
 	flush := func() {
 		if e, ok := st.kernelEntry(k.Release); ok && !seen[e] {
 			seen[e] = true
 			k.Packages = append(k.Packages, e)
 		}
+		images.add(&st, k.Release)
 		st = dpkgStanza{}
 	}
 	sc := bufio.NewScanner(f)
@@ -65,7 +74,63 @@ func runningKernel(root string, osrelease ...string) Kernel {
 		st.set(line)
 	}
 	flush()
+	k.RebootRequired = k.RebootRequired || images.newerInstalled()
 	return k
+}
+
+// kernelImages : les images de noyau installées (linux-image-6.12.48+deb13-amd64), pour savoir
+// si une plus récente que celle qui tourne attend un redémarrage.
+type kernelImages struct {
+	running  string   // version dpkg de l'image qui tourne ("" : pas trouvée)
+	versions []string // versions des autres images installées
+}
+
+func (ki *kernelImages) add(st *dpkgStanza, release string) {
+	rest, ok := strings.CutPrefix(st.pkg, "linux-image-")
+	rest = strings.TrimPrefix(rest, "unsigned-")
+	// Une image porte la version du noyau (« 6.12… ») ; linux-image-amd64 n'est qu'un méta-paquet.
+	if !ok || rest == "" || rest[0] < '0' || rest[0] > '9' || !strings.Contains(st.status, " installed") || st.version == "" {
+		return
+	}
+	if rest == release {
+		ki.running = st.version
+		return
+	}
+	ki.versions = append(ki.versions, st.version)
+}
+
+// newerInstalled : une image installée est plus récente que celle qui tourne.
+func (ki *kernelImages) newerInstalled() bool {
+	if ki.running == "" {
+		return false
+	}
+	cur, err := semantic.Parse(ki.running, "Debian")
+	if err != nil {
+		return false
+	}
+	for _, v := range ki.versions {
+		if pv, err := semantic.Parse(v, "Debian"); err == nil {
+			if c, err := pv.Compare(cur); err == nil && c > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// lines : les lignes non vides et distinctes d'un fichier, au plus n.
+func lines(path string, n int) []string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for l := range strings.Lines(string(b)) {
+		if l = strings.TrimSpace(l); l != "" && !slices.Contains(out, l) && len(out) < n {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // firstLine renvoie le contenu du premier de ces fichiers qui en a un.

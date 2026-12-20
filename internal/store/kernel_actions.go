@@ -140,6 +140,8 @@ func kernelSteps(a *Action, x *actAcc, target, override string) ([]string, strin
 		}
 		steps = append(steps, "Redémarrer ensuite "+target+" : le nouveau noyau ne protège qu'une fois démarré (hors heures d'usage, ses services s'interrompent le temps du redémarrage).")
 	}
+	steps = append(steps, restartAlso(x.restart)...)
+	a.Restart = x.restart
 	if len(x.kev) > 0 {
 		steps = append(steps, "Corrige des failles du noyau exploitées en vrai : "+strings.Join(x.kev, ", ")+".")
 	}

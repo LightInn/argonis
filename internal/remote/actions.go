@@ -31,6 +31,21 @@ type Plan struct {
 	Kernels []KernelState `json:"kernels"`
 }
 
+// ActionRestart : la machine attend un redémarrage (reboot, demandé par packages quand la
+// distribution le dit), ou des services systemd tournent encore avec une bibliothèque remplacée.
+type ActionRestart struct {
+	Reboot   bool     `json:"reboot"`
+	Packages []string `json:"packages"`
+	Services []string `json:"services"`
+}
+
+func restartOf(r *store.ActionRestart) *ActionRestart {
+	if r == nil {
+		return nil
+	}
+	return &ActionRestart{Reboot: r.Reboot, Packages: nonNil(r.Packages), Services: nonNil(r.Services)}
+}
+
 // KernelState est le noyau d'une machine.
 type KernelState struct {
 	TargetID        string   `json:"target_id"`
@@ -85,6 +100,9 @@ type Action struct {
 	ReadyToMerge bool `json:"ready_to_merge"`
 	// Service : pour un geste `service`, le service de l'hôte concerné (ajouté en v0.11).
 	Service *ActionService `json:"service,omitempty"`
+	// Restart : pour un geste `restart`, ce qui attend un redémarrage ; pour un geste `kernel`,
+	// ce que son redémarrage relance en plus (ajouté en v0.13, absent sinon).
+	Restart *ActionRestart `json:"restart,omitempty"`
 	// Ajoutés en v0.11, absents quand ils ne s'appliquent pas. Floating : image suivie par un tag
 	// flottant (latest, s6, ou « 11 » qui suit sa série), vérifiée par condensat ; Numbered : sa
 	// dernière version numérotée publiée. Series / NextSeries : la série en cours (« 7.17 ») et la
@@ -192,6 +210,7 @@ func PlanOf(p store.ActionPlan) Plan {
 		x.DeclAmbiguous = a.DeclAmbiguous
 		x.VersionCheck = a.VersionCheck
 		x.Service = actionServiceOf(a.Service)
+		x.Restart = restartOf(a.Restart)
 		out.Actions = append(out.Actions, x)
 	}
 	return out

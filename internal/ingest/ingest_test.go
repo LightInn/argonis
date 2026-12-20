@@ -137,3 +137,15 @@ func TestValidImage(t *testing.T) {
 		}
 	}
 }
+
+// Les noms de paquets et d'unités qu'envoie un secondaire finissent dans des commandes : seuls
+// ceux qui en ont la forme sont gardés, et pas plus que la limite.
+func TestClipNames(t *testing.T) {
+	got := clipNames([]string{"nginx.service", "a; rm -rf /", "postgresql@15-main.service", "-x", "x\ny", "libc6"}, 2)
+	if len(got) != 2 || got[0] != "nginx.service" || got[1] != "postgresql@15-main.service" {
+		t.Errorf("noms gardés : %q", got)
+	}
+	if clipNames([]string{"$(id)"}, 4) != nil {
+		t.Error("aucun nom valable : nil")
+	}
+}

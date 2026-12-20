@@ -114,7 +114,8 @@ func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
 	}
 	r.Host.Packages = toReport(pkgs)
 	k := inventory.RunningKernel(iv.HostRoot)
-	r.KernelPkgs, r.RebootRequired = k.Packages, k.RebootRequired
+	r.KernelPkgs, r.RebootRequired, r.RebootPkgs = k.Packages, k.RebootRequired, k.RebootPkgs
+	r.RestartServices = inventory.StaleServices(iv.HostRoot)
 	r.Services = hostServices(iv.HostRoot, r.Host.Packages)
 	r.HostListen = hostListen(iv.HostRoot, r.Host.Packages)
 	return nil

@@ -101,6 +101,7 @@ type Action struct {
 	Declared      []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
 	Deploy        *report.Deploy // déploiement de la première cible (partagé : ne pas modifier)
 	Service       *ActionService // geste d'un service de l'hôte (voir services_actions.go)
+	Restart       *ActionRestart // redémarrage nécessaire (ActRestart, et ce que le geste du noyau redémarre en plus)
 
 	fixed map[string]bool // toutes les failles corrigées (Vulns n'en garde que trente)
 }
@@ -388,8 +389,9 @@ type actAcc struct {
 	pkgs     map[string]bool
 	managers map[string]bool
 	// reboot : une cible de l'action attend un redémarrage (noyau plus récent installé, pas démarré).
-	reboot bool
-	svc    *HostService // geste d'un service de l'hôte
+	reboot  bool
+	restart *ActionRestart // machine ou services à redémarrer (voir restart_actions.go)
+	svc     *HostService   // geste d'un service de l'hôte
 	// users : cibles sans dépôt qui utilisent l'image construite sur place par le dépôt de l'action.
 	users []string
 	kev   []string // failles exploitées en vrai corrigées (noyau : nommées dans les étapes)
@@ -406,6 +408,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	kern := newKernelAcc()
 	s.gather(sn, acc, c, kern, links, bumps)
 	serviceOnlyActions(acc, sn)
+	restartActions(acc, sn)
 	c.dropOnLatest(acc)
 	c.settle()
 	plan := ActionPlan{
@@ -1292,14 +1295,7 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 	case ActImage:
 		return imageSteps(a)
 	case ActRebuild:
-		steps := append([]string{
-			noteBaseImage,
-			"Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.",
-		}, redeploySteps(a)...)
-		if len(x.users) > 0 {
-			steps = append(steps, "Cette image est construite ici et utilisée aussi par "+strings.Join(x.users, ", ")+" : les redémarrer ensuite pour qu'ils prennent la nouvelle image.")
-		}
-		return steps, "docker build --pull --no-cache ."
+		return rebuildSteps(a, x)
 	case ActDep:
 		if a.Package == goStdlib && a.Ecosystem == ecoGo {
 			return []string{
@@ -1325,6 +1321,8 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 	case ActService:
 		describeService(a, x)
 		return serviceSteps(a, x, hostCommandFor(hostCmds, node, target, id))
+	case ActRestart:
+		return restartSteps(a, x.restart, target)
 	case ActMitigate:
 		return []string{
 			noteMitigate,
@@ -1332,6 +1330,18 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		}, ""
 	}
 	return nil, ""
+}
+
+// rebuildSteps : reconstruire une image sur une base à jour.
+func rebuildSteps(a *Action, x *actAcc) ([]string, string) {
+	steps := append([]string{
+		noteBaseImage,
+		"Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.",
+	}, redeploySteps(a)...)
+	if len(x.users) > 0 {
+		steps = append(steps, "Cette image est construite ici et utilisée aussi par "+strings.Join(x.users, ", ")+" : les redémarrer ensuite pour qu'ils prennent la nouvelle image.")
+	}
+	return steps, "docker build --pull --no-cache ."
 }
 
 // Remarques générales des gestes, les mêmes mot pour mot partout (voir Action.Notes).

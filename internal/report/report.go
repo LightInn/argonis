@@ -129,8 +129,16 @@ type Report struct {
 	// KernelPkgs : « source version » des paquets du noyau qui tourne (« linux 6.8.0-155.155 »).
 	// Les paquets de la même source dans une autre version sont d'anciens noyaux restés installés.
 	KernelPkgs []string `json:"kernel_pkgs,omitempty"`
-	// RebootRequired : un redémarrage attend (un noyau plus récent est installé, pas démarré).
+	// RebootRequired : un redémarrage attend (/var/run/reboot-required, ou un noyau plus récent
+	// est installé sans être démarré).
 	RebootRequired bool `json:"reboot_required,omitempty"`
+	// RebootPkgs : les paquets qui ont demandé ce redémarrage (/var/run/reboot-required.pkgs),
+	// quand la distribution les écrit.
+	RebootPkgs []string `json:"reboot_pkgs,omitempty"`
+	// RestartServices : unités systemd dont un processus garde en mémoire une bibliothèque ou un
+	// programme remplacé sur le disque par une mise à jour : la correction n'est active qu'après
+	// leur redémarrage. Lu dans /proc, sans rien exécuter.
+	RestartServices []string `json:"restart_services,omitempty"`
 	// Services : services reconnus sur l'hôte (bases de données, serveurs web…), voir
 	// internal/services. Absent d'un secondaire plus ancien.
 	Services []Service `json:"services,omitempty"`
@@ -179,6 +187,8 @@ const (
 	MaxLinkedPaths    = 3000
 	MaxWarnings       = 50
 	MaxKernelPkgs     = 16
+	MaxRebootPkgs     = 32
+	MaxRestart        = 64
 	MaxServices       = 64
 	MaxServiceListen  = 32
 	MaxServiceBins    = 64

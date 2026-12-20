@@ -84,3 +84,36 @@ func TestRunningKernelUnknown(t *testing.T) {
 		t.Fatalf("racine vide : %+v", k)
 	}
 }
+
+// Debian n'écrit pas /var/run/reboot-required : un noyau installé plus récent que celui qui
+// tourne suffit à dire qu'un redémarrage attend. Ubuntu dit quels paquets l'ont demandé.
+func TestRebootRequiredByNewerKernel(t *testing.T) {
+	status := `Package: linux-image-6.12.48+deb13-amd64
+Status: install ok installed
+Source: linux-signed-amd64 (6.12.48+1)
+Version: 6.12.48-1
+
+Package: linux-image-6.12.57+deb13-amd64
+Status: install ok installed
+Source: linux-signed-amd64 (6.12.57+1)
+Version: 6.12.57-1
+
+Package: linux-image-amd64
+Status: install ok installed
+Source: linux-signed-amd64 (6.12.57+1)
+Version: 6.12.57-1
+`
+	if k := RunningKernelAt(kernelRoot(t, "6.12.48+deb13-amd64", status, false)); !k.RebootRequired {
+		t.Errorf("noyau plus récent installé : %+v", k)
+	}
+	if k := RunningKernelAt(kernelRoot(t, "6.12.57+deb13-amd64", status, false)); k.RebootRequired {
+		t.Errorf("le noyau le plus récent tourne : %+v", k)
+	}
+	root := kernelRoot(t, "6.8.0-155-generic", dpkgStatusKernels, true)
+	if err := os.WriteFile(filepath.Join(root, "var/run/reboot-required.pkgs"), []byte("linux-image-6.8.0-160-generic\nlibc6\nlibc6\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if k := RunningKernelAt(root); !slices.Equal(k.RebootPkgs, []string{"linux-image-6.8.0-160-generic", "libc6"}) {
+		t.Errorf("paquets qui demandent le redémarrage : %v", k.RebootPkgs)
+	}
+}

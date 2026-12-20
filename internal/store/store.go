@@ -292,6 +292,9 @@ var columnMigrations = []columnMigration{
 	addColumn("passkeys", "role", `TEXT NOT NULL DEFAULT 'admin'`),
 	addColumn("passkey_codes", "role", `TEXT NOT NULL DEFAULT 'admin'`),
 	addColumn("vulns", "derived", `TEXT NOT NULL DEFAULT ''`), // classement du texte (derived.go)
+	// Redémarrage nécessaire : paquets qui l'ont demandé, services sur une bibliothèque remplacée.
+	addColumn("targets", "reboot_pkgs", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("targets", "restart_services", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {
@@ -546,8 +549,12 @@ type Target struct {
 	// rien n'est conclu sur les autres versions installées.
 	KernelPkgs     []string
 	RebootRequired bool // un redémarrage attend : un noyau plus récent est installé sans tourner
-	Present        bool
-	LastSeen       time.Time
+	// RebootPkgs (hôte) : les paquets qui ont demandé le redémarrage, quand la distribution le dit.
+	RebootPkgs []string
+	// RestartServices (hôte) : unités systemd qui tournent encore avec une bibliothèque remplacée.
+	RestartServices []string
+	Present         bool
+	LastSeen        time.Time
 }
 
 // SyncTargets enregistre les cibles d'une machine vues lors de l'analyse et marque
@@ -572,17 +579,20 @@ func (s *Store) SyncTargets(ctx context.Context, node string, targets []Target, 
 		for _, t := range upserts {
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
-	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest,
+	reboot_pkgs, restart_services)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
 	state=excluded.state, public_ports=excluded.public_ports, coolify_uuid=excluded.coolify_uuid,
 	coolify_name=excluded.coolify_name, coolify_kind=excluded.coolify_kind, coolify_project=excluded.coolify_project,
 	coolify_fqdn=excluded.coolify_fqdn, coolify_git=excluded.coolify_git, platform=excluded.platform, own=excluded.own,
 	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen, project=excluded.project, deploy=excluded.deploy,
-	kernel_pkgs=excluded.kernel_pkgs, reboot_required=excluded.reboot_required, image_digest=excluded.image_digest`,
+	kernel_pkgs=excluded.kernel_pkgs, reboot_required=excluded.reboot_required, image_digest=excluded.image_digest,
+	reboot_pkgs=excluded.reboot_pkgs, restart_services=excluded.restart_services`,
 				t.ID, node, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
 				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform, t.Own,
-				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project, deployJSON(t.Deploy), strings.Join(t.KernelPkgs, "\n"), t.RebootRequired, t.ImageDigest)
+				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project, deployJSON(t.Deploy), strings.Join(t.KernelPkgs, "\n"), t.RebootRequired, t.ImageDigest,
+				strings.Join(t.RebootPkgs, "\n"), strings.Join(t.RestartServices, "\n"))
 			if err != nil {
 				return err
 			}
@@ -636,18 +646,20 @@ type syncedTarget struct {
 func (s *Store) syncedTargets(ctx context.Context, node string) (map[string]syncedTarget, error) {
 	out := map[string]syncedTarget{}
 	err := s.each(ctx, `SELECT id, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
-	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest
+	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest,
+	reboot_pkgs, restart_services
 	FROM targets WHERE node=?`, func(rows *sql.Rows) error {
 		var id string
 		var t Target
-		var ports, kernel, deploy string
+		var ports, kernel, deploy, rebootPkgs, restart string
 		var exposed bool
 		var r syncedTarget
 		if err := rows.Scan(&id, &t.Kind, &t.Name, &t.Image, &t.Source, &t.State, &ports, &t.CoolifyUUID, &t.CoolifyName, &t.CoolifyKind,
 			&t.CoolifyProject, &t.CoolifyFQDN, &t.CoolifyGit, &t.Platform, &t.Own, &exposed, &r.present, &r.lastSeen, &t.Project, &deploy,
-			&kernel, &t.RebootRequired, &t.ImageDigest); err != nil {
+			&kernel, &t.RebootRequired, &t.ImageDigest, &rebootPkgs, &restart); err != nil {
 			return err
 		}
+		t.RebootPkgs, t.RestartServices = splitNonEmpty(rebootPkgs, "\n"), splitNonEmpty(restart, "\n")
 		r.kind = t.Kind
 		r.sig = rowSig(node, t, ports, kernel, deploy, exposed)
 		out[id] = r
@@ -666,6 +678,7 @@ func rowSig(node string, t Target, ports, kernel, deploy string, exposed bool) s
 		node, t.Kind, t.Name, t.Image, t.Source, t.State, ports, t.CoolifyUUID, t.CoolifyName, t.CoolifyKind,
 		t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, strconv.FormatBool(t.Platform), strconv.FormatBool(t.Own), strconv.FormatBool(exposed),
 		t.Project, deploy, kernel, strconv.FormatBool(t.RebootRequired), t.ImageDigest,
+		strings.Join(t.RebootPkgs, "\n"), strings.Join(t.RestartServices, "\n"),
 	}, "\x1f")
 }
 

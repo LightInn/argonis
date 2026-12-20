@@ -1036,20 +1036,23 @@ func (s *Store) loadTargets(ctx context.Context, where string, args ...any) ([]t
 	err := s.each(ctx, `
 SELECT t.id, t.node, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
 	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project, t.deploy, t.kernel_pkgs, t.reboot_required, t.image_digest,
-	COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0)
+	t.reboot_pkgs, t.restart_services, COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0)
 FROM targets t LEFT JOIN sources src ON src.id = t.source
 WHERE `+where+`
 ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_project, t.name`, func(r *sql.Rows) error {
 		var ts targetRow
-		var ports, seen, scanned, deploy, kernel string
+		var ports, seen, scanned, deploy, kernel, rebootPkgs, restart string
 		if err := r.Scan(&ts.ID, &ts.Node, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
 			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform, &ts.Own,
-			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &kernel, &ts.rebootRequired, &ts.ImageDigest, &ts.SourceError, &scanned, &ts.Packages); err != nil {
+			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &kernel, &ts.rebootRequired, &ts.ImageDigest,
+			&rebootPkgs, &restart, &ts.SourceError, &scanned, &ts.Packages); err != nil {
 			return err
 		}
 		ts.PublicPorts = splitNonEmpty(ports, ",")
 		ts.Deploy = parseDeploy(deploy)
 		ts.kernelPkgs = splitNonEmpty(kernel, "\n")
+		ts.RebootRequired = ts.rebootRequired
+		ts.RebootPkgs, ts.RestartServices = splitNonEmpty(rebootPkgs, "\n"), splitNonEmpty(restart, "\n")
 		ts.LastSeen, ts.ScannedAt = ParseTime(seen), ParseTime(scanned)
 		out = append(out, ts)
 		return nil

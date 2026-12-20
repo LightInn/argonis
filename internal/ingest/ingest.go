@@ -73,7 +73,7 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	}
 	var targets []store.Target
 	if !r.NoHost {
-		targets = append(targets, store.Target{ID: TargetID(node, store.KindHost, ""), Kind: store.KindHost, Name: cmp.Or(r.HostName, node), Source: HostSource(node), State: "running", Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired})
+		targets = append(targets, store.Target{ID: TargetID(node, store.KindHost, ""), Kind: store.KindHost, Name: cmp.Or(r.HostName, node), Source: HostSource(node), State: "running", Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired, RebootPkgs: r.RebootPkgs, RestartServices: r.RestartServices})
 	}
 	scope := ""
 	if !r.DockerOK {
@@ -264,6 +264,8 @@ func validate(r *report.Report) error {
 	for i := range r.KernelPkgs {
 		r.KernelPkgs[i] = clip(r.KernelPkgs[i])
 	}
+	r.RebootPkgs = clipNames(r.RebootPkgs, report.MaxRebootPkgs)
+	r.RestartServices = clipNames(r.RestartServices, report.MaxRestart)
 	clipServices(r)
 	if len(r.Warnings) > report.MaxWarnings {
 		r.Warnings = r.Warnings[:report.MaxWarnings]
@@ -298,6 +300,35 @@ func clipInv(inv *report.Inventory) {
 			p.Linked[j] = clip(p.Linked[j])
 		}
 	}
+}
+
+// clipNames garde au plus n noms de paquets ou d'unités systemd, et seulement ceux qui en ont la
+// forme : ils sont écrits dans des commandes et rangés un par ligne.
+func clipNames(names []string, n int) []string {
+	out := names[:0]
+	for _, v := range names {
+		if len(out) < n && unitName(v) {
+			out = append(out, v)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// unitName : un nom de paquet Debian ou d'unité systemd (lettres, chiffres, « @._+:-\ »).
+func unitName(s string) bool {
+	if s == "" || len(s) > 256 || s[0] == '-' {
+		return false
+	}
+	for _, c := range s {
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("@._+:-\\", c)
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func clip(s string) string {

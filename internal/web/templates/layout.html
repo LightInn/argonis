@@ -40,7 +40,7 @@
   <button type="button" class="d-only" data-palette aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Chercher une page, une cible, une faille">{{template "icon" "search"}}<span class="kbd">⌘K</span></button>
   <button type="button" class="d-only" data-alerts aria-haspopup="dialog" aria-label="Alertes">{{template "icon" "alerts"}}<span>Alertes</span><i class="badge" hidden></i></button>
   <a href="/parametres"{{if eq .Tab "settings"}} aria-current="page"{{end}}>{{template "icon" "settings"}}<span>Réglages</span></a>
-  <button type="button" class="m-only" data-palette aria-haspopup="dialog" aria-label="Plus : pages, alertes, recherche">{{template "icon" "search"}}<span>Plus</span><i class="badge" hidden></i></button>
+  <button type="button" class="m-only{{if or (eq .Tab "projets") (eq .Tab "historique") (eq .Tab "veille") (eq .Tab "bumps") (eq .Tab "intrusions")}} on{{end}}" data-palette aria-haspopup="dialog" aria-label="Plus : pages, alertes, recherche{{if or (eq .Tab "projets") (eq .Tab "historique") (eq .Tab "veille") (eq .Tab "bumps") (eq .Tab "intrusions")}} (vous y êtes){{end}}">{{template "icon" "search"}}<span>Plus</span><i class="badge" hidden></i></button>
 </nav>{{end}}
 {{template "palicons"}}
 <dialog class="palette" id="palette" aria-label="Palette de commandes">

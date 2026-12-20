@@ -6,7 +6,7 @@
   <p class="hero-meta"><a class="back" href="/projets">← Projets</a><span>{{template "clock" ""}}</span><span aria-hidden="true">·</span><span>{{if eq .Kind "host"}}machine{{else}}{{.Kind}}{{end}} sur {{.Node}}</span></p>
   <h1>{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</h1>
   <p class="hero-sub">{{if $urgent}}<b class="err-text">{{$urgent}} {{plural $urgent "geste urgent" "gestes urgents"}}</b> sur {{len $.Actions}} à faire{{else if $.Actions}}<b>{{len $.Actions}} {{plural (len $.Actions) "geste" "gestes"}}</b> à faire, rien d'urgent{{else}}Rien à faire ici{{end}}
-    · {{.Relevant.Total}} {{plural .Relevant.Total "faille vous concerne" "failles vous concernent"}}{{if .PublicPorts}} · <span class="exposed">exposée : {{join .PublicPorts ", "}}</span>{{end}}{{if not .Present}} · <span class="err-text">absente depuis {{ago .LastSeen}}</span>{{end}}.</p>
+    · {{.Relevant.Total}} {{plural .Relevant.Total "faille vous concerne" "failles vous concernent"}}{{if .PublicPorts}} · <span class="exposed">exposée : {{join .PublicPorts ", "}}</span>{{end}}{{if not .Present}} · <span class="err-text">absente depuis {{elapsed .LastSeen}}</span>{{end}}.</p>
 </header>
 {{end}}
 
@@ -15,7 +15,7 @@
 {{if .Actions}}
 <section id="actions">
 <h2 class="section">À faire <span class="cap">{{len .Actions}} {{plural (len .Actions) "geste" "gestes"}}</span></h2>
-{{range .Actions}}{{template "action" .}}{{end}}
+<div class="act-rows">{{range actionRows .Actions}}{{template "actionrow" .}}{{end}}</div>
 </section>
 {{end}}
 
@@ -38,7 +38,7 @@
     {{if .Image}}<dt>Image</dt><dd><code>{{.Image}}</code></dd>{{end}}
     {{if .PublicPorts}}<dt>Ports publiés</dt><dd class="exposed">{{join .PublicPorts ", "}}</dd>{{end}}
     <dt>Inventaire</dt><dd>{{.Packages}} paquets · {{ago .ScannedAt}}{{if .SourceError}} · <span class="err-text">{{.SourceError}}</span>{{end}}</dd>
-    {{if not .Present}}<dt>Statut</dt><dd class="err-text">absente depuis {{ago .LastSeen}}</dd>{{end}}
+    {{if not .Present}}<dt>Statut</dt><dd class="err-text">absente depuis {{elapsed .LastSeen}}</dd>{{end}}
   </dl>
 </details>
 <details class="fold">

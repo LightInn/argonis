@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -234,12 +235,15 @@ func scanAlerts(st statusData) []alertItem {
 	return out
 }
 
+// elapsed : le temps écoulé, à mettre après « depuis » (« depuis 3 h », pas « depuis il y a 3 h »).
+func elapsed(t time.Time) string { return strings.TrimPrefix(ago(t), "il y a ") }
+
 // nodeAlerts : une alerte par machine muette.
 func nodeAlerts(nodes []store.Node, now time.Time) []alertItem {
 	var out []alertItem
 	for _, n := range nodes {
 		if n.Silent(now) {
-			out = append(out, alertItem{alertHigh, n.Name + " est muette", "Rien reçu depuis " + ago(n.LastSeen) + " : son inventaire n'est plus à jour.", "/parametres?tab=cluster", labelMachines})
+			out = append(out, alertItem{alertHigh, n.Name + " est muette", "Rien reçu depuis " + elapsed(n.LastSeen) + " : son inventaire n'est plus à jour.", "/parametres?tab=cluster", labelMachines})
 		}
 	}
 	return out
@@ -321,9 +325,9 @@ type correctifsData struct {
 	Tab, Version string
 	Plan         store.ActionPlan
 	Ready        []store.Action
-	Now          []store.Action // urgents : en entier
-	Later        []actionGroup  // les autres, par projet : une ligne chacun, dépliable
-	Common       []string       // étapes répétées dans plusieurs gestes : dites une fois
+	Now          []actionRow // urgents
+	Later        []actionRow // les autres
+	Common       []string    // étapes répétées dans plusieurs gestes : dites une fois
 	Kinds        []kindCount
 	Kind         string
 	Before       int // failles distinctes sur les cibles touchées
@@ -361,15 +365,15 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 	d := correctifsData{Tab: "correctifs", Version: s.Version, Plan: plan, Kind: r.URL.Query().Get("kind"), Overview: ov}
 	rest := d.sortActions()
 	d.Common, rest = commonSteps(rest)
-	var later []store.Action
+	var now, later []store.Action
 	for _, a := range rest {
 		if a.Urgent {
-			d.Now = append(d.Now, a)
+			now = append(now, a)
 		} else {
 			later = append(later, a)
 		}
 	}
-	d.Later = groupActions(later)
+	d.Now, d.Later = actionRows(now), actionRows(later)
 	s.renderCached(w, r, key, "correctifs", "layout", d)
 }
 
@@ -394,6 +398,71 @@ func (d *correctifsData) sortActions() []store.Action {
 		}
 	}
 	return rest
+}
+
+// actionRow : une ligne de la liste des gestes, deux lignes de texte repliée (quoi ; où et
+// gain), les étapes au dépliage. Les gestes de même genre et de même titre dans plusieurs
+// projets (« Mettre à jour les dépendances npm de app ») n'en font qu'une.
+type actionRow struct {
+	Title            string // « Réduire l'exposition de 6 cibles… » ; sinon le titre du geste
+	First            store.Action
+	Same             []store.Action // les gestes de la ligne, dans l'ordre du plan
+	Projects         []string
+	Urgent           bool
+	MinFix, MaxFix   int
+	Exploited, Total int // failles exploitées corrigées (le plus d'un geste) ; cibles touchées
+	// SameSteps : tous les gestes de la ligne ont les mêmes étapes et la même commande, dites
+	// une fois au-dessus des projets.
+	SameSteps bool
+}
+
+// Many : la ligne réunit plusieurs gestes.
+func (r actionRow) Many() bool { return len(r.Same) > 1 }
+
+// ShowProject : le projet dit quelque chose de plus que les cibles (« node1 · node1 », non).
+func (r actionRow) ShowProject() bool {
+	p := r.First.Project
+	if p == "" {
+		return false
+	}
+	for _, t := range r.First.Targets {
+		if t.Name == p {
+			return false
+		}
+	}
+	return true
+}
+
+func actionRows(as []store.Action) []actionRow {
+	type key struct{ kind, title string }
+	idx := map[key]int{}
+	var out []actionRow
+	for _, a := range as {
+		k := key{a.Kind, a.Title}
+		if a.Kind == store.ActMitigate {
+			k.title = "" // « Réduire l'exposition de X » : le même geste, cible après cible
+		}
+		i, ok := idx[k]
+		if !ok {
+			i = len(out)
+			idx[k] = i
+			out = append(out, actionRow{Title: a.Title, First: a, MinFix: a.Fixes})
+		}
+		r := &out[i]
+		r.Same = append(r.Same, a)
+		if a.Project != "" && !slices.Contains(r.Projects, a.Project) {
+			r.Projects = append(r.Projects, a.Project)
+		}
+		r.Urgent = r.Urgent || a.Urgent
+		r.MinFix, r.MaxFix = min(r.MinFix, a.Fixes), max(r.MaxFix, a.Fixes)
+		r.Exploited = max(r.Exploited, a.Exploited)
+		r.Total += len(a.Targets)
+		r.SameSteps = len(r.Same) == 1 || r.SameSteps && a.Command == r.First.Command && slices.Equal(a.Steps, r.First.Steps)
+		if a.Kind == store.ActMitigate && len(r.Same) > 1 {
+			r.Title = "Réduire l'exposition de " + strconv.Itoa(r.Total) + " cibles en attendant un correctif"
+		}
+	}
+	return out
 }
 
 // commonSteps sort des gestes les remarques générales (store.Action.Notes) que deux gestes ou

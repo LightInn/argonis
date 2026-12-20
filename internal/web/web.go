@@ -806,6 +806,8 @@ var funcs = template.FuncMap{
 	},
 	"dur":          dur,
 	"days":         days,
+	"elapsed":      elapsed,
+	"actionRows":   actionRows,
 	"dayLabel":     dayLabel,
 	"count":        count,
 	"today":        func() string { return time.Now().Format(time.DateOnly) },

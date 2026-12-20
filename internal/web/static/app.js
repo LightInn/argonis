@@ -329,7 +329,12 @@
   // Une ancre vers un pli fermé (un geste replié de À faire) l'ouvre.
   function openHash() {
     var id = location.hash ? decodeURIComponent(location.hash.slice(1)) : "", el = id && doc.getElementById(id);
-    if (el && el.tagName === "DETAILS" && !el.open) { el.open = true; el.scrollIntoView({ block: "start" }); }
+    if (!el) return;
+    var opened = false;
+    for (var d = el.tagName === "DETAILS" ? el : el.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) {
+      if (!d.open) { d.open = true; opened = true; }
+    }
+    if (opened) el.scrollIntoView({ block: "start" });
   }
   window.addEventListener("hashchange", openHash);
 

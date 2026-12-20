@@ -17,7 +17,7 @@
 </section>
 {{end}}
 
-<section id="journal">
+{{if not .Stats.Since.IsZero}}<section id="journal">
 <h2 class="section">Journal</h2>
 <div class="filters">
   <nav class="seg" aria-label="Genre">
@@ -49,5 +49,5 @@
 </table></div>
 {{if .More}}<p><a class="btn secondary" href="{{.More}}">Plus ancien</a></p>{{end}}
 {{else}}<p class="empty">Rien sur cette période{{if not .Noise}} parmi les failles pertinentes (activez « bruit compris » pour tout voir){{end}}.</p>{{end}}
-</section>
+</section>{{end}}
 {{end}}

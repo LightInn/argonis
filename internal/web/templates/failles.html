@@ -2,11 +2,14 @@
 {{define "content"}}
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Failles</span></p>
-  <h1>{{if isNoiseView .Filter.Relevance}}Failles masquées comme bruit{{else}}<em>{{.Rows.Total}}</em> {{plural .Rows.Total "faille" "failles"}} <span class="quiet">{{if .Filtered}}{{plural .Rows.Total "correspond" "correspondent"}}{{else}}vous {{plural .Rows.Total "concerne" "concernent"}}{{end}}</span>{{end}}</h1>
-  <p class="hero-sub">Le registre, une ligne par faille, toutes cibles réunies ; pour savoir quoi faire, voyez <a href="/correctifs">À faire</a>.</p>
+  {{if not .Overview.Targets}}<h1>Aucune faille <span class="quiet">: rien d'analysé pour l'instant</span></h1>
+  <p class="hero-sub">Lancez la première analyse depuis l'<a href="/">Aperçu</a> : la liste se remplit quand elle se termine.</p>
+  {{else}}<h1>{{if isNoiseView .Filter.Relevance}}Failles masquées comme bruit{{else}}<em>{{.Rows.Total}}</em> {{plural .Rows.Total "faille" "failles"}} <span class="quiet">{{if .Filtered}}{{plural .Rows.Total "correspond" "correspondent"}}{{else}}vous {{plural .Rows.Total "concerne" "concernent"}}{{end}}</span>{{end}}</h1>
+  <p class="hero-sub">Le registre, une ligne par faille, toutes cibles réunies ; pour savoir quoi faire, voyez <a href="/correctifs">À faire</a>.</p>{{end}}
   {{range $name := feedNames}}{{$f := index $.Overview.Feeds $name}}{{if $f.Error}}<p class="small err-text" title="{{$f.Error}}">{{upper $name}} : dernier chargement en échec.</p>{{end}}{{end}}
 </header>
 
+{{if .Overview.Targets}}
 {{if not .Filter.Since.IsZero}}<p class="notice">Apparues depuis {{sinceDays .Filter.Since}} jour(s). <a href="/failles">Retirer ce filtre</a></p>{{end}}
 <section id="findings">
 <h2 class="section">La liste <span class="cap">les plus prioritaires d'abord</span></h2>
@@ -14,6 +17,7 @@
 {{template "findings" .}}
 {{if not (isNoiseView .Filter.Relevance)}}{{$o := .Overview}}{{if or $o.Noise $o.Dismissed}}<p class="muted small list-foot">{{if $o.Noise}}<a href="/failles?relevance=noise#findings">{{$o.Noise}} {{plural $o.Noise "masquée" "masquées"}} comme bruit</a>{{end}}{{if and $o.Noise $o.Dismissed}} · {{end}}{{if $o.Dismissed}}<a href="/failles?dismissed=1#findings">{{$o.Dismissed}} {{plural $o.Dismissed "écartée" "écartées"}} par vous</a>{{end}}</p>{{end}}{{end}}
 <p class="muted small list-foot">Exporter cette liste : <a href="{{exportURL .Filter "csv" ""}}">CSV</a> · <a href="{{exportURL .Filter "csv" ";"}}">CSV pour Excel</a> · <a href="{{exportURL .Filter "json" ""}}">JSON</a> · <a href="/failles/export?format=csv&amp;all=1">tout, bruit et écartées compris</a></p>
+{{end}}
 </section>
 
 {{if .Resolved}}<section id="resolved">

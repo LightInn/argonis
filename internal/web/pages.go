@@ -26,19 +26,20 @@ type overviewData struct {
 	// urgent qu'une faille, dit en tête de page.
 	Intrusions []intrusionAlert
 
-	Plan   store.ActionPlan
-	Ready  []store.Action // PR prêtes à fusionner (ouvertes, CI vert, sans conflit) : un clic, avant le reste
-	Now1   []store.Action // à faire maintenant (urgentes)
-	Groups []actionGroup  // le reste, par projet
-	Map    string         // scène des metasquares (JSON)
+	Plan  store.ActionPlan
+	Ready []store.Action // PR prêtes à fusionner (ouvertes, CI vert, sans conflit) : un clic, avant le reste
+	Now1  []actionRow    // à faire maintenant (urgents), trois lignes au plus
+	Map   string         // scène des metasquares (JSON)
 
 	Patches []store.PatchEvent // correctifs devenus disponibles ces 7 derniers jours
 
 	// Les dessins d'Atlas (static/atlas.js), chacun doublé d'un texte dans la page.
-	Next    []store.Action // les gestes suivants, en bref (le plan complet est sur /correctifs)
-	More    int            // gestes non montrés ici
-	Line    string
-	History store.HistoryStats
+	Next      []actionRow // les gestes suivants, en bref (le plan complet est sur /correctifs)
+	More      int         // gestes non montrés ici
+	NowMore   bool        // des gestes urgents ne sont pas montrés ici
+	Line      string
+	LineReady bool // au moins deux soirs connus : sinon une phrase plutôt qu'une courbe vide
+	History   store.HistoryStats
 }
 
 // urgentCount : le nombre de gestes urgents.
@@ -50,29 +51,6 @@ func urgentCount(as []store.Action) int {
 		}
 	}
 	return n
-}
-
-type actionGroup struct {
-	Project string
-	Actions []store.Action
-	Fixes   int
-}
-
-// groupActions range les actions non urgentes par projet, le projet le plus chargé d'abord.
-func groupActions(as []store.Action) []actionGroup {
-	idx := map[string]int{}
-	var gs []actionGroup
-	for _, a := range as {
-		i, ok := idx[a.Project]
-		if !ok {
-			i = len(gs)
-			idx[a.Project] = i
-			gs = append(gs, actionGroup{Project: a.Project})
-		}
-		gs[i].Actions = append(gs[i].Actions, a)
-		gs[i].Fixes += a.Fixes
-	}
-	return gs
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
@@ -178,26 +156,27 @@ func (s *Server) intrusionAlerts(ctx context.Context) ([]intrusionAlert, error) 
 	return grave, nil
 }
 
-// sortActions range le plan : prêtes à fusionner, urgentes (trois au plus), puis les
-// suivantes, regroupées.
+// sortActions range le plan : prêtes à fusionner, urgentes (trois lignes au plus), puis les
+// suivantes, en bref.
 func (d *overviewData) sortActions() {
-	var rest []store.Action
+	var urgent, rest []store.Action
 	for _, a := range d.Plan.Actions {
 		switch {
 		case a.ReadyToMerge():
 			d.Ready = append(d.Ready, a) // déjà trié par priorité de ce qu'elles corrigent
 		case a.Urgent:
-			d.Now1 = append(d.Now1, a)
+			urgent = append(urgent, a)
 		default:
 			rest = append(rest, a)
 		}
 	}
-	d.Groups = groupActions(rest)
-	d.Next = rest[:min(len(rest), 6)]
-	d.More = len(rest) - len(d.Next)
-	if len(d.Now1) > 3 {
-		d.More += len(d.Now1) - 3
-		d.Now1 = d.Now1[:3]
+	rows := actionRows(urgent)
+	d.Now1 = rows[:min(len(rows), 3)]
+	d.NowMore = len(rows) > len(d.Now1)
+	next := actionRows(rest)
+	d.Next = next[:min(len(next), 5)]
+	for _, r := range next[len(d.Next):] {
+		d.More += len(r.Same)
 	}
 }
 
@@ -210,6 +189,13 @@ func (s *Server) overviewScenes(r *http.Request, d *overviewData) error {
 		return err
 	}
 	d.Line = lineScene(d.History.Days)
+	known := 0
+	for _, day := range d.History.Days {
+		if day.Open >= 0 {
+			known++
+		}
+	}
+	d.LineReady = known >= 2
 	return nil
 }
 

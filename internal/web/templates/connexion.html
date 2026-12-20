@@ -3,7 +3,7 @@
 <header class="hero short">
   <p class="hero-meta"><span>Argonis</span><span aria-hidden="true">·</span><span>Connexion</span></p>
   <h1>Connexion</h1>
-  <p class="hero-sub">{{if .HasKeys}}Utilisez une passkey enregistrée pour {{.Domain}}.{{else if .Problem}}Les passkeys ne sont pas disponibles à cette adresse.{{else}}Aucune passkey n'est encore enregistrée pour {{.Domain}} : la première s'enregistre avec un code émis sur le serveur.{{end}}</p>
+  <p class="hero-sub">{{if .HasKeys}}Utilisez une passkey enregistrée pour {{.Domain}}.{{else if .Problem}}Les passkeys ne sont pas disponibles à cette adresse.{{else}}Première visite : enregistrez une passkey pour {{.Domain}}.{{end}}</p>
 </header>
 <div class="login">
 {{if .Problem}}<p class="notice bad">{{.Problem}}</p>{{end}}
@@ -16,16 +16,16 @@
   </form>
 </section>{{end}}
 
-{{if not .Problem}}<section class="card gap-top" aria-labelledby="enroll-t">
-  <header class="card-head"><h2 id="enroll-t">{{if .AnyKeys}}Ajouter une passkey avec un code{{else}}Enregistrer la première passkey{{end}}</h2></header>
-  <p class="muted small">Sur le serveur, lancez <code>sudo argonis passkey add</code> : la commande affiche un code à usage unique, valable 15 minutes. Collez-le ici puis suivez les indications du navigateur (empreinte, code du téléphone ou clé de sécurité).</p>
+{{if not .Problem}}{{if .HasKeys}}<details class="fold gap-top"><summary>Nouvel appareil : ajouter une passkey avec un code</summary>{{else}}<section class="card gap-top" aria-labelledby="enroll-t">
+  <header class="card-head"><h2 id="enroll-t">{{if .AnyKeys}}Ajouter une passkey avec un code{{else}}Enregistrer la première passkey{{end}}</h2></header>{{end}}
+  <p class="muted small">Sur le serveur, lancez <code>sudo argonis passkey add</code>, puis collez ici le code affiché (valable 15 minutes) et suivez le navigateur.</p>
   <form class="settings-form" data-passkey-register data-next="{{.Next}}">
     <div class="field"><label for="pk-code">Code</label><div class="control"><input id="pk-code" type="text" name="code" required autocomplete="one-time-code" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></div></div>
     <div class="field"><label for="pk-name">Nom de la passkey</label><div class="control"><input id="pk-name" type="text" name="name" maxlength="60" autocomplete="off" placeholder="ex. MacBook, YubiKey, téléphone"></div></div>
     {{if .Effect}}<p class="notice">{{.Effect}}</p>{{end}}
     <button class="btn" type="submit">Enregistrer la passkey</button>
   </form>
-</section>{{end}}
+{{if .HasKeys}}</details>{{else}}</section>{{end}}{{end}}
 
 {{if .Refused}}<p class="notice gap-top">Mot de passe refusé : une passkey existe pour {{.Refused}}. Secours, sur le serveur : <code>sudo argonis passkey revoke &lt;id&gt;</code> (identifiants : <code>sudo argonis passkey list</code>), ou <code>ARGONIS_PASSWORD_FALLBACK=true</code> dans /etc/argonis/web.env.</p>{{end}}
 {{if .Password}}<p class="muted small gap-top">Sans passkey : <a href="/connexion/mot-de-passe{{.NextQ}}">connexion par mot de passe</a> (utilisateur <code>argonis</code>{{if .AnyKeys}}, gardée en secours par ARGONIS_PASSWORD_FALLBACK{{end}}).</p>{{end}}

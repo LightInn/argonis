@@ -3,7 +3,7 @@
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Projets</span></p>
   <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "groupe demande" "groupes demandent"}} un geste urgent{{else if .Needy}}{{.Needy}} {{plural .Needy "groupe a" "groupes ont"}} un geste à faire{{else if .Groups}}Rien à faire nulle part{{else}}Aucune cible pour l'instant{{end}}</h1>
-  <p class="hero-sub">{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}}, {{len .Overview.Targets}} {{plural (len .Overview.Targets) "cible" "cibles"}} sur {{.Nodes}} {{plural .Nodes "machine" "machines"}}.</p>
+  {{if .Overview.Targets}}<p class="hero-sub">{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}}, {{len .Overview.Targets}} {{plural (len .Overview.Targets) "cible" "cibles"}} sur {{.Nodes}} {{plural .Nodes "machine" "machines"}}.</p>{{end}}
 </header>
 
 {{$now := .Now}}
@@ -27,5 +27,5 @@
   </li>{{end}}
   </ul>
 </details>
-{{else}}<p class="empty">Aucune cible : lancez une analyse depuis l'aperçu.</p>{{end}}
+{{else}}<p class="empty">Aucune cible : lancez la première analyse depuis l'<a href="/">Aperçu</a>.</p>{{end}}
 {{end}}

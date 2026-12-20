@@ -263,12 +263,24 @@
 <article class="action{{if .Urgent}} urgent{{end}}" id="{{anchor .ID}}">{{template "actionbody" .}}</article>
 {{end}}
 
-{{define "actionline"}}<details class="act-line" id="{{anchor .ID}}">
-  <summary><span class="al-title">{{.Title}}</span>
-    <span class="al-where muted small">{{if .Project}}<b>{{.Project}}</b> · {{end}}{{range $i, $t := .Targets}}{{if lt $i 2}}{{if $i}}, {{end}}{{$t.Name}}{{end}}{{end}}{{if gt (len .Targets) 2}} +{{sub (len .Targets) 2}}{{end}}</span>
-    <span class="al-gain small">{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{if eq .Kind "mitigate"}}{{plural .Fixes "contenue" "contenues"}}{{else}}{{plural .Fixes "corrigée" "corrigées"}}{{end}}</span></summary>
-  <article class="action">{{template "actionbody" .}}</article>
+{{define "actionrow"}}{{$a := .First}}<details class="act-row{{if .Urgent}} urgent{{end}}" id="{{anchor $a.ID}}">
+  <summary>
+    <span class="ar-title">{{.Title}}</span>
+    <span class="ar-gain">{{template "gain" .}}</span>
+    <span class="ar-where">{{if .Many}}{{len .Projects}} {{plural (len .Projects) "projet" "projets"}}{{if gt .Total (len .Same)}}, {{.Total}} cibles{{end}} : {{range $i, $p := .Projects}}{{if lt $i 3}}{{if $i}}, {{end}}{{$p}}{{end}}{{end}}{{if gt (len .Projects) 3}} +{{sub (len .Projects) 3}}{{end}}{{else}}{{if .ShowProject}}{{$a.Project}} · {{end}}{{range $i, $t := $a.Targets}}{{if lt $i 3}}{{if $i}}, {{end}}{{$t.Name}}{{end}}{{end}}{{if gt (len $a.Targets) 3}} +{{sub (len $a.Targets) 3}}{{end}}{{end}}</span>
+    <span class="ar-why">{{if .Exploited}}<span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{else if .Urgent}}<span class="err-text">urgent</span>{{else if not $a.Relevant}}entretien{{end}}</span>
+  </summary>
+  <div class="ar-body">{{if and .Many .SameSteps}}<div class="ar-shared">{{template "steps" $a}}</div>{{end}}{{range .Same}}
+    <div class="ar-one"{{if $.Many}} id="{{anchor .ID}}"{{end}}>
+      {{if $.Many}}<h4>{{if eq .Kind "mitigate"}}{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{$t.Name}}{{end}}{{else}}{{.Project}}{{end}} <span class="cap">{{.Fixes}} {{if eq .Kind "mitigate"}}{{plural .Fixes "contenue" "contenues"}}{{else}}{{plural .Fixes "corrigée" "corrigées"}}{{end}}</span></h4>{{end}}
+      <p class="act-where">{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}
+        <span class="muted"> · {{.Before}} {{plural .Before "faille" "failles"}} sur {{plural (len .Targets) "cette cible" "ces cibles"}}, {{.After}} après{{if and .Relevant (lt .Relevant .Fixes)}} ; {{.Relevant}} des {{.Fixes}} vous {{plural .Relevant "concerne" "concernent"}}{{end}}</span></p>
+      {{if not (and $.Many $.SameSteps)}}{{template "steps" .}}{{end}}{{template "actionmore" .}}
+    </div>{{end}}
+  </div>
 </details>{{end}}
+
+{{define "gain"}}{{$a := .First}}{{if $a.UpTo}}jusqu'à {{end}}{{if lt .MinFix .MaxFix}}{{.MinFix}} à {{.MaxFix}}{{else}}{{.MaxFix}}{{end}} {{if eq $a.Kind "mitigate"}}{{plural .MaxFix "contenue" "contenues"}}{{else}}{{plural .MaxFix "corrigée" "corrigées"}}{{end}}{{if .Many}} <span class="muted">par projet</span>{{end}}{{end}}
 
 {{define "actionbody"}}
   <div class="act-head">
@@ -279,10 +291,19 @@
     <p><b>{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{if eq .Kind "mitigate"}}{{plural .Fixes "faille contenue" "failles contenues"}}{{else}}{{plural .Fixes "faille corrigée" "failles corrigées"}}{{end}}</b>{{if .Exploited}}, dont <span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{end}}</p>
     <p class="muted small">{{if .Relevant}}{{if lt .Relevant .Fixes}}dont {{.Relevant}} qui vous {{plural .Relevant "concerne" "concernent"}}{{end}}{{else}}Entretien : aucune ne vous concerne directement (code hors d'atteinte ici).{{end}}</p>
     <canvas class="meta-gauge" data-meta="{{gauge .}}" data-alt="0" role="img" aria-label="{{.Fixes}} des {{.Before}} failles de {{plural (len .Targets) "cette cible" "ces cibles"}}"></canvas>
-    <p class="delta"><span>avant {{.Before}}</span><span>après {{.After}}</span></p>
+    <p class="delta"><span>{{.Before}} {{plural .Before "faille" "failles"}} aujourd'hui</span><span>{{.After}} après</span></p>
   </div>
+  {{template "actionsteps" .}}
+{{end}}
+
+{{define "actionsteps"}}{{template "steps" .}}{{template "actionmore" .}}{{end}}
+
+{{define "steps"}}
   {{if .Steps}}<ol class="act-steps">{{range .Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
   {{if .Command}}<div class="cmd-wrap"><pre class="cmd" id="cmd-{{anchor .ID}}"><code>{{.Command}}</code></pre><button type="button" class="btn secondary copy" data-copy="#cmd-{{anchor .ID}}">Copier</button></div>{{end}}
+{{end}}
+
+{{define "actionmore"}}
   {{if or .Links .Declared}}<p class="act-links">{{range .Links}}<a href="{{safeURL .URL}}" target="_blank" rel="noopener">{{.Label}} ↗</a>{{end}}{{range .Declared}}{{if .Link}}<a href="{{safeURL .Link}}" target="_blank" rel="noopener">{{.Repo}} : {{.File}} ↗</a>{{end}}{{if .PR}}<a href="{{safeURL .PR.URL}}" target="_blank" rel="noopener">PR #{{.PR.Number}} ↗</a>{{end}}{{end}}</p>{{end}}
   {{range .Declared}}{{if .CanOpenPR}}<form class="act-openpr" hx-post="/actions/open-pr" hx-swap="outerHTML">
     <input type="hidden" name="action" value="{{$.ID}}"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="file" value="{{.File}}">

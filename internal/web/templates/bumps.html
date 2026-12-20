@@ -27,5 +27,5 @@
 </tbody></table></div>
 </section>
 {{end}}
-{{if not .Groups}}<p class="empty">Aucune mise à jour disponible. Pour surveiller vos dépôts d'infrastructure (Flux, Terraform, Ansible), cochez-les dans <a href="/parametres?tab=connectors">Réglages, Connecteurs</a>.</p>{{end}}
+{{if not .Groups}}<p class="empty">{{if not .Checked.IsZero}}Aucune mise à jour disponible. {{end}}Pour surveiller vos dépôts d'infrastructure (Flux, Terraform, Ansible), cochez-les dans <a href="/parametres?tab=connectors">Réglages, Connecteurs</a>.</p>{{end}}
 {{end}}

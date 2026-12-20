@@ -99,6 +99,10 @@ var Fields = []Field{
 		Help: "Sur un nœud Proxmox VE : jeton « utilisateur@royaume!nom=secret » avec le rôle PVEAuditor (lecture seule). Argonis inventorie alors les conteneurs LXC du nœud, et dit d'installer un secondaire dans chaque VM.",
 	},
 	{
+		Key: keyProxmoxIgnore, Group: GroupConnectors, Label: "Proxmox : invités ignorés", Kind: Text,
+		Help: "Numéros ou noms de VM et de conteneurs à laisser de côté (pare-feu, routeur, Windows…), séparés par des virgules : ni inventaire, ni rappel d'y installer un secondaire.",
+	},
+	{
 		Key: "connectors.github_token", Group: GroupConnectors, Label: "GitHub : jeton (lecture)", Kind: Secret, Secret: true,
 		Help: "Jeton en lecture seule : « Contents » et « Pull requests » en Read-only ; « Commit statuses » est facultatif (état du CI affiché sur les PR). Sert à cloner vos dépôts d'infrastructure et à lister les PR de Renovate. Il ne peut rien écrire : pour qu'Argonis ouvre des PR, voir le jeton d'écriture ci-dessous.",
 	},
@@ -534,6 +538,7 @@ const (
 	keyCoolifyURL     = "connectors.coolify_url"        // adresse de Coolify
 	keyCoolifyToken   = "connectors.coolify_token"      // jeton d'API de Coolify
 	keyProxmoxToken   = "connectors.proxmox_token"      //nolint:gosec // nom du réglage qui porte le jeton Proxmox, pas un secret
+	keyProxmoxIgnore  = "connectors.proxmox_ignore"     // invités Proxmox laissés de côté
 	keyGitHubWrite    = "connectors.github_write_token" // jeton GitHub en écriture
 	keyOpenPR         = "connectors.open_pr"            // ouvrir des PR depuis Argonis
 	keyPRInterval     = "connectors.pr_interval"        // fréquence de synchronisation des PR

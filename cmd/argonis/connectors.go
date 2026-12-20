@@ -146,10 +146,10 @@ func proxmoxSource(cfg config.Config, nodes collector.NodeLister) collector.Mach
 		slog.Info("nœud Proxmox VE : donnez un jeton d'API en lecture seule (réglage connectors.proxmox_token ou ARGONIS_PROXMOX_TOKEN) pour inventorier ses conteneurs LXC")
 		return nil
 	}
-	pc, err := proxmox.Open(cfg.HostRoot, cfg.ProxmoxURL, cfg.ProxmoxToken, proxmox.LocalNode())
+	pc, err := proxmox.Open(cfg.HostRoot, cfg.ProxmoxURL, cfg.ProxmoxToken)
 	if err != nil {
 		slog.Warn("Proxmox ignoré", "erreur", err)
 		return nil
 	}
-	return &collector.ProxmoxSource{API: pc, Root: cfg.HostRoot, Nodes: nodes}
+	return &collector.ProxmoxSource{API: pc, Root: cfg.HostRoot, Nodes: nodes, Ignore: splitList(cfg.ProxmoxIgnore)}
 }

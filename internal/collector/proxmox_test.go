@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -70,8 +71,12 @@ func TestProxmoxSource(t *testing.T) {
 			{VMID: 200, Name: "win", Kind: proxmox.KindVM, Status: "running"},
 			{VMID: 201, Name: "app", Kind: proxmox.KindVM, Status: "running"},
 			{VMID: 202, Name: "eteinte", Kind: proxmox.KindVM, Status: "stopped"},
+			{VMID: 203, Name: "routeur", Kind: proxmox.KindVM, Status: "running"},
+			{VMID: 204, Name: "pfsense", Kind: proxmox.KindVM, Status: "running"},
+			{VMID: 105, Name: "ignore", Kind: proxmox.KindLXC, Status: "running"},
 		},
-		Root: root, Nodes: nodes, Now: func() time.Time { return now },
+		Ignore: []string{"204", "routeur", "ignore"},
+		Root:   root, Nodes: nodes, Now: func() time.Time { return now },
 		ScanTree: func(_ context.Context, tree string) ([]inventory.Package, error) {
 			b, _ := os.ReadFile(filepath.Join(tree, "var/lib/dpkg/status"))
 			scanned = append(scanned, string(b))
@@ -101,7 +106,7 @@ func TestProxmoxSource(t *testing.T) {
 	if !slices.Equal(scanned, []string{"Package: openssl\n", "Package: zlib\n", ""}) {
 		t.Fatalf("bases lues : %q (le lien qui sort du conteneur 104 ne doit pas être suivi)", scanned)
 	}
-	if len(warns) != 1 || !strings.Contains(warns[0], "VM 200 « win »") || !strings.Contains(warns[0], "secondaire") {
+	if len(warns) != 1 || !strings.Contains(warns[0], "VM 200 « win » ne se lit") || !strings.Contains(warns[0], "connectors.proxmox_ignore") {
 		t.Fatalf("avertissements : %q", warns)
 	}
 }
@@ -144,5 +149,37 @@ func TestSourcesKeepEachOthersMachines(t *testing.T) {
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"hote", "hote.ct101", "hote.incus1"}) {
 		t.Fatalf("machines : %v", names)
+	}
+}
+
+// Une base de paquets démesurée ou une FIFO ne fait ni gonfler ni attendre le collecteur.
+func TestReadCapped(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "gros"), make([]byte, 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o644); err != nil {
+		t.Skip("pas de FIFO ici :", err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if b, err := readCapped(root, "gros", 4096); err != nil || len(b) != 2048 {
+		t.Fatalf("sous le plafond : %d, %v", len(b), err)
+	}
+	if _, err := readCapped(root, "gros", 1024); err == nil {
+		t.Fatal("plafond dépassé accepté")
+	}
+	done := make(chan error, 1)
+	go func() { _, err := readCapped(root, "fifo", 1024); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("FIFO lue comme une base")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("la FIFO bloque la lecture")
 	}
 }

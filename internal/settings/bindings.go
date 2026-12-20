@@ -27,6 +27,7 @@ var bindings = map[string]binding{
 	keyCoolifyURL:             text(func(c *config.Config) *string { return &c.CoolifyURL }),
 	keyCoolifyToken:           text(func(c *config.Config) *string { return &c.CoolifyToken }),
 	keyProxmoxToken:           text(func(c *config.Config) *string { return &c.ProxmoxToken }),
+	keyProxmoxIgnore:          text(func(c *config.Config) *string { return &c.ProxmoxIgnore }),
 	"connectors.osv_url":      unlessEmpty(text(func(c *config.Config) *string { return &c.OSVURL })),
 	"connectors.kev":          feed(func(c *config.Config) *string { return &c.KEVURL }),
 	"connectors.epss":         feed(func(c *config.Config) *string { return &c.EPSSURL }),

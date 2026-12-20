@@ -41,6 +41,7 @@ type Config struct {
 	Proxmox       string        // ARGONIS_PROXMOX : conteneurs LXC du nœud Proxmox VE (auto : /etc/pve et jeton présents, true, false)
 	ProxmoxURL    string        // ARGONIS_PROXMOX_URL (défaut : https://127.0.0.1:8006)
 	ProxmoxToken  string        // ARGONIS_PROXMOX_TOKEN ou _FILE : jeton d'API « utilisateur@royaume!nom=secret » (PVEAuditor)
+	ProxmoxIgnore string        // ARGONIS_PROXMOX_IGNORE : invités laissés de côté (numéros ou noms, séparés par des virgules)
 	ClusterName   string        // ARGONIS_CLUSTER_NAME : nom du cluster Kubernetes (défaut : empreinte de son autorité)
 	K3s           string        // ARGONIS_K3S : pods du nœud Kubernetes de cette machine : k3s, RKE2, k0s, MicroK8s, kubeadm (auto, true, false)
 	KubeIgnoreNS  string        // ARGONIS_KUBE_IGNORE_NAMESPACES : espaces de noms laissés de côté (liste)
@@ -256,6 +257,7 @@ func parseRuntimes(c *Config) error {
 	c.K3s = env("ARGONIS_K3S", "auto")
 	c.ClusterName = strings.TrimSpace(os.Getenv("ARGONIS_CLUSTER_NAME"))
 	c.Proxmox, c.ProxmoxURL = env("ARGONIS_PROXMOX", "auto"), env("ARGONIS_PROXMOX_URL", "https://127.0.0.1:8006")
+	c.ProxmoxIgnore = os.Getenv("ARGONIS_PROXMOX_IGNORE")
 	if err := oneOf("ARGONIS_PROXMOX", c.Proxmox, "auto", "true", "false"); err != nil {
 		return err
 	}

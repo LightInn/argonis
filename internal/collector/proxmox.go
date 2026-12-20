@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/LightInn/argonis/internal/config"
@@ -38,7 +40,14 @@ type ProxmoxSource struct {
 	Now func() time.Time
 	// ScanTree inventorie un système de fichiers reconstitué (défaut : inventory.ScanHost).
 	ScanTree func(ctx context.Context, root string) ([]inventory.Package, error)
+	// Ignore : invités laissés de côté, par numéro ou par nom (pare-feu, routeur, Windows…).
+	Ignore []string
 }
+
+// maxPackageDB plafonne la lecture d'une base de paquets dans un conteneur : son root décide
+// de sa taille, et c'est le collecteur root du nœud qui la lit. Une vraie base rpm fait
+// quelques dizaines de Mio.
+const maxPackageDB = 256 << 20
 
 // GuestNode nomme la machine d'un invité : « hôte.nom », ou « hôte.ct101 » sans nom.
 func GuestNode(host string, g proxmox.Guest) string {
@@ -60,14 +69,14 @@ func (s *ProxmoxSource) Machines(ctx context.Context, host string, base Inventor
 		now = s.Now()
 	}
 	var machines []Machine
-	var warnings []string
+	var warnings, vms []string
 	for _, g := range guests {
-		if !g.Running() {
+		if !g.Running() || s.ignored(g) {
 			continue
 		}
 		if g.Kind == proxmox.KindVM {
-			if w := s.vmHint(ctx, g, now); w != "" {
-				warnings = append(warnings, w)
+			if !liveSecondary(ctx, s.Nodes, config.SanitizeNodeName(guestName(g)), now) {
+				vms = append(vms, fmt.Sprintf("%d « %s »", g.VMID, guestName(g)))
 			}
 			continue
 		}
@@ -83,7 +92,31 @@ func (s *ProxmoxSource) Machines(ctx context.Context, host string, base Inventor
 		slog.Info("conteneur Proxmox", "vmid", g.VMID, "nom", g.Name)
 		machines = append(machines, Machine{Name: node, Inventorier: iv})
 	}
+	if len(vms) > 0 {
+		warnings = append(warnings, vmHint(vms))
+	}
 	return machines, warnings, nil
+}
+
+// ignored : l'invité est dans la liste d'exclusion (numéro ou nom).
+func (s *ProxmoxSource) ignored(g proxmox.Guest) bool {
+	id := strconv.Itoa(g.VMID)
+	for _, x := range s.Ignore {
+		if x == id || (g.Name != "" && x == g.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+// vmHint : une VM démarrée ne s'inventorie que de l'intérieur. Un seul avertissement pour
+// toutes celles dont aucun secondaire du même nom n'envoie.
+func vmHint(vms []string) string {
+	what := "la VM " + vms[0] + " ne se lit"
+	if len(vms) > 1 {
+		what = "les VM " + strings.Join(vms, ", ") + " ne se lisent"
+	}
+	return "Proxmox : " + what + " pas depuis le nœud : installez-y un secondaire Argonis (argonis secondary join …), ou excluez-les (réglage connectors.proxmox_ignore)"
 }
 
 func guestName(g proxmox.Guest) string {
@@ -91,16 +124,6 @@ func guestName(g proxmox.Guest) string {
 		return g.Name
 	}
 	return "ct" + strconv.Itoa(g.VMID)
-}
-
-// vmHint : une VM démarrée ne s'inventorie que de l'intérieur. Rien à dire si un secondaire
-// portant son nom envoie déjà.
-func (s *ProxmoxSource) vmHint(ctx context.Context, g proxmox.Guest, now time.Time) string {
-	name := config.SanitizeNodeName(guestName(g))
-	if liveSecondary(ctx, s.Nodes, name, now) {
-		return ""
-	}
-	return fmt.Sprintf("Proxmox : la VM %d « %s » ne se lit pas depuis le nœud : installez-y un secondaire Argonis (argonis secondary join …) pour l'inventorier", g.VMID, guestName(g))
 }
 
 // lxcRoot : le système de fichiers d'un conteneur démarré, vu du nœud : la racine de son
@@ -131,7 +154,7 @@ func (s *ProxmoxSource) scanLXC(ctx context.Context, g proxmox.Guest) ([]invento
 	defer func() { _ = os.RemoveAll(tmp) }() // dossier temporaire : best effort
 	found := 0
 	for _, p := range packageDBs {
-		b, err := rootfs.ReadFile(strings.TrimPrefix(p, "/"))
+		b, err := readCapped(rootfs, strings.TrimPrefix(p, "/"), maxPackageDB)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -156,4 +179,29 @@ func (s *ProxmoxSource) scanLXC(ctx context.Context, g proxmox.Guest) ([]invento
 		scan = inventory.ScanHost
 	}
 	return scan(ctx, tmp)
+}
+
+// readCapped lit un fichier ordinaire du conteneur, sans dépasser max octets. L'ouverture ne
+// bloque pas : une FIFO posée à la place d'une base de paquets ne suspend pas le collecteur.
+func readCapped(root *os.Root, name string, maxBytes int64) ([]byte, error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }() // lecture seule : rien à perdre
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s : pas un fichier ordinaire", name)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxBytes {
+		return nil, fmt.Errorf("%s : plus de %d Mio, ignoré", name, maxBytes>>20)
+	}
+	return b, nil
 }

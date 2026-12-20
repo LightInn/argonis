@@ -181,7 +181,14 @@ func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd s
 		ref = a.Package
 	}
 	tag := cmpStr(a.To, a.From)
-	switch d.Manager {
+	manager := d.Manager
+	if manager == "" && d.Runtime == report.RuntimeKube {
+		manager = report.ManagerKubectl // pod d'un secondaire ancien : pas de gestionnaire noté
+	}
+	if w := kubeWhere(d, a, manager); w != "" {
+		steps = append(steps, w)
+	}
+	switch manager {
 	case report.ManagerCoolify:
 		steps = append(steps, "Dans Coolify : changer le tag si besoin, puis « Redeploy » (l'image est retéléchargée).")
 	case report.ManagerCompose:
@@ -217,8 +224,18 @@ func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd s
 // helmSteps : une release Helm installée à la main, mise à jour en gardant ses valeurs.
 func helmSteps(a *Action, d *report.Deploy, chart bool, tag string) (step, cmd string) {
 	if !chart {
-		return "Image fixée dans les values de la release Helm : changer image.tag, puis mettre à jour la release.",
-			fmt.Sprintf("helm upgrade %s <chart> -n %s --reuse-values --set image.tag=%s", shellRef(d.Release), shellRef(d.Namespace), shellRef(tag))
+		// Le chart de la release est connu par son label : le remettre à la même version,
+		// seule la valeur de l'image change. La clé image.tag est la convention des charts ;
+		// « helm get values » montre la vraie si le chart en a une autre.
+		ref, ver, of := "<chart>", "", ""
+		if d.Chart != "" {
+			ref, of = "<dépôt>/"+shellRef(d.Chart), " (chart "+d.Chart+")"
+			if d.ChartVersion != "" {
+				of, ver = " (chart "+d.Chart+" "+d.ChartVersion+")", " --version "+shellRef(d.ChartVersion)
+			}
+		}
+		return fmt.Sprintf("Image fixée dans les values de la release Helm %s%s : changer la valeur image.tag (vérifier la clé avec « helm get values %s -n %s »), sans changer de version de chart, puis mettre à jour la release.", d.Release, of, shellRef(d.Release), shellRef(d.Namespace)),
+			fmt.Sprintf("helm upgrade %s %s -n %s --reuse-values%s --set image.tag=%s", shellRef(d.Release), ref, shellRef(d.Namespace), ver, shellRef(tag))
 	}
 	v := ""
 	if a.To != "" {
@@ -330,7 +347,14 @@ func redeploySteps(a *Action) []string {
 		return []string{"Reconstruire, puis redéployer."}
 	}
 	var out []string
-	switch d.Manager {
+	manager := d.Manager
+	if manager == "" && d.Runtime == report.RuntimeKube {
+		manager = report.ManagerKubectl
+	}
+	if w := kubeWhere(d, a, manager); w != "" {
+		out = append(out, w)
+	}
+	switch manager {
 	case report.ManagerCoolify:
 		out = append(out, "Dans Coolify : « Redeploy » (cocher la reconstruction sans cache pour les paquets de l'image de base).")
 	case report.ManagerCompose:
@@ -358,11 +382,53 @@ func composeCmd(d *report.Deploy) string {
 	return strings.ReplaceAll(cmd, "  ", " ")
 }
 
+// kubeWhere : où le geste s'applique dans Kubernetes — cluster, espace de noms, charge de
+// travail, conteneur, nœuds —, pour ne pas le faire dans le mauvais cluster. "" hors Kubernetes.
+func kubeWhere(d *report.Deploy, a *Action, manager string) string {
+	if d.Runtime != report.RuntimeKube || d.Workload == "" {
+		return ""
+	}
+	where := d.Workload
+	if d.Container != "" {
+		where += ", conteneur " + d.Container
+	}
+	if d.Namespace != "" {
+		where += ", espace de noms " + d.Namespace
+	}
+	if d.Cluster != "" {
+		where += ", cluster " + d.Cluster
+	}
+	var nodes []string
+	for _, t := range a.Targets {
+		nodes = append(nodes, cmpSlice(t.Nodes, []string{t.Node})...)
+	}
+	slices.Sort(nodes)
+	if nodes = slices.Compact(nodes); len(nodes) > 1 {
+		where += fmt.Sprintf(" (réplicas sur %d nœuds : %s)", len(nodes), strings.Join(nodes, ", "))
+	}
+	where = "Où : " + where + "."
+	if manager == report.ManagerHelm || manager == report.ManagerKubectl {
+		where += " Vérifiez que kubectl et helm visent ce cluster (kubectl config current-context) avant de lancer la commande."
+	}
+	return where
+}
+
+func cmpSlice(a, b []string) []string {
+	if len(a) > 0 {
+		return a
+	}
+	return b
+}
+
 // kubectlImageCmd : changer l'image d'une charge de travail, ou la redémarrer pour
-// retélécharger un tag flottant.
+// retélécharger un tag flottant. Un Job ou un CronJob ne se redémarre pas : un tag flottant
+// est retéléchargé à sa prochaine exécution (imagePullPolicy: Always).
 func kubectlImageCmd(d *report.Deploy, image, to, from string) string {
 	w := strings.ToLower(d.Workload)
 	if w == "" || strings.HasPrefix(w, "pod/") {
+		return ""
+	}
+	if (to == "" || to == from) && (strings.HasPrefix(w, "job/") || strings.HasPrefix(w, "cronjob/")) {
 		return ""
 	}
 	w = shellRef(w)

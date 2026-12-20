@@ -1,6 +1,6 @@
 {
   "name": "argonis-desktop",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "description": "Argonis Desktop (Rust). La version est recopiée dans Cargo.toml ; elle donne le tag desktop-vX.Y.Z."
 }

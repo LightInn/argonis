@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "argonis-client"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "age",
  "base64",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "argonis-desktop"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "arboard",
  "argonis-client",

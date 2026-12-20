@@ -161,7 +161,10 @@ sudo argonis update            # installe la dernière release et redémarre les
 argonis update --check         # dit seulement s'il y a une version plus récente
 sudo argonis update --version v0.3.0
 sudo argonis restart           # redémarre les services Argonis de cette machine
+sudo argonis status            # une ligne par service : en marche, version, dernière analyse, base
 ```
+
+`argonis status` ne modifie rien et répond même base occupée : le collecteur publie un signe de vie chaque minute, le dashboard répond à `/healthz` sans lire la base. Code 1 si un service ne répond pas.
 
 La commande télécharge la release GitHub, vérifie sa somme SHA-256, contrôle que le nouveau binaire démarre, le remplace atomiquement, puis relance l'assistant en mode `--yes` (configuration conservée, unités systemd réécrites, services redémarrés). Elle marche aussi sur les secondaires. Si le binaire est déjà à jour mais qu'un service tourne encore sur l'ancien (redémarrage raté), `argonis update` le redémarre. Le bouton **Redémarrer** de l'onglet Mises à jour des réglages fait la même chose que `sudo argonis restart`, mené par le collecteur dans une unité temporaire (`journalctl -u argonis-restart`).
 

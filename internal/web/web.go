@@ -122,11 +122,30 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, static, "favicon.ico")
 	})
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	for _, rt := range s.routes() {
 		mux.HandleFunc(rt.pattern, byRole(rt.pattern, rt.handler))
 	}
-	return s.secure(compress(bounded(mux)))
+	pages := s.secure(compress(bounded(mux)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Avant toute lecture de la base (session, passkeys) : /healthz répond tout de suite,
+		// même quand les connexions sont toutes prises par un calcul.
+		if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
+			s.healthz(w)
+			return
+		}
+		pages.ServeHTTP(w, r)
+	})
+}
+
+// healthz : « ok », plus deux en-têtes pour `argonis status` (version, âge des constats
+// calculés), lus en mémoire.
+func (s *Server) healthz(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("X-Argonis-Version", s.Version)
+	if at := s.Store.SnapshotBuiltAt(); !at.IsZero() {
+		h.Set("X-Argonis-Snapshot", at.UTC().Format(time.RFC3339))
+	}
+	_, _ = io.WriteString(w, "ok\n")
 }
 
 // pageWait : le plus long qu'une page attend un instantané en calcul (store.WithSnapshotWait) ;

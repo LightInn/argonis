@@ -32,6 +32,7 @@ const (
 	MetaReportRequest    = "report_request"       // demande d'envoi du rapport de la semaine, consommée par le collecteur
 	MetaReportLast       = "report_last"          // préfixe : « report_last:<destination> », dernier rapport reçu à son heure (RFC 3339)
 	MetaReportResult     = "report_result"        // résultat du dernier envoi : « date|message »
+	MetaCollectorAlive   = "collector_alive"      // signe de vie du collecteur : « version|date RFC 3339 » (argonis status)
 )
 
 // Meta renvoie une valeur ("" si absente).

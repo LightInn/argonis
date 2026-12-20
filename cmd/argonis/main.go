@@ -64,6 +64,8 @@ Secondaire :
   argonis secondary status         vérifie le lien avec le principal (adresse, certificat, clé)
   argonis scan                     sur un secondaire : un inventaire envoyé au principal tout de suite
 
+  argonis status                   état des services en une ligne chacun : en marche, version,
+                                   dernière analyse, base (code 1 si l'un ne répond pas)
   argonis restart                  redémarre les services Argonis de cette machine (root)
 
   argonis update [--check]         met à jour vers la dernière version (root)
@@ -123,6 +125,7 @@ func commands() map[string]command {
 		"serve":     noArgs(runServe),
 		"scan":      noArgs(cmdScan),
 		"restart":   noArgs(runRestart),
+		"status":    withEnv(runStatus, envMain, envCollector, envWeb),
 		"token":     withEnv(runToken, envMain),
 		"node":      withEnv(runNode, envMain),
 		"device":    withEnv(runDevice, envMain),

@@ -799,6 +799,7 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 	}
 	var lastFail, lastCheck time.Time
 	go c.watchUpdateRequests(ctx, 3*time.Second)
+	go c.heartbeat(ctx, time.Minute)
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
@@ -816,6 +817,24 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-t.C:
+		}
+	}
+}
+
+// heartbeat publie un signe de vie (version, date) pour `argonis status`, aussi pendant une
+// longue analyse : un tour de boucle peut durer plusieurs minutes. meta n'entre pas dans
+// data_gen : le dashboard ne recalcule rien pour autant.
+func (c *Collector) heartbeat(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		if err := c.Store.SetMeta(ctx, store.MetaCollectorAlive, c.Version+"|"+time.Now().UTC().Format(time.RFC3339)); err != nil && ctx.Err() == nil {
+			slog.Debug("signe de vie", "erreur", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
 		case <-t.C:
 		}
 	}

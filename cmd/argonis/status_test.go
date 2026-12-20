@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/web"
+)
+
+func TestStatus(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "a.db")
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Now()
+	if err := st.SetMeta(ctx, store.MetaCollectorAlive, "1.2.3|"+now.Add(-20*time.Second).UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.StartScan(ctx, "full")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishScan(ctx, id, "ok", ""); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := web.New(st, "", "9.9.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	cfg := config.Config{DBPath: path, Listen: ts.Listener.Addr().String()}
+	hc := &http.Client{Timeout: time.Second}
+
+	lines, ok := statusLines(ctx, cfg, now, hc)
+	var out bytes.Buffer
+	printStatus(&out, lines)
+	t.Log("\n" + out.String())
+	if !ok {
+		t.Fatal("tout répond : ok attendu")
+	}
+	for _, want := range []string{"collecteur  en marche  1.2.3", "réussie il y a", "dashboard   en marche  9.9.9", "base        joignable"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%q absent", want)
+		}
+	}
+
+	// Collecteur muet, dashboard arrêté : code 1, et chaque ligne le dit.
+	ts.Close()
+	lines, ok = statusLines(ctx, cfg, now.Add(10*time.Minute), hc)
+	out.Reset()
+	printStatus(&out, lines)
+	t.Log("\n" + out.String())
+	if ok || !strings.Contains(out.String(), "muet depuis 10 min") || !strings.Contains(out.String(), "dashboard   injoignable") {
+		t.Fatalf("pannes non dites : %s", out.String())
+	}
+
+	// Base absente.
+	lines, ok = statusLines(ctx, config.Config{DBPath: filepath.Join(t.TempDir(), "x.db"), Listen: cfg.Listen}, now, hc)
+	if ok || lines[2].state != "injoignable" {
+		t.Fatalf("base absente : %+v", lines[2])
+	}
+}
+
+func TestLocalAddr(t *testing.T) {
+	for in, want := range map[string]string{":8484": "127.0.0.1:8484", "0.0.0.0:8484": "127.0.0.1:8484", "[::]:8484": "[::1]:8484", "10.0.0.2:80": "10.0.0.2:80"} {
+		if got := localAddr(in); got != want {
+			t.Errorf("%s : %s", in, got)
+		}
+	}
+}

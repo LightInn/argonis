@@ -279,6 +279,17 @@ func (s *Store) SnapshotVersion(ctx context.Context) (string, error) {
 	return fmt.Sprintf("%d.%d", sn.gen, sn.builtAt.UnixNano()), nil
 }
 
+// SnapshotBuiltAt : la fin du calcul de l'instantané gardé, sans lire la base (zéro : aucun).
+func (s *Store) SnapshotBuiltAt() time.Time {
+	if s.cache == nil {
+		return time.Time{}
+	}
+	if sn := s.cache.cur.Load(); sn != nil {
+		return sn.builtAt
+	}
+	return time.Time{}
+}
+
 // Cached indique si l'instantané est gardé entre deux lectures (EnableReadCache).
 func (s *Store) Cached() bool { return s.cache != nil }
 

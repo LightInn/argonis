@@ -122,8 +122,27 @@
 {{else}}<p class="empty">Aucune faille ne correspond.</p>{{end}}
 </div>{{end}}
 
+{{/* familyrow : plusieurs failles du même paquet, à la même version, repliées en une ligne
+     (le noyau d'une machine). Les failles exploitées en vrai n'y sont jamais. */}}
+{{define "familyrow"}}{{$g := .Group}}{{$f := $g.First}}
+<details class="frow frow-family family-{{$g.Family}} prio-{{$f.Level}}">
+  <summary>
+    <span class="f-what">{{if eq $g.Family "kernel"}}Noyau{{else}}Paquet{{end}} <code>{{$f.Package}}</code> <b>{{$g.Rows}}</b> {{plural $g.Rows "faille" "failles"}}{{if $g.New}}<span class="new">nouveau</span>{{end}}{{if $g.Tracked}}<span class="tracked" title="Suivi enregistré">{{$g.Tracked}} {{plural $g.Tracked "suivie" "suivies"}}</span>{{end}}</span>
+    <span class="f-where">{{if .HideTarget}}<code>{{$f.Version}}</code>{{else}}{{join $g.Targets ", "}}{{end}}</span>
+    <span class="f-sev"><span class="sev {{sevClass $f.Severity}}">{{sevLabel $f.Severity}}{{if $f.Score}} <b>{{score $f.Score}}</b>{{end}}</span></span>
+    <span class="f-fix">{{if $g.Fixable}}<span class="fix">{{$g.Fixable}} {{plural $g.Fixable "corrigée" "corrigées"}} en amont</span>{{else}}<span class="muted">pas de correctif</span>{{end}}</span>
+  </summary>
+  <div class="f-more">
+    {{if eq $g.Family "kernel"}}<p class="f-summary">Failles du noyau qui tourne, regroupées : un seul geste les traite, une mise à jour du noyau suivie d'un redémarrage, ou rien avant le prochain noyau de la distribution. Voir <a href="/correctifs">À faire</a>. Les failles du noyau exploitées en vrai restent des lignes à part.</p>{{end}}
+    <ul class="f-family">{{range $g.Members}}<li><a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
+      <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} <b>{{score .Score}}</b>{{end}}</span>
+      {{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{end}} <span class="summary">{{.Summary}}</span></li>{{end}}
+    {{if $g.Hidden}}<li class="f-hidden"><a href="{{.Unfold}}">et {{$g.Hidden}} {{plural $g.Hidden "autre faille" "autres failles"}}, dans la liste dépliée →</a></li>{{end}}</ul>
+  </div>
+</details>{{end}}
+
 {{define "findingrows"}}{{$hideTarget := .Filter.TargetID}}
-{{range .Rows.Groups}}{{$f := .First}}
+{{range .Rows.Groups}}{{$f := .First}}{{if .Family}}{{template "familyrow" (familyRow . $hideTarget)}}{{else}}
 <details class="frow prio-{{$f.Level}}">
   <summary>
     <span class="f-what"><a href="/vulns/{{pathEsc $f.VulnID}}">{{if $f.CVEs}}{{index $f.CVEs 0}}{{else}}{{$f.VulnID}}{{end}}</a>
@@ -150,7 +169,7 @@
     </li>{{end}}{{if .Hidden}}<li class="f-hidden"><a href="/vulns/{{pathEsc $f.VulnID}}">et {{.Hidden}} {{plural .Hidden "autre cible" "autres cibles"}}, sur la fiche de la faille →</a></li>{{end}}</ul>
   </div>
 </details>
-{{end}}
+{{end}}{{end}}
 {{if .Rows.More}}<div class="more"><button class="btn secondary" hx-get="{{.Rows.More}}" hx-target="closest .more" hx-swap="outerHTML">Afficher les suivantes</button></div>{{end}}{{end}}
 
 {{define "why"}}<details class="why"><summary><span class="relv relv-{{.Relevance}}">{{relevanceLabel .Relevance}}</span></summary>

@@ -4,6 +4,7 @@ import (
 	"hash/maphash"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -13,19 +14,104 @@ import (
 // findingGroup : une ligne de la liste des failles. La même faille, sur le même paquet à
 // la même version, se répète d'une cible à l'autre (une image déployée dix fois) : elle
 // tient en une ligne, et ses cibles se lisent au dépliage.
+//
+// Une famille (Family non vide) replie plusieurs de ces lignes : les failles du même paquet, à
+// la même version. Members y tient alors le premier constat de chaque faille, Rows leur nombre.
 type findingGroup struct {
 	First   store.Finding   // le constat le plus prioritaire du groupe
 	Members []store.Finding // les constats montrés au dépliage, dans l'ordre de la liste
 	Count   int             // constats du groupe, montrés ou non
 	New     bool            // au moins un constat est apparu depuis moins de 24 h
 	Tracked int             // constats suivis (statut autre qu'ouvert)
+
+	Family  string   // famille repliée : familyKernel ; "" pour une seule faille
+	Rows    int      // famille : failles distinctes repliées
+	Fixable int      // famille : failles distinctes dont une version corrigée est publiée
+	Targets []string // famille : cibles touchées (noms affichés, sans doublon)
 }
 
 // More : les cibles du groupe en plus de la première.
 func (g findingGroup) More() int { return g.Count - 1 }
 
-// Hidden : les constats du groupe que le dépliage ne montre pas (la fiche faille les a tous).
-func (g findingGroup) Hidden() int { return g.Count - len(g.Members) }
+// Hidden : les constats du groupe que le dépliage ne montre pas (la fiche faille les a tous) ;
+// pour une famille, les failles qu'il ne montre pas.
+func (g findingGroup) Hidden() int {
+	if g.Family != "" {
+		return g.Rows - len(g.Members)
+	}
+	return g.Count - len(g.Members)
+}
+
+// Familles repliées dans la liste des failles (findingGroup.Family).
+const (
+	// familyKernel : les failles du noyau d'une machine, hors failles exploitées en vrai, qui
+	// restent des lignes à part. Le geste qui les traite est sur la page À faire.
+	familyKernel = "kernel"
+)
+
+// familyMin : failles distinctes à partir desquelles une famille se replie.
+var familyMin = map[string]int{familyKernel: 2}
+
+// shownFamily : failles montrées au dépliage d'une famille ; au-delà, un lien vers la liste
+// filtrée sur le paquet.
+const shownFamily = 20
+
+// familyOf : la famille où se replie la ligne dont x est le premier constat ("" : aucune).
+func familyOf(x *store.Finding) string {
+	if x.KEV {
+		return ""
+	}
+	if store.IsKernelFinding(x) {
+		return familyKernel
+	}
+	return ""
+}
+
+// familyView : une famille et ce que sa ligne doit savoir de la liste (gabarit familyrow).
+type familyView struct {
+	Group      findingGroup
+	HideTarget bool   // fiche d'une cible : la cible est déjà dans le titre
+	Unfold     string // la liste dépliée, où se lisent toutes les failles de la famille
+}
+
+// familyRow : la vue d'une famille ; target est la cible de la fiche ("" : liste des failles).
+func familyRow(g findingGroup, target string) familyView {
+	v := familyView{Group: g, HideTarget: target != ""}
+	if target != "" {
+		v.Unfold = "/targets/" + url.PathEscape(target) + "?fold=0"
+	} else {
+		v.Unfold = "/failles?" + url.Values{"q": {g.First.Package}, "fold": {"0"}}.Encode()
+	}
+	return v
+}
+
+// addFamily range un constat dans une famille ; row : c'est le premier constat de sa faille.
+func addFamily(g *findingGroup, x *store.Finding, row bool, now time.Time) {
+	if g.Count == 0 {
+		g.First = *x
+	}
+	g.Count++
+	if row {
+		g.Rows++
+		if x.Fixed != "" {
+			g.Fixable++
+		}
+		if len(g.Members) < shownFamily {
+			g.Members = append(g.Members, *x)
+		}
+	}
+	g.New = g.New || isNew(x.FirstSeen, now)
+	if x.Status != "" && x.Status != store.StatusOpen {
+		g.Tracked++
+	}
+	name := x.TargetName
+	if x.CoolifyName != "" {
+		name = x.CoolifyName
+	}
+	if !slices.Contains(g.Targets, name) {
+		g.Targets = append(g.Targets, name)
+	}
+}
 
 // shownMembers : cibles montrées au dépliage d'une ligne de la liste. Au-delà, la ligne
 // renvoie à la fiche de la faille : une image déployée cent fois ne déroule pas cent suivis.
@@ -51,30 +137,32 @@ func addTo(g *findingGroup, x *store.Finding, now time.Time, limit int) {
 type rowPage struct {
 	Findings []store.Finding // vue du bruit : les constats, que le gabarit range par paquet
 	Groups   []findingGroup  // les lignes
-	Total    int             // lignes en tout, toutes pages comprises (liste regroupée)
+	Total    int             // failles en tout (une par faille, paquet et version), toutes pages comprises
+	Lines    int             // lignes en tout : une famille repliée compte pour une
 	More     string          // adresse de la page suivante ("" : c'est la dernière)
 }
 
-// findingRows lit une page de la liste des failles. Hors de la fiche d'une cible et de la
-// vue du bruit, la page se compte en lignes regroupées, pas en constats : une faille
-// présente sur vingt cibles tient en une ligne, et ne revient pas à la page suivante.
+// findingRows lit une page de la liste des failles. Hors de la vue du bruit, la page se compte
+// en lignes regroupées, pas en constats : une faille présente sur vingt cibles tient en une
+// ligne, et ne revient pas à la page suivante ; une famille (le noyau d'une machine) aussi.
 func (s *Server) findingRows(r *http.Request, f store.FindingFilter, q url.Values) (rowPage, error) {
 	now := time.Now()
-	if isNoiseView(f.Relevance) || f.TargetID != "" {
+	if isNoiseView(f.Relevance) {
 		fs, more, err := s.findingsPage(r, f, q)
-		p := rowPage{Findings: fs, More: more}
-		if !isNoiseView(f.Relevance) {
-			p.Groups = findingGroups(fs, true, now)
-		}
-		return p, err
+		return rowPage{Findings: fs, More: more}, err
 	}
 	want, off := f.Limit, f.Offset
 	g := newRowGrouper(off, want, now)
+	g.fold = q.Get("fold") != "0"
+	if err := s.Store.EachFinding(r.Context(), f, g.count); err != nil {
+		return rowPage{}, err
+	}
+	g.start()
 	if err := s.Store.EachFinding(r.Context(), f, g.add); err != nil {
 		return rowPage{}, err
 	}
 	p := g.out
-	if off+want < p.Total {
+	if off+want < p.Lines {
 		next := url.Values{}
 		for k, v := range q {
 			next[k] = v
@@ -88,73 +176,181 @@ func (s *Server) findingRows(r *http.Request, f store.FindingFilter, q url.Value
 
 var groupSeed = maphash.MakeSeed()
 
-// rowGrouper forme, en un passage sur des constats triés par priorité, les lignes
-// [lo, hi) de la liste. Une ligne prend le rang de son constat le plus prioritaire. Les clés
-// sont des empreintes de 64 bits : huit octets par ligne vue, sans recopier de chaîne.
+// rowGrouper forme, en deux passages sur des constats triés par priorité, les lignes [lo, hi)
+// de la liste : le premier compte les failles de chaque famille candidate (count), le second
+// forme les lignes (add). Une ligne prend le rang de son constat le plus prioritaire ; une
+// faille prend la famille de son premier constat. Les clés sont des empreintes de 64 bits :
+// huit octets par faille vue, sans recopier de chaîne.
 type rowGrouper struct {
 	lo, hi int
+	fold   bool // replier les familles
 	now    time.Time
 	h      maphash.Hash
-	seen   map[uint64]struct{} // toutes les lignes vues
-	page   map[uint64]int      // les lignes de la page, et leur rang dans la page
+	seen   map[uint64]struct{} // toutes les failles vues
+	page   map[uint64]int      // les failles montrées seules sur la page, et leur rang dans la page
+	fams   map[uint64]famState
 	out    rowPage
+}
+
+// famState : une famille candidate, ses failles distinctes (premier passage) puis sa ligne.
+type famState struct {
+	fam  string
+	rows int
+	line int // 0 : pas encore rencontrée au second passage ; -1 : sur une autre page ; sinon rang + 1
 }
 
 func newRowGrouper(off, n int, now time.Time) *rowGrouper {
 	off = max(off, 0)
 	n = max(n, 0)
-	g := &rowGrouper{lo: off, hi: off + n, now: now, seen: make(map[uint64]struct{}, 1024), page: make(map[uint64]int, n)}
+	g := &rowGrouper{
+		lo: off, hi: off + n, now: now, fold: true,
+		seen: make(map[uint64]struct{}, 1024), page: make(map[uint64]int, n), fams: make(map[uint64]famState),
+	}
 	g.h.SetSeed(groupSeed)
 	return g
 }
 
-func (g *rowGrouper) add(x *store.Finding) {
+// rowKey : l'empreinte de la faille (faille, paquet, version) d'un constat.
+func (g *rowGrouper) rowKey(x *store.Finding) uint64 {
 	g.h.Reset()
 	_, _ = g.h.WriteString(x.VulnID)
 	_ = g.h.WriteByte(0)
+	return g.pkgKey(x)
+}
+
+// familyKey : l'empreinte de la famille fam du paquet d'un constat.
+func (g *rowGrouper) familyKey(x *store.Finding, fam string) uint64 {
+	g.h.Reset()
+	_, _ = g.h.WriteString(fam)
+	_ = g.h.WriteByte(1)
+	return g.pkgKey(x)
+}
+
+func (g *rowGrouper) pkgKey(x *store.Finding) uint64 {
 	_, _ = g.h.WriteString(x.Ecosystem)
 	_ = g.h.WriteByte(0)
 	_, _ = g.h.WriteString(x.Package)
 	_ = g.h.WriteByte(0)
 	_, _ = g.h.WriteString(x.Version)
-	k := g.h.Sum64()
-	i, ok := g.page[k]
-	if !ok {
-		if _, seen := g.seen[k]; seen {
-			return // une ligne d'une autre page
+	return g.h.Sum64()
+}
+
+// count : premier passage.
+func (g *rowGrouper) count(x *store.Finding) {
+	k := g.rowKey(x)
+	if _, seen := g.seen[k]; seen {
+		return
+	}
+	g.seen[k] = struct{}{}
+	if fam := familyOf(x); fam != "" && g.fold {
+		k := g.familyKey(x, fam)
+		st := g.fams[k]
+		st.fam = fam
+		st.rows++
+		g.fams[k] = st
+	}
+}
+
+// start : entre les deux passages, ne garde que les familles assez nombreuses pour se replier.
+func (g *rowGrouper) start() {
+	clear(g.seen)
+	for k, st := range g.fams {
+		if st.rows < familyMin[st.fam] {
+			delete(g.fams, k)
 		}
+	}
+}
+
+// family : la famille repliée où tombe la faille dont x est le premier constat.
+func (g *rowGrouper) family(x *store.Finding) (uint64, bool) {
+	fam := familyOf(x)
+	if fam == "" || !g.fold {
+		return 0, false
+	}
+	k := g.familyKey(x, fam)
+	_, ok := g.fams[k]
+	return k, ok
+}
+
+// add : second passage.
+func (g *rowGrouper) add(x *store.Finding) {
+	k := g.rowKey(x)
+	if i, ok := g.page[k]; ok {
+		addTo(&g.out.Groups[i], x, g.now, shownMembers)
+		return
+	}
+	_, seen := g.seen[k]
+	if !seen {
 		g.seen[k] = struct{}{}
-		id := g.out.Total
 		g.out.Total++
-		if id < g.lo || id >= g.hi {
+	}
+	if fk, folded := g.family(x); folded {
+		g.addFolded(x, fk, !seen)
+		return
+	}
+	if seen {
+		return // une faille d'une autre page
+	}
+	if !g.line() {
+		return
+	}
+	g.page[k] = len(g.out.Groups)
+	g.out.Groups = append(g.out.Groups, findingGroup{})
+	addTo(&g.out.Groups[len(g.out.Groups)-1], x, g.now, shownMembers)
+}
+
+// addFolded range un constat dans sa famille ; row : c'est le premier constat de sa faille.
+func (g *rowGrouper) addFolded(x *store.Finding, fk uint64, row bool) {
+	st := g.fams[fk]
+	switch {
+	case st.line < 0:
+		return // famille d'une autre page
+	case st.line == 0:
+		if !row {
+			return // le premier constat de sa faille n'était pas de la famille
+		}
+		st.line = -1
+		if g.line() {
+			st.line = len(g.out.Groups) + 1
+			g.out.Groups = append(g.out.Groups, findingGroup{Family: st.fam})
+		}
+		g.fams[fk] = st
+		if st.line < 0 {
 			return
 		}
-		i = len(g.out.Groups)
-		g.page[k] = i
-		g.out.Groups = append(g.out.Groups, findingGroup{})
 	}
-	addTo(&g.out.Groups[i], x, g.now, shownMembers)
+	addFamily(&g.out.Groups[st.line-1], x, row, g.now)
+}
+
+// line compte une ligne de plus et dit si elle est sur la page.
+func (g *rowGrouper) line() bool {
+	id := g.out.Lines
+	g.out.Lines++
+	return id >= g.lo && id < g.hi
 }
 
 // groupRefs : rowGrouper sur une tranche (tests).
 func groupRefs(refs []*store.Finding, off, n int, now time.Time) rowPage {
 	g := newRowGrouper(off, n, now)
 	for _, x := range refs {
+		g.count(x)
+	}
+	g.start()
+	for _, x := range refs {
 		g.add(x)
 	}
 	return g.out
 }
 
-// findingGroups range des constats déjà lus en lignes ; split garde une ligne par constat
-// (fiche d'une cible : la cible est déjà dans le titre).
-func findingGroups(fs []store.Finding, split bool, now time.Time) []findingGroup {
+// findingGroups range des constats déjà lus en lignes (fiche d'une faille).
+func findingGroups(fs []store.Finding, now time.Time) []findingGroup {
 	out := make([]findingGroup, 0, len(fs))
 	idx := make(map[findingKey]int, len(fs))
 	for i := range fs {
 		x := &fs[i]
 		k := findingKey{x.VulnID, x.Ecosystem, x.Package, x.Version}
 		j, ok := idx[k]
-		if split || !ok {
+		if !ok {
 			j = len(out)
 			idx[k] = j
 			out = append(out, findingGroup{})

@@ -22,14 +22,6 @@ func isKernelSource(pkg string) bool {
 // hostSteps : override est la commande de votre outil de déploiement pour cette cible
 // (réglage host.update_commands) ; vide, on donne celle du gestionnaire de paquets.
 func hostSteps(a *Action, x *actAcc, target, override string) ([]string, string) {
-	// Un redémarrage attend et seul le noyau est concerné : les paquets sont déjà à jour, le
-	// correctif est installé mais ce n'est pas lui qui tourne. Rejouer la mise à jour ne change rien.
-	if x.reboot && !x.userland {
-		return []string{
-			"Un noyau plus récent est déjà installé, mais " + target + " n'a pas redémarré dessus : le correctif n'est pas actif.",
-			"Redémarrer " + target + " (hors heures d'usage : ses services s'interrompent le temps du redémarrage).",
-		}, "sudo reboot"
-	}
 	var steps []string
 	cmd := override
 	if override != "" {

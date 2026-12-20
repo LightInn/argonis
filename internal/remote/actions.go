@@ -24,6 +24,25 @@ type Plan struct {
 	// NoRepo : aucun dépôt d'infrastructure connecté ; à dire une fois, les étapes des actions ne
 	// le répètent plus (ajouté en v0.11).
 	NoRepo bool `json:"no_repo"`
+	// Kernels : le noyau de chaque machine dont le noyau a des failles (ajouté en v0.13). state :
+	// update (un noyau publié corrige des failles : action « kernel », mettre à jour puis
+	// redémarrer), reboot (le noyau corrigé est installé : redémarrer) ou waiting (rien à faire
+	// avant le prochain noyau de la distribution : ses failles sont comptées dans waiting).
+	Kernels []KernelState `json:"kernels"`
+}
+
+// KernelState est le noyau d'une machine.
+type KernelState struct {
+	TargetID        string   `json:"target_id"`
+	Name            string   `json:"name"`
+	Node            string   `json:"node"`
+	State           string   `json:"state"`
+	Action          string   `json:"action,omitempty"` // id de l'action « kernel »
+	Fixes           int      `json:"fixes"`
+	Waiting         int      `json:"waiting"`
+	WaitingRelevant int      `json:"waiting_relevant"`
+	Exploited       []string `json:"exploited"`
+	Urgent          bool     `json:"urgent"`
 }
 
 // Action est un geste et ce qu'il corrige.
@@ -137,7 +156,13 @@ func PlanOf(p store.ActionPlan) Plan {
 	// Les PR prêtes à fusionner d'abord, sans changer l'ordre de priorité dans chaque groupe.
 	p.Actions = slices.Clone(p.Actions)
 	store.ReadyFirst(p.Actions)
-	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo}
+	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo, Kernels: []KernelState{}}
+	for _, k := range p.Kernels {
+		out.Kernels = append(out.Kernels, KernelState{
+			TargetID: k.TargetID, Name: k.Name, Node: k.Node, State: k.State, Action: k.Action, Fixes: k.Fixes,
+			Waiting: k.Waiting, WaitingRelevant: k.WaitingRelevant, Exploited: nonNil(k.Exploited), Urgent: k.Urgent,
+		})
+	}
 	for _, a := range p.Actions {
 		x := Action{
 			ID: a.ID, Kind: a.Kind, Title: a.Title, Project: a.Project, Ecosystem: a.Ecosystem, Package: a.Package,

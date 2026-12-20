@@ -22,15 +22,12 @@ func TestFindingGroups(t *testing.T) {
 		testFinding("b", vuln, other, now.Add(-72*time.Hour), ""),
 		testFinding("c", vuln, pkg, now.Add(-time.Hour), store.StatusInProgress),
 	}
-	gs := findingGroups(fs, false, now)
+	gs := findingGroups(fs, now)
 	if len(gs) != 2 || gs[0].First.TargetID != "a" || len(gs[0].Members) != 2 || gs[0].More() != 1 || !gs[0].New || gs[1].New {
 		t.Fatalf("regroupement : %+v", gs)
 	}
 	if gs[0].Tracked != 1 || gs[1].Tracked != 0 {
 		t.Errorf("suivi : %d et %d constats suivis", gs[0].Tracked, gs[1].Tracked)
-	}
-	if gs := findingGroups(fs, true, now); len(gs) != 3 {
-		t.Errorf("fiche d'une cible : une ligne par constat, %d lignes", len(gs))
 	}
 }
 
@@ -97,5 +94,53 @@ func TestCommonSteps(t *testing.T) {
 	}
 	if len(acts[0].Steps) != 2 {
 		t.Error("les étapes du plan partagé ont été modifiées")
+	}
+}
+
+// Les failles du noyau d'une machine se replient en une ligne, sauf celles exploitées en
+// vrai ; le total reste compté en failles, la pagination en lignes.
+func TestGroupRefsFoldsKernel(t *testing.T) {
+	now := time.Now()
+	host := &store.FindingTarget{TargetID: "h1/host", TargetName: "h1", Kind: store.KindHost}
+	kernel := &store.FindingPackage{Ecosystem: "Debian:13", Package: "linux", Version: "6.12.48-1"}
+	ssl := &store.FindingPackage{Ecosystem: "Debian:13", Package: "openssl", Version: "3.5.1-1"}
+	at := func(v *store.FindingVuln, p *store.FindingPackage, fixed string) store.Finding {
+		return store.Finding{FindingTarget: host, FindingVuln: v, FindingPackage: p, Fixed: fixed, FirstSeen: now.Add(-72 * time.Hour)}
+	}
+	fs := []store.Finding{
+		at(&store.FindingVuln{VulnID: "KEV-1", KEV: true}, kernel, ""),
+		at(&store.FindingVuln{VulnID: "K-1"}, kernel, "6.12.57-1"),
+		at(&store.FindingVuln{VulnID: "SSL-1"}, ssl, "3.5.1-2"),
+		at(&store.FindingVuln{VulnID: "K-2"}, kernel, ""),
+		at(&store.FindingVuln{VulnID: "K-3"}, kernel, ""),
+	}
+	refs := make([]*store.Finding, len(fs))
+	for i := range fs {
+		refs[i] = &fs[i]
+	}
+	p := groupRefs(refs, 0, 10, now)
+	if p.Total != 5 || p.Lines != 3 || len(p.Groups) != 3 {
+		t.Fatalf("total %d, lignes %d : %+v", p.Total, p.Lines, p.Groups)
+	}
+	if g := p.Groups[0]; g.Family != "" || g.First.VulnID != "KEV-1" {
+		t.Errorf("la faille exploitée reste une ligne : %+v", g)
+	}
+	k := p.Groups[1]
+	if k.Family != familyKernel || k.Rows != 3 || k.Fixable != 1 || len(k.Members) != 3 || k.First.VulnID != "K-1" || k.Hidden() != 0 || len(k.Targets) != 1 {
+		t.Errorf("famille du noyau : %+v", k)
+	}
+	if g := p.Groups[2]; g.Family != "" || g.First.VulnID != "SSL-1" {
+		t.Errorf("openssl : %+v", g)
+	}
+	// Pages d'une ligne : la famille n'occupe que la deuxième.
+	if second := groupRefs(refs, 1, 1, now); second.Total != 5 || len(second.Groups) != 1 || second.Groups[0].Rows != 3 {
+		t.Errorf("deuxième page : %+v", second)
+	}
+	if third := groupRefs(refs, 2, 1, now); len(third.Groups) != 1 || third.Groups[0].First.VulnID != "SSL-1" {
+		t.Errorf("troisième page : %+v", third)
+	}
+	// Une seule faille du noyau ne se replie pas.
+	if one := groupRefs(refs[:2], 0, 10, now); one.Lines != 2 || one.Groups[1].Family != "" {
+		t.Errorf("une faille seule : %+v", one.Groups)
 	}
 }

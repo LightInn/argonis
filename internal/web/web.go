@@ -857,7 +857,7 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 	}
 	aff := affectedOf(v.Raw)
 	d := vulnData{
-		Tab: pageFailles, Version: s.Version, Vuln: v, Filter: f, Rows: rowPage{Groups: findingGroups(found, false, time.Now())}, Now: time.Now(),
+		Tab: pageFailles, Version: s.Version, Vuln: v, Filter: f, Rows: rowPage{Groups: findingGroups(found, time.Now())}, Now: time.Now(),
 		Impact: impact.Classify(v.ID, v.Summary, v.Details), Affected: aff,
 		Stage: store.StageLabel(lifeStages[currentStage(found)]),
 	}
@@ -875,6 +875,7 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 
 var funcs = template.FuncMap{
 	"cell":        cellOf,
+	"familyRow":   familyRow,
 	"gauge":       gaugeScene,
 	"urgentCount": urgentCount,
 	"plural": func(n int, one, many string) string {

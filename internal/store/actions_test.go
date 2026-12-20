@@ -275,8 +275,11 @@ func TestActionsRebootPending(t *testing.T) {
 	st := kernelFixture(t, []string{"linux 6.8.0-137.137"}, true)
 	plan, err := st.Actions(ctx, "", "")
 	must(t, err)
-	if len(plan.Actions) != 1 || plan.Actions[0].Kind != ActHost {
+	if len(plan.Actions) != 1 || plan.Actions[0].Kind != ActKernel {
 		t.Fatalf("%+v", plan.Actions)
+	}
+	if len(plan.Kernels) != 1 || plan.Kernels[0].State != KernelReboot || plan.Kernels[0].Fixes != 1 {
+		t.Fatalf("noyau : %+v", plan.Kernels)
 	}
 	a := plan.Actions[0]
 	if !strings.Contains(strings.Join(a.Steps, " "), "Redémarrer") || a.Command != "sudo reboot" {

@@ -43,6 +43,7 @@ const (
 	ActDeps     = "deps"
 	ActMitigate = "mitigate"
 	ActService  = "service" // service de l'hôte (PostgreSQL…) : le mettre à jour, ou le migrer s'il n'est plus maintenu
+	ActKernel   = "kernel"  // noyau d'une machine : le mettre à jour puis redémarrer, ou redémarrer (voir kernel_actions.go)
 )
 
 // Action est un geste à faire et ce qu'il corrige.
@@ -159,6 +160,9 @@ type ActionPlan struct {
 	Fixable          int      // dont corrigeables par une action
 	Waiting          int      // sans correctif publié : rien à faire pour l'instant
 	WaitingExploited int      // dont exploitées en vrai
+	// Kernels : le noyau de chaque machine dont le noyau a des failles, y compris quand il n'y a rien
+	// à faire avant le prochain noyau de la distribution (ses failles sont alors en attente).
+	Kernels []KernelState
 	// NoRepo : aucun dépôt d'infrastructure connecté à Argonis. Les gestes ne le répètent pas : la
 	// page le dit une fois (où la version est écrite, PR de Renovate).
 	NoRepo bool
@@ -193,7 +197,17 @@ func (s *Store) Actions(ctx context.Context, projectFilter, targetFilter string)
 		p.Actions = slices.Clone(p.Actions)
 		return p, nil
 	}
+	return p.only(projectFilter, targetFilter), nil
+}
+
+// only : le plan restreint à un projet et à une cible ("" : sans restriction).
+func (p ActionPlan) only(projectFilter, targetFilter string) ActionPlan {
 	out := ActionPlan{NoRepo: p.NoRepo}
+	for _, k := range p.Kernels {
+		if (projectFilter == "" || k.Project == projectFilter) && (targetFilter == "" || k.TargetID == targetFilter) {
+			out.Kernels = append(out.Kernels, k)
+		}
+	}
 	for _, a := range p.Actions {
 		if projectFilter != "" && a.Project != projectFilter {
 			continue
@@ -206,7 +220,7 @@ func (s *Store) Actions(ctx context.Context, projectFilter, targetFilter string)
 			out.Urgent++
 		}
 	}
-	return out, nil
+	return out
 }
 
 type targetLinks struct {
@@ -373,12 +387,12 @@ type actAcc struct {
 	ecos     map[string]bool
 	pkgs     map[string]bool
 	managers map[string]bool
-	// reboot : une cible de l'action attend un redémarrage ; userland : l'action touche autre
-	// chose que le noyau (alors la mise à jour des paquets reste à faire).
-	reboot, userland bool
-	svc              *HostService // geste d'un service de l'hôte
+	// reboot : une cible de l'action attend un redémarrage (noyau plus récent installé, pas démarré).
+	reboot bool
+	svc    *HostService // geste d'un service de l'hôte
 	// users : cibles sans dépôt qui utilisent l'image construite sur place par le dépôt de l'action.
 	users []string
+	kev   []string // failles exploitées en vrai corrigées (noyau : nommées dans les étapes)
 }
 
 func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, error) {
@@ -386,31 +400,18 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	if err != nil {
 		return ActionPlan{}, err
 	}
-	now := time.Now()
 	hostCmds := s.HostCommands(ctx)
 	acc := map[string]*actAcc{}
 	c := newPlanCounts()
-	for i := range sn.findings {
-		f := &sn.findings[i]
-		if dismissedAt(f, now) || f.Relevance == relevance.Unused {
-			continue
-		}
-		if f.Fixed == "" {
-			c.waits(f)
-			if f.Relevance == relevance.Relevant && f.KEV && f.Exposed {
-				s.addAction(acc, mitigateKey(f), f, links, bumps)
-			}
-			continue
-		}
-		ak, h := actionKeyOf(sn, f)
-		c.fixableBy(f, ak)
-		s.addAction(acc, ak, f, links, bumps)
-		acc[ak].attach(h)
-	}
+	kern := newKernelAcc()
+	s.gather(sn, acc, c, kern, links, bumps)
 	serviceOnlyActions(acc, sn)
 	c.dropOnLatest(acc)
 	c.settle()
-	plan := ActionPlan{Open: len(c.open), Fixable: len(c.fixable), Waiting: len(c.waiting), WaitingExploited: len(c.waitingKEV), NoRepo: !bumps.hasRepos}
+	plan := ActionPlan{
+		Open: len(c.open), Fixable: len(c.fixable), Waiting: len(c.waiting), WaitingExploited: len(c.waitingKEV),
+		NoRepo: !bumps.hasRepos, Kernels: kern.list(acc),
+	}
 	for _, x := range acc {
 		a := x.finish(c.scopeVulns)
 		a.Steps, a.Command = howTo(&a, x, hostCmds)
@@ -434,6 +435,31 @@ type planCounts struct {
 	scopeVulns                                  map[string]map[string]bool // cible → failles distinctes ouvertes
 	open, fixable, waiting, waitingKEV, kevVuln map[string]bool
 	by                                          map[string]map[string]bool // faille corrigeable → gestes qui la corrigent
+}
+
+// gather range chaque constat ouvert sous son geste, et le compte.
+func (s *Store) gather(sn *snapshot, acc map[string]*actAcc, c *planCounts, kern *kernelAcc, links map[string]targetLinks, bumps *bumpIndex) {
+	now := time.Now()
+	for i := range sn.findings {
+		f := &sn.findings[i]
+		if dismissedAt(f, now) || f.Relevance == relevance.Unused {
+			continue
+		}
+		if isKernelFinding(f) {
+			kern.add(f)
+		}
+		if f.Fixed == "" {
+			c.waits(f)
+			if f.Relevance == relevance.Relevant && f.KEV && f.Exposed {
+				s.addAction(acc, mitigateKey(f), f, links, bumps)
+			}
+			continue
+		}
+		ak, h := actionKeyOf(sn, f)
+		c.fixableBy(f, ak)
+		s.addAction(acc, ak, f, links, bumps)
+		acc[ak].attach(h)
+	}
 }
 
 func newPlanCounts() *planCounts {
@@ -580,6 +606,8 @@ func mitigateKey(f *Finding) string { return ActMitigate + "|" + f.TargetID }
 
 func actionKey(f *Finding) string {
 	switch {
+	case isKernelFinding(f):
+		return kernelKey(f)
 	case f.Kind != KindContainer:
 		if isOSPackage(f) {
 			return ActHost + "|" + f.TargetID
@@ -655,6 +683,8 @@ func newAction(key string, f *Finding, bumps *bumpIndex) *actAcc {
 	switch kind {
 	case ActHost:
 		a.Title = "Mettre à jour les paquets système " + de(f.TargetName)
+	case ActKernel:
+		a.Title = "Mettre à jour le noyau " + de(f.TargetName) + " puis redémarrer"
 	case ActImage:
 		a.UpTo = true
 		if d := f.Deploy; d != nil && d.Chart != "" && strings.Contains(key, "|chart:") {
@@ -915,7 +945,6 @@ func (x *actAcc) add(f *Finding) {
 	x.ecos[f.Ecosystem] = true
 	x.pkgs[f.Package] = true
 	x.reboot = x.reboot || f.rebootPending
-	x.userland = x.userland || !isKernelSource(f.Package)
 	for _, l := range f.Locations {
 		if m := lockManager(l); m != "" {
 			x.managers[m] = true
@@ -930,6 +959,7 @@ func (x *actAcc) count(f *Finding) {
 		x.vulns[f.VulnID] = false
 		if f.KEV {
 			x.a.Exploited++
+			x.kev = append(x.kev, f.VulnID)
 		}
 	}
 	if f.Relevance == relevance.Relevant && !x.vulns[f.VulnID] {
@@ -1257,6 +1287,8 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 	switch a.Kind {
 	case ActHost:
 		return hostSteps(a, x, target, hostCommandFor(hostCmds, node, target, id))
+	case ActKernel:
+		return kernelSteps(a, x, target, hostCommandFor(hostCmds, node, target, id))
 	case ActImage:
 		return imageSteps(a)
 	case ActRebuild:

@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/store"
@@ -79,5 +80,28 @@ func TestPlanOfDeclaredPR(t *testing.T) {
 	}
 	if out.Actions[0]["declared_ambiguous"] != true {
 		t.Errorf("declared_ambiguous : %v", out.Actions[0])
+	}
+}
+
+// Le noyau de chaque machine : champ additif, toujours une liste.
+func TestPlanOfKernels(t *testing.T) {
+	b, err := json.Marshal(PlanOf(store.ActionPlan{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"kernels":[]`) {
+		t.Errorf("sans noyau : %s", b)
+	}
+	b, err = json.Marshal(PlanOf(store.ActionPlan{Kernels: []store.KernelState{{TargetID: "h1/host", Name: "h1", State: store.KernelWaiting, Waiting: 343, Exploited: []string{"CVE-1"}, Urgent: true}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"state":"waiting"`, `"waiting":343`, `"exploited":["CVE-1"]`, `"urgent":true`, `"target_id":"h1/host"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s absent : %s", want, b)
+		}
+	}
+	if strings.Contains(string(b), `"action"`) {
+		t.Errorf("rien à faire : pas d'action : %s", b)
 	}
 }

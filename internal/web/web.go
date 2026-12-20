@@ -159,6 +159,7 @@ func (s *Server) routes() []route {
 		{"POST /nodes/token", s.createToken},
 		{"GET /nodes", s.nodesFragment},
 		{"POST /nodes/{name}/task/{kind}", s.requestNodeTask},
+		{"POST /nodes/{name}/remove", s.removeNode},
 		{"GET /devices", s.devicesFragment},
 		{"POST /devices/pair", s.pairDevice},
 		{"POST /devices/pair/close", s.closePair},
@@ -437,7 +438,7 @@ type targetGroup struct {
 // conteneurs système Incus), puis un groupe par projet — Coolify, docker compose,
 // application Kubernetes — quelle que soit la machine, puis le reste et la plateforme.
 func groupTargets(ts []store.TargetSummary) []targetGroup {
-	machines := targetGroup{Title: "Machines", Kind: "machines"}
+	machines := targetGroup{Title: labelMachines, Kind: "machines"}
 	other := targetGroup{Title: "Autres conteneurs", Kind: "other"}
 	platform := targetGroup{Title: "Plateforme", Kind: "platform"}
 	projects := map[string]*targetGroup{}
@@ -793,6 +794,7 @@ var funcs = template.FuncMap{
 	"since":        scanDuration,
 	"isNew":        func(t, now time.Time) bool { return !t.IsZero() && now.Sub(t) < 24*time.Hour },
 	"silent":       func(n store.Node, now time.Time) bool { return n.Silent(now) },
+	"silenceHint":  func(n store.Node, now time.Time) string { return n.SilenceHint(now) },
 	"controllable": func(n store.Node, now time.Time) bool { return n.Controllable(now) },
 	"taskKinds":    func() []string { return store.TaskKinds },
 	"anyTask": func(ns []store.Node) bool {

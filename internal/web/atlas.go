@@ -1,11 +1,9 @@
 package web
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,7 +12,6 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/osv"
-	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -78,39 +75,6 @@ func fusedScene(c store.Counts, total int, dim bool) string {
 	})
 }
 
-// reliefData : la répartition des notes CVSS par demi-point, et la note la plus fréquente.
-type reliefData struct {
-	Scene string
-	Bins  [20]int
-	Mode  string // « 7,5 – 8 » : la marche la plus haute
-	Above int    // notes ≥ 9
-}
-
-func reliefOf(fs []*store.Finding) reliefData {
-	var d reliefData
-	for _, f := range fs {
-		if f.Score <= 0 {
-			continue
-		}
-		i := min(int(f.Score*2), 19)
-		d.Bins[i]++
-		if f.Score >= 9 {
-			d.Above++
-		}
-	}
-	best := -1
-	for i, v := range d.Bins {
-		if v > 0 && (best < 0 || v > d.Bins[best]) {
-			best = i
-		}
-	}
-	if best >= 0 {
-		d.Mode = frNum(float64(best)/2, 1) + " – " + frNum(float64(best+1)/2, 1)
-	}
-	d.Scene = js(map[string]any{"kind": "relief", "bins": d.Bins})
-	return d
-}
-
 func frNum(f float64, dec int) string {
 	return strings.Replace(fmt.Sprintf("%.*f", dec, f), ".", ",", 1)
 }
@@ -128,54 +92,6 @@ func lineScene(days []store.HistoryDay) string {
 	return js(map[string]any{"kind": "line", "values": vals, "first": first, "last": last})
 }
 
-// waffleGroup : une famille de failles (un écosystème) et ses cases.
-type waffleGroup struct {
-	Name   string `json:"name"`
-	N      int    `json:"n"`
-	Cells  []int  `json:"cells"`
-	Href   string `json:"href,omitempty"`
-	Counts store.Counts
-}
-
-// waffleOf range les failles par famille, une case par faille (ou par lot quand il y en a
-// trop pour rester lisible), de la plus grave à la moins grave.
-func waffleOf(fs []*store.Finding, maxCells int) (string, []waffleGroup, int) {
-	idx := map[string]int{}
-	var gs []waffleGroup
-	for _, f := range fs {
-		fam := family(f.Ecosystem)
-		i, ok := idx[fam]
-		if !ok {
-			i = len(gs)
-			idx[fam] = i
-			gs = append(gs, waffleGroup{Name: fam})
-		}
-		gs[i].N++
-		addSev(&gs[i].Counts, f.Severity)
-	}
-	slices.SortStableFunc(gs, func(a, b waffleGroup) int { return cmp.Compare(b.N, a.N) })
-	total := len(fs)
-	per := max(1, int(math.Ceil(float64(total)/float64(maxCells))))
-	for i := range gs {
-		c := gs[i].Counts
-		for _, p := range []part{{c.Critical, 4}, {c.High, 3}, {c.Medium, 2}, {c.Low, 1}, {c.Unknown, 0}} {
-			for range (p.V + per - 1) / per {
-				gs[i].Cells = append(gs[i].Cells, p.C)
-			}
-		}
-	}
-	if len(gs) > 8 { // les petites familles ensemble
-		rest := waffleGroup{Name: "autres"}
-		for _, g := range gs[7:] {
-			rest.N += g.N
-			rest.Cells = append(rest.Cells, g.Cells...)
-		}
-		slices.SortStableFunc(rest.Cells, func(a, b int) int { return cmp.Compare(b, a) })
-		gs = append(gs[:7], rest)
-	}
-	return js(map[string]any{"kind": "waffle", "groups": gs}), gs, per
-}
-
 // family : le nom court d'un écosystème (« Debian:12 » → « Debian »).
 func family(eco string) string {
 	if i := strings.IndexAny(eco, ":"); i > 0 {
@@ -185,11 +101,6 @@ func family(eco string) string {
 		return "inconnu"
 	}
 	return eco
-}
-
-// stepsScene : la jauge en paliers (24 marches) d'une part.
-func stepsScene(value float64, c int) string {
-	return js(map[string]any{"kind": "steps", "value": value, "c": c})
 }
 
 // ---- /scene : ce que dit le pré
@@ -376,7 +287,7 @@ func nodeAlerts(nodes []store.Node, now time.Time) []alertItem {
 	var out []alertItem
 	for _, n := range nodes {
 		if n.Silent(now) {
-			out = append(out, alertItem{alertHigh, n.Name + " est muette", "Rien reçu depuis " + ago(n.LastSeen) + " : son inventaire n'est plus à jour.", "/parametres?tab=cluster", "Machines"})
+			out = append(out, alertItem{alertHigh, n.Name + " est muette", "Rien reçu depuis " + ago(n.LastSeen) + " : son inventaire n'est plus à jour.", "/parametres?tab=cluster", labelMachines})
 		}
 	}
 	return out
@@ -463,7 +374,6 @@ type correctifsData struct {
 	Kind         string
 	Before       int // failles distinctes sur les cibles touchées
 	After        int
-	Steps        string // jauge : la part des failles à traiter que le plan corrige
 	Overview     store.Overview
 }
 
@@ -496,10 +406,6 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 	d := correctifsData{Tab: "correctifs", Version: s.Version, Plan: plan, Kind: r.URL.Query().Get("kind"), Overview: ov}
 	rest := d.sortActions()
 	d.Groups = urgentFirst(rest)
-	d.Steps = stepsScene(0, 1)
-	if plan.Open > 0 {
-		d.Steps = stepsScene(float64(plan.Fixable)/float64(plan.Open), 1)
-	}
 	s.renderCached(w, r, key, "correctifs", "layout", d)
 }
 
@@ -566,26 +472,6 @@ func (s *Server) pre(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "pre", "layout", preData{Tab: "pre", Version: s.Version, Scene: sc, Overview: ov})
-}
-
-// relevantFindings : toutes les failles pertinentes, pour les dessins (relief, gaufre).
-func (s *Server) relevantFindings(r *http.Request) ([]*store.Finding, error) {
-	return s.Store.FindingRefs(r.Context(), store.FindingFilter{Relevance: relevance.Relevant, Limit: 200000})
-}
-
-func addSev(c *store.Counts, sev string) {
-	switch sev {
-	case osv.Critical:
-		c.Critical++
-	case osv.High:
-		c.High++
-	case osv.Medium:
-		c.Medium++
-	case osv.Low:
-		c.Low++
-	default:
-		c.Unknown++
-	}
 }
 
 // lifeScene : la vie d'une faille, de l'annonce au déploiement du correctif. L'étape courante

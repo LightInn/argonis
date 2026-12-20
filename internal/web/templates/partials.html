@@ -51,8 +51,8 @@
 {{define "priority"}}<div class="priority-bar">
   <a class="prio-card{{if .UrgentRelevant}} hot{{end}}" href="/failles?priority=urgent#findings"><b>{{.UrgentRelevant}}</b><span>à traiter en urgence</span></a>
   <a class="prio-card{{if .Exploited}} hot{{end}}" href="/failles?kev=1#findings"><b>{{.Exploited}}</b><span>exploitées en vrai (KEV)</span></a>
-  <p class="small">Priorité = gravité CVSS, exploitation connue (KEV), probabilité d'exploitation (EPSS) et exposition.{{if gt .Urgent .UrgentRelevant}} {{sub .Urgent .UrgentRelevant}} autres seraient urgentes sur la seule gravité, mais sont masquées{{if .Noise}} parmi les <a href="/failles?relevance=noise#findings">{{.Noise}} faille(s) masquée(s)</a>{{end}}.{{else if .Noise}} <a href="/failles?relevance=noise#findings">{{.Noise}} faille(s) masquée(s)</a> : probablement non atteignables ou non utilisées.{{end}}{{if .Dismissed}} <a href="/failles?dismissed=1#findings">{{.Dismissed}} écartée(s)</a>.{{end}}
-  {{range $name := feedNames}}{{$f := index $.Feeds $name}}{{if not $f.FetchedAt.IsZero}}{{upper $name}} à jour {{ago $f.FetchedAt}}{{else}}{{upper $name}} pas encore chargé{{end}}{{if $f.Error}} (<span class="err-text" title="{{$f.Error}}">dernier essai en échec</span>){{end}}. {{end}}</p>
+  <a class="prio-card" href="/failles?fixable=1#findings"><b>{{.Relevant.Fixable}}</b><span>avec un correctif publié</span></a>
+  {{range $name := feedNames}}{{$f := index $.Feeds $name}}{{if $f.Error}}<p class="small err-text" title="{{$f.Error}}">{{upper $name}} : dernier chargement en échec.</p>{{end}}{{end}}
 </div>{{end}}
 
 {{define "counts"}}<div class="counts">
@@ -179,7 +179,7 @@
 <tbody>
 {{range .Nodes}}
 <tr>
-  <td><b>{{.Name}}</b>{{if .LastError}}{{if silent . $now}}<div class="err-text small" title="{{.LastError}}">{{short .LastError 160}}</div>{{else}}<div class="err-text small" title="{{.LastError}}">avertissements au dernier envoi</div>{{end}}{{end}}</td>
+  <td><b>{{.Name}}</b>{{if .LastError}}{{if silent . $now}}<div class="err-text small" title="{{.LastError}}">{{short .LastError 160}}</div>{{else}}<div class="err-text small" title="{{.LastError}}">avertissements au dernier envoi</div>{{end}}{{else if silenceHint . $now}}<div class="err-text small">{{silenceHint . $now}}</div>{{end}}</td>
   <td>{{if eq .Role "primary"}}principal{{else}}secondaire{{end}}</td>
   <td>{{if .Revoked}}<span class="err-text">révoquée</span>
       {{else if silent . $now}}<span class="sev sev-high">silencieuse</span> {{if .LastSeen.IsZero}}aucun inventaire reçu{{else}}{{ago .LastSeen}}{{end}}
@@ -190,7 +190,8 @@
     {{if controllable . $now}}{{$n := .}}{{$busy := and .Task .Task.Active}}<div class="node-actions">{{range taskKinds}}<button class="btn secondary btn-small" hx-post="/nodes/{{$n.Name}}/task/{{.}}" hx-target="#nodes" hx-swap="outerHTML"{{if $busy}} disabled{{end}}{{if ne . "scan"}} hx-confirm="{{taskLabel .}} {{$n.Name}} ?"{{end}}>{{taskLabel .}}</button>{{end}}</div>
     {{else}}<span class="muted" title="Le secondaire n'est pas venu chercher ses tâches depuis plus de 3 minutes : éteint, injoignable, version antérieure au pilotage (mettez-le à jour une fois en SSH), ou pilotage coupé (ARGONIS_REMOTE_CONTROL=false).">pilotage indisponible{{if not .LastPoll.IsZero}} (vu {{ago .LastPoll}}){{end}}</span>{{end}}
     {{with .Task}}<div class="{{if or (eq .Status "error") (eq .Status "expired")}}err-text{{else}}muted{{end}}" title="{{.Message}}">{{short (taskState .) 160}}{{if not .DoneAt.IsZero}} · {{ago .DoneAt}}{{end}}</div>{{end}}
-  {{end}}{{else}}<span class="muted">réglages et mises à jour : ce dashboard</span>{{end}}</td>
+  {{end}}<div class="node-actions"><button class="btn secondary btn-small danger" hx-post="/nodes/{{.Name}}/remove" hx-target="#nodes" hx-swap="outerHTML" hx-confirm="Supprimer {{.Name}} ? Ses cibles et ses failles disparaissent d'Argonis, et ses prochains envois seront refusés. Pour la faire revenir, il faudra l'enregistrer à nouveau.">Supprimer</button></div>
+  {{else}}<span class="muted">cette machine</span>{{end}}</td>
 </tr>
 {{end}}
 </tbody>
@@ -273,6 +274,7 @@
   </div>
   <div class="act-gain">
     <p><b>{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{plural .Fixes "faille corrigée" "failles corrigées"}}</b>{{if .Exploited}}, dont <span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{end}}</p>
+    <p class="muted small">{{if .Relevant}}{{if lt .Relevant .Fixes}}dont {{.Relevant}} qui vous {{plural .Relevant "concerne" "concernent"}}{{end}}{{else}}Entretien : aucune ne vous concerne directement (code hors d'atteinte ici).{{end}}</p>
     <canvas class="meta-gauge" data-meta="{{gauge .}}" data-alt="0" role="img" aria-label="{{.Fixes}} des {{.Before}} failles de {{plural (len .Targets) "cette cible" "ces cibles"}}"></canvas>
     <p class="delta"><span>avant {{.Before}}</span><span>après {{.After}}</span></p>
   </div>

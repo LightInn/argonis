@@ -155,8 +155,8 @@ var Fields = []Field{
 	},
 
 	{
-		Key: "display.sober", Group: GroupDisplay, Label: "Mode sobre", Kind: Bool,
-		Help: "Pour tous les utilisateurs : ni paysage, ni animation, ni graphique décoratif. Les chiffres et les tableaux restent ; l'interface devient prévisible, légère et discrète. Chacun peut aussi l'activer pour son seul navigateur (⌘K, « Mode sobre »).",
+		Key: "display.sober", Group: GroupDisplay, Label: "Mode sobre (noir et blanc)", Kind: Bool,
+		Help: "Pour tout le monde : fond noir, une seule police, ni paysage ni graphique. Seuls les chiffres et les tableaux restent.",
 	},
 }
 

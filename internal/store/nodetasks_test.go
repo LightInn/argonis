@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,15 +36,15 @@ func TestNodeTasks(t *testing.T) {
 	if again, _ := st.RequestNodeTask(ctx, "vps2", TaskScan); again != id {
 		t.Fatal("une tâche identique en attente ne doit pas être dupliquée")
 	}
-	if _, ok, _ := st.TakeNodeTask(ctx, "vps3"); ok {
+	if _, ok, _ := st.TakeNodeTask(ctx, "vps3", ""); ok {
 		t.Fatal("vps3 a reçu la tâche de vps2")
 	}
-	task, ok, err := st.TakeNodeTask(ctx, "vps2")
+	task, ok, err := st.TakeNodeTask(ctx, "vps2", "")
 	must(t, err)
 	if !ok || task.ID != id || task.Kind != TaskScan {
 		t.Fatalf("tâche remise : %+v %v", task, ok)
 	}
-	if _, ok, _ := st.TakeNodeTask(ctx, "vps2"); ok {
+	if _, ok, _ := st.TakeNodeTask(ctx, "vps2", ""); ok {
 		t.Fatal("tâche remise deux fois")
 	}
 	if err := st.FinishNodeTask(ctx, "vps3", id, true, "fait"); err == nil {
@@ -77,11 +79,69 @@ func TestNodeTaskExpires(t *testing.T) {
 	_, err = st.db.ExecContext(ctx, `UPDATE node_tasks SET requested_at=? WHERE id=?`,
 		time.Now().Add(-TaskTTL-time.Minute).UTC().Format(time.RFC3339), id)
 	must(t, err)
-	if _, ok, _ := st.TakeNodeTask(ctx, "vps2"); ok {
+	if _, ok, _ := st.TakeNodeTask(ctx, "vps2", ""); ok {
 		t.Fatal("tâche périmée remise")
 	}
 	nodes, _ := st.Nodes(ctx)
 	if nodes[0].Task == nil || nodes[0].Task.Status != TaskExpired {
 		t.Fatalf("tâche : %+v", nodes[0].Task)
+	}
+}
+
+// Un secondaire silencieux sans raison signalée : le principal dit ce qu'il en sait.
+func TestSilenceHint(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name string
+		n    Node
+		want string
+	}{
+		{"version trop ancienne", Node{Role: RoleSecondary, Version: "v0.9.0"}, "sudo argonis update"},
+		{"jamais de contact", Node{Role: RoleSecondary, Version: "v0.10.0"}, "Aucun contact depuis l'enregistrement"},
+		{"service vivant, premier inventaire", Node{Role: RoleSecondary, Version: "v0.10.0", LastPoll: now.Add(-time.Minute)}, "premier inventaire est en cours"},
+		{"raison signalée", Node{Role: RoleSecondary, Version: "v0.9.0", LastError: "principal injoignable"}, ""},
+		{"pas silencieuse", Node{Role: RoleSecondary, Version: "v0.9.0", LastSeen: now}, ""},
+		{"principal", Node{Role: RolePrimary}, ""},
+	} {
+		got := c.n.SilenceHint(now)
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s : %q", c.name, got)
+		}
+	}
+}
+
+// Supprimer un secondaire retire sa ligne, ses cibles et sa clé (ses envois sont donc
+// refusés) ; le principal, lui, ne se supprime pas.
+func TestRemoveNode(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	joinedNode(t, st, "nexus")
+	joinedNode(t, st, "nexus-forhives")
+	must(t, st.TouchNode(ctx, "xenos", RolePrimary, "v1", time.Hour, ""))
+	must(t, st.SyncTargets(ctx, "nexus", []Target{{ID: "nexus/host", Kind: KindHost, Name: "nexus", Source: "host:nexus"}}, ""))
+	_, err := st.RequestNodeTask(ctx, "nexus", TaskScan)
+	must(t, err)
+
+	must(t, st.RemoveNode(ctx, "nexus"))
+	nodes, err := st.Nodes(ctx)
+	must(t, err)
+	for _, n := range nodes {
+		if n.Name == "nexus" {
+			t.Fatalf("la machine supprimée est encore listée : %+v", n)
+		}
+	}
+	if len(nodes) != 2 {
+		t.Fatalf("les autres machines doivent rester : %+v", nodes)
+	}
+	if _, ok, _ := st.NodeKey(ctx, "nexus"); ok {
+		t.Error("la clé de la machine supprimée est encore acceptée")
+	}
+	var left int
+	must(t, st.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM targets WHERE node='nexus') + (SELECT COUNT(*) FROM node_tasks WHERE node='nexus')`).Scan(&left))
+	if left != 0 {
+		t.Errorf("il reste %d ligne(s) de la machine supprimée", left)
+	}
+	if err := st.RemoveNode(ctx, "xenos"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("le principal ne doit pas se supprimer : %v", err)
 	}
 }

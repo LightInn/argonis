@@ -115,7 +115,7 @@ func TestNodeTaskButtons(t *testing.T) {
 	if !strings.Contains(body, "pilotage indisponible") {
 		t.Fatalf("un secondaire jamais passé n'est pas pilotable:\n%s", body)
 	}
-	if _, _, err := st.TakeNodeTask(ctx, "vps2"); err != nil { // le secondaire passe
+	if _, _, err := st.TakeNodeTask(ctx, "vps2", ""); err != nil { // le secondaire passe
 		t.Fatal(err)
 	}
 	_, body, _ = get(t, h, "GET", "/nodes", nil)
@@ -132,5 +132,32 @@ func TestNodeTaskButtons(t *testing.T) {
 	c, body, _ := get(t, h, "POST", "/nodes/vps2/task/scan", hx)
 	if c != 200 || !strings.Contains(body, "en attente du secondaire") || !strings.Contains(body, `hx-get="/nodes"`) {
 		t.Fatalf("demande %d:\n%s", c, body)
+	}
+}
+
+// Un secondaire se supprime depuis le dashboard (machine enregistrée deux fois, remplacée) ;
+// le principal n'a pas de bouton et ne se supprime pas.
+func TestRemoveNodeButton(t *testing.T) {
+	st := seed(t)
+	ctx := context.Background()
+	secret, _, _ := st.CreateJoinToken(ctx, time.Hour)
+	if err := st.JoinNode(ctx, secret, "vps2", "clé", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := New(st, "", "0.2.0")
+	h := s.Handler()
+	_, body, _ := get(t, h, "GET", "/nodes", nil)
+	if strings.Count(body, `/remove"`) != 1 || !strings.Contains(body, `hx-post="/nodes/vps2/remove"`) {
+		t.Fatalf("un seul bouton Supprimer attendu, sur le secondaire:\n%s", body)
+	}
+	if c, _, _ := get(t, h, "POST", "/nodes/vps2/remove", nil); c != 403 {
+		t.Fatalf("POST sans htmx accepté: %d", c)
+	}
+	hx := map[string]string{"HX-Request": "true"}
+	if c, body, _ := get(t, h, "POST", "/nodes/vps2/remove", hx); c != 200 || strings.Contains(body, "vps2") {
+		t.Fatalf("suppression %d:\n%s", c, body)
+	}
+	if c, _, _ := get(t, h, "POST", "/nodes/vps2/remove", hx); c != 404 {
+		t.Fatalf("seconde suppression: %d", c)
 	}
 }

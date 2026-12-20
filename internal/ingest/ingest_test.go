@@ -81,3 +81,24 @@ func TestFactsSurviveIngest(t *testing.T) {
 		}
 	}
 }
+
+// Une ressource Coolify qui lance l'image d'un éditeur n'est pas un projet à reconstruire,
+// même si Coolify lui donne un dépôt (le sien par défaut, ou celui du compose).
+func TestBuiltFromRepo(t *testing.T) {
+	for _, c := range []struct {
+		image, uuid, repo string
+		want              bool
+	}{
+		{"wrew93fdjrmq:ac31a0b", "wrew93fdjrmq", "For-Hives/minemories", true},
+		{"wrew93fdjrmq_api:ac31a0b", "wrew93fdjrmq", "For-Hives/minemories", true},
+		{"ghcr.io/lightinn/blog:latest", "app123", "LightInn/blog", true},
+		{"registry.example.org/team/blog:1.2", "app123", "git@github.com:me/blog.git", true},
+		{"elestio/pocketbase:latest", "wgrlpvhf", "coollabsio/coolify", false},
+		{"dxflrs/garage:v2.3.0", "giynkbec", "For-Hives/minemories", false},
+		{"postgres:17", "abc", "me/app", false},
+	} {
+		if got := builtFromRepo(c.image, c.uuid, c.repo); got != c.want {
+			t.Errorf("builtFromRepo(%q, %q, %q) = %v, attendu %v", c.image, c.uuid, c.repo, got, c.want)
+		}
+	}
+}

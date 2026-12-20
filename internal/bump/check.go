@@ -34,6 +34,8 @@ type Checker struct {
 	ListTags func(ctx context.Context, repo string) ([]string, error)
 	// Labels renvoie les étiquettes OCI d'une image (source du projet).
 	Labels func(ctx context.Context, ref string) map[string]string
+	// TagDigests renvoie les condensats qu'un tag désigne aujourd'hui (voir tagDigests).
+	TagDigests func(ctx context.Context, ref string, known string) ([]string, error)
 	// Base des API (tests).
 	TerraformAPI string
 	GalaxyAPI    string
@@ -239,6 +241,57 @@ func (c *Checker) remoteLabels(ctx context.Context, ref string) map[string]strin
 		return nil
 	}
 	return cfg.Config.Labels
+}
+
+// PointsTo dit si le tag ref (« vaultwarden/server:latest ») désigne encore, dans son registre,
+// l'image de condensat digest : c'est la seule façon de savoir si un tag flottant est à jour,
+// puisqu'il ne porte aucune version à comparer.
+func (c *Checker) PointsTo(ctx context.Context, ref, digest string) (bool, error) {
+	digests := c.TagDigests
+	if digests == nil {
+		digests = c.tagDigests
+	}
+	ds, err := digests(ctx, ref, digest)
+	if err != nil {
+		return false, fmt.Errorf("%s : %w", ref, err)
+	}
+	return slices.Contains(ds, digest), nil
+}
+
+// tagDigests : le condensat que le tag désigne (index multi-architecture ou manifeste) et, s'il
+// diffère de known, ceux de chaque plateforme de l'index : selon sa version, Docker retient l'un
+// ou l'autre pour l'image locale. La première question est un HEAD, que les registres ne
+// décomptent pas des quotas de téléchargement.
+func (c *Checker) tagDigests(ctx context.Context, ref, known string) ([]string, error) {
+	r, err := name.ParseReference(ref)
+	if err != nil {
+		return nil, err
+	}
+	opts := []remote.Option{remote.WithContext(ctx), remote.WithAuthFromKeychain(c.keychain())}
+	head, err := remote.Head(r, opts...)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{head.Digest.String()}
+	if out[0] == known || !head.MediaType.IsIndex() {
+		return out, nil
+	}
+	desc, err := remote.Get(r, opts...)
+	if err != nil {
+		return nil, err
+	}
+	idx, err := desc.ImageIndex()
+	if err != nil {
+		return nil, err
+	}
+	man, err := idx.IndexManifest()
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range man.Manifests {
+		out = append(out, m.Digest.String())
+	}
+	return out, nil
 }
 
 // ---- Helm ----

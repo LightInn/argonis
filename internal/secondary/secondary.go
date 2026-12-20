@@ -74,6 +74,8 @@ type Agent struct {
 	// Follow lance la mise à jour de cette machine quand le principal tourne sur une
 	// version plus récente (nil : ne rien faire).
 	Follow func(ctx context.Context) error
+
+	followedOnFailure bool // la mise à jour après un tour en échec a déjà été tentée
 }
 
 // RunOnce inventorie la machine et l'envoie au principal en plusieurs fois : d'abord
@@ -220,6 +222,9 @@ func (a *Agent) Loop(ctx context.Context) error {
 	}
 	polling := a.RemoteControl
 	var next time.Time // prochain inventaire dû (zéro : tout de suite)
+	if polling {
+		polling, next = a.hello(ctx)
+	}
 	for {
 		if !time.Now().Before(next) {
 			next = time.Now().Add(a.round(ctx))
@@ -241,6 +246,17 @@ func (a *Agent) Loop(ctx context.Context) error {
 		case <-time.After(wait):
 		}
 	}
+}
+
+// hello : signe de vie avant le premier inventaire, qui peut durer. Le principal sait que le
+// service tourne, dans quelle version, et peut déjà lui demander une mise à jour. next est
+// l'heure du prochain inventaire (zéro : tout de suite).
+func (a *Agent) hello(ctx context.Context) (polling bool, next time.Time) {
+	polling, inventoried := a.pollTask(ctx)
+	if inventoried {
+		next = time.Now().Add(a.Interval)
+	}
+	return polling, next
 }
 
 // pollTask vient chercher une tâche chez le principal et l'exécute. Il renvoie si le
@@ -270,6 +286,12 @@ func (a *Agent) round(ctx context.Context) time.Duration {
 		return a.Interval
 	}
 	a.reportError(ctx, err)
+	// Un tour qui échoue ne doit pas enfermer la machine dans sa version : si le principal en
+	// tourne une plus récente, le correctif y est peut-être. Une seule tentative par démarrage.
+	if !a.followedOnFailure {
+		a.followedOnFailure = true
+		a.followPrimary(ctx)
+	}
 	return min(a.Interval, 5*time.Minute)
 }
 

@@ -117,6 +117,7 @@ func containerTarget(node string, c report.Container, resources []coolify.Resour
 		Kind:        store.KindContainer,
 		Name:        c.Name,
 		Image:       c.Image,
+		ImageDigest: c.ImageDigest,
 		Source:      ImageSource(node, c.ImageID),
 		State:       c.State,
 		PublicPorts: c.PublicPorts,
@@ -135,10 +136,40 @@ func containerTarget(node string, c report.Container, resources []coolify.Resour
 	if t.Deploy != nil && t.Deploy.Runtime == report.RuntimeDocker {
 		t.Deploy.Manager = report.ManagerCoolify
 	}
-	if res.GitRepository != "" {
+	if res.GitRepository != "" && builtFromRepo(c.Image, res.UUID, res.GitRepository) {
 		t.CoolifyGit = strings.TrimSpace(res.GitRepository + " " + res.GitBranch + " " + shortSHA(res.GitCommit))
 	}
 	return t
+}
+
+// builtFromRepo dit si l'image du conteneur est construite depuis le dépôt de sa ressource
+// Coolify. Coolify nomme ses constructions d'après l'uuid de la ressource (« uuid:commit »,
+// « uuid_service:commit ») ; poussée sur un registre, l'image porte le nom du dépôt ou de son
+// propriétaire (« ghcr.io/moi/blog » pour « moi/blog »). Sinon la ressource lance l'image
+// publiée par un éditeur (build pack « Docker Image », ou service d'un compose qui référence
+// « dxflrs/garage ») : ce n'est pas un projet à reconstruire, elle se met à jour par son tag
+// comme toute image utilisée telle quelle.
+func builtFromRepo(image, uuid, repo string) bool {
+	image = strings.ToLower(image)
+	if uuid != "" && strings.HasPrefix(image, strings.ToLower(uuid)) {
+		return true
+	}
+	name, _, _ := strings.Cut(image, "@")
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		name = name[:i]
+	}
+	repo = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(repo), ".git"))
+	parts := strings.FieldsFunc(repo, func(r rune) bool { return r == '/' || r == ':' })
+	if len(parts) < 2 {
+		return false
+	}
+	owner, short := parts[len(parts)-2], parts[len(parts)-1]
+	for _, seg := range strings.Split(name, "/") {
+		if seg == owner || seg == short {
+			return true
+		}
+	}
+	return false
 }
 
 func coolifyResources(ctx context.Context, st *store.Store) ([]coolify.Resource, error) {
@@ -180,6 +211,7 @@ func validate(r *report.Report) error {
 	for i := range r.Containers {
 		c := &r.Containers[i]
 		c.Name, c.Image, c.ImageID, c.State, c.Project = clip(c.Name), clip(c.Image), clip(c.ImageID), clip(c.State), clip(c.Project)
+		c.ImageDigest = clip(c.ImageDigest)
 		if len(c.PublicPorts) > 64 {
 			c.PublicPorts = c.PublicPorts[:64]
 		}

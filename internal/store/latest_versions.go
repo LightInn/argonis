@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"strings"
 	"time"
+
+	"github.com/LightInn/argonis/internal/bump"
 )
 
 const latestVersionsSchema = `
@@ -38,6 +40,43 @@ func lvKey(kind, name, current string) string {
 		name = NormImage(name)
 	}
 	return kind + "|" + name + "|" + current
+}
+
+// FloatingRef : la « version en cours » sous laquelle se range la vérification d'un tag flottant
+// (latest, stable…) : le tag et le condensat de l'image qui tourne. Latest lui est égal quand le
+// tag désigne encore cette image dans le registre, et vaut FloatingStale(tag) sinon.
+func FloatingRef(tag, digest string) string { return tag + "@" + digest }
+
+// FloatingStale : la « dernière version » d'un tag flottant qui désigne désormais une autre image.
+func FloatingStale(tag string) string { return tag + "@plus-récente" }
+
+// IsFloatingTag : un tag qui ne porte pas de version (latest, stable, main, musl…) ou pas de tag.
+func IsFloatingTag(tag string) bool {
+	_, ok := bump.ParseVersion(tag)
+	return !ok
+}
+
+// RunningDigest : une image qui tourne et son condensat de registre.
+type RunningDigest struct{ Image, Digest string }
+
+// RunningDigests : les images des conteneurs présents dont le condensat de registre est connu,
+// hors celles que vous construisez (mêmes cibles que RunningImages).
+func (s *Store) RunningDigests(ctx context.Context) ([]RunningDigest, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT image, image_digest FROM targets
+		WHERE present = 1 AND kind = 'container' AND image <> '' AND image_digest <> '' AND coolify_git = '' AND own = 0 ORDER BY image, image_digest`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RunningDigest
+	for rows.Next() {
+		var r RunningDigest
+		if err := rows.Scan(&r.Image, &r.Digest); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // ReplaceLatestVersions remplace les vérifications d'un périmètre.

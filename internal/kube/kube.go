@@ -407,7 +407,7 @@ func (sc *podScan) pod(ctx context.Context, p *pod) {
 		labels[WorkloadLabel] = kind + "/" + wl
 		labels[ContainerLabel] = ct.Name
 		sc.out = append(sc.out, docker.Container{
-			Name: nm, Image: ct.Image, ImageID: digest, State: st.state, Own: own,
+			Name: nm, Image: ct.Image, ImageID: digest, Digest: registryDigest(st.id), State: st.state, Own: own,
 			PublicPorts: exposure(sc.svcs, ns, p.Metadata.Labels),
 			Labels:      labels,
 		})
@@ -815,3 +815,13 @@ const (
 	kindStatefulSet = "StatefulSet" // ressource StatefulSet
 	kindDeployment  = "Deployment"  // ressource Deployment
 )
+
+// registryDigest : le condensat de registre d'un imageID de pod (« docker.io/x/y@sha256:… »),
+// "" quand il n'en porte pas (image importée dans le nœud, « sha256:… » seul).
+func registryDigest(imageID string) string {
+	repo, dg, ok := strings.Cut(imageID, "@")
+	if !ok || repo == "" || strings.HasSuffix(repo, "://") || !strings.HasPrefix(dg, "sha256:") {
+		return ""
+	}
+	return dg
+}

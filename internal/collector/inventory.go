@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/LightInn/argonis/internal/docker"
 	"github.com/LightInn/argonis/internal/inventory"
@@ -35,10 +36,17 @@ type Inventorier struct {
 	// HostDeploy : l'hôte est une instance (Incus…), ce qui change la commande de mise à jour.
 	HostDeploy *report.Deploy
 
+	// ImageTimeout : durée maximale de l'export et de l'analyse d'une image (0 : ImageTimeout).
+	ImageTimeout time.Duration
+
 	// Remplaçables dans les tests.
 	ScanHost  func(ctx context.Context, root string) ([]inventory.Package, error)
 	ScanImage func(ctx context.Context, tarPath string) ([]inventory.Package, error)
 }
+
+// ImageTimeout : au-delà, l'analyse d'une image est abandonnée. Les plus grosses images vues
+// prennent deux minutes ; vingt laissent de la marge à une machine chargée.
+const ImageTimeout = 20 * time.Minute
 
 // MissingFunc renvoie, parmi les images données, celles que le principal n'a pas encore.
 type MissingFunc func(ctx context.Context, imageIDs []string) ([]string, error)
@@ -111,7 +119,7 @@ func (iv *Inventorier) containers(r *report.Report, containers []docker.Containe
 	for _, c := range containers {
 		project, platform := ProjectOf(c.Labels)
 		r.Containers = append(r.Containers, report.Container{
-			Name: c.Name, Image: c.Image, ImageID: c.ImageID, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts,
+			Name: c.Name, Image: c.Image, ImageID: c.ImageID, ImageDigest: c.Digest, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts,
 			Own: c.Own || matchesAny(iv.OwnImages, c.Image) || PrivateImage(c.Image), Project: project, Platform: platform,
 			Deploy: DeployOf(c.Labels),
 		})
@@ -156,6 +164,26 @@ func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
 	if err := os.MkdirAll(iv.TmpDir, 0o700); err != nil {
 		return nil, err
 	}
+	// Une image qui ne finit pas (export bloqué, analyse sans fin sous la borne mémoire) ne doit
+	// pas retenir tout le tour : passé le délai elle est notée en erreur, et les autres passent.
+	limit := iv.ImageTimeout
+	if limit <= 0 {
+		limit = ImageTimeout
+	}
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	pkgs, err := iv.exportAndScan(ctx, c, scan)
+	if err != nil && parent.Err() == nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("analyse abandonnée après %s (image trop lourde pour la mémoire allouée au service, ou export bloqué)", limit)
+	}
+	return pkgs, err
+}
+
+// exportAndScan exporte l'image dans un fichier temporaire, l'analyse, puis supprime le fichier.
+func (iv *Inventorier) exportAndScan(ctx context.Context, c docker.Container,
+	scan func(context.Context, string) ([]inventory.Package, error),
+) ([]inventory.Package, error) {
 	tar, err := iv.Runtime.SaveImage(ctx, c.ImageID, iv.TmpDir)
 	if err != nil {
 		return nil, err

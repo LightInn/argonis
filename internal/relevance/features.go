@@ -7,7 +7,7 @@ import (
 
 // FeaturesVersion change quand l'extraction ci-dessous évolue : les failles déjà
 // stockées sont alors réanalysées.
-const FeaturesVersion = 1
+const FeaturesVersion = 2
 
 // Features sont les attributs d'une fiche de faille utiles à l'analyse de pertinence.
 type Features struct {
@@ -17,6 +17,10 @@ type Features struct {
 	// Imports donne, par module Go (ou "stdlib"), les packages qui contiennent le code
 	// vulnérable (champ ecosystem_specific.imports d'OSV).
 	Imports map[string][]string
+	// Minor liste les distributions (« Debian:13 ») dont l'équipe sécurité classe la faille
+	// « sans importance » pour son paquet (champ ecosystem_specific.urgency d'OSV) : pas d'effet
+	// de sécurité tel que la distribution le construit, elle ne sera pas corrigée.
+	Minor []string
 }
 
 type osvDoc struct {
@@ -35,6 +39,7 @@ type osvDoc struct {
 			Imports []struct {
 				Path string `json:"path"`
 			} `json:"imports"`
+			Urgency string `json:"urgency"`
 		} `json:"ecosystem_specific"`
 	} `json:"affected"`
 }
@@ -64,6 +69,9 @@ func ParseFeatures(raw string) Features {
 		}
 		for _, im := range a.EcosystemSpecific.Imports {
 			f.addImport(a.Package.Name, im.Path)
+		}
+		if a.EcosystemSpecific.Urgency == "unimportant" && a.Package.Ecosystem != "" {
+			f.Minor = appendUnique(f.Minor, a.Package.Ecosystem)
 		}
 	}
 	return f

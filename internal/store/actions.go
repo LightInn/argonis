@@ -45,28 +45,36 @@ const (
 
 // Action est un geste à faire et ce qu'il corrige.
 type Action struct {
-	ID            string
-	Kind          string
-	Title         string
-	Project       string // projet (ou machine) concerné
-	Targets       []ActionTarget
-	Ecosystem     string
-	Package       string   // dépendance directe : le paquet
-	From, To      string   // dépendance directe : version installée → version qui corrige tout ; image : tag actuel → plus récent connu
-	Via           []string // dépendances indirectes : dépendances directes qui les tirent (les plus fréquentes)
-	Vulns         []string // failles corrigées (identifiants, au plus 30)
-	Fixes         int      // failles distinctes corrigées
-	Before        int      // failles distinctes sur ces cibles aujourd'hui
-	After         int      // après le geste
-	UpTo          bool     // image d'un éditeur : « jusqu'à », selon ce que la nouvelle version embarque
-	OnLatest      bool     // image : celle qui tourne est déjà la dernière version connue, les failles restantes sont dans l'image elle-même
-	VersionCheck  string   // image ou chart : CheckNewer, CheckLatest ou CheckUnknown (vide pour les autres gestes)
-	Exploited     int      // failles corrigées exploitées en vrai (KEV)
-	Urgent        bool     // corrige une faille pertinente urgente ou exploitée
-	Priority      int      // plus haute priorité corrigée
-	Steps         []string // comment faire, dans l'ordre
-	Command       string   // commande à lancer, s'il y en a une
-	Links         []ActionLink
+	ID        string
+	Kind      string
+	Title     string
+	Project   string // projet (ou machine) concerné
+	Targets   []ActionTarget
+	Ecosystem string
+	Package   string   // dépendance directe : le paquet
+	From, To  string   // dépendance directe : version installée → version qui corrige tout ; image : tag actuel → plus récent connu
+	Via       []string // dépendances indirectes : dépendances directes qui les tirent (les plus fréquentes)
+	Vulns     []string // failles corrigées (identifiants, au plus 30)
+	Fixes     int      // failles distinctes corrigées
+	// Relevant : parmi elles, celles qui vous concernent (pertinentes sur au moins une cible).
+	// Zéro : le geste ne corrige que des failles probablement hors d'atteinte, c'est de l'entretien.
+	Relevant     int
+	Before       int      // failles distinctes sur ces cibles aujourd'hui
+	After        int      // après le geste
+	UpTo         bool     // image d'un éditeur : « jusqu'à », selon ce que la nouvelle version embarque
+	OnLatest     bool     // image : celle qui tourne est déjà la dernière version connue, les failles restantes sont dans l'image elle-même
+	VersionCheck string   // image ou chart : CheckNewer, CheckLatest ou CheckUnknown (vide pour les autres gestes)
+	Exploited    int      // failles corrigées exploitées en vrai (KEV)
+	Urgent       bool     // corrige une faille pertinente urgente ou exploitée
+	Priority     int      // plus haute priorité corrigée
+	Steps        []string // comment faire, dans l'ordre
+	Command      string   // commande à lancer, s'il y en a une
+	Links        []ActionLink
+	// Floating : image suivie par un tag flottant (latest, stable…), vérifiée par condensat : le
+	// geste est de la retélécharger, pas de changer de version. Numbered : dernière version
+	// numérotée publiée, pour information ("" : inconnue).
+	Floating      bool
+	Numbered      string
 	NoRepo        bool           // aucun dépôt connecté à Argonis
 	DeclAmbiguous bool           // plusieurs déclarations possibles, aucune règle ne tranche
 	Declared      []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
@@ -114,6 +122,18 @@ type ActionPlan struct {
 	Fixable          int      // dont corrigeables par une action
 	Waiting          int      // sans correctif publié : rien à faire pour l'instant
 	WaitingExploited int      // dont exploitées en vrai
+}
+
+// Useful compte les gestes qui corrigent au moins une faille qui vous concerne ; les autres
+// sont de l'entretien (ils ne corrigent que des failles probablement hors d'atteinte).
+func (p ActionPlan) Useful() int {
+	n := 0
+	for i := range p.Actions {
+		if p.Actions[i].Relevant > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // Actions calcule le plan d'action. projectFilter non vide restreint à un projet (ou une
@@ -303,7 +323,7 @@ func imageName(ref string) (name, tag string) {
 
 type actAcc struct {
 	a        Action
-	vulns    map[string]bool
+	vulns    map[string]bool // faille corrigée → pertinente sur au moins une cible
 	targets  map[string]bool
 	via      map[string]int
 	fixes    []string // versions corrigées vues (dépendance directe)
@@ -352,7 +372,8 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		}
 	}
 	slices.SortFunc(plan.Actions, func(p, q Action) int {
-		return cmp.Or(boolCmp(q.Urgent, p.Urgent), cmp.Compare(q.Exploited, p.Exploited), cmp.Compare(q.Priority, p.Priority),
+		// Un geste qui ne corrige que du bruit passe après tous ceux qui corrigent une faille qui vous concerne.
+		return cmp.Or(boolCmp(q.Urgent, p.Urgent), cmp.Compare(q.Exploited, p.Exploited), boolCmp(q.Relevant > 0, p.Relevant > 0), cmp.Compare(q.Priority, p.Priority),
 			cmp.Compare(q.Fixes, p.Fixes), cmp.Compare(p.Title, q.Title))
 	})
 	return plan, nil
@@ -653,6 +674,10 @@ func (a *Action) imageUpdate(f *Finding, bumps *bumpIndex) {
 	a.addDeclared(bumps, ms, amb)
 	a.addMerged(bumps, f, img, tag)
 	a.NoRepo = !bumps.hasRepos
+	if IsFloatingTag(tag) && len(a.Declared) == 0 {
+		a.floatingUpdate(f, img, tag, bumps)
+		return
+	}
 	a.markOnLatest()
 	// La vérification des versions a pu passer avant que l'image ne soit montée : sa
 	// « dernière version » est alors celle qui tourne déjà, voire plus ancienne.
@@ -660,6 +685,24 @@ func (a *Action) imageUpdate(f *Finding, bumps *bumpIndex) {
 		a.To = ""
 	}
 	a.setVersionCheck()
+}
+
+// floatingUpdate : image suivie par un tag flottant, que rien ne déclare dans un dépôt. Il n'y a
+// pas de version à monter : soit le tag désigne encore l'image qui tourne (rien à faire, le reste
+// attend l'éditeur), soit il en désigne une plus récente (la retélécharger), soit on ne sait pas.
+func (a *Action) floatingUpdate(f *Finding, img, tag string, bumps *bumpIndex) {
+	tag = orLatest(tag)
+	a.Floating, a.Numbered, a.To = true, a.To, ""
+	a.Title = "Retélécharger l'image " + img + ":" + tag
+	cur := FloatingRef(tag, f.ImageDigest)
+	switch latest, ok := bumps.verified["image|"+NormImage(img)+"|"+cur]; {
+	case f.ImageDigest == "" || !ok:
+		a.VersionCheck = CheckUnknown
+	case latest == cur:
+		a.OnLatest, a.VersionCheck = true, CheckLatest
+	default:
+		a.VersionCheck = CheckNewer
+	}
 }
 
 // addTarget ajoute la cible du constat, une fois, avec ses liens (Coolify, dépôt).
@@ -683,12 +726,7 @@ func (x *actAcc) addTarget(f *Finding, links map[string]targetLinks) {
 // paquets et gestionnaires concernés.
 func (x *actAcc) add(f *Finding) {
 	a := &x.a
-	if !x.vulns[f.VulnID] {
-		x.vulns[f.VulnID] = true
-		if f.KEV {
-			a.Exploited++
-		}
-	}
+	x.count(f)
 	if f.Relevance == relevance.Relevant && (f.KEV || f.Priority >= 70) {
 		a.Urgent = true
 	}
@@ -707,6 +745,21 @@ func (x *actAcc) add(f *Finding) {
 		if m := lockManager(l); m != "" {
 			x.managers[m] = true
 		}
+	}
+}
+
+// count compte la faille du constat, une fois : exploitée, et pertinente dès qu'elle l'est sur
+// une cible de l'action.
+func (x *actAcc) count(f *Finding) {
+	if _, seen := x.vulns[f.VulnID]; !seen {
+		x.vulns[f.VulnID] = false
+		if f.KEV {
+			x.a.Exploited++
+		}
+	}
+	if f.Relevance == relevance.Relevant && !x.vulns[f.VulnID] {
+		x.vulns[f.VulnID] = true
+		x.a.Relevant++
 	}
 }
 

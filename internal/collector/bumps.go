@@ -308,10 +308,17 @@ func (b *Bumper) containersChanged(ctx context.Context) bool {
 // runningSig résume ce qui tourne : les images, et les charts Helm avec leur version.
 func (b *Bumper) runningSig(ctx context.Context, images []string) string {
 	charts, _ := b.Store.RunningCharts(ctx)
-	if len(charts) == 0 {
+	digests, _ := b.Store.RunningDigests(ctx)
+	if len(charts) == 0 && len(digests) == 0 {
 		return imagesSig(images)
 	}
 	all := slices.Clone(images)
+	// Un tag flottant retéléchargé garde son nom : seul le condensat dit que l'image a changé.
+	for _, d := range digests {
+		if _, tag, ok := splitImageRef(d.Image); ok && store.IsFloatingTag(tag) {
+			all = append(all, d.Image+"@"+d.Digest)
+		}
+	}
 	for _, c := range charts {
 		all = append(all, "chart:"+c.Name+"@"+c.Version)
 	}
@@ -473,7 +480,39 @@ func (b *Bumper) recordVerified(ctx context.Context, scope string, deps []bump.D
 			}
 		}
 	}
+	rows = append(rows, b.floatingRows(ctx, prev)...)
 	return b.Store.ReplaceLatestVersions(ctx, scope, rows)
+}
+
+// floatingRows vérifie les tags flottants (latest, stable…) des conteneurs en cours : un tel tag
+// n'a pas de version à comparer, seul le condensat dit si l'image qui tourne est encore celle que
+// le registre sert sous ce tag. Sans cela, « retéléchargez latest » reste affiché après l'avoir fait.
+func (b *Bumper) floatingRows(ctx context.Context, prev map[depKey]store.LatestVersion) []store.LatestVersion {
+	running, err := b.Store.RunningDigests(ctx)
+	if err != nil {
+		return nil
+	}
+	var rows []store.LatestVersion
+	for _, r := range running {
+		name, tag, ok := splitImageRef(r.Image)
+		if !ok || !store.IsFloatingTag(tag) || stopping(ctx) {
+			continue
+		}
+		cur := store.FloatingRef(tag, r.Digest)
+		same, err := b.Checker.PointsTo(ctx, name+":"+tag, r.Digest)
+		switch {
+		case err != nil:
+			// Registre muet ce soir : le dernier résultat connu tient encore quelques jours.
+			if o, ok := prev[depKey{kind: bump.KindImage, name: name, current: cur}]; ok && time.Since(o.CheckedAt) < verifiedGrace {
+				rows = append(rows, o)
+			}
+		case same:
+			rows = append(rows, store.LatestVersion{Kind: bump.KindImage, Name: name, Current: cur, Latest: cur})
+		default:
+			rows = append(rows, store.LatestVersion{Kind: bump.KindImage, Name: name, Current: cur, Latest: store.FloatingStale(tag)})
+		}
+	}
+	return rows
 }
 
 const scopeCharts = "charts"

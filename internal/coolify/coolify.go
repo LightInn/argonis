@@ -57,6 +57,16 @@ type apiResource struct {
 	GitRepository string `json:"git_repository"`
 	GitBranch     string `json:"git_branch"`
 	GitCommitSHA  string `json:"git_commit_sha"`
+	BuildPack     string `json:"build_pack"`
+}
+
+// gitRepo : le dépôt d'où la ressource est construite. Une application « Docker Image » n'en a
+// pas : Coolify y laisse son dépôt par défaut (coollabsio/coolify), qui n'est pas le vôtre.
+func (it *apiResource) gitRepo() string {
+	if it.BuildPack == "dockerimage" {
+		return ""
+	}
+	return it.GitRepository
 }
 
 // Resources renvoie toutes les applications, services et bases de données.
@@ -79,7 +89,7 @@ func (c *Client) Resources(ctx context.Context) ([]Resource, error) {
 				Link:          c.link(envs[it.EnvironmentID], kind, it.UUID),
 				FQDN:          it.FQDN,
 				Status:        it.Status,
-				GitRepository: it.GitRepository,
+				GitRepository: it.gitRepo(),
 				GitBranch:     it.GitBranch,
 				GitCommit:     it.GitCommitSHA,
 			})

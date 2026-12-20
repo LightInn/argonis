@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -120,7 +121,12 @@ func silenceSummary(nd store.Node, now time.Time) string {
 	if nd.Interval > 0 {
 		expect = " (attendu toutes les " + roundDur(nd.Interval) + ")"
 	}
-	return "Machine silencieuse : " + since + expect + ". Ses failles ne sont plus à jour."
+	out := "Machine silencieuse : " + since + expect + ". Ses failles ne sont plus à jour."
+	// La raison signalée par la machine, sinon ce que le principal en sait : de quoi agir.
+	if why := cmp.Or(nd.LastError, nd.SilenceHint(now)); why != "" {
+		out += " " + why
+	}
+	return out
 }
 
 func roundDur(d time.Duration) string {

@@ -41,7 +41,7 @@ func TestNoiseHiddenByDefaultButConsultable(t *testing.T) {
 	}
 	_, body, _ = get(t, h, "GET", "/failles", nil)
 	_, projets, _ := get(t, h, "GET", "/projets", nil)
-	if !strings.Contains(body, "2 faille(s) masquée(s)") || !strings.Contains(projets, "+2 masquées") {
+	if !strings.Contains(body, "2 masquées comme bruit") || !strings.Contains(projets, "+2 masquées") {
 		t.Errorf("le bruit doit être annoncé sur la vue d'ensemble:\n%s", body)
 	}
 

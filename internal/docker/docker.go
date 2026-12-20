@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
 
@@ -24,6 +25,9 @@ type Container struct {
 	Labels      map[string]string
 	PublicPorts []string // ex. "0.0.0.0:443->443/tcp"
 	Own         bool     // désigné comme développé par l'utilisateur (annotation Kubernetes)
+	// Digest : condensat de l'image dans son registre (« sha256:… », celui que le tag désignait
+	// au moment où elle a été téléchargée). Vide pour une image construite sur place.
+	Digest string
 }
 
 // Client accède au démon Docker (DOCKER_HOST ou /var/run/docker.sock).
@@ -50,6 +54,7 @@ func (d *Client) Containers(ctx context.Context) ([]Container, error) {
 		return nil, fmt.Errorf("docker: liste des conteneurs: %w", err)
 	}
 	out := make([]Container, 0, len(res.Items))
+	digests := map[string][]string{} // image → condensats de registre, lus une fois par image
 	for _, s := range res.Items {
 		c := Container{
 			ID:      s.ID,
@@ -61,22 +66,80 @@ func (d *Client) Containers(ctx context.Context) ([]Container, error) {
 		if len(s.Names) > 0 {
 			c.Name = strings.TrimPrefix(s.Names[0], "/")
 		}
-		for _, p := range s.Ports {
-			if p.PublicPort == 0 {
-				continue
-			}
-			ip := "0.0.0.0"
-			if p.IP.IsValid() {
-				ip = p.IP.String()
-			}
-			pp := fmt.Sprintf("%s:%d->%d/%s", ip, p.PublicPort, p.PrivatePort, p.Type)
-			if !slices.Contains(c.PublicPorts, pp) {
-				c.PublicPorts = append(c.PublicPorts, pp)
-			}
+		c.PublicPorts = publicPorts(s.Ports)
+		if _, ok := digests[s.ImageID]; !ok {
+			digests[s.ImageID] = d.repoDigests(ctx, s.ImageID)
 		}
+		c.Digest = RepoDigest(c.Image, digests[s.ImageID])
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// publicPorts : les ports publiés sur l'hôte (« 0.0.0.0:443->443/tcp »), sans doublon.
+func publicPorts(ports []container.PortSummary) []string {
+	var out []string
+	for _, p := range ports {
+		if p.PublicPort == 0 {
+			continue
+		}
+		ip := "0.0.0.0"
+		if p.IP.IsValid() {
+			ip = p.IP.String()
+		}
+		pp := fmt.Sprintf("%s:%d->%d/%s", ip, p.PublicPort, p.PrivatePort, p.Type)
+		if !slices.Contains(out, pp) {
+			out = append(out, pp)
+		}
+	}
+	return out
+}
+
+// repoDigests : les condensats de registre d'une image locale (nil si elle n'en a pas ou si le
+// démon ne répond pas : la comparaison au registre est alors simplement sautée).
+func (d *Client) repoDigests(ctx context.Context, imageID string) []string {
+	if imageID == "" {
+		return nil
+	}
+	ins, err := d.c.ImageInspect(ctx, imageID)
+	if err != nil {
+		return nil
+	}
+	return ins.RepoDigests
+}
+
+// RepoDigest choisit, parmi les condensats de registre d'une image (« dépôt@sha256:… »), celui
+// du dépôt d'où le conteneur a été lancé ; à défaut le seul connu. "" si aucun ne convient.
+func RepoDigest(image string, repoDigests []string) string {
+	want := repoName(image)
+	only := ""
+	for _, rd := range repoDigests {
+		repo, dg, ok := strings.Cut(rd, "@")
+		if !ok {
+			continue
+		}
+		if repoName(repo) == want {
+			return dg
+		}
+		only = dg
+	}
+	if len(repoDigests) == 1 {
+		return only
+	}
+	return ""
+}
+
+// repoName : le dépôt d'une référence, sans tag ni condensat, sous la même écriture pour
+// « nginx », « docker.io/library/nginx » et « index.docker.io/library/nginx ».
+func repoName(ref string) string {
+	ref, _, _ = strings.Cut(strings.ToLower(ref), "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		ref = ref[:i]
+	}
+	for _, p := range []string{"index.docker.io/", "registry-1.docker.io/", "docker.io/"} {
+		ref = strings.TrimPrefix(ref, p)
+	}
+	return strings.TrimPrefix(ref, "library/")
 }
 
 // SaveImage écrit l'image (équivalent de `docker save`) dans un fichier temporaire

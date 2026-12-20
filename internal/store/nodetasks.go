@@ -119,11 +119,12 @@ func expireTasks(ctx context.Context, tx *sql.Tx) error {
 
 // TakeNodeTask note le passage du secondaire et lui remet sa plus ancienne tâche en
 // attente, désormais en cours. ok est faux s'il n'y a rien à faire.
-func (s *Store) TakeNodeTask(ctx context.Context, node string) (NodeTask, bool, error) {
+func (s *Store) TakeNodeTask(ctx context.Context, node, version string) (NodeTask, bool, error) {
 	var t NodeTask
 	var found bool
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET last_poll=? WHERE name=? AND revoked=0`, now(), node); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET last_poll=?, version=CASE WHEN ?='' THEN version ELSE ? END WHERE name=? AND revoked=0`,
+			now(), version, version, node); err != nil {
 			return err
 		}
 		if err := expireTasks(ctx, tx); err != nil {

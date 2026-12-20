@@ -15,13 +15,16 @@ import (
 // section est un onglet de la page Paramètres.
 type section struct{ ID, Label, Help string }
 
+// labelMachines : le nom de l'onglet des machines, repris par les alertes et la page Projets.
+const labelMachines = "Machines"
+
 var sections = []section{
-	{settings.GroupAlerts, "Alertes", "Où et quand Argonis prévient."},
-	{settings.GroupConnectors, "Connecteurs", "Sources de données : Coolify, OSV, KEV, EPSS."},
-	{settings.GroupScan, "Analyses", "Fréquence des inventaires et des corrélations."},
-	{"cluster", "Cluster", "Machines du cluster Argonis et appareils appairés."},
-	{settings.GroupUpdates, "Mises à jour", "Version installée, installation automatique et journal des changements."},
-	{settings.GroupDisplay, "Interface", "Apparence du dashboard, pour tous ou pour ce navigateur."},
+	{settings.GroupAlerts, "Alertes", "Où Argonis vous prévient, et à partir de quelle gravité."},
+	{"cluster", labelMachines, "Les serveurs surveillés et les appareils qui consultent Argonis."},
+	{settings.GroupConnectors, "Connecteurs", "Coolify, GitHub et les sources de failles."},
+	{settings.GroupScan, "Analyses", "À quelle fréquence Argonis inventorie et contrôle les machines."},
+	{settings.GroupDisplay, "Apparence", "L'allure du dashboard."},
+	{settings.GroupUpdates, "Version d'Argonis", "Version installée et mises à jour d'Argonis lui-même."},
 }
 
 type settingsData struct {

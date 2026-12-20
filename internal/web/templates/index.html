@@ -1,70 +1,24 @@
 {{define "title"}}Aperçu{{end}}
 {{define "content"}}
-{{$crit := .Overview.Relevant.Critical}}
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Aperçu</span></p>
   {{with .Plan}}
-  <h1>{{if $crit}}<em>{{$crit}}</em> {{plural $crit "critique" "critiques"}} à traiter{{else if .Urgent}}{{.Urgent}} {{plural .Urgent "geste urgent" "gestes urgents"}}{{else if .Actions}}Rien de critique à traiter{{else}}Le pré est calme{{end}}</h1>
-  <p class="hero-sub">{{if .Actions}}<b>{{len .Actions}} {{plural (len .Actions) "geste corrige" "gestes corrigent"}} {{.Fixable}}</b> des {{.Open}} failles à traiter.
-    {{if .Urgent}}<span class="err-text">{{.Urgent}} {{plural .Urgent "est urgent" "sont urgents"}}.</span>{{else}}Rien d'urgent.{{end}}{{else}}Aucune faille à traiter n'a de correctif publié.{{end}}
-    {{range $.Silent}} <span class="exposed">{{.Name}} est muette depuis {{ago .LastSeen}}.</span>{{end}}</p>
+  {{$useful := .Useful}}
+  <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} à faire{{else if $useful}}<em>{{$useful}}</em> {{plural $useful "geste" "gestes"}} à faire, rien d'urgent{{else if .Actions}}Rien à faire qui vous concerne{{else}}Le pré est calme{{end}}</h1>
+  <p class="hero-sub">{{if .Actions}}{{if lt $useful (len .Actions)}}Plus <b>{{sub (len .Actions) $useful}}</b> {{plural (sub (len .Actions) $useful) "geste" "gestes"}} d'entretien, sans urgence. {{end}}{{else}}Aucune faille n'a de correctif publié. {{end}}{{if .Waiting}}<b>{{.Waiting}}</b> {{plural .Waiting "faille attend" "failles attendent"}} un correctif de l'éditeur : rien à faire.{{end}}</p>
   {{end}}
   <div class="hero-actions">
-    <a class="btn lantern" href="/correctifs" data-magnet>Voir les correctifs {{template "icon" "arrow"}}</a>
-    <button type="button" class="btn secondary" data-palette>{{template "icon" "search"}}Chercher <span class="k">⌘K</span></button>
+    <a class="btn lantern" href="/correctifs" data-magnet>Tout ce qu'il y a à faire {{template "icon" "arrow"}}</a>
   </div>
 </header>
 
 {{if and (not .NoSelfUpdate) (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting)}}{{template "updatebox" .Update}}{{end}}
 {{template "status" .Status}}
-{{range .Silent}}<p class="alert">La machine <b>{{.Name}}</b> n'a rien envoyé depuis {{ago .LastSeen}} : son inventaire n'est plus à jour.<span class="lively"> Dans le pré, la brume monte avec les jours de silence.</span></p>{{end}}
-
-<div class="board gap-top">
-  <section class="card span-8 deco" aria-labelledby="map-t">
-    <header class="card-head"><h2 id="map-t">Carte des cibles</h2><span class="cap">{{len .Overview.Targets}} cibles</span></header>
-    <canvas class="meta-map" data-meta="{{.Map}}" role="img" aria-label="Carte des projets : une case par cible, colorée selon ce qu'il y a à faire. Le détail est dans Projets."></canvas>
-    <p class="legend"><i class="sw s4"></i>maintenant <i class="sw s3"></i>important <i class="sw s2"></i>à prévoir <i class="sw s1"></i>rien de pressé <i class="sw"></i>rien à faire <a class="cap push" href="/projets">Projets →</a></p>
-  </section>
-
-  <section class="card span-4" aria-labelledby="ring-t">
-    <header class="card-head"><h2 id="ring-t">Gravité</h2><a class="cap" href="/failles">Failles →</a></header>
-    {{with .Overview.Relevant}}
-    <div class="ring-wrap">
-      <canvas data-meta="{{$.Ring}}" data-alt="0" role="img" aria-label="{{.Total}} failles pertinentes : {{.Critical}} critiques, {{.High}} hautes, {{.Medium}} moyennes, {{.Low}} basses."></canvas>
-      <ul class="tally">
-        <li class="t-crit"><a href="/failles?severity=CRITICAL#findings">Critiques<b>{{.Critical}}</b></a></li>
-        <li class="t-haute"><a href="/failles?severity=HIGH#findings">Hautes<b>{{.High}}</b></a></li>
-        <li class="t-moy"><a href="/failles?severity=MEDIUM#findings">Moyennes<b>{{.Medium}}</b></a></li>
-        <li class="t-basse"><a href="/failles?severity=LOW#findings">Basses<b>{{.Low}}</b></a></li>
-        {{if .Unknown}}<li><a href="/failles?severity=UNKNOWN#findings">Non notées<b>{{.Unknown}}</b></a></li>{{end}}
-      </ul>
-    </div>
-    {{end}}
-  </section>
-
-  <section class="card span-4" aria-labelledby="relief-t">
-    <header class="card-head"><h2 id="relief-t">Relief des notes</h2><span class="cap">CVSS</span></header>
-    <canvas data-meta="{{.Relief.Scene}}" role="img" aria-label="Répartition des notes CVSS des failles pertinentes{{if .Relief.Mode}}, la plupart entre {{.Relief.Mode}}{{end}}."></canvas>
-    <p class="foot-note">{{if .Relief.Mode}}La plupart entre <b class="mono">{{.Relief.Mode}}</b>{{if .Relief.Above}} · {{.Relief.Above}} à 9 ou plus{{end}}.{{else}}Aucune note pour l'instant.{{end}}</p>
-  </section>
-
-  <section class="card span-4" aria-labelledby="line-t">
-    <header class="card-head"><h2 id="line-t">À traiter, {{len .History.Days}} jours</h2><a class="cap" href="/historique">Historique →</a></header>
-    <canvas data-meta="{{.Line}}" role="img" aria-label="Failles pertinentes ouvertes chaque soir ces {{len .History.Days}} derniers jours ; {{.History.Open}} aujourd'hui."></canvas>
-    {{with .History}}<p class="foot-note">{{if .Since.IsZero}}Le suivi commence à la prochaine analyse complète.{{else}}{{count .Week.Resolved "traitée" "traitées"}} et {{count .Week.New "nouvelle" "nouvelles"}} en 7 jours.{{end}}</p>{{end}}
-  </section>
-
-  <section class="card span-4" aria-labelledby="fix-t">
-    <header class="card-head"><h2 id="fix-t">Corrigeable maintenant</h2><span class="cap">{{pctOf .Plan.Fixable .Plan.Open}} %</span></header>
-    <canvas data-meta="{{.FixSteps}}" role="img" aria-label="{{.Plan.Fixable}} failles sur {{.Plan.Open}} ont un correctif publié."></canvas>
-    <p class="foot-note"><b>{{.Plan.Fixable}}</b> sur {{.Plan.Open}} ont un correctif publié.{{if .Plan.Waiting}} {{.Plan.Waiting}} attendent l'éditeur{{if .Plan.WaitingExploited}}, dont {{.Plan.WaitingExploited}} {{plural .Plan.WaitingExploited "exploitée" "exploitées"}} en vrai{{end}} : <a href="/failles?fixable=0&relevance=relevant">les voir</a>.{{end}}</p>
-  </section>
-</div>
+{{range .Silent}}<p class="alert">La machine <b>{{.Name}}</b> n'a rien envoyé depuis {{ago .LastSeen}} : ses failles ne sont plus suivies. <a href="/parametres?tab=cluster">Voir la machine</a></p>{{end}}
 
 {{if .Ready}}
 <section>
   <h2 class="section">À fusionner maintenant <span class="cap">{{len .Ready}} {{plural (len .Ready) "PR prête" "PR prêtes"}}</span></h2>
-  <p class="section-sub">CI vert, sans conflit, de la plus prioritaire à la moins prioritaire : un clic chacune.</p>
   {{range .Ready}}{{template "action" .}}{{end}}
 </section>
 {{end}}
@@ -94,6 +48,20 @@
 </section>
 {{end}}
 
+<div class="board gap-top">
+  <section class="card span-8 deco" aria-labelledby="map-t">
+    <header class="card-head"><h2 id="map-t">Carte des cibles</h2><span class="cap">{{len .Overview.Targets}} cibles</span></header>
+    <canvas class="meta-map" data-meta="{{.Map}}" role="img" aria-label="Carte des projets : une case par cible, colorée selon ce qu'il y a à faire. Le détail est dans Projets."></canvas>
+    <p class="legend"><i class="sw s4"></i>maintenant <i class="sw s3"></i>important <i class="sw s2"></i>à prévoir <i class="sw s1"></i>rien de pressé <i class="sw"></i>rien à faire <a class="cap push" href="/projets">Projets →</a></p>
+  </section>
+
+  <section class="card span-4" aria-labelledby="line-t">
+    <header class="card-head"><h2 id="line-t">À traiter, {{len .History.Days}} jours</h2><a class="cap" href="/historique">Historique →</a></header>
+    <canvas data-meta="{{.Line}}" role="img" aria-label="Failles pertinentes ouvertes chaque soir ces {{len .History.Days}} derniers jours ; {{.History.Open}} aujourd'hui."></canvas>
+    {{with .History}}<p class="foot-note">{{if .Since.IsZero}}Le suivi commence à la prochaine analyse complète.{{else}}{{count .Week.Resolved "traitée" "traitées"}} et {{count .Week.New "nouvelle" "nouvelles"}} en 7 jours.{{end}}</p>{{end}}
+  </section>
+</div>
+
 {{if .Patches}}
 <section>
   <h2 class="section">Correctifs devenus disponibles <span class="cap">7 derniers jours</span></h2>
@@ -102,6 +70,5 @@
 {{end}}
 
 {{if and (not .NoSelfUpdate) (not (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting))}}<div class="page-foot">{{template "updatebox" .Update}}</div>{{end}}
-<p class="muted small page-foot">{{.Overview.Counts.Total}} failles brutes sur {{len .Overview.Targets}} cibles : seules celles qui vous concernent comptent ici, <a href="/failles?relevance=noise">{{.Overview.Noise}} sont écartées</a> avec leur raison (code jamais exécuté, outil de build…).
-  {{range $name := feedNames}}{{$f := index $.Overview.Feeds $name}}{{if not $f.FetchedAt.IsZero}}{{upper $name}} à jour {{ago $f.FetchedAt}}.{{else}}{{upper $name}} pas encore chargé.{{end}} {{end}}</p>
+<p class="muted small page-foot"><a href="/failles?relevance=noise">{{.Overview.Noise}} failles écartées comme bruit</a>, chacune avec sa raison.</p>
 {{end}}

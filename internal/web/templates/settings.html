@@ -3,7 +3,6 @@
 <header class="hero short">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Réglages</span></p>
   <h1>Réglages</h1>
-  <p class="hero-sub">Les variables <code>ARGONIS_*</code> du serveur sont les valeurs par défaut ; ce qui est enregistré ici les remplace. Les secrets ne sont jamais affichés.</p>
 </header>
 <nav class="subtabs" aria-label="Paramètres">
 {{range .Sections}}<a href="/parametres?tab={{.ID}}"{{if eq .ID $.Section}} class="on" aria-current="page"{{end}}>{{.Label}}</a>{{end}}
@@ -32,10 +31,9 @@
   {{else if eq .Kind "secret"}}<input id="f-{{.Key}}" type="password" name="{{.Key}}" autocomplete="new-password" placeholder="{{if .Set}}•••••••••••• (laisser vide pour le conserver){{else}}coller le jeton ici{{end}}">
   <p class="secret-state {{if .Set}}is-set{{else}}is-unset{{end}}">{{if .Set}}Jeton enregistré{{else}}Aucun jeton enregistré{{end}}</p>
   {{else}}<input id="f-{{.Key}}" type="text" name="{{.Key}}" value="{{.Value}}" autocomplete="off" spellcheck="false">{{end}}
-  {{if eq .Source "réglage"}}<label class="reset"><input type="checkbox" name="reset" value="{{.Key}}"> valeur du serveur</label>{{end}}
   </div>
   {{if .Help}}<p class="help muted small">{{.Help}}</p>{{end}}
-  <p class="src small {{if eq .Source "réglage"}}src-set{{else}}muted{{end}}">{{if eq .Source "réglage"}}modifié ici{{else}}valeur du serveur{{end}}</p>
+  {{if eq .Source "réglage"}}<p class="src small"><span class="src-set">modifié ici</span> · <button type="button" class="linkbtn" hx-post="/parametres" hx-vals='{"reset":"{{.Key}}"}' hx-target="#settings-panel" hx-swap="outerHTML" title="Oublie ce réglage : la valeur donnée à l'installation (variables ARGONIS_*) revient.">revenir à la valeur d'origine</button></p>{{end}}
 </div>{{end}}
 
 {{define "fieldform"}}{{if .Fields}}<form class="settings-form" hx-post="/parametres" hx-target="#settings-panel" hx-swap="outerHTML">
@@ -143,7 +141,6 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{end}}
 
 {{define "cluster"}}
-<p class="muted small">Les machines secondaires envoient leur inventaire au principal ; les appareils (application desktop) consultent ses résultats.</p>
 {{template "nodes" .}}
 {{template "devices" .Devices}}
 {{end}}
@@ -152,7 +149,6 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{template "fieldform" .}}
 <section class="card gap-top" aria-labelledby="mine-t">
   <header class="card-head"><h2 id="mine-t">Pour ce navigateur seulement</h2></header>
-  <p class="muted small">Le mode sobre peut aussi être choisi par chacun, sans toucher au réglage commun ; le choix est gardé dans ce navigateur. Il est aussi dans la palette (⌘K, « Mode sobre »).</p>
   <button type="button" class="btn secondary" data-sober-toggle aria-pressed="false">Mode sobre : <span data-sober-label>Désactivé pour ce navigateur</span></button>
 </section>
 {{end}}

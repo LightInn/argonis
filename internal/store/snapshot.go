@@ -349,16 +349,16 @@ func (s *Store) loadVulnRows(ctx context.Context) (map[string]*vulnRow, error) {
 // vulnSheets : les fiches des failles rencontrées.
 func (s *Store) vulnSheets(ctx context.Context) (map[string]*vulnRow, error) {
 	vulns := map[string]*vulnRow{}
-	err := s.each(ctx, `SELECT id, summary, severity, score, cves, substr(details, 1, 4000), published, av, imports
+	err := s.each(ctx, `SELECT id, summary, severity, score, cves, substr(details, 1, 4000), published, av, imports, minor
 FROM vulns WHERE id IN (SELECT vuln_id FROM package_vulns)`, func(r *sql.Rows) error {
 		v := &vulnRow{}
-		var cves, av, imports, published string
-		if err := r.Scan(&v.id, &v.summary, &v.severity, &v.score, &cves, &v.details, &published, &av, &imports); err != nil {
+		var cves, av, imports, minor, published string
+		if err := r.Scan(&v.id, &v.summary, &v.severity, &v.score, &cves, &v.details, &published, &av, &imports, &minor); err != nil {
 			return err
 		}
 		v.published = ParseTime(published)
 		v.cves = splitNonEmpty(cves, ",")
-		v.features = decodeFeatures(av, imports)
+		v.features = decodeFeatures(av, imports, minor)
 		v.otherPlatform = derived.otherPlatform(v.id, v.summary, v.details)
 		v.impact = derived.tag(v.id, v.summary, v.details).Code
 		vulns[v.id] = v
@@ -468,7 +468,7 @@ func (as *assembly) target(t *targetRow) {
 	ft := &FindingTarget{
 		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
 		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
-		Image: t.Image, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy, rebootPending: t.rebootRequired,
+		Image: t.Image, ImageDigest: t.ImageDigest, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy, rebootPending: t.rebootRequired,
 	}
 	for k, a := range as.in.bySource[t.Source] {
 		for _, pv := range as.in.pvs[k] {
@@ -706,7 +706,7 @@ func (s *Store) loadTargets(ctx context.Context, where string, args ...any) ([]t
 	var out []targetRow
 	err := s.each(ctx, `
 SELECT t.id, t.node, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
-	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project, t.deploy, t.kernel_pkgs, t.reboot_required,
+	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project, t.deploy, t.kernel_pkgs, t.reboot_required, t.image_digest,
 	COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0)
 FROM targets t LEFT JOIN sources src ON src.id = t.source
 WHERE `+where+`
@@ -715,7 +715,7 @@ ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coo
 		var ports, seen, scanned, deploy, kernel string
 		if err := r.Scan(&ts.ID, &ts.Node, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
 			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform, &ts.Own,
-			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &kernel, &ts.rebootRequired, &ts.SourceError, &scanned, &ts.Packages); err != nil {
+			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &kernel, &ts.rebootRequired, &ts.ImageDigest, &ts.SourceError, &scanned, &ts.Packages); err != nil {
 			return err
 		}
 		ts.PublicPorts = splitNonEmpty(ports, ",")

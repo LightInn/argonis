@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"time"
+
+	"github.com/LightInn/argonis/internal/bump"
 )
 
 // Rôles d'une machine.
@@ -50,6 +52,39 @@ func (n Node) Silent(now time.Time) bool {
 	}
 	limit := max(3*n.Interval, 15*time.Minute)
 	return n.LastSeen.IsZero() || now.Sub(n.LastSeen) > limit
+}
+
+// batchedSince : première version dont le secondaire envoie son inventaire par lots, signale
+// ses échecs au principal et vient chercher ses tâches.
+const batchedSince = "v0.10.0"
+
+// SilenceHint dit, pour un secondaire silencieux, ce que le principal sait de la cause et quoi
+// faire sur la machine ("" : rien à ajouter, ou machine qui n'est pas silencieuse). La raison
+// signalée par la machine elle-même (LastError) prime : elle est affichée à part.
+func (n Node) SilenceHint(now time.Time) string {
+	if n.Role != RoleSecondary || !n.Silent(now) || n.LastError != "" {
+		return ""
+	}
+	old := false
+	if v, ok := bump.ParseVersion(n.Version); ok {
+		first, _ := bump.ParseVersion(batchedSince)
+		old = bump.Compare(v, first) < 0
+	}
+	switch {
+	case old:
+		return "Cette machine tourne en " + n.Version + " : avant " + batchedSince + ", un secondaire analyse toutes ses images avant le premier envoi, " +
+			"ne signale pas ses échecs et ne se met à jour qu'après un envoi réussi. La mettre à jour sur place (sudo argonis update), " +
+			"puis lire journalctl -u argonis-secondary."
+	case !n.LastPoll.IsZero() && now.Sub(n.LastPoll) < 3*time.Minute:
+		if n.LastSeen.IsZero() {
+			return "Le service tourne (il vient de contacter le principal) : le premier inventaire est en cours."
+		}
+		return "Le service tourne (il vient de contacter le principal) mais n'envoie plus d'inventaire : lire journalctl -u argonis-secondary sur la machine."
+	case n.LastSeen.IsZero():
+		return "Aucun contact depuis l'enregistrement : le service argonis-secondary ne tourne pas, ou n'atteint pas le port du principal. " +
+			"Sur la machine : sudo argonis secondary status, puis journalctl -u argonis-secondary."
+	}
+	return "Plus aucun contact : machine éteinte, service arrêté ou réseau coupé. Sur la machine : sudo argonis secondary status."
 }
 
 // Erreurs d'enregistrement.
@@ -155,6 +190,30 @@ func (s *Store) RevokeNode(ctx context.Context, name string) error {
 		_, err = tx.ExecContext(ctx, `DELETE FROM targets WHERE node=?`, name)
 		return err
 	})
+}
+
+// RemoveNode supprime un secondaire et tout ce qui lui est propre : ses cibles, ses tâches,
+// son alerte de silence et sa référence d'intrusion. Sa clé disparaît avec lui, donc ses
+// envois sont refusés ; il ne revient qu'avec un nouveau jeton d'enregistrement. Le principal
+// ne se supprime pas.
+func (s *Store) RemoveNode(ctx context.Context, name string) error {
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE name=? AND role=?`, name, RoleSecondary)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return sql.ErrNoRows
+		}
+		return execEach(ctx, tx, []string{name},
+			`DELETE FROM targets WHERE node = ?`, `DELETE FROM node_tasks WHERE node = ?`, `DELETE FROM node_alerts WHERE name = ?`,
+			`DELETE FROM intrusion_signals WHERE node = ?`, `DELETE FROM intrusion_baselines WHERE node = ?`,
+			`DELETE FROM intrusion_checks WHERE node = ?`, `DELETE FROM intrusion_runs WHERE node = ?`)
+	})
+	if err != nil {
+		return err
+	}
+	return s.PruneSources(ctx)
 }
 
 // Nodes liste les machines, le principal d'abord.

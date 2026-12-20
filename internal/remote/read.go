@@ -48,6 +48,9 @@ type Node struct {
 	// LastError : avertissements du dernier envoi, ou raison du dernier échec signalé
 	// par le secondaire (machine silencieuse).
 	LastError string `json:"last_error,omitempty"`
+	// Hint : pour un secondaire silencieux sans raison signalée, ce que le principal en sait
+	// et quoi faire sur la machine.
+	Hint string `json:"hint,omitempty"`
 }
 
 // Coolify décrit la ressource Coolify d'une cible.
@@ -227,7 +230,7 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	for _, n := range nodes {
 		out.Nodes = append(out.Nodes, Node{
 			Name: n.Name, Role: n.Role, LastSeen: n.LastSeen.UTC(), Silent: n.Silent(now),
-			Revoked: n.Revoked, Version: n.Version, Targets: n.Targets, LastError: n.LastError,
+			Revoked: n.Revoked, Version: n.Version, Targets: n.Targets, LastError: n.LastError, Hint: n.SilenceHint(now),
 		})
 	}
 	for _, t := range ov.Targets {

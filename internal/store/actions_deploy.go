@@ -104,12 +104,27 @@ func versionStep(a *Action, chart bool) string {
 		return fmt.Sprintf("Le chart %s a une version plus récente : %s (vous avez %s). Il apporte les images à jour de l'éditeur.", a.Package, a.To, verOr(a.From))
 	case chart:
 		return "Argonis n'a pas pu vérifier si une version plus récente existe pour le chart " + a.Package + " (vous avez " + verOr(a.From) + ") : regarder les versions publiées par son dépôt avant de monter. Une nouvelle version apporte les images à jour de l'éditeur."
+	case a.Floating:
+		return floatingStep(a)
 	case a.To != "":
 		return fmt.Sprintf("Une version plus récente existe : %s (vous avez %s).", a.To, orLatest(a.From))
 	case a.From == "" || a.From == floatingTag:
 		return "Le tag suit la dernière version : il suffit de retélécharger l'image."
 	}
 	return "Argonis n'a pas pu vérifier s'il existe une version plus récente de l'image (vous avez " + a.From + ") : regarder les versions publiées avant de monter."
+}
+
+// floatingStep : ce qu'Argonis sait d'une image suivie par un tag flottant, par son condensat.
+func floatingStep(a *Action) string {
+	tag := orLatest(a.From)
+	numbered := ""
+	if a.Numbered != "" {
+		numbered = " Dernière version numérotée publiée : " + a.Numbered + "."
+	}
+	if a.VersionCheck == CheckNewer {
+		return "Le tag " + tag + " désigne aujourd'hui, dans le registre, une image plus récente que celle qui tourne : la retélécharger suffit, sans changer de tag." + numbered
+	}
+	return "Le tag " + tag + " suit la dernière version, mais Argonis n'a pas pu comparer l'image qui tourne à celle du registre (condensat inconnu ou registre injoignable) : la retélécharger pour être sûr d'être à jour." + numbered
 }
 
 // deploySteps : où et comment changer la version, selon l'outil qui déploie la cible.

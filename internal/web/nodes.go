@@ -1,6 +1,7 @@
 package web
 
 import (
+	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -35,5 +36,25 @@ func (s *Server) requestNodeTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("tâche demandée à un secondaire", "machine", node, "tâche", kind)
+	s.nodesFragment(w, r)
+}
+
+// removeNode supprime un secondaire du cluster (machine remplacée, enregistrée deux fois,
+// éteinte pour de bon) : ses cibles et sa clé disparaissent avec lui.
+func (s *Server) removeNode(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("HX-Request") != "true" {
+		http.Error(w, "requête refusée", http.StatusForbidden)
+		return
+	}
+	node := r.PathValue("name")
+	if err := s.Store.RemoveNode(r.Context(), node); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "machine inconnue, ou principal", http.StatusNotFound)
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	slog.Info("machine supprimée", "machine", node)
 	s.nodesFragment(w, r)
 }

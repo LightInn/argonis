@@ -30,13 +30,10 @@ type overviewData struct {
 	Patches []store.PatchEvent // correctifs devenus disponibles ces 7 derniers jours
 
 	// Les dessins d'Atlas (static/atlas.js), chacun doublé d'un texte dans la page.
-	Next     []store.Action // les gestes suivants, en bref (le plan complet est sur /correctifs)
-	More     int            // gestes non montrés ici
-	Ring     string
-	Relief   reliefData
-	Line     string
-	History  store.HistoryStats
-	FixSteps string
+	Next    []store.Action // les gestes suivants, en bref (le plan complet est sur /correctifs)
+	More    int            // gestes non montrés ici
+	Line    string
+	History store.HistoryStats
 }
 
 type actionGroup struct {
@@ -146,24 +143,15 @@ func (d *overviewData) sortActions() {
 	}
 }
 
-// overviewScenes prépare les illustrations : carte, anneau, relief, courbe, marches.
+// overviewScenes prépare les deux dessins de la vue d'ensemble : la carte des cibles et la
+// courbe des failles à traiter.
 func (s *Server) overviewScenes(r *http.Request, d *overviewData) error {
 	d.Map = mapScene(d.Overview.Targets, d.Plan.Actions)
-	d.Ring = ringScene(d.Overview.Relevant, "pertinentes", 168)
-	fs, err := s.relevantFindings(r)
-	if err != nil {
-		return err
-	}
-	d.Relief = reliefOf(fs)
+	var err error
 	if d.History, err = s.Store.HistoryStats(r.Context(), historyDays, time.Local); err != nil {
 		return err
 	}
 	d.Line = lineScene(d.History.Days)
-	ratio := 0.0
-	if d.Plan.Open > 0 {
-		ratio = float64(d.Plan.Fixable) / float64(d.Plan.Open)
-	}
-	d.FixSteps = stepsScene(ratio, 1)
 	return nil
 }
 
@@ -224,11 +212,6 @@ type faillesData struct {
 	Findings []store.Finding
 	More     string
 	Now      time.Time
-
-	Waffle   string        // gaufre fusionnée : une case par faille pertinente, par famille
-	Families []waffleGroup // son équivalent en texte
-	Per      int           // failles par case
-	Fused    string        // les gravités bout à bout
 }
 
 func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
@@ -255,13 +238,6 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := faillesData{Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Findings: fs, More: more, Now: time.Now()}
-	all, err := s.relevantFindings(r)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	d.Waffle, d.Families, d.Per = waffleOf(all, 480)
-	d.Fused = fusedScene(ov.Relevant, 0, false)
 	s.renderCached(w, r, key, pageFailles, "layout", d)
 }
 

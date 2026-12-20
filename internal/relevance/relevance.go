@@ -174,6 +174,10 @@ func (as *assessment) observe(in Input) {
 	if in.Container && (in.Vuln.AV == "L" || in.Vuln.AV == "P") && !in.KEV {
 		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"local_only", "Exploitation locale uniquement (vecteur CVSS AV:" + in.Vuln.AV + ") : exige déjà un accès au conteneur.", Detected})
 	}
+	if !in.KEV && slices.Contains(in.Vuln.Minor, in.Ecosystem) {
+		distro, _, _ := strings.Cut(in.Ecosystem, ":")
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"distro_unimportant", "L'équipe sécurité de " + distro + " classe cette faille « sans importance » pour ce paquet : sans effet de sécurité tel que la distribution le construit, elle ne sera pas corrigée.", Detected})
+	}
 	if in.NotBooted {
 		as.detectedUnused = append(as.detectedUnused, Reason{"kernel_not_booted", "Noyau installé mais pas démarré : ses failles ne comptent pas tant que la machine ne démarre pas dessus (le noyau en cours est à jour ou en attente de redémarrage).", Detected})
 	}

@@ -384,9 +384,10 @@ a.kpi:hover, a.count:hover, a.prio-card:hover { box-shadow: 0 0 0 1px var(--bg),
 .kpi span, .count span, .prio-card span { color: var(--t2); font-size: 12.5px; line-height: 17px; display: inline-flex; align-items: center; gap: 8px; }
 .count span::before, .kpi span::before, .prio-card span::before { content: ""; width: 6px; height: 6px; flex: none; background: var(--c, var(--rang)); }
 .count.fixable { --c: var(--basse); } .kpi.hot, .prio-card.hot { --c: var(--crit); } .kpi.warm { --c: var(--moy); } .kpi.done { --c: var(--basse); }
-.priority-bar { display: grid; grid-template-columns: repeat(2, minmax(180px, 240px)) 1fr; gap: 12px; align-items: stretch; margin: 0 0 16px; }
+.priority-bar { display: grid; grid-template-columns: repeat(3, minmax(160px, 240px)); gap: 12px; align-items: stretch; margin: 0 0 16px; }
 .priority-bar p { align-self: center; color: var(--t3); }
-@media (max-width: 760px) { .priority-bar { grid-template-columns: 1fr 1fr; } .priority-bar p { grid-column: 1 / -1; } }
+.priority-bar p { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 760px) { .priority-bar { grid-template-columns: 1fr 1fr; } }
 
 /* ---- Paramètres */
 .panel > h2 { font-size: 22px; line-height: 28px; letter-spacing: -.02em; margin: 40px 0 12px; }
@@ -417,7 +418,8 @@ details.adv > summary { color: var(--t2); font-size: 13px; padding: 6px 0; }
 .field .control { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; min-height: 40px; }
 .field input[type=text], .field input[type=password], .field select { min-width: 260px; flex: 1; }
 .field .help, .field .src { grid-column: 2; margin: 6px 0 0; }
-.field .reset { font-weight: 400; font-size: 12px; color: var(--t3); }
+.linkbtn { border: 0; padding: 0; background: none; color: var(--t2); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.linkbtn:hover { color: var(--tx); }
 .src-set { color: var(--blue); }
 @media (max-width: 700px) { .field { grid-template-columns: 1fr; } .field .help, .field .src { grid-column: 1; } }
 /* Interrupteur : piste plate, curseur carré ; l'état est écrit à côté */

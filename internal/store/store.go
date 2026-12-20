@@ -239,6 +239,8 @@ var columnMigrations = []columnMigration{
 	addColumn("targets", "kernel_pkgs", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("targets", "reboot_required", `INTEGER NOT NULL DEFAULT 0`),
 	addColumn("nodes", "last_poll", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("targets", "image_digest", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("vulns", "minor", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {
@@ -415,6 +417,7 @@ type Target struct {
 	Kind           string // host, container
 	Name           string
 	Image          string
+	ImageDigest    string // condensat de l'image dans son registre ("" : inconnu)
 	Source         string
 	State          string
 	PublicPorts    []string
@@ -450,17 +453,17 @@ func (s *Store) SyncTargets(ctx context.Context, node string, targets []Target, 
 		for _, t := range targets {
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
-	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
 	state=excluded.state, public_ports=excluded.public_ports, coolify_uuid=excluded.coolify_uuid,
 	coolify_name=excluded.coolify_name, coolify_kind=excluded.coolify_kind, coolify_project=excluded.coolify_project,
 	coolify_fqdn=excluded.coolify_fqdn, coolify_git=excluded.coolify_git, platform=excluded.platform, own=excluded.own,
 	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen, project=excluded.project, deploy=excluded.deploy,
-	kernel_pkgs=excluded.kernel_pkgs, reboot_required=excluded.reboot_required`,
+	kernel_pkgs=excluded.kernel_pkgs, reboot_required=excluded.reboot_required, image_digest=excluded.image_digest`,
 				t.ID, node, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
 				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform, t.Own,
-				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project, deployJSON(t.Deploy), strings.Join(t.KernelPkgs, "\n"), t.RebootRequired)
+				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project, deployJSON(t.Deploy), strings.Join(t.KernelPkgs, "\n"), t.RebootRequired, t.ImageDigest)
 			if err != nil {
 				return err
 			}
@@ -657,16 +660,16 @@ func (s *Store) VulnsModified(ctx context.Context) (map[string]time.Time, error)
 
 // UpsertVuln enregistre ou met à jour une fiche.
 func (s *Store) UpsertVuln(ctx context.Context, v Vuln) error {
-	av, imports := encodeFeatures(relevance.ParseFeatures(v.Raw))
+	av, imports, minor := encodeFeatures(relevance.ParseFeatures(v.Raw))
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
-INSERT INTO vulns(id, summary, details, severity, score, cves, published, modified, refs, raw, av, imports, feat_v)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO vulns(id, summary, details, severity, score, cves, published, modified, refs, raw, av, imports, minor, feat_v)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET summary=excluded.summary, details=excluded.details, severity=excluded.severity,
 	score=excluded.score, cves=excluded.cves, published=excluded.published, modified=excluded.modified,
-	refs=excluded.refs, raw=excluded.raw, av=excluded.av, imports=excluded.imports, feat_v=excluded.feat_v`,
+	refs=excluded.refs, raw=excluded.raw, av=excluded.av, imports=excluded.imports, minor=excluded.minor, feat_v=excluded.feat_v`,
 			v.ID, v.Summary, v.Details, v.Severity, v.Score, strings.Join(v.CVEs, ","), fmtTime(v.Published),
-			fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw, av, imports, relevance.FeaturesVersion)
+			fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw, av, imports, minor, relevance.FeaturesVersion)
 		if err != nil {
 			return err
 		}

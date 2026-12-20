@@ -4,22 +4,26 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 
 	"github.com/LightInn/argonis/internal/relevance"
 )
 
-func encodeFeatures(f relevance.Features) (av, imports string) {
+func encodeFeatures(f relevance.Features) (av, imports, minor string) {
 	if len(f.Imports) > 0 {
 		b, _ := json.Marshal(f.Imports) // []string : aucune erreur possible
 		imports = string(b)
 	}
-	return f.AV, imports
+	return f.AV, imports, strings.Join(f.Minor, ",")
 }
 
-func decodeFeatures(av, imports string) relevance.Features {
+func decodeFeatures(av, imports, minor string) relevance.Features {
 	f := relevance.Features{AV: av}
 	if imports != "" {
 		_ = json.Unmarshal([]byte(imports), &f.Imports)
+	}
+	if minor != "" {
+		f.Minor = strings.Split(minor, ",")
 	}
 	return f
 }
@@ -37,7 +41,7 @@ func backfillVulnFeatures(ctx context.Context, db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	for _, r := range todo {
-		if _, err := tx.ExecContext(ctx, `UPDATE vulns SET av=?, imports=?, feat_v=? WHERE id=?`, r.av, r.imports, relevance.FeaturesVersion, r.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE vulns SET av=?, imports=?, minor=?, feat_v=? WHERE id=?`, r.av, r.imports, r.minor, relevance.FeaturesVersion, r.id); err != nil {
 			return err
 		}
 	}
@@ -45,7 +49,7 @@ func backfillVulnFeatures(ctx context.Context, db *sql.DB) error {
 }
 
 // featureRow : attributs recalculés d'une fiche.
-type featureRow struct{ id, av, imports string }
+type featureRow struct{ id, av, imports, minor string }
 
 // staleFeatures recalcule les attributs des fiches extraites par une version antérieure.
 func staleFeatures(ctx context.Context, db *sql.DB) ([]featureRow, error) {
@@ -60,8 +64,8 @@ func staleFeatures(ctx context.Context, db *sql.DB) ([]featureRow, error) {
 		if err := rows.Scan(&id, &raw); err != nil {
 			return nil, err
 		}
-		av, imp := encodeFeatures(relevance.ParseFeatures(raw))
-		todo = append(todo, featureRow{id, av, imp})
+		av, imp, minor := encodeFeatures(relevance.ParseFeatures(raw))
+		todo = append(todo, featureRow{id, av, imp, minor})
 	}
 	return todo, rows.Err()
 }

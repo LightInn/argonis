@@ -236,3 +236,43 @@ func TestTasksFromPrimary(t *testing.T) {
 		t.Fatalf("404 : %v", err)
 	}
 }
+
+// Avant le premier inventaire (qui peut durer, ou échouer), le secondaire se signale : le
+// principal sait que le service tourne, et dans quelle version.
+func TestHelloBeforeFirstInventory(t *testing.T) {
+	ctx := context.Background()
+	p := startPrimary(t)
+	var hostScans atomic.Int32
+	a := newAgent(t, p, 0, &hostScans, npm)
+	a.Version = "v0.10.0"
+	if polling, next := a.hello(ctx); !polling || !next.IsZero() {
+		t.Fatalf("pilotage %v, prochain inventaire %v : attendu actif, tout de suite", polling, next)
+	}
+	nodes, _ := p.st.Nodes(ctx)
+	if nodes[0].LastPoll.IsZero() || nodes[0].Version != "v0.10.0" || !nodes[0].LastSeen.IsZero() || hostScans.Load() != 0 {
+		t.Errorf("le principal doit voir le secondaire avant tout inventaire : %+v", nodes[0])
+	}
+	if hint := nodes[0].SilenceHint(time.Now()); !strings.Contains(hint, "premier inventaire est en cours") {
+		t.Errorf("explication : %q", hint)
+	}
+}
+
+// Un tour en échec n'enferme pas le secondaire dans sa version : il tente, une fois par
+// démarrage, de suivre celle du principal.
+func TestFollowPrimaryAfterFailedRound(t *testing.T) {
+	ctx := context.Background()
+	p := startPrimary(t)
+	var hostScans atomic.Int32
+	a := newAgent(t, p, 0, &hostScans, npm)
+	a.Version, a.Client.PrimaryVersion = "v0.0.0", "v0.0.1"
+	followed := 0
+	a.Follow = func(context.Context) error { followed++; return nil }
+	if err := p.st.RevokeNode(ctx, "vps2"); err != nil { // le principal refuse les envois
+		t.Fatal(err)
+	}
+	a.round(ctx)
+	a.round(ctx)
+	if followed != 1 {
+		t.Errorf("mise à jour tentée %d fois, attendu une seule", followed)
+	}
+}

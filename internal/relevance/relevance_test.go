@@ -204,3 +204,28 @@ func TestNotBootedKernelIsUnused(t *testing.T) {
 		t.Fatal("le noyau en cours ne doit pas être écarté")
 	}
 }
+
+// Une faille que Debian classe « sans importance » pour son paquet (glibc CVE-2019-1010022,
+// jamais corrigée) n'est pas « à traiter » : elle est rangée avec sa raison, sauf exploitée en vrai.
+func TestDistroUnimportant(t *testing.T) {
+	raw := `{"affected":[
+		{"package":{"name":"glibc","ecosystem":"Debian:12"},"ecosystem_specific":{"urgency":"unimportant"}},
+		{"package":{"name":"glibc","ecosystem":"Debian:13"},"ecosystem_specific":{"urgency":"unimportant"}},
+		{"package":{"name":"glibc","ecosystem":"Debian:14"},"ecosystem_specific":{"urgency":"not yet assigned"}}]}`
+	f := ParseFeatures(raw)
+	if len(f.Minor) != 2 || f.Minor[0] != "Debian:12" || f.Minor[1] != "Debian:13" {
+		t.Fatalf("Minor = %v", f.Minor)
+	}
+	in := Input{Ecosystem: "Debian:13", Package: "glibc", Vuln: f}
+	if r := Assess(in); r.Level != Unlikely || r.Reasons[0].Code != "distro_unimportant" || r.Reasons[0].Basis != Detected {
+		t.Errorf("hôte Debian 13 : %+v", r)
+	}
+	in.Ecosystem = "Debian:14"
+	if r := Assess(in); r.Level != Relevant {
+		t.Errorf("Debian 14 n'a pas tranché : %+v", r)
+	}
+	in.Ecosystem, in.KEV = "Debian:13", true
+	if r := Assess(in); r.Level != Relevant {
+		t.Errorf("exploitée en vrai : %+v", r)
+	}
+}

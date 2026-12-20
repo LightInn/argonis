@@ -291,7 +291,10 @@ func (s *Server) tasks(ctx context.Context, w http.ResponseWriter, node string, 
 		httpError(w, http.StatusBadRequest, "requête illisible")
 		return
 	}
-	t, ok, err := s.Store.TakeNodeTask(ctx, node)
+	if len(req.Version) > 64 {
+		req.Version = req.Version[:64]
+	}
+	t, ok, err := s.Store.TakeNodeTask(ctx, node, req.Version)
 	if err != nil {
 		slog.Error("tâches d'un secondaire", "machine", node, "erreur", err)
 		httpError(w, http.StatusInternalServerError, "erreur interne")

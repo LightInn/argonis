@@ -142,6 +142,8 @@ type FindingTarget struct {
 	Role   string // rôle déclaré ou deviné (voir topology.go)
 	Outage string // coupure tolérée déclarée ("" : non déclarée)
 	Image  string // image de la cible (conteneur)
+	// ImageDigest : condensat de cette image dans son registre ("" : inconnu).
+	ImageDigest string
 
 	rankName, rankID uint64 // rangs alphabétiques de TargetName et TargetID (tri, voir rankParts)
 }

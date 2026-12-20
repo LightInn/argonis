@@ -69,7 +69,9 @@ func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
 			if d.IncusProject != "" && d.IncusProject != "default" {
 				proj = " --project " + d.IncusProject
 			}
-			cmd = "incus exec" + proj + " " + d.Instance + " -- sh -c '" + cmd + "'"
+			// La commande entière passe entre apostrophes : une apostrophe qu'elle contiendrait
+			// n'en sort pas.
+			cmd = "incus exec" + proj + " " + d.Instance + " -- sh -c '" + strings.ReplaceAll(cmd, "'", `'\''`) + "'"
 		}
 		return "Instance Incus : la mettre à jour depuis l'hôte, sans s'y connecter.", cmd
 	}

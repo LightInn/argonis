@@ -25,7 +25,9 @@ func Detect(pkgs []report.Package, procs []Process, procOK bool) []report.Servic
 		j := owner(pr, out)
 		if j < 0 {
 			i := processOnly(pr.Name)
-			if i < 0 {
+			if i < 0 || !pr.Host {
+				// Sans preuve que le processus est celui de l'hôte (espace de montage illisible),
+				// un serveur sans paquet peut être celui d'un conteneur : pas de service fantôme.
 				continue
 			}
 			out = append(out, found{i, report.Service{Name: Catalog[i].ID}})
@@ -84,10 +86,26 @@ func fromPackages(pkgs []report.Package) []found {
 			seen[k] = len(out)
 			out = append(out, found{i, report.Service{
 				Name: prod.ID, Version: v, Package: bin, Source: p.Name, Ecosystem: p.Ecosystem,
-				Vendor: prod.IsVendor(bin, p.Version),
+				Vendor: prod.IsVendor(bin, p.Version), Binaries: binariesOf(pkgs, p),
 			}})
 		}
 	}
+	return out
+}
+
+// binariesOf : les paquets binaires installés de la même source, dans la même version que le
+// serveur (libpq5 vient de postgresql-15, libmariadb3 de mariadb, openssh-client d'openssh).
+func binariesOf(pkgs []report.Package, server report.Package) []string {
+	var out []string
+	for _, p := range pkgs {
+		if p.Name != server.Name || p.Version != server.Version || p.Ecosystem != server.Ecosystem {
+			continue
+		}
+		if b := binaryName(p); ValidName(b) && !slices.Contains(out, b) {
+			out = append(out, b)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 

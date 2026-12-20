@@ -36,9 +36,9 @@ func TestRefreshEOL(t *testing.T) {
 	}
 	must(st.SyncTargets(ctx, "db1", []store.Target{{ID: "db1/host", Kind: store.KindHost, Name: "db1", Source: "host:db1"}}, ""))
 	must(st.ReplaceServices(ctx, "db1/host", []report.Service{
-		{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Vendor: true},
-		{Name: "nginx", Version: "1.22.1", Package: "nginx"},
-		{Name: "openssh", Version: "9.2", Package: "openssh-server"}, // pas de données de fin de support
+		{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12", Vendor: true},
+		{Name: "nginx", Version: "1.22.1", Package: "nginx", Source: "nginx", Ecosystem: "Debian:12"},
+		{Name: "openssh", Version: "9.2", Package: "openssh-server", Source: "openssh", Ecosystem: "Debian:12"}, // pas de données de fin de support
 	}))
 	eol := &fakeEOL{}
 	c := &Collector{Store: st, EOL: eol}
@@ -53,10 +53,17 @@ func TestRefreshEOL(t *testing.T) {
 	if hs[0].Name != "postgresql" || hs[0].Latest != "15.9" || !hs[0].Behind() {
 		t.Errorf("PostgreSQL : %+v", hs[0])
 	}
+	// Après un échec, une heure d'attente : pas de nouvel essai au tour suivant.
 	eol.asked = nil
-	c.refreshEOL(ctx) // la source a échoué pour nginx : on redemande
+	c.refreshEOL(ctx)
+	if len(eol.asked) != 0 {
+		t.Errorf("redemandé avant l'heure : %v", eol.asked)
+	}
+	// L'heure passée, l'échec est redemandé.
+	c.eolRetry = time.Time{}
+	c.refreshEOL(ctx)
 	if len(eol.asked) == 0 {
-		t.Error("un échec doit être redemandé")
+		t.Error("un échec doit être redemandé après l'attente")
 	}
 	c.EOL = nil
 	if w := c.refreshEOL(ctx); w != nil {
@@ -66,4 +73,59 @@ func TestRefreshEOL(t *testing.T) {
 	if hs[0].Latest != "" || hs[0].Known {
 		t.Errorf("source coupée : %+v", hs[0])
 	}
+}
+
+// Un produit nouvellement vu est lu tout de suite, sans attendre l'expiration du cache ; une
+// source muette est abandonnée au bout d'EOLBudget, pour tous les produits ensemble.
+func TestRefreshEOLNewProduct(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	pg := report.Service{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12"}
+	must(st.SyncTargets(ctx, "db1", []store.Target{{ID: "db1/host", Kind: store.KindHost, Name: "db1", Source: "host:db1"}}, ""))
+	must(st.ReplaceServices(ctx, "db1/host", []report.Service{pg}))
+	eol := &fakeEOL{}
+	c := &Collector{Store: st, EOL: eol}
+	c.refreshEOL(ctx)
+	must(st.ReplaceServices(ctx, "db1/host", []report.Service{
+		pg,
+		{Name: "mongodb", Version: "7.0.5", Package: "mongodb-org-server", Source: "mongodb-org-server", Ecosystem: "Debian:12"},
+	}))
+	eol.asked = nil
+	c.refreshEOL(ctx)
+	if !slices.Contains(eol.asked, "mongodb") {
+		t.Errorf("MongoDB nouvellement vu non lu : %v", eol.asked)
+	}
+	eol.asked = nil
+	c.refreshEOL(ctx)
+	if len(eol.asked) != 0 {
+		t.Errorf("relu sans raison : %v", eol.asked)
+	}
+
+	old := EOLBudget
+	EOLBudget = 50 * time.Millisecond
+	defer func() { EOLBudget = old }()
+	c.EOL = slowEOL{}
+	must(st.ReplaceServices(ctx, "db1/host", []report.Service{
+		pg,
+		{Name: "redis", Version: "7.0.15", Package: "redis-server", Source: "redis", Ecosystem: "Debian:12"},
+		{Name: "nginx", Version: "1.22.1", Package: "nginx", Source: "nginx", Ecosystem: "Debian:12"},
+	}))
+	start := time.Now()
+	if w := c.refreshEOL(ctx); len(w) != 1 || time.Since(start) > time.Second || c.eolRetry.IsZero() {
+		t.Errorf("source muette : %v en %s", w, time.Since(start))
+	}
+}
+
+// slowEOL : une source qui ne répond jamais (pare-feu qui ignore les paquets).
+type slowEOL struct{}
+
+func (slowEOL) Cycles(ctx context.Context, _ string) ([]intel.EOLCycle, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }

@@ -22,8 +22,14 @@ func seedServices(t *testing.T) *Store {
 	}, ""))
 	must(t, st.SyncTargets(ctx, "db1", []Target{{ID: "db1/host", Kind: KindHost, Name: "db1", Source: "host:db1"}}, ""))
 	must(t, st.ReplaceServices(ctx, "db1/host", []report.Service{
-		{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12", State: "running", Listen: []string{"0.0.0.0:5432", "[::]:5432"}, Vendor: true},
-		{Name: "mongodb", Version: "5.0.20", Package: "mongodb-org-server", Source: "mongodb-org-server", Ecosystem: "Debian:12", State: "running", Listen: []string{"127.0.0.1:27017"}, Vendor: true},
+		{
+			Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12", State: "running", Listen: []string{"0.0.0.0:5432", "[::]:5432"}, Vendor: true,
+			Binaries: []string{"libpq5", "postgresql-15", "postgresql-client-15"},
+		},
+		{
+			Name: "mongodb", Version: "5.0.20", Package: "mongodb-org-server", Source: "mongodb-org-server", Ecosystem: "Debian:12", State: "running", Listen: []string{"127.0.0.1:27017"}, Vendor: true,
+			Binaries: []string{"mongodb-org-server"},
+		},
 		{Name: "inconnu", Version: "1"},
 	}))
 	for _, v := range []Vuln{{ID: "DEBIAN-PG", Severity: "HIGH", Score: 7.5}, {ID: "DEBIAN-SSL", Severity: "HIGH", Score: 7.5}} {
@@ -91,7 +97,7 @@ func TestServiceActions(t *testing.T) {
 		t.Fatalf("geste PostgreSQL manquant : %v", keys(by))
 	}
 	if pg.Kind != ActService || pg.Fixes != 1 || pg.Service == nil || !pg.Service.Public || pg.Service.Migrate || pg.Project != "db1" ||
-		pg.Command != "sudo apt-get update && sudo apt-get install --only-upgrade -y postgresql-15" {
+		pg.Command != "sudo apt-get update && sudo apt-get install --only-upgrade -y libpq5 postgresql-15 postgresql-client-15" {
 		t.Errorf("geste PostgreSQL : %+v / %+v", pg, pg.Service)
 	}
 	if !strings.Contains(strings.Join(pg.Steps, " "), "port 5432") {
@@ -139,8 +145,8 @@ func TestServiceDistroPackage(t *testing.T) {
 	}, ""))
 	must(t, st.SyncTargets(ctx, "web", []Target{{ID: "web/host", Kind: KindHost, Name: "web", Source: "host:web"}}, ""))
 	must(t, st.ReplaceServices(ctx, "web/host", []report.Service{
-		{Name: "nginx", Version: "1.22.1", Package: "nginx", Source: "nginx", Ecosystem: "Debian:12", State: "running", Listen: []string{"0.0.0.0:443"}},
-		{Name: "postgresql", Version: "13.16", Package: "postgresql-13", Source: "postgresql-13", Ecosystem: "Debian:12", State: "stopped"},
+		{Name: "nginx", Version: "1.22.1", Package: "nginx", Source: "nginx", Ecosystem: "Debian:12", State: "running", Listen: []string{"0.0.0.0:443"}, Binaries: []string{"nginx", "nginx-common"}},
+		{Name: "postgresql", Version: "13.16", Package: "postgresql-13", Source: "postgresql-13", Ecosystem: "Debian:12", State: "stopped", Binaries: []string{"postgresql-13"}},
 	}))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-NGINX", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "nginx", "1.22.1-9"}, []PkgVuln{{VulnID: "DEBIAN-NGINX", Fixed: "1.22.1-9+deb12u1"}}))
@@ -154,7 +160,7 @@ func TestServiceDistroPackage(t *testing.T) {
 		t.Fatalf("gestes : %+v", plan.Actions)
 	}
 	a := plan.Actions[0]
-	if a.Title != "Mettre à jour nginx 1.22.1 sur web" || a.Command != "sudo apt-get update && sudo apt-get install --only-upgrade -y nginx" || a.Service.Migrate {
+	if a.Title != "Mettre à jour nginx 1.22.1 sur web" || a.Command != "sudo apt-get update && sudo apt-get install --only-upgrade -y nginx nginx-common" || a.Service.Migrate {
 		t.Errorf("geste nginx : %+v", a)
 	}
 	if !strings.Contains(strings.Join(a.Steps, " "), "la distribution peut encore la corriger") {

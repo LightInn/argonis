@@ -78,6 +78,7 @@ type Collector struct {
 	IntrusionRate     struct{ FilesPerSec, BytesPerSec int } // débit maximal (tout à 0 : 50 fichiers/s, 5 Mio/s ; négatif : sans limite)
 	IntrusionPause    time.Duration                          // pause entre deux machines (0 : 2 s ; négatif : aucune)
 	intrusionBusy     atomic.Bool                            // un passage est en cours
+	eolRetry          time.Time                              // fins de support : pas de nouvel essai avant (après un échec)
 
 	// Mise à jour (facultatif) : vérification de la dernière version, et lancement
 	// de `argonis update` hors du service quand le dashboard le demande.
@@ -305,7 +306,6 @@ func (c *Collector) afterMatch(ctx context.Context) (context.Context, []string) 
 	progress(ctx, PhaseIntel, "", 0, 0)
 	warnings := c.refreshIntel(ctx, c.KEV, c.EPSS)
 	warnings = append(warnings, c.refreshNVD(ctx)...)
-	warnings = append(warnings, c.refreshEOL(ctx)...)
 	warnings = append(warnings, c.refreshFeeds(ctx)...)
 	pctx := c.Store.PinSnapshot(ctx)
 	if c.Notifier != nil {
@@ -319,6 +319,9 @@ func (c *Collector) afterMatch(ctx context.Context) (context.Context, []string) 
 	if err := notify.WatchPatches(pctx, c.Store, c.Notifier, c.PatchAlerts, time.Now()); err != nil {
 		warnings = append(warnings, "correctifs : "+err.Error())
 	}
+	// Fins de support : seulement le plan d'action en dépend, jamais les alertes. Lues après
+	// elles, une source lente ne retarde aucune alerte.
+	warnings = append(warnings, c.refreshEOL(ctx)...)
 	return pctx, warnings
 }
 

@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS services (
 	listen TEXT NOT NULL DEFAULT '',
 	public INTEGER NOT NULL DEFAULT 0,
 	vendor INTEGER NOT NULL DEFAULT 0,
+	binaries TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (target_id, name, package, version)
 );
 CREATE TABLE IF NOT EXISTS eol_cycles (
@@ -55,6 +56,7 @@ type HostService struct {
 	Listen    []string // adresses TCP en écoute
 	Public    bool     // écoute sur toutes les interfaces ou une adresse publique
 	Vendor    bool     // paquet du dépôt de l'éditeur, hors distribution
+	Binaries  []string // paquets binaires installés de la source : ceux que le geste met à jour
 
 	// Fin de support (vide sans données : source coupée, produit inconnu d'endoflife.date).
 	Branch string    // branche de la version (« 15 », « 7.0 »)
@@ -62,6 +64,32 @@ type HostService struct {
 	EOL    time.Time // fin de support de la branche (zéro : pas de date)
 	Ended  bool      // la branche n'est plus maintenue
 	Known  bool      // la branche est connue d'endoflife.date
+}
+
+// Listening : le service tourne et écoute sur au moins une adresse TCP (publique ou non). Pour
+// la pertinence : le code d'un service qui écoute est atteignable par le réseau, au moins local.
+func (h HostService) Listening() bool {
+	return h.State == services.StateRunning && len(h.Listen) > 0
+}
+
+// ListeningPackages : pour chaque cible, les paquets (noms OSV, sources) des services qui
+// écoutent (Listening). Prévu pour relevance.Input.Listening : dans snapInputs,
+// in.listening = ListeningPackages(in.services), puis dans assembly.target,
+// Listening: in.listening[t.ID][k.Name] (à ajouter aussi à assessKey).
+func ListeningPackages(svcs map[string][]HostService) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for id, hs := range svcs {
+		for _, h := range hs {
+			if !h.Listening() || h.Source == "" {
+				continue
+			}
+			if out[id] == nil {
+				out[id] = map[string]bool{}
+			}
+			out[id][h.Source] = true
+		}
+	}
+	return out
 }
 
 // Behind : une version plus récente de la même branche est publiée.
@@ -93,12 +121,13 @@ func (s *Store) ReplaceServices(ctx context.Context, targetID string, svcs []rep
 			return err
 		}
 		for _, v := range svcs {
-			if _, ok := services.Lookup(v.Name); !ok {
-				continue // produit inconnu de cette version (secondaire plus récent)
+			if !services.Valid(v) {
+				continue // produit inconnu de cette version (secondaire plus récent), ou noms invalides
 			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO services(target_id, name, package, version, source, ecosystem, state, listen, public, vendor)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-				targetID, v.Name, v.Package, v.Version, v.Source, v.Ecosystem, v.State, strings.Join(v.Listen, ","), services.Public(v.Listen), v.Vendor)
+			_, err := tx.ExecContext(ctx, `INSERT INTO services(target_id, name, package, version, source, ecosystem, state, listen, public, vendor, binaries)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+				targetID, v.Name, v.Package, v.Version, v.Source, v.Ecosystem, v.State, strings.Join(v.Listen, ","), services.Public(v.Listen), v.Vendor,
+				strings.Join(v.Binaries, " "))
 			if err != nil {
 				return err
 			}
@@ -158,20 +187,32 @@ func (s *Store) ClearEOL(ctx context.Context) error {
 	})
 }
 
-// ServiceProducts : les produits endoflife.date des services présents sur les machines.
-func (s *Store) ServiceProducts(ctx context.Context) ([]string, error) {
-	var out []string
-	err := s.each(ctx, `SELECT DISTINCT s.name FROM services s JOIN targets t ON t.id = s.target_id WHERE t.present = 1 ORDER BY 1`, func(r *sql.Rows) error {
+// ServiceProducts : les produits endoflife.date des services présents sur les machines, et
+// missing : l'un d'eux n'a encore aucune branche en base (produit nouvellement vu).
+func (s *Store) ServiceProducts(ctx context.Context) (products []string, missing bool, err error) {
+	have := map[string]bool{}
+	if err := s.each(ctx, `SELECT DISTINCT product FROM eol_cycles`, func(r *sql.Rows) error {
+		var p string
+		if err := r.Scan(&p); err != nil {
+			return err
+		}
+		have[p] = true
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+	err = s.each(ctx, `SELECT DISTINCT s.name FROM services s JOIN targets t ON t.id = s.target_id WHERE t.present = 1 ORDER BY 1`, func(r *sql.Rows) error {
 		var n string
 		if err := r.Scan(&n); err != nil {
 			return err
 		}
-		if p, ok := services.Lookup(n); ok && p.EOL != "" && !slices.Contains(out, p.EOL) {
-			out = append(out, p.EOL)
+		if p, ok := services.Lookup(n); ok && p.EOL != "" && !slices.Contains(products, p.EOL) {
+			products = append(products, p.EOL)
+			missing = missing || !have[p.EOL]
 		}
 		return nil
 	})
-	return out, err
+	return products, missing, err
 }
 
 // loadServices : les services des cibles présentes, avec la fin de support de leur branche.
@@ -194,14 +235,14 @@ func (s *Store) loadServices(ctx context.Context, now time.Time) (map[string][]H
 		return nil, err
 	}
 	out := map[string][]HostService{}
-	err := s.each(ctx, `SELECT s.target_id, s.name, s.package, s.version, s.source, s.ecosystem, s.state, s.listen, s.public, s.vendor
+	err := s.each(ctx, `SELECT s.target_id, s.name, s.package, s.version, s.source, s.ecosystem, s.state, s.listen, s.public, s.vendor, s.binaries
 FROM services s JOIN targets t ON t.id = s.target_id WHERE t.present = 1 ORDER BY s.target_id`, func(r *sql.Rows) error {
 		var h HostService
-		var listen string
-		if err := r.Scan(&h.TargetID, &h.Name, &h.Package, &h.Version, &h.Source, &h.Ecosystem, &h.State, &listen, &h.Public, &h.Vendor); err != nil {
+		var listen, bins string
+		if err := r.Scan(&h.TargetID, &h.Name, &h.Package, &h.Version, &h.Source, &h.Ecosystem, &h.State, &listen, &h.Public, &h.Vendor, &bins); err != nil {
 			return err
 		}
-		h.Listen = splitNonEmpty(listen, ",")
+		h.Listen, h.Binaries = splitNonEmpty(listen, ","), strings.Fields(bins)
 		p, _ := services.Lookup(h.Name)
 		h.Label, h.Category = p.Label, p.Category
 		h.Branch = p.Branch(h.Version)
@@ -260,14 +301,19 @@ func exposedPkgs(svcs map[string][]HostService) map[string]map[string]bool {
 	return out
 }
 
-// serviceOf : le service de la machine dont ce constat touche le paquet (nil : aucun).
+// serviceOf : le service de la machine dont ce constat touche le paquet (nil : aucun). Le
+// constat porte sur le paquet source (postgresql-15) ; le geste met à jour tous ses binaires
+// installés (postgresql-15, postgresql-client-15, libpq5), donc corrige bien la faille.
+// FindingPackage.Binaries n'est pas nécessaire ici : HostService.Binaries suffit.
 func serviceOf(svcs map[string][]HostService, f *Finding) *HostService {
 	if f.Kind != KindHost {
 		return nil
 	}
 	hs := svcs[f.TargetID]
 	for i := range hs {
-		if hs[i].Source != "" && hs[i].Source == f.Package && hs[i].Ecosystem == f.Ecosystem &&
+		// Sans la liste des binaires de la source (secondaire plus ancien), la commande du geste
+		// ne corrigerait pas forcément la faille : elle reste au geste de l'hôte.
+		if hs[i].Source != "" && hs[i].Source == f.Package && hs[i].Ecosystem == f.Ecosystem && len(hs[i].Binaries) > 0 &&
 			(hs[i].Version == "" || hs[i].Version == services.Upstream(f.Version)) {
 			return &hs[i]
 		}

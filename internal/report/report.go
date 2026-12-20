@@ -122,6 +122,10 @@ type Service struct {
 	State     string   `json:"state,omitempty"`     // running ou stopped ; vide : inconnu (processus illisibles)
 	Listen    []string `json:"listen,omitempty"`    // adresses TCP en écoute (« 0.0.0.0:5432 », « [::1]:6379 »)
 	Vendor    bool     `json:"vendor,omitempty"`    // paquet du dépôt de l'éditeur, hors distribution
+	// Binaries : tous les paquets binaires installés de la même source et version (postgresql-15,
+	// postgresql-client-15, libpq5) : les failles de la source ne sont corrigées qu'en les mettant
+	// tous à jour. Vide (secondaire plus ancien) : les failles restent au geste de l'hôte.
+	Binaries []string `json:"binaries,omitempty"`
 }
 
 // Limites d'un envoi, pour qu'un secondaire défaillant ou compromis ne puisse pas
@@ -136,4 +140,5 @@ const (
 	MaxKernelPkgs     = 16
 	MaxServices       = 64
 	MaxServiceListen  = 32
+	MaxServiceBins    = 64
 )

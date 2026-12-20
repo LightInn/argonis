@@ -163,7 +163,7 @@ func serviceSteps(a *Action, x *actAcc, override string) ([]string, string) {
 	if prod.NoCommand || (h.Vendor && !prod.BranchInPackage) {
 		return append(steps, "Suivre la procédure de mise à jour de l'éditeur (tous les composants à la même version)."), ""
 	}
-	cmd := packageUpgrade(h.Ecosystem, h.Package)
+	cmd := packageUpgrade(h.Ecosystem, h.Binaries)
 	if cmd == "" {
 		return steps, ""
 	}
@@ -171,20 +171,38 @@ func serviceSteps(a *Action, x *actAcc, override string) ([]string, string) {
 	return append(steps, step), cmd
 }
 
-// packageUpgrade : la mise à jour d'un seul paquet, sans rien installer d'autre.
-func packageUpgrade(eco, pkg string) string {
+// packageUpgrade : la mise à jour des paquets binaires d'une source, sans rien installer d'autre.
+// Les noms ont été vérifiés à l'ingestion ; ils sont protégés ici en plus.
+func packageUpgrade(eco string, pkgs []string) string {
+	if len(pkgs) == 0 {
+		return ""
+	}
+	quoted := make([]string, len(pkgs))
+	for i, p := range pkgs {
+		quoted[i] = shellWord(p)
+	}
+	list := strings.Join(quoted, " ")
 	base, _, _ := strings.Cut(eco, ":")
 	switch base {
 	case "Debian", "Ubuntu":
-		return "apt-get update && apt-get install --only-upgrade -y " + pkg
+		return "apt-get update && apt-get install --only-upgrade -y " + list
 	case "Red Hat", "Rocky Linux", "AlmaLinux", "Fedora":
-		return "dnf upgrade -y " + pkg
+		return "dnf upgrade -y " + list
 	case "SUSE", "openSUSE":
-		return "zypper update -y " + pkg
+		return "zypper update -y " + list
 	case "Alpine":
-		return "apk upgrade " + pkg
+		return "apk upgrade " + list
 	}
 	return ""
+}
+
+// shellWord : un mot sûr pour le shell, tel quel s'il n'a que des caractères de nom de paquet,
+// sinon entre apostrophes.
+func shellWord(s string) string {
+	if services.ValidName(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // migrateStep : comment passer à une branche maintenue.

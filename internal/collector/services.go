@@ -3,6 +3,7 @@ package collector
 import (
 	"cmp"
 	"context"
+	"errors"
 	"time"
 
 	"github.com/LightInn/argonis/internal/intel"
@@ -18,9 +19,17 @@ type EOLAPI interface {
 // semaine ; une lecture par jour suffit.
 const EOLMaxAge = 24 * time.Hour
 
-// refreshEOL met à jour les fins de support des services présents sur les machines. Source
-// coupée : les données déjà en base sont oubliées, et aucun geste de fin de support n'apparaît.
-// Un échec n'interrompt jamais l'analyse : les gestes de fin de support attendent simplement.
+// EOLBudget borne la lecture de tous les produits d'un tour : derrière un pare-feu qui ignore
+// les paquets sortants, un tour n'attend jamais plus (variable : les tests la raccourcissent).
+var EOLBudget = 30 * time.Second
+
+// EOLRetry : après un échec, la source n'est plus essayée pendant ce délai.
+const EOLRetry = time.Hour
+
+// refreshEOL met à jour les fins de support des services présents sur les machines : une fois
+// par jour, ou tout de suite pour un produit nouvellement vu. Source coupée : les données déjà
+// en base sont oubliées, et aucun geste de fin de support n'apparaît. Un échec n'interrompt
+// jamais l'analyse : les gestes de fin de support attendent simplement.
 func (c *Collector) refreshEOL(ctx context.Context) []string {
 	known, err := c.Store.Feeds(ctx)
 	if err != nil {
@@ -33,12 +42,15 @@ func (c *Collector) refreshEOL(ctx context.Context) []string {
 		}
 		return warnIf(c.Store.ClearEOL(ctx))
 	}
-	if time.Since(feed.FetchedAt) < EOLMaxAge && feed.Error == "" {
+	if time.Now().Before(c.eolRetry) {
 		return nil
 	}
-	products, err := c.Store.ServiceProducts(ctx)
+	products, missing, err := c.Store.ServiceProducts(ctx)
 	if err != nil || len(products) == 0 {
 		return warnIf(err)
+	}
+	if !missing && time.Since(feed.FetchedAt) < EOLMaxAge && feed.Error == "" {
+		return nil
 	}
 	got, ferr := c.fetchEOL(ctx, products)
 	if len(got) > 0 {
@@ -47,18 +59,24 @@ func (c *Collector) refreshEOL(ctx context.Context) []string {
 		}
 	}
 	if ferr != nil {
+		c.eolRetry = time.Now().Add(EOLRetry)
 		_ = c.Store.FeedError(ctx, store.FeedEOL, ferr.Error())
 	}
 	return warnIf(ferr)
 }
 
-// fetchEOL lit les branches de chaque produit ; un produit en échec n'empêche pas les autres
-// (la première erreur est rendue).
+// fetchEOL lit les branches de chaque produit, toutes dans le même délai ; un produit en échec
+// n'empêche pas les autres (la première erreur est rendue).
 func (c *Collector) fetchEOL(ctx context.Context, products []string) (map[string][]store.EOLCycle, error) {
+	ctx, cancel := context.WithTimeout(ctx, EOLBudget)
+	defer cancel()
 	got := map[string][]store.EOLCycle{}
 	var firstErr error
 	for _, p := range products {
 		cs, err := c.EOL.Cycles(ctx, p)
+		if err == nil && len(cs) == 0 {
+			err = errors.New("endoflife.date " + p + " : aucune branche") // sinon redemandé à chaque tour
+		}
 		if err != nil {
 			firstErr = cmp.Or(firstErr, err)
 			continue

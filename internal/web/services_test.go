@@ -24,7 +24,7 @@ func TestHostServicesBlock(t *testing.T) {
 	must(st.SyncTargets(ctx, "db1", []store.Target{{ID: "db1/host", Kind: store.KindHost, Name: "db1", Source: "host:db1"}}, ""))
 	must(st.ReplaceServices(ctx, "db1/host", []report.Service{
 		{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12", State: "running", Listen: []string{"0.0.0.0:5432"}},
-		{Name: "mongodb", Version: "5.0.20", Package: "mongodb-org-server", Ecosystem: "Debian:12", State: "stopped", Vendor: true},
+		{Name: "mongodb", Version: "5.0.20", Package: "mongodb-org-server", Source: "mongodb-org-server", Ecosystem: "Debian:12", State: "stopped", Vendor: true},
 	}))
 	must(st.ReplaceEOL(ctx, map[string][]store.EOLCycle{"mongodb": {{Cycle: "5.0", Ended: true, Latest: "5.0.29"}}}))
 	srv, err := New(st, "", "test")

@@ -12,6 +12,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/coolify"
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/services"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -331,23 +332,26 @@ func clipDeploy(d *report.Deploy) *report.Deploy {
 	return &c
 }
 
-// clipServices borne les services envoyés par un secondaire.
+// clipServices borne les services envoyés par un secondaire et rejette ceux qui ne passent pas
+// la vérification du catalogue (leurs noms de paquets finissent dans les commandes proposées).
 func clipServices(r *report.Report) {
 	if len(r.Services) > report.MaxServices {
 		r.Services = r.Services[:report.MaxServices]
 	}
-	for i := range r.Services {
-		v := &r.Services[i]
-		v.Name, v.Version, v.Package, v.Source = clip(v.Name), clip(v.Version), clip(v.Package), clip(v.Source)
-		v.Ecosystem = clip(v.Ecosystem)
-		if v.State != "running" && v.State != "stopped" {
-			v.State = ""
-		}
+	kept := r.Services[:0]
+	for _, v := range r.Services {
 		if len(v.Listen) > report.MaxServiceListen {
 			v.Listen = v.Listen[:report.MaxServiceListen]
 		}
-		for j := range v.Listen {
-			v.Listen[j] = clip(v.Listen[j])
+		if len(v.Binaries) > report.MaxServiceBins {
+			v.Binaries = v.Binaries[:report.MaxServiceBins]
+		}
+		if v.State != services.StateRunning && v.State != services.StateStopped {
+			v.State = ""
+		}
+		if services.Valid(v) {
+			kept = append(kept, v)
 		}
 	}
+	r.Services = kept
 }

@@ -18,6 +18,10 @@ type Process struct {
 	Name   string   // comm (« postgres »)
 	Exe    string   // chemin de l'exécutable ("" : illisible)
 	Listen []string // « 0.0.0.0:5432 », « [::1]:6379 »
+	// Host : le processus est dans l'espace de montage de l'hôte, vérifié. Faux quand cet
+	// espace est illisible (collecteur en conteneur sans CAP_SYS_PTRACE) : il peut alors
+	// appartenir à un conteneur.
+	Host bool
 }
 
 // ReadProc lit, sous procDir (« /proc »), les processus du catalogue et leurs sockets TCP en
@@ -74,10 +78,11 @@ func readProcess(dir, hostNS string, wanted map[string]bool, listen map[string]s
 	if !wanted[name] {
 		return Process{}, false
 	}
-	if ns := readLink(filepath.Join(dir, "ns", "mnt")); hostNS != "" && ns != "" && ns != hostNS {
+	ns := readLink(filepath.Join(dir, "ns", "mnt"))
+	if hostNS != "" && ns != "" && ns != hostNS {
 		return Process{}, false // conteneur
 	}
-	p := Process{PID: pid, Name: name, Exe: readLink(filepath.Join(dir, "exe"))}
+	p := Process{PID: pid, Name: name, Exe: readLink(filepath.Join(dir, "exe")), Host: hostNS != "" && ns == hostNS}
 	p.Listen = socketsOf(filepath.Join(dir, "fd"), listen)
 	return p, true
 }

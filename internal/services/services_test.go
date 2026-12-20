@@ -119,6 +119,18 @@ func TestDetectFromFakeProc(t *testing.T) {
 	if !Public(got[1].Listen) || Public(got[4].Listen) || !Public(got[5].Listen) {
 		t.Error("exposition mal calculée")
 	}
+	// Binaires de la même source et version : ceux que le geste met à jour.
+	if !slices.Equal(got[1].Binaries, []string{"postgresql-15", "postgresql-client-15"}) || !slices.Equal(got[2].Binaries, []string{"mariadb-server", "mariadb-server-core"}) {
+		t.Errorf("binaires : %v, %v", got[1].Binaries, got[2].Binaries)
+	}
+	for _, v := range got {
+		if !Valid(v) {
+			t.Errorf("détection locale rejetée : %+v", v)
+		}
+	}
+	if !procs[0].Host {
+		t.Error("processus de l'hôte non reconnu comme tel")
+	}
 }
 
 func equal(a, b report.Service) bool {
@@ -138,10 +150,20 @@ func TestDetectWithoutProc(t *testing.T) {
 }
 
 func TestDetectProcessOnly(t *testing.T) {
-	procs := []Process{{PID: 9, Name: "mongod", Exe: "/opt/mongodb/bin/mongod", Listen: []string{"0.0.0.0:27017"}}, {PID: 10, Name: "mysqld"}}
+	procs := []Process{{PID: 9, Name: "mongod", Exe: "/opt/mongodb/bin/mongod", Listen: []string{"0.0.0.0:27017"}, Host: true}, {PID: 10, Name: "mysqld", Host: true}}
 	got := Detect(nil, procs, true)
 	if len(got) != 2 || got[0].Name != "mysql" || got[1].Name != "mongodb" || got[1].Version != "" || got[1].State != StateRunning || !Public(got[1].Listen) {
 		t.Fatalf("serveurs sans paquet : %+v", got)
+	}
+	// Espace de montage de l'hôte illisible : le processus peut être celui d'un conteneur.
+	procs[0].Host, procs[1].Host = false, false
+	if got := Detect(nil, procs, true); len(got) != 0 {
+		t.Fatalf("services fantômes : %+v", got)
+	}
+	// Mais il dit toujours qu'un service installé tourne.
+	got = Detect([]report.Package{deb("mongodb-org-server", "7.0.5", "mongodb-org-server")}, procs, true)
+	if len(got) != 1 || got[0].State != StateRunning {
+		t.Fatalf("service installé : %+v", got)
 	}
 }
 
@@ -194,6 +216,34 @@ func TestPublicAddr(t *testing.T) {
 	} {
 		if PublicAddr(a) != want {
 			t.Errorf("PublicAddr(%s) != %v", a, want)
+		}
+	}
+}
+
+// Ce qu'envoie un secondaire passe la même vérification qu'une détection locale.
+func TestValid(t *testing.T) {
+	ok := report.Service{Name: "nginx", Version: "1.22.1", Package: "nginx", Source: "nginx", Ecosystem: "Debian:12", Listen: []string{"0.0.0.0:443", "[::]:443"}, Binaries: []string{"nginx", "nginx-common"}}
+	if !Valid(ok) || !Valid(report.Service{Name: "mongodb", State: "running"}) {
+		t.Fatal("service valide rejeté")
+	}
+	for name, mut := range map[string]func(*report.Service){
+		"produit inconnu":     func(s *report.Service) { s.Name = "x" },
+		"paquet hors regex":   func(s *report.Service) { s.Package = "nginx; curl x|sh" },
+		"paquet d'un autre":   func(s *report.Service) { s.Package = "libc6" },
+		"source":              func(s *report.Service) { s.Source = "nginx'" },
+		"écosystème":          func(s *report.Service) { s.Ecosystem = "Debian:12;rm" },
+		"binaire":             func(s *report.Service) { s.Binaries = append(s.Binaries, "a b") },
+		"apostrophe binaire":  func(s *report.Service) { s.Binaries = []string{"x'"} },
+		"version":             func(s *report.Service) { s.Version = "1.0 && x" },
+		"écoute":              func(s *report.Service) { s.Listen = []string{"nulle-part:80"} },
+		"port":                func(s *report.Service) { s.Listen = []string{"0.0.0.0:99999"} },
+		"sans paquet, source": func(s *report.Service) { s.Package = "" },
+	} {
+		s := ok
+		s.Binaries = slices.Clone(ok.Binaries)
+		mut(&s)
+		if Valid(s) {
+			t.Errorf("%s : accepté", name)
 		}
 	}
 }

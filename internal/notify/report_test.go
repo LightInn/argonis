@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,53 +18,120 @@ import (
 
 var reportWeek = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 
-// Le format du rapport est verrouillé ici, comme celui des alertes par TestAlertFormat.
+// Le format du rapport est verrouillé ici, comme celui des alertes par TestAlertFormat. Trois
+// semaines types, telles que le propriétaire les lit le lundi matin sur son téléphone.
 func TestReportFormat(t *testing.T) {
+	from := reportWeek.AddDate(0, 0, -6)
+	for name, c := range map[string]struct {
+		r    Report
+		want []string
+	}{
+		"calme": {
+			Report{From: from, To: reportWeek, Fixed: 3, Waiting: 2, Maintenance: 1, Checked: true, Link: "https://a.fr"},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc.",
+				"Rien à faire : toutes les machines répondent et sont vérifiées.",
+				"Entretien : 1 geste, sans faille qui vous concerne.",
+				"Corrigé : 3 failles cette semaine.",
+				"Éditeur : 2 failles sans correctif publié.",
+				"https://a.fr/correctifs",
+			},
+		},
+		"chargée": {
+			Report{
+				From: from, To: reportWeek, Fixed: 12, New: 4, Others: 3, Maintenance: 2, Waiting: 40, WaitingKEV: 1, Checked: true, Link: "https://a.fr/",
+				Urgent:  []string{"Mettre à jour l'image nginx (blog)", "Mettre à jour les paquets système de db1", "Reconstruire l'image api sur une base à jour (shop)", "Mettre à jour axios 0.21.1 → 1.7.4 (front)"},
+				Signals: 2, Added: []string{"vps3"},
+			},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc.",
+				"À faire : 4 gestes urgents, 3 autres (et 2 d'entretien).",
+				"• Mettre à jour l'image nginx (blog)",
+				"• Mettre à jour les paquets système de db1",
+				"• Reconstruire l'image api sur une base à jour (shop)",
+				"Corrigé : 12 failles cette semaine (4 nouvelles).",
+				"Machines : 2 signaux d'intrusion à examiner · vps3 ajoutée.",
+				"Éditeur : 40 failles sans correctif publié (dont 1 exploitée).",
+				"https://a.fr/correctifs",
+			},
+		},
+		"machine muette": {
+			Report{From: from, To: reportWeek, Fixed: 0, New: 0, Silent: []Silence{{"vps2", "3 j"}}, Unverified: []string{"xenos"}, Checked: true},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc.",
+				"Aucun geste à faire.",
+				"Corrigé : rien cette semaine.",
+				"Machines : vps2 muette depuis 3 j · xenos non vérifiée.",
+			},
+		},
+		// Un dossier ne parle que de ses cibles : ni « toutes les machines répondent », qu'il ne
+		// vérifie pas, ni ligne Machines.
+		"calme d'un dossier": {
+			Report{From: from, To: reportWeek, Fixed: 2, Waiting: 1, Checked: true, Folder: "client-a", Link: "https://a.fr"},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc. · dossier client-a",
+				"Rien à faire : aucun geste en attente.",
+				"Corrigé : 2 failles cette semaine.",
+				"Éditeur : 1 faille sans correctif publié.",
+				"https://a.fr/correctifs",
+			},
+		},
+		"chargée d'un dossier": {
+			Report{
+				From: from, To: reportWeek, Fixed: 5, New: 2, Others: 1, Checked: true, Folder: "client-a",
+				Urgent: []string{"Mettre à jour l'image nginx (shop)", "Mettre à jour vite 5.0 → 5.1 (shop)"},
+			},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc. · dossier client-a",
+				"À faire : 2 gestes urgents, 1 autre.",
+				"• Mettre à jour l'image nginx (shop)",
+				"• Mettre à jour vite 5.0 → 5.1 (shop)",
+				"Corrigé : 5 failles cette semaine (2 nouvelles).",
+			},
+		},
+	} {
+		got := c.r.Text()
+		if want := strings.Join(c.want, "\n"); got != want {
+			t.Errorf("semaine %s, obtenu :\n%s\nattendu :\n%s", name, got, want)
+		}
+		if strings.HasPrefix(got, "ARGONIS [") || strings.Contains(got, "CVE-") {
+			t.Errorf("semaine %s : ni « ARGONIS [score/10] » (réservé aux alertes) ni CVE", name)
+		}
+	}
+}
+
+// Dix lignes au plus, même la semaine la plus chargée, et des lignes courtes.
+func TestReportFitsAPhone(t *testing.T) {
+	var many []string
+	for i := range 30 {
+		many = append(many, fmt.Sprintf("Mettre à jour une image au nom très long numéro %d de cette installation (projet-%d)", i, i))
+	}
 	r := Report{
-		From: reportWeek.AddDate(0, 0, -6), To: reportWeek, Fixed: 12, New: 1,
-		Urgent: []string{"Mettre à jour l'image nginx (blog)", "a", "b", "c", "d", "e", "f"}, Others: 3, Maintenance: 4,
-		Waiting: 40, WaitingKEV: 1, Silent: []string{"vps2"}, Unverified: []string{"xenos"}, Signals: 2, Link: "https://a.fr/",
+		From: reportWeek.AddDate(0, 0, -6), To: reportWeek, Fixed: 1000, New: 900, Urgent: many, Others: 50, Maintenance: 20,
+		Waiting: 400, WaitingKEV: 30, Silent: []Silence{{"a", "3 j"}, {"b", "3 j"}, {"c", "3 j"}, {"d", ""}},
+		Unverified: []string{"e", "f", "g", "h", "i"}, Signals: 12, Added: []string{"j", "k"}, Link: "https://argonis.exemple.fr",
 	}
-	want := strings.Join([]string{
-		"ARGONIS · semaine du 15 déc. au 21 déc.",
-		"Cette semaine : 12 failles corrigées, 1 faille apparue.",
-		"À faire : 10 gestes, dont 7 urgents (et 4 d'entretien).",
-		"- Mettre à jour l'image nginx (blog)",
-		"- a", "- b", "- c", "- d",
-		"+ 2 autres urgents",
-		"Attend l'éditeur : 40 failles sans correctif publié (dont 1 exploitée).",
-		"Machines silencieuses : vps2.",
-		"Contrôle d'intrusion non vérifié : xenos.",
-		"Intrusion : 2 signaux à examiner.",
-		"https://a.fr/correctifs",
-	}, "\n")
-	if got := r.Text(); got != want {
-		t.Fatalf("obtenu :\n%s\nattendu :\n%s", got, want)
+	lines := strings.Split(r.Text(), "\n")
+	if len(lines) > reportMax {
+		t.Errorf("%d lignes :\n%s", len(lines), r.Text())
 	}
-	if strings.HasPrefix(r.Text(), "ARGONIS [") {
-		t.Error("le format « ARGONIS [score/10] » est réservé aux alertes")
-	}
-	if n := strings.Count(r.Text(), "\n") + 1; n > 15 {
-		t.Errorf("le rapport doit tenir en un écran : %d lignes", n)
+	if !strings.Contains(r.Text(), "Machines : a, b, c +1 muettes · e, f, g +2 non vérifiées · 12 signaux d'intrusion à examiner · j, k ajoutées.") ||
+		!strings.Contains(r.Text(), "30 gestes urgents") {
+		t.Errorf("les machines et gestes en trop sont comptés :\n%s", r.Text())
 	}
 }
 
 func TestQuietReportSaysNothingToDo(t *testing.T) {
-	r := Report{From: reportWeek.AddDate(0, 0, -6), To: reportWeek, Fixed: 3, Waiting: 2, Maintenance: 1, Checked: true}
-	want := "ARGONIS · semaine du 15 déc. au 21 déc.\n" +
-		"Rien à faire : aucun geste en attente, toutes les machines répondent et sont vérifiées.\n" +
-		"Cette semaine : 3 failles corrigées, 0 faille apparue.\n" +
-		"Entretien : 1 geste, sans faille qui vous concerne.\n" +
-		"Attend l'éditeur : 2 failles sans correctif publié."
-	if !r.Quiet() || r.Text() != want {
-		t.Fatalf("%q", r.Text())
+	r := Report{From: reportWeek.AddDate(0, 0, -6), To: reportWeek, Fixed: 3}
+	if !r.Quiet() || !strings.Contains(r.Text(), "Rien à faire : toutes les machines répondent.\n") {
+		t.Fatalf("contrôle d'intrusion coupé ou jamais passé : ne pas dire « vérifiées » : %q", r.Text())
 	}
-	r.Checked = false // contrôle d'intrusion coupé ou jamais passé : ne pas dire « vérifiées »
-	if !strings.Contains(r.Text(), "toutes les machines répondent.\n") {
-		t.Errorf("%q", r.Text())
-	}
-	if (Report{Silent: []string{"x"}}).Quiet() || (Report{Unverified: []string{"x"}}).Quiet() || (Report{Signals: 1}).Quiet() {
+	if (Report{Silent: []Silence{{Name: "x"}}}).Quiet() || (Report{Unverified: []string{"x"}}).Quiet() || (Report{Signals: 1}).Quiet() {
 		t.Error("une machine muette, non vérifiée ou un signal d'intrusion n'est pas « rien à faire »")
+	}
+	r.Added = []string{"vps3"}
+	if !strings.Contains(r.Text(), "Machines : vps3 ajoutée.") {
+		t.Errorf("une machine ajoutée se dit même une semaine calme : %q", r.Text())
 	}
 }
 

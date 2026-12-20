@@ -395,19 +395,23 @@ Une faille n'est signalée qu'une fois par destination, **même si elle apparaî
 
 **Une alerte par geste.** Les failles se rangent sous le geste du plan d'action qui les corrige : une mise à jour d'image qui corrige cent failles nouvelles fait **une** alerte (« Mettre à jour l'image nginx : corrige 100 failles nouvelles, dont CVE-… (exploitée) », lien vers la page Correctifs), au même format, avec le score et l'impact de la plus grave. Un geste déjà annoncé n'est pas réannoncé quand une faille de plus s'y ajoute : seulement s'il devient plus pressant (une faille exploitée, un niveau de plus), ou s'il revient après avoir été fait. Les clients JSON reçoivent `gesture` (l'identifiant du geste) sur ces alertes.
 
-**Rapport de la semaine.** Une fois par semaine (le lundi à 9 h par défaut, réglable dans **Paramètres → Alertes**), chaque destination reçoit un message qui tient en un écran, même quand tout va bien : la preuve qu'Argonis veille. Il ne calcule rien de plus que le dashboard : il lit le plan d'action, l'historique, les machines et les contrôles d'intrusion.
+**Rapport de la semaine.** Une fois par semaine (le lundi à 9 h par défaut, réglable dans **Paramètres → Alertes**), chaque destination reçoit un message de dix lignes au plus, à lire sur un téléphone, même quand tout va bien : la preuve qu'Argonis veille. Il ne calcule rien de plus que le dashboard : il lit le plan d'action, l'historique, les machines et les contrôles d'intrusion. Le verdict d'abord, des gestes et jamais des CVE :
 
 ```
 ARGONIS · semaine du 15 déc. au 21 déc.
-Cette semaine : 12 failles corrigées, 1 faille apparue.
-À faire : 4 gestes, dont 1 urgent (et 2 d'entretien).
-- Mettre à jour l'image nginx (blog)
-Attend l'éditeur : 40 failles sans correctif publié (dont 1 exploitée).
-Machines silencieuses : vps2.
+À faire : 4 gestes urgents, 3 autres (et 2 d'entretien).
+• Mettre à jour l'image nginx (blog)
+• Mettre à jour les paquets système de db1
+• Reconstruire l'image api sur une base à jour (shop)
+Corrigé : 12 failles cette semaine (4 nouvelles).
+Machines : 2 signaux d'intrusion à examiner · vps3 ajoutée.
+Éditeur : 40 failles sans correctif publié (dont 1 exploitée).
 https://argonis.exemple.fr/correctifs
 ```
 
-Les gestes urgents sont nommés (cinq au plus), les autres comptés ; s'y ajoutent les machines silencieuses, celles dont le contrôle d'intrusion ne prouve rien (« non vérifiée ») et les signaux d'intrusion à examiner. Quand il n'y a rien à faire, il le dit en deuxième ligne : « Rien à faire » (« et sont vérifiées » seulement quand le contrôle d'intrusion est actif et a vérifié les machines). Il peut partir vers une destination dédiée, et le bouton **Envoyer le rapport maintenant** l'envoie tout de suite (sans décaler celui de la semaine). Une destination en panne est retentée seule, une fois par heure, sans renvoyer le rapport aux autres ; au créneau suivant, le rapport manqué est abandonné et le résultat affiché sous le bouton le dit. Son format est le sien (jamais `ARGONIS [score/10]`) : un filtre sur les alertes ne le prend pas pour une faille.
+Trois gestes urgents sont nommés, les autres comptés. La ligne des machines dit ce qui a changé : machines muettes (et depuis quand), au contrôle d'intrusion non vérifié, signaux d'intrusion à examiner, machines ajoutées. Une semaine calme commence par « Rien à faire : toutes les machines répondent et sont vérifiées. » (« et sont vérifiées » seulement quand le contrôle d'intrusion est actif et a vérifié les machines).
+
+Il peut partir vers une destination dédiée, et le bouton **Envoyer le rapport maintenant** l'envoie tout de suite (sans décaler celui de la semaine). Une destination en panne est retentée seule, une fois par heure, sans renvoyer le rapport aux autres ; au créneau suivant, le rapport manqué est abandonné et le résultat affiché sous le bouton le dit. Son format est le sien (jamais `ARGONIS [score/10]`) : un filtre sur les alertes ne le prend pas pour une faille.
 
 ### Paramètres modifiables depuis le dashboard et l'application
 

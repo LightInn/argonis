@@ -18,24 +18,35 @@ import (
 // Report est le contenu du rapport de la semaine.
 type Report struct {
 	From, To    time.Time
-	Fixed, New  int      // failles pertinentes disparues et apparues sur la semaine
-	Urgent      []string // gestes urgents, nommés
-	Others      int      // autres gestes utiles
-	Maintenance int      // gestes qui ne corrigent que des failles hors d'atteinte
-	Waiting     int      // failles sans correctif publié : à l'éditeur de livrer
-	WaitingKEV  int      // dont exploitées en vrai
-	Silent      []string // machines silencieuses
-	Unverified  []string // machines dont le contrôle d'intrusion ne prouve rien
-	Signals     int      // signaux d'intrusion à examiner
-	Checked     bool     // le contrôle d'intrusion est actif et a vérifié au moins une machine
+	Fixed, New  int       // failles pertinentes disparues et apparues sur la semaine
+	Urgent      []string  // gestes urgents, nommés
+	Others      int       // autres gestes utiles
+	Maintenance int       // gestes qui ne corrigent que des failles hors d'atteinte
+	Waiting     int       // failles sans correctif publié : à l'éditeur de livrer
+	WaitingKEV  int       // dont exploitées en vrai
+	Silent      []Silence // machines silencieuses
+	Added       []string  // machines arrivées cette semaine
+	Unverified  []string  // machines dont le contrôle d'intrusion ne prouve rien
+	Signals     int       // signaux d'intrusion à examiner
+	Checked     bool      // le contrôle d'intrusion est actif et a vérifié au moins une machine
 	Link        string
 	// Folder : rapport d'une destination réservée à ce dossier. Il ne parle que de ses cibles :
 	// ni machines silencieuses ni intrusions, qui concernent toute la flotte.
 	Folder string
 }
 
-// reportListed : les gestes urgents nommés ; les suivants sont comptés.
-const reportListed = 5
+// Silence : une machine qui n'envoie plus son inventaire, et depuis quand (vide : jamais
+// inventoriée).
+type Silence struct{ Name, For string }
+
+// reportListed : les gestes urgents nommés ; les suivants sont comptés. reportNames : les
+// machines nommées sur la ligne des machines. Le rapport tient en dix lignes, lu sur un
+// téléphone : TestReportFitsAPhone le vérifie sur la semaine la plus chargée.
+const (
+	reportListed = 3
+	reportNames  = 3
+	reportMax    = 10
+)
 
 // BuildReport lit l'état de la semaine qui finit à now. intrusion : le contrôle d'intrusion
 // est actif ; coupé, ses anciens passages ne rendent aucune machine « non vérifiée ».
@@ -61,8 +72,13 @@ func BuildReport(ctx context.Context, st *store.Store, now time.Time, link strin
 		return r, err
 	}
 	for _, nd := range nodes {
-		if nd.Silent(now) {
-			r.Silent = append(r.Silent, nd.Name)
+		switch {
+		case nd.Silent(now) && nd.LastSeen.IsZero():
+			r.Silent = append(r.Silent, Silence{Name: nd.Name})
+		case nd.Silent(now):
+			r.Silent = append(r.Silent, Silence{Name: nd.Name, For: roundDur(now.Sub(nd.LastSeen))})
+		case nd.Role == store.RoleSecondary && !nd.Revoked && !nd.RegisteredAt.Before(r.From):
+			r.Added = append(r.Added, nd.Name)
 		}
 	}
 	err = addIntrusions(ctx, &r, st, now, intrusion)
@@ -112,7 +128,7 @@ func addIntrusions(ctx context.Context, r *Report, st *store.Store, now time.Tim
 	}
 	r.Checked = len(ins) > 0
 	for _, n := range ins {
-		if n.Unverified(now) && !slices.Contains(r.Silent, n.Node) {
+		if n.Unverified(now) && !slices.ContainsFunc(r.Silent, func(s Silence) bool { return s.Name == n.Node }) {
 			r.Unverified = append(r.Unverified, n.Node)
 		}
 	}
@@ -146,45 +162,39 @@ func (r Report) Title() string {
 	return t
 }
 
-// Text met le rapport en forme : un titre, quelques lignes, le lien.
+// Text met le rapport en forme, pour être lu sur un téléphone : dix lignes au plus, le
+// verdict d'abord, des gestes et jamais des CVE.
 //
-//	ARGONIS · semaine du 14 déc. au 20 déc.
-//	Rien à faire : aucun geste en attente, toutes les machines répondent et sont vérifiées.
-//
-// « et sont vérifiées » seulement quand le contrôle d'intrusion a vérifié les machines.
-//
-//	Cette semaine : 12 failles corrigées, 3 apparues.
-//	40 failles attendent un correctif de l'éditeur.
+//	ARGONIS · semaine du 15 déc. au 21 déc.
+//	À faire : 2 gestes urgents, 3 autres.
+//	• Mettre à jour l'image nginx (blog)
+//	• Mettre à jour les paquets système de db1
+//	Corrigé : 12 failles cette semaine (1 nouvelle).
+//	Machines : vps2 muette depuis 3 j · 2 signaux d'intrusion à examiner.
+//	Éditeur : 40 failles sans correctif publié (dont 1 exploitée).
 //	https://argonis.exemple.fr/correctifs
 func (r Report) Text() string {
 	lines := []string{r.Title()}
-	switch {
-	case r.Quiet() && r.Folder != "":
-		lines = append(lines, "Rien à faire : aucun geste en attente.")
-	case r.Quiet():
-		l := "Rien à faire : aucun geste en attente, toutes les machines répondent"
-		if r.Checked {
-			l += " et sont vérifiées"
+	if r.Quiet() {
+		lines = append(lines, "Rien à faire : "+r.quietLine()+".")
+		if r.Maintenance > 0 {
+			lines = append(lines, fmt.Sprintf("Entretien : %s, sans faille qui vous concerne.", plural(r.Maintenance, "geste")))
 		}
-		lines = append(lines, l+".")
+	} else {
+		lines = append(lines, r.todo()...)
 	}
-	lines = append(lines, fmt.Sprintf("Cette semaine : %s corrigée%s, %s apparue%s.", plural(r.Fixed, "faille"), s(r.Fixed), plural(r.New, "faille"), s(r.New)))
-	lines = append(lines, r.todo()...)
+	lines = append(lines, r.fixedLine())
+	// Le rapport d'un dossier ne parle que de ses cibles : les machines, silencieuses,
+	// ajoutées ou contrôlées, sont l'affaire de toute la flotte.
+	if r.Folder == "" && (!r.Quiet() || len(r.Added) > 0) {
+		lines = append(lines, "Machines : "+r.machines()+".")
+	}
 	if r.Waiting > 0 {
-		l := fmt.Sprintf("Attend l'éditeur : %s sans correctif publié", plural(r.Waiting, "faille"))
+		l := fmt.Sprintf("Éditeur : %s sans correctif publié", plural(r.Waiting, "faille"))
 		if r.WaitingKEV > 0 {
 			l += fmt.Sprintf(" (dont %d exploitée%s)", r.WaitingKEV, s(r.WaitingKEV))
 		}
 		lines = append(lines, l+".")
-	}
-	if len(r.Silent) > 0 {
-		lines = append(lines, "Machines silencieuses : "+strings.Join(r.Silent, ", ")+".")
-	}
-	if len(r.Unverified) > 0 {
-		lines = append(lines, "Contrôle d'intrusion non vérifié : "+strings.Join(r.Unverified, ", ")+".")
-	}
-	if r.Signals > 0 {
-		lines = append(lines, fmt.Sprintf("Intrusion : %s à examiner.", plural(r.Signals, "signal")))
 	}
 	if r.Link != "" {
 		lines = append(lines, strings.TrimRight(r.Link, "/")+"/correctifs")
@@ -192,18 +202,84 @@ func (r Report) Text() string {
 	return strings.Join(lines, "\n")
 }
 
-// todo : les gestes, les urgents nommés, le reste compté.
-func (r Report) todo() []string {
-	n := len(r.Urgent) + r.Others
-	if n == 0 {
-		if r.Maintenance > 0 {
-			return []string{fmt.Sprintf("Entretien : %s, sans faille qui vous concerne.", plural(r.Maintenance, "geste"))}
-		}
-		return nil
+// quietLine : la preuve que tout va bien. Celle d'un dossier ne dit rien des machines,
+// qu'il ne vérifie pas.
+func (r Report) quietLine() string {
+	if r.Folder != "" {
+		return "aucun geste en attente"
 	}
-	head := "À faire : " + plural(n, "geste")
-	if len(r.Urgent) > 0 {
-		head += fmt.Sprintf(", dont %d urgent%s", len(r.Urgent), s(len(r.Urgent)))
+	return r.machinesOK()
+}
+
+func (r Report) machinesOK() string {
+	if r.Checked {
+		return "toutes les machines répondent et sont vérifiées"
+	}
+	return "toutes les machines répondent"
+}
+
+func (r Report) fixedLine() string {
+	l := "Corrigé : " + plural(r.Fixed, "faille") + " cette semaine"
+	if r.Fixed == 0 {
+		l = "Corrigé : rien cette semaine"
+	}
+	if r.New > 0 {
+		l += fmt.Sprintf(" (%d nouvelle%s)", r.New, s(r.New))
+	}
+	return l + "."
+}
+
+// machines : ce qui a changé sur les machines, sur une ligne.
+func (r Report) machines() string {
+	var parts []string
+	switch {
+	case len(r.Silent) == 1 && r.Silent[0].For != "":
+		parts = append(parts, r.Silent[0].Name+" muette depuis "+r.Silent[0].For)
+	case len(r.Silent) == 1:
+		parts = append(parts, r.Silent[0].Name+" jamais inventoriée")
+	case len(r.Silent) > 1:
+		ns := make([]string, len(r.Silent))
+		for i, m := range r.Silent {
+			ns[i] = m.Name
+		}
+		parts = append(parts, names(ns)+" muettes")
+	}
+	if len(r.Unverified) > 0 {
+		parts = append(parts, names(r.Unverified)+" non vérifiée"+s(len(r.Unverified)))
+	}
+	if r.Signals > 0 {
+		parts = append(parts, plural(r.Signals, "signal")+" d'intrusion à examiner")
+	}
+	if len(r.Added) > 0 {
+		parts = append(parts, names(r.Added)+" ajoutée"+s(len(r.Added)))
+	}
+	if len(parts) == 0 {
+		return strings.TrimPrefix(r.machinesOK(), "toutes les machines ")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// names : les premières, puis « +N » (« a, b, c +2 »).
+func names(ns []string) string {
+	if len(ns) <= reportNames {
+		return strings.Join(ns, ", ")
+	}
+	return strings.Join(ns[:reportNames], ", ") + fmt.Sprintf(" +%d", len(ns)-reportNames)
+}
+
+// todo : le verdict, puis les gestes urgents nommés (les suivants comptés dans le verdict).
+func (r Report) todo() []string {
+	u := len(r.Urgent)
+	var head string
+	switch {
+	case u > 0 && r.Others > 0:
+		head = fmt.Sprintf("À faire : %d geste%s urgent%s, %d autre%s", u, s(u), s(u), r.Others, s(r.Others))
+	case u > 0:
+		head = fmt.Sprintf("À faire : %d geste%s urgent%s", u, s(u), s(u))
+	case r.Others > 0:
+		head = "À faire : " + plural(r.Others, "geste") + ", rien d'urgent"
+	default:
+		head = "Aucun geste à faire"
 	}
 	if r.Maintenance > 0 {
 		head += fmt.Sprintf(" (et %d d'entretien)", r.Maintenance)
@@ -211,10 +287,9 @@ func (r Report) todo() []string {
 	out := []string{head + "."}
 	for i, t := range r.Urgent {
 		if i == reportListed {
-			out = append(out, fmt.Sprintf("+ %d autre%s urgent%s", len(r.Urgent)-i, s(len(r.Urgent)-i), s(len(r.Urgent)-i)))
 			break
 		}
-		out = append(out, "- "+Short(t, 120))
+		out = append(out, "• "+Short(t, 80))
 	}
 	return out
 }

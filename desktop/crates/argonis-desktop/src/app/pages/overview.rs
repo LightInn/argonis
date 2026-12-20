@@ -124,11 +124,22 @@ fn header(
     }
     // Une machine muette : son inventaire vieillit, c'est la seule chose à dire sur les machines
     for n in s.nodes.iter().filter(|n| n.silent && !n.revoked) {
-        let text = format!(
-            "La machine {} n'a rien envoyé depuis {} : son inventaire n'est plus à jour.",
-            n.name,
-            time::ago(&n.last_seen)
-        );
+        let never = n.last_seen.is_empty() || n.last_seen.starts_with("0001-");
+        let mut text = if never {
+            format!("La machine {} n'a encore envoyé aucun inventaire.", n.name)
+        } else {
+            format!(
+                "La machine {} n'a rien envoyé depuis {} : son inventaire n'est plus à jour.",
+                n.name,
+                time::ago(&n.last_seen)
+            )
+        };
+        // La raison signalée par la machine, sinon ce que le principal en sait
+        let why = if n.last_error.is_empty() { &n.hint } else { &n.last_error };
+        if !why.is_empty() {
+            text.push(' ');
+            text.push_str(why);
+        }
         w::card_with(ui, theme::PANEL, theme::BORDER, theme::S3, |ui| {
             ui.horizontal(|ui| {
                 w::dot(ui, theme::WARNING);

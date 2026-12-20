@@ -37,8 +37,13 @@ Pour commencer : argonis_actions, le plan d'action. Une faille n'est pas une tâ
 en corrige cent. Chaque faille corrigeable y est rangée sous le geste qui la corrige (paquets de l'hôte, image \
 plus récente, reconstruction sur une base à jour, dépendance directe, dépendances indirectes), les urgentes \
 d'abord, avec ce qu'il corrige (fixes, before → after), les étapes et la commande. Ce qui n'a pas de correctif \
-publié est compté « waiting » : rien à faire pour l'instant. Présentez à l'utilisateur ces gestes, pas des \
-listes de CVE. argonis_summary donne le contexte (machines silencieuses, dernière analyse, cibles), \
+publié est compté « waiting » : rien à faire pour l'instant. relevant dit combien des failles corrigées \
+concernent l'utilisateur : à zéro, le geste est de l'entretien (il ne corrige que du bruit), à présenter après \
+les autres et comme tel. Une image suivie par un tag flottant (latest) est comparée au registre par son \
+condensat : « Retélécharger l'image … » n'apparaît que si le tag désigne une image plus récente que celle qui \
+tourne (version_check unknown : Argonis n'a pas pu comparer, ne pas affirmer qu'une version plus récente existe). \
+Présentez à l'utilisateur ces gestes, pas des listes de CVE. Une machine silent porte last_error (la raison \
+qu'elle a signalée) ou hint (ce que le principal en sait et quoi faire) : donnez-les. argonis_summary donne le contexte (machines silencieuses, dernière analyse, cibles), \
 argonis_findings le détail des constats, argonis_history ce qui a changé (traitées, apparues, décisions, \
 jour par jour : « qu'est-ce qui a été corrigé cette semaine ? »).
 

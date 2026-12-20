@@ -97,6 +97,12 @@ pub struct Node {
     pub version: String,
     /// Cibles analysées sur cette machine
     pub targets: u32,
+    /// Avertissements du dernier envoi, ou raison du dernier échec signalé (machine muette)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub last_error: String,
+    /// Secondaire muet sans raison signalée : ce que le principal en sait, et quoi faire
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hint: String,
 }
 
 /// L'application Coolify d'une cible.
@@ -465,6 +471,8 @@ pub struct Action {
     pub vulns: Vec<String>,
     /// Failles distinctes corrigées
     pub fixes: u32,
+    /// Parmi elles, celles qui concernent l'utilisateur ; zéro : geste d'entretien
+    pub relevant: u32,
     /// Failles de ces cibles avant le geste
     pub before: u32,
     /// Et après

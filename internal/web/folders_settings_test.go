@@ -56,15 +56,6 @@ func TestFleetRulesSettings(t *testing.T) {
 	}
 }
 
-func value(cur []settings.Current, key string) string {
-	for _, c := range cur {
-		if c.Key == key {
-			return c.Value
-		}
-	}
-	return ""
-}
-
 // TestMissingFolder : un dossier sans cible (renommé, vieux lien, cookie resté) ne passe pas
 // pour une base vide, et le cookie qui le désigne s'efface.
 func TestMissingFolder(t *testing.T) {

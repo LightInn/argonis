@@ -79,20 +79,19 @@ func (w Wizard) choose(ctx context.Context, title, desc string, value *string, o
 
 // recap donne le libellé court de chaque question dans la liste des réponses.
 var recap = map[string]string{ //nolint:gosec // G101 : libellés de questions, aucun secret
-	"Quel rôle pour cette machine ?":                    "Rôle",
-	"Nom de cette machine dans le dashboard":            "Nom",
-	"Relier Argonis à Coolify ?":                        labelCoolify,
-	"Adresse de Coolify":                                "Adresse de Coolify",
-	"Jeton d'API Coolify":                               "Jeton Coolify",
-	"Accès au dashboard":                                "Dashboard",
-	"Mot de passe du dashboard":                         "Mot de passe",
-	"D'autres machines vont-elles rejoindre celle-ci ?": "Secondaires",
-	"Activer l'accès pour l'application desktop ?":      "Application desktop",
-	"Adresse de cette machine vue des autres":           "Adresse",
-	"Adresse (IP ou nom de domaine)":                    "Adresse",
-	"Jeton d'ajout":                                     "Jeton d'ajout",
-	"Adresse du principal":                              "Principal",
-	labelCoolify:                                        labelCoolify,
+	"Quel rôle pour cette machine ?":          "Rôle",
+	"Nom de cette machine dans le dashboard":  "Nom",
+	"Relier Argonis à Coolify ?":              labelCoolify,
+	"Adresse de Coolify":                      "Adresse de Coolify",
+	"Jeton d'API Coolify":                     "Jeton Coolify",
+	"Accès au dashboard":                      "Dashboard",
+	"Mot de passe du dashboard":               "Mot de passe",
+	"Ouvrir d'autres accès ?":                 "Autres accès",
+	"Adresse de cette machine vue des autres": "Adresse",
+	"Adresse (IP ou nom de domaine)":          "Adresse",
+	"Jeton d'ajout":                           "Jeton d'ajout",
+	"Adresse du principal":                    "Principal",
+	labelCoolify:                              labelCoolify,
 }
 
 // done garde à l'écran la réponse donnée, l'assistant effaçant chaque question.
@@ -193,7 +192,13 @@ func (w Wizard) askIdentity(ctx context.Context, p *Plan) error {
 		return err
 	}
 
+	// Le nom de la machine : son nom d'hôte, sans question tant qu'il convient (il se lit
+	// dans le dashboard ; sudo argonis setup le change).
 	p.NodeName = first(cur["ARGONIS_NODE_NAME"], w.D.Hostname)
+	if ValidNodeName(p.NodeName) {
+		w.done("Nom de cette machine dans le dashboard", p.NodeName)
+		return nil
+	}
 	return w.input(ctx, huh.NewInput().Validate(func(s string) error {
 		if !ValidNodeName(strings.TrimSpace(s)) {
 			return errors.New("lettres, chiffres, . _ - uniquement (64 caractères au plus)")
@@ -238,19 +243,27 @@ func (w Wizard) askPrimary(ctx context.Context, p *Plan) error {
 		return err
 	}
 
-	// Cluster et application desktop
-	p.Ingest = cur["ARGONIS_INGEST_LISTEN"] != ""
-	if err := w.yesNo(ctx, "D'autres machines vont-elles rejoindre celle-ci ?",
-		"Par exemple le 2e serveur d'un cluster Coolify. Ouvre le port "+IngestPort+" (TLS 1.3, certificat épinglé, requêtes signées).",
-		&p.Ingest, "Oui, accueillir des secondaires", "Non, une seule machine"); err != nil {
+	// Cluster et application desktop : une seule question, « non » par défaut (le dashboard
+	// propose l'ajout d'une machine et l'appairage plus tard).
+	const both = "both"
+	open := "none"
+	switch ingest, api := cur["ARGONIS_INGEST_LISTEN"] != "", cur["ARGONIS_API_LISTEN"] != ""; {
+	case ingest && api:
+		open = both
+	case ingest:
+		open = "ingest"
+	case api:
+		open = "api"
+	}
+	if err := w.choose(ctx, "Ouvrir d'autres accès ?",
+		"Secondaires : port "+IngestPort+" (TLS 1.3, certificat épinglé). Application desktop : port "+APIPort+" (lecture seule, appairage par QR code).", &open,
+		huh.NewOption("Non, pas pour l'instant (recommandé)", "none"),
+		huh.NewOption("Accueillir d'autres machines (secondaires)", "ingest"),
+		huh.NewOption("Application desktop", "api"),
+		huh.NewOption("Les deux", both)); err != nil {
 		return err
 	}
-	p.API = cur["ARGONIS_API_LISTEN"] != ""
-	if err := w.yesNo(ctx, "Activer l'accès pour l'application desktop ?",
-		"Appairage par QR code, lecture seule. Ouvre le port "+APIPort+".",
-		&p.API, "Oui", "Non, pas pour l'instant"); err != nil {
-		return err
-	}
+	p.Ingest, p.API = open == "ingest" || open == both, open == "api" || open == both
 	if p.Ingest || p.API {
 		return w.askAddress(ctx, p)
 	}
@@ -394,12 +407,9 @@ func (w Wizard) askAlerts(ctx context.Context, p *Plan) error {
 		return err
 	}
 	p.Webhooks = hook
+	// Le seuil reste « urgent » : il se règle dans le dashboard (Paramètres, Alertes).
 	p.NotifyMin = first(cur["ARGONIS_NOTIFY_MIN"], "urgent")
-	return w.choose(ctx, "À partir de quelle priorité ?",
-		"Urgent : exploitée en vrai, ou grave et exposée. Haute : en plus les failles graves non exploitées.", &p.NotifyMin,
-		huh.NewOption("Urgente seulement (recommandé)", "urgent"),
-		huh.NewOption("Haute et urgente", "haute"),
-		huh.NewOption("Moyenne et plus (beaucoup de messages)", "moyenne"))
+	return nil
 }
 
 // hookHelp dit où trouver l'adresse du webhook, par type de destination.
@@ -466,6 +476,11 @@ func (w Wizard) askCoolify(ctx context.Context, p *Plan) error {
 	if cur["ARGONIS_COOLIFY_URL"] != "" && cur["ARGONIS_COOLIFY_URL"] != w.D.CoolifyURL {
 		mode = "current"
 		opts = append([]huh.Option[string]{huh.NewOption("Oui, garder "+cur["ARGONIS_COOLIFY_URL"], "current")}, opts...)
+	}
+	if len(opts) == 0 {
+		// Pas de Coolify sur cette machine : rien à demander (un Coolify distant se relie
+		// dans le dashboard, Paramètres, Connecteurs).
+		return nil
 	}
 	opts = append(opts, huh.NewOption("Oui, saisir son adresse", "other"), huh.NewOption("Non, pas de Coolify", choiceNone))
 	if err := w.choose(ctx, "Relier Argonis à Coolify ?",

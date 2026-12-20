@@ -254,6 +254,7 @@ func (s *Server) routes() []route {
 		{"POST /parametres/destinations/{action}", s.webhookAction},
 		{"POST /parametres/liste/{action}", s.listAction},
 		{"POST /parametres/connecteur/test", s.connectorTest},
+		{"POST /bienvenue/{action}", s.onboardingAction},
 		{"GET /findings", s.scoped(s.findings)},
 		{"GET /status", s.status},
 		{"POST /scan", s.requestScan},

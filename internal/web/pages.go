@@ -28,6 +28,8 @@ type overviewData struct {
 	// Machines qui ont un signal d'intrusion critique ou haut, ouvert ou en cours : plus
 	// urgent qu'une faille, dit en tête de page.
 	Intrusions []intrusionAlert
+	// Onboarding : l'étape de la première installation à proposer (nil : rien).
+	Onboarding *onboardStep
 
 	Plan  store.ActionPlan
 	Ready []store.Action // PR prêtes à fusionner (ouvertes, CI vert, sans conflit) : un clic, avant le reste
@@ -67,7 +69,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	key := s.pageKey(r)
 	if key != "" {
-		key += "|" + volatileKey(d.Status, d.Update, d.Silent) + fmt.Sprintf("|p%d|i%v", len(d.Patches), d.Intrusions)
+		key += "|" + volatileKey(d.Status, d.Update, d.Silent) + fmt.Sprintf("|p%d|i%v|o%v", len(d.Patches), d.Intrusions, d.Onboarding)
 		if len(d.Patches) > 0 {
 			key += d.Patches[0].At.Format(time.RFC3339Nano)
 		}
@@ -114,6 +116,9 @@ func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
 		}
 	}
 	if d.Intrusions, err = s.intrusionAlerts(ctx); err != nil {
+		return d, err
+	}
+	if d.Onboarding, err = s.onboarding(r); err != nil {
 		return d, err
 	}
 	d.Patches, err = s.Store.PatchLog(ctx, d.Now.Add(-store.PatchKeep))

@@ -107,7 +107,7 @@ Ouvrez le port 8485 du principal **aux seules adresses IP des secondaires** (par
 
 ### Mise en place
 
-1. Sur le principal, l'assistant demande « D'autres machines vont-elles rejoindre celle-ci ? » : répondez **Oui** et choisissez l'adresse de la machine vue des autres (`sudo argonis setup` pour le faire après coup).
+1. Sur le principal, l'assistant demande « Ouvrir d'autres accès ? » : choisissez **Accueillir d'autres machines** et choisissez l'adresse de la machine vue des autres (`sudo argonis setup` pour le faire après coup).
 2. Dans le dashboard, section **Machines**, cliquez **Ajouter une machine** (ou `sudo argonis token` sur le principal). Un jeton `argonis1.…` s'affiche ; il contient l'adresse et l'empreinte du certificat du principal.
 3. Sur chaque autre VPS, lancez la même commande d'installation, choisissez **Secondaire** et collez le jeton. Le secondaire s'enregistre, écrit `/etc/argonis/secondary.env`, démarre `argonis-secondary` et envoie son premier inventaire. Il apparaît dans le dashboard sous une minute.
 
@@ -140,11 +140,14 @@ Le script télécharge la dernière release, vérifie sa somme SHA-256, installe
 ![Assistant d'installation](docs/images/assistant.png)
 
 - **Rôle** : principal (première machine : base, dashboard, collecteur) ou secondaire (rejoindre un principal avec un jeton).
-- **Nom** de la machine, pré-rempli avec le nom d'hôte.
-- **Coolify** : détecté automatiquement s'il tourne sur la machine. Collez un jeton d'API (**Keys & Tokens → API tokens**, permission **read**) ; l'assistant vérifie qu'il est accepté. Si l'API est désactivée : **Settings → Advanced → API Access**.
+- **Nom** de la machine : son nom d'hôte, sans question (demandé seulement s'il ne convient pas).
+- **Coolify** : la question n'est posée que s'il tourne sur la machine (un Coolify distant se relie dans le dashboard). Collez un jeton d'API (**Keys & Tokens → API tokens**, permission **read**) ; l'assistant vérifie qu'il est accepté. Si l'API est désactivée : **Settings → Advanced → API Access**.
 - **Dashboard** : local par tunnel SSH (recommandé), ou sur le réseau avec un mot de passe généré ou choisi.
-- **Secondaires** et **application desktop** : oui ou non, puis l'adresse de la machine vue des autres (IP détectées proposées).
+- **Alertes** : Discord, Slack, ntfy ou un webhook, essayées aussitôt ; le seuil reste « urgent » (il se règle dans le dashboard).
+- **Autres accès** : non par défaut ; secondaires, application desktop ou les deux, puis l'adresse de la machine vue des autres (IP détectées proposées).
 - **Récapitulatif**, puis installation : utilisateur `argonis`, `/etc/argonis/*.env` aux bons droits, services systemd. À la fin, l'assistant affiche la commande du tunnel SSH et, si besoin, le jeton pour ajouter une machine.
+
+**La suite se fait dans le dashboard**, sans retour au terminal : la vue d'ensemble d'une installation neuve propose, une étape à la fois et dans l'ordre, ce qui manque encore (une destination d'alerte, l'adresse du dashboard, vos dépôts, le contrôle d'intrusion). Chaque étape se fait sur la carte ou sur un seul onglet, se passe d'un clic (« Plus tard ») et disparaît une fois faite ; la page reste entière autour.
 
 **La même commande met à jour** : l'assistant propose « Mettre à jour en gardant la configuration » ou « Reconfigurer » (l'ancienne configuration est gardée en `.bak`). Échap quitte sans rien modifier, et `sudo argonis setup --dry-run` pose les questions sans rien toucher.
 

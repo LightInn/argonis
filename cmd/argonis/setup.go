@@ -147,9 +147,7 @@ func finishSetup(ctx context.Context, p setup.Plan, d setup.Detected) {
 		return
 	}
 	printDashboardAccess(p, d)
-	if p.CoolifyURL == "" {
-		fmt.Println("\n  Coolify non relié. Pour le faire plus tard : sudo argonis setup")
-	}
+	fmt.Println("    La suite se fait là : le dashboard propose, une étape à la fois, ce qui manque.")
 	if p.Ingest {
 		printJoinToken(ctx)
 	}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,6 +47,9 @@ func TestImageUpdateStaysInSeries(t *testing.T) {
 	}
 	if s := joined(a); !strings.Contains(s, "7.17.29 (vous avez 7.17.27)") || !strings.Contains(s, "dernière série : 9.6.0") {
 		t.Errorf("étapes : %s", s)
+	}
+	if len(a.Notes) != 1 || a.Notes[0] != noteUpTo || !slices.Contains(a.Steps, noteUpTo) {
+		t.Errorf("la remarque générale reste dans les étapes et est marquée : %q", a.Notes)
 	}
 }
 

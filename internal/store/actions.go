@@ -69,8 +69,11 @@ type Action struct {
 	Urgent       bool     // corrige une faille pertinente urgente ou exploitée
 	Priority     int      // plus haute priorité corrigée
 	Steps        []string // comment faire, dans l'ordre
-	Command      string   // commande à lancer, s'il y en a une
-	Links        []ActionLink
+	// Notes : parmi les étapes, les remarques générales (pourquoi, à quoi s'attendre), les mêmes mot
+	// pour mot d'un geste à l'autre : une page qui en montre plusieurs peut les dire une fois.
+	Notes   []string
+	Command string // commande à lancer, s'il y en a une
+	Links   []ActionLink
 	// Floating : image suivie par un tag flottant (latest, stable…), vérifiée par condensat : le
 	// geste est de la retélécharger, pas de changer de version. Numbered : dernière version
 	// numérotée publiée, pour information ("" : inconnue).
@@ -393,6 +396,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	for _, x := range acc {
 		a := x.finish(c.scopeVulns)
 		a.Steps, a.Command = howTo(&a, x, hostCmds)
+		a.Notes = notesIn(a.Steps)
 		plan.Actions = append(plan.Actions, a)
 		if a.Urgent {
 			plan.Urgent++
@@ -1196,7 +1200,7 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		return imageSteps(a)
 	case ActRebuild:
 		steps := append([]string{
-			"Les paquets viennent de l'image de base (ligne FROM du Dockerfile) : la reconstruire sans cache récupère leurs correctifs.",
+			noteBaseImage,
 			"Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.",
 		}, redeploySteps(a)...)
 		if len(x.users) > 0 {
@@ -1206,15 +1210,15 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 	case ActDep:
 		if a.Package == goStdlib && a.Ecosystem == ecoGo {
 			return []string{
-				"Ces failles sont dans la bibliothèque standard de Go, figée dans le binaire à la compilation.",
+				noteGoStdlib,
 				"Monter la version de Go de l'image de build (ligne FROM golang:… du Dockerfile, ou directive go/toolchain de go.mod), puis reconstruire.",
 			}, "go mod edit -toolchain=go" + strings.TrimPrefix(a.To, "v")
 		}
 		return append([]string{"Dépendance déclarée par votre projet : mettre à jour sa version et tester."}, redeploySteps(a)...), depCommand(a, x)
 	case ActDeps:
-		steps := []string{"Ces paquets ne sont pas déclarés par votre projet : ils arrivent avec d'autres dépendances."}
+		steps := []string{noteIndirect}
 		if len(a.Via) > 0 {
-			steps = append(steps, "Ils viennent surtout de : "+strings.Join(a.Via, ", ")+". Mettre ces dépendances à jour les corrige le plus souvent.")
+			steps = append(steps, "Les paquets vulnérables viennent surtout de : "+strings.Join(a.Via, ", ")+". Mettre ces dépendances à jour les corrige le plus souvent.")
 		}
 		steps = append(steps, "Sinon, rafraîchir le lockfile dans les limites des versions déclarées.")
 		steps = append(steps, redeploySteps(a)...)
@@ -1224,11 +1228,32 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		return serviceSteps(a, x, hostCommandFor(hostCmds, node, target, id))
 	case ActMitigate:
 		return []string{
-			"Aucune version corrigée n'est publiée, et la faille est exploitée en vrai sur une cible joignable d'Internet.",
+			noteMitigate,
 			"Retirer le port public, placer la cible derrière une authentification ou un VPN, ou l'arrêter si la coupure est tolérable.",
 		}, ""
 	}
 	return nil, ""
+}
+
+// Remarques générales des gestes, les mêmes mot pour mot partout (voir Action.Notes).
+const (
+	noteUpTo      = "Le nombre de failles corrigées dépend de ce que l'éditeur a intégré dans la nouvelle version."
+	noteBaseImage = "Les paquets viennent de l'image de base (ligne FROM du Dockerfile) : la reconstruire sans cache récupère leurs correctifs."
+	noteGoStdlib  = "Ces failles sont dans la bibliothèque standard de Go, figée dans le binaire à la compilation."
+	noteIndirect  = "Ces paquets ne sont pas déclarés par votre projet : ils arrivent avec d'autres dépendances."
+	noteMitigate  = "Aucune version corrigée n'est publiée, et la faille est exploitée en vrai sur une cible joignable d'Internet."
+)
+
+// notesIn : les remarques générales parmi les étapes d'un geste, dans leur ordre.
+func notesIn(steps []string) []string {
+	var out []string
+	for _, st := range steps {
+		switch st {
+		case noteUpTo, noteBaseImage, noteGoStdlib, noteIndirect, noteMitigate:
+			out = append(out, st)
+		}
+	}
+	return out
 }
 
 func orLatest(s string) string {

@@ -79,6 +79,9 @@ type Action struct {
 	NextSeries   string `json:"next_series,omitempty"`
 	SeriesChange bool   `json:"series_change,omitempty"`
 	LocalBuild   bool   `json:"local_build,omitempty"`
+	// Notes (v0.11) : parmi `steps`, les remarques générales, les mêmes mot pour mot d'un geste à
+	// l'autre ; un client qui montre plusieurs gestes peut les dire une fois.
+	Notes []string `json:"notes,omitempty"`
 }
 
 // ActionTarget est une cible touchée par une action.
@@ -138,7 +141,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			UpTo: a.UpTo, Relevant: a.Relevant, Exploited: a.Exploited, Urgent: a.Urgent, Priority: a.Priority, Level: store.PriorityLevel(a.Priority),
 			Steps: nonNil(a.Steps), Command: a.Command, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
 			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge(),
-			Floating: a.Floating, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild,
+			Floating: a.Floating, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild, Notes: a.Notes,
 		}
 		for _, t := range a.Targets {
 			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node})

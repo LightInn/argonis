@@ -80,10 +80,12 @@ func TestFixedOf(t *testing.T) {
 	}
 }
 
-// À faire : une remarque répétée par trois gestes est dite une fois ; les consignes restent.
+// À faire : une remarque générale (Notes) répétée par deux gestes est dite une fois ; les
+// consignes restent, même quand elles ressemblent à une remarque.
 func TestCommonSteps(t *testing.T) {
-	note, step := "Aucun dépôt connecté à Argonis.", "Retélécharger l'image et recréer le conteneur."
-	acts := []store.Action{{Steps: []string{step, note}}, {Steps: []string{step, note}}, {Steps: []string{note, step}}, {Steps: []string{step}}}
+	note, step := "Le nombre de failles corrigées dépend de l'éditeur.", "Le tag suit la dernière version : retélécharger."
+	withNote := store.Action{Steps: []string{step, note}, Notes: []string{note}}
+	acts := []store.Action{withNote, withNote, {Steps: []string{step}}}
 	common, out := commonSteps(acts)
 	if len(common) != 1 || common[0] != note {
 		t.Fatalf("remarques communes : %q", common)

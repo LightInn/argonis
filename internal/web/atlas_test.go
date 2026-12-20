@@ -60,3 +60,24 @@ func TestSoberSetting(t *testing.T) {
 		t.Error("onglet Interface incomplet")
 	}
 }
+
+// À faire : sans dépôt connecté, la page le dit une fois, en tête, avec le lien vers les réglages ;
+// les remarques générales répétées par plusieurs gestes ne sont dites qu'une fois.
+func TestCorrectifsSaysOnceWhatEveryActionShares(t *testing.T) {
+	srv, err := New(seed(t), "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, srv.Handler(), "GET", "/correctifs", nil)
+	if n := strings.Count(body, "Aucun dépôt d'infrastructure connecté"); n != 1 || !strings.Contains(body, `href="/parametres?tab=connectors"`) {
+		t.Errorf("« aucun dépôt » dit %d fois", n)
+	}
+	if n := strings.Count(body, "Le nombre de failles corrigées dépend"); n > 1 {
+		t.Errorf("remarque répétée %d fois", n)
+	}
+	st, _ := infisicalStore(t, nil)
+	srv2, _ := New(st, "", "test")
+	if _, body, _ := get(t, srv2.Handler(), "GET", "/correctifs", nil); strings.Contains(body, "Aucun dépôt d'infrastructure") {
+		t.Error("un dépôt est connecté : rien à dire")
+	}
+}

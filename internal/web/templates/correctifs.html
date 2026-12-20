@@ -14,6 +14,8 @@
   {{range .Kinds}}<a href="/correctifs?kind={{.Kind}}"{{if eq $.Kind .Kind}} class="on" aria-current="true"{{end}}>{{.Label}} <span class="mono small">{{.N}}</span></a>{{end}}
 </nav>
 
+{{if .Plan.NoRepo}}<p class="notice gap-top">Aucun dépôt d'infrastructure connecté : ajoutez-les dans <a href="/parametres?tab=connectors">Réglages, Connecteurs</a> pour voir, à chaque geste, où la version est écrite et la PR de Renovate qui la monte.</p>{{end}}
+
 {{if .Common}}<details class="fold common-steps"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>
   <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
 

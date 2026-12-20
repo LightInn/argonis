@@ -152,7 +152,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_actions",
             title: "Plan d'action",
-            description: "Ce qu'il y a à faire, geste par geste (comme la vue d'ensemble du dashboard) : chaque action dit quoi faire et où (hôte, image, dépendance), combien de failles elle corrige (fixes, dont exploitées ; before → after sur ces cibles), si elle est urgente, les étapes, la commande et les liens. open / fixable / waiting : failles à traiter, dont corrigeables, et en attente d'un correctif de l'éditeur. À appeler en premier.",
+            description: "Ce qu'il y a à faire, geste par geste (comme la vue d'ensemble du dashboard) : chaque action dit quoi faire et où (hôte, image, dépendance), combien de failles elle corrige (fixes, dont exploitées ; before → after sur ces cibles), si elle est urgente, les étapes, la commande et les liens. open / fixable / waiting : failles à traiter, dont corrigeables, et en attente d'un correctif de l'éditeur. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales de chaque geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. À appeler en premier.",
             props: json!({
                 "project": s("string", "restreindre à un projet (champ project des actions)"),
                 "target": s("string", "restreindre à une cible (target_id)"),

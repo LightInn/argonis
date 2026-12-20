@@ -396,11 +396,10 @@ func (d *correctifsData) sortActions() []store.Action {
 	return rest
 }
 
-// commonSteps sort des gestes les remarques que trois gestes ou plus répètent mot pour mot
-// (« Aucun dépôt connecté… », « Le nombre de failles corrigées dépend… ») : la page les dit
-// une fois, en tête. Les consignes (« Retélécharger l'image… », « Sinon, … ») restent dans
-// chaque geste, qui doit se suivre seul. Les gestes rendus sont des copies dont seule la
-// liste d'étapes change : celles du plan, partagées, ne sont pas touchées.
+// commonSteps sort des gestes les remarques générales (store.Action.Notes) que deux gestes ou
+// plus répètent : la page les dit une fois, en tête. Les consignes restent dans chaque geste,
+// qui doit se suivre seul. Les gestes rendus sont des copies dont seule la liste d'étapes
+// change : celles du plan, partagées, ne sont pas touchées.
 func commonSteps(actions []store.Action) ([]string, []store.Action) {
 	common := repeatedNotes(actions)
 	if len(common) == 0 {
@@ -408,47 +407,26 @@ func commonSteps(actions []store.Action) ([]string, []store.Action) {
 	}
 	out := make([]store.Action, len(actions))
 	for i, a := range actions {
-		var kept []string
-		for j, st := range a.Steps {
-			if slices.Contains(common, st) && (j+1 == len(a.Steps) || !strings.HasPrefix(a.Steps[j+1], "Sinon")) {
-				continue
-			}
-			kept = append(kept, st)
-		}
-		a.Steps = kept
+		a.Steps = slices.DeleteFunc(slices.Clone(a.Steps), func(st string) bool { return slices.Contains(common, st) })
 		out[i] = a
 	}
 	return common, out
 }
 
-// repeatedNotes : les remarques présentes dans trois gestes ou plus, dans l'ordre où elles
-// apparaissent.
+// repeatedNotes : les remarques générales présentes dans deux gestes ou plus, dans l'ordre où
+// elles apparaissent.
 func repeatedNotes(actions []store.Action) []string {
 	seen := map[string]int{}
 	var order []string
 	for _, a := range actions {
-		for _, st := range slices.Compact(slices.Sorted(slices.Values(a.Steps))) {
-			if !isNote(st) {
-				continue
-			}
+		for _, st := range slices.Compact(slices.Sorted(slices.Values(a.Notes))) {
 			if seen[st] == 0 {
 				order = append(order, st)
 			}
 			seen[st]++
 		}
 	}
-	return slices.DeleteFunc(order, func(st string) bool { return seen[st] < 3 })
-}
-
-// isNote : une étape qui explique au lieu de dire quoi faire. Les consignes des gestes
-// commencent par un verbe (« Retirer », « Reconstruire ») ou une condition (« Si », « Sinon »).
-func isNote(step string) bool {
-	for _, p := range []string{"Aucun", "Le ", "La ", "Les ", "Ces ", "Ce ", "L'"} {
-		if strings.HasPrefix(step, p) {
-			return true
-		}
-	}
-	return false
+	return slices.DeleteFunc(order, func(st string) bool { return seen[st] < 2 })
 }
 
 // ---- /pre : le pré en plein écran, lisible de loin (écran de veille)

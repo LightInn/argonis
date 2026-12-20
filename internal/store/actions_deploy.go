@@ -104,7 +104,7 @@ func imageSteps(a *Action) ([]string, string) {
 	} else if len(a.Declared) > 0 && cmd == "" && slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.PR == nil }) {
 		cmd = "argonis bump apply " + a.Declared[0].Repo + " --pr"
 	}
-	steps = append(steps, "Le nombre de failles corrigées dépend de ce que l'éditeur a intégré dans la nouvelle version.")
+	steps = append(steps, noteUpTo)
 	return steps, cmd
 }
 
@@ -368,13 +368,14 @@ func kubectlImageCmd(d *report.Deploy, image, to, from string) string {
 }
 
 // shellRef : une référence (image, tag, nom d'objet, chemin) sûre dans une commande à copier :
-// telle quelle si elle n'a que des caractères de référence, sinon entre apostrophes. Ces noms
-// viennent des cibles, donc d'un secondaire qui peut mentir.
+// telle quelle si elle n'a que des caractères de référence (« ghcr.io/x/y:1 », que shellWord,
+// fait pour les noms de paquets, mettrait entre apostrophes), sinon protégée par shellWord. Ces
+// noms viennent des cibles, donc d'un secondaire qui peut mentir.
 func shellRef(s string) string {
 	if s != "" && strings.Trim(s, refChars) == "" && strings.Trim(s[:1], "-") != "" {
 		return s
 	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return shellWord(s)
 }
 
 const refChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/:@+-="

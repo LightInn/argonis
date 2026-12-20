@@ -80,6 +80,26 @@ func CriticalityBonus(c string) int {
 	return 0
 }
 
+// Étiquettes d'environnement : env:prod relève la criticité d'une cible, env:test l'abaisse.
+// Une criticité choisie à la main (critique ou faible) l'emporte toujours.
+const (
+	LabelProd = "env:prod"
+	LabelTest = "env:test"
+)
+
+// LabelCriticality : la criticité appliquée, d'après la criticité manuelle et les étiquettes.
+func LabelCriticality(manual string, labels []string) string {
+	switch {
+	case manual != "" && manual != CriticalityNormal:
+		return manual
+	case HasLabel(labels, LabelProd):
+		return CriticalityHigh
+	case HasLabel(labels, LabelTest):
+		return CriticalityLow
+	}
+	return CriticalityNormal
+}
+
 // ErrInvalid signale une valeur refusée (statut, criticité, date).
 var ErrInvalid = errors.New("valeur invalide")
 

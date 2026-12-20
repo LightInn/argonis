@@ -72,7 +72,7 @@ type historyGroup struct {
 func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
-	d := historyData{fleetWide: rememberedFolder(r), Tab: pageHistorique, Version: s.Version, Kind: q.Get("kind"), Period: q.Get(paramPeriod), Noise: q.Get("noise") == "1", Target: q.Get("target")}
+	d := historyData{fleetWide: s.remembered(r), Tab: pageHistorique, Version: s.Version, Kind: q.Get("kind"), Period: q.Get(paramPeriod), Noise: q.Get("noise") == "1", Target: q.Get("target")}
 	switch d.Kind {
 	case "", "resolved", store.EventNew, store.EventTriage:
 	default:

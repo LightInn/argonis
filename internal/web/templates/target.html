@@ -45,11 +45,11 @@
   </dl>
 </details>
 <details class="fold">
-  <summary>Réglages de la cible <span class="cap">criticité {{$.Criticality}} · {{originLabel .Origin}}</span></summary>
+  <summary>Réglages de la cible <span class="cap">criticité {{labelCriticality $.Criticality .Labels}} · {{originLabel .Origin}}</span></summary>
   <dl class="facts">
     <dt>Criticité</dt><dd>{{$id := .ID}}<select name="criticality" aria-label="Criticité" hx-post="/targets/{{pathEsc $id}}/criticality" hx-trigger="change" hx-swap="none">
       {{range criticalities}}<option value="{{.}}" {{if eq . $.Criticality}}selected{{end}}>{{.}}</option>{{end}}</select>
-      <p class="muted small">Critique : +10 de priorité ; faible : −15 (environnement de test).</p></dd>
+      <p class="muted small">Critique : +10 de priorité ; faible : −15 (environnement de test).{{$applied := labelCriticality $.Criticality .Labels}}{{if ne $applied $.Criticality}} Appliquée : {{$applied}}, par l'étiquette {{if eq $applied "critique"}}env:prod{{else}}env:test{{end}} ; choisir critique ou faible ici l'emporte.{{end}}</p></dd>
     <dt>Origine</dt><dd><select name="origin" aria-label="Origine" hx-post="/targets/{{pathEsc $id}}/origin" hx-trigger="change" hx-swap="none">
       <option value="auto" {{if not $.OriginSet}}selected{{end}}>automatique ({{originLabel .Origin}})</option>
       <option value="own" {{if eq $.OriginSet "own"}}selected{{end}}>développé par vous</option>

@@ -21,6 +21,7 @@ const (
 	SuggestCluster   = "cluster"
 	SuggestNamespace = "namespace"
 	SuggestNode      = "node"
+	SuggestEnv       = "env" // étiquettes d'environnement (env:prod, env:test)
 )
 
 // maxSuggested : au-delà, un rangement ferait trop de dossiers pour être utile d'un clic.
@@ -36,6 +37,7 @@ type RuleSuggestion struct {
 	Rules   []string // lignes « dossier=champ:valeur » à ajouter aux règles
 	Folders []Folder // dossiers obtenus, avec leur nombre de cibles
 	Left    int      // cibles qu'il laisse sans dossier
+	Labels  bool     // règles d'étiquettes (Folders : « valeur → étiquette »), non de dossiers
 }
 
 // FleetRules : les règles en vigueur (dossiers, étiquettes), telles que publiées.
@@ -47,10 +49,10 @@ func (s *Store) FleetRules(ctx context.Context) (folders, labels string, err err
 	return folders, labels, err
 }
 
-// FolderSuggestions propose les rangements utiles : chacun fait au moins deux parts de la
+// RuleSuggestions propose les rangements utiles : chacun fait au moins deux parts de la
 // flotte (deux dossiers, ou un dossier et des cibles hors de lui) et ajoute au moins une
 // règle aux règles en vigueur, sans reprendre un nom de dossier déjà réglé.
-func (s *Store) FolderSuggestions(ctx context.Context) ([]RuleSuggestion, error) {
+func (s *Store) RuleSuggestions(ctx context.Context) ([]RuleSuggestion, error) {
 	sn, err := s.snapAll(ctx)
 	if err != nil {
 		return nil, err
@@ -64,44 +66,125 @@ func (s *Store) FolderSuggestions(ctx context.Context) ([]RuleSuggestion, error)
 		taken[strings.ToLower(r.Name)] = true
 	}
 	var out []RuleSuggestion
-	for _, k := range []struct {
-		key, title, field string
-		value             func(*Target) string
-	}{
-		{SuggestCoolify, "Un dossier par projet Coolify", fieldProject, func(t *Target) string { return t.CoolifyProject }},
-		{SuggestCluster, "Un dossier par cluster Kubernetes", fieldCluster, clusterName},
-		{SuggestNamespace, "Un dossier par espace de noms Kubernetes", fieldNamespace, namespaceOf},
-		{SuggestNode, "Un dossier par machine", fieldNode, func(t *Target) string { return t.Node }},
-	} {
-		sg := RuleSuggestion{Key: k.key, Title: k.title}
-		counts := map[string]int{}
-		for i := range sn.targets {
-			v := k.value(&sn.targets[i].Target)
-			if !suggestable(v) {
-				sg.Left++
-				continue
-			}
-			counts[v]++
+	for _, k := range folderKinds {
+		if sg, ok := k.suggest(sn.targets, taken); ok {
+			out = append(out, sg)
 		}
-		if len(counts) == 0 || len(counts) > maxSuggested || (len(counts) == 1 && sg.Left == 0) {
-			continue
-		}
-		for v, n := range counts {
-			sg.Folders = append(sg.Folders, Folder{Name: v, Targets: n})
-			if !taken[strings.ToLower(v)] {
-				sg.Rules = append(sg.Rules, v+"="+k.field+":"+strings.ToLower(v))
-			}
-		}
-		if len(sg.Rules) == 0 {
-			continue
-		}
-		slices.Sort(sg.Rules)
-		slices.SortFunc(sg.Folders, func(a, b Folder) int {
-			return cmp.Or(cmp.Compare(b.Targets, a.Targets), strings.Compare(a.Name, b.Name))
-		})
+	}
+	if sg, ok := envSuggestion(sn.targets); ok {
 		out = append(out, sg)
 	}
 	return out, nil
+}
+
+// Mots qui disent l'environnement d'un nom (espace de noms, projet, machine), pris comme mots
+// entiers : « product » n'est pas « prod », « preprod » est un essai.
+var (
+	prodWords = []string{"prod", "production", "prd", "live"}
+	testWords = []string{"test", "tests", "testing", "staging", "stage", "preprod", "recette", "dev", "develop", "preview", "qa", "uat", "sandbox", "demo"}
+)
+
+// envOf : l'étiquette d'environnement que suggère un nom ("" : aucune).
+func envOf(name string) string {
+	words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return r < 'a' || r > 'z' })
+	switch {
+	case slices.ContainsFunc(words, func(w string) bool { return slices.Contains(testWords, w) }):
+		return LabelTest
+	case slices.ContainsFunc(words, func(w string) bool { return slices.Contains(prodWords, w) }):
+		return LabelProd
+	}
+	return ""
+}
+
+// envSuggestion propose env:prod et env:test d'après les noms qui le disent (espace de noms,
+// projet, machine), pour les cibles qui n'ont pas encore d'étiquette d'environnement.
+func envSuggestion(ts []TargetSummary) (RuleSuggestion, bool) {
+	counts := map[envMatch]int{}
+	for i := range ts {
+		if m, ok := envMatchOf(&ts[i]); ok {
+			counts[m]++
+		}
+	}
+	if len(counts) == 0 || len(counts) > maxSuggested {
+		return RuleSuggestion{}, false
+	}
+	sg := RuleSuggestion{Key: SuggestEnv, Title: "Étiqueter l'environnement : env:prod relève la criticité, env:test l'abaisse", Labels: true}
+	patterns := map[string][]string{}
+	for m, n := range counts {
+		patterns[m.label] = append(patterns[m.label], m.field+":"+strings.ToLower(m.value))
+		sg.Folders = append(sg.Folders, Folder{Name: m.value + " → " + m.label, Targets: n})
+	}
+	for _, l := range []string{LabelProd, LabelTest} {
+		if p := patterns[l]; len(p) > 0 {
+			slices.Sort(p)
+			sg.Rules = append(sg.Rules, l+"="+strings.Join(slices.Compact(p), ","))
+		}
+	}
+	sortFolders(sg.Folders)
+	return sg, true
+}
+
+// envMatch : le nom qui dit l'environnement d'une cible, et le champ où il est lu.
+type envMatch struct{ label, field, value string }
+
+// envMatchOf : l'environnement que disent les noms d'une cible sans étiquette d'environnement
+// (espace de noms, puis projet, puis machine).
+func envMatchOf(t *TargetSummary) (envMatch, bool) {
+	if HasLabel(t.Labels, LabelProd) || HasLabel(t.Labels, LabelTest) {
+		return envMatch{}, false
+	}
+	for _, c := range []struct{ field, value string }{{fieldNamespace, namespaceOf(&t.Target)}, {fieldProject, cmp.Or(t.CoolifyProject, t.Project)}, {fieldNode, t.Node}} {
+		if l := envOf(c.value); l != "" && suggestable(c.value) {
+			return envMatch{l, c.field, c.value}, true
+		}
+	}
+	return envMatch{}, false
+}
+
+// folderKind : une façon de ranger, un dossier par valeur d'un champ.
+type folderKind struct {
+	key, title, field string
+	value             func(*Target) string
+}
+
+var folderKinds = []folderKind{
+	{SuggestCoolify, "Un dossier par projet Coolify", fieldProject, func(t *Target) string { return t.CoolifyProject }},
+	{SuggestCluster, "Un dossier par cluster Kubernetes", fieldCluster, clusterName},
+	{SuggestNamespace, "Un dossier par espace de noms Kubernetes", fieldNamespace, namespaceOf},
+	{SuggestNode, "Un dossier par machine", fieldNode, func(t *Target) string { return t.Node }},
+}
+
+// suggest : le rangement de cette façon, s'il fait au moins deux parts et ajoute une règle
+// (taken : les dossiers déjà réglés, en minuscules).
+func (k folderKind) suggest(ts []TargetSummary, taken map[string]bool) (RuleSuggestion, bool) {
+	sg := RuleSuggestion{Key: k.key, Title: k.title}
+	counts := map[string]int{}
+	for i := range ts {
+		if v := k.value(&ts[i].Target); suggestable(v) {
+			counts[v]++
+		} else {
+			sg.Left++
+		}
+	}
+	if len(counts) == 0 || len(counts) > maxSuggested || (len(counts) == 1 && sg.Left == 0) {
+		return sg, false
+	}
+	for v, n := range counts {
+		sg.Folders = append(sg.Folders, Folder{Name: v, Targets: n})
+		if !taken[strings.ToLower(v)] {
+			sg.Rules = append(sg.Rules, v+"="+k.field+":"+strings.ToLower(v))
+		}
+	}
+	slices.Sort(sg.Rules)
+	sortFolders(sg.Folders)
+	return sg, len(sg.Rules) > 0
+}
+
+// sortFolders : les plus gros d'abord, puis par nom.
+func sortFolders(fs []Folder) {
+	slices.SortFunc(fs, func(a, b Folder) int {
+		return cmp.Or(cmp.Compare(b.Targets, a.Targets), strings.Compare(a.Name, b.Name))
+	})
 }
 
 // clusterName : le cluster d'un pod, ou la machine qui le porte quand il n'est pas nommé
@@ -131,7 +214,7 @@ func suggestable(v string) bool {
 
 // Suggestion : le rangement proposé de cette clé (faux : il n'y a rien à proposer).
 func (s *Store) Suggestion(ctx context.Context, key string) (RuleSuggestion, bool, error) {
-	all, err := s.FolderSuggestions(ctx)
+	all, err := s.RuleSuggestions(ctx)
 	if err != nil {
 		return RuleSuggestion{}, false, err
 	}

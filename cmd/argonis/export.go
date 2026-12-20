@@ -19,27 +19,42 @@ import (
 // staleAfter : au-delà, l'export prévient que la dernière analyse est ancienne.
 const staleAfter = 2 * 24 * time.Hour
 
-// runExport : `argonis export`, les constats de la base du principal en CSV ou en JSON.
-func runExport(ctx context.Context, args []string) (err error) {
+// exportFlags : les options de `argonis export`.
+type exportFlags struct {
+	format, output, folder, label string
+	all                           bool
+	sep                           rune
+}
+
+func parseExport(args []string) (exportFlags, error) {
+	var x exportFlags
 	fset := flag.NewFlagSet("argonis export", flag.ContinueOnError)
-	format := fset.String("format", export.FormatCSV, "csv ou json")
-	all := fset.Bool("all", false, "tous les constats : bruit et constats écartés compris (par défaut : les pertinents)")
-	output := fset.String("output", "", "fichier à écrire (par défaut : la sortie standard)")
+	fset.StringVar(&x.format, "format", export.FormatCSV, "csv ou json")
+	fset.BoolVar(&x.all, "all", false, "tous les constats : bruit et constats écartés compris (par défaut : les pertinents)")
+	fset.StringVar(&x.output, "output", "", "fichier à écrire (par défaut : la sortie standard)")
 	sepFlag := fset.String("sep", ",", "séparateur des colonnes du CSV : « , », « ; » (Excel en français) ou « tab »")
-	folder := fset.String("dossier", "", "seulement les cibles de ce dossier (« - » : celles sans dossier)")
+	fset.StringVar(&x.folder, "dossier", "", "seulement les cibles de ce dossier (« - » : celles sans dossier)")
+	fset.StringVar(&x.label, "etiquette", "", "seulement les cibles qui portent cette étiquette (env:prod…)")
 	if err := fset.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
+		return x, err
 	}
 	if fset.NArg() > 0 {
-		return fmt.Errorf("argument inattendu : %s", fset.Arg(0))
+		return x, fmt.Errorf("argument inattendu : %s", fset.Arg(0))
 	}
-	if *format != export.FormatCSV && *format != export.FormatJSON {
-		return fmt.Errorf("--format %q : csv ou json", *format)
+	if x.format != export.FormatCSV && x.format != export.FormatJSON {
+		return x, fmt.Errorf("--format %q : csv ou json", x.format)
 	}
-	sep, err := export.ParseSep(*sepFlag)
+	var err error
+	x.sep, err = export.ParseSep(*sepFlag)
+	return x, err
+}
+
+// runExport : `argonis export`, les constats de la base du principal en CSV ou en JSON.
+func runExport(ctx context.Context, args []string) (err error) {
+	x, err := parseExport(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -53,15 +68,15 @@ func runExport(ctx context.Context, args []string) (err error) {
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
 	var out io.Writer = os.Stdout
-	if *output != "" {
-		f, err := os.Create(*output)
+	if x.output != "" {
+		f, err := os.Create(x.output)
 		if err != nil {
 			return err
 		}
 		defer func() { err = errors.Join(err, f.Close()) }()
 		out = f
 	}
-	if err := exportFindings(inFolder(ctx, *folder), st, out, *format, sep, *all); err != nil {
+	if err := exportFindings(inFolder(ctx, x.folder, x.label), st, out, x.format, x.sep, x.all); err != nil {
 		return err
 	}
 	last, err := st.LastSuccess(ctx, collector.KindMatch)
@@ -72,12 +87,15 @@ func runExport(ctx context.Context, args []string) (err error) {
 	return err
 }
 
-// inFolder restreint les lectures à un dossier ("" : toutes).
-func inFolder(ctx context.Context, folder string) context.Context {
-	if folder == "" {
-		return ctx
+// inFolder restreint les lectures à un dossier et à une étiquette ("" : toutes).
+func inFolder(ctx context.Context, folder, label string) context.Context {
+	if folder != "" {
+		ctx = store.WithFolder(ctx, folder)
 	}
-	return store.WithFolder(ctx, folder)
+	if label != "" {
+		ctx = store.WithLabel(ctx, label)
+	}
+	return ctx
 }
 
 // openExportStore ouvre la base en lecture seule, avec un message qui dit quoi faire.

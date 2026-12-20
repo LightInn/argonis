@@ -9,7 +9,7 @@ import (
 	"github.com/LightInn/argonis/internal/report"
 )
 
-func TestFolderSuggestions(t *testing.T) {
+func TestRuleSuggestions(t *testing.T) {
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.SyncTargets(ctx, "vps1", []Target{
@@ -21,7 +21,7 @@ func TestFolderSuggestions(t *testing.T) {
 		{ID: "k3s1/pod:a", Kind: KindContainer, Name: "a", Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: "prod-eu", Namespace: "boutique"}},
 		{ID: "k3s1/pod:dns", Kind: KindContainer, Name: "dns", Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: "prod-eu", Namespace: "kube-system"}},
 	}, ""))
-	sgs, err := st.FolderSuggestions(ctx)
+	sgs, err := st.RuleSuggestions(ctx)
 	must(t, err)
 	by := map[string]RuleSuggestion{}
 	for _, sg := range sgs {

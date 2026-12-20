@@ -274,7 +274,7 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 	// Les réplicas d'une charge de travail lus sur plusieurs nœuds forment une seule ligne.
 	rows := store.MergeReplicas(ov.Targets)
 	d := projetsData{scope: scopeOf(r), Tab: pageProjets, Version: s.Version, Overview: ov, Groups: projectGroups(groupTargets(rows), plan.Actions), Targets: len(rows), Now: time.Now()}
-	if d.Folder == "" {
+	if d.Folder == "" && d.Label == "" {
 		d.Folders = folderGroups(rows, plan.Actions)
 	}
 	folders, err := s.Store.Folders(r.Context())

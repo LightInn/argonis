@@ -135,8 +135,8 @@ func TestFolderScopeSharesParts(t *testing.T) {
 	must(t, st.SetFleetRules(ctx, "client-a=web", ""))
 	sn, err := st.snapAll(ctx)
 	must(t, err)
-	sub := sn.inFolder("client-a")
-	if sub != sn.inFolder("CLIENT-A") {
+	sub := sn.inFolder("client-a", "")
+	if sub != sn.inFolder("CLIENT-A", "") {
 		t.Error("l'instantané dérivé doit être gardé")
 	}
 	for i := range sub.findings {

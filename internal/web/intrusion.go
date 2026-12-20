@@ -139,7 +139,7 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := intrusionData{fleetWide: rememberedFolder(r), Tab: pageIntrusions, Version: s.Version, Closed: closed}
+	d := intrusionData{fleetWide: s.remembered(r), Tab: pageIntrusions, Version: s.Version, Closed: closed}
 	var fleet store.Fleet
 	now := time.Now()
 	for _, n := range nodes {

@@ -72,7 +72,7 @@ func TestMissingFolder(t *testing.T) {
 	for _, path := range []string{"/", "/correctifs", "/failles", "/projets"} {
 		code, body, hdr := get(t, h, "GET", path+"?dossier=Inconnu", nil)
 		if code != 200 || !strings.Contains(body, "Aucune cible <span class=\"quiet\">dans le dossier Inconnu</span>") ||
-			!strings.Contains(body, `<a href="`+path+`?dossier=">Tout voir</a>`) || strings.Contains(body, "Rien d&#39;analysé") || strings.Contains(body, "rien d&#39;analysé") {
+			!strings.Contains(body, `<a href="`+path+`?dossier=&amp;etiquette=">Tout voir</a>`) || strings.Contains(body, "Rien d&#39;analysé") || strings.Contains(body, "rien d&#39;analysé") {
 			t.Errorf("%s : dossier inconnu (%d)", path, code)
 		}
 		if !strings.Contains(hdr.Get("Set-Cookie"), "Max-Age=0") {
@@ -83,6 +83,11 @@ func TestMissingFolder(t *testing.T) {
 	_, body, hdr := get(t, h, "GET", "/failles", map[string]string{"Cookie": cookieFolder + "=ancien"})
 	if !strings.Contains(hdr.Get("Set-Cookie"), cookieFolder+"=; Path=/; Max-Age=0") || !strings.Contains(body, "dans le dossier ancien") {
 		t.Errorf("cookie d'un dossier disparu : %q", hdr.Get("Set-Cookie"))
+	}
+	// Une étiquette sans cible, de même.
+	_, body, hdr = get(t, h, "GET", "/failles?etiquette=nulle", nil)
+	if !strings.Contains(body, "Aucune cible <span class=\"quiet\">avec l'étiquette nulle</span>") || !strings.Contains(hdr.Get("Set-Cookie"), cookieLabel+"=; Path=/; Max-Age=0") {
+		t.Errorf("étiquette inconnue : %q", hdr.Get("Set-Cookie"))
 	}
 	_, body, hdr = get(t, h, "GET", "/failles", map[string]string{"Cookie": cookieFolder + "=client-a"})
 	if hdr.Get("Set-Cookie") != "" || strings.Contains(body, "folder-missing") || !strings.Contains(body, "Dossier <b>client-a</b>") {
@@ -124,9 +129,12 @@ func TestFolderCookieSecure(t *testing.T) {
 }
 
 // TestFleetWidePages : Historique et Intrusions montrent toute la flotte et le disent quand un
-// dossier est mémorisé ; sans dossier, rien de plus.
+// dossier ou une étiquette sont mémorisés ; sans eux, ou pour un dossier disparu, rien de plus.
 func TestFleetWidePages(t *testing.T) {
 	st := seed(t)
+	if err := st.SetFleetRules(context.Background(), "client-a=project:perso*", "env:prod=node:vps1"); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := New(st, "", "test")
 	if err != nil {
 		t.Fatal(err)
@@ -134,11 +142,17 @@ func TestFleetWidePages(t *testing.T) {
 	h := srv.Handler()
 	for _, path := range []string{"/historique", "/intrusions"} {
 		_, body, _ := get(t, h, "GET", path, map[string]string{"Cookie": cookieFolder + "=client-a"})
-		if !strings.Contains(body, "Toute la flotte : le dossier <b>client-a</b> ne s'applique pas ici") || strings.Contains(body, "Dossier <b>") {
+		if !strings.Contains(body, "Toute la flotte : le dossier client-a ne s&#39;applique pas ici") || strings.Contains(body, "Dossier <b>") {
 			t.Errorf("%s : le dossier mémorisé doit être dit ignoré", path)
 		}
-		if _, body, _ = get(t, h, "GET", path, nil); strings.Contains(body, "Toute la flotte") {
-			t.Errorf("%s : sans dossier, pas de mention", path)
+		_, body, _ = get(t, h, "GET", path, map[string]string{"Cookie": cookieFolder + "=client-a; " + cookieLabel + "=env%3Aprod"})
+		if !strings.Contains(body, "Toute la flotte : le dossier client-a et l&#39;étiquette env:prod ne s&#39;appliquent pas ici") {
+			t.Errorf("%s : dossier et étiquette mémorisés", path)
+		}
+		for _, c := range []string{"", cookieFolder + "=ancien"} {
+			if _, body, _ = get(t, h, "GET", path, map[string]string{"Cookie": c}); strings.Contains(body, "Toute la flotte") {
+				t.Errorf("%s, cookie %q : pas de mention", path, c)
+			}
 		}
 	}
 }

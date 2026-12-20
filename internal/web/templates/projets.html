@@ -38,11 +38,11 @@
   <ul class="suggest-list">
   {{range .}}<li>
     <span class="sg-title">{{.Title}}</span>
-    <span class="sg-folders small muted">{{range $i, $f := .Folders}}{{if lt $i 6}}{{if $i}}, {{end}}{{$f.Name}} ({{$f.Targets}}){{end}}{{end}}{{if gt (len .Folders) 6}}… {{len .Folders}} dossiers{{end}}{{if .Left}} · {{.Left}} {{plural .Left "cible reste" "cibles restent"}} sans dossier{{end}}</span>
-    <form hx-post="/projets/regles" hx-swap="none"><input type="hidden" name="key" value="{{.Key}}"><button type="submit" class="btn secondary dense">Ranger ainsi</button></form>
+    <span class="sg-folders small muted">{{range $i, $f := .Folders}}{{if lt $i 6}}{{if $i}}, {{end}}{{$f.Name}} ({{$f.Targets}}){{end}}{{end}}{{if gt (len .Folders) 6}}… {{len .Folders}} {{if .Labels}}noms{{else}}dossiers{{end}}{{end}}{{if and .Left (not .Labels)}} · {{.Left}} {{plural .Left "cible reste" "cibles restent"}} sans dossier{{end}}</span>
+    <form hx-post="/projets/regles" hx-swap="none"><input type="hidden" name="key" value="{{.Key}}"><button type="submit" class="btn secondary dense">{{if .Labels}}Étiqueter ainsi{{else}}Ranger ainsi{{end}}</button></form>
   </li>{{end}}
   </ul>
-  <p class="muted small">Les règles s'ajoutent à celles de <a href="/parametres?tab=fleet">Réglages, Dossiers</a>, où elles se relisent et se retirent. Un choix à la main l'emporte toujours.</p>
+  <p class="muted small">Les règles s'ajoutent à celles de <a href="/parametres?tab=fleet">Réglages, Dossiers</a>, où elles se relisent et se retirent. Un choix à la main l'emporte toujours, criticité comprise.</p>
 </details>{{end}}
 {{if and .Groups (not .Names)}}<details class="pg-place pg-place-page"><summary class="muted small">Ranger dans un dossier</summary>
   <form hx-post="/projets/ranger" hx-swap="none">
@@ -68,7 +68,7 @@
       {{if .PublicPorts}}<span class="exposed small" title="Ports publiés : {{join .PublicPorts ", "}}">exposée</span>{{end}}
       {{if eq .Origin "used"}}<span class="muted small" title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">telle quelle</span>{{end}}
       {{if .SourceError}}<span class="err-text small" title="{{.SourceError}}">inventaire en échec</span>{{end}}
-      {{range .Labels}}<span class="tag">{{.}}</span>{{end}}</span>
+      {{range .Labels}}<a class="tag" href="?etiquette={{urlquery .}}" title="Ne voir que les cibles {{.}}">{{.}}</a>{{end}}</span>
     <span class="pt-gestes small">{{if $n}}<a href="/targets/{{pathEsc .ID}}#actions">{{$n}} {{plural $n "geste" "gestes"}}</a>{{end}}</span>
     <span class="pt-pills small muted">{{if .Relevant.Total}}{{.Relevant.Total}} {{plural .Relevant.Total "faille" "failles"}}{{else}}aucune faille{{end}}{{if .Noise}} <span title="Probablement non atteignables ou non utilisées">(+{{.Noise}} masquées)</span>{{end}}</span>
   </li>{{end}}

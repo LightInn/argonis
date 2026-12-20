@@ -78,19 +78,23 @@ type handlers struct {
 // SummaryInput restreint la vue d'ensemble à un dossier.
 type SummaryInput struct {
 	Folder string `json:"folder,omitempty" jsonschema:"dossier (voir folders dans argonis_summary) ; - pour les cibles sans dossier"`
+	Label  string `json:"label,omitempty" jsonschema:"étiquette des cibles, par exemple env:prod"`
 }
 
 func (h handlers) summary(ctx context.Context, _ *mcp.CallToolRequest, in SummaryInput) (*mcp.CallToolResult, remote.Summary, error) {
-	out, err := remote.BuildSummary(inFolder(ctx, in.Folder), h.st, h.instance, h.version)
+	out, err := remote.BuildSummary(inFolder(ctx, in.Folder, in.Label), h.st, h.instance, h.version)
 	return nil, out, err
 }
 
-// inFolder restreint les lectures à un dossier ("" : toutes).
-func inFolder(ctx context.Context, folder string) context.Context {
-	if folder == "" {
-		return ctx
+// inFolder restreint les lectures à un dossier et à une étiquette ("" : toutes).
+func inFolder(ctx context.Context, folder, label string) context.Context {
+	if folder != "" {
+		ctx = store.WithFolder(ctx, folder)
 	}
-	return store.WithFolder(ctx, folder)
+	if label != "" {
+		ctx = store.WithLabel(ctx, label)
+	}
+	return ctx
 }
 
 // FindingsInput filtre les constats.
@@ -106,6 +110,7 @@ type FindingsInput struct {
 	Relevant string `json:"relevance,omitempty" jsonschema:"pertinence : relevant (défaut, masque le bruit), noise (failles probablement non atteignables ou non utilisées), unlikely, unused ou all"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"nombre maximal de constats, 50 par défaut, 500 au plus"`
 	Folder   string `json:"folder,omitempty" jsonschema:"dossier (voir folders dans argonis_summary) ; - pour les cibles sans dossier"`
+	Label    string `json:"label,omitempty" jsonschema:"étiquette des cibles, par exemple env:prod"`
 }
 
 // FindingsOutput est la liste renvoyée.
@@ -119,7 +124,7 @@ func (h handlers) findings(ctx context.Context, _ *mcp.CallToolRequest, in Findi
 	if err != nil {
 		return nil, FindingsOutput{}, err
 	}
-	fs, err := h.st.Findings(inFolder(ctx, in.Folder), f)
+	fs, err := h.st.Findings(inFolder(ctx, in.Folder, in.Label), f)
 	if err != nil {
 		return nil, FindingsOutput{}, err
 	}

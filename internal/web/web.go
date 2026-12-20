@@ -894,19 +894,20 @@ var funcs = template.FuncMap{
 		}
 		return one
 	},
-	"originLabel":    store.OriginLabel,
-	"roles":          func() []string { return store.Roles },
-	"outages":        func() []string { return store.Outages },
-	"roleLabel":      store.RoleLabel,
-	"exportURL":      exportURL,
-	"folderOf":       folderOf,
-	"folderLabel":    folderLabel,
-	"outageLabel":    store.OutageLabel,
-	"stageLabel":     store.StageLabel,
-	"criticalities":  func() []string { return []string{store.CriticalityHigh, store.CriticalityNormal, store.CriticalityLow} },
-	"statusLabel":    store.StatusLabel,
-	"statuses":       func() []string { return store.Statuses },
-	"relevanceLabel": relevance.Label,
+	"originLabel":      store.OriginLabel,
+	"roles":            func() []string { return store.Roles },
+	"outages":          func() []string { return store.Outages },
+	"roleLabel":        store.RoleLabel,
+	"exportURL":        exportURL,
+	"folderOf":         folderOf,
+	"folderLabel":      folderLabel,
+	"outageLabel":      store.OutageLabel,
+	"stageLabel":       store.StageLabel,
+	"labelCriticality": store.LabelCriticality,
+	"criticalities":    func() []string { return []string{store.CriticalityHigh, store.CriticalityNormal, store.CriticalityLow} },
+	"statusLabel":      store.StatusLabel,
+	"statuses":         func() []string { return store.Statuses },
+	"relevanceLabel":   relevance.Label,
 	"basisLabel": func(b string) string {
 		if b == relevance.Detected {
 			return "constaté"

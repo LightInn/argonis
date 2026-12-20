@@ -440,9 +440,11 @@ Pour ranger une flotte de projets (personnels, clients, travail) : chaque cible 
   perso=project:blog,name:vaultwarden
   k3s=cluster:k3s-*
   ```
+- **Proposés** : la page Projets propose des rangements tirés de la flotte (un dossier par projet Coolify, par cluster, par espace de noms ou par machine ; `env:prod` et `env:test` d'après les noms qui le disent), acceptés d'un clic : leurs règles s'ajoutent à celles des réglages.
+- **Environnement** : l'étiquette `env:prod` relève la criticité d'une cible (+10 de priorité), `env:test` l'abaisse (−15) ; une criticité choisie à la main (critique ou faible) l'emporte.
 - **À la main** : sur la page Projets, « Ranger dans un dossier » sous chaque groupe ; le dossier choisi l'emporte sur les règles, les étiquettes s'ajoutent. Un dossier vide rend la main aux règles.
 - **Page Projets** : une ligne par dossier, repliable, qui dit combien de gestes il porte et combien sont urgents ; « filtrer » restreint tout le dashboard à ce dossier.
-- **Filtre** : `?dossier=nom` (ou `?dossier=-`, les cibles sans dossier) restreint l'Aperçu, À faire, Failles, Projets et l'export ; il suit la navigation jusqu'à « × ». L'API et le MCP acceptent `folder` (voir [docs/api.md](docs/api.md)).
+- **Filtre** : `?dossier=nom` (ou `?dossier=-`, les cibles sans dossier) restreint l'Aperçu, À faire, Failles, Projets et l'export ; il suit la navigation jusqu'à « × ». `?etiquette=env:prod` fait de même par étiquette (un clic sur une étiquette de Projets), et se combine avec le dossier. L'API et le MCP acceptent `folder` et `label` (voir [docs/api.md](docs/api.md)), l'export `--dossier` et `--etiquette`.
 - **Alertes par dossier** : `https://… dossier=client-a` dans les destinations n'y envoie que les failles de ce dossier (les événements de la flotte, machine silencieuse, veille ou intrusion, ne vont qu'aux destinations sans dossier). Son rapport de la semaine ne parle que du dossier : ses gestes, ses failles corrigées et apparues. `argonis export --dossier client-a` en sort la liste. Un motif `cluster:` vise le cluster Kubernetes d'un pod (sinon la machine qui le porte).
 
 ## Suivre les failles

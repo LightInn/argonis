@@ -329,6 +329,9 @@ func (s *Server) auth(next authedHandler) http.HandlerFunc {
 		if f := r.URL.Query().Get("folder"); f != "" { // lectures restreintes à un dossier
 			ctx = store.WithFolder(ctx, f)
 		}
+		if l := r.URL.Query().Get("label"); l != "" { // et à une étiquette
+			ctx = store.WithLabel(ctx, l)
+		}
 		next(ctx, w, r, id)
 	}
 }

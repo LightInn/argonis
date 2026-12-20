@@ -754,7 +754,7 @@ func (as *assembly) target(t *targetRow) {
 	t.Origin = originOf(set.origin, t.Kind, cmp.Or(t.CoolifyGit, built), t.Own)
 	t.Folder, t.Labels = as.in.fleet.place(&t.Target, set)
 	t.OwnFolder, t.OwnLabels = set.folder, set.labels
-	crit := cmp.Or(set.criticality, CriticalityNormal)
+	crit := LabelCriticality(set.criticality, t.Labels)
 	role := set.role
 	if role == "" {
 		role = GuessRole(t.Kind, t.Image, t.Name)

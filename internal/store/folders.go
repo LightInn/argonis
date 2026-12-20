@@ -295,24 +295,49 @@ func InFolder(folder, want string) bool {
 	return strings.EqualFold(folder, want)
 }
 
-// HasFolder dit si une cible présente est dans le dossier (NoFolder : sans dossier), sans le
-// filtre du contexte : un dossier renommé ou vidé n'en a plus.
-func (s *Store) HasFolder(ctx context.Context, folder string) (bool, error) {
+// HasScope dit si une cible présente est dans le dossier (NoFolder : sans dossier) et porte
+// l'étiquette ("" : peu importe), sans le filtre du contexte : un dossier renommé ou vidé,
+// une étiquette retirée n'en ont plus.
+func (s *Store) HasScope(ctx context.Context, folder, label string) (bool, error) {
 	sn, err := s.snapAll(ctx)
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(sn.targets, func(t TargetSummary) bool { return InFolder(t.Folder, folder) }), nil
+	return slices.ContainsFunc(sn.targets, func(t TargetSummary) bool { return inScope(t.Folder, t.Labels, folder, label) }), nil
 }
 
-// snap renvoie l'instantané, restreint au dossier du contexte s'il y en a un.
+type labelKey struct{}
+
+// WithLabel restreint les lectures du contexte aux cibles qui portent cette étiquette ("" :
+// toutes). Se combine avec WithFolder.
+func WithLabel(ctx context.Context, label string) context.Context {
+	return context.WithValue(ctx, labelKey{}, label)
+}
+
+// LabelScope : l'étiquette à laquelle le contexte est restreint ("" : aucune).
+func LabelScope(ctx context.Context) string {
+	l, _ := ctx.Value(labelKey{}).(string)
+	return l
+}
+
+// HasLabel : la cible porte-t-elle l'étiquette (sans tenir compte de la casse) ?
+func HasLabel(labels []string, want string) bool {
+	return slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(l, want) })
+}
+
+// inScope : une cible de ce dossier et de ces étiquettes est-elle dans la restriction ?
+func inScope(folder string, labels []string, wantFolder, wantLabel string) bool {
+	return (wantFolder == "" || InFolder(folder, wantFolder)) && (wantLabel == "" || HasLabel(labels, wantLabel))
+}
+
+// snap renvoie l'instantané, restreint au dossier et à l'étiquette du contexte s'il y en a.
 func (s *Store) snap(ctx context.Context) (*snapshot, error) {
 	sn, err := s.snapAll(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if f := FolderScope(ctx); f != "" {
-		return sn.inFolder(f), nil
+	if f, l := FolderScope(ctx), LabelScope(ctx); f != "" || l != "" {
+		return sn.inFolder(f, l), nil
 	}
 	return sn, nil
 }
@@ -326,10 +351,11 @@ type folderSubs struct {
 	subs map[string]*snapshot
 }
 
-// inFolder dérive l'instantané des cibles d'un dossier : mêmes constats (copiés, leurs parties
-// partagées ne le sont pas), mêmes fiches, calculs de vue (vue d'ensemble, plan) refaits.
-func (sn *snapshot) inFolder(folder string) *snapshot {
-	key := strings.ToLower(folder)
+// inFolder dérive l'instantané des cibles d'un dossier et d'une étiquette ("" : sans
+// restriction de ce côté) : mêmes constats (copiés, leurs parties partagées ne le sont pas),
+// mêmes fiches, calculs de vue (vue d'ensemble, plan) refaits.
+func (sn *snapshot) inFolder(folder, label string) *snapshot {
+	key := strings.ToLower(folder) + "\x00" + strings.ToLower(label)
 	sn.folders.mu.Lock()
 	defer sn.folders.mu.Unlock()
 	if sub := sn.folders.subs[key]; sub != nil {
@@ -337,7 +363,7 @@ func (sn *snapshot) inFolder(folder string) *snapshot {
 	}
 	sub := &snapshot{gen: sn.gen, builtAt: sn.builtAt, feeds: sn.feeds, byTarget: map[string][]int{}, byVuln: map[string][]int{}, services: map[string][]HostService{}}
 	for _, t := range sn.targets {
-		if InFolder(t.Folder, folder) {
+		if inScope(t.Folder, t.Labels, folder, label) {
 			sub.targets = append(sub.targets, t)
 			if svc, ok := sn.services[t.ID]; ok {
 				sub.services[t.ID] = svc
@@ -346,7 +372,7 @@ func (sn *snapshot) inFolder(folder string) *snapshot {
 	}
 	for i := range sn.findings {
 		f := &sn.findings[i]
-		if !InFolder(f.Folder, folder) {
+		if !inScope(f.Folder, f.Labels, folder, label) {
 			continue
 		}
 		sub.byTarget[f.TargetID] = append(sub.byTarget[f.TargetID], len(sub.findings))

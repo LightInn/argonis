@@ -9,7 +9,7 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-// Rangements proposés (store.FolderSuggestions) : acceptés d'un clic depuis Projets. Les règles
+// Rangements proposés (store.RuleSuggestions) : acceptés d'un clic depuis Projets. Les règles
 // s'ajoutent à celles en vigueur et s'enregistrent comme un réglage (Réglages, Interface), où
 // elles se relisent et se retirent ; elles valent tout de suite, sans attendre le collecteur.
 
@@ -29,7 +29,11 @@ func (s *Server) adopt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rien à ranger : la flotte a changé, rechargez la page", http.StatusConflict)
 		return
 	}
-	if err := s.addRules(ctx, settings.KeyFolders, sg.Rules); err != nil {
+	key := settings.KeyFolders
+	if sg.Labels {
+		key = settings.KeyLabels
+	}
+	if err := s.addRules(ctx, key, sg.Rules); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -61,10 +65,10 @@ func (s *Server) addRules(ctx context.Context, key string, lines []string) error
 
 // suggestions : les rangements proposés sur Projets, hors d'un dossier.
 func (d *projetsData) suggestions(ctx context.Context, st *store.Store) error {
-	if d.Folder != "" {
+	if d.Folder != "" || d.Label != "" {
 		return nil
 	}
 	var err error
-	d.Suggested, err = st.FolderSuggestions(ctx)
+	d.Suggested, err = st.RuleSuggestions(ctx)
 	return err
 }

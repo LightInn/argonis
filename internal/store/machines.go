@@ -87,18 +87,13 @@ func (s *Store) Machines(ctx context.Context, now time.Time) ([]Machine, error) 
 		}
 		return m
 	}
-	scoped := FolderScope(ctx) != ""
+	scoped := FolderScope(ctx) != "" || LabelScope(ctx) != ""
 	for _, t := range ov.Targets {
-		get(t.Node).target(&t.Target, t.Folder)
+		addTarget(get(t.Node), &t.Target, t.Folder)
 	}
 	for _, n := range nodes {
-		if n.Revoked || (scoped && by[n.Name] == nil) {
-			continue
-		}
-		m := get(n.Name)
-		m.Known, m.LastSeen, m.Silent = true, n.LastSeen, n.Silent(now)
-		if n.Role == RoleSecondary {
-			m.Role = MachineSecondary
+		if !n.Revoked && (!scoped || by[n.Name] != nil) {
+			addNode(get(n.Name), n, now)
 		}
 	}
 	countGestures(by, plan.Actions)
@@ -113,8 +108,16 @@ func (s *Store) Machines(ctx context.Context, now time.Time) ([]Machine, error) 
 	return out, nil
 }
 
-// target compte une cible de la machine : son dossier, ses pods, le rôle d'une instance.
-func (m *Machine) target(t *Target, folder string) {
+// addNode : ce que l'enregistrement de la machine dit d'elle.
+func addNode(m *Machine, n Node, now time.Time) {
+	m.Known, m.LastSeen, m.Silent = true, n.LastSeen, n.Silent(now)
+	if n.Role == RoleSecondary {
+		m.Role = MachineSecondary
+	}
+}
+
+// addTarget compte une cible de la machine : son dossier, ses pods, le rôle d'une instance.
+func addTarget(m *Machine, t *Target, folder string) {
 	m.Targets++
 	if !slices.Contains(m.Folders, folder) {
 		m.Folders = append(m.Folders, folder)

@@ -49,7 +49,7 @@ func TestFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body, _ = get(t, h, "GET", "/projets", nil)
-	for _, want := range []string{`class="pfolder`, ">client-a<", ">Sans dossier<", `href="?dossier=client-a"`, `<span class="tag">env:prod</span>`, "2 dossiers, "} {
+	for _, want := range []string{`class="pfolder`, ">client-a<", ">Sans dossier<", `href="?dossier=client-a"`, `<a class="tag" href="?etiquette=env%3Aprod"`, "2 dossiers, "} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Projets par dossier : %q absent", want)
 		}
@@ -101,6 +101,16 @@ func TestFolders(t *testing.T) {
 	_, body, _ = get(t, h, "GET", "/projets?dossier=", nil)
 	if !strings.Contains(body, ">perso<") || strings.Contains(body, ">Sans dossier<") || !strings.Contains(body, `value="perso"`) {
 		t.Error("le dossier choisi à la main doit l'emporter")
+	}
+
+	// Le filtre par étiquette, comme celui par dossier : une puce, un cookie, combinable.
+	_, body, hdr = get(t, h, "GET", "/failles?etiquette=client:x&kev=1", nil)
+	if !strings.Contains(body, "Étiquette <b>client:x</b>") || !strings.Contains(body, `href="/failles?etiquette=&amp;kev=1"`) || !strings.Contains(hdr.Get("Set-Cookie"), "argonis_etiquette=client%3Ax") {
+		t.Error("puce d'étiquette absente ou cookie non posé")
+	}
+	_, body, _ = get(t, h, "GET", "/projets?dossier=&etiquette=client:x", nil)
+	if !strings.Contains(body, "1 cible sur 1 machine") {
+		t.Error("Projets restreint à l'étiquette")
 	}
 }
 

@@ -19,14 +19,22 @@ import (
 const (
 	cookieFolder = "argonis_dossier"
 	paramFolder  = "dossier"
+	cookieLabel  = "argonis_etiquette"
+	paramLabel   = "etiquette"
 	maxFolderLen = 200
 )
 
-// scope : le dossier auquel une page est restreinte ("" : aucun), lu par le layout.
+// scope : le dossier et l'étiquette auxquels une page est restreinte ("" : aucun), lus par le
+// layout.
 type scope struct {
-	Folder  string
-	Clear   string // la même adresse sans le dossier, les autres filtres gardés
-	Missing bool   // aucune cible dans ce dossier (renommé, vidé, vieux lien) : la page le dit
+	Folder     string
+	Clear      string // la même adresse sans le dossier, les autres filtres gardés
+	Label      string
+	ClearLabel string // la même adresse sans l'étiquette
+	ClearAll   string // sans dossier ni étiquette
+	// MissingFolder, MissingLabel : aucune cible dans ce dossier, ou avec cette étiquette
+	// (renommés, vidés, vieux lien) : la page le dit au lieu de passer pour une base vide.
+	MissingFolder, MissingLabel bool
 }
 
 // missingKey marque une requête restreinte à un dossier qui n'a aucune cible.
@@ -35,10 +43,11 @@ type missingKey struct{}
 // folderScope : voir folderOf.
 func (s scope) folderScope() scope { return s }
 
-// folderOf renvoie le dossier d'une page restreinte à un dossier (nil sinon).
+// folderOf renvoie la restriction d'une page restreinte à un dossier ou une étiquette (nil
+// sinon).
 func folderOf(d any) *scope {
 	if f, ok := d.(interface{ folderScope() scope }); ok {
-		if s := f.folderScope(); s.Folder != "" {
+		if s := f.folderScope(); s.Folder != "" || s.Label != "" {
 			return &s
 		}
 	}
@@ -53,49 +62,59 @@ func folderLabel(f string) string {
 	return f
 }
 
-// scopeOf : le dossier de la requête (voir scoped).
+// scopeOf : le dossier et l'étiquette de la requête (voir scoped).
 func scopeOf(r *http.Request) scope {
-	f := store.FolderScope(r.Context())
-	if f == "" {
-		return scope{}
+	s := scope{Folder: store.FolderScope(r.Context()), Label: store.LabelScope(r.Context())}
+	without := func(param string) string {
+		q := r.URL.Query()
+		q.Set(param, "") // vide : l'oublie (et son cookie)
+		q.Del("offset")
+		return r.URL.Path + "?" + q.Encode()
+	}
+	missing, _ := r.Context().Value(missingKey{}).(missingScope)
+	s.MissingFolder, s.MissingLabel = missing.folder, missing.label
+	if s.Folder != "" {
+		s.Clear = without(paramFolder)
+	}
+	if s.Label != "" {
+		s.ClearLabel = without(paramLabel)
 	}
 	q := r.URL.Query()
-	q.Set(paramFolder, "") // vide : oublie le dossier (et son cookie)
+	q.Set(paramFolder, "")
+	q.Set(paramLabel, "")
 	q.Del("offset")
-	missing, _ := r.Context().Value(missingKey{}).(bool)
-	return scope{Folder: f, Clear: r.URL.Path + "?" + q.Encode(), Missing: missing}
+	s.ClearAll = r.URL.Path + "?" + q.Encode()
+	return s
 }
 
-// scoped restreint une page au dossier demandé : ?dossier=x le choisit (et le garde dans
-// un cookie), ?dossier= l'oublie, sinon le cookie décide. Un dossier sans aucune cible
-// (renommé, vidé, vieux lien) n'est pas gardé : la page dit qu'il est vide, et le cookie
-// s'efface, la page suivante montre tout.
+// missingScope : ce qui, du dossier et de l'étiquette demandés, n'a aucune cible.
+type missingScope struct{ folder, label bool }
+
+// scoped restreint une page au dossier et à l'étiquette demandés : ?dossier=x (?etiquette=x)
+// le choisit et le garde dans un cookie, ?dossier= l'oublie, sinon le cookie décide. Un
+// dossier ou une étiquette sans aucune cible (renommés, vidés, vieux lien) n'est pas gardé :
+// la page le dit, et le cookie s'efface, la page suivante montre tout.
 func (s *Server) scoped(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		folder, asked := requestedFolder(r)
-		missing := folder != "" && !s.hasFolder(r.Context(), folder)
-		if asked || missing {
-			c := &http.Cookie{Name: cookieFolder, Value: url.QueryEscape(folder), Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPS(r)} //nolint:gosec // G124 : Secure seulement en HTTPS, sinon le navigateur refuse le cookie (dashboard en http://<ip>) ; il ne porte qu'un nom de dossier
-			if folder == "" || missing {
-				c.Value, c.MaxAge = "", -1
-			}
-			http.SetCookie(w, c)
+		ctx := r.Context()
+		var miss missingScope
+		if folder := s.remember(w, r, paramFolder, cookieFolder, &miss.folder); folder != "" {
+			ctx = store.WithFolder(ctx, folder)
 		}
-		if folder != "" {
-			ctx := store.WithFolder(r.Context(), folder)
-			if missing {
-				ctx = context.WithValue(ctx, missingKey{}, true)
-			}
-			r = r.WithContext(ctx)
+		if label := s.remember(w, r, paramLabel, cookieLabel, &miss.label); label != "" {
+			ctx = store.WithLabel(ctx, label)
 		}
-		h(w, r)
+		if miss.folder || miss.label {
+			ctx = context.WithValue(ctx, missingKey{}, miss)
+		}
+		h(w, r.WithContext(ctx))
 	}
 }
 
 // isHTTPS dit si le navigateur parle en HTTPS : directement, ou à un proxy inverse qui le dit
 // (X-Forwarded-Proto, Forwarded). Un cookie Secure posé en HTTP simple (dashboard ouvert par
-// http://<ip>:8484) serait refusé par le navigateur. Le cookie du dossier n'est pas un
-// secret : croire l'en-tête sans vérifier le proxy ne coûte au pire que le filtre.
+// http://<ip>:8484) serait refusé par le navigateur. Les cookies des filtres ne sont pas des
+// secrets : croire l'en-tête sans vérifier le proxy ne coûte au pire que le filtre.
 func isHTTPS(r *http.Request) bool {
 	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https") {
 		return true
@@ -108,52 +127,82 @@ func isHTTPS(r *http.Request) bool {
 	return false
 }
 
-// fleetWide : une page qui montre toute la flotte, même quand un dossier est mémorisé
-// (Historique, Intrusions) ; le layout le dit, pour qu'aucun chiffre ne passe pour celui du
-// dossier.
+// fleetWide : une page qui montre toute la flotte, même quand un dossier ou une étiquette est
+// mémorisé (Historique, Intrusions) ; le layout le dit, pour qu'aucun chiffre ne passe pour
+// celui du dossier.
 type fleetWide struct {
-	Remembered string // le dossier mémorisé ("" : aucun)
+	Ignored string // « le dossier x ne s'applique »… ("" : rien de mémorisé)
 }
 
-func (f fleetWide) fleetWideFolder() string { return f.Remembered }
+func (f fleetWide) fleetWideScope() string { return f.Ignored }
 
-// fleetWideOf renvoie le dossier mémorisé qu'une page ignore ("" : aucun, ou page restreinte).
+// fleetWideOf renvoie ce qu'une page ignore des filtres mémorisés ("" : rien).
 func fleetWideOf(d any) string {
-	if f, ok := d.(interface{ fleetWideFolder() string }); ok {
-		return f.fleetWideFolder()
+	if f, ok := d.(interface{ fleetWideScope() string }); ok {
+		return f.fleetWideScope()
 	}
 	return ""
 }
 
-// rememberedFolder : le dossier du cookie, sans le choisir ni le vérifier.
-func rememberedFolder(r *http.Request) fleetWide {
-	c, err := r.Cookie(cookieFolder)
-	if err != nil {
+// remembered : le dossier et l'étiquette des cookies qu'une page de toute la flotte ignore,
+// sans ceux qui n'ont plus aucune cible (leur cookie s'efface à la prochaine page filtrée).
+func (s *Server) remembered(r *http.Request) fleetWide {
+	var parts []string
+	if f := cookieValue(r, cookieFolder); f != "" && s.inUse(r.Context(), f, "") {
+		parts = append(parts, "le dossier "+folderLabel(f))
+	}
+	if l := cookieValue(r, cookieLabel); l != "" && s.inUse(r.Context(), "", l) {
+		parts = append(parts, "l'étiquette "+l)
+	}
+	switch len(parts) {
+	case 0:
 		return fleetWide{}
+	case 1:
+		return fleetWide{Ignored: parts[0] + " ne s'applique"}
 	}
-	f, _ := url.QueryUnescape(c.Value)
-	return fleetWide{Remembered: strings.TrimSpace(f)}
+	return fleetWide{Ignored: strings.Join(parts, " et ") + " ne s'appliquent"}
 }
 
-// requestedFolder : le dossier de ?dossier= (asked : le paramètre est là, même vide), sinon
-// celui du cookie.
-func requestedFolder(r *http.Request) (folder string, asked bool) {
-	if v, ok := r.URL.Query()[paramFolder]; ok {
-		if folder = strings.TrimSpace(v[0]); len(folder) > maxFolderLen {
-			folder = ""
+func cookieValue(r *http.Request, name string) string {
+	c, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	v, _ := url.QueryUnescape(c.Value)
+	return strings.TrimSpace(v)
+}
+
+// remember : la valeur d'un filtre global, de l'adresse (gardée dans le cookie) ou du cookie.
+// Une valeur sans aucune cible n'est pas gardée : *missing le dit, et le cookie s'efface.
+func (s *Server) remember(w http.ResponseWriter, r *http.Request, param, cookie string, missing *bool) string {
+	val, asked := cookieValue(r, cookie), false
+	if v, ok := r.URL.Query()[param]; ok {
+		val, asked = strings.TrimSpace(v[0]), true
+		if len(val) > maxFolderLen {
+			val = ""
 		}
-		return folder, true
 	}
-	if c, err := r.Cookie(cookieFolder); err == nil {
-		folder, _ = url.QueryUnescape(c.Value)
+	if val != "" {
+		if param == paramFolder {
+			*missing = !s.inUse(r.Context(), val, "")
+		} else {
+			*missing = !s.inUse(r.Context(), "", val)
+		}
 	}
-	return folder, false
+	if asked || *missing {
+		c := &http.Cookie{Name: cookie, Value: url.QueryEscape(val), Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPS(r)} //nolint:gosec // G124 : Secure seulement en HTTPS, sinon le navigateur refuse le cookie (dashboard en http://<ip>) ; il ne porte qu'un nom
+		if val == "" || *missing {
+			c.Value, c.MaxAge = "", -1
+		}
+		http.SetCookie(w, c)
+	}
+	return val
 }
 
-// hasFolder : le dossier a au moins une cible. Dans le doute (base illisible), oui : la page
-// dira l'erreur elle-même.
-func (s *Server) hasFolder(ctx context.Context, folder string) bool {
-	ok, err := s.Store.HasFolder(ctx, folder)
+// inUse : une cible au moins est dans ce dossier, ou porte cette étiquette. Dans le doute (base
+// illisible), oui : la page dira l'erreur elle-même.
+func (s *Server) inUse(ctx context.Context, folder, label string) bool {
+	ok, err := s.Store.HasScope(ctx, folder, label)
 	if err != nil {
 		slog.Error("lecture des dossiers", "erreur", err)
 		return true

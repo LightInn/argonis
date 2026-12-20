@@ -222,6 +222,7 @@ type pvRow struct {
 
 type vulnRow struct {
 	id, summary, severity, details string
+	hasDetails                     bool // details lus (sinon vides : aucune règle ne les lit)
 	published                      time.Time
 	cves                           []string
 	score                          float64
@@ -331,6 +332,9 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 		return nil, err
 	}
 	if in.vulns, err = s.loadVulnRows(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.addDetails(ctx, in); err != nil {
 		return nil, err
 	}
 	if in.services, err = s.loadServices(ctx, time.Now()); err != nil {
@@ -553,24 +557,68 @@ func (s *Store) addNVDDescriptions(ctx context.Context, vulns map[string]*vulnRo
 // vulnSheets : les fiches des failles rencontrées.
 func (s *Store) vulnSheets(ctx context.Context) (map[string]*vulnRow, error) {
 	vulns := map[string]*vulnRow{}
-	err := s.each(ctx, `SELECT id, summary, severity, score, cves, substr(details, 1, 4000), published, av, imports, minor
-FROM vulns WHERE id IN (SELECT vuln_id FROM package_vulns UNION SELECT cve FROM cpe_ranges)`, func(r *sql.Rows) error {
+	// Les détails (plusieurs Ko par fiche, la moitié de ce qu'allouait le calcul) ne sont lus
+	// ici que s'ils servent à toutes les fiches : faute de résumé, ou de classement à jour.
+	// Le reste vient de l'index vulns_sheet : la ligne n'est lue que pour ces détails-là.
+	// Les quelques paquets dont les règles lisent le texte les reçoivent ensuite (addDetails).
+	prefix := textVersion + "|"
+	err := s.each(ctx, `SELECT id, summary, severity, score, cves, published, av, imports, minor, derived,
+	CASE WHEN trim(summary) = '' OR substr(derived, 1, ?) <> ? THEN substr(details, 1, ?) END
+FROM vulns`+s.sheets+` WHERE id IN (SELECT vuln_id FROM package_vulns UNION SELECT cve FROM cpe_ranges)`, func(r *sql.Rows) error {
 		v := &vulnRow{}
-		var cves, av, imports, minor, published string
-		if err := r.Scan(&v.id, &v.summary, &v.severity, &v.score, &cves, &v.details, &published, &av, &imports, &minor); err != nil {
+		var cves, av, imports, minor, published, text string
+		var details sql.NullString
+		if err := r.Scan(&v.id, &v.summary, &v.severity, &v.score, &cves, &published, &av, &imports, &minor, &text, &details); err != nil {
 			return err
 		}
+		v.details, v.hasDetails = details.String, details.Valid
 		v.published = ParseTime(published)
 		v.cves = splitNonEmpty(cves, ",")
 		v.features = decodeFeatures(av, imports, minor)
 		v.summary = osv.ShortSummary(v.summary, v.details)
-		v.otherPlatform = derived.otherPlatform(v.id, v.summary, v.details)
-		v.disputed = derived.disputed(v.id, v.summary, v.details)
-		v.impact = derived.tag(v.id, v.summary, v.details).Code
+		if t, ok := decodeText(text); ok {
+			v.otherPlatform, v.disputed, v.impact = boolRef(t.otherPlatform), boolRef(t.disputed), t.impact
+		} else { // fiche pas encore reclassée par le collecteur (RefreshVulnTexts)
+			v.otherPlatform = derived.otherPlatform(v.id, v.summary, v.details)
+			v.disputed = derived.disputed(v.id, v.summary, v.details)
+			v.impact = derived.tag(v.id, v.summary, v.details).Code
+		}
 		vulns[v.id] = v
 		return nil
-	})
+	}, len(prefix), prefix, textMax)
 	return vulns, err
+}
+
+// addDetails lit les détails des fiches qui touchent un paquet dont les règles de pertinence
+// lisent le texte (relevance.NeedsDetails) : curl, openssl, qemu… quelques centaines au plus.
+func (s *Store) addDetails(ctx context.Context, in *snapInputs) error {
+	var ids []any
+	for k, rows := range in.pvs {
+		if !relevance.NeedsDetails(k.Ecosystem, k.Name) {
+			continue
+		}
+		for _, pv := range rows {
+			if v := in.vulns[pv.vuln]; v != nil && !v.hasDetails {
+				v.hasDetails = true // une seule fois par fiche
+				ids = append(ids, v.id)
+			}
+		}
+	}
+	for chunk := range slices.Chunk(ids, 500) {
+		q := `SELECT id, substr(details, 1, ?) FROM vulns WHERE id IN (?` + strings.Repeat(",?", len(chunk)-1) + `)`
+		err := s.each(ctx, q, func(r *sql.Rows) error {
+			var id, details string
+			if err := r.Scan(&id, &details); err != nil {
+				return err
+			}
+			in.vulns[id].details = details
+			return nil
+		}, append([]any{textMax}, chunk...)...)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // addExploitation : catalogue KEV et EPSS des CVE de chaque faille.

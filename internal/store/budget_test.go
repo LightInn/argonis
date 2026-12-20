@@ -21,6 +21,7 @@ import (
 const (
 	budgetFindingSize  = 192       // octets par constat (600 → 168) : parties partagées par pointeur
 	budgetSnapshot     = 80 << 20  // alloué par un calcul des constats (93 → 62 Mo)
+	budgetColdSnapshot = 75 << 20  // premier calcul d'un processus neuf (58 Mo ; sans classement rangé, + 7 à 12 s de CPU sur 300 cibles)
 	budgetActions      = 95 << 20  // alloué par le plan d'action (74 Mo)
 	budgetHistory      = 165 << 20 // alloué par la comparaison d'après analyse (194 → 130 Mo)
 	budgetSnapRetained = 32 << 20  // gardé en mémoire par l'instantané en cache (54 → 22 Mo)
@@ -56,6 +57,22 @@ func TestBudgets(t *testing.T) {
 		if got > budget {
 			t.Errorf("%s : %.1f Mo alloués, budget %d Mo", name, mib(got), budget>>20)
 		}
+	}
+	// Un processus qui démarre (le dashboard) : le classement du texte des fiches est lu avec
+	// elles, aucune expression régulière ne repasse sur les textes (7 s à 12 s de CPU avant,
+	// sur le banc des verrous et sur un parc de 300 cibles).
+	store.ResetDerivedCache()
+	var coldErr error
+	cold := allocated(func() { _, coldErr = st.Findings(ctx, store.FindingFilter{Limit: 1}) })
+	if coldErr != nil {
+		t.Fatal(coldErr)
+	}
+	t.Logf("%-28s %6.1f Mo alloués (budget %d Mo)", "premier calcul (démarrage)", mib(cold), budgetColdSnapshot>>20)
+	if cold > budgetColdSnapshot {
+		t.Errorf("premier calcul : %.1f Mo alloués, budget %d Mo", mib(cold), budgetColdSnapshot>>20)
+	}
+	if n := store.DerivedComputed(); n != 0 {
+		t.Errorf("premier calcul : %d passages des règles de texte, aucun attendu (classement rangé avec la fiche)", n)
 	}
 	check("calcul des constats", budgetSnapshot, func() error {
 		_, err := st.Findings(ctx, store.FindingFilter{Limit: 1})

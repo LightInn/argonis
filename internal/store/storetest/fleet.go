@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,8 @@ type Fleet struct {
 	Local     []report.Container
 	Images    map[string][]report.Package // paquets de chaque image (principal et secondaire)
 	Secondary report.Report               // envoi complet du secondaire (toutes ses images)
+	// Secondaries : tous les secondaires (NewFleetScaled), le premier étant Secondary.
+	Secondaries []report.Report
 
 	mu       sync.Mutex
 	vulnsOf  map[store.PkgKey][]string // fiches de chaque paquet
@@ -64,7 +67,14 @@ const (
 var fleetEpoch = time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
 
 // NewFleet construit le parc.
-func NewFleet(seed uint64) *Fleet {
+func NewFleet(seed uint64) *Fleet { return NewFleetScaled(seed, 1) }
+
+// sides : la lettre des images de chaque secondaire (« s » pour le premier).
+const sides = "stuvwxyz"
+
+// NewFleetScaled construit un parc de n secondaires semblables (n ≤ 8) : n = 3 donne environ
+// 320 cibles et 55 000 constats. Le premier secondaire est celui de NewFleet.
+func NewFleetScaled(seed uint64, n int) *Fleet {
 	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)) //nolint:gosec // G404 : données de test reproductibles
 	f := &Fleet{
 		Primary: "principal", Images: map[string][]report.Package{},
@@ -81,26 +91,38 @@ func NewFleet(seed uint64) *Fleet {
 			ImageID: imageID("p", img), State: stateRunning, PublicPorts: publicPorts(i),
 		})
 	}
+	for k := range n {
+		f.Secondaries = append(f.Secondaries, f.secondary(r, k))
+	}
+	f.Secondary = f.Secondaries[0]
+	f.assignVulns(r, n)
+	return f
+}
+
+// secondary construit le k-ième secondaire (« secondaire », puis « secondaire2 »…).
+func (f *Fleet) secondary(r *rand.Rand, k int) report.Report {
+	node, side := "secondaire", sides[k:k+1]
+	if k > 0 {
+		node += strconv.Itoa(k + 1)
+	}
 	sec := report.Report{
-		Node: "secondaire", Version: "test", IntervalS: 3600, HostName: "secondaire", DockerOK: true,
+		Node: node, Version: "test", IntervalS: 3600, HostName: node, DockerOK: true,
 		Host: report.Inventory{Packages: hostPackages(r, "6.1.0-25")}, Images: map[string]report.Inventory{},
 	}
 	for i := range fleetSecImages {
-		ps := imagePackages(r, "s", i)
-		f.Images[imageID("s", i)] = ps
-		sec.Images[imageID("s", i)] = report.Inventory{Packages: ps}
+		ps := imagePackages(r, side, i)
+		f.Images[imageID(side, i)] = ps
+		sec.Images[imageID(side, i)] = report.Inventory{Packages: ps}
 	}
 	for i := range fleetSecContainers {
 		img := i % fleetSecImages
 		sec.Containers = append(sec.Containers, report.Container{
-			Name: fmt.Sprintf("svc%03d", i), Image: fmt.Sprintf("registry.local/svc%02d:1.%d", img, i%3),
-			ImageID: imageID("s", img), State: stateRunning, PublicPorts: publicPorts(i),
+			Name: fmt.Sprintf("svc%03d", i), Image: fmt.Sprintf("registry.local/%ssvc%02d:1.%d", strings.Repeat(side, min(k, 1)), img, i%3),
+			ImageID: imageID(side, img), State: stateRunning, PublicPorts: publicPorts(i),
 		})
 	}
 	sec.Services = services.Detect(sec.Host.Packages, nil, false)
-	f.Secondary = sec
-	f.assignVulns(r, sec.Host.Packages)
-	return f
+	return sec
 }
 
 func imageID(side string, i int) string { return fmt.Sprintf("sha256:%s%062d", side, i) }
@@ -142,7 +164,7 @@ func imagePackages(r *rand.Rand, side string, img int) []report.Package {
 // assignVulns répartit les fiches : le noyau en porte des milliers (les deux machines en
 // partagent une partie), chaque image quelques dépendances propres vulnérables, et un peu
 // de paquets partagés.
-func (f *Fleet) assignVulns(r *rand.Rand, secHost []report.Package) {
+func (f *Fleet) assignVulns(r *rand.Rand, secs int) {
 	link := func(k store.PkgKey, id string) {
 		f.vulnsOf[k] = append(f.vulnsOf[k], id)
 		f.affected[id] = append(f.affected[id], k)
@@ -155,12 +177,12 @@ func (f *Fleet) assignVulns(r *rand.Rand, secHost []report.Package) {
 			link(kern(f.Host), id)
 		}
 		if i >= fleetKernelVulns/3 {
-			link(kern(secHost), id)
+			link(kern(f.Secondaries[0].Host.Packages), id) // même noyau sur tous les secondaires
 		}
 	}
 	n := 0
 	seen := map[store.PkgKey]bool{}
-	for _, img := range fleetImageIDs() {
+	for _, img := range fleetImageIDs(secs) {
 		for _, p := range f.Images[img] {
 			k := key(p)
 			if seen[k] {
@@ -176,13 +198,15 @@ func (f *Fleet) assignVulns(r *rand.Rand, secHost []report.Package) {
 }
 
 // fleetImageIDs : les images, principal puis secondaire, dans l'ordre (le tirage en dépend).
-func fleetImageIDs() []string {
-	out := make([]string, 0, fleetLocalImages+fleetSecImages)
+func fleetImageIDs(n int) []string {
+	out := make([]string, 0, fleetLocalImages+n*fleetSecImages)
 	for i := range fleetLocalImages {
 		out = append(out, imageID("p", i))
 	}
-	for i := range fleetSecImages {
-		out = append(out, imageID("s", i))
+	for k := range n {
+		for i := range fleetSecImages {
+			out = append(out, imageID(sides[k:k+1], i))
+		}
 	}
 	return out
 }

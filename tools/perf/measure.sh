@@ -58,7 +58,13 @@ until curl -s -o /dev/null "http://127.0.0.1:$port/healthz"; do
 	sleep 0.01
 done
 check "serve : mise en écoute" "$(( $(now_ms) - t0 ))" "$BUDGET_SERVE_LISTEN_MS" ms
+# Première page dès l'écoute, sans préchauffage : le temps qu'un visiteur attend après un
+# redémarrage (la page « calcul en cours » ne compte pas : on attend la vraie).
+t0=$(now_ms)
+until [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/")" = 200 ]; do sleep 0.05; done
+check "serve : première page après le démarrage" "$(( $(now_ms) - t0 ))" "$BUDGET_SERVE_COLD_PAGE_MS" ms
 sleep 5 # préchauffage de l'instantané et des vues
+check "serve : CPU du démarrage (calcul initial)" "$(cpu_ms "$serve")" "$BUDGET_SERVE_START_CPU_MS" ms
 slowest=0
 for page in / /failles /projets /historique; do
 	ms=$(curl -s -o /dev/null -w '%{time_total}' "http://127.0.0.1:$port$page" | awk '{print int($1*1000)}')

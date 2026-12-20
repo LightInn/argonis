@@ -537,6 +537,48 @@ var platformRe = regexp.MustCompile(`(?i)\b(only|affects?|affecting|specific to)
 
 var unixRe = regexp.MustCompile(`(?i)\blinux\b|\bunix\b`)
 
+func mentionsOtherOS(s string) bool {
+	return exotic(s) || containsFold(s, "windows") || containsFold(s, "macos") || containsFold(s, "os x")
+}
+
+// exotic : ſ ou le signe kelvin, que l'insensibilité à la casse confond avec s et k. Les
+// préfiltres ASCII ne s'appliquent pas à un tel texte : l'expression régulière décide.
+func exotic(s string) bool { return strings.Contains(s, "\u017f") || strings.Contains(s, "\u212a") }
+
+// containsFold : s contient sub (en minuscules ASCII), à la casse près, sans copier s.
+func containsFold(s, sub string) bool {
+	if sub == "" {
+		return true
+	}
+	first := sub[0]
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if lowerASCII(s[i]) != first {
+			continue
+		}
+		j := 1
+		for j < len(sub) && lowerASCII(s[i+j]) == sub[j] {
+			j++
+		}
+		if j == len(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func lowerASCII(b byte) byte {
+	if 'A' <= b && b <= 'Z' {
+		return b + 'a' - 'A'
+	}
+	return b
+}
+
+// TextRules identifie les règles d'OtherPlatform et de Disputed : leur résultat, rangé avec
+// la fiche, est à recalculer quand elles changent.
+func TextRules() string {
+	return strings.Join([]string{platformRe.String(), unixRe.String(), disputedRe.String(), confirmedRe.String()}, "\n")
+}
+
 // disputedRe : les marqueurs normalisés des fiches CVE, « ** DISPUTED ** » en tête et la
 // note finale (« NOTE: the vendor disputes this… », « Note: This has been disputed by… »).
 // Une mention ordinaire (« initially disputed but later confirmed ») ne compte pas.
@@ -548,6 +590,11 @@ var confirmedRe = regexp.MustCompile(`(?i)\b(later|subsequently|since been|been)
 // Disputed indique une faille contestée par l'éditeur ou les mainteneurs, d'après les
 // marqueurs des fiches CVE. Comme OtherPlatform, l'appelant le calcule une fois par faille.
 func Disputed(summary, details string) bool {
+	// Les deux formes contiennent « disput » : sans ce mot, inutile de parcourir le texte
+	// avec l'expression régulière (insensible à la casse, donc lente).
+	if !containsFold(summary, "disput") && !containsFold(details, "disput") && !exotic(summary) && !exotic(details) {
+		return false
+	}
 	text := summary + " " + details
 	return disputedRe.MatchString(text) && !confirmedRe.MatchString(text)
 }
@@ -556,6 +603,10 @@ func Disputed(summary, details string) bool {
 // dépend que de la faille : l'appelant le calcule une fois par faille (Input.OtherPlatform),
 // pas une fois par constat, car l'expression régulière parcourt tout le texte.
 func OtherPlatform(summary, details string) bool {
+	// Toutes les formes nomment Windows ou macOS (« os x ») : préfiltre, comme Disputed.
+	if !mentionsOtherOS(summary) && !mentionsOtherOS(details) {
+		return false
+	}
 	text := summary + " " + details
 	if !platformRe.MatchString(text) {
 		return false

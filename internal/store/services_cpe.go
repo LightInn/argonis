@@ -177,15 +177,17 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, cpe, v.CVE, r.Exact, r.StartIncl, r.StartExcl,
 func upsertCPEVuln(ctx context.Context, tx *sql.Tx, v intel.CPEVuln) error {
 	raw := cpeRaw(v)
 	av, imports, minor := encodeFeatures(relevance.ParseFeatures(raw))
+	summary := osv.ShortSummary("", v.Description)
 	res, err := tx.ExecContext(ctx, `
-INSERT INTO vulns(id, summary, details, severity, score, cves, published, modified, refs, raw, av, imports, minor, feat_v)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO vulns(id, summary, details, severity, score, cves, published, modified, refs, raw, av, imports, minor, feat_v, derived)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET summary=excluded.summary, details=excluded.details, severity=excluded.severity,
 	score=excluded.score, published=excluded.published, modified=excluded.modified, refs=excluded.refs, raw=excluded.raw,
-	av=excluded.av, feat_v=excluded.feat_v
+	av=excluded.av, feat_v=excluded.feat_v, derived=excluded.derived
 WHERE vulns.raw LIKE ?`,
-		v.CVE, osv.ShortSummary("", v.Description), v.Description, v.Severity, v.Score, v.CVE, fmtTime(v.Published),
-		fmtTime(v.Modified), strings.Join(v.Refs, "\n"), raw, av, imports, minor, relevance.FeaturesVersion, cpeMark+"%")
+		v.CVE, summary, v.Description, v.Severity, v.Score, v.CVE, fmtTime(v.Published),
+		fmtTime(v.Modified), strings.Join(v.Refs, "\n"), raw, av, imports, minor, relevance.FeaturesVersion,
+		classifyText(v.CVE, summary, v.Description).encode(), cpeMark+"%")
 	if err != nil {
 		return err
 	}

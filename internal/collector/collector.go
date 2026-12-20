@@ -838,6 +838,13 @@ func (c *Collector) restart(ctx context.Context) error {
 	if st, _ := c.Store.Meta(ctx, store.MetaUpdateState); st == "running" {
 		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "")
 	}
+	// Après une mise à jour qui change les règles de texte : le dashboard lit le classement
+	// rangé avec chaque fiche au lieu de le recalculer à chaque démarrage.
+	if n, err := c.Store.RefreshVulnTexts(ctx); err != nil {
+		slog.Warn("classement des fiches", "erreur", err)
+	} else if n > 0 {
+		slog.Info("fiches reclassées", "fiches", n)
+	}
 	return nil
 }
 

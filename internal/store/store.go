@@ -33,6 +33,16 @@ type Store struct {
 	builds atomic.Int64               // instantanés calculés (mesures et tests)
 	trace  atomic.Pointer[WriteTrace] // nil : écritures non relevées (voir TraceWrites)
 	pace   pacer                      // laisse passer l'autre processus entre deux rafales d'écritures
+	sheets string                     // « INDEXED BY vulns_sheet » quand l'index existe (vulnSheets)
+}
+
+// newStore : le Store d'une base ouverte et à jour.
+func newStore(ctx context.Context, db *sql.DB) *Store {
+	s := &Store{db: db}
+	if ok, err := exists(ctx, db, `SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'vulns_sheet'`); err == nil && ok {
+		s.sheets = " INDEXED BY vulns_sheet"
+	}
+	return s
 }
 
 const schema = `
@@ -194,7 +204,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := genTriggers(ctx, db); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: déclencheurs: %w", err), db.Close())
 	}
-	return &Store{db: db}, nil
+	return newStore(ctx, db), nil
 }
 
 // columnMigration ajoute une colonne absente ; ddl peut d'abord vider des tables.
@@ -281,6 +291,7 @@ var columnMigrations = []columnMigration{
 	// v0.13 : passkeys de lecture seule (collègue qui voit l'état sans les réglages).
 	addColumn("passkeys", "role", `TEXT NOT NULL DEFAULT 'admin'`),
 	addColumn("passkey_codes", "role", `TEXT NOT NULL DEFAULT 'admin'`),
+	addColumn("vulns", "derived", `TEXT NOT NULL DEFAULT ''`), // classement du texte (derived.go)
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {
@@ -330,7 +341,12 @@ func migrateVulns(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	_, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS targets_node ON targets(node)`)
+	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS targets_node ON targets(node)`); err != nil {
+		return err
+	}
+	// Ce que l'instantané lit de chaque fiche : sans cet index, SQLite parcourait le JSON brut et
+	// les détails (pages de débordement) pour atteindre les colonnes ajoutées après eux.
+	_, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS vulns_sheet ON vulns(id, summary, severity, score, cves, published, av, imports, minor, derived)`)
 	return err
 }
 
@@ -1032,21 +1048,24 @@ func (s *Store) UpsertVuln(ctx context.Context, v Vuln) error {
 // UpsertVulns enregistre ou met à jour des fiches, par lots. Les attributs de pertinence
 // sont extraits avant d'écrire : la transaction ne fait qu'écrire.
 func (s *Store) UpsertVulns(ctx context.Context, vs []Vuln) error {
-	type feats struct{ av, imports, minor string }
+	type feats struct{ av, imports, minor, summary, text string }
 	fs := make([]feats, len(vs))
 	for i, v := range vs {
 		fs[i].av, fs[i].imports, fs[i].minor = encodeFeatures(relevance.ParseFeatures(v.Raw))
+		fs[i].summary = osv.ShortSummary(v.Summary, v.Details)
+		fs[i].text = classifyText(v.ID, fs[i].summary, v.Details).encode()
 	}
 	return s.batched(ctx, len(vs), func(tx *sql.Tx, i int) error {
 		v, f := vs[i], fs[i]
 		_, err := tx.ExecContext(ctx, `
-INSERT INTO vulns(id, summary, details, severity, score, cves, published, modified, refs, raw, av, imports, minor, feat_v)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO vulns(id, summary, details, severity, score, cves, published, modified, refs, raw, av, imports, minor, feat_v, derived)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET summary=excluded.summary, details=excluded.details, severity=excluded.severity,
 	score=excluded.score, cves=excluded.cves, published=excluded.published, modified=excluded.modified,
-	refs=excluded.refs, raw=excluded.raw, av=excluded.av, imports=excluded.imports, minor=excluded.minor, feat_v=excluded.feat_v`,
-			v.ID, osv.ShortSummary(v.Summary, v.Details), v.Details, v.Severity, v.Score, strings.Join(v.CVEs, ","), fmtTime(v.Published),
-			fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw, f.av, f.imports, f.minor, relevance.FeaturesVersion)
+	refs=excluded.refs, raw=excluded.raw, av=excluded.av, imports=excluded.imports, minor=excluded.minor, feat_v=excluded.feat_v,
+	derived=excluded.derived`,
+			v.ID, f.summary, v.Details, v.Severity, v.Score, strings.Join(v.CVEs, ","), fmtTime(v.Published),
+			fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw, f.av, f.imports, f.minor, relevance.FeaturesVersion, f.text)
 		if err != nil {
 			return err
 		}
@@ -1107,7 +1126,7 @@ func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
 	if err := db.PingContext(ctx); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: %w", err), db.Close())
 	}
-	return &Store{db: db}, nil
+	return newStore(ctx, db), nil
 }
 
 func deployJSON(d *report.Deploy) string {

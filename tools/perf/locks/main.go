@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,18 +40,24 @@ func main() {
 	ctx := context.Background()
 	var err error
 	switch os.Args[1] {
-	case "seed":
-		err = seed(ctx, os.Args[2])
-	case "osv":
-		err = serveOSV(os.Args[2])
+	case "seed": // seed base [secondaires] : 3 secondaires pour le banc trois fois plus gros
+		var n int
+		if n, err = secondaries(); err == nil {
+			err = seed(ctx, os.Args[2], n)
+		}
+	case "osv": // osv adresse [secondaires] : le même nombre qu'au seed
+		var n int
+		if n, err = secondaries(); err == nil {
+			err = serveOSV(os.Args[2], n)
+		}
 	case "request":
-		if arg(3) == "" {
+		if arg3() == "" {
 			err = errors.New("type d'analyse manquant (full ou match)")
 			break
 		}
-		err = withStore(ctx, os.Args[2], func(st *store.Store) error { return st.RequestScan(ctx, arg(3)) })
+		err = withStore(ctx, os.Args[2], func(st *store.Store) error { return st.RequestScan(ctx, arg3()) })
 	case "wait":
-		err = withStore(ctx, os.Args[2], func(st *store.Store) error { return wait(ctx, st, arg(3)) })
+		err = withStore(ctx, os.Args[2], func(st *store.Store) error { return wait(ctx, st, arg3()) })
 	case "ingest":
 		err = withStore(ctx, os.Args[2], func(st *store.Store) error { return ingestAll(ctx, st) })
 	default:
@@ -65,12 +72,20 @@ func main() {
 // stateRunning : une analyse en cours.
 const stateRunning = "running"
 
-// arg renvoie l'argument i ("" s'il manque : la commande le refuse).
-func arg(i int) string {
-	if len(os.Args) <= i {
+// secondaries : le nombre de secondaires du parc, troisième argument (1 par défaut).
+func secondaries() (int, error) {
+	if arg3() == "" {
+		return 1, nil
+	}
+	return strconv.Atoi(arg3())
+}
+
+// arg3 renvoie le troisième argument ("" s'il manque : la commande le refuse).
+func arg3() string {
+	if len(os.Args) <= 3 {
 		return ""
 	}
-	return os.Args[i]
+	return os.Args[3]
 }
 
 func withStore(ctx context.Context, path string, f func(*store.Store) error) (err error) {
@@ -108,19 +123,15 @@ func toInventory(ps []report.Package) []inventory.Package {
 
 // seed passe le parc par le vrai code : tour complet du principal, envoi du secondaire,
 // rapprochement. La base a alors une analyse complète réussie à l'instant.
-func seed(ctx context.Context, path string) error {
-	f := storetest.NewFleet(1)
+func seed(ctx context.Context, path string, secondaries int) error {
+	f := storetest.NewFleetScaled(1, secondaries)
 	tmp, err := os.MkdirTemp("", "locks")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	return withStore(ctx, path, func(st *store.Store) error {
-		secret, _, err := st.CreateJoinToken(ctx, time.Hour)
-		if err != nil {
-			return err
-		}
-		if err := st.JoinNode(ctx, secret, f.Secondary.Node, "clé", "test"); err != nil {
+		if err := joinAll(ctx, st, f); err != nil {
 			return err
 		}
 		c := &collector.Collector{Store: st, OSV: f, Node: f.Primary, Version: "test", Interval: time.Hour}
@@ -135,7 +146,7 @@ func seed(ctx context.Context, path string) error {
 		if err := c.Run(ctx, collector.KindFull); err != nil {
 			return err
 		}
-		if err := ingest.Apply(ctx, st, f.Secondary.Node, store.RoleSecondary, f.Secondary); err != nil {
+		if err := ingestSecondaries(ctx, st, f); err != nil {
 			return err
 		}
 		if err := c.Run(ctx, collector.KindMatch); err != nil {
@@ -150,10 +161,34 @@ func seed(ctx context.Context, path string) error {
 	})
 }
 
+// joinAll enregistre les secondaires du parc.
+func joinAll(ctx context.Context, st *store.Store, f *storetest.Fleet) error {
+	secret, _, err := st.CreateJoinToken(ctx, time.Hour)
+	if err != nil {
+		return err
+	}
+	for _, sec := range f.Secondaries {
+		if err := st.JoinNode(ctx, secret, sec.Node, "clé", "test"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ingestSecondaries enregistre l'envoi complet de chaque secondaire.
+func ingestSecondaries(ctx context.Context, st *store.Store, f *storetest.Fleet) error {
+	for _, sec := range f.Secondaries {
+		if err := ingest.Apply(ctx, st, sec.Node, store.RoleSecondary, sec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // serveOSV joue OSV. Chaque requête groupée annonce toutes les fiches modifiées à l'instant :
 // un rapprochement les télécharge et les réécrit toutes, le pire cas pour les verrous.
-func serveOSV(addr string) error {
-	f := storetest.NewFleet(1)
+func serveOSV(addr string, secondaries int) error {
+	f := storetest.NewFleetScaled(1, secondaries)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/querybatch", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

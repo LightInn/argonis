@@ -1,6 +1,8 @@
 package relevance
 
 import (
+	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 )
@@ -446,6 +448,35 @@ func TestReasonTextsShort(t *testing.T) {
 			if n := len([]rune(r.Text)); n > 90 {
 				t.Errorf("%s : %d caractères : %q", r.Code, n, r.Text)
 			}
+		}
+	}
+}
+
+// Les préfiltres d'OtherPlatform et de Disputed ne changent aucun résultat.
+func TestTextPrefilters(t *testing.T) {
+	words := []string{
+		"windows", "WINDOWS", "macOS", "os x", "OS X", "only", "affects", "on", "in", "linux", "Unix", "microsoft",
+		"specific to", "** DISPUTED **", "NOTE:", "note:", "dispute", "disputed", "Disputes", "later confirmed", "no longer disputed",
+		"\u017f", "\u212a", "the", ".", "-", "windo ws", "disp uted", "window\u017f", "di\u017fputed", "maco\u017f", "o\u017f x",
+	}
+	r := rand.New(rand.NewPCG(3, 4))
+	for range 20000 {
+		var b strings.Builder
+		for range 1 + r.IntN(10) {
+			b.WriteString(words[r.IntN(len(words))])
+			if r.IntN(3) > 0 {
+				b.WriteByte(' ')
+			}
+		}
+		s := b.String()
+		cut := r.IntN(len(s) + 1)
+		summary, details := s[:cut], s[cut:]
+		text := summary + " " + details
+		wantP := platformRe.MatchString(text) && !unixRe.MatchString(text)
+		wantD := disputedRe.MatchString(text) && !confirmedRe.MatchString(text)
+		if OtherPlatform(summary, details) != wantP || Disputed(summary, details) != wantD {
+			t.Fatalf("%q | %q : plateforme %v (attendu %v), contestée %v (attendu %v)", summary, details,
+				OtherPlatform(summary, details), wantP, Disputed(summary, details), wantD)
 		}
 	}
 }

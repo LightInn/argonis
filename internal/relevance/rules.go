@@ -157,6 +157,12 @@ func featureName(pkg string) string {
 // inutile d'assembler le texte de la faille pour minorFeature.
 func hasMinorFeatures(pkg string) bool { return len(featureRes[featureName(pkg)]) > 0 }
 
+// NeedsDetails : les règles de ce paquet lisent les détails de la faille (Input.Details).
+// Pour les autres, Assess n'en a pas besoin dès que OtherPlatform et Disputed sont fournis.
+func NeedsDetails(ecosystem, pkg string) bool {
+	return hasMinorFeatures(pkg) || hasSurfaceRule(ecosystem, pkg)
+}
+
 var urlRe = regexp.MustCompile(`https?://\S+`)
 
 // stripFeature retire la fonctionnalité repérée avant de chercher une mention du cœur

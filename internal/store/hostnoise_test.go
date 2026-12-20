@@ -180,3 +180,40 @@ func TestDistroStatusInSnapshot(t *testing.T) {
 		t.Error("décision d'une autre version appliquée")
 	}
 }
+
+// Même image, deux cibles : utilisée telle quelle, la décision de Debian range la faille
+// système sans correctif ; développée par le propriétaire (dépôt git Coolify), elle reste.
+func TestDistroStatusImages(t *testing.T) {
+	st := openTest(t)
+	ctx := context.Background()
+	const deb = "Debian:13"
+	must(t, st.ReplacePackages(ctx, "image:web", []Pkg{
+		{Ecosystem: deb, Name: "libxml2", Version: "2.12.7", PURL: "pkg:deb/debian/libxml2@2.12.7?arch=amd64&distro=debian-13", Location: "var/lib/dpkg/status"},
+	}, ""))
+	must(t, st.SyncTargets(ctx, "n", []Target{
+		{ID: "n/container:tiers", Kind: "container", Name: "tiers", Source: "image:web", Image: "nginx:1.27", ImageDigest: "sha256:aa"},
+		{ID: "n/container:maison", Kind: "container", Name: "maison", Source: "image:web", Image: "nginx:1.27", ImageDigest: "sha256:aa", CoolifyGit: "git@x:moi/site"},
+	}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-CVE-2025-6000", Details: "Out-of-bounds read in xmlSchema.", Severity: "HIGH", Score: 7.5, CVEs: []string{"CVE-2025-6000"}, Published: time.Now().Add(-400 * 24 * time.Hour)}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{deb, "libxml2", "2.12.7"}, []PkgVuln{{VulnID: "DEBIAN-CVE-2025-6000"}}))
+	must(t, st.SaveEPSS(ctx, []string{"CVE-2025-6000"}, []intel.EPSS{{CVE: "CVE-2025-6000", Score: 0.05}}))
+	must(t, st.ReplaceDistroStatus(ctx, []string{deb}, []intel.DistroStatus{{Ecosystem: deb, Source: "libxml2", CVE: "CVE-2025-6000", Status: intel.DistroNoDSA, Note: "Minor issue"}}))
+	fs, err := st.Findings(ctx, FindingFilter{All: true, Limit: 10})
+	must(t, err)
+	got := map[string]Finding{}
+	for _, f := range fs {
+		got[f.TargetID] = f
+	}
+	codes := func(f Finding) (out []string) {
+		for _, r := range f.Reasons {
+			out = append(out, r.Code)
+		}
+		return out
+	}
+	if f := got["n/container:tiers"]; f.Relevance != relevance.Unlikely || f.Reasons[0].Code != "distro_nodsa" {
+		t.Errorf("image utilisée telle quelle : %s %v", f.Relevance, codes(f))
+	}
+	if f := got["n/container:maison"]; slices.Contains(codes(f), "distro_nodsa") {
+		t.Errorf("image développée rangée par Debian : %s %v", f.Relevance, codes(f))
+	}
+}

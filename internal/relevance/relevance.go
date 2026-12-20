@@ -304,10 +304,15 @@ var distroDecisions = map[string]struct{ code, verb string }{
 
 // distroApplies : la décision de la distribution peut ranger ce constat. Comme les
 // hypothèses, elle s'efface devant une exploitation probable (EPSS ≥ 10 %, seuil de
-// third_party) et sur une cible exposée : Debian juge l'impact en général, pas ici.
+// third_party) et sur une cible exposée : Debian juge l'impact en général, pas ici. Dans un
+// conteneur, elle ne vaut que pour une image utilisée telle quelle : la décision de sa
+// distribution de base est celle de son éditeur. Une image que vous développez reste à vous,
+// base comprise (vous pouvez en changer).
 func distroApplies(in Input) bool {
 	switch {
 	case in.KEV, in.Fixed != "", in.Listening, in.Exposed, in.EPSSKnown && in.EPSS >= 0.1:
+		return false
+	case in.Container && !in.ThirdParty:
 		return false
 	case isKernel(in.Package) && !in.NotBooted && !in.Container:
 		return false

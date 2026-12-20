@@ -392,7 +392,9 @@ func TestAssessDistro(t *testing.T) {
 		{"raison inconnue citée", Unlikely, "distro_ignored", "Debian ne corrigera pas : « Thunderbird in Trixie uses the vendored rnp ».", with(func(i *Input) {
 			i.Distro.Note = "Thunderbird in Trixie uses the vendored rnp"
 		})},
-		{"conteneur", Unlikely, "distro_ignored", "", with(func(i *Input) { i.Container = true })},
+		{"image utilisée telle quelle", Unlikely, "distro_ignored", "Debian ne corrigera pas : impact mineur.", with(func(i *Input) { i.Container, i.ThirdParty = true, true })},
+		{"image utilisée telle quelle, exposée", Unlikely, "third_party", "", with(func(i *Input) { i.Container, i.ThirdParty, i.Exposed = true, true, true })},
+		{"image utilisée telle quelle, serveur de l'image", Unlikely, "third_party", "", with(func(i *Input) { i.Container, i.ThirdParty, i.Package = true, true, "postgresql-17" })},
 		{"exploitée en vrai (KEV)", Relevant, "kev", "", with(func(i *Input) { i.KEV = true })},
 		{"correctif publié", Relevant, "", "", with(func(i *Input) { i.Fixed = "2.44-3+deb13u1" })},
 		{"noyau qui tourne", Relevant, "", "", with(func(i *Input) { i.Package = "linux" })},
@@ -420,6 +422,22 @@ func TestAssessDistro(t *testing.T) {
 				t.Errorf("texte %q, attendu %q", r.Reasons[0].Text, c.text)
 			}
 		})
+	}
+}
+
+// Une image que vous développez garde ses failles système sans correctif : la décision de la
+// distribution ne les range pas (vous pouvez changer de base), seules les hypothèses d'avant.
+func TestAssessDistroOwnImage(t *testing.T) {
+	in := Input{
+		Ecosystem: "Debian:13", Package: "libxml2", Container: true, EPSSKnown: true, EPSS: 0.05,
+		Published: time.Now().Add(-365 * 24 * time.Hour), Distro: Distro{Status: "ignored", Note: "Minor issue"},
+	}
+	if r := Assess(in); has(r, "distro_ignored") || r.Level != Relevant {
+		t.Fatalf("image développée : %s %v", r.Level, reasonCodes(r))
+	}
+	in.ThirdParty = true
+	if r := Assess(in); !has(r, "distro_ignored") || r.Reasons[0].Basis != Detected {
+		t.Fatalf("image utilisée telle quelle : %s %v", r.Level, reasonCodes(r))
 	}
 }
 

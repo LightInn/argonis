@@ -21,7 +21,7 @@ func TestHostServicesView(t *testing.T) {
 	must(t, st.SyncTargets(ctx, "db4", []Target{{ID: "db4/host", Kind: KindHost, Name: "db4", Source: "host:db4"}}, ""))
 	must(t, st.ReplaceServices(ctx, "db4/host", []report.Service{
 		{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12", State: "running", Listen: []string{"0.0.0.0:5432"}, Binaries: []string{"postgresql-15"}},
-		{Name: "mongodb", Version: "5.0.20", Package: "mongodb-org-server", Source: "mongodb-org-server", Ecosystem: "Debian:12", State: "stopped", Vendor: true},
+		{Name: "mongodb", Version: "5.0.20", Package: "mongodb-org-server", Source: "mongodb-org-server", Ecosystem: "Debian:12", State: "stopped", Vendor: true, Binaries: []string{"mongodb-org-server"}},
 		{Name: "redis", State: "running", Exe: "/usr/local/bin/redis-server", Listen: []string{"127.0.0.1:6379"}},
 	}))
 	must(t, st.ReplaceEOL(ctx, map[string][]EOLCycle{

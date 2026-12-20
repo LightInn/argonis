@@ -112,6 +112,32 @@ func (h HostService) reach() string {
 	return ""
 }
 
+// sourceReach : reach, pour les failles de la source entière du service. Vide quand la source
+// livre aussi un client ou une bibliothèque : ses failles peuvent se jouer ailleurs.
+func (h HostService) sourceReach() string {
+	if !h.serverOnly() {
+		return ""
+	}
+	return h.reach()
+}
+
+// serverOnly : tous les paquets binaires installés de la source du service sont ceux du serveur.
+// Sinon (libpq5, postgresql-client-15, ssh-agent, libmariadb3…), une faille de la source peut
+// viser un client ou une bibliothèque qu'une application utilise : l'état du serveur n'en dit
+// rien. Sans liste des paquets binaires (secondaire plus ancien), on ne sait pas : non plus.
+func (h HostService) serverOnly() bool {
+	prod, ok := services.Lookup(h.Name)
+	if !ok || prod.Packages == nil || len(h.Binaries) == 0 {
+		return false
+	}
+	for _, b := range h.Binaries {
+		if !prod.Packages.MatchString(b) {
+			return false
+		}
+	}
+	return true
+}
+
 // reachRank : 0 pour le plus atteignable.
 func reachRank(r string) int {
 	switch r {
@@ -135,7 +161,7 @@ func servicePkgReach(svcs map[string][]HostService) map[string]map[string]string
 			if out[id] == nil {
 				out[id] = map[string]string{}
 			}
-			r := h.reach()
+			r := h.sourceReach()
 			if prev, seen := out[id][h.Source]; !seen || reachRank(r) < reachRank(prev) {
 				out[id][h.Source] = r
 			}

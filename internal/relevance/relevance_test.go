@@ -247,7 +247,15 @@ func TestAssessHost(t *testing.T) {
 		code string
 	}{
 		{"sans correctif, EPSS 0,2 % : en attente", host, Unlikely, "no_fix_low_epss"},
-		{"noyau sans correctif, EPSS faible", with(func(i *Input) { i.Package = "linux" }), Unlikely, "no_fix_low_epss"},
+		{"noyau qui tourne sans correctif : reste à examiner", with(func(i *Input) { i.Package = "linux" }), Relevant, ""},
+		{"noyau signé qui tourne", with(func(i *Input) { i.Package = "linux-signed-amd64" }), Relevant, ""},
+		{"ancien noyau non démarré", with(func(i *Input) { i.Package, i.NotBooted = "linux", true }), Unused, "kernel_not_booted"},
+		{"openssh sans correctif, services non relevés : démon possible", with(func(i *Input) {
+			i.Package, i.Details = "openssh", "sshd allows remote attackers to cause a denial of service."
+		}), Relevant, ""},
+		{"postgresql-17 sans correctif, services non relevés", with(func(i *Input) { i.Package = "postgresql-17" }), Relevant, ""},
+		{"openssh, services relevés, n'écoute pas", with(func(i *Input) { i.Package, i.ServicesKnown = "openssh", true }), Unlikely, "no_fix_low_epss"},
+		{"openssh, services relevés, écoute", with(func(i *Input) { i.Package, i.ServicesKnown, i.Listening = "openssh", true, true }), Relevant, ""},
 		{"correctif publié : un geste existe", with(func(i *Input) { i.Fixed = "2.44-3+deb13u1" }), Relevant, ""},
 		{"exploitée en vrai (KEV)", with(func(i *Input) { i.KEV = true }), Relevant, "kev"},
 		{"EPSS de 1 % ou plus", with(func(i *Input) { i.EPSS = 0.02 }), Relevant, ""},
@@ -255,7 +263,7 @@ func TestAssessHost(t *testing.T) {
 		{"faille de moins de 30 jours", with(func(i *Input) { i.Published = time.Now().Add(-5 * 24 * time.Hour) }), Relevant, ""},
 		{"date de publication inconnue", with(func(i *Input) { i.Published = time.Time{} }), Relevant, ""},
 		{"cible exposée", with(func(i *Input) { i.Exposed = true }), Relevant, "exposed"},
-		{"service qui écoute", with(func(i *Input) { i.Listening = true }), Relevant, ""},
+		{"service qui écoute", with(func(i *Input) { i.ServicesKnown, i.Listening = true, true }), Relevant, ""},
 		{"curl FTP sur l'hôte : fonctionnalité annexe", with(func(i *Input) {
 			i.Package, i.Summary, i.Fixed, i.EPSS = "curl", "FTP-KRB bad message verification", "8.14.1-2+deb13u1", 0.3
 		}), Unlikely, "minor_feature"},
@@ -293,6 +301,16 @@ func TestAssessHost(t *testing.T) {
 			i.Package, i.Details, i.EPSS, i.Fixed = "postgresql-17", "Improper quoting in libpq functions allows SQL injection on the server.", 0.5, "17.6-1"
 			i.Facts.Binaries = []string{"libpq5"}
 		}), Relevant, ""},
+		// Alpine livre mysqld dans le paquet binaire mariadb : les règles écrites pour Debian
+		// ne s'appliquent pas ailleurs.
+		{"Alpine : mariadb reste à examiner", Input{
+			Ecosystem: "Alpine:v3.20", Package: "mariadb", Container: true, EPSSKnown: true, EPSS: 0.5, Fixed: "11.4.5-r0", Published: old,
+			Details: "Vulnerability in the MariaDB Server: a crafted query crashes the server.", Facts: PkgFacts{Binaries: []string{"mariadb", "mariadb-common"}},
+		}, Relevant, ""},
+		{"Debian : seule la bibliothèque cliente de MariaDB", with(func(i *Input) {
+			i.Package, i.EPSS, i.Fixed = "mariadb", 0.5, "1:11.8.3-0+deb13u1"
+			i.Details, i.Facts.Binaries = "Vulnerability in the MariaDB Server: a crafted query crashes the server.", []string{"libmariadb3", "mariadb-common"}
+		}), Unused, "surface_not_installed"},
 		{"partie absente mais KEV", with(func(i *Input) {
 			i.Package, i.Details, i.KEV, i.Facts.Binaries = "openssh", "Remote code execution in sshd.", true, []string{"openssh-client"}
 		}), Relevant, "kev"},
@@ -337,12 +355,14 @@ func TestAssessContainerUnchanged(t *testing.T) {
 
 func TestDisputed(t *testing.T) {
 	for text, want := range map[string]bool{
-		rocker:                                   true,
-		"** DISPUTED ** foo":                     true,
-		"NOTE: the vendor disputes this because": true,
-		"The maintainer's position is disputed by researchers.": true,
-		"A heap overflow in the parser.":                        false,
-		"Resolve disputes between peers in the protocol":        false,
+		rocker:               true,
+		"** DISPUTED ** foo": true,
+		"Overflow in foo. NOTE: the vendor disputes this because":                     true,
+		"The maintainer's position is disputed by researchers.":                       false,
+		"This issue was initially disputed by the vendor but later confirmed.":        false,
+		"** DISPUTED ** Overflow. NOTE: this has since been confirmed by the vendor.": false,
+		"A heap overflow in the parser.":                                              false,
+		"Resolve disputes between peers in the protocol":                              false,
 	} {
 		if Disputed("", text) != want {
 			t.Errorf("Disputed(%q) = %v", text, !want)

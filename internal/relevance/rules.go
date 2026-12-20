@@ -204,6 +204,30 @@ func toolingLocation(locs []string) (string, bool) {
 	return label, true
 }
 
+// daemonSources : paquets sources (Debian, Ubuntu, Alpine…) qui fournissent d'ordinaire un
+// service réseau. Tant que les services qui écoutent sur l'hôte ne sont pas relevés, leurs
+// failles sans correctif ne sont jamais présumées hors d'atteinte.
+var daemonSources = map[string]bool{
+	"openssh": true, "dropbear": true, "nginx": true, "apache2": true, "httpd": true, "lighttpd": true, "haproxy": true,
+	"caddy": true, "traefik": true, "varnish": true, "squid": true, "mariadb": true, "redis": true, "valkey": true,
+	"memcached": true, "mongodb": true, "samba": true, "bind9": true, "bind": true, "unbound": true, "dnsmasq": true,
+	"knot": true, "pdns": true, "postfix": true, "exim4": true, "sendmail": true, "dovecot": true, "openldap": true,
+	"openvpn": true, "strongswan": true, "libreswan": true, "cups": true, "avahi": true, "isc-dhcp": true, "isc-kea": true,
+	"nfs-utils": true, "rpcbind": true, "vsftpd": true, "proftpd-dfsg": true, "pure-ftpd": true, "docker.io": true,
+	"containerd": true, "libvirt": true, "qemu": true, "net-snmp": true, "ntp": true, "ntpsec": true, "chrony": true,
+	"xrdp": true, "tigervnc": true, "cockpit": true, "rabbitmq-server": true, "erlang": true, "keepalived": true,
+	"frr": true, "bird2": true, "coturn": true, "asterisk": true, "mosquitto": true, "nodejs": true, "zabbix": true,
+	"krb5": true, "freeradius": true, "tor": true, "minidlna": true, "transmission": true, "nut": true,
+}
+
+// daemonPrefixes : familles versionnées (postgresql-17, mysql-8.0, php8.4, tomcat10…).
+var daemonPrefixes = regexp.MustCompile(`^(postgresql(-\d+)?|mysql(-[\d.]+)?|percona|php[\d.]*|tomcat\d*|jetty\d*|influxdb|elasticsearch|opensearch|grafana|prometheus)$`)
+
+func daemonSource(pkg string) bool {
+	p := strings.ToLower(pkg)
+	return daemonSources[p] || daemonPrefixes.MatchString(p)
+}
+
 // surfaceRule : dans un paquet source qui produit plusieurs paquets binaires, la partie
 // qui porte la surface d'attaque d'une faille. Une faille dont le texte vise cette partie
 // (touches) sans citer aussi une partie présente ailleurs (spares) ne concerne pas une
@@ -270,8 +294,17 @@ func surfaceRuleOf(pkg string) (surfaceRule, bool) {
 	return surfaceRule{}, false
 }
 
-// hasSurfaceRule : inutile d'assembler le texte de la faille sinon.
-func hasSurfaceRule(pkg string) bool {
+// hasSurfaceRule : inutile d'assembler le texte de la faille sinon. Les noms de paquets
+// binaires des règles sont ceux de Debian et d'Ubuntu, vérifiés à la main : ailleurs
+// (Alpine livre le serveur MariaDB dans le paquet binaire mariadb, Fedora samba-dc…),
+// rien n'est conclu.
+func hasSurfaceRule(ecosystem, pkg string) bool {
+	base, _, _ := strings.Cut(ecosystem, ":")
+	switch strings.ToLower(base) {
+	case "debian", "ubuntu":
+	default:
+		return false
+	}
 	_, ok := surfaceRuleOf(pkg)
 	return ok
 }

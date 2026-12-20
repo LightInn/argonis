@@ -320,7 +320,8 @@ VALUES (?, ?, ?, ?, ?, ?)`, append(args, levelRank(f.Level()), ts)...); err != n
 }
 
 // CVEsForNVD liste au plus limit CVE de failles présentes sans score CVSS, que le NIST
-// n'a pas été interrogé à leur sujet depuis maxAge. Les plus récentes d'abord.
+// n'a pas été interrogé à leur sujet depuis maxAge (ou dont on n'a pas encore la
+// description). Les plus récentes d'abord.
 func (s *Store) CVEsForNVD(ctx context.Context, maxAge time.Duration, limit int) ([]string, error) {
 	cutoff := time.Now().UTC().Add(-maxAge).Format(time.RFC3339)
 	var out []string
@@ -329,7 +330,7 @@ SELECT DISTINCT vc.cve FROM vuln_cves vc
 JOIN vulns v ON v.id = vc.vuln_id AND v.score = 0
 JOIN package_vulns pv ON pv.vuln_id = vc.vuln_id
 LEFT JOIN nvd n ON n.cve = vc.cve
-WHERE (n.cve IS NULL OR (n.score = 0 AND n.checked_at < ?))
+WHERE (n.cve IS NULL OR ((n.score = 0 OR n.description = '') AND n.checked_at < ?))
 	AND EXISTS (SELECT 1 FROM packages p JOIN targets t ON t.source = p.source AND t.present = 1
 		WHERE p.ecosystem = pv.ecosystem AND p.name = pv.name AND p.version = pv.version)
 ORDER BY vc.cve DESC LIMIT ?`, func(r *sql.Rows) error {

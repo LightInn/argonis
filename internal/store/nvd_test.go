@@ -47,3 +47,33 @@ func TestNVDFillsMissingScore(t *testing.T) {
 		}
 	}
 }
+
+// Une CVE notée avant l'ajout des descriptions est redemandée pour recevoir la sienne,
+// puis plus jusqu'au prochain délai.
+func TestNVDDescriptionRefetch(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "host:x", []Pkg{{Ecosystem: "Debian:13", Name: "binutils", Version: "2.44-3"}}, ""))
+	must(t, st.SyncTargets(ctx, "x", []Target{{ID: "x/host", Kind: "host", Name: "x", Source: "host:x"}}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-CVE-2025-1", CVEs: []string{"CVE-2025-1"}}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{Ecosystem: "Debian:13", Name: "binutils", Version: "2.44-3"}, []PkgVuln{{VulnID: "DEBIAN-CVE-2025-1"}}))
+	must(t, st.SaveNVD(ctx, []intel.CVSS{{CVE: "CVE-2025-1", Severity: "HIGH", Score: 7.5}}))
+	if cves, _ := st.CVEsForNVD(ctx, 2*time.Hour, 10); len(cves) != 0 {
+		t.Fatalf("CVE interrogée à l'instant redemandée : %v", cves)
+	}
+	// La migration remet checked_at à zéro.
+	_, err := st.db.ExecContext(ctx, `UPDATE nvd SET checked_at = ''`)
+	must(t, err)
+	if cves, _ := st.CVEsForNVD(ctx, 2*time.Hour, 10); len(cves) != 1 {
+		t.Fatalf("CVE sans description non redemandée : %v", cves)
+	}
+	must(t, st.SaveNVD(ctx, []intel.CVSS{{CVE: "CVE-2025-1", Severity: "HIGH", Score: 7.5, Description: "Stack overflow in ld. More."}}))
+	_, err = st.db.ExecContext(ctx, `UPDATE nvd SET checked_at = ''`)
+	must(t, err)
+	if cves, _ := st.CVEsForNVD(ctx, 2*time.Hour, 10); len(cves) != 0 {
+		t.Errorf("CVE notée et décrite redemandée : %v", cves)
+	}
+	if v, err := st.GetVuln(ctx, "DEBIAN-CVE-2025-1"); err != nil || v.Summary != "Stack overflow in ld." {
+		t.Errorf("résumé : %q %v", v.Summary, err)
+	}
+}

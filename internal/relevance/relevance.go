@@ -117,18 +117,21 @@ type Input struct {
 	// Fixed : version corrigée publiée pour ce paquet ("" : aucun correctif).
 	Fixed   string
 	Exposed bool
-	// Listening : le paquet porte un service de l'hôte qui écoute sur le réseau. Aucune
-	// hypothèse ne s'applique alors : il est atteignable.
-	Listening bool
-	KEV       bool
-	EPSS      float64
-	EPSSKnown bool
-	Published time.Time
-	Summary   string
-	Details   string
-	Vuln      Features
-	Facts     PkgFacts
-	Now       time.Time // 0 : maintenant
+	// ServicesKnown : les services de l'hôte qui écoutent ont été relevés ; Listening dit
+	// alors si ce paquet en porte un (aucune hypothèse ne s'applique : il est atteignable).
+	// Tant qu'ils ne le sont pas, tout paquet qui fournit d'ordinaire un démon (daemonSource)
+	// est traité comme s'il écoutait.
+	ServicesKnown bool
+	Listening     bool
+	KEV           bool
+	EPSS          float64
+	EPSSKnown     bool
+	Published     time.Time
+	Summary       string
+	Details       string
+	Vuln          Features
+	Facts         PkgFacts
+	Now           time.Time // 0 : maintenant
 }
 
 // Stopped indique un état de conteneur où rien ne s'exécute (Docker : exited, dead,
@@ -224,16 +227,14 @@ func (as *assessment) disputedOrMissing(in Input) {
 	if *disputed {
 		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"disputed", "Faille contestée (« disputed ») : l'éditeur ou les mainteneurs du logiciel considèrent que ce n'en est pas une, ou qu'elle n'a pas d'effet de sécurité réel.", Detected})
 	}
-	if IsOS(in.Ecosystem) {
-		as.surface(in)
-	}
+	as.surface(in)
 }
 
 // surface : la partie du paquet source qui porte la faille est-elle installée ? On ne le
 // dit que pour les paquets sources listés dans surfaceRules et quand on connaît tous les
 // paquets binaires installés.
 func (as *assessment) surface(in Input) {
-	if in.Facts.Binaries == nil || !hasSurfaceRule(in.Package) {
+	if in.Facts.Binaries == nil || !hasSurfaceRule(in.Ecosystem, in.Package) {
 		return
 	}
 	if part, ok := surfaceMissing(in.Package, in.Facts.Binaries, in.Summary+" "+in.Details); ok {
@@ -314,6 +315,11 @@ func (as *assessment) assumeHost(in Input, now time.Time) {
 		return
 	}
 	as.minorFeature(in)
+	// Le noyau qui tourne (ou dont on ne sait pas s'il tourne) et un démon possible restent
+	// à examiner même sans correctif : ce sont eux qu'un attaquant atteint.
+	if (isKernel(in.Package) && !in.NotBooted) || (!in.ServicesKnown && daemonSource(in.Package)) {
+		return
+	}
 	if in.Fixed == "" && in.EPSSKnown && in.EPSS < 0.01 && !in.KEV && !in.Published.IsZero() && !newCVE(in.Published, now) {
 		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"no_fix_low_epss", fmt.Sprintf(
 			"Aucun correctif publié par la distribution et exploitation peu probable (EPSS %.2f %%, faille connue depuis plus de 30 jours) : rien à faire tant qu'il ne sort pas. Elle redevient pertinente dès qu'un correctif paraît.", in.EPSS*100), Assumed})
@@ -417,12 +423,19 @@ var platformRe = regexp.MustCompile(`(?i)\b(only|affects?|affecting|specific to)
 
 var unixRe = regexp.MustCompile(`(?i)\blinux\b|\bunix\b`)
 
-var disputedRe = regexp.MustCompile(`(?i)\*\*\s*disputed\s*\*\*|\b(has been|is|was|were) disputed\b|\bdisputed by\b|\bdisputes (this|that|the|these)\b`)
+// disputedRe : les marqueurs normalisés des fiches CVE, « ** DISPUTED ** » en tête et la
+// note finale (« NOTE: the vendor disputes this… », « Note: This has been disputed by… »).
+// Une mention ordinaire (« initially disputed but later confirmed ») ne compte pas.
+var disputedRe = regexp.MustCompile(`\*\*\s*DISPUTED\s*\*\*|(?i:\bnote:[^.]{0,80}\bdisput(e|es|ed)\b)`)
 
-// Disputed indique une faille contestée par l'éditeur ou les mainteneurs (« ** DISPUTED ** »
-// des fiches CVE). Comme OtherPlatform, l'appelant le calcule une fois par faille.
+// confirmedRe : la contestation a été levée depuis.
+var confirmedRe = regexp.MustCompile(`(?i)\b(later|subsequently|since been|been) confirmed\b|\bno longer disputed\b`)
+
+// Disputed indique une faille contestée par l'éditeur ou les mainteneurs, d'après les
+// marqueurs des fiches CVE. Comme OtherPlatform, l'appelant le calcule une fois par faille.
 func Disputed(summary, details string) bool {
-	return disputedRe.MatchString(summary) || disputedRe.MatchString(details)
+	text := summary + " " + details
+	return disputedRe.MatchString(text) && !confirmedRe.MatchString(text)
 }
 
 // OtherPlatform indique qu'une faille ne concerne que Windows ou macOS. Le résultat ne

@@ -252,7 +252,12 @@ var columnMigrations = []columnMigration{
 	addColumn("intrusion_baselines", "expected", `INTEGER NOT NULL DEFAULT 0`),
 	addColumn("intrusion_baselines", "reason", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_runs", "unavailable", `TEXT NOT NULL DEFAULT '{}'`),
-	addColumn("nvd", "description", `TEXT NOT NULL DEFAULT ''`),
+	// Description du NIST, résumé des fiches qui n'en ont pas : les CVE déjà interrogées
+	// sont redemandées au prochain passage pour la recevoir.
+	{"nvd", "description", []string{
+		`ALTER TABLE nvd ADD COLUMN description TEXT NOT NULL DEFAULT ''`,
+		`UPDATE nvd SET checked_at = ''`,
+	}},
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

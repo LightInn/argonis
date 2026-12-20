@@ -428,8 +428,10 @@ func (st *stateCheck) compare(ctx context.Context) error {
 		var err error
 		switch {
 		case !ok:
-			err = st.open(ctx, k, "added", o.Severity, "Nouveau : "+o.Title, o.Detail, o.Fingerprint, o.Path,
+			err = st.open(ctx, k, "added", addedSeverity(o), "Nouveau : "+o.Title, o.Detail, o.Fingerprint, o.Path,
 				delta{absent, obsDescribe(o), o.Package, o.Reason})
+		case r.fp != o.Fingerprint && o.Expected && o.Package != "":
+			err = st.upgraded(ctx, k, o)
 		case r.fp != o.Fingerprint:
 			err = st.open(ctx, k, "modified", o.Severity, "Modifié : "+o.Title, o.Detail, o.Fingerprint, o.Path,
 				delta{r.describe(), changedDescribe(r, o), cmp.Or(o.Package, r.pkg), o.Reason})
@@ -441,6 +443,25 @@ func (st *stateCheck) compare(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// addedSeverity : un ajout démontrablement d'origine (fichier d'un paquet que l'on vient
+// d'installer, compte système sans shell, port de la boucle locale) reste signalé, en gravité
+// basse : il dit ce qui est apparu sans alerter.
+func addedSeverity(o IntrusionObs) string {
+	if o.Expected {
+		return "basse"
+	}
+	return o.Severity
+}
+
+// upgraded : un fichier de la référence a changé, et son contenu est maintenant exactement celui
+// que livre son paquet (mise à jour ordinaire). La référence le suit, sans signal ; un signal
+// encore ouvert sur ce fichier se ferme (il n'est pas gardé).
+func (st *stateCheck) upgraded(ctx context.Context, key string, o IntrusionObs) error {
+	_, err := st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET fingerprint=?, title=?, size=?, mtime=?, reason=?, detail=?, package=?
+		WHERE node=? AND check_id=? AND key=?`, o.Fingerprint, o.Title, o.Size, mtimeOf(o), o.Reason, o.Detail, o.Package, st.node, st.check, key)
+	return err
 }
 
 // changedDescribe décrit le nouvel état ; si rien de lisible ne le distingue de l'ancien

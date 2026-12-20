@@ -69,7 +69,7 @@ func TestCorrectifsSaysOnceWhatEveryActionShares(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body, _ := get(t, srv.Handler(), "GET", "/correctifs", nil)
-	if n := strings.Count(body, "Aucun dépôt d'infrastructure connecté"); n != 1 || !strings.Contains(body, `href="/parametres?tab=connectors"`) {
+	if n := strings.Count(body, "Sans dépôt d'infrastructure connecté"); n != 1 || !strings.Contains(body, `href="/parametres?tab=connectors"`) {
 		t.Errorf("« aucun dépôt » dit %d fois", n)
 	}
 	if n := strings.Count(body, "Le nombre de failles corrigées dépend"); n > 1 {
@@ -77,7 +77,7 @@ func TestCorrectifsSaysOnceWhatEveryActionShares(t *testing.T) {
 	}
 	st, _ := infisicalStore(t, nil)
 	srv2, _ := New(st, "", "test")
-	if _, body, _ := get(t, srv2.Handler(), "GET", "/correctifs", nil); strings.Contains(body, "Aucun dépôt d'infrastructure") {
+	if _, body, _ := get(t, srv2.Handler(), "GET", "/correctifs", nil); strings.Contains(body, "Sans dépôt d'infrastructure") {
 		t.Error("un dépôt est connecté : rien à dire")
 	}
 }

@@ -500,7 +500,7 @@ func TestIntrusionsUnverifiedNotReassuring(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	if strings.Contains(body, "est d'origine") || strings.Contains(body, "Valider les 0") || !strings.Contains(body, "le passage n'a pas tout lu") {
+	if strings.Contains(body, "est d'origine") || strings.Contains(body, "Valider les 0") || !strings.Contains(body, "la liste se complétera au prochain passage") {
 		t.Fatal("machine non vérifiée sans élément : ni phrase rassurante, ni bouton")
 	}
 	web := intrusiontest.FreshDebian("debian", 1, "203.0.113.10")

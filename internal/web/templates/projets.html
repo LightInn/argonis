@@ -22,7 +22,7 @@
 
 {{if .Names}}<datalist id="dossiers">{{range .Names}}<option value="{{.}}">{{end}}</datalist>{{end}}
 {{if .Folders}}{{range .Folders}}
-<details class="pfolder{{if .Urgent}} urgent{{end}}" id="d-{{anchor .Name}}">
+<details class="pfolder{{if .Urgent}} urgent{{end}}" id="d-{{anchor .Name}}"{{if .Urgent}} open{{end}}>
   <summary>
     <span class="pf-title">{{if .Name}}{{.Name}}{{else}}Sans dossier{{end}}</span>
     <span class="pg-gestes">{{if .Gestes}}{{.Gestes}} {{plural .Gestes "geste" "gestes"}}{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
@@ -60,7 +60,7 @@
     <span class="pg-title">{{.Title}}</span>
     <span class="pg-gestes">{{if .Gestes}}{{.Gestes}} {{plural .Gestes "geste" "gestes"}}{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
     <span class="pg-count muted">{{len .Targets}} {{plural (len .Targets) "cible" "cibles"}}{{if eq .Kind "project"}} · {{join .Nodes ", "}}{{end}}</span>
-    <span class="pg-pills">{{template "pills" .Relevant}}</span>
+    <span class="pg-pills small muted">{{with .Relevant.Total}}{{.}} {{plural . "faille" "failles"}}{{end}}{{with .Relevant.Critical}}, dont {{.}} {{plural . "critique" "critiques"}}{{end}}</span>
   </summary>
   <ul class="pg-targets">
   {{$by := .ByID}}{{range .Targets}}{{$n := index $by .ID}}<li>

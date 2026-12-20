@@ -187,19 +187,19 @@
 {{define "nodes"}}<section id="nodes"{{if anyTask .Nodes}} hx-get="/nodes" hx-trigger="every 5s" hx-swap="outerHTML"{{end}}>
 <h2>Machines</h2>
 {{$now := .Now}}
-<div class="scroll"><table class="targets">
+<div class="scroll"><table class="targets stack">
 <thead><tr><th>Machine</th><th>Rôle</th><th>Dernier inventaire</th><th>Cibles</th><th>Version</th><th>Pilotage</th></tr></thead>
 <tbody>
 {{range .Nodes}}
 <tr>
   <td><b>{{.Name}}</b>{{if .LastError}}{{if silent . $now}}<div class="err-text small" title="{{.LastError}}">{{short .LastError 160}}</div>{{else}}<div class="err-text small" title="{{.LastError}}">avertissements au dernier envoi</div>{{end}}{{else if silenceHint . $now}}<div class="err-text small">{{silenceHint . $now}}</div>{{end}}</td>
-  <td>{{if eq .Role "primary"}}principal{{else}}secondaire{{end}}</td>
-  <td>{{if .Revoked}}<span class="err-text">révoquée</span>
+  <td data-label="Rôle">{{if eq .Role "primary"}}principal{{else}}secondaire{{end}}</td>
+  <td data-label="Dernier inventaire">{{if .Revoked}}<span class="err-text">révoquée</span>
       {{else if silent . $now}}<span class="sev sev-high">silencieuse</span> {{if .LastSeen.IsZero}}aucun inventaire reçu{{else}}{{ago .LastSeen}}{{end}}
       {{else}}{{ago .LastSeen}}{{end}}</td>
-  <td>{{.Targets}}</td>
-  <td class="small">{{.Version}}</td>
-  <td class="small">{{if eq .Role "secondary"}}{{if not .Revoked}}
+  <td data-label="Cibles">{{.Targets}}</td>
+  <td data-label="Version" class="small">{{.Version}}</td>
+  <td data-label="Pilotage" class="small">{{if eq .Role "secondary"}}{{if not .Revoked}}
     {{if controllable . $now}}{{$n := .}}{{$busy := and .Task .Task.Active}}<div class="node-actions">{{range taskKinds}}<button class="btn secondary btn-small" hx-post="/nodes/{{$n.Name}}/task/{{.}}" hx-target="#nodes" hx-swap="outerHTML"{{if $busy}} disabled{{end}}{{if ne . "scan"}} hx-confirm="{{taskLabel .}} {{$n.Name}} ?"{{end}}>{{taskLabel .}}</button>{{end}}</div>
     {{else}}<span class="muted" title="Le secondaire n'est pas venu chercher ses tâches depuis plus de 3 minutes : éteint, injoignable, version antérieure au pilotage (mettez-le à jour une fois en SSH), ou pilotage coupé (ARGONIS_REMOTE_CONTROL=false).">pilotage indisponible{{if not .LastPoll.IsZero}} (vu {{ago .LastPoll}}){{end}}</span>{{end}}
     {{with .Task}}<div class="{{if or (eq .Status "error") (eq .Status "expired")}}err-text{{else}}muted{{end}}" title="{{.Message}}">{{short (taskState .) 160}}{{if not .DoneAt.IsZero}} · {{ago .DoneAt}}{{end}}</div>{{end}}

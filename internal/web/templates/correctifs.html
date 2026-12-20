@@ -15,7 +15,7 @@
 </nav>
 
 {{end}}
-{{if and .Plan.NoRepo (or .Ready .Now .Later)}}<p class="notice gap-top">Aucun dépôt d'infrastructure connecté : ajoutez-les dans <a href="/parametres?tab=connectors">Réglages, Connecteurs</a> pour voir, à chaque geste, où la version est écrite et la PR de Renovate qui la monte.</p>{{end}}
+{{if and .Plan.NoRepo (or .Ready .Now .Later)}}<p class="notice gap-top once" data-once="norepo" hidden>Sans dépôt d'infrastructure connecté, les gestes ne disent pas où la version est écrite : <a href="/parametres?tab=connectors">connecter un dépôt</a>. <button type="button" class="once-close" data-once-close>Ne plus afficher</button></p>{{end}}
 
 
 {{range .Plan.Kernels}}{{if eq .State "waiting"}}<p class="notice kernel-wait gap-top"><b>{{.Name}}</b> : rien à faire pour le noyau avant le prochain noyau de la distribution. {{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}}{{if .Exploited}}, dont exploitées en vrai : {{range $i, $v := .Exploited}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{end}}.</p>{{end}}{{end}}

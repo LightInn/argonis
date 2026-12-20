@@ -357,6 +357,18 @@
   doc.addEventListener("input", openRegistry);
   doc.addEventListener("change", openRegistry);
 
+  // Avis qu'on referme une fois pour toutes : <p data-once="clé" hidden> se montre tant que
+  // « Ne plus afficher » n'a pas été cliqué sur ce navigateur.
+  function onceNotices() {
+    $$("[data-once]").forEach(function (n) { n.hidden = store("argonis-once-" + n.getAttribute("data-once")) === "1"; });
+  }
+  doc.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-once-close]"), n = b && b.closest("[data-once]");
+    if (!n) return;
+    store("argonis-once-" + n.getAttribute("data-once"), "1");
+    n.hidden = true;
+  });
+
   // ---------------------------------------------------------------- démarrage
   function boot() {
     readerMode();
@@ -367,6 +379,7 @@
     idle();
     syncSober();
     openHash();
+    onceNotices();
     if (doc.body.classList.contains("pre-page")) setInterval(fetchScene, 60000);
   }
   // ---------------------------------------------------------------- filtre des listes à cocher
@@ -381,7 +394,7 @@
 
   doc.addEventListener("DOMContentLoaded", boot);
   doc.addEventListener("htmx:afterSettle", function (e) {
-    clock(); magnets(); syncSober(); readerMode();
+    clock(); magnets(); syncSober(); readerMode(); onceNotices();
     if (e.target === doc.body) { fetchScene(); window.scrollTo(0, 0); openHash(); }
   });
   doc.addEventListener("argonis:resize", function () { drawScene(true); });

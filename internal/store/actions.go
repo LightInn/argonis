@@ -936,7 +936,7 @@ func (x *actAcc) addTarget(f *Finding, links map[string]targetLinks) {
 		a.Links = append(a.Links, ActionLink{Label: "Coolify : " + displayTarget(f), URL: l.coolify})
 	}
 	if l.repo != "" && a.Kind != ActImage && !hasLink(a.Links, l.repo) {
-		a.Links = append(a.Links, ActionLink{Label: "Dépôt", URL: l.repo})
+		a.Links = append(a.Links, ActionLink{Label: "Dépôt " + de(displayTarget(f)), URL: l.repo})
 	}
 }
 

@@ -10,7 +10,7 @@
   <p class="hero-sub">{{if or $.Status.Running $.Status.Pending}}Argonis inventorie la machine, ses conteneurs et ses pods : les premiers résultats arrivent dans quelques minutes.{{else}}Lancez la première analyse : Argonis inventorie la machine, ses conteneurs et ses pods, puis les rapproche des avis de sécurité.{{end}}</p>
   {{else if or .Urgent $useful}}
   <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} à faire{{else}}<em>{{$useful}}</em> {{plural $useful "geste" "gestes"}} à faire, rien d'urgent{{end}}</h1>
-  <p class="hero-sub">{{if .Urgent}}{{if gt $useful .Urgent}}{{sub $useful .Urgent}} autres ensuite{{else}}Rien d'autre ensuite{{end}}{{else}}À faire quand vous aurez un moment{{end}}{{if $maint}}, plus {{$maint}} d'entretien{{end}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}} l'éditeur{{end}}.</p>
+  <p class="hero-sub">{{if .Urgent}}{{if gt $useful .Urgent}}{{sub $useful .Urgent}} {{plural (sub $useful .Urgent) "autre" "autres"}} ensuite{{else}}Rien d'autre ensuite{{end}}{{else}}À faire quand vous aurez un moment{{end}}{{if $maint}}, plus {{$maint}} d'entretien{{end}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}} l'éditeur{{end}}.</p>
   {{else}}
   <h1>{{if $.Intrusions}}Aucune faille à corriger{{else}}Rien à faire <span class="quiet">ce soir</span>{{end}}</h1>
   <p class="hero-sub">Aucune faille qui vous concerne n'a de correctif à poser{{if $maint}} ; {{$maint}} {{plural $maint "geste" "gestes"}} d'entretien, quand vous voudrez{{end}}.</p>

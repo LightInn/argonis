@@ -266,7 +266,11 @@ func matchesAny(patterns []string, image string) bool {
 // leur état et leurs adresses d'écoute, lus dans le /proc de la racine inventoriée.
 func hostServices(root string, pkgs []report.Package) []report.Service {
 	procs, ok := services.ReadProc(path.Join(root, "proc"))
-	return services.Detect(pkgs, procs, ok)
+	svcs := services.Detect(pkgs, procs, ok)
+	for i := range svcs {
+		svcs[i].Config = services.ReadConfig(root, svcs[i], services.ArgsOf(svcs[i].Name, procs))
+	}
+	return svcs
 }
 
 // hostListen relève les paquets de l'hôte qui écoutent sur le réseau (voir

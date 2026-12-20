@@ -409,6 +409,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	hostCmds := s.HostCommands(ctx)
 	acc := map[string]*actAcc{}
 	exposeActions(acc, sn)
+	hardenActions(acc, sn)
 	c := newPlanCounts()
 	kern := newKernelAcc()
 	s.gather(sn, acc, c, kern, links, bumps)
@@ -1329,8 +1330,8 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 	case ActService:
 		describeService(a, x)
 		return serviceSteps(a, x, hostCommandFor(hostCmds, node, target, id))
-	case ActExpose:
-		return exposeSteps(a, x)
+	case ActExpose, ActHarden:
+		return dbSteps(a, x)
 	case ActRestart:
 		return restartSteps(a, x.restart, target)
 	case ActMitigate:

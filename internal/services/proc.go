@@ -2,6 +2,7 @@ package services
 
 import (
 	"bufio"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -21,6 +22,10 @@ type Process struct {
 	// depuis). Il n'est jamais exécuté.
 	Open   string
 	Listen []string // « 0.0.0.0:5432 », « [::1]:6379 »
+	// Args : la ligne de commande, pour trouver les fichiers de configuration et quelques
+	// options (--auth, --skip-grant-tables). Elle peut porter un secret (--requirepass x) :
+	// elle ne sort jamais du collecteur, rien n'en est copié dans le rapport.
+	Args []string
 	// Host : le processus est dans l'espace de montage de l'hôte, vérifié. Faux quand cet
 	// espace est illisible (collecteur en conteneur sans CAP_SYS_PTRACE) : il peut alors
 	// appartenir à un conteneur.
@@ -87,7 +92,27 @@ func readProcess(dir, hostNS string, wanted map[string]bool, listen map[string]s
 	}
 	p := Process{PID: pid, Name: name, Exe: readLink(filepath.Join(dir, "exe")), Open: filepath.Join(dir, "exe"), Host: hostNS != "" && ns == hostNS}
 	p.Listen = socketsOf(filepath.Join(dir, "fd"), listen)
+	p.Args = readArgs(filepath.Join(dir, "cmdline"))
 	return p, true
+}
+
+// readArgs : la ligne de commande d'un processus (4 Kio, 64 arguments au plus).
+func readArgs(p string) []string {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	b := make([]byte, 4096)
+	n, _ := io.ReadFull(f, b)
+	args := strings.Split(strings.TrimRight(string(b[:n]), "\x00"), "\x00")
+	if len(args) > 64 {
+		args = args[:64]
+	}
+	if len(args) == 1 && args[0] == "" {
+		return nil
+	}
+	return args
 }
 
 func readLink(p string) string {

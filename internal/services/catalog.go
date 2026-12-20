@@ -19,6 +19,12 @@ const (
 	idNginx      = "nginx"
 	idHAProxy    = "haproxy"
 	idMariaDB    = "mariadb"
+	idMySQL      = "mysql"
+	idMongoDB    = "mongodb"
+	idRedis      = "redis"
+	idValkey     = "valkey"
+	idMemcached  = "memcached"
+	exeMysqld    = "mysqld"
 )
 
 // Catégories de services.
@@ -76,39 +82,39 @@ var Catalog = []Product{
 		ID: idMariaDB, Label: "MariaDB", Category: CatDB, EOL: idMariaDB,
 		CPE:        []string{"mariadb:mariadb"},
 		Packages:   regexp.MustCompile(`(?i)^mariadb-server(-core)?(-\d[\d.]*)?$`),
-		Exes:       []string{"mariadbd", "mysqld"},
+		Exes:       []string{"mariadbd", exeMysqld},
 		Vendor:     []string{"+maria~", "maria~"},
 		VendorPkgs: []string{"MariaDB-"},
 	},
 	{
-		ID: "mysql", Label: "MySQL", Category: CatDB, EOL: "mysql",
+		ID: idMySQL, Label: "MySQL", Category: CatDB, EOL: idMySQL,
 		CPE:        []string{"oracle:mysql", "oracle:mysql_server"},
 		Packages:   regexp.MustCompile(`^(mysql-server(-core)?(-\d[\d.]*)?|mysql-community-server(-core)?)$`),
-		Exes:       []string{"mysqld"},
+		Exes:       []string{exeMysqld},
 		Vendor:     []string{"debian1", "ubuntu2"}, // dépôt MySQL : « 8.0.36-1debian12 »
 		VendorPkgs: []string{"mysql-community-"},
 	},
 	{
-		ID: "mongodb", Label: "MongoDB", Category: CatDB, EOL: "mongodb", AlwaysVendor: true, NoCommand: true,
+		ID: idMongoDB, Label: "MongoDB", Category: CatDB, EOL: idMongoDB, AlwaysVendor: true, NoCommand: true,
 		CPE:      []string{"mongodb:mongodb"},
 		Packages: regexp.MustCompile(`^(mongodb-org-server|mongodb-enterprise-server|mongodb-server|mongodb)$`),
 		Exes:     []string{"mongod"},
 	},
 	{
-		ID: "redis", Label: "Redis", Category: CatCache, EOL: "redis",
+		ID: idRedis, Label: "Redis", Category: CatCache, EOL: idRedis,
 		CPE:      []string{"redis:redis"},
 		Packages: regexp.MustCompile(`^(redis-server|redis\d*)$`),
 		Exes:     []string{"redis-server"},
 		Vendor:   []string{"rl1~"}, // dépôt packages.redis.io : « 6:7.2.4-1rl1~jammy1 »
 	},
 	{
-		ID: "valkey", Label: "Valkey", Category: CatCache, EOL: "valkey",
+		ID: idValkey, Label: "Valkey", Category: CatCache, EOL: idValkey,
 		CPE:      []string{"lfprojects:valkey"},
 		Packages: regexp.MustCompile(`^(valkey-server|valkey)$`),
 		Exes:     []string{"valkey-server"},
 	},
 	{
-		ID: "memcached", Label: "Memcached", Category: CatCache,
+		ID: idMemcached, Label: "Memcached", Category: CatCache,
 		CPE:      []string{"memcached:memcached"},
 		Packages: regexp.MustCompile(`^memcached$`),
 		Exes:     []string{"memcached"},

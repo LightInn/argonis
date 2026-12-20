@@ -36,6 +36,31 @@ type Service struct {
 	Vulns     int  `json:"vulns"`
 	Urgent    int  `json:"urgent"`
 	Priority  int  `json:"priority"`
+	// Réglages dangereux lus dans sa configuration (champ ajouté), sans aucune valeur.
+	Risks []ServiceRisk `json:"risks,omitempty"`
+}
+
+// ServiceRisk : un réglage dangereux constaté (champ ajouté). File vide : la ligne de commande
+// du processus ; Line 0 : le réglage manque au fichier, sa valeur par défaut s'applique.
+type ServiceRisk struct {
+	Code  string `json:"code"`  // no_password, no_auth, trust_remote, skip_grants
+	Label string `json:"label"` // « sans mot de passe »
+	Text  string `json:"text"`  // ce que le réglage permet
+	Fix   string `json:"fix"`   // comment le corriger
+	File  string `json:"file,omitempty"`
+	Line  int    `json:"line,omitempty"`
+	Basis string `json:"basis"` // detected : lu dans la configuration
+}
+
+func risksOf(rs []store.ServiceRisk) []ServiceRisk {
+	if len(rs) == 0 {
+		return nil
+	}
+	out := make([]ServiceRisk, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, ServiceRisk{Code: r.Code, Label: r.Label, Text: r.Text, Fix: r.Fix, File: r.File, Line: r.Line, Basis: r.Basis})
+	}
+	return out
 }
 
 // ServicesSummary : les services d'une machine, comptés (champ ajouté).
@@ -47,6 +72,7 @@ type ServicesSummary struct {
 	Ended          int `json:"ended"`
 	UnknownVersion int `json:"unknown_version"`
 	Vulnerable     int `json:"vulnerable"`
+	Risky          int `json:"risky"` // champ ajouté : un réglage dangereux constaté
 }
 
 // ActionService : le service d'un geste `service` (champ ajouté en v0.11).
@@ -58,7 +84,7 @@ type ActionService struct {
 	Latest  string   `json:"latest,omitempty"`
 	EOL     string   `json:"eol,omitempty"`
 	Ended   bool     `json:"ended"`   // branche plus maintenue par l'éditeur
-	Migrate bool     `json:"migrate"` // le geste est une migration vers une branche maintenue (pas de commande)
+	Migrate bool     `json:"migrate"` // le geste est une migration vers une branche maintenue (commande : la sauvegarde)
 	Vendor  bool     `json:"vendor"`
 	Public  bool     `json:"public"`
 	State   string   `json:"state"`
@@ -68,6 +94,8 @@ type ActionService struct {
 	Unpackaged  bool   `json:"unpackaged,omitempty"`
 	Exe         string `json:"exe,omitempty"`
 	VersionFrom string `json:"version_from,omitempty"`
+	// Réglages dangereux constatés (gestes expose et harden ; champ ajouté).
+	Risks []ServiceRisk `json:"risks,omitempty"`
 }
 
 func date(t time.Time) string {
@@ -90,12 +118,13 @@ func ServicesOf(v store.HostServicesView) ([]Service, *ServicesSummary) {
 			Listen: nonNil(h.Listen), Public: h.Public, Vendor: h.Vendor, Branch: h.Branch,
 			Latest: h.Latest, EOL: date(h.EOL), Ended: h.Ended, Exe: h.Exe, VersionFrom: h.VersionFrom,
 			Running: h.Running(), LocalOnly: h.LocalOnly(), Behind: h.Behind(), Vulns: x.Vulns, Urgent: x.Urgent, Priority: x.Priority,
+			Risks: risksOf(h.Risks()),
 		})
 	}
 	s := v.Summary
 	return out, &ServicesSummary{
 		Total: s.Total, Running: s.Running, Public: s.Public, Behind: s.Behind, Ended: s.Ended,
-		UnknownVersion: s.UnknownVersion, Vulnerable: s.Vulnerable,
+		UnknownVersion: s.UnknownVersion, Vulnerable: s.Vulnerable, Risky: s.Risky,
 	}
 }
 
@@ -106,7 +135,7 @@ func actionServiceOf(s *store.ActionService) *ActionService {
 	return &ActionService{
 		Name: s.Name, Label: s.Label, Version: s.Version, Branch: s.Branch, Latest: s.Latest, EOL: date(s.EOL), Ended: s.Ended,
 		Migrate: s.Migrate, Vendor: s.Vendor, Public: s.Public, State: s.State, Ports: nonNil(s.Ports),
-		Unpackaged: s.Unpackaged, Exe: s.Exe, VersionFrom: s.VersionFrom,
+		Unpackaged: s.Unpackaged, Exe: s.Exe, VersionFrom: s.VersionFrom, Risks: risksOf(s.Risks),
 	}
 }
 

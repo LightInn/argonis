@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/LightInn/argonis/internal/report"
@@ -98,6 +99,8 @@ func headline(a *Action) {
 // headRank : l'ordre des gestes de tête parmi les urgents (le plus haut d'abord).
 func headRank(a *Action) int {
 	switch {
+	case a.Kind == ActExpose && a.Service != nil && len(a.Service.Risks) > 0:
+		return 3
 	case a.Kind == ActExpose:
 		return 2
 	case a.Kind == ActService && a.Service != nil && a.Service.Migrate && dbCategory(a.Service.Name):
@@ -123,17 +126,21 @@ func exposeSteps(a *Action, x *actAcc) ([]string, string) {
 	if len(a.Targets) > 0 {
 		where = " sur " + a.Targets[0].Name
 	}
-	a.Title = "Fermer " + h.Label + " à Internet" + where + " (port " + strings.Join(ports, ", ") + " ouvert)"
-	a.Service = &ActionService{
-		Name: h.Name, Label: h.Label, Version: h.Version, Branch: h.Branch, Latest: h.Latest, EOL: h.EOL, Ended: h.Ended,
-		Vendor: h.Vendor, Public: true, State: h.State, Ports: ports, Unpackaged: h.Package == "", Exe: h.Exe, VersionFrom: h.VersionFrom,
+	rs := h.Risks()
+	state := "port " + strings.Join(ports, ", ") + " ouvert"
+	if len(rs) > 0 {
+		state += ", " + riskLabels(rs)
+		a.Priority = max(a.Priority, prioRiskOpen)
 	}
+	a.Title = "Fermer " + h.Label + " à Internet" + where + " (" + state + ")"
+	a.Service = actionService(h, rs)
 	a.Verify = listenCheck(ports)
-	steps := make([]string, 0, 5)
+	steps := make([]string, 0, 5+len(rs))
 	steps = append(steps,
-		"Constaté : "+h.Label+" écoute sur "+strings.Join(publicListen(h.Listen), ", ")+", une adresse joignable de l'extérieur. "+
+		"Constaté : "+h.Label+" écoute sur "+strings.Join(publicListen(h.Listen), ", ")+", une adresse joignable de l'extérieur"+listenWhere(h)+". "+
 			"Argonis ne voit pas le pare-feu : s'il filtre déjà ce port, la vérification depuis une autre machine le dira.",
 		noteOpenDB)
+	steps = append(steps, riskSteps(rs)...)
 	cmd, how := closeCommand(h, a.Deploy)
 	steps = append(steps, how,
 		"Si d'autres machines doivent la joindre : la lier plutôt à l'adresse privée, ou n'ouvrir le port qu'à elles par le pare-feu ("+firewallHint(ports)+").",
@@ -314,3 +321,12 @@ const (
 	svcValkey     = "valkey"
 	svcMemcached  = "memcached"
 )
+
+// listenWhere : « (réglé dans F, ligne N) », quand la configuration lue dit où est l'adresse d'écoute.
+func listenWhere(h *HostService) string {
+	if h.Config == nil || h.Config.Listen == nil || h.Config.Listen.File == "" {
+		return ""
+	}
+	l := h.Config.Listen
+	return " (réglé dans " + l.File + ", ligne " + strconv.Itoa(l.Line) + ")"
+}

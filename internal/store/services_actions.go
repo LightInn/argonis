@@ -38,6 +38,8 @@ type ActionService struct {
 	Unpackaged  bool
 	Exe         string
 	VersionFrom string
+	// Risks : réglages dangereux constatés dans sa configuration (gestes expose et harden).
+	Risks []ServiceRisk
 }
 
 func serviceKey(h *HostService) string {

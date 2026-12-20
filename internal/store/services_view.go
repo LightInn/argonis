@@ -33,6 +33,7 @@ type ServicesSummary struct {
 	Ended          int // branche plus maintenue (comptés là, pas en retard)
 	UnknownVersion int // version inconnue (installés hors paquets)
 	Vulnerable     int // ont au moins une faille ouverte pertinente
+	Risky          int // un réglage dangereux constaté dans leur configuration
 }
 
 // HostServicesView : les services d'une machine, dans l'ordre du catalogue, et leur compte.
@@ -122,5 +123,8 @@ func (s *ServicesSummary) add(x *ServiceView) {
 	}
 	if x.Vulns > 0 {
 		s.Vulnerable++
+	}
+	if x.Config != nil && len(x.Config.Risks) > 0 {
+		s.Risky++
 	}
 }

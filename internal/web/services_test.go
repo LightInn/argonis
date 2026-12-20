@@ -25,7 +25,10 @@ func TestHostServicesBlock(t *testing.T) {
 	must(st.ReplaceServices(ctx, "db1/host", []report.Service{
 		{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12", State: "running", Listen: []string{"0.0.0.0:5432"}},
 		{Name: "mongodb", Version: "5.0.20", Package: "mongodb-org-server", Source: "mongodb-org-server", Ecosystem: "Debian:12", State: "stopped", Vendor: true},
-		{Name: "redis", State: "running", Exe: "/usr/local/bin/redis-server", Listen: []string{"127.0.0.1:6379"}},
+		{
+			Name: "redis", State: "running", Exe: "/usr/local/bin/redis-server", Listen: []string{"127.0.0.1:6379"},
+			Config: &report.ServiceConfig{Risks: []report.ConfigLine{{Code: "no_password", File: "/etc/redis/redis.conf", Line: 4}}},
+		},
 		{Name: "nginx", Version: "1.25.3", VersionFrom: "binary", State: "running", Exe: "/usr/local/sbin/nginx", Listen: []string{"[::]:443"}},
 	}))
 	must(st.ReplaceEOL(ctx, map[string][]store.EOLCycle{"mongodb": {{Cycle: "5.0", Ended: true, Latest: "5.0.29"}}}))
@@ -41,6 +44,7 @@ func TestHostServicesBlock(t *testing.T) {
 		"Services de la machine", "PostgreSQL 15.4", "écoute en public : 5432", "MongoDB 5.0.20", "installé, arrêté", "branche 5.0 plus maintenue", "Migrer MongoDB 5.0",
 		"3 sur 4 tournent", "2 ouverts sur Internet", "1 en fin de support",
 		"Redis</dt>", "version inconnue (/usr/local/bin/redis-server)", "hors paquets, version lue dans le binaire",
+		"sans mot de passe</span> <span class=\"muted\">(/etc/redis/redis.conf, ligne 4)", "1 mal réglé", "Protéger Redis sur db1 (sans mot de passe)",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("%q absent de la fiche", want)

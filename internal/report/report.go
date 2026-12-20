@@ -193,6 +193,25 @@ type Service struct {
 	// binaire). Version vide : inconnue.
 	Exe         string `json:"exe,omitempty"`
 	VersionFrom string `json:"version_from,omitempty"`
+	// Config : ce que les fichiers de configuration du service disent, lus sans rien exécuter
+	// ni se connecter. Absent : aucun fichier trouvé (ou collecteur plus ancien).
+	Config *ServiceConfig `json:"config,omitempty"`
+}
+
+// ServiceConfig : la configuration d'un service, réduite à des emplacements. Aucune valeur n'en
+// sort (ni mot de passe, ni adresse) : seulement le fichier et la ligne de chaque réglage relevé.
+type ServiceConfig struct {
+	Files  []string     `json:"files,omitempty"`  // fichiers lus
+	Listen *ConfigLine  `json:"listen,omitempty"` // où l'adresse d'écoute est réglée (absent : valeur par défaut)
+	Risks  []ConfigLine `json:"risks,omitempty"`  // réglages dangereux (services.Risk*)
+}
+
+// ConfigLine : un réglage relevé. File vide : la ligne de commande du processus ; Line 0 : le
+// réglage est absent du fichier (sa valeur par défaut s'applique).
+type ConfigLine struct {
+	Code string `json:"code,omitempty"`
+	File string `json:"file,omitempty"`
+	Line int    `json:"line,omitempty"`
 }
 
 // Limites d'un envoi, pour qu'un secondaire défaillant ou compromis ne puisse pas

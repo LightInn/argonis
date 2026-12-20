@@ -298,6 +298,7 @@ var columnMigrations = []columnMigration{
 	// Redémarrage nécessaire : paquets qui l'ont demandé, services sur une bibliothèque remplacée.
 	addColumn("targets", "reboot_pkgs", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("targets", "restart_services", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("services", "config", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

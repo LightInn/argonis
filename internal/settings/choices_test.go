@@ -90,6 +90,9 @@ func TestListValidatorsExplainWithAnExample(t *testing.T) {
 		{keyOwnImages, "ghcr.io/moi/*, harbor.x/p/*", "ghcr.io/moi/*\nharbor.x/p/*"},
 		{keyOwnImages, "ghcr.io/[moi/*", "motif illisible"},
 		{keyOwnImages, "registry.local:5000", "registry.local:5000/*"},
+		{keyOwnImages, "10.0.0.5:5000", "10.0.0.5:5000/*"},
+		{keyOwnImages, "nginx:1.25", "sans tag"},
+		{keyOwnImages, "redis:7", "sans tag"},
 		{keyOwnImages, "registry.local:5000/app:1", "par exemple registry.local:5000/*"},
 		{keyFeeds, "oss-security", "par exemple https://"},
 	} {

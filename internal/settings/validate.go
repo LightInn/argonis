@@ -3,6 +3,7 @@ package settings
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"path"
 	"slices"
@@ -182,9 +183,31 @@ func validateImagePatterns(v string) (string, error) {
 }
 
 // registryOnly : un registre seul, sans chemin (« registry.local:5000 », « harbor.exemple.fr »).
+// Une image avec son tag (« nginx:1.25 », « redis:7 ») n'en est pas un : l'hôte doit être
+// localhost, une adresse IP ou un nom de domaine, et le port un nombre.
 func registryOnly(p string) bool {
-	return !strings.Contains(p, "/") && !strings.Contains(p, "://") && !strings.Contains(p, "*") &&
-		(strings.Contains(p, ".") || strings.Contains(p, ":") || p == "localhost")
+	if strings.ContainsAny(p, "/*") || strings.Contains(p, "://") {
+		return false
+	}
+	host, port, hasPort := strings.Cut(p, ":")
+	if hasPort {
+		if n, err := strconv.Atoi(port); err != nil || n <= 0 || n > 65535 {
+			return false
+		}
+	}
+	return host == "localhost" || net.ParseIP(host) != nil || domainName(host)
+}
+
+// domainName : un nom à points dont la dernière partie est faite de lettres
+// (« python3.12 » n'en est pas un).
+func domainName(host string) bool {
+	dot := strings.LastIndex(host, ".")
+	if dot <= 0 || dot == len(host)-1 {
+		return false
+	}
+	return !strings.ContainsFunc(host[dot+1:], func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+	})
 }
 
 // imageExample : le motif que la saisie voulait sans doute dire.

@@ -31,7 +31,9 @@
   var probe = null, tokenCache = {};
   function tok(name) {
     if (tokenCache[name]) return tokenCache[name];
-    if (!probe) { probe = document.createElement("i"); probe.style.display = "none"; document.body.appendChild(probe); }
+    // Une navigation par le dock remplace le corps de la page : la sonde détachée ne lit plus
+    // aucune couleur (tout sortirait noir), il faut la raccrocher.
+    if (!probe || !probe.isConnected) { probe = document.createElement("i"); probe.style.display = "none"; document.body.appendChild(probe); }
     probe.style.color = "var(--" + name + ")";
     var m = getComputedStyle(probe).color.match(/[\d.]+/g) || [0, 0, 0];
     return (tokenCache[name] = [+m[0], +m[1], +m[2], m[3] === undefined ? 255 : Math.round(+m[3] * 255)]);

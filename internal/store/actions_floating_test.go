@@ -47,6 +47,9 @@ func TestFloatingTagStaleAsksToPull(t *testing.T) {
 	if a.VersionCheck != CheckNewer || a.To != "" || !a.Floating || a.Title != "Retélécharger l'image vaultwarden/server:latest" {
 		t.Errorf("action : %+v", a)
 	}
+	if a.Command != "docker pull vaultwarden/server:latest" {
+		t.Errorf("commande : %q", a.Command)
+	}
 	if s := joined(a); !strings.Contains(s, "plus récente que celle qui tourne") || strings.Contains(s, "vous avez latest") || !strings.Contains(s, "1.37.5") {
 		t.Errorf("étapes : %s", s)
 	}

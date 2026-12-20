@@ -130,6 +130,9 @@ func floatingStep(a *Action) string {
 // deploySteps : où et comment changer la version, selon l'outil qui déploie la cible.
 func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd string) {
 	ref := a.Title[strings.LastIndex(a.Title, " ")+1:] // l'image (ou le chart) nommée dans le titre
+	if a.Floating {
+		ref = strings.TrimSuffix(ref, ":"+orLatest(a.From)) // le titre d'un tag flottant porte déjà son tag
+	}
 	tag := cmpStr(a.To, a.From)
 	switch d.Manager {
 	case report.ManagerCoolify:

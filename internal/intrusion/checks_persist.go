@@ -102,8 +102,12 @@ func contentChecks(ctx context.Context, e *Env, check, statePrefix, rulePrefix, 
 			stateKey, ruleKey = statePrefix+short, rulePrefix+short
 		}
 		expected, reason, pkg := e.origin(ctx, p, fp, data)
+		sev := SevMedium
+		if !expected && pkg == "" {
+			sev = SevHigh // hors paquet : ce qu'un intrus pose pour revenir
+		}
 		out = append(out, Observation{
-			Check: check, Key: stateKey, Kind: KindState, Severity: SevMedium, Title: title + p,
+			Check: check, Key: stateKey, Kind: KindState, Severity: sev, Title: title + p,
 			Fingerprint: fp, Path: p, Size: int64(len(data)), Expected: expected, Reason: reason, Package: pkg,
 		})
 		if line, hit := bad(p, string(data)); hit {

@@ -112,12 +112,12 @@ func TestAfterValidation(t *testing.T) {
 	o := open(t, st, "srv")
 	want := map[string]string{ // clé → gravité
 		"cron:/etc/cron.d/certbot":             "basse",
-		"cron:/etc/cron.d/sauvegarde":          "moyenne",
+		"cron:/etc/cron.d/sauvegarde":          "haute",
 		"key:ubuntu:" + KeyFingerprint(laptop): "haute",
 		"user:bob":                             "haute",
-		"group:sudo":                           "moyenne",
+		"group:sudo":                           "haute",
 		"group:bob":                            "basse",
-		"tcp:0.0.0.0:80":                       "moyenne",
+		"tcp:0.0.0.0:80":                       "haute",
 	}
 	for k, sev := range want {
 		g, ok := o[k]

@@ -536,6 +536,20 @@ func TestIntrusionAlertsNeverBurst(t *testing.T) {
 		strings.Contains(bodies[0], "SHA256") {
 		t.Fatalf("une machine qui change : %v", bodies)
 	}
+
+	// Un écart sans gravité (eve rejoint un groupe sans droit d'administration) reste au
+	// dashboard, sans message ; eve dans sudo, c'est une alerte.
+	readers["infra.vm3"].Files["/etc/group"] += "video:x:44:eve\n"
+	c.runIntrusion(ctx)
+	if got := al.all()[3:]; len(got) != 0 {
+		t.Fatalf("alerte pour un groupe sans droit : %v", got)
+	}
+	readers["infra.vm3"].Files["/etc/group"] += "sudo:x:27:eve\n"
+	c.runIntrusion(ctx)
+	if got := al.all()[3:]; len(got) != 1 || !strings.Contains(got[0], "#INTRUSION - infra.vm3") || !strings.Contains(got[0], "Groupe sudo") ||
+		!strings.Contains(got[0], "gpasswd -d") {
+		t.Fatalf("eve dans sudo : %v", got)
+	}
 }
 
 // Premier passage sur une Debian sous journald seul : la référence est classée (comptes

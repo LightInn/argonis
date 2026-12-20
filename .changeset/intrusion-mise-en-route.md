@@ -20,3 +20,5 @@ Après la validation, une mise à jour de paquets ordinaire ne produit plus aucu
 Alertes d'intrusion : une par machine et par contrôle, pour ce qui vient réellement de changer (règle absolue, ou écart à la référence validée, à partir du seuil), lisible seule : la machine, le changement, combien d'autres, et « Pas vous : » suivi du premier geste. La mise en route sur plusieurs machines et le premier contrôle après une mise à jour d'Argonis n'envoient qu'un message pour tout le parc.
 
 Ce que le contrôle ne voit pas est dit une fois, replié en bas de la page : un rootkit dans le noyau, ce qui ne vit qu'en mémoire, l'intérieur des conteneurs et des pods, un attaquant root qui réécrit ses traces jusqu'à la base des paquets.
+
+Un écart qui ouvre un accès est désormais de gravité haute, et alerte au seuil par défaut : membre ajouté à un groupe d'administration, tâche planifiée ou unité systemd hors paquet, port joignable depuis le réseau (clé SSH, compte de connexion, sudoers et fichiers de démarrage l'étaient déjà).

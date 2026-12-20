@@ -141,8 +141,12 @@ var CheckAccounts = Check{ID: checkAccounts, Removal: true, Run: func(ctx contex
 		}
 		sort.Strings(members)
 		expected, reason := groupOrigin(f[0], f[2], members, primary)
+		sev := SevMedium
+		if adminGroups[f[0]] {
+			sev = SevHigh // ses membres peuvent devenir root
+		}
 		out = append(out, Observation{
-			Check: checkAccounts, Key: "group:" + f[0], Kind: KindState, Severity: SevMedium,
+			Check: checkAccounts, Key: "group:" + f[0], Kind: KindState, Severity: sev,
 			Title: "Groupe " + f[0], Detail: "membres : " + strings.Join(members, ", "),
 			Fingerprint: f[2] + ":" + strings.Join(members, ","),
 			Expected:    expected, Reason: reason,

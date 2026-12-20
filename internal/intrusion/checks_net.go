@@ -86,8 +86,12 @@ var CheckPorts = Check{ID: checkPorts, Removal: false, Run: func(ctx context.Con
 			}
 			seen[key] = true
 			local := isLoopback(host)
+			sev := SevHigh // joignable depuis le réseau
+			if local {
+				sev = SevMedium
+			}
 			out = append(out, Observation{
-				Check: checkPorts, Key: key, Kind: KindState, Severity: SevMedium,
+				Check: checkPorts, Key: key, Kind: KindState, Severity: sev,
 				Title: "Port " + f.proto + " en écoute : " + addr, Detail: "en écoute sur " + addr, Fingerprint: key,
 				Reason: portReason(f.proto, host, port), Expected: local,
 			})

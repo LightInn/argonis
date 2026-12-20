@@ -168,7 +168,7 @@ var Fields = []Field{
 	},
 	{
 		Key: "intrusion.alert_min", Group: GroupAlerts, Label: "Contrôle d'intrusion : seuil d'alerte", Kind: Select, Options: []string{"critique", "haute", "moyenne"},
-		Help: "Gravité minimale pour envoyer une alerte : une par machine et par contrôle, pour ce qui vient de changer (règle absolue, ou écart à la référence validée), avec quoi faire si ce n'est pas vous. Une mise à jour de paquets n'en produit pas ; la mise en route et le premier contrôle après une mise à jour d'Argonis n'envoient qu'un message pour tout le parc.",
+		Help: "Gravité minimale pour envoyer une alerte : une par machine et par contrôle, pour ce qui vient de changer (règle absolue, ou écart à la référence validée), avec quoi faire si ce n'est pas vous. Un écart est « haute » quand il ouvre un accès : clé SSH, compte de connexion, groupe d'administration, sudoers, fichier de démarrage, tâche planifiée ou unité hors paquet, port joignable depuis le réseau ; les autres restent au dashboard et dans le rapport de la semaine. Une mise à jour de paquets n'en produit pas ; la mise en route et le premier contrôle après une mise à jour d'Argonis n'envoient qu'un message pour tout le parc.",
 	},
 	{Key: keyScanInterval, Group: GroupScan, Label: "Inventaire complet", Kind: Duration, Help: "Par exemple 1h, 30m. Au moins 1 minute."},
 	{Key: keyMatchInterval, Group: GroupScan, Label: "Nouvelle corrélation OSV", Kind: Duration, Help: "Sans nouvel inventaire. Au moins 1 minute."},

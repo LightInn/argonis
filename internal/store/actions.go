@@ -1220,7 +1220,13 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		if len(a.Via) > 0 {
 			steps = append(steps, "Les paquets vulnérables viennent surtout de : "+strings.Join(a.Via, ", ")+". Mettre ces dépendances à jour les corrige le plus souvent.")
 		}
-		steps = append(steps, "Sinon, rafraîchir le lockfile dans les limites des versions déclarées.")
+		// Sans dépendance directe nommée, pas de « Sinon » : la remarque qui précède peut être
+		// dite une fois en tête de page, la consigne doit se lire seule.
+		refresh := "Rafraîchir le lockfile dans les limites des versions déclarées."
+		if len(a.Via) > 0 {
+			refresh = "Sinon, rafraîchir le lockfile dans les limites des versions déclarées."
+		}
+		steps = append(steps, refresh)
 		steps = append(steps, redeploySteps(a)...)
 		return steps, depsCommand(a, x)
 	case ActService:

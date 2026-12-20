@@ -196,6 +196,8 @@ ssh -L 8484:127.0.0.1:8484 votre-serveur
 # puis http://localhost:8484
 ```
 
+Sans passkey ni mot de passe, cette écoute locale laisse entrer sans connexion qui est sur la machine. Argonis reconnaît un proxy inverse à ses en-têtes (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`…) et lui demande alors la connexion. Un proxy qui n'en ajoute aucun ne se reconnaît pas : nginx avec un simple `proxy_pass` sans `proxy_set_header`, ou un relais TCP comme socat ou stunnel. **Derrière un proxy, quel qu'il soit, enregistrez une passkey ou définissez un mot de passe** : c'est la seule vraie protection.
+
 Pour y accéder par un VPN (Tailscale, WireGuard), recommandé par la synthèse, mettez l'adresse VPN du serveur dans `ARGONIS_LISTEN` et protégez-le par des **passkeys** (ci-dessous) ou un mot de passe dans `/etc/argonis/web.env` (`ARGONIS_PASSWORD`, utilisateur HTTP `argonis`). Sur une adresse non locale sans mot de passe, le dashboard est **fermé** : seule la page de connexion répond, le temps d'enregistrer la première passkey. Ne l'exposez pas directement sur Internet : il liste toutes les faiblesses de la machine.
 
 ### Connexion par passkey

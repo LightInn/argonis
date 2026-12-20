@@ -320,7 +320,6 @@
     ctx.fillStyle = css(tok(o.c || "t3"));
     ctx.fillText(text, Math.round(x), Math.round(y), o.max);
   }
-  function fr(n, d) { return (+n).toFixed(d === undefined ? 0 : d).replace(".", ","); }
   function widthOf(c, min) {
     var p = c.parentElement, cs = getComputedStyle(p);
     return Math.max(min || 120, Math.floor(p.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)));
@@ -423,99 +422,6 @@
     }, 4200);
   };
 
-  // Anneau carré : les parts suivent le périmètre d'un carré depuis le coin haut-gauche,
-  // de la plus grave à la moins grave, dans le sens horaire. Chaque pixel de l'anneau prend
-  // sa position sur le périmètre (les coins sont partagés en diagonale : aucune part ne
-  // déborde sur sa voisine) ; là où deux gravités se touchent, la trame Atkinson les mélange
-  // sur blend pixels, comme les barres fusionnées.
-  K.ring = function (canvas, data) {
-    var size = Math.min(data.size || 168, widthOf(canvas, 120)), th = data.thick || 14;
-    var s = surface(canvas, size, size);
-    var parts = (data.parts || []).filter(function (p) { return p.v > 0; });
-    var total = parts.reduce(function (a, p) { return a + p.v; }, 0);
-    var side = size - th, P = 4 * side, h = th / 2;
-    // position (0..P) d'un pixel de l'anneau sur la ligne médiane, -1 hors de l'anneau
-    function along(x, y) {
-      var px = x + 0.5, py = y + 0.5;
-      if (px > th && px < size - th && py > th && py < size - th) return -1;
-      var cx = Math.min(Math.max(px - h, 0), side), cy = Math.min(Math.max(py - h, 0), side);
-      var dT = py, dR = size - px, dB = size - py, dL = px, m = Math.min(dT, dR, dB, dL);
-      if (m === dT && dL > dT) return cx;
-      if (m === dR) return side + cy;
-      if (m === dB) return 2 * side + (side - cx);
-      if (m === dL) return 3 * side + (side - cy);
-      return cx;
-    }
-    if (!total) {
-      for (var y = 0; y < size; y++) for (var x = 0; x < size; x++) if (along(x, y) >= 0) s.px(x, y, tok("track"));
-    } else {
-      // bornes des parts et largeur de chaque passage (jamais plus du tiers de la plus petite)
-      var ends = [], a = 0;
-      parts.forEach(function (p) { a += p.v / total * P; ends.push(a); });
-      var blend = data.blend || 18, cols = parts.map(function (p) { return sevColor(p.c); });
-      var widths = ends.slice(0, -1).map(function (e, i) {
-        var lenA = e - (i ? ends[i - 1] : 0), lenB = ends[i + 1] - e;
-        return Math.max(2, Math.min(blend, lenA / 3 * 2, lenB / 3 * 2));
-      });
-      // niveau continu : i à l'intérieur de la part i, rampe linéaire autour de chaque borne
-      var L = atkLevels(size, size, function (x, y) {
-        var t = along(x, y);
-        if (t < 0) return -1;
-        var i = 0;
-        while (i < ends.length - 1 && t >= ends[i]) i++;
-        var lv = i;
-        if (i < widths.length && t > ends[i] - widths[i] / 2) lv = i + 0.5 + (t - ends[i]) / widths[i];
-        else if (i > 0 && t < ends[i - 1] + widths[i - 1] / 2) lv = i - 0.5 + (t - ends[i - 1]) / widths[i - 1];
-        return parts.length > 1 ? lv / (parts.length - 1) : 0;
-      }, Math.max(parts.length - 1, 1));
-      for (var j = 0; j < L.length; j++) if (L[j] !== 255) s.px(j % size, Math.floor(j / size), cols[Math.min(L[j], cols.length - 1)]);
-    }
-    s.after = function (ctx) {
-      label(ctx, data.center || String(total), size / 2, size / 2 - 6, { size: 34, c: "tx", align: "center", base: "alphabetic" });
-      label(ctx, data.caption || "", size / 2, size / 2 + 10, { c: "t3", align: "center", max: size - 2 * th - 12 });
-    };
-    appear(s);
-  };
-
-  // Relief en marches : une marche par demi-point de CVSS. Trait plein en haut, masse tramée
-  // dessous, plus rouge quand c'est plus grave.
-  K.relief = function (canvas, data) {
-    var W = widthOf(canvas, 200), H = data.h || 132, base = H - 20;
-    var bins = data.bins || [], n = bins.length || 20, top = Math.max.apply(null, bins.concat([1]));
-    var s = surface(canvas, W, H), step = W / n;
-    var ramp = [tok("m-basse"), tok("m-moy"), tok("m-haute"), tok("crit")];
-    var ink = function (i) { var sc = (i + 0.5) / 2; return sc >= 9 ? sevColor(4) : sc >= 7 ? sevColor(3) : sc >= 4 ? sevColor(2) : sc > 0 ? sevColor(1) : tok("t3"); };
-    var hs = bins.map(function (v) { return v ? Math.max(3, Math.round((base - 8) * v / top)) : 0; });
-    // masse : densité qui baisse vers le bas, teinte selon la note
-    var mask = atkMask(W, base, function (x, y) {
-      var i = Math.min(n - 1, Math.floor(x / step)), h = hs[i];
-      if (!h || y < base - h) return -1;
-      return 0.78 - 0.55 * ((y - (base - h)) / Math.max(h, 1));
-    });
-    var tone = atkLevels(W, base, function (x) { return Math.min(1, (x / W) * 1.05); }, ramp.length - 1);
-    for (var i = 0; i < W * base; i++) if (mask[i]) s.px(i % W, Math.floor(i / W), ramp[tone[i] === 255 ? 0 : tone[i]]);
-    // trait du haut : horizontales et verticales seulement
-    var line = tok("tx");
-    var prev = base;
-    for (var b = 0; b < n; b++) {
-      var x0 = Math.round(b * step), x1 = Math.round((b + 1) * step), yy = base - hs[b];
-      var c = hs[b] ? ink(b) : tok("line");
-      s.rect(x0, Math.min(prev, yy), 1, Math.abs(prev - yy) + 1, hs[b] || prev < base ? line : tok("line"));
-      s.rect(x0, yy, x1 - x0, 2, c);
-      prev = yy;
-    }
-    s.rect(W - 1, prev, 1, base - prev, line);
-    s.rect(0, base, W, 1, tok("line"));
-    s.after = function (ctx) {
-      [0, 4, 7, 9, 10].forEach(function (v) {
-        var x = v / 10 * W;
-        label(ctx, fr(v), Math.min(Math.max(x, 0), W), base + 6, { align: v === 0 ? "left" : v === 10 ? "right" : "center" });
-      });
-      if (data.peak) label(ctx, data.peak, W, 0, { align: "right", c: "t2" });
-    };
-    appear(s);
-  };
-
   // Ligne à 45° : horizontales, verticales et diagonales à 45° ; points carrés, aire tramée.
   function angPts(pts) {
     var out = [pts[0]];
@@ -576,58 +482,6 @@
     appear(s);
   };
 
-  // Gaufre fusionnée : une case par faille ; les cases d'une même famille fusionnent, on lit
-  // des masses, pas des points.
-  K.waffle = function (canvas, data) {
-    var W = widthOf(canvas, 240), C = data.cell || 8, G = 2, GG = 22, LH = 18;
-    var cols = Math.max(4, Math.floor((W + G) / (C + G)));
-    var rects = [], labels = [], y = 0, list = [];
-    (data.groups || []).forEach(function (g, gi) {
-      var cells = g.cells || [], perRow = cols;
-      labels.push({ y: y, text: g.name, n: g.n });
-      cells.forEach(function (c, i) {
-        var x = (i % perRow) * (C + G), yy = y + LH + Math.floor(i / perRow) * (C + G);
-        rects.push({ x: x, y: yy, w: C, h: C, fill: cellColor(c), g: gi });
-      });
-      var rows = Math.max(1, Math.ceil(cells.length / perRow)), h = LH + rows * (C + G) - G;
-      list.push({ x: 0, y: y, w: W, h: h, href: g.href, label: g.name + " : " + g.n });
-      y += h + GG;
-    });
-    var s = surface(canvas, W, Math.max(y - GG + 2, 20));
-    paintOwner(s, metaSquares(s.W, s.H, rects, { k: 4, close: 2, blend: 0 }), rects);
-    s.after = function (ctx) {
-      labels.forEach(function (l) {
-        label(ctx, l.text, 0, l.y + 2, { c: "t2" });
-        label(ctx, String(l.n), W, l.y + 2, { c: "tx", align: "right" });
-      });
-    };
-    appear(s);
-    hits(canvas, list);
-  };
-
-  // Barres fusionnées : les gravités bout à bout ; là où deux gravités se touchent, la trame
-  // les mélange (le seul pont doux d'une donnée au repos est ce passage de couleur).
-  K.fused = function (canvas, data) {
-    var W = widthOf(canvas, 60), H = data.h || 10;
-    var parts = (data.parts || []).filter(function (p) { return p.v > 0; });
-    var total = data.total || parts.reduce(function (a, p) { return a + p.v; }, 0);
-    var s = surface(canvas, W, H);
-    s.rect(0, 0, W, H, tok("track"));
-    if (total) {
-      var x = 0, rects = [];
-      parts.forEach(function (p) {
-        var w = Math.max(2, Math.round(p.v / total * W));
-        rects.push({ x: x, y: 0, w: Math.min(w, W - x), h: H, fill: data.dim ? cellColor(p.c) : sevColor(p.c), g: 0 });
-        x += w;
-      });
-      if (rects.length) {
-        var owner = metaSquares(s.W, s.H, rects, { k: 0, blend: data.blend || 10, soft: true });
-        paintOwner(s, owner, rects);
-      }
-    }
-    appear(s);
-  };
-
   // Jauge en paliers : 24 marches montantes. Atteintes : pleines. À venir : trame fantôme.
   K.steps = function (canvas, data) {
     var W = widthOf(canvas, 96), H = data.h || 28, n = data.n || 24, G = 2;
@@ -670,68 +524,6 @@
       return;
     }
     s.flush();
-  };
-
-  // Barre de gravité : dégradé tramé de la rampe, repère net à la note.
-  K.sevbar = function (canvas, data) {
-    var W = widthOf(canvas, 120), H = 34, bh = 10, s = surface(canvas, W, H);
-    var stops = [tok("m-basse"), tok("m-moy"), tok("m-haute"), tok("crit")];
-    agrad(s, 0, 12, W, bh, stops, { angle: 0 });
-    var x = Math.round(Math.min(Math.max(data.score || 0, 0), 10) / 10 * (W - 2));
-    s.rect(x - 1, 4, 3, bh + 16, tok("tx"));
-    s.after = function (ctx) {
-      label(ctx, "0", 0, H - 10, { base: "top" });
-      label(ctx, "10", W, H - 10, { align: "right" });
-    };
-    appear(s);
-  };
-
-  // Chemin d'exposition : de dehors jusqu'au code vulnérable, des blocs d'un même chemin qui
-  // fusionnent ; la couleur passe du bleu (réseau) au rouge (la faille) par la trame.
-  K.path = function (canvas, data) {
-    var nodes = data.nodes || [], n = nodes.length;
-    if (!n) return;
-    var W = widthOf(canvas, 240), BH = 26, gap = 12, H = BH + 40;
-    var bw = (W - (n - 1) * gap) / n, s = surface(canvas, W, H);
-    var tone = [tok("s2"), mix(tok("blue"), tok("bg"), 0.45), mix(tok("haute"), tok("bg"), 0.35), tok("crit")];
-    var rects = nodes.map(function (nd, i) {
-      var c = nd.c === "crit" ? tone[3] : nd.c === "warn" ? tone[2] : nd.c === "net" ? tone[1] : tone[0];
-      return { x: Math.round(i * (bw + gap)), y: 0, w: Math.round(bw), h: BH, fill: c, g: 0 };
-    });
-    paintOwner(s, metaSquares(s.W, s.H, rects, { k: 26, close: 13, blend: 16, soft: true }), rects);
-    s.after = function (ctx) {
-      nodes.forEach(function (nd, i) {
-        var x = i * (bw + gap);
-        label(ctx, nd.label, x + 8, 8, { c: nd.c === "crit" ? "on-crit" : "tx", max: bw - 14, size: 11 });
-        label(ctx, nd.sub || "", x, BH + 10, { c: "t3", max: bw });
-      });
-    };
-    appear(s);
-  };
-
-  // Vie d'une faille : une frise des étapes (annoncée → exposée → corrigée en amont →
-  // installable → déployée), faites en aplat, la durée passée sur l'étape courante tramée.
-  K.life = function (canvas, data) {
-    var W = widthOf(canvas, 240), H = 52, s = surface(canvas, W, H), st = data.stages || [], n = st.length;
-    var cw = W / Math.max(n, 1), cur = data.current;
-    st.forEach(function (x, i) {
-      var x0 = Math.round(i * cw), x1 = Math.round((i + 1) * cw) - 3;
-      var c = i < cur ? tok("rang") : i === cur ? sevColor(data.c || 3) : tok("track");
-      if (i === cur) {
-        s.rect(x0, 14, Math.round((x1 - x0) * 0.4), 8, c);
-        var w = x1 - x0 - Math.round((x1 - x0) * 0.4), xx = x0 + Math.round((x1 - x0) * 0.4);
-        s.rect(xx, 14, w, 8, tok("track"));
-        var m = atkMask(w, 8, function (u) { return 0.9 - u / w * 0.8; });
-        for (var j = 0; j < m.length; j++) if (m[j]) s.px(xx + (j % w), 14 + Math.floor(j / w), c);
-      } else s.rect(x0, 14, x1 - x0, 8, c);
-    });
-    s.after = function (ctx) {
-      st.forEach(function (x, i) {
-        label(ctx, x, i * cw, 30, { c: i === cur ? "tx" : "t3", max: cw - 6 });
-      });
-      if (data.since) label(ctx, data.since, 0, 0, { c: "t3" });
-    };
-    appear(s);
   };
 
   // Frise des jours de l'historique : une colonne par jour, les traitées montent (basse),

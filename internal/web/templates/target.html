@@ -1,68 +1,65 @@
 {{define "title"}}{{if .Target.CoolifyName}}{{.Target.CoolifyName}}{{else}}{{.Target.Name}}{{end}}{{end}}
 {{define "content"}}
+{{$urgent := urgentCount .Actions}}
 {{with .Target}}
 <header class="hero">
   <p class="hero-meta"><a class="back" href="/projets">← Projets</a><span>{{template "clock" ""}}</span><span aria-hidden="true">·</span><span>{{if eq .Kind "host"}}machine{{else}}{{.Kind}}{{end}} sur {{.Node}}</span></p>
   <h1>{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</h1>
-  <p class="hero-sub">{{if .Relevant.Critical}}<b class="err-text">{{.Relevant.Critical}} {{plural .Relevant.Critical "critique" "critiques"}}</b> · {{end}}{{.Relevant.Total}} {{plural .Relevant.Total "faille pertinente" "failles pertinentes"}} sur {{.Packages}} paquets{{if .PublicPorts}} · <span class="exposed">exposée : {{join .PublicPorts ", "}}</span>{{end}}{{if not .Present}} · <span class="err-text">absente depuis {{ago .LastSeen}}</span>{{end}}.</p>
+  <p class="hero-sub">{{if $urgent}}<b class="err-text">{{$urgent}} {{plural $urgent "geste urgent" "gestes urgents"}}</b> sur {{len $.Actions}} à faire{{else if $.Actions}}<b>{{len $.Actions}} {{plural (len $.Actions) "geste" "gestes"}}</b> à faire, rien d'urgent{{else}}Rien à faire ici{{end}}
+    · {{.Relevant.Total}} {{plural .Relevant.Total "faille vous concerne" "failles vous concernent"}}{{if .PublicPorts}} · <span class="exposed">exposée : {{join .PublicPorts ", "}}</span>{{end}}{{if not .Present}} · <span class="err-text">absente depuis {{ago .LastSeen}}</span>{{end}}.</p>
 </header>
 {{end}}
 
-<div class="board">
-  <section class="card span-7" aria-labelledby="tfacts-t">
-    <header class="card-head"><h2 id="tfacts-t">La cible</h2><span class="cap">inventaire {{ago .Target.ScannedAt}}</span></header>
-    {{with .Target}}
-    <dl class="facts">
-      <dt>Machine</dt><dd>{{.Node}}</dd>
-      {{if .CoolifyProject}}<dt>Projet Coolify</dt><dd>{{.CoolifyProject}} ({{.CoolifyKind}})</dd>{{end}}
-      {{if .CoolifyFQDN}}<dt>Domaine</dt><dd><a href="{{safeURL (linkFQDN .CoolifyFQDN)}}" rel="noreferrer noopener" target="_blank">{{linkFQDN .CoolifyFQDN}}</a></dd>{{end}}
-      {{if .CoolifyGit}}<dt>Dépôt</dt><dd><code>{{.CoolifyGit}}</code></dd>{{end}}
-      {{if ne .Kind "host"}}<dt>Conteneur</dt><dd><code>{{.Name}}</code> · {{.State}}</dd>{{end}}
-      {{if .Image}}<dt>Image</dt><dd><code>{{.Image}}</code></dd>{{end}}
-      {{if .PublicPorts}}<dt>Ports publiés</dt><dd class="exposed">{{join .PublicPorts ", "}}</dd>{{end}}
-      <dt>Inventaire</dt><dd>{{.Packages}} paquets · {{ago .ScannedAt}}{{if .SourceError}} · <span class="err-text">{{.SourceError}}</span>{{end}}</dd>
-      {{if not .Present}}<dt>Statut</dt><dd class="err-text">absent depuis {{ago .LastSeen}}</dd>{{end}}
-      <dt>Criticité</dt><dd>{{$id := .ID}}<select name="criticality" aria-label="Criticité" hx-post="/targets/{{pathEsc $id}}/criticality" hx-trigger="change" hx-swap="none">
-        {{range criticalities}}<option value="{{.}}" {{if eq . $.Criticality}}selected{{end}}>{{.}}</option>{{end}}</select>
-        <p class="muted small">critique : +10 de priorité, faible : -15 (ex. environnement de test)</p></dd>
-      <dt>Origine</dt><dd><select name="origin" aria-label="Origine" hx-post="/targets/{{pathEsc $id}}/origin" hx-trigger="change" hx-swap="none">
-        <option value="auto" {{if not $.OriginSet}}selected{{end}}>automatique ({{originLabel .Origin}})</option>
-        <option value="own" {{if eq $.OriginSet "own"}}selected{{end}}>développé par vous</option>
-        <option value="used" {{if eq $.OriginSet "used"}}selected{{end}}>utilisé tel quel</option></select>
-        <p class="muted small">{{if eq .Origin "used"}}Seules les failles exploitées en vrai ou très probablement exploitables restent en avant ; le reste attend la prochaine version de l'éditeur.{{else}}Vos dépendances : chaque faille pertinente est une action possible.{{end}}</p></dd>
-      <dt>Topologie</dt><dd><form class="inline" hx-post="/targets/{{pathEsc $id}}/topology" hx-trigger="change" hx-swap="none">
-        <select name="role" title="Rôle de la cible" aria-label="Rôle"><option value="auto" {{if not $.Topology.RoleSet}}selected{{end}}>rôle deviné ({{roleLabel $.Topology.Role}})</option>
-        {{range roles}}<option value="{{.}}" {{if eq . $.Topology.RoleSet}}selected{{end}}>{{roleLabel .}}</option>{{end}}</select>
-        <select name="outage" title="Coupure tolérée" aria-label="Coupure tolérée"><option value="" {{if not $.Topology.Outage}}selected{{end}}>coupure tolérée : non déclarée</option>
-        {{range outages}}<option value="{{.}}" {{if eq . $.Topology.Outage}}selected{{end}}>coupure tolérée : {{outageLabel .}}</option>{{end}}</select></form>
-        <p class="muted small">Sert aux options de remédiation : peut-on couper la cible, faut-il filtrer en amont…</p></dd>
-    </dl>
-    {{end}}
-  </section>
-  <section class="card span-5" aria-labelledby="tring-t">
-    <header class="card-head"><h2 id="tring-t">Gravité</h2>{{if .Target.Noise}}<a class="cap" href="/targets/{{pathEsc .Target.ID}}?relevance=noise">{{.Target.Noise}} faille(s) masquée(s)</a>{{end}}</header>
-    {{with .Target.Relevant}}
-    <div class="ring-wrap">
-      <canvas data-meta="{{ringScene . "pertinentes"}}" data-alt="0" role="img" aria-label="{{.Total}} failles pertinentes : {{.Critical}} critiques, {{.High}} hautes, {{.Medium}} moyennes, {{.Low}} basses."></canvas>
-      <ul class="tally">
-        <li class="t-crit">Critiques<b>{{.Critical}}</b></li><li class="t-haute">Hautes<b>{{.High}}</b></li>
-        <li class="t-moy">Moyennes<b>{{.Medium}}</b></li><li class="t-basse">Basses<b>{{.Low}}</b></li>
-        <li class="t-basse">Avec correctif<b>{{.Fixable}}</b></li>
-      </ul>
-    </div>
-    {{end}}
-  </section>
-</div>
 {{template "host-services" .Services}}
 
+{{if .Actions}}
 <section>
 <h2 class="section">À faire <span class="cap">{{len .Actions}} {{plural (len .Actions) "geste" "gestes"}}</span></h2>
-{{if .Actions}}{{range .Actions}}{{template "action" .}}{{end}}
-{{else}}<p class="empty">Rien à faire : aucune faille de cette cible n'a de correctif publié.</p>{{end}}
+{{range .Actions}}{{template "action" .}}{{end}}
 </section>
-<section>
-<h2 class="section">Failles</h2>
+{{end}}
+
+<section id="findings">
+<h2 class="section">Failles {{if .Target.Noise}}<a class="cap" href="/targets/{{pathEsc .Target.ID}}?relevance=noise#findings">+{{.Target.Noise}} {{plural .Target.Noise "masquée" "masquées"}}</a>{{end}}</h2>
 {{template "filters" .}}
 {{template "findings" .}}
 </section>
+
+<div class="folds">
+{{with .Target}}
+<details class="fold">
+  <summary>La cible <span class="cap">inventaire {{ago .ScannedAt}}</span></summary>
+  <dl class="facts">
+    <dt>Machine</dt><dd>{{.Node}}</dd>
+    {{if .CoolifyProject}}<dt>Projet Coolify</dt><dd>{{.CoolifyProject}}{{if .CoolifyKind}} ({{.CoolifyKind}}){{end}}</dd>{{end}}
+    {{if .CoolifyFQDN}}<dt>Domaine</dt><dd><a href="{{safeURL (linkFQDN .CoolifyFQDN)}}" rel="noreferrer noopener" target="_blank">{{linkFQDN .CoolifyFQDN}}</a></dd>{{end}}
+    {{if .CoolifyGit}}<dt>Dépôt</dt><dd><code>{{.CoolifyGit}}</code></dd>{{end}}
+    {{if ne .Kind "host"}}<dt>Conteneur</dt><dd><code>{{.Name}}</code> · {{.State}}</dd>{{end}}
+    {{if .Image}}<dt>Image</dt><dd><code>{{.Image}}</code></dd>{{end}}
+    {{if .PublicPorts}}<dt>Ports publiés</dt><dd class="exposed">{{join .PublicPorts ", "}}</dd>{{end}}
+    <dt>Inventaire</dt><dd>{{.Packages}} paquets · {{ago .ScannedAt}}{{if .SourceError}} · <span class="err-text">{{.SourceError}}</span>{{end}}</dd>
+    {{if not .Present}}<dt>Statut</dt><dd class="err-text">absente depuis {{ago .LastSeen}}</dd>{{end}}
+  </dl>
+</details>
+<details class="fold">
+  <summary>Réglages de la cible <span class="cap">criticité {{$.Criticality}} · {{originLabel .Origin}}</span></summary>
+  <dl class="facts">
+    <dt>Criticité</dt><dd>{{$id := .ID}}<select name="criticality" aria-label="Criticité" hx-post="/targets/{{pathEsc $id}}/criticality" hx-trigger="change" hx-swap="none">
+      {{range criticalities}}<option value="{{.}}" {{if eq . $.Criticality}}selected{{end}}>{{.}}</option>{{end}}</select>
+      <p class="muted small">Critique : +10 de priorité ; faible : −15 (environnement de test).</p></dd>
+    <dt>Origine</dt><dd><select name="origin" aria-label="Origine" hx-post="/targets/{{pathEsc $id}}/origin" hx-trigger="change" hx-swap="none">
+      <option value="auto" {{if not $.OriginSet}}selected{{end}}>automatique ({{originLabel .Origin}})</option>
+      <option value="own" {{if eq $.OriginSet "own"}}selected{{end}}>développé par vous</option>
+      <option value="used" {{if eq $.OriginSet "used"}}selected{{end}}>utilisé tel quel</option></select>
+      <p class="muted small">Utilisé tel quel : seules les failles exploitées restent en avant, le reste attend l'éditeur.</p></dd>
+    <dt>Topologie</dt><dd><form class="inline" hx-post="/targets/{{pathEsc $id}}/topology" hx-trigger="change" hx-swap="none">
+      <select name="role" title="Rôle de la cible" aria-label="Rôle"><option value="auto" {{if not $.Topology.RoleSet}}selected{{end}}>rôle deviné ({{roleLabel $.Topology.Role}})</option>
+      {{range roles}}<option value="{{.}}" {{if eq . $.Topology.RoleSet}}selected{{end}}>{{roleLabel .}}</option>{{end}}</select>
+      <select name="outage" title="Coupure tolérée" aria-label="Coupure tolérée"><option value="" {{if not $.Topology.Outage}}selected{{end}}>coupure tolérée : non déclarée</option>
+      {{range outages}}<option value="{{.}}" {{if eq . $.Topology.Outage}}selected{{end}}>coupure tolérée : {{outageLabel .}}</option>{{end}}</select></form>
+      <p class="muted small">Oriente les options de remédiation.</p></dd>
+  </dl>
+</details>
+{{end}}
+</div>
 {{end}}

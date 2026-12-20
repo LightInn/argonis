@@ -2,50 +2,30 @@
 {{define "content"}}
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Projets</span></p>
-  <h1>{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}}, <span class="quiet">{{len .Overview.Targets}} cibles</span></h1>
-  <p class="hero-sub">Les machines (hôtes, VM et conteneurs Incus), puis un groupe par projet — Coolify, docker compose, application Kubernetes ou espace de noms — quelle que soit la machine où il tourne. <b>{{.Overview.Packages}}</b> paquets inventoriés.</p>
+  <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "groupe demande" "groupes demandent"}} un geste urgent{{else if .Needy}}{{.Needy}} {{plural .Needy "groupe a" "groupes ont"}} un geste à faire{{else if .Groups}}Rien à faire nulle part{{else}}Aucune cible pour l'instant{{end}}</h1>
+  <p class="hero-sub">{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}}, {{len .Overview.Targets}} {{plural (len .Overview.Targets) "cible" "cibles"}} sur {{.Nodes}} {{plural .Nodes "machine" "machines"}}.</p>
 </header>
 
-<div class="board">
-  <section class="card span-8 deco" aria-labelledby="pmap-t">
-    <header class="card-head"><h2 id="pmap-t">Carte</h2><span class="cap">une île par projet</span></header>
-    <canvas class="meta-map" data-meta="{{.Map}}" role="img" aria-label="Carte des projets : une case par cible ; le détail de chaque groupe suit."></canvas>
-    <p class="legend"><i class="sw s4"></i>maintenant <i class="sw s3"></i>important <i class="sw s2"></i>à prévoir <i class="sw s1"></i>rien de pressé <i class="sw"></i>rien à faire</p>
-  </section>
-  <section class="card span-4" aria-labelledby="pring-t">
-    <header class="card-head"><h2 id="pring-t">Tout le parc</h2></header>
-    <canvas data-meta="{{.Ring}}" role="img" aria-label="{{.Overview.Relevant.Total}} failles pertinentes sur le parc."></canvas>
-    {{if gt (len .Groups) 2}}<nav class="toc gap-top" aria-label="Groupes">{{range .Groups}}<a href="#g-{{anchor .Title}}">{{.Title}}</a>{{end}}</nav>{{end}}
-  </section>
-</div>
-
-{{range .Groups}}
-<section class="card flush gap-top" id="g-{{anchor .Title}}" aria-labelledby="gt-{{anchor .Title}}">
-  <header class="card-head">
-    <h2 class="group-title" id="gt-{{anchor .Title}}">{{.Title}}</h2>
-    <span class="cap">{{len .Targets}} {{plural (len .Targets) "cible" "cibles"}}{{if eq .Kind "project"}} · {{join .Nodes ", "}}{{end}}</span>
-    <span class="push">{{template "pills" .Relevant}}{{if .Noise}} <span class="muted small" title="Probablement non atteignables ou non utilisées">+{{.Noise}} masquées</span>{{end}}</span>
-  </header>
-  <div class="bar-pad"><canvas data-meta="{{fusedScene .Relevant}}" aria-hidden="true"></canvas></div>
-  <table class="targets">
-  <thead><tr><th>Nom</th><th class="c-where">Machine</th><th class="c-pkg">Image / système</th><th class="c-seen">État</th><th class="num c-inst">Paquets</th><th>Failles</th></tr></thead>
-  <tbody>
-  {{range .Targets}}
-  <tr>
-    <td><a href="/targets/{{pathEsc .ID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</a>
-      {{if .CoolifyProject}}<div class="muted small">{{.CoolifyProject}}</div>{{end}}
-      {{if eq .Origin "used"}}<div class="muted small" title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">utilisé tel quel</div>{{end}}
-      {{if .PublicPorts}}<div class="exposed small" title="ports publiés sur l'hôte">exposé : {{join .PublicPorts ", "}}</div>{{end}}</td>
-    <td class="small c-where">{{.Node}}</td>
-    <td class="c-pkg">{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{end}}
-      {{if .SourceError}}<div class="err-text small" title="{{.SourceError}}">inventaire en échec</div>{{end}}</td>
-    <td class="c-seen small">{{.State}}</td>
-    <td class="num c-inst">{{.Packages}}</td>
-    <td>{{template "tpills" .}}</td>
-  </tr>
-  {{end}}
-  </tbody>
-  </table>
-</section>
+{{$now := .Now}}
+{{range .Groups}}{{$by := .ByID}}
+<details class="pgroup{{if .Urgent}} urgent{{end}}" id="g-{{anchor .Title}}"{{if .Urgent}} open{{end}}>
+  <summary>
+    <span class="pg-title">{{.Title}}</span>
+    <span class="pg-gestes">{{if .Gestes}}<a href="/correctifs">{{.Gestes}} {{plural .Gestes "geste" "gestes"}}</a>{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
+    <span class="pg-count muted">{{len .Targets}} {{plural (len .Targets) "cible" "cibles"}}{{if eq .Kind "project"}} · {{join .Nodes ", "}}{{end}}</span>
+    <span class="pg-pills">{{template "pills" .Relevant}}</span>
+  </summary>
+  <ul class="pg-targets">
+  {{range .Targets}}{{$n := index $by .ID}}<li>
+    <span class="pt-name"><a href="/targets/{{pathEsc .ID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</a>
+      <span class="muted small">{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{end}}{{if ne .Node .Name}} · {{.Node}}{{end}}</span>
+      {{if .PublicPorts}}<span class="exposed small" title="Ports publiés : {{join .PublicPorts ", "}}">exposée</span>{{end}}
+      {{if eq .Origin "used"}}<span class="muted small" title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">telle quelle</span>{{end}}
+      {{if .SourceError}}<span class="err-text small" title="{{.SourceError}}">inventaire en échec</span>{{end}}</span>
+    <span class="pt-gestes small">{{if $n}}{{$n}} {{plural $n "geste" "gestes"}}{{end}}</span>
+    <span class="pt-pills">{{template "tpills" .}}</span>
+  </li>{{end}}
+  </ul>
+</details>
 {{else}}<p class="empty">Aucune cible : lancez une analyse depuis l'aperçu.</p>{{end}}
 {{end}}

@@ -531,6 +531,9 @@ func filterFrom(q url.Values) store.FindingFilter {
 	} else if o, err := strconv.Atoi(q.Get("offset")); err == nil && o > 0 && o <= 1_000_000 {
 		f.Offset = o
 	}
+	if f.Limit == pageSize && f.TargetID == "" {
+		f.Limit = groupedPageSize // une ligne par faille répétée sur plusieurs cibles
+	}
 	if d, err := strconv.Atoi(q.Get("since")); err == nil && d > 0 && d <= 365 {
 		f.Since = time.Now().AddDate(0, 0, -d)
 	}
@@ -557,9 +560,13 @@ func relevanceParam(v string) string {
 
 // Taille d'une page de la liste des failles : au-delà, le bouton « afficher plus »
 // charge la suite. Rendre des centaines de lignes coûtait plus que tout le reste de la page.
+//
+// Hors de la fiche d'une cible, les constats identiques sur plusieurs cibles tiennent en une
+// ligne (findingGroups) : une page lit plus de constats pour garder une cinquantaine de lignes.
 const (
-	pageSize   = 50
-	noiseLimit = 300
+	pageSize        = 50
+	groupedPageSize = 150
+	noiseLimit      = 300
 )
 
 func isNoiseView(r string) bool {
@@ -675,7 +682,6 @@ type vulnData struct {
 	Tab      string
 	Version  string
 	Impact   impact.Tag
-	Status   string // alerte, ouverte, patchée
 	Affected []affectedPkg
 	Vuln     store.Vuln
 	Filter   store.FindingFilter
@@ -683,10 +689,10 @@ type vulnData struct {
 	More     string
 	Now      time.Time
 
-	Life, LifeAt   string // la vie de la faille, et l'étape où elle en est
-	Path, PathText string // le chemin d'exposition du constat le plus prioritaire
-	SevBar         string
-	Targets        int // cibles touchées
+	Stage   string // l'étape du constat le moins avancé : c'est lui qui reste à faire
+	Fixed   string // version qui corrige ("" : pas encore)
+	KEV     bool   // exploitée en vrai (catalogue KEV)
+	Targets int    // cibles touchées
 }
 
 func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
@@ -719,14 +725,13 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 	}
 	d := vulnData{
 		Tab: pageFailles, Version: s.Version, Vuln: v, Filter: f, Findings: found, Now: time.Now(),
-		Impact: impact.Classify(v.ID, v.Summary, v.Details), Status: impact.Status(v.CVEs, fixed), Affected: aff,
+		Impact: impact.Classify(v.ID, v.Summary, v.Details), Affected: aff,
+		Stage: store.StageLabel(lifeStages[currentStage(found)]), Fixed: fixed,
 	}
-	d.Life, d.LifeAt = lifeScene(found, v.Published, v.Severity)
-	d.Path, d.PathText = pathScene(found, v.ID, d.Impact.Label)
-	d.SevBar = js(map[string]any{"kind": "sevbar", "score": v.Score})
 	seen := map[string]bool{}
 	for _, x := range found {
 		seen[x.TargetID] = true
+		d.KEV = d.KEV || x.KEV
 	}
 	d.Targets = len(seen)
 	s.renderCached(w, r, key, "vuln", "layout", d)
@@ -735,8 +740,10 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 // ---- Fonctions des gabarits ----
 
 var funcs = template.FuncMap{
-	"cell":  cellOf,
-	"gauge": gaugeScene,
+	"cell":          cellOf,
+	"gauge":         gaugeScene,
+	"findingGroups": findingGroups,
+	"urgentCount":   urgentCount,
 	"plural": func(n int, one, many string) string {
 		if n > 1 {
 			return many
@@ -812,7 +819,7 @@ var funcs = template.FuncMap{
 	"today":        func() string { return time.Now().Format(time.DateOnly) },
 	"periods":      func() []historyPeriod { return historyPeriods },
 	"since":        scanDuration,
-	"isNew":        func(t, now time.Time) bool { return !t.IsZero() && now.Sub(t) < 24*time.Hour },
+	"isNew":        isNew,
 	"silent":       func(n store.Node, now time.Time) bool { return n.Silent(now) },
 	"silenceHint":  func(n store.Node, now time.Time) string { return n.SilenceHint(now) },
 	"controllable": func(n store.Node, now time.Time) bool { return n.Controllable(now) },
@@ -850,16 +857,13 @@ var funcs = template.FuncMap{
 		}
 		return what + " en échec : " + t.Message
 	},
-	"hasPrefix":  strings.HasPrefix,
-	"join":       strings.Join,
-	"pathEsc":    url.PathEscape,
-	"date":       func(t time.Time) string { return t.Local().Format("02/01/2006 15:04") },
-	"score":      func(f float64) string { return frNum(f, 1) },
-	"shortDay":   shortDay,
-	"progScene":  func(p int) string { return js(map[string]any{"kind": "progress", "pct": p}) },
-	"fusedScene": func(c store.Counts) string { return fusedScene(c, 0, false) },
-	"ringScene":  func(c store.Counts, caption string) string { return ringScene(c, caption, 132) },
-	"sevIndex":   sevIndex,
+	"hasPrefix": strings.HasPrefix,
+	"join":      strings.Join,
+	"pathEsc":   url.PathEscape,
+	"date":      func(t time.Time) string { return t.Local().Format("02/01/2006 15:04") },
+	"score":     func(f float64) string { return frNum(f, 1) },
+	"shortDay":  shortDay,
+	"progScene": func(p int) string { return js(map[string]any{"kind": "progress", "pct": p}) },
 	"iconNames": func() []string {
 		return []string{"overview", pageFailles, pageCorrectifs, pageProjets, pageHistorique, pageVeille, "versions", pageIntrusions, pageSettings, "search", pagePre, "scan"}
 	},

@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +35,17 @@ type overviewData struct {
 	More    int            // gestes non montrés ici
 	Line    string
 	History store.HistoryStats
+}
+
+// urgentCount : le nombre de gestes urgents.
+func urgentCount(as []store.Action) int {
+	n := 0
+	for _, a := range as {
+		if a.Urgent {
+			n++
+		}
+	}
+	return n
 }
 
 type actionGroup struct {
@@ -176,10 +188,20 @@ type projetsData struct {
 	Tab      string
 	Version  string
 	Overview store.Overview
-	Groups   []targetGroup
+	Groups   []projectGroup
+	Needy    int // groupes où il y a un geste à faire
+	Urgent   int // dont avec un geste urgent
+	Nodes    int // machines
 	Now      time.Time
-	Map      string
-	Ring     string
+}
+
+// projectGroup : un groupe de la page Projets, avec ce qu'il y a à y faire.
+type projectGroup struct {
+	targetGroup
+
+	Gestes int            // gestes utiles qui touchent au moins une cible du groupe
+	Urgent int            // dont urgents
+	ByID   map[string]int // gestes utiles par cible
 }
 
 func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
@@ -197,10 +219,71 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, pageProjets, "layout", projetsData{
-		Tab: pageProjets, Version: s.Version, Overview: ov, Groups: groupTargets(ov.Targets), Now: time.Now(),
-		Map: mapScene(ov.Targets, plan.Actions), Ring: ringScene(ov.Relevant, "pertinentes", 148),
-	})
+	d := projetsData{Tab: pageProjets, Version: s.Version, Overview: ov, Groups: projectGroups(groupTargets(ov.Targets), plan.Actions), Now: time.Now()}
+	nodes := map[string]bool{}
+	for _, t := range ov.Targets {
+		nodes[t.Node] = true
+	}
+	d.Nodes = len(nodes)
+	for _, g := range d.Groups {
+		if g.Gestes > 0 {
+			d.Needy++
+		}
+		if g.Urgent > 0 {
+			d.Urgent++
+		}
+	}
+	s.renderCached(w, r, key, pageProjets, "layout", d)
+}
+
+// projectGroups compte les gestes de chaque groupe et range d'abord les groupes où il y a
+// quelque chose d'urgent, puis ceux où il y a quelque chose à faire ; l'ordre d'origine
+// (machines, projets par nom, le reste) départage. Les gestes d'entretien ne comptent pas.
+func projectGroups(gs []targetGroup, actions []store.Action) []projectGroup {
+	where := map[string]int{} // cible → groupe
+	out := make([]projectGroup, len(gs))
+	for i, g := range gs {
+		out[i] = projectGroup{targetGroup: g, ByID: map[string]int{}}
+		for _, t := range g.Targets {
+			where[t.ID] = i
+		}
+	}
+	for _, a := range actions {
+		if a.Relevant > 0 {
+			countAction(out, where, a)
+		}
+	}
+	rank := func(g projectGroup) int {
+		switch {
+		case g.Urgent > 0:
+			return 0
+		case g.Gestes > 0:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(out, func(a, b projectGroup) int { return rank(a) - rank(b) })
+	return out
+}
+
+// countAction compte un geste dans chaque cible qu'il touche, et une seule fois par groupe.
+func countAction(gs []projectGroup, where map[string]int, a store.Action) {
+	seen := map[int]bool{}
+	for _, t := range a.Targets {
+		i, ok := where[t.ID]
+		if !ok {
+			continue
+		}
+		gs[i].ByID[t.ID]++
+		if seen[i] {
+			continue
+		}
+		seen[i] = true
+		gs[i].Gestes++
+		if a.Urgent {
+			gs[i].Urgent++
+		}
+	}
 }
 
 type faillesData struct {

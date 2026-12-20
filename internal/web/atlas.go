@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,21 +17,6 @@ import (
 // Données des dessins d'Atlas (static/atlas.js) et des écrans qu'ajoute la bible de design :
 // le pré (ce que dit le paysage), la palette ⌘K, le tiroir des alertes, le plan d'action
 // complet et le pré en plein écran. Chaque dessin a son équivalent en texte dans la page.
-
-// sevIndex range une gravité sur la rampe d'Atlas : 0 rangée, 1 basse … 4 critique.
-func sevIndex(s string) int {
-	switch s {
-	case osv.Critical:
-		return 4
-	case osv.High:
-		return 3
-	case osv.Medium:
-		return 2
-	case osv.Low:
-		return 1
-	}
-	return 0
-}
 
 // js sérialise les données d'un dessin ; une donnée non sérialisable (une erreur de
 // programmation) donne un dessin vide plutôt qu'une page en erreur.
@@ -54,27 +38,6 @@ func writeJSON(w http.ResponseWriter, v any) {
 	}
 }
 
-type part struct {
-	V int `json:"v"`
-	C int `json:"c"`
-}
-
-// ringScene : l'anneau carré des gravités, de la plus grave à la moins grave.
-func ringScene(c store.Counts, caption string, size int) string {
-	return js(map[string]any{
-		"kind": "ring", "size": size, "caption": caption, "center": strconv.Itoa(c.Total()),
-		"parts": []part{{c.Critical, 4}, {c.High, 3}, {c.Medium, 2}, {c.Low, 1}, {c.Unknown, 0}},
-	})
-}
-
-// fusedScene : les gravités bout à bout dans une barre.
-func fusedScene(c store.Counts, total int, dim bool) string {
-	return js(map[string]any{
-		"kind": "fused", "dim": dim, "total": total,
-		"parts": []part{{c.Critical, 4}, {c.High, 3}, {c.Medium, 2}, {c.Low, 1}, {c.Unknown, 0}},
-	})
-}
-
 func frNum(f float64, dec int) string {
 	return strings.Replace(fmt.Sprintf("%.*f", dec, f), ".", ",", 1)
 }
@@ -90,17 +53,6 @@ func lineScene(days []store.HistoryDay) string {
 		first, last = shortDay(days[0].Day), shortDay(days[len(days)-1].Day)
 	}
 	return js(map[string]any{"kind": "line", "values": vals, "first": first, "last": last})
-}
-
-// family : le nom court d'un écosystème (« Debian:12 » → « Debian »).
-func family(eco string) string {
-	if i := strings.IndexAny(eco, ":"); i > 0 {
-		eco = eco[:i]
-	}
-	if eco == "" {
-		return "inconnu"
-	}
-	return eco
 }
 
 // ---- /scene : ce que dit le pré
@@ -475,22 +427,8 @@ func (s *Server) pre(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "pre", "layout", preData{Tab: "pre", Version: s.Version, Scene: sc, Overview: ov})
 }
 
-// lifeScene : la vie d'une faille, de l'annonce au déploiement du correctif. L'étape courante
-// est celle du constat le moins avancé : c'est lui qui reste à faire.
+// lifeStages : la vie d'une faille, de l'annonce au déploiement du correctif.
 var lifeStages = []string{store.StageAnnounced, store.StageExposed, store.StageUpstream, store.StageAvailable, store.StageDeployed}
-
-func lifeScene(fs []store.Finding, published time.Time, sev string) (scene, stage string) {
-	cur := currentStage(fs)
-	labels := make([]string, len(lifeStages))
-	for i, st := range lifeStages {
-		labels[i] = store.StageLabel(st)
-	}
-	since := ""
-	if !published.IsZero() {
-		since = "publiée le " + shortDay(published) + " " + strconv.Itoa(published.Year())
-	}
-	return js(map[string]any{"kind": "life", "stages": labels, "current": cur, "c": max(sevIndex(sev), 2), "since": since}), labels[cur]
-}
 
 // currentStage : l'indice dans lifeStages du constat le moins avancé (0 sans constat).
 func currentStage(fs []store.Finding) int {
@@ -506,33 +444,4 @@ func currentStage(fs []store.Finding) int {
 		}
 	}
 	return max(cur, 0)
-}
-
-// pathScene : le chemin d'exposition du constat le plus prioritaire, de dehors jusqu'au
-// code vulnérable.
-func pathScene(fs []store.Finding, vulnID, impactLabel string) (scene, text string) {
-	if len(fs) == 0 {
-		return "", ""
-	}
-	f := fs[0]
-	type node struct {
-		Label string `json:"label"`
-		Sub   string `json:"sub"`
-		C     string `json:"c"`
-	}
-	name := f.TargetName
-	if f.CoolifyName != "" {
-		name = f.CoolifyName
-	}
-	var ns []node
-	if f.Exposed {
-		ns = append(ns, node{"Internet", "port public ou domaine", "net"})
-	} else {
-		ns = append(ns, node{"Réseau interne", "aucun port public connu", ""})
-	}
-	ns = append(ns, node{name, f.Node, map[bool]string{true: "net", false: ""}[f.Exposed]},
-		node{f.Package + " " + f.Version, family(f.Ecosystem), "warn"},
-		node{vulnID, impactLabel, "crit"})
-	text = ns[0].Label + " → " + name + " → " + f.Package + " " + f.Version + " → " + vulnID
-	return js(map[string]any{"kind": "path", "nodes": ns}), text
 }

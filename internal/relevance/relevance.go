@@ -12,7 +12,8 @@
 //   - "assumed" : une hypothèse raisonnable (outil système de la couche de base,
 //     fonctionnalité annexe d'une bibliothèque, probabilité d'exploitation très faible).
 //     Elle ne s'applique jamais à une faille exploitée (KEV), ni à un paquet dont on a
-//     vu le code chargé dans un binaire.
+//     vu le code chargé dans un binaire, ni, sur l'hôte, à une cible exposée ou à un
+//     service qui écoute.
 package relevance
 
 import (
@@ -86,6 +87,10 @@ type PkgFacts struct {
 	LayerCmd string   // commande de la couche d'image qui a installé le paquet
 	Reach    bool     // les packages Go liés dans le binaire ont été analysés
 	Linked   []string // import paths de ce module liés dans le(s) binaire(s)
+	// Binaries : paquets binaires réellement installés pour ce paquet source (qemu-utils
+	// pour qemu), lus dans les PURL. nil : inconnu (une installation sans PURL suffit),
+	// et rien n'est alors conclu sur les parties installées.
+	Binaries []string
 }
 
 // Input décrit un constat.
@@ -107,16 +112,23 @@ type Input struct {
 	ThirdParty bool
 	// OtherPlatform : résultat déjà calculé de OtherPlatform pour cette faille (nil : calculé ici).
 	OtherPlatform *bool
-	Exposed       bool
-	KEV           bool
-	EPSS          float64
-	EPSSKnown     bool
-	Published     time.Time
-	Summary       string
-	Details       string
-	Vuln          Features
-	Facts         PkgFacts
-	Now           time.Time // 0 : maintenant
+	// Disputed : résultat déjà calculé de Disputed pour cette faille (nil : calculé ici).
+	Disputed *bool
+	// Fixed : version corrigée publiée pour ce paquet ("" : aucun correctif).
+	Fixed   string
+	Exposed bool
+	// Listening : le paquet porte un service de l'hôte qui écoute sur le réseau. Aucune
+	// hypothèse ne s'applique alors : il est atteignable.
+	Listening bool
+	KEV       bool
+	EPSS      float64
+	EPSSKnown bool
+	Published time.Time
+	Summary   string
+	Details   string
+	Vuln      Features
+	Facts     PkgFacts
+	Now       time.Time // 0 : maintenant
 }
 
 // Stopped indique un état de conteneur où rien ne s'exécute (Docker : exited, dead,
@@ -149,8 +161,12 @@ func Assess(in Input) Result {
 	os := IsOS(in.Ecosystem)
 	var as assessment
 	as.observe(in)
-	if in.Container && os {
+	as.disputedOrMissing(in)
+	switch {
+	case os && in.Container:
 		as.assume(in, now)
+	case os:
+		as.assumeHost(in, now)
 	}
 	return as.verdict(in, os)
 }
@@ -194,6 +210,46 @@ func (as *assessment) observe(in Input) {
 	}
 }
 
+// disputedOrMissing relève les faits qui écartent une faille non exploitée : contestée,
+// ou visant une partie du paquet source qui n'est pas installée.
+func (as *assessment) disputedOrMissing(in Input) {
+	if in.KEV {
+		return
+	}
+	disputed := in.Disputed
+	if disputed == nil {
+		d := Disputed(in.Summary, in.Details)
+		disputed = &d
+	}
+	if *disputed {
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"disputed", "Faille contestée (« disputed ») : l'éditeur ou les mainteneurs du logiciel considèrent que ce n'en est pas une, ou qu'elle n'a pas d'effet de sécurité réel.", Detected})
+	}
+	if IsOS(in.Ecosystem) {
+		as.surface(in)
+	}
+}
+
+// surface : la partie du paquet source qui porte la faille est-elle installée ? On ne le
+// dit que pour les paquets sources listés dans surfaceRules et quand on connaît tous les
+// paquets binaires installés.
+func (as *assessment) surface(in Input) {
+	if in.Facts.Binaries == nil || !hasSurfaceRule(in.Package) {
+		return
+	}
+	if part, ok := surfaceMissing(in.Package, in.Facts.Binaries, in.Summary+" "+in.Details); ok {
+		as.detectedUnused = append(as.detectedUnused, Reason{"surface_not_installed", fmt.Sprintf(
+			"%s (paquet source %s) : cette faille vise %s, qui n'est pas installé ici.", installedOnly(in.Facts.Binaries), in.Package, part), Detected})
+	}
+}
+
+// installedOnly : « Seul qemu-utils est installé » ou « Seuls a, b sont installés ».
+func installedOnly(bins []string) string {
+	if len(bins) == 1 {
+		return "Seul " + bins[0] + " est installé"
+	}
+	return "Seuls " + list(bins, 4) + " sont installés"
+}
+
 // goReach : pour un binaire Go analysé, le package vulnérable y est-il lié ?
 func (as *assessment) goReach(in Input) {
 	if in.Ecosystem != "Go" || !in.Facts.Reach {
@@ -229,16 +285,38 @@ func (as *assessment) assume(in Input, now time.Time) {
 		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"system_tool", fmt.Sprintf(
 			"%s est un outil de la couche de base (%s) : l'application ne l'appelle normalement pas.", in.Package, tool), Assumed})
 	}
-	// Le texte de la faille (plusieurs Ko) n'est assemblé que pour les quelques paquets qui ont des règles.
-	if hasMinorFeatures(in.Package) {
-		if feat, ok := minorFeature(in.Package, in.Summary+" "+in.Details); ok {
-			as.assumedUnlikely = append(as.assumedUnlikely, Reason{"minor_feature", fmt.Sprintf(
-				"Ne concerne que %s de %s, fonctionnalité annexe rarement utilisée par une application.", feat, in.Package), Assumed})
-		}
-	}
+	as.minorFeature(in)
 	if in.EPSSKnown && in.EPSS < 0.01 && !in.KEV && !newCVE(in.Published, now) {
 		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"low_epss", fmt.Sprintf(
 			"Probabilité d'exploitation très faible (EPSS %.2f %%) sur un paquet système que rien n'indique comme utilisé.", in.EPSS*100), Assumed})
+	}
+}
+
+// minorFeature : la faille ne vise qu'une fonctionnalité annexe d'une bibliothèque très répandue.
+func (as *assessment) minorFeature(in Input) {
+	// Le texte de la faille (plusieurs Ko) n'est assemblé que pour les quelques paquets qui ont des règles.
+	if !hasMinorFeatures(in.Package) {
+		return
+	}
+	if feat, ok := minorFeature(in.Package, in.Summary+" "+in.Details); ok {
+		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"minor_feature", fmt.Sprintf(
+			"Ne concerne que %s de %s, fonctionnalité annexe rarement utilisée par une application.", feat, in.Package), Assumed})
+	}
+}
+
+// assumeHost pose les hypothèses sur un paquet système de l'hôte. Plus prudentes que dans
+// un conteneur : sur une machine, un outil local (sudo, util-linux, pam) sert à élever ses
+// droits, et ses failles comptent. Seules restent la fonctionnalité annexe et la faille
+// sans correctif ni exploitation probable, jamais pour une cible exposée ni un service
+// qui écoute.
+func (as *assessment) assumeHost(in Input, now time.Time) {
+	if in.Exposed || in.Listening {
+		return
+	}
+	as.minorFeature(in)
+	if in.Fixed == "" && in.EPSSKnown && in.EPSS < 0.01 && !in.KEV && !in.Published.IsZero() && !newCVE(in.Published, now) {
+		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"no_fix_low_epss", fmt.Sprintf(
+			"Aucun correctif publié par la distribution et exploitation peu probable (EPSS %.2f %%, faille connue depuis plus de 30 jours) : rien à faire tant qu'il ne sort pas. Elle redevient pertinente dès qu'un correctif paraît.", in.EPSS*100), Assumed})
 	}
 }
 
@@ -338,6 +416,14 @@ var installCmd = regexp.MustCompile(`(apt-get|apt|apk|yum|dnf|microdnf|zypper|pa
 var platformRe = regexp.MustCompile(`(?i)\b(only|affects?|affecting|specific to)\b[^.]{0,40}\b(windows|macos|os x)\b|\b(on|in) (windows|macos)\b[^.]{0,20}\bonly\b|\bwindows[- ]only\b|\bmicrosoft windows\b`)
 
 var unixRe = regexp.MustCompile(`(?i)\blinux\b|\bunix\b`)
+
+var disputedRe = regexp.MustCompile(`(?i)\*\*\s*disputed\s*\*\*|\b(has been|is|was|were) disputed\b|\bdisputed by\b|\bdisputes (this|that|the|these)\b`)
+
+// Disputed indique une faille contestée par l'éditeur ou les mainteneurs (« ** DISPUTED ** »
+// des fiches CVE). Comme OtherPlatform, l'appelant le calcule une fois par faille.
+func Disputed(summary, details string) bool {
+	return disputedRe.MatchString(summary) || disputedRe.MatchString(details)
+}
 
 // OtherPlatform indique qu'une faille ne concerne que Windows ou macOS. Le résultat ne
 // dépend que de la faille : l'appelant le calcule une fois par faille (Input.OtherPlatform),

@@ -19,6 +19,7 @@ import (
 
 	_ "modernc.org/sqlite" // pilote SQLite en Go pur
 
+	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
 )
@@ -251,6 +252,7 @@ var columnMigrations = []columnMigration{
 	addColumn("intrusion_baselines", "expected", `INTEGER NOT NULL DEFAULT 0`),
 	addColumn("intrusion_baselines", "reason", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_runs", "unavailable", `TEXT NOT NULL DEFAULT '{}'`),
+	addColumn("nvd", "description", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {
@@ -714,7 +716,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET summary=excluded.summary, details=excluded.details, severity=excluded.severity,
 	score=excluded.score, cves=excluded.cves, published=excluded.published, modified=excluded.modified,
 	refs=excluded.refs, raw=excluded.raw, av=excluded.av, imports=excluded.imports, minor=excluded.minor, feat_v=excluded.feat_v`,
-			v.ID, v.Summary, v.Details, v.Severity, v.Score, strings.Join(v.CVEs, ","), fmtTime(v.Published),
+			v.ID, osv.ShortSummary(v.Summary, v.Details), v.Details, v.Severity, v.Score, strings.Join(v.CVEs, ","), fmtTime(v.Published),
 			fmtTime(v.Modified), strings.Join(v.References, "\n"), v.Raw, av, imports, minor, relevance.FeaturesVersion)
 		if err != nil {
 			return err
@@ -735,6 +737,14 @@ func (s *Store) GetVuln(ctx context.Context, id string) (Vuln, error) {
 	v.CVEs = splitNonEmpty(cves, ",")
 	v.References = splitNonEmpty(refs, "\n")
 	v.Published, v.Modified = ParseTime(pub), ParseTime(mod)
+	v.Summary = osv.ShortSummary(v.Summary, v.Details)
+	if v.Summary == "" && len(v.CVEs) > 0 {
+		// Ni résumé ni détails : la description du NIST, si elle a été téléchargée.
+		var desc string
+		if s.db.QueryRowContext(ctx, `SELECT n.description FROM vuln_cves vc JOIN nvd n ON n.cve = vc.cve WHERE vc.vuln_id = ? AND n.description <> '' LIMIT 1`, id).Scan(&desc) == nil {
+			v.Summary = osv.ShortSummary("", desc)
+		}
+	}
 	return v, nil
 }
 

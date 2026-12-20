@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/relevance"
 )
 
@@ -29,7 +30,8 @@ func decodeFeatures(av, imports, minor string) relevance.Features {
 }
 
 // backfillVulnFeatures extrait les attributs de pertinence des fiches enregistrées
-// avant leur introduction (ou avec une version plus ancienne de l'extraction).
+// avant leur introduction (ou avec une version plus ancienne de l'extraction), et donne
+// un résumé tiré des détails à celles qui n'en ont pas.
 func backfillVulnFeatures(ctx context.Context, db *sql.DB) error {
 	todo, err := staleFeatures(ctx, db)
 	if err != nil || len(todo) == 0 {
@@ -41,7 +43,7 @@ func backfillVulnFeatures(ctx context.Context, db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	for _, r := range todo {
-		if _, err := tx.ExecContext(ctx, `UPDATE vulns SET av=?, imports=?, minor=?, feat_v=? WHERE id=?`, r.av, r.imports, r.minor, relevance.FeaturesVersion, r.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE vulns SET av=?, imports=?, minor=?, summary=?, feat_v=? WHERE id=?`, r.av, r.imports, r.minor, r.summary, relevance.FeaturesVersion, r.id); err != nil {
 			return err
 		}
 	}
@@ -49,23 +51,23 @@ func backfillVulnFeatures(ctx context.Context, db *sql.DB) error {
 }
 
 // featureRow : attributs recalculés d'une fiche.
-type featureRow struct{ id, av, imports, minor string }
+type featureRow struct{ id, av, imports, minor, summary string }
 
 // staleFeatures recalcule les attributs des fiches extraites par une version antérieure.
 func staleFeatures(ctx context.Context, db *sql.DB) ([]featureRow, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, raw FROM vulns WHERE feat_v < ?`, relevance.FeaturesVersion)
+	rows, err := db.QueryContext(ctx, `SELECT id, raw, summary, details FROM vulns WHERE feat_v < ?`, relevance.FeaturesVersion)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var todo []featureRow
 	for rows.Next() {
-		var id, raw string
-		if err := rows.Scan(&id, &raw); err != nil {
+		var id, raw, summary, details string
+		if err := rows.Scan(&id, &raw, &summary, &details); err != nil {
 			return nil, err
 		}
 		av, imp, minor := encodeFeatures(relevance.ParseFeatures(raw))
-		todo = append(todo, featureRow{id, av, imp, minor})
+		todo = append(todo, featureRow{id, av, imp, minor, osv.ShortSummary(summary, details)})
 	}
 	return todo, rows.Err()
 }

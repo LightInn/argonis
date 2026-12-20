@@ -351,8 +351,8 @@ func (s *Store) SaveNVD(ctx context.Context, scores []intel.CVSS) error {
 	ts := now()
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, c := range scores {
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO nvd(cve, severity, score, vector, checked_at) VALUES (?, ?, ?, ?, ?)`,
-				c.CVE, c.Severity, c.Score, c.Vector, ts); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO nvd(cve, severity, score, vector, description, checked_at) VALUES (?, ?, ?, ?, ?, ?)`,
+				c.CVE, c.Severity, c.Score, c.Vector, c.Description, ts); err != nil {
 				return err
 			}
 		}

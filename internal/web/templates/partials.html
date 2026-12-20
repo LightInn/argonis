@@ -149,7 +149,7 @@
       {{if .Exposed}}<span class="tag tag-exposed" title="Port publié ou domaine Coolify">exposée</span>{{end}}</div>
       <div class="summary">{{.Summary}}</div>
       {{if .Reasons}}{{template "why" .}}{{end}}</td>
-  <td class="c-pkg"><code>{{.Package}}</code><div class="muted small">{{.Ecosystem}}</div></td>
+  <td class="c-pkg"><code>{{.Package}}</code>{{with .Installed}}<div class="muted small" title="Paquets binaires installés pour ce paquet source">installé : {{.}}</div>{{end}}<div class="muted small">{{.Ecosystem}}</div></td>
   <td class="c-inst"><code>{{.Version}}</code></td>
   <td class="c-fix">{{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{else}}<span class="muted">pas encore</span>{{end}}<div class="stage stage-{{.Stage}}" title="Cycle de vie : annoncée → exposé → corrigé en amont → installable → déployé → vérifié">{{.StageLabel}}</div></td>
   {{if not $hideTarget}}<td class="c-where"><a href="/targets/{{pathEsc .TargetID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}}</a>

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -87,13 +88,17 @@ type pkgAgg struct {
 	linked   []string
 	dep      string // direct l'emporte sur indirect, qui l'emporte sur system
 	via      []string
-	view     *FindingPackage // partie commune des constats de ce paquet, faite au premier
+	// bins : paquets binaires installés pour ce paquet source (lus dans les PURL des
+	// paquets système) ; binsUnknown : une installation n'avait pas de PURL lisible.
+	bins        []string
+	binsUnknown bool
+	view        *FindingPackage // partie commune des constats de ce paquet, faite au premier
 }
 
 // findingPackage : la partie commune des constats du paquet k (une fois par paquet et source).
 func (a *pkgAgg) findingPackage(k PkgKey) *FindingPackage {
 	if a.view == nil {
-		a.view = &FindingPackage{Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs, Dep: a.dep, Via: a.via}
+		a.view = &FindingPackage{Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs, Dep: a.dep, Via: a.via, Binaries: a.binaries()}
 	}
 	return a.view
 }
@@ -126,7 +131,7 @@ type vulnRow struct {
 	kev, ransomware                bool
 	epss                           float64
 	epssKnown                      bool
-	otherPlatform                  *bool
+	otherPlatform, disputed        *bool
 	impact                         string
 	view                           *FindingVuln // partie commune des constats de la faille, faite au premier
 }
@@ -272,11 +277,11 @@ func (s *Store) loadPkgVulns(ctx context.Context) (map[PkgKey][]pvRow, error) {
 // paquets sains.
 func (s *Store) loadVulnerablePkgs(ctx context.Context, used map[string]bool) (map[string]map[PkgKey]*pkgAgg, error) {
 	bySource := map[string]map[PkgKey]*pkgAgg{}
-	err := s.each(ctx, `SELECT p.source, p.ecosystem, p.name, p.version, p.location, p.dev, p.layer_cmd, p.reach, p.linked, p.dep, p.via
+	err := s.each(ctx, `SELECT p.source, p.ecosystem, p.name, p.version, p.purl, p.location, p.dev, p.layer_cmd, p.reach, p.linked, p.dep, p.via
 FROM (SELECT DISTINCT ecosystem, name, version FROM package_vulns) k
 CROSS JOIN packages p ON p.ecosystem = k.ecosystem AND p.name = k.name AND p.version = k.version`, func(r *sql.Rows) error {
 		var row pkgRow
-		if err := r.Scan(&row.src, &row.k.Ecosystem, &row.k.Name, &row.k.Version, &row.loc, &row.dev, &row.layer, &row.reach, &row.linked, &row.dep, &row.via); err != nil {
+		if err := r.Scan(&row.src, &row.k.Ecosystem, &row.k.Name, &row.k.Version, &row.purl, &row.loc, &row.dev, &row.layer, &row.reach, &row.linked, &row.dep, &row.via); err != nil {
 			return err
 		}
 		if !used[row.src] {
@@ -300,9 +305,9 @@ CROSS JOIN packages p ON p.ecosystem = k.ecosystem AND p.name = k.name AND p.ver
 
 // pkgRow est une installation d'un paquet dans une source.
 type pkgRow struct {
-	src, loc, layer, linked, dep, via string
-	k                                 PkgKey
-	dev, reach                        bool
+	src, purl, loc, layer, linked, dep, via string
+	k                                       PkgKey
+	dev, reach                              bool
 }
 
 // merge cumule une installation de plus du même paquet dans la source. Mêmes règles que
@@ -319,6 +324,7 @@ func (a *pkgAgg) merge(r pkgRow) {
 			a.via = append(a.via, v)
 		}
 	}
+	a.addBinary(r)
 	if r.loc != "" && !slices.Contains(a.locs, r.loc) {
 		a.locs = append(a.locs, r.loc)
 	}
@@ -327,6 +333,52 @@ func (a *pkgAgg) merge(r pkgRow) {
 			a.linked = append(a.linked, l)
 		}
 	}
+}
+
+// addBinary note le paquet binaire d'une installation d'un paquet système (le nom de sa
+// PURL : qemu-utils pour le paquet source qemu).
+func (a *pkgAgg) addBinary(r pkgRow) {
+	if a.binsUnknown || !relevance.IsOS(r.k.Ecosystem) {
+		return
+	}
+	name := purlName(r.purl)
+	if name == "" {
+		a.binsUnknown, a.bins = true, nil
+		return
+	}
+	if i, found := slices.BinarySearch(a.bins, name); !found {
+		a.bins = slices.Insert(a.bins, i, name)
+	}
+}
+
+// binaries : les paquets binaires installés, nil si on ne les connaît pas tous.
+func (a *pkgAgg) binaries() []string {
+	if a.binsUnknown {
+		return nil
+	}
+	return a.bins
+}
+
+// purlName : le nom d'une PURL (pkg:deb/debian/qemu-utils@1:10.0.2?arch=amd64 → qemu-utils).
+func purlName(purl string) string {
+	rest, ok := strings.CutPrefix(purl, "pkg:")
+	if !ok {
+		return ""
+	}
+	if i := strings.IndexAny(rest, "@?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	i := strings.LastIndexByte(rest, '/')
+	if i < 0 {
+		return ""
+	}
+	name := rest[i+1:]
+	if strings.ContainsRune(name, '%') {
+		if u, err := url.PathUnescape(name); err == nil {
+			name = u
+		}
+	}
+	return name
 }
 
 // loadVulnRows lit les fiches des failles rencontrées, puis leur ajoute KEV, EPSS et, pour
@@ -342,7 +394,34 @@ func (s *Store) loadVulnRows(ctx context.Context) (map[string]*vulnRow, error) {
 	if err := s.addNVDScores(ctx, vulns); err != nil {
 		return nil, err
 	}
+	if err := s.addNVDDescriptions(ctx, vulns); err != nil {
+		return nil, err
+	}
 	return vulns, nil
+}
+
+// addNVDDescriptions : pour les fiches sans résumé ni détails, la description du NIST.
+func (s *Store) addNVDDescriptions(ctx context.Context, vulns map[string]*vulnRow) error {
+	missing := false
+	for _, v := range vulns {
+		if v.summary == "" {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return nil
+	}
+	return s.each(ctx, `SELECT vc.vuln_id, n.description FROM vuln_cves vc JOIN nvd n ON n.cve = vc.cve WHERE n.description <> ''`, func(r *sql.Rows) error {
+		var id, desc string
+		if err := r.Scan(&id, &desc); err != nil {
+			return err
+		}
+		if v := vulns[id]; v != nil && v.summary == "" {
+			v.summary = osv.ShortSummary("", desc)
+		}
+		return nil
+	})
 }
 
 // vulnSheets : les fiches des failles rencontrées.
@@ -358,7 +437,9 @@ FROM vulns WHERE id IN (SELECT vuln_id FROM package_vulns)`, func(r *sql.Rows) e
 		v.published = ParseTime(published)
 		v.cves = splitNonEmpty(cves, ",")
 		v.features = decodeFeatures(av, imports, minor)
+		v.summary = osv.ShortSummary(v.summary, v.details)
 		v.otherPlatform = derived.otherPlatform(v.id, v.summary, v.details)
+		v.disputed = derived.disputed(v.id, v.summary, v.details)
 		v.impact = derived.tag(v.id, v.summary, v.details).Code
 		vulns[v.id] = v
 		return nil
@@ -498,11 +579,11 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 	}
 	a, v := ak.pkg, ak.vuln
 	res := relevance.Assess(relevance.Input{
-		OtherPlatform: v.otherPlatform,
-		Ecosystem:     k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
+		OtherPlatform: v.otherPlatform, Disputed: v.disputed, Fixed: f.Fixed,
+		Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
 		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
 		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features,
-		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked},
+		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked, Binaries: a.binaries()},
 		Now:   as.now,
 	})
 	as.assessed[ak] = res

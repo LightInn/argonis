@@ -6,8 +6,9 @@ import (
 )
 
 // FeaturesVersion change quand l'extraction ci-dessous évolue : les failles déjà
-// stockées sont alors réanalysées.
-const FeaturesVersion = 2
+// stockées sont alors réanalysées. 3 : les fiches sans résumé (DEBIAN-CVE-*) en reçoivent
+// un, tiré de leurs détails.
+const FeaturesVersion = 3
 
 // Features sont les attributs d'une fiche de faille utiles à l'analyse de pertinence.
 type Features struct {

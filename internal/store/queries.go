@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/LightInn/argonis/internal/osv"
@@ -174,8 +175,20 @@ type FindingPackage struct {
 	Locations []string
 	Dep       string   // rôle du paquet dans le projet : direct, indirect, system ("" : inconnu)
 	Via       []string // dépendance indirecte : dépendances directes qui la tirent
+	// Binaries : paquets binaires réellement installés pour ce paquet système (Package est
+	// le paquet source, celui des fiches : qemu pour qemu-utils). nil : inconnu ou sans objet.
+	Binaries []string
 
 	rankName, rankVersion uint64 // rangs alphabétiques de Package et Version (tri, voir rankParts)
+}
+
+// Installed : les paquets binaires installés, quand ils diffèrent du paquet source
+// (« qemu-utils, qemu-block-extra » pour qemu) ; vide sinon.
+func (p *FindingPackage) Installed() string {
+	if len(p.Binaries) == 0 || (len(p.Binaries) == 1 && p.Binaries[0] == p.Package) {
+		return ""
+	}
+	return strings.Join(p.Binaries, ", ")
 }
 
 // RelevanceLabel renvoie le libellé du niveau de pertinence.

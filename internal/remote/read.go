@@ -124,6 +124,7 @@ type Finding struct {
 	Project        string     `json:"project,omitempty"` // v0.5
 	Ecosystem      string     `json:"ecosystem"`
 	Package        string     `json:"package"`
+	Binaries       []string   `json:"binaries,omitempty"` // paquets binaires installés pour ce paquet source (qemu-utils pour qemu)
 	Version        string     `json:"version"`
 	VulnID         string     `json:"vuln_id"`
 	CVEs           []string   `json:"cves"`
@@ -294,7 +295,7 @@ func FindingsOf(fs []store.Finding) []Finding {
 	for _, f := range fs {
 		out = append(out, Finding{
 			TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
-			CoolifyProject: f.CoolifyProject, Project: f.Project, Ecosystem: f.Ecosystem, Package: f.Package, Version: f.Version, VulnID: f.VulnID,
+			CoolifyProject: f.CoolifyProject, Project: f.Project, Ecosystem: f.Ecosystem, Package: f.Package, Binaries: f.Binaries, Version: f.Version, VulnID: f.VulnID,
 			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
 			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed,
 			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,

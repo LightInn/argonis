@@ -47,6 +47,8 @@ type CVSS struct {
 	Severity string // CRITICAL, HIGH, MEDIUM, LOW
 	Score    float64
 	Vector   string
+	// Description : description anglaise de la CVE, qui sert de résumé aux fiches qui n'en ont pas.
+	Description string
 }
 
 // Score renvoie le score CVSS le plus récent (v4, v3.1, v3.0, puis v2) d'une CVE.
@@ -70,7 +72,11 @@ func (n *NVD) Score(ctx context.Context, cve string) (CVSS, error) {
 	var doc struct {
 		Vulnerabilities []struct {
 			CVE struct {
-				ID      string `json:"id"`
+				ID           string `json:"id"`
+				Descriptions []struct {
+					Lang  string `json:"lang"`
+					Value string `json:"value"`
+				} `json:"descriptions"`
 				Metrics struct {
 					V40 []nvdMetric `json:"cvssMetricV40"`
 					V31 []nvdMetric `json:"cvssMetricV31"`
@@ -86,6 +92,12 @@ func (n *NVD) Score(ctx context.Context, cve string) (CVSS, error) {
 	out := CVSS{CVE: cve}
 	if len(doc.Vulnerabilities) == 0 {
 		return out, nil
+	}
+	for _, d := range doc.Vulnerabilities[0].CVE.Descriptions {
+		if d.Lang == "en" {
+			out.Description = d.Value
+			break
+		}
 	}
 	m := doc.Vulnerabilities[0].CVE.Metrics
 	for _, set := range [][]nvdMetric{m.V40, m.V31, m.V30, m.V2} {

@@ -204,6 +204,96 @@ func toolingLocation(locs []string) (string, bool) {
 	return label, true
 }
 
+// surfaceRule : dans un paquet source qui produit plusieurs paquets binaires, la partie
+// qui porte la surface d'attaque d'une faille. Une faille dont le texte vise cette partie
+// (touches) sans citer aussi une partie présente ailleurs (spares) ne concerne pas une
+// machine où aucun des paquets binaires porteurs (carriers) n'est installé. Seules les
+// paires vérifiées à la main figurent ici : on n'en déduit rien pour les autres paquets.
+type surfaceRule struct {
+	part     string         // ce qui porte la faille, pour le texte de la raison
+	carriers *regexp.Regexp // paquets binaires qui contiennent cette partie
+	touches  *regexp.Regexp // la faille vise cette partie
+	spares   *regexp.Regexp // … mais cite aussi une partie livrée par d'autres paquets binaires
+}
+
+var surfaceRules = map[string]surfaceRule{
+	// qemu-utils (qemu-img, qemu-nbd) et qemu-block-extra lisent des images disque ;
+	// l'émulation des périphériques d'une machine virtuelle n'est que dans qemu-system-*
+	// et qemu-user*.
+	"qemu": {
+		part:     "l'émulateur de machines virtuelles (qemu-system-*, qemu-user)",
+		carriers: regexp.MustCompile(`^qemu-(system|user|kvm)`),
+		touches:  regexp.MustCompile(`(?i)\b(guest|emulat\w*|device model|virtio|vhost(-user)?|hw/\S+|nic|e1000e?|rtl8139|pcnet|rocker|[xeo]hci|usb|scsi|megasas|vga|virtfs|9pfs|ahci|sdhci|floppy|fdc|pci|vnc|spice|slirp|tcg|kvm|hypervisor|vm escape)\b`),
+		spares:   regexp.MustCompile(`(?i)\b(qemu-img|qemu-nbd|qemu-io|qemu-storage-daemon|qcow2?|vmdk|vdi|vhdx?|vpc|parallels|dmg|block (driver|layer)|disk image|image file|nbd|qemu-ga|guest agent)\b`),
+	},
+	// openssh-client seul : pas de démon sshd.
+	"openssh": {
+		part:     "le serveur SSH (openssh-server)",
+		carriers: regexp.MustCompile(`^openssh-server$`),
+		touches:  regexp.MustCompile(`(?i)\bsshd\b|\bssh server\b|\bserver[- ]side\b`),
+		spares:   regexp.MustCompile(`(?i)\b(ssh client|client[- ]side|ssh\(1\)|ssh-agent|ssh-keygen|ssh-add|ssh-keyscan|ssh-keysign|scp|sftp)\b`),
+	},
+	// samba-libs, libsmbclient, smbclient : la partie cliente, pas le serveur de fichiers ni le DC.
+	"samba": {
+		part:     "le serveur Samba (samba, samba-ad-dc)",
+		carriers: regexp.MustCompile(`^samba(-ad-dc)?$`),
+		touches:  regexp.MustCompile(`(?i)\b(smbd|nmbd|samba (as an )?(ad )?dc|ad dc|domain controller|file server|print server|smb server)\b`),
+		spares:   regexp.MustCompile(`(?i)\b(libsmbclient|smbclient|client library|winbindd?|cifs)\b`),
+	},
+	// libmariadb3 et mariadb-client viennent du même paquet source que le serveur.
+	"mariadb": {
+		part:     "le serveur MariaDB (mariadb-server)",
+		carriers: regexp.MustCompile(`^mariadb-server`),
+		touches:  regexp.MustCompile(`(?i)\bserver\b`),
+		spares:   regexp.MustCompile(`(?i)\b(client|libmariadb|connector|mariadb-dump|mysqldump)\b`),
+	},
+}
+
+// postgresqlSource : postgresql-17 produit aussi libpq5 et postgresql-client-17.
+var postgresqlSource = regexp.MustCompile(`^postgresql-\d+$`)
+
+var postgresqlRule = surfaceRule{
+	part:     "le serveur PostgreSQL (postgresql-<version>)",
+	carriers: regexp.MustCompile(`^postgresql-\d+$`),
+	touches:  regexp.MustCompile(`(?i)\b(server|sql|query|database user|superuser|privilege)\b`),
+	spares:   regexp.MustCompile(`(?i)\b(libpq|psql|pg_dump|pg_dumpall|pg_restore|pg_basebackup|pg_upgrade|ecpg|client (application|program|library|tool)s?)\b`),
+}
+
+func surfaceRuleOf(pkg string) (surfaceRule, bool) {
+	p := strings.ToLower(pkg)
+	if r, ok := surfaceRules[p]; ok {
+		return r, true
+	}
+	if postgresqlSource.MatchString(p) {
+		return postgresqlRule, true
+	}
+	return surfaceRule{}, false
+}
+
+// hasSurfaceRule : inutile d'assembler le texte de la faille sinon.
+func hasSurfaceRule(pkg string) bool {
+	_, ok := surfaceRuleOf(pkg)
+	return ok
+}
+
+// surfaceMissing renvoie la partie visée par la faille quand aucun des paquets binaires
+// installés ne la contient.
+func surfaceMissing(pkg string, binaries []string, text string) (string, bool) {
+	r, ok := surfaceRuleOf(pkg)
+	if !ok || len(binaries) == 0 {
+		return "", false
+	}
+	for _, b := range binaries {
+		if r.carriers.MatchString(strings.ToLower(b)) {
+			return "", false
+		}
+	}
+	if !r.touches.MatchString(text) || r.spares.MatchString(text) {
+		return "", false
+	}
+	return r.part, true
+}
+
 // Littéraux du paquet, nommés une fois.
 const (
 	useToolchain = "chaîne de compilation" // outils de construction, absents à l'exécution

@@ -229,3 +229,123 @@ func TestDistroUnimportant(t *testing.T) {
 		t.Errorf("exploitée en vrai : %+v", r)
 	}
 }
+
+// Texte réel de DEBIAN-CVE-2022-36648 (qemu, périphérique rocker, CVSS 10 sans résumé),
+// classée pertinente sur un vrai hôte Debian 13 où seul qemu-utils est installé.
+const rocker = "The hardware emulation in the of_dpa_cmd_add_l2_flood of rocker device model in QEMU, as used in 7.0.0 and earlier, allows remote attackers to crash the host qemu and potentially execute code on the host via execute a malformed program in the guest OS. Note: This has been disputed by multiple third parties as not a valid vulnerability due to the rocker device not falling within the virtualization use case."
+
+// Règles propres à l'hôte : faille sans correctif et peu probable, faille contestée,
+// fonctionnalité annexe, partie vulnérable non installée.
+func TestAssessHost(t *testing.T) {
+	old := time.Now().Add(-365 * 24 * time.Hour)
+	host := Input{Ecosystem: "Debian:13", Package: "binutils", EPSSKnown: true, EPSS: 0.002, Published: old}
+	with := func(f func(*Input)) Input { in := host; f(&in); return in }
+	cases := []struct {
+		name string
+		in   Input
+		want string
+		code string
+	}{
+		{"sans correctif, EPSS 0,2 % : en attente", host, Unlikely, "no_fix_low_epss"},
+		{"noyau sans correctif, EPSS faible", with(func(i *Input) { i.Package = "linux" }), Unlikely, "no_fix_low_epss"},
+		{"correctif publié : un geste existe", with(func(i *Input) { i.Fixed = "2.44-3+deb13u1" }), Relevant, ""},
+		{"exploitée en vrai (KEV)", with(func(i *Input) { i.KEV = true }), Relevant, "kev"},
+		{"EPSS de 1 % ou plus", with(func(i *Input) { i.EPSS = 0.02 }), Relevant, ""},
+		{"EPSS inconnu", with(func(i *Input) { i.EPSSKnown = false }), Relevant, ""},
+		{"faille de moins de 30 jours", with(func(i *Input) { i.Published = time.Now().Add(-5 * 24 * time.Hour) }), Relevant, ""},
+		{"date de publication inconnue", with(func(i *Input) { i.Published = time.Time{} }), Relevant, ""},
+		{"cible exposée", with(func(i *Input) { i.Exposed = true }), Relevant, "exposed"},
+		{"service qui écoute", with(func(i *Input) { i.Listening = true }), Relevant, ""},
+		{"curl FTP sur l'hôte : fonctionnalité annexe", with(func(i *Input) {
+			i.Package, i.Summary, i.Fixed, i.EPSS = "curl", "FTP-KRB bad message verification", "8.14.1-2+deb13u1", 0.3
+		}), Unlikely, "minor_feature"},
+		{"curl FTP mais KEV", with(func(i *Input) { i.Package, i.Summary, i.KEV = "curl", "FTP-KRB bad message verification", true }), Relevant, "kev"},
+		{"faille contestée (DEBIAN-CVE-2022-36648)", with(func(i *Input) { i.Package, i.Details, i.EPSS, i.Fixed = "qemu", rocker, 0.5, "1:10.1.0+ds-6" }), Unlikely, "disputed"},
+		{"« ** DISPUTED ** »", with(func(i *Input) { i.Details, i.EPSS = "** DISPUTED ** Integer overflow in foo.", 0.5 }), Unlikely, "disputed"},
+		{"contestée mais KEV", with(func(i *Input) { i.Details, i.KEV = "** DISPUTED ** Integer overflow in foo.", true }), Relevant, "kev"},
+		{"seul qemu-utils installé : l'émulateur n'y est pas", with(func(i *Input) {
+			i.Package, i.Details, i.Facts.Binaries = "qemu", rocker, []string{"qemu-utils"}
+		}), Unused, "surface_not_installed"},
+		{"qemu-system-x86 installé", with(func(i *Input) {
+			i.Package, i.Details, i.EPSS, i.Fixed = "qemu", "Heap overflow in the e1000e NIC emulation lets a guest escape.", 0.5, "1:10.1.0+ds-6"
+			i.Facts.Binaries = []string{"qemu-utils", "qemu-system-x86"}
+		}), Relevant, ""},
+		{"qemu-img visé : qemu-utils concerné", with(func(i *Input) {
+			i.Package, i.Details, i.EPSS, i.Fixed = "qemu", "Out-of-bounds read in the qcow2 block driver when qemu-img opens a crafted disk image from a guest.", 0.5, "1:10.1.0+ds-6"
+			i.Facts.Binaries = []string{"qemu-utils"}
+		}), Relevant, ""},
+		{"paquets binaires inconnus : rien n'est conclu", with(func(i *Input) {
+			i.Package, i.Details, i.EPSS, i.Fixed = "qemu", "Heap overflow in the e1000e NIC emulation lets a guest escape.", 0.5, "1:10.1.0+ds-6"
+		}), Relevant, ""},
+		{"sshd visé, client seul installé", with(func(i *Input) {
+			i.Package, i.Details, i.EPSS, i.Fixed = "openssh", "A race condition in sshd's signal handler allows unauthenticated remote code execution.", 0.5, "1:10.0p1-7"
+			i.Facts.Binaries = []string{"openssh-client"}
+		}), Unused, "surface_not_installed"},
+		{"sshd visé, serveur installé", with(func(i *Input) {
+			i.Package, i.Details, i.EPSS, i.Fixed = "openssh", "A race condition in sshd's signal handler allows unauthenticated remote code execution.", 0.5, "1:10.0p1-7"
+			i.Facts.Binaries = []string{"openssh-client", "openssh-server"}
+		}), Relevant, ""},
+		{"serveur PostgreSQL visé, libpq5 seul", with(func(i *Input) {
+			i.Package, i.Details, i.EPSS, i.Fixed = "postgresql-17", "An authenticated database user can execute arbitrary SQL as the bootstrap superuser.", 0.5, "17.6-1"
+			i.Facts.Binaries = []string{"libpq5"}
+		}), Unused, "surface_not_installed"},
+		{"libpq visée, libpq5 installée", with(func(i *Input) {
+			i.Package, i.Details, i.EPSS, i.Fixed = "postgresql-17", "Improper quoting in libpq functions allows SQL injection on the server.", 0.5, "17.6-1"
+			i.Facts.Binaries = []string{"libpq5"}
+		}), Relevant, ""},
+		{"partie absente mais KEV", with(func(i *Input) {
+			i.Package, i.Details, i.KEV, i.Facts.Binaries = "openssh", "Remote code execution in sshd.", true, []string{"openssh-client"}
+		}), Relevant, "kev"},
+		// Sur l'hôte, un outil local reste une voie d'élévation de droits.
+		{"sudo avec correctif reste pertinent", with(func(i *Input) { i.Package, i.Fixed, i.Vuln.AV = "sudo", "1.9.16p2-3", "L" }), Relevant, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := Assess(c.in)
+			if r.Level != c.want {
+				t.Fatalf("niveau %s (%v), attendu %s", r.Level, reasonCodes(r), c.want)
+			}
+			if c.code != "" && !has(r, c.code) {
+				t.Errorf("raisons %v, attendu %q", reasonCodes(r), c.code)
+			}
+			for _, x := range r.Reasons {
+				if x.Text == "" || (x.Basis != Detected && x.Basis != Assumed) {
+					t.Errorf("raison mal formée: %+v", x)
+				}
+			}
+		})
+	}
+	r := Assess(with(func(i *Input) { i.Package, i.Details, i.Facts.Binaries = "qemu", rocker, []string{"qemu-utils"} }))
+	if want := "Seul qemu-utils est installé (paquet source qemu) : cette faille vise l'émulateur de machines virtuelles (qemu-system-*, qemu-user), qui n'est pas installé ici."; r.Reasons[0].Text != want {
+		t.Errorf("texte :\n%s\nattendu :\n%s", r.Reasons[0].Text, want)
+	}
+}
+
+// Dans un conteneur, les règles d'avant ne changent pas : low_epss (pas no_fix_low_epss),
+// et une faille corrigée y reste masquée par l'hypothèse d'EPSS faible.
+func TestAssessContainerUnchanged(t *testing.T) {
+	in := Input{Ecosystem: "Debian:13", Package: "libxml2", Container: true, EPSSKnown: true, EPSS: 0.002, Published: time.Now().Add(-365 * 24 * time.Hour), Fixed: "2.12.7+dfsg-3"}
+	r := Assess(in)
+	if r.Level != Unlikely || !has(r, "low_epss") || has(r, "no_fix_low_epss") {
+		t.Errorf("conteneur : %s %v", r.Level, reasonCodes(r))
+	}
+	in.KEV = true
+	if r := Assess(in); r.Level != Relevant {
+		t.Errorf("conteneur KEV : %s %v", r.Level, reasonCodes(r))
+	}
+}
+
+func TestDisputed(t *testing.T) {
+	for text, want := range map[string]bool{
+		rocker:                                   true,
+		"** DISPUTED ** foo":                     true,
+		"NOTE: the vendor disputes this because": true,
+		"The maintainer's position is disputed by researchers.": true,
+		"A heap overflow in the parser.":                        false,
+		"Resolve disputes between peers in the protocol":        false,
+	} {
+		if Disputed("", text) != want {
+			t.Errorf("Disputed(%q) = %v", text, !want)
+		}
+	}
+}

@@ -47,4 +47,9 @@ func TestActionRows(t *testing.T) {
 	if split[0].SameSteps {
 		t.Error("étapes différentes : chaque projet garde les siennes")
 	}
+	a, b := npm("alpha", 6, "npm update"), npm("beta", 16, "npm update")
+	a.Verify, b.Verify = "npm ls --all", "pnpm ls"
+	if actionRows([]store.Action{a, b})[0].SameSteps {
+		t.Error("vérifications différentes : chaque projet garde la sienne")
+	}
 }

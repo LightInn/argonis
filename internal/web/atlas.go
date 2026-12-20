@@ -467,7 +467,7 @@ func actionRows(as []store.Action) []actionRow {
 		r.MinFix, r.MaxFix = min(r.MinFix, a.Fixes), max(r.MaxFix, a.Fixes)
 		r.Exploited = max(r.Exploited, a.Exploited)
 		r.Total += len(a.Targets)
-		r.SameSteps = len(r.Same) == 1 || r.SameSteps && a.Command == r.First.Command && slices.Equal(a.Steps, r.First.Steps)
+		r.SameSteps = len(r.Same) == 1 || r.SameSteps && a.Command == r.First.Command && a.Verify == r.First.Verify && slices.Equal(a.Steps, r.First.Steps)
 		if a.Kind == store.ActMitigate && len(r.Same) > 1 {
 			r.Title = "Réduire l'exposition de " + strconv.Itoa(r.Total) + " cibles en attendant un correctif"
 		}

@@ -345,7 +345,27 @@ func clipDeploy(d *report.Deploy) *report.Deploy {
 			return r
 		}, *f)
 	}
-	return &c
+	return guestNames(&c)
+}
+
+// guestNames : les noms d'invité d'un secondaire finissent dans la commande proposée (incus exec
+// --project p instance, pct exec vmid) : un nom qui n'en est pas un fait oublier où la cible
+// est déployée (la commande redevient celle de la machine elle-même).
+func guestNames(d *report.Deploy) *report.Deploy {
+	valid := report.ValidIncusInstance
+	if d.Runtime == report.RuntimeProxmox {
+		valid = report.ValidVMID
+	}
+	badInstance := d.Instance != "" && !valid(d.Instance)
+	badProject := d.IncusProject != "" && !report.ValidIncusProject(d.IncusProject)
+	guest := d.Runtime == report.RuntimeIncusHost || d.Runtime == report.RuntimeProxmox
+	if guest && (badInstance || badProject || d.Instance == "") {
+		return nil
+	}
+	if badInstance || badProject {
+		d.Instance, d.IncusProject = "", ""
+	}
+	return d
 }
 
 // clipServices borne les services envoyés par un secondaire et rejette ceux qui ne passent pas

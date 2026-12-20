@@ -7,3 +7,5 @@
 **Version d'un serveur sans paquet :** lue sans rien exécuter, dans le chemin de son binaire (`/opt/mongodb-linux-x86_64-7.0.5/bin/mongod`) ou dans une marque sûre du binaire (nginx, Apache httpd, PostgreSQL, MariaDB). Sans version lisible, le geste du service le dit et explique comment la relever.
 
 **Service arrêté ou local :** une faille d'un service de l'hôte installé mais arrêté, ou qui n'écoute que sur la boucle locale, est rangée « probablement non atteignable », avec cette raison (fait observé). Jamais pour une faille exploitée en vrai (KEV), et l'écoute locale ne change rien à une faille qui s'exploite déjà depuis la machine.
+
+**Noms Incus d'un secondaire :** les noms d'instance et de projet Incus envoyés par un secondaire sont vérifiés à l'ingestion et protégés dans la commande `incus exec` proposée.

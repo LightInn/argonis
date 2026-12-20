@@ -1,0 +1,37 @@
+package ingest
+
+import (
+	"testing"
+
+	"github.com/LightInn/argonis/internal/report"
+)
+
+// Les noms Incus d'un secondaire finissent dans la commande proposée : un nom qui n'en est pas
+// un fait oublier le déploiement Incus, plutôt que d'écrire une commande piégée.
+func TestClipDeployIncus(t *testing.T) {
+	ok := &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: "web-1", IncusProject: "prod_2"}
+	if got := clipDeploy(ok); got == nil || got.Instance != "web-1" || got.IncusProject != "prod_2" {
+		t.Fatalf("noms valides : %+v", got)
+	}
+	for name, d := range map[string]report.Deploy{
+		"instance":      {Runtime: report.RuntimeIncusHost, Instance: "web; reboot"},
+		"apostrophe":    {Runtime: report.RuntimeIncusHost, Instance: "web'"},
+		"chiffre":       {Runtime: report.RuntimeIncusHost, Instance: "1web"},
+		"projet":        {Runtime: report.RuntimeIncusHost, Instance: "web", IncusProject: "p $(id)"},
+		"sans instance": {Runtime: report.RuntimeIncusHost},
+		"vmid":          {Runtime: report.RuntimeProxmox, Instance: "101; reboot"},
+		"vmid vide":     {Runtime: report.RuntimeProxmox},
+	} {
+		if got := clipDeploy(&d); got != nil {
+			t.Errorf("%s : gardé %+v", name, got)
+		}
+	}
+	if got := clipDeploy(&report.Deploy{Runtime: report.RuntimeProxmox, Manager: report.ManagerProxmox, Instance: "101"}); got == nil || got.Instance != "101" {
+		t.Errorf("Proxmox : %+v", got)
+	}
+	// Ailleurs que sous Incus, un nom faux s'efface sans perdre le reste.
+	got := clipDeploy(&report.Deploy{Runtime: report.RuntimeDocker, ComposeProject: "app", Instance: "x y"})
+	if got == nil || got.Instance != "" || got.ComposeProject != "app" {
+		t.Errorf("docker : %+v", got)
+	}
+}

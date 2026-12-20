@@ -2,6 +2,8 @@
 // au principal (et tel que le principal l'enregistre pour lui-même).
 package report
 
+import "regexp"
+
 // Package est un paquet installé, normalisé pour OSV.
 type Package struct {
 	Ecosystem string `json:"ecosystem"`
@@ -85,6 +87,25 @@ type Deploy struct {
 	Instance     string `json:"instance,omitempty"`
 	IncusProject string `json:"incus_project,omitempty"`
 }
+
+// Noms Incus : instance (nom d'hôte : lettres, chiffres, tirets, sans commencer par un chiffre)
+// et projet. Ils finissent dans les commandes proposées (incus exec --project p instance) : un
+// nom envoyé par un secondaire qui n'y ressemble pas est rejeté à l'ingestion.
+var (
+	incusInstance = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,62}$`)
+	incusProject  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
+)
+
+// ValidIncusInstance : un nom d'instance Incus.
+func ValidIncusInstance(s string) bool { return incusInstance.MatchString(s) }
+
+// ValidVMID : un numéro de conteneur Proxmox (100 à 999999999).
+func ValidVMID(s string) bool { return vmid.MatchString(s) }
+
+var vmid = regexp.MustCompile(`^[1-9]\d{2,8}$`)
+
+// ValidIncusProject : un nom de projet Incus.
+func ValidIncusProject(s string) bool { return incusProject.MatchString(s) }
 
 // Inventory est l'inventaire des paquets d'une image ou de l'hôte.
 type Inventory struct {

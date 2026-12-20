@@ -47,3 +47,25 @@ func TestCommandQuoting(t *testing.T) {
 		t.Errorf("incus :\n got %s\nwant %s", cmd, want)
 	}
 }
+
+// Noms Incus étranges (instance locale, ou vérification d'ingestion contournée) : protégés ; sans
+// instance, pas de « incus exec » vide mais la commande de la machine elle-même.
+func TestIncusNamesQuoted(t *testing.T) {
+	_, cmd := upgradeOn(&report.Deploy{Runtime: report.RuntimeIncusHost, Instance: "db;reboot", IncusProject: "p'x"}, "db", "apt upgrade")
+	if want := `incus exec --project 'p'\''x' 'db;reboot' -- sh -c 'apt upgrade'`; cmd != want {
+		t.Errorf("noms Incus :\n got %s\nwant %s", cmd, want)
+	}
+	_, cmd = upgradeOn(&report.Deploy{Runtime: report.RuntimeProxmox, Instance: "101;reboot"}, "ct", "apt upgrade")
+	if want := `pct exec '101;reboot' -- sh -c 'apt upgrade'`; cmd != want {
+		t.Errorf("Proxmox :\n got %s\nwant %s", cmd, want)
+	}
+	if _, cmd = upgradeOn(&report.Deploy{Runtime: report.RuntimeProxmox}, "ct", "apt upgrade"); cmd != "sudo apt upgrade" {
+		t.Errorf("Proxmox sans numéro : %s", cmd)
+	}
+	if _, cmd = upgradeOn(&report.Deploy{Runtime: report.RuntimeIncusHost}, "db", "apt upgrade"); cmd != "sudo apt upgrade" {
+		t.Errorf("sans instance : %s", cmd)
+	}
+	if _, cmd = upgradeOn(&report.Deploy{Runtime: report.RuntimeIncusHost, Instance: "web-1", IncusProject: "prod"}, "web-1", "apt upgrade"); cmd != "incus exec --project prod web-1 -- sh -c 'apt upgrade'" {
+		t.Errorf("noms ordinaires : %s", cmd)
+	}
+}

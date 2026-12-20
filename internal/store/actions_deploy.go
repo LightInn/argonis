@@ -71,19 +71,20 @@ func inGuest(prefix, cmd string) string {
 // upgradeOn dit où lancer la mise à jour : depuis l'hôte Incus pour une instance, sinon sur
 // la machine elle-même, avec sudo (sauf apk, lancé en root sur Alpine).
 func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
-	if d != nil && d.Runtime == report.RuntimeIncusHost {
+	if d != nil && d.Runtime == report.RuntimeIncusHost && d.Instance != "" {
 		if cmd != "" {
 			proj := ""
 			if d.IncusProject != "" && d.IncusProject != "default" {
-				proj = " --project " + d.IncusProject
+				proj = " --project " + shellWord(d.IncusProject)
 			}
-			cmd = inGuest("incus exec"+proj+" "+d.Instance, cmd)
+			// Les noms sont vérifiés à l'ingestion, et protégés ici en plus.
+			cmd = inGuest("incus exec"+proj+" "+shellWord(d.Instance), cmd)
 		}
 		return "Instance Incus : la mettre à jour depuis l'hôte, sans s'y connecter.", cmd
 	}
-	if d != nil && d.Runtime == report.RuntimeProxmox {
+	if d != nil && d.Runtime == report.RuntimeProxmox && d.Instance != "" {
 		if cmd != "" {
-			cmd = inGuest("pct exec "+d.Instance, cmd)
+			cmd = inGuest("pct exec "+shellWord(d.Instance), cmd)
 		}
 		return "Conteneur Proxmox : le mettre à jour depuis le nœud, sans s'y connecter.", cmd
 	}

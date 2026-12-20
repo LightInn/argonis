@@ -6,6 +6,7 @@ package kube
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/x509"
 	"encoding/base64"
@@ -17,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -52,7 +54,10 @@ var Distros = []Distro{
 		KubeletCert:     "/var/lib/rancher/k3s/agent/client-kubelet.crt",
 		Config:          "/etc/rancher/k3s/config.yaml",
 		Socket:          "/run/k3s/containerd/containerd.sock",
-		Ctr:             [][]string{{"/usr/local/bin/k3s", ctrCmd}, {"/usr/bin/k3s", ctrCmd}, {"k3s", ctrCmd}},
+		// « k3s ctr » passe par l'enveloppe du binaire installé ; le binaire interne des images
+		// k3s (k3d, k3s en conteneur) ne le connaît pas (« No help topic for 'ctr' », vu sur
+		// v1.33.1+k3s1) mais répond sous le lien ctr que l'installeur et l'image posent.
+		Ctr: [][]string{{"/usr/local/bin/k3s", ctrCmd}, {"/usr/bin/k3s", ctrCmd}, {"/usr/local/bin/ctr"}, {"/bin/ctr"}, {"k3s", ctrCmd}},
 	},
 	{
 		Name:            "rke2",
@@ -123,8 +128,8 @@ func OpenLocal(root string, d Distro) (*Client, error) {
 		return nil, fmt.Errorf("%s : %w", d.Name, err)
 	}
 	cl.NodeName, cl.KubeletIdentity = NodeName(root, d), kc.Kubelet
-	if ctr := findCtr(root, d); ctr != nil {
-		cl.Local = &Ctr{Cmd: ctr, Socket: filepath.Join(root, d.Socket)}
+	if cmds := findCtr(root, d); len(cmds) > 0 {
+		cl.Local = &Ctr{Cmd: cmds[0], Fallback: cmds[1:], Socket: filepath.Join(root, d.Socket)}
 	}
 	return cl, nil
 }
@@ -267,21 +272,22 @@ func readOpt(root, p string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(root, p))
 }
 
-// findCtr rend la première commande `ctr` disponible de la distribution, ou nil.
-func findCtr(root string, d Distro) []string {
+// findCtr rend les commandes `ctr` disponibles de la distribution, dans son ordre de préférence.
+func findCtr(root string, d Distro) [][]string {
+	var out [][]string
 	for _, cmd := range d.Ctr {
 		if filepath.IsAbs(cmd[0]) {
 			p := filepath.Join(root, cmd[0])
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				return append([]string{p}, cmd[1:]...)
+				out = append(out, append([]string{p}, cmd[1:]...))
 			}
 			continue
 		}
 		if p, err := exec.LookPath(cmd[0]); err == nil {
-			return append([]string{p}, cmd[1:]...)
+			out = append(out, append([]string{p}, cmd[1:]...))
 		}
 	}
-	return nil
+	return out
 }
 
 // LocalImages exporte une image du magasin du nœud en archive tar (format de `docker save`,
@@ -293,25 +299,49 @@ type LocalImages interface {
 // Ctr exporte par le `ctr` du nœud, dans l'espace de noms de containerd où vivent les
 // images des pods (k8s.io). Aucune dépendance Go : la commande est celle que k3s fournit.
 type Ctr struct {
-	Cmd    []string // ex. {"/usr/local/bin/k3s", "ctr"}
-	Socket string
+	Cmd []string // ex. {"/usr/local/bin/k3s", "ctr"}
+	// Fallback : les autres commandes trouvées, essayées dans l'ordre si Cmd échoue ; la
+	// première qui réussit est retenue pour la suite.
+	Fallback [][]string
+	Socket   string
+	mu       sync.Mutex
 }
 
 // Export écrit l'image ref (nom ou condensat connu de containerd) dans path, pour
 // l'architecture du nœud seulement (les autres ne sont pas téléchargées).
 func (x *Ctr) Export(ctx context.Context, ref, arch, path string) error {
-	args := append(append([]string{}, x.Cmd[1:]...),
+	x.mu.Lock()
+	cmds := append([][]string{x.Cmd}, x.Fallback...)
+	x.mu.Unlock()
+	var first error
+	for i, cmd := range cmds {
+		err := x.export(ctx, cmd, ref, arch, path)
+		if err == nil {
+			if i > 0 { // cette commande marche : elle passe devant pour les images suivantes
+				x.mu.Lock()
+				x.Cmd, x.Fallback = cmd, append(append([][]string{}, cmds[:i]...), cmds[i+1:]...)
+				x.mu.Unlock()
+			}
+			return nil
+		}
+		first = cmp.Or(first, err)
+	}
+	return first
+}
+
+func (x *Ctr) export(ctx context.Context, cmd []string, ref, arch, path string) error {
+	args := append(append([]string{}, cmd[1:]...),
 		"--address", x.Socket, "--namespace", "k8s.io",
 		"images", "export", "--platform", "linux/"+arch, "--", path, ref)
-	cmd := exec.CommandContext(ctx, x.Cmd[0], args...) //nolint:gosec // commande fixe de la distribution, référence tirée de l'API
+	c := exec.CommandContext(ctx, cmd[0], args...) //nolint:gosec // commande fixe de la distribution, référence tirée de l'API
 	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
+	c.Stdout, c.Stderr = &out, &out
+	if err := c.Run(); err != nil {
 		msg := strings.TrimSpace(out.String())
 		if len(msg) > 300 {
 			msg = msg[:300] + "…"
 		}
-		return fmt.Errorf("%s images export %s : %w : %s", filepath.Base(x.Cmd[0]), ref, err, msg)
+		return fmt.Errorf("%s images export %s : %w : %s", filepath.Base(cmd[0]), ref, err, msg)
 	}
 	return nil
 }

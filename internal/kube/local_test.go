@@ -462,3 +462,39 @@ func TestCAIdentity(t *testing.T) {
 		t.Fatal("identité sans certificat")
 	}
 }
+
+// Image k3s (k3d, k3s en conteneur) : « k3s ctr » y échoue, le lien ctr répond. La commande
+// qui marche est retenue pour les images suivantes.
+func TestCtrFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("script shell")
+	}
+	root := t.TempDir()
+	src := randomTar(t)
+	brokenArgs := fakeCtrAt(t, filepath.Join(root, "bin/k3s"), src, true)
+	okArgs := fakeCtrAt(t, filepath.Join(root, "bin/ctr"), src, false)
+	d := Distro{Name: "k3s", Ctr: [][]string{{"/bin/k3s", "ctr"}, {"/usr/local/bin/ctr"}, {"/bin/ctr"}}}
+	cmds := findCtr(root, d)
+	if len(cmds) != 2 || cmds[0][1] != "ctr" || filepath.Base(cmds[1][0]) != "ctr" {
+		t.Fatalf("commandes trouvées : %v", cmds)
+	}
+	x := &Ctr{Cmd: cmds[0], Fallback: cmds[1:], Socket: "/run/k3s/containerd/containerd.sock"}
+	for i := range 2 {
+		out := filepath.Join(t.TempDir(), "img.tar")
+		if err := x.Export(context.Background(), "docker.io/library/nginx@sha256:aaa", "amd64", out); err != nil {
+			t.Fatalf("export %d : %v", i, err)
+		}
+		if _, err := tarball.ImageFromPath(out, nil); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			_ = os.Remove(brokenArgs)
+		}
+	}
+	if _, err := os.Stat(brokenArgs); err == nil {
+		t.Error("la commande cassée est réessayée après qu'une autre a marché")
+	}
+	if b, _ := os.ReadFile(okArgs); !strings.Contains(string(b), "-- ") {
+		t.Errorf("arguments : %s", b)
+	}
+}

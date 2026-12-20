@@ -137,7 +137,7 @@ func linkListeners(cfg config.Config, st *store.Store, srv *web.Server) ([]liste
 		out = append(out, listener{
 			srv: &http.Server{
 				Addr:              cfg.IngestListen,
-				Handler:           (&link.Server{Store: st, Version: version}).Handler(),
+				Handler:           (&link.Server{Store: st, Version: version, Trusted: cfg.TrustedProxies}).Handler(),
 				TLSConfig:         link.ServerTLS(cert),
 				ReadHeaderTimeout: 10 * time.Second,
 				ReadTimeout:       5 * time.Minute,

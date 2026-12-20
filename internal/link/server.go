@@ -10,11 +10,14 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
 	"github.com/LightInn/argonis/internal/ingest"
+	"github.com/LightInn/argonis/internal/netlimit"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -31,9 +34,13 @@ const (
 	// Un inventaire se lit en entier avant que sa signature soit vérifiable, et le nom d'une
 	// machine n'est pas un secret : sans ces places, quiconque le connaît ferait lire au
 	// processus web 64 Mo par connexion. reportSlots inventaires au plus sont lus en même
-	// temps, un seul par machine ; les autres attendent reportWait leur tour, puis 429.
+	// temps, un seul par machine et adresse, un seul (lu ou en attente) par adresse ; les
+	// autres attendent reportWait leur tour, puis 429. Une place est rendue au plus tard
+	// reportRead après avoir été prise : un corps envoyé au compte-gouttes ne la garde pas, et
+	// l'attente (servie dans l'ordre d'arrivée) dure plus longtemps que cette échéance.
 	reportSlots = 2
-	reportWait  = 2 * time.Minute
+	reportRead  = 2 * time.Minute
+	reportWait  = 3 * time.Minute
 )
 
 // Server reçoit les secondaires. Il tourne dans le processus du dashboard (sans
@@ -43,8 +50,13 @@ type Server struct {
 	Version string           // version du principal, annoncée aux secondaires
 	Now     func() time.Time // remplaçable dans les tests
 
-	// ReportWait : attente d'une place de lecture d'inventaire (0 : reportWait).
+	// ReportWait : attente d'une place de lecture d'inventaire (0 : reportWait) ; ReportRead :
+	// échéance de lecture de son corps (0 : reportRead).
 	ReportWait time.Duration
+	ReportRead time.Duration
+	// Trusted : proxys de confiance (ARGONIS_TRUSTED_PROXIES), dont les connexions ne comptent
+	// pas comme une seule adresse.
+	Trusted []netip.Prefix
 
 	// reports : un seul inventaire décodé à la fois. Le décodage d'un gros inventaire coûte
 	// plusieurs fois sa taille en mémoire ; plusieurs en parallèle feraient tomber le dashboard.
@@ -53,36 +65,35 @@ type Server struct {
 	slotsOnce sync.Once
 	slots     chan struct{} // places de lecture d'inventaire
 	sendingMu sync.Mutex
-	sending   map[string]bool // machines dont un inventaire est en cours de lecture
+	sending   map[string]bool // machines (par adresse) et adresses dont un inventaire est lu ou attend
 }
 
 // gate réserve, avant la lecture du corps, une place pour l'inventaire de node : une par
-// machine (429 à la deuxième), reportSlots en tout (attente, puis 429). ok faux : la réponse
-// est déjà envoyée.
+// machine et adresse distante, une par adresse (429 à la deuxième), reportSlots en tout
+// (attente, puis 429). Compter la machine par adresse empêche qui connaît son nom de bloquer
+// ses vrais envois. ok faux : la réponse est déjà envoyée.
 func (s *Server) gate(w http.ResponseWriter, r *http.Request, node string) (release func(), ok bool) {
 	s.slotsOnce.Do(func() { s.slots = make(chan struct{}, reportSlots) })
-	s.sendingMu.Lock()
-	if s.sending == nil {
-		s.sending = map[string]bool{}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
 	}
-	busy := s.sending[node]
-	s.sending[node] = true
-	s.sendingMu.Unlock()
-	if busy {
+	keys := []string{"machine " + node + " " + netlimit.Key(host)}
+	if !netlimit.Trusted(host, s.Trusted) {
+		keys = append(keys, "adresse "+netlimit.Key(host))
+	}
+	if !s.claim(keys) {
 		w.Header().Set("Retry-After", "60")
-		httpError(w, http.StatusTooManyRequests, "un inventaire de cette machine est déjà en cours d'envoi")
+		httpError(w, http.StatusTooManyRequests, "un inventaire de cette machine ou de cette adresse est déjà en cours d'envoi")
 		return nil, false
 	}
-	done := func() {
-		s.sendingMu.Lock()
-		delete(s.sending, node)
-		s.sendingMu.Unlock()
-	}
-	wait := cmp.Or(s.ReportWait, reportWait)
-	t := time.NewTimer(wait)
+	done := func() { s.unclaim(keys) }
+	t := time.NewTimer(cmp.Or(s.ReportWait, reportWait))
 	defer t.Stop()
 	select {
 	case s.slots <- struct{}{}:
+		// Échéance de lecture du corps : sans effet si le serveur ne la gère pas (tests).
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(cmp.Or(s.ReportRead, reportRead)))
 		return func() { <-s.slots; done() }, true
 	case <-t.C:
 		w.Header().Set("Retry-After", "60")
@@ -91,6 +102,33 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, node string) (rele
 	}
 	done()
 	return nil, false
+}
+
+// claim marque les clés comme occupées, toutes ou aucune.
+func (s *Server) claim(keys []string) bool {
+	s.sendingMu.Lock()
+	defer s.sendingMu.Unlock()
+	if s.sending == nil {
+		s.sending = map[string]bool{}
+	}
+	for _, k := range keys {
+		if s.sending[k] {
+			return false
+		}
+	}
+	for _, k := range keys {
+		s.sending[k] = true
+	}
+	return true
+}
+
+// unclaim libère les clés prises par claim.
+func (s *Server) unclaim(keys []string) {
+	s.sendingMu.Lock()
+	defer s.sendingMu.Unlock()
+	for _, k := range keys {
+		delete(s.sending, k)
+	}
 }
 
 // JoinRequest est la demande d'enregistrement d'un secondaire.

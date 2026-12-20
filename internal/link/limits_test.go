@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/deploy/systemd"
+	"github.com/LightInn/argonis/internal/netlimit"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
@@ -196,17 +197,20 @@ func register(t *testing.T, st *store.Store, name string) {
 	}
 }
 
-// hold commence l'envoi d'un inventaire dont le corps n'arrive jamais, jusqu'à la fin du test.
-func hold(t *testing.T, srv *Server, h http.Handler, node string) {
+// hold commence, depuis remote, l'envoi d'un inventaire dont le corps n'arrive jamais,
+// jusqu'à la fin du test.
+func hold(t *testing.T, srv *Server, h http.Handler, node, remote string) {
 	t.Helper()
 	pr, pw := io.Pipe()
 	t.Cleanup(func() { _ = pw.Close() })
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/report", pr)
 	req.Header.Set(HeaderNode, node)
+	req.RemoteAddr = remote
 	go h.ServeHTTP(httptest.NewRecorder(), req)
+	key := "machine " + node + " " + netlimit.Key(strings.Split(remote, ":")[0])
 	for range 200 {
 		srv.sendingMu.Lock()
-		on := srv.sending[node]
+		on := srv.sending[key]
 		srv.sendingMu.Unlock()
 		if on {
 			return
@@ -217,8 +221,10 @@ func hold(t *testing.T, srv *Server, h http.Handler, node string) {
 }
 
 // Les inventaires sont lus avant de pouvoir vérifier leur signature : un nom de machine
-// connu (il n'est pas secret) ne permet ni d'en lire plusieurs pour elle, ni plus de
-// reportSlots en tout. L'envoi en trop est refusé sans que son corps soit lu.
+// connu (il n'est pas secret) ne permet ni d'en lire plusieurs pour elle depuis une adresse,
+// ni plusieurs depuis une même adresse, ni plus de reportSlots en tout. L'envoi en trop est
+// refusé sans que son corps soit lu ; un envoi au même nom depuis une autre adresse (la
+// vraie machine) n'est pas bloqué par le premier.
 func TestReportReadsBounded(t *testing.T) {
 	st := storetest.Open(t)
 	srv := &Server{Store: st, ReportWait: 50 * time.Millisecond}
@@ -226,20 +232,62 @@ func TestReportReadsBounded(t *testing.T) {
 	for _, n := range []string{"vps1", "vps2", "vps3"} {
 		register(t, st, n)
 	}
-	send := func(node string) (int, int) {
-		body := &countingReader{r: bytes.NewReader(make([]byte, 8<<20))}
+	send := func(node, remote string) (int, int) {
+		body := &countingReader{r: bytes.NewReader(make([]byte, 1<<20))}
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/report", body)
 		req.Header.Set(HeaderNode, node)
+		req.RemoteAddr = remote
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec.Code, body.n
 	}
-	hold(t, srv, h, "vps1")
-	if code, n := send("vps1"); code != http.StatusTooManyRequests || n != 0 {
-		t.Fatalf("second envoi de la même machine : %d, %d octets lus", code, n)
+	hold(t, srv, h, "vps1", "203.0.113.1:1")
+	if code, n := send("vps1", "203.0.113.1:2"); code != http.StatusTooManyRequests || n != 0 {
+		t.Fatalf("second envoi de la même machine et adresse : %d, %d octets lus", code, n)
 	}
-	hold(t, srv, h, "vps2")
-	if code, n := send("vps3"); code != http.StatusTooManyRequests || n != 0 {
+	if code, n := send("vps2", "203.0.113.1:3"); code != http.StatusTooManyRequests || n != 0 {
+		t.Fatalf("second envoi de la même adresse : %d, %d octets lus", code, n)
+	}
+	if code, n := send("vps1", "198.51.100.1:1"); code == http.StatusTooManyRequests || n == 0 {
+		t.Fatalf("la vraie machine, d'une autre adresse, est bloquée : %d, %d octets lus", code, n)
+	}
+	hold(t, srv, h, "vps2", "198.51.100.2:1")
+	if code, n := send("vps3", "198.51.100.3:1"); code != http.StatusTooManyRequests || n != 0 {
 		t.Fatalf("envoi au-delà des places : %d, %d octets lus", code, n)
 	}
+}
+
+// Un corps envoyé au compte-gouttes ne garde pas sa place au-delà de l'échéance de lecture.
+func TestReportSlowBodyReleasesSlot(t *testing.T) {
+	st := storetest.Open(t)
+	register(t, st, "vps1")
+	srv := &Server{Store: st, ReportRead: 100 * time.Millisecond}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { _ = pw.Close() })
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/report", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(HeaderNode, "vps1")
+	go func() { _, _ = pw.Write([]byte("{")) }() // un octet, puis plus rien
+	start := time.Now()
+	resp, err := ts.Client().Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("corps lent gardé %s", d)
+	}
+	for range 200 {
+		srv.sendingMu.Lock()
+		n := len(srv.sending)
+		srv.sendingMu.Unlock()
+		if n == 0 && len(srv.slots) == 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("place non rendue après l'échéance")
 }

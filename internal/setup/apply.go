@@ -46,6 +46,8 @@ type Plan struct {
 	CoolifyToken string
 	Listen       string // adresse du dashboard
 	Password     string // obligatoire si Listen n'est pas en local
+	DashboardURL string // adresse HTTPS du dashboard derrière un proxy (domaine des passkeys)
+	Trusted      string // ARGONIS_TRUSTED_PROXIES : réseau du proxy, s'il n'est pas sur la machine
 	Address      string // IP ou nom de cette machine vu des autres
 	Ingest       bool   // accueillir des secondaires
 	API          bool   // application desktop
@@ -81,7 +83,7 @@ func (p Plan) Validate() error {
 	if !ValidNodeName(p.NodeName) {
 		return fmt.Errorf("nom de machine invalide : %q (lettres, chiffres, . _ -)", p.NodeName)
 	}
-	for _, v := range []string{p.CoolifyURL, p.CoolifyToken, p.Password, p.Address, p.JoinToken, p.JoinURL, p.Listen, p.Webhooks} {
+	for _, v := range []string{p.CoolifyURL, p.CoolifyToken, p.Password, p.Address, p.JoinToken, p.JoinURL, p.Listen, p.Webhooks, p.DashboardURL, p.Trusted} {
 		if strings.ContainsAny(v, "\n\r\"'") {
 			return errors.New("valeur invalide : retours à la ligne et guillemets interdits")
 		}
@@ -103,7 +105,10 @@ func (p Plan) validatePrimary() error {
 	if p.CoolifyURL != "" && p.CoolifyToken == "" {
 		return errors.New("jeton Coolify manquant")
 	}
-	if !strings.HasPrefix(p.Listen, "127.0.0.1:") && !strings.HasPrefix(p.Listen, "[::1]:") && p.Password == "" {
+	// Derrière le proxy de Coolify, l'écoute sur le réseau Docker n'est pas joignable d'Internet :
+	// sans mot de passe, le dashboard est fermé jusqu'à la première passkey (code sur le serveur).
+	behindDocker := p.DashboardURL != "" && strings.HasPrefix(p.Listen, DockerHost+":")
+	if !strings.HasPrefix(p.Listen, "127.0.0.1:") && !strings.HasPrefix(p.Listen, "[::1]:") && !behindDocker && p.Password == "" {
 		return errors.New("un dashboard accessible sur le réseau exige un mot de passe")
 	}
 	if (p.Ingest || p.API) && p.Address == "" {
@@ -192,6 +197,7 @@ func primaryEnv(p Plan) []envFile {
 			"ARGONIS_API_URL":       apiURL,
 		}},
 		{"collector.env", 0o600, rootUser, map[string]string{
+			"ARGONIS_DASHBOARD_URL": p.DashboardURL,
 			"ARGONIS_COOLIFY_URL":   strings.TrimRight(p.CoolifyURL, "/"),
 			"ARGONIS_COOLIFY_TOKEN": p.CoolifyToken,
 			envDocker:               strconv.FormatBool(p.Docker),
@@ -199,7 +205,8 @@ func primaryEnv(p Plan) []envFile {
 			"ARGONIS_NOTIFY_MIN":    first(p.NotifyMin, "urgent"),
 		}},
 		{"web.env", 0o640, "argonis", map[string]string{
-			"ARGONIS_PASSWORD": p.Password,
+			"ARGONIS_PASSWORD":        p.Password,
+			"ARGONIS_TRUSTED_PROXIES": p.Trusted,
 		}},
 	}
 }

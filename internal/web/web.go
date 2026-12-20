@@ -44,6 +44,9 @@ type Server struct {
 	// TrustedProxies : proxys inverses dont X-Forwarded-For donne l'adresse du client (la
 	// boucle locale l'est toujours).
 	TrustedProxies []netip.Prefix
+	// Listen : l'adresse d'écoute du dashboard (ARGONIS_LISTEN), pour dire s'il est joignable
+	// en clair hors de la machine.
+	Listen string
 	// Locked ferme le dashboard à qui n'a pas de session même sans passkey ni mot de passe :
 	// écoute réseau, première passkey à enregistrer avec un code émis sur le serveur.
 	Locked  bool

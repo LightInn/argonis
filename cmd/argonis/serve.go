@@ -72,6 +72,7 @@ func runServe(ctx context.Context) (err error) {
 	}
 	srv.PasswordFallback = cfg.PasswordFallback
 	srv.TrustedProxies = cfg.TrustedProxies
+	srv.Listen = cfg.Listen
 	srv.Fallback = cfg
 	srv.NoSelfUpdate = !cfg.SelfUpdate
 	links, err := linkListeners(cfg, st, srv)

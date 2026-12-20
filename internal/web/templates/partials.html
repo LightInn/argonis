@@ -325,11 +325,50 @@
 
 {{define "palicons"}}<div id="pal-icons" hidden>{{range $n := iconNames}}<span data-i="{{$n}}">{{template "icon" $n}}</span>{{end}}</div>{{end}}
 
+{{define "exposure"}}{{if .Level}}<div class="exposure">
+<p class="notice{{if eq .Level "bad"}} bad{{end}}" role="status">{{.Text}}</p>
+<details class="fold"{{if eq .Level "bad"}} open{{end}}><summary>Passer en HTTPS ou en local : trois façons</summary>
+<div class="recipes">
+<section><h4>Tunnel SSH seul</h4><ol class="small">
+  <li>Dans <code>/etc/argonis/argonis.env</code> : <code>ARGONIS_LISTEN=127.0.0.1:{{.Port}}</code>, puis <code>sudo systemctl restart argonis-web</code>.</li>
+  <li>Depuis votre poste : <code>ssh -L {{.Port}}:localhost:{{.Port}} root@{{.Host}}</code>.</li>
+  <li>Ouvrez <code>http://localhost:{{.Port}}</code> et ajoutez une passkey (code : <code>sudo argonis passkey add</code>).</li>
+</ol></section>
+<section><h4>Derrière Caddy, avec un domaine</h4><ol class="small">
+  <li>Dans <code>/etc/argonis/argonis.env</code> : <code>ARGONIS_LISTEN=127.0.0.1:{{.Port}}</code>, puis <code>sudo systemctl restart argonis-web</code>.</li>
+  <li>Dans le Caddyfile : <code>{{.Domain}} { reverse_proxy 127.0.0.1:{{.Port}} }</code>, puis <code>sudo systemctl reload caddy</code>.</li>
+  <li>Réglage « Adresse du dashboard » : <code>https://{{.Domain}}</code> ; ouvrez-la et ajoutez une passkey.</li>
+</ol></section>
+<section><h4>Derrière le proxy de Coolify (Traefik), avec un domaine</h4><ol class="small">
+  <li>Dans <code>/etc/argonis/argonis.env</code> : <code>ARGONIS_LISTEN=172.17.0.1:{{.Port}}</code> ; dans <code>web.env</code> : <code>ARGONIS_TRUSTED_PROXIES=172.16.0.0/12</code>. Redémarrez <code>argonis-web</code>.</li>
+  <li>Coolify › Servers › Proxy › Dynamic Configurations : fichier <code>argonis.yaml</code> ci-dessous.</li>
+  <li>Réglage « Adresse du dashboard » : <code>https://{{.Domain}}</code> ; ouvrez-la et ajoutez une passkey.</li>
+</ol>
+<pre class="small">http:
+  routers:
+    argonis:
+      rule: Host(`{{.Domain}}`)
+      entryPoints: [https]
+      service: argonis
+      tls:
+        certResolver: letsencrypt
+  services:
+    argonis:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:{{.Port}}</pre>
+<p class="muted small">172.17.0.1 est l'adresse de l'hôte sur le réseau Docker : elle n'est pas joignable depuis Internet. Avec un pare-feu (ufw), autorisez le port {{.Port}} depuis les réseaux Docker. Si le proxy de Coolify n'est pas dans 172.16.0.0/12 (<code>docker network inspect coolify</code>), mettez son réseau dans ARGONIS_TRUSTED_PROXIES.</p></section>
+</div>
+<p class="muted small">Un certificat auto-signé ne suffit pas : les navigateurs refusent les passkeys sur une page dont le certificat n'est pas reconnu, et sur une adresse IP.</p>
+</details>
+</div>{{end}}{{end}}
+
 {{define "passkeys"}}<section id="passkeys" aria-labelledby="passkeys-t">
 <header class="card-head"><h2 id="passkeys-t">Accès au dashboard</h2>
   {{if .Session}}<button class="btn secondary dense cap" hx-post="/deconnexion" hx-swap="none">Se déconnecter</button>{{end}}</header>
 {{if .Problem}}<p class="notice bad">{{.Problem}}</p>{{end}}
 {{if .Error}}<p class="notice bad" role="alert">{{.Error}}</p>{{end}}
+{{template "exposure" .Exposure}}
 <dl class="facts access-facts">
   <dt>Vous</dt><dd>{{if .ByKey}}connecté par passkey{{else if .Session}}connecté par mot de passe{{else if .Password}}connecté par mot de passe (HTTP Basic){{else}}accès local, sans connexion{{end}}</dd>
   <dt>Passkeys</dt><dd>{{len .Passkeys}}{{if .Domain}} · domaine <code>{{.Domain}}</code>{{end}}</dd>

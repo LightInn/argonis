@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -256,24 +257,75 @@ func (w Wizard) askPrimary(ctx context.Context, p *Plan) error {
 	return nil
 }
 
-// askDashboard demande comment joindre le dashboard et, sur le réseau, son mot de passe.
-func (w Wizard) askDashboard(ctx context.Context, p *Plan) error {
-	access := "local"
-	if l := w.D.Current["ARGONIS_LISTEN"]; l != "" && !strings.HasPrefix(l, "127.0.0.1:") {
-		access = "network"
+// Accès au dashboard proposés par l'assistant.
+const (
+	accessLocal   = "local"
+	accessProxy   = "proxy"
+	accessNetwork = "network"
+)
+
+// currentAccess : l'accès de la configuration en place ; local sur une installation neuve.
+func currentAccess(cur map[string]string) string {
+	switch l := cur["ARGONIS_LISTEN"]; {
+	case cur["ARGONIS_DASHBOARD_URL"] != "" && (l == "" || !strings.HasPrefix(l, "0.0.0.0:")):
+		return accessProxy
+	case l != "" && !strings.HasPrefix(l, "127.0.0.1:"):
+		return accessNetwork
 	}
+	return accessLocal
+}
+
+// askDashboard demande comment joindre le dashboard : tunnel SSH, proxy HTTPS avec un domaine,
+// ou réseau en clair avec un mot de passe.
+func (w Wizard) askDashboard(ctx context.Context, p *Plan) error {
+	access := currentAccess(w.D.Current)
 	if err := w.choose(ctx, "Accès au dashboard",
-		"Le dashboard est en HTTP simple : sur le réseau, réservez-le à un VPN ou mettez-le derrière un proxy HTTPS.", &access,
-		huh.NewOption("Local uniquement, par tunnel SSH (recommandé)", "local"),
-		huh.NewOption("Sur le réseau, protégé par mot de passe", "network")); err != nil {
+		"Les passkeys demandent HTTPS ou localhost. En HTTP sur le réseau, le mot de passe passe en clair.", &access,
+		huh.NewOption("Local uniquement, par tunnel SSH (recommandé)", accessLocal),
+		huh.NewOption("Derrière un proxy HTTPS avec un domaine (Caddy, Coolify)", accessProxy),
+		huh.NewOption("Sur le réseau en HTTP, avec mot de passe (déconseillé : en clair, sans passkey)", accessNetwork)); err != nil {
 		return err
 	}
-	p.Listen = "127.0.0.1:" + DashboardPort
-	if access != "network" {
+	if access == accessProxy {
+		domain := strings.TrimPrefix(w.D.Current["ARGONIS_DASHBOARD_URL"], "https://")
+		if err := w.input(ctx, huh.NewInput().Placeholder("argonis.exemple.fr").Validate(validDomain),
+			"Domaine du dashboard", &domain, false); err != nil {
+			return err
+		}
+		proxyPlan(p, domain, w.D.CoolifyURL != "")
 		return nil
 	}
-	p.Listen = "0.0.0.0:" + DashboardPort
-	return w.askPassword(ctx, p)
+	// L'adresse du dashboard sert aussi aux liens des alertes : gardée telle quelle.
+	p.DashboardURL, p.Trusted = w.D.Current["ARGONIS_DASHBOARD_URL"], w.D.Current["ARGONIS_TRUSTED_PROXIES"]
+	if access == accessNetwork {
+		p.Listen = "0.0.0.0:" + DashboardPort
+		return w.askPassword(ctx, p)
+	}
+	p.Listen = "127.0.0.1:" + DashboardPort
+	return nil
+}
+
+// proxyPlan règle l'écoute pour un proxy HTTPS : sur la machine (Caddy), le dashboard n'écoute
+// qu'en local ; avec Coolify, son proxy Traefik tourne dans Docker et le joint par l'adresse de
+// l'hôte sur le réseau Docker, jamais joignable depuis Internet.
+func proxyPlan(p *Plan, domain string, coolify bool) {
+	p.DashboardURL = "https://" + strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(domain), "https://"), "/")
+	p.Listen, p.Trusted = "127.0.0.1:"+DashboardPort, ""
+	if coolify {
+		p.Listen, p.Trusted = DockerHost+":"+DashboardPort, "172.16.0.0/12"
+	}
+}
+
+// DockerHost : l'adresse de l'hôte sur le réseau Docker par défaut (host.docker.internal).
+const DockerHost = "172.17.0.1"
+
+// validDomain : un nom de domaine, sans schéma ni chemin ; une adresse IP ne porte pas de passkey.
+func validDomain(s string) error {
+	s = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(s), "https://"), "/")
+	if s == "" || strings.ContainsAny(s, "/: \"'") || !strings.Contains(s, ".") || net.ParseIP(s) != nil {
+		return errors.New("un nom de domaine (argonis.exemple.fr), pas une adresse IP")
+	}
+	return nil
 }
 
 // askPassword : garder le mot de passe actuel, en générer un ou choisir le sien.
@@ -551,8 +603,11 @@ func Summary(p Plan, _ Detected) string {
 		line("Machine", p.NodeName)
 		line(labelCoolify, first(p.CoolifyURL, answerNo))
 		dash := "local (tunnel SSH), port " + DashboardPort
-		if !strings.HasPrefix(p.Listen, "127.0.0.1:") {
-			dash = "réseau, port " + DashboardPort + ", mot de passe"
+		switch {
+		case p.DashboardURL != "" && !strings.HasPrefix(p.Listen, "0.0.0.0:"):
+			dash = p.DashboardURL + " (proxy HTTPS, écoute " + p.Listen + ")"
+		case !strings.HasPrefix(p.Listen, "127.0.0.1:"):
+			dash = "réseau en HTTP, port " + DashboardPort + ", mot de passe (en clair)"
 		}
 		line("Dashboard", dash)
 		alerts := answerNo
@@ -599,12 +654,14 @@ func GeneratePassword() string {
 func Defaults(d Detected, role string) Plan {
 	cur := d.Current
 	p := Plan{
-		Role:       role,
-		NodeName:   first(cur["ARGONIS_NODE_NAME"], d.Hostname),
-		Docker:     d.Docker,
-		Listen:     first(cur["ARGONIS_LISTEN"], "127.0.0.1:"+DashboardPort),
-		Password:   cur["ARGONIS_PASSWORD"],
-		CoolifyURL: cur["ARGONIS_COOLIFY_URL"],
+		Role:         role,
+		NodeName:     first(cur["ARGONIS_NODE_NAME"], d.Hostname),
+		Docker:       d.Docker,
+		Listen:       first(cur["ARGONIS_LISTEN"], "127.0.0.1:"+DashboardPort),
+		Password:     cur["ARGONIS_PASSWORD"],
+		Trusted:      cur["ARGONIS_TRUSTED_PROXIES"],
+		DashboardURL: cur["ARGONIS_DASHBOARD_URL"],
+		CoolifyURL:   cur["ARGONIS_COOLIFY_URL"],
 	}
 	p.CoolifyToken = cur["ARGONIS_COOLIFY_TOKEN"]
 	if p.CoolifyToken == "" {

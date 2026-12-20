@@ -279,3 +279,64 @@ func TestTokenURL(t *testing.T) {
 		t.Error("IPv6 mal entourée de crochets")
 	}
 }
+
+// Derrière un proxy HTTPS, le dashboard n'écoute qu'en local (Caddy) ou sur l'adresse de
+// l'hôte dans Docker (Coolify), avec son domaine ; l'installation écrit les deux réglages.
+func TestProxyAccess(t *testing.T) {
+	p := Plan{Role: Primary, NodeName: "vps1"}
+	proxyPlan(&p, " https://argonis.exemple.fr/ ", false)
+	if p.Listen != "127.0.0.1:8484" || p.DashboardURL != "https://argonis.exemple.fr" || p.Trusted != "" {
+		t.Fatalf("Caddy : %+v", p)
+	}
+	proxyPlan(&p, "argonis.exemple.fr", true)
+	if p.Listen != "172.17.0.1:8484" || p.Trusted != "172.16.0.0/12" {
+		t.Fatalf("Coolify : %+v", p)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("Coolify sans mot de passe (fermé jusqu'à la première passkey) : %v", err)
+	}
+	if s := Summary(p, Detected{}); !strings.Contains(s, "https://argonis.exemple.fr (proxy HTTPS") {
+		t.Errorf("récapitulatif : %s", s)
+	}
+	f := newFake(t)
+	if err := Apply(context.Background(), f.Sys, p); err != nil {
+		t.Fatal(err)
+	}
+	if v := f.env(t, "collector.env")["ARGONIS_DASHBOARD_URL"]; v != "https://argonis.exemple.fr" {
+		t.Errorf("ARGONIS_DASHBOARD_URL = %q", v)
+	}
+	if v := f.env(t, "web.env")["ARGONIS_TRUSTED_PROXIES"]; v != "172.16.0.0/12" {
+		t.Errorf("ARGONIS_TRUSTED_PROXIES = %q", v)
+	}
+	// Une écoute réseau quelconque exige toujours un mot de passe.
+	if err := (Plan{Role: Primary, NodeName: "vps1", Listen: "172.17.0.1:8484"}).Validate(); err == nil {
+		t.Error("écoute Docker sans domaine ni mot de passe acceptée")
+	}
+}
+
+// L'accès proposé par défaut : local sur une installation neuve, sinon celui en place.
+func TestCurrentAccess(t *testing.T) {
+	for _, c := range []struct {
+		cur  map[string]string
+		want string
+	}{
+		{map[string]string{}, accessLocal},
+		{map[string]string{"ARGONIS_LISTEN": "127.0.0.1:8484"}, accessLocal},
+		{map[string]string{"ARGONIS_LISTEN": "0.0.0.0:8484"}, accessNetwork},
+		{map[string]string{"ARGONIS_LISTEN": "127.0.0.1:8484", "ARGONIS_DASHBOARD_URL": "https://a.exemple.fr"}, accessProxy},
+		{map[string]string{"ARGONIS_LISTEN": "172.17.0.1:8484", "ARGONIS_DASHBOARD_URL": "https://a.exemple.fr"}, accessProxy},
+		{map[string]string{"ARGONIS_LISTEN": "0.0.0.0:8484", "ARGONIS_DASHBOARD_URL": "https://a.exemple.fr"}, accessNetwork},
+	} {
+		if got := currentAccess(c.cur); got != c.want {
+			t.Errorf("%v : %s, attendu %s", c.cur, got, c.want)
+		}
+	}
+	for _, bad := range []string{"", "203.0.113.7", "localhost", "https://a.fr/x", "a.fr:443"} {
+		if validDomain(bad) == nil {
+			t.Errorf("domaine %q accepté", bad)
+		}
+	}
+	if err := validDomain("https://argonis.exemple.fr/"); err != nil {
+		t.Error(err)
+	}
+}

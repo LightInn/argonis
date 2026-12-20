@@ -448,6 +448,7 @@ type loginData struct {
 	Password bool   // la connexion par mot de passe est permise
 	Domain   string // domaine des passkeys
 	Problem  string // adresse inutilisable pour les passkeys
+	Exposure exposure
 	Next     string // où revenir après la connexion (chemin local)
 	NextQ    string // le même, pour une adresse (« ?suite=… » ou vide)
 	Refused  string // le mot de passe est refusé à cause d'une passkey de ce domaine
@@ -489,6 +490,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Domain, d.HasKeys = rp.ID, len(keys) > 0
 	d.Refused, d.Effect = s.passwordRefused(r.Context()), s.enrollEffect(r.Context(), rp.ID)
+	d.Exposure = s.exposureOf(r)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -514,6 +516,7 @@ type passkeysData struct {
 	SessionID string                 // celle de cette requête ("" : HTTP Basic, sans session)
 	Others    int                    // sessions autres que celle-ci
 	Locked    bool                   // sans passkey ni mot de passe, le dashboard est fermé
+	Exposure  exposure               // la page est-elle servie en clair, et comment l'éviter
 }
 
 // PasswordState dit en quelques mots ce que vaut le mot de passe, pour la page Accès.
@@ -553,6 +556,7 @@ func (s *Server) passkeysData(r *http.Request) (passkeysData, error) {
 	}
 	d.Domain = rp.ID
 	d.Refused, d.Effect = s.passwordRefused(r.Context()), s.enrollEffect(r.Context(), rp.ID)
+	d.Exposure = s.exposureOf(r)
 	return d, nil
 }
 

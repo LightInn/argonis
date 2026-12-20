@@ -170,12 +170,31 @@ func printDashboardAccess(p setup.Plan, d setup.Detected) {
 		addr = d.Addresses[0]
 	}
 	fmt.Println("\n  Dashboard")
+	if p.DashboardURL != "" && !strings.HasPrefix(p.Listen, "0.0.0.0:") {
+		printProxySteps(p)
+		return
+	}
 	if strings.HasPrefix(p.Listen, "127.0.0.1:") {
 		fmt.Printf("    Depuis votre poste : ssh -L %s:127.0.0.1:%s root@%s\n", setup.DashboardPort, setup.DashboardPort, addr)
 		fmt.Printf("    puis ouvrez http://localhost:%s\n", setup.DashboardPort)
 		return
 	}
 	fmt.Printf("    http://%s:%s  (utilisateur argonis, mot de passe : %s)\n", addr, setup.DashboardPort, p.Password)
+	fmt.Println("    Attention : en HTTP, ce mot de passe passe en clair et les passkeys ne marchent pas.")
+	fmt.Println("    Plus sûr : relancez sudo argonis setup et choisissez le tunnel SSH ou un proxy HTTPS.")
+}
+
+// printProxySteps dit quoi configurer dans le proxy HTTPS pour joindre le dashboard.
+func printProxySteps(p setup.Plan) {
+	domain := strings.TrimPrefix(p.DashboardURL, "https://")
+	if strings.HasPrefix(p.Listen, setup.DockerHost+":") {
+		fmt.Println("    Dans Coolify › Servers › Proxy › Dynamic Configurations, ajoutez argonis.yaml :")
+		fmt.Printf("      http: {routers: {argonis: {rule: \"Host(`%s`)\", entryPoints: [https], service: argonis, tls: {certResolver: letsencrypt}}},\n", domain)
+		fmt.Printf("             services: {argonis: {loadBalancer: {servers: [{url: \"http://host.docker.internal:%s\"}]}}}}\n", setup.DashboardPort)
+	} else {
+		fmt.Printf("    Dans le Caddyfile : %s { reverse_proxy %s }\n", domain, p.Listen)
+	}
+	fmt.Printf("    Puis ouvrez %s et ajoutez une passkey (code : sudo argonis passkey add).\n", p.DashboardURL)
 }
 
 // printJoinToken affiche un premier jeton d'ajout de machine, une fois le certificat créé

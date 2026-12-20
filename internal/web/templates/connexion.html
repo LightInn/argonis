@@ -8,6 +8,7 @@
 <div class="login">
 {{if .Problem}}<p class="notice bad">{{.Problem}}</p>{{end}}
 {{if .Broken}}<p class="notice bad">{{.Broken}}</p>{{end}}
+{{if eq .Exposure.Level "bad"}}<p class="notice bad">Cette page est en clair : un mot de passe tapé ici passe sans chiffrement. Ouvrez le dashboard par HTTPS ou par un tunnel SSH (Réglages › Accès donne la marche à suivre).</p>{{end}}
 <p class="notice bad" id="passkey-error" role="alert" hidden></p>
 
 {{if .HasKeys}}<section class="card" aria-labelledby="login-t">

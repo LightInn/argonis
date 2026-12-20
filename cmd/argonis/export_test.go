@@ -44,3 +44,18 @@ func TestOpenExportStoreErrors(t *testing.T) {
 		t.Errorf("droits manquants : %v", err)
 	}
 }
+
+func TestParseExport(t *testing.T) {
+	x, err := parseExport([]string{"--format", "md", "--dossier", "client-a", "--etiquette", "env:prod"})
+	if err != nil || x.format != "md" || x.folder != "client-a" || x.label != "env:prod" {
+		t.Fatalf("%+v %v", x, err)
+	}
+	if x, err = parseExport([]string{"--sep", ";"}); err != nil || x.format != "csv" || x.sep != ';' {
+		t.Fatalf("%+v %v", x, err)
+	}
+	for _, bad := range [][]string{{"--format", "pdf"}, {"inattendu"}, {"--sep", "::"}} {
+		if _, err := parseExport(bad); err == nil {
+			t.Errorf("%v accepté", bad)
+		}
+	}
+}

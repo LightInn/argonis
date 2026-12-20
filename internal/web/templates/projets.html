@@ -52,6 +52,7 @@
     <button type="submit" class="btn secondary dense">Ranger</button>
   </form>
   <p class="muted small">Ou des règles à motifs, pour toute la flotte : <a href="/parametres?tab=fleet">Réglages, Dossiers</a>.</p></details>{{end}}
+{{if .Groups}}<p class="muted small fleet-md"><a href="/projets/etat.md">État {{if .Folder}}du dossier{{else}}de la flotte{{end}} en Markdown</a>, à coller dans un ticket : machines, gestes, ce qui attend l'éditeur.</p>{{end}}
 {{end}}
 
 {{define "pgroup"}}<details class="pgroup{{if .Urgent}} urgent{{end}}" id="g-{{anchor .Title}}"{{if .Urgent}} open{{end}}>

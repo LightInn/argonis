@@ -1,9 +1,13 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/export"
 
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
@@ -71,4 +75,25 @@ func (d *projetsData) suggestions(ctx context.Context, st *store.Store) error {
 	var err error
 	d.Suggested, err = st.RuleSuggestions(ctx)
 	return err
+}
+
+// fleetMarkdown : l'état de la flotte (ou du dossier, de l'étiquette) en Markdown, à coller
+// dans un ticket. Servi en texte, lisible et copiable dans le navigateur.
+func (s *Server) fleetMarkdown(w http.ResponseWriter, r *http.Request) {
+	st, err := export.LoadFleet(r.Context(), s.Store, time.Now())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	st.Version = s.Version
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	st.Link = cmp.Or(r.Header.Get("X-Forwarded-Proto"), scheme) + "://" + r.Host
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", `inline; filename="etat-flotte.md"`)
+	if err := export.WriteMarkdown(w, st); err != nil {
+		s.fail(w, err)
+	}
 }

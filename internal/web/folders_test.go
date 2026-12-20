@@ -112,6 +112,12 @@ func TestFolders(t *testing.T) {
 	if !strings.Contains(body, "1 cible sur 1 machine") {
 		t.Error("Projets restreint à l'étiquette")
 	}
+
+	// L'état en Markdown, restreint comme la page (ici à l'étiquette, gardée par le cookie).
+	_, body, hdr = get(t, h, "GET", "/projets/etat.md?dossier=&etiquette=client:x", nil)
+	if !strings.HasPrefix(body, "# État de la flotte · étiquette client:x\n") || !strings.HasPrefix(hdr.Get("Content-Type"), "text/plain") || !strings.Contains(body, "| vps2 |") || strings.Contains(body, "| vps1 |") {
+		t.Errorf("état en Markdown :\n%s", body)
+	}
 }
 
 func postForm(t *testing.T, h http.Handler, path string, form url.Values, htmx bool) int {

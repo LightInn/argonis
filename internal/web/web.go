@@ -240,6 +240,7 @@ func (s *Server) routes() []route {
 		{"GET /projets", s.scoped(s.projets)},
 		{"POST /projets/ranger", s.place},
 		{"POST /projets/regles", s.adopt},
+		{"GET /projets/etat.md", s.scoped(s.fleetMarkdown)},
 		{"GET /failles", s.scoped(s.failles)},
 		{"GET /failles/export", s.scoped(s.exportFindings)},
 		{"GET /veille", s.veille},

@@ -112,6 +112,18 @@ sudo -u argonis argonis export --format json --all           # tout : bruit et c
 sudo -u argonis argonis export --dossier client-a             # un dossier seulement (« - » : les cibles sans dossier)
 ```
 
+**État de la flotte en Markdown** (`--format md`), à coller dans un ticket : la date (absolue),
+ce que la flotte ou le dossier demande (gestes, urgents, failles pertinentes), une ligne par
+machine (rôle, dernière nouvelle, gestes, contrôle d'intrusion), un résumé par dossier sans
+`--dossier`, les gestes à faire avec leurs cibles et leur commande (25 au plus), ce qui attend
+l'éditeur, et le lien vers À faire si `ARGONIS_DASHBOARD_URL` est réglé. Les noms venus de la
+flotte sont échappés : ils ne cassent ni tableau ni mise en forme. Le dashboard donne le même
+texte en bas de la page Projets (« État de la flotte en Markdown », restreint comme la page).
+
+```sh
+sudo -u argonis argonis export --format md --dossier client-a > etat-client-a.md
+```
+
 Sur le principal, base ouverte en lecture seule. La sortie d'erreur donne la date de la dernière
 analyse réussie, et prévient si elle a plus de deux jours ou s'il n'y en a jamais eu.
 

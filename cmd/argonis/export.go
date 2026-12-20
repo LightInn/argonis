@@ -29,7 +29,7 @@ type exportFlags struct {
 func parseExport(args []string) (exportFlags, error) {
 	var x exportFlags
 	fset := flag.NewFlagSet("argonis export", flag.ContinueOnError)
-	fset.StringVar(&x.format, "format", export.FormatCSV, "csv ou json")
+	fset.StringVar(&x.format, "format", export.FormatCSV, "csv ou json (les constats), md (l'état de la flotte en Markdown, pour un ticket)")
 	fset.BoolVar(&x.all, "all", false, "tous les constats : bruit et constats écartés compris (par défaut : les pertinents)")
 	fset.StringVar(&x.output, "output", "", "fichier à écrire (par défaut : la sortie standard)")
 	sepFlag := fset.String("sep", ",", "séparateur des colonnes du CSV : « , », « ; » (Excel en français) ou « tab »")
@@ -41,8 +41,8 @@ func parseExport(args []string) (exportFlags, error) {
 	if fset.NArg() > 0 {
 		return x, fmt.Errorf("argument inattendu : %s", fset.Arg(0))
 	}
-	if x.format != export.FormatCSV && x.format != export.FormatJSON {
-		return x, fmt.Errorf("--format %q : csv ou json", x.format)
+	if x.format != export.FormatCSV && x.format != export.FormatJSON && x.format != export.FormatMarkdown {
+		return x, fmt.Errorf("--format %q : csv, json ou md", x.format)
 	}
 	var err error
 	x.sep, err = export.ParseSep(*sepFlag)
@@ -76,7 +76,7 @@ func runExport(ctx context.Context, args []string) (err error) {
 		defer func() { err = errors.Join(err, f.Close()) }()
 		out = f
 	}
-	if err := exportFindings(inFolder(ctx, x.folder, x.label), st, out, x.format, x.sep, x.all); err != nil {
+	if err := exportWith(inFolder(ctx, x.folder, x.label), st, out, x, cfg.DashboardURL); err != nil {
 		return err
 	}
 	last, err := st.LastSuccess(ctx, collector.KindMatch)
@@ -123,6 +123,20 @@ func freshness(last, now time.Time) string {
 		msg = fmt.Sprintf("attention : %s, il y a %d jours ; le collecteur tourne-t-il ? (systemctl status argonis-collector)", msg, int(age.Hours()/24))
 	}
 	return msg
+}
+
+// exportWith écrit les constats, ou l'état de la flotte en Markdown (link : l'adresse du
+// dashboard, pour le lien du rapport).
+func exportWith(ctx context.Context, st *store.Store, w io.Writer, x exportFlags, link string) error {
+	if x.format != export.FormatMarkdown {
+		return exportFindings(ctx, st, w, x.format, x.sep, x.all)
+	}
+	s, err := export.LoadFleet(ctx, st, time.Now())
+	if err != nil {
+		return err
+	}
+	s.Link, s.Version = link, version
+	return export.WriteMarkdown(w, s)
 }
 
 // exportFindings écrit les constats retenus par export.Filter.

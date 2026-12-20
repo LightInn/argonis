@@ -54,7 +54,7 @@ Principal :
   argonis settings import [--dry-run] fichier.json   les restaure, pour un second serveur à l'identique
   argonis notify test              message de test vers chaque destination d'alerte
   argonis mcp                      serveur MCP en lecture seule sur stdin/stdout (assistants IA)
-  argonis export [--format csv|json] [--all]  les failles de la base (pertinentes, ou toutes)
+  argonis export [--format csv|json|md] [--all]  les failles de la base, ou l'état de la flotte (md)
 
 CI :
   argonis check [dossier] [--image app.tar] [--min urgent|haute|moyenne] [--kev] [--format text|json|sarif]

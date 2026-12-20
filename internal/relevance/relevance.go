@@ -126,6 +126,10 @@ type Input struct {
 	// Distro : décision de la distribution sur cette faille non corrigée (suivi de sécurité
 	// de Debian), vide si elle n'en a pas pris.
 	Distro Distro
+	// Service : état du service de l'hôte que fournit ce paquet, quand il ne peut pas être
+	// atteint du réseau : ServiceStopped (installé, arrêté) ou ServiceLoopback (n'écoute que
+	// sur la boucle locale). Vide : pas un service, ou joignable, ou inconnu.
+	Service string
 	// ByCPE : la faille vise un serveur installé hors des paquets de la distribution (dépôt de
 	// l'éditeur, installation à la main), rapproché par sa version dans les plages du NIST.
 	ByCPE     bool
@@ -213,6 +217,7 @@ func (as *assessment) observe(in Input) {
 	if in.NotBooted {
 		as.detectedUnused = append(as.detectedUnused, Reason{"kernel_not_booted", "Ancien noyau installé mais pas démarré.", Detected})
 	}
+	as.service(in)
 	if in.Stopped {
 		as.detectedUnused = append(as.detectedUnused, Reason{"stopped", "Conteneur arrêté : rien ne s'exécute.", Detected})
 	}
@@ -223,6 +228,27 @@ func (as *assessment) observe(in Input) {
 	}
 	if *other {
 		as.detectedUnused = append(as.detectedUnused, Reason{"other_platform", "Ne concerne que Windows ou macOS.", Detected})
+	}
+}
+
+// États d'un service de l'hôte qui l'éloignent du réseau (Input.Service).
+const (
+	ServiceStopped  = "stopped"
+	ServiceLoopback = "loopback"
+)
+
+// service : le serveur qui porte la faille est arrêté, ou n'écoute qu'en local. Jamais pour une
+// faille exploitée en vrai (KEV) ; et l'écoute locale ne change rien à une faille qui s'exploite
+// déjà depuis la machine (vecteur local ou physique).
+func (as *assessment) service(in Input) {
+	if in.KEV {
+		return
+	}
+	switch {
+	case in.Service == ServiceStopped:
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"service_stopped", "Service installé mais arrêté : le serveur ne tourne pas. La faille compte à nouveau s'il redémarre.", Detected})
+	case in.Service == ServiceLoopback && in.Vuln.AV != "L" && in.Vuln.AV != "P":
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"service_loopback", "Le service n'écoute que sur la boucle locale (127.0.0.1, ::1) : injoignable depuis le réseau, seulement depuis la machine.", Detected})
 	}
 }
 

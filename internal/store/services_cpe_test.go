@@ -133,8 +133,17 @@ func TestCPEFindings(t *testing.T) {
 	if !slices.ContainsFunc(r.Reasons, func(x relevance.Reason) bool { return x.Code == "server_version" }) {
 		t.Errorf("raisons : %+v", r.Reasons)
 	}
-	if byPkg["mongodb-org-server"][0].Exposed {
-		t.Error("MongoDB n'écoute qu'en local : pas exposé")
+	loopback := 0
+	for _, f := range byPkg["mongodb-org-server"] {
+		if f.Exposed {
+			t.Fatal("MongoDB n'écoute qu'en local : pas exposé")
+		}
+		if slices.ContainsFunc(f.Reasons, func(x relevance.Reason) bool { return x.Code == "service_loopback" }) {
+			loopback++
+		}
+	}
+	if loopback == 0 {
+		t.Error("MongoDB n'écoute qu'en local : la pertinence ne le dit pas")
 	}
 	// La fiche est consultable comme une autre.
 	v, err := st.GetVuln(ctx, "CVE-2023-41053")

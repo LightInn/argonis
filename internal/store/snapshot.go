@@ -301,6 +301,7 @@ type snapInputs struct {
 	listening map[string]map[string]bool      // cible → paquets des services qui écoutent (toute adresse)
 	distro    map[distroKey]distroNote        // décisions des distributions sur les failles non corrigées
 	cpe       map[string][]cpeHit             // cible → services rapprochés par CPE et touchés (services_cpe.go)
+	reach     map[string]map[string]string    // cible → paquets des services arrêtés ou qui n'écoutent qu'en local
 }
 
 func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
@@ -340,6 +341,7 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	if in.distro, err = s.loadDistroStatus(ctx); err != nil {
 		return nil, err
 	}
+	in.reach = servicePkgReach(in.services)
 	ranges, err := s.loadCPERanges(ctx)
 	if err != nil {
 		return nil, err
@@ -710,6 +712,7 @@ func (as *assembly) target(t *targetRow) {
 	// dit pas pour autant « services connus » : le catalogue ne reconnaît pas tous les démons,
 	// et un paquet à démon non reconnu doit rester pertinent.
 	listening := as.in.listening[t.ID]
+	reach := as.in.reach[t.ID]
 	ft := &FindingTarget{
 		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
 		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
@@ -721,7 +724,7 @@ func (as *assembly) target(t *targetRow) {
 	for k, a := range as.in.bySource[t.Source] {
 		pft := pkgTarget(ft, ftPublic, as.in.exposed[t.ID], k.Name)
 		tr := pkgTraits{
-			container: t.Kind == KindContainer, stopped: stopped, listening: listening[k.Name],
+			container: t.Kind == KindContainer, stopped: stopped, listening: listening[k.Name], service: reach[k.Name],
 			notBooted: kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version),
 		}
 		for _, pv := range as.in.pvs[k] {
@@ -734,8 +737,9 @@ func (as *assembly) target(t *targetRow) {
 // pkgTraits : ce qui, du paquet dans sa cible, compte pour la pertinence.
 type pkgTraits struct {
 	container, stopped, notBooted bool
-	listening                     bool // ce paquet fournit un service de l'hôte qui écoute
-	cpe                           bool // serveur rapproché par CPE (services_cpe.go)
+	listening                     bool   // ce paquet fournit un service de l'hôte qui écoute
+	service                       string // ce service est arrêté ou n'écoute qu'en local (relevance.Input.Service)
+	cpe                           bool   // serveur rapproché par CPE (services_cpe.go)
 }
 
 // add ajoute le constat d'une faille d'un paquet.
@@ -769,7 +773,7 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 		Distro:        relevance.Distro{Status: dn.status, Note: dn.note},
 		OtherPlatform: v.otherPlatform, Disputed: v.disputed, Fixed: f.Fixed,
 		Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
-		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ByCPE: ak.cpe, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
+		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, Service: ak.service, ByCPE: ak.cpe, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
 		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features,
 		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked, Binaries: a.binaries()},
 		Now:   as.now,

@@ -186,6 +186,19 @@ func Public(listen []string) bool {
 	return slices.ContainsFunc(listen, PublicAddr)
 }
 
+// LoopbackOnly : au moins une adresse, et toutes sur la boucle locale (127.0.0.0/8, ::1) :
+// le service n'est joignable que depuis la machine.
+func LoopbackOnly(listen []string) bool {
+	return len(listen) > 0 && !slices.ContainsFunc(listen, func(l string) bool {
+		host, _, err := net.SplitHostPort(l)
+		if err != nil {
+			return true
+		}
+		a, err := netip.ParseAddr(host)
+		return err != nil || !a.Unmap().IsLoopback()
+	})
+}
+
 // Port : le port d'une adresse d'écoute (« 0.0.0.0:5432 » → « 5432 »).
 func Port(listen string) string {
 	_, p, _ := net.SplitHostPort(listen)

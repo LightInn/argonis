@@ -325,7 +325,7 @@ func (as *assembly) cpeFindings(targetID string, ft, ftPublic *FindingTarget, fr
 		if x.svc.Public && !ft.Exposed {
 			pft = ftPublic
 		}
-		tr := pkgTraits{listening: x.svc.Listening(), cpe: true}
+		tr := pkgTraits{listening: x.svc.Listening(), service: x.svc.reach(), cpe: true}
 		for _, pv := range as.in.pvs[x.key] {
 			if !known[pv.vuln] {
 				as.add(pft, x.agg, x.key, pv, tTriage, tr)

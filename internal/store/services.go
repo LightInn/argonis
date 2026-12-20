@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
 )
@@ -94,6 +95,50 @@ func ListeningPackages(svcs map[string][]HostService) map[string]map[string]bool
 				out[id] = map[string]bool{}
 			}
 			out[id][h.Source] = true
+		}
+	}
+	return out
+}
+
+// reach : ce que l'état du service dit de son atteignabilité, pour la pertinence
+// (relevance.Input.Service) : arrêté, n'écoute qu'en local, ou "" (joignable, ou inconnu).
+func (h HostService) reach() string {
+	switch {
+	case h.State == services.StateStopped:
+		return relevance.ServiceStopped
+	case h.State == services.StateRunning && services.LoopbackOnly(h.Listen):
+		return relevance.ServiceLoopback
+	}
+	return ""
+}
+
+// reachRank : 0 pour le plus atteignable.
+func reachRank(r string) int {
+	switch r {
+	case relevance.ServiceLoopback:
+		return 1
+	case relevance.ServiceStopped:
+		return 2
+	}
+	return 0
+}
+
+// servicePkgReach : pour chaque cible, l'atteignabilité (reach) des paquets de ses services.
+// Un paquet de deux services garde la plus atteignable des deux.
+func servicePkgReach(svcs map[string][]HostService) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for id, hs := range svcs {
+		for _, h := range hs {
+			if h.Source == "" {
+				continue
+			}
+			if out[id] == nil {
+				out[id] = map[string]string{}
+			}
+			r := h.reach()
+			if prev, seen := out[id][h.Source]; !seen || reachRank(r) < reachRank(prev) {
+				out[id][h.Source] = r
+			}
 		}
 	}
 	return out

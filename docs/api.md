@@ -72,7 +72,7 @@ Chaque cible de `summary.targets` ajoute `project` (application à laquelle elle
 Les scores CVSS absents des avis OSV sont complétés par la base NVD du NIST : `severity` et `score` d'un constat peuvent donc venir du NIST.
 
 ### Plusieurs clusters Kubernetes (v0.12, champs ajoutés)
-Chaque pod porte le nom de son cluster : `cluster` sur `summary.targets[]`, sur chaque constat de `GET /api/v1/findings` et sur `actions[].targets[]` (absent hors Kubernetes, ou si le nom est inconnu). Le nom vient de `ARGONIS_CLUSTER_NAME` (valeur `clusterName` du chart Helm) ; à défaut, c'est le nom du premier nœud serveur du cluster (ordre alphabétique, le même vu de chaque nœud).
+Chaque pod porte le nom de son cluster : `cluster` sur `summary.targets[]`, sur chaque constat de `GET /api/v1/findings` et sur `actions[].targets[]` (absent hors Kubernetes, ou si le nom est inconnu). Le nom vient de `ARGONIS_CLUSTER_NAME` (valeur `clusterName` du chart Helm) ; à défaut, c'est une identité tirée de l'autorité de certification du cluster (`k8s-` et 8 chiffres hexadécimaux), la même sur chaque nœud et stable quand les serveurs changent.
 
 Tant que les cibles ne viennent que d'un cluster, rien d'autre ne change. Dès qu'elles en comptent deux, le `project` des pods est suivi de leur cluster (« boutique (prod-eu) », « Plateforme Kubernetes (lab) ») partout où il paraît : cibles, constats, `actions[].project`, filtre `project=`, historique. Deux clusters qui ont les mêmes espaces de noms ne se mélangent ainsi ni dans les projets ni dans les gestes. Un client qui veut afficher le cluster à part lit `cluster`.
 

@@ -63,16 +63,6 @@ func fakeK3s(t *testing.T, image, imageID string) *httptest.Server {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
 	})
-	// Deux serveurs (le nom du cluster est le premier) ; k3s les étiquette control-plane.
-	mux.HandleFunc("/api/v1/nodes", func(w http.ResponseWriter, r *http.Request) {
-		var items []map[string]any
-		if r.URL.Query().Get("labelSelector") == "node-role.kubernetes.io/control-plane" {
-			for _, n := range []string{"srv-b", "srv-a"} {
-				items = append(items, map[string]any{"metadata": map[string]any{"name": n}})
-			}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
-	})
 	mux.HandleFunc("/api/v1/services", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{"metadata": map[string]any{"namespace": "prod", "name": "web"}, "spec": map[string]any{
@@ -208,8 +198,8 @@ func TestLocalK3sServerNode(t *testing.T) {
 	if len(got.PublicPorts) != 1 || got.PublicPorts[0] != "0.0.0.0:443->app.example.com (Ingress web)" {
 		t.Fatalf("exposition par l'Ingress attendue : %v", got.PublicPorts)
 	}
-	if got.Labels[ClusterLabel] != "srv-a" {
-		t.Fatalf("cluster déduit du premier serveur : %q", got.Labels[ClusterLabel])
+	if want := caIdentity(certPEM(srv)); want == "" || got.Labels[ClusterLabel] != want {
+		t.Fatalf("cluster tiré de l'autorité du kubeconfig : %q, attendu %q", got.Labels[ClusterLabel], want)
 	}
 	c.Cluster = "prod-eu" // ARGONIS_CLUSTER_NAME
 	if cs, err := c.Containers(ctx); err != nil || cs[0].Labels[ClusterLabel] != "prod-eu" {
@@ -441,5 +431,24 @@ func TestLocalDistros(t *testing.T) {
 				t.Fatalf("ctr appelé avec %s", args)
 			}
 		})
+	}
+}
+
+// L'identité du cluster ne dépend que de son autorité : la clé ou un second certificat
+// placés après ne la changent pas.
+func TestCAIdentity(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	ca := certPEM(srv)
+	id := caIdentity(ca)
+	if !strings.HasPrefix(id, "k8s-") || len(id) != len("k8s-")+8 {
+		t.Fatalf("identité : %q", id)
+	}
+	key := []byte("-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n")
+	if got := caIdentity(append(append([]byte{}, key...), ca...)); got != id {
+		t.Fatalf("clé avant le certificat : %q", got)
+	}
+	if caIdentity([]byte("rien")) != "" {
+		t.Fatal("identité sans certificat")
 	}
 }

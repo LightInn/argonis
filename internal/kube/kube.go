@@ -7,10 +7,13 @@ package kube
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -73,9 +76,10 @@ type Client struct {
 	// YieldToCluster : sur un nœud, céder la place à un Argonis qui lit déjà tout le cluster
 	// depuis un pod (chart Helm) : ses pods ne sont alors pas rapportés ici.
 	YieldToCluster bool
-	// Cluster : nom du cluster porté par ses pods (ARGONIS_CLUSTER_NAME). Vide : celui de son
-	// premier nœud serveur, lu une fois (voir ClusterName).
+	// Cluster : nom du cluster porté par ses pods (ARGONIS_CLUSTER_NAME). Vide : l'empreinte
+	// de son autorité (voir ClusterName).
 	Cluster string
+	caID    string // empreinte de l'autorité du cluster
 
 	mu       sync.Mutex
 	pulls    map[string]pull // imageID → comment la télécharger
@@ -114,7 +118,7 @@ func InCluster() (*Client, error) {
 		return nil, fmt.Errorf("jeton du compte de service : %w", err)
 	}
 	return &Client{
-		base: strings.TrimRight(base, "/"),
+		base: strings.TrimRight(base, "/"), caID: caIdentity(ca),
 		// Le jeton d'un pod est renouvelé : relu à chaque requête.
 		token: func() string { b, _ := os.ReadFile(tokenFile); return strings.TrimSpace(string(b)) },
 		http: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
@@ -143,6 +147,7 @@ func WithClientCert(base string, ca, cert, key []byte, token, serverName string)
 	}
 	return &Client{
 		base:   strings.TrimRight(base, "/"),
+		caID:   caIdentity(ca),
 		token:  func() string { return token },
 		http:   &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg}},
 		pulls:  map[string]pull{},
@@ -356,7 +361,7 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 	}
 	sc := podScan{
 		c:       c,
-		cluster: c.ClusterName(ctx),
+		cluster: c.ClusterName(),
 		svcs:    c.services(ctx),       // facultatif : sans droit, aucune exposition n'est signalée
 		wlabels: c.workloadLabels(ctx), // facultatif aussi : Flux et Helm étiquettent la charge de travail, pas le pod
 		pulls:   map[string]pull{},
@@ -493,38 +498,30 @@ type readerPod struct {
 // officialImage : le dépôt de l'image d'Argonis, sur ghcr.io ou un miroir qui garde son chemin.
 const officialImage = "lightinn/argonis"
 
-// ClusterName rend le nom du cluster : Cluster s'il est réglé, sinon le nom de son premier
-// nœud serveur (ordre alphabétique : le même vu de chaque nœud), retenu dès qu'il est lu.
-// "" si aucun nœud serveur n'est visible (cluster géré, liste refusée).
-func (c *Client) ClusterName(ctx context.Context) string {
-	c.mu.Lock()
-	cluster := c.Cluster
-	c.mu.Unlock()
-	if cluster != "" {
-		return cluster
+// ClusterName rend le nom du cluster : Cluster s'il est réglé, sinon une identité tirée de
+// son autorité de certification (« k8s-1a2b3c4d ») : la même sur chaque nœud et dans chaque
+// pod du cluster, stable quand on ajoute ou retire des serveurs, lue sans appel à l'API.
+// "" si l'autorité est inconnue.
+func (c *Client) ClusterName() string {
+	if c.Cluster != "" {
+		return c.Cluster
 	}
-	for _, role := range []string{"node-role.kubernetes.io/control-plane", "node-role.kubernetes.io/master"} {
-		var l struct {
-			Items []struct {
-				Metadata meta `json:"metadata"`
-			} `json:"items"`
-		}
-		if err := c.getJSON(ctx, "/api/v1/nodes", url.Values{"labelSelector": {role}, "limit": {"100"}}, &l); err != nil {
+	return c.caID
+}
+
+// caIdentity : l'empreinte du premier certificat d'un PEM (l'autorité du cluster), "" sans.
+func caIdentity(pemData []byte) string {
+	for rest := pemData; ; {
+		var b *pem.Block
+		b, rest = pem.Decode(rest)
+		if b == nil {
 			return ""
 		}
-		for _, n := range l.Items {
-			if cluster == "" || n.Metadata.Name < cluster {
-				cluster = n.Metadata.Name
-			}
-		}
-		if cluster != "" {
-			c.mu.Lock()
-			c.Cluster = cluster
-			c.mu.Unlock()
-			return cluster
+		if b.Type == "CERTIFICATE" {
+			sum := sha256.Sum256(b.Bytes)
+			return "k8s-" + hex.EncodeToString(sum[:4])
 		}
 	}
-	return ""
 }
 
 // clusterReader rend « espace/nom » d'un Argonis qui lit tout le cluster depuis un pod, "" s'il

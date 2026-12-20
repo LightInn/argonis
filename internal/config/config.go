@@ -41,7 +41,7 @@ type Config struct {
 	Proxmox       string        // ARGONIS_PROXMOX : conteneurs LXC du nœud Proxmox VE (auto : /etc/pve et jeton présents, true, false)
 	ProxmoxURL    string        // ARGONIS_PROXMOX_URL (défaut : https://127.0.0.1:8006)
 	ProxmoxToken  string        // ARGONIS_PROXMOX_TOKEN ou _FILE : jeton d'API « utilisateur@royaume!nom=secret » (PVEAuditor)
-	ClusterName   string        // ARGONIS_CLUSTER_NAME : nom du cluster Kubernetes (défaut : son premier nœud serveur)
+	ClusterName   string        // ARGONIS_CLUSTER_NAME : nom du cluster Kubernetes (défaut : empreinte de son autorité)
 	K3s           string        // ARGONIS_K3S : pods du nœud Kubernetes de cette machine : k3s, RKE2, k0s, MicroK8s, kubeadm (auto, true, false)
 	KubeIgnoreNS  string        // ARGONIS_KUBE_IGNORE_NAMESPACES : espaces de noms laissés de côté (liste)
 	HostCommands  string        // réglage host.update_commands : « cible=commande » par ligne (pas d'environnement)

@@ -813,3 +813,31 @@ func TestClientIPBehindProxies(t *testing.T) {
 		}
 	}
 }
+
+// Sans passkey ni mot de passe, un dashboard qui n'écoute qu'en local entre sans connexion par
+// un tunnel SSH, mais pas par un proxy inverse de la machine (Caddy), qui sert n'importe qui.
+func TestOpenOnlyWithoutProxy(t *testing.T) {
+	srv, _ := authServer(t, "", false)
+	h := srv.Handler()
+	for _, c := range []struct {
+		name, header string
+		open         bool
+	}{
+		{"tunnel SSH", "", true},
+		{"Caddy", "X-Forwarded-For", false},
+		{"nginx", "X-Real-Ip", false},
+		{"Forwarded", "Forwarded", false},
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/parametres", http.NoBody)
+		r.RemoteAddr = "127.0.0.1:5000"
+		r.Header.Set("Accept", "text/html")
+		if c.header != "" {
+			r.Header.Set(c.header, "203.0.113.9")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if open := rec.Code == http.StatusOK; open != c.open {
+			t.Errorf("%s : HTTP %d (ouvert attendu : %v)", c.name, rec.Code, c.open)
+		}
+	}
+}

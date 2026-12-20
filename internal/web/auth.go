@@ -354,11 +354,25 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) *http.Requ
 			return nil
 		}
 	}
-	if public || (!keys.any && s.Password == "" && !s.Locked) {
+	if public || (!keys.any && s.Password == "" && !s.Locked && !proxied(r)) {
 		return r
 	}
 	toLogin(w, r)
 	return nil
+}
+
+// proxied : la requête a traversé un proxy inverse. Sans verrou (Locked), le dashboard n'écoute
+// qu'en boucle locale et laisse entrer sans connexion qui est sur la machine (tunnel SSH,
+// navigateur local) ; un proxy inverse s'y connecte aussi, mais pour le compte d'un visiteur
+// quelconque. Il s'annonce par ses en-têtes : Caddy et Traefik ajoutent X-Forwarded-For, nginx
+// avec proxy_set_header.
+func proxied(r *http.Request) bool {
+	for _, h := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		if r.Header.Get(h) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // toLogin renvoie une page demandée par le navigateur vers la connexion, qui y ramènera ;

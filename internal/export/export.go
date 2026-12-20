@@ -146,8 +146,10 @@ type Writer struct {
 	n      int
 }
 
-// BOM : marque d'ordre des octets UTF-8 en tête du CSV. Sans elle, un Excel réglé en français
-// lit le fichier en Windows-1252 (« ExploitÃ©e ») ; LibreOffice et encoding/csv l'acceptent.
+// BOM : marque d'ordre des octets UTF-8, écrite en tête du CSV pour Excel seulement (séparateur
+// « ; ») : sans elle, un Excel réglé en français lit le fichier en Windows-1252 (« ExploitÃ©e »).
+// Elle n'est pas écrite ailleurs : encoding/csv, comme le module csv de Python sans utf-8-sig,
+// la garde dans le nom de la première colonne (« \ufeffpriorite »), qu'un script ne trouve plus.
 const BOM = "\uFEFF"
 
 // ParseSep lit un séparateur de colonnes CSV : « , » (par défaut), « ; » (Excel en français)
@@ -164,12 +166,15 @@ func ParseSep(s string) (rune, error) {
 	return 0, fmt.Errorf("séparateur %q : « , », « ; » ou « tab »", s)
 }
 
-// NewWriter prépare l'écriture dans le format demandé ; sep ne vaut que pour le CSV (0 : virgule).
+// NewWriter prépare l'écriture dans le format demandé ; sep ne vaut que pour le CSV (0 : virgule ;
+// « ; » : pour Excel, avec la marque BOM).
 func NewWriter(w io.Writer, format string, sep rune) (*Writer, error) {
 	switch format {
 	case FormatCSV:
-		if _, err := io.WriteString(w, BOM); err != nil {
-			return nil, err
+		if sep == ';' {
+			if _, err := io.WriteString(w, BOM); err != nil {
+				return nil, err
+			}
 		}
 		cw := csv.NewWriter(w)
 		if sep != 0 {

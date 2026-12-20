@@ -21,10 +21,10 @@ func TestExportFindings(t *testing.T) {
 	if code != 200 || !strings.HasPrefix(hdr.Get("Content-Type"), "text/csv") || !strings.Contains(hdr.Get("Content-Disposition"), "attachment") {
 		t.Fatalf("CSV : %d %v", code, hdr)
 	}
-	if !strings.HasPrefix(body, export.BOM) {
-		t.Fatal("CSV sans BOM")
+	if strings.HasPrefix(body, export.BOM) {
+		t.Fatal("BOM dans le CSV à virgules")
 	}
-	recs, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(body, export.BOM))).ReadAll()
+	recs, err := csv.NewReader(strings.NewReader(body)).ReadAll()
 	if err != nil || len(recs) != 2 || recs[0][0] != "priorite" || !strings.Contains(strings.Join(recs[1], ","), "GHSA-aaaa-bbbb-cccc") {
 		t.Fatalf("CSV illisible (%v) :\n%s", err, body)
 	}

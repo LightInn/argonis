@@ -34,7 +34,7 @@ fait foi, et lui seul sait quelles dépendances sont de développement).
 **Codes de sortie** : `0` rien au-dessus du seuil, `3` au moins une faille bloquante, `1` pas de
 verdict possible : option invalide, aucun paquet trouvé (mauvais dossier, lockfile non commité,
 image sans paquets lisibles ; `--allow-empty` l'accepte), ou analyse incomplète. Une fiche OSV
-non récupérée, ou une source de priorité injoignable (KEV, EPSS, NVD), donne `1` et jamais
+non récupérée, ou une source de priorité injoignable (KEV, EPSS), donne `1` et jamais
 « OK » : la faille manquante, ou sa priorité, aurait pu faire échouer. Pour se passer d'une
 source, la désactiver (`ARGONIS_EPSS_URL=off`) ; `--kev` exige KEV.
 
@@ -98,9 +98,9 @@ Le dashboard propose le même export sous la liste de la page Failles : les lien
 filtres affichés. `/failles/export?format=csv|json` accepte les filtres de la page (`q`,
 `severity`, `priority`, `kev=1`, `relevance=all`, `dismissed=1`…) ; `all=1` prend tout.
 
-Le CSV commence par la marque UTF-8 (BOM), pour qu'Excel lise les accents. Un Excel réglé en
-français attend des points-virgules : `--sep ';'` (`sep=%3B` dans l'adresse, lien « CSV pour
-Excel » de la page) ; `--sep tab` donne des tabulations.
+Un Excel réglé en français attend des points-virgules et un fichier marqué UTF-8 : `--sep ';'`
+(`sep=%3B` dans l'adresse, lien « CSV pour Excel » de la page) écrit les deux. Les autres CSV
+(virgules par défaut, `--sep tab`) n'ont pas de marque BOM, que les scripts lisent mal.
 
 Une ligne par constat (une faille sur un paquet d'une cible) : priorité et niveau, pertinence et
 raisons, faille et CVE, sévérité, CVSS, KEV, EPSS, impact, étape, statut de suivi, cible, machine,

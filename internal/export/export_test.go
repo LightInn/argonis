@@ -50,10 +50,10 @@ func TestCSVNoFormula(t *testing.T) {
 	if err := Findings(&buf, FormatCSV, 0, []*store.Finding{hostile()}); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(buf.Bytes(), []byte(BOM)) {
-		t.Fatal("CSV sans BOM UTF-8 : Excel le lirait en Windows-1252")
+	if bytes.HasPrefix(buf.Bytes(), []byte(BOM)) {
+		t.Fatal("BOM dans un CSV à virgules : un script lirait « \ufeffpriorite »")
 	}
-	recs, err := csv.NewReader(bytes.NewReader(buf.Bytes()[len(BOM):])).ReadAll()
+	recs, err := csv.NewReader(&buf).ReadAll()
 	if err != nil || len(recs) != 2 || len(recs[0]) != len(recs[1]) {
 		t.Fatalf("CSV illisible : %v %v", err, recs)
 	}
@@ -107,6 +107,9 @@ func TestSeparator(t *testing.T) {
 	var buf bytes.Buffer
 	if err := Findings(&buf, FormatCSV, ';', []*store.Finding{hostile()}); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.HasPrefix(buf.String(), BOM) {
+		t.Fatal("CSV pour Excel sans BOM UTF-8 : Excel le lirait en Windows-1252")
 	}
 	r := csv.NewReader(strings.NewReader(strings.TrimPrefix(buf.String(), BOM)))
 	r.Comma = ';'

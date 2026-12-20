@@ -140,7 +140,7 @@ func TestNoPRFallsBackToBumpApply(t *testing.T) {
 	}
 }
 
-func TestNoRepoMentionsConnector(t *testing.T) {
+func TestNoRepoSaidOnceByThePlan(t *testing.T) {
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:inf", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}}, ""))
@@ -154,7 +154,7 @@ func TestNoRepoMentionsConnector(t *testing.T) {
 	must(t, err)
 	for _, a := range plan.Actions {
 		if a.Kind == ActImage {
-			if !strings.Contains(joined(a), "Aucun dépôt connecté") {
+			if strings.Contains(joined(a), "Aucun dépôt connecté") || !plan.NoRepo {
 				t.Errorf("%s", joined(a))
 			}
 			return

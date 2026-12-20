@@ -82,6 +82,13 @@ func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
 }
 
 func imageSteps(a *Action) ([]string, string) {
+	if a.LocalBuild {
+		ref := a.Title[strings.LastIndex(a.Title, " ")+1:]
+		return []string{
+			"Image construite localement : aucun registre ne la publie, il n'y a pas de version plus récente à chercher. La reconstruire.",
+			"Reconstruire sans cache là où elle est construite (Dockerfile, ligne FROM sur une base à jour), puis recréer les conteneurs qui l'utilisent.",
+		}, "docker build --pull --no-cache -t " + ref + " ."
+	}
 	d := a.Deploy
 	if d == nil {
 		d = &report.Deploy{}
@@ -90,6 +97,9 @@ func imageSteps(a *Action) ([]string, string) {
 	steps := append([]string{versionStep(a, chart)}, declSteps(a)...)
 	more, cmd := deploySteps(a, d, chart)
 	steps = append(steps, more...)
+	if a.SeriesChange && a.To == "" {
+		cmd = "" // pas de tag à donner : le changement de série se prépare à part
+	}
 	if prPending(a) {
 		cmd = "" // fusionner la PR d'abord : l'outil de déploiement applique ensuite
 	} else if len(a.Declared) > 0 && cmd == "" && slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.PR == nil }) {
@@ -108,6 +118,10 @@ func versionStep(a *Action, chart bool) string {
 		return "Argonis n'a pas pu vérifier si une version plus récente existe pour le chart " + a.Package + " (vous avez " + verOr(a.From) + ") : regarder les versions publiées par son dépôt avant de monter. Une nouvelle version apporte les images à jour de l'éditeur."
 	case a.Floating:
 		return floatingStep(a)
+	case a.SeriesChange:
+		return seriesStep(a)
+	case a.To != "" && a.NextSeries != "":
+		return fmt.Sprintf("Une version plus récente existe dans votre série : %s (vous avez %s) ; dernière série : %s.", a.To, a.From, a.NextSeries)
 	case a.To != "":
 		return fmt.Sprintf("Une version plus récente existe : %s (vous avez %s).", a.To, orLatest(a.From))
 	case a.From == "" || a.From == floatingTag:
@@ -116,11 +130,30 @@ func versionStep(a *Action, chart bool) string {
 	return "Argonis n'a pas pu vérifier s'il existe une version plus récente de l'image (vous avez " + a.From + ") : regarder les versions publiées avant de monter."
 }
 
+// seriesStep : la série en cours n'a rien de plus récent (ou Argonis ne le sait pas), la suite est
+// dans une autre série.
+func seriesStep(a *Action) string {
+	leap := "de série"
+	if fv, ok := bump.ParseVersion(a.From); ok {
+		if nv, ok := bump.ParseVersion(a.NextSeries); ok && bump.UpdateType(fv, nv) == bump.Major {
+			leap = "majeure"
+		}
+	}
+	if a.seriesUpToDate {
+		return fmt.Sprintf("Série %s à jour ; la suite est en %s, montée %s : lire ses notes de version et la préparer à part.", a.Series, a.NextSeries, leap)
+	}
+	return fmt.Sprintf("La dernière version publiée, %s, est dans une autre série que la vôtre (%s, vous avez %s) : montée %s, à préparer à part. Argonis ne sait pas encore s'il existe une version plus récente dans la série %s.",
+		a.NextSeries, a.Series, a.From, leap, a.Series)
+}
+
 // floatingStep : ce qu'Argonis sait d'une image suivie par un tag flottant, par son condensat.
 func floatingStep(a *Action) string {
 	tag := orLatest(a.From)
 	numbered := ""
-	if a.Numbered != "" {
+	switch {
+	case a.NextSeries != "":
+		numbered = " Dernière série : " + a.NextSeries + " (changement de série, à préparer à part)."
+	case a.Numbered != "":
 		numbered = " Dernière version numérotée publiée : " + a.Numbered + "."
 	}
 	if a.VersionCheck == CheckNewer {
@@ -187,10 +220,7 @@ func helmSteps(a *Action, d *report.Deploy, chart bool, tag string) (step, cmd s
 // Renovate) ou, à défaut, la demande que « argonis bump apply » ouvre.
 func declSteps(a *Action) []string {
 	if len(a.Declared) == 0 {
-		if a.NoRepo {
-			return []string{"Aucun dépôt connecté à Argonis : ajoutez vos dépôts d'infrastructure (réglages, « Dépôts d'infrastructure ») pour voir où cette version est écrite et la demande de fusion de Renovate qui la monte."}
-		}
-		return nil
+		return nil // sans dépôt connecté, la page le dit une fois (ActionPlan.NoRepo)
 	}
 	var out []string
 	if a.DeclAmbiguous {

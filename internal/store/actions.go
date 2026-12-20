@@ -74,9 +74,21 @@ type Action struct {
 	// Floating : image suivie par un tag flottant (latest, stable…), vérifiée par condensat : le
 	// geste est de la retélécharger, pas de changer de version. Numbered : dernière version
 	// numérotée publiée, pour information ("" : inconnue).
-	Floating      bool
-	Numbered      string
-	NoRepo        bool           // aucun dépôt connecté à Argonis
+	Floating bool
+	Numbered string
+	// Image à tag numéroté dont la dernière version est dans une autre série (majeure, ou mineure
+	// fixée par le tag) : Series est la série en cours (« 7.17 »), NextSeries la dernière version
+	// toutes séries confondues (« 9.6.0 »), pour information ; To reste dans la série. SeriesChange :
+	// la série en cours n'a rien de plus récent (ou Argonis ne le sait pas) : le seul geste est de
+	// changer de série, à préparer à part, pas un geste facile ; To est alors vide.
+	Series         string
+	NextSeries     string
+	SeriesChange   bool
+	seriesUpToDate bool // la série en cours est vérifiablement à jour
+	// LocalBuild : image construite sur la machine, qu'aucun registre ne publie (pas d'hôte, pas de
+	// condensat de registre, introuvable) : le geste est de la reconstruire, sans version à monter.
+	LocalBuild    bool
+	NoRepo        bool           // aucun dépôt connecté à Argonis (dit une fois par la page : ActionPlan.NoRepo)
 	DeclAmbiguous bool           // plusieurs déclarations possibles, aucune règle ne tranche
 	Declared      []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
 	Deploy        *report.Deploy // déploiement de la première cible (partagé : ne pas modifier)
@@ -124,6 +136,9 @@ type ActionPlan struct {
 	Fixable          int      // dont corrigeables par une action
 	Waiting          int      // sans correctif publié : rien à faire pour l'instant
 	WaitingExploited int      // dont exploitées en vrai
+	// NoRepo : aucun dépôt d'infrastructure connecté à Argonis. Les gestes ne le répètent pas : la
+	// page le dit une fois (où la version est écrite, PR de Renovate).
+	NoRepo bool
 }
 
 // Useful compte les gestes qui corrigent au moins une faille qui vous concerne ; les autres
@@ -155,7 +170,7 @@ func (s *Store) Actions(ctx context.Context, projectFilter, targetFilter string)
 		p.Actions = slices.Clone(p.Actions)
 		return p, nil
 	}
-	out := ActionPlan{}
+	out := ActionPlan{NoRepo: p.NoRepo}
 	for _, a := range p.Actions {
 		if projectFilter != "" && a.Project != projectFilter {
 			continue
@@ -182,6 +197,8 @@ type bumpIndex struct {
 	charts   map[string][]Bump     // charts Helm écrits dans un dépôt (nom court du chart)
 	prs      map[string][]ActionPR // demandes de fusion par déclaration (id de Bump)
 	verified map[string]string     // vérifications des versions de ce qui tourne (genre|nom|version → dernière), même « à jour »
+	series   map[string]string     // image|nom|version → dernière version de la même série (ou elle-même : série à jour)
+	missing  map[string]bool       // image|nom|tag que son registre ne connaît pas
 	merged   []RepoPR              // PR fusionnées récemment, pour les rattacher à la version qui tourne
 	hasRepos bool
 	rules    []RepoMapRule // rattachement dépôt → cible choisi par l'utilisateur
@@ -226,7 +243,7 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 func (s *Store) bumpIndex(ctx context.Context) (*bumpIndex, error) {
 	idx := &bumpIndex{running: map[string]Bump{}, declared: map[string][]Bump{}, charts: map[string][]Bump{}, prs: map[string][]ActionPR{}}
 	var err error
-	if idx.verified, err = s.latestVersionIndex(ctx); err != nil {
+	if idx.verified, idx.series, idx.missing, err = s.latestVersionIndex(ctx); err != nil {
 		return nil, err
 	}
 	if raw, err := s.Meta(ctx, MetaRepoMap); err == nil {
@@ -336,6 +353,8 @@ type actAcc struct {
 	// chose que le noyau (alors la mise à jour des paquets reste à faire).
 	reboot, userland bool
 	svc              *HostService // geste d'un service de l'hôte
+	// users : cibles sans dépôt qui utilisent l'image construite sur place par le dépôt de l'action.
+	users []string
 }
 
 func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, error) {
@@ -367,7 +386,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	serviceOnlyActions(acc, sn)
 	c.dropOnLatest(acc)
 	c.settle()
-	plan := ActionPlan{Open: len(c.open), Fixable: len(c.fixable), Waiting: len(c.waiting), WaitingExploited: len(c.waitingKEV)}
+	plan := ActionPlan{Open: len(c.open), Fixable: len(c.fixable), Waiting: len(c.waiting), WaitingExploited: len(c.waitingKEV), NoRepo: !bumps.hasRepos}
 	for _, x := range acc {
 		a := x.finish(c.scopeVulns)
 		a.Steps, a.Command = howTo(&a, x, hostCmds)
@@ -534,6 +553,7 @@ func actionKey(f *Finding) string {
 			return ActHost + "|" + f.TargetID
 		}
 	case f.Origin == OriginUsed:
+		// Image construite sur place par un dépôt voisin : rangée sous ce dépôt (scopeOf), pas ici.
 		// Logiciel tiers installé par un chart Helm : c'est le chart qui se met à jour (il
 		// choisit l'image), pas l'image seule.
 		if f.Deploy != nil && f.Deploy.Chart != "" {
@@ -681,7 +701,12 @@ func (a *Action) imageUpdate(f *Finding, bumps *bumpIndex) {
 	a.addDeclared(bumps, ms, amb)
 	a.addMerged(bumps, f, img, tag)
 	a.NoRepo = !bumps.hasRepos
-	if IsFloatingTag(tag) && len(a.Declared) == 0 {
+	switch {
+	case len(a.Declared) > 0:
+	case bumps.unpublished(f, img, tag):
+		a.localBuild(img, tag)
+		return
+	case IsFloatingTag(tag) || bumps.floatsInSeries(img, tag, f.ImageDigest):
 		a.floatingUpdate(f, img, tag, bumps)
 		return
 	}
@@ -691,7 +716,55 @@ func (a *Action) imageUpdate(f *Finding, bumps *bumpIndex) {
 	if !newerVersion(a.To, a.From) {
 		a.To = ""
 	}
+	if len(a.Declared) == 0 { // une ligne de dépôt a sa propre montée (Renovate, bump apply)
+		a.stayInSeries(img, bumps.series["image|"+NormImage(img)+"|"+tag])
+	}
 	a.setVersionCheck()
+}
+
+// unpublished : l'image du constat ne vient d'aucun registre : pas d'hôte dans son nom, pas de
+// condensat de registre, et son registre ne la connaît pas.
+func (idx *bumpIndex) unpublished(f *Finding, img, tag string) bool {
+	return localImage(f.Kind, f.Image, f.ImageDigest) && idx.missing["image|"+NormImage(img)+"|"+tag]
+}
+
+// floatsInSeries : le tag numéroté ne fixe que le début d'une version (« mariadb:11 », « redis:7.2 »)
+// et suit la dernière de sa série : la vérification des versions l'a alors comparé par condensat.
+func (idx *bumpIndex) floatsInSeries(img, tag, digest string) bool {
+	if digest == "" || IsFloatingTag(tag) {
+		return false
+	}
+	_, ok := idx.verified["image|"+NormImage(img)+"|"+FloatingRef(tag, digest)]
+	return ok
+}
+
+// localBuild : image construite sur la machine, qu'aucun registre ne publie. Aucune version n'est
+// à chercher : le geste est de la reconstruire sur une base à jour.
+func (a *Action) localBuild(img, tag string) {
+	a.LocalBuild = true
+	a.To = ""
+	a.Title = "Reconstruire l'image locale " + img + ":" + orLatest(tag)
+	a.VersionCheck = CheckUnknown
+}
+
+// stayInSeries : la montée proposée reste dans la série de la version en cours (même majeure, même
+// mineure si le tag en fixe une) : sauter deux versions majeures n'est pas un geste qu'on fait un
+// soir. La dernière version toutes séries confondues reste dite, pour information (NextSeries).
+// series : la dernière version de la série selon la vérification des versions ("" : inconnue).
+func (a *Action) stayInSeries(img, series string) {
+	fv, ok1 := bump.ParseVersion(a.From)
+	tv, ok2 := bump.ParseVersion(a.To)
+	if a.To == "" || a.OnLatest || !ok1 || !ok2 || bump.SameSeries(fv, tv) {
+		return
+	}
+	a.Series, a.NextSeries = bump.Series(fv), a.To
+	if sv, ok := bump.ParseVersion(series); ok && bump.SameSeries(fv, sv) && newerVersion(series, a.From) {
+		a.To = series
+		return
+	}
+	a.To, a.SeriesChange = "", true
+	a.seriesUpToDate = sameVersion(series, a.From)
+	a.Title = "Préparer le changement de série de l'image " + img
 }
 
 // floatingUpdate : image suivie par un tag flottant, que rien ne déclare dans un dépôt. Il n'y a
@@ -700,6 +773,12 @@ func (a *Action) imageUpdate(f *Finding, bumps *bumpIndex) {
 func (a *Action) floatingUpdate(f *Finding, img, tag string, bumps *bumpIndex) {
 	tag = orLatest(tag)
 	a.Floating, a.Numbered, a.To = true, a.To, ""
+	// Tag numéroté qui suit sa série (« 11 ») : la dernière version publiée est une autre série.
+	if fv, ok := bump.ParseVersion(tag); ok {
+		if nv, ok := bump.ParseVersion(a.Numbered); ok && newerVersion(a.Numbered, tag) && !bump.SameSeries(fv, nv) {
+			a.Series, a.NextSeries = bump.Series(fv), a.Numbered
+		}
+	}
 	a.Title = "Retélécharger l'image " + img + ":" + tag
 	a.VersionCheck = floatingCheck(f, img, tag, bumps)
 	a.OnLatest = a.VersionCheck == CheckLatest
@@ -738,6 +817,9 @@ func (x *actAcc) addTarget(f *Finding, links map[string]targetLinks) {
 	}
 	x.targets[f.TargetID] = true
 	a.Targets = append(a.Targets, ActionTarget{ID: f.TargetID, Name: displayTarget(f), Node: f.Node})
+	if f.BuiltFrom != "" && f.CoolifyGit == "" {
+		x.users = append(x.users, displayTarget(f))
+	}
 	l := links[f.TargetID]
 	if l.coolify != "" && !hasLink(a.Links, l.coolify) {
 		a.Links = append(a.Links, ActionLink{Label: "Coolify : " + displayTarget(f), URL: l.coolify})
@@ -879,7 +961,7 @@ func (a *Action) setVersionCheck() {
 	switch {
 	case a.OnLatest:
 		a.VersionCheck = CheckLatest
-	case a.To != "" && newerVersion(a.To, a.From):
+	case a.To != "" && newerVersion(a.To, a.From), a.SeriesChange:
 		a.VersionCheck = CheckNewer
 	default:
 		a.VersionCheck = CheckUnknown
@@ -1037,9 +1119,10 @@ func hasLink(ls []ActionLink, u string) bool {
 	return slices.ContainsFunc(ls, func(l ActionLink) bool { return l.URL == u })
 }
 
-// gitRepo : le dépôt seul (coolify_git vaut « dépôt branche @commit »).
+// gitRepo : le dépôt seul (coolify_git vaut « dépôt branche @commit »), ou celui de la cible
+// voisine qui construit sur place l'image de celle-ci.
 func gitRepo(f *Finding) string {
-	r, _, _ := strings.Cut(strings.TrimSpace(f.CoolifyGit), " ")
+	r, _, _ := strings.Cut(strings.TrimSpace(cmpStr(f.CoolifyGit, f.BuiltFrom)), " ")
 	return strings.TrimSuffix(r, ".git")
 }
 
@@ -1113,6 +1196,9 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 			"Les paquets viennent de l'image de base (ligne FROM du Dockerfile) : la reconstruire sans cache récupère leurs correctifs.",
 			"Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.",
 		}, redeploySteps(a)...)
+		if len(x.users) > 0 {
+			steps = append(steps, "Cette image est construite ici et utilisée aussi par "+strings.Join(x.users, ", ")+" : les redémarrer ensuite pour qu'ils prennent la nouvelle image.")
+		}
 		return steps, "docker build --pull --no-cache ."
 	case ActDep:
 		if a.Package == goStdlib && a.Ecosystem == ecoGo {

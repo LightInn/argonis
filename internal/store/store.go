@@ -258,6 +258,7 @@ var columnMigrations = []columnMigration{
 		`ALTER TABLE nvd ADD COLUMN description TEXT NOT NULL DEFAULT ''`,
 		`UPDATE nvd SET checked_at = ''`,
 	}},
+	addColumn("latest_versions", "series", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

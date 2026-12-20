@@ -324,9 +324,10 @@ func (b *Bumper) runningSig(ctx context.Context, images []string) string {
 		return imagesSig(images)
 	}
 	all := slices.Clone(images)
-	// Un tag flottant retéléchargé garde son nom : seul le condensat dit que l'image a changé.
+	// Un tag flottant retéléchargé garde son nom : seul le condensat dit que l'image a changé. Un
+	// tag numéroté peut suivre sa série (« mariadb:11 ») : tous les condensats comptent.
 	for _, d := range digests {
-		if _, tag, ok := splitImageRef(d.Image); ok && store.IsFloatingTag(tag) {
+		if _, _, ok := splitImageRef(d.Image); ok {
 			all = append(all, d.Image+"@"+d.Digest)
 		}
 	}
@@ -359,6 +360,11 @@ type depKey struct{ kind, name, registry, current string }
 type verdict struct {
 	u  *bump.Update // mise à jour disponible
 	up bool         // vérifiablement à jour
+	// Image à tag numéroté : dernière version de sa série (vide : aucune plus récente), série
+	// vérifiablement à jour, tag qui suit sa série (« 11 », « 7.2 »).
+	series                string
+	seriesUp, seriesFloat bool
+	missing               bool // le registre ne connaît pas l'image
 }
 
 // lookup interroge les sources, en parallèle et sans interroger deux fois le même composant.
@@ -385,8 +391,8 @@ func (b *Bumper) lookup(ctx context.Context, deps []bump.Dep) (map[depKey]verdic
 		go func() {
 			defer wg.Done()
 			for k := range jobs {
-				u, up, err := b.Checker.Verify(ctx, bump.Dep{Kind: k.kind, Name: k.name, Registry: k.registry, Current: k.current})
-				lk.record(k, verdict{u, up}, err)
+				v, err := b.Checker.Inspect(ctx, bump.Dep{Kind: k.kind, Name: k.name, Registry: k.registry, Current: k.current})
+				lk.record(k, verdict{u: v.Update, up: v.UpToDate, series: v.InSeries, seriesUp: v.SeriesUpToDate, seriesFloat: v.SeriesFloating}, err)
 			}
 		}()
 	}
@@ -414,7 +420,8 @@ func (lk *lookups) record(k depKey, v verdict, err error) {
 	defer lk.mu.Unlock()
 	if err != nil {
 		lk.failedKeys[k] = true
-		if !errors.Is(err, bump.ErrUnresolved) {
+		v.missing = errors.Is(err, bump.ErrNotPublished) // image construite sur place ? pas une panne
+		if !errors.Is(err, bump.ErrUnresolved) && !v.missing {
 			lk.failed = append(lk.failed, err.Error())
 		}
 	}
@@ -472,6 +479,7 @@ func (b *Bumper) recordVerified(ctx context.Context, scope string, deps []bump.D
 	}
 	var rows []store.LatestVersion
 	seen := map[depKey]bool{}
+	inSeries := map[string]bool{} // images dont le tag suit sa série (« mariadb:11 »)
 	for _, d := range deps {
 		k := depKey{d.Kind, d.Name, d.Registry, d.Current}
 		pk := depKey{kind: d.Kind, name: d.Name, current: d.Current}
@@ -480,25 +488,46 @@ func (b *Bumper) recordVerified(ctx context.Context, scope string, deps []bump.D
 		}
 		seen[pk] = true
 		v := res[k]
-		switch {
-		case v.u != nil && !v.u.Floating:
-			rows = append(rows, store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Latest: v.u.Latest})
-		case v.up:
-			rows = append(rows, store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Latest: d.Current})
-		case failedKeys[k]:
-			if o, ok := prev[pk]; ok && time.Since(o.CheckedAt) < verifiedGrace {
-				rows = append(rows, o)
-			}
+		if v.seriesFloat {
+			inSeries[d.Name+":"+d.Current] = true
+		}
+		if row, ok := verifiedRow(d, v, failedKeys[k], prev[pk]); ok {
+			rows = append(rows, row)
 		}
 	}
-	rows = append(rows, b.floatingRows(ctx, prev)...)
+	rows = append(rows, b.floatingRows(ctx, prev, inSeries)...)
 	return b.Store.ReplaceLatestVersions(ctx, scope, rows)
+}
+
+// verifiedRow : la ligne enregistrée pour une image qui tourne : sa dernière version (et celle de sa
+// série), elle-même si elle est à jour, « non publiée » si son registre ne la connaît pas, ou, en
+// échec, la réponse précédente tant qu'elle est récente.
+func verifiedRow(d bump.Dep, v verdict, failed bool, prev store.LatestVersion) (store.LatestVersion, bool) {
+	series := v.series
+	if series == "" && (v.seriesUp || v.up) {
+		series = d.Current
+	}
+	row := store.LatestVersion{Kind: d.Kind, Name: d.Name, Current: d.Current, Series: series}
+	switch {
+	case v.u != nil && !v.u.Floating:
+		row.Latest = v.u.Latest
+	case v.up:
+		row.Latest = d.Current
+	case v.missing:
+		row.Latest, row.Series = store.NotPublished, ""
+	case failed:
+		return prev, prev.Latest != "" && time.Since(prev.CheckedAt) < verifiedGrace
+	default:
+		return row, false
+	}
+	return row, true
 }
 
 // floatingRows vérifie les tags flottants (latest, stable…) des conteneurs en cours : un tel tag
 // n'a pas de version à comparer, seul le condensat dit si l'image qui tourne est encore celle que
 // le registre sert sous ce tag. Sans cela, « retéléchargez latest » reste affiché après l'avoir fait.
-func (b *Bumper) floatingRows(ctx context.Context, prev map[depKey]store.LatestVersion) []store.LatestVersion {
+// inSeries : les images (« mariadb:11 ») dont le tag numéroté suit sa série, flottantes elles aussi.
+func (b *Bumper) floatingRows(ctx context.Context, prev map[depKey]store.LatestVersion, inSeries map[string]bool) []store.LatestVersion {
 	running, err := b.Store.RunningDigests(ctx)
 	if err != nil {
 		return nil
@@ -506,7 +535,7 @@ func (b *Bumper) floatingRows(ctx context.Context, prev map[depKey]store.LatestV
 	var rows []store.LatestVersion
 	for _, r := range running {
 		name, tag, ok := splitImageRef(r.Image)
-		if !ok || !store.IsFloatingTag(tag) || stopping(ctx) {
+		if !ok || (!store.IsFloatingTag(tag) && !inSeries[name+":"+tag]) || stopping(ctx) {
 			continue
 		}
 		cur := store.FloatingRef(tag, r.Digest)

@@ -133,11 +133,14 @@ type FindingTarget struct {
 	TargetName     string
 	CoolifyName    string
 	CoolifyProject string
-	Project        string         // projet de la cible (voir Target.Project)
-	CoolifyGit     string         // dépôt git de la cible (Coolify), s'il y en a un
-	Deploy         *report.Deploy // comment la cible est déployée (partagé : ne pas modifier)
-	Criticality    string         // criticité manuelle de la cible
-	Origin         string         // own ou used (voir origin.go)
+	Project        string // projet de la cible (voir Target.Project)
+	CoolifyGit     string // dépôt git de la cible (Coolify), s'il y en a un
+	// BuiltFrom : la cible n'a pas de dépôt, mais son image, sans registre, est construite sur
+	// place par une cible voisine qui en a un (« coolify_git » de celle-ci) : elle est à vous.
+	BuiltFrom   string
+	Deploy      *report.Deploy // comment la cible est déployée (partagé : ne pas modifier)
+	Criticality string         // criticité manuelle de la cible
+	Origin      string         // own ou used (voir origin.go)
 
 	Kind   string // type de cible : host, container…
 	Role   string // rôle déclaré ou deviné (voir topology.go)

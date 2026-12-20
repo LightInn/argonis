@@ -20,6 +20,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"gopkg.in/yaml.v3"
 )
 
@@ -54,6 +55,10 @@ type Checker struct {
 // « inconnue ».
 var ErrUnresolved = errors.New("dernière version indéterminée")
 
+// ErrNotPublished : le registre ne connaît pas l'image (introuvable, ou refusée sans identifiants).
+// Pour une image sans hôte ni condensat de registre, c'est une image construite sur la machine.
+var ErrNotPublished = errors.New("image introuvable dans son registre")
+
 // NewChecker renvoie un Checker prêt à l'emploi.
 func NewChecker(githubToken string) *Checker {
 	return &Checker{HTTP: &http.Client{Timeout: 30 * time.Second}, GitHubToken: githubToken}
@@ -81,35 +86,62 @@ func (c *Checker) Check(ctx context.Context, d Dep) (*Update, error) {
 // cours figure parmi celles que la source publie et aucune n'est plus récente. Sans cette preuve
 // (liste vide, version absente, tag flottant), upToDate reste faux : on ne sait pas.
 func (c *Checker) Verify(ctx context.Context, d Dep) (u *Update, upToDate bool, err error) {
+	v, err := c.Inspect(ctx, d)
+	return v.Update, v.UpToDate, err
+}
+
+// Verdict est ce que la vérification sait d'un composant.
+type Verdict struct {
+	Update   *Update // mise à jour disponible, toutes séries confondues (nil : aucune)
+	UpToDate bool    // vérifiablement à jour
+	// Image à tag numéroté, tirées de la même liste de tags : InSeries, la plus récente version de
+	// la même série ("" : aucune plus récente) ; SeriesUpToDate, la série est vérifiablement à jour ;
+	// SeriesFloating, le tag ne fixe que le début d'une version (« 11 », « 7.2 ») et suit la
+	// dernière de sa série : seul le condensat dit s'il est à jour.
+	InSeries       string
+	SeriesUpToDate bool
+	SeriesFloating bool
+}
+
+// Inspect est Verify, avec en plus, pour une image, ce que la liste des tags dit de sa série.
+func (c *Checker) Inspect(ctx context.Context, d Dep) (Verdict, error) {
 	cur, ok := ParseVersion(d.Current)
 	floating := !ok
 	if floating && d.Kind != KindImage {
-		return nil, false, nil // plage ou référence non versionnée : on n'y touche pas
+		return Verdict{}, nil // plage ou référence non versionnée : on n'y touche pas
 	}
 	versions, source, err := c.published(ctx, d)
 	if err != nil {
-		return nil, false, err
+		return Verdict{}, err
 	}
-	u = &Update{Dep: d, CheckedAt: time.Now(), SourceURL: source}
+	u := &Update{Dep: d, CheckedAt: time.Now(), SourceURL: source}
 	if floating {
 		// « latest » ou aucun tag : on propose la plus récente version numérotée.
 		best := newestNumbered(versions)
 		if best == "" {
-			return nil, false, nil
+			return Verdict{}, nil
 		}
 		u.Latest, u.Floating, u.Type = best, true, Other
 		c.fillNotes(ctx, u, Version{})
-		return u, false, nil
+		return Verdict{Update: u}, nil
+	}
+	var v Verdict
+	if d.Kind == KindImage {
+		v.InSeries, _ = NewestInSeries(cur, versions)
+		v.SeriesUpToDate = v.InSeries == "" && publishes(versions, cur)
+		v.SeriesFloating = FloatsInSeries(cur, versions)
 	}
 	latest, ok := newest(cur, versions, d.Kind == KindImage)
 	if !ok {
-		return nil, publishes(versions, cur), nil
+		v.UpToDate = publishes(versions, cur)
+		return v, nil
 	}
 	lv, _ := ParseVersion(latest)
 	u.Latest = formatLike(cur, lv, d.Kind == KindImage, latest)
 	u.Type = UpdateType(cur, lv)
 	c.fillNotes(ctx, u, cur)
-	return u, false, nil
+	v.Update = u
+	return v, nil
 }
 
 // publishes dit si la source publie exactement la version cur.
@@ -173,9 +205,26 @@ func (c *Checker) imageTags(ctx context.Context, d Dep) ([]string, string, error
 	}
 	tags, err := listTags(ctx, d.Name)
 	if err != nil {
+		if notPublished(err) {
+			return nil, "", fmt.Errorf("%s : %w (%w)", d.Name, ErrNotPublished, err)
+		}
 		return nil, "", fmt.Errorf("%s : %w", d.Name, err)
 	}
 	return tags, c.imageSource(ctx, d.Name+":"+d.Current), nil
+}
+
+// notPublished : le registre répond que l'image n'existe pas (404) ou qu'il ne la montre pas sans
+// identifiants (401, 403 : c'est la réponse de Docker Hub pour un dépôt inexistant).
+func notPublished(err error) bool {
+	var te *transport.Error
+	if !errors.As(err, &te) {
+		return false
+	}
+	switch te.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return true
+	}
+	return false
 }
 
 // published renvoie les versions publiées d'un composant et l'adresse de son projet.

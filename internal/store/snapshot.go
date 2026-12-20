@@ -520,7 +520,7 @@ func (in *snapInputs) assemble(now time.Time) []Finding {
 			total += len(in.pvs[k])
 		}
 	}
-	as := assembly{in: in, now: now, all: make([]Finding, 0, total), assessed: map[assessKey]relevance.Result{}}
+	as := assembly{in: in, now: now, all: make([]Finding, 0, total), assessed: map[assessKey]relevance.Result{}, builtBy: builtHere(in.targets)}
 	for i := range in.targets {
 		as.target(&in.targets[i])
 	}
@@ -542,12 +542,45 @@ type assembly struct {
 	now      time.Time
 	all      []Finding
 	assessed map[assessKey]relevance.Result
+	builtBy  map[string]string // image construite sur place → dépôt de la cible qui la construit
+}
+
+// builtHere : les images sans registre que construit sur place une cible issue d'un dépôt git
+// (application Coolify), par machine et référence. Un service voisin qui utilise la même image
+// (« postiz-andy:andy ») n'a pas de dépôt à lui, mais son image vient de celui-là.
+func builtHere(targets []targetRow) map[string]string {
+	var out map[string]string
+	for i := range targets {
+		t := &targets[i]
+		if t.CoolifyGit == "" || !localImage(t.Kind, t.Image, t.ImageDigest) {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[t.Node+"|"+strings.ToLower(t.Image)] = t.CoolifyGit
+	}
+	return out
+}
+
+// localImage : l'image d'un conteneur ne vient d'aucun registre : pas d'hôte dans son nom, pas de
+// condensat de registre (RepoDigest).
+func localImage(kind, image, digest string) bool {
+	if kind != KindContainer || image == "" || digest != "" || strings.Contains(image, "@") {
+		return false
+	}
+	host, _, ok := strings.Cut(image, "/")
+	return !ok || (!strings.ContainsAny(host, ".:") && host != "localhost")
 }
 
 // target ajoute les constats d'une cible.
 func (as *assembly) target(t *targetRow) {
 	set := as.in.settings[t.ID]
-	t.Origin = originOf(set.origin, t.Kind, t.CoolifyGit, t.Own)
+	built := ""
+	if t.CoolifyGit == "" && localImage(t.Kind, t.Image, t.ImageDigest) {
+		built = as.builtBy[t.Node+"|"+strings.ToLower(t.Image)]
+	}
+	t.Origin = originOf(set.origin, t.Kind, cmp.Or(t.CoolifyGit, built), t.Own)
 	crit := cmp.Or(set.criticality, CriticalityNormal)
 	role := set.role
 	if role == "" {
@@ -563,7 +596,7 @@ func (as *assembly) target(t *targetRow) {
 	ft := &FindingTarget{
 		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
 		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
-		Image: t.Image, ImageDigest: t.ImageDigest, CoolifyGit: t.CoolifyGit, Deploy: t.Deploy, rebootPending: t.rebootRequired,
+		Image: t.Image, ImageDigest: t.ImageDigest, CoolifyGit: t.CoolifyGit, BuiltFrom: built, Deploy: t.Deploy, rebootPending: t.rebootRequired,
 	}
 	ftPublic := publicTarget(ft, as.in.exposed[t.ID])
 	for k, a := range as.in.bySource[t.Source] {

@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS latest_versions (
 	name TEXT NOT NULL,
 	current TEXT NOT NULL,
 	latest TEXT NOT NULL,
+	series TEXT NOT NULL DEFAULT '',
 	checked_at TEXT NOT NULL,
 	PRIMARY KEY (scope, kind, name, current)
 );
@@ -26,10 +27,13 @@ CREATE TABLE IF NOT EXISTS latest_versions (
 // le composant est déjà à jour (Latest == Current) : c'est ce qui permet de dire « à jour »
 // plutôt que « inconnu ». Il ne dit jamais où la version est écrite.
 type LatestVersion struct {
-	Kind      string // image ou helm
-	Name      string // image sans tag, ou nom du chart
-	Current   string
-	Latest    string
+	Kind    string // image ou helm
+	Name    string // image sans tag, ou nom du chart
+	Current string
+	Latest  string
+	// Series : image à tag numéroté, la dernière version de la même série (majeure, et mineure si
+	// le tag en fixe une) ; la version en cours quand la série est à jour ; vide si inconnue.
+	Series    string
 	CheckedAt time.Time
 }
 
@@ -49,6 +53,10 @@ func FloatingRef(tag, digest string) string { return tag + "@" + digest }
 
 // FloatingStale : la « dernière version » d'un tag flottant qui désigne désormais une autre image.
 func FloatingStale(tag string) string { return tag + "@plus-récente" }
+
+// NotPublished : la « dernière version » d'une image que son registre ne connaît pas (introuvable,
+// ou refusée sans identifiants). Sans hôte ni condensat de registre, elle est construite sur place.
+const NotPublished = "non-publiée"
 
 // IsFloatingTag : un tag qui ne porte pas de version (latest, stable, main, musl…) ou pas de tag.
 func IsFloatingTag(tag string) bool {
@@ -90,8 +98,8 @@ func (s *Store) ReplaceLatestVersions(ctx context.Context, scope string, rows []
 			if at.IsZero() {
 				at = time.Now()
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO latest_versions(scope, kind, name, current, latest, checked_at) VALUES (?, ?, ?, ?, ?, ?)`,
-				scope, r.Kind, r.Name, r.Current, r.Latest, at.UTC().Format(time.RFC3339)); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO latest_versions(scope, kind, name, current, latest, series, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				scope, r.Kind, r.Name, r.Current, r.Latest, r.Series, at.UTC().Format(time.RFC3339)); err != nil {
 				return err
 			}
 		}
@@ -101,7 +109,7 @@ func (s *Store) ReplaceLatestVersions(ctx context.Context, scope string, rows []
 
 // LatestVersions liste les vérifications d'un périmètre.
 func (s *Store) LatestVersions(ctx context.Context, scope string) ([]LatestVersion, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT kind, name, current, latest, checked_at FROM latest_versions WHERE scope=?`, scope)
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, name, current, latest, series, checked_at FROM latest_versions WHERE scope=?`, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +118,7 @@ func (s *Store) LatestVersions(ctx context.Context, scope string) ([]LatestVersi
 	for rows.Next() {
 		var r LatestVersion
 		var at string
-		if err := rows.Scan(&r.Kind, &r.Name, &r.Current, &r.Latest, &at); err != nil {
+		if err := rows.Scan(&r.Kind, &r.Name, &r.Current, &r.Latest, &r.Series, &at); err != nil {
 			return nil, err
 		}
 		r.CheckedAt = ParseTime(at)
@@ -119,22 +127,34 @@ func (s *Store) LatestVersions(ctx context.Context, scope string) ([]LatestVersi
 	return out, rows.Err()
 }
 
-// latestVersionIndex : toutes les vérifications, par genre, nom normalisé et version en cours.
-func (s *Store) latestVersionIndex(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT kind, name, current, latest FROM latest_versions`)
+// latestVersionIndex : toutes les vérifications, par genre, nom normalisé et version en cours :
+// la dernière version, et la dernière de la même série quand elle est connue.
+//
+// Une image que son registre ne connaît pas (NotPublished) n'a pas de dernière version : elle est
+// rangée dans missing.
+func (s *Store) latestVersionIndex(ctx context.Context) (latest, series map[string]string, missing map[string]bool, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, name, current, latest, series FROM latest_versions`)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
-	out := map[string]string{}
+	latest, series, missing = map[string]string{}, map[string]string{}, map[string]bool{}
 	for rows.Next() {
-		var k, n, c, l string
-		if err := rows.Scan(&k, &n, &c, &l); err != nil {
-			return nil, err
+		var k, n, c, l, sr string
+		if err := rows.Scan(&k, &n, &c, &l, &sr); err != nil {
+			return nil, nil, nil, err
 		}
-		out[lvKey(k, n, c)] = l
+		key := lvKey(k, n, c)
+		if l == NotPublished {
+			missing[key] = true
+			continue
+		}
+		latest[key] = l
+		if sr != "" {
+			series[key] = sr
+		}
 	}
-	return out, rows.Err()
+	return latest, series, missing, rows.Err()
 }
 
 // ChartRef : un chart Helm qui tourne, avec la version installée.

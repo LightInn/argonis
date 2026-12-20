@@ -21,6 +21,9 @@ type Plan struct {
 	Ready int `json:"ready"`
 	// OpenPR : Argonis peut-il ouvrir des PR (ajouté en v0.7). Renseigné par GET /api/v1/actions.
 	OpenPR OpenPRInfo `json:"open_pr"`
+	// NoRepo : aucun dépôt d'infrastructure connecté ; à dire une fois, les étapes des actions ne
+	// le répètent plus (ajouté en v0.11).
+	NoRepo bool `json:"no_repo"`
 }
 
 // Action est un geste et ce qu'il corrige.
@@ -63,6 +66,19 @@ type Action struct {
 	ReadyToMerge bool `json:"ready_to_merge"`
 	// Service : pour un geste `service`, le service de l'hôte concerné (ajouté en v0.11).
 	Service *ActionService `json:"service,omitempty"`
+	// Ajoutés en v0.11, absents quand ils ne s'appliquent pas. Floating : image suivie par un tag
+	// flottant (latest, s6, ou « 11 » qui suit sa série), vérifiée par condensat ; Numbered : sa
+	// dernière version numérotée publiée. Series / NextSeries : la série en cours (« 7.17 ») et la
+	// dernière version d'une autre série (« 9.6.0 »), pour information : `to` reste dans la série.
+	// SeriesChange : la série n'a rien de plus récent (ou c'est inconnu), le seul geste est de
+	// changer de série, à préparer à part (`to` vide). LocalBuild : image construite sur la
+	// machine, sans registre : la reconstruire.
+	Floating     bool   `json:"floating,omitempty"`
+	Numbered     string `json:"numbered,omitempty"`
+	Series       string `json:"series,omitempty"`
+	NextSeries   string `json:"next_series,omitempty"`
+	SeriesChange bool   `json:"series_change,omitempty"`
+	LocalBuild   bool   `json:"local_build,omitempty"`
 }
 
 // ActionTarget est une cible touchée par une action.
@@ -114,7 +130,7 @@ func PlanOf(p store.ActionPlan) Plan {
 	// Les PR prêtes à fusionner d'abord, sans changer l'ordre de priorité dans chaque groupe.
 	p.Actions = slices.Clone(p.Actions)
 	store.ReadyFirst(p.Actions)
-	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions)}
+	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo}
 	for _, a := range p.Actions {
 		x := Action{
 			ID: a.ID, Kind: a.Kind, Title: a.Title, Project: a.Project, Ecosystem: a.Ecosystem, Package: a.Package,
@@ -122,6 +138,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			UpTo: a.UpTo, Relevant: a.Relevant, Exploited: a.Exploited, Urgent: a.Urgent, Priority: a.Priority, Level: store.PriorityLevel(a.Priority),
 			Steps: nonNil(a.Steps), Command: a.Command, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
 			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge(),
+			Floating: a.Floating, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild,
 		}
 		for _, t := range a.Targets {
 			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node})

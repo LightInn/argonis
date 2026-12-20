@@ -1,5 +1,11 @@
 # Changelog — Argonis Desktop
 
+## [0.8.2] - 2026-12-20
+
+### Corrections
+
+- **Machines muettes :** la vue d'ensemble et le MCP donnent la raison signalée par un secondaire silencieux, ou ce que le principal en sait et quoi faire. Le MCP expose `relevant` sur chaque geste et présente l'entretien après les gestes qui vous concernent.
+
 ## [0.8.1] - 2026-12-19
 
 ### Corrections

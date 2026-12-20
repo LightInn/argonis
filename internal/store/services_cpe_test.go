@@ -64,7 +64,7 @@ func seedCPE(t *testing.T) *Store {
 		},
 		{
 			Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12",
-			State: "running", Listen: []string{"127.0.0.1:5432"}, Vendor: true, Binaries: []string{"postgresql-15"},
+			State: "running", Listen: []string{"127.0.0.1:5432"}, Vendor: true, Binaries: []string{"postgresql-15", "postgresql-client-15"},
 		},
 		{Name: "nginx", Version: "1.22.1", Package: "nginx", Source: "nginx", Ecosystem: "Debian:12", State: "running", Binaries: []string{"nginx"}},
 	}))
@@ -144,6 +144,13 @@ func TestCPEFindings(t *testing.T) {
 	}
 	if loopback == 0 {
 		t.Error("MongoDB n'écoute qu'en local : la pertinence ne le dit pas")
+	}
+	// PostgreSQL du PGDG local, mais son client est installé : les plages du produit couvrent
+	// aussi libpq et les clients, l'écoute du serveur n'en dit rien.
+	for _, f := range byPkg["postgresql-15"] {
+		if slices.ContainsFunc(f.Reasons, func(x relevance.Reason) bool { return x.Code == "service_loopback" }) {
+			t.Fatalf("%s : raison du serveur pour une source qui livre aussi le client", f.VulnID)
+		}
 	}
 	// La fiche est consultable comme une autre.
 	v, err := st.GetVuln(ctx, "CVE-2023-41053")

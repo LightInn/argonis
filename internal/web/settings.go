@@ -39,7 +39,7 @@ var sections = []section{
 	{settings.GroupConnectors, "Connecteurs", "Coolify, GitHub et les sources de failles."},
 	{settings.GroupScan, "Analyses", "À quelle fréquence Argonis inventorie et contrôle les machines."},
 	{settings.GroupDisplay, "Apparence", "L'allure du dashboard."},
-	{settings.GroupUpdates, "Version d'Argonis", "Version installée et mises à jour d'Argonis lui-même."},
+	{settings.GroupUpdates, "Version d'Argonis", "Version installée, mises à jour d'Argonis lui-même et sauvegarde des réglages."},
 }
 
 type settingsData struct {

@@ -228,6 +228,17 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{define "updates"}}
 {{if not .NoSelfUpdate}}{{template "updatebox" .Update}}{{end}}
 {{template "fieldform" .}}
+<section class="card gap-top backup" aria-labelledby="backup-t">
+  <header class="card-head"><h2 id="backup-t">Sauvegarde des réglages</h2></header>
+  <p class="small">Pour installer un second serveur à l'identique, ou garder une copie. Le fichier ne contient pas les secrets (jetons, destinations d'alerte) : ils sont seulement nommés, et ceux du serveur qui l'importe sont gardés.</p>
+  <p><a class="btn secondary" href="/parametres/sauvegarde" download>Télécharger les réglages</a></p>
+  <form class="onboard-form" hx-post="/parametres/sauvegarde" hx-encoding="multipart/form-data" hx-target="#settings-panel" hx-swap="outerHTML">
+    <label for="backup-file" class="small">Restaurer une sauvegarde</label>
+    <input id="backup-file" name="backup" type="file" accept="application/json,.json" required>
+    <button class="btn" type="submit">Restaurer</button>
+  </form>
+  <p class="muted small">Avec les secrets, chiffrés par une clé affichée une seule fois : <code>sudo argonis settings export --secrets --output reglages.json</code>, puis sur l'autre serveur <code>sudo argonis settings import reglages.json</code>.</p>
+</section>
 <h2>Journal des changements</h2>
 {{if .Changelog}}
 {{range .Changelog}}<details class="release"{{if eq .Tag $.Update.Latest}} open{{end}}>

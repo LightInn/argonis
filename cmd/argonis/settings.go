@@ -14,12 +14,26 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-// runSettings répare les réglages enregistrés en base (meta.settings). Illisibles, ils ferment
-// le mot de passe dès qu'une passkey existe, et le dashboard ne peut plus les corriger.
-func runSettings(ctx context.Context, args []string) (err error) {
-	if len(args) != 1 || args[0] != "repair" {
-		return errors.New("usage : argonis settings repair")
+// runSettings : `argonis settings repair|export|import`. repair répare les réglages
+// enregistrés en base (meta.settings) : illisibles, ils ferment le mot de passe dès qu'une
+// passkey existe, et le dashboard ne peut plus les corriger. export et import sont la
+// sauvegarde des réglages, pour installer un second serveur à l'identique.
+func runSettings(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "export":
+			return settingsExport(ctx, args[1:], os.Stdout, os.Stderr)
+		case "import":
+			return settingsImport(ctx, args[1:], os.Stdin, os.Stdout)
+		}
 	}
+	if len(args) != 1 || args[0] != "repair" {
+		return errors.New("usage : argonis settings repair | export | import (voir argonis help)")
+	}
+	return runRepair(ctx)
+}
+
+func runRepair(ctx context.Context) (err error) {
 	cfg, st, err := openStore(ctx)
 	if err != nil {
 		return err

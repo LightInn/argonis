@@ -235,7 +235,7 @@ func (s *Server) accessRoutes() []route {
 
 // routes : les pages, fragments et actions du dashboard.
 func (s *Server) routes() []route {
-	return append(s.accessRoutes(), []route{
+	return append(append(s.accessRoutes(), s.settingsRoutes()...), []route{
 		{"GET /{$}", s.scoped(s.overview)},
 		{"GET /projets", s.scoped(s.projets)},
 		{"POST /projets/ranger", s.place},
@@ -248,13 +248,6 @@ func (s *Server) routes() []route {
 		{"GET /scene", s.scene},
 		{"GET /palette", s.palette},
 		{"GET /alertes", s.alertes},
-		{"GET /parametres", s.settingsPage},
-		{"GET /parametres/panel", s.settingsPanelGet},
-		{"POST /parametres", s.saveSettings},
-		{"POST /parametres/destinations/{action}", s.webhookAction},
-		{"POST /parametres/liste/{action}", s.listAction},
-		{"POST /parametres/connecteur/test", s.connectorTest},
-		{"POST /bienvenue/{action}", s.onboardingAction},
 		{"GET /findings", s.scoped(s.findings)},
 		{"GET /status", s.status},
 		{"POST /scan", s.requestScan},
@@ -288,6 +281,21 @@ func (s *Server) routes() []route {
 		{"GET /triage/form", s.triageForm},
 		{"GET /vulns/{id}", s.vuln},
 	}...)
+}
+
+// settingsRoutes : l'onglet Paramètres et la première installation.
+func (s *Server) settingsRoutes() []route {
+	return []route{
+		{"GET /parametres", s.settingsPage},
+		{"GET /parametres/panel", s.settingsPanelGet},
+		{"POST /parametres", s.saveSettings},
+		{"POST /parametres/destinations/{action}", s.webhookAction},
+		{"POST /parametres/liste/{action}", s.listAction},
+		{"POST /parametres/connecteur/test", s.connectorTest},
+		{"POST /bienvenue/{action}", s.onboardingAction},
+		{"GET /parametres/sauvegarde", s.exportSettings},
+		{"POST /parametres/sauvegarde", s.importSettings},
+	}
 }
 
 // selfUpdate dépose la demande de mise à jour, sauf quand le déploiement s'en charge.

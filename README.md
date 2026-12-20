@@ -420,6 +420,15 @@ Il peut partir vers une destination dédiée, et le bouton **Envoyer le rapport 
 
 L'onglet **Paramètres** regroupe : **Alertes** (destinations, seuil, adresse des liens, message d'essai, rapport de la semaine), **Connecteurs** (Coolify, OSV, KEV, EPSS et leur état), **Analyses** (fréquences), **Cluster** (machines, appareils, ajout d'une machine), **Dossiers** (règles de dossiers et d'étiquettes, chacune avec les cibles qu'elle désigne), **Accès** (passkeys, déconnexion), **Mises à jour** (installation automatique, journal des changements) et **Interface** (mode sobre). Les variables d'environnement donnent les valeurs par défaut ; un réglage enregistré dans la base les remplace et chaque champ dit d'où vient sa valeur. Le collecteur relit les réglages toutes les 10 secondes : aucun redémarrage. Les secrets (adresses d'alerte, jeton Coolify) ne sont jamais réaffichés, ni dans le dashboard ni dans l'API ; un champ secret laissé vide reste inchangé, et « valeur du serveur » revient à l'environnement. Le mot de passe du dashboard et son secours, l'écoute réseau, le socket Docker et les certificats restent réservés à l'environnement. Avec `ARGONIS_AUTO_UPDATE=true` (ou le réglage correspondant), le collecteur installe de lui-même la dernière release officielle, une seule tentative par version. Le **mode sobre** (`ARGONIS_SOBER`, réglage « Interface → Mode sobre », ou pour un seul navigateur ⌘K « Mode sobre ») retire le paysage, les animations, l'effet de verre et les graphiques décoratifs : chaque graphique utile est remplacé par sa phrase, les chiffres et tableaux restent, la navigation devient une barre plate en haut de page.
 
+**Sauvegarde des réglages**, pour installer un second serveur à l'identique : **Paramètres → Version d'Argonis → Télécharger les réglages**, puis « Restaurer » sur l'autre serveur. Le fichier ne contient pas les secrets (jetons, destinations d'alerte) : ils y sont seulement nommés, et ceux du serveur qui restaure sont gardés. Pour les emporter aussi, chiffrés par [age](https://age-encryption.org) :
+
+```sh
+sudo argonis settings export --secrets --output reglages.json   # affiche une seule fois la clé AGE-SECRET-KEY-…
+sudo argonis settings import reglages.json                      # sur le second serveur : la clé est demandée, sans écho
+```
+
+`--recipient age1…` chiffre pour vos propres clés age plutôt qu'une clé créée pour l'occasion, `--key-file` ou `ARGONIS_SETTINGS_KEY` donnent la clé sans terminal, et `import --dry-run` dit ce qui changerait. La restauration remplace les réglages enregistrés : un réglage absent de la sauvegarde revient à la valeur de l'environnement. L'adresse du dashboard (`alerts.dashboard_url`) est restaurée telle quelle : corrigez-la si le second serveur en a une autre.
+
 
 ## Dossiers et étiquettes
 

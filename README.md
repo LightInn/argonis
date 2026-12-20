@@ -55,6 +55,7 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 ## Documentation
 
 - [API de l'application desktop](docs/api.md) : appairage, lecture, réglages
+- [CI et export](docs/ci.md) : `argonis check` dans une CI (texte, JSON, SARIF pour GitHub code scanning), export CSV / JSON des failles
 - [Application desktop](desktop/README.md) et [sa publication](desktop/docs/RELEASING.md)
 - [Bible de design Atlas](docs/design/atlas.md) : couleurs, écrans et pré, pour le dashboard comme pour le desktop
 - [Notes de conception](docs/conception/) : specs et plans des grandes fonctionnalités
@@ -280,6 +281,11 @@ argonis passkey list            # passkeys du dashboard
 argonis passkey revoke <id>     # révoque une passkey et ferme ses sessions
 argonis notify test             # message de test vers chaque destination d'alerte
 argonis mcp                     # serveur MCP en lecture seule (stdin/stdout)
+argonis export --format csv     # les failles pertinentes en CSV (ou json ; --all : tout)
+
+# CI, sans serveur (voir docs/ci.md)
+argonis check .                 # analyse le projet ; code 3 si une faille pertinente dépasse le seuil
+argonis check --image app.tar --min haute --format sarif --output argonis.sarif
 
 # Secondaire
 argonis secondary join --token argonis1.… [--join https://vps1:8485] [--name vps2]

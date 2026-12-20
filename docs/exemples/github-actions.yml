@@ -1,0 +1,49 @@
+# Argonis dans GitHub Actions : analyse des dépendances du dépôt à chaque push et chaque PR,
+# résultats dans l'onglet Security (code scanning), échec au-dessus du seuil.
+# À copier dans .github/workflows/argonis.yml. Voir docs/ci.md.
+name: Argonis
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1" # chaque lundi : une faille publiée depuis le dernier push
+
+permissions:
+  contents: read
+  security-events: write # envoi du SARIF
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Argonis
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo LightInn/argonis --pattern 'argonis_*_linux_amd64.tar.gz' --pattern SHA256SUMS --dir /tmp/argonis
+          cd /tmp/argonis && grep '_linux_amd64.tar.gz$' SHA256SUMS | sha256sum -c - && tar -xzf argonis_*_linux_amd64.tar.gz
+          install -m 0755 /tmp/argonis/argonis_*_linux_amd64/argonis "$RUNNER_TEMP/argonis"
+
+      # Pour analyser l'image construite plutôt que le dépôt :
+      # - run: docker build -t app . && docker save app -o app.tar
+      # et remplacer « . » par « --image app.tar » ci-dessous.
+      - name: Analyser
+        id: argonis
+        run: |
+          "$RUNNER_TEMP/argonis" check . --min moyenne --format sarif --output argonis.sarif
+        continue-on-error: true # publier le SARIF avant d'échouer
+
+      - name: Publier dans code scanning
+        if: always() && hashFiles('argonis.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: argonis.sarif
+          category: argonis
+
+      - name: Échouer au-dessus du seuil
+        if: steps.argonis.outcome == 'failure'
+        run: exit 1

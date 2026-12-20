@@ -142,6 +142,7 @@ func (s *Server) routes() []route {
 		{"GET /{$}", s.overview},
 		{"GET /projets", s.projets},
 		{"GET /failles", s.failles},
+		{"GET /failles/export", s.exportFindings},
 		{"GET /veille", s.veille},
 		{"GET /historique", s.historique},
 		{"GET /correctifs", s.correctifs},

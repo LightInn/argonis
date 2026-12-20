@@ -13,6 +13,7 @@
 {{template "filters" .}}
 {{template "findings" .}}
 {{if not (isNoiseView .Filter.Relevance)}}{{$o := .Overview}}{{if or $o.Noise $o.Dismissed}}<p class="muted small list-foot">{{if $o.Noise}}<a href="/failles?relevance=noise#findings">{{$o.Noise}} {{plural $o.Noise "masquée" "masquées"}} comme bruit</a>{{end}}{{if and $o.Noise $o.Dismissed}} · {{end}}{{if $o.Dismissed}}<a href="/failles?dismissed=1#findings">{{$o.Dismissed}} {{plural $o.Dismissed "écartée" "écartées"}} par vous</a>{{end}}</p>{{end}}{{end}}
+<p class="section-sub">Exporter les failles pertinentes : <a href="/failles/export?format=csv">CSV</a> · <a href="/failles/export?format=json">JSON</a> · <a href="/failles/export?format=csv&amp;all=1">tout, bruit et écartées compris</a></p>
 </section>
 
 {{if .Resolved}}<section id="resolved">

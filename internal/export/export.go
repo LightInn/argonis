@@ -1,0 +1,235 @@
+// Package export écrit les constats dans des formats à emporter : CSV pour un tableur,
+// JSON pour un script. La commande `argonis export`, le lien de la page Failles et la
+// sortie JSON d'`argonis check` en partagent les colonnes.
+package export
+
+import (
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/relevance"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// Formats acceptés.
+const (
+	FormatCSV  = "csv"
+	FormatJSON = "json"
+)
+
+// Row est un constat à plat, tel qu'il sort.
+type Row struct {
+	VulnID     string             `json:"vuln_id"`
+	CVEs       []string           `json:"cves"`
+	Summary    string             `json:"summary"`
+	Severity   string             `json:"severity"`
+	Score      float64            `json:"score"`
+	Priority   int                `json:"priority"`
+	Level      string             `json:"priority_level"`
+	KEV        bool               `json:"kev"`
+	EPSS       float64            `json:"epss"`
+	Impact     string             `json:"impact"`
+	Relevance  string             `json:"relevance"`
+	Reasons    []relevance.Reason `json:"relevance_reasons"`
+	Stage      string             `json:"stage"`
+	Status     string             `json:"status"`
+	TargetID   string             `json:"target_id"`
+	Target     string             `json:"target"`
+	Node       string             `json:"node"`
+	Project    string             `json:"project"`
+	Ecosystem  string             `json:"ecosystem"`
+	Package    string             `json:"package"`
+	Version    string             `json:"version"`
+	Fixed      string             `json:"fixed"`
+	Locations  []string           `json:"locations"`
+	FirstSeen  time.Time          `json:"first_seen"`
+	OSVURL     string             `json:"url"`
+	Dismissed  bool               `json:"dismissed"`
+	Dependency string             `json:"dependency"`
+	DirectDeps []string           `json:"via"`
+}
+
+// FromFinding met un constat à plat. Il ne modifie pas le constat (ses parties sont partagées).
+func FromFinding(f *store.Finding) Row {
+	return Row{
+		VulnID:     f.VulnID,
+		CVEs:       nonNil(f.CVEs),
+		Summary:    f.Summary,
+		Severity:   f.Severity,
+		Score:      f.Score,
+		Priority:   f.Priority,
+		Level:      f.Level(),
+		KEV:        f.KEV,
+		EPSS:       f.EPSS,
+		Impact:     f.Impact,
+		Relevance:  f.Relevance,
+		Reasons:    nonNil(f.Reasons),
+		Stage:      f.Stage(),
+		Status:     f.Status,
+		TargetID:   f.TargetID,
+		Target:     f.TargetName,
+		Node:       f.Node,
+		Project:    f.Project,
+		Ecosystem:  f.Ecosystem,
+		Package:    f.Package,
+		Version:    f.Version,
+		Fixed:      f.Fixed,
+		Locations:  nonNil(f.Locations),
+		FirstSeen:  f.FirstSeen,
+		OSVURL:     "https://osv.dev/vulnerability/" + f.VulnID,
+		Dismissed:  f.Dismissed(),
+		Dependency: f.Dep,
+		DirectDeps: nonNil(f.Via),
+	}
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+// header : les colonnes du CSV, dans l'ordre.
+var header = []string{
+	"priorite", "niveau", "pertinence", "raisons", "faille", "cve", "severite", "cvss", "exploitee_kev", "epss",
+	"impact", "etape", "statut", "cible", "machine", "projet", "ecosysteme", "paquet", "version", "corrigee_en",
+	"emplacements", "vue_le", "resume", "lien",
+}
+
+func (r Row) record() []string {
+	reasons := make([]string, len(r.Reasons))
+	for i, x := range r.Reasons {
+		reasons[i] = x.Text
+	}
+	seen := ""
+	if !r.FirstSeen.IsZero() {
+		seen = r.FirstSeen.UTC().Format(time.RFC3339)
+	}
+	rec := []string{
+		strconv.Itoa(r.Priority), r.Level, r.Relevance, strings.Join(reasons, " | "), r.VulnID, strings.Join(r.CVEs, " "),
+		r.Severity, strconv.FormatFloat(r.Score, 'f', 1, 64), strconv.FormatBool(r.KEV), strconv.FormatFloat(r.EPSS, 'f', 5, 64),
+		r.Impact, r.Stage, r.Status, r.Target, r.Node, r.Project, r.Ecosystem, r.Package, r.Version, r.Fixed,
+		strings.Join(r.Locations, " "), seen, r.Summary, r.OSVURL,
+	}
+	for i := range rec {
+		rec[i] = Cell(rec[i])
+	}
+	return rec
+}
+
+// Cell neutralise une cellule qu'un tableur prendrait pour une formule (=, +, -, @, tabulation,
+// retour chariot en tête) : une apostrophe devant la fait lire comme du texte. Un nom de paquet,
+// un résumé d'avis ou un nom de conteneur viennent de l'extérieur et ne doivent rien exécuter
+// à l'ouverture du fichier.
+func Cell(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r', '\n':
+		return "'" + s
+	}
+	return s
+}
+
+// Writer écrit des constats un à un, sans les garder tous en mémoire.
+type Writer struct {
+	format string
+	w      io.Writer
+	csv    *csv.Writer
+	n      int
+}
+
+// NewWriter prépare l'écriture dans le format demandé.
+func NewWriter(w io.Writer, format string) (*Writer, error) {
+	switch format {
+	case FormatCSV:
+		cw := csv.NewWriter(w)
+		if err := cw.Write(header); err != nil {
+			return nil, err
+		}
+		return &Writer{format: format, w: w, csv: cw}, nil
+	case FormatJSON:
+		if _, err := io.WriteString(w, "["); err != nil {
+			return nil, err
+		}
+		return &Writer{format: format, w: w}, nil
+	}
+	return nil, fmt.Errorf("format %q inconnu : csv ou json", format)
+}
+
+// Write ajoute un constat.
+func (x *Writer) Write(r Row) error {
+	if x.csv != nil {
+		x.n++
+		return x.csv.Write(r.record())
+	}
+	sep := ",\n"
+	if x.n == 0 {
+		sep = "\n"
+	}
+	x.n++
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(x.w, sep); err != nil {
+		return err
+	}
+	_, err = x.w.Write(b)
+	return err
+}
+
+// Close termine le fichier.
+func (x *Writer) Close() error {
+	if x.csv != nil {
+		x.csv.Flush()
+		return x.csv.Error()
+	}
+	end := "\n]\n"
+	if x.n == 0 {
+		end = "]\n"
+	}
+	_, err := io.WriteString(x.w, end)
+	return err
+}
+
+// ContentType donne le type MIME d'un format.
+func ContentType(format string) string {
+	if format == FormatCSV {
+		return "text/csv; charset=utf-8"
+	}
+	return "application/json"
+}
+
+// NoLimit : une limite que l'export n'atteint pas (sans limite, Findings s'arrête à 500).
+const NoLimit = 1 << 30
+
+// Filter : les constats à exporter. Par défaut les pertinents non écartés, comme la page
+// Failles ; all : tous, bruit et constats écartés compris.
+func Filter(all bool) store.FindingFilter {
+	if all {
+		return store.FindingFilter{All: true, Limit: NoLimit}
+	}
+	return store.FindingFilter{Relevance: relevance.Relevant, Limit: NoLimit}
+}
+
+// Findings écrit des constats dans le format demandé.
+func Findings(w io.Writer, format string, found []*store.Finding) error {
+	x, err := NewWriter(w, format)
+	if err != nil {
+		return err
+	}
+	for _, f := range found {
+		if err := x.Write(FromFinding(f)); err != nil {
+			return err
+		}
+	}
+	return x.Close()
+}

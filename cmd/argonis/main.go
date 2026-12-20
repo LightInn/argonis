@@ -49,6 +49,11 @@ Principal :
   argonis passkey revoke <id>      révoque une passkey et ferme ses sessions
   argonis notify test              message de test vers chaque destination d'alerte
   argonis mcp                      serveur MCP en lecture seule sur stdin/stdout (assistants IA)
+  argonis export [--format csv|json] [--all]  les failles de la base (pertinentes, ou toutes)
+
+CI :
+  argonis check [dossier] [--image app.tar] [--min urgent|haute|moyenne] [--kev] [--format text|json|sarif]
+                                   analyse un projet ou une image sans serveur ; code 3 au-dessus du seuil
 
 Secondaire :
   argonis secondary join --token argonis1.… [--join https://principal:8485] [--name nom]
@@ -91,6 +96,9 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := cmd(ctx, os.Args[2:]); err != nil {
+		if code, ok := errors.AsType[exitCodeError](err); ok {
+			return int(code)
+		}
 		slog.Error("argonis", "erreur", err)
 		return 1
 	}
@@ -105,6 +113,8 @@ func commands() map[string]command {
 		"setup":     runSetup,
 		"install":   runSetup,
 		"mcp":       withEnv(noArgs(runMCP), envMain),
+		"export":    withEnv(runExport, envMain),
+		checkName:   runCheck,
 		"notify":    withEnv(runNotify, envMain, envCollector),
 		"collect":   noArgs(cmdCollect),
 		"serve":     noArgs(runServe),

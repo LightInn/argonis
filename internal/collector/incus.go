@@ -43,6 +43,9 @@ type IncusSource struct {
 	Now func() time.Time
 	// ScanTree inventorie un système de fichiers reconstitué (défaut : inventory.ScanHost).
 	ScanTree func(ctx context.Context, root string) ([]inventory.Package, error)
+	// Storage : dossier des pools de stockage d'Incus vu du collecteur (défaut
+	// incus.StoragePools) ; sert à lire le journal des conteneurs.
+	Storage string
 }
 
 // Fichiers qui décrivent les paquets d'un système, lus dans chaque instance.
@@ -265,7 +268,7 @@ func (s *IncusSource) IntrusionTargets(ctx context.Context, host string) ([]Intr
 		}
 		// Une instance arrêtée reste une cible : son passage est enregistré « impossible », jamais
 		// laissé sur un ancien « rien à signaler ».
-		var rd intrusion.Reader = IncusReader{API: files, In: in}
+		var rd intrusion.Reader = IncusReader{API: files, In: in, Storage: s.Storage}
 		if !in.Running() {
 			rd = stoppedReader{}
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -39,9 +40,9 @@ func Run(ctx context.Context, checks []Check, e *Env, budget time.Duration) Resu
 			res.Skipped = append(res.Skipped, c.ID)
 			res.Incomplete = true
 		case errors.Is(err, ErrUnavailable):
-			res.Unavailable[c.ID] = err.Error()
+			res.Unavailable[c.ID] = Reason(err)
 		case err != nil:
-			res.Unreadable[c.ID] = err.Error()
+			res.Unreadable[c.ID] = Reason(err)
 		default:
 			res.Ran = append(res.Ran, c.ID)
 			res.Removal[c.ID] = c.Removal
@@ -51,6 +52,20 @@ func Run(ctx context.Context, checks []Check, e *Env, budget time.Duration) Resu
 	res.Files, res.Bytes = e.Counters()
 	res.Elapsed = clock.Now().Sub(start)
 	return res
+}
+
+// sentinels : textes des erreurs de catégorie, qui n'apprennent rien à qui lit le motif.
+var sentinels = []error{ErrUnreadable, ErrUnavailable, ErrUnsupported}
+
+// Reason rend le motif d'un contrôle en une ligne lisible : sans les catégories répétées
+// (« : contrôle impossible »), sans retour à la ligne.
+func Reason(err error) string {
+	s := err.Error()
+	for _, e := range sentinels {
+		s = strings.ReplaceAll(s, " : "+e.Error(), "")
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	return trunc(s, 240)
 }
 
 func runOne(ctx context.Context, c Check, e *Env) (obs []Observation, err error) {

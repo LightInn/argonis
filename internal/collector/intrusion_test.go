@@ -515,3 +515,77 @@ func TestIntrusionFirstPassClassifiesAndSSHUnavailable(t *testing.T) {
 		}
 	}
 }
+
+// Une instance Debian 12 sans auth.log : le journal d'un conteneur se lit depuis l'hôte ; pour
+// une machine virtuelle ou un stockage invisible d'ici, le contrôle des connexions SSH est
+// impossible, avec un motif d'une ligne qui dit pourquoi.
+func TestIncusJournalReasons(t *testing.T) {
+	files := intrusion.NewMemReader(map[string]string{"/var/log/journal/0123/system.journal": "j"})
+	api := memIncusFiles{files}
+	for _, c := range []struct {
+		in   incus.Instance
+		want string
+	}{
+		{incus.Instance{Name: "vm", Type: "virtual-machine", Pool: "ssd"}, "machine virtuelle : son journal ne se lit que de l'intérieur"},
+		{incus.Instance{Name: "ct", Type: "container", Pool: "lvm"}, "journal du conteneur hors d'atteinte depuis l'hôte"},
+	} {
+		rd := IncusReader{API: api, In: c.in, Storage: t.TempDir()}
+		res := intrusion.Run(context.Background(), []intrusion.Check{intrusion.CheckSSHLogins}, intrusion.NewEnv(rd, nil, nil), 0)
+		why := res.Unreadable["connexions-ssh"]
+		if !strings.Contains(why, c.want) || strings.Contains(why, "\n") || strings.Contains(why, "contrôle impossible") || len(res.Unavailable) != 0 {
+			t.Errorf("%s : motif %q (%+v)", c.in.Name, why, res)
+		}
+	}
+}
+
+// Le conteneur est lu par son système de fichiers sur l'hôte, sans lien suivi : un lien vers
+// le journal de l'hôte est refusé et le contrôle reste impossible.
+func TestIncusJournalRefusesLinkToHost(t *testing.T) {
+	storage := t.TempDir()
+	rootfs := filepath.Join(storage, "default/containers/ct/rootfs")
+	if err := os.MkdirAll(filepath.Join(rootfs, "var/log"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/var/log/journal", filepath.Join(rootfs, "var/log/journal")); err != nil {
+		t.Fatal(err)
+	}
+	rd := IncusReader{
+		API: memIncusFiles{intrusion.NewMemReader(map[string]string{"/var/log/journal/x/system.journal": "j"})},
+		In:  incus.Instance{Name: "ct", Type: "container", Pool: "default"}, Storage: storage,
+	}
+	_, err := rd.Journal(context.Background(), []string{"ssh.service"}, 10, 1<<20)
+	if !errors.Is(err, intrusion.ErrUnsupported) || !strings.Contains(err.Error(), "lien") {
+		t.Fatalf("lien vers l'hôte : %v", err)
+	}
+}
+
+// memIncusFiles sert les fichiers d'une instance depuis un MemReader.
+type memIncusFiles struct{ m *intrusion.MemReader }
+
+func (f memIncusFiles) StatFile(ctx context.Context, _ incus.Instance, p string) (incus.FileStat, error) {
+	st, err := f.m.Stat(ctx, p)
+	if err != nil {
+		return incus.FileStat{}, incus.ErrNotFound
+	}
+	typ := "file"
+	if st.IsDir {
+		typ = "directory"
+	}
+	return incus.FileStat{Size: st.Size, Type: typ}, nil
+}
+
+func (f memIncusFiles) ListDir(ctx context.Context, _ incus.Instance, p string) ([]string, error) {
+	l, err := f.m.List(ctx, p)
+	if err != nil {
+		return nil, incus.ErrNotFound
+	}
+	return l, nil
+}
+
+func (f memIncusFiles) ReadFileMax(ctx context.Context, _ incus.Instance, p string, limit int64) ([]byte, error) {
+	b, err := f.m.Read(ctx, p, limit)
+	if err != nil {
+		return nil, incus.ErrNotFound
+	}
+	return b, nil
+}

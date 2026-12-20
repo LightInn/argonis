@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,8 +48,9 @@ type intrusionMachine struct {
 	Impossibles  []intrusionReason
 	Unavailables []intrusionReason // contrôles indisponibles ici : n'empêchent pas de dire la machine saine
 	Clean        bool
-	Stale        bool // dernier passage plus vieux que 36 h
-	Unverified   bool // jamais contrôlée, passage raté, incomplet, impossible ou trop ancien
+	Stale        bool   // dernier passage plus vieux que 36 h
+	Unverified   bool   // jamais contrôlée, passage raté, incomplet, impossible ou trop ancien
+	Why          string // si non vérifiée : pourquoi, en une ligne
 }
 
 type intrusionData struct {
@@ -131,7 +133,7 @@ func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, si
 	}
 	r := n.LastRun
 	if r == nil {
-		m.Unverified = true
+		m.Unverified, m.Why = true, "jamais contrôlée"
 		return m, nil
 	}
 	m.lastRun(r)
@@ -147,6 +149,27 @@ func (m *intrusionMachine) lastRun(r *store.IntrusionRun) {
 	m.Impossibles, m.Unavailables = reasons(r.Unreadable), reasons(r.Unavailable)
 	m.Stale = time.Since(r.FinishedAt) > 36*time.Hour
 	m.Unverified = m.Stale || !r.OK || r.Incomplete || len(r.Unreadable) > 0
+	m.Why = unverifiedWhy(m, r)
+}
+
+// unverifiedWhy dit en une ligne ce qui empêche de dire la machine vérifiée (vide sinon).
+func unverifiedWhy(m *intrusionMachine, r *store.IntrusionRun) string {
+	switch {
+	case !r.OK:
+		return cmp.Or(r.Message, "le dernier passage a échoué")
+	case m.Stale:
+		return "dernier contrôle " + ago(r.FinishedAt) + " : trop ancien"
+	case len(m.Impossibles) > 0:
+		i := m.Impossibles[0]
+		why := "contrôle des " + i.Label + " impossible : " + i.Reason
+		if n := len(m.Impossibles) - 1; n > 0 {
+			why += fmt.Sprintf(" (et %d autre%s)", n, map[bool]string{true: "s"}[n > 1])
+		}
+		return why
+	case r.Incomplete:
+		return "passage incomplet (budget de temps épuisé) : repris au suivant"
+	}
+	return ""
 }
 
 func reasons(by map[string]string) []intrusionReason {

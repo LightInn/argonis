@@ -249,3 +249,28 @@ func TestIntrusionsOldRunIsNotClean(t *testing.T) {
 		t.Fatalf("un passage vieux de 4 jours ne doit pas passer pour propre : %s", body)
 	}
 }
+
+// Une machine non vérifiée dit pourquoi, en une ligne, à côté de son état.
+func TestIntrusionsUnverifiedSaysWhy(t *testing.T) {
+	st, h := intrusionServer(t)
+	now := time.Now()
+	for node, r := range map[string]store.IntrusionRun{
+		"vm.ssh":  {OK: true, Unreadable: map[string]string{"connexions-ssh": "machine virtuelle : son journal ne se lit que de l'intérieur"}},
+		"vm.down": {OK: false, Message: "machine arrêtée"},
+		"vm.slow": {OK: true, Incomplete: true},
+	} {
+		r.Node, r.StartedAt, r.FinishedAt = node, now, now
+		if err := st.SaveIntrusionRun(context.Background(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	for _, want := range []string{
+		"contrôle des connexions SSH impossible : machine virtuelle : son journal ne se lit que de l&#39;intérieur",
+		"machine arrêtée", "passage incomplet", "<em>3</em> machines non vérifiées",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page sans %q", want)
+		}
+	}
+}

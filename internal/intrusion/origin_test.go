@@ -161,9 +161,9 @@ func TestOriginAccountsAndGroups(t *testing.T) {
 	files := map[string]string{
 		"/etc/passwd": "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n" +
 			"sshd:x:105:65534::/run/sshd:/usr/sbin/nologin\npostgres:x:106:110::/var/lib/postgresql:/bin/bash\n" +
-			"svc:x:107:107::/nonexistent:/usr/sbin/nologin\nalice:x:1000:1000::/home/alice:/bin/bash\nnobody:x:65534:65534::/nonexistent:/usr/sbin/nologin\n",
+			"svc:x:107:107::/nonexistent:/usr/sbin/nologin\nalice:x:1000:1000::/home/alice:/bin/bash\nbob:x:1003:1003::/home/bob:/bin/bash\ncarol:x:1004:1004::/home/carol:/bin/bash\nnobody:x:65534:65534::/nonexistent:/usr/sbin/nologin\n",
 		"/etc/shadow": "root:$y$HASH:1::::::\ndaemon:*:1::::::\nsshd:!:1::::::\npostgres:*:1::::::\nsvc:$6$HASH:1::::::\nalice:$y$HASH:1::::::\nnobody:*:1::::::\n",
-		"/etc/group":  "root:x:0:\nadm:x:4:\nsudo:x:27:alice\naudio:x:29:alice\ndocker:x:998:\nalice:x:1000:\ndev:x:1001:alice\norphan:x:1002:\n",
+		"/etc/group":  "root:x:0:\nadm:x:4:\nsudo:x:27:alice\naudio:x:29:alice\ndocker:x:998:\nalice:x:1000:\ndev:x:1001:alice\norphan:x:1002:\nbob:x:1003:bob\ncarol:x:1004:mallory,carol\n",
 	}
 	obs := classified(t, CheckAccounts, files)
 	wantOrigin(t, obs, "user:daemon", true, "compte système (UID 1), sans shell")
@@ -181,6 +181,9 @@ func TestOriginAccountsAndGroups(t *testing.T) {
 	wantOrigin(t, obs, "group:alice", true, "groupe personnel du compte alice")
 	wantOrigin(t, obs, "group:dev", false, "membres : alice")
 	wantOrigin(t, obs, "group:orphan", false, "groupe personnel d'aucun compte")
+	wantOrigin(t, obs, "group:bob", true, "groupe personnel du compte bob") // le compte lui-même, en membre : sans effet
+	// contre-relecture : un autre membre du groupe personnel accède aux fichiers du compte
+	wantOrigin(t, obs, "group:carol", false, "groupe personnel de carol, partagé avec mallory")
 	for _, o := range obs {
 		if strings.Contains(o.Reason, "HASH") || strings.Contains(o.Detail, "HASH") {
 			t.Fatalf("un hachage de mot de passe a fui : %+v", o)

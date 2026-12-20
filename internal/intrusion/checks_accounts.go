@@ -194,8 +194,20 @@ var adminGroups = map[string]bool{
 	"kmem": true, "staff": true, "docker": true, "lxd": true, "incus-admin": true, "libvirt": true, "systemd-journal": true,
 }
 
+// others : les membres autres que le compte name.
+func others(members []string, name string) []string {
+	var out []string
+	for _, m := range members {
+		if m != name {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // groupOrigin : un groupe sans membre est attendu s'il est système (GID < 1000) ou le groupe
-// personnel d'un compte (même nom, groupe principal de ce compte), lequel est relu de son côté.
+// personnel d'un compte (même nom, groupe principal de ce compte), lequel est relu de son côté,
+// tant que personne d'autre n'y est.
 // Un groupe avec membres reste à regarder : aucune liste ne dit quels groupes donnent des droits
 // (un groupe nommé dans /etc/sudoers.d, celui d'un outil…).
 func groupOrigin(name, gidField string, members []string, primary map[string]int) (bool, string) {
@@ -212,6 +224,8 @@ func groupOrigin(name, gidField string, members []string, primary map[string]int
 		return false, "donne des droits d'administration à " + strings.Join(members, ", ")
 	case len(members) > 0 && !personal:
 		return false, "membres : " + strings.Join(members, ", ") + " : vérifiez ce que ce groupe permet"
+	case personal && len(others(members, name)) > 0:
+		return false, "groupe personnel de " + name + ", partagé avec " + strings.Join(others(members, name), ", ") + " : ils accèdent à ses fichiers"
 	case personal:
 		return true, "groupe personnel du compte " + name
 	case gid < 1000 || gid == 65534:

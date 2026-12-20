@@ -61,6 +61,27 @@ type Instance struct {
 	Status       string // Running, Stopped…
 	Architecture string
 	Addresses    []string // IPv4 globales
+	Pool         string   // pool de stockage du disque racine
+}
+
+// defaultProject est le projet Incus par défaut.
+const defaultProject = "default"
+
+// StoragePools est le dossier des pools de stockage d'Incus sur l'hôte.
+const StoragePools = "/var/lib/incus/storage-pools"
+
+// Rootfs rend le chemin, sur l'hôte, du système de fichiers d'un conteneur (pools dir, btrfs,
+// zfs : monté là tant qu'il tourne), sous storage (StoragePools, éventuellement préfixé). Une
+// machine virtuelle n'en a pas : son disque ne se lit que par l'agent.
+func (i Instance) Rootfs(storage string) (string, bool) {
+	if i.Type != "container" || i.Pool == "" || strings.Contains(i.Pool, "/") || strings.Contains(i.Name, "/") || strings.Contains(i.Project, "/") {
+		return "", false
+	}
+	dir := i.Name
+	if i.Project != "" && i.Project != defaultProject {
+		dir = i.Project + "_" + i.Name
+	}
+	return storage + "/" + i.Pool + "/containers/" + dir + "/rootfs", true
 }
 
 // Running indique une instance démarrée.
@@ -87,6 +108,11 @@ func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 			in.Project = c.Project
 		}
 		in.Addresses = pickAddresses(m.globalIPv4())
+		for _, d := range m.Devices {
+			if d["type"] == "disk" && d["path"] == "/" {
+				in.Pool = d["pool"]
+			}
+		}
 		out = append(out, in)
 	}
 	return out, nil
@@ -94,11 +120,12 @@ func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 
 // instanceJSON est une instance telle que l'API Incus la décrit (recursion=2).
 type instanceJSON struct {
-	Name         string `json:"name"`
-	Project      string `json:"project"`
-	Type         string `json:"type"`
-	Status       string `json:"status"`
-	Architecture string `json:"architecture"`
+	Name         string                       `json:"name"`
+	Project      string                       `json:"project"`
+	Type         string                       `json:"type"`
+	Status       string                       `json:"status"`
+	Architecture string                       `json:"architecture"`
+	Devices      map[string]map[string]string `json:"expanded_devices"`
 	State        struct {
 		Network map[string]struct {
 			Addresses []struct {
@@ -131,7 +158,7 @@ func (c *Client) ReadFile(ctx context.Context, in Instance, path string) ([]byte
 	var raw []byte
 	project := in.Project
 	if project == "" {
-		project = "default"
+		project = defaultProject
 	}
 	err := c.get(ctx, "/1.0/instances/"+url.PathEscape(in.Name)+"/files", url.Values{"path": {path}, "project": {project}}, nil, &raw)
 	return raw, err
@@ -150,7 +177,7 @@ var ErrTooLarge = errors.New("fichier trop gros")
 func (c *Client) filesRequest(ctx context.Context, method string, in Instance, path string) (*http.Response, error) {
 	project := in.Project
 	if project == "" {
-		project = "default"
+		project = defaultProject
 	}
 	q := url.Values{"path": {path}, "project": {project}}
 	req, err := http.NewRequestWithContext(ctx, method, "http://incus/1.0/instances/"+url.PathEscape(in.Name)+"/files?"+q.Encode(), http.NoBody)

@@ -1,8 +1,10 @@
 package collector
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/intrusion"
@@ -19,6 +21,34 @@ type IncusFiles interface {
 type IncusReader struct {
 	API IncusFiles
 	In  incus.Instance
+	// Storage : dossier des pools de stockage d'Incus vu du collecteur (défaut
+	// incus.StoragePools), d'où se lit le journal d'un conteneur.
+	Storage string
+}
+
+// Journal lit le journal de systemd d'un conteneur depuis l'hôte : ses fichiers, sous le
+// système de fichiers du conteneur, sont ouverts sans suivre de lien puis lus par le
+// journalctl de l'hôte. Rien n'est exécuté dans l'instance. Une machine virtuelle, ou un
+// stockage qu'on ne voit pas d'ici (LVM, Ceph, collecteur en conteneur), donne ErrUnsupported
+// avec la raison.
+func (r IncusReader) Journal(ctx context.Context, units []string, entries int, limit int64) ([]byte, error) {
+	if r.In.Type != "container" {
+		return nil, fmt.Errorf("machine virtuelle : son journal ne se lit que de l'intérieur : %w", intrusion.ErrUnsupported)
+	}
+	root, ok := r.In.Rootfs(cmp.Or(r.Storage, incus.StoragePools))
+	if !ok {
+		return nil, fmt.Errorf("disque de l'instance inconnu : %w", intrusion.ErrUnsupported)
+	}
+	files, err := intrusion.OpenJournalFiles(root)
+	if err != nil {
+		return nil, fmt.Errorf("journal du conteneur hors d'atteinte depuis l'hôte (%w) : %w", err, intrusion.ErrUnsupported)
+	}
+	defer func() {
+		for _, f := range files {
+			_ = f.Close()
+		}
+	}()
+	return intrusion.JournalFiles(ctx, files, units, entries, limit)
 }
 
 func incusErr(err error) error {

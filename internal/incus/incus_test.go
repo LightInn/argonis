@@ -22,6 +22,7 @@ func TestClientOverUnixSocket(t *testing.T) {
 			t.Errorf("tous les projets attendus : %q", r.URL.RawQuery)
 		}
 		_, _ = w.Write([]byte(`{"metadata":[{"name":"vm1","project":"lab","type":"virtual-machine","status":"Running","architecture":"aarch64",
+			"expanded_devices":{"eth0":{"type":"nic"},"root":{"type":"disk","path":"/","pool":"ssd"}},
 			"state":{"network":{"lo":{"addresses":[{"family":"inet","address":"127.0.0.1","scope":"local"}]},
 			"enp5s0":{"addresses":[{"family":"inet6","address":"fe80::1","scope":"link"},{"family":"inet","address":"10.1.2.3","scope":"global"}]}}}}]}`))
 	})
@@ -42,7 +43,7 @@ func TestClientOverUnixSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	ins, err := c.Instances(context.Background())
-	if err != nil || len(ins) != 1 || !ins[0].Running() || ins[0].Project != "lab" || len(ins[0].Addresses) != 1 || ins[0].Addresses[0] != "10.1.2.3" {
+	if err != nil || len(ins) != 1 || !ins[0].Running() || ins[0].Project != "lab" || len(ins[0].Addresses) != 1 || ins[0].Addresses[0] != "10.1.2.3" || ins[0].Pool != "ssd" {
 		t.Fatalf("%+v %v", ins, err)
 	}
 	b, err := c.ReadFile(context.Background(), ins[0], "/etc/os-release")
@@ -89,5 +90,24 @@ func TestPickAddresses(t *testing.T) {
 	only := pickAddresses(map[string][]string{"cni0": {"10.42.0.1"}})
 	if len(only) != 1 || only[0] != "10.42.0.1" {
 		t.Fatalf("sans autre choix, on garde ce qu'on a : %v", only)
+	}
+}
+
+func TestRootfs(t *testing.T) {
+	for _, c := range []struct {
+		in   Instance
+		want string
+	}{
+		{Instance{Name: "web", Type: "container", Pool: "default"}, "/s/default/containers/web/rootfs"},
+		{Instance{Name: "web", Project: "default", Type: "container", Pool: "ssd"}, "/s/ssd/containers/web/rootfs"},
+		{Instance{Name: "web", Project: "lab", Type: "container", Pool: "ssd"}, "/s/ssd/containers/lab_web/rootfs"},
+		{Instance{Name: "vm", Type: "virtual-machine", Pool: "ssd"}, ""},
+		{Instance{Name: "web", Type: "container"}, ""},
+		{Instance{Name: "web", Type: "container", Pool: "../etc"}, ""},
+	} {
+		got, ok := c.in.Rootfs("/s")
+		if got != c.want || ok != (c.want != "") {
+			t.Errorf("%+v : %q %v, attendu %q", c.in, got, ok, c.want)
+		}
 	}
 }

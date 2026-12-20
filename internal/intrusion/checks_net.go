@@ -174,7 +174,7 @@ func sshLogLines(ctx context.Context, e *Env) ([]string, error) {
 	case serr != nil:
 		return nil, fmt.Errorf("journal de systemd : %w ; %w", serr, ErrUnreadable)
 	case dir != "":
-		return nil, fmt.Errorf("journal de systemd présent (%s) mais illisible d'ici : %w : %w", dir, err, ErrUnreadable)
+		return nil, fmt.Errorf("pas de journal d'authentification, et le journal de systemd (%s) n'est pas lisible d'ici : %w : %w", dir, err, ErrUnreadable)
 	}
 	return nil, fmt.Errorf("aucun journal sur cette machine (ni %s, ni journal de systemd) : %w", strings.Join(authLogs, ", "), ErrUnavailable)
 }

@@ -168,7 +168,10 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	} else if !os.IsExist(err) && !os.IsPermission(err) {
 		return nil, fmt.Errorf("store: %w", err)
 	}
-	dsn := "file:" + path + "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+	// Deux processus écrivent (collecteur, web qui reçoit les secondaires) : l'envoi d'une grosse
+	// machine peut tenir le verrou plus de dix secondes, et le collecteur perdait alors des fiches
+	// (« database is locked »). Une minute d'attente vaut mieux qu'une écriture perdue.
+	dsn := "file:" + path + "?_pragma=busy_timeout(60000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err

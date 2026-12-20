@@ -100,6 +100,16 @@ func TestInspectNotPublished(t *testing.T) {
 			t.Errorf("%d : %v", code, err)
 		}
 	}
+	// Un registre nommé qui refuse est un registre privé sans identifiants : à signaler.
+	private := &Checker{
+		HTTP: http.DefaultClient,
+		ListTags: func(context.Context, string) ([]string, error) {
+			return nil, &transport.Error{StatusCode: http.StatusUnauthorized}
+		},
+	}
+	if _, err := private.Inspect(context.Background(), Dep{Kind: KindImage, Name: "ghcr.io/me/app", Current: "1.0.0"}); err == nil || errors.Is(err, ErrNotPublished) {
+		t.Errorf("registre privé : %v", err)
+	}
 	c := &Checker{
 		HTTP: http.DefaultClient,
 		ListTags: func(context.Context, string) ([]string, error) {

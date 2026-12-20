@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
@@ -62,5 +63,39 @@ func TestContainersRecordSeriesAndLocalImages(t *testing.T) {
 	}
 	if r := got["postiz-andy|andy"]; r.Latest != store.NotPublished {
 		t.Errorf("postiz-andy : %+v", rows)
+	}
+}
+
+// Un refus d'un registre privé (hôte nommé) ou d'une image tirée de Docker Hub (avec condensat)
+// reste une vérification impossible, signalée : l'utilisateur doit pouvoir donner ses identifiants.
+func TestPrivateRegistryRefusalStaysReported(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	if err := st.SyncTargets(ctx, "vps1", []store.Target{
+		{ID: "vps1/container:a", Kind: "container", Name: "a", Image: "ghcr.io/me/app:1.0.0"},
+		{ID: "vps1/container:b", Kind: "container", Name: "b", Image: "me/private:2.0.0", ImageDigest: "sha256:b"},
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
+	b := &Bumper{Store: st, Checker: &bump.Checker{
+		HTTP:   http.DefaultClient,
+		Labels: func(context.Context, string) map[string]string { return nil },
+		ListTags: func(context.Context, string) ([]string, error) {
+			return nil, &transport.Error{StatusCode: http.StatusUnauthorized}
+		},
+		TagDigests: func(context.Context, string, string) ([]string, error) { return nil, nil },
+	}}
+	e, err := b.Containers(ctx)
+	if err != nil || !strings.Contains(e, "2 vérification(s) en échec") {
+		t.Errorf("les refus doivent être signalés : e=%q err=%v", e, err)
+	}
+	rows, err := st.LatestVersions(ctx, scopeContainers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Latest == store.NotPublished {
+			t.Errorf("image d'un registre prise pour une image locale : %+v", r)
+		}
 	}
 }

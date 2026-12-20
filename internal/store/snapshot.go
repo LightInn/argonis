@@ -520,7 +520,7 @@ func (in *snapInputs) assemble(now time.Time) []Finding {
 			total += len(in.pvs[k])
 		}
 	}
-	as := assembly{in: in, now: now, all: make([]Finding, 0, total), assessed: map[assessKey]relevance.Result{}, builtBy: builtHere(in.targets)}
+	as := assembly{in: in, now: now, all: make([]Finding, 0, total), assessed: map[assessKey]relevance.Result{}, builtBy: in.builtHere()}
 	for i := range in.targets {
 		as.target(&in.targets[i])
 	}
@@ -547,12 +547,13 @@ type assembly struct {
 
 // builtHere : les images sans registre que construit sur place une cible issue d'un dépôt git
 // (application Coolify), par machine et référence. Un service voisin qui utilise la même image
-// (« postiz-andy:andy ») n'a pas de dépôt à lui, mais son image vient de celui-là.
-func builtHere(targets []targetRow) map[string]string {
+// (« postiz-andy:andy ») n'a pas de dépôt à lui, mais son image vient de celui-là. Une cible que
+// l'utilisateur a réglée sur « utilisé tel quel » ne transmet rien.
+func (in *snapInputs) builtHere() map[string]string {
 	var out map[string]string
-	for i := range targets {
-		t := &targets[i]
-		if t.CoolifyGit == "" || !localImage(t.Kind, t.Image, t.ImageDigest) {
+	for i := range in.targets {
+		t := &in.targets[i]
+		if t.CoolifyGit == "" || !localImage(t.Kind, t.Image, t.ImageDigest) || in.settings[t.ID].origin == OriginUsed {
 			continue
 		}
 		if out == nil {

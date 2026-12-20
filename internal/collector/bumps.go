@@ -370,8 +370,10 @@ type verdict struct {
 // lookup interroge les sources, en parallèle et sans interroger deux fois le même composant.
 // unresolved : composants dont la dernière version n'a pas pu être déterminée sans risque
 // (pas une panne, donc pas dans failed).
-func (b *Bumper) lookup(ctx context.Context, deps []bump.Dep) (map[depKey]verdict, []string, map[depKey]bool) {
-	lk := lookups{res: map[depKey]verdict{}, failedKeys: map[depKey]bool{}}
+// pulled : images (sans tag) qui tournent avec un condensat de registre : le registre les a servies,
+// un refus de sa part n'en fait pas des images construites sur place.
+func (b *Bumper) lookup(ctx context.Context, deps []bump.Dep, pulled map[string]bool) (map[depKey]verdict, []string, map[depKey]bool) {
+	lk := lookups{res: map[depKey]verdict{}, failedKeys: map[depKey]bool{}, pulled: pulled}
 	var order []depKey
 	for _, d := range deps {
 		k := depKey{d.Kind, d.Name, d.Registry, d.Current}
@@ -413,6 +415,7 @@ type lookups struct {
 	res        map[depKey]verdict
 	failed     []string // erreurs à signaler (pas celles d'un composant introuvable)
 	failedKeys map[depKey]bool
+	pulled     map[string]bool
 }
 
 func (lk *lookups) record(k depKey, v verdict, err error) {
@@ -420,7 +423,8 @@ func (lk *lookups) record(k depKey, v verdict, err error) {
 	defer lk.mu.Unlock()
 	if err != nil {
 		lk.failedKeys[k] = true
-		v.missing = errors.Is(err, bump.ErrNotPublished) // image construite sur place ? pas une panne
+		// Image sans hôte ni condensat que Docker Hub ne connaît pas : construite sur place, pas une panne.
+		v.missing = errors.Is(err, bump.ErrNotPublished) && !lk.pulled[k.name]
 		if !errors.Is(err, bump.ErrUnresolved) && !v.missing {
 			lk.failed = append(lk.failed, err.Error())
 		}
@@ -430,7 +434,11 @@ func (lk *lookups) record(k depKey, v verdict, err error) {
 
 // check cherche les nouvelles versions d'une liste de composants.
 func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) string {
-	res, failed, failedKeys := b.lookup(ctx, deps)
+	var pulled map[string]bool
+	if scope == scopeContainers {
+		pulled = b.pulledImages(ctx)
+	}
+	res, failed, failedKeys := b.lookup(ctx, deps, pulled)
 	var rows []store.Bump
 	for _, d := range deps {
 		u := res[depKey{d.Kind, d.Name, d.Registry, d.Current}].u
@@ -460,6 +468,21 @@ func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) strin
 		return fmt.Sprintf("%s : %d vérification(s) en échec, dont : %s", scope, len(failed), failed[0])
 	}
 	return ""
+}
+
+// pulledImages : les images (sans tag) des conteneurs qui tournent avec un condensat de registre.
+func (b *Bumper) pulledImages(ctx context.Context) map[string]bool {
+	running, err := b.Store.RunningDigests(ctx)
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, r := range running {
+		if name, _, ok := splitImageRef(r.Image); ok {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 // verifiedGrace : une vérification en échec garde le dernier résultat connu pendant ce délai
@@ -607,7 +630,7 @@ func (b *Bumper) Charts(ctx context.Context) (string, error) {
 		return "", err
 	}
 	deps, keep := staleCharts(charts, old)
-	res, failed, failedKeys := b.lookup(ctx, deps)
+	res, failed, failedKeys := b.lookup(ctx, deps, nil)
 	if stopping(ctx) {
 		return "", nil // arrêt demandé : rien à enregistrer, ce n'est pas une panne
 	}

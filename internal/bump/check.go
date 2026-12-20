@@ -55,8 +55,8 @@ type Checker struct {
 // « inconnue ».
 var ErrUnresolved = errors.New("dernière version indéterminée")
 
-// ErrNotPublished : le registre ne connaît pas l'image (introuvable, ou refusée sans identifiants).
-// Pour une image sans hôte ni condensat de registre, c'est une image construite sur la machine.
+// ErrNotPublished : une image sans hôte que Docker Hub ne connaît pas (introuvable, ou refusée sans
+// identifiants). Sans condensat de registre non plus, c'est une image construite sur la machine.
 var ErrNotPublished = errors.New("image introuvable dans son registre")
 
 // NewChecker renvoie un Checker prêt à l'emploi.
@@ -205,12 +205,20 @@ func (c *Checker) imageTags(ctx context.Context, d Dep) ([]string, string, error
 	}
 	tags, err := listTags(ctx, d.Name)
 	if err != nil {
-		if notPublished(err) {
+		if notPublished(err) && hostless(d.Name) {
 			return nil, "", fmt.Errorf("%s : %w (%w)", d.Name, ErrNotPublished, err)
 		}
 		return nil, "", fmt.Errorf("%s : %w", d.Name, err)
 	}
 	return tags, c.imageSource(ctx, d.Name+":"+d.Current), nil
+}
+
+// hostless : le nom d'image ne désigne aucun registre (« postiz-andy », « bitnami/redis ») : il
+// serait cherché sur Docker Hub. Un registre nommé (ghcr.io…) qui refuse est un registre privé
+// sans identifiants, à signaler comme tel.
+func hostless(image string) bool {
+	host, _, ok := strings.Cut(image, "/")
+	return !ok || (!strings.ContainsAny(host, ".:") && host != "localhost")
 }
 
 // notPublished : le registre répond que l'image n'existe pas (404) ou qu'il ne la montre pas sans

@@ -87,7 +87,10 @@ type Action struct {
 	seriesUpToDate bool // la série en cours est vérifiablement à jour
 	// LocalBuild : image construite sur la machine, qu'aucun registre ne publie (pas d'hôte, pas de
 	// condensat de registre, introuvable) : le geste est de la reconstruire, sans version à monter.
-	LocalBuild    bool
+	LocalBuild bool
+	// Image : l'image visée par le geste, sans tag (vide pour les autres gestes). Les commandes la
+	// reprennent d'ici, jamais du titre.
+	Image         string
 	NoRepo        bool           // aucun dépôt connecté à Argonis (dit une fois par la page : ActionPlan.NoRepo)
 	DeclAmbiguous bool           // plusieurs déclarations possibles, aucune règle ne tranche
 	Declared      []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
@@ -691,7 +694,7 @@ func (a *Action) chartUpdate(f *Finding, bumps *bumpIndex) {
 func (a *Action) imageUpdate(f *Finding, bumps *bumpIndex) {
 	img, tag := imageName(f.Image)
 	a.Title = "Mettre à jour l'image " + img
-	a.From = tag
+	a.Image, a.From = img, tag
 	if b, ok := bumps.running[NormImage(img)]; ok {
 		a.To = b.Latest
 	} else {

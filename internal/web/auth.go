@@ -29,7 +29,9 @@ import (
 // Enregistrer une passkey demande une session ouverte par passkey, ou un code à usage unique
 // émis sur le serveur (argonis passkey add).
 
-// sessionCookie : le cookie de session, HttpOnly, Secure et SameSite=Strict.
+// sessionCookie : le cookie de session, HttpOnly, Secure et SameSite=Lax. Lax et non Strict :
+// un lien d'alerte (Slack, Discord, e-mail) est une navigation venue d'un autre site, qui doit
+// ouvrir la faille sans redemander la passkey. Les envois (POST) restent gardés par sameSite.
 const sessionCookie = "argonis_session"
 
 // Adresses de la connexion.
@@ -92,8 +94,19 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
+// limitKey : la clé d'une adresse pour la limite des tentatives. Une adresse IPv6 compte
+// pour son /64, que son titulaire peut parcourir à volonté.
+func limitKey(ip string) string {
+	p := net.ParseIP(ip)
+	if p == nil || p.To4() != nil {
+		return ip
+	}
+	return p.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
 // blocked renvoie le temps d'attente imposé à une adresse (0 : aucune).
 func (a *authState) blocked(ip string) time.Duration {
+	ip = limitKey(ip)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f := a.fails[ip]
@@ -113,6 +126,7 @@ func (a *authState) blocked(ip string) time.Duration {
 
 // fail compte une tentative ratée.
 func (a *authState) fail(ip string) {
+	ip = limitKey(ip)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
@@ -238,15 +252,50 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) *http.Requ
 	return nil
 }
 
-// toLogin renvoie une page demandée par le navigateur vers la connexion ; un fragment htmx
-// ou un appel de script reçoit 401, et htmx suit HX-Redirect.
+// toLogin renvoie une page demandée par le navigateur vers la connexion, qui y ramènera ;
+// un fragment htmx ou un appel de script reçoit 401, et htmx suit HX-Redirect vers la
+// connexion, qui ramènera à la page affichée.
 func toLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.Header.Get("HX-Request") != "true" && strings.Contains(r.Header.Get("Accept"), "text/html") {
-		http.Redirect(w, r, pathLogin, http.StatusSeeOther)
+		http.Redirect(w, r, loginURL(r.URL.RequestURI()), http.StatusSeeOther) //nolint:gosec // G710 : chemin local vérifié par localPath
 		return
 	}
-	w.Header().Set("HX-Redirect", pathLogin)
+	back := ""
+	if u, err := url.Parse(r.Header.Get("HX-Current-URL")); err == nil && hostOnly(u.Host) == hostOnly(r.Host) {
+		back = u.RequestURI()
+	}
+	w.Header().Set("HX-Redirect", loginURL(back))
 	http.Error(w, "connexion requise", http.StatusUnauthorized)
+}
+
+// paramNext : le paramètre de la page de connexion qui dit où revenir.
+const paramNext = "suite"
+
+// loginURL : la page de connexion, avec la page où revenir quand il y en a une.
+func loginURL(next string) string {
+	if next = localPath(next); next == "/" {
+		return pathLogin
+	}
+	return pathLogin + "?" + paramNext + "=" + url.QueryEscape(next)
+}
+
+// localPath garde une adresse de retour si c'est un chemin de ce dashboard, « / » sinon : elle
+// commence par « / » mais pas par « // » ni « /\ » (que les navigateurs lisent comme une
+// autre machine), sans caractère de contrôle, et ne ramène pas à la connexion.
+func localPath(p string) string {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") || len(p) > 2048 {
+		return "/"
+	}
+	for _, c := range p {
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return "/"
+		}
+	}
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Path == pathLogin || strings.HasPrefix(u.Path, pathLogin+"/") {
+		return "/"
+	}
+	return p
 }
 
 // cookieSession lit la session du cookie (ok faux : aucune session valable). Une session
@@ -300,14 +349,14 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method, pa
 	_ = exp // le cookie dure le maximum ; c'est la base qui décide de l'expiration
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(store.WebSessionMax.Seconds()),
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
 	slog.Info("connexion au dashboard", "méthode", method, "depuis", clientIP(r))
 	return nil
 }
 
 func clearSession(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 }
 
 // logout ferme la session et renvoie vers la page de connexion.
@@ -345,7 +394,7 @@ func (s *Server) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, localPath(r.URL.Query().Get(paramNext)), http.StatusSeeOther) //nolint:gosec // G710 : chemin local vérifié par localPath
 }
 
 // relyingParty est le domaine pour lequel les passkeys valent, et l'origine attendue.

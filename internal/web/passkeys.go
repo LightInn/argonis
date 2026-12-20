@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -28,18 +29,20 @@ import (
 const msgBadCode = "Code invalide, expiré ou déjà utilisé. Émettez-en un sur le serveur : sudo argonis passkey add"
 
 const (
-	ceremonyTTL      = 5 * time.Minute
-	maxCeremonies    = 256
-	kindRegister     = "register"
-	kindLogin        = "login"
-	maxPasskeyName   = 60
-	maxCeremonyBytes = 64 << 10
+	ceremonyTTL        = 5 * time.Minute
+	maxCeremonies      = 256
+	maxCeremoniesPerIP = 4
+	kindRegister       = "register"
+	kindLogin          = "login"
+	maxPasskeyName     = 60
+	maxCeremonyBytes   = 64 << 10
 )
 
 // ceremony est une cérémonie commencée, en attente de la réponse du navigateur.
 type ceremony struct {
 	kind    string
 	rpID    string
+	from    string // adresse du demandeur, regroupée comme pour la limite des tentatives
 	code    string // code d'enregistrement présenté, consommé à la fin ("" : session par passkey)
 	session webauthn.SessionData
 	expires time.Time
@@ -63,18 +66,34 @@ func (a *authState) put(c ceremony) (string, error) {
 			delete(a.ceremonies, k)
 		}
 	}
-	// Plein : la plus proche de sa fin cède la place (des demandes en rafale ne gardent rien).
-	if len(a.ceremonies) >= maxCeremonies {
-		var oldest string
-		for k, old := range a.ceremonies {
-			if oldest == "" || old.expires.Before(a.ceremonies[oldest].expires) {
-				oldest = k
-			}
-		}
-		delete(a.ceremonies, oldest)
+	// Une adresse garde au plus maxCeremoniesPerIP cérémonies : sa plus ancienne cède la
+	// place. Une rafale d'une même adresse (ou d'un même /64) n'évince donc que les siennes.
+	// Sinon, plein : la plus proche de sa fin cède la place.
+	if !a.oldest(func(o ceremony) bool { return o.from == c.from }, maxCeremoniesPerIP) {
+		a.oldest(func(ceremony) bool { return true }, maxCeremonies)
 	}
 	a.ceremonies[id] = c
 	return id, nil
+}
+
+// oldest retire la plus ancienne des cérémonies retenues par keep quand elles sont au moins
+// limit (sous a.mu), et dit s'il l'a fait.
+func (a *authState) oldest(keep func(ceremony) bool, limit int) bool {
+	n, first := 0, ""
+	for k, o := range a.ceremonies {
+		if !keep(o) {
+			continue
+		}
+		n++
+		if first == "" || o.expires.Before(a.ceremonies[first].expires) {
+			first = k
+		}
+	}
+	if n < limit {
+		return false
+	}
+	delete(a.ceremonies, first)
+	return true
 }
 
 // take reprend une cérémonie, qui ne sert qu'une fois.
@@ -215,7 +234,7 @@ func (s *Server) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 		ceremonyFail(w, err)
 		return
 	}
-	id, err := s.auth.put(ceremony{kind: kindRegister, rpID: rp.ID, code: in.Code, session: *session})
+	id, err := s.auth.put(ceremony{kind: kindRegister, from: limitKey(clientIP(r)), rpID: rp.ID, code: in.Code, session: *session})
 	if err != nil {
 		ceremonyFail(w, err)
 		return
@@ -321,7 +340,7 @@ func (s *Server) loginOptions(w http.ResponseWriter, r *http.Request) {
 		ceremonyFail(w, err)
 		return
 	}
-	id, err := s.auth.put(ceremony{kind: kindLogin, rpID: rp.ID, session: *session})
+	id, err := s.auth.put(ceremony{kind: kindLogin, from: limitKey(clientIP(r)), rpID: rp.ID, session: *session})
 	if err != nil {
 		ceremonyFail(w, err)
 		return
@@ -408,16 +427,22 @@ type loginData struct {
 	Password bool   // la connexion par mot de passe est permise
 	Domain   string // domaine des passkeys
 	Problem  string // adresse inutilisable pour les passkeys
+	Next     string // où revenir après la connexion (chemin local)
+	NextQ    string // le même, pour une adresse (« ?suite=… » ou vide)
 }
 
 const pageLogin = "connexion"
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
+	next := localPath(r.URL.Query().Get(paramNext))
 	if sessionFrom(r.Context()) != nil {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // G710 : chemin local vérifié par localPath
 		return
 	}
-	d := loginData{Tab: pageLogin, Version: s.Version, Password: s.passwordAllowed(r.Context()), AnyKeys: s.hasPasskeys(r.Context())}
+	d := loginData{Tab: pageLogin, Version: s.Version, Password: s.passwordAllowed(r.Context()), AnyKeys: s.hasPasskeys(r.Context()), Next: next}
+	if next != "/" {
+		d.NextQ = "?" + paramNext + "=" + url.QueryEscape(next)
+	}
 	_, rp, keys, _, err := s.webauthnFor(r)
 	var rpe rpError
 	switch {

@@ -12,6 +12,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -254,7 +256,7 @@ func TestPasskeyRegisterLoginRevoke(t *testing.T) {
 		t.Fatalf("enregistrement : %d %v", s, out)
 	}
 	ck := c.cookies[sessionCookie]
-	if ck == nil || !ck.HttpOnly || !ck.Secure || ck.SameSite != http.SameSiteStrictMode {
+	if ck == nil || !ck.HttpOnly || !ck.Secure || ck.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("cookie de session : %+v", ck)
 	}
 	if rec := c.page("/"); rec.Code != http.StatusOK {
@@ -442,5 +444,106 @@ func TestRelyingParty(t *testing.T) {
 	srv.Handler().ServeHTTP(rec, r)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ARGONIS_DASHBOARD_URL") {
 		t.Fatalf("page de connexion sans domaine : %d", rec.Code)
+	}
+}
+
+func TestLoginReturnsToPage(t *testing.T) {
+	srv, st := authServer(t, "secret", false)
+	h := srv.Handler()
+	code, _, _ := st.CreatePasskeyCode(t.Context(), time.Minute)
+	if s, out := newClient(t, h).enroll(newAuthenticator(t), code, "clé"); s != http.StatusOK {
+		t.Fatalf("enregistrement : %d %v", s, out)
+	}
+	srv.forgetPasskeys()
+
+	// Un lien d'alerte ouvert sans session mène à la connexion, qui y ramènera.
+	c := newClient(t, h)
+	rec := c.page("/vulns/CVE-2026-1111?from=alert")
+	want := pathLogin + "?suite=%2Fvulns%2FCVE-2026-1111%3Ffrom%3Dalert"
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+		t.Fatalf("renvoi : %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if body := c.page(want).Body.String(); !strings.Contains(body, `data-next="/vulns/CVE-2026-1111?from=alert"`) {
+		t.Fatal("la page de connexion ne garde pas la page demandée")
+	}
+	// Un fragment htmx : retour à la page affichée.
+	rec = c.do(http.MethodGet, "/status", nil, map[string]string{"HX-Request": "true", "HX-Current-URL": "http://" + testHost + "/failles?kev=1"})
+	if got := rec.Header().Get("HX-Redirect"); got != pathLogin+"?suite=%2Ffailles%3Fkev%3D1" {
+		t.Fatalf("HX-Redirect : %q", got)
+	}
+	rec = c.do(http.MethodGet, "/status", nil, map[string]string{"HX-Request": "true", "HX-Current-URL": "https://ailleurs.example/x"})
+	if got := rec.Header().Get("HX-Redirect"); got != pathLogin {
+		t.Fatalf("HX-Redirect vers une page d'un autre site : %q", got)
+	}
+
+	// Une adresse de retour étrangère est ignorée.
+	srv.PasswordFallback = true
+	basic := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("argonis:secret"))}
+	for next, want := range map[string]string{"/failles?kev=1": "/failles?kev=1", "//evil.example/x": "/", "/\\evil.example": "/", "https://evil.example": "/"} {
+		d := newClient(t, h)
+		rec := d.do(http.MethodGet, pathBasic+"?suite="+url.QueryEscape(next), nil, basic)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+			t.Errorf("retour %q : %d %q", next, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+}
+
+func TestLocalPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/vulns/CVE-1?a=b":        "/vulns/CVE-1?a=b",
+		"/":                       "/",
+		"":                        "/",
+		"failles":                 "/",
+		"//evil.example":          "/",
+		"/\\evil.example":         "/",
+		"/x\\y":                   "/",
+		"https://evil.example/":   "/",
+		"/a\tb":                   "/",
+		"/connexion":              "/",
+		"/connexion/mot-de-passe": "/",
+		"/connexionx":             "/connexionx",
+	} {
+		if got := localPath(in); got != want {
+			t.Errorf("localPath(%q) = %q, attendu %q", in, got, want)
+		}
+	}
+}
+
+func TestCeremoniesPerAddress(t *testing.T) {
+	var a authState
+	mine, err := a.put(ceremony{kind: kindLogin, from: "192.0.2.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Une rafale d'une autre adresse n'évince que ses propres cérémonies.
+	for range 3 * maxCeremonies {
+		if _, err := a.put(ceremony{kind: kindLogin, from: limitKey("2001:db8::" + strconv.Itoa(len(a.ceremonies)))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(a.ceremonies); n != 1+maxCeremoniesPerIP {
+		t.Fatalf("%d cérémonies gardées", n)
+	}
+	if _, ok := a.take(mine, kindLogin); !ok {
+		t.Fatal("la cérémonie de l'utilisateur a été évincée")
+	}
+}
+
+func TestRateLimitIPv6Prefix(t *testing.T) {
+	var a authState
+	for i := range maxFails {
+		a.fail("2001:db8:1:2::" + strconv.Itoa(i+1))
+	}
+	if a.blocked("2001:db8:1:2:ffff::9") == 0 {
+		t.Fatal("une autre adresse du même /64 contourne la limite")
+	}
+	if a.blocked("2001:db8:1:3::1") != 0 || a.blocked("192.0.2.1") != 0 {
+		t.Fatal("un autre préfixe est bloqué")
+	}
+	for range maxFails {
+		a.fail("198.51.100.1")
+	}
+	if a.blocked("198.51.100.2") != 0 {
+		t.Fatal("IPv4 : une adresse voisine est bloquée")
 	}
 }

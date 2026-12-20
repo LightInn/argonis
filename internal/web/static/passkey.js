@@ -67,6 +67,13 @@
     if (b) { b.disabled = on; b.classList.toggle("htmx-request", on); }
   }
 
+  // Où revenir après la connexion : un chemin de ce dashboard seulement (le serveur l'a déjà
+  // vérifié ; « // » et « /\ » désigneraient une autre machine).
+  function next(form) {
+    var n = form.getAttribute("data-next") || "/";
+    return n.charAt(0) === "/" && n.charAt(1) !== "/" && n.charAt(1) !== "\\" ? n : "/";
+  }
+
   function login(form) {
     var id;
     return post("/connexion/options").then(function (o) {
@@ -89,7 +96,7 @@
           }
         }
       });
-    }).then(function () { window.location.assign("/"); });
+    }).then(function () { window.location.assign(next(form)); });
   }
 
   function register(form) {
@@ -117,7 +124,7 @@
           }
         }
       });
-    }).then(function () { window.location.assign(form.getAttribute("data-next") || "/"); });
+    }).then(function () { window.location.assign(next(form)); });
   }
 
   doc.addEventListener("submit", function (e) {

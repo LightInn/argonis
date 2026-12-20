@@ -50,6 +50,7 @@ type Collector struct {
 	Intel    IntelAPI      // nil : ni KEV ni EPSS
 	NVD      NVDAPI        // nil : pas de score du NIST pour les avis qui n'en ont pas
 	EOL      EOLAPI        // nil : pas de fins de support des services de l'hôte
+	Distro   DistroAPI     // nil : pas de suivi de sécurité de Debian
 	Feeds    FeedAPI       // flux de veille (pré-annonces)
 	FeedURLs []string
 	KEV      bool // source KEV activée
@@ -79,6 +80,7 @@ type Collector struct {
 	IntrusionPause    time.Duration                          // pause entre deux machines (0 : 2 s ; négatif : aucune)
 	intrusionBusy     atomic.Bool                            // un passage est en cours
 	eolRetry          time.Time                              // fins de support : pas de nouvel essai avant (après un échec)
+	distroRetry       time.Time                              // suivi de Debian : idem
 
 	// Mise à jour (facultatif) : vérification de la dernière version, et lancement
 	// de `argonis update` hors du service quand le dashboard le demande.
@@ -322,6 +324,9 @@ func (c *Collector) afterMatch(ctx context.Context) (context.Context, []string) 
 	// Fins de support : seulement le plan d'action en dépend, jamais les alertes. Lues après
 	// elles, une source lente ne retarde aucune alerte.
 	warnings = append(warnings, c.refreshEOL(ctx)...)
+	// Suivi de Debian : lu après les alertes, lui aussi (17 Mo à télécharger). Ses décisions
+	// rangent les failles à partir du tour suivant.
+	warnings = append(warnings, c.refreshDistro(ctx)...)
 	return pctx, warnings
 }
 

@@ -29,6 +29,7 @@ type Config struct {
 	EPSSURL       string        // ARGONIS_EPSS_URL, "off" : désactivé
 	NVDURL        string        // ARGONIS_NVD_URL, "off" : désactivé
 	EOLURL        string        // ARGONIS_EOL_URL, "off" : désactivé (fins de support, endoflife.date)
+	DebianURL     string        // ARGONIS_DEBIAN_TRACKER_URL, "off" : désactivé (suivi de sécurité de Debian)
 	NVDKey        string        // ARGONIS_NVD_KEY ou ARGONIS_NVD_KEY_FILE : clé d'API NIST facultative
 	Feeds         string        // ARGONIS_FEEDS : flux RSS ou Atom de veille (une adresse par ligne ou séparées par des espaces)
 	Webhooks      string        // ARGONIS_WEBHOOKS : destinations des alertes
@@ -103,6 +104,7 @@ func FromEnv() (Config, error) {
 		EPSSURL:      os.Getenv("ARGONIS_EPSS_URL"),
 		NVDURL:       os.Getenv("ARGONIS_NVD_URL"),
 		EOLURL:       os.Getenv("ARGONIS_EOL_URL"),
+		DebianURL:    os.Getenv("ARGONIS_DEBIAN_TRACKER_URL"),
 		Feeds:        os.Getenv("ARGONIS_FEEDS"),
 		Webhooks:     os.Getenv("ARGONIS_WEBHOOKS"),
 		NotifyMin:    env("ARGONIS_NOTIFY_MIN", "urgent"),

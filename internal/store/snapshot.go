@@ -35,7 +35,7 @@ import (
 // genTables sont les tables lues par l'instantané. packages n'y est pas : il n'est écrit
 // que par ReplacePackages, qui fait avancer data_gen lui-même dans la même transaction (et
 // PruneSources ne supprime que des paquets orphelins, invisibles des cibles).
-var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles"}
+var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status"}
 
 func genSchema() string {
 	return `CREATE TABLE IF NOT EXISTS data_gen (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
@@ -296,6 +296,7 @@ type snapInputs struct {
 	services  map[string][]HostService        // services de l'hôte (voir services.go)
 	exposed   map[string]map[string]bool      // cible → paquets des services qui écoutent en public
 	listening map[string]map[string]bool      // cible → paquets des services qui écoutent (toute adresse)
+	distro    map[distroKey]distroNote        // décisions des distributions sur les failles non corrigées
 }
 
 func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
@@ -329,6 +330,9 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	}
 	in.exposed = exposedPkgs(in.services)
 	in.listening = ListeningPackages(in.services)
+	if in.distro, err = s.loadDistroStatus(ctx); err != nil {
+		return nil, err
+	}
 	return in, nil
 }
 
@@ -727,7 +731,9 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 		return res
 	}
 	a, v := ak.pkg, ak.vuln
+	dn := as.in.distro[distroKey{k.Ecosystem, k.Name, v.id}]
 	res := relevance.Assess(relevance.Input{
+		Distro:        relevance.Distro{Status: dn.status, Note: dn.note},
 		OtherPlatform: v.otherPlatform, Disputed: v.disputed, Fixed: f.Fixed,
 		Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
 		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,

@@ -16,33 +16,33 @@ func isKernel(pkg string) bool {
 // bibliothèques liées par les programmes (openssl, zlib, glibc, libxml2…) n'y
 // figurent volontairement pas : une application peut les charger.
 var systemTools = byPackage(map[string][]string{
-	"interpréteur requis par dpkg/apt": {"perl"},
-	"archivage":                        {"tar", "cpio", "unzip", "zip"},
-	"outil de patch":                   {"patch"},
-	"compression":                      {"gzip", "bzip2", "xz-utils"},
-	"utilitaires":                      {"findutils", "diffutils", "coreutils", "grep", "sed", "gawk", "procps", "debianutils", "busybox", "mawk", "sensible-utils", "ucf", "lsb"},
-	"pager":                            {"less"},
-	"utilitaires système":              {"util-linux"},
-	"gestion des comptes":              {"shadow"},
-	"authentification locale":          {"pam"},
-	"élévation de droits":              {"sudo"},
-	"connexion locale":                 {"login"},
-	"systèmes de fichiers":             {"e2fsprogs"},
-	"montage":                          {"mount"},
-	"init":                             {"systemd", "sysvinit", "init-system-helpers"},
-	"gestion des périphériques":        {"udev"},
-	"bus local":                        {"dbus"},
-	"terminal":                         {"ncurses"},
-	"signature de paquets":             {"gnupg2", "gnupg", "gpgv"},
-	"gestionnaire de paquets":          {"apt", "dpkg", "apk-tools"},
-	"client git":                       {"git"},
-	useToolchain:                       {"binutils", "make-dfsg", "make", "build-essential"},
-	"shell":                            {"bash", "dash"},
-	"pare-feu":                         {"iptables"},
-	"éditeur":                          {"nano", "vim"},
-	"documentation":                    {"man-db", "groff", "texinfo"},
-	"données":                          {"tzdata"},
-	"certificats":                      {"ca-certificates"},
+	"interpréteur de dpkg":      {"perl"},
+	"archivage":                 {"tar", "cpio", "unzip", "zip"},
+	"outil de patch":            {"patch"},
+	"compression":               {"gzip", "bzip2", "xz-utils"},
+	"utilitaires":               {"findutils", "diffutils", "coreutils", "grep", "sed", "gawk", "procps", "debianutils", "busybox", "mawk", "sensible-utils", "ucf", "lsb"},
+	"pager":                     {"less"},
+	"utilitaires système":       {"util-linux"},
+	"gestion des comptes":       {"shadow"},
+	"authentification locale":   {"pam"},
+	"élévation de droits":       {"sudo"},
+	"connexion locale":          {"login"},
+	"systèmes de fichiers":      {"e2fsprogs"},
+	"montage":                   {"mount"},
+	"init":                      {"systemd", "sysvinit", "init-system-helpers"},
+	"gestion des périphériques": {"udev"},
+	"bus local":                 {"dbus"},
+	"terminal":                  {"ncurses"},
+	"signature de paquets":      {"gnupg2", "gnupg", "gpgv"},
+	"gestionnaire de paquets":   {"apt", "dpkg", "apk-tools"},
+	"client git":                {"git"},
+	useToolchain:                {"binutils", "make-dfsg", "make", "build-essential"},
+	"shell":                     {"bash", "dash"},
+	"pare-feu":                  {"iptables"},
+	"éditeur":                   {"nano", "vim"},
+	"documentation":             {"man-db", "groff", "texinfo"},
+	"données":                   {"tzdata"},
+	"certificats":               {"ca-certificates"},
 })
 
 // byPackage inverse une liste « usage → paquets » en « paquet → usage ».
@@ -72,32 +72,32 @@ func systemTool(pkg string) (string, bool) {
 // cite aucune de ces fonctionnalités (HTTP, TLS, analyse du cœur…) reste pertinente.
 var minorFeatures = map[string][]featureRule{
 	"curl": {
-		{"le protocole FTP/SFTP/SCP/TFTP", `\b(s?ftp|scp|tftp)\b`},
-		{"les protocoles SMB, Telnet, Gopher, DICT, RTSP, MQTT ou LDAP", `\b(smb|telnet|gopher|dict|rtsp|mqtt|ldaps?)\b`},
-		{"les protocoles de messagerie IMAP/POP3/SMTP", `\b(imaps?|pop3s?|smtps?)\b`},
-		{"l'authentification NTLM/Kerberos/Negotiate", `\b(ntlm|kerberos|gss-?api|spnego|negotiate)\b`},
-		{"un moteur TLS autre qu'OpenSSL (Schannel, wolfSSL, mbedTLS, GnuTLS…)", `\b(schannel|wolfssl|mbedtls|gnutls|secure ?transport|bearssl|rustls)\b`},
-		{"l'option de ligne de commande de l'outil curl", `(--[a-z][a-z-]{2,}|curl (command[- ]line )?(tool|utility)|command[- ]line tool|\.netrc|netrc)`},
-		{"une option libcurl peu courante", `\bCURLOPT_(?:[A-Z_]+)\b`},
+		{"FTP, SFTP, SCP ou TFTP dans curl", `\b(s?ftp|scp|tftp)\b`},
+		{"SMB, Telnet, LDAP ou un autre protocole rare de curl", `\b(smb|telnet|gopher|dict|rtsp|mqtt|ldaps?)\b`},
+		{"IMAP, POP3 ou SMTP dans curl", `\b(imaps?|pop3s?|smtps?)\b`},
+		{"l'authentification NTLM ou Kerberos de curl", `\b(ntlm|kerberos|gss-?api|spnego|negotiate)\b`},
+		{"un moteur TLS de curl autre qu'OpenSSL", `\b(schannel|wolfssl|mbedtls|gnutls|secure ?transport|bearssl|rustls)\b`},
+		{"l'outil en ligne de commande curl", `(--[a-z][a-z-]{2,}|curl (command[- ]line )?(tool|utility)|command[- ]line tool|\.netrc|netrc)`},
+		{"une option rare de libcurl", `\bCURLOPT_(?:[A-Z_]+)\b`},
 	},
 	"openssl": {
-		{"PKCS#12, CMS ou S/MIME", `(pkcs ?#?12|\bcms\b|s/mime|smime)`},
-		{"un algorithme rare (SM2/SM3/SM4, DSA)", `\b(sm2|sm3|sm4|dsa)\b`},
+		{"PKCS#12, CMS ou S/MIME d'OpenSSL", `(pkcs ?#?12|\bcms\b|s/mime|smime)`},
+		{"un algorithme rare d'OpenSSL (SM2, DSA…)", `\b(sm2|sm3|sm4|dsa)\b`},
 		{"l'outil en ligne de commande openssl", `(command[- ]line|openssl (app|tool|x509|s_client|speed)|c_rehash)`},
 	},
 	"glibc": {
-		{"iconv/gconv (conversion de jeux de caractères)", `\b(iconv|gconv)\b`},
-		{"nscd", `\bnscd\b`},
-		{"une variable d'environnement du chargeur (exploitation locale)", `(glibc_tunables|ld_library_path|ld\.so)`},
+		{"iconv de la glibc", `\b(iconv|gconv)\b`},
+		{"nscd de la glibc", `\bnscd\b`},
+		{"les variables du chargeur de la glibc", `(glibc_tunables|ld_library_path|ld\.so)`},
 	},
 	pkgPython: {
-		{"un module peu utilisé de la bibliothèque standard (IDLE, tkinter, ftplib, telnetlib, imaplib…)", `\b(idle|tkinter|turtle|ftplib|telnetlib|nntplib|poplib|imaplib|ensurepip|distutils|http\.server|wsgiref|xmlrpc)\b`},
+		{"un module rare de Python (tkinter, ftplib…)", `\b(idle|tkinter|turtle|ftplib|telnetlib|nntplib|poplib|imaplib|ensurepip|distutils|http\.server|wsgiref|xmlrpc)\b`},
 	},
 	"libxml2": {
-		{"les outils xmllint/xmlcatalog", `\b(xmllint|xmlcatalog)\b`},
+		{"les outils xmllint et xmlcatalog", `\b(xmllint|xmlcatalog)\b`},
 	},
 	"sqlite3": {
-		{"une extension ou un outil sqlite3 rarement activé", `\b(fts3|fts5|rtree|dbstat|shell|sqlite3 command[- ]line|sqlite3_analyzer)\b`},
+		{"une extension rare de SQLite", `\b(fts3|fts5|rtree|dbstat|shell|sqlite3 command[- ]line|sqlite3_analyzer)\b`},
 	},
 }
 
@@ -228,6 +228,25 @@ func daemonSource(pkg string) bool {
 	return daemonSources[p] || daemonPrefixes.MatchString(p)
 }
 
+// possibleDaemon : le paquet peut porter un service réseau. Non quand on sait que sa partie
+// serveur n'est pas installée (qemu-utils sans qemu-system, openssh-client sans
+// openssh-server : voir surfaceRules, Debian et Ubuntu seulement).
+func possibleDaemon(in Input) bool {
+	if !daemonSource(in.Package) {
+		return false
+	}
+	if in.Facts.Binaries == nil || !hasSurfaceRule(in.Ecosystem, in.Package) {
+		return true
+	}
+	r, _ := surfaceRuleOf(in.Package)
+	for _, b := range in.Facts.Binaries {
+		if r.carriers.MatchString(strings.ToLower(b)) {
+			return true
+		}
+	}
+	return false
+}
+
 // surfaceRule : dans un paquet source qui produit plusieurs paquets binaires, la partie
 // qui porte la surface d'attaque d'une faille. Une faille dont le texte vise cette partie
 // (touches) sans citer aussi une partie présente ailleurs (spares) ne concerne pas une
@@ -245,28 +264,28 @@ var surfaceRules = map[string]surfaceRule{
 	// l'émulation des périphériques d'une machine virtuelle n'est que dans qemu-system-*
 	// et qemu-user*.
 	"qemu": {
-		part:     "l'émulateur de machines virtuelles (qemu-system-*, qemu-user)",
+		part:     "l'émulateur (qemu-system)",
 		carriers: regexp.MustCompile(`^qemu-(system|user|kvm)`),
 		touches:  regexp.MustCompile(`(?i)\b(guest|emulat\w*|device model|virtio|vhost(-user)?|hw/\S+|nic|e1000e?|rtl8139|pcnet|rocker|[xeo]hci|usb|scsi|megasas|vga|virtfs|9pfs|ahci|sdhci|floppy|fdc|pci|vnc|spice|slirp|tcg|kvm|hypervisor|vm escape)\b`),
 		spares:   regexp.MustCompile(`(?i)\b(qemu-img|qemu-nbd|qemu-io|qemu-storage-daemon|qcow2?|vmdk|vdi|vhdx?|vpc|parallels|dmg|block (driver|layer)|disk image|image file|nbd|qemu-ga|guest agent)\b`),
 	},
 	// openssh-client seul : pas de démon sshd.
 	"openssh": {
-		part:     "le serveur SSH (openssh-server)",
+		part:     "le serveur SSH",
 		carriers: regexp.MustCompile(`^openssh-server$`),
 		touches:  regexp.MustCompile(`(?i)\bsshd\b|\bssh server\b|\bserver[- ]side\b`),
 		spares:   regexp.MustCompile(`(?i)\b(ssh client|client[- ]side|ssh\(1\)|ssh-agent|ssh-keygen|ssh-add|ssh-keyscan|ssh-keysign|scp|sftp)\b`),
 	},
 	// samba-libs, libsmbclient, smbclient : la partie cliente, pas le serveur de fichiers ni le DC.
 	"samba": {
-		part:     "le serveur Samba (samba, samba-ad-dc)",
+		part:     "le serveur Samba",
 		carriers: regexp.MustCompile(`^samba(-ad-dc)?$`),
 		touches:  regexp.MustCompile(`(?i)\b(smbd|nmbd|samba (as an )?(ad )?dc|ad dc|domain controller|file server|print server|smb server)\b`),
 		spares:   regexp.MustCompile(`(?i)\b(libsmbclient|smbclient|client library|winbindd?|cifs)\b`),
 	},
 	// libmariadb3 et mariadb-client viennent du même paquet source que le serveur.
 	"mariadb": {
-		part:     "le serveur MariaDB (mariadb-server)",
+		part:     "le serveur MariaDB",
 		carriers: regexp.MustCompile(`^mariadb-server`),
 		touches:  regexp.MustCompile(`(?i)\bserver\b`),
 		spares:   regexp.MustCompile(`(?i)\b(client|libmariadb|connector|mariadb-dump|mysqldump)\b`),
@@ -277,7 +296,7 @@ var surfaceRules = map[string]surfaceRule{
 var postgresqlSource = regexp.MustCompile(`^postgresql-\d+$`)
 
 var postgresqlRule = surfaceRule{
-	part:     "le serveur PostgreSQL (postgresql-<version>)",
+	part:     "le serveur PostgreSQL",
 	carriers: regexp.MustCompile(`^postgresql-\d+$`),
 	touches:  regexp.MustCompile(`(?i)\b(server|sql|query|database user|superuser|privilege)\b`),
 	spares:   regexp.MustCompile(`(?i)\b(libpq|psql|pg_dump|pg_dumpall|pg_restore|pg_basebackup|pg_upgrade|ecpg|client (application|program|library|tool)s?)\b`),

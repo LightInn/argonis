@@ -46,7 +46,7 @@ func TestNoiseHiddenByDefaultButConsultable(t *testing.T) {
 	}
 
 	_, body, _ = get(t, h, "GET", "/findings?relevance=noise", nil)
-	for _, want := range []string{"noise-group", "<code>perl</code>", "CVE-2026-0101", "CVE-2026-0102", "supposé", "outil de la couche de base"} {
+	for _, want := range []string{"noise-group", "<code>perl</code>", "CVE-2026-0101", "CVE-2026-0102", "supposé", "Outil de la couche de base"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("vue du bruit : %q absent:\n%s", want, body)
 		}

@@ -334,7 +334,7 @@ func TestAssessHost(t *testing.T) {
 		})
 	}
 	r := Assess(with(func(i *Input) { i.Package, i.Details, i.Facts.Binaries = "qemu", rocker, []string{"qemu-utils"} }))
-	if want := "Seul qemu-utils est installé (paquet source qemu) : cette faille vise l'émulateur de machines virtuelles (qemu-system-*, qemu-user), qui n'est pas installé ici."; r.Reasons[0].Text != want {
+	if want := "La faille vise l'émulateur (qemu-system), qui n'est pas installé ici."; r.Reasons[0].Text != want {
 		t.Errorf("texte :\n%s\nattendu :\n%s", r.Reasons[0].Text, want)
 	}
 }
@@ -366,6 +366,80 @@ func TestDisputed(t *testing.T) {
 	} {
 		if Disputed("", text) != want {
 			t.Errorf("Disputed(%q) = %v", text, !want)
+		}
+	}
+}
+
+// Décisions du suivi de sécurité de Debian (no-dsa, ignored, postponed, end-of-life).
+func TestAssessDistro(t *testing.T) {
+	old := time.Now().Add(-365 * 24 * time.Hour)
+	// EPSS élevé : seule la décision de Debian peut ranger la faille.
+	host := Input{
+		Ecosystem: "Debian:13", Package: "binutils", EPSSKnown: true, EPSS: 0.3, Published: old,
+		Distro: Distro{Status: "ignored", Note: "Minor issue"},
+	}
+	with := func(f func(*Input)) Input { in := host; f(&in); return in }
+	cases := []struct {
+		name, want, code, text string
+		in                     Input
+	}{
+		{"ignored", Unlikely, "distro_ignored", "Debian ne corrigera pas : impact mineur.", host},
+		{"postponed", Unlikely, "distro_postponed", "Debian reporte le correctif : impact mineur.", with(func(i *Input) { i.Distro = Distro{"postponed", "Minor issue; will be fixed via point release"} })},
+		{"no-dsa", Unlikely, "distro_nodsa", "Debian ne publiera pas d'avis : impact mineur.", with(func(i *Input) { i.Distro = Distro{"no-dsa", "Minor issue"} })},
+		{"end-of-life", Unlikely, "distro_eol", "Debian ne suit plus ce paquet en sécurité.", with(func(i *Input) { i.Distro = Distro{"end-of-life", ""} })},
+		{"raison inconnue citée", Unlikely, "distro_ignored", "Debian ne corrigera pas : « Thunderbird in Trixie uses the vendored rnp ».", with(func(i *Input) {
+			i.Distro.Note = "Thunderbird in Trixie uses the vendored rnp"
+		})},
+		{"conteneur", Unlikely, "distro_ignored", "", with(func(i *Input) { i.Container = true })},
+		{"exploitée en vrai (KEV)", Relevant, "kev", "", with(func(i *Input) { i.KEV = true })},
+		{"correctif publié", Relevant, "", "", with(func(i *Input) { i.Fixed = "2.44-3+deb13u1" })},
+		{"noyau qui tourne", Relevant, "", "", with(func(i *Input) { i.Package = "linux" })},
+		{"ancien noyau", Unused, "kernel_not_booted", "", with(func(i *Input) { i.Package, i.NotBooted = "linux", true })},
+		{"service qui écoute", Relevant, "", "", with(func(i *Input) { i.Listening = true })},
+		{"démon possible, services non relevés", Relevant, "", "", with(func(i *Input) { i.Package = "openssh" })},
+		{"démon, services relevés, n'écoute pas", Unlikely, "distro_ignored", "", with(func(i *Input) { i.Package, i.ServicesKnown = "openssh", true })},
+		{"aucune décision", Relevant, "", "", with(func(i *Input) { i.Distro = Distro{} })},
+		{"openssh-client seul : pas de démon", Unlikely, "distro_ignored", "", with(func(i *Input) { i.Package, i.Facts.Binaries = "openssh", []string{"openssh-client"} })},
+		{"openssh-server installé", Relevant, "", "", with(func(i *Input) { i.Package, i.Facts.Binaries = "openssh", []string{"openssh-client", "openssh-server"} })},
+		{"qemu-utils seul, sans correctif ni EPSS élevé", Unlikely, "no_fix_low_epss", "", with(func(i *Input) {
+			i.Package, i.EPSS, i.Distro, i.Facts.Binaries = "qemu", 0.002, Distro{}, []string{"qemu-utils"}
+		})},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := Assess(c.in)
+			if r.Level != c.want || (c.code != "" && !has(r, c.code)) {
+				t.Fatalf("%s %v, attendu %s %s", r.Level, reasonCodes(r), c.want, c.code)
+			}
+			if c.text != "" && r.Reasons[0].Text != c.text {
+				t.Errorf("texte %q, attendu %q", r.Reasons[0].Text, c.text)
+			}
+		})
+	}
+}
+
+// Chaque raison tient sur une ligne du dashboard.
+func TestReasonTextsShort(t *testing.T) {
+	old := time.Now().Add(-365 * 24 * time.Hour)
+	long := "Heap overflow in the e1000e NIC emulation lets a guest escape. " + rocker
+	inputs := []Input{
+		{Ecosystem: "npm", Package: "jest", Facts: PkgFacts{DevOnly: true}, Exposed: true, EPSSKnown: true, EPSS: 0.5},
+		{Ecosystem: "npm", Package: "tar", Locations: []string{"usr/local/lib/node_modules/npm/node_modules/tar/package.json"}},
+		{Ecosystem: "Debian:13", Package: "perl", Container: true, EPSSKnown: true, EPSS: 0.0004, Published: old, Vuln: Features{AV: "L", Minor: []string{"Debian:13"}}},
+		{Ecosystem: "Debian:13", Package: "linux", Container: true},
+		{Ecosystem: "Debian:13", Package: "linux", NotBooted: true},
+		{Ecosystem: "Debian:13", Package: "x", Container: true, Stopped: true, ThirdParty: true, Summary: "Only affects Windows systems"},
+		{Ecosystem: "Debian:13", Package: "qemu", Details: long, EPSSKnown: true, EPSS: 0.002, Published: old, Facts: PkgFacts{Binaries: []string{"qemu-utils", "qemu-block-extra", "qemu-guest-agent"}}},
+		{Ecosystem: "Debian:13", Package: "curl", Summary: "SMB and LDAP and RTSP issue", EPSSKnown: true, EPSS: 0.002, Published: old, Distro: Distro{"ignored", "Minor issue, revisit when fixed upstream"}},
+		{Ecosystem: "Debian:13", Package: "glibc", Container: true, Summary: "GLIBC_TUNABLES overflow"},
+		{Ecosystem: "Go", Package: "stdlib", Vuln: Features{Imports: map[string][]string{"stdlib": {"archive/tar", "net/http/internal/chunked", "crypto/x509"}}}, Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}}},
+		{Ecosystem: "Debian:13", Package: "binutils", Distro: Distro{"postponed", "a very long and unusual explanation given by the Debian security team for this one"}},
+	}
+	for _, in := range inputs {
+		for _, r := range Assess(in).Reasons {
+			if n := len([]rune(r.Text)); n > 90 {
+				t.Errorf("%s : %d caractères : %q", r.Code, n, r.Text)
+			}
 		}
 	}
 }

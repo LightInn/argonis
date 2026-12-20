@@ -140,3 +140,38 @@ func TestPurlName(t *testing.T) {
 		}
 	}
 }
+
+// Une décision du suivi de Debian range la faille, avec sa raison ; elle ne touche ni une
+// faille exploitée, ni un paquet d'une autre version de Debian.
+func TestDistroStatusInSnapshot(t *testing.T) {
+	st := openTest(t)
+	seedHost(t, st)
+	ctx := context.Background()
+	must(t, st.SaveEPSS(ctx, []string{"CVE-2025-1000"}, []intel.EPSS{{CVE: "CVE-2025-1000", Score: 0.3, Percentile: 0.9}}))
+	level := func(id string) (string, []relevance.Reason) {
+		fs, err := st.Findings(ctx, FindingFilter{All: true, VulnID: id, Limit: 10})
+		must(t, err)
+		if len(fs) != 1 {
+			t.Fatalf("%s : %d constats", id, len(fs))
+		}
+		return fs[0].Relevance, fs[0].Reasons
+	}
+	if l, _ := level("DEBIAN-CVE-2025-1000"); l != relevance.Relevant {
+		t.Fatalf("EPSS 30 %% sans décision : %s", l)
+	}
+	must(t, st.ReplaceDistroStatus(ctx, []string{"Debian:13", "Debian:12"}, []intel.DistroStatus{
+		{Ecosystem: "Debian:13", Source: "binutils", CVE: "CVE-2025-1000", Status: intel.DistroIgnored, Note: "Minor issue"},
+		{Ecosystem: "Debian:13", Source: "binutils", CVE: "CVE-2025-1001", Status: intel.DistroIgnored, Note: "Minor issue"}, // KEV
+		{Ecosystem: "Debian:12", Source: "libxml2", CVE: "CVE-2025-2000", Status: intel.DistroIgnored},                       // autre version
+	}))
+	l, rs := level("DEBIAN-CVE-2025-1000")
+	if l != relevance.Unlikely || rs[0].Code != "distro_ignored" || rs[0].Text != "Debian ne corrigera pas : impact mineur." {
+		t.Errorf("décision de Debian : %s %+v", l, rs)
+	}
+	if l, _ := level("DEBIAN-CVE-2025-1001"); l != relevance.Relevant {
+		t.Errorf("KEV : %s", l)
+	}
+	if _, rs := level("DEBIAN-CVE-2025-2000"); slices.ContainsFunc(rs, func(r relevance.Reason) bool { return r.Code == "distro_ignored" }) {
+		t.Error("décision d'une autre version appliquée")
+	}
+}

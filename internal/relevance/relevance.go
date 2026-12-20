@@ -123,15 +123,24 @@ type Input struct {
 	// est traité comme s'il écoutait.
 	ServicesKnown bool
 	Listening     bool
-	KEV           bool
-	EPSS          float64
-	EPSSKnown     bool
-	Published     time.Time
-	Summary       string
-	Details       string
-	Vuln          Features
-	Facts         PkgFacts
-	Now           time.Time // 0 : maintenant
+	// Distro : décision de la distribution sur cette faille non corrigée (suivi de sécurité
+	// de Debian), vide si elle n'en a pas pris.
+	Distro    Distro
+	KEV       bool
+	EPSS      float64
+	EPSSKnown bool
+	Published time.Time
+	Summary   string
+	Details   string
+	Vuln      Features
+	Facts     PkgFacts
+	Now       time.Time // 0 : maintenant
+}
+
+// Distro est la décision d'une distribution de ne pas corriger une faille, ou plus tard.
+type Distro struct {
+	Status string // ignored, end-of-life, postponed ou no-dsa (voir intel.DistroStatus)
+	Note   string // raison donnée par la distribution, en anglais (« Minor issue »)
 }
 
 // Stopped indique un état de conteneur où rien ne s'exécute (Docker : exited, dead,
@@ -165,6 +174,7 @@ func Assess(in Input) Result {
 	var as assessment
 	as.observe(in)
 	as.disputedOrMissing(in)
+	as.distroDecision(in)
 	switch {
 	case os && in.Container:
 		as.assume(in, now)
@@ -185,23 +195,23 @@ type assessment struct {
 func (as *assessment) observe(in Input) {
 	as.goReach(in)
 	if in.Facts.DevOnly {
-		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"dev_only", "Dépendance de développement uniquement (groupe « dev » du lockfile) : absente de l'application en production.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"dev_only", "Dépendance de développement : absente en production.", Detected})
 	}
 	if where, ok := toolingLocation(in.Locations); ok {
-		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"tooling_location", "Embarqué dans " + where + " : outil de build de l'image, pas du code de l'application.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"tooling_location", "Embarqué dans " + where + " : outil de build, pas l'application.", Detected})
 	}
 	if in.Container && (in.Vuln.AV == "L" || in.Vuln.AV == "P") && !in.KEV {
-		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"local_only", "Exploitation locale uniquement (vecteur CVSS AV:" + in.Vuln.AV + ") : exige déjà un accès au conteneur.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"local_only", "Exploitation locale (AV:" + in.Vuln.AV + ") : exige un accès au conteneur.", Detected})
 	}
 	if !in.KEV && slices.Contains(in.Vuln.Minor, in.Ecosystem) {
 		distro, _, _ := strings.Cut(in.Ecosystem, ":")
-		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"distro_unimportant", "L'équipe sécurité de " + distro + " classe cette faille « sans importance » pour ce paquet : sans effet de sécurité tel que la distribution le construit, elle ne sera pas corrigée.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"distro_unimportant", distro + " juge cette faille sans importance : pas de correctif prévu.", Detected})
 	}
 	if in.NotBooted {
-		as.detectedUnused = append(as.detectedUnused, Reason{"kernel_not_booted", "Noyau installé mais pas démarré : ses failles ne comptent pas tant que la machine ne démarre pas dessus (le noyau en cours est à jour ou en attente de redémarrage).", Detected})
+		as.detectedUnused = append(as.detectedUnused, Reason{"kernel_not_booted", "Ancien noyau installé mais pas démarré.", Detected})
 	}
 	if in.Stopped {
-		as.detectedUnused = append(as.detectedUnused, Reason{"stopped", "Conteneur arrêté : rien ne s'exécute. Ses failles comptent à nouveau s'il redémarre.", Detected})
+		as.detectedUnused = append(as.detectedUnused, Reason{"stopped", "Conteneur arrêté : rien ne s'exécute.", Detected})
 	}
 	other := in.OtherPlatform
 	if other == nil {
@@ -209,7 +219,7 @@ func (as *assessment) observe(in Input) {
 		other = &o
 	}
 	if *other {
-		as.detectedUnused = append(as.detectedUnused, Reason{"other_platform", "Ne concerne qu'une autre plateforme (Windows ou macOS) que ce système Linux.", Detected})
+		as.detectedUnused = append(as.detectedUnused, Reason{"other_platform", "Ne concerne que Windows ou macOS.", Detected})
 	}
 }
 
@@ -225,9 +235,67 @@ func (as *assessment) disputedOrMissing(in Input) {
 		disputed = &d
 	}
 	if *disputed {
-		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"disputed", "Faille contestée (« disputed ») : l'éditeur ou les mainteneurs du logiciel considèrent que ce n'en est pas une, ou qu'elle n'a pas d'effet de sécurité réel.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"disputed", "Faille contestée par l'éditeur ou les mainteneurs.", Detected})
 	}
 	as.surface(in)
+}
+
+// distroDecision : la distribution a décidé de ne pas corriger cette faille, ou plus tard.
+// Un fait (sa décision), jamais pour une faille exploitée, le noyau qui tourne, un service
+// qui écoute (ou, tant que les services ne sont pas relevés, un paquet qui en fournit
+// d'ordinaire un), ni quand un correctif est déjà publié.
+func (as *assessment) distroDecision(in Input) {
+	dec, ok := distroDecisions[in.Distro.Status]
+	if !ok || !distroApplies(in) {
+		return
+	}
+	distro, _, _ := strings.Cut(in.Ecosystem, ":")
+	text := distro + " " + dec.verb
+	if why := distroNote(in.Distro.Note); why != "" && dec.code != "distro_eol" {
+		text += " : " + why
+	}
+	as.detectedUnlikely = append(as.detectedUnlikely, Reason{dec.code, text + ".", Detected})
+}
+
+// distroDecisions : code et texte de chaque décision.
+var distroDecisions = map[string]struct{ code, verb string }{
+	"ignored":     {"distro_ignored", "ne corrigera pas"},
+	"end-of-life": {"distro_eol", "ne suit plus ce paquet en sécurité"},
+	"postponed":   {"distro_postponed", "reporte le correctif"},
+	"no-dsa":      {"distro_nodsa", "ne publiera pas d'avis"},
+}
+
+// distroApplies : la décision de la distribution peut ranger ce constat.
+func distroApplies(in Input) bool {
+	switch {
+	case in.KEV, in.Fixed != "", in.Listening:
+		return false
+	case isKernel(in.Package) && !in.NotBooted && !in.Container:
+		return false
+	}
+	return in.ServicesKnown || !possibleDaemon(in)
+}
+
+// distroNote traduit les raisons les plus courantes du suivi de Debian.
+func distroNote(note string) string {
+	n := strings.ToLower(note)
+	switch {
+	case n == "":
+		return ""
+	case strings.Contains(n, "minor issue"):
+		return "impact mineur"
+	case strings.Contains(n, "not covered by security support"):
+		return "hors du suivi de sécurité"
+	case strings.Contains(n, "non-free not supported"), strings.Contains(n, "contrib not supported"):
+		return "paquet hors de main, non suivi"
+	case strings.Contains(n, "will be removed"):
+		return "paquet bientôt retiré"
+	case strings.Contains(n, "point release"):
+		return "correctif à la prochaine version intermédiaire"
+	case strings.Contains(n, "fixed upstream"):
+		return "en attente du correctif amont"
+	}
+	return "« " + clip(note, 50) + " »"
 }
 
 // surface : la partie du paquet source qui porte la faille est-elle installée ? On ne le
@@ -239,16 +307,8 @@ func (as *assessment) surface(in Input) {
 	}
 	if part, ok := surfaceMissing(in.Package, in.Facts.Binaries, in.Summary+" "+in.Details); ok {
 		as.detectedUnused = append(as.detectedUnused, Reason{"surface_not_installed", fmt.Sprintf(
-			"%s (paquet source %s) : cette faille vise %s, qui n'est pas installé ici.", installedOnly(in.Facts.Binaries), in.Package, part), Detected})
+			"La faille vise %s, qui n'est pas installé ici.", part), Detected})
 	}
-}
-
-// installedOnly : « Seul qemu-utils est installé » ou « Seuls a, b sont installés ».
-func installedOnly(bins []string) string {
-	if len(bins) == 1 {
-		return "Seul " + bins[0] + " est installé"
-	}
-	return "Seuls " + list(bins, 4) + " sont installés"
 }
 
 // goReach : pour un binaire Go analysé, le package vulnérable y est-il lié ?
@@ -263,11 +323,11 @@ func (as *assessment) goReach(in Input) {
 	hit := intersect(paths, in.Facts.Linked)
 	if len(hit) == 0 {
 		as.detectedUnused = append(as.detectedUnused, Reason{"go_not_linked", fmt.Sprintf(
-			"Le code vulnérable (%s) n'est pas lié dans le binaire : il a été écarté à la compilation.", list(paths, 3)), Detected})
+			"Code vulnérable (%s) absent du binaire compilé.", list(paths, 1)), Detected})
 		return
 	}
 	as.linked = true
-	as.positive = append(as.positive, Reason{"go_linked", fmt.Sprintf("Le package vulnérable (%s) est lié dans le binaire.", list(hit, 3)), Detected})
+	as.positive = append(as.positive, Reason{"go_linked", fmt.Sprintf("Code vulnérable (%s) présent dans le binaire.", list(hit, 2)), Detected})
 }
 
 // assume pose les hypothèses sur un paquet système dans un conteneur.
@@ -276,20 +336,20 @@ func (as *assessment) assume(in Input, now time.Time) {
 	case isKernel(in.Package):
 		// Un fait, pas une hypothèse : même exploitée ailleurs, une faille du noyau ne
 		// s'exécute pas depuis les fichiers d'un conteneur (il tourne sur le noyau de l'hôte).
-		as.detectedUnused = append(as.detectedUnused, Reason{"kernel_in_container", "Fichiers du noyau dans un conteneur : le conteneur utilise le noyau de l'hôte, ceux-ci ne sont jamais exécutés.", Detected})
+		as.detectedUnused = append(as.detectedUnused, Reason{"kernel_in_container", "Noyau dans un conteneur : c'est celui de l'hôte qui tourne.", Detected})
 		return
 	case explicitInstall(in.Facts.LayerCmd, in.Package):
-		as.positive = append(as.positive, Reason{"explicit_install", "Installé explicitement par le Dockerfile (« " + clip(in.Facts.LayerCmd, 80) + " »).", Detected})
+		as.positive = append(as.positive, Reason{"explicit_install", "Installé explicitement par le Dockerfile.", Detected})
 		return
 	}
 	if tool, ok := systemTool(in.Package); ok {
 		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"system_tool", fmt.Sprintf(
-			"%s est un outil de la couche de base (%s) : l'application ne l'appelle normalement pas.", in.Package, tool), Assumed})
+			"Outil de la couche de base (%s) : l'application ne l'appelle pas.", tool), Assumed})
 	}
 	as.minorFeature(in)
 	if in.EPSSKnown && in.EPSS < 0.01 && !in.KEV && !newCVE(in.Published, now) {
 		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"low_epss", fmt.Sprintf(
-			"Probabilité d'exploitation très faible (EPSS %.2f %%) sur un paquet système que rien n'indique comme utilisé.", in.EPSS*100), Assumed})
+			"Exploitation très peu probable (EPSS %s) sur un paquet système.", pct(in.EPSS)), Assumed})
 	}
 }
 
@@ -301,7 +361,7 @@ func (as *assessment) minorFeature(in Input) {
 	}
 	if feat, ok := minorFeature(in.Package, in.Summary+" "+in.Details); ok {
 		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"minor_feature", fmt.Sprintf(
-			"Ne concerne que %s de %s, fonctionnalité annexe rarement utilisée par une application.", feat, in.Package), Assumed})
+			"Ne touche que %s, rarement utilisé.", feat), Assumed})
 	}
 }
 
@@ -317,12 +377,12 @@ func (as *assessment) assumeHost(in Input, now time.Time) {
 	as.minorFeature(in)
 	// Le noyau qui tourne (ou dont on ne sait pas s'il tourne) et un démon possible restent
 	// à examiner même sans correctif : ce sont eux qu'un attaquant atteint.
-	if (isKernel(in.Package) && !in.NotBooted) || (!in.ServicesKnown && daemonSource(in.Package)) {
+	if (isKernel(in.Package) && !in.NotBooted) || (!in.ServicesKnown && possibleDaemon(in)) {
 		return
 	}
 	if in.Fixed == "" && in.EPSSKnown && in.EPSS < 0.01 && !in.KEV && !in.Published.IsZero() && !newCVE(in.Published, now) {
 		as.assumedUnlikely = append(as.assumedUnlikely, Reason{"no_fix_low_epss", fmt.Sprintf(
-			"Aucun correctif publié par la distribution et exploitation peu probable (EPSS %.2f %%, faille connue depuis plus de 30 jours) : rien à faire tant qu'il ne sort pas. Elle redevient pertinente dès qu'un correctif paraît.", in.EPSS*100), Assumed})
+			"Sans correctif et peu exploitée (EPSS %s) : rien à faire avant le correctif.", pct(in.EPSS)), Assumed})
 	}
 }
 
@@ -332,7 +392,7 @@ func (as *assessment) verdict(in Input, os bool) Result {
 	// Un paquet vu dans le binaire ou une faille exploitée en vrai ne tombe jamais
 	// sur une simple hypothèse.
 	if in.KEV {
-		as.positive = append(as.positive, Reason{"kev", "Exploitée en vrai (catalogue KEV de la CISA).", Detected})
+		as.positive = append(as.positive, Reason{"kev", "Exploitée en vrai (catalogue KEV).", Detected})
 	}
 	if in.KEV || as.linked {
 		as.assumedUnused, as.assumedUnlikely = nil, nil
@@ -343,7 +403,7 @@ func (as *assessment) verdict(in Input, os bool) Result {
 	if in.ThirdParty && !in.KEV && !(in.EPSSKnown && in.EPSS >= 0.1) {
 		as.assumedUnlikely = append(as.assumedUnlikely, Reason{
 			"third_party",
-			"Logiciel utilisé tel quel : cette dépendance ne se corrige que par une nouvelle version de l'éditeur, à installer quand elle sort.", Assumed,
+			"Logiciel tiers : se corrige par une nouvelle version de l'éditeur.", Assumed,
 		})
 	}
 	if unused := slices.Concat(as.detectedUnused, as.assumedUnused); len(unused) > 0 {
@@ -362,12 +422,20 @@ func (as *assessment) keepReasons(in Input, os bool) []Reason {
 		positive = append(positive, Reason{"exposed", "La cible est joignable de l'extérieur.", Detected})
 	}
 	if in.EPSSKnown && in.EPSS >= 0.1 {
-		positive = append(positive, Reason{"epss_high", fmt.Sprintf("Probabilité d'exploitation élevée (EPSS %.0f %%).", in.EPSS*100), Detected})
+		positive = append(positive, Reason{"epss_high", fmt.Sprintf("Exploitation probable (EPSS %s).", pct(in.EPSS)), Detected})
 	}
 	if !os && !in.Facts.DevOnly && len(positive) == 0 {
 		positive = append(positive, Reason{"app_dependency", "Dépendance de l'application.", Assumed})
 	}
 	return positive
+}
+
+// pct écrit une probabilité en pourcentage, à la française (« 0,20 % », « 35 % »).
+func pct(p float64) string {
+	if p >= 0.1 {
+		return fmt.Sprintf("%.0f %%", p*100)
+	}
+	return strings.Replace(fmt.Sprintf("%.2f %%", p*100), ".", ",", 1)
 }
 
 func intersect(a, b []string) []string {
@@ -388,7 +456,11 @@ func list(s []string, n int) string {
 	if len(s) <= n {
 		return strings.Join(s, ", ")
 	}
-	return strings.Join(s[:n], ", ") + fmt.Sprintf(" et %d autres", len(s)-n)
+	rest := len(s) - n
+	if rest == 1 {
+		return strings.Join(s[:n], ", ") + " et 1 autre"
+	}
+	return strings.Join(s[:n], ", ") + fmt.Sprintf(" et %d autres", rest)
 }
 
 func clip(s string, n int) string {

@@ -114,6 +114,7 @@ func applyConfig(c *collector.Collector, cfg config.Config, st *store.Store) err
 	c.Intel = intelClient(cfg)
 	c.NVD = nvdClient(cfg)
 	c.EOL = eolClient(cfg)
+	c.Distro = debianClient(cfg)
 	c.FeedURLs = strings.Fields(cfg.Feeds)
 	c.Feeds = feedsClient(c.FeedURLs)
 	c.PatchAlerts = cfg.NotifyPatch
@@ -136,6 +137,14 @@ func nvdClient(cfg config.Config) collector.NVDAPI {
 		return nil
 	}
 	return intel.NewNVD(cfg.NVDURL, cfg.NVDKey, version)
+}
+
+// debianClient renvoie le client du suivi de sécurité de Debian, ou nil quand il est désactivé.
+func debianClient(cfg config.Config) collector.DistroAPI {
+	if cfg.DebianURL == sourceOff {
+		return nil
+	}
+	return intel.NewDebianTracker(cfg.DebianURL, version)
 }
 
 // eolClient renvoie le client des fins de support, ou nil quand il est désactivé.

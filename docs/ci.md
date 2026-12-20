@@ -21,18 +21,43 @@ fait foi, et lui seul sait quelles dépendances sont de développement).
 |---|---|
 | `--min urgent\|haute\|moyenne` | seuil de priorité qui fait échouer (par défaut `moyenne`) |
 | `--kev` | n'échouer que sur une faille exploitée en vrai (catalogue KEV de la CISA) ; sans `--min`, à toute priorité |
+| `--strict` | échouer aussi sur une faille sans correctif publié (aucun geste possible) |
+| `--ignore GHSA-…,CVE-…` | écarter ces failles du verdict, sans les cacher (répétable) |
+| `--ignore-file fichier` | fichier d'exceptions (par défaut `.argonis-ignore` du dossier analysé, s'il existe) |
+| `--allow-empty` | accepter une analyse qui ne trouve aucun paquet |
 | `--exposed` | le projet déployé est joignable d'Internet : +10 de priorité, comme une cible qui publie un port |
 | `--format text\|json\|sarif` | sortie (par défaut `text`) |
 | `--output fichier` | écrire la sortie dans un fichier ; le résumé texte reste dans le journal |
 | `--all` | lister aussi le bruit (JSON, SARIF) |
 | `--name nom` | nom du projet affiché |
 
-**Codes de sortie** : `0` aucune faille pertinente au-dessus du seuil, `3` au moins une, `1`
-option invalide ou analyse impossible (OSV injoignable…).
+**Codes de sortie** : `0` rien au-dessus du seuil, `3` au moins une faille bloquante, `1` pas de
+verdict possible : option invalide, aucun paquet trouvé (mauvais dossier, lockfile non commité,
+image sans paquets lisibles ; `--allow-empty` l'accepte), ou analyse incomplète. Une fiche OSV
+non récupérée, ou une source de priorité injoignable (KEV, EPSS, NVD), donne `1` et jamais
+« OK » : la faille manquante, ou sa priorité, aurait pu faire échouer. Pour se passer d'une
+source, la désactiver (`ARGONIS_EPSS_URL=off`) ; `--kev` exige KEV.
 
-**Seul le pertinent fait échouer.** Une faille rangée comme bruit (dépendance de développement,
-code non lié dans le binaire Go, autre plateforme…) est comptée et listée avec `--all`, jamais
-bloquante.
+**Ce qui fait échouer.** Une faille *pertinente*, au-dessus du seuil, et qui appelle un geste :
+une version corrigée est installable, ou elle est exploitée en vrai (KEV). Une faille sans
+correctif publié est listée « en attente d'un correctif » et ne bloque pas : une CI rouge doit
+pouvoir repasser au vert. `--strict` rétablit l'échec sur toute faille pertinente. Une faille
+rangée comme bruit (dépendance de développement, code non lié dans le binaire Go, autre
+plateforme…) est comptée et listée avec `--all`, jamais bloquante.
+
+**Exceptions.** Le fichier `.argonis-ignore` (à la racine du dossier analysé, ou du dossier
+courant pour une image) écarte une faille du verdict, avec sa raison, relue en revue de code :
+
+```
+# identifiant     [expiration AAAA-MM-JJ]   raison (obligatoire)
+CVE-2026-1111     2027-03-31                merge() n'est jamais appelé sur une entrée utilisateur
+GHSA-xxxx-yyyy-zzzz                         faux positif : paquet de test embarqué par erreur
+```
+
+L'identifiant est celui de la fiche ou l'une de ses CVE. Une exception vaut jusqu'à sa date
+incluse ; expirée, elle ne s'applique plus et la sortie le dit. Les failles écartées restent
+listées : texte (« Écartées par une exception »), JSON (`ignored`, `expired_ignores`), SARIF
+(`suppressions`, que GitHub montre comme écartées).
 
 **Le seuil.** La priorité vaut CVSS × 4, +30 si exploitée (KEV), jusqu'à +20 selon EPSS, +10 si
 exposée. Sans exploitation connue ni exposition, `moyenne` (≥ 30) échoue dès une CVSS de 7,5 ;
@@ -40,9 +65,11 @@ exposée. Sans exploitation connue ni exposition, `moyenne` (≥ 30) échoue dè
 une faille exploitée et grave, ou exposée.
 
 **Sorties.** Le texte donne les gestes (« Mettre à jour lodash 4.17.20 → 4.17.21 », la commande),
-pas une liste de CVE ; un `!` marque ceux qui corrigent une faille au-dessus du seuil, et les
-failles bloquantes sans correctif publié sont nommées. Le JSON porte le verdict (`failed`,
-`blocking`), les gestes (`actions`) et les constats (mêmes colonnes que l'export). Le SARIF
+pas une liste de CVE ; un `!` marque ceux qui corrigent une faille bloquante, et les failles
+bloquantes sans correctif publié (exploitées, ou toutes avec `--strict`) sont nommées. Le JSON
+porte le verdict (`failed`, `blocking`), les gestes (`actions`), `waiting` (failles pertinentes
+sans geste, une par faille et paquet, le même compte que le texte) et les constats (mêmes
+colonnes que l'export). Le SARIF
 2.1.0 se charge dans GitHub code scanning : une règle par faille (avec `security-severity`), un
 résultat par paquet touché, en `error` s'il est au-dessus du seuil, `warning` sinon, `note` pour
 le bruit (avec `--all`).
@@ -64,9 +91,16 @@ sudo -u argonis argonis export --format csv > failles.csv    # les failles perti
 sudo -u argonis argonis export --format json --all           # tout : bruit et constats écartés compris
 ```
 
-Sur le principal, base ouverte en lecture seule. Le dashboard propose le même export sous la liste
-de la page Failles, et `/failles/export?format=csv|json` accepte les filtres de la page (`q`,
+Sur le principal, base ouverte en lecture seule. La sortie d'erreur donne la date de la dernière
+analyse réussie, et prévient si elle a plus de deux jours ou s'il n'y en a jamais eu.
+
+Le dashboard propose le même export sous la liste de la page Failles : les liens reprennent les
+filtres affichés. `/failles/export?format=csv|json` accepte les filtres de la page (`q`,
 `severity`, `priority`, `kev=1`, `relevance=all`, `dismissed=1`…) ; `all=1` prend tout.
+
+Le CSV commence par la marque UTF-8 (BOM), pour qu'Excel lise les accents. Un Excel réglé en
+français attend des points-virgules : `--sep ';'` (`sep=%3B` dans l'adresse, lien « CSV pour
+Excel » de la page) ; `--sep tab` donne des tabulations.
 
 Une ligne par constat (une faille sur un paquet d'une cible) : priorité et niveau, pertinence et
 raisons, faille et CVE, sévérité, CVSS, KEV, EPSS, impact, étape, statut de suivi, cible, machine,

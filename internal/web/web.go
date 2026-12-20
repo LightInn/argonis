@@ -745,6 +745,7 @@ var funcs = template.FuncMap{
 	"roles":          func() []string { return store.Roles },
 	"outages":        func() []string { return store.Outages },
 	"roleLabel":      store.RoleLabel,
+	"exportURL":      exportURL,
 	"outageLabel":    store.OutageLabel,
 	"stageLabel":     store.StageLabel,
 	"criticalities":  func() []string { return []string{store.CriticalityHigh, store.CriticalityNormal, store.CriticalityLow} },

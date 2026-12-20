@@ -33,8 +33,26 @@ func TestParseCheck(t *testing.T) {
 	if err != nil || c.opts.Kind != check.KindImage || c.opts.Min != store.PriorityUrgent {
 		t.Fatalf("image : %+v %v", c, err)
 	}
-	if c, err = parseCheck([]string{dir}, io.Discard); err != nil || c.opts.Min != store.PriorityMedium || c.format != check.FormatText {
+	if c, err = parseCheck([]string{dir}, io.Discard); err != nil || c.opts.Min != store.PriorityMedium || c.format != check.FormatText || c.opts.Strict || c.opts.AllowEmpty {
 		t.Fatalf("valeurs par défaut : %+v %v", c, err)
+	}
+	// Exceptions : le fichier du dossier analysé, puis --ignore (répétable).
+	if err := os.WriteFile(filepath.Join(dir, check.IgnoreFile), []byte("CVE-2026-1  2027-01-31  jamais appelé\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err = parseCheck([]string{dir, "--ignore", "GHSA-a,GHSA-b", "--ignore", "GHSA-c", "--strict", "--allow-empty"}, io.Discard)
+	if err != nil || len(c.opts.Ignores) != 4 || c.opts.Ignores[0].ID != "CVE-2026-1" || c.opts.Ignores[0].Expires.IsZero() || c.opts.Ignores[3].ID != "GHSA-c" || !c.opts.Strict || !c.opts.AllowEmpty {
+		t.Fatalf("exceptions : %+v %v", c.opts, err)
+	}
+	if _, err := parseCheck([]string{dir, "--ignore-file", filepath.Join(dir, "absent")}, io.Discard); err == nil {
+		t.Error("fichier d'exceptions absent accepté")
+	}
+	bad := filepath.Join(dir, "sans-raison")
+	if err := os.WriteFile(bad, []byte("CVE-2026-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseCheck([]string{dir, "--ignore-file", bad}, io.Discard); err == nil || !strings.Contains(err.Error(), "sans raison") {
+		t.Errorf("exception sans raison : %v", err)
 	}
 	for _, bad := range [][]string{
 		{"--min", "basse", dir},
@@ -98,5 +116,15 @@ func TestCheckExitCode(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), `"version": "2.1.0"`) {
 		t.Fatalf("SARIF sur la sortie standard :\n%s", stdout.String())
+	}
+
+	// Aucun paquet : une erreur (code 1), pas un « OK ».
+	empty := check.Sources{OSV: oneVulnOSV{}, Scan: func(context.Context, check.Options) ([]inventory.Package, error) { return nil, nil }}
+	if err := checkWith(t.Context(), c, empty, io.Discard); !errors.Is(err, check.ErrEmpty) || errors.Is(err, errAboveThreshold) {
+		t.Fatalf("analyse vide : %v", err)
+	}
+	c.opts.AllowEmpty = true
+	if err := checkWith(t.Context(), c, empty, io.Discard); err != nil {
+		t.Fatalf("--allow-empty : %v", err)
 	}
 }

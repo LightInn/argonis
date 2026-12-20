@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/export"
@@ -49,6 +51,17 @@ type Options struct {
 	// Exposed : le projet déployé est joignable d'Internet (+10 de priorité, comme une cible
 	// qui publie un port sur le serveur).
 	Exposed bool
+	// Strict : toute faille pertinente au-dessus du seuil fait échouer, même sans correctif
+	// publié. Par défaut, seules celles qui ont un geste (version corrigée installable) ou qui
+	// sont exploitées en vrai (KEV) font échouer : une CI rouge doit pouvoir repasser au vert.
+	Strict bool
+	// AllowEmpty : aucun paquet trouvé n'est pas une erreur (sinon : mauvais dossier, lockfile
+	// non commité, image sans paquets lisibles, et la CI resterait verte sans rien contrôler).
+	AllowEmpty bool
+	// Ignores : exceptions (--ignore, .argonis-ignore) ; une exception expirée ne compte plus.
+	Ignores []Ignore
+	// Now : date de référence des expirations (zéro : maintenant).
+	Now time.Time
 }
 
 // Sources : d'où viennent les avis et la menace. Intel nil : ni KEV ni EPSS.
@@ -68,7 +81,15 @@ type Result struct {
 	Findings []*store.Finding // tous les constats, les plus prioritaires d'abord
 	Plan     store.ActionPlan
 	Blocking []*store.Finding // pertinents au-dessus du seuil : ils font échouer
+	Ignored  []Ignored        // auraient fait échouer, écartés par une exception
+	Expired  []Ignore         // exceptions expirées, qui ne s'appliquent plus
 	Warnings []string
+}
+
+// Ignored : un constat qu'une exception empêche de faire échouer.
+type Ignored struct {
+	Finding *store.Finding
+	Rule    *Ignore
 }
 
 // Failed indique qu'au moins une faille pertinente dépasse le seuil.
@@ -94,6 +115,10 @@ func Run(ctx context.Context, o Options, src Sources) (res *Result, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(pkgs) == 0 && !o.AllowEmpty {
+		return nil, fmt.Errorf("%w dans %s : mauvais dossier, lockfile non commité (node_modules est ignoré), "+
+			"ou image sans paquets lisibles ; --allow-empty accepte une analyse vide", ErrEmpty, o.Path)
+	}
 	tmp, err := os.MkdirTemp("", "argonis-check-")
 	if err != nil {
 		return nil, err
@@ -110,8 +135,15 @@ func Run(ctx context.Context, o Options, src Sources) (res *Result, err error) {
 		return nil, err
 	}
 	c := &collector.Collector{Store: st, OSV: src.OSV, Intel: src.Intel, KEV: src.KEV, EPSS: src.EPSS, Node: node}
-	if err := c.Run(ctx, collector.KindMatch); err != nil {
-		return nil, fmt.Errorf("correspondance : %w", err)
+	// Un verdict rendu sur des données incomplètes passerait une CI au vert à tort : une fiche
+	// OSV manquante cache une faille, une source de priorité absente la fait passer sous le seuil.
+	warnings, err := c.MatchOnce(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("analyse incomplète, aucun verdict possible : %w", err)
+	}
+	if len(warnings) > 0 {
+		return nil, fmt.Errorf("analyse incomplète, aucun verdict possible (désactivez une source avec ARGONIS_KEV_URL=off ou ARGONIS_EPSS_URL=off pour vous en passer) : %s",
+			strings.Join(warnings, " ; "))
 	}
 	if res.Findings, err = st.FindingRefs(ctx, store.FindingFilter{All: true, Limit: export.NoLimit}); err != nil {
 		return nil, err
@@ -119,12 +151,12 @@ func Run(ctx context.Context, o Options, src Sources) (res *Result, err error) {
 	if res.Plan, err = st.Actions(ctx, "", ""); err != nil {
 		return nil, err
 	}
-	if scans, err := st.Scans(ctx, 1); err == nil && len(scans) > 0 && scans[0].Message != "" {
-		res.Warnings = append(res.Warnings, scans[0].Message)
-	}
-	res.Blocking = blocking(res.Findings, o)
+	res.verdict()
 	return res, nil
 }
+
+// ErrEmpty : l'analyse n'a trouvé aucun paquet.
+var ErrEmpty = errors.New("aucun paquet trouvé")
 
 // scan inventorie la cible.
 func scan(ctx context.Context, o Options, src Sources) ([]inventory.Package, error) {
@@ -180,18 +212,46 @@ func reportOf(name string, o Options, pkgs []inventory.Package) report.Report {
 	}
 }
 
-// blocking : les constats pertinents, non écartés, qui passent le seuil.
-func blocking(found []*store.Finding, o Options) []*store.Finding {
-	limit := store.MinPriority(o.Min)
-	var out []*store.Finding
-	for _, f := range found {
-		if f.Relevance != relevance.Relevant || f.Dismissed() || f.Priority < limit || (o.KEVOnly && !f.KEV) {
+// verdict range les constats qui passent le seuil : bloquants, ou écartés par une exception.
+func (r *Result) verdict() {
+	o := r.Options
+	now := o.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	var active []*Ignore
+	for i := range o.Ignores {
+		x := &o.Ignores[i]
+		if x.Expired(now) {
+			r.Expired = append(r.Expired, *x)
 			continue
 		}
-		out = append(out, f)
+		active = append(active, x)
 	}
-	return out
+	for _, f := range r.Findings {
+		if !o.blocks(f) {
+			continue
+		}
+		if i := slices.IndexFunc(active, func(x *Ignore) bool { return x.Matches(f) }); i >= 0 {
+			active[i].Matched++
+			r.Ignored = append(r.Ignored, Ignored{Finding: f, Rule: active[i]})
+			continue
+		}
+		r.Blocking = append(r.Blocking, f)
+	}
 }
+
+// blocks : un constat pertinent, non écarté, qui passe le seuil et appelle un geste.
+func (o Options) blocks(f *store.Finding) bool {
+	if f.Relevance != relevance.Relevant || f.Dismissed() || f.Priority < store.MinPriority(o.Min) || (o.KEVOnly && !f.KEV) {
+		return false
+	}
+	return o.Strict || f.KEV || HasAction(f)
+}
+
+// HasAction : une version corrigée est installable, donc un geste du plan corrige ce constat
+// (voir store.Actions). Sans elle, le constat attend un correctif.
+func HasAction(f *store.Finding) bool { return f.Stage() == store.StageAvailable }
 
 // Rule décrit le seuil en clair.
 func (o Options) Rule() string {
@@ -201,6 +261,9 @@ func (o Options) Rule() string {
 	}
 	if o.Min != "" {
 		parts = append(parts, "de priorité "+o.Min+" ou plus")
+	}
+	if !o.Strict && !o.KEVOnly {
+		parts = append(parts, "corrigeable ou exploitée")
 	}
 	if len(parts) == 0 {
 		return "toute faille pertinente"

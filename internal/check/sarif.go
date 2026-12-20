@@ -70,12 +70,19 @@ type sarifRuleProps struct {
 }
 
 type sarifResult struct {
-	RuleID              string            `json:"ruleId"`
-	Level               string            `json:"level"`
-	Message             sarifText         `json:"message"`
-	Locations           []sarifLocation   `json:"locations"`
-	PartialFingerprints map[string]string `json:"partialFingerprints"`
-	Properties          sarifResultProps  `json:"properties"`
+	RuleID              string             `json:"ruleId"`
+	Level               string             `json:"level"`
+	Message             sarifText          `json:"message"`
+	Locations           []sarifLocation    `json:"locations"`
+	PartialFingerprints map[string]string  `json:"partialFingerprints"`
+	Suppressions        []sarifSuppression `json:"suppressions,omitempty"`
+	Properties          sarifResultProps   `json:"properties"`
+}
+
+// sarifSuppression : une exception (.argonis-ignore, --ignore) qui écarte le résultat.
+type sarifSuppression struct {
+	Kind          string `json:"kind"`
+	Justification string `json:"justification"`
 }
 
 type sarifResultProps struct {
@@ -117,13 +124,21 @@ func writeSARIF(w io.Writer, r *Result, all bool) error {
 	for _, f := range r.Blocking {
 		block[f] = true
 	}
+	ignored := map[*store.Finding]*Ignore{}
+	for _, x := range r.Ignored {
+		ignored[x.Finding] = x.Rule
+	}
 	rules := map[string]bool{}
 	for _, f := range r.listed(all) {
 		if !rules[f.VulnID] {
 			rules[f.VulnID] = true
 			run.Tool.Driver.Rules = append(run.Tool.Driver.Rules, ruleOf(f))
 		}
-		run.Results = append(run.Results, r.resultOf(f, block[f]))
+		res := r.resultOf(f, block[f])
+		if x := ignored[f]; x != nil {
+			res.Suppressions = []sarifSuppression{{Kind: "external", Justification: x.Reason + " (" + x.Source + ")"}}
+		}
+		run.Results = append(run.Results, res)
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")

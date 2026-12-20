@@ -281,10 +281,10 @@ argonis passkey list            # passkeys du dashboard
 argonis passkey revoke <id>     # révoque une passkey et ferme ses sessions
 argonis notify test             # message de test vers chaque destination d'alerte
 argonis mcp                     # serveur MCP en lecture seule (stdin/stdout)
-argonis export --format csv     # les failles pertinentes en CSV (ou json ; --all : tout)
+argonis export --format csv     # les failles pertinentes en CSV (ou json ; --all : tout ; --sep ';' pour Excel)
 
 # CI, sans serveur (voir docs/ci.md)
-argonis check .                 # analyse le projet ; code 3 si une faille pertinente dépasse le seuil
+argonis check .                 # analyse le projet ; code 3 si une faille corrigeable ou exploitée dépasse le seuil
 argonis check --image app.tar --min haute --format sarif --output argonis.sarif
 
 # Secondaire

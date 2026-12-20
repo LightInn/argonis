@@ -146,11 +146,35 @@ type Writer struct {
 	n      int
 }
 
-// NewWriter prépare l'écriture dans le format demandé.
-func NewWriter(w io.Writer, format string) (*Writer, error) {
+// BOM : marque d'ordre des octets UTF-8 en tête du CSV. Sans elle, un Excel réglé en français
+// lit le fichier en Windows-1252 (« ExploitÃ©e ») ; LibreOffice et encoding/csv l'acceptent.
+const BOM = "\uFEFF"
+
+// ParseSep lit un séparateur de colonnes CSV : « , » (par défaut), « ; » (Excel en français)
+// ou une tabulation (« tab »).
+func ParseSep(s string) (rune, error) {
+	switch s {
+	case "", ",":
+		return ',', nil
+	case ";":
+		return ';', nil
+	case "tab", "\t", "\\t":
+		return '\t', nil
+	}
+	return 0, fmt.Errorf("séparateur %q : « , », « ; » ou « tab »", s)
+}
+
+// NewWriter prépare l'écriture dans le format demandé ; sep ne vaut que pour le CSV (0 : virgule).
+func NewWriter(w io.Writer, format string, sep rune) (*Writer, error) {
 	switch format {
 	case FormatCSV:
+		if _, err := io.WriteString(w, BOM); err != nil {
+			return nil, err
+		}
 		cw := csv.NewWriter(w)
+		if sep != 0 {
+			cw.Comma = sep
+		}
 		if err := cw.Write(header); err != nil {
 			return nil, err
 		}
@@ -220,9 +244,9 @@ func Filter(all bool) store.FindingFilter {
 	return store.FindingFilter{Relevance: relevance.Relevant, Limit: NoLimit}
 }
 
-// Findings écrit des constats dans le format demandé.
-func Findings(w io.Writer, format string, found []*store.Finding) error {
-	x, err := NewWriter(w, format)
+// Findings écrit des constats dans le format demandé (sep : voir NewWriter).
+func Findings(w io.Writer, format string, sep rune, found []*store.Finding) error {
+	x, err := NewWriter(w, format, sep)
 	if err != nil {
 		return err
 	}

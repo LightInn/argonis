@@ -47,10 +47,13 @@ func hostile() *store.Finding {
 
 func TestCSVNoFormula(t *testing.T) {
 	var buf bytes.Buffer
-	if err := Findings(&buf, FormatCSV, []*store.Finding{hostile()}); err != nil {
+	if err := Findings(&buf, FormatCSV, 0, []*store.Finding{hostile()}); err != nil {
 		t.Fatal(err)
 	}
-	recs, err := csv.NewReader(&buf).ReadAll()
+	if !bytes.HasPrefix(buf.Bytes(), []byte(BOM)) {
+		t.Fatal("CSV sans BOM UTF-8 : Excel le lirait en Windows-1252")
+	}
+	recs, err := csv.NewReader(bytes.NewReader(buf.Bytes()[len(BOM):])).ReadAll()
 	if err != nil || len(recs) != 2 || len(recs[0]) != len(recs[1]) {
 		t.Fatalf("CSV illisible : %v %v", err, recs)
 	}
@@ -75,7 +78,7 @@ func TestJSON(t *testing.T) {
 			found[i] = hostile()
 		}
 		var buf bytes.Buffer
-		if err := Findings(&buf, FormatJSON, found); err != nil {
+		if err := Findings(&buf, FormatJSON, ';', found); err != nil {
 			t.Fatal(err)
 		}
 		var rows []Row
@@ -87,7 +90,28 @@ func TestJSON(t *testing.T) {
 			t.Fatalf("ligne : %+v", rows[0])
 		}
 	}
-	if _, err := NewWriter(&bytes.Buffer{}, "xlsx"); err == nil {
+	if _, err := NewWriter(&bytes.Buffer{}, "xlsx", 0); err == nil {
 		t.Fatal("format inconnu accepté")
+	}
+}
+
+func TestSeparator(t *testing.T) {
+	for in, want := range map[string]rune{"": ',', ",": ',', ";": ';', "tab": '\t'} {
+		if got, err := ParseSep(in); err != nil || got != want {
+			t.Errorf("ParseSep(%q) = %q, %v", in, got, err)
+		}
+	}
+	if _, err := ParseSep("|"); err == nil {
+		t.Error("séparateur inconnu accepté")
+	}
+	var buf bytes.Buffer
+	if err := Findings(&buf, FormatCSV, ';', []*store.Finding{hostile()}); err != nil {
+		t.Fatal(err)
+	}
+	r := csv.NewReader(strings.NewReader(strings.TrimPrefix(buf.String(), BOM)))
+	r.Comma = ';'
+	recs, err := r.ReadAll()
+	if err != nil || len(recs) != 2 || recs[0][0] != "priorite" || recs[0][1] != "niveau" || len(recs[1]) != len(header) {
+		t.Fatalf("CSV « ; » : %v %v", err, recs)
 	}
 }

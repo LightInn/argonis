@@ -53,7 +53,7 @@ Principal :
 
 CI :
   argonis check [dossier] [--image app.tar] [--min urgent|haute|moyenne] [--kev] [--format text|json|sarif]
-                                   analyse un projet ou une image sans serveur ; code 3 au-dessus du seuil
+                                   analyse un projet ou une image sans serveur ; code 3 au-dessus du seuil, exceptions : .argonis-ignore
 
 Secondaire :
   argonis secondary join --token argonis1.… [--join https://principal:8485] [--name nom]

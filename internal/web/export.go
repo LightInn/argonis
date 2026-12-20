@@ -2,15 +2,22 @@ package web
 
 import (
 	"log/slog"
+	"math"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/LightInn/argonis/internal/export"
+	"github.com/LightInn/argonis/internal/relevance"
+	"github.com/LightInn/argonis/internal/store"
 )
 
 // exportFindings : la liste de la page Failles à télécharger, en CSV ou en JSON. Les filtres
 // de la page s'appliquent (q, severity, kev, priority, relevance, dismissed…) ; all=1 prend
-// tout, bruit et constats écartés compris. Mêmes colonnes que `argonis export`.
+// tout, bruit et constats écartés compris ; sep=; sépare les colonnes du CSV par des
+// points-virgules (Excel en français). Mêmes colonnes que `argonis export`.
 func (s *Server) exportFindings(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	format := q.Get("format")
@@ -19,6 +26,11 @@ func (s *Server) exportFindings(w http.ResponseWriter, r *http.Request) {
 	}
 	if format != export.FormatCSV && format != export.FormatJSON {
 		http.Error(w, "format : csv ou json", http.StatusBadRequest)
+		return
+	}
+	sep, err := export.ParseSep(q.Get("sep"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	f := filterFrom(q)
@@ -36,7 +48,38 @@ func (s *Server) exportFindings(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", export.ContentType(format))
 	h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	h.Set("Cache-Control", "no-store")
-	if err := export.Findings(w, format, found); err != nil {
+	if err := export.Findings(w, format, sep, found); err != nil {
 		slog.Warn("export des failles", "erreur", err)
 	}
+}
+
+// exportURL : l'adresse d'export de la liste affichée, avec ses filtres (l'inverse de filterFrom).
+// sep : séparateur du CSV ("" : virgule).
+func exportURL(f store.FindingFilter, format, sep string) string {
+	v := url.Values{"format": {format}}
+	set := func(k, val string, ok bool) {
+		if ok {
+			v.Set(k, val)
+		}
+	}
+	set("sep", sep, sep != "")
+	set("target", f.TargetID, f.TargetID != "")
+	set("severity", strings.ToLower(f.Severity), f.Severity != "")
+	set("q", f.Query, f.Query != "")
+	set("fixable", "1", f.FixableOnly)
+	set("fixable", "0", f.WaitingOnly)
+	set("kev", "1", f.KEVOnly)
+	set("priority", f.Priority, f.Priority != "")
+	set("dismissed", "1", f.Dismissed)
+	switch f.Relevance {
+	case relevance.Relevant:
+	case "":
+		v.Set("relevance", periodAll)
+	default:
+		v.Set("relevance", f.Relevance)
+	}
+	if !f.Since.IsZero() {
+		v.Set("since", strconv.Itoa(max(1, int(math.Round(time.Since(f.Since).Hours()/24)))))
+	}
+	return "/failles/export?" + v.Encode()
 }

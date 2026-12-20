@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/LightInn/argonis/internal/export"
 	"github.com/LightInn/argonis/internal/store"
@@ -60,7 +61,6 @@ func writeText(w io.Writer, r *Result) error {
 	tw.printf("%d %s, %d %s comme bruit (probablement hors d'atteinte ou non utilisées).\n",
 		len(relevant), plural(len(relevant), "faille pertinente", "failles pertinentes"), noise, plural(noise, "masquée", "masquées"))
 	block := r.blockingIDs()
-	covered := map[string]bool{}
 	useful := 0
 	for i := range r.Plan.Actions {
 		a := &r.Plan.Actions[i]
@@ -71,12 +71,13 @@ func writeText(w io.Writer, r *Result) error {
 			tw.printf("\nÀ faire :\n")
 		}
 		useful++
-		tw.action(a, block, covered)
+		tw.action(a, block)
 	}
 	if maint := len(r.Plan.Actions) - useful; maint > 0 {
 		tw.printf("\nEntretien : %d %s que du bruit (voir --format json).\n", maint, plural(maint, "geste ne corrige", "gestes ne corrigent"))
 	}
-	tw.waiting(r, covered)
+	tw.waiting(r)
+	tw.ignored(r)
 	for _, m := range r.Warnings {
 		tw.printf("\nAvertissement : %s\n", m)
 	}
@@ -100,10 +101,9 @@ func (t *textWriter) printf(format string, a ...any) {
 }
 
 // action écrit un geste ; « ! » marque ceux qui corrigent une faille bloquante.
-func (t *textWriter) action(a *store.Action, block, covered map[string]bool) {
+func (t *textWriter) action(a *store.Action, block map[string]bool) {
 	mark, n := " ", 0
 	for _, id := range a.Vulns {
-		covered[id] = true
 		if block[id] {
 			n++
 		}
@@ -125,29 +125,57 @@ func (t *textWriter) action(a *store.Action, block, covered map[string]bool) {
 	}
 }
 
-// waiting : les failles pertinentes sans geste (aucun correctif publié) ; celles qui font
-// échouer sont nommées, puisqu'aucun geste ne les montre.
-func (t *textWriter) waiting(r *Result, covered map[string]bool) {
-	var blockers []string
-	n := 0
+// Waiting : les constats pertinents sans geste (aucune version corrigée installable), un par
+// faille et paquet. Le texte et le JSON (« waiting ») comptent les mêmes.
+func (r *Result) Waiting() []*store.Finding {
+	var out []*store.Finding
 	seen := map[string]bool{}
-	block := r.blockingIDs()
 	for _, f := range r.Relevant() {
-		if covered[f.VulnID] || seen[f.VulnID] {
+		k := f.VulnID + "\x00" + f.Ecosystem + "\x00" + f.Package + "\x00" + f.Version
+		if HasAction(f) || seen[k] {
 			continue
 		}
-		seen[f.VulnID] = true
-		n++
-		if block[f.VulnID] {
-			blockers = append(blockers, fmt.Sprintf("%s (%s %s, priorité %d)", f.VulnID, f.Package, f.Version, f.Priority))
-		}
+		seen[k] = true
+		out = append(out, f)
 	}
-	if n == 0 {
+	return out
+}
+
+// waiting : les failles pertinentes sans geste ; celles qui font échouer (exploitées, ou toutes
+// avec --strict) sont nommées, puisqu'aucun geste ne les montre.
+func (t *textWriter) waiting(r *Result) {
+	waiting := r.Waiting()
+	if len(waiting) == 0 {
 		return
 	}
-	t.printf("\nEn attente d'un correctif : %d %s, rien à faire pour l'instant.\n", n, plural(n, "faille pertinente", "failles pertinentes"))
-	for _, b := range blockers {
-		t.printf("  ! %s\n", b)
+	n := len(waiting)
+	t.printf("\nEn attente d'un correctif : %d %s, rien à installer pour l'instant.\n", n, plural(n, "faille pertinente", "failles pertinentes"))
+	for _, f := range waiting {
+		if !slices.Contains(r.Blocking, f) {
+			continue
+		}
+		kev := ""
+		if f.KEV {
+			kev = ", exploitée en vrai"
+		}
+		t.printf("  ! %s (%s %s, priorité %d%s)\n", f.VulnID, f.Package, f.Version, f.Priority, kev)
+	}
+}
+
+// ignored : les exceptions appliquées, et celles qui ont expiré.
+func (t *textWriter) ignored(r *Result) {
+	if len(r.Ignored) > 0 {
+		t.printf("\nÉcartées par une exception : %d.\n", len(r.Ignored))
+		for _, x := range r.Ignored {
+			until := ""
+			if !x.Rule.Expires.IsZero() {
+				until = ", jusqu'au " + x.Rule.Expires.Format(time.DateOnly)
+			}
+			t.printf("  - %s (%s %s) : %s [%s%s]\n", x.Finding.VulnID, x.Finding.Package, x.Finding.Version, x.Rule.Reason, x.Rule.Source, until)
+		}
+	}
+	for _, x := range r.Expired {
+		t.printf("\nException expirée le %s, elle ne s'applique plus : %s [%s]\n", x.Expires.Format(time.DateOnly), x.ID, x.Source)
 	}
 }
 
@@ -170,6 +198,8 @@ type jsonResult struct {
 	Blocking  []export.Row  `json:"blocking"`
 	Actions   []jsonAction  `json:"actions"`
 	Waiting   int           `json:"waiting"`
+	Ignored   []jsonIgnored `json:"ignored"`
+	Expired   []Ignore      `json:"expired_ignores"`
 	Findings  []export.Row  `json:"findings"`
 	Counts    jsonCounts    `json:"counts"`
 	Warnings  []string      `json:"warnings"`
@@ -178,7 +208,13 @@ type jsonResult struct {
 type jsonThreshold struct {
 	Min     string `json:"min"`
 	KEVOnly bool   `json:"kev_only"`
+	Strict  bool   `json:"strict"`
 	Rule    string `json:"rule"`
+}
+
+type jsonIgnored struct {
+	Ignore  Ignore     `json:"ignore"`
+	Finding export.Row `json:"finding"`
 }
 
 type jsonCounts struct {
@@ -207,11 +243,15 @@ func writeJSON(w io.Writer, r *Result, all bool) error {
 	relevant := r.Relevant()
 	out := jsonResult{
 		Target: r.Name, Kind: r.Options.Kind, Path: r.Options.Path, Packages: r.Packages,
-		Threshold: jsonThreshold{Min: r.Options.Min, KEVOnly: r.Options.KEVOnly, Rule: r.Options.Rule()},
-		Failed:    r.Failed(), Blocking: rows(r.Blocking), Actions: []jsonAction{}, Waiting: r.Plan.Waiting,
+		Threshold: jsonThreshold{Min: r.Options.Min, KEVOnly: r.Options.KEVOnly, Strict: r.Options.Strict, Rule: r.Options.Rule()},
+		Failed:    r.Failed(), Blocking: rows(r.Blocking), Actions: []jsonAction{}, Waiting: len(r.Waiting()),
+		Ignored: []jsonIgnored{}, Expired: slices.Concat([]Ignore{}, r.Expired),
 		Findings: rows(r.listed(all)),
 		Counts:   jsonCounts{Relevant: len(relevant), Noise: len(r.Findings) - len(relevant)},
 		Warnings: slices.Concat([]string{}, r.Warnings),
+	}
+	for _, x := range r.Ignored {
+		out.Ignored = append(out.Ignored, jsonIgnored{Ignore: *x.Rule, Finding: export.FromFinding(x.Finding)})
 	}
 	block := r.blockingIDs()
 	for i := range r.Plan.Actions {

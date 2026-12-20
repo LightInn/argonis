@@ -422,6 +422,35 @@ type Notifier struct {
 	Now    func() time.Time // horloge (time.Now par défaut), réglable pour les tests
 }
 
+// planOf : les gestes du plan d'un dossier, calculés une fois par tour.
+func (n *Notifier) planOf(ctx context.Context, plans map[string]gestures, folder string) (gestures, error) {
+	if g, ok := plans[folder]; ok {
+		return g, nil
+	}
+	g, err := n.gestures(folderCtx(ctx, folder))
+	if err == nil {
+		plans[folder] = g
+	}
+	return g, err
+}
+
+// inFolder : les constats des cibles d'un dossier ("" : tous), sur une copie.
+func inFolder(fs []store.Finding, folder string) []store.Finding {
+	if folder == "" {
+		return fs
+	}
+	return slices.DeleteFunc(slices.Clone(fs), func(f store.Finding) bool { return !store.InFolder(f.Folder, folder) })
+}
+
+// folderCtx restreint les lectures au dossier d'une destination ("" : toute la flotte) : un
+// geste n'y nomme que les cibles du dossier.
+func folderCtx(ctx context.Context, folder string) context.Context {
+	if folder == "" {
+		return ctx
+	}
+	return store.WithFolder(ctx, folder)
+}
+
 // General : les destinations qui ne sont réservées à aucun dossier, seules à recevoir ce
 // qui concerne toute la flotte.
 func (n *Notifier) General() []Hook {
@@ -559,17 +588,14 @@ func (n *Notifier) Run(ctx context.Context) error {
 		return err
 	}
 	findings = slices.DeleteFunc(findings, func(f store.Finding) bool { return !Actionable(f) })
-	g, err := n.gestures(ctx)
-	if err != nil {
-		return err
-	}
+	plans := map[string]gestures{} // les gestes du plan, par dossier ("" : toute la flotte)
 	var errs []string
 	for _, h := range n.Hooks {
-		mine := findings
-		if h.Folder != "" {
-			mine = slices.DeleteFunc(slices.Clone(findings), func(f store.Finding) bool { return !store.InFolder(f.Folder, h.Folder) })
+		g, err := n.planOf(ctx, plans, h.Folder)
+		if err != nil {
+			return err
 		}
-		sent, err := n.sendTo(ctx, h, mine, g)
+		sent, err := n.sendTo(ctx, h, inFolder(findings, h.Folder), g)
 		if err != nil {
 			return err
 		}

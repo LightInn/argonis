@@ -29,6 +29,9 @@ type Report struct {
 	Signals     int      // signaux d'intrusion à examiner
 	Checked     bool     // le contrôle d'intrusion est actif et a vérifié au moins une machine
 	Link        string
+	// Folder : rapport d'une destination réservée à ce dossier. Il ne parle que de ses cibles :
+	// ni machines silencieuses ni intrusions, qui concernent toute la flotte.
+	Folder string
 }
 
 // reportListed : les gestes urgents nommés ; les suivants sont comptés.
@@ -36,8 +39,13 @@ const reportListed = 5
 
 // BuildReport lit l'état de la semaine qui finit à now. intrusion : le contrôle d'intrusion
 // est actif ; coupé, ses anciens passages ne rendent aucune machine « non vérifiée ».
+//
+// Un contexte restreint à un dossier (store.WithFolder) donne le rapport de ce dossier.
 func BuildReport(ctx context.Context, st *store.Store, now time.Time, link string, intrusion bool) (Report, error) {
-	r := Report{From: now.AddDate(0, 0, -6), To: now, Link: link}
+	r := Report{From: now.AddDate(0, 0, -6), To: now, Link: link, Folder: store.FolderScope(ctx)}
+	if r.Folder != "" {
+		return folderReport(ctx, st, r)
+	}
 	stats, err := st.HistoryStats(ctx, 7, now.Location())
 	if err != nil {
 		return r, err
@@ -59,6 +67,21 @@ func BuildReport(ctx context.Context, st *store.Store, now time.Time, link strin
 	}
 	err = addIntrusions(ctx, &r, st, now, intrusion)
 	return r, err
+}
+
+// folderReport : le rapport d'un dossier, sur ses seules cibles.
+func folderReport(ctx context.Context, st *store.Store, r Report) (Report, error) {
+	day0 := time.Date(r.From.Year(), r.From.Month(), r.From.Day(), 0, 0, 0, 0, r.From.Location())
+	var err error
+	if r.Fixed, r.New, err = st.FolderChanges(ctx, day0); err != nil {
+		return r, err
+	}
+	plan, err := st.Actions(ctx, "", "")
+	if err != nil {
+		return r, err
+	}
+	addPlan(&r, plan)
+	return r, nil
 }
 
 func addPlan(r *Report, plan store.ActionPlan) {
@@ -116,7 +139,11 @@ func day(t time.Time) string { return fmt.Sprintf("%d %s", t.Day(), months[t.Mon
 
 // Title : la première ligne du rapport.
 func (r Report) Title() string {
-	return "ARGONIS · semaine du " + day(r.From) + " au " + day(r.To)
+	t := "ARGONIS · semaine du " + day(r.From) + " au " + day(r.To)
+	if r.Folder != "" {
+		t += " · dossier " + r.Folder
+	}
+	return t
 }
 
 // Text met le rapport en forme : un titre, quelques lignes, le lien.
@@ -131,7 +158,10 @@ func (r Report) Title() string {
 //	https://argonis.exemple.fr/correctifs
 func (r Report) Text() string {
 	lines := []string{r.Title()}
-	if r.Quiet() {
+	switch {
+	case r.Quiet() && r.Folder != "":
+		lines = append(lines, "Rien à faire : aucun geste en attente.")
+	case r.Quiet():
 		l := "Rien à faire : aucun geste en attente, toutes les machines répondent"
 		if r.Checked {
 			l += " et sont vérifiées"

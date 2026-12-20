@@ -77,14 +77,19 @@ func (c *Collector) sendReport(ctx context.Context, now time.Time, hooks []notif
 	if len(hooks) == 0 {
 		return "échec : aucune destination : ajoutez-en une dans les réglages des alertes"
 	}
-	r, err := notify.BuildReport(ctx, c.Store, now, c.Report.Link, c.IntrusionEvery > 0)
-	if err != nil {
-		slog.Warn("rapport de la semaine", "erreur", err)
-		return "échec : " + err.Error()
-	}
 	n := &notify.Notifier{Store: c.Store, Sender: notify.NewSender(c.Version)}
+	reports := map[string]notify.Report{} // un rapport par dossier ("" : toute la flotte)
 	var errs []string
 	for _, h := range hooks {
+		r, ok := reports[h.Folder]
+		if !ok {
+			var err error
+			if r, err = notify.BuildReport(inFolder(ctx, h.Folder), c.Store, now, c.Report.Link, c.IntrusionEvery > 0); err != nil {
+				slog.Warn("rapport de la semaine", "erreur", err)
+				return "échec : " + err.Error()
+			}
+			reports[h.Folder] = r
+		}
 		if err := n.SendReport(ctx, h, r); err != nil {
 			errs = append(errs, err.Error())
 			continue
@@ -98,6 +103,14 @@ func (c *Collector) sendReport(ctx context.Context, now time.Time, hooks []notif
 		return fmt.Sprintf("échec : %d destination(s) sur %d (nouvel essai dans l'heure) : %s", len(errs), len(hooks), strings.Join(errs, " ; "))
 	}
 	return fmt.Sprintf("ok : %d destination(s)", len(hooks))
+}
+
+// inFolder restreint les lectures au dossier d'une destination ("" : toute la flotte).
+func inFolder(ctx context.Context, folder string) context.Context {
+	if folder == "" {
+		return ctx
+	}
+	return store.WithFolder(ctx, folder)
 }
 
 // reportLastKey : la date du dernier rapport reçu par cette destination (son identifiant est

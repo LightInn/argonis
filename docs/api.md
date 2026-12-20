@@ -108,7 +108,7 @@ Une cible peut être rangée dans un dossier (au plus un) et porter des étiquet
 - Cibles de `GET /api/v1/summary` et constats (`/findings`, `/vulns/{id}`) : `folder` (absent : aucun dossier) et `labels[]` (absent : aucune).
 - `GET /api/v1/summary` : `folders[]` `{name, targets}`, tous les dossiers de la flotte (même quand la réponse est restreinte), absent s'il n'y en a pas ; `folder` : le dossier auquel la réponse est restreinte.
 - Paramètre `folder` sur toutes les lectures (`/summary`, `/findings`, `/actions`, `/remediation`…) : la réponse ne parle que des cibles de ce dossier (compteurs, cibles, constats, plan d'action) ; `folder=-` : les cibles sans dossier. Sans le paramètre, tout, comme avant.
-- `GET /api/v1/settings` : chaque destination d'alerte gagne `folder` quand elle est réservée à un dossier (option `dossier=nom` après l'adresse) : elle ne reçoit que les failles de ce dossier ; les événements de la flotte (machine silencieuse, veille, intrusion) ne vont qu'aux destinations sans dossier.
+- `GET /api/v1/settings` : chaque destination d'alerte gagne `folder` quand elle est réservée à un dossier (option `dossier=nom` après l'adresse) : elle ne reçoit que les failles de ce dossier ; les événements de la flotte (machine silencieuse, veille, intrusion) ne vont qu'aux destinations sans dossier, et le rapport de la semaine qu'elle reçoit ne parle que de ce dossier.
 - `argonis mcp` : `argonis_summary` et `argonis_findings` acceptent `folder`.
 
 

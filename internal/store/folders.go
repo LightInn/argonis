@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
 )
 
@@ -123,8 +125,10 @@ func (p FleetPattern) matches(t *Target) bool {
 			vals = []string{t.Deploy.Namespace}
 		}
 	case fieldCluster:
-		// Un cluster Kubernetes est vu par la machine qui le porte (k3s, nœud lu par Argonis).
-		if t.Deploy != nil && t.Deploy.Runtime == report.RuntimeKube {
+		// Le cluster Kubernetes d'un pod (voir ClusterOf) ; inconnu, la machine qui le porte.
+		if c := ClusterOf(t.Deploy); c != "" {
+			vals = []string{c}
+		} else if t.Deploy != nil && t.Deploy.Runtime == report.RuntimeKube {
 			vals = []string{t.Node}
 		}
 	case fieldImage:
@@ -188,14 +192,21 @@ func splitLabels(s string) []string {
 // SetFleetRules publie les règles effectives (le collecteur, à chaque relecture des
 // réglages). Rien n'est écrit si elles n'ont pas changé : une écriture invalide l'instantané.
 func (s *Store) SetFleetRules(ctx context.Context, folders, labels string) error {
+	var oldF, oldL string
+	err := s.db.QueryRowContext(ctx, `SELECT folders, labels FROM fleet_rules WHERE id = 1`).Scan(&oldF, &oldL)
+	switch {
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return err
+	case oldF == folders && oldL == labels: // rien à écrire : ni verrou ni data_gen
+		return nil
+	}
 	defer s.InvalidateReadCache()
-	if folders == "" && labels == "" { // ne crée pas de ligne pour rien (aucune règle)
-		_, err := s.db.ExecContext(ctx, `DELETE FROM fleet_rules`)
+	if folders == "" && labels == "" { // pas de ligne pour rien (aucune règle)
+		_, err = s.exec(ctx, `DELETE FROM fleet_rules`)
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO fleet_rules(id, folders, labels) VALUES (1, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET folders=excluded.folders, labels=excluded.labels
-		WHERE folders IS NOT excluded.folders OR labels IS NOT excluded.labels`, folders, labels)
+	_, err = s.exec(ctx, `INSERT INTO fleet_rules(id, folders, labels) VALUES (1, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET folders=excluded.folders, labels=excluded.labels`, folders, labels)
 	return err
 }
 
@@ -343,4 +354,33 @@ func (s *Store) Folders(ctx context.Context) ([]Folder, error) {
 	}
 	slices.SortFunc(out, func(a, b Folder) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return out, nil
+}
+
+// FolderChanges compte les failles pertinentes apparues et disparues depuis from sur les cibles
+// du dossier du contexte (voir WithFolder) : le rapport de la semaine d'une destination
+// réservée à un dossier. Une cible retirée depuis n'y compte plus.
+func (s *Store) FolderChanges(ctx context.Context, from time.Time) (resolved, appeared int, err error) {
+	sn, err := s.snap(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	in := make(map[string]bool, len(sn.targets))
+	for _, t := range sn.targets {
+		in[t.ID] = true
+	}
+	err = s.each(ctx, `SELECT target_id, kind FROM history_events WHERE relevance = ? AND at >= ?`, func(r *sql.Rows) error {
+		var id, kind string
+		if err := r.Scan(&id, &kind); err != nil {
+			return err
+		}
+		switch {
+		case !in[id]:
+		case kind == EventNew:
+			appeared++
+		case Resolves(kind):
+			resolved++
+		}
+		return nil
+	}, relevance.Relevant, from.UTC().Format(time.RFC3339))
+	return resolved, appeared, err
 }

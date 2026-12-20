@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/store"
@@ -83,5 +84,41 @@ func TestBroadcastSkipsFolderHooks(t *testing.T) {
 	}
 	if paths["/client"] != 0 || paths["/tout"] != 1 {
 		t.Errorf("%v", paths)
+	}
+}
+
+// Le rapport d'une destination réservée à un dossier ne parle que de ses cibles.
+func TestFolderReport(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.ReplacePackages(ctx, "image:shop", []store.Pkg{{Ecosystem: "npm", Name: "vite", Version: "5"}}, ""))
+	must(st.ReplacePackages(ctx, "image:blog", []store.Pkg{{Ecosystem: "npm", Name: "lodash", Version: "1"}}, ""))
+	must(st.SyncTargets(ctx, "vps1", []store.Target{
+		{ID: "vps1/container:shop", Kind: "container", Name: "shop", Source: "image:shop", CoolifyName: "shop", CoolifyProject: "client", CoolifyFQDN: "https://shop.exemple.org", CoolifyGit: "c/shop main abc"},
+		{ID: "vps1/container:blog", Kind: "container", Name: "blog", Source: "image:blog", CoolifyName: "blog", CoolifyProject: "perso", CoolifyFQDN: "https://blog.exemple.org", CoolifyGit: "me/blog main abc"},
+	}, ""))
+	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-shop", Severity: "CRITICAL", Score: 9.8, CVEs: []string{"CVE-2026-9"}}))
+	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-blog", Severity: "CRITICAL", Score: 9.8, CVEs: []string{"CVE-2026-8"}}))
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "vite", Version: "5"}, []store.PkgVuln{{VulnID: "GHSA-shop", Fixed: "5.1"}}))
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "lodash", Version: "1"}, []store.PkgVuln{{VulnID: "GHSA-blog", Fixed: "1.1"}}))
+	must(st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2026-9"}, {CVE: "CVE-2026-8"}}))
+	must(st.SetFleetRules(ctx, "client-a=project:client", ""))
+
+	now := time.Now()
+	all, err := BuildReport(ctx, st, now, "", false)
+	must(err)
+	mine, err := BuildReport(store.WithFolder(ctx, "client-a"), st, now, "", false)
+	must(err)
+	if len(all.Urgent) != 2 || len(mine.Urgent) != 1 || !strings.Contains(mine.Urgent[0], "shop") {
+		t.Fatalf("gestes : tout %v, dossier %v", all.Urgent, mine.Urgent)
+	}
+	if !strings.Contains(mine.Title(), "dossier client-a") || strings.Contains(mine.Text(), "machines") {
+		t.Errorf("rapport du dossier :\n%s", mine.Text())
 	}
 }

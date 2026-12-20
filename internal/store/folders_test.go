@@ -39,6 +39,7 @@ func TestFleetPlace(t *testing.T) {
 	}
 	shop := &Target{ID: "vps1/container:shop-web", Name: "shop-web", Project: "Shop", Node: "vps1"}
 	pod := &Target{ID: "k3s1/pod:x", Name: "x", Node: "k3s1", Deploy: &report.Deploy{Runtime: report.RuntimeKube, Namespace: "prod-a"}}
+	podEU := &Target{ID: "n1/pod:y", Name: "y", Node: "n1", Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: "k3s-eu"}}
 	img := &Target{ID: "vps1/container:y", Name: "y", Image: "ghcr.io/moi/app:1.2@sha256:abc"}
 	other := &Target{ID: "vps1/container:z", Name: "z", Node: "k3s-ish"}
 
@@ -47,6 +48,9 @@ func TestFleetPlace(t *testing.T) {
 	}
 	if f, l := fl.place(pod, targetSetting{}); f != "k8s" || !slices.Equal(l, []string{"env:prod"}) {
 		t.Errorf("pod : %q %v", f, l)
+	}
+	if f, _ := fl.place(podEU, targetSetting{}); f != "k8s" {
+		t.Errorf("cluster nommé : %q", f)
 	}
 	if f, _ := fl.place(img, targetSetting{}); f != "images" {
 		t.Errorf("image sans tag ni condensat : %q", f)

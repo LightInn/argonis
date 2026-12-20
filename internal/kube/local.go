@@ -1,6 +1,6 @@
 package kube
 
-// Argonis installé en service sur un nœud k3s (ou RKE2) : le cluster est lu avec le
+// Argonis installé en service sur un nœud k3s (ou RKE2, k0s, MicroK8s, kubeadm) : le cluster est lu avec le
 // kubeconfig du nœud, seuls les pods de ce nœud sont rapportés, et leurs images sont
 // exportées du containerd du nœud par son propre `ctr`, sans passer par le registre.
 
@@ -39,9 +39,11 @@ type Distro struct {
 	Ctr [][]string
 }
 
-const ctrCmd = "ctr" // sous-commande de k3s
+const ctrCmd = "ctr" // sous-commande de k3s et de k0s
 
-// Distros : k3s, puis RKE2 (mêmes conventions, autres dossiers).
+// Distros : les distributions reconnues, dans l'ordre de détection. Toutes rangent les
+// images des pods dans un containerd, espace de noms k8s.io ; leurs chemins sont ceux de
+// leur documentation. kubeadm vient en dernier : ses fichiers sont les plus génériques.
 var Distros = []Distro{
 	{
 		Name:            "k3s",
@@ -61,9 +63,36 @@ var Distros = []Distro{
 		Socket:          "/run/k3s/containerd/containerd.sock",
 		Ctr:             [][]string{{"/var/lib/rancher/rke2/bin/ctr"}},
 	},
+	{
+		// k0s : admin.conf sur un contrôleur, kubelet.conf sur un worker (un contrôleur sans
+		// --enable-worker n'a pas de pods).
+		Name:            "k0s",
+		Kubeconfig:      "/var/lib/k0s/pki/admin.conf",
+		AgentKubeconfig: "/var/lib/k0s/kubelet.conf",
+		KubeletCert:     "/var/lib/k0s/kubelet/pki/kubelet-client-current.pem",
+		Socket:          "/run/k0s/containerd.sock",
+		Ctr:             [][]string{{"/usr/local/bin/k0s", ctrCmd}, {"/usr/bin/k0s", ctrCmd}, {"k0s", ctrCmd}},
+	},
+	{
+		// MicroK8s (snap) : le kubelet s'authentifie par jeton, le nom du nœud est le nom d'hôte.
+		Name:            "microk8s",
+		Kubeconfig:      "/var/snap/microk8s/current/credentials/client.config",
+		AgentKubeconfig: "/var/snap/microk8s/current/credentials/kubelet.config",
+		Socket:          "/var/snap/microk8s/common/run/containerd.sock",
+		Ctr:             [][]string{{"/snap/microk8s/current/bin/ctr"}},
+	},
+	{
+		// kubeadm (Kubernetes standard) avec containerd ; sous CRI-O, pas de ctr : le registre sert.
+		Name:            "kubeadm",
+		Kubeconfig:      "/etc/kubernetes/admin.conf",
+		AgentKubeconfig: "/etc/kubernetes/kubelet.conf",
+		KubeletCert:     "/var/lib/kubelet/pki/kubelet-client-current.pem",
+		Socket:          "/run/containerd/containerd.sock",
+		Ctr:             [][]string{{"/usr/bin/ctr"}, {"/usr/local/bin/ctr"}},
+	},
 }
 
-// DetectLocal dit si un nœud k3s (ou RKE2) tourne sur la machine montée en root : un de ses
+// DetectLocal dit si un nœud Kubernetes (k3s, RKE2, k0s, MicroK8s, kubeadm) tourne sur la machine montée en root : un de ses
 // kubeconfig est présent. Le socket containerd seul ne suffit pas : sans kubeconfig, ni
 // projet, ni charge de travail, ni exposition.
 func DetectLocal(root string) (Distro, bool) {
@@ -189,10 +218,12 @@ func ParseKubeconfig(b []byte, root string) (Kubeconfig, error) {
 // (« system:node:nom ») fait foi ; à défaut « node-name » de la configuration, puis le nom
 // d'hôte (en minuscules, comme k3s).
 func NodeName(root string, d Distro) string {
-	if n := certNodeName(filepath.Join(root, d.KubeletCert)); n != "" {
-		return n
+	if d.KubeletCert != "" {
+		if n := certNodeName(filepath.Join(root, d.KubeletCert)); n != "" {
+			return n
+		}
 	}
-	if b, err := os.ReadFile(filepath.Join(root, d.Config)); err == nil {
+	if b, err := readOpt(root, d.Config); err == nil {
 		var c struct {
 			NodeName string `yaml:"node-name"`
 		}
@@ -210,19 +241,30 @@ func certNodeName(path string) string {
 	if err != nil {
 		return ""
 	}
-	blk, _ := pem.Decode(b)
-	if blk == nil {
-		return ""
+	// kubelet-client-current.pem (k0s, kubeadm) porte la clé à côté du certificat.
+	for blk, rest := pem.Decode(b); blk != nil; blk, rest = pem.Decode(rest) {
+		if blk.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(blk.Bytes)
+		if err != nil {
+			return ""
+		}
+		n, ok := strings.CutPrefix(cert.Subject.CommonName, "system:node:")
+		if !ok {
+			return ""
+		}
+		return n
 	}
-	cert, err := x509.ParseCertificate(blk.Bytes)
-	if err != nil {
-		return ""
+	return ""
+}
+
+// readOpt lit un fichier facultatif de la distribution ("" : pas de tel fichier).
+func readOpt(root, p string) ([]byte, error) {
+	if p == "" {
+		return nil, os.ErrNotExist
 	}
-	n, ok := strings.CutPrefix(cert.Subject.CommonName, "system:node:")
-	if !ok {
-		return ""
-	}
-	return n
+	return os.ReadFile(filepath.Join(root, p))
 }
 
 // findCtr rend la première commande `ctr` disponible de la distribution, ou nil.

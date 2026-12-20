@@ -248,7 +248,7 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_EOL_URL` | API d'endoflife.date | fins de support et dernières versions des services de l'hôte (PostgreSQL, MongoDB…) ; `off` pour désactiver |
 | `ARGONIS_NVD_KEY` / `ARGONIS_NVD_KEY_FILE` | vide | clé d'API NIST facultative (40 CVE par passage au lieu de 5) |
 | `ARGONIS_FEEDS` | vide | flux RSS ou Atom de veille, séparés par des espaces |
-| `ARGONIS_K3S` | `auto` | pods du nœud k3s ou RKE2 de la machine (`auto` : kubeconfig détecté, voir [K3s](#k3s--argonis-installé-sur-un-nœud)) |
+| `ARGONIS_K3S` | `auto` | pods du nœud Kubernetes de la machine : k3s, RKE2, k0s, MicroK8s, kubeadm (`auto` : kubeconfig détecté, voir [K3s](#k3s--argonis-installé-sur-un-nœud)) |
 | `ARGONIS_INCUS` | `auto` | inventaire des instances Incus (`auto` : socket détecté) |
 | `ARGONIS_INCUS_SOCKET` | `/var/lib/incus/unix.socket` | socket de l'API Incus |
 | `ARGONIS_INCUS_PROJECT` | vide | projet Incus à inventorier ; vide : tous |
@@ -520,7 +520,17 @@ helm install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-n
 
 ## K3s : Argonis installé sur un nœud
 
-Installé en service (principal ou secondaire) sur un nœud **k3s** ou **RKE2**, Argonis inventorie, en plus du système, les pods qui tournent **sur ce nœud**, sans réglage : il détecte `/etc/rancher/k3s/k3s.yaml` (nœud serveur) ou `/var/lib/rancher/k3s/agent/kubelet.kubeconfig` (nœud agent ; idem sous `rke2`).
+Installé en service (principal ou secondaire) sur un nœud **k3s**, **RKE2**, **k0s**, **MicroK8s** ou **kubeadm**, Argonis inventorie, en plus du système, les pods qui tournent **sur ce nœud**, sans réglage. Il détecte le kubeconfig de l'administrateur (nœud serveur) ou celui du kubelet (tout nœud) :
+
+| Distribution | Kubeconfig (serveur, puis kubelet) | containerd | `ctr` |
+| --- | --- | --- | --- |
+| k3s | `/etc/rancher/k3s/k3s.yaml`, `/var/lib/rancher/k3s/agent/kubelet.kubeconfig` | `/run/k3s/containerd/containerd.sock` | `k3s ctr` |
+| RKE2 | `/etc/rancher/rke2/rke2.yaml`, `/var/lib/rancher/rke2/agent/kubelet.kubeconfig` | `/run/k3s/containerd/containerd.sock` | `/var/lib/rancher/rke2/bin/ctr` |
+| k0s | `/var/lib/k0s/pki/admin.conf`, `/var/lib/k0s/kubelet.conf` | `/run/k0s/containerd.sock` | `k0s ctr` |
+| MicroK8s | `/var/snap/microk8s/current/credentials/client.config`, `…/kubelet.config` | `/var/snap/microk8s/common/run/containerd.sock` | `/snap/microk8s/current/bin/ctr` |
+| kubeadm | `/etc/kubernetes/admin.conf`, `/etc/kubernetes/kubelet.conf` | `/run/containerd/containerd.sock` | `/usr/bin/ctr` |
+
+Non pris en charge : un kubeconfig qui s'authentifie par un programme externe (`exec`, `auth-provider` : EKS, GKE, AKS), les nœuds sous **CRI-O** (OpenShift, certains kubeadm : pas de `ctr`, les images viennent alors du registre), `crictl` (il ne sait pas exporter une image), Talos (pas de service sur l'hôte), kind et minikube (le nœud est un conteneur : installez Argonis dans le cluster). Les chemins de RKE2, k0s, MicroK8s et kubeadm viennent de leur documentation et sont testés sur des arborescences factices, pas sur de vrais nœuds.
 
 - **Chaque nœud rapporte ses propres pods** (filtre `spec.nodeName`, nom lu dans le certificat du kubelet). Avec un Argonis par nœud, aucun pod n'est compté deux fois, les droits du kubelet suffisent sur un agent, et un nœud éteint n'emporte que ses pods. Un déploiement réparti sur trois nœuds apparaît sur chacun des trois, comme une même image sur trois hôtes Docker.
 - **Les images sont exportées du containerd du nœud** par son `k3s ctr` (`images export`, architecture du nœud) : c'est l'image qui tourne, sans réseau ni identifiants de registre, y compris une image importée à la main. Si l'export échoue, Argonis la télécharge depuis son registre, comme dans le cluster.

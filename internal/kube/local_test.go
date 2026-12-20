@@ -123,6 +123,12 @@ func kubeletCert(t *testing.T, cn string) []byte {
 // l'archive demandée, ou échoue si fail.
 func fakeCtr(t *testing.T, root, srcTar string, fail bool) (argsFile string) {
 	t.Helper()
+	return fakeCtrAt(t, filepath.Join(root, "usr/local/bin/k3s"), srcTar, fail)
+}
+
+// fakeCtrAt pose le faux binaire au chemin donné.
+func fakeCtrAt(t *testing.T, bin, srcTar string, fail bool) (argsFile string) {
+	t.Helper()
 	argsFile = filepath.Join(t.TempDir(), "args")
 	script := "#!/bin/sh\necho \"$@\" > '" + argsFile + "'\n"
 	if fail {
@@ -130,7 +136,7 @@ func fakeCtr(t *testing.T, root, srcTar string, fail bool) (argsFile string) {
 	} else {
 		script += "for a; do out=$prev; prev=$a; done\ncp '" + srcTar + "' \"$out\"\n"
 	}
-	writeFile(t, filepath.Join(root, "usr/local/bin/k3s"), []byte(script), 0o700)
+	writeFile(t, bin, []byte(script), 0o700)
 	return argsFile
 }
 
@@ -365,5 +371,58 @@ func TestNodeYieldsToClusterReader(t *testing.T) {
 	c.YieldToCluster = false // ARGONIS_K3S=true : rapportés quand même
 	if cs, err = c.Containers(ctx); err != nil || len(cs) != 1 || len(c.Warnings()) != 0 {
 		t.Fatalf("ARGONIS_K3S=true : %+v %v", cs, err)
+	}
+}
+
+// Chaque distribution reconnue, sur une arborescence factice de nœud agent : détection,
+// kubeconfig du kubelet (fichiers), nom du nœud, et export par son propre ctr et son socket.
+func TestLocalDistros(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("script shell")
+	}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	srv := fakeK3s(t, "nginx:1.27", "docker.io/library/nginx@"+digest)
+	src := randomTar(t)
+	keyPEM := []byte("-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n")
+	host, _ := os.Hostname()
+	for _, d := range Distros {
+		t.Run(d.Name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "ca/server-ca.crt"), certPEM(srv), 0o600)
+			kc := "clusters:\n- cluster:\n    certificate-authority: /ca/server-ca.crt\n    server: " + srv.URL + "\nusers:\n- user:\n    token: tok\n"
+			writeFile(t, filepath.Join(root, d.AgentKubeconfig), []byte(kc), 0o600)
+			want := strings.ToLower(host) // MicroK8s : le nom d'hôte
+			if d.KubeletCert != "" {
+				// La clé d'abord : le certificat est cherché parmi les blocs.
+				writeFile(t, filepath.Join(root, d.KubeletCert), append(keyPEM, kubeletCert(t, "system:node:noeud-1")...), 0o600)
+				want = "noeud-1"
+			}
+			argsFile := fakeCtrAt(t, filepath.Join(root, d.Ctr[0][0]), src, false)
+
+			got, ok := DetectLocal(root)
+			if !ok || got.Name != d.Name {
+				t.Fatalf("détecté %q, attendu %q", got.Name, d.Name)
+			}
+			c, err := OpenLocal(root, got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.NodeName != want || !c.KubeletIdentity || c.Local == nil {
+				t.Fatalf("nœud %q (attendu %q), kubelet %v, export %v", c.NodeName, want, c.KubeletIdentity, c.Local)
+			}
+			c.NodeName = "noeud-1"
+			ctx := context.Background()
+			cs, err := c.Containers(ctx)
+			if err != nil || len(cs) != 1 {
+				t.Fatalf("pods : %+v %v", cs, err)
+			}
+			if _, err := c.SaveImage(ctx, digest, t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			args, _ := os.ReadFile(argsFile)
+			if !strings.Contains(string(args), "--address "+filepath.Join(root, d.Socket)+" --namespace k8s.io images export") {
+				t.Fatalf("ctr appelé avec %s", args)
+			}
+		})
 	}
 }

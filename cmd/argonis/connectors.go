@@ -60,7 +60,7 @@ func newInventorier(cfg config.Config) (collector.Inventorier, func(), error) {
 	return iv, cleanup, nil
 }
 
-// localK3s ouvre le k3s (ou RKE2) de cette machine : ARGONIS_K3S=auto le prend s'il est
+// localK3s ouvre le nœud Kubernetes (k3s, RKE2, k0s, MicroK8s, kubeadm) de cette machine : ARGONIS_K3S=auto le prend s'il est
 // détecté et joignable, true l'exige, false l'ignore. Chaque nœud ne rapporte que ses pods.
 func localK3s(cfg config.Config) (*kube.Client, bool, error) {
 	if cfg.K3s == "false" {
@@ -69,7 +69,7 @@ func localK3s(cfg config.Config) (*kube.Client, bool, error) {
 	d, found := kube.DetectLocal(cfg.HostRoot)
 	if !found {
 		if cfg.K3s == "true" {
-			return nil, false, errors.New("ARGONIS_K3S=true : aucun kubeconfig k3s ni RKE2 sur cette machine")
+			return nil, false, errors.New("ARGONIS_K3S=true : aucun nœud Kubernetes (k3s, RKE2, k0s, MicroK8s, kubeadm) sur cette machine")
 		}
 		return nil, false, nil
 	}

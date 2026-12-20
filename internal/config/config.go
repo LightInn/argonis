@@ -38,7 +38,7 @@ type Config struct {
 	IncusSocket   string        // ARGONIS_INCUS_SOCKET
 	IncusProject  string        // ARGONIS_INCUS_PROJECT (défaut : tous les projets Incus)
 	Kubernetes    bool          // ARGONIS_KUBERNETES : inventaire d'un cluster (auto : détecté dans un pod)
-	K3s           string        // ARGONIS_K3S : pods du nœud k3s ou RKE2 de cette machine (auto, true, false)
+	K3s           string        // ARGONIS_K3S : pods du nœud Kubernetes de cette machine : k3s, RKE2, k0s, MicroK8s, kubeadm (auto, true, false)
 	KubeIgnoreNS  string        // ARGONIS_KUBE_IGNORE_NAMESPACES : espaces de noms laissés de côté (liste)
 	HostCommands  string        // réglage host.update_commands : « cible=commande » par ligne (pas d'environnement)
 	OwnImages     string        // ARGONIS_OWN_IMAGES : motifs des images que vous développez (liste)
@@ -248,7 +248,7 @@ func parseRuntimes(c *Config) error {
 		return err
 	}
 	// k3s sur la machine : la détection se fait à l'ouverture des connecteurs (le chemin
-	// dépend de la distribution, k3s ou RKE2).
+	// dépend de la distribution).
 	c.K3s = env("ARGONIS_K3S", "auto")
 	if err := oneOf("ARGONIS_K3S", c.K3s, "auto", "true", "false"); err != nil {
 		return err

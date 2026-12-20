@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -168,7 +169,48 @@ func (s *Store) snapAll(ctx context.Context) (*snapshot, error) {
 		s.rebuildInBackground(ctx)
 		return cur, nil
 	}
+	if by, ok := ctx.Value(waitKey{}).(time.Time); ok {
+		return s.rebuildBy(ctx, gen, cur, by)
+	}
 	return s.rebuild(ctx, gen)
+}
+
+// ErrSnapshotPending : le premier instantané n'est pas encore calculé et la lecture ne
+// pouvait pas l'attendre plus longtemps (WithSnapshotWait). Le calcul continue.
+var ErrSnapshotPending = errors.New("calcul des constats en cours")
+
+type waitKey struct{}
+
+// WithSnapshotWait borne l'attente d'un instantané à calculer pour toutes les lectures de ctx
+// (une page en fait plusieurs : la borne vaut pour l'ensemble). Passé ce délai, une lecture
+// sert l'instantané précédent ; sans instantané (premier calcul après le démarrage), elle
+// échoue avec ErrSnapshotPending. Sans cette borne (API, MCP), la lecture attend le calcul.
+func WithSnapshotWait(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, waitKey{}, time.Now().Add(d))
+}
+
+// rebuildBy lance le calcul et l'attend jusqu'à by au plus ; il se poursuit ensuite seul.
+func (s *Store) rebuildBy(ctx context.Context, gen int64, cur *snapshot, by time.Time) (*snapshot, error) {
+	type built struct {
+		sn  *snapshot
+		err error
+	}
+	done := make(chan built, 1)
+	go func() {
+		sn, err := s.rebuild(ctx, gen)
+		done <- built{sn, err}
+	}()
+	t := time.NewTimer(time.Until(by))
+	defer t.Stop()
+	select {
+	case b := <-done:
+		return b.sn, b.err
+	case <-t.C:
+		if cur != nil { // écriture locale pas encore prise en compte : l'instantané précédent
+			return cur, nil
+		}
+		return nil, ErrSnapshotPending
+	}
 }
 
 // rebuild calcule un nouvel instantané si personne ne l'a fait entre-temps.

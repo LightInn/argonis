@@ -97,7 +97,7 @@ func placeholder(addr string) bool { return strings.Contains(addr, "ADRESSE-DU-P
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
-	for _, page := range []string{"index", pageProjets, pageFailles, pageSettings, "target", "vuln", "bumps", pageLogin, pageVeille, pageIntrusions, pageHistorique, pageCorrectifs, pagePre, pageMissing} {
+	for _, page := range []string{"index", pageProjets, pageFailles, pageSettings, "target", "vuln", "bumps", pageLogin, pageVeille, pageIntrusions, pageHistorique, pageCorrectifs, pagePre, pageMissing, pageAttente} {
 		t, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"sober": s.sober}).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -126,7 +126,17 @@ func (s *Server) Handler() http.Handler {
 	for _, rt := range s.routes() {
 		mux.HandleFunc(rt.pattern, byRole(rt.pattern, rt.handler))
 	}
-	return s.secure(compress(mux))
+	return s.secure(compress(bounded(mux)))
+}
+
+// pageWait : le plus long qu'une page attend un instantané en calcul (store.WithSnapshotWait) ;
+// au-delà, elle sert le précédent, ou la page « calcul en cours » au premier démarrage.
+var pageWait = 1500 * time.Millisecond
+
+func bounded(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(store.WithSnapshotWait(r.Context(), pageWait)))
+	})
 }
 
 // route associe un motif d'adresse à sa page ou à son action.
@@ -265,13 +275,38 @@ func (s *Server) render(w http.ResponseWriter, page, name string, data any) {
 	}
 }
 
-func (*Server) fail(w http.ResponseWriter, err error) {
+func (s *Server) fail(w http.ResponseWriter, err error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "introuvable", http.StatusNotFound)
 		return
 	}
+	if errors.Is(err, store.ErrSnapshotPending) {
+		s.pending(w)
+		return
+	}
 	slog.Error("requête", "erreur", err)
 	http.Error(w, "erreur interne", http.StatusInternalServerError)
+}
+
+// pending : le premier calcul des constats n'est pas fini. Une page honnête, rechargée
+// par le navigateur (en-tête Refresh : la CSP interdit le script en ligne), plutôt qu'une
+// requête qui attend.
+func (s *Server) pending(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Retry-After", "3")
+	h.Set("Refresh", "3")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	if err := s.pages[pageAttente].ExecuteTemplate(w, "layout", pageMeta{Tab: pageAttente, Version: s.Version}); err != nil {
+		slog.Error("rendu", "page", pageAttente, "erreur", err)
+	}
+}
+
+// pageMeta : ce que le layout lit d'une page sans données.
+type pageMeta struct {
+	Tab     string
+	Version string
 }
 
 // ---- Statut des analyses ----
@@ -1007,6 +1042,7 @@ const (
 
 // Littéraux du paquet, nommés une fois.
 const (
-	pagePre     = "pre"    // gabarit du pré (vue d'ensemble illustrée)
-	paramPeriod = "period" // paramètre d'URL de la période de l'historique
+	pagePre     = "pre"     // gabarit du pré (vue d'ensemble illustrée)
+	pageAttente = "attente" // gabarit « calcul en cours » (ErrSnapshotPending)
+	paramPeriod = "period"  // paramètre d'URL de la période de l'historique
 )

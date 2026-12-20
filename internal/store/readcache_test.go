@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -259,4 +260,35 @@ func TestBackgroundRebuildIsThrottled(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("l'écriture n'est jamais devenue visible")
+}
+
+// Une page n'attend pas un calcul plus que sa borne : sans instantané, ErrSnapshotPending ;
+// après une écriture locale, l'instantané précédent.
+func TestSnapshotWait(t *testing.T) {
+	ctx := context.Background()
+	web, _ := cacheFixture(t)
+	web.cache.building.Lock() // un calcul qui n'en finit pas
+	t0 := time.Now()
+	_, err := web.Findings(WithSnapshotWait(ctx, 50*time.Millisecond), FindingFilter{})
+	if !errors.Is(err, ErrSnapshotPending) || time.Since(t0) > time.Second {
+		t.Fatalf("premier calcul en cours : %v après %v", err, time.Since(t0))
+	}
+	web.cache.building.Unlock()
+	if fs, err := web.Findings(WithSnapshotWait(ctx, 5*time.Second), FindingFilter{}); err != nil || len(fs) != 1 {
+		t.Fatalf("calcul fini : %v %v", fs, err)
+	}
+
+	if err := web.SetTriage(ctx, "n/app", "GHSA-1", StatusFalsePositive, "pas utilisé", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	web.cache.building.Lock()
+	fs, err := web.Findings(WithSnapshotWait(ctx, 50*time.Millisecond), FindingFilter{})
+	web.cache.building.Unlock()
+	if err != nil || len(fs) != 1 {
+		t.Fatalf("écriture locale, calcul bloqué : l'instantané précédent attendu, %v %v", fs, err)
+	}
+	// Sans borne (API, MCP), la lecture attend le calcul et voit l'écriture.
+	if fs, err := web.Findings(ctx, FindingFilter{}); err != nil || len(fs) != 0 {
+		t.Fatalf("sans borne : %v %v", fs, err)
+	}
 }

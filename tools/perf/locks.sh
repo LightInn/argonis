@@ -9,6 +9,9 @@
 #
 #   tools/perf/locks.sh [binaire]     sans argument : construit le binaire
 #
+# Pendant le rapprochement, les pages sont visitées en boucle : aucune ne doit attendre plus de
+# PAGE_MAX_MS (le dashboard sert l'instantané précédent pendant un calcul).
+#
 # OSV est joué en local (tools/perf/locks) ; KEV, EPSS et NVD pointent sur un port fermé.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -22,6 +25,7 @@ cleanup() {
 }
 trap cleanup EXIT
 now_ms() { date +%s%3N; }
+PAGE_MAX_MS=2000
 failed=0
 fail() { echo "ÉCHEC : $*"; failed=1; }
 
@@ -69,9 +73,23 @@ echo "serve : en écoute en $listen ms pendant le rapprochement"
 for page in / /failles /projets /historique /parametres; do
 	read -r code secs < <(curl -s -o /dev/null -w '%{http_code} %{time_total}\n' "http://127.0.0.1:$port$page")
 	echo "serve : $page → $code en $secs s"
-	[ "$code" = 200 ] || fail "$page a répondu $code"
+	# 503 : la page « calcul en cours », honnête, si le premier calcul dépasse l'attente d'une page.
+	[ "$code" = 200 ] || [ "$code" = 503 ] || fail "$page a répondu $code"
 done
-"$tmp/locks" wait "$db" done | tee "$tmp/scan1"
+"$tmp/locks" wait "$db" done >"$tmp/scan1" 2>&1 &
+waiter=$!
+worst=0 worst_page=- visits=0
+while kill -0 "$waiter" 2>/dev/null; do
+	for page in / /failles /projets /healthz; do
+		ms=$(curl -s -o /dev/null -w '%{time_total}' "http://127.0.0.1:$port$page?_=$visits" | awk '{print int($1*1000)}')
+		if [ "$ms" -gt "$worst" ]; then worst=$ms worst_page=$page; fi
+	done
+	visits=$((visits + 1))
+	sleep 0.2
+done
+cat "$tmp/scan1"
+echo "serve : pire page pendant le rapprochement $worst ms ($worst_page, $visits tours de visite)"
+[ "$worst" -le "$PAGE_MAX_MS" ] || fail "$worst_page a attendu $worst ms pendant le rapprochement (au plus $PAGE_MAX_MS)"
 grep -qi "non récupérées\|locked\|busy" "$tmp/scan1" && fail "rapprochement : écritures perdues"
 kill "$serve"
 

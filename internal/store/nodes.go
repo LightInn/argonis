@@ -158,6 +158,13 @@ func (s *Store) NodeKey(ctx context.Context, name string) (string, bool, error) 
 
 // TouchNode note un envoi (réussi si errMsg est vide) et crée au besoin la ligne du principal.
 func (s *Store) TouchNode(ctx context.Context, name, role, version string, interval time.Duration, errMsg string) error {
+	if role == RoleSecondary {
+		// Un secondaire n'existe que par son enregistrement (JoinNode) : un envoi encore en
+		// cours pendant sa suppression ou sa révocation ne doit pas le faire revenir.
+		_, err := s.db.ExecContext(ctx, `UPDATE nodes SET last_seen=?, last_error=?, version=?, interval_s=?
+			WHERE name=? AND role=? AND revoked=0`, now(), errMsg, version, int64(interval/time.Second), name, RoleSecondary)
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO nodes(name, role, registered_at, last_seen, last_error, version, interval_s)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET last_seen=excluded.last_seen, last_error=excluded.last_error,
@@ -192,8 +199,8 @@ func (s *Store) RevokeNode(ctx context.Context, name string) error {
 	})
 }
 
-// RemoveNode supprime un secondaire et tout ce qui lui est propre : ses cibles, ses tâches,
-// son alerte de silence et sa référence d'intrusion. Sa clé disparaît avec lui, donc ses
+// RemoveNode supprime un secondaire et tout ce qui lui est propre : ses cibles, ses tâches
+// et son alerte de silence. Sa clé disparaît avec lui, donc ses
 // envois sont refusés ; il ne revient qu'avec un nouveau jeton d'enregistrement. Le principal
 // ne se supprime pas.
 func (s *Store) RemoveNode(ctx context.Context, name string) error {
@@ -206,9 +213,7 @@ func (s *Store) RemoveNode(ctx context.Context, name string) error {
 			return sql.ErrNoRows
 		}
 		return execEach(ctx, tx, []string{name},
-			`DELETE FROM targets WHERE node = ?`, `DELETE FROM node_tasks WHERE node = ?`, `DELETE FROM node_alerts WHERE name = ?`,
-			`DELETE FROM intrusion_signals WHERE node = ?`, `DELETE FROM intrusion_baselines WHERE node = ?`,
-			`DELETE FROM intrusion_checks WHERE node = ?`, `DELETE FROM intrusion_runs WHERE node = ?`)
+			`DELETE FROM targets WHERE node = ?`, `DELETE FROM node_tasks WHERE node = ?`, `DELETE FROM node_alerts WHERE name = ?`)
 	})
 	if err != nil {
 		return err
@@ -260,6 +265,7 @@ type CoolifyResource struct {
 	ID                                    int
 	UUID, Name, Kind, Project, FQDN       string
 	Status, GitRepository, GitBranch, Git string
+	BuildPack                             string // nixpacks, dockerfile, dockercompose, dockerimage… (vide : inconnu)
 	Link                                  string // adresse dans l'interface de Coolify
 }
 
@@ -274,8 +280,8 @@ func (s *Store) SaveCoolifyResources(ctx context.Context, rs []CoolifyResource) 
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO coolify_resources(uuid, id, name, kind, project, fqdn, status,
-				git_repository, git_branch, git_commit, link) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				r.UUID, r.ID, r.Name, r.Kind, r.Project, r.FQDN, r.Status, r.GitRepository, r.GitBranch, r.Git, r.Link); err != nil {
+				git_repository, git_branch, git_commit, link, build_pack) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				r.UUID, r.ID, r.Name, r.Kind, r.Project, r.FQDN, r.Status, r.GitRepository, r.GitBranch, r.Git, r.Link, r.BuildPack); err != nil {
 				return err
 			}
 		}
@@ -285,7 +291,7 @@ func (s *Store) SaveCoolifyResources(ctx context.Context, rs []CoolifyResource) 
 
 // CoolifyResources lit la liste mémorisée.
 func (s *Store) CoolifyResources(ctx context.Context) ([]CoolifyResource, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, uuid, name, kind, project, fqdn, status, git_repository, git_branch, git_commit, link FROM coolify_resources`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, uuid, name, kind, project, fqdn, status, git_repository, git_branch, git_commit, link, build_pack FROM coolify_resources`)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +299,7 @@ func (s *Store) CoolifyResources(ctx context.Context) ([]CoolifyResource, error)
 	var out []CoolifyResource
 	for rows.Next() {
 		var r CoolifyResource
-		if err := rows.Scan(&r.ID, &r.UUID, &r.Name, &r.Kind, &r.Project, &r.FQDN, &r.Status, &r.GitRepository, &r.GitBranch, &r.Git, &r.Link); err != nil {
+		if err := rows.Scan(&r.ID, &r.UUID, &r.Name, &r.Kind, &r.Project, &r.FQDN, &r.Status, &r.GitRepository, &r.GitBranch, &r.Git, &r.Link, &r.BuildPack); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

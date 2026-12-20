@@ -236,3 +236,19 @@ func TestOverviewListsRecentPatches(t *testing.T) {
 		t.Error("correctif absent de la vue d'ensemble")
 	}
 }
+
+// « Revenir à la valeur d'origine » oublie le réglage : la valeur de l'environnement revient.
+func TestSettingsResetLink(t *testing.T) {
+	st := seed(t)
+	s, _ := New(st, "", "test")
+	h := s.Handler()
+	form := url.Values{"group": {"updates"}, "updates.auto": {"true"}}
+	if w := post(t, h, "/parametres", form, true); !strings.Contains(w.Body.String(), "revenir à la valeur d'origine") {
+		t.Fatalf("un réglage modifié doit proposer le retour:\n%s", w.Body.String())
+	}
+	form = url.Values{"group": {"updates"}, "updates.auto": {"true"}, "reset": {"updates.auto"}}
+	body := post(t, h, "/parametres", form, true).Body.String()
+	if strings.Contains(body, "modifié ici") || strings.Contains(body, `name="updates.auto" value="true" checked`) {
+		t.Fatalf("le réglage devait revenir à sa valeur d'origine:\n%s", body)
+	}
+}

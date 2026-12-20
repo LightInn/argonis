@@ -579,6 +579,8 @@ func (*Store) addAction(acc map[string]*actAcc, key string, f *Finding, links ma
 	if x == nil {
 		x = newAction(key, f, bumps)
 		acc[key] = x
+	} else if x.a.Floating {
+		x.a.mergeFloating(f, bumps)
 	}
 	x.addTarget(f, links)
 	x.add(f)
@@ -694,15 +696,33 @@ func (a *Action) floatingUpdate(f *Finding, img, tag string, bumps *bumpIndex) {
 	tag = orLatest(tag)
 	a.Floating, a.Numbered, a.To = true, a.To, ""
 	a.Title = "Retélécharger l'image " + img + ":" + tag
+	a.VersionCheck = floatingCheck(f, img, tag, bumps)
+	a.OnLatest = a.VersionCheck == CheckLatest
+}
+
+// floatingCheck compare l'image qui tourne sur la cible du constat à celle que le registre sert
+// sous son tag flottant.
+func floatingCheck(f *Finding, img, tag string, bumps *bumpIndex) string {
 	cur := FloatingRef(tag, f.ImageDigest)
 	switch latest, ok := bumps.verified["image|"+NormImage(img)+"|"+cur]; {
 	case f.ImageDigest == "" || !ok:
-		a.VersionCheck = CheckUnknown
+		return CheckUnknown
 	case latest == cur:
-		a.OnLatest, a.VersionCheck = true, CheckLatest
-	default:
-		a.VersionCheck = CheckNewer
+		return CheckLatest
 	}
+	return CheckNewer
+}
+
+// mergeFloating tient compte d'une autre cible de la même image : le geste garde le pire
+// verdict (à retélécharger, puis inconnu, puis à jour). L'image n'est dite à jour que si elle
+// l'est sur toutes ses cibles ; une seule en retard suffit à garder le geste.
+func (a *Action) mergeFloating(f *Finding, bumps *bumpIndex) {
+	img, tag := imageName(f.Image)
+	rank := map[string]int{CheckLatest: 0, CheckUnknown: 1, CheckNewer: 2}
+	if c := floatingCheck(f, img, orLatest(tag), bumps); rank[c] > rank[a.VersionCheck] {
+		a.VersionCheck = c
+	}
+	a.OnLatest = a.VersionCheck == CheckLatest
 }
 
 // addTarget ajoute la cible du constat, une fois, avec ses liens (Coolify, dépôt).

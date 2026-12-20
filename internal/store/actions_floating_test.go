@@ -66,3 +66,27 @@ func TestFloatingTagUnknownClaimsNothing(t *testing.T) {
 		}
 	}
 }
+
+// Deux conteneurs de la même image « latest », l'un à jour, l'autre en retard : le geste reste,
+// quel que soit l'ordre dans lequel leurs constats arrivent.
+func TestFloatingTagOneStaleTargetKeepsTheAction(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "image:vw", []Pkg{{Ecosystem: "Debian:13", Name: "openssl", Version: "3.5.1", Location: "var/lib/dpkg/status"}}, ""))
+	must(t, st.SyncTargets(ctx, "vps1", []Target{
+		{ID: "vps1/container:a", Kind: "container", Name: "a", Image: "vaultwarden/server:latest", ImageDigest: "sha256:aaa", Source: "image:vw"},
+		{ID: "vps1/container:b", Kind: "container", Name: "b", Image: "vaultwarden/server:latest", ImageDigest: "sha256:old", Source: "image:vw"},
+	}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:13", "openssl", "3.5.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.5.2"}}))
+	fresh, old := FloatingRef("latest", "sha256:aaa"), FloatingRef("latest", "sha256:old")
+	must(t, st.ReplaceLatestVersions(ctx, "conteneurs", []LatestVersion{
+		{Kind: "image", Name: "vaultwarden/server", Current: fresh, Latest: fresh},
+		{Kind: "image", Name: "vaultwarden/server", Current: old, Latest: FloatingStale("latest")},
+	}))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if len(plan.Actions) != 1 || plan.Actions[0].VersionCheck != CheckNewer || plan.Actions[0].OnLatest {
+		t.Fatalf("le conteneur en retard doit garder le geste : %+v", plan)
+	}
+}

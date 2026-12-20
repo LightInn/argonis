@@ -136,10 +136,22 @@ func containerTarget(node string, c report.Container, resources []coolify.Resour
 	if t.Deploy != nil && t.Deploy.Runtime == report.RuntimeDocker {
 		t.Deploy.Manager = report.ManagerCoolify
 	}
-	if res.GitRepository != "" && builtFromRepo(c.Image, res.UUID, res.GitRepository) {
+	if res.GitRepository != "" && builtByCoolify(c.Image, res) {
 		t.CoolifyGit = strings.TrimSpace(res.GitRepository + " " + res.GitBranch + " " + shortSHA(res.GitCommit))
 	}
 	return t
+}
+
+// builtByCoolify dit si le conteneur tourne une image construite depuis le dépôt de sa ressource.
+// Une application Nixpacks, Dockerfile ou statique l'est toujours, quel que soit le nom donné à
+// son image. Seul un compose (ou un build pack inconnu : service, ressource mémorisée avant ce
+// champ) mêle images construites et images d'éditeur : là, le nom de l'image tranche.
+func builtByCoolify(image string, res coolify.Resource) bool {
+	switch res.BuildPack {
+	case "", "dockercompose":
+		return builtFromRepo(image, res.UUID, res.GitRepository)
+	}
+	return true
 }
 
 // builtFromRepo dit si l'image du conteneur est construite depuis le dépôt de sa ressource
@@ -181,7 +193,7 @@ func coolifyResources(ctx context.Context, st *store.Store) ([]coolify.Resource,
 	for i, r := range rs {
 		out[i] = coolify.Resource{
 			ID: r.ID, UUID: r.UUID, Name: r.Name, Kind: r.Kind, Project: r.Project, FQDN: r.FQDN,
-			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, GitCommit: r.Git,
+			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, GitCommit: r.Git, BuildPack: r.BuildPack,
 		}
 	}
 	return out, nil

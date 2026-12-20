@@ -24,6 +24,7 @@ type Resource struct {
 	FQDN          string
 	Status        string
 	GitRepository string
+	BuildPack     string // application : nixpacks, dockerfile, dockercompose, dockerimage, static…
 	GitBranch     string
 	GitCommit     string
 	// Link : adresse de la ressource dans l'interface de Coolify (vide si le projet ou
@@ -90,6 +91,7 @@ func (c *Client) Resources(ctx context.Context) ([]Resource, error) {
 				FQDN:          it.FQDN,
 				Status:        it.Status,
 				GitRepository: it.gitRepo(),
+				BuildPack:     it.BuildPack,
 				GitBranch:     it.GitBranch,
 				GitCommit:     it.GitCommitSHA,
 			})

@@ -106,20 +106,27 @@ func (a *Agent) RunOnce(ctx context.Context) error {
 	}
 	slog.Info("inventaire envoyé", "conteneurs", len(r.Containers), "images analysées", images,
 		"durée", time.Since(start).Round(time.Second))
-	a.followPrimary(ctx)
+	_ = a.followPrimary(ctx)
 	return nil
 }
 
 // followPrimary met cette machine à jour quand le principal tourne sur une version plus
 // récente (si Follow est donné).
-func (a *Agent) followPrimary(ctx context.Context) {
-	if a.Follow == nil || !update.Newer(a.Version, a.Client.PrimaryVersion) {
-		return
+func (a *Agent) followPrimary(ctx context.Context) bool {
+	if a.Follow == nil {
+		return true
+	}
+	if a.Client.PrimaryVersion == "" {
+		return false // principal pas encore joint : sa version est inconnue, on redemandera
+	}
+	if !update.Newer(a.Version, a.Client.PrimaryVersion) {
+		return true
 	}
 	slog.Info("le principal est sur une version plus récente, mise à jour", "locale", a.Version, "principal", a.Client.PrimaryVersion)
 	if err := a.Follow(ctx); err != nil {
 		slog.Error("mise à jour suivant le principal", "erreur", err)
 	}
+	return true
 }
 
 // noImages : premier envoi d'un tour, l'hôte et les conteneurs sans aucune image.
@@ -289,8 +296,7 @@ func (a *Agent) round(ctx context.Context) time.Duration {
 	// Un tour qui échoue ne doit pas enfermer la machine dans sa version : si le principal en
 	// tourne une plus récente, le correctif y est peut-être. Une seule tentative par démarrage.
 	if !a.followedOnFailure {
-		a.followedOnFailure = true
-		a.followPrimary(ctx)
+		a.followedOnFailure = a.followPrimary(ctx)
 	}
 	return min(a.Interval, 5*time.Minute)
 }

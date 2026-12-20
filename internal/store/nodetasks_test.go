@@ -145,3 +145,17 @@ func TestRemoveNode(t *testing.T) {
 		t.Errorf("le principal ne doit pas se supprimer : %v", err)
 	}
 }
+
+// Un envoi encore en cours pendant la suppression ne fait pas revenir la machine.
+func TestTouchNodeDoesNotResurrectASecondary(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	joinedNode(t, st, "nexus")
+	must(t, st.RemoveNode(ctx, "nexus"))
+	must(t, st.TouchNode(ctx, "nexus", RoleSecondary, "v1", time.Hour, ""))
+	nodes, err := st.Nodes(ctx)
+	must(t, err)
+	if len(nodes) != 0 {
+		t.Fatalf("la machine supprimée est revenue : %+v", nodes)
+	}
+}

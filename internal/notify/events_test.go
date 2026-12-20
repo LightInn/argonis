@@ -16,6 +16,13 @@ import (
 func TestMachinesSilenceThenBack(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
+	secret, _, err := st.CreateJoinToken(ctx, time.Hour) // un secondaire n'existe que par son enregistrement
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.JoinNode(ctx, secret, "vps2", "clé", "v1"); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.TouchNode(ctx, "vps2", store.RoleSecondary, "v1", time.Hour, ""); err != nil {
 		t.Fatal(err)
 	}

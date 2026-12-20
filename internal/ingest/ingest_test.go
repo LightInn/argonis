@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LightInn/argonis/internal/coolify"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
@@ -100,5 +101,21 @@ func TestBuiltFromRepo(t *testing.T) {
 		if got := builtFromRepo(c.image, c.uuid, c.repo); got != c.want {
 			t.Errorf("builtFromRepo(%q, %q, %q) = %v, attendu %v", c.image, c.uuid, c.repo, got, c.want)
 		}
+	}
+}
+
+// Une application que Coolify construit (Nixpacks, Dockerfile) reste « à vous » même poussée
+// sous un nom d'image sans rapport avec son dépôt ; seul un compose se juge au nom de l'image.
+func TestBuiltByCoolify(t *testing.T) {
+	res := coolify.Resource{UUID: "abc123", GitRepository: "acme-corp/api"}
+	for pack, want := range map[string]bool{"nixpacks": true, "dockerfile": true, "static": true, "dockercompose": false, "": false} {
+		res.BuildPack = pack
+		if got := builtByCoolify("registry.io/acme/backend:1.2", res); got != want {
+			t.Errorf("build pack %q : %v, attendu %v", pack, got, want)
+		}
+	}
+	res.BuildPack = "dockercompose"
+	if !builtByCoolify("abc123_web:deadbeef", res) {
+		t.Error("un service de compose construit par Coolify porte son uuid")
 	}
 }

@@ -229,6 +229,7 @@ var columnMigrations = []columnMigration{
 	addColumn("sources", "pkg_count", `INTEGER NOT NULL DEFAULT -1`),
 	addColumn("targets", "project", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("coolify_resources", "link", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("coolify_resources", "build_pack", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("packages", "dep", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("packages", "via", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("sources", "inv_v", `INTEGER NOT NULL DEFAULT 0`),

@@ -412,7 +412,7 @@ func toStoreResources(rs []coolify.Resource) []store.CoolifyResource {
 	for i, r := range rs {
 		out[i] = store.CoolifyResource{
 			ID: r.ID, UUID: r.UUID, Name: r.Name, Kind: r.Kind, Project: r.Project, FQDN: r.FQDN,
-			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, Git: r.GitCommit, Link: r.Link,
+			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, Git: r.GitCommit, Link: r.Link, BuildPack: r.BuildPack,
 		}
 	}
 	return out

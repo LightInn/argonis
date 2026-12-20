@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 
@@ -35,6 +36,11 @@ type IncusSource struct {
 	API IncusAPI
 	// Remplaçable dans les tests : ouvre le client Kubernetes d'une instance k3s.
 	Kube func(in incus.Instance, kc incus.Kubeconfig) (Runtime, error)
+	// Nodes : les machines connues du principal, pour savoir si le secondaire d'une instance
+	// envoie bien (nil : un secondaire installé n'est jamais tenu pour vivant).
+	Nodes NodeLister
+	// Now : horloge, remplaçable dans les tests.
+	Now func() time.Time
 	// ScanTree inventorie un système de fichiers reconstitué (défaut : inventory.ScanHost).
 	ScanTree func(ctx context.Context, root string) ([]inventory.Package, error)
 }
@@ -101,7 +107,8 @@ func (s *IncusSource) inventorier(ctx context.Context, base Inventorier, in incu
 	if err != nil {
 		return iv, "" // pas de k3s
 	}
-	if s.secondaryReadsPods(ctx, in) {
+	leave, note := s.leavePods(ctx, in)
+	if leave {
 		// Le secondaire de l'instance rapporte déjà les pods de son nœud : les lire ici aussi
 		// les compterait deux fois (sous « hôte.instance » et sous le nom du secondaire).
 		slog.Info("instance Incus : pods laissés au secondaire Argonis installé dedans", "instance", in.Name)
@@ -113,13 +120,13 @@ func (s *IncusSource) inventorier(ctx context.Context, base Inventorier, in incu
 	}
 	rt, err := open(in, kc)
 	if err != nil {
-		return iv, fmt.Sprintf("Incus %s : k3s injoignable : %v", in.Name, err)
+		return iv, strings.TrimPrefix(note+" ; ", " ; ") + fmt.Sprintf("Incus %s : k3s injoignable : %v", in.Name, err)
 	}
 	if cl, ok := rt.(*kube.Client); ok {
 		cl.Registries = s.registries(ctx, in)
 	}
 	iv.Runtime = rt
-	return iv, ""
+	return iv, note
 }
 
 // scanInstance recopie les bases de paquets de l'instance dans un dossier temporaire,
@@ -171,24 +178,32 @@ func (s *IncusSource) copyDBs(ctx context.Context, in incus.Instance, root strin
 	return found, nil
 }
 
-// secondaryReadsPods : un secondaire Argonis est installé dans l'instance (il rapporte les
-// pods de son nœud k3s), sauf s'il a ARGONIS_K3S=false.
-func (s *IncusSource) secondaryReadsPods(ctx context.Context, in incus.Instance) bool {
+// leavePods dit si les pods de l'instance sont à laisser à son propre secondaire : il y est
+// installé (/etc/argonis/secondary.env), lit les pods (pas ARGONIS_K3S=false), et le principal
+// l'a vu récemment. Installé mais silencieux (arrêté, désappairé, version trop ancienne pour
+// envoyer) : les pods sont lus ici, et note le dit pour le rapport.
+func (s *IncusSource) leavePods(ctx context.Context, in incus.Instance) (leave bool, note string) {
 	env, err := s.API.ReadFile(ctx, in, "/etc/argonis/secondary.env")
 	if err != nil {
-		return false
+		return false, ""
 	}
 	common, _ := s.API.ReadFile(ctx, in, "/etc/argonis/argonis.env") // facultatif
-	off := false
-	for _, b := range [][]byte{common, env} { // secondary.env est lu après : il l'emporte
-		for _, line := range strings.Split(string(b), "\n") {
-			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-			if ok && strings.TrimSpace(k) == "ARGONIS_K3S" {
-				off = strings.Trim(strings.TrimSpace(v), `"'`) == "false"
-			}
-		}
+	if envValue("ARGONIS_K3S", common, env) == "false" {
+		return false, ""
 	}
-	return !off
+	host, err := s.API.ReadFile(ctx, in, "/etc/hostname")
+	if err != nil {
+		host = []byte(in.Name) // Incus nomme l'instance comme son hôte
+	}
+	name := secondaryName(envValue("ARGONIS_NODE_NAME", common, env), string(host))
+	now := time.Now()
+	if s.Now != nil {
+		now = s.Now()
+	}
+	if _, ok := liveSecondary(ctx, s.Nodes, name, now); ok {
+		return true, ""
+	}
+	return false, fmt.Sprintf("Incus %s : un secondaire Argonis y est installé (machine « %s ») mais n'a rien envoyé récemment : ses pods sont lus par le principal en attendant", in.Name, name)
 }
 
 // kubeconfig lit celui de k3s dans l'instance (absent : pas de cluster).

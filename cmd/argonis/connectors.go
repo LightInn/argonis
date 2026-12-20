@@ -110,7 +110,7 @@ func coolifyClient(cfg config.Config) collector.CoolifyAPI {
 }
 
 // machineSources renvoie les sources de machines supplémentaires (hôte Incus).
-func machineSources(cfg config.Config) []collector.MachineSource {
+func machineSources(cfg config.Config, nodes collector.NodeLister) []collector.MachineSource {
 	if !cfg.Incus || cfg.Kubernetes {
 		return nil
 	}
@@ -119,5 +119,5 @@ func machineSources(cfg config.Config) []collector.MachineSource {
 		slog.Warn("Incus ignoré", "erreur", err)
 		return nil
 	}
-	return []collector.MachineSource{&collector.IncusSource{API: ic}}
+	return []collector.MachineSource{&collector.IncusSource{API: ic, Nodes: nodes}}
 }

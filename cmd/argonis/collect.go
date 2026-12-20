@@ -106,7 +106,7 @@ func applyConfig(c *collector.Collector, cfg config.Config, st *store.Store) err
 	c.Notifier = n
 	c.OSV = osv.NewClient(cfg.OSVURL)
 	c.Coolify = coolifyClient(cfg)
-	c.Sources = machineSources(cfg)
+	c.Sources = machineSources(cfg, st.Nodes)
 	c.OwnImages = splitList(cfg.OwnImages)
 	c.IntrusionEvery, c.IntrusionHour, c.IntrusionAlertMin = cfg.IntrusionEvery, cfg.IntrusionHour, cfg.IntrusionAlertMin
 	c.IntrusionLocal = os.Getenv("KUBERNETES_SERVICE_HOST") == ""

@@ -5,6 +5,7 @@
 package kube
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -462,20 +463,100 @@ func appendID(ids []string, id string) []string {
 	return append(ids, id)
 }
 
-// clusterReader rend « espace/nom » d'un pod Argonis en marche dans le cluster (chart Helm :
-// il lit tous les nœuds), "" s'il n'y en a pas ou si la liste est refusée.
+// readerPod : un pod candidat « Argonis qui lit tout le cluster », réduit aux champs vérifiés.
+type readerPod struct {
+	Metadata meta `json:"metadata"`
+	Spec     struct {
+		ServiceAccountName string `json:"serviceAccountName"`
+		Containers         []struct {
+			Image string `json:"image"`
+			Env   []struct {
+				Name  string `json:"name"`
+				Value string `json:"value"`
+			} `json:"env"`
+		} `json:"containers"`
+	} `json:"spec"`
+	Status struct {
+		Phase string `json:"phase"`
+	} `json:"status"`
+}
+
+// officialImage : le dépôt de l'image d'Argonis, sur ghcr.io ou un miroir qui garde son chemin.
+const officialImage = "lightinn/argonis"
+
+// clusterReader rend « espace/nom » d'un Argonis qui lit tout le cluster depuis un pod, "" s'il
+// n'y en a pas ou si la liste est refusée. Un label se pose sur n'importe quel pod : il faut
+// aussi l'image officielle lancée en mode cluster (ARGONIS_KUBERNETES=true), et, quand les
+// liaisons RBAC sont lisibles (kubeconfig administrateur), un compte de service lié à un rôle
+// de cluster, sans quoi ce pod ne lirait rien.
 func (c *Client) clusterReader(ctx context.Context) string {
-	var l podList
+	var l struct {
+		Items []readerPod `json:"items"`
+	}
 	q := url.Values{"labelSelector": {"app.kubernetes.io/name=argonis"}, "limit": {"10"}}
 	if err := c.getJSON(ctx, "/api/v1/pods", q, &l); err != nil {
 		return ""
 	}
+	var bound map[string]bool // nil : liaisons illisibles (identité du kubelet)
 	for _, p := range l.Items {
-		if p.Status.Phase == "Running" {
-			return p.Metadata.Namespace + "/" + p.Metadata.Name
+		if p.Status.Phase != "Running" || !p.clusterMode() {
+			continue
 		}
+		if bound == nil {
+			bound = c.clusterBoundAccounts(ctx)
+		}
+		sa := cmp.Or(p.Spec.ServiceAccountName, "default")
+		if len(bound) > 0 && !bound[p.Metadata.Namespace+"/"+sa] {
+			continue
+		}
+		return p.Metadata.Namespace + "/" + p.Metadata.Name
 	}
 	return ""
+}
+
+// clusterMode : un conteneur du pod est l'image officielle lancée avec ARGONIS_KUBERNETES=true.
+func (p *readerPod) clusterMode() bool {
+	for _, ct := range p.Spec.Containers {
+		repo, _, _ := strings.Cut(ct.Image, "@")
+		if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
+			repo = repo[:i]
+		}
+		if !strings.HasSuffix(repo, "/"+officialImage) {
+			continue
+		}
+		for _, e := range ct.Env {
+			if e.Name == "ARGONIS_KUBERNETES" && e.Value == "true" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// clusterBoundAccounts : les comptes de service (« espace/nom ») liés à un rôle de cluster.
+// Liste vide si les liaisons sont illisibles : la vérification est alors sautée.
+func (c *Client) clusterBoundAccounts(ctx context.Context) map[string]bool {
+	var l struct {
+		Items []struct {
+			Subjects []struct {
+				Kind      string `json:"kind"`
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"subjects"`
+		} `json:"items"`
+	}
+	out := map[string]bool{}
+	if err := c.getJSON(ctx, "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", url.Values{"limit": {"1000"}}, &l); err != nil {
+		return out
+	}
+	for _, b := range l.Items {
+		for _, s := range b.Subjects {
+			if s.Kind == "ServiceAccount" {
+				out[s.Namespace+"/"+s.Name] = true
+			}
+		}
+	}
+	return out
 }
 
 func (c *Client) warn(w string) {

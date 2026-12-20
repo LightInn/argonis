@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/kube"
+	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
@@ -174,18 +176,43 @@ func TestIncusReadsRegistriesFromInstance(t *testing.T) {
 }
 
 // Un secondaire installé dans l'instance k3s rapporte déjà les pods de son nœud : le
-// principal ne les lit pas une seconde fois, sauf si ce secondaire a ARGONIS_K3S=false.
+// principal ne les lit pas une seconde fois, sauf si ce secondaire a ARGONIS_K3S=false, ou
+// s'il est silencieux (arrêté, désappairé) : alors le principal les lit et le dit.
 func TestIncusLeavesPodsToInstanceSecondary(t *testing.T) {
 	ctx := context.Background()
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	kc := "clusters:\n- cluster: {certificate-authority-data: Zm9v}\nusers:\n- user: {token: abc}\n"
-	files := map[string]map[string]string{"k3s-1": {k3sKubeconfig: kc, "/etc/argonis/secondary.env": "ARGONIS_PRIMARY_URL=https://p:8485\n"}}
-	src := &IncusSource{API: fakeIncus{files: files}, Kube: func(incus.Instance, incus.Kubeconfig) (Runtime, error) { return fakeK8s{}, nil }}
-	in := incus.Instance{Name: "k3s-1", Status: "Running"}
-	if iv, _ := src.inventorier(ctx, Inventorier{}, in); iv.Runtime != nil {
-		t.Fatal("pods lus par le principal alors que le secondaire de l'instance les rapporte")
+	files := map[string]map[string]string{"k3s-1": {
+		k3sKubeconfig: kc, "/etc/hostname": "k3s-1\n",
+		"/etc/argonis/secondary.env": "ARGONIS_PRIMARY_URL=https://p:8485\n",
+	}}
+	seen := now.Add(-30 * time.Minute)
+	nodes := func(context.Context) ([]store.Node, error) {
+		return []store.Node{{Name: "k3s-1", Role: store.RoleSecondary, LastSeen: seen, Interval: time.Hour}}, nil
 	}
-	files["k3s-1"]["/etc/argonis/argonis.env"] = "ARGONIS_K3S=\"false\"\n"
+	src := &IncusSource{
+		API: fakeIncus{files: files}, Nodes: nodes, Now: func() time.Time { return now },
+		Kube: func(incus.Instance, incus.Kubeconfig) (Runtime, error) { return fakeK8s{}, nil },
+	}
+	in := incus.Instance{Name: "k3s-1", Status: "Running"}
+	if iv, w := src.inventorier(ctx, Inventorier{}, in); iv.Runtime != nil || w != "" {
+		t.Fatalf("pods lus par le principal alors que le secondaire vivant les rapporte (%q)", w)
+	}
+
+	seen = now.Add(-5 * time.Hour) // silencieux depuis plus de trois intervalles
+	iv, w := src.inventorier(ctx, Inventorier{}, in)
+	if iv.Runtime == nil || !strings.Contains(w, "n'a rien envoyé récemment") {
+		t.Fatalf("secondaire silencieux : le principal doit lire les pods et le dire (%q)", w)
+	}
+
+	seen = now.Add(-time.Minute)
+	files["k3s-1"]["/etc/argonis/secondary.env"] += "ARGONIS_NODE_NAME=autre-nom\n" // pas celui du principal
 	if iv, _ := src.inventorier(ctx, Inventorier{}, in); iv.Runtime == nil {
-		t.Fatal("secondaire avec ARGONIS_K3S=false : le principal doit lire les pods")
+		t.Fatal("secondaire inconnu du principal : le principal doit lire les pods")
+	}
+
+	files["k3s-1"]["/etc/argonis/argonis.env"] = "ARGONIS_K3S=\"false\"\n"
+	if iv, w := src.inventorier(ctx, Inventorier{}, in); iv.Runtime == nil || w != "" {
+		t.Fatalf("secondaire avec ARGONIS_K3S=false : le principal lit les pods sans alerte (%q)", w)
 	}
 }

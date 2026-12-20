@@ -283,7 +283,7 @@
 <article class="action{{if .Urgent}} urgent{{end}}" id="{{anchor .ID}}">{{template "actionbody" .}}</article>
 {{end}}
 
-{{define "actionrow"}}{{$a := .First}}<details class="act-row{{if .Urgent}} urgent{{end}}" id="{{anchor $a.ID}}">
+{{define "actionrow"}}{{$a := .First}}<details class="act-row{{if .Urgent}} urgent{{end}}" id="{{if .Many}}ligne-{{end}}{{anchor $a.ID}}">
   <summary>
     <span class="ar-title">{{.Title}}</span>
     <span class="ar-gain">{{template "gain" .}}</span>

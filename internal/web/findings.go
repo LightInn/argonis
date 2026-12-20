@@ -148,12 +148,78 @@ type rowPage struct {
 	Total    int             // failles en tout (une par faille, paquet et version), toutes pages comprises
 	Lines    int             // lignes en tout : une famille repliée compte pour une
 	More     string          // adresse de la page suivante ("" : c'est la dernière)
+	Focus    *rowFocus       // ce qui mérite un regard d'abord (liste complète, première page)
+}
+
+// rowFocus : les lignes qui méritent un regard avant le reste du registre, comptées dans le
+// même passage que la page. Une ligne entre dans une catégorie dès qu'un de ses constats y
+// entre ; les exemples sont les premières lignes vues, donc les plus prioritaires.
+type rowFocus struct {
+	New, Exploited, Waiting focusSet
+}
+
+type focusSet struct {
+	N  int
+	Ex []store.Finding // trois au plus
+}
+
+// focusView : une carte du regard (gabarit focusset) : la catégorie, ses libellés et le lien
+// vers la liste filtrée.
+type focusView struct {
+	Set                   focusSet
+	One, Many, Href, None string
+}
+
+func focusCard(s focusSet, one, many, href, none string) focusView {
+	return focusView{s, one, many, href, none}
+}
+
+// Any : au moins une catégorie a des lignes.
+func (f *rowFocus) Any() bool { return f != nil && f.New.N+f.Exploited.N+f.Waiting.N > 0 }
+
+const (
+	focusNew uint8 = 1 << iota
+	focusExploited
+	focusWaiting
+	focusDays    = 7 // « nouvelles » : apparues depuis une semaine
+	focusExample = 3
+)
+
+func (s *focusSet) add(x *store.Finding) {
+	s.N++
+	if len(s.Ex) < focusExample {
+		s.Ex = append(s.Ex, *x)
+	}
+}
+
+// count range un constat dans les catégories où sa ligne n'est pas encore comptée ; flags dit
+// celles où elle l'est déjà.
+func (f *rowFocus) count(x *store.Finding, flags uint8, since time.Time) uint8 {
+	if flags&focusNew == 0 && x.FirstSeen.After(since) {
+		f.New.add(x)
+		flags |= focusNew
+	}
+	if flags&focusExploited == 0 && x.KEV {
+		f.Exploited.add(x)
+		flags |= focusExploited
+	}
+	if flags&focusWaiting == 0 && x.Fixed == "" {
+		f.Waiting.add(x)
+		flags |= focusWaiting
+	}
+	return flags
 }
 
 // findingRows lit une page de la liste des failles. Hors de la vue du bruit, la page se compte
 // en lignes regroupées, pas en constats : une faille présente sur vingt cibles tient en une
 // ligne, et ne revient pas à la page suivante ; une famille (le noyau d'une machine) aussi.
 func (s *Server) findingRows(r *http.Request, f store.FindingFilter, q url.Values) (rowPage, error) {
+	return s.rowsWithFocus(r, f, q, false)
+}
+
+// rowsWithFocus : findingRows, et pour la première page de la liste complète (focus), ce qui
+// mérite un regard d'abord, compté pendant le premier passage.
+func (s *Server) rowsWithFocus(r *http.Request, f store.FindingFilter, q url.Values, focus bool) (rowPage, error) {
 	now := time.Now()
 	if isNoiseView(f.Relevance) {
 		fs, more, err := s.findingsPage(r, f, q)
@@ -162,6 +228,9 @@ func (s *Server) findingRows(r *http.Request, f store.FindingFilter, q url.Value
 	want, off := f.Limit, f.Offset
 	g := newRowGrouper(off, want, now)
 	g.fold = q.Get("fold") != "0"
+	if focus && off == 0 && !filtered(f) {
+		g.out.Focus = &rowFocus{}
+	}
 	if err := s.Store.EachFinding(r.Context(), f, g.count); err != nil {
 		return rowPage{}, err
 	}
@@ -194,9 +263,10 @@ type rowGrouper struct {
 	fold   bool // replier les familles
 	now    time.Time
 	h      maphash.Hash
-	seen   map[uint64]struct{} // toutes les failles vues
-	page   map[uint64]int      // les failles montrées seules sur la page, et leur rang dans la page
+	seen   map[uint64]uint8 // toutes les failles vues ; au premier passage, les catégories du regard où elles comptent
+	page   map[uint64]int   // les failles montrées seules sur la page, et leur rang dans la page
 	fams   map[uint64]famState
+	since  time.Time // début de la semaine des « nouvelles »
 	out    rowPage
 }
 
@@ -212,7 +282,8 @@ func newRowGrouper(off, n int, now time.Time) *rowGrouper {
 	n = max(n, 0)
 	g := &rowGrouper{
 		lo: off, hi: off + n, now: now, fold: true,
-		seen: make(map[uint64]struct{}, 1024), page: make(map[uint64]int, n), fams: make(map[uint64]famState),
+		seen: make(map[uint64]uint8, 1024), page: make(map[uint64]int, n), fams: make(map[uint64]famState),
+		since: now.AddDate(0, 0, -focusDays),
 	}
 	g.h.SetSeed(groupSeed)
 	return g
@@ -243,13 +314,22 @@ func (g *rowGrouper) pkgKey(x *store.Finding) uint64 {
 	return g.h.Sum64()
 }
 
-// count : premier passage.
+// count : premier passage. Il range aussi chaque faille dans les catégories du regard : une
+// faille y entre dès qu'un de ses constats y entre.
 func (g *rowGrouper) count(x *store.Finding) {
 	k := g.rowKey(x)
-	if _, seen := g.seen[k]; seen {
+	flags, seen := g.seen[k]
+	if g.out.Focus != nil {
+		fl := g.out.Focus.count(x, flags, g.since)
+		if fl != flags || !seen {
+			g.seen[k] = fl
+		}
+	} else if !seen {
+		g.seen[k] = 0
+	}
+	if seen {
 		return
 	}
-	g.seen[k] = struct{}{}
 	if fam := familyOf(x); fam != "" && g.fold {
 		k := g.familyKey(x, fam)
 		st := g.fams[k]
@@ -289,7 +369,7 @@ func (g *rowGrouper) add(x *store.Finding) {
 	}
 	_, seen := g.seen[k]
 	if !seen {
-		g.seen[k] = struct{}{}
+		g.seen[k] = 0
 		g.out.Total++
 	}
 	if fk, folded := g.family(x); folded {

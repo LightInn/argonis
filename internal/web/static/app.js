@@ -348,6 +348,15 @@
     $$("[data-reader]").forEach(function (el) { el.hidden = !on; });
   }
 
+  // Failles : le registre est replié sous « À regarder d'abord » ; chercher ou filtrer l'ouvre,
+  // sinon la liste changerait sans qu'on la voie.
+  function openRegistry(e) {
+    var reg = $("[data-registry]");
+    if (reg && !reg.open && e.target.closest && e.target.closest("form.filters")) reg.open = true;
+  }
+  doc.addEventListener("input", openRegistry);
+  doc.addEventListener("change", openRegistry);
+
   // ---------------------------------------------------------------- démarrage
   function boot() {
     readerMode();

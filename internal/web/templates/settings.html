@@ -4,7 +4,7 @@
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Réglages</span></p>
   <h1>Réglages</h1>
 </header>
-<nav class="subtabs" aria-label="Paramètres">
+<nav class="subtabs" aria-label="Réglages">
 {{range .Sections}}<a href="/parametres?tab={{.ID}}"{{if eq .ID $.Section}} class="on" aria-current="page"{{end}}>{{.Label}}</a>{{end}}
 </nav>
 {{template "settingspanel" .}}

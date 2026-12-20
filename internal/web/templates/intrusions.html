@@ -50,6 +50,34 @@
 {{if .LastRun}}{{if not .LastRun.OK}}<p class="err-text small">{{.LastRun.Message}}</p>{{end}}
 {{range .Impossibles}}<p class="err-text small">Contrôle des {{.Label}} impossible : {{.Reason}}</p>{{end}}{{end}}
 
+{{if .Signals}}
+<h3 class="machine-sub">Signaux</h3>
+<table class="stack">
+<thead><tr><th>Gravité</th><th>Constat</th><th>Depuis</th><th>Suivi</th></tr></thead>
+<tbody>
+{{range .Signals}}
+<tr{{if .Closed}} class="muted"{{end}}>
+  <td data-label="Gravité"><span class="chip-s {{if eq .Severity "critique"}}t-crit{{else if eq .Severity "haute"}}t-haute{{else if eq .Severity "moyenne"}}t-moy{{else}}t-basse{{end}}">{{.Severity}}</span></td>
+  <td data-label="Constat">{{.Title}}{{if .Detail}}<div class="muted small">{{.Detail}}</div>{{end}}{{if .Closed}}<div class="muted small">clos</div>{{end}}
+    {{if or .Before .After}}<div class="small gap-top"><span class="muted">avant :</span> {{.Before}} <span aria-hidden="true">→</span><span class="sr-only">, </span> <span class="muted">après :</span> {{.After}}</div>{{end}}
+    {{if .Package}}<div class="small"><span class="muted">paquet :</span> {{.Package}}</div>{{end}}
+    {{if not .Closed}}{{with .Verify}}<div class="small gap-top"><span class="muted">vérifier :</span> <code>{{.}}</code></div>{{end}}<details class="small"><summary>revenir en arrière</summary>{{.Undo}}</details>{{end}}
+    {{if not .Closed}}{{if .Mine}}<div class="gap-top"><form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form></div>{{else}}<p class="small muted gap-top">Règle absolue : si c'est voulu, dites pourquoi dans le suivi (risque accepté ou faux positif, justification obligatoire).</p>{{end}}
+    <details class="small gap-top"><summary>Ce n'est pas moi : que faire</summary>
+    <ol>{{range .NotMe}}<li>{{.}}</li>{{end}}</ol>
+    <form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="in_progress"><input type="hidden" name="note" value="ce n'est pas moi : en cours de traitement"><button type="submit" class="plain">Je m'en occupe</button></form></details>{{end}}</td>
+  <td data-label="Depuis" class="small nowrap">{{ago .FirstSeen}}</td>
+  <td data-label="Suivi" class="small">{{.StatusLabel}}{{if .StatusNote}} : {{.StatusNote}}{{end}}
+    {{if not .Closed}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline">
+      <input type="hidden" name="id" value="{{.ID}}">
+      <select name="status" aria-label="Suivi"><option value="in_progress">en cours</option><option value="accepted">risque accepté</option><option value="false_positive">faux positif</option><option value="open">rouvrir</option></select>
+      <input type="text" name="note" maxlength="500" aria-label="Justification"{{if eq .Change "rule"}} placeholder="pourquoi ? (obligatoire)" required{{else}} placeholder="pourquoi ?"{{end}}>
+      <button type="submit" class="plain">enregistrer</button></form>{{end}}</td>
+</tr>
+{{end}}
+</tbody></table>
+{{end}}
+
 {{if and .Baseline (not .Validated)}}
 {{if .InFleet}}<p class="small">Référence à valider avec les autres machines, plus haut : {{len .Expected}} {{plural (len .Expected) "élément attendu" "éléments attendus"}}, {{len .Review}} à regarder.</p>
 {{if .Expected}}<details class="small"><summary>{{len .Expected}} {{plural (len .Expected) "élément d'origine" "éléments d'origine"}}, repliés</summary>
@@ -71,34 +99,6 @@
 {{if .Entries}}<form hx-post="/intrusions/validate" hx-swap="none" class="inline gap-top"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}"><button type="submit" class="btn">Valider les {{len .Entries}} éléments</button></form>
 <p class="small muted">Valider dit que tout cela est normal ; ensuite, chaque ajout, modification ou retrait est signalé. D'ici là, seules les règles absolues (un second compte root…) signalent.</p>{{end}}
 {{end}}
-{{end}}
-
-{{if .Signals}}
-<h3 class="machine-sub">Signaux</h3>
-<table class="stack">
-<thead><tr><th>Gravité</th><th>Constat</th><th>Depuis</th><th>Suivi</th></tr></thead>
-<tbody>
-{{range .Signals}}
-<tr{{if .Closed}} class="muted"{{end}}>
-  <td data-label="Gravité"><span class="chip-s {{if eq .Severity "critique"}}t-crit{{else if eq .Severity "haute"}}t-haute{{else if eq .Severity "moyenne"}}t-moy{{else}}t-basse{{end}}">{{.Severity}}</span></td>
-  <td data-label="Constat">{{.Title}}{{if .Detail}}<div class="muted small">{{.Detail}}</div>{{end}}{{if .Closed}}<div class="muted small">clos</div>{{end}}
-    {{if or .Before .After}}<div class="small gap-top"><span class="muted">avant :</span> {{.Before}} <span aria-hidden="true">→</span><span class="sr-only">, </span> <span class="muted">après :</span> {{.After}}</div>{{end}}
-    {{if .Package}}<div class="small"><span class="muted">paquet :</span> {{.Package}}</div>{{end}}
-    {{if not .Closed}}{{with .Verify}}<div class="small gap-top"><span class="muted">vérifier :</span> <code>{{.}}</code></div>{{end}}<details class="small"><summary>revenir en arrière</summary>{{.Undo}}</details>{{end}}
-    {{if not .Closed}}{{if .Mine}}<div class="gap-top"><form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form></div>{{else}}<p class="small muted gap-top">Règle absolue : si c'est voulu, dites pourquoi dans le suivi (risque accepté ou faux positif, justification obligatoire).</p>{{end}}
-    <details class="small gap-top"><summary>Ce n'est pas moi : que faire</summary>
-    <ol>{{range .NotMe}}<li>{{.}}</li>{{end}}</ol>
-    <form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="in_progress"><input type="hidden" name="note" value="ce n'est pas moi : en cours de traitement"><button type="submit" class="plain">Je m'en occupe</button></form></details>{{end}}</td>
-  <td data-label="Depuis" class="small">{{ago .FirstSeen}}</td>
-  <td data-label="Suivi" class="small">{{.StatusLabel}}{{if .StatusNote}} : {{.StatusNote}}{{end}}
-    {{if not .Closed}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline">
-      <input type="hidden" name="id" value="{{.ID}}">
-      <select name="status" aria-label="Suivi"><option value="in_progress">en cours</option><option value="accepted">risque accepté</option><option value="false_positive">faux positif</option><option value="open">rouvrir</option></select>
-      <input type="text" name="note" maxlength="500" aria-label="Justification"{{if eq .Change "rule"}} placeholder="pourquoi ? (obligatoire)" required{{else}} placeholder="pourquoi ?"{{end}}>
-      <button type="submit" class="plain">enregistrer</button></form>{{end}}</td>
-</tr>
-{{end}}
-</tbody></table>
 {{end}}
 
 {{if .LastRun}}<details class="small gap-top"><summary>Détail du dernier passage</summary>

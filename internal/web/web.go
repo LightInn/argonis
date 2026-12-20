@@ -839,6 +839,7 @@ type vulnData struct {
 	Pkgs      int    // paquets touchés (nom et version)
 	KEV       bool   // exploitée en vrai (catalogue KEV)
 	Targets   int    // cibles touchées
+	Verdict   vulnVerdict
 }
 
 func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
@@ -879,6 +880,10 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 		d.KEV = d.KEV || x.KEV
 	}
 	d.Targets = len(seen)
+	if d.Verdict, err = s.vulnVerdictOf(r.Context(), v.ID, found); err != nil {
+		s.fail(w, err)
+		return
+	}
 	s.renderCached(w, r, key, "vuln", "layout", d)
 }
 
@@ -965,6 +970,7 @@ var funcs = template.FuncMap{
 	"days":         days,
 	"elapsed":      elapsed,
 	"actionRows":   actionRows,
+	"focusCard":    focusCard,
 	"dayLabel":     dayLabel,
 	"count":        count,
 	"today":        func() string { return time.Now().Format(time.DateOnly) },

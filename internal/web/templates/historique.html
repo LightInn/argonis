@@ -10,6 +10,15 @@
 </header>
 
 {{if not .Stats.Since.IsZero}}
+<ul class="calm-facts" aria-label="La semaine en bref">
+  <li><b>{{$w.Resolved}}</b><span>{{plural $w.Resolved "faille traitée" "failles traitées"}} en 7 jours{{if $w.Urgent}}, dont {{$w.Urgent}} {{plural $w.Urgent "urgente ou exploitée" "urgentes ou exploitées"}}{{end}}</span></li>
+  <li><b>{{$w.New}}</b><span>{{plural $w.New "nouvelle" "nouvelles"}}{{if .Stats.OpenedThisWeek}}, {{.Stats.OpenedThisWeek}} encore {{plural .Stats.OpenedThisWeek "ouverte" "ouvertes"}}{{end}}</span></li>
+  {{if $w.Triaged}}<li><b>{{$w.Triaged}}</b><span>{{plural $w.Triaged "décision enregistrée" "décisions enregistrées"}}</span></li>{{end}}
+  {{if gt .Stats.MedianFixAge 0}}<li><b>{{days .Stats.MedianFixAge}}</b><span>délai médian de correction, sur 30 jours</span></li>{{end}}
+</ul>
+{{end}}
+
+{{if not .Stats.Since.IsZero}}
 <section class="card frieze deco" aria-labelledby="fr-t">
   <header class="card-head"><h2 id="fr-t">30 jours</h2><span class="cap">un jour : son journal</span></header>
   <canvas class="meta-frieze" data-meta="{{.Frieze}}" role="img" aria-label="Les 30 derniers jours : failles traitées vers le haut, nouvelles vers le bas. Cliquez un jour pour son journal."></canvas>
@@ -34,20 +43,28 @@
   <a class="switch{{if .Noise}} on{{end}}" role="switch" aria-checked="{{if .Noise}}true{{else}}false{{end}}" href="{{if .Noise}}{{.With "noise" ""}}{{else}}{{.With "noise" "1"}}{{end}}" title="Montrer aussi les failles probablement hors d'atteinte ou non utilisées"><i></i>bruit compris</a>
 </div>
 {{if .Groups}}
-<div class="card flush"><table class="history">
-  {{range .Groups}}<tbody>
-  <tr class="day-row"><th colspan="4">{{dayLabel .Day}}{{if or .Fixed .New}}<span>{{if .Fixed}}{{count .Fixed "traitée" "traitées"}}{{end}}{{if and .Fixed .New}} · {{end}}{{if .New}}{{count .New "nouvelle" "nouvelles"}}{{end}}</span>{{end}}</th></tr>
-  {{range .Events}}<tr>
+<div class="days">
+{{range $i, $g := .Groups}}<details class="fold day"{{if eq $i 0}} open{{end}}>
+  <summary>{{dayLabel .Day}} <span class="cap">{{if .Fixed}}{{count .Fixed "traitée" "traitées"}}{{end}}{{if and .Fixed .New}} · {{end}}{{if .New}}{{count .New "nouvelle" "nouvelles"}}{{end}}{{if not (or .Fixed .New)}}{{count (len .Events) "événement" "événements"}}{{end}}</span></summary>
+  <table class="history"><tbody>
+  {{range $j, $e := .Events}}{{if lt $j 12}}{{template "histrow" $e}}{{end}}{{end}}
+  </tbody></table>
+  {{if gt (len .Events) 12}}<details class="ev-more"><summary class="small">Les {{sub (len .Events) 12}} autres événements du jour</summary>
+  <table class="history"><tbody>{{range $j, $e := .Events}}{{if ge $j 12}}{{template "histrow" $e}}{{end}}{{end}}</tbody></table></details>{{end}}
+</details>
+{{end}}
+</div>
+{{if .More}}<p><a class="btn secondary" href="{{.More}}">Plus ancien</a></p>{{end}}
+{{else}}<p class="empty">Rien sur cette période{{if not .Noise}} parmi les failles pertinentes (activez « bruit compris » pour tout voir){{end}}.</p>{{end}}
+</section>{{end}}
+{{end}}
+
+{{define "histrow"}}<tr>
     <td class="mono muted when">{{(.At.Local).Format "15:04"}}</td>
     <td class="ev-cell"><span class="ev ev-{{.Kind}}">{{if eq .Kind "triage"}}{{statusLabel .Status}}{{else}}{{.Label}}{{end}}</span></td>
     <td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{if .Severity}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}} <span class="tag tag-kev">exploitée</span>{{end}}
       {{if .Package}}<div class="mono small muted"><code>{{.Package}}</code> {{.Version}}{{if .ToVersion}} → <span class="fix">{{.ToVersion}}</span>{{end}}{{if .Resolves}}{{if .Open}} · ouverte {{days .Open}}{{end}}{{end}}</div>{{end}}
       {{if .Note}}<div class="muted small note">{{.Note}}</div>{{end}}</td>
     <td class="ev-where"><a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a>{{if .Project}}<div class="muted small">{{.Project}}</div>{{end}}</td>
-  </tr>{{end}}
-  </tbody>{{end}}
-</table></div>
-{{if .More}}<p><a class="btn secondary" href="{{.More}}">Plus ancien</a></p>{{end}}
-{{else}}<p class="empty">Rien sur cette période{{if not .Noise}} parmi les failles pertinentes (activez « bruit compris » pour tout voir){{end}}.</p>{{end}}
-</section>{{end}}
+  </tr>
 {{end}}

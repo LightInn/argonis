@@ -5,16 +5,30 @@
   {{if not .Overview.Targets}}<h1>Aucune faille <span class="quiet">: rien d'analysé pour l'instant</span></h1>
   <p class="hero-sub">Lancez la première analyse depuis l'<a href="/">Aperçu</a> : la liste se remplit quand elle se termine.</p>
   {{else}}<h1>{{if isNoiseView .Filter.Relevance}}Failles masquées comme bruit{{else}}<em>{{.Rows.Total}}</em> {{plural .Rows.Total "faille" "failles"}} <span class="quiet">{{if .Filtered}}{{plural .Rows.Total "correspond" "correspondent"}}{{else}}vous {{plural .Rows.Total "concerne" "concernent"}}{{end}}</span>{{end}}</h1>
-  <p class="hero-sub">Le registre, une ligne par faille et par paquet, toutes cibles réunies ; pour savoir quoi faire, voyez <a href="/correctifs">À faire</a>.</p>{{end}}
+  <p class="hero-sub">Chaque ligne : une faille, le paquet qui la porte et les cibles où il est installé. Pour savoir quoi faire, voyez <a href="/correctifs">À faire</a>.</p>{{end}}
   {{range $name := feedNames}}{{$f := index $.Overview.Feeds $name}}{{if $f.Error}}<p class="small err-text" title="{{$f.Error}}">{{upper $name}} : dernier chargement en échec.</p>{{end}}{{end}}
 </header>
 
 {{if .Overview.Targets}}
 {{if not .Filter.Since.IsZero}}<p class="notice">Apparues depuis {{sinceDays .Filter.Since}} jour(s). <a href="/failles">Retirer ce filtre</a></p>{{end}}
-<section id="findings">
-<h2 class="section">La liste <span class="cap">les plus prioritaires d'abord</span></h2>
+{{with .Rows.Focus}}{{if .Any}}<section aria-labelledby="focus-t">
+<h2 class="section" id="focus-t">À regarder d'abord <span class="cap">le reste du registre est replié plus bas</span></h2>
+<div class="focus">
+  {{template "focusset" (focusCard .Exploited "exploitée en vrai" "exploitées en vrai" "/failles?kev=1#findings" "Aucune n'est exploitée en vrai.")}}
+  {{template "focusset" (focusCard .New "nouvelle cette semaine" "nouvelles cette semaine" "/failles?since=7#findings" "Rien de nouveau cette semaine.")}}
+  {{template "focusset" (focusCard .Waiting "sans correctif publié : aucun geste ne la corrige" "sans correctif publié : aucun geste ne les corrige" "/failles?fixable=0#findings" "Toutes ont un correctif publié.")}}
+</div>
+</section>{{end}}{{end}}
+
+<section id="findings-sec">
+{{if .Rows.Focus.Any}}<h2 class="section">Tout le registre <span class="cap">les plus prioritaires d'abord</span></h2>
 {{template "filters" .}}
+<details class="fold registry" id="findings" data-registry><summary>Afficher les {{.Rows.Total}} lignes</summary>
 {{template "findings" .}}
+</details>
+{{else}}<h2 class="section" id="findings">La liste <span class="cap">les plus prioritaires d'abord</span></h2>
+{{template "filters" .}}
+{{template "findings" .}}{{end}}
 {{if not (isNoiseView .Filter.Relevance)}}{{$o := .Overview}}{{if or $o.Noise $o.Dismissed}}<p class="muted small list-foot">{{if $o.Noise}}<a href="/failles?relevance=noise#findings">{{$o.Noise}} {{plural $o.Noise "masquée" "masquées"}} comme bruit</a>{{end}}{{if and $o.Noise $o.Dismissed}} · {{end}}{{if $o.Dismissed}}<a href="/failles?dismissed=1#findings">{{$o.Dismissed}} {{plural $o.Dismissed "écartée" "écartées"}} par vous</a>{{end}}</p>{{end}}{{end}}
 <p class="muted small list-foot">Exporter cette liste : <a href="{{exportURL .Filter "csv" ""}}">CSV</a> · <a href="{{exportURL .Filter "csv" ";"}}">CSV pour Excel</a> · <a href="{{exportURL .Filter "json" ""}}">JSON</a> · <a href="/failles/export?format=csv&amp;all=1">tout, bruit et écartées compris</a></p>
 {{end}}
@@ -29,3 +43,10 @@
 </tbody></table></div>
 </section>{{end}}
 {{end}}
+
+{{define "focusset"}}<div class="card focus-card">
+  {{if .Set.N}}<a class="fc-n" href="{{.Href}}"><b>{{.Set.N}}</b> {{plural .Set.N .One .Many}}</a>
+  <ul class="fc-ex">{{range .Set.Ex}}<li><a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a> <code>{{.Package}}</code> <span class="muted">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}}</span></li>{{end}}</ul>
+  {{if gt .Set.N (len .Set.Ex)}}<a class="fc-more small" href="{{.Href}}">Les {{.Set.N}} →</a>{{end}}
+  {{else}}<p class="fc-n quiet"><b>0</b> {{.Many}}</p><p class="muted small">{{.None}}</p>{{end}}
+</div>{{end}}

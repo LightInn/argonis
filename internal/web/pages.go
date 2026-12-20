@@ -424,7 +424,7 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	f := filterFrom(q)
-	rows, err := s.findingRows(r, f, q)
+	rows, err := s.rowsWithFocus(r, f, q, true)
 	if err != nil {
 		s.fail(w, err)
 		return

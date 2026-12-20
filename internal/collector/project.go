@@ -54,7 +54,7 @@ func ProjectOf(labels map[string]string) (project string, platform bool) {
 func DeployOf(labels map[string]string) *report.Deploy {
 	get := func(k string) string { return strings.TrimSpace(labels[k]) }
 	if ns, ok := labels[NamespaceLabel]; ok {
-		d := &report.Deploy{Runtime: report.RuntimeKube, Namespace: ns, Workload: get("argonis.io/workload"), Container: get("argonis.io/container")}
+		d := &report.Deploy{Runtime: report.RuntimeKube, Cluster: get("argonis.io/cluster"), Namespace: ns, Workload: get("argonis.io/workload"), Container: get("argonis.io/container")}
 		chart := get("helm.sh/chart")
 		if chart == "" {
 			chart = get("chart")

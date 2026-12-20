@@ -28,7 +28,7 @@ func newInventorier(cfg config.Config) (collector.Inventorier, func(), error) {
 		if err != nil {
 			return iv, nil, fmt.Errorf("kubernetes: %w", err)
 		}
-		k.IgnoreNamespaces = splitList(cfg.KubeIgnoreNS)
+		k.IgnoreNamespaces, k.Cluster = splitList(cfg.KubeIgnoreNS), cfg.ClusterName
 		iv.Runtime, iv.SkipHost = k, true
 		return iv, cleanup, nil
 	}
@@ -81,7 +81,7 @@ func localK3s(cfg config.Config) (*kube.Client, bool, error) {
 		slog.Warn("nœud Kubernetes détecté mais illisible : pods ignorés", "distribution", d.Name, "erreur", err)
 		return nil, false, nil
 	}
-	k.IgnoreNamespaces = splitList(cfg.KubeIgnoreNS)
+	k.IgnoreNamespaces, k.Cluster = splitList(cfg.KubeIgnoreNS), cfg.ClusterName
 	// En auto, un Argonis qui lit déjà tout le cluster depuis un pod garde la main (pas de double compte).
 	k.YieldToCluster = cfg.K3s == "auto"
 	slog.Info("nœud Kubernetes local", "distribution", d.Name, "nœud", k.NodeName, "export containerd", k.Local != nil)

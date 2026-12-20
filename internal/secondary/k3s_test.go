@@ -61,7 +61,7 @@ func TestSecondaryOnK3sNodeSendsPods(t *testing.T) {
 		t.Fatal(err)
 	}
 	exp := &fakeExport{}
-	kc.NodeName, kc.Local = "vps2", exp
+	kc.NodeName, kc.Local, kc.Cluster = "vps2", exp, "prod-eu"
 
 	p := startPrimary(t)
 	var hostScans atomic.Int32
@@ -78,7 +78,7 @@ func TestSecondaryOnK3sNodeSendsPods(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := pod.Deploy
-	if d == nil || d.Runtime != report.RuntimeKube || d.Namespace != "boutique" || d.Workload != "Deployment/api" || d.Container != "api" {
+	if d == nil || d.Runtime != report.RuntimeKube || d.Namespace != "boutique" || d.Workload != "Deployment/api" || d.Container != "api" || d.Cluster != "prod-eu" {
 		t.Fatalf("déploiement du pod : %+v", d)
 	}
 	if pod.Project != "boutique" || pod.Origin != store.OriginOwn || pod.Packages != 1 ||

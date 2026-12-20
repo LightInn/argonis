@@ -63,6 +63,16 @@ func fakeK3s(t *testing.T, image, imageID string) *httptest.Server {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
 	})
+	// Deux serveurs (le nom du cluster est le premier) ; k3s les étiquette control-plane.
+	mux.HandleFunc("/api/v1/nodes", func(w http.ResponseWriter, r *http.Request) {
+		var items []map[string]any
+		if r.URL.Query().Get("labelSelector") == "node-role.kubernetes.io/control-plane" {
+			for _, n := range []string{"srv-b", "srv-a"} {
+				items = append(items, map[string]any{"metadata": map[string]any{"name": n}})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+	})
 	mux.HandleFunc("/api/v1/services", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{"metadata": map[string]any{"namespace": "prod", "name": "web"}, "spec": map[string]any{
@@ -197,6 +207,13 @@ func TestLocalK3sServerNode(t *testing.T) {
 	}
 	if len(got.PublicPorts) != 1 || got.PublicPorts[0] != "0.0.0.0:443->app.example.com (Ingress web)" {
 		t.Fatalf("exposition par l'Ingress attendue : %v", got.PublicPorts)
+	}
+	if got.Labels[ClusterLabel] != "srv-a" {
+		t.Fatalf("cluster déduit du premier serveur : %q", got.Labels[ClusterLabel])
+	}
+	c.Cluster = "prod-eu" // ARGONIS_CLUSTER_NAME
+	if cs, err := c.Containers(ctx); err != nil || cs[0].Labels[ClusterLabel] != "prod-eu" {
+		t.Fatalf("cluster réglé : %+v %v", cs, err)
 	}
 
 	dir := t.TempDir()

@@ -73,6 +73,9 @@ type Client struct {
 	// YieldToCluster : sur un nœud, céder la place à un Argonis qui lit déjà tout le cluster
 	// depuis un pod (chart Helm) : ses pods ne sont alors pas rapportés ici.
 	YieldToCluster bool
+	// Cluster : nom du cluster porté par ses pods (ARGONIS_CLUSTER_NAME). Vide : celui de son
+	// premier nœud serveur, lu une fois (voir ClusterName).
+	Cluster string
 
 	mu       sync.Mutex
 	pulls    map[string]pull // imageID → comment la télécharger
@@ -300,6 +303,7 @@ var (
 const (
 	WorkloadLabel  = "argonis.io/workload"
 	ContainerLabel = "argonis.io/container"
+	ClusterLabel   = "argonis.io/cluster"
 )
 
 // workloadKind : le genre de la charge de travail qui porte le pod.
@@ -352,6 +356,7 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 	}
 	sc := podScan{
 		c:       c,
+		cluster: c.ClusterName(ctx),
 		svcs:    c.services(ctx),       // facultatif : sans droit, aucune exposition n'est signalée
 		wlabels: c.workloadLabels(ctx), // facultatif aussi : Flux et Helm étiquettent la charge de travail, pas le pod
 		pulls:   map[string]pull{},
@@ -394,6 +399,7 @@ func (c *Client) pods(ctx context.Context) ([]pod, error) {
 // podScan accumule les conteneurs des pods et les images à télécharger.
 type podScan struct {
 	c       *Client
+	cluster string
 	svcs    []exposedService
 	wlabels map[string]map[string]string
 	pulls   map[string]pull
@@ -452,6 +458,9 @@ func (sc *podScan) labels(p *pod, wl, container string) map[string]string {
 	}
 	labels[WorkloadLabel] = wl
 	labels[ContainerLabel] = container
+	if sc.cluster != "" {
+		labels[ClusterLabel] = sc.cluster
+	}
 	return labels
 }
 
@@ -483,6 +492,40 @@ type readerPod struct {
 
 // officialImage : le dépôt de l'image d'Argonis, sur ghcr.io ou un miroir qui garde son chemin.
 const officialImage = "lightinn/argonis"
+
+// ClusterName rend le nom du cluster : Cluster s'il est réglé, sinon le nom de son premier
+// nœud serveur (ordre alphabétique : le même vu de chaque nœud), retenu dès qu'il est lu.
+// "" si aucun nœud serveur n'est visible (cluster géré, liste refusée).
+func (c *Client) ClusterName(ctx context.Context) string {
+	c.mu.Lock()
+	cluster := c.Cluster
+	c.mu.Unlock()
+	if cluster != "" {
+		return cluster
+	}
+	for _, role := range []string{"node-role.kubernetes.io/control-plane", "node-role.kubernetes.io/master"} {
+		var l struct {
+			Items []struct {
+				Metadata meta `json:"metadata"`
+			} `json:"items"`
+		}
+		if err := c.getJSON(ctx, "/api/v1/nodes", url.Values{"labelSelector": {role}, "limit": {"100"}}, &l); err != nil {
+			return ""
+		}
+		for _, n := range l.Items {
+			if cluster == "" || n.Metadata.Name < cluster {
+				cluster = n.Metadata.Name
+			}
+		}
+		if cluster != "" {
+			c.mu.Lock()
+			c.Cluster = cluster
+			c.mu.Unlock()
+			return cluster
+		}
+	}
+	return ""
+}
 
 // clusterReader rend « espace/nom » d'un Argonis qui lit tout le cluster depuis un pod, "" s'il
 // n'y en a pas ou si la liste est refusée. Un label se pose sur n'importe quel pod : il faut

@@ -16,6 +16,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "argonis.env" -}}
 - {name: ARGONIS_KUBERNETES, value: "true"}
 - {name: ARGONIS_NODE_NAME, value: {{ .Values.clusterName | quote }}}
+- {name: ARGONIS_CLUSTER_NAME, value: {{ .Values.clusterName | quote }}}
 - {name: ARGONIS_SCAN_INTERVAL, value: {{ .Values.scanInterval | quote }}}
 - {name: ARGONIS_MATCH_INTERVAL, value: {{ .Values.matchInterval | quote }}}
 - {name: ARGONIS_BUMP_INTERVAL, value: {{ .Values.bumpInterval | quote }}}

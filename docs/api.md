@@ -71,6 +71,11 @@ Chaque cible de `summary.targets` ajoute `project` (application à laquelle elle
 
 Les scores CVSS absents des avis OSV sont complétés par la base NVD du NIST : `severity` et `score` d'un constat peuvent donc venir du NIST.
 
+### Plusieurs clusters Kubernetes (v0.12, champs ajoutés)
+Chaque pod porte le nom de son cluster : `cluster` sur `summary.targets[]`, sur chaque constat de `GET /api/v1/findings` et sur `actions[].targets[]` (absent hors Kubernetes, ou si le nom est inconnu). Le nom vient de `ARGONIS_CLUSTER_NAME` (valeur `clusterName` du chart Helm) ; à défaut, c'est le nom du premier nœud serveur du cluster (ordre alphabétique, le même vu de chaque nœud).
+
+Tant que les cibles ne viennent que d'un cluster, rien d'autre ne change. Dès qu'elles en comptent deux, le `project` des pods est suivi de leur cluster (« boutique (prod-eu) », « Plateforme Kubernetes (lab) ») partout où il paraît : cibles, constats, `actions[].project`, filtre `project=`, historique. Deux clusters qui ont les mêmes espaces de noms ne se mélangent ainsi ni dans les projets ni dans les gestes. Un client qui veut afficher le cluster à part lit `cluster`.
+
 ## Suivi depuis l'appareil (v0.6)
 `POST /api/v1/triage` `{target_id, vuln_id, status, note, until}` → `{target_id, vuln_id, status, status_label, note, until}` : enregistre le suivi d'un constat, avec les règles et l'historique (`triage_log`) de la colonne « Suivi » du dashboard. `status` : `open` (à traiter, efface le suivi), `in_progress`, `postponed` (`until` requis, dans le futur : RFC3339 ou `AAAA-MM-JJ`), `accepted` ou `false_positive` (`note` requise : la justification). 400 `invalid_request` avec le motif, 404 `not_found` si la cible est inconnue. Sert au serveur MCP d'Argonis Desktop (`argonis-desktop mcp`), qui permet à un assistant d'enregistrer une décision prise avec l'utilisateur.
 

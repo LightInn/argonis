@@ -79,6 +79,7 @@ type Target struct {
 	Project     string    `json:"project,omitempty"`  // v0.5 : projet (Coolify, compose, Kubernetes)
 	Platform    bool      `json:"platform,omitempty"` // v0.5 : composant de la plateforme
 	Services    []Service `json:"services,omitempty"` // v0.11 : services installés sur la machine (cible host)
+	Cluster     string    `json:"cluster,omitempty"`  // v0.12 : cluster Kubernetes d'un pod
 }
 
 // Summary est la vue d'ensemble.
@@ -123,6 +124,7 @@ type Finding struct {
 	CoolifyName    string     `json:"coolify_name,omitempty"`
 	CoolifyProject string     `json:"coolify_project,omitempty"`
 	Project        string     `json:"project,omitempty"` // v0.5
+	Cluster        string     `json:"cluster,omitempty"` // v0.12 : cluster Kubernetes d'un pod
 	Ecosystem      string     `json:"ecosystem"`
 	Package        string     `json:"package"`
 	Binaries       []string   `json:"binaries,omitempty"` // paquets binaires installés pour ce paquet source (qemu-utils pour qemu)
@@ -252,7 +254,7 @@ func targetOf(t store.TargetSummary) Target {
 	tt := Target{
 		ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
 		PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts),
-		Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform,
+		Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform, Cluster: store.ClusterOf(t.Deploy),
 	}
 	if t.CoolifyUUID != "" {
 		tt.Coolify = &Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}
@@ -299,7 +301,7 @@ func FindingsOf(fs []store.Finding) []Finding {
 	for _, f := range fs {
 		out = append(out, Finding{
 			TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
-			CoolifyProject: f.CoolifyProject, Project: f.Project, Ecosystem: f.Ecosystem, Package: f.Package, Binaries: f.Binaries, Version: f.Version, VulnID: f.VulnID,
+			CoolifyProject: f.CoolifyProject, Project: f.Project, Cluster: store.ClusterOf(f.Deploy), Ecosystem: f.Ecosystem, Package: f.Package, Binaries: f.Binaries, Version: f.Version, VulnID: f.VulnID,
 			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
 			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed,
 			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,

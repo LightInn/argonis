@@ -94,6 +94,11 @@ func (s *Store) TargetSummary(ctx context.Context, id string) (TargetSummary, er
 		return TargetSummary{}, sql.ErrNoRows
 	}
 	t := ts[0].TargetSummary
+	if multi, err := s.multiCluster(ctx); err != nil {
+		return TargetSummary{}, err
+	} else if multi {
+		t.Project = clusterProject(t.Project, ClusterOf(t.Deploy))
+	}
 	ov, err := s.OriginOverride(ctx, id)
 	if err != nil {
 		return TargetSummary{}, err

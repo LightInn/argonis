@@ -66,6 +66,7 @@ type Deploy struct {
 	Manager string `json:"manager,omitempty"` // voir Manager*
 
 	// Kubernetes
+	Cluster      string `json:"cluster,omitempty"` // nom du cluster (ARGONIS_CLUSTER_NAME, sinon son premier nœud serveur)
 	Namespace    string `json:"namespace,omitempty"`
 	Workload     string `json:"workload,omitempty"` // « Deployment/web », « StatefulSet/db »…
 	Container    string `json:"container,omitempty"`

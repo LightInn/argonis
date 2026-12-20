@@ -304,6 +304,7 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	if in.targets, err = s.loadTargets(ctx, "t.present = 1"); err != nil {
 		return nil, err
 	}
+	qualifyProjects(in.targets)
 	if in.settings, err = s.loadTargetSettings(ctx); err != nil {
 		return nil, err
 	}

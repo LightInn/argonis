@@ -86,9 +86,10 @@ type Action struct {
 
 // ActionTarget est une cible touchée par une action.
 type ActionTarget struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Node string `json:"node"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Node    string `json:"node"`
+	Cluster string `json:"cluster,omitempty"` // v0.12 : cluster Kubernetes d'un pod
 }
 
 // ActionLink mène là où le geste se fait.
@@ -144,7 +145,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			Floating: a.Floating, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild, Notes: a.Notes,
 		}
 		for _, t := range a.Targets {
-			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node})
+			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node, Cluster: t.Cluster})
 		}
 		for _, l := range a.Links {
 			x.Links = append(x.Links, ActionLink{Label: l.Label, URL: l.URL})

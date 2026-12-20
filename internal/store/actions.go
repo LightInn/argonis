@@ -129,7 +129,10 @@ type ActionPR struct {
 }
 
 // ActionTarget est une cible touchée par une action.
-type ActionTarget struct{ ID, Name, Node string }
+type ActionTarget struct {
+	ID, Name, Node string
+	Cluster        string // cluster Kubernetes d'un pod ("" sinon)
+}
 
 // ActionLink mène là où le geste se fait (Coolify, dépôt).
 type ActionLink struct{ Label, URL string }
@@ -823,7 +826,7 @@ func (x *actAcc) addTarget(f *Finding, links map[string]targetLinks) {
 		return
 	}
 	x.targets[f.TargetID] = true
-	a.Targets = append(a.Targets, ActionTarget{ID: f.TargetID, Name: displayTarget(f), Node: f.Node})
+	a.Targets = append(a.Targets, ActionTarget{ID: f.TargetID, Name: displayTarget(f), Node: f.Node, Cluster: ClusterOf(f.Deploy)})
 	if f.BuiltFrom != "" && f.CoolifyGit == "" {
 		x.users = append(x.users, displayTarget(f))
 	}

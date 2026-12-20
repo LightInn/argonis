@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -409,4 +410,35 @@ func (s *Server) veille(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.renderCached(w, r, key, pageVeille, "layout", d)
+}
+
+// ---- Introuvable : une page, avec le dock et un chemin de retour.
+
+const pageMissing = "introuvable"
+
+// Ce qui manque, pour la phrase de la page.
+const (
+	missingPage   = ""
+	missingTarget = "target"
+	missingVuln   = "vuln"
+)
+
+type missingData struct {
+	Tab, Version string
+	What         string
+}
+
+func (s *Server) notFound(w http.ResponseWriter, r *http.Request) { s.missing(w, r, missingPage) }
+
+// missing répond 404 : une page au navigateur, un texte court aux fragments et aux scripts.
+func (s *Server) missing(w http.ResponseWriter, r *http.Request, what string) {
+	if r.Header.Get("HX-Request") == "true" || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		http.Error(w, "introuvable", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	if err := s.pages[pageMissing].ExecuteTemplate(w, "layout", missingData{Tab: pageMissing, Version: s.Version, What: what}); err != nil {
+		slog.Error("rendu", "page", pageMissing, "erreur", err)
+	}
 }

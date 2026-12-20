@@ -1,0 +1,12 @@
+{{define "title"}}Introuvable{{end}}
+{{define "content"}}
+<header class="hero short">
+  <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Introuvable</span></p>
+  <h1>{{if eq .What "target"}}Cette cible n'existe plus{{else if eq .What "vuln"}}Faille inconnue{{else}}Page introuvable{{end}}</h1>
+  <p class="hero-sub">{{if eq .What "target"}}Elle a été retirée de l'inventaire, ou son adresse a changé : retrouvez-la dans Projets.{{else if eq .What "vuln"}}Argonis n'a aucun avis sous ce nom : cherchez-la par son numéro.{{else}}Cette adresse ne mène nulle part : repartez de l'Aperçu ou cherchez ce que vous vouliez.{{end}}</p>
+  <div class="hero-actions">
+    {{if eq .What "target"}}<a class="btn" href="/projets">Projets</a>{{else}}<a class="btn" href="/">Aperçu</a>{{end}}
+    <button type="button" class="btn secondary" data-palette>Chercher</button>
+  </div>
+</header>
+{{end}}

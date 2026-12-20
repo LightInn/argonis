@@ -60,11 +60,11 @@ func TestActions(t *testing.T) {
 		by[a.Kind+" "+a.Title] = a
 	}
 	want := map[string]int{ // titre → failles corrigées
-		"host Mettre à jour les paquets système de vps1":           1,
-		"image Mettre à jour l'image ghcr.io/actions/runner":       2,
-		"rebuild Reconstruire l'image de app sur une base à jour":  2, // zlib + le npm fourni par l'image
-		"dep Mettre à jour express 4.17.0 → 4.20.0":                2, // la plus haute version corrige les deux
-		"deps Mettre à jour les dépendances npm indirectes de app": 2,
+		"host Mettre à jour les paquets système de vps1":          1,
+		"image Mettre à jour l'image ghcr.io/actions/runner":      2,
+		"rebuild Reconstruire l'image d'app sur une base à jour":  2, // zlib + le npm fourni par l'image
+		"dep Mettre à jour express 4.17.0 → 4.20.0":               2, // la plus haute version corrige les deux
+		"deps Mettre à jour les dépendances npm indirectes d'app": 2,
 	}
 	for title, n := range want {
 		a, ok := by[title]
@@ -83,7 +83,7 @@ func TestActions(t *testing.T) {
 	if img.Before != 3 || img.After != 1 || !img.UpTo || img.From != "2.311.0" {
 		t.Errorf("image : avant %d, après %d, jusqu'à %v, tag %q", img.Before, img.After, img.UpTo, img.From)
 	}
-	deps := by["deps Mettre à jour les dépendances npm indirectes de app"]
+	deps := by["deps Mettre à jour les dépendances npm indirectes d'app"]
 	if len(deps.Via) != 2 || deps.Command != "npm update && npm audit fix" {
 		t.Errorf("dépendances indirectes : via %v, commande %q", deps.Via, deps.Command)
 	}

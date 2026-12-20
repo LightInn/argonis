@@ -5,7 +5,7 @@
   {{if not .Overview.Targets}}<h1>Aucune faille <span class="quiet">: rien d'analysé pour l'instant</span></h1>
   <p class="hero-sub">Lancez la première analyse depuis l'<a href="/">Aperçu</a> : la liste se remplit quand elle se termine.</p>
   {{else}}<h1>{{if isNoiseView .Filter.Relevance}}Failles masquées comme bruit{{else}}<em>{{.Rows.Total}}</em> {{plural .Rows.Total "faille" "failles"}} <span class="quiet">{{if .Filtered}}{{plural .Rows.Total "correspond" "correspondent"}}{{else}}vous {{plural .Rows.Total "concerne" "concernent"}}{{end}}</span>{{end}}</h1>
-  <p class="hero-sub">Le registre, une ligne par faille, toutes cibles réunies ; pour savoir quoi faire, voyez <a href="/correctifs">À faire</a>.</p>{{end}}
+  <p class="hero-sub">Le registre, une ligne par faille et par paquet, toutes cibles réunies ; pour savoir quoi faire, voyez <a href="/correctifs">À faire</a>.</p>{{end}}
   {{range $name := feedNames}}{{$f := index $.Overview.Feeds $name}}{{if $f.Error}}<p class="small err-text" title="{{$f.Error}}">{{upper $name}} : dernier chargement en échec.</p>{{end}}{{end}}
 </header>
 

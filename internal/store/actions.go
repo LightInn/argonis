@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/osv-scalibr/semantic"
 
@@ -638,7 +639,7 @@ func newAction(key string, f *Finding, bumps *bumpIndex) *actAcc {
 	img, _ := imageName(f.Image)
 	switch kind {
 	case ActHost:
-		a.Title = "Mettre à jour les paquets système de " + f.TargetName
+		a.Title = "Mettre à jour les paquets système " + de(f.TargetName)
 	case ActImage:
 		a.UpTo = true
 		if d := f.Deploy; d != nil && d.Chart != "" && strings.Contains(key, "|chart:") {
@@ -647,13 +648,13 @@ func newAction(key string, f *Finding, bumps *bumpIndex) *actAcc {
 			a.imageUpdate(f, bumps)
 		}
 	case ActRebuild:
-		a.Title = "Reconstruire l'image de " + displayScope(f) + " sur une base à jour"
+		a.Title = "Reconstruire l'image " + de(displayScope(f)) + " sur une base à jour"
 	case ActDep:
 		a.Package, a.From = f.Package, f.Version
 	case ActDeps:
 		a.Title = depsTitle(f)
 	case ActMitigate:
-		a.Title = "Réduire l'exposition de " + displayTarget(f) + " en attendant un correctif"
+		a.Title = "Réduire l'exposition " + de(displayTarget(f)) + " en attendant un correctif"
 	}
 	a.Deploy = f.Deploy
 	if kind == ActRebuild || kind == ActDep || kind == ActDeps {
@@ -665,9 +666,17 @@ func newAction(key string, f *Finding, bumps *bumpIndex) *actAcc {
 // depsTitle : « Mettre à jour les dépendances npm (indirectes) de … ».
 func depsTitle(f *Finding) string {
 	if f.Dep == "" {
-		return "Mettre à jour les dépendances " + ecoLabel(f.Ecosystem) + " de " + displayScope(f)
+		return "Mettre à jour les dépendances " + ecoLabel(f.Ecosystem) + " " + de(displayScope(f))
 	}
-	return "Mettre à jour les dépendances " + ecoLabel(f.Ecosystem) + " indirectes de " + displayScope(f)
+	return "Mettre à jour les dépendances " + ecoLabel(f.Ecosystem) + " indirectes " + de(displayScope(f))
+}
+
+// de : « de node1 », mais « d'app » : l'élision devant une voyelle.
+func de(name string) string {
+	if r, _ := utf8.DecodeRuneInString(name); strings.ContainsRune("aeiouyàâäéèêëîïôöùûüAEIOUYÀÂÉÈÊÎÔÛ", r) {
+		return "d'" + name
+	}
+	return "de " + name
 }
 
 // ownImage : votre image est écrite dans un dépôt GitOps : après reconstruction, y monter le tag.

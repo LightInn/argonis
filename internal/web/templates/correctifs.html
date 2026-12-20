@@ -17,8 +17,7 @@
 {{end}}
 {{if and .Plan.NoRepo (or .Ready .Now .Later)}}<p class="notice gap-top">Aucun dépôt d'infrastructure connecté : ajoutez-les dans <a href="/parametres?tab=connectors">Réglages, Connecteurs</a> pour voir, à chaque geste, où la version est écrite et la PR de Renovate qui la monte.</p>{{end}}
 
-{{if .Common}}<details class="fold common-steps"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>
-  <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
+
 
 {{if .Ready}}
 <section>
@@ -40,5 +39,7 @@
   <div class="act-rows">{{range .Later}}{{template "actionrow" .}}{{end}}</div>
 </section>
 {{end}}
+{{if .Common}}<details class="fold common-steps gap-top"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>
+  <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
 {{if and .Overview.Targets (not (or .Ready .Now .Later))}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
 {{end}}

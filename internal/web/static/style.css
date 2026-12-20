@@ -96,13 +96,13 @@ h3 { margin: 24px 0 8px; }
 
 /* ---- Page : 96 px libres en bas, pour ne jamais passer sous le dock. */
 main { position: relative; z-index: 1; max-width: 1360px; margin: 0 auto; padding: 0 40px 128px; }
-.hero { position: relative; min-height: 280px; padding: 40px 0 0; margin-bottom: 132px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 40px; align-items: end; }
-.hero.short { min-height: 248px; }
+.hero { position: relative; min-height: 208px; padding: 28px 0 0; margin-bottom: 108px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 40px; align-items: end; }
+.hero.short { min-height: 188px; }
 .hero > * { grid-column: 1; }
 .hero-meta { margin: 0 0 auto; align-self: start; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font: 400 11px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--t2); }
 .hero-meta a { color: var(--t2); text-decoration: none; }
 .hero-meta a:hover { color: var(--tx); }
-.hero h1 { margin: 56px 0 0; font-size: 56px; line-height: 1.02; letter-spacing: -.034em; font-weight: 600; max-width: 18ch; text-wrap: balance; }
+.hero h1 { margin: 36px 0 0; font-size: 52px; line-height: 1.02; letter-spacing: -.034em; font-weight: 600; max-width: 18ch; text-wrap: balance; }
 .hero h1.mono { font: 500 52px/1.05 var(--mono); letter-spacing: -.03em; max-width: none; overflow-wrap: anywhere; }
 .hero h1 em { font-style: normal; color: var(--crit); }
 .hero h1 em.ok { color: var(--basse); }
@@ -485,7 +485,7 @@ table.history td.ev-cell { width: 130px; }
 .dock .sep { width: 1px; height: 28px; background: var(--dock-sep); margin: 0 6px; flex: none; }
 .dock .kbd { font: 400 12px/1 var(--mono); color: var(--t2); }
 .dock .badge { position: absolute; top: 11px; left: 23px; width: 6px; height: 6px; background: var(--crit); }
-.dock .badge[hidden] { display: none; }
+.dock .badge[hidden], .dock [hidden] { display: none; }
 .dock .m-only { display: none; }
 @media (max-width: 760px) {
   .dock { bottom: 16px; height: 64px; border-radius: 24px; padding: 6px; width: 356px; justify-content: space-between; }
@@ -722,7 +722,7 @@ table.bumps td.b-act { text-align: right; white-space: nowrap; }
 /* Les cartes ne sont plus que des sections : un filet plein au-dessus, rien d'autre. */
 [data-sober="1"] .card, [data-sober="1"] .action,
 [data-sober="1"] .list-card, [data-sober="1"] .panel, [data-sober="1"] .updatebox, [data-sober="1"] .empty, [data-sober="1"] .machine,
-[data-sober="1"] .alert, [data-sober="1"] .notice, [data-sober="1"] .act-rows, [data-sober="1"] .calm-facts li, [data-sober="1"] .fold {
+[data-sober="1"] .alert, [data-sober="1"] .notice, [data-sober="1"] .status, [data-sober="1"] .act-rows, [data-sober="1"] .calm-facts li, [data-sober="1"] .fold {
   background: transparent !important; border: 0; border-top: 2px solid var(--rule); padding: 16px 0 24px; margin: 0; transform: none !important; }
 [data-sober="1"] .board { display: block; }
 [data-sober="1"] .board > * + * { margin-top: 0; }
@@ -764,7 +764,7 @@ table.bumps td.b-act { text-align: right; white-space: nowrap; }
 [data-sober="1"] .dock [data-palette]::after { content: "Chercher"; }
 [data-sober="1"] .dock .kbd { display: none; }
 [data-sober="1"] .dock [data-palette] { margin-left: auto; }
-[data-sober="1"] .dock .badge { position: static; display: inline-block; margin-left: 6px; background: var(--crit); }
+[data-sober="1"] .dock .badge:not([hidden]) { position: static; display: inline-block; margin-left: 6px; background: var(--crit); }
 @media (max-width: 760px) {
   [data-sober="1"] main { padding: 32px 20px 88px; }
   [data-sober="1"] .hero h1 { font-size: 40px; }

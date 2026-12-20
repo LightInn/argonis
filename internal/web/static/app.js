@@ -76,7 +76,8 @@
       drawScene(false);
       sayScene(s);
       alertCount = s.alerts || 0;
-      $$(".dock .badge").forEach(function (b) { b.hidden = !alertCount; });
+      $$(".dock [data-alerts] .badge, .dock [data-palette] .badge").forEach(function (b) { b.hidden = !alertCount; });
+      $$("[data-intrusions]").forEach(function (a) { a.hidden = !s.intrusions; a.setAttribute("aria-label", "Intrusions, " + s.intrusions + " " + (s.intrusions > 1 ? "signaux ouverts" : "signal ouvert")); });
       var btn = $("[data-alerts]");
       if (btn) btn.setAttribute("aria-label", alertCount ? "Alertes, " + alertCount + " en cours" : "Alertes, aucune");
     }).catch(function () {});

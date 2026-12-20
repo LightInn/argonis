@@ -36,6 +36,7 @@
   {{else if eq .Tab "veille"}}<a class="d-only" href="/veille" aria-current="page">{{template "icon" "veille"}}<span>Veille</span></a>
   {{else if eq .Tab "bumps"}}<a class="d-only" href="/bumps" aria-current="page">{{template "icon" "versions"}}<span>Versions</span></a>
   {{else if eq .Tab "intrusions"}}<a class="d-only" href="/intrusions" aria-current="page">{{template "icon" "intrusions"}}<span>Intrusions</span></a>{{end}}
+  {{if ne .Tab "intrusions"}}<a class="d-only" href="/intrusions" data-intrusions hidden>{{template "icon" "intrusions"}}<span>Intrusions</span><i class="badge"></i></a>{{end}}
   <span class="sep" aria-hidden="true"></span>
   <button type="button" class="d-only" data-palette aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Chercher une page, une cible, une faille">{{template "icon" "search"}}<span class="kbd">⌘K</span></button>
   <button type="button" class="d-only" data-alerts aria-haspopup="dialog" aria-label="Alertes">{{template "icon" "alerts"}}<span>Alertes</span><i class="badge" hidden></i></button>

@@ -182,3 +182,27 @@ func TestGroupTargets(t *testing.T) {
 		t.Fatalf("projet blog : %+v", blog)
 	}
 }
+
+// Une adresse inconnue, une cible retirée ou une faille inconnue donnent une page avec le dock
+// et un chemin de retour ; un fragment ou un script reçoit toujours un 404 court.
+func TestMissingPages(t *testing.T) {
+	srv, err := New(seed(t), "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	html := map[string]string{"Accept": "text/html"}
+	for path, want := range map[string]string{
+		"/nimporte-quoi":          "Page introuvable",
+		"/targets/vps1%2Fdisparu": "Cette cible n'existe plus",
+		"/vulns/GHSA-0000-0000":   "Faille inconnue",
+	} {
+		code, body, _ := get(t, h, "GET", path, html)
+		if code != http.StatusNotFound || !strings.Contains(body, want) || !strings.Contains(body, `class="dock"`) {
+			t.Errorf("%s : %d, page sans %q ou sans dock", path, code, want)
+		}
+	}
+	if code, body, _ := get(t, h, "GET", "/nimporte-quoi", nil); code != http.StatusNotFound || strings.Contains(body, "<html") {
+		t.Errorf("sans text/html : %d %q", code, body)
+	}
+}

@@ -89,7 +89,7 @@ func placeholder(addr string) bool { return strings.Contains(addr, "ADRESSE-DU-P
 // New prépare le serveur et ses gabarits.
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
-	for _, page := range []string{"index", pageProjets, pageFailles, pageSettings, "target", "vuln", "bumps", pageLogin, pageVeille, pageIntrusions, pageHistorique, pageCorrectifs, pagePre} {
+	for _, page := range []string{"index", pageProjets, pageFailles, pageSettings, "target", "vuln", "bumps", pageLogin, pageVeille, pageIntrusions, pageHistorique, pageCorrectifs, pagePre, pageMissing} {
 		t, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"sober": s.sober}).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -161,6 +161,7 @@ func (s *Server) routes() []route {
 		{"POST /scan", s.requestScan},
 		{"GET /update", s.updateStatus},
 		{"GET /bumps", s.bumpsPage},
+		{"GET /", s.notFound}, // toute autre adresse : une page, pas « 404 page not found »
 		{"POST /bumps/check", s.requestBumpCheck},
 		{"POST /bumps/ignore", s.ignoreBump},
 		{"POST /actions/open-pr", s.openPR},
@@ -632,6 +633,10 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := s.Store.TargetSummary(r.Context(), r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		s.missing(w, r, missingTarget)
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -702,6 +707,8 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/vulns/"+url.PathEscape(id), http.StatusFound)
 			return
 		}
+		s.missing(w, r, missingVuln)
+		return
 	}
 	if err != nil {
 		s.fail(w, err)

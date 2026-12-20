@@ -71,6 +71,9 @@ type sceneJSON struct {
 	Silent   []sceneSilent `json:"silent"`
 	LastFix  string        `json:"last_fix"` // étoile filante : la dernière faille éteinte
 	Alerts   int           `json:"alerts"`
+	// Intrusions : signaux d'intrusion ouverts ; le dock d'ordinateur montre alors l'entrée
+	// Intrusions, qu'il garde sinon pour la page elle-même.
+	Intrusions int `json:"intrusions"`
 }
 
 func (s *Server) sceneData(r *http.Request) (sceneJSON, error) {
@@ -121,6 +124,11 @@ func (s *Server) sceneData(r *http.Request) (sceneJSON, error) {
 		return d, err
 	}
 	d.Alerts = len(as)
+	sigs, err := s.Store.IntrusionSignals(ctx, "", false)
+	if err != nil {
+		return d, err
+	}
+	d.Intrusions = len(sigs)
 	return d, nil
 }
 

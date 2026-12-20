@@ -8,11 +8,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"sync"
 	"time"
 
@@ -316,7 +318,7 @@ func (s *Server) signed(limit int64, next signedHandler) http.HandlerFunc {
 		}
 		body, err := readBody(w, r, limit)
 		if err != nil {
-			httpError(w, http.StatusRequestEntityTooLarge, "requête trop grande")
+			s.bodyError(w, err)
 			return
 		}
 		if err := Verify(key, r.Method, r.URL.Path, node, r.Header.Get(HeaderTime), r.Header.Get(HeaderSignature), body, s.now()); err != nil {
@@ -330,6 +332,20 @@ func (s *Server) signed(limit int64, next signedHandler) http.HandlerFunc {
 			return
 		}
 		next(r.Context(), w, node, in)
+	}
+}
+
+// bodyError répond à une lecture de corps ratée, en disant pourquoi : un lien montant trop
+// lent pour l'échéance ne doit pas passer pour un inventaire trop gros.
+func (s *Server) bodyError(w http.ResponseWriter, err error) {
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		httpError(w, http.StatusRequestEntityTooLarge, "requête trop grande")
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		httpError(w, http.StatusRequestTimeout, fmt.Sprintf("inventaire reçu trop lentement : plus de %s pour le transmettre (lien montant trop lent ?)", cmp.Or(s.ReportRead, reportRead)))
+	default:
+		httpError(w, http.StatusBadRequest, "corps de requête interrompu")
 	}
 }
 

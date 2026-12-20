@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
+	"maps"
 	"net/url"
 	"strings"
 	"testing"
@@ -104,7 +106,8 @@ func TestFolderCookieSecure(t *testing.T) {
 	if err := st.SetFleetRules(context.Background(), "client-a=project:perso*", ""); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(st, "", "test")
+	// Avec un mot de passe : derrière un proxy, un dashboard sans connexion n'est plus ouvert.
+	srv, err := New(st, "s3cret", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +122,9 @@ func TestFolderCookieSecure(t *testing.T) {
 		{map[string]string{"Forwarded": `for=10.0.0.2;proto="https";host=argonis.exemple.org`}, true},
 		{map[string]string{"Forwarded": "for=10.0.0.2;proto=http"}, false},
 	} {
-		_, _, hdr := get(t, h, "GET", "/failles?dossier=client-a", c.hdr)
+		send := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("argonis:s3cret"))}
+		maps.Copy(send, c.hdr)
+		_, _, hdr := get(t, h, "GET", "/failles?dossier=client-a", send)
 		cookie := hdr.Get("Set-Cookie")
 		if !strings.HasPrefix(cookie, cookieFolder+"=client-a") || strings.Contains(cookie, "; Secure") != c.secure {
 			t.Errorf("%v : %q", c.hdr, cookie)

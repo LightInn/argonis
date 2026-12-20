@@ -17,11 +17,11 @@
 {{range .Nodes}}{{if .Why}}<p class="small err-text">{{.Node}} : non vérifiée, {{.Why}}. Sa liste peut être incomplète ; elle sera complétée au prochain passage.</p>{{end}}{{end}}
 {{if .Shared}}<h3>Communs à plusieurs machines</h3>
 <table class="stack"><thead><tr><th>Élément</th><th>Pourquoi le regarder</th><th>Machines</th></tr></thead><tbody>
-{{range .Shared}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}</td><td data-label="Machines" class="small">{{.Nodes}}</td></tr>{{end}}
+{{range .Shared}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td><td data-label="Machines" class="small">{{.Nodes}}</td></tr>{{end}}
 </tbody></table>{{end}}
 {{range .Own}}<h3>Propre à {{.Node}}{{if .Unverified}} <span class="chip-s t-moy">non vérifiée</span>{{end}}</h3>
 <table class="stack"><thead><tr><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
-{{range .Rows}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}</td></tr>{{end}}
+{{range .Rows}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}
 <form hx-post="/intrusions/validate" hx-swap="none" class="inline gap-top">{{range .Nodes}}<input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}">{{end}}<button type="submit" class="btn">Valider les références des {{len .Nodes}} machines</button></form>
 <p class="small muted">Valider dit que tout cela est normal sur chacune ; ensuite, chaque ajout, modification ou retrait est signalé. Si une liste a changé depuis l'affichage, rien n'est validé et la page se relit.</p>
@@ -54,7 +54,7 @@
 {{if .Review}}
 <p class="small">Relisez {{plural (len .ReviewRows) "cette ligne" "ces lignes"}} : chacune dit pourquoi la regarder. Le reste est d'origine, replié plus bas.</p>
 <table class="stack"><thead><tr><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
-{{range .ReviewRows}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}</td></tr>{{end}}
+{{range .ReviewRows}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
 </tbody></table>
 {{else if .Unverified}}<p class="small err-text">Rien à regarder dans ce qui a été lu, mais le passage n'a pas tout lu : la liste peut manquer des éléments, elle sera complétée au prochain passage.</p>{{else}}<p class="small">Rien ne demande un regard particulier : tout ce que la machine contient est d'origine.</p>{{end}}
 {{if .Expected}}<details class="small gap-top"><summary>{{len .Expected}} {{plural (len .Expected) "élément d'origine" "éléments d'origine"}}, repliés : paquets non modifiés, comptes et groupes système</summary>
@@ -77,6 +77,7 @@
   <td data-label="Constat">{{.Title}}{{if .Detail}}<div class="muted small">{{.Detail}}</div>{{end}}{{if .Closed}}<div class="muted small">clos</div>{{end}}
     {{if or .Before .After}}<div class="small gap-top"><span class="muted">avant :</span> {{.Before}} <span aria-hidden="true">→</span><span class="sr-only">, </span> <span class="muted">après :</span> {{.After}}</div>{{end}}
     {{if .Package}}<div class="small"><span class="muted">paquet :</span> {{.Package}}</div>{{end}}
+    {{if not .Closed}}{{with .Verify}}<div class="small gap-top"><span class="muted">vérifier :</span> <code>{{.}}</code></div>{{end}}<div class="small"><span class="muted">revenir en arrière :</span> {{.Undo}}</div>{{end}}
     {{if not .Closed}}{{if .Mine}}<div class="gap-top"><form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form></div>{{else}}<p class="small muted gap-top">Règle absolue : si c'est voulu, dites pourquoi dans le suivi (risque accepté ou faux positif, justification obligatoire).</p>{{end}}
     <details class="small gap-top"><summary>Ce n'est pas moi : que faire</summary>
     <ol>{{range .NotMe}}<li>{{.}}</li>{{end}}</ol>

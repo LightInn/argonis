@@ -35,11 +35,16 @@ func TestIntrusionProfilesOnboarding(t *testing.T) {
 			rows := groupReview(review)
 			var b strings.Builder
 			for _, r := range rows {
-				fmt.Fprintf(&b, "  %s — %s\n", r.Title, r.Reason)
+				fmt.Fprintf(&b, "  %s — %s. Si ce n'est pas vous : %s.\n", r.Title, r.Reason, r.Hint)
 			}
 			t.Logf("%s : %d attendus, %d à regarder en %d lignes\n%s", p.Title, len(expected), len(review), len(rows), b.String())
 			if len(review) > most[p.Name] {
 				t.Errorf("%d à regarder, %d au plus", len(review), most[p.Name])
+			}
+			for _, r := range rows {
+				if r.Hint == "" {
+					t.Errorf("%s : rien ne dit que faire si ce n'est pas vous", r.Title)
+				}
 			}
 			for _, e := range review {
 				if e.Check == "demarrage" || e.Check == "sudoers" || e.Check == "cron" || e.Check == "systemd" {

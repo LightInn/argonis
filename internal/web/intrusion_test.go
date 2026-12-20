@@ -342,8 +342,8 @@ func TestIntrusionsFleetReview(t *testing.T) {
 	for _, want := range []string{
 		"<b>1 machine saine, 3 à valider</b>",
 		"Références à valider sur 3 machines",
-		"Compte root</td><td data-label=\"Pourquoi le regarder\" class=\"small\">root : shell /bin/bash, mot de passe verrouillé</td><td data-label=\"Machines\" class=\"small\">web-1, web-2, web-3</td>",
-		"Connexion SSH de debian depuis 203.0.113.10</td><td data-label=\"Pourquoi le regarder\" class=\"small\">connexion réussie vue dans le journal : vérifiez que c&#39;était vous</td><td data-label=\"Machines\" class=\"small\">web-1, web-2</td>",
+		"Compte root</td><td data-label=\"Pourquoi le regarder\" class=\"small\">root : shell /bin/bash, mot de passe verrouillé<div class=\"muted\">Si ce n&#39;est pas vous : verrouillez son mot de passe (passwd -l root) ; sudo et les clés SSH restent.</div></td><td data-label=\"Machines\" class=\"small\">web-1, web-2, web-3</td>",
+		"Connexion SSH de debian depuis 203.0.113.10</td><td data-label=\"Pourquoi le regarder\" class=\"small\">connexion réussie vue dans le journal : vérifiez que c&#39;était vous<div class=\"muted\">Si ce n&#39;est pas vous : bloquez 203.0.113.10 (ufw deny from 203.0.113.10) et changez les clés de debian.</div></td><td data-label=\"Machines\" class=\"small\">web-1, web-2</td>",
 		"Propre à web-3", intrusiontest.KeyFingerprint(intrusiontest.PubKey(9, "deploy@ci")),
 		"Valider les références des 3 machines",
 	} {
@@ -408,6 +408,8 @@ func TestIntrusionsDeviationTwoPaths(t *testing.T) {
 		"visudo -f /etc/sudoers",
 		"Retirez la clé du fichier authorized_keys de root",
 		"Je m'en occupe",
+		"<span class=\"muted\">vérifier :</span> <code>ssh-keygen -lf /root/.ssh/authorized_keys</code>",
+		"<span class=\"muted\">revenir en arrière :</span> Retirez la clé",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)

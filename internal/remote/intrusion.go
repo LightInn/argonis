@@ -63,6 +63,9 @@ type IntrusionEntry struct {
 	// qui mérite un regard.
 	Expected bool   `json:"expected"`
 	Reason   string `json:"reason,omitempty"`
+	// IfNotMine : pour un élément à regarder, que faire s'il n'est pas de l'utilisateur, en une
+	// phrase avec sa commande.
+	IfNotMine string `json:"if_not_mine,omitempty"`
 }
 
 // IntrusionSignal : change vaut rule, added, modified ou removed ; status open, in_progress,
@@ -90,6 +93,10 @@ type IntrusionSignal struct {
 	// NotMe : que faire si ce n'est pas le fait de l'utilisateur, en trois étapes concrètes.
 	// « C'est moi » : triage accepted (un écart est alors intégré à la référence).
 	NotMe []string `json:"not_me"`
+	// Verify : la commande qui montre l'élément sur la machine ; Undo : comment revenir à la
+	// référence, avec sa commande.
+	Verify string `json:"verify,omitempty"`
+	Undo   string `json:"undo"`
 }
 
 // IntrusionReport est la réponse de GET /api/v1/intrusion et de l'outil MCP argonis_intrusion.
@@ -143,7 +150,11 @@ func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, 
 	o.pending = pend
 	review, expected := store.SplitPending(pend)
 	for _, e := range append(review, expected...) {
-		o.PendingEntries = append(o.PendingEntries, IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path, Expected: e.Expected, Reason: e.Reason})
+		ent := IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path, Expected: e.Expected, Reason: e.Reason}
+		if !e.Expected {
+			ent.IfNotMine = intrusion.IfNotMine(e.Check, e.Key, e.Path)
+		}
+		o.PendingEntries = append(o.PendingEntries, ent)
 	}
 	o.PendingDigest = store.PendingDigest(pend)
 	o.PendingReview, o.PendingExpected = len(review), len(expected)
@@ -193,7 +204,9 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 			Title: g.Title, Detail: g.Detail, Status: g.Status, StatusNote: g.StatusNote,
 			FirstSeen: g.FirstSeen.UTC().Format(time.RFC3339), LastSeen: g.LastSeen.UTC().Format(time.RFC3339), Closed: g.Closed,
 			Before: g.Before, After: g.After, Package: g.Package,
-			NotMe: intrusion.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
+			NotMe:  intrusion.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
+			Verify: intrusion.Verify(g.Check, g.Key, g.Path, g.Package),
+			Undo:   intrusion.Undo(g.Check, g.Key, g.Path, g.Package, g.Change),
 		})
 	}
 	return out, nil

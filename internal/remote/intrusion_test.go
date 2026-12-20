@@ -230,6 +230,9 @@ func TestAPIIntrusionDelta(t *testing.T) {
 		!strings.HasPrefix(g["after"].(string), "fichier du paquet sudo, modifié") || len(steps) != 3 {
 		t.Fatalf("signal = %v", g)
 	}
+	if g["verify"] != "dpkg --verify sudo && cat /etc/sudoers" || !strings.Contains(g["undo"].(string), "visudo -f /etc/sudoers") {
+		t.Fatalf("vérifier, revenir : %q, %q", g["verify"], g["undo"])
+	}
 	if n := out["nodes"].([]any)[0].(map[string]any); n["state"] != "watch" || out["fleet"].(map[string]any)["summary"] != "1 machine à regarder" {
 		t.Fatalf("état : %v %v", n["state"], out["fleet"])
 	}

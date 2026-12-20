@@ -23,6 +23,9 @@ func NotMe(check, key, path, pkg, change string, since time.Time) []string {
 
 const quarantine = "mkdir -p /root/quarantaine && mv "
 
+// kindGroup : le début de la clé d'un groupe (group:sudo).
+const kindGroup = "group"
+
 // cutAccess : la première étape, propre à ce qui a changé.
 func cutAccess(check, key, path, pkg, change string) string {
 	a := access{key: key, path: path, pkg: pkg}
@@ -61,7 +64,7 @@ var cutters = map[string]func(access) string{
 			" sans mot de passe. Relisez aussi les autres fichiers authorized_keys de la machine."
 	},
 	checkAccounts: func(a access) string {
-		if a.kind == "group" {
+		if a.kind == kindGroup {
 			return "Retirez du groupe " + a.name + " les membres que vous n'y avez pas mis (gpasswd -d <membre> " + a.name + ") : le groupe leur donne ses droits."
 		}
 		return "Verrouillez le compte " + a.name + " sans le supprimer (usermod -L -e 1 " + a.name + ") et fermez ses sessions (loginctl terminate-user " + a.name + ")."
@@ -100,4 +103,66 @@ var cutters = map[string]func(access) string{
 		}
 		return "Coupez l'accès : bloquez " + ip + " au pare-feu (ufw deny from " + ip + ") et verrouillez le compte " + user + " (usermod -L " + user + ") le temps de comprendre."
 	},
+}
+
+// Undo : comment revenir à la référence, avec la commande (la première étape de NotMe).
+func Undo(check, key, path, pkg, change string) string {
+	return cutAccess(check, key, path, pkg, change)
+}
+
+// Verify : la commande qui montre, sur la machine, l'élément d'un signal ou d'une ligne à relire.
+func Verify(check, key, path, pkg string) string {
+	kind, name, _ := strings.Cut(key, ":")
+	switch check {
+	case checkAccounts:
+		if kind == kindGroup {
+			return "getent group " + name
+		}
+		return "getent passwd " + name + " && passwd -S " + name + " && last -n 5 " + name
+	case checkSSHKeys:
+		return "ssh-keygen -lf " + path
+	case checkSystemd:
+		unit := name[strings.LastIndex(name, "/")+1:]
+		return "systemctl cat " + unit + " && systemctl status " + unit
+	case checkPorts:
+		return "ss -lntup 'sport = :" + key[strings.LastIndex(key, ":")+1:] + "'"
+	case checkSSHLogins:
+		_, ip, _ := strings.Cut(name, "@")
+		return "journalctl -u ssh -u sshd -g 'from " + cmp.Or(ip, name) + " '"
+	case checkPreload:
+		return "cat /etc/ld.so.preload"
+	}
+	if pkg != "" {
+		return "dpkg --verify " + pkg + " && cat " + path
+	}
+	if path != "" {
+		return "ls -l " + path + " && cat " + path
+	}
+	return ""
+}
+
+// IfNotMine : pour une ligne à relire avant de valider, que faire si elle n'est pas de
+// l'utilisateur, en une phrase courte avec sa commande.
+func IfNotMine(check, key, path string) string {
+	kind, name, _ := strings.Cut(key, ":")
+	switch {
+	case key == "user:"+rootUser:
+		return "verrouillez son mot de passe (passwd -l root) ; sudo et les clés SSH restent"
+	case check == checkAccounts && kind == kindGroup:
+		return "retirez le membre que vous n'y avez pas mis (gpasswd -d <compte> " + name + ")"
+	case check == checkAccounts:
+		return "verrouillez-le sans le supprimer (usermod -L -e 1 " + name + ")"
+	case check == checkSSHKeys:
+		return "retirez sa ligne de " + path + " (ssh-keygen -lf " + path + " donne l'empreinte de chaque ligne)"
+	case check == checkPorts:
+		return "trouvez le programme qui écoute (ss -lntup 'sport = :" + key[strings.LastIndex(key, ":")+1:] + "') et arrêtez-le"
+	case check == checkSSHLogins:
+		user, ip, _ := strings.Cut(name, "@")
+		return "bloquez " + ip + " (ufw deny from " + ip + ") et changez les clés de " + user
+	case path != "":
+		// Fichiers : le conseil propre au contrôle (visudo pour sudoers, le paquet s'il y en a un).
+		u := cutAccess(check, key, path, "", "added")
+		return strings.ToLower(u[:1]) + u[1:]
+	}
+	return ""
 }

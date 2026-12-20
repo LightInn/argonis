@@ -33,3 +33,31 @@ func TestNotMe(t *testing.T) {
 		}
 	}
 }
+
+// Chaque signal donne sa commande de vérification et de retour ; chaque ligne à relire, ce
+// qu'il faut faire si elle n'est pas de l'utilisateur.
+func TestVerifyUndoIfNotMine(t *testing.T) {
+	for _, c := range []struct{ check, key, path, pkg, change, verify, undo, hint string }{
+		{"cles-ssh", "key:root:SHA256:x", "/root/.ssh/authorized_keys", "", "added", "ssh-keygen -lf /root/.ssh/authorized_keys", "Retirez la clé", "retirez sa ligne de /root/.ssh/authorized_keys"},
+		{"comptes", "user:bob", "", "", "added", "getent passwd bob", "usermod -L -e 1 bob", "usermod -L -e 1 bob"},
+		{"comptes", "group:sudo", "", "", "modified", "getent group sudo", "gpasswd -d", "gpasswd -d <compte> sudo"},
+		{"ports", "tcp:0.0.0.0:4444", "", "", "added", "ss -lntup 'sport = :4444'", "ss -lntup 'sport = :4444'", "ss -lntup 'sport = :4444'"},
+		{"systemd", "unit:x.service", "/etc/systemd/system/x.service", "", "added", "systemctl cat x.service", "systemctl disable --now x.service", "systemctl disable --now x.service"},
+		{"sudoers", "sudoers:/etc/sudoers", "/etc/sudoers", "sudo", "modified", "dpkg --verify sudo", "visudo -f /etc/sudoers", "visudo -f /etc/sudoers"},
+		{"demarrage", "startup:/etc/pam.d/sshd", "/etc/pam.d/sshd", "openssh-server", "removed", "dpkg --verify openssh-server", "--force-confmiss openssh-server", ""},
+		{"connexions-ssh", "ssh:root@203.0.113.9", "", "", "added", "-g 'from 203.0.113.9 '", "ufw deny from 203.0.113.9", "ufw deny from 203.0.113.9"},
+	} {
+		if v := Verify(c.check, c.key, c.path, c.pkg); !strings.Contains(v, c.verify) {
+			t.Errorf("%s : vérifier = %q", c.key, v)
+		}
+		if u := Undo(c.check, c.key, c.path, c.pkg, c.change); !strings.Contains(u, c.undo) {
+			t.Errorf("%s : revenir = %q", c.key, u)
+		}
+		if h := IfNotMine(c.check, c.key, c.path); c.hint != "" && !strings.Contains(h, c.hint) {
+			t.Errorf("%s : si ce n'est pas vous = %q", c.key, h)
+		}
+	}
+	if h := IfNotMine("comptes", "user:root", ""); !strings.Contains(h, "passwd -l root") || strings.Contains(h, "usermod") {
+		t.Errorf("root ne se verrouille pas en entier : %q", h)
+	}
+}

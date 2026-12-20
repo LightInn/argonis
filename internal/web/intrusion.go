@@ -36,6 +36,8 @@ type intrusionSignalView struct {
 	StatusLabel string
 	Mine        string   // le bouton « c'est moi » : ce qu'accepter fait de la référence
 	NotMe       []string // « ce n'est pas moi » : trois étapes concrètes
+	Verify      string   // la commande qui montre l'élément sur la machine
+	Undo        string   // comment revenir à la référence
 }
 
 // mineLabels : ce qu'accepter un écart fait de la référence. Une règle absolue n'en a pas :
@@ -49,6 +51,8 @@ func signalView(g store.IntrusionSignal) intrusionSignalView {
 	return intrusionSignalView{
 		g, statusLabels[g.Status], mineLabels[g.Change],
 		intrusion.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
+		intrusion.Verify(g.Check, g.Key, g.Path, g.Package),
+		intrusion.Undo(g.Check, g.Key, g.Path, g.Package, g.Change),
 	}
 }
 
@@ -363,6 +367,7 @@ func (s *Server) triageIntrusion(w http.ResponseWriter, r *http.Request) {
 type reviewRow struct {
 	Title  string
 	Reason string
+	Hint   string // que faire si ce n'est pas l'utilisateur (intrusion.IfNotMine)
 	Count  int
 	Nodes  string // machines qui partagent ces éléments, dans la relecture du parc
 }
@@ -380,6 +385,7 @@ func groupRows(n int, at func(int) (store.BaselineEntry, string)) []reviewRow {
 	for i := 0; i < n; {
 		first, nodes := at(i)
 		titles := []string{first.Title}
+		hint := intrusion.IfNotMine(first.Check, first.Key, first.Path)
 		j := i + 1
 		for ; j < n; j++ {
 			e, en := at(j)
@@ -387,11 +393,24 @@ func groupRows(n int, at func(int) (store.BaselineEntry, string)) []reviewRow {
 				break
 			}
 			titles = append(titles, e.Title)
+			if intrusion.IfNotMine(e.Check, e.Key, e.Path) != hint {
+				hint = genericHint(first)
+			}
 		}
-		rows = append(rows, reviewRow{Title: joinTitles(titles), Reason: first.Reason, Count: j - i, Nodes: nodes})
+		rows = append(rows, reviewRow{Title: joinTitles(titles), Reason: first.Reason, Hint: hint, Count: j - i, Nodes: nodes})
 		i = j
 	}
 	return rows
+}
+
+// genericHint : pour une ligne qui regroupe des éléments différents, la même phrase, sur un
+// élément quelconque du contrôle.
+func genericHint(e store.BaselineEntry) string {
+	kind, _, _ := strings.Cut(e.Key, ":")
+	if e.Path != "" {
+		return intrusion.IfNotMine(e.Check, kind+":<fichier>", "<fichier>")
+	}
+	return intrusion.IfNotMine(e.Check, kind+":<nom>", "")
 }
 
 // joinTitles : « Groupe audio », « Groupe cdrom » → « Groupe audio, cdrom ». Le début commun

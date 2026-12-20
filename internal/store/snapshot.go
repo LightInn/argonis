@@ -190,14 +190,15 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 
 // snapInputs : ce que la base sait, lu une fois par instantané.
 type snapInputs struct {
-	targets  []targetRow                     // cibles présentes, dans l'ordre d'affichage
-	settings map[string]targetSetting        // réglages par cible
-	triage   map[string]map[string]triageRow // cible → faille → suivi
-	pvs      map[PkgKey][]pvRow              // failles connues par paquet
-	bySource map[string]map[PkgKey]*pkgAgg   // paquets vulnérables de chaque source
-	vulns    map[string]*vulnRow             // fiches des failles rencontrées, avec KEV, EPSS et NVD
-	services map[string][]HostService        // services de l'hôte (voir services.go)
-	exposed  map[string]map[string]bool      // cible → paquets des services qui écoutent en public
+	targets   []targetRow                     // cibles présentes, dans l'ordre d'affichage
+	settings  map[string]targetSetting        // réglages par cible
+	triage    map[string]map[string]triageRow // cible → faille → suivi
+	pvs       map[PkgKey][]pvRow              // failles connues par paquet
+	bySource  map[string]map[PkgKey]*pkgAgg   // paquets vulnérables de chaque source
+	vulns     map[string]*vulnRow             // fiches des failles rencontrées, avec KEV, EPSS et NVD
+	services  map[string][]HostService        // services de l'hôte (voir services.go)
+	exposed   map[string]map[string]bool      // cible → paquets des services qui écoutent en public
+	listening map[string]map[string]bool      // cible → paquets des services qui écoutent (toute adresse)
 }
 
 func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
@@ -229,6 +230,7 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 		return nil, err
 	}
 	in.exposed = exposedPkgs(in.services)
+	in.listening = ListeningPackages(in.services)
 	return in, nil
 }
 
@@ -532,6 +534,7 @@ type assessKey struct {
 	vuln                      *vulnRow
 	container, third, exposed bool
 	stopped, notBooted        bool
+	listening                 bool // ce paquet fournit un service de l'hôte qui écoute
 }
 
 type assembly struct {
@@ -553,6 +556,10 @@ func (as *assembly) target(t *targetRow) {
 	stopped := t.Kind == KindContainer && relevance.Stopped(t.State)
 	kernel := t.Kind == KindHost && len(t.kernelPkgs) > 0
 	tTriage := as.in.triage[t.ID]
+	// Le paquet d'un service qui écoute reste à examiner (relevance.Input.Listening). On ne
+	// dit pas pour autant « services connus » : le catalogue ne reconnaît pas tous les démons,
+	// et un paquet à démon non reconnu doit rester pertinent.
+	listening := as.in.listening[t.ID]
 	ft := &FindingTarget{
 		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
 		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
@@ -574,7 +581,7 @@ func (as *assembly) target(t *targetRow) {
 				f.Status, f.Note, f.Until = tr.status, tr.note, tr.until
 			}
 			f.Priority = priority(f.Score, f.Severity, f.KEV, f.EPSS, f.Exposed, f.Criticality)
-			ak := assessKey{a, v, t.Kind == KindContainer, f.Origin == OriginUsed, f.Exposed, stopped, kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version)}
+			ak := assessKey{a, v, t.Kind == KindContainer, f.Origin == OriginUsed, f.Exposed, stopped, kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version), listening[k.Name]}
 			res := as.assess(ak, k, &f)
 			f.Relevance, f.Reasons = res.Level, res.Reasons
 			as.all = append(as.all, f)
@@ -591,7 +598,7 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 	res := relevance.Assess(relevance.Input{
 		OtherPlatform: v.otherPlatform, Disputed: v.disputed, Fixed: f.Fixed,
 		Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
-		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
+		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
 		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features,
 		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked, Binaries: a.binaries()},
 		Now:   as.now,

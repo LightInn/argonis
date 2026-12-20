@@ -73,6 +73,7 @@ type Passkey struct {
 
 // WebSession est une session ouverte du dashboard.
 type WebSession struct {
+	ID        string // identifiant public (début de l'empreinte du jeton), pour la liste et la fermeture
 	Method    string // SessionPasskey ou SessionPassword
 	PasskeyID string
 	CreatedAt time.Time
@@ -244,6 +245,7 @@ func (s *Store) WebSessionOf(ctx context.Context, token string) (WebSession, err
 	if err != nil {
 		return ws, err
 	}
+	ws.ID = hash[:sessionIDLen]
 	ws.CreatedAt, _ = time.Parse(time.RFC3339, created)
 	ws.ExpiresAt, _ = time.Parse(time.RFC3339, expires)
 	last, _ := time.Parse(time.RFC3339, seen)
@@ -261,6 +263,72 @@ func (s *Store) WebSessionOf(ctx context.Context, token string) (WebSession, err
 		}
 	}
 	return ws, nil
+}
+
+// sessionIDLen : longueur de l'identifiant public d'une session, pris au début de l'empreinte
+// du jeton (64 bits : sans rapport avec le jeton lui-même, qui ne s'en déduit pas).
+const sessionIDLen = 16
+
+// WebSessionInfo décrit une session ouverte, pour la liste des sessions.
+type WebSessionInfo struct {
+	ID          string
+	Method      string
+	PasskeyID   string
+	PasskeyName string // "" : session par mot de passe, ou passkey révoquée depuis
+	CreatedAt   time.Time
+	LastSeen    time.Time
+	ExpiresAt   time.Time
+	RemoteAddr  string
+}
+
+// WebSessions liste les sessions ouvertes, la plus récemment utilisée d'abord.
+func (s *Store) WebSessions(ctx context.Context) ([]WebSessionInfo, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT substr(w.hash, 1, ?), w.method, w.passkey_id, COALESCE(p.name, ''), w.created_at, w.last_seen, w.expires_at, w.remote_addr
+		FROM web_sessions w LEFT JOIN passkeys p ON p.id = w.passkey_id
+		WHERE w.expires_at >= ? ORDER BY w.last_seen DESC`, sessionIDLen, now())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []WebSessionInfo
+	for rows.Next() {
+		var w WebSessionInfo
+		var created, seen, expires string
+		if err := rows.Scan(&w.ID, &w.Method, &w.PasskeyID, &w.PasskeyName, &created, &seen, &expires, &w.RemoteAddr); err != nil {
+			return nil, err
+		}
+		w.CreatedAt, _ = time.Parse(time.RFC3339, created)
+		w.LastSeen, _ = time.Parse(time.RFC3339, seen)
+		w.ExpiresAt, _ = time.Parse(time.RFC3339, expires)
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// CloseWebSession ferme une session désignée par son identifiant public (sql.ErrNoRows : inconnue).
+func (s *Store) CloseWebSession(ctx context.Context, id string) error {
+	if len(id) != sessionIDLen {
+		return sql.ErrNoRows
+	}
+	res, err := s.exec(ctx, `DELETE FROM web_sessions WHERE substr(hash, 1, ?) = ?`, sessionIDLen, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// CloseOtherWebSessions ferme toutes les sessions sauf keep (identifiant public ; "" : toutes)
+// et renvoie leur nombre.
+func (s *Store) CloseOtherWebSessions(ctx context.Context, keep string) (int, error) {
+	res, err := s.exec(ctx, `DELETE FROM web_sessions WHERE substr(hash, 1, ?) <> ?`, sessionIDLen, keep)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }
 
 // DeleteWebSession ferme une session (déconnexion).

@@ -47,6 +47,7 @@ Principal :
   argonis passkey add              code à usage unique pour enregistrer une passkey du dashboard
   argonis passkey list             passkeys du dashboard
   argonis passkey revoke <id>      révoque une passkey et ferme ses sessions
+  argonis passkey sessions [--close <id>|--close-all]  sessions ouvertes du dashboard
   argonis notify test              message de test vers chaque destination d'alerte
   argonis mcp                      serveur MCP en lecture seule sur stdin/stdout (assistants IA)
   argonis export [--format csv|json] [--all]  les failles de la base (pertinentes, ou toutes)

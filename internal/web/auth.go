@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LightInn/argonis/internal/netlimit"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -58,7 +59,14 @@ type authState struct {
 	keys       keyState
 	ceremonies map[string]ceremony
 	fails      map[string]*failCount
+	swept      time.Time // dernière purge de fails
 }
+
+// maxTracked : adresses suivies une à une pour les échecs ; au-delà, elles partagent overflowKey.
+const (
+	maxTracked  = 4096
+	overflowKey = "*"
+)
 
 type failCount struct {
 	n     int
@@ -98,15 +106,8 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// limitKey : la clé d'une adresse pour la limite des tentatives. Une adresse IPv6 compte
-// pour son /64, que son titulaire peut parcourir à volonté.
-func limitKey(ip string) string {
-	p := net.ParseIP(ip)
-	if p == nil || p.To4() != nil {
-		return ip
-	}
-	return p.Mask(net.CIDRMask(64, 128)).String() + "/64"
-}
+// limitKey : la clé d'une adresse pour la limite des tentatives (IPv6 : son /64).
+func limitKey(ip string) string { return netlimit.Key(ip) }
 
 // blocked renvoie le temps d'attente imposé à une adresse (0 : aucune).
 func (a *authState) blocked(ip string) time.Duration {
@@ -114,6 +115,9 @@ func (a *authState) blocked(ip string) time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f := a.fails[ip]
+	if f == nil && len(a.fails) >= maxTracked {
+		f = a.fails[overflowKey]
+	}
 	if f == nil {
 		return 0
 	}
@@ -137,12 +141,18 @@ func (a *authState) fail(ip string) {
 	if a.fails == nil {
 		a.fails = map[string]*failCount{}
 	}
-	if len(a.fails) > 4096 { // un balayage d'adresses ne fait pas grossir la table sans fin
+	// Un balayage d'adresses (un /48 IPv6 contient 65 536 /64) ne fait pas grossir la table
+	// sans fin : purge au plus toutes les 30 s, puis les adresses en trop partagent un compteur.
+	if len(a.fails) >= maxTracked && now.Sub(a.swept) > 30*time.Second {
+		a.swept = now
 		for k, f := range a.fails {
 			if now.After(f.until) {
 				delete(a.fails, k)
 			}
 		}
+	}
+	if _, known := a.fails[ip]; !known && len(a.fails) >= maxTracked {
+		ip = overflowKey
 	}
 	f := a.fails[ip]
 	if f == nil || now.After(f.until) {

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/LightInn/argonis/internal/ingest"
@@ -17,10 +18,14 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-// Limites des corps de requête.
+// Limites des corps de requête. Seul l'inventaire est gros ; l'enregistrement est public
+// (avant toute identité) et n'a droit qu'à quelques kilo-octets.
 const (
-	maxCompressed   = 64 << 20
-	maxUncompressed = 512 << 20
+	maxCompressed   = 64 << 20  // inventaire, tel qu'envoyé
+	maxUncompressed = 128 << 20 // inventaire décompressé : le décodage en demande deux à trois fois plus, sous la MemoryMax du web
+	maxSmall        = 1 << 20   // autres requêtes signées
+	maxJoin         = 64 << 10  // enregistrement
+	maxLogged       = 500       // caractères d'un message de secondaire repris dans le journal
 )
 
 // Server reçoit les secondaires. Il tourne dans le processus du dashboard (sans
@@ -29,6 +34,10 @@ type Server struct {
 	Store   *store.Store
 	Version string           // version du principal, annoncée aux secondaires
 	Now     func() time.Time // remplaçable dans les tests
+
+	// reports : un seul inventaire décodé à la fois. Le décodage d'un gros inventaire coûte
+	// plusieurs fois sa taille en mémoire ; plusieurs en parallèle feraient tomber le dashboard.
+	reports sync.Mutex
 }
 
 // JoinRequest est la demande d'enregistrement d'un secondaire.
@@ -91,11 +100,11 @@ type MissingResponse struct {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/join", s.join)
-	mux.HandleFunc("POST /v1/images/missing", s.signed(s.missing))
-	mux.HandleFunc("POST /v1/report", s.signed(s.report))
-	mux.HandleFunc("POST /v1/status", s.signed(s.status))
-	mux.HandleFunc("POST /v1/tasks", s.signed(s.tasks))
-	mux.HandleFunc("POST /v1/tasks/done", s.signed(s.taskDone))
+	mux.HandleFunc("POST /v1/images/missing", s.signed(maxSmall, s.missing))
+	mux.HandleFunc("POST /v1/report", s.signed(maxCompressed, s.report))
+	mux.HandleFunc("POST /v1/status", s.signed(maxSmall, s.status))
+	mux.HandleFunc("POST /v1/tasks", s.signed(maxSmall, s.tasks))
+	mux.HandleFunc("POST /v1/tasks/done", s.signed(maxSmall, s.taskDone))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	return mux
 }
@@ -120,19 +129,38 @@ func writeJSON(w http.ResponseWriter, v any) {
 	}
 }
 
-func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
-	return io.ReadAll(http.MaxBytesReader(w, r.Body, maxCompressed))
+func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
+	return io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+}
+
+// decode lit le JSON d'une requête signée ; il répond lui-même en cas d'échec.
+func decode(w http.ResponseWriter, body io.Reader, v any, what string) bool {
+	err := json.NewDecoder(body).Decode(v)
+	switch {
+	case errors.Is(err, errTooLarge):
+		httpError(w, http.StatusRequestEntityTooLarge, errTooLarge.Error())
+	case err != nil:
+		httpError(w, http.StatusBadRequest, what+" illisible")
+	}
+	return err == nil
+}
+
+// clip coupe un message d'un secondaire avant de le journaliser.
+func clip(s string) string {
+	if r := []rune(s); len(r) > maxLogged {
+		return string(r[:maxLogged]) + "…"
+	}
+	return s
 }
 
 func (s *Server) join(w http.ResponseWriter, r *http.Request) {
-	body, err := readBody(w, r)
+	body, err := readBody(w, r, maxJoin)
 	if err != nil {
 		httpError(w, http.StatusRequestEntityTooLarge, "requête trop grande")
 		return
 	}
 	var req JoinRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		httpError(w, http.StatusBadRequest, "requête illisible")
+	if !decode(w, bytes.NewReader(body), &req, "requête") {
 		return
 	}
 	if !ingest.ValidNodeName(req.Name) {
@@ -163,46 +191,45 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"node": req.Name})
 }
 
-type signedHandler func(ctx context.Context, w http.ResponseWriter, node string, body []byte)
+type signedHandler func(ctx context.Context, w http.ResponseWriter, node string, body io.Reader)
 
-// signed vérifie l'identité du secondaire avant de traiter la requête.
-func (s *Server) signed(next signedHandler) http.HandlerFunc {
+// signed vérifie l'identité du secondaire avant de traiter la requête. Une machine inconnue
+// est refusée avant la lecture du corps ; le corps, borné à limit, est lu pour vérifier sa
+// signature, puis décompressé au fil du décodage (jamais en entier en mémoire).
+func (s *Server) signed(limit int64, next signedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body, err := readBody(w, r)
+		node := r.Header.Get(HeaderNode)
+		key, ok, err := s.Store.NodeKey(r.Context(), node)
+		switch {
+		case err != nil:
+			httpError(w, http.StatusInternalServerError, "erreur interne")
+			return
+		case !ok:
+			httpError(w, http.StatusUnauthorized, "machine inconnue ou révoquée")
+			return
+		}
+		body, err := readBody(w, r, limit)
 		if err != nil {
 			httpError(w, http.StatusRequestEntityTooLarge, "requête trop grande")
 			return
 		}
-		node := r.Header.Get(HeaderNode)
-		if code, msg := s.authenticate(r, node, body); code != 0 {
-			httpError(w, code, msg)
+		if err := Verify(key, r.Method, r.URL.Path, node, r.Header.Get(HeaderTime), r.Header.Get(HeaderSignature), body, s.now()); err != nil {
+			slog.Warn("requête refusée", "machine", node, "adresse", r.RemoteAddr, "raison", err)
+			httpError(w, http.StatusUnauthorized, err.Error())
 			return
 		}
+		var in io.Reader = bytes.NewReader(body)
 		if r.Header.Get("Content-Encoding") == "gzip" {
-			if body, err = gunzip(body); err != nil {
-				httpError(w, gzipStatus(err), err.Error())
+			zr, err := gzip.NewReader(in)
+			if err != nil {
+				httpError(w, http.StatusBadRequest, errBadGzip.Error())
 				return
 			}
+			defer func() { _ = zr.Close() }()
+			in = &capped{r: zr, left: maxUncompressed}
 		}
-		next(r.Context(), w, node, body)
+		next(r.Context(), w, node, in)
 	}
-}
-
-// authenticate vérifie que la requête est signée par la clé de la machine node ; en cas de
-// refus, il renvoie le statut HTTP et le message à répondre (code 0 : acceptée).
-func (s *Server) authenticate(r *http.Request, node string, body []byte) (code int, msg string) {
-	key, ok, err := s.Store.NodeKey(r.Context(), node)
-	if err != nil {
-		return http.StatusInternalServerError, "erreur interne"
-	}
-	if !ok {
-		return http.StatusUnauthorized, "machine inconnue ou révoquée"
-	}
-	if err := Verify(key, r.Method, r.URL.Path, node, r.Header.Get(HeaderTime), r.Header.Get(HeaderSignature), body, s.now()); err != nil {
-		slog.Warn("requête refusée", "machine", node, "adresse", r.RemoteAddr, "raison", err)
-		return http.StatusUnauthorized, err.Error()
-	}
-	return 0, ""
 }
 
 // Refus d'un corps compressé.
@@ -211,31 +238,27 @@ var (
 	errTooLarge = errors.New("inventaire trop grand")
 )
 
-// gunzip décompresse un corps signé, borné à maxUncompressed.
-func gunzip(body []byte) ([]byte, error) {
-	zr, err := gzip.NewReader(bytes.NewReader(body))
-	if err != nil {
-		return nil, errBadGzip
-	}
-	out, err := io.ReadAll(io.LimitReader(zr, maxUncompressed+1))
-	if err != nil || len(out) > maxUncompressed {
-		return nil, errTooLarge
-	}
-	return out, nil
+// capped lit au plus left octets, puis renvoie errTooLarge.
+type capped struct {
+	r    io.Reader
+	left int64
 }
 
-// gzipStatus : le statut HTTP d'un refus de gunzip.
-func gzipStatus(err error) int {
-	if errors.Is(err, errBadGzip) {
-		return http.StatusBadRequest
+func (c *capped) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, errTooLarge
 	}
-	return http.StatusRequestEntityTooLarge
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	return n, err
 }
 
-func (s *Server) missing(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
+func (s *Server) missing(ctx context.Context, w http.ResponseWriter, node string, body io.Reader) {
 	var req MissingRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		httpError(w, http.StatusBadRequest, "requête illisible")
+	if !decode(w, body, &req, "requête") {
 		return
 	}
 	missing, err := ingest.MissingImages(ctx, s.Store, node, req.ImageIDs)
@@ -246,10 +269,11 @@ func (s *Server) missing(ctx context.Context, w http.ResponseWriter, node string
 	writeJSON(w, MissingResponse{Missing: missing})
 }
 
-func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
+func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string, body io.Reader) {
+	s.reports.Lock()
+	defer s.reports.Unlock()
 	var rep report.Report
-	if err := json.Unmarshal(body, &rep); err != nil {
-		httpError(w, http.StatusBadRequest, "inventaire illisible")
+	if !decode(w, body, &rep, "inventaire") {
 		return
 	}
 	if err := ingest.Apply(ctx, s.Store, node, store.RoleSecondary, rep); err != nil {
@@ -267,10 +291,9 @@ func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string,
 }
 
 // status enregistre l'échec signalé par un secondaire : le dashboard dit pourquoi il se tait.
-func (s *Server) status(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
+func (s *Server) status(ctx context.Context, w http.ResponseWriter, node string, body io.Reader) {
 	var req StatusRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		httpError(w, http.StatusBadRequest, "requête illisible")
+	if !decode(w, body, &req, "requête") {
 		return
 	}
 	if len(req.Version) > 64 {
@@ -280,15 +303,14 @@ func (s *Server) status(ctx context.Context, w http.ResponseWriter, node string,
 		httpError(w, http.StatusInternalServerError, "erreur interne")
 		return
 	}
-	slog.Warn("un secondaire signale un échec", "machine", node, "erreur", req.Error)
+	slog.Warn("un secondaire signale un échec", "machine", node, "erreur", clip(req.Error))
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
 // tasks remet au secondaire sa prochaine tâche, demandée depuis le dashboard.
-func (s *Server) tasks(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
+func (s *Server) tasks(ctx context.Context, w http.ResponseWriter, node string, body io.Reader) {
 	var req TasksRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		httpError(w, http.StatusBadRequest, "requête illisible")
+	if !decode(w, body, &req, "requête") {
 		return
 	}
 	if len(req.Version) > 64 {
@@ -309,10 +331,9 @@ func (s *Server) tasks(ctx context.Context, w http.ResponseWriter, node string, 
 }
 
 // taskDone enregistre l'issue d'une tâche.
-func (s *Server) taskDone(ctx context.Context, w http.ResponseWriter, node string, body []byte) {
+func (s *Server) taskDone(ctx context.Context, w http.ResponseWriter, node string, body io.Reader) {
 	var req TaskDoneRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		httpError(w, http.StatusBadRequest, "requête illisible")
+	if !decode(w, body, &req, "requête") {
 		return
 	}
 	err := s.Store.FinishNodeTask(ctx, node, req.ID, req.OK, req.Message)

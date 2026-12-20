@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -273,7 +274,7 @@ func TestPasskeyRegisterLoginRevoke(t *testing.T) {
 		t.Fatalf("dashboard après enregistrement : %d", rec.Code)
 	}
 	keys, _ := st.Passkeys(ctx)
-	if len(keys) != 1 || keys[0].Name != "Portable <test>" || keys[0].RPID != "localhost" {
+	if len(keys) != 1 || keys[0].Name != "Portable <test>" || keys[0].RPID != "localhost" || keys[0].LastUsed.IsZero() {
 		t.Fatalf("passkeys : %+v", keys)
 	}
 	if rec := c.page("/parametres?tab=acces"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Portable &lt;test&gt;") || !strings.Contains(rec.Body.String(), "cette session") {
@@ -634,6 +635,117 @@ func TestRateLimitIPv6Prefix(t *testing.T) {
 	}
 	if a.blocked("198.51.100.2") != 0 {
 		t.Fatal("IPv4 : une adresse voisine est bloquée")
+	}
+}
+
+// Une rafale venue de nombreux /64 n'évince pas la connexion en cours du propriétaire.
+func TestCeremonyFloodFromManyPrefixes(t *testing.T) {
+	var a authState
+	mine, err := a.put(ceremony{kind: kindLogin, from: limitKey("192.0.2.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 * maxCeremonies {
+		ip := fmt.Sprintf("2001:db8:%x::%d", i/maxCeremoniesPerIP, i%maxCeremoniesPerIP+1)
+		if _, err := a.put(ceremony{kind: kindLogin, from: limitKey(ip)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(a.ceremonies); n > maxCeremonies {
+		t.Fatalf("%d cérémonies gardées", n)
+	}
+	if _, ok := a.take(mine, kindLogin); !ok {
+		t.Fatal("la cérémonie de l'utilisateur a été évincée par la rafale")
+	}
+}
+
+// Un balayage d'adresses ne fait pas grossir sans fin la table des échecs (chaque échec la
+// parcourait en entier : coût quadratique), et les adresses en trop restent limitées.
+func TestFailTableBounded(t *testing.T) {
+	var a authState
+	for i := range 4 * maxTracked {
+		a.fail(fmt.Sprintf("2001:db8:%x:%x::1", i>>16, i&0xffff))
+	}
+	if n := len(a.fails); n > maxTracked+1 {
+		t.Fatalf("%d adresses suivies", n)
+	}
+	if a.blocked("2001:db8:ffff:1::1") == 0 {
+		t.Fatal("une adresse en trop échappe à la limite")
+	}
+}
+
+// sessionOf renvoie l'identifiant public de la session ouverte depuis ip.
+func sessionOf(t *testing.T, st *store.Store, ip string) string {
+	t.Helper()
+	ss, err := st.WebSessions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range ss {
+		if s.RemoteAddr == ip {
+			return s.ID
+		}
+	}
+	t.Fatalf("aucune session depuis %s : %+v", ip, ss)
+	return ""
+}
+
+func TestSessionsListAndClose(t *testing.T) {
+	srv, st := authServer(t, "secret", false)
+	srv.PasswordFallback = true
+	h := srv.Handler()
+	a := newAuthenticator(t)
+
+	c := newClient(t, h) // passkey, 192.0.2.10
+	code, _, _ := st.CreatePasskeyCode(t.Context(), time.Minute)
+	if s, out := c.enroll(a, code, "Portable"); s != http.StatusOK {
+		t.Fatalf("enregistrement : %d %v", s, out)
+	}
+	d := newClient(t, h) // passkey, autre navigateur
+	d.ip = "192.0.2.20"
+	if s, out := d.login(a); s != http.StatusOK {
+		t.Fatalf("connexion : %d %v", s, out)
+	}
+	o := newClient(t, h) // mot de passe de secours
+	o.ip = "192.0.2.30"
+	basic := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("argonis:secret")), "Accept": "text/html"}
+	if rec := o.do(http.MethodGet, pathBasic, nil, basic); rec.Code != http.StatusSeeOther {
+		t.Fatalf("session par mot de passe : %d", rec.Code)
+	}
+
+	page := c.page("/parametres?tab=acces").Body.String()
+	for _, want := range []string{"192.0.2.20", "192.0.2.30", "cette session", "Fermer les 2 autres sessions"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("page Accès sans %q", want)
+		}
+	}
+
+	// Une session par mot de passe ne ferme pas celles des autres.
+	o.do(http.MethodPost, "/sessions/"+sessionOf(t, st, d.ip)+"/fermer", nil, nil)
+	o.do(http.MethodPost, "/sessions/autres/fermer", nil, nil)
+	if rec := d.page("/failles"); rec.Code != http.StatusOK {
+		t.Fatalf("session fermée par un mot de passe : %d", rec.Code)
+	}
+
+	// Une session par passkey ferme une autre session…
+	c.do(http.MethodPost, "/sessions/"+sessionOf(t, st, d.ip)+"/fermer", nil, nil)
+	if rec := d.page("/failles"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("session fermée encore valable : %d", rec.Code)
+	}
+	// … puis toutes les autres, sans fermer la sienne.
+	c.do(http.MethodPost, "/sessions/autres/fermer", nil, nil)
+	if rec := o.page("/failles"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("session par mot de passe encore valable : %d", rec.Code)
+	}
+	if rec := c.page("/failles"); rec.Code != http.StatusOK {
+		t.Fatalf("la session courante a été fermée : %d", rec.Code)
+	}
+	// Fermer la sienne, c'est se déconnecter.
+	if rec := c.do(http.MethodPost, "/sessions/"+sessionOf(t, st, c.ip)+"/fermer", nil, nil); rec.Header().Get("HX-Redirect") == "" {
+		t.Fatalf("déconnexion sans redirection : %v", rec.Header())
+	}
+	if rec := c.page("/failles"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("après déconnexion : %d", rec.Code)
 	}
 }
 

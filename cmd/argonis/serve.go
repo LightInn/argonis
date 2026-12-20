@@ -14,6 +14,7 @@ import (
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/mcpserver"
+	"github.com/LightInn/argonis/internal/netlimit"
 	"github.com/LightInn/argonis/internal/remote"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/web"
@@ -32,12 +33,18 @@ type listener struct {
 	attrs []any
 }
 
-func (l listener) serve() error {
-	slog.Info(l.msg, l.attrs...)
-	if l.tls {
-		return l.srv.ListenAndServeTLS("", "")
+// serve écoute, au plus netlimit.PerAddr connexions par adresse distante.
+func (l listener) serve(ctx context.Context) error {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", l.srv.Addr)
+	if err != nil {
+		return err
 	}
-	return l.srv.ListenAndServe()
+	slog.Info(l.msg, l.attrs...)
+	ln = netlimit.Listen(ln, netlimit.PerAddr)
+	if l.tls {
+		return l.srv.ServeTLS(ln, "", "")
+	}
+	return l.srv.Serve(ln)
 }
 
 func runServe(ctx context.Context) (err error) {
@@ -145,7 +152,7 @@ func linkListeners(cfg config.Config, st *store.Store, srv *web.Server) ([]liste
 func serveAll(ctx context.Context, ls []listener) error {
 	errc := make(chan error, len(ls))
 	for _, l := range ls {
-		go func() { errc <- l.serve() }()
+		go func() { errc <- l.serve(ctx) }()
 	}
 	var err error
 	select {

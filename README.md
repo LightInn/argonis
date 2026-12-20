@@ -56,6 +56,7 @@ Un binaire Go, installé sur chaque machine, qui inventorie ce qui tourne (hôte
 
 - [API de l'application desktop](docs/api.md) : appairage, lecture, réglages
 - [CI et export](docs/ci.md) : `argonis check` dans une CI (texte, JSON, SARIF pour GitHub code scanning), export CSV / JSON des failles
+- [Sécurité d'Argonis](docs/securite.md) : modèle de menace, ce qui est protégé et ce qui ne l'est pas
 - [Application desktop](desktop/README.md) et [sa publication](desktop/docs/RELEASING.md)
 - [Bible de design Atlas](docs/design/atlas.md) : couleurs, écrans et pré, pour le dashboard comme pour le desktop
 - [Notes de conception](docs/conception/) : specs et plans des grandes fonctionnalités
@@ -205,7 +206,7 @@ Une passkey (WebAuthn : empreinte, visage, code du téléphone, clé de sécurit
 sudo argonis passkey add       # affiche un code XXXX-XXXX-XXXX-XXXX, valable 15 minutes
 ```
 
-Ouvrez `/connexion`, collez le code, nommez la passkey et suivez le navigateur : la session s'ouvre. Les suivantes s'ajoutent depuis **Réglages → Accès** (sans code, depuis une session ouverte par passkey), où elles sont listées et révocables ; en ligne de commande : `argonis passkey list` et `argonis passkey revoke <id>` (ses sessions sont fermées aussitôt).
+Ouvrez `/connexion`, collez le code, nommez la passkey et suivez le navigateur : la session s'ouvre. Les suivantes s'ajoutent depuis **Réglages → Accès** (sans code, depuis une session ouverte par passkey), où elles sont listées et révocables ; en ligne de commande : `argonis passkey list` et `argonis passkey revoke <id>` (ses sessions sont fermées aussitôt). Les sessions ouvertes sont listées au même endroit, chacune fermable ; `argonis passkey sessions [--close <id> | --close-all]` fait de même sur le serveur. Passkey perdue : voir [Sécurité d'Argonis](docs/securite.md#passkey-perdue).
 
 - **Adresse** : une passkey vaut pour un domaine et exige HTTPS. Argonis prend le domaine de l'adresse du dashboard (réglage « Adresse du dashboard », `ARGONIS_DASHBOARD_URL`, à défaut `ARGONIS_PUBLIC_URL`) ; mettez le dashboard derrière un proxy inverse en HTTPS sur ce domaine. Par un tunnel SSH, `http://localhost:8484` fonctionne aussi (domaine `localhost`, passkeys distinctes). Sans adresse utilisable, la page de connexion dit ce qui manque.
 - **Session** : cookie `HttpOnly`, `Secure`, `SameSite=Lax` (un lien d'alerte ouvre la faille sans redemander la passkey), jeton gardé haché en base ; elle expire après 7 jours sans visite et 30 jours au plus. Sans session, la page demandée est retenue et rouverte après la connexion. « Se déconnecter » est dans Réglages → Accès.

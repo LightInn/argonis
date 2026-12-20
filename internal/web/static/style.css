@@ -788,6 +788,8 @@ table.bumps td.b-act { text-align: right; white-space: nowrap; }
 /* Connexion (passkeys) */
 .login { max-width: 640px; }
 .login .settings-form .btn, .login form .btn.lantern { margin-top: 8px; }
+.access-facts { margin: 0 0 20px; }
+#passkeys h3 { margin: 20px 0 10px; font-size: 13.5px; }
 
 /* Intrusions : sous 600 px, chaque ligne d'un tableau devient une carte (étiquette de colonne
    reprise de data-label), pour que rien ne sorte de l'écran. */

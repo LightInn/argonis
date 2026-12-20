@@ -127,8 +127,8 @@ type route struct {
 	handler http.HandlerFunc
 }
 
-// routes : les pages, fragments et actions du dashboard.
-func (s *Server) routes() []route {
+// accessRoutes : connexion, passkeys et sessions.
+func (s *Server) accessRoutes() []route {
 	return []route{
 		{"GET " + pathLogin, s.loginPage},
 		{"GET " + pathBasic, s.passwordLogin},
@@ -139,6 +139,14 @@ func (s *Server) routes() []route {
 		{"POST /passkeys/options", s.passkeyOptions},
 		{"POST /passkeys/verifier", s.passkeyVerify},
 		{"POST /passkeys/{id}/revoquer", s.revokePasskey},
+		{"POST /sessions/autres/fermer", s.closeOtherSessions},
+		{"POST /sessions/{id}/fermer", s.closeSession},
+	}
+}
+
+// routes : les pages, fragments et actions du dashboard.
+func (s *Server) routes() []route {
+	return append(s.accessRoutes(), []route{
 		{"GET /{$}", s.overview},
 		{"GET /projets", s.projets},
 		{"GET /failles", s.failles},
@@ -188,7 +196,7 @@ func (s *Server) routes() []route {
 		{"POST /triage", s.setTriage},
 		{"GET /triage/form", s.triageForm},
 		{"GET /vulns/{id}", s.vuln},
-	}
+	}...)
 }
 
 // selfUpdate dépose la demande de mise à jour, sauf quand le déploiement s'en charge.

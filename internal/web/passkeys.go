@@ -69,9 +69,11 @@ func (a *authState) put(c ceremony) (string, error) {
 	}
 	// Une adresse garde au plus maxCeremoniesPerIP cérémonies : sa plus ancienne cède la
 	// place. Une rafale d'une même adresse (ou d'un même /64) n'évince donc que les siennes.
-	// Sinon, plein : la plus proche de sa fin cède la place.
-	if !a.oldest(func(o ceremony) bool { return o.from == c.from }, maxCeremoniesPerIP) {
-		a.oldest(func(ceremony) bool { return true }, maxCeremonies)
+	// Plein : cède la place la plus ancienne de l'adresse qui en tient le plus, pour qu'une
+	// rafale venue de nombreux /64 n'évince pas la connexion en cours du propriétaire.
+	if !a.oldest(func(o ceremony) bool { return o.from == c.from }, maxCeremoniesPerIP) && len(a.ceremonies) >= maxCeremonies {
+		busiest := a.busiest()
+		a.oldest(func(o ceremony) bool { return o.from == busiest }, 1)
 	}
 	a.ceremonies[id] = c
 	return id, nil
@@ -95,6 +97,19 @@ func (a *authState) oldest(keep func(ceremony) bool, limit int) bool {
 	}
 	delete(a.ceremonies, first)
 	return true
+}
+
+// busiest renvoie l'adresse qui tient le plus de cérémonies (sous a.mu).
+func (a *authState) busiest() string {
+	per := map[string]int{}
+	top := ""
+	for _, o := range a.ceremonies {
+		per[o.from]++
+		if per[o.from] > per[top] {
+			top = o.from
+		}
+	}
+	return top
 }
 
 // take reprend une cérémonie, qui ne sert qu'une fois.
@@ -318,6 +333,10 @@ func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
 			ceremonyFail(w, err)
 			return
 		}
+		// La session vient d'être ouverte avec elle : c'est sa dernière connexion.
+		if err := s.Store.TouchPasskey(r.Context(), p.ID, blob); err != nil {
+			slog.Warn("passkey : dernière connexion non notée", "erreur", err)
+		}
 	}
 	replyJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -475,16 +494,42 @@ type passkeysData struct {
 	Now      time.Time
 	Refused  string // le mot de passe est refusé à cause d'une passkey de ce domaine
 	Effect   string // ce que change l'ajout d'une passkey ici, en une phrase
+
+	Sessions  []store.WebSessionInfo // sessions ouvertes
+	SessionID string                 // celle de cette requête ("" : HTTP Basic, sans session)
+	Others    int                    // sessions autres que celle-ci
+	Locked    bool                   // sans passkey ni mot de passe, le dashboard est fermé
+}
+
+// PasswordState dit en quelques mots ce que vaut le mot de passe, pour la page Accès.
+func (d passkeysData) PasswordState() string {
+	switch {
+	case !d.Password:
+		return "aucun"
+	case d.Refused != "":
+		return "refusé (passkey pour " + d.Refused + ")"
+	case d.Fallback:
+		return "accepté (secours ARGONIS_PASSWORD_FALLBACK)"
+	}
+	return "accepté jusqu'à une passkey pour l'adresse du dashboard"
 }
 
 func (s *Server) passkeysData(r *http.Request) (passkeysData, error) {
-	d := passkeysData{ByKey: byPasskey(r), Password: s.Password != "", Fallback: s.PasswordFallback, Now: time.Now()}
+	d := passkeysData{ByKey: byPasskey(r), Password: s.Password != "", Fallback: s.PasswordFallback, Now: time.Now(), Locked: s.Locked}
 	if ws := sessionFrom(r.Context()); ws != nil {
-		d.Session, d.Current = true, ws.PasskeyID
+		d.Session, d.Current, d.SessionID = true, ws.PasskeyID, ws.ID
 	}
 	var err error
 	if d.Passkeys, err = s.Store.Passkeys(r.Context()); err != nil {
 		return d, err
+	}
+	if d.Sessions, err = s.Store.WebSessions(r.Context()); err != nil {
+		return d, err
+	}
+	for _, x := range d.Sessions {
+		if x.ID != d.SessionID {
+			d.Others++
+		}
 	}
 	rp, err := s.relyingPartyOf(r)
 	var rpe rpError
@@ -539,8 +584,7 @@ func (s *Server) revokePasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !d.ByKey {
-		d.Error = "Révoquer une passkey demande une session ouverte par passkey (ou, sur le serveur : sudo argonis passkey revoke <id>)."
-		s.render(w, "partials", "passkeys", d)
+		s.passkeysError(w, r, "Révoquer une passkey demande une session ouverte par passkey (ou, sur le serveur : sudo argonis passkey revoke <id>).")
 		return
 	}
 	id := r.PathValue("id")
@@ -560,4 +604,54 @@ func (s *Server) revokePasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.passkeysFragment(w, r)
+}
+
+// closeSession ferme une session de la liste. Fermer la sienne, c'est se déconnecter ;
+// fermer celle d'un autre demande une session ouverte par passkey, comme révoquer une passkey.
+func (s *Server) closeSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	ws := sessionFrom(r.Context())
+	if ws != nil && id == ws.ID {
+		s.logout(w, r)
+		return
+	}
+	if !byPasskey(r) {
+		s.passkeysError(w, r, "Fermer la session d'un autre appareil demande une session ouverte par passkey (ou, sur le serveur : sudo argonis passkey sessions --close <id>).")
+		return
+	}
+	switch err := s.Store.CloseWebSession(r.Context(), id); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		s.fail(w, err)
+		return
+	default:
+		slog.Info("session du dashboard fermée", "session", id, "depuis", clientIP(r))
+	}
+	s.passkeysFragment(w, r)
+}
+
+// closeOtherSessions ferme toutes les sessions sauf celle-ci (passkey perdue ou volée).
+func (s *Server) closeOtherSessions(w http.ResponseWriter, r *http.Request) {
+	if !byPasskey(r) {
+		s.passkeysError(w, r, "Fermer les autres sessions demande une session ouverte par passkey (ou, sur le serveur : sudo argonis passkey sessions --close-all).")
+		return
+	}
+	n, err := s.Store.CloseOtherWebSessions(r.Context(), sessionFrom(r.Context()).ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	slog.Info("autres sessions du dashboard fermées", "nombre", n, "depuis", clientIP(r))
+	s.passkeysFragment(w, r)
+}
+
+// passkeysError réaffiche la page Accès avec un message.
+func (s *Server) passkeysError(w http.ResponseWriter, r *http.Request, msg string) {
+	d, err := s.passkeysData(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.Error = msg
+	s.render(w, "partials", "passkeys", d)
 }

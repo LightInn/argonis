@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +16,7 @@ import (
 // runPasskey gère les passkeys du dashboard : un code à usage unique pour en enregistrer une
 // (la première ne peut pas l'être autrement), leur liste et leur révocation.
 func runPasskey(ctx context.Context, args []string) (err error) {
-	usage := errors.New("usage : argonis passkey add | argonis passkey list | argonis passkey revoke <id>")
+	usage := errors.New("usage : argonis passkey add | list | revoke <id> | sessions [--close <id> | --close-all]")
 	if len(args) == 0 {
 		return usage
 	}
@@ -32,6 +33,8 @@ func runPasskey(ctx context.Context, args []string) (err error) {
 		return passkeyAdd(ctx, cfg, st)
 	case actionList:
 		return passkeyList(ctx, st)
+	case "sessions":
+		return passkeySessions(ctx, st, args[1:], usage)
 	case actionRevoke:
 		if len(args) != 2 {
 			return usage
@@ -90,6 +93,49 @@ func passkeyList(ctx context.Context, st *store.Store) error {
 			used = "utilisée le " + p.LastUsed.Local().Format("02/01 15:04")
 		}
 		fmt.Printf("%-10s %-30s %-28s ajoutée le %s, %s\n", p.ID, p.Name, p.RPID, p.CreatedAt.Local().Format("02/01/2006"), used)
+	}
+	return nil
+}
+
+// passkeySessions liste les sessions ouvertes du dashboard, ou en ferme : une passkey perdue
+// ou volée se révoque (passkey revoke), et --close-all ferme tout ce qui reste ouvert.
+func passkeySessions(ctx context.Context, st *store.Store, args []string, usage error) error {
+	switch {
+	case len(args) == 0:
+		return printSessions(ctx, st)
+	case len(args) == 1 && args[0] == "--close-all":
+		n, err := st.CloseOtherWebSessions(ctx, "")
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%d %s.\n", n, map[bool]string{true: "session fermée", false: "sessions fermées"}[n == 1])
+		return nil
+	case len(args) == 2 && args[0] == "--close":
+		if err := st.CloseWebSession(ctx, args[1]); err != nil {
+			return fmt.Errorf("session %s: %w", args[1], err)
+		}
+		fmt.Printf("Session %s fermée.\n", args[1])
+		return nil
+	}
+	return usage
+}
+
+// printSessions affiche les sessions ouvertes du dashboard.
+func printSessions(ctx context.Context, st *store.Store) error {
+	ss, err := st.WebSessions(ctx)
+	if err != nil {
+		return err
+	}
+	if len(ss) == 0 {
+		fmt.Println("Aucune session ouverte.")
+	}
+	for _, w := range ss {
+		by := "mot de passe"
+		if w.Method == store.SessionPasskey {
+			by = "passkey " + cmp.Or(w.PasskeyName, w.PasskeyID)
+		}
+		fmt.Printf("%-16s %-30s depuis %-20s ouverte le %s, vue le %s\n", w.ID, by, w.RemoteAddr,
+			w.CreatedAt.Local().Format("02/01 15:04"), w.LastSeen.Local().Format("02/01 15:04"))
 	}
 	return nil
 }

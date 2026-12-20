@@ -13,7 +13,7 @@
 
 <section id="findings">
 <h2 class="section">{{if .Targets}}{{.Targets}} {{plural .Targets "cible touchée" "cibles touchées"}}{{else}}Aucune cible touchée{{end}}
-  <span class="cap">{{if .Fixed}}corrigée en <span class="fix">{{.Fixed}}</span>{{else}}pas encore de correctif{{end}}{{if .Targets}} · {{.Stage}}{{end}}</span></h2>
+  <span class="cap">{{if .Fixed}}corrigée en <span class="fix">{{.Fixed}}</span>{{else if and .Pkgs (eq .FixedPkgs .Pkgs)}}un correctif pour chaque paquet{{else if .FixedPkgs}}correctif pour {{.FixedPkgs}} {{plural .FixedPkgs "paquet" "paquets"}} sur {{.Pkgs}}{{else if .Targets}}pas encore de correctif{{end}}{{if .Targets}} · {{.Stage}}{{end}}</span></h2>
 {{template "findings" .}}
 </section>
 

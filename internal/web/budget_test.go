@@ -26,8 +26,8 @@ var pageBudgets = []struct {
 }{
 	{"/", 6 << 20},                            // 72 → 2,9 Mo
 	{"/projets", 6 << 20},                     // 2,6 Mo
-	{"/failles", 8 << 20},                     // 107 → 3,9 Mo
-	{"/findings?q=libdeb", 5 << 20},           // 2,2 Mo
+	{"/failles", 8 << 20},                     // 107 → 3,9 Mo ; lignes regroupées sur toute la liste : 4,1 Mo
+	{"/findings?q=libdeb", 5 << 20},           // 2,2 Mo ; lignes regroupées : 3,5 Mo
 	{"/targets/principal%2Fctr-006", 5 << 20}, // 2,1 Mo
 	{"/vulns/CVE-2019-00001", 2 << 20},        // 0,9 Mo
 }

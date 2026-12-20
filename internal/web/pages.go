@@ -292,9 +292,15 @@ type faillesData struct {
 	Overview store.Overview
 	Resolved []store.Resolved
 	Filter   store.FindingFilter
-	Findings []store.Finding
-	More     string
+	Filtered bool // un filtre réduit la liste : le titre dit « correspondent »
+	Rows     rowPage
 	Now      time.Time
+}
+
+// filtered : la liste est réduite par un filtre autre que la pertinence par défaut.
+func filtered(f store.FindingFilter) bool {
+	return f.Query != "" || f.Severity != "" || f.Priority != "" || f.FixableOnly || f.WaitingOnly || f.KEVOnly ||
+		f.Dismissed || !f.Since.IsZero() || f.Relevance != relevance.Relevant
 }
 
 func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +316,7 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	f := filterFrom(q)
-	fs, more, err := s.findingsPage(r, f, q)
+	rows, err := s.findingRows(r, f, q)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -320,7 +326,7 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := faillesData{Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Findings: fs, More: more, Now: time.Now()}
+	d := faillesData{Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Filtered: filtered(f), Rows: rows, Now: time.Now()}
 	s.renderCached(w, r, key, pageFailles, "layout", d)
 }
 

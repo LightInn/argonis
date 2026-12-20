@@ -249,6 +249,18 @@ func (s *Store) FindingRefs(ctx context.Context, f FindingFilter) ([]*Finding, e
 	return sn.refs(f), nil
 }
 
+// EachFinding passe à fn, sans les copier ni les ranger dans une tranche, les constats qui
+// passent le filtre, dans l'ordre de la liste (décalage et limite ignorés). fn ne doit ni
+// garder le pointeur ni modifier le constat.
+func (s *Store) EachFinding(ctx context.Context, f FindingFilter, fn func(*Finding)) error {
+	sn, err := s.snap(ctx)
+	if err != nil {
+		return err
+	}
+	sn.each(f, fn)
+	return nil
+}
+
 // matches applique le filtre de pertinence ("" : tout).
 func (f Finding) matches(want string) bool {
 	switch want {

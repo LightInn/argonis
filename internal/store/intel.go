@@ -364,3 +364,11 @@ func (s *Store) SaveNVD(ctx context.Context, scores []intel.CVSS) error {
 		return setFeed(ctx, tx, "nvd", n)
 	})
 }
+
+// VulnIDForCVE renvoie l'identifiant de la fiche qui porte ce numéro CVE (une fiche GHSA
+// citée par son CVE, par exemple) ; sql.ErrNoRows si aucune ne le porte.
+func (s *Store) VulnIDForCVE(ctx context.Context, cve string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT vuln_id FROM vuln_cves WHERE cve=? ORDER BY vuln_id LIMIT 1`, cve).Scan(&id)
+	return id, err
+}

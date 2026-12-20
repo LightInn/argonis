@@ -531,9 +531,6 @@ func filterFrom(q url.Values) store.FindingFilter {
 	} else if o, err := strconv.Atoi(q.Get("offset")); err == nil && o > 0 && o <= 1_000_000 {
 		f.Offset = o
 	}
-	if f.Limit == pageSize && f.TargetID == "" {
-		f.Limit = groupedPageSize // une ligne par faille répétée sur plusieurs cibles
-	}
 	if d, err := strconv.Atoi(q.Get("since")); err == nil && d > 0 && d <= 365 {
 		f.Since = time.Now().AddDate(0, 0, -d)
 	}
@@ -560,13 +557,11 @@ func relevanceParam(v string) string {
 
 // Taille d'une page de la liste des failles : au-delà, le bouton « afficher plus »
 // charge la suite. Rendre des centaines de lignes coûtait plus que tout le reste de la page.
-//
-// Hors de la fiche d'une cible, les constats identiques sur plusieurs cibles tiennent en une
-// ligne (findingGroups) : une page lit plus de constats pour garder une cinquantaine de lignes.
+// Hors de la fiche d'une cible, une page compte des lignes (une faille sur toutes ses
+// cibles), pas des constats : voir findingRows.
 const (
-	pageSize        = 50
-	groupedPageSize = 150
-	noiseLimit      = 300
+	pageSize   = 50
+	noiseLimit = 300
 )
 
 func isNoiseView(r string) bool {
@@ -591,10 +586,9 @@ func (s *Server) findingsPage(r *http.Request, f store.FindingFilter, q url.Valu
 }
 
 type findingsData struct {
-	Filter   store.FindingFilter
-	Findings []store.Finding
-	More     string // adresse de la page suivante
-	Now      time.Time
+	Filter store.FindingFilter
+	Rows   rowPage
+	Now    time.Time
 }
 
 func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
@@ -604,12 +598,12 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	f := filterFrom(q)
-	found, more, err := s.findingsPage(r, f, q)
+	rows, err := s.findingRows(r, f, q)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	d := findingsData{Filter: f, Findings: found, More: more, Now: time.Now()}
+	d := findingsData{Filter: f, Rows: rows, Now: time.Now()}
 	if q.Get("rows") == "1" {
 		s.renderCached(w, r, key, "partials", "findingrows", d)
 		return
@@ -625,8 +619,7 @@ type targetData struct {
 	Topology    store.Topology
 	Target      store.TargetSummary
 	Filter      store.FindingFilter
-	Findings    []store.Finding
-	More        string
+	Rows        rowPage
 	Now         time.Time
 	Actions     []store.Action      // ce qu'il y a à faire sur cette cible
 	Services    []store.HostService // machine : services installés hors conteneur
@@ -645,7 +638,7 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	q.Set("target", t.ID)
 	f := filterFrom(q)
-	found, more, err := s.findingsPage(r, f, q)
+	rows, err := s.findingRows(r, f, q)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -675,7 +668,7 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, "target", "layout", targetData{Tab: pageProjets, Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Findings: found, More: more, Now: time.Now(), Actions: plan.Actions, Services: svcs})
+	s.renderCached(w, r, key, "target", "layout", targetData{Tab: pageProjets, Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Rows: rows, Now: time.Now(), Actions: plan.Actions, Services: svcs})
 }
 
 type vulnData struct {
@@ -685,14 +678,15 @@ type vulnData struct {
 	Affected []affectedPkg
 	Vuln     store.Vuln
 	Filter   store.FindingFilter
-	Findings []store.Finding
-	More     string
+	Rows     rowPage
 	Now      time.Time
 
-	Stage   string // l'étape du constat le moins avancé : c'est lui qui reste à faire
-	Fixed   string // version qui corrige ("" : pas encore)
-	KEV     bool   // exploitée en vrai (catalogue KEV)
-	Targets int    // cibles touchées
+	Stage     string // l'étape du constat le moins avancé : c'est lui qui reste à faire
+	Fixed     string // version qui corrige, si tous les paquets touchés en ont une
+	FixedPkgs int    // paquets touchés qui ont une version corrigée
+	Pkgs      int    // paquets touchés (nom et version)
+	KEV       bool   // exploitée en vrai (catalogue KEV)
+	Targets   int    // cibles touchées
 }
 
 func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
@@ -701,6 +695,13 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := s.Store.GetVuln(r.Context(), r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		// Un numéro CVE mène à la fiche qui le porte (GHSA, avis de distribution…).
+		if id, aerr := s.Store.VulnIDForCVE(r.Context(), strings.ToUpper(r.PathValue("id"))); aerr == nil {
+			http.Redirect(w, r, "/vulns/"+url.PathEscape(id), http.StatusFound)
+			return
+		}
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -712,22 +713,12 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	aff := affectedOf(v.Raw)
-	fixed := ""
-	for _, a := range aff {
-		if len(a.Fixed) > 0 {
-			fixed = a.Fixed[0]
-		}
-	}
-	for _, f := range found {
-		if f.Fixed != "" {
-			fixed = f.Fixed
-		}
-	}
 	d := vulnData{
-		Tab: pageFailles, Version: s.Version, Vuln: v, Filter: f, Findings: found, Now: time.Now(),
+		Tab: pageFailles, Version: s.Version, Vuln: v, Filter: f, Rows: rowPage{Groups: findingGroups(found, false, time.Now())}, Now: time.Now(),
 		Impact: impact.Classify(v.ID, v.Summary, v.Details), Affected: aff,
-		Stage: store.StageLabel(lifeStages[currentStage(found)]), Fixed: fixed,
+		Stage: store.StageLabel(lifeStages[currentStage(found)]),
 	}
+	d.Fixed, d.FixedPkgs, d.Pkgs = fixedOf(found)
 	seen := map[string]bool{}
 	for _, x := range found {
 		seen[x.TargetID] = true
@@ -740,10 +731,9 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 // ---- Fonctions des gabarits ----
 
 var funcs = template.FuncMap{
-	"cell":          cellOf,
-	"gauge":         gaugeScene,
-	"findingGroups": findingGroups,
-	"urgentCount":   urgentCount,
+	"cell":        cellOf,
+	"gauge":       gaugeScene,
+	"urgentCount": urgentCount,
 	"plural": func(n int, one, many string) string {
 		if n > 1 {
 			return many

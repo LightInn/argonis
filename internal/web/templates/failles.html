@@ -1,28 +1,26 @@
 {{define "title"}}Failles{{end}}
 {{define "content"}}
-{{$o := .Overview}}
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Failles</span></p>
-  <h1>Toutes les failles</h1>
-  <p class="hero-sub">Le registre, pour chercher ou vérifier : {{$o.Relevant.Total}} {{plural $o.Relevant.Total "ligne vous concerne" "lignes vous concernent"}} (une faille compte une fois par cible touchée). Pour savoir quoi faire, la page À faire suffit.{{if $o.Noise}} <a href="/failles?relevance=noise#findings">{{$o.Noise}} {{plural $o.Noise "masquée" "masquées"}} comme bruit</a>.{{end}}{{if $o.Dismissed}} <a href="/failles?dismissed=1#findings">{{$o.Dismissed}} {{plural $o.Dismissed "écartée" "écartées"}} par vous</a>.{{end}}</p>
-  <div class="hero-actions"><a class="btn lantern" href="/correctifs">Quoi faire {{template "icon" "arrow"}}</a></div>
+  <h1>{{if isNoiseView .Filter.Relevance}}Failles masquées comme bruit{{else}}<em>{{.Rows.Total}}</em> {{plural .Rows.Total "faille" "failles"}} <span class="quiet">{{if .Filtered}}{{plural .Rows.Total "correspond" "correspondent"}}{{else}}vous {{plural .Rows.Total "concerne" "concernent"}}{{end}}</span>{{end}}</h1>
+  <p class="hero-sub">Le registre, une ligne par faille, toutes cibles réunies ; pour savoir quoi faire, voyez <a href="/correctifs">À faire</a>.</p>
+  {{range $name := feedNames}}{{$f := index $.Overview.Feeds $name}}{{if $f.Error}}<p class="small err-text" title="{{$f.Error}}">{{upper $name}} : dernier chargement en échec.</p>{{end}}{{end}}
 </header>
-
-{{template "priority" .Overview}}
 
 {{if not .Filter.Since.IsZero}}<p class="notice">Apparues depuis {{sinceDays .Filter.Since}} jour(s). <a href="/failles">Retirer ce filtre</a></p>{{end}}
 <section id="findings">
 <h2 class="section">La liste <span class="cap">les plus prioritaires d'abord</span></h2>
 {{template "filters" .}}
 {{template "findings" .}}
+{{if not (isNoiseView .Filter.Relevance)}}{{$o := .Overview}}{{if or $o.Noise $o.Dismissed}}<p class="muted small list-foot">{{if $o.Noise}}<a href="/failles?relevance=noise#findings">{{$o.Noise}} {{plural $o.Noise "masquée" "masquées"}} comme bruit</a>{{end}}{{if and $o.Noise $o.Dismissed}} · {{end}}{{if $o.Dismissed}}<a href="/failles?dismissed=1#findings">{{$o.Dismissed}} {{plural $o.Dismissed "écartée" "écartées"}} par vous</a>{{end}}</p>{{end}}{{end}}
 </section>
 
 {{if .Resolved}}<section id="resolved">
 <h2 class="section">Suivies et disparues</h2>
 <p class="section-sub">Failles suivies qui ne sont plus détectées : paquet mis à jour, image reconstruite ou cible retirée.</p>
-<table class="targets"><thead><tr><th>Faille</th><th>Cible</th><th>Étape</th><th>Dernier statut</th><th>Depuis</th></tr></thead><tbody>
-{{range .Resolved}}<tr><td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a></td><td><a href="/targets/{{pathEsc .TargetID}}">{{.TargetID}}</a></td>
-<td><span class="stage stage-{{.Stage}}">{{.StageLabel}}</span></td><td>{{statusLabel .Status}}</td><td class="small">{{ago .UpdatedAt}}</td></tr>{{end}}
-</tbody></table>
+<div class="scroll"><table class="targets"><thead><tr><th>Faille</th><th>Cible</th><th class="c-seen">Étape</th><th>Dernier statut</th><th class="c-seen">Depuis</th></tr></thead><tbody>
+{{range .Resolved}}<tr><td class="wrap-id"><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a></td><td class="wrap-id"><a href="/targets/{{pathEsc .TargetID}}">{{.TargetID}}</a></td>
+<td class="c-seen"><span class="stage stage-{{.Stage}}">{{.StageLabel}}</span></td><td>{{statusLabel .Status}}</td><td class="small c-seen">{{ago .UpdatedAt}}</td></tr>{{end}}
+</tbody></table></div>
 </section>{{end}}
 {{end}}

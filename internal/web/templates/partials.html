@@ -48,22 +48,6 @@
   {{end}}
 </div>{{end}}
 
-{{define "priority"}}<div class="priority-bar">
-  <a class="prio-card{{if .UrgentRelevant}} hot{{end}}" href="/failles?priority=urgent#findings"><b>{{.UrgentRelevant}}</b><span>à traiter en urgence</span></a>
-  <a class="prio-card{{if .Exploited}} hot{{end}}" href="/failles?kev=1#findings"><b>{{.Exploited}}</b><span>exploitées en vrai (KEV)</span></a>
-  <a class="prio-card" href="/failles?fixable=1#findings"><b>{{.Relevant.Fixable}}</b><span>avec un correctif publié</span></a>
-  {{range $name := feedNames}}{{$f := index $.Feeds $name}}{{if $f.Error}}<p class="small err-text" title="{{$f.Error}}">{{upper $name}} : dernier chargement en échec.</p>{{end}}{{end}}
-</div>{{end}}
-
-{{define "counts"}}<div class="counts">
-  <a class="count sev-critical" href="/failles?severity=CRITICAL#findings"><b>{{.Critical}}</b><span>critiques</span></a>
-  <a class="count sev-high" href="/failles?severity=HIGH#findings"><b>{{.High}}</b><span>hautes</span></a>
-  <a class="count sev-medium" href="/failles?severity=MEDIUM#findings"><b>{{.Medium}}</b><span>moyennes</span></a>
-  <a class="count sev-low" href="/failles?severity=LOW#findings"><b>{{.Low}}</b><span>basses</span></a>
-  <a class="count sev-unknown" href="/failles?severity=UNKNOWN#findings"><b>{{.Unknown}}</b><span>non notées</span></a>
-  <a class="count fixable" href="/failles?fixable=1#findings"><b>{{.Fixable}}</b><span>avec correctif</span></a>
-</div>{{end}}
-
 {{define "tpills"}}{{template "pills" .Relevant}}{{if .Noise}}<span class="muted small" title="Probablement non atteignables ou non utilisées">+{{.Noise}} masquées</span>{{end}}{{end}}
 
 {{define "pills"}}{{if .Critical}}<span class="pill sev-critical">{{.Critical}}</span>{{end}}{{if .High}}<span class="pill sev-high">{{.High}}</span>{{end}}{{if .Medium}}<span class="pill sev-medium">{{.Medium}}</span>{{end}}{{if .Low}}<span class="pill sev-low">{{.Low}}</span>{{end}}{{if .Unknown}}<span class="pill sev-unknown">{{.Unknown}}</span>{{end}}{{if not .Total}}<span class="muted">aucune</span>{{end}}{{end}}
@@ -114,9 +98,9 @@
 </form>{{end}}
 
 {{define "findings"}}<div id="findings-table">
-{{if and .Findings (isNoiseView .Filter.Relevance)}}
+{{if and .Rows.Findings (isNoiseView .Filter.Relevance)}}
 <p class="muted small">Masquées par défaut : paquet probablement inutilisé ou partie vulnérable hors d'atteinte. Rien n'est supprimé.</p>
-{{range noiseGroups .Findings}}
+{{range noiseGroups .Rows.Findings}}
 <details class="noise-group">
   <summary><code>{{.Package}}</code> {{.Version}} <span class="muted small">{{.Ecosystem}} · {{.Where}}</span>
     {{template "pills" .Counts}} <span class="relv relv-{{.Level}}">{{relevanceLabel .Level}}</span>
@@ -129,8 +113,8 @@
   <ul class="reasons small">{{range .Reasons}}<li><span class="basis basis-{{.Basis}}">{{basisLabel .Basis}}</span> {{.Text}}</li>{{end}}</ul>
 </details>
 {{end}}
-{{if ge (len .Findings) .Filter.Limit}}<p class="muted small">Seules les {{.Filter.Limit}} premières lignes sont prises en compte ; affinez les filtres.</p>{{end}}
-{{else if .Findings}}
+{{if ge (len .Rows.Findings) .Filter.Limit}}<p class="muted small">Seules les {{.Filter.Limit}} premières lignes sont prises en compte ; affinez les filtres.</p>{{end}}
+{{else if .Rows.Groups}}
 <div class="flist">
 <div class="frow-head" aria-hidden="true"><span>Faille</span><span>Où</span><span>Gravité</span><span>Correctif</span></div>
 {{template "findingrows" .}}
@@ -139,11 +123,11 @@
 </div>{{end}}
 
 {{define "findingrows"}}{{$hideTarget := .Filter.TargetID}}
-{{range findingGroups .Findings .Filter .Now}}{{$f := .First}}
+{{range .Rows.Groups}}{{$f := .First}}
 <details class="frow prio-{{$f.Level}}">
   <summary>
     <span class="f-what"><a href="/vulns/{{pathEsc $f.VulnID}}">{{if $f.CVEs}}{{index $f.CVEs 0}}{{else}}{{$f.VulnID}}{{end}}</a>
-      <code>{{$f.Package}}</code>{{if .New}}<span class="new">nouveau</span>{{end}}</span>
+      <code>{{$f.Package}}</code>{{if .New}}<span class="new">nouveau</span>{{end}}{{if .Tracked}}<span class="tracked" title="Suivi enregistré">{{if eq .Count 1}}{{statusLabel $f.Status}}{{else}}{{.Tracked}}/{{.Count}} {{plural .Tracked "suivie" "suivies"}}{{end}}</span>{{end}}</span>
     <span class="f-where">{{if $hideTarget}}<code>{{$f.Version}}</code>{{else}}{{if $f.CoolifyName}}{{$f.CoolifyName}}{{else}}{{$f.TargetName}}{{end}}{{if .More}} <span class="muted">+{{.More}}</span>{{end}}{{end}}</span>
     <span class="f-sev"><span class="sev {{sevClass $f.Severity}}">{{sevLabel $f.Severity}}{{if $f.Score}} <b>{{score $f.Score}}</b>{{end}}</span>{{if $f.KEV}}<span class="tag tag-kev" title="Catalogue KEV de la CISA : exploitée en conditions réelles">exploitée</span>{{end}}</span>
     <span class="f-fix">{{if $f.Fixed}}<span class="fix">→ {{$f.Fixed}}</span>{{else}}<span class="muted">pas de correctif</span>{{end}}</span>
@@ -163,11 +147,11 @@
         <span class="muted small">{{.Node}}{{if .CoolifyProject}} · {{.CoolifyProject}}{{end}}</span>{{if .Exposed}} <span class="exposed small">exposée</span>{{end}}</span>{{end}}
       <span class="muted small">vue {{ago .FirstSeen}}</span>
       <span class="triage">{{template "triagecell" (cell .)}}</span>
-    </li>{{end}}</ul>
+    </li>{{end}}{{if .Hidden}}<li class="f-hidden"><a href="/vulns/{{pathEsc $f.VulnID}}">et {{.Hidden}} {{plural .Hidden "autre cible" "autres cibles"}}, sur la fiche de la faille →</a></li>{{end}}</ul>
   </div>
 </details>
 {{end}}
-{{if .More}}<div class="more"><button class="btn secondary" hx-get="{{.More}}" hx-target="closest .more" hx-swap="outerHTML">Afficher les suivantes</button></div>{{end}}{{end}}
+{{if .Rows.More}}<div class="more"><button class="btn secondary" hx-get="{{.Rows.More}}" hx-target="closest .more" hx-swap="outerHTML">Afficher les suivantes</button></div>{{end}}{{end}}
 
 {{define "why"}}<details class="why"><summary><span class="relv relv-{{.Relevance}}">{{relevanceLabel .Relevance}}</span></summary>
   <ul class="reasons small">{{range .Reasons}}<li><span class="basis basis-{{.Basis}}">{{basisLabel .Basis}}</span> {{.Text}}</li>{{end}}</ul></details>{{end}}
@@ -297,7 +281,6 @@
   <details class="act-vulns"><summary>Voir les failles</summary>
     <p>{{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Fixes (len .Vulns)}} · et {{sub .Fixes (len .Vulns)}} autres{{end}}</p>
   </details>
-</article>
 {{end}}
 
 {{define "openpr"}}

@@ -50,11 +50,21 @@ pub fn ago(s: &str) -> String {
         return if s.is_empty() { "jamais".into() } else { s.into() };
     };
     let secs = SystemTime::now().duration_since(t).map_or(0, |d| d.as_secs());
+    if secs < 60 { "à l'instant".into() } else { format!("il y a {}", span(secs)) }
+}
+
+/// La durée écoulée depuis `s`, pour « depuis … » : « 3 j », « 2 h », « 5 min »
+pub fn since(s: &str) -> String {
+    parse(s).map_or_else(|| s.into(), |t| span(SystemTime::now().duration_since(t).map_or(0, |d| d.as_secs())))
+}
+
+/// « 3 j », « 2 h », « 5 min », « moins d'une minute »
+fn span(secs: u64) -> String {
     match secs {
-        0..60 => "à l'instant".into(),
-        60..3600 => format!("il y a {} min", secs / 60),
-        3600..86_400 => format!("il y a {} h", secs / 3600),
-        _ => format!("il y a {} j", secs / 86_400),
+        0..60 => "moins d'une minute".into(),
+        60..3600 => format!("{} min", secs / 60),
+        3600..86_400 => format!("{} h", secs / 3600),
+        _ => format!("{} j", secs / 86_400),
     }
 }
 
@@ -78,5 +88,8 @@ mod tests {
         assert_eq!(parse("pas une date"), None);
         assert_eq!(date("2026-12-15T05:47:21Z"), "15/12/2026");
         assert_eq!(ago(""), "jamais");
+        assert_eq!(span(3 * 86_400 + 5), "3 j");
+        assert_eq!(span(7200), "2 h");
+        assert_eq!(span(30), "moins d'une minute");
     }
 }

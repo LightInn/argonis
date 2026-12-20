@@ -134,6 +134,9 @@ pub struct ServerView {
     pub vuln_loading: bool,
     pub loading: u32,
     pub error: Option<String>,
+    /// Le dernier échange a échoué faute de joindre le serveur (réseau, délai, TLS) : il est
+    /// injoignable, quel que soit le résumé gardé en mémoire. Effacé à la première réponse.
+    pub unreachable: Option<String>,
     pub last_refresh: Option<Instant>,
     pub last_poll: Option<Instant>,
     /// Tri de la liste des failles : (clé de colonne, décroissant).
@@ -164,6 +167,7 @@ impl Default for ServerView {
             vuln_loading: false,
             loading: 0,
             error: None,
+            unreachable: None,
             last_refresh: None,
             last_poll: None,
             sort: (pages::findings::COL_PRIORITY, true),
@@ -207,6 +211,12 @@ fn quiet_demo(demo: Option<&MockServer>) -> Option<MockServer> {
     } else {
         None
     }
+}
+
+/// L'erreur dit que le serveur n'a pas pu être joint (réseau, délai, TLS, ou un mandataire
+/// qui ne le joint plus), et non qu'il a répondu par une erreur.
+const fn unreachable(e: &Error) -> bool {
+    matches!(e, Error::Transport(_) | Error::Api { status: 502..=504, .. })
 }
 
 /// Message d'erreur pour l'utilisateur.
@@ -750,6 +760,7 @@ impl App {
         v.connecting = false;
         match r {
             Ok(c) => {
+                v.unreachable = None;
                 v.conn = Some(Arc::new(Mutex::new(c)));
                 self.refresh(id);
             }
@@ -764,6 +775,7 @@ impl App {
             Ok(s) => {
                 v.summary = Some(s);
                 v.error = None;
+                v.unreachable = None;
             }
             Err(e) => self.on_error(id, &e),
         }
@@ -791,6 +803,7 @@ impl App {
             Ok(p) => {
                 v.plan = Some(p);
                 v.plan_unsupported = false;
+                v.unreachable = None;
             }
             // Un serveur d'avant le plan d'action : la vue d'ensemble le dit, sans erreur
             Err(Error::Api { status: 404 | 405, .. }) => v.plan_unsupported = true,
@@ -907,6 +920,9 @@ impl App {
         };
         let msg = describe(e);
         let v = self.view(id);
+        if unreachable(e) {
+            v.unreachable = Some(msg.clone());
+        }
         v.error = Some(msg);
         if let Some(st) = status {
             v.conn = None;
@@ -1040,5 +1056,21 @@ impl eframe::App for App {
         if self.restarting {
             self.updater.relaunch();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use argonis_client::error::ApiCode;
+
+    #[test]
+    fn only_transport_failures_make_a_server_unreachable() {
+        assert!(unreachable(&Error::Transport("délai dépassé".into())));
+        let api = |status| Error::Api { status, code: ApiCode::NotFound, message: String::new() };
+        assert!(unreachable(&api(503)));
+        // Le serveur a répondu : une 404 (serveur ancien) ou une erreur d'API n'est pas une panne
+        assert!(!unreachable(&api(404)));
+        assert!(!unreachable(&Error::Decode("json".into())));
     }
 }

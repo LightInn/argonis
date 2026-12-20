@@ -39,7 +39,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .map(|p| {
             let v = app.view(&p.device_id);
             let need = Need::of(&p, v);
-            Project { summary: v.summary.clone(), plan: v.plan.clone(), error: v.error.clone(), need, p }
+            // L'échec de transport d'abord : c'est lui qui rend le projet injoignable
+            let error = v.unreachable.clone().or_else(|| v.error.clone());
+            Project { summary: v.summary.clone(), plan: v.plan.clone(), error, need, p }
         })
         .collect();
     // Les projets qui demandent quelque chose en premier, du plus pressant au plus calme
@@ -278,8 +280,9 @@ fn rename_field(ui: &mut egui::Ui, id: &str, buffer: &mut Option<String>) -> Opt
 fn status_lines(ui: &mut egui::Ui, r: &Project) {
     let ink = match r.need {
         Need::Urgent(_) => theme::ROSE,
+        Need::Outdated(n) if n > 0 => theme::ROSE,
         Need::Nothing | Need::Unknown => theme::SUB2,
-        Need::Unreachable | Need::Silent(_) | Need::Todo(_) | Need::Pending => theme::TEXT,
+        Need::Unreachable | Need::Outdated(_) | Need::Silent(_) | Need::Todo(_) | Need::Pending => theme::TEXT,
     };
     ui.add_space(theme::S1);
     ui.label(theme::F_MD.rich(r.need.sentence(), ink));

@@ -10,7 +10,7 @@
 //! geste d'entretien ne corrige que du bruit (`relevant` à zéro). Ce qui attend un correctif de
 //! l'éditeur tient en une phrase sous le titre.
 
-use argonis_client::model::{Action, FindingFilter, Plan, Summary};
+use argonis_client::model::{Action, FindingFilter, Node, Plan, Summary};
 use eframe::egui;
 
 use super::server;
@@ -201,18 +201,7 @@ fn plan_line(ui: &mut egui::Ui, p: &Plan) -> Option<Go> {
 /// Une machine muette : son inventaire vieillit, c'est la seule chose à dire sur les machines
 fn silent_nodes(ui: &mut egui::Ui, s: &Summary) {
     for n in s.nodes.iter().filter(|n| n.silent && !n.revoked) {
-        let never = n.last_seen.is_empty() || n.last_seen.starts_with("0001-");
-        let mut text = if never {
-            format!("La machine {} n'a encore envoyé aucun inventaire.", n.name)
-        } else {
-            format!("La machine {} n'a rien envoyé depuis {}.", n.name, time::ago(&n.last_seen))
-        };
-        // La raison signalée par la machine, sinon ce que le principal en sait
-        let why = if n.last_error.is_empty() { &n.hint } else { &n.last_error };
-        if !why.is_empty() {
-            text.push(' ');
-            text.push_str(why);
-        }
+        let text = silent_text(n);
         w::card_with(ui, theme::PANEL, theme::BORDER, theme::S3, |ui| {
             ui.horizontal(|ui| {
                 w::dot(ui, Need::Silent(1).color());
@@ -221,6 +210,23 @@ fn silent_nodes(ui: &mut egui::Ui, s: &Summary) {
         });
         ui.add_space(theme::S2);
     }
+}
+
+/// « La machine vps2 n'a rien envoyé depuis 3 j. » suivi de la raison connue
+fn silent_text(n: &Node) -> String {
+    let never = n.last_seen.is_empty() || n.last_seen.starts_with("0001-");
+    let mut text = if never {
+        format!("La machine {} n'a encore envoyé aucun inventaire.", n.name)
+    } else {
+        format!("La machine {} n'a rien envoyé depuis {}.", n.name, time::since(&n.last_seen))
+    };
+    // La raison signalée par la machine, sinon ce que le principal en sait
+    let why = if n.last_error.is_empty() { &n.hint } else { &n.last_error };
+    if !why.is_empty() {
+        text.push(' ');
+        text.push_str(why);
+    }
+    text
 }
 
 /// Les autres serveurs qui demandent quelque chose, en une ligne : un clic ouvre le serveur
@@ -524,4 +530,16 @@ fn old_server(ui: &mut egui::Ui, s: &Summary) -> Option<Go> {
         }
     });
     go
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silent_machine_says_since_when() {
+        let at = argonis_client::model::rfc3339(std::time::SystemTime::now() - std::time::Duration::from_hours(75));
+        let n = Node { name: "vps2".into(), last_seen: at, hint: "Relancez argonis.".into(), ..Default::default() };
+        assert_eq!(silent_text(&n), "La machine vps2 n'a rien envoyé depuis 3 j. Relancez argonis.");
+    }
 }

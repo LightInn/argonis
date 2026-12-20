@@ -65,7 +65,8 @@ fn list(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let name = app.profile(id).map(|p| p.label().to_owned()).unwrap_or_default();
     let (busy, title) = {
         let v = app.view(id);
-        (v.loading > 0 || v.connecting, title(v.findings_loaded.then_some(v.findings.len()), &v.filter))
+        let shown = v.findings_loaded.then_some(v.findings.len());
+        (v.loading > 0 || v.connecting, title(shown, &v.filter))
     };
     let mut refresh = false;
     w::page_header(ui, "Failles", &title, &name, |ui| {
@@ -127,7 +128,9 @@ fn title(n: Option<usize>, f: &FindingFilter) -> String {
     } else {
         "faille"
     };
-    if n == 0 { format!("Aucune {what}") } else { format!("{n} {what}") }
+    // La liste s'arrête à la limite : il y en a peut-être plus
+    let more = if f.limit > 0 && n >= f.limit as usize { "+" } else { "" };
+    if n == 0 { format!("Aucune {what}") } else { format!("{n}{more} {what}") }
 }
 
 /// Les colonnes du tableau des failles ; les moins utiles disparaissent les premières
@@ -421,5 +424,19 @@ fn filters(app: &mut App, ui: &mut egui::Ui, id: &str) {
     }
     if immediate {
         app.load_findings(id);
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn title_says_when_the_list_is_cut() {
+        let f = FindingFilter { limit: 500, ..Default::default() };
+        assert_eq!(title(Some(500), &f), "500+ failles");
+        assert_eq!(title(Some(8), &f), "8 failles");
+        assert_eq!(title(Some(0), &f), "Aucune faille");
+        assert_eq!(title(None, &f), "Failles");
     }
 }

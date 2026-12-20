@@ -250,6 +250,11 @@ fn baseline_review(ui: &mut egui::Ui, n: &IntrusionNode, act: &mut Option<Act>) 
     }
 }
 
+/// Ce qu'implique « Accepter le risque » pour un signal de ce genre ; rien pour une règle absolue
+fn accept_note(change: &str) -> Option<&'static str> {
+    (change != "rule").then_some("Accepter l'intègre à la référence de la machine et clôt le signal.")
+}
+
 fn signal_card(ui: &mut egui::Ui, g: &IntrusionSignal, act: &mut Option<Act>) {
     w::card(ui, |ui| {
         ui.horizontal(|ui| {
@@ -280,25 +285,34 @@ fn signal_card(ui: &mut egui::Ui, g: &IntrusionSignal, act: &mut Option<Act>) {
             if g.status != "in_progress" && w::button(ui, "En cours", ButtonKind::Secondary).clicked() {
                 *act = Some(Act::Triage(g.id, "in_progress", note.trim().to_owned()));
             }
-            if w::text_field(ui, &mut note, "Justification", 260.0)
+            if w::text_field(ui, &mut note, "Justification (obligatoire)", 300.0)
                 .on_hover_text("Obligatoire pour accepter le risque ou déclarer un faux positif")
                 .changed()
             {
                 ui.data_mut(|d| d.insert_temp(note_id, note.clone()));
             }
             let ready = !note.trim().is_empty();
-            let accept = w::button_ex(ui, None, "Accepter le risque", ButtonKind::Secondary, ready);
-            let accept = if g.change == "rule" {
-                accept
-            } else {
-                accept.on_hover_text("Accepter un écart l'intègre à la référence de la machine et clôt le signal.")
-            };
-            if accept.clicked() {
+            if w::button_ex(ui, None, "Accepter le risque", ButtonKind::Secondary, ready).clicked() {
                 *act = Some(Act::Triage(g.id, "accepted", note.trim().to_owned()));
             }
             if w::button_ex(ui, None, "Faux positif", ButtonKind::Secondary, ready).clicked() {
                 *act = Some(Act::Triage(g.id, "false_positive", note.trim().to_owned()));
             }
         });
+        // Accepter un écart engage : la conséquence se lit sans survol
+        if let Some(text) = accept_note(&g.change) {
+            ui.label(theme::T_XS.rich(text, theme::SUB));
+        }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepting_a_deviation_says_what_it_does() {
+        assert!(accept_note("added").is_some_and(|t| t.contains("référence")));
+        assert_eq!(accept_note("rule"), None);
+    }
 }

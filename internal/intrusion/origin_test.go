@@ -176,7 +176,7 @@ func TestOriginAccountsAndGroups(t *testing.T) {
 	wantOrigin(t, obs, "group:root", true, "groupe personnel du compte root")
 	wantOrigin(t, obs, "group:adm", true, "groupe système (GID 4), sans membre")
 	wantOrigin(t, obs, "group:sudo", false, "droits d'administration, alice en est membre")
-	wantOrigin(t, obs, "group:audio", false, "alice en est membre") // relecture : aucune liste ne dit quels groupes donnent des droits
+	wantOrigin(t, obs, "group:audio", true, "sans droit d'administration") // groupe de l'installateur : le son, rien de plus
 	wantOrigin(t, obs, "group:docker", true, "sans membre")
 	wantOrigin(t, obs, "group:alice", true, "groupe personnel du compte alice")
 	wantOrigin(t, obs, "group:dev", false, "alice en est membre")
@@ -202,7 +202,7 @@ func TestReviewReasonsForKeysAndPorts(t *testing.T) {
 	tcp := "  sl  local_address rem_address   st\n   0: 00000000:0016 00000000:0000 0A\n   1: 0100007F:0035 00000000:0000 0A\n"
 	obs = classified(t, CheckPorts, map[string]string{"/proc/net/tcp": tcp})
 	wantOrigin(t, obs, "tcp:0.0.0.0:22", false, "ouvert à tout le réseau, d'ordinaire SSH")
-	wantOrigin(t, obs, "tcp:127.0.0.1:53", false, "local seulement")
+	wantOrigin(t, obs, "tcp:127.0.0.1:53", true, "injoignable depuis le réseau")
 }
 
 // Scénarios de la relecture : un compte de service qui peut ouvrir une session, ou qui a un

@@ -186,7 +186,7 @@ func TestAPIIntrusionFleet(t *testing.T) {
 	}
 	shared := out["shared_pending"].([]any)
 	first := shared[0].(map[string]any)
-	if len(shared) != 21 || first["key"] != "user:root" || len(first["nodes"].([]any)) != 2 {
+	if len(shared) != 13 || first["key"] != "user:root" || len(first["nodes"].([]any)) != 2 {
 		t.Fatalf("shared_pending = %d %v", len(shared), first)
 	}
 	var req []map[string]string

@@ -26,6 +26,9 @@ import (
 // quelques Mio).
 const maxPkgDB = 16 << 20
 
+// pkgDpkg : la base de paquets de Debian et Ubuntu.
+const pkgDpkg = "dpkg"
+
 const (
 	dpkgStatus = "/var/lib/dpkg/status"
 	dpkgInfo   = "/var/lib/dpkg/info/"
@@ -45,12 +48,15 @@ type dpkgPkg struct{ name, file string } // file : nom du .md5sums dans /var/lib
 
 // pkgIndex est la base de paquets d'une machine, lue une fois par passage.
 type pkgIndex struct {
-	kind  string             // "dpkg", "apk", ou vide : aucune base lisible
+	kind  string             // pkgDpkg, "apk", ou vide : aucune base lisible
 	why   string             // si kind est vide : pourquoi
 	files map[string]pkgFile // chemin absolu → paquet et somme d'origine
 	pkgs  []dpkgPkg          // paquets installés (dpkg), pour lire leurs md5sums à la demande
 	units map[string][]unitFile
-	read  bool // units chargé
+	// shipped : fichiers de /etc et profils de PAM notés dans les md5sums (hors conffiles).
+	shipped map[string]pkgFile
+	read    bool         // units et shipped chargés
+	pam     *pamProfiles // profils de PAM vérifiés, lus au premier besoin
 }
 
 // packages charge la base de paquets au premier besoin.
@@ -62,7 +68,7 @@ func (e *Env) packages(ctx context.Context) *pkgIndex {
 	e.pkgs = ix
 	b, err := e.ReadMax(ctx, dpkgStatus, maxPkgDB)
 	if err == nil {
-		ix.kind = "dpkg"
+		ix.kind = pkgDpkg
 		ix.pkgs = parseDpkgStatus(string(b), ix.files)
 		e.loadUCF(ctx, ix)
 		return ix
@@ -206,11 +212,12 @@ func parseApkInstalled(s string, files map[string]pkgFile) {
 	}
 }
 
-// loadUnits lit les md5sums des paquets installés et garde les unités systemd livrées,
-// indexées par MD5 du contenu.
-func (e *Env) loadUnits(ctx context.Context, ix *pkgIndex) {
+// loadShipped lit les md5sums des paquets installés et garde les unités systemd livrées
+// (indexées par MD5 du contenu), les fichiers de /etc et les profils de PAM (par chemin).
+func (e *Env) loadShipped(ctx context.Context, ix *pkgIndex) {
 	ix.read = true
 	ix.units = map[string][]unitFile{}
+	ix.shipped = map[string]pkgFile{}
 	for _, p := range ix.pkgs {
 		if ctx.Err() != nil {
 			return
@@ -220,12 +227,22 @@ func (e *Env) loadUnits(ctx context.Context, ix *pkgIndex) {
 			continue // paquet sans fichier, ou trop gros : ses unités ne seront pas reconnues
 		}
 		for _, l := range strings.Split(string(b), "\n") {
-			sum, path, ok := strings.Cut(l, "  ")
-			if !ok || len(sum) != 32 || !strings.Contains(path, "systemd/system/") {
-				continue
-			}
-			ix.units[sum] = append(ix.units[sum], unitFile{pkg: p.name, path: "/" + path})
+			ix.addMD5(p.name, l)
 		}
+	}
+}
+
+// addMD5 note une ligne « somme  chemin » des md5sums du paquet pkg, si elle sert.
+func (ix *pkgIndex) addMD5(pkg, line string) {
+	sum, path, ok := strings.Cut(line, "  ")
+	if !ok || len(sum) != 32 {
+		return
+	}
+	if strings.HasPrefix(path, "etc/") || strings.HasPrefix(path, "usr/share/pam-configs/") {
+		ix.shipped["/"+path] = pkgFile{pkg: pkg, sum: "md5:" + sum}
+	}
+	if strings.Contains(path, "systemd/system/") {
+		ix.units[sum] = append(ix.units[sum], unitFile{pkg: pkg, path: "/" + path})
 	}
 }
 
@@ -249,24 +266,35 @@ func (e *Env) origin(ctx context.Context, path, fp string, data []byte) (expecte
 	}
 	m, s := sums(data)
 	if f, ok := ix.files[path]; ok {
-		by := "du paquet " + f.pkg
-		if f.pkg == "" {
-			by = "d'un paquet"
-		}
-		if f.sum == m || f.sum == s {
-			return true, "livré par le paquet " + cmp.Or(f.pkg, "?") + ", non modifié", f.pkg
-		}
-		return false, "fichier " + by + ", modifié depuis son installation", f.pkg
+		return pkgVerdict(f, m, s)
 	}
-	if ix.kind == "dpkg" && strings.Contains(path, "/systemd/system/") {
+	if ix.kind == pkgDpkg {
 		if !ix.read {
-			e.loadUnits(ctx, ix)
+			e.loadShipped(ctx, ix)
 		}
-		if u, alias, ok := pickUnit(ix.units[strings.TrimPrefix(m, "md5:")], baseName(path), data); ok {
+		if f, ok := ix.shipped[path]; ok {
+			return pkgVerdict(f, m, s)
+		}
+		if u, alias, ok := pickUnit(ix.units[strings.TrimPrefix(m, "md5:")], baseName(path), data); ok && strings.Contains(path, "/systemd/system/") {
 			return true, "identique à " + u.path + alias + ", livré par le paquet " + u.pkg + " (unité activée)", u.pkg
 		}
 	}
+	if ok, why := e.knownWriter(ctx, ix, path, data); ok {
+		return true, why, ""
+	}
 	return false, writtenHere(path), ""
+}
+
+// pkgVerdict : le fichier est-il tel que son paquet l'a livré ?
+func pkgVerdict(f pkgFile, m, s string) (expected bool, reason, pkg string) {
+	if f.sum == m || f.sum == s {
+		return true, "livré par le paquet " + cmp.Or(f.pkg, "?") + ", non modifié", f.pkg
+	}
+	by := "du paquet " + f.pkg
+	if f.pkg == "" {
+		by = "d'un paquet"
+	}
+	return false, "fichier " + by + ", modifié depuis son installation", f.pkg
 }
 
 // classifies : faut-il dire l'origine de ce fichier ? Tout fichier lu tant que la référence
@@ -294,12 +322,20 @@ var writers = map[string]string{
 // writtenHere : aucun paquet n'a livré ce fichier tel quel ; il a été écrit sur la machine.
 func writtenHere(path string) string {
 	r := "aucun paquet ne l'a livré tel quel : écrit sur cette machine"
-	for prefix, who := range writers {
-		if strings.HasPrefix(path, prefix) {
-			return r + ", d'ordinaire par " + who
-		}
+	if w := writerOf(path); w != "" {
+		return r + ", d'ordinaire par " + w
 	}
 	return r
+}
+
+// writerOf : l'outil qui écrit d'ordinaire ce fichier, s'il est connu.
+func writerOf(path string) string {
+	for prefix, who := range writers {
+		if strings.HasPrefix(path, prefix) {
+			return who
+		}
+	}
+	return ""
 }
 
 // pickUnit ne retient qu'une unité livrée sous le même nom, ou dont le contenu (identique)

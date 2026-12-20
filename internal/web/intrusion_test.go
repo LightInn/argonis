@@ -288,11 +288,11 @@ func TestIntrusionsFreshServerOnboarding(t *testing.T) {
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{
-		"98 éléments attendus, 21 à regarder en 9 lignes",
-		"Groupe audio, cdrom, dip, floppy, netdev, plugdev, users, video",
-		"/etc/pam.d/common-account, common-auth",
+		"106 éléments attendus, 13 à regarder en 8 lignes",
+		"/etc/pam.d/common-account, common-auth", // contenu factice : pam-auth-update ne l'a pas écrit
 		"Port tcp en écoute : 0.0.0.0:22, [::]:22",
-		"<summary>98 éléments d&#39;origine, repliés",
+		"<summary>106 éléments d&#39;origine, repliés",
+		"sans droit d&#39;administration", // groupes de l'installateur, repliés
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)

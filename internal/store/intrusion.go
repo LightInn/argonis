@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -607,8 +608,29 @@ func SplitPending(entries []BaselineEntry) (review, expected []BaselineEntry) {
 			review = append(review, e)
 		}
 	}
-	slices.SortStableFunc(review, func(a, b BaselineEntry) int { return cmp.Compare(reviewRank(a), reviewRank(b)) })
+	slices.SortStableFunc(review, func(a, b BaselineEntry) int {
+		return cmp.Or(cmp.Compare(reviewRank(a), reviewRank(b)), comparePorts(a, b))
+	})
 	return review, expected
+}
+
+// checkPorts : le contrôle des ports en écoute.
+const checkPorts = "ports"
+
+// comparePorts range les ports par protocole et numéro : IPv4 et IPv6 d'un même port se
+// suivent, et se relisent d'une ligne.
+func comparePorts(a, b BaselineEntry) int {
+	if a.Check != checkPorts || b.Check != checkPorts {
+		return 0
+	}
+	num := func(k string) (string, int) {
+		proto, _, _ := strings.Cut(k, ":")
+		n, _ := strconv.Atoi(k[strings.LastIndex(k, ":")+1:])
+		return proto, n
+	}
+	pa, na := num(a.Key)
+	pb, nb := num(b.Key)
+	return cmp.Or(cmp.Compare(pa, pb), cmp.Compare(na, nb))
 }
 
 // reviewRank range ce qui est à relire : comptes (root d'abord), droits d'administration, clés
@@ -625,7 +647,7 @@ func reviewRank(e BaselineEntry) int {
 		return 3
 	case e.Check == "connexions-ssh":
 		return 4
-	case e.Check == "ports":
+	case e.Check == checkPorts:
 		return 5
 	case strings.HasPrefix(e.Key, "group:"):
 		return 7

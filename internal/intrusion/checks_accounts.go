@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,6 +268,9 @@ func groupOrigin(name, gidField string, members []string, primary map[string]int
 	switch {
 	case len(members) > 0 && adminGroups[name]:
 		return false, "droits d'administration, " + membersReason(name, members)
+	case len(members) > 0 && installerGroups[name]:
+		// Son, vidéo, lecteurs, périphériques amovibles : aucun droit d'administration.
+		return true, membersReason(name, members) + ", sans droit d'administration"
 	case len(members) > 0 && !personal:
 		return false, membersReason(name, members)
 	case personal && len(others(members, name)) > 0:
@@ -316,6 +321,7 @@ var CheckSSHKeys = Check{ID: checkSSHKeys, Removal: true, Run: func(ctx context.
 	var out []Observation
 	seenFile := map[string]bool{}
 	seenKey := map[string]bool{}
+	var known *keySources // lues au premier besoin
 	for _, a := range accs {
 		if a.home == "" || a.home == "/nonexistent" || a.home == "/dev/null" {
 			continue
@@ -364,9 +370,13 @@ var CheckSSHKeys = Check{ID: checkSSHKeys, Removal: true, Run: func(ctx context.
 				if c := strings.Join(tok[i+2:], " "); c != "" {
 					detail += ", " + trunc(c, 60)
 				}
+				if known == nil {
+					known = loadKeySources(ctx, e)
+				}
+				expected, reason := known.origin(a.name, strings.Join(tok[:i], " "), tok[i+1])
 				o := Observation{
 					Check: checkSSHKeys, Key: key, Severity: a.loginSeverity(), Title: "Clé SSH autorisée pour " + a.name + " (" + fp + ")",
-					Detail: detail, Path: path, Reason: "ouvre une session de " + a.name + " : vérifiez que c'est la vôtre",
+					Detail: detail, Path: path, Reason: reason, Expected: expected,
 				}
 				if a.isService() {
 					o.Kind = KindRule
@@ -379,3 +389,82 @@ var CheckSSHKeys = Check{ID: checkSSHKeys, Removal: true, Run: func(ctx context.
 	}
 	return out, nil
 }}
+
+// keySources : les clés dont on connaît la provenance. cloud-init garde celles que l'hébergeur
+// a reçues à la création du serveur (/run/cloud-init/instance-data.json, v1.public_ssh_keys) ;
+// Coolify garde la sienne, qui lui sert à piloter le serveur, dans /data/coolify/ssh/keys.
+type keySources struct {
+	cloud, coolify map[string]bool // clé (base64) → connue
+}
+
+const (
+	cloudInstanceData = "/run/cloud-init/instance-data.json"
+	coolifyKeys       = "/data/coolify/ssh/keys"
+)
+
+func loadKeySources(ctx context.Context, e *Env) *keySources {
+	return &keySources{cloud: cloudKeys(ctx, e), coolify: coolifyKeySet(ctx, e)}
+}
+
+// keyBlob : la clé (base64) d'une ligne « type clé commentaire ».
+func keyBlob(line string) string {
+	if f := strings.Fields(line); len(f) >= 2 {
+		return f[1]
+	}
+	return ""
+}
+
+func cloudKeys(ctx context.Context, e *Env) map[string]bool {
+	out := map[string]bool{}
+	b, err := e.Read(ctx, cloudInstanceData)
+	if err != nil {
+		return out
+	}
+	var d struct {
+		V1 struct {
+			Keys []string `json:"public_ssh_keys"`
+		} `json:"v1"`
+	}
+	if json.Unmarshal(b, &d) != nil {
+		return out
+	}
+	for _, l := range d.V1.Keys {
+		out[keyBlob(l)] = true
+	}
+	delete(out, "")
+	return out
+}
+
+func coolifyKeySet(ctx context.Context, e *Env) map[string]bool {
+	out := map[string]bool{}
+	names, _ := e.List(ctx, coolifyKeys)
+	for _, n := range names {
+		if !strings.HasSuffix(n, ".pub") {
+			continue
+		}
+		if b, err := e.Read(ctx, coolifyKeys+"/"+n); err == nil {
+			out[keyBlob(string(b))] = true
+		}
+	}
+	delete(out, "")
+	return out
+}
+
+// cloudInitNoRoot : la ligne que cloud-init met devant la clé de root quand l'image a un compte
+// par défaut : elle refuse la session et renvoie vers ce compte.
+var cloudInitNoRoot = regexp.MustCompile(`^no-port-forwarding,no-agent-forwarding,no-X11-forwarding,command="echo 'Please login as the user \\"([a-z_][a-z0-9_-]*)\\" rather than the user \\"root\\".';echo;sleep 10;exit 142"$`)
+
+// origin dit d'où vient la clé blob du compte user (options : ce qui la précède sur sa ligne).
+func (k *keySources) origin(user, options, blob string) (bool, string) {
+	if m := cloudInitNoRoot.FindStringSubmatch(options); m != nil && user == rootUser {
+		return true, "posée par cloud-init pour refuser root : elle n'ouvre aucune session et renvoie vers le compte " + m[1]
+	}
+	switch {
+	case options != "":
+	case k.cloud[blob]:
+		return true, "clé donnée à l'hébergeur à la création du serveur (cloud-init) : elle ouvre une session de " + user
+	case k.coolify[blob] && user == rootUser:
+		return true, "clé de Coolify, qui pilote ce serveur par SSH (" + coolifyKeys + ")"
+	}
+	return false, "ouvre une session de " + user + " : vérifiez que c'est la vôtre"
+}

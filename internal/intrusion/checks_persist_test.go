@@ -155,6 +155,8 @@ func TestStage1NeverListsRoot(t *testing.T) {
 		"/etc/sudoers.d": true, "/etc/cron.d": true, "/etc/cron.hourly": true, "/etc/cron.daily": true,
 		"/etc/cron.weekly": true, "/etc/cron.monthly": true, "/var/spool/cron/crontabs": true, "/etc/systemd/system": true,
 		"/etc/profile.d": true, "/etc/ld.so.conf.d": true, "/etc/pam.d": true, "/etc/ssh/sshd_config.d": true,
+		// Provenances : profils de PAM, clés de Coolify, conteneurs de Docker (un niveau chacun).
+		"/usr/share/pam-configs": true, "/data/coolify/ssh/keys": true, "/var/lib/docker/containers": true,
 	}
 	r := NewMemReader(f)
 	e := NewEnv(r, nil, nil)

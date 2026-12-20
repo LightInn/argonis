@@ -1,6 +1,7 @@
 package intrusion
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,18 +85,120 @@ var CheckPorts = Check{ID: checkPorts, Removal: false, Run: func(ctx context.Con
 				continue
 			}
 			seen[key] = true
+			local := isLoopback(host)
 			out = append(out, Observation{
 				Check: checkPorts, Key: key, Kind: KindState, Severity: SevMedium,
 				Title: "Port " + f.proto + " en écoute : " + addr, Detail: "en écoute sur " + addr, Fingerprint: key,
-				Reason: portReason(f.proto, host, port),
+				Reason: portReason(f.proto, host, port), Expected: local,
 			})
 		}
 	}
 	if found == 0 {
 		return nil, fmt.Errorf("/proc/net illisible : %w", ErrUnreadable)
 	}
+	publishedBy(ctx, e, out)
 	return out, nil
 }}
+
+func isLoopback(host string) bool { return strings.HasPrefix(host, "127.") || host == "::1" }
+
+// Ports publiés par Docker : le moteur garde, pour chaque conteneur, son nom, son image et ses
+// ports publiés (/var/lib/docker/containers/<id>/config.v2.json et hostconfig.json). Un port
+// ouvert à tout le réseau qu'un conteneur en marche publie y est rattaché ; ceux de Coolify
+// lui-même sont attendus, les autres restent à regarder, avec le conteneur qui les ouvre.
+const (
+	dockerContainers = "/var/lib/docker/containers"
+	maxContainers    = 200
+)
+
+type container struct{ name, image string }
+
+// coolifyContainers : conteneurs de Coolify, avec le début de leur image et leur rôle.
+var coolifyContainers = map[string][2]string{
+	"coolify":          {"ghcr.io/coollabsio/coolify:", "le tableau de bord de Coolify"},
+	"coolify-realtime": {"ghcr.io/coollabsio/coolify-realtime:", "le temps réel de Coolify"},
+	"coolify-proxy":    {"traefik:", "le proxy de Coolify (Traefik)"},
+	"coolify-sentinel": {"ghcr.io/coollabsio/sentinel:", "la surveillance de Coolify"},
+}
+
+// publishedBy rattache aux conteneurs les ports ouverts à tout le réseau (sauf SSH et DHCP).
+func publishedBy(ctx context.Context, e *Env, obs []Observation) {
+	need := false
+	for _, o := range obs {
+		need = need || (!o.Expected && !strings.HasSuffix(o.Key, ":22") && !strings.HasSuffix(o.Key, ":68"))
+	}
+	if !need {
+		return
+	}
+	pub := dockerPublished(ctx, e)
+	for i, o := range obs {
+		proto, addr, _ := strings.Cut(o.Key, ":")
+		port := addr[strings.LastIndex(addr, ":")+1:]
+		c, ok := pub[proto+":"+port]
+		if !ok || o.Expected {
+			continue
+		}
+		by := "publié par Docker pour le conteneur " + c.name + " (" + c.image + ")"
+		if k, ok := coolifyContainers[c.name]; ok && strings.HasPrefix(c.image, k[0]) {
+			obs[i].Expected, obs[i].Reason = true, by+", "+k[1]
+			continue
+		}
+		obs[i].Reason = strings.Replace(o.Reason, " : vérifiez", ", "+by+" : vérifiez", 1)
+	}
+}
+
+// dockerPublished : « tcp:443 » → le conteneur en marche qui publie ce port. Une lecture
+// impossible n'empêche rien : le port reste simplement à regarder sans conteneur.
+func dockerPublished(ctx context.Context, e *Env) map[string]container {
+	out := map[string]container{}
+	ids, err := e.List(ctx, dockerContainers)
+	if err != nil || len(ids) > maxContainers {
+		return out
+	}
+	for _, id := range ids {
+		c, ports := readContainer(ctx, e, dockerContainers+"/"+id+"/")
+		for _, p := range ports {
+			out[p] = c
+		}
+	}
+	return out
+}
+
+// readContainer : le conteneur en marche du dossier dir et les ports qu'il publie (« tcp:443 »).
+// Seuls son nom, son image et ses ports sont lus : son environnement (des secrets) est ignoré.
+func readContainer(ctx context.Context, e *Env, dir string) (container, []string) {
+	var cfg struct {
+		Name   string `json:"Name"`
+		Config struct {
+			Image string `json:"Image"`
+		} `json:"Config"`
+		State struct {
+			Running bool `json:"Running"`
+		} `json:"State"`
+	}
+	var host struct {
+		PortBindings map[string][]struct {
+			HostPort string `json:"HostPort"`
+		} `json:"PortBindings"`
+	}
+	b, err := e.Read(ctx, dir+"config.v2.json")
+	if err != nil || json.Unmarshal(b, &cfg) != nil || !cfg.State.Running {
+		return container{}, nil
+	}
+	if b, err = e.Read(ctx, dir+"hostconfig.json"); err != nil || json.Unmarshal(b, &host) != nil {
+		return container{}, nil
+	}
+	var ports []string
+	for spec, binds := range host.PortBindings {
+		_, proto, _ := strings.Cut(spec, "/")
+		for _, bd := range binds {
+			if bd.HostPort != "" {
+				ports = append(ports, cmp.Or(proto, protoTCP)+":"+bd.HostPort)
+			}
+		}
+	}
+	return container{strings.TrimPrefix(cfg.Name, "/"), cfg.Config.Image}, ports
+}
 
 // usualPorts : services qu'un port désigne d'ordinaire. Ce n'est qu'un indice pour relire :
 // rattacher un port au programme qui l'ouvre demanderait de parcourir /proc.
@@ -105,19 +208,29 @@ var usualPorts = map[string]string{
 	"udp:123": "heure (NTP)", "udp:323": "heure (chrony)", "udp:546": "client DHCPv6", "tcp:5355": "noms locaux (LLMNR)",
 	"udp:5355": "noms locaux (LLMNR)", "udp:5353": "noms locaux (mDNS)", "tcp:6443": "API Kubernetes", "tcp:10250": "kubelet",
 	"tcp:8443": "API Incus", "tcp:2375": "API Docker sans chiffrement", "tcp:2376": "API Docker",
+	"tcp:6444": "API interne de k3s", "tcp:10248": "kubelet (santé)", "tcp:10249": "kube-proxy (mesures)", "tcp:10256": "kube-proxy (santé)",
+	"tcp:10257": "kube-controller-manager", "tcp:10258": "cloud-controller-manager", "tcp:10259": "kube-scheduler",
+	"udp:8472": "réseau des pods de k3s (flannel)", "tcp:5432": "PostgreSQL", "tcp:3306": "MySQL ou MariaDB", "tcp:6379": "Redis",
+	"tcp:27017": "MongoDB",
 }
 
 // portReason dit qui peut joindre le port et, s'il est courant, ce qu'il sert d'ordinaire.
 func portReason(proto, host string, port uint64) string {
 	r := "ouvert à tout le réseau"
 	switch {
-	case strings.HasPrefix(host, "127.") || host == "::1":
+	case isLoopback(host):
+		if host == "127.0.0.53" || host == "127.0.0.54" {
+			return "local seulement (boucle locale), le résolveur DNS de systemd-resolved : injoignable depuis le réseau"
+		}
 		r = "local seulement (boucle locale)"
 	case host != "0.0.0.0" && host != "::":
 		r = "ouvert sur l'adresse " + host
 	}
 	if s, ok := usualPorts[fmt.Sprintf("%s:%d", proto, port)]; ok {
 		r += ", d'ordinaire " + s
+	}
+	if isLoopback(host) {
+		return r + " : injoignable depuis le réseau"
 	}
 	return r + " : vérifiez que vous l'attendez"
 }

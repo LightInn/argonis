@@ -70,6 +70,9 @@ type settingsData struct {
 }
 
 func sectionOf(id string) section {
+	if id == "machines" { // lien des alertes « machine muette » déjà envoyées
+		id = "cluster"
+	}
 	for _, s := range sections {
 		if s.ID == id {
 			return s

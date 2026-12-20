@@ -100,6 +100,11 @@ func TestSettingsTabsRender(t *testing.T) {
 	if !strings.Contains(body, "Machines") || !strings.Contains(body, "Appareils") {
 		t.Error("onglet cluster incomplet")
 	}
+	// Le lien des alertes « machine muette » déjà envoyées ouvre le même onglet.
+	_, body, _ = get(t, h, "GET", "/parametres?tab=machines", nil)
+	if !strings.Contains(body, "Appareils") {
+		t.Error("tab=machines n'ouvre pas l'onglet Machines")
+	}
 }
 
 func TestOverviewAndFindingsByNewness(t *testing.T) {

@@ -15,7 +15,7 @@ import (
 //
 //	ARGONIS [!] #SILENCE - hote.vm1
 //	Aucun inventaire depuis 3 h (attendu toutes les 1 h).
-//	https://dashboard/parametres?tab=machines (silencieuse)
+//	https://dashboard/parametres?tab=cluster (silencieuse)
 type Event struct {
 	Tag     string // SILENCE, RETOUR, PREANNONCE…
 	Subject string // machine, projet ou paquet concerné
@@ -83,7 +83,7 @@ func (n *Notifier) Machines(ctx context.Context, now time.Time) error {
 	}
 	link := ""
 	if n.Link != "" {
-		link = strings.TrimRight(n.Link, "/") + "/parametres?tab=machines"
+		link = strings.TrimRight(n.Link, "/") + "/parametres?tab=cluster"
 	}
 	var events []Event
 	var silenced, back []string

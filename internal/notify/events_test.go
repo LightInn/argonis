@@ -51,7 +51,7 @@ func TestMachinesSilenceThenBack(t *testing.T) {
 	if len(bodies) != 1 {
 		t.Fatalf("%d envois, attendu 1", len(bodies))
 	}
-	for _, want := range []string{"ARGONIS [!] #SILENCE - vps2", "aucun inventaire depuis 5 h", "attendu toutes les 1 h", "/parametres?tab=machines (silencieuse)"} {
+	for _, want := range []string{"ARGONIS [!] #SILENCE - vps2", "aucun inventaire depuis 5 h", "attendu toutes les 1 h", "/parametres?tab=cluster (silencieuse)"} {
 		if !strings.Contains(bodies[0], want) {
 			t.Errorf("alerte sans %q : %s", want, bodies[0])
 		}

@@ -1,5 +1,12 @@
 # Changelog — Argonis (serveur)
 
+## [0.11.1] - 2026-12-20
+
+### Corrections
+
+- **Démarrage :** ouvrir une base à jour n'y écrit plus rien. Le dashboard (et `argonis update`, `export`…) ne pouvait pas démarrer tant que le collecteur écrivait (« database is locked »), et restait injoignable après une mise à jour. Le collecteur attend aussi le verrou une minute au lieu de perdre des fiches.
+- **Mise à jour :** `argonis update` et `argonis restart` vérifient que chaque service tient après son redémarrage. Un dashboard qui ne repart pas pendant que le collecteur occupe la base est relancé dans le bon ordre, sans intervention ; sinon la commande dit quel service ne tient pas et quel journal lire.
+
 ## [0.11.0] - 2026-12-20
 
 ### Nouveautés

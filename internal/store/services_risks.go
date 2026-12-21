@@ -78,16 +78,38 @@ func noAuthText(h HostService) (text, fix string) {
 	case svcElastic:
 		where := "xpack.security.enabled vaut false"
 		if h.Config != nil && slices.ContainsFunc(h.Config.Risks, func(l report.ConfigLine) bool { return l.Code == services.RiskNoAuth && l.File != "" && l.Line == 0 }) {
-			where = "xpack.security.enabled n'est pas réglé, et avant la version 8 la sécurité est coupée par défaut"
+			where = "xpack.security.enabled n'est pas réglé, et avant la version 8 la sécurité est coupée par défaut (licence gratuite ou d'essai)"
 		}
 		return h.Label + " n'exige aucune authentification (" + where + ") : quiconque le joint lit, modifie et efface tous les index.",
-			"Régler xpack.security.enabled: true dans elasticsearch.yml, redémarrer, puis donner un mot de passe au compte elastic (elasticsearch-reset-password -u elastic, ou elasticsearch-setup-passwords avant la 8) et aux applications qui s'y connectent."
+			elasticFix(h)
 	case svcOpenSearch:
 		return h.Label + " n'exige aucune authentification (plugins.security.disabled vaut true) : quiconque le joint lit, modifie et efface tous les index.",
 			"Retirer plugins.security.disabled: true d'opensearch.yml, configurer le plugin de sécurité (certificats, comptes, securityadmin.sh), puis redémarrer."
 	}
 	return h.Label + " n'exige aucune authentification (security.authorization n'est pas « enabled ») : quiconque le joint lit et efface toutes les bases.",
 		"Créer un administrateur (mongosh, db.createUser), puis régler security.authorization: enabled et redémarrer."
+}
+
+// Activer la sécurité d'Elasticsearch. En 7.x avec la licence gratuite, un nœud qui écoute hors
+// de 127.0.0.1 (mode production, donc toute base exposée) refuse de démarrer quand la sécurité
+// est active sans TLS de transport : la consigne de la 8 arrêterait la base.
+const (
+	elasticFix8 = "Régler xpack.security.enabled: true dans elasticsearch.yml, redémarrer, puis donner un mot de passe au compte elastic (elasticsearch-reset-password -u elastic) et aux applications qui s'y connectent."
+	elasticFix7 = "En 7.x, un nœud qui écoute hors de 127.0.0.1 refuse de démarrer avec la sécurité active sans TLS de transport : dans un cluster, créer les certificats (elasticsearch-certutil) et régler xpack.security.transport.ssl.* sur chaque nœud ; sur un nœud seul, régler discovery.type: single-node à la place. Ensuite régler xpack.security.enabled: true, redémarrer, lancer elasticsearch-setup-passwords pour les comptes intégrés, et donner les mots de passe aux applications qui s'y connectent."
+)
+
+// elasticFix : la consigne selon la version (inconnue : les deux).
+func elasticFix(h HostService) string {
+	fix := elasticFix8
+	if major, err := strconv.Atoi(strings.SplitN(h.Version, ".", 2)[0]); err != nil || h.Version == "" {
+		fix += " Si c'est une 7.x : " + elasticFix7
+	} else if major < 8 {
+		fix = elasticFix7
+	}
+	if h.Public {
+		fix = "Fermer d'abord le port. " + fix
+	}
+	return fix
 }
 
 // riskSteps : un réglage dangereux par étape, avec où il est écrit et comment le corriger.

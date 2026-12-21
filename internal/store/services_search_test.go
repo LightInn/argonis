@@ -52,10 +52,20 @@ func TestSearchEngines(t *testing.T) {
 		t.Fatalf("Elasticsearch ouvert : %v", titles(plan.Actions))
 	}
 	steps := strings.Join(open.Steps, " | ")
-	for _, w := range []string{"(réglé dans " + yml + ", ligne 9)", yml + ", réglage absent", "avant la version 8 la sécurité est coupée par défaut", "xpack.security.enabled: true", "http.host: 127.0.0.1 seul dans un cluster"} {
+	want := []string{
+		"(réglé dans " + yml + ", ligne 9)", yml + ", réglage absent",
+		"avant la version 8 la sécurité est coupée par défaut (licence gratuite ou d'essai)",
+		"xpack.security.enabled: true", "http.host: 127.0.0.1 seul dans un cluster",
+		"Fermer d'abord le port.", "elasticsearch-certutil", "discovery.type: single-node", "elasticsearch-setup-passwords",
+	}
+	for _, w := range want {
 		if !strings.Contains(steps, w) {
 			t.Errorf("%q absent : %s", w, steps)
 		}
+	}
+	// La consigne de la 8 arrêterait un nœud 7.x exposé : elle n'est pas donnée.
+	if strings.Contains(steps, "elasticsearch-reset-password") {
+		t.Errorf("consigne de la 8 pour une 7.x : %s", steps)
 	}
 	if a, ok := by[ActHarden+"|Protéger OpenSearch sur db3 (sans authentification)"]; !ok || a.Urgent || a.Command != "" ||
 		!strings.Contains(strings.Join(a.Steps, " "), "plugins.security.disabled") || !strings.Contains(a.Verify, "https://127.0.0.1:9201/") {
@@ -72,5 +82,32 @@ func TestSearchEngines(t *testing.T) {
 	}
 	if !migrate {
 		t.Errorf("Elasticsearch 7, branche finie : %v", titles(plan.Actions))
+	}
+}
+
+// La consigne d'Elasticsearch suit la version : TLS de transport d'abord avant la 8, mot de passe
+// d'elastic à partir de la 8, les deux quand la version est inconnue ; « fermer le port »
+// seulement pour une base ouverte.
+func TestElasticFix(t *testing.T) {
+	cases := []struct {
+		h        HostService
+		has, not []string
+	}{
+		{HostService{Version: "7.17.9", Public: true}, []string{"Fermer d'abord le port.", "elasticsearch-certutil"}, []string{"elasticsearch-reset-password"}},
+		{HostService{Version: "8.15.0"}, []string{"elasticsearch-reset-password"}, []string{"elasticsearch-certutil", "Fermer d'abord"}},
+		{HostService{}, []string{"elasticsearch-reset-password", "Si c'est une 7.x : ", "single-node"}, nil},
+	}
+	for _, c := range cases {
+		got := elasticFix(c.h)
+		for _, w := range c.has {
+			if !strings.Contains(got, w) {
+				t.Errorf("%q : %q absent de %s", c.h.Version, w, got)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(got, w) {
+				t.Errorf("%q : %q en trop dans %s", c.h.Version, w, got)
+			}
+		}
 	}
 }

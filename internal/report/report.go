@@ -241,6 +241,13 @@ type Report struct {
 	// dnf-automatic) ? Lu dans ses fichiers, sans rien exécuter. Absent : aucun outil installé,
 	// ou secondaire plus ancien.
 	AutoUpdates *AutoUpdates `json:"auto_updates,omitempty"`
+	// InventoryVersion : le format d'inventaire de la machine qui envoie (store.InventoryVersion
+	// de sa version). 0 : secondaire plus ancien, qui ne le dit pas. Le principal ne lui redemande
+	// pas une image déjà lue dans un format qu'il ne connaît pas encore.
+	InventoryVersion int `json:"inventory_version,omitempty"`
+	// FollowError : pourquoi ce secondaire n'a pas pu suivre la version de son principal (sa
+	// dernière tentative) ; vide : pas d'échec, ou secondaire plus ancien qui ne le dit pas.
+	FollowError string `json:"follow_error,omitempty"`
 }
 
 // AutoUpdates : l'outil de mise à jour automatique de la machine et son dernier passage.

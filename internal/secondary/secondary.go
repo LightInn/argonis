@@ -71,14 +71,19 @@ type Agent struct {
 	// dernière release officielle (nil : tâche refusée).
 	Restart, Update func(ctx context.Context) error
 
-	// Follow lance la mise à jour de cette machine quand le principal tourne sur une
-	// version plus récente (nil : ne rien faire).
+	// Follow met cette machine à jour quand le principal tourne sur une version plus récente
+	// (nil : ne rien faire). Il rend la main une fois la mise à jour finie : réussie, elle
+	// redémarre ce service ; une erreur dit pourquoi elle a échoué, ou n'a rien installé.
 	Follow func(ctx context.Context) error
 
 	// Intrusion : le contrôle d'intrusion de cette machine, envoyé au principal (nil : aucun).
 	Intrusion *IntrusionPlan
 
-	followedOnFailure bool // la mise à jour après un tour en échec a déjà été tentée
+	// Dernière tentative de suivre le principal : vers quelle version, quand, et sa raison
+	// d'échec (envoyée au principal avec chaque envoi, tant qu'elle tient).
+	followFor string
+	followAt  time.Time
+	followErr string
 }
 
 // RunOnce inventorie la machine et l'envoie au principal en plusieurs fois : d'abord
@@ -95,6 +100,9 @@ func (a *Agent) RunOnce(ctx context.Context) error {
 	if err := t.send(ctx, r); err != nil {
 		return err
 	}
+	// La version du principal vient d'être lue : le suivre maintenant, pas après les images,
+	// dont l'analyse peut durer (toutes, quand le principal change de format d'inventaire).
+	a.followPrimary(ctx)
 	images := 0
 	for more := true; more; {
 		n, m, err := t.nextBatch(ctx)
@@ -109,27 +117,49 @@ func (a *Agent) RunOnce(ctx context.Context) error {
 	}
 	slog.Info("inventaire envoyé", "conteneurs", len(r.Containers), "images analysées", images,
 		"durée", time.Since(start).Round(time.Second))
-	_ = a.followPrimary(ctx)
 	return nil
 }
 
 // followPrimary met cette machine à jour quand le principal tourne sur une version plus
-// récente (si Follow est donné).
-func (a *Agent) followPrimary(ctx context.Context) bool {
-	if a.Follow == nil {
-		return true
+// récente (si Follow est donné). Il est appelé à chaque échange qui donne la version du
+// principal : premier envoi d'un tour, relève des tâches, tour en échec. Une tentative au plus
+// par intervalle d'envoi (15 minutes au moins) pour une même version du principal : un échec
+// (réseau, GitHub) est retenté plus tard, sans boucle. Sa raison part au principal avec les
+// envois suivants (report.FollowError), qui l'affiche à côté de la version en retard.
+func (a *Agent) followPrimary(ctx context.Context) {
+	pv := a.Client.PrimaryVersion
+	if a.Follow == nil || pv == "" { // principal pas encore joint : sa version est inconnue
+		return
 	}
-	if a.Client.PrimaryVersion == "" {
-		return false // principal pas encore joint : sa version est inconnue, on redemandera
+	if !update.Newer(a.Version, pv) {
+		a.followErr = ""
+		return
 	}
-	if !update.Newer(a.Version, a.Client.PrimaryVersion) {
-		return true
+	if a.followFor == pv && time.Since(a.followAt) < max(a.Interval, followRetry) {
+		return
 	}
-	slog.Info("le principal est sur une version plus récente, mise à jour", "locale", a.Version, "principal", a.Client.PrimaryVersion)
-	if err := a.Follow(ctx); err != nil {
-		slog.Error("mise à jour suivant le principal", "erreur", err)
+	a.followFor, a.followAt = pv, time.Now()
+	slog.Info("le principal est sur une version plus récente, mise à jour", "locale", a.Version, "principal", pv)
+	err := a.Follow(ctx)
+	if ctx.Err() != nil {
+		return // service arrêté pendant la mise à jour : c'est elle qui le redémarre
 	}
-	return true
+	if err == nil {
+		err = errors.New("rien n'a été installé")
+	}
+	a.followErr = clipFollow("mise à jour vers " + pv + " en échec : " + err.Error())
+	slog.Error("mise à jour suivant le principal", "erreur", err)
+}
+
+// followRetry : l'attente minimale avant de retenter de suivre le principal.
+const followRetry = 15 * time.Minute
+
+// clipFollow borne la raison d'un échec envoyée au principal.
+func clipFollow(s string) string {
+	if len(s) <= 500 {
+		return s
+	}
+	return strings.ToValidUTF8(s[:500], "") + "…"
 }
 
 // noImages : premier envoi d'un tour, l'hôte et les conteneurs sans aucune image.
@@ -158,6 +188,7 @@ func (a *Agent) newTour() *tour {
 // chacun porte donc tous ceux du tour.
 func (t *tour) send(ctx context.Context, r report.Report) error {
 	r.Node, r.Version, r.IntervalS = t.a.Client.Node, t.a.Version, int64(t.a.Interval/time.Second)
+	r.InventoryVersion, r.FollowError = store.InventoryVersion, t.a.followErr
 	t.warnings = append(t.warnings, r.Warnings...)
 	r.Warnings = t.warnings
 	return t.a.Client.Send(ctx, r)
@@ -287,6 +318,9 @@ func (a *Agent) pollTask(ctx context.Context) (keep, inventoried bool) {
 	case t != nil:
 		return true, a.do(ctx, *t)
 	}
+	// Le principal vient de donner sa version : dès le démarrage (hello), et chaque minute
+	// entre deux tours, un principal mis à jour est suivi sans attendre le tour suivant.
+	a.followPrimary(ctx)
 	return true, false
 }
 
@@ -296,12 +330,13 @@ func (a *Agent) round(ctx context.Context) time.Duration {
 	if err == nil || ctx.Err() != nil {
 		return a.Interval
 	}
-	a.reportError(ctx, err)
 	// Un tour qui échoue ne doit pas enfermer la machine dans sa version : si le principal en
-	// tourne une plus récente, le correctif y est peut-être. Une seule tentative par démarrage.
-	if !a.followedOnFailure {
-		a.followedOnFailure = a.followPrimary(ctx)
+	// tourne une plus récente, le correctif y est peut-être (une tentative par intervalle).
+	a.followPrimary(ctx)
+	if a.followErr != "" {
+		err = fmt.Errorf("%w ; %s", err, a.followErr)
 	}
+	a.reportError(ctx, err)
 	return min(a.Interval, 5*time.Minute)
 }
 

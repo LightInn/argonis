@@ -113,7 +113,7 @@ func secondaryRun(ctx context.Context, cfg config.Config, secret string) error {
 	// systemd. Le pilotage n'y garde que l'analyse demandée.
 	if !cfg.Kubernetes {
 		if envEnabled("ARGONIS_FOLLOW_PRIMARY") {
-			a.Follow = startUpdate
+			a.Follow = followUpdate(filepath.Join(filepath.Dir(cfg.NodeKey), "follow-update"))
 		}
 		a.Restart, a.Update = startRestart, startUpdate
 	}

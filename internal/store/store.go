@@ -364,6 +364,10 @@ var columnMigrations = []columnMigration{
 	}},
 	// … et l'étiquette OCI de version de l'image, telle que lue.
 	addColumn("sources", "oci_version", `TEXT NOT NULL DEFAULT ''`),
+	// v0.20.1 : le format d'inventaire d'un secondaire (report.InventoryVersion) et pourquoi il
+	// n'a pas pu suivre la version du principal (report.FollowError).
+	addColumn("nodes", "inventory_v", `INTEGER NOT NULL DEFAULT 0`),
+	addColumn("nodes", "follow_error", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {
@@ -875,8 +879,15 @@ func rowSig(node string, t Target, ports, kernel, deploy string, exposed bool) s
 
 // HasSource indique si une source a déjà été inventoriée avec succès, au format actuel.
 func (s *Store) HasSource(ctx context.Context, id string) (bool, error) {
+	return s.HasSourceAt(ctx, id, InventoryVersion)
+}
+
+// HasSourceAt indique si une source a déjà été inventoriée avec succès, au format inv au moins.
+// Un secondaire plus ancien que le principal (inv plus bas) n'a pas à refaire une image déjà
+// lue : il la lirait dans son propre format, pas dans celui du principal.
+func (s *Store) HasSourceAt(ctx context.Context, id string, inv int) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE id=? AND error='' AND inv_v >= ?`, id, InventoryVersion).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE id=? AND error='' AND inv_v >= ?`, id, min(inv, InventoryVersion)).Scan(&n)
 	return n > 0, err
 }
 
@@ -906,12 +917,20 @@ const InventoryVersion = 5
 // (l'inventaire précédent est alors conservé). Un inventaire identique au précédent (celui
 // de l'hôte, refait à chaque tour) n'est pas réécrit : seule sa date l'est.
 func (s *Store) ReplacePackages(ctx context.Context, source string, pkgs []Pkg, scanErr string) error {
+	return s.ReplacePackagesAt(ctx, source, pkgs, scanErr, InventoryVersion)
+}
+
+// ReplacePackagesAt : ReplacePackages pour un inventaire lu au format inv (celui de la machine
+// qui l'a lu, report.InventoryVersion). Celui d'un secondaire plus ancien que le principal
+// garde ce format : une fois à jour, le secondaire relira l'image dans le nouveau.
+func (s *Store) ReplacePackagesAt(ctx context.Context, source string, pkgs []Pkg, scanErr string, inv int) error {
+	inv = min(inv, InventoryVersion)
 	if scanErr != "" {
 		_, err := s.exec(ctx, `INSERT INTO sources(id, scanned_at, error) VALUES (?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error=excluded.error`, source, now(), scanErr)
 		return err
 	}
-	same, err := s.samePackages(ctx, source, pkgs)
+	same, err := s.samePackages(ctx, source, pkgs, inv)
 	if err != nil {
 		return err
 	}
@@ -919,14 +938,14 @@ func (s *Store) ReplacePackages(ctx context.Context, source string, pkgs []Pkg, 
 		_, err := s.exec(ctx, `UPDATE sources SET scanned_at=? WHERE id=?`, now(), source)
 		return err
 	}
-	return s.tx(ctx, func(tx *sql.Tx) error { return writePackages(ctx, tx, source, pkgs) })
+	return s.tx(ctx, func(tx *sql.Tx) error { return writePackages(ctx, tx, source, pkgs, inv) })
 }
 
 // writePackages remplace les paquets d'une source. packages n'a pas de déclencheur de
 // data_gen (des dizaines de milliers de lignes) : le compteur avance ici, une fois. On n'arrive
 // ici que si l'inventaire a changé (ReplacePackages) ; une version mise à jour sans que le
 // nombre de paquets bouge ne laisse aucune trace dans sources.
-func writePackages(ctx context.Context, tx *sql.Tx, source string, pkgs []Pkg) error {
+func writePackages(ctx context.Context, tx *sql.Tx, source string, pkgs []Pkg, inv int) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE data_gen SET n = n + 1 WHERE id = 1`); err != nil {
 		return err
 	}
@@ -937,7 +956,7 @@ func writePackages(ctx context.Context, tx *sql.Tx, source string, pkgs []Pkg) e
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error, pkg_count, inv_v, go_devel) VALUES (?, ?, '', ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error='', pkg_count=excluded.pkg_count, inv_v=excluded.inv_v,
 		go_devel=excluded.go_devel`,
-		source, now(), len(distinct), InventoryVersion, goDevel(pkgs)); err != nil {
+		source, now(), len(distinct), inv, goDevel(pkgs)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM packages WHERE source=?`, source); err != nil {
@@ -959,9 +978,9 @@ func writePackages(ctx context.Context, tx *sql.Tx, source string, pkgs []Pkg) e
 
 // samePackages dit si la source est déjà inventoriée, sans erreur, au format actuel, avec
 // exactement ces paquets.
-func (s *Store) samePackages(ctx context.Context, source string, pkgs []Pkg) (bool, error) {
+func (s *Store) samePackages(ctx context.Context, source string, pkgs []Pkg, inv int) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE id=? AND error='' AND inv_v >= ?`, source, InventoryVersion).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE id=? AND error='' AND inv_v >= ?`, source, inv).Scan(&n)
 	if err != nil || n == 0 {
 		return false, err
 	}

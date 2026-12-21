@@ -119,6 +119,17 @@ func TestArgonisLagSecondaryFollows(t *testing.T) {
 	if s := strings.Join(argonisSteps(st, st.Lags), "\n"); !strings.Contains(s, "il ne suit pas le principal, en v0.16.0") || !strings.Contains(s, "ARGONIS_FOLLOW_PRIMARY") {
 		t.Errorf("étapes : %s", s)
 	}
+	// Sa mise à jour a échoué et il le dit : le geste le montre tout de suite, avec la raison.
+	in.self.Since = lagNow.Add(-10 * time.Minute)
+	in.nodes[2].FollowError = "mise à jour vers v0.16.0 en échec : api.github.com injoignable"
+	st = argonisLag(in, lagNow)
+	if len(st.Lags) != 1 || !st.Lags[0].NotFollowing {
+		t.Fatalf("suivi en échec : %+v", st.Lags)
+	}
+	if s := strings.Join(argonisSteps(st, st.Lags), "\n"); !strings.Contains(s, "api.github.com injoignable") || !strings.Contains(s, "sudo argonis update") {
+		t.Errorf("étapes du suivi en échec : %s", s)
+	}
+	in.nodes[2].FollowError = ""
 	in.nodes[2].LastSeen = lagNow.Add(-10 * time.Hour)
 	if st := argonisLag(in, lagNow); len(st.Lags) != 0 {
 		t.Errorf("machine muette : déjà signalée comme telle, %+v", st.Lags)

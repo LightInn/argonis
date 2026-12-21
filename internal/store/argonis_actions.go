@@ -134,6 +134,9 @@ type ArgonisLag struct {
 	// faut pour le suivre (suivi coupé, ou sa mise à jour échoue).
 	NotFollowing   bool
 	PrimaryVersion string // NotFollowing : la version du principal
+	// FollowFailed : la raison, donnée par le secondaire, pour laquelle sa dernière tentative de
+	// suivre le principal a échoué (Node.FollowError).
+	FollowFailed string
 	// UpdatedBy : principal que argonis update ne met pas à jour (voir ArgonisSelf.UpdatedBy).
 	UpdatedBy string
 	Upgrade   string // ArgonisSelf.Upgrade
@@ -243,9 +246,13 @@ func (in lagInput) secondaryLag(n Node, pv string, primaryLate, autoSoon bool, n
 		l.Follows = true
 		return l, !autoSoon
 	}
-	// Derrière son principal : il le suit après son prochain envoi réussi. Passé deux intervalles
-	// (et au moins une heure et demie), il ne le suit pas.
+	// Derrière son principal : il le suit dès qu'il le contacte. Sa tentative a échoué (il le
+	// dit), ou passé deux intervalles (et au moins une heure et demie), il ne le suit pas.
 	grace := max(2*n.Interval, time.Hour) + 30*time.Minute
+	if n.FollowError != "" {
+		l.NotFollowing, l.PrimaryVersion, l.FollowFailed = true, pv, n.FollowError
+		return l, true
+	}
 	if !in.self.Since.IsZero() && now.Sub(in.self.Since) >= grace {
 		l.NotFollowing, l.PrimaryVersion = true, pv
 		return l, true
@@ -474,8 +481,10 @@ func lagStep(l ArgonisLag, latest string) string {
 		return on + ", le principal : argonis update n'y est pas permis (ARGONIS_SELF_UPDATE=false) ; le mettre à jour par l'outil qui l'a déployé."
 	case l.Primary:
 		return on + ", le principal : sudo argonis update, ou le bouton Mettre à jour de Réglages › Version d'Argonis."
+	case l.NotFollowing && l.FollowFailed != "":
+		return on + " : il ne suit pas le principal, en " + l.PrimaryVersion + " (" + l.FollowFailed + "). Lancer sudo argonis update sur la machine, ou Mettre à jour dans Réglages › Machines."
 	case l.NotFollowing:
-		return on + " : il ne suit pas le principal, en " + l.PrimaryVersion + " (suivi coupé par ARGONIS_FOLLOW_PRIMARY=false, ou sa mise à jour échoue : journalctl -u argonis-secondary). Lancer sudo argonis update sur la machine, ou Mettre à jour dans Réglages › Machines."
+		return on + " : il ne suit pas le principal, en " + l.PrimaryVersion + " (suivi coupé par ARGONIS_FOLLOW_PRIMARY=false, ou sa mise à jour échoue : journalctl -u argonis-secondary -u argonis-update). Lancer sudo argonis update sur la machine, ou Mettre à jour dans Réglages › Machines."
 	case l.Follows:
 		return on + " : il suivra le principal une fois celui-ci à jour, ou tout de suite avec sudo argonis update sur la machine."
 	}

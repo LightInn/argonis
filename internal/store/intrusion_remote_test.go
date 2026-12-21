@@ -12,12 +12,17 @@ import (
 // Un secondaire plus ancien que le principal n'envoie pas son contrôle d'intrusion : la raison
 // le dit et donne la commande ; à version égale, on attend son premier passage.
 func TestUncontrolledReason(t *testing.T) {
-	old := uncontrolledReason("0.18.0", "0.20.0")
+	old := uncontrolledReason("0.18.0", "0.20.0", "")
 	if !strings.Contains(old, "0.18.0") || !strings.Contains(old, "plus ancien") || !strings.Contains(old, "sudo argonis update") {
 		t.Fatalf("secondaire ancien : %q", old)
 	}
+	// Sa mise à jour a échoué : la raison qu'il donne est à côté de « plus ancien ».
+	failed := uncontrolledReason("0.18.0", "0.20.0", "mise à jour vers 0.20.0 en échec : api.github.com injoignable")
+	if !strings.Contains(failed, "plus ancien") || !strings.Contains(failed, "api.github.com injoignable") || !strings.Contains(failed, "sudo argonis update") {
+		t.Fatalf("suivi en échec : %q", failed)
+	}
 	for _, v := range [][2]string{{"0.20.0", "0.20.0"}, {"", "0.20.0"}, {"0.21.0", "0.20.0"}} {
-		if r := uncontrolledReason(v[0], v[1]); strings.Contains(r, "plus ancien") || !strings.Contains(r, "premier passage") {
+		if r := uncontrolledReason(v[0], v[1], ""); strings.Contains(r, "plus ancien") || !strings.Contains(r, "premier passage") {
 			t.Fatalf("%v : %q", v, r)
 		}
 	}

@@ -276,3 +276,80 @@ func TestFollowPrimaryAfterFailedRound(t *testing.T) {
 		t.Errorf("mise à jour tentée %d fois, attendu une seule", followed)
 	}
 }
+
+// Retour d'un vrai serveur : un secondaire v0.19.0 n'avait pas suivi son principal 50 minutes
+// après la mise à jour de celui-ci. Il ne le suivait qu'à la fin d'un tour, après toutes ses
+// images (toutes à refaire quand le principal change de format), et la relève des tâches, chaque
+// minute, ne le déclenchait pas. Il le suit maintenant dès qu'il lit la version du principal :
+// au premier envoi d'un tour, avant les images, et à la relève des tâches.
+func TestFollowPrimaryAtFirstExchange(t *testing.T) {
+	ctx := context.Background()
+	p := startPrimary(t) // principal en v0.0.1
+	var hostScans, scanned atomic.Int32
+	a := newAgent(t, p, 12, &hostScans, func(ctx context.Context, tar string) ([]inventory.Package, error) {
+		scanned.Add(1)
+		return npm(ctx, tar)
+	})
+	a.Version = "v0.0.0"
+	var followed []int32 // images déjà analysées à chaque tentative
+	a.Follow = func(context.Context) error {
+		followed = append(followed, scanned.Load())
+		return errors.New("api.github.com injoignable")
+	}
+	if err := a.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(followed) != 1 || followed[0] != 0 {
+		t.Fatalf("suivi tenté %d fois, après %v images : attendu une fois, avant toute image", len(followed), followed)
+	}
+	// L'échec part au principal avec les envois suivants : il l'affiche à côté de la version.
+	nodes, err := p.st.Nodes(ctx, store.WholeFleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 1 || !strings.Contains(nodes[0].FollowError, "v0.0.1") || !strings.Contains(nodes[0].FollowError, "api.github.com injoignable") {
+		t.Fatalf("échec du suivi non reçu par le principal : %+v", nodes)
+	}
+	// Une tentative par intervalle : ni le tour suivant ni la relève des tâches ne la refont.
+	if err := a.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a.pollTask(ctx)
+	if len(followed) != 1 {
+		t.Fatalf("suivi retenté %d fois dans l'intervalle", len(followed))
+	}
+	// Passé l'intervalle, la relève des tâches suffit à la retenter, sans attendre un tour.
+	a.followAt = a.followAt.Add(-2 * time.Hour)
+	a.Follow = func(context.Context) error { followed = append(followed, scanned.Load()); return nil }
+	a.pollTask(ctx)
+	if len(followed) != 2 {
+		t.Fatalf("relève des tâches : suivi tenté %d fois, 2 attendues", len(followed))
+	}
+	// Une mise à jour qui rend la main sans avoir rien installé reste un échec, dit comme tel.
+	if !strings.Contains(a.followErr, "rien n'a été installé") {
+		t.Errorf("raison : %q", a.followErr)
+	}
+}
+
+// Dès le démarrage, avant le premier inventaire : le premier échange avec le principal suffit.
+func TestFollowPrimaryAtHello(t *testing.T) {
+	ctx := context.Background()
+	p := startPrimary(t)
+	var hostScans atomic.Int32
+	a := newAgent(t, p, 0, &hostScans, npm)
+	a.Version = "v0.0.0"
+	followed := 0
+	a.Follow = func(context.Context) error { followed++; return nil }
+	a.hello(ctx)
+	if followed != 1 || hostScans.Load() != 0 {
+		t.Fatalf("suivi tenté %d fois au démarrage (hôte lu %d fois) : attendu une fois, avant l'inventaire", followed, hostScans.Load())
+	}
+	// À la version du principal : rien.
+	b := newAgent(t, p, 0, &hostScans, npm)
+	b.Version = "v0.0.1"
+	b.Follow = func(context.Context) error { followed++; return nil }
+	b.hello(ctx)
+	if followed != 1 {
+		t.Fatal("secondaire à jour : suivi tenté")
+	}
+}

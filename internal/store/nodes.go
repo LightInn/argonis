@@ -37,6 +37,9 @@ type Node struct {
 	LastPoll time.Time
 	// Task : la dernière tâche demandée à cette machine (nil : aucune).
 	Task *NodeTask
+	// FollowError : pourquoi le secondaire n'a pas pu suivre la version du principal, d'après
+	// son dernier envoi ("" : pas d'échec, ou version qui ne le dit pas, avant v0.20.1).
+	FollowError string
 }
 
 // Controllable dit si le secondaire se laisse piloter : il est venu chercher ses tâches
@@ -167,11 +170,18 @@ func (s *Store) NodeKey(ctx context.Context, name string) (string, bool, error) 
 
 // TouchNode note un envoi (réussi si errMsg est vide) et crée au besoin la ligne du principal.
 func (s *Store) TouchNode(ctx context.Context, name, role, version string, interval time.Duration, errMsg string) error {
+	return s.TouchNodeAt(ctx, name, role, version, interval, errMsg, InventoryVersion, "")
+}
+
+// TouchNodeAt : TouchNode, avec le format d'inventaire de la machine (report.InventoryVersion)
+// et pourquoi elle n'a pas pu suivre la version du principal ("" : pas d'échec). Une seule
+// écriture : un envoi où rien n'a changé n'en fait pas une de plus.
+func (s *Store) TouchNodeAt(ctx context.Context, name, role, version string, interval time.Duration, errMsg string, inventory int, followErr string) error {
 	if role == RoleSecondary {
 		// Un secondaire n'existe que par son enregistrement (JoinNode) : un envoi encore en
 		// cours pendant sa suppression ou sa révocation ne doit pas le faire revenir.
-		res, err := s.exec(ctx, `UPDATE nodes SET last_seen=?, last_error=?, version=?, interval_s=?
-			WHERE name=? AND role=? AND revoked=0`, now(), errMsg, version, int64(interval/time.Second), name, RoleSecondary)
+		res, err := s.exec(ctx, `UPDATE nodes SET last_seen=?, last_error=?, version=?, interval_s=?, inventory_v=?, follow_error=?
+			WHERE name=? AND role=? AND revoked=0`, now(), errMsg, version, int64(interval/time.Second), inventory, followErr, name, RoleSecondary)
 		if err != nil {
 			return err
 		}
@@ -181,12 +191,23 @@ func (s *Store) TouchNode(ctx context.Context, name, role, version string, inter
 		}
 		return err
 	}
-	_, err := s.exec(ctx, `INSERT INTO nodes(name, role, registered_at, last_seen, last_error, version, interval_s)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+	_, err := s.exec(ctx, `INSERT INTO nodes(name, role, registered_at, last_seen, last_error, version, interval_s, inventory_v, follow_error)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET last_seen=excluded.last_seen, last_error=excluded.last_error,
-			version=excluded.version, interval_s=excluded.interval_s`,
-		name, role, now(), now(), errMsg, version, int64(interval/time.Second))
+			version=excluded.version, interval_s=excluded.interval_s, inventory_v=excluded.inventory_v, follow_error=excluded.follow_error`,
+		name, role, now(), now(), errMsg, version, int64(interval/time.Second), inventory, followErr)
 	return err
+}
+
+// NodeInventory : le format d'inventaire de la machine, d'après son dernier envoi (0 : inconnu,
+// secondaire plus ancien que ce champ ou pas encore reçu).
+func (s *Store) NodeInventory(ctx context.Context, name string) (int, error) {
+	var inv int
+	err := s.db.QueryRowContext(ctx, `SELECT inventory_v FROM nodes WHERE name=?`, name).Scan(&inv)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return inv, err
 }
 
 // NoteNodeError note la raison pour laquelle un secondaire n'a pas pu envoyer son
@@ -246,7 +267,7 @@ func (s *Store) Nodes(ctx context.Context, sc Scope) ([]Node, error) {
 	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT n.name, n.role, n.public_key, n.registered_at, n.last_seen, n.last_error, n.version, n.interval_s, n.revoked,
-	(SELECT COUNT(*) FROM targets t WHERE t.node = n.name AND t.present = 1), n.last_poll
+	(SELECT COUNT(*) FROM targets t WHERE t.node = n.name AND t.present = 1), n.last_poll, n.follow_error
 FROM nodes n ORDER BY n.role = 'secondary', n.revoked, n.name`)
 	if err != nil {
 		return nil, err
@@ -257,7 +278,7 @@ FROM nodes n ORDER BY n.role = 'secondary', n.revoked, n.name`)
 		var n Node
 		var reg, seen, poll string
 		var interval int64
-		if err := rows.Scan(&n.Name, &n.Role, &n.PublicKey, &reg, &seen, &n.LastError, &n.Version, &interval, &n.Revoked, &n.Targets, &poll); err != nil {
+		if err := rows.Scan(&n.Name, &n.Role, &n.PublicKey, &reg, &seen, &n.LastError, &n.Version, &interval, &n.Revoked, &n.Targets, &poll, &n.FollowError); err != nil {
 			return nil, err
 		}
 		n.RegisteredAt, n.LastSeen, n.LastPoll = ParseTime(reg), ParseTime(seen), ParseTime(poll)

@@ -168,24 +168,28 @@ func (s *Store) uncontrolled(ctx context.Context, have map[string]bool) ([]Intru
 	}
 	var out []IntrusionNode
 	err := eachRow(ctx, s.db, func(rs *sql.Rows) error {
-		var name, version string
-		if err := rs.Scan(&name, &version); err != nil {
+		var name, version, followErr string
+		if err := rs.Scan(&name, &version, &followErr); err != nil {
 			return err
 		}
 		if !have[name] {
-			out = append(out, IntrusionNode{Node: name, Uncontrolled: uncontrolledReason(version, primary)})
+			out = append(out, IntrusionNode{Node: name, Uncontrolled: uncontrolledReason(version, primary, followErr)})
 		}
 		return nil
-	}, `SELECT name, version FROM nodes WHERE role=? AND revoked=0
+	}, `SELECT name, version, follow_error FROM nodes WHERE role=? AND revoked=0
 	AND name NOT IN (SELECT reporter FROM kube_coverage WHERE node = '') ORDER BY name`, RoleSecondary)
 	return out, err
 }
 
-// uncontrolledReason dit pourquoi un secondaire n'a envoyé aucun contrôle d'intrusion.
-func uncontrolledReason(version, primary string) string {
+// uncontrolledReason dit pourquoi un secondaire n'a envoyé aucun contrôle d'intrusion. followErr :
+// pourquoi il n'a pas pu suivre la version du principal (Node.FollowError).
+func uncontrolledReason(version, primary, followErr string) string {
 	if version != "" && primary != "" && update.Newer(version, primary) {
-		return "secondaire en " + version + ", plus ancien que le principal (" + primary +
-			") : il n'envoie pas son contrôle d'intrusion ; mettez-le à jour (sudo argonis update sur la machine)"
+		old := "secondaire en " + version + ", plus ancien que le principal (" + primary + ") : il n'envoie pas son contrôle d'intrusion"
+		if followErr != "" {
+			return old + " ; il n'a pas pu suivre le principal (" + followErr + ") : sudo argonis update sur la machine"
+		}
+		return old + " ; il suit seul le principal à son prochain échange avec lui, ou tout de suite : sudo argonis update sur la machine"
 	}
 	return "aucun contrôle d'intrusion reçu de ce secondaire : son premier passage n'est pas encore arrivé, " +
 		"ou il est coupé sur la machine (ARGONIS_INTRUSION_INTERVAL=0)"

@@ -19,6 +19,7 @@ import (
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/update"
 )
 
 // HostSource nomme la source des paquets de l'hôte. Les sources sont propres à chaque
@@ -55,12 +56,19 @@ func MissingImages(ctx context.Context, st *store.Store, node string, ids []stri
 	if err != nil {
 		return nil, err
 	}
+	// Un secondaire plus ancien que le principal lit les images dans son propre format : lui
+	// faire refaire celles qu'il a déjà envoyées ne leur apporterait rien, et retarderait de
+	// toute une analyse le moment où il suit la version du principal.
+	inv, err := st.NodeInventory(ctx, node)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, id := range ids {
 		if yielding && !used[ImageSource(node, clip(id))] {
 			continue
 		}
-		ok, err := st.HasSource(ctx, ImageSource(node, clip(id)))
+		ok, err := st.HasSourceAt(ctx, ImageSource(node, clip(id)), inv)
 		if err != nil {
 			return nil, err
 		}
@@ -88,6 +96,7 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	if err := validate(&r); err != nil {
 		return err
 	}
+	r.InventoryVersion = inventoryOf(role, &r)
 	if err := yieldPods(ctx, st, node, &r); err != nil {
 		return err
 	}
@@ -113,7 +122,23 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	if err := st.ReplaceScanSources(ctx, node, report.RuntimeSourceKinds, sourcesOf(&r), true); err != nil {
 		return err
 	}
-	return st.TouchNode(ctx, node, role, r.Version, time.Duration(r.IntervalS)*time.Second, strings.Join(r.Warnings, " ; "))
+	return st.TouchNodeAt(ctx, node, role, r.Version, time.Duration(r.IntervalS)*time.Second, strings.Join(r.Warnings, " ; "),
+		r.InventoryVersion, clipText(r.FollowError, 500))
+}
+
+// inventoryOf : le format d'inventaire d'un envoi. Le principal lit au sien ; un secondaire dit
+// le sien (report.InventoryVersion), sauf avant v0.20.1 : la v0.20.0 était au format 5, une
+// version plus ancienne à un format plus ancien (0 : inconnu, relu une fois la machine à jour).
+func inventoryOf(role string, r *report.Report) int {
+	switch {
+	case role != store.RoleSecondary:
+		return store.InventoryVersion
+	case r.InventoryVersion > 0:
+		return min(r.InventoryVersion, store.InventoryVersion)
+	case update.Official(r.Version) && !update.Newer(r.Version, "v0.20.0"):
+		return 5
+	}
+	return 0
 }
 
 // Receive enregistre l'inventaire complet d'un secondaire (Apply), puis demande au collecteur
@@ -142,6 +167,7 @@ func ApplyTargets(ctx context.Context, st *store.Store, node string, r report.Re
 	if err := validate(&r); err != nil {
 		return err
 	}
+	r.InventoryVersion = store.InventoryVersion // le principal lui-même (collector.Inventorier.BuildOnly)
 	targets, err := targetsOf(ctx, st, node, &r)
 	if err != nil {
 		return err
@@ -198,16 +224,16 @@ func storePackages(ctx context.Context, st *store.Store, node string, r *report.
 	switch {
 	case r.NoHost:
 	case r.Host.Error != "":
-		if err := st.ReplacePackages(ctx, HostSource(node), nil, r.Host.Error); err != nil {
+		if err := st.ReplacePackagesAt(ctx, HostSource(node), nil, r.Host.Error, r.InventoryVersion); err != nil {
 			return err
 		}
 	default:
-		if err := st.ReplacePackages(ctx, HostSource(node), toStore(r.Host.Packages), ""); err != nil {
+		if err := st.ReplacePackagesAt(ctx, HostSource(node), toStore(r.Host.Packages), "", r.InventoryVersion); err != nil {
 			return err
 		}
 	}
 	for id, inv := range r.Images {
-		if err := storeImage(ctx, st, ImageSource(node, id), &inv); err != nil {
+		if err := storeImage(ctx, st, ImageSource(node, id), &inv, r.InventoryVersion); err != nil {
 			return err
 		}
 	}
@@ -215,8 +241,8 @@ func storePackages(ctx context.Context, st *store.Store, node string, r *report.
 }
 
 // storeImage enregistre l'inventaire d'une image et, s'il a réussi, son origine et sa commande.
-func storeImage(ctx context.Context, st *store.Store, source string, inv *report.Inventory) error {
-	if err := st.ReplacePackages(ctx, source, toStore(inv.Packages), inv.Error); err != nil {
+func storeImage(ctx context.Context, st *store.Store, source string, inv *report.Inventory, format int) error {
+	if err := st.ReplacePackagesAt(ctx, source, toStore(inv.Packages), inv.Error, format); err != nil {
 		return err
 	}
 	if inv.Error != "" {

@@ -75,15 +75,21 @@ func updateOutcome(newer, force bool, explicitTag string, euid int, current stri
 		return false, "ok", "Argonis " + current + " est déjà à jour."
 	}
 	if euid != 0 {
-		return false, "error", "à lancer en root : sudo argonis update"
+		return false, updateFailed, "à lancer en root : sudo argonis update"
 	}
 	return true, "", ""
 }
+
+// updateFailed : l'état d'une mise à jour en échec (dashboard, fichier --result).
+const updateFailed = "error"
 
 // updateOpts : les options de argonis update.
 type updateOpts struct {
 	check, force bool
 	tag          string
+	// result : fichier où écrire l'issue (followUpdate, le secondaire qui suit son principal),
+	// absent de l'aide : ce n'est pas une option à taper.
+	result string
 }
 
 func parseUpdateArgs(args []string) (updateOpts, error) {
@@ -92,8 +98,9 @@ func parseUpdateArgs(args []string) (updateOpts, error) {
 	check := fs.Bool("check", false, "vérifier seulement")
 	tag := fs.String("version", "", "version précise")
 	force := fs.Bool("force", false, "réinstaller même si à jour")
+	result := fs.String("result", "", "fichier où écrire l'issue")
 	err := fs.Parse(args)
-	return updateOpts{check: *check, force: *force, tag: *tag}, err
+	return updateOpts{check: *check, force: *force, tag: *tag, result: *result}, err
 }
 
 // updateReport écrit l'état de la mise à jour dans la base, que le dashboard affiche ;
@@ -115,7 +122,7 @@ func (r updateReport) set(ctx context.Context, state, msg string) {
 
 // fail écrit l'échec et le renvoie.
 func (r updateReport) fail(ctx context.Context, err error) error {
-	r.set(ctx, "error", err.Error())
+	r.set(ctx, updateFailed, err.Error())
 	return err
 }
 
@@ -144,6 +151,10 @@ func runUpdate(ctx context.Context, args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	var note string // ce qui a été fait, quand rien n'a échoué
+	if o.result != "" {
+		defer func() { writeUpdateResult(o.result, err, note) }()
+	}
 	loadEnvFile(envMain)
 	loadEnvFile(envCollector)
 	loadEnvFile(envSecondary)
@@ -167,8 +178,9 @@ func runUpdate(ctx context.Context, args []string) (err error) {
 	}
 	proceed, outState, outMsg := updateOutcome(newer, o.force, o.tag, os.Geteuid(), version)
 	if !proceed {
+		note = outMsg
 		rep.set(ctx, outState, outMsg)
-		if outState == "error" {
+		if outState == updateFailed {
 			return errors.New(outMsg)
 		}
 		fmt.Println(outMsg)
@@ -253,6 +265,58 @@ func downloadChecked(ctx context.Context, c *update.Client, rel update.Release, 
 		return "", fmt.Errorf("le binaire téléchargé ne répond pas comme attendu (version %q)", strings.TrimSpace(string(out)))
 	}
 	return bin, nil
+}
+
+// writeUpdateResult écrit l'issue de la mise à jour pour followUpdate : « error » ou « ok » sur
+// la première ligne, puis le message.
+func writeUpdateResult(path string, err error, note string) {
+	state, msg := "ok", note
+	if err != nil {
+		state, msg = updateFailed, err.Error()
+	}
+	if werr := os.WriteFile(path, []byte(state+"\n"+msg+"\n"), 0o600); werr != nil {
+		fmt.Fprintln(os.Stderr, "attention : issue de la mise à jour non écrite :", werr)
+	}
+}
+
+// followUpdate : la mise à jour d'un secondaire qui suit son principal (secondary.Agent.Follow).
+// Comme startUpdate, elle tourne dans une unité systemd temporaire, mais il en attend l'issue :
+// réussie, elle redémarre ce service et ce processus s'arrête avec ; sinon, l'erreur dit
+// pourquoi (lue dans result, que la commande écrit), et le principal l'affichera.
+func followUpdate(result string) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if exe, err = filepath.EvalSymlinks(exe); err != nil {
+			return err
+		}
+		// Issue d'une tentative précédente : effacée, pour ne pas la relire.
+		_ = os.Remove(result)
+		out, err := exec.CommandContext(ctx, "systemd-run", "--wait", "--collect", "--quiet", "--unit=argonis-update", //nolint:gosec // G204 : systemd-run en dur, exe est ce binaire-ci
+			"--description=Mise à jour d'Argonis", exe, "update", "--result", result).CombinedOutput()
+		state, msg := readUpdateResult(result)
+		switch {
+		case state == updateFailed && msg != "":
+			return errors.New(msg)
+		case err != nil:
+			return fmt.Errorf("systemd-run: %w: %s", err, strings.TrimSpace(string(out)))
+		case msg != "":
+			return errors.New("rien n'a été installé : " + msg)
+		}
+		return nil
+	}
+}
+
+// readUpdateResult lit le fichier écrit par writeUpdateResult ("" : absent).
+func readUpdateResult(path string) (state, msg string) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", ""
+	}
+	state, msg, _ = strings.Cut(strings.TrimSpace(string(b)), "\n")
+	return state, strings.TrimSpace(msg)
 }
 
 // startUpdate lance `argonis update` dans une unité systemd temporaire : le service du

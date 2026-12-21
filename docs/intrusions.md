@@ -22,6 +22,22 @@ Le journal de systemd d'une VM Incus (un nœud k3s, souvent) est lu par l'API de
 
 **Le premier passage dresse l'état de la machine**, il ne juge pas. Ce qu'il a trouvé s'affiche comme *référence à valider* : relisez-le, puis validez. La validation ne vaut que pour la liste que vous avez vue : un élément arrivé entre-temps la refuse (409) et se relit.
 
+**Sur un serveur déjà rempli, la référence se valide par lots**, par exemple : « 191 éléments en 9 lots, à valider d'un clic ; 11 à regarder un par un ».
+
+Un lot réunit une famille, même si ses éléments ne se suivent pas dans la liste :
+- les ports publiés par Docker ;
+- les connexions SSH d'un même compte ;
+- les fichiers de paquets modifiés depuis leur installation (`dpkg --verify` les montre) ;
+- les fichiers écrits sur place, dossier par dossier ;
+- les groupes sans membre ni droit ;
+- ce qui est démontrablement d'origine.
+
+Les lots sont cochés d'avance. Ce qui donne un accès sans être d'origine reste à regarder un par un : clé SSH, sudoers, compte, groupe qui a des membres, PAM, sshd. Un port ouvert à tout le réseau qu'aucun conteneur ne publie aussi.
+
+Ce que vous ne cochez pas attend, sans empêcher la surveillance : il garde comme référence provisoire l'état vu au dernier passage, et signale s'il change ou disparaît. Ce qui apparaît ensuite est un ajout ordinaire. Un lot se valide tel que vous l'avez vu : si un élément y est apparu entre-temps, le lot est refusé et la page se relit.
+
+« D'origine » ne s'obtient que sur preuve, jamais par ressemblance. Prenons un fichier de configuration géré par ucf (`sshd_config`) qu'une mise à jour en `--force-confold` a gardé à la version précédente, sans le modifier. Si sa somme figure dans les tables précédentes d'ucf (`/var/lib/ucf/hashfile.0` à `.7`), il passe « version précédente livrée par le paquet ». Le cache d'ucf ne prouve rien de plus : il garde la nouvelle version, pas l'ancienne.
+
 Après, tout écart (nouveau compte, nouvelle clé, nouveau port, fichier modifié, élément disparu) devient un signal. Vous le classez *en cours*, *risque accepté* (il entre alors dans la référence) ou *faux positif*. Après une mise à jour d'Argonis qui fait suivre un nouveau genre d'élément, ses lignes sont à relire et restent surveillées jusqu'à la validation : un changement avant la validation est un écart ordinaire. Une ligne qui disparaît avant la validation sort de la liste à relire, mais son signal « Disparu » reste ouvert jusqu'à ce que vous le régliez. **Tant que la référence n'est pas validée, seules les règles absolues alertent** : un implant déjà présent le premier jour ne passe donc pas inaperçu.
 
 Les alertes ont le format `ARGONIS [!] #INTRUSION - machine`, puis le changement le plus grave, combien d'autres et quoi faire si ce n'est pas vous (« Pas vous : retirez sa ligne de /root/.ssh/authorized_keys »). Le seuil se règle (`intrusion.alert_min`, `ARGONIS_INTRUSION_ALERT_MIN` : `critique`, `haute` par défaut, `moyenne`).

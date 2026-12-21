@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -414,6 +415,13 @@ var CoolifyKey = PubKey(42, "coolify")
 // CoolifyHost : Ubuntu 24.04, Docker, Coolify (installé en root par son script), et une base
 // PostgreSQL déployée par Coolify avec son port publié.
 func CoolifyHost() *Machine {
+	b, ports := coolify()
+	b.listen(ports...)
+	return b.machine()
+}
+
+// coolify : Ubuntu 24.04, Docker et Coolify, et ses ports en écoute.
+func coolify() (*builder, []sock) {
 	b := ubuntu()
 	b.unit("docker-ce", "docker.service", unitDocker)
 	b.conffile("docker-ce", "/etc/default/docker")
@@ -433,7 +441,79 @@ func CoolifyHost() *Machine {
 		ports = append(ports, sock{tcp4, any4, p}, sock{tcp6, any6, p})
 	}
 	ports = append(ports, sock{udp4, any4, 443}, sock{udp6, any6, 443})
+	return b, ports
+}
+
+// Filled : les serveurs déjà remplis, en service depuis longtemps.
+func Filled() []Profile {
+	return []Profile{{"rempli", "Serveur Coolify en service depuis deux ans (dix applications, retouches à la main)", FilledServer}}
+}
+
+// filledApps : les applications du serveur rempli, leur image et le port qu'elles publient.
+var filledApps = []struct {
+	name, image string
+	port        int
+}{
+	{"blog-k2j4", "ghost:5-alpine", 2368},
+	{"boutique-p8x1", "node:22-alpine", 3000},
+	{"api-m3n7", "ghcr.io/acme/api:2.4", 8081},
+	{"grafana-r5t2", "grafana/grafana:11.3", 3001},
+	{"uptime-q9w4", "louislam/uptime-kuma:1", 3002},
+	{"n8n-h6j8", "n8nio/n8n:1.70", 5678},
+	{"minio-z1x3", "minio/minio:latest", 9000},
+	{"plausible-c4v6", "ghcr.io/plausible/community-edition:v2", 8001},
+	{"umami-b7n9", "ghcr.io/umami-software/umami:postgresql-latest", 3003},
+	{"mattermost-l2k5", "mattermost/mattermost-team-edition:10", 8065},
+}
+
+// FilledAddresses : les adresses d'où andy s'est connecté.
+var FilledAddresses = []string{"203.0.113.10", "203.0.113.24", "198.51.100.7", "198.51.100.61", "192.0.2.33", "192.0.2.200"}
+
+// DeployKey : la clé de déploiement posée à la main sur root.
+var DeployKey = PubKey(23, "deploy@ci")
+
+// sshdPrevious : sshd_config tel que la version précédente d'openssh-server le livrait.
+const sshdPrevious = "Include /etc/ssh/sshd_config.d/*.conf\nChallengeResponseAuthentication no\nUsePAM yes\nX11Forwarding yes\nPrintMotd no\nAcceptEnv LANG LC_*\nSubsystem\tsftp\t/usr/lib/openssh/sftp-server\n"
+
+// FilledServer : un serveur Coolify en service depuis deux ans. Dix applications publient leurs
+// ports ; andy, l'administrateur, s'y connecte depuis six adresses et a les droits de sudo et de
+// Docker ; trois fichiers de paquets ont été retouchés (crontab, logrotate, complétion de bash) ;
+// des tâches et des unités de sauvegarde ont été écrites sur place, des groupes laissés par des
+// applications ; une clé de déploiement est sur root et un sudoers posé à la main. sshd_config est
+// resté à la version précédente de son paquet (mise à jour en --force-confold) : ucf l'a noté.
+func FilledServer() *Machine {
+	b, ports := coolify()
+	for i, a := range filledApps {
+		b.container(fmt.Sprintf("c%02d", i), a.name, a.image, map[string]string{strconv.Itoa(a.port) + "/tcp": strconv.Itoa(a.port)})
+		ports = append(ports, sock{tcp4, any4, a.port}, sock{tcp6, any6, a.port})
+	}
 	b.listen(ports...)
+	// Retouches à la main de fichiers livrés par un paquet.
+	b.files["/etc/crontab"] += "30 4 * * * root /usr/local/bin/purge-logs\n"
+	b.files["/etc/cron.daily/logrotate"] += "# rotation forcée le dimanche\n"
+	b.files["/etc/profile.d/bash_completion.sh"] += "# complétion de kubectl\n"
+	// sshd_config : la mise à jour a gardé l'ancienne version, intacte (historique d'ucf).
+	b.files["/etc/ssh/sshd_config"] = sshdPrevious
+	b.files["/var/lib/ucf/hashfile.2"] = md5hex(sshdPrevious) + "  /etc/ssh/sshd_config\n"
+	// Écrits sur place : sauvegardes, renouvellement de certificats, supervision.
+	b.files["/etc/cron.d/sauvegarde-bases"] = "15 3 * * * root /usr/local/bin/sauvegarde-bases >/var/log/sauvegarde.log 2>&1\n"
+	b.files["/etc/cron.d/certbot"] = "0 */12 * * * root certbot -q renew\n"
+	b.files["/var/spool/cron/crontabs/andy"] = "0 6 * * 1 /home/andy/bin/rapport\n"
+	b.files["/etc/systemd/system/sauvegarde.service"] = "[Service]\nType=oneshot\nExecStart=/usr/local/bin/sauvegarde-bases\n"
+	b.files["/etc/systemd/system/sauvegarde.timer"] = "[Timer]\nOnCalendar=daily\n[Install]\nWantedBy=timers.target\n"
+	b.files["/etc/systemd/system/node-exporter.service"] = "[Service]\nExecStart=/usr/local/bin/node_exporter\n[Install]\nWantedBy=multi-user.target\n"
+	// andy : administrateur, sudo et Docker ; groupes laissés par des applications.
+	b.files["/etc/passwd"] += "andy:x:1001:1001:Andy,,,:/home/andy:/bin/bash\n"
+	b.files["/etc/shadow"] += "andy:$y$j9T$demo$hash:20000:0:99999:7:::\n"
+	b.files["/etc/group"] = strings.Replace(b.files["/etc/group"], "\nsudo:x:27:ubuntu", "\nsudo:x:27:ubuntu,andy", 1)
+	b.files["/etc/group"] = strings.Replace(b.files["/etc/group"], "docker:x:988:", "docker:x:988:andy", 1)
+	b.files["/etc/group"] += "andy:x:1001:\ndeploy:x:1002:\nbackup-ops:x:1003:\nmonitoring:x:1004:\n"
+	b.files["/home/andy/.ssh/authorized_keys"] = AdminKey + "\n"
+	b.files["/etc/sudoers.d/andy"] = "andy ALL=(ALL) NOPASSWD: ALL\n"
+	b.files["/root/.ssh/authorized_keys"] += DeployKey + "\n"
+	for _, ip := range FilledAddresses {
+		b.journal = append(b.journal, "Accepted publickey for andy from "+ip+" port 51022 ssh2: ED25519 "+KeyFingerprint(AdminKey))
+	}
 	return b.machine()
 }
 

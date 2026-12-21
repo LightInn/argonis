@@ -142,7 +142,7 @@ func publishedBy(ctx context.Context, e *Env, obs []Observation) {
 		if !ok || o.Expected {
 			continue
 		}
-		by := "publié par Docker pour le conteneur " + c.name + " (" + c.image + ")"
+		by := reasonDocker + c.name + " (" + c.image + ")"
 		if k, ok := coolifyContainers[c.name]; ok && strings.HasPrefix(c.image, k[0]) {
 			obs[i].Expected, obs[i].Reason = true, by+", "+k[1]
 			continue

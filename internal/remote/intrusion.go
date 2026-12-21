@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,10 +33,13 @@ type IntrusionNode struct {
 	// État pour le résumé du parc, le premier qui s'applique : watch (signaux ouverts ou en
 	// cours), unverified (jamais contrôlée, passage raté, incomplet, impossible ou plus vieux
 	// que 36 h), pending (référence à valider), healthy. Jamais healthy sans contrôle complet.
-	State      string            `json:"state"`
-	LastRun    *IntrusionRun     `json:"last_run,omitempty"`
-	Baseline   bool              `json:"baseline"`             // une référence existe
-	Validated  bool              `json:"validated"`            // elle est validée en entier
+	State     string        `json:"state"`
+	LastRun   *IntrusionRun `json:"last_run,omitempty"`
+	Baseline  bool          `json:"baseline"`  // une référence existe
+	Validated bool          `json:"validated"` // elle est validée en entier
+	// Monitored (ajouté) : la machine est surveillée (validée au moins en partie) ; ce qui
+	// attend encore (pending) signale s'il change.
+	Monitored  bool              `json:"monitored"`
 	Pending    int               `json:"pending"`              // éléments en attente de validation
 	Unreadable map[string]string `json:"unreadable,omitempty"` // contrôles impossibles et leur motif
 	// Contrôles indisponibles sur cette machine (rien à lire : pas de journal d'authentification
@@ -49,6 +53,9 @@ type IntrusionNode struct {
 	PendingReview  int              `json:"pending_review"`           // éléments en attente qui méritent un regard
 	// Éléments en attente démontrablement d'origine (paquet non modifié, compte système…).
 	PendingExpected int `json:"pending_expected"`
+	// PendingLots (ajouté) : la même liste rangée en lots, chacun validé d'un coup (keys et
+	// digest) : les familles d'abord, puis ce qui se relit seul (single).
+	PendingLots []IntrusionLot `json:"pending_lots,omitempty"`
 
 	pending []store.BaselineEntry // pour les éléments partagés du parc
 }
@@ -66,6 +73,22 @@ type IntrusionEntry struct {
 	// IfNotMine : pour un élément à regarder, que faire s'il n'est pas de l'utilisateur, en une
 	// phrase avec sa commande.
 	IfNotMine string `json:"if_not_mine,omitempty"`
+	Lot       string `json:"lot,omitempty"` // le lot de l'élément (pending_lots), ajouté
+}
+
+// IntrusionLot : des éléments en attente qui se valident ensemble. Une famille (ports publiés
+// par Docker, connexions SSH d'un compte, fichiers écrits sur place dans un dossier, groupes
+// sans membre ni droit, éléments d'origine…), ou, single vrai, ce qui donne un accès et se
+// relit seul (clé, sudoers, compte, PAM, sshd, port ouvert qu'aucun conteneur ne publie).
+type IntrusionLot struct {
+	ID       string   `json:"id"`
+	Title    string   `json:"title"`
+	Contains string   `json:"contains,omitempty"` // ce qu'il contient ; seul, pourquoi le regarder
+	Command  string   `json:"command,omitempty"`  // la commande qui le montre sur la machine
+	Single   bool     `json:"single"`
+	Count    int      `json:"count"`
+	Keys     []string `json:"keys"`
+	Digest   string   `json:"digest"` // à renvoyer avec keys à la validation
 }
 
 // IntrusionSignal : change vaut rule, added, modified ou removed ; status open, in_progress,
@@ -131,7 +154,7 @@ type IntrusionShared struct {
 // intrusionNode décrit une machine : son dernier passage et, tant que sa référence n'est
 // pas validée, ce qu'elle contient.
 func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, active int) (IntrusionNode, error) {
-	o := IntrusionNode{Node: n.Node, Baseline: n.Baseline, Validated: n.Validated, Pending: n.Pending}
+	o := IntrusionNode{Node: n.Node, Baseline: n.Baseline, Validated: n.Validated, Monitored: n.Monitored, Pending: n.Pending}
 	o.State = n.State(active, time.Now())
 	if r := n.LastRun; r != nil {
 		o.LastRun = &IntrusionRun{
@@ -148,9 +171,19 @@ func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, 
 		return o, err
 	}
 	o.pending = pend
+	lotOf := map[string]string{}
+	for _, l := range store.PendingLots(pend) {
+		o.PendingLots = append(o.PendingLots, IntrusionLot{
+			ID: l.ID, Title: l.Title, Contains: l.Contains, Command: l.Command, Single: l.Single,
+			Count: len(l.Entries), Keys: l.Keys(), Digest: l.Digest,
+		})
+		for _, e := range l.Entries {
+			lotOf[e.Check+"\x00"+e.Key] = l.ID
+		}
+	}
 	review, expected := store.SplitPending(pend)
 	for _, e := range append(review, expected...) {
-		ent := IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path, Expected: e.Expected, Reason: e.Reason}
+		ent := IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path, Expected: e.Expected, Reason: e.Reason, Lot: lotOf[e.Check+"\x00"+e.Key]}
 		if !e.Expected {
 			ent.IfNotMine = intrusion.IfNotMine(e.Check, e.Key, e.Path)
 		}
@@ -254,13 +287,16 @@ func (s *Server) intrusion(ctx context.Context, w http.ResponseWriter, r *http.R
 type IntrusionValidateRequest struct {
 	Node   string                  `json:"node,omitempty"`
 	Digest string                  `json:"digest,omitempty"` // pending_digest de la liste que l'utilisateur a relue
+	Keys   []string                `json:"keys,omitempty"`   // ajouté : un lot (pending_lots), digest étant alors le sien
 	Nodes  []IntrusionValidateNode `json:"nodes,omitempty"`
 }
 
-// IntrusionValidateNode : une machine et le pending_digest de sa liste relue.
+// IntrusionValidateNode : une machine et le pending_digest de sa liste relue ; avec keys
+// (ajouté), un lot entier de pending_lots et son digest. Une machine peut venir une fois par lot.
 type IntrusionValidateNode struct {
-	Node   string `json:"node"`
-	Digest string `json:"digest"`
+	Node   string   `json:"node"`
+	Digest string   `json:"digest"`
+	Keys   []string `json:"keys,omitempty"`
 }
 
 func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
@@ -269,7 +305,7 @@ func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r
 		return
 	}
 	if req.Node != "" || req.Digest != "" {
-		req.Nodes = append(req.Nodes, IntrusionValidateNode{req.Node, req.Digest})
+		req.Nodes = append(req.Nodes, IntrusionValidateNode{req.Node, req.Digest, req.Keys})
 	}
 	pairs, msg := validatePairs(req.Nodes)
 	if msg != "" {
@@ -284,13 +320,15 @@ func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r
 		return
 	}
 	resp := map[string]any{"validated": true}
-	if len(pairs) == 1 {
-		resp["node"] = pairs[0].Node
-	} else {
-		names := make([]string, len(pairs))
-		for i, p := range pairs {
-			names[i] = p.Node
+	var names []string
+	for _, p := range pairs {
+		if !slices.Contains(names, p.Node) {
+			names = append(names, p.Node)
 		}
+	}
+	if len(names) == 1 {
+		resp["node"] = names[0]
+	} else {
 		resp["nodes"] = names
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -298,12 +336,12 @@ func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r
 
 // validatePairs vérifie les machines à valider ; un message non vide dit ce qui manque.
 func validatePairs(nodes []IntrusionValidateNode) ([]store.NodeDigest, string) {
-	if len(nodes) == 0 || len(nodes) > 500 {
+	if len(nodes) == 0 || len(nodes) > 5000 {
 		return nil, "node et digest, ou nodes, sont requis"
 	}
 	pairs := make([]store.NodeDigest, len(nodes))
 	for i, n := range nodes {
-		pairs[i] = store.NodeDigest{Node: strings.TrimSpace(n.Node), Digest: n.Digest}
+		pairs[i] = store.NodeDigest{Node: strings.TrimSpace(n.Node), Digest: n.Digest, Keys: n.Keys}
 		if pairs[i].Node == "" {
 			return nil, "node est requis"
 		}

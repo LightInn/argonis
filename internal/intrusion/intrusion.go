@@ -132,6 +132,7 @@ const (
 	checkPreload   = "preload"        // contrôle de /etc/ld.so.preload
 	checkSSHKeys   = "cles-ssh"       // contrôle des clés SSH autorisées
 	checkPorts     = "ports"          // contrôle des ports en écoute
+	checkSudoers   = "sudoers"        // contrôle des règles de sudo
 	checkSystemd   = "systemd"        // contrôle des unités systemd
 	rootUser       = "root"           // le compte root
 	protoTCP       = "tcp"            // protocole des sockets écoutées

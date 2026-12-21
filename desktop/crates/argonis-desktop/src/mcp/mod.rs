@@ -80,7 +80,10 @@ validée), une severity (critique, haute, moyenne, basse) et un status (open, in
 false_positive). Ne présentez jamais une machine comme propre quand argonis_intrusion la marque unverified \
 (passage raté, incomplet, trop ancien ou contrôle impossible) : dites-le. Tant que la référence d'une machine \
 n'est pas validée (validated=false), seules les règles absolues produisent un signal : la liste pending_entries \
-est ce que la machine contient, à relire avec l'utilisateur. Chaque élément y est classé : expected=true quand il \
+est ce que la machine contient, à relire avec l'utilisateur. Sur un serveur déjà rempli, pending_lots la range en \
+lots (familles : ports publiés par Docker, connexions SSH d'un compte, fichiers écrits sur place par dossier… ; \
+single=true : ce qui donne un accès, à relire seul) : chaque lot se valide à part (keys et digest du lot), le reste \
+attend sans empêcher la surveillance (monitored). Chaque élément y est classé : expected=true quand il \
 est démontrablement d'origine (livré par un paquet et non modifié, compte système sans shell…), sinon à regarder ; \
 reason dit pourquoi. Présentez d'abord les éléments à regarder (pending_review), puis le nombre d'attendus \
 (pending_expected), qu'on peut résumer. Un contrôle unavailable (rien à lire sur cette machine, par exemple aucun \
@@ -330,10 +333,11 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_intrusion_validate",
             title: "Valider la référence d'une machine",
-            description: "ÉCRIT SUR LE SERVEUR : valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Les attendus (expected) en font partie. Ne l'appelez qu'après avoir montré cette liste à l'utilisateur (à regarder d'abord, attendus au moins comptés) et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Si un passage a ajouté un élément depuis, le serveur refuse (stale) : relisez la liste avec l'utilisateur.",
+            description: "ÉCRIT SUR LE SERVEUR : valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Les attendus (expected) en font partie. Ne l'appelez qu'après avoir montré cette liste à l'utilisateur (à regarder d'abord, attendus au moins comptés) et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Avec keys, ne valide qu'un lot de pending_lots (ses keys et son digest, après accord pour ce lot-là) : le reste attend, la machine est surveillée. Si un passage a ajouté un élément depuis, le serveur refuse (stale) : relisez la liste avec l'utilisateur.",
             props: json!({
                 "node": s("string", "la machine (nom vu dans argonis_intrusion)"),
-                "digest": s("string", "le pending_digest de la liste relue, tel quel"),
+                "digest": s("string", "le pending_digest de la liste relue, ou le digest du lot, tel quel"),
+                "keys": {"type": "array", "items": {"type": "string"}, "description": "les keys d'un lot de pending_lots, telles quelles ; vide : toute la liste"},
             }),
             required: &["node", "digest"],
             read_only: false,
@@ -838,9 +842,20 @@ impl Hub {
                 "node et digest sont requis : le pending_digest de la liste relue (voir argonis_intrusion)".into()
             );
         }
+        let keys: Vec<String> = a
+            .map
+            .get("keys")
+            .and_then(Value::as_array)
+            .map(|v| v.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default();
         let p = self.pick(a.server)?;
         let (label, c) = self.conn(a.server)?;
-        match c.intrusion_validate(&node, &digest) {
+        let res = if keys.is_empty() {
+            c.intrusion_validate(&node, &digest)
+        } else {
+            c.intrusion_validate_lot(&node, &keys, &digest)
+        };
+        match res {
             Ok(mut out) => {
                 if let Some(o) = out.as_object_mut() {
                     o.insert("server".into(), Value::String(label));

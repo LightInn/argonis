@@ -69,7 +69,7 @@ var cutters = map[string]func(access) string{
 		}
 		return "Verrouillez le compte " + a.name + " sans le supprimer (usermod -L -e 1 " + a.name + ") et fermez ses sessions (loginctl terminate-user " + a.name + ")."
 	},
-	"sudoers": func(a access) string {
+	checkSudoers: func(a access) string {
 		return "Ouvrez " + a.path + " avec visudo -f " + a.path + " et retirez la règle que vous n'avez pas écrite : elle donne des droits root."
 	},
 	"cron": func(a access) string {

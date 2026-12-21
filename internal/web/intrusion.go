@@ -65,6 +65,9 @@ type intrusionMachine struct {
 	ReviewRows   []reviewRow           // Review, les lignes de même contrôle et même raison regroupées
 	Expected     []store.BaselineEntry // démontrablement d'origine, replié
 	Digest       string                // empreinte de la liste affichée, renvoyée à la validation
+	Lots         []store.PendingLot    // familles validées d'un clic (cochées d'avance)
+	InLots       int                   // éléments dans Lots
+	Singles      []singleRow           // hors lot : ce qui donne un accès, à regarder un par un
 	Signals      []intrusionSignalView
 	Active       int // signaux ouverts ou en cours : à regarder
 	Impossibles  []intrusionReason
@@ -104,6 +107,17 @@ type fleetReview struct {
 	Lines    int // lignes à relire
 	Expected int // éléments attendus, toutes machines
 }
+
+// singleRow : un élément hors lot, et que faire s'il n'est pas de l'utilisateur.
+type singleRow struct {
+	store.PendingLot
+
+	Hint string
+}
+
+// fleetMaxReview : au-delà de ce nombre d'éléments à regarder (un serveur déjà rempli), une
+// référence se relit par lots, sous son nom, et non avec celles du parc.
+const fleetMaxReview = 15
 
 // fleetNode : une machine de la relecture ; Why, si elle est non vérifiée, dit pourquoi.
 type fleetNode struct{ Node, Digest, Why string }
@@ -173,7 +187,7 @@ func newFleetReview(machines []intrusionMachine) *fleetReview {
 	byNode := map[string][]store.BaselineEntry{}
 	f := &fleetReview{}
 	for _, m := range machines {
-		if !m.Baseline || m.Validated || len(m.Entries) == 0 {
+		if !m.Baseline || m.Validated || m.Monitored || len(m.Entries) == 0 || len(m.Review) > fleetMaxReview {
 			continue
 		}
 		byNode[m.Node] = m.Entries
@@ -219,6 +233,7 @@ func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, si
 		m.Digest = store.PendingDigest(m.Entries)
 		m.Review, m.Expected = store.SplitPending(m.Entries)
 		m.ReviewRows = groupReview(m.Review)
+		m.lots()
 	}
 	for _, g := range sigs {
 		if g.Node == n.Node {
@@ -236,6 +251,19 @@ func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, si
 	m.lastRun(r)
 	m.Clean = !m.Unverified && n.Validated && m.Active == 0
 	return m, nil
+}
+
+// lots range la liste en attente : les familles, cochées d'avance, puis ce qui se relit seul.
+func (m *intrusionMachine) lots() {
+	for _, l := range store.PendingLots(m.Entries) {
+		if l.Single {
+			e := l.Entries[0]
+			m.Singles = append(m.Singles, singleRow{l, intrusion.IfNotMine(e.Check, e.Key, e.Path)})
+			continue
+		}
+		m.Lots = append(m.Lots, l)
+		m.InLots += len(l.Entries)
+	}
 }
 
 // lastRun décrit le dernier passage : son coût, ses contrôles impossibles ou indisponibles,
@@ -314,6 +342,10 @@ func (s *Server) validateIntrusion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "formulaire illisible", http.StatusBadRequest)
 		return
 	}
+	if lots := r.PostForm["lot"]; len(lots) > 0 || r.PostForm.Get("lots") == "1" {
+		s.validateLots(w, r, lots)
+		return
+	}
 	nodes, digests := r.PostForm["node"], r.PostForm["digest"]
 	if len(nodes) == 0 || len(nodes) != len(digests) || len(nodes) > 500 {
 		http.Error(w, "machine ou empreinte de la liste manquante", http.StatusBadRequest)
@@ -328,6 +360,47 @@ func (s *Server) validateIntrusion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.Store.ValidateIntrusionBaselines(r.Context(), pairs, time.Now()); errors.Is(err, store.ErrStale) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	} else if err != nil {
+		s.fail(w, err)
+		return
+	}
+	refreshed(w)
+}
+
+// validateLots valide les lots cochés d'une machine (« empreinte:identifiant ») : chacun tel
+// qu'il a été affiché. Ce qui n'est pas coché attend, la machine passe sous surveillance.
+func (s *Server) validateLots(w http.ResponseWriter, r *http.Request, picks []string) {
+	node := strings.TrimSpace(r.PostForm.Get("node"))
+	if node == "" || len(picks) == 0 || len(picks) > 5000 {
+		http.Error(w, "cochez au moins un lot à valider", http.StatusBadRequest)
+		return
+	}
+	pend, err := s.Store.PendingBaseline(r.Context(), node)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	byID := map[string]store.PendingLot{}
+	for _, l := range store.PendingLots(pend) {
+		byID[l.ID] = l
+	}
+	subsets := make([]store.NodeDigest, 0, len(picks))
+	for _, p := range picks {
+		digest, id, _ := strings.Cut(p, ":")
+		l, ok := byID[id]
+		switch {
+		case !ok:
+			http.Error(w, "un lot a changé depuis l'affichage : relisez-le", http.StatusConflict)
+			return
+		case l.Digest != digest:
+			http.Error(w, "le lot « "+l.Title+" » a changé depuis l'affichage : relisez-le", http.StatusConflict)
+			return
+		}
+		subsets = append(subsets, store.NodeDigest{Node: node, Digest: digest, Keys: l.Keys()})
+	}
+	if err := s.Store.ValidateIntrusionBaselines(r.Context(), subsets, time.Now()); errors.Is(err, store.ErrStale) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	} else if err != nil {
@@ -397,7 +470,7 @@ func groupRows(n int, at func(int) (store.BaselineEntry, string)) []reviewRow {
 				hint = genericHint(first)
 			}
 		}
-		rows = append(rows, reviewRow{Title: joinTitles(titles), Reason: first.Reason, Hint: hint, Count: j - i, Nodes: nodes})
+		rows = append(rows, reviewRow{Title: store.JoinTitles(titles), Reason: first.Reason, Hint: hint, Count: j - i, Nodes: nodes})
 		i = j
 	}
 	return rows
@@ -411,26 +484,4 @@ func genericHint(e store.BaselineEntry) string {
 		return intrusion.IfNotMine(e.Check, kind+":<fichier>", "<fichier>")
 	}
 	return intrusion.IfNotMine(e.Check, kind+":<nom>", "")
-}
-
-// joinTitles : « Groupe audio », « Groupe cdrom » → « Groupe audio, cdrom ». Le début commun
-// est coupé après une espace ou une barre oblique, pour ne jamais couper un mot.
-func joinTitles(titles []string) string {
-	if len(titles) == 1 {
-		return titles[0]
-	}
-	prefix := titles[0]
-	for _, t := range titles[1:] {
-		n := 0
-		for n < len(prefix) && n < len(t) && prefix[n] == t[n] {
-			n++
-		}
-		prefix = prefix[:n]
-	}
-	prefix = prefix[:strings.LastIndexAny(prefix, " /")+1]
-	rest := make([]string, len(titles))
-	for i, t := range titles {
-		rest[i] = t[len(prefix):]
-	}
-	return prefix + strings.Join(rest, ", ")
 }

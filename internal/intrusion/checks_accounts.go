@@ -284,7 +284,7 @@ func groupOrigin(name, gidField string, members []string, primary map[string]int
 	case gid < 1000 || gid == 65534:
 		return true, fmt.Sprintf("groupe système (GID %d), sans membre", gid)
 	}
-	return false, fmt.Sprintf("groupe d'utilisateurs (GID %d) sans membre, qui n'est le groupe personnel d'aucun compte", gid)
+	return false, fmt.Sprintf(reasonEmptyGroup+" (GID %d) sans membre, qui n'est le groupe personnel d'aucun compte", gid)
 }
 
 func splitFields(s string) []string {

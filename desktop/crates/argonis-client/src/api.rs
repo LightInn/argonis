@@ -326,6 +326,20 @@ impl Connection {
         self.post_json(&["api", "v1", "intrusion", "validate"], &serde_json::json!({"node": node, "digest": digest}))
     }
 
+    /// Valide un lot de la référence en attente de `node` (`keys` et `digest` : ceux d'un lot de
+    /// `pending_lots`) ; le reste attend, la machine passe sous surveillance.
+    ///
+    /// # Errors
+    ///
+    /// Voir [`Connection`] ; 409 `stale` si le lot a changé depuis sa lecture ; un serveur plus
+    /// ancien ignore `keys` et refuse le digest (409).
+    pub fn intrusion_validate_lot(&mut self, node: &str, keys: &[String], digest: &str) -> Result<serde_json::Value> {
+        self.post_json(
+            &["api", "v1", "intrusion", "validate"],
+            &serde_json::json!({"node": node, "keys": keys, "digest": digest}),
+        )
+    }
+
     /// Enregistre une décision sur un signal : open, `in_progress`, accepted ou `false_positive`.
     ///
     /// # Errors

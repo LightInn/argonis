@@ -132,7 +132,10 @@ type IntrusionNode struct {
 	LastRun   *IntrusionRun
 	Baseline  bool // une référence existe (validée ou non)
 	Validated bool // elle est validée en entier
-	Pending   int  // éléments en attente de validation
+	// Monitored : la machine est surveillée (chaque contrôle a sa référence validée), même si
+	// des éléments laissés de côté attendent encore (Pending) : ceux-là signalent s'ils changent.
+	Monitored bool
+	Pending   int // éléments en attente de validation
 }
 
 // BaselineEntry est un élément de la référence. Expected : démontrablement d'origine (fichier
@@ -142,6 +145,7 @@ type BaselineEntry struct {
 	Check, Key, Title, Fingerprint, Path string
 	Validated, Expected                  bool
 	Reason                               string
+	Package                              string // paquet qui livre le fichier, s'il est connu
 }
 
 // FileStamp : ce qu'on retient d'un fichier suivi pour ne pas le relire s'il n'a pas bougé.
@@ -643,7 +647,8 @@ func (s *Store) IntrusionNodes(ctx context.Context) ([]IntrusionNode, error) {
 			return nil, err
 		}
 		node.Baseline = checks > 0
-		node.Validated = checks > 0 && pendingChecks == 0 && node.Pending == 0
+		node.Monitored = checks > 0 && pendingChecks == 0
+		node.Validated = node.Monitored && node.Pending == 0
 		var r IntrusionRun
 		var st, fin, un, ua, sk string
 		var ok, inc int
@@ -696,20 +701,23 @@ func (s *Store) IntrusionSignals(ctx context.Context, node string, includeClosed
 
 // PendingBaseline liste ce qui attend la validation de l'utilisateur.
 func (s *Store) PendingBaseline(ctx context.Context, node string) ([]BaselineEntry, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT check_id,key,title,fingerprint,path,expected,reason FROM intrusion_baselines WHERE node=? AND validated_at='' AND gone=0 ORDER BY check_id,key`, node)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
+	return pendingEntries(ctx, s.db, node)
+}
+
+// pendingQuery : la liste en attente d'une machine, telle que PendingBaseline la rend.
+const pendingQuery = `SELECT check_id,key,title,fingerprint,path,expected,reason,package FROM intrusion_baselines WHERE node=? AND validated_at='' AND gone=0 ORDER BY check_id,key`
+
+func pendingEntries(ctx context.Context, q querier, node string) ([]BaselineEntry, error) {
 	var out []BaselineEntry
-	for rs.Next() {
+	err := eachRow(ctx, q, func(rs *sql.Rows) error {
 		var e BaselineEntry
-		if err := rs.Scan(&e.Check, &e.Key, &e.Title, &e.Fingerprint, &e.Path, &e.Expected, &e.Reason); err != nil {
-			return nil, err
+		if err := rs.Scan(&e.Check, &e.Key, &e.Title, &e.Fingerprint, &e.Path, &e.Expected, &e.Reason, &e.Package); err != nil {
+			return err
 		}
 		out = append(out, e)
-	}
-	return out, rs.Err()
+		return nil
+	}, pendingQuery, node)
+	return out, err
 }
 
 // SplitPending sépare une liste en attente : ce qui mérite un regard, du plus important au
@@ -802,15 +810,20 @@ func PendingDigest(entries []BaselineEntry) string {
 // ValidateIntrusionBaseline valide la référence en attente de la machine, si elle est toujours
 // celle dont digest est l'empreinte (PendingDigest de la liste affichée).
 func (s *Store) ValidateIntrusionBaseline(ctx context.Context, node, digest string, now time.Time) error {
-	return s.ValidateIntrusionBaselines(ctx, []NodeDigest{{node, digest}}, now)
+	return s.ValidateIntrusionBaselines(ctx, []NodeDigest{{Node: node, Digest: digest}}, now)
 }
 
 // NodeDigest : une machine et l'empreinte de la liste en attente que l'utilisateur a relue.
-type NodeDigest struct{ Node, Digest string }
+// Keys, si elle n'est pas vide, restreint la validation à ces éléments : un ou plusieurs lots
+// entiers (PendingLots), Digest étant alors l'empreinte de ces seuls éléments.
+type NodeDigest struct {
+	Node, Digest string
+	Keys         []string
+}
 
 // ValidateIntrusionBaselines valide plusieurs références d'un coup (la relecture du parc) :
 // toutes ou aucune. Si une liste a changé depuis son affichage, rien n'est validé et l'erreur
-// (ErrStale) nomme la machine.
+// (ErrStale) nomme la machine. Une même machine peut venir plusieurs fois, un lot par entrée.
 func (s *Store) ValidateIntrusionBaselines(ctx context.Context, nodes []NodeDigest, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -828,28 +841,44 @@ func (s *Store) ValidateIntrusionBaselines(ctx context.Context, nodes []NodeDige
 // validateBaselineTx valide la référence en attente d'une machine si sa liste est bien celle
 // que l'utilisateur a relue ; named : l'erreur nomme la machine.
 func validateBaselineTx(ctx context.Context, tx *sql.Tx, nd NodeDigest, named bool, now time.Time) error {
-	var pend []BaselineEntry
-	if err := eachRow(ctx, tx, func(rs *sql.Rows) error {
-		var e BaselineEntry
-		if err := rs.Scan(&e.Check, &e.Key, &e.Title, &e.Fingerprint, &e.Path); err != nil {
-			return err
-		}
-		pend = append(pend, e)
-		return nil
-	}, `SELECT check_id,key,title,fingerprint,path FROM intrusion_baselines WHERE node=? AND validated_at='' AND gone=0 ORDER BY check_id,key`, nd.Node); err != nil {
+	pend, err := pendingEntries(ctx, tx, nd.Node)
+	if err != nil {
 		return err
 	}
-	if nd.Digest != PendingDigest(pend) {
+	stale := func(err error) error {
 		if named {
-			return fmt.Errorf("%s : %w", nd.Node, ErrStale)
+			return fmt.Errorf("%s : %w", nd.Node, err)
 		}
-		return ErrStale
+		return err
 	}
-	for _, q := range []string{
-		`UPDATE intrusion_baselines SET validated_at=? WHERE node=? AND validated_at='' AND gone=0`,
-		`UPDATE intrusion_checks SET validated_at=? WHERE node=? AND validated_at=''`,
-	} {
-		if _, err := tx.ExecContext(ctx, q, ts(now), nd.Node); err != nil {
+	sub := pend
+	if len(nd.Keys) > 0 {
+		if sub, err = pickLots(pend, nd.Keys); err != nil {
+			return stale(err)
+		}
+	}
+	if nd.Digest != PendingDigest(sub) {
+		return stale(ErrStale)
+	}
+	if err := markValidated(ctx, tx, nd, sub, now); err != nil {
+		return err
+	}
+	// Chaque contrôle passe sous surveillance, même validé en partie : ce qui n'est pas validé
+	// garde sa référence provisoire (l'état vu au dernier passage) et signale s'il change, comme
+	// les éléments qu'un périmètre élargi met à relire (voir compare).
+	_, err = tx.ExecContext(ctx, `UPDATE intrusion_checks SET validated_at=? WHERE node=? AND validated_at=''`, ts(now), nd.Node)
+	return err
+}
+
+// markValidated valide les éléments relus : toute la liste sans clés, sinon ceux des lots.
+func markValidated(ctx context.Context, tx *sql.Tx, nd NodeDigest, sub []BaselineEntry, now time.Time) error {
+	if len(nd.Keys) == 0 {
+		_, err := tx.ExecContext(ctx, `UPDATE intrusion_baselines SET validated_at=? WHERE node=? AND validated_at='' AND gone=0`, ts(now), nd.Node)
+		return err
+	}
+	for _, e := range sub {
+		if _, err := tx.ExecContext(ctx, `UPDATE intrusion_baselines SET validated_at=? WHERE node=? AND check_id=? AND key=? AND validated_at='' AND gone=0`,
+			ts(now), nd.Node, e.Check, e.Key); err != nil {
 			return err
 		}
 	}

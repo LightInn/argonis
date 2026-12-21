@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -15,7 +16,8 @@ import (
 // modifié depuis est « attendu » : on le prouve avec la base du gestionnaire de paquets, lue
 // comme n'importe quel fichier (la même lecture sert l'hôte et les instances Incus).
 //   - dpkg (Debian, Ubuntu) : /var/lib/dpkg/status donne les fichiers de configuration de
-//     chaque paquet (« conffiles ») et leur MD5 ; /var/lib/ucf ceux que gère ucf (sshd_config) ;
+//     chaque paquet (« conffiles ») et leur MD5 ; /var/lib/ucf ceux que gère ucf (sshd_config),
+//     et les sommes de leurs versions précédentes (ucfPrevious) ;
 //     les /var/lib/dpkg/info/<paquet>.md5sums, lus seulement s'il le faut, les unités systemd
 //     livrées dans /usr/lib/systemd/system, dont /etc/systemd/system ne garde que des liens.
 //   - apk (Alpine) : /lib/apk/db/installed donne le SHA-1 de chaque fichier.
@@ -38,8 +40,11 @@ const (
 )
 
 // pkgFile : le paquet qui a livré un fichier et la somme de son contenu d'origine
-// (« md5:<hex> » ou « sha1:<hex> »).
-type pkgFile struct{ pkg, sum string }
+// (« md5:<hex> » ou « sha1:<hex> ») ; ucf : fichier géré par ucf.
+type pkgFile struct {
+	pkg, sum string
+	ucf      bool
+}
 
 // unitFile : une unité systemd livrée par un paquet (chemin absolu).
 type unitFile struct{ pkg, path string }
@@ -55,8 +60,9 @@ type pkgIndex struct {
 	units map[string][]unitFile
 	// shipped : fichiers de /etc et profils de PAM notés dans les md5sums (hors conffiles).
 	shipped map[string]pkgFile
-	read    bool         // units et shipped chargés
-	pam     *pamProfiles // profils de PAM vérifiés, lus au premier besoin
+	read    bool            // units et shipped chargés
+	pam     *pamProfiles    // profils de PAM vérifiés, lus au premier besoin
+	ucfOld  map[string]bool // « md5:<hex> chemin » des versions précédentes notées par ucf (ucfPrevious)
 }
 
 // packages charge la base de paquets au premier besoin.
@@ -177,7 +183,7 @@ func (e *Env) loadUCF(ctx context.Context, ix *pkgIndex) {
 			continue
 		}
 		if _, ok := ix.files[f[1]]; !ok {
-			ix.files[f[1]] = pkgFile{pkg: owner[f[1]], sum: "md5:" + f[0]}
+			ix.files[f[1]] = pkgFile{pkg: owner[f[1]], sum: "md5:" + f[0], ucf: true}
 		}
 	}
 }
@@ -262,10 +268,16 @@ func (e *Env) origin(ctx context.Context, path, fp string, data []byte) (expecte
 	}
 	ix := e.packages(ctx)
 	if ix.kind == "" {
-		return false, "origine inconnue : " + ix.why, ""
+		return false, reasonUnknown + ix.why, ""
 	}
 	m, s := sums(data)
 	if f, ok := ix.files[path]; ok {
+		if f.ucf && f.sum != m && e.ucfPrevious(ctx, ix, path, m) {
+			// Preuve de paquet, mais pas de la version courante : elle replie la référence
+			// à relire et ne rabaisse aucun écart ensuite (aucun paquet rendu).
+			return true, "version précédente livrée par le paquet " + cmp.Or(f.pkg, "?") +
+				", non modifiée : la mise à jour l'a gardée (historique d'ucf)", ""
+		}
 		return pkgVerdict(f, m, s)
 	}
 	if ix.kind == pkgDpkg {
@@ -285,6 +297,35 @@ func (e *Env) origin(ctx context.Context, path, fp string, data []byte) (expecte
 	return false, writtenHere(path), ""
 }
 
+// ucfHistory : ucf garde les états précédents de sa table des sommes, de hashfile.0 (le plus
+// récent) à hashfile.7.
+const ucfHistory = 8
+
+// ucfPrevious : le contenu (MD5 m) du fichier path, géré par ucf, est-il celui d'une version
+// que son paquet a livrée avant l'actuelle ? Quand une mise à jour garde le fichier en place
+// sans y toucher (--force-confold, celui des mises à jour automatiques), ucf note la somme de
+// la nouvelle version et pose celle-ci à côté (.ucf-dist) : la somme de l'ancienne ne reste
+// que dans ses tables précédentes. Son cache (/var/lib/ucf/cache) garde la nouvelle version,
+// pas l'ancienne : il ne prouve rien de plus. Une ressemblance ne compte jamais : seule une
+// somme notée par ucf pour ce chemin.
+func (e *Env) ucfPrevious(ctx context.Context, ix *pkgIndex, path, m string) bool {
+	if ix.ucfOld == nil {
+		ix.ucfOld = map[string]bool{}
+		for i := range ucfHistory {
+			b, err := e.ReadMax(ctx, ucfHashes+"."+strconv.Itoa(i), maxPkgDB)
+			if err != nil {
+				continue // table absente ou illisible : pas de preuve
+			}
+			for _, l := range strings.Split(string(b), "\n") {
+				if f := strings.Fields(l); len(f) == 2 && len(f[0]) == 32 {
+					ix.ucfOld["md5:"+f[0]+" "+f[1]] = true
+				}
+			}
+		}
+	}
+	return ix.ucfOld[m+" "+path]
+}
+
 // pkgVerdict : le fichier est-il tel que son paquet l'a livré ?
 func pkgVerdict(f pkgFile, m, s string) (expected bool, reason, pkg string) {
 	if f.sum == m || f.sum == s {
@@ -294,7 +335,7 @@ func pkgVerdict(f pkgFile, m, s string) (expected bool, reason, pkg string) {
 	if f.pkg == "" {
 		by = "d'un paquet"
 	}
-	return false, "fichier " + by + ", modifié depuis son installation", f.pkg
+	return false, "fichier " + by + reasonModified, f.pkg
 }
 
 // classifies : faut-il dire l'origine de ce fichier ? Tout fichier lu tant que la référence
@@ -321,7 +362,7 @@ var writers = map[string]string{
 
 // writtenHere : aucun paquet n'a livré ce fichier tel quel ; il a été écrit sur la machine.
 func writtenHere(path string) string {
-	r := "aucun paquet ne l'a livré tel quel : écrit sur cette machine"
+	r := reasonWritten + " : écrit sur cette machine"
 	if w := writerOf(path); w != "" {
 		return r + ", d'ordinaire par " + w
 	}

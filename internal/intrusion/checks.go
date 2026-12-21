@@ -149,7 +149,7 @@ func suspiciousCommand(cmd string) bool {
 }
 
 // CheckSudoers suit /etc/sudoers et /etc/sudoers.d.
-var CheckSudoers = Check{ID: "sudoers", Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+var CheckSudoers = Check{ID: checkSudoers, Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
 	return filesState(ctx, e, "sudoers", "sudoers:", "Fichier sudoers : ", SevHigh,
 		[]string{"/etc/sudoers"}, []string{"/etc/sudoers.d"})
 }}

@@ -494,14 +494,14 @@ func TestValidateIntrusionBaselinesAllOrNothing(t *testing.T) {
 		p, _ := s.PendingBaseline(ctx, n)
 		return PendingDigest(p)
 	}
-	err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{{"n1", digest("n1")}, {"n2", "périmée"}}, t0)
+	err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{{Node: "n1", Digest: digest("n1")}, {Node: "n2", Digest: "périmée"}}, t0)
 	if !errors.Is(err, ErrStale) || !strings.Contains(err.Error(), "n2") {
 		t.Fatalf("liste changée : %v", err)
 	}
 	if nodes, _ := s.IntrusionNodes(ctx); nodes[0].Validated || nodes[1].Validated {
 		t.Fatal("rien ne doit être validé quand une liste a changé")
 	}
-	if err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{{"n1", digest("n1")}, {"n2", digest("n2")}}, t0); err != nil {
+	if err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{{Node: "n1", Digest: digest("n1")}, {Node: "n2", Digest: digest("n2")}}, t0); err != nil {
 		t.Fatal(err)
 	}
 	if nodes, _ := s.IntrusionNodes(ctx); !nodes[0].Validated || !nodes[1].Validated {
@@ -576,5 +576,122 @@ func TestTriageRuleNeedsNote(t *testing.T) {
 	}
 	if err := s.TriageIntrusion(ctx, id, "accepted", "compte de secours voulu, voir ticket 12", t0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// lotObs : une observation à relire avec sa raison (celle qui range l'élément dans son lot).
+func lotObs(check, key, fp, path, reason string) IntrusionObs {
+	o := stObs(check, key, fp)
+	o.Path, o.Reason = path, reason
+	return o
+}
+
+const writtenReason = "aucun paquet ne l'a livré tel quel : écrit sur cette machine"
+
+// filledPass : un passage sur un serveur déjà rempli, avec des extras.
+func filledPass(t *testing.T, s *Store, at time.Time, extra ...IntrusionObs) {
+	t.Helper()
+	obs := append([]IntrusionObs{
+		lotObs("connexions-ssh", "ssh:andy@203.0.113.1", "ssh:andy@203.0.113.1", "", "connexion réussie"),
+		lotObs("connexions-ssh", "ssh:andy@203.0.113.2", "ssh:andy@203.0.113.2", "", "connexion réussie"),
+		lotObs("cron", "cron:/etc/cron.d/backup", "f1", "/etc/cron.d/backup", writtenReason),
+		lotObs("cron", "cron:/etc/cron.d/certbot", "f2", "/etc/cron.d/certbot", writtenReason),
+		lotObs("cles-ssh", "key:root:SHA256:x", "SHA256:x", "/root/.ssh/authorized_keys", "clé sans provenance connue"),
+	}, extra...)
+	record(t, s, "n1", map[string]bool{"connexions-ssh": false, "cron": true, "cles-ssh": true}, at, obs...)
+}
+
+func lotByID(t *testing.T, lots []PendingLot, id string) PendingLot {
+	t.Helper()
+	for _, l := range lots {
+		if l.ID == id {
+			return l
+		}
+	}
+	t.Fatalf("lot %s absent", id)
+	return PendingLot{}
+}
+
+// Validation par lots : les lots cochés sont validés, le reste attend sans empêcher la
+// surveillance ; laissé de côté, un élément qui change signale, et ce qui apparaît ensuite est
+// un ajout ordinaire.
+func TestValidateIntrusionLotsPartial(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	filledPass(t, s, t0)
+	pend, _ := s.PendingBaseline(ctx, "n1")
+	lots := PendingLots(pend)
+	if len(lots) != 3 || lots[2].ID != "seul:cles-ssh:key:root:SHA256:x" || !lots[2].Single {
+		t.Fatalf("lots : %+v", lots)
+	}
+	ssh, cron := lotByID(t, lots, "ssh:andy"), lotByID(t, lots, "ecrits:/etc/cron.d")
+	if ssh.Title != "Connexions SSH de andy depuis 2 adresses" || cron.Title != "2 fichiers écrits sur place dans /etc/cron.d" {
+		t.Errorf("titres : %q, %q", ssh.Title, cron.Title)
+	}
+	if err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{
+		{Node: "n1", Keys: ssh.Keys(), Digest: ssh.Digest}, {Node: "n1", Keys: cron.Keys(), Digest: cron.Digest},
+	}, t0); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := s.IntrusionNodes(ctx)
+	if n := nodes[0]; !n.Monitored || n.Validated || n.Pending != 1 {
+		t.Fatalf("après validation partielle : %+v", n)
+	}
+	if n := nodes[0]; n.State(0, t0) != StateUnverified && n.State(0, t0) != StatePending {
+		t.Fatalf("jamais saine tant qu'un élément attend : %s", n.State(0, t0))
+	}
+	// La clé laissée de côté change, une tâche apparaît : deux signaux, la machine est surveillée.
+	key := lotObs("cles-ssh", "key:root:SHA256:x", "SHA256:y", "/root/.ssh/authorized_keys", "clé sans provenance connue")
+	obs := []IntrusionObs{
+		lotObs("connexions-ssh", "ssh:andy@203.0.113.1", "ssh:andy@203.0.113.1", "", "connexion réussie"),
+		lotObs("connexions-ssh", "ssh:andy@203.0.113.2", "ssh:andy@203.0.113.2", "", "connexion réussie"),
+		lotObs("cron", "cron:/etc/cron.d/backup", "f1", "/etc/cron.d/backup", writtenReason),
+		lotObs("cron", "cron:/etc/cron.d/certbot", "f2", "/etc/cron.d/certbot", writtenReason),
+		lotObs("cron", "cron:/etc/cron.d/miner", "f3", "/etc/cron.d/miner", writtenReason), key,
+	}
+	fresh := record(t, s, "n1", map[string]bool{"connexions-ssh": false, "cron": true, "cles-ssh": true}, t0.Add(24*time.Hour), obs...)
+	got := map[string]string{}
+	for _, g := range fresh {
+		got[g.Key] = g.Change
+	}
+	if got["key:root:SHA256:x"] != "modified" || got["cron:/etc/cron.d/miner"] != "added" || len(fresh) != 2 {
+		t.Fatalf("signaux : %v", got)
+	}
+	if pend, _ := s.PendingBaseline(ctx, "n1"); len(pend) != 1 || pend[0].Key != "key:root:SHA256:x" {
+		t.Fatalf("seule la clé attend encore : %v", pend)
+	}
+}
+
+// Un lot se valide tel qu'il a été vu : un élément apparu entre-temps dans sa famille, un
+// contenu changé, une partie seulement du lot ou une clé qui n'est plus à relire refusent la
+// validation, et rien n'est validé.
+func TestValidateIntrusionLotStale(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	filledPass(t, s, t0)
+	pend, _ := s.PendingBaseline(ctx, "n1")
+	ssh := lotByID(t, PendingLots(pend), "ssh:andy")
+	cron := lotByID(t, PendingLots(pend), "ecrits:/etc/cron.d")
+
+	filledPass(t, s, t0.Add(time.Hour), lotObs("connexions-ssh", "ssh:andy@198.51.100.9", "ssh:andy@198.51.100.9", "", "connexion réussie"))
+	err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{{Node: "n1", Keys: ssh.Keys(), Digest: ssh.Digest}}, t0)
+	if !errors.Is(err, ErrStale) || !strings.Contains(err.Error(), "Connexions SSH de andy") {
+		t.Fatalf("un élément apparu dans le lot doit le refuser : %v", err)
+	}
+	for _, c := range []struct {
+		name string
+		nd   NodeDigest
+	}{
+		{"partie du lot", NodeDigest{Node: "n1", Keys: cron.Keys()[:1], Digest: PendingDigest(cron.Entries[:1])}},
+		{"clé inconnue", NodeDigest{Node: "n1", Keys: append(cron.Keys(), "cron:/etc/cron.d/absent"), Digest: cron.Digest}},
+		{"empreinte périmée", NodeDigest{Node: "n1", Keys: cron.Keys(), Digest: "périmée"}},
+	} {
+		if err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{c.nd}, t0); !errors.Is(err, ErrStale) {
+			t.Errorf("%s : %v", c.name, err)
+		}
+	}
+	nodes, _ := s.IntrusionNodes(ctx)
+	if nodes[0].Monitored || nodes[0].Pending != 6 {
+		t.Fatalf("rien ne doit être validé : %+v", nodes[0])
 	}
 }

@@ -44,7 +44,7 @@
 
 {{define "intrusion-machine"}}
 <section class="machine" id="m-{{anchor .Node}}">
-<div class="machine-head"><h2>{{.Node}}</h2>{{if .Active}}<span class="chip-s t-crit">{{.Active}} {{plural .Active "signal" "signaux"}}</span>{{end}}{{if .Unverified}}<span class="chip-s t-moy">non vérifiée</span>{{if and .LastRun .LastRun.OK (not .Stale) (not .Impossibles)}}<span class="small muted">{{.Why}}</span>{{end}}{{else if .Clean}}<span class="chip-s t-basse">rien d'anormal</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">référence à valider</span>{{end}}</div>
+<div class="machine-head"><h2>{{.Node}}</h2>{{if .Active}}<span class="chip-s t-crit">{{.Active}} {{plural .Active "signal" "signaux"}}</span>{{end}}{{if .Unverified}}<span class="chip-s t-moy">non vérifiée</span>{{if and .LastRun .LastRun.OK (not .Stale) (not .Impossibles)}}<span class="small muted">{{.Why}}</span>{{end}}{{else if .Clean}}<span class="chip-s t-basse">rien d'anormal</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">{{if .Monitored}}surveillée, {{.Pending}} à relire{{else}}référence à valider{{end}}</span>{{end}}</div>
 <p class="small muted">{{if .LastRun}}Contrôlée {{ago .LastRun.FinishedAt}}{{if and .LastRun.Incomplete (or (not .LastRun.OK) .Stale .Impossibles)}}, passage incomplet{{end}}.{{if .Stale}} C'est trop ancien pour la dire saine.{{end}}{{else}}Jamais contrôlée.{{end}}
   {{range .Unavailables}}Les {{.Label}} ne sont pas suivies : cette machine n'en garde aucun journal. Ce contrôle est indisponible ici, les autres comptent.{{end}}</p>
 {{if .LastRun}}{{if not .LastRun.OK}}<p class="err-text small">{{.LastRun.Message}}</p>{{end}}
@@ -84,20 +84,22 @@
 <div class="scroll"><table class="stack"><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>
 {{range .Expected}}<tr><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi il est attendu" class="muted">{{.Reason}}</td></tr>{{end}}
 </tbody></table></div></details>{{end}}
-{{else}}
-{{if or .Expected .Review}}<h3 class="machine-sub">Référence : {{len .Expected}} {{plural (len .Expected) "élément attendu" "éléments attendus"}}, {{len .Review}} à regarder{{if lt (len .ReviewRows) (len .Review)}} en {{len .ReviewRows}} {{plural (len .ReviewRows) "ligne" "lignes"}}{{end}}</h3>{{end}}
-{{if .Review}}
-<p class="small">Relisez {{plural (len .ReviewRows) "cette ligne" "ces lignes"}} : chacune dit pourquoi la regarder. Le reste est d'origine, replié plus bas.</p>
-<table class="stack"><thead><tr><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
-{{range .ReviewRows}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
-</tbody></table>
-{{else if .Unverified}}<p class="small muted">Rien à regarder dans ce qui a été lu ; la liste se complétera au prochain passage.</p>{{else}}<p class="small">Rien ne demande un regard particulier : tout ce que la machine contient est d'origine.</p>{{end}}
-{{if .Expected}}<details class="small gap-top"><summary>{{len .Expected}} {{plural (len .Expected) "élément d'origine" "éléments d'origine"}}, repliés : paquets non modifiés, comptes et groupes système</summary>
-<div class="scroll"><table class="stack"><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>
-{{range .Expected}}<tr><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi il est attendu" class="muted">{{.Reason}}</td></tr>{{end}}
-</tbody></table></div></details>{{end}}
-{{if .Entries}}<form hx-post="/intrusions/validate" hx-swap="none" class="inline gap-top"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}"><button type="submit" class="btn">Valider les {{len .Entries}} éléments</button></form>
-<p class="small muted">Valider dit que tout cela est normal ; ensuite, chaque ajout, modification ou retrait est signalé. D'ici là, seules les règles absolues (un second compte root…) signalent.</p>{{end}}
+{{else if .Entries}}
+<h3 class="machine-sub">{{if .Lots}}{{.InLots}} {{plural .InLots "élément" "éléments"}} en {{len .Lots}} {{plural (len .Lots) "lot" "lots"}}, à valider d'un clic{{if .Singles}} ; {{end}}{{end}}{{if .Singles}}{{len .Singles}} à regarder un par un{{end}}</h3>
+{{if .Monitored}}<p class="small">Surveillée : ce qui attend encore signale s'il change.</p>{{else if .Unverified}}<p class="small muted">La liste peut être incomplète ; elle se complétera au prochain passage.</p>{{end}}
+<form hx-post="/intrusions/validate" hx-swap="none"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="lots" value="1">
+{{if .Lots}}<table class="stack"><thead><tr><th>Valider</th><th>Lot</th><th>Ce qu'il contient</th></tr></thead><tbody>
+{{range .Lots}}<tr><td data-label="Valider"><input type="checkbox" name="lot" value="{{.Digest}}:{{.ID}}" checked aria-label="Valider : {{.Title}}"></td><td data-label="Lot">{{.Title}}</td><td data-label="Ce qu'il contient" class="small">{{if eq .ID "origine"}}<details><summary>{{.Contains}}</summary><div class="scroll"><table class="stack"><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>
+{{range .Entries}}<tr><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi il est attendu" class="muted">{{.Reason}}</td></tr>{{end}}
+</tbody></table></div></details>{{else}}{{.Contains}}{{with .Command}}<div class="muted">vérifier : <code>{{.}}</code></div>{{end}}{{end}}</td></tr>{{end}}
+</tbody></table>{{end}}
+{{if .Singles}}<h4>À regarder un par un</h4>
+<table class="stack"><thead><tr><th>Valider</th><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
+{{range .Singles}}<tr><td data-label="Valider"><input type="checkbox" name="lot" value="{{.Digest}}:{{.ID}}" aria-label="Valider : {{.Title}}"></td><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Contains}}{{.Contains}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
+</tbody></table>{{end}}
+<button type="submit" class="btn gap-top">Valider la sélection</button></form>
+<p class="small muted">Ce qui n'est pas coché attend sans empêcher la surveillance : s'il change, un signal le dit. Ce qui est validé ne signale plus qu'un ajout, une modification ou un retrait.</p>
+{{else}}<p class="small muted">Rien à relire pour l'instant{{if .Unverified}} : la liste se complétera au prochain passage{{end}}.</p>
 {{end}}
 {{end}}
 

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -59,15 +60,20 @@ func TestIntrusionsPageShowsPendingBaseline(t *testing.T) {
 	code, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{
 		"infra.vm1", "Référence à valider sur 1 machine", "Port tcp:0.0.0.0:22",
-		"d&#39;ordinaire SSH", "Port tcp:0.0.0.0:6443", "1 élément d&#39;origine", "isc-dhcp-client", "Valider les 3 éléments", "17 fichiers", "12 ms",
+		"d&#39;ordinaire SSH", "Port tcp:0.0.0.0:6443", "1 élément d&#39;origine", "isc-dhcp-client", "Valider la sélection", "17 fichiers", "12 ms",
+		"1 élément en 1 lot, à valider d'un clic ; 2 à regarder un par un",
 	} {
 		if code != 200 || !strings.Contains(body, want) {
 			t.Errorf("page sans %q (code %d)", want, code)
 		}
 	}
-	// ce qui mérite un regard vient avant ce qui est d'origine, replié
-	if i, j := strings.Index(body, "Port tcp:0.0.0.0:6443"), strings.Index(body, "Port dhcp"); i < 0 || j < i || !strings.Contains(body[i:j], "<details") {
-		t.Error("les éléments d'origine doivent être repliés après ceux à regarder")
+	// le lot d'origine est coché d'avance et replié ; ce qui est à regarder vient après, décoché
+	i, j := strings.Index(body, "Port dhcp"), strings.Index(body, "Port tcp:0.0.0.0:22")
+	if i < 0 || j < i || !strings.Contains(body[:i], "<details") || !strings.Contains(body[:i], "checked") {
+		t.Error("le lot d'origine doit être replié et coché d'avance")
+	}
+	if strings.Contains(body[j:], "checked") {
+		t.Error("ce qui est à regarder un par un ne doit pas être coché d'avance")
 	}
 }
 
@@ -199,6 +205,18 @@ func TestIntrusionsTriageAccepted(t *testing.T) {
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
+// lotValues : les cases de validation de la page (« empreinte:lot ») ; checked : seulement
+// celles cochées d'avance.
+func lotValues(body string, checked bool) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`name="lot" value="([^"]+)"( checked)?`).FindAllStringSubmatch(body, -1) {
+		if !checked || m[2] != "" {
+			out = append(out, html.UnescapeString(m[1]))
+		}
+	}
+	return out
+}
+
 func TestIntrusionsEscapesHTML(t *testing.T) {
 	st, h := intrusionServer(t)
 	_, err := st.RecordIntrusion(context.Background(), "infra.vm1", map[string]bool{"comptes": true}, []store.IntrusionObs{
@@ -231,8 +249,8 @@ func TestIntrusionsValidateRefusesStaleList(t *testing.T) {
 		t.Fatal("rien ne doit être validé")
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	if !strings.Contains(body, `name="digest"`) {
-		t.Fatal("la page doit porter l'empreinte de la liste affichée")
+	if !regexp.MustCompile(`name="lot" value="[0-9a-f]{24}:`).MatchString(body) {
+		t.Fatal("chaque lot doit porter l'empreinte de ce qui est affiché")
 	}
 }
 
@@ -294,11 +312,12 @@ func TestIntrusionsFreshServerOnboarding(t *testing.T) {
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{
-		"106 éléments attendus, 13 à regarder en 8 lignes",
-		"/etc/pam.d/common-account, common-auth", // contenu factice : pam-auth-update ne l'a pas écrit
+		"107 éléments en 2 lots, à valider d'un clic ; 11 à regarder un par un",
+		"Fichier de démarrage ou d&#39;accès : /etc/pam.d/common-account", // contenu factice : pam-auth-update ne l'a pas écrit
 		"Port tcp en écoute : 0.0.0.0:22, [::]:22",
-		"<summary>106 éléments d&#39;origine, repliés",
+		"106 éléments d&#39;origine",
 		"sans droit d&#39;administration", // groupes de l'installateur, repliés
+		"Connexions SSH de debian depuis 1 adresse",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)
@@ -307,11 +326,7 @@ func TestIntrusionsFreshServerOnboarding(t *testing.T) {
 	if n := strings.Count(body, `hx-post="/intrusions/validate"`); n != 1 {
 		t.Fatalf("%d boutons de validation, un seul attendu", n)
 	}
-	digest := regexp.MustCompile(`name="digest" value="([^"]+)"`).FindStringSubmatch(body)
-	if digest == nil {
-		t.Fatal("empreinte de la liste absente")
-	}
-	form := url.Values{"node": {"srv-neuf"}, "digest": {digest[1]}}
+	form := url.Values{"node": {"srv-neuf"}, "lots": {"1"}, "lot": lotValues(body, false)}
 	if w := post(t, h, "/intrusions/validate", form, true); w.Code >= 300 {
 		t.Fatalf("validation : %d %s", w.Code, w.Body)
 	}

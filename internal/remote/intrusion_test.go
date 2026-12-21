@@ -237,3 +237,43 @@ func TestAPIIntrusionDelta(t *testing.T) {
 		t.Fatalf("état : %v %v", n["state"], out["fleet"])
 	}
 }
+
+// Validation par lots (keys) : pending_lots donne chaque lot, ses clés et son digest ; un lot
+// validé laisse le reste en attente, la machine passe sous surveillance (monitored).
+func TestAPIIntrusionValidateLots(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	obs := []store.IntrusionObs{
+		{Check: "connexions-ssh", Key: "ssh:andy@203.0.113.1", Kind: "state", Severity: "moyenne", Title: "Connexion SSH de andy depuis 203.0.113.1", Fingerprint: "a"},
+		{Check: "connexions-ssh", Key: "ssh:andy@203.0.113.2", Kind: "state", Severity: "moyenne", Title: "Connexion SSH de andy depuis 203.0.113.2", Fingerprint: "b"},
+		{Check: "cles-ssh", Key: "key:root:SHA256:x", Kind: "state", Severity: "haute", Title: "Clé SSH autorisée pour root", Fingerprint: "x", Path: "/root/.ssh/authorized_keys"},
+	}
+	if _, err := e.st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"connexions-ssh": false, "cles-ssh": true}, obs, tR); err != nil {
+		t.Fatal(err)
+	}
+	tok := e.session()
+	_, out := e.call("GET", "/api/v1/intrusion", tok, nil)
+	n := out["nodes"].([]any)[0].(map[string]any)
+	lots := n["pending_lots"].([]any)
+	ssh, key := lots[0].(map[string]any), lots[1].(map[string]any)
+	if len(lots) != 2 || ssh["id"] != "ssh:andy" || ssh["single"] != false || ssh["count"] != float64(2) || ssh["title"] != "Connexions SSH de andy depuis 2 adresses" ||
+		key["single"] != true || len(key["keys"].([]any)) != 1 || n["monitored"] != false {
+		t.Fatalf("pending_lots = %v", lots)
+	}
+	if ent := n["pending_entries"].([]any)[0].(map[string]any); ent["lot"] == "" || ent["lot"] == nil {
+		t.Fatalf("chaque élément dit son lot : %v", ent)
+	}
+	half := map[string]any{"node": "infra.vm1", "keys": ssh["keys"].([]any)[:1], "digest": ssh["digest"]}
+	if code, out := e.call("POST", "/api/v1/intrusion/validate", tok, half); code != 409 || out["code"] != "stale" {
+		t.Fatalf("un lot se valide entier : %d %v", code, out)
+	}
+	req := map[string]any{"node": "infra.vm1", "keys": ssh["keys"], "digest": ssh["digest"]}
+	if code, out := e.call("POST", "/api/v1/intrusion/validate", tok, req); code != 200 || out["node"] != "infra.vm1" || out["validated"] != true {
+		t.Fatalf("validation du lot : %d %v", code, out)
+	}
+	_, out = e.call("GET", "/api/v1/intrusion", tok, nil)
+	n = out["nodes"].([]any)[0].(map[string]any)
+	if n["monitored"] != true || n["validated"] != false || n["pending"] != float64(1) || len(n["pending_lots"].([]any)) != 1 {
+		t.Fatalf("après le lot : %v", n)
+	}
+}

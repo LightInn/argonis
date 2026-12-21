@@ -99,6 +99,32 @@ func TestOriginUCFAndUnits(t *testing.T) {
 	wantOrigin(t, obs, "unit:getty@tty1.service", false, "aucun paquet ne l'a livré tel quel")
 }
 
+// Une mise à jour en --force-confold garde l'ancien sshd_config, intact : ucf a noté la somme
+// de la nouvelle version, l'ancienne n'est plus que dans une table précédente. C'est une preuve
+// de paquet (une somme notée par ucf pour ce chemin), jamais une ressemblance : la même somme
+// notée pour un autre chemin, ou un fichier modifié, restent à regarder.
+func TestOriginUCFPreviousVersion(t *testing.T) {
+	const older = "Include /etc/ssh/sshd_config.d/*.conf\nChallengeResponseAuthentication no\n"
+	files := debian()
+	files["/etc/ssh/sshd_config"] = older
+	files["/var/lib/ucf/hashfile.0"] = md5hex("autre") + "  /etc/default/grub\n"
+	files["/var/lib/ucf/hashfile.3"] = md5hex(older) + "  /etc/ssh/sshd_config\n"
+	obs := classified(t, CheckStartup, files)
+	wantOrigin(t, obs, "startup:/etc/ssh/sshd_config", true, "version précédente livrée par le paquet openssh-server, non modifiée")
+	if o := find(obs, "startup:/etc/ssh/sshd_config"); o.Package != "" {
+		t.Errorf("une version précédente ne rabaisse aucun écart après validation : paquet %q rendu", o.Package)
+	}
+
+	files["/var/lib/ucf/hashfile.3"] = md5hex(older) + "  /etc/ssh/ssh_config\n" // même somme, autre chemin
+	obs = classified(t, CheckStartup, files)
+	wantOrigin(t, obs, "startup:/etc/ssh/sshd_config", false, "paquet openssh-server, modifié")
+
+	files["/var/lib/ucf/hashfile.3"] = md5hex(older) + "  /etc/ssh/sshd_config\n"
+	files["/etc/ssh/sshd_config"] = older + "PermitRootLogin yes\n" // modifié à la main
+	obs = classified(t, CheckStartup, files)
+	wantOrigin(t, obs, "startup:/etc/ssh/sshd_config", false, "paquet openssh-server, modifié")
+}
+
 // Sans classement demandé (référence validée), la base de paquets n'est pas lue.
 func TestOriginNotReadUnlessAsked(t *testing.T) {
 	r := NewMemReader(debian())

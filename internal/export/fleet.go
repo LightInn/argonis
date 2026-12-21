@@ -250,8 +250,12 @@ func (m *mdWriter) waiting(p store.ActionPlan) {
 	}
 	m.printf(" : rien à faire tant qu'il n'a pas livré.\n")
 	if p.WaitingNever > 0 {
-		m.printf("\n%s n'en %s jamais : %s plus suivi par la sécurité (voir les gestes « Migrer »).\n",
-			count(p.WaitingNever, "faille", "failles"), plural(p.WaitingNever, "aura", "auront"), plural(p.WaitingNever, "son système n'est", "leur système n'est"))
+		paid := ""
+		if p.WaitingNeverPaid {
+			paid = ", hors support payant"
+		}
+		m.printf("\n%s n'en %s jamais : %s plus suivi par la sécurité%s (voir les gestes « Migrer »).\n",
+			count(p.WaitingNever, "faille", "failles"), plural(p.WaitingNever, "aura", "auront"), plural(p.WaitingNever, "son système n'est", "leur système n'est"), paid)
 	}
 }
 

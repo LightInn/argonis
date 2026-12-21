@@ -27,6 +27,7 @@ type Report struct {
 	Waiting     int       // failles sans correctif publié : à l'éditeur de livrer
 	WaitingKEV  int       // dont exploitées en vrai
 	Never       int       // dont sur des systèmes en fin de support : aucun correctif ne viendra
+	NeverPaid   bool      // l'un d'eux a encore un support payant (ELTS)
 	Silent      []Silence // machines silencieuses
 	Added       []string  // machines arrivées cette semaine
 	Unverified  []string  // machines dont le contrôle d'intrusion ne prouve rien
@@ -114,7 +115,7 @@ func folderReport(ctx context.Context, st *store.Store, r Report) (Report, error
 }
 
 func addPlan(r *Report, plan store.ActionPlan) {
-	r.Waiting, r.WaitingKEV, r.Never = plan.Waiting, plan.WaitingExploited, plan.WaitingNever
+	r.Waiting, r.WaitingKEV, r.Never, r.NeverPaid = plan.Waiting, plan.WaitingExploited, plan.WaitingNever, plan.WaitingNeverPaid
 	for _, a := range plan.Actions {
 		switch {
 		case a.Decided():
@@ -208,14 +209,7 @@ func (r Report) Text() string {
 		lines = append(lines, "Machines : "+r.machines()+".")
 	}
 	if r.Waiting > 0 {
-		l := fmt.Sprintf("Éditeur : %s sans correctif publié", plural(r.Waiting, "faille"))
-		if r.WaitingKEV > 0 {
-			l += fmt.Sprintf(" (dont %d exploitée%s)", r.WaitingKEV, s(r.WaitingKEV))
-		}
-		if r.Never > 0 {
-			l += fmt.Sprintf(" ; %d n'en aur%s jamais : système en fin de support", r.Never, map[bool]string{true: "a", false: "ont"}[r.Never == 1])
-		}
-		lines = append(lines, l+".")
+		lines = append(lines, r.waitingLine())
 	}
 	if r.Link != "" {
 		lines = append(lines, r.todoLink())
@@ -356,4 +350,20 @@ func plural(n int, word string) string {
 // SendReport envoie le rapport à une destination.
 func (n *Notifier) SendReport(ctx context.Context, h Hook, r Report) error {
 	return n.Sender.Send(ctx, h, Alert{Title: r.Title(), Report: r.Text(), Link: r.Link})
+}
+
+// waitingLine : « Éditeur : 12 failles sans correctif publié (dont 1 exploitée) ; 5 n'en auront
+// jamais : système en fin de support ».
+func (r Report) waitingLine() string {
+	l := fmt.Sprintf("Éditeur : %s sans correctif publié", plural(r.Waiting, "faille"))
+	if r.WaitingKEV > 0 {
+		l += fmt.Sprintf(" (dont %d exploitée%s)", r.WaitingKEV, s(r.WaitingKEV))
+	}
+	if r.Never > 0 {
+		l += fmt.Sprintf(" ; %d n'en aur%s jamais : système en fin de support", r.Never, map[bool]string{true: "a", false: "ont"}[r.Never == 1])
+		if r.NeverPaid {
+			l += " (hors support payant)"
+		}
+	}
+	return l + "."
 }

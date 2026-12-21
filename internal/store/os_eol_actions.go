@@ -61,7 +61,8 @@ type osEndGroup struct {
 }
 
 // osEndActions ajoute les gestes de fin de support, y fond les reconstructions des images de ces
-// systèmes, et renvoie les failles qui n'attendent que sur des systèmes en fin de support.
+// systèmes, et renvoie les failles qui n'attendent que sur des systèmes en fin de support (vrai :
+// l'un d'eux a encore un support payant).
 // Appelé après groupRebuilds et avant settle.
 func osEndActions(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map[string]targetLinks, now time.Time) map[string]bool {
 	var mine []*Finding
@@ -78,7 +79,7 @@ func osEndActions(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map
 		switch {
 		case f.Fixed != "":
 		case ended && f.OSEnd.Never():
-			never[f.VulnID] = true
+			never[f.VulnID] = never[f.VulnID] || f.OSEnd.Paid
 		default:
 			elsewhere[f.VulnID] = true
 		}
@@ -130,15 +131,26 @@ func absorbRebuilds(acc map[string]*actAcc, c *planCounts, groups map[string]*os
 	}
 }
 
-// countWaiting : parmi les failles en attente, celles de set.
-func (c *planCounts) countWaiting(set map[string]bool) int {
+// countWaiting : parmi les failles en attente, celles de never.
+func (c *planCounts) countWaiting(never map[string]bool) int {
 	n := 0
-	for v := range set {
+	for v := range never {
 		if c.waiting[v] {
 			n++
 		}
 	}
 	return n
+}
+
+// paidAmong : l'une des failles comptées attend sur un système qu'un support payant couvre
+// encore (ELTS de Debian) : « jamais » s'entend hors de lui.
+func (c *planCounts) paidAmong(never map[string]bool) bool {
+	for v, paid := range never {
+		if paid && c.waiting[v] {
+			return true
+		}
+	}
+	return false
 }
 
 // groupFor : le geste du système o, créé au premier besoin.

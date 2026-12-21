@@ -41,6 +41,7 @@ func TestOSEndPages(t *testing.T) {
 		"Migrer Debian 11 vers Debian 13 sur vieux",
 		"système en fin de support",
 		"dont 2 pour rien",
+		"hors support payant",
 		"aucun noyau corrigé ne viendra, Debian 11 n'est plus suivie",
 	} {
 		if !strings.Contains(body, want) {

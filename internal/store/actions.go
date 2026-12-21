@@ -222,6 +222,9 @@ type ActionPlan struct {
 	// WaitingNever : parmi les failles en attente, celles qui n'attendent que sur des systèmes en
 	// fin de support : aucun correctif ne viendra (voir os_eol_actions.go).
 	WaitingNever int
+	// WaitingNeverPaid : l'un de ces systèmes a encore un support payant (ELTS) : « jamais »
+	// s'entend hors de lui.
+	WaitingNeverPaid bool
 	// Kernels : le noyau de chaque machine dont le noyau a des failles, y compris quand il n'y a rien
 	// à faire avant le prochain noyau de la distribution (ses failles sont alors en attente).
 	Kernels []KernelState
@@ -528,7 +531,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	c.settle()
 	plan := ActionPlan{
 		Open: len(c.open), Fixable: len(c.fixable), Waiting: len(c.waiting), WaitingExploited: len(c.waitingKEV),
-		NoRepo: !bumps.hasRepos, Kernels: kern.list(acc), WaitingNever: c.countWaiting(never),
+		NoRepo: !bumps.hasRepos, Kernels: kern.list(acc), WaitingNever: c.countWaiting(never), WaitingNeverPaid: c.paidAmong(never),
 	}
 	for _, x := range acc {
 		a := x.finish(c.scopeVulns)

@@ -171,7 +171,7 @@ func TestOSEndAction(t *testing.T) {
 		}
 	}
 	// DEBIAN-XML2 attend aussi sur Debian 13 : seules DEBIAN-XML et la faille du noyau attendent pour rien.
-	if plan.Waiting != 3 || plan.WaitingNever != 2 {
+	if plan.Waiting != 3 || plan.WaitingNever != 2 || !plan.WaitingNeverPaid {
 		t.Errorf("en attente %d, dont jamais %d", plan.Waiting, plan.WaitingNever)
 	}
 	if len(plan.Kernels) != 1 || plan.Kernels[0].State != KernelWaiting || plan.Kernels[0].OSEnded != "Debian 11" {

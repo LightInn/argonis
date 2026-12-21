@@ -26,17 +26,18 @@ type Process struct {
 	// options (--auth, --skip-grant-tables). Elle peut porter un secret (--requirepass x) :
 	// elle ne sort jamais du collecteur, rien n'en est copié dans le rapport.
 	Args []string
-	// Host : le processus est dans l'espace de montage de l'hôte, vérifié. Faux quand cet
-	// espace est illisible (collecteur en conteneur sans CAP_SYS_PTRACE) : il peut alors
-	// appartenir à un conteneur.
+	// Host : le processus est un programme de l'hôte, vérifié (procOrigin) : son espace de
+	// montage, ou celui d'un service durci par systemd. Faux quand rien ne tranche (collecteur
+	// en conteneur sans CAP_SYS_PTRACE) : il peut alors appartenir à un conteneur.
 	Host bool
 }
 
 // ReadProc lit, sous procDir (« /proc »), les processus du catalogue et leurs sockets TCP en
 // écoute. ok est faux quand les processus ne peuvent pas être lus (/proc absent, comme sous la
 // racine d'une instance Incus inventoriée de l'extérieur) : on ne sait alors pas si un service
-// tourne. Les processus d'un autre espace de montage (conteneurs) sont laissés de côté : un
-// PostgreSQL en conteneur n'est pas celui de l'hôte.
+// tourne. Les processus d'un conteneur (procOrigin) sont laissés de côté : un PostgreSQL en
+// conteneur n'est pas celui de l'hôte ; un service durci par systemd, si. Un zombie ne tourne
+// plus.
 //
 // Le coût est d'une lecture de /proc/<pid>/comm par processus, et du parcours des descripteurs
 // des seuls processus du catalogue : à faire une fois par inventaire.
@@ -46,10 +47,10 @@ func ReadProc(procDir string) (procs []Process, ok bool) {
 	if !readable || err != nil {
 		return nil, false
 	}
-	hostNS := readLink(filepath.Join(procDir, "1", "ns", "mnt"))
+	host, root := readHostIDs(procDir), filepath.Dir(procDir)
 	wanted := exeWanted()
 	for _, e := range entries {
-		if p, ok := readProcess(filepath.Join(procDir, e.Name()), hostNS, wanted, listen); ok {
+		if p, ok := readProcess(root, filepath.Join(procDir, e.Name()), host, wanted, listen); ok {
 			procs = append(procs, p)
 		}
 	}
@@ -71,9 +72,9 @@ func readListen(procDir string) (listen map[string]string, readable bool) {
 	return listen, readable
 }
 
-// readProcess lit un processus du catalogue (ok faux pour tout autre processus, ou pour un
-// processus d'un autre espace de montage que celui de l'hôte).
-func readProcess(dir, hostNS string, wanted map[string]bool, listen map[string]string) (Process, bool) {
+// readProcess lit un processus du catalogue (ok faux pour tout autre processus, pour un
+// processus d'un conteneur ou pour un zombie).
+func readProcess(root, dir string, host hostIDs, wanted map[string]bool, listen map[string]string) (Process, bool) {
 	pid, err := strconv.Atoi(filepath.Base(dir))
 	if err != nil || pid <= 0 {
 		return Process{}, false
@@ -86,11 +87,14 @@ func readProcess(dir, hostNS string, wanted map[string]bool, listen map[string]s
 	if !wanted[name] {
 		return Process{}, false
 	}
-	ns := readLink(filepath.Join(dir, "ns", "mnt"))
-	if hostNS != "" && ns != "" && ns != hostNS {
+	if zombie(dir) {
+		return Process{}, false
+	}
+	origin := procOrigin(root, dir, host)
+	if origin == originOther {
 		return Process{}, false // conteneur
 	}
-	p := Process{PID: pid, Name: name, Exe: readLink(filepath.Join(dir, "exe")), Open: filepath.Join(dir, "exe"), Host: hostNS != "" && ns == hostNS}
+	p := Process{PID: pid, Name: name, Exe: readLink(filepath.Join(dir, "exe")), Open: filepath.Join(dir, "exe"), Host: origin == originHost}
 	if name == exeJava {
 		// Une application Java parmi d'autres : seule sa classe principale dit si c'est un
 		// serveur du catalogue. Sa ligne de commande est longue (options de la JVM, chemins des

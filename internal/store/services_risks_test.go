@@ -177,3 +177,50 @@ func TestExposeEngineFromHost(t *testing.T) {
 		t.Errorf("sans moteur : %v", plan.Actions)
 	}
 }
+
+// Un geste « Protéger » ne dit « pas ouvert sur Internet » que s'il l'a lu : un service dont
+// les processus n'ont pas pu être lus (état inconnu) a une exposition inconnue ; un service
+// arrêté n'est pas ouvert tant qu'il ne redémarre pas.
+func TestHardenUnknownExposure(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "host:db3", []Pkg{
+		{Ecosystem: "Debian:12", Name: "redis", Version: "5:7.0.15-1"},
+		{Ecosystem: "Debian:12", Name: "mariadb", Version: "1:10.11.6-0"},
+	}, ""))
+	must(t, st.SyncTargets(ctx, "db3", []Target{{ID: "db3/host", Kind: KindHost, Name: "db3", Source: "host:db3"}}, ""))
+	conf := "/etc/redis/redis.conf"
+	must(t, st.ReplaceServices(ctx, "db3/host", []report.Service{
+		{
+			Name: "redis", Version: "7.0.15", Package: "redis-server", Source: "redis", Ecosystem: "Debian:12", // État inconnu
+			Binaries: []string{"redis-server"},
+			Config:   &report.ServiceConfig{Files: []string{conf}, Risks: []report.ConfigLine{{Code: services.RiskNoPassword, File: conf, Line: 4}}},
+		},
+		{
+			Name: "mariadb", Version: "10.11.6", Package: "mariadb-server", Source: "mariadb", Ecosystem: "Debian:12", State: services.StateStopped,
+			Binaries: []string{"mariadb-server"},
+			Config:   &report.ServiceConfig{Risks: []report.ConfigLine{{Code: services.RiskSkipGrants}}},
+		},
+	}))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	byTitle := map[string]Action{}
+	for _, a := range plan.Actions {
+		byTitle[a.Title] = a
+	}
+	redis, ok := byTitle["Protéger Redis sur db3 (sans mot de passe)"]
+	if !ok {
+		t.Fatalf("gestes : %v", titles(plan.Actions))
+	}
+	steps := strings.Join(redis.Steps, " ")
+	if strings.Contains(steps, "pas ouvert sur Internet") || !strings.Contains(steps, "exposition est inconnue") {
+		t.Errorf("Redis d'état inconnu : %s", steps)
+	}
+	maria, ok := byTitle["Protéger MariaDB sur db3 (skip-grant-tables)"]
+	if !ok {
+		t.Fatalf("gestes : %v", titles(plan.Actions))
+	}
+	if steps := strings.Join(maria.Steps, " "); !strings.Contains(steps, "MariaDB est arrêté") {
+		t.Errorf("MariaDB arrêtée : %s", steps)
+	}
+}

@@ -73,12 +73,12 @@ func ReadListeners(root string) (ls []Listener, ok bool) {
 	if !readable || err != nil {
 		return nil, false
 	}
-	hostNS := readLink(filepath.Join(procDir, "1", "ns", "mnt"))
+	host := readHostIDs(procDir)
 	ls, byInode := indexSockets(socks)
 	libs := make([]map[string]bool, len(ls))
 	for _, e := range entries {
 		if _, err := strconv.Atoi(e.Name()); err == nil {
-			readOwner(root, filepath.Join(procDir, e.Name()), hostNS, ls, byInode, libs)
+			readOwner(root, filepath.Join(procDir, e.Name()), host, ls, byInode, libs)
 		}
 	}
 	for i, set := range libs {
@@ -89,7 +89,7 @@ func ReadListeners(root string) (ls []Listener, ok bool) {
 
 // readOwner ajoute le processus dir aux sockets en écoute qu'il tient, et les objets
 // partagés qu'il a chargés quand c'est un programme de l'hôte (pas systemd ni inetd).
-func readOwner(root, dir, hostNS string, ls []Listener, byInode map[string]int, libs []map[string]bool) {
+func readOwner(root, dir string, host hostIDs, ls []Listener, byInode map[string]int, libs []map[string]bool) {
 	var o *Owner
 	var loaded []string
 	eachSocket(filepath.Join(dir, "fd"), func(inode string) {
@@ -99,7 +99,7 @@ func readOwner(root, dir, hostNS string, ls []Listener, byInode map[string]int, 
 		}
 		if o == nil {
 			o = &Owner{}
-			*o = ownerOf(root, dir, hostNS)
+			*o = ownerOf(root, dir, host)
 			if o.Kind == ownerHost && !superServers[filepath.Base(o.Exe)] {
 				loaded = sharedObjects(dir)
 			}
@@ -156,29 +156,19 @@ func indexSockets(socks map[string]string) ([]Listener, map[string]int) {
 	return ls, byInode
 }
 
-// ownerOf : l'exécutable d'un processus et d'où il vient.
-func ownerOf(root, dir, hostNS string) Owner {
-	exe, deleted := strings.CutSuffix(readLink(filepath.Join(dir, "exe")), " (deleted)")
-	if exe == "" || hostNS == "" {
-		return Owner{Exe: exe}
+// ownerOf : l'exécutable d'un processus et d'où il vient (procOrigin).
+func ownerOf(root, dir string, host hostIDs) Owner {
+	exe, _ := strings.CutSuffix(readLink(filepath.Join(dir, "exe")), " (deleted)")
+	if exe == "" {
+		return Owner{}
 	}
-	switch ns := readLink(filepath.Join(dir, "ns", "mnt")); {
-	case ns == "":
-		return Owner{Exe: exe}
-	case ns == hostNS:
+	switch procOrigin(root, dir, host) {
+	case originHost:
 		return Owner{Exe: exe, Kind: ownerHost, Unit: unitOf(dir)}
-	case deleted:
-		return Owner{Exe: exe} // remplacé depuis : on ne peut plus le comparer à celui de l'hôte
+	case originOther:
+		return Owner{Exe: exe, Kind: ownerOther}
 	}
-	running, err1 := os.Stat(filepath.Join(dir, "exe"))
-	onHost, err2 := os.Stat(filepath.Join(root, exe))
-	switch {
-	case err1 != nil:
-		return Owner{Exe: exe}
-	case err2 == nil && os.SameFile(running, onHost):
-		return Owner{Exe: exe, Kind: ownerHost, Unit: unitOf(dir)} // service isolé par systemd
-	}
-	return Owner{Exe: exe, Kind: ownerOther}
+	return Owner{Exe: exe}
 }
 
 // unitOf : le fichier d'unité systemd du processus, lu dans son cgroup

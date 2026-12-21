@@ -77,6 +77,8 @@ func TestDetectFromFakeProc(t *testing.T) {
 	f.proc("200", "redis-server", "/usr/bin/redis-server", hostNS, "1002")
 	f.proc("300", "nginx", "/usr/sbin/nginx", hostNS, "2001")
 	f.proc("400", "mongod", "/usr/bin/mongod", "mnt:[4026532999]", "1001") // dans un conteneur : ignoré
+	f.link("1/ns/pid", hostPID)
+	f.link("400/ns/pid", otherPID)
 	f.proc("500", "bash", "/usr/bin/bash", hostNS)
 	procs, ok := ReadProc(f.root)
 	if !ok {

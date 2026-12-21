@@ -200,14 +200,30 @@ func hardenSteps(a *Action, x *actAcc) ([]string, string) {
 		}
 	}
 	steps := riskSteps(rs)
-	switch h.Reach() {
-	case ReachCheck:
-		steps = append(steps, h.Label+" écoute sur toutes les interfaces d'une machine sans adresse publique : tout le réseau local le joint, et Internet aussi si un port lui est redirigé. Ce réglage reste à corriger, avant de vérifier l'exposition.")
-	case ReachLocal, ReachNone:
-		steps = append(steps, h.Label+" n'est pas ouvert sur Internet : ce réglage reste à corriger, une application de la machine ou du réseau local peut l'exploiter, et il suffira d'ouvrir le port pour l'exposer.")
+	if r := hardenReach(h); r != "" {
+		steps = append(steps, r)
 	}
 	a.Verify = fixCheck(h, rs) // lecture seule : utile même sans commande
 	return steps, fixCommand(h, rs, a.Deploy)
+}
+
+// hardenReach : ce que le geste « Protéger » dit de l'exposition de la base. « Pas ouvert sur
+// Internet » seulement quand les processus ont été lus : sans eux (état inconnu, instance lue
+// de l'extérieur), l'exposition est inconnue, pas absente. Rien quand il est ouvert : son
+// geste « Fermer » le dit.
+func hardenReach(h *HostService) string {
+	const fix = "ce réglage reste à corriger, une application de la machine ou du réseau local peut l'exploiter, et il suffira d'ouvrir le port pour l'exposer."
+	switch {
+	case h.Reach() == ReachInternet:
+		return ""
+	case h.Reach() == ReachCheck:
+		return h.Label + " écoute sur toutes les interfaces d'une machine sans adresse publique : tout le réseau local le joint, et Internet aussi si un port lui est redirigé. Ce réglage reste à corriger, avant de vérifier l'exposition."
+	case h.Reach() == ReachLocal || h.State == services.StateRunning:
+		return h.Label + " n'est pas ouvert sur Internet : " + fix
+	case h.State == services.StateStopped:
+		return h.Label + " est arrêté : ce réglage reste à corriger, il s'appliquera dès son redémarrage, et il suffira d'ouvrir le port pour l'exposer."
+	}
+	return "Argonis n'a pas pu lire si " + h.Label + " tourne ni où il écoute : son exposition est inconnue, vérifiez-la sur la machine (ss -tlnp). Ce réglage reste à corriger dans tous les cas."
 }
 
 // actionService : le service d'un geste de base, avec ses réglages dangereux.

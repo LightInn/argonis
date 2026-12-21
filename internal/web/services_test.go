@@ -50,4 +50,8 @@ func TestHostServicesBlock(t *testing.T) {
 			t.Errorf("%q absent de la fiche", want)
 		}
 	}
+	// Les gestes d'abord : à 375 px, les services repousseraient « À faire » d'un écran.
+	if a, sv := strings.Index(body, `id="actions"`), strings.Index(body, "Services de la machine"); a < 0 || sv < a {
+		t.Errorf("« À faire » (%d) doit venir avant les services (%d)", a, sv)
+	}
 }

@@ -10,14 +10,15 @@
 </header>
 {{end}}
 
-{{template "host-services" .Services}}
-
 {{if .Actions}}
 <section id="actions">
 <h2 class="section">À faire <span class="cap">{{len .Actions}} {{plural (len .Actions) "geste" "gestes"}}</span></h2>
 <div class="act-rows">{{range actionRows .Actions}}{{template "actionrow" .}}{{end}}</div>
 </section>
 {{end}}
+
+{{/* Après les gestes : à 375 px, cinq services repousseraient « À faire » d'un écran. */}}
+{{template "host-services" .Services}}
 
 <section id="findings-sec">
 <h2 class="section">Failles {{if .Target.Noise}}<a class="cap" href="/targets/{{pathEsc .Target.ID}}?relevance=noise#findings">+{{.Target.Noise}} {{plural .Target.Noise "masquée" "masquées"}}</a>{{end}}</h2>

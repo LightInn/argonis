@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -54,6 +55,10 @@ func TestPageBudgets(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := srv.Handler()
+	// Comme TestWorkPageBudgets : sans GC et sur un seul P, la mesure reprend le compresseur
+	// gzip laissé au pool par le rendu de chauffe au lieu d'en compter un neuf (0,8 Mo).
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	get := func(path string) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, path, http.NoBody))

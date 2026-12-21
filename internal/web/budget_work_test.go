@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -51,6 +52,13 @@ func TestWorkPageBudgets(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := srv.Handler()
+	// Le rendu de chauffe laisse un compresseur gzip dans le pool de renderCached ; la mesure
+	// doit le reprendre, sinon elle compte un compresseur neuf (0,8 Mo) quelle que soit la page.
+	// Un GC entre les deux vide le pool, et un autre P que celui de la chauffe ne voit pas son
+	// emplacement privé : selon le tas et l'ordonnancement, 2 passages sur 9 du paquet entier
+	// dépassaient. Sans GC et sur un seul P, chaque mesure ne compte que le rendu.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	get := func(path string) int {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, path, http.NoBody))

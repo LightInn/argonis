@@ -1,6 +1,7 @@
 package store
 
 import (
+	"path"
 	"strconv"
 	"strings"
 
@@ -148,16 +149,28 @@ func nodeKubeHow(s *ScanSource, denied bool) ([]string, string) {
 	kubectl := kubectlFor(s.Kubeconfig)
 	where := "sur " + s.Reporter
 	if denied {
-		return []string{
+		steps := []string{
 			"L'API du cluster refuse les identifiants qu'Argonis lit dans " + s.Kubeconfig + " " + where + " : certificat expiré ou renouvelé, jeton changé, ou droits retirés à cet utilisateur.",
 			"Le kubeconfig de l'administrateur (serveur) lit tout le cluster ; celui du kubelet (agent) ne lit que les pods de son nœud, avec les droits du nœud.",
 			"Vérifier que ce fichier permet de lister les pods ; s'il a été remplacé, redémarrer le collecteur pour qu'il le relise.",
-		}, "sudo " + kubectl + " auth can-i list pods -A"
+		}
+		if kubeletIdentity(s.Kubeconfig) && s.Node != "" {
+			// L'autorisation Node ne laisse le kubelet lister que les pods de son nœud (depuis
+			// Kubernetes 1.32) : auth can-i list pods -A répondrait « no » sur un agent sain.
+			return steps, "sudo " + kubectl + " get pods -A --field-selector spec.nodeName=" + s.Node + " -o name | head -3"
+		}
+		return steps, "sudo " + kubectl + " auth can-i list pods -A"
 	}
 	return []string{
 		"Le collecteur n'a pas joint l'API du cluster avec " + s.Kubeconfig + " " + where + " : distribution arrêtée, ou adresse du kubeconfig injoignable.",
 		"Tant que la liste manque, les pods connus sont gardés tels quels, sans nouvelles images lues.",
 	}, "sudo " + kubectl + " get --raw /readyz"
+}
+
+// kubeletIdentity : le kubeconfig est celui du kubelet d'un nœud agent (kubelet.kubeconfig de
+// k3s et RKE2, kubelet.conf de k0s et kubeadm, kubelet.config de MicroK8s).
+func kubeletIdentity(kubeconfig string) bool {
+	return strings.Contains(path.Base(kubeconfig), "kubelet")
 }
 
 // kubectlFor : la commande kubectl de la distribution du kubeconfig (sur RKE2, kubectl n'est

@@ -36,6 +36,12 @@ func TestKubeSourceHow(t *testing.T) {
 			[]string{"helm", "serviceaccount"},
 		},
 		{
+			"nœud agent k3s, refus",
+			report.Source{Kind: report.SourceKube, Name: "prod", Node: "srv-a", Kubeconfig: "/var/lib/rancher/k3s/agent/kubelet.kubeconfig", Error: denied},
+			[]string{"sudo k3s kubectl --kubeconfig /var/lib/rancher/k3s/agent/kubelet.kubeconfig get pods -A --field-selector spec.nodeName=srv-a -o name"},
+			[]string{"helm", "auth can-i"},
+		},
+		{
 			"nœud RKE2, injoignable",
 			report.Source{Kind: report.SourceKube, Name: "prod", Node: "srv-a", Kubeconfig: "/etc/rancher/rke2/rke2.yaml", Error: down},
 			[]string{"sudo /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml get --raw /readyz"},

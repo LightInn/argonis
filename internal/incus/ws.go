@@ -25,6 +25,8 @@ const (
 	wsText   = 0x1
 	wsBinary = 0x2
 	wsClose  = 0x8
+	wsPing   = 0x9
+	wsPong   = 0xa
 )
 
 // wsGUID : la constante du protocole qui sert à vérifier la réponse du serveur.
@@ -124,10 +126,12 @@ func (w *wsConn) Read(p []byte) (int, error) {
 			w.left = n
 		case wsText, wsClose:
 			w.eof = true
-		default:
+		case wsPing, wsPong: // au plus 125 octets (header)
 			if _, err := w.br.Discard(int(n)); err != nil {
 				return 0, err
 			}
+		default: // codes réservés
+			return 0, errWSFrame
 		}
 	}
 	if int64(len(p)) > w.left {

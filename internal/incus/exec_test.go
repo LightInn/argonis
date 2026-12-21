@@ -2,6 +2,7 @@ package incus
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -155,7 +156,7 @@ func (f *fakeExecd) stdoutWS(conn net.Conn) {
 	default: // en deux fragments, un ping entre eux, puis la barrière
 		half := len(f.stdout) / 2
 		_, _ = conn.Write(serverFrame(false, wsBinary, []byte(f.stdout[:half])))
-		_, _ = conn.Write(serverFrame(true, 0x9, []byte("keepalive")))
+		_, _ = conn.Write(serverFrame(true, wsPing, []byte("keepalive")))
 		_, _ = conn.Write(serverFrame(true, wsCont, []byte(f.stdout[half:])))
 		_, _ = conn.Write(serverFrame(true, wsText, nil))
 	}
@@ -260,5 +261,14 @@ func TestExecOutputDeadline(t *testing.T) {
 	case <-f.killed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("la commande n'a pas été tuée à l'échéance")
+	}
+}
+
+// Une trame d'un code réservé n'est pas sautée : le flux est invalide.
+func TestWSReservedOpcode(t *testing.T) {
+	frames := append(serverFrame(true, 0x3, make([]byte, 10)), serverFrame(true, wsBinary, []byte("x"))...)
+	w := &wsConn{br: bufio.NewReader(bytes.NewReader(frames))}
+	if _, err := io.ReadAll(w); !errors.Is(err, errWSFrame) {
+		t.Fatalf("code réservé : %v", err)
 	}
 }

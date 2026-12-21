@@ -1,5 +1,6 @@
 //! Tests de bout en bout du client contre le faux serveur.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use super::{MockServer, rfc3339};
@@ -88,12 +89,20 @@ fn plan_and_vuln() {
     let plan = conn.actions().unwrap();
     assert!(!plan.actions.is_empty() && plan.actions[0].urgent);
     assert!(plan.fixable > 0 && plan.waiting > 0 && plan.fixable + plan.waiting == plan.open);
-    // Chaque geste corrige quelque chose, sauf une migration de service : elle n'a pas de faille
-    // connue, seulement une branche plus maintenue
-    let (migrations, fixing): (Vec<&Action>, Vec<&Action>) = plan.actions.iter().partition(|a| a.kind == "service");
-    assert!(fixing.iter().all(|a| a.fixes > 0 && a.after + a.fixes == a.before && !a.targets.is_empty()));
-    assert!(migrations.iter().all(|a| a.fixes == 0 && a.service.as_ref().is_some_and(|s| s.migrate)));
-    assert_eq!(migrations.len(), 1);
+    // Chaque geste corrige quelque chose, sauf ceux qui n'ont pas de faille à corriger : la
+    // migration d'un service plus maintenu, une exposition à vérifier, un redémarrage en attente
+    let (fixing, other): (Vec<&Action>, Vec<&Action>) = plan.actions.iter().partition(|a| a.fixes > 0);
+    assert!(fixing.iter().all(|a| a.after + a.fixes == a.before && !a.targets.is_empty()));
+    let kinds: BTreeSet<&str> = other.iter().map(|a| a.kind.as_str()).collect();
+    assert_eq!(kinds, ["expose", "restart", "service"].into());
+    assert!(other.iter().filter(|a| a.kind == "service").all(|a| a.service.as_ref().is_some_and(|s| s.migrate)));
+    let check = other.iter().find(|a| a.kind == "expose").unwrap();
+    assert!(check.to_check && !check.urgent && !check.verify.is_empty(), "à vérifier, pas urgent");
+    // Les mises à jour automatiques d'une machine qui ne passent plus, dites par son geste
+    assert!(plan.actions.iter().any(|a| a.auto.as_ref().is_some_and(|x| x.state == "stalled")));
+    // Un geste décidé : hors des urgents, compté à part, en dernier
+    assert_eq!(plan.decided, 1);
+    assert!(plan.actions.last().is_some_and(|a| a.decided() && !a.urgent && !a.useful()));
     // Ce que l'API a gagné en v0.11 et v0.12, présent dans la démonstration
     assert!(plan.no_repo);
     assert!(plan.actions.iter().any(|a| !a.notes.is_empty() && a.notes.iter().all(|n| a.steps.contains(n))));
@@ -102,7 +111,30 @@ fn plan_and_vuln() {
     assert!(plan.actions[..upkeep].iter().all(Action::useful) && !plan.actions[upkeep].useful());
     let vuln = conn.vuln("DEMO-2026-0001").unwrap();
     assert_eq!(vuln.findings.len(), 2);
+    assert!(MockServer::start_quiet("calme").is_ok());
     assert_eq!(conn.vuln("inconnue").err().unwrap().api_code(), Some(&ApiCode::NotFound));
+}
+
+#[test]
+fn a_whole_gesture_is_decided_then_reopened() {
+    let srv = MockServer::start("test").unwrap();
+    let (_, mut conn) = approved(&srv);
+    let plan = conn.actions().unwrap();
+    let urgent = plan.actions.iter().find(|a| a.urgent).unwrap().id.clone();
+    // Un risque accepté demande sa raison ; un geste ne se déclare pas faux positif
+    assert!(conn.decide_action(&urgent, "accepted", "", "").is_err());
+    assert!(conn.decide_action(&urgent, "false_positive", "non", "").is_err());
+    assert!(conn.decide_action("image|inconnue", "in_progress", "", "").is_err());
+    conn.decide_action(&urgent, "in_progress", "PR ouverte", "").unwrap();
+    let plan = conn.actions().unwrap();
+    let a = plan.actions.iter().find(|a| a.id == urgent).unwrap();
+    assert!(a.decided() && !a.urgent, "sorti des urgents");
+    assert_eq!(a.decision.as_ref().map(|d| d.note.as_str()), Some("PR ouverte"));
+    assert_eq!(plan.decided, 2);
+    // Retirer la décision : le geste est de nouveau urgent
+    conn.decide_action(&urgent, "open", "", "").unwrap();
+    let plan = conn.actions().unwrap();
+    assert!(plan.actions.iter().find(|a| a.id == urgent).is_some_and(|a| a.urgent && a.decision.is_none()));
 }
 
 #[test]

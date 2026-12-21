@@ -338,6 +338,19 @@ impl Connection {
         )
     }
 
+    /// Décide d'un geste entier (`POST /api/v1/actions/decision`) : `in_progress`, postponed
+    /// (`until` requis), accepted (`note` requise), ou open pour retirer la décision.
+    ///
+    /// # Errors
+    ///
+    /// Voir [`Connection`] ; 404 `not_found` si le geste n'est plus dans le plan.
+    pub fn decide_action(&mut self, action: &str, status: &str, note: &str, until: &str) -> Result<serde_json::Value> {
+        self.post_json(
+            &["api", "v1", "actions", "decision"],
+            &serde_json::json!({"action_id": action, "status": status, "note": note, "until": until}),
+        )
+    }
+
     /// La fiche d'une faille et ses constats.
     ///
     /// # Errors

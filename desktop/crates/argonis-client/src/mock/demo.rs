@@ -10,9 +10,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 
 use crate::model::{
-    Action, ActionLink, ActionService, ActionTarget, Counts, Finding, History, HistoryDay, HistoryEvent, HistoryQuery,
-    HistoryTotals, IntrusionNode, IntrusionReport, IntrusionRun, IntrusionSignal, LastScan, Node, Plan, Summary,
-    Target, Vuln, rfc3339,
+    Action, ActionAuto, ActionDecision, ActionLink, ActionService, ActionTarget, Counts, Finding, History, HistoryDay,
+    HistoryEvent, HistoryQuery, HistoryTotals, IntrusionNode, IntrusionReport, IntrusionRun, IntrusionSignal, LastScan,
+    Node, Plan, Summary, Target, Vuln, rfc3339,
 };
 
 #[derive(Debug, Default, Deserialize)]
@@ -22,6 +22,9 @@ struct DemoFile {
     nodes: Vec<DemoNode>,
     vulns: Vec<DemoVuln>,
     decisions: Vec<Decision>,
+    gestures: Vec<Action>,
+    autos: Vec<DemoAuto>,
+    gesture_decisions: Vec<GestureDecision>,
     history: Vec<DemoEvent>,
     intrusion: DemoIntrusion,
 }
@@ -71,6 +74,84 @@ struct Decision {
     status: String,
     note: String,
     postponed_hours: u64,
+}
+
+/// Les mises à jour automatiques d'une machine, appliquées à son geste `host`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct DemoAuto {
+    target: String,
+    tool: String,
+    state: String,
+    last_run_hours_ago: u64,
+}
+
+/// Une décision prise sur un geste entier, datée en jours.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct GestureDecision {
+    action: String,
+    status: String,
+    note: String,
+    days_ago: u64,
+    until_days: u64,
+}
+
+/// Ce que le plan de démonstration ajoute aux gestes qu'il calcule : les gestes sans faille
+/// corrigée (exposition à vérifier, redémarrage), les mises à jour automatiques des machines
+/// et les décisions sur des gestes entiers (que `POST /api/v1/actions/decision` modifie).
+#[derive(Debug, Default)]
+pub(super) struct Extra {
+    gestures: Vec<Action>,
+    autos: Vec<(String, ActionAuto)>,
+    pub(super) decisions: BTreeMap<String, ActionDecision>,
+}
+
+/// Les ajouts au plan ; aucun pour un serveur calme, qui ne demande rien.
+pub(super) fn extra(quiet: bool) -> Extra {
+    if quiet {
+        return Extra::default();
+    }
+    let file = load();
+    let autos = file
+        .autos
+        .into_iter()
+        .map(|a| {
+            let last_run = ago(a.last_run_hours_ago * 3600);
+            (a.target, ActionAuto { tool: a.tool, state: a.state, last_run })
+        })
+        .collect();
+    let decisions = file
+        .gesture_decisions
+        .into_iter()
+        .map(|d| {
+            let decision = ActionDecision {
+                status_label: status_label(&d.status).into(),
+                until: if d.until_days > 0 {
+                    rfc3339(SystemTime::now() + Duration::from_secs(d.until_days * 86_400))
+                } else {
+                    String::new()
+                },
+                decided_at: ago(d.days_ago * 86_400),
+                status: d.status,
+                note: d.note,
+                ..Default::default()
+            };
+            (d.action, decision)
+        })
+        .collect();
+    Extra { gestures: file.gestures, autos, decisions }
+}
+
+/// Le statut d'une décision en toutes lettres, comme le serveur
+pub(super) fn status_label(status: &str) -> &'static str {
+    match status {
+        "in_progress" => "En cours",
+        "postponed" => "Reporté",
+        "accepted" => "Risque accepté",
+        "false_positive" => "Faux positif",
+        _ => "À traiter",
+    }
 }
 
 /// Un événement de l'historique, daté en jours avant aujourd'hui et heure du jour.
@@ -311,7 +392,7 @@ fn distinct(fs: &[&Finding]) -> u32 {
 /// Le plan d'action de la démonstration, déduit des constats comme le ferait le serveur (en
 /// plus simple) : un geste par cible, qui corrige ses failles à correctif publié. Celui qui ne
 /// corrige que du bruit est de l'entretien (`relevant` à zéro) et passe après les autres.
-pub(super) fn plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
+pub(super) fn plan(summary: &Summary, vulns: &[Vuln], extra: &Extra) -> Plan {
     let all: Vec<&Finding> = vulns.iter().flat_map(|v| v.findings.iter()).filter(|f| !is_dismissed(f)).collect();
     let open: Vec<&Finding> = all.iter().copied().filter(|f| is_relevant(f)).collect();
     let mut by_target: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
@@ -325,17 +406,31 @@ pub(super) fn plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
         .filter_map(|(tid, fs)| Some(action(summary.targets.iter().find(|t| t.id == tid)?, &fs)))
         .flatten()
         .chain(summary.targets.iter().flat_map(migrations))
+        .chain(extra.gestures.iter().cloned())
         .collect();
+    for a in &mut actions {
+        if let Some((_, auto)) =
+            extra.autos.iter().find(|(t, _)| a.kind == "host" && a.targets.iter().any(|x| &x.id == t))
+        {
+            with_auto(a, auto);
+        }
+        // Une décision qui tient sort le geste des urgents ; il passe après les autres
+        if let Some(d) = extra.decisions.get(&a.id) {
+            a.decision = Some(d.clone());
+            a.urgent = false;
+        }
+    }
     actions.sort_by(|a, b| {
-        b.urgent
-            .cmp(&a.urgent)
+        a.decided()
+            .cmp(&b.decided())
+            .then(b.urgent.cmp(&a.urgent))
             .then(b.useful().cmp(&a.useful()))
             .then(b.priority.cmp(&a.priority))
             .then(b.fixes.cmp(&a.fixes))
     });
     Plan {
         urgent: count(actions.iter().filter(|a| a.urgent).count()),
-        actions,
+        decided: count(actions.iter().filter(|a| a.decided()).count()),
         open: distinct(&open),
         fixable: distinct(&fixable),
         waiting: distinct(&open) - distinct(&fixable),
@@ -343,7 +438,30 @@ pub(super) fn plan(summary: &Summary, vulns: &[Vuln]) -> Plan {
         ready: 0,
         // La démonstration n'a aucun dépôt d'infrastructure connecté : la page le dit une fois
         no_repo: true,
+        kernels: Vec::new(),
+        actions,
     }
+}
+
+/// Le geste `host` d'une machine qui installe seule ses correctifs : le titre et la première
+/// étape, comme le serveur
+fn with_auto(a: &mut Action, auto: &ActionAuto) {
+    let target = a.targets.first().map(|t| t.name.clone()).unwrap_or_default();
+    if auto.state == "pending" {
+        a.title = format!("Les correctifs de sécurité de {target} s'installeront seuls cette nuit");
+        a.steps.insert(0, format!("{} les installera à son prochain passage : rien à faire.", auto.tool));
+    } else {
+        a.title = format!("{} ne passe plus sur {target}", auto.tool);
+        a.steps.insert(
+            0,
+            format!(
+                "{} est actif sur {target} mais des correctifs de sécurité attendent depuis plus de 48 h.",
+                auto.tool
+            ),
+        );
+        a.steps.insert(1, "Voir pourquoi : systemctl status apt-daily-upgrade.timer, puis /var/log/unattended-upgrades/unattended-upgrades.log.".into());
+    }
+    a.auto = Some(auto.clone());
 }
 
 /// Un service de l'éditeur dont la branche n'est plus maintenue : un geste sans faille connue,
@@ -354,7 +472,12 @@ fn migrations(t: &Target) -> impl Iterator<Item = Action> + '_ {
         kind: "service".into(),
         title: format!("Migrer {} {} (plus maintenu) sur {}", s.label, s.branch, t.node),
         project: t.node.clone(),
-        targets: vec![ActionTarget { id: t.id.clone(), name: t.display_name().to_owned(), node: t.node.clone() }],
+        targets: vec![ActionTarget {
+            id: t.id.clone(),
+            name: t.display_name().to_owned(),
+            node: t.node.clone(),
+            ..Default::default()
+        }],
         package: s.package.clone(),
         from: s.version.clone(),
         relevant: Some(0),
@@ -406,7 +529,7 @@ fn action(t: &Target, fs: &[&Finding]) -> Option<Action> {
         kind: kind.into(),
         title,
         project,
-        targets: vec![ActionTarget { id: t.id.clone(), name, node: t.node.clone() }],
+        targets: vec![ActionTarget { id: t.id.clone(), name, node: t.node.clone(), ..Default::default() }],
         vulns: vs,
         fixes,
         relevant: Some(distinct(&useful)),

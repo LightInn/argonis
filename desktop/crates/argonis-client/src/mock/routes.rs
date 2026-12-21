@@ -11,8 +11,8 @@ use url::Url;
 
 use super::{Challenge, Device, MockServer, State, demo, random_bytes, random_token};
 use crate::model::{
-    ChallengeRequest, ChallengeResponse, DeviceStatus, Finding, Findings, HistoryQuery, PairRequest, PairResponse,
-    SEVERITIES, SessionRequest, SessionResponse, StatusResponse, priority_rank, rfc3339,
+    ActionDecision, ChallengeRequest, ChallengeResponse, DeviceStatus, Finding, Findings, HistoryQuery, PairRequest,
+    PairResponse, SEVERITIES, SessionRequest, SessionResponse, StatusResponse, priority_rank, rfc3339,
 };
 use crate::pairing::verification_code;
 
@@ -123,7 +123,7 @@ fn authed_route(st: &mut State, device: &str, ctx: &Ctx<'_>) -> Reply {
             .map_or_else(|| err(404, "not_found", "faille inconnue"), |v| (200, json!(v))),
         ("GET", ["api", "v1", "remediation"]) => remediation(st, ctx),
         ("GET", ["api", "v1", "announcements"]) => announcements(),
-        ("GET", ["api", "v1", "actions"]) => (200, json!(demo::plan(&st.summary, &st.vulns))),
+        ("GET", ["api", "v1", "actions"]) => (200, json!(demo::plan(&st.summary, &st.vulns, &st.extra))),
         ("GET", ["api", "v1", "actions", "open-pr"]) => open_pr_status(ctx),
         ("POST", ["api", "v1", "actions", "open-pr"]) => open_pr(st, ctx),
         ("POST", ["api", "v1", "actions", "decision"]) => action_decision(st, ctx),
@@ -304,7 +304,7 @@ fn open_pr(st: &State, ctx: &Ctx<'_>) -> Reply {
     if action.is_empty() || repo.is_empty() || file.is_empty() {
         return err(400, "invalid_request", "action, repo et file sont requis");
     }
-    if !demo::plan(&st.summary, &st.vulns).actions.iter().any(|a| a.id == action) {
+    if !demo::plan(&st.summary, &st.vulns, &st.extra).actions.iter().any(|a| a.id == action) {
         return err(404, "not_found", "action ou déclaration introuvable : le plan a changé, rechargez la page");
     }
     (202, json!({"requested": true, "status": "pending", "repo": repo, "file": file, "name": "demo/image"}))
@@ -346,8 +346,8 @@ fn triage(st: &mut State, ctx: &Ctx<'_>) -> Reply {
 }
 
 /// Une décision sur un geste entier : mêmes règles que le serveur (pas de faux positif pour un
-/// geste), sans la garder (le plan de démonstration est recalculé à chaque lecture).
-fn action_decision(st: &State, ctx: &Ctx<'_>) -> Reply {
+/// geste) ; gardée, le plan suivant la montre.
+fn action_decision(st: &mut State, ctx: &Ctx<'_>) -> Reply {
     let Some(req) = ctx.json::<Value>() else {
         return bad_request();
     };
@@ -361,7 +361,7 @@ fn action_decision(st: &State, ctx: &Ctx<'_>) -> Reply {
     if status == "postponed" && text(&req, "until").is_empty() {
         return err(400, "invalid_request", "date de report requise");
     }
-    let plan = json!(demo::plan(&st.summary, &st.vulns));
+    let plan = json!(demo::plan(&st.summary, &st.vulns, &st.extra));
     let found = plan
         .get("actions")
         .and_then(Value::as_array)
@@ -369,10 +369,20 @@ fn action_decision(st: &State, ctx: &Ctx<'_>) -> Reply {
     let Some(a) = found else {
         return err(404, "not_found", "geste inconnu ou déjà fait");
     };
-    let decision = (status != "open").then(|| {
-        json!({"status": status, "note": note, "until": text(&req, "until"), "decided_at": "2026-01-01T00:00:00Z", "changed": false, "lapsed": false})
+    let title = a.get("title").cloned().unwrap_or(Value::Null);
+    let decision = (status != "open").then(|| ActionDecision {
+        status_label: demo::status_label(&status).into(),
+        status: status.clone(),
+        note,
+        until: text(&req, "until"),
+        decided_at: rfc3339(std::time::SystemTime::now()),
+        ..Default::default()
     });
-    (200, json!({"action_id": id, "title": a.get("title"), "status": status, "decision": decision}))
+    match &decision {
+        Some(d) => st.extra.decisions.insert(id.clone(), d.clone()),
+        None => st.extra.decisions.remove(&id),
+    };
+    (200, json!({"action_id": id, "title": title, "status": status, "decision": decision}))
 }
 
 fn remediation(st: &State, ctx: &Ctx<'_>) -> Reply {

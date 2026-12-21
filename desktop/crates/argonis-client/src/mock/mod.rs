@@ -60,6 +60,8 @@ struct State {
     summary: Summary,
     vulns: Vec<Vuln>,
     intrusion: IntrusionReport,
+    /// Gestes sans faille corrigée, mises à jour automatiques et décisions sur des gestes
+    extra: demo::Extra,
     requests: Vec<String>,
 }
 
@@ -126,7 +128,13 @@ impl MockServer {
         let cfg = Arc::new(cfg);
         let listener = TcpListener::bind(addr)?;
         let (summary, vulns) = demo::data(instance, quiet);
-        let state = Arc::new(Mutex::new(State { summary, vulns, intrusion: demo::intrusion(), ..Default::default() }));
+        let state = Arc::new(Mutex::new(State {
+            summary,
+            vulns,
+            intrusion: demo::intrusion(),
+            extra: demo::extra(quiet),
+            ..Default::default()
+        }));
         let addr = listener.local_addr()?;
         let url = Url::parse(&format!("https://{addr}")).map_err(std::io::Error::other)?;
         let srv = Self { addr, pin, instance: instance.to_owned(), url, state };

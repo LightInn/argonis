@@ -495,6 +495,29 @@ pub struct Plan {
     pub ready: u32,
     /// Aucun dépôt d'infrastructure connecté (v0.11) : à dire une fois, pas à chaque geste
     pub no_repo: bool,
+    /// Gestes décidés (en cours, reportés, risque accepté) dont la décision tient (v0.14)
+    pub decided: u32,
+    /// Le noyau de chaque machine dont le noyau a des failles (v0.13)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kernels: Vec<Kernel>,
+}
+
+/// Le noyau d'une machine qui a des failles.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kernel {
+    /// Cible `host` de la machine
+    pub target_id: String,
+    /// Nom affiché
+    pub name: String,
+    /// Machine
+    pub node: String,
+    /// update, reboot ou waiting (aucun noyau publié ne corrige ses failles : rien à faire)
+    pub state: String,
+    /// Failles du noyau sans correctif publié
+    pub waiting: u32,
+    /// Failles du noyau exploitées en vrai (catalogue KEV)
+    pub exploited: Vec<String>,
 }
 
 /// Un geste et ce qu'il corrige.
@@ -566,6 +589,53 @@ pub struct Action {
     /// Pour un geste `service` : le service de la machine (v0.12)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<ActionService>,
+    /// La commande qui vérifie après coup (v0.12)
+    pub verify: String,
+    /// Exposition à vérifier : la machine n'a aucune adresse publique, rien d'urgent (v0.14)
+    pub to_check: bool,
+    /// Plusieurs projets sur la même image de base, reconstruits par un seul geste (v0.14)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
+    /// La machine installe seule ses correctifs (v0.14)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto: Option<ActionAuto>,
+    /// La décision prise sur le geste entier (v0.14)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<ActionDecision>,
+}
+
+/// Les mises à jour automatiques de la machine d'un geste `host`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionAuto {
+    /// unattended-upgrades ou dnf-automatic
+    pub tool: String,
+    /// pending : il installera seul ces correctifs ; stalled : il ne passe plus
+    pub state: String,
+    /// Son dernier passage, RFC 3339 (vide : inconnu)
+    pub last_run: String,
+}
+
+/// La décision sur un geste entier : elle le sort des urgents tant qu'elle tient.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionDecision {
+    /// `in_progress`, postponed ou accepted
+    pub status: String,
+    /// Le statut en toutes lettres
+    pub status_label: String,
+    /// La raison donnée
+    pub note: String,
+    /// Fin du report, RFC 3339
+    pub until: String,
+    /// Prise le, RFC 3339
+    pub decided_at: String,
+    /// Des failles sont sorties du geste depuis (elle tient)
+    pub changed: bool,
+    /// Elle ne tient plus : le geste a changé ou presse davantage
+    pub lapsed: bool,
+    /// Pourquoi elle est tombée
+    pub why: String,
 }
 
 /// Le service d'un geste `service`.
@@ -601,10 +671,29 @@ pub struct ActionService {
 
 impl Action {
     /// Le geste corrige au moins une faille qui vous concerne ; sinon c'est de l'entretien
-    /// (il ne corrige que du bruit). Un serveur qui ne le dit pas : utile, par prudence.
+    /// (il ne corrige que du bruit). Un serveur qui ne le dit pas : utile, par prudence. Un
+    /// geste décidé n'est plus à faire tant que la décision tient.
     #[must_use]
     pub fn useful(&self) -> bool {
-        self.urgent || self.relevant.is_none_or(|n| n > 0)
+        !self.decided() && (self.urgent || self.relevant.is_none_or(|n| n > 0))
+    }
+
+    /// Une décision tient sur ce geste : il attend, hors des urgents
+    #[must_use]
+    pub fn decided(&self) -> bool {
+        self.decision.as_ref().is_some_and(|d| !d.lapsed)
+    }
+
+    /// Ni utile ni décidé : de l'entretien
+    #[must_use]
+    pub fn upkeep(&self) -> bool {
+        !self.decided() && !self.useful()
+    }
+
+    /// La machine installera seule ces correctifs : rien à faire
+    #[must_use]
+    pub fn installs_itself(&self) -> bool {
+        self.auto.as_ref().is_some_and(|a| a.state == "pending")
     }
 }
 
@@ -632,6 +721,10 @@ pub struct ActionTarget {
     pub name: String,
     /// Machine
     pub node: String,
+    /// Les nœuds qui portent la même charge, le même conteneur et la même image (v0.12 ; vide :
+    /// un seul)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<String>,
 }
 
 /// Un lien d'une action (Coolify, dépôt).

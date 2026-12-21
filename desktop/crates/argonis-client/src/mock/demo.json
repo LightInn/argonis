@@ -70,8 +70,36 @@
       "state": "running",
       "packages": 498,
       "services": [
-        {"name": "mongodb", "label": "MongoDB", "category": "db", "version": "5.0.26", "package": "mongodb-org-server", "state": "running", "listen": ["127.0.0.1:27017"], "public": false, "vendor": true, "branch": "5.0", "latest": "5.0.31", "eol": "2024-10-31", "ended": true},
-        {"name": "openssh", "label": "OpenSSH", "category": "ssh", "version": "9.6", "package": "openssh-server", "state": "running", "listen": ["0.0.0.0:22"], "public": true, "branch": "9.6"}
+        {
+          "name": "mongodb",
+          "label": "MongoDB",
+          "category": "db",
+          "version": "5.0.26",
+          "package": "mongodb-org-server",
+          "state": "running",
+          "listen": [
+            "127.0.0.1:27017"
+          ],
+          "public": false,
+          "vendor": true,
+          "branch": "5.0",
+          "latest": "5.0.31",
+          "eol": "2024-10-31",
+          "ended": true
+        },
+        {
+          "name": "openssh",
+          "label": "OpenSSH",
+          "category": "ssh",
+          "version": "9.6",
+          "package": "openssh-server",
+          "state": "running",
+          "listen": [
+            "0.0.0.0:22"
+          ],
+          "public": true,
+          "branch": "9.6"
+        }
       ]
     },
     {
@@ -244,7 +272,9 @@
           "target": "vps2:host",
           "ecosystem": "Ubuntu:24.04",
           "package": "openssl",
-          "binaries": ["libssl3t64"],
+          "binaries": [
+            "libssl3t64"
+          ],
           "version": "3.0.13-0ubuntu3.4",
           "fixed": "3.0.13-0ubuntu3.5"
         },
@@ -319,6 +349,78 @@
       "status": "postponed",
       "note": "Attente de la fenêtre de maintenance",
       "postponed_hours": 168
+    }
+  ],
+  "gestures": [
+    {
+      "id": "expose|vps2:c:redis",
+      "kind": "expose",
+      "title": "Vérifier si Redis est joignable d'Internet sur vps2 (port 6379 publié, aucune adresse publique)",
+      "project": "Travail",
+      "targets": [
+        {
+          "id": "vps2:c:redis",
+          "name": "Cache Boutique",
+          "node": "vps2"
+        }
+      ],
+      "to_check": true,
+      "relevant": 1,
+      "priority": 55,
+      "priority_level": "haute",
+      "steps": [
+        "Argonis voit Redis publié sur 0.0.0.0:6379, mais vps2 n'a que des adresses privées (10.0.0.12) : un pare-feu ou un NAT décide s'il est joignable.",
+        "Depuis une machine hors du réseau, essayez de le joindre (commande ci-dessous).",
+        "Joignable : retirez la publication du port. Injoignable : posez l'étiquette exposition:interne sur la cible, le geste disparaît."
+      ],
+      "verify": "nc -zv <adresse publique de vps2> 6379",
+      "service": {
+        "name": "redis",
+        "label": "Redis",
+        "public": true,
+        "state": "running",
+        "ports": [
+          "6379"
+        ]
+      }
+    },
+    {
+      "id": "restart|vps1:host",
+      "kind": "restart",
+      "title": "Redémarrer vps1 : une mise à jour installée attend",
+      "project": "vps1",
+      "targets": [
+        {
+          "id": "vps1:host",
+          "name": "vps1",
+          "node": "vps1"
+        }
+      ],
+      "relevant": 0,
+      "priority_level": "basse",
+      "steps": [
+        "libc6 a été mis à jour mais la machine tourne encore sur l'ancienne version.",
+        "Redémarrer la machine à un moment calme."
+      ],
+      "command": "sudo systemctl reboot",
+      "verify": "test -f /var/run/reboot-required || echo à jour"
+    }
+  ],
+  "autos": [
+    {
+      "target": "vps2:host",
+      "tool": "unattended-upgrades",
+      "state": "stalled",
+      "last_run_hours_ago": 80
+    }
+  ],
+  "gesture_decisions": [
+    {
+      "action": "rebuild|vps1:c:pg",
+      "status": "postponed",
+      "note": "Migration vers PostgreSQL 17 prévue en janvier",
+      "days_ago": 2,
+      "until_days": 21
     }
   ],
   "history": [

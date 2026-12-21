@@ -6,16 +6,18 @@
 //!
 //! Le titre est l'information de l'écran : combien de gestes urgents, ou qu'il n'y a rien
 //! d'urgent, ou rien à faire. Puis les gestes, dans cet ordre : les PR prêtes à fusionner, les
-//! urgents (dépliés), les autres gestes utiles (repliés), et l'entretien à part, replié : un
-//! geste d'entretien ne corrige que du bruit (`relevant` à zéro). Ce qui attend un correctif de
-//! l'éditeur tient en une phrase sous le titre.
+//! urgents (dépliés), les autres gestes utiles (repliés), les gestes décidés (en cours, reportés,
+//! risque accepté) et l'entretien à part, repliés : un geste d'entretien ne corrige que du bruit
+//! (`relevant` à zéro). Ce qui attend un correctif de l'éditeur tient en une phrase sous le titre.
+//! Chaque geste se décide en entier, comme dans le dashboard ; la décision tombe d'elle-même
+//! quand il change ou presse davantage.
 
-use argonis_client::model::{Action, ActionService, FindingFilter, Node, Plan, Summary};
+use argonis_client::model::{Action, ActionAuto, ActionDecision, ActionService, FindingFilter, Node, Plan, Summary};
 use eframe::egui;
 
 use super::server;
-use crate::app::App;
 use crate::app::need::{Need, plural};
+use crate::app::{App, GestureDecision};
 use crate::common::time;
 use crate::ui::icons::Icon;
 use crate::ui::widgets::{self as w, ButtonKind};
@@ -26,6 +28,8 @@ enum Go {
     Findings(FindingFilter),
     Vuln(String),
     Server(String),
+    /// Décider d'un geste entier
+    Decide(GestureDecision),
 }
 
 /// Un autre serveur appairé qui demande quelque chose : (identifiant, nom, ce qu'il demande)
@@ -74,6 +78,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             for (i, part) in parts(plan).iter().enumerate() {
                 w::enter_block(ui, next(), |ui| keep(section(ui, i, part)));
             }
+            w::enter_block(ui, next(), |ui| keep(decided(ui, plan)));
             w::enter_block(ui, next(), |ui| keep(upkeep(ui, plan)));
             w::enter_block(ui, next(), |ui| notes(ui, plan));
             w::enter_block(ui, next(), |ui| keep(foot(ui, &s, plan)));
@@ -113,6 +118,7 @@ fn follow(app: &mut App, id: &str, go: Go) {
             app.open_vuln(id, &vid);
         }
         Go::Server(other) => app.select(&other),
+        Go::Decide(d) => app.decide_action(id, d),
     }
 }
 
@@ -134,6 +140,7 @@ fn header(ui: &mut egui::Ui, h: &Head<'_>, others: &[Other]) -> ((bool, bool), O
     let title = match h.plan {
         Some(p) if p.urgent_count() > 0 => Need::Urgent(p.urgent_count()).sentence(),
         Some(p) if p.useful() > 0 => Need::Todo(p.useful()).sentence(),
+        Some(p) if p.actions.iter().any(Action::decided) => "Rien d'autre à faire : le reste est décidé".to_owned(),
         Some(p) if !p.actions.is_empty() => "Rien à faire qui vous concerne".to_owned(),
         Some(_) => "Rien à faire".to_owned(),
         // Un serveur d'avant le plan : ses failles urgentes, faute de gestes
@@ -169,7 +176,7 @@ fn header(ui: &mut egui::Ui, h: &Head<'_>, others: &[Other]) -> ((bool, bool), O
 /// La phrase sous le titre : l'entretien en plus, et ce qui attend l'éditeur. Rien s'il n'y a
 /// rien à en dire.
 fn plan_line(ui: &mut egui::Ui, p: &Plan) -> Option<Go> {
-    let upkeep = p.actions.len() - p.useful();
+    let upkeep = p.actions.iter().filter(|a| a.upkeep()).count();
     let mut parts: Vec<String> = Vec::new();
     if p.actions.is_empty() {
         parts.push("Aucune faille qui vous concerne n'a de correctif publié.".into());
@@ -187,6 +194,7 @@ fn plan_line(ui: &mut egui::Ui, p: &Plan) -> Option<Go> {
             plural(n, "faille attend", "failles attendent")
         ));
     }
+    parts.extend(kernel_line(p));
     if parts.is_empty() {
         return None;
     }
@@ -200,6 +208,18 @@ fn plan_line(ui: &mut egui::Ui, p: &Plan) -> Option<Go> {
     });
     ui.add_space(theme::S4);
     go
+}
+
+/// Le noyau d'une machine dont une faille exploitée n'a pas de correctif publié : rien à
+/// installer, mais à savoir (le reste des failles en attente tient dans la phrase commune)
+fn kernel_line(p: &Plan) -> Option<String> {
+    let hit: Vec<String> = p
+        .kernels
+        .iter()
+        .filter(|k| k.state == "waiting" && !k.exploited.is_empty())
+        .map(|k| format!("{} ({})", k.name, k.exploited.join(", ")))
+        .collect();
+    (!hit.is_empty()).then(|| format!("Noyau sans correctif publié, faille exploitée en vrai : {}.", hit.join(", ")))
 }
 
 /// Une machine muette : son inventaire vieillit, c'est la seule chose à dire sur les machines
@@ -304,9 +324,29 @@ fn cards(ui: &mut egui::Ui, key: (&str, usize), acts: &[&Action], open: bool) ->
     go
 }
 
+/// Les gestes décidés : hors des urgents tant que la décision tient, repliés sous une ligne
+fn decided(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
+    let acts: Vec<&Action> = plan.actions.iter().filter(|a| a.decided()).collect();
+    if acts.is_empty() {
+        return None;
+    }
+    let mut go = None;
+    ui.add_space(theme::S2);
+    let n = acts.len();
+    let head = format!("Décidés  ·  {n} {}, de retour s'ils changent", plural(n, "geste", "gestes"));
+    egui::CollapsingHeader::new(theme::T_SM.rich(head, theme::SUB)).id_salt("decided").default_open(false).show(
+        ui,
+        |ui| {
+            ui.add_space(theme::S2);
+            go = cards(ui, ("decided", 0), &acts, false);
+        },
+    );
+    go
+}
+
 /// L'entretien : les gestes qui ne corrigent que du bruit, repliés sous une ligne
 fn upkeep(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
-    let acts: Vec<&Action> = plan.actions.iter().filter(|a| !a.useful()).collect();
+    let acts: Vec<&Action> = plan.actions.iter().filter(|a| a.upkeep()).collect();
     if acts.is_empty() {
         return None;
     }
@@ -381,6 +421,11 @@ fn how(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, a:
         ui.add_space(theme::S2);
         command_box(ui, &a.command);
     }
+    if !a.verify.is_empty() {
+        ui.add_space(theme::S2);
+        ui.label(theme::T_XS.rich("Vérifier après coup", theme::SUB));
+        command_box(ui, &a.verify);
+    }
     if !a.links.is_empty() {
         ui.add_space(theme::S2);
         links(ui, a);
@@ -391,6 +436,54 @@ fn how(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, a:
             *go = Some(g);
         }
     }
+    if let Some(g) = decide(ui, key, a) {
+        *go = Some(g);
+    }
+}
+
+/// Décider du geste entier : en cours, reporté, risque accepté (avec sa raison), ou retirer la
+/// décision. Le serveur la fait tomber d'elle-même si le geste change ou presse davantage.
+fn decide(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, a: &Action) -> Option<Go> {
+    let mut go = None;
+    let label = if a.decision.is_some() { "Changer la décision" } else { "Décider de ce geste" };
+    egui::CollapsingHeader::new(theme::T_XS.rich(label, theme::SUB)).id_salt(("act_decide", key)).show(ui, |ui| {
+        let note_id = ui.make_persistent_id(("decide-note", &a.id));
+        let days_id = ui.make_persistent_id(("decide-days", &a.id));
+        let mut note: String = ui.data(|d| d.get_temp(note_id)).unwrap_or_default();
+        let mut days: u64 = ui.data(|d| d.get_temp(days_id)).unwrap_or(30);
+        if w::text_field(ui, &mut note, "Pourquoi ? (obligatoire pour accepter le risque)", 420.0).changed() {
+            ui.data_mut(|d| d.insert_temp(note_id, note.clone()));
+        }
+        ui.add_space(theme::S1);
+        let why = note.trim().to_owned();
+        let mut chosen: Option<&'static str> = None;
+        ui.horizontal(|ui| {
+            if w::button(ui, "En cours", ButtonKind::Secondary).clicked() {
+                chosen = Some("in_progress");
+            }
+            let options: Vec<(u64, String)> = [7, 30, 90].iter().map(|d| (*d, format!("{d} jours"))).collect();
+            if w::select(ui, ("decide-days", key), &mut days, &options, 90.0) {
+                ui.data_mut(|d| d.insert_temp(days_id, days));
+            }
+            if w::button(ui, "Reporter", ButtonKind::Secondary).clicked() {
+                chosen = Some("postponed");
+            }
+            if w::button_ex(ui, None, "Accepter le risque", ButtonKind::Secondary, !why.is_empty()).clicked() {
+                chosen = Some("accepted");
+            }
+            if a.decision.is_some() && w::button(ui, "Retirer la décision", ButtonKind::Ghost).clicked() {
+                chosen = Some("open");
+            }
+        });
+        if let Some(status) = chosen {
+            go = Some(Go::Decide(GestureDecision { action: a.id.clone(), status, note: why, days }));
+        }
+        ui.label(theme::T_XS.rich(
+            "Le geste sort des urgents et des alertes ; il revient de lui-même s'il change ou presse davantage.",
+            theme::SUB,
+        ));
+    });
+    go
 }
 
 /// Le titre du geste, le bouton vers ses failles, et en une ligne : où, ce qu'il corrige
@@ -399,7 +492,9 @@ fn action_head(ui: &mut egui::Ui, a: &Action) -> Option<Go> {
     ui.horizontal(|ui| {
         ui.add(egui::Label::new(theme::F_MD.rich(&a.title, theme::TEXT)).wrap());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if w::button_ex(ui, Some(Icon::ChevronRight), "Ses failles", ButtonKind::Ghost, true).clicked()
+            // Un geste qui ne corrige aucune faille (fermer un accès, redémarrer) n'en a pas à montrer
+            if a.fixes > 0
+                && w::button_ex(ui, Some(Icon::ChevronRight), "Ses failles", ButtonKind::Ghost, true).clicked()
                 && let Some(t) = a.targets.first()
             {
                 go = Some(Go::Findings(FindingFilter { target: t.id.clone(), ..Default::default() }));
@@ -409,12 +504,14 @@ fn action_head(ui: &mut egui::Ui, a: &Action) -> Option<Go> {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = theme::S2;
         ui.label(theme::T_SM.rich(gain(a), if a.exploited > 0 { theme::ROSE } else { theme::SUB2 }));
-        // Où : les cibles, sauf quand le titre le dit déjà
-        let where_: Vec<&str> = a.targets.iter().map(|t| t.name.as_str()).collect();
-        if !matches!(where_.as_slice(), [only] if a.title.contains(only)) {
-            ui.label(theme::T_SM.rich(format!("·  {}", where_.join(", ")), theme::SUB));
+        // Où : les projets d'un geste regroupé, sinon les cibles, sauf quand le titre le dit déjà
+        if let Some(w) = place(a) {
+            ui.label(theme::T_SM.rich(format!("·  {w}"), theme::SUB));
         }
-        if let Some(t) = a.service.as_ref().and_then(service_note) {
+        if let Some(t) = a.auto.as_ref().and_then(auto_note) {
+            ui.label(theme::T_SM.rich(format!("·  {t}"), theme::WARNING));
+        }
+        if let Some(t) = a.service.as_ref().and_then(|s| service_note(s, a.kind == "expose")) {
             ui.label(theme::T_SM.rich(format!("·  {t}"), theme::SUB));
         }
         // Changer de série n'est pas un geste rapide : le dire, la version visée au survol
@@ -425,17 +522,89 @@ fn action_head(ui: &mut egui::Ui, a: &Action) -> Option<Go> {
             }
         }
     });
+    if let Some(d) = &a.decision {
+        let (text, color) = decision_note(d);
+        let r = ui.add(egui::Label::new(theme::T_SM.rich(text, color)).wrap());
+        if !d.decided_at.is_empty() {
+            r.on_hover_text(format!("Décidé le {}", time::date(&d.decided_at)));
+        }
+    }
     go
 }
 
-/// Ce qui compte d'un service pour décider : fin de support, exposition, arrêt
-fn service_note(s: &ActionService) -> Option<String> {
+/// Où se fait le geste, en peu de mots : les projets d'une reconstruction regroupée, le
+/// cluster de k3s, ou les cibles (trois au plus) avec le nombre de nœuds d'un réplica. Rien
+/// quand le titre nomme déjà la seule cible.
+fn place(a: &Action) -> Option<String> {
+    fn few(names: &[&str]) -> String {
+        match names {
+            [a, b, c, _, ..] => format!("{a}, {b}, {c} +{}", names.len() - 3),
+            _ => names.join(", "),
+        }
+    }
+    if a.projects.len() > 1 {
+        let names: Vec<&str> = a.projects.iter().map(String::as_str).collect();
+        return Some(format!("{} projets : {}", names.len(), few(&names)));
+    }
+    let names: Vec<String> = a
+        .targets
+        .iter()
+        .map(|t| match t.nodes.len() {
+            0 | 1 => t.name.clone(),
+            n => format!("{} ({n} nœuds)", t.name),
+        })
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let k3s = a.service.as_ref().is_some_and(|s| s.name == "k3s") && !a.project.is_empty();
+    if k3s && !a.title.contains(&a.project) {
+        return Some(format!("cluster {} : {}", a.project, few(&names)));
+    }
+    match names.as_slice() {
+        [] => None,
+        [only] if a.title.contains(only) => None,
+        _ => Some(few(&names)),
+    }
+}
+
+/// La décision sur le geste, en une ligne : ce qui a été décidé et pourquoi, ou qu'elle est
+/// tombée et pourquoi (le geste est alors de nouveau à faire)
+fn decision_note(d: &ActionDecision) -> (String, egui::Color32) {
+    let label = if d.status_label.is_empty() { d.status.as_str() } else { d.status_label.as_str() };
+    if d.lapsed {
+        let why = if d.why.is_empty() { String::new() } else { format!(" : {}", d.why) };
+        return (format!("Décision « {label} » tombée{why}"), theme::WARNING);
+    }
+    let mut text = label.to_owned();
+    if d.status == "postponed" && !d.until.is_empty() {
+        text = format!("{text} jusqu'au {}", time::date(&d.until));
+    }
+    if !d.note.is_empty() {
+        text = format!("{text}  ·  {}", d.note);
+    }
+    (text, theme::GOLD)
+}
+
+/// Les mises à jour automatiques qui ne passent plus : depuis quand. Rien quand elles
+/// installeront seules les correctifs (le titre le dit).
+fn auto_note(auto: &ActionAuto) -> Option<String> {
+    (auto.state == "stalled").then(|| {
+        if auto.last_run.is_empty() {
+            "dernier passage inconnu".to_owned()
+        } else {
+            format!("dernier passage il y a {}", time::since(&auto.last_run))
+        }
+    })
+}
+
+/// Ce qui compte d'un service pour décider : fin de support, exposition (sauf pour un geste
+/// d'exposition, dont le titre dit déjà le port), arrêt
+fn service_note(s: &ActionService, expose: bool) -> Option<String> {
     let mut parts = Vec::new();
     if s.ended {
         let since = day(&s.eol).map_or_else(String::new, |d| format!(" depuis le {d}"));
         parts.push(format!("branche {} plus maintenue{since}", s.branch));
     }
-    if s.public {
+    if s.public && !expose {
         parts.push(if s.ports.is_empty() {
             "écoute en public".to_owned()
         } else {
@@ -472,22 +641,31 @@ fn notes(ui: &mut egui::Ui, plan: &Plan) {
     }
 }
 
-/// « 3 failles corrigées, dont 1 exploitée », ou « jusqu'à 12 failles corrigées » ; une
-/// migration de service n'en corrige aucune connue
+/// « 3 failles corrigées, dont 1 exploitée », ou « jusqu'à 12 failles corrigées » ; un geste
+/// qui ne corrige aucune faille dit ce qu'il fait, comme le dashboard. Fermer un accès ou
+/// réduire l'exposition contient les failles sans les corriger.
 fn gain(a: &Action) -> String {
     if a.fixes == 0 {
-        return "aucune faille connue".to_owned();
+        return match a.kind.as_str() {
+            "expose" if a.to_check => "accès à vérifier",
+            "expose" => "accès à fermer",
+            "harden" => "réglage à corriger",
+            "restart" => "redémarrage en attente",
+            "service" if a.service.as_ref().is_some_and(|s| s.migrate) => "sans correctif à venir",
+            _ => "aucune faille connue",
+        }
+        .to_owned();
     }
+    let (one, many) = if matches!(a.kind.as_str(), "mitigate" | "expose" | "harden") {
+        ("faille contenue", "failles contenues")
+    } else {
+        ("faille corrigée", "failles corrigées")
+    };
     let exploited = match a.exploited {
         0 => String::new(),
         e => format!(", dont {e} {}", plural(e as usize, "exploitée", "exploitées")),
     };
-    format!(
-        "{}{} {}{exploited}",
-        if a.up_to { "jusqu'à " } else { "" },
-        a.fixes,
-        plural(a.fixes as usize, "faille corrigée", "failles corrigées"),
-    )
+    format!("{}{} {}{exploited}", if a.up_to { "jusqu'à " } else { "" }, a.fixes, plural(a.fixes as usize, one, many))
 }
 
 /// Les liens de l'action (avis, notes de version)
@@ -629,14 +807,92 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            service_note(&svc).as_deref(),
+            service_note(&svc, false).as_deref(),
             Some("branche 5.0 plus maintenue depuis le 31/10/2024 · écoute en public sur 27017")
         );
         svc.ended = false;
         svc.public = false;
-        assert_eq!(service_note(&svc), None, "rien d'utile à dire : rien d'affiché");
+        assert_eq!(service_note(&svc, false), None, "rien d'utile à dire : rien d'affiché");
         let migration = Action { fixes: 0, ..Default::default() };
         assert_eq!(gain(&migration), "aucune faille connue");
+    }
+
+    #[test]
+    fn a_gesture_without_fix_says_what_it_does() {
+        let a = |kind: &str| Action { kind: kind.into(), ..Default::default() };
+        assert_eq!(gain(&a("expose")), "accès à fermer");
+        assert_eq!(gain(&Action { to_check: true, ..a("expose") }), "accès à vérifier");
+        assert_eq!(gain(&a("restart")), "redémarrage en attente");
+        assert_eq!(gain(&a("harden")), "réglage à corriger");
+        // Fermer un accès contient les failles, sans les corriger
+        assert_eq!(gain(&Action { fixes: 2, ..a("expose") }), "2 failles contenues");
+        assert_eq!(gain(&Action { fixes: 1, ..a("kernel") }), "1 faille corrigée");
+    }
+
+    #[test]
+    fn a_gesture_says_where_in_few_words() {
+        use argonis_client::model::ActionTarget;
+        let t = |name: &str, nodes: usize| ActionTarget {
+            name: name.into(),
+            nodes: (0..nodes).map(|i| format!("n{i}")).collect(),
+            ..Default::default()
+        };
+        let grouped = Action {
+            projects: ["blog", "boutique", "notes", "wiki", "api"].map(String::from).to_vec(),
+            targets: vec![t("blog", 0)],
+            ..Default::default()
+        };
+        assert_eq!(place(&grouped).as_deref(), Some("5 projets : blog, boutique, notes +2"));
+        let one = Action { title: "Mettre à jour vps1".into(), targets: vec![t("vps1", 0)], ..Default::default() };
+        assert_eq!(place(&one), None, "le titre le dit déjà");
+        let replicas = Action { targets: vec![t("web", 3)], ..Default::default() };
+        assert_eq!(place(&replicas).as_deref(), Some("web (3 nœuds)"));
+        let k3s = Action {
+            project: "lab".into(),
+            title: "Mettre à jour k3s".into(),
+            targets: vec![t("n1", 0), t("n2", 0)],
+            service: Some(ActionService { name: "k3s".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        assert_eq!(place(&k3s).as_deref(), Some("cluster lab : n1, n2"));
+    }
+
+    #[test]
+    fn a_decision_says_what_and_why_or_that_it_lapsed() {
+        let d = ActionDecision {
+            status: "postponed".into(),
+            status_label: "Reporté".into(),
+            until: "2027-01-11T08:00:00Z".into(),
+            note: "fenêtre de maintenance".into(),
+            ..Default::default()
+        };
+        assert_eq!(decision_note(&d).0, "Reporté jusqu'au 11/01/2027  ·  fenêtre de maintenance");
+        let lapsed = ActionDecision { lapsed: true, why: "une faille exploitée y est entrée".into(), ..d };
+        assert_eq!(decision_note(&lapsed).0, "Décision « Reporté » tombée : une faille exploitée y est entrée");
+        // Une décision tombée remet le geste à faire ; une qui tient le range à part
+        let a = Action { relevant: Some(1), decision: Some(lapsed), ..Default::default() };
+        assert!(a.useful() && !a.decided());
+        let stalled = ActionAuto { state: "stalled".into(), ..Default::default() };
+        assert_eq!(auto_note(&stalled).as_deref(), Some("dernier passage inconnu"));
+        assert_eq!(auto_note(&ActionAuto { state: "pending".into(), ..Default::default() }), None);
+    }
+
+    #[test]
+    fn only_an_exploited_kernel_flaw_without_fix_is_said() {
+        use argonis_client::model::Kernel;
+        let k = |state: &str, exploited: &[&str]| Kernel {
+            name: "vps2".into(),
+            state: state.into(),
+            exploited: exploited.iter().map(|s| (*s).to_owned()).collect(),
+            ..Default::default()
+        };
+        let mut p = Plan { kernels: vec![k("waiting", &[]), k("update", &["CVE-1"])], ..Default::default() };
+        assert_eq!(kernel_line(&p), None, "rien à faire, ou un geste le dit déjà");
+        p.kernels.push(k("waiting", &["CVE-2"]));
+        assert_eq!(
+            kernel_line(&p).as_deref(),
+            Some("Noyau sans correctif publié, faille exploitée en vrai : vps2 (CVE-2).")
+        );
     }
 
     #[test]

@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use argonis_client::mock::MockServer;
 use argonis_client::model::{DeviceStatus, Finding, FindingFilter, IntrusionReport, Summary, Vuln};
@@ -49,11 +49,26 @@ pub enum Msg {
     Intrusion(String, Result<IntrusionReport, Error>),
     /// Une décision ou une validation d'intrusion enregistrée : le texte du succès, puis l'état à relire
     IntrusionDone(String, Result<String, Error>),
+    /// Une décision sur un geste entier, enregistrée ou refusée
+    Decided(String, Result<String, Error>),
     Installed(Result<install::Installed, String>),
     /// L'inscription du serveur MCP auprès des assistants (puis leur état)
     Mcp(Option<Vec<Result<String, String>>>, Vec<crate::mcp::setup::Client>),
     /// Un clic sur la notification d'un geste urgent : (serveur, geste)
     OpenGesture(String, String),
+}
+
+/// Une décision sur un geste entier, telle que la personne l'a choisie.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GestureDecision {
+    /// Identifiant du geste dans le plan
+    pub action: String,
+    /// `in_progress`, postponed, accepted, ou open pour retirer la décision
+    pub status: &'static str,
+    /// La raison, exigée pour un risque accepté
+    pub note: String,
+    /// La durée d'un report, en jours
+    pub days: u64,
 }
 
 /// Les pages de l'application. `Overview` et `Findings` sont celles du serveur ouvert.
@@ -229,7 +244,11 @@ fn quiet_demo(demo: Option<&MockServer>) -> Option<MockServer> {
 /// lu d'un serveur (`seen` absent) n'en a aucun de nouveau : on ne notifie pas ce qui était là.
 fn fresh_urgent(seen: Option<&BTreeSet<String>>, p: &argonis_client::model::Plan) -> Vec<(String, String)> {
     let Some(seen) = seen else { return Vec::new() };
-    p.actions.iter().filter(|a| a.urgent && !seen.contains(&a.id)).map(|a| (a.id.clone(), a.title.clone())).collect()
+    p.actions
+        .iter()
+        .filter(|a| a.urgent && !a.installs_itself() && !seen.contains(&a.id))
+        .map(|a| (a.id.clone(), a.title.clone()))
+        .collect()
 }
 
 /// L'erreur dit que le serveur n'a pas pu être joint (réseau, délai, ou un mandataire qui ne
@@ -490,7 +509,7 @@ impl App {
         } else {
             self.pair.device_name.clone()
         };
-        let now = argonis_client::model::rfc3339(std::time::SystemTime::now());
+        let now = argonis_client::model::rfc3339(SystemTime::now());
         self.spawn(move || Msg::Paired(Client::pair(&link, &name, &now)));
     }
 
@@ -633,6 +652,27 @@ impl App {
         self.spawn(move || {
             let r = sync::lock(&conn).intrusion_triage(signal, status, &note);
             Msg::IntrusionDone(id, r.map(|_| "Décision enregistrée.".to_owned()))
+        });
+    }
+
+    /// Décide d'un geste entier (en cours, reporté, risque accepté, ou retirer la décision),
+    /// puis relit le plan.
+    pub fn decide_action(&mut self, id: &str, d: GestureDecision) {
+        let Some(conn) = self.view(id).conn.clone() else { return };
+        let GestureDecision { action, status, note, days } = d;
+        let until = if status == "postponed" {
+            argonis_client::model::rfc3339(SystemTime::now() + Duration::from_secs(days.clamp(1, 3650) * 86_400))
+        } else {
+            String::new()
+        };
+        let id = id.to_owned();
+        self.spawn(move || {
+            let r = sync::lock(&conn).decide_action(&action, status, &note, &until);
+            let said = match status {
+                "open" => "Décision retirée : le geste est de nouveau à faire.",
+                _ => "Décision enregistrée : le geste revient de lui-même s'il change ou presse davantage.",
+            };
+            Msg::Decided(id, r.map(|_| said.to_owned()))
         });
     }
 
@@ -781,6 +821,13 @@ impl App {
             Msg::History(id, more, r) => self.on_history(&id, more, r),
             Msg::Intrusion(id, r) => self.on_intrusion(&id, r),
             Msg::IntrusionDone(id, r) => self.on_intrusion_done(&id, r),
+            Msg::Decided(id, r) => match r {
+                Ok(text) => {
+                    self.notify(text);
+                    self.refresh_summary(&id);
+                }
+                Err(e) => self.fail(describe(&e)),
+            },
             Msg::Vuln(id, r) => self.on_vuln(&id, r),
             Msg::Forgot(id, r) => self.on_forgot(&id, r.is_ok()),
             Msg::Installed(r) => self.on_installed(r),
@@ -1243,6 +1290,11 @@ mod tests {
         let seen: BTreeSet<String> = ["a".to_owned()].into();
         // Un geste urgent inconnu, une notification ; jamais pour un geste qui n'est pas urgent
         assert_eq!(fresh_urgent(Some(&seen), &plan), vec![("b".to_owned(), "geste b".to_owned())]);
+        // Des correctifs que la machine installera seule cette nuit : rien à faire, rien à notifier
+        let mut plan = plan;
+        plan.actions[1].auto =
+            Some(argonis_client::model::ActionAuto { state: "pending".into(), ..Default::default() });
+        assert_eq!(fresh_urgent(Some(&seen), &plan), Vec::<(String, String)>::new());
     }
 
     const PIN: &str =

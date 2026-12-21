@@ -914,16 +914,11 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 // ---- Fonctions des gabarits ----
 
 var funcs = template.FuncMap{
-	"cell":        cellOf,
-	"familyRow":   familyRow,
-	"gauge":       gaugeScene,
-	"urgentCount": urgentCount,
-	"plural": func(n int, one, many string) string {
-		if n > 1 {
-			return many
-		}
-		return one
-	},
+	"cell":             cellOf,
+	"familyRow":        familyRow,
+	"gauge":            gaugeScene,
+	"urgentCount":      urgentCount,
+	"plural":           plural,
 	"originLabel":      store.OriginLabel,
 	"roles":            func() []string { return store.Roles },
 	"outages":          func() []string { return store.Outages },
@@ -1165,3 +1160,11 @@ const (
 	pathHealthz = "/healthz" // sonde de vie, sans base ni session
 	paramPeriod = "period"   // paramètre d'URL de la période de l'historique
 )
+
+// plural : one pour 0 ou 1, many au-delà.
+func plural(n int, one, many string) string {
+	if n > 1 {
+		return many
+	}
+	return one
+}

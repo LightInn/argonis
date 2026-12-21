@@ -210,7 +210,7 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{end}}
 
 {{define "fleet"}}
-<p class="muted small">Chaque règle dit les cibles qu'elle désigne. Des rangements tout faits sont proposés sur la page <a href="/projets">Projets</a>, où un dossier choisi pour une cible l'emporte sur les règles.</p>
+<p class="muted small">Chaque règle dit les cibles qu'elle range à sa place dans la liste, nommées comme sur Projets, et celles qu'une règle plus haute ou un choix à la main range ailleurs. Des rangements tout faits sont proposés sur la page <a href="/projets">Projets</a>, où un dossier choisi pour une cible l'emporte sur les règles.</p>
 {{template "listeditor" (.List "fleet.folders")}}
 {{template "listeditor" (.List "fleet.labels")}}
 {{end}}

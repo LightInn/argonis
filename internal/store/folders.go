@@ -146,30 +146,104 @@ func (p FleetPattern) matches(t *Target) bool {
 	return slices.ContainsFunc(vals, func(v string) bool { return v != "" && wildMatch(p.Glob, strings.ToLower(v)) })
 }
 
-// RuleTargets : les cibles présentes qu'une règle de dossier ou d'étiquette désigne, les
-// premières nommées (au plus shown), et leur nombre. L'aperçu d'une règle, saisie ou enregistrée :
-// pour un dossier, une cible déjà rangée par une règle plus haute ou à la main compte quand même.
-// Une règle mal formée ne désigne rien (la saisie les refuse, voir CheckFleetRule).
-func (s *Store) RuleTargets(ctx context.Context, line string, shown int) (names []string, total int, err error) {
-	r, _ := parseFleetRule(line) // mal formée : vide
+// RulePreview : ce qu'une règle fait aujourd'hui, à sa place dans la liste.
+type RulePreview struct {
+	Designated int             // cibles que ses motifs désignent
+	Placed     int             // cibles qu'elle range (dossier) ou marque (étiquette)
+	Names      []string        // les premières rangées, nommées comme sur Projets
+	Elsewhere  []RuleElsewhere // désignées mais rangées ailleurs (dossiers seulement)
+	Fields     []string        // champs de ses motifs, dans l'ordre ("" : sans champ)
+	Unknown    []string        // préfixes « x: » qui ne sont pas des champs (le motif est pris tel quel)
+}
+
+// RuleElsewhere : des cibles qu'une règle désigne mais qu'une règle plus haute, ou un choix à
+// la main, range dans un autre dossier.
+type RuleElsewhere struct {
+	Folder string
+	ByHand bool
+	N      int
+}
+
+// PreviewRule : ce que fait la règle i de la liste lines (règles de dossier, ou d'étiquette avec
+// labels), comme le rangement l'appliquerait : un dossier prend une cible que ni un choix à la
+// main ni une règle plus haute n'a rangée ailleurs ; une étiquette marque tout ce qu'elle désigne.
+// Les cibles sont nommées comme sur Projets (application Coolify, sinon nom) avec leur machine,
+// shown au plus. Une règle mal formée ne désigne rien (la saisie les refuse, voir CheckFleetRule).
+func (s *Store) PreviewRule(ctx context.Context, lines []string, i int, labels bool, shown int) (RulePreview, error) {
+	var p RulePreview
+	if i < 0 || i >= len(lines) {
+		return p, nil
+	}
+	r, _ := parseFleetRule(lines[i]) // mal formée : vide
 	if r.Name == "" {
-		return nil, 0, nil
+		return p, nil
+	}
+	p.Fields, p.Unknown = patternFields(r)
+	var above []FleetRule
+	if !labels {
+		above = ParseFleetRules(strings.Join(lines[:i], "\n"))
 	}
 	sn, err := s.snapAll(ctx)
 	if err != nil {
-		return nil, 0, err
+		return p, err
 	}
-	for i := range sn.targets {
-		t := &sn.targets[i].Target
-		if !r.matches(t) {
+	for j := range sn.targets {
+		if t := &sn.targets[j]; r.matches(&t.Target) {
+			p.count(t, r.Name, above, labels, shown)
+		}
+	}
+	return p, nil
+}
+
+// count compte une cible que la règle name désigne.
+func (p *RulePreview) count(t *TargetSummary, name string, above []FleetRule, labels bool, shown int) {
+	p.Designated++
+	if folder, byHand := placedAbove(t, above); !labels && folder != "" && folder != name {
+		p.elsewhere(folder, byHand)
+		return
+	}
+	p.Placed++
+	if len(p.Names) < shown {
+		p.Names = append(p.Names, cmp.Or(t.CoolifyName, t.Name, t.ID)+" ("+t.Node+")")
+	}
+}
+
+// placedAbove : le dossier où une cible est déjà rangée, à la main ou par une règle plus haute.
+func placedAbove(t *TargetSummary, above []FleetRule) (folder string, byHand bool) {
+	if t.OwnFolder != "" {
+		return t.OwnFolder, true
+	}
+	if k := slices.IndexFunc(above, func(a FleetRule) bool { return a.matches(&t.Target) }); k >= 0 {
+		return above[k].Name, false
+	}
+	return "", false
+}
+
+func (p *RulePreview) elsewhere(folder string, byHand bool) {
+	for k := range p.Elsewhere {
+		if e := &p.Elsewhere[k]; e.Folder == folder && e.ByHand == byHand {
+			e.N++
+			return
+		}
+	}
+	p.Elsewhere = append(p.Elsewhere, RuleElsewhere{Folder: folder, ByHand: byHand, N: 1})
+}
+
+// patternFields : les champs des motifs d'une règle, sans doublon, et les préfixes inconnus
+// (« projet:x » : écrit comme un champ, mais pris tel quel, il ne désignera sans doute rien).
+func patternFields(r FleetRule) (fields, unknown []string) {
+	for _, pat := range r.Patterns {
+		if !slices.Contains(fields, pat.Field) {
+			fields = append(fields, pat.Field)
+		}
+		if pat.Field != "" {
 			continue
 		}
-		total++
-		if len(names) < shown {
-			names = append(names, cmp.Or(t.Name, t.ID)+" ("+t.Node+")")
+		if pre, _, ok := strings.Cut(pat.Glob, ":"); ok && pre != "" && strings.Trim(pre, "abcdefghijklmnopqrstuvwxyz_-") == "" && !slices.Contains(unknown, pre) {
+			unknown = append(unknown, pre)
 		}
 	}
-	return names, total, nil
+	return fields, unknown
 }
 
 // fleet : ce qui range les cibles, lu une fois par instantané.

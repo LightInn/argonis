@@ -489,7 +489,7 @@ func (s *Server) listQuery(w http.ResponseWriter, r *http.Request, f settings.Fi
 	case "check":
 		lc := checkInput(f, r.PostForm.Get("value"))
 		if lc.OK && f.Group == settings.GroupFleet {
-			p, err := s.rulePreview(r.Context(), r.PostForm.Get("value"))
+			p, err := s.typedRulePreview(r.Context(), f.Key, r.PostForm.Get("value"))
 			if err != nil {
 				s.fail(w, err)
 				return true
@@ -706,18 +706,16 @@ func (e inputError) Error() string { return string(e) }
 // rulePreviewShown : cibles nommées dans l'aperçu d'une règle ; les suivantes sont comptées.
 const rulePreviewShown = 4
 
-// rulePreviews : ce que désigne chaque règle de dossier et d'étiquette enregistrée.
+// rulePreviews : ce que fait chaque règle de dossier et d'étiquette enregistrée, à sa place.
 func (s *Server) rulePreviews(ctx context.Context, fields []fieldView) (map[string]string, error) {
 	out := map[string]string{}
 	for _, f := range fields {
 		if f.Kind != settings.List {
 			continue
 		}
-		for _, l := range strings.Split(f.Value, "\n") {
-			if l = strings.TrimSpace(l); l == "" {
-				continue
-			}
-			p, err := s.rulePreview(ctx, l)
+		lines := listLines(f.Value)
+		for i, l := range lines {
+			p, err := s.rulePreview(ctx, f.Key, lines, i)
 			if err != nil {
 				return nil, err
 			}
@@ -727,22 +725,103 @@ func (s *Server) rulePreviews(ctx context.Context, fields []fieldView) (map[stri
 	return out, nil
 }
 
-// rulePreview dit en une phrase ce qu'une règle désigne aujourd'hui.
-func (s *Server) rulePreview(ctx context.Context, line string) (string, error) {
-	names, total, err := s.Store.RuleTargets(ctx, line, rulePreviewShown)
-	switch {
-	case err != nil:
+// typedRulePreview : l'aperçu d'une règle saisie, comme elle s'ajoutera, en fin de liste.
+func (s *Server) typedRulePreview(ctx context.Context, key, line string) (string, error) {
+	cur, _, err := settings.Snapshot(ctx, s.Store, s.Fallback)
+	if err != nil {
 		return "", err
-	case total == 0:
-		return "ne désigne aucune cible pour l'instant", nil
 	}
-	noun := "cible"
-	if total > 1 {
-		noun = "cibles"
+	var lines []string
+	for _, c := range cur {
+		if c.Key == key {
+			lines = listLines(c.Value)
+		}
 	}
-	p := fmt.Sprintf("désigne %d %s : %s", total, noun, strings.Join(names, ", "))
-	if total > len(names) {
-		p += fmt.Sprintf(" et %d de plus", total-len(names))
+	lines = append(lines, strings.TrimSpace(line))
+	return s.rulePreview(ctx, key, lines, len(lines)-1)
+}
+
+// listLines : les éléments d'une liste, sans les lignes vides.
+func listLines(v string) []string {
+	var out []string
+	for _, l := range strings.Split(v, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
 	}
-	return p, nil
+	return out
+}
+
+// fieldNames : ce sur quoi porte un motif, dit comme on le lit sur Projets.
+var fieldNames = map[string]string{
+	"project":   "le projet Coolify, compose ou Kubernetes",
+	"node":      "la machine",
+	"namespace": "l'espace de noms Kubernetes",
+	"cluster":   "le cluster Kubernetes",
+	"image":     "l'image",
+	"name":      "le nom d'application Coolify ou de conteneur",
+	"":          "l'identifiant, le nom ou la machine",
+}
+
+// rulePreview dit en une phrase ce que la règle i de lines fait aujourd'hui : les cibles qu'elle
+// range (dossier) ou marque (étiquette), nommées comme sur Projets, celles qu'elle désigne mais
+// qu'une règle plus haute ou un choix à la main range ailleurs, et ce sur quoi portent ses motifs.
+func (s *Server) rulePreview(ctx context.Context, key string, lines []string, i int) (string, error) {
+	labels := key == settings.KeyLabels
+	p, err := s.Store.PreviewRule(ctx, lines, i, labels, rulePreviewShown)
+	if err != nil {
+		return "", err
+	}
+	verb := "range"
+	if labels {
+		verb = "marque"
+	}
+	var b strings.Builder
+	switch {
+	case p.Designated == 0:
+		b.WriteString("ne désigne aucune cible pour l'instant")
+	case p.Placed == 0:
+		fmt.Fprintf(&b, "%s 0 cible : %s qu'elle désigne %s", verb, countPhrase(p.Designated, "la seule", "les %d"), elsewherePhrase(p.Elsewhere, p.Designated))
+	default:
+		fmt.Fprintf(&b, "%s %d %s : %s", verb, p.Placed, plural(p.Placed, "cible", "cibles"), strings.Join(p.Names, ", "))
+		if p.Placed > len(p.Names) {
+			fmt.Fprintf(&b, " et %d de plus", p.Placed-len(p.Names))
+		}
+		if n := p.Designated - p.Placed; n > 0 {
+			fmt.Fprintf(&b, " ; %s qu'elle désigne %s", countPhrase(n, "une autre", "%d autres"), elsewherePhrase(p.Elsewhere, n))
+		}
+	}
+	var on []string
+	for _, f := range p.Fields {
+		on = append(on, fieldNames[f])
+	}
+	fmt.Fprintf(&b, " (%s sur %s)", plural(len(p.Fields), "motif", "motifs"), strings.Join(on, ", "))
+	if len(p.Unknown) > 0 && p.Designated == 0 {
+		fmt.Fprintf(&b, " ; « %s: » n'est pas un champ (project, node, namespace, cluster, image, name)", p.Unknown[0])
+	}
+	return b.String(), nil
+}
+
+// countPhrase : « la seule » ou « les 3 », « une autre » ou « 2 autres ».
+func countPhrase(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return fmt.Sprintf(many, n)
+}
+
+// elsewherePhrase : où sont déjà rangées n cibles désignées.
+func elsewherePhrase(es []store.RuleElsewhere, n int) string {
+	by := make([]string, 0, len(es))
+	for _, e := range es {
+		where := "par " + e.Folder
+		if e.ByHand {
+			where = "à la main dans " + e.Folder
+		}
+		if len(es) > 1 {
+			where += fmt.Sprintf(" (%d)", e.N)
+		}
+		by = append(by, where)
+	}
+	return plural(n, "est déjà rangée ", "sont déjà rangées ") + strings.Join(by, ", ")
 }

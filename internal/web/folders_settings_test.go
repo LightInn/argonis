@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/LightInn/argonis/internal/settings"
+	"github.com/LightInn/argonis/internal/store"
 )
 
 // TestFleetRulesSettings : les règles de dossiers et d'étiquettes se règlent dans Réglages,
@@ -43,7 +44,7 @@ func TestFleetRulesSettings(t *testing.T) {
 	if cur, _, err := settings.Snapshot(ctx, st, srv.Fallback); err != nil || value(cur, "fleet.folders") != "client-a=project:perso*" {
 		t.Fatalf("règle non enregistrée : %v", err)
 	}
-	if body := w.Body.String(); !strings.Contains(body, "client-a=project:perso*") || !strings.Contains(body, "désigne 1 cible : app123-1 (vps1)") {
+	if body := w.Body.String(); !strings.Contains(body, "client-a=project:perso*") || !strings.Contains(body, "range 1 cible : Mon &lt;blog&gt; (vps1) (motif sur le projet Coolify, compose ou Kubernetes)") {
 		t.Errorf("aperçu de la règle :\n%s", body)
 	}
 	// La règle vaut tout de suite, sans attendre que le collecteur relise les réglages.
@@ -64,6 +65,56 @@ func TestFleetRulesSettings(t *testing.T) {
 	}
 	if w = post(t, h, "/parametres/liste/check", url.Values{"key": {"fleet.labels"}, "value": {"sans-egal"}}, true); !strings.Contains(w.Body.String(), "err-text") {
 		t.Errorf("règle mal formée : %s", w.Body.String())
+	}
+}
+
+// TestRulePreviewOrder : l'aperçu d'une règle dit ce qu'elle range à sa place dans la liste
+// (une règle plus haute, ou un choix à la main, l'emporte), nomme les cibles comme Projets et dit
+// sur quel champ portent ses motifs (QA passe 4, point 2).
+func TestRulePreviewOrder(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	if err := st.SyncTargets(ctx, "vps2", []store.Target{{ID: "vps2/container:db", Kind: "container", Name: "db", Image: "postgres:16", Source: "image:db", State: "running"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settings.Save(ctx, st, srv.Fallback, settings.Change{Set: map[string]string{
+		"fleet.folders": "Clients=project:perso*\nPerso=name:mon*\nBases=node:vps2",
+		"fleet.labels":  "env:prod=project:perso*",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, h, "GET", "/parametres?tab=fleet", nil)
+	for _, want := range []string{
+		"range 1 cible : Mon &lt;blog&gt; (vps1) (motif sur le projet Coolify, compose ou Kubernetes)",
+		"range 0 cible : la seule qu&#39;elle désigne est déjà rangée par Clients (motif sur le nom d&#39;application Coolify ou de conteneur)",
+		"marque 1 cible : Mon &lt;blog&gt; (vps1)", // une étiquette marque tout ce qu'elle désigne, quel que soit l'ordre
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("aperçu : %q absent", want)
+		}
+	}
+	// Saisie : comme ajoutée en fin de liste.
+	w := post(t, h, "/parametres/liste/check", url.Values{"key": {"fleet.folders"}, "value": {"Autre=*"}}, true)
+	if !strings.Contains(w.Body.String(), "range 0 cible : les 2 qu&#39;elle désigne sont déjà rangées par Clients (1), par Bases (1) (motif sur l&#39;identifiant, le nom ou la machine)") {
+		t.Errorf("saisie : %s", w.Body.String())
+	}
+	// Un choix à la main l'emporte sur toutes les règles.
+	if err := st.SetPlacement(ctx, []string{"vps1/container:app123"}, "Main", ""); err != nil {
+		t.Fatal(err)
+	}
+	w = post(t, h, "/parametres/liste/check", url.Values{"key": {"fleet.folders"}, "value": {"Tout=*"}}, true)
+	if !strings.Contains(w.Body.String(), "les 2 qu&#39;elle désigne sont déjà rangées à la main dans Main (1), par Bases (1)") {
+		t.Errorf("choix à la main : %s", w.Body.String())
+	}
+	// Un préfixe qui n'est pas un champ : le motif ne désigne rien, l'aperçu dit pourquoi.
+	w = post(t, h, "/parametres/liste/check", url.Values{"key": {"fleet.folders"}, "value": {"X=projet:perso*"}}, true)
+	if !strings.Contains(w.Body.String(), "« projet: » n&#39;est pas un champ") {
+		t.Errorf("préfixe inconnu : %s", w.Body.String())
 	}
 }
 

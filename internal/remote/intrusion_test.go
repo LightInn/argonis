@@ -361,3 +361,26 @@ func TestAPIIntrusionValidateSelection(t *testing.T) {
 		t.Fatalf("only : %d %v", code, out)
 	}
 }
+
+// Argonis Desktop sonde le serveur avant d'envoyer une sélection : un serveur d'avant only et
+// except les ignorerait et validerait toute la liste. La sonde (keys avec only) doit recevoir
+// 400 invalid_request de validatePairs, avant la base, sur une machine connue ou non ; un
+// ancien serveur répond 409 ou 404. Changer ce code ou cet ordre casse le desktop.
+func TestAPIIntrusionValidateSelectionProbe(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	obs := []store.IntrusionObs{{Check: "comptes", Key: "user:root", Kind: "state", Severity: "haute", Title: "Compte root", Fingerprint: "0:0:/root:/bin/bash"}}
+	if _, err := e.st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"comptes": true}, obs, tR); err != nil {
+		t.Fatal(err)
+	}
+	tok := e.session()
+	for _, node := range []string{"infra.vm1", "inconnue"} {
+		probe := map[string]any{"node": node, "digest": "sonde-selection", "keys": []string{"sonde"}, "only": []string{"sonde"}}
+		if code, out := e.call("POST", "/api/v1/intrusion/validate", tok, probe); code != 400 || out["code"] != "invalid_request" {
+			t.Errorf("sonde sur %s : %d %v, 400 invalid_request attendu", node, code, out)
+		}
+	}
+	if pend, err := e.st.PendingBaseline(ctx, "infra.vm1"); err != nil || len(pend) != 1 {
+		t.Fatalf("la sonde ne valide rien : %d en attente, %v", len(pend), err)
+	}
+}

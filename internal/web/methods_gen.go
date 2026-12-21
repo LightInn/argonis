@@ -15,6 +15,7 @@ import (
 	"github.com/LightInn/argonis/internal/services"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/where"
 	"time"
 
 	template "github.com/LightInn/argonis/internal/tmpl/text"
@@ -58,6 +59,7 @@ var templateIdents = []string{
 	"Change",
 	"Changed",
 	"Changelog",
+	"Chart",
 	"Check",
 	"Checked",
 	"Checking",
@@ -371,6 +373,7 @@ var templateIdents = []string{
 	"Redeploys",
 	"References",
 	"Refused",
+	"Release",
 	"Relevance",
 	"Relevant",
 	"Remedies",
@@ -659,5 +662,7 @@ func init() {
 		time.Time.Format,
 		time.Time.IsZero,
 		time.Time.Local,
+		where.Place.Restart,
+		where.Place.Upgrade,
 	)
 }

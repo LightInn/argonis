@@ -181,7 +181,7 @@
   <p>Sur la machine à ajouter, lancez l'installation, choisissez <b>Secondaire</b> et collez ce jeton (réutilisable jusqu'au {{date .Expires}}) :</p>
   <pre class="cmd">{{.Install}}</pre>
   <pre class="cmd brk">{{.Token}}</pre>
-  {{if hasPrefix .Join.URL "https://ADRESSE-DU-PRINCIPAL"}}<p class="err-text small">L'adresse de ce principal n'est pas configurée : l'assistant la demandera. Pour l'inclure au jeton, relancez sudo argonis setup.</p>{{end}}
+  {{if hasPrefix .Join.URL "https://ADRESSE-DU-PRINCIPAL"}}<p class="err-text small">L'adresse de ce principal n'est pas configurée : l'assistant la demandera. Pour l'inclure au jeton, {{if inPod}}donnez-la au chart : <code>helm upgrade … --reuse-values --set secondaries.publicURL=https://&lt;adresse joignable des machines&gt;:&lt;port&gt;</code> (le NodePort ou le LoadBalancer du service, pas sa ClusterIP, que les autres machines ne joignent pas){{else}}relancez sudo argonis setup{{end}}.</p>{{end}}
   <details class="small"><summary>En une commande, sans question</summary><pre class="cmd">{{.Command}}</pre></details>
 </div>{{end}}
 
@@ -215,6 +215,7 @@
 </table></div>
 {{if .Join.Enabled}}
 <div id="join"><button class="btn secondary" hx-post="/nodes/token" hx-target="#join" hx-swap="outerHTML">Ajouter une machine</button></div>
+{{else if inPod}}<p class="muted small">Pour ajouter des machines, ouvrez la réception du chart : <code>helm upgrade … --reuse-values --set secondaries.enabled=true --set secondaries.publicURL=https://&lt;adresse joignable des machines&gt;:&lt;port&gt;</code> (voir docs/kubernetes.md).</p>
 {{else}}<p class="muted small">Pour ajouter des machines, relancez <code>sudo argonis setup</code> et choisissez « Reconfigurer », puis « Accueillir d'autres machines » à la question « Ouvrir d'autres accès ? ».</p>{{end}}
 </section>{{end}}
 
@@ -436,8 +437,19 @@
 
 {{define "exposure"}}<div class="exposure">{{if .Level}}
 <p class="notice{{if eq .Level "bad"}} bad{{end}}" role="status">{{.Text}}</p>{{end}}
-<details class="fold" id="domaine"{{if eq .Level "bad"}} open{{end}}><summary>{{if .Level}}Passer en HTTPS ou en local : trois façons{{else}}Un nom de domaine en HTTPS : les liens des alertes s'ouvrent partout{{end}}</summary>
-<div class="recipes">
+<details class="fold" id="domaine"{{if eq .Level "bad"}} open{{end}}><summary>{{if .Level}}Passer en HTTPS ou en local : {{if inPod}}deux{{else}}trois{{end}} façons{{else}}Un nom de domaine en HTTPS : les liens des alertes s'ouvrent partout{{end}}</summary>
+{{if inPod}}<div class="recipes">
+<section><h4>Un Ingress avec TLS, par le chart</h4><ol class="small">
+  <li>Les valeurs du chart : <code>helm upgrade {{.Release}} {{.Chart}} -n {{.Namespace}} --reuse-values --set ingress.enabled=true --set ingress.host={{.Domain}} --set ingress.tls[0].hosts[0]={{.Domain}} --set ingress.tls[0].secretName={{.Release}}-tls</code>. Le certificat : celui de votre contrôleur (cert-manager : <code>--set ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt</code>).</li>
+  <li>Pour qu'Argonis voie que la page arrive en HTTPS, faites confiance au contrôleur d'Ingress : <code>ARGONIS_TRUSTED_PROXIES</code> = le réseau des pods (10.42.0.0/16 sous k3s), par la valeur <code>extraEnv</code> du chart.</li>
+  <li>Réglage « Adresse du dashboard » : <code>https://{{.Domain}}</code> ; ouvrez-la et ajoutez une passkey (code : <code>{{argonis "passkey add"}}</code>).</li>
+</ol></section>
+<section><h4>En local, sans rien exposer</h4><ol class="small">
+  <li>Depuis un poste qui a accès au cluster : <code>{{kubectl (print "port-forward svc/" .Release " " .Port)}}</code>.</li>
+  <li>Ouvrez <code>http://localhost:{{.Port}}</code> et ajoutez une passkey (code : <code>{{argonis "passkey add"}}</code>).</li>
+</ol></section>
+</div>
+{{else}}<div class="recipes">
 <section><h4>Tunnel SSH seul</h4><ol class="small">
   <li>Dans <code>/etc/argonis/argonis.env</code> : <code>ARGONIS_LISTEN=127.0.0.1:{{.Port}}</code>, puis <code>sudo systemctl restart argonis-web</code>.</li>
   <li>Depuis votre poste : <code>ssh -L {{.Port}}:localhost:{{.Port}} root@{{.Host}}</code>.</li>
@@ -467,7 +479,7 @@
         servers:
           - url: http://host.docker.internal:{{.Port}}</pre>
 <p class="muted small">172.17.0.1 est l'adresse de l'hôte sur le réseau Docker : elle n'est pas joignable depuis Internet. Avec un pare-feu (ufw), autorisez le port {{.Port}} depuis les réseaux Docker. Si le proxy de Coolify n'est pas dans 172.16.0.0/12 (<code>docker network inspect coolify</code>), mettez son réseau dans ARGONIS_TRUSTED_PROXIES.</p></section>
-</div>
+</div>{{end}}
 <p class="muted small">Un certificat auto-signé ne suffit pas : les navigateurs refusent les passkeys sur une page dont le certificat n'est pas reconnu, et sur une adresse IP.</p>
 </details>
 </div>{{end}}
@@ -503,7 +515,7 @@
 {{if not .Problem}}<form class="settings-form gap-top" data-passkey-register data-next="/parametres?tab=acces">
   <h3>Ajouter une passkey</h3>
   {{if not .ByKey}}<div class="field"><label for="pk-code">Code</label><div class="control"><input id="pk-code" type="text" name="code" required autocomplete="one-time-code" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
-    <p class="help muted small">Sur le serveur : <code>sudo argonis passkey add</code></p></div>{{end}}
+    <p class="help muted small">{{AdminWhere}} : <code>{{argonis "passkey add"}}</code></p></div>{{end}}
   <div class="field"><label for="pk-name">Nom</label><div class="control"><input id="pk-name" type="text" name="name" maxlength="60" autocomplete="off" placeholder="MacBook, YubiKey, téléphone…"></div></div>
   {{if .Effect}}<p class="notice">{{.Effect}}</p>{{end}}
   <p class="notice bad" id="passkey-error" role="alert" hidden></p>
@@ -555,16 +567,16 @@
     <option value="-">les cibles sans dossier</option>
   </select></label>{{end}}
   <button class="btn secondary">Créer un code d'invitation en lecture</button></form>
-{{else}}<p class="muted small">Sur le serveur : <code>sudo argonis passkey add --lecture</code>, ou <code>--lecture --dossier nom</code> pour un seul dossier (ou ici, une fois connecté par passkey).</p>{{end}}
+{{else}}<p class="muted small">{{AdminWhere}} : <code>{{argonis "passkey add --lecture"}}</code>, ou <code>--lecture --dossier nom</code> pour un seul dossier (ou ici, une fois connecté par passkey).</p>{{end}}
 
 <details class="gap-top">
   <summary>Passkey perdue ?</summary>
   <ol class="small">
-    <li>Sur le serveur : <code>sudo argonis passkey add</code></li>
+    <li>{{AdminWhere}} : <code>{{argonis "passkey add"}}</code></li>
     <li>Page de connexion, « Passkey perdue ? Ajoutez-en une avec un code »</li>
     <li>Ici : révoquer la passkey perdue, fermer ses sessions</li>
   </ol>
-  <p class="muted small">Sans accès au dashboard : <code>sudo argonis passkey list</code>, <code>sudo argonis passkey revoke &lt;id&gt;</code>, <code>sudo argonis passkey sessions --close-all</code>.</p>
+  <p class="muted small">Sans accès au dashboard : <code>{{argonis "passkey list"}}</code>, <code>{{argonis "passkey revoke <id>"}}</code>, <code>{{argonis "passkey sessions --close-all"}}</code>.</p>
 </details>
 </section>{{end}}
 {{/* Services installés sur une machine (cible hôte) : bloc autonome de la fiche machine. */}}

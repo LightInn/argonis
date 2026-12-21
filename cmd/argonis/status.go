@@ -17,6 +17,7 @@ import (
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/web"
+	"github.com/LightInn/argonis/internal/where"
 )
 
 // argonis status : une ligne par service du principal (collecteur, dashboard) et une pour la
@@ -71,7 +72,7 @@ func cmpOr(s, def string) string {
 
 // statusLines interroge la base puis le dashboard ; ok : tout répond.
 func statusLines(ctx context.Context, cfg config.Config, now time.Time, hc *http.Client) ([]statusLine, bool) {
-	base, collector, sources := statusBase(ctx, cfg.DBPath, now)
+	base, collector, sources := statusBase(ctx, cfg.DBPath, now, cfg.Place)
 	dashboard := statusWeb(ctx, cfg.Listen, now, hc)
 	lines := make([]statusLine, 0, 3+len(sources))
 	lines = append(lines, collector, dashboard, base)
@@ -79,8 +80,9 @@ func statusLines(ctx context.Context, cfg config.Config, now time.Time, hc *http
 	return append(lines, sources...), ok
 }
 
-// statusBase ouvre la base en lecture seule et en tire la ligne du collecteur.
-func statusBase(ctx context.Context, path string, now time.Time) (base, collector statusLine, sources []statusLine) {
+// statusBase ouvre la base en lecture seule et en tire la ligne du collecteur. place : où tourne
+// Argonis, pour dire comment relancer la commande avec les droits qu'il faut.
+func statusBase(ctx context.Context, path string, now time.Time, place where.Place) (base, collector statusLine, sources []statusLine) {
 	base = statusLine{name: "base", detail: path}
 	collector = statusLine{name: "collecteur", state: "inconnu", base: "base injoignable"}
 	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
@@ -95,7 +97,7 @@ func statusBase(ctx context.Context, path string, now time.Time) (base, collecto
 		base.state = "injoignable"
 		base.base = shortErr(err)
 		if os.IsPermission(err) || strings.Contains(err.Error(), "permission") {
-			base.base += " (lancez avec sudo)"
+			base.base += " (lancez " + place.Argonis("status") + ")"
 		}
 		return base, collector, nil
 	}

@@ -4,6 +4,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/store"
 	template "github.com/LightInn/argonis/internal/tmpl/html"
+	"github.com/LightInn/argonis/internal/where"
 )
 
 // Opening sert le dashboard tant que sa base n'est pas ouverte : le processus écoute dès son
@@ -43,11 +45,14 @@ const (
 
 // NewOpening prépare la page d'attente.
 func NewOpening(version string) (*Opening, error) {
-	t, err := parsePage(pageAttente, template.FuncMap{
+	own := template.FuncMap{
 		"sober":     func() bool { return false },
 		"recheck":   func(store.Action) recheckView { return recheckView{} },
 		"rechecked": func(string) bool { return false },
-	})
+	}
+	place := where.Detect()
+	maps.Copy(own, placeFuncs(func() where.Place { return place }))
+	t, err := parsePage(pageAttente, own)
 	if err != nil {
 		return nil, err
 	}

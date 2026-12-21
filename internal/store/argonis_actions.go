@@ -57,6 +57,9 @@ type ArgonisSelf struct {
 	// UpdatedBy : qui change la version quand argonis update n'est pas permis
 	// (ARGONIS_SELF_UPDATE=false) : UpdatedByKubernetes, UpdatedByOther ; "" : argonis update.
 	UpdatedBy string `json:"updated_by,omitempty"`
+	// Upgrade : la commande qui l'installe là où il tourne (helm upgrade avec sa release et son
+	// espace de noms, lus dans le pod) ; vide : celle par défaut.
+	Upgrade string `json:"upgrade,omitempty"`
 }
 
 // Qui met Argonis à jour quand argonis update n'est pas permis (ArgonisSelf.UpdatedBy).
@@ -133,6 +136,7 @@ type ArgonisLag struct {
 	PrimaryVersion string // NotFollowing : la version du principal
 	// UpdatedBy : principal que argonis update ne met pas à jour (voir ArgonisSelf.UpdatedBy).
 	UpdatedBy string
+	Upgrade   string // ArgonisSelf.Upgrade
 }
 
 // BehindText : « 5 versions de retard », « au moins 8 versions de retard ».
@@ -220,7 +224,7 @@ func (in lagInput) primaryLag(name, pv string, now time.Time) (lag *ArgonisLag, 
 		return nil, true
 	}
 	l := in.lag(name, pv)
-	l.Primary, l.UpdatedBy = true, in.self.UpdatedBy
+	l.Primary, l.UpdatedBy, l.Upgrade = true, in.self.UpdatedBy, in.self.Upgrade
 	if in.self.Auto {
 		l.AutoFailed = in.autoErr
 	}
@@ -378,7 +382,7 @@ func argonisCommand(lags []ArgonisLag) string {
 		return "sudo argonis update"
 	}
 	if lags[0].UpdatedBy == UpdatedByKubernetes {
-		return helmUpgrade
+		return cmp.Or(lags[0].Upgrade, helmUpgrade)
 	}
 	return ""
 }

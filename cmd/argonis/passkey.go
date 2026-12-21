@@ -14,6 +14,7 @@ import (
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/where"
 )
 
 const schemeHTTPS = "https"
@@ -75,7 +76,7 @@ func passkeyAddArgs(args []string) (role, folder string, ok bool) {
 // donnera qu'un accès en lecture (un collègue) ; avec un dossier, limité à ses cibles (un
 // client, une équipe).
 func passkeyAdd(ctx context.Context, cfg config.Config, st *store.Store, role, folder string) error {
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != 0 && cfg.Place.OnHost() { // dans un pod, c'est l'accès au cluster qui protège
 		fmt.Fprintln(os.Stderr, "Conseil : lancez cette commande en root (sudo) ; seul l'administrateur du serveur doit pouvoir émettre ces codes.")
 	}
 	if err := checkFolderExists(ctx, st, folder); err != nil {
@@ -93,8 +94,32 @@ func passkeyAdd(ctx context.Context, cfg config.Config, st *store.Store, role, f
 		what = "d'une passkey en lecture seule (sans réglages ni suivi, aucune modification)"
 	}
 	fmt.Printf("    Code d'enregistrement %s, à usage unique, valable jusqu'à %s :\n\n      %s\n\n", what, exp.Local().Format("15:04"), code)
+	if cfg.Place.InPod() {
+		fmt.Print(podLoginHelp(dashboardBase(ctx, cfg, st), cfg.Place, listenPort(webListen(ctx, cfg, st))))
+		return nil
+	}
 	fmt.Print(loginHelp(dashboardBase(ctx, cfg, st), webListen(ctx, cfg, st)))
 	return nil
+}
+
+// podLoginHelp : où ouvrir la page de connexion quand Argonis tourne dans un pod. Une passkey
+// demande HTTPS avec un nom (l'Ingress du chart) ou localhost (kubectl port-forward) : ni
+// tunnel SSH ni serveur où se connecter.
+func podLoginHelp(base string, place where.Place, port string) string {
+	forward := "    Depuis un poste qui a accès au cluster :\n\n      " + place.Kubectl("port-forward svc/"+place.Release+" "+port) +
+		"\n\n    puis ouvrez la page de connexion, " + pasteCode + " :\n\n      http://localhost:" + port + "/connexion\n"
+	if u, err := url.Parse(base); err == nil && u.Scheme == schemeHTTPS && u.Hostname() != "" && net.ParseIP(u.Hostname()) == nil {
+		return "    Ouvrez la page de connexion du dashboard, " + pasteCode + " :\n\n      " + strings.TrimRight(base, "/") + "/connexion\n"
+	}
+	return forward + "\n    Avec un Ingress en HTTPS (valeurs du chart ingress.enabled, ingress.host et ingress.tls) et le réglage « Adresse du dashboard », le port-forward devient inutile.\n"
+}
+
+// listenPort : le port d'une adresse d'écoute, 8484 s'il ne se lit pas.
+func listenPort(listen string) string {
+	if _, port, err := net.SplitHostPort(listen); err == nil && port != "" && port != "0" {
+		return port
+	}
+	return "8484"
 }
 
 // checkFolderExists refuse un dossier que ne désigne aucune règle : une faute de frappe
@@ -206,13 +231,13 @@ func listenHelp(listen, port string) string {
 	if isLoopback(listen) {
 		return "    Le dashboard n'écoute que sur ce serveur (" + listen + ").\n"
 	}
-	where := "http://" + listen
+	at := "http://" + listen
 	if host, _, err := net.SplitHostPort(listen); err == nil {
 		if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
-			where = "http://<adresse du serveur>:" + port
+			at = "http://<adresse du serveur>:" + port
 		}
 	}
-	return "    Le dashboard répond sur " + where + ", en clair : une passkey ne s'y enregistre pas.\n"
+	return "    Le dashboard répond sur " + at + ", en clair : une passkey ne s'y enregistre pas.\n"
 }
 
 // tunnelTarget : où le tunnel SSH doit aboutir, vu du serveur, pour joindre le dashboard. Une

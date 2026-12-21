@@ -238,6 +238,12 @@ func TestArgonisKubernetesPrimary(t *testing.T) {
 		!strings.Contains(strings.Join(as[0].Steps, "\n"), "se met à jour par son chart") {
 		t.Fatalf("geste : %+v", as)
 	}
+	// La release et l'espace de noms lus dans le pod : la commande à lancer telle quelle.
+	const own = "helm upgrade argonis-prod oci://ghcr.io/lightinn/charts/argonis -n plateforme --reuse-values"
+	must(t, st.NoteArgonisSelf(ctx, ArgonisSelf{Version: "v0.11.1", UpdatedBy: UpdatedByKubernetes, Upgrade: own}, time.Now().Add(-48*time.Hour)))
+	if p, _ := st.Actions(ctx, "", ""); len(byKind(p, ActArgonis)) != 1 || byKind(p, ActArgonis)[0].Command != own {
+		t.Errorf("commande du pod : %+v", byKind(p, ActArgonis))
+	}
 	must(t, st.SetPlacement(ctx, []string{"prod/pod:web"}, "client-a", ""))
 	if p, _ := st.Actions(WithFolder(ctx, "client-a"), "", ""); len(byKind(p, ActArgonis)) != 0 {
 		t.Errorf("un dossier ne parle pas d'un principal sans hôte")

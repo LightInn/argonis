@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/netlimit"
+	"github.com/LightInn/argonis/internal/where"
 )
 
 // Config regroupe tous les réglages. Chaque processus n'utilise que les siens.
@@ -45,27 +46,30 @@ type Config struct {
 	NotifyMin          string // ARGONIS_NOTIFY_MIN : urgent (défaut), haute, moyenne
 	DashboardURL       string // ARGONIS_DASHBOARD_URL : lien mis dans les alertes
 	// Rapport de la semaine : un message par semaine, même quand tout va bien.
-	Report        bool          // ARGONIS_REPORT : activé (défaut : oui)
-	ReportDay     string        // ARGONIS_REPORT_DAY : jour d'envoi (lundi… dimanche, défaut lundi)
-	ReportHour    int           // ARGONIS_REPORT_HOUR : heure d'envoi (0 à 23, heure du serveur, défaut 9)
-	ReportWebhook string        // ARGONIS_REPORT_WEBHOOK : destination dédiée (vide : celles des alertes)
-	Incus         string        // ARGONIS_INCUS : VM et conteneurs Incus : auto (lus dès que le socket est là), true, false
-	IncusSocket   string        // ARGONIS_INCUS_SOCKET
-	IncusProject  string        // ARGONIS_INCUS_PROJECT (défaut : tous les projets Incus)
-	Kubernetes    bool          // ARGONIS_KUBERNETES : inventaire d'un cluster (auto : détecté dans un pod)
-	Proxmox       string        // ARGONIS_PROXMOX : conteneurs LXC du nœud Proxmox VE (auto : /etc/pve et jeton présents, true, false)
-	ProxmoxURL    string        // ARGONIS_PROXMOX_URL (défaut : https://127.0.0.1:8006)
-	ProxmoxToken  string        // ARGONIS_PROXMOX_TOKEN ou _FILE : jeton d'API « utilisateur@royaume!nom=secret » (PVEAuditor)
-	ProxmoxIgnore string        // ARGONIS_PROXMOX_IGNORE : invités laissés de côté (numéros ou noms, séparés par des virgules)
-	ClusterName   string        // ARGONIS_CLUSTER_NAME : nom du cluster Kubernetes (défaut : empreinte de son autorité)
-	ClusterNS     string        // ARGONIS_CLUSTER_NAMESPACE : espace de noms de la release Helm d'Argonis (défaut : argonis)
-	K3s           string        // ARGONIS_K3S : pods du nœud Kubernetes de cette machine : k3s, RKE2, k0s, MicroK8s, kubeadm (auto, true, false)
-	KubeIgnoreNS  string        // ARGONIS_KUBE_IGNORE_NAMESPACES : espaces de noms laissés de côté (liste)
-	HostCommands  string        // réglage host.update_commands : « cible=commande » par ligne (pas d'environnement)
-	OwnImages     string        // ARGONIS_OWN_IMAGES : motifs des images que vous développez (liste)
-	SelfUpdate    bool          // ARGONIS_SELF_UPDATE : `argonis update` et bouton du dashboard (faux sous Kubernetes)
-	BumpRepos     string        // ARGONIS_BUMP_REPOS : dépôts d'infrastructure à surveiller (nom=url@branche,…)
-	BumpInterval  time.Duration // ARGONIS_BUMP_INTERVAL : 0 = désactivé
+	Report        bool   // ARGONIS_REPORT : activé (défaut : oui)
+	ReportDay     string // ARGONIS_REPORT_DAY : jour d'envoi (lundi… dimanche, défaut lundi)
+	ReportHour    int    // ARGONIS_REPORT_HOUR : heure d'envoi (0 à 23, heure du serveur, défaut 9)
+	ReportWebhook string // ARGONIS_REPORT_WEBHOOK : destination dédiée (vide : celles des alertes)
+	Incus         string // ARGONIS_INCUS : VM et conteneurs Incus : auto (lus dès que le socket est là), true, false
+	IncusSocket   string // ARGONIS_INCUS_SOCKET
+	IncusProject  string // ARGONIS_INCUS_PROJECT (défaut : tous les projets Incus)
+	Kubernetes    bool   // ARGONIS_KUBERNETES : inventaire d'un cluster (auto : détecté dans un pod)
+	Proxmox       string // ARGONIS_PROXMOX : conteneurs LXC du nœud Proxmox VE (auto : /etc/pve et jeton présents, true, false)
+	ProxmoxURL    string // ARGONIS_PROXMOX_URL (défaut : https://127.0.0.1:8006)
+	ProxmoxToken  string // ARGONIS_PROXMOX_TOKEN ou _FILE : jeton d'API « utilisateur@royaume!nom=secret » (PVEAuditor)
+	ProxmoxIgnore string // ARGONIS_PROXMOX_IGNORE : invités laissés de côté (numéros ou noms, séparés par des virgules)
+	ClusterName   string // ARGONIS_CLUSTER_NAME : nom du cluster Kubernetes (défaut : empreinte de son autorité)
+	ClusterNS     string // ARGONIS_CLUSTER_NAMESPACE : espace de noms de la release Helm d'Argonis (défaut : argonis)
+	K3s           string // ARGONIS_K3S : pods du nœud Kubernetes de cette machine : k3s, RKE2, k0s, MicroK8s, kubeadm (auto, true, false)
+	KubeIgnoreNS  string // ARGONIS_KUBE_IGNORE_NAMESPACES : espaces de noms laissés de côté (liste)
+	HostCommands  string // réglage host.update_commands : « cible=commande » par ligne (pas d'environnement)
+	OwnImages     string // ARGONIS_OWN_IMAGES : motifs des images que vous développez (liste)
+	SelfUpdate    bool   // ARGONIS_SELF_UPDATE : `argonis update` et bouton du dashboard (faux sous Kubernetes)
+	// Place : où tourne Argonis (service, conteneur, pod), décidé une fois ici ; les conseils
+	// d'administration (sudo ou kubectl, systemctl ou helm) en dépendent.
+	Place        where.Place
+	BumpRepos    string        // ARGONIS_BUMP_REPOS : dépôts d'infrastructure à surveiller (nom=url@branche,…)
+	BumpInterval time.Duration // ARGONIS_BUMP_INTERVAL : 0 = désactivé
 	// Connecteur de dépôts : jeton en lecture seule (cloner, lister les PR), fréquence de la
 	// synchronisation des PR (0 = désactivée) et règles de rattachement dépôt → cible.
 	GitHubReadToken string // ARGONIS_GITHUB_READ_TOKEN
@@ -317,7 +321,8 @@ func parseIntrusion(c *Config) error {
 // Incus quand son socket est là. Docker et Incus en « auto » se décident à chaque analyse
 // (Enabled) : installés après Argonis, ils sont lus sans le redémarrer.
 func parseRuntimes(c *Config) error {
-	inPod := os.Getenv("KUBERNETES_SERVICE_HOST") != ""
+	c.Place = where.Detect()
+	inPod := c.Place.InPod()
 	c.Docker = Mode(env("ARGONIS_DOCKER", ModeAuto))
 	if inPod {
 		c.Docker = Mode(env("ARGONIS_DOCKER", ModeOff))

@@ -100,6 +100,9 @@ type Collector struct {
 	// UpdatedBy : qui met Argonis à jour quand UpdateStart est nil (store.UpdatedByKubernetes,
 	// store.UpdatedByOther), dit par le geste « Argonis en retard ».
 	UpdatedBy string
+	// UpgradeCommand : la commande qui installe une nouvelle version là où tourne Argonis
+	// (where.Place.Upgrade), quand UpdateStart est nil.
+	UpgradeCommand string
 	// RestartStart redémarre les services de cette machine (nil : demande ignorée).
 	RestartStart func(ctx context.Context) error
 	// Release rend au système la mémoire libérée par une analyse (nil : le runtime la garde

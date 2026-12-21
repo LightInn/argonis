@@ -83,7 +83,7 @@ func runExport(ctx context.Context, args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(os.Stderr, freshness(last, time.Now()))
+	_, err = fmt.Fprintln(os.Stderr, cfg.Place.Say(freshness(last, time.Now())))
 	return err
 }
 

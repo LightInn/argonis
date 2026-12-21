@@ -48,7 +48,7 @@
   {{if .Plan.Waiting}}{{if .Plan.WaitingNever}}<li><b>{{.Plan.WaitingNever}}</b><span>en attente pour rien : système plus suivi par la sécurité{{if .Plan.WaitingNeverPaid}} (hors support payant){{end}}, <a href="/correctifs">à migrer</a></span></li>{{end}}{{if .Plan.WaitingFollowed}}<li><b>{{.Plan.WaitingFollowed}}</b><span>en attente de l'éditeur, Argonis vous prévient</span></li>{{end}}{{end}}
   {{if .Overview.Noise}}<li><b>{{.Overview.Noise}}</b><span>écartées comme bruit, <a href="/failles?relevance=noise">avec leur raison</a></span></li>{{end}}
 </ul>{{end}}
-{{range .Silent}}{{if eq .Role "primary"}}<p class="alert"><b>Le collecteur ne tourne plus</b>{{if not .LastSeen.IsZero}} depuis {{elapsed .LastSeen}}{{end}} : rien n'est analysé. Relancez-le avec <code>sudo systemctl restart argonis-collector</code>.</p>
+{{range .Silent}}{{if eq .Role "primary"}}<p class="alert"><b>Le collecteur ne tourne plus</b>{{if not .LastSeen.IsZero}} depuis {{elapsed .LastSeen}}{{end}} : rien n'est analysé. {{if inPod}}Son journal : <code>{{logsCmd}}</code> ; pour le relancer : <code>{{restartCmd}}</code>.{{else}}Relancez-le avec <code>sudo systemctl restart argonis-collector</code>.{{end}}</p>
 {{else}}<p class="alert"><b>{{.Name}}</b> {{if .LastSeen.IsZero}}n'a encore rien envoyé{{else}}est muette depuis {{elapsed .LastSeen}}{{end}} : ses failles ne sont plus à jour. <a href="/parametres?tab=cluster">Voir la machine →</a></p>{{end}}{{end}}
 
 {{if .Ready}}

@@ -60,7 +60,7 @@ var bindings = map[string]binding{
 	"intrusion.alert_min":     text(func(c *config.Config) *string { return &c.IntrusionAlertMin }),
 	keyScanInterval:           every(keyScanInterval, func(c *config.Config) *time.Duration { return &c.ScanInterval }, time.Minute, false),
 	keyMatchInterval:          every(keyMatchInterval, func(c *config.Config) *time.Duration { return &c.MatchInterval }, time.Minute, false),
-	"updates.auto":            flag(func(c *config.Config) *bool { return &c.AutoUpdate }),
+	KeyAutoUpdate:             flag(func(c *config.Config) *bool { return &c.AutoUpdate }),
 	"updates.check":           flag(func(c *config.Config) *bool { return &c.VersionCheck }),
 	"display.sober":           flag(func(c *config.Config) *bool { return &c.Sober }),
 }

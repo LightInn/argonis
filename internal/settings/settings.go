@@ -191,7 +191,7 @@ var Fields = []Field{
 	{Key: keyMatchInterval, Group: GroupScan, Label: "Nouvelle corrélation OSV", Kind: Duration, Help: "Sans nouvel inventaire. Au moins 1 minute."},
 
 	{
-		Key: "updates.auto", Group: GroupUpdates, Label: "Installer automatiquement les nouvelles versions", Kind: Bool,
+		Key: KeyAutoUpdate, Group: GroupUpdates, Label: "Installer automatiquement les nouvelles versions", Kind: Bool,
 		Help: "Le collecteur installe la dernière release dès qu'elle est publiée, puis redémarre. Les secondaires suivent le principal.",
 	},
 	{
@@ -643,6 +643,7 @@ const (
 	keyRepos              = "connectors.repos"                // dépôts d'infrastructure
 	KeyFolders            = "fleet.folders"                   // règles des dossiers (exporté : rangements proposés)
 	KeyLabels             = "fleet.labels"                    // règles des étiquettes (exporté : étiquettes proposées)
+	KeyAutoUpdate         = "updates.auto"                    // installation automatique (exporté : masquée sans SelfUpdate)
 	keyOwnImages          = "origin.own_images"               // images développées par vous
 	keyHostCommands       = "host.update_commands"            // commandes de mise à jour des machines
 	keyIntrusionHour      = "intrusion.hour"                  // heure du contrôle d'intrusion

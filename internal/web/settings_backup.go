@@ -76,7 +76,7 @@ func (s *Server) importSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.forgetSober()
-	s.settingsPanel(w, r, tab, restoreMessage(res), nil)
+	s.settingsPanel(w, r, tab, s.Place.Say(restoreMessage(res)), nil)
 }
 
 func restoreMessage(r settings.Restore) string {

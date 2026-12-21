@@ -127,6 +127,7 @@ func dashboardFor(ctx context.Context, cfg config.Config, st *store.Store) (*web
 	}
 	srv.Fallback = cfg
 	srv.NoSelfUpdate = !cfg.SelfUpdate
+	srv.Place = cfg.Place
 	links, err := linkListeners(cfg, st, srv)
 	return srv, links, err
 }

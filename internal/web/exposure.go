@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/LightInn/argonis/internal/netlimit"
+	"github.com/LightInn/argonis/internal/where"
 )
 
 // exposure : comment cette page est arrivée au navigateur, et ce que cela expose. Les passkeys
@@ -18,6 +19,8 @@ type exposure struct {
 	Port   string // son port (8484 par défaut)
 	Host   string // nom ou adresse de ce serveur, pour la commande ssh
 	Domain string // domaine déclaré du dashboard, ou un exemple
+	// Dans un pod : la release, son espace de noms et le chart, pour helm et kubectl.
+	Release, Namespace, Chart string
 }
 
 // exposedBad : le niveau d'une page en clair depuis Internet (avertissement de l'aperçu).
@@ -33,7 +36,10 @@ const (
 // exposureOf décrit l'exposition de la requête r. Seule la connexion elle-même compte : un
 // proxy de confiance dit par X-Forwarded-Proto si le visiteur est en HTTPS.
 func (s *Server) exposureOf(r *http.Request) exposure {
-	e := exposure{Listen: s.Listen, Port: listenPort(s.Listen), Host: hostOnly(r.Host), Domain: "argonis.exemple.fr"}
+	e := exposure{
+		Listen: s.Listen, Port: listenPort(s.Listen), Host: hostOnly(r.Host), Domain: "argonis.exemple.fr",
+		Release: s.Place.Release, Namespace: s.Place.Namespace, Chart: where.Chart,
+	}
 	if d, err := s.dashboardHost(r.Context()); err == nil && d != "" {
 		e.Domain = d
 	}
@@ -53,7 +59,7 @@ func (s *Server) exposureOf(r *http.Request) exposure {
 		e.Level, e.Text = exposedBad, exposedInternet
 	case !secure && ip != nil && !ip.IsLoopback():
 		e.Level, e.Text = "warn", exposedPrivate
-	case listensWide(s.Listen):
+	case listensWide(s.Listen) && !s.Place.InPod(): // dans un pod, c'est le Service qui expose
 		e.Level, e.Text = "warn", exposedListen
 	}
 	return e

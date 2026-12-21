@@ -256,7 +256,9 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{end}}
 
 {{define "updates"}}
-{{if not .NoSelfUpdate}}{{template "updatebox" .Update}}{{end}}
+{{if not .NoSelfUpdate}}{{template "updatebox" .Update}}
+{{else if inPod}}<p class="notice">Dans Kubernetes, c'est le chart qui change la version d'Argonis, pas Argonis lui-même. Avec Flux (<code>deploy/flux</code>), la nouvelle version s'installe sans geste ; sinon le geste « Argonis en retard » donne la commande <code>helm upgrade</code> à lancer.</p>
+{{else}}<p class="notice">La mise à jour par le dashboard est coupée (ARGONIS_SELF_UPDATE=false) : c'est votre outil de déploiement qui change la version, et le geste « Argonis en retard » le signale.</p>{{end}}
 {{template "fieldform" .}}
 <section class="card gap-top backup" aria-labelledby="backup-t">
   <header class="card-head"><h2 id="backup-t">Sauvegarde des réglages</h2></header>
@@ -267,7 +269,8 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
     <input id="backup-file" name="backup" type="file" accept="application/json,.json" required>
     <button class="btn" type="submit">Restaurer</button>
   </form>
-  <p class="muted small">Avec les secrets, chiffrés par une clé affichée une seule fois : <code>sudo argonis settings export --secrets --output reglages.json</code>, puis sur l'autre serveur <code>sudo argonis settings import reglages.json</code>.</p>
+  {{if inPod}}<p class="muted small">Avec les secrets, chiffrés par une clé affichée une seule fois : <code>{{argonis "settings export --secrets"}} &gt; reglages.json</code>, puis sur l'autre Argonis <code>argonis settings import reglages.json</code>, là où il tourne.</p>
+{{else}}<p class="muted small">Avec les secrets, chiffrés par une clé affichée une seule fois : <code>sudo argonis settings export --secrets --output reglages.json</code>, puis sur l'autre serveur <code>sudo argonis settings import reglages.json</code>.</p>{{end}}
 </section>
 <h2>Journal des changements</h2>
 {{if .Changelog}}

@@ -536,8 +536,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // passwordLogin : connexion de secours par mot de passe (HTTP Basic), qui ouvre une session.
 func (s *Server) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.passwordAllowed(r.Context()) {
-		http.Error(w, "connexion par mot de passe désactivée : une passkey existe pour "+s.keyState(r.Context()).dash+
-			" (secours sur le serveur : sudo argonis passkey revoke <id>, ou ARGONIS_PASSWORD_FALLBACK=true)", http.StatusNotFound)
+		http.Error(w, s.Place.Say("connexion par mot de passe désactivée : une passkey existe pour "+s.keyState(r.Context()).dash+
+			" (secours sur le serveur : sudo argonis passkey revoke <id>, ou ARGONIS_PASSWORD_FALLBACK=true)"), http.StatusNotFound)
 		return
 	}
 	if s.tooMany(w, r) {

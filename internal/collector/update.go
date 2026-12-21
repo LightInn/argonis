@@ -94,7 +94,7 @@ func (c *Collector) updateTick(ctx context.Context, lastCheck *time.Time) {
 		// cette configuration).
 		self := store.ArgonisSelf{Version: c.Version, Auto: c.AutoUpdate && c.UpdateStart != nil}
 		if c.UpdateStart == nil {
-			self.UpdatedBy = cmp.Or(c.UpdatedBy, store.UpdatedByOther)
+			self.UpdatedBy, self.Upgrade = cmp.Or(c.UpdatedBy, store.UpdatedByOther), c.UpgradeCommand
 		}
 		if err := c.Store.NoteArgonisSelf(ctx, self, time.Now()); err != nil {
 			slog.Warn("version du collecteur", "erreur", err)

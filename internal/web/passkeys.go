@@ -188,10 +188,10 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 // ceremonyFail répond à une erreur de préparation : adresse inutilisable (409) ou panne.
-func ceremonyFail(w http.ResponseWriter, err error) {
+func (s *Server) ceremonyFail(w http.ResponseWriter, err error) {
 	var rpe rpError
 	if errors.As(err, &rpe) {
-		jsonError(w, http.StatusConflict, rpe.msg)
+		jsonError(w, http.StatusConflict, s.Place.Say(rpe.msg))
 		return
 	}
 	slog.Error("passkeys", "erreur", err)
@@ -217,12 +217,12 @@ func (s *Server) codeOK(w http.ResponseWriter, r *http.Request, code string) boo
 	}
 	ok, err := s.Store.PasskeyCodeValid(r.Context(), code)
 	if err != nil {
-		ceremonyFail(w, err)
+		s.ceremonyFail(w, err)
 		return false
 	}
 	if !ok {
 		s.failed(r, viaCode)
-		jsonError(w, http.StatusForbidden, msgBadCode)
+		jsonError(w, http.StatusForbidden, s.Place.Say(msgBadCode))
 	}
 	return ok
 }
@@ -243,17 +243,17 @@ func (s *Server) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	wa, rp, _, user, err := s.webauthnFor(r)
 	if err != nil {
-		ceremonyFail(w, err)
+		s.ceremonyFail(w, err)
 		return
 	}
 	creation, session, err := wa.BeginRegistration(user, webauthn.WithExclusions(webauthn.Credentials(user.creds).CredentialDescriptors()))
 	if err != nil {
-		ceremonyFail(w, err)
+		s.ceremonyFail(w, err)
 		return
 	}
 	id, err := s.auth.put(ceremony{kind: kindRegister, from: limitKey(s.clientIP(r)), rpID: rp.ID, code: in.Code, session: *session})
 	if err != nil {
-		ceremonyFail(w, err)
+		s.ceremonyFail(w, err)
 		return
 	}
 	replyJSON(w, http.StatusOK, map[string]any{"id": id, "publicKey": creation.Response})
@@ -305,7 +305,7 @@ func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var rpe rpError
 		if errors.As(err, &rpe) {
-			ceremonyFail(w, err)
+			s.ceremonyFail(w, err)
 			return
 		}
 		slog.Warn("enregistrement de passkey refusé", "depuis", s.clientIP(r), "erreur", err)
@@ -318,19 +318,19 @@ func (s *Server) passkeyVerify(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrBadPasskeyCode):
 		s.failed(r, viaCode)
-		jsonError(w, http.StatusForbidden, msgBadCode)
+		jsonError(w, http.StatusForbidden, s.Place.Say(msgBadCode))
 		return
 	case errors.Is(err, store.ErrTooManyPasskeys), errors.Is(err, store.ErrPasskeyExists):
 		jsonError(w, http.StatusConflict, err.Error())
 		return
 	case err != nil:
-		ceremonyFail(w, err)
+		s.ceremonyFail(w, err)
 		return
 	}
 	s.enrolled(r, p, c.code != "")
 	if !byPasskey(r) {
 		if err := s.startSession(w, r, store.SessionPasskey, &p); err != nil {
-			ceremonyFail(w, err)
+			s.ceremonyFail(w, err)
 			return
 		}
 		// La session vient d'être ouverte avec elle : c'est sa dernière connexion.
@@ -359,21 +359,21 @@ func (s *Server) loginOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	wa, rp, keys, user, err := s.webauthnFor(r)
 	if err != nil {
-		ceremonyFail(w, err)
+		s.ceremonyFail(w, err)
 		return
 	}
 	if len(keys) == 0 {
-		jsonError(w, http.StatusConflict, "Aucune passkey n'est enregistrée pour "+rp.ID+". Enregistrez-en une avec un code émis sur le serveur : sudo argonis passkey add")
+		jsonError(w, http.StatusConflict, s.Place.Say("Aucune passkey n'est enregistrée pour "+rp.ID+". Enregistrez-en une avec un code émis sur le serveur : sudo argonis passkey add"))
 		return
 	}
 	assertion, session, err := wa.BeginLogin(user)
 	if err != nil {
-		ceremonyFail(w, err)
+		s.ceremonyFail(w, err)
 		return
 	}
 	id, err := s.auth.put(ceremony{kind: kindLogin, from: limitKey(s.clientIP(r)), rpID: rp.ID, session: *session})
 	if err != nil {
-		ceremonyFail(w, err)
+		s.ceremonyFail(w, err)
 		return
 	}
 	replyJSON(w, http.StatusOK, map[string]any{"id": id, "publicKey": assertion.Response})
@@ -426,7 +426,7 @@ func (s *Server) loginVerify(w http.ResponseWriter, r *http.Request) {
 	var rpe rpError
 	switch {
 	case errors.As(err, &rpe):
-		ceremonyFail(w, err)
+		s.ceremonyFail(w, err)
 		return
 	case err != nil:
 		s.failed(r, viaPasskey)
@@ -442,7 +442,7 @@ func (s *Server) loginVerify(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("passkey : dernière connexion non notée", "erreur", err)
 	}
 	if err := s.startSession(w, r, store.SessionPasskey, key); err != nil {
-		ceremonyFail(w, err)
+		s.ceremonyFail(w, err)
 		return
 	}
 	replyJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -504,6 +504,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
+	d.Problem, d.Broken = s.Place.Say(d.Problem), s.Place.Say(d.Broken)
 	s.render(w, pageLogin, "layout", d)
 }
 
@@ -711,6 +712,6 @@ func (s *Server) passkeysError(w http.ResponseWriter, r *http.Request, msg strin
 		s.fail(w, err)
 		return
 	}
-	d.Error = msg
+	d.Error = s.Place.Say(msg)
 	s.render(w, "partials", "passkeys", d)
 }

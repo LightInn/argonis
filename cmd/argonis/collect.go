@@ -334,6 +334,9 @@ func runCollect(ctx context.Context) (err error) {
 		c.RestartStart = startRestart
 	case cfg.Kubernetes:
 		c.UpdatedBy = store.UpdatedByKubernetes
+		if cfg.Place.InPod() {
+			c.UpgradeCommand = cfg.Place.Upgrade("")
+		}
 	default:
 		c.UpdatedBy = store.UpdatedByOther
 	}

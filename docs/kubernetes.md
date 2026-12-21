@@ -36,6 +36,11 @@ Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du 
   - Chaque nœud dit aussi son k3s : version lue dans le binaire (sans l'exécuter), fin de support de sa branche de Kubernetes, failles publiées au NIST. Sa mise à jour est **un geste par cluster**, depuis le nœud le plus en retard, serveurs d'abord puis agents, une branche à la fois.
   - Donnez à ces nœuds le même `ARGONIS_CLUSTER_NAME` que `clusterName`. Sinon le cluster prend le nom tiré de son autorité (`k8s-…`) : le même sur chaque nœud, mais différent de celui du chart.
 
+**Administrer Argonis dans le pod.** Argonis sait qu'il tourne dans un pod (il y lit son espace de noms et sa release) : le dashboard et la CLI y donnent leurs conseils en `helm` et `kubectl`, jamais en `sudo`, systemd ou tunnel SSH.
+- Une passkey : `kubectl -n argonis exec deploy/argonis -c web -- argonis passkey add` (`--lecture --dossier paiement` pour une équipe), puis la page de connexion par l'Ingress en HTTPS, ou en local par `kubectl -n argonis port-forward svc/argonis 8484` et `http://localhost:8484`.
+- Le HTTPS : `--set ingress.enabled=true --set ingress.host=argonis.exemple.org` et `ingress.tls` ; le réglage « Adresse du dashboard » donne l'adresse aux liens des alertes et aux passkeys.
+- La mise à jour : Flux la fait seul ; sinon le geste « Argonis en retard » donne la commande `helm upgrade` de cette release. L'interrupteur « Installer automatiquement » n'est pas proposé dans un pod. `argonis setup`, `update` et `restart` disent ce qui en tient lieu.
+
 Les autres valeurs du chart (intervalles, `ignoreNamespaces`, `bumpRepos`, `webhooks`, Ingress, `extraEnv` pour toute variable `ARGONIS_*`) sont décrites dans `deploy/helm/argonis/values.yaml`.
 
 ## Sur un nœud : k3s, RKE2, k0s, MicroK8s, kubeadm

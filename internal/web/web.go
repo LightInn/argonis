@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -22,8 +23,6 @@ import (
 	"strings"
 	"time"
 
-	template "github.com/LightInn/argonis/internal/tmpl/html"
-
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/link"
@@ -31,6 +30,8 @@ import (
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
+	template "github.com/LightInn/argonis/internal/tmpl/html"
+	"github.com/LightInn/argonis/internal/where"
 )
 
 //go:embed templates/*.html
@@ -62,7 +63,10 @@ type Server struct {
 	API     APIInfo
 	// NoSelfUpdate masque la mise à jour par le dashboard (déploiement géré par Flux, Helm…).
 	NoSelfUpdate bool
-	Fallback     config.Config // réglages par défaut affichés tant que le collecteur n'a rien publié
+	// Place : où tourne Argonis (config.Config.Place). Les conseils d'administration en
+	// dépendent : sudo argonis… sur une machine, kubectl exec… dans un pod.
+	Place    where.Place
+	Fallback config.Config // réglages par défaut affichés tant que le collecteur n'a rien publié
 
 	pages    map[string]*template.Template
 	cache    pageCache
@@ -129,7 +133,24 @@ func parsePage(page string, own template.FuncMap) (*template.Template, error) {
 
 // serverFuncs : les fonctions des gabarits qui lisent l'état du serveur.
 func (s *Server) serverFuncs() template.FuncMap {
-	return template.FuncMap{"sober": s.sober, "recheck": s.recheckOf, "rechecked": s.rechecked}
+	f := template.FuncMap{"sober": s.sober, "recheck": s.recheckOf, "rechecked": s.rechecked}
+	maps.Copy(f, placeFuncs(func() where.Place { return s.Place })) // lu à chaque rendu : Place se règle après New
+	return f
+}
+
+// placeFuncs : les fonctions des gabarits qui disent où tourne Argonis, et donc comment
+// l'administrer (sudo argonis… ou kubectl exec… -- argonis…).
+func placeFuncs(place func() where.Place) template.FuncMap {
+	return template.FuncMap{
+		"argonis":    func(args string) string { return place().Argonis(args) },
+		"inPod":      func() bool { return place().InPod() },
+		"onHost":     func() bool { return place().OnHost() },
+		"adminWhere": func() string { return place().Admin() },
+		"AdminWhere": func() string { a := place().Admin(); return strings.ToUpper(a[:1]) + a[1:] },
+		"restartCmd": func() string { return place().Restart() },
+		"logsCmd":    func() string { return place().Logs() },
+		"kubectl":    func(args string) string { return place().Kubectl(args) },
+	}
 }
 
 // Handler renvoie le routeur complet.

@@ -109,11 +109,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 	if err != nil {
 		return d, err
 	}
-	for _, c := range cur {
-		if c.Group == sec.ID {
-			d.Fields = append(d.Fields, fieldView{Current: c})
-		}
-	}
+	d.Fields = s.panelFields(cur, sec.ID)
 	switch sec.ID {
 	case settings.GroupAlerts:
 		d.Test = settings.LastTest(ctx, s.Store)
@@ -140,6 +136,21 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 		}
 	}
 	return d, err
+}
+
+// panelFields : les champs de l'onglet group, tels que les montre cet endroit. Un
+// interrupteur sans effet ne s'affiche pas : hors d'une installation qui se met à jour
+// elle-même (pod, ARGONIS_SELF_UPDATE=false), le collecteur n'installe rien. Les aides
+// (« dans /etc/argonis/collector.env ») se disent pour l'endroit où tourne Argonis.
+func (s *Server) panelFields(cur []settings.Current, group string) []fieldView {
+	var out []fieldView
+	for _, c := range cur {
+		if c.Group == group && (c.Key != settings.KeyAutoUpdate || !s.NoSelfUpdate) {
+			c.Help = s.Place.Say(c.Help)
+			out = append(out, fieldView{Current: c})
+		}
+	}
+	return out
 }
 
 // fleetData remplit l'onglet Dossiers : ce que fait chaque règle, et ce qui reste sans dossier.

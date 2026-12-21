@@ -10,11 +10,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/where"
 )
 
 // version est fixée à la compilation : -ldflags "-X main.version=…".
@@ -107,7 +109,8 @@ func run() int {
 		if code, ok := errors.AsType[exitCodeError](err); ok {
 			return int(code)
 		}
-		slog.Error("argonis", "erreur", err)
+		// Un conseil d'hôte (sudo argonis…, journalctl…) se dit pour l'endroit où tourne Argonis.
+		slog.Error("argonis", "erreur", where.Detect().Say(err.Error()))
 		return 1
 	}
 	return 0
@@ -118,8 +121,8 @@ func commands() map[string]command {
 	printVersion := func(context.Context, []string) error { fmt.Println(version); return nil }
 	printHelp := func(context.Context, []string) error { fmt.Printf(usage, version); return nil }
 	return map[string]command{
-		"setup":     runSetup,
-		"install":   runSetup,
+		"setup":     onMachine("setup", runSetup),
+		"install":   onMachine("setup", runSetup),
 		"mcp":       withEnv(noArgs(runMCP), envMain),
 		"export":    withEnv(runExport, envMain),
 		"settings":  withEnv(runSettings, envMain, envCollector),
@@ -128,14 +131,14 @@ func commands() map[string]command {
 		"collect":   noArgs(cmdCollect),
 		"serve":     noArgs(runServe),
 		"scan":      noArgs(cmdScan),
-		"restart":   noArgs(runRestart),
+		"restart":   onMachine("restart", noArgs(runRestart)),
 		"status":    withEnv(runStatus, envMain, envCollector, envWeb),
 		"token":     withEnv(runToken, envMain),
 		"node":      withEnv(runNode, envMain),
 		"device":    withEnv(runDevice, envMain),
 		"passkey":   withEnv(runPasskey, envMain, envWeb),
 		"secondary": runSecondary,
-		"update":    runUpdate,
+		cmdUpdate:   onMachine(cmdUpdate, runUpdate),
 		"bump":      runBump,
 		"version":   printVersion,
 		"--version": printVersion,
@@ -144,6 +147,39 @@ func commands() map[string]command {
 		"--help":    printHelp,
 		"-h":        printHelp,
 	}
+}
+
+// onMachine : une commande qui n'a de sens que sur une machine où Argonis est installé en
+// service (assistant, mise à jour, redémarrage). Dans un pod ou un conteneur, elle dit ce qui en
+// tient lieu : le chart, kubectl, l'image. argonis update --check, qui n'installe rien, passe.
+func onMachine(name string, cmd command) command {
+	return func(ctx context.Context, args []string) error {
+		p := where.Detect()
+		if p.OnHost() || (name == cmdUpdate && slices.Contains(args, "--check")) {
+			return cmd(ctx, args)
+		}
+		return errors.New(notOnMachine(name, p))
+	}
+}
+
+// cmdUpdate : la sous-commande de mise à jour.
+const cmdUpdate = "update"
+
+// notOnMachine : ce qui remplace la commande name là où tourne Argonis (pod ou conteneur).
+func notOnMachine(name string, p where.Place) string {
+	pod := p.InPod()
+	switch {
+	case name == cmdUpdate && pod:
+		return "dans Kubernetes, Argonis se met à jour par son chart : " + p.Upgrade("") + " (ou Flux, qui suit les versions du chart : deploy/flux)"
+	case name == cmdUpdate:
+		return "dans un conteneur, Argonis se met à jour par son image : " + p.Upgrade("")
+	case name == "restart":
+		return "Argonis ne tourne pas ici en service systemd : " + p.Restart()
+	case pod:
+		return "dans Kubernetes, Argonis se règle par les valeurs du chart (helm upgrade " + p.Release + " " + where.Chart + " -n " + p.Namespace +
+			" --reuse-values --set …) et par les Réglages du dashboard : pas d'assistant"
+	}
+	return "dans un conteneur, Argonis se règle par son environnement (-e ARGONIS_…) et par les Réglages du dashboard : pas d'assistant"
 }
 
 // withEnv charge les fichiers de configuration du service avant la commande.

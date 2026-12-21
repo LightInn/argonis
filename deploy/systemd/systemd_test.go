@@ -35,10 +35,18 @@ func TestUnitsAreBounded(t *testing.T) {
 			t.Errorf("%s : MemoryHigh (%s) doit être sous MemoryMax (%s)", name, k["MemoryHigh"], k["MemoryMax"])
 		}
 	}
-	// Les services de collecte travaillent en arrière-plan : disque en classe « idle ».
+	// Les services de collecte travaillent en arrière-plan : disque en classe « idle », un cœur
+	// au plus, et un poids faible (100 par défaut) qui les fait passer après les applications.
 	for _, name := range []string{"argonis-collector.service", "argonis-secondary.service"} {
-		if unitKeys(t, name)["IOSchedulingClass"] != "idle" {
+		k := unitKeys(t, name)
+		if k["IOSchedulingClass"] != "idle" {
 			t.Errorf("%s : le disque doit passer après tout le reste", name)
+		}
+		if q, _ := strconv.Atoi(strings.TrimSuffix(k["CPUQuota"], "%")); q == 0 || q > 100 {
+			t.Errorf("%s : CPUQuota=%s, au plus un cœur (100%%)", name, k["CPUQuota"])
+		}
+		if w, _ := strconv.Atoi(k["CPUWeight"]); w == 0 || w > 10 {
+			t.Errorf("%s : CPUWeight=%s, au plus 10", name, k["CPUWeight"])
 		}
 	}
 }

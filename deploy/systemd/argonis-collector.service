@@ -16,13 +16,17 @@ RestartSec=30
 # Les fichiers créés (base SQLite, WAL) restent lisibles et modifiables par le groupe argonis.
 UMask=0007
 Nice=10
-CPUWeight=20
+# Poids 10 (100 par défaut) : quand le processeur est disputé, les applications de la machine
+# passent avant ; le collecteur n'a rien d'urgent.
+CPUWeight=10
 IOSchedulingClass=idle
 IOWeight=10
 # Bornes : Argonis partage l'hôte avec ce qu'il surveille. Au-delà de MemoryHigh le noyau
 # freine le service (le runtime Go règle son ramasse-miettes dessous, voir cmd/argonis/tune.go),
 # MemoryMax est le garde-fou, et c'est lui qu'on sacrifie en premier si l'hôte manque de mémoire.
-CPUQuota=200%
+# Un cœur au plus : un tour sans changement prend environ une seconde de CPU, l'analyse de
+# la plus grosse image vue deux minutes (quatre sous ce plafond, loin d'ImageTimeout).
+CPUQuota=100%
 MemoryHigh=1G
 MemoryMax=1536M
 MemorySwapMax=0

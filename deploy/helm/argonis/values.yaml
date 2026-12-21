@@ -94,7 +94,8 @@ resources:
     requests: {cpu: 50m, memory: 192Mi}
     # Mesuré : l'analyse d'une image de 200 Mo n'ajoute que ~10 Mo (inventaire en flux) ;
     # le pic vient de l'instantané des failles (~110 Mo retenus pour 75 000 constats, x2 pendant le calcul).
-    limits: {cpu: "2", memory: 1Gi}
+    # Un cœur au plus, comme l'unité systemd : il partage le nœud avec les applications.
+    limits: {cpu: "1", memory: 1Gi}
   web:
     requests: {cpu: 10m, memory: 48Mi}
     limits: {cpu: "1", memory: 384Mi}   # le runtime Go règle son GC à 85 % de cette limite (cmd/argonis/tune.go)

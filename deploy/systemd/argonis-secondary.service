@@ -16,7 +16,9 @@ Restart=on-failure
 RestartSec=30
 UMask=0077
 Nice=10
-CPUWeight=20
+# Poids 10 (100 par défaut) : quand le processeur est disputé, les applications de la machine
+# passent avant ; le collecteur n'a rien d'urgent.
+CPUWeight=10
 IOSchedulingClass=idle
 IOWeight=10
 # Bornes : Argonis partage l'hôte avec ce qu'il surveille. Au-delà de MemoryHigh le noyau

@@ -15,6 +15,8 @@ make lint                                   # golangci-lint (.golangci.yml) : la
 gofmt -l .                                  # la CI échoue si cette liste n'est pas vide
 go test ./internal/web -run TestSettings    # un seul test
 make build                                  # binaire statique linux/amd64 (CGO_ENABLED=0)
+go generate ./internal/web                  # après un nouveau nom lu par un gabarit (méthode ou champ) : table des méthodes
+go generate ./internal/tmpl                 # après un changement de version de Go : recopie de text/template et html/template
 ```
 
 Le client desktop est un workspace Rust séparé dans `desktop/` (`cargo test --profile fast`, `cargo clippy --all-targets -- -D warnings`, `bash tools/perf/check.sh` pour ses budgets, `cargo run -p argonis-desktop -- --demo`). Il consomme l'API de `docs/api.md` ; ne pas le modifier en travaillant sur le Go sauf pour le contrat d'API.
@@ -46,5 +48,6 @@ Go à la racine (`go.mod`, `cmd/`, `internal/`), desktop Rust dans `desktop/`, d
 - Les alertes ont le format `ARGONIS [score/10] #TAG - projet` / résumé / `lien (statut)` ; le test `TestAlertFormat` le verrouille.
 - Pas de ligne d'attribution dans les messages de commit ni les descriptions de PR.
 - Budgets de performance : chaque mesure a un budget qui échoue comme un test (octets par constat et alloués par calcul ou par page : `internal/store/budget_test.go`, `internal/web/budget_test.go` ; dépendances du binaire : `cmd/argonis/deps_test.go` ; taille, démarrage, mémoire et CPU au repos des processus réels : `tools/perf/budgets.env` ; desktop : `desktop/tools/perf/check.sh`). Un dépassement se corrige ; relever un budget se justifie dans le message de commit.
+- Gabarits : `internal/web` rend ses pages avec `internal/tmpl`, une copie générée de `text/template` et `html/template` où une méthode appelée par un gabarit doit être inscrite d'avance (`internal/web/methods_gen.go`). Cela laisse l'éditeur de liens éliminer les méthodes inutilisées (5,8 Mo de binaire) ; ne jamais importer `html/template` ni `text/template` directement (`cmd/argonis/deps_test.go`). `TestTemplateMethodsUpToDate` et `TestForkMatchesGOROOT` disent quelle commande `go generate` relancer ; le binaire se construit avec `-tags grpcnotrace` (Makefile).
 - Plusieurs sessions peuvent travailler dans le même dépôt : ne commiter que ses propres fichiers, ne pas toucher aux changements non commités des autres.
 - Les tests qui construisent des cibles doivent tenir compte de l'origine (`store/origin.go`) : une cible sans dépôt git Coolify ni image « développée » est « utilisée telle quelle », donc ses failles sont rangées comme bruit.

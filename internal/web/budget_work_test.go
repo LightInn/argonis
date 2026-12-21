@@ -74,11 +74,19 @@ func TestWorkPageBudgets(t *testing.T) {
 			sep = "&"
 		}
 		get(p.path + sep + "_=0")
-		var m0, m1 runtime.MemStats
-		runtime.ReadMemStats(&m0)
-		size := get(fmt.Sprintf("%s%s_=1", p.path, sep))
-		runtime.ReadMemStats(&m1)
-		got := m1.TotalAlloc - m0.TotalAlloc
+		// TotalAlloc compte tout le processus : une goroutine laissée par un test précédent
+		// peut allouer pendant la mesure. Le moins cher de trois rendus est celui de la page.
+		var got uint64
+		var size int
+		for i := 1; i <= 3; i++ {
+			var m0, m1 runtime.MemStats
+			runtime.ReadMemStats(&m0)
+			size = get(fmt.Sprintf("%s%s_=%d", p.path, sep, i))
+			runtime.ReadMemStats(&m1)
+			if a := m1.TotalAlloc - m0.TotalAlloc; i == 1 || a < got {
+				got = a
+			}
+		}
 		t.Logf("%-48s %5.2f Mo alloués (budget %d Mo), page de %d Ko", p.path, float64(got)/(1<<20), p.budget>>20, size>>10)
 		if got > p.budget {
 			t.Errorf("%s : %.1f Mo alloués pour un rendu, budget %d Mo", p.path, float64(got)/(1<<20), p.budget>>20)

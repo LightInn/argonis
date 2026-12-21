@@ -30,6 +30,7 @@ type Machine struct {
 	Kube     bool     // elle porte des pods, cluster nommé ou non
 	Folders  []string // dossiers de ses cibles ("" : des cibles sans dossier)
 	Targets  int
+	HostID   string    // sa cible hôte ("" : vue seulement par ses conteneurs ou ses pods)
 	Known    bool      // enregistrée (sinon : vue seulement par ses cibles, sans nouvelle connue)
 	LastSeen time.Time // dernière nouvelle (zéro : jamais)
 	Silent   bool      // n'a rien envoyé depuis trop longtemps
@@ -119,6 +120,9 @@ func addNode(m *Machine, n Node, now time.Time) {
 // addTarget compte une cible de la machine : son dossier, ses pods, le rôle d'une instance.
 func addTarget(m *Machine, t *Target, folder string) {
 	m.Targets++
+	if t.Kind == KindHost {
+		m.HostID = t.ID
+	}
 	if !slices.Contains(m.Folders, folder) {
 		m.Folders = append(m.Folders, folder)
 	}

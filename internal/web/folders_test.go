@@ -31,8 +31,12 @@ func TestFolders(t *testing.T) {
 		t.Fatal("sans dossier, rien ne doit changer à l'écran, sauf une entrée pour ranger")
 	}
 	// Deux machines : la vue de flotte, une ligne par machine, la plus pressante d'abord.
-	if strings.Count(body, `<li class="fleet-row`) != 2 || !strings.Contains(body, `href="/targets/vps2%2Fhost">vps2</a>`) {
+	if strings.Count(body, `<li class="fleet-row`) != 2 || !strings.Contains(body, `<span class="fr-name">vps2`) {
 		t.Error("vue de flotte absente")
+	}
+	// vps2 n'est vue que par un conteneur : pas de lien vers une cible hôte qui n'existe pas.
+	if strings.Contains(body, `href="/targets/vps2%2Fhost"`) {
+		t.Error("lien vers une cible hôte absente")
 	}
 	// Cette entrée range un groupe entier par son nom.
 	if code := postForm(t, h, "/projets/ranger", url.Values{"group": {"Perso / production"}, "folder": {"blog"}}, true); code != http.StatusNoContent {

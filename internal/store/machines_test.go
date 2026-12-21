@@ -50,10 +50,10 @@ func TestMachines(t *testing.T) {
 	if m := by["vps1"]; m.Role != MachinePrimary || m.Gestes != 1 || m.Targets != 1 {
 		t.Errorf("principal : %+v", m)
 	}
-	if m := by["vps1.ct"]; m.Role != MachineProxmox {
+	if m := by["vps1.ct"]; m.Role != MachineProxmox || m.HostID != "vps1.ct/host" {
 		t.Errorf("conteneur LXC : %+v", m)
 	}
-	if m := by["k3s1"]; m.Role != MachineSecondary || !m.Kube || !slices.Equal(m.Clusters, []string{"prod-eu"}) {
+	if m := by["k3s1"]; m.Role != MachineSecondary || !m.Kube || !slices.Equal(m.Clusters, []string{"prod-eu"}) || m.HostID != "" {
 		t.Errorf("nœud de cluster : %+v", m)
 	}
 	if m := by["muette"]; !m.Silent || !m.Needs() {

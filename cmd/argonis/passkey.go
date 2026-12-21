@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/LightInn/argonis/internal/config"
@@ -121,12 +122,38 @@ func checkFolderExists(ctx context.Context, st *store.Store, folder string) erro
 
 // webListen : l'adresse où le dashboard en marche écoute, publiée à son démarrage, sinon celle
 // de la configuration de cette commande. Lancée sans l'environnement du service (web.env), la
-// commande proposerait sinon un tunnel vers le port par défaut, pas vers le vrai.
+// commande proposerait sinon un tunnel vers le port par défaut, pas vers le vrai. L'adresse
+// publiée vient d'argonis-web, exposé et sans privilèges, et finit dans une commande que
+// l'administrateur colle dans son shell : seule une adresse d'écoute ordinaire est reprise.
 func webListen(ctx context.Context, cfg config.Config, st *store.Store) string {
-	if v, err := st.Meta(ctx, store.MetaWebListen); err == nil && v != "" {
+	if v, err := st.Meta(ctx, store.MetaWebListen); err == nil && plainListen(v) {
 		return v
 	}
 	return cfg.Listen
+}
+
+// plainListen : une adresse d'écoute hôte:port sans rien qu'un shell interprète. L'hôte est
+// vide, une adresse IP littérale ou un nom fait de lettres, chiffres, points et tirets ; le
+// port, un nombre de 1 à 65535.
+func plainListen(v string) bool {
+	host, port, err := net.SplitHostPort(v)
+	if err != nil {
+		return false
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return false
+	}
+	return host == "" || net.ParseIP(host) != nil || plainHost(host)
+}
+
+// plainHost : un nom fait de lettres, chiffres, points et tirets, sans tiret en tête.
+func plainHost(host string) bool {
+	if strings.HasPrefix(host, "-") {
+		return false
+	}
+	return !strings.ContainsFunc(host, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '-'
+	})
 }
 
 // dashboardBase : l'adresse du dashboard telle qu'elle est réglée, celle de la base (réglage

@@ -175,6 +175,7 @@ func printDashboardAccess(p setup.Plan, d setup.Detected) {
 	if strings.HasPrefix(p.Listen, "127.0.0.1:") {
 		fmt.Printf("    Depuis votre poste : ssh -L %s:127.0.0.1:%s root@%s\n", setup.DashboardPort, setup.DashboardPort, addr)
 		fmt.Printf("    puis ouvrez http://localhost:%s\n", setup.DashboardPort)
+		fmt.Println("    Les liens des alertes ne s'ouvriront que sur ce poste : un domaine en HTTPS les ouvre partout (Réglages › Accès).")
 		return
 	}
 	fmt.Printf("    http://%s:%s  (utilisateur argonis, mot de passe : %s)\n", addr, setup.DashboardPort, p.Password)

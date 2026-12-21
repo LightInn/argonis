@@ -114,7 +114,7 @@
 {{if .Done}}
   <h2 id="onboarding-title">Installation terminée</h2>
   {{with .Message}}<p class="ok-text small" role="status">{{.}}</p>{{end}}
-  <p class="small">Argonis vous écrit quand une faille vous concerne vraiment. Tout se règle ensuite dans les <a href="/parametres">Paramètres</a>.</p>
+  <p class="small">Argonis vous écrit quand une faille vous concerne vraiment. Tout se règle ensuite dans les <a href="/parametres">Réglages</a>.</p>
 {{else}}
   <div class="card-head"><h2 id="onboarding-title">{{if eq .ID "alerts"}}Où vous prévenir ?{{else if eq .ID "address"}}L'adresse de ce dashboard{{else if eq .ID "repos"}}Vos dépôts d'infrastructure{{else}}Contrôle d'intrusion{{end}}</h2><span class="cap">étape {{.N}} sur {{.Of}}</span></div>
   {{with .Message}}<p class="ok-text small" role="status">{{.}}</p>{{end}}
@@ -125,6 +125,14 @@
     <label class="sr-only" for="onboard-hook">Adresse de la destination</label>
     <input id="onboard-hook" name="value" type="url" required placeholder="https://discord.com/api/webhooks/…" autocomplete="off">
     <button class="btn" type="submit">Ajouter et envoyer un essai</button>
+  </form>
+  {{else if and (eq .ID "address") .Local}}
+  {{/* Par tunnel SSH : l'adresse ne s'ouvre que sur ce poste, pas au téléphone qui reçoit l'alerte. */}}
+  <p class="small"><b>{{.Guess}}</b> : les liens des alertes ne s'ouvriront que sur ce poste.</p>
+  <form class="onboard-form" hx-post="/bienvenue/address" hx-target="#onboarding" hx-swap="outerHTML">
+    <input type="hidden" name="value" value="{{.Guess}}">
+    <a class="btn" href="/parametres?tab=acces#domaine">Mettre un domaine</a>
+    <button class="btn secondary" type="submit">Garder ainsi</button>
   </form>
   {{else if eq .ID "address"}}
   <p class="small">Les alertes et le rapport de la semaine y renvoient. Est-ce bien celle-ci ?</p>

@@ -61,7 +61,7 @@ func TestOnboardingOneStepAtATime(t *testing.T) {
 		t.Fatalf("adresse : %s", w.Body.String())
 	}
 
-	// Passer une étape : elle disparaît, et reste possible dans les Paramètres.
+	// Passer une étape : elle disparaît, et reste possible dans les Réglages.
 	w = post(t, h, "/bienvenue/skip", url.Values{"step": {"repos"}}, true)
 	if !strings.Contains(w.Body.String(), "Étape passée") || !strings.Contains(w.Body.String(), "Contrôle d'intrusion") {
 		t.Fatalf("passer : %s", w.Body.String())
@@ -210,5 +210,52 @@ func TestOnboardingAddressInClear(t *testing.T) {
 	}
 	if v, _ := settings.Load(ctx, st); v["alerts.dashboard_url"] != "http://203.0.113.5:8484" {
 		t.Errorf("adresse en clair refusée : %v", v)
+	}
+}
+
+// Par tunnel SSH, l'adresse ne s'ouvre que sur ce poste : la carte le dit en une phrase, propose
+// localhost (où une passkey s'enregistre) plutôt que 127.0.0.1, et deux choix.
+func TestOnboardingAddressLocal(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	if err := st.SetMeta(ctx, metaOnboardingSkipped, "alerts"); err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"127.0.0.1:8484", "localhost:8484", "[::1]:8484"} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://"+host+"/", http.NoBody)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		b := rec.Body.String()
+		for _, want := range []string{
+			"<b>http://localhost:8484</b> : les liens des alertes ne s'ouvriront que sur ce poste.",
+			`<input type="hidden" name="value" value="http://localhost:8484">`,
+			`href="/parametres?tab=acces#domaine">Mettre un domaine</a>`, ">Garder ainsi</button>",
+		} {
+			if !strings.Contains(b, want) {
+				t.Errorf("%s : carte sans %q", host, want)
+			}
+		}
+		if strings.Contains(b, "C&#39;est elle") || strings.Contains(b, "127.0.0.1") {
+			t.Errorf("%s : un seul choix « Garder ainsi », et localhost plutôt que l'adresse IP", host)
+		}
+	}
+	if got := asLocalhost("http://203.0.113.5:8484"); got != "http://203.0.113.5:8484" {
+		t.Errorf("une adresse publique reste telle quelle : %s", got)
+	}
+	w := post(t, h, "/bienvenue/address", url.Values{"value": {"http://localhost:8484"}}, true)
+	if !strings.Contains(w.Body.String(), "ne s&#39;ouvriront que sur ce poste") {
+		t.Errorf("enregistrée sans le redire : %s", w.Body.String())
+	}
+	// « Mettre un domaine » mène aux marches à suivre, présentes même sans exposition à signaler.
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://localhost:8484/parametres?tab=acces", http.NoBody)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `id="domaine"`) || !strings.Contains(rec.Body.String(), "Derrière Caddy, avec un domaine") {
+		t.Error("la page Accès doit garder les marches à suivre d'un domaine (ancre #domaine)")
 	}
 }

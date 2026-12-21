@@ -425,9 +425,9 @@
 
 {{define "palicons"}}<div id="pal-icons" hidden>{{range $n := iconNames}}<span data-i="{{$n}}">{{template "icon" $n}}</span>{{end}}</div>{{end}}
 
-{{define "exposure"}}{{if .Level}}<div class="exposure">
-<p class="notice{{if eq .Level "bad"}} bad{{end}}" role="status">{{.Text}}</p>
-<details class="fold"{{if eq .Level "bad"}} open{{end}}><summary>Passer en HTTPS ou en local : trois façons</summary>
+{{define "exposure"}}<div class="exposure">{{if .Level}}
+<p class="notice{{if eq .Level "bad"}} bad{{end}}" role="status">{{.Text}}</p>{{end}}
+<details class="fold" id="domaine"{{if eq .Level "bad"}} open{{end}}><summary>{{if .Level}}Passer en HTTPS ou en local : trois façons{{else}}Un nom de domaine en HTTPS : les liens des alertes s'ouvrent partout{{end}}</summary>
 <div class="recipes">
 <section><h4>Tunnel SSH seul</h4><ol class="small">
   <li>Dans <code>/etc/argonis/argonis.env</code> : <code>ARGONIS_LISTEN=127.0.0.1:{{.Port}}</code>, puis <code>sudo systemctl restart argonis-web</code>.</li>
@@ -461,7 +461,7 @@
 </div>
 <p class="muted small">Un certificat auto-signé ne suffit pas : les navigateurs refusent les passkeys sur une page dont le certificat n'est pas reconnu, et sur une adresse IP.</p>
 </details>
-</div>{{end}}{{end}}
+</div>{{end}}
 
 {{define "passkeys"}}<section id="passkeys" aria-labelledby="passkeys-t">
 <header class="card-head"><h2 id="passkeys-t">Accès au dashboard</h2>

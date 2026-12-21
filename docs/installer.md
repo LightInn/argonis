@@ -74,6 +74,8 @@ ssh -L 8484:127.0.0.1:8484 votre-serveur
 # puis http://localhost:8484
 ```
 
+Les liens des alertes mènent alors à `http://localhost:8484`, qui ne s'ouvre que sur ce poste : au téléphone, une alerte se lit, son lien non. La mise en route du dashboard le dit à l'étape « adresse » et propose deux choix, « Mettre un domaine » (les marches à suivre de Réglages › Accès) ou « Garder ainsi ».
+
 Pour l'ouvrir derrière un proxy HTTPS ou un VPN, et le protéger par passkey : [Sécurité de l'accès](acces.md).
 
 ## Mettre à jour

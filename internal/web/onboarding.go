@@ -44,6 +44,7 @@ type onboardStep struct {
 	Later   []string // les étapes suivantes, nommées
 	Guess   string   // adresse du dashboard proposée : un domaine en HTTPS connu, sinon celle de la requête
 	Clear   bool     // l'adresse proposée est en clair (http, hors localhost)
+	Local   bool     // l'adresse proposée ne s'ouvre que sur ce poste (localhost, par tunnel SSH)
 	Off     bool     // contrôle d'intrusion désactivé
 	Message string   // ce que le dernier geste a fait
 	Error   string
@@ -85,7 +86,7 @@ func (s *Server) onboarding(r *http.Request) (*onboardStep, error) {
 	st := &onboardStep{ID: todo[0], N: slices.Index(onboardingSteps, todo[0]) + 1, Of: len(onboardingSteps)}
 	if st.ID == stepAddress {
 		st.Guess = s.dashboardGuess(r)
-		st.Clear = inClear(st.Guess)
+		st.Clear, st.Local = inClear(st.Guess), onThisHost(st.Guess)
 	}
 	for _, id := range todo[1:] {
 		st.Later = append(st.Later, onboardingTitles[id])
@@ -150,7 +151,37 @@ func (s *Server) dashboardGuess(r *http.Request) string {
 			return schemeHTTPS + "://" + p.RPID
 		}
 	}
-	return seen
+	return asLocalhost(seen)
+}
+
+// asLocalhost : une adresse de boucle locale (127.0.0.1, ::1, celle d'un tunnel SSH) se dit
+// localhost, au même port : une passkey s'y enregistre, pas sur une adresse IP.
+func asLocalhost(addr string) string {
+	u, err := url.Parse(addr)
+	if err != nil {
+		return addr
+	}
+	if ip := net.ParseIP(u.Hostname()); ip == nil || !ip.IsLoopback() {
+		return addr
+	}
+	if p := u.Port(); p != "" {
+		u.Host = net.JoinHostPort(hostLocal, p)
+	} else {
+		u.Host = hostLocal
+	}
+	return u.String()
+}
+
+// onThisHost : une adresse qui ne s'ouvre que sur le poste qui la sert (localhost, boucle
+// locale) ; les liens des alertes reçues ailleurs, au téléphone, n'y mènent pas.
+func onThisHost(addr string) bool {
+	u, err := url.Parse(addr)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	ip := net.ParseIP(h)
+	return strings.EqualFold(h, hostLocal) || strings.HasSuffix(strings.ToLower(h), ".localhost") || (ip != nil && ip.IsLoopback())
 }
 
 // inClear : une adresse de dashboard en clair (http) ailleurs que sur la machine même. Les
@@ -214,7 +245,10 @@ func (s *Server) onboardingDo(ctx context.Context, r *http.Request) (string, err
 			return "", inputError(errs[keyDashboardURL])
 		}
 		msg := "Adresse enregistrée : les alertes y mènent."
-		if inClear(val) {
+		switch {
+		case onThisHost(val):
+			msg = "Adresse enregistrée : les liens des alertes ne s'ouvriront que sur ce poste."
+		case inClear(val):
 			msg = "Adresse enregistrée, en clair : les liens des alertes le seront aussi."
 		}
 		return msg, save(ch)
@@ -224,7 +258,7 @@ func (s *Server) onboardingDo(ctx context.Context, r *http.Request) (string, err
 	return "", inputError("geste inconnu")
 }
 
-// skipStep passe une étape : elle ne sera plus proposée, et reste possible dans les Paramètres.
+// skipStep passe une étape : elle ne sera plus proposée, et reste possible dans les Réglages.
 func (s *Server) skipStep(ctx context.Context, step string) (string, error) {
 	if !slices.Contains(onboardingSteps, step) {
 		return "", inputError("étape inconnue")
@@ -237,7 +271,7 @@ func (s *Server) skipStep(ctx context.Context, step string) (string, error) {
 			ids = append(ids, id)
 		}
 	}
-	return "Étape passée : elle reste possible dans les Paramètres.", s.Store.SetMeta(ctx, metaOnboardingSkipped, strings.Join(ids, ","))
+	return "Étape passée : elle reste possible dans les Réglages.", s.Store.SetMeta(ctx, metaOnboardingSkipped, strings.Join(ids, ","))
 }
 
 // Chaînes partagées par l'accès, la première installation et les propositions de réglages.

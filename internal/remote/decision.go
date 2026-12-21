@@ -11,7 +11,9 @@ import (
 )
 
 // ActionDecision : la décision prise sur un geste entier (ajoutée en v0.14). status :
-// in_progress, postponed (jusqu'à until) ou accepted (avec note). changed : des failles en sont
+// in_progress, postponed (jusqu'à until) ou accepted (avec note) ; false_positive (avec note) sur
+// un geste expose : la décision « pas exposée » de sa cible (voir NotExposed), qui tombe quand
+// l'exposition change. changed : des failles en sont
 // sorties depuis la décision (elle tient). lapsed : la décision ne tient plus (une faille entrée,
 // exploitée ou devenue urgente, une cible exposée, geste devenu urgent ou plus prioritaire, report échu ; why dit
 // pourquoi), le geste compte de nouveau.
@@ -37,7 +39,8 @@ func decisionOf(d *store.ActionDecision) *ActionDecision {
 }
 
 // ActionDecisionRequest décide d'un geste du plan : open (retirer la décision), in_progress,
-// postponed (until requis) ou accepted (note requise).
+// postponed (until requis), accepted (note requise) ou, pour un geste expose seulement,
+// false_positive (note requise).
 type ActionDecisionRequest struct {
 	ActionID string `json:"action_id"`
 	Status   string `json:"status"`

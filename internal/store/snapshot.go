@@ -35,7 +35,7 @@ import (
 // genTables sont les tables lues par l'instantané. packages n'y est pas : il n'est écrit
 // que par ReplacePackages, qui fait avancer data_gen lui-même dans la même transaction (et
 // PruneSources ne supprime que des paquets orphelins, invisibles des cibles).
-var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "action_decisions", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status", "fleet_rules", "cpe_ranges", "host_listen", "host_updates", "kube_coverage", "scan_sources"}
+var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "action_decisions", "exposure_decisions", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status", "fleet_rules", "cpe_ranges", "host_listen", "host_updates", "kube_coverage", "scan_sources"}
 
 func genSchema() string {
 	return `CREATE TABLE IF NOT EXISTS data_gen (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
@@ -321,6 +321,8 @@ type snapInputs struct {
 	reach     map[string]map[string]string    // cible → paquets des services arrêtés ou qui n'écoutent qu'en local
 	osEnds    map[string][]sourceEnd          // source → systèmes en fin de support qu'elle contient (os_eol.go)
 	osTargets []osTarget                      // cibles de ces sources, faites par assemble
+	// notExposed : les décisions « pas exposée », par cible (exposure_decision.go).
+	notExposed map[string]exposureRow
 }
 
 func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
@@ -355,10 +357,9 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	if err := s.addDetails(ctx, in); err != nil {
 		return nil, err
 	}
-	if in.services, err = s.loadServices(ctx, time.Now()); err != nil {
+	if err := s.loadExposure(ctx, in); err != nil {
 		return nil, err
 	}
-	in.placeAndExpose()
 	in.exposed = exposedPkgs(in.services)
 	in.listening = ListeningPackages(in.services)
 	hl, err := s.loadHostListen(ctx)

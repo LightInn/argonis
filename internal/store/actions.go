@@ -680,8 +680,12 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		s.autoUpdateAction(ctx, &a, x, autos, now)
 		a.Notes = notesIn(a.Steps)
 		headline(&a)
-		if d, ok := decisions[a.ID]; ok && a.applyDecision(d, now) {
-			plan.Decided++
+		if d, ok := decisions[a.ID]; ok {
+			if a.applyDecision(d, now) {
+				plan.Decided++
+			}
+		} else if x.exp != nil && x.exp.t.NotExposed != nil && a.applyExposureDecision(x.exp.t.NotExposed) {
+			plan.Decided++ // la cible est décidée « pas exposée » : son geste « expose » aussi
 		}
 		plan.Actions = append(plan.Actions, a)
 		if a.Urgent {

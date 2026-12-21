@@ -27,7 +27,8 @@ func (c *Client) ClusterNodes(ctx context.Context) (cluster, node string, all []
 	if c.KubeletIdentity || yielded {
 		return cluster, node, nil, nil
 	}
-	for _, n := range c.nodes(ctx) {
+	ns, _ := c.nodes(ctx)
+	for _, n := range ns {
 		if n.Metadata.Name == "" {
 			continue
 		}
@@ -42,20 +43,28 @@ func (c *Client) ClusterNodes(ctx context.Context) (cluster, node string, all []
 	return cluster, node, all, versions
 }
 
-// nodeItem : un nœud, réduit à son nom et à la version de son kubelet.
+// nodeItem : un nœud, réduit à son nom, à la version de son kubelet, à son fournisseur et à ses
+// adresses (exposure.go).
 type nodeItem struct {
 	Metadata struct{ Name string } `json:"metadata"`
-	Status   struct {
+	Spec     struct {
+		ProviderID string `json:"providerID"`
+	} `json:"spec"`
+	Status struct {
 		NodeInfo struct {
 			KubeletVersion string `json:"kubeletVersion"`
 		} `json:"nodeInfo"`
+		Addresses []struct {
+			Type    string `json:"type"`
+			Address string `json:"address"`
+		} `json:"addresses"`
 	} `json:"status"`
 }
 
 // nodes lit les nœuds (100 pages au plus). La version du kubelet est dans leur statut : la liste
-// réduite aux métadonnées ne la donne pas. Une erreur arrête la lecture sans la signaler.
-func (c *Client) nodes(ctx context.Context) []nodeItem {
-	var out []nodeItem
+// réduite aux métadonnées ne la donne pas. Une erreur arrête la lecture ; complete faux : la
+// liste est partielle (ou vide).
+func (c *Client) nodes(ctx context.Context) (out []nodeItem, complete bool) {
 	q := url.Values{"limit": {"500"}}
 	for range 100 {
 		var l struct {
@@ -65,13 +74,13 @@ func (c *Client) nodes(ctx context.Context) []nodeItem {
 			} `json:"metadata"`
 		}
 		if err := c.getAs(ctx, "/api/v1/nodes", q, "application/json", &l); err != nil {
-			break
+			return out, false
 		}
 		out = append(out, l.Items...)
 		if l.Metadata.Continue == "" {
-			break
+			return out, true
 		}
 		q.Set("continue", l.Metadata.Continue)
 	}
-	return out
+	return out, false
 }

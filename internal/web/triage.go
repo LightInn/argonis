@@ -142,6 +142,33 @@ func (s *Server) setActionDecision(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(msg))
 }
 
+// setExposure pose (exposed=0, raison requise) ou retire (exposed=1) la décision « cette cible
+// n'est pas exposée », puis fait recharger la page. Une raison manquante s'affiche sous le
+// formulaire.
+func (s *Server) setExposure(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("HX-Request") != "true" {
+		http.Error(w, "requête refusée", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "formulaire illisible", http.StatusBadRequest)
+		return
+	}
+	err := s.Store.SetExposureDecision(r.Context(), r.PathValue("id"), r.PostForm.Get("exposed") == "1", r.PostForm.Get("note"))
+	switch {
+	case err == nil:
+		w.Header().Set("HX-Refresh", "true")
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, store.ErrNote):
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("Indiquez pourquoi (gardé dans l'historique)."))
+	case errors.Is(err, store.ErrInvalid):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	default:
+		s.fail(w, err)
+	}
+}
+
 // setCriticality règle la criticité manuelle d'une cible : la priorité de tous ses constats change.
 func (s *Server) setCriticality(w http.ResponseWriter, r *http.Request) {
 	s.setTarget(w, r, s.Store.SetCriticality, "criticality")

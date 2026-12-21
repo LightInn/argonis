@@ -220,7 +220,7 @@ func (h handlers) target(ctx context.Context, _ *mcp.CallToolRequest, in IDInput
 	c := t.Counts
 	out := TargetOutput{
 		ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State, Present: t.Present,
-		PublicPorts: append([]string{}, t.PublicPorts...), Exposed: store.Exposed(t.PublicPorts, t.CoolifyFQDN), Criticality: crit,
+		PublicPorts: append([]string{}, t.PublicPorts...), Exposed: t.Exposed || (!t.Present && store.Exposed(t.PublicPorts, t.CoolifyFQDN)), Criticality: crit,
 		Packages: t.Packages, ScanError: t.SourceError, Findings: remote.FindingsOf(fs),
 		Counts: remote.Counts{Critical: c.Critical, High: c.High, Medium: c.Medium, Low: c.Low, Unknown: c.Unknown, Fixable: c.Fixable},
 	}

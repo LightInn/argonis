@@ -85,11 +85,15 @@ type Target struct {
 	Labels      []string  `json:"labels,omitempty"`   // étiquettes de la cible
 	// Exposure : internal ou internet (déclarée par étiquette exposition:interne / exposition:internet,
 	// sur la cible ou sa machine), private (constaté : aucune adresse publique sur la machine),
-	// absent : devinée par l'adresse d'écoute. Addresses : celles de la machine (cible host) ;
-	// Cloud : le cloud à NAT 1:1 qui l'héberge (aws, gcp, azure, oracle…).
+	// private_pod (constaté : pod publié par Kubernetes sur des adresses privées seulement),
+	// absent : devinée par l'adresse d'écoute. Addresses : celles de la machine (cible host), ou
+	// celles par lesquelles un pod publié se joint (nœuds, répartiteur) ; Cloud : le cloud à NAT
+	// 1:1 qui l'héberge (aws, gcp, azure, oracle…).
 	Exposure  string   `json:"exposure,omitempty"`
 	Addresses []string `json:"addresses,omitempty"`
 	Cloud     string   `json:"cloud,omitempty"`
+	// NotExposed : la décision « cette cible n'est pas exposée » (absente : aucune).
+	NotExposed *NotExposed `json:"not_exposed,omitempty"`
 	// ServicesSummary : les services de la machine, comptés (absent sans service).
 	ServicesSummary *ServicesSummary `json:"services_summary,omitempty"`
 }
@@ -315,6 +319,7 @@ func targetOf(t store.TargetSummary) Target {
 		PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts),
 		Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform, Cluster: cmp.Or(store.ClusterOf(t.Deploy), store.NodeCluster(t.Kind, t.Deploy)),
 		Folder: t.Folder, Labels: t.Labels, Exposure: t.Exposure, Addresses: t.Addresses, Cloud: t.Cloud,
+		NotExposed: notExposedOf(t.NotExposed),
 	}
 	if t.CoolifyUUID != "" {
 		tt.Coolify = &Coolify{Name: t.CoolifyName, Kind: t.CoolifyKind, Project: t.CoolifyProject, FQDN: t.CoolifyFQDN, Git: t.CoolifyGit}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"cmp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,6 +28,16 @@ import (
 //     d'écoute. Sur un cloud qui traduit une adresse publique 1:1 sans qu'elle apparaisse sur
 //     la machine (report.Report.Cloud : AWS, GCP, Azure, Oracle…), l'absence d'adresse publique
 //     ne prouve rien : pas de rétrogradation. exposition:internet rend le bonus.
+//
+// Un pod publié par Kubernetes (NodePort, LoadBalancer, hostPort) dit lui-même par quelles
+// adresses on le joint (report.Container.Addresses : celles des nœuds, du répartiteur, les
+// externalIPs). Sans aucune publique parmi elles, ni cloud à NAT 1:1 sur sa machine, ni Ingress
+// qui le publie aussi, son exposition n'est qu'à vérifier (ExposurePrivatePod) : geste
+// « Vérifier » qui nomme ces adresses, et ses failles sans bonus d'exposition (issue 36). Ses
+// adresses l'emportent sur celles de la machine qui porte le cluster.
+//
+// Enfin la décision « cette cible n'est pas exposée » (exposure_decision.go) retire le bonus
+// tant que l'exposition reste celle du jour de la décision.
 
 // Étiquettes d'exposition.
 const (
@@ -39,6 +50,8 @@ const (
 	ExposureInternal = "internal" // déclarée interne : rien n'est exposé
 	ExposureInternet = "internet" // déclarée joignable d'Internet : l'adresse d'écoute fait foi
 	ExposurePrivate  = "private"  // constaté : aucune adresse publique sur la machine, hors cloud à NAT 1:1
+	// ExposurePrivatePod : constaté, pod publié par Kubernetes seulement sur des adresses privées.
+	ExposurePrivatePod = "private_pod"
 )
 
 // ExposureLabel : le libellé d'une exposition.
@@ -50,6 +63,8 @@ func ExposureLabel(e string) string {
 		return "Internet (déclarée)"
 	case ExposurePrivate:
 		return "à vérifier : aucune adresse publique (services de la machine seulement)"
+	case ExposurePrivatePod:
+		return "à vérifier : publié par Kubernetes sur des adresses privées seulement"
 	}
 	return ""
 }
@@ -71,22 +86,52 @@ func declaredExposure(labels []string) string {
 func (in *snapInputs) placeAndExpose() {
 	declared := map[string]string{} // machine → déclaration de sa cible hôte
 	private := map[string]bool{}    // machine → adresses connues, aucune publique
+	cloud := map[string]bool{}      // machine → sur un cloud à NAT 1:1
+	addrs := map[string][]string{}  // machine → ses adresses
 	for i := range in.targets {
 		t := &in.targets[i]
 		t.Folder, t.Labels = in.fleet.place(&t.Target, in.settings[t.ID])
 		if t.Kind == KindHost {
 			declared[t.Node] = declaredExposure(t.Labels)
 			private[t.Node] = t.Cloud == "" && len(t.Addresses) > 0 && !services.HasPublicAddr(t.Addresses)
+			cloud[t.Node], addrs[t.Node] = t.Cloud != "", t.Addresses
 		}
 	}
 	for i := range in.targets {
 		t := &in.targets[i]
-		t.Exposure = cmp.Or(declaredExposure(t.Labels), declared[t.Node])
-		if t.Exposure == "" && private[t.Node] {
-			t.Exposure = ExposurePrivate
+		hs := in.services[t.ID]
+		t.Exposure = exposureOf(t, declared[t.Node], private[t.Node], cloud[t.Node])
+		applyExposure(t, hs)
+		t.Exposable = exposable(&t.TargetSummary, hs)
+		if d, ok := in.notExposed[t.ID]; ok {
+			applyExposureDecision(t, hs, addrs[t.Node], d)
 		}
-		applyExposure(t, in.services[t.ID])
+		t.Exposed = t.exposedFlag
 	}
+}
+
+// exposureOf : l'exposition d'une cible, selon sa déclaration, celle de sa machine, ses propres
+// adresses (pod publié) et celles de sa machine (private : aucune publique, hors cloud).
+func exposureOf(t *targetRow, machine string, private, cloud bool) string {
+	if e := cmp.Or(declaredExposure(t.Labels), machine); e != "" {
+		return e
+	}
+	switch {
+	case podAddressed(t) && !cloud:
+		if !services.HasPublicAddr(t.Addresses) {
+			return ExposurePrivatePod
+		}
+	case private:
+		return ExposurePrivate
+	}
+	return ""
+}
+
+// podAddressed : un conteneur qui dit par quelles adresses ses ports publiés se joignent (pod
+// publié par Kubernetes), sans Ingress ni domaine Coolify qui le publient aussi.
+func podAddressed(t *targetRow) bool {
+	return t.Kind == KindContainer && len(t.Addresses) > 0 && t.CoolifyFQDN == "" &&
+		!slices.ContainsFunc(t.PublicPorts, func(p string) bool { return strings.Contains(p, "(Ingress") })
 }
 
 // applyExposure : ce que l'exposition décidée change à la cible et à ses services. La
@@ -103,6 +148,8 @@ func applyExposure(t *targetRow, hs []HostService) {
 		for j := range hs {
 			hs[j].Unsure = hs[j].Public
 		}
+	case ExposurePrivatePod:
+		t.exposedFlag = false
 	}
 }
 
@@ -122,13 +169,21 @@ func checkSteps(a *Action, e *exposure, label string, ports []string, seen strin
 		}
 		addrs += ")"
 	}
-	rule := LabelInternal + "=node:" + t.Node
+	pod := t.Exposure == ExposurePrivatePod
+	seen = "Constaté : " + seen + ", mais des adresses de la machine " + addrs + ". " +
+		"Elle n'est joignable d'Internet que si un port lui est redirigé : box ou routeur, adresse publique 1:1 d'un hébergeur (AWS, GCP…), qui n'apparaît pas sur la machine."
+	declare := "Réseau privé : le déclarer par l'étiquette " + LabelInternal + " sur la machine (réglage « Étiquettes : règles », « " + LabelInternal + "=node:" + t.Node + " » couvre aussi ses conteneurs) ; ce geste disparaît. " +
+		"Joignable d'Internet : l'étiquette " + LabelInternet + " ramène le geste urgent « Fermer », avec sa commande."
+	if pod {
+		seen = "Constaté : " + seen + ", mais des adresses des nœuds et du répartiteur qui le publient, " + addrs + ". " +
+			"Le Service n'est joignable d'Internet que si un port y est redirigé : NAT du pont (Incus, libvirt), box ou routeur, adresse publique 1:1 d'un hébergeur."
+		declare = "Pas joignable d'Internet : le dire par la décision « Pas exposée » (faux positif sur ce geste, ou sur la cible), gardée dans l'historique ; elle tombe d'elle-même si un port s'ajoute ou qu'une adresse publique apparaît. " +
+			"Joignable d'Internet : l'étiquette " + LabelInternet + " sur la cible ramène le geste urgent « Fermer »."
+	}
 	return []string{
-		"Constaté : " + seen + ", mais des adresses de la machine " + addrs + ". " +
-			"Elle n'est joignable d'Internet que si un port lui est redirigé : box ou routeur, adresse publique 1:1 d'un hébergeur (AWS, GCP…), qui n'apparaît pas sur la machine.",
+		seen,
 		"Vérifier depuis une machine hors de ce réseau : « nc -zv <adresse publique> " + ports[0] + " » doit échouer.",
-		"Réseau privé : le déclarer par l'étiquette " + LabelInternal + " sur la machine (réglage « Étiquettes : règles », « " + rule + " » couvre aussi ses conteneurs) ; ce geste disparaît. " +
-			"Joignable d'Internet : l'étiquette " + LabelInternet + " ramène le geste urgent « Fermer », avec sa commande.",
+		declare,
 		"Même sur un réseau privé, toute machine du réseau la joint : si seules quelques-unes en ont besoin, la lier à l'adresse privée ou n'ouvrir le port qu'à elles par le pare-feu.",
 	}, ""
 }

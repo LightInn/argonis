@@ -79,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	s.handle(mux, "GET /api/v1/actions", s.actions)
 	s.handle(mux, "POST /api/v1/actions/open-pr", s.openPR)
 	s.handle(mux, "POST /api/v1/actions/decision", s.actionDecision)
+	s.handle(mux, "POST /api/v1/targets/exposure", s.targetExposure)
 	s.handle(mux, "GET /api/v1/actions/open-pr", s.openPRStatus)
 	s.handle(mux, "GET /api/v1/history", s.history)
 	s.handle(mux, "GET /api/v1/intrusion", s.intrusion)

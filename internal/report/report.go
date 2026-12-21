@@ -44,7 +44,12 @@ type Container struct {
 	State       string            `json:"state"`
 	Labels      map[string]string `json:"labels,omitempty"`
 	PublicPorts []string          `json:"public_ports,omitempty"`
-	Own         bool              `json:"own,omitempty"` // logiciel développé par l'utilisateur
+	// Addresses : pour un pod publié par Kubernetes (NodePort, LoadBalancer, hostPort), les
+	// adresses par lesquelles ses ports publiés se joignent : celles des nœuds, de son
+	// répartiteur, ses externalIPs. Absent : inconnues (nœuds illisibles, cloud, Ingress,
+	// secondaire plus ancien). Aucune publique : son exposition n'est qu'à vérifier.
+	Addresses []string `json:"addresses,omitempty"`
+	Own       bool     `json:"own,omitempty"` // logiciel développé par l'utilisateur
 	// Built : l'image a été construite sur la machine (docker compose build, ou sans condensat de
 	// registre) ; Own l'est alors aussi. Absent d'un secondaire plus ancien.
 	Built bool `json:"built,omitempty"`

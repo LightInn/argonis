@@ -208,6 +208,7 @@ func containerTarget(node string, c report.Container, resources []coolify.Resour
 		Source:      ImageSource(node, c.ImageID),
 		State:       c.State,
 		PublicPorts: c.PublicPorts,
+		Addresses:   cleanAddrs(c.Addresses),
 		Platform:    coolify.IsPlatform(c.Name) || c.Platform,
 		Own:         c.Own,
 		Built:       c.Built,

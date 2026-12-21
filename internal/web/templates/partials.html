@@ -405,9 +405,9 @@
   <details class="act-decide"><summary>{{if .Decided}}Changer la décision{{else}}Décider de ce geste{{end}}</summary>
   <form hx-post="/correctifs/decision" hx-target="find .dec-msg" hx-swap="innerHTML">
     <input type="hidden" name="action" value="{{.ID}}">
-    <select name="status"><option value="in_progress">En cours</option><option value="postponed">Reporté</option><option value="accepted">Risque accepté</option>{{if .Decision}}<option value="open">Retirer la décision</option>{{end}}</select>
+    <select name="status"><option value="in_progress">En cours</option><option value="postponed">Reporté</option><option value="accepted">Risque accepté</option>{{if eq .Kind "expose"}}<option value="false_positive">Pas exposée (faux positif)</option>{{end}}{{if .Decision}}<option value="open">Retirer la décision</option>{{end}}</select>
     <select name="days" title="Durée du report"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select>
-    <input name="note" placeholder="Pourquoi ?" title="Obligatoire pour un risque accepté" maxlength="1000">
+    <input name="note" placeholder="Pourquoi ?" title="Obligatoire pour un risque accepté ou un faux positif" maxlength="1000">
     <button class="btn btn-small">Enregistrer</button>
     <p class="muted small">Le geste sort des urgents et des alertes ; la décision tombe d'elle-même s'il devient plus pressant. <span class="dec-msg err-text"></span></p>
   </form></details>

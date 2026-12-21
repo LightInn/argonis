@@ -61,6 +61,16 @@ type TargetSummary struct {
 	// ImageSource, ImageRevision : le dépôt et le commit d'où son image est construite
 	// (étiquettes OCI, voir SetImageOrigin) ; vides : inconnus.
 	ImageSource, ImageRevision string
+
+	// Exposed : la cible est joignable de l'extérieur une fois tout pesé (déclarations, adresses
+	// lues, décision « pas exposée ») : ce qui donne le bonus d'exposition à ses constats.
+	Exposed bool
+	// Exposable : quelque chose l'expose (port publié hors boucle locale, service en écoute
+	// publique, domaine) : la décision « pas exposée » peut s'y poser.
+	Exposable bool
+	// NotExposed : la décision « cette cible n'est pas exposée » (exposure_decision.go), tombée
+	// ou non ; nil : aucune.
+	NotExposed *ExposureDecision
 }
 
 // Overview regroupe les chiffres de la page d'accueil.

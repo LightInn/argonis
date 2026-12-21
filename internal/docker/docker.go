@@ -26,7 +26,10 @@ type Container struct {
 	State       string
 	Labels      map[string]string
 	PublicPorts []string // ex. "0.0.0.0:443->443/tcp"
-	Own         bool     // développé par l'utilisateur (annotation Kubernetes, image construite par docker compose)
+	// Addresses : pour un pod, les adresses par lesquelles ses ports publiés se joignent (nœuds,
+	// répartiteur, voir kube/exposure.go) ; nil : inconnues.
+	Addresses []string
+	Own       bool // développé par l'utilisateur (annotation Kubernetes, image construite par docker compose)
 	// Digest : condensat de l'image dans son registre (« sha256:… », celui que le tag désignait
 	// au moment où elle a été téléchargée). Vide pour une image construite sur place (Built).
 	Digest string

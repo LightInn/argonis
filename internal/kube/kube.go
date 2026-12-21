@@ -270,8 +270,10 @@ type pod struct {
 		Containers []struct {
 			Name, Image   string
 			Command, Args []string
+			Ports         []podPort `json:"ports"`
 		} `json:"containers"`
 		ImagePullSecrets []struct{ Name string } `json:"imagePullSecrets"`
+		NodeName         string                  `json:"nodeName"`
 	} `json:"spec"`
 	Status struct {
 		Phase             string `json:"phase"`
@@ -317,7 +319,13 @@ type serviceList struct {
 				TargetPort any    `json:"targetPort"`
 				Protocol   string `json:"protocol"`
 			} `json:"ports"`
+			ExternalIPs []string `json:"externalIPs"`
 		} `json:"spec"`
+		Status struct {
+			LoadBalancer struct {
+				Ingress []lbIngress `json:"ingress"`
+			} `json:"loadBalancer"`
+		} `json:"status"`
 	} `json:"items"`
 }
 
@@ -398,10 +406,12 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 	if err != nil {
 		return nil, err
 	}
+	nodes := c.readNodeAddrs(ctx) // facultatif : sans droit, les adresses des publications restent inconnues
 	sc := podScan{
 		c:       c,
 		cluster: c.ClusterName(),
-		svcs:    c.services(ctx),       // facultatif : sans droit, aucune exposition n'est signalée
+		svcs:    c.services(ctx, nodes), // facultatif : sans droit, aucune exposition n'est signalée
+		nodes:   nodes,
 		wlabels: c.workloadLabels(ctx), // facultatif aussi : Flux et Helm étiquettent la charge de travail, pas le pod
 		pulls:   map[string]pull{},
 		seen:    map[string]int{},
@@ -466,6 +476,7 @@ type podScan struct {
 	c       *Client
 	cluster string
 	svcs    []exposedService
+	nodes   nodeAddrs // adresses des nœuds (exposure.go)
 	wlabels map[string]map[string]string
 	pulls   map[string]pull
 	seen    map[string]int // nom → position dans out
@@ -488,6 +499,7 @@ func (sc *podScan) pod(ctx context.Context, p *pod) {
 		sc.c.pullSecret(ctx, ns, s.Name) // en cache : lu une fois par secret
 	}
 	status := p.statuses()
+	ports, addrs := publication(sc.svcs, sc.nodes, p)
 	for _, ct := range p.Spec.Containers {
 		st := status[ct.Name]
 		digest := digestOf(st.id)
@@ -514,8 +526,8 @@ func (sc *podScan) pod(ctx context.Context, p *pod) {
 		sc.pulls[digest] = pull{ref: pullRef(st.id, ct.Image), local: localRef(st.id), tagRef: tagRefOf(ct.Image), namespace: ns, secrets: secrets}
 		sc.out = append(sc.out, docker.Container{
 			Name: nm, Image: ct.Image, ImageID: digest, Digest: registryDigest(st.id), State: state, Own: own,
-			PublicPorts: exposure(sc.svcs, ns, p.Metadata.Labels),
-			Labels:      sc.labels(p, kind+"/"+wl, ct.Name), Pod: true, RuntimeIDs: ids,
+			PublicPorts: ports, Addresses: addrs,
+			Labels: sc.labels(p, kind+"/"+wl, ct.Name), Pod: true, RuntimeIDs: ids,
 			Command: ct.Command, Args: ct.Args,
 		})
 	}
@@ -907,11 +919,12 @@ type exposedService struct {
 	ns       string
 	selector map[string]string
 	ports    []string
+	addrs    []string // par où ses ports se joignent (nil : inconnu, voir exposure.go)
 }
 
 // services rend les services joignables de l'extérieur : LoadBalancer et NodePort, et ceux
 // qu'un Ingress publie (le contrôleur d'Ingress, Traefik sous k3s, les relaie).
-func (c *Client) services(ctx context.Context) []exposedService {
+func (c *Client) services(ctx context.Context, nodes nodeAddrs) []exposedService {
 	var l serviceList
 	if err := c.getJSON(ctx, "/api/v1/services", url.Values{"limit": {"1000"}}, &l); err != nil {
 		return nil
@@ -938,7 +951,7 @@ func (c *Client) services(ctx context.Context) []exposedService {
 			}
 			ports = append(ports, "0.0.0.0:"+strconv.Itoa(pub)+"->"+fmt.Sprint(p.TargetPort)+"/"+proto)
 		}
-		out = append(out, exposedService{s.Metadata.Namespace, s.Spec.Selector, ports})
+		out = append(out, exposedService{s.Metadata.Namespace, s.Spec.Selector, ports, serviceAddrs(nodes, s.Spec.ExternalIPs, s.Status.LoadBalancer.Ingress)})
 	}
 	return append(out, c.ingresses(ctx, selectors)...)
 }
@@ -1003,26 +1016,38 @@ func (c *Client) ingresses(ctx context.Context, selectors map[string]map[string]
 		}
 		for _, b := range in.backends() {
 			if sel := selectors[ns+"/"+b[1]]; sel != nil {
-				out = append(out, exposedService{ns, sel, []string{"0.0.0.0:" + port + "->" + b[0] + " (Ingress " + in.Metadata.Name + ")"}})
+				out = append(out, exposedService{ns, sel, []string{"0.0.0.0:" + port + "->" + b[0] + " (Ingress " + in.Metadata.Name + ")"}, nil})
 			}
 		}
 	}
 	return out
 }
 
-func exposure(svcs []exposedService, ns string, labels map[string]string) []string {
-	var out []string
-	for _, s := range svcs {
-		if s.ns != ns || !selects(s.selector, labels) {
-			continue
-		}
-		for _, p := range s.ports {
-			if !slices.Contains(out, p) {
-				out = append(out, p)
+// publication : les ports publiés d'un pod (par ses Services, ses hostPorts) et les adresses par
+// lesquelles ils se joignent ; nil dès que celles d'une publication sont inconnues.
+func publication(svcs []exposedService, nodes nodeAddrs, p *pod) (ports, addrs []string) {
+	known := true
+	add := func(ps, as []string) {
+		for _, port := range ps {
+			if !slices.Contains(ports, port) {
+				ports = append(ports, port)
 			}
 		}
+		known = known && as != nil
+		addrs = append(addrs, as...)
 	}
-	return out
+	for _, s := range svcs {
+		if s.ns == p.Metadata.Namespace && selects(s.selector, p.Metadata.Labels) {
+			add(s.ports, s.addrs)
+		}
+	}
+	if hp, ha := p.hostPorts(nodes); len(hp) > 0 {
+		add(hp, ha)
+	}
+	if !known || len(ports) == 0 {
+		return ports, nil
+	}
+	return ports, cleanAddrs(addrs)
 }
 
 // selects : le sélecteur d'un service désigne un pod portant ces labels.

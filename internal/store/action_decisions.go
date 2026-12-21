@@ -153,14 +153,12 @@ var ErrNoAction = fmt.Errorf("%w : geste inconnu ou déjà fait", ErrInvalid)
 // SetActionDecision décide d'un geste du plan : en cours, reporté jusqu'à until, risque accepté
 // (avec sa raison), ou « open » pour retirer la décision. Le geste doit être dans le plan : on
 // garde ce qu'il est aujourd'hui pour savoir s'il devient plus pressant. Chaque décision est
-// gardée dans l'historique.
+// gardée dans l'historique. Un geste « expose » se dit aussi faux positif (avec sa raison) :
+// c'est la décision « pas exposée » de sa cible (exposure_decision.go) ; « open » la retire.
 func (s *Store) SetActionDecision(ctx context.Context, actionID, status, note string, until time.Time) (Action, error) {
 	note = strings.TrimSpace(note)
 	if len(note) > 1000 {
 		note = note[:1000]
-	}
-	if status == StatusFalsePositive {
-		return Action{}, fmt.Errorf("%w : statut %q (un geste se décide : en cours, report, risque accepté)", ErrInvalid, status)
 	}
 	untilS, err := triageUntil(status, note, until)
 	if err != nil {
@@ -175,13 +173,18 @@ func (s *Store) SetActionDecision(ctx context.Context, actionID, status, note st
 		return Action{}, ErrNoAction
 	}
 	a := plan.Actions[i]
+	if status == StatusFalsePositive {
+		err := s.notExposedGesture(ctx, &a, note)
+		return a, err
+	}
 	defer s.InvalidateReadCache()
 	err = s.tx(ctx, func(tx *sql.Tx) error { return writeActionDecision(ctx, tx, &a, status, note, untilS) })
 	return a, err
 }
 
-// writeActionDecision enregistre la décision sur le geste a (status « open » : la retire), avec
-// son auteur, et la garde dans l'historique.
+// writeActionDecision enregistre la décision sur le geste a (status « open » : la retire, avec la
+// décision « pas exposée » de sa cible pour un geste « expose »), avec son auteur, et la garde
+// dans l'historique.
 func writeActionDecision(ctx context.Context, tx *sql.Tx, a *Action, status, note, untilS string) error {
 	actionID, ts := a.ID, now()
 	by, err := actorLabel(ctx, tx)
@@ -189,7 +192,7 @@ func writeActionDecision(ctx context.Context, tx *sql.Tx, a *Action, status, not
 		return err
 	}
 	if status == StatusOpen {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM action_decisions WHERE action_id=?`, actionID); err != nil {
+		if err := dropActionDecision(ctx, tx, a); err != nil {
 			return err
 		}
 	} else {
@@ -204,6 +207,19 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS,
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO action_decision_log(action_id, title, status, note, until, at, decided_by) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		actionID, a.Title, status, note, untilS, ts, by)
+	return err
+}
+
+// dropActionDecision retire la décision du geste a et, sur un geste « expose », la décision
+// « pas exposée » de sa cible.
+func dropActionDecision(ctx context.Context, tx *sql.Tx, a *Action) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM action_decisions WHERE action_id=?`, a.ID); err != nil {
+		return err
+	}
+	if a.Kind != ActExpose || len(a.Targets) != 1 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM exposure_decisions WHERE target_id=?`, a.Targets[0].ID)
 	return err
 }
 

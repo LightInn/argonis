@@ -16,9 +16,10 @@ metadata:
 rules:
   # Lecture seule, et seulement des listes : les pods (images exécutées), les services
   # (exposition) et les nœuds (version de k3s de chacun, pour le geste de k3s du cluster : son
-  # kubelet). Rien d'autre n'est lu : ni ConfigMaps, ni secrets (voir plus bas), ni liaisons RBAC
-  # (Argonis installé sur un nœud les lit, avec l'identité du nœud, pour reconnaître ce pod et lui
-  # laisser le cluster).
+  # kubelet ; et leurs adresses : un NodePort sur des nœuds aux adresses toutes privées n'est
+  # qu'une exposition à vérifier). Rien d'autre n'est lu : ni ConfigMaps, ni secrets (voir plus
+  # bas), ni liaisons RBAC (Argonis installé sur un nœud les lit, avec l'identité du nœud, pour
+  # reconnaître ce pod et lui laisser le cluster).
   - apiGroups: [""]
     resources: [pods, services, nodes]
     verbs: [list]

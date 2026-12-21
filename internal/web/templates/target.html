@@ -71,7 +71,15 @@
       {{range outages}}<option value="{{.}}" {{if eq . $.Topology.Outage}}selected{{end}}>coupure tolérée : {{outageLabel .}}</option>{{end}}</select></form>
       <p class="muted small">Oriente les options de remédiation.</p></dd>
     <dt>Exposition</dt><dd>{{with exposureLabel .Exposure}}{{.}}{{else}}devinée par l'adresse d'écoute{{end}}{{with .Addresses}} <span class="muted small">· adresses {{join . ", "}}</span>{{end}}
-      <p class="muted small">L'étiquette exposition:interne ou exposition:internet, sur la cible ou sa machine, l'emporte sur ce qu'Argonis devine.</p></dd>
+      <p class="muted small">L'étiquette exposition:interne ou exposition:internet, sur la cible ou sa machine, l'emporte sur ce qu'Argonis devine.</p>
+      {{with .NotExposed}}<p class="small">{{if .Lapsed}}<span class="err-text">Décision « Pas exposée » tombée ({{.Why}})</span> : la cible compte de nouveau comme exposée.{{else}}<span class="st st-false_positive">Pas exposée</span> : ses failles n'ont plus le bonus d'exposition, ses gestes « Fermer » ou « Vérifier » sortent des urgents.{{end}} <span class="muted">· décidé le {{date .DecidedAt}}</span>{{if .Note}}<br><span class="muted note">{{.Note}}</span>{{end}}</p>
+      <form class="inline" hx-post="/targets/{{pathEsc $id}}/exposure" hx-swap="none"><input type="hidden" name="exposed" value="1"><button class="btn secondary btn-small">Retirer la décision</button></form>{{end}}
+      {{if and .Exposable (or (not .NotExposed) .NotExposed.Lapsed)}}<details class="act-decide"><summary>Pas exposée ?</summary>
+      <form hx-post="/targets/{{pathEsc $id}}/exposure" hx-target="find .dec-msg" hx-swap="innerHTML"><input type="hidden" name="exposed" value="0">
+        <input name="note" placeholder="Pourquoi ? (NAT, pare-feu…)" title="Obligatoire, gardé dans l'historique" maxlength="1000">
+        <button class="btn btn-small">Pas exposée</button>
+        <p class="muted small">Les failles de la cible gardent leur statut mais perdent le bonus d'exposition ; la décision tombe d'elle-même si un port s'ajoute ou qu'une adresse publique apparaît. <span class="dec-msg err-text"></span></p>
+      </form></details>{{end}}</dd>
   </dl>
 </details>
 {{end}}

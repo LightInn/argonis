@@ -35,7 +35,7 @@ func (sn *snapshot) containerDBs(open map[string][]exposure) {
 		}
 		e := exposure{
 			key: ActExpose + "|" + t.ID, t: t, prod: prod, ports: openPublished(t.PublicPorts),
-			check: t.Exposure == ExposurePrivate, addrs: hostAddrs[t.Node],
+			check: privateExposure(t.Exposure), addrs: checkAddrs(t, hostAddrs),
 		}
 		// Coolify publie une base par un relais nginx à part, nommé d'après elle (« <uuid>-proxy »).
 		if p := byName[t.Node+"|"+t.Name+"-proxy"]; len(e.ports) == 0 && p != nil && p.State == services.StateRunning {
@@ -45,6 +45,18 @@ func (sn *snapshot) containerDBs(open map[string][]exposure) {
 			open[t.ID] = append(open[t.ID], e)
 		}
 	}
+}
+
+// privateExposure : une exposition constatée sans adresse publique (machine ou pod) : à vérifier.
+func privateExposure(e string) bool { return e == ExposurePrivate || e == ExposurePrivatePod }
+
+// checkAddrs : les adresses que nomme le geste « Vérifier » d'une base en conteneur : celles des
+// nœuds et du répartiteur qui publient un pod, sinon celles de sa machine.
+func checkAddrs(t *TargetSummary, hostAddrs map[string][]string) []string {
+	if t.Exposure == ExposurePrivatePod {
+		return t.Addresses
+	}
+	return hostAddrs[t.Node]
 }
 
 // openPublished : les publications d'un conteneur joignables d'Internet (« 0.0.0.0:5432->5432/tcp »).
@@ -81,15 +93,19 @@ func containerExposeSteps(a *Action, e *exposure) ([]string, string) {
 		}
 	}
 	a.Service = &ActionService{Name: e.prod.ID, Label: e.prod.Label, Public: !e.check, Reach: reachOf(true, e.check, true), State: t.State, Ports: ports}
+	kube := t.Deploy != nil && t.Deploy.Runtime == report.RuntimeKube
 	if e.check {
-		return checkSteps(a, e, e.prod.Label, ports, "Le conteneur "+t.Name+" (image "+t.Image+") publie "+strings.Join(e.ports, ", ")+" sur toutes les interfaces")
+		seen := "Le conteneur " + t.Name + " (image " + t.Image + ") publie " + strings.Join(e.ports, ", ") + " sur toutes les interfaces"
+		if kube {
+			seen = "Le pod " + t.Name + " (image " + t.Image + ") est publié par un Service NodePort ou LoadBalancer, ou un hostPort : " + strings.Join(e.ports, ", ")
+		}
+		return checkSteps(a, e, e.prod.Label, ports, seen)
 	}
 	a.Title = "Fermer " + e.prod.Label + " à Internet sur " + t.Name + " (port " + strings.Join(ports, ", ") + " publié)"
 	pub := "Le conteneur " + t.Name + " (image " + t.Image + ") publie " + strings.Join(e.ports, ", ")
 	if e.relay != "" {
 		pub = "Coolify publie la base " + t.Name + " (image " + t.Image + ") par son relais " + e.relay + " : " + strings.Join(e.ports, ", ")
 	}
-	kube := t.Deploy != nil && t.Deploy.Runtime == report.RuntimeKube
 	rules := "Docker ouvre ce port par ses propres règles iptables, avant ufw et firewalld : le pare-feu de l'hôte ne le filtre pas."
 	others := "Si d'autres machines doivent la joindre : publier le port sur l'adresse privée (« 10.0.0.5:" + ports[0] + ":" + containerPort(e.ports[0]) + " »), ou filtrer dans la chaîne DOCKER-USER, la seule que Docker laisse passer avant lui (« sudo iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdstport " + ports[0] + " --ctdir ORIGINAL ! -s <IP> -j DROP »)."
 	if kube {

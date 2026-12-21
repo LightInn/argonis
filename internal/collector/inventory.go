@@ -254,7 +254,7 @@ func (iv *Inventorier) containers(r *report.Report, containers []docker.Containe
 	for _, c := range containers {
 		project, platform := ProjectOf(c.Labels)
 		r.Containers = append(r.Containers, report.Container{
-			Name: c.Name, Image: c.Image, ImageID: c.ImageID, ImageDigest: c.Digest, TagMoved: c.TagMoved, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts,
+			Name: c.Name, Image: c.Image, ImageID: c.ImageID, ImageDigest: c.Digest, TagMoved: c.TagMoved, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts, Addresses: c.Addresses,
 			Own: c.Own || c.Built || matchesAny(iv.OwnImages, c.Image) || PrivateImage(c.Image), Built: c.Built, Project: project, Platform: platform,
 			Deploy:  bundled(DeployOf(c.Labels), c.Labels),
 			Command: c.Command, Args: c.Args,

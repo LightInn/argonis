@@ -69,9 +69,12 @@ type HostService struct {
 	// geste de sa base est « Vérifier » plutôt que « Fermer ». Public reste vrai, mais ses
 	// constats ne sont pas exposés : une exposition non prouvée ne rend ni urgent ni alerté
 	// (voir exposition.go et exposedSure).
-	Unsure   bool
-	Vendor   bool     // paquet du dépôt de l'éditeur, hors distribution
-	Binaries []string // paquets binaires installés de la source : ceux que le geste met à jour
+	Unsure bool
+	// dismissed : la machine est décidée « pas exposée » (exposure_decision.go) : Public reste
+	// vrai, mais ses constats ne sont pas exposés.
+	dismissed bool
+	Vendor    bool     // paquet du dépôt de l'éditeur, hors distribution
+	Binaries  []string // paquets binaires installés de la source : ceux que le geste met à jour
 	// Serveur sans paquet (installé à la main) : son binaire, et d'où vient sa version
 	// (services.FromPath, services.FromBinary ; "" avec une version vide : inconnue).
 	Exe         string
@@ -509,7 +512,7 @@ func (s *Store) HostServices(ctx context.Context, targetID string) ([]HostServic
 
 // exposedSure : le service écoute en public, et rien ne dit que la machine est hors d'atteinte
 // (pas « à vérifier ») : ses failles comptent comme exposées.
-func (h HostService) exposedSure() bool { return h.Public && !h.Unsure }
+func (h HostService) exposedSure() bool { return h.Public && !h.Unsure && !h.dismissed }
 
 // exposedPkgs : pour chaque cible, les paquets (noms OSV) des services qui écoutent en public,
 // exposition non prouvée exceptée. Leurs failles sont « exposées » même si la cible ne publie

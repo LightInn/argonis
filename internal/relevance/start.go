@@ -338,13 +338,15 @@ var glibcDistros = map[string]bool{
 }
 
 // muslOnlyRe : l'avis dit que la faille ne se produit qu'avec musl : « when musl libc is used »
-// (sshd), « only on musl », « musl-only ». Une simple mention (« on musl-based systems »,
+// (sshd), « only on musl », « musl-only ». « only » est collé à musl : « only the parser is
+// affected » ne dit rien de la libc. Une simple mention (« on musl-based systems »,
 // « demonstrated on musl ») ne suffit pas : elle n'exclut pas les autres bibliothèques C.
-var muslOnlyRe = regexp.MustCompile(`(?i)\bwhen\b[^.]{0,30}\bmusl( libc)? is (used|in use)\b|\bonly\b[^.]{0,30}\bmusl\b|\bmusl\b[^.]{0,30}\bonly\b|\bmusl[- ]only\b|\bexclusive(ly)? (to|on|with) musl\b`)
+var muslOnlyRe = regexp.MustCompile(`(?i)\bwhen\b[^.]{0,30}\bmusl( libc)? is (used|in use)\b|\bonly (on |with |under |in |for |affects |)musl\b|\bmusl[- ]only\b|\bexclusive(ly)? (to|on|with) musl\b`)
 
 // notOnlyMuslRe : le texte laisse d'autres bibliothèques C possibles (glibc citée, « other C
-// libraries may also be affected », « likely exploitable elsewhere ») : rien n'est conclu.
-var notOnlyMuslRe = regexp.MustCompile(`(?i)\bglibc\b|\bgnu (c library|libc)\b|\b(other|also|elsewhere|likely|may|might|could|possibly|potentially)\b`)
+// libraries may also be affected », « likely exploitable elsewhere », « not only musl »,
+// « not limited to musl ») : rien n'est conclu.
+var notOnlyMuslRe = regexp.MustCompile(`(?i)\bglibc\b|\bgnu (c library|libc)\b|\b(other|also|elsewhere|likely|may|might|could|possibly|potentially|not|beyond|including|regardless)\b|n't\b`)
 
 // otherLibc : la faille ne vise que musl, sur une distribution à glibc. Un fait (la
 // distribution), qui vaut aussi pour une faille exploitée en vrai : le code fautif ne se

@@ -179,6 +179,11 @@ func TestSSHDMuslOnDebian(t *testing.T) {
 		"Remote code execution in sshd on musl-based systems.",
 		"sshd built with musl allows remote code execution.",
 		"Only reproduced on musl so far; other libcs may be affected.",
+		// Relecture : une négation devant « only », ou un « only » qui ne porte pas sur musl.
+		"The bug affects not only musl systems.",
+		"Heap overflow that is not limited to musl; only the parser is affected.",
+		"sshd on musl: only the privsep child is affected.",
+		"This isn't specific to musl, only easier there.",
 	} {
 		in.Summary = txt
 		if r := Assess(in); has(r, "other_libc") || r.Level == Unused {
@@ -186,7 +191,7 @@ func TestSSHDMuslOnDebian(t *testing.T) {
 		}
 	}
 	// Exclusivité dite : la règle s'applique.
-	for _, txt := range []string{"Heap overflow in sshd, only on musl.", "A musl-only bug in sshd allows code execution."} {
+	for _, txt := range []string{"Heap overflow in sshd, only on musl.", "A musl-only bug in sshd allows code execution.", "The overflow affects only musl builds of sshd."} {
 		in.Summary = txt
 		if r := Assess(in); !has(r, "other_libc") {
 			t.Errorf("%q : %v", txt, reasonCodes(r))

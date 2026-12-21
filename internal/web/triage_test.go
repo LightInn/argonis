@@ -38,6 +38,14 @@ func TestTriageFromDashboard(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Indiquez pourquoi") {
 		t.Errorf("sans justification : %d %s", w.Code, w.Body.String())
 	}
+	// Une durée de report hors de 1 à 365 jours est refusée, pas remplacée par 30 jours (QA 6).
+	bad := url.Values{"target": form["target"], "vuln": form["vuln"], "status": {"postponed"}, "note": {"plus tard"}, "days": {"-5"}}
+	if w := post(t, h, "/triage", bad, true); w.Code != 200 || !strings.Contains(w.Body.String(), "Durée du report invalide") {
+		t.Errorf("days=-5 : %d %s", w.Code, w.Body.String())
+	}
+	if fs, _ := st.Findings(context.Background(), store.FindingFilter{}); len(fs) != 1 {
+		t.Errorf("rien ne doit être reporté : %d constats visibles", len(fs))
+	}
 	form.Set("note", "lodash <script> non chargé en production")
 	w = post(t, h, "/triage", form, true)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "faux positif") || strings.Contains(w.Body.String(), "<script>") {
@@ -85,6 +93,13 @@ func TestActionDecisionFromDashboard(t *testing.T) {
 	}
 	if w := post(t, h, "/correctifs/decision", form, true); w.Code != 200 || !strings.Contains(w.Body.String(), "Indiquez pourquoi") {
 		t.Errorf("sans raison : %d %s", w.Code, w.Body.String())
+	}
+	if w := post(t, h, "/correctifs/decision", url.Values{"action": {id}, "status": {"postponed"}, "note": {"plus tard"}, "days": {"-5"}}, true); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), "Durée du report invalide") {
+		t.Errorf("days=-5 : %d %s", w.Code, w.Body.String())
+	}
+	if p, _ := st.Actions(context.Background(), "", ""); p.Decided != 0 {
+		t.Error("days=-5 : rien ne doit être décidé")
 	}
 	form.Set("note", "machine de démonstration <b>isolée</b>")
 	if w := post(t, h, "/correctifs/decision", form, true); w.Code != http.StatusNoContent || w.Header().Get("HX-Refresh") != "true" {

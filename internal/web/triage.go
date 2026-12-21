@@ -22,6 +22,25 @@ func cellOf(f store.Finding) triageCell {
 	return triageCell{TargetID: f.TargetID, VulnID: f.VulnID, Status: f.Status, Note: f.Note, Until: f.Until}
 }
 
+// badDays : une durée de report hors de 1 à 365 jours (le formulaire n'en propose que trois ;
+// une autre valeur vient d'une requête faite à la main).
+const badDays = "Durée du report invalide : de 1 à 365 jours. Rien n'est enregistré."
+
+var errBadDays = errors.New("durée du report invalide")
+
+// postponeUntil : la fin d'un report de days jours à partir de now ; 30 jours sans durée. ok
+// faux pour une durée illisible ou hors de 1 à 365 jours : elle est refusée, pas remplacée.
+func postponeUntil(days string, now time.Time) (time.Time, bool) {
+	n := 30
+	if days != "" {
+		var err error
+		if n, err = strconv.Atoi(days); err != nil || n < 1 || n > 365 {
+			return time.Time{}, false
+		}
+	}
+	return now.Add(time.Duration(n) * 24 * time.Hour), true
+}
+
 // setTriage change le statut d'un constat et renvoie sa cellule mise à jour.
 func (s *Server) setTriage(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("HX-Request") != "true" {
@@ -38,11 +57,12 @@ func (s *Server) setTriage(w http.ResponseWriter, r *http.Request) {
 	}
 	var until time.Time
 	if c.Status == store.StatusPostponed {
-		days, err := strconv.Atoi(r.PostForm.Get("days"))
-		if err != nil || days < 1 || days > 365 {
-			days = 30
+		var ok bool
+		if until, ok = postponeUntil(r.PostForm.Get("days"), time.Now()); !ok {
+			c.Error = badDays
+			s.render(w, "partials", "triagecell", c)
+			return
 		}
-		until = time.Now().Add(time.Duration(days) * 24 * time.Hour)
 	}
 	err := s.Store.SetTriage(r.Context(), c.TargetID, c.VulnID, c.Status, c.Note, until)
 	switch {
@@ -77,16 +97,20 @@ func (s *Server) setActionDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	status := r.PostForm.Get("status")
 	var until time.Time
+	var err error
 	if status == store.StatusPostponed {
-		days, err := strconv.Atoi(r.PostForm.Get("days"))
-		if err != nil || days < 1 || days > 365 {
-			days = 30
+		var ok bool
+		if until, ok = postponeUntil(r.PostForm.Get("days"), time.Now()); !ok {
+			err = errBadDays
 		}
-		until = time.Now().Add(time.Duration(days) * 24 * time.Hour)
 	}
-	_, err := s.Store.SetActionDecision(r.Context(), r.PostForm.Get("action"), status, r.PostForm.Get("note"), until)
+	if err == nil {
+		_, err = s.Store.SetActionDecision(r.Context(), r.PostForm.Get("action"), status, r.PostForm.Get("note"), until)
+	}
 	var msg string
 	switch {
+	case errors.Is(err, errBadDays):
+		msg = badDays
 	case err == nil:
 		w.Header().Set("HX-Refresh", "true")
 		w.WriteHeader(http.StatusNoContent)

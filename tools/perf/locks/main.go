@@ -5,6 +5,8 @@
 //
 //	locks seed <base.db>             crée la base du banc (premier tour, envoi du secondaire, rapprochement)
 //	locks osv <adresse>              joue l'API d'OSV : toutes les fiches paraissent modifiées à chaque requête
+//	                                 (PUT /mode « stable » : plus aucune ne change ; « touch » : de nouveau toutes)
+//	locks findings <base.db>         affiche le nombre de constats de la base
 //	locks request <base.db> <type>   demande une analyse au collecteur (full ou match)
 //	locks wait <base.db> <état>      attend une analyse dans cet état (running, done), au plus 5 min
 //	locks ingest <base.db>           reçoit l'envoi complet du secondaire, comme le dashboard
@@ -16,11 +18,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/LightInn/argonis/internal/collector"
@@ -64,6 +68,12 @@ func main() {
 		if secs, err = strconv.Atoi(arg3()); err == nil {
 			err = hold(ctx, os.Args[2], time.Duration(secs)*time.Second)
 		}
+	case "findings":
+		err = withStore(ctx, os.Args[2], func(st *store.Store) error {
+			fs, err := st.FindingRefs(ctx, store.FindingFilter{Limit: 1 << 30})
+			fmt.Println(len(fs))
+			return err
+		})
 	case "ingest":
 		err = withStore(ctx, os.Args[2], func(st *store.Store) error { return ingestAll(ctx, st) })
 	default:
@@ -218,9 +228,11 @@ func ingestSecondaries(ctx context.Context, st *store.Store, f *storetest.Fleet)
 }
 
 // serveOSV joue OSV. Chaque requête groupée annonce toutes les fiches modifiées à l'instant :
-// un rapprochement les télécharge et les réécrit toutes, le pire cas pour les verrous.
+// un rapprochement les télécharge et les réécrit toutes, le pire cas pour les verrous. En mode
+// « stable » (PUT /mode), les fiches gardent leur date : un rapprochement où rien ne change.
 func serveOSV(addr string, secondaries int) error {
 	f := storetest.NewFleetScaled(1, secondaries)
+	var stable atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/querybatch", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -236,7 +248,9 @@ func serveOSV(addr string, secondaries int) error {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		f.Touch(f.Vulns(), time.Now().UTC())
+		if !stable.Load() {
+			f.Touch(f.Vulns(), time.Now().UTC())
+		}
 		pkgs := make([]osv.Package, len(req.Queries))
 		for i, q := range req.Queries {
 			pkgs[i] = osv.Package{Ecosystem: q.Package.Ecosystem, Name: q.Package.Name, Version: q.Version}
@@ -260,6 +274,15 @@ func serveOSV(addr string, secondaries int) error {
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(resp); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	})
+	mux.HandleFunc("PUT /mode", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 16))
+		switch string(b) {
+		case "stable", "touch":
+			stable.Store(string(b) == "stable")
+		default:
+			http.Error(w, "mode : stable ou touch", http.StatusBadRequest)
 		}
 	})
 	mux.HandleFunc("GET /v1/vulns/{id}", func(w http.ResponseWriter, r *http.Request) {

@@ -83,12 +83,14 @@ func TestReadAddrs(t *testing.T) {
 // Clouds à NAT 1:1 reconnus par leurs fichiers DMI ; une machine physique ne l'est pas.
 func TestCloud(t *testing.T) {
 	for want, files := range map[string]map[string]string{
-		CloudAWS:    {"sys/class/dmi/id/sys_vendor": "Amazon EC2\n"},
-		CloudGCP:    {"sys/class/dmi/id/product_name": "Google Compute Engine\n"},
-		CloudAzure:  {"sys/class/dmi/id/sys_vendor": "Microsoft Corporation\n"},
-		CloudOracle: {"sys/class/dmi/id/chassis_asset_tag": "OracleCloud.com\n"},
-		"aws-xen":   {"sys/hypervisor/uuid": "ec2e1916-9099-7caf-fd21-012345abcdef\n"},
-		"":          {"sys/class/dmi/id/sys_vendor": "Micro-Star International Co., Ltd.\n", "sys/class/dmi/id/chassis_asset_tag": "To be filled by O.E.M.\n"},
+		CloudAWS:      {"sys/class/dmi/id/sys_vendor": "Amazon EC2\n"},
+		CloudGCP:      {"sys/class/dmi/id/product_name": "Google Compute Engine\n"},
+		CloudAzure:    {"sys/class/dmi/id/sys_vendor": "Microsoft Corporation\n"},
+		CloudOracle:   {"sys/class/dmi/id/chassis_asset_tag": "OracleCloud.com\n"},
+		CloudIBM:      {"sys/class/dmi/id/chassis_asset_tag": "ibmcloud\n"},
+		CloudOutscale: {"sys/class/dmi/id/sys_vendor": "3DS Outscale\n"},
+		"aws-xen":     {"sys/hypervisor/uuid": "ec2e1916-9099-7caf-fd21-012345abcdef\n"},
+		"":            {"sys/class/dmi/id/sys_vendor": "Micro-Star International Co., Ltd.\n", "sys/class/dmi/id/chassis_asset_tag": "To be filled by O.E.M.\n"},
 	} {
 		root := t.TempDir()
 		for f, v := range files {

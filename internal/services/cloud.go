@@ -18,6 +18,8 @@ const (
 	CloudTencent   = "tencent"
 	CloudScaleway  = "scaleway"
 	CloudOpenStack = "openstack"
+	CloudIBM       = "ibm"
+	CloudOutscale  = "outscale"
 )
 
 // cloudMarks : ce que l'un des champs DMI contient (en minuscules), par cloud. Azure se
@@ -33,6 +35,8 @@ var cloudMarks = []struct{ mark, cloud string }{
 	{"tencent cloud", CloudTencent},
 	{"scaleway", CloudScaleway},
 	{"openstack", CloudOpenStack},
+	{"ibmcloud", CloudIBM},      // IBM Cloud VPC : chassis_asset_tag « ibmcloud »
+	{"outscale", CloudOutscale}, // sys_vendor « 3DS Outscale »
 }
 
 // dmiFields : les fichiers de /sys/class/dmi/id lus, lisibles sans root.

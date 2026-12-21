@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/LightInn/argonis/internal/relevance"
 )
 
 // Limites de l'analyse des binaires Go.
@@ -30,6 +32,10 @@ func GoLinked(ra io.ReaderAt) (map[string][]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return goLinked(ra, bi)
+}
+
+func goLinked(ra io.ReaderAt, bi *buildinfo.BuildInfo) (map[string][]string, error) {
 	f, err := elf.NewFile(ra)
 	if err != nil {
 		return nil, err
@@ -112,23 +118,50 @@ type opener func(path string) (io.ReaderAt, func(), error)
 
 // annotateGo renseigne, pour les paquets Go issus d'un binaire, les packages liés.
 // Les binaires illisibles ou trop gros laissent le paquet sans information (Reach faux).
+//
+// Elle repère aussi le module principal du binaire (Main). Sa pseudo-version « 0.0.0-… » dit
+// qu'aucune étiquette n'était atteignable à la construction (copie sans historique) : ce n'est
+// pas sa version, notée inconnue comme « (devel) » (issue 39). Celle d'une dépendance, elle, est
+// une vraie version et reste comparée.
 func annotateGo(pkgs []Package, open opener) {
-	cache := map[string]map[string][]string{}
+	cache := map[string]*goBinary{}
 	for i := range pkgs {
 		p := &pkgs[i]
 		if p.Ecosystem != "Go" || p.Location == "" || isGoModule(p.Location) {
 			continue
 		}
-		linked, ok := cache[p.Location]
+		b, ok := cache[p.Location]
 		if !ok {
-			linked = analyzeBinary(p.Location, open)
-			cache[p.Location] = linked
+			b = analyzeBinary(p.Location, open)
+			cache[p.Location] = b
 		}
-		if linked == nil {
+		if b == nil {
+			continue
+		}
+		b.markMain(p)
+		if b.linked == nil {
 			continue
 		}
 		p.Reach = true
-		p.Linked = linked[p.Name]
+		p.Linked = b.linked[p.Name]
+	}
+}
+
+// goBinary : ce qu'Argonis lit d'un binaire Go : son module principal, et les packages liés de
+// chaque module (nil : table des symboles illisible).
+type goBinary struct {
+	main   string
+	linked map[string][]string
+}
+
+// markMain note le module principal du binaire, et sa pseudo-version sans étiquette inconnue.
+func (b *goBinary) markMain(p *Package) {
+	if b.main == "" || p.Name != b.main {
+		return
+	}
+	p.Main = true
+	if strings.HasPrefix(p.Version, "0.0.0-") {
+		p.Version = relevance.GoDevel
 	}
 }
 
@@ -140,17 +173,21 @@ func isGoModule(loc string) bool {
 	return false
 }
 
-func analyzeBinary(path string, open opener) map[string][]string {
+func analyzeBinary(path string, open opener) *goBinary {
 	ra, closeFn, err := open(path)
 	if err != nil {
 		return nil
 	}
 	defer closeFn()
-	out, err := GoLinked(ra)
+	bi, err := buildinfo.Read(ra)
 	if err != nil {
 		return nil
 	}
-	return out
+	b := &goBinary{main: bi.Main.Path}
+	if linked, err := goLinked(ra, bi); err == nil {
+		b.linked = linked
+	}
+	return b
 }
 
 // hostOpener ouvre les fichiers de l'hôte monté en root.

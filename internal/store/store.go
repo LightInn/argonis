@@ -782,7 +782,7 @@ type Pkg struct {
 // InventoryVersion est la version du format d'inventaire. Une source enregistrée avec une
 // version plus ancienne est inventoriée de nouveau (2 : rôle direct / indirect des paquets ;
 // 3 : dépôt et commit d'où l'image est construite, ses étiquettes OCI ; 4 : version du paquet
-// source de Debian et Ubuntu).
+// source de Debian et Ubuntu, version du module principal d'un binaire Go lue sur l'image).
 const InventoryVersion = 4
 
 // ReplacePackages remplace l'inventaire d'une source. scanErr non vide note un échec

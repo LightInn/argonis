@@ -17,7 +17,7 @@ func TestImageOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg = cfg.DeepCopy()
-	cfg.Config.Labels = map[string]string{LabelSource: "https://forge.exemple.fr/paiement/api", LabelRevision: "0123abc", "autre": "x"}
+	cfg.Config.Labels = map[string]string{LabelSource: "https://forge.exemple.fr/paiement/api", LabelRevision: "0123abc", LabelVersion: "14.5.1", "autre": "x"}
 	img, err := mutate.ConfigFile(empty.Image, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -30,10 +30,10 @@ func TestImageOrigin(t *testing.T) {
 	if err := tarball.WriteToFile(p, tag, img); err != nil {
 		t.Fatal(err)
 	}
-	if src, rev := ImageOrigin(p); src != "https://forge.exemple.fr/paiement/api" || rev != "0123abc" {
-		t.Errorf("origine : %q %q", src, rev)
+	if src, rev, v := ImageOrigin(p); src != "https://forge.exemple.fr/paiement/api" || rev != "0123abc" || v != "14.5.1" {
+		t.Errorf("origine : %q %q %q", src, rev, v)
 	}
-	if src, rev := ImageOrigin(filepath.Join(t.TempDir(), "absent.tar")); src != "" || rev != "" {
-		t.Errorf("archive absente : %q %q", src, rev)
+	if src, rev, v := ImageOrigin(filepath.Join(t.TempDir(), "absent.tar")); src != "" || rev != "" || v != "" {
+		t.Errorf("archive absente : %q %q %q", src, rev, v)
 	}
 }

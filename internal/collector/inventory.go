@@ -334,8 +334,11 @@ func (iv *Inventorier) exportAndScan(ctx context.Context, c docker.Container,
 		}
 	}()
 	var o imageOrigin
-	o.source, o.revision = inventory.ImageOrigin(tar)
+	var version string
+	o.source, o.revision, version = inventory.ImageOrigin(tar)
 	pkgs, err := scan(ctx, tar)
+	// Le module principal d'un binaire Go sans version prend celle de l'image (issue 39).
+	inventory.ResolveMainVersion(pkgs, c.Image, o.source, version)
 	return pkgs, o, err
 }
 

@@ -481,6 +481,7 @@ func TestReasonTextsShort(t *testing.T) {
 		{Ecosystem: "Debian:13", Package: "postgresql-15", Service: ServiceStopped},
 		{Ecosystem: "Debian:13", Package: "redis", Service: ServiceLoopback, Vuln: Features{AV: "N"}},
 		{Ecosystem: "NVD", Package: "mongodb-org-server", Version: "7.0.5-rc0-very-long-build-tag+20261220", ByCPE: true, Exposed: true},
+		{Ecosystem: "Go", Package: "github.com/grafana/grafana", Version: GoDevel, KEV: true},
 	}
 	for _, in := range inputs {
 		for _, r := range Assess(in).Reasons {

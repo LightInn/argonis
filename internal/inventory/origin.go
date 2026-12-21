@@ -10,16 +10,18 @@ const (
 )
 
 // ImageOrigin lit, dans la configuration d'une image exportée (archive de docker save), le dépôt
-// et le commit d'où elle est construite. Vides : étiquettes absentes, ou configuration illisible
-// (l'inventaire de ses paquets n'en dépend pas).
-func ImageOrigin(tarPath string) (source, revision string) {
+// et le commit d'où elle est construite, et la version du logiciel qu'elle livre (LabelVersion,
+// voir ResolveMainVersion). Vides : étiquettes absentes, ou configuration illisible (l'inventaire
+// de ses paquets n'en dépend pas).
+func ImageOrigin(tarPath string) (source, revision, version string) {
 	img, err := tarball.ImageFromPath(tarPath, nil)
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	cfg, err := img.ConfigFile()
 	if err != nil || cfg == nil {
-		return "", ""
+		return "", "", ""
 	}
-	return cfg.Config.Labels[LabelSource], cfg.Config.Labels[LabelRevision]
+	l := cfg.Config.Labels
+	return l[LabelSource], l[LabelRevision], l[LabelVersion]
 }

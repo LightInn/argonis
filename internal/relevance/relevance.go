@@ -210,6 +210,7 @@ func (as *assessment) tooling(in Input) {
 
 // observe relève les faits observés.
 func (as *assessment) observe(in Input) {
+	as.versionUnknown(in)
 	as.goReach(in)
 	if in.Facts.DevOnly {
 		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"dev_only", "Dépendance de développement : absente en production.", Detected})

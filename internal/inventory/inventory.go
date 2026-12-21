@@ -21,6 +21,7 @@ import (
 	"github.com/google/osv-scalibr/plugin"
 	"github.com/google/osv-scalibr/stats"
 
+	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
 )
 
@@ -39,6 +40,9 @@ type Package struct {
 	Linked   []string // Go : import paths de ce module liés dans le binaire
 	Dep      string   // dépendance d'application : direct, indirect, system ("" : inconnu), voir directdeps.go
 	Via      []string // dépendance indirecte : dépendances directes qui la tirent, si le lockfile le dit
+	// Main : module principal d'un binaire Go (annotateGo), dont la version peut manquer
+	// (« (devel) ») et se lire sur l'image (ResolveMainVersion). Pas transmis.
+	Main bool
 }
 
 // hostPaths limite le parcours de l'hôte aux bases des gestionnaires de paquets :
@@ -165,6 +169,9 @@ func Normalize(in []*extractor.Package) []Package {
 			continue
 		}
 		np := osvutil.ParsePackage(p)
+		if np.Version == "" && np.Ecosystem.String() == "Go" {
+			np.Version = relevance.GoDevel // module sans version : inconnue, gardée (issue 39)
+		}
 		if np.Name == "" || np.Version == "" || np.Ecosystem.IsEmpty() {
 			continue
 		}

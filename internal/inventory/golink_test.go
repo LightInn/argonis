@@ -81,3 +81,20 @@ func TestAnnotateGo(t *testing.T) {
 		}
 	}
 }
+
+// Issue 39 : le module principal du binaire est repéré ; sa pseudo-version « 0.0.0-… » (aucune
+// étiquette atteignable) devient inconnue, celle d'une dépendance reste comparée.
+func TestAnnotateGoMain(t *testing.T) {
+	exe, _ := os.Executable()
+	pkgs := []Package{
+		{Ecosystem: "Go", Name: "github.com/LightInn/argonis", Version: "0.0.0-20261221120000-0123456789ab", Location: exe},
+		{Ecosystem: "Go", Name: "golang.org/x/crypto", Version: "0.0.0-20220722155217-630584e8d5aa", Location: exe},
+	}
+	annotateGo(pkgs, hostOpener("/"))
+	if !pkgs[0].Main || pkgs[0].Version != "(devel)" {
+		t.Errorf("module principal : %+v", pkgs[0])
+	}
+	if pkgs[1].Main || pkgs[1].Version != "0.0.0-20220722155217-630584e8d5aa" {
+		t.Errorf("dépendance : %+v", pkgs[1])
+	}
+}

@@ -26,6 +26,7 @@ var templateIdents = []string{
 	"Actions",
 	"Active",
 	"Addr",
+	"Addresses",
 	"Affected",
 	"After",
 	"Alert",

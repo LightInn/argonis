@@ -84,7 +84,7 @@ func TestAgentPodsYieldToChart(t *testing.T) {
 
 	// Le chart, en principal dans le cluster, lit tous les pods.
 	chart := report.Report{
-		NoHost: true, DockerOK: true, IntervalS: 3600, Images: map[string]report.Inventory{},
+		NoHost: true, DockerOK: true, IntervalS: 3600, Images: map[string]report.Inventory{"sha256:mongo": {}},
 		Kube:       &report.KubeCluster{Cluster: "banc", Nodes: []string{"srv-1", "agent-1", "agent-2"}},
 		Containers: []report.Container{podOf("banc", "bases/mongo", "mongo")},
 	}
@@ -156,6 +156,84 @@ func TestAgentPodsYieldToChart(t *testing.T) {
 	}
 }
 
+// QA 11 : le chart rapporte un pod mais n'a pas pu lire son image (absente du registre,
+// importée à la main dans containerd, registre privé sans pullSecrets). L'agent, qui la lit par
+// containerd, garde le pod et ses failles, et son image lui reste demandée ; le pod passe au chart
+// au tour qui suit sa lecture. Avant, il était cédé quand même et ses failles n'étaient plus
+// nulle part.
+func TestAgentKeepsPodsTheChartCannotRead(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	joinSecondary(t, st, "agent-1")
+
+	const pod = "agent-1/container:argonis/collector"
+	collector := podOf("banc", "argonis/collector", "collector")
+	chart := func(inv map[string]report.Inventory) {
+		t.Helper()
+		r := report.Report{
+			NoHost: true, DockerOK: true, IntervalS: 3600, Images: inv,
+			Kube:       &report.KubeCluster{Cluster: "banc", Nodes: []string{"srv-1", "agent-1"}},
+			Containers: []report.Container{collector},
+		}
+		if err := Apply(ctx, st, "banc", store.RolePrimary, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Premier envoi de l'agent : ses conteneurs, sans les images (elles suivent par lots).
+	agent := func() {
+		t.Helper()
+		r := report.Report{
+			HostName: "agent-1", DockerOK: true, IntervalS: 3600, Images: map[string]report.Inventory{},
+			Kube: &report.KubeCluster{Cluster: "banc", Node: "agent-1"}, Containers: []report.Container{collector},
+		}
+		if err := Apply(ctx, st, "agent-1", store.RoleSecondary, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := func(step string, want bool) {
+		t.Helper()
+		ov, err := st.Overview(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := slices.ContainsFunc(ov.Targets, func(x store.TargetSummary) bool { return x.ID == pod })
+		if got != want {
+			t.Errorf("%s : pod gardé par l'agent %v, voulu %v", step, got, want)
+		}
+		miss, err := MissingImages(ctx, st, "agent-1", []string{"sha256:collector"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asked := len(miss) == 1; asked != want {
+			t.Errorf("%s : image demandée à l'agent %v, voulu %v", step, asked, want)
+		}
+	}
+
+	// Le chart a rapporté le pod, son image n'est pas encore lue : l'agent le garde.
+	chart(map[string]report.Inventory{})
+	agent()
+	kept("image du chart pas encore lue", true)
+
+	// Le chart n'a pas pu lire l'image : l'agent le garde toujours.
+	chart(map[string]report.Inventory{"sha256:collector": {Error: "image absente du registre : ghcr.io/exemple/collector@sha256:… (retirée du registre, nettoyée ou chargée à la main)"}})
+	agent()
+	kept("image en échec au chart", true)
+
+	// Le chart la lit enfin : le pod lui passe à l'envoi suivant de l'agent.
+	chart(map[string]report.Inventory{"sha256:collector": {Packages: []report.Package{{Ecosystem: "Go", Name: "golang.org/x/net", Version: "0.1.0"}}}})
+	agent()
+	kept("image lue par le chart", false)
+
+	// Une relecture ratée garde l'inventaire précédent du chart : le pod reste au chart.
+	chart(map[string]report.Inventory{"sha256:collector": {Error: "registre injoignable"}})
+	agent()
+	kept("relecture ratée au chart", false)
+}
+
 // Le chart en secondaire d'un principal hors du cluster : même chose ; révoqué, il ne cache plus
 // rien.
 func TestAgentPodsYieldToSecondaryChart(t *testing.T) {
@@ -168,7 +246,7 @@ func TestAgentPodsYieldToSecondaryChart(t *testing.T) {
 	joinSecondary(t, st, "chart-banc")
 	joinSecondary(t, st, "agent-1")
 	chart := report.Report{
-		NoHost: true, DockerOK: true, IntervalS: 3600, Images: map[string]report.Inventory{},
+		NoHost: true, DockerOK: true, IntervalS: 3600, Images: map[string]report.Inventory{"sha256:mongo": {}},
 		Kube:       &report.KubeCluster{Cluster: "banc"},
 		Containers: []report.Container{podOf("banc", "bases/mongo", "mongo")},
 	}

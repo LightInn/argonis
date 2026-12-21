@@ -360,12 +360,16 @@ func PodKey(d *report.Deploy) string {
 }
 
 // ReaderPods : les conteneurs de pods (PodKey) que la machine reader rapporte comme cibles
-// présentes. Un nœud ne cède que ceux-là : une machine qui se dit lectrice du cluster sans
-// rapporter un pod (espace de noms ignoré, droits restreints, nom de cluster erroné) ne le
-// fait pas disparaître.
+// présentes et dont elle a lu l'image. Un nœud ne cède que ceux-là : une machine qui se dit
+// lectrice du cluster sans rapporter un pod (espace de noms ignoré, droits restreints, nom de
+// cluster erroné) ne le fait pas disparaître, et un pod dont elle n'a pas pu lire l'image
+// (absente du registre, importée à la main, registre privé sans pullSecrets : la cible est
+// Unread) ou pas encore lue reste au nœud qui la lit, avec ses failles. Une relecture ratée
+// après une lecture réussie garde l'inventaire précédent : le pod reste au lecteur.
 func (s *Store) ReaderPods(ctx context.Context, reader string) (map[string]bool, error) {
 	pods := map[string]bool{}
-	err := s.each(ctx, `SELECT deploy FROM targets WHERE node = ? AND present = 1 AND kind = ? AND deploy != ''`, func(r *sql.Rows) error {
+	err := s.each(ctx, `SELECT t.deploy FROM targets t JOIN sources src ON src.id = t.source
+WHERE t.node = ? AND t.present = 1 AND t.kind = ? AND t.deploy != '' AND (src.error = '' OR src.pkg_count > 0)`, func(r *sql.Rows) error {
 		var raw string
 		if err := r.Scan(&raw); err != nil {
 			return err

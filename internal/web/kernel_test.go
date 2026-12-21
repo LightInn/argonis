@@ -75,3 +75,23 @@ func TestKernelFoldsInFailles(t *testing.T) {
 		t.Error("À faire : le noyau en attente n'est pas dit")
 	}
 }
+
+// Deux machines dont le noyau attend : un seul avis sur À faire, qui les nomme toutes deux.
+func TestKernelWaitOneNotice(t *testing.T) {
+	st := kernelStore(t)
+	ctx := context.Background()
+	if err := st.ReplacePackages(ctx, "host:h2", []store.Pkg{{Ecosystem: "Debian:13", Name: "linux", Version: "6.12.48-1", Location: "var/lib/dpkg/status"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SyncTargets(ctx, "h2", []store.Target{{ID: "h2/host", Kind: "host", Name: "h2", Source: "host:h2", State: "running", KernelPkgs: []string{"linux 6.12.48-1"}}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, srv.Handler(), "GET", "/correctifs", nil)
+	if n := strings.Count(body, "kernel-wait"); n != 1 || !strings.Contains(body, "noyau de 2 machines") || !strings.Contains(body, "<b>h1</b> : 12 failles attendent") || !strings.Contains(body, "<b>h2</b> : 12 failles attendent") {
+		t.Errorf("%d avis noyau ; attendu un seul, nommant h1 et h2", n)
+	}
+}

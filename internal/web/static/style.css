@@ -394,7 +394,7 @@ h3.stepno { display: block; margin: 32px 0 8px; }
 .secret-state.is-unset { color: var(--haute); } .secret-state.is-unset::before { box-shadow: inset 0 0 0 1px var(--haute); }
 .list-card { max-width: 860px; margin: 8px 0 16px; padding: 20px 22px; }
 .list-card h3 { margin: 0 0 4px; font: 600 15px/22px "Geist", sans-serif; color: var(--tx); text-transform: none; letter-spacing: 0; }
-.list-card .empty { margin: 12px 0; }
+.list-card .empty { margin: 12px 0; padding: 0; box-shadow: none; } /* pas de carte dans la carte */
 .items { list-style: none; padding: 0; margin: 12px 0; }
 .items li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); min-height: 48px; }
 .items li:last-child { border-bottom: 0; }
@@ -897,6 +897,10 @@ a.fc-n:hover b { text-decoration: underline; text-underline-offset: 4px; text-de
 .login .settings-form .btn, .login form .btn.lantern { margin-top: 8px; }
 .access-facts { margin: 0 0 20px; }
 #passkeys h3 { margin: 20px 0 10px; font-size: 13.5px; }
+/* Accès se lit comme les autres onglets : titre et parties à la taille des titres de Réglages. */
+#passkeys > .card-head h2, #passkeys > h3 { font: 600 22px/28px "Geist", sans-serif; letter-spacing: -.02em; text-transform: none; color: var(--tx); }
+#passkeys > h3 { margin: 40px 0 12px; }
+[data-sober="1"] #passkeys > .card-head h2, [data-sober="1"] #passkeys > h3 { font-family: var(--mono); }
 
 /* Intrusions : sous 600 px, chaque ligne d'un tableau devient une carte (étiquette de colonne
    reprise de data-label), pour que rien ne sorte de l'écran. */

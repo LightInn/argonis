@@ -18,7 +18,10 @@
 {{if and .Plan.NoRepo (or .Ready .Now .Later)}}<p class="notice gap-top once" data-once="norepo" hidden>Sans dépôt d'infrastructure connecté, les gestes ne disent pas où la version est écrite : <a href="/parametres?tab=connectors">connecter un dépôt</a>. <button type="button" class="once-close" data-once-close>Ne plus afficher</button></p>{{end}}
 
 
-{{range .Plan.Kernels}}{{if eq .State "waiting"}}<p class="notice kernel-wait gap-top"><b>{{.Name}}</b> : rien à faire pour le noyau avant le prochain noyau de la distribution. {{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}}{{if .Exploited}}, dont exploitées en vrai : {{range $i, $v := .Exploited}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{end}}.</p>{{end}}{{end}}
+{{/* Noyaux en attente : un seul avis pour toute la flotte, pour ne pas repousser les gestes. */}}
+{{$kw := 0}}{{range .Plan.Kernels}}{{if eq .State "waiting"}}{{$kw = sub $kw -1}}{{end}}{{end}}
+{{if eq $kw 1}}{{range .Plan.Kernels}}{{if eq .State "waiting"}}<p class="notice kernel-wait gap-top"><b>{{.Name}}</b> : rien à faire pour le noyau avant le prochain noyau de la distribution. {{template "kernelwait" .}}.</p>{{end}}{{end}}
+{{else if $kw}}<p class="notice kernel-wait gap-top">Rien à faire pour le noyau de {{$kw}} machines avant le prochain noyau de leur distribution.{{range .Plan.Kernels}}{{if eq .State "waiting"}} <b>{{.Name}}</b> : {{template "kernelwait" .}}.{{end}}{{end}}</p>{{end}}
 
 {{if .Ready}}
 <section>
@@ -44,3 +47,5 @@
   <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
 {{if and .Overview.Targets (not (or .Ready .Now .Later))}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
 {{end}}
+
+{{define "kernelwait"}}{{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}}{{if .Exploited}}, dont exploitées en vrai : {{range $i, $v := .Exploited}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{end}}{{end}}

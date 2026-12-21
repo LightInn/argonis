@@ -208,18 +208,19 @@ func (s *backupScan) archiveCommand(configs []string) {
 	}
 }
 
-// schedules : les tâches cron et les minuteurs systemd qui lancent une sauvegarde, et les
-// scripts qu'ils appellent (un niveau).
+// unitDirs : les dossiers d'unités de systemd, celui de l'administrateur d'abord.
+var unitDirs = []string{"/etc/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"}
+
+// schedules : les tâches cron et les minuteurs systemd activés qui lancent une sauvegarde, et
+// les scripts qu'ils appellent (un niveau).
 func (s *backupScan) schedules() {
-	var files []string
-	files = append(files, "/etc/crontab")
+	files := make([]string, 1, 64)
+	files[0] = "/etc/crontab"
 	for _, d := range []string{"/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly", "/var/spool/cron/crontabs", "/var/spool/cron"} {
 		files = append(files, s.dir(d)...)
 	}
-	for _, d := range []string{"/etc/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"} {
-		for _, timer := range s.dir(d, ".timer") {
-			files = append(files, s.timerService(d, timer)...)
-		}
+	for _, timer := range s.enabledTimers() {
+		files = append(files, s.timerService(timer)...)
 	}
 	for _, f := range files {
 		ls, ok := s.lines(f)
@@ -230,19 +231,63 @@ func (s *backupScan) schedules() {
 	}
 }
 
-// timerService : le service qu'un minuteur lance (Unit=, sinon le même nom).
-func (s *backupScan) timerService(dir, timer string) []string {
-	unit := strings.TrimSuffix(path.Base(timer), ".timer") + ".service"
-	ls, _ := s.lines(timer)
-	for _, l := range ls {
-		if k, v, ok := strings.Cut(strings.TrimSpace(l.text), "="); ok && strings.TrimSpace(k) == "Unit" {
-			unit = strings.TrimSpace(v)
+// enabledTimers : les minuteurs activés, c'est-à-dire liés dans un dossier « *.wants »
+// (systemctl enable), sans doublon. Un minuteur livré ou écrit mais jamais activé ne lance
+// rien : postgresql-common pose pg_dump@.timer et pg_basebackup@.timer sur toute machine Debian
+// ou Ubuntu à PostgreSQL, sans les activer.
+func (s *backupScan) enabledTimers() []string {
+	var out []string
+	for _, d := range unitDirs {
+		for _, w := range s.subdirs(d, ".wants") {
+			for _, t := range s.dir(w, ".timer") {
+				if n := path.Base(t); !slices.Contains(out, n) {
+					out = append(out, n)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// timerService : le service qu'un minuteur lance (Unit=, sinon le même nom), cherché dans les
+// dossiers d'unités.
+func (s *backupScan) timerService(timer string) []string {
+	unit := strings.TrimSuffix(timer, ".timer") + ".service"
+	if f := s.unitFile(timer); f != "" {
+		ls, _ := s.lines(f)
+		for _, l := range ls {
+			if k, v, ok := strings.Cut(strings.TrimSpace(l.text), "="); ok && strings.TrimSpace(k) == "Unit" {
+				unit = strings.TrimSpace(v)
+			}
 		}
 	}
 	if strings.Contains(unit, "/") {
 		return nil
 	}
-	return []string{path.Join(dir, unit)}
+	if f := s.unitFile(unit); f != "" {
+		return []string{f}
+	}
+	return nil
+}
+
+// unitFile : le fichier d'une unité dans les dossiers de systemd ("" : absent). Une instance
+// (« pg_dump@15-main.timer ») se lit dans son modèle (« pg_dump@.timer ») quand elle n'a pas de
+// fichier à elle.
+func (s *backupScan) unitFile(name string) string {
+	names := []string{name}
+	if pre, rest, ok := strings.Cut(name, "@"); ok {
+		if i := strings.LastIndexByte(rest, '.'); i > 0 {
+			names = append(names, pre+"@"+rest[i:])
+		}
+	}
+	for _, n := range names {
+		for _, d := range unitDirs {
+			if _, err := s.r.resolve(path.Join(d, n)); err == nil {
+				return path.Join(d, n)
+			}
+		}
+	}
+	return ""
 }
 
 // scanCommands : un outil nommé dans les lignes d'un fichier ; follow : suivre aussi les scripts
@@ -312,6 +357,25 @@ func (s *backupScan) dir(d string, suffixes ...string) []string {
 		out = append(out, path.Join(d, e.Name()))
 		if len(out) >= 256 {
 			break
+		}
+	}
+	return out
+}
+
+// subdirs : les sous-dossiers d'un dossier dont le nom finit par suffix, triés.
+func (s *backupScan) subdirs(d, suffix string) []string {
+	rel, err := s.r.resolve(d)
+	if err != nil {
+		return nil
+	}
+	ents, err := fs.ReadDir(s.r.rt.FS(), rel)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		if e.IsDir() && strings.HasSuffix(e.Name(), suffix) {
+			out = append(out, path.Join(d, e.Name()))
 		}
 	}
 	return out

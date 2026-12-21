@@ -74,10 +74,40 @@ func TestFindBackups(t *testing.T) {
 		{
 			name: "minuteur systemd",
 			files: map[string]string{
+				"etc/systemd/system/dump.timer":                     "[Timer]\nOnCalendar=daily\nUnit=dbdump.service\n",
+				"etc/systemd/system/dbdump.service":                 "[Service]\nExecStart=/usr/bin/mongodump --archive=/srv/m.archive\n",
+				"etc/systemd/system/timers.target.wants/dump.timer": "", // systemctl enable
+			},
+			want: map[string]*report.Backup{idMongoDB: {Found: true, Tool: "mongodump", File: "/etc/systemd/system/dbdump.service"}},
+		},
+		{
+			name: "minuteur écrit mais jamais activé",
+			files: map[string]string{
 				"etc/systemd/system/dump.timer":     "[Timer]\nOnCalendar=daily\nUnit=dbdump.service\n",
 				"etc/systemd/system/dbdump.service": "[Service]\nExecStart=/usr/bin/mongodump --archive=/srv/m.archive\n",
 			},
-			want: map[string]*report.Backup{idMongoDB: {Found: true, Tool: "mongodump", File: "/etc/systemd/system/dbdump.service"}},
+		},
+		{
+			// postgresql-common (Debian, Ubuntu) livre ces modèles sur toute machine à PostgreSQL :
+			// rien ne tourne tant que l'administrateur n'en active pas une instance.
+			name: "minuteurs modèles de postgresql-common, non activés",
+			files: map[string]string{
+				"usr/lib/systemd/system/pg_basebackup@.timer":   "[Timer]\nOnCalendar=weekly\n",
+				"usr/lib/systemd/system/pg_basebackup@.service": "[Service]\nExecStart=/usr/bin/pg_backupcluster %i basebackup\n",
+				"usr/lib/systemd/system/pg_dump@.timer":         "[Timer]\nOnCalendar=weekly\n",
+				"usr/lib/systemd/system/pg_dump@.service":       "[Service]\nExecStart=/usr/bin/pg_backupcluster %i dump\n",
+				"usr/bin/pg_backupcluster":                      "#!/usr/bin/perl\nsystem 'pg_basebackup', '-D', $dir;\n",
+			},
+		},
+		{
+			name: "instance activée d'un minuteur modèle",
+			files: map[string]string{
+				"usr/lib/systemd/system/pg_dump@.timer":                        "[Timer]\nOnCalendar=weekly\n",
+				"usr/lib/systemd/system/pg_dump@.service":                      "[Service]\nExecStart=/usr/bin/pg_backupcluster %i dump\n",
+				"usr/bin/pg_backupcluster":                                     "#!/usr/bin/perl\nsystem 'pg_dump', '-Fc', $db;\n",
+				"etc/systemd/system/timers.target.wants/pg_dump@15-main.timer": "",
+			},
+			want: map[string]*report.Backup{idPostgreSQL: {Found: true, Tool: "pg_dump", File: "/usr/bin/pg_backupcluster"}},
 		},
 		{
 			name:  "pgBackRest configuré",

@@ -57,6 +57,12 @@ func TestVerdictGestesSkipMitigation(t *testing.T) {
 	if len(v.Gestes) != 1 || v.Gestes[0].ID != "fix" || v.Gestes[0].Label != "Mettre à jour les dépendances npm d'app (Projet 2)" || v.Mitigate != nil {
 		t.Fatalf("correctifs d'abord, sans l'atténuation : %+v", v)
 	}
+	// Fermer une base à Internet (store.ActExpose, branche des services) ne corrige rien non plus.
+	v = vulnVerdict{}
+	v.gestes([]store.Action{{ID: "exp", Kind: "expose", Title: "Fermer PostgreSQL à Internet sur db2", Vulns: []string{"CVE-1"}}, fix}, "CVE-1")
+	if len(v.Gestes) != 1 || v.Gestes[0].ID != "fix" {
+		t.Fatalf("« Fermer … à Internet » cité comme correctif : %+v", v)
+	}
 	v = vulnVerdict{}
 	v.gestes([]store.Action{mit}, "CVE-1")
 	if len(v.Gestes) != 0 || v.Mitigate == nil || v.Shielded != 2 || v.Mitigate.Label != mit.Title {

@@ -20,6 +20,7 @@ const (
 	SuggestCoolify   = "coolify"
 	SuggestCluster   = "cluster"
 	SuggestNamespace = "namespace"
+	SuggestNSPrefix  = "namespace-prefix" // un dossier par équipe : paiement-api et paiement-jobs ensemble
 	SuggestNode      = "node"
 	SuggestEnv       = "env" // étiquettes d'environnement (env:prod, env:test)
 )
@@ -73,6 +74,11 @@ func (s *Store) RuleSuggestions(ctx context.Context, sc Scope) ([]RuleSuggestion
 	for _, k := range folderKinds {
 		if sg, ok := k.suggest(sn.targets, taken); ok {
 			out = append(out, sg)
+		}
+		if k.key == SuggestNamespace {
+			if sg, ok := prefixSuggestion(sn.targets, taken); ok {
+				out = append(out, sg)
+			}
 		}
 	}
 	if sg, ok := envSuggestion(sn.targets); ok {
@@ -137,7 +143,9 @@ func envMatchOf(t *TargetSummary) (envMatch, bool) {
 	if HasLabel(t.Labels, LabelProd) || HasLabel(t.Labels, LabelTest) {
 		return envMatch{}, false
 	}
-	for _, c := range []struct{ field, value string }{{fieldNamespace, namespaceOf(&t.Target)}, {fieldProject, cmp.Or(t.CoolifyProject, t.Project)}, {fieldNode, t.Node}} {
+	// Le cluster avant le projet et la machine : « prod » et « preprod » disent l'environnement
+	// de tous leurs pods d'une règle, là où chaque nœud en demanderait une.
+	for _, c := range []struct{ field, value string }{{fieldNamespace, namespaceOf(&t.Target)}, {fieldCluster, clusterName(&t.Target)}, {fieldProject, cmp.Or(t.CoolifyProject, t.Project)}, {fieldNode, t.Node}} {
 		if l := envOf(c.value); l != "" && suggestable(c.value) {
 			return envMatch{l, c.field, c.value}, true
 		}
@@ -182,6 +190,85 @@ func (k folderKind) suggest(ts []TargetSummary, taken map[string]bool) (RuleSugg
 	slices.Sort(sg.Rules)
 	sortFolders(sg.Folders)
 	return sg, len(sg.Rules) > 0
+}
+
+// nsPrefix : l'équipe que dit un espace de noms, son nom sans son dernier segment
+// (« paiement-api » : « paiement »), après avoir ôté les segments d'environnement de la fin
+// (« paiement-api-prod » : « paiement » aussi). Faux : un seul segment, l'espace est son propre
+// dossier.
+func nsPrefix(ns string) (string, bool) {
+	segs := strings.Split(ns, "-")
+	for len(segs) > 1 && envOf(segs[len(segs)-1]) != "" {
+		segs = segs[:len(segs)-1]
+	}
+	if len(segs) < 2 || slices.Contains(segs, "") {
+		return "", false
+	}
+	return strings.Join(segs[:len(segs)-1], "-"), true
+}
+
+// prefixSuggestion : un dossier par préfixe d'espace de noms, quand des espaces partagent leur
+// préfixe (une équipe, ses deux espaces) : cinq équipes de deux espaces font cinq dossiers, pas
+// dix. Le motif « préfixe-* » range aussi l'espace qu'une équipe créera demain ; un espace
+// d'un seul segment (« outils ») garde son nom exact.
+func prefixSuggestion(ts []TargetSummary, taken map[string]bool) (RuleSuggestion, bool) {
+	sg := RuleSuggestion{Key: SuggestNSPrefix, Title: "Un dossier par préfixe d'espace de noms (une équipe et ses espaces)"}
+	var spaces map[string]map[string]int
+	spaces, sg.Left = byNSPrefix(ts)
+	shared := 0
+	for p, by := range spaces {
+		n, pats := prefixRule(p, by)
+		shared += len(by) - 1
+		sg.Folders = append(sg.Folders, Folder{Name: p, Targets: n})
+		if !taken[strings.ToLower(p)] {
+			sg.Rules = append(sg.Rules, p+"="+strings.Join(pats, ","))
+		}
+	}
+	// Rien à regrouper : c'est le rangement par espace de noms, déjà proposé.
+	if shared == 0 || len(spaces) > maxSuggested || (len(spaces) == 1 && sg.Left == 0) {
+		return sg, false
+	}
+	slices.Sort(sg.Rules)
+	sortFolders(sg.Folders)
+	return sg, len(sg.Rules) > 0
+}
+
+// byNSPrefix : les espaces de noms des cibles, par préfixe (préfixe → espace → cibles), et
+// les cibles hors de tout espace à ranger.
+func byNSPrefix(ts []TargetSummary) (map[string]map[string]int, int) {
+	spaces, left := map[string]map[string]int{}, 0
+	for i := range ts {
+		ns := namespaceOf(&ts[i].Target)
+		if !suggestable(ns) {
+			left++
+			continue
+		}
+		p, ok := nsPrefix(ns)
+		if !ok {
+			p = ns
+		}
+		if spaces[p] == nil {
+			spaces[p] = map[string]int{}
+		}
+		spaces[p][ns]++
+	}
+	return spaces, left
+}
+
+// prefixRule : les cibles d'un préfixe et ses motifs (« préfixe-* », et « préfixe » quand un
+// espace porte le préfixe pour nom).
+func prefixRule(p string, by map[string]int) (int, []string) {
+	n, pats := 0, make([]string, 0, 2)
+	for ns, k := range by {
+		n += k
+		if ns == p { // l'espace « paiement » lui-même, à côté de paiement-api
+			pats = append(pats, fieldNamespace+":"+strings.ToLower(p))
+		} else {
+			pats = append(pats, fieldNamespace+":"+strings.ToLower(p)+"-*")
+		}
+	}
+	slices.Sort(pats)
+	return n, slices.Compact(pats)
 }
 
 // sortFolders : les plus gros d'abord, puis par nom.

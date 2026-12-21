@@ -55,3 +55,65 @@ func TestRuleSuggestions(t *testing.T) {
 		t.Error("un dossier déjà réglé ne doit pas être réécrit")
 	}
 }
+
+// Deux clusters, cinq équipes de deux espaces de noms chacune (tour 8) : un dossier par équipe,
+// pas un par espace, et l'environnement lu dans le nom du cluster.
+func TestTeamAndClusterEnvSuggestions(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	teams := []string{"paiement", "catalogue", "compte", "recherche", "panier"}
+	for _, cl := range []struct{ node, cluster string }{{"k3s-a", "prod"}, {"k3s-b", "preprod"}} {
+		var ts []Target
+		for _, team := range teams {
+			for _, part := range []string{"api", "jobs"} {
+				ns := team + "-" + part
+				ts = append(ts, Target{ID: cl.node + "/pod:" + ns, Kind: KindContainer, Name: ns, Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: cl.cluster, Namespace: ns}})
+			}
+		}
+		ts = append(ts, Target{ID: cl.node + "/pod:outils", Kind: KindContainer, Name: "outils", Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: cl.cluster, Namespace: "outils"}})
+		must(t, st.SyncTargets(ctx, cl.node, ts, ""))
+	}
+	sgs, err := st.RuleSuggestions(ctx, WholeFleet)
+	must(t, err)
+	by := map[string]RuleSuggestion{}
+	for _, sg := range sgs {
+		by[sg.Key] = sg
+	}
+	if sg := by[SuggestNamespace]; len(sg.Folders) != 11 {
+		t.Errorf("par espace de noms : %d dossiers", len(sg.Folders))
+	}
+	pre := by[SuggestNSPrefix]
+	want := []string{
+		"catalogue=namespace:catalogue-*", "compte=namespace:compte-*", "outils=namespace:outils",
+		"paiement=namespace:paiement-*", "panier=namespace:panier-*", "recherche=namespace:recherche-*",
+	}
+	if !slices.Equal(pre.Rules, want) || len(pre.Folders) != 6 || pre.Folders[0].Targets != 4 {
+		t.Errorf("par préfixe : %+v", pre)
+	}
+	if env := by[SuggestEnv]; !slices.Equal(env.Rules, []string{"env:prod=cluster:prod", "env:test=cluster:preprod"}) {
+		t.Errorf("environnement d'après le cluster : %+v", env)
+	}
+	must(t, st.SetFleetRules(ctx, strings.Join(pre.Rules, "\n"), strings.Join(by[SuggestEnv].Rules, "\n")))
+	folders, err := st.Folders(ctx, WholeFleet)
+	must(t, err)
+	if len(folders) != 6 {
+		t.Fatalf("dossiers obtenus : %+v", folders)
+	}
+	// Rangées, les équipes ne sont plus proposées ; l'environnement non plus.
+	if _, ok, _ := st.Suggestion(ctx, SuggestNSPrefix); ok {
+		t.Error("préfixes déjà réglés encore proposés")
+	}
+	if _, ok, _ := st.Suggestion(ctx, SuggestEnv); ok {
+		t.Error("environnement déjà étiqueté encore proposé")
+	}
+}
+
+func TestNSPrefix(t *testing.T) {
+	for ns, want := range map[string]string{
+		"paiement-api": "paiement", "paiement-api-prod": "paiement", "team-a-jobs": "team-a", "outils": "", "a--b": "", "prod-api": "prod",
+	} {
+		if got, _ := nsPrefix(ns); got != want {
+			t.Errorf("nsPrefix(%q) = %q, attendu %q", ns, got, want)
+		}
+	}
+}

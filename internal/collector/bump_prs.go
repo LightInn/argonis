@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,12 +15,16 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
-// expansion : les dépôts d'un groupe github:org/*, gardés 30 min pour ne pas interroger
+// expansion : les dépôts d'un groupe (github:org/*, gitlab:groupe/*, forgejo:org/*), gardés 30 min pour ne pas interroger
 // GitHub à chaque tour.
 type expansion struct {
-	repos []string
+	repos []groupRepo
 	at    time.Time
 }
+
+// groupRepo : un dépôt d'un groupe, « organisation/nom » (sous-groupes compris), son adresse de
+// clonage et sa branche principale ("" : celle du dépôt).
+type groupRepo struct{ full, url, branch string }
 
 const expansionTTL = 30 * time.Minute
 
@@ -47,39 +52,64 @@ func (b *Bumper) repos(ctx context.Context) ([]BumpRepo, []string) {
 			add(r)
 			continue
 		}
-		e, warn := b.expand(ctx, r.Group)
+		e, warn := b.expand(ctx, r)
 		if warn != "" {
 			warns = append(warns, warn)
 		}
-		for _, full := range e.repos {
-			_, name, _ := strings.Cut(full, "/")
-			add(BumpRepo{Name: name, URL: "https://github.com/" + full + ".git", Branch: r.Branch, Group: r.Group})
+		for _, g := range e.repos {
+			name := g.full[strings.LastIndex(g.full, "/")+1:]
+			add(BumpRepo{Name: name, URL: g.url, Branch: cmp.Or(r.Branch, g.branch), Group: r.Group, GroupKind: r.GroupKind})
 		}
 	}
 	return out, warns
 }
 
-// expand développe un groupe github:org/* ; le résultat est gardé expansionTTL. Un groupe
-// illisible garde son dernier résultat connu, et warn dit pourquoi.
-func (b *Bumper) expand(ctx context.Context, group string) (e expansion, warn string) {
+// expand développe un groupe (github:org/*, gitlab:groupe/*, forgejo:org/*) ; le résultat est
+// gardé expansionTTL. Un groupe illisible garde son dernier résultat connu, et warn dit pourquoi.
+// Un dépôt créé dans le groupe est donc suivi au plus tard une demi-heure après.
+func (b *Bumper) expand(ctx context.Context, r BumpRepo) (e expansion, warn string) {
+	key := r.groupLabel()
 	b.mu.Lock()
-	e, ok := b.expanded[group]
+	e, ok := b.expanded[key]
 	b.mu.Unlock()
 	if ok && time.Since(e.at) <= expansionTTL {
 		return e, ""
 	}
-	names, err := b.gh().OrgRepos(ctx, group)
+	repos, err := b.groupRepos(ctx, r)
 	if err != nil {
-		return e, fmt.Sprintf("github:%s/* : %v", group, err)
+		return e, fmt.Sprintf("%s : %v", key, err)
 	}
-	e = expansion{repos: names, at: time.Now()}
+	e = expansion{repos: repos, at: time.Now()}
 	b.mu.Lock()
 	if b.expanded == nil {
 		b.expanded = map[string]expansion{}
 	}
-	b.expanded[group] = e
+	b.expanded[key] = e
 	b.mu.Unlock()
 	return e, ""
+}
+
+// groupRepos lit les dépôts d'un groupe sur sa forge. Une forge GitLab ou Forgejo doit être
+// celle des réglages : c'est son jeton qui lit le groupe.
+func (b *Bumper) groupRepos(ctx context.Context, r BumpRepo) ([]groupRepo, error) {
+	if r.GroupKind == "" {
+		names, err := b.gh().OrgRepos(ctx, r.Group)
+		out := make([]groupRepo, 0, len(names))
+		for _, full := range names {
+			out = append(out, groupRepo{full: full, url: "https://github.com/" + full + ".git"})
+		}
+		return out, err
+	}
+	f := b.snapshot().Forge
+	if f.Kind != r.GroupKind || f.Base == "" {
+		return nil, errors.New("aucune forge " + r.GroupKind + " réglée : choisissez son type, son adresse et son jeton dans « GitLab, Forgejo… »")
+	}
+	rs, err := f.GroupRepos(ctx, r.Group)
+	out := make([]groupRepo, 0, len(rs))
+	for _, x := range rs {
+		out = append(out, groupRepo{full: x.FullName, url: x.CloneURL, branch: x.Branch})
+	}
+	return out, err
 }
 
 // isTracked : les PR dont on suit les lignes modifiées : celles de Renovate et celles qu'Argonis a ouvertes.

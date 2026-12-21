@@ -28,6 +28,40 @@ func TestRepoChoicesMarksConfiguredRepos(t *testing.T) {
 	}
 }
 
+// Une organisation GitLab ou Forgejo entière couvre ses dépôts comme une organisation GitHub, et
+// chaque organisation du jeton qui ne l'est pas encore est proposée (plan du tour 7, parcours 2).
+func TestRepoGroupsForges(t *testing.T) {
+	cat := store.RepoCatalog{Repos: []store.CatalogRepo{
+		{FullName: "infra/deploy", URL: "https://codeberg.org/infra/deploy.git", Forge: "Forgejo codeberg.org"},
+		{FullName: "infra/site", URL: "https://codeberg.org/infra/site.git", Forge: "Forgejo codeberg.org"},
+		{FullName: "plate/sous/k8s", URL: "https://gitlab.exemple.fr/plate/sous/k8s.git", Forge: "GitLab gitlab.exemple.fr"},
+		{FullName: "plate/web", URL: "https://gitlab.exemple.fr/plate/web.git", Forge: "GitLab gitlab.exemple.fr"},
+		{FullName: "infra/gh"},
+	}}
+	if got := RepoGroups("", cat); len(got) != 3 || got[0].Line != "forgejo:infra/*" || got[0].Repos != 2 || got[1].Line != "gitlab:plate/*" || got[2].Line != "github:infra/*" {
+		t.Errorf("organisations proposées : %+v", got)
+	}
+	lines := "forgejo:infra/*\ngitlab:plate/sous/*"
+	got := map[string]RepoChoice{}
+	for _, c := range RepoChoices(lines, cat) {
+		got[c.FullName] = c
+	}
+	if got["infra/deploy"].Group != "forgejo:infra/*" || got["plate/sous/k8s"].Group != "gitlab:plate/sous/*" || got["plate/web"].Group != "" || got["infra/gh"].Group != "" {
+		t.Errorf("dépôts couverts : %+v", got)
+	}
+	if g := RepoGroups(lines, cat); len(g) != 2 || g[0].Line != "gitlab:plate/*" || g[0].Repos != 1 {
+		t.Errorf("une organisation déjà suivie n'est plus proposée : %+v", g)
+	}
+	if _, err := validateRepoLines("forgejo:infra/*\ngitlab:plate/sous/*\ngithub:o/*"); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []string{"forgejo:infra/sous/*", "gitlab:plate", "forgejo:*"} {
+		if _, err := validateRepoLines(bad); err == nil {
+			t.Errorf("%q accepté", bad)
+		}
+	}
+}
+
 func TestPickReposAddsAndRemovesOnlyCatalogRepos(t *testing.T) {
 	lines := "infra=https://github.com/o/infra.git@main\nlocal=/srv/gitops\nforge=https://gitlab.com/o/x.git"
 	got := PickRepos(lines, catalog, []string{"o/gitops", "autre/infra"})

@@ -108,6 +108,71 @@ func (c *Client) Check(ctx context.Context, path string) (Repo, error) {
 	return r.repo(), nil
 }
 
+// GroupRepos liste les dépôts non archivés d'une organisation (Forgejo) ou d'un groupe
+// (GitLab, sous-groupes compris), y compris ceux créés après coup : c'est la ligne
+// « gitlab:groupe/* » ou « forgejo:organisation/* » de la liste des dépôts. Un compte
+// personnel (« forgejo:moi/* », « gitlab:moi/* ») se lit aussi.
+func (c *Client) GroupRepos(ctx context.Context, group string) ([]Repo, error) {
+	group = strings.Trim(group, "/")
+	if c.Kind == GitLab {
+		if err := c.gitlabScopes(ctx); err != nil {
+			return nil, err
+		}
+	}
+	var out []Repo
+	for page := 1; page <= maxPages; page++ {
+		rs, more, err := c.groupPage(ctx, group, page)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rs...)
+		if !more {
+			break
+		}
+	}
+	return out, nil
+}
+
+// groupPage lit une page des dépôts d'un groupe. Un nom qui n'est ni une organisation ni un
+// groupe est relu comme un compte.
+func (c *Client) groupPage(ctx context.Context, group string, page int) ([]Repo, bool, error) {
+	p := strconv.Itoa(page)
+	if c.Kind == GitLab {
+		var ps []gitlabProject
+		q := "/projects?include_subgroups=true&archived=false&per_page=100&page=" + p
+		err := c.getOrUser(ctx, "/api/v4/groups/", "/api/v4/users/", group, q, &ps)
+		rs := make([]Repo, 0, len(ps))
+		for _, pr := range ps {
+			if !pr.Archived {
+				rs = append(rs, pr.repo())
+			}
+		}
+		return rs, len(ps) == 100, err
+	}
+	var fs []forgejoRepo
+	err := c.getOrUser(ctx, "/api/v1/orgs/", "/api/v1/users/", group, "/repos?limit=50&page="+p, &fs)
+	rs := make([]Repo, 0, len(fs))
+	for _, f := range fs {
+		if !f.Archived {
+			rs = append(rs, f.repo())
+		}
+	}
+	return rs, len(fs) == 50, err
+}
+
+// getOrUser lit la liste d'une organisation ou d'un groupe (org + nom + rest), puis, s'il n'en
+// existe pas sous ce nom, celle d'un compte (user + nom + rest). Un sous-groupe GitLab n'est
+// jamais un compte.
+func (c *Client) getOrUser(ctx context.Context, org, user, group, rest string, out any) error {
+	what := "groupe " + group
+	err := c.get(ctx, org+url.PathEscape(group)+rest, out, what)
+	var fe *Error
+	if errors.As(err, &fe) && fe.Status == http.StatusNotFound && !strings.Contains(group, "/") {
+		err = c.get(ctx, user+url.PathEscape(group)+rest, out, what)
+	}
+	return err
+}
+
 type gitlabProject struct {
 	Path       string `json:"path_with_namespace"`
 	Branch     string `json:"default_branch"`
@@ -264,6 +329,8 @@ func (c *Client) explain(status int, raw []byte, repo string) error {
 		e.Message = "droit manquant au jeton : il lui faut " + strings.Join(Rights(c.Kind), ", ") + " (" + c.TokenLink() + ")"
 	case status == http.StatusForbidden:
 		e.Message = c.Name() + " refuse l'accès (403) : le jeton doit avoir " + strings.Join(Rights(c.Kind), ", ")
+	case status == http.StatusNotFound && strings.HasPrefix(repo, "groupe "):
+		e.Message = strings.TrimPrefix(repo, "groupe ") + " introuvable sur " + c.Name() + " : vérifiez le nom de l'organisation ou du groupe, ou que le compte du jeton y a accès"
 	case status == http.StatusNotFound && repo != "":
 		e.Message = "dépôt " + repo + " introuvable : vérifiez son nom, ou que le compte du jeton y a accès"
 	case status == http.StatusNotFound:

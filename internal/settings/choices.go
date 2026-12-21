@@ -18,7 +18,87 @@ type RepoChoice struct {
 	store.CatalogRepo
 
 	Checked bool
-	Group   string // couvert par une ligne github:organisation/* : la case est inutile
+	Group   string // couvert par une ligne github:, gitlab: ou forgejo:organisation/* : la case est inutile
+}
+
+// groupPrefix : le préfixe d'un groupe qui couvrirait ce dépôt du jeton (« github: »,
+// « gitlab: », « forgejo: »), d'après la forge qui l'a listé.
+func groupPrefix(r store.CatalogRepo) string {
+	switch {
+	case r.URL == "":
+		return prefixGitHub
+	case strings.HasPrefix(r.Forge, "GitLab"):
+		return prefixGitLab
+	case strings.HasPrefix(r.Forge, "Forgejo"):
+		return prefixForgejo
+	}
+	return ""
+}
+
+// coveredBy : la ligne de groupe qui couvre ce dépôt du jeton ("" : aucune). Un groupe GitLab
+// couvre ses sous-groupes.
+func coveredBy(r store.CatalogRepo, groups map[string]string) string {
+	pre := groupPrefix(r)
+	if pre == "" {
+		return ""
+	}
+	path := strings.ToLower(r.FullName)
+	for i := strings.Index(path, "/"); i > 0; {
+		if l, ok := groups[pre+path[:i]]; ok {
+			return l
+		}
+		if pre != prefixGitLab {
+			break
+		}
+		j := strings.Index(path[i+1:], "/")
+		if j < 0 {
+			break
+		}
+		i += 1 + j
+	}
+	return ""
+}
+
+// repoGroups : les lignes de groupe de la liste, par « préfixe:organisation » en minuscules.
+func repoGroups(lines string) map[string]string {
+	groups := map[string]string{}
+	for _, l := range splitLines(lines) {
+		if IsRepoGroup(l) {
+			groups[strings.ToLower(strings.TrimSuffix(l, "/*"))] = l
+		}
+	}
+	return groups
+}
+
+// RepoGroupChoice : une organisation du jeton à suivre entière, dépôts créés ensuite compris.
+type RepoGroupChoice struct {
+	Line  string // forgejo:infra/*
+	Name  string // infra
+	Forge string // « Forgejo codeberg.org », vide pour GitHub
+	Repos int    // dépôts du jeton dans cette organisation
+}
+
+// RepoGroups propose de suivre entière chaque organisation (premier niveau du chemin) des
+// dépôts du jeton qui n'est pas déjà suivie ainsi.
+func RepoGroups(lines string, cat store.RepoCatalog) []RepoGroupChoice {
+	groups := repoGroups(lines)
+	var out []RepoGroupChoice
+	idx := map[string]int{}
+	for _, r := range cat.Repos {
+		pre := groupPrefix(r)
+		org, _, ok := strings.Cut(r.FullName, "/")
+		if pre == "" || !ok || org == "" || coveredBy(r, groups) != "" {
+			continue
+		}
+		key := pre + strings.ToLower(org)
+		if i, ok := idx[key]; ok {
+			out[i].Repos++
+			continue
+		}
+		idx[key] = len(out)
+		out = append(out, RepoGroupChoice{Line: pre + org + "/*", Name: org, Forge: r.Forge, Repos: 1})
+	}
+	return out
 }
 
 // repoRef : le dépôt GitHub (« organisation/nom », en minuscules) d'une ligne de la liste.
@@ -42,23 +122,15 @@ func repoRef(line string) string {
 // RepoChoices présente la liste des dépôts du jeton face aux lignes déjà enregistrées.
 func RepoChoices(lines string, cat store.RepoCatalog) []RepoChoice {
 	have := map[string]bool{}
-	groups := map[string]string{}
+	groups := repoGroups(lines)
 	for _, l := range splitLines(lines) {
-		if org, ok := strings.CutPrefix(l, "github:"); ok {
-			groups[strings.ToLower(strings.TrimSuffix(org, "/*"))] = l
-		}
 		if ref := repoRef(l); ref != "" {
 			have[ref] = true
 		}
 	}
 	out := make([]RepoChoice, 0, len(cat.Repos))
 	for _, r := range cat.Repos {
-		c := RepoChoice{CatalogRepo: r, Checked: have[r.Key()]}
-		if r.URL == "" { // un groupe github:organisation/* ne couvre que GitHub
-			org, _, _ := strings.Cut(strings.ToLower(r.FullName), "/")
-			c.Group = groups[org]
-		}
-		out = append(out, c)
+		out = append(out, RepoChoice{CatalogRepo: r, Checked: have[r.Key()], Group: coveredBy(r, groups)})
 	}
 	return out
 }

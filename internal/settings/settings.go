@@ -135,7 +135,7 @@ var Fields = []Field{
 	},
 	{
 		Key: keyRepos, Group: GroupConnectors, Label: "Dépôts d'infrastructure", Kind: List, Example: "organisation/infra",
-		Help: "organisation/nom, nom=adresse@branche, nom=/chemin (dossier local) ou github:organisation/* (tous ses dépôts). Jamais de jeton dans l'adresse.",
+		Help: "organisation/nom, nom=adresse@branche, nom=/chemin (dossier local), ou une organisation entière, dépôts créés ensuite compris : github:organisation/*, gitlab:groupe/* ou forgejo:organisation/* (la forge des réglages). Jamais de jeton dans l'adresse.",
 	},
 	{
 		Key: keyRepoMap, Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List, Example: "gitops-boutique:apps/overlays/prod/=*prod*",
@@ -496,10 +496,28 @@ func Merge(published []Current, stored Values) []Current {
 	return out
 }
 
-var githubGroup = regexp.MustCompile(`^github:[A-Za-z0-9_.-]+/\*$`)
+// repoGroup : une organisation entière, sur GitHub, Forgejo (organisation ou compte) ou GitLab
+// (groupe, sous-groupes possibles).
+var repoGroup = regexp.MustCompile(`^(github|forgejo):[A-Za-z0-9_.-]+/\*$|^gitlab:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*/\*$`)
 
-// validateRepoLines vérifie la liste des dépôts : nom=adresse[@branche], nom=/chemin ou
-// github:org/*. « organisation/nom » ou l'adresse GitHub seule suffisent : le nom est déduit.
+// groupPrefixes : les préfixes d'une ligne de groupe.
+var groupPrefixes = []string{prefixGitHub, prefixGitLab, prefixForgejo}
+
+// Préfixes d'une organisation entière dans la liste des dépôts.
+const (
+	prefixGitHub  = "github:"
+	prefixGitLab  = "gitlab:"
+	prefixForgejo = "forgejo:"
+)
+
+// IsRepoGroup : la ligne désigne-t-elle une organisation entière (github:org/*, gitlab:groupe/*,
+// forgejo:org/*) ?
+func IsRepoGroup(l string) bool {
+	return slices.ContainsFunc(groupPrefixes, func(p string) bool { return strings.HasPrefix(l, p) })
+}
+
+// validateRepoLines vérifie la liste des dépôts : nom=adresse[@branche], nom=/chemin,
+// github:org/*, gitlab:groupe/* ou forgejo:org/*. « organisation/nom » ou l'adresse GitHub seule suffisent : le nom est déduit.
 // Un jeton dans l'adresse est refusé : il irait dans la base et l'affichage.
 func validateRepoLines(v string) (string, error) {
 	var out []string
@@ -519,7 +537,7 @@ func validateRepoLines(v string) (string, error) {
 // expandRepoLine complète « organisation/nom » ou une adresse GitHub sans nom en
 // « nom=https://github.com/organisation/nom.git ».
 func expandRepoLine(l string) string {
-	if strings.Contains(l, "=") || strings.HasPrefix(l, "github:") {
+	if strings.Contains(l, "=") || IsRepoGroup(l) {
 		return l
 	}
 	if o, r, ok := github.Slug(l); ok {
@@ -530,15 +548,16 @@ func expandRepoLine(l string) string {
 
 // checkRepoLine vérifie une ligne de la liste des dépôts.
 func checkRepoLine(l string) error {
-	if strings.HasPrefix(l, "github:") {
-		if !githubGroup.MatchString(l) {
-			return fmt.Errorf("%q : attendu github:organisation/*", l)
+	if IsRepoGroup(l) {
+		if !repoGroup.MatchString(l) {
+			kind, _, _ := strings.Cut(l, ":")
+			return fmt.Errorf("%q : attendu %s:organisation/*", l, kind)
 		}
 		return nil
 	}
 	name, loc, ok := strings.Cut(l, "=")
 	if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(loc) == "" {
-		return fmt.Errorf("%q : attendu organisation/nom (GitHub), nom=https://forge/organisation/nom.git@branche, nom=/chemin (dossier local) ou github:organisation/*", l)
+		return fmt.Errorf("%q : attendu organisation/nom (GitHub), nom=https://forge/organisation/nom.git@branche, nom=/chemin (dossier local), ou une organisation entière : github:, gitlab: ou forgejo:organisation/*", l)
 	}
 	if i := strings.Index(loc, "://"); i >= 0 {
 		rest := loc[i+3:]

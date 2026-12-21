@@ -81,6 +81,11 @@
   <button class="btn">Enregistrer la sélection</button>
   <button type="button" class="btn secondary btn-small" hx-post="/parametres/liste/catalog" hx-target="#settings-panel" hx-swap="outerHTML">Actualiser</button>
 </form>
+{{if .RepoGroups}}<div class="list-card repo-groups"><h3>Ou une organisation entière</h3>
+  <p class="muted small">Tous ses dépôts non archivés, ceux créés ensuite compris (relus toutes les 30 min).</p>
+  <ul class="items">{{range .RepoGroups}}<li><span><code>{{.Line}}</code> <span class="muted small">{{.Repos}} {{plural .Repos "dépôt" "dépôts"}} du jeton{{with .Forge}} · {{.}}{{end}}</span></span>
+    <form class="inline" hx-post="/parametres/liste/add" hx-target="#settings-panel" hx-swap="outerHTML"><input type="hidden" name="key" value="connectors.repos"><input type="hidden" name="value" value="{{.Line}}"><button class="btn secondary btn-small" aria-label="Suivre toute l'organisation {{.Name}}">Suivre toute l'organisation</button></form></li>{{end}}</ul>
+</div>{{end}}
 {{else if not .Catalog.Pending}}<form class="inline" hx-post="/parametres/liste/catalog" hx-target="#settings-panel" hx-swap="outerHTML">
   <input type="hidden" name="key" value="connectors.repos"><button class="btn secondary btn-small">Lister les dépôts du jeton</button>
 </form>{{end}}

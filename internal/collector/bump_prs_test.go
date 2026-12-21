@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LightInn/argonis/internal/forge"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
@@ -206,5 +207,54 @@ func TestStartPRSyncDoesNotBlock(t *testing.T) {
 	b.startPRSync(context.Background())
 	if time.Since(t0) > 100*time.Millisecond {
 		t.Fatalf("la boucle ne doit pas attendre GitHub : %v", time.Since(t0))
+	}
+}
+
+// Une organisation Forgejo ou un groupe GitLab entier se suit comme une organisation GitHub :
+// ses dépôts sont relus, ceux créés ensuite compris (plan du tour 7, parcours 2).
+func TestExpandForgeGroups(t *testing.T) {
+	var made atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/orgs/infra/repos":
+			list := `{"full_name":"infra/deploy","default_branch":"main","private":true,"clone_url":"http://127.0.0.1/infra/deploy.git"}`
+			if made.Load() {
+				list += `,{"full_name":"infra/nouveau","default_branch":"trunk","clone_url":"http://127.0.0.1/infra/nouveau.git"}`
+			}
+			_, _ = w.Write([]byte("[" + list + "]"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	repos, err := ParseBumpRepos("forgejo:infra/*\ngitlab:infra/sous/*")
+	if err != nil || len(repos) != 2 || repos[0].GroupKind != forge.Forgejo || repos[1].Group != "infra/sous" || repos[1].GroupKind != forge.GitLab {
+		t.Fatalf("%+v %v", repos, err)
+	}
+	if _, err := ParseBumpRepos("forgejo:infra/sous/*"); err == nil {
+		t.Error("Forgejo n'a pas de sous-organisation")
+	}
+	st := storetest.Open(t)
+	b := &Bumper{Store: st, Dir: t.TempDir()}
+	b.Apply(context.Background(), BumperConfig{Repos: repos[:1], Forge: forge.Client{Kind: forge.Forgejo, Base: srv.URL, Token: "lecture"}})
+	got, warns := b.repos(context.Background())
+	if len(warns) != 0 || len(got) != 1 || got[0].Name != "deploy" || got[0].URL != "http://127.0.0.1/infra/deploy.git" || got[0].Branch != "main" {
+		t.Fatalf("%+v %v", got, warns)
+	}
+	// Un dépôt créé ensuite est suivi au tour suivant (après expansionTTL).
+	made.Store(true)
+	b.mu.Lock()
+	for k, e := range b.expanded {
+		e.at = e.at.Add(-expansionTTL - time.Minute)
+		b.expanded[k] = e
+	}
+	b.mu.Unlock()
+	if got, _ = b.repos(context.Background()); len(got) != 2 || got[1].Name != "nouveau" || got[1].Branch != "trunk" {
+		t.Fatalf("dépôt créé ensuite : %+v", got)
+	}
+	// Un groupe d'une forge qui n'est pas celle des réglages le dit.
+	b.Apply(context.Background(), BumperConfig{Repos: repos[1:], Forge: forge.Client{Kind: forge.Forgejo, Base: srv.URL, Token: "lecture"}})
+	if _, warns = b.repos(context.Background()); len(warns) != 1 || !strings.Contains(warns[0], "gitlab:infra/sous/* : aucune forge gitlab réglée") {
+		t.Errorf("forge absente : %v", warns)
 	}
 }

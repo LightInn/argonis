@@ -376,6 +376,7 @@ var templateIdents = []string{
 	"Removable",
 	"Removed",
 	"Repo",
+	"RepoGroups",
 	"Report",
 	"Repos",
 	"Rescue",

@@ -32,6 +32,22 @@ type BumpRepo struct {
 	Path   string // dépôt déjà présent sur la machine
 	Branch string
 	Group  string // organisation d'un groupe github:org/* (le dépôt est alors résolu par GitHub)
+	// GroupKind : la forge du groupe, forge.GitLab ou forge.Forgejo (gitlab:groupe/*,
+	// forgejo:organisation/*) ; vide pour GitHub.
+	GroupKind string
+}
+
+// groupKinds : les préfixes d'un groupe de dépôts, et la forge qui le résout ("" : GitHub).
+var groupKinds = []struct{ prefix, kind string }{{"github:", ""}, {"gitlab:", forge.GitLab}, {"forgejo:", forge.Forgejo}}
+
+// groupLabel écrit le groupe comme on le tape (« forgejo:infra/* »).
+func (r BumpRepo) groupLabel() string {
+	for _, g := range groupKinds {
+		if g.kind == r.GroupKind {
+			return g.prefix + r.Group + "/*"
+		}
+	}
+	return r.Group
 }
 
 // ParseBumpRepos lit « nom=url[@branche],nom2=/chemin ».
@@ -51,14 +67,11 @@ func ParseBumpRepos(s string) ([]BumpRepo, error) {
 	return out, nil
 }
 
-// parseBumpRepo lit une entrée : github:org/*, nom=url[@branche] ou nom=/chemin.
+// parseBumpRepo lit une entrée : github:org/*, gitlab:groupe/*, forgejo:org/*, nom=url[@branche]
+// ou nom=/chemin.
 func parseBumpRepo(item string) (BumpRepo, error) {
-	if org, ok := strings.CutPrefix(item, "github:"); ok {
-		org = strings.TrimSuffix(org, "/*")
-		if org == "" || strings.ContainsAny(org, "/*= ") {
-			return BumpRepo{}, fmt.Errorf("groupe %q : attendu github:organisation/*", item)
-		}
-		return BumpRepo{Group: org}, nil
+	if r, ok, err := parseBumpGroup(item); ok {
+		return r, err
 	}
 	name, loc, ok := strings.Cut(item, "=")
 	if !ok || name == "" || loc == "" {
@@ -75,6 +88,27 @@ func parseBumpRepo(item string) (BumpRepo, error) {
 		r.Path = loc
 	}
 	return r, nil
+}
+
+// parseBumpGroup lit une organisation entière (github:, gitlab:, forgejo:organisation/*) ; ok
+// dit si l'entrée en est une.
+func parseBumpGroup(item string) (r BumpRepo, ok bool, err error) {
+	for _, g := range groupKinds {
+		org, found := strings.CutPrefix(item, g.prefix)
+		if !found {
+			continue
+		}
+		org = strings.TrimSuffix(org, "/*")
+		bad := "/*= "
+		if g.kind == forge.GitLab {
+			bad = "*= " // un sous-groupe GitLab : groupe/sous-groupe/*
+		}
+		if org == "" || strings.ContainsAny(org, bad) || strings.HasPrefix(org, "/") || strings.HasSuffix(org, "/") {
+			return r, true, fmt.Errorf("groupe %q : attendu %sorganisation/*", item, g.prefix)
+		}
+		return BumpRepo{Group: org, GroupKind: g.kind}, true, nil
+	}
+	return r, false, nil
 }
 
 // BumperConfig est la configuration du surveillant de versions, remplaçable à chaud.
@@ -156,7 +190,7 @@ func (b *Bumper) Apply(ctx context.Context, c BumperConfig) {
 	var keep []string
 	for _, r := range c.Repos {
 		if r.Group != "" {
-			return // les noms issus d'un groupe ne sont connus qu'après l'appel à GitHub
+			return // les noms issus d'un groupe ne sont connus qu'après l'appel à la forge
 		}
 		keep = append(keep, r.Name)
 	}
@@ -171,7 +205,7 @@ func repoSig(repos []BumpRepo) string {
 	}
 	lines := make([]string, len(repos))
 	for i, r := range repos {
-		lines[i] = strings.Join([]string{r.Name, r.URL, r.Branch, r.Path, r.Group}, "\x00")
+		lines[i] = strings.Join([]string{r.Name, r.URL, r.Branch, r.Path, r.Group, r.GroupKind}, "\x00")
 	}
 	sort.Strings(lines)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))

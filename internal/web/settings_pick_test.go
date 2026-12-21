@@ -382,3 +382,33 @@ func TestOtherRepoDropKeepsPickedOne(t *testing.T) {
 		t.Fatalf("après « Retirer local » : %q", v["connectors.repos"])
 	}
 }
+
+// Une organisation Forgejo (ou un groupe GitLab) se suit entière d'un clic, comme
+// github:organisation/* : ses dépôts sont alors cochés « via » le groupe (plan du tour 7).
+func TestForgeOrgCanBeFollowed(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	if err := st.SetRepoCatalog(ctx, store.RepoCatalog{Repos: []store.CatalogRepo{
+		{FullName: "infra/deploy", Branch: "main", Private: true, URL: "https://forge.exemple.fr/infra/deploy.git", Forge: "Forgejo forge.exemple.fr"},
+		{FullName: "infra/site", Branch: "main", URL: "https://forge.exemple.fr/infra/site.git", Forge: "Forgejo forge.exemple.fr"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.TakeMeta(ctx, store.MetaRepoCatalogReq)
+	_, b, _ := get(t, h, "GET", "/parametres?tab=connectors", nil)
+	if !strings.Contains(b, "<code>forgejo:infra/*</code> <span class=\"muted small\">2 dépôts du jeton · Forgejo forge.exemple.fr</span>") || !strings.Contains(b, `<input type="hidden" name="value" value="forgejo:infra/*">`) {
+		t.Fatalf("organisation à suivre entière :\n%s", b)
+	}
+	w := post(t, h, "/parametres/liste/add", url.Values{"key": {"connectors.repos"}, "value": {"forgejo:infra/*"}}, true)
+	if v, _ := settings.Load(ctx, st); v["connectors.repos"] != "forgejo:infra/*" {
+		t.Fatalf("ligne écrite : %q", v["connectors.repos"])
+	}
+	if body := w.Body.String(); !strings.Contains(body, "via forgejo:infra/*") || strings.Contains(body, "Suivre toute l&#39;organisation") {
+		t.Errorf("après l'ajout, ses dépôts sont couverts et le bouton part :\n%s", body)
+	}
+}

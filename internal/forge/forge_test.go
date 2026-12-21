@@ -21,6 +21,13 @@ func fakeGitLab(t *testing.T, scopes, expires string) *httptest.Server {
 			_, _ = w.Write([]byte(`{"active":true,"revoked":false,"expires_at":"` + expires + `","scopes":[` + scopes + `]}`))
 		case r.URL.Path == "/api/v4/projects":
 			_, _ = w.Write([]byte(`[{"path_with_namespace":"infra/sous/k8s","default_branch":"main","visibility":"private","http_url_to_repo":"https://gitlab.exemple.fr/infra/sous/k8s.git"}]`))
+		case r.URL.RawPath == "/api/v4/groups/infra/projects" || r.URL.Path == "/api/v4/groups/infra/projects":
+			if r.URL.Query().Get("include_subgroups") != "true" {
+				t.Error("les sous-groupes d'un groupe GitLab sont lus")
+			}
+			_, _ = w.Write([]byte(`[{"path_with_namespace":"infra/sous/k8s","default_branch":"main","visibility":"private","http_url_to_repo":"https://gitlab.exemple.fr/infra/sous/k8s.git"},{"path_with_namespace":"infra/vieux","archived":true}]`))
+		case r.URL.Path == "/api/v4/users/moi/projects":
+			_, _ = w.Write([]byte(`[{"path_with_namespace":"moi/infra","default_branch":"main","http_url_to_repo":"https://gitlab.exemple.fr/moi/infra.git"}]`))
 		case r.URL.RawPath == "/api/v4/projects/infra%2Fsous%2Fk8s":
 			_, _ = w.Write([]byte(`{"path_with_namespace":"infra/sous/k8s","default_branch":"main","visibility":"private","http_url_to_repo":"https://gitlab.exemple.fr/infra/sous/k8s.git"}`))
 		default:
@@ -44,6 +51,41 @@ func TestGitLabListsAndChecks(t *testing.T) {
 	}
 	if _, err := c.Check(ctx, "infra/absent"); err == nil || !strings.Contains(err.Error(), "dépôt infra/absent introuvable") {
 		t.Errorf("dépôt introuvable : %v", err)
+	}
+	// Un groupe entier : sous-groupes compris, archivés écartés.
+	if rs, err := c.GroupRepos(ctx, "infra"); err != nil || len(rs) != 1 || rs[0].FullName != "infra/sous/k8s" {
+		t.Errorf("groupe : %+v %v", rs, err)
+	}
+	if rs, err := c.GroupRepos(ctx, "moi"); err != nil || len(rs) != 1 || rs[0].FullName != "moi/infra" {
+		t.Errorf("compte : %+v %v", rs, err)
+	}
+	if _, err := c.GroupRepos(ctx, "absent"); err == nil || !strings.Contains(err.Error(), "absent introuvable sur GitLab") {
+		t.Errorf("groupe introuvable : %v", err)
+	}
+}
+
+// Une organisation Forgejo entière, ou à défaut un compte.
+func TestForgejoGroupRepos(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/orgs/infra/repos":
+			_, _ = w.Write([]byte(`[{"full_name":"infra/deploy","default_branch":"main","private":true,"clone_url":"https://codeberg.org/infra/deploy.git"},{"full_name":"infra/vieux","archived":true}]`))
+		case "/api/v1/users/moi/repos":
+			_, _ = w.Write([]byte(`[{"full_name":"moi/infra","default_branch":"main","clone_url":"https://codeberg.org/moi/infra.git"}]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := &Client{Kind: Forgejo, Base: srv.URL, Token: "bon"}
+	if rs, err := c.GroupRepos(context.Background(), "infra"); err != nil || len(rs) != 1 || rs[0].FullName != "infra/deploy" {
+		t.Errorf("organisation : %+v %v", rs, err)
+	}
+	if rs, err := c.GroupRepos(context.Background(), "moi"); err != nil || len(rs) != 1 || rs[0].FullName != "moi/infra" {
+		t.Errorf("compte : %+v %v", rs, err)
+	}
+	if _, err := c.GroupRepos(context.Background(), "personne"); err == nil || !strings.Contains(err.Error(), "personne introuvable sur Forgejo") {
+		t.Errorf("introuvable : %v", err)
 	}
 }
 

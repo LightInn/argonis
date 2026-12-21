@@ -72,6 +72,8 @@ type settingsData struct {
 	Repos   []settings.RepoChoice      // les mêmes, face à la liste enregistrée
 	Decls   []store.DeclChoice         // rattachements dépôt → cible qu'Argonis ne sait pas trancher
 	Images  []settings.ImageSuggestion // préfixes d'images vus, pas encore comptés comme les vôtres
+	// les organisations du jeton, à suivre entières (dépôts créés ensuite compris)
+	RepoGroups []settings.RepoGroupChoice
 	// Accès
 	Passkeys passkeysData
 	// Dossiers : ce que désigne chaque règle enregistrée (clé : réglage, NUL, ligne)
@@ -162,6 +164,7 @@ func (s *Server) connectorsData(ctx context.Context, d *settingsData) error {
 	d.PRSync = settings.LastPRSync(ctx, s.Store)
 	d.Catalog = s.Store.RepoCatalog(ctx)
 	d.Repos = settings.RepoChoices(d.value(keyRepos), d.Catalog)
+	d.RepoGroups = settings.RepoGroups(d.value(keyRepos), d.Catalog)
 	var err error
 	if d.Decls, err = s.Store.DeclChoices(ctx); err != nil {
 		return err

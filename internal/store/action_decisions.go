@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/LightInn/argonis/internal/relevance"
 )
 
 // Les décisions sur un geste entier.
@@ -15,10 +17,11 @@ import (
 // Le suivi d'une faille porte sur un couple cible + faille ; un geste (« Migrer MongoDB 5.0 »,
 // une reconstruction qui corrige 50 failles) se décide d'un coup : en cours, reporté jusqu'au,
 // risque accepté avec sa raison. La décision vaut pour le geste tel qu'il était ce jour-là : elle
-// garde la liste de ses failles, celles qui étaient exploitées en vrai, ses cibles exposées et
-// sa pression (urgent, niveau de priorité). Elle tombe d'elle-même dès que le geste n'est plus
-// celui qu'on a décidé : une faille y entre, une de ses failles devient exploitée en vrai, une de
-// ses cibles devient exposée, il devient urgent ou monte de niveau ; ou à la fin d'un report.
+// garde la liste de ses failles, celles qui étaient exploitées en vrai, celles qui étaient
+// pertinentes et urgentes, ses cibles exposées et sa pression (urgent, niveau de priorité). Elle
+// tombe d'elle-même dès que le geste n'est plus celui qu'on a décidé : une faille y entre, une de
+// ses failles devient exploitée en vrai ou urgente, une de ses cibles devient exposée, il devient
+// urgent ou monte de niveau ; ou à la fin d'un report.
 // Qu'une faille en sorte ne la fait pas tomber (Changed). Tant qu'elle tient, le geste sort des
 // urgents, des alertes et des comptes de ce qu'il y a à faire, et reste listé à part, replié.
 // Ses failles ne changent pas de statut : rien n'est masqué.
@@ -31,6 +34,7 @@ CREATE TABLE IF NOT EXISTS action_decisions (
 	until TEXT NOT NULL DEFAULT '',
 	vulns TEXT NOT NULL DEFAULT '',
 	kev TEXT NOT NULL DEFAULT '',
+	urgent_vulns TEXT NOT NULL DEFAULT '',
 	exposed TEXT NOT NULL DEFAULT '',
 	urgent INTEGER NOT NULL DEFAULT 0,
 	level INTEGER NOT NULL DEFAULT 0,
@@ -66,9 +70,10 @@ type ActionDecision struct {
 type decisionRow struct {
 	ActionDecision
 
-	vulns, kev, exposed map[string]bool // ses failles, celles exploitées, ses cibles exposées
-	level               int
-	urgent              bool
+	// ses failles, celles exploitées, celles pertinentes et urgentes, ses cibles exposées
+	vulns, kev, urgentVulns, exposed map[string]bool
+	level                            int
+	urgent                           bool
 }
 
 // Decided dit si une décision tient sur le geste (il sort des urgents et des comptes).
@@ -81,10 +86,13 @@ func (a *Action) Silences(f *Finding) bool {
 }
 
 // notePressure garde ce qui fera tomber une décision sur le geste : ses failles exploitées en
-// vrai et ses cibles exposées.
+// vrai, celles pertinentes et urgentes, et ses cibles exposées.
 func (x *actAcc) notePressure(f *Finding) {
 	if f.KEV {
 		x.kevs = addKey(x.kevs, f.VulnID)
+	}
+	if f.Relevance == relevance.Relevant && f.Priority >= 70 {
+		x.urgent = addKey(x.urgent, f.VulnID)
 	}
 	if f.Exposed {
 		x.exposed = addKey(x.exposed, f.TargetID)
@@ -175,8 +183,8 @@ func (s *Store) SetActionDecision(ctx context.Context, actionID, status, note st
 			// L'urgence notée est celle du geste sans décision : une décision qui tient le rend
 			// non urgent, ce n'est pas ce qu'il est.
 			urgent := a.Urgent || a.urgentBefore
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO action_decisions(action_id, status, note, until, vulns, kev, exposed, urgent, level, decided_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, lines(a.fixed), lines(a.kevs), lines(a.exposedTargets),
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO action_decisions(action_id, status, note, until, vulns, kev, urgent_vulns, exposed, urgent, level, decided_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, lines(a.fixed), lines(a.kevs), lines(a.urgentVulns), lines(a.exposedTargets),
 				urgent, levelRank(PriorityLevel(a.Priority)), ts); err != nil {
 				return err
 			}
@@ -191,14 +199,14 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, lines(a.
 // actionDecisions lit les décisions enregistrées.
 func (s *Store) actionDecisions(ctx context.Context) (map[string]decisionRow, error) {
 	out := map[string]decisionRow{}
-	err := s.each(ctx, `SELECT action_id, status, note, until, vulns, kev, exposed, urgent, level, decided_at FROM action_decisions`, func(r *sql.Rows) error {
-		var id, until, at, vulns, kev, exposed string
+	err := s.each(ctx, `SELECT action_id, status, note, until, vulns, kev, urgent_vulns, exposed, urgent, level, decided_at FROM action_decisions`, func(r *sql.Rows) error {
+		var id, until, at, vulns, kev, urgentVulns, exposed string
 		var d decisionRow
-		if err := r.Scan(&id, &d.Status, &d.Note, &until, &vulns, &kev, &exposed, &d.urgent, &d.level, &at); err != nil {
+		if err := r.Scan(&id, &d.Status, &d.Note, &until, &vulns, &kev, &urgentVulns, &exposed, &d.urgent, &d.level, &at); err != nil {
 			return err
 		}
 		d.Until, d.DecidedAt = ParseTime(until), ParseTime(at)
-		d.vulns, d.kev, d.exposed = lineSet(vulns), lineSet(kev), lineSet(exposed)
+		d.vulns, d.kev, d.urgentVulns, d.exposed = lineSet(vulns), lineSet(kev), lineSet(urgentVulns), lineSet(exposed)
 		out[id] = d
 		return nil
 	})
@@ -230,6 +238,9 @@ func lapse(a *Action, d *decisionRow, now time.Time) string {
 	}
 	if v := firstNew(a.kevs, d.kev); v != "" {
 		return v + " est exploitée en vrai depuis la décision"
+	}
+	if v := firstNew(a.urgentVulns, d.urgentVulns); v != "" {
+		return v + " est devenue urgente depuis la décision"
 	}
 	if t := firstNew(a.exposedTargets, d.exposed); t != "" {
 		return a.targetName(t) + " est exposée depuis la décision"

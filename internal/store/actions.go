@@ -134,9 +134,10 @@ type Action struct {
 	unnamed        bool // image sans nom ni tag (voir unnamedImage)
 	// urgentBefore : le geste était urgent avant qu'une décision qui tient ne l'en retire.
 	urgentBefore bool
-	// kevs : ses failles exploitées en vrai ; exposedTargets : ses cibles exposées ; decidedVulns :
+	// kevs : ses failles exploitées en vrai ; urgentVulns : pertinentes et urgentes ;
+	// exposedTargets : ses cibles exposées ; decidedVulns :
 	// les failles qu'il corrigeait quand la décision qui tient a été prise (voir action_decisions.go).
-	kevs, exposedTargets, decidedVulns map[string]bool
+	kevs, urgentVulns, exposedTargets, decidedVulns map[string]bool
 }
 
 // Corrects dit si le geste corrige cette faille (partagé : ne pas modifier).
@@ -465,8 +466,9 @@ type actAcc struct {
 	// hostPVs : pour le geste d'un hôte, ses failles corrigeables (mises à jour automatiques).
 	hostPVs []hostPV
 	// kevs : failles exploitées en vrai ; exposed : cibles exposées. Créées au premier besoin ; une
-	// décision sur le geste tombe si l'une d'elles est nouvelle (voir action_decisions.go).
-	kevs, exposed map[string]bool
+	// décision sur le geste tombe si l'une d'elles est nouvelle (voir action_decisions.go). urgent :
+	// failles pertinentes et urgentes.
+	kevs, urgent, exposed map[string]bool
 }
 
 func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, error) {
@@ -637,7 +639,7 @@ func (x *actAcc) finish(scopeVulns map[string]map[string]bool) Action {
 		}
 	}
 	a.Before, a.Fixes = len(before), len(x.vulns)
-	a.fixed, a.kevs, a.exposedTargets = x.vulns, x.kevs, x.exposed
+	a.fixed, a.kevs, a.urgentVulns, a.exposedTargets = x.vulns, x.kevs, x.urgent, x.exposed
 	a.After = max(a.Before-a.Fixes, 0)
 	for v := range x.vulns {
 		a.Vulns = append(a.Vulns, v)

@@ -66,7 +66,7 @@ pour un constat, argonis_vuln (la fiche) et argonis_remediation (options, la plu
 → proposez une décision. argonis_triage l'enregistre (en cours, report, risque accepté, faux positif) : ne \
 l'appelez qu'avec l'accord de l'utilisateur, avec une justification claire, gardée dans l'historique. \
 Un geste entier se décide aussi (argonis_triage avec action) : il sort des urgents, reste listé avec sa \
-decision, et redevient à faire dès qu'il change (faille entrée ou devenue exploitée, cible exposée). \
+decision, et redevient à faire dès qu'il change (faille entrée ou devenue exploitée ou urgente, cible exposée). \
 Les corrections elles-mêmes (mise à jour d'image, de paquet) se font hors d'Argonis, \
 sauf une : quand une action a can_open_pr, argonis_open_pr ouvre la PR qui monte la version (écriture sur GitHub, \
 jamais de fusion) ; les actions dont une PR est prête (ready_to_merge) sont en tête du plan : dites à l'utilisateur de les fusionner. \
@@ -290,7 +290,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_triage",
             title: "Enregistrer une décision",
-            description: "ÉCRIT SUR LE SERVEUR : change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. Avec action (l'id d'une action de argonis_actions) au lieu de target et vuln, décide du geste entier : in_progress, postponed, accepted (avec note) ou open pour retirer la décision ; le geste sort des urgents et des alertes, reste listé (decision dans le plan), et la décision tombe d'elle-même dès qu'une faille y entre, qu'une de ses failles devient exploitée, qu'une cible devient exposée ou qu'il devient urgent. N'appelez cet outil qu'après l'accord explicite de l'utilisateur pour cette décision-là (constat ou geste, statut, justification), jamais de votre propre initiative.",
+            description: "ÉCRIT SUR LE SERVEUR : change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. Avec action (l'id d'une action de argonis_actions) au lieu de target et vuln, décide du geste entier : in_progress, postponed, accepted (avec note) ou open pour retirer la décision ; le geste sort des urgents et des alertes, reste listé (decision dans le plan), et la décision tombe d'elle-même dès qu'une faille y entre, qu'une de ses failles devient exploitée ou urgente, qu'une cible devient exposée ou qu'il devient urgent. N'appelez cet outil qu'après l'accord explicite de l'utilisateur pour cette décision-là (constat ou geste, statut, justification), jamais de votre propre initiative.",
             props: json!({
                 "target": s("string", "target_id du constat"),
                 "vuln": s("string", "vuln_id du constat"),

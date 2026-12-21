@@ -177,12 +177,43 @@ func TestActionDecisionNeverSilencesANewVuln(t *testing.T) {
 		t.Errorf("Silences : ancienne %v, nouvelle %v", a.Silences(old), a.Silences(low))
 	}
 	for name, b := range map[string]Action{
-		"LOW est entrée":  {Urgent: true, Priority: 85, fixed: map[string]bool{"OLD": true, "LOW": true}},
-		"OLD est exploit": {Urgent: true, Priority: 85, fixed: map[string]bool{"OLD": true}, kevs: map[string]bool{"OLD": true}},
-		"t1 est exposée":  {Urgent: true, Priority: 85, fixed: map[string]bool{"OLD": true}, exposedTargets: map[string]bool{"t1": true}, Targets: []ActionTarget{{ID: "t1", Name: "t1"}}},
+		"LOW est entrée":          {Urgent: true, Priority: 85, fixed: map[string]bool{"OLD": true, "LOW": true}},
+		"OLD est exploit":         {Urgent: true, Priority: 85, fixed: map[string]bool{"OLD": true}, kevs: map[string]bool{"OLD": true}},
+		"OLD est devenue urgente": {Urgent: true, Priority: 85, fixed: map[string]bool{"OLD": true}, urgentVulns: map[string]bool{"OLD": true}},
+		"t1 est exposée":          {Urgent: true, Priority: 85, fixed: map[string]bool{"OLD": true}, exposedTargets: map[string]bool{"t1": true}, Targets: []ActionTarget{{ID: "t1", Name: "t1"}}},
 	} {
 		if b.applyDecision(decided, now) || !b.Urgent || !strings.Contains(b.Decision.Why, name) || b.Silences(old) {
 			t.Errorf("%s : la décision tombe : %+v", name, b.Decision)
 		}
+	}
+}
+
+// Une faille déjà dans le geste qui devient exploitée en vrai après la décision la fait tomber,
+// même quand le nombre d'exploitées ne change pas : décidé avec SSL exploitée et CURL non, SSL
+// est corrigée, puis CURL entre dans le catalogue KEV.
+func TestActionDecisionLapsesWhenAListedVulnBecomesExploited(t *testing.T) {
+	ctx := context.Background()
+	st, a := decisionPlan(t)
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-CURL", Severity: "HIGH", Score: 7.5, CVEs: []string{"CVE-CURL"}}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:13", "curl", "8.0-1"}, []PkgVuln{{VulnID: "DEBIAN-CURL", Fixed: "8.0-2"}}))
+	must(t, st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-SSL"}}))
+	_, err := st.SetActionDecision(ctx, a.ID, StatusAccepted, "réseau isolé", time.Time{})
+	must(t, err)
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:13", "openssl", "3.5.1-1"}, nil))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if got := plan.Actions[0]; !got.Decided() || !got.Decision.Changed {
+		t.Fatalf("SSL corrigée : la décision tient : %+v", got.Decision)
+	}
+	must(t, st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-CURL"}}))
+	plan, err = st.Actions(ctx, "", "")
+	must(t, err)
+	got := plan.Actions[0]
+	if got.Exploited != 1 || got.Decided() || !strings.Contains(got.Decision.Why, "DEBIAN-CURL est exploitée") || !got.Urgent {
+		t.Errorf("CURL exploitée : la décision tombe : %+v / %+v", got, got.Decision)
+	}
+	f := &Finding{FindingVuln: &FindingVuln{VulnID: "DEBIAN-CURL"}, Relevance: relevance.Relevant, Priority: 80}
+	if got.Silences(f) {
+		t.Error("CURL exploitée ne doit pas être tue")
 	}
 }

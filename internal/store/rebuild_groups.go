@@ -123,6 +123,9 @@ func (x *actAcc) absorb(y *actAcc) {
 	for v := range y.kevs {
 		x.kevs = addKey(x.kevs, v)
 	}
+	for v := range y.urgent {
+		x.urgent = addKey(x.urgent, v)
+	}
 	for t := range y.exposed {
 		x.exposed = addKey(x.exposed, t)
 	}

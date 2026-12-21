@@ -35,7 +35,32 @@ type FleetState struct {
 	Plan          store.ActionPlan
 	Machines      []store.Machine
 	Folders       []FolderState // sans restriction et avec des dossiers : un résumé par dossier
+
+	// Pour un audit : les décisions en vigueur (risques acceptés, faux positifs, reports) et ce
+	// qui a disparu depuis Since (failles pertinentes).
+	Decisions []Decided
+	Since     time.Time
+	Fixed     []store.HistoryEvent
+	FixedMore bool // plus de maxFixed disparitions : les premières seulement
 }
+
+// Decided : une décision en vigueur sur un constat.
+type Decided struct {
+	Status, VulnID, Target, Node, Note, By string
+	Until, At                              time.Time
+}
+
+// DefaultSince : le début de la période de « Corrigé », sans --depuis : trente jours.
+func DefaultSince(now time.Time) time.Time {
+	y, m, d := now.AddDate(0, 0, -30).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+}
+
+// maxFixed : disparitions lues pour « Corrigé » ; maxDecided : décisions nommées.
+const (
+	maxFixed   = 500
+	maxDecided = 200
+)
 
 // FolderState résume un dossier : ses cibles, ses gestes utiles et urgents.
 type FolderState struct {
@@ -43,9 +68,9 @@ type FolderState struct {
 	Targets, Gestes, Urgent int
 }
 
-// LoadFleet lit l'état de la flotte du contexte.
-func LoadFleet(ctx context.Context, st *store.Store, now time.Time) (FleetState, error) {
-	s := FleetState{Folder: store.FolderScope(ctx), Label: store.LabelScope(ctx), At: now}
+// LoadFleet lit l'état de la flotte du contexte ; « Corrigé » part de since.
+func LoadFleet(ctx context.Context, st *store.Store, now, since time.Time) (FleetState, error) {
+	s := FleetState{Folder: store.FolderScope(ctx), Label: store.LabelScope(ctx), At: now, Since: since}
 	var err error
 	if s.Overview, err = st.Overview(ctx); err != nil {
 		return s, err
@@ -59,7 +84,37 @@ func LoadFleet(ctx context.Context, st *store.Store, now time.Time) (FleetState,
 	if s.Folder == "" && s.Label == "" {
 		s.Folders = foldersOf(s.Overview.Targets, s.Plan.Actions)
 	}
-	return s, nil
+	if s.Decisions, err = decided(ctx, st); err != nil {
+		return s, err
+	}
+	s.Fixed, s.FixedMore, err = st.History(ctx, store.ScopeOf(ctx), store.HistoryFilter{Since: since, Kind: store.KindResolved, Limit: maxFixed})
+	return s, err
+}
+
+// decided : les décisions en vigueur du contexte, par statut (risques acceptés, faux positifs,
+// reports), les plus récentes d'abord.
+func decided(ctx context.Context, st *store.Store) ([]Decided, error) {
+	found, err := st.FindingRefs(ctx, store.FindingFilter{Dismissed: true, Limit: NoLimit})
+	if err != nil {
+		return nil, err
+	}
+	when, err := st.DecisionsOf(ctx, found)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Decided, 0, len(found))
+	for _, f := range found {
+		d := when[store.DecisionKey{TargetID: f.TargetID, VulnID: f.VulnID}]
+		out = append(out, Decided{Status: f.Status, VulnID: f.VulnID, Target: cmp.Or(f.TargetName, f.TargetID), Node: f.Node, Note: f.Note, By: d.By, Until: f.Until, At: d.At})
+	}
+	slices.SortStableFunc(out, func(a, b Decided) int {
+		return cmp.Or(cmp.Compare(statusRank(a.Status), statusRank(b.Status)), b.At.Compare(a.At), strings.Compare(a.VulnID, b.VulnID), strings.Compare(a.Target, b.Target))
+	})
+	return out, nil
+}
+
+func statusRank(s string) int {
+	return map[string]int{store.StatusAccepted: 0, store.StatusFalsePositive: 1, store.StatusPostponed: 2}[s]
 }
 
 // foldersOf : un résumé par dossier, « sans dossier » en dernier (nil sans aucun dossier).
@@ -115,6 +170,8 @@ func WriteMarkdown(w io.Writer, s FleetState) error {
 	m.folders(s.Folders)
 	m.todo(s.Plan)
 	m.waiting(s.Plan)
+	m.decisions(s.Decisions)
+	m.fixed(s)
 	if s.Link != "" {
 		m.printf("\n[Ouvrir dans Argonis](%s)\n", s.correctifs())
 	}
@@ -257,6 +314,99 @@ func (m *mdWriter) waiting(p store.ActionPlan) {
 		m.printf("\n%s n'en %s jamais sur un système plus suivi par la sécurité%s (voir les gestes « Migrer »).\n",
 			count(p.WaitingNever, "faille", "failles"), plural(p.WaitingNever, "aura", "auront"), paid)
 	}
+}
+
+// decisions : « Décisions », ce qui est écarté et pourquoi, par qui et jusqu'à quand.
+func (m *mdWriter) decisions(ds []Decided) {
+	if len(ds) == 0 {
+		return
+	}
+	m.printf("\n## Décisions\n\n")
+	last := ""
+	for i, d := range ds {
+		if i == maxDecided {
+			m.printf("\n… et %s de plus, dans le dashboard (page Failles, « écartées »).\n", count(len(ds)-maxDecided, "décision", "décisions"))
+			break
+		}
+		if d.Status != last {
+			last = d.Status
+			m.printf("%s**%s**\n\n", map[bool]string{true: "\n"}[i > 0], md(capital(store.StatusLabel(d.Status))))
+		}
+		m.printf("- %s sur %s (%s)%s%s\n", md(d.VulnID), md(d.Target), md(d.Node), quoted(d.Note), decidedWhen(d))
+	}
+}
+
+// decidedWhen : « · jusqu'au …, décidé le … par … » ; rien de ce qui est inconnu.
+func decidedWhen(d Decided) string {
+	var parts []string
+	if !d.Until.IsZero() {
+		parts = append(parts, "jusqu'au "+d.Until.Local().Format("2006-01-02"))
+	}
+	switch {
+	case !d.At.IsZero() && d.By != "":
+		parts = append(parts, "décidé le "+d.At.Local().Format("2006-01-02")+" par "+md(d.By))
+	case !d.At.IsZero():
+		parts = append(parts, "décidé le "+d.At.Local().Format("2006-01-02"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " · " + strings.Join(parts, ", ")
+}
+
+func quoted(note string) string {
+	if note == "" {
+		return ""
+	}
+	return " — « " + md(note) + " »"
+}
+
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	r := []rune(s)
+	return strings.ToUpper(string(r[0])) + string(r[1:])
+}
+
+// fixed : « Corrigé du … au … », les failles pertinentes disparues sur la période.
+func (m *mdWriter) fixed(s FleetState) {
+	if s.Since.IsZero() {
+		return
+	}
+	m.printf("\n## Corrigé du %s au %s\n\n", s.Since.Local().Format("2006-01-02"), s.At.Local().Format("2006-01-02"))
+	if len(s.Fixed) == 0 {
+		m.printf("Aucune faille pertinente disparue sur la période.\n")
+		return
+	}
+	n := strconv.Itoa(len(s.Fixed))
+	if s.FixedMore {
+		n = "Plus de " + n
+	}
+	urgent := 0
+	for _, e := range s.Fixed {
+		if e.Level() == store.PriorityUrgent || e.KEV {
+			urgent++
+		}
+	}
+	m.printf("%s %s, dont %d %s.\n\n", n, plural(len(s.Fixed), "faille pertinente disparue", "failles pertinentes disparues"), urgent, plural(urgent, "urgente ou exploitée", "urgentes ou exploitées"))
+	for i, e := range s.Fixed {
+		if i == maxListed {
+			m.printf("\n… et %d de plus, dans l'historique du dashboard.\n", len(s.Fixed)-maxListed)
+			break
+		}
+		m.printf("- %s · %s sur %s : %s%s\n", e.At.Local().Format("2006-01-02"), md(e.VulnID), md(cmp.Or(e.TargetName, e.TargetID)), md(e.Label()), fixedPackage(e))
+	}
+}
+
+func fixedPackage(e store.HistoryEvent) string {
+	switch {
+	case e.Package == "":
+		return ""
+	case e.ToVersion != "":
+		return " (" + md(e.Package) + " " + md(e.Version) + " → " + md(e.ToVersion) + ")"
+	}
+	return " (" + md(e.Package) + " " + md(e.Version) + ")"
 }
 
 func lastSeen(x *store.Machine) string {

@@ -56,6 +56,14 @@ func TestTriageAPI(t *testing.T) {
 	if code != 200 || out["until"] == "" {
 		t.Fatalf("report : %d %v", code, out)
 	}
+	// L'auteur de la décision est l'appareil, par son nom (export d'audit).
+	found, err := e.st.FindingRefs(ctx, store.FindingFilter{All: true, Limit: 10})
+	must(err)
+	dec, err := e.st.DecisionsOf(ctx, found)
+	must(err)
+	if d := dec[store.DecisionKey{TargetID: "vps1/container:web", VulnID: "GHSA-x"}]; d.By != "appareil « PC »" || d.At.IsZero() {
+		t.Errorf("auteur de la décision : %+v", d)
+	}
 	// Reportée : écartée de la liste par défaut, présente avec dismissed=1
 	if _, out := e.call("GET", "/api/v1/findings", tok, nil); len(out["findings"].([]any)) != 0 {
 		t.Errorf("une faille reportée reste listée : %v", out)

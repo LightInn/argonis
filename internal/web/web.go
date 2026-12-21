@@ -994,6 +994,7 @@ var funcs = template.FuncMap{
 	"outages":          func() []string { return store.Outages },
 	"roleLabel":        store.RoleLabel,
 	"exportURL":        exportURL,
+	"scopedURL":        scopedURL,
 	"folderOf":         folderOf,
 	"folderLabel":      folderLabel,
 	"hookFolderOK":     hookFolderOK,

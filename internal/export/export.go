@@ -4,6 +4,7 @@
 package export
 
 import (
+	"cmp"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -52,6 +53,30 @@ type Row struct {
 	Dismissed  bool               `json:"dismissed"`
 	Dependency string             `json:"dependency"`
 	DirectDeps []string           `json:"via"`
+
+	// Pour un audit : où est la cible, et la décision de suivi (justification, échéance d'un
+	// report, date et auteur ; vides sans décision).
+	Folder        string   `json:"folder"`
+	Cluster       string   `json:"cluster"`
+	Labels        []string `json:"labels"`
+	DecisionNote  string   `json:"decision_note"`
+	DecisionUntil string   `json:"decision_until"`
+	DecisionAt    string   `json:"decision_at"`
+	DecisionBy    string   `json:"decision_by"`
+}
+
+// stamp : une date en RFC 3339 UTC, "" pour zéro.
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// WithDecision ajoute la date et l'auteur de la décision du constat (store.DecisionsOf).
+func (r Row) WithDecision(d store.Decision) Row {
+	r.DecisionAt, r.DecisionBy = stamp(d.At), d.By
+	return r
 }
 
 // FromFinding met un constat à plat. Il ne modifie pas le constat (ses parties sont partagées).
@@ -85,6 +110,12 @@ func FromFinding(f *store.Finding) Row {
 		Dismissed:  f.Dismissed(),
 		Dependency: f.Dep,
 		DirectDeps: nonNil(f.Via),
+
+		Folder:        f.Folder,
+		Cluster:       cmp.Or(store.ClusterOf(f.Deploy), store.NodeCluster(f.Kind, f.Deploy)), // un pod, ou un nœud
+		Labels:        nonNil(f.Labels),
+		DecisionNote:  f.Note,
+		DecisionUntil: stamp(f.Until),
 	}
 }
 
@@ -100,6 +131,8 @@ var header = []string{
 	"priorite", "niveau", "pertinence", "raisons", "faille", "cve", "severite", "cvss", "exploitee_kev", "epss",
 	"impact", "etape", "statut", "cible", "machine", "projet", "ecosysteme", "paquet", "version", "corrigee_en",
 	"emplacements", "vue_le", "resume", "lien",
+	// ajoutées (v0.20) : à la fin, pour ne pas décaler les colonnes qu'un script lit par rang
+	"dossier", "cluster", "etiquettes", "decision_note", "decision_echeance", "decision_le", "decision_par",
 }
 
 func (r Row) record() []string {
@@ -107,15 +140,12 @@ func (r Row) record() []string {
 	for i, x := range r.Reasons {
 		reasons[i] = x.Text
 	}
-	seen := ""
-	if !r.FirstSeen.IsZero() {
-		seen = r.FirstSeen.UTC().Format(time.RFC3339)
-	}
 	rec := []string{
 		strconv.Itoa(r.Priority), r.Level, r.Relevance, strings.Join(reasons, " | "), r.VulnID, strings.Join(r.CVEs, " "),
 		r.Severity, strconv.FormatFloat(r.Score, 'f', 1, 64), strconv.FormatBool(r.KEV), strconv.FormatFloat(r.EPSS, 'f', 5, 64),
 		r.Impact, r.Stage, r.Status, r.Target, r.Node, r.Project, r.Ecosystem, r.Package, r.Version, r.Fixed,
-		strings.Join(r.Locations, " "), seen, r.Summary, r.OSVURL,
+		strings.Join(r.Locations, " "), stamp(r.FirstSeen), r.Summary, r.OSVURL,
+		r.Folder, r.Cluster, strings.Join(r.Labels, " "), r.DecisionNote, r.DecisionUntil, r.DecisionAt, r.DecisionBy,
 	}
 	for i := range rec {
 		rec[i] = Cell(rec[i])
@@ -249,14 +279,15 @@ func Filter(all bool) store.FindingFilter {
 	return store.FindingFilter{Relevance: relevance.Relevant, Limit: NoLimit}
 }
 
-// Findings écrit des constats dans le format demandé (sep : voir NewWriter).
-func Findings(w io.Writer, format string, sep rune, found []*store.Finding) error {
+// Findings écrit des constats dans le format demandé (sep : voir NewWriter), avec la date et
+// l'auteur de leurs décisions (store.DecisionsOf ; nil : aucune).
+func Findings(w io.Writer, format string, sep rune, found []*store.Finding, decisions map[store.DecisionKey]store.Decision) error {
 	x, err := NewWriter(w, format, sep)
 	if err != nil {
 		return err
 	}
 	for _, f := range found {
-		if err := x.Write(FromFinding(f)); err != nil {
+		if err := x.Write(FromFinding(f).WithDecision(decisions[store.DecisionKey{TargetID: f.TargetID, VulnID: f.VulnID}])); err != nil {
 			return err
 		}
 	}

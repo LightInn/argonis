@@ -30,7 +30,7 @@
 {{template "filters" .}}
 {{template "findings" .}}{{end}}
 {{if not (isNoiseView .Filter.Relevance)}}{{$o := .Overview}}{{if or $o.Noise $o.Dismissed}}<p class="muted small list-foot">{{if $o.Noise}}<a href="/failles?relevance=noise#findings">{{$o.Noise}} {{plural $o.Noise "masquée" "masquées"}} comme bruit</a>{{end}}{{if and $o.Noise $o.Dismissed}} · {{end}}{{if $o.Dismissed}}<a href="/failles?dismissed=1#findings">{{$o.Dismissed}} {{plural $o.Dismissed "écartée" "écartées"}} par vous</a>{{end}}</p>{{end}}{{end}}
-<p class="muted small list-foot">Exporter cette liste : <a href="{{exportURL .Filter "csv" ""}}">CSV</a> · <a href="{{exportURL .Filter "csv" ";"}}">CSV pour Excel</a> · <a href="{{exportURL .Filter "json" ""}}">JSON</a> · <a href="/failles/export?format=csv&amp;all=1">tout, bruit et écartées compris</a></p>
+<p class="muted small list-foot">Exporter cette liste : <a href="{{exportURL .Folder .Label .Filter "csv" ""}}">CSV</a> · <a href="{{exportURL .Folder .Label .Filter "csv" ";"}}">CSV pour Excel</a> · <a href="{{exportURL .Folder .Label .Filter "json" ""}}">JSON</a> · <a href="{{scopedURL "/failles/export" .Folder .Label "format=csv&all=1"}}">tout, bruit et écartées compris</a>{{if or .Folder .Label}} · <a href="{{scopedURL "/projets/etat.md" .Folder .Label ""}}" download>état {{if .Folder}}du dossier{{else}}de l'étiquette{{end}} en Markdown</a>{{end}}</p>
 {{end}}
 </section>
 

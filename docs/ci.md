@@ -147,19 +147,41 @@ sudo -u argonis argonis export --dossier client-a             # un dossier seule
 ce que la flotte ou le dossier demande (gestes, urgents, failles pertinentes), une ligne par
 machine (rôle, dernière nouvelle, gestes, contrôle d'intrusion), un résumé par dossier sans
 `--dossier`, les gestes à faire avec leurs cibles et leur commande (25 au plus), ce qui attend
-l'éditeur, et le lien vers À faire si `ARGONIS_DASHBOARD_URL` est réglé. Les noms venus de la
+l'éditeur, les **décisions** en vigueur (risques acceptés, faux positifs, reports : justification,
+échéance, date et auteur), ce qui a été **corrigé** sur la période (`--depuis 2026-10-01` ; par
+défaut les trente derniers jours : failles pertinentes disparues, avec la version qui les
+corrige), et le lien vers À faire si `ARGONIS_DASHBOARD_URL` est réglé. Les noms venus de la
 flotte sont échappés : ils ne cassent ni tableau ni mise en forme. Le dashboard donne le même
 texte en bas de la page Projets (« État de la flotte en Markdown », restreint comme la page).
 
 ```sh
 sudo -u argonis argonis export --format md --dossier client-a > etat-client-a.md
+sudo -u argonis argonis export --format md --dossier client-a --depuis 2026-10-01   # un trimestre, pour un audit
 ```
+
+**Pour un audit**, chaque constat exporté en CSV ou en JSON dit aussi où est sa cible et ce qui
+a été décidé (ajoutés en fin de CSV, pour ne pas décaler les colonnes qu'un script lit par rang) :
+
+| CSV | JSON | |
+|---|---|---|
+| `dossier` | `folder` | dossier de la cible (vide : aucun) |
+| `cluster` | `cluster` | cluster Kubernetes du pod, ou dont la machine est un nœud |
+| `etiquettes` | `labels` | étiquettes de la cible (`env:prod`…), séparées par une espace en CSV |
+| `decision_note` | `decision_note` | justification de la décision de suivi (colonne `statut` / `status`) |
+| `decision_echeance` | `decision_until` | fin d'un report (RFC 3339) |
+| `decision_le` | `decision_at` | date de la décision (RFC 3339) |
+| `decision_par` | `decision_by` | qui l'a prise : « passkey « nom » », « mot de passe », « appareil « nom » » (application desktop, son MCP compris) ou « accès local sans connexion » ; vide pour une décision antérieure à cette version |
+
+Les constats écartés ne sortent qu'avec `--all` (ou `all=1`, `dismissed=1` dans le dashboard).
 
 Sur le principal, base ouverte en lecture seule. La sortie d'erreur donne la date de la dernière
 analyse réussie, et prévient si elle a plus de deux jours ou s'il n'y en a jamais eu.
 
 Le dashboard propose le même export sous la liste de la page Failles : les liens reprennent les
-filtres affichés. `/failles/export?format=csv|json` accepte les filtres de la page (`q`,
+filtres affichés, dossier et étiquette compris (`dossier=`, `etiquette=` : le fichier est la liste
+vue, même ouvert ailleurs), et, sur une page filtrée, l'état du dossier en Markdown
+(`/projets/etat.md?dossier=…&depuis=AAAA-MM-JJ`). Une passkey limitée à un dossier n'exporte que
+lui. `/failles/export?format=csv|json` accepte les filtres de la page (`q`,
 `severity`, `priority`, `kev=1`, `relevance=all`, `dismissed=1`…) ; `all=1` prend tout.
 
 Un Excel réglé en français attend des points-virgules et un fichier marqué UTF-8 : `--sep ';'`

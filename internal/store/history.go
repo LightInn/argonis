@@ -485,13 +485,16 @@ func (s *Store) History(ctx context.Context, sc Scope, f HistoryFilter) ([]Histo
 	return out, more, err
 }
 
+// KindResolved : le filtre de History qui prend toutes les disparitions.
+const KindResolved = "resolved"
+
 // historyKinds : les genres d'événements demandés ("" : tous ; « resolved » : les
 // disparitions ; les décisions viennent d'une autre table).
 func historyKinds(kind string) []string {
 	switch kind {
 	case "":
 		return []string{EventNew, EventFixed, EventRemoved, EventGone, EventWithdrawn}
-	case "resolved":
+	case KindResolved:
 		return []string{EventFixed, EventRemoved, EventGone, EventWithdrawn}
 	case EventTriage:
 		return nil

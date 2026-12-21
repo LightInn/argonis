@@ -64,7 +64,7 @@ func (s *Server) setTriage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	err := s.Store.SetTriage(r.Context(), c.TargetID, c.VulnID, c.Status, c.Note, until)
+	err := s.Store.SetTriage(actorOf(r.Context()), c.TargetID, c.VulnID, c.Status, c.Note, until)
 	switch {
 	case err == nil:
 		if c.Status == store.StatusOpen {

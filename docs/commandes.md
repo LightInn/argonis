@@ -47,7 +47,7 @@ Détails : [Plusieurs machines](plusieurs-machines.md), [Sécurité de l'accès]
 
 ```sh
 sudo argonis export --format csv     # les failles pertinentes en CSV (ou json ; --all : tout ; --sep ';' pour Excel)
-sudo argonis export --format md --dossier client-a   # l'état du dossier en Markdown, à coller dans un ticket
+sudo argonis export --format md --dossier client-a   # l'état du dossier en Markdown, à coller dans un ticket (décisions, corrigé depuis --depuis)
 argonis check .                      # analyse le projet, sans serveur ; code 3 si une faille bloque
 argonis check --image app.tar --min haute --format sarif --output argonis.sarif
 ```

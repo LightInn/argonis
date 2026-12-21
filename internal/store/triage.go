@@ -121,6 +121,10 @@ func (s *Store) SetTriage(ctx context.Context, targetID, vulnID, status, note st
 	}
 	ts := now()
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		by, err := actorLabel(ctx, tx)
+		if err != nil {
+			return err
+		}
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM targets WHERE id=?`, targetID).Scan(&n); err != nil {
 			return err
@@ -132,12 +136,12 @@ func (s *Store) SetTriage(ctx context.Context, targetID, vulnID, status, note st
 			if _, err := tx.ExecContext(ctx, `DELETE FROM triage WHERE target_id=? AND vuln_id=?`, targetID, vulnID); err != nil {
 				return err
 			}
-		} else if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO triage(target_id, vuln_id, status, note, until, updated_at)
-VALUES (?, ?, ?, ?, ?, ?)`, targetID, vulnID, status, note, untilS, ts); err != nil {
+		} else if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO triage(target_id, vuln_id, status, note, until, updated_at, decided_by)
+VALUES (?, ?, ?, ?, ?, ?, ?)`, targetID, vulnID, status, note, untilS, ts, by); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO triage_log(target_id, vuln_id, status, note, until, at) VALUES (?, ?, ?, ?, ?, ?)`,
-			targetID, vulnID, status, note, untilS, ts)
+		_, err = tx.ExecContext(ctx, `INSERT INTO triage_log(target_id, vuln_id, status, note, until, at, decided_by) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			targetID, vulnID, status, note, untilS, ts, by)
 		return err
 	})
 }

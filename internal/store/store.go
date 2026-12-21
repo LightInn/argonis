@@ -334,6 +334,9 @@ var columnMigrations = []columnMigration{
 	// nomme les nœuds qui n'envoient pas leur inventaire.
 	addColumn("kube_coverage", "versions", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("scan_sources", "off", `INTEGER NOT NULL DEFAULT 0`),
+	// v0.20 : qui a pris une décision de suivi (passkey, mot de passe, appareil), pour l'audit.
+	addColumn("triage", "decided_by", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("triage_log", "decided_by", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

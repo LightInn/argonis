@@ -24,6 +24,7 @@ type exportFlags struct {
 	format, output, folder, label string
 	all                           bool
 	sep                           rune
+	since                         time.Time // début de « Corrigé » (md) ; zéro : trente jours
 }
 
 func parseExport(args []string) (exportFlags, error) {
@@ -35,8 +36,16 @@ func parseExport(args []string) (exportFlags, error) {
 	sepFlag := fset.String("sep", ",", "séparateur des colonnes du CSV : « , », « ; » (Excel en français) ou « tab »")
 	fset.StringVar(&x.folder, "dossier", "", "seulement les cibles de ce dossier (« - » : celles sans dossier)")
 	fset.StringVar(&x.label, "etiquette", "", "seulement les cibles qui portent cette étiquette (env:prod…)")
+	sinceFlag := fset.String("depuis", "", "début de la section « Corrigé » de l'état en Markdown, AAAA-MM-JJ (par défaut : il y a trente jours)")
 	if err := fset.Parse(args); err != nil {
 		return x, err
+	}
+	if *sinceFlag != "" {
+		d, err := time.ParseInLocation(time.DateOnly, *sinceFlag, time.Local)
+		if err != nil || d.After(time.Now()) {
+			return x, fmt.Errorf("--depuis %q : une date passée, AAAA-MM-JJ", *sinceFlag)
+		}
+		x.since = d
 	}
 	if fset.NArg() > 0 {
 		return x, fmt.Errorf("argument inattendu : %s", fset.Arg(0))
@@ -131,7 +140,12 @@ func exportWith(ctx context.Context, st *store.Store, w io.Writer, x exportFlags
 	if x.format != export.FormatMarkdown {
 		return exportFindings(ctx, st, w, x.format, x.sep, x.all)
 	}
-	s, err := export.LoadFleet(ctx, st, time.Now())
+	now := time.Now()
+	since := x.since
+	if since.IsZero() {
+		since = export.DefaultSince(now)
+	}
+	s, err := export.LoadFleet(ctx, st, now, since)
 	if err != nil {
 		return err
 	}
@@ -145,5 +159,9 @@ func exportFindings(ctx context.Context, st *store.Store, w io.Writer, format st
 	if err != nil {
 		return err
 	}
-	return export.Findings(w, format, sep, found)
+	decisions, err := st.DecisionsOf(ctx, found)
+	if err != nil {
+		return err
+	}
+	return export.Findings(w, format, sep, found, decisions)
 }

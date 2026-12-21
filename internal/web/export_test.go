@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/LightInn/argonis/internal/export"
+	"github.com/LightInn/argonis/internal/store"
 )
 
 func TestExportFindings(t *testing.T) {
@@ -60,7 +61,57 @@ func TestExportFindings(t *testing.T) {
 		}
 	}
 	// Et le lien suivi exporte bien la liste filtrée.
-	if _, body, _ = get(t, h, "GET", exportURL(filterFrom(url.Values{"q": {"introuvable"}}), "json", ""), nil); strings.TrimSpace(body) != "[]" {
+	if _, body, _ = get(t, h, "GET", exportURL("", "", filterFrom(url.Values{"q": {"introuvable"}}), "json", ""), nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("filtre perdu : %s", body)
+	}
+}
+
+// Les liens d'export de Failles reprennent le dossier et l'étiquette affichés (QA du tour 8 :
+// le CSV d'une page filtrée sortait tout le parc), et l'export dit qui a décidé et quand.
+func TestExportFollowsScopeAndDecisions(t *testing.T) {
+	st := seed(t)
+	ctx := t.Context()
+	if err := st.SetFleetRules(ctx, "client-a=project:perso*", "env:prod=node:vps1"); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, body, _ := get(t, h, "GET", "/failles?dossier=client-a&etiquette=env:prod", nil)
+	for _, want := range []string{
+		`href="/failles/export?dossier=client-a&amp;etiquette=env%3Aprod&amp;format=csv"`,
+		`href="/failles/export?dossier=client-a&amp;etiquette=env%3Aprod&amp;format=json"`,
+		`href="/failles/export?all=1&amp;dossier=client-a&amp;etiquette=env%3Aprod&amp;format=csv"`,
+		`href="/projets/etat.md?dossier=client-a&amp;etiquette=env%3Aprod" download`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("lien d'export sans le dossier affiché : %s", want)
+		}
+	}
+	if _, body, _ = get(t, h, "GET", "/projets/etat?dossier=client-a", nil); !strings.Contains(body, `href="/projets/etat.md?dossier=client-a" download`) {
+		t.Errorf("fichier .md de Projets sans le dossier : %s", body)
+	}
+	// Un autre dossier : le lien l'exporte, lui, sans le cookie du premier.
+	if _, body, _ = get(t, h, "GET", "/failles/export?format=json&dossier=ailleurs", nil); strings.TrimSpace(body) != "[]" {
+		t.Errorf("dossier sans cible : %s", body)
+	}
+
+	form := url.Values{"target": {"vps1/container:app123"}, "vuln": {"GHSA-aaaa-bbbb-cccc"}, "status": {store.StatusAccepted}, "note": {"réseau isolé"}}
+	if w := post(t, h, "/triage", form, true); w.Code != 200 {
+		t.Fatalf("décision : %d", w.Code)
+	}
+	_, body, _ = get(t, h, "GET", "/failles/export?format=json&all=1&dossier=client-a", nil)
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(body), &rows); err != nil || len(rows) != 1 {
+		t.Fatalf("JSON : %v\n%s", err, body)
+	}
+	r := rows[0]
+	if r["folder"] != "client-a" || r["decision_note"] != "réseau isolé" || r["decision_by"] != "accès local sans connexion" || r["decision_at"] == "" || r["status"] != store.StatusAccepted {
+		t.Errorf("décision exportée : %v", r)
+	}
+	if labels, _ := r["labels"].([]any); len(labels) != 1 || labels[0] != "env:prod" {
+		t.Errorf("étiquettes : %v", r["labels"])
 	}
 }

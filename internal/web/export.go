@@ -43,20 +43,27 @@ func (s *Server) exportFindings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	decisions, err := s.Store.DecisionsOf(r.Context(), found)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	name := "argonis-failles-" + time.Now().Format("2006-01-02") + "." + format
 	h := w.Header()
 	h.Set("Content-Type", export.ContentType(format))
 	h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	h.Set("Cache-Control", "no-store")
-	if err := export.Findings(w, format, sep, found); err != nil {
+	if err := export.Findings(w, format, sep, found, decisions); err != nil {
 		slog.Warn("export des failles", "erreur", err)
 	}
 }
 
-// exportURL : l'adresse d'export de la liste affichée, avec ses filtres (l'inverse de filterFrom).
-// sep : séparateur du CSV ("" : virgule).
-func exportURL(f store.FindingFilter, format, sep string) string {
-	v := url.Values{"format": {format}}
+// exportURL : l'adresse d'export de la liste affichée, avec ses filtres (l'inverse de filterFrom),
+// dossier et étiquette compris : le fichier est la liste qu'on voit, même ouvert ailleurs que
+// dans ce navigateur, sans le cookie du filtre. sep : séparateur du CSV ("" : virgule).
+func exportURL(folder, label string, f store.FindingFilter, format, sep string) string {
+	v := scopeValues(folder, label)
+	v.Set("format", format)
 	set := func(k, val string, ok bool) {
 		if ok {
 			v.Set(k, val)
@@ -82,4 +89,31 @@ func exportURL(f store.FindingFilter, format, sep string) string {
 		v.Set("since", strconv.Itoa(max(1, int(math.Round(time.Since(f.Since).Hours()/24)))))
 	}
 	return "/failles/export?" + v.Encode()
+}
+
+// scopeValues : le dossier et l'étiquette affichés, en paramètres d'adresse.
+func scopeValues(folder, label string) url.Values {
+	v := url.Values{}
+	if folder != "" {
+		v.Set(paramFolder, folder)
+	}
+	if label != "" {
+		v.Set(paramLabel, label)
+	}
+	return v
+}
+
+// scopedURL : path restreint au dossier et à l'étiquette affichés (liens d'export, état en
+// Markdown), avec ses propres paramètres (query, déjà encodés ; "" : aucun).
+func scopedURL(path, folder, label, query string) string {
+	v := scopeValues(folder, label)
+	if extra, err := url.ParseQuery(query); err == nil {
+		for k, vs := range extra {
+			v[k] = vs
+		}
+	}
+	if len(v) == 0 {
+		return path
+	}
+	return path + "?" + v.Encode()
 }

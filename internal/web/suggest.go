@@ -126,12 +126,24 @@ func (s *Server) fleetMarkdownView(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "partials", "fleetmd", md)
+	ctx := r.Context()
+	s.render(w, "partials", "fleetmd", fleetMDView{MD: md, Download: scopedURL("/projets/etat.md", store.FolderScope(ctx), store.LabelScope(ctx), "")})
 }
+
+// fleetMDView : l'état déplié, et le lien de son fichier, restreint comme lui.
+type fleetMDView struct{ MD, Download string }
+
+// paramSince : le début de « Corrigé » dans l'état en Markdown (AAAA-MM-JJ).
+const paramSince = "depuis"
 
 // fleetMD : l'état en Markdown.
 func (s *Server) fleetMD(r *http.Request) (string, error) {
-	st, err := export.LoadFleet(r.Context(), s.Store, time.Now())
+	now := time.Now()
+	since := export.DefaultSince(now)
+	if d, err := time.ParseInLocation(time.DateOnly, r.URL.Query().Get(paramSince), time.Local); err == nil && d.Before(now) {
+		since = d
+	}
+	st, err := export.LoadFleet(r.Context(), s.Store, now, since)
 	if err != nil {
 		return "", err
 	}

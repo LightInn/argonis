@@ -115,9 +115,12 @@ func TestFolderReaderSeesOnlyItsFolder(t *testing.T) {
 		"/targets/" + url.PathEscape("srv-secret/container:secret"): "Appli secrète",
 		"/vulns/GHSA-gone-gone-gone":                                "srv-libre", // fiche purgée : l'historique
 		"/vulns/" + tr.Elsewhere:                                    "Appli secrète",
+		"/failles/export?format=csv&all=1":                          "note secrète acceptée", // décision en vigueur de client-b
+		"/projets/etat.md?depuis=2000-01-01":                        "sur Appli libre",       // « Corrigé » : la cible hors dossier
+		"/projets/etat.md":                                          "note secrète acceptée", // « Décisions »
 	} {
 		if body := adminC.do(http.MethodGet, p, nil, map[string]string{"Accept": "text/html"}).Body.String(); !strings.Contains(body, want) {
-			t.Fatalf("%s : l'administrateur ne voit pas %q", p, want)
+			t.Fatalf("%s : l'administrateur ne voit pas %q\n%s", p, want, body)
 		}
 	}
 	// L'administrateur qui filtre un dossier n'y voit pas non plus les décisions des autres
@@ -139,6 +142,10 @@ func TestFolderReaderSeesOnlyItsFolder(t *testing.T) {
 		for _, id := range ids {
 			path := withParams(rt.pattern, id)
 			qs := []string{"", "?dossier=client-b", "?" + url.Values{"id": {id}, "action": {id}, "q": {"secret"}, "dossier": {"-"}, "etiquette": {""}}.Encode()}
+			// L'export d'audit : tout, décisions comprises, sur une longue période.
+			if rt.pattern == "GET /failles/export" || rt.pattern == "GET /projets/etat.md" || rt.pattern == "GET /projets/etat" {
+				qs = append(qs, "?format=json&all=1&dossier=client-b", "?format=csv&all=1", "?depuis=2000-01-01", "?depuis=2000-01-01&dossier=-")
+			}
 			// Le détail d'un geste ne se rend que dans sa partie de la liste (et de l'aperçu).
 			for _, part := range []string{partNow, partUpkeep, partLater, partDecided} {
 				if rt.pattern != "GET "+pathGeste && rt.pattern != "GET "+pathKind {

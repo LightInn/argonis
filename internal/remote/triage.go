@@ -46,7 +46,8 @@ func parseUntil(s string) (time.Time, error) {
 
 // triage enregistre un suivi décidé depuis l'appareil. Mêmes règles que le dashboard, même
 // historique (triage_log).
-func (s *Server) triage(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) triage(ctx context.Context, w http.ResponseWriter, r *http.Request, device string) {
+	ctx = store.WithActor(ctx, store.ActorDevice, device)
 	var req TriageRequest
 	if !decode(w, r, &req) {
 		return

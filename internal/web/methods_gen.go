@@ -15,6 +15,7 @@ import (
 	"github.com/LightInn/argonis/internal/services"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/update"
 	"github.com/LightInn/argonis/internal/where"
 	"time"
 
@@ -110,6 +111,7 @@ var templateIdents = []string{
 	"Domain",
 	"Done",
 	"DoneAt",
+	"Download",
 	"EPSS",
 	"Ecosystem",
 	"Effect",
@@ -249,6 +251,7 @@ var templateIdents = []string{
 	"Local",
 	"Lots",
 	"Low",
+	"MD",
 	"Machines",
 	"Managed",
 	"Many",
@@ -565,6 +568,7 @@ func init() {
 		(*store.TargetSummary).OriginWhy,
 		(*store.TargetSummary).Unread,
 		(*time.ParseError).Error,
+		(*update.Client).Download,
 		actionRow.Many,
 		actionRow.ShowProject,
 		bump.Dep.ID,

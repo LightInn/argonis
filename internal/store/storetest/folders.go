@@ -57,7 +57,8 @@ func newTraceTargets(secret, mine store.Target) traceTargets {
 		debug9: store.Pkg{Ecosystem: ecoNpm, Name: "debug", Version: "2.6.9"},
 	}
 	t.jobs.CoolifyName = "Appli secrète jobs"
-	t.free.CoolifyName, t.free.CoolifyProject = "Appli libre", "Projet libre"
+	// Développée (dépôt git) : sa faille partie est pertinente, et figure dans « Corrigé ».
+	t.free.CoolifyName, t.free.CoolifyProject, t.free.CoolifyGit = "Appli libre", "Projet libre", "forge.exemple.fr/libre main abc"
 	return t
 }
 
@@ -71,7 +72,8 @@ func newTraceTargets(secret, mine store.Target) traceTargets {
 //   - une faille présente sur srv-secret seulement (oracle d'existence) ;
 //   - une source en échec sur srv-secret ;
 //   - la revérification d'un geste partagé par les deux dossiers (une image qui tourne dans
-//     chacun), en échec avec un message qui nomme srv-secret.
+//     chacun), en échec avec un message qui nomme srv-secret ;
+//   - un risque accepté en vigueur sur srv-secret, avec sa note (export d'audit).
 //
 // secret et mine sont les cibles déjà posées sur srv-secret et vps1 : leurs machines sont
 // resynchronisées avec elles.
@@ -154,6 +156,9 @@ func (t traceTargets) leave(tb testing.TB, st *store.Store) {
 		tb.Fatal("la fiche de la faille partie devait être purgée")
 	}
 	must(st.ReplaceScanSources(ctx, "srv-secret", []string{"docker"}, []report.Source{{Kind: "docker", Error: "srv-secret : socket Docker illisible"}}, true))
+	// Une décision en vigueur dans l'autre dossier, avec sa note et son auteur : l'export
+	// d'audit (colonnes de décision, « Décisions » du Markdown) ne la sort que pour lui.
+	must(st.SetTriage(store.WithActor(ctx, store.ActorPassword, ""), t.mirror.ID, vulnShared, store.StatusAccepted, "note secrète acceptée", time.Time{}))
 }
 
 func mustOf(tb testing.TB) func(error) {

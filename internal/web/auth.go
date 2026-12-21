@@ -105,6 +105,19 @@ func sessionFrom(ctx context.Context) *store.WebSession {
 	return ws
 }
 
+// actorOf : le contexte de la requête, avec qui décide (passkey, mot de passe, accès local),
+// pour l'auteur gardé avec une décision.
+func actorOf(ctx context.Context) context.Context {
+	ws := sessionFrom(ctx)
+	switch {
+	case ws != nil && ws.Method == store.SessionPasskey:
+		return store.WithActor(ctx, store.ActorPasskey, ws.PasskeyID)
+	case ws != nil, ctx.Value(basicKey{}) != nil:
+		return store.WithActor(ctx, store.ActorPassword, "")
+	}
+	return store.WithActor(ctx, store.ActorLocal, "")
+}
+
 // byPasskey dit si la requête vient d'une session ouverte par passkey d'administration (une
 // passkey de lecture ne donne aucun de ses droits).
 func byPasskey(r *http.Request) bool {

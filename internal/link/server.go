@@ -413,15 +413,11 @@ func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string,
 	if !decode(w, body, &rep, "inventaire") {
 		return
 	}
-	if err := ingest.Apply(ctx, s.Store, node, store.RoleSecondary, rep); err != nil {
+	if _, err := ingest.Receive(ctx, s.Store, node, rep); err != nil {
 		slog.Warn("inventaire refusé", "machine", node, "erreur", err)
 		_ = s.Store.NoteNodeError(ctx, node, rep.Version, "inventaire refusé par le principal : "+err.Error())
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
-	}
-	// Le collecteur croisera les nouveaux paquets avec OSV sous 10 s.
-	if err := s.Store.RequestScan(ctx, "match"); err != nil {
-		slog.Error("demande de correspondance", "erreur", err)
 	}
 	slog.Info("inventaire reçu", "machine", node, "conteneurs", len(rep.Containers), "images analysées", len(rep.Images))
 	writeJSON(w, ReportResponse{Status: "ok", PrimaryVersion: s.Version})

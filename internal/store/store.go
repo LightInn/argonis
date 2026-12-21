@@ -8,7 +8,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1003,6 +1005,30 @@ func (s *Store) UniquePackages(ctx context.Context) ([]PkgKey, error) {
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// InventoryKey résume ce dont dépend un rapprochement : les paquets distincts de la base et les
+// cibles présentes avec leur source. Deux clés égales : un rapprochement n'apprendrait rien de
+// plus (les constats d'une cible nouvelle sur des paquets connus suivent déjà, par jointure).
+func (s *Store) InventoryKey(ctx context.Context) (string, error) {
+	h := sha256.New()
+	for _, q := range []string{
+		`SELECT DISTINCT ecosystem, name, version FROM packages ORDER BY 1, 2, 3`,
+		`SELECT id, source, '' FROM targets WHERE present = 1 ORDER BY 1`,
+	} {
+		if err := s.each(ctx, q, func(r *sql.Rows) error {
+			var a, b, c string
+			if err := r.Scan(&a, &b, &c); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(h, "%s\x00%s\x00%s\n", a, b, c)
+			return err
+		}); err != nil {
+			return "", err
+		}
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // ---- Failles ----

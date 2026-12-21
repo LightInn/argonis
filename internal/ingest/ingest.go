@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -101,6 +102,25 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 		return err
 	}
 	return st.TouchNode(ctx, node, role, r.Version, time.Duration(r.IntervalS)*time.Second, strings.Join(r.Warnings, " ; "))
+}
+
+// Receive enregistre l'inventaire complet d'un secondaire (Apply), puis demande au collecteur
+// un rapprochement s'il change les paquets ou les cibles (store.InventoryKey) ; matched dit
+// s'il l'a demandé. Le même inventaire renvoyé à chaque tour du secondaire n'en demande pas :
+// chacun relançait un rapprochement complet au principal, plusieurs minutes de CPU pour rien.
+func Receive(ctx context.Context, st *store.Store, node string, r report.Report) (matched bool, err error) {
+	before, kerr := st.InventoryKey(ctx)
+	if err := Apply(ctx, st, node, store.RoleSecondary, r); err != nil {
+		return false, err
+	}
+	if after, err := st.InventoryKey(ctx); kerr == nil && err == nil && after == before {
+		return false, nil
+	}
+	// Le collecteur croisera les nouveaux paquets avec OSV sous 10 s.
+	if err := st.RequestScan(ctx, "match"); err != nil {
+		slog.Error("demande de correspondance", "erreur", err)
+	}
+	return true, nil
 }
 
 // ApplyTargets enregistre l'inventaire partiel d'une machine (Inventorier.BuildOnly) : seules

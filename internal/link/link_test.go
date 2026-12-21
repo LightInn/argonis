@@ -164,6 +164,23 @@ func TestJoinAndReport(t *testing.T) {
 	if kind, _ := p.st.TakeScanRequests(ctx); kind != "match" {
 		t.Fatalf("une correspondance OSV doit être demandée, got %q", kind)
 	}
+	// Le même inventaire, renvoyé au tour suivant du secondaire : rien à rapprocher de plus.
+	// Chaque envoi relançait un rapprochement complet au principal.
+	if err := c.Send(ctx, rep); err != nil {
+		t.Fatal(err)
+	}
+	if kind, _ := p.st.TakeScanRequests(ctx); kind != "" {
+		t.Fatalf("inventaire identique : aucune correspondance ne doit être demandée, got %q", kind)
+	}
+	// Un paquet nouveau en demande une.
+	rep.Host.Packages = append(rep.Host.Packages, report.Package{Ecosystem: "Debian:12", Name: "curl", Version: "7.88.1-10+deb12u5"})
+	if err := c.Send(ctx, rep); err != nil {
+		t.Fatal(err)
+	}
+	if kind, _ := p.st.TakeScanRequests(ctx); kind != "match" {
+		t.Fatalf("paquet nouveau : une correspondance doit être demandée, got %q", kind)
+	}
+	rep.Host.Packages = rep.Host.Packages[:1]
 	nodes, _ := p.st.Nodes(ctx, store.WholeFleet)
 	if len(nodes) != 2 || nodes[0].Name != "vps2" || nodes[0].LastSeen.IsZero() || nodes[0].Interval != time.Hour {
 		t.Fatalf("machines: %+v", nodes)

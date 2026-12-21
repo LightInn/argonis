@@ -604,10 +604,15 @@ func (c *Collector) Match(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Relire les fiches en base fait partie du rattachement : « vulns » ne dit plus que les
+	// téléchargements.
+	progress(ctx, PhaseLink, "", 0, len(m.results))
 	if err := m.loadKnown(ctx, all); err != nil {
 		return err
 	}
-	if err := m.link(ctx); err != nil {
+	err = m.link(ctx)
+	slog.Info("rapprochement", "paquets", len(keys), "fiches", len(m.byVuln), "téléchargées", len(stale), "relues en base", m.reread, "toutes relues", all)
+	if err != nil {
 		return err
 	}
 	if all {
@@ -637,6 +642,7 @@ type matchRun struct {
 	digested  map[string]bool
 	failed    map[string]error // téléchargement en échec
 	loadErr   map[string]error // fiche en base illisible
+	reread    int              // fiches relues en base (loadKnown)
 }
 
 // pairKey désigne une faille sur un paquet (par son index).
@@ -815,6 +821,7 @@ func (m *matchRun) loadKnown(ctx context.Context, all bool) error {
 	if err != nil {
 		return err
 	}
+	m.reread = len(reread)
 	err = m.c.Store.EachVulnRaw(ctx, reread, func(id, raw string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -905,7 +912,6 @@ func (m *matchRun) link(ctx context.Context) error {
 			sets = append(sets, store.PackageVulns{Key: m.keys[i], Vulns: pvs})
 		}
 	}
-	progress(ctx, PhaseLink, "", 0, len(m.results))
 	if err := m.c.Store.LinkVulns(ctx, sets); err != nil {
 		return err
 	}

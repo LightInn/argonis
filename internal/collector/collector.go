@@ -617,17 +617,6 @@ func (c *Collector) Match(ctx context.Context) error {
 	return nil
 }
 
-// rereadAll : faut-il relire toutes les fiches déjà en base, même celles dont les liens sont
-// écrits ? Oui au premier rapprochement d'une version d'Argonis (sa lecture des versions
-// corrigées a pu changer), et sans version connue.
-func (m *matchRun) rereadAll(ctx context.Context) (bool, error) {
-	if m.c.Version == "" {
-		return true, nil
-	}
-	v, err := m.c.Store.Meta(ctx, store.MetaMatchVersion)
-	return v != m.c.Version, err
-}
-
 // matchRun est un rapprochement en cours : les réponses d'OSV pour chaque paquet, et ce
 // qu'on a tiré de chaque fiche.
 //
@@ -822,25 +811,11 @@ func (m *matchRun) fail(id string, err error) {
 // version, une fiche retirée, ou toutes si all) sont relues et analysées : relire et décoder
 // chaque fiche à chaque tour était l'essentiel du CPU d'un rapprochement où rien ne change.
 func (m *matchRun) loadKnown(ctx context.Context, all bool) error {
-	var links map[store.PkgKey]map[string]string
-	if !all {
-		var err error
-		if links, err = m.c.Store.KnownLinks(ctx); err != nil {
-			return err
-		}
+	reread, err := m.toReread(ctx, all)
+	if err != nil {
+		return err
 	}
-	var reread []string
-	for id, pkgs := range m.byVuln {
-		if m.digested[id] || m.failed[id] != nil {
-			continue
-		}
-		if !all && m.fromLinks(id, pkgs, links) {
-			continue
-		}
-		reread = append(reread, id)
-	}
-	slices.Sort(reread)
-	err := m.c.Store.EachVulnRaw(ctx, reread, func(id, raw string) error {
+	err = m.c.Store.EachVulnRaw(ctx, reread, func(id, raw string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -865,6 +840,37 @@ func (m *matchRun) loadKnown(ctx context.Context, all bool) error {
 
 // errVulnGone : une fiche connue au début du rapprochement n'est plus en base (purgée entre-temps).
 var errVulnGone = errors.New("fiche absente de la base")
+
+// toReread : les fiches à relire en base, les autres reprenant leurs liens (fromLinks).
+func (m *matchRun) toReread(ctx context.Context, all bool) ([]string, error) {
+	var links map[store.PkgKey]map[string]string
+	if !all {
+		var err error
+		if links, err = m.c.Store.KnownLinks(ctx); err != nil {
+			return nil, err
+		}
+	}
+	var reread []string
+	for id, pkgs := range m.byVuln {
+		if m.digested[id] || m.failed[id] != nil || (!all && m.fromLinks(id, pkgs, links)) {
+			continue
+		}
+		reread = append(reread, id)
+	}
+	slices.Sort(reread)
+	return reread, nil
+}
+
+// rereadAll : faut-il relire toutes les fiches déjà en base, même celles dont les liens sont
+// écrits ? Oui au premier rapprochement d'une version d'Argonis (sa lecture des versions
+// corrigées a pu changer), et sans version connue.
+func (m *matchRun) rereadAll(ctx context.Context) (bool, error) {
+	if m.c.Version == "" {
+		return true, nil
+	}
+	v, err := m.c.Store.Meta(ctx, store.MetaMatchVersion)
+	return v != m.c.Version, err
+}
 
 // fromLinks reprend des liens en base la version corrigée de la fiche id pour chacun de ses
 // paquets ; faux (rien n'est repris) si l'un d'eux n'a pas encore ce lien.

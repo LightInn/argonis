@@ -276,15 +276,7 @@ func serveOSV(addr string, secondaries int) error {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})
-	mux.HandleFunc("PUT /mode", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(io.LimitReader(r.Body, 16))
-		switch string(b) {
-		case "stable", "touch":
-			stable.Store(string(b) == "stable")
-		default:
-			http.Error(w, "mode : stable ou touch", http.StatusBadRequest)
-		}
-	})
+	mux.HandleFunc("PUT /mode", setMode(&stable))
 	mux.HandleFunc("GET /v1/vulns/{id}", func(w http.ResponseWriter, r *http.Request) {
 		raw, err := f.Raw(r.PathValue("id"))
 		if err != nil {
@@ -296,6 +288,19 @@ func serveOSV(addr string, secondaries int) error {
 	})
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	return srv.ListenAndServe()
+}
+
+// setMode : PUT /mode, « stable » (les fiches gardent leur date) ou « touch » (toutes modifiées).
+func setMode(stable *atomic.Bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 16))
+		switch string(b) {
+		case "stable", "touch":
+			stable.Store(string(b) == "stable")
+		default:
+			http.Error(w, "mode : stable ou touch", http.StatusBadRequest)
+		}
+	}
 }
 
 // wait attend une analyse en cours (running) ou la fin de la dernière (done).

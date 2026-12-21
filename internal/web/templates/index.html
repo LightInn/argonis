@@ -110,9 +110,10 @@
   <p class="small">Les alertes et le rapport de la semaine y renvoient. Est-ce bien celle-ci ?</p>
   <form class="onboard-form" hx-post="/bienvenue/address" hx-target="#onboarding" hx-swap="outerHTML">
     <label class="sr-only" for="onboard-url">Adresse du dashboard</label>
-    <input id="onboard-url" name="value" type="url" required value="{{.Guess}}">
+    <input id="onboard-url" name="value" type="url" required value="{{.Guess}}"{{if .Clear}} aria-describedby="onboard-url-clear"{{end}}>
     <button class="btn" type="submit">C'est elle</button>
   </form>
+  {{if .Clear}}<p id="onboard-url-clear" class="exposed small">En clair : les liens des alertes le seront aussi, et une passkey ne s'y enregistre pas. Un nom de domaine en HTTPS est préférable.</p>{{end}}
   {{else if eq .ID "repos"}}
   <p class="small">Avec vos dépôts (GitHub, GitLab, Forgejo), chaque mise à jour dit quel fichier modifier, et les PR de Renovate prêtes à fusionner remontent ici. Un jeton en lecture suffit.</p>
   <p><a class="btn" href="/parametres?tab=connectors">Connecter un dépôt</a></p>

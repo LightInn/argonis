@@ -134,7 +134,7 @@ func (s *Server) dashboardLink(r *http.Request) string {
 	if s.Fallback.DashboardURL != "" {
 		return s.Fallback.DashboardURL
 	}
-	scheme := "http"
+	scheme := schemeHTTP
 	if isHTTPS(r) {
 		scheme = schemeHTTPS
 	}

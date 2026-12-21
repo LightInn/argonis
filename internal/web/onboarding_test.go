@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -147,5 +148,67 @@ func TestOnboardingHiddenFromReaders(t *testing.T) {
 	}
 	if b := readerC.do(http.MethodGet, "/", nil, nil).Body.String(); strings.Contains(b, `id="onboarding"`) {
 		t.Error("lecture seule : pas de carte d'installation")
+	}
+}
+
+// L'adresse du dashboard : une adresse en clair (http://IP, cas réel d'un serveur sans domaine)
+// est proposée et acceptée, mais la carte dit qu'elle est en clair ; un domaine en HTTPS déjà
+// connu (celui d'une passkey) passe devant.
+func TestOnboardingAddressInClear(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	if err := st.SetMeta(ctx, metaOnboardingSkipped, "alerts"); err != nil {
+		t.Fatal(err)
+	}
+	const warn = "En clair : les liens des alertes le seront aussi"
+	page := func(host string) string {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://"+host+"/", http.NoBody)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+
+	b := page("203.0.113.5:8484")
+	if !strings.Contains(b, `value="http://203.0.113.5:8484"`) || !strings.Contains(b, warn) {
+		t.Errorf("http://IP : proposée, et dite en clair : %s", b)
+	}
+	if b := page("localhost:8484"); !strings.Contains(b, `value="http://localhost:8484"`) || strings.Contains(b, warn) {
+		t.Error("localhost (tunnel SSH) : pas en clair sur le réseau")
+	}
+	// Derrière un proxy de confiance (l'en-tête d'un autre client est retiré plus haut).
+	viaProxy := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://argonis.exemple.fr/", http.NoBody)
+	viaProxy.Header.Set("X-Forwarded-Proto", "https")
+	if got := srv.dashboardGuess(viaProxy); got != "https://argonis.exemple.fr" || inClear(got) {
+		t.Errorf("HTTPS derrière un proxy : proposée telle quelle (%s)", got)
+	}
+
+	// Une passkey enregistrée sur un domaine : ce domaine, en HTTPS, plutôt que l'adresse IP.
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://203.0.113.5:8484/", http.NoBody)
+	if _, err := st.AddPasskey(ctx, store.Passkey{CredID: "c1", Name: "tunnel", RPID: "localhost", Credential: []byte("{}"), Role: store.RoleAdmin}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.dashboardGuess(req); got != "http://203.0.113.5:8484" {
+		t.Errorf("passkey sur localhost seulement : %s", got)
+	}
+	if _, err := st.AddPasskey(ctx, store.Passkey{CredID: "c2", Name: "domaine", RPID: "argonis.exemple.fr", Credential: []byte("{}"), Role: store.RoleAdmin}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.dashboardGuess(req); got != "https://argonis.exemple.fr" || inClear(got) {
+		t.Errorf("domaine connu : %s", got)
+	}
+
+	// Acceptée quand même, avec le même avertissement.
+	w := post(t, h, "/bienvenue/address", url.Values{"value": {"http://203.0.113.5:8484"}}, true)
+	if !strings.Contains(w.Body.String(), "en clair : les liens des alertes le seront aussi") {
+		t.Errorf("adresse en clair enregistrée sans le dire : %s", w.Body.String())
+	}
+	if v, _ := settings.Load(ctx, st); v["alerts.dashboard_url"] != "http://203.0.113.5:8484" {
+		t.Errorf("adresse en clair refusée : %v", v)
 	}
 }

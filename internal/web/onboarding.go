@@ -3,7 +3,9 @@ package web
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -40,7 +42,8 @@ type onboardStep struct {
 	ID      string
 	N, Of   int
 	Later   []string // les étapes suivantes, nommées
-	Guess   string   // adresse du dashboard devinée de la requête
+	Guess   string   // adresse du dashboard proposée : un domaine en HTTPS connu, sinon celle de la requête
+	Clear   bool     // l'adresse proposée est en clair (http, hors localhost)
 	Off     bool     // contrôle d'intrusion désactivé
 	Message string   // ce que le dernier geste a fait
 	Error   string
@@ -79,7 +82,11 @@ func (s *Server) onboarding(r *http.Request) (*onboardStep, error) {
 	if len(todo) == 0 {
 		return nil, nil //nolint:nilnil // rien à proposer : pas de carte
 	}
-	st := &onboardStep{ID: todo[0], N: slices.Index(onboardingSteps, todo[0]) + 1, Of: len(onboardingSteps), Guess: dashboardGuess(r)}
+	st := &onboardStep{ID: todo[0], N: slices.Index(onboardingSteps, todo[0]) + 1, Of: len(onboardingSteps)}
+	if st.ID == stepAddress {
+		st.Guess = s.dashboardGuess(r)
+		st.Clear = inClear(st.Guess)
+	}
 	for _, id := range todo[1:] {
 		st.Later = append(st.Later, onboardingTitles[id])
 	}
@@ -121,13 +128,41 @@ func value(cur []settings.Current, key string) string {
 	return ""
 }
 
-// dashboardGuess : l'adresse par laquelle ce navigateur voit le dashboard.
-func dashboardGuess(r *http.Request) string {
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == schemeHTTPS {
+// dashboardGuess : l'adresse à proposer pour le dashboard. Celle par laquelle ce navigateur le
+// voit quand elle est en HTTPS sur un nom de domaine ; sinon un domaine en HTTPS déjà connu
+// (celui d'une passkey enregistrée : le dashboard y a été servi), plutôt qu'une adresse en
+// clair ou une adresse IP ; à défaut, celle de la requête, que la carte dit en clair.
+func (s *Server) dashboardGuess(r *http.Request) string {
+	scheme := schemeHTTP
+	if isHTTPS(r) {
 		scheme = schemeHTTPS
 	}
-	return scheme + "://" + r.Host
+	seen := scheme + "://" + r.Host
+	if scheme == schemeHTTPS && net.ParseIP(hostOnly(r.Host)) == nil {
+		return seen
+	}
+	ps, err := s.Store.Passkeys(r.Context())
+	if err != nil {
+		return seen
+	}
+	for _, p := range slices.Backward(ps) { // la plus récente d'abord
+		if p.RPID != "" && p.RPID != hostLocal && net.ParseIP(p.RPID) == nil {
+			return schemeHTTPS + "://" + p.RPID
+		}
+	}
+	return seen
+}
+
+// inClear : une adresse de dashboard en clair (http) ailleurs que sur la machine même. Les
+// liens des alertes y mènent en clair, et une passkey ne s'y enregistre pas.
+func inClear(addr string) bool {
+	u, err := url.Parse(addr)
+	if err != nil || u.Scheme != schemeHTTP {
+		return false
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	return host != hostLocal && (ip == nil || !ip.IsLoopback())
 }
 
 // onboardingAction fait le geste d'une étape depuis sa carte, puis montre la suivante.
@@ -178,7 +213,11 @@ func (s *Server) onboardingDo(ctx context.Context, r *http.Request) (string, err
 		if errs := settings.FieldErrors(ch); len(errs) > 0 {
 			return "", inputError(errs[keyDashboardURL])
 		}
-		return "Adresse enregistrée : les alertes y mènent.", save(ch)
+		msg := "Adresse enregistrée : les alertes y mènent."
+		if inClear(val) {
+			msg = "Adresse enregistrée, en clair : les liens des alertes le seront aussi."
+		}
+		return msg, save(ch)
 	case stepIntrusion:
 		return "Contrôle d'intrusion activé : premier passage cette nuit, à l'heure creuse.", save(settings.Change{Set: map[string]string{"intrusion.interval": "24h"}})
 	}
@@ -205,4 +244,5 @@ func (s *Server) skipStep(ctx context.Context, step string) (string, error) {
 const (
 	keyDashboardURL = "alerts.dashboard_url" // réglage : adresse publique du dashboard
 	schemeHTTPS     = "https"
+	schemeHTTP      = "http"
 )

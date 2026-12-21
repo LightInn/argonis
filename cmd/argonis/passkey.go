@@ -8,10 +8,14 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
 )
+
+const schemeHTTPS = "https"
 
 // runPasskey gère les passkeys du dashboard : un code à usage unique pour en enregistrer une
 // (la première ne peut pas l'être autrement), leur liste et leur révocation.
@@ -69,20 +73,67 @@ func passkeyAdd(ctx context.Context, cfg config.Config, st *store.Store, role st
 		what = "d'une passkey en lecture seule (sans réglages ni suivi, aucune modification)"
 	}
 	fmt.Printf("    Code d'enregistrement %s, à usage unique, valable jusqu'à %s :\n\n      %s\n\n", what, exp.Local().Format("15:04"), code)
-	fmt.Printf("    Ouvrez la page de connexion du dashboard, collez ce code et suivez le navigateur :\n\n      %s\n\n", loginURL(cfg))
-	fmt.Println("    Les passkeys demandent HTTPS et un nom de domaine stable (ARGONIS_DASHBOARD_URL), ou http://localhost par un tunnel SSH.")
+	fmt.Print(loginHelp(dashboardBase(ctx, cfg, st), cfg.Listen))
 	return nil
 }
 
-// loginURL : l'adresse de la page de connexion, d'après ce que la configuration en dit.
-func loginURL(cfg config.Config) string {
-	for _, base := range []string{cfg.DashboardURL, cfg.PublicURL} {
-		if u, err := url.Parse(base); err == nil && u.Hostname() != "" {
-			return "https://" + u.Host + "/connexion"
+// dashboardBase : l'adresse du dashboard telle qu'elle est réglée, celle de la base (réglage
+// alerts.dashboard_url) d'abord, sinon ARGONIS_DASHBOARD_URL. Vide : rien n'est réglé.
+func dashboardBase(ctx context.Context, cfg config.Config, st *store.Store) string {
+	if cur, _, err := settings.Snapshot(ctx, st, cfg); err == nil {
+		for _, c := range cur {
+			if c.Key == "alerts.dashboard_url" && c.Value != "" {
+				return c.Value
+			}
 		}
 	}
-	target, port := tunnelTarget(cfg.Listen)
-	return "http://localhost:" + port + "/connexion (tunnel SSH : ssh -L " + port + ":" + target + ":" + port + " serveur)"
+	return cfg.DashboardURL
+}
+
+// loginHelp dit où ouvrir la page de connexion pour enregistrer une passkey, d'après l'adresse
+// réglée du dashboard (base, vide si aucune) et celle où il écoute (listen). Une passkey ne
+// s'enregistre que sur HTTPS avec un nom de domaine, ou sur localhost : une autre adresse est
+// montrée telle quelle, puis le tunnel SSH qui mène à localhost.
+func loginHelp(base, listen string) string {
+	target, port := tunnelTarget(listen)
+	tunnel := func(local string) string {
+		return "ssh -L " + local + ":" + target + ":" + port + " serveur"
+	}
+	viaTunnel := "    Depuis votre poste, ouvrez un tunnel SSH :\n\n      " + tunnel(port) +
+		"\n\n    puis ouvrez la page de connexion, " + pasteCode + " :\n\n      http://localhost:" + port + "/connexion\n" +
+		"\n    Avec un nom de domaine en HTTPS (réglage « adresse du dashboard »), le tunnel devient inutile.\n"
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != schemeHTTPS) {
+		return listenHelp(listen, port) + viaTunnel
+	}
+	login := strings.TrimRight(base, "/") + "/connexion"
+	host := u.Hostname()
+	switch {
+	case host == hostLocal:
+		return "    Ouvrez la page de connexion du dashboard, " + pasteCode + " :\n\n      " + login +
+			"\n\n    Depuis un autre poste, ouvrez d'abord un tunnel SSH : " + tunnel(cmp.Or(u.Port(), port)) + "\n"
+	case u.Scheme == schemeHTTPS && net.ParseIP(host) == nil:
+		return "    Ouvrez la page de connexion du dashboard, " + pasteCode + " :\n\n      " + login + "\n"
+	case net.ParseIP(host) != nil:
+		return "    Le dashboard est réglé sur " + login + ", mais une passkey ne vaut pas pour une adresse IP.\n" + viaTunnel
+	}
+	return "    Le dashboard est réglé sur " + login + ", mais une passkey demande HTTPS.\n" + viaTunnel
+}
+
+const pasteCode = "collez ce code et suivez le navigateur"
+
+// listenHelp : où le dashboard répond, quand aucune adresse n'est réglée.
+func listenHelp(listen, port string) string {
+	if isLoopback(listen) {
+		return "    Le dashboard n'écoute que sur ce serveur (" + listen + ").\n"
+	}
+	where := "http://" + listen
+	if host, _, err := net.SplitHostPort(listen); err == nil {
+		if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+			where = "http://<adresse du serveur>:" + port
+		}
+	}
+	return "    Le dashboard répond sur " + where + ", en clair : une passkey ne s'y enregistre pas.\n"
 }
 
 // tunnelTarget : où le tunnel SSH doit aboutir, vu du serveur, pour joindre le dashboard. Une

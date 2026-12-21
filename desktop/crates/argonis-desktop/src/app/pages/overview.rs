@@ -76,7 +76,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             w::enter_block(ui, next(), |ui| keep(old_server(ui, &s)));
         } else if let Some(plan) = &plan {
             for (i, part) in parts(plan).iter().enumerate() {
-                w::enter_block(ui, next(), |ui| keep(section(ui, i, part)));
+                w::enter_block(ui, next(), |ui| keep(section(ui, i, part, plan.decisions())));
             }
             w::enter_block(ui, next(), |ui| keep(decided(ui, plan)));
             w::enter_block(ui, next(), |ui| keep(upkeep(ui, plan)));
@@ -306,17 +306,24 @@ fn parts(plan: &Plan) -> Vec<Part<'_>> {
 }
 
 /// Une part : son titre, puis une carte par geste
-fn section(ui: &mut egui::Ui, key: usize, part: &Part<'_>) -> Option<Go> {
+fn section(ui: &mut egui::Ui, key: usize, part: &Part<'_>, decide: bool) -> Option<Go> {
     ui.add_space(theme::S2);
     w::section_title(ui, part.title, &part.note);
     ui.add_space(theme::S2);
-    cards(ui, ("part", key), &part.acts, part.open)
+    cards(ui, ("part", key), &part.acts, Show { open: part.open, decide })
 }
 
-fn cards(ui: &mut egui::Ui, key: (&str, usize), acts: &[&Action], open: bool) -> Option<Go> {
+/// Comment montrer une carte : dépliée, et si le serveur sait décider d'un geste
+#[derive(Clone, Copy)]
+struct Show {
+    open: bool,
+    decide: bool,
+}
+
+fn cards(ui: &mut egui::Ui, key: (&str, usize), acts: &[&Action], show: Show) -> Option<Go> {
     let mut go = None;
     for (i, a) in acts.iter().enumerate() {
-        if let Some(g) = action_card(ui, (key, i), a, open) {
+        if let Some(g) = action_card(ui, (key, i), a, show) {
             go = Some(g);
         }
         ui.add_space(theme::GAP);
@@ -338,7 +345,7 @@ fn decided(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
         ui,
         |ui| {
             ui.add_space(theme::S2);
-            go = cards(ui, ("decided", 0), &acts, false);
+            go = cards(ui, ("decided", 0), &acts, Show { open: false, decide: true });
         },
     );
     go
@@ -360,7 +367,7 @@ fn upkeep(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
         ui,
         |ui| {
             ui.add_space(theme::S2);
-            go = cards(ui, ("upkeep", 0), &acts, false);
+            go = cards(ui, ("upkeep", 0), &acts, Show { open: false, decide: plan.decisions() });
         },
     );
     go
@@ -378,19 +385,19 @@ fn action_card(
     ui: &mut egui::Ui,
     key: impl std::hash::Hash + std::fmt::Debug + Copy,
     a: &Action,
-    open: bool,
+    show: Show,
 ) -> Option<Go> {
     let mut go = None;
     let r = ui.scope(|ui| {
         w::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = theme::S1;
             go = action_head(ui, a);
-            if open {
-                how(ui, key, a, &mut go);
+            if show.open {
+                how(ui, key, a, show.decide, &mut go);
             } else {
                 egui::CollapsingHeader::new(theme::T_XS.rich("Comment faire", theme::SUB))
                     .id_salt(("act_how", key))
-                    .show(ui, |ui| how(ui, key, a, &mut go));
+                    .show(ui, |ui| how(ui, key, a, show.decide, &mut go));
             }
         });
     });
@@ -410,7 +417,13 @@ fn action_card(
 }
 
 /// Comment faire : les étapes, la commande, les liens, les failles corrigées
-fn how(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, a: &Action, go: &mut Option<Go>) {
+fn how(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash + std::fmt::Debug + Copy,
+    a: &Action,
+    decide_too: bool,
+    go: &mut Option<Go>,
+) {
     // Les remarques communes à plusieurs gestes sont dites une fois, au pied de la page
     let own: Vec<&String> = a.steps.iter().filter(|s| !a.notes.contains(s)).collect();
     if !own.is_empty() {
@@ -436,7 +449,8 @@ fn how(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, a:
             *go = Some(g);
         }
     }
-    if let Some(g) = decide(ui, key, a) {
+    // Un serveur qui ne sait pas décider d'un geste (v0.14 et avant) : rien à proposer
+    if decide_too && let Some(g) = decide(ui, key, a) {
         *go = Some(g);
     }
 }
@@ -872,6 +886,10 @@ mod tests {
         // Une décision tombée remet le geste à faire ; une qui tient le range à part
         let a = Action { relevant: Some(1), decision: Some(lapsed), ..Default::default() };
         assert!(a.useful() && !a.decided());
+        // Un serveur d'avant la décision sur un geste n'envoie pas `decided` : rien à proposer
+        let old: Plan = serde_json::from_str(r#"{"actions": []}"#).unwrap();
+        let new: Plan = serde_json::from_str(r#"{"actions": [], "decided": 0}"#).unwrap();
+        assert!(!old.decisions() && new.decisions());
         let stalled = ActionAuto { state: "stalled".into(), ..Default::default() };
         assert_eq!(auto_note(&stalled).as_deref(), Some("dernier passage inconnu"));
         assert_eq!(auto_note(&ActionAuto { state: "pending".into(), ..Default::default() }), None);

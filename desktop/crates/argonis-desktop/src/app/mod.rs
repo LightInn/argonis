@@ -251,6 +251,23 @@ fn fresh_urgent(seen: Option<&BTreeSet<String>>, p: &argonis_client::model::Plan
         .collect()
 }
 
+/// Une décision sur un geste refusée, en une phrase. Un 404 sans message du serveur vient de
+/// son routeur : la route n'existe pas (serveur d'avant la décision sur un geste) ; avec un
+/// message, c'est le geste qui n'est plus dans le plan.
+fn decision_failure(e: &Error) -> String {
+    let Error::Api { status: status @ (404 | 405), message, .. } = e else { return describe(e) };
+    if message.starts_with(NO_MESSAGE) {
+        "Ce serveur Argonis ne sait pas encore décider d'un geste : mettez-le à jour.".to_owned()
+    } else if *status == 404 {
+        "Ce geste n'est plus dans le plan : il a changé ou il est fait. Actualisez.".to_owned()
+    } else {
+        describe(e)
+    }
+}
+
+/// Le début du message d'une erreur que le serveur n'a pas expliquée (`argonis_client::api`)
+const NO_MESSAGE: &str = "le serveur a répondu";
+
 /// L'erreur dit que le serveur n'a pas pu être joint (réseau, délai, ou un mandataire qui ne
 /// le joint plus), et non qu'il a répondu par une erreur. Un certificat qui a changé n'est pas
 /// un serveur injoignable : c'est un serveur qu'on refuse de croire.
@@ -826,7 +843,7 @@ impl App {
                     self.notify(text);
                     self.refresh_summary(&id);
                 }
-                Err(e) => self.fail(describe(&e)),
+                Err(e) => self.fail(decision_failure(&e)),
             },
             Msg::Vuln(id, r) => self.on_vuln(&id, r),
             Msg::Forgot(id, r) => self.on_forgot(&id, r.is_ok()),
@@ -1295,6 +1312,14 @@ mod tests {
         plan.actions[1].auto =
             Some(argonis_client::model::ActionAuto { state: "pending".into(), ..Default::default() });
         assert_eq!(fresh_urgent(Some(&seen), &plan), Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn a_decision_refused_says_why_in_one_sentence() {
+        let api = |status, message: &str| Error::Api { status, code: ApiCode::NotFound, message: message.into() };
+        assert!(decision_failure(&api(404, "geste inconnu ou déjà fait")).contains("plus dans le plan"));
+        let old = api(404, "le serveur a répondu 404 Not Found");
+        assert!(decision_failure(&old).contains("mettez-le à jour"), "{}", decision_failure(&old));
     }
 
     const PIN: &str =

@@ -422,7 +422,7 @@ pub struct HistoryEvent {
     pub status: String,
     /// Justification de la décision
     pub note: String,
-    /// Décision sur un geste entier (v0.14) : son identifiant, sans cible ni faille
+    /// Décision sur un geste entier (v0.15) : son identifiant, sans cible ni faille
     #[serde(skip_serializing_if = "String::is_empty")]
     pub action_id: String,
     /// Et son titre
@@ -501,8 +501,9 @@ pub struct Plan {
     pub ready: u32,
     /// Aucun dépôt d'infrastructure connecté (v0.11) : à dire une fois, pas à chaque geste
     pub no_repo: bool,
-    /// Gestes décidés (en cours, reportés, risque accepté) dont la décision tient (v0.14)
-    pub decided: u32,
+    /// Gestes décidés (en cours, reportés, risque accepté) dont la décision tient (v0.15)
+    /// Absent d'un serveur qui ne sait pas décider d'un geste (v0.14 et avant)
+    pub decided: Option<u32>,
     /// Le noyau de chaque machine dont le noyau a des failles (v0.13)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub kernels: Vec<Kernel>,
@@ -597,15 +598,15 @@ pub struct Action {
     pub service: Option<ActionService>,
     /// La commande qui vérifie après coup (v0.12)
     pub verify: String,
-    /// Exposition à vérifier : la machine n'a aucune adresse publique, rien d'urgent (v0.14)
+    /// Exposition à vérifier : la machine n'a aucune adresse publique, rien d'urgent (v0.15)
     pub to_check: bool,
-    /// Plusieurs projets sur la même image de base, reconstruits par un seul geste (v0.14)
+    /// Plusieurs projets sur la même image de base, reconstruits par un seul geste (v0.15)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<String>,
-    /// La machine installe seule ses correctifs (v0.14)
+    /// La machine installe seule ses correctifs (v0.15)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto: Option<ActionAuto>,
-    /// La décision prise sur le geste entier (v0.14)
+    /// La décision prise sur le geste entier (v0.15)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision: Option<ActionDecision>,
 }
@@ -708,6 +709,12 @@ impl Plan {
     #[must_use]
     pub fn useful(&self) -> usize {
         self.actions.iter().filter(|a| a.useful()).count()
+    }
+
+    /// Le serveur sait décider d'un geste entier (`POST /api/v1/actions/decision`)
+    #[must_use]
+    pub const fn decisions(&self) -> bool {
+        self.decided.is_some()
     }
 
     /// Les gestes urgents

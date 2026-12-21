@@ -435,7 +435,7 @@ pub(super) fn plan(summary: &Summary, vulns: &[Vuln], extra: &Extra) -> Plan {
     });
     Plan {
         urgent: count(actions.iter().filter(|a| a.urgent).count()),
-        decided: count(actions.iter().filter(|a| a.decided()).count()),
+        decided: Some(count(actions.iter().filter(|a| a.decided()).count())),
         open: distinct(&open),
         fixable: distinct(&fixable),
         waiting: distinct(&open) - distinct(&fixable),

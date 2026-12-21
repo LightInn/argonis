@@ -101,7 +101,7 @@ fn plan_and_vuln() {
     // Les mises à jour automatiques d'une machine qui ne passent plus, dites par son geste
     assert!(plan.actions.iter().any(|a| a.auto.as_ref().is_some_and(|x| x.state == "stalled")));
     // Un geste décidé : hors des urgents, compté à part, en dernier
-    assert_eq!(plan.decided, 1);
+    assert_eq!(plan.decided, Some(1));
     assert!(plan.actions.last().is_some_and(|a| a.decided() && !a.urgent && !a.useful()));
     // Ce que l'API a gagné en v0.11 et v0.12, présent dans la démonstration
     assert!(plan.no_repo);
@@ -130,7 +130,7 @@ fn a_whole_gesture_is_decided_then_reopened() {
     let a = plan.actions.iter().find(|a| a.id == urgent).unwrap();
     assert!(a.decided() && !a.urgent, "sorti des urgents");
     assert_eq!(a.decision.as_ref().map(|d| d.note.as_str()), Some("PR ouverte"));
-    assert_eq!(plan.decided, 2);
+    assert_eq!(plan.decided, Some(2));
     // Retirer la décision : le geste est de nouveau urgent
     conn.decide_action(&urgent, "open", "", "").unwrap();
     let plan = conn.actions().unwrap();

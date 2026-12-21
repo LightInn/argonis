@@ -194,6 +194,15 @@ pub fn limited_sentence(folder: &str) -> String {
     }
 }
 
+/// Une fiche que le serveur ne donne pas (404 `not_found`) : pour un accès limité, la faille est
+/// absente de ce dossier et rien ne dit si elle existe ailleurs (v0.19) ; sinon, inconnue.
+#[must_use]
+pub fn vuln_missing(limited: Option<&str>) -> String {
+    let Some(f) = limited else { return "Faille inconnue de ce serveur.".to_owned() };
+    let seen = if f.is_empty() { "un seul dossier".to_owned() } else { format!("dossier {f}") };
+    format!("Faille absente de ce que voit cet accès ({seen}) : il ne dit pas si elle existe ailleurs sur le serveur.")
+}
+
 impl Default for ServerView {
     fn default() -> Self {
         Self {
@@ -1146,6 +1155,11 @@ impl App {
         v.vuln_loading = false;
         match r {
             Ok(x) => v.vuln = Some(x),
+            // Une fiche absente n'est pas une panne du serveur : un avis, rien de plus
+            Err(e) if e.api_code() == Some(&argonis_client::error::ApiCode::NotFound) => {
+                let msg = vuln_missing(v.limited.as_deref());
+                self.warn(msg);
+            }
             Err(e) => self.on_error(id, &e),
         }
     }
@@ -1411,6 +1425,9 @@ mod tests {
         v.limit("");
         assert_eq!(v.limited.as_deref(), Some("clients"));
         assert_eq!(limited_sentence(""), "Cet accès ne voit qu'un dossier");
+        // v0.19 : la fiche d'une faille absente du dossier répond 404, comme une faille inconnue
+        assert!(vuln_missing(Some("clients")).starts_with("Faille absente de ce que voit cet accès (dossier clients)"));
+        assert_eq!(vuln_missing(None), "Faille inconnue de ce serveur.");
     }
 
     const PIN: &str =

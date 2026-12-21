@@ -62,6 +62,11 @@ pub fn breach(r: &IntrusionReport) -> Option<Breach> {
 /// Le signal en une phrase, sans jargon : ce qui est arrivé, sur quoi, où (`breachTitle` du
 /// dashboard)
 fn breach_title(g: &IntrusionSignal) -> String {
+    // Un élément qu'un contrôle ne peut pas lire (lien en boucle, fichier trop gros) : un signal
+    // comme un autre (v0.19), dont le contrôle n'est pas le sujet
+    if g.key.starts_with("illisible:") {
+        return format!("Un fichier que le contrôle ne peut pas lire sur {}", g.node);
+    }
     let added = g.change == "added";
     let name = g.key.split_once(':').map_or(g.key.as_str(), |(_, n)| n);
     let node = &g.node;
@@ -133,6 +138,15 @@ mod tests {
         assert_eq!(
             breach_title(&signal("ports", "port:tcp:4444", "removed", "haute")),
             "Un signal d'intrusion haute sur srv-a"
+        );
+        // v0.19 : un fichier illisible (lien en boucle, plus d'un Mo) est une règle haute ; son
+        // titre ne dit pas que les droits root ont changé
+        let unread = signal("sudoers", "illisible:/etc/sudoers.d/boucle", "rule", "haute");
+        assert_eq!(breach_title(&unread), "Un fichier que le contrôle ne peut pas lire sur srv-a");
+        let only = IntrusionReport { signals: vec![unread], ..Default::default() };
+        assert_eq!(
+            breach(&only).map(|b| b.title).as_deref(),
+            Some("Un fichier que le contrôle ne peut pas lire sur srv-a")
         );
 
         let low = signal("cron", "cron:/etc/cron.d/x", "added", "moyenne");

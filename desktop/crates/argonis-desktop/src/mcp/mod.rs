@@ -111,7 +111,8 @@ accord.
 Accès limité à un dossier (v0.19) : un poste peut être appairé pour lire un seul dossier. argonis_summary porte \
 alors limited_to (le dossier) et access ; seuls argonis_summary, argonis_findings, argonis_vuln, argonis_remediation \
 et argonis_actions répondent, le reste (historique, intrusions, réglages, veille, toute écriture) est refusé. Dites \
-« cet accès ne voit que le dossier X », jamais une panne ni un serveur injoignable, et ne réessayez pas.
+« cet accès ne voit que le dossier X », jamais une panne ni un serveur injoignable, et ne réessayez pas. La fiche \
+d'une faille que ce dossier n'a pas répond comme une faille inconnue : dites « absente de ce que voit cet accès ».
 
 Plusieurs serveurs peuvent être appairés : argonis_servers les liste ; chaque outil accepte server (nom ou \
 identifiant), sinon le premier serveur approuvé est utilisé. Les dates sont en RFC3339 UTC.";
@@ -460,24 +461,34 @@ impl Hub {
 
     /// Une lecture, avec le nom du serveur ajouté à la réponse. Une session perdue est rouverte une fois.
     fn read(&mut self, server: Option<&str>, path: &[&str], query: &[(&str, String)]) -> Result<Value, Fail> {
+        let (p, r) = self.fetch(server, path, query)?;
+        r.map_err(|e| explain(&p, &e))
+    }
+
+    /// Une lecture dont l'appelant veut l'erreur du serveur : Err pour un serveur qu'on ne peut
+    /// pas joindre, la réponse d'erreur sinon, avec le profil lu.
+    fn fetch(
+        &mut self,
+        server: Option<&str>,
+        path: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<(Profile, Result<Value, Error>), Fail> {
         let p = self.pick(server)?;
         let (label, c) = self.conn(server)?;
-        match c.get_json(path, query) {
-            Ok(mut v) => {
-                if let Some(o) = v.as_object_mut() {
-                    o.insert("server".into(), Value::String(label));
-                }
-                Ok(v)
+        let r = c.get_json(path, query).map(|mut v| {
+            if let Some(o) = v.as_object_mut() {
+                o.insert("server".into(), Value::String(label));
             }
-            Err(e) => {
-                // Un appareil limité à un dossier garde sa session : la route lui est fermée, rien
-                // n'est en panne (ni nouvel essai ni déconnexion)
-                if e.limited_folder().is_none() {
-                    self.conns.remove(&p.device_id);
-                }
-                Err(explain(&p, &e))
+            v
+        });
+        if let Err(e) = &r {
+            // Un appareil limité à un dossier garde sa session : la route lui est fermée, rien
+            // n'est en panne (ni nouvel essai ni déconnexion). Une faille ou une cible inconnue non plus.
+            if e.limited_folder().is_none() && e.api_code() != Some(&ApiCode::NotFound) {
+                self.conns.remove(&p.device_id);
             }
         }
+        Ok((p, r))
     }
 
     /// Exécute un outil ; Err est une erreur d'outil (isError), pas de protocole.
@@ -656,7 +667,30 @@ impl Hub {
         if id.is_empty() {
             return Err("id est requis".into());
         }
-        self.read(a.server, &["api", "v1", "vulns", &id], &[])
+        let (p, r) = self.fetch(a.server, &["api", "v1", "vulns", &id], &[])?;
+        match r {
+            Err(e) if e.api_code() == Some(&ApiCode::NotFound) => Err(self.vuln_missing(a.server, &p, &id)),
+            r => r.map_err(|e| explain(&p, &e)),
+        }
+    }
+
+    /// Une fiche absente (404) : un accès limité à un dossier ne voit pas les failles des autres
+    /// dossiers et le serveur répond alors comme pour une faille inconnue (v0.19). La synthèse
+    /// dit si l'accès est limité.
+    fn vuln_missing(&mut self, server: Option<&str>, p: &Profile, id: &str) -> Fail {
+        let folder = self
+            .fetch(server, &["api", "v1", "summary"], &[])
+            .ok()
+            .and_then(|(_, r)| r.ok())
+            .and_then(|v| v.get("folder").and_then(Value::as_str).filter(|f| !f.is_empty()).map(str::to_owned));
+        let Some(f) = folder else {
+            return format!("{} : faille {id} inconnue de ce serveur (identifiant OSV, GHSA ou CVE).", p.label());
+        };
+        format!(
+            "{} : faille {id} absente de ce que voit cet accès (dossier {f}). Elle n'y est pas et n'y a jamais été ; \
+             cet accès ne dit pas si elle existe ailleurs sur le serveur. Dites-le ainsi, sans conclure qu'elle est inconnue.",
+            p.label()
+        )
     }
 
     fn tool_remediation(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
@@ -1345,6 +1379,8 @@ mod tests {
                 call(2, "argonis_history", json!({})),
                 call(3, "argonis_intrusion", json!({})),
                 call(4, "argonis_actions", json!({})),
+                call(5, "argonis_vuln", json!({"id": "DEMO-autre-dossier"})),
+                call(6, "argonis_vuln", json!({"id": "DEMO-2026-0001"})),
             ],
             |srv| srv.limit_all("clients"),
         );
@@ -1361,6 +1397,13 @@ mod tests {
         }
         // La session tient : le plan se lit encore après les refus
         assert!(result(&out[3])["actions"].is_array());
+        // v0.19 : une faille hors du dossier répond 404, comme une inconnue ; le MCP le dit sans
+        // conclure qu'elle n'existe pas, et la session tient
+        assert_eq!(out[4]["result"]["isError"], true);
+        let absent = out[4]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(absent.contains("absente de ce que voit cet accès (dossier clients)"), "{absent}");
+        assert!(!absent.contains("  "), "une seule espace entre les mots : {absent}");
+        assert_eq!(result(&out[5])["id"], "DEMO-2026-0001");
     }
 
     #[test]
@@ -1414,6 +1457,8 @@ mod tests {
             assert_eq!(f["severity"], "CRITICAL");
         }
         assert_eq!(out[7]["result"]["isError"], true);
+        let unknown = out[7]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(unknown.contains("faille DEMO-inconnue inconnue de ce serveur"), "{unknown}");
         assert!(out[8]["result"]["content"][0]["text"].as_str().unwrap().contains("serveur inconnu"));
 
         // Décider : remédiation, puis suivi enregistré et relu

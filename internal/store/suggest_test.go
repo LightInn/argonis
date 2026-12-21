@@ -111,9 +111,42 @@ func TestTeamAndClusterEnvSuggestions(t *testing.T) {
 func TestNSPrefix(t *testing.T) {
 	for ns, want := range map[string]string{
 		"paiement-api": "paiement", "paiement-api-prod": "paiement", "team-a-jobs": "team-a", "outils": "", "a--b": "", "prod-api": "prod",
+		"paiement-prod": "paiement", "paiement-staging": "paiement", "prod": "", "compte-recette-dev": "compte",
 	} {
 		if got, _ := nsPrefix(ns); got != want {
 			t.Errorf("nsPrefix(%q) = %q, attendu %q", ns, got, want)
+		}
+	}
+}
+
+// Le nommage équipe-environnement (relecture du tour 8) : paiement-prod et paiement-staging
+// font l'équipe paiement, et paiement-prod ne fait pas un dossier à côté de paiement-api.
+func TestTeamEnvNamespaces(t *testing.T) {
+	for _, c := range []struct {
+		spaces []string
+		rules  []string
+	}{
+		{[]string{"paiement-prod", "paiement-staging", "compte-prod", "compte-staging"}, []string{"compte=namespace:compte-*", "paiement=namespace:paiement-*"}},
+		{[]string{"paiement-prod", "paiement-api", "paiement-jobs", "outils"}, []string{"outils=namespace:outils", "paiement=namespace:paiement-*"}},
+	} {
+		ctx := context.Background()
+		st := openTest(t)
+		var ts []Target
+		for _, ns := range c.spaces {
+			ts = append(ts, Target{ID: "k3s/pod:" + ns, Kind: KindContainer, Name: ns, Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: "c1", Namespace: ns}})
+		}
+		must(t, st.SyncTargets(ctx, "k3s", ts, ""))
+		sg, ok, err := st.Suggestion(ctx, SuggestNSPrefix)
+		must(t, err)
+		if !ok || !slices.Equal(sg.Rules, c.rules) {
+			t.Errorf("%v : %v %+v", c.spaces, ok, sg)
+			continue
+		}
+		must(t, st.SetFleetRules(ctx, strings.Join(sg.Rules, "\n"), ""))
+		folders, err := st.Folders(ctx, WholeFleet)
+		must(t, err)
+		if len(folders) != len(c.rules) {
+			t.Errorf("%v : dossiers obtenus %+v", c.spaces, folders)
 		}
 	}
 }

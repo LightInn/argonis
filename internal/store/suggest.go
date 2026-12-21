@@ -193,18 +193,26 @@ func (k folderKind) suggest(ts []TargetSummary, taken map[string]bool) (RuleSugg
 }
 
 // nsPrefix : l'équipe que dit un espace de noms, son nom sans son dernier segment
-// (« paiement-api » : « paiement »), après avoir ôté les segments d'environnement de la fin
-// (« paiement-api-prod » : « paiement » aussi). Faux : un seul segment, l'espace est son propre
-// dossier.
+// (« paiement-api » : « paiement »), une fois ôtés les segments d'environnement de la fin
+// (« paiement-api-prod » : « paiement » aussi). Ce qui reste d'un nom équipe-environnement
+// est l'équipe (« paiement-prod », « paiement-staging » : « paiement »). Faux : un seul
+// segment sans environnement, l'espace est son propre dossier.
 func nsPrefix(ns string) (string, bool) {
 	segs := strings.Split(ns, "-")
-	for len(segs) > 1 && envOf(segs[len(segs)-1]) != "" {
-		segs = segs[:len(segs)-1]
-	}
-	if len(segs) < 2 || slices.Contains(segs, "") {
+	if slices.Contains(segs, "") {
 		return "", false
 	}
-	return strings.Join(segs[:len(segs)-1], "-"), true
+	env := false
+	for len(segs) > 1 && envOf(segs[len(segs)-1]) != "" {
+		segs, env = segs[:len(segs)-1], true
+	}
+	switch {
+	case len(segs) >= 2:
+		return strings.Join(segs[:len(segs)-1], "-"), true
+	case env:
+		return segs[0], true
+	}
+	return "", false
 }
 
 // prefixSuggestion : un dossier par préfixe d'espace de noms, quand des espaces partagent leur

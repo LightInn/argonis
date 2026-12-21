@@ -104,8 +104,11 @@ type Action struct {
 	DeclAmbiguous bool           // plusieurs déclarations possibles, aucune règle ne tranche
 	Declared      []ActionDecl   // où la version est écrite dans vos dépôts d'infrastructure (GitOps)
 	Deploy        *report.Deploy // déploiement de la première cible (partagé : ne pas modifier)
-	Service       *ActionService // geste d'un service de l'hôte (voir services_actions.go)
-	Restart       *ActionRestart // redémarrage nécessaire (ActRestart, et ce que le geste du noyau redémarre en plus)
+	// Places : les objets Kubernetes à changer (release Helm, HelmRelease, application Argo CD,
+	// Kustomization, manifeste), un par objet, quand des cibles du geste sont des pods.
+	Places  []ActionPlace
+	Service *ActionService // geste d'un service de l'hôte (voir services_actions.go)
+	Restart *ActionRestart // redémarrage nécessaire (ActRestart, et ce que le geste du noyau redémarre en plus)
 
 	fixed map[string]bool // toutes les failles corrigées (Vulns n'en garde que trente)
 }
@@ -400,6 +403,10 @@ type actAcc struct {
 	// users : cibles sans dépôt qui utilisent l'image construite sur place par le dépôt de l'action.
 	users []string
 	kev   []string // failles exploitées en vrai corrigées (noyau : nommées dans les étapes)
+	// placeKeys : clés des objets de a.Places, dans le même ordre ; elsewhere : une cible du
+	// geste n'est pas dans Kubernetes.
+	placeKeys []string
+	elsewhere bool
 }
 
 func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, error) {
@@ -924,6 +931,7 @@ func (x *actAcc) addTarget(f *Finding, links map[string]targetLinks) {
 		return
 	}
 	x.targets[f.TargetID] = true
+	x.addPlace(f)
 	if x.addReplica(f) {
 		return // même charge de travail qu'une cible déjà là, sur un autre nœud
 	}
@@ -1293,6 +1301,7 @@ func highestVersion(vs []string, eco string) string {
 
 // howTo : les étapes, et la commande quand il y en a une.
 func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) {
+	sortPlaces(a)
 	target, node, id := "", "", ""
 	if len(a.Targets) > 0 {
 		target, node, id = a.Targets[0].Name, a.Targets[0].Node, a.Targets[0].ID
@@ -1303,7 +1312,8 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 	case ActKernel:
 		return kernelSteps(a, x, target, hostCommandFor(hostCmds, node, target, id))
 	case ActImage:
-		return imageSteps(a)
+		placeTitle(a, x)
+		return imageSteps(a, x)
 	case ActRebuild:
 		return rebuildSteps(a, x)
 	case ActDep:
@@ -1313,7 +1323,7 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 				"Monter la version de Go de l'image de build (ligne FROM golang:… du Dockerfile, ou directive go/toolchain de go.mod), puis reconstruire.",
 			}, "go mod edit -toolchain=go" + strings.TrimPrefix(a.To, "v")
 		}
-		return append([]string{"Dépendance déclarée par votre projet : mettre à jour sa version et tester."}, redeploySteps(a)...), depCommand(a, x)
+		return append([]string{"Dépendance déclarée par votre projet : mettre à jour sa version et tester."}, redeploySteps(a, x)...), depCommand(a, x)
 	case ActDeps:
 		return depsSteps(a, x)
 	case ActService:
@@ -1345,7 +1355,7 @@ func depsSteps(a *Action, x *actAcc) ([]string, string) {
 		refresh = "Sinon, rafraîchir le lockfile dans les limites des versions déclarées."
 	}
 	steps = append(steps, refresh)
-	steps = append(steps, redeploySteps(a)...)
+	steps = append(steps, redeploySteps(a, x)...)
 	return steps, depsCommand(a, x)
 }
 
@@ -1354,7 +1364,7 @@ func rebuildSteps(a *Action, x *actAcc) ([]string, string) {
 	steps := append([]string{
 		noteBaseImage,
 		"Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.",
-	}, redeploySteps(a)...)
+	}, redeploySteps(a, x)...)
 	if len(x.users) > 0 {
 		steps = append(steps, "Cette image est construite ici et utilisée aussi par "+strings.Join(x.users, ", ")+" : les redémarrer ensuite pour qu'ils prennent la nouvelle image.")
 	}

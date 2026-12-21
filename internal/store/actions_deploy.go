@@ -126,7 +126,7 @@ func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
 	return "Se connecter à " + target + " et mettre à jour les paquets.", cmd
 }
 
-func imageSteps(a *Action) ([]string, string) {
+func imageSteps(a *Action, x *actAcc) ([]string, string) {
 	if a.LocalBuild {
 		return []string{
 			"Image construite localement : aucun registre ne la publie, il n'y a pas de version plus récente à chercher. La reconstruire.",
@@ -139,7 +139,10 @@ func imageSteps(a *Action) ([]string, string) {
 	}
 	chart := strings.HasPrefix(a.Title, "Mettre à jour le chart")
 	steps := append([]string{versionStep(a, chart)}, declSteps(a)...)
-	more, cmd := deploySteps(a, d, chart)
+	more, cmd := deploySteps(a, d, chart, placeNodes(a))
+	if each, ok := placesSteps(a, x, func(d *report.Deploy, nodes []string) ([]string, string) { return deploySteps(a, d, chart, nodes) }); ok {
+		more, cmd = each, ""
+	}
 	steps = append(steps, more...)
 	if a.SeriesChange && a.To == "" {
 		cmd = "" // pas de tag à donner : le changement de série se prépare à part
@@ -207,7 +210,7 @@ func floatingStep(a *Action) string {
 }
 
 // deploySteps : où et comment changer la version, selon l'outil qui déploie la cible.
-func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd string) {
+func deploySteps(a *Action, d *report.Deploy, chart bool, nodes []string) (steps []string, cmd string) {
 	ref := a.Image // l'image, sans tag (le chart : son nom)
 	if chart {
 		ref = a.Package
@@ -217,7 +220,7 @@ func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd s
 	if manager == "" && d.Runtime == report.RuntimeKube {
 		manager = report.ManagerKubectl // pod d'un secondaire ancien : pas de gestionnaire noté
 	}
-	if w := kubeWhere(d, a, manager); w != "" {
+	if w := kubeWhere(d, nodes, manager); w != "" {
 		steps = append(steps, w)
 	}
 	switch manager {
@@ -242,7 +245,7 @@ func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd s
 		step, c := helmSteps(a, d, chart, tag)
 		steps, cmd = append(steps, step), c
 	case report.ManagerKubectl:
-		cmd = kubectlImageCmd(d, shellRef(ref), shellRef(a.To), shellRef(a.From))
+		cmd = kubectlStep(a, d, ref, chart)
 		steps = append(steps, "Manifeste appliqué à la main : changer l'image de la charge de travail, ou la redémarrer si le tag est flottant.")
 	default:
 		steps = append(steps, "Retélécharger l'image et recréer le conteneur.")
@@ -251,6 +254,17 @@ func deploySteps(a *Action, d *report.Deploy, chart bool) (steps []string, cmd s
 		}
 	}
 	return steps, cmd
+}
+
+// kubectlStep : la commande d'un manifeste appliqué à la main. Un tag vide reste vide (protégé,
+// il deviendrait « ” »). Tag numéroté sans version suivante connue : redémarrer ne changerait
+// rien, la commande laisse le tag à écrire.
+func kubectlStep(a *Action, d *report.Deploy, ref string, chart bool) string {
+	to := shellRefOr(a.To)
+	if to == "" && !chart && a.From != "" && !a.Floating && !IsFloatingTag(a.From) {
+		to = "<nouveau tag>"
+	}
+	return kubectlImageCmd(d, shellRef(ref), to, shellRefOr(a.From))
 }
 
 // helmSteps : une release Helm installée à la main, mise à jour en gardant ses valeurs.
@@ -373,17 +387,29 @@ func prPending(a *Action) bool {
 
 // redeploySteps : après reconstruction ou mise à jour d'une dépendance, publier puis
 // redéployer, selon l'outil.
-func redeploySteps(a *Action) []string {
+func redeploySteps(a *Action, x *actAcc) []string {
 	d := a.Deploy
 	if d == nil {
 		return []string{"Reconstruire, puis redéployer."}
 	}
+	out := redeployOn(d, placeNodes(a))
+	if each, ok := placesSteps(a, x, func(d *report.Deploy, nodes []string) ([]string, string) { return redeployOn(d, nodes), "" }); ok {
+		out = each
+	}
+	if steps := declSteps(a); len(steps) > 0 {
+		out = append(out, steps...)
+	}
+	return out
+}
+
+// redeployOn : publier puis redéployer une cible, selon l'outil qui la déploie.
+func redeployOn(d *report.Deploy, nodes []string) []string {
 	var out []string
 	manager := d.Manager
 	if manager == "" && d.Runtime == report.RuntimeKube {
 		manager = report.ManagerKubectl
 	}
-	if w := kubeWhere(d, a, manager); w != "" {
+	if w := kubeWhere(d, nodes, manager); w != "" {
 		out = append(out, w)
 	}
 	switch manager {
@@ -400,9 +426,6 @@ func redeploySteps(a *Action) []string {
 	default:
 		out = append(out, "Reconstruire l'image, puis recréer le conteneur.")
 	}
-	if steps := declSteps(a); len(steps) > 0 {
-		out = append(out, steps...)
-	}
 	return out
 }
 
@@ -416,7 +439,7 @@ func composeCmd(d *report.Deploy) string {
 
 // kubeWhere : où le geste s'applique dans Kubernetes — cluster, espace de noms, charge de
 // travail, conteneur, nœuds —, pour ne pas le faire dans le mauvais cluster. "" hors Kubernetes.
-func kubeWhere(d *report.Deploy, a *Action, manager string) string {
+func kubeWhere(d *report.Deploy, nodes []string, manager string) string {
 	if d.Runtime != report.RuntimeKube || d.Workload == "" {
 		return ""
 	}
@@ -430,12 +453,7 @@ func kubeWhere(d *report.Deploy, a *Action, manager string) string {
 	if d.Cluster != "" {
 		where += ", cluster " + d.Cluster
 	}
-	var nodes []string
-	for _, t := range a.Targets {
-		nodes = append(nodes, cmpSlice(t.Nodes, []string{t.Node})...)
-	}
-	slices.Sort(nodes)
-	if nodes = slices.Compact(nodes); len(nodes) > 1 {
+	if len(nodes) > 1 {
 		where += fmt.Sprintf(" (réplicas sur %d nœuds : %s)", len(nodes), strings.Join(nodes, ", "))
 	}
 	where = "Où : " + where + "."
@@ -487,6 +505,14 @@ func shellRef(s string) string {
 		return s
 	}
 	return shellWord(s)
+}
+
+// shellRefOr : shellRef, mais "" reste "".
+func shellRefOr(s string) string {
+	if s == "" {
+		return ""
+	}
+	return shellRef(s)
 }
 
 const refChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/:@+-="

@@ -160,7 +160,7 @@ func TestActionsKubernetes(t *testing.T) {
 		by[a.Kind] = a
 	}
 	chart := by[ActImage]
-	if chart.Title != "Mettre à jour le chart Helm postgresql" || chart.From != "12.1.2" || chart.To != "16.2.0" ||
+	if chart.Title != "Mettre à jour le chart Helm postgresql (release db/pg)" || chart.From != "12.1.2" || chart.To != "16.2.0" ||
 		len(chart.Declared) != 1 || chart.Declared[0].Link == "" || !strings.Contains(chart.Command, "helm repo update && helm upgrade pg <dépôt>/postgresql -n db --reuse-values --version 16.2.0") {
 		t.Errorf("chart : %+v", chart)
 	}

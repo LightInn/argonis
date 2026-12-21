@@ -122,6 +122,20 @@ type Action struct {
 	// Notes (v0.11) : parmi `steps`, les remarques générales, les mêmes mot pour mot d'un geste à
 	// l'autre ; un client qui montre plusieurs gestes peut les dire une fois.
 	Notes []string `json:"notes,omitempty"`
+	// Places (v0.12) : les objets Kubernetes à changer, un par release Helm, HelmRelease Flux,
+	// application Argo CD, Kustomization Flux ou manifeste ; absent hors Kubernetes.
+	Places []ActionPlace `json:"places,omitempty"`
+}
+
+// ActionPlace est un objet Kubernetes à changer pour un geste.
+type ActionPlace struct {
+	Cluster   string   `json:"cluster,omitempty"`
+	Namespace string   `json:"namespace,omitempty"`
+	Manager   string   `json:"manager"` // helm, flux-helm, argocd, flux-kustomize, kubectl (manifeste)
+	Name      string   `json:"name"`    // release, application, Kustomization ; charge de travail pour kubectl
+	Label     string   `json:"label"`   // « la HelmRelease boutique/web »
+	Workloads []string `json:"workloads"`
+	Nodes     []string `json:"nodes"`
 }
 
 // ActionTarget est une cible touchée par une action.
@@ -214,6 +228,9 @@ func PlanOf(p store.ActionPlan) Plan {
 		x.VersionCheck = a.VersionCheck
 		x.Service = actionServiceOf(a.Service)
 		x.Restart = restartOf(a.Restart)
+		for _, p := range a.Places {
+			x.Places = append(x.Places, ActionPlace{Cluster: p.Cluster, Namespace: p.Namespace, Manager: p.Manager, Name: p.Name, Label: p.Label, Workloads: p.Workloads, Nodes: p.Nodes})
+		}
 		out.Actions = append(out.Actions, x)
 	}
 	return out

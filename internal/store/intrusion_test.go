@@ -695,3 +695,38 @@ func TestValidateIntrusionLotStale(t *testing.T) {
 		t.Fatalf("rien ne doit être validé : %+v", nodes[0])
 	}
 }
+
+// Un élément qui change de lot se relit dans son nouveau lot : le conteneur qui publiait 8080
+// est parti et un autre programme y écoute. Les clés et l'empreinte gardées du lot Docker
+// (par un client de l'API) ne valident ni ce lot amputé, ni un port devenu « seul » dont le
+// contenu n'a pas changé.
+func TestValidateIntrusionLotMemberMoved(t *testing.T) {
+	const tcp8080, tcp9000 = "tcp:0.0.0.0:8080", "tcp:0.0.0.0:9000"
+	docker := func(key, ctr string) IntrusionObs {
+		return lotObs("ports", key, key, "", "publié par Docker pour le conteneur "+ctr+" (img:1)")
+	}
+	bare := lotObs("ports", tcp8080, tcp8080, "", "ouvert à tout le réseau : vérifiez que vous l'attendez")
+	for _, c := range []struct {
+		name         string
+		before, then []IntrusionObs
+	}{
+		{"lot de deux", []IntrusionObs{docker(tcp8080, "app"), docker(tcp9000, "minio")}, []IntrusionObs{bare, docker(tcp9000, "minio")}},
+		{"lot d'un seul", []IntrusionObs{docker(tcp8080, "app")}, []IntrusionObs{bare}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := openTest(t)
+			ctx := context.Background()
+			record(t, s, "n1", map[string]bool{"ports": true}, t0, c.before...)
+			pend, _ := s.PendingBaseline(ctx, "n1")
+			lot := lotByID(t, PendingLots(pend), "ports-docker")
+			record(t, s, "n1", map[string]bool{"ports": true}, t0.Add(time.Hour), c.then...)
+			err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{{Node: "n1", Keys: lot.Keys(), Digest: lot.Digest}}, t0)
+			if !errors.Is(err, ErrStale) {
+				t.Fatalf("le port passé hors lot ne doit pas être validé avec l'ancien lot : %v", err)
+			}
+			if nodes, _ := s.IntrusionNodes(ctx); nodes[0].Monitored {
+				t.Fatal("rien ne doit être validé")
+			}
+		})
+	}
+}

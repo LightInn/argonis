@@ -2,6 +2,8 @@ package store
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -19,7 +21,7 @@ type PendingLot struct {
 	Command  string // la commande qui le montre sur la machine
 	Single   bool
 	Entries  []BaselineEntry
-	Digest   string // PendingDigest(Entries) : à renvoyer avec les clés à la validation
+	Digest   string // empreinte du lot et de ses éléments : à renvoyer avec les clés à la validation
 }
 
 // Keys : les clés des éléments du lot, à renvoyer à la validation.
@@ -72,7 +74,7 @@ func PendingLots(entries []BaselineEntry) []PendingLot {
 		} else {
 			l.Title, l.Contains, l.Command = intrusion.LotLabel(id, a.members)
 		}
-		l.Digest = PendingDigest(l.Entries)
+		l.Digest = lotDigest(id, l.Entries)
 		out = append(out, l)
 	}
 	slices.SortStableFunc(out, func(a, b PendingLot) int {
@@ -124,24 +126,21 @@ func compareBool(a, b bool) int {
 	return -1
 }
 
-// pickLots rend les éléments en attente que désignent keys, s'ils forment des lots entiers :
-// une clé qui n'est plus à relire, ou un lot qui a gagné un élément depuis l'affichage (non
-// désigné, donc non vu), refuse la validation.
-func pickLots(pend []BaselineEntry, keys []string) ([]BaselineEntry, error) {
-	want := map[string]bool{}
+// lotDigest : l'empreinte d'un lot, son identifiant compris. Un élément qui change de lot
+// (un port que plus aucun conteneur ne publie devient « seul ») change donc d'empreinte même
+// si son contenu est le même : il se relit dans son nouveau lot.
+func lotDigest(id string, entries []BaselineEntry) string {
+	h := sha256.Sum256([]byte(id + "\x00" + PendingDigest(entries)))
+	return hex.EncodeToString(h[:])[:24]
+}
+
+// pickLot rend le lot en attente que désignent keys, s'il est toujours celui qu'elles
+// désignaient : exactement ses éléments, sans un de plus ni de moins, et la même empreinte
+// (identifiant du lot compris). Sinon ErrStale, qui nomme le lot.
+func pickLot(pend []BaselineEntry, keys []string, digest string) ([]BaselineEntry, error) {
+	want := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		want[k] = true
-	}
-	found := map[string]bool{}
-	var sub []BaselineEntry
-	for _, e := range pend {
-		if want[e.Key] {
-			sub = append(sub, e)
-			found[e.Key] = true
-		}
-	}
-	if len(found) != len(want) {
-		return nil, fmt.Errorf("un élément n'est plus à relire : %w", ErrStale)
 	}
 	for _, l := range PendingLots(pend) {
 		in := 0
@@ -150,9 +149,13 @@ func pickLots(pend []BaselineEntry, keys []string) ([]BaselineEntry, error) {
 				in++
 			}
 		}
-		if in > 0 && in < len(l.Entries) {
+		switch {
+		case in == 0:
+			continue
+		case in < len(l.Entries) || in < len(want) || l.Digest != digest:
 			return nil, fmt.Errorf("lot « %s » : %w", l.Title, ErrStale)
 		}
+		return l.Entries, nil
 	}
-	return sub, nil
+	return nil, fmt.Errorf("un élément n'est plus à relire : %w", ErrStale)
 }

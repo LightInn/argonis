@@ -814,8 +814,9 @@ func (s *Store) ValidateIntrusionBaseline(ctx context.Context, node, digest stri
 }
 
 // NodeDigest : une machine et l'empreinte de la liste en attente que l'utilisateur a relue.
-// Keys, si elle n'est pas vide, restreint la validation à ces éléments : un ou plusieurs lots
-// entiers (PendingLots), Digest étant alors l'empreinte de ces seuls éléments.
+// Keys, si elle n'est pas vide, restreint la validation à un lot (PendingLots) : exactement
+// ses clés, Digest étant alors l'empreinte du lot (PendingLot.Digest). Plusieurs lots d'une
+// machine se valident par une entrée chacun.
 type NodeDigest struct {
 	Node, Digest string
 	Keys         []string
@@ -852,12 +853,12 @@ func validateBaselineTx(ctx context.Context, tx *sql.Tx, nd NodeDigest, named bo
 		return err
 	}
 	sub := pend
-	if len(nd.Keys) > 0 {
-		if sub, err = pickLots(pend, nd.Keys); err != nil {
+	switch {
+	case len(nd.Keys) > 0:
+		if sub, err = pickLot(pend, nd.Keys, nd.Digest); err != nil {
 			return stale(err)
 		}
-	}
-	if nd.Digest != PendingDigest(sub) {
+	case nd.Digest != PendingDigest(pend):
 		return stale(ErrStale)
 	}
 	if err := markValidated(ctx, tx, nd, sub, now); err != nil {

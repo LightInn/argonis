@@ -469,6 +469,7 @@ var templateIdents = []string{
 	"URL",
 	"UUID",
 	"Unavailables",
+	"Uncontrolled",
 	"Uncovered",
 	"Unfiled",
 	"Unfold",

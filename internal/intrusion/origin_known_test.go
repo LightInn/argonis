@@ -57,6 +57,21 @@ func TestKnownWritersRefuseForgeries(t *testing.T) {
 			}, "écrit par pam-auth-update",
 		},
 		{
+			"pam : règle glissée après pam_umask (Debian 13)", "startup:/etc/pam.d/common-session", intrusion.CheckStartup, intrusiontest.Debian13,
+			func(f map[string]string) {
+				f["/etc/pam.d/common-session"] = strings.Replace(f["/etc/pam.d/common-session"], "pam_umask.so\n", "pam_umask.so\nsession optional pam_exec.so /var/tmp/.x\n", 1)
+			}, "écrit par pam-auth-update",
+		},
+		{
+			"pam : gabarit modifié (Debian 13)", "startup:/etc/pam.d/common-session", intrusion.CheckStartup, intrusiontest.Debian13,
+			func(f map[string]string) {
+				// Un gabarit qui ne correspond plus à sa somme ne prouve rien : on retombe sur
+				// le repli seul, sans pam_umask, et le fichier n'est plus reconnu.
+				f["/usr/share/pam/common-session"] = strings.Replace(f["/usr/share/pam/common-session"], "pam_umask.so", "pam_umask.so\nsession optional pam_exec.so /var/tmp/.x", 1)
+				f["/etc/pam.d/common-session"] = strings.Replace(f["/etc/pam.d/common-session"], "pam_umask.so\n", "pam_umask.so\nsession optional pam_exec.so /var/tmp/.x\n", 1)
+			}, "écrit par pam-auth-update",
+		},
+		{
 			"sshd : réglage qui ouvre", "startup:/etc/ssh/sshd_config.d/50-cloud-init.conf", intrusion.CheckStartup, intrusiontest.Ubuntu2404,
 			func(f map[string]string) {
 				f["/etc/ssh/sshd_config.d/50-cloud-init.conf"] = "PasswordAuthentication yes\n"

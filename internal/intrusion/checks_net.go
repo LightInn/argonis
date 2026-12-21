@@ -244,8 +244,10 @@ var sshAccepted = regexp.MustCompile(`Accepted (\S+) for (\S+) from (\S+) port \
 // authLogs : journaux d'authentification de syslog (Debian et Ubuntu, puis Fedora et RHEL).
 var authLogs = []string{"/var/log/auth.log", "/var/log/secure"}
 
-// sshUnits : unités du serveur SSH (Debian et Ubuntu, puis les autres).
-var sshUnits = []string{"ssh.service", "sshd.service"}
+// sshUnits : unités du serveur SSH (Debian et Ubuntu, puis les autres), et leurs instances
+// par connexion quand le serveur est lancé par son socket (ssh.socket de Debian 13 : une
+// connexion, une unité sshd@<n>-<adresses>.service).
+var sshUnits = []string{"ssh.service", "sshd.service", "sshd@*.service", "ssh@*.service"}
 
 // journalEntries : entrées du journal de systemd lues au plus, les plus récentes.
 const journalEntries = 2000

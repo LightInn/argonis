@@ -113,7 +113,7 @@ func TestSSHLoginsFromJournald(t *testing.T) {
 	if len(obs) != 4 {
 		t.Errorf("la ligne coupée par la limite de lecture doit être ignorée : %v", keys(obs))
 	}
-	if strings.Join(jr.units, ",") != "ssh.service,sshd.service" {
+	if strings.Join(jr.units, ",") != "ssh.service,sshd.service,sshd@*.service,ssh@*.service" {
 		t.Errorf("unités lues : %v", jr.units)
 	}
 	if o := find(obs, "ssh:alice@203.0.113.4"); o.Reason == "" || o.Expected {

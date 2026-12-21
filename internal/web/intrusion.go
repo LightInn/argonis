@@ -267,6 +267,9 @@ func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, si
 	r := n.LastRun
 	if r == nil {
 		m.Unverified, m.Why = true, "jamais contrôlée"
+		if n.Uncontrolled != "" {
+			m.Why = "non contrôlée : " + n.Uncontrolled
+		}
 		return m, nil
 	}
 	m.lastRun(r)

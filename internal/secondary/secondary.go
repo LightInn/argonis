@@ -75,6 +75,9 @@ type Agent struct {
 	// version plus récente (nil : ne rien faire).
 	Follow func(ctx context.Context) error
 
+	// Intrusion : le contrôle d'intrusion de cette machine, envoyé au principal (nil : aucun).
+	Intrusion *IntrusionPlan
+
 	followedOnFailure bool // la mise à jour après un tour en échec a déjà été tentée
 }
 
@@ -239,6 +242,7 @@ func (a *Agent) Loop(ctx context.Context) error {
 		if stopped(ctx) {
 			return nil
 		}
+		a.intrusionTick(ctx)
 		wait := time.Until(next)
 		if polling {
 			var inventoried bool

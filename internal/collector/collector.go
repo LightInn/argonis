@@ -1008,6 +1008,7 @@ func (c *Collector) chores(ctx context.Context, lastCheck *time.Time) {
 	c.testAlertTick(ctx)
 	c.reportTick(ctx, time.Now())
 	c.startIntrusion(ctx)
+	c.remoteIntrusionAlerts(ctx)
 	if c.Notifier != nil {
 		if err := c.Notifier.Machines(ctx, time.Now()); err != nil {
 			slog.Warn("alerte machine silencieuse", "erreur", err)

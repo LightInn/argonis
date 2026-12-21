@@ -56,6 +56,10 @@ type IntrusionNode struct {
 	// PendingLots (ajouté) : la même liste rangée en lots, chacun validé d'un coup (keys et
 	// digest) : les familles d'abord, puis ce qui se relit seul (single).
 	PendingLots []IntrusionLot `json:"pending_lots,omitempty"`
+	// Uncontrolled (ajouté) : machine de la flotte (un secondaire) dont aucun passage n'est
+	// arrivé, et pourquoi (version trop ancienne, premier passage attendu). Son état est
+	// unverified : elle n'est jamais lue comme saine.
+	Uncontrolled string `json:"uncontrolled,omitempty"`
 
 	pending []store.BaselineEntry // pour les éléments partagés du parc
 }
@@ -156,7 +160,7 @@ type IntrusionShared struct {
 // pas validée, ce qu'elle contient.
 // on : où lancer ses commandes (depuis l'hôte d'un invité).
 func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, active int, on intrusion.On) (IntrusionNode, error) {
-	o := IntrusionNode{Node: n.Node, Baseline: n.Baseline, Validated: n.Validated, Monitored: n.Monitored, Pending: n.Pending}
+	o := IntrusionNode{Node: n.Node, Baseline: n.Baseline, Validated: n.Validated, Monitored: n.Monitored, Pending: n.Pending, Uncontrolled: n.Uncontrolled}
 	o.State = n.State(active, time.Now())
 	if r := n.LastRun; r != nil {
 		o.LastRun = &IntrusionRun{

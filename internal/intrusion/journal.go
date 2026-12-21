@@ -2,6 +2,7 @@ package intrusion
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Journal lit le journal de systemd de la machine avec journalctl : les entries entrées les
@@ -18,13 +20,42 @@ import (
 // la dernière ligne, alors coupée, est à ignorer. Sans journalctl : ErrUnsupported.
 //
 // Le processus hérite de la priorité minimale du fil du contrôle (voir LowPriority).
+//
+// Si journalctl ne lit pas le journal de la machine (identifiant de machine changé depuis
+// l'installation, journal d'une autre racine…), ses fichiers sont lus un à un, ouverts sans
+// suivre de lien (voir OpenJournalFiles) ; l'erreur rendue est alors celle de la première
+// lecture, avec celle du repli.
 func (l LocalReader) Journal(ctx context.Context, units []string, entries int, limit int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, journalTimeout)
+	defer cancel()
 	var extra []string
-	if root := strings.TrimRight(l.Root, "/"); root != "" {
+	root := strings.TrimRight(l.Root, "/")
+	if root != "" {
 		extra = append(extra, "--root="+root)
 	}
-	return journalctl(ctx, extra, nil, units, entries, limit)
+	b, err := journalctl(ctx, extra, nil, units, entries, limit)
+	if err == nil || errors.Is(err, ErrUnsupported) || ctx.Err() != nil {
+		return b, err
+	}
+	files, ferr := OpenJournalFiles(cmp.Or(root, "/"))
+	if ferr != nil {
+		return nil, err
+	}
+	defer func() {
+		for _, f := range files {
+			_ = f.Close()
+		}
+	}()
+	b, ferr = JournalFiles(ctx, files, units, entries, limit)
+	if ferr != nil {
+		return nil, fmt.Errorf("%w ; fichiers du journal : %w", err, ferr)
+	}
+	return b, nil
 }
+
+// journalTimeout borne une lecture du journal : un journal énorme ou un disque lent ne doit
+// pas manger le budget du passage.
+const journalTimeout = time.Minute
 
 // JournalFiles lit, avec le journalctl de l'hôte, des fichiers de journal déjà ouverts (voir
 // OpenJournalFiles) : ils sont transmis au processus et rouverts par /proc/self/fd, jamais par

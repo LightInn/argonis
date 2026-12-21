@@ -136,6 +136,9 @@ type IntrusionNode struct {
 	// des éléments laissés de côté attendent encore (Pending) : ceux-là signalent s'ils changent.
 	Monitored bool
 	Pending   int // éléments en attente de validation
+	// Uncontrolled : machine de la flotte (un secondaire) dont aucun passage n'est arrivé, et
+	// pourquoi. Elle est listée pour n'être jamais lue comme « rien à signaler » : non vérifiée.
+	Uncontrolled string
 }
 
 // BaselineEntry est un élément de la référence. Expected : démontrablement d'origine (fichier
@@ -522,6 +525,12 @@ func (st *stateCheck) compare(ctx context.Context) error {
 		case r.fp != o.Fingerprint:
 			err = st.open(ctx, k, "modified", o.Severity, "Modifié : "+o.Title, o.Detail, o.Fingerprint, o.Path,
 				delta{r.describe(), changedDescribe(r, o), cmp.Or(o.Package, r.pkg), o.Reason})
+		case r.pending:
+			// Pas encore validé, identique : son classement suit celui du contrôle (une version
+			// plus récente reconnaît ce qu'une ancienne laissait à regarder), sans toucher à
+			// sa référence provisoire. Sans cela, une liste dressée avant le classement le
+			// resterait : tout « à regarder », chacun seul, rien d'attendu.
+			err = st.reclassify(ctx, k, o)
 		case o.Path != "": // identique : on rafraîchit la taille et la date pour ne pas relire le fichier
 			_, err = st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET size=?, mtime=? WHERE node=? AND check_id=? AND key=?`, o.Size, mtimeOf(o), st.node, st.check, k)
 		}
@@ -530,6 +539,19 @@ func (st *stateCheck) compare(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// reclassify met à jour le classement d'un élément en attente (attendu, raison, détail,
+// paquet) et, pour un fichier, sa taille et sa date. Un fichier que le passage n'a pas relu
+// (inchangé, pris dans le cache) n'a pas de raison : il garde la sienne.
+func (st *stateCheck) reclassify(ctx context.Context, key string, o IntrusionObs) error {
+	if o.Path != "" && o.Reason == "" {
+		_, err := st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET size=?, mtime=? WHERE node=? AND check_id=? AND key=?`, o.Size, mtimeOf(o), st.node, st.check, key)
+		return err
+	}
+	_, err := st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET expected=?, reason=?, detail=?, package=?, size=?, mtime=? WHERE node=? AND check_id=? AND key=?`,
+		b2i(o.Expected), o.Reason, o.Detail, o.Package, o.Size, mtimeOf(o), st.node, st.check, key)
+	return err
 }
 
 // addedSeverity : un ajout prouvé sans danger reste signalé, en gravité basse : il dit ce qui
@@ -669,7 +691,7 @@ func (s *Store) IntrusionNodes(ctx context.Context, sc Scope) ([]IntrusionNode, 
 		}
 		out = append(out, node)
 	}
-	return out, nil
+	return s.withUncontrolled(ctx, out)
 }
 
 // IntrusionSignals liste les signaux, les plus graves d'abord. node vide : toutes les machines.

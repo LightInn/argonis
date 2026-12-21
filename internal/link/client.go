@@ -92,6 +92,27 @@ func (c *Client) ReportError(ctx context.Context, version string, failure error)
 	return err
 }
 
+// ErrNoIntrusion : le principal, plus ancien, ne reçoit pas le contrôle d'intrusion des secondaires.
+var ErrNoIntrusion = errors.New("le principal ne reçoit pas le contrôle d'intrusion des secondaires (version ancienne)")
+
+// SendIntrusion envoie un passage du contrôle d'intrusion de cette machine, compressé.
+func (c *Client) SendIntrusion(ctx context.Context, r report.Intrusion) error {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if err := json.NewEncoder(zw).Encode(r); err != nil {
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	err := c.signed(ctx, "/v1/intrusion", buf.Bytes(), true, nil)
+	var he *HTTPError
+	if errors.As(err, &he) && he.Code == http.StatusNotFound {
+		return ErrNoIntrusion
+	}
+	return err
+}
+
 // ErrNoTasks : le principal, plus ancien, ne sait pas piloter ses secondaires.
 var ErrNoTasks = errors.New("le principal ne pilote pas ses secondaires (version ancienne)")
 

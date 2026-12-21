@@ -8,12 +8,15 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/link"
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/secondary"
 )
 
@@ -114,14 +117,38 @@ func secondaryRun(ctx context.Context, cfg config.Config, secret string) error {
 		}
 		a.Restart, a.Update = startRestart, startUpdate
 	}
+	a.Intrusion = intrusionPlan(cfg)
 	slog.Info("secondaire démarré", "version", version, "machine", cfg.NodeName, "principal", cfg.PrimaryURL, "intervalle", cfg.ScanInterval,
 		"pilotage", a.RemoteControl)
 	return a.Loop(ctx)
 }
 
+// intrusionPlan : le contrôle d'intrusion de cette machine, envoyé au principal ; nil dans un
+// pod, où l'on ne lirait que son propre conteneur.
+func intrusionPlan(cfg config.Config) *secondary.IntrusionPlan {
+	if cfg.Place.InPod() {
+		return nil
+	}
+	return &secondary.IntrusionPlan{
+		Every: cfg.IntrusionEvery, Hour: cfg.IntrusionHour, LastPath: filepath.Join(filepath.Dir(cfg.NodeKey), "intrusion-last"),
+		Pass: func(ctx context.Context) report.Intrusion { return collector.HostIntrusionPass(ctx, cfg.HostRoot) },
+	}
+}
+
 // envEnabled : une option activée sauf si la variable vaut « false ».
 func envEnabled(name string) bool {
 	return !strings.EqualFold(strings.TrimSpace(os.Getenv(name)), "false")
+}
+
+// unregistered : la configuration de liaison manque. Si son fichier existe mais n'est lisible
+// qu'en root, la machine est enregistrée : c'est la lecture qui est refusée, et refaire le setup
+// casserait la liaison ; il suffit de relancer la commande avec sudo. Sinon, setup.
+func unregistered(path, cmd, setup string) error {
+	_, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("%s n'est lisible qu'en root (secondaire enregistré, lecture refusée) : lancez sudo argonis %s", path, cmd)
+	}
+	return errors.New("secondaire non enregistré : " + setup)
 }
 
 // newAgent prépare l'agent du secondaire à partir de sa configuration. secret : le jeton d'ajout
@@ -131,7 +158,7 @@ func newAgent(ctx context.Context, cfg config.Config, secret string) (*secondary
 		if cfg.Kubernetes {
 			return nil, nil, errors.New("secondaire sans principal : donnez le jeton d'ajout (join.token du chart, variable " + envJoinToken + ")")
 		}
-		return nil, nil, errors.New("secondaire non enregistré : lancez d'abord argonis secondary join (ou sudo argonis setup)")
+		return nil, nil, unregistered(envSecondary, "scan", "lancez d'abord argonis secondary join (ou sudo argonis setup)")
 	}
 	key, err := link.LoadOrCreateKey(cfg.NodeKey)
 	if err != nil {
@@ -158,7 +185,7 @@ func newAgent(ctx context.Context, cfg config.Config, secret string) (*secondary
 // secondaryStatus vérifie, étape par étape, que ce secondaire peut parler au principal.
 func secondaryStatus(ctx context.Context, cfg config.Config) error {
 	if cfg.PrimaryURL == "" || cfg.PrimaryPin == "" {
-		return errors.New("secondaire non enregistré : lancez sudo argonis setup et collez le jeton du principal")
+		return unregistered(envSecondary, "status", "lancez sudo argonis setup et collez le jeton du principal")
 	}
 	fmt.Printf("Machine   %s\nPrincipal %s\n", cfg.NodeName, cfg.PrimaryURL)
 	key, err := link.LoadOrCreateKey(cfg.NodeKey)

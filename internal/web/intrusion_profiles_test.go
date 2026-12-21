@@ -65,8 +65,11 @@ func TestIntrusionProfilesLots(t *testing.T) {
 	// Lignes au plus (lots + seuls), et seuls au plus.
 	budget := map[string][2]int{
 		"debian13": {8, 6}, "debian13-cloud": {5, 3}, "ubuntu2404": {9, 7}, "coolify": {10, 7}, "k3s": {13, 11}, "rempli": {20, 11},
+		// Serveurs d'hébergeur aux comptes réels : moins de 15 lignes, comme le demande une
+		// mise en route ; seuls restent root, debian (sudo, adm), postgres et ses groupes.
+		"debian12-hebergeur": {10, 8}, "debian13-hebergeur": {10, 8},
 	}
-	for _, p := range append(intrusiontest.Profiles(), intrusiontest.Filled()...) {
+	for _, p := range append(append(intrusiontest.Profiles(), intrusiontest.Filled()...), intrusiontest.HostingProfiles()...) {
 		t.Run(p.Name, func(t *testing.T) {
 			st := storetest.Open(t)
 			ctx := context.Background()
@@ -184,5 +187,31 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 	}
 	if len(got) != 2 || got["sudoers:/etc/sudoers.d/alice"] != "modified" || got["cron:/etc/cron.d/miner"] != "added" {
 		t.Fatalf("signaux : %v", got)
+	}
+}
+
+// Sur un vrai serveur d'hébergeur, chaque compte système (nologin, false ou sync ; « * », « ! »
+// ou « !* » ; uid sous 1000) est d'origine, et son groupe aussi : aucun ne se relit seul avec
+// « usermod -L ». Ne restent à regarder que les comptes qui ouvrent une session.
+func TestHostingSystemAccountsExpected(t *testing.T) {
+	login := map[string]bool{"user:root": true, "user:debian": true, "user:postgres": true}
+	for _, p := range intrusiontest.HostingProfiles() {
+		t.Run(p.Name, func(t *testing.T) {
+			st := storetest.Open(t)
+			ctx := context.Background()
+			if err := intrusiontest.Pass(ctx, st, p.Name, p.Build(), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			pend, _ := st.PendingBaseline(ctx, p.Name)
+			review, expected := store.SplitPending(pend)
+			for _, e := range review {
+				if e.Check == "comptes" && strings.HasPrefix(e.Key, "user:") && !login[e.Key] {
+					t.Errorf("compte système à regarder : %s (%s)", e.Key, e.Reason)
+				}
+			}
+			if len(expected) < 60 {
+				t.Errorf("%d éléments d'origine seulement", len(expected))
+			}
+		})
 	}
 }

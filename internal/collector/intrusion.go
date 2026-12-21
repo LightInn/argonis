@@ -13,6 +13,7 @@ import (
 	"github.com/LightInn/argonis/internal/ingest"
 	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/notify"
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -43,6 +44,11 @@ const (
 	defaultIntrusionBudget      = 10 * time.Minute
 	defaultIntrusionPause       = 2 * time.Second
 )
+
+// IntrusionDue : intrusionDue, pour un secondaire qui planifie son propre passage.
+func IntrusionDue(now, last time.Time, every time.Duration, hour int) bool {
+	return intrusionDue(now, last, every, hour)
+}
 
 // intrusionDue décide si un passage planifié doit démarrer. Pour 24 h d'intervalle ou plus, on
 // vise l'heure creuse : le prochain créneau est le premier « hour:00 » au moins 12 h avant
@@ -209,6 +215,53 @@ func (c *Collector) closingPass(ctx context.Context, cfg intrusionConfig, tg Int
 	return c.intrusionPass(ctx, cfg, tg)
 }
 
+// IntrusionPass contrôle une machine lue par reader et rend le passage tel qu'il se range ou
+// s'envoie au principal (report.Intrusion), et le bilan brut. Le budget borne aussi les
+// lectures en cours (attentes du limiteur, requêtes à l'agent Incus) : une lecture qui ne
+// revient pas ne fige pas le passage au-delà du temps alloué. prepare règle l'Env avant le
+// passage (classement des éléments) ; nil : tout est classé. Le fil doit être celui du
+// passage (LowPriority) : le temps CPU compté est le sien.
+func IntrusionPass(ctx context.Context, reader intrusion.Reader, checks []intrusion.Check, cache intrusion.FileCache,
+	budget time.Duration, files, bytes int, prepare func(*intrusion.Env),
+) (report.Intrusion, intrusion.Result) {
+	started := time.Now()
+	rctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	env := intrusion.NewEnv(reader, cache, intrusion.NewThrottle(files, bytes, nil))
+	env.Classify(true)
+	if prepare != nil {
+		prepare(env)
+	}
+	env.ClassifyChanged(true)
+	cpu0 := intrusion.ThreadCPU()
+	res := intrusion.Run(rctx, checks, env, budget)
+	rep := report.Intrusion{
+		StartedAt: started, FinishedAt: time.Now(), Ran: map[string]bool{}, Scopes: intrusion.Scopes(checks),
+		Unreadable: res.Unreadable, Unavailable: res.Unavailable, Skipped: res.Skipped, Incomplete: res.Incomplete,
+		Files: res.Files, Bytes: res.Bytes, CPUms: (intrusion.ThreadCPU() - cpu0).Milliseconds(),
+		Observations: make([]report.IntrusionObs, len(res.Observations)),
+	}
+	for _, id := range res.Ran {
+		rep.Ran[id] = res.Removal[id]
+	}
+	for i, o := range res.Observations {
+		rep.Observations[i] = report.IntrusionObs{
+			Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
+			Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
+			Expected: o.Expected, Reason: o.Reason, Package: o.Package, Inert: o.Inert, Since: o.Since,
+		}
+	}
+	return rep, res
+}
+
+// HostIntrusionPass contrôle l'hôte (racine root) avec les réglages par défaut du principal :
+// débit plafonné, budget de temps, tout élément classé. C'est le passage d'un secondaire.
+func HostIntrusionPass(ctx context.Context, root string) report.Intrusion {
+	rep, _ := IntrusionPass(ctx, intrusion.LocalReader{Root: root}, intrusion.Stage1(), intrusion.FileCache{},
+		defaultIntrusionBudget, defaultIntrusionFilesPerSec, defaultIntrusionBytesPerSec, nil)
+	return rep
+}
+
 // intrusionPass contrôle une machine et enregistre le passage. Il rend l'alerte du passage
 // (ok : il y en a une) et dit si c'était le premier passage de la machine (sa mise en route).
 func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg IntrusionTarget) (ev notify.Event, ok, first bool) {
@@ -222,60 +275,50 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 			cache[p] = intrusion.FileStamp{Fingerprint: s.Fingerprint, Size: s.Size, ModTime: s.ModTime}
 		}
 	}
-	// Le budget borne aussi les lectures en cours (attentes du limiteur, requêtes à l'agent Incus) :
-	// une lecture qui ne revient pas ne fige pas le passage au-delà du temps alloué.
-	rctx, cancel := context.WithTimeout(ctx, cfg.budget)
-	defer cancel()
-	env := intrusion.NewEnv(tg.Reader, cache, intrusion.NewThrottle(cfg.files, cfg.bytes, nil))
-	// Tant que la référence attend d'être relue, chaque élément est classé (attendu ou à
-	// regarder) : cela coûte la lecture de la base de paquets. Ensuite, seuls les fichiers qui
-	// ont changé le sont, pour dire d'un écart quel paquet livre le fichier.
-	if classify, err := c.Store.IntrusionClassify(wctx, tg.Node); err == nil {
-		env.Classify(classify)
-	}
-	env.ClassifyChanged(true)
-	cpu0 := intrusion.ThreadCPU()
-	res := intrusion.Run(rctx, cfg.checks, env, cfg.budget)
-	cpu := intrusion.ThreadCPU() - cpu0
-
-	run := store.IntrusionRun{
-		Node: tg.Node, StartedAt: started, FinishedAt: time.Now(), OK: len(res.Ran) > 0,
-		Incomplete: res.Incomplete, Unreadable: res.Unreadable, Unavailable: res.Unavailable, Skipped: res.Skipped,
-		Files: res.Files, Bytes: res.Bytes, CPUms: cpu.Milliseconds(),
-	}
-	var fresh []store.IntrusionSignal
-	switch {
-	case len(res.Ran) > 0:
-		obs := make([]store.IntrusionObs, len(res.Observations))
-		for i, o := range res.Observations {
-			obs[i] = store.IntrusionObs{
-				Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
-				Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
-				Expected: o.Expected, Reason: o.Reason, Package: o.Package, Inert: o.Inert, Since: o.Since,
-			}
-		}
-		ran := map[string]bool{}
-		for _, id := range res.Ran {
-			ran[id] = res.Removal[id]
-		}
-		var err error
-		if fresh, err = c.Store.RecordIntrusionScoped(wctx, tg.Node, ran, intrusion.Scopes(cfg.checks), obs, time.Now()); err != nil {
-			run.OK, run.Message = false, "enregistrement impossible : "+err.Error()
-		} else if n := len(res.Unreadable); n > 0 {
-			run.Message = count(n, "contrôle impossible", "contrôles impossibles")
-		}
-	case len(res.Skipped) > 0:
-		run.Message = "passage interrompu avant le premier contrôle"
-	default:
-		run.Message = "aucun contrôle n'a pu s'exécuter : machine injoignable ?"
-	}
-	if err := c.Store.SaveIntrusionRun(wctx, run); err != nil {
+	rep, res := IntrusionPass(ctx, tg.Reader, cfg.checks, cache, cfg.budget, cfg.files, cfg.bytes, func(env *intrusion.Env) {
+		// Tant que la référence attend d'être relue, chaque élément est classé (attendu ou à
+		// regarder) : cela coûte la lecture de la base de paquets. Ensuite, seuls les fichiers
+		// qui ont changé le sont, pour dire d'un écart quel paquet livre le fichier.
+		classify, err := c.Store.IntrusionClassify(wctx, tg.Node)
+		env.Classify(err == nil && classify)
+	})
+	rep.StartedAt = started
+	fresh, _, err := c.Store.RecordIntrusionPass(wctx, tg.Node, rep, time.Now())
+	if err != nil {
 		slog.Warn("contrôle d'intrusion : passage non enregistré", "machine", tg.Node, "erreur", err)
 	}
+	cpu := time.Duration(rep.CPUms) * time.Millisecond
 	slog.Info("contrôle d'intrusion", "machine", tg.Node, "contrôles", len(res.Ran), "impossibles", len(res.Unreadable), "indisponibles", len(res.Unavailable),
 		"fichiers", res.Files, "octets", res.Bytes, "durée", res.Elapsed.Round(time.Millisecond), "cpu", cpu.Round(time.Millisecond))
 	ev, ok = intrusionAlert(cfg, tg.Node, fresh, tg.On)
 	return ev, ok, first
+}
+
+// remoteIntrusionAlerts envoie les alertes des passages reçus des secondaires : le serveur du
+// lien les a mises en file, le collecteur est le seul à envoyer les alertes. Les mises en
+// route de plusieurs machines partent en un seul message, comme pour les machines locales.
+func (c *Collector) remoteIntrusionAlerts(ctx context.Context) {
+	qs, err := c.Store.TakeIntrusionAlerts(ctx)
+	if err != nil {
+		slog.Warn("alertes d'intrusion des secondaires", "erreur", err)
+		return
+	}
+	if len(qs) == 0 {
+		return
+	}
+	cfg := c.intrusionSnapshot()
+	var held []notify.Event
+	for _, q := range qs {
+		ev, ok := intrusionAlert(cfg, q.Node, q.Signals, "") // ses commandes se lancent sur le secondaire
+		switch {
+		case !ok:
+		case q.First:
+			held = append(held, ev)
+		default:
+			c.sendIntrusion(ctx, cfg, ev)
+		}
+	}
+	c.flushIntrusionAlerts(ctx, cfg, held, false)
 }
 
 func sevRank(s string) int {

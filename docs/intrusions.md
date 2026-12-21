@@ -1,6 +1,6 @@
 # Détecter une intrusion
 
-Rien d'autre ne cherche un attaquant **déjà présent** : Argonis lit les failles, pas les traces. Une fois par jour (à 03:00 par défaut), le collecteur lit chaque machine, l'hôte et ses instances Incus démarrées, et y cherche des signes d'intrusion. L'onglet **Intrusions** du dashboard, l'application desktop (`GET /api/v1/intrusion`) et l'outil MCP `argonis_intrusion` montrent le résultat.
+Rien d'autre ne cherche un attaquant **déjà présent** : Argonis lit les failles, pas les traces. Une fois par jour (à 03:00 par défaut), le collecteur lit chaque machine, l'hôte et ses instances Incus démarrées, et y cherche des signes d'intrusion. Chaque secondaire en fait autant sur sa propre machine, au même rythme et avec les mêmes bornes, et envoie le passage au principal ; ses signaux et ses alertes sont ceux d'une machine du principal. Un secondaire dont aucun passage n'est arrivé est dit *non contrôlé*, avec la raison (version plus ancienne que celle du principal, ou premier passage attendu) : il n'est jamais lu comme sain. L'onglet **Intrusions** du dashboard, l'application desktop (`GET /api/v1/intrusion`) et l'outil MCP `argonis_intrusion` montrent le résultat.
 
 ## Ce qui est regardé
 

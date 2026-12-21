@@ -255,7 +255,9 @@ Auth:
 )
 
 // pam installe les profils de PAM et les fichiers common-* qu'en tire pam-auth-update.
-func (b *builder) pam(withCap bool) {
+// trixie : Debian 13, dont libpam-runtime livre ses gabarits (/usr/share/pam) et y ajoute
+// pam_umask après pam_permit pour les sessions.
+func (b *builder) pam(withCap, trixie bool) {
 	b.ship("libpam-runtime", "/usr/share/pam-configs/unix", pamUnixProfile)
 	b.ship("libpam-systemd", "/usr/share/pam-configs/systemd", pamSystemdProfile)
 	authExtra := ""
@@ -263,15 +265,23 @@ func (b *builder) pam(withCap bool) {
 		b.ship("libpam-cap", "/usr/share/pam-configs/capability", pamCapProfile)
 		authExtra = "auth\toptional\t\t\tpam_cap.so \n"
 	}
-	stack := func(t, primary, additional string) string {
-		s := fmt.Sprintf(pamHead, t) + pamPrimary + primary + pamFallback + t + "\trequisite\t\t\tpam_deny.so\n" + pamPrime + t + "\trequired\t\t\tpam_permit.so\n" + pamAdditional + additional + pamEnd
-		return s
+	stack := func(t, file, primary, additional string) string {
+		umask := ""
+		if trixie && t == "session" {
+			umask = "# reset the umask for new sessions\nsession optional\t\t\tpam_umask.so\n"
+		}
+		middle := pamFallback + t + "\trequisite\t\t\tpam_deny.so\n" + pamPrime + t + "\trequired\t\t\tpam_permit.so\n" + umask + pamAdditional
+		if trixie {
+			v := strings.ReplaceAll(strings.TrimPrefix(file, "common-"), "-noninteractive", "_nonint")
+			b.ship("libpam-runtime", "/usr/share/pam/"+file, fmt.Sprintf(pamHead, t)+pamPrimary+"$"+v+"_primary\n"+middle+"$"+v+"_additional\n"+pamEnd)
+		}
+		return fmt.Sprintf(pamHead, t) + pamPrimary + primary + middle + additional + pamEnd
 	}
-	b.files["/etc/pam.d/common-auth"] = stack("auth", "auth\t[success=1 default=ignore]\tpam_unix.so nullok\n", authExtra)
-	b.files["/etc/pam.d/common-account"] = stack("account", "account\t[success=1 new_authtok_reqd=done default=ignore]\tpam_unix.so \n", "")
-	b.files["/etc/pam.d/common-password"] = stack("password", "password\t[success=1 default=ignore]\tpam_unix.so obscure yescrypt\n", "")
-	b.files["/etc/pam.d/common-session"] = stack("session", "session\t[default=1]\t\t\tpam_permit.so\n", "session\trequired\tpam_unix.so \nsession\toptional\tpam_systemd.so \n")
-	b.files["/etc/pam.d/common-session-noninteractive"] = stack("session", "session\t[default=1]\t\t\tpam_permit.so\n", "session\trequired\tpam_unix.so \n")
+	b.files["/etc/pam.d/common-auth"] = stack("auth", "common-auth", "auth\t[success=1 default=ignore]\tpam_unix.so nullok\n", authExtra)
+	b.files["/etc/pam.d/common-account"] = stack("account", "common-account", "account\t[success=1 new_authtok_reqd=done default=ignore]\tpam_unix.so \n", "")
+	b.files["/etc/pam.d/common-password"] = stack("password", "common-password", "password\t[success=1 default=ignore]\tpam_unix.so obscure yescrypt\n", "")
+	b.files["/etc/pam.d/common-session"] = stack("session", "common-session", "session\t[default=1]\t\t\tpam_permit.so\n", "session\trequired\tpam_unix.so \nsession\toptional\tpam_systemd.so \n")
+	b.files["/etc/pam.d/common-session-noninteractive"] = stack("session", "common-session-noninteractive", "session\t[default=1]\t\t\tpam_permit.so\n", "session\trequired\tpam_unix.so \n")
 }
 
 // Unités livrées par les paquets.
@@ -329,7 +339,7 @@ func login(user string) string {
 func Debian13() *Machine {
 	b := newBuilder()
 	b.debianLike()
-	b.pam(false)
+	b.pam(false, true)
 	b.accounts(debianSystem, []string{"debian:x:1000:1000:debian,,,:/home/debian:/bin/bash"}, debianGroups("debian"),
 		map[string]string{"debian": "$y$j9T$demo$hash"})
 	b.files["/home/debian/.ssh/authorized_keys"] = AdminKey + "\n"
@@ -342,7 +352,7 @@ func Debian13() *Machine {
 func Debian13Cloud() *Machine {
 	b := newBuilder()
 	b.debianLike()
-	b.pam(false)
+	b.pam(false, true)
 	b.cloudInit("")
 	b.unit("qemu-guest-agent", "qemu-guest-agent.service", unitQemuGA)
 	b.accounts(debianSystem, nil, debianGroups(""), nil)
@@ -367,7 +377,7 @@ func ubuntuGroups() []string {
 func ubuntu() *builder {
 	b := newBuilder()
 	b.debianLike()
-	b.pam(true)
+	b.pam(true, false)
 	b.cloudInit("ubuntu")
 	b.files["/etc/ssh/sshd_config.d/60-cloudimg-settings.conf"] = "PasswordAuthentication no\n"
 	b.unit("systemd-resolved", "systemd-resolved.service", unitResolved, "dbus-org.freedesktop.resolve1.service")

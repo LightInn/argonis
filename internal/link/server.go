@@ -30,6 +30,7 @@ const (
 	maxCompressed   = 64 << 20  // inventaire, tel qu'envoyé
 	maxUncompressed = 128 << 20 // inventaire décompressé : le décodage en demande deux à trois fois plus, sous la MemoryMax du web
 	maxSmall        = 1 << 20   // autres requêtes signées
+	maxIntrusion    = 8 << 20   // passage du contrôle d'intrusion, tel qu'envoyé
 	maxJoin         = 64 << 10  // enregistrement
 	maxLogged       = 500       // caractères d'un message de secondaire repris dans le journal
 
@@ -196,6 +197,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/images/missing", s.signed(maxSmall, s.missing))
 	mux.HandleFunc("POST /v1/report", s.signed(maxCompressed, s.report))
 	mux.HandleFunc("POST /v1/status", s.signed(maxSmall, s.status))
+	mux.HandleFunc("POST /v1/intrusion", s.signed(maxIntrusion, s.intrusion))
 	mux.HandleFunc("POST /v1/tasks", s.signed(maxSmall, s.tasks))
 	mux.HandleFunc("POST /v1/tasks/done", s.signed(maxSmall, s.taskDone))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
@@ -423,6 +425,36 @@ func (s *Server) report(ctx context.Context, w http.ResponseWriter, node string,
 	}
 	slog.Info("inventaire reçu", "machine", node, "conteneurs", len(rep.Containers), "images analysées", len(rep.Images))
 	writeJSON(w, ReportResponse{Status: "ok", PrimaryVersion: s.Version})
+}
+
+// intrusion range le passage du contrôle d'intrusion d'un secondaire comme celui d'une machine
+// du principal ; ses alertes partent du collecteur au tour suivant.
+func (s *Server) intrusion(ctx context.Context, w http.ResponseWriter, node string, body io.Reader) {
+	var rep report.Intrusion
+	if !decode(w, body, &rep, "contrôle d'intrusion") {
+		return
+	}
+	if err := checkIntrusion(&rep); err != nil {
+		slog.Warn("contrôle d'intrusion refusé", "machine", node, "erreur", err)
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	seen, err := s.Store.IntrusionRunSeen(ctx, node)
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "erreur interne")
+		return
+	}
+	fresh, _, err := s.Store.RecordIntrusionPass(ctx, node, rep, s.now())
+	if err == nil {
+		err = s.Store.QueueIntrusionAlert(ctx, node, !seen, fresh)
+	}
+	if err != nil {
+		slog.Error("contrôle d'intrusion d'un secondaire", "machine", node, "erreur", err)
+		httpError(w, http.StatusInternalServerError, "erreur interne")
+		return
+	}
+	slog.Info("contrôle d'intrusion reçu", "machine", node, "contrôles", len(rep.Ran), "observations", len(rep.Observations), "signaux", len(fresh))
+	writeJSON(w, map[string]string{"status": "ok"})
 }
 
 // status enregistre l'échec signalé par un secondaire : le dashboard dit pourquoi il se tait.

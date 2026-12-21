@@ -58,7 +58,7 @@ type pkgIndex struct {
 	files map[string]pkgFile // chemin absolu → paquet et somme d'origine
 	pkgs  []dpkgPkg          // paquets installés (dpkg), pour lire leurs md5sums à la demande
 	units map[string][]unitFile
-	// shipped : fichiers de /etc et profils de PAM notés dans les md5sums (hors conffiles).
+	// shipped : fichiers de /etc, profils et gabarits de PAM notés dans les md5sums (hors conffiles).
 	shipped map[string]pkgFile
 	read    bool            // units et shipped chargés
 	pam     *pamProfiles    // profils de PAM vérifiés, lus au premier besoin
@@ -244,7 +244,7 @@ func (ix *pkgIndex) addMD5(pkg, line string) {
 	if !ok || len(sum) != 32 {
 		return
 	}
-	if strings.HasPrefix(path, "etc/") || strings.HasPrefix(path, "usr/share/pam-configs/") {
+	if strings.HasPrefix(path, "etc/") || strings.HasPrefix(path, "usr/share/pam-configs/") || strings.HasPrefix(path, "usr/share/pam/") {
 		ix.shipped["/"+path] = pkgFile{pkg: pkg, sum: "md5:" + sum}
 	}
 	if strings.Contains(path, "systemd/system/") {

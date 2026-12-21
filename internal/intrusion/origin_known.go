@@ -164,11 +164,18 @@ func (e *Env) pamGenerated(ctx context.Context, ix *pkgIndex, path string, data 
 	if !ok || ix.kind != pkgDpkg {
 		return false, ""
 	}
-	deny := slices.Index(rules, pamRule{"requisite", "pam_deny.so"})
-	if deny < 0 || deny+1 >= len(rules) || rules[deny+1] != (pamRule{"required", "pam_permit.so"}) {
+	mid := e.pamTemplate(ctx, ix, path)
+	at := -1
+	for i := 0; i+len(mid) <= len(rules); i++ {
+		if slices.Equal(rules[i:i+len(mid)], mid) {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
 		return false, ""
 	}
-	primary, additional := rules[:deny], rules[deny+2:]
+	primary, additional := rules[:at], rules[at+len(mid):]
 	if len(primary) == 1 && primary[0] == (pamRule{"[default=1]", "pam_permit.so"}) {
 		primary = nil // aucun module principal : pam-auth-update saute le repli
 	}
@@ -177,6 +184,56 @@ func (e *Env) pamGenerated(ctx context.Context, ix *pkgIndex, path string, data 
 		return false, ""
 	}
 	return true, "écrit par pam-auth-update à partir des profils des paquets (" + strings.Join(prof.pkgs, ", ") + "), sans règle ajoutée"
+}
+
+// pamFallback : les règles fixes que pam-auth-update écrit entre le bloc « Primary » et le bloc
+// « Additional », quand son gabarit n'est pas lisible : le repli pam_deny, puis pam_permit.
+var pamFallback = []pamRule{{"requisite", "pam_deny.so"}, {"required", "pam_permit.so"}}
+
+// pamTemplates : les gabarits de pam-auth-update (libpam-runtime), un par fichier de /etc/pam.d.
+const pamTemplates = "/usr/share/pam/"
+
+// pamTemplate rend les règles fixes du gabarit de ce fichier, entre $<type>_primary et
+// $<type>_additional : sur Debian 13, pam_umask y suit pam_permit. Le gabarit ne compte que
+// s'il est tel que son paquet le livre ; sinon, pamFallback (celui de Debian 12 et d'Ubuntu).
+func (e *Env) pamTemplate(ctx context.Context, ix *pkgIndex, path string) []pamRule {
+	tpl := pamTemplates + strings.TrimPrefix(path, "/etc/pam.d/")
+	f, ok := ix.shipped[tpl]
+	if !ok {
+		return pamFallback
+	}
+	b, err := e.Read(ctx, tpl)
+	if m, _ := sums(b); err != nil || m != f.sum {
+		return pamFallback
+	}
+	if mid, ok := pamTemplateMiddle(string(b)); ok {
+		return mid
+	}
+	return pamFallback
+}
+
+// pamTemplateMiddle lit les règles d'un gabarit entre $<type>_primary et $<type>_additional.
+func pamTemplateMiddle(tpl string) ([]pamRule, bool) {
+	var mid []pamRule
+	in := false
+	for _, l := range strings.Split(tpl, "\n") {
+		l = strings.TrimSpace(strings.ReplaceAll(l, "\t", " "))
+		switch {
+		case l == "" || l[0] == '#':
+		case strings.HasPrefix(l, "$") && strings.HasSuffix(l, "_primary"):
+			in = true
+		case strings.HasPrefix(l, "$") && strings.HasSuffix(l, "_additional"):
+			return mid, in && len(mid) > 0
+		case in:
+			_, rest, _ := strings.Cut(l, " ")
+			r, ok := parsePamRule(rest)
+			if !ok {
+				return nil, false
+			}
+			mid = append(mid, r)
+		}
+	}
+	return nil, false
 }
 
 // matches : chaque règle vient d'un profil du bon bloc ; dans le bloc principal, le saut

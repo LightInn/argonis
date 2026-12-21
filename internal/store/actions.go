@@ -134,6 +134,9 @@ type Action struct {
 	unnamed        bool // image sans nom ni tag (voir unnamedImage)
 	// urgentBefore : le geste était urgent avant qu'une décision qui tient ne l'en retire.
 	urgentBefore bool
+	// pressing : ses failles exploitées en vrai ou pertinentes et urgentes ; decidedVulns : les
+	// failles qu'il corrigeait quand la décision qui tient a été prise (voir action_decisions.go).
+	pressing, decidedVulns map[string]bool
 }
 
 // Corrects dit si le geste corrige cette faille (partagé : ne pas modifier).
@@ -461,6 +464,9 @@ type actAcc struct {
 	elsewhere bool
 	// hostPVs : pour le geste d'un hôte, ses failles corrigeables (mises à jour automatiques).
 	hostPVs []hostPV
+	// pressing : failles qui pressent (exploitées en vrai, ou pertinentes et urgentes), créée au
+	// premier besoin ; une décision sur le geste tombe si l'une d'elles est nouvelle.
+	pressing map[string]bool
 }
 
 func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, error) {
@@ -631,7 +637,7 @@ func (x *actAcc) finish(scopeVulns map[string]map[string]bool) Action {
 		}
 	}
 	a.Before, a.Fixes = len(before), len(x.vulns)
-	a.fixed = x.vulns
+	a.fixed, a.pressing = x.vulns, x.pressing
 	a.After = max(a.Before-a.Fixes, 0)
 	for v := range x.vulns {
 		a.Vulns = append(a.Vulns, v)
@@ -1054,6 +1060,12 @@ func (x *actAcc) add(f *Finding) {
 	x.count(f)
 	if f.Relevance == relevance.Relevant && (f.KEV || f.Priority >= 70) {
 		a.Urgent = true
+	}
+	if presses(f) {
+		if x.pressing == nil {
+			x.pressing = map[string]bool{}
+		}
+		x.pressing[f.VulnID] = true
 	}
 	if f.Relevance == relevance.Relevant || a.Kind == ActImage {
 		a.Priority = max(a.Priority, f.Priority)

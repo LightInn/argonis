@@ -120,6 +120,12 @@ func (x *actAcc) absorb(y *actAcc) {
 		x.vulns[v] = x.vulns[v] || rel
 	}
 	maps.Copy(x.targets, y.targets)
+	if len(y.pressing) > 0 {
+		if x.pressing == nil {
+			x.pressing = map[string]bool{}
+		}
+		maps.Copy(x.pressing, y.pressing)
+	}
 	maps.Copy(x.ecos, y.ecos)
 	maps.Copy(x.pkgs, y.pkgs)
 	maps.Copy(x.managers, y.managers)

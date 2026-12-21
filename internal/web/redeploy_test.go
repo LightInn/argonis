@@ -71,7 +71,7 @@ func TestRedeployRequestFromGesture(t *testing.T) {
 	srv, _ := New(st, "", "test")
 	admin := sessionClient(t, srv, st, store.RoleAdmin)
 
-	page := admin.do("GET", "/correctifs", nil, nil).Body.String()
+	page := withGestes(t, func(p string) string { return admin.do("GET", p, nil, nil).Body.String() }, admin.do("GET", "/correctifs", nil, nil).Body.String())
 	if !strings.Contains(page, `hx-get="`+strings.ReplaceAll(redeployURL(a.ID, "app123"), "&", "&amp;")+`"`) {
 		t.Fatalf("le geste ne charge pas le bouton de redéploiement :\n%s", page)
 	}

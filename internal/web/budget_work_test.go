@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -23,8 +24,9 @@ var workBudgets = []struct {
 }{
 	{"/projets", 6 << 20}, // 11 Mo et 450 Ko de page → 4,3 Mo et 54 Ko (groupes repliés)
 	{"/projets/groupe?g=Machines&k=machines&dossier=&etiquette=", 3 << 20}, // un groupe chargé à l'ouverture : 1,9 Mo
-	{"/", 6 << 20},           // 4,0 Mo
-	{"/correctifs", 8 << 20}, // 5,2 Mo
+	{"/", 6 << 20},           // 3,0 Mo et 98 Ko (le détail des gestes vient à leur dépliage)
+	{"/correctifs", 5 << 20}, // 7,8 Mo et 672 Ko avec le détail de chaque geste rendu d'avance → 2,8 Mo et 69 Ko
+	{"geste", 1 << 20},       // le détail d'un geste, chargé à son dépliage (premier geste de À faire) : 0,4 Mo
 }
 
 func TestWorkPageBudgets(t *testing.T) {
@@ -58,6 +60,15 @@ func TestWorkPageBudgets(t *testing.T) {
 		return rec.Body.Len()
 	}
 	for _, p := range workBudgets {
+		if p.path == "geste" {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/correctifs", http.NoBody))
+			m := lazyGeste.FindStringSubmatch(rec.Body.String())
+			if m == nil {
+				t.Fatal("À faire : aucun geste chargé au dépliage")
+			}
+			p.path = html.UnescapeString(m[1])
+		}
 		sep := "?"
 		if strings.Contains(p.path, "?") {
 			sep = "&"

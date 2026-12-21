@@ -99,9 +99,12 @@ func (s *Server) renderCached(w http.ResponseWriter, r *http.Request, key, page,
 	sum := sha256.Sum256(buf.Bytes())
 	p := &renderedPage{etag: `"` + hex.EncodeToString(sum[:12]) + `"`, html: buf.Bytes()}
 	var gz bytes.Buffer
-	zw, _ := gzip.NewWriterLevel(&gz, gzip.BestSpeed)
+	zw := pooledGzip() // un compresseur neuf coûte environ 600 Ko : autant que la page
+	zw.Reset(&gz)
 	_, _ = zw.Write(p.html)
 	_ = zw.Close()
+	zw.Reset(io.Discard) // ne pas garder la page dans le pool
+	gzPool.Put(zw)
 	p.gz = gz.Bytes()
 	if key != "" {
 		s.cache.put(key, p)

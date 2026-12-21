@@ -20,7 +20,7 @@ func TestRecheckButtonAndStates(t *testing.T) {
 	ctx := context.Background()
 	hx := map[string]string{"HX-Request": "true"}
 
-	_, body, _ := get(t, h, "GET", "/correctifs", nil)
+	body := getGestes(t, h, "/correctifs")
 	if !strings.Contains(body, `hx-post="/actions/recheck"`) || !strings.Contains(body, `name="action" value="`+a.ID+`"`) {
 		t.Fatalf("bouton « Revérifier » absent :\n%s", body)
 	}
@@ -33,7 +33,7 @@ func TestRecheckButtonAndStates(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Revérification en cours") || !strings.Contains(w.Body.String(), `hx-get="`+status+`"`) {
 		t.Fatalf("demande :\n%s", w.Body)
 	}
-	if _, body, _ = get(t, h, "GET", "/correctifs", nil); !strings.Contains(body, "Revérification en cours") {
+	if body = getGestes(t, h, "/correctifs"); !strings.Contains(body, "Revérification en cours") {
 		t.Fatalf("la page doit montrer la revérification en cours :\n%s", body)
 	}
 
@@ -48,7 +48,7 @@ func TestRecheckButtonAndStates(t *testing.T) {
 	if _, body, _ = get(t, h, "GET", status, hx); !strings.Contains(body, "Encore là") || strings.Contains(body, "every 3s") {
 		t.Fatalf("encore là :\n%s", body)
 	}
-	if _, body, _ = get(t, h, "GET", "/correctifs", nil); !strings.Contains(body, "Encore là") {
+	if body = getGestes(t, h, "/correctifs"); !strings.Contains(body, "Encore là") {
 		t.Fatalf("la page rechargée doit le dire aussi :\n%s", body)
 	}
 

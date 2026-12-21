@@ -308,6 +308,7 @@ progress.indeterminate::-webkit-progress-bar { background: var(--track); }
 textarea.cmd { width: 100%; resize: vertical; color: var(--tx); }
 .cmd-wrap { position: relative; }
 .cmd-wrap .copy { position: absolute; right: 6px; top: 6px; height: 28px; padding: 0 10px; font-size: 12px; }
+.cmd-wrap .cmd { padding-right: 76px; } /* la commande ne passe pas sous « Copier » */
 .alert { position: relative; padding: 14px 18px 14px 36px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--haute) 45%, var(--card-line)); color: var(--tx); margin: 0 0 12px; }
 .alert::before { content: ""; position: absolute; left: 18px; top: 22px; width: 6px; height: 6px; background: var(--haute); }
 .pair { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
@@ -374,7 +375,15 @@ form.inline { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wr
 .act-redeploy form { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: baseline; }
 .act-redeploy p { margin: 4px 0; }
 .redeploys td:first-child { white-space: nowrap; }
-.act-vulns { margin-top: 10px; font-size: 12.5px; color: var(--t3); }
+/* Pied d'un geste : revérifier, ses failles, décider, sur une ligne discrète ; un pli ouvert
+   passe en dessous, sur toute la largeur. */
+.act-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; margin-top: 12px; font-size: 12.5px; color: var(--t3); }
+.act-foot > * { margin: 0; }
+.act-foot > details[open] { flex-basis: 100%; order: 1; }
+.act-foot summary, .act-foot .linkbtn { color: var(--t2); font-size: 12.5px; }
+.act-foot .act-recheck { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.act-foot .act-recheck p { margin: 0; }
+.act-vulns { font-size: 12.5px; color: var(--t3); }
 .act-vulns p { margin: 6px 0 0; line-height: 20px; font-family: var(--mono); font-size: 11.5px; }
 @media (max-width: 760px) { .action { grid-template-columns: 1fr; } .act-gain { grid-column: 1; grid-row: auto; padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--line); } }
 
@@ -680,12 +689,13 @@ a.fc-n:hover b { text-decoration: underline; text-underline-offset: 4px; text-de
 .ar-where { grid-area: where; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); font-size: 13px; }
 .ar-why { grid-area: why; text-align: right; font-size: 12.5px; color: var(--t3); white-space: nowrap; }
 .ar-body { padding: 4px 22px 18px; background: var(--hover); }
+.ar-lazy { min-height: 40px; }
 .ar-shared { padding: 12px 0 4px; }
 .ar-shared + .ar-one { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
 .ar-one + .ar-one { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .ar-one h4 { margin: 8px 0 4px; font: 600 13.5px/20px "Geist", sans-serif; display: flex; gap: 10px; align-items: baseline; }
-.ar-one .act-where { margin: 8px 0 10px; font-size: 13px; }
-.ar-one .act-steps { margin: 0 0 10px; }
+.ar-one .act-where { margin: 10px 0 0; font-size: 13px; }
+.ar-one .act-steps { margin: 10px 0 0; }
 .section .cap a, h2.section a.cap { font-weight: 400; }
 @media (max-width: 760px) { .act-row > summary { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title title" "where gain" "why why"; gap: 2px 12px; padding: 12px 16px; }
   .ar-why { text-align: left; } .ar-why:empty { display: none; } .ar-gain .muted { display: none; } .ar-body { padding: 4px 16px 16px; } }
@@ -947,8 +957,7 @@ body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-reg
 
 /* Décision sur un geste entier */
 .act-decision { margin: .4rem 0 0; }
-.act-decide { margin-top: .4rem; }
-.act-decide > summary { cursor: pointer; color: var(--muted, inherit); font-size: .85em; }
+.act-decide > summary { cursor: pointer; }
 .act-decide form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .4rem; }
 .act-decide form input[name="note"] { flex: 1 1 14rem; }
 .act-decide form p { flex-basis: 100%; margin: 0; }

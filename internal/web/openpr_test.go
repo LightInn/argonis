@@ -72,7 +72,7 @@ func enableOpenPR(t *testing.T, st *store.Store) {
 func TestOpenPRButtonOnlyWithoutPR(t *testing.T) {
 	st, _ := infisicalStore(t, nil)
 	srv, _ := New(st, "", "test")
-	_, body, _ := get(t, srv.Handler(), "GET", "/correctifs", nil)
+	body := getGestes(t, srv.Handler(), "/correctifs")
 	if !strings.Contains(body, `hx-post="/actions/open-pr"`) || !strings.Contains(body, "Ouvrir la PR") {
 		t.Fatalf("bouton absent :\n%s", body)
 	}

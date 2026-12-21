@@ -290,15 +290,21 @@
     <span class="ar-where">{{if .Many}}{{len .Projects}} {{plural (len .Projects) "projet" "projets"}}{{if gt .Total (len .Same)}}, {{.Total}} cibles{{end}} : {{range $i, $p := .Projects}}{{if lt $i 3}}{{if $i}}, {{end}}{{$p}}{{end}}{{end}}{{if gt (len .Projects) 3}} +{{sub (len .Projects) 3}}{{end}}{{else}}{{if .ShowProject}}{{$a.Project}} · {{end}}{{range $i, $t := $a.Targets}}{{if lt $i 3}}{{if $i}}, {{end}}{{$t.Name}}{{end}}{{end}}{{if gt (len $a.Targets) 3}} +{{sub (len $a.Targets) 3}}{{end}}{{end}}</span>
     <span class="ar-why">{{if .Exploited}}<span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{else if .Urgent}}<span class="err-text">urgent</span>{{else if not $a.Relevant}}entretien{{end}}</span>
   </summary>
-  <div class="ar-body">{{if and .Many .SameSteps}}<div class="ar-shared">{{template "steps" $a}}</div>{{end}}{{range .Same}}
+  <div class="ar-body">{{if .Lazy}}<div class="ar-lazy" hx-get="{{.Lazy}}" hx-trigger="intersect once" hx-swap="outerHTML">{{if .Many}}{{range .Same}}<i id="{{anchor .ID}}"></i>{{end}}{{end}}<p class="muted small">Chargement du geste…</p></div>{{else}}{{template "arbody" .}}{{end}}</div>
+</details>{{end}}
+
+{{/* arbody : le détail d'une ligne de gestes, rendu avec la page ou chargé à son dépliage (/correctifs/geste). */}}
+{{define "arbody"}}{{if and .Many .SameSteps}}<div class="ar-shared">{{template "steps" .First}}</div>{{end}}{{range .Same}}
     <div class="ar-one"{{if $.Many}} id="{{anchor .ID}}"{{end}}>
       {{if $.Many}}<h4>{{if eq .Kind "mitigate"}}{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{$t.Name}}{{end}}{{else}}{{.Project}}{{end}} <span class="cap">{{if not .Fixes}}{{template "nogain" .}}{{else}}{{.Fixes}} {{if (or (eq .Kind "mitigate") (eq .Kind "expose") (eq .Kind "harden"))}}{{plural .Fixes "contenue" "contenues"}}{{else}}{{plural .Fixes "corrigée" "corrigées"}}{{end}}{{end}}</span></h4>{{end}}
-      <p class="act-where">{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}
-        {{if .Fixes}}<span class="muted"> · {{.Before}} {{plural .Before "faille" "failles"}} sur {{plural (len .Targets) "cette cible" "ces cibles"}}, {{.After}} après{{if and .Relevant (lt .Relevant .Fixes)}} ; {{.Relevant}} des {{.Fixes}} vous {{plural .Relevant "concerne" "concernent"}}{{end}}</span>{{end}}</p>
-      {{if not (and $.Many $.SameSteps)}}{{template "steps" .}}{{end}}{{template "actionmore" .}}
-    </div>{{end}}
-  </div>
-</details>{{end}}
+      {{if not (and $.Many $.SameSteps)}}{{template "steps" .}}{{end}}
+      {{/* Les cibles, seulement si le résumé de la ligne ne les nomme pas déjà toutes. */}}{{$names := or (gt (len .Targets) 3) (and $.Many (ne .Kind "mitigate"))}}
+      {{if or $names .Fixes}}<p class="act-where">{{if $names}}{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}{{end}}
+        {{if .Fixes}}<span class="muted">{{if $names}} · {{end}}{{.Before}} {{plural .Before "faille" "failles"}} sur {{plural (len .Targets) "cette cible" "ces cibles"}}, {{.After}} après{{if and .Relevant (lt .Relevant .Fixes)}} ; {{.Relevant}} des {{.Fixes}} vous {{plural .Relevant "concerne" "concernent"}}{{end}}</span>{{end}}</p>{{end}}
+      {{template "actionmore" .}}
+    </div>{{end}}{{end}}
+
+{{define "arbody-gone"}}<p class="muted small">Ce geste a changé depuis l'affichage de la page (corrigé, décidé ou regroupé autrement) : <a href="">recharger</a>.</p>{{end}}
 
 {{define "gain"}}{{$a := .First}}{{if not .MaxFix}}{{template "nogain" $a}}{{else}}{{if $a.UpTo}}jusqu'à {{end}}{{if lt .MinFix .MaxFix}}{{.MinFix}} à {{.MaxFix}}{{else}}{{.MaxFix}}{{end}} {{if (or (eq $a.Kind "mitigate") (eq $a.Kind "expose") (eq $a.Kind "harden"))}}{{plural .MaxFix "contenue" "contenues"}}{{else}}{{plural .MaxFix "corrigée" "corrigées"}}{{end}}{{if .Many}} <span class="muted">par projet</span>{{end}}{{end}}{{end}}
 
@@ -323,8 +329,8 @@
 {{define "actionsteps"}}{{template "steps" .}}{{template "actionmore" .}}{{end}}
 
 {{define "steps"}}
-  {{if .Steps}}<ol class="act-steps">{{range .Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
   {{if .Command}}<div class="cmd-wrap"><pre class="cmd" id="cmd-{{anchor .ID}}"><code>{{.Command}}</code></pre><button type="button" class="btn secondary copy" data-copy="#cmd-{{anchor .ID}}">Copier</button></div>{{end}}
+  {{if .Steps}}<ol class="act-steps">{{range .Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
   {{if .Verify}}<p class="muted small">Vérifier après coup :</p><div class="cmd-wrap"><pre class="cmd" id="verify-{{anchor .ID}}"><code>{{.Verify}}</code></pre><button type="button" class="btn secondary copy" data-copy="#verify-{{anchor .ID}}">Copier</button></div>{{end}}
 {{end}}
 
@@ -335,15 +341,20 @@
     <button class="btn secondary">Ouvrir la PR</button> <span class="muted small">{{.Repo}} : {{.Name}} {{.Current}} → {{.Latest}}, sans PR pour l'instant. Argonis crée la branche et la PR ; vous fusionnez.</span>
   </form>{{end}}{{end}}
   {{range .CoolifyResources}}<div class="act-redeploy" hx-get="{{redeployURL $.ID .UUID}}" hx-trigger="intersect once" hx-swap="outerHTML"></div>{{end}}
-  {{if rechecked .ID}}{{template "recheck" (recheck .)}}{{else}}<div class="act-recheck" id="recheck-{{anchor .ID}}"><form hx-post="/actions/recheck" hx-target="closest .act-recheck" hx-swap="outerHTML"><input type="hidden" name="action" value="{{.ID}}"><button class="btn secondary" title="Argonis relit les seules cibles de ce geste, sans attendre le prochain tour">Revérifier</button> <span class="muted small">C'est fait ?</span></form></div>{{end}}
-  <details class="act-vulns"><summary>Voir les failles</summary>
-    <p>{{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Fixes (len .Vulns)}} · et {{sub .Fixes (len .Vulns)}} autres{{end}}</p>
-  </details>
   {{template "actiondecision" .}}
+  <div class="act-foot">
+  {{if rechecked .ID}}{{template "recheck" (recheck .)}}{{else}}<div class="act-recheck" id="recheck-{{anchor .ID}}"><form hx-post="/actions/recheck" hx-target="closest .act-recheck" hx-swap="outerHTML"><input type="hidden" name="action" value="{{.ID}}"><button class="linkbtn" title="C'est fait ? Argonis relit les seules cibles de ce geste, sans attendre le prochain tour">Revérifier</button></form></div>{{end}}
+  {{if .Vulns}}<details class="act-vulns"><summary>{{if gt (len .Vulns) 1}}Les {{len .Vulns}} failles{{else}}La faille{{end}}</summary>
+    <p>{{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Fixes (len .Vulns)}} · et {{sub .Fixes (len .Vulns)}} autres{{end}}</p>
+  </details>{{end}}
+  {{template "actiondecide" .}}
+  </div>
 {{end}}
 
 {{define "actiondecision"}}{{with .Decision}}<p class="act-decision small">{{if .Lapsed}}<span class="err-text">Décision tombée ({{.Why}})</span> : {{statusLabel .Status}}{{else}}<span class="st st-{{.Status}}">{{statusLabel .Status}}{{if eq .Status "postponed"}} jusqu'au {{date .Until}}{{end}}</span>{{end}} <span class="muted">· décidé le {{date .DecidedAt}}{{if and .Changed (not .Lapsed)}} ; des failles en sont sorties depuis{{end}}</span>{{if .Note}}<br><span class="muted note">{{.Note}}</span>{{end}}</p>{{end}}
-  <details class="act-decide"><summary>{{if .Decided}}Changer la décision{{else}}Décider de ce geste{{end}}</summary>
+{{end}}
+
+{{define "actiondecide"}}  <details class="act-decide"><summary>{{if .Decided}}Changer la décision{{else}}Décider de ce geste{{end}}</summary>
   <form hx-post="/correctifs/decision" hx-target="find .dec-msg" hx-swap="innerHTML">
     <input type="hidden" name="action" value="{{.ID}}">
     <select name="status"><option value="in_progress">En cours</option><option value="postponed">Reporté</option><option value="accepted">Risque accepté</option>{{if .Decision}}<option value="open">Retirer la décision</option>{{end}}</select>
@@ -376,7 +387,7 @@
 {{else if eq .State "still"}}<p class="small"><b class="err-text">Encore là</b> <span class="muted">revérifié {{ago .At}} : {{.Remaining}} des {{.Total}} {{plural .Total "faille" "failles"}} {{plural .Remaining "toujours présente" "toujours présentes"}}</span></p>{{end}}
 {{if .Message}}<p class="muted small">{{.Message}}</p>{{end}}
 <form hx-post="/actions/recheck" hx-target="closest .act-recheck" hx-swap="outerHTML"><input type="hidden" name="action" value="{{.ActionID}}">
-  <button class="btn secondary" title="Argonis relit les seules cibles de ce geste, sans attendre le prochain tour">Revérifier</button> <span class="muted small">C'est fait ?</span>
+  <button class="linkbtn" title="C'est fait ? Argonis relit les seules cibles de ce geste, sans attendre le prochain tour">Revérifier</button>
 </form>{{end}}
 </div>{{end}}
 

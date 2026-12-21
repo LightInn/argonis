@@ -374,21 +374,39 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := correctifsData{scope: scopeOf(r), Tab: "correctifs", Version: s.Version, Plan: plan, Kind: r.URL.Query().Get("kind"), Overview: ov}
+	d.Now, d.Later, d.Decided = d.rows(nil)
+	lazy := func(rows []actionRow, part string) {
+		lazyRows(rows, url.Values{paramPage: {pageCorrectifs}, paramPart: {part}, "kind": {d.Kind}})
+	}
+	lazy(d.Now, partNow)
+	lazy(d.Later, partLater)
+	lazy(d.Decided, partDecided)
+	s.renderCached(w, r, key, "correctifs", "layout", d)
+}
+
+// rows range les gestes de À faire : maintenant, ensuite, décidés. Les remarques répétées
+// sortent des gestes (d.Common). Le détail d'un geste chargé à son dépliage repasse par ici,
+// pour retrouver la même ligne : keep n'y garde que les gestes de cette ligne (les remarques
+// répétées se comptent toujours sur toute la page).
+func (d *correctifsData) rows(keep func(*store.Action) bool) (now, later, decided []actionRow) {
 	rest := d.sortActions()
-	d.Common, rest = commonSteps(rest)
-	var now, later, decided []store.Action
+	d.Common = repeatedNotes(rest)
+	var n, l, dd []store.Action
 	for _, a := range rest {
+		if keep != nil && !keep(&a) {
+			continue
+		}
+		a = withoutNotes(a, d.Common)
 		switch {
 		case a.Decided():
-			decided = append(decided, a)
+			dd = append(dd, a)
 		case a.Urgent:
-			now = append(now, a)
+			n = append(n, a)
 		default:
-			later = append(later, a)
+			l = append(l, a)
 		}
 	}
-	d.Now, d.Later, d.Decided = actionRows(now), actionRows(later), actionRows(decided)
-	s.renderCached(w, r, key, "correctifs", "layout", d)
+	return actionRows(n), actionRows(l), actionRows(dd)
 }
 
 // sortActions compte les actions par geste, met de côté celles prêtes à fusionner et
@@ -428,6 +446,9 @@ type actionRow struct {
 	// SameSteps : tous les gestes de la ligne ont les mêmes étapes et la même commande, dites
 	// une fois au-dessus des projets.
 	SameSteps bool
+	// Lazy : adresse du détail de la ligne (étapes, commande, décision), chargé à son
+	// dépliage ; vide, le détail est rendu avec la page.
+	Lazy string
 }
 
 // Many : la ligne réunit plusieurs gestes.
@@ -462,15 +483,21 @@ func addProjects(have []string, a store.Action) []string {
 	return have
 }
 
+// rowKey : ce qui range deux gestes sur la même ligne.
+type rowKey struct{ kind, title string }
+
+func rowKeyOf(a *store.Action) rowKey {
+	if a.Kind == store.ActMitigate {
+		return rowKey{kind: a.Kind} // « Réduire l'exposition de X » : le même geste, cible après cible
+	}
+	return rowKey{a.Kind, a.Title}
+}
+
 func actionRows(as []store.Action) []actionRow {
-	type key struct{ kind, title string }
-	idx := map[key]int{}
+	idx := map[rowKey]int{}
 	var out []actionRow
 	for _, a := range as {
-		k := key{a.Kind, a.Title}
-		if a.Kind == store.ActMitigate {
-			k.title = "" // « Réduire l'exposition de X » : le même geste, cible après cible
-		}
+		k := rowKeyOf(&a)
 		i, ok := idx[k]
 		if !ok {
 			i = len(out)
@@ -503,10 +530,17 @@ func commonSteps(actions []store.Action) ([]string, []store.Action) {
 	}
 	out := make([]store.Action, len(actions))
 	for i, a := range actions {
-		a.Steps = slices.DeleteFunc(slices.Clone(a.Steps), func(st string) bool { return slices.Contains(common, st) })
-		out[i] = a
+		out[i] = withoutNotes(a, common)
 	}
 	return common, out
+}
+
+// withoutNotes : la copie du geste sans les remarques dites une fois en tête de page.
+func withoutNotes(a store.Action, common []string) store.Action {
+	if len(common) > 0 {
+		a.Steps = slices.DeleteFunc(slices.Clone(a.Steps), func(st string) bool { return slices.Contains(common, st) })
+	}
+	return a
 }
 
 // repeatedNotes : les remarques générales présentes dans deux gestes ou plus, dans l'ordre où

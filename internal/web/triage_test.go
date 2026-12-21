@@ -88,7 +88,7 @@ func TestActionDecisionFromDashboard(t *testing.T) {
 	if w := post(t, h, "/correctifs/decision", form, true); w.Code != http.StatusNoContent || w.Header().Get("HX-Refresh") != "true" {
 		t.Errorf("décision : %d %s", w.Code, w.Body.String())
 	}
-	_, body, _ := get(t, h, "GET", "/correctifs", nil)
+	body := getGestes(t, h, "/correctifs")
 	i := strings.Index(body, `class="fold decided`)
 	if i < 0 || !strings.Contains(body[i:], "machine de démonstration &lt;b&gt;isolée&lt;/b&gt;") || !strings.Contains(body[i:], "Risque accepté") {
 		t.Errorf("section des décidés absente ou incomplète")

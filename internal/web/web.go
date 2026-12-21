@@ -258,6 +258,7 @@ func (s *Server) routes() []route {
 		{"GET /veille", s.veille},
 		{"GET /historique", s.historique},
 		{"GET /correctifs", s.scoped(s.correctifs)},
+		{"GET " + pathGeste, s.scoped(s.gesteDetail)},
 		{"GET /pre", s.pre},
 		{"GET /scene", s.scene},
 		{"GET /palette", s.palette},

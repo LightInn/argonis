@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -167,25 +168,33 @@ func (s *Server) intrusionAlerts(ctx context.Context) ([]intrusionAlert, error) 
 // sortActions range le plan : prêtes à fusionner, urgentes (trois lignes au plus), puis les
 // suivantes, en bref.
 func (d *overviewData) sortActions() {
-	var urgent, rest []store.Action
-	for _, a := range d.Plan.Actions {
-		switch {
-		case a.ReadyToMerge():
-			d.Ready = append(d.Ready, a) // déjà trié par priorité de ce qu'elles corrigent
-		case a.Urgent:
-			urgent = append(urgent, a)
-		default:
-			rest = append(rest, a)
-		}
-	}
-	rows := actionRows(urgent)
+	var rows, next []actionRow
+	d.Ready, rows, next = overviewRows(d.Plan.Actions)
 	d.Now1 = rows[:min(len(rows), 3)]
 	d.NowMore = len(rows) > len(d.Now1)
-	next := actionRows(rest)
 	d.Next = next[:min(len(next), 5)]
 	for _, r := range next[len(d.Next):] {
 		d.More += len(r.Same)
 	}
+	lazyRows(d.Now1, url.Values{paramPage: {pageApercu}, paramPart: {partNow}})
+	lazyRows(d.Next, url.Values{paramPage: {pageApercu}, paramPart: {partLater}})
+}
+
+// overviewRows range le plan de l'aperçu : prêtes à fusionner, urgentes, les autres. Le
+// détail d'un geste chargé à son dépliage repasse par ici, pour retrouver la même ligne.
+func overviewRows(actions []store.Action) (ready []store.Action, urgent, rest []actionRow) {
+	var u, o []store.Action
+	for _, a := range actions {
+		switch {
+		case a.ReadyToMerge():
+			ready = append(ready, a) // déjà trié par priorité de ce qu'elles corrigent
+		case a.Urgent:
+			u = append(u, a)
+		default:
+			o = append(o, a)
+		}
+	}
+	return ready, actionRows(u), actionRows(o)
 }
 
 // overviewScenes prépare les deux dessins de la vue d'ensemble : la carte des cibles et la

@@ -57,7 +57,7 @@ func TestPages(t *testing.T) {
 	h := srv.Handler()
 
 	code, body, hdr := get(t, h, "GET", "/", nil)
-	if code != 200 || !strings.Contains(body, "GHSA-aaaa-bbbb-cccc") || !strings.Contains(body, "data-meta=") {
+	if code != 200 || !strings.Contains(withGestes(t, func(p string) string { _, b, _ := get(t, h, "GET", p, nil); return b }, body), "GHSA-aaaa-bbbb-cccc") || !strings.Contains(body, "data-meta=") {
 		t.Fatalf("accueil %d:\n%s", code, body)
 	}
 	if strings.Contains(body, "Mon <blog>") || !strings.Contains(body, "Mon &lt;blog&gt;") {

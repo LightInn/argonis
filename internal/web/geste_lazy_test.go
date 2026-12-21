@@ -3,6 +3,7 @@ package web
 import (
 	"html"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -68,5 +69,36 @@ func TestGesteDetailLoadsOnOpen(t *testing.T) {
 	}
 	if !readerRoutes["GET "+pathGeste] {
 		t.Error("le détail d'un geste est fermé aux sessions de lecture")
+	}
+}
+
+// Le détail d'un geste nomme toujours ses cibles en liens, même quand le résumé de la ligne (qui
+// n'est pas un lien) les donne déjà : on passe d'un geste à la page de sa cible en un clic.
+func TestGesteDetailLinksItsTargets(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	plan, err := st.Actions(t.Context(), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := getGestes(t, h, "/correctifs")
+	var few int
+	for _, a := range plan.Actions {
+		if len(a.Targets) > 3 {
+			continue
+		}
+		few++
+		for _, tg := range a.Targets {
+			if !strings.Contains(page, `<a href="/targets/`+url.PathEscape(tg.ID)+`">`+html.EscapeString(tg.Name)+`</a>`) {
+				t.Errorf("%s : la cible %s n'est pas un lien dans le détail", a.Title, tg.Name)
+			}
+		}
+	}
+	if few == 0 {
+		t.Fatal("aucun geste à 3 cibles ou moins dans le jeu de test")
 	}
 }

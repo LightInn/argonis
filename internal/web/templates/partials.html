@@ -298,9 +298,9 @@
     <div class="ar-one"{{if $.Many}} id="{{anchor .ID}}"{{end}}>
       {{if $.Many}}<h4>{{if eq .Kind "mitigate"}}{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{$t.Name}}{{end}}{{else}}{{.Project}}{{end}} <span class="cap">{{if not .Fixes}}{{template "nogain" .}}{{else}}{{.Fixes}} {{if (or (eq .Kind "mitigate") (eq .Kind "expose") (eq .Kind "harden"))}}{{plural .Fixes "contenue" "contenues"}}{{else}}{{plural .Fixes "corrigée" "corrigées"}}{{end}}{{end}}</span></h4>{{end}}
       {{if not (and $.Many $.SameSteps)}}{{template "steps" .}}{{end}}
-      {{/* Les cibles, seulement si le résumé de la ligne ne les nomme pas déjà toutes. */}}{{$names := or (gt (len .Targets) 3) (and $.Many (ne .Kind "mitigate"))}}
-      {{if or $names .Fixes}}<p class="act-where">{{if $names}}{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}{{end}}
-        {{if .Fixes}}<span class="muted">{{if $names}} · {{end}}{{.Before}} {{plural .Before "faille" "failles"}} sur {{plural (len .Targets) "cette cible" "ces cibles"}}, {{.After}} après{{if and .Relevant (lt .Relevant .Fixes)}} ; {{.Relevant}} des {{.Fixes}} vous {{plural .Relevant "concerne" "concernent"}}{{end}}</span>{{end}}</p>{{end}}
+      {{/* Les cibles, toujours en liens : le résumé de la ligne les nomme, mais n'en est pas un. */}}
+      <p class="act-where">{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}
+        {{if .Fixes}}<span class="muted"> · {{.Before}} {{plural .Before "faille" "failles"}} sur {{plural (len .Targets) "cette cible" "ces cibles"}}, {{.After}} après{{if and .Relevant (lt .Relevant .Fixes)}} ; {{.Relevant}} des {{.Fixes}} vous {{plural .Relevant "concerne" "concernent"}}{{end}}</span>{{end}}</p>
       {{template "actionmore" .}}
     </div>{{end}}{{end}}
 

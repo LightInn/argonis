@@ -74,12 +74,34 @@ func TestUnknownVersionGesture(t *testing.T) {
 	if a.Title != "Grafana : version non déterminée, 3 failles non évaluées dont 1 exploitée ailleurs" {
 		t.Errorf("titre : %q", a.Title)
 	}
-	if len(a.Steps) < 2 || !strings.Contains(a.Steps[1], "org.opencontainers.image.version") {
+	if len(a.Steps) < 2 || !strings.Contains(a.Steps[1], "org.opencontainers.image.version et org.opencontainers.image.source") || !strings.Contains(a.Steps[1], "nommer l'image comme le logiciel") {
 		t.Errorf("étapes : %q", a.Steps)
 	}
 	p, err := st.Actions(ctx, "", "k1/pod:monitoring/grafana-1")
 	must(t, err)
 	if len(p.Actions) != 1 || p.Actions[0].Kind != ActVersion {
 		t.Errorf("fiche de la cible : %+v", p.Actions)
+	}
+}
+
+// Un binaire Go de la machine (pas d'image) : Argonis ne lit sa version nulle part ailleurs ;
+// l'étape ne parle ni d'étiquette ni de tag.
+func TestUnknownVersionGestureHost(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "host:mon1", []Pkg{
+		{Ecosystem: "Go", Name: "github.com/grafana/grafana", Version: "(devel)", Location: "usr/sbin/grafana"},
+	}, ""))
+	must(t, st.SyncTargets(ctx, "mon1", []Target{{ID: "mon1/host", Kind: "host", Name: "mon1", Source: "host:mon1"}}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "GHSA-69j6-29vr-p3j9", Severity: "HIGH", Score: 7.5, CVEs: []string{"CVE-2021-39226"}}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Go", "github.com/grafana/grafana", "(devel)"}, []PkgVuln{{VulnID: "GHSA-69j6-29vr-p3j9", Fixed: "7.5.11"}}))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if len(plan.Actions) != 1 || plan.Actions[0].Kind != ActVersion {
+		t.Fatalf("geste attendu : %+v", plan.Actions)
+	}
+	steps := strings.Join(plan.Actions[0].Steps, " ")
+	if strings.Contains(steps, "org.opencontainers") || strings.Contains(steps, "tag") || !strings.Contains(steps, "Argonis ne lit pas sa version") {
+		t.Errorf("étapes d'un binaire de la machine : %q", plan.Actions[0].Steps)
 	}
 }

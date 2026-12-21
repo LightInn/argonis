@@ -11,11 +11,12 @@ type ActionVersion struct {
 	Binaries  []string `json:"binaries"`  // leurs binaires dans l'image ou sur la machine
 	Vulns     int      `json:"vulns"`     // failles non évaluées
 	Exploited int      `json:"exploited"` // dont exploitées en vrai (KEV), ailleurs
+	Host      bool     `json:"host"`      // binaire de la machine : aucune image où lire sa version
 }
 
 func versionOf(v *store.ActionVersion) *ActionVersion {
 	if v == nil {
 		return nil
 	}
-	return &ActionVersion{Modules: v.Modules, Binaries: v.Binaries, Vulns: v.Vulns, Exploited: v.Exploited}
+	return &ActionVersion{Modules: v.Modules, Binaries: v.Binaries, Vulns: v.Vulns, Exploited: v.Exploited, Host: v.Host}
 }

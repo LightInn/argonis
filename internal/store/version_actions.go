@@ -29,6 +29,7 @@ type ActionVersion struct {
 	Binaries  []string // leurs binaires, triés
 	Vulns     int      // failles non évaluées
 	Exploited int      // dont exploitées en vrai (KEV), ailleurs : ici, rien ne le dit
+	Host      bool     // binaire de la machine, pas d'une image : sa version ne se lit nulle part ailleurs
 
 	seen map[string]bool // failles comptées (x.vulns les compterait corrigées)
 }
@@ -40,14 +41,15 @@ func unknownVersion(acc map[string]*actAcc, f *Finding) bool {
 		return false
 	}
 	where := NormImage(f.Image)
-	if where == "" {
+	host := where == ""
+	if host {
 		where = "target:" + f.TargetID
 	}
 	key := ActVersion + "|" + where
 	x := acc[key]
 	if x == nil {
 		x = &actAcc{
-			a:     Action{ID: key, Kind: ActVersion, Ecosystem: f.Ecosystem, Version: &ActionVersion{seen: map[string]bool{}}},
+			a:     Action{ID: key, Kind: ActVersion, Ecosystem: f.Ecosystem, Version: &ActionVersion{Host: host, seen: map[string]bool{}}},
 			vulns: map[string]bool{}, targets: map[string]bool{}, replicas: map[string]int{}, via: map[string]int{},
 			ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{},
 		}
@@ -96,9 +98,19 @@ func versionSteps(a *Action) []string {
 	a.Title = softwareName(v.Modules) + " : version non déterminée, " + failles(v.Vulns) + pluralFr(v.Vulns, " non évaluée", " non évaluées") + exploited
 	return []string{
 		"Le binaire (" + strings.Join(v.Binaries, ", ") + ") de " + strings.Join(v.Modules, ", ") + " ne dit pas sa version (« " + relevance.GoDevel + " ») : ses failles connues n'ont pas été comparées à la version installée. Elles sont masquées, avec la raison « version non déterminée » : rien ne dit qu'elle est touchée, rien ne dit qu'elle ne l'est pas.",
-		"Poser l'étiquette org.opencontainers.image.version au build de l'image (LABEL dans le Dockerfile, ou docker build --label org.opencontainers.image.version=…), ou la déployer sous un tag de version (14.5.1, pas latest ni main) : Argonis lira cette version à sa prochaine analyse et comparera ses failles.",
+		readableStep(v),
 		"En attendant, vérifier sa version à la main et la comparer aux versions corrigées de ses failles (page Failles, bruit compris).",
 	}
+}
+
+// readableStep : comment rendre la version lisible. Argonis ne la lit que sur une image qui est
+// celle du module (inventory.ResolveMainVersion) : une étiquette de version sur une image au nom
+// maison ne suffit pas, il faut aussi celle du dépôt. Un binaire de la machine n'a pas d'image.
+func readableStep(v *ActionVersion) string {
+	if v.Host {
+		return "Binaire installé sur la machine, hors d'une image : Argonis ne lit pas sa version ailleurs que dans le binaire. L'installer depuis une version publiée (paquet de l'éditeur, binaire de sa page de versions), qui dit la sienne, ou le construire avec ses étiquettes git."
+	}
+	return "Au build de l'image, poser les étiquettes org.opencontainers.image.version et org.opencontainers.image.source (le dépôt du module : " + strings.Join(v.Modules, ", ") + ") ; ou nommer l'image comme le logiciel et la déployer sous un tag de version (14.5.1, pas latest ni main). Argonis lira alors cette version à sa prochaine analyse et comparera ses failles."
 }
 
 // softwareName : « Grafana » pour github.com/grafana/grafana (dernier élément du chemin, sans

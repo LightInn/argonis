@@ -127,9 +127,15 @@ func TestFolderDeviceSeesOnlyItsFolder(t *testing.T) {
 	if _, body := e.raw("GET", "/api/v1/summary", admin); !strings.Contains(body, "srv-secret") {
 		t.Fatal("l'appareil complet ne voit pas srv-secret")
 	}
+	if _, body := e.raw("GET", "/api/v1/actions", admin); !strings.Contains(body, "depot-prive") || !strings.Contains(body, "secret-build/Dockerfile") {
+		t.Fatal("l'appareil complet ne lit pas la source de l'image de client-b dans le geste partagé")
+	}
 	tok := e.folderSession("client-a")
 	if code, body := e.raw("GET", "/api/v1/summary", tok); code != 200 || !strings.Contains(body, "blog-1") || !strings.Contains(body, `"folder":"client-a"`) {
 		t.Fatalf("l'appareil voit son dossier : %d %s", code, body)
+	}
+	if _, body := e.raw("GET", "/api/v1/actions", tok); !strings.Contains(body, "clienta/app") {
+		t.Fatal("l'appareil limité ne voit pas son image dans le geste partagé")
 	}
 	ids := append([]string{"x", "vps1/container:blog", "srv-secret/container:secret", "GHSA-zzzz-yyyy-xxxx", "GHSA-comm-comm-comm", "srv-secret"}, tr.IDs...)
 	seen := map[string]bool{}

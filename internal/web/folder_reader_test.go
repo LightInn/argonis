@@ -125,12 +125,23 @@ func TestFolderReaderSeesOnlyItsFolder(t *testing.T) {
 			t.Fatalf("%s : l'administrateur ne voit pas %q\n%s", p, want, body)
 		}
 	}
+	// Le geste de reconstruction partagé : l'administrateur y lit le dépôt et le Dockerfile de
+	// client-b, le lecteur de client-a y trouve son image (le parcours ci-dessous vérifie qu'il
+	// n'y lit rien d'autre).
+	c := folderReaderClient(t, srv, st, "client-a")
+	geste := pathGeste + "?" + url.Values{"id": {tr.Shared}, paramPart: {partLater}}.Encode()
+	hx := map[string]string{"Accept": "text/html", "HX-Request": "true"}
+	if body := adminC.do(http.MethodGet, geste, nil, hx).Body.String(); !strings.Contains(body, "depot-prive") || !strings.Contains(body, "secret-build/Dockerfile") {
+		t.Fatalf("%s : l'administrateur ne voit pas la source de l'image de client-b\n%s", geste, body)
+	}
+	if body := c.do(http.MethodGet, geste, nil, hx).Body.String(); !strings.Contains(body, "clienta/app") {
+		t.Fatalf("%s : le lecteur ne voit pas son image\n%s", geste, body)
+	}
 	// L'administrateur qui filtre un dossier n'y voit pas non plus les décisions des autres
 	// (« Suivies et disparues »).
 	if body := adminC.do(http.MethodGet, "/failles?dossier=client-a", nil, nil).Body.String(); strings.Contains(body, "srv-libre") || strings.Contains(body, "srv-secret") {
 		t.Error("/failles?dossier=client-a : l'administrateur y voit les décisions d'autres dossiers")
 	}
-	c := folderReaderClient(t, srv, st, "client-a")
 	if rec := c.do(http.MethodGet, "/", nil, map[string]string{"Accept": "text/html"}); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Mon &lt;blog&gt;") {
 		t.Fatalf("le lecteur voit son dossier : %d", rec.Code)
 	}
@@ -228,7 +239,7 @@ func TestInviteForFolder(t *testing.T) {
 	srv, st, _ := twoFolders(t)
 	adminC := sessionClient(t, srv, st, store.RoleAdmin)
 	body := adminC.do(http.MethodGet, "/passkeys", nil, nil).Body.String()
-	if !strings.Contains(body, `<option value="client-a">le dossier client-a (2 cibles)</option>`) {
+	if !strings.Contains(body, `<option value="client-a">le dossier client-a (3 cibles)</option>`) {
 		t.Fatalf("choix du dossier absent : %s", body)
 	}
 	if body := adminC.do(http.MethodPost, "/passkeys/lecture?dossier=inconnu", nil, nil).Body.String(); !strings.Contains(body, "Dossier inconnu") {

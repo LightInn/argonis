@@ -138,7 +138,7 @@ var Fields = []Field{
 		Help: "organisation/nom, nom=adresse@branche, nom=/chemin (dossier local) ou github:organisation/* (tous ses dépôts). Jamais de jeton dans l'adresse.",
 	},
 	{
-		Key: keyRepoMap, Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List, Example: "fluxcd-calebasse:apps/overlays/prod/=*prod*",
+		Key: keyRepoMap, Group: GroupConnectors, Label: "Dépôts : rattachement aux cibles", Kind: List, Example: "gitops-boutique:apps/overlays/prod/=*prod*",
 		Help: "Sans règle, Argonis rattache par la release Flux puis par le dossier de cluster ; une règle dépôt:chemin=cible tranche quand deux clusters partagent une image.",
 	},
 	{
@@ -158,7 +158,7 @@ var Fields = []Field{
 	},
 
 	{
-		Key: keyOwnImages, Group: GroupScan, Label: "Images développées par vous", Kind: List, Example: "harbor.exemple.fr/calebasse/*",
+		Key: keyOwnImages, Group: GroupScan, Label: "Images développées par vous", Kind: List, Example: "harbor.exemple.fr/mon-equipe/*",
 		Help: "Les images d'un registre privé comptent déjà comme les vôtres, sauf ses projets de cache (proxy, library, mirror…).",
 	},
 	{

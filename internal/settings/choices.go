@@ -140,7 +140,7 @@ func newRepoLine(r store.CatalogRepo, names map[string]bool) string {
 
 // ImageSuggestion est un préfixe d'images vu dans l'inventaire, à cocher comme « développé par vous ».
 type ImageSuggestion struct {
-	Pattern string // « harbor.exemple.fr/calebasse/* »
+	Pattern string // « harbor.exemple.fr/mon-equipe/* »
 	Images  int    // images vues sous ce préfixe
 	Example string // l'une d'elles
 }

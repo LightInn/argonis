@@ -161,6 +161,7 @@ func TestImageOriginStored(t *testing.T) {
 		{"https://github.com/o/r\"><script>", "abc123", "", "abc123"},
 		{"ftp://forge.exemple.fr/o/r", "", "", ""},
 		{"forge.exemple.fr/o/r", "", "forge.exemple.fr/o/r", ""},
+		{"javascript:alert(1)//x.y/z", "", "", ""},
 	} {
 		must(t, st.SetImageOrigin(ctx, "image:x", c.source, c.revision))
 		ts, err := st.TargetSummary(ctx, "srv/container:x")
@@ -180,6 +181,10 @@ func TestRepoWebURL(t *testing.T) {
 		"github.com/o/r":                        "https://github.com/o/r",
 		"git+https://gitlab.com/g/r":            "https://gitlab.com/g/r",
 		"javascript:alert(1)":                   "",
+		"javascript:alert(1)//x.y/z":            "",
+		"https:/a.b/c":                          "",
+		"https://a.b//c":                        "",
+		"https://forge.exemple.fr:port/o/r":     "",
 		"file:///etc/passwd":                    "",
 		"monrepo":                               "",
 		"o/r":                                   "",

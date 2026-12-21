@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"regexp"
 	"strings"
 )
 
@@ -69,11 +70,15 @@ func RepoWebURL(s string) string {
 	}
 	s = strings.TrimSuffix(strings.TrimSuffix(s, "/"), ".git")
 	host, p, ok := strings.Cut(s, "/")
-	if !ok || p == "" || !strings.ContainsAny(host, ".:") {
+	if !ok || p == "" || strings.HasPrefix(p, "/") || !repoHost.MatchString(host) {
 		return ""
 	}
 	return "https://" + host + "/" + p
 }
+
+// repoHost : un nom d'hôte à points, et son port s'il en a un (« forge.exemple.fr:3000 ») ; pas
+// « javascript:alert(1) » ni « https: », que le texte du geste montrerait comme un dépôt.
+var repoHost = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d{1,5})?$`)
 
 // RepoDisplay : la source d'une image comme on la lit, « forge.exemple.fr/paiement/api ».
 func RepoDisplay(s string) string {

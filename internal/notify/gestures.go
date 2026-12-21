@@ -52,9 +52,9 @@ func (g gestures) of(f *store.Finding) (string, bool) {
 }
 
 // absorb sépare les constats à annoncer de ceux dont le geste a déjà été annoncé à ce
-// niveau, ou décidé (en cours, reporté, risque accepté : la décision tombe d'elle-même quand le
-// geste devient plus pressant, et ne tait jamais une faille nouvelle exploitée ou urgente) : ces
-// derniers sont notés sans message, le geste reste dans le plan et le rapport.
+// niveau, ou décidé (en cours, reporté, risque accepté : la décision ne tait que les failles que
+// le geste corrigeait ce jour-là, et tombe dès qu'il change) : ces derniers sont notés sans
+// message, le geste reste dans le plan et le rapport.
 func (g gestures) absorb(fresh []store.Finding, known map[string]int) (send, quiet []store.Finding) {
 	for _, f := range fresh {
 		if k, ok := g.of(&f); ok && (known[k] >= store.LevelRank(f.Level()) || g.by[k].Silences(&f)) {

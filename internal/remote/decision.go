@@ -11,9 +11,10 @@ import (
 )
 
 // ActionDecision : la décision prise sur un geste entier (ajoutée en v0.14). status :
-// in_progress, postponed (jusqu'à until) ou accepted (avec note). changed : les failles du geste
-// ne sont plus celles du jour de la décision, sans qu'il soit plus pressant. lapsed : la décision
-// ne tient plus (geste plus pressant, report échu ; why dit pourquoi), le geste compte de nouveau.
+// in_progress, postponed (jusqu'à until) ou accepted (avec note). changed : des failles en sont
+// sorties depuis la décision (elle tient). lapsed : la décision ne tient plus (une faille entrée,
+// exploitée, une cible exposée, geste devenu urgent ou plus prioritaire, report échu ; why dit
+// pourquoi), le geste compte de nouveau.
 type ActionDecision struct {
 	Status      string `json:"status"`
 	StatusLabel string `json:"status_label"`

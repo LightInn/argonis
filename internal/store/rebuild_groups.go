@@ -120,11 +120,11 @@ func (x *actAcc) absorb(y *actAcc) {
 		x.vulns[v] = x.vulns[v] || rel
 	}
 	maps.Copy(x.targets, y.targets)
-	if len(y.pressing) > 0 {
-		if x.pressing == nil {
-			x.pressing = map[string]bool{}
-		}
-		maps.Copy(x.pressing, y.pressing)
+	for v := range y.kevs {
+		x.kevs = addKey(x.kevs, v)
+	}
+	for t := range y.exposed {
+		x.exposed = addKey(x.exposed, t)
 	}
 	maps.Copy(x.ecos, y.ecos)
 	maps.Copy(x.pkgs, y.pkgs)

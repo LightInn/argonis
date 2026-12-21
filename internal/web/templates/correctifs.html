@@ -43,7 +43,7 @@
   <div class="act-rows">{{range .Later}}{{template "actionrow" .}}{{end}}</div>
 </section>
 {{end}}
-{{if .Decided}}<details class="fold decided gap-top"><summary>Décidés <span class="cap">{{len .Decided}} {{plural (len .Decided) "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent s'ils deviennent plus pressants</span></summary>
+{{if .Decided}}<details class="fold decided gap-top"><summary>Décidés <span class="cap">{{len .Decided}} {{plural (len .Decided) "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent dès qu'ils changent ou pressent davantage</span></summary>
   <div class="act-rows">{{range .Decided}}{{template "actionrow" .}}{{end}}</div>
 </details>{{end}}
 {{if .Common}}<details class="fold common-steps gap-top"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>

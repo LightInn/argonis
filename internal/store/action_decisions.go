@@ -8,22 +8,20 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/LightInn/argonis/internal/relevance"
 )
 
 // Les décisions sur un geste entier.
 //
 // Le suivi d'une faille porte sur un couple cible + faille ; un geste (« Migrer MongoDB 5.0 »,
 // une reconstruction qui corrige 50 failles) se décide d'un coup : en cours, reporté jusqu'au,
-// risque accepté avec sa raison. La décision est gardée par identifiant de geste avec ce qu'il
-// était à ce moment : la liste de ses failles et sa pression (urgent, failles exploitées en
-// vrai, niveau de priorité). Elle tombe d'elle-même si le geste devient plus pressant (comme
-// une alerte de geste est réannoncée, voir notify/gestures.go) : une faille qu'il ne corrigeait
-// pas ce jour-là est exploitée en vrai ou pertinente et urgente, il devient urgent, compte plus
-// de failles exploitées ou monte de niveau ; ou à la fin d'un report. Tant
-// qu'elle tient, le geste sort des urgents et des comptes de ce qu'il y a à faire, et reste
-// listé à part, replié. Ses failles ne changent pas de statut : rien n'est masqué.
+// risque accepté avec sa raison. La décision vaut pour le geste tel qu'il était ce jour-là : elle
+// garde la liste de ses failles, celles qui étaient exploitées en vrai, ses cibles exposées et
+// sa pression (urgent, niveau de priorité). Elle tombe d'elle-même dès que le geste n'est plus
+// celui qu'on a décidé : une faille y entre, une de ses failles devient exploitée en vrai, une de
+// ses cibles devient exposée, il devient urgent ou monte de niveau ; ou à la fin d'un report.
+// Qu'une faille en sorte ne la fait pas tomber (Changed). Tant qu'elle tient, le geste sort des
+// urgents, des alertes et des comptes de ce qu'il y a à faire, et reste listé à part, replié.
+// Ses failles ne changent pas de statut : rien n'est masqué.
 
 const actionDecisionSchema = `
 CREATE TABLE IF NOT EXISTS action_decisions (
@@ -32,9 +30,9 @@ CREATE TABLE IF NOT EXISTS action_decisions (
 	note TEXT NOT NULL DEFAULT '',
 	until TEXT NOT NULL DEFAULT '',
 	vulns TEXT NOT NULL DEFAULT '',
-	fixes INTEGER NOT NULL DEFAULT 0,
+	kev TEXT NOT NULL DEFAULT '',
+	exposed TEXT NOT NULL DEFAULT '',
 	urgent INTEGER NOT NULL DEFAULT 0,
-	exploited INTEGER NOT NULL DEFAULT 0,
 	level INTEGER NOT NULL DEFAULT 0,
 	decided_at TEXT NOT NULL
 );
@@ -55,11 +53,11 @@ type ActionDecision struct {
 	Note      string
 	Until     time.Time // fin du report
 	DecidedAt time.Time
-	// Changed : les failles du geste ne sont plus celles du jour de la décision (sans le rendre
-	// plus pressant : la décision tient).
+	// Changed : des failles du geste ont disparu depuis la décision (corrigées ailleurs, avis
+	// retiré) ; la décision tient.
 	Changed bool
-	// Lapsed : la décision ne tient plus (geste plus pressant, report échu) ; le geste compte de
-	// nouveau. Why dit pourquoi.
+	// Lapsed : la décision ne tient plus (le geste a changé ou est plus pressant, report échu) ;
+	// le geste compte de nouveau. Why dit pourquoi.
 	Lapsed bool
 	Why    string
 }
@@ -68,44 +66,74 @@ type ActionDecision struct {
 type decisionRow struct {
 	ActionDecision
 
-	vulns                   map[string]bool // les failles que corrigeait le geste
-	fixes, exploited, level int
-	urgent                  bool
+	vulns, kev, exposed map[string]bool // ses failles, celles exploitées, ses cibles exposées
+	level               int
+	urgent              bool
 }
 
 // Decided dit si une décision tient sur le geste (il sort des urgents et des comptes).
 func (a *Action) Decided() bool { return a.Decision != nil && !a.Decision.Lapsed }
 
-// vulnList : les failles que corrige le geste, triées, une par ligne (ce que garde la décision).
-func (a *Action) vulnList() string {
-	return strings.Join(slices.Sorted(maps.Keys(a.fixed)), "\n")
-}
-
-// presses : la faille du constat presse (exploitée en vrai, ou pertinente et urgente). Une
-// décision sur un geste ne tait jamais une telle faille si elle est nouvelle.
-func presses(f *Finding) bool {
-	return f.KEV || (f.Relevance == relevance.Relevant && f.Priority >= 70)
-}
-
-// Silences dit si la décision qui tient sur le geste tait le constat (pas d'alerte) : jamais
-// pour une faille qui presse et que le geste ne corrigeait pas le jour de la décision.
+// Silences dit si la décision qui tient sur le geste tait le constat (pas d'alerte) : seulement
+// pour une faille que le geste corrigeait le jour de la décision.
 func (a *Action) Silences(f *Finding) bool {
-	return a.Decided() && (a.decidedVulns[f.VulnID] || !presses(f))
+	return a.Decided() && a.decidedVulns[f.VulnID]
 }
 
-// newPressing : une faille qui presse et que le geste ne corrigeait pas le jour de la décision.
-func (a *Action) newPressing(decided map[string]bool) string {
-	for _, v := range slices.Sorted(maps.Keys(a.pressing)) {
-		if !decided[v] {
-			return v
+// notePressure garde ce qui fera tomber une décision sur le geste : ses failles exploitées en
+// vrai et ses cibles exposées.
+func (x *actAcc) notePressure(f *Finding) {
+	if f.KEV {
+		x.kevs = addKey(x.kevs, f.VulnID)
+	}
+	if f.Exposed {
+		x.exposed = addKey(x.exposed, f.TargetID)
+	}
+}
+
+// addKey ajoute k à l'ensemble, créé au premier besoin.
+func addKey(set map[string]bool, k string) map[string]bool {
+	if set == nil {
+		set = map[string]bool{}
+	}
+	set[k] = true
+	return set
+}
+
+// lines : les clés d'un ensemble, triées, une par ligne (ce que garde la décision).
+func lines(set map[string]bool) string {
+	return strings.Join(slices.Sorted(maps.Keys(set)), "\n")
+}
+
+// lineSet relit un ensemble écrit par lines.
+func lineSet(s string) map[string]bool {
+	out := make(map[string]bool, strings.Count(s, "\n")+1)
+	for v := range strings.SplitSeq(s, "\n") {
+		if v != "" {
+			out[v] = true
+		}
+	}
+	return out
+}
+
+// firstNew : la première clé de now (triée) absente de before ("" : aucune).
+func firstNew(now, before map[string]bool) string {
+	for _, k := range slices.Sorted(maps.Keys(now)) {
+		if !before[k] {
+			return k
 		}
 	}
 	return ""
 }
 
-// pressure : ce qui rend un geste plus pressant (urgent, failles exploitées, niveau de priorité).
-func (a *Action) pressure() (urgent bool, exploited, level int) {
-	return a.Urgent, a.Exploited, levelRank(PriorityLevel(a.Priority))
+// targetName : le nom d'une cible du geste, pour dire pourquoi une décision tombe.
+func (a *Action) targetName(id string) string {
+	for _, t := range a.Targets {
+		if t.ID == id {
+			return t.Name
+		}
+	}
+	return id
 }
 
 // ErrNoAction : le geste n'est pas (ou plus) dans le plan.
@@ -144,12 +172,12 @@ func (s *Store) SetActionDecision(ctx context.Context, actionID, status, note st
 				return err
 			}
 		} else {
-			// La pression notée est celle du geste sans décision : une décision qui tient le
-			// rend non urgent, ce n'est pas ce qu'il est.
-			urgent, exploited, level := a.pressure()
-			urgent = urgent || a.urgentBefore
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO action_decisions(action_id, status, note, until, vulns, fixes, urgent, exploited, level, decided_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, a.vulnList(), a.Fixes, urgent, exploited, level, ts); err != nil {
+			// L'urgence notée est celle du geste sans décision : une décision qui tient le rend
+			// non urgent, ce n'est pas ce qu'il est.
+			urgent := a.Urgent || a.urgentBefore
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO action_decisions(action_id, status, note, until, vulns, kev, exposed, urgent, level, decided_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, lines(a.fixed), lines(a.kevs), lines(a.exposedTargets),
+				urgent, levelRank(PriorityLevel(a.Priority)), ts); err != nil {
 				return err
 			}
 		}
@@ -163,19 +191,14 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, a.vulnLi
 // actionDecisions lit les décisions enregistrées.
 func (s *Store) actionDecisions(ctx context.Context) (map[string]decisionRow, error) {
 	out := map[string]decisionRow{}
-	err := s.each(ctx, `SELECT action_id, status, note, until, vulns, fixes, urgent, exploited, level, decided_at FROM action_decisions`, func(r *sql.Rows) error {
-		var id, until, at, vulns string
+	err := s.each(ctx, `SELECT action_id, status, note, until, vulns, kev, exposed, urgent, level, decided_at FROM action_decisions`, func(r *sql.Rows) error {
+		var id, until, at, vulns, kev, exposed string
 		var d decisionRow
-		if err := r.Scan(&id, &d.Status, &d.Note, &until, &vulns, &d.fixes, &d.urgent, &d.exploited, &d.level, &at); err != nil {
+		if err := r.Scan(&id, &d.Status, &d.Note, &until, &vulns, &kev, &exposed, &d.urgent, &d.level, &at); err != nil {
 			return err
 		}
 		d.Until, d.DecidedAt = ParseTime(until), ParseTime(at)
-		d.vulns = make(map[string]bool, strings.Count(vulns, "\n")+1)
-		for v := range strings.SplitSeq(vulns, "\n") {
-			if v != "" {
-				d.vulns[v] = true
-			}
-		}
+		d.vulns, d.kev, d.exposed = lineSet(vulns), lineSet(kev), lineSet(exposed)
 		out[id] = d
 		return nil
 	})
@@ -187,24 +210,35 @@ func (s *Store) actionDecisions(ctx context.Context) (map[string]decisionRow, er
 func (a *Action) applyDecision(d decisionRow, now time.Time) bool {
 	dec := d.ActionDecision
 	dec.Changed = !maps.Equal(d.vulns, a.fixed)
-	urgent, exploited, level := a.pressure()
-	fresh := a.newPressing(d.vulns)
-	switch {
-	case dec.Status == StatusPostponed && !dec.Until.After(now):
-		dec.Lapsed, dec.Why = true, "report échu"
-	case fresh != "":
-		dec.Lapsed, dec.Why = true, fresh+" (exploitée en vrai ou urgente) est apparue depuis la décision"
-	case urgent && !d.urgent:
-		dec.Lapsed, dec.Why = true, "devenu urgent depuis la décision"
-	case exploited > d.exploited:
-		dec.Lapsed, dec.Why = true, "une faille de plus exploitée en vrai depuis la décision"
-	case level > d.level:
-		dec.Lapsed, dec.Why = true, "plus prioritaire depuis la décision"
-	}
+	dec.Why = lapse(a, &d, now)
+	dec.Lapsed = dec.Why != ""
 	a.Decision = &dec
 	if dec.Lapsed {
 		return false
 	}
 	a.urgentBefore, a.Urgent, a.decidedVulns = a.Urgent, false, d.vulns
 	return true
+}
+
+// lapse dit pourquoi la décision ne tient plus ("" : elle tient).
+func lapse(a *Action, d *decisionRow, now time.Time) string {
+	if d.Status == StatusPostponed && !d.Until.After(now) {
+		return "report échu"
+	}
+	if v := firstNew(a.fixed, d.vulns); v != "" {
+		return v + " est entrée dans le geste depuis la décision"
+	}
+	if v := firstNew(a.kevs, d.kev); v != "" {
+		return v + " est exploitée en vrai depuis la décision"
+	}
+	if t := firstNew(a.exposedTargets, d.exposed); t != "" {
+		return a.targetName(t) + " est exposée depuis la décision"
+	}
+	if a.Urgent && !d.urgent {
+		return "devenu urgent depuis la décision"
+	}
+	if levelRank(PriorityLevel(a.Priority)) > d.level {
+		return "plus prioritaire depuis la décision"
+	}
+	return ""
 }

@@ -2,7 +2,10 @@
 // au principal (et tel que le principal l'enregistre pour lui-même).
 package report
 
-import "regexp"
+import (
+	"regexp"
+	"time"
+)
 
 // Package est un paquet installé, normalisé pour OSV.
 type Package struct {
@@ -167,7 +170,34 @@ type Report struct {
 	// HostListen : les paquets de l'hôte qui écoutent sur le réseau, et si ce relevé est
 	// complet. Absent (secondaire plus ancien, relevé impossible) : écoute inconnue.
 	HostListen *Listen `json:"host_listen,omitempty"`
+	// AutoUpdates : la machine installe-t-elle seule ses correctifs (unattended-upgrades,
+	// dnf-automatic) ? Lu dans ses fichiers, sans rien exécuter. Absent : aucun outil installé,
+	// ou secondaire plus ancien.
+	AutoUpdates *AutoUpdates `json:"auto_updates,omitempty"`
 }
+
+// AutoUpdates : l'outil de mise à jour automatique de la machine et son dernier passage.
+type AutoUpdates struct {
+	Tool string `json:"tool"` // AutoAPT ou AutoDNF
+	// Enabled : l'outil est configuré pour installer (pas seulement télécharger) et son
+	// minuteur n'est pas masqué.
+	Enabled bool `json:"enabled"`
+	// SecurityOnly : il ne prend que les correctifs de sécurité (origines « -security »,
+	// upgrade_type = security).
+	SecurityOnly bool `json:"security_only,omitempty"`
+	// LastRun : son dernier passage (horodatage de son minuteur ou de son journal) ; zéro : inconnu.
+	LastRun time.Time `json:"last_run,omitzero"`
+	// Lists : les listes de la poche de sécurité (apt) ont été lues. Pending : les paquets
+	// sources (noms OSV) dont une version de la poche de sécurité attend d'être installée.
+	Lists   bool     `json:"lists,omitempty"`
+	Pending []string `json:"pending,omitempty"`
+}
+
+// Outils de mise à jour automatique reconnus.
+const (
+	AutoAPT = "unattended-upgrades"
+	AutoDNF = "dnf-automatic"
+)
 
 // Listen : le relevé des sockets en écoute de l'hôte (TCP en écoute, UDP liées).
 type Listen struct {
@@ -234,4 +264,5 @@ const (
 	MaxServiceListen  = 32
 	MaxServiceBins    = 64
 	MaxListenSources  = 256
+	MaxAutoPending    = 1024
 )

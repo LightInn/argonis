@@ -109,6 +109,7 @@ type Action struct {
 	Places  []ActionPlace
 	Service *ActionService // geste d'un service de l'hôte (voir services_actions.go)
 	Restart *ActionRestart // redémarrage nécessaire (ActRestart, et ce que le geste du noyau redémarre en plus)
+	Auto    *ActionAuto    // hôte qui installe seul ses correctifs (voir autoupdate_actions.go)
 
 	fixed map[string]bool // toutes les failles corrigées (Vulns n'en garde que trente)
 	goBin string          // binaire Go livré par ce paquet npm (esbuild) : il se met à jour, ne se recompile pas
@@ -408,6 +409,8 @@ type actAcc struct {
 	// geste n'est pas dans Kubernetes.
 	placeKeys []string
 	elsewhere bool
+	// hostPVs : pour le geste d'un hôte, ses failles corrigeables (mises à jour automatiques).
+	hostPVs []hostPV
 }
 
 func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, error) {
@@ -416,6 +419,11 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		return ActionPlan{}, err
 	}
 	hostCmds := s.HostCommands(ctx)
+	autos, err := s.loadAutoUpdates(ctx)
+	if err != nil {
+		return ActionPlan{}, err
+	}
+	now := time.Now()
 	acc := map[string]*actAcc{}
 	exposeActions(acc, sn)
 	hardenActions(acc, sn)
@@ -433,6 +441,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	for _, x := range acc {
 		a := x.finish(c.scopeVulns)
 		a.Steps, a.Command = howTo(&a, x, hostCmds)
+		s.autoUpdateAction(ctx, &a, x, autos, now)
 		a.Notes = notesIn(a.Steps)
 		headline(&a)
 		plan.Actions = append(plan.Actions, a)
@@ -985,6 +994,9 @@ func (x *actAcc) add(f *Finding) {
 	x.ecos[f.Ecosystem] = true
 	x.pkgs[f.Package] = true
 	x.reboot = x.reboot || f.rebootPending
+	if a.Kind == ActHost {
+		x.hostPVs = append(x.hostPVs, hostPV{pkg: f.Package, version: f.Version, vuln: f.VulnID, kev: f.KEV})
+	}
 	for _, l := range f.Locations {
 		if m := lockManager(l); m != "" {
 			x.managers[m] = true

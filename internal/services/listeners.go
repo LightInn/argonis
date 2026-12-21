@@ -401,3 +401,7 @@ func scanList(path string, want map[string]string, bin string, out map[string]st
 	}
 	return sc.Err()
 }
+
+// BinaryName : le paquet binaire d'un paquet de l'inventaire (« openssh-server » pour la source
+// openssh), lu dans son PURL ; son nom à défaut.
+func BinaryName(p report.Package) string { return binaryName(p) }

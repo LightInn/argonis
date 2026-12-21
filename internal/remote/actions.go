@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -37,6 +38,26 @@ type ActionRestart struct {
 	Reboot   bool     `json:"reboot"`
 	Packages []string `json:"packages"`
 	Services []string `json:"services"`
+}
+
+// ActionAuto : l'outil de mise à jour automatique de la machine d'un geste `host`. State :
+// `pending` (il installera ces correctifs de sécurité à son prochain passage : le geste n'est
+// pas urgent) ou `stalled` (il ne passe plus, ou laisse attendre un correctif de sécurité).
+type ActionAuto struct {
+	Tool    string `json:"tool"`
+	State   string `json:"state"`
+	LastRun string `json:"last_run,omitempty"` // RFC 3339 ; absent : inconnu
+}
+
+func autoOf(a *store.ActionAuto) *ActionAuto {
+	if a == nil {
+		return nil
+	}
+	x := &ActionAuto{Tool: a.Tool, State: a.State}
+	if !a.LastRun.IsZero() {
+		x.LastRun = a.LastRun.UTC().Format(time.RFC3339)
+	}
+	return x
 }
 
 func restartOf(r *store.ActionRestart) *ActionRestart {
@@ -106,6 +127,9 @@ type Action struct {
 	// Restart : pour un geste `restart`, ce qui attend un redémarrage ; pour un geste `kernel`,
 	// ce que son redémarrage relance en plus (ajouté en v0.13, absent sinon).
 	Restart *ActionRestart `json:"restart,omitempty"`
+	// Auto : pour un geste `host`, la machine installe seule ses correctifs (unattended-upgrades,
+	// dnf-automatic) et c'est ce qui décide du geste (ajouté en v0.14, absent sinon).
+	Auto *ActionAuto `json:"auto,omitempty"`
 	// Ajoutés en v0.11, absents quand ils ne s'appliquent pas. Floating : image suivie par un tag
 	// flottant (latest, s6, ou « 11 » qui suit sa série), vérifiée par condensat ; Numbered : sa
 	// dernière version numérotée publiée. Series / NextSeries : la série en cours (« 7.17 ») et la
@@ -229,6 +253,7 @@ func PlanOf(p store.ActionPlan) Plan {
 		x.Service = actionServiceOf(a.Service)
 		x.Restart = restartOf(a.Restart)
 		x.Places = placesOf(a.Places)
+		x.Auto = autoOf(a.Auto)
 		out.Actions = append(out.Actions, x)
 	}
 	return out

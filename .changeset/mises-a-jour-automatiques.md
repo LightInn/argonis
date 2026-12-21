@@ -1,0 +1,5 @@
+---
+"argonis": minor
+---
+
+**Mises à jour automatiques de l'hôte :** le collecteur lit, sans rien exécuter, si la machine installe seule ses correctifs : unattended-upgrades (réglages de `apt.conf.d`, origines autorisées, minuteur masqué ou non, horodatage de son dernier passage, et versions qui attendent dans les listes de la poche de sécurité) ou dnf-automatic (`automatic.conf`, minuteurs). Sur une telle machine, quand tous les correctifs du geste de l'hôte sont de la poche de sécurité, parus il y a moins de 48 h, et que l'outil n'est pas encore passé depuis, le geste devient « Les correctifs de sécurité de … s'installeront seuls cette nuit » et n'est plus urgent (sauf faille exploitée). À l'inverse, si l'outil ne passe plus depuis 48 h, ou laisse attendre un correctif de sécurité plus ancien, le geste devient « unattended-upgrades ne passe plus sur … » avec où regarder. API : champ `auto{tool, state, last_run}` sur l'action `host` ; format d'échange : `auto_updates`. Argonis retient désormais quand le correctif de chaque faille est apparu (`package_vulns.fixed_seen`) : les correctifs vus avant cette version ne changent pas leur geste.

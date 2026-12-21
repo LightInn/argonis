@@ -3,7 +3,9 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store/storetest"
@@ -102,5 +104,25 @@ func TestContainerEngineFromSecondary(t *testing.T) {
 		if err != nil || ts.ContainerEngine != c.want {
 			t.Errorf("envoyé %q : %q, attendu %q (%v)", c.sent, ts.ContainerEngine, c.want, err)
 		}
+	}
+}
+
+func TestClipAutoUpdates(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	r := &report.Report{AutoUpdates: &report.AutoUpdates{Tool: "cron-apt", Enabled: true}}
+	clipAutoUpdates(r, now)
+	if r.AutoUpdates != nil {
+		t.Fatalf("outil inconnu gardé : %+v", r.AutoUpdates)
+	}
+	pending := make([]string, report.MaxAutoPending+10)
+	for i := range pending {
+		pending[i] = "paquet" + strconv.Itoa(i)
+	}
+	pending[0] = "mauvais nom;rm -rf"
+	r.AutoUpdates = &report.AutoUpdates{Tool: report.AutoAPT, Enabled: true, LastRun: now.Add(48 * time.Hour), Pending: pending}
+	clipAutoUpdates(r, now)
+	a := r.AutoUpdates
+	if !a.LastRun.IsZero() || len(a.Pending) != report.MaxAutoPending-1 || a.Pending[0] != "paquet1" {
+		t.Fatalf("borné : dernier passage %v, %d en attente (%q…)", a.LastRun, len(a.Pending), a.Pending[0])
 	}
 }

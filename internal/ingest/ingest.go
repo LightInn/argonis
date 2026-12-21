@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,6 +60,18 @@ func MissingImages(ctx context.Context, st *store.Store, node string, ids []stri
 	return out, nil
 }
 
+// storeHostFacts enregistre ce que l'inventaire dit de l'hôte en plus de ses paquets : ses
+// services, son relevé d'écoute, ses mises à jour automatiques.
+func storeHostFacts(ctx context.Context, st *store.Store, host string, r *report.Report) error {
+	if err := st.ReplaceServices(ctx, host, r.Services); err != nil {
+		return err
+	}
+	if err := st.ReplaceHostListen(ctx, host, r.HostListen); err != nil {
+		return err
+	}
+	return st.ReplaceAutoUpdates(ctx, host, r.AutoUpdates)
+}
+
 // Apply enregistre l'inventaire d'une machine.
 func Apply(ctx context.Context, st *store.Store, node, role string, r report.Report) error {
 	if err := validate(&r); err != nil {
@@ -89,12 +102,9 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	if err := st.SyncTargets(ctx, node, targets, scope); err != nil {
 		return err
 	}
-	// Services de l'hôte : un inventaire en échec garde les précédents, comme les paquets.
+	// Faits de l'hôte : un inventaire en échec garde les précédents, comme les paquets.
 	if !r.NoHost && r.Host.Error == "" {
-		if err := st.ReplaceServices(ctx, TargetID(node, store.KindHost, ""), r.Services); err != nil {
-			return err
-		}
-		if err := st.ReplaceHostListen(ctx, TargetID(node, store.KindHost, ""), r.HostListen); err != nil {
+		if err := storeHostFacts(ctx, st, TargetID(node, store.KindHost, ""), &r); err != nil {
 			return err
 		}
 	}
@@ -436,6 +446,28 @@ func clipServices(r *report.Report) {
 	}
 	r.Services = kept
 	clipListen(r)
+	clipAutoUpdates(r, time.Now())
+}
+
+// clipAutoUpdates borne ce qu'un secondaire dit de ses mises à jour automatiques : un outil
+// inconnu l'efface, une date à venir devient inconnue, la liste des paquets en attente est
+// bornée et ne garde que des noms valides.
+func clipAutoUpdates(r *report.Report, now time.Time) {
+	a := r.AutoUpdates
+	if a == nil {
+		return
+	}
+	if a.Tool != report.AutoAPT && a.Tool != report.AutoDNF {
+		r.AutoUpdates = nil
+		return
+	}
+	if a.LastRun.After(now.Add(time.Hour)) {
+		a.LastRun = time.Time{}
+	}
+	if len(a.Pending) > report.MaxAutoPending {
+		a.Pending = a.Pending[:report.MaxAutoPending]
+	}
+	a.Pending = slices.DeleteFunc(a.Pending, func(s string) bool { return !services.ValidName(s) })
 }
 
 // clipListen borne le relevé d'écoute d'un secondaire ; un nom de paquet invalide ou une

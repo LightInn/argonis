@@ -192,7 +192,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
-	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+accessSchema+intelSchema+triageSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+servicesSchema+distroSchema+fleetSchema+cpeSchema+ubuntuSchema+listenSchema+genSchema()); err != nil {
+	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+accessSchema+intelSchema+triageSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+servicesSchema+distroSchema+fleetSchema+cpeSchema+ubuntuSchema+listenSchema+autoUpdatesSchema+genSchema()); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
 	}
 	if err := seedGen(ctx, db); err != nil {
@@ -303,6 +303,10 @@ var columnMigrations = []columnMigration{
 	addColumn("targets", "restart_services", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("services", "config", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("targets", "container_engine", `TEXT NOT NULL DEFAULT ''`),
+	// Quand la version corrigée d'une faille est apparue pour ce paquet (vide : avant cette
+	// colonne, ou pas de correctif) : un correctif de moins de 48 h sur un hôte qui se met à
+	// jour seul n'est pas urgent (autoUpdateAction).
+	addColumn("package_vulns", "fixed_seen", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {
@@ -951,8 +955,13 @@ func (s *Store) LinkVulns(ctx context.Context, sets []PackageVulns) error {
 	return s.batched(ctx, len(changes), func(tx *sql.Tx, i int) error {
 		c := changes[i]
 		for _, v := range c.upsert {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO package_vulns(ecosystem, name, version, vuln_id, fixed, first_seen)
-				VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET fixed=excluded.fixed`,
+			// fixed_seen : quand un correctif apparaît ; gardé s'il en change seulement de version.
+			if _, err := tx.ExecContext(ctx, `INSERT INTO package_vulns(ecosystem, name, version, vuln_id, fixed, first_seen, fixed_seen)
+				VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ?5 = '' THEN '' ELSE ?6 END)
+				ON CONFLICT DO UPDATE SET fixed = excluded.fixed, fixed_seen = CASE
+					WHEN excluded.fixed = '' THEN ''
+					WHEN package_vulns.fixed <> '' THEN package_vulns.fixed_seen
+					ELSE excluded.fixed_seen END`,
 				c.key.Ecosystem, c.key.Name, c.key.Version, v.VulnID, v.Fixed, ts); err != nil {
 				return err
 			}

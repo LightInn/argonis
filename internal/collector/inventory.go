@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/autoupdate"
 	"github.com/LightInn/argonis/internal/docker"
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/relevance"
@@ -129,6 +130,7 @@ func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
 	}
 	r.Services, r.ContainerEngine = hostServices(iv.HostRoot, r.Host.Packages)
 	r.HostListen = hostListen(iv.HostRoot, r.Host.Packages)
+	r.AutoUpdates = autoupdate.Read(iv.HostRoot, r.Host.Packages)
 	return nil
 }
 

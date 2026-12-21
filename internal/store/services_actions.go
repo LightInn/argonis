@@ -283,25 +283,24 @@ func stateSteps(h *HostService, sv *ActionService) []string {
 }
 
 // migrateOrUnpackaged : les étapes d'un serveur sans paquet, ou d'une migration vers une
-// branche maintenue (la sauvegarde d'abord, la version vérifiée après).
+// branche maintenue : la sauvegarde d'abord, puis le chemin de montée, puis la vérification.
 func migrateOrUnpackaged(a *Action, h *HostService, steps []string) ([]string, string) {
-	migrate := a.Service.Migrate
-	if migrate {
-		a.Verify = versionCheck(h)
-	}
 	if h.Package == "" {
 		steps = append(steps, unpackagedSteps(h)...)
 	} else {
-		steps = append(steps, "La branche "+h.Branch+" de "+h.Label+" n'est plus maintenue par l'éditeur ("+endedSince(h)+") : aucun correctif de sécurité n'y sera plus publié.",
-			migrateStep(h), verifyMigrate)
+		steps = append(steps, "La branche "+h.Branch+" "+ofLabel(h.Label)+" n'est plus maintenue par l'éditeur ("+endedSince(h)+") : aucun correctif de sécurité n'y sera plus publié.")
 	}
-	if !migrate {
+	if !a.Service.Migrate {
 		return steps, ""
 	}
-	return steps, backupCommand(h, a.Deploy)
+	a.Verify = versionCheck(h)
+	cmd := backupCommand(h, a.Deploy)
+	steps = append(steps, backupStep(h, cmd), migrateStep(h))
+	if a.Verify != "" {
+		steps = append(steps, "Vérifier ensuite la version qui tourne (commande de vérification) : Argonis la constate au prochain inventaire.")
+	}
+	return steps, cmd
 }
-
-const verifyMigrate = "Commencer par la sauvegarde (la commande), et la garder hors de la machine. Vérifier ensuite la version qui tourne (commande de vérification) : Argonis le constate au prochain inventaire."
 
 // backupCommand : la sauvegarde complète à faire avant une migration, la première commande
 // sûre de ce geste ("" : pas de commande sûre, ou instance : à faire dans l'invité).
@@ -340,29 +339,10 @@ func versionCheck(h *HostService) string {
 		return "sudo mysql -NBe 'SELECT VERSION()'"
 	case svcRedis, svcValkey:
 		return h.Name + "-cli INFO server | grep _version"
+	case svcElastic, svcOpenSearch:
+		return searchVersionCheck(h)
 	}
 	return versionCommand(h)
-}
-
-// migrateStep : comment passer à une branche maintenue (h.Next : la plus récente).
-func migrateStep(h *HostService) string {
-	to := "une branche maintenue"
-	if h.Next != "" {
-		to = "la branche " + h.Next + " (la plus récente maintenue)"
-	}
-	return strings.Replace(migrateHow(h), "une branche maintenue", to, 1)
-}
-
-func migrateHow(h *HostService) string {
-	switch h.Name {
-	case svcPostgreSQL:
-		return "Sauvegarder (pg_dumpall), installer une branche maintenue, puis migrer les données (pg_upgradecluster sur Debian et Ubuntu, pg_upgrade ailleurs) et vérifier les applications avant de supprimer l'ancienne."
-	case svcMongoDB:
-		return "Sauvegarder (mongodump), puis monter d'une branche à la fois (ex. 5.0 → 6.0 → 7.0) jusqu'à une branche maintenue, en suivant la procédure de MongoDB, avec featureCompatibilityVersion réglé à chaque étape."
-	case svcMySQL, svcMariaDB:
-		return "Sauvegarder (mysqldump ou mariadb-dump), installer une branche maintenue, puis lancer la mise à niveau des tables (mysql_upgrade ou mariadb-upgrade) et vérifier les applications."
-	}
-	return "Sauvegarder les données et la configuration, puis passer à une branche maintenue en suivant la procédure de l'éditeur."
 }
 
 // unpackagedSteps : un serveur qui tourne sans paquet (archive de l'éditeur, compilation) se
@@ -384,8 +364,7 @@ func unpackagedSteps(h *HostService) []string {
 	}
 	steps := []string{h.Label + " est installé hors des paquets" + bin + " ; version " + h.Version + " lue " + from + ", sans rien exécuter."}
 	if h.Ended {
-		steps = append(steps, "La branche "+h.Branch+" n'est plus maintenue ("+endedSince(h)+") : passer à une branche maintenue.", migrateStep(h))
-		return steps
+		return append(steps, "La branche "+h.Branch+" n'est plus maintenue ("+endedSince(h)+") : passer à une branche maintenue.")
 	}
 	return append(steps, "Le mettre à jour comme il a été installé (archive de l'éditeur, compilation), de préférence dans la même branche ; le service redémarre : courte coupure.")
 }

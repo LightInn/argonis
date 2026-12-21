@@ -204,7 +204,7 @@ func componentsStep(x *actAcc) string {
 		how = "charts rke2-* de /var/lib/rancher/rke2/server/manifests"
 	}
 	return "Composants livrés par " + label + " : " + x.componentsLabel() + ". " + label + " les redéploie à chaque démarrage (" + how +
-		") : changer leur image ou leur release ne tiendrait pas. Une version plus récente de " + label + " embarque les leurs ; ses notes de version donnent celle de chacun."
+		") : changer leur image ou leur release ne tiendrait pas. Une version plus récente " + ofLabel(label) + " embarque les leurs ; ses notes de version donnent celle de chacun."
 }
 
 // distroSteps : les étapes du geste de k3s (ses nœuds, et les composants qu'il corrige), ou d'une
@@ -227,7 +227,7 @@ func bundledSteps(x *actAcc) []string {
 	label := k8sDistroLabel(x.dist.distro)
 	steps := []string{
 		componentsStep(x),
-		"Argonis ne connaît pas la version de " + label + " de ce cluster : aucun de ses nœuds n'envoie d'inventaire (installé sur un nœud, Argonis la lit dans le binaire). kubectl get nodes la donne pour chacun.",
+		"Argonis ne connaît pas la version " + ofLabel(label) + " de ce cluster : aucun de ses nœuds n'envoie d'inventaire (installé sur un nœud, Argonis la lit dans le binaire). kubectl get nodes la donne pour chacun.",
 	}
 	if x.dist.distro == report.ManagerRKE2 {
 		return append(steps,

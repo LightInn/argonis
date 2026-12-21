@@ -283,19 +283,23 @@ type CoolifyResource struct {
 // CoolifyBackup : ce que Coolify dit des sauvegardes planifiées d'une base.
 type CoolifyBackup struct {
 	Scheduled   int       // sauvegardes planifiées actives
+	Runs        int       // exécutions lues
 	LastSuccess time.Time // dernière exécution réussie (zéro : aucune)
+	NoRuns      bool      // une planification active rendue sans ses exécutions : dernière réussite inconnue
 }
 
 type coolifyBackupRow struct {
 	Scheduled int    `json:"scheduled"`
+	Runs      int    `json:"runs,omitempty"`
 	Last      string `json:"last,omitempty"`
+	NoRuns    bool   `json:"no_runs,omitempty"`
 }
 
 func (b *CoolifyBackup) text() string {
 	if b == nil {
 		return ""
 	}
-	row := coolifyBackupRow{Scheduled: b.Scheduled}
+	row := coolifyBackupRow{Scheduled: b.Scheduled, Runs: b.Runs, NoRuns: b.NoRuns}
 	if !b.LastSuccess.IsZero() {
 		row.Last = b.LastSuccess.UTC().Format(time.RFC3339)
 	}
@@ -308,7 +312,7 @@ func parseCoolifyBackup(s string) *CoolifyBackup {
 	if s == "" || json.Unmarshal([]byte(s), &row) != nil {
 		return nil
 	}
-	return &CoolifyBackup{Scheduled: row.Scheduled, LastSuccess: ParseTime(row.Last)}
+	return &CoolifyBackup{Scheduled: row.Scheduled, Runs: row.Runs, LastSuccess: ParseTime(row.Last), NoRuns: row.NoRuns}
 }
 
 // SaveCoolifyResources remplace la liste des ressources Coolify.

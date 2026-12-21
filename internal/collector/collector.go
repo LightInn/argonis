@@ -479,7 +479,7 @@ func toStoreResources(rs []coolify.Resource) []store.CoolifyResource {
 			Status: r.Status, GitRepository: r.GitRepository, GitBranch: r.GitBranch, Git: r.GitCommit, Link: r.Link, BuildPack: r.BuildPack,
 		}
 		if b := r.Backup; b != nil {
-			out[i].Backup = &store.CoolifyBackup{Scheduled: b.Scheduled, LastSuccess: b.LastSuccess}
+			out[i].Backup = &store.CoolifyBackup{Scheduled: b.Scheduled, Runs: b.Runs, LastSuccess: b.LastSuccess, NoRuns: b.NoRuns}
 		}
 	}
 	return out

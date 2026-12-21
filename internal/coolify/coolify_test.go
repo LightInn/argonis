@@ -57,7 +57,7 @@ func TestResources(t *testing.T) {
 	}
 	// Sauvegardes : une planifiée active sur deux, la dernière réussie est la plus récente des
 	// réussites (l'échec du 12 ne compte pas) ; une application n'en a pas.
-	if b := res[2].Backup; b == nil || b.Scheduled != 1 || !b.LastSuccess.Equal(time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC)) {
+	if b := res[2].Backup; b == nil || b.Scheduled != 1 || b.Runs != 3 || b.NoRuns || !b.LastSuccess.Equal(time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC)) {
 		t.Errorf("sauvegardes de la base : %+v", b)
 	}
 	if res[0].Backup != nil {
@@ -68,8 +68,22 @@ func TestResources(t *testing.T) {
 		t.Error("un jeton refusé doit renvoyer une erreur")
 	}
 
-	// Coolify plus ancien, sans la route des sauvegardes : rien n'est dit (nil), pas « aucune ».
 	saved := coolifyRoutes["/api/v1/databases/db789/backups"]
+
+	// Planification rendue sans ses exécutions (clé absente) : dernière réussite inconnue, pas
+	// « jamais réussie ». Liste vide : aucune exécution encore.
+	coolifyRoutes["/api/v1/databases/db789/backups"] = `[{"uuid":"b1","enabled":true},{"uuid":"b2","enabled":true,"executions":[]}]`
+	res, err = NewClient(srv.URL, "secret").Resources(context.Background())
+	if b := res[2].Backup; err != nil || b == nil || !b.NoRuns || b.Runs != 0 || b.Scheduled != 2 {
+		t.Errorf("exécutions absentes : %+v, %v", b, err)
+	}
+	coolifyRoutes["/api/v1/databases/db789/backups"] = `[{"uuid":"b2","enabled":true,"executions":[]}]`
+	res, err = NewClient(srv.URL, "secret").Resources(context.Background())
+	if b := res[2].Backup; err != nil || b == nil || b.NoRuns || b.Runs != 0 || b.Scheduled != 1 {
+		t.Errorf("exécutions vides : %+v, %v", b, err)
+	}
+
+	// Coolify plus ancien, sans la route des sauvegardes : rien n'est dit (nil), pas « aucune ».
 	delete(coolifyRoutes, "/api/v1/databases/db789/backups")
 	defer func() { coolifyRoutes["/api/v1/databases/db789/backups"] = saved }()
 	res, err = NewClient(srv.URL, "secret").Resources(context.Background())

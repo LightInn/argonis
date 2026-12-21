@@ -23,13 +23,19 @@ func TestBackupActions(t *testing.T) {
 		{ID: "db1/container:pgold", Kind: KindContainer, Name: "pgold", Image: "mariadb:11", State: "running", CoolifyUUID: "pgold", CoolifyName: "boutique", CoolifyKind: "database"},
 		{ID: "db1/container:pgok", Kind: KindContainer, Name: "pgok", Image: "postgres:16", State: "running", CoolifyUUID: "pgok", CoolifyName: "blog", CoolifyKind: "database"},
 		{ID: "db1/container:pgunknown", Kind: KindContainer, Name: "pgunknown", Image: "postgres:16", State: "running", CoolifyUUID: "pgunknown", CoolifyName: "ancien", CoolifyKind: "database"},
+		{ID: "db1/container:pgnoruns", Kind: KindContainer, Name: "pgnoruns", Image: "postgres:16", State: "running", CoolifyUUID: "pgnoruns", CoolifyName: "wiki", CoolifyKind: "database"},
+		{ID: "db1/container:pgnew", Kind: KindContainer, Name: "pgnew", Image: "postgres:16", State: "running", CoolifyUUID: "pgnew", CoolifyName: "neuve", CoolifyKind: "database"},
+		{ID: "db1/container:pgfail", Kind: KindContainer, Name: "pgfail", Image: "mongo:7", State: "running", CoolifyUUID: "pgfail", CoolifyName: "suivi", CoolifyKind: "database"},
 		{ID: "db1/container:cache", Kind: KindContainer, Name: "cache", Image: "redis:7", State: "running", CoolifyUUID: "cache", CoolifyName: "cache", CoolifyKind: "database"},
 	}, ""))
 	must(t, st.SaveCoolifyResources(ctx, []CoolifyResource{
 		{UUID: "pgnone", Name: "compta", Kind: "database", Backup: &CoolifyBackup{}},
 		{UUID: "pgold", Name: "boutique", Kind: "database", Backup: &CoolifyBackup{Scheduled: 1, LastSuccess: now.Add(-9*24*time.Hour - time.Hour)}},
 		{UUID: "pgok", Name: "blog", Kind: "database", Backup: &CoolifyBackup{Scheduled: 1, LastSuccess: now.Add(-20 * time.Hour)}},
-		{UUID: "pgunknown", Name: "ancien", Kind: "database"}, // Coolify plus ancien : rien n'est su
+		{UUID: "pgunknown", Name: "ancien", Kind: "database"},                                                  // Coolify plus ancien : rien n'est su
+		{UUID: "pgnoruns", Name: "wiki", Kind: "database", Backup: &CoolifyBackup{Scheduled: 1, NoRuns: true}}, // exécutions non rendues : rien n'est su
+		{UUID: "pgnew", Name: "neuve", Kind: "database", Backup: &CoolifyBackup{Scheduled: 1}},
+		{UUID: "pgfail", Name: "suivi", Kind: "database", Backup: &CoolifyBackup{Scheduled: 1, Runs: 4}},
 		{UUID: "cache", Name: "cache", Kind: "database", Backup: &CoolifyBackup{}},
 	}))
 	none := &report.Backup{}
@@ -51,6 +57,8 @@ func TestBackupActions(t *testing.T) {
 	want := map[string]string{
 		"Sauvegarder PostgreSQL 16 sur db1 (aucune sauvegarde trouvée)":  "ni pgBackRest, wal-g, barman, ni pg_dump planifié",
 		"Sauvegarder PostgreSQL compta (aucune)":                         "Sauvegarde planifiée dans Coolify : aucune.",
+		"Sauvegarder PostgreSQL neuve (aucune exécution encore)":         "onglet Backups",
+		"Sauvegarder MongoDB suivi (jamais réussie)":                     "onglet Backups",
 		"Sauvegarder MariaDB boutique (dernière réussie il y a 9 jours)": "onglet Backups",
 	}
 	if len(got) != len(want) {

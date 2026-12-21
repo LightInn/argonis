@@ -39,7 +39,11 @@ type Resource struct {
 // Backup : ce que Coolify dit des sauvegardes planifiées d'une base.
 type Backup struct {
 	Scheduled   int       // sauvegardes planifiées actives
+	Runs        int       // exécutions lues, toutes planifications confondues
 	LastSuccess time.Time // dernière exécution réussie (zéro : aucune)
+	// NoRuns : une planification active est rendue sans ses exécutions (clé absente) : rien
+	// n'est su de sa dernière réussite, ce n'est pas « jamais réussie ».
+	NoRuns bool
 }
 
 // Client parle à l'API Coolify avec un jeton (Keys & Tokens > API tokens, lecture seule suffit).
@@ -114,12 +118,15 @@ func (c *Client) Resources(ctx context.Context) ([]Resource, error) {
 // apiBackup : une sauvegarde planifiée (GET /databases/{uuid}/backups, Coolify 4), avec ses
 // exécutions.
 type apiBackup struct {
-	Enabled    flexBool `json:"enabled"`
-	Executions []struct {
-		Status     string `json:"status"` // success, failed, running
-		CreatedAt  string `json:"created_at"`
-		FinishedAt string `json:"finished_at"`
-	} `json:"executions"`
+	Enabled flexBool `json:"enabled"`
+	// Executions : nil quand la clé manque (version qui ne les joint pas), vide sans exécution.
+	Executions *[]apiExecution `json:"executions"`
+}
+
+type apiExecution struct {
+	Status     string `json:"status"` // success, failed, running
+	CreatedAt  string `json:"created_at"`
+	FinishedAt string `json:"finished_at"`
 }
 
 // backup lit les sauvegardes planifiées d'une base ; nil quand l'API ne répond pas (Coolify
@@ -137,6 +144,10 @@ func (c *Client) backup(ctx context.Context, kind, uuid string) *Backup {
 		it := &items[i]
 		if it.Enabled {
 			b.Scheduled++
+			b.NoRuns = b.NoRuns || it.Executions == nil
+		}
+		if it.Executions != nil {
+			b.Runs += len(*it.Executions)
 		}
 		if at := it.lastSuccess(); at.After(b.LastSuccess) {
 			b.LastSuccess = at
@@ -148,7 +159,10 @@ func (c *Client) backup(ctx context.Context, kind, uuid string) *Backup {
 // lastSuccess : la fin de la dernière exécution réussie (zéro : aucune).
 func (it *apiBackup) lastSuccess() time.Time {
 	var last time.Time
-	for _, e := range it.Executions {
+	if it.Executions == nil {
+		return last
+	}
+	for _, e := range *it.Executions {
 		if e.Status != "success" {
 			continue
 		}

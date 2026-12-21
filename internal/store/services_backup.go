@@ -85,8 +85,8 @@ func coolifyGap(t *TargetSummary, l targetLinks, now time.Time) *backupGap {
 		return nil // Coolify ne planifie que les sauvegardes de PostgreSQL, MySQL, MariaDB et MongoDB
 	}
 	b := *l.backup
-	if b.Scheduled > 0 && !b.LastSuccess.IsZero() && now.Sub(b.LastSuccess) <= BackupStale {
-		return nil
+	if b.Scheduled > 0 && (b.NoRuns || !b.LastSuccess.IsZero() && now.Sub(b.LastSuccess) <= BackupStale) {
+		return nil // planifiée : réussie récemment, ou exécutions non rendues (rien n'en est su)
 	}
 	return &backupGap{label: prod.Label, name: cmp.Or(l.resource.Name, t.CoolifyName, t.Name), b: b, now: now}
 }
@@ -147,11 +147,14 @@ func coolifyBackupSteps(a *Action, g *backupGap) []string {
 	}
 }
 
-// coolifyBackupState : « aucune », « jamais réussie », « dernière réussie il y a 9 jours ».
+// coolifyBackupState : « aucune », « aucune exécution encore », « jamais réussie »,
+// « dernière réussie il y a 9 jours ».
 func coolifyBackupState(b CoolifyBackup, now time.Time) string {
 	switch {
 	case b.Scheduled == 0 && b.LastSuccess.IsZero():
 		return "aucune"
+	case b.LastSuccess.IsZero() && b.Runs == 0:
+		return "aucune exécution encore"
 	case b.LastSuccess.IsZero():
 		return "jamais réussie"
 	}

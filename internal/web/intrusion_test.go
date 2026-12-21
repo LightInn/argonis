@@ -61,7 +61,7 @@ func TestIntrusionsPageShowsPendingBaseline(t *testing.T) {
 	for _, want := range []string{
 		"infra.vm1", "Référence à valider sur 1 machine", "Port tcp:0.0.0.0:22",
 		"d&#39;ordinaire SSH", "Port tcp:0.0.0.0:6443", "1 élément d&#39;origine", "isc-dhcp-client", "Valider la sélection", "17 fichiers", "12 ms",
-		"1 élément en 1 lot, à valider d'un clic ; 2 à regarder un par un",
+		"1 élément en 1 lot, à valider d'un clic ; 2 éléments à regarder un par un",
 	} {
 		if code != 200 || !strings.Contains(body, want) {
 			t.Errorf("page sans %q (code %d)", want, code)
@@ -312,7 +312,7 @@ func TestIntrusionsFreshServerOnboarding(t *testing.T) {
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{
-		"107 éléments en 2 lots, à valider d'un clic ; 11 à regarder un par un",
+		"107 éléments en 2 lots, à valider d'un clic ; 12 éléments à regarder un par un",
 		"Fichier de démarrage ou d&#39;accès : /etc/pam.d/common-account", // contenu factice : pam-auth-update ne l'a pas écrit
 		"Port tcp en écoute : 0.0.0.0:22, [::]:22",
 		"106 éléments d&#39;origine",
@@ -605,7 +605,7 @@ func TestIntrusionsLimitsSaidOnce(t *testing.T) {
 
 func TestLotsDone(t *testing.T) {
 	lot := store.PendingLot{Entries: make([]store.BaselineEntry, 3)}
-	one := store.PendingLot{Single: true, Entries: make([]store.BaselineEntry, 2)} // un port, deux clés : une ligne
+	one := store.PendingLot{Single: true, Entries: make([]store.BaselineEntry, 2)} // un port, deux clés : une ligne, deux éléments (comme « 12 à relire »)
 	for _, c := range []struct {
 		picked []store.PendingLot
 		left   int
@@ -613,8 +613,8 @@ func TestLotsDone(t *testing.T) {
 	}{
 		{[]store.PendingLot{lot, lot}, 4, "2 lots validés : 6 éléments ; 4 restent à regarder."},
 		{[]store.PendingLot{lot}, 1, "1 lot validé : 3 éléments ; 1 reste à regarder."},
-		{[]store.PendingLot{lot, one}, 0, "1 lot et 1 élément à part validés : 4 éléments ; la référence de srv-a est complète."},
-		{[]store.PendingLot{one, one}, 2, "2 éléments validés ; 2 restent à regarder."},
+		{[]store.PendingLot{lot, one}, 0, "1 lot et 2 éléments à part validés : 5 éléments ; la référence de srv-a est complète."},
+		{[]store.PendingLot{one, one}, 2, "4 éléments validés ; 2 restent à regarder."},
 	} {
 		if got := lotsDone("srv-a", c.picked, c.left); got != c.want {
 			t.Errorf("%q, attendu %q", got, c.want)

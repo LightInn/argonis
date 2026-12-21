@@ -291,6 +291,8 @@ func intrusion(x *store.Machine) string {
 		return "non vérifiée"
 	case store.StatePending:
 		return "référence à valider"
+	case store.StateMonitored:
+		return "surveillée, éléments à relire"
 	case store.StateHealthy:
 		return "vérifiée"
 	}

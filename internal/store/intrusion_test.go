@@ -467,6 +467,8 @@ func TestFleetStates(t *testing.T) {
 		{IntrusionNode{Validated: true, LastRun: &IntrusionRun{OK: true, FinishedAt: now.Add(-40 * time.Hour)}}, 0, StateUnverified},
 		{IntrusionNode{Validated: true, LastRun: &IntrusionRun{OK: true, Unavailable: map[string]string{"connexions-ssh": "x"}, FinishedAt: now}}, 0, StateHealthy},
 		{IntrusionNode{Baseline: true, LastRun: ok}, 0, StatePending},
+		// Surveillée : chaque contrôle validé, des éléments attendent encore (QA 7 : comptée « à valider »).
+		{IntrusionNode{Baseline: true, Monitored: true, Pending: 12, LastRun: ok}, 0, StateMonitored},
 	}
 	var f Fleet
 	for i, c := range cases {
@@ -476,7 +478,7 @@ func TestFleetStates(t *testing.T) {
 		}
 		f.Add(got)
 	}
-	if s := f.Summary(); s != "2 machines saines, 1 à regarder, 4 non vérifiées, 1 à valider" {
+	if s := f.Summary(); s != "2 machines saines, 1 surveillée, 1 à regarder, 4 non vérifiées, 1 à valider" {
 		t.Errorf("résumé : %q", s)
 	}
 	if s := (&Fleet{Watch: 1, Unverified: 1}).Summary(); s != "1 machine à regarder, 1 non vérifiée" {

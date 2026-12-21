@@ -117,7 +117,7 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{
-		"191 éléments en 9 lots, à valider d'un clic ; 11 à regarder un par un",
+		"191 éléments en 9 lots, à valider d'un clic ; 12 éléments à regarder un par un",
 		"22 ports publiés par Docker, de 11 conteneurs", "Connexions SSH de alice depuis 6 adresses",
 		"<code>dpkg --verify bash-completion cron-daemon-common logrotate</code>",
 		"3 fichiers écrits sur place dans /etc/systemd/system", "3 groupes sans membre ni droit",
@@ -156,7 +156,7 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 	}
 	// 192 éléments : la septième adresse d'alice est venue s'ajouter.
 	if w := post(t, h, "/intrusions/validate", form, true); w.Code != http.StatusOK || w.Header().Get("HX-Refresh") != "true" ||
-		w.Body.String() != "9 lots validés : 192 éléments ; 11 restent à regarder." {
+		w.Body.String() != "9 lots validés : 192 éléments ; 12 restent à regarder." {
 		t.Fatalf("validation des lots : %d %q", w.Code, w.Body)
 	}
 	nodes, _ := st.IntrusionNodes(ctx)
@@ -164,10 +164,13 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 		t.Fatalf("surveillée, 12 éléments en attente (11 lignes) attendus : %+v", n)
 	}
 	_, body, _ = get(t, h, "GET", "/intrusions", nil)
-	for _, want := range []string{"surveillée, 12 à relire", "Surveillée : ce qui attend encore signale s'il change", "11 à regarder un par un"} {
+	for _, want := range []string{"surveillée, 12 à relire", "Surveillée : ce qui attend encore signale s'il change", "12 éléments à regarder un par un"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("après validation partielle, page sans %q", want)
 		}
+	}
+	if strings.Contains(body, "<h4>À regarder un par un</h4>") {
+		t.Error("sans lot, le titre « à regarder un par un » ne se répète pas")
 	}
 	m.Files["/etc/sudoers.d/alice"] += "deploy ALL=(ALL) NOPASSWD: ALL\n"
 	m.Files["/etc/cron.d/miner"] = "*/5 * * * * root /usr/local/bin/xmrig\n"

@@ -187,6 +187,7 @@ var templateIdents = []string{
 	"Impossibles",
 	"InFleet",
 	"InLots",
+	"InSingles",
 	"Incomplete",
 	"Index",
 	"Install",

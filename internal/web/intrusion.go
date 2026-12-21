@@ -68,6 +68,7 @@ type intrusionMachine struct {
 	Digest       string                // empreinte de la liste affichée, renvoyée à la validation
 	Lots         []store.PendingLot    // familles validées d'un clic (cochées d'avance)
 	InLots       int                   // éléments dans Lots
+	InSingles    int                   // éléments dans Singles (une ligne peut en porter plusieurs)
 	Singles      []singleRow           // hors lot : ce qui donne un accès, à regarder un par un
 	Signals      []intrusionSignalView
 	Active       int // signaux ouverts ou en cours : à regarder
@@ -166,7 +167,7 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		d.Machines = append(d.Machines, m)
 		fleet.Add(n.State(m.Active, now))
 		d.Active += m.Active
-		if m.Baseline && !m.Validated {
+		if m.Baseline && !m.Validated && !m.Monitored { // surveillée : ce qui attend signale s'il change
 			d.Pending++
 		}
 		if m.Unverified {
@@ -260,6 +261,7 @@ func (m *intrusionMachine) lots() {
 		if l.Single {
 			e := l.Entries[0]
 			m.Singles = append(m.Singles, singleRow{l, intrusion.IfNotMine(e.Check, e.Key, e.Path)})
+			m.InSingles += len(l.Entries)
 			continue
 		}
 		m.Lots = append(m.Lots, l)
@@ -431,17 +433,23 @@ func (s *Server) validateLots(w http.ResponseWriter, r *http.Request, picks []st
 		s.fail(w, err)
 		return
 	}
-	done(w, lotsDone(node, picked, len(byID)))
+	left := 0
+	for _, l := range byID {
+		left += len(l.Entries)
+	}
+	done(w, lotsDone(node, picked, left))
 }
 
 // lotsDone dit ce qui vient d'être validé : « 9 lots validés : 191 éléments ; 11 restent à
-// regarder ». left : les lignes (lots ou éléments à part) qui attendent encore.
+// regarder ». Tout se compte en éléments, comme l'en-tête de la machine (« 12 à relire ») :
+// une ligne à part peut en porter plusieurs (le port 22, en IPv4 et en IPv6). left : les
+// éléments qui attendent encore.
 func lotsDone(node string, picked []store.PendingLot, left int) string {
 	lots, singles, n := 0, 0, 0
 	for _, l := range picked {
 		if l.Single {
-			singles++
-			n++
+			singles += len(l.Entries)
+			n += len(l.Entries)
 			continue
 		}
 		lots++

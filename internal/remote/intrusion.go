@@ -139,6 +139,7 @@ type IntrusionFleet struct {
 	Watch      int    `json:"watch"`
 	Unverified int    `json:"unverified"`
 	Pending    int    `json:"pending"`
+	Monitored  int    `json:"monitored"` // ajouté en v0.18
 	Summary    string `json:"summary"`
 }
 
@@ -229,7 +230,10 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 		}
 		out.Nodes = append(out.Nodes, o)
 	}
-	out.Fleet = IntrusionFleet{fleet.Healthy, fleet.Watch, fleet.Unverified, fleet.Pending, fleet.Summary()}
+	out.Fleet = IntrusionFleet{
+		Healthy: fleet.Healthy, Watch: fleet.Watch, Unverified: fleet.Unverified, Pending: fleet.Pending,
+		Monitored: fleet.Monitored, Summary: fleet.Summary(),
+	}
 	out.SharedPending = sharedPending(byNode)
 	for _, g := range sigs {
 		out.Signals = append(out.Signals, IntrusionSignal{

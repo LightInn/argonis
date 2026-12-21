@@ -10,12 +10,16 @@ import (
 
 // État d'une machine pour le résumé du parc. Une machine n'en a qu'un, le premier qui
 // s'applique dans cet ordre : des signaux à regarder, un contrôle non vérifié, une
-// référence à valider, sinon saine. Jamais « saine » sans un passage complet et récent.
+// référence à valider, surveillée avec des éléments qui attendent encore, sinon saine. Jamais
+// « saine » sans un passage complet et récent.
 const (
 	StateWatch      = "watch"      // signaux ouverts ou en cours
 	StateUnverified = "unverified" // jamais contrôlée, passage raté, incomplet, impossible ou trop ancien
 	StatePending    = "pending"    // référence à valider
-	StateHealthy    = "healthy"    // contrôle complet, référence validée, aucun signal
+	// StateMonitored : chaque contrôle a sa référence validée, mais des éléments (laissés non
+	// cochés, ou ajoutés depuis) attendent encore ; s'ils changent, un signal le dit.
+	StateMonitored = "monitored"
+	StateHealthy   = "healthy" // contrôle complet, référence validée, aucun signal
 )
 
 // StaleAfter : un passage plus ancien ne permet plus de dire une machine vérifiée.
@@ -35,6 +39,8 @@ func (n IntrusionNode) State(active int, now time.Time) string {
 		return StateWatch
 	case !n.Verified(now):
 		return StateUnverified
+	case !n.Validated && n.Monitored:
+		return StateMonitored
 	case !n.Validated:
 		return StatePending
 	}
@@ -43,7 +49,7 @@ func (n IntrusionNode) State(active int, now time.Time) string {
 
 // Fleet compte les machines par état.
 type Fleet struct {
-	Healthy, Watch, Unverified, Pending int
+	Healthy, Watch, Unverified, Pending, Monitored int
 }
 
 // Add compte une machine dans l'état state.
@@ -55,12 +61,15 @@ func (f *Fleet) Add(state string) {
 		f.Unverified++
 	case StatePending:
 		f.Pending++
+	case StateMonitored:
+		f.Monitored++
 	default:
 		f.Healthy++
 	}
 }
 
-// Summary : « 3 machines saines, 1 à regarder, 1 non vérifiée, 2 à valider » (états vides omis).
+// Summary : « 3 machines saines, 1 surveillée, 1 à regarder, 1 non vérifiée, 2 à valider »
+// (états vides omis).
 func (f *Fleet) Summary() string {
 	var parts []string
 	add := func(n int, one, many string) {
@@ -77,6 +86,7 @@ func (f *Fleet) Summary() string {
 		parts = append(parts, fmt.Sprintf("%d %s", n, w))
 	}
 	add(f.Healthy, "saine", "saines")
+	add(f.Monitored, "surveillée", "surveillées")
 	add(f.Watch, "à regarder", "à regarder")
 	add(f.Unverified, "non vérifiée", "non vérifiées")
 	add(f.Pending, "à valider", "à valider")

@@ -85,7 +85,7 @@
 {{range .Expected}}<tr><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi il est attendu" class="muted">{{.Reason}}</td></tr>{{end}}
 </tbody></table></div></details>{{end}}
 {{else if .Entries}}
-<h3 class="machine-sub">{{if .Lots}}{{.InLots}} {{plural .InLots "élément" "éléments"}} en {{len .Lots}} {{plural (len .Lots) "lot" "lots"}}, à valider d'un clic{{if .Singles}} ; {{end}}{{end}}{{if .Singles}}{{len .Singles}} à regarder un par un{{end}}</h3>
+<h3 class="machine-sub">{{if .Lots}}{{.InLots}} {{plural .InLots "élément" "éléments"}} en {{len .Lots}} {{plural (len .Lots) "lot" "lots"}}, à valider d'un clic{{if .Singles}} ; {{end}}{{end}}{{if .Singles}}{{.InSingles}} {{plural .InSingles "élément" "éléments"}} à regarder un par un{{end}}</h3>
 {{if .Monitored}}<p class="small">Surveillée : ce qui attend encore signale s'il change.</p>{{else if .Unverified}}<p class="small muted">La liste peut être incomplète ; elle se complétera au prochain passage.</p>{{end}}
 <form hx-post="/intrusions/validate" hx-swap="none" data-said="m:{{.Node}}"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="lots" value="1">
 {{if .Lots}}<table class="stack"><thead><tr><th>Valider</th><th>Lot</th><th>Ce qu'il contient</th></tr></thead><tbody>
@@ -93,7 +93,7 @@
 {{range .Entries}}<tr><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi il est attendu" class="muted">{{.Reason}}</td></tr>{{end}}
 </tbody></table></div></details>{{else}}{{.Contains}}{{with .Command}}<div class="muted">vérifier : <code>{{.}}</code></div>{{end}}{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}
-{{if .Singles}}<h4>À regarder un par un</h4>
+{{if .Singles}}{{if .Lots}}<h4>À regarder un par un</h4>{{end}}{{/* sans lot, le titre au-dessus le dit déjà */}}
 <table class="stack"><thead><tr><th>Valider</th><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
 {{range .Singles}}<tr><td data-label="Valider"><input type="checkbox" name="lot" value="{{.Digest}}:{{.ID}}" aria-label="Valider : {{.Title}}"></td><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Contains}}{{.Contains}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}

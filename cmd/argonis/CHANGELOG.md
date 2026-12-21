@@ -1,5 +1,77 @@
 # Changelog — Argonis (serveur)
 
+## [0.19.0] - 2026-12-21
+
+### Nouveautés
+
+- **À faire :** un geste de dépendances dit enfin quel paquet monter et en quelle version : « À monter : log4j-core 2.14.1 → 2.25.4 (dans /app/lib/log4j-core-2.14.1.jar) », trois paquets au plus puis « et 4 autres ». Il ne parle plus de rafraîchir un lockfile quand aucun manifeste ni lockfile n'a été vu (archive `.jar` copiée dans l'image), et « Les 8 failles » range chaque faille sous son paquet. L'alerte d'un geste reprend cette ligne, et son lien mène au geste lui-même au lieu de la page À faire. Une revérification partielle dit ce qui est parti et ce qui reste (« les 2 exploitées sont corrigées ; reste log4j-core → 2.25.4 (4 failles) »), sans rouge quand le geste n'est plus urgent. L'API ajoute `packages[]` aux actions `deps`.
+- Intrusions : tant qu'un signal haut ou critique est ouvert, il prend le titre de l'Aperçu (« Une clé SSH inconnue sur root de srv1 ») avec un seul bouton, « Voir le signal » ; le paysage est en alerte et les failles passent en dessous. Une clé SSH ajoutée sur root est critique (elle donne la machine entière, comme un second compte root), et l'alerte d'une clé sur root ou d'un nouveau compte part en priorité ntfy la plus haute (5), comme une faille urgente. Sur la page Intrusions, un signal tient en quelques lignes (plus d'« avant : absent » pour un ajout, une seule façon de dire « c'est moi », suivi replié), la page se relit seule à la fin d'un passage (après « Contrôler maintenant », ou pendant qu'on la lit), les unités systemd d'Argonis lui-même sont reconnues d'origine, et les comptes disent ce que l'œil voit (le port 22 en IPv4 et IPv6 compte pour une ligne).
+- **Accès en lecture limité à un dossier :** pour une flotte partagée entre clients ou équipes, un code d'invitation en lecture se limite à un dossier (menu « Voit » de Réglages › Accès, ou `argonis passkey add --lecture --dossier nom`). Le lecteur ne voit que les cibles de ce dossier sur toutes les pages qu'il ouvre ; les pages de toute la flotte (machines, intrusions, veille, historique) lui sont refusées, et toute page nouvelle aussi tant qu'elle n'est pas relue. La page Accès dit ce que voit chaque passkey. Un appareil de l'application desktop se limite de même (`argonis device pair --dossier nom`) : lecture seule de ce dossier, son MCP compris (API : code d'erreur `forbidden`).
+- **Organisation entière sur GitLab et Forgejo :** `gitlab:groupe/*` (sous-groupes compris) et `forgejo:organisation/*` suivent tous les dépôts non archivés d'un groupe ou d'une organisation de la forge des réglages, comme `github:organisation/*`, y compris les dépôts créés ensuite (relus toutes les 30 min) ; un compte personnel se lit aussi. Dans Réglages › Connecteurs, chaque organisation du jeton se suit entière d'un clic (« Suivre toute l'organisation »). Un dépôt de sous-groupe porte son chemin sous le groupe (`prod-deploy` pour `groupe/prod/deploy`) : deux sous-groupes peuvent avoir un dépôt de même nom ; un nom déjà pris par un autre dépôt est signalé au lieu d'être perdu.
+- **Docker, k3s ou Incus arrivés après Argonis :**
+  - `ARGONIS_DOCKER` accepte `auto`, la nouvelle valeur par défaut, que l'assistant écrit désormais : Docker est lu dès qu'il est là, même installé après Argonis. Il en va de même pour `ARGONIS_INCUS` et `ARGONIS_K3S` en `auto` : leur arrivée est vue en 10 secondes et lance une analyse, sans redémarrage.
+  - Une source présente mais coupée par la configuration devient un geste d'entretien, avec sa commande. Les cas couverts : `ARGONIS_DOCKER=false` alors que Docker tourne (« Docker tourne sur srv1 mais n'est pas lu (21 conteneurs) »), `ARGONIS_K3S=false` sur un nœud qu'aucun chart ne lit, `ARGONIS_INCUS=false`, et Coolify qui tourne sans être relié. La commande ne change que la ligne `…=false`, puis redémarre le service.
+  - L'assistant ne change pas un `ARGONIS_DOCKER=false` déjà en place sans le demander : « Lire les conteneurs Docker ? » est posée en reconfigurant, et aussi en gardant la configuration quand Docker tourne. Sans question (`--yes`), la fin de l'installation le signale avec la ligne à changer.
+  - Après un setup qui change les sources lues (Docker, Coolify), l'analyse part aussitôt au lieu d'attendre son heure, et l'Aperçu montre son avancement. Il en va de même au redémarrage du collecteur après un changement de configuration à la main.
+  - Fin de l'assistant : « Mettre à jour en gardant la configuration » ne parle plus d'un premier inventaire, et ne renvoie plus à la commande qu'on vient de lancer.
+  - L'avancement d'une analyse n'affiche plus d'étape « Coolify » quand Coolify n'est pas relié.
+
+### Corrections
+
+- Mise en route : quand le dashboard est ouvert par tunnel SSH, l'étape « adresse du dashboard » propose `http://localhost:8484` plutôt que `127.0.0.1` (une passkey s'enregistre sur localhost, pas sur une adresse IP) et dit en une phrase que les liens des alertes ne s'ouvriront que sur ce poste, avec deux choix : « Mettre un domaine » (les marches à suivre de Réglages › Accès, désormais toujours présentes) ou « Garder ainsi ». La fin de l'installation le dit aussi.
+- **Destination d'un dossier :** dans Réglages › Alertes, un menu « Pour : tout le parc / dossier … / les cibles sans dossier » à côté de l'adresse (toujours masquée) réserve une destination à un dossier ; plus de « dossier=nom » à taper à l'aveugle dans le champ masqué. L'ancienne écriture reste lue.
+- **Moins de texte à l'écran (tour 7).**
+
+  - **À faire et Aperçu :** la bande « Entretien » passe après « Ensuite ». Un geste qui corrige une vraie faille ne se retrouve plus sous deux migrations de fin de support.
+  - **Connecteurs :**
+    - un dépôt coché n'est plus redit en ligne `nom=adresse@branche` sous les cases : la liste ne garde que les autres dépôts ;
+    - « 4 dépôts lisibles » remplace « dépôt(s) lisible(s) » ;
+    - « PR lues il y a… » ne s'affiche plus tant qu'aucun dépôt n'est branché ;
+    - une seule ligne « modifié ici · revenir aux valeurs d'origine » par formulaire, au lieu d'une sous chaque champ.
+  - **Machines :**
+    - un menu « agir… » par machine remplace les quatre boutons ;
+    - la cause d'un silence n'est dite qu'une fois ;
+    - « Supprimer » confirme « srv2 retirée » ;
+    - le renvoi vers l'assistant cite sa vraie question (« Ouvrir d'autres accès ? ») ;
+    - le paysage dit « muette depuis 15 min », et non plus « 1 j ».
+  - **Aperçu :** la limite de débit du NIST sans clé (« NVD : HTTP 429 ») ne s'affiche plus dans la ligne de dernière analyse. Elle reste dans Veille › Sources.
+  - **Alertes :**
+    - l'interrupteur obsolète « Alerter quand un correctif sort » quitte l'écran ; l'API le garde ;
+    - le seuil d'intrusion se dit en une ligne ;
+    - l'alerte de silence s'arrête à la fin d'une phrase, sans « … ».
+- Contrôle d'intrusion : avant, un seul élément illisible dans `/etc/cron.d`, `/etc/systemd/system`, `/etc/sudoers.d` ou un `authorized_keys` rendait tout le contrôle « impossible ». C'était un lien en boucle ou un fichier de plus d'un Mo, sur l'hôte comme dans une instance. Une tâche planifiée posée à côté passait alors inaperçue.
+
+  Désormais :
+
+  - le contrôle lit tous les autres fichiers ;
+  - l'élément illisible devient lui-même un signal de gravité haute (« /etc/cron.d/x : lien en boucle, illisible ») ;
+  - les conteneurs Incus se lisent depuis l'hôte, sous leur racine : liens confinés au conteneur, fichiers normaux seulement, taille bornée, délai par opération ;
+  - une machine non vérifiée ne promet plus d'être « complétée au prochain passage » : la page dit qu'un signal peut manquer tant que la cause reste.
+
+  Sur une instance, les remèdes, les commandes de vérification et les conseils « si ce n'est pas vous » se lancent depuis l'hôte (`incus exec <instance> -- sh -c '…'`, `pct exec <id> -- sh -c '…'`), sur la page, dans l'API et dans l'alerte. Une valeur lue sur la machine (chemin, compte, unité) qu'un shell interpréterait n'entre jamais dans une commande : un gabarit la remplace (`<compte exact>`, `<chemin exact>`…), et un nom choisi par un intrus ne s'exécute pas, sous sh, bash, zsh ou fish. « Pour revenir en arrière », qui répétait la première étape, disparaît de la page.
+- **Réglages :** les exemples des champs « Dépôts : rattachement aux cibles » et « Images développées par vous », et l'exemple de `docs/depots.md`, prennent des noms neutres (`gitops-boutique`, `mon-equipe`, `mon-org`).
+- Instances Incus et conteneurs Proxmox : les liens symboliques sont suivis comme dans la machine.
+  `/etc/os-release`, un lien sur Debian et Alpine, n'empêche plus de reconnaître la distribution
+  (les instances n'avaient aucune faille), et le contrôle d'intrusion lit les alias d'unités et
+  `/var/spool/cron/crontabs` d'Alpine. Les services d'un invité, leurs ports et ses mises à jour
+  automatiques sont les siens, jamais ceux de l'hôte : un sshd de l'hôte ne donne plus de geste faux
+  à une instance. Ses processus et ses ports se lisent dans le `/proc` de l'hôte, rapportés à son
+  init (prouvé par son cgroup, Proxmox compris) ; ses fichiers sous sa racine sans en sortir par un
+  lien, sans se bloquer sur une FIFO ni lire sans borne. Le contrôle des ports d'un conteneur Incus se fait par ce même
+  `/proc` ; quand il est impossible, il est « indisponible ici » et ne retient plus la machine
+  « non vérifiée ».
+- Mineurs de la QA 9 :
+  - plus aucun « (s) » dans ce que l'interface, les messages du collecteur et la ligne de commande écrivent : « ok : 1 destination », « 2 vérifications en échec » ;
+  - l'Historique ne déborde plus à 375 px : un paquet ou une image longue passe à la ligne, le bouton de repli de la journée reste visible ;
+  - la fin de support d'une instance Incus ou d'un conteneur Proxmox donne l'instantané à prendre depuis l'hôte, la console où migrer (`incus exec … -- bash`, `pct enter`) et la façon d'y revenir ;
+  - Elasticsearch et OpenSearch ouverts : seuls les ports ouverts sont dits « en public », le réglage proposé est d'abord `http.host` (celui qu'ouvre le paquet de la 8), et le geste a une commande qui ne change que la ligne lue ;
+  - les gestes docker compose suivent la version de Compose qui a lancé le conteneur : `docker-compose` pour la v1 (le docker.io de Debian 12), `docker compose` pour la v2, et les deux formes quand elle n'est pas connue.
+- **Rapport de la semaine :** sans geste à faire, le rapport général dit « Rien à faire : aucun geste en attente. » comme celui d'un dossier, avec l'entretien et les décisions sur leur ligne, au lieu de « Aucun geste à faire (et 2 d'entretien). ».
+- **Règles de dossiers :** un motif qui ne désigne aucune cible est relevé sous sa règle et dès la saisie, avec le motif voisin qui en désignerait (« facturation : ne désigne rien. Vouliez-vous project:facturation (3 cibles) ? »). Sous les règles, l'onglet Dossiers liste les cibles restées sans dossier, avec un lien vers Projets filtré sur elles.
+- **Sauvegarde de PostgreSQL : plus de faux « sauvegardée » sur Debian et Ubuntu.** Les minuteurs modèles livrés par postgresql-common (`pg_dump@.timer`, `pg_basebackup@.timer`) comptaient comme une sauvegarde, même jamais activés. Seul un minuteur activé (`systemctl enable`) et non masqué (`systemctl mask`) compte désormais ; une instance activée (`pg_dump@15-main.timer`) se lit dans son modèle. Le geste « Sauvegarder PostgreSQL » paraît donc quand aucune sauvegarde n'est programmée.
+- **Services durcis par systemd : vus comme ils tournent.** Redis, MariaDB et Elasticsearch installés par paquets sur Debian étaient dits « installés, arrêtés », sans geste « Fermer à Internet », et leur geste « Protéger » affirmait « n'est pas ouvert sur Internet ». Leurs unités (`ProtectSystem`, `PrivateTmp`…) leur donnent un espace de montage à part, qu'Argonis prenait pour un conteneur. Un conteneur se reconnaît désormais à son espace de PID, ou à un exécutable qui n'est pas celui de l'hôte. Un service durci reste un service de l'hôte, avec son état, ses ports et ses gestes. Un processus zombie ne compte plus comme un service qui tourne. Le geste « Protéger » ne dit « pas ouvert sur Internet » que s'il l'a lu : un service arrêté est dit arrêté, et un service dont les processus n'ont pas pu être lus a une exposition inconnue, à vérifier.
+- **Failles :** un système en fin de support sans faille connue n'est plus dit « Rien à faire ici ». Le geste « Migrer Debian 11 vers Debian 13 » naît de l'inventaire (machine, instance, image que vous construisez), même quand plus aucune faille n'est publiée pour ce système, et le dit : « ses nouvelles failles ne sont même plus publiées ».
+
 ## [0.18.0] - 2026-12-21
 
 ### Nouveautés

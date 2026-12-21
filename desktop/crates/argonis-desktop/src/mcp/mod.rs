@@ -1124,10 +1124,15 @@ fn lot_keys(lots: &[Value], id: &str) -> Result<Vec<String>, Fail> {
             "lot inconnu ou déjà validé : {id} ; rappelez argonis_intrusion et relisez pending_lots avec l'utilisateur"
         ));
     };
-    Ok(l["keys"]
+    let keys: Vec<String> = l["keys"]
         .as_array()
-        .map(|k| k.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-        .unwrap_or_default())
+        .map(|k| k.iter().filter_map(Value::as_str).filter(|k| !k.is_empty()).map(str::to_owned).collect())
+        .unwrap_or_default();
+    // Un lot sans clé ne retombe jamais sur la liste entière
+    if keys.is_empty() {
+        return Err(format!("le lot {id} ne nomme aucun élément : rien n'est validé ; rappelez argonis_intrusion"));
+    }
+    Ok(keys)
 }
 
 /// Du plus grave (0) au moins grave ; une gravité inconnue passe après les autres

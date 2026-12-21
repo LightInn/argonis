@@ -343,6 +343,14 @@ impl Connection {
     /// Voir [`Connection`] ; 409 `stale` si le lot a changé depuis sa lecture ; un serveur plus
     /// ancien ignore `keys` et refuse le digest (409).
     pub fn intrusion_validate_lot(&mut self, node: &str, keys: &[String], digest: &str) -> Result<serde_json::Value> {
+        // Une liste vide validerait toute la liste sur un serveur antérieur : elle ne part pas
+        if keys.iter().all(|k| k.trim().is_empty()) {
+            return Err(Error::Api {
+                status: 400,
+                code: ApiCode::InvalidRequest,
+                message: "le lot ne nomme aucun élément : rien n'a été validé".into(),
+            });
+        }
         self.post_json(
             &["api", "v1", "intrusion", "validate"],
             &serde_json::json!({"node": node, "keys": keys, "digest": digest}),

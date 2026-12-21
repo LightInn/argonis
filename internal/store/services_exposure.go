@@ -182,7 +182,7 @@ func exposeSteps(a *Action, x *actAcc) ([]string, string) {
 		}
 		return nil, ""
 	}
-	ports := h.Ports()
+	ports := publicPorts(h) // le port de transport d'un cluster, lié à 127.0.0.1, n'est pas ouvert
 	if x.exp.check {
 		a.Service = actionService(h, h.Risks())
 		return checkSteps(a, x.exp, h.Label, ports, h.Label+" écoute sur "+strings.Join(publicListen(h.Listen), ", ")+", toutes les interfaces")
@@ -222,6 +222,20 @@ func publicListen(listen []string) []string {
 		if services.PublicAddr(l) {
 			out = append(out, l)
 		}
+	}
+	return out
+}
+
+// publicPorts : les ports sur lesquels le service écoute en public (tous s'il n'y en a aucun).
+func publicPorts(h *HostService) []string {
+	var out []string
+	for _, l := range publicListen(h.Listen) {
+		if p := services.Port(l); p != "" && !containsString(out, p) {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return h.Ports()
 	}
 	return out
 }
@@ -298,6 +312,8 @@ func unitOf(h *HostService) string {
 		return h.Name
 	case svcMemcached:
 		return "memcached"
+	case svcElastic, svcOpenSearch:
+		return h.Name
 	}
 	return ""
 }
@@ -430,6 +446,9 @@ func listenSetting(name string) string {
 		return "bind-address = 127.0.0.1"
 	case svcMemcached:
 		return "-l 127.0.0.1"
+	case svcElastic, svcOpenSearch:
+		// Dans un cluster, http.host seul : le port de transport (9300) reste aux autres nœuds.
+		return "network.host: 127.0.0.1 dans " + name + ".yml, ou http.host: 127.0.0.1 seul dans un cluster"
 	}
 	return "adresse d'écoute 127.0.0.1"
 }
@@ -443,6 +462,8 @@ const (
 	svcRedis      = "redis"
 	svcValkey     = "valkey"
 	svcMemcached  = "memcached"
+	svcElastic    = "elasticsearch"
+	svcOpenSearch = "opensearch"
 )
 
 // listenWhere : « (réglé dans F, ligne N) », quand la configuration lue dit où est l'adresse d'écoute.

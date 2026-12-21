@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -53,8 +54,7 @@ func (h HostService) Risks() []ServiceRisk {
 			r.Fix = "Remettre protected-mode yes (le service ne répond plus qu'en local), puis définir un mot de passe (requirepass ou ACL) avant de le rouvrir."
 		case services.RiskNoAuth:
 			r.Label = "sans authentification"
-			r.Text = h.Label + " n'exige aucune authentification (security.authorization n'est pas « enabled ») : quiconque le joint lit et efface toutes les bases."
-			r.Fix = "Créer un administrateur (mongosh, db.createUser), puis régler security.authorization: enabled et redémarrer."
+			r.Text, r.Fix = noAuthText(h)
 		case services.RiskTrustRemote:
 			r.Label = "trust pour le réseau"
 			r.Text = "pg_hba.conf accepte sans mot de passe (trust) des connexions venues du réseau : on s'y connecte sous n'importe quel rôle, superutilisateur compris."
@@ -70,6 +70,24 @@ func (h HostService) Risks() []ServiceRisk {
 		out = append(out, r)
 	}
 	return out
+}
+
+// noAuthText : ce que permet une base sans authentification, et comment la corriger, selon le produit.
+func noAuthText(h HostService) (text, fix string) {
+	switch h.Name {
+	case svcElastic:
+		where := "xpack.security.enabled vaut false"
+		if h.Config != nil && slices.ContainsFunc(h.Config.Risks, func(l report.ConfigLine) bool { return l.Code == services.RiskNoAuth && l.File != "" && l.Line == 0 }) {
+			where = "xpack.security.enabled n'est pas réglé, et avant la version 8 la sécurité est coupée par défaut"
+		}
+		return h.Label + " n'exige aucune authentification (" + where + ") : quiconque le joint lit, modifie et efface tous les index.",
+			"Régler xpack.security.enabled: true dans elasticsearch.yml, redémarrer, puis donner un mot de passe au compte elastic (elasticsearch-reset-password -u elastic, ou elasticsearch-setup-passwords avant la 8) et aux applications qui s'y connectent."
+	case svcOpenSearch:
+		return h.Label + " n'exige aucune authentification (plugins.security.disabled vaut true) : quiconque le joint lit, modifie et efface tous les index.",
+			"Retirer plugins.security.disabled: true d'opensearch.yml, configurer le plugin de sécurité (certificats, comptes, securityadmin.sh), puis redémarrer."
+	}
+	return h.Label + " n'exige aucune authentification (security.authorization n'est pas « enabled ») : quiconque le joint lit et efface toutes les bases.",
+		"Créer un administrateur (mongosh, db.createUser), puis régler security.authorization: enabled et redémarrer."
 }
 
 // riskSteps : un réglage dangereux par étape, avec où il est écrit et comment le corriger.
@@ -252,6 +270,16 @@ func fixCheck(h *HostService, rs []ServiceRisk) string {
 		return "grep -nE 'skip[-_]grant[-_]tables' " + r.File + " ; sudo mysql -NBe \"SELECT @@skip_grant_tables\""
 	case services.RiskTrustRemote:
 		return "sudo -u postgres psql -c \"SELECT line_number, address, auth_method FROM pg_hba_file_rules WHERE auth_method = 'trust'\""
+	case services.RiskNoAuth:
+		if h.Name == svcElastic || h.Name == svcOpenSearch {
+			// Sans identifiants, la sécurité active répond 401 (en HTTPS dès qu'elle l'est).
+			port := "9200"
+			if ps := h.Ports(); len(ps) > 0 {
+				port = ps[0]
+			}
+			u := "://127.0.0.1:" + port + "/"
+			return "curl -sk -o /dev/null -w '%{http_code}\\n' https" + u + " || curl -s -o /dev/null -w '%{http_code}\\n' http" + u + " # 401 attendu"
+		}
 	}
 	return versionCheck(h)
 }

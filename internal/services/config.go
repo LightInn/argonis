@@ -21,7 +21,9 @@ const (
 	// RiskNoPassword : Redis ou Valkey n'exige aucun mot de passe (ni requirepass ni ACL) et
 	// son mode protégé est coupé : il répond à quiconque le joint.
 	RiskNoPassword = "no_password"
-	// RiskNoAuth : MongoDB n'exige pas d'authentification (security.authorization).
+	// RiskNoAuth : MongoDB n'exige pas d'authentification (security.authorization), ou la
+	// sécurité d'Elasticsearch (xpack.security.enabled) ou d'OpenSearch (plugins.security.disabled)
+	// est coupée.
 	RiskNoAuth = "no_auth"
 	// RiskTrustRemote : pg_hba.conf accepte sans mot de passe (trust) une adresse non locale.
 	RiskTrustRemote = "trust_remote"
@@ -37,6 +39,8 @@ var riskOf = map[string][]string{
 	idValkey:     {RiskNoPassword},
 	idMySQL:      {RiskSkipGrants},
 	idMariaDB:    {RiskSkipGrants},
+	idElastic:    {RiskNoAuth},
+	idOpenSearch: {RiskNoAuth},
 }
 
 // Bornes de lecture : un fichier de configuration tient en quelques dizaines de Kio.
@@ -68,6 +72,8 @@ func ReadConfig(root string, svc report.Service, args []string) *report.ServiceC
 		c = r.mysql(args)
 	case idMemcached:
 		c = r.memcached()
+	case idElastic, idOpenSearch:
+		c = r.search(svc.Name, svc.Version, args)
 	default:
 		return nil
 	}
@@ -111,7 +117,7 @@ type line struct {
 }
 
 // read : les lignes d'un fichier (sans commentaire ni ligne vide), ok faux s'il est absent.
-func (r *confReader) read(p, comment string) ([]line, bool) {
+func (r *confReader) read(p string) ([]line, bool) {
 	if !path.IsAbs(p) || len(r.files) >= maxConfigFiles || slices.Contains(r.files, p) {
 		return nil, false
 	}
@@ -129,7 +135,7 @@ func (r *confReader) read(p, comment string) ([]line, bool) {
 	sc.Buffer(make([]byte, 64<<10), 64<<10)
 	for n := 1; sc.Scan(); n++ {
 		t := sc.Text()
-		if i := strings.Index(t, comment); i >= 0 {
+		if i := strings.IndexByte(t, '#'); i >= 0 {
 			t = t[:i]
 		}
 		if strings.TrimSpace(t) != "" {
@@ -195,9 +201,9 @@ func splitPath(p string) []string {
 }
 
 // first : le premier fichier présent parmi les candidats.
-func (r *confReader) first(comment string, candidates ...string) (string, []line) {
+func (r *confReader) first(candidates ...string) (string, []line) {
 	for _, c := range candidates {
-		if ls, ok := r.read(c, comment); ok {
+		if ls, ok := r.read(c); ok {
 			return c, ls
 		}
 	}
@@ -252,7 +258,7 @@ func unquote(v string) string {
 func (r *confReader) postgres(version string, args []string) *report.ServiceConfig {
 	c := &report.ServiceConfig{}
 	data := argValue(args, "-D")
-	file, ls := r.first("#", pgCandidates(version, data, args)...)
+	file, ls := r.first(pgCandidates(version, data, args)...)
 	if file == "" {
 		return c
 	}
@@ -297,7 +303,7 @@ func pgCandidates(version, data string, args []string) []string {
 
 // pgAuto : postgresql.auto.conf (ALTER SYSTEM) l'emporte sur postgresql.conf.
 func (r *confReader) pgAuto(c *report.ServiceConfig, auto string) {
-	als, _ := r.read(auto, "#")
+	als, _ := r.read(auto)
 	for _, l := range als {
 		if k, _ := keyValue(l.text); k == "listen_addresses" {
 			c.Listen = &report.ConfigLine{File: auto, Line: l.n}
@@ -307,7 +313,7 @@ func (r *confReader) pgAuto(c *report.ServiceConfig, auto string) {
 
 // pgHBA : les lignes de pg_hba.conf en trust pour une adresse non locale.
 func (r *confReader) pgHBA(c *report.ServiceConfig, hba string) {
-	hls, _ := r.read(hba, "#")
+	hls, _ := r.read(hba)
 	for _, l := range hls {
 		if trustRemote(l.text) {
 			c.Risks = append(c.Risks, report.ConfigLine{Code: RiskTrustRemote, File: hba, Line: l.n})
@@ -356,7 +362,7 @@ func (r *confReader) redis(name string, args []string) *report.ServiceConfig {
 		}
 	}
 	cands = append(cands, "/etc/"+name+"/"+name+".conf", "/etc/"+name+".conf", "/etc/"+name+"/6379.conf")
-	file, ls := r.first("#", cands...)
+	file, ls := r.first(cands...)
 	st := redisState{}
 	if file != "" {
 		st.scan(r, c, file, ls, 0)
@@ -396,7 +402,7 @@ func (st *redisState) scan(r *confReader, c *report.ServiceConfig, file string, 
 			st.where = report.ConfigLine{Code: RiskNoPassword, File: file, Line: l.n}
 		case "include":
 			if inc := unquote(v); depth < 2 && path.IsAbs(inc) {
-				if ils, ok := r.read(inc, "#"); ok {
+				if ils, ok := r.read(inc); ok {
 					st.scan(r, c, inc, ils, depth+1)
 				}
 			}
@@ -415,7 +421,7 @@ func (r *confReader) mongo(args []string) *report.ServiceConfig {
 	if file != "" {
 		cands = []string{file}
 	}
-	file, ls := r.first("#", cands...)
+	file, ls := r.first(cands...)
 	off := report.ConfigLine{Code: RiskNoAuth, File: file}
 	auth := mongoScan(c, file, ls, &off) || hasArg(args, "--auth", "--keyFile")
 	if !auth && (file != "" || len(args) > 0) {
@@ -475,7 +481,7 @@ func (r *confReader) mysql(args []string) *report.ServiceConfig {
 		files = append(files, f)
 	}
 	for _, f := range files {
-		if ls, ok := r.read(f, "#"); ok {
+		if ls, ok := r.read(f); ok {
 			r.mysqlScan(c, f, ls, 0)
 		}
 	}
@@ -494,7 +500,7 @@ func (r *confReader) mysqlScan(c *report.ServiceConfig, file string, ls []line, 
 			server = serverSection(strings.Trim(t, "[] "))
 		case strings.HasPrefix(t, "!include ") && depth < 2:
 			if inc := strings.TrimSpace(t[len("!include "):]); path.IsAbs(inc) {
-				if ils, ok := r.read(inc, "#"); ok {
+				if ils, ok := r.read(inc); ok {
 					r.mysqlScan(c, inc, ils, depth+1)
 				}
 			}
@@ -536,7 +542,7 @@ func (r *confReader) mysqlDir(c *report.ServiceConfig, dir string, depth int) {
 	for _, e := range ents { // fs.ReadDir trie par nom
 		if strings.HasSuffix(e.Name(), ".cnf") {
 			f := path.Join(dir, e.Name())
-			if ls, ok := r.read(f, "#"); ok {
+			if ls, ok := r.read(f); ok {
 				r.mysqlScan(c, f, ls, depth+1)
 			}
 		}
@@ -568,14 +574,14 @@ func enabled(v string) bool {
 // memcached : l'option -l de /etc/memcached.conf (Debian) ou de /etc/sysconfig/memcached.
 func (r *confReader) memcached() *report.ServiceConfig {
 	c := &report.ServiceConfig{}
-	if ls, ok := r.read("/etc/memcached.conf", "#"); ok {
+	if ls, ok := r.read("/etc/memcached.conf"); ok {
 		for _, l := range ls {
 			if t := strings.TrimSpace(l.text); strings.HasPrefix(t, "-l ") || strings.HasPrefix(t, "--listen") {
 				c.Listen = &report.ConfigLine{File: "/etc/memcached.conf", Line: l.n}
 			}
 		}
 	}
-	if ls, ok := r.read("/etc/sysconfig/memcached", "#"); ok {
+	if ls, ok := r.read("/etc/sysconfig/memcached"); ok {
 		for _, l := range ls {
 			if k, _ := keyValue(l.text); k == "options" && strings.Contains(l.text, "-l") {
 				c.Listen = &report.ConfigLine{File: "/etc/sysconfig/memcached", Line: l.n}

@@ -91,26 +91,43 @@ func readProcess(dir, hostNS string, wanted map[string]bool, listen map[string]s
 		return Process{}, false // conteneur
 	}
 	p := Process{PID: pid, Name: name, Exe: readLink(filepath.Join(dir, "exe")), Open: filepath.Join(dir, "exe"), Host: hostNS != "" && ns == hostNS}
+	if name == exeJava {
+		// Une application Java parmi d'autres : seule sa classe principale dit si c'est un
+		// serveur du catalogue. Sa ligne de commande est longue (options de la JVM, chemins des
+		// modules), la classe vient à la fin.
+		cmd := readCmdline(filepath.Join(dir, "cmdline"), 64<<10)
+		if p.Name = javaProduct(cmd); p.Name == "" {
+			return Process{}, false
+		}
+		p.Args = splitArgs(cmd, 512)
+	} else {
+		p.Args = splitArgs(readCmdline(filepath.Join(dir, "cmdline"), 4096), 64)
+	}
 	p.Listen = socketsOf(filepath.Join(dir, "fd"), listen)
-	p.Args = readArgs(filepath.Join(dir, "cmdline"))
 	return p, true
 }
 
-// readArgs : la ligne de commande d'un processus (4 Kio, 64 arguments au plus).
-func readArgs(p string) []string {
+// readCmdline : la ligne de commande brute d'un processus (arguments séparés par NUL), limit
+// octets au plus.
+func readCmdline(p string, limit int) string {
 	f, err := os.Open(p)
 	if err != nil {
-		return nil
+		return ""
 	}
 	defer func() { _ = f.Close() }()
-	b := make([]byte, 4096)
+	b := make([]byte, limit)
 	n, _ := io.ReadFull(f, b)
-	args := strings.Split(strings.TrimRight(string(b[:n]), "\x00"), "\x00")
-	if len(args) > 64 {
-		args = args[:64]
-	}
-	if len(args) == 1 && args[0] == "" {
+	return strings.TrimRight(string(b[:n]), "\x00")
+}
+
+// splitArgs : les arguments d'une ligne de commande brute, limit au plus (nil : vide).
+func splitArgs(cmd string, limit int) []string {
+	if cmd == "" {
 		return nil
+	}
+	args := strings.Split(cmd, "\x00")
+	if len(args) > limit {
+		args = args[:limit]
 	}
 	return args
 }

@@ -24,7 +24,12 @@ const (
 	idRedis      = "redis"
 	idValkey     = "valkey"
 	idMemcached  = "memcached"
+	idElastic    = "elasticsearch"
+	idOpenSearch = "opensearch"
 	exeMysqld    = "mysqld"
+	// exeJava : le nom de processus des serveurs écrits en Java (Elasticsearch, OpenSearch),
+	// reconnus par leur classe principale (Product.JavaMain).
+	exeJava = "java"
 	// IDK3s : k3s, le nœud Kubernetes lui-même. Son geste se fait par cluster, pas par machine.
 	IDK3s = "k3s"
 )
@@ -63,6 +68,9 @@ type Product struct {
 	BranchInPackage bool
 	// MajorOnly : la branche est le premier nombre de la version (PostgreSQL 10 et suivants).
 	MajorOnly bool
+	// JavaMain : serveur Java, reconnu à cette classe principale dans la ligne de commande de son
+	// processus « java » ; il prend alors le nom Exes[0].
+	JavaMain string
 	// CPE : « éditeur:produit » au NIST (NVD), pour les serveurs qu'OSV ne connaît pas (dépôt de
 	// l'éditeur, installation à la main). Vide : pas de rapprochement par CPE (OpenSSH : ses
 	// versions « 9.2p1 » ne se comparent pas sûrement aux plages du NIST).
@@ -121,6 +129,23 @@ var Catalog = []Product{
 		CPE:      []string{"memcached:memcached"},
 		Packages: regexp.MustCompile(`^memcached$`),
 		Exes:     []string{"memcached"},
+	},
+	{
+		// Paquets du dépôt d'Elastic (jamais dans les distributions), ou archive dans /opt. Le
+		// processus est « java » : la classe principale le désigne. Avant la 8, la sécurité est
+		// coupée par défaut : un nœud joignable répond à quiconque.
+		ID: idElastic, Label: "Elasticsearch", Category: CatDB, EOL: idElastic, AlwaysVendor: true,
+		CPE:      []string{"elastic:elasticsearch"},
+		Packages: regexp.MustCompile(`^elasticsearch(-oss)?$`),
+		Exes:     []string{idElastic},
+		JavaMain: "org.elasticsearch.bootstrap.Elasticsearch",
+	},
+	{
+		ID: idOpenSearch, Label: "OpenSearch", Category: CatDB, EOL: idOpenSearch, AlwaysVendor: true,
+		CPE:      []string{"amazon:opensearch"},
+		Packages: regexp.MustCompile(`^opensearch$`),
+		Exes:     []string{idOpenSearch},
+		JavaMain: "org.opensearch.bootstrap.OpenSearch",
 	},
 	{
 		ID: idNginx, Label: idNginx, Category: CatWeb, EOL: idNginx,
@@ -188,7 +213,19 @@ func exeWanted() map[string]bool {
 	for e := range engineExes { // moteurs de conteneurs (Engine) : lus, jamais des services
 		m[e] = true
 	}
+	m[exeJava] = true // reconnu ensuite par sa classe principale (javaProduct)
 	return m
+}
+
+// javaProduct : le nom de service d'un processus « java » qui fait tourner un serveur du
+// catalogue (Exes[0]), "" pour toute autre application Java.
+func javaProduct(cmdline string) string {
+	for _, p := range Catalog {
+		if p.JavaMain != "" && strings.Contains(cmdline, p.JavaMain) {
+			return p.Exes[0]
+		}
+	}
+	return ""
 }
 
 var leadingVersion = regexp.MustCompile(`^\d+(\.\d+)*`)
@@ -262,6 +299,9 @@ var imageRepos = map[string]string{
 	"mariadb":      idMariaDB,
 	"memcached":    idMemcached,
 	"mysql-server": idMySQL,
+	// docker.elastic.co/elasticsearch/elasticsearch, bitnami/elasticsearch, opensearchproject/opensearch
+	"elasticsearch": idElastic,
+	"opensearch":    idOpenSearch,
 }
 
 // ProductOfImage : le produit qu'une image de conteneur fait tourner (« postgres:16-alpine »,

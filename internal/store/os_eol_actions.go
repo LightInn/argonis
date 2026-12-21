@@ -86,9 +86,7 @@ func osEndActions(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map
 		if ended {
 			mine = append(mine, f)
 		}
-		if f.Fixed == "" && ended && f.OSEnd.Never() {
-			never[f.VulnID] = never[f.VulnID] || f.OSEnd.Paid
-		}
+		c.noteNever(f, ended, never)
 	}
 	groups := map[string]*osEndGroup{}
 	absorbRebuilds(acc, c, groups, mine)
@@ -132,6 +130,30 @@ func absorbRebuilds(acc map[string]*actAcc, c *planCounts, groups map[string]*os
 		c.moveFixes(x, k, g.x.a.ID)
 		delete(acc, k)
 	}
+}
+
+// noteNever range un constat : sans correctif sur un système qui n'en aura plus (never, vrai
+// si un support payant le couvre encore), ou sur un système encore suivi (followed).
+func (c *planCounts) noteNever(f *Finding, ended bool, never map[string]bool) {
+	switch {
+	case !ended || !f.OSEnd.Never():
+		c.followed[f.VulnID] = true
+	case f.Fixed == "":
+		never[f.VulnID] = never[f.VulnID] || f.OSEnd.Paid
+	}
+}
+
+// countFollowed : parmi les failles en attente, celles qu'un correctif peut encore venir
+// corriger quelque part : hors de never, ou présentes aussi sur un système suivi. Une faille
+// peut être des deux comptes (WaitingNever et WaitingFollowed).
+func (c *planCounts) countFollowed(never map[string]bool) int {
+	n := 0
+	for v := range c.waiting {
+		if _, ended := never[v]; !ended || c.followed[v] {
+			n++
+		}
+	}
+	return n
 }
 
 // countWaiting : parmi les failles en attente, celles de never.

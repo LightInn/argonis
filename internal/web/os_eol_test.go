@@ -51,6 +51,17 @@ func TestOSEndPages(t *testing.T) {
 	if strings.Contains(body, "avant le prochain noyau de la distribution") {
 		t.Error("le noyau d'un système en fin de support n'attend pas le prochain noyau")
 	}
+	// Aperçu : la même faille attend aussi sur une machine Debian 13, suivie. Elle compte dans
+	// les deux lignes : pour rien sur vieux, et Argonis préviendra pour l'autre.
+	must(st.ReplacePackages(ctx, "host:neuf", []store.Pkg{{Ecosystem: "Debian:13", Name: "libxml2", Version: "2.12.7+dfsg-3", Location: dpkg}}, ""))
+	must(st.SyncTargets(ctx, "neuf", []store.Target{{ID: "neuf/host", Kind: "host", Name: "neuf", Source: "host:neuf", State: "running"}}, ""))
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:13", Name: "libxml2", Version: "2.12.7+dfsg-3"}, []store.PkgVuln{{VulnID: "DEBIAN-XML"}}))
+	_, body, _ = get(t, srv.Handler(), "GET", "/", nil)
+	for _, want := range []string{"<b>2</b><span>en attente pour rien", "<b>1</b><span>en attente de l'éditeur, Argonis vous prévient"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Aperçu sans %q", want)
+		}
+	}
 	_, body, _ = get(t, srv.Handler(), "GET", "/failles?relevance=all&fold=0", nil)
 	if !strings.Contains(body, "jamais : système en fin de support") {
 		t.Error("Failles : l'étape « jamais » manque")

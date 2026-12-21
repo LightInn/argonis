@@ -361,14 +361,14 @@ func (n *Notifier) SendReport(ctx context.Context, h Hook, r Report) error {
 }
 
 // waitingLine : « Éditeur : 12 failles sans correctif publié (dont 1 exploitée) ; 5 n'en auront
-// jamais : système en fin de support ».
+// jamais sur un système en fin de support ».
 func (r Report) waitingLine() string {
 	l := fmt.Sprintf("Éditeur : %s sans correctif publié", plural(r.Waiting, "faille"))
 	if r.WaitingKEV > 0 {
 		l += fmt.Sprintf(" (dont %d exploitée%s)", r.WaitingKEV, s(r.WaitingKEV))
 	}
 	if r.Never > 0 {
-		l += fmt.Sprintf(" ; %d n'en aur%s jamais : système en fin de support", r.Never, map[bool]string{true: "a", false: "ont"}[r.Never == 1])
+		l += fmt.Sprintf(" ; %d n'en aur%s jamais sur un système en fin de support", r.Never, map[bool]string{true: "a", false: "ont"}[r.Never == 1])
 		if r.NeverPaid {
 			l += " (hors support payant)"
 		}

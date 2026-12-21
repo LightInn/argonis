@@ -254,8 +254,8 @@ func (m *mdWriter) waiting(p store.ActionPlan) {
 		if p.WaitingNeverPaid {
 			paid = ", hors support payant"
 		}
-		m.printf("\n%s n'en %s jamais : %s plus suivi par la sécurité%s (voir les gestes « Migrer »).\n",
-			count(p.WaitingNever, "faille", "failles"), plural(p.WaitingNever, "aura", "auront"), plural(p.WaitingNever, "son système n'est", "leur système n'est"), paid)
+		m.printf("\n%s n'en %s jamais sur un système plus suivi par la sécurité%s (voir les gestes « Migrer »).\n",
+			count(p.WaitingNever, "faille", "failles"), plural(p.WaitingNever, "aura", "auront"), paid)
 	}
 }
 

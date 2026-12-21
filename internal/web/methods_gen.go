@@ -479,6 +479,7 @@ var templateIdents = []string{
 	"VulnID",
 	"Vulns",
 	"Waiting",
+	"WaitingFollowed",
 	"WaitingNever",
 	"WaitingNeverPaid",
 	"Watch",

@@ -176,6 +176,11 @@ func TestOSEndAction(t *testing.T) {
 	if plan.Waiting != 3 || plan.WaitingNever != oe.Waiting || !plan.WaitingNeverPaid {
 		t.Errorf("en attente %d, dont jamais %d", plan.Waiting, plan.WaitingNever)
 	}
+	// Mais un correctif viendra pour elle sur Debian 13 : elle compte aussi parmi ce qu'Argonis
+	// annoncera (l'Aperçu ne le déduit plus de Waiting − WaitingNever).
+	if plan.WaitingFollowed != 1 {
+		t.Errorf("en attente sur un système suivi : %d, attendu 1 (DEBIAN-XML2)", plan.WaitingFollowed)
+	}
 	if len(plan.Kernels) != 1 || plan.Kernels[0].State != KernelWaiting || plan.Kernels[0].OSEnded != "Debian 11" {
 		t.Errorf("noyau d'une machine en fin de support : %+v", plan.Kernels)
 	}

@@ -39,6 +39,9 @@ type Plan struct {
 	// WaitingNeverPaid (v0.17) : l'un de ces systèmes a encore un support payant (ELTS de Debian) :
 	// « jamais » s'entend hors de lui ; absent sinon.
 	WaitingNeverPaid bool `json:"waiting_never_paid,omitempty"`
+	// WaitingFollowed (v0.18) : parmi waiting, les failles qui attendent sur un système encore
+	// suivi : un correctif peut venir. Une faille peut compter ici et dans WaitingNever.
+	WaitingFollowed int `json:"waiting_followed"`
 }
 
 // ActionRestart : la machine attend un redémarrage (reboot, demandé par packages quand la
@@ -243,7 +246,10 @@ func PlanOf(p store.ActionPlan) Plan {
 	// Les PR prêtes à fusionner d'abord, sans changer l'ordre de priorité dans chaque groupe.
 	p.Actions = slices.Clone(p.Actions)
 	store.ReadyFirst(p.Actions)
-	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo, Kernels: []KernelState{}, Decided: p.Decided, WaitingNever: p.WaitingNever, WaitingNeverPaid: p.WaitingNeverPaid}
+	out := Plan{
+		Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo, Kernels: []KernelState{}, Decided: p.Decided, WaitingNever: p.WaitingNever, WaitingNeverPaid: p.WaitingNeverPaid,
+		WaitingFollowed: p.WaitingFollowed,
+	}
 	for _, k := range p.Kernels {
 		out.Kernels = append(out.Kernels, KernelState{
 			TargetID: k.TargetID, Name: k.Name, Node: k.Node, State: k.State, Action: k.Action, Fixes: k.Fixes,

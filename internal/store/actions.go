@@ -229,6 +229,10 @@ type ActionPlan struct {
 	// WaitingNeverPaid : l'un de ces systèmes a encore un support payant (ELTS) : « jamais »
 	// s'entend hors de lui.
 	WaitingNeverPaid bool
+	// WaitingFollowed : parmi les failles en attente, celles qui attendent sur un système encore
+	// suivi : un correctif peut venir, Argonis le dira. Une faille qui attend sur Debian 11 et
+	// sur Debian 13 compte ici et dans WaitingNever.
+	WaitingFollowed int
 	// Kernels : le noyau de chaque machine dont le noyau a des failles, y compris quand il n'y a rien
 	// à faire avant le prochain noyau de la distribution (ses failles sont alors en attente).
 	Kernels []KernelState
@@ -554,6 +558,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	plan := ActionPlan{
 		Open: len(c.open), Fixable: len(c.fixable), Waiting: len(c.waiting), WaitingExploited: len(c.waitingKEV),
 		NoRepo: !bumps.hasRepos, Kernels: kern.list(acc), WaitingNever: c.countWaiting(never), WaitingNeverPaid: c.paidAmong(never),
+		WaitingFollowed: c.countFollowed(never),
 	}
 	for _, x := range acc {
 		a := x.finish(c.scopeVulns)
@@ -598,6 +603,7 @@ func stepsOf(a *Action, x *actAcc, hostCmds map[string]string, now time.Time) ([
 type planCounts struct {
 	scopeVulns                                  map[string]map[string]bool // cible → failles distinctes ouvertes
 	open, fixable, waiting, waitingKEV, kevVuln map[string]bool
+	followed                                    map[string]bool            // failles vues sur un système encore suivi (os_eol_actions.go)
 	by                                          map[string]map[string]bool // faille corrigeable → gestes qui la corrigent
 }
 
@@ -630,6 +636,7 @@ func newPlanCounts() *planCounts {
 	return &planCounts{
 		scopeVulns: map[string]map[string]bool{}, by: map[string]map[string]bool{},
 		open: map[string]bool{}, fixable: map[string]bool{}, waiting: map[string]bool{}, waitingKEV: map[string]bool{}, kevVuln: map[string]bool{},
+		followed: map[string]bool{},
 	}
 }
 

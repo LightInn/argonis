@@ -22,7 +22,7 @@ func TestPlanOfOSEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"waiting_never":3`, `"os":{"distro":"Debian","version":"11","phase":"ended","eol":"2026-08-31","extended":"2031-06-30","paid":true,"next":"13","machines":["vieux"],"instances":[],"images":[],"waiting":3,"waiting_relevant":0}`} {
+	for _, want := range []string{`"waiting_never":3`, `"waiting_followed":0`, `"os":{"distro":"Debian","version":"11","phase":"ended","eol":"2026-08-31","extended":"2031-06-30","paid":true,"next":"13","machines":["vieux"],"instances":[],"images":[],"waiting":3,"waiting_relevant":0}`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("sans %s :\n%s", want, b)
 		}

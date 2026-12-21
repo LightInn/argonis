@@ -1,13 +1,17 @@
 package collector
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +52,9 @@ type IncusSource struct {
 	Storage string
 	// Spool : dossier de l'hôte où copier le journal d'une machine virtuelle le temps de le lire.
 	Spool string
+	// Root : racine de l'hôte vue du collecteur (ARGONIS_HOST_ROOT, "" : /), d'où se lit le
+	// /proc de l'init d'un conteneur.
+	Root string
 }
 
 // Fichiers qui décrivent les paquets d'un système, lus dans chaque instance.
@@ -63,7 +70,7 @@ const k3sKubeconfig = "/etc/rancher/k3s/k3s.yaml"
 // NodeFor nomme la machine d'une instance : « hôte.instance », ou « hôte.projet.instance »
 // hors du projet Incus par défaut (deux projets peuvent avoir une instance du même nom).
 func NodeFor(host string, in incus.Instance) string {
-	if in.Project != "" && in.Project != "default" {
+	if in.Project != "" && in.Project != incus.DefaultProject {
 		return config.SanitizeNodeName(host + "." + in.Project + "." + in.Name)
 	}
 	return config.SanitizeNodeName(host + "." + in.Name)
@@ -108,6 +115,12 @@ func (s *IncusSource) inventorier(ctx context.Context, base Inventorier, in incu
 	iv.ScanHost = func(ctx context.Context, _ string) ([]inventory.Package, error) {
 		return s.scanInstance(ctx, in)
 	}
+	iv.GuestRoot = func() string {
+		if p := s.initProc(in); p != "" {
+			return p + "/root"
+		}
+		return ""
+	}
 	kc, err := s.kubeconfig(ctx, in)
 	if err != nil {
 		return iv, "" // pas de k3s
@@ -135,6 +148,36 @@ func (s *IncusSource) inventorier(ctx context.Context, base Inventorier, in incu
 	return iv, note
 }
 
+// initProc : le /proc, vu de l'hôte, du processus init d'un conteneur démarré
+// (« /proc/4242 »), où se lisent sa racine (root), son espace réseau (net) et ses processus
+// (root/proc). Vide pour une machine virtuelle, ou quand ce processus n'est pas prouvé être celui
+// de l'instance (son cgroup doit nommer lxc.payload.<instance>) : PID réutilisé, collecteur dans
+// un autre espace de PID que l'hôte. Rien n'est alors lu, plutôt que la machine d'un autre.
+func (s *IncusSource) initProc(in incus.Instance) string {
+	if in.Type != incus.TypeContainer || in.PID <= 0 || strings.ContainsAny(in.Name+in.Project, "/\n") {
+		return ""
+	}
+	p := filepath.Join(cmp.Or(s.Root, "/"), "proc", strconv.Itoa(in.PID))
+	b, err := os.ReadFile(filepath.Join(p, "cgroup"))
+	if err != nil {
+		return ""
+	}
+	want := "lxc.payload." + in.Name
+	if in.Project != "" && in.Project != incus.DefaultProject {
+		want = "lxc.payload." + in.Project + "_" + in.Name
+	}
+	for l := range strings.Lines(string(b)) {
+		_, cg, _ := strings.Cut(strings.TrimSpace(l), "::")
+		if i := strings.LastIndex(l, ":"); cg == "" && i >= 0 {
+			cg = strings.TrimSpace(l[i+1:]) // cgroup v1 : « 4:memory:/lxc.payload.web1 »
+		}
+		if slices.Contains(strings.Split(cg, "/"), want) {
+			return p
+		}
+	}
+	return ""
+}
+
 // scanInstance recopie les bases de paquets de l'instance dans un dossier temporaire,
 // puis l'inventorie comme un hôte.
 func (s *IncusSource) scanInstance(ctx context.Context, in incus.Instance) ([]inventory.Package, error) {
@@ -150,11 +193,35 @@ func (s *IncusSource) scanInstance(ctx context.Context, in incus.Instance) ([]in
 	if found == 0 {
 		return nil, errors.New("aucune base de paquets lisible")
 	}
+	if err := osReleaseFallback(root); err != nil {
+		return nil, err
+	}
 	scan := s.ScanTree
 	if scan == nil {
 		scan = inventory.ScanHost
 	}
 	return scan(ctx, root)
+}
+
+// osReleaseFallback : sans /etc/os-release lisible, SCALIBR ne lit pas /usr/lib/os-release et ne
+// reconnaît plus la distribution (paquets rangés sous « Linux », aucune faille). Celui de
+// /usr/lib, quand il a été recopié, prend alors sa place, comme le prévoit os-release(5).
+func osReleaseFallback(root string) error {
+	etc := filepath.Join(root, "etc", "os-release")
+	if _, err := os.Stat(etc); err == nil {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(root, "usr", "lib", "os-release"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // aucun des deux : rien à faire
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(etc), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(etc, b, 0o600)
 }
 
 // copyDBs recopie sous root les bases de paquets que l'instance a, et rend leur nombre.
@@ -272,7 +339,7 @@ func (s *IncusSource) IntrusionTargets(ctx context.Context, host string) ([]Intr
 		}
 		// Une instance arrêtée reste une cible : son passage est enregistré « impossible », jamais
 		// laissé sur un ancien « rien à signaler ».
-		var rd intrusion.Reader = IncusReader{API: files, In: in, Storage: s.Storage, Spool: s.Spool}
+		var rd intrusion.Reader = IncusReader{API: files, In: in, Storage: s.Storage, Spool: s.Spool, Proc: s.initProc(in)}
 		if !in.Running() {
 			rd = stoppedReader{}
 		}

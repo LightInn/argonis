@@ -206,7 +206,7 @@ func unitOf(dir string) string {
 func readSockets(procDir string) (map[string]string, bool) {
 	out, readable := readListen(procDir)
 	for _, f := range []string{"udp", "udp6"} {
-		b, err := os.ReadFile(filepath.Join(procDir, "net", f))
+		b, err := readNet(procDir, f)
 		if err != nil || !strings.Contains(string(b), "local_address") {
 			continue
 		}

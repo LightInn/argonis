@@ -34,6 +34,9 @@ type IncusReader struct {
 	// Spool : dossier de l'hôte où le journal d'une machine virtuelle est copié le temps de le
 	// lire (défaut : le dossier temporaire). Sur disque : /tmp est souvent en mémoire.
 	Spool string
+	// Proc : le /proc, vu de l'hôte, de l'init d'un conteneur (IncusSource.initProc ; "" :
+	// inconnu). L'API des fichiers ne lit pas /proc : ses ports se lisent là.
+	Proc string
 }
 
 // Journal lit le journal de systemd d'une instance, par le journalctl de l'hôte ; rien n'est
@@ -42,7 +45,7 @@ type IncusReader struct {
 // fichiers de son agent (vmJournal), dans un budget d'octets. Un stockage qu'on ne voit pas
 // d'ici (LVM, Ceph, collecteur en conteneur) donne ErrUnsupported avec la raison.
 func (r IncusReader) Journal(ctx context.Context, units []string, entries int, limit int64) ([]byte, error) {
-	if r.In.Type != "container" {
+	if r.In.Type != incus.TypeContainer {
 		return r.vmJournal(ctx, units, entries, limit)
 	}
 	root, ok := r.In.Rootfs(cmp.Or(r.Storage, incus.StoragePools))
@@ -236,6 +239,8 @@ func incusErr(err error) error {
 		return intrusion.ErrNotExist
 	case errors.Is(err, incus.ErrTooLarge):
 		return intrusion.ErrTooLarge
+	case errors.Is(err, incus.ErrNotRegular):
+		return intrusion.ErrNotRegular
 	}
 	return err
 }
@@ -249,10 +254,29 @@ func (r IncusReader) Stat(ctx context.Context, path string) (intrusion.FileInfo,
 	return intrusion.FileInfo{Size: st.Size, ModTime: st.ModTime, IsDir: st.Type == "directory"}, nil
 }
 
-// Read lit un fichier de l'instance, d'au plus limit octets.
+// Read lit un fichier de l'instance, d'au plus limit octets. /proc ne se lit pas par l'API des
+// fichiers (rien, ou vide) : pour un conteneur, celui de son init est lu depuis l'hôte (même
+// espace réseau) ; sinon le contrôle est « indisponible ici », jamais promis au passage suivant.
 func (r IncusReader) Read(ctx context.Context, path string, limit int64) ([]byte, error) {
+	if rest, ok := strings.CutPrefix(path, "/proc/"); ok {
+		return r.readProc(ctx, rest, limit)
+	}
 	b, err := r.API.ReadFileMax(ctx, r.In, path, limit)
 	return b, incusErr(err)
+}
+
+func (r IncusReader) readProc(ctx context.Context, rest string, limit int64) ([]byte, error) {
+	if r.Proc != "" {
+		return intrusion.LocalReader{Root: r.Proc}.Read(ctx, rest, limit)
+	}
+	if r.In.Type == incus.TypeContainer {
+		return nil, fmt.Errorf("processus init du conteneur introuvable depuis l'hôte : %w", intrusion.ErrUnavailable)
+	}
+	b, err := r.API.ReadFileMax(ctx, r.In, "/proc/"+rest, limit)
+	if err != nil || len(b) == 0 {
+		return nil, fmt.Errorf("/proc de la machine virtuelle illisible par l'agent Incus : %w", intrusion.ErrUnavailable)
+	}
+	return b, nil
 }
 
 // Tail : l'API des fichiers d'Incus ne sait pas lire une fin de fichier.

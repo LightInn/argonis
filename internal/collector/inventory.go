@@ -40,6 +40,11 @@ type Inventorier struct {
 	OwnImages []string
 	// HostDeploy : l'hôte est une instance (Incus…), ce qui change la commande de mise à jour.
 	HostDeploy *report.Deploy
+	// GuestRoot : pour un invité (instance Incus, conteneur Proxmox), son système de fichiers vu
+	// de l'hôte avec son propre /proc (/proc/<pid de son init>/root), où se lisent ses services,
+	// ses ports et ses mises à jour automatiques. nil, ou "" rendu : illisible d'ici (machine
+	// virtuelle, init introuvable), leur état est alors inconnu, jamais pris à l'hôte.
+	GuestRoot func() string
 
 	// ImageTimeout : durée maximale de l'export et de l'analyse d'une image (0 : ImageTimeout).
 	ImageTimeout time.Duration
@@ -201,10 +206,33 @@ func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
 		r.Addresses = services.ReadAddrs(path.Join(iv.HostRoot, "proc"))
 		r.Cloud = services.Cloud(iv.HostRoot)
 	}
-	r.Services, r.ContainerEngine = hostServices(iv.HostRoot, r.Host.Packages)
-	r.HostListen = hostListen(iv.HostRoot, r.Host.Packages)
-	r.AutoUpdates = autoupdate.Read(iv.HostRoot, r.Host.Packages)
+	root := iv.servicesRoot()
+	if root == "" {
+		r.Services = services.Detect(r.Host.Packages, nil, false)
+		r.ContainerEngine = services.Engine(r.Host.Packages, nil, false)
+		return nil
+	}
+	if iv.guest() {
+		// Les adresses de l'invité, dans son espace réseau (celui de son init) : sur un pont
+		// privé, un service qui écoute sur 0.0.0.0 n'est qu'à vérifier, pas exposé.
+		r.Addresses = services.ReadAddrs(path.Join(root, "proc", "1"))
+	}
+	r.Services, r.ContainerEngine = hostServices(root, r.Host.Packages)
+	r.HostListen = hostListen(root, r.Host.Packages)
+	r.AutoUpdates = autoupdate.Read(root, r.Host.Packages)
 	return nil
+}
+
+// servicesRoot : où lire les services, les ports et les mises à jour automatiques de la machine
+// inventoriée. Ceux d'un invité ne sont jamais ceux de l'hôte : sa propre racine, ou rien.
+func (iv *Inventorier) servicesRoot() string {
+	if !iv.guest() {
+		return iv.HostRoot
+	}
+	if iv.GuestRoot == nil {
+		return ""
+	}
+	return iv.GuestRoot()
 }
 
 // containers décrit les conteneurs et rend leurs images distinctes (une par condensat).

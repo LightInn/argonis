@@ -2,7 +2,9 @@ package services
 
 import (
 	"bufio"
+	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
@@ -62,7 +64,7 @@ func ReadProc(procDir string) (procs []Process, ok bool) {
 func readListen(procDir string) (listen map[string]string, readable bool) {
 	listen = map[string]string{}
 	for _, f := range []string{"tcp", "tcp6"} {
-		b, err := os.ReadFile(filepath.Join(procDir, "net", f))
+		b, err := readNet(procDir, f)
 		if err != nil || !strings.Contains(string(b), "local_address") {
 			continue
 		}
@@ -70,6 +72,17 @@ func readListen(procDir string) (listen map[string]string, readable bool) {
 		parseListen(string(b), listen)
 	}
 	return listen, readable
+}
+
+// readNet lit un fichier de procDir/net. Dans le /proc d'un conteneur lu depuis l'hôte
+// (/proc/<pid>/root/proc), net est un lien vers self/net, et self n'y existe pas pour un
+// processus d'un autre espace de PID : on lit alors celui de son init (1/net), même espace réseau.
+func readNet(procDir, f string) ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(procDir, "net", f))
+	if errors.Is(err, fs.ErrNotExist) {
+		return os.ReadFile(filepath.Join(procDir, "1", "net", f))
+	}
+	return b, err
 }
 
 // readProcess lit un processus du catalogue (ok faux pour tout autre processus, pour un

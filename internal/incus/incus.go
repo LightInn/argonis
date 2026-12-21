@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -62,10 +63,15 @@ type Instance struct {
 	Architecture string
 	Addresses    []string // IPv4 globales
 	Pool         string   // pool de stockage du disque racine
+	// PID : le processus init d'un conteneur démarré, vu de l'hôte (0 : inconnu, ou VM).
+	PID int
 }
 
-// defaultProject est le projet Incus par défaut.
-const defaultProject = "default"
+// DefaultProject est le projet Incus par défaut.
+const DefaultProject = "default"
+
+// TypeContainer : une instance conteneur (l'autre type est virtual-machine).
+const TypeContainer = "container"
 
 // StoragePools est le dossier des pools de stockage d'Incus sur l'hôte.
 const StoragePools = "/var/lib/incus/storage-pools"
@@ -74,11 +80,11 @@ const StoragePools = "/var/lib/incus/storage-pools"
 // zfs : monté là tant qu'il tourne), sous storage (StoragePools, éventuellement préfixé). Une
 // machine virtuelle n'en a pas : son disque ne se lit que par l'agent.
 func (i Instance) Rootfs(storage string) (string, bool) {
-	if i.Type != "container" || i.Pool == "" || strings.Contains(i.Pool, "/") || strings.Contains(i.Name, "/") || strings.Contains(i.Project, "/") {
+	if i.Type != TypeContainer || i.Pool == "" || strings.Contains(i.Pool, "/") || strings.Contains(i.Name, "/") || strings.Contains(i.Project, "/") {
 		return "", false
 	}
 	dir := i.Name
-	if i.Project != "" && i.Project != defaultProject {
+	if i.Project != "" && i.Project != DefaultProject {
 		dir = i.Project + "_" + i.Name
 	}
 	return storage + "/" + i.Pool + "/containers/" + dir + "/rootfs", true
@@ -98,7 +104,7 @@ func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 	} else {
 		q.Set("all-projects", "true")
 	}
-	if err := c.get(ctx, "/1.0/instances", q, &env, nil); err != nil {
+	if err := c.get(ctx, "/1.0/instances", q, &env); err != nil {
 		return nil, err
 	}
 	var out []Instance
@@ -108,6 +114,9 @@ func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 			in.Project = c.Project
 		}
 		in.Addresses = pickAddresses(m.globalIPv4())
+		if m.Type == TypeContainer {
+			in.PID = m.State.Pid
+		}
 		for _, d := range m.Devices {
 			if d["type"] == "disk" && d["path"] == "/" {
 				in.Pool = d["pool"]
@@ -127,6 +136,7 @@ type instanceJSON struct {
 	Architecture string                       `json:"architecture"`
 	Devices      map[string]map[string]string `json:"expanded_devices"`
 	State        struct {
+		Pid     int `json:"pid"`
 		Network map[string]struct {
 			Addresses []struct {
 				Family  string `json:"family"`
@@ -153,15 +163,14 @@ func (m instanceJSON) globalIPv4() map[string][]string {
 // ErrNotFound : le fichier n'existe pas dans l'instance.
 var ErrNotFound = errors.New("fichier absent")
 
-// ReadFile lit un fichier de l'instance (via l'agent pour une VM).
-func (c *Client) ReadFile(ctx context.Context, in Instance, path string) ([]byte, error) {
-	var raw []byte
-	project := in.Project
-	if project == "" {
-		project = defaultProject
+// ReadFile lit un fichier de l'instance (via l'agent pour une VM), liens suivis.
+func (c *Client) ReadFile(ctx context.Context, in Instance, file string) ([]byte, error) {
+	resp, err := c.filesRequest(ctx, http.MethodGet, in, file)
+	if err != nil {
+		return nil, err
 	}
-	err := c.get(ctx, "/1.0/instances/"+url.PathEscape(in.Name)+"/files", url.Values{"path": {path}, "project": {project}}, nil, &raw)
-	return raw, err
+	defer resp.Body.Close()
+	return io.ReadAll(io.LimitReader(resp.Body, 256<<20))
 }
 
 // FileStat décrit un fichier d'une instance sans le lire. Size vaut -1 quand Incus ne la donne pas.
@@ -174,12 +183,69 @@ type FileStat struct {
 // ErrTooLarge : le fichier dépasse la taille qu'on accepte de lire.
 var ErrTooLarge = errors.New("fichier trop gros")
 
-func (c *Client) filesRequest(ctx context.Context, method string, in Instance, path string) (*http.Response, error) {
+// ErrNotRegular : le chemin mène à un périphérique (/dev/null d'une unité masquée…), que la
+// machine elle-même ne lirait pas comme un fichier.
+var ErrNotRegular = errors.New("ce n'est pas un fichier normal")
+
+// maxLinks : liens symboliques suivis au plus pour un chemin (Linux en suit 40 ; une chaîne plus
+// longue que celle-ci n'est pas celle d'un système installé, mais une boucle).
+const maxLinks = 8
+
+// filesRequest demande un fichier de l'instance en suivant ses liens symboliques, comme la
+// machine le lirait : l'API des fichiers d'Incus rend un lien tel quel (sa cible comme contenu,
+// X-Incus-Type: symlink). Debian et Alpine livrent /etc/os-release en lien vers
+// ../usr/lib/os-release : lu sans le suivre, la distribution serait inconnue. Une cible relative
+// part du dossier du lien ; « .. » s'arrête à la racine de l'instance, comme dedans : on ne
+// sort jamais de l'instance. Les dossiers intermédiaires, eux, sont suivis par Incus.
+func (c *Client) filesRequest(ctx context.Context, method string, in Instance, p string) (*http.Response, error) {
+	for range maxLinks + 1 {
+		if strings.HasPrefix(p, "/dev/") {
+			return nil, fmt.Errorf("%s : %w", p, ErrNotRegular)
+		}
+		resp, err := c.filesOnce(ctx, method, in, p)
+		if err != nil || resp.Header.Get("X-Incus-Type") != "symlink" {
+			return resp, err
+		}
+		target, err := c.linkTarget(ctx, resp, in, p)
+		if err != nil {
+			return nil, err
+		}
+		if path.IsAbs(target) {
+			p = path.Clean(target)
+		} else {
+			p = path.Join(path.Dir(p), target)
+		}
+	}
+	return nil, fmt.Errorf("incus fichiers : plus de %d liens symboliques à suivre (boucle ?)", maxLinks)
+}
+
+// linkTarget lit la cible d'un lien dans la réponse (une requête HEAD n'a pas de corps : le
+// lien est alors relu).
+func (c *Client) linkTarget(ctx context.Context, resp *http.Response, in Instance, p string) (string, error) {
+	if resp.Request != nil && resp.Request.Method == http.MethodHead {
+		resp.Body.Close()
+		var err error
+		if resp, err = c.filesOnce(ctx, http.MethodGet, in, p); err != nil {
+			return "", err
+		}
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return "", err
+	}
+	if len(b) == 0 {
+		return "", fmt.Errorf("incus fichiers %s : lien sans cible", p)
+	}
+	return string(b), nil
+}
+
+func (c *Client) filesOnce(ctx context.Context, method string, in Instance, file string) (*http.Response, error) {
 	project := in.Project
 	if project == "" {
-		project = defaultProject
+		project = DefaultProject
 	}
-	q := url.Values{"path": {path}, "project": {project}}
+	q := url.Values{"path": {file}, "project": {project}}
 	req, err := http.NewRequestWithContext(ctx, method, "http://incus/1.0/instances/"+url.PathEscape(in.Name)+"/files?"+q.Encode(), http.NoBody)
 	if err != nil {
 		return nil, err
@@ -194,14 +260,14 @@ func (c *Client) filesRequest(ctx context.Context, method string, in Instance, p
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("incus fichiers %s : HTTP %d", path, resp.StatusCode)
+		return nil, fmt.Errorf("incus fichiers %s : HTTP %d", file, resp.StatusCode)
 	}
 	return resp, nil
 }
 
 // StatFile lit les en-têtes d'un fichier (HEAD) : date, type et, si Incus la donne, taille.
-func (c *Client) StatFile(ctx context.Context, in Instance, path string) (FileStat, error) {
-	resp, err := c.filesRequest(ctx, http.MethodHead, in, path)
+func (c *Client) StatFile(ctx context.Context, in Instance, file string) (FileStat, error) {
+	resp, err := c.filesRequest(ctx, http.MethodHead, in, file)
 	if err != nil {
 		return FileStat{}, err
 	}
@@ -217,8 +283,8 @@ func (c *Client) StatFile(ctx context.Context, in Instance, path string) (FileSt
 }
 
 // ListDir liste les noms d'un dossier de l'instance, un seul niveau, triés.
-func (c *Client) ListDir(ctx context.Context, in Instance, path string) ([]string, error) {
-	resp, err := c.filesRequest(ctx, http.MethodGet, in, path)
+func (c *Client) ListDir(ctx context.Context, in Instance, file string) ([]string, error) {
+	resp, err := c.filesRequest(ctx, http.MethodGet, in, file)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +293,7 @@ func (c *Client) ListDir(ctx context.Context, in Instance, path string) ([]strin
 		Metadata []string `json:"metadata"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
-		return nil, fmt.Errorf("liste de %s : %w", path, err)
+		return nil, fmt.Errorf("liste de %s : %w", file, err)
 	}
 	sort.Strings(out.Metadata)
 	return out.Metadata, nil
@@ -235,8 +301,8 @@ func (c *Client) ListDir(ctx context.Context, in Instance, path string) ([]strin
 
 // ReadFileMax lit au plus max octets : au-delà de max+1 octets la connexion est coupée et
 // ErrTooLarge rendu, sans jamais charger le fichier entier.
-func (c *Client) ReadFileMax(ctx context.Context, in Instance, path string, limit int64) ([]byte, error) {
-	resp, err := c.filesRequest(ctx, http.MethodGet, in, path)
+func (c *Client) ReadFileMax(ctx context.Context, in Instance, file string, limit int64) ([]byte, error) {
+	resp, err := c.filesRequest(ctx, http.MethodGet, in, file)
 	if err != nil {
 		return nil, err
 	}
@@ -254,8 +320,8 @@ func (c *Client) ReadFileMax(ctx context.Context, in Instance, path string, limi
 // CopyFileMax copie un fichier de l'instance dans w, au fil de l'eau, sans le charger en
 // mémoire : au-delà de limit octets la connexion est coupée et ErrTooLarge rendu (w a pu
 // recevoir un début). Rend le nombre d'octets copiés.
-func (c *Client) CopyFileMax(ctx context.Context, in Instance, path string, w io.Writer, limit int64) (int64, error) {
-	resp, err := c.filesRequest(ctx, http.MethodGet, in, path)
+func (c *Client) CopyFileMax(ctx context.Context, in Instance, file string, w io.Writer, limit int64) (int64, error) {
+	resp, err := c.filesRequest(ctx, http.MethodGet, in, file)
 	if err != nil {
 		return 0, err
 	}
@@ -270,8 +336,8 @@ func (c *Client) CopyFileMax(ctx context.Context, in Instance, path string, w io
 	return n, nil
 }
 
-func (c *Client) get(ctx context.Context, path string, q url.Values, out any, raw *[]byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://incus"+path+"?"+q.Encode(), http.NoBody)
+func (c *Client) get(ctx context.Context, endpoint string, q url.Values, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://incus"+endpoint+"?"+q.Encode(), http.NoBody)
 	if err != nil {
 		return err
 	}
@@ -288,11 +354,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any, ra
 		return ErrNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("incus %s : HTTP %d : %s", path, resp.StatusCode, strings.TrimSpace(string(b[:min(len(b), 200)])))
-	}
-	if raw != nil {
-		*raw = b
-		return nil
+		return fmt.Errorf("incus %s : HTTP %d : %s", endpoint, resp.StatusCode, strings.TrimSpace(string(b[:min(len(b), 200)])))
 	}
 	return json.Unmarshal(b, out)
 }

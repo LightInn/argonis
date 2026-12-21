@@ -154,6 +154,11 @@ func TestQuietReportSaysNothingToDo(t *testing.T) {
 		!strings.Contains(u.Text(), "Rien à corriger dans ce qui a été lu : 3 cibles non lues, leurs failles sont inconnues.") {
 		t.Errorf("cibles non lues : %q", u.Text())
 	}
+	// Une source entière muette (API refusée) : nommée, même sans cible non lue.
+	if u := (Report{From: r.From, To: r.To, Sources: []string{"Kubernetes du cluster prod"}}); strings.Contains(u.Text(), "Rien à faire") ||
+		!strings.Contains(u.Text(), "Rien à corriger dans ce qui a été lu, mais Kubernetes du cluster prod n'a pas été lu en entier : leurs failles sont inconnues.") {
+		t.Errorf("source non lue : %q", u.Text())
+	}
 	r.Added = []string{"vps3"}
 	if !strings.Contains(r.Text(), "Machines : vps3 ajoutée.") {
 		t.Errorf("une machine ajoutée se dit même une semaine calme : %q", r.Text())

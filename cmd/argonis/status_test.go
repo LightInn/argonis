@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/web"
 )
@@ -36,6 +37,12 @@ func TestStatus(t *testing.T) {
 	if err := st.FinishScan(ctx, id, "ok", ""); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.ReplaceScanSources(ctx, "srv-a", report.RuntimeSourceKinds, []report.Source{
+		{Kind: report.SourceDocker, Items: 31},
+		{Kind: report.SourceKube, Name: "prod", Error: "kubernetes /api/v1/pods : HTTP 403"},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := web.New(st, "", "9.9.9")
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +58,11 @@ func TestStatus(t *testing.T) {
 	if !ok {
 		t.Fatal("tout répond : ok attendu")
 	}
-	for _, want := range []string{"collecteur  en marche  1.2.3", "réussie il y a", "dashboard   en marche  9.9.9", "base        joignable"} {
+	for _, want := range []string{
+		"collecteur  en marche  1.2.3", "réussie il y a", "dashboard   en marche  9.9.9", "base        joignable",
+		"source      non lue    -      Kubernetes du cluster prod : 403 sur /api/v1/pods  en échec depuis",
+		"source      lue        -      Docker de srv-a : 31 conteneurs",
+	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("%q absent", want)
 		}

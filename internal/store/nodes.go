@@ -221,7 +221,8 @@ func (s *Store) RemoveNode(ctx context.Context, name string) error {
 			return sql.ErrNoRows
 		}
 		return execEach(ctx, tx, []string{name},
-			`DELETE FROM targets WHERE node = ?`, `DELETE FROM node_tasks WHERE node = ?`, `DELETE FROM node_alerts WHERE name = ?`)
+			`DELETE FROM targets WHERE node = ?`, `DELETE FROM node_tasks WHERE node = ?`, `DELETE FROM node_alerts WHERE name = ?`,
+			`DELETE FROM scan_sources WHERE reporter = ?`)
 	})
 	if err != nil {
 		return err
@@ -366,7 +367,7 @@ func (s *Store) ForgetMachines(ctx context.Context, prefix string, keep map[stri
 		if err != nil {
 			return err
 		}
-		return execEach(ctx, tx, gone, `DELETE FROM targets WHERE node = ?`, `DELETE FROM nodes WHERE name = ?`)
+		return execEach(ctx, tx, gone, `DELETE FROM targets WHERE node = ?`, `DELETE FROM nodes WHERE name = ?`, `DELETE FROM scan_sources WHERE reporter = ?`)
 	})
 	if err != nil || len(gone) == 0 {
 		return gone, err

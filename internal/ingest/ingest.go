@@ -97,6 +97,9 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 			return err
 		}
 	}
+	if err := st.ReplaceScanSources(ctx, node, report.RuntimeSourceKinds, sourcesOf(&r), true); err != nil {
+		return err
+	}
 	return st.TouchNode(ctx, node, role, r.Version, time.Duration(r.IntervalS)*time.Second, strings.Join(r.Warnings, " ; "))
 }
 

@@ -71,6 +71,7 @@ type Overview struct {
 	Exploited      int // constats dans le catalogue KEV
 	Dismissed      int // constats écartés (faux positifs, risques acceptés, reports)
 	Feeds          map[string]Feed
+	Sources        []ScanSource // relevé par source de chaque machine, les sources en échec d'abord
 }
 
 // Overview calcule la vue d'ensemble.

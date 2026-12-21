@@ -44,6 +44,10 @@ type Inventorier struct {
 	// ImageTimeout : durée maximale de l'export et de l'analyse d'une image (0 : ImageTimeout).
 	ImageTimeout time.Duration
 
+	// OnSources reçoit le relevé des moteurs de conteneurs dès leur liste, avant l'analyse des
+	// images (nil : aucun) : le principal le montre au fil de l'eau pendant la première analyse.
+	OnSources func(ctx context.Context, sources []report.Source)
+
 	// Remplaçables dans les tests.
 	ScanHost  func(ctx context.Context, root string) ([]inventory.Package, error)
 	ScanImage func(ctx context.Context, tarPath string) ([]inventory.Package, error)
@@ -94,6 +98,15 @@ func (iv *Inventorier) build(ctx context.Context, missing MissingFunc, p part) (
 	if w, ok := iv.Runtime.(warner); ok {
 		r.Warnings = append(r.Warnings, w.Warnings()...) // déjà au journal du moteur
 	}
+	if err == nil {
+		r.Kube = kubeCluster(ctx, iv.Runtime)
+	}
+	if p.keep == nil { // une relecture de quelques cibles ne dit rien des sources
+		r.Sources = runtimeSources(iv.Runtime, containers, err, r.Kube)
+		if iv.OnSources != nil {
+			iv.OnSources(ctx, r.Sources)
+		}
+	}
 	if err != nil {
 		// Sans liste, les cibles existantes sont conservées telles quelles.
 		warnf(&r, "%v", err)
@@ -103,7 +116,6 @@ func (iv *Inventorier) build(ctx context.Context, missing MissingFunc, p part) (
 		containers = slices.DeleteFunc(containers, func(c docker.Container) bool { return !p.keep(c.Name) })
 	}
 	r.DockerOK = true
-	r.Kube = kubeCluster(ctx, iv.Runtime)
 	byImage, ids := iv.containers(&r, containers)
 	todo, err := missing(ctx, ids)
 	if err != nil {

@@ -156,6 +156,7 @@ type Report struct {
 	Warnings   []string             `json:"warnings,omitempty"`
 	HostDeploy *Deploy              `json:"host_deploy,omitempty"` // l'hôte est une instance (Incus…)
 	Kube       *KubeCluster         `json:"kube,omitempty"`        // le cluster dont la machine lit les pods
+	Sources    []Source             `json:"sources,omitempty"`     // ce que chaque moteur a donné (sources.go)
 	// KernelPkgs : « source version » des paquets du noyau qui tourne (« linux 6.8.0-155.155 »).
 	// Les paquets de la même source dans une autre version sont d'anciens noyaux restés installés.
 	KernelPkgs []string `json:"kernel_pkgs,omitempty"`

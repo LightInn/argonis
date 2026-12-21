@@ -23,6 +23,7 @@ import (
 	"github.com/LightInn/argonis/internal/coolify"
 	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/osv"
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -398,7 +399,12 @@ func (c *Collector) NodeName() string {
 // Les problèmes non bloquants (une image illisible, Coolify injoignable) sont renvoyés
 // comme avertissements.
 func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
-	warnings, err := c.refreshCoolify(ctx)
+	var cool []report.Source
+	if c.Coolify != nil {
+		cool = []report.Source{{Kind: report.SourceCoolify}}
+	}
+	warnings, err := c.refreshCoolify(ctx, cool)
+	c.saveSources(ctx, []string{report.SourceCoolify}, cool, true)
 	if err != nil {
 		return warnings, err
 	}
@@ -411,7 +417,8 @@ func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
 }
 
 // refreshCoolify relit les ressources de Coolify ; Coolify injoignable n'est qu'un avertissement.
-func (c *Collector) refreshCoolify(ctx context.Context) ([]string, error) {
+// src (un élément, ou nil) reçoit le relevé de la source.
+func (c *Collector) refreshCoolify(ctx context.Context, src []report.Source) ([]string, error) {
 	if c.Coolify == nil {
 		return nil, nil
 	}
@@ -420,7 +427,13 @@ func (c *Collector) refreshCoolify(ctx context.Context) ([]string, error) {
 	if err != nil {
 		w := fmt.Sprintf("Coolify: %v", err)
 		slog.Warn(w)
+		if len(src) > 0 {
+			src[0].Error = err.Error()
+		}
 		return []string{w}, nil
+	}
+	if len(src) > 0 {
+		src[0].Items = len(resources)
 	}
 	return nil, c.Store.SaveCoolifyResources(ctx, toStoreResources(resources))
 }
@@ -429,36 +442,62 @@ func (c *Collector) refreshCoolify(ctx context.Context) ([]string, error) {
 // conteneurs Proxmox…) et oublie celles qu'aucune ne liste plus. Une source illisible
 // suspend l'oubli pour ce tour : ses machines ne disparaissent pas sur une panne. L'échec
 // d'une machine n'arrête pas les autres.
+//
+// Chaque source est relevée (report.Source) : son nombre de machines, et celles dont les
+// paquets n'ont pas pu être lus (VM sans agent), ou pourquoi elle n'a rien listé.
 func (c *Collector) inventorySources(ctx context.Context) ([]string, error) {
 	var warnings []string
 	var all []Machine
+	var from []int // source de chaque machine de all
+	srcs := make([]report.Source, len(c.Sources))
 	complete := true
-	for _, src := range c.Sources {
+	for i, src := range c.Sources {
 		machines, w, err := src.Machines(ctx, c.NodeName(), c.Inventorier)
 		warnings = append(warnings, w...)
+		srcs[i] = report.Source{Kind: machineSourceKind(src), Items: len(machines)}
 		if err != nil {
 			warnings = append(warnings, err.Error())
+			srcs[i].Error = err.Error()
 			complete = false
 			continue
 		}
 		all = append(all, machines...)
+		from = append(from, slices.Repeat([]int{i}, len(machines))...)
 	}
+	c.saveSources(ctx, MachineSourceKinds, srcs, false)
 	if complete && len(c.Sources) > 0 {
 		if err := c.forgetUnlisted(ctx, all); err != nil {
 			return warnings, err
 		}
 	}
-	for _, m := range all {
+	w, err := c.inventoryAll(ctx, all, from, srcs)
+	warnings = append(warnings, w...)
+	if err != nil {
+		return warnings, err
+	}
+	c.saveSources(ctx, MachineSourceKinds, srcs, true)
+	return warnings, nil
+}
+
+// inventoryAll inventorie les machines des sources ; srcs[from[i]] compte celles dont les
+// paquets n'ont pas pu être lus.
+func (c *Collector) inventoryAll(ctx context.Context, all []Machine, from []int, srcs []report.Source) ([]string, error) {
+	var warnings []string
+	for i, m := range all {
 		if ctx.Err() != nil {
 			return warnings, ctx.Err()
 		}
 		iv := m.Inventorier
+		unread := watchHostScan(&iv)
 		w, err := c.inventoryMachine(ctx, m.Name, &iv, nil)
 		for _, x := range w {
 			warnings = append(warnings, m.Name+" : "+x)
 		}
 		if err != nil {
 			warnings = append(warnings, m.Name+" : "+err.Error())
+		}
+		if *unread {
+			srcs[from[i]].Unread++
 		}
 	}
 	return warnings, nil

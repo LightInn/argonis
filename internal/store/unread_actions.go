@@ -31,6 +31,8 @@ type ActionUnread struct {
 	Host     bool     // l'inventaire de la machine elle-même
 	Kube     bool     // des pods Kubernetes parmi les cibles
 	Error    string   // le message d'un des échecs, tel que relevé
+	// Source : une source entière non lue (unread_sources.go) ; Cause vaut alors CauseSource.
+	Source *ScanSource
 }
 
 // Unread : la cible n'a jamais pu être lue (échec d'inventaire, aucun paquet connu). Ses
@@ -60,6 +62,7 @@ func unreadActions(acc map[string]*actAcc, sn *snapshot) {
 			slices.Sort(x.a.Unread.Images)
 		}
 	}
+	unreadSourceActions(acc, sn)
 }
 
 // unreadAdd range une cible jamais lue sous son geste.
@@ -123,6 +126,9 @@ func registryOf(image string) string {
 // unreadSteps : le titre, les étapes et la commande du geste, selon la cause.
 func unreadSteps(a *Action) ([]string, string) {
 	c := a.Unread
+	if c.Source != nil {
+		return sourceSteps(a)
+	}
 	if c.Host {
 		target := ""
 		if len(a.Targets) > 0 {

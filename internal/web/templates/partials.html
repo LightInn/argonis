@@ -41,6 +41,7 @@
     <span>{{.Label}}</span>
     {{if .Detail}}<code class="run-detail">{{.Detail}}</code>{{end}}
   </div>
+  {{with $.Sources}}<ul class="run-sources" aria-label="Déjà lu">{{range .}}<li{{if .Failing}} class="err-text"{{end}}>{{.Line}}</li>{{end}}</ul>{{end}}
   <div class="prog">{{if ge .Percent 0}}<progress max="100" value="{{.Percent}}"></progress>{{else}}<progress class="indeterminate" max="100"></progress>{{end}}<canvas data-meta="{{progScene .Percent}}" aria-hidden="true"></canvas></div>
   <p class="muted small">Avancement global {{.Overall}} %
     {{if .Stalled}}· <span class="err-text">aucun signe de vie depuis {{dur .Quiet}} : le collecteur semble bloqué (journalctl -u argonis-collector)</span>

@@ -35,7 +35,7 @@ import (
 // genTables sont les tables lues par l'instantané. packages n'y est pas : il n'est écrit
 // que par ReplacePackages, qui fait avancer data_gen lui-même dans la même transaction (et
 // PruneSources ne supprime que des paquets orphelins, invisibles des cibles).
-var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "action_decisions", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status", "fleet_rules", "cpe_ranges", "host_listen", "host_updates", "kube_coverage"}
+var genTables = []string{"targets", "sources", "package_vulns", "vulns", "vuln_cves", "kev", "epss", "triage", "action_decisions", "target_settings", "feeds", "nvd", "announcements", "bumps", "latest_versions", "repo_prs", "repo_pr_changes", "services", "eol_cycles", "distro_status", "fleet_rules", "cpe_ranges", "host_listen", "host_updates", "kube_coverage", "scan_sources"}
 
 func genSchema() string {
 	return `CREATE TABLE IF NOT EXISTS data_gen (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
@@ -165,6 +165,7 @@ type snapshot struct {
 	byVuln   map[string][]int // faille → index dans findings
 	feeds    map[string]Feed
 	services map[string][]HostService // cible (hôte) → services installés
+	sources  []ScanSource             // relevé par source de chaque machine (scan_sources.go)
 
 	overviewOnce sync.Once
 	overview     Overview
@@ -274,6 +275,9 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 		return nil, err
 	}
 	if sn.feeds, err = s.Feeds(ctx); err != nil {
+		return nil, err
+	}
+	if sn.sources, err = s.ScanSources(ctx); err != nil {
 		return nil, err
 	}
 	sn.findings = in.assemble(time.Now())
@@ -1303,7 +1307,7 @@ func (sn *snapshot) overviewOf() Overview {
 
 func (sn *snapshot) computeOverview() Overview {
 	acc := overviewAcc{
-		o:   Overview{Targets: slices.Clone(sn.targets), Feeds: sn.feeds},
+		o:   Overview{Targets: slices.Clone(sn.targets), Feeds: sn.feeds, Sources: sn.sources},
 		per: make(map[pairKey]int32, len(sn.findings)),
 	}
 	now := time.Now()

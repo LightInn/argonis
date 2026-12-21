@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -21,7 +22,9 @@ import (
 // argonis status : une ligne par service du principal (collecteur, dashboard) et une pour la
 // base, sans rien écrire. Le collecteur publie un signe de vie dans la base chaque minute ; le
 // dashboard répond à /healthz sans lire la base (version et âge des constats en en-têtes).
-// Code 1 si un service ne répond pas.
+// Code 1 si un service ne répond pas. Suit une ligne par source lue à la dernière analyse
+// (Docker, Kubernetes, Incus, Coolify…) : ce qu'elle a donné, ou pourquoi elle n'a rien donné ;
+// une source muette ne change pas le code de sortie (le service, lui, marche).
 
 // statusSilentAfter : au-delà, le collecteur est muet (il publie chaque minute).
 const statusSilentAfter = 3 * time.Minute
@@ -68,18 +71,16 @@ func cmpOr(s, def string) string {
 
 // statusLines interroge la base puis le dashboard ; ok : tout répond.
 func statusLines(ctx context.Context, cfg config.Config, now time.Time, hc *http.Client) ([]statusLine, bool) {
-	base, collector := statusBase(ctx, cfg.DBPath, now)
+	base, collector, sources := statusBase(ctx, cfg.DBPath, now)
 	dashboard := statusWeb(ctx, cfg.Listen, now, hc)
-	lines := []statusLine{collector, dashboard, base}
-	ok := true
-	for _, l := range lines {
-		ok = ok && l.ok
-	}
-	return lines, ok
+	lines := make([]statusLine, 0, 3+len(sources))
+	lines = append(lines, collector, dashboard, base)
+	ok := collector.ok && dashboard.ok && base.ok
+	return append(lines, sources...), ok
 }
 
 // statusBase ouvre la base en lecture seule et en tire la ligne du collecteur.
-func statusBase(ctx context.Context, path string, now time.Time) (base, collector statusLine) {
+func statusBase(ctx context.Context, path string, now time.Time) (base, collector statusLine, sources []statusLine) {
 	base = statusLine{name: "base", detail: path}
 	collector = statusLine{name: "collecteur", state: "inconnu", base: "base injoignable"}
 	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
@@ -96,11 +97,35 @@ func statusBase(ctx context.Context, path string, now time.Time) (base, collecto
 		if os.IsPermission(err) || strings.Contains(err.Error(), "permission") {
 			base.base += " (lancez avec sudo)"
 		}
-		return base, collector
+		return base, collector, nil
 	}
 	base.state, base.ok = "joignable", true
 	base.base = fmt.Sprintf("lue en %d ms", time.Since(t0).Milliseconds())
-	return base, collectorStatus(ctx, st, now)
+	return base, collectorStatus(ctx, st, now), sourceLines(ctx, st, now)
+}
+
+// sourceLines : une ligne par source de la dernière analyse de chaque machine.
+func sourceLines(ctx context.Context, st *store.Store, now time.Time) []statusLine {
+	ss, err := st.ScanSources(ctx)
+	if err != nil {
+		return nil
+	}
+	out := make([]statusLine, 0, len(ss))
+	for _, s := range ss {
+		l := statusLine{name: "source", state: "lue", detail: s.Line(), ok: true}
+		switch {
+		case s.Failing():
+			l.state, l.detail = "non lue", s.Label()+" : "+s.Cause()
+			l.base = "en échec depuis " + ago(now.Sub(s.Since))
+			if s.Failures > 1 {
+				l.base += " (" + strconv.Itoa(s.Failures) + " analyses)"
+			}
+		case s.Unread > 0:
+			l.state = "lue en partie"
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // collectorStatus : le signe de vie et la dernière analyse.

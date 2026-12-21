@@ -3,6 +3,7 @@ package collector
 import (
 	"cmp"
 	"context"
+	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -34,7 +35,13 @@ type MachineSource interface {
 // inventoryMachine inventorie une machine et l'enregistre dans la base. Les
 // avertissements déjà collectés (prior) sont joints à ceux de l'inventaire.
 func (c *Collector) inventoryMachine(ctx context.Context, name string, iv *Inventorier, prior []string) ([]string, error) {
-	r, err := iv.Build(ctx, func(ctx context.Context, ids []string) ([]string, error) {
+	live := *iv
+	live.OnSources = func(ctx context.Context, ss []report.Source) {
+		if err := c.Store.ReplaceScanSources(context.WithoutCancel(ctx), name, report.RuntimeSourceKinds, ss, false); err != nil {
+			slog.Warn("relevé des sources", "machine", name, "erreur", err)
+		}
+	}
+	r, err := live.Build(ctx, func(ctx context.Context, ids []string) ([]string, error) {
 		return ingest.MissingImages(ctx, c.Store, name, ids)
 	})
 	warnings := slices.Concat(prior, r.Warnings)
@@ -52,7 +59,7 @@ func (c *Collector) inventoryMachine(ctx context.Context, name string, iv *Inven
 // d'eux-mêmes (tâche « scan ») : leurs cibles n'arrivent pas ici. Chaque cible qui n'a pas pu
 // être relue est notée avec sa raison (store.RecheckUnread) : la revérification n'en conclut rien.
 func (c *Collector) InventoryTargets(ctx context.Context, ids []string) ([]string, error) {
-	warnings, err := c.refreshCoolify(ctx)
+	warnings, err := c.refreshCoolify(ctx, nil)
 	if err != nil {
 		return warnings, err
 	}

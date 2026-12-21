@@ -427,6 +427,9 @@ type statusData struct {
 	Pending bool
 	Running bool
 	Run     *runView // analyse en cours
+	// Sources : pendant la première analyse (aucune n'a encore abouti), ce que chaque source a
+	// déjà donné, au fil de l'eau.
+	Sources []store.ScanSource
 }
 
 // runView est l'état affiché d'une analyse en cours.
@@ -545,7 +548,12 @@ func (s *Server) statusData(r *http.Request) (statusData, error) {
 			d.Last = &scans[i]
 		}
 	}
-	d.Pending, err = s.Store.PendingScanRequest(r.Context())
+	if d.Pending, err = s.Store.PendingScanRequest(r.Context()); err != nil {
+		return d, err
+	}
+	if d.Running && (d.Last == nil || d.Last.Status != "ok") {
+		d.Sources, err = s.Store.ScanSources(r.Context())
+	}
 	return d, err
 }
 

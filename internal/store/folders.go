@@ -459,6 +459,7 @@ func (sn *snapshot) inFolder(folder, label string) *snapshot {
 			if svc, ok := sn.services[t.ID]; ok {
 				sub.services[t.ID] = svc
 			}
+			sub.sources = append(sub.sources, sourcesOf(sn.sources, t)...)
 		}
 	}
 	for i := range sn.findings {

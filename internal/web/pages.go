@@ -252,6 +252,9 @@ func volatileKey(st statusData, upd updateData, silent []store.Node) string {
 	if st.Run != nil {
 		fmt.Fprintf(&b, "|%s%s%d%v%v", st.Run.Label, st.Run.Detail, st.Run.Overall, st.Run.Elapsed, st.Run.Quiet)
 	}
+	for _, src := range st.Sources {
+		fmt.Fprintf(&b, "|%s", src.Line())
+	}
 	fmt.Fprintf(&b, "|%+v", upd)
 	for _, n := range silent {
 		fmt.Fprintf(&b, "|%s%s", n.Name, n.LastSeen)

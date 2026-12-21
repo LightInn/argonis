@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -23,6 +24,7 @@ type Runtimes struct {
 
 	mu    sync.Mutex
 	owner map[string]Runtime // imageID → moteur qui l'exécute
+	parts []partResult       // ce que chaque moteur a donné à la dernière liste (sources.go)
 }
 
 // kubeletPodLabel : posé par le kubelet sur chaque conteneur d'un pod qu'il lance par Docker.
@@ -36,20 +38,25 @@ type warner interface{ Warnings() []string }
 
 // Containers liste les conteneurs de tous les moteurs. Un seul moteur en échec fait échouer
 // la liste entière : le rapport dit alors « liste indisponible », et les cibles connues sont
-// gardées telles quelles plutôt que celles du moteur muet effacées.
+// gardées telles quelles plutôt que celles du moteur muet effacées. Les autres moteurs sont
+// listés quand même, pour que le relevé par source dise lequel s'est tu.
 func (m *Runtimes) Containers(ctx context.Context) ([]docker.Container, error) {
 	var all []docker.Container
-	var from []Runtime // moteur de chaque conteneur de all
-	pods := false      // un moteur lit les pods de ce nœud
-	for _, rt := range m.Parts {
+	var from []int // moteur de chaque conteneur de all (indice dans m.Parts)
+	parts := make([]partResult, len(m.Parts))
+	pods := false // un moteur lit les pods de ce nœud
+	var first error
+	for i, rt := range m.Parts {
 		cs, err := rt.Containers(ctx)
+		parts[i] = partResult{rt: rt, err: err}
 		if err != nil {
-			return nil, m.frozen(err)
+			first = cmp.Or(first, err)
+			continue
 		}
 		nl, ok := rt.(nodeLocal)
 		pods = pods || (ok && nl.NodeLocal())
 		all = append(all, cs...)
-		from = append(from, slices.Repeat([]Runtime{rt}, len(cs))...)
+		from = append(from, slices.Repeat([]int{i}, len(cs))...)
 	}
 	keep := podKept(all, pods)
 	out := make([]docker.Container, 0, len(all))
@@ -59,13 +66,20 @@ func (m *Runtimes) Containers(ctx context.Context) ([]docker.Container, error) {
 			continue
 		}
 		out = append(out, c)
+		parts[from[i]].n++
 		if _, seen := owner[c.ImageID]; !seen && c.ImageID != "" {
-			owner[c.ImageID] = from[i]
+			owner[c.ImageID] = m.Parts[from[i]]
 		}
 	}
 	m.mu.Lock()
-	m.owner = owner
+	m.parts = parts
+	if first == nil {
+		m.owner = owner
+	}
 	m.mu.Unlock()
+	if first != nil {
+		return nil, m.frozen(first)
+	}
 	return out, nil
 }
 

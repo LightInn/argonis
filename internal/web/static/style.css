@@ -290,6 +290,9 @@ ol.act-steps:has(.step) { display: flex; gap: 6px; flex-wrap: wrap; list-style: 
 .step-active::before { content: ""; width: 6px; height: 6px; background: var(--lan); animation: pulse 1.2s steps(2, jump-none) infinite; }
 .run-now { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .run-detail { color: var(--t3); overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; }
+/* Première analyse : ce que chaque source a déjà donné, au fil de l'eau. */
+.run-sources { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--t2); font-size: 13px; }
+.run-sources li { overflow-wrap: anywhere; }
 /* La barre native reste pour les lecteurs d'écran et les tests ; le dessin tramé est à côté. */
 progress { display: block; width: 100%; height: 6px; border: none; border-radius: 0; overflow: hidden; background: var(--track); appearance: none; }
 progress::-webkit-progress-bar { background: var(--track); }

@@ -24,6 +24,7 @@ type Report struct {
 	Others      int       // autres gestes utiles
 	Maintenance int       // gestes qui ne corrigent que des failles hors d'atteinte
 	Unread      int       // cibles jamais lues : leurs failles sont inconnues, pas absentes
+	Sources     []string  // sources non lues en entier (« Kubernetes du cluster prod »)
 	Decided     int       // gestes décidés (en cours, reportés, risque accepté) : ni urgents ni à faire
 	Waiting     int       // failles sans correctif publié : à l'éditeur de livrer
 	WaitingKEV  int       // dont exploitées en vrai
@@ -120,6 +121,9 @@ func addPlan(r *Report, plan store.ActionPlan) {
 	for _, a := range plan.Actions {
 		if a.Kind == store.ActUnread {
 			r.Unread += len(a.Targets)
+			if s := a.Unread.Source; s != nil {
+				r.Sources = append(r.Sources, s.Label())
+			}
 		}
 		switch {
 		case a.Decided():
@@ -372,6 +376,14 @@ func (r Report) waitingLine() string {
 	return l + "."
 }
 
+// sourcesVerb : « n'a pas été lu en entier », ou au pluriel.
+func sourcesVerb(n int) string {
+	if n > 1 {
+		return "n'ont pas été lus en entier"
+	}
+	return "n'a pas été lu en entier"
+}
+
 // unreadText : « 1 cible non lue », « 3 cibles non lues ».
 func unreadText(n int) string {
 	if n > 1 {
@@ -383,6 +395,9 @@ func unreadText(n int) string {
 // calmVerdict : le verdict d'une semaine calme. Une cible jamais lue n'est pas saine : tant
 // qu'il y en a, il ne dit pas « rien à faire ».
 func (r Report) calmVerdict() string {
+	if len(r.Sources) > 0 {
+		return "Rien à corriger dans ce qui a été lu, mais " + strings.Join(r.Sources, ", ") + " " + sourcesVerb(len(r.Sources)) + " : leurs failles sont inconnues."
+	}
 	if r.Unread > 0 {
 		return "Rien à corriger dans ce qui a été lu : " + unreadText(r.Unread) + ", leurs failles sont inconnues."
 	}

@@ -419,7 +419,9 @@ func toStore(pkgs []report.Package) []store.Pkg {
 	out := make([]store.Pkg, len(pkgs))
 	for i, p := range pkgs {
 		out[i] = store.Pkg{
-			Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location,
+			// Un secondaire plus ancien envoie encore la version du paquet binaire : la PURL a celle
+			// de son paquet source (report.SourceVersion).
+			Ecosystem: p.Ecosystem, Name: p.Name, Version: report.SourceVersion(p.Version, p.PURL), PURL: p.PURL, Location: p.Location,
 			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via,
 		}
 	}

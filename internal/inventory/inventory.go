@@ -20,6 +20,8 @@ import (
 	scalibrlog "github.com/google/osv-scalibr/log"
 	"github.com/google/osv-scalibr/plugin"
 	"github.com/google/osv-scalibr/stats"
+
+	"github.com/LightInn/argonis/internal/report"
 )
 
 // Package est un paquet installé, normalisé pour OSV.
@@ -175,6 +177,8 @@ func Normalize(in []*extractor.Package) []Package {
 		if u := p.PURL(); u != nil {
 			pkg.PURL = u.String()
 		}
+		// Debian, Ubuntu : la version du paquet source, celle que comparent les avis (issue 38).
+		pkg.Version = report.SourceVersion(pkg.Version, pkg.PURL)
 		pkg.DevOnly = devOnly(p.Metadata)
 		if p.LayerMetadata != nil {
 			pkg.LayerCmd = clipCmd(p.LayerMetadata.Command)

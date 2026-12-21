@@ -171,3 +171,19 @@ func TestImageOriginSurvivesIngest(t *testing.T) {
 		t.Fatalf("origine : %q %q %v", ts.ImageSource, ts.ImageRevision, err)
 	}
 }
+
+// Issue 38 : un secondaire plus ancien envoie la version du paquet binaire (tevent) ; la base
+// garde celle du paquet source, lue dans la PURL, celle que comparent les avis de samba.
+func TestToStoreSourceVersion(t *testing.T) {
+	got := toStore([]report.Package{
+		{
+			Ecosystem: "Debian:13", Name: "samba", Version: "2:0.16.2+samba4.22.11+dfsg-0+deb13u3",
+			PURL: "pkg:deb/debian/libtevent0t64@2:0.16.2%2Bsamba4.22.11%2Bdfsg-0%2Bdeb13u3?arch=amd64&distro=trixie&source=samba&sourceversion=2:4.22.11%2Bdfsg-0%2Bdeb13u3",
+		},
+		{Ecosystem: "Debian:13", Name: "openssl", Version: "3.5.1-1", PURL: "pkg:deb/debian/libssl3t64@3.5.1-1?arch=amd64&distro=trixie&source=openssl"},
+		{Ecosystem: "npm", Name: "lodash", Version: "4.17.21", PURL: "pkg:npm/lodash@4.17.21?sourceversion=1"},
+	})
+	if got[0].Version != "2:4.22.11+dfsg-0+deb13u3" || got[1].Version != "3.5.1-1" || got[2].Version != "4.17.21" {
+		t.Errorf("versions : %q %q %q", got[0].Version, got[1].Version, got[2].Version)
+	}
+}

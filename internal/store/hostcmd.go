@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/report"
 )
 
 // metaSettings : clé de la table meta où les réglages sont enregistrés (JSON). Le paquet
@@ -62,4 +65,34 @@ func hostCommandFor(cmds map[string]string, keys ...string) string {
 func (s *Store) TouchData(ctx context.Context) {
 	_, _ = s.exec(ctx, `UPDATE data_gen SET n = n + 1 WHERE id = 1`)
 	s.InvalidateReadCache()
+}
+
+// snapshotKinds : les gestes qui changent le système d'une instance (paquets, noyau, services,
+// redémarrage), à rendre réversibles par un instantané.
+var snapshotKinds = map[string]bool{ActHost: true, ActKernel: true, ActService: true, ActRestart: true}
+
+// guestSnapshot : le geste d'une instance Incus ou d'un conteneur Proxmox, lancé depuis l'hôte,
+// commence par un instantané (« avant-argonis-<jour> ») et finit par la commande qui y revient.
+// La commande à copier le prend d'abord : la suite ne part que s'il a réussi. Rien pour un hôte
+// physique, un conteneur Docker ou un geste sans commande.
+func guestSnapshot(a *Action, steps []string, cmd string, now time.Time) ([]string, string) {
+	if cmd == "" || !snapshotKinds[a.Kind] || !guestOf(a.Deploy) {
+		return steps, cmd
+	}
+	take, back := snapshotCommands(a.Deploy, "avant-argonis-"+now.Format(time.DateOnly))
+	out := make([]string, 0, len(steps)+2)
+	out = append(out, take)
+	out = append(out, steps...)
+	return append(out, back), take + " && " + cmd
+}
+
+// snapshotCommands : prendre l'instantané name d'une instance, et y revenir. Incus : la forme
+// « incus snapshot create|restore » (Incus 0.1 et plus) ; Proxmox : pct pour un conteneur LXC.
+func snapshotCommands(d *report.Deploy, name string) (take, back string) {
+	if d.Runtime == report.RuntimeIncusHost {
+		on := incusProjectFlag(d) + " " + shellWord(d.Instance) + " " + name
+		return "incus snapshot create" + on, "incus snapshot restore" + on
+	}
+	on := " " + shellWord(d.Instance) + " " + name
+	return "pct snapshot" + on, "pct rollback" + on
 }

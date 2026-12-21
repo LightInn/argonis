@@ -535,6 +535,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	for _, x := range acc {
 		a := x.finish(c.scopeVulns)
 		a.Steps, a.Command = howTo(&a, x, hostCmds)
+		a.Steps, a.Command = guestSnapshot(&a, a.Steps, a.Command, now)
 		s.autoUpdateAction(ctx, &a, x, autos, now)
 		a.Notes = notesIn(a.Steps)
 		headline(&a)

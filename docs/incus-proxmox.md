@@ -34,4 +34,18 @@ Le certificat de l'API doit être signé par l'autorité de la grappe (`/etc/pve
 
 Un invité arrêté ou supprimé disparaît au tour suivant. `ARGONIS_PROXMOX=false` coupe la source ; `true` signale un nœud introuvable ; `auto` (défaut) l'active quand `/etc/pve` est présent et un jeton donné.
 
+## Un instantané avant chaque geste
+
+Les gestes d'une instance Incus ou d'un conteneur Proxmox (mise à jour des paquets ou du noyau, redémarrage de services ou de la machine) se lancent depuis l'hôte, et commencent par un instantané daté du jour. La commande à copier le prend d'abord ; la suite ne part que s'il a réussi. La dernière étape est la commande qui y revient si le geste a mal tourné :
+
+```sh
+incus snapshot create web1 avant-argonis-2026-12-21 && incus exec web1 -- sh -c 'apt update && apt upgrade -y'
+incus snapshot restore web1 avant-argonis-2026-12-21
+
+pct snapshot 105 avant-argonis-2026-12-21 && pct exec 105 -- sh -c 'apt update && apt upgrade -y'
+pct rollback 105 avant-argonis-2026-12-21
+```
+
+Hors du projet Incus `default`, `--project <projet>` est ajouté. La forme `incus snapshot create|restore` est celle d'Incus depuis sa première version (l'ancienne `lxc snapshot` de LXD ne s'applique pas). Supprimez l'instantané une fois le geste validé (`incus snapshot delete`, `pct delsnapshot`) : il occupe le stockage de l'instance. Rien de tel pour un hôte physique ni un conteneur Docker, qui n'ont pas d'instantané à prendre depuis un hôte.
+
 Non pris en charge : les conteneurs Docker lancés dans un LXC (installez-y un secondaire), les autres nœuds de la grappe (installez Argonis sur chacun), le stockage des invités et les VM arrêtées. Testé sur une API et des systèmes de fichiers factices, pas encore sur un vrai nœud.

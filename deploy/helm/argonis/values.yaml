@@ -171,6 +171,14 @@ ingress:
   annotations: {}
   host: argonis.example.org
   tls: []
+  # Avec l'Ingress, le chart donne au dashboard son adresse (ARGONIS_DASHBOARD_URL : https://
+  # si tls est rempli) et croit le contrôleur d'Ingress sur X-Forwarded-For et -Proto
+  # (ARGONIS_TRUSTED_PROXIES) : sans cela, le dashboard ne sait pas qu'il est vu en HTTPS
+  # (passkeys refusées) et limite les connexions par l'adresse du contrôleur, commune à tous.
+  # Par défaut, le réseau des pods de k3s ; ailleurs, celui de votre CNI
+  # (kubectl get nodes -o jsonpath='{.items[*].spec.podCIDR}'). Un pod de ce réseau peut alors
+  # se dire n'importe quelle adresse : videz-le si des pods non sûrs partagent le cluster.
+  trustedProxies: "10.42.0.0/16"
 
 podAnnotations: {}
 nodeSelector: {}

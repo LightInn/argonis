@@ -130,8 +130,8 @@ Sans variable : `host.update_commands`, les commandes de mise à jour de vos mac
 | `ARGONIS_KUBE_IGNORE_NAMESPACES` | vide | — | espaces de noms laissés de côté (liste) |
 | `ARGONIS_CLUSTER_NAME` | empreinte de l'autorité du cluster (`k8s-1a2b3c4d`) | — | nom du cluster Kubernetes porté par ses pods (chart Helm : `clusterName`) ; avec plusieurs clusters, les projets des pods en sont suivis |
 | `ARGONIS_CLUSTER_NAMESPACE` | `argonis` | — | espace de noms de la release Helm d'Argonis : sur un agent k3s, seul un Argonis de cet espace lui fait céder ses pods |
-| `ARGONIS_HELM_RELEASE` | tirée du nom du pod | — | dans un pod : la release Helm d'Argonis, pour les commandes `kubectl` et `helm` que donnent le dashboard et la CLI ; à poser par le chart (le nom du pod tronque une longue release) |
-| `ARGONIS_POD_NAMESPACE` | lu dans le compte de service | — | dans un pod : l'espace de noms d'Argonis, pour les mêmes commandes |
+| `ARGONIS_HELM_RELEASE` | tirée du nom du pod | — | dans un pod : la release Helm d'Argonis, pour les commandes `kubectl` et `helm` que donnent le dashboard et la CLI ; posée par le chart (le nom du pod tronque une longue release) |
+| `ARGONIS_POD_NAMESPACE` | lu dans le compte de service | — | dans un pod : l'espace de noms d'Argonis, pour les mêmes commandes ; posé par le chart |
 | `ARGONIS_K3S` | `auto` | — | pods du nœud Kubernetes de la machine : k3s, RKE2, k0s, MicroK8s, kubeadm (`auto` : kubeconfig détecté, aussi quand le nœud arrive après Argonis, voir [Kubernetes](kubernetes.md#sur-un-nœud--k3s-rke2-k0s-microk8s-kubeadm)) ; `false` sur un nœud dont aucun chart ne lit les pods devient un geste d'entretien |
 | `ARGONIS_INCUS` | `auto` | — | inventaire des instances Incus (`auto` : socket détecté, aussi quand Incus arrive après Argonis) ; `false` avec Incus présent devient un geste d'entretien |
 | `ARGONIS_INCUS_SOCKET` | `/var/lib/incus/unix.socket` | — | socket de l'API Incus |

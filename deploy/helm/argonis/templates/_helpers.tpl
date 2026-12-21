@@ -30,6 +30,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 - {name: ARGONIS_NODE_NAME, value: {{ .Values.clusterName | quote }}}
 - {name: ARGONIS_CLUSTER_NAME, value: {{ .Values.clusterName | quote }}}
 - {name: ARGONIS_SCAN_INTERVAL, value: {{ .Values.scanInterval | quote }}}
+- {name: ARGONIS_HELM_RELEASE, value: {{ .Release.Name | quote }}}
+- name: ARGONIS_POD_NAMESPACE
+  valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
 {{- with .Values.ignoreNamespaces }}
 - {name: ARGONIS_KUBE_IGNORE_NAMESPACES, value: {{ . | quote }}}
 {{- end }}
@@ -46,6 +49,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 - {name: ARGONIS_BUMP_INTERVAL, value: {{ .Values.bumpInterval | quote }}}
 {{- with .Values.bumpRepos }}
 - {name: ARGONIS_BUMP_REPOS, value: {{ . | quote }}}
+{{- end }}
+{{- if .Values.ingress.enabled }}
+{{- /* Adresse du dashboard d'après l'Ingress : liens des alertes, domaine des passkeys ;
+       le contrôleur d'Ingress est un proxy de confiance, qui dit si le visiteur est en HTTPS. */}}
+- {name: ARGONIS_DASHBOARD_URL, value: {{ printf "%s://%s" (ternary "https" "http" (gt (len .Values.ingress.tls) 0)) .Values.ingress.host | quote }}}
+{{- with .Values.ingress.trustedProxies }}
+- {name: ARGONIS_TRUSTED_PROXIES, value: {{ . | quote }}}
+{{- end }}
 {{- end }}
 {{- with .Values.webhooks }}
 - {name: ARGONIS_WEBHOOKS, value: {{ . | quote }}}

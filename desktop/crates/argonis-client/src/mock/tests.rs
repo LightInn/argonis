@@ -195,6 +195,46 @@ fn a_folder_device_reads_its_folder_and_is_refused_the_fleet() {
 }
 
 #[test]
+fn a_selection_is_validated_only_by_a_server_that_knows_it() {
+    use crate::Selection;
+    let srv = MockServer::start("Démo").unwrap();
+    let (_, mut conn) = approved(&srv);
+    let node =
+        |c: &mut Connection| c.intrusion(false).unwrap().nodes.into_iter().find(|n| n.node == "k3s-dev").unwrap();
+    let before = node(&mut conn);
+    let cron = vec!["cron:/etc/cron.d/backup".to_owned()];
+    // Une clé absente de la liste, ou une sélection qui ne laisse rien : refusées, rien n'est validé
+    let absent = conn.intrusion_validate_selection(
+        "k3s-dev",
+        &before.pending_digest,
+        &Selection::Only(vec!["user:nobody".into()]),
+    );
+    assert_eq!(absent.unwrap_err().api_code(), Some(&ApiCode::InvalidRequest));
+    let all: Vec<String> = before.pending_entries.iter().map(|e| e.key.clone()).collect();
+    let nothing = conn.intrusion_validate_selection("k3s-dev", &before.pending_digest, &Selection::Except(all));
+    assert_eq!(nothing.unwrap_err().api_code(), Some(&ApiCode::InvalidRequest));
+    // Tout sauf la tâche planifiée : elle attend, seule ; la machine est surveillée
+    let out =
+        conn.intrusion_validate_selection("k3s-dev", &before.pending_digest, &Selection::Except(cron.clone())).unwrap();
+    assert_eq!((out["validated"].as_bool(), out["pending"].as_u64()), (Some(false), Some(1)));
+    let after = node(&mut conn);
+    assert_eq!(after.pending_entries.iter().map(|e| &e.key).collect::<Vec<_>>(), vec![&cron[0]]);
+    assert!(after.monitored && !after.validated);
+    // L'ancienne liste ne vaut plus rien
+    let stale = conn.intrusion_validate_selection("k3s-dev", &before.pending_digest, &Selection::Only(cron.clone()));
+    assert!(matches!(stale, Err(Error::Api { status: 409, .. })));
+
+    // Un serveur d'avant la v0.20 validerait toute la liste : rien ne lui est envoyé
+    let old = MockServer::start("Ancien").unwrap();
+    old.before_selection();
+    let (_, mut conn) = approved(&old);
+    let before = node(&mut conn);
+    let refused = conn.intrusion_validate_selection("k3s-dev", &before.pending_digest, &Selection::Except(cron));
+    assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+    assert_eq!(node(&mut conn).pending_entries.len(), before.pending_entries.len(), "rien n'est validé");
+}
+
+#[test]
 fn forget_revokes_device() {
     let srv = MockServer::start("test").unwrap();
     srv.set_auto_approve(true);

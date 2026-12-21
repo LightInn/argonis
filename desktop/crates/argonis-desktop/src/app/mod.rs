@@ -23,7 +23,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use argonis_client::mock::MockServer;
 use argonis_client::model::{DeviceStatus, Finding, FindingFilter, IntrusionLot, IntrusionReport, Summary, Vuln};
-use argonis_client::{Client, Connection, Error, PairingLink, Profile, ProfileStore};
+use argonis_client::{Client, Connection, Error, PairingLink, Profile, ProfileStore, Selection};
 use eframe::egui;
 
 use crate::common::settings::Settings;
@@ -191,6 +191,15 @@ pub fn limited_sentence(folder: &str) -> String {
         "Cet accès ne voit qu'un dossier".to_owned()
     } else {
         format!("Cet accès ne voit que le dossier {folder}")
+    }
+}
+
+/// « Sélection validée sur srv-a : 2 éléments attendent encore. »
+fn selection_done(node: &str, out: &serde_json::Value) -> String {
+    match out.get("pending").and_then(serde_json::Value::as_u64) {
+        Some(0) | None => format!("Sélection validée sur {node}."),
+        Some(1) => format!("Sélection validée sur {node} : 1 élément attend encore."),
+        Some(p) => format!("Sélection validée sur {node} : {p} éléments attendent encore."),
     }
 }
 
@@ -765,6 +774,18 @@ impl App {
         });
     }
 
+    /// Valide une sélection dans la liste relue d'une machine (v0.20) : tout sauf ce qui est mis
+    /// de côté, ou exactement les éléments gardés d'un lot. Un serveur plus ancien n'en reçoit rien.
+    pub fn intrusion_validate_selection(&mut self, id: &str, node: &str, digest: &str, sel: Selection) {
+        let Some(conn) = self.view(id).conn.clone() else { return };
+        self.view(id).intrusion_busy = true;
+        let (id, node, digest) = (id.to_owned(), node.to_owned(), digest.to_owned());
+        self.spawn(move || {
+            let r = sync::lock(&conn).intrusion_validate_selection(&node, &digest, &sel);
+            Msg::IntrusionDone(id, r.map(|out| selection_done(&node, &out)))
+        });
+    }
+
     pub fn open_vuln(&mut self, id: &str, vuln_id: &str) {
         let v = self.view(id);
         let Some(conn) = v.conn.clone() else { return };
@@ -1137,6 +1158,11 @@ impl App {
                 self.refresh_intrusion(id);
             }
             Err(e) if self.limited_refusal(id, &e) => self.view(id).intrusion_busy = false,
+            // Un serveur d'avant la v0.20 : rien ne lui a été envoyé, rien n'est validé
+            Err(Error::Unsupported(why)) => {
+                self.view(id).intrusion_busy = false;
+                self.warn(format!("Rien n'est validé : {why}."));
+            }
             Err(e) => {
                 self.view(id).intrusion_busy = false;
                 let stale = matches!(e.api_code(), Some(argonis_client::error::ApiCode::Other(c)) if c == "stale");

@@ -21,7 +21,7 @@ pub mod tls;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 
-pub use api::{Client, Connection};
+pub use api::{Client, Connection, Selection};
 pub use error::{Error, Result};
 pub use pairing::PairingLink;
 pub use profile::{Profile, ProfileStore};

@@ -97,6 +97,9 @@ pub enum Error {
     /// Profil enregistré illisible
     #[error("profil local illisible : {0}")]
     Profile(String),
+    /// Le serveur ne connaît pas encore cette fonction : rien ne lui a été demandé
+    #[error("{0}")]
+    Unsupported(String),
 }
 
 impl Error {
@@ -111,7 +114,8 @@ impl Error {
             | Self::Decode(_)
             | Self::Challenge(_)
             | Self::Io(_)
-            | Self::Profile(_) => None,
+            | Self::Profile(_)
+            | Self::Unsupported(_) => None,
         }
     }
 

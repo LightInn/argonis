@@ -21,7 +21,7 @@ use std::io::{BufRead, Write};
 
 use argonis_client::error::ApiCode;
 use argonis_client::model::DeviceStatus;
-use argonis_client::{Connection, Error, Profile, ProfileStore};
+use argonis_client::{Connection, Error, Profile, ProfileStore, Selection};
 use serde_json::{Map, Value, json};
 
 use crate::common::version;
@@ -353,13 +353,15 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_intrusion_validate",
             title: "Valider la référence d'une machine",
-            description: "ÉCRIT SUR LE SERVEUR : valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Les attendus (expected) en font partie. Ne l'appelez qu'après avoir montré cette liste à l'utilisateur (à regarder d'abord, attendus au moins comptés) et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Avec lot (l'id d'un lot de pending_lots) et le digest de ce lot, ne valide que lui, après l'avoir montré et obtenu l'accord pour ce lot-là : le reste attend, la machine est surveillée. Tant qu'un lot single=true reste, la machine entière n'est validée qu'avec all=true, sur demande de l'utilisateur pour toute la liste. Si un passage a changé le lot ou la liste depuis, le serveur refuse (stale) : relisez avec l'utilisateur.",
+            description: "ÉCRIT SUR LE SERVEUR : valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Les attendus (expected) en font partie. Ne l'appelez qu'après avoir montré cette liste à l'utilisateur (à regarder d'abord, attendus au moins comptés) et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Avec lot (l'id d'un lot de pending_lots) et le digest de ce lot, ne valide que lui, après l'avoir montré et obtenu l'accord pour ce lot-là : le reste attend, la machine est surveillée. Tant qu'un lot single=true reste, la machine entière n'est validée qu'avec all=true, sur demande de l'utilisateur pour toute la liste. Si un passage a changé le lot ou la liste depuis, le serveur refuse (stale) : relisez avec l'utilisateur. On peut aussi laisser des éléments de côté (serveur v0.20) : except (tout sauf ces keys de pending_entries, par exemple deux ports à fermer d'abord) ou only (exactement ces keys), avec le pending_digest de la liste (jamais le digest d'un lot) ; montrez à l'utilisateur ce qui sera validé et ce qui restera de côté, et obtenez son accord pour cette sélection-là. Les éléments de côté attendent et signalent s'ils changent (pending dans la réponse). except qui laisse passer un élément single=true (accès : clé SSH, sudoers, compte) demande all=true, comme la liste entière. Un serveur plus ancien ne sait pas faire : rien n'est validé, il le dit.",
             props: json!({
                 "node": s("string", "la machine (nom vu dans argonis_intrusion)"),
                 "digest": s("string", "le digest du lot relu, ou le pending_digest de la liste entière, tel quel"),
                 "lot": s("string", "l'id d'un lot de pending_lots, relu avec l'utilisateur ; vide : toute la liste"),
                 "keys": {"type": "array", "items": {"type": "string"}, "description": "à la place de lot : les keys d'un lot, telles quelles"},
                 "all": s("boolean", "toute la liste alors que des lots single=true restent : seulement si l'utilisateur l'a demandé pour la liste entière"),
+                "except": {"type": "array", "items": {"type": "string"}, "description": "toute la liste relue sauf ces keys de pending_entries, laissées de côté (digest : le pending_digest)"},
+                "only": {"type": "array", "items": {"type": "string"}, "description": "exactement ces keys de pending_entries (digest : le pending_digest)"},
             }),
             required: &["node", "digest"],
             read_only: false,
@@ -957,6 +959,16 @@ impl Hub {
         if !lot.is_empty() && !keys.is_empty() {
             return Err("lot ou keys, pas les deux : lot suffit (l'id d'un lot de pending_lots)".into());
         }
+        let (only, except) = (key_list(a, "only"), key_list(a, "except"));
+        if !only.is_empty() || !except.is_empty() {
+            if !only.is_empty() && !except.is_empty() || !lot.is_empty() || !keys.is_empty() {
+                return Err(
+                    "only, except, lot et keys s'excluent : une sélection porte sur la liste entière relue".into()
+                );
+            }
+            let selection = if only.is_empty() { Selection::Except(except) } else { Selection::Only(only) };
+            return self.validate_selection(a, &node, &digest, &selection);
+        }
         if keys.is_empty() {
             // Un lot nommé, ou la machine entière : les lots du serveur, tels qu'il les voit
             // maintenant (un lot changé depuis la relecture, le digest le refuse)
@@ -993,6 +1005,45 @@ impl Hub {
         }
     }
 
+    /// Une sélection dans la liste relue (v0.20) : `only`, ou toute la liste sauf `except`.
+    /// Un `except` qui laisse passer un accès à relire seul (lot `single`) demande `all`, comme
+    /// la liste entière ; le client sonde le serveur et n'envoie rien à un serveur plus ancien.
+    fn validate_selection(
+        &mut self,
+        a: &Args<'_>,
+        node: &str,
+        digest: &str,
+        selection: &Selection,
+    ) -> Result<Value, Fail> {
+        if let Selection::Except(except) = selection {
+            let lots = self.pending_lots(a.server, node)?;
+            let passing: Vec<Value> = lots
+                .into_iter()
+                .filter(|l| l["keys"].as_array().is_some_and(|k| k.iter().any(|k| !except.iter().any(|x| k == x))))
+                .collect();
+            whole_allowed(&passing, a.flag("all") == Some(true))?;
+        }
+        let p = self.pick(a.server)?;
+        let (label, c) = self.conn(a.server)?;
+        match c.intrusion_validate_selection(node, digest, selection) {
+            Ok(mut out) => {
+                if let Some(o) = out.as_object_mut() {
+                    o.insert("server".into(), Value::String(label));
+                    if let Selection::Except(except) = selection {
+                        o.insert("left_aside".into(), json!(except));
+                    }
+                }
+                Ok(out)
+            }
+            Err(e @ Error::Api { status: 409, .. }) => Err(format!(
+                "{} : la liste a changé depuis sa relecture, rien n'est validé ; rappelez argonis_intrusion, montrez la nouvelle liste et la sélection à l'utilisateur et redemandez son accord.",
+                explain(&p, &e)
+            )),
+            Err(e @ Error::Unsupported(_)) => Err(format!("{} : {e}", p.label())),
+            Err(e) => Err(explain(&p, &e)),
+        }
+    }
+
     /// Les lots de la référence en attente de `node` (vide : un serveur qui ne range pas en
     /// lots, ou rien à valider)
     fn pending_lots(&mut self, server: Option<&str>, node: &str) -> Result<Vec<Value>, Fail> {
@@ -1024,6 +1075,17 @@ impl Hub {
             .collect();
         Ok(json!({"servers": list}))
     }
+}
+
+/// Une liste de clés (`only`, `except`), sans les blancs autour ni les vides
+fn key_list(a: &Args<'_>, k: &str) -> Vec<String> {
+    a.map
+        .get(k)
+        .and_then(Value::as_array)
+        .map(|v| {
+            v.iter().filter_map(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).map(str::to_owned).collect()
+        })
+        .unwrap_or_default()
 }
 
 /// La machine entière ne se valide pas d'un geste tant que des éléments se relisent un par un
@@ -1611,6 +1673,46 @@ mod tests {
         assert_eq!((got.len(), &got[0]["id"], &got[1]["id"]), (2, &ids[0], &ids[2]), "dans l'ordre demandé");
         assert!(got[0]["steps"].is_array(), "le détail");
         assert_eq!(one["missing"], json!(["image|disparue"]));
+    }
+
+    #[test]
+    fn a_reviewed_list_is_validated_but_for_a_few_lines() {
+        let cron = "cron:/etc/cron.d/backup";
+        let out = session(&[
+            // La clé SSH de deploy se relit seule : « tout sauf la tâche » la ferait passer
+            call(
+                1,
+                "argonis_intrusion_validate",
+                json!({"node": "k3s-dev", "digest": "demo-digest", "except": [cron]}),
+            ),
+            call(
+                2,
+                "argonis_intrusion_validate",
+                json!({"node": "k3s-dev", "digest": "demo-digest", "except": [cron], "lot": "origine"}),
+            ),
+            call(
+                3,
+                "argonis_intrusion_validate",
+                json!({"node": "k3s-dev", "digest": "demo-digest", "except": [cron], "all": true}),
+            ),
+            call(4, "argonis_intrusion", json!({"node": "k3s-dev"})),
+        ]);
+        let refused = out[0]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(refused.contains("all=true") && refused.contains("Clé SSH de deploy"), "{refused}");
+        assert_eq!(out[1]["result"]["isError"], true, "une sélection ne se mêle pas d'un lot");
+        let ok = result(&out[2]);
+        assert_eq!((ok["validated"].as_bool(), ok["pending"].as_u64()), (Some(false), Some(1)));
+        assert_eq!(ok["left_aside"], json!([cron]));
+        let n = &result(&out[3])["nodes"][0];
+        assert_eq!(n["pending_entries"].as_array().unwrap().len(), 1, "la tâche attend, seule");
+
+        // only : exactement ces éléments, nommés un à un
+        let out = session(&[call(
+            1,
+            "argonis_intrusion_validate",
+            json!({"node": "k3s-dev", "digest": "demo-digest", "only": ["user:_apt", "unit:ssh.service"]}),
+        )]);
+        assert_eq!(result(&out[0])["pending"], 3);
     }
 
     #[test]

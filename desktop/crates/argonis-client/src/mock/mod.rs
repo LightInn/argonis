@@ -66,6 +66,8 @@ struct State {
     /// (`folder_all`, la démonstration `ARGONIS_DEMO_FOLDER`)
     folders: HashMap<String, String>,
     folder_all: Option<String>,
+    /// Joue un serveur d'avant la v0.20 : `only` et `except` sont ignorés à la validation
+    before_selection: bool,
     requests: Vec<String>,
 }
 
@@ -236,6 +238,12 @@ impl MockServer {
     /// Limite tout appareil à la lecture d'un dossier : la démonstration d'un accès partagé.
     pub fn limit_all(&self, folder: &str) {
         self.state().folder_all = Some(folder.to_owned());
+    }
+
+    /// Joue un serveur d'avant la v0.20, qui ignore une sélection (`only`, `except`) et valide
+    /// alors toute la liste : ce que le client doit éviter.
+    pub fn before_selection(&self) {
+        self.state().before_selection = true;
     }
 
     /// Requêtes reçues ("MÉTHODE chemin"), pour les tests.

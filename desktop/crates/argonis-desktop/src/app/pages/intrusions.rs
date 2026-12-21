@@ -4,9 +4,11 @@
 //! référence est un geste d'humain : la liste de ce qu'elle contient est sous les yeux.
 
 use crate::common::num;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::time::SystemTime;
 
+use argonis_client::Selection;
 use argonis_client::model::{IntrusionEntry, IntrusionLot, IntrusionNode, IntrusionReport, IntrusionSignal};
 use eframe::egui;
 
@@ -21,6 +23,8 @@ enum Act {
     Triage(i64, &'static str, String),
     Validate(String, String),
     ValidateLot(String, IntrusionLot),
+    /// Une sélection dans la liste relue (v0.20) : machine, `pending_digest`, sélection
+    ValidateSelection(String, String, Selection),
     Refresh,
 }
 
@@ -123,6 +127,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Some(Act::Triage(sid, status, note)) => app.intrusion_triage(&id, sid, status, &note),
         Some(Act::Validate(node, digest)) => app.intrusion_validate(&id, &node, &digest),
         Some(Act::ValidateLot(node, lot)) => app.intrusion_validate_lot(&id, &node, lot),
+        Some(Act::ValidateSelection(node, digest, sel)) => app.intrusion_validate_selection(&id, &node, &digest, sel),
         None => {}
     }
 }
@@ -273,35 +278,86 @@ fn baseline_review(ui: &mut egui::Ui, n: &IntrusionNode, complete: bool, act: &m
     ui.label(theme::T_SM.rich(review_head(review, expected, complete), theme::SUB2))
         .on_hover_text("Tant que la référence n'est pas validée, seules les règles absolues produisent un signal.");
     ui.add_space(theme::S2);
+    let mut aside = Aside::load(ui, n);
     if !n.pending_lots.is_empty() {
-        lots_review(ui, n, act);
+        lots_review(ui, n, &mut aside, act);
+        aside.store(ui, n);
         return;
     }
     // Ce qui mérite un regard d'abord ; l'origine démontrée, repliée
     for e in n.pending_entries.iter().filter(|e| !e.expected) {
-        entry_row(ui, e);
+        entry_row(ui, e, Some(&mut aside));
     }
     if expected > 0 {
         let head = format!("{expected} {}", if expected > 1 { "attendus" } else { "attendu" });
         egui::CollapsingHeader::new(theme::T_XS.rich(head, theme::SUB)).id_salt(("expected", &n.node)).show(ui, |ui| {
             for e in n.pending_entries.iter().filter(|e| e.expected) {
-                entry_row(ui, e);
+                entry_row(ui, e, Some(&mut aside));
             }
         });
     }
     ui.add_space(theme::S2);
-    // La validation porte sur la liste entière, repliée comprise : le bouton le dit
-    let label = format!("J'ai relu : valider les {} éléments", n.pending_entries.len().max(n.pending as usize));
-    if !n.pending_digest.is_empty() && w::button_ex(ui, Some(Icon::Check), &label, ButtonKind::Primary, true).clicked()
+    // La validation porte sur la liste entière, repliée comprise, moins ce qui est mis de côté :
+    // le bouton le dit
+    let total = n.pending_entries.len().max(n.pending as usize);
+    let (label, enabled) = whole_button(total, aside.keys.len());
+    if !n.pending_digest.is_empty()
+        && w::button_ex(ui, Some(Icon::Check), &label, ButtonKind::Primary, enabled).clicked()
     {
-        *act = Some(Act::Validate(n.node.clone(), n.pending_digest.clone()));
+        *act = Some(if aside.keys.is_empty() {
+            Act::Validate(n.node.clone(), n.pending_digest.clone())
+        } else {
+            Act::ValidateSelection(
+                n.node.clone(),
+                n.pending_digest.clone(),
+                Selection::Except(aside.keys.iter().cloned().collect()),
+            )
+        });
+    }
+    aside.store(ui, n);
+}
+
+/// Les éléments qu'une personne laisse de côté avant de valider (v0.20) : ils attendent et
+/// signalent s'ils changent. Gardés le temps de la relecture, sans ce qui a quitté la liste.
+struct Aside {
+    keys: BTreeSet<String>,
+}
+
+impl Aside {
+    fn id(n: &IntrusionNode) -> egui::Id {
+        egui::Id::unique("intrusion-aside").with(&n.node)
+    }
+
+    fn load(ui: &egui::Ui, n: &IntrusionNode) -> Self {
+        let mut keys: BTreeSet<String> = ui.data(|d| d.get_temp(Self::id(n))).unwrap_or_default();
+        keys.retain(|k| n.pending_entries.iter().any(|e| &e.key == k));
+        Self { keys }
+    }
+
+    fn store(self, ui: &egui::Ui, n: &IntrusionNode) {
+        ui.data_mut(|d| d.insert_temp(Self::id(n), self.keys));
+    }
+
+    /// Les clés d'un lot qui seront validées
+    fn kept(&self, l: &IntrusionLot) -> Vec<String> {
+        l.keys.iter().filter(|k| !self.keys.contains(*k)).cloned().collect()
+    }
+}
+
+/// Le bouton de la liste entière : « J'ai relu : valider les 5 éléments », ou « … valider 3,
+/// laisser 2 de côté » ; éteint si tout est de côté
+fn whole_button(total: usize, aside: usize) -> (String, bool) {
+    match aside {
+        0 => (format!("J'ai relu : valider les {total} éléments"), true),
+        a if a >= total => ("Tout est de côté : rien à valider".to_owned(), false),
+        a => (format!("J'ai relu : valider {}, laisser {a} de côté", total - a), true),
     }
 }
 
 /// La référence d'un serveur rempli, rangée en lots : chacun se relit et se valide à part, ce
 /// qui donne un accès (clé SSH, sudoers, compte…) un par un. Jamais toute la machine d'un clic :
 /// le reste attend, la machine est surveillée dès le premier lot.
-fn lots_review(ui: &mut egui::Ui, n: &IntrusionNode, act: &mut Option<Act>) {
+fn lots_review(ui: &mut egui::Ui, n: &IntrusionNode, aside: &mut Aside, act: &mut Option<Act>) {
     // Ce qui se relit seul d'abord, puis les familles
     let (singles, families): (Vec<&IntrusionLot>, Vec<&IntrusionLot>) = n.pending_lots.iter().partition(|l| l.single);
     for l in singles.into_iter().chain(families) {
@@ -315,10 +371,18 @@ fn lots_review(ui: &mut egui::Ui, n: &IntrusionNode, act: &mut Option<Act>) {
             if !l.contains.is_empty() {
                 ui.label(theme::T_XS.rich(&l.contains, theme::SUB));
             }
-            if w::button_ex(ui, Some(Icon::Check), &lot_button(l), ButtonKind::Secondary, !l.digest.is_empty())
-                .clicked()
-            {
-                *act = Some(Act::ValidateLot(n.node.clone(), l.clone()));
+            // Un lot dont des éléments sont de côté se valide par sélection : exactement les autres,
+            // sur la liste entière relue
+            let kept = aside.kept(l);
+            let set_aside = l.keys.len() - kept.len();
+            let ready =
+                if set_aside == 0 { !l.digest.is_empty() } else { !kept.is_empty() && !n.pending_digest.is_empty() };
+            if w::button_ex(ui, Some(Icon::Check), &lot_button(l, set_aside), ButtonKind::Secondary, ready).clicked() {
+                *act = Some(if set_aside == 0 {
+                    Act::ValidateLot(n.node.clone(), l.clone())
+                } else {
+                    Act::ValidateSelection(n.node.clone(), n.pending_digest.clone(), Selection::Only(kept))
+                });
             }
         });
         if l.single {
@@ -331,7 +395,7 @@ fn lots_review(ui: &mut egui::Ui, n: &IntrusionNode, act: &mut Option<Act>) {
                 ui,
                 |ui| {
                     for e in &entries {
-                        entry_row(ui, e);
+                        entry_row(ui, e, Some(&mut *aside));
                     }
                 },
             );
@@ -340,10 +404,16 @@ fn lots_review(ui: &mut egui::Ui, n: &IntrusionNode, act: &mut Option<Act>) {
     }
 }
 
-/// « C'est à moi » pour un élément seul, « Valider les 14 » pour un lot
-fn lot_button(l: &IntrusionLot) -> String {
-    match l.count {
+/// « C'est à moi » pour un élément seul, « Valider les 14 » pour un lot, « Valider les 12
+/// (2 de côté) » quand des éléments sont laissés de côté
+fn lot_button(l: &IntrusionLot, aside: usize) -> String {
+    match l.count as usize {
         _ if l.single => "C'est à moi".to_owned(),
+        c if aside > 0 => match c.saturating_sub(aside) {
+            0 => "Tout est de côté".to_owned(),
+            1 => format!("Valider 1 ({aside} de côté)"),
+            k => format!("Valider les {k} ({aside} de côté)"),
+        },
         0 | 1 => "Valider".to_owned(),
         c => format!("Valider les {c}"),
     }
@@ -378,9 +448,21 @@ fn review_head(review: usize, expected: usize, complete: bool) -> String {
     }
 }
 
-/// Un élément de la référence : son contrôle, son nom, pourquoi (le fichier au survol)
-fn entry_row(ui: &mut egui::Ui, e: &IntrusionEntry) {
+/// Un élément de la référence : son contrôle, son nom, pourquoi (le fichier au survol) ;
+/// avec `aside`, un interrupteur qui le laisse de côté (allumé : il sera validé)
+fn entry_row(ui: &mut egui::Ui, e: &IntrusionEntry, aside: Option<&mut Aside>) {
     let r = ui.horizontal(|ui| {
+        if let Some(aside) = aside {
+            let mut kept = !aside.keys.contains(&e.key);
+            let hint = "Éteint : cet élément est laissé de côté. Il n'est pas validé, il attend et signale s'il change (serveur v0.20).";
+            if w::switch(ui, &mut kept).on_hover_text(hint).changed() {
+                if kept {
+                    aside.keys.remove(&e.key);
+                } else {
+                    aside.keys.insert(e.key.clone());
+                }
+            }
+        }
         ui.label(theme::T_2XS.rich(&e.check, theme::SUB));
         ui.label(theme::T_13.rich(&e.title, theme::TEXT));
         if !e.reason.is_empty() {
@@ -497,9 +579,16 @@ mod tests {
     #[test]
     fn a_lot_button_says_what_it_validates() {
         let l = |count, single| IntrusionLot { count, single, ..Default::default() };
-        assert_eq!(lot_button(&l(14, false)), "Valider les 14");
-        assert_eq!(lot_button(&l(1, false)), "Valider");
-        assert_eq!(lot_button(&l(1, true)), "C'est à moi");
+        assert_eq!(lot_button(&l(14, false), 0), "Valider les 14");
+        assert_eq!(lot_button(&l(1, false), 0), "Valider");
+        assert_eq!(lot_button(&l(1, true), 0), "C'est à moi");
+        // v0.20 : des éléments laissés de côté
+        assert_eq!(lot_button(&l(14, false), 2), "Valider les 12 (2 de côté)");
+        assert_eq!(lot_button(&l(3, false), 2), "Valider 1 (2 de côté)");
+        assert_eq!(lot_button(&l(2, false), 2), "Tout est de côté");
+        assert_eq!(whole_button(5, 0), ("J'ai relu : valider les 5 éléments".to_owned(), true));
+        assert_eq!(whole_button(5, 2), ("J'ai relu : valider 3, laisser 2 de côté".to_owned(), true));
+        assert!(!whole_button(2, 2).1, "tout de côté : rien à valider");
     }
 
     #[test]

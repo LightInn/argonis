@@ -170,6 +170,15 @@ impl Client {
     }
 }
 
+/// Une sélection dans la liste relue d'une machine (v0.20), des `key` de `pending_entries`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selection {
+    /// Toute la liste sauf ces éléments, qui attendent
+    Except(Vec<String>),
+    /// Exactement ces éléments
+    Only(Vec<String>),
+}
+
 /// Session ouverte sur un principal. Le jeton (15 min) est renouvelé tout seul par un
 /// nouveau défi quand le serveur répond 401.
 ///
@@ -338,6 +347,59 @@ impl Connection {
             &["api", "v1", "intrusion", "validate"],
             &serde_json::json!({"node": node, "keys": keys, "digest": digest}),
         )
+    }
+
+    /// Valide une sélection dans la liste relue de `node` (v0.20) : toute la liste sauf des
+    /// éléments (`Selection::Except`), ou exactement ceux-là (`Selection::Only`), des `key` de
+    /// `pending_entries` ; `digest` est le `pending_digest` de la liste. Le reste attend.
+    ///
+    /// Un serveur plus ancien ignorerait la sélection et validerait toute la liste : le serveur
+    /// est d'abord sondé ([`Connection::validates_selection`]), et rien n'est envoyé s'il ne sait
+    /// pas faire.
+    ///
+    /// # Errors
+    ///
+    /// Voir [`Connection`] ; [`Error::Unsupported`] pour un serveur d'avant la v0.20 ; 409 `stale`
+    /// si la liste a bougé ; 400 pour une clé absente ou une sélection qui ne laisse rien.
+    pub fn intrusion_validate_selection(
+        &mut self,
+        node: &str,
+        digest: &str,
+        selection: &Selection,
+    ) -> Result<serde_json::Value> {
+        if !self.validates_selection(node)? {
+            return Err(Error::Unsupported(
+                "ce serveur Argonis ne sait pas encore valider une sélection (v0.20) : rien n'a été validé ; \
+                 mettez-le à jour, ou validez lot par lot"
+                    .into(),
+            ));
+        }
+        let (field, keys) = match selection {
+            Selection::Except(k) => ("except", k),
+            Selection::Only(k) => ("only", k),
+        };
+        let mut body = serde_json::json!({"node": node, "digest": digest});
+        if let Some(o) = body.as_object_mut() {
+            o.insert(field.into(), serde_json::json!(keys));
+        }
+        self.post_json(&["api", "v1", "intrusion", "validate"], &body)
+    }
+
+    /// Le serveur sait-il valider une sélection (v0.20) ? Une sonde qui ne peut rien valider (un
+    /// digest qui n'en est pas un) : un serveur v0.20 refuse `keys` avec `only` (400), un plus
+    /// ancien ignore `only` et refuse le digest (409), ou n'a pas la route (404).
+    ///
+    /// # Errors
+    ///
+    /// Voir [`Connection`] : toute autre réponse (403 d'un accès limité, panne) est remontée.
+    pub fn validates_selection(&mut self, node: &str) -> Result<bool> {
+        let probe =
+            serde_json::json!({"node": node, "digest": "sonde-selection", "keys": ["sonde"], "only": ["sonde"]});
+        match self.post_json(&["api", "v1", "intrusion", "validate"], &probe) {
+            Err(Error::Api { status: 400, code: ApiCode::InvalidRequest, .. }) => Ok(true),
+            Ok(_) | Err(Error::Api { status: 404 | 405 | 409, .. }) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// Enregistre une décision sur un signal : open, `in_progress`, accepted ou `false_positive`.

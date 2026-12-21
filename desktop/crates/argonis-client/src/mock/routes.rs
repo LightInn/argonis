@@ -11,8 +11,8 @@ use url::Url;
 
 use super::{Challenge, Device, MockServer, State, demo, random_bytes, random_token};
 use crate::model::{
-    ActionDecision, ChallengeRequest, ChallengeResponse, DeviceStatus, Finding, Findings, HistoryQuery, PairRequest,
-    PairResponse, SEVERITIES, SessionRequest, SessionResponse, StatusResponse, priority_rank, rfc3339,
+    ActionDecision, ChallengeRequest, ChallengeResponse, DeviceStatus, Finding, Findings, HistoryQuery, IntrusionNode,
+    PairRequest, PairResponse, SEVERITIES, SessionRequest, SessionResponse, StatusResponse, priority_rank, rfc3339,
 };
 use crate::pairing::verification_code;
 
@@ -479,11 +479,21 @@ fn intrusion_validate(st: &mut State, ctx: &Ctx<'_>) -> Reply {
     let Some(n) = st.intrusion.nodes.iter_mut().find(|n| n.node == node) else {
         return err(404, "not_found", "machine inconnue");
     };
-    let keys: BTreeSet<&str> = req
-        .get("keys")
-        .and_then(Value::as_array)
-        .map(|k| k.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+    let list = |k: &str| -> BTreeSet<String> {
+        req.get(k)
+            .and_then(Value::as_array)
+            .map(|k| k.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default()
+    };
+    let (only, except) = if st.before_selection { Default::default() } else { (list("only"), list("except")) };
+    let keys = list("keys");
+    let keys: BTreeSet<&str> = keys.iter().map(String::as_str).collect();
+    if !only.is_empty() || !except.is_empty() {
+        if !keys.is_empty() || (!only.is_empty() && !except.is_empty()) {
+            return err(400, "invalid_request", "keys (un lot), only et except s'excluent");
+        }
+        return validate_selection(n, &node, &digest, &only, &except);
+    }
     if !keys.is_empty() {
         // Un lot se valide entier et tel qu'il a été vu
         let Some(i) = n
@@ -515,6 +525,46 @@ fn intrusion_validate(st: &mut State, ctx: &Ctx<'_>) -> Reply {
     n.pending_lots.clear();
     n.pending_digest.clear();
     (200, json!({"node": node, "validated": true}))
+}
+
+/// Une sélection dans la liste relue (v0.20) : `only`, exactement ces éléments ; `except`, tous
+/// sauf ceux-là. Le reste attend, ses lots perdent ce qui a été validé.
+fn validate_selection(
+    n: &mut IntrusionNode,
+    node: &str,
+    digest: &str,
+    only: &BTreeSet<String>,
+    except: &BTreeSet<String>,
+) -> Reply {
+    if n.pending_digest != digest {
+        return err(409, "stale", "la référence a changé depuis votre relecture");
+    }
+    let known: BTreeSet<&str> = n.pending_entries.iter().map(|e| e.key.as_str()).collect();
+    if let Some(k) = only.iter().chain(except).find(|k| !known.contains(k.as_str())) {
+        return err(400, "invalid_request", &format!("élément absent de la liste relue : {k}"));
+    }
+    let chosen: BTreeSet<String> = known
+        .iter()
+        .filter(|k| if only.is_empty() { !except.contains(**k) } else { only.contains(**k) })
+        .map(|k| (*k).to_owned())
+        .collect();
+    if chosen.is_empty() {
+        return err(400, "invalid_request", "la sélection ne laisse rien à valider");
+    }
+    n.pending_entries.retain(|e| !chosen.contains(&e.key));
+    for l in &mut n.pending_lots {
+        l.keys.retain(|k| !chosen.contains(k));
+        l.count = u32::try_from(l.keys.len()).unwrap_or(u32::MAX);
+        l.digest = format!("demo-lot-{}-{}", l.id, l.count);
+    }
+    n.pending_lots.retain(|l| !l.keys.is_empty());
+    n.monitored = true;
+    n.validated = n.pending_entries.is_empty();
+    n.pending = u32::try_from(n.pending_entries.len()).unwrap_or(u32::MAX);
+    n.pending_expected = u32::try_from(n.pending_entries.iter().filter(|e| e.expected).count()).unwrap_or(u32::MAX);
+    n.pending_review = n.pending - n.pending_expected;
+    n.pending_digest = if n.validated { String::new() } else { format!("demo-digest-{}", n.pending) };
+    (200, json!({"node": node, "validated": n.validated, "pending": n.pending}))
 }
 
 fn intrusion_triage(st: &mut State, ctx: &Ctx<'_>) -> Reply {

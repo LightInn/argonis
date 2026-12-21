@@ -59,7 +59,7 @@ func labelTypo(l string) string {
 	if !ok || !known || slices.Contains(vals, val) {
 		return ""
 	}
-	want := closest(val, vals, labelWords)
+	want := closest(val, vals, labelWords, slices.Contains(strictFamilies, fam))
 	if want == "" && !slices.Contains(strictFamilies, fam) {
 		return ""
 	}
@@ -100,21 +100,25 @@ func checkPatternPrefix(p string) error {
 	if !ok || pre == "" || slices.Contains(fleetFields, pre) || strings.ContainsAny(pre, "*?[./") {
 		return nil
 	}
-	if want := closest(pre, fleetFields, fieldWords); want != "" {
+	if want := closest(pre, fleetFields, fieldWords, true); want != "" {
 		return fmt.Errorf("« %s: » n'est pas un champ, vouliez-vous « %s: » ? (champs : %s)", pre, want, strings.Join(fleetFields, ", "))
 	}
 	return nil
 }
 
 // closest : la valeur connue que s désigne sans doute (un mot courant, ou à deux lettres près),
-// "" si aucune.
-func closest(s string, known []string, words map[string]string) string {
+// "" si aucune. Sans strict (une famille dont les autres valeurs sont libres, comme env:), seule
+// une lettre manquante ou changée compte : env:prod2, env:prod-eu ou env:testnet sont voulues.
+func closest(s string, known []string, words map[string]string, strict bool) string {
 	s = foldAccents(s)
 	if w, ok := words[s]; ok {
 		return w
 	}
 	if len([]rune(s)) < 3 {
 		return ""
+	}
+	if !strict {
+		return oneLetterOff(s, known)
 	}
 	best, dist := "", 3
 	for _, k := range known {
@@ -128,6 +132,17 @@ func closest(s string, known []string, words map[string]string) string {
 	// Plus loin, un mot qui commence par la valeur connue, ou son début (« production », « proj »).
 	for _, k := range known {
 		if strings.HasPrefix(s, k) || strings.HasPrefix(k, s) {
+			return k
+		}
+	}
+	return ""
+}
+
+// oneLetterOff : la valeur connue dont s n'a qu'une lettre manquante ou changée (« pro »), "" si
+// aucune ; une lettre de plus (« prod2 ») est voulue.
+func oneLetterOff(s string, known []string) string {
+	for _, k := range known {
+		if len(s) <= len(k) && editDistance(s, k) == 1 {
 			return k
 		}
 	}

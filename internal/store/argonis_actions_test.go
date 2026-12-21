@@ -184,3 +184,39 @@ func TestArgonisActionInPlan(t *testing.T) {
 		t.Errorf("dossier client-a : seulement nexus, %+v", as)
 	}
 }
+
+// Le titre ne prend pas une nouveauté qui commence par sa zone (« Chart Helm : … ») : la plus
+// récente sans zone, sinon aucune phrase.
+func TestArgonisTitlePhrase(t *testing.T) {
+	lags := []ArgonisLag{{Name: "xenos", Behind: 2}}
+	zone := update.Published{Tag: "v0.15.0", Headline: "Chart Helm : rbac.pullSecrets nomme les secrets"}
+	plain := update.Published{Tag: "v0.14.0", Headline: "Décider d'un geste entier"}
+	if got := argonisTitle(lags, []update.Published{zone, plain}); got != "Argonis a 2 versions de retard sur xenos : décider d'un geste entier, et plus" {
+		t.Errorf("%q", got)
+	}
+	if got := argonisTitle(lags[:1], []update.Published{zone}); got != "Argonis a 2 versions de retard sur xenos" {
+		t.Errorf("%q", got)
+	}
+}
+
+// Sans liste relue, la dernière version y entre quand même avec sa date : la grâce d'un jour
+// laissée à l'installation automatique tient.
+func TestNoteArgonisRelease(t *testing.T) {
+	ctx := t.Context()
+	st := openTest(t)
+	if err := st.SetArgonisReleases(ctx, []update.Published{{Tag: "v0.15.0"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := st.NoteArgonisRelease(ctx, update.Published{Tag: "v0.16.0", Date: "2026-12-20T10:00:00Z"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.NoteArgonisRelease(ctx, update.Published{Tag: "desktop-v0.12.0"}); err != nil {
+		t.Fatal(err)
+	}
+	rels := st.storedReleases(ctx)
+	if len(rels.Releases) != 2 || rels.Releases[0].Tag != "v0.16.0" || rels.Complete {
+		t.Fatalf("%+v", rels)
+	}
+}

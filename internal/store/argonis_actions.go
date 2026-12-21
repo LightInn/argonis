@@ -62,6 +62,16 @@ func (s *Store) SetArgonisReleases(ctx context.Context, rels []update.Published,
 	return s.SetMeta(ctx, MetaArgonisReleases, string(b))
 }
 
+// NoteArgonisRelease ajoute une version à la liste gardée si elle y manque (la liste n'a pas
+// pu être relue) : sa date garde le délai laissé à l'installation automatique.
+func (s *Store) NoteArgonisRelease(ctx context.Context, rel update.Published) error {
+	rels := s.storedReleases(ctx)
+	if !update.Official(rel.Tag) || slices.ContainsFunc(rels.Releases, func(r update.Published) bool { return r.Tag == rel.Tag }) {
+		return nil
+	}
+	return s.SetArgonisReleases(ctx, append([]update.Published{rel}, rels.Releases...), rels.Complete)
+}
+
 // NoteArgonisSelf enregistre la version du collecteur et son installation automatique. La date
 // ne change qu'avec la version : elle dit depuis quand les secondaires auraient dû la suivre.
 func (s *Store) NoteArgonisSelf(ctx context.Context, version string, auto bool, now time.Time) error {
@@ -78,6 +88,14 @@ func (s *Store) NoteArgonisSelf(ctx context.Context, version string, auto bool, 
 		return err
 	}
 	return s.SetMeta(ctx, MetaArgonisSelf, string(b))
+}
+
+func (s *Store) storedReleases(ctx context.Context) argonisReleases {
+	var rels argonisReleases
+	if raw, _ := s.Meta(ctx, MetaArgonisReleases); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &rels)
+	}
+	return rels
 }
 
 func (s *Store) argonisSelf(ctx context.Context) ArgonisSelf {
@@ -135,9 +153,7 @@ func (s *Store) ArgonisLagging(ctx context.Context, now time.Time) (ArgonisState
 	}
 	in := lagInput{nodes: nodes, self: s.argonisSelf(ctx)}
 	in.latest, _ = s.Meta(ctx, MetaUpdateLatest)
-	if raw, _ := s.Meta(ctx, MetaArgonisReleases); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &in.rels)
-	}
+	in.rels = s.storedReleases(ctx)
 	if tried, _ := s.Meta(ctx, MetaUpdateAuto); tried == in.latest {
 		if state, msg := s.UpdateState(ctx); state == "error" {
 			in.autoErr = cmp.Or(msg, "échec sans message")
@@ -338,13 +354,25 @@ func argonisAction(st ArgonisState, sn *snapshot) (Action, bool) {
 // argonisTitle : « Argonis a 5 versions de retard sur xenos et 4 sur nexus : … ».
 func argonisTitle(lags []ArgonisLag, missing []update.Published) string {
 	t := "Argonis a " + lagParts(lags)
-	if len(missing) > 0 && missing[0].Headline != "" {
-		t += " : " + lowerFirst(missing[0].Headline)
+	if p := titlePhrase(missing); p != "" {
+		t += " : " + lowerFirst(p)
 		if len(missing) > 1 {
 			t += ", et plus"
 		}
 	}
 	return t
+}
+
+// titlePhrase : ce que le titre dit des versions manquantes, la plus récente d'abord. Une
+// nouveauté qui commence par sa zone (« Chart Helm : … ») ne parle qu'à qui s'en sert et
+// ferait deux « : » : la plus récente qui n'en a pas, sinon rien (les étapes les disent toutes).
+func titlePhrase(missing []update.Published) string {
+	for _, r := range missing {
+		if r.Headline != "" && !strings.Contains(r.Headline, " : ") {
+			return r.Headline
+		}
+	}
+	return ""
 }
 
 // lagParts : « 5 versions de retard sur xenos et 4 sur nexus (et 2 autres machines) ».

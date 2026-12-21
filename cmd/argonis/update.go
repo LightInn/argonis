@@ -60,6 +60,9 @@ func checkUpdate(ctx context.Context, st *store.Store) (string, error) {
 			// Les versions du serveur et ce qu'elles apportent : le geste « Argonis en retard »
 			// compte et résume celles qui manquent à chaque machine.
 			_ = st.SetArgonisReleases(ctx, update.Releases(recent), len(recent) < releasesFetched)
+		} else if p := update.Releases([]update.Note{{Tag: rel.Tag, Date: rel.Date, Notes: rel.Notes}}); len(p) == 1 {
+			// La liste n'a pas pu être relue : la dernière y entre quand même, avec sa date.
+			_ = st.NoteArgonisRelease(ctx, p[0])
 		}
 	}
 	return rel.Tag, nil

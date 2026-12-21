@@ -27,7 +27,14 @@ func TestCheckLabel(t *testing.T) {
 	if err := CheckLabel("exposition:zzz"); err == nil || strings.Contains(err.Error(), "vouliez-vous") {
 		t.Errorf("exposition:zzz : refusée sans valeur proche, %v", err)
 	}
-	for _, l := range []string{"exposition:interne", "exposition:internet", "env:prod", "env:test", "env:staging", "client:x", "prod", "équipe:web"} {
+	// env: est libre : seule une lettre manquante ou changée y est une faute (env:pro, env:tset non).
+	if err := CheckLabel("env:pro"); err == nil || !strings.Contains(err.Error(), "« env:prod »") {
+		t.Errorf("env:pro : %v", err)
+	}
+	for _, l := range []string{
+		"exposition:interne", "exposition:internet", "env:prod", "env:test", "env:staging", "client:x", "prod", "équipe:web",
+		"env:prod-eu", "env:prod2", "env:testnet", "env:test-a", "env:preprod", "env:dev",
+	} {
 		if err := CheckLabel(l); err != nil {
 			t.Errorf("%s : %v", l, err)
 		}

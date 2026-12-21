@@ -391,8 +391,17 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Voir [`Connection`] : toute autre réponse (403 d'un accès limité, panne) est remontée.
+    /// Voir [`Connection`] : toute autre réponse (403 d'un accès limité, panne) est remontée ;
+    /// une machine vide est refusée sans rien envoyer.
     pub fn validates_selection(&mut self, node: &str) -> Result<bool> {
+        // Sans machine, tout serveur répond 400 (« node est requis ») : la sonde ne dirait rien
+        if node.trim().is_empty() {
+            return Err(Error::Api {
+                status: 400,
+                code: ApiCode::InvalidRequest,
+                message: "node est requis : la machine dont la liste a été relue".into(),
+            });
+        }
         let probe =
             serde_json::json!({"node": node, "digest": "sonde-selection", "keys": ["sonde"], "only": ["sonde"]});
         match self.post_json(&["api", "v1", "intrusion", "validate"], &probe) {

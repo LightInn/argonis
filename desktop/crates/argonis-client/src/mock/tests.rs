@@ -229,6 +229,10 @@ fn a_selection_is_validated_only_by_a_server_that_knows_it() {
     old.before_selection();
     let (_, mut conn) = approved(&old);
     let before = node(&mut conn);
+    // Sans machine, l'ancien serveur répondrait 400 lui aussi : la sonde n'est pas envoyée
+    let blank = conn.validates_selection(" ");
+    assert_eq!(blank.unwrap_err().api_code(), Some(&ApiCode::InvalidRequest));
+    assert!(!old.requests().iter().any(|r| r.contains("validate")), "rien n'est parti");
     let refused = conn.intrusion_validate_selection("k3s-dev", &before.pending_digest, &Selection::Except(cron));
     assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
     assert_eq!(node(&mut conn).pending_entries.len(), before.pending_entries.len(), "rien n'est validé");

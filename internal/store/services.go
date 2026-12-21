@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
@@ -181,7 +182,18 @@ func servicePkgReach(svcs map[string][]HostService) map[string]map[string]string
 
 // Behind : une version plus récente de la même branche est publiée.
 func (h HostService) Behind() bool {
-	return h.Known && h.Version != "" && h.Latest != "" && newerVersion(h.Latest, h.Version)
+	return h.Known && h.Version != "" && h.Latest != "" && h.newer(h.Latest, h.Version)
+}
+
+// newer : la version a est plus récente que b. Pour k3s, la révision compte (1.27.15+k3s2 >
+// 1.27.15+k3s1) et une version amont sans révision ne dépasse pas la même avec (1.33.1 ≯
+// 1.33.1+k3s1), comme au NIST (intel.CompareVersions).
+func (h HostService) newer(a, b string) bool {
+	if h.Name != services.IDK3s {
+		return newerVersion(a, b)
+	}
+	c, ok := intel.CompareVersions(a, b)
+	return a != "" && (b == "" || (ok && c > 0))
 }
 
 // EndNote : « plus maintenue depuis nov. 2024 », ou « plus maintenue ».
@@ -548,7 +560,7 @@ func (x *actAcc) attach(h *HostService) {
 	}
 	// Le k3s d'un cluster : le nœud le plus en retard donne la version de départ du geste.
 	if x.svc == nil || (h.clusterWide() && x.svc.clusterWide() && h.Version != "" &&
-		(x.svc.Version == "" || newerVersion(x.svc.Version, h.Version))) {
+		(x.svc.Version == "" || h.newer(x.svc.Version, h.Version))) {
 		x.svc = h
 	}
 }

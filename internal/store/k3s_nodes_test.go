@@ -38,8 +38,10 @@ func TestK3sNodesPerCluster(t *testing.T) {
 	node("ag2", "prod", "1.30.2")
 	node("lab1", "lab", "1.33.1")
 	// Une faille du NIST (k3s:k3s, réponse réelle) : rangée au même geste de cluster.
-	node("old1", "vieux", "1.26.5")
-	node("old2", "vieux", "1.26.7")
+	node("old1", "vieux", "1.26.5+k3s1")
+	node("old2", "vieux", "1.26.7+k3s1")
+	// À jour avec sa révision : la dernière version amont 1.33.7 ne la dépasse pas.
+	node("rev1", "rev", "1.33.7+k3s2")
 	must(t, st.ReplaceCPE(ctx, "k3s:k3s", recorded(t, "nvd-k3s.json.gz", "k3s:k3s")))
 	must(t, st.ReplaceEOL(ctx, map[string][]EOLCycle{"kubernetes": {
 		{Cycle: "1.30", EOL: time.Date(2025, 6, 28, 0, 0, 0, 0, time.UTC), Latest: "1.30.14"},
@@ -57,8 +59,8 @@ func TestK3sNodesPerCluster(t *testing.T) {
 			got[a.Project] = a
 		}
 	}
-	if len(got) != 3 {
-		t.Fatalf("un geste par cluster attendu : %+v", got)
+	if _, ok := got["rev"]; ok || len(got) != 3 {
+		t.Fatalf("un geste par cluster en retard attendu (rev est à jour) : %+v", got)
 	}
 	prod := got["prod"]
 	var nodes []string
@@ -83,8 +85,8 @@ func TestK3sNodesPerCluster(t *testing.T) {
 	}
 
 	old := got["vieux"]
-	if old.Title != "Mettre à jour k3s 1.26.5 → 1.26.8 sur le cluster vieux (2 nœuds)" || !slices.Equal(old.Vulns, []string{"CVE-2023-32187"}) ||
-		!strings.Contains(strings.Join(old.Steps, " "), "v1.26.8+k3s1") {
+	if old.Title != "Mettre à jour k3s 1.26.5+k3s1 → 1.26.8+k3s1 sur le cluster vieux (2 nœuds)" || !slices.Equal(old.Vulns, []string{"CVE-2023-32187"}) ||
+		!strings.Contains(strings.Join(old.Steps, " "), "v1.26.8+k3s1 ou plus récente") {
 		t.Errorf("vieux : %q %v %v", old.Title, old.Vulns, old.Steps)
 	}
 

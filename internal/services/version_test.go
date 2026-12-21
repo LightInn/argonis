@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/LightInn/argonis/internal/report"
 )
 
 func product(t *testing.T, id string) Product {
@@ -107,7 +109,7 @@ func TestK3sVersion(t *testing.T) {
 	}
 	exe := "/var/lib/rancher/k3s/data/0a1b2c3d/bin/k3s"
 	got := Detect(nil, []Process{{PID: 812, Name: "k3s-agent", Exe: exe, Open: bin, Host: true, Listen: []string{"127.0.0.1:10248"}}}, true)
-	if len(got) != 1 || got[0].Name != IDK3s || got[0].Version != "1.33.1" || got[0].VersionFrom != FromBinary || got[0].State != StateRunning {
+	if len(got) != 1 || got[0].Name != IDK3s || got[0].Version != "1.33.1+k3s1" || got[0].VersionFrom != FromBinary || got[0].State != StateRunning {
 		t.Fatalf("k3s : %+v", got)
 	}
 	if p, _ := Lookup(IDK3s); p.Branch(got[0].Version) != "1.33" || p.EOL != "kubernetes" || p.Category != CatKube {
@@ -115,5 +117,14 @@ func TestK3sVersion(t *testing.T) {
 	}
 	if !Valid(got[0]) {
 		t.Errorf("détection locale rejetée : %+v", got[0])
+	}
+	// La révision n'est admise que pour k3s, et sous sa forme.
+	for _, v := range []string{"1.33.1+k3s1; rm", "1.33+k3s1", "1.33.1+rke2r1"} {
+		if s := got[0]; func() bool { s.Version = v; return Valid(s) }() {
+			t.Errorf("%q accepté", v)
+		}
+	}
+	if Valid(report.Service{Name: "nginx", Version: "1.25.3+k3s1", Exe: "/usr/sbin/nginx", VersionFrom: FromBinary}) {
+		t.Error("révision k3s acceptée pour nginx")
 	}
 }

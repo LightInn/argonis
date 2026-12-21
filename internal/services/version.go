@@ -29,8 +29,9 @@ var binaryMarks = map[string]*regexp.Regexp{
 	idMariaDB:    regexp.MustCompile(`[^0-9.](\d+\.\d+\.\d+)-MariaDB`),
 	// Option d'édition de liens gardée dans les informations de compilation de Go
 	// (« -X github.com/k3s-io/k3s/pkg/version.Version=v1.33.1+k3s1 ») ; le module principal,
-	// lui, est « (devel) ». La révision « +k3s1 » est laissée de côté.
-	IDK3s: regexp.MustCompile(`k3s-io/k3s/pkg/version\.Version=v(\d+\.\d+\.\d+)\+k3s\d+`),
+	// lui, est « (devel) ». La révision « +k3s1 » est gardée : un correctif peut ne venir qu'avec
+	// la suivante (1.27.15+k3s2), et le NIST borne ses plages ainsi.
+	IDK3s: regexp.MustCompile(`k3s-io/k3s/pkg/version\.Version=v(\d+\.\d+\.\d+\+k3s\d{1,3})[^0-9]`),
 }
 
 // MaxScan : au plus tant d'octets lus d'un binaire (mongod dépasse 150 Mo ; k3s fait 190 Mo et

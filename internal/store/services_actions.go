@@ -143,14 +143,18 @@ func describeService(a *Action, x *actAcc) {
 	}
 	to := ""
 	for _, v := range x.fixes {
-		if u := services.Upstream(v); newerVersion(u, to) {
+		u := services.Upstream(v)
+		if h.Name == services.IDK3s {
+			u = v // la révision compte : 1.27.15+k3s2
+		}
+		if h.newer(u, to) {
 			to = u
 		}
 	}
-	if h.outsideDistro() && h.Known && newerVersion(h.Latest, to) {
+	if h.outsideDistro() && h.Known && h.newer(h.Latest, to) {
 		to = h.Latest
 	}
-	if !newerVersion(to, h.Version) {
+	if !h.newer(to, h.Version) {
 		to = ""
 	}
 	a.Package, a.From, a.To = h.Package, h.Version, to
@@ -421,7 +425,10 @@ func k3sSteps(a *Action, h *HostService) []string {
 	}
 	steps := []string{"k3s " + where + " ; version la plus ancienne : " + h.Version + ", lue dans le binaire sans rien exécuter (kubectl get nodes donne celle de chaque nœud)."}
 	target := "la dernière version publiée de k3s pour la branche " + h.Branch
-	if a.To != "" {
+	switch {
+	case strings.Contains(a.To, "+k3s"):
+		target = "v" + a.To + " ou plus récente"
+	case a.To != "":
 		target = "v" + a.To + "+k3s1 (ou une révision k3s plus récente de cette version)"
 	}
 	if h.Ended {

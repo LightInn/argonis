@@ -78,10 +78,19 @@ func (r CPERange) Match(version string) (ok bool, fixed string) {
 
 // CompareVersions compare deux versions numériques pointées (« 7.0.11 », « 15.4 ») ; les
 // nombres manquants valent zéro (7.0 = 7.0.0). ok est faux dès qu'une partie n'est pas un
-// nombre : les deux versions ne se comparent pas. Une marque de construction (« +k3s1 ») est
-// ignorée, comme en semver : 1.24.17+k3s1 se compare comme 1.24.17.
+// nombre : les deux versions ne se comparent pas. À nombres égaux, deux marques de construction
+// de la même distribution se comparent par leur révision (1.27.15+k3s1 < 1.27.15+k3s2) ; une
+// seule marque, ou deux marques différentes, ne départagent pas, comme en semver.
 func CompareVersions(a, b string) (c int, ok bool) {
-	a, b = withoutBuild(a), withoutBuild(b)
+	a, ra := splitBuild(a)
+	b, rb := splitBuild(b)
+	if c, ok = compareNums(a, b); !ok || c != 0 {
+		return c, ok
+	}
+	return compareBuild(ra, rb), true
+}
+
+func compareNums(a, b string) (c int, ok bool) {
 	pa, oka := numParts(a)
 	pb, okb := numParts(b)
 	if !oka || !okb {
@@ -102,12 +111,33 @@ func CompareVersions(a, b string) (c int, ok bool) {
 	return 0, true
 }
 
-// withoutBuild : la version sans sa marque de construction (« 1.24.17+k3s1 » → « 1.24.17 »).
-func withoutBuild(v string) string {
+// splitBuild : la version et sa marque de construction (« 1.24.17+k3s1 » → « 1.24.17 », « k3s1 »).
+func splitBuild(v string) (version, build string) {
 	if i := strings.IndexByte(v, '+'); i > 0 {
-		return v[:i]
+		return v[:i], v[i+1:]
 	}
-	return v
+	return v, ""
+}
+
+// compareBuild : deux révisions de la même distribution (« k3s1 », « k3s2 ») se comparent par
+// leur numéro ; sinon elles ne départagent pas (0).
+func compareBuild(x, y string) int {
+	px, nx, okx := buildRev(x)
+	py, ny, oky := buildRev(y)
+	if !okx || !oky || px != py {
+		return 0
+	}
+	return cmp.Compare(nx, ny)
+}
+
+// buildRev : « k3s2 » → « k3s », 2 ; ok faux sans numéro final ou sans préfixe.
+func buildRev(s string) (prefix string, n int, ok bool) {
+	i := strings.LastIndexFunc(s, func(r rune) bool { return r < '0' || r > '9' })
+	if i < 0 || i == len(s)-1 {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(s[i+1:])
+	return s[:i+1], n, err == nil
 }
 
 func numParts(v string) ([]int, bool) {

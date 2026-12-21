@@ -228,9 +228,7 @@ func PlanOf(p store.ActionPlan) Plan {
 		x.VersionCheck = a.VersionCheck
 		x.Service = actionServiceOf(a.Service)
 		x.Restart = restartOf(a.Restart)
-		for _, p := range a.Places {
-			x.Places = append(x.Places, ActionPlace{Cluster: p.Cluster, Namespace: p.Namespace, Manager: p.Manager, Name: p.Name, Label: p.Label, Workloads: p.Workloads, Nodes: p.Nodes})
-		}
+		x.Places = placesOf(a.Places)
 		out.Actions = append(out.Actions, x)
 	}
 	return out
@@ -249,4 +247,13 @@ func (s *Server) actions(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// placesOf : les objets Kubernetes d'un geste, pour l'API (omis par omitempty s'il n'y en a pas).
+func placesOf(ps []store.ActionPlace) []ActionPlace {
+	out := make([]ActionPlace, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, ActionPlace{Cluster: p.Cluster, Namespace: p.Namespace, Manager: p.Manager, Name: p.Name, Label: p.Label, Workloads: p.Workloads, Nodes: p.Nodes})
+	}
+	return out
 }

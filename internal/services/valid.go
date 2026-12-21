@@ -16,6 +16,8 @@ var (
 	ecoName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 ._:-]{0,63}$`)
 	// Version amont, telle que la rend Upstream.
 	upstreamName = regexp.MustCompile(`^\d+(\.\d+){0,5}$`)
+	// Version de k3s, avec sa révision (« 1.33.1+k3s1 »).
+	k3sVersion = regexp.MustCompile(`^\d+\.\d+\.\d+\+k3s\d{1,3}$`)
 	// Chemin d'un binaire, affiché seulement : absolu, caractères ordinaires.
 	exePath = regexp.MustCompile(`^/[A-Za-z0-9._+@~/-]{0,255}$`)
 )
@@ -35,7 +37,7 @@ func Valid(s report.Service) bool {
 	if !ok || !validPackage(prod, s) {
 		return false
 	}
-	if s.Version != "" && !upstreamName.MatchString(s.Version) {
+	if !validVersion(s) {
 		return false
 	}
 	if s.VersionFrom != "" && (s.Package != "" || s.Version == "" || (s.VersionFrom != FromPath && s.VersionFrom != FromBinary)) {
@@ -52,6 +54,11 @@ func Valid(s report.Service) bool {
 		}
 	}
 	return true
+}
+
+// validVersion : version absente, amont (« 7.0.11 »), ou de k3s avec sa révision (« 1.33.1+k3s1 »).
+func validVersion(s report.Service) bool {
+	return s.Version == "" || upstreamName.MatchString(s.Version) || (s.Name == IDK3s && k3sVersion.MatchString(s.Version))
 }
 
 // validPackage : paquet du serveur reconnu par le catalogue, source et écosystème sans

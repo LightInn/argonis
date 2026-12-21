@@ -197,12 +197,20 @@ func TestCPERange(t *testing.T) {
 			t.Errorf("%s : %v %q", c.comment, ok, fixed)
 		}
 	}
-	// Une marque de construction ne compte pas (semver) : 1.28.1+k3s1 vaut 1.28.1.
+	// Révisions k3s : comparées entre elles ; une seule marque ne départage pas (semver).
 	for _, c := range []struct {
 		v  string
 		ok bool
-	}{{"1.28.0", true}, {"1.28.1", false}, {"1.33.1", false}} {
-		if ok, fixed := (CPERange{StartIncl: "1.28.0", EndExcl: "1.28.1+k3s1"}).Match(c.v); ok != c.ok || (ok && fixed != "1.28.1+k3s1") {
+	}{
+		{"1.27.14+k3s1", true},
+		{"1.27.15+k3s1", true},
+		{"1.27.15+k3s2", false},
+		{"1.27.15+k3s3", false},
+		{"1.27.15", false},
+		{"1.33.1+k3s1", false},
+		{"1.27.15+rke2r1", false},
+	} {
+		if ok, fixed := (CPERange{StartIncl: "1.27.0", EndExcl: "1.27.15+k3s2"}).Match(c.v); ok != c.ok || (ok && fixed != "1.27.15+k3s2") {
 			t.Errorf("k3s %s : %v %q", c.v, ok, fixed)
 		}
 	}

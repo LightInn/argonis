@@ -178,3 +178,62 @@ func TestDpkgOwnersUsrMerge(t *testing.T) {
 		t.Fatalf("propriétaires : %v, %v", got, err)
 	}
 }
+
+// Tomcat tourne sur java, RabbitMQ sur beam.smp : la socket est au paquet de l'unité systemd
+// qui a lancé l'interpréteur, et sans unité empaquetée, l'écoute reste inconnue.
+func TestListenSourcesInterpreter(t *testing.T) {
+	pkgs := append(slices.Clone(listenPkgs), deb("tomcat10", "10.1.40-1", "tomcat10"), deb("openjdk-21-jre-headless", "21.0.8", "openjdk-21"))
+	tomcat := func(h *listenHost, cgroup string) {
+		_ = os.Remove(filepath.Join(h.fakeProc.root, "300/fd/3"))
+		java := h.exe("java")
+		h.dpkg("openjdk-21-jre-headless", java)
+		h.dpkg("tomcat10", "/lib/systemd/system/tomcat10.service", "/usr/share/tomcat10/bin/catalina.sh") // liste d'avant la fusion de /usr
+		h.proc("500", "java", java, hostNS, "3003")
+		if cgroup != "" {
+			h.write("500/cgroup", cgroup)
+		}
+	}
+	h := complete(t)
+	tomcat(h, "0::/system.slice/tomcat10.service\n")
+	got, ok := h.sources(t, pkgs)
+	if !ok || !slices.Equal(got, []string{"openjdk-21", "openssh", "postgresql-15", "tomcat10"}) {
+		t.Fatalf("écoute : %v, complète %v", got, ok)
+	}
+	for name, cgroup := range map[string]string{
+		"sans cgroup":            "",
+		"session":                "0::/user.slice/user-1000.slice/session-4.scope\n",
+		"unité de l'admin":       "0::/system.slice/appli.service\n", // /etc/systemd/system, hors paquet
+		"cgroup v1 seulement":    "4:pids:/system.slice/tomcat10.service\n",
+		"unité d'un utilisateur": "0::/user.slice/user-1000.slice/user@1000.service/app.slice/tomcat10.service\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := complete(t)
+			tomcat(h, cgroup)
+			if got, ok := h.sources(t, pkgs); ok {
+				t.Fatalf("écoute dite connue : %v", got)
+			}
+		})
+	}
+}
+
+func TestUnitOf(t *testing.T) {
+	for cgroup, want := range map[string]string{
+		"0::/system.slice/tomcat10.service\n":                                    "/usr/lib/systemd/system/tomcat10.service",
+		"0::/system.slice/system-getty.slice/getty@tty1.service\n":               "/usr/lib/systemd/system/getty@.service",
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.service\n": "/usr/lib/systemd/user/x.service",
+		"12:pids:/system.slice/a.service\n0::/system.slice/b.service\n":          "/usr/lib/systemd/system/b.service",
+		"0::/system.slice/docker-0123.scope\n":                                   "",
+		"0::/\n":                                                                 "",
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "cgroup"), []byte(cgroup), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := unitOf(dir); got != want {
+			t.Errorf("%q : %q, attendu %q", cgroup, got, want)
+		}
+	}
+	if Interpreter("/usr/sbin/sshd") || !Interpreter("/usr/lib/jvm/java-21-openjdk-amd64/bin/java") || !Interpreter("/usr/lib/erlang/erts-15.2/bin/beam.smp") || !Interpreter("/usr/bin/python3.13") {
+		t.Error("interpréteurs mal reconnus")
+	}
+}

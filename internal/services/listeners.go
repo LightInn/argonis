@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +39,17 @@ const (
 type Owner struct {
 	Exe  string // exécutable, chemin dans l'hôte ("" : illisible)
 	Kind int    // ownerHost, ownerOther ou ownerUnknown
+	Unit string // fichier d'unité systemd du processus (« /usr/lib/systemd/system/tomcat10.service »), "" : aucun
 }
+
+// interpreters : exécutables qui font tourner le programme d'un autre paquet (Tomcat sur java,
+// RabbitMQ sur beam.smp, un démon Python sur python3.13). La socket n'est alors pas au paquet
+// de l'exécutable : on la rattache au paquet de l'unité systemd qui a lancé le processus, et
+// sans unité empaquetée, l'écoute reste inconnue.
+var interpreters = regexp.MustCompile(`^(java|beam(\.smp)?|erl(exec)?|python[0-9.]*|pypy[0-9.]*|perl[0-9.]*|ruby[0-9.]*|node(js)?|bun|deno|php[0-9.]*|php-cgi[0-9.]*|lua(jit|[0-9.]*)|tclsh[0-9.]*|guile[0-9.]*|dotnet|mono(-sgen)?|R|Rscript|julia|sbcl|bash|dash|sh|zsh|ksh[0-9]*|mksh|busybox)$`)
+
+// Interpreter : l'exécutable est un interpréteur ou un environnement d'exécution.
+func Interpreter(exe string) bool { return interpreters.MatchString(filepath.Base(exe)) }
 
 // Listener est une socket en écoute et les processus qui la tiennent.
 type Listener struct {
@@ -111,7 +122,7 @@ func ownerOf(root, dir, hostNS string) Owner {
 	case ns == "":
 		return Owner{Exe: exe}
 	case ns == hostNS:
-		return Owner{Exe: exe, Kind: ownerHost}
+		return Owner{Exe: exe, Kind: ownerHost, Unit: unitOf(dir)}
 	case deleted:
 		return Owner{Exe: exe} // remplacé depuis : on ne peut plus le comparer à celui de l'hôte
 	}
@@ -121,9 +132,40 @@ func ownerOf(root, dir, hostNS string) Owner {
 	case err1 != nil:
 		return Owner{Exe: exe}
 	case err2 == nil && os.SameFile(running, onHost):
-		return Owner{Exe: exe, Kind: ownerHost} // service isolé par systemd
+		return Owner{Exe: exe, Kind: ownerHost, Unit: unitOf(dir)} // service isolé par systemd
 	}
 	return Owner{Exe: exe, Kind: ownerOther}
+}
+
+// unitOf : le fichier d'unité systemd du processus, lu dans son cgroup
+// (« 0::/system.slice/tomcat10.service »). Une unité modèle (« getty@tty1.service ») renvoie à
+// son modèle ; une unité d'utilisateur (sous « user@1000.service ») à celles des utilisateurs ;
+// une session ou un conteneur (« .scope ») à rien.
+func unitOf(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, "cgroup"))
+	if err != nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
+		_, cg, _ := strings.Cut(line, "::")
+		if cg == "" {
+			continue // cgroup v1 : seule la hiérarchie unifiée (0::) dit l'unité de façon sûre
+		}
+		parts := strings.Split(cg, "/")
+		unit := parts[len(parts)-1]
+		if !strings.HasSuffix(unit, ".service") {
+			return ""
+		}
+		if at := strings.IndexByte(unit, '@'); at >= 0 {
+			unit = unit[:at+1] + ".service"
+		}
+		dirUnits := "/usr/lib/systemd/system/"
+		if slices.ContainsFunc(parts, func(p string) bool { return strings.HasPrefix(p, "user@") }) {
+			dirUnits = "/usr/lib/systemd/user/"
+		}
+		return dirUnits + unit
+	}
+	return ""
 }
 
 // readSockets : sockets TCP en écoute et UDP liées (inode → adresse).
@@ -182,9 +224,10 @@ func eachSocket(fdDir string, fn func(inode string)) {
 // sources liste alors, sans doublon, les paquets sources qui écoutent. dpkgInfo est le
 // répertoire des listes de fichiers de dpkg (« /var/lib/dpkg/info » sous la racine lue).
 func ListenSources(ls []Listener, dpkgInfo string, pkgs []report.Package) (sources []string, complete bool) {
-	exes := map[string]bool{}
+	exes := map[string]bool{}  // exécutables et fichiers d'unité à rattacher à un paquet
+	units := map[string]bool{} // fichiers d'unité qui doivent être empaquetés
 	for _, l := range ls {
-		if !hostExes(l, exes) {
+		if !hostExes(l, exes, units) {
 			return nil, false
 		}
 	}
@@ -192,7 +235,7 @@ func ListenSources(ls []Listener, dpkgInfo string, pkgs []report.Package) (sourc
 		return nil, true
 	}
 	owners, err := dpkgOwners(dpkgInfo, exes)
-	if err != nil {
+	if err != nil || !packaged(owners, units) {
 		return nil, false
 	}
 	source := map[string]string{} // paquet binaire → paquet source
@@ -200,8 +243,8 @@ func ListenSources(ls []Listener, dpkgInfo string, pkgs []report.Package) (sourc
 		source[binaryName(p)] = p.Name
 	}
 	for exe := range exes {
-		bin, packaged := owners[exe]
-		if !packaged {
+		bin, inPkg := owners[exe]
+		if !inPkg {
 			continue // hors paquet : aucune faille de la distribution n'y est attachée
 		}
 		src, known := source[bin]
@@ -216,10 +259,22 @@ func ListenSources(ls []Listener, dpkgInfo string, pkgs []report.Package) (sourc
 	return sources, true
 }
 
-// hostExes ajoute à exes les programmes de l'hôte qui tiennent la socket. ok est faux quand la
-// socket n'est pas expliquée : sans propriétaire (noyau), propriétaire d'origine inconnue, ou
-// tenue par l'hôte seulement à travers systemd ou inetd.
-func hostExes(l Listener, exes map[string]bool) bool {
+// packaged : chaque fichier d'unité appartient à un paquet. Un interpréteur lancé par une unité
+// de l'administrateur (/etc/systemd/system) ne dit pas quel paquet écoute.
+func packaged(owners map[string]string, units map[string]bool) bool {
+	for u := range units {
+		if _, ok := owners[u]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// hostExes ajoute à exes les programmes de l'hôte qui tiennent la socket, et pour un
+// interpréteur, le fichier d'unité qui l'a lancé (aussi dans units). Faux quand la socket n'est
+// pas expliquée : sans propriétaire (noyau), propriétaire d'origine inconnue, interpréteur hors
+// de toute unité, ou tenue par l'hôte seulement à travers systemd ou inetd.
+func hostExes(l Listener, exes, units map[string]bool) bool {
 	n, super, other := 0, false, false
 	for _, o := range l.Owners {
 		switch {
@@ -229,8 +284,13 @@ func hostExes(l Listener, exes map[string]bool) bool {
 			other = true
 		case superServers[filepath.Base(o.Exe)]:
 			super = true
+		case Interpreter(o.Exe) && o.Unit == "":
+			return false
 		default:
 			exes[o.Exe] = true
+			if Interpreter(o.Exe) {
+				exes[o.Unit], units[o.Unit] = true, true
+			}
 			n++
 		}
 	}

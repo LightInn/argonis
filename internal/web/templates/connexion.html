@@ -24,7 +24,7 @@
     <div class="field"><label for="pk-code">Code</label><div class="control"><input id="pk-code" type="text" name="code" required autocomplete="one-time-code" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
       <p class="help muted small">Sur le serveur : <code>sudo argonis passkey add</code> (valable 15 min)</p></div>
     <div class="field"><label for="pk-name">Nom de la passkey</label><div class="control"><input id="pk-name" type="text" name="name" maxlength="60" autocomplete="off" placeholder="ex. MacBook, YubiKey, téléphone"></div></div>
-    {{if .Effect}}<p class="notice">{{.Effect}}</p>{{end}}
+    {{if .Effect}}<div class="notice"><p>{{.Effect}}</p><p class="small">Cela vaut pour un code d'administration. Avec un code d'invitation en lecture, rien ne change, ni pour le mot de passe ni pour l'accès : la passkey permet seulement de voir l'état du parc.</p></div>{{end}}
     <button class="btn" type="submit">Enregistrer la passkey</button>
   </form>
 {{if .HasKeys}}</details>{{else}}</section>{{end}}{{end}}

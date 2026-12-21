@@ -414,8 +414,13 @@ func TestDashboardPasskeyCutsPassword(t *testing.T) {
 	h := srv.Handler()
 	c := newClient(t, h)
 	c.host = "argonis.exemple.fr"
-	if body := c.page(pathLogin).Body.String(); !strings.Contains(body, "le mot de passe sera refusé") {
+	before := c.page(pathLogin).Body.String()
+	if !strings.Contains(before, "le mot de passe sera refusé") {
 		t.Fatal("la page n'annonce pas que la passkey coupera le mot de passe")
+	}
+	// Le code tapé peut être une invitation en lecture, qui ne coupe rien : la page le dit.
+	if !strings.Contains(before, "Avec un code d'invitation en lecture, rien ne change") {
+		t.Error("la page laisse croire qu'une passkey de lecture coupera le mot de passe")
 	}
 	code, _, _ := st.CreatePasskeyCode(t.Context(), time.Minute)
 	if s, out := c.enroll(newAuthenticator(t), code, "portable"); s != http.StatusOK {

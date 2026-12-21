@@ -16,7 +16,8 @@ type On string
 // Run : la commande c, lancée là où il faut. Pour un invité, toujours par sh -c '…' : le shell
 // de l'hôte, qui lance la commande, ne lit rien de ce qu'elle contient (un « $(…) » dans un nom
 // choisi dans l'invité s'y exécuterait, en root, hors de l'invité) ; elle s'exécute en entier
-// dans l'invité.
+// dans l'invité. c ne contient jamais d'apostrophe ni de barre oblique inverse (voir w) :
+// l'enveloppe se lit de la même façon par sh, bash, zsh et fish, le shell de qui la colle.
 func (on On) Run(c string) string { return on.run(c) }
 
 func (on On) run(c string) string {
@@ -29,12 +30,36 @@ func (on On) run(c string) string {
 // placeholders : ce qu'une phrase générique laisse à remplir, écrit tel quel.
 var placeholders = map[string]bool{"<membre>": true, "<compte>": true, "<fichier>": true, "<nom>": true}
 
-// w : une valeur lue sur la machine (chemin, compte, unité, adresse), sûre dans une commande.
-func w(s string) string {
-	if placeholders[s] {
+// Gabarits d'une valeur qui ne s'écrit pas telle quelle dans une commande : la phrase la nomme,
+// l'utilisateur la recopie depuis la page.
+const (
+	phPath    = "<chemin exact>"
+	phAccount = "<compte exact>"
+	phGroup   = "<groupe exact>"
+	phUnit    = "<unité exacte>"
+	phAddr    = "<adresse exacte>"
+	phPackage = "<paquet exact>"
+)
+
+// w : une valeur lue sur la machine (chemin, compte, unité, adresse), écrite telle quelle si
+// aucun shell ne l'interprète (shell.Plain), sinon remplacée par son gabarit ph. Jamais entre
+// apostrophes : fish ne lit pas une apostrophe échappée comme sh, et un nom qui en aurait
+// besoin est déjà suspect.
+func w(s, ph string) string {
+	if placeholders[s] || shell.Plain(s) {
 		return s
 	}
-	return shell.Word(s)
+	return ph
+}
+
+// portFilter : le filtre de ss pour ce port, entre guillemets (lus de la même façon par sh et
+// fish : il n'y a que des chiffres dedans).
+func portFilter(key string) string {
+	port := key[strings.LastIndex(key, ":")+1:]
+	if port == "" || strings.Trim(port, "0123456789") != "" {
+		port = "<port>"
+	}
+	return `"sport = :` + port + `"`
 }
 
 // NotMe dit quoi faire quand un signal n'est pas le fait de l'utilisateur, en trois étapes
@@ -59,7 +84,7 @@ func (on On) NotMe(check, key, path, pkg, change string, since time.Time) []stri
 
 // quarantine : la commande qui met un fichier de côté sans l'exécuter ni l'effacer.
 func (on On) quarantine(path string) string {
-	return on.run("mkdir -p /root/quarantaine && mv " + w(path) + " /root/quarantaine/")
+	return on.run("mkdir -p /root/quarantaine && mv " + w(path, phPath) + " /root/quarantaine/")
 }
 
 // kindGroup : le début de la clé d'un groupe (group:sudo).
@@ -95,7 +120,7 @@ type access struct {
 }
 
 func (a access) reinstall() string {
-	return a.on.run("apt install --reinstall -o Dpkg::Options::=--force-confmiss " + w(a.pkg))
+	return a.on.run("apt install --reinstall -o Dpkg::Options::=--force-confmiss " + w(a.pkg, phPackage))
 }
 
 func (a access) restore() string {
@@ -115,19 +140,19 @@ var cutters = map[string]func(access) string{
 	},
 	checkAccounts: func(a access) string {
 		if a.kind == kindGroup {
-			return "Retirez du groupe " + a.name + " les membres que vous n'y avez pas mis (" + a.on.run("gpasswd -d <membre> "+w(a.name)) + ") : le groupe leur donne ses droits."
+			return "Retirez du groupe " + a.name + " les membres que vous n'y avez pas mis (" + a.on.run("gpasswd -d <membre> "+w(a.name, phGroup)) + ") : le groupe leur donne ses droits."
 		}
-		return "Verrouillez le compte " + a.name + " sans le supprimer (" + a.on.run("usermod -L -e 1 "+w(a.name)) + ") et fermez ses sessions (" + a.on.run("loginctl terminate-user "+w(a.name)) + ")."
+		return "Verrouillez le compte " + a.name + " sans le supprimer (" + a.on.run("usermod -L -e 1 "+w(a.name, phAccount)) + ") et fermez ses sessions (" + a.on.run("loginctl terminate-user "+w(a.name, phAccount)) + ")."
 	},
 	checkSudoers: func(a access) string {
-		return "Ouvrez " + a.path + " avec visudo (" + a.on.run("visudo -f "+w(a.path)) + ") et retirez la règle que vous n'avez pas écrite : elle donne des droits root."
+		return "Ouvrez " + a.path + " avec visudo (" + a.on.run("visudo -f "+w(a.path, phPath)) + ") et retirez la règle que vous n'avez pas écrite : elle donne des droits root."
 	},
 	"cron": func(a access) string {
 		return "Neutralisez la tâche sans l'exécuter : " + a.on.quarantine(a.path) + "."
 	},
 	checkSystemd: func(a access) string {
 		unit := a.name[strings.LastIndex(a.name, "/")+1:]
-		return "Arrêtez et désactivez l'unité (" + a.on.run("systemctl disable --now "+w(unit)) + "), puis " + a.on.quarantine(cmp.Or(a.path, "/etc/systemd/system/"+unit)) +
+		return "Arrêtez et désactivez l'unité (" + a.on.run("systemctl disable --now "+w(unit, phUnit)) + "), puis " + a.on.quarantine(cmp.Or(a.path, "/etc/systemd/system/"+unit)) +
 			" et " + a.on.run("systemctl daemon-reload") + "."
 	},
 	checkPreload: func(a access) string {
@@ -141,7 +166,7 @@ var cutters = map[string]func(access) string{
 	},
 	checkPorts: func(a access) string {
 		port := a.key[strings.LastIndex(a.key, ":")+1:]
-		return "Trouvez le programme qui écoute (" + a.on.run("ss -lntup "+w("sport = :"+port)) + "), arrêtez-le, et bloquez le port " + port + " au pare-feu le temps de comprendre."
+		return "Trouvez le programme qui écoute (" + a.on.run("ss -lntup "+portFilter(a.key)) + "), arrêtez-le, et bloquez le port " + port + " au pare-feu le temps de comprendre."
 	},
 	checkSSHLogins: func(a access) string {
 		user, ip, ok := strings.Cut(a.name, "@")
@@ -151,7 +176,7 @@ var cutters = map[string]func(access) string{
 		if !ok {
 			return ""
 		}
-		return "Coupez l'accès : bloquez " + ip + " au pare-feu (" + a.on.run("ufw deny from "+w(ip)) + ") et verrouillez le compte " + user + " (" + a.on.run("usermod -L "+w(user)) + ") le temps de comprendre."
+		return "Coupez l'accès : bloquez " + ip + " au pare-feu (" + a.on.run("ufw deny from "+w(ip, phAddr)) + ") et verrouillez le compte " + user + " (" + a.on.run("usermod -L "+w(user, phAccount)) + ") le temps de comprendre."
 	},
 }
 
@@ -181,32 +206,32 @@ func verify(check, key, path, pkg string) string {
 	if kind == keyUnreadable {
 		// Ni cat ni systemctl : un fichier de plusieurs Go, ou une boucle, que stat -L décrit.
 		p := cmp.Or(path, name)
-		return "ls -l " + w(p) + " && stat -L " + w(p)
+		return "ls -l " + w(p, phPath) + " && stat -L " + w(p, phPath)
 	}
 	switch check {
 	case checkAccounts:
 		if kind == kindGroup {
-			return "getent group " + w(name)
+			return "getent group " + w(name, phGroup)
 		}
-		return "getent passwd " + w(name) + " && passwd -S " + w(name) + " && last -n 5 " + w(name)
+		return "getent passwd " + w(name, phAccount) + " && passwd -S " + w(name, phAccount) + " && last -n 5 " + w(name, phAccount)
 	case checkSSHKeys:
-		return "ssh-keygen -lf " + w(path)
+		return "ssh-keygen -lf " + w(path, phPath)
 	case checkSystemd:
 		unit := name[strings.LastIndex(name, "/")+1:]
-		return "systemctl cat " + w(unit) + " && systemctl status " + w(unit)
+		return "systemctl cat " + w(unit, phUnit) + " && systemctl status " + w(unit, phUnit)
 	case checkPorts:
-		return "ss -lntup " + w("sport = :"+key[strings.LastIndex(key, ":")+1:])
+		return "ss -lntup " + portFilter(key)
 	case checkSSHLogins:
 		_, ip, _ := strings.Cut(name, "@")
-		return "journalctl -u ssh -u sshd -g " + w("from "+cmp.Or(ip, name)+" ")
+		return `journalctl -u ssh -u sshd -g "from ` + w(cmp.Or(ip, name), phAddr) + ` "`
 	case checkPreload:
 		return "cat /etc/ld.so.preload"
 	}
 	if pkg != "" {
-		return "dpkg --verify " + w(pkg) + " && cat " + w(path)
+		return "dpkg --verify " + w(pkg, phPackage) + " && cat " + w(path, phPath)
 	}
 	if path != "" {
-		return "ls -l " + w(path) + " && cat " + w(path)
+		return "ls -l " + w(path, phPath) + " && cat " + w(path, phPath)
 	}
 	return ""
 }
@@ -222,16 +247,16 @@ func (on On) IfNotMine(check, key, path string) string {
 	case key == "user:"+rootUser:
 		return "verrouillez son mot de passe (" + on.run("passwd -l root") + ") ; sudo et les clés SSH restent"
 	case check == checkAccounts && kind == kindGroup:
-		return "retirez le membre que vous n'y avez pas mis (" + on.run("gpasswd -d <compte> "+w(name)) + ")"
+		return "retirez le membre que vous n'y avez pas mis (" + on.run("gpasswd -d <compte> "+w(name, phGroup)) + ")"
 	case check == checkAccounts:
-		return "verrouillez-le sans le supprimer (" + on.run("usermod -L -e 1 "+w(name)) + ")"
+		return "verrouillez-le sans le supprimer (" + on.run("usermod -L -e 1 "+w(name, phAccount)) + ")"
 	case check == checkSSHKeys:
-		return "retirez sa ligne de " + path + " (" + on.run("ssh-keygen -lf "+w(path)) + " donne l'empreinte de chaque ligne)"
+		return "retirez sa ligne de " + path + " (" + on.run("ssh-keygen -lf "+w(path, phPath)) + " donne l'empreinte de chaque ligne)"
 	case check == checkPorts:
-		return "trouvez le programme qui écoute (" + on.run("ss -lntup "+w("sport = :"+key[strings.LastIndex(key, ":")+1:])) + ") et arrêtez-le"
+		return "trouvez le programme qui écoute (" + on.run("ss -lntup "+portFilter(key)) + ") et arrêtez-le"
 	case check == checkSSHLogins:
 		user, ip, _ := strings.Cut(name, "@")
-		return "bloquez " + ip + " (" + on.run("ufw deny from "+w(ip)) + ") et changez les clés de " + user
+		return "bloquez " + ip + " (" + on.run("ufw deny from "+w(ip, phAddr)) + ") et changez les clés de " + user
 	case path != "":
 		// Fichiers : le conseil propre au contrôle (visudo pour sudoers, le paquet s'il y en a un).
 		u := on.cutAccess(check, key, path, "", "added")

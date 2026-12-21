@@ -8,6 +8,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/shell"
 )
 
 // Étapes et commandes selon la façon dont la cible est déployée : Coolify, docker
@@ -63,8 +64,11 @@ func inGuest(prefix, cmd string) string {
 }
 
 // incusProjectFlag : « --project p » hors du projet Incus par défaut.
+// incusDefaultProject : le projet Incus sans --project.
+const incusDefaultProject = "default"
+
 func incusProjectFlag(d *report.Deploy) string {
-	if d.IncusProject != "" && d.IncusProject != "default" {
+	if d.IncusProject != "" && d.IncusProject != incusDefaultProject {
 		return " --project " + shellWord(d.IncusProject)
 	}
 	return ""
@@ -583,14 +587,30 @@ func cmpStr(a, b string) string {
 
 // guestExec : le début de commande qui atteint l'invité depuis son hôte (« incus exec web1 »,
 // « pct exec 101 »), vide pour une machine qui se pilote elle-même.
+//
+// Un nom que le shell interpréterait (Incus et Proxmox n'en acceptent pas) devient un gabarit, jamais
+// une valeur entre apostrophes : la commande se colle aussi dans fish, qui ne les lit pas comme sh.
 func guestExec(d *report.Deploy) string {
-	switch {
-	case !guestOf(d):
+	if !guestOf(d) {
 		return ""
-	case d.Runtime == report.RuntimeIncusHost:
-		return "incus exec" + incusProjectFlag(d) + " " + shellWord(d.Instance)
 	}
-	return "pct exec " + shellWord(d.Instance)
+	name := plainOr(d.Instance, "<instance exacte>")
+	if d.Runtime == report.RuntimeProxmox {
+		return "pct exec " + name
+	}
+	on := "incus exec"
+	if d.IncusProject != "" && d.IncusProject != incusDefaultProject {
+		on += " --project " + plainOr(d.IncusProject, "<projet exact>")
+	}
+	return on + " " + name
+}
+
+// plainOr : s s'il s'écrit tel quel dans tout shell (shell.Plain), sinon le gabarit ph.
+func plainOr(s, ph string) string {
+	if shell.Plain(s) {
+		return s
+	}
+	return ph
 }
 
 // GuestExec rend, pour chaque machine qui est un invité piloté depuis son hôte (instance Incus,

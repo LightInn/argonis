@@ -135,7 +135,8 @@ func TestIncusExecPrefix(t *testing.T) {
 		{incus.Instance{Name: "web1"}, "incus exec web1"},
 		{incus.Instance{Name: "web1", Project: "default"}, "incus exec web1"},
 		{incus.Instance{Name: "app", Project: "clients"}, "incus exec --project clients app"},
-		{incus.Instance{Name: "a b", Project: "x$(id -un)"}, "incus exec --project 'x$(id -un)' 'a b'"},
+		{incus.Instance{Name: "a b", Project: "x$(id -un)"}, "incus exec --project <projet exact> <instance exacte>"},
+		{incus.Instance{Name: "x'y"}, "incus exec <instance exacte>"},
 	} {
 		if got := incusExec(c.in); got != c.want {
 			t.Errorf("%+v : %q, attendu %q", c.in, got, c.want)

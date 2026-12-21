@@ -298,12 +298,20 @@ func openK3s(in incus.Instance, kc incus.Kubeconfig) (Runtime, error) {
 }
 
 // incusExec : le début de commande qui lance un remède dans l'instance, depuis l'hôte.
+// Un nom que le shell interpréterait (Incus n'en accepte pas) devient un gabarit, jamais une valeur
+// entre apostrophes : la commande se colle aussi dans fish, qui ne les lit pas comme sh.
 func incusExec(in incus.Instance) intrusion.On {
+	word := func(s, ph string) string {
+		if shell.Plain(s) {
+			return s
+		}
+		return ph
+	}
 	on := "incus exec"
 	if in.Project != "" && in.Project != incus.DefaultProject {
-		on += " --project " + shell.Word(in.Project)
+		on += " --project " + word(in.Project, "<projet exact>")
 	}
-	return intrusion.On(on + " " + shell.Word(in.Name))
+	return intrusion.On(on + " " + word(in.Name, "<instance exacte>"))
 }
 
 // IntrusionTargets rend les instances démarrées, lisibles par l'API de fichiers d'Incus, pour

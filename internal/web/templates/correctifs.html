@@ -15,7 +15,7 @@
 </nav>
 
 {{end}}
-{{if and .Plan.NoRepo (or .Ready .Now .Later)}}<p class="notice gap-top once" data-once="norepo" hidden>Sans dépôt d'infrastructure connecté, les gestes ne disent pas où la version est écrite : <a href="/parametres?tab=connectors#conn-depots">connecter un dépôt</a>. <button type="button" class="once-close" data-once-close>Ne plus afficher</button></p>{{end}}
+{{if and .Plan.NoRepo (or .Ready .Now .Upkeep .UpkeepKinds .Later .LaterKinds)}}<p class="notice gap-top once" data-once="norepo" hidden>Sans dépôt d'infrastructure connecté, les gestes ne disent pas où la version est écrite : <a href="/parametres?tab=connectors#conn-depots">connecter un dépôt</a>. <button type="button" class="once-close" data-once-close>Ne plus afficher</button></p>{{end}}
 
 
 {{/* Noyaux en attente : un seul avis pour toute la flotte, pour ne pas repousser les gestes. */}}
@@ -38,10 +38,18 @@
 </section>
 {{end}}
 
-{{if .Later}}
+{{/* L'entretien ne corrige aucune faille qui vous concerne : à part, juste sous l'urgent, pour qu'une base sans sauvegarde ne finisse pas en centième ligne. */}}
+{{if or .Upkeep .UpkeepKinds}}
 <section>
-  <h2 class="section">Ensuite</h2>
-  <div class="act-rows">{{range .Later}}{{template "actionrow" .}}{{end}}</div>
+  <h2 class="section">Entretien <span class="cap">{{.UpkeepN}} {{plural .UpkeepN "geste" "gestes"}}</span></h2>
+  <div class="act-rows">{{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindfold" .}}{{end}}</div>
+</section>
+{{end}}
+
+{{if or .Later .LaterKinds}}
+<section>
+  <h2 class="section">Ensuite <span class="cap">{{.LaterN}} {{plural .LaterN "geste" "gestes"}}{{if .LaterKinds}}, la suite par genre{{end}}</span></h2>
+  <div class="act-rows">{{range .Later}}{{template "actionrow" .}}{{end}}{{range .LaterKinds}}{{template "kindfold" .}}{{end}}</div>
 </section>
 {{end}}
 {{if .Decided}}<details class="fold decided gap-top"><summary>Décidés <span class="cap">{{.DecidedN}} {{plural .DecidedN "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent dès qu'ils changent ou pressent davantage</span></summary>
@@ -49,7 +57,8 @@
 </details>{{end}}
 {{if .Common}}<details class="fold common-steps gap-top"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>
   <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
-{{if and .Overview.Targets (not (or .Ready .Now .Later)) .Decided}}<p class="empty">Rien d'autre à faire : les gestes restants sont décidés.</p>{{else if and .Overview.Targets (not (or .Ready .Now .Later))}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
+{{$any := or .Ready .Now .Upkeep .UpkeepKinds .Later .LaterKinds}}
+{{if and .Overview.Targets (not $any) .Decided}}<p class="empty">Rien d'autre à faire : les gestes restants sont décidés.</p>{{else if and .Overview.Targets (not $any)}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
 {{end}}
 
 {{define "kernelwait"}}{{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}}{{if .Exploited}}, dont exploitées en vrai : {{range $i, $v := .Exploited}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{end}}{{end}}

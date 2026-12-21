@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -25,9 +26,13 @@ var workBudgets = []struct {
 }{
 	{"/projets", 6 << 20}, // 11 Mo et 450 Ko de page → 4,3 Mo et 54 Ko (groupes repliés)
 	{"/projets/groupe?g=Machines&k=machines&dossier=&etiquette=", 3 << 20}, // un groupe chargé à l'ouverture : 1,9 Mo
-	{"/", 6 << 20},           // 3,0 Mo et 98 Ko (le détail des gestes vient à leur dépliage)
-	{"/correctifs", 5 << 20}, // 7,8 Mo et 672 Ko avec le détail de chaque geste rendu d'avance → 2,8 Mo et 69 Ko
-	{"geste", 1 << 20},       // le détail d'un geste, chargé à son dépliage (premier geste de À faire) : 0,4 Mo
+	{"/", 6 << 20}, // 3,0 Mo et 98 Ko (le détail des gestes vient à leur dépliage)
+	// À faire à cent gestes (99 ici) : 7,8 Mo et 672 Ko avec le détail de chaque geste rendu
+	// d'avance → 2,8 Mo et 69 Ko → 2,1 Mo et 29 Ko, la traîne de « Ensuite » repliée par genre.
+	{"/correctifs", 5 << 20},
+	{"geste", 1 << 20},                  // le détail d'un geste, chargé à son dépliage (premier geste de À faire) : 0,4 Mo
+	{"genre", 3 << 20},                  // un pli par genre, chargé à son dépliage (le premier) : 1,7 Mo
+	{"/correctifs?kind=image", 3 << 20}, // un genre entier, sans pli (57 gestes) : 2,0 Mo et 48 Ko
 }
 
 func TestWorkPageBudgets(t *testing.T) {
@@ -68,12 +73,12 @@ func TestWorkPageBudgets(t *testing.T) {
 		return rec.Body.Len()
 	}
 	for _, p := range workBudgets {
-		if p.path == "geste" {
+		if re := map[string]*regexp.Regexp{"geste": lazyGeste, "genre": lazyKind}[p.path]; re != nil {
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/correctifs", http.NoBody))
-			m := lazyGeste.FindStringSubmatch(rec.Body.String())
+			m := re.FindStringSubmatch(rec.Body.String())
 			if m == nil {
-				t.Fatal("À faire : aucun geste chargé au dépliage")
+				t.Fatalf("À faire : aucun %s chargé au dépliage", p.path)
 			}
 			p.path = html.UnescapeString(m[1])
 		}

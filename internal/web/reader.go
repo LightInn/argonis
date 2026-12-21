@@ -28,6 +28,7 @@ var readerRoutes = map[string]bool{
 	"GET /historique":                 true,
 	"GET /correctifs":                 true,
 	"GET " + pathGeste:                true,
+	"GET " + pathKind:                 true,
 	"GET /pre":                        true,
 	"GET /scene":                      true,
 	"GET /palette":                    true,

@@ -304,6 +304,29 @@
       {{template "actionmore" .}}
     </div>{{end}}{{end}}
 
+{{/* kindfold : les lignes d'un genre de geste repliées en une (À faire), chargées à son dépliage ; les ancres de ses gestes restent sur la page, pour qu'un lien vers l'un d'eux ouvre le pli. */}}
+{{define "kindfold"}}<details class="act-row kind-fold">
+  <summary aria-label="{{.Text}}">
+    <span class="ar-title">{{.Noun}}</span>
+    <span class="ar-gain">{{.Gain}}</span>
+    <span class="ar-where">{{.Where}}</span>
+    <span class="ar-why" aria-hidden="true"></span>
+  </summary>
+  <div class="kind-body"><div class="act-rows kind-lazy" hx-get="{{.Lazy}}" hx-trigger="intersect once" hx-swap="outerHTML">{{range .IDs}}<i id="{{anchor .}}"></i>{{end}}<p class="muted small">Chargement des gestes…</p></div></div>
+</details>{{end}}
+
+{{/* kindlink : la même ligne sur l'Aperçu, en lien vers la page du genre. */}}
+{{define "kindlink"}}<a class="kind-link" href="{{.Href}}" aria-label="{{.Text}}">
+  <span class="ar-title">{{.Noun}}</span>
+  <span class="ar-gain">{{.Gain}}</span>
+  <span class="ar-where">{{.Where}}</span>
+  <span class="ar-why" aria-hidden="true">→</span>
+</a>{{end}}
+
+{{define "kindrows"}}<div class="act-rows">{{range .}}{{template "actionrow" .}}{{end}}</div>{{end}}
+
+{{define "kindrows-gone"}}<p class="muted small">Ces gestes ont changé depuis l'affichage de la page (corrigés, décidés ou rangés autrement) : <a href="">recharger</a>.</p>{{end}}
+
 {{define "arbody-gone"}}<p class="muted small">Ce geste a changé depuis l'affichage de la page (corrigé, décidé ou regroupé autrement) : <a href="">recharger</a>.</p>{{end}}
 
 {{define "gain"}}{{$a := .First}}{{if not .MaxFix}}{{template "nogain" $a}}{{else}}{{if $a.UpTo}}jusqu'à {{end}}{{if lt .MinFix .MaxFix}}{{.MinFix}} à {{.MaxFix}}{{else}}{{.MaxFix}}{{end}} {{if (or (eq $a.Kind "mitigate") (eq $a.Kind "expose") (eq $a.Kind "harden"))}}{{plural .MaxFix "contenue" "contenues"}}{{else}}{{plural .MaxFix "corrigée" "corrigées"}}{{end}}{{if .Many}} <span class="muted">par projet</span>{{end}}{{end}}{{end}}

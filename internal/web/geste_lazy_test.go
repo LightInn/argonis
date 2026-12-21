@@ -11,9 +11,13 @@ import (
 
 var lazyGeste = regexp.MustCompile(`hx-get="(` + regexp.QuoteMeta(pathGeste) + `\?[^"]+)"`)
 
-// withGestes : la page suivie du détail de chacun de ses gestes, chargé comme au dépliage.
+// withGestes : la page suivie du détail de chacun de ses gestes, chargé comme au dépliage, ceux
+// des plis par genre compris.
 func withGestes(t *testing.T, fetch func(path string) string, body string) string {
 	t.Helper()
+	for _, m := range lazyKind.FindAllStringSubmatch(body, -1) {
+		body += fetch(html.UnescapeString(m[1]))
+	}
 	var b strings.Builder
 	b.WriteString(body)
 	for _, m := range lazyGeste.FindAllStringSubmatch(body, -1) {

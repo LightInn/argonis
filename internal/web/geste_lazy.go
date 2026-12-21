@@ -65,7 +65,7 @@ func (s *Server) gesteDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	k := rowKeyOf(&plan.Actions[i])
 	same := func(a *store.Action) bool { return rowKeyOf(a) == k }
-	var now, later, decided []actionRow
+	var parts actionParts
 	if q.Get(paramPage) == pageApercu {
 		var mine []store.Action
 		for _, a := range plan.Actions {
@@ -73,18 +73,12 @@ func (s *Server) gesteDetail(w http.ResponseWriter, r *http.Request) {
 				mine = append(mine, a)
 			}
 		}
-		_, now, later = overviewRows(mine)
+		_, parts = overviewRows(mine)
 	} else {
 		d := correctifsData{Plan: plan, Kind: q.Get("kind")}
-		now, later, decided = d.rows(same)
+		parts = d.rows(same)
 	}
-	rows := now
-	switch q.Get(paramPart) {
-	case partLater:
-		rows = later
-	case partDecided:
-		rows = decided
-	}
+	rows := parts.part(q.Get(paramPart))
 	for i := range rows {
 		if rows[i].First.ID == id {
 			s.renderCached(w, r, key, pageCorrectifs, "arbody", rows[i])

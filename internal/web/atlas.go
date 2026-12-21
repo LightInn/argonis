@@ -336,15 +336,24 @@ type correctifsData struct {
 	Plan         store.ActionPlan
 	Ready        []store.Action
 	Now          []actionRow // urgents
-	Later        []actionRow // les autres
-	Decided      []actionRow // décidés (en cours, reportés, risque accepté) : repliés, à part
-	DecidedN     int         // gestes décidés (une ligne peut en réunir plusieurs)
-	Common       []string    // étapes répétées dans plusieurs gestes : dites une fois
-	Kinds        []kindCount
-	Kind         string
-	Before       int // failles distinctes sur les cibles touchées
-	After        int
-	Overview     store.Overview
+	// Upkeep : l'entretien (voir upkeep), une ligne par geste ; au-delà de upkeepShown lignes,
+	// UpkeepKinds, une par genre. UpkeepN : ses gestes.
+	Upkeep      []actionRow
+	UpkeepKinds []kindGroup
+	UpkeepN     int
+	// Later : les premières lignes de « Ensuite », LaterKinds la suite repliée par genre ;
+	// LaterN : ses gestes, plis compris. Filtré sur un genre (?kind=), tout est en lignes.
+	Later      []actionRow
+	LaterKinds []kindGroup
+	LaterN     int
+	Decided    []actionRow // décidés (en cours, reportés, risque accepté) : repliés, à part
+	DecidedN   int         // gestes décidés (une ligne peut en réunir plusieurs)
+	Common     []string    // étapes répétées dans plusieurs gestes : dites une fois
+	Kinds      []kindCount
+	Kind       string
+	Before     int // failles distinctes sur les cibles touchées
+	After      int
+	Overview   store.Overview
 }
 
 type kindCount struct {
@@ -358,7 +367,7 @@ var actionKindLabels = map[string]string{
 	store.ActService: "services de l'hôte", store.ActKernel: "noyau", store.ActRestart: "redémarrages", store.ActExpose: "bases ouvertes sur Internet", store.ActHarden: "bases mal réglées",
 	store.ActArgonis: "version d'Argonis",
 	store.ActBackup:  "bases sans sauvegarde trouvée", store.ActCoverage: "nœuds sans Argonis",
-	store.ActUnread: "cibles non lues",
+	store.ActUnread: "cibles non lues", store.ActOSEnd: "systèmes en fin de support",
 }
 
 func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
@@ -378,24 +387,68 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := correctifsData{scope: scopeOf(r), Tab: "correctifs", Version: s.Version, Plan: plan, Kind: r.URL.Query().Get("kind"), Overview: ov}
-	d.Now, d.Later, d.Decided = d.rows(nil)
-	lazy := func(rows []actionRow, part string) {
-		lazyRows(rows, url.Values{paramPage: {pageCorrectifs}, paramPart: {part}, "kind": {d.Kind}})
-	}
-	lazy(d.Now, partNow)
-	lazy(d.Later, partLater)
-	lazy(d.Decided, partDecided)
+	d.arrange()
 	s.renderCached(w, r, key, "correctifs", "layout", d)
 }
 
-// rows range les gestes de À faire : maintenant, ensuite, décidés. Les remarques répétées
-// sortent des gestes (d.Common). Le détail d'un geste chargé à son dépliage repasse par ici,
-// pour retrouver la même ligne : keep n'y garde que les gestes de cette ligne (les remarques
-// répétées se comptent toujours sur toute la page).
-func (d *correctifsData) rows(keep func(*store.Action) bool) (now, later, decided []actionRow) {
+// arrange range la page : les parts, l'adresse du détail de chaque ligne, puis les plis par
+// genre de l'entretien et de la traîne de « Ensuite » (aucun pli quand la page est filtrée
+// sur un genre : elle le montre en entier).
+func (d *correctifsData) arrange() {
+	p := d.rows(nil)
+	d.Now, d.Upkeep, d.Later, d.Decided = p.now, p.upkeep, p.later, p.decided
+	base := func(part string) url.Values {
+		return url.Values{paramPage: {pageCorrectifs}, paramPart: {part}, "kind": {d.Kind}}
+	}
+	lazyRows(d.Now, base(partNow))
+	lazyRows(d.Upkeep, base(partUpkeep))
+	lazyRows(d.Later, base(partLater))
+	lazyRows(d.Decided, base(partDecided))
+	d.UpkeepN, d.LaterN = gestes(d.Upkeep), gestes(d.Later)
+	if d.Kind != "" {
+		return
+	}
+	if len(d.Upkeep) > upkeepShown {
+		d.Upkeep, d.UpkeepKinds = foldKinds(d.Upkeep, 0)
+		lazyKinds(d.UpkeepKinds, base(partUpkeep))
+	}
+	d.Later, d.LaterKinds = foldKinds(d.Later, laterShown)
+	lazyKinds(d.LaterKinds, base(partLater))
+}
+
+// gestes compte les gestes de lignes (une ligne peut en réunir plusieurs).
+func gestes(rows []actionRow) int {
+	n := 0
+	for i := range rows {
+		n += len(rows[i].Same)
+	}
+	return n
+}
+
+// actionParts : les parts de À faire.
+type actionParts struct{ now, upkeep, later, decided []actionRow }
+
+// part : les lignes d'une part, désignée comme dans l'adresse du détail d'une ligne.
+func (p actionParts) part(name string) []actionRow {
+	switch name {
+	case partUpkeep:
+		return p.upkeep
+	case partLater:
+		return p.later
+	case partDecided:
+		return p.decided
+	}
+	return p.now
+}
+
+// rows range les gestes de À faire : maintenant, entretien, ensuite, décidés. Les remarques
+// répétées sortent des gestes (d.Common). Le détail d'un geste chargé à son dépliage repasse
+// par ici, pour retrouver la même ligne : keep n'y garde que les gestes de cette ligne (les
+// remarques répétées se comptent toujours sur toute la page).
+func (d *correctifsData) rows(keep func(*store.Action) bool) actionParts {
 	rest := d.sortActions()
 	d.Common = repeatedNotes(rest)
-	var n, l, dd []store.Action
+	var n, u, l, dd []store.Action
 	for _, a := range rest {
 		if keep != nil && !keep(&a) {
 			continue
@@ -407,11 +460,13 @@ func (d *correctifsData) rows(keep func(*store.Action) bool) (now, later, decide
 			d.DecidedN++
 		case a.Urgent:
 			n = append(n, a)
+		case upkeep(&a):
+			u = append(u, a)
 		default:
 			l = append(l, a)
 		}
 	}
-	return actionRows(n), actionRows(l), actionRows(dd)
+	return actionParts{actionRows(n), upkeepRows(u), actionRows(l), actionRows(dd)}
 }
 
 // sortActions compte les actions par geste, met de côté celles prêtes à fusionner et
@@ -433,7 +488,7 @@ func (d *correctifsData) sortActions() []store.Action {
 			rest = append(rest, a)
 		}
 	}
-	for _, k := range []string{store.ActExpose, store.ActHarden, store.ActKernel, store.ActRestart, store.ActHost, store.ActService, store.ActImage, store.ActRebuild, store.ActDep, store.ActDeps, store.ActMitigate, store.ActArgonis, store.ActBackup, store.ActCoverage, store.ActUnread} {
+	for _, k := range []string{store.ActExpose, store.ActHarden, store.ActKernel, store.ActRestart, store.ActHost, store.ActService, store.ActImage, store.ActRebuild, store.ActDep, store.ActDeps, store.ActMitigate, store.ActOSEnd, store.ActArgonis, store.ActBackup, store.ActCoverage, store.ActUnread} {
 		if counts[k] > 0 {
 			d.Kinds = append(d.Kinds, kindCount{k, actionKindLabels[k], counts[k]})
 		}

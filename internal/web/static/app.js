@@ -377,10 +377,24 @@
 
   // Projets sur un téléphone : seul le premier groupe urgent reste ouvert, les autres se
   // déplient d'un geste (leurs cibles sont déjà dans la page). Une ancre rouvre le sien ensuite.
+  function phone() { return !!window.matchMedia && window.matchMedia("(max-width: 640px)").matches; }
   function phoneFolds() {
-    if (!window.matchMedia || !window.matchMedia("(max-width: 640px)").matches) return;
+    if (!phone()) return;
     $$("details.pgroup[open]").forEach(function (d, i) { if (i > 0) d.open = false; });
   }
+  // Sur téléphone, un seul genre de geste ouvert à la fois dans À faire : ouvrir l'un referme
+  // les autres, la page reste une liste courte.
+  doc.addEventListener("toggle", function (e) {
+    var d = e.target;
+    if (!d.open || !d.classList || !d.classList.contains("kind-fold") || !phone()) return;
+    $$("details.kind-fold[open]").forEach(function (o) { if (o !== d) o.open = false; });
+  }, true);
+  // Un lien vers un geste replié dans un genre : le pli s'ouvre (openHash), ses gestes se
+  // chargent, puis le geste lui-même s'ouvre.
+  doc.addEventListener("htmx:afterSettle", function () {
+    var id = location.hash ? decodeURIComponent(location.hash.slice(1)) : "", el = id && doc.getElementById(id);
+    if (el && el.closest(".kind-fold")) openHash();
+  });
 
   // ---------------------------------------------------------------- démarrage
   function boot() {
@@ -421,11 +435,11 @@
   // requête échoue : htmx ne remplace rien et « intersect once » ne relance pas. Le pli le dit
   // au lieu de rester sur « Chargement… ».
   function lazyFailed(e) {
-    var el = e.detail && e.detail.elt, box = el && el.closest && el.closest(".ar-lazy, .pg-lazy");
+    var el = e.detail && e.detail.elt, box = el && el.closest && el.closest(".ar-lazy, .pg-lazy, .kind-lazy");
     if (!box) return;
     var p = doc.createElement("p"), a = doc.createElement("a");
     p.className = "muted small";
-    p.textContent = (box.classList.contains("pg-lazy") ? "Les cibles n'ont pas pu se charger" : "Le détail n'a pas pu se charger") + " : ";
+    p.textContent = (box.classList.contains("pg-lazy") ? "Les cibles n'ont pas pu se charger" : box.classList.contains("kind-lazy") ? "Les gestes n'ont pas pu se charger" : "Le détail n'a pas pu se charger") + " : ";
     a.href = location.pathname + location.search; // sans l'ancre, qui ne rechargerait pas
     a.textContent = "recharger";
     p.appendChild(a);

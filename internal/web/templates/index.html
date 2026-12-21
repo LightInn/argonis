@@ -3,8 +3,8 @@
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Aperçu</span></p>
   {{with .Plan}}
-  {{$useful := .Useful}}
-  {{$maint := .Maintenance}}
+  {{$useful := $.Useful}}
+  {{$maint := $.UpkeepN}}
   {{$unread := $.Overview.Unread}}
   {{if not $.Overview.Targets}}
   <h1>{{if or $.Status.Running $.Status.Pending}}Première analyse en cours{{else}}Rien d'analysé pour l'instant{{end}}</h1>
@@ -32,7 +32,7 @@
 {{if .Clear}}<p class="alert clear-http"><b>Ce dashboard est servi en clair</b> : mot de passe et session lisibles sur le réseau. <a href="/parametres?tab=acces">Passer en HTTPS ou par un tunnel →</a> <button type="button" class="linkbtn" hx-post="/acces/en-clair" hx-vals='{"accept": "1"}' hx-target="closest .clear-http" hx-swap="outerHTML" hx-confirm="Accepter que le dashboard reste en clair ? L'aperçu ne le dira plus ; Réglages › Accès le rappelle et permet de revenir sur ce choix.">J'accepte ce risque</button></p>{{end}}
 {{with .IntrusionSum}}{{if .Nodes}}<p class="alert"><b>{{.Nodes}}</b> : {{.Active}} signaux d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}{{end}}
 {{if lt (len .Intrusions) 2}}{{range .Intrusions}}<p class="alert"><b>{{.Node}}</b> : {{.Active}} {{plural .Active "signal" "signaux"}} d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}{{end}}
-{{if and .Overview.Targets (not .Plan.Urgent) (not .Plan.Useful)}}<ul class="calm-facts" aria-label="En bref">
+{{if and .Overview.Targets (not .Plan.Urgent) (not .Useful)}}<ul class="calm-facts" aria-label="En bref">
   <li><b>{{len .Overview.Targets}}</b><span>{{plural (len .Overview.Targets) "cible surveillée" "cibles surveillées"}}</span></li>
   {{if .History.Week.Resolved}}<li><b>{{.History.Week.Resolved}}</b><span>{{plural .History.Week.Resolved "faille traitée" "failles traitées"}} en 7 jours</span></li>{{end}}
   {{if .Plan.Waiting}}{{if .Plan.WaitingNever}}<li><b>{{.Plan.WaitingNever}}</b><span>en attente pour rien : système plus suivi par la sécurité{{if .Plan.WaitingNeverPaid}} (hors support payant){{end}}, <a href="/correctifs">à migrer</a></span></li>{{end}}{{if gt .Plan.Waiting .Plan.WaitingNever}}<li><b>{{sub .Plan.Waiting .Plan.WaitingNever}}</b><span>en attente de l'éditeur, Argonis vous prévient</span></li>{{end}}{{end}}
@@ -55,13 +55,19 @@
   {{if .NowMore}}<p class="more-link"><a href="/correctifs">Les {{.Plan.Urgent}} gestes urgents →</a></p>{{end}}
 </section>
 {{end}}
+{{if or .Upkeep .UpkeepKinds}}
+<section>
+  <h2 class="section">Entretien <span class="cap">{{.UpkeepN}} {{plural .UpkeepN "geste" "gestes"}}</span></h2>
+  <div class="act-rows">{{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindlink" .}}{{end}}</div>
+</section>
+{{end}}
 {{/* Avec de l'urgent, la première installation attend après les gestes : une information importante par écran. */}}
 {{if .Plan.Urgent}}{{with .Onboarding}}{{template "onboarding" .}}{{end}}{{end}}
 
-{{if .Next}}
+{{if or .Next .NextKinds}}
 <section>
-  <h2 class="section">Ensuite <a class="cap" href="/correctifs">{{if .More}}{{.More}} {{plural .More "autre" "autres"}} · {{end}}le plan complet →</a></h2>
-  <div class="act-rows">{{range .Next}}{{template "actionrow" .}}{{end}}</div>
+  <h2 class="section">Ensuite <a class="cap" href="/correctifs">{{.LaterN}} {{plural .LaterN "geste" "gestes"}} · le plan complet →</a></h2>
+  <div class="act-rows">{{range .Next}}{{template "actionrow" .}}{{end}}{{range .NextKinds}}{{template "kindlink" .}}{{end}}</div>
 </section>
 {{end}}
 
@@ -88,7 +94,7 @@
 {{end}}
 
 <footer class="ov-foot">
-  {{if and .Overview.Noise (or .Plan.Urgent .Plan.Useful)}}<p class="muted small"><a href="/failles?relevance=noise">{{.Overview.Noise}} failles écartées comme bruit</a>, chacune avec sa raison.</p>{{end}}
+  {{if and .Overview.Noise (or .Plan.Urgent .Useful)}}<p class="muted small"><a href="/failles?relevance=noise">{{.Overview.Noise}} failles écartées comme bruit</a>, chacune avec sa raison.</p>{{end}}
   {{if and (not .NoSelfUpdate) (not (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting))}}{{template "updatebox" .Update}}{{end}}
 </footer>
 {{end}}

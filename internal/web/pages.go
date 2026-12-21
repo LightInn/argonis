@@ -46,11 +46,18 @@ type overviewData struct {
 
 	// Les dessins d'Atlas (static/atlas.js), chacun doublé d'un texte dans la page.
 	Next      []actionRow // les gestes suivants, en bref (le plan complet est sur /correctifs)
-	More      int         // gestes non montrés ici
-	NowMore   bool        // des gestes urgents ne sont pas montrés ici
-	Line      string
-	LineReady bool // au moins deux soirs connus : sinon une phrase plutôt qu'une courbe vide
-	History   store.HistoryStats
+	NextKinds []kindGroup // la suite, une ligne par genre, en lien vers son genre
+	LaterN    int         // gestes de « Ensuite », lignes et genres compris
+	// Upkeep : l'entretien (voir upkeep), une ligne par geste ; au-delà, UpkeepKinds, une ligne
+	// par genre. UpkeepN : ses gestes, ceux que l'en-tête dit « d'entretien ».
+	Upkeep      []actionRow
+	UpkeepKinds []kindGroup
+	UpkeepN     int
+	Useful      int  // gestes à faire hors entretien : ceux que l'en-tête dit « à faire »
+	NowMore     bool // des gestes urgents ne sont pas montrés ici
+	Line        string
+	LineReady   bool // au moins deux soirs connus : sinon une phrase plutôt qu'une courbe vide
+	History     store.HistoryStats
 }
 
 // urgentCount : le nombre de gestes urgents.
@@ -174,36 +181,46 @@ func (s *Server) intrusionAlerts(ctx context.Context) ([]intrusionAlert, error) 
 	return grave, nil
 }
 
-// sortActions range le plan : prêtes à fusionner, urgentes (trois lignes au plus), puis les
-// suivantes, en bref.
+// sortActions range le plan comme À faire, en plus court : prêtes à fusionner, urgentes (trois
+// lignes au plus), l'entretien, puis les suivantes ; au-delà, une ligne par genre renvoie à la
+// page de ce genre. Les nombres des lignes et des genres font ceux de l'en-tête.
 func (d *overviewData) sortActions() {
-	var rows, next []actionRow
-	d.Ready, rows, next = overviewRows(d.Plan.Actions)
-	d.Now1 = rows[:min(len(rows), 3)]
-	d.NowMore = len(rows) > len(d.Now1)
-	d.Next = next[:min(len(next), 5)]
-	for _, r := range next[len(d.Next):] {
-		d.More += len(r.Same)
+	var p actionParts
+	d.Ready, p = overviewRows(d.Plan.Actions)
+	d.Now1 = p.now[:min(len(p.now), 3)]
+	d.NowMore = len(p.now) > len(d.Now1)
+	d.Upkeep, d.UpkeepN = p.upkeep, gestes(p.upkeep)
+	d.Useful = d.Plan.Todo() - d.UpkeepN
+	if len(d.Upkeep) > upkeepShown {
+		d.Upkeep, d.UpkeepKinds = foldKinds(d.Upkeep, 0)
+		linkKinds(d.UpkeepKinds)
 	}
+	d.LaterN = gestes(p.later)
+	d.Next, d.NextKinds = foldKinds(p.later, overviewNext)
+	linkKinds(d.NextKinds)
 	lazyRows(d.Now1, url.Values{paramPage: {pageApercu}, paramPart: {partNow}})
+	lazyRows(d.Upkeep, url.Values{paramPage: {pageApercu}, paramPart: {partUpkeep}})
 	lazyRows(d.Next, url.Values{paramPage: {pageApercu}, paramPart: {partLater}})
 }
 
-// overviewRows range le plan de l'aperçu : prêtes à fusionner, urgentes, les autres. Le
-// détail d'un geste chargé à son dépliage repasse par ici, pour retrouver la même ligne.
-func overviewRows(actions []store.Action) (ready []store.Action, urgent, rest []actionRow) {
-	var u, o []store.Action
+// overviewRows range le plan de l'aperçu : prêtes à fusionner, urgentes, entretien, les autres.
+// Le détail d'un geste chargé à son dépliage repasse par ici, pour retrouver la même ligne.
+func overviewRows(actions []store.Action) (ready []store.Action, p actionParts) {
+	var u, m, o []store.Action
 	for _, a := range actions {
 		switch {
+		case a.Decided(): // à part, sur À faire ; ni compté ni montré ici
 		case a.ReadyToMerge():
 			ready = append(ready, a) // déjà trié par priorité de ce qu'elles corrigent
 		case a.Urgent:
 			u = append(u, a)
+		case upkeep(&a):
+			m = append(m, a)
 		default:
 			o = append(o, a)
 		}
 	}
-	return ready, actionRows(u), actionRows(o)
+	return ready, actionParts{now: actionRows(u), upkeep: upkeepRows(m), later: actionRows(o)}
 }
 
 // overviewScenes prépare les deux dessins de la vue d'ensemble : la carte des cibles et la

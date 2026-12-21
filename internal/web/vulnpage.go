@@ -61,11 +61,9 @@ func (s *Server) vulnVerdictOf(ctx context.Context, id string, found []store.Fin
 	return v, nil
 }
 
-// shields : les genres de gestes qui couvrent une faille sans la corriger (fermer, protéger,
-// réduire l'exposition). « expose » et « harden » sont store.ActExpose et store.ActHarden, de la
-// branche des services de l'hôte : écrits en clair tant qu'elle n'est pas dans main, à remplacer
-// par les constantes à sa fusion.
-var shields = map[string]bool{store.ActMitigate: true, "expose": true, "harden": true}
+// shields : les genres de gestes qui couvrent une faille sans la corriger : réduire
+// l'exposition, fermer une base à Internet, protéger une base mal réglée.
+var shields = map[string]bool{store.ActMitigate: true, store.ActExpose: true, store.ActHarden: true}
 
 // gestes range les gestes du plan qui citent la faille : ceux qui la corrigent d'abord ; les
 // atténuations (réduire l'exposition) seulement à défaut, car elles n'en corrigent aucune.

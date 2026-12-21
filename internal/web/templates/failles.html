@@ -22,8 +22,8 @@
 
 <section id="findings-sec">
 {{if .Rows.Focus.Any}}<h2 class="section">Tout le registre <span class="cap">les plus prioritaires d'abord</span></h2>
+<details class="fold registry" id="findings" data-registry><summary><span class="reg-shut">Afficher les {{.Rows.Lines}} {{plural .Rows.Lines "ligne" "lignes"}}, avec recherche et filtres</span><span class="reg-open">Replier la liste</span></summary>
 {{template "filters" .}}
-<details class="fold registry" id="findings" data-registry><summary><span class="reg-shut">Afficher les {{.Rows.Lines}} {{plural .Rows.Lines "ligne" "lignes"}}</span><span class="reg-open">Replier la liste</span></summary>
 {{template "findings" .}}
 </details>
 {{else}}<h2 class="section" id="findings">La liste <span class="cap">les plus prioritaires d'abord</span></h2>

@@ -1,10 +1,13 @@
 package web
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 // Failles s'ouvre sur ce qui mérite un regard, le registre replié dessous ; un filtre montre
@@ -57,9 +60,9 @@ func TestVerdictGestesSkipMitigation(t *testing.T) {
 	if len(v.Gestes) != 1 || v.Gestes[0].ID != "fix" || v.Gestes[0].Label != "Mettre à jour les dépendances npm d'app (Projet 2)" || v.Mitigate != nil {
 		t.Fatalf("correctifs d'abord, sans l'atténuation : %+v", v)
 	}
-	// Fermer une base à Internet (store.ActExpose, branche des services) ne corrige rien non plus.
+	// Fermer une base à Internet ne corrige rien non plus.
 	v = vulnVerdict{}
-	v.gestes([]store.Action{{ID: "exp", Kind: "expose", Title: "Fermer PostgreSQL à Internet sur db2", Vulns: []string{"CVE-1"}}, fix}, "CVE-1")
+	v.gestes([]store.Action{{ID: "exp", Kind: store.ActExpose, Title: "Fermer PostgreSQL à Internet sur db2", Vulns: []string{"CVE-1"}}, fix}, "CVE-1")
 	if len(v.Gestes) != 1 || v.Gestes[0].ID != "fix" {
 		t.Fatalf("« Fermer … à Internet » cité comme correctif : %+v", v)
 	}
@@ -67,5 +70,34 @@ func TestVerdictGestesSkipMitigation(t *testing.T) {
 	v.gestes([]store.Action{mit}, "CVE-1")
 	if len(v.Gestes) != 0 || v.Mitigate == nil || v.Shielded != 2 || v.Mitigate.Label != mit.Title {
 		t.Fatalf("à défaut, l'atténuation, sans répéter la cible : %+v", v)
+	}
+}
+
+// Un geste qui ne corrige aucune faille (fermer une base à Internet) dit ce qu'il fait, pas
+// « 0 corrigée » ni « N failles, N après ».
+func TestGestureWithoutFixSaysWhatItDoes(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.ReplacePackages(ctx, "host:db2", []store.Pkg{{Ecosystem: "Debian:12", Name: "bash", Version: "5.2"}}, ""))
+	must(st.SyncTargets(ctx, "db2", []store.Target{{ID: "db2/host", Kind: store.KindHost, Name: "db2", Source: "host:db2"}}, ""))
+	must(st.ReplaceServices(ctx, "db2/host", []report.Service{
+		{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12", State: "running", Listen: []string{"0.0.0.0:5432"}},
+	}))
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, srv.Handler(), "GET", "/correctifs", nil)
+	if !strings.Contains(body, "Fermer PostgreSQL à Internet") || !strings.Contains(body, "accès à fermer") {
+		t.Fatalf("geste de la base ouverte sans « accès à fermer » :\n%s", body)
+	}
+	if strings.Contains(body, "0 corrigée") || strings.Contains(body, ", 0 après") {
+		t.Error("un geste qui ne corrige rien ne dit pas « 0 corrigée »")
 	}
 }

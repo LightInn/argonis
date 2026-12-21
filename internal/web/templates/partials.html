@@ -292,26 +292,30 @@
   </summary>
   <div class="ar-body">{{if and .Many .SameSteps}}<div class="ar-shared">{{template "steps" $a}}</div>{{end}}{{range .Same}}
     <div class="ar-one"{{if $.Many}} id="{{anchor .ID}}"{{end}}>
-      {{if $.Many}}<h4>{{if eq .Kind "mitigate"}}{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{$t.Name}}{{end}}{{else}}{{.Project}}{{end}} <span class="cap">{{.Fixes}} {{if eq .Kind "mitigate"}}{{plural .Fixes "contenue" "contenues"}}{{else}}{{plural .Fixes "corrigée" "corrigées"}}{{end}}</span></h4>{{end}}
+      {{if $.Many}}<h4>{{if eq .Kind "mitigate"}}{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{$t.Name}}{{end}}{{else}}{{.Project}}{{end}} <span class="cap">{{if not .Fixes}}{{template "nogain" .}}{{else}}{{.Fixes}} {{if (or (eq .Kind "mitigate") (eq .Kind "expose") (eq .Kind "harden"))}}{{plural .Fixes "contenue" "contenues"}}{{else}}{{plural .Fixes "corrigée" "corrigées"}}{{end}}{{end}}</span></h4>{{end}}
       <p class="act-where">{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}
-        <span class="muted"> · {{.Before}} {{plural .Before "faille" "failles"}} sur {{plural (len .Targets) "cette cible" "ces cibles"}}, {{.After}} après{{if and .Relevant (lt .Relevant .Fixes)}} ; {{.Relevant}} des {{.Fixes}} vous {{plural .Relevant "concerne" "concernent"}}{{end}}</span></p>
+        {{if .Fixes}}<span class="muted"> · {{.Before}} {{plural .Before "faille" "failles"}} sur {{plural (len .Targets) "cette cible" "ces cibles"}}, {{.After}} après{{if and .Relevant (lt .Relevant .Fixes)}} ; {{.Relevant}} des {{.Fixes}} vous {{plural .Relevant "concerne" "concernent"}}{{end}}</span>{{end}}</p>
       {{if not (and $.Many $.SameSteps)}}{{template "steps" .}}{{end}}{{template "actionmore" .}}
     </div>{{end}}
   </div>
 </details>{{end}}
 
-{{define "gain"}}{{$a := .First}}{{if $a.UpTo}}jusqu'à {{end}}{{if lt .MinFix .MaxFix}}{{.MinFix}} à {{.MaxFix}}{{else}}{{.MaxFix}}{{end}} {{if eq $a.Kind "mitigate"}}{{plural .MaxFix "contenue" "contenues"}}{{else}}{{plural .MaxFix "corrigée" "corrigées"}}{{end}}{{if .Many}} <span class="muted">par projet</span>{{end}}{{end}}
+{{define "gain"}}{{$a := .First}}{{if not .MaxFix}}{{template "nogain" $a}}{{else}}{{if $a.UpTo}}jusqu'à {{end}}{{if lt .MinFix .MaxFix}}{{.MinFix}} à {{.MaxFix}}{{else}}{{.MaxFix}}{{end}} {{if (or (eq $a.Kind "mitigate") (eq $a.Kind "expose") (eq $a.Kind "harden"))}}{{plural .MaxFix "contenue" "contenues"}}{{else}}{{plural .MaxFix "corrigée" "corrigées"}}{{end}}{{if .Many}} <span class="muted">par projet</span>{{end}}{{end}}{{end}}
+
+{{/* nogain : ce que fait un geste qui ne corrige aucune faille, au lieu de « 0 corrigée ». */}}
+{{define "nogain"}}{{if eq .Kind "expose"}}accès à fermer{{else if eq .Kind "harden"}}réglage à corriger{{else if eq .Kind "service"}}sans correctif à venir{{else if eq .Kind "restart"}}redémarrage en attente{{else}}aucune faille corrigée{{end}}{{end}}
 
 {{define "actionbody"}}
   <div class="act-head">
     <h3>{{.Title}}</h3>
     <p class="act-where">{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}</p>
   </div>
-  <div class="act-gain">
-    <p><b>{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{if eq .Kind "mitigate"}}{{plural .Fixes "faille contenue" "failles contenues"}}{{else}}{{plural .Fixes "faille corrigée" "failles corrigées"}}{{end}}</b>{{if .Exploited}}, dont <span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{end}}</p>
+  <div class="act-gain">{{if not .Fixes}}
+    <p><b>{{template "nogain" .}}</b></p>{{else}}
+    <p><b>{{if .UpTo}}jusqu'à {{end}}{{.Fixes}} {{if (or (eq .Kind "mitigate") (eq .Kind "expose") (eq .Kind "harden"))}}{{plural .Fixes "faille contenue" "failles contenues"}}{{else}}{{plural .Fixes "faille corrigée" "failles corrigées"}}{{end}}</b>{{if .Exploited}}, dont <span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{end}}</p>
     <p class="muted small">{{if .Relevant}}{{if lt .Relevant .Fixes}}dont {{.Relevant}} qui vous {{plural .Relevant "concerne" "concernent"}}{{end}}{{else}}Entretien : aucune ne vous concerne directement (code hors d'atteinte ici).{{end}}</p>
     <canvas class="meta-gauge" data-meta="{{gauge .}}" data-alt="0" role="img" aria-label="{{.Fixes}} des {{.Before}} failles de {{plural (len .Targets) "cette cible" "ces cibles"}}"></canvas>
-    <p class="delta"><span>{{.Before}} {{plural .Before "faille" "failles"}} aujourd'hui</span><span>{{.After}} après</span></p>
+    <p class="delta"><span>{{.Before}} {{plural .Before "faille" "failles"}} aujourd'hui</span><span>{{.After}} après</span></p>{{end}}
   </div>
   {{template "actionsteps" .}}
 {{end}}

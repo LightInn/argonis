@@ -626,10 +626,8 @@ td.nowrap { white-space: nowrap; }
   .seg, .subtabs { display: flex; flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .seg::-webkit-scrollbar, .subtabs::-webkit-scrollbar { display: none; }
 }
-/* Historique sur mobile : la semaine en deux colonnes, la frise (décor, doublée par les jours repliés) masquée. */
+/* Historique sur mobile : la frise (décor, doublée par les jours repliés) masquée. */
 @media (max-width: 640px) {
-  body[data-tab="historique"] .calm-facts { grid-template-columns: 1fr 1fr; gap: 8px; }
-  body[data-tab="historique"] .calm-facts li { flex-direction: column; gap: 2px; padding: 12px 14px; }
   body[data-tab="historique"] .frieze { display: none; }
 }
 /* Connexion : le formulaire est dans la carte, pas une carte dans la carte. */
@@ -651,6 +649,7 @@ a.fc-n:hover b { text-decoration: underline; text-underline-offset: 4px; text-de
 .registry > :not(summary) { margin: 0; }
 .registry[open] { background: none; box-shadow: none; }
 .registry[open] > summary { padding-left: 0; padding-right: 0; min-height: 40px; }
+.registry[open] > form.filters { margin: 4px 0 16px; }
 @media (max-width: 860px) { .focus { grid-template-columns: 1fr; } }
 .fold .refs { margin: 0; padding-left: 16px; }
 .fold > .scroll, .fold > table { margin: 4px 0 0; border-radius: 0 0 10px 10px; box-shadow: none; border-top: 1px solid var(--line); }

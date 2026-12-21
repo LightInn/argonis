@@ -6,17 +6,9 @@
   {{if .Stats.Since.IsZero}}<h1>Le suivi commence bientôt</h1>
   <p class="hero-sub">Argonis retiendra les failles présentes à la prochaine analyse complète, puis notera celles qui partent et celles qui arrivent.</p>
   {{else}}<h1>{{if gt $net 0}}<em class="ok">{{$net}}</em> {{plural $net "faille de moins" "failles de moins"}}{{else if lt $net 0}}<em>{{sub 0 $net}}</em> {{plural (sub 0 $net) "faille de plus" "failles de plus"}}{{else}}Autant de failles qu'avant{{end}} <span class="quiet">en 7 jours</span></h1>
-  <p class="hero-sub">{{count $w.Resolved "traitée" "traitées"}}, {{count $w.New "nouvelle" "nouvelles"}}{{if gt .Stats.MedianFixAge 0}} (délai médian sur 30 jours : {{days .Stats.MedianFixAge}}){{end}} ; {{if .Urgent}}<a href="/correctifs">{{count .Urgent "geste urgent" "gestes urgents"}}</a> à faire{{else}}aucun geste urgent{{end}}.</p>{{end}}
+  <p class="hero-sub">{{count $w.Resolved "traitée" "traitées"}}{{if $w.Urgent}} dont {{$w.Urgent}} {{plural $w.Urgent "urgente ou exploitée" "urgentes ou exploitées"}}{{end}}, {{count $w.New "nouvelle" "nouvelles"}}{{if $w.Triaged}}, {{count $w.Triaged "décision" "décisions"}}{{end}}{{if gt .Stats.MedianFixAge 0}} (délai médian sur 30 jours : {{days .Stats.MedianFixAge}}){{end}} ; {{if .Urgent}}<a href="/correctifs">{{count .Urgent "geste urgent" "gestes urgents"}}</a> à faire{{else}}aucun geste urgent{{end}}.</p>{{end}}
 </header>
 
-{{if not .Stats.Since.IsZero}}
-<ul class="calm-facts" aria-label="La semaine en bref">
-  <li><b>{{$w.Resolved}}</b><span>{{plural $w.Resolved "faille traitée" "failles traitées"}} en 7 jours{{if $w.Urgent}}, dont {{$w.Urgent}} {{plural $w.Urgent "urgente ou exploitée" "urgentes ou exploitées"}}{{end}}</span></li>
-  <li><b>{{$w.New}}</b><span>{{plural $w.New "nouvelle" "nouvelles"}}</span></li>
-  {{if $w.Triaged}}<li><b>{{$w.Triaged}}</b><span>{{plural $w.Triaged "décision enregistrée" "décisions enregistrées"}}</span></li>{{end}}
-  {{if gt .Stats.MedianFixAge 0}}<li><b>{{days .Stats.MedianFixAge}}</b><span>délai médian de correction, sur 30 jours</span></li>{{end}}
-</ul>
-{{end}}
 
 {{if not .Stats.Since.IsZero}}
 <section class="card frieze deco" aria-labelledby="fr-t">

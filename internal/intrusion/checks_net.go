@@ -311,13 +311,13 @@ func sshRead(ctx context.Context, e *Env, t *sshTally) error {
 		}) {
 			return nil // le journalctl n'applique pas le motif : relire rendrait la même chose
 		}
-		top, filtered := t.add(msgs)
+		top, method, filtered := t.add(msgs)
 		full := len(msgs) >= q.Entries || int64(len(b)) >= MaxJournal-MaxJournal/8
 		if !full || !filtered || top == nil {
 			return nil // toute la semaine est lue, ou le journalctl ne filtre pas (une lecture)
 		}
 		top.partial = true
-		q.Skip = append(q.Skip, " for "+top.acct+" from "+top.ip+" port ")
+		q.Skip = append(q.Skip, "Accepted "+method+" for "+top.acct+" from "+top.ip+" port ")
 	}
 	return nil
 }
@@ -409,13 +409,15 @@ type sshTally struct {
 
 func newSSHTally() *sshTally { return &sshTally{by: map[string]*sshLogin{}} }
 
-// add compte les connexions d'une lecture. Elle rend le couple compte-adresse le plus
-// fréquent de cette lecture, et si tous les messages étaient des connexions (le journalctl a
-// appliqué le motif).
-func (t *sshTally) add(lines []string) (*sshLogin, bool) {
-	count := map[string]int{}
-	filtered := true
-	var top *sshLogin
+// add compte les connexions d'une lecture. Elle rend le compte et l'adresse les plus
+// fréquents de cette lecture avec leur méthode (ce que la lecture suivante écarte : une
+// connexion de root par mot de passe depuis l'adresse d'un outil qui se connecte par clé reste
+// lue), et si tous les messages étaient des connexions (le journalctl a appliqué le motif).
+func (t *sshTally) add(lines []string) (top *sshLogin, topMethod string, filtered bool) {
+	count := map[string]int{}    // compte@adresse
+	byMethod := map[string]int{} // méthode compte@adresse
+	filtered = true
+	best := 0
 	for _, l := range lines {
 		m := sshAccepted.FindStringSubmatch(l)
 		if m == nil {
@@ -432,11 +434,13 @@ func (t *sshTally) add(lines []string) (*sshLogin, bool) {
 		}
 		count[key]++
 		g.seen(count[key], method)
-		if top == nil || count[key] > count[top.acct+"@"+top.ip] {
-			top = g
+		mk := method + " " + key
+		byMethod[mk]++
+		if byMethod[mk] > best {
+			best, top, topMethod = byMethod[mk], g, method
 		}
 	}
-	return top, filtered
+	return top, topMethod, filtered
 }
 
 // observations : une par compte et par adresse, avec le nombre de connexions, et l'accès de

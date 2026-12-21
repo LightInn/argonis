@@ -190,7 +190,7 @@ func TestSSHLoginsNotDrownedByDeployTool(t *testing.T) {
 	if q.Grep != "^Accepted " || q.Since.IsZero() || time.Since(q.Since) < 6*24*time.Hour || q.Entries != journalEntries {
 		t.Errorf("première lecture : %+v", q)
 	}
-	if got := jr.queries[1].Skip; len(got) != 1 || got[0] != " for root from 10.0.1.5 port " {
+	if got := jr.queries[1].Skip; len(got) != 1 || got[0] != "Accepted publickey for root from 10.0.1.5 port " {
 		t.Errorf("seconde lecture sans l'outil : %q", got)
 	}
 	if d := find(obs, "ssh:root@10.0.1.5").Detail; !strings.Contains(d, "au moins 2000") {
@@ -203,6 +203,28 @@ func TestSSHLoginsNotDrownedByDeployTool(t *testing.T) {
 	obs, err = CheckSSHLogins.Run(context.Background(), NewEnv(jr, nil, nil))
 	if err != nil || len(jr.queries) != 2 || find(obs, "ssh:root@10.0.1.5") == nil {
 		t.Fatalf("sans motif : %v, %d lectures, %v", keys(obs), len(jr.queries), err)
+	}
+}
+
+// Relecture de 256f7bf : l'outil de déploiement (ou un bastion, un VPN, un NAT commun) fait
+// root@10.0.1.5 par clé des milliers de fois. Un mot de passe root depuis la même adresse,
+// plus ancien que la première lecture, n'est pas écarté avec lui : seule sa méthode l'est.
+func TestSSHRootPasswordFromDeployToolAddress(t *testing.T) {
+	var msgs []string
+	for range 3000 {
+		msgs = append(msgs, "Accepted publickey for root from 10.0.1.5 port 4242 ssh2: ED25519 SHA256:outil")
+	}
+	msgs = append(msgs, "Accepted password for root from 10.0.1.5 port 51000 ssh2")
+	jr := &sshJournal{MemReader: NewMemReader(map[string]string{}), msgs: msgs, grep: true}
+	obs, err := CheckSSHLogins.Run(context.Background(), NewEnv(jr, nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := find(obs, "sshroot:10.0.1.5"); o == nil || o.Kind != KindRule {
+		t.Fatalf("accès root par mot de passe perdu : %v", keys(obs))
+	}
+	if d := find(obs, "ssh:root@10.0.1.5").Detail; !strings.Contains(d, "publickey, password") {
+		t.Errorf("les deux méthodes du couple : %s", d)
 	}
 }
 

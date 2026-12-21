@@ -1335,6 +1335,10 @@ pub struct IntrusionLot {
     pub keys: Vec<String>,
     /// À renvoyer tel quel à la validation du lot
     pub digest: String,
+    /// Pour un port, le programme qui l'écoute (« sshd, unité ssh.service, paquet openssh-server » ;
+    /// v0.21, absent s'il ne se lit pas)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub program: String,
 }
 
 /// Un élément de la référence en attente de validation.
@@ -1359,6 +1363,10 @@ pub struct IntrusionEntry {
     /// Son lot dans `pending_lots` (v0.17)
     #[serde(skip_serializing_if = "String::is_empty")]
     pub lot: String,
+    /// Pour un port, le programme qui l'écoute (« sshd, unité ssh.service, paquet openssh-server » ;
+    /// v0.21, absent s'il ne se lit pas)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub program: String,
 }
 
 /// Un signe d'intrusion. `change` : rule, added, modified ou removed ; `severity` : critique,
@@ -1392,4 +1400,8 @@ pub struct IntrusionSignal {
     pub last_seen: String,
     /// Signal clos
     pub closed: bool,
+    /// Pour un port, le programme qui l'écoute (« sshd, unité ssh.service, paquet openssh-server » ;
+    /// v0.21, absent s'il ne se lit pas)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub program: String,
 }

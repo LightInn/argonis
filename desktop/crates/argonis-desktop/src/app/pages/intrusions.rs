@@ -386,6 +386,10 @@ fn lots_review(ui: &mut egui::Ui, n: &IntrusionNode, aside: &mut Aside, act: &mu
             }
         });
         if l.single {
+            // Un port seul : le programme qui l'écoute, à côté de ce qu'il faut faire s'il n'est pas à vous
+            if let Some(p) = program_line(&l.program) {
+                ui.add(egui::Label::new(theme::T_XS.rich(p, theme::SUB)).wrap());
+            }
             for e in entries.iter().filter_map(|e| (!e.if_not_mine.is_empty()).then_some(&e.if_not_mine)) {
                 ui.add(egui::Label::new(theme::T_XS.rich(format!("Pas à vous : {e}"), theme::SUB)).wrap());
             }
@@ -474,6 +478,32 @@ fn entry_row(ui: &mut egui::Ui, e: &IntrusionEntry, aside: Option<&mut Aside>) {
     if !e.path.is_empty() && !e.reason.is_empty() {
         r.response.on_hover_text(&e.path);
     }
+    if let Some(p) = program_line(&e.program) {
+        ui.add(egui::Label::new(theme::T_XS.rich(p, theme::SUB)).wrap());
+    }
+}
+
+/// « Programme : sshd, unité ssh.service… » sous un port de la liste à relire (serveur v0.21)
+fn program_line(program: &str) -> Option<String> {
+    let p = program.trim();
+    (!p.is_empty()).then(|| format!("Programme : {p}"))
+}
+
+/// La ligne d'un signal : machine, genre d'écart, ancienneté, suivi, et pour un port le
+/// programme qui l'écoute
+fn signal_meta(g: &IntrusionSignal) -> String {
+    let mut s = format!(
+        "{} · {} · vu {} · {}",
+        g.node,
+        change_label(&g.change),
+        time::ago(&g.first_seen),
+        status_label(&g.status)
+    );
+    if !g.program.trim().is_empty() {
+        s.push_str(" · programme ");
+        s.push_str(g.program.trim());
+    }
+    s
 }
 
 /// « journal-ssh indisponible ici » : la machine n'offre rien à lire pour ces contrôles ; elle
@@ -494,17 +524,8 @@ fn signal_card(ui: &mut egui::Ui, g: &IntrusionSignal, act: &mut Option<Act>) {
             w::chip(ui, severity_label(&g.severity), severity_color(&g.severity));
             ui.label(theme::T_BASE.rich(&g.title, theme::TEXT));
         });
-        ui.label(theme::T_XS.rich(
-            format!(
-                "{} · {} · vu {} · {}",
-                g.node,
-                change_label(&g.change),
-                time::ago(&g.first_seen),
-                status_label(&g.status)
-            ),
-            theme::SUB,
-        ))
-        .on_hover_text(format!("Contrôle : {}", g.check));
+        ui.add(egui::Label::new(theme::T_XS.rich(signal_meta(g), theme::SUB)).wrap())
+            .on_hover_text(format!("Contrôle : {}", g.check));
         if !g.detail.is_empty() {
             ui.add(egui::Label::new(theme::T_SM.rich(&g.detail, theme::SUB2)).wrap());
         }
@@ -542,6 +563,24 @@ fn signal_card(ui: &mut egui::Ui, g: &IntrusionSignal, act: &mut Option<Act>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_port_names_the_program_that_listens_to_it() {
+        assert_eq!(program_line("  "), None, "serveur antérieur ou programme illisible : rien");
+        assert_eq!(
+            program_line("docker-proxy, conteneur web1 (image nginx:1.27)").as_deref(),
+            Some("Programme : docker-proxy, conteneur web1 (image nginx:1.27)")
+        );
+        let mut g = IntrusionSignal {
+            node: "srv-a".into(),
+            change: "added".into(),
+            status: "open".into(),
+            ..IntrusionSignal::default()
+        };
+        assert!(!signal_meta(&g).contains("programme"));
+        g.program = "nc, exécutable /tmp/x/nc, hors paquet".into();
+        assert!(signal_meta(&g).ends_with(" · programme nc, exécutable /tmp/x/nc, hors paquet"), "{}", signal_meta(&g));
+    }
 
     #[test]
     fn the_heading_says_what_awaits_review() {

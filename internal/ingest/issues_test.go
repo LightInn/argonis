@@ -54,11 +54,20 @@ func TestViteDevServerFromReport(t *testing.T) {
 			{Name: "web", Image: "registry.exemple.fr/web:1", ImageID: "sha256:b", State: "running", Own: true, Command: []string{"node", "server.js"}},
 			// Commande inconnue : rien n'est conclu.
 			{Name: "old", Image: "registry.exemple.fr/old:1", ImageID: "sha256:c", State: "running", Own: true},
+			// QA 10 : vite en devDependency, lancé par « npm run dev », port publié.
+			{
+				Name: "vite-dev-lance", Image: "registry.exemple.fr/front:1", ImageID: "sha256:d", State: "running", Own: true,
+				Command: []string{"docker-entrypoint.sh", "npm", "run", "dev"}, PublicPorts: []string{"0.0.0.0:5173->5173/tcp"},
+			},
 		},
 		Images: map[string]report.Inventory{
 			"sha256:a": vite("@strapi/strapi > @vitejs/plugin-react > vite", false),
 			"sha256:b": vite("vitest > vite", true),
 			"sha256:c": {Packages: vite("", false).Packages},
+			"sha256:d": {
+				Start:    &report.ImageStart{Cmd: []string{"npm", "run", "dev"}, WorkDir: "/app", Scripts: map[string]string{"dev": "vite --host 0.0.0.0"}},
+				Packages: vite("", true).Packages,
+			},
 		},
 	}
 	if err := Apply(ctx, st, "prod", "primary", r); err != nil {
@@ -84,6 +93,8 @@ func TestViteDevServerFromReport(t *testing.T) {
 		"cms-dev": {relevance.Relevant, "kev"},
 		"web":     {relevance.Unlikely, "dev_only"},
 		"old":     {relevance.Relevant, "kev"},
+		// dev_only ne tient pas : le serveur de dev tourne.
+		"vite-dev-lance": {relevance.Relevant, "dev_server_started"},
 	} {
 		f := fs[name]
 		if f.Relevance != want.level || len(f.Reasons) == 0 || f.Reasons[0].Code != want.code {

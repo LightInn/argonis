@@ -16,6 +16,9 @@ const (
 	ubuntu = "ubuntu"
 	exe    = "exec"
 	start  = "start"
+	// Paquets qui portent un serveur de développement (devServers).
+	vite      = "vite"
+	webpackDS = "webpack-dev-server"
 )
 
 // devServer : un paquet npm qui porte un serveur de développement, et ce qui, dans le texte
@@ -23,19 +26,36 @@ const (
 // rien). Seuls les paquets vérifiés à la main figurent ici.
 type devServer struct {
 	touches, spares *regexp.Regexp
+	// serves : ce programme (nom de son exécutable, voir binName), avec ces arguments, lance
+	// le serveur de développement du paquet.
+	serves func(prog string, args []string) bool
+}
+
+// aims : le texte de la faille vise le serveur de développement.
+func (ds devServer) aims(text string) bool {
+	return ds.touches.MatchString(text) && (ds.spares == nil || !ds.spares.MatchString(text))
 }
 
 var devServers = map[string]devServer{
 	// Les avis de vite visent presque tous son serveur (vite dev, vite preview) : server.fs,
 	// le WebSocket du rechargement, launch-editor, les middlewares. Un avis sur le code qu'il
 	// produit (DOM clobbering dans un bundle) reste à examiner.
-	"vite": {
+	vite: {
 		touches: regexp.MustCompile(`(?i)\b(dev(elopment)?[- ]server|server\.fs|vite (dev|serve|preview)|preview server|websocket|launch-editor|middleware|optimized deps|hmr|--host)\b`),
 		spares:  regexp.MustCompile(`(?i)\b(build output|bundled? (code|output|scripts?|files?)|dom clobbering|vite build|production build|ssr build)\b`),
+		// vite, vite dev, vite serve, vite preview, vite --host : tout sauf build et optimize.
+		serves: func(prog string, args []string) bool {
+			return prog == vite && !slices.ContainsFunc(args, func(a string) bool { return a == "build" || a == "optimize" })
+		},
 	},
 	// Rien d'autre qu'un serveur de développement.
-	"webpack-dev-server": {
+	webpackDS: {
 		touches: regexp.MustCompile(`.`),
+		// webpack serve le lance aussi (webpack-cli).
+		serves: func(prog string, args []string) bool {
+			sub := argAt(args, 0)
+			return prog == webpackDS || ((prog == "webpack" || prog == "webpack-cli") && (sub == "serve" || sub == "server" || sub == "s"))
+		},
 	},
 }
 
@@ -55,15 +75,10 @@ func (as *assessment) devServer(in Input) {
 	if !in.Container || in.Start == "" || !WantsStart(in.Ecosystem, in.Package) {
 		return
 	}
-	ds := devServers[in.Package]
-	text := in.Summary + " " + in.Details
-	if !ds.touches.MatchString(text) || (ds.spares != nil && ds.spares.MatchString(text)) || DevServerStarted(in.Start) {
+	if !devServers[in.Package].aims(in.Summary+" "+in.Details) || DevServerStarted(in.Start) {
 		return
 	}
-	run := in.Start
-	if i := strings.LastIndex(run, " → "); i >= 0 {
-		run = run[i+len(" → "):] // ce que le conteneur exécute au bout des scripts
-	}
+	run := lastRun(in.Start)
 	if !ProdServer(run) {
 		return
 	}
@@ -73,6 +88,85 @@ func (as *assessment) devServer(in Input) {
 	}
 	why += "."
 	as.detectedUnlikely = append(as.detectedUnlikely, Reason{"dev_server_not_started", why, Detected})
+}
+
+// lastRun : ce que le conteneur exécute au bout des scripts (StartCommand).
+func lastRun(start string) string {
+	if i := strings.LastIndex(start, " → "); i >= 0 {
+		return start[i+len(" → "):]
+	}
+	return start
+}
+
+// devServerUp : le serveur de développement d'un paquet qui en porte un (devServers) tourne,
+// ou peut tourner, dans le conteneur ; dev_only ne tient alors plus (vrai renvoyé).
+//
+// La commande connue qui lance le paquet lui-même (« vite --host », « npm run dev → vite »,
+// « webpack serve ») est un fait : le paquet tourne, dépendance de développement ou non
+// (raison dev_server_started, qui compte aussi comme fait de la cible pour no_context).
+//
+// Sinon, une dépendance de développement ne cache une faille exploitée en vrai (KEV) de ce
+// serveur que si la commande montre qu'il ne tourne pas : connue, sans mot de dev
+// (DevServerStarted), et finissant par un serveur de production vérifié (ProdServer), ou le
+// paquet n'arrivant que par un autre outil (Path : « vitest > vite »), qui le charge lui-même
+// et que la commande ne lance pas. Une commande inconnue, « strapi develop », ou
+// « node server.js » sur un vite direct (un serveur SSR peut monter le serveur de dev de Vite)
+// ne concluent rien : dans le doute, la faille reste visible (dev_server_possible, supposé).
+func (as *assessment) devServerUp(in Input) bool {
+	if !in.Container || !WantsStart(in.Ecosystem, in.Package) {
+		return false
+	}
+	ds := devServers[in.Package]
+	if run, ok := ds.launchedBy(in.Start); ok {
+		as.positive = append(as.positive, Reason{"dev_server_started", "Le conteneur lance le serveur de dev (" + clip(run, 40) + ").", Detected})
+		return true
+	}
+	if !in.Facts.DevOnly || !in.KEV || !ds.aims(in.Summary+" "+in.Details) {
+		return false
+	}
+	run := lastRun(in.Start)
+	if in.Start != "" && !DevServerStarted(in.Start) && (ProdServer(run) || in.Facts.Path != "") {
+		return false
+	}
+	why := "Exploitée, commande du conteneur inconnue : le serveur de dev peut tourner."
+	if in.Start != "" {
+		why = "Exploitée, et « " + clip(run, 30) + " » peut lancer le serveur de dev."
+	}
+	as.positive = append(as.positive, Reason{"dev_server_possible", why, Assumed})
+	return true
+}
+
+// launchedBy : la partie de la commande (StartCommand) qui lance le serveur de développement
+// du paquet, lui-même ou par node (« node node_modules/vite/bin/vite.js »).
+func (ds devServer) launchedBy(start string) (string, bool) {
+	if start == "" || ds.serves == nil {
+		return "", false
+	}
+	for _, part := range strings.Split(start, " → ") {
+		argv := SplitCommand(part)
+		for len(argv) > 0 && isAssign(argv[0]) {
+			argv = argv[1:]
+		}
+		if p := path.Base(argAt(argv, 0)); (p == "node" || p == bun) && len(argv) > 1 {
+			argv = argv[1:]
+		}
+		if len(argv) > 0 && ds.serves(binName(argv[0]), argv[1:]) {
+			return part, true
+		}
+	}
+	return "", false
+}
+
+// binName : le nom d'un exécutable, celui du paquet pour son script bin appelé par son chemin
+// (« node_modules/vite/bin/vite.js » → vite).
+func binName(a string) string {
+	if dir := path.Dir(a); path.Base(dir) == "bin" {
+		pkg := path.Base(path.Dir(dir))
+		if f := path.Base(a); strings.TrimSuffix(strings.TrimSuffix(f, ".js"), ".mjs") == pkg {
+			return pkg
+		}
+	}
+	return path.Base(a)
 }
 
 // devWords : les mots d'une commande qui lancent (ou peuvent lancer) un serveur de

@@ -489,6 +489,9 @@ func TestReasonTextsShort(t *testing.T) {
 			Ecosystem: "npm", Package: "vite", Container: true, Summary: "Vite dev server", Start: "npm run start:production → NODE_ENV=production node ./node_modules/.bin/strapi start --no-build",
 			Facts: PkgFacts{Path: "@strapi/strapi > @strapi/admin > @vitejs/plugin-react-swc > @swc/core > vite"},
 		},
+		{Ecosystem: "npm", Package: "vite", Container: true, Start: "npm run dev → NODE_ENV=development vite --host 0.0.0.0 --port 5173 --strictPort"},
+		{Ecosystem: "npm", Package: "vite", Container: true, KEV: true, Summary: "Vite dev server", Start: "npm start → node --enable-source-maps ./build/server/entry.server.js", Facts: PkgFacts{DevOnly: true}},
+		{Ecosystem: "npm", Package: "vite", Container: true, KEV: true, Summary: "Vite dev server", Facts: PkgFacts{DevOnly: true}},
 		{Ecosystem: "Debian:13", Package: "openssh", Container: true, KEV: true, Summary: "sshd when musl libc is used", Facts: PkgFacts{Binaries: []string{"openssh-client"}}},
 		{Ecosystem: "Debian:13", Package: "libfoo", Container: true, KEV: true, EPSSKnown: true, EPSS: 0.9},
 	}

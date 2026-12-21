@@ -186,6 +186,11 @@ func TestAlertFormat(t *testing.T) {
 	if blocks[2] != "… et 4 autres alertes." {
 		t.Errorf("reste : %q", blocks[2])
 	}
+	// QA 10 : un avis sans CVSS (DSA), urgent par sa priorité : le titre la donne sur 10.
+	noCVSS := Item{ID: "DSA-5514-1", Priority: 76, KEV: true, Tag: impact.Other, Project: "boutique"}
+	if got := noCVSS.Header(); got != "ARGONIS [7.6/10] #VULN - boutique" {
+		t.Errorf("sans CVSS : %q", got)
+	}
 	if !strings.HasPrefix(Text(Alert{Test: true, Link: "https://a.fr"}), "ARGONIS [test] #TEST") {
 		t.Error("message de test")
 	}

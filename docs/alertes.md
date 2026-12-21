@@ -32,7 +32,7 @@ Exécution de code à distance dans le module X
 https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)
 ```
 
-- `[9.8/10]` : score CVSS de la faille (`?` s'il n'existe pas).
+- `[9.8/10]` : score CVSS de la faille. Sans CVSS (avis Debian, paquet malveillant), la priorité d'Argonis ramenée sur 10 (priorité 76 : `[7.6/10]`), comme pour une base ouverte ; `?` si ni l'un ni l'autre.
 - `#TAG` : l'impact. `#EXPOSITION` base ouverte sur Internet (ci-dessous), `#RCE` perte de contrôle du projet, `#TAKEOVER` prise de contrôle (contournement d'authentification, élévation de privilèges), `#CLIENT` attaque des clients du site (XSS, paquet malveillant, vol de session ou de cryptomonnaie), `#DB` base de données (injection), `#LEAK` fuite de données, `#CORRUPTION` corruption (écriture de fichiers ou de mémoire), `#BLACKOUT` interruption de service (déni de service, plantage), `#VULN` sans catégorie identifiée. C'est une **heuristique sur le texte de la fiche** : elle titre et trie, elle n'écarte jamais une faille.
 - `projet` : la cible touchée (« projet / application » Coolify, sinon le nom du conteneur ou de l'hôte), `a, b +3` quand plusieurs.
 - Le lien ouvre la fiche du dashboard (versions touchées, version corrigée, où elle vous touche). Sans **Adresse du dashboard** (`ARGONIS_DASHBOARD_URL`), il pointe vers osv.dev.

@@ -219,7 +219,7 @@ func (as *assessment) tooling(in Input) {
 func (as *assessment) observe(in Input) {
 	as.versionUnknown(in)
 	as.goReach(in)
-	if in.Facts.DevOnly {
+	if up := as.devServerUp(in); in.Facts.DevOnly && !up {
 		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"dev_only", devOnlyText(in.Facts.Path), Detected})
 	}
 	as.tooling(in)
@@ -532,11 +532,11 @@ func (as *assessment) keepReasons(in Input, os bool) []Reason {
 }
 
 // onlyThreat : les raisons de garder le constat ne disent que la menace en général (exploitée
-// ailleurs, exploitation probable), aucun fait de la cible (exposée, code chargé, installé par
+// ailleurs, exploitation probable, serveur de dev seulement possible), aucun fait de la cible (exposée, code chargé, installé par
 // le Dockerfile, service qui écoute…).
 func onlyThreat(rs []Reason) bool {
 	for _, r := range rs {
-		if r.Code != "kev" && r.Code != "epss_high" {
+		if r.Code != "kev" && r.Code != "epss_high" && r.Code != "dev_server_possible" {
 			return false
 		}
 	}

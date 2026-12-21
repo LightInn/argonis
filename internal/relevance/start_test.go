@@ -130,6 +130,71 @@ func TestDevServerNotStarted(t *testing.T) {
 	}
 }
 
+// QA 10 : vite en devDependency, lancé par « npm run dev » (vite --host 0.0.0.0, port publié).
+// La dépendance de développement tourne : ses failles restent pertinentes, KEV comprises. Sans
+// commande qui prouve qu'il ne tourne pas, une faille KEV du serveur reste visible.
+func TestDevServerStartedDevOnly(t *testing.T) {
+	base := Input{
+		Ecosystem: "npm", Package: "vite", Version: "8.3.5", Container: true, Exposed: true, KEV: true, Fixed: "8.3.7",
+		Summary: "Vite: Network-exposed development server permits remote code execution",
+		Start:   "npm run dev → vite --host 0.0.0.0", Facts: PkgFacts{DevOnly: true},
+	}
+	with := func(f func(*Input)) Input { in := base; f(&in); return in }
+	for _, c := range []struct {
+		name string
+		in   Input
+		want string
+		code string
+	}{
+		{"npm run dev → vite, KEV", base, Relevant, "dev_server_started"},
+		{"npm run dev → vite, non exploitée", with(func(i *Input) { i.KEV, i.Summary = false, "Vite: `server.fs.deny` bypassed with queries" }), Relevant, "dev_server_started"},
+		{"code produit au build, serveur lancé", with(func(i *Input) {
+			i.KEV, i.Summary = false, "Vite DOM clobbering gadget found in vite bundled scripts that leads to XSS"
+		}), Relevant, "dev_server_started"},
+		{"vite direct", with(func(i *Input) { i.Start = "vite" }), Relevant, "dev_server_started"},
+		{"npx vite dev", with(func(i *Input) { i.Start = "npx vite dev --port 5173 → vite dev --port 5173" }), Relevant, "dev_server_started"},
+		{"vite preview", with(func(i *Input) { i.Start = "yarn serve → vite preview --host" }), Relevant, "dev_server_started"},
+		{"node bin/vite.js", with(func(i *Input) { i.Start = "node node_modules/vite/bin/vite.js --host" }), Relevant, "dev_server_started"},
+		{"via vitest, mais lancé", with(func(i *Input) { i.Facts.Path = "vitest > vite" }), Relevant, "dev_server_started"},
+		{"webpack serve", with(func(i *Input) {
+			i.Package, i.Summary, i.Start = "webpack-dev-server", "webpack-dev-server source code theft", "npm start → webpack serve --mode development"
+		}), Relevant, "dev_server_started"},
+		// Doute : la KEV reste visible.
+		{"KEV, commande inconnue", with(func(i *Input) { i.Start = "" }), Relevant, "dev_server_possible"},
+		{"KEV, vite direct et node server.js", with(func(i *Input) { i.Start = "node server.js" }), Relevant, "dev_server_possible"},
+		{"KEV, strapi develop", with(func(i *Input) {
+			i.Start, i.Facts.Path = "npm start → strapi develop", "@strapi/strapi > @vitejs/plugin-react > vite"
+		}), Relevant, "dev_server_possible"},
+		// Ce que la commande prouve : dev_only tient.
+		{"vite build ne lance pas de serveur", with(func(i *Input) { i.KEV, i.Start = false, "npm run build → vite build" }), Unlikely, "dev_only"},
+		{"KEV, nginx", with(func(i *Input) { i.Start = "nginx -g daemon off;" }), Unlikely, "dev_only"},
+		{"KEV, via vitest, node server.js", with(func(i *Input) { i.Start, i.Facts.Path = "node server.js", "vitest > vite" }), Unlikely, "dev_only"},
+		{"non exploitée, commande inconnue", with(func(i *Input) { i.KEV, i.Start = false, "" }), Unlikely, "dev_only"},
+		{"KEV, faille du code produit, commande inconnue", with(func(i *Input) {
+			i.Start, i.Summary = "", "Vite DOM clobbering gadget found in vite bundled scripts that leads to XSS"
+		}), Unlikely, "dev_only"},
+		{"sur l'hôte", with(func(i *Input) { i.Container = false }), Unlikely, "dev_only"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := Assess(c.in)
+			if r.Level != c.want || !has(r, c.code) {
+				t.Fatalf("%s %v, attendu %s %s", r.Level, reasonCodes(r), c.want, c.code)
+			}
+		})
+	}
+	if r := Assess(base); r.Reasons[0].Text != "Le conteneur lance le serveur de dev (vite --host 0.0.0.0)." {
+		t.Errorf("texte : %s", r.Reasons[0].Text)
+	}
+	// Sans correctif : le serveur lancé est un fait de la cible, pas seulement une menace ;
+	// une simple possibilité, non.
+	if r := Assess(with(func(i *Input) { i.Fixed = "" })); r.NoContext() {
+		t.Errorf("serveur lancé, sans correctif : %v", reasonCodes(r))
+	}
+	if r := Assess(with(func(i *Input) { i.Fixed, i.Exposed, i.Start = "", false, "" })); !r.NoContext() {
+		t.Errorf("serveur possible, sans correctif : %v", reasonCodes(r))
+	}
+}
+
 // Issue 40 : le chemin d'une dépendance de développement se lit dans sa raison.
 func TestDevOnlyPath(t *testing.T) {
 	r := Assess(Input{Ecosystem: "npm", Package: "vite", Container: true, Facts: PkgFacts{DevOnly: true, Path: "vitest > vite"}})

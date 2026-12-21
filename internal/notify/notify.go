@@ -170,11 +170,16 @@ type Alert struct {
 	Report string // rapport de la semaine, déjà mis en forme (son titre dans Title)
 }
 
-// Header renvoie la première ligne : ARGONIS [9.8/10] #RCE - projet.
+// Header renvoie la première ligne : ARGONIS [9.8/10] #RCE - projet. Le score est le CVSS de
+// la faille ; sans CVSS (avis Debian, paquet malveillant), la priorité d'Argonis ramenée sur
+// 10 (76 → 7.6), comme pour une base ouverte (exposure.go) ; « ? » si ni l'un ni l'autre.
 func (i Item) Header() string {
 	score := "?"
-	if i.Score > 0 {
+	switch {
+	case i.Score > 0:
 		score = strconv.FormatFloat(i.Score, 'f', 1, 64)
+	case i.Priority > 0:
+		score = strconv.FormatFloat(min(10, float64(i.Priority)/10), 'f', 1, 64)
 	}
 	return fmt.Sprintf("ARGONIS [%s/10] #%s - %s", score, i.Tag.Code, i.Project)
 }

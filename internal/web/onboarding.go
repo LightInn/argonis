@@ -97,7 +97,7 @@ func (s *Server) stepsDone(ctx context.Context, cur []settings.Current) (map[str
 	off := value(cur, "intrusion.interval") == "off"
 	return map[string]bool{
 		stepAlerts:    settings.HasHooks(cur),
-		stepAddress:   value(cur, "alerts.dashboard_url") != "",
+		stepAddress:   value(cur, keyDashboardURL) != "",
 		stepRepos:     value(cur, keyRepos) != "",
 		stepIntrusion: !off && validated,
 	}, nil
@@ -124,8 +124,8 @@ func value(cur []settings.Current, key string) string {
 // dashboardGuess : l'adresse par laquelle ce navigateur voit le dashboard.
 func dashboardGuess(r *http.Request) string {
 	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == schemeHTTPS {
+		scheme = schemeHTTPS
 	}
 	return scheme + "://" + r.Host
 }
@@ -174,9 +174,9 @@ func (s *Server) onboardingDo(ctx context.Context, r *http.Request) (string, err
 		if val == "" {
 			return "", inputError("Indiquez l'adresse du dashboard.")
 		}
-		ch := settings.Change{Set: map[string]string{"alerts.dashboard_url": val}}
+		ch := settings.Change{Set: map[string]string{keyDashboardURL: val}}
 		if errs := settings.FieldErrors(ch); len(errs) > 0 {
-			return "", inputError(errs["alerts.dashboard_url"])
+			return "", inputError(errs[keyDashboardURL])
 		}
 		return "Adresse enregistrée : les alertes y mènent.", save(ch)
 	case stepIntrusion:
@@ -200,3 +200,9 @@ func (s *Server) skipStep(ctx context.Context, step string) (string, error) {
 	}
 	return "Étape passée : elle reste possible dans les Paramètres.", s.Store.SetMeta(ctx, metaOnboardingSkipped, strings.Join(ids, ","))
 }
+
+// Chaînes partagées par l'accès, la première installation et les propositions de réglages.
+const (
+	keyDashboardURL = "alerts.dashboard_url" // réglage : adresse publique du dashboard
+	schemeHTTPS     = "https"
+)

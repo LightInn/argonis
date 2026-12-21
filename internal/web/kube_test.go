@@ -35,7 +35,7 @@ func TestKubeWorkloadOnScreen(t *testing.T) {
 	h := s.Handler()
 
 	_, body, _ := get(t, h, "GET", "/projets", nil)
-	if n := strings.Count(body, `href="/targets/k3s-`); n != 2 { // le lien du nom et celui de ses gestes
+	if n := strings.Count(body, `%2Fcontainer:boutique%2Fweb`); n != 2 { // le lien du nom et celui de ses gestes (les nœuds ont aussi leur ligne dans la vue de flotte)
 		t.Errorf("une seule ligne attendue pour les trois réplicas, %d liens:\n%s", n, body)
 	}
 	for _, want := range []string{"prod-eu / boutique", "sur 3 nœuds", `title="k3s-a, k3s-b, k3s-c"`, "1 cible sur"} {

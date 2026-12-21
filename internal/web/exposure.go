@@ -41,7 +41,7 @@ func (s *Server) exposureOf(r *http.Request) exposure {
 	secure := r.TLS != nil
 	client := remote
 	if netlimit.Trusted(remote, s.TrustedProxies) && r.Header.Get("X-Forwarded-Proto") != "" {
-		secure = strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+		secure = strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), schemeHTTPS)
 		client = s.clientIP(r)
 	}
 	ip := net.ParseIP(client)

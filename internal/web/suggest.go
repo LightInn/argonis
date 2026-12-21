@@ -126,7 +126,7 @@ func (s *Server) fleetMarkdown(w http.ResponseWriter, r *http.Request) {
 func (s *Server) dashboardLink(r *http.Request) string {
 	if cur, _, err := settings.Snapshot(r.Context(), s.Store, s.Fallback); err == nil {
 		for _, c := range cur {
-			if c.Key == "alerts.dashboard_url" && c.Value != "" {
+			if c.Key == keyDashboardURL && c.Value != "" {
 				return strings.TrimRight(c.Value, "/")
 			}
 		}
@@ -136,7 +136,7 @@ func (s *Server) dashboardLink(r *http.Request) string {
 	}
 	scheme := "http"
 	if isHTTPS(r) {
-		scheme = "https"
+		scheme = schemeHTTPS
 	}
 	return scheme + "://" + r.Host
 }

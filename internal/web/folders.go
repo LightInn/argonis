@@ -116,12 +116,12 @@ func (s *Server) scoped(h http.HandlerFunc) http.HandlerFunc {
 // http://<ip>:8484) serait refusé par le navigateur. Les cookies des filtres ne sont pas des
 // secrets : croire l'en-tête sans vérifier le proxy ne coûte au pire que le filtre.
 func isHTTPS(r *http.Request) bool {
-	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https") {
+	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), schemeHTTPS) {
 		return true
 	}
 	for f := range strings.SplitSeq(strings.Split(r.Header.Get("Forwarded"), ",")[0], ";") {
 		if k, v, ok := strings.Cut(strings.TrimSpace(f), "="); ok && strings.EqualFold(k, "proto") {
-			return strings.EqualFold(strings.Trim(v, `"`), "https")
+			return strings.EqualFold(strings.Trim(v, `"`), schemeHTTPS)
 		}
 	}
 	return false

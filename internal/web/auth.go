@@ -579,7 +579,7 @@ func (s *Server) dashboardHost(ctx context.Context) (string, error) {
 	}
 	candidates := []string{s.Fallback.DashboardURL, s.Fallback.PublicURL}
 	for _, f := range cur {
-		if f.Key == "alerts.dashboard_url" && f.Value != "" {
+		if f.Key == keyDashboardURL && f.Value != "" {
 			candidates[0] = f.Value
 		}
 	}

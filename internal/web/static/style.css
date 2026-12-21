@@ -865,7 +865,7 @@ table.stack td { vertical-align: top; overflow-wrap: anywhere; }
 /* Lecture seule : bandeau, et commandes d'écriture masquées (le serveur les refuse) */
 .reader-banner { position: sticky; top: 0; z-index: 20; display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap;
   margin: 0; padding: 8px 16px; font-size: 13px; background: var(--s2); border-bottom: 1px solid var(--line); color: var(--t2); }
-body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-register], body.lecture .dock a[href="/parametres"] { display: none !important; }
+body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-register], body.lecture .pg-suggest, body.lecture .dock a[href="/parametres"] { display: none !important; }
 .access-failed td:nth-child(2) { color: var(--crit); }
 
 /* Première installation : une étape à la fois, sur la vue d'ensemble. */

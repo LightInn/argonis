@@ -19,6 +19,7 @@ var readerRoutes = map[string]bool{
 	"POST /deconnexion":               true,
 	"GET /{$}":                        true,
 	"GET /projets":                    true,
+	"GET /projets/etat.md":            true,
 	"GET /failles":                    true,
 	"GET /failles/export":             true,
 	"GET /veille":                     true,

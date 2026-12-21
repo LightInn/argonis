@@ -21,7 +21,8 @@ func TestAdminOfImage(t *testing.T) {
 		{"docker.io/library/adminer@sha256:abcd", "8080", "adminer"},
 		{"dpage/pgadmin4:8", "80", "pgadmin"},
 		{"registry:2", "5000", "registry"},
-		{"tecnativa/docker-socket-proxy:0.2", "2375", "docker-api"},
+		{"tecnativa/docker-socket-proxy:0.2", "2375", "docker-socket-proxy"},
+		{"docker:27-dind", "2375", "docker-api"},
 		{"quay.io/coreos/etcd:v3.5.15", "2379", "etcd"},
 		{"nginx:1.27", "8080", ""},
 	} {
@@ -30,11 +31,37 @@ func TestAdminOfImage(t *testing.T) {
 			t.Errorf("%s:%s : %q, attendu %q", c.image, c.port, ui.ID, c.want)
 		}
 	}
+	// Critiques (sans authentification par défaut) : l'API Docker seule. Le relais du socket
+	// refuse POST par défaut, etcd de kubeadm exige un certificat client.
+	for _, id := range []string{"docker-socket-proxy", "etcd"} {
+		if ui, _ := services.AdminByID(id); ui.Critical {
+			t.Errorf("%s critique", id)
+		}
+	}
+	traefik, _ := services.AdminByID("traefik")
+	for _, c := range []struct {
+		cmd  []string
+		want bool
+	}{
+		{[]string{"traefik", "--api.insecure=true"}, true},
+		{[]string{"--api.insecure"}, true},
+		{coolifyProxyCmd, false},
+		{nil, false}, // commande inconnue : rien n'est conclu
+	} {
+		if got := traefik.Served(c.cmd, nil); got != c.want {
+			t.Errorf("Traefik %v : %v", c.cmd, got)
+		}
+	}
 }
 
+// coolifyProxyCmd : la commande du proxy Traefik que Coolify pose en production : 8080 publié,
+// mais --api.insecure=false, l'entrée 8080 n'existe pas.
+var coolifyProxyCmd = []string{"traefik", "--ping=true", "--ping.entrypoint=http", "--api.dashboard=true", "--api.insecure=false", "--entrypoints.http.address=:80", "--entrypoints.https.address=:443", "--providers.docker=true"}
+
 // adminSeed : srv-a, adresse publique, fait tourner Coolify (tableau de bord sur 8000, proxy
-// Traefik avec son tableau de bord sur 8080), un Adminer de compose, un Portainer publié en
-// local seulement ; srv-b n'a que des adresses privées et fait aussi tourner Coolify.
+// Traefik avec son tableau de bord ouvert sur 8080 par --api.insecure=true), un Adminer de
+// compose, un Portainer publié en local seulement ; srv-b n'a que des adresses privées et fait
+// aussi tourner Coolify, avec le proxy de production (sans --api.insecure).
 func adminSeed(t *testing.T) *Store {
 	t.Helper()
 	ctx := context.Background()
@@ -48,6 +75,7 @@ func adminSeed(t *testing.T) *Store {
 		{
 			ID: "srv-a/container:proxy", Kind: KindContainer, Name: "coolify-proxy", Image: "traefik:v3.1", State: "running",
 			PublicPorts: []string{"0.0.0.0:80->80/tcp", "0.0.0.0:443->443/tcp", "0.0.0.0:8080->8080/tcp"},
+			Command:     []string{"traefik", "--api.dashboard=true", "--api.insecure=true", "--entrypoints.http.address=:80"},
 		},
 		{
 			ID: "srv-a/container:adminer", Kind: KindContainer, Name: "tools-adminer-1", Image: "adminer:4", State: "running", Project: "tools",
@@ -59,6 +87,10 @@ func adminSeed(t *testing.T) *Store {
 	must(t, st.SyncTargets(ctx, "srv-b", []Target{
 		{ID: "srv-b/host", Kind: KindHost, Name: "srv-b", Source: "host:srv-b", Addresses: []string{"10.0.0.7", "fd42::7"}},
 		{ID: "srv-b/container:coolify", Kind: KindContainer, Name: "coolify", Image: "ghcr.io/coollabsio/coolify:4", State: "running", PublicPorts: []string{"0.0.0.0:8000->8080/tcp"}},
+		{
+			ID: "srv-b/container:proxy", Kind: KindContainer, Name: "coolify-proxy", Image: "traefik:v3.1", State: "running",
+			PublicPorts: []string{"0.0.0.0:80->80/tcp", "0.0.0.0:443->443/tcp", "0.0.0.0:8080->8080/tcp"}, Command: coolifyProxyCmd,
+		},
 	}, ""))
 	return st
 }
@@ -92,7 +124,10 @@ func TestAdminUIOpen(t *testing.T) {
 		t.Errorf("titre : %q", c.Title)
 	}
 	steps := strings.Join(c.Steps, " | ")
-	for _, w := range []string{"0.0.0.0:8000->8080/tcp", "HTTP en clair", "« ufw deny 8000 » ne le ferme pas", "Instance's Domain", coolifyCustom, "ports: !override []", "127.0.0.1:8000:8080", "--force-recreate"} {
+	for _, w := range []string{
+		"0.0.0.0:8000->8080/tcp", "HTTP en clair", "« ufw deny 8000 » ne le ferme pas", "Instance's Domain", coolifyCustom, "ports: !override []", "127.0.0.1:8000:8080", "--force-recreate",
+		"« LATEST_IMAGE=4.0.0-beta.400 »", "docker-compose.postgres-upgrade.yml",
+	} {
 		if !strings.Contains(steps, w) {
 			t.Errorf("Coolify : %q absent : %s", w, steps)
 		}
@@ -119,6 +154,10 @@ func TestAdminUIOpen(t *testing.T) {
 
 	if x, ok := g["srv-a/container:portainer"]; ok {
 		t.Errorf("Portainer publié en local : %s", x.Title)
+	}
+	// Le proxy de Coolify en production : 8080 publié sans --api.insecure, rien n'y répond.
+	if x, ok := g["srv-b/container:proxy"]; ok {
+		t.Errorf("Traefik sans --api.insecure : %s", x.Title)
 	}
 	b, ok := g["srv-b/container:coolify"]
 	if !ok || !b.ToCheck || b.Urgent || b.Priority >= 70 || !strings.HasPrefix(b.Title, "Vérifier si Coolify (interface d'administration)") || b.Service.Reach != ReachCheck {

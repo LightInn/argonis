@@ -68,6 +68,9 @@ type TargetSummary struct {
 	// Exposable : quelque chose l'expose (port publié hors boucle locale, service en écoute
 	// publique, domaine) : la décision « pas exposée » peut s'y poser.
 	Exposable bool
+	// adminOff : la commande du conteneur ne pose pas l'option qui ouvre l'interface
+	// d'administration de son image (services.AdminUI.Flag, --api.insecure de Traefik).
+	adminOff bool
 	// NotExposed : la décision « cette cible n'est pas exposée » (exposure_decision.go), tombée
 	// ou non ; nil : aucune.
 	NotExposed *ExposureDecision

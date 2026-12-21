@@ -28,6 +28,19 @@ type AdminUI struct {
 	Critical bool
 	// Bind : le réglage qui la lie à l'adresse locale, pour un programme de l'hôte.
 	Bind string
+	// Flag : l'option de la commande du conteneur sans laquelle le port ne sert pas l'interface
+	// (« --api.insecure » de Traefik : sans elle, son entrée 8080 n'existe pas) ; "" : aucune.
+	Flag string
+}
+
+// Served : la commande du conteneur (Command et Args, report.Container) ouvre l'interface :
+// son option Flag est posée, seule ou à « =true ». Une commande inconnue ne l'ouvre pas.
+func (a *AdminUI) Served(command, args []string) bool {
+	if a.Flag == "" {
+		return true
+	}
+	on := func(s string) bool { return s == a.Flag || strings.EqualFold(s, a.Flag+"=true") }
+	return slices.ContainsFunc(command, on) || slices.ContainsFunc(args, on)
 }
 
 // Identifiants des interfaces que le code nomme.
@@ -37,7 +50,7 @@ const (
 	AdminDockerAPI = "docker-api"
 	adminGrafana   = "grafana"
 	adminNetdata   = "netdata"
-	adminEtcd      = "etcd"
+	AdminEtcd      = "etcd"
 )
 
 // AdminUIs : la table des interfaces d'administration reconnues.
@@ -47,8 +60,8 @@ var AdminUIs = []AdminUI{
 		What: "le tableau de bord de Coolify, en HTTP en clair, qui pilote tous ses déploiements, leurs secrets et ses serveurs (par SSH, en root)",
 	},
 	{
-		ID: AdminTraefik, Label: "Traefik", Images: []string{"traefik"}, Ports: []string{"8080"},
-		What: "le tableau de bord et l'API de Traefik (api.insecure), sans authentification : toutes les routes du proxy, ses services internes et leurs adresses",
+		ID: AdminTraefik, Label: "Traefik", Images: []string{"traefik"}, Ports: []string{"8080"}, Flag: "--api.insecure",
+		What: "le tableau de bord et l'API de Traefik (--api.insecure), sans authentification : toutes les routes du proxy, ses services internes et leurs adresses",
 	},
 	{
 		ID: "portainer", Label: "Portainer", Images: []string{"portainer", "portainer-ce", "portainer-ee"}, Ports: []string{"9000", "9443"},
@@ -85,16 +98,24 @@ var AdminUIs = []AdminUI{
 		What: "un registre d'images Docker : sans authentification, n'importe qui y lit les images (et les secrets restés dedans) et en pousse de piégées",
 	},
 	{
-		ID: AdminDockerAPI, Label: "API Docker", Images: []string{"docker", "docker-socket-proxy", "socket-proxy"}, Exes: []string{"dockerd"}, Ports: []string{"2375"},
+		// docker:dind sans TLS (DOCKER_TLS_CERTDIR vide) écoute sur 2375 ; avec TLS, sur 2376.
+		ID: AdminDockerAPI, Label: "API Docker", Images: []string{"docker"}, Exes: []string{"dockerd"}, Ports: []string{"2375"},
 		What:     "l'API du démon Docker, sans chiffrement ni authentification (le port 2375 est celui sans TLS) : quiconque la joint lance un conteneur privilégié qui monte la racine de la machine, et la prend",
 		Critical: true,
 		Bind:     "retirer « -H tcp://… » de la ligne de commande de dockerd (systemctl cat docker) ou « hosts » de /etc/docker/daemon.json ; à distance, « docker -H ssh://utilisateur@machine » passe par SSH sans port ouvert",
 	},
 	{
-		ID: adminEtcd, Label: adminEtcd, Images: []string{adminEtcd}, Exes: []string{adminEtcd}, Ports: []string{"2379"},
-		What:     "etcd, la base d'un cluster Kubernetes et de tous ses Secrets : sans certificats clients exigés, quiconque la joint lit et réécrit le cluster",
-		Critical: true,
-		Bind:     "--listen-client-urls sur https://127.0.0.1:2379 (et l'adresse privée des autres membres), avec --client-cert-auth",
+		// Ses réglages (tecnativa, linuxserver) refusent par défaut POST et la liste des
+		// conteneurs : pas critique, mais ce qu'il laisse passer ne se lit pas d'ici.
+		ID: "docker-socket-proxy", Label: "relais du socket Docker", Images: []string{"docker-socket-proxy", "socket-proxy"}, Ports: []string{"2375"},
+		What: "un relais vers le socket Docker : ce qu'il laisse passer dépend de ses variables (CONTAINERS, IMAGES, POST…) ; ouvertes, il livre la configuration des conteneurs et leurs secrets, et avec POST=1 quiconque le joint lance un conteneur privilégié et prend la machine",
+	},
+	{
+		// Pas critique : kubeadm pose --client-cert-auth=true, et sa ligne de commande ne se lit
+		// pas toujours d'ici.
+		ID: AdminEtcd, Label: AdminEtcd, Images: []string{AdminEtcd}, Exes: []string{AdminEtcd}, Ports: []string{"2379"},
+		What: "etcd, la base d'un cluster Kubernetes et de tous ses Secrets : s'il n'exige pas de certificat client (--client-cert-auth, que kubeadm pose), quiconque le joint lit et réécrit le cluster",
+		Bind: "--listen-client-urls sur https://127.0.0.1:2379 (et l'adresse privée des autres membres), avec --client-cert-auth",
 	},
 	{
 		ID: "kubelet-ro", Label: "kubelet (port en lecture seule)", Exes: []string{"kubelet"}, Ports: []string{"10255"},
@@ -115,18 +136,34 @@ func AdminByID(id string) (AdminUI, bool) {
 // AdminOfImage : l'interface que sert une image de conteneur (« ghcr.io/coollabsio/coolify:4 »)
 // sur le port containerPort du conteneur.
 func AdminOfImage(image, containerPort string) (AdminUI, bool) {
-	ref, _, _ := strings.Cut(image, "@")
-	if i := strings.LastIndex(ref, "/"); i >= 0 {
-		ref = ref[i+1:]
-	}
-	repo, _, _ := strings.Cut(ref, ":")
-	repo = strings.ToLower(repo)
+	repo := imageRepo(image)
 	for _, a := range AdminUIs {
 		if slices.Contains(a.Images, repo) && slices.Contains(a.Ports, containerPort) {
 			return a, true
 		}
 	}
 	return AdminUI{}, false
+}
+
+// AdminFlag : l'option qui doit ouvrir l'interface que sert l'image (AdminUI.Flag), "" si aucune.
+func AdminFlag(image string) string {
+	repo := imageRepo(image)
+	for _, a := range AdminUIs {
+		if a.Flag != "" && slices.Contains(a.Images, repo) {
+			return a.Flag
+		}
+	}
+	return ""
+}
+
+// imageRepo : le dernier élément du nom d'une image, sans registre, tag ni condensat.
+func imageRepo(image string) string {
+	ref, _, _ := strings.Cut(image, "@")
+	if i := strings.LastIndex(ref, "/"); i >= 0 {
+		ref = ref[i+1:]
+	}
+	repo, _, _ := strings.Cut(ref, ":")
+	return strings.ToLower(repo)
 }
 
 // adminOfExe : l'interface que sert le programme exe de l'hôte en écoutant sur port.

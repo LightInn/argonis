@@ -106,6 +106,7 @@ func (in *snapInputs) placeAndExpose() {
 		hs := in.services[t.ID]
 		t.Exposure = exposureOf(t, declared[t.Node], private[t.Node], cloud[t.Node], len(addrs[t.Node]) > 0)
 		applyExposure(t, hs)
+		t.adminOff = !t.adminServed()
 		admin := in.hostListen[t.ID].admin
 		t.Exposable = exposable(&t.TargetSummary, hs, admin)
 		if d, ok := in.notExposed[t.ID]; ok {

@@ -20,6 +20,8 @@ func TestResolveMainVersion(t *testing.T) {
 		{"autre module : inchangé", "grafana/grafana:14.5.1", "", "", "github.com/acme/outil", "(devel)", true, "(devel)"},
 		{"image sans tag de version", "grafana/grafana:latest", "", "", grafana, "(devel)", true, "(devel)"},
 		{"image par condensat", "grafana/grafana@sha256:0123", "", "", grafana, "(devel)", true, "(devel)"},
+		{"tag épinglé par condensat (Renovate)", "grafana/grafana:8.3.0@sha256:0123", "", "", grafana, "(devel)", true, "8.3.0"},
+		{"registre avec port", "registre.local:5000/grafana/grafana:8.3.0", "", "", grafana, "(devel)", true, "8.3.0"},
 		{"version connue : inchangée", "grafana/grafana:14.5.1", "", "", grafana, "14.4.0", true, "14.4.0"},
 		{"dépendance : inchangée", "grafana/grafana:14.5.1", "", "", grafana, "(devel)", false, "(devel)"},
 	}

@@ -22,12 +22,15 @@ func SourceVersion(version, purl string) string {
 		return version
 	}
 	query, _, _ = strings.Cut(query, "#")
-	q, err := url.ParseQuery(query)
-	if err != nil {
-		return version
-	}
-	if v := q.Get("sourceversion"); v != "" {
-		return v
+	// Décodage de chemin, pas de formulaire : un « + » brut reste un « + » (version Debian).
+	for kv := range strings.SplitSeq(query, "&") {
+		k, v, _ := strings.Cut(kv, "=")
+		if k != "sourceversion" {
+			continue
+		}
+		if v, err := url.PathUnescape(v); err == nil && v != "" {
+			return v
+		}
 	}
 	return version
 }

@@ -20,6 +20,8 @@ const LabelVersion = "org.opencontainers.image.version"
 // github.com/grafana/grafana). Une image qui embarque d'autres binaires ne leur prête pas sa
 // version. Sans version lisible, le module reste « (devel) » : ses failles sont masquées, à
 // vérifier (relevance.UnknownVersion). La version du chart Helm n'est pas celle du logiciel.
+// Limite : une image reconstruite sous une numérotation maison (plateforme/grafana:1.0.4)
+// prête ce numéro au module ; l'étiquette OCI de version, posée au build, passe avant.
 func ResolveMainVersion(pkgs []Package, image, source, label string) {
 	v := releaseVersion(label)
 	if v == "" {
@@ -56,11 +58,11 @@ var (
 	reMajor   = regexp.MustCompile(`^v\d+$`)
 )
 
-// imageTag : le tag d'une référence d'image ("" : aucun, ou image désignée par condensat).
+// imageTag : le tag d'une référence d'image ("" : aucun). Une référence épinglée par condensat
+// garde son tag (« grafana/grafana:8.3.0@sha256:… », la forme de Renovate) ; le condensat seul
+// n'en a pas.
 func imageTag(image string) string {
-	if strings.Contains(image, "@") {
-		return ""
-	}
+	image, _, _ = strings.Cut(image, "@")
 	last := image[strings.LastIndex(image, "/")+1:]
 	_, tag, ok := strings.Cut(last, ":")
 	if !ok {

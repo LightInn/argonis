@@ -116,7 +116,7 @@ Une cible peut être rangée dans un dossier (au plus un) et porter des étiquet
 - Paramètre `folder` sur toutes les lectures (`/summary`, `/findings`, `/actions`, `/remediation`…) : la réponse ne parle que des cibles de ce dossier (compteurs, cibles, constats, plan d'action) ; `folder=-` : les cibles sans dossier. Sans le paramètre, tout, comme avant.
 - `GET /api/v1/settings` : chaque destination d'alerte gagne `folder` quand elle est réservée à un dossier (option `dossier=nom` après l'adresse) : elle ne reçoit que les failles de ce dossier ; les événements de la flotte (machine silencieuse, veille, intrusion) ne vont qu'aux destinations sans dossier, et le rapport de la semaine qu'elle reçoit ne parle que de ce dossier.
 - Paramètre `label` sur les mêmes lectures : seulement les cibles qui portent cette étiquette (casse ignorée), combinable avec `folder`.
-- Les étiquettes `env:prod` et `env:test` changent la criticité appliquée (`priority` : +10, −15), sauf criticité choisie à la main.
+- Les étiquettes `env:prod` et `env:test` changent la criticité appliquée (`priority` : +10, −15), sauf criticité « critique » ou « faible » choisie à la main (« normale » ne se distingue pas d'une cible jamais réglée).
 - `argonis mcp` : `argonis_summary` et `argonis_findings` acceptent `folder` et `label`.
 
 

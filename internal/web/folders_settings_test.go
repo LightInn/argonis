@@ -50,6 +50,13 @@ func TestFleetRulesSettings(t *testing.T) {
 	if _, body, _ := get(t, h, "GET", "/failles?dossier=client-a", nil); strings.Contains(body, "folder-missing") || !strings.Contains(body, "Dossier <b>client-a</b>") {
 		t.Error("une règle ajoutée doit valoir dès la page suivante")
 	}
+	// L'état en Markdown renvoie à l'adresse réglée du dashboard, pas à celle de la requête.
+	if _, err := settings.Save(ctx, st, srv.Fallback, settings.Change{Set: map[string]string{"alerts.dashboard_url": "https://argonis.exemple.org"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, body, _ := get(t, h, "GET", "/projets/etat.md", nil); !strings.Contains(body, "(https://argonis.exemple.org/correctifs)") {
+		t.Errorf("lien de l'état en Markdown :\n%s", body)
+	}
 	// La saisie en cours dit aussi ce qu'elle désignerait.
 	w = post(t, h, "/parametres/liste/check", url.Values{"key": {"fleet.labels"}, "value": {"env:prod=node:nulle-part"}}, true)
 	if !strings.Contains(w.Body.String(), "ne désigne aucune cible pour l&#39;instant") {

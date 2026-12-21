@@ -1,7 +1,6 @@
 package web
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 	"strings"
@@ -114,14 +113,30 @@ func (s *Server) fleetMarkdown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st.Version = s.Version
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	st.Link = cmp.Or(r.Header.Get("X-Forwarded-Proto"), scheme) + "://" + r.Host
+	st.Link = s.dashboardLink(r)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", `inline; filename="etat-flotte.md"`)
 	if err := export.WriteMarkdown(w, st); err != nil {
 		s.fail(w, err)
 	}
+}
+
+// dashboardLink : l'adresse du dashboard pour un lien qui sort du navigateur (ticket) : celle
+// réglée (alerts.dashboard_url, ARGONIS_DASHBOARD_URL), à défaut celle de la requête.
+func (s *Server) dashboardLink(r *http.Request) string {
+	if cur, _, err := settings.Snapshot(r.Context(), s.Store, s.Fallback); err == nil {
+		for _, c := range cur {
+			if c.Key == "alerts.dashboard_url" && c.Value != "" {
+				return strings.TrimRight(c.Value, "/")
+			}
+		}
+	}
+	if s.Fallback.DashboardURL != "" {
+		return s.Fallback.DashboardURL
+	}
+	scheme := "http"
+	if isHTTPS(r) {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
 }

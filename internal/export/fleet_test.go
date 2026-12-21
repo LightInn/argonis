@@ -65,3 +65,32 @@ func TestFleetMarkdown(t *testing.T) {
 		t.Errorf("état du dossier :\n%s", out)
 	}
 }
+
+// TestMarkdownTodo : une atténuation « contient » ses failles, et les lignes de suite restent
+// dans leur item au-delà du neuvième (CommonMark : autant d'espaces que le marqueur).
+func TestMarkdownTodo(t *testing.T) {
+	var p store.ActionPlan
+	for i := range 10 {
+		a := store.Action{
+			Kind: store.ActHost, Title: "geste", Relevant: 2, Command: "apt upgrade",
+			Targets: []store.ActionTarget{{ID: "vps1/host", Name: "vps1", Node: "vps1"}},
+		}
+		if i == 9 {
+			a.Kind, a.Title = store.ActMitigate, "Réduire l'exposition"
+		}
+		p.Actions = append(p.Actions, a)
+	}
+	var b bytes.Buffer
+	if err := WriteMarkdown(&b, FleetState{Plan: p, At: time.Unix(0, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{
+		"9. geste — 2 failles corrigées\n   Cibles : vps1 (vps1).\n   `apt upgrade`\n",
+		"10. Réduire l'exposition — 2 failles contenues\n    Cibles : vps1 (vps1).\n    `apt upgrade`\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q absent :\n%s", want, out)
+		}
+	}
+}

@@ -218,12 +218,18 @@ func (m *mdWriter) todo(p store.ActionPlan) {
 		if n > maxListed {
 			continue
 		}
-		m.printf("%d. %s%s — %s%s\n", n, map[bool]string{true: "**Urgent** — "}[a.Urgent], md(a.Title), count(a.Relevant, "faille corrigée", "failles corrigées"), exploited(a.Exploited))
+		done := "corrigée" // une atténuation contient les failles, elle ne les corrige pas
+		if a.Kind == store.ActMitigate {
+			done = "contenue"
+		}
+		item := fmt.Sprintf("%d. ", n)
+		indent := strings.Repeat(" ", len(item)) // les lignes suivantes restent dans l'item (CommonMark)
+		m.printf("%s%s%s — %s%s\n", item, map[bool]string{true: "**Urgent** — "}[a.Urgent], md(a.Title), count(a.Relevant, "faille "+done, "failles "+done+"s"), exploited(a.Exploited))
 		if t := targets(a.Targets); t != "" {
-			m.printf("   Cibles : %s.\n", t)
+			m.printf("%sCibles : %s.\n", indent, t)
 		}
 		if a.Command != "" && !strings.Contains(a.Command, "`") {
-			m.printf("   `%s`\n", strings.ReplaceAll(a.Command, "\n", " ; "))
+			m.printf("%s`%s`\n", indent, strings.ReplaceAll(a.Command, "\n", " ; "))
 		}
 	}
 	if n > maxListed {

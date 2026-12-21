@@ -58,14 +58,59 @@ func newCollector(ctx context.Context, cfg config.Config, st *store.Store) (*col
 // enregistrés) au collecteur, seulement quand les réglages ont changé. Des réglages
 // invalides sont refusés en gardant les précédents.
 type settingsReloader struct {
-	base   config.Config
-	st     *store.Store
-	c      *collector.Collector
-	last   string // réglages bruts du dernier passage
-	loaded bool   // une configuration a déjà été appliquée
+	base    config.Config
+	st      *store.Store
+	c       *collector.Collector
+	cfg     config.Config // configuration effective appliquée
+	last    string        // réglages bruts du dernier passage
+	loaded  bool          // une configuration a déjà été appliquée
+	sources string        // sources relevées au dernier passage (sourcesKey)
 }
 
+// reload applique les réglages enregistrés, puis surveille les sources de la machine.
 func (r *settingsReloader) reload(ctx context.Context) error {
+	if err := r.settings(ctx); err != nil {
+		return err
+	}
+	r.watchSources(ctx)
+	return nil
+}
+
+// watchSources : quand les sources de la machine changent (Docker, k3s ou Incus installés ou
+// retirés, mode changé par sudo argonis setup, Coolify relié), le collecteur relit ses sources
+// de machines et lance une analyse sans attendre son heure. La clé est gardée en base : un
+// redémarrage après un changement de configuration le voit aussi.
+func (r *settingsReloader) watchSources(ctx context.Context) {
+	if r.base.Kubernetes {
+		return // dans un pod : ni Docker, ni nœud, ni Incus
+	}
+	key := presenceKey(r.base) + fmt.Sprintf(" coolify=%t", r.c.Coolify != nil)
+	if key == r.sources {
+		return
+	}
+	if r.sources != "" { // Incus apparu ou disparu en cours de route
+		r.c.Sources = machineSources(r.cfg, r.st.Nodes)
+	}
+	r.sources = key
+	prev, err := r.st.Meta(ctx, store.MetaSourcesKey)
+	if err != nil || prev == key {
+		return
+	}
+	if err := r.st.SetMeta(ctx, store.MetaSourcesKey, key); err != nil {
+		slog.Warn("sources de la machine", "erreur", err)
+		return
+	}
+	if prev == "" {
+		return // première vérification (installation, ou mise à jour depuis une version qui ne la faisait pas)
+	}
+	slog.Info("sources de la machine changées : analyse lancée", "avant", prev, "après", key)
+	if err := r.st.RequestScan(ctx, collector.KindFull); err != nil {
+		slog.Warn("demande d'analyse", "erreur", err)
+	}
+}
+
+// settings applique les réglages enregistrés quand ils ont changé.
+func (r *settingsReloader) settings(ctx context.Context) error {
 	raw, err := r.st.Meta(ctx, settings.MetaKey)
 	if err != nil {
 		return err
@@ -80,6 +125,7 @@ func (r *settingsReloader) reload(ctx context.Context) error {
 	if err := applyConfig(r.c, cfg, r.st); err != nil {
 		return err
 	}
+	r.cfg = cfg
 	// Les règles de dossiers et d'étiquettes vont dans une table lue par l'instantané.
 	if err := r.st.SetFleetRules(ctx, cfg.Folders, cfg.Labels); err != nil {
 		return err

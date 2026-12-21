@@ -72,7 +72,7 @@ Installé en service (principal ou secondaire) sur un nœud **k3s**, **RKE2**, *
 
 Un traefik que vous installez vous-même (chart d'origine) ou une image de `rancher/` hors de kube-system gardent leur geste.
 
-`ARGONIS_K3S=false` coupe la détection ; `true` l'exige (erreur au démarrage si le nœud est illisible) et rapporte les pods même si Argonis tourne aussi dans le cluster. `ARGONIS_KUBE_IGNORE_NAMESPACES` vaut aussi ici. Un nœud sans Argonis n'est pas couvert : installez un secondaire sur chacun (`deploy/ansible` le fait).
+`ARGONIS_K3S=false` coupe la détection (sur un nœud dont aucun chart ne lit les pods, À faire le signale) ; en `auto`, un nœud installé après Argonis est lu dès l'analyse suivante, lancée aussitôt ; `true` l'exige (erreur au démarrage si le nœud est illisible) et rapporte les pods même si Argonis tourne aussi dans le cluster. `ARGONIS_KUBE_IGNORE_NAMESPACES` vaut aussi ici. Un nœud sans Argonis n'est pas couvert : installez un secondaire sur chacun (`deploy/ansible` le fait).
 
 **Nœuds sans Argonis.** Installé sur un nœud, Argonis ne lit que les pods de ce nœud : un nœud oublié est un angle mort silencieux. Un nœud serveur envoie donc aussi la liste de tous les nœuds du cluster, et le principal nomme ceux qu'aucun Argonis ne lit, dans la vue de flotte (« Cluster prod : 3 nœuds, 2 envoient ; worker-3 n'a pas d'Argonis : ses pods ne sont pas vus », avec la commande d'ajout d'un secondaire) et par un geste d'entretien « Installer Argonis sur worker-3, nœud du cluster prod ». Aucune règle RBAC n'est ajoutée pour cela :
 

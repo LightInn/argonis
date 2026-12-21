@@ -404,7 +404,11 @@ func (c *Collector) NodeName() string {
 // Les problèmes non bloquants (une image illisible, Coolify injoignable) sont renvoyés
 // comme avertissements.
 func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
-	var cool []report.Source
+	var off []report.Source // sources présentes que la configuration coupe
+	if c.Engines != nil {
+		off = c.Engines(ctx).Off
+	}
+	cool := offOf(off, report.SourceCoolify) // Coolify sur la machine, sans connecteur
 	if c.Coolify != nil {
 		cool = []report.Source{{Kind: report.SourceCoolify}}
 	}
@@ -417,7 +421,7 @@ func (c *Collector) Inventory(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return warnings, err
 	}
-	w, err := c.inventorySources(ctx)
+	w, err := c.inventorySources(ctx, offOf(off, report.SourceIncus))
 	return append(warnings, w...), err
 }
 
@@ -450,14 +454,18 @@ func (c *Collector) refreshCoolify(ctx context.Context, src []report.Source) ([]
 //
 // Chaque source est relevée (report.Source) : son nombre de machines, et celles dont les
 // paquets n'ont pas pu être lus (VM sans agent), ou pourquoi elle n'a rien listé.
-func (c *Collector) inventorySources(ctx context.Context) ([]string, error) {
+//
+// off : les sources de machines présentes que la configuration coupe, relevées avec les autres.
+func (c *Collector) inventorySources(ctx context.Context, off []report.Source) ([]string, error) {
 	var warnings []string
 	var all []Machine
 	var from []int // source de chaque machine de all
 	srcs := make([]report.Source, len(c.Sources))
 	complete := true
+	base := c.Inventorier
+	base.Engines = nil // les moteurs relus sont ceux de la machine, pas de ses instances
 	for i, src := range c.Sources {
-		machines, w, err := src.Machines(ctx, c.NodeName(), c.Inventorier)
+		machines, w, err := src.Machines(ctx, c.NodeName(), base)
 		warnings = append(warnings, w...)
 		srcs[i] = report.Source{Kind: machineSourceKind(src), Items: len(machines)}
 		if err != nil {
@@ -469,7 +477,7 @@ func (c *Collector) inventorySources(ctx context.Context) ([]string, error) {
 		all = append(all, machines...)
 		from = append(from, slices.Repeat([]int{i}, len(machines))...)
 	}
-	c.saveSources(ctx, MachineSourceKinds, srcs, false)
+	c.saveSources(ctx, MachineSourceKinds, append(slices.Clip(srcs), off...), false)
 	if complete && len(c.Sources) > 0 {
 		if err := c.forgetUnlisted(ctx, all); err != nil {
 			return warnings, err
@@ -480,7 +488,7 @@ func (c *Collector) inventorySources(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return warnings, err
 	}
-	c.saveSources(ctx, MachineSourceKinds, srcs, true)
+	c.saveSources(ctx, MachineSourceKinds, append(slices.Clip(srcs), off...), true)
 	return warnings, nil
 }
 

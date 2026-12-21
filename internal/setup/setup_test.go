@@ -76,7 +76,7 @@ func TestSetEnv(t *testing.T) {
 
 func primaryPlan() Plan {
 	return Plan{
-		Role: Primary, NodeName: "vps1", Docker: true,
+		Role: Primary, NodeName: "vps1", Docker: "true",
 		CoolifyURL: "http://127.0.0.1:8000/", CoolifyToken: "1|secret",
 		Listen: "0.0.0.0:8484", Password: "motdepasse-solide",
 		Address: "203.0.113.7", Ingest: true, API: true,
@@ -167,7 +167,7 @@ func TestApplySecondary(t *testing.T) {
 	_ = os.MkdirAll(unitDir, 0o755)
 	_ = os.WriteFile(filepath.Join(unitDir, "argonis-web.service"), []byte("x"), 0o644)
 
-	p := Plan{Role: Secondary, NodeName: "vps2", Docker: true, JoinToken: tok}
+	p := Plan{Role: Secondary, NodeName: "vps2", Docker: "auto", JoinToken: tok}
 	if err := Apply(context.Background(), f.Sys, p); err != nil {
 		t.Fatal(err)
 	}
@@ -221,10 +221,10 @@ func TestCoolifyURL(t *testing.T) {
 		{Name: "coolify-db", State: "running"},
 		{Name: "coolify", State: "running", PublicPorts: []string{"0.0.0.0:9000->8080/tcp", "[::]:9000->8080/tcp"}},
 	}
-	if got := coolifyURL(cs); got != "http://127.0.0.1:9000" {
-		t.Errorf("coolifyURL = %q", got)
+	if got := CoolifyURL(cs); got != "http://127.0.0.1:9000" {
+		t.Errorf("CoolifyURL = %q", got)
 	}
-	if got := coolifyURL(cs[:1]); got != "" {
+	if got := CoolifyURL(cs[:1]); got != "" {
 		t.Errorf("sans conteneur coolify : %q", got)
 	}
 }
@@ -338,5 +338,67 @@ func TestCurrentAccess(t *testing.T) {
 	}
 	if err := validDomain("https://argonis.exemple.fr/"); err != nil {
 		t.Error(err)
+	}
+}
+
+// Tour 7 : un ARGONIS_DOCKER=false déjà posé (assistant plus ancien, machine encore sans Docker)
+// ne change pas sans réponse. Repassé en auto en gardant la configuration, seule sa ligne est
+// réécrite, sans copie .bak ni autre changement ; une installation neuve écrit auto.
+func TestKeepRewritesDockerOnly(t *testing.T) {
+	f := newFake(t)
+	p := primaryPlan()
+	p.Docker = "false"
+	if err := Apply(context.Background(), f.Sys, p); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(f.Root, "etc/argonis", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	before := map[string]string{}
+	for _, n := range []string{"argonis.env", "collector.env", "web.env"} {
+		before[n] = read(n)
+	}
+	keep := Plan{Role: Primary, Keep: true, Docker: "false", DockerSet: true} // « non » : rien ne change
+	if err := Apply(context.Background(), f.Sys, keep); err != nil {
+		t.Fatal(err)
+	}
+	for n, b := range before {
+		if read(n) != b {
+			t.Errorf("%s changé par « non »", n)
+		}
+	}
+	keep.Docker = "auto"
+	if err := Apply(context.Background(), f.Sys, keep); err != nil {
+		t.Fatal(err)
+	}
+	for n, b := range before {
+		want := strings.ReplaceAll(b, "ARGONIS_DOCKER=false", "ARGONIS_DOCKER=auto")
+		if got := read(n); got != want {
+			t.Errorf("%s : seule la ligne ARGONIS_DOCKER devait changer :\n%s", n, got)
+		}
+		if _, err := os.Stat(filepath.Join(f.Root, "etc/argonis", n+".bak")); err == nil {
+			t.Errorf("%s.bak écrit pour une seule ligne", n)
+		}
+	}
+	if got := mode(t, filepath.Join(f.Root, "etc/argonis/collector.env")).Perm(); got != 0o600 {
+		t.Errorf("collector.env en %o après réécriture", got)
+	}
+
+	if m := DockerMode(nil); m != "auto" {
+		t.Errorf("installation neuve : ARGONIS_DOCKER=%s", m)
+	}
+	if m := DockerMode(map[string]string{"ARGONIS_DOCKER": "false"}); m != "false" {
+		t.Errorf("false en place : %s", m)
+	}
+	d := Detected{Docker: true, Containers: 21}
+	if s := Summary(Plan{Role: Primary, NodeName: "vps1", Docker: "false"}, d); !strings.Contains(s, "non lu (ARGONIS_DOCKER=false)") {
+		t.Errorf("récapitulatif, Docker coupé :\n%s", s)
+	}
+	if s := Summary(Plan{Role: Primary, NodeName: "vps1", Docker: "auto"}, Detected{}); !strings.Contains(s, "lu dès qu'il sera installé") {
+		t.Errorf("récapitulatif, Docker absent :\n%s", s)
 	}
 }

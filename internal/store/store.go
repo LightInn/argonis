@@ -324,6 +324,7 @@ var columnMigrations = []columnMigration{
 	// Version du kubelet de chaque nœud listé (« nom=version » par ligne) : le geste de k3s
 	// nomme les nœuds qui n'envoient pas leur inventaire.
 	addColumn("kube_coverage", "versions", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("scan_sources", "off", `INTEGER NOT NULL DEFAULT 0`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

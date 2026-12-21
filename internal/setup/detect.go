@@ -19,6 +19,7 @@ import (
 type Detected struct {
 	Hostname   string
 	Docker     bool
+	Containers int    // conteneurs de Docker, quand il répond
 	CoolifyURL string // conteneur coolify trouvé : son adresse locale
 	Existing   string // rôle déjà installé : "", Primary ou Secondary
 	Addresses  []string
@@ -51,8 +52,8 @@ func Detect(ctx context.Context, root string) Detected {
 		if c, err := docker.New(); err == nil {
 			defer func() { _ = c.Close() }() // simple détection
 			if cs, err := c.Containers(ctx); err == nil {
-				d.Docker = true
-				d.CoolifyURL = coolifyURL(cs)
+				d.Docker, d.Containers = true, len(cs)
+				d.CoolifyURL = CoolifyURL(cs)
 			}
 		}
 	}
@@ -61,8 +62,8 @@ func Detect(ctx context.Context, root string) Detected {
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// coolifyURL repère le conteneur principal de Coolify et son port publié.
-func coolifyURL(cs []docker.Container) string {
+// CoolifyURL repère le conteneur principal de Coolify et son port publié.
+func CoolifyURL(cs []docker.Container) string {
 	for _, c := range cs {
 		if c.Name != "coolify" || c.State != "running" {
 			continue

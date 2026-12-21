@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -15,9 +16,12 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/LightInn/argonis/internal/collector"
+	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/notify"
 	"github.com/LightInn/argonis/internal/secondary"
 	"github.com/LightInn/argonis/internal/setup"
+	"github.com/LightInn/argonis/internal/store"
 )
 
 const setupUsage = `usage : sudo argonis setup [principal|secondaire] [options]
@@ -135,15 +139,34 @@ func setupRole(o setupOpts, d setup.Detected) string {
 }
 
 func finishSetup(ctx context.Context, p setup.Plan, d setup.Detected) {
-	fmt.Printf("\n  Argonis %s est installé", version)
+	role := "principal"
 	if p.Role == setup.Secondary {
-		fmt.Print(" en secondaire. Son premier inventaire arrive sur le principal dans quelques minutes.\n")
+		role = "secondaire"
+	}
+	switch {
+	case p.Keep:
+		fmt.Printf("\n  Argonis %s est en place (%s), configuration gardée.\n", version, role)
+	case d.Existing != "":
+		fmt.Printf("\n  Argonis %s est reconfiguré (%s).\n", version, role)
+	default:
+		fmt.Printf("\n  Argonis %s est installé en %s.\n", version, role)
+	}
+	scanning := firstScan(ctx, p, d)
+	printDockerNote(p, d)
+	if p.Role == setup.Secondary {
+		// Le service redémarré envoie son inventaire aussitôt.
+		fmt.Print("  Son inventaire part maintenant ; il arrive sur le principal dans quelques minutes.\n")
 		fmt.Print("\n  Journal : journalctl -u argonis-secondary -f\n\n")
 		return
 	}
-	fmt.Print(" en principal. Le premier inventaire prend quelques minutes.\n")
+	switch {
+	case d.Existing == "":
+		fmt.Println("  Le premier inventaire part maintenant et prend quelques minutes : l'Aperçu du dashboard montre son avancement.")
+	case scanning:
+		fmt.Println("  Les sources lues ont changé : une analyse part maintenant, l'Aperçu du dashboard montre son avancement.")
+	}
 	if p.Keep {
-		fmt.Print("\n  Configuration inchangée. Pour la modifier : sudo argonis setup\n\n")
+		fmt.Println()
 		return
 	}
 	printDashboardAccess(p, d)
@@ -156,6 +179,56 @@ func finishSetup(ctx context.Context, p setup.Plan, d setup.Detected) {
 		fmt.Println("    Appairer : sudo argonis device pair, ou le bouton « Appairer un appareil » du dashboard.")
 	}
 	fmt.Print("\n  Journaux : journalctl -u argonis-collector -u argonis-web -f\n\n")
+}
+
+// firstScan : après un setup qui change les sources lues (Docker repassé en auto ou coupé,
+// Coolify relié ou retiré) sur un principal déjà installé, demande au collecteur redémarré
+// une analyse tout de suite plutôt qu'à son heure. Une installation neuve analyse d'elle-même,
+// un secondaire aussi à chaque démarrage.
+func firstScan(ctx context.Context, p setup.Plan, d setup.Detected) bool {
+	if p.Role != setup.Primary || d.Existing != setup.Primary || !sourcesChanged(p, d) {
+		return false
+	}
+	db := cmp.Or(d.Current["ARGONIS_DB"], "/var/lib/argonis/argonis.db")
+	st, err := store.Open(ctx, db)
+	if err != nil {
+		fmt.Printf("  Analyse non demandée (%v) : bouton « Analyser maintenant » du dashboard.\n", err)
+		return false
+	}
+	defer func() { _ = st.Close() }()
+	if err := st.RequestScan(ctx, collector.KindFull); err != nil {
+		fmt.Printf("  Analyse non demandée (%v) : bouton « Analyser maintenant » du dashboard.\n", err)
+		return false
+	}
+	return true
+}
+
+// sourcesChanged : le plan change ce que le collecteur lit (Docker, Coolify).
+func sourcesChanged(p setup.Plan, d setup.Detected) bool {
+	cur := d.Current
+	old := cmp.Or(cur["ARGONIS_DOCKER"], "true") // défaut des versions qui n'écrivaient pas auto
+	readOld, readNew := config.Enabled(old, d.Docker), config.Enabled(p.Docker, d.Docker)
+	if readOld != readNew {
+		return true
+	}
+	return !p.Keep && strings.TrimRight(cur["ARGONIS_COOLIFY_URL"], "/") != strings.TrimRight(p.CoolifyURL, "/")
+}
+
+// printDockerNote : Docker tourne mais la configuration le coupe, et l'installation sans
+// questions (--yes) l'a gardé ainsi : le dire, avec la ligne à changer. Une réponse « non »
+// à l'assistant ne se répète pas.
+func printDockerNote(p setup.Plan, d setup.Detected) {
+	if p.Docker != config.ModeOff || !d.Docker || p.DockerSet {
+		return
+	}
+	unit := "argonis-collector"
+	if p.Role == setup.Secondary {
+		unit = "argonis-secondary"
+	}
+	fmt.Printf("\n  Docker tourne ici (%d conteneurs) mais n'est pas lu : ARGONIS_DOCKER=false.\n", d.Containers)
+	fmt.Println("  Pour le lire dès qu'il est là :")
+	fmt.Println("    sudo sed -i 's/^ARGONIS_DOCKER=false$/ARGONIS_DOCKER=auto/' /etc/argonis/*.env")
+	fmt.Printf("    sudo systemctl restart %s\n", unit)
 }
 
 // printDashboardAccess dit comment ouvrir le dashboard : tunnel SSH s'il n'écoute qu'en

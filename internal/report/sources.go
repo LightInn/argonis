@@ -37,4 +37,8 @@ type Source struct {
 	Nodes int `json:"nodes,omitempty"`
 	// Unread : instances listées dont les paquets n'ont pas pu être lus (VM sans agent).
 	Unread int `json:"unread,omitempty"`
+	// Off : la source est sur la machine mais la configuration la coupe (ARGONIS_DOCKER=false,
+	// ARGONIS_K3S=false, ARGONIS_INCUS=false, Coolify sans jeton) ; Items compte ce qu'elle
+	// aurait donné, quand il se compte sans la lire.
+	Off bool `json:"off,omitempty"`
 }

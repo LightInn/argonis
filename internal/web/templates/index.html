@@ -26,7 +26,7 @@
   {{/* Une cible jamais lue n'a aucune faille connue : le verdict ne vaut pas pour elle, il le dit. */}}
   {{if and $.Overview.Targets $unread}}<p class="hero-unread"><a href="/correctifs?kind=unread"><b>{{$unread}} {{plural $unread "cible non lue" "cibles non lues"}}</b></a> : leurs failles sont inconnues, pas absentes.</p>{{end}}
   {{/* Une source entière muette (API refusée, socket absent) ne laisse aucune cible : la réserve la nomme. */}}
-  {{if and $.Overview.Targets $unreadSrc}}<p class="hero-unread">{{range $i, $s := $.Overview.MissingSources}}{{if $i}}, {{end}}<a href="/correctifs?kind=unread"><b>{{$s.Label}}</b></a> {{if $s.Failing}}non lu{{else}}lu en partie{{end}}{{end}} : leurs failles sont inconnues, pas absentes.</p>{{end}}
+  {{if and $.Overview.Targets $unreadSrc}}<p class="hero-unread">{{range $i, $s := $.Overview.MissingSources}}{{if $i}}, {{end}}<a href="/correctifs?kind=unread"><b>{{$s.Label}}</b></a> {{if or $s.Failing $s.Off}}non lu{{else}}lu en partie{{end}}{{end}} : leurs failles sont inconnues, pas absentes.</p>{{end}}
   <div class="hero-actions">
     {{if not $.Overview.Targets}}
     {{else if or .Urgent $useful}}<a class="btn lantern" href="/correctifs" data-magnet>Tout ce qu'il y a à faire {{template "icon" "arrow"}}</a>

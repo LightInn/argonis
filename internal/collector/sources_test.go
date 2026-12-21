@@ -199,3 +199,67 @@ func TestMachineSourceUnread(t *testing.T) {
 		t.Errorf("compte : %q", got)
 	}
 }
+
+// Tour 7 : Docker installé après Argonis. Les moteurs sont relus avant chaque inventaire
+// (Engines) : la première analyse sans Docker ne relève que les sources coupées, la suivante lit
+// les conteneurs du Docker apparu. Coolify présent sans connecteur et Incus coupé sont relevés
+// avec les sources du principal ; ils ne le sont plus quand Coolify est relié.
+func TestEnginesReread(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	dk := &fakeDocker{containers: []docker.Container{{Name: "web", Image: "nginx:1.27", ImageID: "sha256:w", State: "running"}}}
+	c := &Collector{Store: st, OSV: &fakeOSV{t: t}, Node: "srv-a", Version: "test", Interval: time.Hour}
+	e := Engines{Off: []report.Source{
+		{Kind: report.SourceCoolify, Off: true},
+		{Kind: report.SourceIncus, Off: true},
+		{Kind: report.SourceKube, Off: true, Node: "srv-a"},
+	}}
+	calls := 0
+	c.Inventorier = Inventorier{
+		HostRoot: "/", HostName: "srv-a", TmpDir: t.TempDir(),
+		ScanHost:  func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
+		ScanImage: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
+		Engines:   func(context.Context) Engines { calls++; return e },
+	}
+	sources := func() map[string]store.ScanSource {
+		t.Helper()
+		ss, err := st.ScanSources(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]store.ScanSource{}
+		for _, s := range ss {
+			got[s.Kind] = s
+		}
+		return got
+	}
+	if err := c.Run(ctx, KindFull); err != nil {
+		t.Fatal(err)
+	}
+	got := sources()
+	if len(got) != 3 || !got[report.SourceKube].Off || !got[report.SourceCoolify].Off || !got[report.SourceIncus].Off {
+		t.Fatalf("sans moteur, les sources coupées : %+v", got)
+	}
+
+	e.Runtime = dk // Docker installé entre deux analyses
+	c.Coolify = fakeCoolify{}
+	if err := c.Run(ctx, KindFull); err != nil {
+		t.Fatal(err)
+	}
+	got = sources()
+	if d := got[report.SourceDocker]; d.Off || d.Items != 1 {
+		t.Errorf("Docker apparu, lu : %+v", d)
+	}
+	if co := got[report.SourceCoolify]; co.Off {
+		t.Errorf("Coolify relié : plus une source coupée : %+v", co)
+	}
+	if !got[report.SourceIncus].Off || !got[report.SourceKube].Off {
+		t.Errorf("Incus et le nœud toujours coupés : %+v", got)
+	}
+	if _, err := st.TargetSummary(ctx, "srv-a/container:web"); err != nil {
+		t.Errorf("conteneur du Docker apparu absent : %v", err)
+	}
+	if calls < 2 {
+		t.Errorf("moteurs relus %d fois", calls)
+	}
+}

@@ -16,9 +16,12 @@ import (
 // CauseSource : la cause d'un geste ActUnread qui porte sur une source entière (ActionUnread.Source).
 const CauseSource = "source"
 
-// Missing : la source n'a pas été lue en entier à la dernière analyse (en échec, ou des
-// instances dont les paquets n'ont pas pu être lus).
-func (s ScanSource) Missing() bool { return s.Failing() || s.Unread > 0 }
+// Missing : la source n'a pas été lue en entier à la dernière analyse (en échec, des
+// instances dont les paquets n'ont pas pu être lus, ou présente mais coupée par la
+// configuration). Coolify coupé n'en est pas : les conteneurs sont lus, sans leurs projets.
+func (s ScanSource) Missing() bool {
+	return s.Failing() || s.Unread > 0 || (s.Off && s.Kind != report.SourceCoolify)
+}
 
 // UnreadSources compte les sources qui n'ont pas été lues en entier : tant qu'il y en a, le
 // verdict de l'Aperçu ne vaut que pour ce qui a été lu.
@@ -55,7 +58,7 @@ func sourcesOf(all []ScanSource, t TargetSummary) []ScanSource {
 func unreadSourceActions(acc map[string]*actAcc, sn *snapshot) {
 	for i := range sn.sources {
 		src := sn.sources[i]
-		if !src.Missing() {
+		if !src.Missing() && !src.Off {
 			continue
 		}
 		key := ActUnread + "|source|" + src.Reporter + "|" + src.Kind + "|" + src.Name
@@ -72,6 +75,9 @@ func unreadSourceActions(acc map[string]*actAcc, sn *snapshot) {
 
 // sourceTitle : « Kubernetes du cluster prod non lu depuis 2 analyses : 403 sur /api/v1/pods ».
 func sourceTitle(s *ScanSource) string {
+	if s.Off {
+		return offTitle(s)
+	}
 	if !s.Failing() {
 		return s.Label() + " : " + strconv.Itoa(s.Unread) + " " + pluralFr(s.Unread, "instance", "instances") + " sans agent, " +
 			pluralFr(s.Unread, "ses paquets ne sont pas lus", "leurs paquets ne sont pas lus")
@@ -87,6 +93,10 @@ func sourceTitle(s *ScanSource) string {
 func sourceSteps(a *Action) ([]string, string) {
 	s := a.Unread.Source
 	a.Title = sourceTitle(s)
+	if s.Off {
+		how, cmd := offHow(s)
+		return how, cmd
+	}
 	how, cmd := sourceHow(s)
 	steps := make([]string, 0, len(how)+3)
 	steps = append(steps, "Rien de ce que lit cette source n'a d'inventaire à jour : ses failles sont inconnues, pas absentes.")
@@ -211,4 +221,68 @@ func machineSourceHow(s *ScanSource) ([]string, string) {
 		"Les paquets d'une machine virtuelle se lisent par son agent Incus : sans agent démarré dans la VM, ils restent inconnus.",
 		"Dans chaque VM : installer et démarrer incus-agent (images Incus : déjà présent ; autres : paquet incus-agent, ou disque agent:config).",
 	}, "incus list type=virtual-machine -c ns4"
+}
+
+// Sources présentes que la configuration coupe (report.Source.Off) : Docker, nœud Kubernetes ou
+// Incus installés après Argonis quand l'installation les avait écartés (ARGONIS_DOCKER=false,
+// posé par un assistant plus ancien quand Docker manquait), Coolify sans jeton.
+
+// offTitle : « Docker tourne sur srv1 mais n'est pas lu (21 conteneurs) ».
+func offTitle(s *ScanSource) string {
+	on := " tourne sur " + s.Reporter
+	switch s.Kind {
+	case report.SourceDocker:
+		t := "Docker" + on + " mais n'est pas lu"
+		if s.Items > 0 {
+			t += " (" + strconv.Itoa(s.Items) + " " + pluralFr(s.Items, "conteneur", "conteneurs") + ")"
+		}
+		return t
+	case report.SourceKube:
+		return "Kubernetes" + on + " mais ses pods ne sont pas lus"
+	case report.SourceIncus:
+		return "Incus" + on + " mais ses instances ne sont pas lues"
+	case report.SourceCoolify:
+		return "Coolify" + on + " mais n'est pas relié à Argonis"
+	}
+	return s.Label() + " : présent, non lu"
+}
+
+// offVars : la variable qui coupe chaque source, et sa valeur qui la lit quand elle est là.
+var offVars = map[string]string{
+	report.SourceDocker: "ARGONIS_DOCKER",
+	report.SourceKube:   "ARGONIS_K3S",
+	report.SourceIncus:  "ARGONIS_INCUS",
+}
+
+// offHow : les étapes et la commande qui rallument la source. La commande ne change que la
+// ligne « VARIABLE=false » des fichiers d'Argonis (jamais une autre valeur), puis redémarre
+// le service, qui lance aussitôt une analyse (sources changées).
+func offHow(s *ScanSource) ([]string, string) {
+	if s.Kind == report.SourceCoolify {
+		return []string{
+			"Les conteneurs de Coolify sont analysés, mais sans leurs projets, domaines ni dépôts : les gestes ne disent pas quel projet redéployer.",
+			"Dans Coolify : Keys & Tokens, créer un jeton avec le droit read ; puis dans Argonis : Réglages › Connecteurs › Coolify, l'adresse (http://127.0.0.1:8000 sur cette machine) et le jeton.",
+			"Si c'est voulu, écarter ce geste.",
+		}, ""
+	}
+	v := offVars[s.Kind]
+	what := map[string]string{
+		report.SourceDocker: "ses conteneurs n'ont pas été analysés",
+		report.SourceKube:   "les pods de ce nœud n'ont pas été analysés",
+		report.SourceIncus:  "ses instances n'ont pas été analysées",
+	}[s.Kind]
+	unit := "argonis-collector"
+	if s.Secondary {
+		unit = "argonis-secondary"
+	}
+	steps := []string{
+		v + "=false coupe cette source sur " + s.Reporter + " : " + what + ", leurs failles sont inconnues, pas absentes.",
+		"Cette valeur vient souvent de l'installation, quand la source n'était pas encore là. En auto, elle est lue tant qu'elle est présente, sans erreur si elle disparaît.",
+		"La commande ne change que la ligne " + v + "=false des fichiers de /etc/argonis, puis redémarre " + unit + ", qui lance aussitôt une analyse.",
+		"Si c'est voulu (source hors du périmètre), écarter ce geste.",
+	}
+	if s.Kind == report.SourceKube {
+		steps[1] = "Cette valeur se pose quand un autre Argonis lit tout le cluster (chart) : ce n'est pas le cas ici. En auto, le nœud lit ses pods et les laisse au chart s'il est installé un jour."
+	}
+	return steps, "sudo sed -i 's/^" + v + "=false$/" + v + "=auto/' /etc/argonis/*.env\nsudo systemctl restart " + unit
 }

@@ -36,7 +36,7 @@ Cette page est vérifiée par un test (`cmd/argonis/docs_test.go`) : chaque vari
 | `ARGONIS_MATCH_INTERVAL` | `30m` | `scan.match_interval` | correspondance OSV seule |
 | `ARGONIS_HOST_ROOT` | `/` | — | racine du système à inventorier |
 | `ARGONIS_TMP_DIR` | `/var/lib/argonis/tmp` | — | export temporaire des images (prévoir la taille de la plus grosse image) |
-| `ARGONIS_DOCKER` | `true` (hors d'un pod) | — | inventaire des conteneurs Docker |
+| `ARGONIS_DOCKER` | `auto` (hors d'un pod ; `false` dedans) | — | inventaire des conteneurs Docker : `auto` les lit dès que Docker est là, même installé après Argonis (vérifié toutes les 10 secondes : son arrivée lance une analyse) ; `true` l'exige (son absence est signalée) ; `false` ne le lit jamais, et un Docker présent devient un geste d'entretien « Docker tourne sur … mais n'est pas lu » |
 | `ARGONIS_OWN_IMAGES` | vide | `origin.own_images` (s'ajoute) | motifs des images que vous développez, ex. `ghcr.io/moi/*` ([origine](failles.md#ce-que-vous-développez-et-ce-que-vous-utilisez)) |
 | `ARGONIS_INTRUSION_INTERVAL` | `24h` | `intrusion.interval` | fréquence du contrôle d'intrusion (au moins `1h`) ; `off` pour le couper |
 | `ARGONIS_INTRUSION_HOUR` | `3` | `intrusion.hour` | heure creuse de lancement (0 à 23, heure du serveur) |
@@ -129,8 +129,8 @@ Sans variable : `host.update_commands`, les commandes de mise à jour de vos mac
 | `ARGONIS_KUBE_IGNORE_NAMESPACES` | vide | — | espaces de noms laissés de côté (liste) |
 | `ARGONIS_CLUSTER_NAME` | empreinte de l'autorité du cluster (`k8s-1a2b3c4d`) | — | nom du cluster Kubernetes porté par ses pods (chart Helm : `clusterName`) ; avec plusieurs clusters, les projets des pods en sont suivis |
 | `ARGONIS_CLUSTER_NAMESPACE` | `argonis` | — | espace de noms de la release Helm d'Argonis : sur un agent k3s, seul un Argonis de cet espace lui fait céder ses pods |
-| `ARGONIS_K3S` | `auto` | — | pods du nœud Kubernetes de la machine : k3s, RKE2, k0s, MicroK8s, kubeadm (`auto` : kubeconfig détecté, voir [Kubernetes](kubernetes.md#sur-un-nœud--k3s-rke2-k0s-microk8s-kubeadm)) |
-| `ARGONIS_INCUS` | `auto` | — | inventaire des instances Incus (`auto` : socket détecté) |
+| `ARGONIS_K3S` | `auto` | — | pods du nœud Kubernetes de la machine : k3s, RKE2, k0s, MicroK8s, kubeadm (`auto` : kubeconfig détecté, aussi quand le nœud arrive après Argonis, voir [Kubernetes](kubernetes.md#sur-un-nœud--k3s-rke2-k0s-microk8s-kubeadm)) ; `false` sur un nœud dont aucun chart ne lit les pods devient un geste d'entretien |
+| `ARGONIS_INCUS` | `auto` | — | inventaire des instances Incus (`auto` : socket détecté, aussi quand Incus arrive après Argonis) ; `false` avec Incus présent devient un geste d'entretien |
 | `ARGONIS_INCUS_SOCKET` | `/var/lib/incus/unix.socket` | — | socket de l'API Incus |
 | `ARGONIS_INCUS_PROJECT` | vide | — | projet Incus à inventorier ; vide : tous |
 | `ARGONIS_PROXMOX` | `auto` | — | conteneurs LXC d'un nœud Proxmox VE (`auto` : `/etc/pve` présent et jeton donné) |

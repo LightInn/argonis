@@ -44,6 +44,11 @@ type Inventorier struct {
 	// ImageTimeout : durée maximale de l'export et de l'analyse d'une image (0 : ImageTimeout).
 	ImageTimeout time.Duration
 
+	// Engines, quand il est donné, relit les moteurs de la machine avant chaque inventaire :
+	// Docker ou k3s installés après le démarrage d'Argonis sont lus dès l'analyse suivante. Il
+	// ne vaut que pour la machine elle-même, jamais pour ses instances (base des sources).
+	Engines func(ctx context.Context) Engines
+
 	// OnSources reçoit le relevé des moteurs de conteneurs dès leur liste, avant l'analyse des
 	// images (nil : aucun) : le principal le montre au fil de l'eau pendant la première analyse.
 	OnSources func(ctx context.Context, sources []report.Source)
@@ -51,6 +56,15 @@ type Inventorier struct {
 	// Remplaçables dans les tests.
 	ScanHost  func(ctx context.Context, root string) ([]inventory.Package, error)
 	ScanImage func(ctx context.Context, tarPath string) ([]inventory.Package, error)
+}
+
+// Engines : les moteurs de conteneurs d'une machine, tels que relus avant un inventaire.
+type Engines struct {
+	Runtime    Runtime        // nil : aucun moteur lu
+	HostDeploy *report.Deploy // la machine est un nœud d'un cluster (k3s) : son rattachement
+	// Off : les sources présentes sur la machine que la configuration coupe (report.Source.Off),
+	// toutes sortes confondues ; l'inventaire n'en garde que les moteurs de conteneurs.
+	Off []report.Source
 }
 
 // ImageTimeout : au-delà, l'analyse d'une image est abandonnée. Les plus grosses images vues
@@ -81,6 +95,7 @@ func (iv *Inventorier) BuildOnly(ctx context.Context, missing MissingFunc, host 
 
 // build : Build, ou la partie p de la machine (BuildOnly).
 func (iv *Inventorier) build(ctx context.Context, missing MissingFunc, p part) (report.Report, error) {
+	off := iv.refreshEngines(ctx)
 	r := report.Report{HostName: iv.HostName, HostDeploy: iv.HostDeploy, Images: map[string]report.Inventory{}}
 	if r.HostName == "" {
 		r.HostName, _ = os.Hostname()
@@ -92,6 +107,9 @@ func (iv *Inventorier) build(ctx context.Context, missing MissingFunc, p part) (
 	}
 	if iv.Runtime == nil || !p.containers {
 		r.DockerOK = true
+		if p.keep == nil && p.containers && iv.Engines != nil {
+			iv.relay(ctx, &r, off) // aucun moteur lu : seulement ceux que la configuration coupe
+		}
 		return r, nil
 	}
 	containers, err := iv.Runtime.Containers(ctx)
@@ -102,10 +120,7 @@ func (iv *Inventorier) build(ctx context.Context, missing MissingFunc, p part) (
 		r.Kube = kubeCluster(ctx, iv.Runtime)
 	}
 	if p.keep == nil { // une relecture de quelques cibles ne dit rien des sources
-		r.Sources = runtimeSources(iv.Runtime, containers, err, r.Kube)
-		if iv.OnSources != nil {
-			iv.OnSources(ctx, r.Sources)
-		}
+		iv.relay(ctx, &r, append(runtimeSources(iv.Runtime, containers, err, r.Kube), off...))
 	}
 	if err != nil {
 		// Sans liste, les cibles existantes sont conservées telles quelles.
@@ -123,6 +138,25 @@ func (iv *Inventorier) build(ctx context.Context, missing MissingFunc, p part) (
 	}
 	err = iv.images(ctx, &r, byImage, todo) // avant de rendre r : il y ajoute ses avertissements
 	return r, err
+}
+
+// refreshEngines relit les moteurs de la machine (Engines) et rend les moteurs de conteneurs
+// présents que la configuration coupe.
+func (iv *Inventorier) refreshEngines(ctx context.Context) []report.Source {
+	if iv.Engines == nil {
+		return nil
+	}
+	e := iv.Engines(ctx)
+	iv.Runtime, iv.HostDeploy = e.Runtime, e.HostDeploy
+	return runtimeOff(e.Off)
+}
+
+// relay pose le relevé des moteurs dans le rapport et le transmet à OnSources.
+func (iv *Inventorier) relay(ctx context.Context, r *report.Report, ss []report.Source) {
+	r.Sources = ss
+	if iv.OnSources != nil {
+		iv.OnSources(ctx, ss)
+	}
 }
 
 // warnf note un problème non bloquant dans le rapport et le journal.

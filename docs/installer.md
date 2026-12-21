@@ -4,7 +4,7 @@ Pour un VPS ou un serveur Linux, avec ou sans Coolify. Pour un cluster Kubernete
 
 ## Installer
 
-Prérequis : Linux amd64 ou arm64, systemd, `curl`. Docker est lu s'il est là (Coolify l'installe déjà) ; l'assistant le détecte.
+Prérequis : Linux amd64 ou arm64, systemd, `curl`. Docker est lu s'il est là (Coolify l'installe déjà), et aussi s'il arrive après Argonis : l'assistant écrit `ARGONIS_DOCKER=auto`, et l'arrivée de Docker lance une analyse.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo sh
@@ -27,6 +27,8 @@ Une première analyse démarre aussitôt. Elle prend quelques minutes si beaucou
 **La suite se fait dans le dashboard**, sans retour au terminal. Sur une installation neuve, l'Aperçu propose dans l'ordre, une étape à la fois, ce qui manque encore : une destination d'alerte, l'adresse du dashboard, vos dépôts, le contrôle d'intrusion. Chaque étape se fait sur la carte ou sur un seul onglet. Elle se passe d'un clic (« Plus tard ») et disparaît une fois faite ; la page reste entière autour.
 
 **La même commande reconfigure** : l'assistant propose « Mettre à jour en gardant la configuration » ou « Reconfigurer » (l'ancienne configuration est gardée en `.bak`). Échap quitte sans rien modifier, et `sudo argonis setup --dry-run` pose les questions sans rien toucher.
+
+Une installation plus ancienne a pu écrire `ARGONIS_DOCKER=false` sur une machine encore sans Docker. L'assistant ne change pas cette valeur sans le demander : « Lire les conteneurs Docker ? » est posée en reconfigurant, et aussi en gardant la configuration quand Docker tourne. Sans question (`--yes`), la fin de l'installation le signale avec la ligne à changer, et le dashboard le montre dans À faire (« Docker tourne sur … mais n'est pas lu »). Quand un setup change les sources lues (Docker, Coolify), l'analyse part aussitôt, et l'Aperçu montre son avancement.
 
 Variantes :
 

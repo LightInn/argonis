@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS scan_sources (
 	unread INTEGER NOT NULL DEFAULT 0,
 	failures INTEGER NOT NULL DEFAULT 0,
 	failing_since TEXT NOT NULL DEFAULT '',
+	off INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (reporter, kind, name)
 );
 `
@@ -38,9 +39,10 @@ CREATE TABLE IF NOT EXISTS scan_sources (
 type ScanSource struct {
 	report.Source
 
-	Reporter string    // la machine qui la lit
-	Failures int       // analyses d'affilée où elle n'a pas pu être lue (0 : lue)
-	Since    time.Time // première de ces analyses
+	Reporter  string    // la machine qui la lit
+	Secondary bool      // cette machine est un secondaire (service argonis-secondary)
+	Failures  int       // analyses d'affilée où elle n'a pas pu être lue (0 : lue)
+	Since     time.Time // première de ces analyses
 }
 
 // Failing : la source n'a pas pu être lue à la dernière analyse.
@@ -65,8 +67,8 @@ func (s *Store) ReplaceScanSources(ctx context.Context, reporter string, kinds [
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, r := range put {
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO scan_sources(reporter, kind, name, node, kubeconfig, error, items, nodes, unread, failures, failing_since)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, reporter, r.src.Kind, r.src.Name, r.src.Node, r.src.Kubeconfig, r.src.Error, r.src.Items, r.src.Nodes, r.src.Unread, r.failures, r.since); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO scan_sources(reporter, kind, name, node, kubeconfig, error, items, nodes, unread, failures, failing_since, off)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, reporter, r.src.Kind, r.src.Name, r.src.Node, r.src.Kubeconfig, r.src.Error, r.src.Items, r.src.Nodes, r.src.Unread, r.failures, r.since, r.src.Off); err != nil {
 				return err
 			}
 		}
@@ -108,14 +110,14 @@ type scanRow struct {
 }
 
 func readSources(ctx context.Context, db *sql.DB, reporter, kind string, old map[[2]string]scanRow) error {
-	rows, err := db.QueryContext(ctx, `SELECT name, node, kubeconfig, error, items, nodes, unread, failures, failing_since FROM scan_sources WHERE reporter = ? AND kind = ?`, reporter, kind)
+	rows, err := db.QueryContext(ctx, `SELECT name, node, kubeconfig, error, items, nodes, unread, failures, failing_since, off FROM scan_sources WHERE reporter = ? AND kind = ?`, reporter, kind)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		o := scanRow{src: report.Source{Kind: kind}}
-		if err := rows.Scan(&o.src.Name, &o.src.Node, &o.src.Kubeconfig, &o.src.Error, &o.src.Items, &o.src.Nodes, &o.src.Unread, &o.failures, &o.since); err != nil {
+		if err := rows.Scan(&o.src.Name, &o.src.Node, &o.src.Kubeconfig, &o.src.Error, &o.src.Items, &o.src.Nodes, &o.src.Unread, &o.failures, &o.since, &o.src.Off); err != nil {
 			return err
 		}
 		old[[2]string{kind, o.src.Name}] = o
@@ -149,11 +151,15 @@ func clipError(msg string) string {
 // exceptées ; les sources en échec d'abord.
 func (s *Store) ScanSources(ctx context.Context) ([]ScanSource, error) {
 	var out []ScanSource
-	err := s.each(ctx, `SELECT k.reporter, k.kind, k.name, k.node, k.kubeconfig, k.error, k.items, k.nodes, k.unread, k.failures, k.failing_since
-FROM scan_sources k LEFT JOIN nodes n ON n.name = k.reporter WHERE COALESCE(n.revoked, 0) = 0`, func(r *sql.Rows) error {
+	// Un nœud Kubernetes coupé (ARGONIS_K3S=false) dont un autre Argonis lit tout le cluster
+	// (chart) n'est pas une source perdue : ses pods sont lus par l'autre.
+	err := s.each(ctx, `SELECT k.reporter, k.kind, k.name, k.node, k.kubeconfig, k.error, k.items, k.nodes, k.unread, k.failures, k.failing_since, k.off, COALESCE(n.role, '') = 'secondary'
+FROM scan_sources k LEFT JOIN nodes n ON n.name = k.reporter WHERE COALESCE(n.revoked, 0) = 0
+AND NOT (k.off = 1 AND k.kind = 'kubernetes' AND k.node != '' AND EXISTS (SELECT 1 FROM kube_coverage c WHERE c.node = '' AND c.reporter != k.reporter
+  AND instr(char(10) || c.nodes || char(10), char(10) || k.node || char(10)) > 0))`, func(r *sql.Rows) error {
 		var x ScanSource
 		var since string
-		if err := r.Scan(&x.Reporter, &x.Kind, &x.Name, &x.Node, &x.Kubeconfig, &x.Error, &x.Items, &x.Nodes, &x.Unread, &x.Failures, &since); err != nil {
+		if err := r.Scan(&x.Reporter, &x.Kind, &x.Name, &x.Node, &x.Kubeconfig, &x.Error, &x.Items, &x.Nodes, &x.Unread, &x.Failures, &since, &x.Off, &x.Secondary); err != nil {
 			return err
 		}
 		x.Since = ParseTime(since)
@@ -173,6 +179,13 @@ func cmpOrInt(vs ...int) int {
 		}
 	}
 	return 0
+}
+
+// CoolifyRead : Coolify est relié (une source Coolify lue ou en échec, pas seulement présente).
+func (s *Store) CoolifyRead(ctx context.Context) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scan_sources WHERE kind = ? AND off = 0`, report.SourceCoolify).Scan(&n)
+	return n > 0, err
 }
 
 // FailingSources : les sources qui n'ont pas pu être lues à leur dernière analyse.
@@ -230,6 +243,16 @@ func (s ScanSource) Count() string {
 // Line : la source et ce qu'elle a donné, ou pourquoi elle n'a rien donné
 // (« Kubernetes du cluster prod : 3 nœuds, 64 conteneurs »).
 func (s ScanSource) Line() string {
+	if s.Off {
+		if v := offVars[s.Kind]; v != "" {
+			line := s.Label() + " : présent, non lu (" + v + "=false)"
+			if s.Items > 0 {
+				line += ", " + s.Count()
+			}
+			return line
+		}
+		return s.Label() + " : présent, non relié"
+	}
 	if s.Failing() {
 		return s.Label() + " : non lu (" + s.Cause() + ")"
 	}

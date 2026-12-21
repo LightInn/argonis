@@ -5,6 +5,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"embed"
@@ -491,10 +492,15 @@ func phaseLabel(sc store.Scan, step string) string {
 	return step + "…"
 }
 
-func newRunView(sc store.Scan, now time.Time) *runView {
+// newRunView : l'état affiché de l'analyse sc. coolify : Coolify est relié (sinon son étape
+// n'est pas montrée).
+func newRunView(sc store.Scan, now time.Time, coolify bool) *runView {
 	defs := fullSteps
-	if sc.Kind == "match" {
+	switch {
+	case sc.Kind == "match":
 		defs = fullSteps[3:]
+	case !coolify && sc.Phase != fullSteps[0].phase:
+		defs = fullSteps[1:]
 	}
 	cur := -1
 	for i, d := range defs {
@@ -537,17 +543,22 @@ func (s *Server) statusData(r *http.Request) (statusData, error) {
 	if err != nil {
 		return d, err
 	}
+	var running *store.Scan
 	for i := range scans {
 		if scans[i].Status == "running" {
-			if !d.Running {
-				d.Run = newRunView(scans[i], time.Now())
-			}
-			d.Running = true
+			running = cmp.Or(running, &scans[i])
 			continue
 		}
 		if d.Last == nil {
 			d.Last = &scans[i]
 		}
+	}
+	if running != nil {
+		coolify, err := s.Store.CoolifyRead(r.Context())
+		if err != nil {
+			return d, err
+		}
+		d.Run, d.Running = newRunView(*running, time.Now(), coolify), true
 	}
 	if d.Pending, err = s.Store.PendingScanRequest(r.Context()); err != nil {
 		return d, err

@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -39,7 +38,11 @@ type Plan struct {
 	Keep bool // garder la configuration existante (simple mise à jour)
 
 	NodeName string
-	Docker   bool
+	// Docker : valeur d'ARGONIS_DOCKER : auto (lu dès qu'il est là), true, false. DockerSet :
+	// l'assistant a posé la question ; en gardant la configuration, c'est la seule valeur
+	// réécrite.
+	Docker    string
+	DockerSet bool
 
 	// Principal
 	CoolifyURL   string
@@ -151,6 +154,9 @@ func applyPrimary(ctx context.Context, sys Sys, p Plan) error {
 			return err
 		}
 	}
+	if err := sys.keepDocker(p, envFileMain, "collector.env"); err != nil {
+		return err
+	}
 	if err := sys.disable(ctx, "argonis-secondary.service"); err != nil {
 		return err
 	}
@@ -190,7 +196,7 @@ func primaryEnv(p Plan) []envFile {
 		{envFileMain, 0o644, rootUser, map[string]string{
 			"ARGONIS_NODE_NAME":     p.NodeName,
 			"ARGONIS_LISTEN":        p.Listen,
-			envDocker:               strconv.FormatBool(p.Docker),
+			envDocker:               p.Docker,
 			"ARGONIS_INGEST_LISTEN": listenIngest,
 			"ARGONIS_PUBLIC_URL":    publicURL,
 			"ARGONIS_API_LISTEN":    listenAPI,
@@ -200,7 +206,7 @@ func primaryEnv(p Plan) []envFile {
 			"ARGONIS_DASHBOARD_URL": p.DashboardURL,
 			"ARGONIS_COOLIFY_URL":   strings.TrimRight(p.CoolifyURL, "/"),
 			"ARGONIS_COOLIFY_TOKEN": p.CoolifyToken,
-			envDocker:               strconv.FormatBool(p.Docker),
+			envDocker:               p.Docker,
 			"ARGONIS_WEBHOOKS":      p.Webhooks,
 			"ARGONIS_NOTIFY_MIN":    first(p.NotifyMin, "urgent"),
 		}},
@@ -244,8 +250,11 @@ func applySecondary(ctx context.Context, sys Sys, p Plan) error {
 	}
 	if err := sys.writeEnv(envFile{envFileMain, 0o644, rootUser, map[string]string{
 		"ARGONIS_NODE_NAME": p.NodeName,
-		envDocker:           strconv.FormatBool(p.Docker),
+		envDocker:           p.Docker,
 	}}, p.Keep); err != nil {
+		return err
+	}
+	if err := sys.keepDocker(p, envFileMain); err != nil {
 		return err
 	}
 	if err := sys.register(ctx, p); err != nil {
@@ -337,6 +346,38 @@ func (s Sys) writeEnv(f envFile, keep bool) error {
 		}
 	}
 	s.say("/etc/argonis/%s écrit", f.name)
+	return nil
+}
+
+// keepDocker : en gardant la configuration, ne réécrit que la ligne ARGONIS_DOCKER des
+// fichiers names (quand l'assistant l'a repassée en auto). Rien d'autre n'y change ; un
+// fichier sans cette ligne est laissé tel quel.
+func (s Sys) keepDocker(p Plan, names ...string) error {
+	if !p.Keep || !p.DockerSet {
+		return nil
+	}
+	for _, name := range names {
+		dst := s.path("/etc/argonis/" + name)
+		old, err := os.ReadFile(dst)
+		if err != nil {
+			continue
+		}
+		if _, set := ReadEnv(dst)[envDocker]; !set {
+			continue
+		}
+		content := SetEnv(string(old), envDocker, p.Docker)
+		if content == string(old) {
+			continue
+		}
+		info, err := os.Stat(dst)
+		if err != nil {
+			return err
+		}
+		if err := writeFileMode(dst, []byte(content), info.Mode().Perm()); err != nil {
+			return err
+		}
+		s.say("/etc/argonis/%s : %s=%s", name, envDocker, p.Docker)
+	}
 	return nil
 }
 

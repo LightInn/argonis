@@ -87,6 +87,7 @@ var recap = map[string]string{ //nolint:gosec // G101 : libellés de questions, 
 	"Accès au dashboard":                      "Dashboard",
 	"Mot de passe du dashboard":               "Mot de passe",
 	"Ouvrir d'autres accès ?":                 "Autres accès",
+	"Lire les conteneurs Docker ?":            "Docker",
 	"Adresse de cette machine vue des autres": "Adresse",
 	"Adresse (IP ou nom de domaine)":          "Adresse",
 	"Jeton d'ajout":                           "Jeton d'ajout",
@@ -136,15 +137,20 @@ func (w Wizard) yesNo(ctx context.Context, title, desc string, value *bool, yes,
 func (w Wizard) Ask(ctx context.Context, p *Plan) error {
 	_, _ = fmt.Fprintln(w.Out, "\n  Argonis : installation\n  Flèches pour choisir, Entrée pour valider, Échap pour quitter sans rien modifier.")
 
+	p.Docker = DockerMode(w.D.Current)
 	if w.D.Existing != "" {
-		if keep, err := w.askExisting(ctx, p); err != nil || keep {
+		if keep, err := w.askKeep(ctx, p); err != nil || keep {
 			return err
 		}
 	}
 	if err := w.askIdentity(ctx, p); err != nil {
 		return err
 	}
-	p.Docker = w.D.Docker
+	if p.Docker == dockerOff {
+		if err := w.askDocker(ctx, p); err != nil {
+			return err
+		}
+	}
 	if p.Role == Secondary {
 		if err := w.askJoin(ctx, p); err != nil {
 			return err
@@ -153,6 +159,18 @@ func (w Wizard) Ask(ctx context.Context, p *Plan) error {
 		return err
 	}
 	return w.confirm(ctx, *p)
+}
+
+// askKeep : Argonis est déjà installé ; keep dit qu'on le met à jour en gardant tout. Docker
+// arrivé après une installation qui l'avait coupé est alors signalé, et sa lecture proposée.
+func (w Wizard) askKeep(ctx context.Context, p *Plan) (keep bool, err error) {
+	if keep, err = w.askExisting(ctx, p); err != nil || !keep {
+		return keep, err
+	}
+	if p.Docker == dockerOff && w.D.Docker {
+		return true, w.askDocker(ctx, p)
+	}
+	return true, nil
 }
 
 // askExisting : Argonis est déjà installé. keep dit qu'on le met à jour en gardant tout.
@@ -176,6 +194,42 @@ func (w Wizard) askExisting(ctx context.Context, p *Plan) (keep bool, err error)
 		return true, nil
 	}
 	return false, nil
+}
+
+// DockerMode : la valeur d'ARGONIS_DOCKER à écrire : celle en place, sinon auto (Docker lu dès
+// qu'il est là, même installé après Argonis).
+func DockerMode(cur map[string]string) string {
+	if v := cur[envDocker]; v == "true" || v == dockerOff || v == dockerAuto {
+		return v
+	}
+	return dockerAuto
+}
+
+// askDocker : la configuration coupe Docker (ARGONIS_DOCKER=false, souvent posé par un
+// assistant plus ancien quand Docker manquait). Le choix est montré, jamais changé sans
+// réponse ; Entrée le garde, sauf quand Docker tourne ici.
+func (w Wizard) askDocker(ctx context.Context, p *Plan) error {
+	desc := "La configuration coupe Docker (ARGONIS_DOCKER=false), sans doute parce qu'il manquait à l'installation. En auto, ses conteneurs sont lus dès qu'il est installé."
+	mode := dockerOff
+	if w.D.Docker {
+		desc = fmt.Sprintf("Docker tourne ici (%d %s), mais la configuration le coupe (ARGONIS_DOCKER=false) : ses conteneurs ne sont pas analysés.",
+			w.D.Containers, plural(w.D.Containers, "conteneur", "conteneurs"))
+		mode = dockerAuto
+	}
+	if err := w.choose(ctx, "Lire les conteneurs Docker ?", desc, &mode,
+		huh.NewOption("Oui, dès que Docker est là (auto)", dockerAuto),
+		huh.NewOption("Non, jamais (garder ARGONIS_DOCKER=false)", dockerOff)); err != nil {
+		return err
+	}
+	p.Docker, p.DockerSet = mode, true // « non » réécrit false : rien ne change
+	return nil
+}
+
+func plural(n int, one, many string) string {
+	if n > 1 {
+		return many
+	}
+	return one
 }
 
 // askIdentity demande le rôle de la machine et son nom dans le dashboard.
@@ -479,7 +533,7 @@ func (w Wizard) askCoolify(ctx context.Context, p *Plan) error {
 	}
 	if len(opts) == 0 {
 		// Pas de Coolify sur cette machine : rien à demander (un Coolify distant se relie
-		// dans le dashboard, Paramètres, Connecteurs).
+		// dans le dashboard, Réglages › Connecteurs).
 		return nil
 	}
 	opts = append(opts, huh.NewOption("Oui, saisir son adresse", "other"), huh.NewOption("Non, pas de Coolify", choiceNone))
@@ -606,7 +660,7 @@ func (w Wizard) confirm(ctx context.Context, p Plan) error {
 }
 
 // Summary résume le plan avant installation.
-func Summary(p Plan, _ Detected) string {
+func Summary(p Plan, d Detected) string {
 	var b strings.Builder
 	line := func(k, v string) { fmt.Fprintf(&b, "%-22s %s\n", k, v) }
 	if p.Role == Secondary {
@@ -634,12 +688,21 @@ func Summary(p Plan, _ Detected) string {
 		line("Secondaires", yes(p.Ingest, p.PublicURL()))
 		line("Application desktop", yes(p.API, p.APIURL()))
 	}
-	docker := answerYes
-	if !p.Docker {
-		docker = "non détecté (hôte seul)"
-	}
-	line("Docker", docker)
+	line("Docker", dockerLine(p, d))
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// dockerLine : ce que deviennent les conteneurs Docker avec ce plan.
+func dockerLine(p Plan, d Detected) string {
+	switch {
+	case p.Docker == dockerOff:
+		return "non lu (ARGONIS_DOCKER=false)"
+	case d.Docker:
+		return fmt.Sprintf("oui, %d %s", d.Containers, plural(d.Containers, "conteneur", "conteneurs"))
+	case p.Docker == "true":
+		return "exigé, mais absent pour l'instant"
+	}
+	return "absent pour l'instant : lu dès qu'il sera installé"
 }
 
 func yes(on bool, detail string) string {
@@ -671,7 +734,7 @@ func Defaults(d Detected, role string) Plan {
 	p := Plan{
 		Role:         role,
 		NodeName:     first(cur["ARGONIS_NODE_NAME"], d.Hostname),
-		Docker:       d.Docker,
+		Docker:       DockerMode(cur),
 		Listen:       first(cur["ARGONIS_LISTEN"], "127.0.0.1:"+DashboardPort),
 		Password:     cur["ARGONIS_PASSWORD"],
 		Trusted:      cur["ARGONIS_TRUSTED_PROXIES"],
@@ -694,5 +757,7 @@ const (
 	answerNo     = "non"            // réponse affichée « non »
 	labelCoolify = "Coolify"        // libellé du connecteur Coolify
 	envDocker    = "ARGONIS_DOCKER" // variable qui active Docker
+	dockerAuto   = "auto"           // Docker lu dès qu'il est là
+	dockerOff    = "false"          // Docker jamais lu
 	envFileMain  = "argonis.env"    // fichier de configuration commun
 )

@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/LightInn/argonis/internal/docker"
 	"github.com/LightInn/argonis/internal/inventory"
@@ -60,6 +61,29 @@ func sourceOf(rt Runtime) report.Source {
 		s.Node, s.Kubeconfig = k.NodeName, k.Kubeconfig
 	}
 	return s
+}
+
+// runtimeOff : parmi les sources coupées par la configuration, les moteurs de conteneurs
+// (relevés avec l'inventaire de la machine).
+func runtimeOff(off []report.Source) []report.Source {
+	var out []report.Source
+	for _, s := range off {
+		if slices.Contains(report.RuntimeSourceKinds, s.Kind) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// offOf : les sources coupées par la configuration du genre kind.
+func offOf(off []report.Source, kind string) []report.Source {
+	var out []report.Source
+	for _, s := range off {
+		if s.Kind == kind {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // machineSourceKind : le genre d'une source de machines.

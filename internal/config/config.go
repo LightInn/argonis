@@ -21,7 +21,7 @@ type Config struct {
 
 	// Collecteur (root)
 	HostRoot      string        // ARGONIS_HOST_ROOT
-	Docker        bool          // ARGONIS_DOCKER
+	Docker        string        // ARGONIS_DOCKER : auto (lu dès que son socket est là, défaut hors d'un pod), true (exigé), false
 	TmpDir        string        // ARGONIS_TMP_DIR
 	ScanInterval  time.Duration // ARGONIS_SCAN_INTERVAL : inventaire complet
 	MatchInterval time.Duration // ARGONIS_MATCH_INTERVAL : nouvelle correspondance OSV seule
@@ -49,7 +49,7 @@ type Config struct {
 	ReportDay     string        // ARGONIS_REPORT_DAY : jour d'envoi (lundi… dimanche, défaut lundi)
 	ReportHour    int           // ARGONIS_REPORT_HOUR : heure d'envoi (0 à 23, heure du serveur, défaut 9)
 	ReportWebhook string        // ARGONIS_REPORT_WEBHOOK : destination dédiée (vide : celles des alertes)
-	Incus         bool          // ARGONIS_INCUS : inventorie les VM et conteneurs Incus (auto : socket détecté)
+	Incus         string        // ARGONIS_INCUS : VM et conteneurs Incus : auto (lus dès que le socket est là), true, false
 	IncusSocket   string        // ARGONIS_INCUS_SOCKET
 	IncusProject  string        // ARGONIS_INCUS_PROJECT (défaut : tous les projets Incus)
 	Kubernetes    bool          // ARGONIS_KUBERNETES : inventaire d'un cluster (auto : détecté dans un pod)
@@ -314,17 +314,22 @@ func parseIntrusion(c *Config) error {
 }
 
 // parseRuntimes choisit les moteurs inventoriés : Docker hors d'un pod, Kubernetes dedans,
-// Incus quand son socket est là.
+// Incus quand son socket est là. Docker et Incus en « auto » se décident à chaque analyse
+// (Enabled) : installés après Argonis, ils sont lus sans le redémarrer.
 func parseRuntimes(c *Config) error {
 	inPod := os.Getenv("KUBERNETES_SERVICE_HOST") != ""
+	c.Docker = env("ARGONIS_DOCKER", "auto")
+	if inPod {
+		c.Docker = env("ARGONIS_DOCKER", "false")
+	}
+	c.Incus = env("ARGONIS_INCUS", "auto")
+	if err := oneOf("ARGONIS_DOCKER", c.Docker, "auto", "true", "false"); err != nil {
+		return err
+	}
+	if err := oneOf("ARGONIS_INCUS", c.Incus, "auto", "true", "false"); err != nil {
+		return err
+	}
 	var err error
-	if c.Docker, err = envBool("ARGONIS_DOCKER", !inPod); err != nil {
-		return err
-	}
-	socket := filepath.Clean(firstNonEmpty(c.IncusSocket, "/var/lib/incus/unix.socket"))
-	if c.Incus, err = envAuto("ARGONIS_INCUS", func() bool { _, statErr := os.Stat(socket); return statErr == nil }); err != nil {
-		return err
-	}
 	if c.Kubernetes, err = envAuto("ARGONIS_KUBERNETES", func() bool { return inPod }); err != nil {
 		return err
 	}
@@ -417,6 +422,33 @@ func SanitizeNodeName(h string) string {
 	}
 	return n
 }
+
+// Modes d'une source détectée (ARGONIS_DOCKER, ARGONIS_INCUS, ARGONIS_K3S).
+const (
+	ModeAuto = "auto"  // lue dès qu'elle est là
+	ModeOn   = "true"  // exigée : son absence est signalée
+	ModeOff  = "false" // jamais lue
+)
+
+// Enabled : une source en mode mode (auto, true, false) est lue : exigée, ou présente en auto.
+func Enabled(mode string, present bool) bool { return mode == ModeOn || (mode == ModeAuto && present) }
+
+// DockerPresent : un démon Docker est annoncé (DOCKER_HOST) ou son socket est là.
+func DockerPresent() bool {
+	if os.Getenv("DOCKER_HOST") != "" {
+		return true
+	}
+	_, err := os.Stat("/var/run/docker.sock")
+	return err == nil
+}
+
+// IncusSocketPath : le socket de l'API Incus (ARGONIS_INCUS_SOCKET, sinon celui par défaut).
+func (c Config) IncusSocketPath() string {
+	return filepath.Clean(firstNonEmpty(c.IncusSocket, "/var/lib/incus/unix.socket"))
+}
+
+// IncusPresent : le socket d'Incus est là.
+func (c Config) IncusPresent() bool { _, err := os.Stat(c.IncusSocketPath()); return err == nil }
 
 func firstNonEmpty(a, b string) string {
 	if a != "" {

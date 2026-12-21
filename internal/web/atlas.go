@@ -338,6 +338,7 @@ type correctifsData struct {
 	Now          []actionRow // urgents
 	Later        []actionRow // les autres
 	Decided      []actionRow // décidés (en cours, reportés, risque accepté) : repliés, à part
+	DecidedN     int         // gestes décidés (une ligne peut en réunir plusieurs)
 	Common       []string    // étapes répétées dans plusieurs gestes : dites une fois
 	Kinds        []kindCount
 	Kind         string
@@ -400,6 +401,7 @@ func (d *correctifsData) rows(keep func(*store.Action) bool) (now, later, decide
 		switch {
 		case a.Decided():
 			dd = append(dd, a)
+			d.DecidedN++
 		case a.Urgent:
 			n = append(n, a)
 		default:
@@ -415,10 +417,14 @@ func (d *correctifsData) sortActions() []store.Action {
 	counts := map[string]int{}
 	var rest []store.Action
 	for _, a := range d.Plan.Actions {
-		counts[a.Kind]++
+		// Un seul compte des gestes, le même que l'en-tête (Plan.Todo) : les décidés sont annoncés
+		// à part.
+		if !a.Decided() {
+			counts[a.Kind]++
+		}
 		switch {
 		case d.Kind != "" && a.Kind != d.Kind:
-		case a.ReadyToMerge():
+		case a.ReadyToMerge() && !a.Decided():
 			d.Ready = append(d.Ready, a)
 		default:
 			rest = append(rest, a)

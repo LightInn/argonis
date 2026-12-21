@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -95,5 +97,55 @@ func TestActionDecisionFromDashboard(t *testing.T) {
 	}
 	if w := post(t, h, "/correctifs/decision", url.Values{"action": {"image|inconnu"}, "status": {"in_progress"}}, true); !strings.Contains(w.Body.String(), "plus dans le plan") {
 		t.Errorf("geste inconnu : %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Un seul compte des gestes sur À faire : l'onglet « Tous », ceux des genres et l'en-tête
+// comptent les gestes à faire, sans les décidés, annoncés à part.
+func TestCorrectifsCountsDecidedApart(t *testing.T) {
+	st := seed(t)
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Un second geste, sur une autre machine.
+	must(st.ReplacePackages(ctx, "image:api", []store.Pkg{{Ecosystem: "npm", Name: "express", Version: "4"}}, ""))
+	must(st.SyncTargets(ctx, "vps2", []store.Target{{ID: "vps2/container:api", Kind: "container", Name: "api", Source: "image:api", CoolifyGit: "github.com/me/api"}}, ""))
+	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-api", Summary: "RCE", Severity: "HIGH", Score: 7.5}))
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "express", Version: "4"}, []store.PkgVuln{{VulnID: "GHSA-api", Fixed: "4.1"}}))
+	srv, _ := New(st, "", "test")
+	h := srv.Handler()
+	plan, err := st.Actions(ctx, "", "")
+	if err != nil || len(plan.Actions) < 2 {
+		t.Fatalf("plan : %v %+v", err, plan)
+	}
+	if w := post(t, h, "/correctifs/decision", url.Values{"action": {plan.Actions[0].ID}, "status": {"in_progress"}}, true); w.Code != http.StatusNoContent {
+		t.Fatalf("décision : %d %s", w.Code, w.Body.String())
+	}
+	if plan, err = st.Actions(ctx, "", ""); err != nil || plan.Decided != 1 {
+		t.Fatalf("plan après décision : %v %+v", err, plan)
+	}
+	todo := strconv.Itoa(plan.Todo())
+	_, body, _ := get(t, h, "GET", "/correctifs", nil)
+	if !strings.Contains(body, `Tous <span class="mono small">`+todo+`</span>`) {
+		t.Errorf("onglet Tous : %s attendu", todo)
+	}
+	head := body[strings.Index(body, "<h1>"):strings.Index(body, "</h1>")]
+	if !strings.Contains(head, "sur "+todo) && !strings.Contains(head, todo+" geste") {
+		t.Errorf("en-tête : %s gestes attendus : %s", todo, head)
+	}
+	if !strings.Contains(body, "1 geste décidé est à part") || !strings.Contains(body, `Décidés <span class="cap">1 geste `) {
+		t.Error("les décidés ne sont pas annoncés à part")
+	}
+	kinds := 0
+	for _, m := range regexp.MustCompile(`href="/correctifs\?kind=[a-z]+"[^>]*>[^<]*<span class="mono small">(\d+)</span>`).FindAllStringSubmatch(body, -1) {
+		n, _ := strconv.Atoi(m[1])
+		kinds += n
+	}
+	if strconv.Itoa(kinds) != todo {
+		t.Errorf("onglets des genres : %d, attendu %s", kinds, todo)
 	}
 }

@@ -91,6 +91,7 @@ var templateIdents = []string{
 	"Days",
 	"Decided",
 	"DecidedAt",
+	"DecidedN",
 	"Decision",
 	"Declared",
 	"Decls",

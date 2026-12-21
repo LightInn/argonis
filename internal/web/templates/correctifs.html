@@ -4,13 +4,13 @@
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>À faire</span></p>
   {{with .Plan}}
   <h1>{{if not $.Overview.Targets}}Rien à faire <span class="quiet">: rien d'analysé pour l'instant</span>{{else if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} <span class="quiet">sur {{.Todo}}</span>{{else if .Todo}}{{.Todo}} {{plural .Todo "geste" "gestes"}}, rien d'urgent{{else}}Rien à faire <span class="quiet">ce soir</span>{{end}}</h1>
-  <p class="hero-sub">{{if not $.Overview.Targets}}Lancez la première analyse depuis l'<a href="/">Aperçu</a> : les gestes à faire apparaissent ici quand elle se termine.{{else if .Actions}}Ensemble, ils corrigent {{.Fixable}} {{plural .Fixable "faille" "failles"}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "autre attend" "autres attendent"}} un correctif de l'éditeur{{end}}.{{else}}Aucune faille qui vous concerne n'a de correctif à poser{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "attend" "attendent"}} l'éditeur, Argonis vous dira quand il sort{{end}}.{{end}}</p>
+  <p class="hero-sub">{{if not $.Overview.Targets}}Lancez la première analyse depuis l'<a href="/">Aperçu</a> : les gestes à faire apparaissent ici quand elle se termine.{{else if .Actions}}Ensemble, ils corrigent {{.Fixable}} {{plural .Fixable "faille" "failles"}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "autre attend" "autres attendent"}} un correctif de l'éditeur{{end}}.{{if .Decided}} {{.Decided}} {{plural .Decided "geste décidé est" "gestes décidés sont"}} à part, en bas.{{end}}{{else}}Aucune faille qui vous concerne n'a de correctif à poser{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "attend" "attendent"}} l'éditeur, Argonis vous dira quand il sort{{end}}.{{end}}</p>
   {{end}}
   {{if .Overview.Targets}}<div class="hero-actions"><a class="btn secondary" href="/failles">Toutes les failles</a></div>{{end}}
 </header>
 
 {{if .Plan.Actions}}<nav class="seg gap-top" aria-label="Genre de geste">
-  <a href="/correctifs"{{if eq .Kind ""}} class="on" aria-current="true"{{end}}>Tous <span class="mono small">{{len .Plan.Actions}}</span></a>
+  <a href="/correctifs"{{if eq .Kind ""}} class="on" aria-current="true"{{end}}>Tous <span class="mono small">{{.Plan.Todo}}</span></a>
   {{range .Kinds}}<a href="/correctifs?kind={{.Kind}}"{{if eq $.Kind .Kind}} class="on" aria-current="true"{{end}}>{{.Label}} <span class="mono small">{{.N}}</span></a>{{end}}
 </nav>
 
@@ -43,7 +43,7 @@
   <div class="act-rows">{{range .Later}}{{template "actionrow" .}}{{end}}</div>
 </section>
 {{end}}
-{{if .Decided}}<details class="fold decided gap-top"><summary>Décidés <span class="cap">{{len .Decided}} {{plural (len .Decided) "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent dès qu'ils changent ou pressent davantage</span></summary>
+{{if .Decided}}<details class="fold decided gap-top"><summary>Décidés <span class="cap">{{.DecidedN}} {{plural .DecidedN "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent dès qu'ils changent ou pressent davantage</span></summary>
   <div class="act-rows">{{range .Decided}}{{template "actionrow" .}}{{end}}</div>
 </details>{{end}}
 {{if .Common}}<details class="fold common-steps gap-top"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>

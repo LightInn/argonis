@@ -1,14 +1,18 @@
 package intrusion
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/LightInn/argonis/deploy/systemd"
 )
 
 // Fichiers qu'aucun paquet ne livre tels quels, mais dont on prouve la provenance par leur
@@ -33,6 +37,8 @@ func (e *Env) knownWriter(ctx context.Context, ix *pkgIndex, path string, data [
 		ok, why = k3sUnit(data)
 	case k3sEnvFiles[path]:
 		ok, why = k3sEnv(data)
+	case strings.HasPrefix(path, "/etc/systemd/system/argonis-"):
+		ok, why = argonisUnit(path, data)
 	}
 	return ok, why, ""
 }
@@ -421,4 +427,17 @@ func k3sEnv(data []byte) (bool, string) {
 		n++
 	}
 	return true, fmt.Sprintf("variables de k3s écrites par son script d'installation (%d, K3S_* et proxy), sans LD_PRELOAD ni autre variable", n)
+}
+
+// argonisUnit : une unité d'Argonis lui-même (argonis-web, argonis-collector,
+// argonis-secondary), reconnue si elle est identique, octet pour octet, à celle que son
+// installation écrit (deploy/systemd, embarqué dans ce binaire). Modifiée à la main, ou d'une
+// autre version d'Argonis, elle reste à regarder.
+func argonisUnit(path string, data []byte) (bool, string) {
+	name := path[strings.LastIndexByte(path, '/')+1:]
+	want, err := fs.ReadFile(systemd.Files, name)
+	if err != nil || !strings.HasSuffix(name, ".service") || !bytes.Equal(want, data) {
+		return false, ""
+	}
+	return true, "unité d'Argonis, identique à celle qu'écrit son installation"
 }

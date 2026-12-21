@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
@@ -46,6 +47,19 @@ func TestOverviewSaysUnread(t *testing.T) {
 	}
 	if !strings.Contains(b, `class="hero-unread"`) || !strings.Contains(b, "1 cible non lue") || !strings.Contains(b, `href="/correctifs?kind=unread"`) {
 		t.Errorf("la cible non lue est dite à côté du verdict")
+	}
+	// Un signal d'intrusion grave prend le titre : sa phrase sur les failles garde la réserve.
+	if _, err := st.RecordIntrusion(ctx, "vps1", map[string]bool{"comptes": true}, []store.IntrusionObs{
+		{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor avec les droits de root (UID 0)"},
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, b, _ = get(t, h, "GET", "/", nil)
+	if !strings.Contains(b, "Les failles ensuite, plus bas : rien à corriger dans ce qui a été lu.") {
+		t.Error("sous un signal grave, une cible non lue : jamais « rien à corriger » tout court")
+	}
+	if _, err := st.RecordIntrusion(ctx, "vps1", map[string]bool{"comptes": true}, nil, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	_, b, _ = get(t, h, "GET", "/correctifs?kind=unread", nil)
 	if !strings.Contains(b, "1 image de harbor.exemple.fr non analysée : accès refusé") || !strings.Contains(b, "cibles non lues") {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -309,7 +310,10 @@ func intrusionAlert(cfg intrusionConfig, node string, fresh []store.IntrusionSig
 	if act := notMineAction(top); act != "" {
 		sum = fitSummary(sum + ". Pas vous : " + act)
 	}
-	return notify.Event{Tag: "INTRUSION", Subject: node, Summary: sum, Link: intrusionLink(cfg), Status: "ouvert", Urgent: top.Severity == "critique"}, true
+	most := slices.ContainsFunc(ss, func(s store.IntrusionSignal) bool {
+		return sevRank(s.Severity) == sevRank("critique") || (s.Change == "added" && intrusion.TakesOver(s.Check, s.Key))
+	})
+	return notify.Event{Tag: "INTRUSION", Subject: node, Summary: sum, Link: intrusionLink(cfg), Status: "ouvert", Urgent: top.Severity == "critique", Max: most}, true
 }
 
 // alertSummaryMax : la longueur d'un résumé d'alerte (notify.Event.Body le coupe au-delà).
@@ -371,15 +375,16 @@ func (c *Collector) flushIntrusionAlerts(ctx context.Context, cfg intrusionConfi
 	if updated {
 		why = "Après la mise à jour d'Argonis"
 	}
-	urgent := false
+	urgent, most := false, false
 	parts := make([]string, 0, len(held))
 	for _, e := range held {
 		urgent = urgent || e.Urgent
+		most = most || e.Max
 		first, _, _ := strings.Cut(e.Summary, ". Pas vous")
 		parts = append(parts, e.Subject+" "+first)
 	}
 	c.sendIntrusion(ctx, cfg, notify.Event{
 		Tag: "INTRUSION", Subject: fmt.Sprintf("%d machines", len(held)), Summary: why + " : " + strings.Join(parts, " ; "),
-		Link: intrusionLink(cfg), Status: "ouvert", Urgent: urgent,
+		Link: intrusionLink(cfg), Status: "ouvert", Urgent: urgent, Max: most,
 	})
 }

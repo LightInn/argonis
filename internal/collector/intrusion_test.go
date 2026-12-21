@@ -472,6 +472,12 @@ func TestIntrusionAlertOnePerMachine(t *testing.T) {
 	if !ok || ev.Subject != "infra.vm1" || ev.Summary != want || ev.Link != "https://argonis.exemple.org/intrusions" || ev.Urgent {
 		t.Fatalf("alerte = %+v", ev)
 	}
+	if !ev.Max {
+		t.Fatal("une clé sur root ou un nouveau compte : priorité la plus haute (ntfy 5)")
+	}
+	if ev, _ := intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{{Check: "cron", Key: "cron:/etc/cron.d/x", Change: "added", Severity: "haute", Title: "Nouveau : tâche"}}); ev.Max {
+		t.Fatal("une tâche planifiée seule n'est pas en priorité la plus haute")
+	}
 	if len([]rune(ev.Summary)) > alertSummaryMax || strings.Contains(ev.Body(), "…") {
 		t.Fatalf("résumé coupé : %q", ev.Body())
 	}
@@ -479,7 +485,7 @@ func TestIntrusionAlertOnePerMachine(t *testing.T) {
 		{Check: "ports", Key: "tcp:0.0.0.0:4444", Change: "added", Severity: "haute", Title: "Nouveau : port 4444"},
 		{Check: "comptes", Key: "uid0:toor", Change: "rule", Severity: "critique", Title: "Second compte UID 0 : toor"},
 	})
-	if !strings.HasPrefix(ev.Summary, "[critique] Second compte UID 0 : toor (+1). Pas vous : ") || !ev.Urgent {
+	if !strings.HasPrefix(ev.Summary, "[critique] Second compte UID 0 : toor (+1). Pas vous : ") || !ev.Urgent || !ev.Max {
 		t.Fatalf("la règle d'abord : %+v", ev)
 	}
 	if _, ok := intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{{Change: "added", Severity: "basse", Title: "Nouveau : certbot"}}); ok {

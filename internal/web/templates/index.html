@@ -2,6 +2,12 @@
 {{define "content"}}
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Aperçu</span></p>
+  {{/* Un signal d'intrusion grave, ouvert, passe avant toute faille : il prend le titre, un seul bouton. */}}
+  {{with .Breach}}
+  <h1>{{.Title}}</h1>
+  <p class="hero-sub">{{.Detail}}{{if .More}} ; {{.More}} {{plural .More "autre signal grave" "autres signaux graves"}}{{end}}.{{if $.Overview.Targets}}{{with $.Plan}} Les failles ensuite, plus bas : {{if .Urgent}}{{.Urgent}} {{plural .Urgent "geste urgent" "gestes urgents"}}{{else if $.Useful}}{{$.Useful}} {{plural $.Useful "geste" "gestes"}}{{if not (or $.Overview.Unread $.Overview.UnreadSources)}}, rien d'urgent{{end}}{{else if or $.Overview.Unread $.Overview.UnreadSources}}rien à corriger dans ce qui a été lu{{else}}rien à corriger{{end}}.{{end}}{{end}}</p>
+  <div class="hero-actions"><a class="btn lantern" href="/intrusions#s-{{.ID}}" data-magnet>Voir le signal {{template "icon" "arrow"}}</a></div>
+  {{else}}
   {{with .Plan}}
   {{$useful := $.Useful}}
   {{$maint := $.UpkeepN}}
@@ -27,6 +33,7 @@
     {{else}}<a class="btn secondary" href="/historique">Ce qui a changé cette semaine</a>{{end}}
   </div>
   {{end}}
+  {{end}}
 </header>
 
 {{if and (not .NoSelfUpdate) (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting)}}{{template "updatebox" .Update}}{{end}}
@@ -34,7 +41,7 @@
 {{if not .Plan.Urgent}}{{with .Onboarding}}{{template "onboarding" .}}{{end}}{{end}}
 {{if .Clear}}<p class="alert clear-http"><b>Ce dashboard est servi en clair</b> : mot de passe et session lisibles sur le réseau. <a href="/parametres?tab=acces">Passer en HTTPS ou par un tunnel →</a> <button type="button" class="linkbtn" hx-post="/acces/en-clair" hx-vals='{"accept": "1"}' hx-target="closest .clear-http" hx-swap="outerHTML" hx-confirm="Accepter que le dashboard reste en clair ? L'aperçu ne le dira plus ; Réglages › Accès le rappelle et permet de revenir sur ce choix.">J'accepte ce risque</button></p>{{end}}
 {{with .IntrusionSum}}{{if .Nodes}}<p class="alert"><b>{{.Nodes}}</b> : {{.Active}} signaux d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}{{end}}
-{{if lt (len .Intrusions) 2}}{{range .Intrusions}}<p class="alert"><b>{{.Node}}</b> : {{.Active}} {{plural .Active "signal" "signaux"}} d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}{{end}}
+{{if and (lt (len .Intrusions) 2) (not .Breach)}}{{range .Intrusions}}<p class="alert"><b>{{.Node}}</b> : {{.Active}} {{plural .Active "signal" "signaux"}} d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}{{end}}
 {{if and .Overview.Targets (not .Plan.Urgent) (not .Useful)}}<ul class="calm-facts" aria-label="En bref">
   <li><b>{{len .Overview.Targets}}</b><span>{{plural (len .Overview.Targets) "cible surveillée" "cibles surveillées"}}</span></li>
   {{if .History.Week.Resolved}}<li><b>{{.History.Week.Resolved}}</b><span>{{plural .History.Week.Resolved "faille traitée" "failles traitées"}} en 7 jours</span></li>{{end}}

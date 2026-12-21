@@ -74,6 +74,9 @@ type sceneJSON struct {
 	// Intrusions : signaux d'intrusion ouverts ; le dock d'ordinateur montre alors l'entrée
 	// Intrusions, qu'il garde sinon pour la page elle-même.
 	Intrusions int `json:"intrusions"`
+	// Breach : signaux d'intrusion critiques ou hauts encore ouverts. Le paysage est en alerte :
+	// une lanterne chacun, comme un geste urgent, et sa phrase les dit d'abord.
+	Breach int `json:"breach"`
 }
 
 func (s *Server) sceneData(r *http.Request) (sceneJSON, error) {
@@ -128,7 +131,7 @@ func (s *Server) sceneData(r *http.Request) (sceneJSON, error) {
 	if err != nil {
 		return d, err
 	}
-	d.Intrusions = len(sigs)
+	d.Intrusions, d.Breach = len(sigs), len(breaches(sigs))
 	return d, nil
 }
 

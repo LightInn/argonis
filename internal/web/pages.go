@@ -31,6 +31,9 @@ type overviewData struct {
 	Intrusions []intrusionAlert
 	// IntrusionSum : les mêmes en une ligne quand plusieurs machines en ont (overview_alerts.go).
 	IntrusionSum intrusionSum
+	// Breach : le signal d'intrusion critique ou haut encore ouvert le plus grave. Il prend le
+	// titre de la page ; les failles passent en dessous.
+	Breach *breach
 	// Onboarding : l'étape de la première installation à proposer (nil : rien).
 	Onboarding *onboardStep
 	// Clear : la page arrive en clair depuis Internet et personne n'a accepté ce risque
@@ -128,7 +131,7 @@ func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
 			d.Silent = append(d.Silent, n)
 		}
 	}
-	if d.Intrusions, err = s.intrusionAlerts(ctx); err != nil {
+	if d.Intrusions, d.Breach, err = s.intrusionAlerts(ctx); err != nil {
 		return d, err
 	}
 	d.IntrusionSum = sumIntrusions(d.Intrusions)
@@ -149,11 +152,11 @@ type intrusionAlert struct {
 }
 
 // intrusionAlerts liste, par machine, les signaux d'intrusion actifs dès que l'un d'eux est
-// critique ou haut.
-func (s *Server) intrusionAlerts(ctx context.Context) ([]intrusionAlert, error) {
+// critique ou haut, et le plus grave de ceux encore ouverts (personne ne s'en occupe).
+func (s *Server) intrusionAlerts(ctx context.Context) ([]intrusionAlert, *breach, error) {
 	sigs, err := s.Store.IntrusionSignals(ctx, "", false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []intrusionAlert
 	idx := map[string]int{}
@@ -168,17 +171,18 @@ func (s *Server) intrusionAlerts(ctx context.Context) ([]intrusionAlert, error) 
 			out = append(out, intrusionAlert{Node: g.Node})
 		}
 		out[i].Active++
-		if g.Severity == "critique" || g.Severity == "haute" {
+		if grave(g.Severity) {
 			out[i].Grave++
 		}
 	}
+	top := topBreach(sigs)
 	grave := out[:0]
 	for _, a := range out {
 		if a.Grave > 0 {
 			grave = append(grave, a)
 		}
 	}
-	return grave, nil
+	return grave, top, nil
 }
 
 // sortActions range le plan comme À faire, en plus court : prêtes à fusionner, urgentes (trois

@@ -20,7 +20,7 @@ type intrusionReason struct{ Check, Label, Reason string }
 
 // checkLabels nomme les contrôles pour la page.
 var checkLabels = map[string]string{
-	"comptes": "comptes et groupes", "cles-ssh": "clés SSH", "cron": "tâches planifiées", "systemd": "unités systemd",
+	checkAccounts: "comptes et groupes", "cles-ssh": "clés SSH", "cron": "tâches planifiées", "systemd": "unités systemd",
 	"demarrage": "fichiers de démarrage", "ports": "ports en écoute", "connexions-ssh": "connexions SSH",
 }
 
@@ -68,7 +68,8 @@ type intrusionMachine struct {
 	Digest       string                // empreinte de la liste affichée, renvoyée à la validation
 	Lots         []store.PendingLot    // familles validées d'un clic (cochées d'avance)
 	InLots       int                   // éléments dans Lots
-	InSingles    int                   // éléments dans Singles (une ligne peut en porter plusieurs)
+	InSingles    int                   // lignes de Singles : ce que l'œil compte (le port 22 en IPv4 et IPv6 en est une)
+	ToRead       int                   // ce qui attend, compté comme à l'écran (InLots + InSingles)
 	Singles      []singleRow           // hors lot : ce qui donne un accès, à regarder un par un
 	Signals      []intrusionSignalView
 	Active       int // signaux ouverts ou en cours : à regarder
@@ -88,6 +89,9 @@ type intrusionData struct {
 	Version  string
 	Machines []intrusionMachine
 	Closed   bool
+	// Stamp : l'état des passages et des signaux à l'affichage ; app.js relit la page quand
+	// /intrusions/etat en donne un autre (un passage fini, après « Contrôler maintenant »).
+	Stamp string
 	// L'information principale, dans cet ordre : signaux à regarder, références à valider,
 	// machines non vérifiées ; sinon, rien d'anormal.
 	Active, Pending, Unverified int
@@ -156,6 +160,10 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := intrusionData{fleetWide: s.remembered(r), Tab: pageIntrusions, Version: s.Version, Closed: closed}
+	if d.Stamp, err = s.Store.IntrusionStamp(ctx); err != nil {
+		s.fail(w, err)
+		return
+	}
 	var fleet store.Fleet
 	now := time.Now()
 	for _, n := range nodes {
@@ -261,12 +269,23 @@ func (m *intrusionMachine) lots() {
 		if l.Single {
 			e := l.Entries[0]
 			m.Singles = append(m.Singles, singleRow{l, intrusion.IfNotMine(e.Check, e.Key, e.Path)})
-			m.InSingles += len(l.Entries)
+			m.InSingles += seen(l)
 			continue
 		}
 		m.Lots = append(m.Lots, l)
-		m.InLots += len(l.Entries)
+		m.InLots += seen(l)
 	}
+	m.ToRead = m.InLots + m.InSingles
+}
+
+// seen : ce que l'œil compte d'un lot. Un lot compte ses éléments, comme son titre
+// (« 22 ports publiés par Docker ») ; un élément à part, une ligne, même quand il porte deux
+// adresses (le port 22 en IPv4 et en IPv6).
+func seen(l store.PendingLot) int {
+	if l.Single {
+		return 1
+	}
+	return len(l.Entries)
 }
 
 // lastRun décrit le dernier passage : son coût, ses contrôles impossibles ou indisponibles,
@@ -337,6 +356,18 @@ func staleList(w http.ResponseWriter, msg string) {
 	http.Error(w, msg, http.StatusConflict)
 }
 
+// intrusionStamp : l'état des passages et des signaux, que la page compare au sien.
+func (s *Server) intrusionStamp(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Store.IntrusionStamp(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, v)
+}
+
 // requestIntrusionCheck dépose la demande : le collecteur (seul à pouvoir lire les machines) la prend.
 func (s *Server) requestIntrusionCheck(w http.ResponseWriter, r *http.Request) {
 	if !hxOnly(w, r) {
@@ -346,7 +377,7 @@ func (s *Server) requestIntrusionCheck(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	done(w, "Contrôle demandé : le collecteur le lance à son prochain tour, d'ici une dizaine de secondes.")
+	done(w, "Contrôle demandé : le collecteur le lance d'ici une dizaine de secondes, la page se relira seule à la fin.")
 }
 
 // validateIntrusion valide une ou plusieurs références (la relecture du parc envoie chaque
@@ -435,7 +466,7 @@ func (s *Server) validateLots(w http.ResponseWriter, r *http.Request, picks []st
 	}
 	left := 0
 	for _, l := range byID {
-		left += len(l.Entries)
+		left += seen(l)
 	}
 	done(w, lotsDone(node, picked, left))
 }
@@ -448,12 +479,12 @@ func lotsDone(node string, picked []store.PendingLot, left int) string {
 	lots, singles, n := 0, 0, 0
 	for _, l := range picked {
 		if l.Single {
-			singles += len(l.Entries)
-			n += len(l.Entries)
+			singles++
+			n++
 			continue
 		}
 		lots++
-		n += len(l.Entries)
+		n += seen(l)
 	}
 	var b strings.Builder
 	switch {

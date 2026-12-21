@@ -83,6 +83,12 @@ func givesAccess(check, path string) bool {
 		path == "/etc/ssh/sshd_config" || strings.HasPrefix(path, "/etc/ssh/sshd_config.d/")
 }
 
+// TakesOver : un ajout qui donne la main sur la machine, une clé SSH sur root ou un nouveau
+// compte. Son alerte part en priorité la plus haute.
+func TakesOver(check, key string) bool {
+	return (check == checkSSHKeys && strings.HasPrefix(key, "key:"+rootUser+":")) || (check == checkAccounts && strings.HasPrefix(key, "user:"))
+}
+
 // cutBetween rend ce qui suit start dans s, jusqu'à end.
 func cutBetween(s, start, end string) (string, bool) {
 	_, after, ok := strings.Cut(s, start)

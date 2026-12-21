@@ -235,3 +235,14 @@ func TestNotifierWaitsForFix(t *testing.T) {
 		t.Errorf("%d alerte(s) quand le correctif sort", calls)
 	}
 }
+
+// Une intrusion qui donne la main part en priorité ntfy la plus haute, comme une faille urgente.
+func TestEventPriority(t *testing.T) {
+	a := Alert{Events: []Event{{Tag: "SILENCE", Subject: "a"}, {Tag: "SILENCE", Subject: "b", Urgent: true}, {Tag: "INTRUSION", Subject: "c", Urgent: true, Max: true}}}
+	got := a.ntfyEvents()
+	for i, want := range []string{"default", "high", "urgent"} {
+		if pr := got[i].headers["Priority"]; pr != want {
+			t.Errorf("événement %d : priorité %q, attendu %q", i, pr, want)
+		}
+	}
+}

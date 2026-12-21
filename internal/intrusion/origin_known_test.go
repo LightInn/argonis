@@ -2,9 +2,11 @@ package intrusion_test
 
 import (
 	"context"
+	"io/fs"
 	"strings"
 	"testing"
 
+	"github.com/LightInn/argonis/deploy/systemd"
 	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/intrusion/intrusiontest"
 )
@@ -109,6 +111,12 @@ func TestKnownWritersRefuseForgeries(t *testing.T) {
 			}, "variables de k3s",
 		},
 		{
+			"unité d'Argonis modifiée", "unit:argonis-collector.service", intrusion.CheckSystemd, withArgonisUnits,
+			func(f map[string]string) {
+				f["/etc/systemd/system/argonis-collector.service"] = strings.Replace(f["/etc/systemd/system/argonis-collector.service"], "[Service]\n", "[Service]\nExecStartPre=/tmp/.x\n", 1)
+			}, "unité d'Argonis",
+		},
+		{
 			"k3s : autre programme", "unit:k3s.service", intrusion.CheckSystemd, intrusiontest.K3sNode,
 			func(f map[string]string) {
 				f["/etc/systemd/system/k3s.service"] = strings.Replace(f["/etc/systemd/system/k3s.service"], "/usr/local/bin/k3s", "/usr/local/bin/k3s-proxy", 1)
@@ -184,4 +192,17 @@ func TestDockerPublishedPorts(t *testing.T) {
 			}
 		}
 	}
+}
+
+// withArgonisUnits : un Debian neuf où Argonis s'est installé (ses unités, telles qu'écrites).
+func withArgonisUnits() *intrusiontest.Machine {
+	m := intrusiontest.FreshDebian("debian", 1, "203.0.113.10")
+	for _, u := range []string{"argonis-web.service", "argonis-collector.service"} {
+		b, err := fs.ReadFile(systemd.Files, u)
+		if err != nil {
+			panic(err)
+		}
+		m.Files["/etc/systemd/system/"+u] = string(b)
+	}
+	return m
 }

@@ -171,3 +171,20 @@ func TestStage1NeverListsRoot(t *testing.T) {
 		}
 	}
 }
+
+// Une clé sur root donne la machine entière : critique, et son ajout part en priorité la plus haute.
+func TestSSHKeysRootIsCritical(t *testing.T) {
+	lr, fpr := pubKey(3, "", "x@kali")
+	la, fpa := pubKey(4, "", "alice@laptop")
+	f := with(healthy(), map[string]string{"/root/.ssh/authorized_keys": lr + "\n", "/home/alice/.ssh/authorized_keys": la + "\n"})
+	obs := mustRun(t, CheckSSHKeys, f)
+	if o := find(obs, "key:root:"+fpr); o == nil || o.Severity != SevCritical {
+		t.Fatalf("clé root : %+v", o)
+	}
+	if o := find(obs, "key:alice:"+fpa); o == nil || o.Severity != SevHigh {
+		t.Fatalf("clé d'un compte ordinaire : %+v", o)
+	}
+	if !TakesOver(checkSSHKeys, "key:root:"+fpr) || TakesOver(checkSSHKeys, "key:alice:"+fpa) || !TakesOver(checkAccounts, "user:bob") || TakesOver(checkAccounts, "group:bob") {
+		t.Fatal("TakesOver : une clé sur root ou un nouveau compte, rien d'autre")
+	}
+}

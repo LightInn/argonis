@@ -50,19 +50,21 @@
       var hb = Math.round(hero.getBoundingClientRect().bottom + window.scrollY), band = parseFloat(getComputedStyle(hero).marginBottom) || 120;
       if (hb + band < H) ridges = [[(hb + band * 0.32) / H, (band * 0.11) / H, 0.011], [(hb + band * 0.6) / H, (band * 0.09) / H, 0.017], [(hb + band * 0.86) / H, (band * 0.07) / H, 0.026]];
     }
-    var key = JSON.stringify([sceneState.urgent, sceneState.running, sceneState.fog, el.clientWidth, H, ridges ? ridges[0][0] : 0]);
+    var lit = (sceneState.urgent || 0) + (sceneState.breach || 0); // une intrusion grave allume aussi sa lanterne
+    var key = JSON.stringify([lit, sceneState.running, sceneState.fog, el.clientWidth, H, ridges ? ridges[0][0] : 0]);
     var h = halfHour();
     if (!force && key === sceneKey && h === sceneHour && el.childElementCount) return;
     var lastFix = sceneState.last_fix || "", seen = store("argonis-lastfix") || "";
     var star = lastFix && seen && lastFix > seen;
     if (lastFix && lastFix !== seen) store("argonis-lastfix", lastFix);
-    window.Atlas.scene(el, { urgent: sceneState.urgent || 0, running: sceneState.running, fog: sceneState.fog, star: star, starSeed: lastFix.length, hour: -1, ridges: ridges });
+    window.Atlas.scene(el, { urgent: lit, running: sceneState.running, fog: sceneState.fog, star: star, starSeed: lastFix.length, hour: -1, ridges: ridges });
     sceneKey = key; sceneHour = h;
   }
   function sayScene(s) {
     var t = $("#scene-text");
     if (!t) return;
     var parts = [];
+    if (s.breach) parts.push(s.breach + (s.breach > 1 ? " signaux d'intrusion graves à regarder" : " signal d'intrusion grave à regarder"));
     parts.push(s.urgent ? s.urgent + (s.urgent > 1 ? " gestes urgents à faire" : " geste urgent à faire") : "aucun geste urgent");
     if (s.running) parts.push("une analyse est en cours");
     (s.silent || []).forEach(function (m) { parts.push("la machine " + m.name + " est muette depuis " + m.days + " j"); });
@@ -494,6 +496,32 @@
     var el = e.detail && e.detail.elt, host = el && el.closest && el.closest("[data-said]");
     if (host) sayNear(host, "Le serveur ne répond pas : rien n'a été fait.", true);
   });
+  // Une page qui suit un état du collecteur (data-watch : son adresse, data-stamp : l'état
+  // affiché) se relit seule quand il change : un passage fini après « Contrôler maintenant »,
+  // ou arrivé pendant qu'on la lit. Pas pendant une saisie : une case décochée ou une
+  // justification commencée seraient perdues ; la page le dit alors, sans se relire.
+  var dirty = false;
+  doc.addEventListener("input", function (e) { if (e.target.closest && e.target.closest("main form")) dirty = true; });
+  doc.addEventListener("change", function (e) { if (e.target.closest && e.target.closest("main form")) dirty = true; });
+  function watch() {
+    var w = $("[data-watch]");
+    if (!w || doc.hidden) return;
+    fetch(w.getAttribute("data-watch"), { credentials: "same-origin", cache: "no-store" }).then(function (r) { return r.ok ? r.text() : ""; }).then(function (v) {
+      if (!v || v === w.getAttribute("data-stamp")) return;
+      if (!dirty) { location.reload(); return; }
+      w.setAttribute("data-stamp", v);
+      var home = $('[data-said-home="*"]');
+      if (home && !$("[data-watch-note]")) {
+        var p = doc.createElement("p"), a = doc.createElement("a");
+        p.className = "small"; p.setAttribute("role", "status"); p.setAttribute("data-watch-note", "");
+        p.textContent = "Un nouveau passage est arrivé : ";
+        a.href = location.pathname + location.search; a.textContent = "relire la page";
+        p.appendChild(a); home.appendChild(p);
+      }
+    }).catch(function () { /* hors ligne : on réessaie au prochain tour */ });
+  }
+  setInterval(watch, 5000);
+
   doc.addEventListener("DOMContentLoaded", function () {
     var s = null;
     try { s = JSON.parse(sessionStorage.getItem(SAID) || "null"); sessionStorage.removeItem(SAID); } catch (err) { s = null; }

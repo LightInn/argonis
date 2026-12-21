@@ -967,3 +967,13 @@ func (s *Store) IntrusionFileCache(ctx context.Context, node string) (map[string
 	}
 	return out, rs.Err()
 }
+
+// IntrusionStamp change dès qu'un passage se termine ou qu'un signal apparaît, change ou se
+// clôt : la page Intrusions s'en sert pour se relire seule, sans tout recalculer.
+func (s *Store) IntrusionStamp(ctx context.Context) (string, error) {
+	var last, seen string
+	var runs, open int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT max(finished_at) FROM intrusion_runs),''), (SELECT count(*) FROM intrusion_runs),
+		COALESCE((SELECT max(last_seen) FROM intrusion_signals),''), (SELECT count(*) FROM intrusion_signals WHERE closed_at='')`).Scan(&last, &runs, &seen, &open)
+	return fmt.Sprintf("%s/%d/%s/%d", last, runs, seen, open), err
+}

@@ -27,8 +27,14 @@ func (a account) isService() bool {
 // (PostgreSQL de Debian, git de Gitea et GitLab). Ils restent signalés, en gravité moyenne.
 var expectedLogin = map[string]bool{"postgres": true, "git": true, "gitea": true, "gitlab": true, "gitlab-runner": true, "backup": true}
 
+// loginSeverity : la gravité d'une session ou d'une clé sur ce compte. Sur root (UID 0), une
+// clé ajoutée donne la machine entière sans rien d'autre à franchir : critique, comme un second
+// compte root.
 func (a account) loginSeverity() Severity {
-	if expectedLogin[a.name] {
+	switch {
+	case a.uid == 0:
+		return SevCritical
+	case expectedLogin[a.name]:
 		return SevMedium
 	}
 	return SevHigh

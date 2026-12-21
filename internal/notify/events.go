@@ -23,6 +23,9 @@ type Event struct {
 	Link    string
 	Status  string
 	Urgent  bool
+	// Max : priorité la plus haute (ntfy 5), celle d'une faille urgente : une intrusion qui
+	// donne la main sur la machine (clé SSH sur root, nouveau compte, signal critique).
+	Max bool
 }
 
 // Header renvoie la première ligne de l'événement.
@@ -41,7 +44,10 @@ func (a Alert) ntfyEvents() []ntfyMsg {
 	out := make([]ntfyMsg, 0, len(a.Events))
 	for _, e := range a.Events {
 		pr := "default"
-		if e.Urgent {
+		switch {
+		case e.Max:
+			pr = "urgent"
+		case e.Urgent:
 			pr = "high"
 		}
 		out = append(out, ntfyMsg{body: e.Body(), headers: map[string]string{"Title": e.Header(), "Tags": "rotating_light", "Priority": pr, "Click": e.Link}})

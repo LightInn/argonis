@@ -312,8 +312,8 @@ func TestIntrusionsFreshServerOnboarding(t *testing.T) {
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{
-		"107 éléments en 2 lots, à valider d'un clic ; 12 éléments à regarder un par un",
-		"Fichier de démarrage ou d&#39;accès : /etc/pam.d/common-account", // contenu factice : pam-auth-update ne l'a pas écrit
+		"107 éléments en 2 lots, à valider d'un clic ; 11 éléments à regarder un par un", // le port 22 (IPv4 et IPv6) : une ligne,
+		"Fichier de démarrage ou d&#39;accès : /etc/pam.d/common-account",                // contenu factice : pam-auth-update ne l'a pas écrit
 		"Port tcp en écoute : 0.0.0.0:22, [::]:22",
 		"106 éléments d&#39;origine",
 		"sans droit d&#39;administration", // groupes de l'installateur, repliés
@@ -421,19 +421,25 @@ func TestIntrusionsDeviationTwoPaths(t *testing.T) {
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{
 		"Modifié : Fichier sudoers : /etc/sudoers",
-		"<span class=\"muted\">avant :</span> livré par le paquet sudo, non modifié",
-		"<span class=\"muted\">après :</span> fichier du paquet sudo, modifié depuis son installation",
-		"<span class=\"muted\">paquet :</span> sudo",
+		"livré par le paquet sudo, non modifié · 32 octets → fichier du paquet sudo, modifié depuis son installation · 63 octets · paquet sudo",
 		"C&#39;est moi : l&#39;intégrer à la référence",
 		"Ce n'est pas moi : que faire",
 		"visudo -f /etc/sudoers",
 		"Retirez la clé du fichier authorized_keys de root",
 		"Je m'en occupe",
 		"<span class=\"muted\">vérifier :</span> <code>ssh-keygen -lf /root/.ssh/authorized_keys</code>",
-		"<details class=\"small\"><summary>revenir en arrière</summary>Retirez la clé",
+		"<p>Pour revenir en arrière : Retirez la clé",
+		"<details><summary>changer</summary>", `<option value="" selected disabled>choisir</option>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)
+		}
+	}
+	// Un signal tient en quelques lignes : pas d'« avant : absent » pour un ajout, une seule
+	// façon de dire « c'est moi » (le menu de suivi n'offre pas « risque accepté » à côté).
+	for _, bad := range []string{"avant :", "absent →", `<option value="accepted">`} {
+		if strings.Contains(body, bad) {
+			t.Errorf("page avec %q", bad)
 		}
 	}
 	sigs, _ := st.IntrusionSignals(ctx, "srv", false)
@@ -474,7 +480,7 @@ func TestIntrusionsRuleHasNoOneClickAccept(t *testing.T) {
 		t.Fatal(sigs, err)
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	if strings.Contains(body, "C&#39;est moi") || !strings.Contains(body, "justification obligatoire") || !strings.Contains(body, "(obligatoire)\" required") {
+	if strings.Contains(body, "C&#39;est moi") || !strings.Contains(body, "dites pourquoi dans le suivi") || !strings.Contains(body, `<option value="accepted">risque accepté</option>`) || !strings.Contains(body, "(obligatoire)\" required") {
 		t.Fatal("règle absolue : pas d'acceptation d'un clic, justification exigée")
 	}
 	form := url.Values{"id": {strconv.FormatInt(sigs[0].ID, 10)}, "status": {"accepted"}, "note": {"c'est moi"}}
@@ -550,28 +556,73 @@ func TestIntrusionsUnverifiedNotReassuring(t *testing.T) {
 	}
 }
 
-// Un signal d'intrusion grave et ouvert se dit en tête de l'Aperçu, au-dessus des gestes ;
-// la page ne dit plus « Le pré est calme ».
+// Un signal d'intrusion grave et ouvert prend le titre de l'Aperçu, avec un seul bouton ; les
+// failles passent en dessous. Pris en main (en cours), il rend le titre et reste en bandeau.
 func TestOverviewSaysIntrusion(t *testing.T) {
 	st, h := intrusionServer(t)
 	ctx := context.Background()
 	_, body, _ := get(t, h, "GET", "/", nil)
-	if strings.Contains(body, "d'intrusion à regarder") {
+	if strings.Contains(body, "d'intrusion à regarder") || strings.Contains(body, "Voir le signal") {
 		t.Fatal("sans signal, pas de bandeau")
 	}
 	obs := []store.IntrusionObs{
 		{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor avec les droits de root (UID 0)"},
 		{Check: "comptes", Key: "shell:daemon", Kind: "rule", Severity: "moyenne", Title: "Compte de service daemon avec un shell"},
 	}
-	if _, err := st.RecordIntrusion(ctx, "backup-1", map[string]bool{"comptes": true}, obs, time.Now()); err != nil {
+	sigs, err := st.RecordIntrusion(ctx, "backup-1", map[string]bool{"comptes": true}, obs, time.Now())
+	if err != nil {
 		t.Fatal(err)
 	}
+	var id int64
+	for _, g := range sigs {
+		if g.Key == "uid0:toor" {
+			id = g.ID
+		}
+	}
 	_, body, _ = get(t, h, "GET", "/", nil)
-	if !strings.Contains(body, "<b>backup-1</b> : 2 signaux d'intrusion à regarder, dont 1 grave.") || strings.Contains(body, "Le pré est calme") {
-		t.Fatal("bandeau d'intrusion attendu en tête de l'Aperçu")
+	for _, want := range []string{
+		"<h1>Un second compte root (toor) sur backup-1</h1>",
+		"Compte toor avec les droits de root (UID 0).</p>", // sans cible analysée, rien sur les failles
+		`href="/intrusions#s-` + itoa(id) + `" data-magnet>Voir le signal`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("aperçu sans %q", want)
+		}
+	}
+	if strings.Contains(body, "Aucune faille à corriger") || strings.Contains(body, "Rien à faire") || strings.Contains(body, "d'intrusion à regarder") {
+		t.Error("le signal prend le titre, seul : ni verdict sur les failles en titre, ni bandeau qui le répète")
+	}
+	_, sc, _ := get(t, h, "GET", "/scene", nil)
+	if !strings.Contains(sc, `"breach":1`) {
+		t.Errorf("paysage en alerte attendu : %s", sc)
+	}
+	form := url.Values{"id": {itoa(id)}, "status": {"in_progress"}, "note": {"je regarde"}}
+	if w := post(t, h, "/intrusions/triage", form, true); w.Code >= 300 {
+		t.Fatalf("en cours : %d", w.Code)
+	}
+	_, body, _ = get(t, h, "GET", "/", nil)
+	if strings.Contains(body, "Voir le signal") || !strings.Contains(body, "<b>backup-1</b> : 2 signaux d'intrusion à regarder, dont 1 grave.") {
+		t.Fatal("pris en main, le signal rend le titre et reste en bandeau")
 	}
 	if i, j := strings.Index(body, "d'intrusion à regarder"), strings.Index(body, `class="section"`); j >= 0 && i > j {
 		t.Fatal("le bandeau passe avant les gestes")
+	}
+}
+
+func TestBreachTitle(t *testing.T) {
+	for _, c := range []struct {
+		g    store.IntrusionSignal
+		want string
+	}{
+		{store.IntrusionSignal{Node: "srv1", Check: "cles-ssh", Key: "key:root:SHA256:abc", Change: "added"}, "Une clé SSH inconnue sur root de srv1"},
+		{store.IntrusionSignal{Node: "infra-1", Check: "cles-ssh", Key: "key:root:SHA256:abc", Change: "added"}, "Une clé SSH inconnue sur root d'infra-1"},
+		{store.IntrusionSignal{Node: "srv1", Check: "comptes", Key: "user:bob", Change: "added"}, "Un nouveau compte bob sur srv1"},
+		{store.IntrusionSignal{Node: "srv1", Check: "cron", Key: "cron:/etc/cron.d/x", Change: "added"}, "Une nouvelle tâche planifiée sur srv1"},
+		{store.IntrusionSignal{Node: "srv1", Check: "cron", Key: "cron:/etc/cron.d/x", Change: "rule", Severity: "haute"}, "Un signal d'intrusion haute sur srv1"},
+	} {
+		if got := breachTitle(c.g); got != c.want {
+			t.Errorf("%q, attendu %q", got, c.want)
+		}
 	}
 }
 
@@ -605,7 +656,7 @@ func TestIntrusionsLimitsSaidOnce(t *testing.T) {
 
 func TestLotsDone(t *testing.T) {
 	lot := store.PendingLot{Entries: make([]store.BaselineEntry, 3)}
-	one := store.PendingLot{Single: true, Entries: make([]store.BaselineEntry, 2)} // un port, deux clés : une ligne, deux éléments (comme « 12 à relire »)
+	one := store.PendingLot{Single: true, Entries: make([]store.BaselineEntry, 2)} // un port, deux clés : une ligne, un élément pour l'œil
 	for _, c := range []struct {
 		picked []store.PendingLot
 		left   int
@@ -613,11 +664,37 @@ func TestLotsDone(t *testing.T) {
 	}{
 		{[]store.PendingLot{lot, lot}, 4, "2 lots validés : 6 éléments ; 4 restent à regarder."},
 		{[]store.PendingLot{lot}, 1, "1 lot validé : 3 éléments ; 1 reste à regarder."},
-		{[]store.PendingLot{lot, one}, 0, "1 lot et 2 éléments à part validés : 5 éléments ; la référence de srv-a est complète."},
-		{[]store.PendingLot{one, one}, 2, "4 éléments validés ; 2 restent à regarder."},
+		{[]store.PendingLot{lot, one}, 0, "1 lot et 1 élément à part validés : 4 éléments ; la référence de srv-a est complète."},
+		{[]store.PendingLot{one, one}, 2, "2 éléments validés ; 2 restent à regarder."},
 	} {
 		if got := lotsDone("srv-a", c.picked, c.left); got != c.want {
 			t.Errorf("%q, attendu %q", got, c.want)
 		}
+	}
+}
+
+// La page se relit seule quand un passage se termine : /intrusions/etat change, la page porte
+// l'état qu'elle affiche.
+func TestIntrusionsStampFollowsRuns(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	rec(t, st, "infra.vm1", stateObs("a", "1"))
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	_, v1, _ := get(t, h, "GET", "/intrusions/etat", nil)
+	if v1 == "" || !strings.Contains(body, `data-watch="/intrusions/etat" data-stamp="`+html.EscapeString(v1)+`"`) {
+		t.Fatalf("état %q absent de la page", v1)
+	}
+	seedRun(t, st, "infra.vm1", store.IntrusionRun{OK: true})
+	if _, v2, _ := get(t, h, "GET", "/intrusions/etat", nil); v2 == v1 {
+		t.Fatal("un passage fini doit changer l'état")
+	}
+	if _, err := st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"comptes": true}, []store.IntrusionObs{
+		{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor (UID 0)"},
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, v3, _ := get(t, h, "GET", "/intrusions/etat", nil)
+	if _, v4, _ := get(t, h, "GET", "/intrusions/etat", nil); v3 != v4 {
+		t.Fatal("sans changement, l'état reste le même (sinon la page se relirait sans cesse)")
 	}
 }

@@ -281,6 +281,7 @@ func (s *Server) routes() []route {
 		{"POST /actions/recheck", s.recheck},
 		{"GET /actions/recheck/status", s.recheckStatus},
 		{"GET /intrusions", s.intrusionsPage},
+		{"GET /intrusions/etat", s.intrusionStamp},
 		{"POST /intrusions/check", s.requestIntrusionCheck},
 		{"POST /intrusions/validate", s.validateIntrusion},
 		{"POST /intrusions/triage", s.triageIntrusion},

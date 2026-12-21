@@ -24,6 +24,12 @@ func TestBundledComponents(t *testing.T) {
 		{"srv1", "kube-system/coredns", "rancher/mirrored-coredns-coredns:1.12.1", report.Deploy{Manager: report.ManagerK3s, Release: "coredns", Namespace: "kube-system", Workload: "Deployment/coredns"}},
 		{"ag1", "kube-system/coredns", "rancher/mirrored-coredns-coredns:1.12.1", report.Deploy{Manager: report.ManagerK3s, Release: "coredns", Namespace: "kube-system", Workload: "Deployment/coredns"}},
 		{"srv1", "kube-system/traefik", "rancher/mirrored-library-traefik:3.3.6", report.Deploy{Manager: report.ManagerHelm, Release: "traefik", Chart: "traefik", ChartVersion: "34.2.1_up34.2.0", Namespace: "kube-system", Workload: "Deployment/traefik"}},
+		// Rapport plus ancien d'un agent, reconnu à sa seule image : le service k3s du nœud le corrobore.
+		{"ag1", "kube-system/metrics-server", "rancher/mirrored-metrics-server:v0.7.2", report.Deploy{Manager: report.ManagerKubectl, Namespace: "kube-system", Workload: "Deployment/metrics-server"}},
+		// RKE1 (ou un cluster créé par Rancher) : les mêmes images mirrored-* par kubectl, sans k3s
+		// nulle part. Ni k3s à installer, ni composant : leurs gestes d'image restent.
+		{"rk1", "kube-system/coredns", "rancher/mirrored-coredns-coredns:1.10.1", report.Deploy{Manager: report.ManagerKubectl, Namespace: "kube-system", Workload: "Deployment/coredns", Cluster: "rke1"}},
+		{"rk1", "kube-system/calico-node", "rancher/mirrored-calico-node:v3.26.1", report.Deploy{Manager: report.ManagerKubectl, Namespace: "kube-system", Workload: "DaemonSet/calico-node", Cluster: "rke1"}},
 		// À vous : un chart dans kube-system, une image de rancher/ ailleurs.
 		{"srv1", "kube-system/cert-manager", "quay.io/jetstack/cert-manager-controller:v1.15.0", report.Deploy{Manager: report.ManagerHelm, Release: "cert-manager", Chart: "cert-manager", ChartVersion: "v1.15.0", Namespace: "kube-system", Workload: "Deployment/cert-manager"}},
 		{"srv1", "outils/pause", "rancher/mirrored-pause:3.6", report.Deploy{Manager: report.ManagerKubectl, Namespace: "outils", Workload: "Deployment/pause"}},
@@ -53,6 +59,7 @@ func TestBundledComponents(t *testing.T) {
 		must(t, st.ReplaceServices(ctx, host.ID, []report.Service{{Name: "k3s", Version: "1.33.1+k3s1", VersionFrom: "binary", State: "running", Exe: "/usr/local/bin/k3s"}}))
 	}
 	must(t, st.SyncTargets(ctx, "r2", byNode["r2"], ""))
+	must(t, st.SyncTargets(ctx, "rk1", append(byNode["rk1"], Target{ID: "rk1/host", Node: "rk1", Kind: KindHost, Name: "rk1", Source: "host:rk1", Deploy: &report.Deploy{Cluster: "rke1"}}), ""))
 	must(t, st.ReplaceEOL(ctx, map[string][]EOLCycle{"kubernetes": {{Cycle: "1.33", Latest: "1.33.1"}}}))
 
 	plan, err := st.Actions(ctx, "", "")
@@ -62,14 +69,14 @@ func TestBundledComponents(t *testing.T) {
 		byTitle[a.Title] = a
 		t.Logf("%s | %s", a.Kind, a.Title)
 	}
-	k3s, ok := byTitle["Mettre à jour k3s 1.33.1+k3s1 sur le cluster prod (2 nœuds) : corrige aussi coredns et traefik (2 failles)"]
-	if !ok || k3s.Kind != ActService || k3s.Command != "" || k3s.Fixes != 2 || len(k3s.Places) != 0 {
+	k3s, ok := byTitle["Mettre à jour k3s 1.33.1+k3s1 sur le cluster prod (2 nœuds) : corrige aussi coredns, metrics-server et traefik (3 failles)"]
+	if !ok || k3s.Kind != ActService || k3s.Command != "" || k3s.Fixes != 3 || len(k3s.Places) != 0 {
 		t.Fatalf("geste de k3s : %+v", k3s)
 	}
 	steps := strings.Join(k3s.Steps, " | ")
 	for _, w := range []string{
 		"k3s sur les nœuds du cluster prod : ag1, srv1 ;",
-		"Composants livrés par k3s : coredns et traefik (2 failles). k3s les redéploie à chaque démarrage",
+		"Composants livrés par k3s : coredns, metrics-server et traefik (3 failles). k3s les redéploie à chaque démarrage",
 		"k3s est déjà à la dernière version publiée de sa branche : les correctifs de ces composants viendront avec une prochaine version",
 	} {
 		if !strings.Contains(steps, w) {
@@ -80,7 +87,10 @@ func TestBundledComponents(t *testing.T) {
 		!strings.Contains(strings.Join(a.Steps, " "), "INSTALL_RKE2_VERSION") {
 		t.Errorf("geste de RKE2 : %+v", a)
 	}
-	for _, want := range []string{"Mettre à jour le chart Helm cert-manager (release kube-system/cert-manager)", "Mettre à jour l'image rancher/mirrored-pause"} {
+	for _, want := range []string{
+		"Mettre à jour le chart Helm cert-manager (release kube-system/cert-manager)", "Mettre à jour l'image rancher/mirrored-pause",
+		"Mettre à jour l'image rancher/mirrored-coredns-coredns", "Mettre à jour l'image rancher/mirrored-calico-node",
+	} {
 		found := false
 		for title := range byTitle {
 			found = found || strings.HasPrefix(title, want)
@@ -90,7 +100,10 @@ func TestBundledComponents(t *testing.T) {
 		}
 	}
 	for title := range byTitle {
-		if strings.Contains(title, "coredns-coredns") || strings.Contains(title, "chart Helm traefik") || strings.Contains(title, "nginx-ingress-controller") {
+		if strings.Contains(title, "rke1") && strings.Contains(title, "k3s") {
+			t.Errorf("k3s proposé sur le cluster RKE1 : %q", title)
+		}
+		if strings.Contains(title, "mirrored-metrics-server") || strings.Contains(title, "chart Helm traefik") || strings.Contains(title, "nginx-ingress-controller") {
 			t.Errorf("geste d'image ou de chart pour un composant : %q", title)
 		}
 	}

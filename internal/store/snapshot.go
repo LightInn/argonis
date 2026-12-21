@@ -177,6 +177,8 @@ type snapshot struct {
 	actionsOnce  sync.Once
 	actions      ActionPlan
 	actionsErr   error
+	distrosOnce  sync.Once
+	distros      map[string]bool // distributions prouvées par cluster (bundled_actions.go)
 
 	folders folderSubs // instantanés dérivés par dossier (voir inFolder)
 }

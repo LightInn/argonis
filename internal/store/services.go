@@ -576,7 +576,7 @@ func pkgTarget(ft, public *FindingTarget, exposed map[string]bool, pkg string) *
 // actionKeyOf : le geste d'un constat, et son service quand c'est un geste de service (les
 // paquets d'un service quittent le geste de l'hôte).
 func actionKeyOf(sn *snapshot, f *Finding) (string, *HostService) {
-	if k, ok := bundledKey(f); ok {
+	if k, ok := bundledKey(sn, f); ok {
 		return k, nil // composant de k3s ou RKE2 : sous le geste de la distribution
 	}
 	ak := actionKey(f)
@@ -589,8 +589,8 @@ func actionKeyOf(sn *snapshot, f *Finding) (string, *HostService) {
 // attach rattache au geste le service du constat f (nil : un nœud qui s'y joint sans faille), ou
 // le composant de k3s ou RKE2 qu'est la cible de f.
 func (x *actAcc) attach(h *HostService, f *Finding) {
-	if f != nil && h == nil {
-		if distro, comp, ok := bundledOf(f); ok {
+	if f != nil && h == nil && x.a.Kind == ActService {
+		if distro, comp, _ := componentOf(f); distro != "" { // le geste de la distribution : bundledKey l'a déjà dit
 			x.addBundled(f, distro, comp)
 		}
 	}

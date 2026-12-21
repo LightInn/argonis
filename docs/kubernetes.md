@@ -68,7 +68,7 @@ Installé en service (principal ou secondaire) sur un nœud **k3s**, **RKE2**, *
 - par l'objet Addon de k3s qui a appliqué la charge de travail (label `objectset.rio.cattle.io/hash`, annotation `owner-gvk` « k3s.cattle.io/v1, Kind=Addon »), et seulement pour les manifestes livrés par k3s : un manifeste que vous déposez dans `/var/lib/rancher/k3s/server/manifests` reste à vous ;
 - par le label du répartiteur (`svccontroller.k3s.cattle.io/svcname`) ;
 - par le chart repackagé par k3s (`traefik-34.2.1_up34.2.0`) dans kube-system, ou un chart `rke2-*` ;
-- sinon, dans kube-system seulement, par l'image de la distribution (`rancher/mirrored-*`, `rancher/local-path-provisioner`, `rancher/klipper-lb` pour k3s ; `rancher/hardened-*`, `rancher/rke2-*` pour RKE2). C'est ce qui les reconnaît sur un agent, qui ne lit pas les charges de travail.
+- sinon, dans kube-system seulement, par l'image de la distribution (`rancher/mirrored-*`, `rancher/local-path-provisioner`, `rancher/klipper-lb` pour k3s ; `rancher/hardened-*`, `rancher/rke2-*` pour RKE2). C'est ce qui les reconnaît sur un agent, qui ne lit pas les charges de travail. L'image n'est qu'un indice : RKE1 et les clusters créés par Rancher déploient les mêmes images `mirrored-*` (coredns, metrics-server, calico, flannel). Elle ne compte donc que si la distribution est prouvée dans le même cluster, par un composant reconnu sur preuve ou par le service k3s d'un de ses nœuds ; sinon le pod garde son geste d'image.
 
 Un traefik que vous installez vous-même (chart d'origine) ou une image de `rancher/` hors de kube-system gardent leur geste.
 

@@ -16,30 +16,68 @@ import (
 // suivant : leurs failles se rangent sous le geste de la distribution du cluster, celui du
 // service k3s de ses nœuds (« service|k8s:<cluster>|k3s »), et ne forment plus de geste d'image.
 
-// bundledOf : la distribution (k3s, rke2) et le composant d'un pod qui en est un. Un rapport
-// plus ancien, qui ne le marque pas, est reconnu à son chart ou à son image.
-func bundledOf(f *Finding) (distro, component string, ok bool) {
+// componentOf : la distribution (k3s, rke2) et le composant d'un pod qui en est un, sur preuve
+// (proven) ou seulement à son image (voir report.BundledImage).
+func componentOf(f *Finding) (distro, component string, proven bool) {
 	if f.Kind != KindContainer {
 		return "", "", false
 	}
-	distro, component = report.BundledComponent(f.Deploy, f.Image)
+	distro, component = report.BundledComponent(f.Deploy)
+	proven = distro != ""
+	if !proven {
+		distro, component = report.BundledImage(f.Deploy, f.Image)
+	}
 	if distro == "" {
 		return "", "", false
 	}
-	return distro, cmpOr(component, workloadName(f.Deploy.Workload)), true
+	return distro, cmpOr(component, workloadName(f.Deploy.Workload)), proven
+}
+
+// bundledOf : la distribution et le composant d'un pod qui en est un. Reconnu à sa seule image,
+// il ne l'est que si la distribution est prouvée dans son cluster (provenDistros) : sinon, un
+// coredns de RKE1 ferait proposer d'installer k3s.
+func bundledOf(sn *snapshot, f *Finding) (distro, component string, ok bool) {
+	distro, component, proven := componentOf(f)
+	if distro == "" || (!proven && !sn.provenDistros()[distroWhere(f.Node, ClusterOf(f.Deploy))+"|"+distro]) {
+		return "", "", false
+	}
+	return distro, component, true
+}
+
+// distroWhere : le cluster d'un pod ou d'un nœud (« k8s:prod »), sa machine s'il n'est pas nommé.
+func distroWhere(node, cluster string) string {
+	if cluster != "" {
+		return "k8s:" + cluster
+	}
+	return node
+}
+
+// provenDistros : les distributions prouvées par cluster (« k8s:prod|k3s ») : un composant
+// reconnu sur preuve (Addon, répartiteur, chart repackagé, chart rke2-*), ou le service k3s d'un
+// de ses nœuds. Calculé une fois par instantané.
+func (sn *snapshot) provenDistros() map[string]bool {
+	sn.distrosOnce.Do(func() {
+		sn.distros = map[string]bool{}
+		for i := range sn.targets {
+			t := &sn.targets[i].Target
+			if d, _ := report.BundledComponent(t.Deploy); d != "" && t.Kind == KindContainer {
+				sn.distros[distroWhere(t.Node, ClusterOf(t.Deploy))+"|"+d] = true
+			}
+			if t.Kind == KindHost && slices.ContainsFunc(sn.services[t.ID], func(h HostService) bool { return h.Name == services.IDK3s }) {
+				sn.distros[distroWhere(t.Node, NodeCluster(t.Kind, t.Deploy))+"|"+report.ManagerK3s] = true
+			}
+		}
+	})
+	return sn.distros
 }
 
 // bundledKey : le geste de la distribution du cluster d'un composant.
-func bundledKey(f *Finding) (string, bool) {
-	distro, _, ok := bundledOf(f)
+func bundledKey(sn *snapshot, f *Finding) (string, bool) {
+	distro, _, ok := bundledOf(sn, f)
 	if !ok {
 		return "", false
 	}
-	where := f.Node
-	if c := ClusterOf(f.Deploy); c != "" {
-		where = "k8s:" + c
-	}
-	return ActService + "|" + where + "|" + distro, true
+	return ActService + "|" + distroWhere(f.Node, ClusterOf(f.Deploy)) + "|" + distro, true
 }
 
 func workloadName(w string) string {

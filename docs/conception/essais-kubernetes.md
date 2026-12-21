@@ -187,7 +187,7 @@ Ces gestes ne tenaient pas, et le dernier visait une release qui n'existe pas. L
 
 **Résultats**, identiques en mode serveur et en mode agent (seulement le kubeconfig du kubelet, qui ne lit pas les charges de travail) :
 - les cinq composants sont reconnus, avec Manager `k3s` et Release le nom du composant ;
-- sur l'agent, coredns, local-path et metrics-server le sont à leur image, traefik à son chart et svclb au label de son pod.
+- sur l'agent, coredns, local-path et metrics-server le sont à leur image, traefik à son chart et svclb au label de son pod. L'image n'étant qu'un indice (RKE1 déploie les mêmes), le principal ne la retient que corroborée par le service k3s du nœud, ou par un composant reconnu sur preuve dans le cluster.
 
 ## Ce qui n'a pas pu être essayé ici
 

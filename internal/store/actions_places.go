@@ -67,8 +67,8 @@ func placeLabel(p ActionPlace) string {
 
 // addPlace range la cible d'un constat sous son objet Kubernetes.
 func (x *actAcc) addPlace(f *Finding) {
-	if _, _, bundled := bundledOf(f); bundled {
-		return // composant de k3s ou RKE2 : rien à changer dans le cluster, la distribution le redéploie
+	if x.a.Kind == ActService {
+		return // composant de k3s ou RKE2 (bundledKey) : rien à changer dans le cluster, la distribution le redéploie
 	}
 	key, p, ok := placeOf(f.Deploy)
 	if !ok {

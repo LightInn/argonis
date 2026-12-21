@@ -16,7 +16,10 @@ import (
 //     déposez se change dans ce fichier, pas en montant k3s) ;
 //   - le répartiteur de charge intégré de k3s (servicelb, image rancher/klipper-lb) : un DaemonSet
 //     svclb-* par Service LoadBalancer, même les vôtres, au label svccontroller.k3s.cattle.io/svcname ;
-//   - sinon les règles de report.BundledComponent (chart repackagé, image de la distribution).
+//   - sinon les règles de report.BundledComponent (chart repackagé de k3s, charts rke2-*).
+//
+// L'image seule (rancher/mirrored-*) n'est pas une preuve : RKE1 déploie les mêmes. Le principal
+// ne la retient que corroborée dans le cluster (report.BundledImage, store/bundled_actions.go).
 //
 // Vérifié sur k3s v1.33.1+k3s1 : coredns, local-path-provisioner et metrics-server portent
 // l'Addon (sur la charge de travail, pas sur le pod), traefik le chart « _up », svclb-traefik le
@@ -39,7 +42,7 @@ var k3sAddons = map[string]string{
 
 // bundled marque d'un composant de la distribution le déploiement d'un pod : Manager k3s ou
 // rke2, Release le composant.
-func bundled(d *report.Deploy, labels map[string]string, image string) *report.Deploy {
+func bundled(d *report.Deploy, labels map[string]string) *report.Deploy {
 	if d == nil || d.Runtime != report.RuntimeKube {
 		return d
 	}
@@ -50,7 +53,7 @@ func bundled(d *report.Deploy, labels map[string]string, image string) *report.D
 	case labels[labelServiceLB] != "":
 		d.Manager, d.Release = report.ManagerK3s, "servicelb"
 	default:
-		if distro, comp := report.BundledComponent(d, image); distro != "" {
+		if distro, comp := report.BundledComponent(d); distro != "" {
 			d.Manager, d.Release = distro, comp
 		}
 	}

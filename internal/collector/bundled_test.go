@@ -37,17 +37,32 @@ func TestBundled(t *testing.T) {
 		{"traefik à vous", "traefik:v3.3.6", helm("kube-system", "traefik-34.2.0", "traefik"), report.ManagerHelm, "traefik"},
 		{"traefik de k3s hors kube-system", "rancher/mirrored-library-traefik:3.3.6", helm("web", "traefik-34.2.1_up34.2.0", "traefik"), report.ManagerHelm, "traefik"},
 		{"chart de RKE2", "rancher/hardened-coredns:v1.12.0", helm("kube-system", "rke2-coredns-1.39.201", "rke2-coredns"), report.ManagerRKE2, "rke2-coredns"},
-		{"image de k3s seule", "docker.io/rancher/mirrored-pause:3.6", map[string]string{NamespaceLabel: "kube-system", "argonis.io/workload": "DaemonSet/pause"}, report.ManagerK3s, "pause"},
-		{"image de RKE2 seule", "registry.local:5000/rancher/hardened-kubernetes:v1.33.1", map[string]string{NamespaceLabel: "kube-system", "argonis.io/workload": "DaemonSet/proxy"}, report.ManagerRKE2, "proxy"},
+		// L'image seule n'est qu'un indice (RKE1 déploie les mêmes) : le principal la corrobore.
+		{"image de k3s seule", "docker.io/rancher/mirrored-pause:3.6", map[string]string{NamespaceLabel: "kube-system", "argonis.io/workload": "DaemonSet/pause"}, report.ManagerKubectl, ""},
+		{"image de RKE2 seule", "registry.local:5000/rancher/hardened-kubernetes:v1.33.1", map[string]string{NamespaceLabel: "kube-system", "argonis.io/workload": "DaemonSet/proxy"}, report.ManagerKubectl, ""},
 		{"image de rancher ailleurs", "rancher/mirrored-pause:3.6", map[string]string{NamespaceLabel: "outils", "argonis.io/workload": "Deployment/pause"}, report.ManagerKubectl, ""},
 	} {
-		d := bundled(DeployOf(c.labels), c.labels, c.image)
+		d := bundled(DeployOf(c.labels), c.labels)
 		if d.Manager != c.manager || d.Release != c.rel {
 			t.Errorf("%s : %q %q, attendu %q %q", c.name, d.Manager, d.Release, c.manager, c.rel)
 		}
 	}
+	// L'indice de l'image : dans kube-system, d'un manifeste, et seulement là.
+	for _, c := range []struct {
+		image, ns, distro, comp string
+	}{
+		{"docker.io/rancher/mirrored-pause:3.6", "kube-system", report.ManagerK3s, "pause"},
+		{"registry.local:5000/rancher/hardened-kubernetes:v1.33.1", "kube-system", report.ManagerRKE2, "pause"},
+		{"rancher/mirrored-pause:3.6", "outils", "", ""},
+		{"nginx:1.27", "kube-system", "", ""},
+	} {
+		d := DeployOf(map[string]string{NamespaceLabel: c.ns, "argonis.io/workload": "DaemonSet/pause"})
+		if distro, comp := report.BundledImage(d, c.image); distro != c.distro || comp != c.comp {
+			t.Errorf("image %s dans %s : %q %q, attendu %q %q", c.image, c.ns, distro, comp, c.distro, c.comp)
+		}
+	}
 	// Hors Kubernetes, rien ne change.
-	if d := bundled(DeployOf(map[string]string{"com.docker.compose.project": "x"}), nil, "rancher/mirrored-pause:3.6"); d.Manager != report.ManagerCompose {
+	if d := bundled(DeployOf(map[string]string{"com.docker.compose.project": "x"}), nil); d.Manager != report.ManagerCompose {
 		t.Errorf("docker : %+v", d)
 	}
 }

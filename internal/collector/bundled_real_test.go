@@ -49,11 +49,16 @@ func checkComponents(t *testing.T, root string, agent bool) {
 	got := map[string]string{}
 	for _, x := range cs {
 		before := *DeployOf(x.Labels)
-		after := bundled(DeployOf(x.Labels), x.Labels, x.Image)
-		t.Logf("%s image=%s avant : %s %s/%s chart=%s %s ; après : %s %s", x.Name, x.Image,
-			before.Manager, before.Namespace, before.Release, before.Chart, before.ChartVersion, after.Manager, after.Release)
-		if after.Manager == report.ManagerK3s {
+		after := bundled(DeployOf(x.Labels), x.Labels)
+		hint, comp := report.BundledImage(after, x.Image)
+		t.Logf("%s image=%s avant : %s %s/%s chart=%s %s ; après : %s %s ; image : %s %s", x.Name, x.Image,
+			before.Manager, before.Namespace, before.Release, before.Chart, before.ChartVersion, after.Manager, after.Release, hint, comp)
+		switch {
+		case after.Manager == report.ManagerK3s:
 			got[x.Name] = after.Release
+		case agent && hint == report.ManagerK3s:
+			// Sur un agent, l'image ; le principal la corrobore par le service k3s du nœud.
+			got[x.Name] = comp
 		}
 	}
 	want := map[string]string{

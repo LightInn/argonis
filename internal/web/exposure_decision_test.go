@@ -110,4 +110,48 @@ func TestExposureUnsureFromDashboard(t *testing.T) {
 			t.Errorf("%q affirmé sur la page", w)
 		}
 	}
+	// QA 11 : Projets et l'en-tête de la cible disent la même chose que Failles.
+	for _, path := range []string{"/projets", "/targets/prod%2Fpod:mongo"} {
+		code, body, _ := get(t, srv.Handler(), "GET", path, nil)
+		if code != http.StatusOK {
+			t.Fatalf("%s : %d", path, code)
+		}
+		if !strings.Contains(body, "exposée ?") || strings.Contains(body, `class="exposed`) {
+			t.Errorf("%s : exposition supposée affirmée ou absente", path)
+		}
+	}
+}
+
+// QA 11 : une cible sûrement exposée (adresse publique) reste « exposée » sur Projets et dans
+// l'en-tête de sa page ; un port publié sans exposition (déclarée interne) n'y est pas « exposée ».
+func TestExposedLabelOnProjectsAndTarget(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	if err := st.SyncTargets(ctx, "srv-a", []store.Target{
+		{ID: "srv-a/host", Kind: store.KindHost, Name: "srv-a", Source: "host:srv-a", Addresses: []string{"203.0.113.10"}},
+		{ID: "srv-a/container:web", Kind: store.KindContainer, Name: "web", Image: "nginx:1.27", State: "running", PublicPorts: []string{"0.0.0.0:443->443/tcp"}},
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SyncTargets(ctx, "srv-b", []store.Target{
+		{ID: "srv-b/container:api", Kind: store.KindContainer, Name: "api", Image: "nginx:1.27", State: "running", PublicPorts: []string{"0.0.0.0:8080->80/tcp"}},
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetPlacement(ctx, []string{"srv-b/container:api"}, "", store.LabelInternal); err != nil {
+		t.Fatal(err)
+	}
+	h := func() http.Handler { srv, _ := New(st, "", "test"); return srv.Handler() }()
+	_, body, _ := get(t, h, "GET", "/targets/srv-a%2Fcontainer:web", nil)
+	if !strings.Contains(body, `<span class="exposed">exposée : 0.0.0.0:443-&gt;443/tcp</span>`) {
+		t.Error("cible exposée : en-tête sans « exposée »")
+	}
+	_, body, _ = get(t, h, "GET", "/targets/srv-b%2Fcontainer:api", nil)
+	if strings.Contains(body, "exposée") && strings.Contains(body, `class="exposed`) || !strings.Contains(body, "ports publiés : 0.0.0.0:8080") {
+		t.Error("cible déclarée interne : dite exposée")
+	}
+	_, body, _ = get(t, h, "GET", "/projets", nil)
+	if strings.Count(body, `<span class="exposed small"`) != 1 || !strings.Contains(body, ">ports publiés</span>") {
+		t.Errorf("Projets : une cible exposée et une interne attendues")
+	}
 }

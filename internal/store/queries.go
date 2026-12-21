@@ -65,6 +65,9 @@ type TargetSummary struct {
 	// Exposed : la cible est joignable de l'extérieur une fois tout pesé (déclarations, adresses
 	// lues, décision « pas exposée ») : ce qui donne le bonus d'exposition à ses constats.
 	Exposed bool
+	// ExposureUnsure : Exposed n'est qu'une hypothèse (ExposurePrivate : port publié, aucune
+	// adresse publique lue) ; le dashboard dit « exposée ? ».
+	ExposureUnsure bool
 	// Exposable : quelque chose l'expose (port publié hors boucle locale, service en écoute
 	// publique, domaine) : la décision « pas exposée » peut s'y poser.
 	Exposable bool

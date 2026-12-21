@@ -112,7 +112,7 @@ func (in *snapInputs) placeAndExpose() {
 		if d, ok := in.notExposed[t.ID]; ok {
 			applyExposureDecision(t, hs, admin, addrs[t.Node], d)
 		}
-		t.Exposed = t.exposedFlag
+		t.Exposed, t.ExposureUnsure = t.exposedFlag, t.exposureUnsure()
 	}
 }
 

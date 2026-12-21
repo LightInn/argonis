@@ -69,7 +69,7 @@ func TestCorrectifsSaysOnceWhatEveryActionShares(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body, _ := get(t, srv.Handler(), "GET", "/correctifs", nil)
-	if n := strings.Count(body, "Sans dépôt d'infrastructure connecté"); n != 1 || !strings.Contains(body, `href="/parametres?tab=connectors"`) {
+	if n := strings.Count(body, "Sans dépôt d'infrastructure connecté"); n != 1 || !strings.Contains(body, `href="/parametres?tab=connectors#conn-depots"`) {
 		t.Errorf("« aucun dépôt » dit %d fois", n)
 	}
 	if n := strings.Count(body, "Le nombre de failles corrigées dépend"); n > 1 {

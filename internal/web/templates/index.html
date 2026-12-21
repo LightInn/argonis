@@ -117,7 +117,7 @@
   {{if .Clear}}<p id="onboard-url-clear" class="exposed small">En clair : les liens des alertes le seront aussi, et une passkey ne s'y enregistre pas. Un nom de domaine en HTTPS est préférable.</p>{{end}}
   {{else if eq .ID "repos"}}
   <p class="small">Avec vos dépôts (GitHub, GitLab, Forgejo), chaque mise à jour dit quel fichier modifier, et les PR de Renovate prêtes à fusionner remontent ici. Un jeton en lecture suffit.</p>
-  <p><a class="btn" href="/parametres?tab=connectors">Connecter un dépôt</a></p>
+  <p><a class="btn" href="/parametres?tab=connectors#conn-depots">Connecter un dépôt</a></p>
   {{else if .Off}}
   <p class="small">Chaque nuit, Argonis relit comptes, clés SSH, tâches planifiées, services au démarrage et ports, et vous prévient d'un écart. Lecture seule, quelques secondes par machine.</p>
   <form class="onboard-form" hx-post="/bienvenue/intrusion" hx-target="#onboarding" hx-swap="outerHTML">

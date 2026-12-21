@@ -15,7 +15,7 @@
 </nav>
 
 {{end}}
-{{if and .Plan.NoRepo (or .Ready .Now .Later)}}<p class="notice gap-top once" data-once="norepo" hidden>Sans dépôt d'infrastructure connecté, les gestes ne disent pas où la version est écrite : <a href="/parametres?tab=connectors">connecter un dépôt</a>. <button type="button" class="once-close" data-once-close>Ne plus afficher</button></p>{{end}}
+{{if and .Plan.NoRepo (or .Ready .Now .Later)}}<p class="notice gap-top once" data-once="norepo" hidden>Sans dépôt d'infrastructure connecté, les gestes ne disent pas où la version est écrite : <a href="/parametres?tab=connectors#conn-depots">connecter un dépôt</a>. <button type="button" class="once-close" data-once-close>Ne plus afficher</button></p>{{end}}
 
 
 {{/* Noyaux en attente : un seul avis pour toute la flotte, pour ne pas repousser les gestes. */}}

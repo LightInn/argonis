@@ -237,7 +237,7 @@ func TestEmptyVersionsPagePointsToSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, b, _ := get(t, srv.Handler(), "GET", "/bumps", nil)
-	if strings.Contains(b, "ARGONIS_BUMP_REPOS") || (strings.Contains(b, "Aucune mise à jour disponible") && !strings.Contains(b, `href="/parametres?tab=connectors"`)) {
+	if strings.Contains(b, "ARGONIS_BUMP_REPOS") || (strings.Contains(b, "Aucune mise à jour disponible") && !strings.Contains(b, `href="/parametres?tab=connectors#conn-depots"`)) {
 		t.Error("la page Versions doit renvoyer aux réglages, pas à collector.env")
 	}
 }

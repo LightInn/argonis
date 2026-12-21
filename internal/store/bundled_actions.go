@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
 )
@@ -99,12 +98,14 @@ type distroAcc struct {
 	comps           map[string]map[string]bool // composant → failles
 	pods            map[string]bool            // cibles des composants (les autres sont des nœuds)
 	own             []string                   // versions corrigées des failles de la distribution elle-même
-	// Sans nœud qui envoie son inventaire (distro_targets.go) : la version la plus ancienne de ses
-	// nœuds, la dernière de leur branche, ce qu'Argonis en sait, et ses clusters (un geste peut
-	// en réunir plusieurs dans le même cas).
-	current, target string
-	state           int
-	clusters        []clusterNodes
+	// Sans nœud qui envoie son inventaire (distro_targets.go) : la plus ancienne et la plus récente
+	// version de ses nœuds, la cible (dernière de la branche de la plus récente, ou de la première
+	// branche suivie si eol), ce qu'Argonis en sait, et ses clusters (un geste peut en réunir
+	// plusieurs dans le même cas).
+	current, newest, target string
+	eol                     bool
+	state                   int
+	clusters                []clusterNodes
 }
 
 // addBundled range le constat d'un composant sous le geste de sa distribution.
@@ -212,6 +213,11 @@ func describeBundled(a *Action, x *actAcc) {
 		a.Title = "Donner la version " + ofLabel(label) + where + " : sans elle, Argonis ne peut pas évaluer " + d.componentNames()
 	case d.state == distroUnknownLatest:
 		a.Title = label + " " + d.current + where + " : dernière version publiée inconnue, Argonis ne peut pas évaluer " + d.componentNames()
+	case d.state == distroUnreadable:
+		a.Title = label + " " + d.current + where + " : version illisible, Argonis ne peut pas évaluer " + d.componentNames()
+	case d.eol:
+		a.Title = "Monter " + label + " " + d.current + " → " + d.target + where + ", une version mineure à la fois (branche " + k8sBranch(d.newest) +
+			" plus suivie) : corrige " + x.componentsLabel()
 	case d.target != "":
 		a.Title = "Monter " + label + " " + d.current + " → " + d.target + where + " : corrige " + x.componentsLabel()
 	default:
@@ -220,15 +226,26 @@ func describeBundled(a *Action, x *actAcc) {
 	}
 }
 
-// oldestNode : la plus ancienne version de kubelet des nœuds du geste sans Argonis ("" : aucune).
-func (x *actAcc) oldestNode() string {
-	oldest := ""
+// nodeRange : la plus ancienne et la plus récente version de kubelet des nœuds du geste sans
+// Argonis ("" : aucune). Une version illisible est rendue comme la plus ancienne : le geste ne
+// peut pas être évalué.
+func (x *actAcc) nodeRange() (oldest, newest string) {
 	for _, o := range x.others {
-		if c, ok := intel.CompareVersions(strings.TrimPrefix(o.version, "v"), strings.TrimPrefix(oldest, "v")); oldest == "" || (ok && c < 0) {
-			oldest = o.version
+		v := o.version
+		if !distroReadable(v) {
+			if oldest == "" || distroReadable(oldest) {
+				oldest = v
+			}
+			continue
+		}
+		if oldest == "" || (distroReadable(oldest) && distroNewer(oldest, v)) {
+			oldest = v
+		}
+		if newest == "" || distroNewer(v, newest) {
+			newest = v
 		}
 	}
-	return oldest
+	return oldest, newest
 }
 
 // nodeVersions : « prod-agent (v1.34.6+k3s1), prod-srv (v1.35.0+k3s1) ».
@@ -291,23 +308,64 @@ func bundledSteps(x *actAcc) []string {
 		}
 	}
 	steps := []string{componentsStep(x), versionsStep(x)}
-	if d.state == distroUnknownLatest {
-		steps[0] = "Composants livrés par " + label + " : " + d.componentNames() + ". " + label + " les redéploie à chaque démarrage : une version plus récente " + ofLabel(label) +
-			" embarque les leurs. Argonis ne compte aucune faille corrigée tant qu'il ne sait pas s'il en existe une."
-		steps = append(steps, "Argonis lit chaque jour les versions publiées "+ofLabel(label)+" ("+channelPage(d.distro)+") et ne les a pas : "+
-			"réglage « Vérifier s'il existe une version plus récente » coupé, ou serveur injoignable. Comparez "+d.current+" à la dernière de la branche "+k8sBranch(d.current)+" sur cette page.")
-		return append(steps, upgradeStep(d.distro, "la dernière version publiée de la branche "+k8sBranch(d.current), channelEnv(d.distro, k8sBranch(d.current))), noteK3sRestart)
+	if d.state == distroUnknownLatest || d.state == distroUnreadable {
+		return append(unassessedSteps(x, steps), noteK3sRestart)
 	}
-	if d.target != "" {
-		if k8sBranch(d.target) == k8sBranch(d.current) {
-			steps = append(steps, "Dernière version publiée de la branche "+k8sBranch(d.current)+" : "+d.target+" (canal v"+k8sBranch(d.current)+" de "+channelPage(d.distro)+").")
-		} else {
-			steps = append(steps, "La branche "+k8sBranch(d.current)+" n'a pas de canal publié : le canal stable donne "+d.target+
-				", un changement de version de Kubernetes, à préparer avec ses notes de version (API retirées).")
+	if d.target == "" {
+		return append(steps, upgradeStep(d.distro, "la dernière version publiée de sa branche", ""), noteK3sRestart)
+	}
+	branch := k8sBranch(d.target)
+	if d.eol {
+		hops := branchesBetween(k8sBranch(d.newest), branch)
+		last := len(hops) - 1
+		steps = append(steps, "La branche "+k8sBranch(d.newest)+" n'est plus suivie : "+label+" ne publie de correctifs que pour ses trois dernières branches, à partir de "+branch+
+			" ("+channelPage(d.distro)+") : la dernière version de la "+k8sBranch(d.newest)+" ne prouve rien. "+
+			"Kubernetes ne se monte que d'une version mineure à la fois, sans en sauter : "+strings.Join(hops[:last], ", ")+" puis "+hops[last]+
+			", dont la dernière version publiée est "+d.target+". Préparer chaque passage avec les notes de version de Kubernetes (API retirées).")
+		return append(steps, upgradeStep(d.distro, "chaque branche tour à tour, jusqu'à "+d.target, channelEnv(d.distro, "<branche>")), noteK3sRestart)
+	}
+	if lag := laggingNodes(d, branch); lag != "" {
+		steps = append(steps, "Aligner d'abord sur la branche "+branch+" les nœuds en retard, une version mineure à la fois : "+lag+
+			". Ne jamais descendre un nœud d'une branche : Kubernetes ne le prend pas en charge.")
+	}
+	steps = append(steps, "Dernière version publiée de la branche "+branch+" : "+d.target+" (canal v"+branch+" de "+channelPage(d.distro)+").")
+	return append(steps, upgradeStep(d.distro, d.target, versionEnv(d.distro, d.target)), noteK3sRestart)
+}
+
+// unassessedSteps : un geste dont la version des nœuds est connue, mais pas la dernière publiée
+// (ou illisible) : sans compte, ce qu'il faut vérifier soi-même.
+func unassessedSteps(x *actAcc, steps []string) []string {
+	d := x.dist
+	label := k8sDistroLabel(d.distro)
+	steps[0] = "Composants livrés par " + label + " : " + d.componentNames() + ". " + label + " les redéploie à chaque démarrage : une version plus récente " + ofLabel(label) +
+		" embarque les leurs. Argonis ne compte aucune faille corrigée tant qu'il ne sait pas s'il en existe une."
+	branch := k8sBranch(d.newest)
+	if d.state == distroUnreadable {
+		steps = append(steps, "Argonis ne sait pas comparer "+d.current+" aux versions publiées "+ofLabel(label)+" ("+channelPage(d.distro)+") : comparez-la vous-même.")
+	} else {
+		steps = append(steps, "Argonis lit chaque jour les versions publiées "+ofLabel(label)+" ("+channelPage(d.distro)+") et n'a pas la dernière de la branche "+branch+
+			" : réglage « Vérifier s'il existe une version plus récente » coupé, serveur injoignable, ou branche sans canal. Comparez les versions des nœuds à la dernière de cette branche sur cette page.")
+	}
+	return append(steps, upgradeStep(d.distro, "la dernière version publiée de la branche "+branch, channelEnv(d.distro, branch)))
+}
+
+// laggingNodes : « prod-agent (v1.34.6+k3s1) », les nœuds d'une branche antérieure à branch
+// (préfixés de leur cluster quand le geste en réunit plusieurs).
+func laggingNodes(d *distroAcc, branch string) string {
+	var out []string
+	for _, c := range d.clusters {
+		for _, o := range c.nodes {
+			if branchBefore(k8sBranch(o.version), branch) {
+				name := o.name
+				if len(d.clusters) > 1 {
+					name = c.cluster + "/" + name
+				}
+				out = append(out, name+" ("+o.version+")")
+			}
 		}
-		return append(steps, upgradeStep(d.distro, d.target, versionEnv(d.distro, d.target)), noteK3sRestart)
 	}
-	return append(steps, upgradeStep(d.distro, "la dernière version publiée de sa branche", ""), noteK3sRestart)
+	slices.Sort(out)
+	return strings.Join(out, ", ")
 }
 
 // versionsStep : la version des nœuds de chaque cluster du geste, telle que la liste des nœuds

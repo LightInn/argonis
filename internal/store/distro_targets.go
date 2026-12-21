@@ -26,6 +26,7 @@ const (
 	distroAssessed       = iota // version des nœuds et dernière de leur branche connues
 	distroUnknownVersion        // aucun nœud ne dit sa version
 	distroUnknownLatest         // version connue, dernière version publiée inconnue
+	distroUnreadable            // version d'un nœud illisible : ni comparée, ni dite à jour
 )
 
 // clusterNodes : un cluster du geste et ses nœuds sans Argonis, avec leur version.
@@ -59,35 +60,49 @@ func distroTargets(acc map[string]*actAcc, c *planCounts, channels map[string]Di
 func assessDistro(x *actAcc, k string, c *planCounts, channels map[string]DistroChannels, now time.Time) (string, bool) {
 	d := x.dist
 	d.clusters = []clusterNodes{{d.cluster, x.others}}
-	d.current = x.oldestNode()
-	ch, ok := channels[d.distro]
-	ok = ok && now.Sub(ch.Checked) <= channelsFresh
+	d.current, d.newest = x.nodeRange()
+	ch, fresh := channels[d.distro]
+	fresh = fresh && now.Sub(ch.Checked) <= channelsFresh
+	target, eol, known := ch.plan(d.newest)
 	switch {
 	case d.current == "":
 		d.state = distroUnknownVersion
 		unassessed(x, k, c)
 		return ActService + "|" + d.distro + "|version-inconnue", true
-	case !ok:
+	case !distroReadable(d.current):
+		d.state = distroUnreadable
+		unassessed(x, k, c)
+	case !fresh || !known:
 		d.state = distroUnknownLatest
 		unassessed(x, k, c)
+	case !eol && !distroNewer(target, d.current):
+		// Tous les nœuds à la dernière de leur branche : ses failles attendent un correctif.
+		x.a.OnLatest, x.a.VersionCheck = true, CheckLatest
+		return "", false
 	default:
-		d.target = ch.target(d.current)
-		if !distroNewer(d.target, d.current) {
-			// À jour : ses failles attendent un correctif.
-			x.a.OnLatest, x.a.VersionCheck = true, CheckLatest
-			return "", false
-		}
+		// La dernière de la branche du nœud le plus récent (jamais une descente), ou, branche
+		// plus suivie, celle de la première branche suivie.
+		d.target, d.eol = target, eol
 		x.a.From, x.a.To, x.a.UpTo, x.a.VersionCheck = d.current, d.target, true, CheckNewer
 		x.a.distroTarget = d.target
 	}
-	return ActService + "|" + d.distro + "|" + d.current + "|" + d.target, true
+	return ActService + "|" + d.distro + "|" + d.current + "|" + d.newest + "|" + d.target, true
 }
 
-// unassessed : un geste qu'Argonis ne peut pas évaluer ne dit corriger aucune faille ; elles
-// attendent (settle), et le geste, sans urgence, rejoint l'entretien.
+// unassessed : un geste qu'Argonis ne peut pas évaluer ne dit corriger aucune faille, et le
+// geste, sans urgence, rejoint l'entretien. Ses failles ne sont pas non plus « en attente »
+// (aucun correctif publié) : rien ne le prouve. Celles qu'aucun autre geste ne corrige et
+// qu'aucun autre constat ne met en attente sortent de tous les comptes, comme celles d'une
+// version non déterminée (issue 39).
 func unassessed(x *actAcc, k string, c *planCounts) {
 	for v := range x.vulns {
 		delete(c.by[v], k)
+		if len(c.by[v]) == 0 && !c.waiting[v] {
+			delete(c.by, v)
+			delete(c.fixable, v)
+			delete(c.open, v)
+			delete(c.kevVuln, v)
+		}
 	}
 	x.vulns = map[string]bool{}
 	x.kev, x.kevs, x.urgent = nil, nil, nil
@@ -107,7 +122,7 @@ func mergeDistros(acc map[string]*actAcc, c *planCounts, gk string, keys []strin
 		ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{},
 		dist: &distroAcc{
 			distro: fd.distro, cluster: fd.cluster, comps: map[string]map[string]bool{}, pods: map[string]bool{},
-			current: fd.current, target: fd.target, state: fd.state,
+			current: fd.current, newest: fd.newest, target: fd.target, eol: fd.eol, state: fd.state,
 		},
 	}
 	a := &g.a

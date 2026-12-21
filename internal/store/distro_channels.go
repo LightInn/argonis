@@ -27,13 +27,61 @@ type DistroChannels struct {
 	Checked  time.Time         `json:"checked"`
 }
 
-// target : la version visée depuis cur, la dernière de sa branche ; une branche que le serveur
-// ne connaît pas (version de test) vise le canal stable.
-func (ch DistroChannels) target(cur string) string {
-	if t := ch.Branches[k8sBranch(cur)]; t != "" {
-		return t
+// supportedBranches : branches que la distribution suit encore, les trois dernières (k3s comme
+// RKE2) ; le canal stable donne la plus récente. Une branche plus ancienne garde son canal
+// (update.k3s.io les liste depuis la 1.16), mais plus de correctifs.
+const supportedBranches = 3
+
+// plan : la cible des nœuds dont la plus récente des versions est newest. La dernière de sa
+// branche, ou, si cette branche n'est plus suivie, la dernière de la plus ancienne branche suivie
+// (eol). ok faux : la branche n'a pas de canal lu, la cible est inconnue (jamais le canal stable,
+// qui sauterait plusieurs versions mineures).
+func (ch DistroChannels) plan(newest string) (target string, eol, ok bool) {
+	branch := k8sBranch(newest)
+	if floor, ok := floorBranch(ch.Stable); ok && branchBefore(branch, floor) {
+		t := ch.Branches[floor]
+		return t, true, t != ""
 	}
-	return ch.Stable
+	t := ch.Branches[branch]
+	return t, false, t != ""
+}
+
+// floorBranch : la plus ancienne branche suivie, d'après la version du canal stable.
+func floorBranch(stable string) (string, bool) {
+	major, minor, ok := branchParts(k8sBranch(stable))
+	if !ok || minor < supportedBranches-1 {
+		return "", false
+	}
+	return strconv.Itoa(major) + "." + strconv.Itoa(minor-supportedBranches+1), true
+}
+
+// branchParts : « 1.35 » → 1, 35.
+func branchParts(b string) (major, minor int, ok bool) {
+	ma, mi, found := strings.Cut(b, ".")
+	x, err1 := strconv.Atoi(ma)
+	y, err2 := strconv.Atoi(mi)
+	return x, y, found && err1 == nil && err2 == nil
+}
+
+// branchBefore dit si la branche a précède b (deux branches lisibles de même version majeure).
+func branchBefore(a, b string) bool {
+	ma, ia, ok1 := branchParts(a)
+	mb, ib, ok2 := branchParts(b)
+	return ok1 && ok2 && ma == mb && ia < ib
+}
+
+// branchesBetween : les branches de from (exclue) à to (incluse) : « 1.28 », « 1.35 » → 1.29 … 1.35.
+func branchesBetween(from, to string) []string {
+	ma, ia, ok1 := branchParts(from)
+	mb, ib, ok2 := branchParts(to)
+	if !ok1 || !ok2 || ma != mb {
+		return nil
+	}
+	var out []string
+	for m := ia + 1; m <= ib; m++ {
+		out = append(out, strconv.Itoa(ma)+"."+strconv.Itoa(m))
+	}
+	return out
 }
 
 // SetDistroChannels garde les canaux lus pour une distribution, sans toucher aux autres.
@@ -97,10 +145,19 @@ func (s *Store) KubeDistros(ctx context.Context) ([]string, error) {
 	return out, err
 }
 
-// distroVersion lit « v1.35.0+k3s1 » : 1, 35, 0 et la révision de la distribution (1).
-func distroVersion(v string) ([4]int, bool) {
-	var n [4]int
+// distroVersion lit « v1.35.0+k3s1 » : 1, 35, 0, préversion (-1 et son numéro, 0 sinon) et la
+// révision de la distribution (1).
+func distroVersion(v string) ([6]int, bool) {
+	var n [6]int
 	core, rev, _ := strings.Cut(strings.TrimPrefix(v, "v"), "+")
+	// Préversion (« v1.35.0-rc1+k3s1 ») : avant la version qu'elle précède, rangée par son numéro.
+	if c, pre, found := strings.Cut(core, "-"); found {
+		x, err := strconv.Atoi(pre[strings.LastIndexFunc(pre, nonDigit)+1:])
+		if err != nil {
+			return n, false
+		}
+		core, n[3], n[4] = c, -1, x
+	}
 	parts := strings.Split(core, ".")
 	if len(parts) != 3 {
 		return n, false
@@ -113,14 +170,22 @@ func distroVersion(v string) ([4]int, bool) {
 		n[i] = x
 	}
 	// La révision est le nombre qui finit « k3s1 », « rke2r2 ».
-	if digits := rev[strings.LastIndexFunc(rev, func(r rune) bool { return r < '0' || r > '9' })+1:]; digits != "" {
+	if digits := rev[strings.LastIndexFunc(rev, nonDigit)+1:]; digits != "" {
 		x, err := strconv.Atoi(digits)
 		if err != nil {
 			return n, false
 		}
-		n[3] = x
+		n[5] = x
 	}
 	return n, true
+}
+
+func nonDigit(r rune) bool { return r < '0' || r > '9' }
+
+// distroReadable dit si v se compare (distroVersion la lit).
+func distroReadable(v string) bool {
+	_, ok := distroVersion(v)
+	return ok
 }
 
 // distroNewer dit si a est plus récente que b (deux versions lisibles).

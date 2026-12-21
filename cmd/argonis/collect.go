@@ -429,6 +429,7 @@ func runScan(ctx context.Context) (err error) {
 		return err
 	}
 	defer cleanup()
+	c.NoResume = true // Ctrl-C arrête l'analyse ; le service ne la relance pas derrière
 	if err := c.Run(ctx, collector.KindFull); err != nil {
 		return err
 	}

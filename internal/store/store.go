@@ -557,38 +557,50 @@ func (s *Store) FinishScan(ctx context.Context, id int64, status, message string
 	return err
 }
 
-// ScanInterrupted : le statut d'une analyse coupée par l'arrêt du collecteur, ni réussie
-// (LastSuccess l'ignore) ni en échec : elle est redemandée et reprend au redémarrage.
+// ScanInterrupted : le statut d'une analyse que l'arrêt demandé du collecteur a coupée et
+// close, ni réussie (LastSuccess l'ignore) ni en échec. Son message dit si elle reprend.
 const ScanInterrupted = "interrupted"
 
-// ScanInterruptedMessage : ce que le dashboard et `argonis status` en disent.
-const ScanInterruptedMessage = "Analyse interrompue par l'arrêt du collecteur ; elle reprend au redémarrage."
+// Ce que le dashboard et `argonis status` disent d'une analyse interrompue, après « Dernière
+// analyse … » : reprise au redémarrage (le service), ou non (argonis scan, coupé par Ctrl-C).
+const (
+	ScanResumesMessage = "interrompue par l'arrêt du collecteur, elle reprend au redémarrage"
+	ScanStoppedMessage = "interrompue à la demande, sans reprise"
+)
 
-// resumeKind : l'analyse à redemander pour reprendre une analyse interrompue. Une
-// revérification de geste reprend en rapprochement (ses gestes sont clos à part).
+// ScanKilledMessage : une analyse que rien n'a pu clore (arrêt brutal, mémoire épuisée,
+// plantage), trouvée au démarrage. C'est un échec : si cela se répète, il faut le voir.
+const ScanKilledMessage = "le collecteur s'est arrêté pendant l'analyse sans pouvoir la clore (arrêt brutal, mémoire épuisée ou plantage) ; elle est relancée, voir journalctl -u argonis-collector"
+
+// resumeKind : l'analyse à redemander pour reprendre une analyse coupée. Une revérification
+// de geste reprend en rapprochement (ses gestes sont clos à part).
 const resumeKind = `CASE kind WHEN 'full' THEN 'full' ELSE 'match' END`
 
-// InterruptScan clôt l'analyse id, coupée par l'arrêt du collecteur, et la redemande.
-func (s *Store) InterruptScan(ctx context.Context, id int64) error {
+// InterruptScan clôt l'analyse id, coupée par un arrêt demandé, et la redemande si resume.
+func (s *Store) InterruptScan(ctx context.Context, id int64, resume bool) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		t := now()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) SELECT ?, `+resumeKind+` FROM scans WHERE id=? AND status='running'`, t, id); err != nil {
-			return err
+		t, msg := now(), ScanStoppedMessage
+		if resume {
+			msg = ScanResumesMessage
+			if _, err := tx.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) SELECT ?, `+resumeKind+` FROM scans WHERE id=? AND status='running'`, t, id); err != nil {
+				return err
+			}
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE scans SET finished_at=?, status=?, message=? WHERE id=?`, t, ScanInterrupted, ScanInterruptedMessage, id)
+		_, err := tx.ExecContext(ctx, `UPDATE scans SET finished_at=?, status=?, message=? WHERE id=?`, t, ScanInterrupted, msg, id)
 		return err
 	})
 }
 
-// MarkInterrupted clôt les exécutions restées "running" (arrêt brutal du collecteur, que
-// rien n'a pu clore) et les redemande, comme InterruptScan.
+// MarkInterrupted clôt en échec les exécutions restées "running" (rien n'a pu les clore) et
+// les redemande. Un échec, pas une interruption : une analyse tuée à chaque fois (mémoire)
+// doit lever l'alerte « La dernière analyse a échoué », pas « elle reprend » pour toujours.
 func (s *Store) MarkInterrupted(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		t := now()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) SELECT ?, `+resumeKind+` FROM scans WHERE status='running'`, t); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE scans SET finished_at=?, status=?, message=? WHERE status='running'`, t, ScanInterrupted, ScanInterruptedMessage)
+		_, err := tx.ExecContext(ctx, `UPDATE scans SET finished_at=?, status='error', message=? WHERE status='running'`, t, ScanKilledMessage)
 		return err
 	})
 }

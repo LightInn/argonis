@@ -176,7 +176,7 @@ func lastScan(ctx context.Context, st *store.Store, now time.Time) string {
 	case "ok":
 		return "dernière analyse " + kind + " réussie il y a " + ago(now.Sub(sc.FinishedAt))
 	case store.ScanInterrupted:
-		return "dernière analyse " + kind + " interrompue par l'arrêt du collecteur il y a " + ago(now.Sub(sc.FinishedAt)) + ", reprise au redémarrage"
+		return "dernière analyse " + kind + " il y a " + ago(now.Sub(sc.FinishedAt)) + " : " + sc.Message
 	}
 	return "dernière analyse " + kind + " en échec il y a " + ago(now.Sub(sc.FinishedAt)) + " : " + clipStatus(sc.Message, 80)
 }

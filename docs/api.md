@@ -29,7 +29,7 @@ QR code / lien : `argonis://pair?v=1&url=<url https encodée>&pin=<64 hexa>&code
 ## Lecture seule (synthèses uniquement, jamais les inventaires bruts ni les secrets)
 `GET /api/v1/summary` → `{instance, generated_at, counts{critical,high,medium,low,unknown,fixable}, urgent, exploited, dismissed, last_scan{kind,status,finished_at,message}, nodes[{name,role,last_seen,silent,revoked,version,targets,last_error,hint}], targets[{id,node,kind,name,image,state,public_ports[],packages,counts{…},coolify{name,kind,project,fqdn,git}}]}`
 
-`last_scan.status` : `ok`, `error`, ou (ajouté) `interrupted`, une analyse coupée par l'arrêt du collecteur : ni réussie ni en échec, elle reprend au redémarrage, et `message` le dit en une phrase.
+`last_scan.status` : `ok`, `error`, ou (ajouté) `interrupted`, une analyse coupée par un arrêt demandé du collecteur : ni réussie ni en échec, `message` dit en une phrase si elle reprend au redémarrage. Une analyse que rien n'a pu clore (arrêt brutal, mémoire épuisée) reste `error`.
 
 `nodes[].last_error` (ajouté, absent si vide) : les avertissements du dernier envoi ou, pour une machine `silent`, la raison du dernier échec que le secondaire a signalée (principal injoignable, inventaire refusé…).
 

@@ -116,6 +116,9 @@ type Collector struct {
 	// Release rend au système la mémoire libérée par une analyse (nil : le runtime la garde
 	// jusqu'à sa limite). Un inventaire d'images alloue des centaines de Mo, jetés à la fin.
 	Release func()
+	// NoResume : une analyse coupée n'est pas redemandée (argonis scan : Ctrl-C veut dire
+	// « arrête », pas « recommence derrière moi »).
+	NoResume bool
 }
 
 // IntelAPI est la partie du client KEV / EPSS utilisée ici. Un champ d'adresse vide
@@ -350,11 +353,15 @@ func (c *Collector) closeScan(ctx context.Context, id int64, err error, warnings
 	if ctx.Err() != nil {
 		// Arrêtée en route : ni réussie ni en échec, et les sources coupées ne sont pas en
 		// faute. Ses avertissements ne sont que des « context canceled » : l'analyse est dite
-		// interrompue, et redemandée pour reprendre au redémarrage.
-		if ierr := c.Store.InterruptScan(bg, id); ierr != nil {
+		// interrompue, et redemandée pour reprendre au redémarrage (sauf NoResume).
+		if ierr := c.Store.InterruptScan(bg, id, !c.NoResume); ierr != nil {
 			slog.Warn("analyse interrompue", "erreur", ierr)
 		}
-		return store.ScanInterrupted, store.ScanInterruptedMessage, ctx.Err()
+		msg = store.ScanResumesMessage
+		if c.NoResume {
+			msg = store.ScanStoppedMessage
+		}
+		return store.ScanInterrupted, msg, ctx.Err()
 	}
 	status, msg = "ok", strings.Join(warnings, " ; ")
 	if err != nil {

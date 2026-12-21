@@ -27,7 +27,7 @@
     <span class="dot{{if eq .Last.Status "ok"}} ok{{else if ne .Last.Status "interrupted"}} err{{end}}"></span>
     Dernière analyse {{if eq .Last.Kind "match"}}(correspondance OSV){{else if eq .Last.Kind "target"}}(revérification d'un geste){{else}}(complète){{end}} {{ago .Last.FinishedAt}}
     <span class="muted small">· durée {{dur (since .Last)}}</span>
-    {{if eq .Last.Status "interrupted"}}<span class="muted">interrompue par l'arrêt du collecteur, elle reprend au redémarrage</span>
+    {{if eq .Last.Status "interrupted"}}<span class="muted">{{.Last.Message}}</span>
     {{else}}{{if ne .Last.Status "ok"}}<span class="err-text">en échec</span>{{end}}
     {{if .Last.Message}}<details class="msg"><summary>détails</summary><pre>{{.Last.Message}}</pre></details>{{end}}{{end}}
   {{else}}<span class="dot"></span> Aucune analyse pour l'instant.

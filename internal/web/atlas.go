@@ -239,16 +239,25 @@ func (s *Server) alertItems(r *http.Request) ([]alertItem, error) {
 	return append(out, upd...), err
 }
 
+// seeStatus : le lien d'une alerte d'analyse, vers l'état sur l'aperçu.
+const seeStatus = "Voir l'état"
+
 // scanAlerts : la dernière analyse a échoué, ou celle en cours est bloquée.
 func scanAlerts(st statusData) []alertItem {
 	var out []alertItem
-	// Une analyse interrompue par l'arrêt du collecteur n'a pas échoué : elle reprend au
-	// redémarrage.
-	if st.Last != nil && st.Last.Status != "ok" && st.Last.Status != store.ScanInterrupted && !st.Running {
-		out = append(out, alertItem{alertCrit, "La dernière analyse a échoué", "Terminée " + ago(st.Last.FinishedAt) + " : les résultats ne sont plus à jour.", "/", "Voir l'état"})
+	switch {
+	case st.Last == nil || st.Last.Status == "ok" || st.Last.Status == store.ScanInterrupted:
+		// Une analyse interrompue par un arrêt demandé n'a pas échoué.
+	case st.Last.Message == store.ScanKilledMessage:
+		// Coupée net (arrêt brutal, mémoire épuisée) : relancée aussitôt au redémarrage, elle
+		// est dite même pendant sa relance, sans quoi une analyse tuée à chaque fois resterait
+		// « en cours » pour toujours, sans alerte.
+		out = append(out, alertItem{alertCrit, "La dernière analyse a été coupée net", "Le collecteur s'est arrêté pendant l'analyse " + ago(st.Last.FinishedAt) + " (arrêt brutal, mémoire épuisée ou plantage) : journalctl -u argonis-collector.", "/", seeStatus})
+	case !st.Running:
+		out = append(out, alertItem{alertCrit, "La dernière analyse a échoué", "Terminée " + ago(st.Last.FinishedAt) + " : les résultats ne sont plus à jour.", "/", seeStatus})
 	}
 	if st.Run != nil && st.Run.Stalled {
-		out = append(out, alertItem{alertHigh, "L'analyse en cours ne donne plus signe de vie", "Le collecteur semble bloqué : journalctl -u argonis-collector.", "/", "Voir l'état"})
+		out = append(out, alertItem{alertHigh, "L'analyse en cours ne donne plus signe de vie", "Le collecteur semble bloqué : journalctl -u argonis-collector.", "/", seeStatus})
 	}
 	return out
 }

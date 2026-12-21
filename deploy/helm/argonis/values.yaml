@@ -121,5 +121,6 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
-# Variables d'environnement supplémentaires (voir le README du projet).
+# Variables d'environnement supplémentaires, ARGONIS_* : la liste est dans
+# https://github.com/LightInn/argonis/blob/main/docs/variables.md
 extraEnv: []

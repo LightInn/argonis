@@ -95,10 +95,38 @@ func anchors(doc string) map[string]bool {
 	return out
 }
 
-// TestDocLinks : chaque lien relatif du README et de docs/ mène à un fichier qui existe, et
-// chaque ancre à un titre de ce fichier.
+// repoFiles rend les fichiers du dépôt dont l'extension est dans exts, sans les dossiers de
+// construction, de dépendances, de sessions ni de données de test. Les journaux des versions
+// (CHANGELOG.md) racontent le passé : leurs liens ne sont pas vérifiés.
+func repoFiles(t *testing.T, exts ...string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", ".claude", "node_modules", "target", "testdata", "dist", "build":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() != "CHANGELOG.md" && slices.Contains(exts, filepath.Ext(path)) {
+			out = append(out, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestDocLinks : chaque lien relatif d'un fichier Markdown du dépôt (README, docs/, deploy/,
+// desktop/…) mène à un fichier qui existe, et chaque ancre à un titre de ce fichier.
 func TestDocLinks(t *testing.T) {
-	for _, file := range docFiles(t) {
+	for _, file := range repoFiles(t, ".md") {
 		doc := readDoc(t, file)
 		prose, _ := proseAndCode(doc)
 		for _, l := range prose {
@@ -526,5 +554,41 @@ func TestDocBumpTypes(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Fatal("aucune ligne de la documentation ne dit ce que bump apply applique")
+	}
+}
+
+// pathMentionRe : un chemin de documentation cité hors de Markdown, relatif à la racine du dépôt
+// ou en adresse GitHub (blob/main), avec son ancre éventuelle.
+var pathMentionRe = regexp.MustCompile(`(?:https://github\.com/LightInn/argonis/(?:blob|tree)/main/)?\b((?:docs|deploy|desktop)/[\w./-]*\.md|README\.md)(?:#([\w%-]+))?`)
+
+// TestDocMentions : hors de Markdown (code, gabarits, chart, scripts), un renvoi à la
+// documentation mène à un fichier et à une section qui existent, et plus rien ne renvoie au
+// README pour une référence : il ne garde que l'installation et les premières minutes.
+func TestDocMentions(t *testing.T) {
+	seen := 0
+	vague := regexp.MustCompile(`(?i)voir (?:le )?README(?: du projet)?\b|dans le README|README du projet`)
+	for _, file := range repoFiles(t, ".go", ".html", ".yaml", ".yml", ".tpl", ".txt", ".sh", ".rs", ".toml", ".tf") {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		for i, l := range strings.Split(readDoc(t, file), "\n") {
+			if vague.MatchString(l) {
+				t.Errorf("%s:%d : renvoi au README, qui ne porte plus la référence : nommez la page de docs/", rel(file), i+1)
+			}
+			for _, m := range pathMentionRe.FindAllStringSubmatch(l, -1) {
+				seen++
+				full := filepath.Join(repoRoot, m[1])
+				if _, err := os.Stat(full); err != nil {
+					t.Errorf("%s:%d : renvoi à %s, absent", rel(file), i+1, m[1])
+					continue
+				}
+				if m[2] != "" && !anchors(readDoc(t, full))[m[2]] {
+					t.Errorf("%s:%d : section %q absente de %s", rel(file), i+1, m[2], m[1])
+				}
+			}
+		}
+	}
+	if seen < 5 {
+		t.Fatalf("seulement %d renvois à la documentation trouvés hors de Markdown", seen)
 	}
 }

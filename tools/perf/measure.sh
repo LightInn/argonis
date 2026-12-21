@@ -176,14 +176,29 @@ cycle stable
 same_ms=$cycle_ms
 cycle stable
 if [ "$cycle_ms" -lt "$same_ms" ]; then same_ms=$cycle_ms; fi
+# L'envoi horaire de chaque secondaire, inchangé, reçu comme le dashboard le reçoit : il ne
+# doit pas relancer de rapprochement. resend_ms : le CPU du collecteur jusqu'à la fin du tour
+# qu'il aurait demandé, ou pendant un tour de boucle (10 s) s'il n'en a demandé aucun.
+c0=$(cpu_ms "$collect")
+"$tmp/locks" resend "$tmp/cycles.db" 3 >"$tmp/resend.out"
+resent=$(grep -c "true" "$tmp/resend.out" || true)
+if [ "$resent" -gt 0 ]; then
+	"$tmp/locks" wait "$tmp/cycles.db" running >/dev/null
+	"$tmp/locks" wait "$tmp/cycles.db" done >/dev/null
+else
+	sleep 11
+fi
+resend_ms=$(( $(cpu_ms "$collect") - c0 ))
 kill "$collect"
-echo "collect : $findings constats ; tour complet $full_ms ms, sans changement $same_ms ms (meilleur de deux)"
+echo "collect : $findings constats ; tour complet $full_ms ms, sans changement $same_ms ms (meilleur de deux) ; trois envois identiques des secondaires : $resent rapprochement(s) demandé(s), $resend_ms ms"
 check "collect : CPU d'un tour complet, par millier de constats" "$(( full_ms * 1000 / findings ))" "$BUDGET_COLLECT_FULL_CPU_MS_PER_K" ms
 check "collect : CPU d'un tour sans changement" "$same_ms" "$BUDGET_COLLECT_SAME_CPU_MS" ms
 check "collect : pic de mémoire privée pendant un tour" "$full_peak" "$BUDGET_COLLECT_CYCLE_ANON_MB" Mo
+check "collect : rapprochements dus à 3 envois identiques" "$resent" 0 ""
 # Régime établi, sur une heure : l'inventaire de l'heure et le rapprochement de la demi-heure
-# (deux tours où rien ne change), plus 120 fois les 30 s de repos mesurées plus haut.
-check "collect : CPU d'une heure de régime établi" "$(( 2 * same_ms + 120 * idle_ms ))" "$BUDGET_COLLECT_HOUR_CPU_MS" ms
+# (deux tours où rien ne change), l'envoi horaire des trois secondaires, plus 120 fois les 30 s
+# de repos mesurées plus haut.
+check "collect : CPU d'une heure de régime établi" "$(( 2 * same_ms + resend_ms + 120 * idle_ms ))" "$BUDGET_COLLECT_HOUR_CPU_MS" ms
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 	{

@@ -637,7 +637,9 @@ func caIdentity(pemData []byte) string {
 // aussi l'image officielle lancée en mode cluster (ARGONIS_KUBERNETES=true), et un compte de
 // service lié à un rôle de cluster, sans quoi ce pod ne lirait rien. Sur un agent, l'identité
 // du kubelet ne lit pas les liaisons RBAC : le pod doit alors être dans l'espace de noms de la
-// release (ClusterNamespace), où un locataire ne crée pas de pods.
+// release (ClusterNamespace), où un locataire ne crée pas de pods. Depuis Kubernetes 1.32, elle
+// ne liste même plus les pods hors de son nœud : la liste est refusée, et c'est le principal
+// qui écarte les pods de l'agent (ingest.yieldPods).
 func (c *Client) clusterReader(ctx context.Context) string {
 	var l struct {
 		Items []readerPod `json:"items"`

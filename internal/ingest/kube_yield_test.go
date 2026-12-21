@@ -1,0 +1,183 @@
+package ingest
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/store"
+)
+
+func podOf(cluster, name, image string) report.Container {
+	return report.Container{
+		Name: name, Image: image, ImageID: "sha256:" + image, State: "running",
+		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: cluster, Namespace: "bases", Workload: "Deployment/mongo"},
+	}
+}
+
+func joinSecondary(t *testing.T, st *store.Store, name string) {
+	t.Helper()
+	ctx := context.Background()
+	tok, _, err := st.CreateJoinToken(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.JoinNode(ctx, tok, name, "clé-"+name, "v0.20.0"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func targetIDs(t *testing.T, st *store.Store) []string {
+	t.Helper()
+	ov, err := st.Overview(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, x := range ov.Targets {
+		ids = append(ids, x.ID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// QA 10 : le chart lit tout le cluster, l'Argonis de chaque agent k3s lit les pods de son nœud
+// (le schéma de docs/kubernetes.md). Un agent ne voit pas le pod du chart (l'identité du kubelet
+// ne liste que les pods de son nœud) : c'est le principal qui retire ses pods, sans quoi chaque
+// faille d'un pod est comptée deux fois.
+func TestAgentPodsYieldToChart(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	agent := func() report.Report {
+		return report.Report{
+			HostName: "agent-1", DockerOK: true, IntervalS: 3600,
+			Images: map[string]report.Inventory{"sha256:mongo": {}, "sha256:outil": {}},
+			Kube:   &report.KubeCluster{Cluster: "banc", Node: "agent-1"},
+			Containers: []report.Container{
+				podOf("banc", "bases/mongo", "mongo"),
+				{Name: "outil", Image: "outil", ImageID: "sha256:outil", State: "running", Deploy: &report.Deploy{Runtime: report.RuntimeDocker}},
+			},
+		}
+	}
+	joinSecondary(t, st, "agent-1")
+	// L'agent envoie avant que le chart soit là : ses pods comptent.
+	if err := Apply(ctx, st, "agent-1", store.RoleSecondary, agent()); err != nil {
+		t.Fatal(err)
+	}
+	if ids := targetIDs(t, st); !slices.Contains(ids, "agent-1/container:bases/mongo") {
+		t.Fatalf("sans chart, les pods de l'agent sont perdus : %v", ids)
+	}
+
+	// Le chart, en principal dans le cluster, lit tous les pods.
+	chart := report.Report{
+		NoHost: true, DockerOK: true, IntervalS: 3600, Images: map[string]report.Inventory{},
+		Kube:       &report.KubeCluster{Cluster: "banc", Nodes: []string{"srv-1", "agent-1", "agent-2"}},
+		Containers: []report.Container{podOf("banc", "bases/mongo", "mongo")},
+	}
+	if err := Apply(ctx, st, "banc", store.RolePrimary, chart); err != nil {
+		t.Fatal(err)
+	}
+	// Envoi suivant de l'agent : ses pods partent, son conteneur Docker et son hôte restent.
+	if err := Apply(ctx, st, "agent-1", store.RoleSecondary, agent()); err != nil {
+		t.Fatal(err)
+	}
+	ids := targetIDs(t, st)
+	if slices.Contains(ids, "agent-1/container:bases/mongo") {
+		t.Errorf("pod compté deux fois : %v", ids)
+	}
+	for _, want := range []string{"banc/container:bases/mongo", "agent-1/container:outil", "agent-1/host"} {
+		if !slices.Contains(ids, want) {
+			t.Errorf("%s manque : %v", want, ids)
+		}
+	}
+	// Le principal ne redemande pas les images des pods : l'agent ne les analyse pas à chaque
+	// tour pour rien. Celles de ses conteneurs Docker restent dues.
+	miss, err := MissingImages(ctx, st, "agent-1", []string{"sha256:mongo", "sha256:nouveau-pod", "sha256:outil"})
+	if err != nil || len(miss) != 0 {
+		t.Errorf("images demandées à l'agent : %v (%v)", miss, err)
+	}
+	if err := st.ReplacePackages(ctx, ImageSource("agent-1", "sha256:outil"), nil, "lecture impossible"); err != nil {
+		t.Fatal(err)
+	}
+	if miss, _ := MissingImages(ctx, st, "agent-1", []string{"sha256:nouveau-pod", "sha256:outil"}); !slices.Equal(miss, []string{"sha256:outil"}) {
+		t.Errorf("image Docker à relire : %v", miss)
+	}
+	nodes, err := st.Nodes(ctx, store.WholeFleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes {
+		if n.Name == "agent-1" && !strings.Contains(n.LastError, "déjà lu en entier par Argonis dans un pod (machine banc)") {
+			t.Errorf("agent-1 ne dit pas pourquoi ses pods manquent : %q", n.LastError)
+		}
+	}
+
+	// Un autre cluster, ou un nœud que le chart ne liste pas, garde ses pods.
+	other := agent()
+	other.Kube = &report.KubeCluster{Cluster: "preprod", Node: "pp-1"}
+	other.Containers[0] = podOf("preprod", "catalogue/api", "mongo")
+	joinSecondary(t, st, "pp-1")
+	if err := Apply(ctx, st, "pp-1", store.RoleSecondary, other); err != nil {
+		t.Fatal(err)
+	}
+	if ids := targetIDs(t, st); !slices.Contains(ids, "pp-1/container:catalogue/api") {
+		t.Errorf("pod d'un autre cluster retiré : %v", ids)
+	}
+	if r, err := st.ClusterReader(ctx, "agent-9", "banc", "agent-9", time.Now()); err != nil || r != "" {
+		t.Errorf("nœud absent de la liste du chart : lecteur %q (%v)", r, err)
+	}
+	// Un chart qui n'envoie plus rien (désinstallé) ne cache pas les pods des nœuds.
+	if r, err := st.ClusterReader(ctx, "agent-1", "banc", "agent-1", time.Now().Add(4*time.Hour)); err != nil || r != "" {
+		t.Errorf("chart silencieux : lecteur %q (%v)", r, err)
+	}
+}
+
+// Le chart en secondaire d'un principal hors du cluster : même chose ; révoqué, il ne cache plus
+// rien.
+func TestAgentPodsYieldToSecondaryChart(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	joinSecondary(t, st, "chart-banc")
+	joinSecondary(t, st, "agent-1")
+	chart := report.Report{
+		NoHost: true, DockerOK: true, IntervalS: 3600, Images: map[string]report.Inventory{},
+		Kube:       &report.KubeCluster{Cluster: "banc"},
+		Containers: []report.Container{podOf("banc", "bases/mongo", "mongo")},
+	}
+	if err := Apply(ctx, st, "chart-banc", store.RoleSecondary, chart); err != nil {
+		t.Fatal(err)
+	}
+	agent := report.Report{
+		HostName: "agent-1", DockerOK: true, IntervalS: 3600, Images: map[string]report.Inventory{"sha256:mongo": {}},
+		Kube:       &report.KubeCluster{Cluster: "banc", Node: "agent-1"},
+		Containers: []report.Container{podOf("banc", "bases/mongo", "mongo")},
+	}
+	if err := Apply(ctx, st, "agent-1", store.RoleSecondary, agent); err != nil {
+		t.Fatal(err)
+	}
+	if ids := targetIDs(t, st); slices.Contains(ids, "agent-1/container:bases/mongo") || !slices.Contains(ids, "chart-banc/container:bases/mongo") {
+		t.Errorf("chart secondaire : %v", ids)
+	}
+	if err := st.RevokeNode(ctx, "chart-banc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, st, "agent-1", store.RoleSecondary, agent); err != nil {
+		t.Fatal(err)
+	}
+	if ids := targetIDs(t, st); !slices.Contains(ids, "agent-1/container:bases/mongo") {
+		t.Errorf("chart révoqué : les pods de l'agent restent cachés : %v", ids)
+	}
+}

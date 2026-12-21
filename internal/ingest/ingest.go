@@ -49,8 +49,17 @@ func MissingImages(ctx context.Context, st *store.Store, node string, ids []stri
 	if len(ids) > report.MaxImages*4 {
 		return nil, fmt.Errorf("trop d'images (%d)", len(ids))
 	}
+	// Les pods d'un nœud dont le cluster est lu ailleurs ne sont pas gardés (yieldPods) : leurs
+	// images ne sont pas à analyser.
+	used, yielding, err := st.YieldedSources(ctx, node, time.Now())
+	if err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, id := range ids {
+		if yielding && !used[ImageSource(node, clip(id))] {
+			continue
+		}
 		ok, err := st.HasSource(ctx, ImageSource(node, clip(id)))
 		if err != nil {
 			return nil, err
@@ -77,6 +86,9 @@ func storeHostFacts(ctx context.Context, st *store.Store, host string, r *report
 // Apply enregistre l'inventaire d'une machine.
 func Apply(ctx context.Context, st *store.Store, node, role string, r report.Report) error {
 	if err := validate(&r); err != nil {
+		return err
+	}
+	if err := yieldPods(ctx, st, node, &r); err != nil {
 		return err
 	}
 	targets, err := targetsOf(ctx, st, node, &r)

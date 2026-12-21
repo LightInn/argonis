@@ -3,10 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
@@ -288,4 +290,60 @@ WHERE n.revoked = 0 AND k.node = '' AND k.nodes != ''`, func(r *sql.Rows) error 
 		slices.Sort(ns)
 	}
 	return by, err
+}
+
+// ClusterReader rend le nom de la machine qui lit déjà tout le cluster depuis un pod (le chart :
+// kube_coverage sans nœud), pour le nœud node de ce cluster qu'envoie reporter ; "" s'il n'y en
+// a pas. Une telle machine compte si elle n'est ni révoquée ni silencieuse (un chart désinstallé
+// ne doit pas cacher les pods du nœud) et si, quand elle liste les nœuds, node en fait partie.
+//
+// Sur un agent k3s, l'Argonis du nœud ne peut pas le savoir seul : l'identité du kubelet ne
+// liste que les pods de son nœud (autorisation Node), il ne voit pas le pod du chart. Le
+// principal, lui, reçoit les deux inventaires.
+func (s *Store) ClusterReader(ctx context.Context, reporter, cluster, node string, at time.Time) (string, error) {
+	var found string
+	err := s.each(ctx, `SELECT k.reporter, k.nodes, n.last_seen, n.interval_s FROM kube_coverage k JOIN nodes n ON n.name = k.reporter
+WHERE n.revoked = 0 AND k.node = '' AND k.cluster = ? AND k.reporter != ? ORDER BY k.reporter`, func(r *sql.Rows) error {
+		var name, nodes, seen string
+		var interval int64
+		if err := r.Scan(&name, &nodes, &seen, &interval); err != nil {
+			return err
+		}
+		n := Node{LastSeen: ParseTime(seen), Interval: time.Duration(interval) * time.Second}
+		if found != "" || n.Silent(at) {
+			return nil
+		}
+		if nodes != "" && !slices.Contains(strings.Split(nodes, "\n"), node) {
+			return nil
+		}
+		found = name
+		return nil
+	}, cluster, reporter)
+	return found, err
+}
+
+// YieldedSources : pour un nœud dont une autre machine lit déjà tout le cluster
+// (ClusterReader), les sources d'image de ses cibles présentes, et yielding vrai ; faux s'il
+// garde ses pods. Le principal retire les pods d'un tel nœud (ingest) : sans ce filtre, il
+// demanderait leurs images à chaque tour, et l'agent les analyserait chaque fois pour rien.
+func (s *Store) YieldedSources(ctx context.Context, reporter string, at time.Time) (used map[string]bool, yielding bool, err error) {
+	var cluster, node string
+	err = s.db.QueryRowContext(ctx, `SELECT cluster, node FROM kube_coverage WHERE reporter = ?`, reporter).Scan(&cluster, &node)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && node == "") {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if reader, err := s.ClusterReader(ctx, reporter, cluster, node, at); err != nil || reader == "" {
+		return nil, false, err
+	}
+	used = map[string]bool{}
+	err = s.each(ctx, `SELECT source FROM targets WHERE node = ? AND present = 1`, func(r *sql.Rows) error {
+		var src string
+		err := r.Scan(&src)
+		used[src] = true
+		return err
+	}, reporter)
+	return used, true, err
 }

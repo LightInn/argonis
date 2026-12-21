@@ -165,7 +165,8 @@ func openWhileServing(ctx context.Context, path string, opening *web.Opening, er
 			return nil, err
 		}
 		slog.Warn("ouverture de la base", "erreur", err, "nouvel essai dans", delay)
-		opening.Failed(openCause(err), time.Now().Add(delay))
+		cause, waiting := openCause(err)
+		opening.Failed(cause, waiting, time.Now().Add(delay))
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
@@ -178,18 +179,19 @@ func openWhileServing(ctx context.Context, path string, opening *web.Opening, er
 }
 
 // openCause : la cause d'un échec d'ouverture, dite sans chemin ni détail interne (la page
-// d'attente est publique ; le journal a l'erreur complète).
-func openCause(err error) string {
+// d'attente est publique ; le journal a l'erreur complète). waiting : la base est seulement
+// tenue par une autre écriture, l'ouverture aboutira quand elle se termine.
+func openCause(err error) (cause string, waiting bool) {
 	msg := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(msg, "locked") || strings.Contains(msg, "busy"):
-		return "la base est tenue par une autre écriture (mise à niveau du collecteur ?)"
+		return "la base est tenue par une autre écriture (mise à niveau du collecteur ?)", true
 	case os.IsPermission(err) || strings.Contains(msg, "permission denied") || strings.Contains(msg, "readonly"):
-		return "accès à la base refusé (droits du fichier ou du dossier)"
+		return "accès à la base refusé (droits du fichier ou du dossier)", false
 	case os.IsNotExist(err) || strings.Contains(msg, "no such file") || strings.Contains(msg, "unable to open"):
-		return "base introuvable ou impossible à créer (dossier absent ?)"
+		return "base introuvable ou impossible à créer (dossier absent ?)", false
 	}
-	return "erreur à l'ouverture de la base (journalctl -u argonis-web)"
+	return "erreur à l'ouverture de la base (journalctl -u argonis-web)", false
 }
 
 // servers : les écoutes en cours ; la panne de l'une les arrête toutes.

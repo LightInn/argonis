@@ -34,7 +34,14 @@ func TestOpening(t *testing.T) {
 			t.Fatalf("%s sans CSP", p)
 		}
 	}
-	o.Failed("accès à la base refusé", time.Now().Add(4*time.Second))
+	o.Failed("la base est tenue par une autre écriture", true, time.Now().Add(time.Second))
+	if rec := get("/healthz"); rec.Header().Get("X-Argonis-State") != StateOpening {
+		t.Fatalf("base tenue : %v", rec.Header())
+	}
+	o.Failed("accès à la base refusé", false, time.Now().Add(4*time.Second))
+	if rec := get("/healthz"); rec.Header().Get("X-Argonis-State") != StateFailed {
+		t.Fatalf("base inaccessible : %v", rec.Header())
+	}
 	if rec := get("/"); !strings.Contains(rec.Body.String(), "Dernier essai : accès à la base refusé") || !strings.Contains(rec.Body.String(), "Nouvel essai automatique dans") {
 		t.Fatalf("cause absente : %s", rec.Body.String())
 	}

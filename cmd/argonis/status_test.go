@@ -72,18 +72,28 @@ func TestStatus(t *testing.T) {
 	}
 }
 
-// Dashboard qui écoute en attendant sa base : en marche, et la ligne le dit.
+// Dashboard qui écoute en attendant sa base : en marche au premier essai ; un échec, avec sa
+// cause, rend la ligne fausse (le dashboard ne sert aucune page).
 func TestStatusWhileOpening(t *testing.T) {
 	o, err := web.NewOpening("9.9.9")
 	if err != nil {
 		t.Fatal(err)
 	}
-	o.Failed("la base est tenue par une autre écriture", time.Now().Add(time.Second))
 	ts := httptest.NewServer(o)
 	defer ts.Close()
-	l := statusWeb(context.Background(), ts.Listener.Addr().String(), time.Now(), &http.Client{Timeout: time.Second})
-	if !l.ok || l.version != "9.9.9" || l.base != "base en cours d'ouverture : la base est tenue par une autre écriture" {
-		t.Fatalf("%+v", l)
+	look := func() statusLine {
+		return statusWeb(context.Background(), ts.Listener.Addr().String(), time.Now(), &http.Client{Timeout: time.Second})
+	}
+	if l := look(); !l.ok || l.version != "9.9.9" || l.base != "base en cours d'ouverture" {
+		t.Fatalf("premier essai : %+v", l)
+	}
+	o.Failed("la base est tenue par une autre écriture", true, time.Now().Add(time.Second))
+	if l := look(); l.ok || l.state != "attend la base" || l.base != "la base est tenue par une autre écriture" {
+		t.Fatalf("base tenue : %+v", l)
+	}
+	o.Failed("accès à la base refusé", false, time.Now().Add(time.Second))
+	if l := look(); l.ok || l.state != "base inaccessible" || l.base != "accès à la base refusé" {
+		t.Fatalf("base inaccessible : %+v", l)
 	}
 }
 

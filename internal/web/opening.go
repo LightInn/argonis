@@ -13,18 +13,31 @@ import (
 
 // Opening sert le dashboard tant que sa base n'est pas ouverte : le processus écoute dès son
 // lancement, même si le collecteur tient la base (mise à niveau) ou si l'ouverture échoue.
-// /healthz répond tout de suite (en-tête X-Argonis-State: ouverture), le style et les icônes
-// sont servis, et toute autre adresse reçoit une page d'attente sobre qui se recharge seule,
-// avec la cause du dernier échec. Elle ne lit rien : ni base, ni session.
+// /healthz répond tout de suite, le style et les icônes sont servis, et toute autre adresse
+// reçoit une page d'attente sobre qui se recharge seule, avec la cause du dernier échec. Elle
+// ne lit rien : ni base, ni session.
+//
+// En-têtes de /healthz : X-Argonis-State vaut StateOpening tant que l'ouverture est en cours
+// ou attend une base tenue par une autre écriture (elle aboutira seule), StateFailed quand le
+// dernier essai a échoué pour une autre raison (droits, dossier, base illisible : il faut
+// intervenir) ; X-Argonis-Cause dit pourquoi.
 type Opening struct {
 	version string
 	page    *template.Template
 	static  http.Handler
 
-	mu    sync.Mutex
-	cause string
-	retry time.Time
+	mu      sync.Mutex
+	cause   string
+	waiting bool // la cause est une base tenue : l'ouverture aboutira seule
+	retry   time.Time
 }
+
+// États de /healthz pendant l'ouverture (en-tête X-Argonis-State). Sans cet en-tête, la base
+// est ouverte.
+const (
+	StateOpening = "ouverture"
+	StateFailed  = "erreur"
+)
 
 // NewOpening prépare la page d'attente.
 func NewOpening(version string) (*Opening, error) {
@@ -37,11 +50,21 @@ func NewOpening(version string) (*Opening, error) {
 }
 
 // Failed note l'échec d'un essai : cause lisible (sans chemin ni détail interne, la page est
-// publique) et date du prochain essai.
-func (o *Opening) Failed(cause string, retry time.Time) {
+// publique), base seulement tenue par une autre écriture (waiting) ou non, date du prochain essai.
+func (o *Opening) Failed(cause string, waiting bool, retry time.Time) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.cause, o.retry = cause, retry
+	o.cause, o.waiting, o.retry = cause, waiting, retry
+}
+
+// State : StateOpening ou StateFailed, comme /healthz le dit.
+func (o *Opening) State() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.cause == "" || o.waiting {
+		return StateOpening
+	}
+	return StateFailed
 }
 
 // Cause : le dernier échec noté (vide : l'ouverture est en cours).
@@ -60,7 +83,7 @@ func (o *Opening) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == pathHealthz:
 		h.Set("X-Argonis-Version", o.version)
-		h.Set("X-Argonis-State", "ouverture")
+		h.Set("X-Argonis-State", o.State())
 		if c := o.Cause(); c != "" {
 			h.Set("X-Argonis-Cause", c)
 		}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/web"
 )
 
 // argonis status : une ligne par service du principal (collecteur, dashboard) et une pour la
@@ -68,8 +69,8 @@ func cmpOr(s, def string) string {
 // statusLines interroge la base puis le dashboard ; ok : tout répond.
 func statusLines(ctx context.Context, cfg config.Config, now time.Time, hc *http.Client) ([]statusLine, bool) {
 	base, collector := statusBase(ctx, cfg.DBPath, now)
-	web := statusWeb(ctx, cfg.Listen, now, hc)
-	lines := []statusLine{collector, web, base}
+	dashboard := statusWeb(ctx, cfg.Listen, now, hc)
+	lines := []statusLine{collector, dashboard, base}
 	ok := true
 	for _, l := range lines {
 		ok = ok && l.ok
@@ -174,12 +175,20 @@ func statusWeb(ctx context.Context, listen string, now time.Time, hc *http.Clien
 	l.state, l.ok = "en marche", true
 	l.version = resp.Header.Get("X-Argonis-Version")
 	l.detail = fmt.Sprintf("/healthz en %d ms", time.Since(t0).Milliseconds())
-	if resp.Header.Get("X-Argonis-State") == "ouverture" {
+	// Base pas encore ouverte : le processus répond, mais aucune page. Une cause (base tenue
+	// longtemps, droits, dossier) fait de la ligne un échec : le dashboard est inutilisable.
+	switch state, cause := resp.Header.Get("X-Argonis-State"), resp.Header.Get("X-Argonis-Cause"); {
+	case state == web.StateFailed:
+		l.state, l.ok, l.base = "base inaccessible", false, cause
+	case state == web.StateOpening && cause != "":
+		l.state, l.ok, l.base = "attend la base", false, cause
+	case state == web.StateOpening:
 		l.base = "base en cours d'ouverture"
-		if c := resp.Header.Get("X-Argonis-Cause"); c != "" {
-			l.base += " : " + c
-		}
-	} else if at := store.ParseTime(resp.Header.Get("X-Argonis-Snapshot")); !at.IsZero() {
+	}
+	if l.base != "" {
+		return l
+	}
+	if at := store.ParseTime(resp.Header.Get("X-Argonis-Snapshot")); !at.IsZero() {
 		l.base = "constats calculés il y a " + ago(now.Sub(at))
 	} else {
 		l.base = "premier calcul des constats en cours"

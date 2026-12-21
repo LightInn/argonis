@@ -96,9 +96,16 @@ absent=$tmp/absent/argonis.db
 start_serve "$absent"
 sleep 3
 kill -0 "$serve" 2>/dev/null || fail "serve est sorti faute de base (boucle de redémarrages)"
-cause=$(curl -s -D - -o /dev/null "http://127.0.0.1:$port/healthz" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-argonis-cause"{print $2}')
-echo "serve : base impossible à ouvrir, toujours en marche ; cause affichée : $cause"
+headers=$(curl -s -D - -o /dev/null "http://127.0.0.1:$port/healthz" | tr -d '\r')
+cause=$(awk -F': ' 'tolower($1)=="x-argonis-cause"{print $2}' <<<"$headers")
+state=$(awk -F': ' 'tolower($1)=="x-argonis-state"{print $2}' <<<"$headers")
+echo "serve : base impossible à ouvrir, toujours en marche ; état $state, cause affichée : $cause"
 [ -n "$cause" ] || fail "/healthz, ouverture en échec : pas de cause"
+[ "$state" = erreur ] || fail "/healthz, ouverture en échec : état « $state » (erreur attendu)"
+if out=$(ARGONIS_DB=$absent ARGONIS_LISTEN=127.0.0.1:$port "$bin" status 2>&1); then
+	fail "argonis status : code 0 alors que le dashboard n'a pas de base"
+fi
+grep -q "^dashboard .*base inaccessible" <<<"$out" || fail "argonis status ne dit pas « base inaccessible » : $out"
 curl -s "http://127.0.0.1:$port/" | grep -q "Dernier essai" || fail "/, ouverture en échec : cause absente de la page"
 mkdir "$tmp/absent"
 wait_page 40 || fail "/ ne répond pas 40 s après que la base est devenue possible"

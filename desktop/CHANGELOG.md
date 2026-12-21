@@ -1,5 +1,18 @@
 # Changelog — Argonis Desktop
 
+## [0.16.0] - 2026-12-21
+
+### Nouveautés
+
+- MCP : `argonis_actions` répond en forme compacte par défaut, une ligne par geste (titre, genre, urgence, cibles comptées, failles corrigées, décision), au lieu de tout le plan détaillé (205 000 caractères sur un parc de 96 gestes). Le détail d'un geste se demande par son identifiant (`ids`), tout le plan par `detail`. Suivi de la v0.20 : le geste `version` (version non déterminée) est de l'entretien, jamais urgent, et dit « 12 failles non évaluées, dont 3 exploitées ailleurs » ; une distribution k3s dont une version manque est un « geste non évalué » ; une machine secondaire jamais contrôlée dit pourquoi elle n'est pas vérifiée ; le MCP décrit le chemin d'une dépendance, la décision proposée, les nouvelles raisons de pertinence et la source des images reconstruites.
+- Intrusions : une référence se valide en laissant des éléments de côté (serveur v0.20). Dans le desktop, chaque élément d'une liste ou d'un lot déplié a un interrupteur ; éteint, il n'est pas validé (« J'ai relu : valider 3, laisser 2 de côté », « Valider les 12 (2 de côté) ») et attend, en signalant s'il change. Le MCP `argonis_intrusion_validate` accepte `except` (tout sauf ces éléments) et `only` (exactement ceux-là), avec la même règle : liste montrée, accord obtenu, `pending_digest` ; un `except` qui laisse passer un accès à relire seul demande `all`. Un serveur plus ancien, qui validerait toute la liste, est sondé d'abord et ne reçoit rien.
+- **MCP** : `argonis_triage` accepte `group` pour décider en une fois de tous les constats d'une faille sur un paquet dans un projet (serveur v0.20 et suivants ; un serveur plus ancien ne décide que le constat désigné, et l'outil le dit), et invite l'assistant à proposer la décision `suggested` qu'Argonis donne pour un constat hors d'atteinte.
+
+### Corrections
+
+- Une exposition supposée (port publié sur une machine sans adresse publique lue) se lit « exposé ? » dans la liste des failles et « EXPO 10 ? » dans le détail de la priorité.
+- **MCP :** `argonis_triage` explique qu'un geste `expose` se dit `false_positive` (avec une note) quand Argonis croit à tort une cible joignable d'Internet (issue 36) ; il faut un serveur qui le prend en charge.
+
 ## [0.15.0] - 2026-12-21
 
 ### Nouveautés

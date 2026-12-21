@@ -1,5 +1,0 @@
----
-"argonis": minor
----
-
-**Interfaces d'administration ouvertes sur Internet :** un geste « Fermer à Internet l'interface d'administration … », urgent et annoncé par une alerte comme une base ouverte, pour le tableau de bord de Coolify (port 8000), celui de Traefik (8080, seulement avec `--api.insecure`), Portainer, Adminer, phpMyAdmin, pgAdmin, Kibana, Grafana, Netdata, un registre Docker, l'API Docker sans TLS (2375), un relais du socket Docker, etcd et le port en lecture seule du kubelet. Le geste vaut pour un conteneur qui publie le port de l'interface sur une adresse ouverte, ou pour un programme de l'hôte qui l'écoute ainsi. L'API Docker passe en tête, « sans authentification ». Les étapes rappellent que Docker publie ses ports avant ufw et disent comment fermer : 127.0.0.1 et un tunnel SSH, ou le proxy en HTTPS. Pour Coolify : son domaine d'instance, puis `docker-compose.custom.yml`, en gardant la version qui tourne. Pour son Traefik : l'onglet Proxy. Sur une machine sans adresse publique, le geste devient « Vérifier ». La décision « Pas exposée » le tient. API : `service.admin`, `host_listen.admin[]` dans le rapport d'un secondaire.

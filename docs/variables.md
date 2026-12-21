@@ -36,7 +36,7 @@ Cette page est vérifiée par un test (`cmd/argonis/docs_test.go`) : chaque vari
 | `ARGONIS_MATCH_INTERVAL` | `30m` | `scan.match_interval` | correspondance OSV seule |
 | `ARGONIS_HOST_ROOT` | `/` | — | racine du système à inventorier |
 | `ARGONIS_TMP_DIR` | `/var/lib/argonis/tmp` | — | export temporaire des images (prévoir la taille de la plus grosse image) |
-| `ARGONIS_DOCKER` | `auto` (hors d'un pod ; `false` dedans) | — | inventaire des conteneurs Docker : `auto` les lit dès que Docker est là, même installé après Argonis (vérifié toutes les 10 secondes : son arrivée lance une analyse) ; `true` l'exige (son absence est signalée) ; `false` ne le lit jamais, et un Docker présent devient un geste d'entretien « Docker tourne sur … mais n'est pas lu » |
+| `ARGONIS_DOCKER` | `auto` (hors d'un pod ; `false` dedans) | — | inventaire des conteneurs Docker : `auto` les lit dès que Docker est là, même installé après Argonis (vérifié toutes les 10 secondes : son arrivée lance une analyse) ; `true` l'exige (son absence est signalée) ; `false` ne le lit jamais, et un Docker présent devient un geste d'entretien « Docker tourne sur … mais n'est pas lu » ; `1`, `0`, `True`… valent `true` ou `false` |
 | `ARGONIS_OWN_IMAGES` | vide | `origin.own_images` (s'ajoute) | motifs des images que vous développez, ex. `ghcr.io/moi/*` ([origine](failles.md#ce-que-vous-développez-et-ce-que-vous-utilisez)) |
 | `ARGONIS_INTRUSION_INTERVAL` | `24h` | `intrusion.interval` | fréquence du contrôle d'intrusion (au moins `1h`) ; `off` pour le couper |
 | `ARGONIS_INTRUSION_HOUR` | `3` | `intrusion.hour` | heure creuse de lancement (0 à 23, heure du serveur) |

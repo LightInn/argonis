@@ -254,6 +254,9 @@ var offVars = map[string]string{
 	report.SourceIncus:  "ARGONIS_INCUS",
 }
 
+// offValues : les écritures de « faux » qu'Argonis accepte (strconv.ParseBool), pour le motif de sed.
+const offValues = "(false|False|FALSE|0|f|F)"
+
 // offHow : les étapes et la commande qui rallument la source. La commande ne change que la
 // ligne « VARIABLE=false » des fichiers d'Argonis (jamais une autre valeur), puis redémarre
 // le service, qui lance aussitôt une analyse (sources changées).
@@ -278,11 +281,11 @@ func offHow(s *ScanSource) ([]string, string) {
 	steps := []string{
 		v + "=false coupe cette source sur " + s.Reporter + " : " + what + ", leurs failles sont inconnues, pas absentes.",
 		"Cette valeur vient souvent de l'installation, quand la source n'était pas encore là. En auto, elle est lue tant qu'elle est présente, sans erreur si elle disparaît.",
-		"La commande ne change que la ligne " + v + "=false des fichiers de /etc/argonis, puis redémarre " + unit + ", qui lance aussitôt une analyse.",
+		"La commande ne change que la ligne " + v + "=false (ou 0) des fichiers de /etc/argonis, puis redémarre " + unit + ", qui lance aussitôt une analyse.",
 		"Si c'est voulu (source hors du périmètre), écarter ce geste.",
 	}
 	if s.Kind == report.SourceKube {
 		steps[1] = "Cette valeur se pose quand un autre Argonis lit tout le cluster (chart) : ce n'est pas le cas ici. En auto, le nœud lit ses pods et les laisse au chart s'il est installé un jour."
 	}
-	return steps, "sudo sed -i 's/^" + v + "=false$/" + v + "=auto/' /etc/argonis/*.env\nsudo systemctl restart " + unit
+	return steps, "sudo sed -i -E 's/^" + v + "=" + offValues + "$/" + v + "=auto/' /etc/argonis/*.env\nsudo systemctl restart " + unit
 }

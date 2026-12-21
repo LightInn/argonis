@@ -31,7 +31,7 @@ func TestOffSources(t *testing.T) {
 	if !ok {
 		t.Fatalf("geste Docker absent : %v", titles)
 	}
-	if docker.Command != "sudo sed -i 's/^ARGONIS_DOCKER=false$/ARGONIS_DOCKER=auto/' /etc/argonis/*.env\nsudo systemctl restart argonis-collector" {
+	if docker.Command != "sudo sed -i -E 's/^ARGONIS_DOCKER=(false|False|FALSE|0|f|F)$/ARGONIS_DOCKER=auto/' /etc/argonis/*.env\nsudo systemctl restart argonis-collector" {
 		t.Errorf("commande Docker : %q", docker.Command)
 	}
 	for _, title := range []string{
@@ -77,7 +77,7 @@ func TestOffSources(t *testing.T) {
 // Sur un secondaire, la commande redémarre son service ; la commande ne touche qu'une ligne.
 func TestOffHowSecondary(t *testing.T) {
 	steps, cmd := offHow(&ScanSource{Source: report.Source{Kind: report.SourceIncus, Off: true}, Reporter: "srv-b", Secondary: true})
-	if cmd != "sudo sed -i 's/^ARGONIS_INCUS=false$/ARGONIS_INCUS=auto/' /etc/argonis/*.env\nsudo systemctl restart argonis-secondary" {
+	if cmd != "sudo sed -i -E 's/^ARGONIS_INCUS=(false|False|FALSE|0|f|F)$/ARGONIS_INCUS=auto/' /etc/argonis/*.env\nsudo systemctl restart argonis-secondary" {
 		t.Errorf("commande : %q", cmd)
 	}
 	if !strings.Contains(strings.Join(steps, " "), "écarter ce geste") {

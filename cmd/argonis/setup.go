@@ -206,7 +206,7 @@ func firstScan(ctx context.Context, p setup.Plan, d setup.Detected) bool {
 // sourcesChanged : le plan change ce que le collecteur lit (Docker, Coolify).
 func sourcesChanged(p setup.Plan, d setup.Detected) bool {
 	cur := d.Current
-	old := cmp.Or(cur["ARGONIS_DOCKER"], "true") // défaut des versions qui n'écrivaient pas auto
+	old := config.Mode(cmp.Or(cur["ARGONIS_DOCKER"], "true")) // défaut des versions qui n'écrivaient pas auto
 	readOld, readNew := config.Enabled(old, d.Docker), config.Enabled(p.Docker, d.Docker)
 	if readOld != readNew {
 		return true
@@ -227,7 +227,7 @@ func printDockerNote(p setup.Plan, d setup.Detected) {
 	}
 	fmt.Printf("\n  Docker tourne ici (%d conteneurs) mais n'est pas lu : ARGONIS_DOCKER=false.\n", d.Containers)
 	fmt.Println("  Pour le lire dès qu'il est là :")
-	fmt.Println("    sudo sed -i 's/^ARGONIS_DOCKER=false$/ARGONIS_DOCKER=auto/' /etc/argonis/*.env")
+	fmt.Println("    sudo sed -i -E 's/^ARGONIS_DOCKER=(false|False|FALSE|0|f|F)$/ARGONIS_DOCKER=auto/' /etc/argonis/*.env")
 	fmt.Printf("    sudo systemctl restart %s\n", unit)
 }
 

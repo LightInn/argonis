@@ -391,8 +391,10 @@ func TestKeepRewritesDockerOnly(t *testing.T) {
 	if m := DockerMode(nil); m != "auto" {
 		t.Errorf("installation neuve : ARGONIS_DOCKER=%s", m)
 	}
-	if m := DockerMode(map[string]string{"ARGONIS_DOCKER": "false"}); m != "false" {
-		t.Errorf("false en place : %s", m)
+	for v, want := range map[string]string{"false": "false", "0": "false", "FALSE": "false", "1": "true", "True": "true", "auto": "auto"} {
+		if m := DockerMode(map[string]string{"ARGONIS_DOCKER": v}); m != want {
+			t.Errorf("ARGONIS_DOCKER=%s en place : %s, attendu %s", v, m, want)
+		}
 	}
 	d := Detected{Docker: true, Containers: 21}
 	if s := Summary(Plan{Role: Primary, NodeName: "vps1", Docker: "false"}, d); !strings.Contains(s, "non lu (ARGONIS_DOCKER=false)") {

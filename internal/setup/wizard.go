@@ -13,6 +13,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	"charm.land/huh/v2"
 
+	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/link"
 )
 
@@ -199,7 +200,7 @@ func (w Wizard) askExisting(ctx context.Context, p *Plan) (keep bool, err error)
 // DockerMode : la valeur d'ARGONIS_DOCKER à écrire : celle en place, sinon auto (Docker lu dès
 // qu'il est là, même installé après Argonis).
 func DockerMode(cur map[string]string) string {
-	if v := cur[envDocker]; v == "true" || v == dockerOff || v == dockerAuto {
+	if v := config.Mode(cur[envDocker]); v == "true" || v == dockerOff || v == dockerAuto {
 		return v
 	}
 	return dockerAuto

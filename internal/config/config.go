@@ -318,11 +318,11 @@ func parseIntrusion(c *Config) error {
 // (Enabled) : installés après Argonis, ils sont lus sans le redémarrer.
 func parseRuntimes(c *Config) error {
 	inPod := os.Getenv("KUBERNETES_SERVICE_HOST") != ""
-	c.Docker = env("ARGONIS_DOCKER", "auto")
+	c.Docker = Mode(env("ARGONIS_DOCKER", ModeAuto))
 	if inPod {
-		c.Docker = env("ARGONIS_DOCKER", "false")
+		c.Docker = Mode(env("ARGONIS_DOCKER", ModeOff))
 	}
-	c.Incus = env("ARGONIS_INCUS", "auto")
+	c.Incus = Mode(env("ARGONIS_INCUS", ModeAuto))
 	if err := oneOf("ARGONIS_DOCKER", c.Docker, "auto", "true", "false"); err != nil {
 		return err
 	}
@@ -429,6 +429,15 @@ const (
 	ModeOn   = "true"  // exigée : son absence est signalée
 	ModeOff  = "false" // jamais lue
 )
+
+// Mode : la valeur d'un mode, booléens écrits autrement (1, 0, True, FALSE…, tout ce que lit
+// strconv.ParseBool, comme avant auto) ramenés à true ou false.
+func Mode(v string) string {
+	if b, err := strconv.ParseBool(v); err == nil {
+		return strconv.FormatBool(b)
+	}
+	return v
+}
 
 // Enabled : une source en mode mode (auto, true, false) est lue : exigée, ou présente en auto.
 func Enabled(mode string, present bool) bool { return mode == ModeOn || (mode == ModeAuto && present) }

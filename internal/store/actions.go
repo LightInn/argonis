@@ -123,6 +123,7 @@ type Action struct {
 	Auto    *ActionAuto    // hôte qui installe seul ses correctifs (voir autoupdate_actions.go)
 	OS      *ActionOSEnd   // système en fin de support (ActOSEnd, voir os_eol_actions.go)
 	Unread  *ActionUnread  // cibles jamais lues (ActUnread, voir unread_actions.go)
+	Version *ActionVersion // version non déterminée (ActVersion, voir version_actions.go)
 	// CoolifyResources : gestes d'image et de reconstruction, les ressources Coolify de leurs cibles, que
 	// Coolify sait redéployer (voir redeploy.go).
 	CoolifyResources []ActionCoolify
@@ -743,7 +744,7 @@ func (s *Store) gather(sn *snapshot, acc map[string]*actAcc, c *planCounts, kern
 	now := time.Now()
 	for i := range sn.findings {
 		f := &sn.findings[i]
-		if dismissedAt(f, now) || f.Relevance == relevance.Unused {
+		if dismissedAt(f, now) || f.Relevance == relevance.Unused || unknownVersion(acc, f) {
 			continue
 		}
 		if isKernelFinding(f) {
@@ -1746,7 +1747,7 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		return dbSteps(a, x)
 	case ActRestart:
 		return restartSteps(a, x.restart, target)
-	case ActBackup, ActOSEnd, ActCoverage, ActUnread:
+	case ActBackup, ActOSEnd, ActCoverage, ActUnread, ActVersion:
 		return upkeepSteps(a, x)
 	case ActMitigate:
 		return []string{
@@ -1767,6 +1768,8 @@ func upkeepSteps(a *Action, x *actAcc) ([]string, string) {
 		return osEndSteps(a, x)
 	case ActCoverage:
 		return coverageSteps(a, x)
+	case ActVersion:
+		return versionSteps(a), ""
 	}
 	return unreadSteps(a)
 }

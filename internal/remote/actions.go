@@ -152,6 +152,9 @@ type Action struct {
 	OS *ActionOSEnd `json:"os,omitempty"`
 	// Unread : pour un geste `unread`, les cibles jamais lues (voir unread.go).
 	Unread *ActionUnread `json:"unread,omitempty"`
+	// Version : pour un geste `version`, le logiciel dont la version n'a pas été déterminée (voir
+	// version.go).
+	Version *ActionVersion `json:"version,omitempty"`
 	// Ajoutés en v0.11, absents quand ils ne s'appliquent pas. Floating : image suivie par un tag
 	// flottant (latest, s6, ou « 11 » qui suit sa série), vérifiée par condensat ; Numbered : sa
 	// dernière version numérotée publiée. Series / NextSeries : la série en cours (« 7.17 ») et la
@@ -369,6 +372,7 @@ func PlanOf(p store.ActionPlan) Plan {
 		x.Auto = autoOf(a.Auto)
 		x.OS = osEndOf(a.OS)
 		x.Unread = unreadOf(a.Unread)
+		x.Version = versionOf(a.Version)
 		x.Decision = decisionOf(a.Decision)
 		x.Packages = packagesOf(a.Packages)
 		x.Builds = buildsOf(a.Builds)

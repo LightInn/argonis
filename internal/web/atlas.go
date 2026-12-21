@@ -377,7 +377,7 @@ var actionKindLabels = map[string]string{
 	store.ActService: "services de l'hôte", store.ActKernel: "noyau", store.ActRestart: "redémarrages", store.ActHarden: "bases mal réglées",
 	store.ActArgonis: "version d'Argonis",
 	store.ActBackup:  "bases sans sauvegarde trouvée", store.ActCoverage: "nœuds sans Argonis",
-	store.ActUnread: "cibles non lues", store.ActOSEnd: "systèmes en fin de support",
+	store.ActUnread: "cibles non lues", store.ActOSEnd: "systèmes en fin de support", store.ActVersion: "versions non déterminées",
 }
 
 func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
@@ -510,7 +510,7 @@ func (d *correctifsData) sortActions() []store.Action {
 			rest = append(rest, a)
 		}
 	}
-	for _, k := range []string{store.ActExpose, store.ActHarden, store.ActKernel, store.ActRestart, store.ActHost, store.ActService, store.ActImage, store.ActRebuild, store.ActDep, store.ActDeps, store.ActMitigate, store.ActOSEnd, store.ActArgonis, store.ActBackup, store.ActCoverage, store.ActUnread} {
+	for _, k := range []string{store.ActExpose, store.ActHarden, store.ActKernel, store.ActRestart, store.ActHost, store.ActService, store.ActImage, store.ActRebuild, store.ActDep, store.ActDeps, store.ActMitigate, store.ActOSEnd, store.ActArgonis, store.ActBackup, store.ActCoverage, store.ActUnread, store.ActVersion} {
 		if counts[k] > 0 {
 			d.Kinds = append(d.Kinds, kindCount{k, kindLabel(k, counts[k], checks), counts[k]})
 		}

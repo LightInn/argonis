@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/intel"
@@ -36,5 +38,48 @@ func TestUnknownVersionNeverUrgent(t *testing.T) {
 	must(t, err)
 	if plan.Urgent != 0 {
 		t.Errorf("version non déterminée : jamais urgent (%d)", plan.Urgent)
+	}
+}
+
+// Le masquage ne doit pas être muet : un geste d'entretien par image, jamais urgent, compte les
+// failles non évaluées et les exploitées ; aucun geste ne propose « (devel) → 7.5.11 ». La fiche
+// de la cible le montre.
+func TestUnknownVersionGesture(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	bin := "usr/share/grafana/bin/grafana"
+	must(t, st.ReplacePackages(ctx, "image:grafana", []Pkg{
+		{Ecosystem: "Go", Name: "github.com/grafana/grafana", Version: "(devel)", Location: bin},
+	}, ""))
+	must(t, st.SyncTargets(ctx, "k1", []Target{
+		{ID: "k1/pod:monitoring/grafana-0", Kind: "container", Name: "grafana-0", Image: "grafana/grafana:main", Source: "image:grafana"},
+		{ID: "k1/pod:monitoring/grafana-1", Kind: "container", Name: "grafana-1", Image: "grafana/grafana:main", Source: "image:grafana"},
+	}, ""))
+	var pvs []PkgVuln
+	for i, id := range []string{"GHSA-69j6-29vr-p3j9", "GHSA-8pjx-jj86-j47p", "GHSA-q3hx-3m6g-qcxw"} {
+		must(t, st.UpsertVuln(ctx, Vuln{ID: id, Severity: "HIGH", Score: 7.5, CVEs: []string{"CVE-2021-3922" + strconv.Itoa(i)}}))
+		pvs = append(pvs, PkgVuln{VulnID: id, Fixed: "7.5.11"})
+	}
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Go", "github.com/grafana/grafana", "(devel)"}, pvs))
+	must(t, st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2021-39220"}}))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if len(plan.Actions) != 1 {
+		t.Fatalf("un seul geste attendu, celui de la version : %+v", plan.Actions)
+	}
+	a := plan.Actions[0]
+	if a.Kind != ActVersion || a.Urgent || a.Fixes != 0 || len(a.Targets) != 2 {
+		t.Errorf("geste : %s urgent=%v corrige=%d cibles=%d", a.Kind, a.Urgent, a.Fixes, len(a.Targets))
+	}
+	if a.Title != "Grafana : version non déterminée, 3 failles non évaluées dont 1 exploitée ailleurs" {
+		t.Errorf("titre : %q", a.Title)
+	}
+	if len(a.Steps) < 2 || !strings.Contains(a.Steps[1], "org.opencontainers.image.version") {
+		t.Errorf("étapes : %q", a.Steps)
+	}
+	p, err := st.Actions(ctx, "", "k1/pod:monitoring/grafana-1")
+	must(t, err)
+	if len(p.Actions) != 1 || p.Actions[0].Kind != ActVersion {
+		t.Errorf("fiche de la cible : %+v", p.Actions)
 	}
 }

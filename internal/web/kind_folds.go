@@ -91,6 +91,7 @@ var kindNouns = map[string][2]string{
 	store.ActBackup:   {"base sans sauvegarde trouvée", "bases sans sauvegarde trouvée"},
 	store.ActCoverage: {"nœud sans Argonis", "nœuds sans Argonis"},
 	store.ActUnread:   {"lot de cibles non lues", "lots de cibles non lues"},
+	store.ActVersion:  {"version non déterminée", "versions non déterminées"},
 }
 
 // kindPlaces : ce que désigne le projet d'un geste de ce genre (projet par défaut) ; vide, il
@@ -100,7 +101,7 @@ var (
 	kindPlaces   = map[string][2]string{
 		store.ActHost: placeMachine, store.ActKernel: placeMachine, store.ActRestart: placeMachine,
 		store.ActService: placeMachine, store.ActOSEnd: placeMachine, store.ActArgonis: placeMachine,
-		store.ActCoverage: {"cluster", "clusters"}, store.ActUnread: {},
+		store.ActCoverage: {"cluster", "clusters"}, store.ActUnread: {}, store.ActVersion: {},
 	}
 )
 

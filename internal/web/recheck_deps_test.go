@@ -67,8 +67,8 @@ func TestRecheckDepsSaysWhatIsLeft(t *testing.T) {
 			t.Errorf("geste : %q absent", want)
 		}
 	}
-	if strings.Contains(body, "Rafraîchir le lockfile") {
-		t.Error("sans lockfile, pas de lockfile à rafraîchir")
+	if !strings.Contains(body, "Aucun manifeste ni lockfile n'a été vu pour ces paquets") {
+		t.Error("jar copié : le geste doit dire qu'il n'y a pas de lockfile à rafraîchir")
 	}
 
 	plan, err := st.Actions(ctx, "", "")

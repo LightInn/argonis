@@ -117,3 +117,40 @@ func TestLockfile(t *testing.T) {
 		}
 	}
 }
+
+// Relecture : un module Go lu dans le binaire d'une image construite ici a été compilé depuis le
+// go.mod du projet, pas copié : le geste garde sa commande et ne nomme aucun fichier à remplacer.
+func TestDepsGoBinaryIsNotCopied(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "image:api", []Pkg{{Ecosystem: "Go", Name: "golang.org/x/net", Version: "0.17.0", Location: "app/server"}}, ""))
+	must(t, st.SyncTargets(ctx, "srv", []Target{
+		{ID: "srv/container:api", Kind: "container", Name: "api", Image: "api:latest", Source: "image:api", Own: true, Built: true},
+	}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "GO-2024-1", Severity: "HIGH", Score: 7.5}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Go", "golang.org/x/net", "0.17.0"}, []PkgVuln{{VulnID: "GO-2024-1", Fixed: "0.23.0"}}))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	i := slices.IndexFunc(plan.Actions, func(a Action) bool { return a.Kind == ActDeps })
+	if i < 0 {
+		t.Fatalf("geste de dépendances attendu : %+v", plan.Actions)
+	}
+	a := plan.Actions[i]
+	if a.Steps[0] != "À monter : golang.org/x/net 0.17.0 → 0.23.0." || a.Packages[0].Where != "" {
+		t.Errorf("première étape : %q, paquet %+v", a.Steps[0], a.Packages[0])
+	}
+	if a.Command != "go get -u ./... && go mod tidy" || slices.ContainsFunc(a.Steps, func(s string) bool { return strings.Contains(s, "copiés tels quels") }) {
+		t.Errorf("binaire Go : commande %q, étapes %q", a.Command, a.Steps)
+	}
+}
+
+// Relecture : sans aucun emplacement ni rôle connu (secondaire ancien), rien ne prouve une copie :
+// la marche du lockfile reste.
+func TestDepsWithoutLocationKeepsLockfile(t *testing.T) {
+	a := &Action{Kind: ActDeps, Ecosystem: ecoNpm, Packages: []ActionPackage{{Name: "qs", From: "1.0.0", To: "1.2.0"}}}
+	steps, cmd := howTo(a, &actAcc{managers: map[string]bool{}}, nil)
+	if cmd == "" || !slices.Contains(steps, "Rafraîchir le lockfile dans les limites des versions déclarées.") ||
+		slices.ContainsFunc(steps, func(s string) bool { return strings.Contains(s, "copiés tels quels") }) {
+		t.Errorf("sans emplacement : %q / %q", steps, cmd)
+	}
+}

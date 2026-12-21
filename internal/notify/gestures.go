@@ -164,7 +164,7 @@ func (n *Notifier) gestureItem(ctx context.Context, a *store.Action, fs []store.
 	if top.KEV {
 		why = " (exploitée)"
 	}
-	it.Summary = gestureSummary(a, count, top.VulnID+why)
+	it.Summary = gestureSummary(a, fs, count, top.VulnID+why)
 	if n.Link != "" {
 		it.Link = GestureLink(n.Link, a.ID)
 	}
@@ -173,17 +173,30 @@ func (n *Notifier) gestureItem(ctx context.Context, a *store.Action, fs []store.
 }
 
 // gestureSummary : le résumé de l'alerte d'un geste. Celui des dépendances nomme les paquets et
-// leur version cible (la première étape du geste), sans les fichiers s'ils ne tiennent pas.
-func gestureSummary(a *store.Action, count int, top string) string {
+// leur version cible (la première étape du geste), ceux des failles nouvelles fs d'abord, sans
+// les fichiers s'ils ne tiennent pas.
+func gestureSummary(a *store.Action, fs []store.Finding, count int, top string) string {
 	fixes := fmt.Sprintf("corrige %d failles nouvelles, dont %s.", count, top)
 	if len(a.Packages) == 0 {
 		return strings.TrimSuffix(a.Title, ".") + " : " + fixes
 	}
-	s := "Monter " + a.Upgrades(3, true) + " : " + fixes
+	ps := freshFirst(a.Packages, fs)
+	s := "Monter " + store.Upgrades(ps, 3, true) + " : " + fixes
 	if utf8.RuneCountInString(s) > summaryMax {
-		s = "Monter " + a.Upgrades(3, false) + " : " + fixes
+		s = "Monter " + store.Upgrades(ps, 3, false) + " : " + fixes
 	}
 	return s
+}
+
+// freshFirst : les paquets du geste, ceux qui portent une faille nouvelle en tête, chaque groupe
+// dans l'ordre du geste. Une copie : les paquets du plan sont partagés.
+func freshFirst(ps []store.ActionPackage, fs []store.Finding) []store.ActionPackage {
+	fresh := func(p store.ActionPackage) bool {
+		return slices.ContainsFunc(fs, func(f store.Finding) bool { return f.Package == p.Name && f.Version == p.From })
+	}
+	out := slices.Clone(ps)
+	slices.SortStableFunc(out, func(p, q store.ActionPackage) int { return boolCmp(fresh(q), fresh(p)) })
+	return out
 }
 
 // GestureLink : l'adresse d'un geste dans À faire (son ancre ouvre sa ligne).

@@ -54,8 +54,22 @@ func TestDepsSummaryDropsFilesFirst(t *testing.T) {
 	a := &store.Action{Kind: store.ActDeps, Title: "Mettre à jour les dépendances Maven de app", Packages: []store.ActionPackage{
 		{Name: "g:" + long, From: "1.0", To: "2.0", Where: "app/lib/" + long + ".jar"},
 	}}
-	s := gestureSummary(a, 2, "GHSA-1 (exploitée)")
+	s := gestureSummary(a, nil, 2, "GHSA-1 (exploitée)")
 	if strings.Contains(s, "/app/lib") || !strings.Contains(s, long+" 1.0 → 2.0 : corrige 2 failles nouvelles") {
 		t.Errorf("résumé : %q", s)
+	}
+}
+
+// Relecture : l'alerte nomme d'abord les paquets qui portent les failles nouvelles, sans toucher
+// à l'ordre du geste (partagé).
+func TestDepsSummaryNamesFreshPackagesFirst(t *testing.T) {
+	ps := []store.ActionPackage{{Name: "a", From: "1", To: "2"}, {Name: "b", From: "1", To: "2"}, {Name: "c", From: "1", To: "2"}, {Name: "d", From: "1", To: "2"}, {Name: "e", From: "1", To: "3"}}
+	a := &store.Action{Kind: store.ActDeps, Packages: ps}
+	fs := []store.Finding{{FindingPackage: &store.FindingPackage{Package: "e", Version: "1"}}}
+	if s := gestureSummary(a, fs, 2, "GHSA-e"); !strings.HasPrefix(s, "Monter e 1 → 3, a 1 → 2, b 1 → 2 et 2 autres : ") {
+		t.Errorf("résumé : %q", s)
+	}
+	if a.Packages[0].Name != "a" {
+		t.Error("l'ordre du geste a changé")
 	}
 }

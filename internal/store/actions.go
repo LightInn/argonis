@@ -187,9 +187,13 @@ func (p ActionPackage) Path() string {
 
 // Upgrades : « log4j-core 2.14.1 → 2.25.4 (dans /app/lib/log4j-core-2.14.1.jar), … et 4 autres » :
 // les n premiers paquets du geste, avec le fichier à remplacer si where.
-func (a *Action) Upgrades(n int, where bool) string {
+func (a *Action) Upgrades(n int, where bool) string { return Upgrades(a.Packages, n, where) }
+
+// Upgrades : la même ligne pour une liste de paquets donnée (l'alerte met en tête ceux des
+// failles nouvelles).
+func Upgrades(ps []ActionPackage, n int, where bool) string {
 	var b strings.Builder
-	for i, p := range a.Packages[:min(n, len(a.Packages))] {
+	for i, p := range ps[:min(n, len(ps))] {
 		if i > 0 {
 			b.WriteString(", ")
 		}
@@ -198,7 +202,7 @@ func (a *Action) Upgrades(n int, where bool) string {
 			b.WriteString(" (dans " + p.Path() + ")")
 		}
 	}
-	switch rest := len(a.Packages) - n; {
+	switch rest := len(ps) - n; {
 	case rest == 1:
 		b.WriteString(" et 1 autre")
 	case rest > 1:
@@ -846,7 +850,7 @@ type depPkg struct {
 
 // addDep compte le constat sous son paquet (geste de dépendances indirectes).
 func (x *actAcc) addDep(f *Finding) {
-	declared := f.Dep != "" || slices.ContainsFunc(f.Locations, lockfile)
+	declared := f.Dep != "" || compiled(f.Ecosystem) || slices.ContainsFunc(f.Locations, lockfile)
 	x.manifest = x.manifest || declared
 	if x.deps == nil {
 		x.deps = map[depKey]*depPkg{}
@@ -881,6 +885,11 @@ func (x *actAcc) depPackages(eco string) []ActionPackage {
 	})
 	return out
 }
+
+// compiled : écosystème dont les paquets sont lus dans un binaire ou un artefact de build (Go,
+// Rust par cargo-auditable, .NET par *.deps.json) : ils y ont été compilés depuis le go.mod, le
+// Cargo.lock ou le projet .NET qui construit l'image, jamais copiés ; c'est lui qui se rafraîchit.
+func compiled(eco string) bool { return eco == ecoGo || eco == ecoCrates || eco == ecoNuGet }
 
 // lockfile dit si un emplacement est un manifeste ou un lockfile de projet, qu'on peut rafraîchir.
 func lockfile(loc string) bool {
@@ -1732,8 +1741,10 @@ func depsSteps(a *Action, x *actAcc) ([]string, string) {
 	if len(a.Packages) > 0 {
 		steps = append(steps, "À monter : "+a.Upgrades(3, true)+".")
 	}
+	// « Copiés » seulement sur preuve : un fichier connu hors de tout manifeste. Sans aucun
+	// emplacement (secondaire ancien), la marche habituelle du lockfile.
 	copied := slices.ContainsFunc(a.Packages, func(p ActionPackage) bool { return p.Where != "" })
-	if !x.manifest {
+	if !x.manifest && copied {
 		steps = append(steps, "Aucun manifeste ni lockfile n'a été vu pour ces paquets : ils ont été copiés tels quels (archive .jar, dossier node_modules ou site-packages). Les monter là où ils sont ajoutés (Dockerfile, script d'installation ou projet qui les fournit).")
 		return append(steps, redeploySteps(a, x)...), ""
 	}

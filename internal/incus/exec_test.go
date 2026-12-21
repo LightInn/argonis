@@ -1,77 +1,193 @@
 package incus
 
 import (
+	"bufio"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
-// fakeExecd : un faux Incus qui lance une commande (sortie enregistrée), comme le démon : POST
-// exec rend une opération, son attente rend les fichiers de sortie, qui se lisent puis se suppriment.
+// fakeExecd : un faux Incus qui lance une commande comme le démon en mode non interactif. POST
+// exec rend une opération et le secret de chacun de ses websockets (0, 1, 2, control) ; la
+// sortie passe par ces websockets, la fin de chaque flux par un message texte vide.
 type fakeExecd struct {
 	mu       sync.Mutex
+	post     map[string]any
 	ret      int
 	stdout   string
 	stderr   string
-	cmd      []string
-	deleted  []string
-	waitedOK bool
+	endless  bool // une sortie sans fin : seul SIGKILL l'arrête
+	silent   bool // une commande qui ne rend jamais la main
+	control  []string
+	sent     int64 // octets envoyés sur stdout
+	killed   chan struct{}
+	killOnce sync.Once
+}
+
+// serverFrame : une trame du serveur, jamais masquée.
+func serverFrame(fin bool, op byte, p []byte) []byte {
+	b := op
+	if fin {
+		b |= 0x80
+	}
+	f := []byte{b}
+	switch {
+	case len(p) < 126:
+		f = append(f, byte(len(p)))
+	case len(p) <= 0xffff:
+		f = append(f, 126)
+		f = binary.BigEndian.AppendUint16(f, uint16(len(p)))
+	default:
+		f = append(f, 127)
+		f = binary.BigEndian.AppendUint64(f, uint64(len(p)))
+	}
+	return append(f, p...)
+}
+
+// clientFrame lit une trame du client, masquée.
+func clientFrame(r *bufio.Reader) (byte, []byte, error) {
+	var h [2]byte
+	if _, err := io.ReadFull(r, h[:]); err != nil {
+		return 0, nil, err
+	}
+	n := int(h[1] & 0x7f)
+	switch n {
+	case 126:
+		var b [2]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return 0, nil, err
+		}
+		n = int(binary.BigEndian.Uint16(b[:]))
+	case 127:
+		return 0, nil, errors.New("trop long")
+	}
+	var mask [4]byte
+	if h[1]&0x80 == 0 {
+		return 0, nil, errors.New("trame du client non masquée")
+	}
+	if _, err := io.ReadFull(r, mask[:]); err != nil {
+		return 0, nil, err
+	}
+	p := make([]byte, n)
+	if _, err := io.ReadFull(r, p); err != nil {
+		return 0, nil, err
+	}
+	for i := range p {
+		p[i] ^= mask[i%4]
+	}
+	return h[0] & 0x0f, p, nil
+}
+
+func (f *fakeExecd) kill() { f.killOnce.Do(func() { close(f.killed) }) }
+
+func (f *fakeExecd) websocket(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	t.Helper()
+	if r.Header.Get("Upgrade") != "websocket" {
+		t.Errorf("websocket attendu : %v", r.Header)
+	}
+	conn, rw, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + wsAccept(r.Header.Get("Sec-WebSocket-Key")) + "\r\n\r\n")
+	_ = rw.Flush()
+	switch r.URL.Query().Get("secret") {
+	case "sc": // contrôle : un signal, la fermeture ou sa perte tue la commande (comme Incus)
+		for {
+			op, p, err := clientFrame(rw.Reader)
+			if err != nil {
+				f.kill()
+				return
+			}
+			f.mu.Lock()
+			f.control = append(f.control, string(p))
+			f.mu.Unlock()
+			if op == wsClose || strings.Contains(string(p), `"signal":9`) {
+				f.kill()
+			}
+		}
+	case "s0": // entrée : la barrière du client
+		if op, p, err := clientFrame(rw.Reader); err != nil || op != wsText || len(p) != 0 {
+			t.Errorf("barrière sur l'entrée attendue : %d %q %v", op, p, err)
+		}
+		<-f.killed
+	case "s1":
+		f.stdoutWS(conn)
+	case "s2":
+		_, _ = conn.Write(serverFrame(true, wsBinary, []byte(f.stderr)))
+		_, _ = conn.Write(serverFrame(true, wsText, nil))
+	}
+}
+
+func (f *fakeExecd) stdoutWS(conn net.Conn) {
+	switch {
+	case f.silent:
+		select {
+		case <-f.killed:
+		case <-time.After(10 * time.Second):
+		}
+	case f.endless:
+		chunk := serverFrame(true, wsBinary, make([]byte, 32<<10))
+		for range 1 << 12 { // 128 Mio au plus : le test ne tourne jamais sans fin
+			select {
+			case <-f.killed:
+				return
+			default:
+			}
+			if _, err := conn.Write(chunk); err != nil {
+				return
+			}
+			f.mu.Lock()
+			f.sent += int64(len(chunk))
+			f.mu.Unlock()
+		}
+	default: // en deux fragments, un ping entre eux, puis la barrière
+		half := len(f.stdout) / 2
+		_, _ = conn.Write(serverFrame(false, wsBinary, []byte(f.stdout[:half])))
+		_, _ = conn.Write(serverFrame(true, 0x9, []byte("keepalive")))
+		_, _ = conn.Write(serverFrame(true, wsCont, []byte(f.stdout[half:])))
+		_, _ = conn.Write(serverFrame(true, wsText, nil))
+	}
 }
 
 func (f *fakeExecd) client(t *testing.T) *Client {
 	t.Helper()
+	f.killed = make(chan struct{})
 	sock := filepath.Join(t.TempDir(), "u.sock")
 	l, err := new(net.ListenConfig).Listen(t.Context(), "unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const out = "/1.0/instances/vm1/logs/exec-output/exec_42."
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /1.0/instances/vm1/exec", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Command      []string `json:"command"`
-			RecordOutput bool     `json:"record-output"`
-			Wait         bool     `json:"wait-for-websocket"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.RecordOutput || req.Wait || r.URL.Query().Get("project") != "lab" {
-			t.Errorf("exec : %+v %v %q", req, err, r.URL.RawQuery)
+		var req map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || r.URL.Query().Get("project") != "lab" {
+			t.Errorf("exec : %v %q", err, r.URL.RawQuery)
 		}
 		f.mu.Lock()
-		f.cmd = req.Command
+		f.post = req
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
-		_, _ = w.Write([]byte(`{"type":"async","operation":"/1.0/operations/42"}`))
+		_, _ = w.Write([]byte(`{"type":"async","operation":"/1.0/operations/42","metadata":{"id":"42","metadata":{"fds":{"0":"s0","1":"s1","2":"s2","control":"sc"}}}}`))
 	})
+	mux.HandleFunc("GET /1.0/operations/42/websocket", func(w http.ResponseWriter, r *http.Request) { f.websocket(t, w, r) })
 	mux.HandleFunc("GET /1.0/operations/42/wait", func(w http.ResponseWriter, _ *http.Request) {
-		f.mu.Lock()
-		f.waitedOK = true
-		ret := f.ret
-		f.mu.Unlock()
-		b, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-			"status":   "Success",
-			"metadata": map[string]any{"return": ret, "output": map[string]string{"1": out + "stdout", "2": out + "stderr"}},
-		}})
+		b, _ := json.Marshal(map[string]any{"metadata": map[string]any{"status": "Success", "metadata": map[string]any{"return": f.ret}}})
 		_, _ = w.Write(b)
 	})
-	mux.HandleFunc("/1.0/instances/vm1/logs/exec-output/", func(w http.ResponseWriter, r *http.Request) {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if r.Method == http.MethodDelete {
-			f.deleted = append(f.deleted, r.URL.Path)
-			return
-		}
-		if filepath.Ext(r.URL.Path) == ".stdout" {
-			_, _ = w.Write([]byte(f.stdout))
-		} else {
-			_, _ = w.Write([]byte(f.stderr))
-		}
-	})
-	go func() { _ = http.Serve(l, mux) }()
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = l.Close() })
 	c, err := New(sock, "")
 	if err != nil {
@@ -82,24 +198,67 @@ func (f *fakeExecd) client(t *testing.T) *Client {
 
 func TestExecOutput(t *testing.T) {
 	ctx := context.Background()
-	f := &fakeExecd{stdout: "  sl  local_address\n"}
+	table := strings.Repeat("  sl  local_address\n", 20)
+	f := &fakeExecd{stdout: table}
 	c := f.client(t)
 	b, err := c.ExecOutput(ctx, vm1, []string{"cat", "/proc/net/tcp"}, 1<<10)
-	if err != nil || string(b) != f.stdout || len(f.cmd) != 2 || f.cmd[1] != "/proc/net/tcp" {
-		t.Fatalf("sortie : %q %v %v", b, err, f.cmd)
+	if err != nil || string(b) != table {
+		t.Fatalf("sortie : %q %v", b, err)
 	}
-	if len(f.deleted) != 2 {
-		t.Errorf("les deux fichiers de sortie sont supprimés : %v", f.deleted)
+	if f.post["record-output"] != false || f.post["wait-for-websocket"] != true || f.post["interactive"] != false {
+		t.Errorf("rien ne doit s'écrire sur l'hôte : %v", f.post)
 	}
-	if _, err := c.ExecOutput(ctx, vm1, []string{"cat", "/proc/net/tcp"}, 4); !errors.Is(err, ErrTooLarge) {
-		t.Errorf("trop gros : %v", err)
+	if cmd, _ := f.post["command"].([]any); len(cmd) != 2 || cmd[1] != "/proc/net/tcp" {
+		t.Errorf("commande : %v", f.post["command"])
 	}
-	f.ret, f.stderr = 1, "cat: /proc/net/tcp6: No such file or directory\n"
-	if _, err := c.ExecOutput(ctx, vm1, []string{"cat", "/proc/net/tcp6"}, 1<<10); !errors.Is(err, ErrNotFound) {
+
+	f = &fakeExecd{ret: 1, stderr: "cat: /proc/net/tcp6: No such file or directory\n"}
+	if _, err := f.client(t).ExecOutput(ctx, vm1, []string{"cat", "/proc/net/tcp6"}, 1<<10); !errors.Is(err, ErrNotFound) {
 		t.Errorf("absent : %v", err)
 	}
-	f.stderr = "permission refusée"
-	if _, err := c.ExecOutput(ctx, vm1, []string{"cat", "/x"}, 1<<10); err == nil || errors.Is(err, ErrNotFound) {
+	f = &fakeExecd{ret: 1, stderr: "permission refusée"}
+	if _, err := f.client(t).ExecOutput(ctx, vm1, []string{"cat", "/x"}, 1<<10); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("échec : %v", err)
+	}
+}
+
+// Un invité compromis remplace cat par une sortie sans fin : la lecture s'arrête à la limite,
+// la commande reçoit SIGKILL, et rien n'a été écrit ailleurs qu'en mémoire, à la limite près.
+func TestExecOutputEndless(t *testing.T) {
+	f := &fakeExecd{endless: true}
+	c := f.client(t)
+	start := time.Now()
+	_, err := c.ExecOutput(context.Background(), vm1, []string{"cat", "/proc/net/tcp"}, 1<<20)
+	if !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("sortie sans fin : %v", err)
+	}
+	select {
+	case <-f.killed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("la commande n'a pas été tuée")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.control) == 0 || f.control[0] != `{"command":"signal","signal":9}` {
+		t.Errorf("SIGKILL attendu sur le contrôle : %q", f.control)
+	}
+	if time.Since(start) > 5*time.Second || f.sent > 64<<20 {
+		t.Errorf("arrêt tardif : %s, %d octets envoyés", time.Since(start), f.sent)
+	}
+}
+
+// Une commande qui ne rend jamais la main est tuée à l'échéance.
+func TestExecOutputDeadline(t *testing.T) {
+	f := &fakeExecd{silent: true}
+	c := f.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := c.ExecOutput(ctx, vm1, []string{"cat", "/proc/net/tcp"}, 1<<20); err == nil {
+		t.Fatal("une commande muette doit échouer à l'échéance")
+	}
+	select {
+	case <-f.killed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("la commande n'a pas été tuée à l'échéance")
 	}
 }

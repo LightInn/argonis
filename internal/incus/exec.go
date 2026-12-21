@@ -13,95 +13,157 @@ import (
 	"time"
 )
 
-// execWait : le plus long qu'une commande lancée dans une instance est attendue.
+// execWait : le plus long qu'une commande lancée dans une instance est attendue ; au-delà,
+// elle est tuée.
 const execWait = 30 * time.Second
 
+// execStderr : ce qui est gardé de la sortie d'erreur, pour en dire la cause.
+const execStderr = 4 << 10
+
+// execKill : SIGKILL, par le websocket de contrôle.
+var execKill = []byte(`{"command":"signal","signal":9}`)
+
 // ExecOutput lance cmd dans l'instance, sans shell ni terminal, et rend sa sortie standard,
-// d'au plus limit octets (ErrTooLarge au-delà). Incus enregistre la sortie dans des fichiers de
-// journal de l'instance : ils sont lus puis supprimés. Une sortie d'erreur « No such file » avec
-// un code non nul rend ErrNotFound. Pour une machine virtuelle, la commande passe par son agent.
+// d'au plus limit octets. Pour une machine virtuelle, la commande passe par son agent.
+//
+// La sortie arrive par les websockets de l'opération et n'est lue que jusqu'à limit : rien n'est
+// écrit sur l'hôte (le mode « record-output » d'Incus copie toute la sortie sur son disque, sans
+// borne, et un invité compromis le remplirait). Au-delà de limit (ErrTooLarge) ou de execWait, la
+// commande reçoit SIGKILL et les websockets sont fermés. Une sortie d'erreur « No such file » avec
+// un code non nul rend ErrNotFound.
 func (c *Client) ExecOutput(ctx context.Context, in Instance, cmd []string, limit int64) ([]byte, error) {
-	q := projectQuery(in)
-	body, err := json.Marshal(map[string]any{
-		"command": cmd, "record-output": true, "interactive": false, "wait-for-websocket": false, "environment": map[string]string{},
-	})
+	ctx, cancel := context.WithTimeout(ctx, execWait)
+	defer cancel()
+	id, fds, err := c.execStart(ctx, in, cmd)
 	if err != nil {
 		return nil, err
 	}
+	conns, err := c.execDial(ctx, id, fds)
+	closeAll := func() {
+		for _, w := range conns {
+			_ = w.rw.Close()
+		}
+	}
+	defer closeAll()
+	if err != nil {
+		return nil, err
+	}
+	ctl, stdin, stdout, stderr := conns[0], conns[1], conns[2], conns[3]
+	kill := func() {
+		_ = ctl.write(wsText, execKill)
+		_ = ctl.write(wsClose, []byte{0x03, 0xe8}) // 1000 : fermeture normale ; Incus tue aussi à la fermeture
+	}
+	// Échéance : la commande est tuée, et les lectures en cours s'arrêtent.
+	stop := context.AfterFunc(ctx, func() { kill(); closeAll() })
+	defer stop()
+	_ = stdin.write(wsText, nil) // barrière : rien sur l'entrée standard
+	out, msg, err := execRead(ctx, stdout, stderr, limit)
+	if err != nil {
+		kill()
+		return nil, err
+	}
+	ret, err := c.execReturn(ctx, id)
+	if err != nil {
+		kill()
+		return nil, execErr(ctx, err)
+	}
+	if ret != 0 {
+		if bytes.Contains(msg, []byte("No such file")) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("incus exec : code %d : %s", ret, strings.TrimSpace(string(msg)))
+	}
+	return out, nil
+}
+
+// execDial ouvre les websockets de l'opération, le contrôle d'abord : connecté avant le
+// lancement, lui seul peut tuer la commande. En cas d'échec, ceux déjà ouverts sont rendus.
+func (c *Client) execDial(ctx context.Context, id string, fds map[string]string) ([]*wsConn, error) {
+	var conns []*wsConn
+	for _, fd := range []string{"control", "0", "1", "2"} {
+		w, err := c.dialWS(ctx, id, fds[fd])
+		if err != nil {
+			return conns, fmt.Errorf("incus exec : websocket %s : %w", fd, err)
+		}
+		conns = append(conns, w)
+	}
+	return conns, nil
+}
+
+// execRead lit la sortie jusqu'à limit (ErrTooLarge au-delà), puis le début de la sortie d'erreur.
+func execRead(ctx context.Context, stdout, stderr io.Reader, limit int64) (out, msg []byte, err error) {
+	errc := make(chan []byte, 1)
+	go func() {
+		b, _ := io.ReadAll(io.LimitReader(stderr, execStderr))
+		errc <- b
+	}()
+	out, err = io.ReadAll(io.LimitReader(stdout, limit+1))
+	switch {
+	case int64(len(out)) > limit:
+		return nil, nil, ErrTooLarge
+	case err != nil:
+		return nil, nil, execErr(ctx, err)
+	}
+	select {
+	case msg = <-errc:
+		return out, msg, nil
+	case <-ctx.Done():
+		return nil, nil, execErr(ctx, ctx.Err())
+	}
+}
+
+func execErr(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("incus exec : commande tuée après %s", execWait)
+	}
+	return fmt.Errorf("incus exec : %w", err)
+}
+
+// execStart crée l'opération, en attente de ses websockets : rien n'est lancé avant qu'ils
+// soient tous ouverts. Elle rend son identifiant et le secret de chaque websocket.
+func (c *Client) execStart(ctx context.Context, in Instance, cmd []string) (string, map[string]string, error) {
+	body, err := json.Marshal(map[string]any{
+		"command": cmd, "interactive": false, "wait-for-websocket": true, "record-output": false, "environment": map[string]string{},
+	})
+	if err != nil {
+		return "", nil, err
+	}
 	var op struct {
-		Operation string `json:"operation"`
+		Metadata struct {
+			ID       string `json:"id"`
+			Metadata struct {
+				FDs map[string]string `json:"fds"`
+			} `json:"metadata"`
+		} `json:"metadata"`
 	}
-	if err := c.send(ctx, http.MethodPost, "/1.0/instances/"+url.PathEscape(in.Name)+"/exec", q, body, &op); err != nil {
-		return nil, fmt.Errorf("incus exec : %w", err)
+	if err := c.send(ctx, http.MethodPost, "/1.0/instances/"+url.PathEscape(in.Name)+"/exec", projectQuery(in), body, &op); err != nil {
+		return "", nil, fmt.Errorf("incus exec : %w", err)
 	}
-	id := strings.TrimPrefix(op.Operation, "/1.0/operations/")
-	if id == "" || strings.Contains(id, "/") {
-		return nil, fmt.Errorf("incus exec : opération %q inattendue", op.Operation)
+	id, fds := op.Metadata.ID, op.Metadata.Metadata.FDs
+	if id == "" || strings.ContainsAny(id, "/?#") || fds["control"] == "" || fds["0"] == "" || fds["1"] == "" || fds["2"] == "" {
+		return "", nil, fmt.Errorf("incus exec : opération %q inattendue", id)
 	}
+	return id, fds, nil
+}
+
+// execReturn attend la fin de la commande et rend son code de sortie.
+func (c *Client) execReturn(ctx context.Context, id string) (int, error) {
 	var env struct {
 		Metadata struct {
 			Status   string `json:"status"`
 			Err      string `json:"err"`
 			Metadata struct {
-				Return int               `json:"return"`
-				Output map[string]string `json:"output"`
+				Return int `json:"return"`
 			} `json:"metadata"`
 		} `json:"metadata"`
 	}
-	wq := projectQuery(in)
-	wq.Set("timeout", strconv.Itoa(int(execWait.Seconds())))
-	if err := c.get(ctx, "/1.0/operations/"+url.PathEscape(id)+"/wait", wq, &env); err != nil {
-		return nil, fmt.Errorf("incus exec : %w", err)
+	if err := c.get(ctx, "/1.0/operations/"+url.PathEscape(id)+"/wait", url.Values{"timeout": {strconv.Itoa(int(execWait.Seconds()))}}, &env); err != nil {
+		return 0, err
 	}
-	done := env.Metadata
-	stdout, stderr := done.Metadata.Output["1"], done.Metadata.Output["2"]
-	defer c.dropLog(context.WithoutCancel(ctx), in, stdout)
-	defer c.dropLog(context.WithoutCancel(ctx), in, stderr)
-	if done.Status != "Success" {
-		return nil, fmt.Errorf("incus exec : %s %s", done.Status, done.Err)
+	if env.Metadata.Status != "Success" {
+		return 0, fmt.Errorf("%s %s", env.Metadata.Status, env.Metadata.Err)
 	}
-	if done.Metadata.Return != 0 {
-		msg, _ := c.readLog(ctx, in, stderr, 512)
-		if bytes.Contains(msg, []byte("No such file")) {
-			return nil, ErrNotFound
-		}
-		return nil, fmt.Errorf("incus exec : code %d : %s", done.Metadata.Return, strings.TrimSpace(string(msg)))
-	}
-	return c.readLog(ctx, in, stdout, limit)
-}
-
-// instanceLog : un fichier de journal de l'instance que rend une opération (« /1.0/instances/<nom>/logs/… »).
-func instanceLog(in Instance, p string) bool {
-	return strings.HasPrefix(p, "/1.0/instances/"+url.PathEscape(in.Name)+"/logs/") && !strings.Contains(p, "..") && !strings.ContainsAny(p, "?#")
-}
-
-func (c *Client) readLog(ctx context.Context, in Instance, p string, limit int64) ([]byte, error) {
-	if !instanceLog(in, p) {
-		return nil, fmt.Errorf("incus exec : sortie %q inattendue", p)
-	}
-	resp, err := c.do(ctx, http.MethodGet, p, projectQuery(in), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(b)) > limit {
-		return nil, ErrTooLarge
-	}
-	return b, nil
-}
-
-// dropLog supprime un fichier de sortie : rien ne doit s'accumuler dans les journaux de l'instance.
-func (c *Client) dropLog(ctx context.Context, in Instance, p string) {
-	if !instanceLog(in, p) {
-		return
-	}
-	if resp, err := c.do(ctx, http.MethodDelete, p, projectQuery(in), nil); err == nil {
-		resp.Body.Close()
-	}
+	return env.Metadata.Metadata.Return, nil
 }
 
 // send envoie un corps JSON et lit la réponse dans out.

@@ -203,4 +203,11 @@ func TestSearchListenLocalOK(t *testing.T) {
 			t.Errorf("%s : sans risque %v, attendu %v (%+v)", c.name, ok, c.ok, got.Listen)
 		}
 	}
+	// Les voisins passés par -E comptent aussi.
+	for _, args := range [][]string{{"java", "-Ediscovery.seed_hosts=10.0.0.6"}, {"java", "-E", "cluster.initial_master_nodes=es1,es2"}} {
+		got := ReadConfig(searchRoot(t, etc, "network.host: 0.0.0.0\n"), es, args)
+		if got == nil || got.Listen == nil || got.Listen.Code == ListenLocalOK {
+			t.Errorf("%v : cluster par la ligne de commande non vu : %+v", args, got)
+		}
+	}
 }

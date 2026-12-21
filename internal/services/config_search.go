@@ -39,7 +39,7 @@ func (r *confReader) search(name, version string, args []string) *report.Service
 	file, ls := r.first(searchCandidates(sc, args)...)
 	value, where, set := "", report.ConfigLine{Code: RiskNoAuth, File: file}, false
 	kvs := yamlFlat(ls)
-	c.Listen = searchListen(file, kvs)
+	c.Listen = searchListen(file, kvs, args)
 	for _, kv := range kvs {
 		if !kv.parent && kv.key == sc.key {
 			value, where.Line, set = kv.value, kv.line, true
@@ -68,6 +68,24 @@ func searchCandidates(sc searchConf, args []string) []string {
 		cands = append(cands, path.Join(home, "config", sc.file))
 	}
 	return append(cands, path.Join(sc.etc, sc.file))
+}
+
+// cliSettings : toutes les options « -Eclé=valeur » ou « -E clé=valeur », dans l'ordre.
+func cliSettings(args []string) []yamlKV {
+	var out []yamlKV
+	for i, a := range args {
+		opt, ok := strings.CutPrefix(a, "-E")
+		if !ok {
+			continue
+		}
+		if opt == "" && i+1 < len(args) {
+			opt = args[i+1]
+		}
+		if k, v, found := strings.Cut(opt, "="); found {
+			out = append(out, yamlKV{key: strings.TrimSpace(k), value: unquote(v)})
+		}
+	}
+	return out
 }
 
 // cliSetting : la dernière valeur d'un réglage passé par « -Eclé=valeur » ou « -E clé=valeur ».
@@ -162,10 +180,14 @@ func loopbackHost(v string) bool {
 
 // searchListen : la ligne d'écoute qui ouvre (un network.host local suivi d'un
 // http.host: 0.0.0.0, ce qu'écrit le paquet deb de la 8, désigne http.host), marquée
-// ListenLocalOK quand la passer à 127.0.0.1 ne sort pas le nœud d'un cluster.
-func searchListen(file string, kvs []yamlKV) *report.ConfigLine {
+// ListenLocalOK quand la passer à 127.0.0.1 ne sort pas le nœud d'un cluster (les voisins se
+// lisent aussi dans les options « -E » de la ligne de commande).
+func searchListen(file string, kvs []yamlKV, args []string) *report.ConfigLine {
 	var at *report.ConfigLine
 	key, cl := "", &clusterSigns{}
+	for _, kv := range cliSettings(args) {
+		cl.note(kv)
+	}
 	for _, kv := range kvs {
 		cl.note(kv)
 		switch {

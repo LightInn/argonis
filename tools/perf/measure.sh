@@ -139,9 +139,16 @@ go build -o "$tmp/locks" ./tools/perf/locks
 "$tmp/locks" seed "$tmp/cycles.db" 3 2>/dev/null
 findings=$("$tmp/locks" findings "$tmp/cycles.db")
 osv_port=$(( 20000 + RANDOM % 20000 ))
-"$tmp/locks" osv "127.0.0.1:$osv_port" 3 &
-pids+=("$!")
-until curl -s -o /dev/null "http://127.0.0.1:$osv_port/v1/vulns/x"; do sleep 0.05; done
+"$tmp/locks" osv "127.0.0.1:$osv_port" 3 >"$tmp/osv.log" 2>&1 &
+osv=$!
+pids+=("$osv")
+# Le faux OSV doit répondre : s'il meurt (port pris…) ou tarde plus de 30 s, échec net.
+for _ in $(seq 600); do
+	curl -s -o /dev/null "http://127.0.0.1:$osv_port/v1/vulns/x" && break
+	kill -0 "$osv" 2>/dev/null || { cat "$tmp/osv.log"; exit 1; }
+	sleep 0.05
+done
+curl -s -o /dev/null "http://127.0.0.1:$osv_port/v1/vulns/x" || { echo "locks osv ne répond pas"; cat "$tmp/osv.log"; exit 1; }
 env ARGONIS_DB="$tmp/cycles.db" HOME="$tmp" \
 	ARGONIS_DOCKER=false ARGONIS_KUBERNETES=false ARGONIS_INCUS=false \
 	ARGONIS_INTRUSION_INTERVAL=off ARGONIS_SELF_UPDATE=false ARGONIS_VERSION_CHECK=false \

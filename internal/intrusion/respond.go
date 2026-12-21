@@ -179,6 +179,13 @@ var cutters = map[string]func(access) string{
 		user, ip, ok := strings.Cut(a.name, "@")
 		if a.kind == "sshroot" {
 			user, ip, ok = rootUser, a.name, true
+			if a.path != "" {
+				// Une clé autorisée a suivi le mot de passe depuis la même adresse (la mise en
+				// service, probablement) : ce qui reste ouvert, c'est le mot de passe.
+				return "Fermez la connexion par mot de passe : dans /etc/ssh/sshd_config, PasswordAuthentication no et PermitRootLogin prohibit-password, puis " +
+					a.on.run("systemctl reload ssh") + " ; verrouillez le mot de passe de root (" + a.on.run("passwd -l root") +
+					") : les clés et sudo restent. Si la clé de " + a.path + " n'est pas la vôtre, retirez-la et bloquez " + ip + " (" + a.on.run("ufw deny from "+w(ip, phAddr)) + ")."
+			}
 		}
 		if !ok {
 			return ""

@@ -2,11 +2,14 @@ package intrusion
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // forgedSSH : ce que n'importe qui peut faire écrire à sshd sans se connecter (un nom
@@ -117,5 +120,54 @@ func TestSSHLoginsJournaldOnlyDebian(t *testing.T) {
 		if !strings.Contains(string(b), want+"\n") {
 			t.Errorf("journalctl sans %q : %s", want, b)
 		}
+	}
+}
+
+// La mise en service d'une machine : le mot de passe initial de l'hébergeur ouvre une session
+// de root, puis, douze secondes plus tard, une clé (celle qui vient d'être déposée) depuis la
+// même adresse. La règle reste, mais dit de quoi la reconnaître, et le remède dit de fermer le
+// mot de passe plutôt que de bloquer l'adresse.
+func TestSSHRootPasswordThenInstalledKey(t *testing.T) {
+	blob := []byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + strings.Repeat("k", 32))
+	sum := sha256.Sum256(blob)
+	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
+	line := "ssh-ed25519 " + base64.StdEncoding.EncodeToString(blob) + " alice@portable\n"
+	journal := func(keyAt string) string {
+		return `{"MESSAGE":"Accepted publickey for root from 203.0.113.5 port 50023 ssh2: ED25519 ` + fp + `","__REALTIME_TIMESTAMP":"` + keyAt + `"}
+{"MESSAGE":"Accepted password for root from 203.0.113.5 port 50022 ssh2","__REALTIME_TIMESTAMP":"1798376760000000"}
+`
+	}
+	run := func(keys, keyAt string) *Observation {
+		t.Helper()
+		files := map[string]string{"/etc/passwd": "root:x:0:0:root:/root:/bin/bash\n"}
+		if keys != "" {
+			files["/root/.ssh/authorized_keys"] = keys
+		}
+		jr := &journalReader{MemReader: NewMemReader(files), out: journal(keyAt)}
+		obs, err := CheckSSHLogins.Run(context.Background(), NewEnv(jr, nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return find(obs, "sshroot:203.0.113.5")
+	}
+
+	o := run(line, "1798376772000000") // 12 s plus tard
+	want := ", la dernière le 2026-12-27 à 13:06 UTC, suivie à 13:06:12 d'une connexion par clé " + fp[:19] + "… de root depuis la même adresse (clé autorisée pour root) : probablement le dépôt de la clé à l'installation"
+	if o == nil || !strings.HasSuffix(o.Detail, want) || o.Path != "/root/.ssh/authorized_keys" || o.Kind != KindRule || o.Severity != SevHigh {
+		t.Fatalf("mise en service : %+v", o)
+	}
+	steps := NotMe(o.Check, o.Key, o.Path, "", "rule", time.Now())
+	if !strings.HasPrefix(steps[0], "Fermez la connexion par mot de passe") || !strings.Contains(steps[0], "PermitRootLogin prohibit-password") || !strings.Contains(steps[0], "passwd -l root") {
+		t.Fatalf("remède : %q", steps[0])
+	}
+
+	if o = run("", "1798376772000000"); o == nil || !strings.HasSuffix(o.Detail, "(clé absente des fichiers authorized_keys de root)") || o.Path != "" {
+		t.Fatalf("clé qui n'est plus autorisée : %+v", o)
+	}
+	if s := NotMe(o.Check, o.Key, o.Path, "", "rule", time.Now())[0]; !strings.HasPrefix(s, "Coupez l'accès : bloquez 203.0.113.5") {
+		t.Fatalf("sans clé autorisée, on coupe l'accès : %q", s)
+	}
+	if o = run(line, "1798380360000000"); o == nil || strings.Contains(o.Detail, "suivie") || o.Path != "" { // une heure plus tard
+		t.Fatalf("une clé une heure après n'explique rien : %+v", o)
 	}
 }

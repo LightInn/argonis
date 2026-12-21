@@ -3,6 +3,8 @@ package intrusion
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -326,7 +328,9 @@ var CheckSSHLogins = Check{ID: checkSSHLogins, Removal: false, Run: func(ctx con
 	if err := sshRead(ctx, e, t); err != nil {
 		return nil, err
 	}
-	return t.observations(), nil
+	obs := t.observations()
+	t.explainRootPassword(ctx, e, obs)
+	return obs, nil
 }}
 
 // sshPasses : lectures du journal au plus par passage. Quand les connexions d'une même
@@ -475,9 +479,107 @@ func (g *sshLogin) seen(n, pw int, method string, at time.Time) {
 type sshTally struct {
 	order []string
 	by    map[string]*sshLogin
+	keys  map[string][]keyLogin // adresse : connexions par clé (une lecture peut en redonner)
 }
 
-func newSSHTally() *sshTally { return &sshTally{by: map[string]*sshLogin{}} }
+// keyLogin : une connexion par clé, son compte, son heure et l'empreinte que sshd en donne.
+type keyLogin struct {
+	acct, fp string
+	at       time.Time
+}
+
+func newSSHTally() *sshTally {
+	return &sshTally{by: map[string]*sshLogin{}, keys: map[string][]keyLogin{}}
+}
+
+// installWindow : une connexion par clé qui suit d'aussi près une connexion de root par mot
+// de passe depuis la même adresse ressemble à la mise en service de la machine (le mot de
+// passe initial de l'hébergeur, puis le dépôt d'une clé).
+const installWindow = 15 * time.Minute
+
+// installKey : la première connexion par clé depuis l'adresse de g qui suit, dans
+// installWindow, la dernière connexion de root par mot de passe.
+func (t *sshTally) installKey(g *sshLogin) (keyLogin, bool) {
+	var best keyLogin
+	for _, k := range t.keys[g.ip] {
+		if k.fp == "" || !k.at.After(g.rootPwLast) || k.at.Sub(g.rootPwLast) > installWindow {
+			continue
+		}
+		if best.at.IsZero() || k.at.Before(best.at) {
+			best = k
+		}
+	}
+	return best, !best.at.IsZero()
+}
+
+// explainRootPassword complète la règle de root par mot de passe quand une connexion par clé
+// la suit de près depuis la même adresse : l'heure, l'empreinte, et si la clé est autorisée
+// pour ce compte (son fichier devient celui du signal : le remède dit alors de fermer le mot
+// de passe, plutôt que de bloquer l'adresse). Les fichiers ne sont lus que dans ce cas.
+func (t *sshTally) explainRootPassword(ctx context.Context, e *Env, obs []Observation) {
+	var accs []account
+	for i := range obs {
+		o := &obs[i]
+		if !strings.HasPrefix(o.Key, "sshroot:") {
+			continue
+		}
+		g := t.by[rootUser+"@"+strings.TrimPrefix(o.Key, "sshroot:")]
+		if g == nil || g.rootPwLast.IsZero() {
+			continue
+		}
+		k, ok := t.installKey(g)
+		if !ok {
+			continue
+		}
+		short := k.fp
+		if len(short) > len("SHA256:")+12 {
+			short = short[:len("SHA256:")+12] + "…"
+		}
+		o.Detail += ", suivie à " + k.at.UTC().Format("15:04:05") + " d'une connexion par clé " + short + " de " + k.acct + " depuis la même adresse"
+		if accs == nil {
+			accs, _ = readAccounts(ctx, e)
+		}
+		if path := authorizedKeyFile(ctx, e, accs, k.acct, k.fp); path != "" {
+			o.Detail += " (clé autorisée pour " + k.acct + ") : probablement le dépôt de la clé à l'installation"
+			o.Path = path
+		} else {
+			o.Detail += " (clé absente des fichiers authorized_keys de " + k.acct + ")"
+		}
+	}
+}
+
+// authorizedKeyFile : le fichier authorized_keys du compte qui autorise la clé d'empreinte
+// fp, ou "" (compte inconnu, fichier illisible, clé absente).
+func authorizedKeyFile(ctx context.Context, e *Env, accs []account, acct, fp string) string {
+	i := slices.IndexFunc(accs, func(a account) bool { return a.name == acct && a.home != "" })
+	if i < 0 {
+		return ""
+	}
+	for _, name := range []string{"authorized_keys", "authorized_keys2"} {
+		path := strings.TrimRight(accs[i].home, "/") + "/.ssh/" + name
+		if b, err := e.Read(ctx, path); err == nil && slices.Contains(keyFingerprints(b), fp) {
+			return path
+		}
+	}
+	return ""
+}
+
+// keyFingerprints : les empreintes SHA256 des clés d'un fichier authorized_keys.
+func keyFingerprints(b []byte) []string {
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		tok := splitFields(strings.TrimSpace(l))
+		i := slices.IndexFunc(tok, isKeyType)
+		if i < 0 || i+1 >= len(tok) {
+			continue
+		}
+		if blob, err := base64.StdEncoding.DecodeString(tok[i+1]); err == nil {
+			sum := sha256.Sum256(blob)
+			out = append(out, "SHA256:"+base64.RawStdEncoding.EncodeToString(sum[:]))
+		}
+	}
+	return out
+}
 
 // add compte les connexions d'une lecture. Elle rend le compte et l'adresse les plus
 // fréquents de cette lecture avec leur méthode (ce que la lecture suivante écarte : une
@@ -508,6 +610,9 @@ func (t *sshTally) add(entries []sshEntry) (top *sshLogin, topMethod string, fil
 			rootPw[key]++
 		}
 		g.seen(count[key], rootPw[key], method, e.at)
+		if method == "publickey" && !e.at.IsZero() {
+			t.keys[ip] = append(t.keys[ip], keyLogin{acct: acct, fp: sshKeyFingerprint(e.msg), at: e.at})
+		}
 		mk := method + " " + key
 		byMethod[mk]++
 		if byMethod[mk] > best {
@@ -515,6 +620,16 @@ func (t *sshTally) add(entries []sshEntry) (top *sshLogin, topMethod string, fil
 		}
 	}
 	return top, topMethod, filtered
+}
+
+// sshKeyFingerprint : l'empreinte que sshd donne à la fin d'une connexion par clé
+// (« … ssh2: ED25519 SHA256:… »), ou "".
+func sshKeyFingerprint(msg string) string {
+	f := strings.Fields(msg)
+	if len(f) > 0 && strings.HasPrefix(f[len(f)-1], "SHA256:") {
+		return f[len(f)-1]
+	}
+	return ""
 }
 
 // rootDetail : de quoi reconnaître les connexions de root par mot de passe d'une adresse :

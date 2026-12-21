@@ -26,12 +26,17 @@ hz=$(getconf CLK_TCK)
 failed=0
 rows=()
 
-# check <libellé> <valeur> <budget> <unité>
+# check <libellé> <valeur> <budget> <unité> ; une valeur qui n'est pas un entier (mesure
+# impossible : processus mort, /proc illisible) échoue et s'affiche « ? », jamais « ok ».
 check() {
-	local verdict=ok
-	if [ "$2" -gt "$3" ]; then verdict="ÉCHEC"; failed=1; fi
-	printf '%-44s %8s %-3s budget %6s %-3s %s\n' "$1" "$2" "$4" "$3" "$4" "$verdict"
-	rows+=("| $1 | $2 $4 | $3 $4 | $verdict |")
+	local verdict=ok value=$2
+	if ! [[ $value =~ ^[0-9]+$ ]]; then
+		value="?" verdict="ÉCHEC" failed=1
+	elif [ "$value" -gt "$3" ]; then
+		verdict="ÉCHEC" failed=1
+	fi
+	printf '%-44s %8s %-3s budget %6s %-3s %s\n' "$1" "$value" "$4" "$3" "$4" "$verdict"
+	rows+=("| $1 | $value $4 | $3 $4 | $verdict |")
 }
 cpu_ms() { awk -v hz="$hz" '{print int(($14+$15)*1000/hz)}' "/proc/$1/stat"; }
 anon_mb() { awk '/^Anonymous:/{print int($2/1024)}' "/proc/$1/smaps_rollup"; }

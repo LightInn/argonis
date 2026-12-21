@@ -540,34 +540,48 @@ func (t *sshTally) explainRootPassword(ctx context.Context, e *Env, obs []Observ
 		if accs == nil {
 			accs, _ = readAccounts(ctx, e)
 		}
-		if path := authorizedKeyFile(ctx, e, accs, k.acct, k.fp); path != "" {
-			o.Detail += " (clé autorisée pour " + k.acct + ") : probablement le dépôt de la clé à l'installation"
-			o.Path = path
-		} else {
-			o.Detail += " (clé absente des fichiers authorized_keys de " + k.acct + ")"
-		}
+		path, comment := authorizedKeyFile(ctx, e, accs, k.acct, k.fp)
+		o.Detail += keyNote(k.acct, path, comment)
+		o.Path = path
 	}
+}
+
+// keyNote : ce qu'on sait de la clé qui a suivi le mot de passe, sans conclure. Autorisée, c'est
+// le geste de la mise en service comme celui de qui a eu le mot de passe et posé sa clé : rien ici
+// ne les distingue, le remède donne les deux voies. Le commentaire aide à reconnaître la clé, mais
+// se choisit ; l'empreinte, non.
+func keyNote(acct, path, comment string) string {
+	if path == "" {
+		return " ; cette clé n'est dans aucun fichier authorized_keys de " + acct
+	}
+	c := "sans commentaire"
+	if comment != "" {
+		c = "commentaire « " + cleanName(comment) + " »"
+	}
+	return " ; cette clé est autorisée pour " + acct + " (" + c + ")"
 }
 
 // authorizedKeyFile : le fichier authorized_keys du compte qui autorise la clé d'empreinte
-// fp, ou "" (compte inconnu, fichier illisible, clé absente).
-func authorizedKeyFile(ctx context.Context, e *Env, accs []account, acct, fp string) string {
+// fp et le commentaire de sa ligne, ou "" (compte inconnu, fichier illisible, clé absente).
+func authorizedKeyFile(ctx context.Context, e *Env, accs []account, acct, fp string) (path, comment string) {
 	i := slices.IndexFunc(accs, func(a account) bool { return a.name == acct && a.home != "" })
 	if i < 0 {
-		return ""
+		return "", ""
 	}
 	for _, name := range []string{"authorized_keys", "authorized_keys2"} {
 		path := strings.TrimRight(accs[i].home, "/") + "/.ssh/" + name
-		if b, err := e.Read(ctx, path); err == nil && slices.Contains(keyFingerprints(b), fp) {
-			return path
+		if b, err := e.Read(ctx, path); err == nil {
+			if c, ok := keyFingerprints(b)[fp]; ok {
+				return path, c
+			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
-// keyFingerprints : les empreintes SHA256 des clés d'un fichier authorized_keys.
-func keyFingerprints(b []byte) []string {
-	var out []string
+// keyFingerprints : les clés d'un fichier authorized_keys, empreinte SHA256 → commentaire.
+func keyFingerprints(b []byte) map[string]string {
+	out := map[string]string{}
 	for _, l := range strings.Split(string(b), "\n") {
 		tok := splitFields(strings.TrimSpace(l))
 		i := slices.IndexFunc(tok, isKeyType)
@@ -576,7 +590,7 @@ func keyFingerprints(b []byte) []string {
 		}
 		if blob, err := base64.StdEncoding.DecodeString(tok[i+1]); err == nil {
 			sum := sha256.Sum256(blob)
-			out = append(out, "SHA256:"+base64.RawStdEncoding.EncodeToString(sum[:]))
+			out["SHA256:"+base64.RawStdEncoding.EncodeToString(sum[:])] = trunc(strings.Join(tok[i+2:], " "), 60)
 		}
 	}
 	return out

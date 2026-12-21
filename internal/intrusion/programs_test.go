@@ -50,9 +50,10 @@ func TestPortPrograms(t *testing.T) {
 	other := strings.Repeat("cd", 32)
 	uid := "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"
 	m := procMachine{Machine: intrusiontest.CoolifyHost(), pkgs: map[string]string{
-		"/usr/sbin/sshd": "openssh-server", "/usr/bin/docker-proxy": "docker-ce",
+		"/usr/sbin/sshd": "openssh-server", "/usr/bin/docker-proxy": "docker-ce", "/usr/lib/systemd/systemd": "systemd",
 	}}
 	m.Files["/proc/net/tcp"] += "  99: 00000000:115C 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 9999 1\n"
+	m.Files["/proc/net/tcp"] += "  98: 00000000:2328 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 9998 1\n"
 	m.Files["/var/lib/docker/containers/"+web1+"/config.v2.json"] = `{"Name":"/web1","Config":{"Image":"nginx:1.27"},"State":{"Running":true}}`
 	m.Files["/var/lib/docker/containers/"+web1+"/hostconfig.json"] = `{"PortBindings":{}}`
 	m.Files["/var/log/pods/default_api-7f9c_"+uid+"/api/0.log"] = ""
@@ -69,21 +70,34 @@ func TestPortPrograms(t *testing.T) {
 		"127.0.0.53:53":     {{Name: "systemd", Exe: "/usr/lib/systemd/systemd", Host: true}},
 		"udp/10.0.0.5:68":   {{Name: "dhclient", Exe: "", Host: true}},
 		"udp/127.0.0.53:53": nil,
+		// Noms courts choisis par un compte : ni l'activation par socket ni docker-proxy.
+		"0.0.0.0:80":  {{Name: "systemd", Exe: "/home/eve/.cache/x", Host: true}},
+		"0.0.0.0:443": {{Name: "docker-proxy", Exe: "/home/eve/.cache/x", Host: true}},
+		// Le vrai docker-proxy, mais pour un port qu'aucun conteneur ne publie.
+		"0.0.0.0:9000": {{Name: "docker-proxy", Exe: "/usr/bin/docker-proxy", Host: true}},
+		// Une unité utilisateur qui porte le nom de celle du système, d'un compte connu ou non.
+		"0.0.0.0:8080": {{Name: "x", Exe: "/home/ubuntu/x", Host: true, Unit: "ssh.service", UserUID: "1000"}},
+		"[::]:8080":    {{Name: "y", Exe: "/home/ubuntu/y", Host: true, Unit: "y.service", UserUID: "4321"}},
 	}
 	got := portsOf(t, m)
 	for key, want := range map[string]string{
 		"tcp:0.0.0.0:22":    "sshd, unité ssh.service, paquet openssh-server",
 		"tcp:[::]:22":       "sshd, unité ssh.service, paquet openssh-server",
 		"tcp:0.0.0.0:5432":  "docker-proxy, conteneur postgresql-x8k2 (image postgres:16-alpine)",
-		"tcp:0.0.0.0:4444":  "nc, exécutable /tmp/.x/nc, hors paquet",
+		"tcp:0.0.0.0:4444":  "nc, exécutable hors paquet : /tmp/.x/nc",
 		"udp:0.0.0.0:443":   "nginx, conteneur web1 (image nginx:1.27)",
 		"tcp:0.0.0.0:6001":  "node, pod default/api-7f9c",
-		"tcp:0.0.0.0:6002":  "x? unité ssh.service, exécutable /usr/bin/x, hors paquet",
+		"tcp:0.0.0.0:6002":  "x? unité ssh.service, exécutable hors paquet : /usr/bin/x",
 		"tcp:0.0.0.0:8000":  "java, conteneur cdcdcdcdcdcd",
 		"tcp:127.0.0.53:53": "systemd, activation par socket",
 		"udp:10.0.0.5:68":   "dhclient",
 		"udp:127.0.0.53:53": "",
 		"tcp:127.0.0.54:53": "",
+		"tcp:0.0.0.0:80":    "systemd, exécutable hors paquet : /home/eve/.cache/x",
+		"tcp:0.0.0.0:9000":  "docker-proxy, paquet docker-ce",
+		"tcp:0.0.0.0:443":   "docker-proxy, exécutable hors paquet : /home/eve/.cache/x",
+		"tcp:0.0.0.0:8080":  "x, service utilisateur de ubuntu : ssh.service, exécutable hors paquet : /home/ubuntu/x",
+		"tcp:[::]:8080":     "y, service utilisateur de l'UID 4321 : y.service, exécutable hors paquet : /home/ubuntu/y",
 	} {
 		o, ok := got[key]
 		if !ok {
@@ -114,9 +128,20 @@ func TestPortProgramRemedies(t *testing.T) {
 		{"tcp:0.0.0.0:5432", "docker-proxy, conteneur postgresql-x8k2 (image postgres:16-alpine)", "arrêtez le conteneur postgresql-x8k2 (docker stop postgresql-x8k2)"},
 		{"tcp:0.0.0.0:6001", "node, pod default/api-7f9c", "retirez ce qui lance le pod default/api-7f9c (kubectl -n default describe pod api-7f9c dit qui le contrôle)"},
 		{"tcp:127.0.0.53:53", "systemd, activation par socket", "arrêtez l'unité socket qui l'ouvre (systemctl list-sockets la nomme), puis désactivez-la"},
-		{"tcp:0.0.0.0:4444", "nc, exécutable /tmp/.x/nc, hors paquet", `arrêtez nc (ss -lntup "sport = :4444" donne son PID)`},
-		{"tcp:0.0.0.0:6002", "x? unité ssh.service, exécutable /usr/bin/x, hors paquet", `arrêtez x? unité ssh.service (ss -lntup "sport = :6002" donne son PID)`},
+		{"tcp:0.0.0.0:4444", "nc, exécutable hors paquet : /tmp/.x/nc", `arrêtez nc (ss -lntup "sport = :4444" donne son PID)`},
+		{"tcp:0.0.0.0:6002", "x? unité ssh.service, exécutable hors paquet : /usr/bin/x", `arrêtez x? unité ssh.service (ss -lntup "sport = :6002" donne son PID)`},
 		{"tcp:0.0.0.0:21027", "", `trouvez le programme qui écoute (ss -lntup "sport = :21027") et arrêtez-le`},
+		// L'unité d'un compte : la commande vise la sienne, jamais celle du système du même nom.
+		{
+			"tcp:0.0.0.0:8080", "x, service utilisateur de ubuntu : ssh.service, exécutable hors paquet : /home/ubuntu/x",
+			"arrêtez x et désactivez le service utilisateur ssh.service de ubuntu (systemctl --user -M ubuntu@ disable --now ssh.service), pas l'unité du système qui porte ce nom",
+		},
+		{"tcp:[::]:8080", "y, service utilisateur de l'UID 4321 : y.service, exécutable hors paquet : /home/ubuntu/y", `arrêtez y (ss -lntup "sport = :8080" donne son PID)`},
+		{"tcp:0.0.0.0:22", "getty, unité getty@tty1.service", "arrêtez getty et désactivez son unité (systemctl disable --now getty@tty1.service)"},
+		// Un modèle sans instance ne se vise pas : pas de commande systemctl.
+		{"tcp:0.0.0.0:23", "getty, unité getty@.service", `arrêtez getty (ss -lntup "sport = :23" donne son PID)`},
+		// L'ancien texte d'une unité utilisateur ne donne jamais de commande sur une unité.
+		{"tcp:0.0.0.0:24", "x, unité utilisateur ssh.service de ubuntu", "arrêtez x et désactivez son unité (systemctl disable --now <unité exacte>)"},
 	} {
 		if got := intrusion.IfNotMine(check, c.key, "", c.program); got != c.want {
 			t.Errorf("%s : %q", c.key, got)

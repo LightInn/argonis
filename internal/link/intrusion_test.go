@@ -42,7 +42,7 @@ func TestIntrusionFromSecondary(t *testing.T) {
 			// Le programme qui écoute un port (champ ajouté) arrive avec lui, borné comme les autres textes.
 			{
 				Check: "ports", Key: "tcp:0.0.0.0:8080", Kind: "state", Severity: "haute", Title: "Port tcp en écoute : 0.0.0.0:8080", Fingerprint: "tcp:0.0.0.0:8080",
-				Program: "java, unité app.service, exécutable /opt/app/bin/java, hors paquet" + strings.Repeat("x", 5000),
+				Program: "java, unité app.service, exécutable hors paquet : /opt/app/bin/java" + strings.Repeat("x", 5000),
 			},
 			{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor avec les droits de root (UID 0)"},
 			{Check: "comptes", Key: "user:root", Kind: "state", Severity: "haute", Title: "Compte root", Fingerprint: "0:0:/root:/bin/bash", Reason: "root : shell /bin/bash"},

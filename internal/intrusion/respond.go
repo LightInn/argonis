@@ -186,11 +186,15 @@ var cutters = map[string]func(access) string{
 		if a.kind == "sshroot" {
 			user, ip, ok = rootUser, a.name, true
 			if a.path != "" {
-				// Une clé autorisée a suivi le mot de passe depuis la même adresse (la mise en
-				// service, probablement) : ce qui reste ouvert, c'est le mot de passe.
-				return "Fermez la connexion par mot de passe : dans /etc/ssh/sshd_config, PasswordAuthentication no et PermitRootLogin prohibit-password, puis " +
-					a.on.run("systemctl reload ssh") + " ; verrouillez le mot de passe de root (" + a.on.run("passwd -l root") +
-					") : les clés et sudo restent. Si la clé de " + a.path + " n'est pas la vôtre, retirez-la et bloquez " + ip + " (" + a.on.run("ufw deny from "+w(ip, phAddr)) + ")."
+				// Une clé autorisée a suivi le mot de passe depuis la même adresse : la mise en
+				// service, ou quelqu'un qui a eu le mot de passe et posé sa clé. Rien ne les
+				// distingue : les deux voies, celle de l'intrus d'abord, qui ne garde pas la clé.
+				closePw := "fermez la connexion par mot de passe : dans /etc/ssh/sshd_config, PasswordAuthentication no et PermitRootLogin prohibit-password, puis " +
+					a.on.run("systemctl reload ssh") + " ; verrouillez le mot de passe de root (" + a.on.run("passwd -l root") + ")"
+				return "Ce n'est pas vous : cette clé a pu être posée par l'intrus. Retirez sa ligne de " + a.path + " (" +
+					a.on.run("ssh-keygen -lf "+w(a.path, phPath)) + " donne l'empreinte de chaque ligne, à comparer à celle du signal), puis coupez l'accès : bloquez " +
+					ip + " au pare-feu (" + a.on.run("ufw deny from "+w(ip, phAddr)) + ") et " + closePw +
+					". C'est vous (dépôt de votre clé à l'installation) : " + closePw + " ; les clés et sudo restent."
 			}
 		}
 		if !ok {
@@ -304,6 +308,11 @@ const (
 
 // stopProgram : comment arrêter le programme qui écoute sur le port de key, avec sa commande,
 // en minuscule (« arrêtez le conteneur web1 (docker stop web1) ») ; "" si program ne dit rien.
+// instance : une unité qu'une commande peut viser, pas un modèle sans instance (« getty@.service »).
+func instance(unit string) bool {
+	return !strings.HasSuffix(unit, "@.service")
+}
+
 func (on On) stopProgram(key, program string) string {
 	p := parseProgram(program)
 	switch {
@@ -316,7 +325,12 @@ func (on On) stopProgram(key, program string) string {
 		return "retirez ce qui lance le pod " + p.pod + " (" + on.run("kubectl -n "+w(ns, phPod)+" describe pod "+w(name, phPod)) + " dit qui le contrôle)"
 	case p.socket:
 		return "arrêtez l'unité socket qui l'ouvre (" + on.run("systemctl list-sockets") + " la nomme), puis désactivez-la"
-	case p.unit != "":
+	case p.userUnit != "" && p.account != "" && instance(p.userUnit):
+		// Une unité d'un compte, qu'il nomme comme il veut (« ssh.service ») : la commande vise
+		// la sienne, jamais celle du système du même nom.
+		return "arrêtez " + p.name + " et désactivez le service utilisateur " + p.userUnit + " de " + p.account + " (" +
+			on.run("systemctl --user -M "+w(p.account, phAccount)+"@ disable --now "+w(p.userUnit, phUnit)) + "), pas l'unité du système qui porte ce nom"
+	case p.unit != "" && instance(p.unit):
 		return "arrêtez " + p.name + " et désactivez son unité (" + on.run("systemctl disable --now "+w(p.unit, phUnit)) + ")"
 	}
 	return "arrêtez " + p.name + " (" + on.run("ss -lntup "+portFilter(key)) + " donne son PID)"

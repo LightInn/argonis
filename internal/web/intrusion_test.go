@@ -829,12 +829,12 @@ func TestIntrusionsPortProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	nc := stateObs("tcp:0.0.0.0:4444", "tcp:0.0.0.0:4444")
-	nc.Program = "nc, exécutable /tmp/.x/nc, hors paquet"
+	nc.Program = "nc, exécutable hors paquet : /tmp/.x/nc"
 	if _, err := st.RecordIntrusion(ctx, "srv1", map[string]bool{"ports": false}, []store.IntrusionObs{ssh, nc}, tI.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	_, body, _ = get(t, h, "GET", "/intrusions", nil)
-	if !strings.Contains(body, " · programme nc, exécutable /tmp/.x/nc, hors paquet") || !strings.Contains(body, "Arrêtez nc (") {
+	if !strings.Contains(body, " · programme nc, exécutable hors paquet : /tmp/.x/nc") || !strings.Contains(body, "Arrêtez nc (") {
 		t.Fatalf("port apparu sans son programme : %s", body)
 	}
 }

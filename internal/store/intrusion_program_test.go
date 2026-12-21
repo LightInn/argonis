@@ -38,12 +38,12 @@ func TestPortProgramFollowsWithoutSignal(t *testing.T) {
 	must(t, s.ValidateIntrusionBaseline(ctx, "n1", digest, t0))
 
 	f := record(t, s, "n1", ran, t0.Add(time.Hour), portObs("tcp:0.0.0.0:22", "sshd, unité ssh.service"),
-		portObs("tcp:0.0.0.0:80", "nginx, unité nginx.service"), portObs("tcp:0.0.0.0:4444", "nc, exécutable /tmp/.x/nc, hors paquet"))
-	if len(f) != 1 || f[0].Key != "tcp:0.0.0.0:4444" || f[0].Program != "nc, exécutable /tmp/.x/nc, hors paquet" {
+		portObs("tcp:0.0.0.0:80", "nginx, unité nginx.service"), portObs("tcp:0.0.0.0:4444", "nc, exécutable hors paquet : /tmp/.x/nc"))
+	if len(f) != 1 || f[0].Key != "tcp:0.0.0.0:4444" || f[0].Program != "nc, exécutable hors paquet : /tmp/.x/nc" {
 		t.Fatalf("un seul écart attendu, le port apparu, avec son programme : %+v", f)
 	}
 	sigs := openSignals(t, s, "n1")
-	if len(sigs) != 1 || sigs[0].Program != "nc, exécutable /tmp/.x/nc, hors paquet" {
+	if len(sigs) != 1 || sigs[0].Program != "nc, exécutable hors paquet : /tmp/.x/nc" {
 		t.Fatalf("signaux : %+v", sigs)
 	}
 	// Le signal suit le programme lu au dernier passage, puis l'emporte dans la référence s'il

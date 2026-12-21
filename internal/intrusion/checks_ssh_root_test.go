@@ -152,16 +152,21 @@ func TestSSHRootPasswordThenInstalledKey(t *testing.T) {
 	}
 
 	o := run(line, "1798376772000000") // 12 s plus tard
-	want := ", la dernière le 2026-12-27 à 13:06 UTC, suivie à 13:06:12 d'une connexion par clé " + fp[:19] + "… de root depuis la même adresse (clé autorisée pour root) : probablement le dépôt de la clé à l'installation"
+	want := ", la dernière le 2026-12-27 à 13:06 UTC, suivie à 13:06:12 d'une connexion par clé " + fp[:19] + "… de root depuis la même adresse ; cette clé est autorisée pour root (commentaire « alice@portable »)"
 	if o == nil || !strings.HasSuffix(o.Detail, want) || o.Path != "/root/.ssh/authorized_keys" || o.Kind != KindRule || o.Severity != SevHigh {
 		t.Fatalf("mise en service : %+v", o)
 	}
 	steps := NotMe(o.Check, o.Key, o.Path, "", "", "rule", time.Now())
-	if !strings.HasPrefix(steps[0], "Fermez la connexion par mot de passe") || !strings.Contains(steps[0], "PermitRootLogin prohibit-password") || !strings.Contains(steps[0], "passwd -l root") {
+	// Les deux voies, celle de l'intrus d'abord : elle commence par retirer la clé, jamais par la
+	// garder ; fermer le mot de passe ne coupe pas qui a posé la sienne.
+	notYou, you, ok := strings.Cut(steps[0], " C'est vous (dépôt de votre clé à l'installation) : ")
+	if !ok || !strings.HasPrefix(notYou, "Ce n'est pas vous : cette clé a pu être posée par l'intrus. Retirez sa ligne de /root/.ssh/authorized_keys (ssh-keygen -lf /root/.ssh/authorized_keys") ||
+		!strings.Contains(notYou, "bloquez 203.0.113.5 au pare-feu (ufw deny from 203.0.113.5)") || !strings.Contains(notYou, "passwd -l root") ||
+		!strings.HasPrefix(you, "fermez la connexion par mot de passe") || !strings.Contains(you, "PermitRootLogin prohibit-password") || !strings.Contains(you, "passwd -l root") {
 		t.Fatalf("remède : %q", steps[0])
 	}
 
-	if o = run("", "1798376772000000"); o == nil || !strings.HasSuffix(o.Detail, "(clé absente des fichiers authorized_keys de root)") || o.Path != "" {
+	if o = run("", "1798376772000000"); o == nil || !strings.HasSuffix(o.Detail, " ; cette clé n'est dans aucun fichier authorized_keys de root") || o.Path != "" {
 		t.Fatalf("clé qui n'est plus autorisée : %+v", o)
 	}
 	if s := NotMe(o.Check, o.Key, o.Path, "", "", "rule", time.Now())[0]; !strings.HasPrefix(s, "Coupez l'accès : bloquez 203.0.113.5") {

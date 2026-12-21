@@ -19,8 +19,12 @@ import (
 type PortProcess struct {
 	Name string // nom court du processus (/proc/<pid>/comm)
 	Exe  string // exécutable, chemin vu par le processus ("" : illisible)
-	Unit string // unité systemd d'un programme de la machine (« nginx.service »), "" : aucune
-	Host bool   // programme de la machine lue, pas d'un conteneur qu'elle fait tourner
+	// Unit : l'unité systemd d'un programme de la machine, telle que son cgroup la nomme, instance
+	// comprise (« nginx.service », « getty@tty1.service ») ; "" : aucune. UserUID : l'UID du
+	// compte quand c'est une unité utilisateur (sous user@<uid>.service), qu'un compte nomme comme
+	// il veut, jusqu'à prendre le nom d'une unité du système.
+	Unit, UserUID string
+	Host          bool // programme de la machine lue, pas d'un conteneur qu'elle fait tourner
 	// Container : identifiant du conteneur (Docker, containerd, CRI-O) d'un programme qui n'est
 	// pas de la machine, lu dans son cgroup ; PodUID : l'uid de son pod Kubernetes, s'il en a un.
 	Container, PodUID string
@@ -75,16 +79,46 @@ func portProcess(rt *rootfs.Root, dir string, host hostIDs) *PortProcess {
 	if p.Name == "" && o.Exe != "" {
 		p.Name = filepath.Base(o.Exe)
 	}
-	if p.Host {
-		if o.Unit != "" {
-			p.Unit = filepath.Base(o.Unit)
-		}
+	b, err := os.ReadFile(filepath.Join(dir, "cgroup"))
+	if err != nil {
 		return p
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "cgroup")); err == nil {
+	if p.Host {
+		p.Unit, p.UserUID = cgroupUnit(string(b))
+	} else {
 		p.Container, p.PodUID = containerOf(string(b))
 	}
 	return p
+}
+
+// cgroupUnit : l'unité systemd d'un /proc/<pid>/cgroup (hiérarchie unifiée), instance comprise :
+// une unité du système, sous system.slice, ou une unité utilisateur, sous user@<uid>.service, avec
+// l'UID de son compte. Une session ou un conteneur (« .scope »), ou une unité rangée ailleurs,
+// n'en a pas : rien ne la vérifie.
+func cgroupUnit(cgroup string) (unit, uid string) {
+	for line := range strings.SplitSeq(strings.TrimSpace(cgroup), "\n") {
+		_, cg, _ := strings.Cut(line, "::")
+		if cg == "" {
+			continue
+		}
+		parts := strings.Split(cg, "/")
+		unit = parts[len(parts)-1]
+		if !strings.HasSuffix(unit, ".service") {
+			return "", ""
+		}
+		system := false
+		for _, p := range parts[:len(parts)-1] {
+			if u, ok := strings.CutPrefix(p, "user@"); ok {
+				uid = strings.TrimSuffix(u, ".service")
+			}
+			system = system || p == "system.slice"
+		}
+		if uid == "" && !system {
+			return "", ""
+		}
+		return unit, uid
+	}
+	return "", ""
 }
 
 var (

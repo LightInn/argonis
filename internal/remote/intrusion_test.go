@@ -434,14 +434,14 @@ func TestAPIIntrusionPortProgram(t *testing.T) {
 	}
 	if _, err := e.st.RecordIntrusion(ctx, "srv1", ran, []store.IntrusionObs{
 		port("tcp:0.0.0.0:22", ""), port("tcp:0.0.0.0:21027", ""),
-		port("tcp:0.0.0.0:4444", "nc, exécutable /tmp/.x/nc, hors paquet"),
+		port("tcp:0.0.0.0:4444", "nc, exécutable hors paquet : /tmp/.x/nc"),
 	}, tR.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	_, out = e.call("GET", "/api/v1/intrusion", e.session(), nil)
 	sigs := out["signals"].([]any)
 	g := sigs[0].(map[string]any)
-	if len(sigs) != 1 || g["program"] != "nc, exécutable /tmp/.x/nc, hors paquet" ||
+	if len(sigs) != 1 || g["program"] != "nc, exécutable hors paquet : /tmp/.x/nc" ||
 		!strings.HasPrefix(g["not_me"].([]any)[0].(string), `Arrêtez nc (ss -lntup "sport = :4444" donne son PID), et bloquez le port 4444`) {
 		t.Fatalf("port apparu : %v", g)
 	}

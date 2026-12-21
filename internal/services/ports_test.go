@@ -73,3 +73,19 @@ func TestContainerOf(t *testing.T) {
 		}
 	}
 }
+
+// L'unité d'un processus se lit telle quelle dans son cgroup, instance comprise ; une unité
+// utilisateur garde l'UID de son compte : elle peut porter le nom d'une unité du système.
+func TestCgroupUnit(t *testing.T) {
+	for cg, want := range map[string][2]string{
+		"0::/system.slice/nginx.service":                                         {"nginx.service", ""},
+		"0::/system.slice/system-getty.slice/getty@tty1.service":                 {"getty@tty1.service", ""},
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/ssh.service": {"ssh.service", "1000"},
+		"0::/user.slice/user-1000.slice/session-3.scope":                         {"", ""},
+		"0::/init.scope": {"", ""},
+	} {
+		if unit, uid := cgroupUnit(cg); unit != want[0] || uid != want[1] {
+			t.Errorf("%s : %q %q", cg, unit, uid)
+		}
+	}
+}

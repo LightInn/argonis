@@ -127,11 +127,11 @@ func snapName() string { return "avant-argonis-" + time.Now().Format(time.DateOn
 // incusTake, pctTake : la prise de l'instantané du jour, qui garde celui déjà pris.
 func incusTake(on string) string {
 	on += " " + snapName()
-	return "{ incus snapshot show " + on + " >/dev/null 2>&1 || incus snapshot create " + on + "; }"
+	return "incus snapshot show " + on + " >/dev/null 2>&1 || incus snapshot create " + on
 }
 
 func pctTake(id string) string {
-	return "{ pct listsnapshot " + id + " | grep -qw " + snapName() + " || pct snapshot " + id + " " + snapName() + "; }"
+	return "pct listsnapshot " + id + " | grep -qw " + snapName() + " || pct snapshot " + id + " " + snapName()
 }
 
 // Le geste d'une instance Incus ou d'un conteneur Proxmox commence par un instantané (en tête de

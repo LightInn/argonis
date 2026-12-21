@@ -540,7 +540,11 @@ func osGuestSteps(oe *ActionOSEnd) ([]string, string) {
 	if oe.hosts > 1 {
 		return steps, ""
 	}
-	cmd := strings.Join(takes, " && ")
+	// Une prise s'écrit sans groupement (« a || b », voir snapshotCommands) : plusieurs à la suite
+	// se séparent par « ; », chacune sur son instance (« a1 || b1 && a2 || b2 » lancerait la
+	// seconde création après l'échec de la première). Une seule instance : sa console ensuite,
+	// seulement si l'instantané est là.
+	cmd := strings.Join(takes, " ; ")
 	if len(oe.guests) == 1 {
 		cmd += " && " + shell
 	}

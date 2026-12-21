@@ -17,7 +17,7 @@ var osToday = time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 
 func TestMain(m *testing.M) {
 	osNow = func() time.Time { return osToday }
-	os.Exit(m.Run())
+	os.Exit(runCheckingCommands(m))
 }
 
 // La phase de chaque système, d'après le repli embarqué : Debian 12 est en LTS (suivie : rien),
@@ -381,7 +381,7 @@ func TestOSEndGuestSnapshot(t *testing.T) {
 	if strings.Contains(steps, "Prendre d'abord un instantané de chaque instance") {
 		t.Errorf("l'instantané est dit deux fois :\n%s", steps)
 	}
-	want := "{ incus snapshot show --project lab old1 avant-debian-13 >/dev/null 2>&1 || incus snapshot create --project lab old1 avant-debian-13; } && incus exec --project lab old1 -- bash"
+	want := "incus snapshot show --project lab old1 avant-debian-13 >/dev/null 2>&1 || incus snapshot create --project lab old1 avant-debian-13 && incus exec --project lab old1 -- bash"
 	if a.Command != want {
 		t.Errorf("commande :\n%q\nattendu\n%q", a.Command, want)
 	}
@@ -404,6 +404,11 @@ func TestOSEndGuestsOnTwoHosts(t *testing.T) {
 	must(t, err)
 	if g := byKind(plan, ActOSEnd); len(g) != 1 || !strings.Contains(g[0].Command, "incus snapshot create a1") || !strings.Contains(g[0].Command, "incus snapshot create a2") {
 		t.Fatalf("un hôte : une commande pour les deux instances : %+v", g)
+	}
+	// Chaque prise à part (« ; ») : sans groupement, « a1 || b1 && a2 || b2 » créerait le second
+	// instantané après l'échec du premier.
+	if c := byKind(plan, ActOSEnd)[0].Command; !strings.Contains(c, "incus snapshot create a1 avant-debian-13 ; incus snapshot show a2") {
+		t.Errorf("prises séparées : %q", c)
 	}
 	must(t, st.SyncTargets(ctx, "hvb", []Target{guest("hvb", "b1")}, ""))
 	plan, err = st.Actions(ctx, "", "")

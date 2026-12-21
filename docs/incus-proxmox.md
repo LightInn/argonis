@@ -40,9 +40,11 @@ Un invité arrêté ou supprimé disparaît au tour suivant. `ARGONIS_PROXMOX=fa
 Les gestes d'une instance Incus ou d'un conteneur Proxmox (mise à jour des paquets ou du noyau, redémarrage de services ou de la machine) se lancent depuis l'hôte, et commencent par un instantané daté du jour. La commande à copier le prend d'abord ; la suite ne part que s'il existe. Un instantané du jour déjà pris est gardé : un second geste sur la même instance, ou une nouvelle tentative, ne bute pas sur le nom, et le point de retour reste l'état d'avant le premier geste.
 
 ```sh
-{ incus snapshot show web1 avant-argonis-2026-12-21 >/dev/null 2>&1 || incus snapshot create web1 avant-argonis-2026-12-21; } && incus exec web1 -- sh -c 'apt update && apt upgrade -y'
-{ pct listsnapshot 105 | grep -qw avant-argonis-2026-12-21 || pct snapshot 105 avant-argonis-2026-12-21; } && pct exec 105 -- sh -c 'apt update && apt upgrade -y'
+incus snapshot show web1 avant-argonis-2026-12-21 >/dev/null 2>&1 || incus snapshot create web1 avant-argonis-2026-12-21 && incus exec web1 -- sh -c 'apt update && apt upgrade -y'
+pct listsnapshot 105 | grep -qw avant-argonis-2026-12-21 || pct snapshot 105 avant-argonis-2026-12-21 && pct exec 105 -- sh -c 'apt update && apt upgrade -y'
 ```
+
+La commande se colle telle quelle dans sh, bash, zsh et fish : `||` et `&&` y ont la même priorité et se lisent de gauche à droite, « (instantané déjà là, ou pris) et ensuite le geste ». Aucune forme propre à bash (groupement `{ …; }`, `$( )` hors d'un `sh -c '…'`, `&>`, `export A=b`) : fish 4.0, celui de Debian 13, les refuse.
 
 La dernière étape dit comment revenir en arrière, **seulement si le geste a mal tourné** : tout ce qui a été écrit dans l'instance depuis l'instantané (base, fichiers) est perdu, et les failles corrigées reviennent. Sinon, supprimez l'instantané une fois le geste validé : il occupe le stockage de l'instance.
 

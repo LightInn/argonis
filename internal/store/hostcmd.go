@@ -100,20 +100,23 @@ type guestSnap struct {
 	noSnap           string // Proxmox : la sauvegarde quand le stockage n'a pas d'instantané
 }
 
-// snapshotCommands : l'instantané name d'une instance. Incus : « incus snapshot » (Incus 0.1 et
+// snapshotCommands : l'instantané name d'une instance. La prise s'écrit sans groupement
+// (« { …; } » : fish 4.0 le refuse, rien ne s'exécute) : « a || b && geste » se lit
+// « (a || b) && geste » dans sh, bash, zsh et fish, && et || étant de même priorité, de gauche
+// à droite. Incus : « incus snapshot » (Incus 0.1 et
 // plus) ; Proxmox : pct pour un conteneur LXC, redémarré après un retour (--start, PVE 7.3).
 func snapshotCommands(d *report.Deploy, name string) guestSnap {
 	if d.Runtime == report.RuntimeIncusHost {
 		on := incusProjectFlag(d) + " " + shellWord(d.Instance) + " " + name
 		return guestSnap{
-			take: "{ incus snapshot show" + on + " >/dev/null 2>&1 || incus snapshot create" + on + "; }",
+			take: "incus snapshot show" + on + " >/dev/null 2>&1 || incus snapshot create" + on,
 			back: "incus snapshot restore" + on,
 			drop: "incus snapshot delete" + on,
 		}
 	}
 	id := shellWord(d.Instance)
 	return guestSnap{
-		take:   "{ pct listsnapshot " + id + " | grep -qw " + name + " || pct snapshot " + id + " " + name + "; }",
+		take:   "pct listsnapshot " + id + " | grep -qw " + name + " || pct snapshot " + id + " " + name,
 		back:   "pct rollback " + id + " " + name + " --start 1",
 		drop:   "pct delsnapshot " + id + " " + name,
 		noSnap: "vzdump " + id,

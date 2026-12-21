@@ -668,9 +668,21 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	if err := s.argonisActions(ctx, sn, &plan, decisions, now); err != nil {
 		return ActionPlan{}, err
 	}
-	slices.SortFunc(plan.Actions, actionOrder)
+	sortPlan(&plan)
 	return plan, nil
 }
+
+// sortPlan range le plan (actionOrder), puis le passe aux tests qui le vérifient (planChecked).
+func sortPlan(p *ActionPlan) {
+	slices.SortFunc(p.Actions, actionOrder)
+	if planChecked != nil {
+		planChecked(p)
+	}
+}
+
+// planChecked : les tests du paquet y vérifient chaque plan calculé, toutes les commandes qu'il
+// propose comprises (commands_test.go : rien de propre à bash, pour fish) ; nil en production.
+var planChecked func(*ActionPlan)
 
 // arrangeGestures : après les constats, les gestes qui n'en viennent pas (services, redémarrages),
 // les titres, et les nœuds sans Argonis du geste de k3s (versions : clusterVersions).

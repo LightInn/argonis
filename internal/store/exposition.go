@@ -118,7 +118,7 @@ func checkSteps(a *Action, e *exposure, label string, ports []string, seen strin
 		shown := e.addrs[:min(n, 4)]
 		addrs = "aucune n'est publique (" + strings.Join(shown, ", ")
 		if n > len(shown) {
-			addrs += " et " + strconv.Itoa(n-len(shown)) + " autres"
+			addrs += " et " + pluralFr(n-len(shown), "1 autre", strconv.Itoa(n-len(shown))+" autres")
 		}
 		addrs += ")"
 	}

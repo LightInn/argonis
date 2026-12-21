@@ -322,7 +322,7 @@ func osEndState(oe *ActionOSEnd) string {
 	if oe.Phase == OSPro {
 		s = oe.Name() + " n'a plus de maintenance standard depuis le " + dayMonthYear(oe.EOL) + " : ses correctifs de sécurité ne s'installent plus qu'avec Ubuntu Pro (ESM), jusqu'au " + dayMonthYear(oe.Extended) + "."
 		if oe.Waiting > 0 {
-			s += " " + failles(oe.Waiting) + " en attente sur ces cibles ne seront corrigées qu'avec lui" + relevantPart(oe) + "."
+			s += " " + waitingOn(oe) + pluralFr(oe.Waiting, " ne sera corrigée", " ne seront corrigées") + " qu'avec lui" + relevantPart(oe) + "."
 		}
 		return s
 	}
@@ -332,9 +332,18 @@ func osEndState(oe *ActionOSEnd) string {
 		if oe.Paid {
 			by = " par " + oe.Distro
 		}
-		s += " " + failles(oe.Waiting) + " en attente sur ces cibles ne seront jamais corrigées" + by + relevantPart(oe) + "."
+		s += " " + waitingOn(oe) + pluralFr(oe.Waiting, " ne sera jamais corrigée", " ne seront jamais corrigées") + by + relevantPart(oe) + "."
 	}
 	return s
+}
+
+// waitingOn : « 3 failles en attente sur ces cibles », « 1 faille en attente sur cette cible ».
+func waitingOn(oe *ActionOSEnd) string {
+	on := " en attente sur ces cibles"
+	if len(oe.Machines)+len(oe.Instances)+len(oe.Images) == 1 {
+		on = " en attente sur cette cible"
+	}
+	return failles(oe.Waiting) + on
 }
 
 // osEndedSentence : « Debian 11 n'est plus suivie par la sécurité depuis le 31 août 2026 ».

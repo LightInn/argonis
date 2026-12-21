@@ -318,7 +318,7 @@ func targets(ts []store.ActionTarget) string {
 	}
 	s := strings.Join(names, ", ")
 	if len(ts) > shown {
-		s += fmt.Sprintf(" et %d autres", len(ts)-shown)
+		s += " et " + count(len(ts)-shown, "autre", "autres")
 	}
 	return s
 }

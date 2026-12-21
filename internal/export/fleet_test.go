@@ -3,6 +3,7 @@ package export
 import (
 	"bytes"
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,5 +93,19 @@ func TestMarkdownTodo(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("%q absent :\n%s", want, out)
 		}
+	}
+}
+
+// « et 1 autre », pas « et 1 autres ».
+func TestTargetsMore(t *testing.T) {
+	var ts []store.ActionTarget
+	for i := range 7 {
+		ts = append(ts, store.ActionTarget{ID: strconv.Itoa(i), Node: "n"})
+	}
+	if s := targets(ts[:6]); !strings.HasSuffix(s, " et 1 autre") {
+		t.Errorf("%q", s)
+	}
+	if s := targets(ts); !strings.HasSuffix(s, " et 2 autres") {
+		t.Errorf("%q", s)
 	}
 }

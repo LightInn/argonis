@@ -215,7 +215,7 @@ func TestOSEndUbuntuPro(t *testing.T) {
 		t.Fatalf("geste : %+v", g)
 	}
 	steps := strings.Join(g[0].Steps, "\n")
-	if !strings.Contains(steps, "ne seront corrigées qu'avec lui") || !strings.Contains(steps, "sudo pro attach") || strings.Contains(steps, "jamais") {
+	if !strings.Contains(steps, "1 faille en attente sur cette cible ne sera corrigée qu'avec lui") || !strings.Contains(steps, "sudo pro attach") || strings.Contains(steps, "jamais") {
 		t.Errorf("étapes : %s", steps)
 	}
 	if plan.WaitingNever != 0 {
@@ -243,5 +243,22 @@ func TestVersionLess(t *testing.T) {
 		if versionLess(c.a, c.b) != c.less {
 			t.Errorf("%s < %s : attendu %v", c.a, c.b, c.less)
 		}
+	}
+}
+
+// L'accord suit le nombre : « 1 faille en attente sur cette cible ne sera jamais corrigée ».
+func TestOSEndStateAgreement(t *testing.T) {
+	eol := time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC)
+	one := &ActionOSEnd{OSEnd: &OSEnd{Distro: "Alpine", Version: "3.18", Phase: OSEnded, EOL: eol}, Machines: []string{"edge-1"}, Waiting: 1}
+	if s := osEndState(one); !strings.Contains(s, "1 faille en attente sur cette cible ne sera jamais corrigée.") {
+		t.Errorf("une faille, une cible : %q", s)
+	}
+	many := &ActionOSEnd{OSEnd: one.OSEnd, Machines: []string{"a", "b"}, Waiting: 2}
+	if s := osEndState(many); !strings.Contains(s, "2 failles en attente sur ces cibles ne seront jamais corrigées.") {
+		t.Errorf("deux failles, deux cibles : %q", s)
+	}
+	pro := &ActionOSEnd{OSEnd: &OSEnd{Distro: "Ubuntu", Version: "20.04", Phase: OSPro, EOL: eol, Extended: eol.AddDate(5, 0, 0)}, Images: []string{"web"}, Waiting: 1}
+	if s := osEndState(pro); !strings.Contains(s, "1 faille en attente sur cette cible ne sera corrigée qu'avec lui.") {
+		t.Errorf("Ubuntu Pro : %q", s)
 	}
 }

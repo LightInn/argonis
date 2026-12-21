@@ -38,6 +38,9 @@ var (
 	ErrNotRegular = errors.New("ce n'est pas un fichier normal")
 	// ErrTooLarge : le fichier dépasse la taille acceptée.
 	ErrTooLarge = errors.New("fichier trop gros")
+	// ErrLoop : plus de maxLinks liens à suivre (une boucle). L'erreur vaut aussi
+	// fs.ErrNotExist : pour qui ne cherche qu'un fichier, il n'y en a pas.
+	ErrLoop = errors.New("liens symboliques en boucle")
 	// ErrStuck : le système de fichiers n'a pas répondu dans le délai.
 	ErrStuck = errors.New("système de fichiers qui ne répond pas")
 )
@@ -113,7 +116,7 @@ func (r *Root) resolve(p string) (string, error) {
 		}
 		hops++
 		if hops > maxLinks {
-			return "", fmt.Errorf("%s : plus de %d liens symboliques : %w", p, maxLinks, fs.ErrNotExist)
+			return "", fmt.Errorf("%s : plus de %d liens symboliques : %w (%w)", p, maxLinks, ErrLoop, fs.ErrNotExist)
 		}
 		target, err := r.rt.Readlink(cur)
 		if err != nil {

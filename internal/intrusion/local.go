@@ -3,6 +3,7 @@ package intrusion
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -25,7 +26,10 @@ func (l LocalReader) resolve(path string) (string, error) {
 }
 
 func mapErr(err error) error {
-	if errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case errors.Is(err, syscall.ELOOP):
+		return fmt.Errorf("%w (%w)", ErrLinkLoop, err)
+	case errors.Is(err, fs.ErrNotExist):
 		return ErrNotExist
 	}
 	return err

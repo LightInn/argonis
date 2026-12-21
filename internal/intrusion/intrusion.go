@@ -109,6 +109,9 @@ var (
 	// ErrNotRegular : ni fichier ni dossier (FIFO, périphérique…) : on n'y touche pas, une
 	// ouverture pourrait bloquer pour toujours.
 	ErrNotRegular = errors.New("ce n'est pas un fichier normal")
+	// ErrLinkLoop : un lien symbolique qui ne mène à aucun fichier (boucle, ou chaîne plus longue
+	// que celle d'un système installé). La machine elle-même ne le lirait pas.
+	ErrLinkLoop = errors.New("lien en boucle")
 	// ErrUnreadable : un fichier requis manque ou est illisible. Le contrôle est « impossible »,
 	// jamais « propre ».
 	ErrUnreadable = errors.New("contrôle impossible")

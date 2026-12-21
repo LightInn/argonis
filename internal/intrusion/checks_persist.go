@@ -110,6 +110,10 @@ func contentChecks(ctx context.Context, e *Env, check, statePrefix, rulePrefix, 
 	var out []Observation
 	for _, p := range paths {
 		data, fp, ok, err := readHashed(ctx, e, p)
+		if unreadableEntry(err) {
+			out = append(out, unreadableObs(check, p, err))
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -76,6 +76,14 @@ func topBreach(sigs []store.IntrusionSignal) *breach {
 
 // breachTitle dit le signal en une phrase, sans jargon : ce qui est arrivé, sur quoi, où.
 func breachTitle(g store.IntrusionSignal) string {
+	if strings.HasPrefix(g.Key, "illisible:") {
+		return "Un fichier que le contrôle ne peut pas lire sur " + g.Node
+	}
+	return changeTitle(g)
+}
+
+// changeTitle : le titre d'un signal selon ce qui a changé.
+func changeTitle(g store.IntrusionSignal) string {
 	added := g.Change == "added"
 	name := g.Key[strings.IndexByte(g.Key, ':')+1:]
 	switch {

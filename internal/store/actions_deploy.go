@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -578,4 +579,38 @@ func cmpStr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// guestExec : le début de commande qui atteint l'invité depuis son hôte (« incus exec web1 »,
+// « pct exec 101 »), vide pour une machine qui se pilote elle-même.
+func guestExec(d *report.Deploy) string {
+	switch {
+	case !guestOf(d):
+		return ""
+	case d.Runtime == report.RuntimeIncusHost:
+		return "incus exec" + incusProjectFlag(d) + " " + shellWord(d.Instance)
+	}
+	return "pct exec " + shellWord(d.Instance)
+}
+
+// GuestExec rend, pour chaque machine qui est un invité piloté depuis son hôte (instance Incus,
+// conteneur Proxmox), le début de commande qui l'atteint : les remèdes d'un signal d'intrusion
+// s'y lancent, jamais sur l'hôte.
+func (s *Store) GuestExec(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT node, deploy FROM targets WHERE kind = ? AND present = 1 AND deploy <> ''`, KindHost)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var node, deploy string
+		if err := rows.Scan(&node, &deploy); err != nil {
+			return nil, err
+		}
+		if on := guestExec(parseDeploy(deploy)); on != "" {
+			out[node] = on
+		}
+	}
+	return out, rows.Err()
 }

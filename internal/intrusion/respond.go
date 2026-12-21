@@ -6,51 +6,89 @@ import (
 	"time"
 )
 
+// On : où lancer les commandes d'un remède. Vide : sur la machine elle-même ; sinon le début de
+// commande qui l'atteint depuis son hôte (« incus exec web1 », « pct exec 101 ») : une instance
+// se pilote de là, et un « usermod -L » lancé là où l'on lit la page toucherait l'hôte.
+type On string
+
+// Run : la commande c, lancée là où il faut. Une commande composée (redirection, &&, tube)
+// passe par sh -c, pour s'exécuter en entier dans la machine.
+func (on On) Run(c string) string { return on.run(c) }
+
+func (on On) run(c string) string {
+	switch {
+	case on == "":
+		return c
+	case strings.ContainsAny(c, "|&;<>"):
+		return string(on) + " -- sh -c '" + strings.ReplaceAll(c, "'", `'\''`) + "'"
+	}
+	return string(on) + " -- " + c
+}
+
 // NotMe dit quoi faire quand un signal n'est pas le fait de l'utilisateur, en trois étapes
 // concrètes : couper l'accès (selon ce qui a changé), garder les traces, chercher jusqu'où.
 // check, key, path et pkg sont ceux du signal ; since, sa première apparition.
 func NotMe(check, key, path, pkg, change string, since time.Time) []string {
+	return On("").NotMe(check, key, path, pkg, change, since)
+}
+
+// NotMe : comme la fonction NotMe, les commandes lancées par on.
+func (on On) NotMe(check, key, path, pkg, change string, since time.Time) []string {
 	date := since.UTC().Format("2006-01-02 15:04") + " UTC"
 	traces := cmp.Or(path, "les fichiers en cause")
 	return []string{
-		cutAccess(check, key, path, pkg, change),
+		on.cutAccess(check, key, path, pkg, change),
 		"Gardez les traces avant de nettoyer : copiez " + traces + " et le journal depuis le " + date +
-			` (journalctl --since "` + date + `" > /root/traces.log), sur une autre machine si possible.`,
-		`Cherchez jusqu'où : les connexions SSH depuis cette date (journalctl -u ssh -u sshd --since "` + date +
-			`"), les autres signaux de la machine et du parc. Si root a pu être atteint, ne nettoyez pas : réinstallez la machine depuis une source sûre et changez les mots de passe et clés qu'elle détenait.`,
+			" (" + on.run(`journalctl --since "`+date+`" > /root/traces.log`) + "), sur une autre machine si possible.",
+		"Cherchez jusqu'où : les connexions SSH depuis cette date (" + on.run(`journalctl -u ssh -u sshd --since "`+date+`"`) +
+			"), les autres signaux de la machine et du parc. Si root a pu être atteint, ne nettoyez pas : réinstallez la machine depuis une source sûre et changez les mots de passe et clés qu'elle détenait.",
 	}
 }
 
-const quarantine = "mkdir -p /root/quarantaine && mv "
+// quarantine : la commande qui met un fichier de côté sans l'exécuter ni l'effacer.
+func (on On) quarantine(path string) string {
+	return on.run("mkdir -p /root/quarantaine && mv " + path + " /root/quarantaine/")
+}
 
 // kindGroup : le début de la clé d'un groupe (group:sudo).
 const kindGroup = "group"
 
 // cutAccess : la première étape, propre à ce qui a changé.
-func cutAccess(check, key, path, pkg, change string) string {
-	a := access{key: key, path: path, pkg: pkg}
+func (on On) cutAccess(check, key, path, pkg, change string) string {
+	a := access{key: key, path: path, pkg: pkg, on: on}
 	a.kind, a.name, _ = strings.Cut(key, ":")
 	if a.path == "" && strings.HasPrefix(a.name, "/") { // règles : la clé porte le chemin
 		a.path = a.name
 	}
-	if change == "removed" {
+	switch {
+	case change == "removed":
 		return a.restore()
+	case a.kind == keyUnreadable:
+		return "Mettez de côté ce fichier qu'Argonis ne peut pas lire (" + on.quarantine(a.path) +
+			") : un lien en boucle ou un fichier énorme n'a rien à faire là, et ce qu'il contient échappait au contrôle."
 	}
 	if f, ok := cutters[check]; ok {
 		if s := f(a); s != "" {
 			return s
 		}
 	}
-	return "Remettez l'élément dans l'état de la référence (voir « avant ») ; pour un fichier, " + quarantine + cmp.Or(a.path, "<fichier>") + " /root/quarantaine/."
+	return "Remettez l'élément dans l'état de la référence (voir « avant ») ; pour un fichier, " + on.quarantine(cmp.Or(a.path, "<fichier>")) + "."
 }
 
 // access : un signal vu par ce qu'il faut couper. kind et name : la clé, coupée au premier
-// deux-points (« user » et « mallory » pour user:mallory).
-type access struct{ key, kind, name, path, pkg string }
+// deux-points (« user » et « mallory » pour user:mallory). on : où lancer les commandes.
+type access struct {
+	key, kind, name, path, pkg string
+	on                         On
+}
+
+func (a access) reinstall() string {
+	return a.on.run("apt install --reinstall -o Dpkg::Options::=--force-confmiss " + a.pkg)
+}
 
 func (a access) restore() string {
 	if a.path != "" && a.pkg != "" {
-		return "Remettez " + a.path + " tel que le livre le paquet " + a.pkg + " (apt install --reinstall -o Dpkg::Options::=--force-confmiss " + a.pkg +
+		return "Remettez " + a.path + " tel que le livre le paquet " + a.pkg + " (" + a.reinstall() +
 			") : une disparition peut effacer une trace ou couper une protection."
 	}
 	return "Remettez l'élément tel qu'il était (voir « avant ») depuis votre sauvegarde : une disparition peut effacer une trace ou couper une protection."
@@ -65,33 +103,33 @@ var cutters = map[string]func(access) string{
 	},
 	checkAccounts: func(a access) string {
 		if a.kind == kindGroup {
-			return "Retirez du groupe " + a.name + " les membres que vous n'y avez pas mis (gpasswd -d <membre> " + a.name + ") : le groupe leur donne ses droits."
+			return "Retirez du groupe " + a.name + " les membres que vous n'y avez pas mis (" + a.on.run("gpasswd -d <membre> "+a.name) + ") : le groupe leur donne ses droits."
 		}
-		return "Verrouillez le compte " + a.name + " sans le supprimer (usermod -L -e 1 " + a.name + ") et fermez ses sessions (loginctl terminate-user " + a.name + ")."
+		return "Verrouillez le compte " + a.name + " sans le supprimer (" + a.on.run("usermod -L -e 1 "+a.name) + ") et fermez ses sessions (" + a.on.run("loginctl terminate-user "+a.name) + ")."
 	},
 	checkSudoers: func(a access) string {
-		return "Ouvrez " + a.path + " avec visudo -f " + a.path + " et retirez la règle que vous n'avez pas écrite : elle donne des droits root."
+		return "Ouvrez " + a.path + " avec visudo (" + a.on.run("visudo -f "+a.path) + ") et retirez la règle que vous n'avez pas écrite : elle donne des droits root."
 	},
 	"cron": func(a access) string {
-		return "Neutralisez la tâche sans l'exécuter : " + quarantine + a.path + " /root/quarantaine/."
+		return "Neutralisez la tâche sans l'exécuter : " + a.on.quarantine(a.path) + "."
 	},
 	checkSystemd: func(a access) string {
 		unit := a.name[strings.LastIndex(a.name, "/")+1:]
-		return "Arrêtez et désactivez l'unité (systemctl disable --now " + unit + "), puis " + quarantine + cmp.Or(a.path, "/etc/systemd/system/"+unit) +
-			" /root/quarantaine/ et systemctl daemon-reload."
+		return "Arrêtez et désactivez l'unité (" + a.on.run("systemctl disable --now "+unit) + "), puis " + a.on.quarantine(cmp.Or(a.path, "/etc/systemd/system/"+unit)) +
+			" et " + a.on.run("systemctl daemon-reload") + "."
 	},
-	checkPreload: func(access) string {
-		return "Neutralisez /etc/ld.so.preload (" + quarantine + "/etc/ld.so.preload /root/quarantaine/) : chaque programme lancé charge la bibliothèque qu'il cite. Redémarrez ensuite les services."
+	checkPreload: func(a access) string {
+		return "Neutralisez /etc/ld.so.preload (" + a.on.quarantine("/etc/ld.so.preload") + ") : chaque programme lancé charge la bibliothèque qu'il cite. Redémarrez ensuite les services."
 	},
 	"demarrage": func(a access) string {
 		if a.pkg != "" {
-			return "Remettez " + a.path + " tel que le livre le paquet " + a.pkg + " : " + quarantine + a.path + " /root/quarantaine/, puis apt install --reinstall -o Dpkg::Options::=--force-confmiss " + a.pkg + "."
+			return "Remettez " + a.path + " tel que le livre le paquet " + a.pkg + " : " + a.on.quarantine(a.path) + ", puis " + a.reinstall() + "."
 		}
-		return "Remettez " + a.path + " dans son état d'avant depuis votre sauvegarde ; à défaut, " + quarantine + a.path + " /root/quarantaine/ s'il n'est pas indispensable au démarrage."
+		return "Remettez " + a.path + " dans son état d'avant depuis votre sauvegarde ; à défaut, " + a.on.quarantine(a.path) + " s'il n'est pas indispensable au démarrage."
 	},
 	checkPorts: func(a access) string {
 		port := a.key[strings.LastIndex(a.key, ":")+1:]
-		return "Trouvez le programme qui écoute (ss -lntup 'sport = :" + port + "'), arrêtez-le, et bloquez le port " + port + " au pare-feu le temps de comprendre."
+		return "Trouvez le programme qui écoute (" + a.on.run("ss -lntup 'sport = :"+port+"'") + "), arrêtez-le, et bloquez le port " + port + " au pare-feu le temps de comprendre."
 	},
 	checkSSHLogins: func(a access) string {
 		user, ip, ok := strings.Cut(a.name, "@")
@@ -101,18 +139,38 @@ var cutters = map[string]func(access) string{
 		if !ok {
 			return ""
 		}
-		return "Coupez l'accès : bloquez " + ip + " au pare-feu (ufw deny from " + ip + ") et verrouillez le compte " + user + " (usermod -L " + user + ") le temps de comprendre."
+		return "Coupez l'accès : bloquez " + ip + " au pare-feu (" + a.on.run("ufw deny from "+ip) + ") et verrouillez le compte " + user + " (" + a.on.run("usermod -L "+user) + ") le temps de comprendre."
 	},
 }
 
 // Undo : comment revenir à la référence, avec la commande (la première étape de NotMe).
 func Undo(check, key, path, pkg, change string) string {
-	return cutAccess(check, key, path, pkg, change)
+	return On("").Undo(check, key, path, pkg, change)
+}
+
+// Undo : comme la fonction Undo, les commandes lancées par on.
+func (on On) Undo(check, key, path, pkg, change string) string {
+	return on.cutAccess(check, key, path, pkg, change)
 }
 
 // Verify : la commande qui montre, sur la machine, l'élément d'un signal ou d'une ligne à relire.
-func Verify(check, key, path, pkg string) string {
+func Verify(check, key, path, pkg string) string { return On("").Verify(check, key, path, pkg) }
+
+// Verify : comme la fonction Verify, lancée par on.
+func (on On) Verify(check, key, path, pkg string) string {
+	if c := verify(check, key, path, pkg); c != "" {
+		return on.run(c)
+	}
+	return ""
+}
+
+func verify(check, key, path, pkg string) string {
 	kind, name, _ := strings.Cut(key, ":")
+	if kind == keyUnreadable {
+		// Ni cat ni systemctl : un fichier de plusieurs Go, ou une boucle, que stat -L décrit.
+		p := cmp.Or(path, name)
+		return "ls -l " + p + " && stat -L " + p
+	}
 	switch check {
 	case checkAccounts:
 		if kind == kindGroup {
@@ -143,25 +201,28 @@ func Verify(check, key, path, pkg string) string {
 
 // IfNotMine : pour une ligne à relire avant de valider, que faire si elle n'est pas de
 // l'utilisateur, en une phrase courte avec sa commande.
-func IfNotMine(check, key, path string) string {
+func IfNotMine(check, key, path string) string { return On("").IfNotMine(check, key, path) }
+
+// IfNotMine : comme la fonction IfNotMine, les commandes lancées par on.
+func (on On) IfNotMine(check, key, path string) string {
 	kind, name, _ := strings.Cut(key, ":")
 	switch {
 	case key == "user:"+rootUser:
-		return "verrouillez son mot de passe (passwd -l root) ; sudo et les clés SSH restent"
+		return "verrouillez son mot de passe (" + on.run("passwd -l root") + ") ; sudo et les clés SSH restent"
 	case check == checkAccounts && kind == kindGroup:
-		return "retirez le membre que vous n'y avez pas mis (gpasswd -d <compte> " + name + ")"
+		return "retirez le membre que vous n'y avez pas mis (" + on.run("gpasswd -d <compte> "+name) + ")"
 	case check == checkAccounts:
-		return "verrouillez-le sans le supprimer (usermod -L -e 1 " + name + ")"
+		return "verrouillez-le sans le supprimer (" + on.run("usermod -L -e 1 "+name) + ")"
 	case check == checkSSHKeys:
-		return "retirez sa ligne de " + path + " (ssh-keygen -lf " + path + " donne l'empreinte de chaque ligne)"
+		return "retirez sa ligne de " + path + " (" + on.run("ssh-keygen -lf "+path) + " donne l'empreinte de chaque ligne)"
 	case check == checkPorts:
-		return "trouvez le programme qui écoute (ss -lntup 'sport = :" + key[strings.LastIndex(key, ":")+1:] + "') et arrêtez-le"
+		return "trouvez le programme qui écoute (" + on.run("ss -lntup 'sport = :"+key[strings.LastIndex(key, ":")+1:]+"'") + ") et arrêtez-le"
 	case check == checkSSHLogins:
 		user, ip, _ := strings.Cut(name, "@")
-		return "bloquez " + ip + " (ufw deny from " + ip + ") et changez les clés de " + user
+		return "bloquez " + ip + " (" + on.run("ufw deny from "+ip) + ") et changez les clés de " + user
 	case path != "":
 		// Fichiers : le conseil propre au contrôle (visudo pour sudoers, le paquet s'il y en a un).
-		u := cutAccess(check, key, path, "", "added")
+		u := on.cutAccess(check, key, path, "", "added")
 		return strings.ToLower(u[:1]) + u[1:]
 	}
 	return ""

@@ -317,7 +317,12 @@ func (s *IncusSource) IntrusionTargets(ctx context.Context, host string) ([]Intr
 		}
 		// Une instance arrêtée reste une cible : son passage est enregistré « impossible », jamais
 		// laissé sur un ancien « rien à signaler ».
-		var rd intrusion.Reader = IncusReader{API: files, In: in, Storage: s.Storage, Spool: s.Spool, Proc: s.initProc(in)}
+		ir := IncusReader{API: files, In: in, Storage: s.Storage, Spool: s.Spool, Proc: s.initProc(in)}
+		if ir.Proc != "" {
+			// Un conteneur se lit depuis l'hôte, sous sa racine, comme pour l'inventaire.
+			ir.Root = &intrusion.RootReader{Dir: filepath.Join(ir.Proc, "root")}
+		}
+		var rd intrusion.Reader = ir
 		if !in.Running() {
 			rd = stoppedReader{}
 		}

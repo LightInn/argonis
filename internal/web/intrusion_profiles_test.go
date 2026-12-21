@@ -34,7 +34,7 @@ func TestIntrusionProfilesOnboarding(t *testing.T) {
 			}
 			pend, _ := st.PendingBaseline(ctx, p.Name)
 			review, expected := store.SplitPending(pend)
-			rows := groupReview(review)
+			rows := groupReview(review, "")
 			var b strings.Builder
 			for _, r := range rows {
 				fmt.Fprintf(&b, "  %s — %s. Si ce n'est pas vous : %s.\n", r.Title, r.Reason, r.Hint)
@@ -94,7 +94,7 @@ func TestIntrusionProfilesLots(t *testing.T) {
 			}
 			review, _ := store.SplitPending(pend)
 			t.Logf("%s : %d éléments, %d en %d lots, %d seuls : %d lignes (avant les lots : %d à regarder en %d lignes)\n%s",
-				p.Title, len(pend), inLots, lots, singles, lots+singles, len(review), len(groupReview(review)), b.String())
+				p.Title, len(pend), inLots, lots, singles, lots+singles, len(review), len(groupReview(review, "")), b.String())
 			if most := budget[p.Name]; lots+singles > most[0] || singles > most[1] {
 				t.Errorf("%d lignes dont %d seules, au plus %d dont %d", lots+singles, singles, most[0], most[1])
 			}

@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"sort"
@@ -182,7 +183,7 @@ func (c *Collector) runIntrusionWith(ctx context.Context, cfg intrusionConfig) {
 				return
 			}
 		}
-		ev, ok, first := c.intrusionPass(ctx, cfg, tg)
+		ev, ok, first := c.closingPass(ctx, cfg, tg)
 		switch {
 		case !ok:
 		case first || updated: // mise en route ou mise à jour : regroupées en fin de tour
@@ -194,6 +195,15 @@ func (c *Collector) runIntrusionWith(ctx context.Context, cfg intrusionConfig) {
 	if cfg.version != "" {
 		_ = c.Store.SetMeta(context.WithoutCancel(ctx), store.MetaIntrusionVersion, cfg.version)
 	}
+}
+
+// closingPass : intrusionPass, puis le lecteur est fermé (la racine d'un conteneur, ouverte le
+// temps du passage).
+func (c *Collector) closingPass(ctx context.Context, cfg intrusionConfig, tg IntrusionTarget) (ev notify.Event, ok, first bool) {
+	if cl, closer := tg.Reader.(io.Closer); closer {
+		defer func() { _ = cl.Close() }()
+	}
+	return c.intrusionPass(ctx, cfg, tg)
 }
 
 // intrusionPass contrôle une machine et enregistre le passage. Il rend l'alerte du passage

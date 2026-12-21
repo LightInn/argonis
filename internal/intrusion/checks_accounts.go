@@ -346,6 +346,10 @@ var CheckSSHKeys = Check{ID: checkSSHKeys, Removal: true, Run: func(ctx context.
 			if skippable(err) {
 				continue
 			}
+			if unreadableEntry(err) {
+				out = append(out, unreadableObs(checkSSHKeys, path, err))
+				continue
+			}
 			if err != nil {
 				return nil, fmt.Errorf("%s : %w", path, err)
 			}

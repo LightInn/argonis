@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/intrusion/intrusiontest"
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
@@ -428,7 +429,6 @@ func TestIntrusionsDeviationTwoPaths(t *testing.T) {
 		"Retirez la clé du fichier authorized_keys de root",
 		"Je m'en occupe",
 		"<span class=\"muted\">vérifier :</span> <code>ssh-keygen -lf /root/.ssh/authorized_keys</code>",
-		"<p>Pour revenir en arrière : Retirez la clé",
 		"<details><summary>changer</summary>", `<option value="" selected disabled>choisir</option>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -437,7 +437,7 @@ func TestIntrusionsDeviationTwoPaths(t *testing.T) {
 	}
 	// Un signal tient en quelques lignes : pas d'« avant : absent » pour un ajout, une seule
 	// façon de dire « c'est moi » (le menu de suivi n'offre pas « risque accepté » à côté).
-	for _, bad := range []string{"avant :", "absent →", `<option value="accepted">`} {
+	for _, bad := range []string{"avant :", "absent →", `<option value="accepted">`, "Pour revenir en arrière"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("page avec %q", bad)
 		}
@@ -527,7 +527,7 @@ func TestIntrusionsUnverifiedNotReassuring(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	if strings.Contains(body, "est d'origine") || strings.Contains(body, "Valider les 0") || !strings.Contains(body, "la liste se complétera au prochain passage") {
+	if strings.Contains(body, "est d'origine") || strings.Contains(body, "Valider les 0") || !strings.Contains(body, "Rien à relire pour l'instant, dans ce qui a pu être lu.") {
 		t.Fatal("machine non vérifiée sans élément : ni phrase rassurante, ni bouton")
 	}
 	web := intrusiontest.FreshDebian("debian", 1, "203.0.113.10")
@@ -616,6 +616,7 @@ func TestBreachTitle(t *testing.T) {
 	}{
 		{store.IntrusionSignal{Node: "srv1", Check: "cles-ssh", Key: "key:root:SHA256:abc", Change: "added"}, "Une clé SSH inconnue sur root de srv1"},
 		{store.IntrusionSignal{Node: "infra-1", Check: "cles-ssh", Key: "key:root:SHA256:abc", Change: "added"}, "Une clé SSH inconnue sur root d'infra-1"},
+		{store.IntrusionSignal{Node: "srv1", Check: "cles-ssh", Key: "illisible:/root/.ssh/authorized_keys2", Change: "rule", Severity: "haute"}, "Un fichier que le contrôle ne peut pas lire sur srv1"},
 		{store.IntrusionSignal{Node: "srv1", Check: "comptes", Key: "user:bob", Change: "added"}, "Un nouveau compte bob sur srv1"},
 		{store.IntrusionSignal{Node: "srv1", Check: "cron", Key: "cron:/etc/cron.d/x", Change: "added"}, "Une nouvelle tâche planifiée sur srv1"},
 		{store.IntrusionSignal{Node: "srv1", Check: "cron", Key: "cron:/etc/cron.d/x", Change: "rule", Severity: "haute"}, "Un signal d'intrusion haute sur srv1"},
@@ -696,5 +697,34 @@ func TestIntrusionsStampFollowsRuns(t *testing.T) {
 	_, v3, _ := get(t, h, "GET", "/intrusions/etat", nil)
 	if _, v4, _ := get(t, h, "GET", "/intrusions/etat", nil); v3 != v4 {
 		t.Fatal("sans changement, l'état reste le même (sinon la page se relirait sans cesse)")
+	}
+}
+
+// Les remèdes d'une instance Incus se lancent depuis son hôte (incus exec … --) ; ceux de
+// l'hôte, sur l'hôte. « Pour revenir en arrière » ne répète pas la première étape.
+func TestIntrusionRemediesOnGuest(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	if err := st.SyncTargets(ctx, "hv-1.web1", []store.Target{{
+		ID: "hv-1.web1/host", Kind: store.KindHost, Name: "web1", Source: "host:hv-1.web1",
+		Deploy: &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: "web1", InstanceType: "container"},
+	}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	obs := []store.IntrusionObs{{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor avec les droits de root (UID 0)"}}
+	for _, node := range []string{"hv-1.web1", "hv-1"} {
+		if _, err := st.RecordIntrusion(ctx, node, map[string]bool{"comptes": true}, obs, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if !strings.Contains(body, "(incus exec web1 -- usermod -L -e 1 toor)") {
+		t.Error("le remède de l'instance ne passe pas par incus exec")
+	}
+	if !strings.Contains(body, "(usermod -L -e 1 toor)") {
+		t.Error("le remède de l'hôte se lance sur l'hôte")
+	}
+	if strings.Count(body, "usermod -L -e 1 toor)") != 2 {
+		t.Errorf("le remède est répété : %d fois", strings.Count(body, "usermod -L -e 1 toor)"))
 	}
 }

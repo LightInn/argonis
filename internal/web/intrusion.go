@@ -38,7 +38,6 @@ type intrusionSignalView struct {
 	Mine        string   // le bouton « c'est moi » : ce qu'accepter fait de la référence
 	NotMe       []string // « ce n'est pas moi » : trois étapes concrètes
 	Verify      string   // la commande qui montre l'élément sur la machine
-	Undo        string   // comment revenir à la référence
 }
 
 // mineLabels : ce qu'accepter un écart fait de la référence. Une règle absolue n'en a pas :
@@ -48,12 +47,12 @@ var mineLabels = map[string]string{
 	"removed": "C'est moi : le retirer de la référence",
 }
 
-func signalView(g store.IntrusionSignal) intrusionSignalView {
+// signalView : le signal et ses remèdes, lancés là où il faut (on : depuis l'hôte d'un invité).
+func signalView(g store.IntrusionSignal, on intrusion.On) intrusionSignalView {
 	return intrusionSignalView{
 		g, statusLabels[g.Status], mineLabels[g.Change],
-		intrusion.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
-		intrusion.Verify(g.Check, g.Key, g.Path, g.Package),
-		intrusion.Undo(g.Check, g.Key, g.Path, g.Package, g.Change),
+		on.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
+		on.Verify(g.Check, g.Key, g.Path, g.Package),
 	}
 }
 
@@ -160,14 +159,15 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := intrusionData{fleetWide: s.remembered(r), Tab: pageIntrusions, Version: s.Version, Closed: closed}
-	if d.Stamp, err = s.Store.IntrusionStamp(ctx); err != nil {
+	guests, err := s.intrusionContext(ctx, &d)
+	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	var fleet store.Fleet
 	now := time.Now()
 	for _, n := range nodes {
-		m, err := s.intrusionMachine(ctx, n, sigs)
+		m, err := s.intrusionMachine(ctx, n, sigs, intrusion.On(guests[n.Node]))
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -190,6 +190,16 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Fleet = newFleetReview(d.Machines)
 	s.render(w, pageIntrusions, "layout", d)
+}
+
+// intrusionContext : l'empreinte de la page (relue seule quand elle change) et, pour chaque
+// invité, le début de commande qui l'atteint depuis son hôte.
+func (s *Server) intrusionContext(ctx context.Context, d *intrusionData) (map[string]string, error) {
+	var err error
+	if d.Stamp, err = s.Store.IntrusionStamp(ctx); err != nil {
+		return nil, err
+	}
+	return s.Store.GuestExec(ctx)
 }
 
 // newFleetReview rassemble les références en attente, à partir de deux machines (nil sinon).
@@ -218,12 +228,12 @@ func newFleetReview(machines []intrusionMachine) *fleetReview {
 		}
 	}
 	shared, own := store.SharePending(byNode)
-	f.Shared = groupRows(len(shared), func(i int) (store.BaselineEntry, string) {
+	f.Shared = groupRows(len(shared), "", func(i int) (store.BaselineEntry, string) {
 		return shared[i].BaselineEntry, strings.Join(shared[i].Nodes, ", ")
 	})
 	f.Lines = len(f.Shared)
 	for _, n := range f.Nodes {
-		if rows := groupReview(own[n.Node]); len(rows) > 0 {
+		if rows := groupReview(own[n.Node], ""); len(rows) > 0 {
 			f.Own = append(f.Own, fleetOwn{n.Node, n.Why != "", rows})
 			f.Lines += len(rows)
 		}
@@ -233,7 +243,8 @@ func newFleetReview(machines []intrusionMachine) *fleetReview {
 
 // intrusionMachine décrit une machine : ce que sa référence contient tant qu'elle n'est pas
 // validée, ses signaux, son dernier passage et s'il permet de la dire saine.
-func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, sigs []store.IntrusionSignal) (intrusionMachine, error) {
+// intrusionMachine décrit une machine ; on : où lancer ses commandes (depuis l'hôte d'un invité).
+func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, sigs []store.IntrusionSignal, on intrusion.On) (intrusionMachine, error) {
 	m := intrusionMachine{IntrusionNode: n}
 	if !n.Validated {
 		var err error
@@ -242,12 +253,12 @@ func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, si
 		}
 		m.Digest = store.PendingDigest(m.Entries)
 		m.Review, m.Expected = store.SplitPending(m.Entries)
-		m.ReviewRows = groupReview(m.Review)
-		m.lots()
+		m.ReviewRows = groupReview(m.Review, on)
+		m.lots(on)
 	}
 	for _, g := range sigs {
 		if g.Node == n.Node {
-			m.Signals = append(m.Signals, signalView(g))
+			m.Signals = append(m.Signals, signalView(g, on))
 			if !g.Closed && (g.Status == store.StatusOpen || g.Status == "in_progress") {
 				m.Active++
 			}
@@ -264,11 +275,14 @@ func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, si
 }
 
 // lots range la liste en attente : les familles, cochées d'avance, puis ce qui se relit seul.
-func (m *intrusionMachine) lots() {
+func (m *intrusionMachine) lots(on intrusion.On) {
 	for _, l := range store.PendingLots(m.Entries) {
+		if l.Command != "" {
+			l.Command = on.Run(l.Command) // vérifier : dans l'invité, depuis son hôte
+		}
 		if l.Single {
 			e := l.Entries[0]
-			m.Singles = append(m.Singles, singleRow{l, intrusion.IfNotMine(e.Check, e.Key, e.Path)})
+			m.Singles = append(m.Singles, singleRow{l, on.IfNotMine(e.Check, e.Key, e.Path)})
 			m.InSingles += seen(l)
 			continue
 		}
@@ -540,18 +554,18 @@ type reviewRow struct {
 
 // groupReview regroupe les éléments consécutifs de même contrôle et même raison ; le titre
 // garde le début commun des titres et énumère le reste.
-func groupReview(entries []store.BaselineEntry) []reviewRow {
-	return groupRows(len(entries), func(i int) (store.BaselineEntry, string) { return entries[i], "" })
+func groupReview(entries []store.BaselineEntry, on intrusion.On) []reviewRow {
+	return groupRows(len(entries), on, func(i int) (store.BaselineEntry, string) { return entries[i], "" })
 }
 
 // groupRows regroupe les n éléments que donne at (l'élément et les machines qui le
 // partagent) : consécutifs, de même contrôle, même raison et mêmes machines.
-func groupRows(n int, at func(int) (store.BaselineEntry, string)) []reviewRow {
+func groupRows(n int, on intrusion.On, at func(int) (store.BaselineEntry, string)) []reviewRow {
 	var rows []reviewRow
 	for i := 0; i < n; {
 		first, nodes := at(i)
 		titles := []string{first.Title}
-		hint := intrusion.IfNotMine(first.Check, first.Key, first.Path)
+		hint := on.IfNotMine(first.Check, first.Key, first.Path)
 		j := i + 1
 		for ; j < n; j++ {
 			e, en := at(j)
@@ -559,8 +573,8 @@ func groupRows(n int, at func(int) (store.BaselineEntry, string)) []reviewRow {
 				break
 			}
 			titles = append(titles, e.Title)
-			if intrusion.IfNotMine(e.Check, e.Key, e.Path) != hint {
-				hint = genericHint(first)
+			if on.IfNotMine(e.Check, e.Key, e.Path) != hint {
+				hint = genericHint(first, on)
 			}
 		}
 		rows = append(rows, reviewRow{Title: store.JoinTitles(titles), Reason: first.Reason, Hint: hint, Count: j - i, Nodes: nodes})
@@ -571,10 +585,10 @@ func groupRows(n int, at func(int) (store.BaselineEntry, string)) []reviewRow {
 
 // genericHint : pour une ligne qui regroupe des éléments différents, la même phrase, sur un
 // élément quelconque du contrôle.
-func genericHint(e store.BaselineEntry) string {
+func genericHint(e store.BaselineEntry, on intrusion.On) string {
 	kind, _, _ := strings.Cut(e.Key, ":")
 	if e.Path != "" {
-		return intrusion.IfNotMine(e.Check, kind+":<fichier>", "<fichier>")
+		return on.IfNotMine(e.Check, kind+":<fichier>", "<fichier>")
 	}
-	return intrusion.IfNotMine(e.Check, kind+":<nom>", "")
+	return on.IfNotMine(e.Check, kind+":<nom>", "")
 }

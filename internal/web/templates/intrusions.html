@@ -15,7 +15,7 @@
 <section class="machine">
 <div class="machine-head"><h2>Références à valider sur {{len .Nodes}} machines</h2></div>
 <p class="small">{{.Expected}} éléments attendus, repliés sous chaque machine ; {{.Review}} à regarder, en {{.Lines}} {{plural .Lines "ligne" "lignes"}} : ce que plusieurs machines ont à l'identique (même élément, même contenu) se relit une fois.</p>
-{{range .Nodes}}{{if .Why}}<p class="small err-text">{{.Node}} : non vérifiée, {{.Why}}. Sa liste peut être incomplète ; elle sera complétée au prochain passage.</p>{{end}}{{end}}
+{{range .Nodes}}{{if .Why}}<p class="small err-text">{{.Node}} : non vérifiée, {{.Why}}. Ce qui n'a pas pu être lu n'y est pas : un signal peut manquer tant que la cause reste.</p>{{end}}{{end}}
 {{if .Shared}}<h3>Communs à plusieurs machines</h3>
 <table class="stack"><thead><tr><th>Élément</th><th>Pourquoi le regarder</th><th>Machines</th></tr></thead><tbody>
 {{range .Shared}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td><td data-label="Machines" class="small">{{.Nodes}}</td></tr>{{end}}
@@ -65,7 +65,6 @@
     {{if .Mine}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline gap-top" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form>{{else}}<p class="small muted">Règle absolue : si c'est voulu, dites pourquoi dans le suivi.</p>{{end}}
     <details class="small"><summary>Ce n'est pas moi : que faire</summary>
     <ol>{{range .NotMe}}<li>{{.}}</li>{{end}}</ol>
-    <p>Pour revenir en arrière : {{.Undo}}</p>
     <form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="in_progress"><input type="hidden" name="note" value="ce n'est pas moi : en cours de traitement"><button type="submit" class="plain">Je m'en occupe</button></form></details>{{end}}</td>
   <td data-label="Depuis" class="small nowrap">{{ago .FirstSeen}}</td>
   <td data-label="Suivi" class="small">{{.StatusLabel}}{{if .StatusNote}} : {{.StatusNote}}{{end}}
@@ -87,7 +86,7 @@
 </tbody></table></div></details>{{end}}
 {{else if .Entries}}
 <h3 class="machine-sub">{{if .Lots}}{{.InLots}} {{plural .InLots "élément" "éléments"}} en {{len .Lots}} {{plural (len .Lots) "lot" "lots"}}, à valider d'un clic{{if .Singles}} ; {{end}}{{end}}{{if .Singles}}{{.InSingles}} {{plural .InSingles "élément" "éléments"}} à regarder un par un{{end}}</h3>
-{{if .Monitored}}<p class="small">Surveillée : ce qui attend encore signale s'il change.</p>{{else if .Unverified}}<p class="small muted">La liste peut être incomplète ; elle se complétera au prochain passage.</p>{{end}}
+{{if .Monitored}}<p class="small">Surveillée : ce qui attend encore signale s'il change.</p>{{else if .Unverified}}<p class="small muted">La liste peut manquer ce qui n'a pas pu être lu, tant que la cause reste.</p>{{end}}
 <form hx-post="/intrusions/validate" hx-swap="none" data-said="m:{{.Node}}"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="lots" value="1">
 {{if .Lots}}<table class="stack"><thead><tr><th>Valider</th><th>Lot</th><th>Ce qu'il contient</th></tr></thead><tbody>
 {{range .Lots}}<tr><td data-label="Valider"><input type="checkbox" name="lot" value="{{.Digest}}:{{.ID}}" checked aria-label="Valider : {{.Title}}"></td><td data-label="Lot">{{.Title}}</td><td data-label="Ce qu'il contient" class="small">{{if eq .ID "origine"}}<details><summary>{{.Contains}}</summary><div class="scroll"><table class="stack"><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>
@@ -100,7 +99,7 @@
 </tbody></table>{{end}}
 <button type="submit" class="btn gap-top">Valider la sélection</button></form>
 <p class="small muted">Ce qui n'est pas coché attend sans empêcher la surveillance : s'il change, un signal le dit. Ce qui est validé ne signale plus qu'un ajout, une modification ou un retrait.</p>
-{{else}}<p class="small muted">Rien à relire pour l'instant{{if .Unverified}} : la liste se complétera au prochain passage{{end}}.</p>
+{{else}}<p class="small muted">Rien à relire pour l'instant{{if .Unverified}}, dans ce qui a pu être lu{{end}}.</p>
 {{end}}
 {{end}}
 

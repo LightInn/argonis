@@ -64,6 +64,9 @@ func TestLinksStayInRoot(t *testing.T) {
 	if _, err := rt.Stat("/etc/apt/apt.conf.d/50lien"); err == nil {
 		t.Error("Stat : fichier de l'hôte vu")
 	}
+	if _, err := rt.ReadFile("/etc/boucle", 1<<10); !errors.Is(err, ErrLoop) || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("boucle : %v, attendu ErrLoop qui vaut aussi fs.ErrNotExist", err)
+	}
 	if _, err := rt.ReadFile("/etc/boucle", 1<<10); err == nil {
 		t.Error("boucle de liens lue")
 	}

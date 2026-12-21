@@ -33,6 +33,31 @@ func skippable(err error) bool {
 	return errors.Is(err, ErrNotExist) || errors.Is(err, ErrIsDir) || errors.Is(err, ErrNotRegular)
 }
 
+// unreadableEntry : l'élément lui-même ne se lit pas (lien en boucle, fichier trop gros), alors
+// que la machine, elle, se lit. Le contrôle continue sans lui : s'arrêter là laisserait un intrus
+// aveugler tout un dossier en posant un lien en boucle à côté de sa tâche.
+func unreadableEntry(err error) bool {
+	return errors.Is(err, ErrLinkLoop) || errors.Is(err, ErrTooLarge)
+}
+
+// keyUnreadable : début de la clé du signal d'un élément illisible.
+const keyUnreadable = "illisible"
+
+// unreadableObs : l'élément illisible devient lui-même un signal. Règle haute : un système
+// installé n'a ni lien en boucle ni fichier de plus d'un Mo dans ces dossiers, et ce qu'il
+// contient échappe au contrôle.
+func unreadableObs(check, path string, err error) Observation {
+	why := "lien en boucle"
+	if errors.Is(err, ErrTooLarge) {
+		why = "fichier trop gros"
+	}
+	return Observation{
+		Check: check, Key: keyUnreadable + ":" + path, Kind: KindRule, Severity: SevHigh, Path: path,
+		Title:  path + " : " + why + ", illisible",
+		Detail: fmt.Sprintf("Argonis ne peut pas le lire (au plus %d Ko, liens suivis jusqu'à un fichier) ; les autres fichiers sont contrôlés. Un système installé n'en a pas : ce qu'il contient échappe au contrôle.", MaxFile>>10),
+	}
+}
+
 // listDir liste un dossier plat ; un dossier absent donne une liste vide.
 func listDir(ctx context.Context, e *Env, dir string) ([]string, error) {
 	names, err := e.List(ctx, dir)
@@ -51,6 +76,9 @@ func stateFile(ctx context.Context, e *Env, check, prefix, title, path string, s
 	fp, info, data, err := e.fingerprint(ctx, path)
 	if skippable(err) {
 		return nil, nil
+	}
+	if unreadableEntry(err) {
+		return []Observation{unreadableObs(check, path, err)}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s : %w", path, err)

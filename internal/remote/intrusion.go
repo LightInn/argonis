@@ -154,7 +154,8 @@ type IntrusionShared struct {
 
 // intrusionNode décrit une machine : son dernier passage et, tant que sa référence n'est
 // pas validée, ce qu'elle contient.
-func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, active int) (IntrusionNode, error) {
+// on : où lancer ses commandes (depuis l'hôte d'un invité).
+func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, active int, on intrusion.On) (IntrusionNode, error) {
 	o := IntrusionNode{Node: n.Node, Baseline: n.Baseline, Validated: n.Validated, Monitored: n.Monitored, Pending: n.Pending}
 	o.State = n.State(active, time.Now())
 	if r := n.LastRun; r != nil {
@@ -175,7 +176,7 @@ func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, 
 	lotOf := map[string]string{}
 	for _, l := range store.PendingLots(pend) {
 		o.PendingLots = append(o.PendingLots, IntrusionLot{
-			ID: l.ID, Title: l.Title, Contains: l.Contains, Command: l.Command, Single: l.Single,
+			ID: l.ID, Title: l.Title, Contains: l.Contains, Command: runOn(on, l.Command), Single: l.Single,
 			Count: len(l.Entries), Keys: l.Keys(), Digest: l.Digest,
 		})
 		for _, e := range l.Entries {
@@ -186,7 +187,7 @@ func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, 
 	for _, e := range append(review, expected...) {
 		ent := IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path, Expected: e.Expected, Reason: e.Reason, Lot: lotOf[e.Check+"\x00"+e.Key]}
 		if !e.Expected {
-			ent.IfNotMine = intrusion.IfNotMine(e.Check, e.Key, e.Path)
+			ent.IfNotMine = on.IfNotMine(e.Check, e.Key, e.Path)
 		}
 		o.PendingEntries = append(o.PendingEntries, ent)
 	}
@@ -214,13 +215,17 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 		return out, err
 	}
 	active := activeByNode(sigs)
+	guests, err := st.GuestExec(ctx)
+	if err != nil {
+		return out, err
+	}
 	var fleet store.Fleet
 	byNode := map[string][]store.BaselineEntry{}
 	for _, n := range nodes {
 		if node != "" && n.Node != node {
 			continue
 		}
-		o, err := intrusionNode(ctx, st, n, active[n.Node])
+		o, err := intrusionNode(ctx, st, n, active[n.Node], intrusion.On(guests[n.Node]))
 		if err != nil {
 			return out, err
 		}
@@ -236,17 +241,26 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 	}
 	out.SharedPending = sharedPending(byNode)
 	for _, g := range sigs {
+		on := intrusion.On(guests[g.Node])
 		out.Signals = append(out.Signals, IntrusionSignal{
 			ID: g.ID, Node: g.Node, Check: g.Check, Key: g.Key, Change: g.Change, Severity: g.Severity,
 			Title: g.Title, Detail: g.Detail, Status: g.Status, StatusNote: g.StatusNote,
 			FirstSeen: g.FirstSeen.UTC().Format(time.RFC3339), LastSeen: g.LastSeen.UTC().Format(time.RFC3339), Closed: g.Closed,
 			Before: g.Before, After: g.After, Package: g.Package,
-			NotMe:  intrusion.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
-			Verify: intrusion.Verify(g.Check, g.Key, g.Path, g.Package),
-			Undo:   intrusion.Undo(g.Check, g.Key, g.Path, g.Package, g.Change),
+			NotMe:  on.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
+			Verify: on.Verify(g.Check, g.Key, g.Path, g.Package),
+			Undo:   on.Undo(g.Check, g.Key, g.Path, g.Package, g.Change),
 		})
 	}
 	return out, nil
+}
+
+// runOn : la commande lancée là où il faut, rien si elle est vide.
+func runOn(on intrusion.On, c string) string {
+	if c == "" {
+		return ""
+	}
+	return on.Run(c)
 }
 
 // activeByNode compte les signaux ouverts ou en cours de chaque machine.

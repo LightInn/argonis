@@ -37,6 +37,19 @@ type IncusReader struct {
 	// Proc : le /proc, vu de l'hôte, de l'init d'un conteneur (IncusSource.initProc ; "" :
 	// inconnu). L'API des fichiers ne lit pas /proc : ses ports se lisent là.
 	Proc string
+	// Root : la racine du conteneur vue de l'hôte (<Proc>/root), lue par rootfs (nil : par l'API
+	// des fichiers, pour une machine virtuelle ou un init inconnu). Liens confinés au conteneur,
+	// fichiers normaux seulement, taille bornée et délai par opération ; une chaîne de liens de
+	// plus de 8 maillons n'y aveugle plus un contrôle entier.
+	Root *intrusion.RootReader
+}
+
+// Close ferme la racine du conteneur, ouverte le temps du passage.
+func (r IncusReader) Close() error {
+	if r.Root == nil {
+		return nil
+	}
+	return r.Root.Close()
 }
 
 // Journal lit le journal de systemd d'une instance, par le journalctl de l'hôte ; rien n'est
@@ -241,12 +254,17 @@ func incusErr(err error) error {
 		return intrusion.ErrTooLarge
 	case errors.Is(err, incus.ErrNotRegular):
 		return intrusion.ErrNotRegular
+	case errors.Is(err, incus.ErrLinkLoop):
+		return fmt.Errorf("%w (%w)", intrusion.ErrLinkLoop, err)
 	}
 	return err
 }
 
 // Stat décrit un fichier de l'instance.
 func (r IncusReader) Stat(ctx context.Context, path string) (intrusion.FileInfo, error) {
+	if r.Root != nil {
+		return r.Root.Stat(ctx, path)
+	}
 	st, err := r.API.StatFile(ctx, r.In, path)
 	if err != nil {
 		return intrusion.FileInfo{}, incusErr(err)
@@ -260,6 +278,9 @@ func (r IncusReader) Stat(ctx context.Context, path string) (intrusion.FileInfo,
 func (r IncusReader) Read(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if rest, ok := strings.CutPrefix(path, "/proc/"); ok {
 		return r.readProc(ctx, rest, limit)
+	}
+	if r.Root != nil {
+		return r.Root.Read(ctx, path, limit)
 	}
 	b, err := r.API.ReadFileMax(ctx, r.In, path, limit)
 	return b, incusErr(err)
@@ -286,6 +307,9 @@ func (IncusReader) Tail(context.Context, string, int64) ([]byte, error) {
 
 // List renvoie les noms d'un dossier de l'instance.
 func (r IncusReader) List(ctx context.Context, dir string) ([]string, error) {
+	if r.Root != nil {
+		return r.Root.List(ctx, dir)
+	}
 	l, err := r.API.ListDir(ctx, r.In, dir)
 	return l, incusErr(err)
 }

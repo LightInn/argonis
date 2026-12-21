@@ -61,3 +61,37 @@ func TestVerifyUndoIfNotMine(t *testing.T) {
 		t.Errorf("root ne se verrouille pas en entier : %q", h)
 	}
 }
+
+// Les remèdes d'une instance se lancent depuis son hôte : chaque commande porte le préfixe, et
+// une commande composée passe par sh -c pour s'exécuter en entier dans l'instance.
+func TestRemediesOnGuest(t *testing.T) {
+	on := On("incus exec web1")
+	since := time.Date(2026, 12, 19, 14, 2, 0, 0, time.UTC)
+	steps := on.NotMe("comptes", "user:mallory", "", "", "added", since)
+	if !strings.Contains(steps[0], "(incus exec web1 -- usermod -L -e 1 mallory)") || !strings.Contains(steps[0], "(incus exec web1 -- loginctl terminate-user mallory)") {
+		t.Errorf("couper l'accès : %q", steps[0])
+	}
+	if !strings.Contains(steps[1], `incus exec web1 -- sh -c 'journalctl --since "2026-12-19 14:02 UTC" > /root/traces.log'`) {
+		t.Errorf("traces : %q", steps[1])
+	}
+	if v := on.Verify("systemd", "unit:x.service", "/etc/systemd/system/x.service", ""); v != "incus exec web1 -- sh -c 'systemctl cat x.service && systemctl status x.service'" {
+		t.Errorf("vérifier : %q", v)
+	}
+	if h := on.IfNotMine("ports", "tcp:0.0.0.0:4444", ""); !strings.Contains(h, `(incus exec web1 -- ss -lntup 'sport = :4444')`) {
+		t.Errorf("port : %q", h)
+	}
+	if s := NotMe("comptes", "user:mallory", "", "", "added", since)[0]; strings.Contains(s, "incus") {
+		t.Errorf("sur la machine elle-même, aucun préfixe : %q", s)
+	}
+}
+
+// Un élément illisible : on le met de côté, et on le décrit sans le lire (ni cat ni systemctl).
+func TestRemediesForUnreadable(t *testing.T) {
+	steps := NotMe("cron", "illisible:/etc/cron.d/boucle", "/etc/cron.d/boucle", "", "rule", time.Now())
+	if !strings.Contains(steps[0], "mv /etc/cron.d/boucle /root/quarantaine/") {
+		t.Errorf("%q", steps[0])
+	}
+	if v := Verify("systemd", "illisible:/etc/systemd/system/enorme.timer", "/etc/systemd/system/enorme.timer", ""); v != "ls -l /etc/systemd/system/enorme.timer && stat -L /etc/systemd/system/enorme.timer" {
+		t.Errorf("vérifier : %q", v)
+	}
+}

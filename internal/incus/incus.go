@@ -187,6 +187,9 @@ var ErrTooLarge = errors.New("fichier trop gros")
 // machine elle-même ne lirait pas comme un fichier.
 var ErrNotRegular = errors.New("ce n'est pas un fichier normal")
 
+// ErrLinkLoop : plus de maxLinks liens symboliques à suivre (une boucle).
+var ErrLinkLoop = errors.New("liens symboliques en boucle")
+
 // maxLinks : liens symboliques suivis au plus pour un chemin (Linux en suit 40 ; une chaîne plus
 // longue que celle-ci n'est pas celle d'un système installé, mais une boucle).
 const maxLinks = 8
@@ -216,7 +219,7 @@ func (c *Client) filesRequest(ctx context.Context, method string, in Instance, p
 			p = path.Join(path.Dir(p), target)
 		}
 	}
-	return nil, fmt.Errorf("incus fichiers : plus de %d liens symboliques à suivre (boucle ?)", maxLinks)
+	return nil, fmt.Errorf("incus fichiers : plus de %d liens symboliques à suivre : %w", maxLinks, ErrLinkLoop)
 }
 
 // linkTarget lit la cible d'un lien dans la réponse (une requête HEAD n'a pas de corps : le

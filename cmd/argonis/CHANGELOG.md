@@ -1,5 +1,28 @@
 # Changelog — Argonis (serveur)
 
+## [0.21.0] - 2026-12-21
+
+### Nouveautés
+
+- Intrusions : chaque port en écoute nomme le programme qui l'écoute.
+
+  Cela vaut pour la liste à relire, les lots, le signal d'un port apparu et l'alerte. Avant, la page disait seulement « trouvez le programme qui écoute (`ss -lntup …`) ».
+
+  - Le collecteur, qui tourne en root, lit lui-même `/proc`, comme pour l'écoute de l'hôte, sans rien exécuter. Il donne le nom du processus, puis son unité systemd (instance comprise), son paquet, ou son exécutable hors paquet. Pour le processus d'un conteneur, il donne le conteneur et son image, ou le pod Kubernetes. Derrière `docker-proxy`, il nomme le conteneur qui publie le port. Le nom que se donne un processus ne décide de rien : un `systemd` ou un `docker-proxy` dont l'exécutable n'est pas celui du paquet est décrit par son exécutable.
+  - « Si ce n'est pas vous » dit comment arrêter ce programme : `systemctl disable --now …`, `docker stop …`. Une commande en root n'est proposée que pour une unité de `system.slice`. Un service utilisateur est dit avec son compte, et la commande vise le sien (`systemctl --user -M <compte>@ …`), jamais l'unité du système du même nom.
+  - C'est pareil sur les secondaires et dans les conteneurs Incus. Dans une machine virtuelle, la commande `ss` reste.
+  - Le programme n'entre pas dans l'empreinte du port. Un redémarrage ou un nouveau déploiement ne crée donc pas d'écart.
+  - API et MCP : nouveau champ `program` dans `pending_entries`, `pending_lots` et les signaux (champ ajouté).
+
+### Corrections
+
+- Les commandes qui écrivent dans la base (`argonis token`, `node revoke`, `device`, `passkey add`, `settings`, `notify test`…) ne restent plus muettes quand le collecteur la tient, par exemple pendant sa mise à niveau de la base après une mise à jour : elles disent en une phrase ce qu'elles attendent, réessaient, et renoncent au bout de 2 min avec une explication, au lieu d'attendre plusieurs minutes en silence.
+- Intrusions :
+  - Après une mise à jour d'Argonis, le passage d'intrusion se refait peu après le démarrage, sur le principal comme sur un secondaire, au lieu d'attendre l'heure creuse du lendemain. Un contrôle que l'ancienne version ne savait pas faire (par exemple les connexions SSH dans journald) est refait par la nouvelle. Ce passage n'a lieu qu'une fois par démarrage.
+  - Il était possible, sans se connecter, de faire écrire à Argonis une fausse « connexion de root par mot de passe » depuis l'adresse de son choix : sshd recopie tel quel le nom d'utilisateur proposé par un client refusé. Une connexion n'est désormais lue qu'au début d'un message, et dans `auth.log`, seulement sur les lignes de sshd. Les élévations par `sudo` ou `su` ne comptent jamais.
+  - Le signal « Connexion de root par mot de passe » donne maintenant le nombre de ces connexions et l'heure de la dernière (UTC). Si une connexion par clé suit de près, depuis la même adresse, il le dit aussi, avec l'empreinte de la clé, si elle est autorisée et le commentaire de sa ligne, sans conclure : c'est le geste de la mise en service de la machine (le mot de passe initial de l'hébergeur, puis le dépôt d'une clé), mais aussi celui de quelqu'un qui a eu le mot de passe et posé sa clé. Le remède donne les deux voies, celle de l'intrus d'abord : « Ce n'est pas vous » retire la clé, bloque l'adresse et ferme la connexion par mot de passe ; « C'est vous » ferme la connexion par mot de passe (`PasswordAuthentication no`, `PermitRootLogin prohibit-password`, `passwd -l root`).
+- Un secondaire suit la version de son principal dès son premier échange avec lui (envoi d'inventaire ou relève des tâches, chaque minute), et non plus à la fin d'un tour d'inventaire complet. Il attend l'issue de sa mise à jour : un échec, ou une mise à jour qui n'installe rien, est retenté à l'intervalle suivant, et sa raison part au principal. Le principal l'affiche à côté de « plus ancien que le principal » (page Intrusions) et dans le geste « Argonis en retard ». Un principal ne fait plus réanalyser à un secondaire plus ancien les images qu'il a déjà envoyées. Avec un principal en v0.20.0, un secondaire v0.19.0 refaisait toutes ses images avec son ancien scanner avant de suivre, soit plus d'une heure sur une machine chargée, et ces inventaires étaient ensuite pris pour le nouveau format. Un secondaire v0.20.0 ou plus ancien suit désormais à la fin de son prochain tour, qui reste court ; une fois à jour, il relit ses images une fois dans le nouveau format.
+
 ## [0.20.0] - 2026-12-21
 
 ### Nouveautés

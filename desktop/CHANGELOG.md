@@ -1,5 +1,11 @@
 # Changelog — Argonis Desktop
 
+## [0.16.1] - 2026-12-21
+
+### Corrections
+
+- Intrusions : un port nomme le programme qui l'écoute (serveur v0.21), « Programme : … » dans la liste à relire et « · programme … » dans un signal.
+
 ## [0.16.0] - 2026-12-21
 
 ### Nouveautés

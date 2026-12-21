@@ -8,7 +8,6 @@
 #   tools/incus-banc/banc.sh up                  hv-1, Incus, les quatre instances et leurs vieux paquets
 #   tools/incus-banc/banc.sh argonis             Argonis sur hv-1 (dashboard 127.0.0.1:8640)
 #   tools/incus-banc/banc.sh analyse             demande une analyse complète et attend sa fin
-#   tools/incus-banc/banc.sh osrelease [lien]    /etc/os-release en fichier dans chaque instance (ou remis en lien)
 #   tools/incus-banc/banc.sh geste <instance>    exécute sur hv-1 la commande du geste « paquets système »
 #   tools/incus-banc/banc.sh restaure <instance> revient à l'instantané du jour, puis le supprime
 #   tools/incus-banc/banc.sh ssh                 connexions SSH dans web1 (alice par clé, essais refusés)
@@ -216,20 +215,6 @@ cmd_controle() {
 	hv grep 'msg="contrôle d.intrusion" machine' /var/log/argonis-collect.log | tail -$((m + 1)) | cut -c1-200
 }
 
-cmd_osrelease() { # Debian et Alpine livrent /etc/os-release en lien vers /usr/lib/os-release
-	local mode=${1:-fichier} p
-	for spec in web1: legacy: edge: app:clients; do
-		p=()
-		[ -n "${spec#*:}" ] && p=(--project "${spec#*:}")
-		if [ "$mode" = lien ]; then
-			hv incus exec "${spec%%:*}" "${p[@]}" -- sh -c 'rm -f /etc/os-release && ln -s ../usr/lib/os-release /etc/os-release'
-		else
-			hv incus exec "${spec%%:*}" "${p[@]}" -- sh -c '[ -L /etc/os-release ] && cp /usr/lib/os-release /tmp/os-release && rm /etc/os-release && mv /tmp/os-release /etc/os-release; true'
-		fi
-		printf '%s : %s\n' "${spec%%:*}" "$(hv incus exec "${spec%%:*}" "${p[@]}" -- ls -l /etc/os-release | cut -c1-10)"
-	done
-}
-
 node_of() { # node_of <instance> : la machine Argonis
 	case $1 in app) echo hv-1.clients.app ;; *) echo "hv-1.$1" ;; esac
 }
@@ -336,12 +321,11 @@ cmd_down() {
 
 case ${1:-} in
 up | argonis | analyse | ssh | intrusion | controle | valide | status | down) "cmd_$1" ;;
-osrelease) cmd_osrelease "${2:-fichier}" ;;
 geste | restaure) "cmd_$1" "${2:-}" ;;
 arret) hv incus stop "${2:?instance}" ;;
 demarre) hv incus start "${2:?instance}" ;;
 socket) cmd_socket "${2:-}" ;;
 sshd-hote) cmd_sshd_hote "${2:-}" ;;
 incus) shift; hv incus "$@" ;;
-*) sed -n '2,24p' "$0"; exit 2 ;;
+*) sed -n '2,23p' "$0"; exit 2 ;;
 esac

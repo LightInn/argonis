@@ -29,7 +29,6 @@ export ARGONIS_BIN=$PWD/argonis              # facultatif : le binaire de « mak
 tools/incus-banc/banc.sh up                  # hv-1, Incus, web1, legacy, edge, clients/app (5 à 10 min)
 tools/incus-banc/banc.sh argonis             # http://127.0.0.1:8640, compte argonis
 tools/incus-banc/banc.sh analyse
-tools/incus-banc/banc.sh osrelease           # contournement : /etc/os-release en fichier, puis « analyse »
 tools/incus-banc/banc.sh geste web1          # la commande du geste, exécutée sur hv-1
 tools/incus-banc/banc.sh analyse
 tools/incus-banc/banc.sh restaure web1       # retour à l'instantané du jour, puis suppression
@@ -64,10 +63,8 @@ connecteur Incus forcé (`ARGONIS_INCUS=true`).
 1. **Après `argonis` et `analyse`** : quatre machines en plus de hv-1, `hv-1.web1`, `hv-1.legacy`,
    `hv-1.edge` et `hv-1.clients.app`, chacune avec ses paquets.
 2. **Failles des instances.** Debian et Alpine livrent `/etc/os-release` en lien vers
-   `/usr/lib/os-release`. Tant que la lecture par l'API Incus ne suit pas ce lien, les paquets
-   d'une instance sont rangés sous l'écosystème « Linux » (« Alpine » sans version) : aucune
-   faille. Avec `osrelease` (le lien devient un fichier), web1 a un geste « Mettre à jour les
-   paquets système » et legacy et edge un geste « système en fin de support ».
+   `../usr/lib/os-release` ; Argonis suit le lien comme dans l'instance. web1 a un geste
+   « Mettre à jour les paquets système », legacy et edge un geste « système en fin de support ».
 3. **`geste web1`** : la commande copiée du dashboard prend l'instantané
    `avant-argonis-<date>`, met à jour, et se relance sans buter sur le nom. Après `analyse`, le
    geste disparaît. `restaure web1` remet le vieux `sudo`, et le geste revient à l'analyse
@@ -79,5 +76,6 @@ connecteur Incus forcé (`ARGONIS_INCUS=true`).
 6. **`socket coupe`** : « Incus de hv-1 non lu », et le geste d'entretien « non lu depuis 2
    analyses : socket absent » ; les instances gardent leur dernier inventaire. `socket remet`
    le fait disparaître.
-7. **`sshd-hote on`** : un sshd sur hv-1 seulement. Les services d'une instance doivent rester
-   ceux de l'instance.
+7. **`sshd-hote on`** : un sshd sur hv-1 seulement. Les services d'une instance restent ceux de
+   l'instance, lus dans le `/proc` de son init : web1 et legacy font tourner le leur, edge et app
+   n'ont pas d'OpenSSH.

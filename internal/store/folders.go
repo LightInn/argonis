@@ -462,6 +462,11 @@ func (sn *snapshot) inFolder(folder, label string) *snapshot {
 			sub.sources = append(sub.sources, sourcesOf(sn.sources, t)...)
 		}
 	}
+	for _, t := range sn.osTargets {
+		if inScope(t.ft.Folder, t.ft.Labels, folder, label) {
+			sub.osTargets = append(sub.osTargets, t)
+		}
+	}
 	for i := range sn.findings {
 		f := &sn.findings[i]
 		if !inScope(f.Folder, f.Labels, folder, label) {

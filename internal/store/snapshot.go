@@ -180,6 +180,9 @@ type snapshot struct {
 	actionsErr   error
 	distrosOnce  sync.Once
 	distros      map[string]bool // distributions prouvées par cluster (bundled_actions.go)
+	// osTargets : les cibles dont le système est en fin de support, failles connues ou non
+	// (os_eol_actions.go).
+	osTargets []osTarget
 
 	folders folderSubs // instantanés dérivés par dossier (voir inFolder)
 }
@@ -281,7 +284,7 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 		return nil, err
 	}
 	sn.findings = in.assemble(time.Now())
-	sn.services = in.services
+	sn.services, sn.osTargets = in.services, in.osTargets
 	sortFindings(sn.findings)
 	sn.byTarget = map[string][]int{}
 	sn.byVuln = map[string][]int{}
@@ -314,6 +317,8 @@ type snapInputs struct {
 	distro    map[distroKey]distroNote        // décisions des distributions sur les failles non corrigées
 	cpe       map[string][]cpeHit             // cible → services rapprochés par CPE et touchés (services_cpe.go)
 	reach     map[string]map[string]string    // cible → paquets des services arrêtés ou qui n'écoutent qu'en local
+	osEnds    map[string][]sourceEnd          // source → systèmes en fin de support qu'elle contient (os_eol.go)
+	osTargets []osTarget                      // cibles de ces sources, faites par assemble
 }
 
 func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
@@ -369,21 +374,6 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	}
 	in.addCPE(ranges)
 	return in, nil
-}
-
-// ecosystems : les écosystèmes des paquets vulnérables lus.
-func (in *snapInputs) ecosystems() []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, pkgs := range in.bySource {
-		for k := range pkgs {
-			if !seen[k.Ecosystem] {
-				seen[k.Ecosystem] = true
-				out = append(out, k.Ecosystem)
-			}
-		}
-	}
-	return out
 }
 
 func (s *Store) loadTargetSettings(ctx context.Context) (map[string]targetSetting, error) {
@@ -799,6 +789,9 @@ func (as *assembly) target(t *targetRow) {
 		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
 		Image: t.Image, ImageDigest: t.ImageDigest, TagMoved: t.TagMoved, CoolifyGit: t.CoolifyGit, BuiltFrom: built, Deploy: t.Deploy, rebootPending: t.rebootRequired,
 		Folder: t.Folder, Labels: t.Labels,
+	}
+	for _, e := range as.in.osEnds[t.Source] {
+		as.in.osTargets = append(as.in.osTargets, osTarget{ft: ft, sourceEnd: e})
 	}
 	ftPublic := publicTarget(ft, as.in.exposed[t.ID])
 	from := len(as.all)

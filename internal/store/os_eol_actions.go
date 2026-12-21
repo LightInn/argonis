@@ -93,10 +93,38 @@ func osEndActions(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map
 	for _, f := range mine {
 		groupFor(groups, acc, f.OSEnd, f.Ecosystem).add(f, links)
 	}
+	addOSTargets(acc, groups, sn.osTargets, links)
 	for _, g := range groups {
 		g.finish()
 	}
 	return never
+}
+
+// osTarget : une cible dont l'inventaire contient un système en fin de support (snapshot.osTargets).
+type osTarget struct {
+	sourceEnd
+
+	ft *FindingTarget
+}
+
+// addOSTargets range sous le geste de leur système les cibles qui le contiennent, failles connues
+// ou non : c'est quand plus rien n'est publié pour un système que le geste doit parler. Les
+// machines et instances, et les images que vous construisez ; une image utilisée telle quelle
+// n'y est que par ses failles (sa mise à jour est le geste de l'éditeur).
+func addOSTargets(acc map[string]*actAcc, groups map[string]*osEndGroup, ts []osTarget, links map[string]targetLinks) {
+	for _, t := range ts {
+		if t.ft.Kind != KindHost && t.ft.Origin == OriginUsed {
+			continue
+		}
+		g := groupFor(groups, acc, t.end, t.eco)
+		if g.x.targets[t.ft.TargetID] {
+			continue
+		}
+		f := &Finding{FindingTarget: t.ft} // la cible seule : sa partie partagée n'est pas modifiée
+		g.addProject(f)
+		g.x.addTarget(f, links)
+		g.place(f)
+	}
 }
 
 // bundledEnded : le constat est celui d'un composant de k3s ou RKE2 (klipper-lb sur une Alpine
@@ -217,11 +245,7 @@ func groupFor(groups map[string]*osEndGroup, acc map[string]*actAcc, o *OSEnd, e
 func (g *osEndGroup) add(f *Finding, links map[string]targetLinks) {
 	x := g.x
 	a := &x.a
-	if p := projectOf(f); a.Project == "" {
-		a.Project = p
-	} else if p != a.Project && !slices.Contains(a.memberProjects, p) {
-		a.memberProjects = append(a.memberProjects, p)
-	}
+	g.addProject(f)
 	x.addTarget(f, links)
 	g.place(f)
 	if f.Fixed == "" {
@@ -230,6 +254,16 @@ func (g *osEndGroup) add(f *Finding, links map[string]targetLinks) {
 			g.waitingRelevant[f.VulnID] = true
 			a.Priority = max(a.Priority, f.Priority)
 		}
+	}
+}
+
+// addProject : le projet de la cible du constat, le premier, puis les autres.
+func (g *osEndGroup) addProject(f *Finding) {
+	a := &g.x.a
+	if p := projectOf(f); a.Project == "" {
+		a.Project = p
+	} else if p != a.Project && !slices.Contains(a.memberProjects, p) {
+		a.memberProjects = append(a.memberProjects, p)
 	}
 }
 
@@ -364,14 +398,24 @@ func osEndState(oe *ActionOSEnd) string {
 		return s
 	}
 	s = osEndedSentence(oe.OSEnd) + "."
-	if oe.Waiting > 0 {
-		by := ""
-		if oe.Paid {
-			by = " par " + oe.Distro
-		}
-		s += " " + waitingOn(oe) + pluralFr(oe.Waiting, " ne sera jamais corrigée", " ne seront jamais corrigées") + by + relevantPart(oe) + "."
+	if oe.Waiting == 0 {
+		return s + " " + unpublished(oe)
 	}
-	return s
+	by := ""
+	if oe.Paid {
+		by = " par " + oe.Distro
+	}
+	return s + " " + waitingOn(oe) + pluralFr(oe.Waiting, " ne sera jamais corrigée", " ne seront jamais corrigées") + by + relevantPart(oe) + "."
+}
+
+// unpublished : un système fini sans faille en attente n'en est pas exempt : ses nouvelles
+// failles ne sont plus publiées (par Debian, quand un support payant en publie encore ailleurs).
+func unpublished(oe *ActionOSEnd) string {
+	by := ""
+	if oe.Paid {
+		by = " par " + oe.Distro
+	}
+	return "Ses nouvelles failles ne sont même plus publiées" + by + " : n'en voir aucune en attente ne veut pas dire qu'il n'y en a pas."
 }
 
 // waitingOn : « 3 failles en attente sur ces cibles », « 1 faille en attente sur cette cible ».

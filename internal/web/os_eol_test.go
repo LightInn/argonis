@@ -67,3 +67,29 @@ func TestOSEndPages(t *testing.T) {
 		t.Error("Failles : l'étape « jamais » manque")
 	}
 }
+
+// G4 : une Debian 11 pour laquelle plus aucune faille n'est publiée n'est pas « Rien à faire
+// ici » : sa fiche et À faire montrent le geste de migration, sans urgence.
+func TestOSEndWithoutFindingsPages(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	if err := st.ReplacePackages(ctx, "host:legacy", []store.Pkg{{Ecosystem: "Debian:11", Name: "openssh", Version: "1:8.4p1-5+deb11u7", Location: "var/lib/dpkg/status"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SyncTargets(ctx, "legacy", []store.Target{{ID: "legacy/host", Kind: "host", Name: "legacy", Source: "host:legacy", State: "running"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const title = "Migrer Debian 11 vers Debian 13 sur legacy"
+	_, body, _ := get(t, srv.Handler(), "GET", "/targets/legacy%2Fhost", nil)
+	if strings.Contains(body, "Rien à faire ici") || !strings.Contains(body, title) || !strings.Contains(body, "ne sont même plus publiées") {
+		t.Error("fiche : le geste de fin de support manque")
+	}
+	_, body, _ = get(t, srv.Handler(), "GET", "/correctifs", nil)
+	if !strings.Contains(body, title) {
+		t.Error("À faire : le geste de fin de support manque")
+	}
+}

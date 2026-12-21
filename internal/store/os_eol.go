@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -255,12 +256,20 @@ func (s *Store) loadOSEnds(ctx context.Context, ecos []string, now time.Time) (m
 // loadPkgInputs : les paquets vulnérables de chaque source, et la fin de support de leur
 // système, notée sur chacun. Une source Ubuntu qui a des paquets d'ESM (« +esm ») a Ubuntu Pro :
 // ses correctifs arrivent encore, son système n'est pas compté en fin de support.
+//
+// Les systèmes viennent de l'inventaire, pas des failles : une Debian finie pour laquelle plus
+// rien n'est publié n'a aucun paquet vulnérable, et c'est elle qui a le plus besoin du geste
+// (in.osEnds, source → systèmes finis).
 func (s *Store) loadPkgInputs(ctx context.Context, in *snapInputs, used map[string]bool) error {
 	var err error
 	if in.bySource, err = s.loadVulnerablePkgs(ctx, used); err != nil {
 		return err
 	}
-	ends, err := s.loadOSEnds(ctx, in.ecosystems(), osNow())
+	systems, err := s.systemsBySource(ctx, used)
+	if err != nil {
+		return err
+	}
+	ends, err := s.loadOSEnds(ctx, slices.Collect(maps.Keys(systems)), osNow())
 	if err != nil || len(ends) == 0 {
 		return err
 	}
@@ -273,7 +282,49 @@ func (s *Store) loadPkgInputs(ctx context.Context, in *snapInputs, used map[stri
 		}
 	}
 	markOSEnds(in.bySource, ends, pro)
+	in.osEnds = sourceEnds(systems, ends, pro)
 	return nil
+}
+
+// systemsBySource : les systèmes (Debian, Ubuntu, Alpine) de l'inventaire, par écosystème, et
+// les sources présentes (used) qui en ont des paquets. Un seul parcours de l'index packages_key,
+// sur les trois intervalles d'écosystèmes (pas LIKE, que l'index ne sert pas).
+func (s *Store) systemsBySource(ctx context.Context, used map[string]bool) (map[string][]string, error) {
+	out := map[string][]string{}
+	err := s.each(ctx, `SELECT DISTINCT ecosystem, source FROM packages
+WHERE (ecosystem >= 'Alpine:' AND ecosystem < 'Alpine;') OR (ecosystem >= 'Debian:' AND ecosystem < 'Debian;') OR (ecosystem >= 'Ubuntu:' AND ecosystem < 'Ubuntu;')`, func(r *sql.Rows) error {
+		var eco, src string
+		if err := r.Scan(&eco, &src); err != nil {
+			return err
+		}
+		if used[src] {
+			out[eco] = append(out[eco], src)
+		} else if _, ok := out[eco]; !ok {
+			out[eco] = nil
+		}
+		return nil
+	})
+	return out, err
+}
+
+// sourceEnds : pour chaque source, les systèmes finis qu'elle contient (sauf Ubuntu Pro, pro).
+func sourceEnds(systems map[string][]string, ends map[string]*OSEnd, pro map[string]bool) map[string][]sourceEnd {
+	out := map[string][]sourceEnd{}
+	for _, eco := range slices.Sorted(maps.Keys(ends)) {
+		o := ends[eco]
+		for _, src := range systems[eco] {
+			if o.Phase != OSPro || !pro[src] {
+				out[src] = append(out[src], sourceEnd{eco: eco, end: o})
+			}
+		}
+	}
+	return out
+}
+
+// sourceEnd : un système fini présent dans une source, et son écosystème (« Debian:11 »).
+type sourceEnd struct {
+	eco string
+	end *OSEnd
 }
 
 // markOSEnds note sur chaque paquet vulnérable la fin de support de son système, sauf sous

@@ -299,3 +299,54 @@ func TestOSEndSkipsBundled(t *testing.T) {
 		t.Fatalf("geste de k3s : %+v", k3s)
 	}
 }
+
+// G4 : un système fini pour lequel plus rien n'est publié n'a aucun paquet vulnérable. Le geste
+// naît de l'inventaire : la machine, l'instance et l'image construite par vous y sont, sans
+// faille ; l'image utilisée telle quelle n'y est que par ses failles (aucune ici).
+func TestOSEndWithoutFindings(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	dpkg := "var/lib/dpkg/status"
+	for _, src := range []string{"host:legacy", "host:vm1", "image:app", "image:pg"} {
+		must(t, st.ReplacePackages(ctx, src, []Pkg{{Ecosystem: "Debian:11", Name: "openssh", Version: "1:8.4p1-5+deb11u7", Location: dpkg}}, ""))
+	}
+	must(t, st.ReplacePackages(ctx, "host:neuf", []Pkg{{Ecosystem: "Debian:13", Name: "openssh", Version: "1:10.0p1-7", Location: dpkg}}, ""))
+	must(t, st.SyncTargets(ctx, "legacy", []Target{
+		{ID: "legacy/host", Kind: "host", Name: "legacy", Source: "host:legacy"},
+		{ID: "legacy.vm1/host", Kind: "host", Name: "vm1", Source: "host:vm1", Deploy: &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: "vm1"}},
+		{ID: "legacy/container:app", Kind: "container", Name: "app", Image: "app:main", Source: "image:app", CoolifyName: "app", CoolifyProject: "app", CoolifyGit: "moi/app main"},
+		{ID: "legacy/container:pg", Kind: "container", Name: "pg", Image: "postgres:13-bullseye", Source: "image:pg"},
+	}, ""))
+	must(t, st.SyncTargets(ctx, "neuf", []Target{{ID: "neuf/host", Kind: "host", Name: "neuf", Source: "host:neuf"}}, ""))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	g := byKind(plan, ActOSEnd)
+	if len(g) != 1 {
+		t.Fatalf("un geste de fin de support attendu, sans aucune faille : %+v", plan.Actions)
+	}
+	a := g[0]
+	oe := a.OS
+	if !slices.Equal(oe.Machines, []string{"legacy"}) || !slices.Equal(oe.Instances, []string{"vm1"}) || !slices.Equal(oe.Images, []string{"app"}) || oe.Waiting != 0 {
+		t.Errorf("cibles : %+v", oe)
+	}
+	if a.Urgent || a.Fixes != 0 || a.Relevant != 0 {
+		t.Errorf("jamais urgent seul : %+v", a)
+	}
+	if a.Title != "Migrer Debian 11 vers Debian 13 sur 1 machine, 1 instance et 1 image (plus suivie par la sécurité depuis août 2026)" {
+		t.Errorf("titre : %q", a.Title)
+	}
+	if !strings.Contains(a.Steps[0], "Ses nouvelles failles ne sont même plus publiées par Debian : n'en voir aucune en attente ne veut pas dire qu'il n'y en a pas.") {
+		t.Errorf("état : %q", a.Steps[0])
+	}
+	if plan.WaitingNever != 0 {
+		t.Errorf("aucune faille en attente : %d", plan.WaitingNever)
+	}
+	// La fiche de la machine, et seulement des cibles du geste.
+	for id, want := range map[string]int{"legacy/host": 1, "legacy.vm1/host": 1, "legacy/container:app": 1, "legacy/container:pg": 0, "neuf/host": 0} {
+		p, err := st.Actions(ctx, "", id)
+		must(t, err)
+		if n := len(byKind(p, ActOSEnd)); n != want {
+			t.Errorf("%s : %d geste(s) de fin de support, attendu %d", id, n, want)
+		}
+	}
+}

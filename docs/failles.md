@@ -45,6 +45,8 @@ L'action dit aussi **où** agir, selon le déploiement de la cible :
 
 **Système en fin de support.** Une machine, une instance Incus ou Proxmox, ou une image sous une version de Debian, d'Ubuntu ou d'Alpine que la sécurité ne suit plus ne recevra plus de correctif : ses failles en attente attendent pour rien. Un geste par version de système le dit, pour toutes les cibles qui la portent : « Migrer Debian 11 vers Debian 13 sur 1 machine, 2 instances et 5 images (plus suivie par la sécurité depuis août 2026) », avec le nombre de failles en attente qui ne seront jamais corrigées.
 
+Le système se lit dans l'inventaire, pas dans les failles : un système fini pour lequel plus rien n'est publié n'a souvent aucune faille connue, et c'est là que le geste compte le plus. Il paraît donc dès qu'une machine, une instance ou une image que vous construisez porte un tel système, avec ou sans faille (« ses nouvelles failles ne sont même plus publiées : n'en voir aucune en attente ne veut pas dire qu'il n'y en a pas »), sur sa fiche comme dans À faire. Une image utilisée telle quelle n'y entre que par ses failles : la mettre à jour est d'abord l'affaire de son éditeur.
+
 - Les machines et instances se migrent une version à la fois (`apt full-upgrade` après changement de version dans `sources.list`, `do-release-upgrade` d'une LTS à la suivante, branche de `/etc/apk/repositories`), après une sauvegarde ou un instantané.
 - Les images se reconstruisent sur une base suivie (`FROM debian:13`), ou passent à une version de l'image d'éditeur construite sur cette base. Les reconstructions de ces images, regroupées ou non, sont fondues dans ce geste : c'est la même reconstruction, sur la version suivante.
 - Ce qui compte, pour chaque distribution :

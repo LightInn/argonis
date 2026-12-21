@@ -154,6 +154,7 @@ var templateIdents = []string{
 	"Gestes",
 	"GitHubTokenLink",
 	"Glob",
+	"Gone",
 	"Grave",
 	"Group",
 	"Groups",

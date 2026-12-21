@@ -903,7 +903,11 @@ func (s *Store) PruneSources(ctx context.Context) error {
 		return err
 	}
 	return s.batched(ctx, len(vulnIDs), func(tx *sql.Tx, i int) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM vulns WHERE id=? AND id NOT IN (SELECT vuln_id FROM package_vulns) AND id NOT IN (SELECT cve FROM cpe_ranges)`, vulnIDs[i])
+		if _, err := tx.ExecContext(ctx, `DELETE FROM vulns WHERE id=? AND id NOT IN (SELECT vuln_id FROM package_vulns) AND id NOT IN (SELECT cve FROM cpe_ranges)`, vulnIDs[i]); err != nil {
+			return err
+		}
+		// Les numéros CVE de la fiche partent avec elle (sinon une adresse en CVE y renverrait).
+		_, err := tx.ExecContext(ctx, `DELETE FROM vuln_cves WHERE vuln_id=? AND NOT EXISTS (SELECT 1 FROM vulns WHERE id=?)`, vulnIDs[i], vulnIDs[i])
 		return err
 	})
 }

@@ -425,6 +425,7 @@ type HistoryFilter struct {
 	Kind     string    // "", "resolved" (toutes les disparitions), "new", "triage" ou un genre précis
 	Noise    bool      // bruit compris (par défaut : pertinentes seulement ; les décisions toujours)
 	TargetID string
+	VulnID   string // une seule faille (ses apparitions, disparitions et décisions)
 	Offset   int
 	Limit    int
 }
@@ -504,6 +505,10 @@ func eventsQuery(f HistoryFilter, kinds []string, since, until string) (string, 
 		cond += ` AND target_id = ?`
 		args = append(args, f.TargetID)
 	}
+	if f.VulnID != "" {
+		cond += ` AND vuln_id = ?`
+		args = append(args, f.VulnID)
+	}
 	return cond, args
 }
 
@@ -512,9 +517,15 @@ func triageQuery(f HistoryFilter, since, until string) (string, []any) {
 	cond := `SELECT l.at, 'triage', l.target_id, COALESCE(NULLIF(t.coolify_name, ''), t.name, l.target_id), COALESCE(t.project, ''), l.vuln_id, '', '', '', '', 0, '', 0, '', l.status, l.note, '', ''
 		FROM triage_log l LEFT JOIN targets t ON t.id = l.target_id WHERE l.at >= ? AND l.at < ?`
 	args := []any{since, until}
-	if f.TargetID != "" {
-		cond += ` AND l.target_id = ?`
-		args = append(args, f.TargetID)
+	if f.VulnID != "" {
+		cond += ` AND l.vuln_id = ?`
+		args = append(args, f.VulnID)
+	}
+	if f.TargetID != "" || f.VulnID != "" {
+		if f.TargetID != "" {
+			cond += ` AND l.target_id = ?`
+			args = append(args, f.TargetID)
+		}
 		return cond, args
 	}
 	// Les décisions sur un geste entier, qui n'appartiennent à aucune cible.

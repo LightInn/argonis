@@ -887,6 +887,7 @@ type vulnData struct {
 	KEV       bool   // exploitée en vrai (catalogue KEV)
 	Targets   int    // cibles touchées
 	Verdict   vulnVerdict
+	Gone      *vulnGone // la fiche est purgée : ce que l'historique en sait (vulngone.go)
 }
 
 func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
@@ -901,7 +902,7 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/vulns/"+url.PathEscape(id), http.StatusFound)
 			return
 		}
-		s.missing(w, r, missingVuln)
+		s.vulnGone(w, r, key)
 		return
 	}
 	if err != nil {

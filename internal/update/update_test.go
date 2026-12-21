@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func TestNewer(t *testing.T) {
@@ -119,6 +120,21 @@ func TestStale(t *testing.T) {
 	}
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
 	pid := strconv.Itoa(cmd.Process.Pid)
+	// Start revient quand l'exécution a commencé, mais le noyau peut encore montrer un instant
+	// l'image du parent dans /proc/<pid>/exe (constaté sous charge). Remplacé avant d'y être
+	// visible, le binaire ne paraissait pas remplacé : on attend que le fils tourne sur bin.
+	resolved, err := filepath.EvalSymlinks(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if exe, _ := os.Readlink("/proc/" + pid + "/exe"); exe == resolved {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("le processus de test ne tourne pas sur sa copie de sleep")
+		}
+	}
 	if Stale(pid) {
 		t.Fatal("binaire en place pris pour remplacé")
 	}

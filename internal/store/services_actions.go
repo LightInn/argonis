@@ -91,6 +91,7 @@ func serviceOnlyActions(acc map[string]*actAcc, sn *snapshot) {
 			h := &hs[i]
 			k := serviceKey(h)
 			if !needsVendorAction(h) {
+				joinDistroNodes(acc, h, t)
 				continue
 			}
 			if x, done := acc[k]; done {
@@ -116,15 +117,15 @@ func (x *actAcc) joinCluster(h *HostService, t TargetSummary) {
 	}
 	x.targets[t.ID] = true
 	x.a.Targets = append(x.a.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node, Cluster: h.Cluster})
-	x.attach(h)
+	x.attach(h, nil)
 }
 
 // serviceWhere : où agir, pour le titre (« sur app1 », « sur le cluster prod (3 nœuds) »).
-func serviceWhere(a *Action, h *HostService) string {
+func serviceWhere(a *Action, x *actAcc, h *HostService) string {
 	if h.clusterWide() {
 		a.Project = h.Cluster
 		where := " sur le cluster " + h.Cluster
-		if n := len(a.Targets); n > 1 {
+		if n := len(x.nodeTargets()); n > 1 {
 			where += " (" + strconv.Itoa(n) + " nœuds)"
 		}
 		return where
@@ -139,10 +140,11 @@ func serviceWhere(a *Action, h *HostService) string {
 func describeService(a *Action, x *actAcc) {
 	h := x.svc
 	if h == nil {
+		describeBundled(a, x)
 		return
 	}
 	to := ""
-	for _, v := range x.fixes {
+	for _, v := range x.fixesFor() {
 		u := services.Upstream(v)
 		if h.Name == services.IDK3s {
 			u = v // la révision compte : 1.27.15+k3s2
@@ -163,7 +165,7 @@ func describeService(a *Action, x *actAcc) {
 		Migrate: h.outsideDistro() && h.Ended, Vendor: h.Vendor, Public: h.Public, State: h.State, Ports: h.Ports(),
 		Unpackaged: h.Package == "", Exe: h.Exe, VersionFrom: h.VersionFrom,
 	}
-	where := serviceWhere(a, h)
+	where := serviceWhere(a, x, h)
 	switch {
 	case h.Version == "":
 		a.Title = "Vérifier " + h.Label + where + " (installé hors paquets, version inconnue)"
@@ -173,6 +175,9 @@ func describeService(a *Action, x *actAcc) {
 		a.Title = "Mettre à jour " + h.Label + " " + h.Version + " → " + to + where
 	default:
 		a.Title = strings.TrimSpace("Mettre à jour "+h.Label+" "+h.Version) + where
+	}
+	if x.hasComponents() {
+		a.Title += " : corrige aussi " + x.componentsLabel()
 	}
 }
 
@@ -194,6 +199,9 @@ func monthYear(t time.Time) string {
 // branche, paquet de la distribution ou dont le nom porte la branche).
 func serviceSteps(a *Action, x *actAcc, override string) ([]string, string) {
 	h, sv := x.svc, a.Service
+	if steps, ok := distroSteps(a, x); ok {
+		return steps, ""
+	}
 	if h == nil || sv == nil {
 		return nil, ""
 	}
@@ -203,9 +211,6 @@ func serviceSteps(a *Action, x *actAcc, override string) ([]string, string) {
 		target = a.Targets[0].Name
 	}
 	steps := stateSteps(h, sv)
-	if h.Name == services.IDK3s {
-		return append(steps, k3sSteps(a, h)...), ""
-	}
 	if h.Package == "" || sv.Migrate {
 		return migrateOrUnpackaged(a, h, steps)
 	}
@@ -407,9 +412,10 @@ func versionCommand(h *HostService) string {
 // k3sSteps : k3s se met à jour nœud par nœud, les serveurs (plan de contrôle) avant les agents,
 // et d'une branche à la fois : Kubernetes ne permet pas d'en sauter une. Argonis ne propose pas
 // de commande : le script d'installation se relance avec les options propres à chaque nœud.
-func k3sSteps(a *Action, h *HostService) []string {
-	nodes := make([]string, 0, len(a.Targets))
-	for _, t := range a.Targets {
+func k3sSteps(a *Action, x *actAcc, h *HostService) []string {
+	targets := x.nodeTargets()
+	nodes := make([]string, 0, len(targets))
+	for _, t := range targets {
 		nodes = append(nodes, t.Name)
 	}
 	slices.Sort(nodes)
@@ -418,10 +424,14 @@ func k3sSteps(a *Action, h *HostService) []string {
 		where = "sur les nœuds du cluster " + h.Cluster + " : " + strings.Join(nodes, ", ")
 	}
 	if h.Version == "" {
-		return []string{
+		steps := []string{
 			"k3s tourne " + where + ", mais sa version n'a pu être lue dans le binaire, et Argonis n'exécute rien pour la demander.",
 			"Relever la version de chaque nœud (kubectl get nodes, colonne VERSION), puis la tenir à jour comme ci-dessous.",
 		}
+		if x.hasComponents() {
+			steps = append(steps, componentsStep(x))
+		}
+		return steps
 	}
 	steps := []string{"k3s " + where + " ; version la plus ancienne : " + h.Version + ", lue dans le binaire sans rien exécuter (kubectl get nodes donne celle de chaque nœud)."}
 	target := "la dernière version publiée de k3s pour la branche " + h.Branch
@@ -436,10 +446,11 @@ func k3sSteps(a *Action, h *HostService) []string {
 			"Monter d'une branche à la fois (ex. 1.30 → 1.31 → 1.32), jamais deux d'un coup, jusqu'à une branche maintenue.")
 		target = "la dernière version de la branche suivante"
 	}
-	return append(steps,
-		"Mettre à jour les serveurs (plan de contrôle) un par un, puis les agents : relancer sur chaque nœud le script d'installation avec les mêmes options qu'à l'installation, "+
-			"en fixant INSTALL_K3S_VERSION à "+target+" (curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=<version> sh -s - <options du nœud>). "+
-			"Avec le system-upgrade-controller, un Plan pour les serveurs et un pour les agents le font pour tout le cluster.",
-		"Le service k3s de chaque nœud redémarre ; ses pods continuent de tourner. Vider le nœud d'abord (kubectl drain) si vos charges le demandent.",
-	)
+	if x.hasComponents() {
+		steps = append(steps, componentsStep(x))
+		if a.To == "" && !h.Ended && !h.Behind() {
+			steps = append(steps, "k3s est déjà à la dernière version publiée de sa branche : les correctifs de ces composants viendront avec une prochaine version de k3s, ou avec la branche suivante.")
+		}
+	}
+	return append(steps, k3sUpgradeStep(target), noteK3sRestart)
 }

@@ -576,6 +576,9 @@ func pkgTarget(ft, public *FindingTarget, exposed map[string]bool, pkg string) *
 // actionKeyOf : le geste d'un constat, et son service quand c'est un geste de service (les
 // paquets d'un service quittent le geste de l'hôte).
 func actionKeyOf(sn *snapshot, f *Finding) (string, *HostService) {
+	if k, ok := bundledKey(f); ok {
+		return k, nil // composant de k3s ou RKE2 : sous le geste de la distribution
+	}
 	ak := actionKey(f)
 	if h := serviceOf(sn.services, f); h != nil && (strings.HasPrefix(ak, ActHost+"|") || f.Ecosystem == EcoNVD) {
 		return serviceKey(h), h
@@ -583,10 +586,19 @@ func actionKeyOf(sn *snapshot, f *Finding) (string, *HostService) {
 	return ak, nil
 }
 
-// attach rattache le service à son geste.
-func (x *actAcc) attach(h *HostService) {
+// attach rattache au geste le service du constat f (nil : un nœud qui s'y joint sans faille), ou
+// le composant de k3s ou RKE2 qu'est la cible de f.
+func (x *actAcc) attach(h *HostService, f *Finding) {
+	if f != nil && h == nil {
+		if distro, comp, ok := bundledOf(f); ok {
+			x.addBundled(f, distro, comp)
+		}
+	}
 	if h == nil {
 		return
+	}
+	if f != nil && h.clusterWide() {
+		x.addOwnFix(f.Fixed)
 	}
 	// Le k3s d'un cluster : le nœud le plus en retard donne la version de départ du geste.
 	if x.svc == nil || (h.clusterWide() && x.svc.clusterWide() && h.Version != "" &&

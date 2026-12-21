@@ -142,12 +142,59 @@ Résultats :
 
 Pas essayé : le pod du chart lui-même (sans kubelet, rien ne démarre), donc ni le volume `local-path` ni la réception des secondaires sur l'adresse du service.
 
+## 5. Les composants de k3s (`TestK3sComponentsReal`)
+
+Le 21 décembre 2026, le même plan de contrôle k3s v1.33.1+k3s1, mais **sans** `--disable` : k3s déploie lui-même coredns, local-path-provisioner et metrics-server (manifestes de `server/manifests`), et crée le HelmChart de traefik.
+
+```sh
+docker run -d --name argonis-essai-k3s --tmpfs /run --tmpfs /var/run -p 127.0.0.1:16443:6443 \
+  rancher/k3s:v1.33.1-k3s1 server --disable-agent --node-name essai-srv
+```
+
+Sans kubelet, le Job `helm-install-traefik` ne démarre pas. Le chart est donc installé comme ce Job le ferait : même archive (`/var/lib/rancher/k3s/server/static/charts`), mêmes valeurs (`valuesContent` du HelmChart), et le `helm` de `rancher/klipper-helm` :
+
+```sh
+docker cp argonis-essai-k3s:/var/lib/rancher/k3s/server/static/charts $S/
+docker exec argonis-essai-k3s kubectl -n kube-system get helmchart traefik -o jsonpath='{.spec.valuesContent}' > $S/values.yaml
+H() { docker run --rm --network host -v $S:/w -e KUBECONFIG=/w/kc --entrypoint helm rancher/klipper-helm:v0.9.5-build20250306 "$@"; }
+H install traefik-crd /w/charts/traefik-crd-34.2.1+up34.2.0.tgz -n kube-system
+H install traefik /w/charts/traefik-34.2.1+up34.2.0.tgz -n kube-system -f /w/values.yaml
+```
+
+Le nœud `essai-srv` est déclaré, les pods des composants y sont liés et leur état posé comme en section 2 ; le DaemonSet `svclb-traefik-*` du répartiteur de k3s apparaît alors, et son pod est lié de même. La racine est copiée comme en section 2 :
+
+```sh
+ARGONIS_TEST_K3S_COMPONENTS=$R go test ./internal/collector -run TestK3sComponentsReal -v
+```
+
+**Ce que portent les composants** :
+
+| Composant | Image | Preuve |
+| --- | --- | --- |
+| coredns | `rancher/mirrored-coredns-coredns:1.12.1` | Addon : label `objectset.rio.cattle.io/hash`, annotation `owner-gvk` « k3s.cattle.io/v1, Kind=Addon », `owner-name` `coredns` |
+| local-path-provisioner | `rancher/local-path-provisioner:v0.0.31` (pas `mirrored`) | Addon `local-storage` |
+| metrics-server | `rancher/mirrored-metrics-server:v0.7.2` | Addon `metrics-server-deployment` |
+| traefik | `rancher/mirrored-library-traefik:3.3.6` | release Helm ordinaire : chart `traefik-34.2.1_up34.2.0`, aucun lien de propriété vers le HelmChart |
+| svclb-traefik | `rancher/klipper-lb:v0.4.13` | label `svccontroller.k3s.cattle.io/svcname` (pod et DaemonSet) |
+
+Les preuves de l'Addon sont sur le Deployment, **pas sur le pod**.
+
+**Avant cette version**, Argonis proposait :
+- pour coredns, local-path et metrics-server : `kubectl set image` ;
+- pour traefik : « Mettre à jour le chart Helm traefik (release kube-system/traefik-kube-system) », avec `helm upgrade traefik-kube-system …`.
+
+Ces gestes ne tenaient pas, et le dernier visait une release qui n'existe pas. Le chart traefik écrit en effet `app.kubernetes.io/instance` sous la forme `<release>-<espace>`, et seule l'annotation `meta.helm.sh/release-name` donne le nom de la release.
+
+**Résultats**, identiques en mode serveur et en mode agent (seulement le kubeconfig du kubelet, qui ne lit pas les charges de travail) :
+- les cinq composants sont reconnus, avec Manager `k3s` et Release le nom du composant ;
+- sur l'agent, coredns, local-path et metrics-server le sont à leur image, traefik à son chart et svclb au label de son pod.
+
 ## Ce qui n'a pas pu être essayé ici
 
 - **Un kubelet et un containerd de k3s qui tournent pour de vrai** : socket `/run/k3s/containerd/containerd.sock`, `ctr` du nœud contre les images réellement tirées par le CRI. Il faut un conteneur privilégié (k3d, kind) ou une machine dédiée.
 - **L'enveloppe `k3s ctr` du binaire installé sur un hôte.** Le binaire officiel de la release (v1.33.1+k3s1, somme vérifiée) a été téléchargé, mais l'exécuter a été refusé par le mode automatique de la session. Le cas est couvert par le repli décrit plus haut.
 - **Le worker k0s** (`kubelet.conf`, certificat du kubelet, `/run/k0s/containerd.sock`), qui demande des privilèges.
-- **RKE2, MicroK8s et kubeadm** : RKE2 n'a pas d'image autonome, MicroK8s passe par snap, et kubeadm demande un nœud privilégié (kind). Leurs chemins restent ceux de leur documentation, testés sur des arborescences factices.
+- **RKE2, MicroK8s et kubeadm** : RKE2 n'a pas d'image autonome (ses charts `rke2-*` et ses images `rancher/hardened-*` sont reconnus d'après sa documentation), MicroK8s passe par snap, et kubeadm demande un nœud privilégié (kind). Leurs chemins restent ceux de leur documentation, testés sur des arborescences factices.
 
 ## Annexe : manifestes de l'essai k3s
 

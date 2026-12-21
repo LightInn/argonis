@@ -478,6 +478,7 @@ type actAcc struct {
 	reboot  bool
 	restart *ActionRestart // machine ou services à redémarrer (voir restart_actions.go)
 	svc     *HostService   // geste d'un service de l'hôte
+	dist    *distroAcc     // geste de k3s ou RKE2 : les composants qu'il corrige (bundled_actions.go)
 	exp     *exposure      // geste d'une base ouverte sur Internet (hôte ou conteneur)
 	backup  *backupGap     // geste d'une base de Coolify sans sauvegarde (services_backup.go)
 	// moved / stayed : conteneurs d'un geste d'image dont le tag a été déplacé sur une image déjà
@@ -604,7 +605,7 @@ func (s *Store) gather(sn *snapshot, acc map[string]*actAcc, c *planCounts, kern
 		ak, h := actionKeyOf(sn, f)
 		c.fixableBy(f, ak)
 		s.addAction(acc, ak, f, links, bumps)
-		acc[ak].attach(h)
+		acc[ak].attach(h, f)
 	}
 }
 

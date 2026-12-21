@@ -678,6 +678,7 @@ func projectLabels(ns string, labels, annotations map[string]string) map[string]
 		"app.kubernetes.io/part-of", "app.kubernetes.io/instance", "release",
 		"helm.toolkit.fluxcd.io/name", "helm.toolkit.fluxcd.io/namespace", "kustomize.toolkit.fluxcd.io/name",
 		"helm.sh/chart", "chart", "app.kubernetes.io/managed-by", "heritage",
+		"svccontroller.k3s.cattle.io/svcname", // répartiteur de k3s : aussi sur le pod, lisible d'un agent
 	} {
 		if v := labels[k]; v != "" {
 			out[k] = v
@@ -698,7 +699,15 @@ var workloadLabelKeys = []string{
 	"helm.toolkit.fluxcd.io/name", "helm.toolkit.fluxcd.io/namespace",
 	"kustomize.toolkit.fluxcd.io/name", "kustomize.toolkit.fluxcd.io/namespace", "argocd.argoproj.io/instance",
 	"helm.sh/chart", "app.kubernetes.io/managed-by",
+	// k3s : appliqué par un Addon, ou répartiteur de charge intégré (voir collector/bundled.go).
+	"objectset.rio.cattle.io/hash", "svccontroller.k3s.cattle.io/svcname",
 }
+
+// workloadAnnotationKeys : les annotations de la charge de travail qui disent qui la déploie,
+// reprises comme des labels : le nom de la release Helm (le label instance n'est qu'une
+// convention : le chart traefik y met « traefik-kube-system »), le manifeste de k3s qui l'a
+// appliquée.
+var workloadAnnotationKeys = []string{"meta.helm.sh/release-name", "objectset.rio.cattle.io/owner-gvk", "objectset.rio.cattle.io/owner-name"}
 
 type workloadList struct {
 	Metadata struct {
@@ -755,6 +764,11 @@ func deployLabels(m meta) map[string]string {
 	ls := map[string]string{}
 	for _, key := range workloadLabelKeys {
 		if v := m.Labels[key]; v != "" {
+			ls[key] = v
+		}
+	}
+	for _, key := range workloadAnnotationKeys {
+		if v := m.Annotations[key]; v != "" {
 			ls[key] = v
 		}
 	}

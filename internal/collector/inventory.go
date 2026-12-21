@@ -167,7 +167,7 @@ func (iv *Inventorier) containers(r *report.Report, containers []docker.Containe
 		r.Containers = append(r.Containers, report.Container{
 			Name: c.Name, Image: c.Image, ImageID: c.ImageID, ImageDigest: c.Digest, TagMoved: c.TagMoved, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts,
 			Own: c.Own || matchesAny(iv.OwnImages, c.Image) || PrivateImage(c.Image), Project: project, Platform: platform,
-			Deploy: DeployOf(c.Labels),
+			Deploy: bundled(DeployOf(c.Labels), c.Labels, c.Image),
 		})
 		if _, ok := byImage[c.ImageID]; !ok && c.ImageID != "" {
 			byImage[c.ImageID] = c

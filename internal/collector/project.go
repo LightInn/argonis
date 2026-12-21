@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"cmp"
 	"regexp"
 	"strings"
 
@@ -72,10 +73,9 @@ func DeployOf(labels map[string]string) *report.Deploy {
 			d.Manager, d.Release = report.ManagerFluxKust, get("kustomize.toolkit.fluxcd.io/name")
 		case helm:
 			d.Manager = report.ManagerHelm
-			d.Release = get("app.kubernetes.io/instance")
-			if d.Release == "" {
-				d.Release = get("release")
-			}
+			// Le nom de la release, que Helm annote sur la charge de travail ; à défaut, le label
+			// d'instance, qui ne lui est égal que par convention.
+			d.Release = cmp.Or(get("meta.helm.sh/release-name"), get("app.kubernetes.io/instance"), get("release"))
 		default:
 			d.Manager = report.ManagerKubectl
 		}

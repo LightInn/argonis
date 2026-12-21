@@ -32,8 +32,9 @@ type Plan struct {
 	Kernels []KernelState `json:"kernels"`
 	// Decided : actions sur lesquelles une décision tient (ajouté en v0.14) : non urgentes, à part.
 	Decided int `json:"decided"`
-	// WaitingNever : parmi waiting, les failles qui n'attendent que sur des systèmes en fin de
-	// support (ajouté en v0.17) : aucun correctif ne viendra.
+	// WaitingNever : parmi waiting, les failles qui attendent sur un système en fin de support
+	// (ajouté en v0.17 ; depuis v0.18, même si elles attendent aussi ailleurs) : là, aucun
+	// correctif ne viendra.
 	WaitingNever int `json:"waiting_never"`
 	// WaitingNeverPaid (v0.17) : l'un de ces systèmes a encore un support payant (ELTS de Debian) :
 	// « jamais » s'entend hors de lui ; absent sinon.

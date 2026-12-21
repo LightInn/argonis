@@ -21,8 +21,10 @@ import (
 // grand-chose, c'est la même reconstruction, sur Debian 13.
 //
 // Ses failles sans correctif restent comptées en attente (ActionPlan.Waiting), et celles qui
-// n'attendent que sur des systèmes en fin de support le sont aussi dans WaitingNever : aucun
-// correctif ne viendra. Le geste n'est pas urgent par lui-même (rien n'est exploité de plus), il
+// attendent sur un système en fin de support le sont aussi dans WaitingNever. Une seule règle
+// pour « jamais corrigée », celle du geste : sur une cible dont le système n'a plus de
+// correctif, aucun ne viendra, même si la faille attend aussi ailleurs (une machine Ubuntu Pro,
+// un autre système). Le résumé compte donc, par faille, ce que les gestes comptent par cible. Le geste n'est pas urgent par lui-même (rien n'est exploité de plus), il
 // le devient s'il reprend une reconstruction urgente.
 //
 // Ubuntu après sa maintenance standard (OSPro) a le même geste, sans rien compter « jamais » :
@@ -69,12 +71,12 @@ func regroupBases(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map
 }
 
 // osEndActions ajoute les gestes de fin de support, y fond les reconstructions des images de ces
-// systèmes, et renvoie les failles qui n'attendent que sur des systèmes en fin de support (vrai :
-// l'un d'eux a encore un support payant).
+// systèmes, et renvoie les failles qui attendent sur un système en fin de support (vrai : l'un
+// d'eux a encore un support payant).
 // Appelé après groupRebuilds et avant settle.
 func osEndActions(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map[string]targetLinks, now time.Time) map[string]bool {
 	var mine []*Finding
-	never, elsewhere := map[string]bool{}, map[string]bool{}
+	never := map[string]bool{}
 	for i := range sn.findings {
 		f := &sn.findings[i]
 		if dismissedAt(f, now) || f.Relevance == relevance.Unused {
@@ -84,12 +86,8 @@ func osEndActions(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map
 		if ended {
 			mine = append(mine, f)
 		}
-		switch {
-		case f.Fixed != "":
-		case ended && f.OSEnd.Never():
+		if f.Fixed == "" && ended && f.OSEnd.Never() {
 			never[f.VulnID] = never[f.VulnID] || f.OSEnd.Paid
-		default:
-			elsewhere[f.VulnID] = true
 		}
 	}
 	groups := map[string]*osEndGroup{}
@@ -99,9 +97,6 @@ func osEndActions(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map
 	}
 	for _, g := range groups {
 		g.finish()
-	}
-	for v := range elsewhere {
-		delete(never, v)
 	}
 	return never
 }

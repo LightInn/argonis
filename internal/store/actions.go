@@ -223,8 +223,8 @@ type ActionPlan struct {
 	Fixable          int      // dont corrigeables par une action
 	Waiting          int      // sans correctif publié : rien à faire pour l'instant
 	WaitingExploited int      // dont exploitées en vrai
-	// WaitingNever : parmi les failles en attente, celles qui n'attendent que sur des systèmes en
-	// fin de support : aucun correctif ne viendra (voir os_eol_actions.go).
+	// WaitingNever : parmi les failles en attente, celles qui attendent sur un système en fin de
+	// support : là, aucun correctif ne viendra (la règle des gestes, voir os_eol_actions.go).
 	WaitingNever int
 	// WaitingNeverPaid : l'un de ces systèmes a encore un support payant (ELTS) : « jamais »
 	// s'entend hors de lui.

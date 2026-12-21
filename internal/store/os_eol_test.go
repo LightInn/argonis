@@ -129,7 +129,7 @@ func osEOLFleet(t *testing.T) *Store {
 }
 
 // Un seul geste pour Debian 11 : il nomme l'hôte, l'instance et les images, y fond la
-// reconstruction commune des deux projets, et compte les failles qui n'attendent que là.
+// reconstruction commune des deux projets, et compte les failles qui y attendent pour rien.
 func TestOSEndAction(t *testing.T) {
 	ctx := context.Background()
 	st := osEOLFleet(t)
@@ -170,8 +170,10 @@ func TestOSEndAction(t *testing.T) {
 			t.Errorf("étapes sans %q :\n%s", want, steps)
 		}
 	}
-	// DEBIAN-XML2 attend aussi sur Debian 13 : seules DEBIAN-XML et la faille du noyau attendent pour rien.
-	if plan.Waiting != 3 || plan.WaitingNever != 2 || !plan.WaitingNeverPaid {
+	// Une seule règle, celle du geste (« 3 failles … ne seront jamais corrigées ») : DEBIAN-XML2
+	// attend aussi sur Debian 13, mais sur Debian 11 aucun correctif ne viendra (QA 7 : le résumé
+	// disait 2, le geste 3).
+	if plan.Waiting != 3 || plan.WaitingNever != oe.Waiting || !plan.WaitingNeverPaid {
 		t.Errorf("en attente %d, dont jamais %d", plan.Waiting, plan.WaitingNever)
 	}
 	if len(plan.Kernels) != 1 || plan.Kernels[0].State != KernelWaiting || plan.Kernels[0].OSEnded != "Debian 11" {

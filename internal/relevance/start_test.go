@@ -102,6 +102,16 @@ func TestDevServerNotStarted(t *testing.T) {
 		}), Relevant, ""},
 		{"sur l'hôte : rien n'est conclu", with(func(i *Input) { i.Container = false }), Relevant, "kev"},
 		{"autre paquet npm", with(func(i *Input) { i.Package = "express" }), Relevant, "kev"},
+		// Relecture : un serveur maison peut monter le serveur de dev de Vite (mode middleware).
+		{"node server.js", with(func(i *Input) { i.Start = "node server.js" }), Relevant, "kev"},
+		{"npm start, node server.js", with(func(i *Input) { i.Start = "npm start → NODE_ENV=production node server.js" }), Relevant, "kev"},
+		{"programme inconnu", with(func(i *Input) { i.Start = "/app/bin/api" }), Relevant, "kev"},
+		{"strapi par node", with(func(i *Input) {
+			i.Start = "npm run start:production → NODE_ENV=production node ./node_modules/.bin/strapi start --no-build"
+		}), Unlikely, "dev_server_not_started"},
+		{"next start", with(func(i *Input) { i.Start = "npm start → next start -p 3000" }), Unlikely, "dev_server_not_started"},
+		{"Nitro", with(func(i *Input) { i.Start = "node .output/server/index.mjs" }), Unlikely, "dev_server_not_started"},
+		{"nginx", with(func(i *Input) { i.Start = "nginx -g daemon off;" }), Unlikely, "dev_server_not_started"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := Assess(c.in)
@@ -161,6 +171,26 @@ func TestSSHDMuslOnDebian(t *testing.T) {
 	in.Ecosystem, in.Summary = "Debian:13", "Overflow in sshd with musl or glibc when PAM is disabled."
 	if r := Assess(in); has(r, "other_libc") {
 		t.Errorf("glibc citée : %v", reasonCodes(r))
+	}
+	// Une mention de musl, sans exclusivité dite, ne conclut rien (relecture).
+	for _, txt := range []string{
+		"Exploitation is easier on musl-based systems; other C libraries may also be affected.",
+		"Demonstrated on musl systems, likely exploitable elsewhere.",
+		"Remote code execution in sshd on musl-based systems.",
+		"sshd built with musl allows remote code execution.",
+		"Only reproduced on musl so far; other libcs may be affected.",
+	} {
+		in.Summary = txt
+		if r := Assess(in); has(r, "other_libc") || r.Level == Unused {
+			t.Errorf("%q : %s %v", txt, r.Level, reasonCodes(r))
+		}
+	}
+	// Exclusivité dite : la règle s'applique.
+	for _, txt := range []string{"Heap overflow in sshd, only on musl.", "A musl-only bug in sshd allows code execution."} {
+		in.Summary = txt
+		if r := Assess(in); !has(r, "other_libc") {
+			t.Errorf("%q : %v", txt, reasonCodes(r))
+		}
 	}
 	// Le paquet musl de Debian lui-même.
 	in.Package, in.Summary = "musl", "Buffer overflow in musl iconv when musl libc is used."

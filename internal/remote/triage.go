@@ -34,9 +34,11 @@ type TriageResponse struct {
 	StatusLabel string `json:"status_label"`
 	Note        string `json:"note"`
 	Until       string `json:"until,omitempty"`
-	// Count et Targets (v0.20, décision groupée seulement) : les constats décidés et leurs cibles.
-	Count   int      `json:"count,omitempty"`
-	Targets []string `json:"targets,omitempty"`
+	// Count et Targets (v0.20, décision groupée seulement) : les constats décidés et leurs cibles ;
+	// Replaced : ceux d'autres cibles qui portaient déjà une décision, remplacée.
+	Count    int      `json:"count,omitempty"`
+	Targets  []string `json:"targets,omitempty"`
+	Replaced int      `json:"replaced,omitempty"`
 }
 
 func parseUntil(s string) (time.Time, error) {
@@ -87,7 +89,7 @@ func (s *Server) triage(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	out := TriageResponse{TargetID: req.TargetID, VulnID: req.VulnID, Status: req.Status, StatusLabel: store.StatusLabel(req.Status)}
 	if req.Group {
-		out.Count, out.Targets = g.Findings, g.Targets
+		out.Count, out.Targets, out.Replaced = g.Findings, g.Targets, g.Replaced
 	}
 	if req.Status != store.StatusOpen {
 		out.Note = strings.TrimSpace(req.Note)

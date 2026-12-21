@@ -24,6 +24,9 @@ type TriageGroup struct {
 	// par version du paquet).
 	Targets  []string
 	Findings int
+	// Replaced : les constats du groupe, sur d'autres cibles, qui portent déjà une décision (en
+	// cours, report, risque accepté, faux positif) : la décision groupée la remplace.
+	Replaced int
 	// Status et Note : la décision qu'Argonis propose quand il sait pourquoi le constat est
 	// hors d'atteinte (voir Suggest) ; vides sinon.
 	Status, Note string
@@ -56,6 +59,9 @@ func (s *Store) TriageGroupOf(ctx context.Context, targetID, vulnID string) (Tri
 			continue
 		}
 		g.Findings++
+		if f.TargetID != targetID && f.Status != StatusOpen {
+			g.Replaced++
+		}
 		if !slices.Contains(g.Targets, f.TargetID) {
 			g.Targets = append(g.Targets, f.TargetID)
 		}
@@ -66,7 +72,8 @@ func (s *Store) TriageGroupOf(ctx context.Context, targetID, vulnID string) (Tri
 
 // SetTriageGroup pose la même décision sur tous les constats du groupe du constat (cible,
 // faille), en une transaction : mêmes règles que SetTriage, même historique, une ligne par
-// cible. Rend le groupe décidé.
+// cible ; une décision déjà posée sur une autre cible du groupe est remplacée (Replaced, compté
+// avant l'écriture). Rend le groupe décidé.
 func (s *Store) SetTriageGroup(ctx context.Context, targetID, vulnID, status, note string, until time.Time) (TriageGroup, error) {
 	defer s.InvalidateReadCache()
 	note = strings.TrimSpace(note)

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
@@ -193,6 +194,10 @@ func TestTriageGroupFromDashboard(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("formulaire sans %q :\n%s", want, body)
 		}
+	}
+	must(st.SetTriage(ctx, "vps1/container:worker", "GHSA-vite", store.StatusInProgress, "", time.Time{}))
+	if _, body, _ := get(t, h, "GET", "/triage/form?target=vps1%2Fcontainer%3Aapi&vuln=GHSA-vite", nil); !strings.Contains(body, "dont 1 déjà décidé ailleurs, remplacé") {
+		t.Errorf("formulaire sans les décisions remplacées :\n%s", body)
 	}
 	form := url.Values{"target": {"vps1/container:api"}, "vuln": {"GHSA-vite"}, "status": {"accepted"}, "note": {"vitest seulement"}, "group": {"1"}}
 	w := post(t, h, "/triage", form, true)

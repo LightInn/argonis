@@ -15,6 +15,7 @@ const (
 	debian = "debian"
 	ubuntu = "ubuntu"
 	exe    = "exec"
+	start  = "start"
 )
 
 // devServer : un paquet npm qui porte un serveur de développement, et ce qui, dans le texte
@@ -45,9 +46,11 @@ func WantsStart(ecosystem, pkg string) bool {
 	return ok && ecosystem == npm
 }
 
-// devServer : la faille vise le serveur de développement d'un paquet, et la commande que le
-// conteneur exécute (connue en entier, scripts compris) ne le lance pas. Un fait (la commande
-// lue), qui vaut aussi pour une faille exploitée en vrai : le serveur visé ne tourne pas.
+// devServer : la faille vise le serveur de développement d'un paquet, et le conteneur exécute
+// (commande connue en entier, scripts compris) un serveur de production connu (ProdServer). Un
+// fait (la commande lue), qui vaut aussi pour une faille exploitée en vrai : le serveur visé ne
+// tourne pas. « node server.js » ne conclut rien : le serveur SSR de Vite (Remix, SvelteKit,
+// Nuxt, le guide de Vite) y lance son serveur de dev dès que NODE_ENV n'est pas production.
 func (as *assessment) devServer(in Input) {
 	if !in.Container || in.Start == "" || !WantsStart(in.Ecosystem, in.Package) {
 		return
@@ -60,6 +63,9 @@ func (as *assessment) devServer(in Input) {
 	run := in.Start
 	if i := strings.LastIndex(run, " → "); i >= 0 {
 		run = run[i+len(" → "):] // ce que le conteneur exécute au bout des scripts
+	}
+	if !ProdServer(run) {
+		return
 	}
 	why := "Pas de serveur de dev (" + clip(run, 24) + ")"
 	if in.Facts.Path != "" {
@@ -89,6 +95,40 @@ func DevServerStarted(cmd string) bool {
 		}
 	}
 	return false
+}
+
+// prodServers : programmes qui servent une application construite, sans serveur de
+// développement, et la sous-commande qui le fait ("" : toutes). Vérifiés un à un : next start,
+// nuxt start (Nitro), strapi start (l'admin est construite d'avance), remix-serve et
+// react-router-serve (le build), et les serveurs web qui servent des fichiers.
+var prodServers = map[string]string{
+	"next": start, "nuxt": start, "nuxi": start, "strapi": start,
+	"remix-serve": "", "react-router-serve": "",
+	"nginx": "", "caddy": "", "httpd": "", "httpd-foreground": "", "apache2": "", "apache2-foreground": "", "lighttpd": "",
+}
+
+// nitroEntry : la sortie de Nitro (Nuxt, Analog, SolidStart), lancée par node, sans Vite.
+var nitroEntry = regexp.MustCompile(`(^|/)\.output/server/index\.mjs$`)
+
+// ProdServer : la dernière commande d'une chaîne (StartCommand) est un serveur de production
+// connu (prodServers), lancé directement ou par node (« node ./node_modules/.bin/strapi
+// start »). Tout le reste, « node server.js » compris, est inconnu.
+func ProdServer(cmd string) bool {
+	argv := SplitCommand(cmd)
+	for len(argv) > 0 && isAssign(argv[0]) {
+		argv = argv[1:]
+	}
+	if len(argv) == 0 {
+		return false
+	}
+	if p := path.Base(argv[0]); (p == "node" || p == bun) && len(argv) > 1 {
+		if nitroEntry.MatchString(argv[1]) {
+			return true
+		}
+		argv = argv[1:]
+	}
+	sub, ok := prodServers[path.Base(argv[0])]
+	return ok && (sub == "" || argAt(argv, 1) == sub)
 }
 
 // StartCommand : la commande qu'exécute un conteneur, avec la sémantique de Kubernetes
@@ -265,7 +305,7 @@ func argAt(args []string, i int) string {
 // npmScript : npm start, npm run x, npm exec x.
 func npmScript(args []string) (name string, bin []string, ok bool) {
 	switch a := argAt(args, 0); a {
-	case "start", "test", "stop", "restart":
+	case start, "test", "stop", "restart":
 		return a, nil, true
 	case "run", "run-script":
 		return argAt(args, 1), nil, argAt(args, 1) != ""
@@ -282,7 +322,7 @@ func runnerScript(prog string, args []string, scripts map[string]string) (name s
 		return argAt(args, 1), nil, argAt(args, 1) != ""
 	case a == exe || a == "dlx" || a == "x":
 		return "", args[1:], len(args) > 1
-	case a == "start" || (a != "" && scripts[a] != ""):
+	case a == start || (a != "" && scripts[a] != ""):
 		return a, nil, true
 	case prog == bun && (strings.HasSuffix(a, ".js") || strings.HasSuffix(a, ".ts")):
 		return "", nil, true // bun lance un fichier
@@ -297,12 +337,14 @@ var glibcDistros = map[string]bool{
 	"mageia": true, "fedora": true,
 }
 
-// muslOnlyRe : la faille ne se produit qu'avec musl (« sshd … when musl libc is used », « on
-// musl-based systems »).
-var muslOnlyRe = regexp.MustCompile(`(?i)\b(when|with|using|on|if|under|only)\b[^.]{0,40}\bmusl\b|\bmusl[- ](libc[- ])?(based|only|systems?|builds?|targets?|distributions?)\b`)
+// muslOnlyRe : l'avis dit que la faille ne se produit qu'avec musl : « when musl libc is used »
+// (sshd), « only on musl », « musl-only ». Une simple mention (« on musl-based systems »,
+// « demonstrated on musl ») ne suffit pas : elle n'exclut pas les autres bibliothèques C.
+var muslOnlyRe = regexp.MustCompile(`(?i)\bwhen\b[^.]{0,30}\bmusl( libc)? is (used|in use)\b|\bonly\b[^.]{0,30}\bmusl\b|\bmusl\b[^.]{0,30}\bonly\b|\bmusl[- ]only\b|\bexclusive(ly)? (to|on|with) musl\b`)
 
-// glibcRe : le texte cite aussi la glibc : il ne s'agit pas que de musl.
-var glibcRe = regexp.MustCompile(`(?i)\bglibc\b|\bgnu (c library|libc)\b`)
+// notOnlyMuslRe : le texte laisse d'autres bibliothèques C possibles (glibc citée, « other C
+// libraries may also be affected », « likely exploitable elsewhere ») : rien n'est conclu.
+var notOnlyMuslRe = regexp.MustCompile(`(?i)\bglibc\b|\bgnu (c library|libc)\b|\b(other|also|elsewhere|likely|may|might|could|possibly|potentially)\b`)
 
 // otherLibc : la faille ne vise que musl, sur une distribution à glibc. Un fait (la
 // distribution), qui vaut aussi pour une faille exploitée en vrai : le code fautif ne se
@@ -316,7 +358,7 @@ func (as *assessment) otherLibc(in Input) {
 		return
 	}
 	text := in.Summary + " " + in.Details
-	if !muslOnlyRe.MatchString(text) || glibcRe.MatchString(text) {
+	if !muslOnlyRe.MatchString(text) || notOnlyMuslRe.MatchString(text) {
 		return
 	}
 	as.detectedUnused = append(as.detectedUnused, Reason{"other_libc", "Ne concerne que musl : " + base + " utilise la glibc.", Detected})

@@ -17,10 +17,8 @@ type triageCell struct {
 	Error                          string
 	Remedies                       []store.Remedy // options de remédiation (formulaire seulement)
 	// Group : les constats de la même faille sur le même paquet dans le même projet, et la
-	// décision qu'Argonis propose (formulaire seulement) ; Decided : le nombre de constats que
-	// vient de décider une décision groupée.
-	Group   store.TriageGroup
-	Decided int
+	// décision qu'Argonis propose (formulaire seulement).
+	Group store.TriageGroup
 }
 
 func cellOf(f store.Finding) triageCell {

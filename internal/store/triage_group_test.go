@@ -48,6 +48,14 @@ func TestTriageGroup(t *testing.T) {
 	if g.Status != StatusAccepted || !strings.Contains(g.Note, "Dépendance de développement, via vitest > vite.") {
 		t.Errorf("proposition : %q %q", g.Status, g.Note)
 	}
+	if g.Replaced != 0 {
+		t.Errorf("déjà décidés : %d", g.Replaced)
+	}
+	// Une décision déjà posée sur une autre cible du groupe sera remplacée : le groupe le dit.
+	must(t, st.SetTriage(ctx, "vps1/container:api-2", "GHSA-vite", StatusInProgress, "", time.Time{}))
+	if g, err = st.TriageGroupOf(ctx, "vps1/container:api", "GHSA-vite"); err != nil || g.Replaced != 1 || g.Findings != 3 {
+		t.Errorf("après une décision sur api-2 : %+v %v", g, err)
+	}
 	if _, err := st.TriageGroupOf(ctx, "vps1/container:api", "GHSA-autre"); err == nil {
 		t.Error("constat inconnu accepté")
 	}
@@ -70,10 +78,10 @@ func TestTriageGroup(t *testing.T) {
 			t.Errorf("%s %s : %s %q", f.TargetName, f.Version, f.Status, f.Note)
 		}
 	}
-	// L'historique garde une ligne par cible.
+	// L'historique garde une ligne par cible, après celle de la décision sur api-2.
 	var n int
 	must(t, st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM triage_log WHERE vuln_id='GHSA-vite'`).Scan(&n))
-	if n != 3 {
+	if n != 4 {
 		t.Errorf("historique : %d lignes", n)
 	}
 }

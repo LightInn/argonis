@@ -427,7 +427,7 @@ sudo argonis settings export --secrets --output reglages.json   # affiche une se
 sudo argonis settings import reglages.json                      # sur le second serveur : la clé est demandée, sans écho
 ```
 
-`--recipient age1…` chiffre pour vos propres clés age plutôt qu'une clé créée pour l'occasion, `--key-file` ou `ARGONIS_SETTINGS_KEY` donnent la clé sans terminal, et `import --dry-run` dit ce qui changerait. La restauration remplace les réglages enregistrés : un réglage absent de la sauvegarde revient à la valeur de l'environnement. L'adresse du dashboard (`alerts.dashboard_url`) est restaurée telle quelle : corrigez-la si le second serveur en a une autre.
+`--recipient age1…` chiffre pour vos propres clés age plutôt qu'une clé créée pour l'occasion, `--key-file` ou `ARGONIS_SETTINGS_KEY` donnent la clé sans terminal, et `import --dry-run` dit ce qui changerait. La restauration remplace les réglages enregistrés : un réglage absent de la sauvegarde revient à la valeur de l'environnement (règles des dossiers comprises), et le message le nomme. Les dossiers choisis cible par cible sur la page Projets ne sont pas des réglages : ils ne sont pas dans la sauvegarde. Une valeur que le dashboard refuserait fait refuser toute la sauvegarde ; des réglages enregistrés illisibles se réparent d'abord (`sudo argonis settings repair`). L'adresse du dashboard (`alerts.dashboard_url`) est restaurée telle quelle : corrigez-la si le second serveur en a une autre.
 
 
 ## Dossiers et étiquettes

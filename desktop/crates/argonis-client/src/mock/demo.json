@@ -775,6 +775,15 @@
       "priority": 45,
       "relevance": "relevant",
       "open_days": 0
+    },
+    {
+      "days_ago": 2,
+      "hour": 10,
+      "kind": "triage",
+      "action": "rebuild|vps1:c:pg",
+      "action_title": "Reconstruire l'image de Base Notes sur une base à jour",
+      "status": "postponed",
+      "note": "Migration vers PostgreSQL 17 prévue en janvier"
     }
   ],
   "intrusion": {

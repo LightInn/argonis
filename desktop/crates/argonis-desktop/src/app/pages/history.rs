@@ -491,6 +491,11 @@ fn row(
         let span = egui::Rangef::new(x.min, rect.right() - w::TABLE_PAD);
         w::cell_text(ui, (span, rect.bottom() - 13.0), egui::Align::Min, &e.note, (theme::T_XS, theme::SUB));
     }
+    // Une décision sur un geste entier n'a ni faille ni cible à ouvrir
+    if !e.action_title.is_empty() {
+        resp.on_hover_text("Décision sur un geste entier : il revient de lui-même s'il change ou presse davantage");
+        return;
+    }
     let resp = resp.on_hover_text("Ouvrir la fiche de la faille · clic droit : le journal de cette cible");
     if resp.clicked() {
         *go = Some(Go::Vuln(e.vuln_id.clone()));
@@ -509,6 +514,14 @@ fn row_cells(ui: &egui::Ui, xs: &[Option<egui::Rangef>], y: f32, secs: i64, e: &
     if let Some(x) = col(xs, 1) {
         let (label, color) = event_label(e);
         w::cell_chip(ui, x, y, label, color);
+    }
+    // Une décision sur un geste : son titre à la place de la faille, du paquet et de la cible
+    if !e.action_title.is_empty() {
+        if let (Some(a), Some(b)) = (col(xs, 2), col(xs, 4).or_else(|| col(xs, 2))) {
+            let span = egui::Rangef::new(a.min, b.max);
+            w::cell_text(ui, (span, y), egui::Align::Min, &e.action_title, (theme::T_SM, theme::TEXT));
+        }
+        return;
     }
     if let Some(x) = col(xs, 2) {
         let mut sub = String::new();

@@ -422,6 +422,12 @@ pub struct HistoryEvent {
     pub status: String,
     /// Justification de la décision
     pub note: String,
+    /// Décision sur un geste entier (v0.14) : son identifiant, sans cible ni faille
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub action_id: String,
+    /// Et son titre
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub action_title: String,
 }
 
 impl HistoryEvent {

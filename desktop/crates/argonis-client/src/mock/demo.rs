@@ -172,6 +172,11 @@ struct DemoEvent {
     priority: u32,
     relevance: String,
     open_days: u32,
+    /// Une décision sur un geste entier : son identifiant, son titre, son statut et sa raison
+    action: String,
+    action_title: String,
+    status: String,
+    note: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -647,13 +652,17 @@ fn event(e: &DemoEvent, clock: &Clock) -> HistoryEvent {
         kev: e.vuln == "DEMO-2026-0001",
         opened_at: if triage { String::new() } else { ts(t - u64::from(e.open_days) * 86_400) },
         open_hours: if e.kind != "new" && !triage { f64::from(e.open_days * 24) } else { 0.0 },
+        action_id: e.action.clone(),
+        action_title: e.action_title.clone(),
         status: match (triage, e.vuln.as_str()) {
+            _ if !e.status.is_empty() => e.status.as_str(),
             (true, "DEMO-2026-0006") => "false_positive",
             (true, _) => "in_progress",
             _ => "",
         }
         .into(),
         note: match (triage, e.vuln.as_str()) {
+            _ if !e.note.is_empty() => e.note.as_str(),
             (true, "DEMO-2026-0006") => "Redis n'est joignable que depuis le réseau interne.",
             (true, _) => "Mise à jour prévue avec la prochaine version de l'API.",
             _ => "",
@@ -814,7 +823,11 @@ mod tests {
         let f = load();
         assert_eq!(f.targets.len(), 7);
         assert_eq!(f.vulns.len(), 7);
-        assert_eq!(f.history.len(), 22);
+        assert_eq!(f.history.len(), 23);
+        assert_eq!((f.gestures.len(), f.autos.len(), f.gesture_decisions.len()), (2, 1, 1));
+        // Les ajouts au plan visent des cibles de la démonstration
+        assert!(f.gestures.iter().flat_map(|a| &a.targets).all(|x| f.targets.iter().any(|t| t.id == x.id)));
+        assert!(f.autos.iter().all(|a| f.targets.iter().any(|t| t.id == a.target)));
         assert_eq!(f.intrusion.nodes.len(), 2);
         assert!(f.vulns.iter().flat_map(|v| &v.findings).all(|x| f.targets.iter().any(|t| t.id == x.target)));
     }

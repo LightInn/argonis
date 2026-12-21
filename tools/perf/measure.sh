@@ -74,7 +74,10 @@ start_serve() {
 	done
 	listen_ms=$(( $(now_ms) - t0 ))
 	t0=$(now_ms)
-	until [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/")" = 200 ]; do sleep 0.05; done
+	until [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/")" = 200 ]; do
+		kill -0 "$serve" 2>/dev/null || { cat "$tmp/serve.log"; exit 1; }
+		sleep 0.05
+	done
 	cold_ms=$(( $(now_ms) - t0 ))
 }
 # Meilleure de trois : sur un runner partagé, un démarrage tombe parfois sur une machine

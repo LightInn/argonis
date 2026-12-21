@@ -12,7 +12,7 @@
 {{if not .Stats.Since.IsZero}}
 <ul class="calm-facts" aria-label="La semaine en bref">
   <li><b>{{$w.Resolved}}</b><span>{{plural $w.Resolved "faille traitée" "failles traitées"}} en 7 jours{{if $w.Urgent}}, dont {{$w.Urgent}} {{plural $w.Urgent "urgente ou exploitée" "urgentes ou exploitées"}}{{end}}</span></li>
-  <li><b>{{$w.New}}</b><span>{{plural $w.New "nouvelle" "nouvelles"}}{{if .Stats.OpenedThisWeek}}, {{.Stats.OpenedThisWeek}} encore {{plural .Stats.OpenedThisWeek "ouverte" "ouvertes"}}{{end}}</span></li>
+  <li><b>{{$w.New}}</b><span>{{plural $w.New "nouvelle" "nouvelles"}}</span></li>
   {{if $w.Triaged}}<li><b>{{$w.Triaged}}</b><span>{{plural $w.Triaged "décision enregistrée" "décisions enregistrées"}}</span></li>{{end}}
   {{if gt .Stats.MedianFixAge 0}}<li><b>{{days .Stats.MedianFixAge}}</b><span>délai médian de correction, sur 30 jours</span></li>{{end}}
 </ul>

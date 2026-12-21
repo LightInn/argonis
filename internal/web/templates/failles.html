@@ -15,7 +15,7 @@
 <h2 class="section" id="focus-t">À regarder d'abord <span class="cap">le reste du registre est replié plus bas</span></h2>
 <div class="focus">
   {{template "focusset" (focusCard .Exploited "exploitée en vrai" "exploitées en vrai" "/failles?kev=1#findings" "Aucune n'est exploitée en vrai.")}}
-  {{template "focusset" (focusCard .New "nouvelle cette semaine" "nouvelles cette semaine" "/failles?since=7#findings" "Rien de nouveau cette semaine.")}}
+  {{if lt .New.N $.Rows.Total}}{{template "focusset" (focusCard .New "nouvelle cette semaine" "nouvelles cette semaine" "/failles?since=7#findings" "Rien de nouveau cette semaine.")}}{{end}}
   {{template "focusset" (focusCard .Waiting "sans correctif publié : aucun geste ne la corrige" "sans correctif publié : aucun geste ne les corrige" "/failles?fixable=0#findings" "Toutes ont un correctif publié.")}}
 </div>
 </section>{{end}}{{end}}
@@ -23,7 +23,7 @@
 <section id="findings-sec">
 {{if .Rows.Focus.Any}}<h2 class="section">Tout le registre <span class="cap">les plus prioritaires d'abord</span></h2>
 {{template "filters" .}}
-<details class="fold registry" id="findings" data-registry><summary>Afficher les {{.Rows.Total}} lignes</summary>
+<details class="fold registry" id="findings" data-registry><summary><span class="reg-shut">Afficher les {{.Rows.Lines}} {{plural .Rows.Lines "ligne" "lignes"}}</span><span class="reg-open">Replier la liste</span></summary>
 {{template "findings" .}}
 </details>
 {{else}}<h2 class="section" id="findings">La liste <span class="cap">les plus prioritaires d'abord</span></h2>

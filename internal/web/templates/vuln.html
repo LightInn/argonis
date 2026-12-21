@@ -16,7 +16,8 @@
   <p class="vd-concern">{{if .Relevant}}<b class="err-text">Vous concerne</b> sur {{.Relevant}} {{plural .Relevant "cible" "cibles"}}{{if .Elsewhere}}, présente aussi sur {{.Elsewhere}} autre{{if gt .Elsewhere 1}}s{{end}} sans vous concerner{{end}}.
   {{else if .Elsewhere}}<b>Ne vous concerne probablement pas</b> : présente sur {{.Elsewhere}} {{plural .Elsewhere "cible" "cibles"}}, mais hors d'atteinte ou écartée{{if gt .Elsewhere 1}} partout{{end}}.
   {{else}}<b>Aucune de vos cibles</b> n'a le paquet touché.{{end}}</p>
-  <p class="vd-geste">{{if .Gestes}}Corrigée par {{range $i, $a := .Gestes}}{{if $i}} ; {{end}}<a href="/correctifs#{{anchor $a.ID}}">{{$a.Title}}{{if $a.Project}} ({{$a.Project}}){{end}}</a>{{end}}{{if .More}} et {{.More}} {{plural .More "autre geste" "autres gestes"}} dans <a href="/correctifs">À faire</a>{{end}}.
+  <p class="vd-geste">{{if .Gestes}}Corrigée par {{range $i, $a := .Gestes}}{{if $i}} ; {{end}}<a href="/correctifs#{{anchor $a.ID}}">{{$a.Label}}</a>{{end}}{{if .More}} et {{.More}} {{plural .More "autre geste" "autres gestes"}} dans <a href="/correctifs">À faire</a>{{end}}.
+  {{else if .Mitigate}}Aucun geste ne la corrige ; en attendant, <a href="/correctifs#{{anchor .Mitigate.ID}}">réduire l'exposition</a> de {{.Shielded}} {{plural .Shielded "cible" "cibles"}}{{if $.Fixed}} (correctif publié : <span class="fix">{{$.Fixed}}</span>){{end}}.
   {{else if $.Fixed}}Correctif publié (<span class="fix">{{$.Fixed}}</span>) : le geste qui le pose est dans <a href="/correctifs">À faire</a>.
   {{else if (or .Relevant .Elsewhere)}}Aucun correctif publié : aucun geste ne la corrige pour l'instant ; Argonis vous prévient quand il paraît.{{end}}</p>
 </section>{{end}}

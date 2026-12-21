@@ -617,6 +617,8 @@ table.bumps td.b-act { text-align: right; white-space: nowrap; }
 .verdict { margin: 0 0 40px; padding: 18px 22px; border-left: 3px solid var(--line); display: grid; gap: 8px; font-size: 15px; line-height: 23px; }
 .verdict p { margin: 0; }
 td.nowrap { white-space: nowrap; }
+/* Registre de Failles : le compte ne vaut que replié (une recherche filtre la liste ouverte). */
+.registry:not([open]) .reg-open, .registry[open] .reg-shut { display: none; }
 /* Un avis qu'on referme une fois pour toutes (app.js, data-once). */
 .once-close { margin-left: 6px; padding: 0; border: 0; background: none; color: var(--t2); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .once-close:hover { color: var(--tx); }
@@ -635,7 +637,7 @@ td.nowrap { white-space: nowrap; }
 .login .fold .settings-form { background: none; box-shadow: none; padding: 0; }
 .verdict .vd-geste { color: var(--t2); }
 /* Failles : « À regarder d'abord », trois cartes ; le registre replié dessous, en pleine largeur. */
-.focus { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0 0 48px; }
+.focus { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 0 0 48px; }
 .focus-card { display: flex; flex-direction: column; gap: 12px; }
 .fc-n { margin: 0; color: var(--tx); text-decoration: none; font-size: 14px; line-height: 20px; }
 .fc-n b { display: block; font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -.02em; }

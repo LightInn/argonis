@@ -1126,7 +1126,9 @@ fn lot_keys(lots: &[Value], id: &str) -> Result<Vec<String>, Fail> {
     };
     let keys: Vec<String> = l["keys"]
         .as_array()
-        .map(|k| k.iter().filter_map(Value::as_str).filter(|k| !k.is_empty()).map(str::to_owned).collect())
+        .map(|k| {
+            k.iter().filter_map(Value::as_str).map(str::trim).filter(|k| !k.is_empty()).map(str::to_owned).collect()
+        })
         .unwrap_or_default();
     // Un lot sans clé ne retombe jamais sur la liste entière
     if keys.is_empty() {
@@ -1698,6 +1700,16 @@ mod tests {
         assert_eq!((got.len(), &got[0]["id"], &got[1]["id"]), (2, &ids[0], &ids[2]), "dans l'ordre demandé");
         assert!(got[0]["steps"].is_array(), "le détail");
         assert_eq!(one["missing"], json!(["image|disparue"]));
+    }
+
+    #[test]
+    fn a_lot_without_keys_never_validates_the_whole_list() {
+        // Un lot de pending_lots qui ne nomme aucun élément ne retombe pas sur la liste entière
+        for keys in [json!([]), json!([" "]), json!(null)] {
+            let lots = [json!({"id": "vide", "keys": keys})];
+            assert!(lot_keys(&lots, "vide").is_err(), "lot sans clé : {keys}");
+        }
+        assert_eq!(lot_keys(&[json!({"id": "l", "keys": [" a "]})], "l").unwrap(), ["a"]);
     }
 
     #[test]

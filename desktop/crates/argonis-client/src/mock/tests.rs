@@ -233,8 +233,10 @@ fn a_selection_is_validated_only_by_a_server_that_knows_it() {
     let blank = conn.validates_selection(" ");
     assert_eq!(blank.unwrap_err().api_code(), Some(&ApiCode::InvalidRequest));
     // Un lot sans clé validerait toute la liste sur ce serveur : il ne part pas non plus
-    let empty = conn.intrusion_validate_lot("k3s-dev", &[String::new()], &before.pending_digest);
-    assert_eq!(empty.unwrap_err().api_code(), Some(&ApiCode::InvalidRequest));
+    for keys in [vec![], vec![String::new()], vec![" ".to_owned()]] {
+        let empty = conn.intrusion_validate_lot("k3s-dev", &keys, &before.pending_digest);
+        assert_eq!(empty.unwrap_err().api_code(), Some(&ApiCode::InvalidRequest), "{keys:?}");
+    }
     assert!(!old.requests().iter().any(|r| r.contains("validate")), "rien n'est parti");
     let refused = conn.intrusion_validate_selection("k3s-dev", &before.pending_digest, &Selection::Except(cron));
     assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");

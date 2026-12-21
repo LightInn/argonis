@@ -275,11 +275,13 @@ func runCollect(ctx context.Context) (err error) {
 	}
 	c.Release = debug.FreeOSMemory
 	bumper := newBumper(cfg, st)
-	c.Reload = withBumper(c.Reload, cfg, st, bumper)
+	redeployer := &collector.Redeployer{Store: st}
+	c.Reload = withBumper(c.Reload, cfg, st, bumper, redeployer)
 	if err := c.Reload(ctx); err != nil {
 		return err
 	}
 	go bumper.Loop(ctx)
+	go redeployer.Loop(ctx)
 	slog.Info("collecteur démarré", "version", version, "machine", c.NodeName(), "base", cfg.DBPath, "docker", cfg.Docker,
 		"coolify", cfg.CoolifyURL != "", "inventaire", cfg.ScanInterval, "correspondance", cfg.MatchInterval)
 	return c.Loop(ctx, cfg.ScanInterval, cfg.MatchInterval)
@@ -296,8 +298,9 @@ func newBumper(cfg config.Config, st *store.Store) *collector.Bumper {
 	return &collector.Bumper{Store: st, Checker: checker, Dir: cfg.BumpDir}
 }
 
-// withBumper ajoute au rechargement des réglages celui du surveillant de versions.
-func withBumper(reload func(context.Context) error, base config.Config, st *store.Store, b *collector.Bumper) func(context.Context) error {
+// withBumper ajoute au rechargement des réglages celui du surveillant de versions et du
+// redéploiement dans Coolify.
+func withBumper(reload func(context.Context) error, base config.Config, st *store.Store, b *collector.Bumper, rd *collector.Redeployer) func(context.Context) error {
 	return func(ctx context.Context) error {
 		err := reload(ctx)
 		// L'heure de lecture, pas celle d'Apply : un enregistrement fait entre les deux n'a pas été lu.
@@ -309,6 +312,9 @@ func withBumper(reload func(context.Context) error, base config.Config, st *stor
 		eff, e := settings.Effective(base, settings.Parse(raw))
 		if e != nil {
 			return err
+		}
+		if rd != nil {
+			rd.Apply(coolifyDeployer(eff))
 		}
 		bc, e := bumperConfig(eff)
 		if e != nil {

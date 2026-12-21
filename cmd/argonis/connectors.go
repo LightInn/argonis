@@ -107,6 +107,20 @@ func dockerPresent() bool {
 	return err == nil
 }
 
+// coolifyDeployer renvoie le client de redéploiement Coolify (son propre jeton, permission
+// « deploy »), ou nil et pourquoi quand il est désactivé.
+func coolifyDeployer(cfg config.Config) (collector.CoolifyDeployAPI, string) {
+	switch {
+	case !cfg.CoolifyDeploy:
+		return nil, "le redéploiement est désactivé (Réglages, Connecteurs, « Redéployer dans Coolify depuis Argonis »)"
+	case cfg.CoolifyURL == "":
+		return nil, "Coolify n'est pas relié (Réglages, Connecteurs)"
+	case cfg.CoolifyDeployToken == "":
+		return nil, "aucun jeton de redéploiement Coolify (Réglages, Connecteurs) : créez-en un avec la permission « deploy »"
+	}
+	return coolify.NewClient(cfg.CoolifyURL, cfg.CoolifyDeployToken), ""
+}
+
 // coolifyClient renvoie le client Coolify, ou nil quand il n'est pas configuré.
 func coolifyClient(cfg config.Config) collector.CoolifyAPI {
 	if cfg.CoolifyURL == "" {

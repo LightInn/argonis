@@ -36,6 +36,7 @@ var readerRoutes = map[string]bool{
 	"GET /bumps":                      true,
 	"GET /":                           true,
 	"GET /actions/open-pr/status":     true,
+	"GET " + pathRedeploy:             true, // rend un fragment vide à une session de lecture
 	"GET /intrusions":                 true,
 	"GET /targets/{id}":               true,
 	"GET /vulns/{id}":                 true,

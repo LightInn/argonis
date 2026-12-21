@@ -28,17 +28,22 @@ type Config struct {
 	OSVURL        string        // ARGONIS_OSV_URL
 	CoolifyURL    string        // ARGONIS_COOLIFY_URL
 	CoolifyToken  string        // ARGONIS_COOLIFY_TOKEN ou ARGONIS_COOLIFY_TOKEN_FILE
-	KEVURL        string        // ARGONIS_KEV_URL, "off" : désactivé
-	EPSSURL       string        // ARGONIS_EPSS_URL, "off" : désactivé
-	NVDURL        string        // ARGONIS_NVD_URL, "off" : désactivé
-	EOLURL        string        // ARGONIS_EOL_URL, "off" : désactivé (fins de support, endoflife.date)
-	DebianURL     string        // ARGONIS_DEBIAN_TRACKER_URL, "off" : désactivé (suivi de sécurité de Debian)
-	UbuntuURL     string        // ARGONIS_UBUNTU_TRACKER_URL, "off" : désactivé (suivi de sécurité d'Ubuntu, préfixe des fiches par CVE)
-	NVDKey        string        // ARGONIS_NVD_KEY ou ARGONIS_NVD_KEY_FILE : clé d'API NIST facultative
-	Feeds         string        // ARGONIS_FEEDS : flux RSS ou Atom de veille (une adresse par ligne ou séparées par des espaces)
-	Webhooks      string        // ARGONIS_WEBHOOKS : destinations des alertes
-	NotifyMin     string        // ARGONIS_NOTIFY_MIN : urgent (défaut), haute, moyenne
-	DashboardURL  string        // ARGONIS_DASHBOARD_URL : lien mis dans les alertes
+	// CoolifyDeployToken et CoolifyDeploy : redéployer une ressource depuis Argonis, avec un
+	// jeton distinct qui n'a que la permission « deploy » (ARGONIS_COOLIFY_DEPLOY_TOKEN ou
+	// ARGONIS_COOLIFY_DEPLOY_TOKEN_FILE, ARGONIS_COOLIFY_DEPLOY). Désactivé par défaut.
+	CoolifyDeployToken string
+	CoolifyDeploy      bool
+	KEVURL             string // ARGONIS_KEV_URL, "off" : désactivé
+	EPSSURL            string // ARGONIS_EPSS_URL, "off" : désactivé
+	NVDURL             string // ARGONIS_NVD_URL, "off" : désactivé
+	EOLURL             string // ARGONIS_EOL_URL, "off" : désactivé (fins de support, endoflife.date)
+	DebianURL          string // ARGONIS_DEBIAN_TRACKER_URL, "off" : désactivé (suivi de sécurité de Debian)
+	UbuntuURL          string // ARGONIS_UBUNTU_TRACKER_URL, "off" : désactivé (suivi de sécurité d'Ubuntu, préfixe des fiches par CVE)
+	NVDKey             string // ARGONIS_NVD_KEY ou ARGONIS_NVD_KEY_FILE : clé d'API NIST facultative
+	Feeds              string // ARGONIS_FEEDS : flux RSS ou Atom de veille (une adresse par ligne ou séparées par des espaces)
+	Webhooks           string // ARGONIS_WEBHOOKS : destinations des alertes
+	NotifyMin          string // ARGONIS_NOTIFY_MIN : urgent (défaut), haute, moyenne
+	DashboardURL       string // ARGONIS_DASHBOARD_URL : lien mis dans les alertes
 	// Rapport de la semaine : un message par semaine, même quand tout va bien.
 	Report        bool          // ARGONIS_REPORT : activé (défaut : oui)
 	ReportDay     string        // ARGONIS_REPORT_DAY : jour d'envoi (lundi… dimanche, défaut lundi)
@@ -340,6 +345,12 @@ func parseRuntimes(c *Config) error {
 func parseSecrets(c *Config) error {
 	var err error
 	if c.CoolifyToken, err = secret("ARGONIS_COOLIFY_TOKEN"); err != nil {
+		return err
+	}
+	if c.CoolifyDeployToken, err = secret("ARGONIS_COOLIFY_DEPLOY_TOKEN"); err != nil {
+		return err
+	}
+	if c.CoolifyDeploy, err = envBool("ARGONIS_COOLIFY_DEPLOY", false); err != nil {
 		return err
 	}
 	if c.NVDKey, err = secret("ARGONIS_NVD_KEY"); err != nil {

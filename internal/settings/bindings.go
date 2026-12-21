@@ -30,6 +30,8 @@ var bindings = map[string]binding{
 	keyReportHook:             text(func(c *config.Config) *string { return &c.ReportWebhook }),
 	keyCoolifyURL:             text(func(c *config.Config) *string { return &c.CoolifyURL }),
 	keyCoolifyToken:           text(func(c *config.Config) *string { return &c.CoolifyToken }),
+	keyCoolifyDeployToken:     text(func(c *config.Config) *string { return &c.CoolifyDeployToken }),
+	keyCoolifyDeploy:          flag(func(c *config.Config) *bool { return &c.CoolifyDeploy }),
 	keyProxmoxToken:           text(func(c *config.Config) *string { return &c.ProxmoxToken }),
 	keyProxmoxIgnore:          text(func(c *config.Config) *string { return &c.ProxmoxIgnore }),
 	"connectors.osv_url":      unlessEmpty(text(func(c *config.Config) *string { return &c.OSVURL })),

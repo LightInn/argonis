@@ -55,7 +55,9 @@ type settingsData struct {
 	Report   settings.TestResult // rapport de la semaine demandé
 	ConnTest store.ConnectorTest
 	PRSync   settings.PRSync
-	Impacts  []impact.Tag
+	// Redeploys : le journal des redéploiements demandés dans Coolify (onglet Connecteurs).
+	Redeploys []store.Redeploy
+	Impacts   []impact.Tag
 
 	// Cluster
 	Nodes   []store.Node
@@ -110,13 +112,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 		d.Test = settings.LastTest(ctx, s.Store)
 		d.Report = settings.LastReport(ctx, s.Store)
 	case settings.GroupConnectors:
-		d.ConnTest = settings.LastConnectorTest(ctx, s.Store)
-		d.PRSync = settings.LastPRSync(ctx, s.Store)
-		d.Catalog = s.Store.RepoCatalog(ctx)
-		d.Repos = settings.RepoChoices(d.value(keyRepos), d.Catalog)
-		if d.Decls, err = s.Store.DeclChoices(ctx); err == nil {
-			d.Feeds, err = s.Store.Feeds(ctx)
-		}
+		err = s.connectorsData(ctx, &d)
 	case settings.GroupScan:
 		var seen []store.SeenImage
 		if seen, err = s.Store.SeenImages(ctx); err == nil {
@@ -136,6 +132,24 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 		}
 	}
 	return d, err
+}
+
+// connectorsData remplit l'onglet Connecteurs : tests, PR, dépôts, flux, journal des
+// redéploiements dans Coolify.
+func (s *Server) connectorsData(ctx context.Context, d *settingsData) error {
+	d.ConnTest = settings.LastConnectorTest(ctx, s.Store)
+	d.PRSync = settings.LastPRSync(ctx, s.Store)
+	d.Catalog = s.Store.RepoCatalog(ctx)
+	d.Repos = settings.RepoChoices(d.value(keyRepos), d.Catalog)
+	var err error
+	if d.Decls, err = s.Store.DeclChoices(ctx); err != nil {
+		return err
+	}
+	if d.Feeds, err = s.Store.Feeds(ctx); err != nil {
+		return err
+	}
+	d.Redeploys, err = s.Store.Redeploys(ctx, redeployJournal)
+	return err
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {

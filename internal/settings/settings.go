@@ -95,7 +95,15 @@ var Fields = []Field{
 	},
 
 	{Key: keyCoolifyURL, Group: GroupConnectors, Label: "Coolify : adresse", Kind: Text, Help: "Vide : pas de Coolify."},
-	{Key: keyCoolifyToken, Group: GroupConnectors, Label: "Coolify : jeton d'API", Kind: Secret, Secret: true, Help: "Jeton en lecture seule."},
+	{Key: keyCoolifyToken, Group: GroupConnectors, Label: "Coolify : jeton d'API", Kind: Secret, Secret: true, Help: "Jeton en lecture seule (permission « read »)."},
+	{
+		Key: keyCoolifyDeployToken, Group: GroupConnectors, Label: "Coolify : jeton de redéploiement", Kind: Secret, Secret: true,
+		Help: "Facultatif. Un second jeton, avec la seule permission « deploy » (Keys & Tokens → API tokens), qui ne sert qu'à redéployer. Le jeton de lecture n'est jamais utilisé pour agir.",
+	},
+	{
+		Key: keyCoolifyDeploy, Group: GroupConnectors, Label: "Redéployer dans Coolify depuis Argonis", Kind: Bool,
+		Help: "Désactivé par défaut. Ajoute « Redéployer dans Coolify » aux gestes d'image et de reconstruction d'une ressource Coolify : Coolify retélécharge l'image ou reconstruit, puis redémarre. C'est un geste sur la production : une application sans déploiement progressif est coupée le temps du redémarrage. Jamais proposé à une session en lecture seule ; chaque demande est notée (qui, quoi, quand, résultat).",
+	},
 	{
 		Key: keyProxmoxToken, Group: GroupConnectors, Label: "Proxmox : jeton d'API", Kind: Secret, Secret: true,
 		Help: "Sur un nœud Proxmox VE : jeton « utilisateur@royaume!nom=secret » avec le rôle PVEAuditor (lecture seule). Argonis inventorie alors les conteneurs LXC du nœud, et dit d'installer un secondaire dans chaque VM.",
@@ -564,34 +572,61 @@ func OpenPRStatus(cur []Current) (enabled bool, why string) {
 	return true, ""
 }
 
+// CoolifyDeployStatus dit si Argonis peut redéployer dans Coolify : le réglage est activé, et
+// l'adresse de Coolify et le jeton de redéploiement sont renseignés. Sinon, why dit quoi faire.
+func CoolifyDeployStatus(cur []Current) (enabled bool, why string) {
+	on, linked, tok := false, false, false
+	for _, c := range cur {
+		switch c.Key {
+		case keyCoolifyDeploy:
+			on = c.Value == "true"
+		case keyCoolifyURL:
+			linked = c.Value != ""
+		case keyCoolifyDeployToken:
+			tok = c.Set
+		}
+	}
+	switch {
+	case !on:
+		return false, "le redéploiement est désactivé (Réglages, Connecteurs, « Redéployer dans Coolify depuis Argonis »)"
+	case !linked:
+		return false, "Coolify n'est pas relié (Réglages, Connecteurs : adresse et jeton de lecture)"
+	case !tok:
+		return false, "aucun jeton de redéploiement Coolify (Réglages, Connecteurs) : créez-en un avec la permission « deploy »"
+	}
+	return true, ""
+}
+
 // Littéraux du paquet, nommés une fois.
 const (
-	keyWebhooks       = "alerts.webhooks"               // destinations des alertes
-	keyReport         = "alerts.report"                 // rapport de la semaine
-	keyReportDay      = "alerts.report_day"             // jour du rapport
-	keyReportHour     = "alerts.report_hour"            // heure du rapport
-	keyReportHook     = "alerts.report_webhook"         // destination dédiée du rapport
-	keyCoolifyURL     = "connectors.coolify_url"        // adresse de Coolify
-	keyCoolifyToken   = "connectors.coolify_token"      // jeton d'API de Coolify
-	keyProxmoxToken   = "connectors.proxmox_token"      //nolint:gosec // nom du réglage qui porte le jeton Proxmox, pas un secret
-	keyProxmoxIgnore  = "connectors.proxmox_ignore"     // invités Proxmox laissés de côté
-	keyGitHubWrite    = "connectors.github_write_token" // jeton GitHub en écriture
-	keyForge          = "connectors.forge"              // autre forge : gitlab ou forgejo
-	keyForgeURL       = "connectors.forge_url"          // son adresse
-	keyForgeToken     = "connectors.forge_token"        // son jeton en lecture
-	keyOpenPR         = "connectors.open_pr"            // ouvrir des PR depuis Argonis
-	keyPRInterval     = "connectors.pr_interval"        // fréquence de synchronisation des PR
-	keyRepoMap        = "connectors.repo_map"           // rattachement des dépôts aux cibles
-	keyRepos          = "connectors.repos"              // dépôts d'infrastructure
-	KeyFolders        = "fleet.folders"                 // règles des dossiers (exporté : rangements proposés)
-	KeyLabels         = "fleet.labels"                  // règles des étiquettes (exporté : étiquettes proposées)
-	keyOwnImages      = "origin.own_images"             // images développées par vous
-	keyHostCommands   = "host.update_commands"          // commandes de mise à jour des machines
-	keyIntrusionHour  = "intrusion.hour"                // heure du contrôle d'intrusion
-	keyIntrusionEvery = "intrusion.interval"            // fréquence du contrôle d'intrusion
-	keyScanInterval   = "scan.interval"                 // inventaire complet
-	keyMatchInterval  = "scan.match_interval"           // nouvelle corrélation OSV
-	keyFeeds          = "watch.feeds"                   // flux de veille
-	valueOff          = "off"                           // désactivé (durées)
-	sourceEnv         = "environnement"                 // valeur venue de l'environnement
+	keyWebhooks           = "alerts.webhooks"                 // destinations des alertes
+	keyReport             = "alerts.report"                   // rapport de la semaine
+	keyReportDay          = "alerts.report_day"               // jour du rapport
+	keyReportHour         = "alerts.report_hour"              // heure du rapport
+	keyReportHook         = "alerts.report_webhook"           // destination dédiée du rapport
+	keyCoolifyURL         = "connectors.coolify_url"          // adresse de Coolify
+	keyCoolifyToken       = "connectors.coolify_token"        // jeton d'API de Coolify
+	keyCoolifyDeploy      = "connectors.coolify_deploy"       // redéployer depuis Argonis
+	keyCoolifyDeployToken = "connectors.coolify_deploy_token" // jeton de redéploiement Coolify
+	keyProxmoxToken       = "connectors.proxmox_token"        //nolint:gosec // nom du réglage qui porte le jeton Proxmox, pas un secret
+	keyProxmoxIgnore      = "connectors.proxmox_ignore"       // invités Proxmox laissés de côté
+	keyGitHubWrite        = "connectors.github_write_token"   // jeton GitHub en écriture
+	keyForge              = "connectors.forge"                // autre forge : gitlab ou forgejo
+	keyForgeURL           = "connectors.forge_url"            // son adresse
+	keyForgeToken         = "connectors.forge_token"          // son jeton en lecture
+	keyOpenPR             = "connectors.open_pr"              // ouvrir des PR depuis Argonis
+	keyPRInterval         = "connectors.pr_interval"          // fréquence de synchronisation des PR
+	keyRepoMap            = "connectors.repo_map"             // rattachement des dépôts aux cibles
+	keyRepos              = "connectors.repos"                // dépôts d'infrastructure
+	KeyFolders            = "fleet.folders"                   // règles des dossiers (exporté : rangements proposés)
+	KeyLabels             = "fleet.labels"                    // règles des étiquettes (exporté : étiquettes proposées)
+	keyOwnImages          = "origin.own_images"               // images développées par vous
+	keyHostCommands       = "host.update_commands"            // commandes de mise à jour des machines
+	keyIntrusionHour      = "intrusion.hour"                  // heure du contrôle d'intrusion
+	keyIntrusionEvery     = "intrusion.interval"              // fréquence du contrôle d'intrusion
+	keyScanInterval       = "scan.interval"                   // inventaire complet
+	keyMatchInterval      = "scan.match_interval"             // nouvelle corrélation OSV
+	keyFeeds              = "watch.feeds"                     // flux de veille
+	valueOff              = "off"                             // désactivé (durées)
+	sourceEnv             = "environnement"                   // valeur venue de l'environnement
 )

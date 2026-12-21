@@ -334,6 +334,7 @@
     <input type="hidden" name="action" value="{{$.ID}}"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="file" value="{{.File}}">
     <button class="btn secondary">Ouvrir la PR</button> <span class="muted small">{{.Repo}} : {{.Name}} {{.Current}} → {{.Latest}}, sans PR pour l'instant. Argonis crée la branche et la PR ; vous fusionnez.</span>
   </form>{{end}}{{end}}
+  {{range .CoolifyResources}}<div class="act-redeploy" hx-get="{{redeployURL $.ID .UUID}}" hx-trigger="intersect once" hx-swap="outerHTML"></div>{{end}}
   <details class="act-vulns"><summary>Voir les failles</summary>
     <p>{{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Fixes (len .Vulns)}} · et {{sub .Fixes (len .Vulns)}} autres{{end}}</p>
   </details>
@@ -357,6 +358,16 @@
 {{else if eq .State "ok"}}<p class="act-openpr ok-text small">{{if .Existing}}PR déjà ouverte{{else}}PR ouverte{{end}} : <a href="{{safeURL .URL}}" target="_blank" rel="noopener">#{{.Number}} ↗</a>. Relisez-la, vérifiez le CI, puis fusionnez.</p>
 {{else}}<p class="act-openpr err-text small">{{.Message}}</p>{{end}}
 {{end}}
+
+{{define "redeploy"}}<div class="act-redeploy"{{if .Busy}} hx-get="{{.URL}}" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+  {{with .Last}}<p class="small{{if eq .State "ok"}} ok-text{{else if eq .State "error"}} err-text{{end}}" role="status">{{if eq .State "pending"}}{{if $.Expired}}Demande expirée sans réponse du collecteur : rien n'a été fait. Le collecteur est-il démarré ?{{else if $.Stale}}Demande restée sans réponse : le collecteur est-il démarré ? Sans lui, elle expire au bout de 10 minutes, sans rien faire.{{else}}Demande envoyée : le collecteur la transmet à Coolify…{{end}}{{else}}{{.Message}}{{end}}
+    <span class="muted">Redéploiement de « {{.Name}} » demandé {{ago .At}} par {{.Who}}.</span></p>{{end}}
+  {{with .Error}}<p class="small err-text" role="alert">{{.}}</p>{{end}}
+  {{if and .Name (not .Busy)}}<form hx-post="/actions/redeploy" hx-target="closest .act-redeploy" hx-swap="outerHTML" hx-confirm="Redéployer « {{.Name}} » dans Coolify ? {{if .Rebuild}}Coolify la reconstruit sans cache, puis la redémarre{{else}}Coolify la redéploie{{end}} : sans déploiement progressif, elle est coupée le temps du redémarrage.">
+    <input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="uuid" value="{{.UUID}}">
+    <button class="btn secondary">Redéployer « {{.Name}} » dans Coolify</button> <span class="muted small">{{if .Rebuild}}Coolify reconstruit sans cache, puis redémarre.{{else}}Coolify retélécharge l'image de l'étiquette réglée chez lui (changez-la d'abord dans Coolify si elle est figée), puis redémarre.{{end}} Une confirmation vous est demandée ; le résultat s'affiche ici.</span>
+  </form>{{end}}
+</div>{{end}}
 
 {{define "alerts-list"}}{{if .}}<ul class="alerts">{{range .}}<li class="{{.Level}}"><div><b>{{.Title}}</b><p>{{.Text}}</p>{{if .Href}}<a href="{{.Href}}">{{.Link}} →</a>{{end}}</div></li>{{end}}</ul>
 {{else}}<p class="calm">Rien à signaler : aucune machine muette, aucun signal d'intrusion, aucune critique apparue ces dernières 24 h.</p>{{end}}{{end}}

@@ -193,6 +193,8 @@ sudo ./deploy/install.sh ./argonis   # installe le binaire et lance l'assistant
 
 Sans Coolify, Argonis fonctionne quand même : les conteneurs apparaissent sous leur nom Docker.
 
+Pour redéployer depuis Argonis (bouton « Redéployer dans Coolify » sur les gestes d'image et de reconstruction d'une ressource Coolify) : Réglages › Connecteurs, un second jeton avec la seule permission « deploy », et l'interrupteur, désactivé par défaut. Chaque demande est confirmée, exécutée par le collecteur et notée au journal (qui, quoi, quand, résultat) ; une session de lecture ne voit jamais le bouton.
+
 ### Ouvrir le dashboard
 
 Par défaut il n'écoute que sur `127.0.0.1:8484`. Le plus simple est un tunnel SSH depuis votre poste :
@@ -247,6 +249,8 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_NODE_KEY` | `/var/lib/argonis/node.key` | clé de la machine (secondaire) |
 | `ARGONIS_COOLIFY_URL` | vide | instance Coolify |
 | `ARGONIS_COOLIFY_TOKEN` / `ARGONIS_COOLIFY_TOKEN_FILE` | vide | jeton d'API Coolify (lecture) |
+| `ARGONIS_COOLIFY_DEPLOY` | `false` | bouton « Redéployer dans Coolify » sur les gestes d'image et de reconstruction |
+| `ARGONIS_COOLIFY_DEPLOY_TOKEN` / `ARGONIS_COOLIFY_DEPLOY_TOKEN_FILE` | vide | jeton Coolify distinct, permission « deploy » seule, pour ce bouton |
 | `ARGONIS_DOCKER` | `true` | inventaire des conteneurs |
 | `ARGONIS_WEBHOOKS` | vide | destinations des alertes, séparées par des espaces (`discord:`, `slack:`, `ntfy:`, `json:` facultatifs) — dans `collector.env` |
 | `ARGONIS_NOTIFY_MIN` | `urgent` | seuil des alertes : `urgent`, `haute`, `moyenne` |

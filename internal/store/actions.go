@@ -117,6 +117,9 @@ type Action struct {
 	Service *ActionService // geste d'un service de l'hôte (voir services_actions.go)
 	Restart *ActionRestart // redémarrage nécessaire (ActRestart, et ce que le geste du noyau redémarre en plus)
 	Auto    *ActionAuto    // hôte qui installe seul ses correctifs (voir autoupdate_actions.go)
+	// CoolifyResources : gestes d'image et de reconstruction, les ressources Coolify de leurs cibles, que
+	// Coolify sait redéployer (voir redeploy.go).
+	CoolifyResources []ActionCoolify
 
 	// Decision : la décision prise sur le geste entier (voir action_decisions.go) ; nil sans
 	// décision. Quand elle tient (Decided), le geste n'est plus urgent.
@@ -282,6 +285,7 @@ func (a *Action) within(projectFilter, targetFilter string) bool {
 
 type targetLinks struct {
 	coolify, repo string
+	resource      ActionCoolify // ressource Coolify de la cible (UUID vide : aucune)
 }
 
 // bumpIndex : les mises à jour connues, par image (nom normalisé) et par chart Helm.
@@ -313,10 +317,12 @@ func (s *Store) actionLinks(ctx context.Context) (map[string]targetLinks, *bumpI
 // targetLinks : pour chaque cible, sa page Coolify et l'adresse web de son dépôt.
 func (s *Store) targetLinks(ctx context.Context) (map[string]targetLinks, error) {
 	links := map[string]targetLinks{}
-	err := s.each(ctx, `SELECT t.id, COALESCE(c.link, ''), COALESCE(NULLIF(c.git_repository, ''), t.coolify_git), COALESCE(c.git_branch, '')
+	err := s.each(ctx, `SELECT t.id, COALESCE(c.link, ''), COALESCE(NULLIF(c.git_repository, ''), t.coolify_git), COALESCE(c.git_branch, ''),
+	COALESCE(c.uuid, ''), COALESCE(c.name, ''), COALESCE(c.kind, '')
 FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.coolify_uuid <> ''`, func(r *sql.Rows) error {
 		var id, link, repo, branch string
-		if err := r.Scan(&id, &link, &repo, &branch); err != nil {
+		var res ActionCoolify
+		if err := r.Scan(&id, &link, &repo, &branch, &res.UUID, &res.Name, &res.Kind); err != nil {
 			return err
 		}
 		// coolify_git vaut « dépôt branche @commit ».
@@ -326,7 +332,7 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 				branch = f[1]
 			}
 		}
-		links[id] = targetLinks{coolify: link, repo: RepoURL(repo, branch)}
+		links[id] = targetLinks{coolify: link, repo: RepoURL(repo, branch), resource: res}
 		return nil
 	})
 	return links, err
@@ -1052,6 +1058,10 @@ func (x *actAcc) addTarget(f *Finding, links map[string]targetLinks) {
 	}
 	if l.repo != "" && a.Kind != ActImage && !hasLink(a.Links, l.repo) {
 		a.Links = append(a.Links, ActionLink{Label: "Dépôt " + de(displayTarget(f)), URL: l.repo})
+	}
+	// Seules les ressources que le Coolify relié a listées : leur UUID est le sien.
+	if l.resource.UUID != "" && Redeployable(a.Kind) && !slices.ContainsFunc(a.CoolifyResources, func(c ActionCoolify) bool { return c.UUID == l.resource.UUID }) {
+		a.CoolifyResources = append(a.CoolifyResources, l.resource)
 	}
 }
 

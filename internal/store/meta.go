@@ -34,6 +34,7 @@ const (
 	MetaReportLast       = "report_last"          // préfixe : « report_last:<destination> », dernier rapport reçu à son heure (RFC 3339)
 	MetaReportResult     = "report_result"        // résultat du dernier envoi : « date|message »
 	MetaCollectorAlive   = "collector_alive"      // signe de vie du collecteur : « version|date RFC 3339 » (argonis status)
+	MetaClearAccepted    = "clear_http_accepted"  // un administrateur accepte le dashboard en clair : date RFC 3339 (l'aperçu ne le dit plus)
 )
 
 // Meta renvoie une valeur ("" si absente).

@@ -441,6 +441,7 @@
   {{if .Session}}<button class="btn secondary dense cap" hx-post="/deconnexion" hx-swap="none">Se déconnecter</button>{{end}}</header>
 {{if .Problem}}<p class="notice bad">{{.Problem}}</p>{{end}}
 {{if .Error}}<p class="notice bad" role="alert">{{.Error}}</p>{{end}}
+{{if not .ClearAccepted.IsZero}}<p class="notice clear-accepted">Le dashboard en clair est accepté depuis le {{date .ClearAccepted}} : l'aperçu ne le signale plus. <button type="button" class="linkbtn" hx-post="/acces/en-clair" hx-vals='{"accept": "0"}' hx-swap="none">Le signaler de nouveau</button></p>{{end}}
 {{template "exposure" .Exposure}}
 <dl class="facts access-facts">
   <dt>Vous</dt><dd>{{if .ByKey}}connecté par passkey{{else if .Session}}connecté par mot de passe{{else if .Password}}connecté par mot de passe (HTTP Basic){{else}}accès local, sans connexion{{end}}</dd>

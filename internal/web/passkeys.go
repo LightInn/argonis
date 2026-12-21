@@ -527,6 +527,9 @@ type passkeysData struct {
 	Others    int                    // sessions autres que celle-ci
 	Locked    bool                   // sans passkey ni mot de passe, le dashboard est fermé
 	Exposure  exposure               // la page est-elle servie en clair, et comment l'éviter
+	// ClearAccepted : un administrateur a accepté le dashboard en clair (l'aperçu ne le dit
+	// plus) ; zéro sinon.
+	ClearAccepted time.Time
 
 	Access      []store.AccessEvent // journal des accès, le plus récent d'abord
 	NoAlerts    bool                // aucune destination d'alerte : les alertes d'accès ne partent pas
@@ -578,6 +581,7 @@ func (s *Server) passkeysData(r *http.Request) (passkeysData, error) {
 	d.Domain = rp.ID
 	d.Refused, d.Effect = s.passwordRefused(r.Context()), s.enrollEffect(r.Context(), rp.ID)
 	d.Exposure = s.exposureOf(r)
+	d.ClearAccepted = s.clearAccepted(r)
 	return d, nil
 }
 

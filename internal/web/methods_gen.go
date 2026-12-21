@@ -61,6 +61,7 @@ var templateIdents = []string{
 	"Checking",
 	"Clean",
 	"Clear",
+	"ClearAccepted",
 	"ClearAll",
 	"ClearLabel",
 	"ClosePair",

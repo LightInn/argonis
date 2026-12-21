@@ -26,6 +26,7 @@
 {{if and (not .NoSelfUpdate) (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting)}}{{template "updatebox" .Update}}{{end}}
 {{template "status" .Status}}
 {{if not .Plan.Urgent}}{{with .Onboarding}}{{template "onboarding" .}}{{end}}{{end}}
+{{if .Clear}}<p class="alert clear-http"><b>Ce dashboard est servi en clair</b> : mot de passe et session lisibles sur le réseau. <a href="/parametres?tab=acces">Passer en HTTPS ou par un tunnel →</a> <button type="button" class="linkbtn" hx-post="/acces/en-clair" hx-vals='{"accept": "1"}' hx-target="closest .clear-http" hx-swap="outerHTML" hx-confirm="Accepter que le dashboard reste en clair ? L'aperçu ne le dira plus ; Réglages › Accès le rappelle et permet de revenir sur ce choix.">J'accepte ce risque</button></p>{{end}}
 {{range .Intrusions}}<p class="alert"><b>{{.Node}}</b> : {{.Active}} {{plural .Active "signal" "signaux"}} d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}
 {{if and .Overview.Targets (not .Plan.Urgent) (not .Plan.Useful)}}<ul class="calm-facts" aria-label="En bref">
   <li><b>{{len .Overview.Targets}}</b><span>{{plural (len .Overview.Targets) "cible surveillée" "cibles surveillées"}}</span></li>

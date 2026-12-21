@@ -12,13 +12,16 @@ import (
 // n'existent qu'en HTTPS ou sur localhost ; en HTTP simple, le mot de passe et le cookie de
 // session passent en clair.
 type exposure struct {
-	Level  string // "bad" (en clair depuis Internet), "warn", "" (rien à dire)
+	Level  string // exposedBad (en clair depuis Internet), "warn", "" (rien à dire)
 	Text   string
 	Listen string // ARGONIS_LISTEN, pour les marches à suivre
 	Port   string // son port (8484 par défaut)
 	Host   string // nom ou adresse de ce serveur, pour la commande ssh
 	Domain string // domaine déclaré du dashboard, ou un exemple
 }
+
+// exposedBad : le niveau d'une page en clair depuis Internet (avertissement de l'aperçu).
+const exposedBad = "bad"
 
 // Messages d'exposition, repris par les tests.
 const (
@@ -47,7 +50,7 @@ func (s *Server) exposureOf(r *http.Request) exposure {
 	ip := net.ParseIP(client)
 	switch {
 	case !secure && ip != nil && !ip.IsLoopback() && !privateIP(ip):
-		e.Level, e.Text = "bad", exposedInternet
+		e.Level, e.Text = exposedBad, exposedInternet
 	case !secure && ip != nil && !ip.IsLoopback():
 		e.Level, e.Text = "warn", exposedPrivate
 	case listensWide(s.Listen):

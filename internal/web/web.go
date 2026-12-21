@@ -234,6 +234,7 @@ func (s *Server) accessRoutes() []route {
 		{"POST " + pathLogin + "/options", s.loginOptions},
 		{"POST " + pathLogin + "/verifier", s.loginVerify},
 		{"POST /deconnexion", s.logout},
+		{"POST " + pathClearAccept, s.acceptClear},
 		{"GET /passkeys", s.passkeysFragment},
 		{"POST /passkeys/options", s.passkeyOptions},
 		{"POST /passkeys/verifier", s.passkeyVerify},

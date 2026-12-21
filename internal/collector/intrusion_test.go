@@ -823,3 +823,38 @@ func TestIncusVMJournalBounds(t *testing.T) {
 		t.Fatalf("journal volatil : %+v (lus : %v)", res, *got)
 	}
 }
+
+// Relecture : un collecteur tué pendant une copie laisse son dossier (jusqu'à 128 Mo) à côté de
+// la base. La lecture suivante l'efface ; une copie récente (en cours ailleurs) et les autres
+// fichiers du dossier restent.
+func TestIncusVMJournalSweepsLeftovers(t *testing.T) {
+	stubJournal(t)
+	spool := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	for _, d := range []string{"argonis-journal-111", "argonis-journal-222", "autre"} {
+		if err := os.MkdirAll(filepath.Join(spool, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(spool, d, "x.journal"), []byte("reste"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"argonis-journal-111", "autre"} {
+		if err := os.Chtimes(filepath.Join(spool, d), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := intrusion.NewMemReader(map[string]string{"/var/log/journal/0123/system.journal": "actif"})
+	rd := IncusReader{API: memIncusFiles{m}, In: incus.Instance{Name: "k3s-1", Type: "virtual-machine"}, Spool: spool}
+	if _, err := rd.Journal(context.Background(), []string{"ssh.service"}, 10, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	ents, _ := os.ReadDir(spool)
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	if strings.Join(names, ",") != "argonis-journal-222,autre" {
+		t.Fatalf("après la lecture : %v", names)
+	}
+}

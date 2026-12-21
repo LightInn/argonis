@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -100,7 +101,8 @@ func (r IncusReader) vmJournal(ctx context.Context, units []string, entries int,
 	}
 	// journalctl refuse un fichier déjà effacé : les copies vivent dans un dossier privé,
 	// effacé avec elles une fois le journal lu.
-	tmp, err := os.MkdirTemp(r.Spool, "argonis-journal-")
+	sweepSpool(r.Spool, time.Now())
+	tmp, err := os.MkdirTemp(r.Spool, spoolPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +117,31 @@ func (r IncusReader) vmJournal(ctx context.Context, units []string, entries int,
 		return nil, err
 	}
 	return journalFiles(ctx, files, units, entries, limit)
+}
+
+// spoolPrefix : nom des dossiers de copie du journal d'une VM.
+const spoolPrefix = "argonis-journal-"
+
+// spoolStale : âge au-delà duquel un dossier de copie est un reste (collecteur tué pendant une
+// lecture, defer jamais exécuté). Une copie et sa lecture prennent quelques secondes.
+const spoolStale = time.Hour
+
+// sweepSpool efface les dossiers de copie laissés dans spool par un collecteur interrompu :
+// sans cela, jusqu'à 128 Mo resteraient pour toujours à côté de la base.
+func sweepSpool(spool string, now time.Time) {
+	dir := cmp.Or(spool, os.TempDir())
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), spoolPrefix) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > spoolStale {
+			_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // copyJournals copie dans dir les plus récents des fichiers found, au plus maxVMJournalFiles et

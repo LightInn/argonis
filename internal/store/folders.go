@@ -163,6 +163,14 @@ type RulePreview struct {
 	Elsewhere  []RuleElsewhere // désignées mais rangées ailleurs (dossiers seulement)
 	Fields     []string        // champs de ses motifs, dans l'ordre ("" : sans champ)
 	Unknown    []string        // préfixes « x: » qui ne sont pas des champs (le motif est pris tel quel)
+	Dead       []DeadPattern   // motifs qui ne désignent aucune cible présente
+}
+
+// DeadPattern : un motif qui ne désigne rien, et le motif voisin qui désignerait des cibles
+// (Suggest, "" : aucun), par exemple « facturation » pour « project:facturation ».
+type DeadPattern struct {
+	Pattern, Suggest string
+	Suggested        int // cibles que désignerait Suggest
 }
 
 // RuleElsewhere : des cibles qu'une règle désigne mais qu'une règle plus haute, ou un choix à
@@ -201,7 +209,59 @@ func (s *Store) PreviewRule(ctx context.Context, lines []string, i int, labels b
 			p.count(t, r.Name, above, labels, shown)
 		}
 	}
+	for _, pat := range r.Patterns {
+		if designated(sn.targets, pat) == 0 {
+			p.Dead = append(p.Dead, deadPattern(sn.targets, pat))
+		}
+	}
 	return p, nil
+}
+
+// String écrit le motif comme on le tape.
+func (p FleetPattern) String() string {
+	if p.Field == "" {
+		return p.Glob
+	}
+	return p.Field + ":" + p.Glob
+}
+
+// designated : les cibles qu'un motif désigne.
+func designated(ts []TargetSummary, p FleetPattern) int {
+	n := 0
+	for i := range ts {
+		if p.matches(&ts[i].Target) {
+			n++
+		}
+	}
+	return n
+}
+
+// deadPattern cherche, pour un motif qui ne désigne rien, le voisin le plus probable : le même
+// nom sur un autre champ (un nom seul qui est un projet compose : project:nom), sans champ, puis
+// suivi de « * » (un préfixe tapé sans étoile). Le premier qui désigne une cible l'emporte.
+func deadPattern(ts []TargetSummary, p FleetPattern) DeadPattern {
+	d := DeadPattern{Pattern: p.String()}
+	var cands []FleetPattern
+	for _, f := range append(slices.Clone(fleetFields), "") {
+		if f != p.Field {
+			cands = append(cands, FleetPattern{Field: f, Glob: p.Glob})
+		}
+	}
+	if !strings.HasSuffix(p.Glob, "*") {
+		cands = append(cands, FleetPattern{Field: p.Field, Glob: p.Glob + "*"})
+		for _, f := range append(slices.Clone(fleetFields), "") {
+			if f != p.Field {
+				cands = append(cands, FleetPattern{Field: f, Glob: p.Glob + "*"})
+			}
+		}
+	}
+	for _, c := range cands {
+		if n := designated(ts, c); n > 0 {
+			d.Suggest, d.Suggested = c.String(), n
+			return d
+		}
+	}
+	return d
 }
 
 // count compte une cible que la règle name désigne.
@@ -213,8 +273,14 @@ func (p *RulePreview) count(t *TargetSummary, name string, above []FleetRule, la
 	}
 	p.Placed++
 	if len(p.Names) < shown {
-		p.Names = append(p.Names, cmp.Or(t.CoolifyName, t.Name, t.ID)+" ("+t.Node+")")
+		p.Names = append(p.Names, projectsName(t))
 	}
+}
+
+// projectsName : une cible nommée comme sur Projets (application Coolify, sinon nom), avec sa
+// machine.
+func projectsName(t *TargetSummary) string {
+	return cmp.Or(t.CoolifyName, t.Name, t.ID) + " (" + t.Node + ")"
 }
 
 // placedAbove : le dossier où une cible est déjà rangée, à la main ou par une règle plus haute.
@@ -483,6 +549,34 @@ func (sn *snapshot) inFolder(folder, label string) *snapshot {
 		sn.folders.subs[key] = sub
 	}
 	return sub
+}
+
+// Unfiled : les cibles présentes rangées dans aucun dossier (sans le filtre du contexte), les
+// premières nommées comme sur Projets (shown au plus), et combien sont rangées.
+type Unfiled struct {
+	N, Filed int
+	Names    []string
+}
+
+// UnfiledTargets dit ce qui reste sans dossier, pour le montrer sous les règles.
+func (s *Store) UnfiledTargets(ctx context.Context, shown int) (Unfiled, error) {
+	var u Unfiled
+	sn, err := s.snapAll(ctx)
+	if err != nil {
+		return u, err
+	}
+	for i := range sn.targets {
+		t := &sn.targets[i]
+		if t.Folder != "" {
+			u.Filed++
+			continue
+		}
+		u.N++
+		if len(u.Names) < shown {
+			u.Names = append(u.Names, projectsName(t))
+		}
+	}
+	return u, nil
 }
 
 // Folder résume un dossier.

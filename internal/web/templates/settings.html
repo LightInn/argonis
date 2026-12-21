@@ -53,7 +53,7 @@
 {{define "listeditor"}}{{if .Key}}<section class="list-card">
   <h3>{{.Label}}</h3>
   {{if .Help}}<p class="muted small">{{.Help}}</p>{{end}}
-  {{if .Items}}<ul class="items">{{range $it := .Items}}<li><span><code>{{$it.Text}}</code>{{if $it.Msg}}<br><span class="small {{if eq $it.Status "ok"}}ok-text{{else if or (eq $it.Status "pending") (eq $it.Status "info")}}muted{{else}}err-text{{end}}">{{$it.Msg}}</span>{{end}}</span>
+  {{if .Items}}<ul class="items">{{range $it := .Items}}<li><span><code>{{$it.Text}}</code>{{if $it.Msg}}<br><span class="small {{if eq $it.Status "ok"}}ok-text{{else if or (eq $it.Status "pending") (eq $it.Status "info")}}muted{{else}}err-text{{end}}">{{$it.Msg}}</span>{{end}}{{with $it.Warn}}<br><span class="small err-text">{{.}}</span>{{end}}</span>
     {{if $.Removable}}<form class="inline" hx-post="/parametres/liste/drop" hx-target="#settings-panel" hx-swap="outerHTML"><input type="hidden" name="key" value="{{$.Key}}"><input type="hidden" name="index" value="{{$it.Index}}"><button class="btn secondary btn-small" aria-label="Retirer {{$it.Text}}">Retirer</button></form>{{end}}</li>{{end}}</ul>
   {{if not .Removable}}<p class="muted small">Défini par l'environnement du serveur. En ajouter un ici le remplace par votre liste.</p>{{end}}
   {{else if not .Picked}}<p class="empty">Aucun élément pour l'instant.</p>{{end}}
@@ -66,7 +66,7 @@
   <p id="chk-{{.Key}}" class="small list-check" aria-live="polite"></p>
 </section>{{end}}{{end}}
 
-{{define "listcheck"}}{{if .Msg}}<span class="{{if .OK}}ok-text{{else}}err-text{{end}}">{{.Msg}}</span>{{end}}{{end}}
+{{define "listcheck"}}{{if .Msg}}<span class="{{if .OK}}ok-text{{else}}err-text{{end}}">{{.Msg}}</span>{{end}}{{with .Warn}}<br><span class="err-text">{{.}}</span>{{end}}{{end}}
 
 {{define "repopicker"}}
 {{if .Catalog.Pending}}<p class="muted small" role="status">Lecture de vos dépôts avec le jeton…</p>
@@ -233,6 +233,7 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 {{define "fleet"}}
 <p class="muted small">Chaque règle dit les cibles qu'elle range à sa place dans la liste, nommées comme sur Projets, et celles qu'une règle plus haute ou un choix à la main range ailleurs. Des rangements tout faits sont proposés sur la page <a href="/projets">Projets</a>, où un dossier choisi pour une cible l'emporte sur les règles.</p>
 {{template "listeditor" (.List "fleet.folders")}}
+{{with .Unfiled}}{{if .N}}<p class="small unfiled"><b>{{.N}} {{plural .N "cible sans dossier" "cibles sans dossier"}}</b> : {{join .Names ", "}}{{if gt .N (len .Names)}} et {{sub .N (len .Names)}} de plus{{end}}. <a href="/projets?dossier=-">Les voir sur Projets</a>.</p>{{end}}{{end}}
 {{template "listeditor" (.List "fleet.labels")}}
 {{end}}
 

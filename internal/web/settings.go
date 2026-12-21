@@ -75,7 +75,8 @@ type settingsData struct {
 	// Accès
 	Passkeys passkeysData
 	// Dossiers : ce que désigne chaque règle enregistrée (clé : réglage, NUL, ligne)
-	Previews map[string]string
+	Previews map[string]rulePreviewText
+	Unfiled  store.Unfiled // ce qui reste sans dossier, sous les règles
 
 	// Connecteurs et mises à jour
 	Feeds        map[string]store.Feed
@@ -121,7 +122,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 			d.Images = settings.ImageSuggestions(seen, d.value(keyOwnImages))
 		}
 	case settings.GroupFleet:
-		d.Previews, err = s.rulePreviews(ctx, d.Fields)
+		err = s.fleetData(ctx, &d)
 	case sectionMachines:
 		if d.Nodes, err = s.Store.Nodes(ctx); err == nil {
 			d.Devices, err = s.devicesData(r)
@@ -134,6 +135,21 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 		}
 	}
 	return d, err
+}
+
+// fleetData remplit l'onglet Dossiers : ce que fait chaque règle, et ce qui reste sans dossier.
+func (s *Server) fleetData(ctx context.Context, d *settingsData) error {
+	var err error
+	if d.Previews, err = s.rulePreviews(ctx, d.Fields); err != nil {
+		return err
+	}
+	if d.Unfiled, err = s.Store.UnfiledTargets(ctx, unfiledShown); err != nil {
+		return err
+	}
+	if d.Unfiled.Filed == 0 && d.value(settings.KeyFolders) == "" {
+		d.Unfiled = store.Unfiled{} // ni règle ni dossier : tout est sans dossier, rien à relever
+	}
+	return nil
 }
 
 // connectorsData remplit l'onglet Connecteurs : tests, PR, dépôts, flux, journal des
@@ -403,6 +419,7 @@ type listItem struct {
 	Text   string
 	Status string // ok, bad, pending (vérification en cours) ou "" (pas encore vérifié)
 	Msg    string
+	Warn   string // une règle : ses motifs qui ne désignent rien, et le voisin probable
 }
 
 // List présente un champ de type liste de l'onglet.
@@ -453,7 +470,7 @@ func (d settingsData) items(c settings.Current) []listItem {
 		}
 		it := listItem{Index: len(out), Text: l}
 		if p, ok := d.Previews[c.Key+"\x00"+l]; ok {
-			it.Status, it.Msg = statusInfo, p
+			it.Status, it.Msg, it.Warn = statusInfo, p.Msg, p.Warn
 		}
 		name, _, _ := strings.Cut(l, "=")
 		r, ok := checked[name]
@@ -561,7 +578,7 @@ func (s *Server) listQuery(w http.ResponseWriter, r *http.Request, f settings.Fi
 				s.fail(w, err)
 				return true
 			}
-			lc.Msg = "format correct ; " + p
+			lc.Msg, lc.Warn = "format correct ; "+p.Msg, p.Warn
 		}
 		s.render(w, pageSettings, "listcheck", lc)
 	case "catalog":
@@ -655,8 +672,9 @@ func (s *Server) pickedRepos(r *http.Request) (settings.Change, string, error) {
 
 // listCheck est le verdict sur une saisie en cours, montré sous le champ.
 type listCheck struct {
-	OK  bool
-	Msg string
+	OK   bool
+	Msg  string
+	Warn string // ce qui ne va pas dans une saisie pourtant valide (un motif mort)
 }
 
 // checkInput valide une saisie avant son ajout, et montre ce qui sera enregistré s'il diffère.
@@ -770,12 +788,15 @@ type inputError string
 
 func (e inputError) Error() string { return string(e) }
 
+// unfiledShown : cibles sans dossier nommées sous les règles ; les suivantes sont comptées.
+const unfiledShown = 8
+
 // rulePreviewShown : cibles nommées dans l'aperçu d'une règle ; les suivantes sont comptées.
 const rulePreviewShown = 4
 
 // rulePreviews : ce que fait chaque règle de dossier et d'étiquette enregistrée, à sa place.
-func (s *Server) rulePreviews(ctx context.Context, fields []fieldView) (map[string]string, error) {
-	out := map[string]string{}
+func (s *Server) rulePreviews(ctx context.Context, fields []fieldView) (map[string]rulePreviewText, error) {
+	out := map[string]rulePreviewText{}
 	for _, f := range fields {
 		if f.Kind != settings.List {
 			continue
@@ -793,10 +814,10 @@ func (s *Server) rulePreviews(ctx context.Context, fields []fieldView) (map[stri
 }
 
 // typedRulePreview : l'aperçu d'une règle saisie, comme elle s'ajoutera, en fin de liste.
-func (s *Server) typedRulePreview(ctx context.Context, key, line string) (string, error) {
+func (s *Server) typedRulePreview(ctx context.Context, key, line string) (rulePreviewText, error) {
 	cur, _, err := settings.Snapshot(ctx, s.Store, s.Fallback)
 	if err != nil {
-		return "", err
+		return rulePreviewText{}, err
 	}
 	var lines []string
 	for _, c := range cur {
@@ -830,14 +851,18 @@ var fieldNames = map[string]string{
 	"":          "l'identifiant, le nom ou la machine",
 }
 
+// rulePreviewText : l'aperçu d'une règle, et l'avertissement de ses motifs morts.
+type rulePreviewText struct{ Msg, Warn string }
+
 // rulePreview dit en une phrase ce que la règle i de lines fait aujourd'hui : les cibles qu'elle
 // range (dossier) ou marque (étiquette), nommées comme sur Projets, celles qu'elle désigne mais
 // qu'une règle plus haute ou un choix à la main range ailleurs, et ce sur quoi portent ses motifs.
-func (s *Server) rulePreview(ctx context.Context, key string, lines []string, i int) (string, error) {
+// Warn relève chaque motif qui ne désigne rien, avec le voisin qui désignerait des cibles.
+func (s *Server) rulePreview(ctx context.Context, key string, lines []string, i int) (rulePreviewText, error) {
 	labels := key == settings.KeyLabels
 	p, err := s.Store.PreviewRule(ctx, lines, i, labels, rulePreviewShown)
 	if err != nil {
-		return "", err
+		return rulePreviewText{}, err
 	}
 	verb := "range"
 	if labels {
@@ -866,7 +891,21 @@ func (s *Server) rulePreview(ctx context.Context, key string, lines []string, i 
 	if len(p.Unknown) > 0 && p.Designated == 0 {
 		fmt.Fprintf(&b, " ; « %s: » n'est pas un champ (project, node, namespace, cluster, image, name)", p.Unknown[0])
 	}
-	return b.String(), nil
+	return rulePreviewText{Msg: b.String(), Warn: deadWarning(p.Dead)}, nil
+}
+
+// deadWarning : « facturation : ne désigne rien. Vouliez-vous project:facturation (3 cibles) ? »,
+// une phrase par motif mort.
+func deadWarning(dead []store.DeadPattern) string {
+	out := make([]string, 0, len(dead))
+	for _, d := range dead {
+		w := d.Pattern + " : ne désigne rien."
+		if d.Suggest != "" {
+			w += fmt.Sprintf(" Vouliez-vous %s (%d %s) ?", d.Suggest, d.Suggested, plural(d.Suggested, "cible", "cibles"))
+		}
+		out = append(out, w)
+	}
+	return strings.Join(out, " ")
 }
 
 // countPhrase : « la seule » ou « les 3 », « une autre » ou « 2 autres ».

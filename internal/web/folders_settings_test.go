@@ -218,3 +218,54 @@ func TestFleetWidePages(t *testing.T) {
 		}
 	}
 }
+
+// TestRuleDeadPatterns : un motif qui ne désigne rien est relevé avec le voisin probable, les
+// cibles restées sans dossier sont listées sous les règles (plan du tour 7, correction 5).
+func TestRuleDeadPatterns(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	if err := st.SyncTargets(ctx, "vps2", []store.Target{{ID: "vps2/container:db", Kind: "container", Name: "db", Image: "postgres:16", Source: "image:db", State: "running"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Sans règle ni dossier, rien n'est relevé : tout est sans dossier.
+	if _, body, _ := get(t, h, "GET", "/parametres?tab=fleet", nil); strings.Contains(body, "sans dossier</b>") {
+		t.Error("sans règle, la liste des cibles sans dossier n'a pas lieu d'être")
+	}
+	// « blog » seul ne désigne rien : c'est le nom de l'image.
+	if _, err := settings.Save(ctx, st, srv.Fallback, settings.Change{Set: map[string]string{"fleet.folders": "Perso=project:perso*,blog,nulle*"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.publishFleetRules(ctx, "fleet.folders"); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, h, "GET", "/parametres?tab=fleet", nil)
+	for _, want := range []string{
+		"range 1 cible : Mon &lt;blog&gt; (vps1)",
+		"blog : ne désigne rien. Vouliez-vous image:blog (1 cible) ?",
+		"nulle* : ne désigne rien.</span>", // aucun voisin ne désigne quoi que ce soit
+		"<b>1 cible sans dossier</b> : db (vps2).",
+		`href="/projets?dossier=-"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("onglet Dossiers : %q absent", want)
+		}
+	}
+	if strings.Contains(body, "project:perso* : ne désigne rien") {
+		t.Error("un motif qui désigne une cible n'est pas mort")
+	}
+	// La saisie le dit aussi, avant l'ajout.
+	w := post(t, h, "/parametres/liste/check", url.Values{"key": {"fleet.folders"}, "value": {"Bases=postgres"}}, true)
+	if !strings.Contains(w.Body.String(), "postgres : ne désigne rien. Vouliez-vous image:postgres (1 cible) ?") {
+		t.Errorf("saisie : %s", w.Body.String())
+	}
+	w = post(t, h, "/parametres/liste/check", url.Values{"key": {"fleet.folders"}, "value": {"Bases=d"}}, true)
+	if !strings.Contains(w.Body.String(), "d : ne désigne rien. Vouliez-vous d* (1 cible) ?") {
+		t.Errorf("un préfixe sans étoile : %s", w.Body.String())
+	}
+}
+

@@ -121,11 +121,16 @@ func (c *Collector) startIntrusion(ctx context.Context) {
 	}
 	last, _ := c.Store.Meta(ctx, store.MetaIntrusionLast)
 	now := time.Now()
-	if req == "" && !intrusionDue(now, store.ParseTime(last), c.IntrusionEvery, c.IntrusionHour) {
+	redo := req == "" && c.redoAfterUpdate(ctx, last)
+	if req == "" && !redo && !intrusionDue(now, store.ParseTime(last), c.IntrusionEvery, c.IntrusionHour) {
 		return
 	}
 	if !c.intrusionBusy.CompareAndSwap(false, true) {
 		return
+	}
+	if redo {
+		c.intrusionRedone = true
+		slog.Info("contrôle d'intrusion refait après la mise à jour d'Argonis", "version", c.Version)
 	}
 	_ = c.Store.SetMeta(ctx, store.MetaIntrusionLast, now.UTC().Format(time.RFC3339))
 	cfg := c.intrusionSnapshot()
@@ -138,6 +143,18 @@ func (c *Collector) startIntrusion(ctx context.Context) {
 		}()
 		c.runIntrusionWith(ctx, cfg)
 	}()
+}
+
+// redoAfterUpdate dit si le dernier passage complet est d'une autre version d'Argonis : un
+// contrôle qu'elle ne savait pas faire (« impossible ») se refait alors peu après le démarrage,
+// sans attendre l'heure creuse du lendemain. Une fois par démarrage : un passage qui ne s'achève
+// pas, ou un contrôle qui reste impossible, ne le relance pas à chaque tour.
+func (c *Collector) redoAfterUpdate(ctx context.Context, last string) bool {
+	if c.intrusionRedone || c.Version == "" || last == "" || c.IntrusionEvery <= 0 {
+		return false // jamais lancé : intrusionDue le lance déjà
+	}
+	prev, err := c.Store.Meta(ctx, store.MetaIntrusionVersion)
+	return err == nil && prev != c.Version
 }
 
 // intrusionTargets : l'hôte local (hors d'un cluster Kubernetes, où l'on ne lirait que le

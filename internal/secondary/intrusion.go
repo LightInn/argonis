@@ -24,13 +24,16 @@ type IntrusionPlan struct {
 	// Pass contrôle la machine (collector.IntrusionPass sur l'hôte) ; appelé dans un fil
 	// abaissé à la priorité minimale.
 	Pass func(ctx context.Context) report.Intrusion
-	// LastPath : fichier où garder l'heure du dernier passage, pour ne pas en refaire un à
-	// chaque redémarrage du service (vide : en mémoire seulement).
+	// LastPath : fichier où garder l'heure du dernier passage et la version d'Argonis qui l'a
+	// fait, pour ne pas en refaire un à chaque redémarrage du service (vide : en mémoire
+	// seulement).
 	LastPath string
 
 	busy    atomic.Bool
 	last    time.Time
+	lastVer string // version du dernier passage ("" : inconnue, fichier d'avant v0.20.1)
 	read    bool
+	redone  bool      // le passage d'après une mise à jour est lancé (une fois par démarrage)
 	retryAt time.Time // passage non réglé : pas de nouvel essai avant (en mémoire : un redémarrage retente)
 	fails   int       // passages non réglés d'affilée, pour espacer les essais
 }
@@ -46,21 +49,36 @@ func (p *IntrusionPlan) retryDelay() time.Duration {
 	return IntrusionRetry << min(p.fails, 4)
 }
 
-// lastRun : l'heure du dernier passage, lue une fois dans LastPath.
+// lastRun : l'heure du dernier passage, lue une fois dans LastPath (« heure version »).
 func (p *IntrusionPlan) lastRun() time.Time {
-	if !p.read {
-		p.read = true
-		if b, err := os.ReadFile(p.LastPath); err == nil {
-			p.last, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(b)))
-		}
+	if p.read {
+		return p.last
 	}
+	p.read = true
+	b, _ := os.ReadFile(p.LastPath)
+	f := append(strings.Fields(string(b)), "", "") // le fichier d'avant v0.20.1 n'a que l'heure
+	p.last, _ = time.Parse(time.RFC3339, f[0])
+	p.lastVer = f[1]
 	return p.last
 }
 
-func (p *IntrusionPlan) setLast(t time.Time) {
-	p.last = t
+// redoAfterUpdate dit si le dernier passage vient d'une autre version d'Argonis : un contrôle
+// qu'elle ne savait pas faire (« impossible ») se refait alors au démarrage, sans attendre
+// l'heure creuse du lendemain. Une fois par démarrage : ni boucle si le contrôle reste
+// impossible, ni passage refait par un redémarrage dans la même version.
+func (p *IntrusionPlan) redoAfterUpdate(version string) bool {
+	last := p.lastRun()
+	return !p.redone && version != "" && !last.IsZero() && p.lastVer != version
+}
+
+func (p *IntrusionPlan) setLast(t time.Time, version string) {
+	p.last, p.lastVer = t, version
 	if p.LastPath != "" {
-		if err := os.WriteFile(p.LastPath, []byte(t.UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+		line := t.UTC().Format(time.RFC3339)
+		if version != "" && !strings.ContainsAny(version, " \t\n") {
+			line += " " + version
+		}
+		if err := os.WriteFile(p.LastPath, []byte(line+"\n"), 0o600); err != nil {
 			slog.Warn("contrôle d'intrusion : heure du passage non gardée", "erreur", err)
 		}
 	}
@@ -73,8 +91,16 @@ func (a *Agent) intrusionTick(ctx context.Context) {
 		return
 	}
 	now := time.Now()
-	if now.Before(p.retryAt) || !collector.IntrusionDue(now, p.lastRun(), p.Every, p.Hour) || !p.busy.CompareAndSwap(false, true) {
+	if now.Before(p.retryAt) {
 		return
+	}
+	redo := p.redoAfterUpdate(a.Version)
+	if !redo && !collector.IntrusionDue(now, p.lastRun(), p.Every, p.Hour) || !p.busy.CompareAndSwap(false, true) {
+		return
+	}
+	if redo {
+		p.redone = true
+		slog.Info("contrôle d'intrusion refait après la mise à jour d'Argonis", "version", a.Version)
 	}
 	// L'heure n'est gardée qu'une fois le passage remis au principal (sendIntrusion) : un
 	// redémarrage pendant le passage le laisse dû. Le prochain essai est posé avant le passage,
@@ -89,7 +115,7 @@ func (a *Agent) intrusionTick(ctx context.Context) {
 			}
 			if settled {
 				p.fails = 0
-				p.setLast(now)
+				p.setLast(now, a.Version)
 			} else {
 				p.fails++
 			}

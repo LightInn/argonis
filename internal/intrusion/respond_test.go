@@ -56,7 +56,9 @@ func TestVerifyUndoIfNotMine(t *testing.T) {
 		{"systemd", "unit:x.service", "/etc/systemd/system/x.service", "", "added", "systemctl cat x.service", "systemctl disable --now x.service", "systemctl disable --now x.service"},
 		{"sudoers", "sudoers:/etc/sudoers", "/etc/sudoers", "sudo", "modified", "dpkg --verify sudo", "visudo -f /etc/sudoers", "visudo -f /etc/sudoers"},
 		{"demarrage", "startup:/etc/pam.d/sshd", "/etc/pam.d/sshd", "openssh-server", "removed", "dpkg --verify openssh-server", "--force-confmiss openssh-server", ""},
-		{"connexions-ssh", "ssh:root@203.0.113.9", "", "", "added", `-g "from 203.0.113.9 "`, "ufw deny from 203.0.113.9", "ufw deny from 203.0.113.9"},
+		{"connexions-ssh", "ssh:root@203.0.113.9", "", "", "added", `-g "^Accepted .* for root from 203.0.113.9 port "`, "ufw deny from 203.0.113.9", "ufw deny from 203.0.113.9"},
+		{"connexions-ssh", "sshroot:198.51.100.7", "", "", "rule", `journalctl -u ssh -u sshd -u "sshd@*" -g "^Accepted .* for root from 198.51.100.7 port "`, "ufw deny from 198.51.100.7", ""},
+		{"connexions-ssh", "ssh:alice@203.0.113.4", "", "", "added", `-g "^Accepted .* for alice from 203.0.113.4 port "`, "ufw deny from 203.0.113.4", ""},
 	} {
 		if v := Verify(c.check, c.key, c.path, c.pkg); !strings.Contains(v, c.verify) {
 			t.Errorf("%s : vérifier = %q", c.key, v)

@@ -1,0 +1,8 @@
+---
+"argonis": patch
+---
+
+Intrusions :
+- Après une mise à jour d'Argonis, le passage d'intrusion se refait peu après le démarrage, sur le principal comme sur un secondaire, au lieu d'attendre l'heure creuse du lendemain. Un contrôle que l'ancienne version ne savait pas faire (par exemple les connexions SSH dans journald) est refait par la nouvelle. Ce passage n'a lieu qu'une fois par démarrage.
+- Il était possible, sans se connecter, de faire écrire à Argonis une fausse « connexion de root par mot de passe » depuis l'adresse de son choix : sshd recopie tel quel le nom d'utilisateur proposé par un client refusé. Une connexion n'est désormais lue qu'au début d'un message, et dans `auth.log`, seulement sur les lignes de sshd. Les élévations par `sudo` ou `su` ne comptent jamais.
+- Le signal « Connexion de root par mot de passe » donne maintenant le nombre de ces connexions et l'heure de la dernière (UTC). Sa commande « vérifier » porte le filtre exact (`journalctl … -g "^Accepted .* for root from <adresse> port "`).

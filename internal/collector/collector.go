@@ -87,6 +87,7 @@ type Collector struct {
 	IntrusionRate     struct{ FilesPerSec, BytesPerSec int } // débit maximal (tout à 0 : 50 fichiers/s, 5 Mio/s ; négatif : sans limite)
 	IntrusionPause    time.Duration                          // pause entre deux machines (0 : 2 s ; négatif : aucune)
 	intrusionBusy     atomic.Bool                            // un passage est en cours
+	intrusionRedone   bool                                   // le passage d'après une mise à jour d'Argonis est lancé (une fois par démarrage)
 	eolRetry          time.Time                              // fins de support : pas de nouvel essai avant (après un échec)
 	distroRetry       time.Time                              // suivi de Debian : idem
 	ubuntuRetry       time.Time                              // suivi d'Ubuntu : idem

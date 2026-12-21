@@ -241,7 +241,59 @@ func portReason(proto, host string, port uint64) string {
 	return r + " : vérifiez que vous l'attendez"
 }
 
-var sshAccepted = regexp.MustCompile(`Accepted (\S+) for (\S+) from (\S+) port \d+`)
+// sshAccepted : une connexion réussie, au début du message de sshd, jamais au milieu. sshd
+// recopie tel quel, espaces compris, le nom d'utilisateur que propose un client qui n'est pas
+// connecté (« Invalid user … from … ») : lu n'importe où dans le message, ce nom ferait écrire à
+// n'importe qui une « connexion de root par mot de passe » depuis l'adresse de son choix.
+var sshAccepted = regexp.MustCompile(`^Accepted (\S+) for (\S+) from (\S+) port \d+(?: |$)`)
+
+// sshEntry : un message du serveur SSH et son heure (zéro : inconnue).
+type sshEntry struct {
+	msg string
+	at  time.Time
+}
+
+// authLogEntries garde les messages de sshd d'un journal de syslog, avec leur heure. Une ligne
+// d'un autre programme (sudo, su, ou « logger » lancé par un compte) n'est jamais lue comme une
+// connexion. syslog ne sait pas qui écrit : un compte local peut encore se dire sshd ; seul
+// journald le sait (l'unité d'une entrée n'est pas déclarée par le programme).
+func authLogEntries(lines []string, now time.Time) []sshEntry {
+	out := make([]sshEntry, 0, len(lines))
+	for _, l := range lines {
+		head, msg, ok := strings.Cut(l, ": ")
+		f := strings.Fields(head)
+		if !ok || len(f) < 2 {
+			continue
+		}
+		prog, _, _ := strings.Cut(f[len(f)-1], "[")
+		if prog != "sshd" && prog != "sshd-session" {
+			continue
+		}
+		out = append(out, sshEntry{msg: msg, at: syslogTime(f, now)})
+	}
+	return out
+}
+
+// syslogTime lit l'heure d'une ligne de syslog : RFC 3339 (rsyslog de Debian 12 et suivantes),
+// ou « Dec 20 14:02:11 » sans année ni fuseau (l'heure locale, l'année qui ne la met pas dans
+// le futur). Zéro si elle est illisible.
+func syslogTime(f []string, now time.Time) time.Time {
+	if t, err := time.Parse(time.RFC3339Nano, f[0]); err == nil {
+		return t
+	}
+	if len(f) < 4 {
+		return time.Time{}
+	}
+	t, err := time.ParseInLocation("Jan 2 15:04:05", f[0]+" "+f[1]+" "+f[2], time.Local)
+	if err != nil {
+		return time.Time{}
+	}
+	t = t.AddDate(now.Year(), 0, 0)
+	if t.After(now.Add(24 * time.Hour)) {
+		t = t.AddDate(-1, 0, 0)
+	}
+	return t
+}
 
 // authLogs : journaux d'authentification de syslog (Debian et Ubuntu, puis Fedora et RHEL).
 var authLogs = []string{"/var/log/auth.log", "/var/log/secure"}
@@ -288,7 +340,7 @@ func sshRead(ctx context.Context, e *Env, t *sshTally) error {
 		b, err := e.Tail(ctx, p)
 		switch {
 		case err == nil:
-			t.add(strings.Split(string(b), "\n"))
+			t.add(authLogEntries(strings.Split(string(b), "\n"), time.Now()))
 			return nil
 		case errors.Is(err, ErrTooLarge):
 			tooBig = fmt.Errorf("%s trop gros pour être lu sans coût : %w", p, ErrUnreadable)
@@ -305,14 +357,14 @@ func sshRead(ctx context.Context, e *Env, t *sshTally) error {
 		case err != nil:
 			return sshJournalError(ctx, e, err, tooBig)
 		}
-		msgs := journalMessages(b)
-		if slices.ContainsFunc(msgs, func(m string) bool {
-			return slices.ContainsFunc(q.Skip, func(s string) bool { return strings.Contains(m, s) })
+		ents := journalRecords(b)
+		if slices.ContainsFunc(ents, func(e sshEntry) bool {
+			return slices.ContainsFunc(q.Skip, func(s string) bool { return strings.Contains(e.msg, s) })
 		}) {
 			return nil // le journalctl n'applique pas le motif : relire rendrait la même chose
 		}
-		top, method, filtered := t.add(msgs)
-		full := len(msgs) >= q.Entries || int64(len(b)) >= MaxJournal-MaxJournal/8
+		top, method, filtered := t.add(ents)
+		full := len(ents) >= q.Entries || int64(len(b)) >= MaxJournal-MaxJournal/8
 		if !full || !filtered || top == nil {
 			return nil // toute la semaine est lue, ou le journalctl ne filtre pas (une lecture)
 		}
@@ -356,14 +408,16 @@ func journalDir(ctx context.Context, e *Env) (string, error) {
 	return "", nil
 }
 
-// journalMessages extrait le champ MESSAGE de chaque ligne de « journalctl --output=json ».
-// Un message qui n'est pas de l'UTF-8 y est un tableau d'octets. Une ligne illisible (la
-// dernière, coupée par la limite de lecture) est ignorée.
-func journalMessages(b []byte) []string {
-	var out []string
+// journalRecords extrait le champ MESSAGE de chaque ligne de « journalctl --output=json », et
+// son heure (__REALTIME_TIMESTAMP, en microsecondes, que journalctl donne toujours). Un message
+// qui n'est pas de l'UTF-8 y est un tableau d'octets. Une ligne illisible (la dernière, coupée
+// par la limite de lecture) est ignorée.
+func journalRecords(b []byte) []sshEntry {
+	var out []sshEntry
 	for _, l := range strings.Split(string(b), "\n") {
 		var ent struct {
 			Message json.RawMessage `json:"MESSAGE"`
+			At      string          `json:"__REALTIME_TIMESTAMP"`
 		}
 		if l == "" || json.Unmarshal([]byte(l), &ent) != nil || len(ent.Message) == 0 {
 			continue
@@ -376,28 +430,44 @@ func journalMessages(b []byte) []string {
 			}
 			s = string(raw)
 		}
-		out = append(out, s)
+		e := sshEntry{msg: s}
+		if us, err := strconv.ParseInt(ent.At, 10, 64); err == nil && us > 0 {
+			e.at = time.UnixMicro(us).UTC()
+		}
+		out = append(out, e)
 	}
 	return out
 }
 
 // sshLogin : les connexions réussies d'un compte depuis une adresse.
 type sshLogin struct {
-	acct, ip string
-	n        int // le plus grand nombre vu dans une lecture (chacune contient les précédentes)
-	methods  []string
-	partial  bool // ses connexions remplissaient une lecture : il y en a au moins n
-	rootPw   string
+	acct, ip   string
+	n          int // le plus grand nombre vu dans une lecture (chacune contient les précédentes)
+	methods    []string
+	partial    bool // ses connexions remplissaient une lecture : il y en a au moins n
+	rootPw     string
+	rootPwN    int       // connexions de root par mot de passe, comptées comme n
+	rootPwLast time.Time // la plus récente (zéro : heure inconnue)
 }
 
-// seen compte une connexion de plus dans la lecture en cours (n : son rang dans cette lecture).
-func (g *sshLogin) seen(n int, method string) {
+// rootPassword : une méthode par mot de passe, celle que la règle signale pour root.
+func rootPassword(method string) bool {
+	return method == "password" || strings.HasPrefix(method, "keyboard-interactive")
+}
+
+// seen compte une connexion de plus dans la lecture en cours (n : son rang dans cette lecture ;
+// pw : son rang parmi celles de root par mot de passe).
+func (g *sshLogin) seen(n, pw int, method string, at time.Time) {
 	g.n = max(g.n, n)
 	if !slices.Contains(g.methods, method) {
 		g.methods = append(g.methods, method)
 	}
-	if g.acct == rootUser && g.rootPw == "" && (method == "password" || strings.HasPrefix(method, "keyboard-interactive")) {
-		g.rootPw = method
+	if pw > 0 {
+		g.rootPw = cmp.Or(g.rootPw, method)
+		g.rootPwN = max(g.rootPwN, pw)
+		if at.After(g.rootPwLast) {
+			g.rootPwLast = at
+		}
 	}
 }
 
@@ -413,15 +483,16 @@ func newSSHTally() *sshTally { return &sshTally{by: map[string]*sshLogin{}} }
 // fréquents de cette lecture avec leur méthode (ce que la lecture suivante écarte : une
 // connexion de root par mot de passe depuis l'adresse d'un outil qui se connecte par clé reste
 // lue), et si tous les messages étaient des connexions (le journalctl a appliqué le motif).
-func (t *sshTally) add(lines []string) (top *sshLogin, topMethod string, filtered bool) {
+func (t *sshTally) add(entries []sshEntry) (top *sshLogin, topMethod string, filtered bool) {
 	count := map[string]int{}    // compte@adresse
 	byMethod := map[string]int{} // méthode compte@adresse
+	rootPw := map[string]int{}   // compte@adresse, connexions de root par mot de passe
 	filtered = true
 	best := 0
-	for _, l := range lines {
-		m := sshAccepted.FindStringSubmatch(l)
+	for _, e := range entries {
+		m := sshAccepted.FindStringSubmatch(e.msg)
 		if m == nil {
-			filtered = filtered && (l == "" || strings.HasPrefix(l, "Accepted "))
+			filtered = filtered && (e.msg == "" || strings.HasPrefix(e.msg, "Accepted "))
 			continue
 		}
 		method, acct, ip := m[1], m[2], m[3]
@@ -433,7 +504,10 @@ func (t *sshTally) add(lines []string) (top *sshLogin, topMethod string, filtere
 			t.order = append(t.order, key)
 		}
 		count[key]++
-		g.seen(count[key], method)
+		if acct == rootUser && rootPassword(method) {
+			rootPw[key]++
+		}
+		g.seen(count[key], rootPw[key], method, e.at)
 		mk := method + " " + key
 		byMethod[mk]++
 		if byMethod[mk] > best {
@@ -441,6 +515,25 @@ func (t *sshTally) add(lines []string) (top *sshLogin, topMethod string, filtere
 		}
 	}
 	return top, topMethod, filtered
+}
+
+// rootDetail : de quoi reconnaître les connexions de root par mot de passe d'une adresse :
+// leur nombre et l'heure de la dernière (UTC), dans le journal lu.
+func (g *sshLogin) rootDetail() string {
+	n := strconv.Itoa(g.rootPwN)
+	if g.partial {
+		n = "au moins " + n
+	}
+	word := " connexion"
+	if g.rootPwN > 1 {
+		word += "s"
+	}
+	d := "méthode " + g.rootPw + " ; " + n + word + " de root par mot de passe depuis " + g.ip +
+		" dans le journal lu (une semaine au plus)"
+	if !g.rootPwLast.IsZero() {
+		d += ", la dernière le " + g.rootPwLast.UTC().Format("2006-01-02 à 15:04") + " UTC"
+	}
+	return d
 }
 
 // observations : une par compte et par adresse, avec le nombre de connexions, et l'accès de
@@ -462,7 +555,7 @@ func (t *sshTally) observations() []Observation {
 		if g.rootPw != "" {
 			out = append(out, Observation{
 				Check: checkSSHLogins, Key: "sshroot:" + g.ip, Kind: KindRule, Severity: SevHigh,
-				Title: "Connexion de root par mot de passe depuis " + g.ip, Detail: "méthode " + g.rootPw,
+				Title: "Connexion de root par mot de passe depuis " + g.ip, Detail: g.rootDetail(),
 			})
 		}
 	}

@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -867,5 +868,86 @@ func TestIncusVMJournalSweepsLeftovers(t *testing.T) {
 	}
 	if strings.Join(names, ",") != "argonis-journal-222,autre" {
 		t.Fatalf("après la lecture : %v", names)
+	}
+}
+
+// Après une mise à jour d'Argonis, le contrôle n'attend pas l'heure creuse du lendemain : un
+// contrôle qui était impossible (le journal de systemd que l'ancienne version ne lisait pas)
+// se refait peu après le démarrage. Une fois par démarrage : s'il ne s'achève pas, ou si le
+// contrôle reste impossible, il ne tourne pas en boucle.
+func TestIntrusionRedoneAfterUpdate(t *testing.T) {
+	src := &fakeIntrusionSource{}
+	src.set(IntrusionTarget{Node: "infra.a", Reader: intrusion.NewMemReader(healthyFS())})
+	c, st, _ := newIntrusionCollector(t, src)
+	ctx := context.Background()
+	wait := func() {
+		t.Helper()
+		for i := 0; i < 500 && c.intrusionBusy.Load(); i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	recent := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339) // dernier passage : pas dû avant demain
+	_ = st.SetMeta(ctx, store.MetaIntrusionLast, recent)
+	_ = st.SetMeta(ctx, store.MetaIntrusionVersion, "v0.20.0")
+
+	c.Version = "v0.20.0" // même version : on attend l'heure creuse
+	c.startIntrusion(ctx)
+	wait()
+	if n := src.calls.Load(); n != 0 {
+		t.Fatalf("%d passages sans mise à jour : il n'était pas dû", n)
+	}
+
+	c.Version = "v0.20.1" // mise à jour
+	c.startIntrusion(ctx)
+	wait()
+	if n := src.calls.Load(); n != 1 {
+		t.Fatalf("%d passages après la mise à jour, 1 attendu", n)
+	}
+	if v, _ := st.Meta(ctx, store.MetaIntrusionVersion); v != "v0.20.1" {
+		t.Fatalf("version du passage : %q", v)
+	}
+	// Le passage ne s'est pas achevé (version d'avant restée) : pas de nouvel essai avant le
+	// démarrage suivant, quel que soit le nombre de tours.
+	_ = st.SetMeta(ctx, store.MetaIntrusionVersion, "v0.20.0")
+	for range 3 {
+		c.startIntrusion(ctx)
+		wait()
+	}
+	if n := src.calls.Load(); n != 1 {
+		t.Fatalf("%d passages : le passage d'après la mise à jour ne se refait qu'une fois par démarrage", n)
+	}
+	// Désactivé : rien, même après une mise à jour.
+	c2, st2, _ := newIntrusionCollector(t, src)
+	c2.IntrusionEvery, c2.Version = 0, "v0.20.1"
+	_ = st2.SetMeta(ctx, store.MetaIntrusionLast, recent)
+	_ = st2.SetMeta(ctx, store.MetaIntrusionVersion, "v0.20.0")
+	c2.startIntrusion(ctx)
+	if c2.intrusionBusy.Load() || src.calls.Load() != 1 {
+		t.Fatal("contrôle désactivé : aucun passage")
+	}
+}
+
+// Le journal d'une instance, lu depuis l'hôte par un journalctl qui n'applique pas le motif
+// (sans PCRE2) : un nom d'utilisateur forgé ou une élévation par sudo n'y deviennent pas une
+// connexion de root.
+func TestIncusJournalNeverMisattributesRoot(t *testing.T) {
+	old := journalFiles
+	journalFiles = func(context.Context, []*os.File, intrusion.JournalQuery, int64) ([]byte, error) {
+		var b strings.Builder
+		for _, m := range []string{
+			"Invalid user x Accepted password for root from 203.0.113.66 port 22 from 198.51.100.4 port 5555",
+			"pam_unix(sudo:session): session opened for user root(uid=0) by debian(uid=1000)",
+			"Accepted publickey for debian from 203.0.113.10 port 51234 ssh2",
+		} {
+			fmt.Fprintf(&b, "{\"MESSAGE\":%q}\n", m)
+		}
+		return []byte(b.String()), nil
+	}
+	t.Cleanup(func() { journalFiles = old })
+	m := intrusion.NewMemReader(map[string]string{"/var/log/journal/0123/system.journal": "journal"})
+	rd := IncusReader{API: memIncusFiles{m}, In: incus.Instance{Name: "k3s-1", Type: "virtual-machine"}}
+	res := intrusion.Run(context.Background(), []intrusion.Check{intrusion.CheckSSHLogins}, intrusion.NewEnv(rd, nil, nil), 0)
+	if len(res.Observations) != 1 || res.Observations[0].Key != "ssh:debian@203.0.113.10" {
+		t.Fatalf("seule la connexion de debian : %+v", res.Observations)
 	}
 }

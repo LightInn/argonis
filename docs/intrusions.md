@@ -14,9 +14,11 @@ Des fichiers connus, jamais un parcours des disques :
 | tâches planifiées, unités systemd | une commande dont le **programme lancé** est dans `/tmp`, `/var/tmp`, `/dev/shm` ou un dossier caché (pas ses arguments : `find /tmp -delete` est sans suite) | cron, `cron.d`, `cron.*`, unités et minuteurs |
 | démarrage et accès | | `rc.local`, `sshd_config`, `pam.d`, `profile.d`, `ld.so.conf*`, `sudoers`, `sudoers.d` |
 | ports | | ports TCP et UDP en écoute (`/proc/net`), sauf les ports éphémères (≥ 32768) de la boucle locale et de l'UDP, qui changent chaque jour |
-| connexions SSH | une connexion de root par mot de passe | qui se connecte, et d'où, une ligne par compte et par adresse avec le nombre de connexions (fin de `auth.log`, sinon journal de systemd : les seules connexions réussies de la dernière semaine, aussi dans les conteneurs et les VM Incus) |
+| connexions SSH | une connexion de root par mot de passe (avec leur nombre et l'heure de la dernière, en UTC ; « vérifier » donne le `journalctl` qui les montre) | qui se connecte, et d'où, une ligne par compte et par adresse avec le nombre de connexions (fin de `auth.log`, sinon journal de systemd : les seules connexions réussies de la dernière semaine, aussi dans les conteneurs et les VM Incus) |
 
 Dans le journal de systemd, seules les connexions réussies sont lues (`journalctl --grep`), au plus 2000 par lecture. Sur un serveur exposé, les dizaines de milliers de refus d'une semaine ne prennent donc pas leur place. Un outil de déploiement qui se connecte en boucle (Coolify) peut à lui seul remplir une lecture. Il est alors compté (« au moins … ») puis écarté de la lecture suivante, qui remonte la semaine pour les autres comptes : quatre lectures au plus. Seule sa méthode est écartée : un mot de passe root depuis la même adresse reste vu. Un `journalctl` sans filtre de motif ne fait qu'une lecture utile.
+
+Une connexion n'est lue qu'au début d'un message de sshd : un nom d'utilisateur refusé, que sshd recopie tel quel (« Invalid user … »), ne peut pas en fabriquer une, ni une élévation par `sudo` ou `su`. Dans `auth.log`, seules les lignes du programme `sshd` (ou `sshd-session`) sont lues ; syslog ne sait pas qui écrit, et un compte local peut encore s'y faire passer pour sshd (`logger -p auth -t sshd`). Le journal de systemd, lui, sait de quelle unité vient chaque entrée.
 
 Le journal de systemd d'une VM Incus (un nœud k3s, souvent) est lu par l'API de fichiers de son agent, puis par le `journalctl` de l'hôte ; pour lui, rien n'est exécuté dans la VM. Les fichiers du journal système sont lus du plus récent au plus ancien, au plus quatre et 128 Mo par passage, copiés sur le disque de l'hôte (à côté de la base), jamais en mémoire, puis effacés. Avec les réglages par défaut de journald, le fichier actif tient toujours dans ce budget ; sinon le contrôle reste impossible, et le motif dit le réglage qui le rend lisible (`SystemMaxFileSize=128M` dans le `journald.conf` de la VM).
 
@@ -52,7 +54,7 @@ Un écart est de gravité haute, donc alerte au seuil par défaut, quand il ouvr
 
 Le contrôle est lent à dessein : une machine à la fois, un fichier à la fois, au plus 50 fichiers et 5 Mio par seconde, 1 Mio par fichier, fin des journaux seulement, priorité CPU minimale du fil sous Linux, 10 minutes au plus par machine, heure creuse. Un fichier dont la taille et la date n'ont pas changé n'est pas relu. Chaque passage note ce qu'il a coûté (durée, fichiers, octets, CPU), affiché dans l'onglet.
 
-Fréquence et heure : `intrusion.interval` (`ARGONIS_INTRUSION_INTERVAL`, `24h`, au moins `1h` ; `off` le coupe) et `intrusion.hour` (`ARGONIS_INTRUSION_HOUR`, `3`, heure du serveur), dans **Réglages › Analyses**.
+Fréquence et heure : `intrusion.interval` (`ARGONIS_INTRUSION_INTERVAL`, `24h`, au moins `1h` ; `off` le coupe) et `intrusion.hour` (`ARGONIS_INTRUSION_HOUR`, `3`, heure du serveur), dans **Réglages › Analyses**. Après une mise à jour d'Argonis, sur le principal comme sur un secondaire, le passage se refait peu après le démarrage, sans attendre l'heure creuse : un contrôle que l'ancienne version ne savait pas faire (« impossible ») est refait par la nouvelle. Une fois par démarrage : s'il reste impossible, il n'est pas relancé en boucle.
 
 ## Ce que ce contrôle ne voit pas
 

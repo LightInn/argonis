@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -141,4 +142,46 @@ func waitIdle(t *testing.T, p *IntrusionPlan) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("passage jamais terminé")
+}
+
+// Après une mise à jour d'Argonis, le secondaire refait son passage au démarrage, sans
+// attendre l'heure creuse du lendemain ; une fois par démarrage. Le fichier d'avant (l'heure
+// seule) se lit encore, comme un passage d'une version inconnue.
+func TestSecondaryIntrusionRedoneAfterUpdate(t *testing.T) {
+	ctx := context.Background()
+	p := startPrimary(t)
+	var hosts atomic.Int32
+	a := newAgent(t, p, 0, &hosts, npm)
+	last := filepath.Join(t.TempDir(), "intrusion-last")
+	var passes atomic.Int32
+	plan := func() *IntrusionPlan {
+		return &IntrusionPlan{Every: 24 * time.Hour, Hour: 3, LastPath: last, Pass: func(context.Context) report.Intrusion {
+			passes.Add(1)
+			return report.Intrusion{Ran: map[string]bool{"comptes": true}}
+		}}
+	}
+	recent := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	if err := os.WriteFile(last, []byte(recent+"\n"), 0o600); err != nil { // format d'avant
+		t.Fatal(err)
+	}
+	a.Version = "v0.20.1"
+	a.Intrusion = plan()
+	a.intrusionTick(ctx)
+	waitIdle(t, a.Intrusion)
+	if n := passes.Load(); n != 1 {
+		t.Fatalf("%d passages après la mise à jour, 1 attendu", n)
+	}
+	a.Intrusion.retryAt = time.Time{}
+	a.intrusionTick(ctx)
+	waitIdle(t, a.Intrusion)
+	a.Intrusion = plan() // redémarrage, même version : on attend l'heure creuse
+	a.intrusionTick(ctx)
+	waitIdle(t, a.Intrusion)
+	if n := passes.Load(); n != 1 {
+		t.Fatalf("%d passages : même version, rien n'est dû", n)
+	}
+	b, _ := os.ReadFile(last)
+	if f := strings.Fields(string(b)); len(f) != 2 || f[1] != "v0.20.1" {
+		t.Fatalf("fichier du dernier passage : %q", b)
+	}
 }

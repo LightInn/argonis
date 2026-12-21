@@ -229,8 +229,13 @@ func verify(check, key, path, pkg string) string {
 	case checkPorts:
 		return "ss -lntup " + portFilter(key)
 	case checkSSHLogins:
-		_, ip, _ := strings.Cut(name, "@")
-		return `journalctl -u ssh -u sshd -g "from ` + w(cmp.Or(ip, name), phAddr) + ` "`
+		// Le filtre exact des connexions du signal, ancré comme le contrôle : un nom
+		// d'utilisateur refusé qui contiendrait le même texte n'est pas montré.
+		user, ip, ok := strings.Cut(name, "@")
+		if kind == "sshroot" || !ok {
+			user, ip = rootUser, name
+		}
+		return `journalctl -u ssh -u sshd -u "sshd@*" -g "^Accepted .* for ` + w(user, phAccount) + ` from ` + w(ip, phAddr) + ` port "`
 	case checkPreload:
 		return "cat /etc/ld.so.preload"
 	}

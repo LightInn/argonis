@@ -176,6 +176,7 @@ var templateIdents = []string{
 	"High",
 	"Hint",
 	"History",
+	"HookFolders",
 	"Host",
 	"HostID",
 	"Hosts",

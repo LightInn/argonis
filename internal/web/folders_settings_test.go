@@ -269,3 +269,46 @@ func TestRuleDeadPatterns(t *testing.T) {
 	}
 }
 
+// TestHookFolderMenu : la destination d'un dossier se choisit dans un menu « Pour », à côté de
+// l'adresse (toujours masquée) ; « dossier=nom » tapé après l'adresse reste lu.
+func TestHookFolderMenu(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	if _, body, _ := get(t, h, "GET", "/parametres?tab=alerts", nil); strings.Contains(body, `name="folder"`) {
+		t.Error("sans dossier, pas de menu « Pour »")
+	}
+	if _, err := settings.Save(ctx, st, srv.Fallback, settings.Change{Set: map[string]string{"fleet.folders": "client-a=project:perso*"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.publishFleetRules(ctx, "fleet.folders"); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, h, "GET", "/parametres?tab=alerts", nil)
+	for _, want := range []string{`type="password" name="url"`, `<select name="folder">`, `<option value="">tout le parc</option>`, `<option value="client-a">dossier client-a (1 cible)</option>`, `<option value="-">les cibles sans dossier</option>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("menu « Pour » : %q absent", want)
+		}
+	}
+	w := post(t, h, "/parametres/destinations/add", url.Values{"url": {"https://ntfy.sh/argonis-dossier"}, "folder": {"client-a"}}, true)
+	if !strings.Contains(w.Body.String(), "dossier client-a") {
+		t.Errorf("destination du dossier : %s", w.Body.String())
+	}
+	post(t, h, "/parametres/destinations/add", url.Values{"url": {"https://ntfy.sh/argonis-ancien dossier=-"}}, true)
+	post(t, h, "/parametres/destinations/add", url.Values{"url": {"https://ntfy.sh/argonis-tout"}, "folder": {""}}, true)
+	v, err := settings.Load(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "ntfy:https://ntfy.sh/argonis-dossier dossier=client-a\nntfy:https://ntfy.sh/argonis-ancien dossier=-\nntfy:https://ntfy.sh/argonis-tout"
+	if v["alerts.webhooks"] != want {
+		t.Errorf("destinations enregistrées :\n%s\nattendu :\n%s", v["alerts.webhooks"], want)
+	}
+	if w := post(t, h, "/parametres/destinations/add", url.Values{"url": {"https://ntfy.sh/x"}, "folder": {"mon dossier"}}, true); !strings.Contains(w.Body.String(), "Renommez-le") {
+		t.Errorf("un nom de dossier avec une espace : %s", w.Body.String())
+	}
+}

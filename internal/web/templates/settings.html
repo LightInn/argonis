@@ -114,6 +114,11 @@
 </ul>{{else}}<p class="empty">Aucune destination : Argonis n'envoie aucune alerte.</p>{{end}}
 <form class="inline-add" hx-post="/parametres/destinations/add" hx-target="#settings-panel" hx-swap="outerHTML">
   <input type="password" name="url" placeholder="https://discord.com/api/webhooks/… · slack: · ntfy: · json:" autocomplete="off" spellcheck="false" aria-label="Adresse de la destination">
+  {{with $.HookFolders}}<label class="hook-for small">Pour <select name="folder">
+    <option value="">tout le parc</option>
+    {{range .}}<option value="{{.Name}}"{{if not (hookFolderOK .Name)}} disabled{{end}}>dossier {{.Name}} ({{.Targets}} {{plural .Targets "cible" "cibles"}})</option>{{end}}
+    <option value="-">les cibles sans dossier</option>
+  </select></label>{{end}}
   <button class="btn">Ajouter</button>
 </form>
 <p class="muted small">{{.Help}}</p>

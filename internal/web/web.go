@@ -975,6 +975,7 @@ var funcs = template.FuncMap{
 	"exportURL":        exportURL,
 	"folderOf":         folderOf,
 	"folderLabel":      folderLabel,
+	"hookFolderOK":     hookFolderOK,
 	"outageLabel":      store.OutageLabel,
 	"stageLabel":       store.StageLabel,
 	"labelCriticality": store.LabelCriticality,

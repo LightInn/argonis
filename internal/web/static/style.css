@@ -458,6 +458,8 @@ form.src { margin: 10px 0 0; color: var(--t2); }
 .hooks li { display: flex; gap: 10px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .inline-add { display: flex; gap: 8px; margin: 16px 0 4px; max-width: 860px; }
 .inline-add input { flex: 1; min-width: 0; } /* sa largeur par défaut débordait à 375 px */
+.inline-add .hook-for { display: flex; gap: 6px; align-items: center; white-space: nowrap; color: var(--t2); }
+@media (max-width: 640px) { .inline-add:has(.hook-for) { flex-wrap: wrap; } .inline-add:has(.hook-for) input { flex-basis: 100%; } }
 dl.legend { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 12px 0; }
 dl.legend dd { margin: 0; color: var(--t3); }
 .release { padding: 12px 18px; margin: 8px 0; }

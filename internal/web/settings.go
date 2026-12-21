@@ -77,6 +77,8 @@ type settingsData struct {
 	// Dossiers : ce que désigne chaque règle enregistrée (clé : réglage, NUL, ligne)
 	Previews map[string]rulePreviewText
 	Unfiled  store.Unfiled // ce qui reste sans dossier, sous les règles
+	// Alertes : les dossiers auxquels réserver une destination (menu « Pour »)
+	HookFolders []store.Folder
 
 	// Connecteurs et mises à jour
 	Feeds        map[string]store.Feed
@@ -114,6 +116,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 	case settings.GroupAlerts:
 		d.Test = settings.LastTest(ctx, s.Store)
 		d.Report = settings.LastReport(ctx, s.Store)
+		d.HookFolders, err = s.Store.Folders(ctx)
 	case settings.GroupConnectors:
 		err = s.connectorsData(ctx, &d)
 	case settings.GroupScan:
@@ -702,9 +705,9 @@ func (s *Server) webhookAction(w http.ResponseWriter, r *http.Request) {
 	const key = "alerts.webhooks"
 	switch r.PathValue("action") {
 	case "add":
-		u := r.PostForm.Get("url")
-		if u == "" {
-			s.settingsPanel(w, r, settings.GroupAlerts, "", inputError("Collez l'adresse de la destination."))
+		u, err := hookWithFolder(r.PostForm.Get("url"), r.PostForm.Get("folder"))
+		if err != nil {
+			s.settingsPanel(w, r, settings.GroupAlerts, "", err)
 			return
 		}
 		if _, err := settings.Save(ctx, s.Store, s.Fallback, settings.Change{Append: map[string]string{key: u}}); err != nil {
@@ -730,6 +733,28 @@ func (s *Server) webhookAction(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// hookWithFolder : l'adresse saisie, réservée au dossier choisi dans le menu « Pour » ("" : tout
+// le parc, store.NoFolder : les cibles sans dossier). Le menu l'emporte sur un « dossier=nom »
+// tapé après l'adresse (l'ancienne façon, toujours lue).
+func hookWithFolder(u, folder string) (string, error) {
+	u, folder = strings.TrimSpace(u), strings.TrimSpace(folder)
+	switch {
+	case u == "":
+		return "", inputError("Collez l'adresse de la destination.")
+	case folder == "":
+		return u, nil
+	case !hookFolderOK(folder):
+		return "", inputError("Ce dossier ne peut pas recevoir de destination : son nom contient une espace, une virgule ou un signe égal. Renommez-le dans les règles.")
+	}
+	return u + " dossier=" + folder, nil
+}
+
+// hookFolderOK : le nom d'un dossier s'écrit-il après une adresse (« dossier=nom », sans
+// séparateur) ?
+func hookFolderOK(folder string) bool {
+	return folder != "" && len(folder) <= 200 && !strings.ContainsAny(folder, " ,=;\t\n")
 }
 
 // testAlert demande un message d'essai, s'il y a au moins une destination.

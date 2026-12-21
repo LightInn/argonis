@@ -56,7 +56,7 @@ Le score est la priorité du geste sur 10 : `10.0` sans mot de passe ni authenti
 
 **Décisions.** Un geste décidé (en cours, reporté, risque accepté) n'alerte plus, jusqu'à ce que sa décision tombe ([Décider d'un geste entier](failles.md#décider-dun-geste-entier)).
 
-**Par dossier.** `https://… dossier=client-a` dans une destination n'y envoie que les failles de ce dossier ([Dossiers et étiquettes](dossiers.md)).
+**Par dossier.** Le menu « Pour » à côté de l'adresse d'une destination la réserve aux failles d'un dossier ; `https://… dossier=client-a` dans `ARGONIS_WEBHOOKS` fait de même ([Dossiers et étiquettes](dossiers.md)).
 
 **Autres alertes.** Les mêmes destinations reçoivent `#PREANNONCE`, `#SILENCE` et `#RETOUR` (veille, ci-dessous), `#INTRUSION` ([Détecter une intrusion](intrusions.md)) et `#ACCES` ([Sécurité de l'accès](acces.md)).
 

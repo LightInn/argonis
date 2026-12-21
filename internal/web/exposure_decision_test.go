@@ -72,3 +72,42 @@ func TestExposureDecisionFromDashboard(t *testing.T) {
 		t.Errorf("cible inconnue : %d", w.Code)
 	}
 }
+
+// QA 10 : avec le chart seul (aucune cible hôte pour le nœud), un pod publié sur des adresses
+// privées garde le bonus, mais la page des failles ne l'affirme pas exposé : « exposée ? », et
+// la raison « exposed » est une hypothèse, cohérente avec le geste « Vérifier ».
+func TestExposureUnsureFromDashboard(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	if err := st.ReplacePackages(ctx, "image:mongo", []store.Pkg{{Ecosystem: "Debian:12", Name: "libssl3", Version: "3.0.11-1"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SyncTargets(ctx, "prod", []store.Target{{
+		ID: "prod/pod:mongo", Kind: store.KindContainer, Name: "data/mongo", Image: "mongo:7", Source: "image:mongo", State: "running", Own: true,
+		PublicPorts: []string{"0.0.0.0:30017->27017/tcp"}, Addresses: []string{"172.31.5.10"},
+		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Namespace: "data", Workload: "StatefulSet/mongo"},
+	}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertVuln(ctx, store.Vuln{ID: "SSL-1", Severity: "HIGH", Score: 7.5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:12", Name: "libssl3", Version: "3.0.11-1"}, []store.PkgVuln{{VulnID: "SSL-1", Fixed: "3.0.15-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := New(st, "", "test")
+	code, body, _ := get(t, srv.Handler(), "GET", "/failles", nil)
+	if code != http.StatusOK {
+		t.Fatalf("page : %d", code)
+	}
+	for _, w := range []string{"exposée ?", "Peut être joignable de l&#39;extérieur : port publié, aucune adresse publique lue, à vérifier."} {
+		if !strings.Contains(body, w) {
+			t.Errorf("%q absent de la page", w)
+		}
+	}
+	for _, w := range []string{`<span class="exposed small">exposée</span>`, "La cible est joignable de l&#39;extérieur."} {
+		if strings.Contains(body, w) {
+			t.Errorf("%q affirmé sur la page", w)
+		}
+	}
+}

@@ -147,13 +147,24 @@ type Item struct {
 	KEV      bool
 	EPSS     float64
 	Exposed  bool
-	Fixed    string
-	Targets  []string
-	Finding  store.Finding // le constat le plus pressant
-	Gesture  string        // geste du plan d'action qui regroupe plusieurs failles, ou base ouverte (vide : une faille)
+	// ExposureUnsure : Exposed ne repose que sur des cibles dont l'exposition est à vérifier.
+	ExposureUnsure bool
+	Fixed          string
+	Targets        []string
+	Finding        store.Finding // le constat le plus pressant
+	Gesture        string        // geste du plan d'action qui regroupe plusieurs failles, ou base ouverte (vide : une faille)
 	// open : alerte d'un geste d'exposition (exposure.go), sans faille ; pressing : elle n'attend
 	// pas le message du jour (base sans mot de passe).
 	open, pressing bool
+}
+
+// withExposure ajoute l'exposition d'un constat : exposée si l'un l'est, à vérifier tant
+// qu'aucun ne l'est sûrement.
+func (i Item) withExposure(f store.Finding) Item {
+	sure := (i.Exposed && !i.ExposureUnsure) || (f.Exposed && !f.ExposureUnsure)
+	i.Exposed = i.Exposed || f.Exposed
+	i.ExposureUnsure = i.Exposed && !sure
+	return i
 }
 
 // Pressing : l'alerte n'attend pas le message du jour.
@@ -279,8 +290,10 @@ type webhookItem struct {
 	KEV      bool     `json:"kev"`
 	EPSS     float64  `json:"epss"`
 	Exposed  bool     `json:"exposed"`
-	Fixed    string   `json:"fixed"`
-	Gesture  string   `json:"gesture,omitempty"` // alerte d'un geste qui corrige plusieurs failles (id du plan d'action)
+	// ExposureUnsure : exposed n'est qu'une hypothèse (port publié, aucune adresse publique lue).
+	ExposureUnsure bool   `json:"exposure_unsure,omitempty"`
+	Fixed          string `json:"fixed"`
+	Gesture        string `json:"gesture,omitempty"` // alerte d'un geste qui corrige plusieurs failles (id du plan d'action)
 }
 
 // webhookBody : l'alerte générique, pour un webhook quelconque.
@@ -302,7 +315,7 @@ func genericBody(a Alert, text string) webhookBody {
 		w := webhookItem{
 			ID: i.ID, Score: i.Score, Tag: i.Tag.Code, Project: i.Project, Summary: i.Summary,
 			Link: i.Link, Status: i.Status, Targets: i.Targets, Priority: i.Priority, Level: i.Level, KEV: i.KEV, EPSS: i.EPSS,
-			Exposed: i.Exposed, Fixed: i.Fixed, Gesture: i.Gesture,
+			Exposed: i.Exposed, ExposureUnsure: i.ExposureUnsure, Fixed: i.Fixed, Gesture: i.Gesture,
 		}
 		if !i.open { // une base ouverte n'a ni faille ni paquet (Finding vide)
 			w.CVEs, w.Package, w.Version = i.Finding.CVEs, i.Finding.Package, i.Finding.Version
@@ -497,7 +510,7 @@ func (n *Notifier) Items(ctx context.Context, fresh []store.Finding) []Item {
 		if !ok {
 			it := Item{
 				ID: f.VulnID, Score: f.Score, Summary: f.Summary, Status: impact.Status(f.CVEs, f.Fixed),
-				Priority: f.Priority, Level: f.Level(), KEV: f.KEV, EPSS: f.EPSS, Exposed: f.Exposed, Fixed: f.Fixed,
+				Priority: f.Priority, Level: f.Level(), KEV: f.KEV, EPSS: f.EPSS, Fixed: f.Fixed,
 				Link: LinkFor(n.Link, f.VulnID), Finding: f,
 			}
 			details := ""
@@ -516,7 +529,7 @@ func (n *Notifier) Items(ctx context.Context, fresh []store.Finding) []Item {
 		if !slices.Contains(out[k].Targets, name) {
 			out[k].Targets = append(out[k].Targets, name)
 		}
-		out[k].Exposed = out[k].Exposed || f.Exposed
+		out[k] = out[k].withExposure(f)
 	}
 	for i := range out {
 		out[i].Project = projects(out[i].Targets)

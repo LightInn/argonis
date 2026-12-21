@@ -144,30 +144,32 @@ type Risk struct {
 
 // Finding est une faille sur un paquet d'une cible.
 type Finding struct {
-	TargetID       string     `json:"target_id"`
-	Node           string     `json:"node"`
-	TargetName     string     `json:"target_name"`
-	CoolifyName    string     `json:"coolify_name,omitempty"`
-	CoolifyProject string     `json:"coolify_project,omitempty"`
-	Project        string     `json:"project,omitempty"` // v0.5
-	Cluster        string     `json:"cluster,omitempty"` // v0.12 : cluster Kubernetes d'un pod
-	Ecosystem      string     `json:"ecosystem"`
-	Package        string     `json:"package"`
-	Binaries       []string   `json:"binaries,omitempty"` // paquets binaires installés pour ce paquet source (qemu-utils pour qemu)
-	Version        string     `json:"version"`
-	VulnID         string     `json:"vuln_id"`
-	CVEs           []string   `json:"cves"`
-	Summary        string     `json:"summary"`
-	Severity       string     `json:"severity"`
-	Score          float64    `json:"score"`
-	Fixed          string     `json:"fixed"`
-	FirstSeen      time.Time  `json:"first_seen"`
-	Priority       int        `json:"priority"`       // 0 à 100
-	Level          string     `json:"priority_level"` // urgent, haute, moyenne, basse
-	KEV            bool       `json:"kev"`
-	Ransomware     bool       `json:"ransomware"`
-	EPSS           float64    `json:"epss"`
-	Exposed        bool       `json:"exposed"`
+	TargetID       string    `json:"target_id"`
+	Node           string    `json:"node"`
+	TargetName     string    `json:"target_name"`
+	CoolifyName    string    `json:"coolify_name,omitempty"`
+	CoolifyProject string    `json:"coolify_project,omitempty"`
+	Project        string    `json:"project,omitempty"` // v0.5
+	Cluster        string    `json:"cluster,omitempty"` // v0.12 : cluster Kubernetes d'un pod
+	Ecosystem      string    `json:"ecosystem"`
+	Package        string    `json:"package"`
+	Binaries       []string  `json:"binaries,omitempty"` // paquets binaires installés pour ce paquet source (qemu-utils pour qemu)
+	Version        string    `json:"version"`
+	VulnID         string    `json:"vuln_id"`
+	CVEs           []string  `json:"cves"`
+	Summary        string    `json:"summary"`
+	Severity       string    `json:"severity"`
+	Score          float64   `json:"score"`
+	Fixed          string    `json:"fixed"`
+	FirstSeen      time.Time `json:"first_seen"`
+	Priority       int       `json:"priority"`       // 0 à 100
+	Level          string    `json:"priority_level"` // urgent, haute, moyenne, basse
+	KEV            bool      `json:"kev"`
+	Ransomware     bool      `json:"ransomware"`
+	EPSS           float64   `json:"epss"`
+	Exposed        bool      `json:"exposed"`
+	// ExposureUnsure : exposed n'est qu'une hypothèse (port publié, aucune adresse publique lue).
+	ExposureUnsure bool       `json:"exposure_unsure,omitempty"`
 	Status         string     `json:"status"`                // open, in_progress, postponed, accepted, false_positive
 	StatusNote     string     `json:"status_note,omitempty"` // justification
 	Until          *time.Time `json:"postponed_until,omitempty"`
@@ -371,7 +373,7 @@ func FindingsOf(fs []store.Finding) []Finding {
 			TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
 			CoolifyProject: f.CoolifyProject, Project: f.Project, Cluster: store.ClusterOf(f.Deploy), Ecosystem: f.Ecosystem, Package: f.Package, Binaries: f.Binaries, Version: f.Version, VulnID: f.VulnID,
 			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
-			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed,
+			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed, ExposureUnsure: f.ExposureUnsure,
 			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,
 			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed), Stage: f.Stage(),
 			Folder: f.Folder, Labels: f.Labels, Path: f.Path, Suggested: suggestionOf(&f),

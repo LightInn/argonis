@@ -134,6 +134,7 @@ var templateIdents = []string{
 	"Exposable",
 	"Exposed",
 	"Exposure",
+	"ExposureUnsure",
 	"Failing",
 	"Family",
 	"Feed",

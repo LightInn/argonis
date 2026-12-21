@@ -725,9 +725,9 @@ func (in *snapInputs) assemble(now time.Time) []Finding {
 type assessKey struct {
 	pkgTraits
 
-	pkg            *pkgAgg
-	vuln           *vulnRow
-	third, exposed bool
+	pkg                    *pkgAgg
+	vuln                   *vulnRow
+	third, exposed, unsure bool
 }
 
 type assembly struct {
@@ -793,7 +793,7 @@ func (as *assembly) target(t *targetRow) {
 	known := as.in.known[t.ID] // seuls les hôtes ont un relevé d'écoute
 	ft := &FindingTarget{
 		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
-		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
+		Exposed: t.exposedFlag, ExposureUnsure: t.exposureUnsure(), Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
 		Image: t.Image, ImageDigest: t.ImageDigest, TagMoved: t.TagMoved, CoolifyGit: t.CoolifyGit, BuiltFrom: built, Deploy: t.Deploy, rebootPending: t.rebootRequired,
 		ImageSource: t.ImageSource, ImageRevision: t.ImageRevision,
 		Folder: t.Folder, Labels: t.Labels,
@@ -849,7 +849,7 @@ func (as *assembly) add(pft *FindingTarget, a *pkgAgg, k PkgKey, pv pvRow, tTria
 		f.Status, f.Note, f.Until = t.status, t.note, t.until
 	}
 	f.Priority = priority(f.Score, f.Severity, f.KEV, f.EPSS, f.Exposed, f.Criticality)
-	ak := assessKey{pkg: a, vuln: v, third: f.Origin == OriginUsed, exposed: f.Exposed, pkgTraits: tr}
+	ak := assessKey{pkg: a, vuln: v, third: f.Origin == OriginUsed, exposed: f.Exposed, unsure: f.ExposureUnsure, pkgTraits: tr}
 	res := as.assess(ak, k, &f)
 	f.Relevance, f.Reasons = res.Level, res.Reasons
 	if res.NoContext() {
@@ -869,7 +869,7 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 		Distro:        relevance.Distro{Status: dn.status, Note: dn.note},
 		OtherPlatform: v.otherPlatform, Disputed: v.disputed, Fixed: f.Fixed,
 		Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
-		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ServicesKnown: ak.servicesKnown, Service: ak.service, ByCPE: ak.cpe, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
+		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ServicesKnown: ak.servicesKnown, Service: ak.service, ByCPE: ak.cpe, ThirdParty: ak.third, Exposed: f.Exposed, ExposureUnsure: ak.unsure, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
 		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features, Start: ak.start,
 		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked, Binaries: a.binaries(), Path: a.path},
 		Now:   as.now,
@@ -1072,6 +1072,10 @@ type targetRow struct {
 	// startOf), dépliés seulement pour un paquet dont la pertinence en dépend.
 	startCmd, imageStart string
 }
+
+// exposureUnsure : la cible compte comme exposée sans qu'aucune adresse publique ne soit lue
+// (ExposurePrivate) : son exposition n'est qu'une hypothèse, à vérifier.
+func (t *targetRow) exposureUnsure() bool { return t.exposedFlag && t.Exposure == ExposurePrivate }
 
 // start : la commande que lance la cible (relevance.StartCommand), "" si inconnue.
 func (t *targetRow) start() string {

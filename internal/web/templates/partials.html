@@ -168,7 +168,7 @@
     {{if $f.Reasons}}{{template "why" $f}}{{end}}
     <ul class="f-targets">{{range .Members}}<li>
       {{if not $hideTarget}}<span><a href="/targets/{{pathEsc .TargetID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.TargetName}}{{end}}</a>
-        <span class="muted small">{{.Node}}{{if .CoolifyProject}} · {{.CoolifyProject}}{{end}}</span>{{if .Exposed}} <span class="exposed small">exposée</span>{{end}}</span>{{end}}
+        <span class="muted small">{{.Node}}{{if .CoolifyProject}} · {{.CoolifyProject}}{{end}}</span>{{if .ExposureUnsure}} <span class="muted small" title="Port publié, aucune adresse publique lue : à vérifier">exposée ?</span>{{else if .Exposed}} <span class="exposed small">exposée</span>{{end}}</span>{{end}}
       <span class="muted small">vue {{ago .FirstSeen}}</span>
       <span class="triage">{{template "triagecell" (cell .)}}</span>
     </li>{{end}}{{if .Hidden}}<li class="f-hidden"><a href="/vulns/{{pathEsc $f.VulnID}}">et {{.Hidden}} {{plural .Hidden "autre cible" "autres cibles"}}, sur la fiche de la faille →</a></li>{{end}}</ul>

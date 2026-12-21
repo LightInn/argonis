@@ -62,6 +62,26 @@ func hasReason(f Finding, code string) bool {
 	return slices.ContainsFunc(f.Reasons, func(r relevance.Reason) bool { return r.Code == code })
 }
 
+// reasonOf : la raison du code donné (vide : absente).
+func reasonOf(f Finding, code string) relevance.Reason {
+	for _, r := range f.Reasons {
+		if r.Code == code {
+			return r
+		}
+	}
+	return relevance.Reason{}
+}
+
+// remedyOf : le détail de l'option de remédiation du type donné.
+func remedyOf(f Finding, kind string) string {
+	for _, r := range f.Remedies("") {
+		if r.Kind == kind {
+			return r.Detail
+		}
+	}
+	return ""
+}
+
 // Issue 36 : un NodePort n'est ouvert sur Internet que si une adresse qui le publie est publique.
 // Adresses toutes privées, ULA, CGNAT : « Vérifier », pas urgent, sans bonus ni raison
 // « exposed », et le geste nomme les adresses lues.
@@ -94,12 +114,14 @@ func TestKubeNodePortPrivateNodes(t *testing.T) {
 	st = kubeExposeSeed(t, []string{"10.10.0.11", "203.0.113.9"}, ports, "")
 	if a, f := kubeExposeState(t, st, "k3s1/pod:mongo"); a == nil || a.ToCheck || !a.Urgent || !f.Exposed || f.Priority != 40 || !hasReason(f, "exposed") {
 		t.Errorf("adresse publique : geste %+v, exposé %v, priorité %d", a, f.Exposed, f.Priority)
+	} else if r := reasonOf(f, "exposed"); f.ExposureUnsure || r.Basis != relevance.Detected {
+		t.Errorf("adresse publique : à vérifier %v, raison %+v", f.ExposureUnsure, r)
 	}
 	// Adresses inconnues (identité qui ne lit pas les nœuds, secondaire plus ancien) : la règle
 	// d'avant, celle des ports publiés sur une machine privée (« Vérifier », bonus gardé).
 	st = kubeExposeSeed(t, nil, ports, "")
-	if a, f := kubeExposeState(t, st, "k3s1/pod:mongo"); a == nil || !a.ToCheck || !f.Exposed {
-		t.Errorf("adresses inconnues : geste %+v, exposé %v", a, f.Exposed)
+	if a, f := kubeExposeState(t, st, "k3s1/pod:mongo"); a == nil || !a.ToCheck || !f.Exposed || !f.ExposureUnsure || reasonOf(f, "exposed").Basis != relevance.Assumed {
+		t.Errorf("adresses inconnues : geste %+v, exposé %v, à vérifier %v", a, f.Exposed, f.ExposureUnsure)
 	}
 	// Cloud à NAT 1:1 : l'adresse publique n'est pas sur les nœuds, rien n'est rétrogradé.
 	st = kubeExposeSeed(t, []string{"172.31.5.10"}, ports, services.CloudAWS)
@@ -135,9 +157,16 @@ func TestKubeNodePortNoHostTarget(t *testing.T) {
 	if !f.Exposed || f.Priority != 40 || !hasReason(f, "exposed") {
 		t.Errorf("constat : exposé %v, priorité %d, raisons %v", f.Exposed, f.Priority, f.Reasons)
 	}
+	// QA 10 : le bonus reste, mais la raison ne dit pas un fait que le geste dit inconnu.
+	if r := reasonOf(f, "exposed"); !f.ExposureUnsure || r.Basis != relevance.Assumed || r.Text != relevance.ExposedUnsureText {
+		t.Errorf("raison exposed : à vérifier %v, %+v", f.ExposureUnsure, r)
+	}
+	if d := remedyOf(f, FixReduce); !strings.HasPrefix(d, "La cible peut être joignable") {
+		t.Errorf("réduire l'exposition : %q", d)
+	}
 	must(t, st.SetExposureDecision(ctx, "prod/pod:mongo", false, "Security Group fermé sur 30017"))
-	if _, f = kubeExposeState(t, st, "prod/pod:mongo"); f.Exposed || f.Priority != 30 {
-		t.Errorf("décision « pas exposée » : exposé %v, priorité %d", f.Exposed, f.Priority)
+	if _, f = kubeExposeState(t, st, "prod/pod:mongo"); f.Exposed || f.ExposureUnsure || f.Priority != 30 {
+		t.Errorf("décision « pas exposée » : exposé %v (à vérifier %v), priorité %d", f.Exposed, f.ExposureUnsure, f.Priority)
 	}
 }
 

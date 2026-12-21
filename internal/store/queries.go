@@ -164,8 +164,11 @@ type Finding struct {
 // FindingTarget : ce qu'un constat sait de sa cible, commun à tous les constats de la cible.
 type FindingTarget struct {
 	// rebootPending : la cible attend un redémarrage (noyau plus récent installé, pas démarré).
-	rebootPending  bool
-	Exposed        bool // cible joignable de l'extérieur
+	rebootPending bool
+	Exposed       bool // cible joignable de l'extérieur
+	// ExposureUnsure : Exposed n'est qu'une hypothèse (ExposurePrivate : port publié, aucune
+	// adresse publique lue, geste « Vérifier ») ; le bonus reste, la raison est « assumed ».
+	ExposureUnsure bool
 	TargetID       string
 	Node           string
 	TargetName     string

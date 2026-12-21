@@ -120,6 +120,9 @@ type Input struct {
 	// Fixed : version corrigée publiée pour ce paquet ("" : aucun correctif).
 	Fixed   string
 	Exposed bool
+	// ExposureUnsure : l'exposition n'est que supposée (port publié, aucune adresse publique lue,
+	// geste « Vérifier ») ; la raison exposed est alors une hypothèse, pas un fait.
+	ExposureUnsure bool
 	// ServicesKnown : les services de l'hôte qui écoutent ont été relevés ; Listening dit
 	// alors si ce paquet en porte un (aucune hypothèse ne s'applique : il est atteignable).
 	// Tant qu'ils ne le sont pas, tout paquet qui fournit d'ordinaire un démon (daemonSource)
@@ -510,10 +513,16 @@ func (as *assessment) verdict(in Input, os bool) Result {
 	return Result{Relevant, as.keepReasons(in, os)}
 }
 
+// ExposedUnsureText : la raison exposed quand l'exposition reste à vérifier.
+const ExposedUnsureText = "Peut être joignable de l'extérieur : port publié, aucune adresse publique lue, à vérifier."
+
 // keepReasons dit pourquoi un constat pertinent mérite qu'on s'y arrête.
 func (as *assessment) keepReasons(in Input, os bool) []Reason {
 	positive := as.positive
-	if in.Exposed {
+	switch {
+	case in.Exposed && in.ExposureUnsure:
+		positive = append(positive, Reason{"exposed", ExposedUnsureText, Assumed})
+	case in.Exposed:
 		positive = append(positive, Reason{"exposed", "La cible est joignable de l'extérieur.", Detected})
 	}
 	if in.ByCPE {

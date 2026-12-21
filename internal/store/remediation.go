@@ -159,6 +159,9 @@ func (f Finding) reduceRemedy() Remedy {
 	case f.Exposed && f.Role == RoleProxy:
 		red.Possible = true
 		red.Detail = "La cible est le point d'entrée : filtrer en amont (pare-feu, WAF, liste d'adresses) ou limiter les routes publiées."
+	case f.Exposed && f.ExposureUnsure:
+		red.Possible = true
+		red.Detail = "La cible peut être joignable de l'extérieur (port publié, aucune adresse publique lue) : vérifier d'Internet si le port répond ; s'il répond, retirer le port public, la placer derrière le proxy avec authentification ou la réserver au VPN."
 	case f.Exposed:
 		red.Possible = true
 		red.Detail = "La cible est joignable de l'extérieur : retirer le port public, la placer derrière le proxy avec authentification ou la réserver au VPN."

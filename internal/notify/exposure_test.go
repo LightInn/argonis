@@ -255,3 +255,29 @@ func TestOpenAdminAlerts(t *testing.T) {
 		t.Fatalf("annoncée deux fois :\n%s", msg)
 	}
 }
+
+// QA 10 : une alerte ne dit sa faille exposée « à vérifier » que si aucune de ses cibles ne
+// l'est sûrement ; le webhook générique le porte (exposure_unsure).
+func TestAlertExposureUnsure(t *testing.T) {
+	unsure := store.Finding{FindingTarget: &store.FindingTarget{Exposed: true, ExposureUnsure: true}}
+	sure := store.Finding{FindingTarget: &store.FindingTarget{Exposed: true}}
+	hidden := store.Finding{FindingTarget: &store.FindingTarget{}}
+	it := Item{Finding: store.Finding{FindingTarget: unsure.FindingTarget, FindingVuln: &store.FindingVuln{}, FindingPackage: &store.FindingPackage{}}}
+	it = it.withExposure(hidden)
+	it = it.withExposure(unsure)
+	if !it.Exposed || !it.ExposureUnsure {
+		t.Fatalf("à vérifier : %+v", it)
+	}
+	body, err := json.Marshal(genericBody(Alert{Items: []Item{it}}, ""))
+	if err != nil || !strings.Contains(string(body), `"exposure_unsure":true`) {
+		t.Errorf("webhook : %s %v", body, err)
+	}
+	it = it.withExposure(sure)
+	if !it.Exposed || it.ExposureUnsure {
+		t.Errorf("une cible sûrement exposée : %+v", it)
+	}
+	it = it.withExposure(unsure)
+	if it.ExposureUnsure {
+		t.Errorf("l'hypothèse ne remplace pas le fait : %+v", it)
+	}
+}

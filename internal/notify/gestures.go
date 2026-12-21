@@ -154,7 +154,8 @@ func (n *Notifier) gestureItem(ctx context.Context, a *store.Action, fs []store.
 	it.Gesture = a.ID
 	for _, f := range fs {
 		it.Score = max(it.Score, f.Score)
-		it.KEV, it.Exposed = it.KEV || f.KEV, it.Exposed || f.Exposed
+		it.KEV = it.KEV || f.KEV
+		it = it.withExposure(f)
 		if name := DisplayName(f); !slices.Contains(it.Targets, name) {
 			it.Targets = append(it.Targets, name)
 		}

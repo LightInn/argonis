@@ -84,3 +84,45 @@ func TestExposureDecisionAPI(t *testing.T) {
 		t.Errorf("décidée sur la cible : %v", a)
 	}
 }
+
+// QA 10 : pod publié sur des adresses privées, sans cible hôte pour son nœud (le chart seul) :
+// le bonus reste, mais le constat dit que son exposition n'est qu'à vérifier, et sa raison
+// « exposed » est une hypothèse.
+func TestExposureUnsureAPI(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	if err := e.st.ReplacePackages(ctx, "image:mongo", []store.Pkg{{Ecosystem: "Debian:12", Name: "libssl3", Version: "3.0.11-1"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SyncTargets(ctx, "prod", []store.Target{{
+		ID: "prod/pod:mongo", Kind: store.KindContainer, Name: "data/mongo", Image: "mongo:7", Source: "image:mongo", State: "running", Own: true,
+		PublicPorts: []string{"0.0.0.0:30017->27017/tcp"}, Addresses: []string{"172.31.5.10"},
+		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Namespace: "data", Workload: "StatefulSet/mongo"},
+	}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.UpsertVuln(ctx, store.Vuln{ID: "SSL-1", Severity: "HIGH", Score: 7.5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:12", Name: "libssl3", Version: "3.0.11-1"}, []store.PkgVuln{{VulnID: "SSL-1", Fixed: "3.0.15-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, out := e.call("GET", "/api/v1/findings", e.session(), nil)
+	fs, _ := out["findings"].([]any)
+	if len(fs) != 1 {
+		t.Fatalf("constats : %v", out)
+	}
+	f := fs[0].(map[string]any)
+	if f["exposed"] != true || f["exposure_unsure"] != true {
+		t.Errorf("exposed %v, exposure_unsure %v", f["exposed"], f["exposure_unsure"])
+	}
+	assumed := false
+	for _, r := range f["relevance_reasons"].([]any) {
+		if r := r.(map[string]any); r["code"] == "exposed" {
+			assumed = r["basis"] == "assumed"
+		}
+	}
+	if !assumed {
+		t.Errorf("raison exposed : %v", f["relevance_reasons"])
+	}
+}

@@ -105,7 +105,7 @@ func sourceHow(s *ScanSource) ([]string, string) {
 		return []string{
 			"Le collecteur de " + s.Reporter + " n'a pas pu lister les conteneurs : Docker arrêté, socket déplacé (DOCKER_HOST) ou refusé.",
 			"Tant que la liste manque, les conteneurs connus sont gardés tels quels, sans nouvelles images lues.",
-		}, "sudo systemctl status docker && sudo docker ps"
+		}, "sudo systemctl status docker ; sudo docker ps"
 	case report.SourceCoolify:
 		return []string{
 			"Argonis ne lit plus Coolify : les conteneurs restent analysés, mais sans leurs projets, domaines ni dépôts.",
@@ -120,18 +120,61 @@ func sourceHow(s *ScanSource) ([]string, string) {
 	}, "sudo journalctl -u argonis-secondary --since -1d -g 'conteneurs'"
 }
 
-// kubeSourceHow : l'API Kubernetes ne répond pas, ou refuse.
+// kubeSourceHow : l'API Kubernetes ne répond pas, ou refuse. Ce qu'il faut vérifier dépend de
+// l'identité d'Argonis : le compte de service du chart (Kubeconfig vide), ou le kubeconfig d'un
+// nœud, lu par Argonis installé dessus (ou dans l'instance Incus qui porte le cluster).
 func kubeSourceHow(s *ScanSource) ([]string, string) {
-	if c := s.Cause(); strings.HasPrefix(c, "403 ") || strings.HasPrefix(c, "401 ") {
+	c := s.Cause()
+	denied := strings.HasPrefix(c, "403 ") || strings.HasPrefix(c, "401 ")
+	if s.Kubeconfig != "" {
+		return nodeKubeHow(s, denied)
+	}
+	if denied {
 		return []string{
 			"L'API du cluster refuse le compte de service d'Argonis : le ClusterRole en lecture seule du chart a été retiré ou modifié, ou le jeton a été révoqué.",
-			"Réappliquer le chart remet le ClusterRole et son lien ; vérifier ensuite que le compte peut lister les pods.",
-		}, "helm upgrade argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --reuse-values\nkubectl auth can-i list pods -A --as=system:serviceaccount:argonis:argonis"
+			"Réappliquer le chart à sa version installée (colonne CHART de helm list : argonis-<version>) remet le ClusterRole et son lien sans mettre Argonis à jour ; adapter le nom de la release et l'espace de noms s'ils ne sont pas « argonis ».",
+			"Vérifier ensuite que le compte de service (nommé comme la release) peut lister les pods.",
+		}, "helm list -n argonis\nhelm upgrade argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --reuse-values --version <version installée>\nkubectl auth can-i list pods -A --as=system:serviceaccount:argonis:argonis"
 	}
 	return []string{
-		"Le collecteur n'a pas joint l'API du cluster : k3s ou RKE2 arrêté, kubeconfig déplacé, ou réseau fermé.",
+		"Le pod d'Argonis n'a pas joint l'API du cluster : plan de contrôle indisponible, ou réseau du pod fermé (NetworkPolicy).",
 		"Tant que la liste manque, les pods connus sont gardés tels quels, sans nouvelles images lues.",
-	}, "sudo kubectl get --raw /readyz"
+	}, "kubectl get --raw /readyz\nkubectl -n argonis logs deploy/argonis --since=1h"
+}
+
+// nodeKubeHow : Argonis lit le cluster avec le kubeconfig d'un nœud. Pas de chart ici : la
+// cause est le fichier, ses droits, ou le service de la distribution.
+func nodeKubeHow(s *ScanSource, denied bool) ([]string, string) {
+	kubectl := kubectlFor(s.Kubeconfig)
+	where := "sur " + s.Reporter
+	if denied {
+		return []string{
+			"L'API du cluster refuse les identifiants qu'Argonis lit dans " + s.Kubeconfig + " " + where + " : certificat expiré ou renouvelé, jeton changé, ou droits retirés à cet utilisateur.",
+			"Le kubeconfig de l'administrateur (serveur) lit tout le cluster ; celui du kubelet (agent) ne lit que les pods de son nœud, avec les droits du nœud.",
+			"Vérifier que ce fichier permet de lister les pods ; s'il a été remplacé, redémarrer le collecteur pour qu'il le relise.",
+		}, "sudo " + kubectl + " auth can-i list pods -A"
+	}
+	return []string{
+		"Le collecteur n'a pas joint l'API du cluster avec " + s.Kubeconfig + " " + where + " : distribution arrêtée, ou adresse du kubeconfig injoignable.",
+		"Tant que la liste manque, les pods connus sont gardés tels quels, sans nouvelles images lues.",
+	}, "sudo " + kubectl + " get --raw /readyz"
+}
+
+// kubectlFor : la commande kubectl de la distribution du kubeconfig (sur RKE2, kubectl n'est
+// pas dans le PATH ; k3s et k0s l'embarquent).
+func kubectlFor(kubeconfig string) string {
+	cmd := "kubectl"
+	switch {
+	case strings.HasPrefix(kubeconfig, "/etc/rancher/k3s/"), strings.HasPrefix(kubeconfig, "/var/lib/rancher/k3s/"):
+		cmd = "k3s kubectl"
+	case strings.HasPrefix(kubeconfig, "/etc/rancher/rke2/"), strings.HasPrefix(kubeconfig, "/var/lib/rancher/rke2/"):
+		cmd = "/var/lib/rancher/rke2/bin/kubectl"
+	case strings.HasPrefix(kubeconfig, "/var/lib/k0s/"):
+		cmd = "k0s kubectl"
+	case strings.HasPrefix(kubeconfig, "/var/snap/microk8s/"):
+		cmd = "microk8s kubectl"
+	}
+	return cmd + " --kubeconfig " + kubeconfig
 }
 
 // machineSourceHow : Incus ou Proxmox injoignable, ou des machines virtuelles sans agent.

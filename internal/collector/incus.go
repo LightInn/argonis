@@ -241,6 +241,7 @@ func openK3s(in incus.Instance, kc incus.Kubeconfig) (Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	cl.Kubeconfig = k3sKubeconfig // lu dans l'instance : c'est là qu'on le vérifie
 	switch in.Architecture {
 	case "aarch64", "arm64":
 		cl.Arch = "arm64"

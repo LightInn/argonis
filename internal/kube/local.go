@@ -127,7 +127,7 @@ func OpenLocal(root string, d Distro) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s : %w", d.Name, err)
 	}
-	cl.NodeName, cl.KubeletIdentity = NodeName(root, d), kc.Kubelet
+	cl.NodeName, cl.KubeletIdentity, cl.Kubeconfig = NodeName(root, d), kc.Kubelet, kc.Path
 	if cmds := findCtr(root, d); len(cmds) > 0 {
 		cl.Local = &Ctr{Cmd: cmds[0], Fallback: cmds[1:], Socket: filepath.Join(root, d.Socket)}
 	}
@@ -139,6 +139,8 @@ type Kubeconfig struct {
 	Server        string
 	CA, Cert, Key []byte
 	Token         string
+	// Path : le fichier lu, chemin de la machine (localKubeconfig).
+	Path string
 	// Kubelet : identité du kubelet (nœud agent). Elle lit pods et services, mais ni les
 	// Ingress ni les charges de travail (labels Flux, Argo CD, Helm).
 	Kubelet bool
@@ -158,7 +160,7 @@ func localKubeconfig(root string, d Distro) (Kubeconfig, error) {
 			errs = append(errs, fmt.Errorf("%s : %w", p, err))
 			continue
 		}
-		kc.Kubelet = p == d.AgentKubeconfig
+		kc.Kubelet, kc.Path = p == d.AgentKubeconfig, p
 		return kc, nil
 	}
 	return Kubeconfig{}, fmt.Errorf("%s : aucun kubeconfig utilisable : %w", d.Name, errors.Join(errs...))

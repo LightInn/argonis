@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/LightInn/argonis/internal/report"
@@ -25,12 +26,17 @@ func sourcesOf(r *report.Report) []report.Source {
 		if s.Node != "" && !kubeNodeName.MatchString(s.Node) {
 			s.Node = ""
 		}
+		if !kubeconfigPath.MatchString(s.Kubeconfig) {
+			s.Kubeconfig = "" // repris dans une commande : un chemin, rien d'autre
+		}
 		s.Error = clipText(s.Error, 1000)
 		s.Items, s.Nodes, s.Unread = max(s.Items, 0), min(max(s.Nodes, 0), report.MaxKubeNodes), 0
 		out = append(out, s)
 	}
 	return out
 }
+
+var kubeconfigPath = regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,200}$`)
 
 func knownRuntimeSource(kind string) bool {
 	return kind == report.SourceDocker || kind == report.SourceKube || kind == report.SourceContainers

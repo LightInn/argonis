@@ -68,6 +68,9 @@ type Client struct {
 	// NodeName : ne lire que les pods de ce nœud (Argonis installé sur un nœud k3s : chaque
 	// nœud rapporte ses propres pods, aucun n'est compté deux fois). Vide : tout le cluster.
 	NodeName string
+	// Kubeconfig : le fichier d'où viennent les identifiants, chemin de la machine (vide : compte
+	// de service du pod, ou identifiants passés directement). Sert à dire quoi vérifier sur un refus.
+	Kubeconfig string
 	// Local : magasin d'images du nœud (containerd de k3s). Une image y est exportée telle
 	// qu'elle tourne, sans registre ; le registre reste le recours.
 	Local LocalImages

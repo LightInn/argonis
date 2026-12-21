@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS scan_sources (
 	kind TEXT NOT NULL,
 	name TEXT NOT NULL DEFAULT '',
 	node TEXT NOT NULL DEFAULT '',
+	kubeconfig TEXT NOT NULL DEFAULT '',
 	error TEXT NOT NULL DEFAULT '',
 	items INTEGER NOT NULL DEFAULT 0,
 	nodes INTEGER NOT NULL DEFAULT 0,
@@ -64,8 +65,8 @@ func (s *Store) ReplaceScanSources(ctx context.Context, reporter string, kinds [
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, r := range put {
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO scan_sources(reporter, kind, name, node, error, items, nodes, unread, failures, failing_since)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, reporter, r.src.Kind, r.src.Name, r.src.Node, r.src.Error, r.src.Items, r.src.Nodes, r.src.Unread, r.failures, r.since); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO scan_sources(reporter, kind, name, node, kubeconfig, error, items, nodes, unread, failures, failing_since)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, reporter, r.src.Kind, r.src.Name, r.src.Node, r.src.Kubeconfig, r.src.Error, r.src.Items, r.src.Nodes, r.src.Unread, r.failures, r.since); err != nil {
 				return err
 			}
 		}
@@ -107,14 +108,14 @@ type scanRow struct {
 }
 
 func readSources(ctx context.Context, db *sql.DB, reporter, kind string, old map[[2]string]scanRow) error {
-	rows, err := db.QueryContext(ctx, `SELECT name, node, error, items, nodes, unread, failures, failing_since FROM scan_sources WHERE reporter = ? AND kind = ?`, reporter, kind)
+	rows, err := db.QueryContext(ctx, `SELECT name, node, kubeconfig, error, items, nodes, unread, failures, failing_since FROM scan_sources WHERE reporter = ? AND kind = ?`, reporter, kind)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		o := scanRow{src: report.Source{Kind: kind}}
-		if err := rows.Scan(&o.src.Name, &o.src.Node, &o.src.Error, &o.src.Items, &o.src.Nodes, &o.src.Unread, &o.failures, &o.since); err != nil {
+		if err := rows.Scan(&o.src.Name, &o.src.Node, &o.src.Kubeconfig, &o.src.Error, &o.src.Items, &o.src.Nodes, &o.src.Unread, &o.failures, &o.since); err != nil {
 			return err
 		}
 		old[[2]string{kind, o.src.Name}] = o
@@ -148,11 +149,11 @@ func clipError(msg string) string {
 // exceptées ; les sources en échec d'abord.
 func (s *Store) ScanSources(ctx context.Context) ([]ScanSource, error) {
 	var out []ScanSource
-	err := s.each(ctx, `SELECT k.reporter, k.kind, k.name, k.node, k.error, k.items, k.nodes, k.unread, k.failures, k.failing_since
+	err := s.each(ctx, `SELECT k.reporter, k.kind, k.name, k.node, k.kubeconfig, k.error, k.items, k.nodes, k.unread, k.failures, k.failing_since
 FROM scan_sources k LEFT JOIN nodes n ON n.name = k.reporter WHERE COALESCE(n.revoked, 0) = 0`, func(r *sql.Rows) error {
 		var x ScanSource
 		var since string
-		if err := r.Scan(&x.Reporter, &x.Kind, &x.Name, &x.Node, &x.Error, &x.Items, &x.Nodes, &x.Unread, &x.Failures, &since); err != nil {
+		if err := r.Scan(&x.Reporter, &x.Kind, &x.Name, &x.Node, &x.Kubeconfig, &x.Error, &x.Items, &x.Nodes, &x.Unread, &x.Failures, &since); err != nil {
 			return err
 		}
 		x.Since = ParseTime(since)

@@ -57,7 +57,7 @@ func sourceOf(rt Runtime) report.Source {
 	}
 	s := report.Source{Kind: report.SourceKube, Name: cn.ClusterName()}
 	if k, ok := rt.(*kube.Client); ok {
-		s.Node = k.NodeName
+		s.Node, s.Kubeconfig = k.NodeName, k.Kubeconfig
 	}
 	return s
 }

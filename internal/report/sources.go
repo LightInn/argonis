@@ -26,6 +26,9 @@ type Source struct {
 	Name string `json:"name,omitempty"`
 	// Node : le nœud Kubernetes dont la machine lit les pods ("" : tout le cluster).
 	Node string `json:"node,omitempty"`
+	// Kubeconfig : le fichier d'où viennent ses identifiants, sur la machine ("" : compte de
+	// service du chart).
+	Kubeconfig string `json:"kubeconfig,omitempty"`
 	// Error : pourquoi la source n'a pas pu être lue ("" : lue en entier).
 	Error string `json:"error,omitempty"`
 	// Items : ce qu'elle a donné : conteneurs, instances, ressources Coolify.

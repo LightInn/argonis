@@ -89,7 +89,7 @@ func TestSourcesNamed(t *testing.T) {
 	if !ok {
 		t.Fatalf("geste du cluster refusé absent : %v", keys(titles))
 	}
-	if !strings.Contains(kube.Command, "helm upgrade argonis") || !strings.Contains(kube.Command, "kubectl auth can-i list pods") {
+	if !strings.Contains(kube.Command, "helm list -n argonis") || !strings.Contains(kube.Command, "--version <version installée>") || !strings.Contains(kube.Command, "kubectl auth can-i list pods") {
 		t.Errorf("commande du ClusterRole : %q", kube.Command)
 	}
 	if _, ok := titles["Coolify non lu depuis 2 analyses : jeton refusé (401 sur /api/v1/resources)"]; !ok {

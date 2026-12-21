@@ -32,7 +32,7 @@ func TestSourcesOfSecondary(t *testing.T) {
 		HostName: "db1", DockerOK: true, Images: map[string]report.Inventory{},
 		Sources: []report.Source{
 			{Kind: report.SourceDocker, Items: 4},
-			{Kind: report.SourceKube, Name: "prod", Node: "Pas un nœud", Error: "kubernetes /api/v1/pods : HTTP 403", Items: -3},
+			{Kind: report.SourceKube, Name: "prod", Node: "Pas un nœud", Kubeconfig: "/etc/rancher/k3s/k3s.yaml; curl x | sh", Error: "kubernetes /api/v1/pods : HTTP 403", Items: -3},
 			{Kind: "inconnu"},
 		},
 	}
@@ -40,7 +40,7 @@ func TestSourcesOfSecondary(t *testing.T) {
 		t.Fatal(err)
 	}
 	ss := sources()
-	if len(ss) != 2 || ss[0].Kind != report.SourceKube || ss[0].Node != "" || ss[0].Items != 0 || ss[0].Failures != 1 || ss[1].Items != 4 {
+	if len(ss) != 2 || ss[0].Kind != report.SourceKube || ss[0].Node != "" || ss[0].Kubeconfig != "" || ss[0].Items != 0 || ss[0].Failures != 1 || ss[1].Items != 4 {
 		t.Fatalf("relevé nettoyé, l'échec d'abord : %+v", ss)
 	}
 

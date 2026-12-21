@@ -178,6 +178,8 @@ ingress:
   # Par défaut, le réseau des pods de k3s ; ailleurs, celui de votre CNI
   # (kubectl get nodes -o jsonpath='{.items[*].spec.podCIDR}'). Un pod de ce réseau peut alors
   # se dire n'importe quelle adresse : videz-le si des pods non sûrs partagent le cluster.
+  # Derrière le répartiteur de k3s (ServiceLB), Traefik voit le nœud d'entrée, pas le visiteur :
+  # externalTrafficPolicy: Local sur le service de Traefik (docs/kubernetes.md).
   trustedProxies: "10.42.0.0/16"
 
 podAnnotations: {}

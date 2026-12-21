@@ -91,11 +91,12 @@ fn plan_and_vuln() {
     assert!(plan.fixable > 0 && plan.waiting > 0 && plan.fixable + plan.waiting == plan.open);
     // Chaque geste corrige quelque chose, sauf ceux qui n'ont pas de faille à corriger : la
     // migration d'un service plus maintenu, une exposition à vérifier, un redémarrage en attente,
-    // l'entretien (Argonis en retard, base sans sauvegarde) et un système en fin de support
+    // l'entretien (Argonis en retard, base sans sauvegarde, source non lue) et un système en fin
+    // de support
     let (fixing, other): (Vec<&Action>, Vec<&Action>) = plan.actions.iter().partition(|a| a.fixes > 0);
     assert!(fixing.iter().all(|a| a.after + a.fixes == a.before && !a.targets.is_empty()));
     let kinds: BTreeSet<&str> = other.iter().map(|a| a.kind.as_str()).collect();
-    assert_eq!(kinds, ["argonis", "backup", "expose", "os_eol", "restart", "service"].into());
+    assert_eq!(kinds, ["argonis", "backup", "expose", "os_eol", "restart", "service", "unread"].into());
     assert!(
         other.iter().filter(|a| a.maintenance()).all(|a| !a.is_urgent() && !a.useful()),
         "l'entretien n'est jamais urgent"
@@ -104,6 +105,14 @@ fn plan_and_vuln() {
     assert!(eol.os.as_ref().is_some_and(|o| o.phase == "ended" && o.waiting > 0));
     // Ses failles n'auront jamais de correctif : comptées parmi celles qui attendent
     assert!(plan.waiting_never > 0 && plan.waiting_never <= plan.waiting);
+    assert_eq!(
+        plan.waiting_followed,
+        Some(plan.waiting - plan.waiting_never),
+        "v0.18 : le reste, sans recouvrement ici"
+    );
+    // Une source entière non lue : nommée, ses failles inconnues, pas absentes
+    assert_eq!(plan.unread_sources(), ["Kubernetes du cluster dev non lu"]);
+    assert_eq!(plan.unread_targets(), 0);
     assert!(other.iter().filter(|a| a.kind == "service").all(|a| a.service.as_ref().is_some_and(|s| s.migrate)));
     let check = other.iter().find(|a| a.kind == "expose").unwrap();
     assert!(check.to_check && !check.urgent && !check.verify.is_empty(), "à vérifier, pas urgent");

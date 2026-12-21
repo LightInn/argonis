@@ -135,6 +135,17 @@ fn heading(r: &IntrusionReport) -> (String, String) {
     if open > 0 && unverified > 0 {
         let _ = write!(sub, ", dont {unverified} non {}", if unverified > 1 { "vérifiées" } else { "vérifiée" });
     }
+    // Ce qui attend la relecture : surveillée en partie (v0.17), ou référence encore à valider
+    let waiting = r.nodes.iter().filter(|n| !n.validated && n.baseline);
+    let (monitored, pending): (Vec<&IntrusionNode>, Vec<&IntrusionNode>) = waiting.partition(|n| n.monitored);
+    if !monitored.is_empty() {
+        let m = monitored.len();
+        let _ = write!(sub, " · {m} {}, reste à relire", if m > 1 { "surveillées" } else { "surveillée" });
+    }
+    if !pending.is_empty() {
+        let p = pending.len();
+        let _ = write!(sub, " · {p} {} à valider", if p > 1 { "références" } else { "référence" });
+    }
     (title, sub)
 }
 
@@ -440,6 +451,19 @@ fn signal_card(ui: &mut egui::Ui, g: &IntrusionSignal, act: &mut Option<Act>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_heading_says_what_awaits_review() {
+        let node = |validated, monitored| IntrusionNode { baseline: true, validated, monitored, ..Default::default() };
+        let r = IntrusionReport {
+            nodes: vec![node(true, true), node(false, true), node(false, false)],
+            ..Default::default()
+        };
+        let (_, sub) = heading(&r);
+        assert!(sub.ends_with(" · 1 surveillée, reste à relire · 1 référence à valider"), "{sub}");
+        let r = IntrusionReport { nodes: vec![node(true, false)], ..Default::default() };
+        assert_eq!(heading(&r).1, "1 machine contrôlée chaque jour");
+    }
 
     #[test]
     fn baseline_review_counts_what_to_look_at() {

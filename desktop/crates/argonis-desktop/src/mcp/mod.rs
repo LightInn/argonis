@@ -51,13 +51,17 @@ jour par jour : « qu'est-ce qui a été corrigé cette semaine ? »).
 Vocabulaire :
 - constat : un paquet vulnérable sur une cible (hôte, conteneur, pod). Il se désigne par target_id + vuln_id.
 - priority (0 à 100) = CVSS × 4, +30 si exploitée (catalogue KEV de la CISA), jusqu'à +20 selon EPSS, +10 si la \
-cible est exposée (port public, domaine), ±criticité de la cible. priority_level : urgent (≥ 70), haute (≥ 50), \
+cible est exposée (port publié, domaine, service ouvert sur Internet), ±criticité de la cible. priority_level : urgent (≥ 70), haute (≥ 50), \
 moyenne (≥ 30), basse.
 - relevance : relevant (à examiner), unlikely (présente mais probablement hors d'atteinte), unused (code \
 vulnérable non exécuté ici), avec relevance_reasons : basis « detected » (fait constaté) ou « assumed » \
 (hypothèse). Le bruit est masqué par défaut, jamais supprimé : relevance=noise ou all le montre.
 - stage : exposed (aucun correctif publié), upstream (corrigé en amont, à l'éditeur de l'image de livrer), \
 available (version corrigée installable). impact : RCE, TAKEOVER, CLIENT, DB, LEAK, CORRUPTION, BLACKOUT, VULN.
+- reach (services d'une machine, service d'un geste) : internet (ouvert sur Internet : ses failles sont \
+exposées), check (écoute sur toutes les interfaces d'une machine sans adresse publique : à vérifier, sans bonus \
+ni urgence), local (boucle locale ou adresse privée). Ne dites « ouvert sur Internet » ou « en public » que d'après \
+reach internet, jamais d'après public seul ; sans reach (serveur plus ancien), public, à vérifier si public_unsure.
 - status (suivi humain) : open, in_progress, postponed, accepted (risque accepté), false_positive. Les constats \
 écartés (accepted, false_positive, report en cours) sont exclus par défaut ; dismissed=true ne montre qu'eux.
 
@@ -170,7 +174,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_actions",
             title: "Plan d'action",
-            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Présentez ces gestes, pas des listes de failles. Chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. kind service : un service de la machine (PostgreSQL, MongoDB…) ; fixes à 0 et service.migrate : sa branche n'est plus maintenue, la migration se prépare (pas de commande). decision : le geste est décidé (en cours, reporté, risque accepté) ; tant que lapsed est faux, il n'est plus à faire : dites-le à part avec sa raison (decided les compte) ; lapsed : la décision est tombée (why), le geste est de nouveau à faire. Sans faille corrigée (fixes à 0) : expose (fermer une base ouverte sur Internet ; to_check : seulement vérifier qu'elle est joignable, pas urgent), harden (un réglage dangereux), restart (une mise à jour installée attend un redémarrage). verify : la commande qui vérifie après coup. projects : plusieurs projets reconstruits par un seul geste. auto.state pending : la machine installera seule ces correctifs, rien à faire ; stalled : ses mises à jour automatiques ne passent plus. Entretien, jamais urgent, à présenter en dernier : argonis (des machines ont une version d'Argonis en retard, command : sudo argonis update), backup (une base sans sauvegarde trouvée ; sauvegardée ailleurs, instantané de l'hébergeur par exemple : une décision accepted avec cette raison, sur accord de l'utilisateur), coverage (des nœuds d'un cluster sans Argonis). os_eol : un système que la sécurité ne suit plus (os.phase ended, ou pro pour Ubuntu Pro) ; os.waiting : ses failles qui n'auront plus de correctif, la migration est le seul geste ; waiting_never (à la racine) les compte parmi waiting ; waiting_never_paid : l'un de ces systèmes a encore un support payant (ELTS de Debian, Ubuntu Pro) : « jamais » s'entend hors de lui, à dire.",
+            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Présentez ces gestes, pas des listes de failles. Chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. kind service : un service de la machine (PostgreSQL, MongoDB…) ; fixes à 0 et service.migrate : sa branche n'est plus maintenue, la migration se prépare (pas de commande). decision : le geste est décidé (en cours, reporté, risque accepté) ; tant que lapsed est faux, il n'est plus à faire : dites-le à part avec sa raison (decided les compte) ; lapsed : la décision est tombée (why), le geste est de nouveau à faire. Sans faille corrigée (fixes à 0) : expose (fermer une base ouverte sur Internet ; to_check : seulement vérifier qu'elle est joignable, pas urgent), harden (un réglage dangereux), restart (une mise à jour installée attend un redémarrage). verify : la commande qui vérifie après coup. projects : plusieurs projets reconstruits par un seul geste. auto.state pending : la machine installera seule ces correctifs, rien à faire ; stalled : ses mises à jour automatiques ne passent plus. Entretien, jamais urgent, à présenter en dernier : argonis (des machines ont une version d'Argonis en retard, command : sudo argonis update), backup (une base sans sauvegarde trouvée ; sauvegardée ailleurs, instantané de l'hébergeur par exemple : une décision accepted avec cette raison, sur accord de l'utilisateur), coverage (des nœuds d'un cluster sans Argonis). os_eol : un système que la sécurité ne suit plus (os.phase ended, ou pro pour Ubuntu Pro) ; os.waiting : ses failles qui n'auront plus de correctif, la migration est le seul geste ; waiting_never (à la racine) les compte parmi waiting ; waiting_never_paid : l'un de ces systèmes a encore un support payant (ELTS de Debian, Ubuntu Pro) : « jamais » s'entend hors de lui, à dire. waiting_followed (v0.18) : parmi waiting, celles qui attendent sur un système encore suivi ; une faille peut être des deux, le reste n'est donc pas waiting - waiting_never. unread (entretien, jamais urgent) : ce qu'Argonis n'a pas pu lire, des cibles (unread.cause_label, registry ou node, images) ou une source entière (unread.source : label, cause, failures analyses d'affilée ; failures à 0 et unread : des instances non lues) ; leurs failles sont inconnues, pas absentes : tant qu'il en reste, ne dites pas « rien à faire » mais « rien à corriger dans ce qui a été lu », en nommant ce qui ne l'a pas été. service.reach : voir le vocabulaire (internet, check, local).",
             props: json!({
                 "project": s("string", "restreindre à un projet (champ project des actions)"),
                 "target": s("string", "restreindre à une cible (target_id)"),
@@ -313,7 +317,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_intrusion",
             title: "Contrôles d'intrusion",
-            description: "Les contrôles d'intrusion : par machine, le dernier passage, la référence (validated ; pending_entries classés expected ou à regarder, avec reason ; pending_review / pending_expected les comptent), les contrôles impossibles (unreadable) ou indisponibles ici (unavailable), et unverified (le motif quand on ne peut pas dire la machine propre) ; puis les signaux, du plus grave au moins grave. Ne dites jamais « propre » d'une machine unverified.",
+            description: "Les contrôles d'intrusion : par machine, le dernier passage, la référence (validated ; pending_entries classés expected ou à regarder, avec reason ; pending_review / pending_expected les comptent), les contrôles impossibles (unreadable) ou indisponibles ici (unavailable), et unverified (le motif quand on ne peut pas dire la machine propre) ; state : watch, unverified, pending (référence à valider), monitored (v0.18 : surveillée, des éléments attendent encore la relecture ; un état inconnu se lit pending), healthy, et fleet.summary la phrase du parc ; puis les signaux, du plus grave au moins grave. Ne dites jamais « propre » d'une machine unverified.",
             props: json!({
                 "node": s("string", "une machine (nom vu dans nodes) ; vide : toutes"),
                 "closed": s("boolean", "inclure aussi les signaux clos (acceptés, faux positifs)"),
@@ -514,7 +518,10 @@ impl Hub {
         })?;
         if let Some(acts) = v.get_mut("actions").and_then(Value::as_array_mut) {
             // Un geste d'entretien n'est jamais urgent, quoi que dise le serveur
-            for x in acts.iter_mut().filter(|x| matches!(x["kind"].as_str(), Some("argonis" | "backup" | "coverage"))) {
+            for x in acts
+                .iter_mut()
+                .filter(|x| matches!(x["kind"].as_str(), Some("argonis" | "backup" | "coverage" | "unread")))
+            {
                 x["urgent"] = Value::Bool(false);
             }
             if a.flag("urgent_only") == Some(true) {
@@ -1315,6 +1322,14 @@ mod tests {
         let urgent = result(&out[10])["actions"].as_array().unwrap();
         assert!(!urgent.is_empty() && urgent.iter().all(|a| a["urgent"] == true));
         assert!(urgent.len() < plan["actions"].as_array().unwrap().len());
+        // Une source non lue : relayée avec son nom, jamais urgente ; le reste de l'attente (v0.18)
+        let acts = plan["actions"].as_array().unwrap();
+        let src = acts.iter().find(|a| a["kind"] == "unread").unwrap();
+        assert_eq!(
+            (src["unread"]["source"]["label"].as_str(), &src["urgent"]),
+            (Some("Kubernetes du cluster dev"), &json!(false))
+        );
+        assert!(plan["waiting_followed"].as_u64().is_some());
         assert_eq!(result(&out[0])["servers"][0]["default"], true);
         let sum = result(&out[1]);
         assert_eq!(sum["instance"], "Démo Argonis");

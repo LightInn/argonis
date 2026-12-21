@@ -448,6 +448,37 @@
       ]
     },
     {
+      "id": "unread|source|vps2|kubernetes|dev",
+      "kind": "unread",
+      "title": "Kubernetes du cluster dev non lu depuis 2 analyses : 403 sur /api/v1/pods",
+      "project": "vps2",
+      "targets": [],
+      "relevant": 0,
+      "priority": 0,
+      "priority_level": "basse",
+      "steps": [
+        "vps2 lit le cluster dev par le chart, mais l'API Kubernetes lui refuse la liste des pods : ses failles sont inconnues, pas absentes.",
+        "Réappliquez la ClusterRole du chart, puis relancez une analyse."
+      ],
+      "command": "helm upgrade argonis argonis/argonis --reuse-values",
+      "unread": {
+        "cause": "source",
+        "cause_label": "source non lue",
+        "node": "vps2",
+        "host": false,
+        "images": [],
+        "error": "",
+        "source": {
+          "kind": "kubernetes",
+          "name": "dev",
+          "label": "Kubernetes du cluster dev",
+          "cause": "403 sur /api/v1/pods",
+          "failures": 2,
+          "items": 0
+        }
+      }
+    },
+    {
       "id": "os_eol|debian:11",
       "kind": "os_eol",
       "title": "Migrer Debian 11 vers Debian 13 sur 1 image (plus suivie par la sécurité depuis août 2026)",
@@ -472,7 +503,9 @@
         "phase": "ended",
         "eol": "2026-08-31",
         "next": "13",
-        "images": ["ghcr.io/exemple/shop:3.2.0"],
+        "images": [
+          "ghcr.io/exemple/shop:3.2.0"
+        ],
         "waiting": 1,
         "waiting_relevant": 1
       }
@@ -932,7 +965,9 @@
             "contains": "des fichiers posés à la main ou par un outil, hors de tout paquet",
             "command": "ls -l /etc/cron.d",
             "count": 1,
-            "keys": ["cron:/etc/cron.d/backup"],
+            "keys": [
+              "cron:/etc/cron.d/backup"
+            ],
             "digest": "lot-ecrits"
           },
           {
@@ -941,7 +976,11 @@
             "contains": "livrés par un paquet et non modifiés, ou comptes système sans shell",
             "command": "dpkg --verify e2fsprogs openssh-server",
             "count": 3,
-            "keys": ["cron:/etc/cron.d/e2scrub_all", "unit:ssh.service", "user:_apt"],
+            "keys": [
+              "cron:/etc/cron.d/e2scrub_all",
+              "unit:ssh.service",
+              "user:_apt"
+            ],
             "digest": "lot-origine"
           },
           {
@@ -951,7 +990,9 @@
             "command": "cat /home/deploy/.ssh/authorized_keys",
             "single": true,
             "count": 1,
-            "keys": ["deploy@ed25519:SHA256:demo"],
+            "keys": [
+              "deploy@ed25519:SHA256:demo"
+            ],
             "digest": "lot-cle-deploy"
           }
         ]

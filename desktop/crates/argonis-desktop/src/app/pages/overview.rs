@@ -139,7 +139,12 @@ fn header(ui: &mut egui::Ui, h: &Head<'_>, others: &[Other]) -> ((bool, bool), O
     let (mut refresh, mut retry, mut go) = (false, false, None);
     let title = match h.plan {
         Some(p) if p.urgent_count() > 0 => Need::Urgent(p.urgent_count()).sentence(),
+        // Ce qui n'a pas été lu n'est pas sain : le verdict ne vaut que pour ce qui l'a été
+        Some(p) if p.useful() > 0 && unread(p) => {
+            format!("{} {} à faire", p.useful(), plural(p.useful(), "geste", "gestes"))
+        }
         Some(p) if p.useful() > 0 => Need::Todo(p.useful()).sentence(),
+        Some(p) if unread(p) => "Rien à corriger dans ce qui a été lu".to_owned(),
         Some(p) if p.actions.iter().any(Action::decided) => "Rien d'autre à faire : le reste est décidé".to_owned(),
         Some(p) if !p.actions.is_empty() => "Rien à faire qui vous concerne".to_owned(),
         Some(_) => "Rien à faire".to_owned(),
@@ -177,7 +182,7 @@ fn header(ui: &mut egui::Ui, h: &Head<'_>, others: &[Other]) -> ((bool, bool), O
 /// rien à en dire.
 fn plan_line(ui: &mut egui::Ui, p: &Plan) -> Option<Go> {
     let upkeep = p.actions.iter().filter(|a| a.upkeep()).count();
-    let mut parts: Vec<String> = Vec::new();
+    let mut parts: Vec<String> = unread_line(p).into_iter().collect();
     if p.actions.is_empty() {
         parts.push("Aucune faille qui vous concerne n'a de correctif publié.".into());
     } else if upkeep > 0 && p.useful() > 0 {
@@ -211,18 +216,34 @@ fn plan_line(ui: &mut egui::Ui, p: &Plan) -> Option<Go> {
     go
 }
 
+/// Des cibles ou des sources non lues (gestes `unread`)
+fn unread(p: &Plan) -> bool {
+    p.actions.iter().any(|a| a.unread.is_some())
+}
+
+/// La réserve du verdict : ce qu'Argonis n'a pas pu lire, nommé, comme l'Aperçu du dashboard
+fn unread_line(p: &Plan) -> Option<String> {
+    let mut named = p.unread_sources();
+    let n = p.unread_targets();
+    if n > 0 {
+        named.push(format!("{n} {}", plural(n, "cible non lue", "cibles non lues")));
+    }
+    let its = if named.len() == 1 && n <= 1 { "ses" } else { "leurs" };
+    (!named.is_empty()).then(|| format!("{} : {its} failles sont inconnues, pas absentes.", named.join(", ")))
+}
+
 /// Parmi les failles en attente, celles d'un système en fin de support n'auront jamais de
-/// correctif : la migration est le seul geste
+/// correctif là : la migration est le seul geste. Depuis v0.18, une faille qui attend aussi sur
+/// un système suivi y compte (`waiting_followed` dit alors s'il reste de quoi attendre).
 fn never_line(p: &Plan) -> Option<String> {
     let n = p.waiting_never.min(p.waiting) as usize;
     let paid = if p.waiting_never_paid { " (hors support payant)" } else { "" };
+    let all = p.waiting_followed.map_or(n == p.waiting as usize, |f| f == 0);
     (n > 0).then(|| match n {
-        _ if n == p.waiting as usize && n == 1 => {
-            format!("Elle n'en aura jamais : son système n'est plus suivi{paid}.")
-        }
-        _ if n == p.waiting as usize => format!("Aucune n'en aura jamais : leur système n'est plus suivi{paid}."),
-        1 => format!("1 d'entre elles n'en aura jamais : son système n'est plus suivi{paid}."),
-        _ => format!("{n} d'entre elles n'en auront jamais : leur système n'est plus suivi{paid}."),
+        1 if all => format!("Elle n'en aura jamais : son système n'est plus suivi{paid}."),
+        _ if all => format!("Aucune n'en aura jamais : leur système n'est plus suivi{paid}."),
+        1 => format!("1 d'entre elles n'en aura jamais là où son système n'est plus suivi{paid}."),
+        _ => format!("{n} d'entre elles n'en auront jamais là où leur système n'est plus suivi{paid}."),
     })
 }
 
@@ -642,20 +663,22 @@ fn auto_note(auto: &ActionAuto) -> Option<String> {
     })
 }
 
-/// Ce qui compte d'un service pour décider : fin de support, exposition (sauf pour un geste
-/// d'exposition, dont le titre dit déjà le port), arrêt
+/// Ce qui compte d'un service pour décider : fin de support, joignabilité (sauf pour un geste
+/// d'exposition, dont le titre dit déjà le port), arrêt. « En public » seulement quand il est
+/// ouvert sur Internet (`reach`) : sur une machine sans adresse publique, c'est à vérifier.
 fn service_note(s: &ActionService, expose: bool) -> Option<String> {
     let mut parts = Vec::new();
     if s.ended {
         let since = day(&s.eol).map_or_else(String::new, |d| format!(" depuis le {d}"));
         parts.push(format!("branche {} plus maintenue{since}", s.branch));
     }
-    if s.public && !expose {
-        parts.push(if s.ports.is_empty() {
-            "écoute en public".to_owned()
-        } else {
-            format!("écoute en public sur {}", s.ports.join(", "))
-        });
+    let reach = match s.reach() {
+        "internet" => Some("écoute en public"),
+        "check" => Some("écoute sur toutes les interfaces (à vérifier)"),
+        _ => None,
+    };
+    if let Some(reach) = reach.filter(|_| !expose) {
+        parts.push(if s.ports.is_empty() { reach.to_owned() } else { format!("{reach} sur {}", s.ports.join(", ")) });
     }
     if s.state == "stopped" {
         parts.push("arrêté".to_owned());
@@ -702,6 +725,7 @@ fn gain(a: &Action) -> String {
             "argonis" => "mise à jour d'Argonis",
             "backup" => "sauvegarde à mettre en place",
             "coverage" => "nœuds sans Argonis",
+            "unread" => return unread_gain(a),
             _ => "aucune faille connue",
         }
         .to_owned();
@@ -721,9 +745,27 @@ fn gain(a: &Action) -> String {
 /// Un système en fin de support sans reconstruction fondue : ses failles n'auront plus de
 /// correctif, c'est ce qu'il y a à savoir
 fn eol_gain(a: &Action) -> String {
+    let pro = a.os.as_ref().is_some_and(|o| o.phase == "pro");
     match a.os.as_ref().map_or(0, |o| o.waiting) {
+        0 if pro => "correctifs avec Ubuntu Pro seulement".to_owned(),
         0 => "système plus suivi".to_owned(),
+        n if pro => format!("{n} {} sans correctif gratuit", plural(n as usize, "faille", "failles")),
         n => format!("{n} {} sans correctif à venir", plural(n as usize, "faille", "failles")),
+    }
+}
+
+/// Ce que dit un geste `unread` : une source entière, ou des cibles, dont les failles sont
+/// inconnues
+fn unread_gain(a: &Action) -> String {
+    match a.unread.as_ref().and_then(|u| u.source.as_ref()) {
+        Some(s) if s.failures == 0 && s.unread > 0 => {
+            format!("{} {}", s.unread, plural(s.unread as usize, "instance non lue", "instances non lues"))
+        }
+        Some(_) => "source non lue".to_owned(),
+        None => {
+            let n = a.targets.len().max(1);
+            format!("{n} {}", plural(n, "cible non lue", "cibles non lues"))
+        }
     }
 }
 
@@ -870,6 +912,15 @@ mod tests {
             Some("branche 5.0 plus maintenue depuis le 31/10/2024 · écoute en public sur 27017")
         );
         svc.ended = false;
+        // Toutes les interfaces d'une machine sans adresse publique : pas « en public »
+        svc.reach = "check".into();
+        assert_eq!(
+            service_note(&svc, false).as_deref(),
+            Some("écoute sur toutes les interfaces (à vérifier) sur 27017")
+        );
+        svc.reach = "local".into();
+        assert_eq!(service_note(&svc, false), None, "public sans être ouvert sur Internet : rien à en dire");
+        svc.reach.clear();
         svc.public = false;
         assert_eq!(service_note(&svc, false), None, "rien d'utile à dire : rien d'affiché");
         let migration = Action { fixes: 0, ..Default::default() };
@@ -893,12 +944,54 @@ mod tests {
         assert_eq!(gain(&a("os_eol")), "système plus suivi");
         let os = argonis_client::model::ActionOs { phase: "ended".into(), waiting: 4, ..Default::default() };
         assert_eq!(gain(&Action { os: Some(os), ..a("os_eol") }), "4 failles sans correctif à venir");
+        // Ubuntu après sa maintenance standard : les correctifs viennent, mais payants
+        let pro = argonis_client::model::ActionOs { phase: "pro".into(), waiting: 2, ..Default::default() };
+        assert_eq!(gain(&Action { os: Some(pro), ..a("os_eol") }), "2 failles sans correctif gratuit");
+    }
+
+    #[test]
+    fn what_was_not_read_is_named() {
+        let source = |failures, unread| Action {
+            kind: "unread".into(),
+            unread: Some(argonis_client::model::ActionUnread {
+                cause: "source".into(),
+                source: Some(argonis_client::model::UnreadSource {
+                    label: "Kubernetes du cluster prod".into(),
+                    failures,
+                    unread,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(gain(&source(2, 0)), "source non lue");
+        assert_eq!(gain(&source(0, 3)), "3 instances non lues");
+        let targets = Action {
+            kind: "unread".into(),
+            targets: vec![argonis_client::model::ActionTarget::default(); 2],
+            unread: Some(argonis_client::model::ActionUnread { cause: "denied".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        assert_eq!(gain(&targets), "2 cibles non lues");
+        let p = Plan { actions: vec![source(2, 0), targets], ..Default::default() };
+        assert!(unread(&p));
+        assert_eq!(
+            unread_line(&p).as_deref(),
+            Some("Kubernetes du cluster prod non lu, 2 cibles non lues : leurs failles sont inconnues, pas absentes.")
+        );
+        assert_eq!(unread_line(&Plan::default()), None);
+        let one = Plan { actions: vec![source(1, 0)], ..Default::default() };
+        assert_eq!(
+            unread_line(&one).as_deref(),
+            Some("Kubernetes du cluster prod non lu : ses failles sont inconnues, pas absentes.")
+        );
     }
 
     #[test]
     fn upkeep_is_never_urgent_whatever_the_server_says() {
         let a = |kind: &str| Action { kind: kind.into(), urgent: true, relevant: Some(3), ..Default::default() };
-        for k in ["argonis", "backup", "coverage"] {
+        for k in ["argonis", "backup", "coverage", "unread"] {
             assert!(!a(k).is_urgent() && !a(k).useful() && a(k).upkeep(), "{k}");
         }
         assert!(a("os_eol").is_urgent(), "une reconstruction urgente fondue reste urgente");
@@ -917,7 +1010,18 @@ mod tests {
         assert_eq!(never_line(&p(5, 0, false)), None);
         assert_eq!(
             never_line(&p(5, 2, false)).as_deref(),
-            Some("2 d'entre elles n'en auront jamais : leur système n'est plus suivi.")
+            Some("2 d'entre elles n'en auront jamais là où leur système n'est plus suivi.")
+        );
+        // v0.18 : une faille peut attendre aussi sur un système suivi ; seul waiting_followed dit
+        // qu'il ne reste rien à attendre
+        let followed = |waiting, never, f| Plan { waiting_followed: Some(f), ..p(waiting, never, false) };
+        assert_eq!(
+            never_line(&followed(3, 3, 1)).as_deref(),
+            Some("3 d'entre elles n'en auront jamais là où leur système n'est plus suivi.")
+        );
+        assert_eq!(
+            never_line(&followed(3, 2, 0)).as_deref(),
+            Some("Aucune n'en aura jamais : leur système n'est plus suivi.")
         );
         assert_eq!(
             never_line(&p(3, 3, true)).as_deref(),

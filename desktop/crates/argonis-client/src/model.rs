@@ -295,8 +295,10 @@ pub struct HostService {
     pub state: String,
     /// Adresses TCP en écoute
     pub listen: Vec<String>,
-    /// Écoute sur toutes les interfaces ou une adresse publique : ses failles sont exposées
+    /// Écoute sur toutes les interfaces ou une adresse publique ; à lire par `reach`
     pub public: bool,
+    /// Joignabilité (v0.18) : internet, check, local ; vide s'il n'écoute pas, ou serveur plus ancien
+    pub reach: String,
     /// Paquet du dépôt de l'éditeur, hors distribution
     pub vendor: bool,
     /// Branche (« 15 », « 7.0 »)
@@ -497,11 +499,15 @@ pub struct Plan {
     pub waiting: u32,
     /// Dont exploitées en vrai
     pub waiting_exploited: u32,
-    /// Dont celles qui n'attendent que sur des systèmes en fin de support : aucun correctif ne
-    /// viendra (v0.17)
+    /// Dont celles qui attendent sur un système en fin de support : là, aucun correctif ne
+    /// viendra (v0.17 ; jusqu'en v0.17, seulement celles qui n'attendaient que là)
     pub waiting_never: u32,
     /// L'un de ces systèmes a encore un support payant : « jamais » s'entend hors de lui (v0.17)
     pub waiting_never_paid: bool,
+    /// Dont celles qui attendent sur un système encore suivi : un correctif peut venir (v0.18 ;
+    /// absent avant). Une faille peut être des deux comptes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_followed: Option<u32>,
     /// Actions dont une PR est prête à fusionner (en tête de `actions`)
     pub ready: u32,
     /// Aucun dépôt d'infrastructure connecté (v0.11) : à dire une fois, pas à chaque geste
@@ -543,7 +549,7 @@ pub struct Action {
     /// Identifiant, pour l'ouverture de PR
     pub id: String,
     /// host, image, rebuild, dep, deps, mitigate, service, kernel, restart, expose, harden ;
-    /// entretien : argonis, backup, coverage ; `os_eol` (v0.17)
+    /// entretien : argonis, backup, coverage, unread (cibles ou source non lues) ; `os_eol` (v0.17)
     pub kind: String,
     /// Titre français
     pub title: String,
@@ -621,6 +627,46 @@ pub struct Action {
     /// Le système en fin de support d'un geste `os_eol` (v0.17)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub os: Option<ActionOs>,
+    /// Ce qu'Argonis n'a pas pu lire, pour un geste `unread` (v0.17 ; source entière : v0.18)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unread: Option<ActionUnread>,
+}
+
+/// Des cibles jamais lues, ou une source entière qui ne répond pas : leurs failles sont
+/// inconnues, pas absentes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionUnread {
+    /// `denied`, `missing`, `too_large`, `timeout`, `rate_limited`, `unreachable`, `other` ;
+    /// `source` (v0.18)
+    pub cause: String,
+    /// La cause en clair
+    pub cause_label: String,
+    /// Le registre en cause
+    pub registry: String,
+    /// La machine (qui lit la source, pour une source)
+    pub node: String,
+    /// Images non lues
+    pub images: Vec<String>,
+    /// La source non lue (v0.18)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<UnreadSource>,
+}
+
+/// Une source qui n'a pas été lue en entier à sa dernière analyse (v0.18).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnreadSource {
+    /// docker, kubernetes, incus, proxmox, coolify, conteneurs
+    pub kind: String,
+    /// La source en clair (« Kubernetes du cluster prod »)
+    pub label: String,
+    /// Pourquoi elle n'a rien donné (« 403 sur /api/v1/pods ») ; vide si elle répond
+    pub cause: String,
+    /// Analyses d'affilée sans la lire (0 : elle répond, des instances n'ont pas été lues)
+    pub failures: u32,
+    /// Instances listées dont les paquets n'ont pas pu être lus
+    pub unread: u32,
 }
 
 /// Le système en fin de support d'un geste `os_eol` : seulement ce que l'écran dit.
@@ -692,12 +738,38 @@ pub struct ActionService {
     pub migrate: bool,
     /// Dépôt de l'éditeur
     pub vendor: bool,
-    /// Écoute en public
+    /// Écoute sur toutes les interfaces ou une adresse publique ; à lire par `reach`
     pub public: bool,
+    /// Joignabilité (v0.18) : internet, check (toutes les interfaces d'une machine sans adresse
+    /// publique : à vérifier), local ; vide s'il n'écoute pas, ou serveur plus ancien
+    pub reach: String,
     /// running, stopped ou vide
     pub state: String,
     /// Ports en écoute
     pub ports: Vec<String>,
+}
+
+impl HostService {
+    /// La joignabilité, d'un serveur qui la dit ou retrouvée de `public` pour un plus ancien
+    #[must_use]
+    pub fn reach(&self) -> &str {
+        match self.reach.as_str() {
+            "" if self.public => "internet",
+            "" if !self.listen.is_empty() => "local",
+            r => r,
+        }
+    }
+}
+
+impl ActionService {
+    /// La joignabilité, d'un serveur qui la dit ou retrouvée de `public` pour un plus ancien
+    #[must_use]
+    pub fn reach(&self) -> &str {
+        match self.reach.as_str() {
+            "" if self.public => "internet",
+            r => r,
+        }
+    }
 }
 
 impl Action {
@@ -710,10 +782,10 @@ impl Action {
     }
 
     /// Un geste d'entretien par nature (Argonis en retard, base sans sauvegarde, nœud sans
-    /// Argonis, v0.17) : jamais urgent, quoi que dise le champ
+    /// Argonis, cibles ou source non lues, v0.17) : jamais urgent, quoi que dise le champ
     #[must_use]
     pub fn maintenance(&self) -> bool {
-        matches!(self.kind.as_str(), "argonis" | "backup" | "coverage")
+        matches!(self.kind.as_str(), "argonis" | "backup" | "coverage" | "unread")
     }
 
     /// Urgent, et pas de l'entretien : ce que l'écran et les notifications comptent
@@ -758,6 +830,21 @@ impl Plan {
     #[must_use]
     pub fn urgent_count(&self) -> usize {
         self.actions.iter().filter(|a| a.is_urgent()).count()
+    }
+
+    /// Les cibles jamais lues (gestes `unread` hors source) : leurs failles sont inconnues, pas
+    /// absentes
+    #[must_use]
+    pub fn unread_targets(&self) -> usize {
+        let unread = self.actions.iter().filter(|a| a.unread.as_ref().is_some_and(|u| u.source.is_none()));
+        unread.map(|a| a.targets.len().max(1)).sum()
+    }
+
+    /// Les sources pas lues en entier, en clair : « Kubernetes du cluster prod non lu » (v0.18)
+    #[must_use]
+    pub fn unread_sources(&self) -> Vec<String> {
+        let sources = self.actions.iter().filter_map(|a| a.unread.as_ref()?.source.as_ref());
+        sources.map(|s| format!("{} {}", s.label, if s.failures > 0 { "non lu" } else { "lu en partie" })).collect()
     }
 }
 
@@ -1001,6 +1088,32 @@ mod tests {
         assert_eq!(s.counts.total(), 3);
         assert_eq!(s.targets[0].display_name(), "web");
         assert_eq!(s.nodes, Vec::<Node>::new());
+    }
+
+    #[test]
+    fn reach_falls_back_on_public_for_an_older_server() {
+        let svc = |json: &str| serde_json::from_str::<ActionService>(json).unwrap();
+        assert_eq!(svc(r#"{"public":true,"reach":"check"}"#).reach(), "check");
+        assert_eq!(svc(r#"{"public":true}"#).reach(), "internet", "v0.17 : public seul");
+        assert_eq!(svc(r#"{"public":false}"#).reach(), "");
+        let host = |json: &str| serde_json::from_str::<HostService>(json).unwrap();
+        assert_eq!(host(r#"{"public":true,"reach":"check","listen":["0.0.0.0:5432"]}"#).reach(), "check");
+        assert_eq!(host(r#"{"listen":["127.0.0.1:5432"]}"#).reach(), "local");
+    }
+
+    #[test]
+    fn unread_targets_and_sources_are_told_apart() {
+        // v0.17 : des cibles jamais lues, sans source ; v0.18 : une source entière
+        let plan: Plan = serde_json::from_str(
+            r#"{"actions":[
+                {"kind":"unread","targets":[{"id":"a"},{"id":"b"}],"unread":{"cause":"denied","registry":"ghcr.io"}},
+                {"kind":"unread","unread":{"cause":"source","source":{"label":"Incus de srv-a","failures":0,"unread":2}}},
+                {"kind":"image","urgent":true}]}"#,
+        )
+        .unwrap();
+        assert_eq!(plan.unread_targets(), 2);
+        assert_eq!(plan.unread_sources(), ["Incus de srv-a lu en partie"]);
+        assert_eq!((plan.urgent_count(), plan.useful(), plan.waiting_followed), (1, 1, None));
     }
 }
 

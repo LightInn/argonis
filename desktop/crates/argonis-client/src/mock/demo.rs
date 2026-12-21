@@ -445,6 +445,8 @@ pub(super) fn plan(summary: &Summary, vulns: &[Vuln], extra: &Extra) -> Plan {
         waiting_exploited: distinct(&waiting_exploited),
         waiting_never: waiting.min(never),
         waiting_never_paid: false,
+        // Aucune faille de la démonstration n'attend à la fois sur un système suivi et non suivi
+        waiting_followed: Some(waiting - waiting.min(never)),
         ready: 0,
         // La démonstration n'a aucun dépôt d'infrastructure connecté : la page le dit une fois
         no_repo: true,
@@ -507,6 +509,7 @@ fn migrations(t: &Target) -> impl Iterator<Item = Action> + '_ {
             migrate: true,
             vendor: true,
             public: s.public,
+            reach: s.reach().to_owned(),
             state: s.state.clone(),
             ports: s.listen.iter().filter_map(|l| l.rsplit(':').next()).map(str::to_owned).collect(),
         }),
@@ -829,7 +832,7 @@ mod tests {
         assert_eq!(f.targets.len(), 7);
         assert_eq!(f.vulns.len(), 7);
         assert_eq!(f.history.len(), 23);
-        assert_eq!((f.gestures.len(), f.autos.len(), f.gesture_decisions.len()), (5, 1, 1));
+        assert_eq!((f.gestures.len(), f.autos.len(), f.gesture_decisions.len()), (6, 1, 1));
         // Les ajouts au plan visent des cibles de la démonstration
         assert!(f.gestures.iter().flat_map(|a| &a.targets).all(|x| f.targets.iter().any(|t| t.id == x.id)));
         assert!(f.autos.iter().all(|a| f.targets.iter().any(|t| t.id == a.target)));

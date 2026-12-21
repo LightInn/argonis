@@ -324,7 +324,7 @@ func (as *assembly) cpeFindings(targetID string, ft, ftPublic *FindingTarget, fr
 	}
 	for _, x := range hits {
 		pft := ft
-		if x.svc.Public && !ft.Exposed {
+		if x.svc.exposedSure() && !ft.Exposed {
 			pft = ftPublic
 		}
 		tr := pkgTraits{listening: x.svc.Listening(), service: x.svc.sourceReach(), cpe: true}

@@ -20,13 +20,13 @@ import (
 //     ou, à défaut, sur la machine qui la porte. Elle l'emporte : exposition:interne masque
 //     toute exposition de la cible ; exposition:internet garde ce que dit l'adresse d'écoute ;
 //   - sans déclaration, les adresses de la machine (report.Report.Addresses). Quand aucune
-//     n'est publique, une base qui écoute sur toutes les interfaces n'est qu'à vérifier : son
-//     geste « Fermer » devient « Vérifier », pas urgent. Rien d'autre ne change : ses constats
-//     et ceux des autres cibles restent exposés (priorité, pertinence, bruit), car une adresse
-//     publique 1:1 d'hébergeur n'apparaît pas sur la machine. Sur un cloud qui la traduit
-//     ainsi (report.Report.Cloud : AWS, GCP, Azure, Oracle…), l'absence d'adresse publique ne
-//     prouve rien : pas de rétrogradation. La détection ne fait que rétrograder un geste ;
-//     seule une déclaration change l'exposition.
+//     n'est publique, un service qui écoute sur toutes les interfaces n'est qu'à vérifier : le
+//     geste « Fermer » de sa base devient « Vérifier », pas urgent, et ses failles perdent le
+//     bonus d'exposition (une exposition non prouvée ne rend ni urgent ni alerté). Les ports
+//     publiés des conteneurs ne changent pas : leur exposition reste celle de l'adresse
+//     d'écoute. Sur un cloud qui traduit une adresse publique 1:1 sans qu'elle apparaisse sur
+//     la machine (report.Report.Cloud : AWS, GCP, Azure, Oracle…), l'absence d'adresse publique
+//     ne prouve rien : pas de rétrogradation. exposition:internet rend le bonus.
 
 // Étiquettes d'exposition.
 const (
@@ -49,7 +49,7 @@ func ExposureLabel(e string) string {
 	case ExposureInternet:
 		return "Internet (déclarée)"
 	case ExposurePrivate:
-		return "à vérifier : aucune adresse publique (gestes des bases seulement)"
+		return "à vérifier : aucune adresse publique (services de la machine seulement)"
 	}
 	return ""
 }
@@ -89,9 +89,9 @@ func (in *snapInputs) placeAndExpose() {
 	}
 }
 
-// applyExposure : ce que l'exposition décidée change à la cible et à ses services. Seule la
+// applyExposure : ce que l'exposition décidée change à la cible et à ses services. La
 // déclaration interne retire l'exposition ; sans adresse publique, les services publics sont
-// seulement marqués à vérifier (le geste de leur base), et restent exposés.
+// marqués à vérifier : le geste de leur base, et leurs failles sans bonus d'exposition.
 func applyExposure(t *targetRow, hs []HostService) {
 	switch t.Exposure {
 	case ExposureInternal:

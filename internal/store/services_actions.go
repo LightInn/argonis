@@ -272,7 +272,12 @@ func shellWord(s string) string {
 // stateSteps : ce que l'état du service ajoute (écoute publique, arrêté).
 func stateSteps(h *HostService, sv *ActionService) []string {
 	var steps []string
-	if sv.Public && !openDB(h) { // une base ouverte a son propre geste (ActExpose)
+	switch {
+	case !sv.Public || openDB(h): // une base ouverte a son propre geste (ActExpose)
+	case h.Unsure:
+		steps = append(steps, h.Label+" écoute sur toutes les interfaces (port "+strings.Join(sv.Ports, ", ")+
+			"), mais la machine n'a aucune adresse publique : joignable du réseau privé, d'Internet seulement si un port lui est redirigé. S'il n'a pas à être joint d'ailleurs, le lier à l'adresse locale.")
+	default:
 		steps = append(steps, h.Label+" écoute sur toutes les interfaces ou une adresse publique (port "+strings.Join(sv.Ports, ", ")+
 			") : ses failles sont exposées. S'il n'a pas à être joignable de l'extérieur, le lier à l'adresse locale ou au réseau privé, ou filtrer le port.")
 	}

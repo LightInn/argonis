@@ -66,14 +66,14 @@ func TestExposureGuessed(t *testing.T) {
 	}
 }
 
-// Aucune adresse publique (pont privé, NAT, Tailscale) : « Vérifier », pas urgent. Le constat
-// reste exposé : seule une déclaration change l'exposition. exposition:internet rend le geste
-// urgent.
+// Aucune adresse publique (pont privé, NAT, Tailscale) : « Vérifier », pas urgent, et le
+// constat du service n'est pas exposé (exposition non prouvée). exposition:internet rend le
+// geste urgent et le constat exposé.
 func TestExposurePrivate(t *testing.T) {
 	ctx := context.Background()
 	st := exposeSeed(t, []string{"10.0.0.5", "172.17.0.1", "100.101.102.103", "fd77:61b6::1"})
 	got, exposed := exposeState(t, st)
-	if got["db1"] != [2]bool{true, false} || got["cache"] != [2]bool{true, false} || !exposed {
+	if got["db1"] != [2]bool{true, false} || got["cache"] != [2]bool{true, false} || exposed {
 		t.Fatalf("gestes %v, exposé %v", got, exposed)
 	}
 	plan, err := st.Actions(ctx, "", "")
@@ -125,8 +125,8 @@ func TestExposureInternal(t *testing.T) {
 }
 
 // Sur un cloud à NAT 1:1 (AWS, GCP…), seule l'adresse privée du VPC est sur la machine.
-// Machine reconnue : rien n'est rétrogradé. Non reconnue : seul le geste de la base change ;
-// un conteneur web qui publie 443 et porte une faille exploitée sans correctif garde son
+// Machine reconnue : rien n'est rétrogradé. Non reconnue : le geste de la base et l'exposition
+// des failles de ses services changent ; un conteneur web qui publie 443 et porte une faille exploitée sans correctif garde son
 // geste urgent « Réduire l'exposition » et son constat exposé.
 func TestExposureNATCloud(t *testing.T) {
 	ctx := context.Background()
@@ -147,7 +147,7 @@ func TestExposureNATCloud(t *testing.T) {
 
 		got, exposed := exposeState(t, st)
 		check := cloud == ""
-		if got["db1"] != [2]bool{check, !check} || !exposed {
+		if got["db1"] != [2]bool{check, !check} || exposed == check {
 			t.Errorf("cloud %q : gestes %v, exposé %v", cloud, got, exposed)
 		}
 		plan, err := st.Actions(ctx, "", "")
@@ -166,5 +166,34 @@ func TestExposureNATCloud(t *testing.T) {
 		if !mitigate {
 			t.Errorf("cloud %q : pas de geste urgent « Réduire l'exposition » pour shop-web-1 : %v", cloud, titles(plan.Actions))
 		}
+	}
+}
+
+// Une exposition à vérifier (aucune adresse publique) ne donne pas le bonus d'exposition : la
+// faille exploitée d'une base qui écoute sur toutes les interfaces reste « haute », sans alerte
+// urgente. Déclarée joignable (exposition:internet), elle le reprend et devient urgente.
+func TestExposurePrivateNoBonus(t *testing.T) {
+	ctx := context.Background()
+	st := exposeSeed(t, []string{"10.0.0.5", "172.17.0.1"})
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "PG-KEV", Severity: "CRITICAL", Score: 9, CVEs: []string{"CVE-2026-7"}}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "postgresql-15", "15.4-1"}, []PkgVuln{{VulnID: "PG-KEV", Fixed: "15.5-1"}}))
+	must(t, st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2026-7"}}))
+	pg := func() Finding {
+		fs, err := st.Findings(ctx, FindingFilter{})
+		must(t, err)
+		for _, f := range fs {
+			if f.VulnID == "PG-KEV" {
+				return f
+			}
+		}
+		t.Fatal("PG-KEV absent")
+		return Finding{}
+	}
+	if f := pg(); f.Exposed || f.Priority != 66 || f.Level() != PriorityHigh {
+		t.Errorf("à vérifier : exposé %v, priorité %d (%s)", f.Exposed, f.Priority, f.Level())
+	}
+	must(t, st.SetPlacement(ctx, []string{"db1/host"}, "", LabelInternet))
+	if f := pg(); !f.Exposed || f.Priority != 76 || f.Level() != PriorityUrgent {
+		t.Errorf("exposition:internet : exposé %v, priorité %d (%s)", f.Exposed, f.Priority, f.Level())
 	}
 }

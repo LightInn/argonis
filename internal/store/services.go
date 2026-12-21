@@ -66,8 +66,9 @@ type HostService struct {
 	Listen    []string // adresses TCP en écoute
 	Public    bool     // écoute sur toutes les interfaces ou une adresse publique
 	// Unsure : public, mais sur une machine sans adresse publique (hors cloud à NAT 1:1) : le
-	// geste de sa base est « Vérifier » plutôt que « Fermer ». Public reste vrai, ses constats
-	// restent exposés ; voir exposition.go.
+	// geste de sa base est « Vérifier » plutôt que « Fermer ». Public reste vrai, mais ses
+	// constats ne sont pas exposés : une exposition non prouvée ne rend ni urgent ni alerté
+	// (voir exposition.go et exposedSure).
 	Unsure   bool
 	Vendor   bool     // paquet du dépôt de l'éditeur, hors distribution
 	Binaries []string // paquets binaires installés de la source : ceux que le geste met à jour
@@ -506,13 +507,18 @@ func (s *Store) HostServices(ctx context.Context, targetID string) ([]HostServic
 	return sn.services[targetID], nil
 }
 
-// exposedPkgs : pour chaque cible, les paquets (noms OSV) des services qui écoutent en public.
-// Leurs failles sont « exposées » même si la cible ne publie aucun port.
+// exposedSure : le service écoute en public, et rien ne dit que la machine est hors d'atteinte
+// (pas « à vérifier ») : ses failles comptent comme exposées.
+func (h HostService) exposedSure() bool { return h.Public && !h.Unsure }
+
+// exposedPkgs : pour chaque cible, les paquets (noms OSV) des services qui écoutent en public,
+// exposition non prouvée exceptée. Leurs failles sont « exposées » même si la cible ne publie
+// aucun port.
 func exposedPkgs(svcs map[string][]HostService) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
 	for id, hs := range svcs {
 		for _, h := range hs {
-			if !h.Public || h.Source == "" {
+			if !h.exposedSure() || h.Source == "" {
 				continue
 			}
 			if out[id] == nil {

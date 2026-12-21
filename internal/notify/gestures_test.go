@@ -155,3 +155,29 @@ func TestSameBaseRebuildsAreOneAlert(t *testing.T) {
 		t.Fatalf("une alerte pour le geste commun :\n%s", strings.Join(*got, "\n---\n"))
 	}
 }
+
+// Un geste décidé (risque accepté) n'est pas annoncé pour une faille de plus au même niveau ; il
+// l'est quand elle le rend plus pressant (exploitée en vrai), la décision tombant d'elle-même.
+func TestDecidedGestureStaysQuiet(t *testing.T) {
+	e := newNoiseEnv(t)
+	got := capture(t, e)
+	ctx := context.Background()
+	bigImage(e, 0, 3, false)
+	plan, err := e.st.Actions(ctx, "", "")
+	e.must(err)
+	if len(plan.Actions) != 1 {
+		t.Fatalf("un geste attendu : %+v", plan.Actions)
+	}
+	_, err = e.st.SetActionDecision(ctx, plan.Actions[0].ID, store.StatusAccepted, "boutique fermée jusqu'en janvier", time.Time{})
+	e.must(err)
+	e.must(e.n.Run(ctx))
+	if len(*got) != 0 {
+		t.Fatalf("geste décidé annoncé :\n%s", strings.Join(*got, "\n---\n"))
+	}
+	e.now = e.now.Add(25 * time.Hour)
+	bigImage(e, 3, 1, true)
+	e.must(e.n.Run(ctx))
+	if len(*got) != 1 || !strings.Contains((*got)[0], "GHSA-003") {
+		t.Fatalf("geste devenu plus pressant : %q", *got)
+	}
+}

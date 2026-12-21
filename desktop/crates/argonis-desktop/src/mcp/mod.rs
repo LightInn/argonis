@@ -65,6 +65,8 @@ target=…, ou argonis_vuln) si besoin →
 pour un constat, argonis_vuln (la fiche) et argonis_remediation (options, la plus adaptée marquée recommended) \
 → proposez une décision. argonis_triage l'enregistre (en cours, report, risque accepté, faux positif) : ne \
 l'appelez qu'avec l'accord de l'utilisateur, avec une justification claire, gardée dans l'historique. \
+Un geste entier se décide aussi (argonis_triage avec action) : il sort des urgents, reste listé avec sa \
+decision, et redevient à faire s'il devient plus pressant. \
 Les corrections elles-mêmes (mise à jour d'image, de paquet) se font hors d'Argonis, \
 sauf une : quand une action a can_open_pr, argonis_open_pr ouvre la PR qui monte la version (écriture sur GitHub, \
 jamais de fusion) ; les actions dont une PR est prête (ready_to_merge) sont en tête du plan : dites à l'utilisateur de les fusionner. \
@@ -288,16 +290,17 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_triage",
             title: "Enregistrer une décision",
-            description: "ÉCRIT SUR LE SERVEUR : change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. N'appelez cet outil qu'après l'accord explicite de l'utilisateur pour cette décision-là (constat, statut, justification), jamais de votre propre initiative.",
+            description: "ÉCRIT SUR LE SERVEUR : change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. Avec action (l'id d'une action de argonis_actions) au lieu de target et vuln, décide du geste entier : in_progress, postponed, accepted (avec note) ou open pour retirer la décision ; le geste sort des urgents et des alertes, reste listé (decision dans le plan), et la décision tombe d'elle-même s'il devient plus pressant. N'appelez cet outil qu'après l'accord explicite de l'utilisateur pour cette décision-là (constat ou geste, statut, justification), jamais de votre propre initiative.",
             props: json!({
                 "target": s("string", "target_id du constat"),
                 "vuln": s("string", "vuln_id du constat"),
+                "action": s("string", "id d'une action du plan : décide du geste entier (à la place de target et vuln)"),
                 "status": {"type": "string", "enum": ["open", "in_progress", "postponed", "accepted", "false_positive"]},
                 "note": s("string", "justification, gardée dans l'historique"),
                 "until": s("string", "fin du report : AAAA-MM-JJ ou RFC3339"),
                 "days": s("integer", "fin du report en jours (à la place de until)"),
             }),
-            required: &["target", "vuln", "status"],
+            required: &["status"],
             read_only: false,
         },
         Tool {
@@ -735,9 +738,9 @@ impl Hub {
     }
 
     fn tool_triage(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
-        let (target, vuln, st) = (a.text("target"), a.text("vuln"), a.text("status"));
-        if target.is_empty() || vuln.is_empty() || st.is_empty() {
-            return Err("target, vuln et status sont requis".into());
+        let (target, vuln, st, action) = (a.text("target"), a.text("vuln"), a.text("status"), a.text("action"));
+        if st.is_empty() || (action.is_empty() && (target.is_empty() || vuln.is_empty())) {
+            return Err("status est requis, avec target et vuln (un constat) ou action (un geste entier)".into());
         }
         let mut until = a.text("until");
         if until.is_empty()
@@ -747,10 +750,20 @@ impl Hub {
                 + std::time::Duration::from_secs(days.clamp(1, 3650).unsigned_abs() * 86_400);
             until = argonis_client::model::rfc3339(at);
         }
-        let body = json!({"target_id": target, "vuln_id": vuln, "status": st, "note": a.text("note"), "until": until});
+        let (path, body): (&[&str], Value) = if action.is_empty() {
+            (
+                &["api", "v1", "triage"],
+                json!({"target_id": target, "vuln_id": vuln, "status": st, "note": a.text("note"), "until": until}),
+            )
+        } else {
+            (
+                &["api", "v1", "actions", "decision"],
+                json!({"action_id": action, "status": st, "note": a.text("note"), "until": until}),
+            )
+        };
         let p = self.pick(a.server)?;
         let (label, c) = self.conn(a.server)?;
-        match c.post_json(&["api", "v1", "triage"], &body) {
+        match c.post_json(path, &body) {
             Ok(mut out) => {
                 if let Some(o) = out.as_object_mut() {
                     o.insert("server".into(), Value::String(label));
@@ -1265,6 +1278,24 @@ mod tests {
             ),
             call(4, "argonis_findings", json!({"target": t, "limit": 200})),
         ])
+    }
+
+    #[test]
+    fn a_whole_action_is_decided_with_its_id() {
+        let plan = session(&[call(1, "argonis_actions", json!({}))]);
+        let id = result(&plan[0])["actions"][0]["id"].clone();
+        let out = session(&[
+            call(1, "argonis_triage", json!({"action": id, "status": "accepted"})),
+            call(2, "argonis_triage", json!({"action": id, "status": "accepted", "note": "réseau isolé"})),
+            call(3, "argonis_triage", json!({"action": "image|inconnue", "status": "in_progress"})),
+            call(4, "argonis_triage", json!({"status": "in_progress"})),
+        ]);
+        assert_eq!(out[0]["result"]["isError"], true, "risque accepté sans raison : {}", out[0]);
+        let ok = result(&out[1]);
+        assert_eq!(ok["decision"]["status"], "accepted");
+        assert_eq!(ok["action_id"], id);
+        assert_eq!(out[2]["result"]["isError"], true, "geste inconnu : {}", out[2]);
+        assert_eq!(out[3]["result"]["isError"], true, "ni constat ni geste : {}", out[3]);
     }
 
     #[test]

@@ -396,6 +396,9 @@ type HistoryEvent struct {
 	OpenedAt   time.Time // apparition de la faille (disparition : depuis quand elle était là)
 	Status     string    // décision : statut choisi
 	Note       string    // décision : justification
+	// Décision sur un geste entier (voir action_decisions.go) : son identifiant et son titre ;
+	// l'événement n'a alors ni cible ni faille.
+	ActionID, ActionTitle string
 }
 
 // Label renvoie le libellé du genre d'événement.
@@ -456,7 +459,7 @@ func (s *Store) History(ctx context.Context, f HistoryFilter) ([]HistoryEvent, b
 		var e HistoryEvent
 		var at, opened string
 		if err := r.Scan(&at, &e.Kind, &e.TargetID, &e.TargetName, &e.Project, &e.VulnID, &e.Package, &e.Version, &e.ToVersion,
-			&e.Severity, &e.Priority, &e.Relevance, &e.KEV, &opened, &e.Status, &e.Note); err != nil {
+			&e.Severity, &e.Priority, &e.Relevance, &e.KEV, &opened, &e.Status, &e.Note, &e.ActionID, &e.ActionTitle); err != nil {
 			return err
 		}
 		e.At, e.OpenedAt = ParseTime(at), ParseTime(opened)
@@ -486,7 +489,7 @@ func historyKinds(kind string) []string {
 
 // eventsQuery : les failles apparues et disparues de la période.
 func eventsQuery(f HistoryFilter, kinds []string, since, until string) (string, []any) {
-	cond := `SELECT at, kind, target_id, target_name, project, vuln_id, package, version, to_version, severity, priority, relevance, kev, opened_at, '' AS status, '' AS note
+	cond := `SELECT at, kind, target_id, target_name, project, vuln_id, package, version, to_version, severity, priority, relevance, kev, opened_at, '' AS status, '' AS note, '' AS action_id, '' AS action_title
 		FROM history_events WHERE kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `) AND at >= ? AND at < ?`
 	args := make([]any, 0, len(kinds)+4)
 	for _, k := range kinds {
@@ -506,14 +509,18 @@ func eventsQuery(f HistoryFilter, kinds []string, since, until string) (string, 
 
 // triageQuery : les décisions de suivi de la période.
 func triageQuery(f HistoryFilter, since, until string) (string, []any) {
-	cond := `SELECT l.at, 'triage', l.target_id, COALESCE(NULLIF(t.coolify_name, ''), t.name, l.target_id), COALESCE(t.project, ''), l.vuln_id, '', '', '', '', 0, '', 0, '', l.status, l.note
+	cond := `SELECT l.at, 'triage', l.target_id, COALESCE(NULLIF(t.coolify_name, ''), t.name, l.target_id), COALESCE(t.project, ''), l.vuln_id, '', '', '', '', 0, '', 0, '', l.status, l.note, '', ''
 		FROM triage_log l LEFT JOIN targets t ON t.id = l.target_id WHERE l.at >= ? AND l.at < ?`
 	args := []any{since, until}
 	if f.TargetID != "" {
 		cond += ` AND l.target_id = ?`
 		args = append(args, f.TargetID)
+		return cond, args
 	}
-	return cond, args
+	// Les décisions sur un geste entier, qui n'appartiennent à aucune cible.
+	cond += ` UNION ALL SELECT at, 'triage', '', '', '', '', '', '', '', '', 0, '', 0, '', status, note, action_id, title
+		FROM action_decision_log WHERE at >= ? AND at < ?`
+	return cond, append(args, since, until)
 }
 
 // HistoryDay résume une journée.
@@ -569,14 +576,14 @@ func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) 
 	}, relevance.Relevant, fromS); err != nil {
 		return st, err
 	}
-	if err := s.each(ctx, `SELECT at FROM triage_log WHERE at >= ?`, func(r *sql.Rows) error {
+	if err := s.each(ctx, `SELECT at FROM triage_log WHERE at >= ? UNION ALL SELECT at FROM action_decision_log WHERE at >= ?`, func(r *sql.Rows) error {
 		var at string
 		if err := r.Scan(&at); err != nil {
 			return err
 		}
 		w.triage(ParseTime(at).In(loc))
 		return nil
-	}, fromS); err != nil {
+	}, fromS, fromS); err != nil {
 		return st, err
 	}
 	if err := s.each(ctx, `SELECT day, relevant, urgent FROM history_daily WHERE day >= ? ORDER BY day`, func(r *sql.Rows) error {

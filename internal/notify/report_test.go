@@ -55,6 +55,15 @@ func TestReportFormat(t *testing.T) {
 				"https://a.fr/correctifs",
 			},
 		},
+		"décidés": {
+			Report{From: from, To: reportWeek, Others: 1, Decided: 2, Checked: true},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc.",
+				"À faire : 1 geste, rien d'urgent ; 2 gestes décidés (en cours, reportés ou acceptés).",
+				"Corrigé : rien cette semaine.",
+				"Machines : répondent et sont vérifiées.",
+			},
+		},
 		"machine muette": {
 			Report{From: from, To: reportWeek, Fixed: 0, New: 0, Silent: []Silence{{"vps2", "3 j"}}, Unverified: []string{"xenos"}, Checked: true},
 			[]string{

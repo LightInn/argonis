@@ -126,6 +126,7 @@ fn authed_route(st: &mut State, device: &str, ctx: &Ctx<'_>) -> Reply {
         ("GET", ["api", "v1", "actions"]) => (200, json!(demo::plan(&st.summary, &st.vulns))),
         ("GET", ["api", "v1", "actions", "open-pr"]) => open_pr_status(ctx),
         ("POST", ["api", "v1", "actions", "open-pr"]) => open_pr(st, ctx),
+        ("POST", ["api", "v1", "actions", "decision"]) => action_decision(st, ctx),
         ("GET", ["api", "v1", "history"]) => history(ctx),
         ("POST", ["api", "v1", "triage"]) => triage(st, ctx),
         ("PATCH", ["api", "v1", "settings"]) => settings(ctx),
@@ -342,6 +343,36 @@ fn triage(st: &mut State, ctx: &Ctx<'_>) -> Reply {
         return err(404, "not_found", "constat inconnu");
     }
     (200, json!({"target_id": target, "vuln_id": vuln, "status": status, "note": note}))
+}
+
+/// Une décision sur un geste entier : mêmes règles que le serveur (pas de faux positif pour un
+/// geste), sans la garder (le plan de démonstration est recalculé à chaque lecture).
+fn action_decision(st: &State, ctx: &Ctx<'_>) -> Reply {
+    let Some(req) = ctx.json::<Value>() else {
+        return bad_request();
+    };
+    let (id, status, note) = (text(&req, "action_id"), text(&req, "status"), text(&req, "note"));
+    if !["open", "in_progress", "postponed", "accepted"].contains(&status.as_str()) {
+        return err(400, "invalid_request", "statut inconnu (open, in_progress, postponed, accepted)");
+    }
+    if status == "accepted" && note.is_empty() {
+        return err(400, "invalid_request", "une justification est demandée");
+    }
+    if status == "postponed" && text(&req, "until").is_empty() {
+        return err(400, "invalid_request", "date de report requise");
+    }
+    let plan = json!(demo::plan(&st.summary, &st.vulns));
+    let found = plan
+        .get("actions")
+        .and_then(Value::as_array)
+        .and_then(|a| a.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str())));
+    let Some(a) = found else {
+        return err(404, "not_found", "geste inconnu ou déjà fait");
+    };
+    let decision = (status != "open").then(|| {
+        json!({"status": status, "note": note, "until": text(&req, "until"), "decided_at": "2026-01-01T00:00:00Z", "changed": false, "lapsed": false})
+    });
+    (200, json!({"action_id": id, "title": a.get("title"), "status": status, "decision": decision}))
 }
 
 fn remediation(st: &State, ctx: &Ctx<'_>) -> Reply {

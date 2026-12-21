@@ -69,6 +69,10 @@ type HistoryEvent struct {
 	OpenHours     float64 `json:"open_hours"` // disparition : depuis combien de temps elle était là
 	Status        string  `json:"status"`     // décision : statut choisi
 	Note          string  `json:"note"`
+	// Décision sur un geste entier (v0.14) : l'identifiant du geste et son titre ce jour-là ;
+	// target_id et vuln_id sont alors vides.
+	ActionID    string `json:"action_id,omitempty"`
+	ActionTitle string `json:"action_title,omitempty"`
 }
 
 func rfc(t time.Time) string {
@@ -100,7 +104,7 @@ func HistoryOf(st store.HistoryStats, evs []store.HistoryEvent, more bool) Histo
 			At: rfc(e.At), Kind: e.Kind, Label: e.Label(), TargetID: e.TargetID, TargetName: e.TargetName,
 			Project: e.Project, VulnID: e.VulnID, Package: e.Package, Version: e.Version, ToVersion: e.ToVersion,
 			Severity: e.Severity, Priority: e.Priority, Relevance: e.Relevance, KEV: e.KEV, OpenedAt: rfc(e.OpenedAt),
-			OpenHours: e.Open().Hours(), Status: e.Status, Note: e.Note,
+			OpenHours: e.Open().Hours(), Status: e.Status, Note: e.Note, ActionID: e.ActionID, ActionTitle: e.ActionTitle,
 		}
 		if e.Kind != store.EventTriage {
 			x.PriorityLevel = store.PriorityLevel(e.Priority)

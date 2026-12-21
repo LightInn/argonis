@@ -63,6 +63,49 @@ func (s *Server) setTriage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "partials", "triagecell", c)
 }
 
+// setActionDecision enregistre une décision sur un geste entier (en cours, reporté, risque
+// accepté, ou retirée) puis fait recharger la page : le geste change de section. Une raison
+// manquante ou un geste disparu s'affiche sous le formulaire.
+func (s *Server) setActionDecision(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("HX-Request") != "true" {
+		http.Error(w, "requête refusée", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "formulaire illisible", http.StatusBadRequest)
+		return
+	}
+	status := r.PostForm.Get("status")
+	var until time.Time
+	if status == store.StatusPostponed {
+		days, err := strconv.Atoi(r.PostForm.Get("days"))
+		if err != nil || days < 1 || days > 365 {
+			days = 30
+		}
+		until = time.Now().Add(time.Duration(days) * 24 * time.Hour)
+	}
+	_, err := s.Store.SetActionDecision(r.Context(), r.PostForm.Get("action"), status, r.PostForm.Get("note"), until)
+	var msg string
+	switch {
+	case err == nil:
+		w.Header().Set("HX-Refresh", "true")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case errors.Is(err, store.ErrNote):
+		msg = "Indiquez pourquoi (gardé dans l'historique)."
+	case errors.Is(err, store.ErrNoAction):
+		msg = "Ce geste n'est plus dans le plan : rechargez la page."
+	case errors.Is(err, store.ErrInvalid):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	default:
+		s.fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(msg))
+}
+
 // setCriticality règle la criticité manuelle d'une cible : la priorité de tous ses constats change.
 func (s *Server) setCriticality(w http.ResponseWriter, r *http.Request) {
 	s.setTarget(w, r, s.Store.SetCriticality, "criticality")

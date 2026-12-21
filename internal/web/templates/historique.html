@@ -54,9 +54,9 @@
 {{define "histrow"}}<tr>
     <td class="mono muted when">{{(.At.Local).Format "15:04"}}</td>
     <td class="ev-cell"><span class="ev ev-{{.Kind}}">{{if eq .Kind "triage"}}{{statusLabel .Status}}{{else}}{{.Label}}{{end}}</span></td>
-    <td><a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{if .Severity}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}} <span class="tag tag-kev">exploitée</span>{{end}}
+    <td>{{if .ActionTitle}}<a href="/correctifs#{{anchor .ActionID}}">Geste : {{.ActionTitle}}</a>{{else}}<a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{end}}{{if .Severity}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}} <span class="tag tag-kev">exploitée</span>{{end}}
       {{if .Package}}<div class="mono small muted"><code>{{.Package}}</code> {{.Version}}{{if .ToVersion}} → <span class="fix">{{.ToVersion}}</span>{{end}}{{if .Resolves}}{{if .Open}} · ouverte {{days .Open}}{{end}}{{end}}</div>{{end}}
       {{if .Note}}<div class="muted small note">{{.Note}}</div>{{end}}</td>
-    <td class="ev-where"><a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a>{{if .Project}}<div class="muted small">{{.Project}}</div>{{end}}</td>
+    <td class="ev-where">{{if .TargetID}}<a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a>{{end}}{{if .Project}}<div class="muted small">{{.Project}}</div>{{end}}</td>
   </tr>
 {{end}}

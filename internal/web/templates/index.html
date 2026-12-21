@@ -4,7 +4,7 @@
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Aperçu</span></p>
   {{with .Plan}}
   {{$useful := .Useful}}
-  {{$maint := sub (len .Actions) $useful}}
+  {{$maint := .Maintenance}}
   {{if not $.Overview.Targets}}
   <h1>{{if or $.Status.Running $.Status.Pending}}Première analyse en cours{{else}}Rien d'analysé pour l'instant{{end}}</h1>
   <p class="hero-sub">{{if or $.Status.Running $.Status.Pending}}Argonis inventorie la machine, ses conteneurs et ses pods : les premiers résultats arrivent dans quelques minutes.{{else}}Lancez la première analyse : Argonis inventorie la machine, ses conteneurs et ses pods, puis les rapproche des avis de sécurité.{{end}}</p>

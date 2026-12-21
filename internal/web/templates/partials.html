@@ -337,6 +337,19 @@
   <details class="act-vulns"><summary>Voir les failles</summary>
     <p>{{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Fixes (len .Vulns)}} · et {{sub .Fixes (len .Vulns)}} autres{{end}}</p>
   </details>
+  {{template "actiondecision" .}}
+{{end}}
+
+{{define "actiondecision"}}{{with .Decision}}<p class="act-decision small">{{if .Lapsed}}<span class="err-text">Décision tombée ({{.Why}})</span> : {{statusLabel .Status}}{{else}}<span class="st st-{{.Status}}">{{statusLabel .Status}}{{if eq .Status "postponed"}} jusqu'au {{date .Until}}{{end}}</span>{{end}} <span class="muted">· décidé le {{date .DecidedAt}}{{if and .Changed (not .Lapsed)}} ; ses failles ont changé depuis, sans le rendre plus pressant{{end}}</span>{{if .Note}}<br><span class="muted note">{{.Note}}</span>{{end}}</p>{{end}}
+  <details class="act-decide"><summary>{{if .Decided}}Changer la décision{{else}}Décider de ce geste{{end}}</summary>
+  <form hx-post="/correctifs/decision" hx-target="find .dec-msg" hx-swap="innerHTML">
+    <input type="hidden" name="action" value="{{.ID}}">
+    <select name="status"><option value="in_progress">En cours</option><option value="postponed">Reporté</option><option value="accepted">Risque accepté</option>{{if .Decision}}<option value="open">Retirer la décision</option>{{end}}</select>
+    <select name="days" title="Durée du report"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select>
+    <input name="note" placeholder="Pourquoi ?" title="Obligatoire pour un risque accepté" maxlength="1000">
+    <button class="btn btn-small">Enregistrer</button>
+    <p class="muted small">Le geste sort des urgents et des alertes ; la décision tombe d'elle-même s'il devient plus pressant (urgent, une faille exploitée en vrai, plus prioritaire). <span class="dec-msg err-text"></span></p>
+  </form></details>
 {{end}}
 
 {{define "openpr"}}

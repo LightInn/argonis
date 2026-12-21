@@ -285,6 +285,7 @@ func (s *Server) routes() []route {
 		{"POST /targets/{id}/origin", s.setOrigin},
 		{"POST /targets/{id}/topology", s.setTopology},
 		{"POST /triage", s.setTriage},
+		{"POST /correctifs/decision", s.setActionDecision},
 		{"GET /triage/form", s.triageForm},
 		{"GET /vulns/{id}", s.vuln},
 	}...)

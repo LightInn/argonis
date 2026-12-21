@@ -3,7 +3,7 @@
 <header class="hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>À faire</span></p>
   {{with .Plan}}
-  <h1>{{if not $.Overview.Targets}}Rien à faire <span class="quiet">: rien d'analysé pour l'instant</span>{{else if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} <span class="quiet">sur {{len .Actions}}</span>{{else if .Actions}}{{len .Actions}} {{plural (len .Actions) "geste" "gestes"}}, rien d'urgent{{else}}Rien à faire <span class="quiet">ce soir</span>{{end}}</h1>
+  <h1>{{if not $.Overview.Targets}}Rien à faire <span class="quiet">: rien d'analysé pour l'instant</span>{{else if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} <span class="quiet">sur {{.Todo}}</span>{{else if .Todo}}{{.Todo}} {{plural .Todo "geste" "gestes"}}, rien d'urgent{{else}}Rien à faire <span class="quiet">ce soir</span>{{end}}</h1>
   <p class="hero-sub">{{if not $.Overview.Targets}}Lancez la première analyse depuis l'<a href="/">Aperçu</a> : les gestes à faire apparaissent ici quand elle se termine.{{else if .Actions}}Ensemble, ils corrigent {{.Fixable}} {{plural .Fixable "faille" "failles"}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "autre attend" "autres attendent"}} un correctif de l'éditeur{{end}}.{{else}}Aucune faille qui vous concerne n'a de correctif à poser{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "attend" "attendent"}} l'éditeur, Argonis vous dira quand il sort{{end}}.{{end}}</p>
   {{end}}
   {{if .Overview.Targets}}<div class="hero-actions"><a class="btn secondary" href="/failles">Toutes les failles</a></div>{{end}}
@@ -43,9 +43,12 @@
   <div class="act-rows">{{range .Later}}{{template "actionrow" .}}{{end}}</div>
 </section>
 {{end}}
+{{if .Decided}}<details class="fold decided gap-top"><summary>Décidés <span class="cap">{{len .Decided}} {{plural (len .Decided) "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent s'ils deviennent plus pressants</span></summary>
+  <div class="act-rows">{{range .Decided}}{{template "actionrow" .}}{{end}}</div>
+</details>{{end}}
 {{if .Common}}<details class="fold common-steps gap-top"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>
   <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
-{{if and .Overview.Targets (not (or .Ready .Now .Later))}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
+{{if and .Overview.Targets (not (or .Ready .Now .Later)) .Decided}}<p class="empty">Rien d'autre à faire : les gestes restants sont décidés.</p>{{else if and .Overview.Targets (not (or .Ready .Now .Later))}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
 {{end}}
 
 {{define "kernelwait"}}{{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}}{{if .Exploited}}, dont exploitées en vrai : {{range $i, $v := .Exploited}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{end}}{{end}}

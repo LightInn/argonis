@@ -22,6 +22,7 @@ type Report struct {
 	Urgent      []string  // gestes urgents, nommés
 	Others      int       // autres gestes utiles
 	Maintenance int       // gestes qui ne corrigent que des failles hors d'atteinte
+	Decided     int       // gestes décidés (en cours, reportés, risque accepté) : ni urgents ni à faire
 	Waiting     int       // failles sans correctif publié : à l'éditeur de livrer
 	WaitingKEV  int       // dont exploitées en vrai
 	Silent      []Silence // machines silencieuses
@@ -104,6 +105,8 @@ func addPlan(r *Report, plan store.ActionPlan) {
 	r.Waiting, r.WaitingKEV = plan.Waiting, plan.WaitingExploited
 	for _, a := range plan.Actions {
 		switch {
+		case a.Decided():
+			r.Decided++
 		case a.Urgent:
 			title := a.Title
 			if a.Project != "" && !strings.Contains(title, a.Project) {
@@ -179,6 +182,9 @@ func (r Report) Text() string {
 		lines = append(lines, "Rien à faire : "+r.quietLine()+".")
 		if r.Maintenance > 0 {
 			lines = append(lines, fmt.Sprintf("Entretien : %s, sans faille qui vous concerne.", plural(r.Maintenance, "geste")))
+		}
+		if r.Decided > 0 {
+			lines = append(lines, "Décidé : "+r.decidedText()+".")
 		}
 	} else {
 		lines = append(lines, r.todo()...)
@@ -267,6 +273,12 @@ func names(ns []string) string {
 	return strings.Join(ns[:reportNames], ", ") + fmt.Sprintf(" +%d", len(ns)-reportNames)
 }
 
+// decidedText : « 2 gestes décidés (en cours, reportés ou acceptés) ».
+func (r Report) decidedText() string {
+	n := s(r.Decided)
+	return fmt.Sprintf("%d geste%s décidé%s (en cours, reporté%s ou accepté%s)", r.Decided, n, n, n, n)
+}
+
 // todo : le verdict, puis les gestes urgents nommés (les suivants comptés dans le verdict).
 func (r Report) todo() []string {
 	u := len(r.Urgent)
@@ -283,6 +295,9 @@ func (r Report) todo() []string {
 	}
 	if r.Maintenance > 0 {
 		head += fmt.Sprintf(" (et %d d'entretien)", r.Maintenance)
+	}
+	if r.Decided > 0 {
+		head += " ; " + r.decidedText()
 	}
 	out := []string{head + "."}
 	for i, t := range r.Urgent {

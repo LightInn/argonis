@@ -337,6 +337,7 @@ type correctifsData struct {
 	Ready        []store.Action
 	Now          []actionRow // urgents
 	Later        []actionRow // les autres
+	Decided      []actionRow // décidés (en cours, reportés, risque accepté) : repliés, à part
 	Common       []string    // étapes répétées dans plusieurs gestes : dites une fois
 	Kinds        []kindCount
 	Kind         string
@@ -375,15 +376,18 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 	d := correctifsData{scope: scopeOf(r), Tab: "correctifs", Version: s.Version, Plan: plan, Kind: r.URL.Query().Get("kind"), Overview: ov}
 	rest := d.sortActions()
 	d.Common, rest = commonSteps(rest)
-	var now, later []store.Action
+	var now, later, decided []store.Action
 	for _, a := range rest {
-		if a.Urgent {
+		switch {
+		case a.Decided():
+			decided = append(decided, a)
+		case a.Urgent:
 			now = append(now, a)
-		} else {
+		default:
 			later = append(later, a)
 		}
 	}
-	d.Now, d.Later = actionRows(now), actionRows(later)
+	d.Now, d.Later, d.Decided = actionRows(now), actionRows(later), actionRows(decided)
 	s.renderCached(w, r, key, "correctifs", "layout", d)
 }
 

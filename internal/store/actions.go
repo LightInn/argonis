@@ -118,6 +118,9 @@ type Action struct {
 	Restart *ActionRestart // redémarrage nécessaire (ActRestart, et ce que le geste du noyau redémarre en plus)
 	Auto    *ActionAuto    // hôte qui installe seul ses correctifs (voir autoupdate_actions.go)
 
+	// Decision : la décision prise sur le geste entier (voir action_decisions.go) ; nil sans
+	// décision. Quand elle tient (Decided), le geste n'est plus urgent.
+	Decision *ActionDecision
 	// Projects : un geste qui en regroupe plusieurs (reconstructions sur la même image de base),
 	// les projets qu'il touche, triés (vide sinon).
 	Projects []string
@@ -129,6 +132,8 @@ type Action struct {
 	memberProjects []string
 	merged         []string
 	unnamed        bool // image sans nom ni tag (voir unnamedImage)
+	// urgentBefore : le geste était urgent avant qu'une décision qui tient ne l'en retire.
+	urgentBefore bool
 }
 
 // Corrects dit si le geste corrige cette faille (partagé : ne pas modifier).
@@ -196,14 +201,24 @@ type ActionPlan struct {
 	// NoRepo : aucun dépôt d'infrastructure connecté à Argonis. Les gestes ne le répètent pas : la
 	// page le dit une fois (où la version est écrite, PR de Renovate).
 	NoRepo bool
+	// Decided : gestes sur lesquels une décision tient (en cours, reportés, risque accepté) : ni
+	// urgents ni comptés dans ce qu'il y a à faire, listés à part.
+	Decided int
 }
+
+// Todo compte les gestes à faire : tous, sauf ceux sur lesquels une décision tient.
+func (p ActionPlan) Todo() int { return len(p.Actions) - p.Decided }
+
+// Maintenance compte les gestes d'entretien (ils ne corrigent aucune faille qui vous concerne),
+// sauf ceux sur lesquels une décision tient.
+func (p ActionPlan) Maintenance() int { return p.Todo() - p.Useful() }
 
 // Useful compte les gestes qui corrigent au moins une faille qui vous concerne ; les autres
 // sont de l'entretien (ils ne corrigent que des failles probablement hors d'atteinte).
 func (p ActionPlan) Useful() int {
 	n := 0
 	for i := range p.Actions {
-		if p.Actions[i].Relevant > 0 {
+		if p.Actions[i].Relevant > 0 && !p.Actions[i].Decided() {
 			n++
 		}
 	}
@@ -239,18 +254,26 @@ func (p ActionPlan) only(projectFilter, targetFilter string) ActionPlan {
 		}
 	}
 	for _, a := range p.Actions {
-		if projectFilter != "" && a.Project != projectFilter && !slices.Contains(a.memberProjects, projectFilter) {
-			continue
-		}
-		if targetFilter != "" && !slices.ContainsFunc(a.Targets, func(t ActionTarget) bool { return t.has(targetFilter) }) {
+		if !a.within(projectFilter, targetFilter) {
 			continue
 		}
 		out.Actions = append(out.Actions, a)
 		if a.Urgent {
 			out.Urgent++
 		}
+		if a.Decided() {
+			out.Decided++
+		}
 	}
 	return out
+}
+
+// within : le geste touche ce projet et cette cible ("" : sans restriction).
+func (a *Action) within(projectFilter, targetFilter string) bool {
+	if projectFilter != "" && a.Project != projectFilter && !slices.Contains(a.memberProjects, projectFilter) {
+		return false
+	}
+	return targetFilter == "" || slices.ContainsFunc(a.Targets, func(t ActionTarget) bool { return t.has(targetFilter) })
 }
 
 type targetLinks struct {
@@ -451,6 +474,10 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		return ActionPlan{}, err
 	}
 	now := time.Now()
+	decisions, err := s.actionDecisions(ctx)
+	if err != nil {
+		return ActionPlan{}, err
+	}
 	acc := map[string]*actAcc{}
 	exposeActions(acc, sn)
 	hardenActions(acc, sn)
@@ -473,16 +500,19 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		s.autoUpdateAction(ctx, &a, x, autos, now)
 		a.Notes = notesIn(a.Steps)
 		headline(&a)
+		if d, ok := decisions[a.ID]; ok && a.applyDecision(d, now) {
+			plan.Decided++
+		}
 		plan.Actions = append(plan.Actions, a)
 		if a.Urgent {
 			plan.Urgent++
 		}
 	}
 	slices.SortFunc(plan.Actions, func(p, q Action) int {
-		// Un geste qui ne corrige que du bruit passe après tous ceux qui corrigent une faille qui vous concerne.
-		// Parmi les urgents, une base ouverte sur Internet puis une base en fin de support d'abord :
-		// elles se font prendre sans faille connue.
-		return cmp.Or(boolCmp(q.Urgent, p.Urgent), cmp.Compare(headRank(&q), headRank(&p)), cmp.Compare(q.Exploited, p.Exploited), boolCmp(q.Relevant > 0, p.Relevant > 0), cmp.Compare(q.Priority, p.Priority),
+		// Un geste décidé passe après les autres ; un geste qui ne corrige que du bruit, après
+		// tous ceux qui corrigent une faille qui vous concerne. Parmi les urgents, une base ouverte
+		// sur Internet puis une base en fin de support d'abord : elles se font prendre sans faille connue.
+		return cmp.Or(boolCmp(p.Decided(), q.Decided()), boolCmp(q.Urgent, p.Urgent), cmp.Compare(headRank(&q), headRank(&p)), cmp.Compare(q.Exploited, p.Exploited), boolCmp(q.Relevant > 0, p.Relevant > 0), cmp.Compare(q.Priority, p.Priority),
 			cmp.Compare(q.Fixes, p.Fixes), cmp.Compare(p.Title, q.Title))
 	})
 	return plan, nil

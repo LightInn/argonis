@@ -30,6 +30,8 @@ type Plan struct {
 	// redémarrer), reboot (le noyau corrigé est installé : redémarrer) ou waiting (rien à faire
 	// avant le prochain noyau de la distribution : ses failles sont comptées dans waiting).
 	Kernels []KernelState `json:"kernels"`
+	// Decided : actions sur lesquelles une décision tient (ajouté en v0.14) : non urgentes, à part.
+	Decided int `json:"decided"`
 }
 
 // ActionRestart : la machine attend un redémarrage (reboot, demandé par packages quand la
@@ -146,12 +148,15 @@ type Action struct {
 	Pulled bool `json:"pulled,omitempty"`
 	// Projects (v0.14) : un geste `rebuild` qui regroupe des projets construits sur la même image
 	// de base (mêmes paquets vulnérables) les nomme ; `targets` porte toutes leurs cibles.
-	Projects     []string `json:"projects,omitempty"`
-	Numbered     string   `json:"numbered,omitempty"`
-	Series       string   `json:"series,omitempty"`
-	NextSeries   string   `json:"next_series,omitempty"`
-	SeriesChange bool     `json:"series_change,omitempty"`
-	LocalBuild   bool     `json:"local_build,omitempty"`
+	Projects []string `json:"projects,omitempty"`
+	// Decision (v0.14) : la décision prise sur le geste entier (absente sans décision). Quand elle
+	// tient (lapsed faux), urgent est faux et le geste est compté dans decided.
+	Decision     *ActionDecision `json:"decision,omitempty"`
+	Numbered     string          `json:"numbered,omitempty"`
+	Series       string          `json:"series,omitempty"`
+	NextSeries   string          `json:"next_series,omitempty"`
+	SeriesChange bool            `json:"series_change,omitempty"`
+	LocalBuild   bool            `json:"local_build,omitempty"`
 	// Notes (v0.11) : parmi `steps`, les remarques générales, les mêmes mot pour mot d'un geste à
 	// l'autre ; un client qui montre plusieurs gestes peut les dire une fois.
 	Notes []string `json:"notes,omitempty"`
@@ -224,7 +229,7 @@ func PlanOf(p store.ActionPlan) Plan {
 	// Les PR prêtes à fusionner d'abord, sans changer l'ordre de priorité dans chaque groupe.
 	p.Actions = slices.Clone(p.Actions)
 	store.ReadyFirst(p.Actions)
-	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo, Kernels: []KernelState{}}
+	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo, Kernels: []KernelState{}, Decided: p.Decided}
 	for _, k := range p.Kernels {
 		out.Kernels = append(out.Kernels, KernelState{
 			TargetID: k.TargetID, Name: k.Name, Node: k.Node, State: k.State, Action: k.Action, Fixes: k.Fixes,
@@ -263,6 +268,7 @@ func PlanOf(p store.ActionPlan) Plan {
 		x.Restart = restartOf(a.Restart)
 		x.Places = placesOf(a.Places)
 		x.Auto = autoOf(a.Auto)
+		x.Decision = decisionOf(a.Decision)
 		out.Actions = append(out.Actions, x)
 	}
 	return out

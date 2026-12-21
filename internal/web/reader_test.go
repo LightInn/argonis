@@ -70,7 +70,7 @@ func TestReaderRoutes(t *testing.T) {
 		}
 	}
 	// Ni réglages, ni suivi, ni page d'accès ; les pages d'état s'ouvrent.
-	for _, p := range []string{"GET /parametres", "GET /parametres/panel", "GET /passkeys", "GET /triage/form", "POST /triage", "POST /parametres", "GET /nodes", "GET /devices"} {
+	for _, p := range []string{"GET /parametres", "GET /parametres/panel", "GET /passkeys", "GET /triage/form", "POST /triage", "POST /correctifs/decision", "POST /parametres", "GET /nodes", "GET /devices"} {
 		if readerRoutes[p] {
 			t.Errorf("%s ouverte en lecture", p)
 		}

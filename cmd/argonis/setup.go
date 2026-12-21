@@ -21,7 +21,6 @@ import (
 	"github.com/LightInn/argonis/internal/notify"
 	"github.com/LightInn/argonis/internal/secondary"
 	"github.com/LightInn/argonis/internal/setup"
-	"github.com/LightInn/argonis/internal/store"
 )
 
 const setupUsage = `usage : sudo argonis setup [principal|secondaire] [options]
@@ -206,7 +205,7 @@ func firstScan(ctx context.Context, p setup.Plan, d setup.Detected) bool {
 		return false
 	}
 	db := cmp.Or(d.Current["ARGONIS_DB"], "/var/lib/argonis/argonis.db")
-	st, err := store.Open(ctx, db)
+	st, err := openCommandStore(ctx, db)
 	if err != nil {
 		fmt.Printf("  Analyse non demandée (%v) : bouton « Analyser maintenant » du dashboard.\n", err)
 		return false

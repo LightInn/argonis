@@ -125,7 +125,7 @@ func (s *Store) exec(ctx context.Context, q string, args ...any) (res sql.Result
 	if t := s.trace.Load(); t != nil {
 		defer traced(t, time.Now())
 	}
-	err = retryBusy(ctx, func() (err error) {
+	err = s.retryBusy(ctx, func() (err error) {
 		res, err = s.db.ExecContext(ctx, q, args...)
 		return err
 	})

@@ -36,6 +36,7 @@ type Store struct {
 	trace  atomic.Pointer[WriteTrace] // nil : écritures non relevées (voir TraceWrites)
 	pace   pacer                      // laisse passer l'autre processus entre deux rafales d'écritures
 	sheets string                     // « INDEXED BY vulns_sheet » quand l'index existe (vulnSheets)
+	wait   *patience                  // nil : attente silencieuse du verrou (retryBusy) ; voir OpenPatient
 }
 
 // newStore : le Store d'une base ouverte et à jour.
@@ -174,6 +175,11 @@ CREATE TABLE IF NOT EXISTS vulns (
 
 // Open ouvre (et crée au besoin) la base.
 func Open(ctx context.Context, path string) (*Store, error) {
+	return open(ctx, path, nil)
+}
+
+// open ouvre la base ; wait non nil : une commande qui dit ce qu'elle attend (OpenPatient).
+func open(ctx context.Context, path string, wait *patience) (*Store, error) {
 	// SQLite crée la base en 0644 et donne ses droits aux fichiers -wal et -shm.
 	// On la crée nous-mêmes en 0660 (moins l'umask) pour que le dashboard, du groupe
 	// argonis, puisse écrire ses demandes d'analyse.
@@ -188,25 +194,47 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// Deux processus écrivent (collecteur, web qui reçoit les secondaires) : l'envoi d'une grosse
 	// machine peut tenir le verrou plus de dix secondes, et le collecteur perdait alors des fiches
 	// (« database is locked »). Une minute d'attente vaut mieux qu'une écriture perdue.
-	dsn := "file:" + path + "?_pragma=busy_timeout(60000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate"
+	busyMS := 60000
+	if wait != nil {
+		busyMS = patientBusyMS
+	}
+	dsn := "file:" + path + "?_pragma=busy_timeout(" + strconv.Itoa(busyMS) + ")&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
+	prepare := func() error { return prepareDB(ctx, db) }
+	if wait != nil {
+		err = wait.retry(ctx, prepare)
+	} else {
+		err = prepare()
+	}
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	s := newStore(ctx, db)
+	s.wait = wait
+	return s, nil
+}
+
+// prepareDB crée le schéma et fait les mises à niveau. Chaque étape regarde d'abord s'il y a
+// quelque chose à faire, et une étape refusée faute de verrou n'a rien écrit : la relancer
+// est sans risque.
+func prepareDB(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+accessSchema+intelSchema+triageSchema+actionDecisionSchema+exposureDecisionSchema+intrusionSchema+intrusionQueueSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+servicesSchema+distroSchema+fleetSchema+cpeSchema+ubuntuSchema+listenSchema+autoUpdatesSchema+redeploySchema+recheckSchema+kubeCoverageSchema+scanSourcesSchema+genSchema()); err != nil {
-		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
+		return fmt.Errorf("store: création du schéma: %w", err)
 	}
 	if err := seedGen(ctx, db); err != nil {
-		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
+		return fmt.Errorf("store: création du schéma: %w", err)
 	}
 	if err := migrate(ctx, db); err != nil {
-		return nil, errors.Join(fmt.Errorf("store: migration: %w", err), db.Close())
+		return fmt.Errorf("store: migration: %w", err)
 	}
 	if err := genTriggers(ctx, db); err != nil {
-		return nil, errors.Join(fmt.Errorf("store: déclencheurs: %w", err), db.Close())
+		return fmt.Errorf("store: déclencheurs: %w", err)
 	}
-	return newStore(ctx, db), nil
+	return nil
 }
 
 // columnMigration ajoute une colonne absente ; ddl peut d'abord vider des tables.
@@ -371,16 +399,27 @@ var columnMigrations = []columnMigration{
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {
+	const has = `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`
 	var n int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, m.table, m.col).Scan(&n); err != nil || n > 0 {
+	if err := db.QueryRowContext(ctx, has, m.table, m.col).Scan(&n); err != nil || n > 0 {
+		return err // lu sans verrou : une base à jour ne prend pas le verrou d'écriture
+	}
+	// Toutes ses instructions ou aucune : refusée faute de verrou, elle se relance entière
+	// (OpenPatient), au lieu de trouver sa colonne et de sauter les instructions suivantes.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }()
+	if err := tx.QueryRowContext(ctx, has, m.table, m.col).Scan(&n); err != nil || n > 0 {
+		return err // l'autre processus l'a faite entre-temps
+	}
 	for _, q := range m.ddl {
-		if _, err := db.ExecContext(ctx, q); err != nil {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // migrate met à niveau une base créée par une version antérieure.
@@ -470,7 +509,7 @@ func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
 	}
 	defer s.pace.done()
 	var tx *sql.Tx
-	err := retryBusy(ctx, func() (err error) {
+	err := s.retryBusy(ctx, func() (err error) {
 		tx, err = s.db.BeginTx(ctx, nil)
 		return err
 	})

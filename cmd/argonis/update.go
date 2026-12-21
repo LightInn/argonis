@@ -138,7 +138,7 @@ func openUpdateStore(ctx context.Context) *store.Store {
 		fmt.Fprintln(os.Stderr, "attention : base introuvable, l'état de la mise à jour ne sera pas écrit :", err)
 		return nil
 	}
-	st, err := store.Open(ctx, cfg.DBPath)
+	st, err := openCommandStore(ctx, cfg.DBPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "attention : base illisible, l'état de la mise à jour ne sera pas écrit :", err)
 		return nil

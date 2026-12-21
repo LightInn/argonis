@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/store"
@@ -226,8 +228,26 @@ func openStore(ctx context.Context) (config.Config, *store.Store, error) {
 	if err != nil {
 		return cfg, nil, err
 	}
-	st, err := store.Open(ctx, cfg.DBPath)
+	st, err := openCommandStore(ctx, cfg.DBPath)
 	return cfg, st, err
+}
+
+// commandPatience : une commande lancée à la main attend la base 2 min au plus, et le dit
+// sur commandErr (variables : les tests les raccourcissent et lisent la phrase).
+var (
+	commandPatience           = 2 * time.Minute
+	commandErr      io.Writer = os.Stderr
+)
+
+// openCommandStore ouvre la base pour une commande lancée à la main (token, node, device,
+// passkey, settings…). Si le collecteur tient le verrou d'écriture (sa mise à niveau de la
+// base après une mise à jour, une longue écriture), elle dit en une phrase ce qu'elle attend,
+// réessaie, et renonce au bout de commandPatience : jamais plusieurs minutes de silence.
+// Les services (collect, serve) gardent store.Open, qui attend sans rien dire.
+func openCommandStore(ctx context.Context, path string) (*store.Store, error) {
+	return store.OpenPatient(ctx, path, store.Patience{Max: commandPatience, Waiting: func() {
+		_, _ = fmt.Fprintf(commandErr, "La base est occupée : le collecteur y écrit (mise à niveau ou analyse en cours). Nouvel essai pendant %s au plus…\n", ago(commandPatience))
+	}})
 }
 
 // isSecondary dit si cette machine a été installée en secondaire : configuration de

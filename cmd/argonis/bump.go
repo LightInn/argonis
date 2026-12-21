@@ -17,7 +17,6 @@ import (
 	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/settings"
-	"github.com/LightInn/argonis/internal/store"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 )
@@ -223,7 +222,7 @@ func repoDir(ctx context.Context, arg string) string {
 // dashboard, l'application desktop ou le MCP y sont, pas dans l'environnement. Sans base
 // lisible, cfg est rendu tel quel.
 func storedConfig(ctx context.Context, cfg config.Config) config.Config {
-	st, err := store.Open(ctx, cfg.DBPath)
+	st, err := openCommandStore(ctx, cfg.DBPath)
 	if err != nil {
 		return cfg
 	}

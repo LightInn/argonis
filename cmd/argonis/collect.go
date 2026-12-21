@@ -316,7 +316,11 @@ func runCollect(ctx context.Context) (err error) {
 	// Le collecteur travaille par rafales sur un hôte qui héberge d'autres services : il se
 	// limite à 4 cœurs et à 2 Gio avant que le ramasse-miettes ne devienne agressif.
 	tuneRuntime(2<<30, 4)
-	cfg, st, err := openStore(ctx)
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(ctx, cfg.DBPath) // un service : il attend la base sans rien dire
 	if err != nil {
 		return err
 	}

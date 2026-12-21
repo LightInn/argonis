@@ -106,6 +106,14 @@ func isBusy(err error) bool {
 	return false
 }
 
+// retryBusy du Store : en silence (retryBusy), ou en disant ce qu'il attend (OpenPatient).
+func (s *Store) retryBusy(ctx context.Context, f func() error) error {
+	if s.wait != nil {
+		return s.wait.retry(ctx, f)
+	}
+	return retryBusy(ctx, f)
+}
+
 // retryBusy exécute f, et la relance si le verrou n'a pas pu être pris. f ne doit rien avoir
 // écrit quand elle échoue (une transaction annulée, une requête refusée d'entrée).
 func retryBusy(ctx context.Context, f func() error) error {

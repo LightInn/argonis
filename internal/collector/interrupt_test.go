@@ -81,22 +81,56 @@ func TestStoppedCommandScanIsNotResumed(t *testing.T) {
 // Un arrêt brutal (rien n'a clos l'analyse : SIGKILL, mémoire épuisée) : au redémarrage, elle
 // est close en échec, avec la raison et où regarder, et redemandée. Un échec et non une
 // interruption : tuée à chaque fois, elle doit lever l'alerte, pas « reprendre » pour toujours.
+// Coupée net une deuxième fois de suite, elle n'est plus redemandée et l'analyse planifiée
+// attend un intervalle : pas de boucle silencieuse de redémarrages.
 func TestRestartClosesKilledScanAsFailed(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
-	if _, err := st.StartScan(ctx, KindMatch); err != nil {
-		t.Fatal(err)
-	}
 	c := &Collector{Store: st, Node: "srv", Version: "v1"}
-	if err := c.restart(ctx); err != nil {
+	kill := func() (int, store.Scan) {
+		t.Helper()
+		if _, err := st.StartScan(ctx, KindFull); err != nil {
+			t.Fatal(err)
+		}
+		killed, err := c.restart(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scans, _ := st.Scans(ctx, store.WholeFleet, 1)
+		sc := scans[0]
+		if sc.Status != stateError || sc.FinishedAt.IsZero() || !store.IsKilledScan(sc.Message) ||
+			!strings.Contains(sc.Message, "journalctl -u argonis-collector") {
+			t.Fatalf("analyse tuée : %+v", sc)
+		}
+		return killed, sc
+	}
+	if killed, _ := c.restart(ctx); killed != 0 {
+		t.Fatalf("rien en cours : %d", killed)
+	}
+	if killed, _ := kill(); killed != 1 {
+		t.Fatalf("première : %d", killed)
+	}
+	if kind, _ := st.TakeScanRequests(ctx); kind != KindFull {
+		t.Fatalf("la première analyse tuée doit être redemandée, got %q", kind)
+	}
+	killed, sc := kill()
+	if killed != 2 || !strings.Contains(sc.Message, "2 fois de suite") {
+		t.Fatalf("deuxième de suite : %d, %q", killed, sc.Message)
+	}
+	if kind, _ := st.TakeScanRequests(ctx); kind != "" {
+		t.Fatalf("deuxième de suite : plus de reprise immédiate, got %q", kind)
+	}
+	now := time.Now()
+	if !resumeHold(1, now, time.Hour).IsZero() || !resumeHold(2, now, time.Hour).Equal(now.Add(time.Hour)) {
+		t.Fatal("la reprise planifiée attend un intervalle à partir de la deuxième de suite")
+	}
+
+	// Une analyse qui se termine rompt la série.
+	id, _ := st.StartScan(ctx, KindMatch)
+	if err := st.FinishScan(ctx, id, "ok", ""); err != nil {
 		t.Fatal(err)
 	}
-	scans, _ := st.Scans(ctx, store.WholeFleet, 1)
-	if len(scans) != 1 || scans[0].Status != stateError || scans[0].FinishedAt.IsZero() ||
-		!strings.Contains(scans[0].Message, "journalctl -u argonis-collector") {
-		t.Fatalf("analyse tuée : %+v", scans)
-	}
-	if kind, _ := st.TakeScanRequests(ctx); kind != KindMatch {
-		t.Fatalf("l'analyse tuée doit être redemandée, got %q", kind)
+	if killed, _ := kill(); killed != 1 {
+		t.Fatalf("après une analyse finie, la série repart : %d", killed)
 	}
 }

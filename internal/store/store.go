@@ -568,9 +568,13 @@ const (
 	ScanStoppedMessage = "interrompue à la demande, sans reprise"
 )
 
-// ScanKilledMessage : une analyse que rien n'a pu clore (arrêt brutal, mémoire épuisée,
-// plantage), trouvée au démarrage. C'est un échec : si cela se répète, il faut le voir.
-const ScanKilledMessage = "le collecteur s'est arrêté pendant l'analyse sans pouvoir la clore (arrêt brutal, mémoire épuisée ou plantage) ; elle est relancée, voir journalctl -u argonis-collector"
+// scanKilledPrefix ouvre le message d'une analyse que rien n'a pu clore (arrêt brutal,
+// mémoire épuisée, plantage), trouvée au démarrage. C'est un échec : si cela se répète, il
+// faut le voir.
+const scanKilledPrefix = "le collecteur s'est arrêté pendant l'analyse sans pouvoir la clore (arrêt brutal, mémoire épuisée ou plantage)"
+
+// IsKilledScan dit si message est celui d'une analyse coupée net (MarkInterrupted).
+func IsKilledScan(message string) bool { return strings.HasPrefix(message, scanKilledPrefix) }
 
 // resumeKind : l'analyse à redemander pour reprendre une analyse coupée. Une revérification
 // de geste reprend en rapprochement (ses gestes sont clos à part).
@@ -591,18 +595,55 @@ func (s *Store) InterruptScan(ctx context.Context, id int64, resume bool) error 
 	})
 }
 
-// MarkInterrupted clôt en échec les exécutions restées "running" (rien n'a pu les clore) et
-// les redemande. Un échec, pas une interruption : une analyse tuée à chaque fois (mémoire)
-// doit lever l'alerte « La dernière analyse a échoué », pas « elle reprend » pour toujours.
-func (s *Store) MarkInterrupted(ctx context.Context) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		t := now()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) SELECT ?, `+resumeKind+` FROM scans WHERE status='running'`, t); err != nil {
+// MarkInterrupted clôt en échec les exécutions restées "running", que rien n'a pu clore, et
+// rend combien d'analyses ont été coupées net de suite (0 : aucune n'était en cours). Un
+// échec, pas une interruption : une analyse tuée à chaque fois (mémoire) doit se voir. La
+// première est redemandée ; à partir de la deuxième de suite, plus de reprise immédiate, pour
+// ne pas boucler en silence (le collecteur attend alors un intervalle, voir Loop).
+func (s *Store) MarkInterrupted(ctx context.Context) (killed int, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var running int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM scans WHERE status='running'`).Scan(&running); err != nil || running == 0 {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE scans SET finished_at=?, status='error', message=? WHERE status='running'`, t, ScanKilledMessage)
+		prev, err := killedInARow(ctx, tx)
+		if err != nil {
+			return err
+		}
+		killed = prev + 1
+		t, msg := now(), scanKilledPrefix+" ; elle est relancée, voir journalctl -u argonis-collector"
+		if killed == 1 {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) SELECT ?, `+resumeKind+` FROM scans WHERE status='running'`, t); err != nil {
+				return err
+			}
+		} else {
+			msg = fmt.Sprintf("%s, %d fois de suite ; plus de reprise immédiate : la prochaine analyse attend l'intervalle prévu (ou « Analyser maintenant »), voir journalctl -u argonis-collector", scanKilledPrefix, killed)
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE scans SET finished_at=?, status='error', message=? WHERE status='running'`, t, msg)
 		return err
 	})
+	return killed, err
+}
+
+// killedInARow : combien des dernières analyses closes l'ont été coupées net, de suite.
+func killedInARow(ctx context.Context, tx *sql.Tx) (int, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT message FROM scans WHERE status<>'running' ORDER BY id DESC LIMIT 50`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var msg string
+		if err := rows.Scan(&msg); err != nil {
+			return 0, err
+		}
+		if !IsKilledScan(msg) {
+			break
+		}
+		n++
+	}
+	return n, rows.Err()
 }
 
 // Scans renvoie les dernières exécutions, la plus récente d'abord ; rien pour un accès limité

@@ -57,7 +57,7 @@ func TestKilledScanAlerts(t *testing.T) {
 	if _, err := st.StartScan(ctx, "full"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.MarkInterrupted(ctx); err != nil { // le redémarrage la trouve « running »
+	if _, err := st.MarkInterrupted(ctx); err != nil { // le redémarrage la trouve « running »
 		t.Fatal(err)
 	}
 	srv, err := New(st, "", "test")

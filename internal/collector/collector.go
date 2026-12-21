@@ -1062,10 +1062,15 @@ func (c *Collector) fetch(ctx context.Context, id string) (*osvschema.Vulnerabil
 func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duration) error {
 	const tick = 10 * time.Second
 	const retryDelay = 10 * time.Minute
-	if err := c.restart(ctx); err != nil {
+	killed, err := c.restart(ctx)
+	if err != nil {
 		return err
 	}
 	var lastFail, lastCheck time.Time
+	// Coupé net plusieurs fois de suite pendant une analyse (mémoire épuisée…) : l'analyse
+	// planifiée attend un intervalle au lieu de repartir à chaque redémarrage.
+	scanFirst, _ := c.intervals(ctx, scanEvery, matchEvery)
+	hold := resumeHold(killed, time.Now(), scanFirst)
 	go c.watchUpdateRequests(ctx, 3*time.Second)
 	go c.heartbeat(ctx, time.Minute)
 	t := time.NewTicker(tick)
@@ -1074,7 +1079,7 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 		scan, match := c.intervals(ctx, scanEvery, matchEvery)
 		c.chores(ctx, &lastCheck)
 		kind, targets, requested := c.nextScan(ctx, scan, match)
-		if kind != "" && (requested || time.Since(lastFail) > retryDelay) {
+		if kind != "" && (requested || scheduledReady(lastFail, hold, retryDelay)) {
 			if err := c.pass(ctx, kind, targets); err != nil {
 				if errors.Is(err, context.Canceled) {
 					return nil
@@ -1122,10 +1127,31 @@ func (c *Collector) pass(ctx context.Context, kind string, targets []string) err
 	return err
 }
 
-// restart clôt ce qu'un arrêt a interrompu : analyses en cours, mise à jour en cours.
-func (c *Collector) restart(ctx context.Context) error {
-	if err := c.Store.MarkInterrupted(ctx); err != nil {
-		return err
+// scheduledReady : une analyse planifiée (pas demandée) peut partir : le dernier échec date
+// de plus de retry, et l'attente après des coupures répétées (resumeHold) est passée.
+func scheduledReady(lastFail, hold time.Time, retry time.Duration) bool {
+	return time.Since(lastFail) > retry && time.Now().After(hold)
+}
+
+// resumeHold : jusqu'à quand les analyses planifiées attendent après killed analyses coupées
+// net de suite. La première est reprise aussitôt (redemandée) ; à partir de la deuxième,
+// l'analyse planifiée attend every, pour ne pas boucler : une demande passe toujours.
+func resumeHold(killed int, now time.Time, every time.Duration) time.Time {
+	if killed < 2 {
+		return time.Time{}
+	}
+	return now.Add(every)
+}
+
+// restart clôt ce qu'un arrêt a interrompu : analyses en cours, mise à jour en cours. Elle
+// rend combien d'analyses ont été coupées net de suite (store.MarkInterrupted).
+func (c *Collector) restart(ctx context.Context) (int, error) {
+	killed, err := c.Store.MarkInterrupted(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if killed > 1 {
+		slog.Warn("analyse coupée net plusieurs fois de suite : pas de reprise immédiate", "fois", killed)
 	}
 	if st, _ := c.Store.Meta(ctx, store.MetaUpdateState); st == "running" {
 		_ = c.Store.SetMeta(ctx, store.MetaUpdateState, "")
@@ -1137,7 +1163,7 @@ func (c *Collector) restart(ctx context.Context) error {
 	} else if n > 0 {
 		slog.Info("fiches reclassées", "fiches", n)
 	}
-	return nil
+	return killed, nil
 }
 
 // intervals relit les réglages et rend les fréquences d'analyse : celles des réglages,

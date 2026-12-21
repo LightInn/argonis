@@ -248,7 +248,7 @@ func scanAlerts(st statusData) []alertItem {
 	switch {
 	case st.Last == nil || st.Last.Status == "ok" || st.Last.Status == store.ScanInterrupted:
 		// Une analyse interrompue par un arrêt demandé n'a pas échoué.
-	case st.Last.Message == store.ScanKilledMessage:
+	case store.IsKilledScan(st.Last.Message):
 		// Coupée net (arrêt brutal, mémoire épuisée) : relancée aussitôt au redémarrage, elle
 		// est dite même pendant sa relance, sans quoi une analyse tuée à chaque fois resterait
 		// « en cours » pour toujours, sans alerte.

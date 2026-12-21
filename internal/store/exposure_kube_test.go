@@ -13,16 +13,17 @@ import (
 	"github.com/LightInn/argonis/internal/services"
 )
 
-// kubeExposeSeed : un nœud k3s dans une VM (la machine ne donne pas ses adresses), une base
-// MongoDB publiée par un Service NodePort et vulnérable ; addrs : les adresses par lesquelles le
-// Service la publie (nœuds, répartiteur), telles que le connecteur Kubernetes les a lues.
+// kubeExposeSeed : un nœud k3s dans une VM sur un pont privé (sa cible hôte dit son adresse, et
+// son cloud), une base MongoDB publiée par un Service NodePort et vulnérable ; addrs : les
+// adresses par lesquelles le Service la publie (nœuds, répartiteur), telles que le connecteur
+// Kubernetes les a lues.
 func kubeExposeSeed(t *testing.T, addrs, ports []string, cloud string) *Store {
 	t.Helper()
 	ctx := context.Background()
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:mongo", []Pkg{{Ecosystem: "Debian:12", Name: "libssl3", Version: "3.0.11-1"}}, ""))
 	must(t, st.SyncTargets(ctx, "k3s1", []Target{
-		{ID: "k3s1/host", Kind: KindHost, Name: "k3s1", Source: "host:k3s1", Cloud: cloud},
+		{ID: "k3s1/host", Kind: KindHost, Name: "k3s1", Source: "host:k3s1", Cloud: cloud, Addresses: []string{"10.10.0.11"}},
 		{
 			ID: "k3s1/pod:mongo", Kind: KindContainer, Name: "data/mongo", Image: "mongo:7", Source: "image:mongo", State: "running", Own: true,
 			PublicPorts: ports, Addresses: addrs,
@@ -94,10 +95,10 @@ func TestKubeNodePortPrivateNodes(t *testing.T) {
 	if a, f := kubeExposeState(t, st, "k3s1/pod:mongo"); a == nil || a.ToCheck || !a.Urgent || !f.Exposed || f.Priority != 40 || !hasReason(f, "exposed") {
 		t.Errorf("adresse publique : geste %+v, exposé %v, priorité %d", a, f.Exposed, f.Priority)
 	}
-	// Adresses inconnues (identité qui ne lit pas les nœuds, secondaire plus ancien) : l'adresse
-	// d'écoute fait foi, comme avant.
+	// Adresses inconnues (identité qui ne lit pas les nœuds, secondaire plus ancien) : la règle
+	// d'avant, celle des ports publiés sur une machine privée (« Vérifier », bonus gardé).
 	st = kubeExposeSeed(t, nil, ports, "")
-	if a, f := kubeExposeState(t, st, "k3s1/pod:mongo"); a == nil || a.ToCheck || !f.Exposed {
+	if a, f := kubeExposeState(t, st, "k3s1/pod:mongo"); a == nil || !a.ToCheck || !f.Exposed {
 		t.Errorf("adresses inconnues : geste %+v, exposé %v", a, f.Exposed)
 	}
 	// Cloud à NAT 1:1 : l'adresse publique n'est pas sur les nœuds, rien n'est rétrogradé.
@@ -109,6 +110,34 @@ func TestKubeNodePortPrivateNodes(t *testing.T) {
 	st = kubeExposeSeed(t, []string{"10.10.0.11"}, append(ports, "0.0.0.0:443->mongo.example.org (Ingress mongo-ui)"), "")
 	if _, f := kubeExposeState(t, st, "k3s1/pod:mongo"); !f.Exposed {
 		t.Errorf("Ingress : exposé %v", f.Exposed)
+	}
+}
+
+// Chart seul (aucune cible hôte pour le nœud) : rien ne dit que la VM n'a pas d'adresse
+// publique 1:1 (k3s sur AWS pose providerID k3s://, que le connecteur accepte). Adresses privées :
+// « Vérifier », qui les nomme, mais le bonus et la raison « exposed » restent ; la décision
+// « pas exposée » les retire.
+func TestKubeNodePortNoHostTarget(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "image:mongo", []Pkg{{Ecosystem: "Debian:12", Name: "libssl3", Version: "3.0.11-1"}}, ""))
+	must(t, st.SyncTargets(ctx, "prod", []Target{{
+		ID: "prod/pod:mongo", Kind: KindContainer, Name: "data/mongo", Image: "mongo:7", Source: "image:mongo", State: "running", Own: true,
+		PublicPorts: []string{"0.0.0.0:30017->27017/tcp"}, Addresses: []string{"172.31.5.10"},
+		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerHelm, Namespace: "data", Workload: "StatefulSet/mongo"},
+	}}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "SSL-1", Severity: "HIGH", Score: 7.5}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "libssl3", "3.0.11-1"}, []PkgVuln{{VulnID: "SSL-1", Fixed: "3.0.15-1"}}))
+	a, f := kubeExposeState(t, st, "prod/pod:mongo")
+	if a == nil || !a.ToCheck || !strings.Contains(strings.Join(a.Steps, " | "), "172.31.5.10") {
+		t.Fatalf("geste : %+v", a)
+	}
+	if !f.Exposed || f.Priority != 40 || !hasReason(f, "exposed") {
+		t.Errorf("constat : exposé %v, priorité %d, raisons %v", f.Exposed, f.Priority, f.Reasons)
+	}
+	must(t, st.SetExposureDecision(ctx, "prod/pod:mongo", false, "Security Group fermé sur 30017"))
+	if _, f = kubeExposeState(t, st, "prod/pod:mongo"); f.Exposed || f.Priority != 30 {
+		t.Errorf("décision « pas exposée » : exposé %v, priorité %d", f.Exposed, f.Priority)
 	}
 }
 

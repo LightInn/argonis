@@ -223,6 +223,15 @@ func dropActionDecision(ctx context.Context, tx *sql.Tx, a *Action) error {
 	return err
 }
 
+// decide pose sur le geste a sa décision, ou à défaut la décision « pas exposée » de sa cible
+// (geste « expose ») ; vrai si l'une tient.
+func decide(a *Action, x *actAcc, decisions map[string]decisionRow, now time.Time) bool {
+	if d, ok := decisions[a.ID]; ok {
+		return a.applyDecision(d, now)
+	}
+	return x.exp != nil && x.exp.t.NotExposed != nil && a.applyExposureDecision(x.exp.t.NotExposed)
+}
+
 // actionDecisions lit les décisions enregistrées.
 func (s *Store) actionDecisions(ctx context.Context) (map[string]decisionRow, error) {
 	out := map[string]decisionRow{}

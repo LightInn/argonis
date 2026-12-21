@@ -31,10 +31,14 @@ import (
 //
 // Un pod publié par Kubernetes (NodePort, LoadBalancer, hostPort) dit lui-même par quelles
 // adresses on le joint (report.Container.Addresses : celles des nœuds, du répartiteur, les
-// externalIPs). Sans aucune publique parmi elles, ni cloud à NAT 1:1 sur sa machine, ni Ingress
-// qui le publie aussi, son exposition n'est qu'à vérifier (ExposurePrivatePod) : geste
-// « Vérifier » qui nomme ces adresses, et ses failles sans bonus d'exposition (issue 36). Ses
-// adresses l'emportent sur celles de la machine qui porte le cluster.
+// externalIPs). Sans aucune publique parmi elles, ni Ingress qui le publie aussi, son exposition
+// n'est qu'à vérifier : geste « Vérifier » qui nomme ces adresses. Ses failles perdent le bonus
+// d'exposition (ExposurePrivatePod, issue 36) seulement si la machine du nœud est connue sans
+// cloud à NAT 1:1 (sa cible hôte dit ses adresses, donc la détection du cloud a tourné). Avec le
+// chart seul, rien ne dit que la VM n'a pas d'adresse publique 1:1 (k3s sur AWS pose un
+// providerID k3s://) : ExposurePrivate, le bonus reste, comme pour les ports publiés par Docker
+// sur une machine privée, et la décision « pas exposée » le retire. Ses adresses l'emportent sur
+// celles de la machine qui porte le cluster.
 //
 // Enfin la décision « cette cible n'est pas exposée » (exposure_decision.go) retire le bonus
 // tant que l'exposition reste celle du jour de la décision.
@@ -87,7 +91,7 @@ func (in *snapInputs) placeAndExpose() {
 	declared := map[string]string{} // machine → déclaration de sa cible hôte
 	private := map[string]bool{}    // machine → adresses connues, aucune publique
 	cloud := map[string]bool{}      // machine → sur un cloud à NAT 1:1
-	addrs := map[string][]string{}  // machine → ses adresses
+	addrs := map[string][]string{}  // machine → ses adresses ; nil : machine inconnue ou ancienne
 	for i := range in.targets {
 		t := &in.targets[i]
 		t.Folder, t.Labels = in.fleet.place(&t.Target, in.settings[t.ID])
@@ -100,7 +104,7 @@ func (in *snapInputs) placeAndExpose() {
 	for i := range in.targets {
 		t := &in.targets[i]
 		hs := in.services[t.ID]
-		t.Exposure = exposureOf(t, declared[t.Node], private[t.Node], cloud[t.Node])
+		t.Exposure = exposureOf(t, declared[t.Node], private[t.Node], cloud[t.Node], len(addrs[t.Node]) > 0)
 		applyExposure(t, hs)
 		admin := in.hostListen[t.ID].admin
 		t.Exposable = exposable(&t.TargetSummary, hs, admin)
@@ -112,15 +116,20 @@ func (in *snapInputs) placeAndExpose() {
 }
 
 // exposureOf : l'exposition d'une cible, selon sa déclaration, celle de sa machine, ses propres
-// adresses (pod publié) et celles de sa machine (private : aucune publique, hors cloud).
-func exposureOf(t *targetRow, machine string, private, cloud bool) string {
+// adresses (pod publié) et celles de sa machine (private : aucune publique, hors cloud ; known :
+// la machine dit ses adresses et son cloud).
+func exposureOf(t *targetRow, machine string, private, cloud, known bool) string {
 	if e := cmp.Or(declaredExposure(t.Labels), machine); e != "" {
 		return e
 	}
 	switch {
-	case podAddressed(t) && !cloud:
-		if !services.HasPublicAddr(t.Addresses) {
+	case podAddressed(&t.TargetSummary) && !cloud:
+		switch {
+		case services.HasPublicAddr(t.Addresses):
+		case known:
 			return ExposurePrivatePod
+		default: // cloud inconnu : à vérifier, bonus gardé
+			return ExposurePrivate
 		}
 	case private:
 		return ExposurePrivate
@@ -130,7 +139,7 @@ func exposureOf(t *targetRow, machine string, private, cloud bool) string {
 
 // podAddressed : un conteneur qui dit par quelles adresses ses ports publiés se joignent (pod
 // publié par Kubernetes), sans Ingress ni domaine Coolify qui le publient aussi.
-func podAddressed(t *targetRow) bool {
+func podAddressed(t *TargetSummary) bool {
 	return t.Kind == KindContainer && len(t.Addresses) > 0 && t.CoolifyFQDN == "" &&
 		!slices.ContainsFunc(t.PublicPorts, func(p string) bool { return strings.Contains(p, "(Ingress") })
 }
@@ -170,7 +179,7 @@ func checkSteps(a *Action, e *exposure, label string, ports []string, seen strin
 		}
 		addrs += ")"
 	}
-	pod := t.Exposure == ExposurePrivatePod
+	pod := podAddressed(t)
 	seen = "Constaté : " + seen + ", mais des adresses de la machine " + addrs + ". " +
 		"Elle n'est joignable d'Internet que si un port lui est redirigé : box ou routeur, adresse publique 1:1 d'un hébergeur (AWS, GCP…), qui n'apparaît pas sur la machine."
 	declare := "Réseau privé : le déclarer par l'étiquette " + LabelInternal + " sur la machine (réglage « Étiquettes : règles », « " + LabelInternal + "=node:" + t.Node + " » couvre aussi ses conteneurs) ; ce geste disparaît. " +

@@ -55,7 +55,7 @@ func privateExposure(e string) bool { return e == ExposurePrivate || e == Exposu
 // checkAddrs : les adresses que nomme le geste « Vérifier » d'une base en conteneur : celles des
 // nœuds et du répartiteur qui publient un pod, sinon celles de sa machine.
 func checkAddrs(t *TargetSummary, hostAddrs map[string][]string) []string {
-	if t.Exposure == ExposurePrivatePod {
+	if podAddressed(t) {
 		return t.Addresses
 	}
 	return hostAddrs[t.Node]

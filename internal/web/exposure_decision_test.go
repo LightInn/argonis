@@ -18,7 +18,7 @@ import (
 func TestExposureDecisionFromDashboard(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
-	if err := st.SyncTargets(ctx, "k3s1", []store.Target{{
+	if err := st.SyncTargets(ctx, "k3s1", []store.Target{{ID: "k3s1/host", Kind: store.KindHost, Name: "k3s1", Source: "host:k3s1", Addresses: []string{"10.10.0.11"}}, {
 		ID: "k3s1/pod:mongo", Kind: store.KindContainer, Name: "data/mongo", Image: "mongo:7", State: "running",
 		PublicPorts: []string{"0.0.0.0:30017->27017/tcp"}, Addresses: []string{"10.10.0.11", "fd42:abcd::11"},
 		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Namespace: "data", Workload: "StatefulSet/mongo"},

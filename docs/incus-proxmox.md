@@ -36,16 +36,20 @@ Un invité arrêté ou supprimé disparaît au tour suivant. `ARGONIS_PROXMOX=fa
 
 ## Un instantané avant chaque geste
 
-Les gestes d'une instance Incus ou d'un conteneur Proxmox (mise à jour des paquets ou du noyau, redémarrage de services ou de la machine) se lancent depuis l'hôte, et commencent par un instantané daté du jour. La commande à copier le prend d'abord ; la suite ne part que s'il a réussi. La dernière étape est la commande qui y revient si le geste a mal tourné :
+Les gestes d'une instance Incus ou d'un conteneur Proxmox (mise à jour des paquets ou du noyau, redémarrage de services ou de la machine) se lancent depuis l'hôte, et commencent par un instantané daté du jour. La commande à copier le prend d'abord ; la suite ne part que s'il existe. Un instantané du jour déjà pris est gardé : un second geste sur la même instance, ou une nouvelle tentative, ne bute pas sur le nom, et le point de retour reste l'état d'avant le premier geste.
 
 ```sh
-incus snapshot create web1 avant-argonis-2026-12-21 && incus exec web1 -- sh -c 'apt update && apt upgrade -y'
-incus snapshot restore web1 avant-argonis-2026-12-21
-
-pct snapshot 105 avant-argonis-2026-12-21 && pct exec 105 -- sh -c 'apt update && apt upgrade -y'
-pct rollback 105 avant-argonis-2026-12-21
+{ incus snapshot show web1 avant-argonis-2026-12-21 >/dev/null 2>&1 || incus snapshot create web1 avant-argonis-2026-12-21; } && incus exec web1 -- sh -c 'apt update && apt upgrade -y'
+{ pct listsnapshot 105 | grep -qw avant-argonis-2026-12-21 || pct snapshot 105 avant-argonis-2026-12-21; } && pct exec 105 -- sh -c 'apt update && apt upgrade -y'
 ```
 
-Hors du projet Incus `default`, `--project <projet>` est ajouté. La forme `incus snapshot create|restore` est celle d'Incus depuis sa première version (l'ancienne `lxc snapshot` de LXD ne s'applique pas). Supprimez l'instantané une fois le geste validé (`incus snapshot delete`, `pct delsnapshot`) : il occupe le stockage de l'instance. Rien de tel pour un hôte physique ni un conteneur Docker, qui n'ont pas d'instantané à prendre depuis un hôte.
+La dernière étape dit comment revenir en arrière, **seulement si le geste a mal tourné** : tout ce qui a été écrit dans l'instance depuis l'instantané (base, fichiers) est perdu, et les failles corrigées reviennent. Sinon, supprimez l'instantané une fois le geste validé : il occupe le stockage de l'instance.
+
+| | Revenir en arrière | Supprimer l'instantané |
+|---|---|---|
+| Incus | `incus snapshot restore web1 avant-argonis-2026-12-21` | `incus snapshot delete web1 avant-argonis-2026-12-21` |
+| Proxmox | `pct rollback 105 avant-argonis-2026-12-21 --start 1` | `pct delsnapshot 105 avant-argonis-2026-12-21` |
+
+Hors du projet Incus `default`, `--project <projet>` est ajouté. La forme `incus snapshot create|restore` est celle d'Incus depuis sa première version (l'ancienne `lxc snapshot` de LXD ne s'applique pas). Sur Proxmox, `--start 1` redémarre le conteneur après le retour (Proxmox VE 7.3 et plus ; avant, l'omettre et lancer `pct start 105`). Un stockage Proxmox sans instantané (répertoire, LVM non fin) refuse `pct snapshot`, et la commande s'arrête là sans rien changer : sauvegardez alors avec `vzdump 105` avant le geste. Rien de tel pour un hôte physique ni un conteneur Docker, qui n'ont pas d'instantané à prendre depuis un hôte.
 
 Non pris en charge : les conteneurs Docker lancés dans un LXC (installez-y un secondaire), les autres nœuds de la grappe (installez Argonis sur chacun), le stockage des invités et les VM arrêtées. Testé sur une API et des systèmes de fichiers factices, pas encore sur un vrai nœud.

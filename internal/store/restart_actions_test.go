@@ -73,21 +73,21 @@ func TestRestartFoldsIntoKernel(t *testing.T) {
 func TestRestartGuestFromHost(t *testing.T) {
 	incusVM := &report.Deploy{Runtime: report.RuntimeIncusHost, Instance: "web", IncusProject: "p", InstanceType: report.InstanceVM}
 	plan := restartPlan(t, Target{RebootRequired: true, Deploy: incusVM}, nil)
-	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != "incus snapshot create --project p web "+snapName()+" && incus restart --project p web" ||
+	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != incusTake("--project p web")+" && incus restart --project p web" ||
 		!strings.Contains(strings.Join(r[0].Steps, "\n"), "depuis l'hôte") {
 		t.Errorf("instance Incus : %+v", r)
 	}
 	plan = restartPlan(t, Target{RestartServices: []string{"nginx.service"}, Deploy: incusVM}, nil)
-	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != "incus snapshot create --project p web "+snapName()+" && incus exec --project p web -- sh -c 'systemctl restart nginx.service'" {
+	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != incusTake("--project p web")+" && incus exec --project p web -- sh -c 'systemctl restart nginx.service'" {
 		t.Errorf("services d'une instance Incus : %+v", r)
 	}
 	lxc := &report.Deploy{Runtime: report.RuntimeProxmox, Instance: "105", InstanceType: report.InstanceContainer}
 	plan = restartPlan(t, Target{RebootRequired: true, Deploy: lxc}, nil)
-	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != "pct snapshot 105 "+snapName()+" && pct reboot 105" {
+	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != pctTake("105")+" && pct reboot 105" {
 		t.Errorf("conteneur Proxmox : %+v", r)
 	}
 	plan = restartPlan(t, Target{RestartServices: []string{"nginx.service"}, Deploy: lxc}, nil)
-	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != "pct snapshot 105 "+snapName()+" && pct exec 105 -- sh -c 'systemctl restart nginx.service'" {
+	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != pctTake("105")+" && pct exec 105 -- sh -c 'systemctl restart nginx.service'" {
 		t.Errorf("services d'un conteneur Proxmox : %+v", r)
 	}
 }
@@ -99,12 +99,12 @@ func TestKernelOfGuest(t *testing.T) {
 	vm := &report.Deploy{Runtime: report.RuntimeIncusHost, Instance: "web", InstanceType: report.InstanceVM}
 	plan := restartPlan(t, Target{Deploy: vm}, fixed)
 	k := byKind(plan, ActKernel)
-	if len(k) != 1 || !strings.HasPrefix(k[0].Command, "incus snapshot create web "+snapName()+" && incus exec web -- sh -c ") ||
+	if len(k) != 1 || !strings.HasPrefix(k[0].Command, incusTake("web")+" && incus exec web -- sh -c ") ||
 		!strings.Contains(strings.Join(k[0].Steps, "\n"), "depuis l'hôte (incus restart web)") {
 		t.Fatalf("VM Incus : %+v", k)
 	}
 	plan = restartPlan(t, Target{RebootRequired: true, Deploy: vm}, fixed)
-	if k := byKind(plan, ActKernel); len(k) != 1 || k[0].Command != "incus snapshot create web "+snapName()+" && incus restart web" {
+	if k := byKind(plan, ActKernel); len(k) != 1 || k[0].Command != incusTake("web")+" && incus restart web" {
 		t.Errorf("VM Incus sur un noyau installé : %+v", k)
 	}
 	for _, d := range []*report.Deploy{
@@ -124,32 +124,50 @@ func TestKernelOfGuest(t *testing.T) {
 // snapName : le nom de l'instantané pris avant un geste aujourd'hui.
 func snapName() string { return "avant-argonis-" + time.Now().Format(time.DateOnly) }
 
+// incusTake, pctTake : la prise de l'instantané du jour, qui garde celui déjà pris.
+func incusTake(on string) string {
+	on += " " + snapName()
+	return "{ incus snapshot show " + on + " >/dev/null 2>&1 || incus snapshot create " + on + "; }"
+}
+
+func pctTake(id string) string {
+	return "{ pct listsnapshot " + id + " | grep -qw " + snapName() + " || pct snapshot " + id + " " + snapName() + "; }"
+}
+
 // Le geste d'une instance Incus ou d'un conteneur Proxmox commence par un instantané (en tête de
-// la commande à copier, et en première étape) et finit par la commande qui y revient ; rien
-// pour un hôte physique ni pour un conteneur Docker.
+// la commande à copier, et en première étape) et finit par la façon d'y revenir, posée comme une
+// condition et non comme une étape à suivre ; rien pour un hôte physique ni un conteneur Docker.
+// Deux gestes de la même instance le même jour (paquets puis redémarrage, noyau puis
+// redémarrage) gardent le premier instantané au lieu d'échouer sur un nom déjà pris.
 func TestGuestGestureTakesASnapshotFirst(t *testing.T) {
 	fixed := []PkgVuln{{VulnID: "K-1", Fixed: "6.12.57-1"}}
 	for name, c := range map[string]struct {
-		d          *report.Deploy
-		take, back string
+		d                *report.Deploy
+		take, back, drop string
 	}{
-		"VM Incus": {
-			d:    &report.Deploy{Runtime: report.RuntimeIncusHost, Instance: "web", IncusProject: "p", InstanceType: report.InstanceVM},
-			take: "incus snapshot create --project p web " + snapName(),
+		"conteneur Incus": {
+			d:    &report.Deploy{Runtime: report.RuntimeIncusHost, Instance: "web", IncusProject: "p", InstanceType: report.InstanceContainer},
+			take: incusTake("--project p web"),
 			back: "incus snapshot restore --project p web " + snapName(),
+			drop: "incus snapshot delete --project p web " + snapName(),
 		},
 		"conteneur Proxmox": {
 			d:    &report.Deploy{Runtime: report.RuntimeProxmox, Instance: "105", InstanceType: report.InstanceContainer},
-			take: "pct snapshot 105 " + snapName(),
-			back: "pct rollback 105 " + snapName(),
+			take: pctTake("105"),
+			back: "pct rollback 105 " + snapName() + " --start 1",
+			drop: "pct delsnapshot 105 " + snapName(),
 		},
 	} {
 		plan := restartPlan(t, Target{Deploy: c.d, RestartServices: []string{"nginx.service"}}, fixed)
-		if len(plan.Actions) == 0 {
-			t.Fatalf("%s : aucun geste", name)
+		if len(plan.Actions) < 2 {
+			t.Fatalf("%s : %d geste(s), deux attendus sur la même instance", name, len(plan.Actions))
 		}
 		for _, a := range plan.Actions {
-			if a.Steps[0] != c.take || a.Steps[len(a.Steps)-1] != c.back || !strings.HasPrefix(a.Command, c.take+" && ") {
+			first, last := a.Steps[0], a.Steps[len(a.Steps)-1]
+			if !strings.HasSuffix(first, " : "+c.take) && !strings.Contains(first, " : "+c.take+" (") ||
+				!strings.HasPrefix(last, "Seulement si le geste a mal tourné") ||
+				!strings.Contains(last, c.back) || !strings.Contains(last, c.drop) ||
+				!strings.HasPrefix(a.Command, c.take+" && ") {
 				t.Errorf("%s, %s : étapes %q, commande %q", name, a.Kind, a.Steps, a.Command)
 			}
 		}

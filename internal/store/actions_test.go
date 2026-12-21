@@ -165,7 +165,7 @@ func TestActionsKubernetes(t *testing.T) {
 		t.Errorf("chart : %+v", chart)
 	}
 	host := by[ActHost]
-	if host.Command != "incus snapshot create --project infra k3s "+snapName()+" && incus exec --project infra k3s -- sh -c 'apt update && apt upgrade -y'" {
+	if host.Command != incusTake("--project infra k3s")+" && incus exec --project infra k3s -- sh -c 'apt update && apt upgrade -y'" {
 		t.Errorf("instance Incus : %q", host.Command)
 	}
 	dep := by[ActDep]

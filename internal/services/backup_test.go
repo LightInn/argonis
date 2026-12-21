@@ -40,6 +40,7 @@ func TestFindBackups(t *testing.T) {
 		name    string
 		files   map[string]string
 		mtime   map[string]time.Time
+		links   map[string]string // liens symboliques : chemin → cible (systemctl enable, mask)
 		configs []string
 		want    map[string]*report.Backup // service → sauvegarde attendue (nil : Found faux)
 	}{
@@ -100,6 +101,30 @@ func TestFindBackups(t *testing.T) {
 			},
 		},
 		{
+			// systemctl mask pointe l'unité de /etc vers /dev/null et laisse le lien .wants : rien ne tourne.
+			name: "instance activée puis masquée",
+			files: map[string]string{
+				"usr/lib/systemd/system/pg_dump@.timer":   "[Timer]\nOnCalendar=weekly\n",
+				"usr/lib/systemd/system/pg_dump@.service": "[Service]\nExecStart=/usr/bin/pg_backupcluster %i dump\n",
+				"usr/bin/pg_backupcluster":                "#!/usr/bin/perl\nsystem 'pg_dump', '-Fc', $db;\n",
+			},
+			links: map[string]string{
+				"etc/systemd/system/postgresql@13-main.service.wants/pg_dump@13-main.timer": "/usr/lib/systemd/system/pg_dump@.timer",
+				"etc/systemd/system/pg_dump@13-main.timer":                                  "/dev/null",
+			},
+		},
+		{
+			name: "minuteur activé, service masqué",
+			files: map[string]string{
+				"etc/systemd/system/dump.timer":         "[Timer]\nOnCalendar=daily\nUnit=dbdump.service\n",
+				"usr/lib/systemd/system/dbdump.service": "[Service]\nExecStart=/usr/bin/mongodump --archive=/srv/m.archive\n",
+			},
+			links: map[string]string{
+				"etc/systemd/system/timers.target.wants/dump.timer": "/etc/systemd/system/dump.timer",
+				"etc/systemd/system/dbdump.service":                 "/dev/null",
+			},
+		},
+		{
 			name: "instance activée d'un minuteur modèle",
 			files: map[string]string{
 				"usr/lib/systemd/system/pg_dump@.timer":                        "[Timer]\nOnCalendar=weekly\n",
@@ -151,7 +176,17 @@ func TestFindBackups(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			b := FindBackups(backupRoot(t, c.files, c.mtime), c.configs, now)
+			root := backupRoot(t, c.files, c.mtime)
+			for p, target := range c.links {
+				f := filepath.Join(root, p)
+				if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b := FindBackups(root, c.configs, now)
 			for _, svc := range []report.Service{pg, my, mongo} {
 				got := b.For(svc)
 				want := c.want[svc.Name]

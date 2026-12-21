@@ -253,7 +253,11 @@ func (s *backupScan) enabledTimers() []string {
 // dossiers d'unités.
 func (s *backupScan) timerService(timer string) []string {
 	unit := strings.TrimSuffix(timer, ".timer") + ".service"
-	if f := s.unitFile(timer); f != "" {
+	f, masked := s.unitFile(timer)
+	if masked {
+		return nil
+	}
+	if f != "" {
 		ls, _ := s.lines(f)
 		for _, l := range ls {
 			if k, v, ok := strings.Cut(strings.TrimSpace(l.text), "="); ok && strings.TrimSpace(k) == "Unit" {
@@ -264,16 +268,17 @@ func (s *backupScan) timerService(timer string) []string {
 	if strings.Contains(unit, "/") {
 		return nil
 	}
-	if f := s.unitFile(unit); f != "" {
+	if f, masked := s.unitFile(unit); f != "" && !masked {
 		return []string{f}
 	}
 	return nil
 }
 
-// unitFile : le fichier d'une unité dans les dossiers de systemd ("" : absent). Une instance
-// (« pg_dump@15-main.timer ») se lit dans son modèle (« pg_dump@.timer ») quand elle n'a pas de
-// fichier à elle.
-func (s *backupScan) unitFile(name string) string {
+// unitFile : le fichier d'une unité dans les dossiers de systemd ("" : absent), le premier
+// trouvé l'emportant comme pour systemd. Une instance (« pg_dump@15-main.timer ») se lit dans son
+// modèle (« pg_dump@.timer ») quand elle n'a pas de fichier à elle. masked : l'unité est masquée
+// (systemctl mask la pointe vers /dev/null, et laisse son lien dans .wants) : elle ne tourne pas.
+func (s *backupScan) unitFile(name string) (file string, masked bool) {
 	names := []string{name}
 	if pre, rest, ok := strings.Cut(name, "@"); ok {
 		if i := strings.LastIndexByte(rest, '.'); i > 0 {
@@ -282,12 +287,29 @@ func (s *backupScan) unitFile(name string) string {
 	}
 	for _, n := range names {
 		for _, d := range unitDirs {
-			if _, err := s.r.resolve(path.Join(d, n)); err == nil {
-				return path.Join(d, n)
+			p := path.Join(d, n)
+			if s.masked(p) {
+				return "", true
+			}
+			if _, err := s.r.resolve(p); err == nil {
+				return p, false
 			}
 		}
 	}
-	return ""
+	return "", false
+}
+
+// masked : p est un lien vers /dev/null (unité masquée), directement ou par une chaîne de liens.
+func (s *backupScan) masked(p string) bool {
+	dir, err := s.r.resolve(path.Dir(p))
+	if err != nil {
+		return false
+	}
+	if t, err := s.r.rt.Readlink(path.Join(dir, path.Base(p))); err == nil && path.Clean(t) == "/dev/null" {
+		return true
+	}
+	rel, err := s.r.resolve(p)
+	return err == nil && rel == "dev/null"
 }
 
 // scanCommands : un outil nommé dans les lignes d'un fichier ; follow : suivre aussi les scripts

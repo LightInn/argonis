@@ -92,6 +92,7 @@ type Client struct {
 	pulls    map[string]pull // imageID → comment la télécharger
 	secret   map[string]authn.Keychain
 	warnings []string // ceux du dernier tour (voir Warnings)
+	yielded  bool     // au dernier tour, les pods ont été laissés à l'Argonis du cluster
 }
 
 type pull struct {
@@ -281,7 +282,7 @@ type pod struct {
 }
 
 // containerStatus : l'image réellement exécutée par un conteneur du pod et son état.
-type containerStatus struct{ id, state, containerID string }
+type containerStatus struct{ id, state, containerID, reason string }
 
 // statuses indexe l'état des conteneurs par nom (« waiting » tant qu'aucun n'est donné).
 func (p *pod) statuses() map[string]containerStatus {
@@ -292,7 +293,11 @@ func (p *pod) statuses() map[string]containerStatus {
 			state = k
 		}
 		_, cid, _ := strings.Cut(s.ContainerID, "://") // « containerd://… », « docker://… »
-		out[s.Name] = containerStatus{s.ImageID, state, cid}
+		var w struct {
+			Reason string `json:"reason"`
+		}
+		_ = json.Unmarshal(s.State["waiting"], &w) // absent : pas en attente
+		out[s.Name] = containerStatus{s.ImageID, state, cid, w.Reason}
 	}
 	return out
 }
@@ -326,6 +331,13 @@ const (
 	WorkloadLabel  = "argonis.io/workload"
 	ContainerLabel = "argonis.io/container"
 	ClusterLabel   = "argonis.io/cluster"
+	// PullSecretsLabel : les imagePullSecrets du pod, « nom,nom » (les noms seuls, jamais leur
+	// contenu) : le geste d'une image refusée par son registre les nomme pour rbac.pullSecrets.
+	PullSecretsLabel = "argonis.io/pull-secrets" //nolint:gosec // un nom de label, pas un secret
+	// HelmChartLabel : « espace/nom » de l'objet HelmChart de k3s qui pose la release du pod.
+	HelmChartLabel = "argonis.io/helmchart"
+	// helmChartJobLabel : le label des Jobs du contrôleur Helm de k3s (le nom de l'objet).
+	helmChartJobLabel = "helmcharts.helm.cattle.io/chart"
 )
 
 // workloadKind : le genre de la charge de travail qui porte le pod.
@@ -364,11 +376,18 @@ func workload(m meta) string {
 func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 	c.mu.Lock()
 	c.warnings = nil
+	// Les secrets de registre sont relus à chaque tour : un droit accordé depuis (rbac.pullSecrets)
+	// ou un mot de passe changé vaut dès l'analyse suivante, sans relancer le collecteur.
+	c.secret = map[string]authn.Keychain{}
+	c.yielded = false
 	c.mu.Unlock()
 	if c.YieldToCluster {
 		if reader := c.clusterReader(ctx); reader != "" {
 			c.warn("pods de ce nœud non rapportés : le cluster est déjà lu en entier par Argonis dans le pod " + reader +
 				" (ARGONIS_K3S=true pour les rapporter quand même)")
+			c.mu.Lock()
+			c.yielded = true
+			c.mu.Unlock()
 			return nil, nil
 		}
 	}
@@ -470,7 +489,8 @@ func (sc *podScan) pod(ctx context.Context, p *pod) {
 		st := status[ct.Name]
 		digest := digestOf(st.id)
 		if digest == "" {
-			continue // image pas encore téléchargée par le nœud
+			sc.unpulled(p, wl, ct.Image, st.reason) // image pas encore téléchargée par le nœud
+			continue
 		}
 		nm := ns + "/" + wl
 		if len(p.Spec.Containers) > 1 {
@@ -497,6 +517,24 @@ func (sc *podScan) pod(ctx context.Context, p *pod) {
 	}
 }
 
+// pullFailures : les raisons d'attente d'un conteneur dont le nœud n'arrive pas à tirer l'image.
+var pullFailures = []string{"ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull"}
+
+// unpulled : un conteneur dont le nœud n'a pas pu tirer l'image n'a rien à analyser, mais la
+// charge existe : un avertissement le dit (une fois par charge de travail), au lieu de la taire.
+func (sc *podScan) unpulled(p *pod, wl, image, reason string) {
+	if !slices.Contains(pullFailures, reason) {
+		return // pas encore tirée : le tour suivant la verra
+	}
+	key := "unpulled|" + p.Metadata.Namespace + "/" + wl + "|" + image
+	if _, ok := sc.seen[key]; ok {
+		return
+	}
+	sc.seen[key] = -1
+	sc.c.warn(fmt.Sprintf("%s/%s : image %s non tirée par le nœud (%s) : la charge ne tourne pas et n'est pas analysée (kubectl -n %s describe pod %s)",
+		p.Metadata.Namespace, wl, image, reason, p.Metadata.Namespace, p.Metadata.Name))
+}
+
 // labels : ceux du projet, complétés par ceux de la charge de travail (« Genre/nom »), et les
 // labels synthétiques du connecteur.
 func (sc *podScan) labels(p *pod, wl, container string) map[string]string {
@@ -510,6 +548,13 @@ func (sc *podScan) labels(p *pod, wl, container string) map[string]string {
 	}
 	labels[WorkloadLabel] = wl
 	labels[ContainerLabel] = container
+	if len(p.Spec.ImagePullSecrets) > 0 {
+		names := make([]string, 0, len(p.Spec.ImagePullSecrets))
+		for _, s := range p.Spec.ImagePullSecrets {
+			names = append(names, s.Name)
+		}
+		labels[PullSecretsLabel] = strings.Join(names, ",")
+	}
 	if sc.cluster != "" {
 		labels[ClusterLabel] = sc.cluster
 	}
@@ -738,14 +783,44 @@ func (c *Client) workloadLabels(ctx context.Context) map[string]map[string]strin
 			}
 		}
 	}
+	if charts := c.helmCharts(ctx); len(charts) > 0 {
+		for _, ls := range out {
+			if hc := charts[ls["meta.helm.sh/release-name"]]; hc != "" {
+				ls[HelmChartLabel] = hc
+			}
+		}
+	}
+	return out
+}
+
+// helmCharts : les releases posées par un objet HelmChart de k3s, par nom de release (« espace/nom »
+// de l'objet). Le contrôleur Helm de k3s installe chaque objet par un Job helm-install-<nom>, au
+// label helmcharts.helm.cattle.io/chart, dans l'espace de l'objet ; la release porte le nom de
+// l'objet. Rien ne le dit sur la charge de travail elle-même (relevé sur k3s v1.35.0+k3s1).
+// Facultatif : sans droit de lire les Jobs, la table est vide.
+func (c *Client) helmCharts(ctx context.Context) map[string]string {
+	out := map[string]string{}
+	for _, m := range c.workloadsSel(ctx, "/apis/batch/v1/jobs", helmChartJobLabel) {
+		if chart := m.Labels[helmChartJobLabel]; chart != "" {
+			out[chart] = m.Namespace + "/" + chart
+		}
+	}
 	return out
 }
 
 // workloads lit les métadonnées d'un genre de charge de travail (100 pages au plus), et
 // seulement elles (metaOnly) ; une erreur arrête la lecture sans la signaler.
 func (c *Client) workloads(ctx context.Context, path string) []meta {
+	return c.workloadsSel(ctx, path, "")
+}
+
+// workloadsSel : workloads, restreint aux objets d'un sélecteur de labels ("" : tous).
+func (c *Client) workloadsSel(ctx context.Context, path, selector string) []meta {
 	var out []meta
 	q := url.Values{"limit": {"500"}}
+	if selector != "" {
+		q.Set("labelSelector", selector)
+	}
 	for range 100 {
 		var l workloadList
 		if err := c.getAs(ctx, path, q, metaOnly, &l); err != nil {

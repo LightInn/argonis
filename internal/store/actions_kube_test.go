@@ -102,3 +102,21 @@ func TestImageActionPlaces(t *testing.T) {
 		t.Errorf("un objet : %q %q", a.Title, a.Command)
 	}
 }
+
+// Une release posée par un objet HelmChart de k3s : un helm upgrade serait défait par le
+// contrôleur. Le geste dit de changer l'objet, et sa commande ne fait que le montrer et l'ouvrir.
+func TestHelmChartObjectStep(t *testing.T) {
+	d := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerHelm, Release: "argonis", Namespace: "argonis", Chart: "argonis", ChartVersion: "0.17.0", HelmChart: "kube-system/argonis"}
+	for _, chart := range []bool{true, false} {
+		step, cmd := helmSteps(&Action{To: "0.18.0"}, d, chart, "1.27")
+		if cmd != "kubectl -n kube-system get helmchart argonis -o yaml\nkubectl -n kube-system edit helmchart argonis" || strings.Contains(cmd, "helm upgrade") {
+			t.Errorf("commande : %s", cmd)
+		}
+		if !strings.Contains(step, "objet HelmChart kube-system/argonis") || !strings.Contains(step, "/var/lib/rancher/k3s/server/manifests") {
+			t.Errorf("étape : %s", step)
+		}
+		if chart != strings.Contains(step, "spec.version (0.18.0)") {
+			t.Errorf("chart %v : %s", chart, step)
+		}
+	}
+}

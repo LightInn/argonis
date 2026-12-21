@@ -83,7 +83,7 @@ func osEndActions(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map
 			continue
 		}
 		ended := f.OSEnd != nil && isOSPackage(f)
-		if ended {
+		if ended && !bundledEnded(acc, sn, f) {
 			mine = append(mine, f)
 		}
 		c.noteNever(f, ended, never)
@@ -97,6 +97,21 @@ func osEndActions(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map
 		g.finish()
 	}
 	return never
+}
+
+// bundledEnded : le constat est celui d'un composant de k3s ou RKE2 (klipper-lb sur une Alpine
+// finie) : le reconstruire ne tiendrait pas, la distribution le redéploie. Il rejoint le geste de
+// la distribution, s'il y en a un, au lieu d'un geste de migration impossible.
+func bundledEnded(acc map[string]*actAcc, sn *snapshot, f *Finding) bool {
+	k, ok := bundledKey(sn, f)
+	if !ok {
+		return false
+	}
+	if x := acc[k]; x != nil {
+		distro, comp, _ := componentOf(f)
+		x.addBundled(f, distro, comp)
+	}
+	return true
 }
 
 // absorbRebuilds fond dans le geste de leur système les reconstructions d'images en fin de

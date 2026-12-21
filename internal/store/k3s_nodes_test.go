@@ -112,3 +112,35 @@ func TestK3sNodesPerCluster(t *testing.T) {
 		t.Errorf("instance Incus nœud : %q", c)
 	}
 }
+
+// Seul le serveur a Argonis : les agents, nommés par la liste des nœuds avec la version de leur
+// kubelet, sont aussi à monter. La commande pose la version visée, connue.
+func TestK3sAgentsWithoutArgonis(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	host := Target{ID: "srv-a/host", Node: "srv-a", Kind: KindHost, Name: "srv-a", Source: "host:srv-a", Deploy: &report.Deploy{Cluster: "banc"}}
+	must(t, st.SyncTargets(ctx, "srv-a", []Target{host}, ""))
+	must(t, st.ReplaceServices(ctx, host.ID, []report.Service{{Name: "k3s", Version: "1.33.1+k3s1", VersionFrom: "binary", State: "running", Exe: "/usr/local/bin/k3s"}}))
+	must(t, st.TouchNode(ctx, "srv-a", RolePrimary, "test", time.Hour, ""))
+	must(t, st.ReplaceKubeCoverage(ctx, "srv-a", &report.KubeCluster{
+		Cluster: "banc", Node: "srv-a", Nodes: []string{"agent-a", "agent-b", "srv-a"},
+		Versions: map[string]string{"agent-a": "v1.33.0+k3s1", "agent-b": "v1.33.1+k3s1", "srv-a": "v1.33.1+k3s1"},
+	}))
+	must(t, st.ReplaceEOL(ctx, map[string][]EOLCycle{"kubernetes": {{Cycle: "1.33", Latest: "1.33.7"}}}))
+
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	k3s := byKind(plan, ActService)
+	if len(k3s) != 1 || k3s[0].Title != "Mettre à jour k3s 1.33.1+k3s1 → 1.33.7 sur le cluster banc (3 nœuds)" {
+		t.Fatalf("geste de k3s : %+v", k3s)
+	}
+	steps := strings.Join(k3s[0].Steps, " | ")
+	for _, w := range []string{
+		"k3s sur les nœuds du cluster banc : srv-a, agent-a (v1.33.0+k3s1, sans Argonis), agent-b (v1.33.1+k3s1, sans Argonis) ; version la plus ancienne : 1.33.0+k3s1, celle que la liste des nœuds donne",
+		"INSTALL_K3S_VERSION=v1.33.7+k3s1 sh -s",
+	} {
+		if !strings.Contains(steps, w) {
+			t.Errorf("étapes sans %q :\n%s", w, steps)
+		}
+	}
+}

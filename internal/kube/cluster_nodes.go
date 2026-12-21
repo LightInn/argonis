@@ -1,24 +1,75 @@
 package kube
 
-import "context"
+import (
+	"context"
+	"net/url"
+)
 
 // ClusterNodes : le cluster que lit le client, le nœud dont il lit les pods ("" : tout le
-// cluster, dans un pod), et les noms de tous les nœuds quand son identité peut les lister.
+// cluster, dans un pod), et les noms de tous les nœuds quand son identité peut les lister, avec
+// la version du kubelet de chacun (versions, par nom : « v1.33.1+k3s1 » sur k3s).
 //
 // Seul l'administrateur d'un nœud serveur (k3s.yaml, rke2.yaml, admin.conf…) le peut : depuis
 // Kubernetes 1.32, l'autorisation Node ne laisse un kubelet lire que son propre objet Node
 // (relevé sur k3s v1.33.1 : « node 'essai-srv' cannot read all nodes, only its own Node
 // object »). Un agent ne liste donc rien, et le chart Helm n'en a pas besoin : il lit les pods
 // de tous les nœuds. Une erreur (403) rend une liste vide, sans avertissement.
-func (c *Client) ClusterNodes(ctx context.Context) (cluster, node string, all []string) {
+//
+// Un nœud qui laisse ses pods à l'Argonis du cluster (YieldToCluster) ne liste rien non plus : le
+// cluster est lu en entier, aucun nœud n'est un angle mort.
+func (c *Client) ClusterNodes(ctx context.Context) (cluster, node string, all []string, versions map[string]string) {
 	cluster, node = c.ClusterName(), c.NodeName
-	if node == "" || c.KubeletIdentity {
-		return cluster, node, nil
+	c.mu.Lock()
+	yielded := c.yielded
+	c.mu.Unlock()
+	if node == "" || c.KubeletIdentity || yielded {
+		return cluster, node, nil, nil
 	}
-	for _, m := range c.workloads(ctx, "/api/v1/nodes") {
-		if m.Name != "" {
-			all = append(all, m.Name)
+	for _, n := range c.nodes(ctx) {
+		if n.Metadata.Name == "" {
+			continue
+		}
+		all = append(all, n.Metadata.Name)
+		if v := n.Status.NodeInfo.KubeletVersion; v != "" {
+			if versions == nil {
+				versions = map[string]string{}
+			}
+			versions[n.Metadata.Name] = v
 		}
 	}
-	return cluster, node, all
+	return cluster, node, all, versions
+}
+
+// nodeItem : un nœud, réduit à son nom et à la version de son kubelet.
+type nodeItem struct {
+	Metadata struct{ Name string } `json:"metadata"`
+	Status   struct {
+		NodeInfo struct {
+			KubeletVersion string `json:"kubeletVersion"`
+		} `json:"nodeInfo"`
+	} `json:"status"`
+}
+
+// nodes lit les nœuds (100 pages au plus). La version du kubelet est dans leur statut : la liste
+// réduite aux métadonnées ne la donne pas. Une erreur arrête la lecture sans la signaler.
+func (c *Client) nodes(ctx context.Context) []nodeItem {
+	var out []nodeItem
+	q := url.Values{"limit": {"500"}}
+	for range 100 {
+		var l struct {
+			Items    []nodeItem `json:"items"`
+			Metadata struct {
+				Continue string `json:"continue"`
+			} `json:"metadata"`
+		}
+		if err := c.getAs(ctx, "/api/v1/nodes", q, "application/json", &l); err != nil {
+			break
+		}
+		out = append(out, l.Items...)
+		if l.Metadata.Continue == "" {
+			break
+		}
+		q.Set("continue", l.Metadata.Continue)
+	}
+	return out
 }

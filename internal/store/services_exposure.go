@@ -374,9 +374,11 @@ func redisClose(h *HostService, setting, restart, step string) (cmd, how string)
 	if !hotBind(h) {
 		// Avant Redis 7, « -::1 » (adresse facultative) n'existe pas : lu comme une adresse, il
 		// empêcherait redis-server de redémarrer.
-		return "echo 'bind 127.0.0.1' | sudo tee -a " + conf + restart, step + " Le redémarrage vide un cache sans persistance (save \"\", sans AOF)."
+		return "printf '\\nbind 127.0.0.1\\n' | sudo tee -a " + conf + restart, step + " Le redémarrage vide un cache sans persistance (save \"\", sans AOF)."
 	}
-	cmd = "echo 'bind 127.0.0.1 -::1' | sudo tee -a " + conf
+	// Retour à la ligne d'abord : un fichier qui n'en a pas à la fin collerait bind à sa dernière
+	// directive, et la casserait.
+	cmd = "printf '\\nbind 127.0.0.1 -::1\\n' | sudo tee -a " + conf
 	return cmd + " && " + redisCLI(h) + " CONFIG SET bind '127.0.0.1 -::1'",
 		"S'il ne sert qu'aux applications de cette machine : le lier à l'adresse locale (" + setting + "), à chaud, sans redémarrage. Si un mot de passe est réglé, le donner à " + h.Name + "-cli (variable REDISCLI_AUTH)."
 }

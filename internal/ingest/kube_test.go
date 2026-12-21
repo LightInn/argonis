@@ -18,6 +18,14 @@ func TestKubeCoverage(t *testing.T) {
 	if got == nil || !slices.Equal(got.Nodes, []string{"srv1", "worker-3"}) {
 		t.Errorf("cleanKube = %+v", got)
 	}
+	// La version d'un nœud finit dans une commande : seule une version de kubelet passe.
+	got = cleanKube(&report.KubeCluster{
+		Cluster: "prod", Node: "srv1", Nodes: []string{"srv1", "ag1", "ag2"},
+		Versions: map[string]string{"srv1": "v1.33.1+k3s1", "ag1": "v1.33.1; reboot", "ag2": "1.31.4-eks-abc", "autre": "v1.0.0"},
+	})
+	if got == nil || len(got.Versions) != 2 || got.Versions["srv1"] != "v1.33.1+k3s1" || got.Versions["ag2"] != "1.31.4-eks-abc" {
+		t.Errorf("versions : %+v", got)
+	}
 	if cleanKube(&report.KubeCluster{Cluster: "prod", Node: "../x"}) != nil || cleanKube(&report.KubeCluster{}) != nil {
 		t.Error("nœud ou cluster invalide accepté")
 	}

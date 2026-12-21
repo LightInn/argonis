@@ -3,11 +3,13 @@ package store
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/services"
 )
 
 // Nœuds d'un cluster sans Argonis. Installé sur un nœud, Argonis ne lit que les pods de ce
@@ -22,7 +24,8 @@ CREATE TABLE IF NOT EXISTS kube_coverage (
 	reporter TEXT PRIMARY KEY,
 	cluster TEXT NOT NULL,
 	node TEXT NOT NULL DEFAULT '',
-	nodes TEXT NOT NULL DEFAULT ''
+	nodes TEXT NOT NULL DEFAULT '',
+	versions TEXT NOT NULL DEFAULT ''
 );
 `
 
@@ -32,11 +35,64 @@ func (s *Store) ReplaceKubeCoverage(ctx context.Context, reporter string, k *rep
 		_, err := s.db.ExecContext(ctx, `DELETE FROM kube_coverage WHERE reporter = ?`, reporter)
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO kube_coverage(reporter, cluster, node, nodes) VALUES (?, ?, ?, ?)
-ON CONFLICT(reporter) DO UPDATE SET cluster = excluded.cluster, node = excluded.node, nodes = excluded.nodes
-WHERE cluster IS NOT excluded.cluster OR node IS NOT excluded.node OR nodes IS NOT excluded.nodes`,
-		reporter, k.Cluster, k.Node, strings.Join(k.Nodes, "\n"))
+	versions := make([]string, 0, len(k.Versions))
+	for _, n := range slices.Sorted(maps.Keys(k.Versions)) {
+		versions = append(versions, n+"="+k.Versions[n])
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO kube_coverage(reporter, cluster, node, nodes, versions) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(reporter) DO UPDATE SET cluster = excluded.cluster, node = excluded.node, nodes = excluded.nodes, versions = excluded.versions
+WHERE cluster IS NOT excluded.cluster OR node IS NOT excluded.node OR nodes IS NOT excluded.nodes OR versions IS NOT excluded.versions`,
+		reporter, k.Cluster, k.Node, strings.Join(k.Nodes, "\n"), strings.Join(versions, "\n"))
 	return err
+}
+
+// clusterNode : un nœud d'un cluster et la version de son kubelet (« v1.33.1+k3s1 »).
+type clusterNode struct{ name, version string }
+
+// clusterVersions : par cluster, la version du kubelet de chaque nœud listé par un nœud serveur.
+func (s *Store) clusterVersions(ctx context.Context) (map[string]map[string]string, error) {
+	by := map[string]map[string]string{}
+	err := s.each(ctx, `SELECT k.cluster, k.versions FROM kube_coverage k JOIN nodes n ON n.name = k.reporter WHERE n.revoked = 0 AND k.versions != ''`, func(r *sql.Rows) error {
+		var cluster, versions string
+		if err := r.Scan(&cluster, &versions); err != nil {
+			return err
+		}
+		if by[cluster] == nil {
+			by[cluster] = map[string]string{}
+		}
+		for line := range strings.SplitSeq(versions, "\n") {
+			if n, v, ok := strings.Cut(line, "="); ok && n != "" && v != "" {
+				by[cluster][n] = v
+			}
+		}
+		return nil
+	})
+	return by, err
+}
+
+// k3sClusterNodes ajoute au geste de k3s d'un cluster ses nœuds qui n'envoient pas d'inventaire
+// (agents sans Argonis), avec leur version (by : clusterVersions) : eux aussi sont à monter.
+func k3sClusterNodes(acc map[string]*actAcc, by map[string]map[string]string) {
+	for _, x := range acc {
+		if h := x.svc; h != nil && h.Name == services.IDK3s && h.clusterWide() {
+			x.others = otherNodes(x, by[h.Cluster])
+		}
+	}
+}
+
+// otherNodes : les nœuds de versions qui ne sont pas des cibles du geste, triés.
+func otherNodes(x *actAcc, versions map[string]string) []clusterNode {
+	known := map[string]bool{}
+	for _, t := range x.nodeTargets() {
+		known[t.Name], known[t.Node] = true, true
+	}
+	var out []clusterNode
+	for _, n := range slices.Sorted(maps.Keys(versions)) {
+		if !known[n] {
+			out = append(out, clusterNode{n, versions[n]})
+		}
+	}
+	return out
 }
 
 // UncoveredCluster : un cluster dont des nœuds n'ont pas d'Argonis.

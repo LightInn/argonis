@@ -88,6 +88,12 @@ type Deploy struct {
 	Chart        string `json:"chart,omitempty"` // chart Helm (sans version)
 	ChartVersion string `json:"chart_version,omitempty"`
 	Release      string `json:"release,omitempty"` // release Helm, HelmRelease Flux ou Application Argo CD
+	// PullSecrets : les imagePullSecrets du pod, « nom,nom » (dans son espace de noms). Une
+	// chaîne et non une liste : Deploy reste comparable.
+	PullSecrets string `json:"pull_secrets,omitempty"`
+	// HelmChart : « espace/nom » de l'objet HelmChart de k3s qui pose la release (contrôleur Helm
+	// de k3s, ou fichier de son dossier manifests) : c'est lui qui se change, pas la release.
+	HelmChart string `json:"helm_chart,omitempty"`
 
 	// docker compose
 	ComposeProject string `json:"compose_project,omitempty"`

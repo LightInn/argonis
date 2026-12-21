@@ -319,6 +319,9 @@ var columnMigrations = []columnMigration{
 	addColumn("targets", "built", `INTEGER NOT NULL DEFAULT 0`),
 	// Fin du support étendu d'une branche (ELTS de Debian, ESM d'Ubuntu : voir os_eol.go).
 	addColumn("eol_cycles", "extended", `TEXT NOT NULL DEFAULT ''`),
+	// Version du kubelet de chaque nœud listé (« nom=version » par ligne) : le geste de k3s
+	// nomme les nœuds qui n'envoient pas leur inventaire.
+	addColumn("kube_coverage", "versions", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

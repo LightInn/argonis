@@ -78,3 +78,14 @@ func TestDeployOfHelmReleaseName(t *testing.T) {
 		t.Errorf("sans annotation : %q", d.Release)
 	}
 }
+
+// Les imagePullSecrets du pod (label posé par le connecteur) passent dans son déploiement.
+func TestDeployOfPullSecrets(t *testing.T) {
+	d := DeployOf(map[string]string{NamespaceLabel: "boutique", "argonis.io/pull-secrets": "regcred,ghcr-lecture"})
+	if d.PullSecrets != "regcred,ghcr-lecture" {
+		t.Errorf("secrets : %+v", d.PullSecrets)
+	}
+	if d := DeployOf(map[string]string{NamespaceLabel: "boutique"}); d.PullSecrets != "" {
+		t.Errorf("sans secret : %+v", d.PullSecrets)
+	}
+}

@@ -236,7 +236,7 @@ func bundledSteps(x *actAcc) []string {
 	label := k8sDistroLabel(x.dist.distro)
 	steps := []string{
 		componentsStep(x),
-		"Argonis ne connaît pas la version " + ofLabel(label) + " de ce cluster : aucun de ses nœuds n'envoie d'inventaire (installé sur un nœud, Argonis la lit dans le binaire). kubectl get nodes la donne pour chacun.",
+		"Argonis ne connaît pas la version " + ofLabel(label) + " de ce cluster : aucun de ses nœuds ne la dit (installé sur un nœud, Argonis la lit dans le binaire de son service). kubectl get nodes la donne pour chacun.",
 	}
 	if x.dist.distro == report.ManagerRKE2 {
 		return append(steps,
@@ -245,13 +245,17 @@ func bundledSteps(x *actAcc) []string {
 				"Avec le system-upgrade-controller, un Plan pour les serveurs et un pour les agents le font pour tout le cluster.",
 			noteK3sRestart)
 	}
-	return append(steps, k3sUpgradeStep("la dernière version publiée de k3s pour sa branche"), noteK3sRestart)
+	return append(steps, k3sUpgradeStep("la dernière version publiée de k3s pour sa branche", ""), noteK3sRestart)
 }
 
 // k3sUpgradeStep : la mise à jour de k3s, nœud par nœud, vers target.
-func k3sUpgradeStep(target string) string {
+// version : celle à poser dans la commande, "" si elle reste à choisir.
+func k3sUpgradeStep(target, version string) string {
+	if version == "" {
+		version = "<version>"
+	}
 	return "Mettre à jour les serveurs (plan de contrôle) un par un, puis les agents : relancer sur chaque nœud le script d'installation avec les mêmes options qu'à l'installation, " +
-		"en fixant INSTALL_K3S_VERSION à " + target + " (curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=<version> sh -s - <options du nœud>). " +
+		"en fixant INSTALL_K3S_VERSION à " + target + " (curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=" + version + " sh -s - <options du nœud>). " +
 		"Avec le system-upgrade-controller, un Plan pour les serveurs et un pour les agents le font pour tout le cluster."
 }
 

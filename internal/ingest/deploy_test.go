@@ -9,6 +9,24 @@ import (
 
 // Les noms Incus d'un secondaire finissent dans la commande proposée : un nom qui n'en est pas
 // un fait oublier le déploiement Incus, plutôt que d'écrire une commande piégée.
+// Les imagePullSecrets d'un pod finissent dans une commande (rbac.pullSecrets) : seul un nom de
+// secret Kubernetes passe, huit au plus.
+func TestClipDeployPullSecrets(t *testing.T) {
+	d := &report.Deploy{Runtime: report.RuntimeKube, Namespace: "boutique", PullSecrets: "regcred,x}; id,Majuscule,ghcr-lecture"}
+	if got := clipDeploy(d); got == nil || got.PullSecrets != "regcred,ghcr-lecture" {
+		t.Errorf("secrets : %+v", got)
+	}
+	for hc, want := range map[string]string{"kube-system/argonis": "kube-system/argonis", "kube-system/x; id": "", "argonis": "", "a/b/c": ""} {
+		if got := clipDeploy(&report.Deploy{Runtime: report.RuntimeKube, HelmChart: hc}); got == nil || got.HelmChart != want {
+			t.Errorf("HelmChart %q : %+v", hc, got)
+		}
+	}
+	many := &report.Deploy{Runtime: report.RuntimeKube, Namespace: "boutique", PullSecrets: strings.Repeat("s,", 20)}
+	if got := clipDeploy(many); got == nil || got.PullSecrets != strings.TrimSuffix(strings.Repeat("s,", 8), ",") {
+		t.Errorf("huit secrets au plus : %+v", got)
+	}
+}
+
 func TestClipDeployIncus(t *testing.T) {
 	ok := &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: "web-1", IncusProject: "prod_2"}
 	if got := clipDeploy(ok); got == nil || got.Instance != "web-1" || got.IncusProject != "prod_2" {

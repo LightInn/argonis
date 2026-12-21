@@ -513,6 +513,9 @@ type actAcc struct {
 
 	// cover : geste d'un cluster dont des nœuds n'ont pas d'Argonis (kube_coverage_actions.go).
 	cover *UncoveredCluster
+	// others : pour le geste de k3s d'un cluster, ses nœuds qui n'envoient pas d'inventaire, avec la
+	// version que leur donne la liste des nœuds (k3sClusterNodes).
+	others []clusterNode
 }
 
 // serviceGestures : les gestes qui ne viennent d'aucune faille (bases à fermer à Internet,
@@ -542,16 +545,14 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		return ActionPlan{}, err
 	}
 	acc := serviceGestures(sn, links, now)
-	if err := s.coverageActions(ctx, acc); err != nil {
+	versions, err := s.coverageActions(ctx, acc)
+	if err != nil {
 		return ActionPlan{}, err
 	}
 	c := newPlanCounts()
 	kern := newKernelAcc()
 	s.gather(sn, acc, c, kern, links, bumps)
-	serviceOnlyActions(acc, sn)
-	restartActions(acc, sn)
-	pulledImages(acc)
-	unnamedTitles(acc)
+	arrangeGestures(acc, sn, versions)
 	never := regroupBases(acc, c, sn, links, now)
 	c.dropOnLatest(acc)
 	c.settle()
@@ -579,6 +580,16 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	}
 	slices.SortFunc(plan.Actions, actionOrder)
 	return plan, nil
+}
+
+// arrangeGestures : après les constats, les gestes qui n'en viennent pas (services, redémarrages),
+// les titres, et les nœuds sans Argonis du geste de k3s (versions : clusterVersions).
+func arrangeGestures(acc map[string]*actAcc, sn *snapshot, versions map[string]map[string]string) {
+	serviceOnlyActions(acc, sn)
+	restartActions(acc, sn)
+	pulledImages(acc)
+	unnamedTitles(acc)
+	k3sClusterNodes(acc, versions)
 }
 
 // actionOrder range le plan. Un geste décidé passe après les autres ; un geste qui ne corrige

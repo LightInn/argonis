@@ -7,6 +7,9 @@ type KubeCluster struct {
 	Node string `json:"node,omitempty"`
 	// Nodes : tous les nœuds du cluster, quand son identité peut les lister (nœud serveur).
 	Nodes []string `json:"nodes,omitempty"`
+	// Versions : la version du kubelet de chacun de ces nœuds, par nom (« v1.33.1+k3s1 ») : le
+	// geste de k3s nomme ainsi les nœuds qui n'envoient pas leur inventaire.
+	Versions map[string]string `json:"versions,omitempty"`
 }
 
 // MaxKubeNodes : au-delà, la liste des nœuds d'un rapport est ignorée.

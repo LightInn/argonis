@@ -33,6 +33,39 @@ type ActionUnread struct {
 	Error    string   // le message d'un des échecs, tel que relevé
 	// Source : une source entière non lue (unread_sources.go) ; Cause vaut alors CauseSource.
 	Source *ScanSource
+
+	// Pour des pods : comment Argonis lit le cluster (kubeMode), et les imagePullSecrets des pods
+	// (« espace/nom ») que le chart doit pouvoir lire.
+	Chart       bool   // par le chart, dans le cluster : il ne voit pas registries.yaml
+	Distro      string // k3s ou rke2, lu sur le nœud ("" : inconnu)
+	Agent       bool   // nœud agent : le service est k3s-agent ou rke2-agent
+	PullSecrets []string
+}
+
+// kubeMode : comment une machine lit les pods de son cluster, d'après son relevé de sources.
+type kubeMode struct {
+	chart  bool
+	distro string
+	agent  bool
+}
+
+// kubeModes : le mode de lecture de chaque machine qui lit un cluster.
+func kubeModes(sources []ScanSource) map[string]kubeMode {
+	out := map[string]kubeMode{}
+	for _, s := range sources {
+		if s.Kind != report.SourceKube {
+			continue
+		}
+		m := kubeMode{chart: s.Kubeconfig == "" && s.Node == "", agent: kubeletIdentity(s.Kubeconfig)}
+		switch {
+		case strings.Contains(s.Kubeconfig, "/rancher/rke2/"):
+			m.distro = report.ManagerRKE2
+		case strings.Contains(s.Kubeconfig, "/rancher/k3s/"):
+			m.distro = report.ManagerK3s
+		}
+		out[s.Reporter] = m
+	}
+	return out
 }
 
 // Unread : la cible n'a jamais pu être lue (échec d'inventaire, aucun paquet connu). Ses
@@ -52,21 +85,32 @@ func (o Overview) Unread() int {
 
 // unreadActions ajoute un geste par registre (ou machine) et par cause d'échec.
 func unreadActions(acc map[string]*actAcc, sn *snapshot) {
+	modes := kubeModes(sn.sources)
 	for i := range sn.targets {
 		if t := &sn.targets[i]; t.Present && t.Unread() {
-			unreadAdd(acc, t)
+			unreadAdd(acc, t, modes[t.Node])
 		}
 	}
 	for _, x := range acc {
 		if x.a.Unread != nil {
 			slices.Sort(x.a.Unread.Images)
+			slices.Sort(x.a.Unread.PullSecrets)
 		}
 	}
 	unreadSourceActions(acc, sn)
 }
 
+// addPullSecrets ajoute les imagePullSecrets d'un pod (« espace/nom »).
+func (c *ActionUnread) addPullSecrets(d *report.Deploy) {
+	for s := range strings.SplitSeq(d.PullSecrets, ",") {
+		if ref := d.Namespace + "/" + s; s != "" && !slices.Contains(c.PullSecrets, ref) {
+			c.PullSecrets = append(c.PullSecrets, ref)
+		}
+	}
+}
+
 // unreadAdd range une cible jamais lue sous son geste.
-func unreadAdd(acc map[string]*actAcc, t *TargetSummary) {
+func unreadAdd(acc map[string]*actAcc, t *TargetSummary, mode kubeMode) {
 	cov := unreadOf(t)
 	key := ActUnread + "|" + cov.Cause + "|" + cmp.Or(cov.Registry, "machine:"+cov.Node)
 	if cov.Host {
@@ -83,6 +127,10 @@ func unreadAdd(acc map[string]*actAcc, t *TargetSummary) {
 	}
 	c := x.a.Unread
 	c.Kube = c.Kube || cov.Kube
+	if cov.Kube {
+		c.Chart, c.Agent, c.Distro = c.Chart || mode.chart, c.Agent || mode.agent, cmp.Or(c.Distro, mode.distro)
+		c.addPullSecrets(t.Deploy)
+	}
 	if name, _ := imageName(t.Image); !cov.Host && name != "" && !slices.Contains(c.Images, t.Image) {
 		c.Images = append(c.Images, t.Image)
 	}
@@ -169,15 +217,12 @@ func unreadHow(c *ActionUnread) ([]string, string) {
 	reg := cmp.Or(c.Registry, "le registre")
 	switch c.Cause {
 	case scanerr.Denied:
-		steps := []string{
-			reg + " refuse les identifiants qu'Argonis a trouvés, ou n'en reçoit aucun.",
-			"Créer un compte en lecture seule sur " + reg + " : compte robot Harbor (droit pull sur le projet), jeton de déploiement GitLab (read_registry) ou jeton GitHub (read:packages).",
-		}
+		steps := make([]string, 0, 6)
+		steps = append(steps,
+			reg+" refuse les identifiants qu'Argonis a trouvés, ou n'en reçoit aucun.",
+			"Créer un compte en lecture seule sur "+reg+" : compte robot Harbor (droit pull sur le projet), jeton de déploiement GitLab (read_registry) ou jeton GitHub (read:packages).")
 		if c.Kube {
-			steps = append(steps,
-				"Le déclarer dans /etc/rancher/k3s/registries.yaml (RKE2 : /etc/rancher/rke2/registries.yaml), section configs, puis redémarrer k3s : containerd et Argonis le lisent. Si le fichier a déjà une section configs, n'y ajouter que le registre.",
-				"Si vos pods tirent leurs images par un imagePullSecret, le nommer plutôt dans rbac.pullSecrets du chart Argonis.")
-			return steps, "sudo tee -a /etc/rancher/k3s/registries.yaml <<'EOF'\nconfigs:\n  \"" + c.Registry + "\":\n    auth:\n      username: \"<compte>\"\n      password: \"<jeton>\"\nEOF\nsudo systemctl restart k3s"
+			return kubeDeniedHow(c, steps)
 		}
 		return append(steps, "Le donner à root sur la machine : Argonis lit ~/.docker/config.json."), "sudo docker login " + c.Registry
 	case scanerr.Missing:

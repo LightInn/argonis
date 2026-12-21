@@ -98,6 +98,8 @@ rbac:
   # imagePullSecrets) : un Role par espace de noms, limité à ces noms (resourceNames). Même
   # fonction que readPullSecrets pour ces images, sans accès aux autres secrets. Un secret
   # absent de la liste est refusé : l'image est signalée « refus d'accès de <registre> ».
+  # Changer la liste recrée le pod (annotation argonis.io/pull-secrets-checksum) ; un droit
+  # donné autrement est pris à l'analyse suivante, les secrets étant relus à chaque tour.
   # Exemple : [boutique/harbor-robot, interne/regcred]
   pullSecrets: []
 

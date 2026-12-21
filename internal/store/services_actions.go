@@ -125,7 +125,7 @@ func serviceWhere(a *Action, x *actAcc, h *HostService) string {
 	if h.clusterWide() {
 		a.Project = h.Cluster
 		where := " sur le cluster " + h.Cluster
-		if n := len(x.nodeTargets()); n > 1 {
+		if n := len(x.nodeTargets()) + len(x.others); n > 1 {
 			where += " (" + strconv.Itoa(n) + " nœuds)"
 		}
 		return where
@@ -403,12 +403,7 @@ func versionCommand(h *HostService) string {
 // et d'une branche à la fois : Kubernetes ne permet pas d'en sauter une. Argonis ne propose pas
 // de commande : le script d'installation se relance avec les options propres à chaque nœud.
 func k3sSteps(a *Action, x *actAcc, h *HostService) []string {
-	targets := x.nodeTargets()
-	nodes := make([]string, 0, len(targets))
-	for _, t := range targets {
-		nodes = append(nodes, t.Name)
-	}
-	slices.Sort(nodes)
+	nodes, oldest := k3sNodes(x, h)
 	where := "sur " + strings.Join(nodes, ", ")
 	if h.Cluster != "" {
 		where = "sur les nœuds du cluster " + h.Cluster + " : " + strings.Join(nodes, ", ")
@@ -423,7 +418,7 @@ func k3sSteps(a *Action, x *actAcc, h *HostService) []string {
 		}
 		return steps
 	}
-	steps := []string{"k3s " + where + " ; version la plus ancienne : " + h.Version + ", lue dans le binaire sans rien exécuter (kubectl get nodes donne celle de chaque nœud)."}
+	steps := []string{"k3s " + where + " ; version la plus ancienne : " + oldest + oldestFrom(oldest == h.Version)}
 	target := "la dernière version publiée de k3s pour la branche " + h.Branch
 	switch {
 	case strings.Contains(a.To, "+k3s"):
@@ -448,5 +443,44 @@ func k3sSteps(a *Action, x *actAcc, h *HostService) []string {
 			steps = append(steps, "Argonis ne connaît pas la dernière version publiée de la branche "+h.Branch+" (données de fin de support indisponibles) : la chercher dans les versions publiées de k3s ; les correctifs de ces composants viennent avec une version plus récente de k3s.")
 		}
 	}
-	return append(steps, k3sUpgradeStep(target), noteK3sRestart)
+	return append(steps, k3sUpgradeStep(target, k3sTargetVersion(a, h)), noteK3sRestart)
+}
+
+// k3sNodes : les nœuds du geste de k3s, ceux sans Argonis avec la version que la liste des nœuds
+// donne pour leur kubelet, et la plus ancienne version de tous.
+func k3sNodes(x *actAcc, h *HostService) (nodes []string, oldest string) {
+	targets := x.nodeTargets()
+	nodes = make([]string, 0, len(targets)+len(x.others))
+	for _, t := range targets {
+		nodes = append(nodes, t.Name)
+	}
+	slices.Sort(nodes)
+	oldest = h.Version
+	for _, o := range x.others {
+		nodes = append(nodes, o.name+" ("+o.version+", sans Argonis)")
+		if v := strings.TrimPrefix(o.version, "v"); oldest != "" && h.newer(oldest, v) {
+			oldest = v
+		}
+	}
+	return nodes, oldest
+}
+
+// oldestFrom : d'où vient la version la plus ancienne du geste de k3s.
+func oldestFrom(binary bool) string {
+	if binary {
+		return ", lue dans le binaire sans rien exécuter (kubectl get nodes donne celle de chaque nœud)."
+	}
+	return ", celle que la liste des nœuds donne pour son kubelet."
+}
+
+// k3sTargetVersion : la version de k3s à poser dans INSTALL_K3S_VERSION quand le geste la connaît
+// (« v1.33.4+k3s1 »), "" sinon (branche finie : une branche à la fois, à choisir).
+func k3sTargetVersion(a *Action, h *HostService) string {
+	switch {
+	case h.Ended || a.To == "":
+		return ""
+	case strings.Contains(a.To, "+k3s"):
+		return "v" + a.To
+	}
+	return "v" + a.To + "+k3s1"
 }

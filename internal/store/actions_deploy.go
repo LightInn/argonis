@@ -275,6 +275,9 @@ func kubectlStep(a *Action, d *report.Deploy, ref string, chart bool) string {
 
 // helmSteps : une release Helm installée à la main, mise à jour en gardant ses valeurs.
 func helmSteps(a *Action, d *report.Deploy, chart bool, tag string) (step, cmd string) {
+	if d.HelmChart != "" {
+		return helmChartStep(a, d, chart)
+	}
 	if !chart {
 		// Le chart de la release est connu par son label : le remettre à la même version,
 		// seule la valeur de l'image change. La clé image.tag est la convention des charts ;
@@ -295,6 +298,25 @@ func helmSteps(a *Action, d *report.Deploy, chart bool, tag string) (step, cmd s
 	}
 	return "Release Helm installée à la main : la mettre à jour en gardant ses valeurs.",
 		fmt.Sprintf("helm repo update && helm upgrade %s <dépôt>/%s -n %s --reuse-values%s", shellRef(cmpStr(d.Release, a.Package)), shellRef(a.Package), shellRef(d.Namespace), v)
+}
+
+// helmChartStep : une release posée par un objet HelmChart de k3s. Un helm upgrade serait défait
+// au prochain passage du contrôleur : c'est l'objet qui se change (sa version de chart, ou la
+// valeur de l'image dans valuesContent). La commande ne fait que le montrer et l'ouvrir.
+func helmChartStep(a *Action, d *report.Deploy, chart bool) (step, cmd string) {
+	ns, name, _ := strings.Cut(d.HelmChart, "/")
+	what := "la valeur de l'image dans spec.valuesContent (clé image.tag pour la plupart des charts)"
+	if chart {
+		what = "la version du chart, spec.version"
+		if a.To != "" {
+			what += " (" + a.To + ")"
+		}
+		what += ", ou spec.chartContent si le chart y est joint"
+	}
+	return "Release " + d.Release + " posée par l'objet HelmChart " + d.HelmChart + " (contrôleur Helm de k3s) : un helm upgrade serait défait au prochain passage du contrôleur. " +
+			"Changer " + what + " dans l'objet, et le contrôleur réinstalle la release (Job helm-install-" + name + "). " +
+			"Si l'objet vient d'un fichier du dossier /var/lib/rancher/k3s/server/manifests d'un serveur, changer ce fichier : k3s le réapplique et remettrait l'objet.",
+		"kubectl -n " + shellRef(ns) + " get helmchart " + shellRef(name) + " -o yaml\nkubectl -n " + shellRef(ns) + " edit helmchart " + shellRef(name)
 }
 
 // declSteps : où la version est écrite dans vos dépôts, la demande de fusion à faire (celle de
@@ -426,6 +448,12 @@ func redeployOn(d *report.Deploy, nodes []string) []string {
 	case report.ManagerFluxHelm, report.ManagerFluxKust, report.ManagerArgoCD:
 		out = append(out, "Publier la nouvelle image sur votre registre (Harbor…), puis monter son tag dans le dépôt GitOps : l'outil de déploiement l'appliquera.")
 	case report.ManagerHelm:
+		if d.HelmChart != "" {
+			ns, name, _ := strings.Cut(d.HelmChart, "/")
+			out = append(out, "Publier la nouvelle image sur votre registre, puis changer son tag dans spec.valuesContent de l'objet HelmChart "+d.HelmChart+" (kubectl -n "+
+				shellRef(ns)+" edit helmchart "+shellRef(name)+") : un helm upgrade serait défait par le contrôleur Helm de k3s.")
+			break
+		}
 		out = append(out, fmt.Sprintf("Publier la nouvelle image sur votre registre, puis : helm upgrade %s <chart> -n %s --reuse-values --set image.tag=<nouveau tag>.", shellRef(d.Release), shellRef(d.Namespace)))
 	case report.ManagerKubectl:
 		out = append(out, "Publier la nouvelle image sur votre registre, puis : "+kubectlImageCmd(d, "<image>", "<nouveau tag>", "")+".")

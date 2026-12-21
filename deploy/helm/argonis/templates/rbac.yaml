@@ -29,6 +29,11 @@ rules:
   - apiGroups: [apps]
     resources: [deployments, statefulsets, daemonsets]
     verbs: [list]
+  # Les Jobs helm-install-* du contrôleur Helm de k3s : une release posée par un objet HelmChart
+  # se change dans cet objet, pas par helm upgrade (lus par leur label seulement).
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list]
 {{- if .Values.rbac.readPullSecrets }}
   # Tous les secrets du cluster (pas de restriction possible aux secrets de registre) :
   # voir rbac.readPullSecrets dans values.yaml.

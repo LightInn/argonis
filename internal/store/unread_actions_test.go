@@ -50,10 +50,14 @@ func TestUnreadActions(t *testing.T) {
 	if harbor.Title != "3 images de harbor.exemple.fr non analysées : accès refusé" || len(harbor.Targets) != 4 || harbor.Fixes != 0 || harbor.Relevant != 0 || harbor.Urgent {
 		t.Errorf("harbor : %q, %d cibles, %d failles, urgent %v", harbor.Title, len(harbor.Targets), harbor.Fixes, harbor.Urgent)
 	}
-	if !strings.Contains(harbor.Command, "/etc/rancher/k3s/registries.yaml") || !strings.Contains(harbor.Command, `"harbor.exemple.fr":`) {
+	// Sur le nœud : rien qui écrive dans registries.yaml à l'aveugle (une seconde clé configs
+	// ferait perdre les identifiants existants) ; le bloc à ajouter est montré, à mettre dans la
+	// section existante.
+	if harbor.Command != "sudoedit /etc/rancher/k3s/registries.yaml\nsudo systemctl restart k3s" {
 		t.Errorf("commande : %q", harbor.Command)
 	}
-	if s := strings.Join(harbor.Steps, "\n"); !strings.Contains(s, "compte robot Harbor") || !strings.Contains(s, "rbac.pullSecrets") || !strings.Contains(s, "inconnues, pas absentes") || strings.Contains(s, "/lue:1") {
+	if s := strings.Join(harbor.Steps, "\n"); !strings.Contains(s, "compte robot Harbor") || !strings.Contains(s, `"harbor.exemple.fr": {auth:`) ||
+		!strings.Contains(s, "jamais une seconde clé configs") || !strings.Contains(s, "inconnues, pas absentes") || strings.Contains(s, "/lue:1") {
 		t.Errorf("étapes : %s", s)
 	}
 	if gros.Title != "1 image non analysée sur n1 : délai dépassé" || !strings.Contains(gros.Command, "MemoryMax") {
@@ -84,6 +88,53 @@ func TestRegistryOf(t *testing.T) {
 	} {
 		if got := registryOf(img); got != want {
 			t.Errorf("%s : %s", img, got)
+		}
+	}
+}
+
+// Le même refus, selon la façon dont Argonis lit le cluster : par le chart, il faut ouvrir les
+// imagePullSecrets que citent les pods (rbac.pullSecrets) ; sur un agent, le service est k3s-agent.
+func TestUnreadDeniedByMode(t *testing.T) {
+	denied := scanerr.ErrDenied.Error() + " : refus d'accès de 10.0.0.5:5000 : aucun identifiant accepté"
+	plan := func(src report.Source, secrets string) Action {
+		t.Helper()
+		st := openTest(t)
+		ctx := context.Background()
+		must(t, st.ReplacePackages(ctx, "image:web", nil, denied))
+		d := &report.Deploy{Runtime: report.RuntimeKube, Cluster: "prod", Namespace: "boutique", Workload: "Deployment/web", PullSecrets: secrets}
+		must(t, st.SyncTargets(ctx, "srv-a", []Target{
+			{ID: "srv-a/web", Kind: KindContainer, Name: "web", Image: "10.0.0.5:5000/boutique/web:1", Source: "image:web", State: "running", Project: "boutique", Deploy: d},
+		}, KindContainer))
+		must(t, st.ReplaceScanSources(ctx, "srv-a", report.RuntimeSourceKinds, []report.Source{src}, true))
+		p, err := st.Actions(ctx, "", "")
+		must(t, err)
+		cov := byKind(p, ActUnread)
+		if len(cov) != 1 {
+			t.Fatalf("un geste attendu : %+v", cov)
+		}
+		return cov[0]
+	}
+	chart := report.Source{Kind: report.SourceKube, Name: "prod", Items: 4}
+	a := plan(chart, "regcred")
+	if !strings.Contains(a.Command, "helm get values argonis -n argonis") || !strings.Contains(a.Command, "--version <version installée> --set 'rbac.pullSecrets={boutique/regcred}'") ||
+		strings.Contains(a.Command, "registries.yaml") {
+		t.Errorf("chart, secret connu : %q", a.Command)
+	}
+	if s := strings.Join(a.Steps, "\n"); !strings.Contains(s, "boutique/regcred") || !strings.Contains(s, "--set remplace toute la liste") {
+		t.Errorf("chart, étapes : %s", s)
+	}
+	a = plan(chart, "")
+	if !strings.HasPrefix(a.Command, "kubectl -n <espace> create secret docker-registry <nom> --docker-server=10.0.0.5:5000") {
+		t.Errorf("chart, sans secret : %q", a.Command)
+	}
+	agent := report.Source{Kind: report.SourceKube, Name: "prod", Node: "srv-a", Kubeconfig: "/var/lib/rancher/rke2/agent/kubelet.kubeconfig", Items: 4}
+	a = plan(agent, "")
+	if a.Command != "sudoedit /etc/rancher/rke2/registries.yaml\nsudo systemctl restart rke2-agent" {
+		t.Errorf("agent RKE2 : %q", a.Command)
+	}
+	for _, x := range []string{a.Command, plan(chart, "regcred").Command} {
+		if strings.Contains(x, "tee ") || strings.Contains(x, " >") {
+			t.Errorf("commande qui écrit dans un fichier : %q", x)
 		}
 	}
 }

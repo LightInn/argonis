@@ -441,7 +441,24 @@ func clipDeploy(d *report.Deploy) *report.Deploy {
 			return r
 		}, *f)
 	}
+	c.PullSecrets = cleanSecretNames(d.PullSecrets)
+	// Repris dans une commande (kubectl -n espace edit helmchart nom) : deux noms Kubernetes.
+	if ns, name, ok := strings.Cut(d.HelmChart, "/"); !ok || !kubeNodeName.MatchString(ns) || !kubeNodeName.MatchString(name) {
+		c.HelmChart = ""
+	}
 	return guestNames(&c)
+}
+
+// cleanSecretNames : des noms de secret Kubernetes (sous-domaine DNS), huit au plus ; repris
+// dans une commande proposée, tout autre texte est écarté.
+func cleanSecretNames(names string) string {
+	var out []string
+	for n := range strings.SplitSeq(names, ",") {
+		if len(out) < 8 && len(n) <= 253 && kubeNodeName.MatchString(n) {
+			out = append(out, n)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 // guestNames : les noms d'invité d'un secondaire finissent dans la commande proposée (incus exec

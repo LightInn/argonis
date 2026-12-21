@@ -12,11 +12,12 @@ import (
 // n'existent pour personne (kube_coverage.go).
 const ActCoverage = "coverage"
 
-// coverageActions ajoute un geste par cluster dont des nœuds n'ont pas d'Argonis.
-func (s *Store) coverageActions(ctx context.Context, acc map[string]*actAcc) error {
+// coverageActions ajoute un geste par cluster dont des nœuds n'ont pas d'Argonis, et rend la
+// version du kubelet de chaque nœud listé, par cluster (pour le geste de k3s).
+func (s *Store) coverageActions(ctx context.Context, acc map[string]*actAcc) (map[string]map[string]string, error) {
 	us, err := s.UncoveredNodes(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for i := range us {
 		u := &us[i]
@@ -30,7 +31,7 @@ func (s *Store) coverageActions(ctx context.Context, acc map[string]*actAcc) err
 			pkgs: map[string]bool{}, managers: map[string]bool{}, cover: u,
 		}
 	}
-	return nil
+	return s.clusterVersions(ctx)
 }
 
 // coverageSteps : installer Argonis en secondaire sur chaque nœud qui n'en a pas.
@@ -46,10 +47,18 @@ func coverageSteps(a *Action, x *actAcc) ([]string, string) {
 	}
 	return []string{
 		u.Summary(),
-		"Installé sur un nœud, Argonis ne lit que les pods de ce nœud : sans lui, " + strings.Join(u.Missing, ", ") + " " + pluralVerb(len(u.Missing)) + " un angle mort, ses pods et leurs failles ne sont comptés nulle part.",
+		"Installé sur un nœud, Argonis ne lit que les pods de ce nœud : sans lui, " + strings.Join(u.Missing, ", ") + " " + pluralVerb(len(u.Missing)) + " un angle mort, " + podsOf(len(u.Missing)) + " et leurs failles ne sont comptés nulle part.",
 		"Pour chacun : Réglages, Machines, « Ajouter une machine », puis coller sur le nœud la commande donnée (son jeton ne sert qu'une fois). Argonis y reconnaît k3s seul et rattache le nœud au cluster " + u.Cluster + ".",
 		"Ou, si vous préférez une seule installation pour tout le cluster, le chart Helm (docs/kubernetes.md) : il lit les pods de tous les nœuds.",
 	}, JoinHint
+}
+
+// podsOf : « ses pods » d'un nœud, « leurs pods » de plusieurs.
+func podsOf(n int) string {
+	if n > 1 {
+		return "leurs pods"
+	}
+	return "ses pods"
 }
 
 func pluralVerb(n int) string {

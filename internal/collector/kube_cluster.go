@@ -8,7 +8,7 @@ import (
 
 // clusterLister : un moteur qui lit les pods d'un cluster Kubernetes (kube.Client).
 type clusterLister interface {
-	ClusterNodes(ctx context.Context) (cluster, node string, all []string)
+	ClusterNodes(ctx context.Context) (cluster, node string, all []string, versions map[string]string)
 }
 
 // kubeCluster : le cluster dont le moteur lit les pods, pour que le principal nomme les nœuds
@@ -25,6 +25,6 @@ func kubeCluster(ctx context.Context, rt Runtime) *report.KubeCluster {
 	if !ok {
 		return nil
 	}
-	cluster, node, all := l.ClusterNodes(ctx)
-	return &report.KubeCluster{Cluster: cluster, Node: node, Nodes: all}
+	cluster, node, all, versions := l.ClusterNodes(ctx)
+	return &report.KubeCluster{Cluster: cluster, Node: node, Nodes: all, Versions: versions}
 }

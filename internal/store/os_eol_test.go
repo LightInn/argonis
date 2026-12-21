@@ -267,3 +267,35 @@ func TestOSEndStateAgreement(t *testing.T) {
 		t.Errorf("Ubuntu Pro : %q", s)
 	}
 }
+
+// klipper-lb (servicelb de k3s) sur une Alpine finie : k3s le redéploie, le reconstruire ne
+// tiendrait pas. Pas de geste de migration pour lui : ses failles rejoignent le geste de k3s.
+func TestOSEndSkipsBundled(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	apk := "lib/apk/db/installed"
+	must(t, st.ReplacePackages(ctx, "image:klipper", []Pkg{{Ecosystem: "Alpine:v3.20", Name: "musl", Version: "1.2.5-r0", Location: apk}}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "ALPINE-FIX", Severity: "HIGH", Score: 7.5}))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "ALPINE-WAIT", Severity: "HIGH", Score: 7.5}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Alpine:v3.20", "musl", "1.2.5-r0"}, []PkgVuln{{VulnID: "ALPINE-FIX", Fixed: "1.2.5-r1"}, {VulnID: "ALPINE-WAIT"}}))
+	svclb := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerK3s, Release: "servicelb", Cluster: "prod", Namespace: "kube-system", Workload: "DaemonSet/svclb-traefik", Container: "lb-tcp-80"}
+	host := Target{ID: "srv-a/host", Node: "srv-a", Kind: KindHost, Name: "srv-a", Source: "host:srv-a", Deploy: &report.Deploy{Cluster: "prod"}}
+	must(t, st.SyncTargets(ctx, "srv-a", []Target{
+		host,
+		{ID: "srv-a/container:kube-system/svclb-traefik", Node: "srv-a", Kind: KindContainer, Name: "kube-system/svclb-traefik", Image: "rancher/klipper-lb:v0.4.13", Source: "image:klipper", Deploy: svclb},
+	}, ""))
+	must(t, st.ReplaceServices(ctx, host.ID, []report.Service{{Name: "k3s", Version: "1.33.1+k3s1", VersionFrom: "binary", State: "running", Exe: "/usr/local/bin/k3s"}}))
+
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	for _, a := range plan.Actions {
+		t.Logf("%s | %s", a.Kind, a.Title)
+		if a.Kind == ActOSEnd {
+			t.Errorf("geste de migration pour un composant de k3s : %q", a.Title)
+		}
+	}
+	k3s := byKind(plan, ActService)
+	if len(k3s) != 1 || !strings.Contains(k3s[0].Title, "corrige aussi servicelb (2 failles)") {
+		t.Fatalf("geste de k3s : %+v", k3s)
+	}
+}

@@ -339,6 +339,9 @@ func TestNodeYieldsToClusterReader(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{rep("web-7d9f8c6b5d-a", "c1"), rep("web-7d9f8c6b5d-b", "c2")}})
 	})
+	mux.HandleFunc("/api/v1/nodes", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]string{"name": "n1"}, "status": map[string]any{"nodeInfo": map[string]string{"kubeletVersion": "v1.33.1+k3s1"}}}, {"metadata": map[string]string{"name": "n2"}}}})
+	})
 	c := kubeTest(t, mux)
 	c.NodeName, c.YieldToCluster = "n1", true
 	ctx := context.Background()
@@ -346,6 +349,9 @@ func TestNodeYieldsToClusterReader(t *testing.T) {
 	cs, err := c.Containers(ctx)
 	if err != nil || len(cs) != 1 || !cs[0].Pod || strings.Join(cs[0].RuntimeIDs, ",") != "c1,c2" || len(c.Warnings()) != 0 {
 		t.Fatalf("répliques : %+v %v %v", cs, err, c.Warnings())
+	}
+	if _, _, all, versions := c.ClusterNodes(ctx); len(all) != 2 || len(versions) != 1 || versions["n1"] != "v1.33.1+k3s1" {
+		t.Fatalf("nœud serveur qui lit ses pods : il liste les nœuds et leur version (%v %v)", all, versions)
 	}
 
 	reader = true
@@ -355,6 +361,10 @@ func TestNodeYieldsToClusterReader(t *testing.T) {
 	}
 	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], "argonis/argonis-0") {
 		t.Fatalf("avertissement attendu : %v", w)
+	}
+	// Le cluster est lu en entier par le chart : n2 n'est pas un angle mort.
+	if _, _, all, _ := c.ClusterNodes(ctx); all != nil {
+		t.Errorf("nœud qui cède ses pods : aucun nœud à déclarer sans Argonis (%v)", all)
 	}
 
 	// Imposteurs : le label seul ne suffit pas. Sur un agent (liaisons illisibles), l'image

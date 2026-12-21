@@ -14,9 +14,13 @@ spec:
   template:
     metadata:
       labels: {{- include "argonis.selector" . | nindent 8 }}
-      {{- with .Values.podAnnotations }}
-      annotations: {{- toYaml . | nindent 8 }}
-      {{- end }}
+      annotations:
+        # Les droits de lecture des secrets de registre changent avec ces valeurs : le pod est
+        # recréé pour reprendre tout de suite une analyse avec eux.
+        argonis.io/pull-secrets-checksum: {{ printf "%v|%v" .Values.rbac.pullSecrets .Values.rbac.readPullSecrets | sha256sum | trunc 16 | quote }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     spec:
       serviceAccountName: {{ include "argonis.sa" . }}
       {{- with .Values.imagePullSecrets }}

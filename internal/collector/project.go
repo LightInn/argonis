@@ -56,6 +56,7 @@ func DeployOf(labels map[string]string) *report.Deploy {
 	get := func(k string) string { return strings.TrimSpace(labels[k]) }
 	if ns, ok := labels[NamespaceLabel]; ok {
 		d := &report.Deploy{Runtime: report.RuntimeKube, Cluster: get("argonis.io/cluster"), Namespace: ns, Workload: get("argonis.io/workload"), Container: get("argonis.io/container")}
+		d.PullSecrets, d.HelmChart = get("argonis.io/pull-secrets"), get("argonis.io/helmchart")
 		chart := get("helm.sh/chart")
 		if chart == "" {
 			chart = get("chart")

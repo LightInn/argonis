@@ -38,7 +38,7 @@ func TestExposeGesture(t *testing.T) {
 	if a.Kind != ActExpose || a.Title != "Fermer Redis à Internet sur cache1 (port 6379 ouvert)" || !a.Urgent || a.Exploited != 1 || !a.Corrects("REDIS-KEV") {
 		t.Errorf("geste : %+v", a)
 	}
-	if want := "echo 'bind 127.0.0.1 -::1' | sudo tee -a /etc/redis/redis.conf && redis-cli CONFIG SET bind '127.0.0.1 -::1'"; a.Command != want {
+	if want := "printf '\\nbind 127.0.0.1 -::1\\n' | sudo tee -a /etc/redis/redis.conf && redis-cli CONFIG SET bind '127.0.0.1 -::1'"; a.Command != want {
 		t.Errorf("commande :\n got %s\nwant %s", a.Command, want)
 	}
 	steps := strings.Join(a.Steps, " | ")
@@ -110,9 +110,9 @@ func TestCloseCommands(t *testing.T) {
 		{HostService{Name: "mongodb", Package: "mongodb-org-server", Ecosystem: "Ubuntu:22.04"}, ""},
 		{HostService{Name: "mongodb", Package: "mongodb-org-server", Ecosystem: "Ubuntu:22.04", Config: &report.ServiceConfig{Listen: &report.ConfigLine{File: "/srv/mongo.yaml", Line: 3}}}, ""},
 		// Redis 7 et Valkey : bind à chaud, sans redémarrage qui viderait un cache ; Redis 6 redémarre.
-		{HostService{Name: "redis", Package: "redis-server", Ecosystem: "Debian:12", Version: "7.0.15", Listen: []string{"0.0.0.0:6380"}}, `echo 'bind 127.0.0.1 -::1' | sudo tee -a /etc/redis/redis.conf && redis-cli -p 6380 CONFIG SET bind '127.0.0.1 -::1'`},
+		{HostService{Name: "redis", Package: "redis-server", Ecosystem: "Debian:12", Version: "7.0.15", Listen: []string{"0.0.0.0:6380"}}, `printf '\nbind 127.0.0.1 -::1\n' | sudo tee -a /etc/redis/redis.conf && redis-cli -p 6380 CONFIG SET bind '127.0.0.1 -::1'`},
 		// Redis 6 ne connaît pas « -::1 » (adresse facultative, Redis 7) : il ne redémarrerait pas.
-		{HostService{Name: "redis", Package: "redis-server", Ecosystem: "Debian:11", Version: "6.0.16"}, `echo 'bind 127.0.0.1' | sudo tee -a /etc/redis/redis.conf && sudo systemctl restart redis-server`},
+		{HostService{Name: "redis", Package: "redis-server", Ecosystem: "Debian:11", Version: "6.0.16"}, `printf '\nbind 127.0.0.1\n' | sudo tee -a /etc/redis/redis.conf && sudo systemctl restart redis-server`},
 	}
 	for _, c := range cases {
 		if got, _ := closeCommand(&c.h, nil, ""); got != c.want {

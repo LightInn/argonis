@@ -168,6 +168,9 @@ type Report struct {
 	// Absent : inconnues (invité lu de l'extérieur, secondaire plus ancien). Aucune publique :
 	// une écoute sur toutes les interfaces n'est qu'une exposition à vérifier.
 	Addresses []string `json:"addresses,omitempty"`
+	// Cloud : le cloud à NAT 1:1 qui héberge la machine (services.Cloud*, lu dans
+	// /sys/class/dmi/id) : son adresse publique n'est pas sur ses interfaces.
+	Cloud string `json:"cloud,omitempty"`
 	// Services : services reconnus sur l'hôte (bases de données, serveurs web…), voir
 	// internal/services. Absent d'un secondaire plus ancien.
 	Services []Service `json:"services,omitempty"`

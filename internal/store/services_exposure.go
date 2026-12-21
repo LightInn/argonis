@@ -45,7 +45,7 @@ func (e exposure) covers(sn *snapshot, f *Finding) bool {
 
 // openDB : le service est une base ou un cache qui tourne et écoute en public.
 func openDB(h *HostService) bool {
-	return (h.Public || h.Unsure) && h.State == services.StateRunning && (h.Category == services.CatDB || h.Category == services.CatCache)
+	return h.Public && h.State == services.StateRunning && (h.Category == services.CatDB || h.Category == services.CatCache)
 }
 
 // openDBs : les bases joignables d'Internet, par cible, calculées une fois par instantané.

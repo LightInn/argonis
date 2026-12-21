@@ -91,7 +91,7 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 			ID: TargetID(node, store.KindHost, ""), Kind: store.KindHost, Name: cmp.Or(r.HostName, node), Source: HostSource(node), State: "running",
 			Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired, RebootPkgs: r.RebootPkgs,
 			RestartServices: r.RestartServices, ContainerEngine: cleanEngine(r.ContainerEngine),
-			Addresses: cleanAddrs(r.Addresses),
+			Addresses: cleanAddrs(r.Addresses), Cloud: cleanCloud(r.Cloud),
 		})
 	}
 	scope := ""
@@ -494,19 +494,29 @@ func clipListen(r *report.Report) {
 }
 
 // cleanAddrs : les adresses envoyées par un secondaire, bornées et réécrites (une valeur
-// illisible est oubliée).
+// illisible est oubliée). Les publiques passent d'abord : la borne ne coupe que des privées.
 func cleanAddrs(in []string) []string {
 	var out []string
-	for _, s := range in {
-		a, err := netip.ParseAddr(s)
-		if err != nil || len(out) == services.MaxAddrs {
-			continue
-		}
-		if s = a.Unmap().String(); !slices.Contains(out, s) {
-			out = append(out, s)
+	for _, public := range []bool{true, false} {
+		for _, s := range in {
+			a, err := netip.ParseAddr(s)
+			if err != nil || services.PublicIP(a) != public || len(out) == services.MaxAddrs {
+				continue
+			}
+			if s = a.Unmap().String(); !slices.Contains(out, s) {
+				out = append(out, s)
+			}
 		}
 	}
 	return out
+}
+
+// cleanCloud : le cloud envoyé par un secondaire, s'il est connu ("" sinon).
+func cleanCloud(c string) string {
+	if !services.ValidCloud(c) {
+		return ""
+	}
+	return c
 }
 
 // cleanEngine : le moteur de conteneurs envoyé par un secondaire, s'il est connu ("" sinon).

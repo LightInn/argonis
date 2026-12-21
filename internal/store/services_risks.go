@@ -162,7 +162,7 @@ func hardenSteps(a *Action, x *actAcc) ([]string, string) {
 	steps := riskSteps(rs)
 	switch {
 	case h.Unsure:
-		steps = append(steps, h.Label+" écoute sur toutes les interfaces d'une machine sans adresse publique : tout le réseau local le joint, et Internet aussi si un port lui est redirigé. Ce réglage reste à corriger.")
+		steps = append(steps, h.Label+" écoute sur toutes les interfaces d'une machine sans adresse publique : tout le réseau local le joint, et Internet aussi si un port lui est redirigé. Ce réglage reste à corriger, avant de vérifier l'exposition.")
 	case !h.Public:
 		steps = append(steps, h.Label+" n'est pas ouvert sur Internet : ce réglage reste à corriger, une application de la machine ou du réseau local peut l'exploiter, et il suffira d'ouvrir le port pour l'exposer.")
 	}

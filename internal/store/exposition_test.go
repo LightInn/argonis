@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/services"
 )
 
 // exposeSeed : une machine (adresses données) avec PostgreSQL sur 0.0.0.0, vulnérable, et un
@@ -64,13 +66,14 @@ func TestExposureGuessed(t *testing.T) {
 	}
 }
 
-// Aucune adresse publique (pont privé, NAT, Tailscale) : « Vérifier », pas urgent, et le
-// constat n'est plus compté exposé. La déclaration exposition:internet rend le geste urgent.
+// Aucune adresse publique (pont privé, NAT, Tailscale) : « Vérifier », pas urgent. Le constat
+// reste exposé : seule une déclaration change l'exposition. exposition:internet rend le geste
+// urgent.
 func TestExposurePrivate(t *testing.T) {
 	ctx := context.Background()
 	st := exposeSeed(t, []string{"10.0.0.5", "172.17.0.1", "100.101.102.103", "fd77:61b6::1"})
 	got, exposed := exposeState(t, st)
-	if got["db1"] != [2]bool{true, false} || got["cache"] != [2]bool{true, false} || exposed {
+	if got["db1"] != [2]bool{true, false} || got["cache"] != [2]bool{true, false} || !exposed {
 		t.Fatalf("gestes %v, exposé %v", got, exposed)
 	}
 	plan, err := st.Actions(ctx, "", "")
@@ -87,7 +90,7 @@ func TestExposurePrivate(t *testing.T) {
 	}
 	view, err := st.HostServicesView(ctx, "db1/host")
 	must(t, err)
-	if len(view.List) != 1 || view.List[0].Public || !view.List[0].Unsure {
+	if len(view.List) != 1 || !view.List[0].Public || !view.List[0].Unsure {
 		t.Errorf("service : %+v", view.List)
 	}
 
@@ -118,5 +121,50 @@ func TestExposureInternal(t *testing.T) {
 	must(t, st.SetFleetRules(ctx, "", LabelInternal+"=node:db1"))
 	if got, exposed := exposeState(t, st); len(got) != 0 || exposed {
 		t.Errorf("règle exposition:interne=node:db1 : gestes %v, exposé %v", got, exposed)
+	}
+}
+
+// Sur un cloud à NAT 1:1 (AWS, GCP…), seule l'adresse privée du VPC est sur la machine.
+// Machine reconnue : rien n'est rétrogradé. Non reconnue : seul le geste de la base change ;
+// un conteneur web qui publie 443 et porte une faille exploitée sans correctif garde son
+// geste urgent « Réduire l'exposition » et son constat exposé.
+func TestExposureNATCloud(t *testing.T) {
+	ctx := context.Background()
+	for _, cloud := range []string{"", services.CloudAWS} {
+		st := exposeSeed(t, []string{"172.31.5.10", "172.17.0.1"})
+		must(t, st.ReplacePackages(ctx, "image:web", []Pkg{{Ecosystem: "Debian:12", Name: "libssl3", Version: "3.0.11-1"}}, ""))
+		must(t, st.SyncTargets(ctx, "db1", []Target{
+			{ID: "db1/host", Kind: KindHost, Name: "db1", Source: "host:db1", Addresses: []string{"172.31.5.10", "172.17.0.1"}, Cloud: cloud},
+			{ID: "db1/container:cache", Kind: KindContainer, Name: "cache", Image: "redis:7.2", State: "running", PublicPorts: []string{"0.0.0.0:6379->6379/tcp"}},
+			{
+				ID: "db1/container:web", Kind: KindContainer, Name: "shop-web-1", Image: "shop-web:1", Source: "image:web", State: "running", Own: true,
+				PublicPorts: []string{"0.0.0.0:443->443/tcp"}, Deploy: &report.Deploy{Runtime: report.RuntimeDocker, Manager: report.ManagerCompose, ComposeProject: "shop", Service: "web"},
+			},
+		}, ""))
+		must(t, st.UpsertVuln(ctx, Vuln{ID: "SSL-KEV", Severity: "CRITICAL", Score: 9.8, CVEs: []string{"CVE-2026-9"}}))
+		must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "libssl3", "3.0.11-1"}, []PkgVuln{{VulnID: "SSL-KEV"}}))
+		must(t, st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2026-9"}}))
+
+		got, exposed := exposeState(t, st)
+		check := cloud == ""
+		if got["db1"] != [2]bool{check, !check} || !exposed {
+			t.Errorf("cloud %q : gestes %v, exposé %v", cloud, got, exposed)
+		}
+		plan, err := st.Actions(ctx, "", "")
+		must(t, err)
+		mitigate := false
+		for _, a := range plan.Actions {
+			mitigate = mitigate || (a.Kind == ActMitigate && a.Urgent && a.Targets[0].Name == "shop-web-1")
+		}
+		fs, err := st.Findings(ctx, FindingFilter{})
+		must(t, err)
+		for _, f := range fs {
+			if f.VulnID == "SSL-KEV" && f.TargetName == "shop-web-1" && (!f.Exposed || f.Priority < 70) {
+				t.Errorf("cloud %q : SSL-KEV exposé %v, priorité %d", cloud, f.Exposed, f.Priority)
+			}
+		}
+		if !mitigate {
+			t.Errorf("cloud %q : pas de geste urgent « Réduire l'exposition » pour shop-web-1 : %v", cloud, titles(plan.Actions))
+		}
 	}
 }

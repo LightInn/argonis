@@ -65,8 +65,9 @@ type HostService struct {
 	State     string   // running, stopped ou "" (inconnu)
 	Listen    []string // adresses TCP en écoute
 	Public    bool     // écoute sur toutes les interfaces ou une adresse publique
-	// Unsure : écoute sur toutes les interfaces d'une machine sans adresse publique (Public est
-	// alors faux) : exposition à vérifier, voir exposition.go.
+	// Unsure : public, mais sur une machine sans adresse publique (hors cloud à NAT 1:1) : le
+	// geste de sa base est « Vérifier » plutôt que « Fermer ». Public reste vrai, ses constats
+	// restent exposés ; voir exposition.go.
 	Unsure   bool
 	Vendor   bool     // paquet du dépôt de l'éditeur, hors distribution
 	Binaries []string // paquets binaires installés de la source : ceux que le geste met à jour

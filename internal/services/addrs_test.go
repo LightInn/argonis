@@ -1,10 +1,12 @@
 package services
 
 import (
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -45,12 +47,24 @@ func TestReadAddrs(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(dir, "net", "fib_trie"), []byte(fibTrie), 0o600))
 	must(t, os.WriteFile(filepath.Join(dir, "net", "if_inet6"), []byte(ifInet6), 0o600))
 	got := ReadAddrs(dir)
-	want := []string{"172.17.0.1", "192.168.1.157", "203.0.113.7", "fd77:61b6:f976:f117:923:d0ca:9cc1:d81"}
+	want := []string{"203.0.113.7", "172.17.0.1", "192.168.1.157", "fd77:61b6:f976:f117:923:d0ca:9cc1:d81"}
 	if !slices.Equal(got, want) {
 		t.Errorf("adresses %v, attendu %v", got, want)
 	}
 	if !HasPublicAddr(got) || HasPublicAddr(slices.DeleteFunc(slices.Clone(got), func(s string) bool { return s == "203.0.113.7" })) {
 		t.Error("HasPublicAddr")
+	}
+	// Hôte Coolify : un pont par application. La borne ne coupe que des privées : l'IPv6
+	// publique, triée après toutes les IPv4, est gardée.
+	var fib strings.Builder
+	fib.WriteString("Main:\n")
+	for i := range 70 {
+		fmt.Fprintf(&fib, "     |-- 10.%d.0.1\n        /32 host LOCAL\n", i)
+	}
+	must(t, os.WriteFile(filepath.Join(dir, "net", "fib_trie"), []byte(fib.String()), 0o600))
+	must(t, os.WriteFile(filepath.Join(dir, "net", "if_inet6"), []byte("2a01000000000000000000000000000a 02 40 00 00 eth0\n"), 0o600))
+	if got := ReadAddrs(dir); len(got) != MaxAddrs || got[0] != "2a01::a" || !HasPublicAddr(got) {
+		t.Errorf("70 ponts et une IPv6 publique : %d adresses, %v…", len(got), got[:2])
 	}
 	if ReadAddrs(t.TempDir()) != nil {
 		t.Error("/proc/net illisible : inconnu")
@@ -63,5 +77,32 @@ func TestReadAddrs(t *testing.T) {
 	// Une écoute sur une adresse Tailscale (CGNAT) n'est pas publique.
 	if PublicAddr("100.101.102.103:5432") || !PublicAddr("0.0.0.0:5432") {
 		t.Error("PublicAddr")
+	}
+}
+
+// Clouds à NAT 1:1 reconnus par leurs fichiers DMI ; une machine physique ne l'est pas.
+func TestCloud(t *testing.T) {
+	for want, files := range map[string]map[string]string{
+		CloudAWS:    {"sys/class/dmi/id/sys_vendor": "Amazon EC2\n"},
+		CloudGCP:    {"sys/class/dmi/id/product_name": "Google Compute Engine\n"},
+		CloudAzure:  {"sys/class/dmi/id/sys_vendor": "Microsoft Corporation\n"},
+		CloudOracle: {"sys/class/dmi/id/chassis_asset_tag": "OracleCloud.com\n"},
+		"aws-xen":   {"sys/hypervisor/uuid": "ec2e1916-9099-7caf-fd21-012345abcdef\n"},
+		"":          {"sys/class/dmi/id/sys_vendor": "Micro-Star International Co., Ltd.\n", "sys/class/dmi/id/chassis_asset_tag": "To be filled by O.E.M.\n"},
+	} {
+		root := t.TempDir()
+		for f, v := range files {
+			must(t, os.MkdirAll(filepath.Dir(filepath.Join(root, f)), 0o755))
+			must(t, os.WriteFile(filepath.Join(root, f), []byte(v), 0o600))
+		}
+		if want == "aws-xen" {
+			want = CloudAWS
+		}
+		if got := Cloud(root); got != want {
+			t.Errorf("%v : %q, attendu %q", files, got, want)
+		}
+	}
+	if !ValidCloud("") || !ValidCloud(CloudGCP) || ValidCloud("<b>") {
+		t.Error("ValidCloud")
 	}
 }

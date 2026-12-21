@@ -20,10 +20,13 @@ import (
 //     ou, à défaut, sur la machine qui la porte. Elle l'emporte : exposition:interne masque
 //     toute exposition de la cible ; exposition:internet garde ce que dit l'adresse d'écoute ;
 //   - sans déclaration, les adresses de la machine (report.Report.Addresses). Quand aucune
-//     n'est publique, une écoute sur toutes les interfaces n'est qu'une exposition à vérifier :
-//     le geste « Fermer » devient « Vérifier », pas urgent, et ses constats ne comptent plus
-//     comme exposés. La détection ne fait que rétrograder, jamais masquer : une adresse
-//     publique 1:1 d'hébergeur (AWS, GCP) n'apparaît pas sur la machine.
+//     n'est publique, une base qui écoute sur toutes les interfaces n'est qu'à vérifier : son
+//     geste « Fermer » devient « Vérifier », pas urgent. Rien d'autre ne change : ses constats
+//     et ceux des autres cibles restent exposés (priorité, pertinence, bruit), car une adresse
+//     publique 1:1 d'hébergeur n'apparaît pas sur la machine. Sur un cloud qui la traduit
+//     ainsi (report.Report.Cloud : AWS, GCP, Azure, Oracle…), l'absence d'adresse publique ne
+//     prouve rien : pas de rétrogradation. La détection ne fait que rétrograder un geste ;
+//     seule une déclaration change l'exposition.
 
 // Étiquettes d'exposition.
 const (
@@ -35,7 +38,7 @@ const (
 const (
 	ExposureInternal = "internal" // déclarée interne : rien n'est exposé
 	ExposureInternet = "internet" // déclarée joignable d'Internet : l'adresse d'écoute fait foi
-	ExposurePrivate  = "private"  // constaté : aucune adresse publique sur la machine
+	ExposurePrivate  = "private"  // constaté : aucune adresse publique sur la machine, hors cloud à NAT 1:1
 )
 
 // ExposureLabel : le libellé d'une exposition.
@@ -46,7 +49,7 @@ func ExposureLabel(e string) string {
 	case ExposureInternet:
 		return "Internet (déclarée)"
 	case ExposurePrivate:
-		return "à vérifier (aucune adresse publique)"
+		return "à vérifier : aucune adresse publique (gestes des bases seulement)"
 	}
 	return ""
 }
@@ -73,7 +76,7 @@ func (in *snapInputs) placeAndExpose() {
 		t.Folder, t.Labels = in.fleet.place(&t.Target, in.settings[t.ID])
 		if t.Kind == KindHost {
 			declared[t.Node] = declaredExposure(t.Labels)
-			private[t.Node] = len(t.Addresses) > 0 && !services.HasPublicAddr(t.Addresses)
+			private[t.Node] = t.Cloud == "" && len(t.Addresses) > 0 && !services.HasPublicAddr(t.Addresses)
 		}
 	}
 	for i := range in.targets {
@@ -86,7 +89,9 @@ func (in *snapInputs) placeAndExpose() {
 	}
 }
 
-// applyExposure : ce que l'exposition décidée change à la cible et à ses services.
+// applyExposure : ce que l'exposition décidée change à la cible et à ses services. Seule la
+// déclaration interne retire l'exposition ; sans adresse publique, les services publics sont
+// seulement marqués à vérifier (le geste de leur base), et restent exposés.
 func applyExposure(t *targetRow, hs []HostService) {
 	switch t.Exposure {
 	case ExposureInternal:
@@ -95,10 +100,8 @@ func applyExposure(t *targetRow, hs []HostService) {
 			hs[j].Public = false
 		}
 	case ExposurePrivate:
-		// Un domaine (Coolify) reste exposé : il passe par un relais que la machine ne voit pas.
-		t.exposedFlag = strings.TrimSpace(t.CoolifyFQDN) != ""
 		for j := range hs {
-			hs[j].Unsure, hs[j].Public = hs[j].Public, false
+			hs[j].Unsure = hs[j].Public
 		}
 	}
 }

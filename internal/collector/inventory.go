@@ -129,6 +129,7 @@ func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
 		r.RestartServices = inventory.StaleServices(iv.HostRoot)
 		// Celles de l'espace réseau du collecteur, qui est aussi celui des sockets lus.
 		r.Addresses = services.ReadAddrs(path.Join(iv.HostRoot, "proc"))
+		r.Cloud = services.Cloud(iv.HostRoot)
 	}
 	r.Services, r.ContainerEngine = hostServices(iv.HostRoot, r.Host.Packages)
 	r.HostListen = hostListen(iv.HostRoot, r.Host.Packages)

@@ -18,8 +18,8 @@ type Service struct {
 	State    string   `json:"state"`    // running, stopped ou "" (inconnu)
 	Listen   []string `json:"listen"`   // adresses TCP en écoute
 	Public   bool     `json:"public"`   // écoute sur toutes les interfaces ou une adresse publique : ses failles sont exposées
-	// PublicUnsure : écoute sur toutes les interfaces d'une machine sans adresse publique
-	// (public est alors faux) : exposition à vérifier.
+	// PublicUnsure : public, sur une machine sans adresse publique (hors cloud à NAT 1:1) :
+	// le geste de sa base est « Vérifier » plutôt que « Fermer » ; ses failles restent exposées.
 	PublicUnsure bool   `json:"public_unsure,omitempty"`
 	Vendor       bool   `json:"vendor"` // paquet du dépôt de l'éditeur, hors distribution
 	Branch       string `json:"branch"` // branche (« 15 », « 7.0 »)

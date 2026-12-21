@@ -25,7 +25,17 @@ func ReadAddrs(procDir string) []string {
 			out = append(out, a)
 		}
 	}
-	slices.SortFunc(out, func(a, b netip.Addr) int { return a.Compare(b) })
+	// Les publiques d'abord : la borne ne coupe que des privées (ponts Docker d'un hôte
+	// Coolify, une par application ; une IPv6 publique se trierait après toutes les IPv4).
+	slices.SortFunc(out, func(a, b netip.Addr) int {
+		if pa, pb := PublicIP(a), PublicIP(b); pa != pb {
+			if pa {
+				return -1
+			}
+			return 1
+		}
+		return a.Compare(b)
+	})
 	if len(out) > MaxAddrs {
 		out = out[:MaxAddrs]
 	}

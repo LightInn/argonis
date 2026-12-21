@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"testing"
 	"time"
@@ -129,13 +130,18 @@ func TestClipAutoUpdates(t *testing.T) {
 }
 
 // Les adresses d'un secondaire sont réécrites, bornées et dédoublonnées ; une valeur illisible
-// est oubliée.
+// est oubliée. Les publiques passent d'abord : la borne ne coupe que des privées.
 func TestCleanAddrs(t *testing.T) {
-	in := []string{"10.0.0.5", "::ffff:10.0.0.5", "<b>x</b>", "2001:db8::1"}
-	for range services.MaxAddrs + 5 {
-		in = append(in, "192.168.0.1")
+	in := []string{"10.0.0.5", "::ffff:10.0.0.5", "<b>x</b>"}
+	for i := range services.MaxAddrs + 5 {
+		in = append(in, fmt.Sprintf("10.%d.0.1", i))
 	}
-	if got := cleanAddrs(in); len(got) != 3 || got[0] != "10.0.0.5" || got[1] != "2001:db8::1" {
-		t.Errorf("%v", got)
+	in = append(in, "185.10.20.30")
+	got := cleanAddrs(in)
+	if len(got) != services.MaxAddrs || got[0] != "185.10.20.30" || got[1] != "10.0.0.5" || !services.HasPublicAddr(got) {
+		t.Errorf("%d adresses : %v…", len(got), got[:3])
+	}
+	if cleanCloud("aws") != "aws" || cleanCloud("<b>x</b>") != "" {
+		t.Error("cleanCloud")
 	}
 }

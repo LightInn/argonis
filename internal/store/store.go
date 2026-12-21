@@ -285,6 +285,9 @@ var columnMigrations = []columnMigration{
 	// Périmètre d'un contrôle (intrusion.Check.Scope) quand sa référence a été dressée : un
 	// contrôle qui se met à suivre d'autres éléments ne les compte pas comme des écarts.
 	addColumn("intrusion_checks", "scope", `INTEGER NOT NULL DEFAULT 0`),
+	// Élément à relire disparu avant la validation : hors de la liste à relire et de la
+	// validation, il reste dans la référence pour que son signal « Disparu » tienne.
+	addColumn("intrusion_baselines", "gone", `INTEGER NOT NULL DEFAULT 0`),
 	// Dossier et étiquettes choisis à la main (voir folders.go).
 	addColumn("target_settings", "folder", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("target_settings", "labels", `TEXT NOT NULL DEFAULT ''`),

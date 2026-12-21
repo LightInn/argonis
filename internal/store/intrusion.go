@@ -323,6 +323,7 @@ type baseRow struct {
 	fp, title, path, detail, reason, pkg, mtime string
 	size                                        int64
 	pending                                     bool // à relire, pas encore validée
+	gone                                        bool // à relire, disparue avant la validation
 }
 
 // describe : l'état validé ; sans rien de lisible (référence d'avant ces champs), il le dit.
@@ -356,6 +357,9 @@ func recordStates(ctx context.Context, tx *sql.Tx, node, check string, removal b
 		return nil, st.seed(ctx)
 	}
 	if err := st.compare(ctx); err != nil {
+		return nil, err
+	}
+	if err := st.pendingGone(ctx, removal); err != nil {
 		return nil, err
 	}
 	if removal {
@@ -407,13 +411,13 @@ func (st *stateCheck) baseline(ctx context.Context) (map[string]baseRow, error) 
 		var k string
 		var r baseRow
 		var validatedAt string
-		if err := rs.Scan(&k, &r.fp, &r.title, &r.path, &r.detail, &r.reason, &r.pkg, &r.size, &r.mtime, &validatedAt); err != nil {
+		if err := rs.Scan(&k, &r.fp, &r.title, &r.path, &r.detail, &r.reason, &r.pkg, &r.size, &r.mtime, &validatedAt, &r.gone); err != nil {
 			return err
 		}
 		r.pending = validatedAt == ""
 		rows[k] = r
 		return nil
-	}, `SELECT key, fingerprint, title, path, detail, reason, package, size, mtime, validated_at FROM intrusion_baselines WHERE node=? AND check_id=?`, st.node, st.check)
+	}, `SELECT key, fingerprint, title, path, detail, reason, package, size, mtime, validated_at, gone FROM intrusion_baselines WHERE node=? AND check_id=?`, st.node, st.check)
 	return rows, err
 }
 
@@ -456,6 +460,29 @@ func (st *stateCheck) dropPending(ctx context.Context, k string) error {
 	return err
 }
 
+// pendingGone : un élément à relire (contrôle déjà validé, périmètre élargi) a disparu avant
+// d'être validé. Il sort de la liste à relire : on ne fait pas valider ce qui n'existe plus.
+// Si le contrôle suit les disparitions, sa ligne reste dans la référence, marquée, pour que le
+// signal « Disparu » reste ouvert jusqu'à ce que l'utilisateur le règle ; sinon elle est ôtée.
+// Revenu, il retourne dans la liste (compare).
+func (st *stateCheck) pendingGone(ctx context.Context, removal bool) error {
+	for k, r := range st.rows {
+		if _, ok := st.obs[k]; ok || !r.pending || r.gone {
+			continue
+		}
+		var err error
+		if removal {
+			_, err = st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET gone=1 WHERE node=? AND check_id=? AND key=?`, st.node, st.check, k)
+		} else {
+			err = st.dropPending(ctx, k)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // open ouvre (ou garde ouvert) un signal.
 func (st *stateCheck) open(ctx context.Context, key, change, sev, title, detail, fp, path string, d delta) error {
 	st.keep[key+"\x00"+change] = true
@@ -470,6 +497,11 @@ func (st *stateCheck) open(ctx context.Context, key, change, sev, title, detail,
 func (st *stateCheck) compare(ctx context.Context) error {
 	for k, o := range st.obs {
 		r, ok := st.rows[k]
+		if ok && r.gone { // revenu avant la validation : de nouveau à relire
+			if _, err := st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET gone=0 WHERE node=? AND check_id=? AND key=?`, st.node, st.check, k); err != nil {
+				return err
+			}
+		}
 		var err error
 		switch {
 		case !ok && o.Since > st.prior:
@@ -607,7 +639,7 @@ func (s *Store) IntrusionNodes(ctx context.Context) ([]IntrusionNode, error) {
 		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(validated_at=''),0) FROM intrusion_checks WHERE node=?`, n).Scan(&checks, &pendingChecks); err != nil {
 			return nil, err
 		}
-		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM intrusion_baselines WHERE node=? AND validated_at=''`, n).Scan(&node.Pending); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM intrusion_baselines WHERE node=? AND validated_at='' AND gone=0`, n).Scan(&node.Pending); err != nil {
 			return nil, err
 		}
 		node.Baseline = checks > 0
@@ -664,7 +696,7 @@ func (s *Store) IntrusionSignals(ctx context.Context, node string, includeClosed
 
 // PendingBaseline liste ce qui attend la validation de l'utilisateur.
 func (s *Store) PendingBaseline(ctx context.Context, node string) ([]BaselineEntry, error) {
-	rs, err := s.db.QueryContext(ctx, `SELECT check_id,key,title,fingerprint,path,expected,reason FROM intrusion_baselines WHERE node=? AND validated_at='' ORDER BY check_id,key`, node)
+	rs, err := s.db.QueryContext(ctx, `SELECT check_id,key,title,fingerprint,path,expected,reason FROM intrusion_baselines WHERE node=? AND validated_at='' AND gone=0 ORDER BY check_id,key`, node)
 	if err != nil {
 		return nil, err
 	}
@@ -743,7 +775,7 @@ func reviewRank(e BaselineEntry) int {
 // n'a jamais tourné (indisponible ici) n'y compte pas.
 func (s *Store) IntrusionClassify(ctx context.Context, node string) (bool, error) {
 	var checks, pending, rows int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(validated_at=''),0), (SELECT COUNT(*) FROM intrusion_baselines WHERE node=?1 AND validated_at='')
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(validated_at=''),0), (SELECT COUNT(*) FROM intrusion_baselines WHERE node=?1 AND validated_at='' AND gone=0)
 		FROM intrusion_checks WHERE node=?1`, node).Scan(&checks, &pending, &rows)
 	return checks == 0 || pending > 0 || rows > 0, err
 }
@@ -804,7 +836,7 @@ func validateBaselineTx(ctx context.Context, tx *sql.Tx, nd NodeDigest, named bo
 		}
 		pend = append(pend, e)
 		return nil
-	}, `SELECT check_id,key,title,fingerprint,path FROM intrusion_baselines WHERE node=? AND validated_at='' ORDER BY check_id,key`, nd.Node); err != nil {
+	}, `SELECT check_id,key,title,fingerprint,path FROM intrusion_baselines WHERE node=? AND validated_at='' AND gone=0 ORDER BY check_id,key`, nd.Node); err != nil {
 		return err
 	}
 	if nd.Digest != PendingDigest(pend) {
@@ -814,7 +846,7 @@ func validateBaselineTx(ctx context.Context, tx *sql.Tx, nd NodeDigest, named bo
 		return ErrStale
 	}
 	for _, q := range []string{
-		`UPDATE intrusion_baselines SET validated_at=? WHERE node=? AND validated_at=''`,
+		`UPDATE intrusion_baselines SET validated_at=? WHERE node=? AND validated_at='' AND gone=0`,
 		`UPDATE intrusion_checks SET validated_at=? WHERE node=? AND validated_at=''`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, ts(now), nd.Node); err != nil {

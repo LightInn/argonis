@@ -285,3 +285,70 @@ func TestWidenedScopeWatchedBeforeValidation(t *testing.T) {
 		t.Fatalf("la ligne à relire garde le contenu du premier passage : %+v", pend)
 	}
 }
+
+// Relecture : une ligne à relire dont l'élément disparaît avant la validation sort de la liste à
+// relire (on ne fait pas valider ce qui n'existe plus), mais son « Disparu » reste ouvert
+// passage après passage, et valider la machine ne le règle pas. Revenu, l'élément retourne
+// dans la liste et le « Disparu » se ferme.
+func TestWidenedScopeGoneLeavesReview(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	m := K3sNode()
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	if err := PassChecks(ctx, st, "k3s", m, at, ChecksBeforeUnitEnv()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(ctx, st, "k3s", at); err != nil {
+		t.Fatal(err)
+	}
+	const env = "/etc/systemd/system/k3s.service.env"
+	const key = "unit:k3s.service.env"
+	content := m.Files[env]
+	pass := func() {
+		t.Helper()
+		at = at.Add(24 * time.Hour)
+		if err := Pass(ctx, st, "k3s", m, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func() []store.BaselineEntry {
+		t.Helper()
+		pend, err := st.PendingBaseline(ctx, "k3s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pend
+	}
+	pass() // mise à jour d'Argonis : le fichier d'environnement est à relire
+	if p := pending(); len(p) != 1 || p[0].Key != key {
+		t.Fatalf("à relire : %+v", p)
+	}
+	delete(m.Files, env)
+	for range 2 {
+		pass()
+		if g, ok := open(t, st, "k3s")[key]; !ok || g.Change != "removed" {
+			t.Fatalf("disparu avant la validation : %+v (présent : %v)", g, ok)
+		}
+		if p := pending(); len(p) != 0 {
+			t.Fatalf("un élément disparu reste à relire : %+v", p)
+		}
+	}
+	if n, _ := st.IntrusionNodes(ctx); len(n) != 1 || n[0].Pending != 0 || !n[0].Validated {
+		t.Fatalf("machine : %+v", n)
+	}
+	if err := Validate(ctx, st, "k3s", at); err != nil {
+		t.Fatal(err)
+	}
+	pass()
+	if _, ok := open(t, st, "k3s")[key]; !ok {
+		t.Fatal("valider la machine a réglé le « Disparu »")
+	}
+	m.Files[env] = content
+	pass()
+	if g, ok := open(t, st, "k3s")[key]; ok {
+		t.Fatalf("revenu, le « Disparu » reste ouvert : %+v", g)
+	}
+	if p := pending(); len(p) != 1 || p[0].Key != key {
+		t.Fatalf("revenu, il n'est plus à relire : %+v", p)
+	}
+}

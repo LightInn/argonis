@@ -557,10 +557,40 @@ func (s *Store) FinishScan(ctx context.Context, id int64, status, message string
 	return err
 }
 
-// MarkInterrupted clôt les exécutions restées "running" (arrêt brutal du collecteur).
+// ScanInterrupted : le statut d'une analyse coupée par l'arrêt du collecteur, ni réussie
+// (LastSuccess l'ignore) ni en échec : elle est redemandée et reprend au redémarrage.
+const ScanInterrupted = "interrupted"
+
+// ScanInterruptedMessage : ce que le dashboard et `argonis status` en disent.
+const ScanInterruptedMessage = "Analyse interrompue par l'arrêt du collecteur ; elle reprend au redémarrage."
+
+// resumeKind : l'analyse à redemander pour reprendre une analyse interrompue. Une
+// revérification de geste reprend en rapprochement (ses gestes sont clos à part).
+const resumeKind = `CASE kind WHEN 'full' THEN 'full' ELSE 'match' END`
+
+// InterruptScan clôt l'analyse id, coupée par l'arrêt du collecteur, et la redemande.
+func (s *Store) InterruptScan(ctx context.Context, id int64) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		t := now()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) SELECT ?, `+resumeKind+` FROM scans WHERE id=? AND status='running'`, t, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE scans SET finished_at=?, status=?, message=? WHERE id=?`, t, ScanInterrupted, ScanInterruptedMessage, id)
+		return err
+	})
+}
+
+// MarkInterrupted clôt les exécutions restées "running" (arrêt brutal du collecteur, que
+// rien n'a pu clore) et les redemande, comme InterruptScan.
 func (s *Store) MarkInterrupted(ctx context.Context) error {
-	_, err := s.exec(ctx, `UPDATE scans SET finished_at=?, status='error', message='interrompue' WHERE status='running'`, now())
-	return err
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		t := now()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) SELECT ?, `+resumeKind+` FROM scans WHERE status='running'`, t); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE scans SET finished_at=?, status=?, message=? WHERE status='running'`, t, ScanInterrupted, ScanInterruptedMessage)
+		return err
+	})
 }
 
 // Scans renvoie les dernières exécutions, la plus récente d'abord ; rien pour un accès limité

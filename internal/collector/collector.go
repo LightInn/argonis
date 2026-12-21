@@ -336,17 +336,34 @@ func (c *Collector) run(ctx context.Context, kind string, inventory func(context
 			warnings = append(warnings, "historique : "+herr.Error())
 		}
 	}
-	status, msg := "ok", strings.Join(warnings, " ; ")
-	if err != nil {
-		status, msg = stateError, strings.Join(append([]string{err.Error()}, warnings...), " ; ")
-	}
-	// Contexte indépendant : l'historique doit être clos même à l'arrêt du service.
-	if ferr := c.Store.FinishScan(context.WithoutCancel(ctx), id, status, msg); ferr != nil && err == nil {
-		err = ferr
-	}
+	status, msg, err := c.closeScan(ctx, id, err, warnings)
 	slog.Info("analyse terminée", "type", kind, "statut", status, "durée", time.Since(start).Round(time.Second), "cpu", clock.summary(), "message", msg)
 	c.finishRechecks(ctx, start, recheckEnd(err, complete))
 	return err
+}
+
+// closeScan inscrit la fin de l'analyse id : réussie (avec ses avertissements), en échec, ou
+// interrompue par l'arrêt du collecteur. Elle rend le statut, le message et l'erreur à rendre.
+func (c *Collector) closeScan(ctx context.Context, id int64, err error, warnings []string) (status, msg string, _ error) {
+	// Contexte indépendant : l'historique doit être clos même à l'arrêt du service.
+	bg := context.WithoutCancel(ctx)
+	if ctx.Err() != nil {
+		// Arrêtée en route : ni réussie ni en échec, et les sources coupées ne sont pas en
+		// faute. Ses avertissements ne sont que des « context canceled » : l'analyse est dite
+		// interrompue, et redemandée pour reprendre au redémarrage.
+		if ierr := c.Store.InterruptScan(bg, id); ierr != nil {
+			slog.Warn("analyse interrompue", "erreur", ierr)
+		}
+		return store.ScanInterrupted, store.ScanInterruptedMessage, ctx.Err()
+	}
+	status, msg = "ok", strings.Join(warnings, " ; ")
+	if err != nil {
+		status, msg = stateError, strings.Join(append([]string{err.Error()}, warnings...), " ; ")
+	}
+	if ferr := c.Store.FinishScan(bg, id, status, msg); ferr != nil && err == nil {
+		err = ferr
+	}
+	return status, msg, err
 }
 
 // recheckEnd : comment l'analyse s'est finie, pour les revérifications qu'elle close.

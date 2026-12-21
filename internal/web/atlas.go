@@ -242,7 +242,9 @@ func (s *Server) alertItems(r *http.Request) ([]alertItem, error) {
 // scanAlerts : la dernière analyse a échoué, ou celle en cours est bloquée.
 func scanAlerts(st statusData) []alertItem {
 	var out []alertItem
-	if st.Last != nil && st.Last.Status != "ok" && !st.Running {
+	// Une analyse interrompue par l'arrêt du collecteur n'a pas échoué : elle reprend au
+	// redémarrage.
+	if st.Last != nil && st.Last.Status != "ok" && st.Last.Status != store.ScanInterrupted && !st.Running {
 		out = append(out, alertItem{alertCrit, "La dernière analyse a échoué", "Terminée " + ago(st.Last.FinishedAt) + " : les résultats ne sont plus à jour.", "/", "Voir l'état"})
 	}
 	if st.Run != nil && st.Run.Stalled {

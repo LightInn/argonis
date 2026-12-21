@@ -169,10 +169,27 @@ pub fn priority_parts(f: &Finding) -> Vec<atlas::Part> {
         v.push(part(&format!("EPSS {epss:.0}"), epss, theme::ORANGE));
     }
     if f.exposed {
-        v.push(part("EXPO 10", 10.0, theme::GOLD));
+        // Supposée (port publié, aucune adresse publique lue) : le bonus compte, à vérifier
+        v.push(part(if f.exposure_unsure { "EXPO 10 ?" } else { "EXPO 10" }, 10.0, theme::GOLD));
     }
     if f.criticality == "critique" {
         v.push(part("CRIT 10", 10.0, theme::SAGE));
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_exposure_share_says_when_it_is_supposed() {
+        let labels = |f: &Finding| priority_parts(f).into_iter().map(|p| p.label).collect::<Vec<_>>();
+        let mut f = Finding { score: 7.5, exposed: true, ..Finding::default() };
+        assert!(labels(&f).iter().any(|l| l == "EXPO 10"));
+        f.exposure_unsure = true;
+        assert!(labels(&f).iter().any(|l| l == "EXPO 10 ?"), "{:?}", labels(&f));
+        f.exposed = false;
+        assert!(!labels(&f).iter().any(|l| l.starts_with("EXPO")), "pas exposée, pas de part");
+    }
 }

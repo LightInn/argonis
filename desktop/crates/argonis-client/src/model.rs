@@ -209,6 +209,7 @@ impl Summary {
 }
 
 /// Un constat : un paquet vulnérable sur une cible.
+#[expect(clippy::struct_excessive_bools, reason = "miroir de la réponse JSON : chaque drapeau est un champ de l'API")]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Finding {
@@ -254,6 +255,9 @@ pub struct Finding {
     pub epss: f64,
     /// La cible est exposée (port public, domaine)
     pub exposed: bool,
+    /// L'exposition est supposée, pas constatée : port publié sur une machine sans adresse
+    /// publique lue (v0.20 ; absent, donc faux, sur un serveur antérieur)
+    pub exposure_unsure: bool,
     /// Suivi décidé dans le dashboard : open, `in_progress`, postponed, accepted, `false_positive`.
     pub status: String,
     /// Justification du suivi

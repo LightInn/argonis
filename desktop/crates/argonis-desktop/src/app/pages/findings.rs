@@ -300,7 +300,7 @@ pub fn priority_text(f: &Finding) -> (String, String) {
         tags.push(if f.ransomware { "KEV · rançongiciel" } else { "KEV" });
     }
     if f.exposed {
-        tags.push("exposé");
+        tags.push(if f.exposure_unsure { "exposé ?" } else { "exposé" });
     }
     let status = argonis_client::model::status_label(&f.status);
     let second = if !status.is_empty() {
@@ -438,5 +438,20 @@ mod title_tests {
         assert_eq!(title(Some(8), &f), "8 failles");
         assert_eq!(title(Some(0), &f), "Aucune faille");
         assert_eq!(title(None, &f), "Failles");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_supposed_exposure_is_marked_as_unsure() {
+        let mut f = Finding { priority: 74, priority_level: "urgent".into(), exposed: true, ..Finding::default() };
+        assert_eq!(priority_text(&f).1, "exposé");
+        f.exposure_unsure = true;
+        assert_eq!(priority_text(&f).1, "exposé ?");
+        f.kev = true;
+        assert_eq!(priority_text(&f).1, "KEV · exposé ?");
     }
 }

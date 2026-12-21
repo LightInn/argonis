@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/store"
@@ -113,4 +114,14 @@ func (n *Notifier) withExposures(ctx context.Context, open []*store.Action, fres
 	items = append(items, n.group(ctx, rest, g)...)
 	sortItems(items)
 	return items
+}
+
+// keep : l'annonce d'un geste est gardée tant qu'il est dans le plan. Celle d'une base ouverte
+// l'est aussi un jour après son envoi : une analyse faite pendant un redémarrage (la base ne
+// tourne pas, son geste sort du plan) ne la fait pas réannoncer à l'analyse suivante. Une base
+// restée fermée plus d'un jour est de nouveau annoncée si elle rouvre.
+func (g gestures) keep(now time.Time) func(string, time.Time) bool {
+	return func(k string, sent time.Time) bool {
+		return g.by[k] != nil || (strings.HasPrefix(k, store.ActExpose+"|") && now.Sub(sent) < DigestEvery)
+	}
 }

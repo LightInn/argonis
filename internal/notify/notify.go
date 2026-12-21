@@ -623,7 +623,7 @@ func (n *Notifier) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err := n.Store.ForgetGestures(ctx, h.ID(), func(k string) bool { return g.by[k] != nil }); err != nil {
+		if err := n.Store.ForgetGestures(ctx, h.ID(), g.keep(n.now())); err != nil {
 			return err
 		}
 		if sent != nil {

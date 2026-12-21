@@ -378,18 +378,26 @@ ON CONFLICT(hook, gesture) DO UPDATE SET rank = MAX(rank, excluded.rank), sent_a
 	})
 }
 
-// ForgetGestures oublie les gestes annoncés qui ne sont plus dans le plan (keep faux) : fait
-// puis revenu, un geste est de nouveau annoncé.
-func (s *Store) ForgetGestures(ctx context.Context, hook string, keep func(string) bool) error {
-	known, err := s.GesturesNotified(ctx, hook)
+// ForgetGestures oublie les gestes annoncés que keep ne garde pas (geste et date de son
+// annonce) : fait puis revenu, un geste est de nouveau annoncé.
+func (s *Store) ForgetGestures(ctx context.Context, hook string, keep func(gesture string, sent time.Time) bool) error {
+	var drop []string
+	err := s.each(ctx, `SELECT gesture, sent_at FROM notified_gestures WHERE hook = ?`, func(r *sql.Rows) error {
+		var g, at string
+		if err := r.Scan(&g, &at); err != nil {
+			return err
+		}
+		if !keep(g, ParseTime(at)) {
+			drop = append(drop, g)
+		}
+		return nil
+	}, hook)
 	if err != nil {
 		return err
 	}
-	for g := range known {
-		if !keep(g) {
-			if _, err := s.db.ExecContext(ctx, `DELETE FROM notified_gestures WHERE hook = ? AND gesture = ?`, hook, g); err != nil {
-				return err
-			}
+	for _, g := range drop {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM notified_gestures WHERE hook = ? AND gesture = ?`, hook, g); err != nil {
+			return err
 		}
 	}
 	return nil

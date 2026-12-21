@@ -117,26 +117,55 @@ func TestOpenDatabaseAlertsOnce(t *testing.T) {
 // journée. Une base protégée attend le message du jour, comme une faille.
 func TestOpenDatabaseDailyLimit(t *testing.T) {
 	e := newOpenEnv(t, []string{"203.0.113.7"})
+	e.services("127.0.0.1:5432", "0.0.0.0:6379")
+	if msg := e.run(); !strings.HasPrefix(msg, "ARGONIS [10.0/10] #EXPOSITION - db1\nFermer Redis à Internet sur db1 (port 6379 ouvert, sans mot de passe). N'importe qui y entre") {
+		t.Fatalf("Redis sans mot de passe :\n%s", msg)
+	}
+	e.now = e.now.Add(time.Hour)
+	e.services("0.0.0.0:5432", "0.0.0.0:6379")
+	if msg := e.run(); msg != "" {
+		t.Fatalf("PostgreSQL protégé, une heure après le message précédent :\n%s", msg)
+	}
+	e.now = e.now.Add(24 * time.Hour)
+	if msg := e.run(); !strings.HasPrefix(msg, "ARGONIS [9.0/10] #EXPOSITION - db1\nFermer PostgreSQL") || strings.Contains(msg, "Redis") {
+		t.Fatalf("message du jour suivant :\n%s", msg)
+	}
+	// Un premier message parti, une base sans mot de passe qui ouvre une heure après passe aussitôt.
+	e = newOpenEnv(t, []string{"203.0.113.7"})
 	e.services("0.0.0.0:5432", "")
-	if msg := e.run(); !strings.HasPrefix(msg, "ARGONIS [9.0/10] #EXPOSITION - db1\nFermer PostgreSQL") {
+	if msg := e.run(); !strings.Contains(msg, "Fermer PostgreSQL") {
 		t.Fatalf("premier message :\n%s", msg)
 	}
 	e.now = e.now.Add(time.Hour)
 	e.services("0.0.0.0:5432", "0.0.0.0:6379")
-	if msg := e.run(); !strings.HasPrefix(msg, "ARGONIS [10.0/10] #EXPOSITION - db1\nFermer Redis à Internet sur db1 (port 6379 ouvert, sans mot de passe). N'importe qui y entre") || strings.Contains(msg, "PostgreSQL") {
+	if msg := e.run(); !strings.Contains(msg, "Fermer Redis") || strings.Contains(msg, "PostgreSQL") {
 		t.Fatalf("Redis sans mot de passe, une heure après :\n%s", msg)
 	}
-	// PostgreSQL fermé, puis rouvert deux heures après : protégé, il attend le message du jour.
+}
+
+// Une analyse faite pendant un redémarrage (la base ne tourne pas) ne la fait pas réannoncer.
+// Restée fermée plus d'un jour, elle l'est de nouveau quand elle rouvre.
+func TestOpenDatabaseRestartIsNotRealerted(t *testing.T) {
+	e := newOpenEnv(t, []string{"203.0.113.7"})
 	e.services("127.0.0.1:5432", "0.0.0.0:6379")
-	e.must(e.n.Run(context.Background()))
-	e.now = e.now.Add(time.Hour)
-	e.services("0.0.0.0:5432", "0.0.0.0:6379")
-	if msg := e.run(); msg != "" {
-		t.Fatalf("PostgreSQL protégé, rouvert dans la journée :\n%s", msg)
+	if msg := e.run(); !strings.Contains(msg, "Fermer Redis") {
+		t.Fatalf("premier message :\n%s", msg)
 	}
-	e.now = e.now.Add(24 * time.Hour)
-	if msg := e.run(); !strings.Contains(msg, "Fermer PostgreSQL à Internet") || strings.Contains(msg, "Redis") {
-		t.Fatalf("message du jour suivant :\n%s", msg)
+	e.now = e.now.Add(time.Hour)
+	e.services("127.0.0.1:5432", "")
+	if msg := e.run(); msg != "" {
+		t.Fatalf("Redis arrêté :\n%s", msg)
+	}
+	e.services("127.0.0.1:5432", "0.0.0.0:6379")
+	if msg := e.run(); msg != "" {
+		t.Fatalf("Redis redémarré dans la journée, réannoncé :\n%s", msg)
+	}
+	e.now = e.now.Add(30 * time.Hour)
+	e.services("127.0.0.1:5432", "")
+	e.must(e.n.Run(context.Background()))
+	e.services("127.0.0.1:5432", "0.0.0.0:6379")
+	if msg := e.run(); !strings.Contains(msg, "Fermer Redis") {
+		t.Fatalf("rouvert après plus d'un jour fermé : %q", msg)
 	}
 }
 

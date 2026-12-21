@@ -1315,19 +1315,7 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		}
 		return append([]string{"Dépendance déclarée par votre projet : mettre à jour sa version et tester."}, redeploySteps(a)...), depCommand(a, x)
 	case ActDeps:
-		steps := []string{noteIndirect}
-		if len(a.Via) > 0 {
-			steps = append(steps, "Les paquets vulnérables viennent surtout de : "+strings.Join(a.Via, ", ")+". Mettre ces dépendances à jour les corrige le plus souvent.")
-		}
-		// Sans dépendance directe nommée, pas de « Sinon » : la remarque qui précède peut être
-		// dite une fois en tête de page, la consigne doit se lire seule.
-		refresh := "Rafraîchir le lockfile dans les limites des versions déclarées."
-		if len(a.Via) > 0 {
-			refresh = "Sinon, rafraîchir le lockfile dans les limites des versions déclarées."
-		}
-		steps = append(steps, refresh)
-		steps = append(steps, redeploySteps(a)...)
-		return steps, depsCommand(a, x)
+		return depsSteps(a, x)
 	case ActService:
 		describeService(a, x)
 		return serviceSteps(a, x, hostCommandFor(hostCmds, node, target, id))
@@ -1342,6 +1330,23 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		}, ""
 	}
 	return nil, ""
+}
+
+// depsSteps : dépendances indirectes, à mettre à jour par celles qui les tirent.
+func depsSteps(a *Action, x *actAcc) ([]string, string) {
+	steps := []string{noteIndirect}
+	if len(a.Via) > 0 {
+		steps = append(steps, "Les paquets vulnérables viennent surtout de : "+strings.Join(a.Via, ", ")+". Mettre ces dépendances à jour les corrige le plus souvent.")
+	}
+	// Sans dépendance directe nommée, pas de « Sinon » : la remarque qui précède peut être
+	// dite une fois en tête de page, la consigne doit se lire seule.
+	refresh := "Rafraîchir le lockfile dans les limites des versions déclarées."
+	if len(a.Via) > 0 {
+		refresh = "Sinon, rafraîchir le lockfile dans les limites des versions déclarées."
+	}
+	steps = append(steps, refresh)
+	steps = append(steps, redeploySteps(a)...)
+	return steps, depsCommand(a, x)
 }
 
 // rebuildSteps : reconstruire une image sur une base à jour.

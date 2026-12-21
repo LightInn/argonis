@@ -687,7 +687,7 @@ impl Hub {
             return format!("{} : faille {id} inconnue de ce serveur (identifiant OSV, GHSA ou CVE).", p.label());
         };
         format!(
-            "{} : faille {id} absente de ce que voit cet accès (dossier {f}). Elle n'y est pas et n'y a jamais été ; \
+            "{} : faille {id} absente de ce que voit cet accès (dossier {f}). Elle n'y figure pas, ni dans son historique ; \
              cet accès ne dit pas si elle existe ailleurs sur le serveur. Dites-le ainsi, sans conclure qu'elle est inconnue.",
             p.label()
         )

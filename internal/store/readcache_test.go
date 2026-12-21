@@ -281,14 +281,29 @@ func TestSnapshotWait(t *testing.T) {
 	if err := web.SetTriage(ctx, "n/app", "GHSA-1", StatusFalsePositive, "pas utilisé", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
+	// Après une écriture locale, la borne passe à LocalWriteWait : le calcul est attendu.
 	web.cache.building.Lock()
-	fs, err := web.Findings(WithSnapshotWait(ctx, 50*time.Millisecond), FindingFilter{})
+	go func() { time.Sleep(100 * time.Millisecond); web.cache.building.Unlock() }()
+	bctx := WithSnapshotWait(ctx, 50*time.Millisecond)
+	if fs, err := web.Findings(bctx, FindingFilter{}); err != nil || len(fs) != 0 || SnapshotStale(bctx) {
+		t.Fatalf("écriture locale : le calcul attendu au-delà de la borne d'une page, %v %v", fs, err)
+	}
+	// Au-delà de LocalWriteWait, l'instantané précédent, et SnapshotStale le dit.
+	old := LocalWriteWait
+	LocalWriteWait = 50 * time.Millisecond
+	defer func() { LocalWriteWait = old }()
+	if err := web.SetTriage(ctx, "n/app", "GHSA-1", StatusOpen, "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	web.cache.building.Lock()
+	bctx = WithSnapshotWait(ctx, 50*time.Millisecond)
+	fs, err := web.Findings(bctx, FindingFilter{})
 	web.cache.building.Unlock()
-	if err != nil || len(fs) != 1 {
-		t.Fatalf("écriture locale, calcul bloqué : l'instantané précédent attendu, %v %v", fs, err)
+	if err != nil || len(fs) != 0 || !SnapshotStale(bctx) {
+		t.Fatalf("écriture locale, calcul bloqué : l'instantané précédent, signalé, attendu : %v %v %v", fs, err, SnapshotStale(bctx))
 	}
 	// Sans borne (API, MCP), la lecture attend le calcul et voit l'écriture.
-	if fs, err := web.Findings(ctx, FindingFilter{}); err != nil || len(fs) != 0 {
+	if fs, err := web.Findings(ctx, FindingFilter{}); err != nil || len(fs) != 1 {
 		t.Fatalf("sans borne : %v %v", fs, err)
 	}
 }

@@ -4,6 +4,7 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"errors"
@@ -158,10 +159,54 @@ func (s *Server) healthz(w http.ResponseWriter) {
 // au-delà, elle sert le précédent, ou la page « calcul en cours » au premier démarrage.
 var pageWait = 1500 * time.Millisecond
 
+// Après une écriture du dashboard (suivi, criticité), la page suivante attend le calcul
+// jusqu'à store.LocalWriteWait ; si elle a dû servir l'instantané d'avant, elle se recharge
+// d'elle-même (en-tête Refresh) au lieu de montrer l'ancien état sans le dire.
 func bounded(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(store.WithSnapshotWait(r.Context(), pageWait)))
+		ctx := store.WithSnapshotWait(r.Context(), pageWait)
+		next.ServeHTTP(&staleWriter{ResponseWriter: w, ctx: ctx, page: r.Method == http.MethodGet && r.Header.Get("HX-Request") == ""}, r.WithContext(ctx))
 	})
+}
+
+// snapshotStale : store.SnapshotStale, remplacé dans les tests.
+var snapshotStale = store.SnapshotStale
+
+// staleWriter ajoute l'en-tête Refresh à une page servie avec un instantané en retard sur une
+// écriture locale (store.SnapshotStale), au moment où ses en-têtes partent.
+type staleWriter struct {
+	http.ResponseWriter
+
+	ctx     context.Context //nolint:containedctx // le contexte de la requête, lu quand les en-têtes partent
+	page    bool            // page complète (GET hors htmx) : l'en-tête Refresh la recharge
+	decided bool
+}
+
+func (w *staleWriter) WriteHeader(code int) {
+	if !w.decided {
+		w.decided = true
+		if w.page && code == http.StatusOK && snapshotStale(w.ctx) {
+			w.Header().Set("Refresh", "2")
+		}
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *staleWriter) Write(b []byte) (int, error) {
+	if !w.decided {
+		if w.Header().Get("Content-Type") == "" {
+			w.Header().Set("Content-Type", http.DetectContentType(b))
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Flush transmet ce qui est déjà écrit (réponses longues, flux).
+func (w *staleWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 // route associe un motif d'adresse à sa page ou à son action.

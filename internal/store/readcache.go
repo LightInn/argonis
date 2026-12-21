@@ -169,8 +169,16 @@ func (s *Store) snapAll(ctx context.Context) (*snapshot, error) {
 		s.rebuildInBackground(ctx)
 		return cur, nil
 	}
-	if by, ok := ctx.Value(waitKey{}).(time.Time); ok {
-		return s.rebuildBy(ctx, gen, cur, by)
+	if b, ok := ctx.Value(waitKey{}).(*waitBound); ok {
+		by := b.start.Add(b.d)
+		if cur != nil { // écriture locale : elle doit se voir, l'attente est plus longue
+			by = b.start.Add(max(b.d, LocalWriteWait))
+		}
+		sn, err := s.rebuildBy(ctx, gen, cur, by)
+		if err == nil && sn == cur {
+			b.stale.Store(true)
+		}
+		return sn, err
 	}
 	return s.rebuild(ctx, gen)
 }
@@ -181,12 +189,32 @@ var ErrSnapshotPending = errors.New("calcul des constats en cours")
 
 type waitKey struct{}
 
+// waitBound : la borne d'attente d'une requête (WithSnapshotWait).
+type waitBound struct {
+	start time.Time
+	d     time.Duration
+	stale atomic.Bool // l'instantané servi ne montre pas une écriture locale (SnapshotStale)
+}
+
+// LocalWriteWait : l'attente bornée d'un instantané qui doit montrer une écriture de ce
+// processus (suivi, criticité…). Le propriétaire vient d'agir : il doit voir sa décision,
+// quitte à attendre le calcul ; au-delà, SnapshotStale le dit.
+var LocalWriteWait = 15 * time.Second
+
 // WithSnapshotWait borne l'attente d'un instantané à calculer pour toutes les lectures de ctx
 // (une page en fait plusieurs : la borne vaut pour l'ensemble). Passé ce délai, une lecture
 // sert l'instantané précédent ; sans instantané (premier calcul après le démarrage), elle
-// échoue avec ErrSnapshotPending. Sans cette borne (API, MCP), la lecture attend le calcul.
+// échoue avec ErrSnapshotPending. Après une écriture locale, la borne passe à LocalWriteWait.
+// Sans cette borne (API, MCP), la lecture attend le calcul.
 func WithSnapshotWait(ctx context.Context, d time.Duration) context.Context {
-	return context.WithValue(ctx, waitKey{}, time.Now().Add(d))
+	return context.WithValue(ctx, waitKey{}, &waitBound{start: time.Now(), d: d})
+}
+
+// SnapshotStale dit si une lecture de ctx (WithSnapshotWait) a servi l'instantané d'avant une
+// écriture locale, faute d'avoir pu attendre son calcul : la page doit le dire ou se recharger.
+func SnapshotStale(ctx context.Context) bool {
+	b, ok := ctx.Value(waitKey{}).(*waitBound)
+	return ok && b.stale.Load()
 }
 
 // rebuildBy lance le calcul et l'attend jusqu'à by au plus ; il se poursuit ensuite seul.

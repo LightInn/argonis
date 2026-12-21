@@ -216,7 +216,7 @@
 
 {{define "devices"}}<section id="devices">
 <h2>Appareils</h2>
-{{if not .API.Enabled}}<p class="muted small">Pour consulter Argonis depuis l'application desktop, activez l'API des appareils (ARGONIS_API_LISTEN, voir README).</p>
+{{if not .API.Enabled}}<p class="muted small">Pour consulter Argonis depuis l'application desktop, activez l'API des appareils (ARGONIS_API_LISTEN, voir docs/acces.md).</p>
 {{else}}
 <div id="pair-slot">{{if .Pair}}{{template "pairpanel" .Pair}}{{end}}</div>
 {{template "devicelist" .}}

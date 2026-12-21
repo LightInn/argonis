@@ -1,0 +1,35 @@
+# Dossiers et étiquettes
+
+Pour ranger une flotte de projets (personnels, clients, travail) : chaque cible peut aller dans un dossier et porter des étiquettes libres. Sans règle, rien ne change à l'écran.
+
+## Règles
+
+Dans **Réglages › Dossiers**, ou `ARGONIS_FOLDERS` / `ARGONIS_LABELS` : une règle par ligne, `nom=motif,motif`.
+
+```
+client-a=project:shop*,node:db1*
+perso=project:blog,name:vaultwarden
+k3s=cluster:k3s-*
+```
+
+Un motif est `project:`, `node:`, `namespace:`, `cluster:`, `image:` ou `name:` suivi d'un nom (`*` pour n'importe quoi, casse ignorée), ou un nom seul, comparé à l'identifiant de la cible, à son nom, à l'application Coolify et à la machine.
+
+- La **première** règle de dossier qui désigne une cible la range ; une cible porte **toutes** les étiquettes qui la désignent.
+- Un motif `cluster:` vise le cluster Kubernetes d'un pod (sinon la machine qui le porte), et les machines qui sont des nœuds de ce cluster (Argonis installé sur le nœud, ou instance Incus qui porte un k3s).
+- Sous chaque règle, l'onglet dit les cibles qu'elle range à sa place dans la liste, nommées comme sur Projets, et celles qu'une règle plus haute ou un choix à la main range déjà ailleurs. Il dit aussi sur quel champ porte le motif, et signale un préfixe qui n'est pas un champ (`projet:` au lieu de `project:`).
+
+Les étiquettes s'écrivent de la même façon : `env:prod=namespace:prod*`.
+
+## Rangements proposés et choix à la main
+
+- **Proposés** : la page Projets propose des rangements tirés de la flotte (un dossier par projet Coolify, par cluster, par espace de noms ou par machine ; `env:prod` et `env:test` d'après les noms qui le disent), acceptés d'un clic : leurs règles s'ajoutent à celles des réglages.
+- **À la main** : sur la page Projets, « Ranger dans un dossier » sous chaque groupe. Le dossier choisi l'emporte sur les règles, les étiquettes s'ajoutent. Un dossier vide rend la main aux règles. Ces choix ne sont pas des réglages : ils ne sont pas dans la [sauvegarde des réglages](reglages.md#sauvegarder-les-réglages).
+- **Exposition** : l'étiquette `exposition:interne` (ou `exposition:internet`) déclare l'exposition d'une cible ou d'une machine, par exemple `exposition:interne=node:db1` ([Exposition](failles.md#criticité-et-exposition)).
+- **Environnement** : l'étiquette `env:prod` relève la criticité d'une cible (+10 de priorité), `env:test` l'abaisse (−15) ; une criticité choisie à la main (critique ou faible) l'emporte.
+
+## Où ça se voit
+
+- **Page Projets** : une ligne par dossier, repliable, qui dit combien de gestes il porte et combien sont urgents ; les dossiers qui portent un geste urgent viennent d'abord, ouverts. « filtrer » restreint tout le dashboard à ce dossier. Au-delà de 200 cibles, les groupes se chargent à l'ouverture, et au-delà de huit machines, les autres se replient dans la vue de flotte.
+- **Filtre** : `?dossier=nom` (ou `?dossier=-`, les cibles sans dossier) restreint l'Aperçu, À faire, Failles, Projets et l'export ; il suit la navigation jusqu'à « × ». `?etiquette=env:prod` fait de même par étiquette (un clic sur une étiquette de Projets), et se combine avec le dossier. L'API et le MCP acceptent `folder` et `label` (voir [api.md](api.md)).
+- **Alertes par dossier** : `https://… dossier=client-a` dans les destinations n'y envoie que les failles de ce dossier. Les événements de la flotte (machine silencieuse, veille, intrusion) ne vont qu'aux destinations sans dossier. Son rapport de la semaine ne parle que du dossier : ses gestes, ses failles corrigées et apparues.
+- **Export** : `argonis export --dossier client-a` en sort la liste des failles (`--etiquette env:prod` par étiquette), et `argonis export --format md --dossier client-a` l'état du dossier en Markdown, à coller dans un ticket ([CI et export](ci.md)).

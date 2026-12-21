@@ -57,7 +57,8 @@ Principal :
   argonis export [--format csv|json|md] [--all]  les failles de la base, ou l'état de la flotte (md)
 
 CI :
-  argonis check [dossier] [--image app.tar] [--min urgent|haute|moyenne] [--kev] [--format text|json|sarif]
+  argonis check [dossier] [--image app.tar] [--min urgent|haute|moyenne] [--kev] [--format text|json|sarif|codequality]
+                [--baseline f | --write-baseline f]
                                    analyse un projet ou une image sans serveur ; code 3 au-dessus du seuil, exceptions : .argonis-ignore
 
 Secondaire :
@@ -70,12 +71,12 @@ Secondaire :
                                    dernière analyse, base (code 1 si l'un ne répond pas)
   argonis restart                  redémarre les services Argonis de cette machine (root)
 
-  argonis update [--check]         met à jour vers la dernière version (root)
+  argonis update [--check] [--version vX.Y.Z]  met à jour vers la dernière version, ou celle-ci (root)
   argonis bump check <dépôt>       liste les mises à jour disponibles (Flux, Terraform, Ansible, Docker…)
   argonis bump apply <dépôt> [--pr]  applique les mises à jour et ouvre une demande de fusion
   argonis version
 
-La configuration se fait par variables d'environnement (voir README).
+La configuration se fait par variables d'environnement (voir docs/variables.md).
 `
 
 // command : une sous-commande, avec les arguments qui la suivent.

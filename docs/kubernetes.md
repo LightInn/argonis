@@ -1,0 +1,70 @@
+# Kubernetes et k3s
+
+Deux façons de suivre un cluster, qui se complètent :
+
+- **dans le cluster** (chart Helm) : un pod lit les pods de tous les nœuds et télécharge leurs images ;
+- **sur chaque nœud** (Argonis installé en service) : les paquets du système du nœud, et les pods qui y tournent.
+
+## Dans le cluster : Helm, Flux, Terraform, Ansible
+
+Argonis s'installe dans un cluster et se met à jour comme le reste de votre infrastructure.
+
+| Outil | Fichiers | Rôle |
+|---|---|---|
+| **Helm** | `deploy/helm/argonis` | le chart (publié sur `oci://ghcr.io/lightinn/charts`) |
+| **Flux** | [`deploy/flux`](../deploy/flux/README.md) | `HelmRepository` + `HelmRelease` : Flux suit les nouvelles versions du chart (`version: "0.x"`) |
+| **Terraform** | [`deploy/terraform`](../deploy/terraform/README.md) | module : espace de noms, mot de passe, `helm_release` |
+| **Ansible** | [`deploy/ansible`](../deploy/ansible/README.md) | rôle : Argonis en secondaire sur chaque nœud (paquets du système), ou en principal |
+
+```sh
+helm install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-namespace \
+  --set clusterName=prod --set ownImages='ghcr.io/moi/*'
+```
+
+Dans le cluster, Argonis lit les pods par l'API Kubernetes : des listes seulement (pods, services, Ingress, et Deployments, StatefulSets et DaemonSets pour leurs labels). Il télécharge chaque image depuis son registre pour l'inventorier et regroupe les réplicas par charge de travail (`espace/déploiement`). Il détecte l'exposition : Services `LoadBalancer` et `NodePort`, et services publiés par un Ingress.
+
+Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du nœud : le pod est non privilégié, sans capacité, en lecture seule. La mise à jour par le dashboard est masquée : c'est Flux ou Helm qui change la version.
+
+### Première installation, par exemple trois nœuds k3s
+
+- **Une seule release par cluster**, dans l'espace de noms `argonis` : elle lit les pods de tous les nœuds. Le pod est unique (`replicas: 1`, mise à jour `Recreate`) car la base SQLite n'a qu'un écrivain ; une seconde release ferait un second collecteur avec sa propre base.
+- **Le nom du cluster** (`clusterName`) nomme aussi les cibles : choisissez-le avant la première analyse, un par cluster.
+- **La base** est sur un volume de 2 Go. Sous k3s, la classe par défaut (`local-path`) écrit sur le disque d'un nœud et y attache le pod : si ce nœud disparaît, le suivi et l'historique aussi (une analyse refait l'inventaire). Une classe répliquée (Longhorn…) l'évite ; pas de NFS, où SQLite verrouille mal.
+- **Les droits** : un `ClusterRole` en lecture seule, sans `get` ni secrets. Pour les images de registres privés, `rbac.pullSecrets` (`[boutique/harbor-robot]`) ajoute un `Role` par espace de noms, limité aux secrets nommés. `rbac.readPullSecrets: true` fait la même chose sans liste, mais ce droit porte sur tous les secrets du cluster, et la liste des pods en donne les noms : à éviter. Argonis installé sur les nœuds k3s ou RKE2 lit plutôt `registries.yaml`, sans aucun de ces droits (voir [Registres privés](depots.md#registres-privés)).
+- **Les paquets des nœuds eux-mêmes** (système, services de l'hôte) ne se voient pas depuis un pod. Installez Argonis en secondaire sur chaque nœud (`deploy/ansible`) et ouvrez-lui la réception : `--set secondaries.enabled=true --set secondaries.publicURL=https://<ClusterIP du service>:8485`. Les NOTES du chart donnent la commande qui lit cette adresse, joignable depuis chaque nœud. Le jeton se crée dans le dashboard (Machines, « Ajouter une machine »).
+  - Sur ces nœuds, le secondaire laisse les pods à la release, sans les compter deux fois, tant qu'elle est dans l'espace de noms `argonis` (sinon : `ARGONIS_CLUSTER_NAMESPACE`).
+  - Chaque nœud dit aussi son k3s : version lue dans le binaire (sans l'exécuter), fin de support de sa branche de Kubernetes, failles publiées au NIST. Sa mise à jour est **un geste par cluster**, depuis le nœud le plus en retard, serveurs d'abord puis agents, une branche à la fois.
+  - Donnez à ces nœuds le même `ARGONIS_CLUSTER_NAME` que `clusterName`. Sinon le cluster prend le nom tiré de son autorité (`k8s-…`) : le même sur chaque nœud, mais différent de celui du chart.
+
+Les autres valeurs du chart (intervalles, `ignoreNamespaces`, `bumpRepos`, `webhooks`, Ingress, `extraEnv` pour toute variable `ARGONIS_*`) sont décrites dans `deploy/helm/argonis/values.yaml`.
+
+## Sur un nœud : k3s, RKE2, k0s, MicroK8s, kubeadm
+
+Installé en service (principal ou secondaire) sur un nœud **k3s**, **RKE2**, **k0s**, **MicroK8s** ou **kubeadm**, Argonis inventorie, en plus du système, les pods qui tournent **sur ce nœud**, sans réglage. Il détecte le kubeconfig de l'administrateur (nœud serveur) ou celui du kubelet (tout nœud) :
+
+| Distribution | Kubeconfig (serveur, puis kubelet) | containerd | `ctr` |
+| --- | --- | --- | --- |
+| k3s | `/etc/rancher/k3s/k3s.yaml`, `/var/lib/rancher/k3s/agent/kubelet.kubeconfig` | `/run/k3s/containerd/containerd.sock` | `k3s ctr` |
+| RKE2 | `/etc/rancher/rke2/rke2.yaml`, `/var/lib/rancher/rke2/agent/kubelet.kubeconfig` | `/run/k3s/containerd/containerd.sock` | `/var/lib/rancher/rke2/bin/ctr` |
+| k0s | `/var/lib/k0s/pki/admin.conf`, `/var/lib/k0s/kubelet.conf` | `/run/k0s/containerd.sock` | `k0s ctr` |
+| MicroK8s | `/var/snap/microk8s/current/credentials/client.config`, `…/kubelet.config` | `/var/snap/microk8s/common/run/containerd.sock` | `/snap/microk8s/current/bin/ctr` |
+| kubeadm | `/etc/kubernetes/admin.conf`, `/etc/kubernetes/kubelet.conf` | `/run/containerd/containerd.sock` | `/usr/bin/ctr` |
+
+- **Chaque nœud rapporte ses propres pods** (filtre `spec.nodeName`, nom lu dans le certificat du kubelet). Avec un Argonis par nœud, aucun pod n'est compté deux fois, les droits du kubelet suffisent sur un agent, et un nœud éteint n'emporte que ses pods. Un déploiement réparti sur trois nœuds est rapporté par chacun des trois, mais Projets et les gestes n'en font qu'une ligne et qu'une cible, avec la liste de ses nœuds (même cluster, espace de noms, charge, conteneur et image). Une image construite par vous se reconstruit par un seul geste pour tout le cluster. Un Job terminé ne compte plus ; un CronJob garde sa cible entre deux exécutions (état « scheduled »).
+- **Les images sont exportées du containerd du nœud** par son `ctr` (`images export`, architecture du nœud) : c'est l'image qui tourne, sans réseau ni identifiants de registre, y compris une image importée à la main. Si l'export échoue, Argonis la télécharge depuis son registre, comme dans le cluster.
+- Projet, charge de travail, exposition (Services `LoadBalancer` et `NodePort`, et Ingress) et origine sont lus comme dans le cluster. Docker peut tourner à côté : ses conteneurs s'ajoutent.
+- **Nœud agent** : l'identité du kubelet lit pods et services, mais ni les Ingress ni les charges de travail. Sur un agent, un pod n'a donc pas d'exposition par Ingress, ni le projet ou le gestionnaire (Flux, Argo CD, Helm) posés seulement sur son Deployment ; le journal le rappelle au démarrage.
+- **Plusieurs clusters** : chaque pod porte le nom de son cluster (`ARGONIS_CLUSTER_NAME`, sinon une identité tirée de son autorité de certification, `k8s-1a2b3c4d` : la même sur chaque nœud, stable quand on ajoute ou retire des serveurs ; réglez le nom pour l'afficher lisiblement). Dès que deux clusters sont connus, le projet d'un pod en est suivi (« boutique (prod-eu) ») : deux clusters aux mêmes espaces de noms ne se mélangent ni dans les projets ni dans les gestes. L'API donne `cluster` sur les cibles, les constats et les cibles des gestes.
+- Si l'API du cluster ne répond pas, la liste des conteneurs de la machine, Docker compris, est gardée telle quelle jusqu'à son retour, avec un avertissement.
+
+**Jamais compté deux fois.**
+
+- Avec k3s lancé en `--docker`, les conteneurs des pods que Docker liste aussi sont gardés côté pod (par identifiant de conteneur, et le label `io.kubernetes.pod.uid` du kubelet pour les conteneurs « pause »).
+- Si Argonis tourne déjà dans le cluster (chart Helm, qui lit tous les nœuds), le nœud lui laisse ses pods et le signale dans ses avertissements. Il faut pour cela un pod `app.kubernetes.io/name=argonis` lancé avec l'image officielle (`…/lightinn/argonis`, miroir compris) en mode cluster (`ARGONIS_KUBERNETES=true`) et, quand le nœud peut lire les liaisons RBAC (nœud serveur), un compte de service lié à un rôle de cluster. Un agent ne lit pas ces liaisons : il exige alors que ce pod soit dans l'espace de noms de la release (`argonis` par défaut, sinon `ARGONIS_CLUSTER_NAMESPACE`), pour qu'un locataire ne puisse pas faire taire les agents depuis son propre espace.
+- Sur un hôte Incus, le principal laisse le k3s d'une instance à son propre secondaire (`/etc/argonis/secondary.env`, sauf `ARGONIS_K3S=false`) tant que ce secondaire envoie. Silencieux depuis plus de trois intervalles (trois heures au moins), arrêté ou désappairé, le principal relit les pods lui-même et le signale.
+
+`ARGONIS_K3S=false` coupe la détection ; `true` l'exige (erreur au démarrage si le nœud est illisible) et rapporte les pods même si Argonis tourne aussi dans le cluster. `ARGONIS_KUBE_IGNORE_NAMESPACES` vaut aussi ici. Un nœud sans Argonis n'est pas couvert : installez un secondaire sur chacun (`deploy/ansible` le fait).
+
+**Non pris en charge** : un kubeconfig qui s'authentifie par un programme externe (`exec`, `auth-provider` : EKS, GKE, AKS) ; les nœuds sous **CRI-O** (OpenShift, certains kubeadm : pas de `ctr`, les images viennent alors du registre) ; `crictl` (il ne sait pas exporter une image) ; Talos (pas de service sur l'hôte) ; kind et minikube (le nœud est un conteneur : installez Argonis dans le cluster).
+
+**Essais réels** ([essais-kubernetes.md](conception/essais-kubernetes.md)) : un plan de contrôle k3s, en serveur comme en agent, avec de vraies charges de travail, et l'export d'image par le `ctr` de k3s contre un vrai containerd. Le contrôleur k0s est aussi essayé. Les autres chemins (worker k0s, RKE2, MicroK8s, kubeadm) viennent de leur documentation et sont testés sur des arborescences factices.

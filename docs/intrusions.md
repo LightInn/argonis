@@ -1,0 +1,47 @@
+# Détecter une intrusion
+
+Rien d'autre ne cherche un attaquant **déjà présent** : Argonis lit les failles, pas les traces. Une fois par jour (à 03:00 par défaut), le collecteur lit chaque machine, l'hôte et ses instances Incus démarrées, et y cherche des signes d'intrusion. L'onglet **Intrusions** du dashboard, l'application desktop (`GET /api/v1/intrusion`) et l'outil MCP `argonis_intrusion` montrent le résultat.
+
+## Ce qui est regardé
+
+Des fichiers connus, jamais un parcours des disques :
+
+| Contrôle | Règle absolue (toujours anormal) | Suivi des changements |
+| --- | --- | --- |
+| comptes | un second compte root (UID 0), un compte sans mot de passe, un compte de service avec un mot de passe ou un shell de connexion (gravité moyenne pour `postgres`, `git`… qui en ont un par conception) | liste des comptes et des groupes |
+| `/etc/ld.so.preload` | non vide (technique de rootkit) | |
+| clés SSH | une clé autorisée pour un compte de service | empreintes des clés de chaque `authorized_keys`, commande forcée signalée |
+| tâches planifiées, unités systemd | une commande dont le **programme lancé** est dans `/tmp`, `/var/tmp`, `/dev/shm` ou un dossier caché (pas ses arguments : `find /tmp -delete` est sans suite) | cron, `cron.d`, `cron.*`, unités et minuteurs |
+| démarrage et accès | | `rc.local`, `sshd_config`, `pam.d`, `profile.d`, `ld.so.conf*`, `sudoers`, `sudoers.d` |
+| ports | | ports TCP et UDP en écoute (`/proc/net`), sauf les ports éphémères (≥ 32768) de la boucle locale et de l'UDP, qui changent chaque jour |
+| connexions SSH | une connexion de root par mot de passe | qui se connecte, et d'où (fin de `auth.log`, sinon journal de systemd, aussi dans les conteneurs et les VM Incus) |
+
+Le journal de systemd d'une VM Incus (un nœud k3s, souvent) est lu par l'API de fichiers de son agent, puis par le `journalctl` de l'hôte ; rien n'est exécuté dans la VM. Les fichiers du journal système sont lus du plus récent au plus ancien, au plus quatre et 128 Mo par passage, copiés sur le disque de l'hôte (à côté de la base), jamais en mémoire, puis effacés. Avec les réglages par défaut de journald, le fichier actif tient toujours dans ce budget ; sinon le contrôle reste impossible, et le motif dit le réglage qui le rend lisible (`SystemMaxFileSize=128M` dans le `journald.conf` de la VM).
+
+## Le premier passage, puis les écarts
+
+**Le premier passage dresse l'état de la machine**, il ne juge pas. Ce qu'il a trouvé s'affiche comme *référence à valider* : relisez-le, puis validez. La validation ne vaut que pour la liste que vous avez vue : un élément arrivé entre-temps la refuse (409) et se relit.
+
+Après, tout écart (nouveau compte, nouvelle clé, nouveau port, fichier modifié, élément disparu) devient un signal. Vous le classez *en cours*, *risque accepté* (il entre alors dans la référence) ou *faux positif*. Après une mise à jour d'Argonis qui fait suivre un nouveau genre d'élément, ses lignes sont à relire et restent surveillées jusqu'à la validation : un changement avant la validation est un écart ordinaire. Une ligne qui disparaît avant la validation sort de la liste à relire, mais son signal « Disparu » reste ouvert jusqu'à ce que vous le régliez. **Tant que la référence n'est pas validée, seules les règles absolues alertent** : un implant déjà présent le premier jour ne passe donc pas inaperçu.
+
+Les alertes ont le format `ARGONIS [!] #INTRUSION - machine`, puis le changement le plus grave, combien d'autres et quoi faire si ce n'est pas vous (« Pas vous : retirez sa ligne de /root/.ssh/authorized_keys »). Le seuil se règle (`intrusion.alert_min`, `ARGONIS_INTRUSION_ALERT_MIN` : `critique`, `haute` par défaut, `moyenne`).
+
+Un écart est de gravité haute, donc alerte au seuil par défaut, quand il ouvre un accès : clé SSH, compte de connexion, membre d'un groupe d'administration (sudo, docker, lxd…), sudoers, fichier de démarrage, tâche planifiée ou unité systemd hors paquet, port joignable depuis le réseau. Les autres écarts restent au dashboard et dans le rapport de la semaine. Une mise à jour de paquets ordinaire ne produit ni signal ni alerte : un fichier qui redevient exactement celui de son paquet suit la référence. La mise en route sur plusieurs machines, et le premier contrôle après une mise à jour d'Argonis, n'envoient qu'un message pour tout le parc.
+
+**Un contrôle qui n'a pas pu lire ses fichiers n'est jamais « propre »** : il est signalé *impossible* avec son motif (machine arrêtée, journal d'authentification absent ou trop gros, droits). Une instance arrêtée est enregistrée *impossible* (« machine arrêtée »), jamais laissée sur un ancien « rien à signaler » ; la page ne montre pas « propre » un passage de plus de 36 h. Un passage qui dépasse son temps est marqué *incomplet* : le budget borne aussi une lecture qui ne reviendrait pas, et les contrôles non faits sont refaits au passage suivant. Un dossier suivi de plus de 2000 entrées est refusé (contrôle impossible) plutôt que lu pendant des heures.
+
+## Il ne gêne pas les applications
+
+Le contrôle est lent à dessein : une machine à la fois, un fichier à la fois, au plus 50 fichiers et 5 Mio par seconde, 1 Mio par fichier, fin des journaux seulement, priorité CPU minimale du fil sous Linux, 10 minutes au plus par machine, heure creuse. Un fichier dont la taille et la date n'ont pas changé n'est pas relu. Chaque passage note ce qu'il a coûté (durée, fichiers, octets, CPU), affiché dans l'onglet.
+
+Fréquence et heure : `intrusion.interval` (`ARGONIS_INTRUSION_INTERVAL`, `24h`, au moins `1h` ; `off` le coupe) et `intrusion.hour` (`ARGONIS_INTRUSION_HOUR`, `3`, heure du serveur), dans **Réglages › Analyses**.
+
+## Ce que ce contrôle ne voit pas
+
+- Il lit des fichiers : un attaquant qui a pris **root** sur une machine peut les falsifier. Il peut aussi remettre à l'identique la taille et la date d'un fichier modifié, et ce fichier ne sera alors pas relu. Un contrôle fait depuis l'hôte n'est pas une preuve contre un attaquant qui contrôle l'hôte.
+- Un **rootkit dans le noyau** peut cacher un fichier, un compte ou un port au contrôle, qui lit les fichiers tels que le noyau les montre. « D'origine » repose sur la base des paquets, qu'un attaquant root peut aussi réécrire.
+- Ce qui ne vit qu'**en mémoire** (programme lancé puis effacé, code injecté dans un processus) ne laisse rien dans les fichiers relus.
+- Il ne vérifie pas encore l'intégrité des programmes (`dpkg --verify`), les processus en cours, les fichiers SUID ni les modules du noyau : c'est l'étape suivante, plus coûteuse, qui devra être répartie sur plusieurs jours.
+- Il ne regarde pas à l'intérieur des conteneurs ni des pods (seuls les ports qu'ils publient sur l'hôte sont vus) : pour cela, Falco et CrowdSec, quand ils tournent déjà dans vos clusters.
+- Il ne bloque rien et ne nettoie rien : il alerte, la réponse est à vous.
+- Dans un cluster Kubernetes, le collecteur ne contrôle pas son propre conteneur ; il contrôle les instances Incus qu'il peut lire.

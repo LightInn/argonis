@@ -78,7 +78,7 @@ func TestRecheckLocal(t *testing.T) {
 	}
 
 	// Une analyse finie avant que le collecteur ne prenne la demande ne la close pas.
-	must(t, st.FinishRechecks(ctx, time.Now(), nil))
+	must(t, st.FinishRechecks(ctx, time.Now(), RecheckEnd{}))
 	if recheckOf(t, st, local.ID).Done() {
 		t.Fatal("close sans que ses cibles aient été relues")
 	}
@@ -93,9 +93,9 @@ func TestRecheckLocal(t *testing.T) {
 	if ids, _ := st.TakeTargetScans(ctx); len(ids) != 0 {
 		t.Fatalf("demandes prises deux fois : %v", ids)
 	}
-	must(t, st.FinishRechecks(ctx, time.Now(), nil))
+	must(t, st.FinishRechecks(ctx, time.Now(), RecheckEnd{}))
 	r = recheckOf(t, st, local.ID)
-	if !r.Done() || r.Message != "" {
+	if !r.Done() || len(r.Unread) != 0 || len(r.Read()) != 1 || r.Read()[0].ID != "vps1/container:app" {
 		t.Fatalf("après l'analyse : %+v", r)
 	}
 
@@ -108,7 +108,7 @@ func TestRecheckLocal(t *testing.T) {
 	}
 }
 
-// Une analyse en échec close les revérifications qu'elle avait prises, avec l'erreur.
+// Une analyse en échec close les revérifications qu'elle avait prises : aucune cible relue.
 func TestRecheckRunError(t *testing.T) {
 	ctx := context.Background()
 	st, local, _ := recheckFixture(t)
@@ -116,9 +116,53 @@ func TestRecheckRunError(t *testing.T) {
 	must(t, err)
 	_, err = st.TakeTargetScans(ctx)
 	must(t, err)
-	must(t, st.FinishRechecks(ctx, time.Now(), errors.New("Docker injoignable")))
+	must(t, st.FinishRechecks(ctx, time.Now(), RecheckEnd{Err: errors.New("Docker injoignable")}))
 	r := recheckOf(t, st, local.ID)
-	if !r.Done() || !strings.Contains(r.Message, "Docker injoignable") {
+	if !r.Done() || len(r.Read()) != 0 || !slices.Equal(r.UnreadReasons(), []string{"analyse en échec : Docker injoignable"}) {
+		t.Fatalf("revérification : %+v", r)
+	}
+}
+
+// Une cible que le collecteur n'a pas pu relire (machine introuvable, image illisible) est
+// notée avec sa raison ; un rapprochement incomplet ne permet de conclure sur aucune.
+func TestRecheckUnread(t *testing.T) {
+	ctx := context.Background()
+	st, local, _ := recheckFixture(t)
+	_, err := st.RequestRecheck(ctx, local.ID)
+	must(t, err)
+	// Avant la prise, rien n'est noté : ce n'est pas l'analyse de cette revérification.
+	must(t, st.RecheckUnread(ctx, map[string]string{"vps1/container:app": "trop tôt"}))
+	_, err = st.TakeTargetScans(ctx)
+	must(t, err)
+	must(t, st.RecheckUnread(ctx, map[string]string{"vps1/container:app": "vps1 : machine introuvable", "autre": "x"}))
+	must(t, st.FinishRechecks(ctx, time.Now(), RecheckEnd{}))
+	r := recheckOf(t, st, local.ID)
+	if !r.Done() || len(r.Read()) != 0 || !slices.Equal(r.UnreadReasons(), []string{"vps1 : machine introuvable"}) {
+		t.Fatalf("revérification : %+v", r)
+	}
+
+	// Une nouvelle demande, relue par un rapprochement partiel : rien n'est conclu non plus.
+	_, err = st.RequestRecheck(ctx, local.ID)
+	must(t, err)
+	_, err = st.TakeTargetScans(ctx)
+	must(t, err)
+	must(t, st.FinishRechecks(ctx, time.Now(), RecheckEnd{Incomplete: "3 fiches OSV non récupérées"}))
+	r = recheckOf(t, st, local.ID)
+	if !r.Done() || len(r.Read()) != 0 || !strings.HasPrefix(r.UnreadReasons()[0], "rapprochement incomplet : 3 fiches") {
+		t.Fatalf("revérification : %+v", r)
+	}
+}
+
+// Une revérification d'avant le suivi par cible garde son message comme raison : sans savoir
+// quelles cibles il concerne, aucune n'est tenue pour relue.
+func TestRecheckLegacyMessage(t *testing.T) {
+	ctx := context.Background()
+	st, local, _ := recheckFixture(t)
+	_, err := st.db.ExecContext(ctx, `INSERT INTO rechecks(action_id, title, vulns, requested_at, done_at, message) VALUES (?, 't', 'DEBIAN-1', ?, ?, 'sec1 non relu : disque plein')`,
+		local.ID, now(), now())
+	must(t, err)
+	r := recheckOf(t, st, local.ID)
+	if len(r.Read()) != 0 || !slices.Equal(r.UnreadReasons(), []string{"sec1 non relu : disque plein"}) {
 		t.Fatalf("revérification : %+v", r)
 	}
 }
@@ -133,7 +177,7 @@ func TestRecheckSecondary(t *testing.T) {
 	if ids, _ := st.TakeTargetScans(ctx); len(ids) != 0 {
 		t.Fatalf("cibles d'un secondaire demandées au collecteur : %v", ids)
 	}
-	must(t, st.FinishRechecks(ctx, time.Now(), nil))
+	must(t, st.FinishRechecks(ctx, time.Now(), RecheckEnd{}))
 	if recheckOf(t, st, remote.ID).Done() {
 		t.Fatal("close avant que le secondaire n'ait relu sa machine")
 	}
@@ -144,17 +188,17 @@ func TestRecheckSecondary(t *testing.T) {
 	}
 	must(t, st.FinishNodeTask(ctx, "sec1", task.ID, true, "inventaire envoyé"))
 	// Une analyse partie avant la fin de la tâche (même seconde) n'a peut-être pas l'inventaire.
-	must(t, st.FinishRechecks(ctx, time.Now().Add(-time.Second), nil))
+	must(t, st.FinishRechecks(ctx, time.Now().Add(-time.Second), RecheckEnd{}))
 	if recheckOf(t, st, remote.ID).Done() {
 		t.Fatal("close par une analyse partie avant la fin de la tâche")
 	}
-	must(t, st.FinishRechecks(ctx, time.Now().Add(2*time.Second), nil))
-	if r := recheckOf(t, st, remote.ID); !r.Done() || r.Message != "" {
+	must(t, st.FinishRechecks(ctx, time.Now().Add(2*time.Second), RecheckEnd{}))
+	if r := recheckOf(t, st, remote.ID); !r.Done() || len(r.Unread) != 0 || len(r.Read()) != 1 {
 		t.Fatalf("après l'analyse suivante : %+v", r)
 	}
 }
 
-// Un secondaire en échec : la revérification se close et dit pourquoi.
+// Un secondaire en échec : la revérification se close, ses cibles non relues, et dit pourquoi.
 func TestRecheckSecondaryFailed(t *testing.T) {
 	ctx := context.Background()
 	st, _, remote := recheckFixture(t)
@@ -163,8 +207,23 @@ func TestRecheckSecondaryFailed(t *testing.T) {
 	task, _, err := st.TakeNodeTask(ctx, "sec1", "test")
 	must(t, err)
 	must(t, st.FinishNodeTask(ctx, "sec1", task.ID, false, "disque plein"))
-	must(t, st.FinishRechecks(ctx, time.Now().Add(2*time.Second), nil))
-	if r := recheckOf(t, st, remote.ID); !r.Done() || !strings.Contains(r.Message, "sec1 non relu : disque plein") {
+	must(t, st.FinishRechecks(ctx, time.Now().Add(2*time.Second), RecheckEnd{}))
+	if r := recheckOf(t, st, remote.ID); !r.Done() || len(r.Read()) != 0 || !slices.Equal(r.UnreadReasons(), []string{"sec1 : disque plein"}) {
+		t.Fatalf("revérification : %+v", r)
+	}
+}
+
+// Un secondaire muet : sa tâche expire, ses cibles ne sont pas relues (« sec1 n'a pas répondu »).
+func TestRecheckSecondarySilent(t *testing.T) {
+	ctx := context.Background()
+	st, _, remote := recheckFixture(t)
+	_, err := st.RequestRecheck(ctx, remote.ID)
+	must(t, err)
+	old := time.Now().UTC().Add(-TaskTTL - time.Minute).Format(time.RFC3339)
+	_, err = st.db.ExecContext(ctx, `UPDATE node_tasks SET requested_at=? WHERE node='sec1'`, old)
+	must(t, err)
+	must(t, st.FinishRechecks(ctx, time.Now().Add(2*time.Second), RecheckEnd{}))
+	if r := recheckOf(t, st, remote.ID); !r.Done() || len(r.Read()) != 0 || !slices.Equal(r.UnreadReasons(), []string{"sec1 n'a pas répondu"}) {
 		t.Fatalf("revérification : %+v", r)
 	}
 }

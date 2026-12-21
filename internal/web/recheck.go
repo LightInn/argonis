@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,8 +23,9 @@ import (
 const (
 	recheckNone    = ""        // jamais revérifié (ou il y a plus de store.RecheckKeep)
 	recheckPending = "pending" // le collecteur relit les cibles
-	recheckFixed   = "fixed"   // plus aucune des failles revérifiées n'est corrigée par ce geste
-	recheckStill   = "still"   // il en reste
+	recheckFixed   = "fixed"   // toutes les cibles relues, plus aucune faille revérifiée corrigée par ce geste
+	recheckStill   = "still"   // le geste s'applique encore à une cible relue
+	recheckUnread  = "unread"  // des cibles non relues, et rien sur celles relues : aucune conclusion
 )
 
 // recheckSlow : au-delà, une revérification en cours fait dire que le collecteur tarde.
@@ -33,10 +35,12 @@ const recheckSlow = 30 * time.Minute
 type recheckView struct {
 	ActionID         string
 	State            string
-	Remaining, Total int
+	Remaining, Total int       // toutes les cibles relues : failles encore là, failles revérifiées
 	At               time.Time // fin de la revérification (début tant qu'elle est en cours)
-	Message          string
-	StatusURL        string // sondage tant que State vaut pending
+	Message          string    // la revérification tarde, ou la demande n'a pas pu être déposée
+	Unread           []string  // ce qui n'a pas été relu, et pourquoi (« node2 n'a pas répondu »)
+	StillOn          string    // revérification partielle : les cibles relues où le geste s'applique encore
+	StatusURL        string    // sondage tant que State vaut pending
 }
 
 func recheckStatusURL(actionID string) string {
@@ -46,12 +50,15 @@ func recheckStatusURL(actionID string) string {
 // newRecheckView : l'état de la revérification r (ok faux : aucune) du geste actionID ; a est
 // le geste tel que le plan affiché le décrit, nil s'il en a disparu. fresh : ce plan contient
 // tout ce que l'analyse a écrit (sinon la revérification reste « en cours » le temps du calcul).
+//
+// Rien n'est conclu sur une cible non relue : « Corrigé » demande que toutes les cibles du
+// geste aient été relues ; « Encore là », que le geste s'applique encore à l'une des relues.
 func newRecheckView(actionID string, r store.Recheck, ok bool, a *store.Action, fresh bool) recheckView {
 	v := recheckView{ActionID: actionID}
 	if !ok {
 		return v
 	}
-	v.Message = r.Message
+	v.Unread = r.UnreadReasons()
 	if !r.Done() || !fresh {
 		v.State, v.At, v.StatusURL = recheckPending, r.RequestedAt, recheckStatusURL(actionID)
 		if !r.Done() && time.Since(r.RequestedAt) > recheckSlow {
@@ -59,10 +66,24 @@ func newRecheckView(actionID string, r store.Recheck, ok bool, a *store.Action, 
 		}
 		return v
 	}
-	v.At, v.Total, v.Remaining = r.DoneAt, len(r.Vulns), r.Remaining(a)
-	v.State = recheckFixed
-	if v.Remaining > 0 {
-		v.State = recheckStill
+	v.At, v.Total = r.DoneAt, len(r.Vulns)
+	if len(v.Unread) == 0 {
+		v.Remaining = r.Remaining(a)
+		v.State = recheckFixed
+		if v.Remaining > 0 {
+			v.State = recheckStill
+		}
+		return v
+	}
+	var still []string
+	for _, t := range r.Read() {
+		if a != nil && a.OnTarget(t.ID) && !slices.Contains(still, t.Name) {
+			still = append(still, t.Name)
+		}
+	}
+	v.State = recheckUnread
+	if len(still) > 0 {
+		v.State, v.StillOn = recheckStill, strings.Join(still, ", ")
 	}
 	return v
 }

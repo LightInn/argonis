@@ -153,6 +153,11 @@ func (a *Action) Merged() []string { return a.merged }
 // Fixed : toutes les failles que le geste corrige, triées (Vulns n'en garde que trente).
 func (a *Action) Fixed() []string { return slices.Sorted(maps.Keys(a.fixed)) }
 
+// OnTarget dit si le geste s'applique à la cible id (elle, ou l'un des réplicas rassemblés).
+func (a *Action) OnTarget(id string) bool {
+	return slices.ContainsFunc(a.Targets, func(t ActionTarget) bool { return t.has(id) })
+}
+
 // État de la vérification des versions d'une action d'image ou de chart (Action.VersionCheck).
 const (
 	CheckNewer   = "newer"   // une version plus récente est connue : à monter

@@ -1,12 +1,14 @@
 package collector
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
 	"time"
 
 	"github.com/LightInn/argonis/internal/ingest"
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -47,7 +49,8 @@ func (c *Collector) inventoryMachine(ctx context.Context, name string, iv *Inven
 // InventoryTargets relit les cibles ids (revérification d'un geste), machine par machine : sur
 // chacune, l'hôte s'il en fait partie et les seuls conteneurs visés. Les autres cibles, leurs
 // paquets et l'état de leurs machines restent tels quels. Les secondaires relisent les leurs
-// d'eux-mêmes (tâche « scan ») : leurs cibles n'arrivent pas ici.
+// d'eux-mêmes (tâche « scan ») : leurs cibles n'arrivent pas ici. Chaque cible qui n'a pas pu
+// être relue est notée avec sa raison (store.RecheckUnread) : la revérification n'en conclut rien.
 func (c *Collector) InventoryTargets(ctx context.Context, ids []string) ([]string, error) {
 	warnings, err := c.refreshCoolify(ctx)
 	if err != nil {
@@ -57,12 +60,31 @@ func (c *Collector) InventoryTargets(ctx context.Context, ids []string) ([]strin
 	if err != nil {
 		return warnings, err
 	}
+	unread := map[string]string{}
+	for _, id := range ids {
+		if !slices.ContainsFunc(places, func(p store.TargetPlace) bool { return p.ID == id }) {
+			unread[id] = id + " n'est plus connue d'Argonis"
+		}
+	}
 	byNode := map[string][]store.TargetPlace{}
 	for _, p := range places {
 		byNode[p.Node] = append(byNode[p.Node], p)
 	}
 	machines, w := c.machinesOf(ctx, byNode)
 	warnings = append(warnings, w...)
+	w, err = c.inventoryNodes(ctx, machines, byNode, unread)
+	warnings = append(warnings, w...)
+	// Même interrompue, l'analyse dit ce qu'elle n'a pas relu.
+	if uerr := c.Store.RecheckUnread(context.WithoutCancel(ctx), unread); uerr != nil {
+		warnings = append(warnings, "revérifications : "+uerr.Error())
+	}
+	return warnings, err
+}
+
+// inventoryNodes relit, machine par machine, les cibles de byNode, et note dans unread celles
+// qui n'ont pas pu l'être.
+func (c *Collector) inventoryNodes(ctx context.Context, machines map[string]Inventorier, byNode map[string][]store.TargetPlace, unread map[string]string) ([]string, error) {
+	var warnings []string
 	for _, node := range slices.Sorted(maps.Keys(byNode)) {
 		if ctx.Err() != nil {
 			return warnings, ctx.Err()
@@ -70,14 +92,20 @@ func (c *Collector) InventoryTargets(ctx context.Context, ids []string) ([]strin
 		iv, ok := machines[node]
 		if !ok {
 			warnings = append(warnings, node+" : machine introuvable, ses cibles n'ont pas été relues")
+			for _, p := range byNode[node] {
+				unread[p.ID] = node + " : machine introuvable (arrêtée, renommée ou supprimée)"
+			}
 			continue
 		}
-		w, err := c.inventorySome(ctx, node, &iv, byNode[node])
+		w, err := c.inventorySome(ctx, node, &iv, byNode[node], unread)
 		for _, x := range w {
 			warnings = append(warnings, node+" : "+x)
 		}
 		if err != nil {
 			warnings = append(warnings, node+" : "+err.Error())
+			for _, p := range byNode[node] {
+				unread[p.ID] = cmp.Or(unread[p.ID], node+" : "+err.Error())
+			}
 		}
 	}
 	return warnings, nil
@@ -108,8 +136,8 @@ func (c *Collector) machinesOf(ctx context.Context, byNode map[string][]store.Ta
 }
 
 // inventorySome relit, sur une machine, l'hôte s'il est visé et les conteneurs visés, puis
-// enregistre ce seul inventaire.
-func (c *Collector) inventorySome(ctx context.Context, node string, iv *Inventorier, places []store.TargetPlace) ([]string, error) {
+// enregistre ce seul inventaire. Il note dans unread les cibles visées qu'il n'a pas relues.
+func (c *Collector) inventorySome(ctx context.Context, node string, iv *Inventorier, places []store.TargetPlace, unread map[string]string) ([]string, error) {
 	host := false
 	ids := make([]string, 0, len(places))
 	want := map[string]bool{}
@@ -131,5 +159,39 @@ func (c *Collector) inventorySome(ctx context.Context, node string, iv *Inventor
 	if err != nil {
 		return r.Warnings, err
 	}
-	return r.Warnings, ingest.ApplyTargets(ctx, c.Store, node, r, ids)
+	if err := ingest.ApplyTargets(ctx, c.Store, node, r, ids); err != nil {
+		return r.Warnings, err
+	}
+	for _, p := range places {
+		if why := notRead(node, p, &r); why != "" {
+			unread[p.ID] = why
+		}
+	}
+	return r.Warnings, nil
+}
+
+// notRead dit pourquoi l'inventaire partiel r n'a pas relu la cible p ("" : relue). Une
+// cible qui garde ses paquets précédents (hôte ou image illisible, liste des conteneurs
+// indisponible) ou qui n'est plus là n'a pas été revérifiée : rien n'est conclu sur elle.
+func notRead(node string, p store.TargetPlace, r *report.Report) string {
+	if p.Kind == store.KindHost {
+		switch {
+		case r.NoHost:
+			return node + " : hôte non lu (lecture de l'hôte désactivée sur cette machine)"
+		case r.Host.Error != "":
+			return node + " : hôte illisible (" + r.Host.Error + ")"
+		}
+		return ""
+	}
+	if !r.DockerOK {
+		return p.Name + " : liste des conteneurs indisponible sur " + node
+	}
+	i := slices.IndexFunc(r.Containers, func(c report.Container) bool { return ingest.TargetID(node, store.KindContainer, c.Name) == p.ID })
+	if i < 0 {
+		return p.Name + " n'est plus en marche sur " + node
+	}
+	if inv := r.Images[r.Containers[i].ImageID]; inv.Error != "" {
+		return p.Name + " : image illisible (" + inv.Error + ")"
+	}
+	return ""
 }

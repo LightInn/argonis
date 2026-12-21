@@ -4,11 +4,13 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/LightInn/argonis/internal/docker"
 	"github.com/LightInn/argonis/internal/inventory"
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
@@ -80,7 +82,7 @@ func TestRecheckReadsOnlyTheTargets(t *testing.T) {
 		t.Fatalf("cibles : %+v", ov.Targets)
 	}
 	m, err := st.Rechecks(ctx)
-	if err != nil || !m[actionID].Done() || m[actionID].Message != "" {
+	if err != nil || !m[actionID].Done() || len(m[actionID].Unread) != 0 {
 		t.Fatalf("revérification : %+v %v", m[actionID], err)
 	}
 	if plan, _ := st.Actions(ctx, "", ""); slices.ContainsFunc(plan.Actions, func(a store.Action) bool { return a.ID == actionID }) {
@@ -88,6 +90,74 @@ func TestRecheckReadsOnlyTheTargets(t *testing.T) {
 	}
 	if scans, _ := st.Scans(ctx, 1); scans[0].Kind != KindTarget || scans[0].Status != "ok" {
 		t.Fatalf("historique : %+v", scans)
+	}
+}
+
+// Le conteneur du geste n'est plus là quand le collecteur le relit (QA v0.15.0) : la
+// revérification le dit, et ne conclut pas « corrigé » alors que le geste a quitté le plan.
+func TestRecheckTargetGone(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	dk := &fakeDocker{containers: []docker.Container{
+		{Name: "app123-104512345678", Image: "ghcr.io/lightinn/blog:latest", ImageID: "sha256:blog", State: "running"},
+	}}
+	c := &Collector{Store: st, Coolify: fakeCoolify{}, OSV: &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}, Node: "srv", Version: "test", Interval: time.Hour}
+	c.Inventorier = Inventorier{
+		Runtime: dk, HostRoot: "/", HostName: "srv", TmpDir: t.TempDir(),
+		ScanHost: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
+		ScanImage: func(context.Context, string) ([]inventory.Package, error) {
+			return []inventory.Package{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15", Location: "app/package-lock.json"}}, nil
+		},
+	}
+	if err := c.Run(ctx, KindFull); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := st.Actions(ctx, "", "srv/container:app123")
+	if err != nil || len(plan.Actions) != 1 {
+		t.Fatalf("geste du blog : %+v, %v", plan.Actions, err)
+	}
+	actionID := plan.Actions[0].ID
+	if _, err := st.RequestRecheck(ctx, actionID); err != nil {
+		t.Fatal(err)
+	}
+	dk.containers = nil
+	kind, targets, _ := c.nextScan(ctx, 24*time.Hour, 24*time.Hour)
+	if err := c.pass(ctx, kind, targets); err != nil {
+		t.Fatal(err)
+	}
+	m, err := st.Rechecks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := m[actionID]
+	if !r.Done() || len(r.Read()) != 0 || len(r.UnreadReasons()) != 1 || !strings.Contains(r.UnreadReasons()[0], "n'est plus en marche sur srv") {
+		t.Fatalf("revérification : %+v", r)
+	}
+}
+
+// notRead : pourquoi une cible visée n'a pas été relue par l'inventaire partiel.
+func TestNotRead(t *testing.T) {
+	host := store.TargetPlace{ID: "srv/host", Node: "srv", Kind: store.KindHost, Name: "srv"}
+	app := store.TargetPlace{ID: "srv/container:app", Node: "srv", Kind: store.KindContainer, Name: "app"}
+	ok := report.Report{DockerOK: true, Containers: []report.Container{{Name: "app", ImageID: "sha256:a"}}, Images: map[string]report.Inventory{}}
+	cases := []struct {
+		name string
+		p    store.TargetPlace
+		r    report.Report
+		want string
+	}{
+		{"hôte relu", host, ok, ""},
+		{"hôte illisible", host, report.Report{Host: report.Inventory{Error: "dpkg illisible"}}, "srv : hôte illisible (dpkg illisible)"},
+		{"hôte non lu", host, report.Report{NoHost: true}, "srv : hôte non lu (lecture de l'hôte désactivée sur cette machine)"},
+		{"conteneur relu", app, ok, ""},
+		{"liste indisponible", app, report.Report{}, "app : liste des conteneurs indisponible sur srv"},
+		{"conteneur parti", app, report.Report{DockerOK: true}, "app n'est plus en marche sur srv"},
+		{"image illisible", app, report.Report{DockerOK: true, Containers: ok.Containers, Images: map[string]report.Inventory{"sha256:a": {Error: "export impossible"}}}, "app : image illisible (export impossible)"},
+	}
+	for _, tc := range cases {
+		if got := notRead("srv", tc.p, &tc.r); got != tc.want {
+			t.Errorf("%s : %q, attendu %q", tc.name, got, tc.want)
+		}
 	}
 }
 

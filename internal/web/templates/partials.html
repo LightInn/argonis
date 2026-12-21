@@ -384,7 +384,9 @@
 {{define "recheck"}}<div class="act-recheck" id="recheck-{{anchor .ActionID}}"{{if eq .State "pending"}} hx-get="{{.StatusURL}}" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
 {{if eq .State "pending"}}<p class="small"><span class="dot busy"></span> Revérification en cours : Argonis relit les cibles de ce geste, puis les rapproche des avis…{{if .Message}} <span class="muted">{{.Message}}</span>{{end}}</p>
 {{else}}{{if eq .State "fixed"}}<p class="small"><b class="ok-text">Corrigé ✓</b> <span class="muted">revérifié {{ago .At}}{{if .Total}} : {{plural .Total "la faille revérifiée a disparu" "les failles revérifiées ont disparu"}}{{end}}</span></p>
-{{else if eq .State "still"}}<p class="small"><b class="err-text">Encore là</b> <span class="muted">revérifié {{ago .At}} : {{.Remaining}} des {{.Total}} {{plural .Total "faille" "failles"}} {{plural .Remaining "toujours présente" "toujours présentes"}}</span></p>{{end}}
+{{else if eq .State "still"}}<p class="small"><b class="err-text">Encore là</b> <span class="muted">revérifié {{ago .At}} : {{if .StillOn}}le geste s'applique encore à {{.StillOn}}{{else}}{{.Remaining}} des {{.Total}} {{plural .Total "faille" "failles"}} {{plural .Remaining "toujours présente" "toujours présentes"}}{{end}}</span></p>
+{{else if eq .State "unread"}}<p class="small"><b>Non revérifié</b> <span class="muted">{{ago .At}} : rien n'est conclu sur ce qu'Argonis n'a pas pu relire</span></p>{{end}}
+{{range .Unread}}<p class="muted small">{{.}} : non revérifié</p>{{end}}
 {{if .Message}}<p class="muted small">{{.Message}}</p>{{end}}
 <form hx-post="/actions/recheck" hx-target="closest .act-recheck" hx-swap="outerHTML"><input type="hidden" name="action" value="{{.ActionID}}">
   <button class="linkbtn" title="C'est fait ? Argonis relit les seules cibles de ce geste, sans attendre le prochain tour">Revérifier</button>

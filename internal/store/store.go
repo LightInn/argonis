@@ -269,6 +269,9 @@ var columnMigrations = []columnMigration{
 	addColumn("intrusion_baselines", "expected", `INTEGER NOT NULL DEFAULT 0`),
 	addColumn("intrusion_baselines", "reason", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_runs", "unavailable", `TEXT NOT NULL DEFAULT '{}'`),
+	// Revérification d'un geste : ses cibles et celles qui n'ont pas pu être relues.
+	addColumn("rechecks", "targets", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("rechecks", "unread", `TEXT NOT NULL DEFAULT ''`),
 	// Description du NIST, résumé des fiches qui n'en ont pas : les CVE déjà interrogées
 	// sont redemandées au prochain passage pour la recevoir.
 	{"nvd", "description", []string{

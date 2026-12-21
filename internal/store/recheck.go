@@ -1,10 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
-	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +17,9 @@ import (
 // seules cibles du geste : une demande « target:<id> » par cible du principal (le collecteur
 // relit ces cibles et rien d'autre), une tâche « scan » par secondaire concerné. Une fois
 // tout relu puis rapproché, la revérification est close ; le dashboard compare alors les
-// failles que le geste corrigeait à la demande avec celles qu'il corrige encore.
+// failles que le geste corrigeait à la demande avec celles qu'il corrige encore. Une cible
+// qui n'a pas pu être relue (machine introuvable, secondaire muet, analyse en échec, image
+// illisible) est notée avec sa raison : rien n'est conclu sur elle.
 const recheckSchema = `
 CREATE TABLE IF NOT EXISTS rechecks (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -26,7 +30,9 @@ CREATE TABLE IF NOT EXISTS rechecks (
 	local INTEGER NOT NULL DEFAULT 0,   -- cibles du principal : 1 à relire, 2 prises par le collecteur, 0 relues
 	tasks TEXT NOT NULL DEFAULT '',     -- tâches « scan » des secondaires (identifiants, séparés par des virgules)
 	done_at TEXT NOT NULL DEFAULT '',
-	message TEXT NOT NULL DEFAULT ''    -- ce qui n'a pas pu être relu
+	message TEXT NOT NULL DEFAULT '',   -- avant v0.15 : ce qui n'a pas pu être relu (voir unread)
+	targets TEXT NOT NULL DEFAULT '',   -- cibles du geste à la demande (JSON, []RecheckTarget)
+	unread TEXT NOT NULL DEFAULT ''     -- cibles non relues et pourquoi (JSON, id → raison)
 );
 CREATE INDEX IF NOT EXISTS rechecks_action ON rechecks(action_id, id);
 `
@@ -52,11 +58,62 @@ type Recheck struct {
 	Vulns       []string // failles que le geste corrigeait à la demande
 	RequestedAt time.Time
 	DoneAt      time.Time // zéro tant que l'analyse n'est pas finie
-	Message     string    // ce qui n'a pas pu être relu (secondaire muet, analyse en échec)
+	Targets     []RecheckTarget
+	// Unread : les cibles qui n'ont pas pu être relues, et pourquoi (« node2 n'a pas
+	// répondu »). Une revérification d'avant leur suivi y met son message sous la clé "".
+	Unread map[string]string
+
+	local int    // recheckLocal*
+	tasks string // tâches « scan » des secondaires
+}
+
+// RecheckTarget : une cible du geste à la demande de revérification.
+type RecheckTarget struct {
+	ID        string `json:"id"`
+	Node      string `json:"node"`
+	Name      string `json:"name"`
+	Secondary bool   `json:"secondary,omitempty"` // relue par son secondaire (tâche « scan »)
 }
 
 // Done dit si la revérification est close.
 func (r Recheck) Done() bool { return !r.DoneAt.IsZero() }
+
+// Read : les cibles effectivement relues, seules à permettre une conclusion.
+func (r Recheck) Read() []RecheckTarget {
+	if _, legacy := r.Unread[""]; legacy {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(r.Targets), func(t RecheckTarget) bool { _, ok := r.Unread[t.ID]; return ok })
+}
+
+// UnreadReasons : pourquoi des cibles n'ont pas été relues, sans doublon (plusieurs cibles
+// d'une machine muette n'en font qu'une), dans l'ordre des cibles.
+func (r Recheck) UnreadReasons() []string {
+	var out []string
+	add := func(m string) {
+		if m != "" && !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	add(r.Unread[""])
+	for _, t := range r.Targets {
+		add(r.Unread[t.ID])
+	}
+	return out
+}
+
+// markUnread note la raison des cibles de r que keep retient, sauf celles déjà notées.
+func markUnread(r *Recheck, reason string, keep func(RecheckTarget) bool) {
+	for _, t := range r.Targets {
+		if _, done := r.Unread[t.ID]; done || !keep(t) {
+			continue
+		}
+		if r.Unread == nil {
+			r.Unread = map[string]string{}
+		}
+		r.Unread[t.ID] = reason
+	}
+}
 
 // Remaining compte, parmi les failles revérifiées, celles que le geste corrige encore, tel
 // que le plan actuel le décrit (a). a nil : le geste a disparu du plan, il n'en reste aucune.
@@ -120,39 +177,29 @@ func insertRecheck(ctx context.Context, tx *sql.Tx, r *Recheck, ids []string) er
 	if err := expireTasks(ctx, tx); err != nil {
 		return err
 	}
-	local, secondaries, err := targetNodes(ctx, tx, ids)
-	if err != nil {
+	if err := recheckTargets(ctx, tx, r, ids); err != nil {
 		return err
 	}
 	ts := r.RequestedAt.Format(time.RFC3339)
-	for _, id := range local {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) VALUES (?, ?)`, ts, scanTargetPrefix+id); err != nil {
-			return err
-		}
+	local, secondaries, err := requestLocalReads(ctx, tx, r, ts)
+	if err != nil {
+		return err
 	}
-	var tasks, problems []string
-	for _, node := range secondaries {
-		id, err := requestNodeTask(ctx, tx, node, TaskScan)
-		if errors.Is(err, ErrUnknownTask) {
-			problems = append(problems, node+" ne peut pas être relu (secondaire retiré ou révoqué)")
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		tasks = append(tasks, strconv.FormatInt(id, 10))
+	tasks, err := requestNodeReads(ctx, tx, r, secondaries)
+	if err != nil {
+		return err
 	}
-	r.Message = strings.Join(problems, " ; ")
-	state, done := recheckLocalNone, ""
-	if len(local) > 0 {
-		state = recheckLocalAsked
+	r.local, r.tasks = recheckLocalNone, strings.Join(tasks, ",")
+	if local > 0 {
+		r.local = recheckLocalAsked
 	}
-	if len(local) == 0 && len(tasks) == 0 {
-		done = ts // rien à relire : close d'entrée, le message dit pourquoi
+	done := ""
+	if local == 0 && len(tasks) == 0 {
+		done = ts // rien à relire : close d'entrée, ses cibles non relues disent pourquoi
 		r.DoneAt = r.RequestedAt
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO rechecks(action_id, title, vulns, requested_at, local, tasks, done_at, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ActionID, r.Title, strings.Join(r.Vulns, "\n"), ts, state, strings.Join(tasks, ","), done, r.Message)
+	res, err := tx.ExecContext(ctx, `INSERT INTO rechecks(action_id, title, vulns, requested_at, local, tasks, done_at, targets, unread) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ActionID, r.Title, strings.Join(r.Vulns, "\n"), ts, r.local, r.tasks, done, jsonText(r.Targets), jsonText(r.Unread))
 	if err != nil {
 		return err
 	}
@@ -165,27 +212,81 @@ func insertRecheck(ctx context.Context, tx *sql.Tx, r *Recheck, ids []string) er
 	return err
 }
 
-// targetNodes répartit des cibles : celles du principal (et de ses machines), relues par le
-// collecteur, et les secondaires qui portent les autres.
-func targetNodes(ctx context.Context, tx *sql.Tx, ids []string) (local, secondaries []string, err error) {
-	for _, id := range ids {
-		var node, role string
-		err := tx.QueryRowContext(ctx, `SELECT t.node, COALESCE(n.role, '') FROM targets t LEFT JOIN nodes n ON n.name = t.node WHERE t.id=?`, id).Scan(&node, &role)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue // cible oubliée depuis le calcul du plan
+// requestLocalReads dépose une demande d'analyse par cible de r relue par le collecteur, et
+// rend leur nombre et les secondaires qui portent les autres.
+func requestLocalReads(ctx context.Context, tx *sql.Tx, r *Recheck, ts string) (int, []string, error) {
+	local := 0
+	var secondaries []string
+	for _, t := range r.Targets {
+		if _, gone := r.Unread[t.ID]; gone {
+			continue
 		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if role == RoleSecondary {
-			if !slices.Contains(secondaries, node) {
-				secondaries = append(secondaries, node)
+		if t.Secondary {
+			if !slices.Contains(secondaries, t.Node) {
+				secondaries = append(secondaries, t.Node)
 			}
 			continue
 		}
-		local = append(local, id)
+		local++
+		if _, err := tx.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) VALUES (?, ?)`, ts, scanTargetPrefix+t.ID); err != nil {
+			return 0, nil, err
+		}
 	}
 	return local, secondaries, nil
+}
+
+// requestNodeReads demande une tâche « scan » à chaque secondaire ; celles d'un secondaire
+// retiré ou révoqué sont notées non relues.
+func requestNodeReads(ctx context.Context, tx *sql.Tx, r *Recheck, secondaries []string) ([]string, error) {
+	var tasks []string
+	for _, node := range secondaries {
+		id, err := requestNodeTask(ctx, tx, node, TaskScan)
+		if errors.Is(err, ErrUnknownTask) {
+			markUnread(r, node+" ne peut pas être relu (secondaire retiré ou révoqué)", onNode(node))
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, strconv.FormatInt(id, 10))
+	}
+	return tasks, nil
+}
+
+// recheckTargets décrit les cibles ids de r : machine, nom, et si leur secondaire les relit
+// (les autres, celles du principal et de ses machines, sont relues par le collecteur). Une
+// cible oubliée depuis le calcul du plan est notée non relue.
+func recheckTargets(ctx context.Context, tx *sql.Tx, r *Recheck, ids []string) error {
+	for _, id := range ids {
+		t := RecheckTarget{ID: id, Name: id}
+		var role string
+		err := tx.QueryRowContext(ctx, `SELECT t.node, t.name, COALESCE(n.role, '') FROM targets t LEFT JOIN nodes n ON n.name = t.node WHERE t.id=?`, id).Scan(&t.Node, &t.Name, &role)
+		if errors.Is(err, sql.ErrNoRows) {
+			r.Targets = append(r.Targets, t)
+			markUnread(r, id+" n'est plus connue d'Argonis", func(x RecheckTarget) bool { return x.ID == id })
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		t.Secondary = role == RoleSecondary
+		r.Targets = append(r.Targets, t)
+	}
+	return nil
+}
+
+// onNode retient les cibles de la machine node.
+func onNode(node string) func(RecheckTarget) bool {
+	return func(t RecheckTarget) bool { return t.Node == node }
+}
+
+// jsonText : v en JSON, "" s'il est vide.
+func jsonText[T any](v T) string {
+	b, err := json.Marshal(v)
+	if err != nil || string(b) == "null" || string(b) == "{}" || string(b) == "[]" {
+		return ""
+	}
+	return string(b)
 }
 
 // TakeTargetScans consomme les demandes d'analyse de cibles (collecteur) et rend les cibles à
@@ -215,75 +316,116 @@ func (s *Store) TakeTargetScans(ctx context.Context) ([]string, error) {
 	return ids, err
 }
 
+// RecheckEnd : comment s'est finie l'analyse qui clôt des revérifications.
+type RecheckEnd struct {
+	Err error // l'analyse a échoué : rien n'est conclu sur les cibles qu'elle devait relire
+	// Incomplete : le rapprochement est partiel (fiches non récupérées), ce qu'il dit des
+	// failles absentes ne vaut rien ; rien n'est conclu sur ce qu'il a relu.
+	Incomplete string
+}
+
+// RecheckUnread note les cibles que l'analyse en cours n'a pas pu relire (collecteur), dans
+// les revérifications qu'elle a prises.
+func (s *Store) RecheckUnread(ctx context.Context, unread map[string]string) error {
+	if len(unread) == 0 {
+		return nil
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		rs, err := scanRechecks(ctx, tx, `WHERE done_at='' AND local=?`, recheckLocalTaken)
+		if err != nil {
+			return err
+		}
+		for i := range rs {
+			noteUnread(&rs[i], unread)
+			if _, err := tx.ExecContext(ctx, `UPDATE rechecks SET unread=? WHERE id=?`, jsonText(rs[i].Unread), rs[i].ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// noteUnread note dans r les cibles du collecteur que unread dit non relues.
+func noteUnread(r *Recheck, unread map[string]string) {
+	for _, t := range r.Targets {
+		if reason, ok := unread[t.ID]; ok && !t.Secondary {
+			markUnread(r, reason, func(x RecheckTarget) bool { return x.ID == t.ID })
+		}
+	}
+}
+
 // FinishRechecks close ce que l'analyse partie à started a relu (collecteur, après chaque
 // analyse) : la partie locale des revérifications prises avant elle, et les tâches des
 // secondaires finies avant son départ (leur inventaire, reçu avant la fin de la tâche, est
-// donc dans ce rapprochement). runErr non nul : l'analyse a échoué, les revérifications
-// prises sont closes avec l'erreur plutôt que d'attendre sans fin.
-func (s *Store) FinishRechecks(ctx context.Context, started time.Time, runErr error) error {
+// donc dans ce rapprochement). Une analyse en échec close les revérifications prises, leurs
+// cibles notées non relues, plutôt que de les laisser attendre sans fin.
+func (s *Store) FinishRechecks(ctx context.Context, started time.Time, end RecheckEnd) error {
 	start := started.UTC().Format(time.RFC3339)
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if err := expireTasks(ctx, tx); err != nil {
 			return err
 		}
-		if runErr != nil {
-			_, err := tx.ExecContext(ctx, `UPDATE rechecks SET local=?, done_at=?, message=? WHERE local=? AND done_at=''`,
-				recheckLocalNone, now(), "analyse en échec : "+clipMessage(runErr.Error()), recheckLocalTaken)
+		taken, err := scanRechecks(ctx, tx, `WHERE done_at='' AND local=?`, recheckLocalTaken)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE rechecks SET local=? WHERE local=? AND done_at=''`, recheckLocalNone, recheckLocalTaken); err != nil {
-			return err
+		for i := range taken {
+			r := &taken[i]
+			done := ""
+			switch {
+			case end.Err != nil:
+				markUnread(r, "analyse en échec : "+clipMessage(end.Err.Error()), func(RecheckTarget) bool { return true })
+				done = now()
+			case end.Incomplete != "":
+				markUnread(r, "rapprochement incomplet : "+clipMessage(end.Incomplete), func(t RecheckTarget) bool { return !t.Secondary })
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE rechecks SET local=?, done_at=?, unread=? WHERE id=?`,
+				recheckLocalNone, done, jsonText(r.Unread), r.ID); err != nil {
+				return err
+			}
 		}
-		return closeRelaid(ctx, tx, start)
+		if end.Err == nil {
+			return closeRelaid(ctx, tx, start, end.Incomplete)
+		}
+		return nil
 	})
 }
 
 // closeRelaid close les revérifications dont il ne restait que les secondaires à attendre,
-// quand toutes leurs tâches ont fini avant start.
-func closeRelaid(ctx context.Context, tx *sql.Tx, start string) error {
-	rs, err := scanRechecksTasks(ctx, tx)
+// quand toutes leurs tâches ont fini avant start. Les cibles d'un secondaire dont la tâche a
+// échoué ou expiré sont notées non relues, comme toutes celles des secondaires quand le
+// rapprochement est incomplet.
+func closeRelaid(ctx context.Context, tx *sql.Tx, start, incomplete string) error {
+	rs, err := scanRechecks(ctx, tx, `WHERE done_at='' AND local=?`, recheckLocalNone)
 	if err != nil {
 		return err
 	}
-	for _, r := range rs {
-		done, msg, err := tasksDone(ctx, tx, r.tasks, start)
+	for i := range rs {
+		r := &rs[i]
+		done, problems, err := tasksDone(ctx, tx, r.tasks, start)
 		if err != nil {
 			return err
 		}
 		if !done {
 			continue
 		}
-		msg = strings.Join(slices.DeleteFunc([]string{r.message, msg}, func(m string) bool { return m == "" }), " ; ")
-		if _, err := tx.ExecContext(ctx, `UPDATE rechecks SET done_at=?, message=? WHERE id=?`, now(), msg, r.id); err != nil {
+		for _, node := range slices.Sorted(maps.Keys(problems)) {
+			markUnread(r, problems[node], onNode(node))
+		}
+		if incomplete != "" {
+			markUnread(r, "rapprochement incomplet : "+clipMessage(incomplete), func(t RecheckTarget) bool { return t.Secondary })
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE rechecks SET done_at=?, unread=? WHERE id=?`, now(), jsonText(r.Unread), r.ID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-type recheckTasks struct {
-	id             int64
-	tasks, message string
-}
-
-// scanRechecksTasks : les revérifications dont il ne reste que les secondaires à attendre.
-func scanRechecksTasks(ctx context.Context, tx *sql.Tx) ([]recheckTasks, error) {
-	var out []recheckTasks
-	err := eachRow(ctx, tx, func(rows *sql.Rows) error {
-		var r recheckTasks
-		if err := rows.Scan(&r.id, &r.tasks, &r.message); err != nil {
-			return err
-		}
-		out = append(out, r)
-		return nil
-	}, `SELECT id, tasks, message FROM rechecks WHERE done_at='' AND local=?`, recheckLocalNone)
-	return out, err
-}
-
-// tasksDone dit si toutes les tâches de la liste sont finies avant start, et rend ce qu'en
-// disent celles qui ont échoué.
-func tasksDone(ctx context.Context, tx *sql.Tx, list, start string) (bool, string, error) {
-	var problems []string
+// tasksDone dit si toutes les tâches de la liste sont finies avant start, et rend, par
+// secondaire, pourquoi la sienne n'a rien relu (échec, ou secondaire muet).
+func tasksDone(ctx context.Context, tx *sql.Tx, list, start string) (bool, map[string]string, error) {
+	problems := map[string]string{}
 	for _, f := range strings.Split(list, ",") {
 		if f == "" {
 			continue
@@ -294,16 +436,18 @@ func tasksDone(ctx context.Context, tx *sql.Tx, list, start string) (bool, strin
 			continue // tâche oubliée (historique d'un mois) : plus rien à attendre
 		}
 		if err != nil {
-			return false, "", err
+			return false, nil, err
 		}
-		if status == TaskPending || status == TaskRunning || doneAt >= start {
-			return false, "", nil
-		}
-		if status != TaskOK {
-			problems = append(problems, fmt.Sprintf("%s non relu : %s", node, msg))
+		switch {
+		case status == TaskPending || status == TaskRunning || doneAt >= start:
+			return false, nil, nil
+		case status == TaskExpired:
+			problems[node] = node + " n'a pas répondu"
+		case status != TaskOK:
+			problems[node] = node + " : " + cmp.Or(msg, "échec de l'analyse")
 		}
 	}
-	return true, strings.Join(problems, " ; "), nil
+	return true, problems, nil
 }
 
 func clipMessage(m string) string {
@@ -332,17 +476,28 @@ func scanRechecks(ctx context.Context, q querier, where string, args ...any) ([]
 	var out []Recheck
 	err := eachRow(ctx, q, func(rows *sql.Rows) error {
 		var r Recheck
-		var vulns, req, done string
-		if err := rows.Scan(&r.ID, &r.ActionID, &r.Title, &vulns, &req, &done, &r.Message); err != nil {
+		var vulns, req, done, message, targets, unread string
+		if err := rows.Scan(&r.ID, &r.ActionID, &r.Title, &vulns, &req, &done, &message, &r.local, &r.tasks, &targets, &unread); err != nil {
 			return err
 		}
 		if vulns != "" {
 			r.Vulns = strings.Split(vulns, "\n")
 		}
 		r.RequestedAt, r.DoneAt = ParseTime(req), ParseTime(done)
+		if targets != "" {
+			_ = json.Unmarshal([]byte(targets), &r.Targets) // écrit par ce paquet ; illisible : aucune cible connue
+		}
+		if unread != "" {
+			_ = json.Unmarshal([]byte(unread), &r.Unread)
+		}
+		if message != "" && len(r.Targets) == 0 {
+			// Revérification d'avant le suivi par cible : son message disait ce qui manquait,
+			// sans dire quelles cibles ; rien n'est conclu.
+			r.Unread = map[string]string{"": message}
+		}
 		out = append(out, r)
 		return nil
-	}, `SELECT id, action_id, title, vulns, requested_at, done_at, message FROM rechecks `+where, args...)
+	}, `SELECT id, action_id, title, vulns, requested_at, done_at, message, local, tasks, targets, unread FROM rechecks `+where, args...)
 	return out, err
 }
 

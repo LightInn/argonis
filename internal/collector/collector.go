@@ -321,16 +321,25 @@ func (c *Collector) run(ctx context.Context, kind string, inventory func(context
 		err = ferr
 	}
 	slog.Info("analyse terminée", "type", kind, "statut", status, "durée", time.Since(start).Round(time.Second), "message", msg)
-	c.finishRechecks(ctx, start, err)
+	c.finishRechecks(ctx, start, recheckEnd(err, complete))
 	return err
 }
 
-// finishRechecks close les revérifications de gestes que cette analyse a relues.
-func (c *Collector) finishRechecks(ctx context.Context, start time.Time, err error) {
-	if errors.Is(err, context.Canceled) {
-		err = errors.New("analyse interrompue par l'arrêt du collecteur")
+// recheckEnd : comment l'analyse s'est finie, pour les revérifications qu'elle close.
+func recheckEnd(err error, complete bool) store.RecheckEnd {
+	end := store.RecheckEnd{Err: err}
+	if !complete {
+		end.Incomplete = "des fiches de failles n'ont pas été récupérées"
 	}
-	if ferr := c.Store.FinishRechecks(context.WithoutCancel(ctx), start, err); ferr != nil {
+	return end
+}
+
+// finishRechecks close les revérifications de gestes que cette analyse a relues.
+func (c *Collector) finishRechecks(ctx context.Context, start time.Time, end store.RecheckEnd) {
+	if errors.Is(end.Err, context.Canceled) {
+		end.Err = errors.New("analyse interrompue par l'arrêt du collecteur")
+	}
+	if ferr := c.Store.FinishRechecks(context.WithoutCancel(ctx), start, end); ferr != nil {
 		slog.Warn("revérifications", "erreur", ferr)
 	}
 }

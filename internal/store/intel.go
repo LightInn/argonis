@@ -296,10 +296,12 @@ func (s *Store) Unnotified(ctx context.Context, hook string, fs []Finding) ([]Fi
 	return out, nil
 }
 
-// LastNotified donne la date du dernier envoi à cette destination.
+// LastNotified donne la date du dernier envoi à cette destination : une faille, ou un geste
+// annoncé sans faille (base ouverte sur Internet).
 func (s *Store) LastNotified(ctx context.Context, hook string) (time.Time, bool, error) {
 	var ts sql.NullString
-	if err := s.db.QueryRowContext(ctx, `SELECT MAX(sent_at) FROM notifications WHERE hook=?`, hook).Scan(&ts); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(t) FROM (SELECT MAX(sent_at) AS t FROM notifications WHERE hook=?
+UNION ALL SELECT MAX(sent_at) FROM notified_gestures WHERE hook=?)`, hook, hook).Scan(&ts); err != nil {
 		return time.Time{}, false, err
 	}
 	if !ts.Valid {

@@ -33,7 +33,7 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)
 ```
 
 - `[9.8/10]` : score CVSS de la faille (`?` s'il n'existe pas).
-- `#TAG` : l'impact. `#RCE` perte de contrôle du projet, `#TAKEOVER` prise de contrôle (contournement d'authentification, élévation de privilèges), `#CLIENT` attaque des clients du site (XSS, paquet malveillant, vol de session ou de cryptomonnaie), `#DB` base de données (injection), `#LEAK` fuite de données, `#CORRUPTION` corruption (écriture de fichiers ou de mémoire), `#BLACKOUT` interruption de service (déni de service, plantage), `#VULN` sans catégorie identifiée. C'est une **heuristique sur le texte de la fiche** : elle titre et trie, elle n'écarte jamais une faille.
+- `#TAG` : l'impact. `#EXPOSITION` base ouverte sur Internet (ci-dessous), `#RCE` perte de contrôle du projet, `#TAKEOVER` prise de contrôle (contournement d'authentification, élévation de privilèges), `#CLIENT` attaque des clients du site (XSS, paquet malveillant, vol de session ou de cryptomonnaie), `#DB` base de données (injection), `#LEAK` fuite de données, `#CORRUPTION` corruption (écriture de fichiers ou de mémoire), `#BLACKOUT` interruption de service (déni de service, plantage), `#VULN` sans catégorie identifiée. C'est une **heuristique sur le texte de la fiche** : elle titre et trie, elle n'écarte jamais une faille.
 - `projet` : la cible touchée (« projet / application » Coolify, sinon le nom du conteneur ou de l'hôte), `a, b +3` quand plusieurs.
 - Le lien ouvre la fiche du dashboard (versions touchées, version corrigée, où elle vous touche). Sans **Adresse du dashboard** (`ARGONIS_DASHBOARD_URL`), il pointe vers osv.dev.
 - `(statut)` : `alerte` annoncée sans CVE pour l'instant (avis de sécurité, paquet malveillant), `ouverte` CVE publiée sans correctif, `patchée` un correctif existe.
@@ -43,6 +43,16 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)
 Une faille n'est signalée qu'une fois par destination, **même si elle apparaît sur une autre cible** (nouvel environnement, pod de plus), sauf si sa priorité monte d'un niveau (par exemple quand elle entre dans le catalogue KEV). Une destination en panne est réessayée à l'analyse suivante. Le bruit ([pertinence](failles.md#ce-qui-est-masqué--la-pertinence)) n'alerte pas.
 
 **Une alerte par geste.** Les failles se rangent sous le geste du plan d'action qui les corrige. Une mise à jour d'image qui corrige cent failles nouvelles fait **une** alerte (« Mettre à jour l'image nginx : corrige 100 failles nouvelles, dont CVE-… (exploitée) », lien vers la page Correctifs), au même format, avec le score et l'impact de la plus grave. Un geste déjà annoncé n'est pas réannoncé quand une faille de plus s'y ajoute : seulement s'il devient plus pressant (une faille exploitée, un niveau de plus), ou s'il revient après avoir été fait. Les clients JSON reçoivent `gesture` (l'identifiant du geste) sur ces alertes.
+
+**Base ouverte sur Internet.** Une base ou un cache joignables d'Internet se font voler ou chiffrer contre rançon sans aucune faille : leur geste « Fermer … à Internet » alerte de lui-même, une fois par machine et par service, au même format.
+
+```
+ARGONIS [10.0/10] #EXPOSITION - db1
+Fermer Redis à Internet sur db1 (port 6379 ouvert, sans mot de passe). N'importe qui y entre : fermez-la maintenant.
+https://argonis.exemple.fr/correctifs (à fermer)
+```
+
+Le score est la priorité du geste sur 10 : `10.0` sans mot de passe ni authentification (ce message part tout de suite, comme une faille exploitée et exposée), `9.0` pour une base protégée (elle attend le message du jour). Une faille exploitée sans correctif sur cette base part avec son geste, pas à part. Fermée puis rouverte, la base alerte de nouveau. Jamais d'alerte pour une exposition déclarée interne (étiquette `exposition:interne`), ni pour une exposition « à vérifier » (machine sans adresse publique), ni pour un geste décidé. Les clients JSON reçoivent `tag` `EXPOSITION`, `status` `à fermer` et `gesture` (l'identifiant du geste, aussi dans `id`), sans `cves` ni `package`.
 
 **Décisions.** Un geste décidé (en cours, reporté, risque accepté) n'alerte plus, jusqu'à ce que sa décision tombe ([Décider d'un geste entier](failles.md#décider-dun-geste-entier)).
 
@@ -66,7 +76,7 @@ Machines : 2 signaux d'intrusion à examiner · vps3 ajoutée.
 https://argonis.exemple.fr/correctifs
 ```
 
-Trois gestes urgents sont nommés, les autres comptés. La ligne des machines dit ce qui a changé : machines muettes (et depuis quand), au contrôle d'intrusion non vérifié, signaux d'intrusion à examiner, machines ajoutées. Une semaine calme commence par « Rien à faire : toutes les machines répondent et sont vérifiées. » (« et sont vérifiées » seulement quand le contrôle d'intrusion est actif et a vérifié les machines). Une destination limitée à un dossier reçoit le rapport de ce dossier seulement.
+Trois gestes urgents sont nommés, les autres comptés ; une base ouverte sur Internet passe en tête (« • Fermer PostgreSQL à Internet sur db1 (port 5432 ouvert) »), une exposition « à vérifier » compte parmi les autres gestes. La ligne des machines dit ce qui a changé : machines muettes (et depuis quand), au contrôle d'intrusion non vérifié, signaux d'intrusion à examiner, machines ajoutées. Une semaine calme commence par « Rien à faire : toutes les machines répondent et sont vérifiées. » (« et sont vérifiées » seulement quand le contrôle d'intrusion est actif et a vérifié les machines). Une destination limitée à un dossier reçoit le rapport de ce dossier seulement.
 
 Il peut partir vers une destination dédiée (`ARGONIS_REPORT_WEBHOOK`), et le bouton **Envoyer le rapport maintenant** l'envoie tout de suite, sans décaler celui de la semaine. Une destination en panne est retentée seule, une fois par heure, sans renvoyer le rapport aux autres ; au créneau suivant, le rapport manqué est abandonné, et le résultat affiché sous le bouton le dit. Son format est le sien (jamais `ARGONIS [score/10]`) : un filtre sur les alertes ne le prend pas pour une faille. `ARGONIS_REPORT=false` le coupe.
 

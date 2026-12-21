@@ -113,7 +113,7 @@ func addPlan(r *Report, plan store.ActionPlan) {
 				title += " (" + a.Project + ")"
 			}
 			r.Urgent = append(r.Urgent, title)
-		case a.Relevant > 0:
+		case a.Relevant > 0 || a.ToCheck: // une exposition à vérifier est à faire, pas de l'entretien
 			r.Others++
 		default:
 			r.Maintenance++

@@ -150,8 +150,14 @@ type Item struct {
 	Fixed    string
 	Targets  []string
 	Finding  store.Finding // le constat le plus pressant
-	Gesture  string        // geste du plan d'action qui regroupe plusieurs failles (vide : une faille)
+	Gesture  string        // geste du plan d'action qui regroupe plusieurs failles, ou base ouverte (vide : une faille)
+	// open : alerte d'un geste d'exposition (exposure.go), sans faille ; pressing : elle n'attend
+	// pas le message du jour (base sans mot de passe).
+	open, pressing bool
 }
+
+// Pressing : l'alerte n'attend pas le message du jour.
+func (i Item) Pressing() bool { return i.pressing || (!i.open && Critical(i.Finding)) }
 
 // Alert est le contenu d'un message.
 type Alert struct {
@@ -285,12 +291,15 @@ type webhookBody struct {
 func genericBody(a Alert, text string) webhookBody {
 	items := make([]webhookItem, 0, len(a.Items))
 	for _, i := range a.Items {
-		items = append(items, webhookItem{
+		w := webhookItem{
 			ID: i.ID, Score: i.Score, Tag: i.Tag.Code, Project: i.Project, Summary: i.Summary,
-			Link: i.Link, Status: i.Status, Targets: i.Targets, CVEs: i.Finding.CVEs, Package: i.Finding.Package,
-			Version: i.Finding.Version, Priority: i.Priority, Level: i.Level, KEV: i.KEV, EPSS: i.EPSS,
+			Link: i.Link, Status: i.Status, Targets: i.Targets, Priority: i.Priority, Level: i.Level, KEV: i.KEV, EPSS: i.EPSS,
 			Exposed: i.Exposed, Fixed: i.Fixed, Gesture: i.Gesture,
-		})
+		}
+		if !i.open { // une base ouverte n'a ni faille ni paquet (Finding vide)
+			w.CVEs, w.Package, w.Version = i.Finding.CVEs, i.Finding.Package, i.Finding.Version
+		}
+		items = append(items, w)
 	}
 	events := make([]map[string]string, 0, len(a.Events))
 	for _, e := range a.Events {
@@ -541,29 +550,30 @@ func (n *Notifier) now() time.Time {
 
 // sendTo envoie à une destination les failles qu'elle n'a pas encore reçues. Une erreur
 // d'envoi (sent) n'arrête pas les autres destinations ; une erreur de la base, si.
+//
+// Les bases ouvertes sur Internet (exposure.go) alertent par leur geste, sans faille : leurs
+// constats nouveaux sont annoncés avec lui, pas à part.
 func (n *Notifier) sendTo(ctx context.Context, h Hook, findings []store.Finding, g gestures) (sent, err error) {
 	fresh, err := n.Store.Unnotified(ctx, h.ID(), findings)
-	if err != nil || len(fresh) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	known, err := n.Store.GesturesNotified(ctx, h.ID())
 	if err != nil {
 		return nil, err
 	}
+	open := g.exposures(known)
+	if len(fresh) == 0 && len(open) == 0 {
+		return nil, nil
+	}
 	fresh, quiet := g.absorb(fresh, known)
-	if len(fresh) == 0 {
+	if len(fresh) == 0 && len(open) == 0 {
 		return nil, n.Store.MarkNotified(ctx, h.ID(), quiet) // geste déjà annoncé : rien de nouveau à faire
 	}
-	if !slices.ContainsFunc(fresh, Critical) {
-		last, ok, err := n.Store.LastNotified(ctx, h.ID())
-		if err != nil {
-			return nil, err
-		}
-		if ok && n.now().Sub(last) < DigestEvery {
-			return nil, nil // retenu : il partira, avec les autres, dans le prochain message
-		}
+	if held, err := n.held(ctx, h, fresh, open); held || err != nil {
+		return nil, err // retenu : il partira, avec les autres, dans le prochain message
 	}
-	items := n.group(ctx, fresh, g)
+	items := n.withExposures(ctx, open, fresh, g)
 	a := Alert{Items: items, Link: n.Link}
 	if len(items) > MaxListed {
 		a.Items, a.More = items[:MaxListed], len(items)-MaxListed
@@ -574,7 +584,21 @@ func (n *Notifier) sendTo(ctx context.Context, h Hook, findings []store.Finding,
 	if err := n.Store.MarkNotified(ctx, h.ID(), append(fresh, quiet...)); err != nil {
 		return nil, err
 	}
-	return nil, n.Store.MarkGestures(ctx, h.ID(), g.announced(fresh))
+	announced := g.announced(fresh)
+	for _, x := range open {
+		announced[x.ID] = rankUrgent
+	}
+	return nil, n.Store.MarkGestures(ctx, h.ID(), announced)
+}
+
+// held : le message attend le prochain (un est déjà parti dans la journée), sauf s'il porte
+// une alerte qui ne peut pas attendre.
+func (n *Notifier) held(ctx context.Context, h Hook, fresh []store.Finding, open []*store.Action) (bool, error) {
+	if slices.ContainsFunc(fresh, Critical) || slices.ContainsFunc(open, pressingExposure) {
+		return false, nil
+	}
+	last, ok, err := n.Store.LastNotified(ctx, h.ID())
+	return ok && n.now().Sub(last) < DigestEvery, err
 }
 
 // Run envoie, pour chaque destination, les failles pas encore signalées sur lesquelles on

@@ -111,10 +111,15 @@ func (n *Notifier) group(ctx context.Context, fresh []store.Finding, g gestures)
 		out = append(out, n.gestureItem(ctx, g.by[k], by[k], len(vulns[k])))
 	}
 	out = append(out, n.Items(ctx, single)...)
-	slices.SortStableFunc(out, func(a, b Item) int {
-		return cmp.Or(boolCmp(Critical(b.Finding), Critical(a.Finding)), cmp.Compare(b.Priority, a.Priority))
-	})
+	sortItems(out)
 	return out
+}
+
+// sortItems : les alertes les plus pressantes d'abord.
+func sortItems(items []Item) {
+	slices.SortStableFunc(items, func(a, b Item) int {
+		return cmp.Or(boolCmp(b.Pressing(), a.Pressing()), cmp.Compare(b.Priority, a.Priority))
+	})
 }
 
 func boolCmp(a, b bool) int {

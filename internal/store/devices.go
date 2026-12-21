@@ -79,6 +79,9 @@ type Device struct {
 	DecidedAt    time.Time
 	LastUsed     time.Time
 	RemoteAddr   string
+	// Folder : un appareil limité à un dossier ne lit que ses cibles, et n'écrit rien ("" : tout
+	// le parc, lecture et écriture ; store.NoFolder : les cibles sans dossier).
+	Folder string
 }
 
 func randomToken(n int) (string, error) {
@@ -101,13 +104,22 @@ func VerificationCode(code, recipient string) string {
 
 // CreatePairCode crée un code d'appairage à usage unique.
 func (s *Store) CreatePairCode(ctx context.Context) (string, time.Time, error) {
+	return s.CreatePairCodeFor(ctx, "")
+}
+
+// CreatePairCodeFor crée un code d'appairage à usage unique ; avec un dossier, l'appareil
+// appairé ne lira que ses cibles, sans rien pouvoir écrire.
+func (s *Store) CreatePairCodeFor(ctx context.Context, folder string) (string, time.Time, error) {
+	if err := CheckAccessFolder(folder); err != nil {
+		return "", time.Time{}, err
+	}
 	code, err := randomToken(16)
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	exp := time.Now().UTC().Add(PairCodeTTL)
-	_, err = s.exec(ctx, `INSERT INTO pair_codes(hash, created_at, expires_at) VALUES (?, ?, ?)`,
-		hashOf(code), now(), exp.Format(time.RFC3339))
+	_, err = s.exec(ctx, `INSERT INTO pair_codes(hash, created_at, expires_at, folder) VALUES (?, ?, ?, ?)`,
+		hashOf(code), now(), exp.Format(time.RFC3339), folder)
 	return code, exp, err
 }
 
@@ -118,12 +130,13 @@ func (s *Store) PairDevice(ctx context.Context, code, name, recipient string, pq
 		if _, err := tx.ExecContext(ctx, `DELETE FROM pair_codes WHERE expires_at < ?`, now()); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM pair_codes WHERE hash=?`, hashOf(code))
+		var folder string
+		err := tx.QueryRowContext(ctx, `DELETE FROM pair_codes WHERE hash=? RETURNING folder`, hashOf(code)).Scan(&folder)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrBadPairCode
+		}
 		if err != nil {
 			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrBadPairCode
 		}
 		var pending int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM devices WHERE status=?`, DevicePending).Scan(&pending); err != nil {
@@ -138,10 +151,10 @@ func (s *Store) PairDevice(ctx context.Context, code, name, recipient string, pq
 		}
 		d = Device{
 			ID: id, Name: name, Recipient: recipient, PostQuantum: pq, Verification: VerificationCode(code, recipient),
-			Status: DevicePending, CreatedAt: time.Now().UTC(), RemoteAddr: remote,
+			Status: DevicePending, CreatedAt: time.Now().UTC(), RemoteAddr: remote, Folder: folder,
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO devices(id, name, recipient, post_quantum, verification, status, created_at, remote_addr)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, d.ID, d.Name, d.Recipient, d.PostQuantum, d.Verification, d.Status, now(), remote)
+		_, err = tx.ExecContext(ctx, `INSERT INTO devices(id, name, recipient, post_quantum, verification, status, created_at, remote_addr, folder)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.ID, d.Name, d.Recipient, d.PostQuantum, d.Verification, d.Status, now(), remote, folder)
 		return err
 	})
 	return d, err
@@ -208,7 +221,7 @@ func (s *Store) Devices(ctx context.Context) ([]Device, error) {
 func (s *Store) devices(ctx context.Context, where string, args ...any) ([]Device, error) {
 	//nolint:gosec // G202 : where est une constante de ce paquet, les valeurs passent par args
 	rows, err := s.db.QueryContext(ctx, `SELECT id, name, recipient, post_quantum, verification, status, created_at, decided_at,
-		last_used, remote_addr FROM devices `+where, args...)
+		last_used, remote_addr, folder FROM devices `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +231,7 @@ func (s *Store) devices(ctx context.Context, where string, args ...any) ([]Devic
 		var d Device
 		var created, decided, used string
 		if err := rows.Scan(&d.ID, &d.Name, &d.Recipient, &d.PostQuantum, &d.Verification, &d.Status, &created, &decided,
-			&used, &d.RemoteAddr); err != nil {
+			&used, &d.RemoteAddr, &d.Folder); err != nil {
 			return nil, err
 		}
 		d.CreatedAt, d.DecidedAt, d.LastUsed = ParseTime(created), ParseTime(decided), ParseTime(used)
@@ -300,19 +313,26 @@ func newSession(ctx context.Context, tx *sql.Tx, deviceID string, exp time.Time)
 
 // CheckSession renvoie l'appareil d'une session valide.
 func (s *Store) CheckSession(ctx context.Context, token string) (string, error) {
-	var deviceID, expires, status string
-	err := s.db.QueryRowContext(ctx, `SELECT s.device_id, s.expires_at, d.status FROM sessions s JOIN devices d ON d.id=s.device_id
-		WHERE s.hash=?`, hashOf(token)).Scan(&deviceID, &expires, &status)
+	id, _, err := s.CheckSessionScope(ctx, token)
+	return id, err
+}
+
+// CheckSessionScope renvoie l'appareil d'une session valide et le dossier auquel il est limité
+// ("" : tout le parc).
+func (s *Store) CheckSessionScope(ctx context.Context, token string) (deviceID, folder string, err error) {
+	var expires, status string
+	err = s.db.QueryRowContext(ctx, `SELECT s.device_id, s.expires_at, d.status, d.folder FROM sessions s JOIN devices d ON d.id=s.device_id
+		WHERE s.hash=?`, hashOf(token)).Scan(&deviceID, &expires, &status, &folder)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrBadSession
+		return "", "", ErrBadSession
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if status != DeviceApproved || ParseTime(expires).Before(time.Now()) {
-		return "", ErrBadSession
+		return "", "", ErrBadSession
 	}
-	return deviceID, nil
+	return deviceID, folder, nil
 }
 
 // CloseSession ferme une session.

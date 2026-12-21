@@ -536,7 +536,10 @@ type passkeysData struct {
 	Invite      string              // code d'invitation en lecture seule qui vient d'être créé
 	InviteUntil string              // son heure d'expiration
 	InviteURL   string              // page de connexion à donner au collègue
-	InviteLocal bool                // passkeys pour localhost : le collègue passera par un tunnel SSH
+	// InviteFolder : le dossier auquel l'invitation limite le lecteur ("" : tout le parc).
+	InviteFolder string
+	Folders      []store.Folder // les dossiers à proposer pour une invitation limitée
+	InviteLocal  bool           // passkeys pour localhost : le collègue passera par un tunnel SSH
 }
 
 // PasswordState dit en quelques mots ce que vaut le mot de passe, pour la page Accès.
@@ -579,6 +582,11 @@ func (s *Server) passkeysData(r *http.Request) (passkeysData, error) {
 		d.Problem = rpe.msg
 	}
 	d.Domain = rp.ID
+	if d.ByKey {
+		if d.Folders, err = s.Store.Folders(r.Context()); err != nil {
+			return d, err
+		}
+	}
 	d.Refused, d.Effect = s.passwordRefused(r.Context()), s.enrollEffect(r.Context(), rp.ID)
 	d.Exposure = s.exposureOf(r)
 	d.ClearAccepted = s.clearAccepted(r)

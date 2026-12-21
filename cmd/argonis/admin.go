@@ -23,7 +23,7 @@ const (
 )
 
 func runDevice(ctx context.Context, args []string) (err error) {
-	usage := errors.New("usage : argonis device list | argonis device pair | argonis device revoke <id>")
+	usage := errors.New("usage : argonis device list | argonis device pair [--dossier nom] | argonis device revoke <id>")
 	if len(args) == 0 {
 		return usage
 	}
@@ -36,7 +36,13 @@ func runDevice(ctx context.Context, args []string) (err error) {
 	case actionList:
 		return deviceList(ctx, st)
 	case "pair":
-		return devicePair(ctx, cfg, st)
+		switch {
+		case len(args) == 1:
+			return devicePair(ctx, cfg, st, "")
+		case len(args) == 3 && args[1] == "--dossier" && args[2] != "":
+			return devicePair(ctx, cfg, st, args[2])
+		}
+		return usage
 	case "approve", actionRevoke:
 		if len(args) != 2 {
 			return usage
@@ -57,13 +63,18 @@ func deviceList(ctx context.Context, st *store.Store) error {
 		if !d.PostQuantum {
 			key = "X25519"
 		}
-		fmt.Printf("%-24s %-30s %-9s %-15s code %s\n", d.ID, d.Name, d.Status, key, d.Verification)
+		scope := ""
+		if d.Folder != "" {
+			scope = " · lecture, dossier " + d.Folder
+		}
+		fmt.Printf("%-24s %-30s %-9s %-15s code %s%s\n", d.ID, d.Name, d.Status, key, d.Verification, scope)
 	}
 	return nil
 }
 
-// devicePair affiche le QR code d'appairage, à usage unique.
-func devicePair(ctx context.Context, cfg config.Config, st *store.Store) error {
+// devicePair affiche le QR code d'appairage, à usage unique. Avec un dossier, l'appareil ne lira
+// que les cibles de ce dossier et ne pourra rien modifier.
+func devicePair(ctx context.Context, cfg config.Config, st *store.Store, folder string) error {
 	if cfg.APIListen == "" {
 		return errors.New("API des appareils désactivée : définissez ARGONIS_API_LISTEN dans /etc/argonis/argonis.env")
 	}
@@ -71,7 +82,10 @@ func devicePair(ctx context.Context, cfg config.Config, st *store.Store) error {
 	if err != nil {
 		return fmt.Errorf("certificat introuvable (%w) : démarrez d'abord argonis-web", err)
 	}
-	code, exp, err := st.CreatePairCode(ctx)
+	if err := checkFolderExists(ctx, st, folder); err != nil {
+		return err
+	}
+	code, exp, err := st.CreatePairCodeFor(ctx, folder)
 	if err != nil {
 		return err
 	}

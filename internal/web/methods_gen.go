@@ -201,6 +201,7 @@ var templateIdents = []string{
 	"IntrusionSum",
 	"Intrusions",
 	"Invite",
+	"InviteFolder",
 	"InviteLocal",
 	"InviteURL",
 	"InviteUntil",

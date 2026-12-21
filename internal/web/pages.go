@@ -114,6 +114,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
 	ctx := r.Context()
 	d := overviewData{scope: scopeOf(r), Tab: "overview", Version: s.Version, NoSelfUpdate: s.NoSelfUpdate, Now: time.Now()}
+	if sessionFolder(ctx) != "" {
+		// Accès limité à un dossier : rien de ce qui regarde toute la flotte (machines,
+		// intrusions, analyses, mise à jour, journal des correctifs), qui nommerait les autres.
+		return d, nil
+	}
 	var err error
 	if d.Status, err = s.statusData(r); err != nil {
 		return d, err
@@ -231,6 +236,9 @@ func overviewRows(actions []store.Action) (ready []store.Action, p actionParts) 
 // courbe des failles à traiter.
 func (s *Server) overviewScenes(r *http.Request, d *overviewData) error {
 	d.Map = mapScene(store.MergeReplicas(d.Overview.Targets), d.Plan.Actions) // une case par charge de travail
+	if sessionFolder(r.Context()) != "" {
+		return nil // la courbe compte toute la flotte
+	}
 	var err error
 	if d.History, err = s.Store.HistoryStats(r.Context(), historyDays, time.Local); err != nil {
 		return err

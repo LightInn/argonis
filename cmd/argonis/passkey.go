@@ -20,7 +20,7 @@ const schemeHTTPS = "https"
 // runPasskey gère les passkeys du dashboard : un code à usage unique pour en enregistrer une
 // (la première ne peut pas l'être autrement), leur liste et leur révocation.
 func runPasskey(ctx context.Context, args []string) (err error) {
-	usage := errors.New("usage : argonis passkey add [--lecture] | list | revoke <id> | sessions [--close <id> | --close-all]")
+	usage := errors.New("usage : argonis passkey add [--lecture [--dossier nom]] | list | revoke <id> | sessions [--close <id> | --close-all]")
 	if len(args) == 0 {
 		return usage
 	}
@@ -31,13 +31,11 @@ func runPasskey(ctx context.Context, args []string) (err error) {
 	defer func() { err = errors.Join(err, st.Close()) }()
 	switch args[0] {
 	case "add":
-		switch {
-		case len(args) == 1:
-			return passkeyAdd(ctx, cfg, st, store.RoleAdmin)
-		case len(args) == 2 && args[1] == "--lecture":
-			return passkeyAdd(ctx, cfg, st, store.RoleReader)
+		role, folder, ok := passkeyAddArgs(args[1:])
+		if !ok {
+			return usage
 		}
-		return usage
+		return passkeyAdd(ctx, cfg, st, role, folder)
 	case actionList:
 		return passkeyList(ctx, st)
 	case "sessions":
@@ -58,23 +56,67 @@ func runPasskey(ctx context.Context, args []string) (err error) {
 	return usage
 }
 
+// passkeyAddArgs lit les options de passkey add : rien (administration), --lecture, ou
+// --lecture --dossier nom.
+func passkeyAddArgs(args []string) (role, folder string, ok bool) {
+	switch {
+	case len(args) == 0:
+		return store.RoleAdmin, "", true
+	case len(args) == 1 && args[0] == "--lecture":
+		return store.RoleReader, "", true
+	case len(args) == 3 && args[0] == "--lecture" && args[1] == "--dossier" && args[2] != "":
+		return store.RoleReader, args[2], true
+	}
+	return "", "", false
+}
+
 // passkeyAdd émet le code et dit où le saisir. Avec role RoleReader, la passkey enregistrée ne
-// donnera qu'un accès en lecture (un collègue).
-func passkeyAdd(ctx context.Context, cfg config.Config, st *store.Store, role string) error {
+// donnera qu'un accès en lecture (un collègue) ; avec un dossier, limité à ses cibles (un
+// client, une équipe).
+func passkeyAdd(ctx context.Context, cfg config.Config, st *store.Store, role, folder string) error {
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(os.Stderr, "Conseil : lancez cette commande en root (sudo) ; seul l'administrateur du serveur doit pouvoir émettre ces codes.")
 	}
-	code, exp, err := st.CreatePasskeyCodeFor(ctx, store.PasskeyCodeTTL, role)
+	if err := checkFolderExists(ctx, st, folder); err != nil {
+		return err
+	}
+	code, exp, err := st.CreatePasskeyCodeScoped(ctx, store.PasskeyCodeTTL, role, folder)
 	if err != nil {
 		return err
 	}
 	what := "d'une passkey"
-	if role == store.RoleReader {
+	switch {
+	case folder != "":
+		what = "d'une passkey en lecture seule limitée au dossier « " + folder + " » (ses cibles seulement, aucune modification)"
+	case role == store.RoleReader:
 		what = "d'une passkey en lecture seule (sans réglages ni suivi, aucune modification)"
 	}
 	fmt.Printf("    Code d'enregistrement %s, à usage unique, valable jusqu'à %s :\n\n      %s\n\n", what, exp.Local().Format("15:04"), code)
 	fmt.Print(loginHelp(dashboardBase(ctx, cfg, st), cfg.Listen))
 	return nil
+}
+
+// checkFolderExists refuse un dossier que ne désigne aucune règle : une faute de frappe
+// donnerait un accès qui ne montre rien. store.NoFolder (les cibles sans dossier) est permis.
+func checkFolderExists(ctx context.Context, st *store.Store, folder string) error {
+	if folder == "" || folder == store.NoFolder {
+		return nil
+	}
+	fs, err := st.Folders(ctx)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(fs))
+	for _, f := range fs {
+		if f.Name == folder {
+			return nil
+		}
+		names = append(names, f.Name)
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("dossier %q inconnu : aucune règle de dossier n'est réglée (Réglages › Flotte)", folder)
+	}
+	return fmt.Errorf("dossier %q inconnu ; dossiers actuels : %s", folder, strings.Join(names, ", "))
 }
 
 // dashboardBase : l'adresse du dashboard telle qu'elle est réglée, celle de la base (réglage
@@ -170,7 +212,10 @@ func passkeyList(ctx context.Context, st *store.Store) error {
 			used = "utilisée le " + p.LastUsed.Local().Format("02/01 15:04")
 		}
 		name := p.Name
-		if p.Reader() {
+		switch {
+		case p.Folder != "":
+			name += " (lecture, dossier " + p.Folder + ")"
+		case p.Reader():
 			name += " (lecture)"
 		}
 		fmt.Printf("%-10s %-30s %-28s ajoutée le %s, %s\n", p.ID, name, p.RPID, p.CreatedAt.Local().Format("02/01/2006"), used)

@@ -302,6 +302,12 @@ var columnMigrations = []columnMigration{
 	// v0.13 : passkeys de lecture seule (collègue qui voit l'état sans les réglages).
 	addColumn("passkeys", "role", `TEXT NOT NULL DEFAULT 'admin'`),
 	addColumn("passkey_codes", "role", `TEXT NOT NULL DEFAULT 'admin'`),
+	// v0.19 : passkey de lecture limitée à un dossier (parc partagé entre clients ou équipes),
+	// et appareil de l'API limité de même.
+	addColumn("passkeys", "folder", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("passkey_codes", "folder", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("pair_codes", "folder", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("devices", "folder", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("vulns", "derived", `TEXT NOT NULL DEFAULT ''`), // classement du texte (derived.go)
 	// Redémarrage nécessaire : paquets qui l'ont demandé, services sur une bibliothèque remplacée.
 	addColumn("targets", "reboot_pkgs", `TEXT NOT NULL DEFAULT ''`),

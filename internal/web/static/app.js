@@ -71,7 +71,7 @@
     t.textContent = "Paysage : " + parts.join(", ") + ".";
   }
   function fetchScene() {
-    if (!$("#scene") || doc.body.getAttribute("data-tab") === "connexion") return; // pas de session : rien à dire
+    if (!$("#scene") || doc.body.getAttribute("data-tab") === "connexion" || folderReader()) return; // pas de session, ou un dossier : rien à dire de la flotte
     fetch("/scene", { headers: { Accept: "application/json" }, credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {
       if (!s) return;
       sceneState = s;
@@ -91,12 +91,12 @@
     { t: "Failles", h: "/failles", k: "g f", i: "failles" },
     { t: "Correctifs : le plan d'action", h: "/correctifs", k: "g c", i: "correctifs" },
     { t: "Projets et cibles", h: "/projets", k: "g p", i: "projets" },
-    { t: "Historique", h: "/historique", k: "g h", i: "historique" },
-    { t: "Veille : pré-annonces et avis sans CVE", h: "/veille", i: "veille" },
-    { t: "Versions disponibles", h: "/bumps", i: "versions" },
-    { t: "Intrusions", h: "/intrusions", k: "g i", i: "intrusions" },
-    { t: "Réglages", h: "/parametres", k: "g r", i: "settings" },
-    { t: "Le pré, en plein écran", h: "/pre", i: "pre" }
+    { t: "Historique", h: "/historique", k: "g h", i: "historique", fleet: true },
+    { t: "Veille : pré-annonces et avis sans CVE", h: "/veille", i: "veille", fleet: true },
+    { t: "Versions disponibles", h: "/bumps", i: "versions", fleet: true },
+    { t: "Intrusions", h: "/intrusions", k: "g i", i: "intrusions", fleet: true },
+    { t: "Réglages", h: "/parametres", k: "g r", i: "settings", fleet: true },
+    { t: "Le pré, en plein écran", h: "/pre", i: "pre", fleet: true }
   ];
   var index = null, palSel = 0, palItems = [], palOrigin = null;
   function fold(s) { return (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""); }
@@ -117,7 +117,7 @@
   function palRender() {
     var qRaw = $("#pal-q").value.trim(), q = fold(qRaw), list = $("#pal-list");
     var groups = [];
-    var pages = PAGES.map(function (p) { return { s: score(q, p.t), p: p }; }).filter(function (x) { return x.s > 0; })
+    var pages = PAGES.filter(function (p) { return !(p.fleet && folderReader()); }).map(function (p) { return { s: score(q, p.t), p: p }; }).filter(function (x) { return x.s > 0; })
       .sort(function (a, b) { return b.s - a.s; }).map(function (x) { return { label: x.p.t, href: x.p.h, hint: x.p.k || "", ic: x.p.i }; });
     var cmds = [
       { label: alertCount ? "Alertes : " + alertCount + " en cours" : "Alertes", run: "alerts", hint: "tiroir", ic: "alerts", top: true },
@@ -359,10 +359,19 @@
   // ---------------------------------------------------------------- lecture seule
   // Session ouverte par une passkey de lecture : bandeau, et commandes d'écriture masquées. Le
   // serveur les refuserait de toute façon ; ceci n'évite que des boutons inutiles.
+  // Limitée à un dossier, elle ne voit pas les pages de toute la flotte ([data-fleet]).
+  function readerMark() {
+    var m = /(?:^|;\s*)argonis_lecture=([^;]*)/.exec(doc.cookie);
+    return m ? m[1] : "";
+  }
+  function folderReader() { return readerMark() === "dossier"; }
   function readerMode() {
-    var on = (";" + doc.cookie.replace(/\s/g, "") + ";").indexOf(";argonis_lecture=1;") >= 0;
+    var on = readerMark() !== "", folder = folderReader();
     doc.body.classList.toggle("lecture", on);
     $$("[data-reader]").forEach(function (el) { el.hidden = !on; });
+    $$("[data-reader-fleet]").forEach(function (el) { el.hidden = folder; });
+    $$("[data-reader-folder]").forEach(function (el) { el.hidden = !folder; });
+    $$("[data-fleet]").forEach(function (el) { if (folder) el.hidden = true; });
   }
 
   // Avis qu'on referme une fois pour toutes : <p data-once="clé" hidden> se montre tant que

@@ -247,7 +247,7 @@
 <tbody>
 {{range .Devices}}
 <tr>
-  <td><b>{{.Name}}</b><div class="muted small">depuis {{.RemoteAddr}} · {{ago .CreatedAt}}</div></td>
+  <td><b>{{.Name}}</b>{{if .Folder}} <span class="tag">lecture, dossier {{folderLabel .Folder}}</span>{{end}}<div class="muted small">depuis {{.RemoteAddr}} · {{ago .CreatedAt}}</div></td>
   <td>{{if .PostQuantum}}age post-quantique{{else}}<span class="exposed">age X25519, non post-quantique</span>{{end}}</td>
   <td>{{if eq .Status "pending"}}<span class="sev sev-medium">à confirmer</span> code <b class="verif">{{.Verification}}</b>
       {{else if eq .Status "approved"}}autorisé{{else if eq .Status "rejected"}}refusé{{else}}<span class="muted">révoqué</span>{{end}}</td>
@@ -265,7 +265,13 @@
 </tbody>
 </table></div>
 {{else}}<p class="muted small">Aucun appareil appairé.</p>{{end}}
-<button class="btn secondary" hx-post="/devices/pair" hx-target="#pair-slot" hx-swap="innerHTML">Appairer un appareil</button>
+<form class="inline-add" hx-post="/devices/pair" hx-target="#pair-slot" hx-swap="innerHTML">
+  {{with .Folders}}<label class="hook-for small">Voit <select name="dossier">
+    <option value="">tout le parc (lecture et écriture)</option>
+    {{range .}}<option value="{{.Name}}">le dossier {{.Name}}, en lecture ({{.Targets}} {{plural .Targets "cible" "cibles"}})</option>{{end}}
+    <option value="-">les cibles sans dossier, en lecture</option>
+  </select></label>{{end}}
+  <button class="btn secondary">Appairer un appareil</button></form>
 </div>{{end}}
 
 {{define "updatebox"}}<div id="updatebox" {{if .Running}}hx-get="/update?was=busy" hx-trigger="every 3s" hx-swap="outerHTML"{{else if .Restarting}}hx-get="/update?was=restart" hx-trigger="every 3s" hx-swap="outerHTML"{{else if .Checking}}hx-get="/update" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}
@@ -484,7 +490,7 @@
 <thead><tr><th>Nom</th><th>Domaine</th><th>Ajoutée</th><th>Dernière connexion</th><th></th></tr></thead>
 <tbody>
 {{range .Passkeys}}<tr>
-  <td><b>{{.Name}}</b>{{if eq .ID $.Current}} <span class="tag">la vôtre</span>{{end}}{{if .Reader}} <span class="tag">lecture seule</span>{{end}}<div class="muted small mono">{{.ID}}</div></td>
+  <td><b>{{.Name}}</b>{{if eq .ID $.Current}} <span class="tag">la vôtre</span>{{end}}{{if .Reader}} <span class="tag">lecture seule</span>{{end}}<div class="muted small">{{if not .Reader}}voit et règle tout le parc{{else if .Folder}}voit le dossier <b>{{folderLabel .Folder}}</b>, rien d'autre{{else}}voit tout le parc{{end}}</div><div class="muted small mono">{{.ID}}</div></td>
   <td class="small">{{.RPID}}</td>
   <td class="small">{{date .CreatedAt}}</td>
   <td class="small">{{if .LastUsed.IsZero}}jamais{{else}}{{ago .LastUsed}}{{end}}</td>
@@ -509,7 +515,7 @@
 <thead><tr><th>Ouverte par</th><th>Depuis</th><th>Ouverte</th><th>Dernière visite</th><th></th></tr></thead>
 <tbody>
 {{range .Sessions}}<tr>
-  <td>{{if eq .Method "passkey"}}passkey <b>{{if .PasskeyName}}{{.PasskeyName}}{{else}}révoquée{{end}}</b>{{else}}mot de passe{{end}}{{if eq .Role "lecture"}} <span class="tag">lecture seule</span>{{end}}{{if eq .ID $.SessionID}} <span class="tag">cette session</span>{{end}}</td>
+  <td>{{if eq .Method "passkey"}}passkey <b>{{if .PasskeyName}}{{.PasskeyName}}{{else}}révoquée{{end}}</b>{{else}}mot de passe{{end}}{{if eq .Role "lecture"}} <span class="tag">lecture seule</span>{{end}}{{if .Folder}} <span class="tag">dossier {{folderLabel .Folder}}</span>{{end}}{{if eq .ID $.SessionID}} <span class="tag">cette session</span>{{end}}</td>
   <td class="small mono">{{.RemoteAddr}}</td>
   <td class="small">{{date .CreatedAt}}</td>
   <td class="small">{{ago .LastSeen}}</td>
@@ -538,12 +544,18 @@
 {{if .NoAlerts}}<p class="notice">Aucune destination d'alerte : une passkey ajoutée ou une connexion depuis une adresse jamais vue ne vous sera pas signalée. Ajoutez-en une dans Réglages › Alertes (ntfy, Discord, Slack…).</p>{{end}}
 
 <h3 class="gap-top">Accès en lecture seule</h3>
-<p class="muted small">Pour montrer l'état du parc à un collègue : il voit les failles, les machines et l'historique, sans les réglages ni le suivi, et ne peut rien modifier. Il enregistre sa propre passkey avec un code ; la révoquer ici lui retire l'accès.</p>
-{{if .Invite}}<div class="notice" role="status"><p>Code d'invitation, valable jusqu'à {{.InviteUntil}}, une seule fois : <code class="invite-code">{{.Invite}}</code></p>
+<p class="muted small">Pour montrer l'état du parc à un collègue : il voit les failles, les machines et l'historique, sans les réglages ni le suivi, et ne peut rien modifier. Limité à un dossier (un client, une équipe), il ne voit que les cibles de ce dossier : pas les machines, les intrusions, la veille ni l'historique de toute la flotte. Il enregistre sa propre passkey avec un code ; la révoquer ici lui retire l'accès.</p>
+{{if .Invite}}<div class="notice" role="status"><p>Code d'invitation{{if .InviteFolder}} limité au dossier <b>{{folderLabel .InviteFolder}}</b>{{end}}, valable jusqu'à {{.InviteUntil}}, une seule fois : <code class="invite-code">{{.Invite}}</code></p>
   <p class="small">Le collègue ouvre <code>{{.InviteURL}}</code>, choisit « Passkey perdue ou nouvel appareil : en ajouter une avec un code » et tape ce code.</p>
   {{if .InviteLocal}}<p class="small">Vous êtes connecté par localhost : sa passkey ne vaudra que par là, donc par un tunnel SSH vers ce serveur. Pour un collègue sans accès SSH, déclarez d'abord l'adresse HTTPS du dashboard (réglage « Adresse du dashboard ») et invitez-le depuis cette adresse.</p>{{end}}</div>
-{{else if .ByKey}}<p><button class="btn secondary" hx-post="/passkeys/lecture" hx-target="#passkeys" hx-swap="outerHTML">Créer un code d'invitation en lecture</button></p>
-{{else}}<p class="muted small">Sur le serveur : <code>sudo argonis passkey add --lecture</code> (ou ici, une fois connecté par passkey).</p>{{end}}
+{{else if .ByKey}}<form class="inline-add" hx-post="/passkeys/lecture" hx-target="#passkeys" hx-swap="outerHTML">
+  {{with .Folders}}<label class="hook-for small">Voit <select name="dossier">
+    <option value="">tout le parc</option>
+    {{range .}}<option value="{{.Name}}">le dossier {{.Name}} ({{.Targets}} {{plural .Targets "cible" "cibles"}})</option>{{end}}
+    <option value="-">les cibles sans dossier</option>
+  </select></label>{{end}}
+  <button class="btn secondary">Créer un code d'invitation en lecture</button></form>
+{{else}}<p class="muted small">Sur le serveur : <code>sudo argonis passkey add --lecture</code>, ou <code>--lecture --dossier nom</code> pour un seul dossier (ou ici, une fois connecté par passkey).</p>{{end}}
 
 <details class="gap-top">
   <summary>Passkey perdue ?</summary>

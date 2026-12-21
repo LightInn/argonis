@@ -79,6 +79,9 @@ type Passkey struct {
 	CreatedAt  time.Time
 	LastUsed   time.Time
 	Role       string // RoleAdmin ou RoleReader
+	// Folder : une passkey de lecture limitée à un dossier ne voit que ses cibles ("" : tout le
+	// parc ; store.NoFolder : les cibles sans dossier).
+	Folder string
 }
 
 // Reader dit si la passkey ne donne qu'un accès en lecture.
@@ -90,6 +93,7 @@ type WebSession struct {
 	Method    string // SessionPasskey ou SessionPassword
 	PasskeyID string
 	Role      string // RoleAdmin, ou RoleReader pour une session ouverte par passkey de lecture
+	Folder    string // le dossier d'une passkey de lecture limitée ("" : tout le parc)
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }
@@ -110,8 +114,36 @@ func (s *Store) CreatePasskeyCode(ctx context.Context, ttl time.Duration) (strin
 
 // CreatePasskeyCodeFor crée un code pour une passkey du niveau role (RoleAdmin, RoleReader).
 func (s *Store) CreatePasskeyCodeFor(ctx context.Context, ttl time.Duration, role string) (string, time.Time, error) {
-	if role != RoleAdmin && role != RoleReader {
-		return "", time.Time{}, errors.New("niveau d'accès inconnu : " + role)
+	return s.CreatePasskeyCodeScoped(ctx, ttl, role, "")
+}
+
+// ErrScopeNeedsReader : seul un accès en lecture se limite à un dossier.
+var ErrScopeNeedsReader = errors.New("seul un accès en lecture se limite à un dossier")
+
+// CheckAccessFolder vérifie le dossier d'un accès limité ("" : tout le parc).
+func CheckAccessFolder(folder string) error {
+	if len(folder) > maxFolderLen || strings.ContainsAny(folder, "\n\r\x00") || folder != strings.TrimSpace(folder) {
+		return errors.New("nom de dossier invalide")
+	}
+	return nil
+}
+
+// checkAccessScope : un niveau d'accès connu, et un dossier seulement en lecture.
+func checkAccessScope(role, folder string) error {
+	switch {
+	case role != RoleAdmin && role != RoleReader:
+		return errors.New("niveau d'accès inconnu : " + role)
+	case folder != "" && role != RoleReader:
+		return ErrScopeNeedsReader
+	}
+	return CheckAccessFolder(folder)
+}
+
+// CreatePasskeyCodeScoped crée un code pour une passkey du niveau role, limitée au dossier folder
+// ("" : tout le parc ; un dossier n'est permis qu'en lecture).
+func (s *Store) CreatePasskeyCodeScoped(ctx context.Context, ttl time.Duration, role, folder string) (string, time.Time, error) {
+	if err := checkAccessScope(role, folder); err != nil {
+		return "", time.Time{}, err
 	}
 	raw := make([]byte, 16)
 	var b strings.Builder
@@ -132,8 +164,8 @@ func (s *Store) CreatePasskeyCodeFor(ctx context.Context, ttl time.Duration, rol
 		if _, err := tx.ExecContext(ctx, `DELETE FROM passkey_codes WHERE expires_at < ?`, now()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO passkey_codes(hash, created_at, expires_at, role) VALUES (?, ?, ?, ?)`,
-			hashOf(code), now(), ts(exp), role)
+		_, err := tx.ExecContext(ctx, `INSERT INTO passkey_codes(hash, created_at, expires_at, role, folder) VALUES (?, ?, ?, ?, ?)`,
+			hashOf(code), now(), ts(exp), role, folder)
 		return err
 	})
 	return code[:4] + "-" + code[4:8] + "-" + code[8:12] + "-" + code[12:], exp, err
@@ -147,13 +179,18 @@ func (s *Store) PasskeyCodeValid(ctx context.Context, code string) (bool, error)
 
 // PasskeyCodeRole renvoie le niveau d'accès que donnera le code, s'il vaut encore.
 func (s *Store) PasskeyCodeRole(ctx context.Context, code string) (string, bool, error) {
-	var role string
-	err := s.db.QueryRowContext(ctx, `SELECT role FROM passkey_codes WHERE hash=? AND expires_at >= ?`,
-		hashOf(normalizeCode(code)), now()).Scan(&role)
+	role, _, ok, err := s.PasskeyCodeScope(ctx, code)
+	return role, ok, err
+}
+
+// PasskeyCodeScope renvoie le niveau d'accès et le dossier que donnera le code, s'il vaut encore.
+func (s *Store) PasskeyCodeScope(ctx context.Context, code string) (role, folder string, ok bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT role, folder FROM passkey_codes WHERE hash=? AND expires_at >= ?`,
+		hashOf(normalizeCode(code)), now()).Scan(&role, &folder)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+		return "", "", false, nil
 	}
-	return role, err == nil, err
+	return role, folder, err == nil, err
 }
 
 // AddPasskey enregistre une passkey. Un code non vide est consommé dans la même transaction
@@ -171,11 +208,14 @@ func (s *Store) AddPasskey(ctx context.Context, p Passkey, code string) (Passkey
 	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		if code != "" {
-			role, err := takeCode(ctx, tx, code)
+			role, folder, err := takeCode(ctx, tx, code)
 			if err != nil {
 				return err
 			}
-			p.Role = role
+			p.Role, p.Folder = role, folder
+		}
+		if err := checkAccessScope(p.Role, p.Folder); err != nil {
+			return err
 		}
 		var count, same int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(cred_id=?), 0) FROM passkeys`, p.CredID).Scan(&count, &same); err != nil {
@@ -187,27 +227,26 @@ func (s *Store) AddPasskey(ctx context.Context, p Passkey, code string) (Passkey
 		if count >= maxPasskeys {
 			return ErrTooManyPasskeys
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO passkeys(id, cred_id, name, rp_id, credential, created_at, role) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			p.ID, p.CredID, p.Name, p.RPID, string(p.Credential), ts(p.CreatedAt), p.Role)
+		_, err := tx.ExecContext(ctx, `INSERT INTO passkeys(id, cred_id, name, rp_id, credential, created_at, role, folder) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			p.ID, p.CredID, p.Name, p.RPID, string(p.Credential), ts(p.CreatedAt), p.Role, p.Folder)
 		return err
 	})
 	return p, err
 }
 
-// takeCode consomme un code d'enregistrement et renvoie le niveau d'accès qu'il donne
-// (ErrBadPasskeyCode s'il ne vaut plus rien).
-func takeCode(ctx context.Context, tx *sql.Tx, code string) (string, error) {
-	var role string
-	err := tx.QueryRowContext(ctx, `DELETE FROM passkey_codes WHERE hash=? AND expires_at >= ? RETURNING role`, hashOf(normalizeCode(code)), now()).Scan(&role)
+// takeCode consomme un code d'enregistrement et renvoie le niveau d'accès et le dossier qu'il
+// donne (ErrBadPasskeyCode s'il ne vaut plus rien).
+func takeCode(ctx context.Context, tx *sql.Tx, code string) (role, folder string, err error) {
+	err = tx.QueryRowContext(ctx, `DELETE FROM passkey_codes WHERE hash=? AND expires_at >= ? RETURNING role, folder`, hashOf(normalizeCode(code)), now()).Scan(&role, &folder)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrBadPasskeyCode
+		return "", "", ErrBadPasskeyCode
 	}
-	return role, err
+	return role, folder, err
 }
 
 // Passkeys liste les passkeys, la plus ancienne d'abord.
 func (s *Store) Passkeys(ctx context.Context) ([]Passkey, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, cred_id, name, rp_id, credential, created_at, last_used, role FROM passkeys ORDER BY created_at, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, cred_id, name, rp_id, credential, created_at, last_used, role, folder FROM passkeys ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +255,7 @@ func (s *Store) Passkeys(ctx context.Context) ([]Passkey, error) {
 	for rows.Next() {
 		var p Passkey
 		var cred, created, used string
-		if err := rows.Scan(&p.ID, &p.CredID, &p.Name, &p.RPID, &cred, &created, &used, &p.Role); err != nil {
+		if err := rows.Scan(&p.ID, &p.CredID, &p.Name, &p.RPID, &cred, &created, &used, &p.Role, &p.Folder); err != nil {
 			return nil, err
 		}
 		p.Credential = []byte(cred)
@@ -282,11 +321,11 @@ func (s *Store) CreateWebSession(ctx context.Context, method, passkeyID, remote 
 func (s *Store) WebSessionOf(ctx context.Context, token string) (WebSession, error) {
 	var ws WebSession
 	var created, expires, seen string
-	var role sql.NullString
+	var role, folder sql.NullString
 	hash := hashOf(token)
-	err := s.db.QueryRowContext(ctx, `SELECT w.method, w.passkey_id, w.created_at, w.expires_at, w.last_seen, p.role
+	err := s.db.QueryRowContext(ctx, `SELECT w.method, w.passkey_id, w.created_at, w.expires_at, w.last_seen, p.role, p.folder
 		FROM web_sessions w LEFT JOIN passkeys p ON p.id = w.passkey_id AND w.passkey_id <> '' WHERE w.hash=?`, hash).
-		Scan(&ws.Method, &ws.PasskeyID, &created, &expires, &seen, &role)
+		Scan(&ws.Method, &ws.PasskeyID, &created, &expires, &seen, &role, &folder)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ws, ErrBadSession
 	}
@@ -295,7 +334,7 @@ func (s *Store) WebSessionOf(ctx context.Context, token string) (WebSession, err
 	}
 	switch {
 	case role.Valid:
-		ws.Role = role.String
+		ws.Role, ws.Folder = role.String, folder.String
 	case ws.Method == SessionPassword:
 		ws.Role = RoleAdmin
 	default:
@@ -332,6 +371,7 @@ type WebSessionInfo struct {
 	PasskeyID   string
 	PasskeyName string // "" : session par mot de passe, ou passkey révoquée depuis
 	Role        string // RoleAdmin ou RoleReader
+	Folder      string // le dossier d'une passkey de lecture limitée ("" : tout le parc)
 	CreatedAt   time.Time
 	LastSeen    time.Time
 	ExpiresAt   time.Time
@@ -340,7 +380,7 @@ type WebSessionInfo struct {
 
 // WebSessions liste les sessions ouvertes, la plus récemment utilisée d'abord.
 func (s *Store) WebSessions(ctx context.Context) ([]WebSessionInfo, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT substr(w.hash, 1, ?), w.method, w.passkey_id, COALESCE(p.name, ''), CASE WHEN w.method = ? THEN 'admin' ELSE COALESCE(p.role, '') END, w.created_at, w.last_seen, w.expires_at, w.remote_addr
+	rows, err := s.db.QueryContext(ctx, `SELECT substr(w.hash, 1, ?), w.method, w.passkey_id, COALESCE(p.name, ''), CASE WHEN w.method = ? THEN 'admin' ELSE COALESCE(p.role, '') END, COALESCE(p.folder, ''), w.created_at, w.last_seen, w.expires_at, w.remote_addr
 		FROM web_sessions w LEFT JOIN passkeys p ON p.id = w.passkey_id
 		WHERE w.expires_at >= ? ORDER BY w.last_seen DESC`, sessionIDLen, SessionPassword, now())
 	if err != nil {
@@ -351,7 +391,7 @@ func (s *Store) WebSessions(ctx context.Context) ([]WebSessionInfo, error) {
 	for rows.Next() {
 		var w WebSessionInfo
 		var created, seen, expires string
-		if err := rows.Scan(&w.ID, &w.Method, &w.PasskeyID, &w.PasskeyName, &w.Role, &created, &seen, &expires, &w.RemoteAddr); err != nil {
+		if err := rows.Scan(&w.ID, &w.Method, &w.PasskeyID, &w.PasskeyName, &w.Role, &w.Folder, &created, &seen, &expires, &w.RemoteAddr); err != nil {
 			return nil, err
 		}
 		w.CreatedAt, _ = time.Parse(time.RFC3339, created)

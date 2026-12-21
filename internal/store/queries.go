@@ -96,6 +96,11 @@ func (s *Store) TargetSummary(ctx context.Context, id string) (TargetSummary, er
 			return t, nil
 		}
 	}
+	// Une lecture restreinte (dossier, étiquette) ne voit que les cibles présentes du dossier :
+	// une cible absente n'a plus de dossier calculé, et celle d'un autre dossier n'existe pas.
+	if FolderScope(ctx) != "" || LabelScope(ctx) != "" {
+		return TargetSummary{}, sql.ErrNoRows
+	}
 	// Cible absente (disparue depuis moins de 7 jours) : pas de constats.
 	ts, err := s.loadTargets(ctx, "t.id = ?", id)
 	if err != nil {

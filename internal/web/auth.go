@@ -498,7 +498,14 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method str
 		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(store.WebSessionMax.Seconds()),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
-	markReader(w, reader)
+	mark := markNone
+	switch {
+	case reader && key.Folder != "":
+		mark = markFolder
+	case reader:
+		mark = markReadOnly
+	}
+	markReader(w, mark)
 	slog.Info("connexion au dashboard", "méthode", method, "lecture", reader, "depuis", s.clientIP(r))
 	via := viaPassword
 	if key != nil {
@@ -510,7 +517,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, method str
 
 func clearSession(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
-	markReader(w, false)
+	markReader(w, markNone)
 }
 
 // logout ferme la session et renvoie vers la page de connexion.

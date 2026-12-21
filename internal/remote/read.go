@@ -237,18 +237,49 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	if err != nil {
 		return Summary{}, err
 	}
-	nodes, err := st.Nodes(ctx)
-	if err != nil {
-		return Summary{}, err
-	}
-	scans, err := st.Scans(ctx, 5)
-	if err != nil {
-		return Summary{}, err
-	}
 	now := time.Now()
 	out := Summary{
 		Instance: instance, Version: version, GeneratedAt: now.UTC(), Counts: countsOf(ov.Counts),
 		Relevant: countsOf(ov.Relevant), Noise: ov.Noise, UrgentRel: ov.UrgentRelevant, Urgent: ov.Urgent, Exploited: ov.Exploited, Dismissed: ov.Dismissed, Nodes: []Node{}, Targets: []Target{},
+	}
+	if err := addFleet(ctx, st, &out, now); err != nil {
+		return Summary{}, err
+	}
+	for _, t := range ov.Targets {
+		out.Targets = append(out.Targets, targetOf(t))
+	}
+	if err := addServices(ctx, st, out.Targets); err != nil {
+		return Summary{}, err
+	}
+	folders, err := st.Folders(ctx)
+	if err != nil {
+		return Summary{}, err
+	}
+	out.Folder = store.FolderScope(ctx)
+	for _, f := range folders {
+		if !Limited(ctx) || f.Name == out.Folder {
+			out.Folders = append(out.Folders, Folder{Name: f.Name, Targets: f.Targets})
+		}
+	}
+	if err := addTrends(ctx, st, &out, now); err != nil {
+		return Summary{}, err
+	}
+	return out, nil
+}
+
+// addFleet ajoute la dernière analyse et les machines. Un appareil limité à un dossier n'en
+// voit rien : elles regardent toute la flotte, et leurs messages nomment les machines.
+func addFleet(ctx context.Context, st *store.Store, out *Summary, now time.Time) error {
+	if Limited(ctx) {
+		return nil
+	}
+	nodes, err := st.Nodes(ctx)
+	if err != nil {
+		return err
+	}
+	scans, err := st.Scans(ctx, 5)
+	if err != nil {
+		return err
 	}
 	for _, sc := range scans {
 		if sc.Status != "running" {
@@ -262,24 +293,7 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 			Revoked: n.Revoked, Version: n.Version, Targets: n.Targets, LastError: n.LastError, Hint: n.SilenceHint(now),
 		})
 	}
-	for _, t := range ov.Targets {
-		out.Targets = append(out.Targets, targetOf(t))
-	}
-	if err := addServices(ctx, st, out.Targets); err != nil {
-		return Summary{}, err
-	}
-	folders, err := st.Folders(ctx)
-	if err != nil {
-		return Summary{}, err
-	}
-	for _, f := range folders {
-		out.Folders = append(out.Folders, Folder{Name: f.Name, Targets: f.Targets})
-	}
-	out.Folder = store.FolderScope(ctx)
-	if err := addTrends(ctx, st, &out, now); err != nil {
-		return Summary{}, err
-	}
-	return out, nil
+	return nil
 }
 
 // targetOf décrit une cible de la vue d'ensemble.
@@ -319,6 +333,9 @@ func addTrends(ctx context.Context, st *store.Store, out *Summary, now time.Time
 		})
 	}
 	out.Patches = []Patch{}
+	if Limited(ctx) {
+		return nil // le journal des correctifs nomme les cibles de toute la flotte
+	}
 	patches, err := st.PatchLog(ctx, now.Add(-store.PatchKeep))
 	if err != nil {
 		return err

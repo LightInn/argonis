@@ -148,6 +148,13 @@ Une cible peut être rangée dans un dossier (au plus un) et porter des étiquet
   - Joignabilité d'un service, la même que dit le dashboard (champs ajoutés) : chaque service de `services[]`, et le `service` d'un geste, gagne `reach` : `internet` (ouvert sur Internet : ses failles sont exposées), `check` (toutes les interfaces d'une machine sans adresse publique : à vérifier, sans bonus), `local` (boucle locale ou adresse privée), absent s'il n'écoute sur aucun port connu. `services_summary` gagne `internet` et `to_check` ; `public` reste leur somme. Un client qui affiche « ouvert sur Internet » le tire de `reach` ou de `internet`, pas de `public`.
 - `argonis mcp` : `argonis_summary` et `argonis_findings` acceptent `folder` et `label`.
 
+### Appareil limité à un dossier (v0.19)
+Un code d'appairage peut être limité à un dossier (dashboard, ou `argonis device pair --dossier nom`). L'appareil appairé ne lit que ce dossier et n'écrit rien :
+- Routes ouvertes : `GET /api/v1/summary`, `/findings`, `/vulns/{id}`, `/remediation`, `/actions`, et `DELETE /api/v1/session` et `/api/v1/pair/{id}` (lui-même). Toute autre route répond 403 `forbidden` (suivi, décisions, PR, historique, veille, intrusions, réglages, mise à jour), y compris une route ajoutée plus tard tant qu'elle n'est pas classée.
+- Le dossier est imposé : les paramètres `folder` et `label` sont ignorés, une cible d'un autre dossier est `not_found`.
+- `GET /api/v1/summary` : `folder` est le dossier de l'appareil, `folders[]` ne contient que lui, `nodes[]` et `patches[]` sont vides, `last_scan` est absent (ils nomment toute la flotte).
+- Le client qui reçoit `forbidden` masque la fonction (ni nouvel essai ni déconnexion).
+
 
 Après chaque analyse, le collecteur compare les constats à ceux de l'analyse précédente et note ce qui est apparu et ce qui a disparu, avec la raison ; les décisions de suivi s'y ajoutent.
 
@@ -226,6 +233,7 @@ Rapport de la semaine (additifs) :
 | `revoked` | 403 | appareil révoqué |
 | `expired` | 401 | défi expiré, déjà utilisé ou réponse fausse : redemander un défi |
 | `unauthorized` | 401 | Bearer absent, inconnu ou expiré : refaire le défi |
+| `forbidden` | 403 | appareil limité à un dossier : route de toute la flotte, ou écriture (v0.19) |
 | `not_found` | 404 | appareil, faille ou constat inconnus |
 | `no_destination` | 409 | envoi demandé (rapport de la semaine) sans aucune destination : en ajouter une d'abord |
 | `rate_limited` | 429 | plus de 30 requêtes non authentifiées par minute et par adresse (`Retry-After: 60`) |
@@ -235,5 +243,5 @@ Rapport de la semaine (additifs) :
 
 ## Côté serveur
 - Activer : `ARGONIS_API_LISTEN=0.0.0.0:8486` ; `ARGONIS_API_URL` donne l'adresse mise dans le QR code (sinon déduite de `ARGONIS_PUBLIC_URL`).
-- Appairer : bouton « Appairer un appareil » du dashboard, ou `sudo argonis device pair` (QR code dans le terminal). Confirmer : dashboard, ou `argonis device approve <id>`.
+- Appairer : bouton « Appairer un appareil » du dashboard, ou `sudo argonis device pair` (QR code dans le terminal) ; `--dossier nom` limite l'appareil à la lecture d'un dossier. Confirmer : dashboard, ou `argonis device approve <id>`.
 - Révoquer : dashboard, `argonis device revoke <id>`, ou l'appareil lui-même.

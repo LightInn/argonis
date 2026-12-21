@@ -100,7 +100,9 @@ func (s *Server) scoped(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		var miss missingScope
-		if folder := s.remember(w, r, paramFolder, cookieFolder, &miss.folder); folder != "" {
+		if locked := sessionFolder(ctx); locked != "" {
+			ctx = store.WithFolder(ctx, locked) // une session limitée à un dossier n'en change pas
+		} else if folder := s.remember(w, r, paramFolder, cookieFolder, &miss.folder); folder != "" {
 			ctx = store.WithFolder(ctx, folder)
 		}
 		if label := s.remember(w, r, paramLabel, cookieLabel, &miss.label); label != "" {

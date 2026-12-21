@@ -46,6 +46,7 @@ const (
 	CodeInternal     = "internal"
 	CodeStale        = "stale"
 	CodeNoHook       = "no_destination"
+	CodeForbidden    = "forbidden" // appareil limité à un dossier : route de toute la flotte, ou écriture
 )
 
 // Server est l'API distante.
@@ -55,39 +56,41 @@ type Server struct {
 	Version  string
 	Fallback config.Config // valeurs affichées tant que le collecteur n'a pas publié ses réglages
 
-	limiter limiter
+	limiter  limiter
+	patterns []string // routes authentifiées, dans l'ordre (TestFolderDeviceSeesOnlyItsFolder)
 }
 
 // Handler renvoie les routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.patterns = nil
 	mux.HandleFunc("POST /api/v1/pair", s.limited(s.pair))
 	mux.HandleFunc("GET /api/v1/pair/{id}", s.limited(s.pairStatus))
-	mux.HandleFunc("DELETE /api/v1/pair/{id}", s.auth(s.forget))
+	s.handle(mux, "DELETE /api/v1/pair/{id}", s.forget)
 	mux.HandleFunc("POST /api/v1/session/challenge", s.limited(s.challenge))
 	mux.HandleFunc("POST /api/v1/session", s.limited(s.openSession))
-	mux.HandleFunc("DELETE /api/v1/session", s.auth(s.closeSession))
-	mux.HandleFunc("GET /api/v1/summary", s.auth(s.summary))
-	mux.HandleFunc("GET /api/v1/findings", s.auth(s.findings))
-	mux.HandleFunc("GET /api/v1/vulns/{id}", s.auth(s.vuln))
-	mux.HandleFunc("GET /api/v1/remediation", s.auth(s.remediation))
-	mux.HandleFunc("GET /api/v1/announcements", s.auth(s.announcements))
-	mux.HandleFunc("POST /api/v1/triage", s.auth(s.triage))
-	mux.HandleFunc("GET /api/v1/actions", s.auth(s.actions))
-	mux.HandleFunc("POST /api/v1/actions/open-pr", s.auth(s.openPR))
-	mux.HandleFunc("POST /api/v1/actions/decision", s.auth(s.actionDecision))
-	mux.HandleFunc("GET /api/v1/actions/open-pr", s.auth(s.openPRStatus))
-	mux.HandleFunc("GET /api/v1/history", s.auth(s.history))
-	mux.HandleFunc("GET /api/v1/intrusion", s.auth(s.intrusion))
-	mux.HandleFunc("POST /api/v1/intrusion/validate", s.auth(s.intrusionValidate))
-	mux.HandleFunc("POST /api/v1/intrusion/triage", s.auth(s.intrusionTriage))
-	mux.HandleFunc("GET /api/v1/settings", s.auth(s.getSettings))
-	mux.HandleFunc("PATCH /api/v1/settings", s.auth(s.patchSettings))
-	mux.HandleFunc("POST /api/v1/settings/test-alert", s.auth(s.testAlert))
-	mux.HandleFunc("POST /api/v1/settings/report", s.auth(s.sendReport))
-	mux.HandleFunc("POST /api/v1/settings/test-connector", s.auth(s.testConnector))
-	mux.HandleFunc("POST /api/v1/settings/repo-catalog", s.auth(s.requestRepoCatalog))
-	mux.HandleFunc("POST /api/v1/update", s.auth(s.requestUpdate))
+	s.handle(mux, "DELETE /api/v1/session", s.closeSession)
+	s.handle(mux, "GET /api/v1/summary", s.summary)
+	s.handle(mux, "GET /api/v1/findings", s.findings)
+	s.handle(mux, "GET /api/v1/vulns/{id}", s.vuln)
+	s.handle(mux, "GET /api/v1/remediation", s.remediation)
+	s.handle(mux, "GET /api/v1/announcements", s.announcements)
+	s.handle(mux, "POST /api/v1/triage", s.triage)
+	s.handle(mux, "GET /api/v1/actions", s.actions)
+	s.handle(mux, "POST /api/v1/actions/open-pr", s.openPR)
+	s.handle(mux, "POST /api/v1/actions/decision", s.actionDecision)
+	s.handle(mux, "GET /api/v1/actions/open-pr", s.openPRStatus)
+	s.handle(mux, "GET /api/v1/history", s.history)
+	s.handle(mux, "GET /api/v1/intrusion", s.intrusion)
+	s.handle(mux, "POST /api/v1/intrusion/validate", s.intrusionValidate)
+	s.handle(mux, "POST /api/v1/intrusion/triage", s.intrusionTriage)
+	s.handle(mux, "GET /api/v1/settings", s.getSettings)
+	s.handle(mux, "PATCH /api/v1/settings", s.patchSettings)
+	s.handle(mux, "POST /api/v1/settings/test-alert", s.testAlert)
+	s.handle(mux, "POST /api/v1/settings/report", s.sendReport)
+	s.handle(mux, "POST /api/v1/settings/test-connector", s.testConnector)
+	s.handle(mux, "POST /api/v1/settings/repo-catalog", s.requestRepoCatalog)
+	s.handle(mux, "POST /api/v1/update", s.requestUpdate)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -310,14 +313,46 @@ func bearer(r *http.Request) string {
 
 type authedHandler func(ctx context.Context, w http.ResponseWriter, r *http.Request, deviceID string)
 
-func (s *Server) auth(next authedHandler) http.HandlerFunc {
+// folderRoutes : ce qu'ouvre un appareil limité à un dossier (une flotte partagée entre clients
+// ou équipes) : des lectures, avec le dossier imposé quoi que dise ?folder, et la fermeture de
+// sa propre session ou de son appairage. Toute autre route lui est refusée (403 forbidden), y
+// compris une route ajoutée plus tard tant qu'elle n'est pas listée ici ;
+// TestFolderDeviceSeesOnlyItsFolder les parcourt toutes.
+var folderRoutes = map[string]bool{
+	"DELETE /api/v1/pair/{id}": true,
+	"DELETE /api/v1/session":   true,
+	"GET /api/v1/summary":      true,
+	"GET /api/v1/findings":     true,
+	"GET /api/v1/vulns/{id}":   true,
+	"GET /api/v1/remediation":  true,
+	"GET /api/v1/actions":      true,
+}
+
+// handle enregistre une route authentifiée.
+func (s *Server) handle(mux *http.ServeMux, pattern string, h authedHandler) {
+	mux.HandleFunc(pattern, s.auth(pattern, h))
+	s.patterns = append(s.patterns, pattern)
+}
+
+// limitedKey marque une requête d'appareil limité à un dossier : la synthèse tait alors ce qui
+// regarde toute la flotte (machines, analyses, journal des correctifs, autres dossiers).
+type limitedKey struct{}
+
+// Limited dit si la requête vient d'un appareil limité à un dossier.
+func Limited(ctx context.Context) bool {
+	v, _ := ctx.Value(limitedKey{}).(bool)
+	return v
+}
+
+func (s *Server) auth(pattern string, next authedHandler) http.HandlerFunc {
+	open := folderRoutes[pattern]
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := bearer(r)
 		if tok == "" {
 			fail(w, http.StatusUnauthorized, CodeUnauthorized, "session requise")
 			return
 		}
-		id, err := s.Store.CheckSession(r.Context(), tok)
+		id, folder, err := s.Store.CheckSessionScope(r.Context(), tok)
 		if errors.Is(err, store.ErrBadSession) {
 			fail(w, http.StatusUnauthorized, CodeUnauthorized, err.Error())
 			return
@@ -327,11 +362,19 @@ func (s *Server) auth(next authedHandler) http.HandlerFunc {
 			return
 		}
 		ctx := r.Context()
-		if f := r.URL.Query().Get("folder"); f != "" { // lectures restreintes à un dossier
-			ctx = store.WithFolder(ctx, f)
-		}
-		if l := r.URL.Query().Get("label"); l != "" { // et à une étiquette
-			ctx = store.WithLabel(ctx, l)
+		switch {
+		case folder != "" && !open:
+			fail(w, http.StatusForbidden, CodeForbidden, "appareil limité au dossier "+folder+" : route de toute la flotte, ou écriture")
+			return
+		case folder != "":
+			ctx = context.WithValue(store.WithFolder(ctx, folder), limitedKey{}, true)
+		default:
+			if f := r.URL.Query().Get("folder"); f != "" { // lectures restreintes à un dossier
+				ctx = store.WithFolder(ctx, f)
+			}
+			if l := r.URL.Query().Get("label"); l != "" { // et à une étiquette
+				ctx = store.WithLabel(ctx, l)
+			}
 		}
 		next(ctx, w, r, id)
 	}

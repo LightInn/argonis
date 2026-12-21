@@ -24,6 +24,7 @@ type devicesData struct {
 	OOB       bool // fragment renvoyé en échange hors bande (htmx)
 	Now       time.Time
 	Pair      *pairData
+	Folders   []store.Folder // pour un appareil limité à un dossier (lecture seule)
 }
 
 type pairData struct {
@@ -37,7 +38,11 @@ func (s *Server) devicesData(r *http.Request) (devicesData, error) {
 	if err != nil {
 		return devicesData{}, err
 	}
-	d := devicesData{API: s.API, Devices: ds, Now: time.Now()}
+	folders, err := s.Store.Folders(r.Context())
+	if err != nil {
+		return devicesData{}, err
+	}
+	d := devicesData{API: s.API, Devices: ds, Now: time.Now(), Folders: folders}
 	for _, dev := range ds {
 		if dev.Status == store.DevicePending {
 			d.Pending = true
@@ -87,7 +92,12 @@ func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "API des appareils désactivée", http.StatusConflict)
 		return
 	}
-	code, exp, err := s.Store.CreatePairCode(r.Context())
+	folder := r.FormValue("dossier")
+	if ok, err := s.knownFolder(r.Context(), folder); err != nil || !ok {
+		http.Error(w, "dossier inconnu", http.StatusBadRequest)
+		return
+	}
+	code, exp, err := s.Store.CreatePairCodeFor(r.Context(), folder)
 	if err != nil {
 		s.fail(w, err)
 		return

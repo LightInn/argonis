@@ -125,11 +125,23 @@ func recheckStamp(m map[string]store.Recheck) string {
 
 // recheckOf : l'état de revérification du geste a (fonction des gabarits, sans contexte).
 func (s *Server) recheckOf(a store.Action) recheckView {
+	m, _ := s.rechecks(context.Background())
+	r, ok := m[a.ID]
+	if !ok { // le cas de presque tous les gestes : rien à lire, rien à allouer
+		return recheckView{ActionID: a.ID}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	m, _ := s.rechecks(ctx)
-	r, ok := m[a.ID]
 	return newRecheckView(a.ID, r, ok, &a, !ok || !r.Done() || s.covers(ctx, r))
+}
+
+// rechecked : une revérification a été demandée pour ce geste. Sans elle (presque tous les
+// gestes), le gabarit rend le bouton seul, sans appel ni vue : la page À faire d'un grand parc
+// en compte des centaines.
+func (s *Server) rechecked(id string) bool {
+	m, _ := s.rechecks(context.Background())
+	_, ok := m[id]
+	return ok
 }
 
 // covers dit si le plan servi contient ce que l'analyse de la revérification r a écrit.

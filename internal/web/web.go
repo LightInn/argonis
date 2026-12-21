@@ -128,7 +128,7 @@ func parsePage(page string, own template.FuncMap) (*template.Template, error) {
 
 // serverFuncs : les fonctions des gabarits qui lisent l'état du serveur.
 func (s *Server) serverFuncs() template.FuncMap {
-	return template.FuncMap{"sober": s.sober, "recheck": s.recheckOf}
+	return template.FuncMap{"sober": s.sober, "recheck": s.recheckOf, "rechecked": s.rechecked}
 }
 
 // Handler renvoie le routeur complet.

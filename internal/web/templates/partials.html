@@ -335,7 +335,7 @@
     <button class="btn secondary">Ouvrir la PR</button> <span class="muted small">{{.Repo}} : {{.Name}} {{.Current}} → {{.Latest}}, sans PR pour l'instant. Argonis crée la branche et la PR ; vous fusionnez.</span>
   </form>{{end}}{{end}}
   {{range .CoolifyResources}}<div class="act-redeploy" hx-get="{{redeployURL $.ID .UUID}}" hx-trigger="intersect once" hx-swap="outerHTML"></div>{{end}}
-  {{template "recheck" (recheck .)}}
+  {{if rechecked .ID}}{{template "recheck" (recheck .)}}{{else}}<div class="act-recheck" id="recheck-{{anchor .ID}}"><form hx-post="/actions/recheck" hx-target="closest .act-recheck" hx-swap="outerHTML"><input type="hidden" name="action" value="{{.ID}}"><button class="btn secondary" title="Argonis relit les seules cibles de ce geste, sans attendre le prochain tour">Revérifier</button> <span class="muted small">C'est fait ?</span></form></div>{{end}}
   <details class="act-vulns"><summary>Voir les failles</summary>
     <p>{{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Fixes (len .Vulns)}} · et {{sub .Fixes (len .Vulns)}} autres{{end}}</p>
   </details>
@@ -350,7 +350,7 @@
     <select name="days" title="Durée du report"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select>
     <input name="note" placeholder="Pourquoi ?" title="Obligatoire pour un risque accepté" maxlength="1000">
     <button class="btn btn-small">Enregistrer</button>
-    <p class="muted small">Le geste sort des urgents et des alertes ; la décision tombe d'elle-même dès qu'une faille y entre, une de ses failles devient exploitée en vrai ou urgente, une de ses cibles devient exposée, il devient urgent ou plus prioritaire. <span class="dec-msg err-text"></span></p>
+    <p class="muted small">Le geste sort des urgents et des alertes ; la décision tombe d'elle-même s'il devient plus pressant. <span class="dec-msg err-text"></span></p>
   </form></details>
 {{end}}
 
@@ -376,7 +376,7 @@
 {{else if eq .State "still"}}<p class="small"><b class="err-text">Encore là</b> <span class="muted">revérifié {{ago .At}} : {{.Remaining}} des {{.Total}} {{plural .Total "faille" "failles"}} {{plural .Remaining "toujours présente" "toujours présentes"}}</span></p>{{end}}
 {{if .Message}}<p class="muted small">{{.Message}}</p>{{end}}
 <form hx-post="/actions/recheck" hx-target="closest .act-recheck" hx-swap="outerHTML"><input type="hidden" name="action" value="{{.ActionID}}">
-  <button class="btn secondary">Revérifier</button> <span class="muted small">C'est fait ? Argonis relit les seules cibles de ce geste{{if not .State}}, sans attendre le prochain tour{{end}}.</span>
+  <button class="btn secondary" title="Argonis relit les seules cibles de ce geste, sans attendre le prochain tour">Revérifier</button> <span class="muted small">C'est fait ?</span>
 </form>{{end}}
 </div>{{end}}
 

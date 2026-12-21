@@ -44,8 +44,9 @@ const (
 // NewOpening prépare la page d'attente.
 func NewOpening(version string) (*Opening, error) {
 	t, err := parsePage(pageAttente, template.FuncMap{
-		"sober":   func() bool { return false },
-		"recheck": func(store.Action) recheckView { return recheckView{} },
+		"sober":     func() bool { return false },
+		"recheck":   func(store.Action) recheckView { return recheckView{} },
+		"rechecked": func(string) bool { return false },
 	})
 	if err != nil {
 		return nil, err

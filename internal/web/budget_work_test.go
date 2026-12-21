@@ -68,7 +68,7 @@ func TestWorkPageBudgets(t *testing.T) {
 		size := get(fmt.Sprintf("%s%s_=1", p.path, sep))
 		runtime.ReadMemStats(&m1)
 		got := m1.TotalAlloc - m0.TotalAlloc
-		t.Logf("%-48s %5.1f Mo alloués (budget %d Mo), page de %d Ko", p.path, float64(got)/(1<<20), p.budget>>20, size>>10)
+		t.Logf("%-48s %5.2f Mo alloués (budget %d Mo), page de %d Ko", p.path, float64(got)/(1<<20), p.budget>>20, size>>10)
 		if got > p.budget {
 			t.Errorf("%s : %.1f Mo alloués pour un rendu, budget %d Mo", p.path, float64(got)/(1<<20), p.budget>>20)
 		}

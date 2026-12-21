@@ -90,6 +90,9 @@ func DeployOf(labels map[string]string) *report.Deploy {
 		d.Manager = report.ManagerCompose
 	}
 	d.ComposeProject, d.ComposeDir, d.Service = get("com.docker.compose.project"), get("com.docker.compose.project.working_dir"), get("com.docker.compose.service")
+	if d.Manager == report.ManagerCompose {
+		d.ComposeVersion = get("com.docker.compose.version")
+	}
 	return d
 }
 

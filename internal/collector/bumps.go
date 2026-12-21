@@ -509,7 +509,7 @@ func (b *Bumper) check(ctx context.Context, scope string, deps []bump.Dep) strin
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Sprintf("%s : %d vérification(s) en échec, dont : %s", scope, len(failed), failed[0])
+		return fmt.Sprintf("%s : %s en échec, dont : %s", scope, count(len(failed), "vérification", "vérifications"), failed[0])
 	}
 	return ""
 }
@@ -693,7 +693,7 @@ func (b *Bumper) Charts(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if len(failed) > 0 {
-		return fmt.Sprintf("charts Helm : %d vérification(s) en échec, dont : %s", len(failed), failed[0]), nil
+		return fmt.Sprintf("charts Helm : %s en échec, dont : %s", count(len(failed), "vérification", "vérifications"), failed[0]), nil
 	}
 	return "", nil
 }

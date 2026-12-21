@@ -1,6 +1,7 @@
 package services
 
 import (
+	"net/netip"
 	"path"
 	"strconv"
 	"strings"
@@ -40,7 +41,11 @@ func (r *confReader) search(name, version string, args []string) *report.Service
 	for _, kv := range yamlFlat(ls) {
 		switch kv.key {
 		case "network.host", "network.bind_host", "http.host", "http.bind_host":
-			c.Listen = &report.ConfigLine{File: file, Line: kv.line}
+			// La ligne qui ouvre : un network.host local suivi d'un http.host: 0.0.0.0 (ce
+			// qu'écrit le paquet deb de la 8) désigne http.host.
+			if c.Listen == nil || !loopbackHost(kv.value) {
+				c.Listen = &report.ConfigLine{File: file, Line: kv.line}
+			}
 		case sc.key:
 			value, where.Line, set = kv.value, kv.line, true
 		}
@@ -145,4 +150,15 @@ func yamlFlat(ls []line) []yamlKV {
 		out = append(out, yamlKV{key: full, value: unquote(v), line: l.n})
 	}
 	return out
+}
+
+// loopbackHost : la valeur d'un réglage d'écoute d'Elasticsearch ou d'OpenSearch ne vise que
+// la boucle locale (127.0.0.1, ::1, localhost, _local_).
+func loopbackHost(v string) bool {
+	v = strings.Trim(strings.TrimSpace(v), `"'[]`)
+	if v == "localhost" || v == "_local_" {
+		return true
+	}
+	a, err := netip.ParseAddr(v)
+	return err == nil && a.Unmap().IsLoopback()
 }

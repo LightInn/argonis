@@ -40,7 +40,15 @@ func reachOf(public, unsure, listens bool) string {
 func (h HostService) Reach() string { return reachOf(h.Public, h.Unsure, len(h.Listen) > 0) }
 
 // ReachLabel : ce que dit la ligne du service, ports compris (« écoute en public : 5432 »).
-func (h HostService) ReachLabel() string { return ReachLabel(h.Reach(), h.Ports()) }
+// Ouvert ou à vérifier, seulement les ports ouverts : le 9300 d'Elasticsearch lié à la boucle
+// locale n'est pas « en public » à côté du 9200 (QA 9).
+func (h HostService) ReachLabel() string {
+	reach := h.Reach()
+	if reach == ReachInternet || reach == ReachCheck {
+		return ReachLabel(reach, publicPorts(&h))
+	}
+	return ReachLabel(reach, h.Ports())
+}
 
 // ReachLabel : ce que dit la ligne d'un service selon sa joignabilité ("" : n'écoute pas).
 func ReachLabel(reach string, ports []string) string {

@@ -114,7 +114,7 @@ func TestFailuresGroupedBeyondRate(t *testing.T) {
 	if grouped == nil || total != n+1 || len(log) != written+2 {
 		t.Fatalf("après la pause : %d lignes, %d échecs comptés, regroupée %+v", len(log), total, grouped)
 	}
-	if want := fmt.Sprintf("%d adresse(s)", n-written); grouped.Addr != want || grouped.What() != "échecs au-delà du débit, regroupés" {
+	if want := count(n-written, "adresse", "adresses"); grouped.Addr != want || grouped.What() != "échecs au-delà du débit, regroupés" {
 		t.Errorf("ligne regroupée : %q %q, attendu %q", grouped.Addr, grouped.What(), want)
 	}
 }

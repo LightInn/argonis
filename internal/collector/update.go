@@ -3,7 +3,6 @@ package collector
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -50,7 +49,7 @@ func (c *Collector) testAlertTick(ctx context.Context) {
 				errs = append(errs, err.Error())
 			}
 		}
-		res = fmt.Sprintf("ok : %d destination(s)", len(n.Hooks))
+		res = "ok : " + count(len(n.Hooks), "destination", "destinations")
 		if len(errs) > 0 {
 			res = "échec : " + strings.Join(errs, " ; ")
 		}

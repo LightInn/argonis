@@ -44,7 +44,7 @@ func (c *Collector) reportTick(ctx context.Context, now time.Time) {
 	}
 	res := c.sendReport(ctx, now, to, len(due) > 0)
 	if abandoned > 0 {
-		res += fmt.Sprintf(" ; rapport précédent abandonné pour %d destination(s)", abandoned)
+		res += " ; rapport précédent abandonné pour " + count(abandoned, "destination", "destinations")
 	}
 	_ = c.Store.SetMeta(ctx, store.MetaReportResult, now.UTC().Format(time.RFC3339)+"|"+res)
 }
@@ -100,9 +100,9 @@ func (c *Collector) sendReport(ctx context.Context, now time.Time, hooks []notif
 	}
 	if len(errs) > 0 {
 		slog.Warn("rapport de la semaine", "erreur", strings.Join(errs, " ; "))
-		return fmt.Sprintf("échec : %d destination(s) sur %d (nouvel essai dans l'heure) : %s", len(errs), len(hooks), strings.Join(errs, " ; "))
+		return fmt.Sprintf("échec : %s sur %d (nouvel essai dans l'heure) : %s", count(len(errs), "destination", "destinations"), len(hooks), strings.Join(errs, " ; "))
 	}
-	return fmt.Sprintf("ok : %d destination(s)", len(hooks))
+	return "ok : " + count(len(hooks), "destination", "destinations")
 }
 
 // inFolder restreint les lectures au dossier d'une destination ("" : toute la flotte).
@@ -130,4 +130,12 @@ func ReportSlot(now time.Time, day time.Weekday, hour int) time.Time {
 func mustMeta(ctx context.Context, st *store.Store, key string) string {
 	v, _ := st.Meta(ctx, key)
 	return v
+}
+
+// count écrit « 1 destination », « 2 destinations » : jamais « destination(s) ».
+func count(n int, one, many string) string {
+	if n > 1 {
+		return fmt.Sprintf("%d %s", n, many)
+	}
+	return fmt.Sprintf("%d %s", n, one)
 }

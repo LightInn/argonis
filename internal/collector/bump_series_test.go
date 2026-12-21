@@ -86,7 +86,7 @@ func TestPrivateRegistryRefusalStaysReported(t *testing.T) {
 		TagDigests: func(context.Context, string, string) ([]string, error) { return nil, nil },
 	}}
 	e, err := b.Containers(ctx)
-	if err != nil || !strings.Contains(e, "2 vérification(s) en échec") {
+	if err != nil || !strings.Contains(e, "2 vérifications en échec") {
 		t.Errorf("les refus doivent être signalés : e=%q err=%v", e, err)
 	}
 	rows, err := st.LatestVersions(ctx, scopeContainers)

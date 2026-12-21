@@ -5,6 +5,9 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -295,5 +298,42 @@ func TestAlertsTabIsShort(t *testing.T) {
 	f, ok := settings.Lookup("intrusion.alert_min")
 	if !ok || len([]rune(f.Help)) > 160 || !strings.Contains(body, html.EscapeString(f.Help)) {
 		t.Errorf("seuil d'intrusion : %d caractères d'aide", len([]rune(f.Help)))
+	}
+}
+
+// Aucun « (s) » dans ce que l'interface écrit : « 1 destination », « 2 destinations ». Dans le
+// Go et le JavaScript, les chaînes ; dans les gabarits, tout le texte. La page Failles a encore
+// « jour(s) » : une autre session la tient.
+func TestNoParenthesizedPlurals(t *testing.T) {
+	inGo := regexp.MustCompile(`"[^"\n]*\p{L}\(s\)[^"\n]*"`)
+	inPage := regexp.MustCompile(`\p{L}\(s\)`)
+	dirs := []string{".", "templates", "static", "../collector", "../store", "../notify", "../bump", "../check", "../../cmd/argonis"}
+	for _, dir := range dirs {
+		files, _ := filepath.Glob(filepath.Join(dir, "*"))
+		for _, f := range files {
+			re := inPage
+			switch {
+			case strings.HasSuffix(f, "_test.go"), strings.HasSuffix(f, "failles.html"), strings.HasSuffix(f, ".min.js"):
+				continue
+			case strings.HasSuffix(f, ".go"), strings.HasSuffix(f, ".js"): // les chaînes seulement
+				re = inGo
+			case !strings.HasSuffix(f, ".html"):
+				continue
+			}
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range strings.Split(string(b), "\n") {
+				if strings.HasPrefix(strings.TrimSpace(l), "//") {
+					continue
+				}
+				for _, m := range re.FindAllString(l, -1) {
+					if !strings.Contains(m, "http(s)") {
+						t.Errorf("%s : %s", f, m)
+					}
+				}
+			}
+		}
 	}
 }

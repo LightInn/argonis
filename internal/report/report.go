@@ -99,6 +99,9 @@ type Deploy struct {
 	ComposeProject string `json:"compose_project,omitempty"`
 	ComposeDir     string `json:"compose_dir,omitempty"`
 	Service        string `json:"service,omitempty"`
+	// ComposeVersion : la version de Compose qui a lancé le conteneur (label
+	// com.docker.compose.version) : 1.x se tape docker-compose, 2 et plus docker compose.
+	ComposeVersion string `json:"compose_version,omitempty"`
 
 	// Incus
 	Instance     string `json:"instance,omitempty"`

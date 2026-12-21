@@ -334,7 +334,11 @@ func closeCommand(h *HostService, d *report.Deploy, containers string) (cmd, ste
 	if unit == "" {
 		return "", step
 	}
-	restart := " && sudo systemctl restart " + unit
+	return productClose(h, setting, " && sudo systemctl restart "+unit, step)
+}
+
+// productClose : la commande propre au produit, une fois l'unité connue.
+func productClose(h *HostService, setting, restart, step string) (cmd, how string) {
 	switch h.Name {
 	case svcPostgreSQL:
 		// ALTER SYSTEM l'emporte sur postgresql.conf, où qu'il soit.
@@ -360,8 +364,22 @@ func closeCommand(h *HostService, d *report.Deploy, containers string) (cmd, ste
 			return "", step
 		}
 		return "sudo sed -i -E 's/^-l .*/-l 127.0.0.1/' /etc/memcached.conf" + restart, step
+	case svcElastic, svcOpenSearch:
+		return searchClose(h, restart, step)
 	}
 	return "", step
+}
+
+// searchClose : la ligne d'écoute lue (http.host ou network.host, à plat ou imbriquée) passe
+// à 127.0.0.1. Seulement cette ligne, et seulement si c'en est encore une : un fichier modifié
+// depuis l'inventaire n'est pas touché ailleurs.
+func searchClose(h *HostService, restart, step string) (cmd, how string) {
+	l := listenLine(h)
+	if l == nil || l.File == "" || l.Line <= 0 {
+		return "", step
+	}
+	n := strconv.Itoa(l.Line)
+	return "sudo sed -i -E '" + n + "s/^([[:space:]]*(network\\.|http\\.)?(bind_)?host:).*/\\1 127.0.0.1/' " + shellRef(l.File) + restart, step
 }
 
 // redisClose : bind ajouté en fin de fichier (la dernière directive l'emporte). Redis 7 et
@@ -449,8 +467,9 @@ func listenSetting(name string) string {
 	case svcMemcached:
 		return "-l 127.0.0.1"
 	case svcElastic, svcOpenSearch:
-		// Dans un cluster, http.host seul : le port de transport (9300) reste aux autres nœuds.
-		return "network.host: 127.0.0.1 dans " + name + ".yml, ou http.host: 127.0.0.1 seul dans un cluster"
+		// http.host d'abord : c'est lui que le paquet deb de la 8 ouvre (http.host: 0.0.0.0). Le
+		// port de transport (9300) reste aux autres nœuds d'un cluster.
+		return "http.host: 127.0.0.1 dans " + name + ".yml, network.host aussi hors d'un cluster"
 	}
 	return "adresse d'écoute 127.0.0.1"
 }

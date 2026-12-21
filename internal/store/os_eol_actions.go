@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/relevance"
+	"github.com/LightInn/argonis/internal/report"
 )
 
 // Le geste d'un système en fin de support (ActOSEnd), un par version de distribution.
@@ -46,7 +47,8 @@ type ActionOSEnd struct {
 	// WaitingRelevant : dont celles qui vous concernent.
 	Waiting, WaitingRelevant int
 
-	own bool // une des images est construite par vous (à reconstruire puis redéployer)
+	own    bool             // une des images est construite par vous (à reconstruire puis redéployer)
+	guests []*report.Deploy // instances Incus et conteneurs Proxmox, dans l'ordre d'Instances
 }
 
 // osEndKey : un geste par version de distribution (« os_eol|debian:11 »).
@@ -58,6 +60,7 @@ func osEndKey(o *OSEnd) string {
 type osEndGroup struct {
 	x                        *actAcc
 	machines, inst, images   map[string]bool
+	guests                   map[string]*report.Deploy // instance → où la piloter
 	waiting, waitingRelevant map[string]bool
 	used, own                bool // images utilisées telles quelles, construites par vous
 }
@@ -236,7 +239,7 @@ func groupFor(groups map[string]*osEndGroup, acc map[string]*actAcc, o *OSEnd, e
 		x = old // ne devrait pas arriver : une seule source de cette clé
 	}
 	acc[key] = x
-	g := &osEndGroup{x: x, machines: map[string]bool{}, inst: map[string]bool{}, images: map[string]bool{}, waiting: map[string]bool{}, waitingRelevant: map[string]bool{}}
+	g := &osEndGroup{x: x, machines: map[string]bool{}, inst: map[string]bool{}, guests: map[string]*report.Deploy{}, images: map[string]bool{}, waiting: map[string]bool{}, waitingRelevant: map[string]bool{}}
 	groups[key] = g
 	return g
 }
@@ -272,6 +275,9 @@ func (g *osEndGroup) place(f *Finding) {
 	switch {
 	case f.Kind == KindHost && f.Deploy != nil && f.Deploy.Instance != "":
 		g.inst[displayTarget(f)] = true
+		if guestOf(f.Deploy) {
+			g.guests[displayTarget(f)] = f.Deploy
+		}
 	case f.Kind == KindHost:
 		g.machines[displayTarget(f)] = true
 	default:
@@ -303,6 +309,12 @@ func (g *osEndGroup) finish() {
 	oe := a.OS
 	oe.Machines, oe.Instances, oe.Images = sortedKeys(g.machines), sortedKeys(g.inst), sortedKeys(g.images)
 	oe.Waiting, oe.WaitingRelevant, oe.own = len(g.waiting), len(g.waitingRelevant), g.own
+	oe.guests = oe.guests[:0]
+	for _, name := range oe.Instances {
+		if d := g.guests[name]; d != nil {
+			oe.guests = append(oe.guests, d)
+		}
+	}
 	slices.SortFunc(a.Projects, func(p, q string) int { return cmp.Compare(strings.ToLower(p), strings.ToLower(q)) })
 	a.Projects = slices.DeleteFunc(slices.Compact(a.Projects), func(p string) bool { return p == "" })
 	// L'étape de redéploiement ne nomme un outil que pour une seule image construite par vous.
@@ -320,8 +332,9 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
-// osEndSteps : le titre, puis les étapes : ce qui est vrai du système, les machines à migrer,
-// les images à reconstruire.
+// osEndSteps : le titre, puis les étapes : ce qui est vrai du système, les machines à migrer
+// (instances comprises, avec leur instantané), les images à reconstruire. La commande, quand
+// le geste touche des instances : leurs instantanés, pris depuis l'hôte.
 func osEndSteps(a *Action, x *actAcc) ([]string, string) {
 	oe := a.OS
 	if oe == nil || oe.OSEnd == nil {
@@ -332,8 +345,12 @@ func osEndSteps(a *Action, x *actAcc) ([]string, string) {
 	if s := osEndPaid(oe); s != "" {
 		steps = append(steps, s)
 	}
+	cmd := ""
 	if n := len(oe.Machines) + len(oe.Instances); n > 0 {
 		steps = append(steps, osMachinesStep(oe))
+		var guests []string
+		guests, cmd = osGuestSteps(oe)
+		steps = append(steps, guests...)
 	}
 	if len(oe.Images) > 0 {
 		steps = append(steps, osImagesStep(oe))
@@ -345,7 +362,7 @@ func osEndSteps(a *Action, x *actAcc) ([]string, string) {
 	if oe.Offline {
 		steps = append(steps, "Date tirée du repli embarqué dans Argonis : endoflife.date n'a pas encore pu être lu.")
 	}
-	return steps, ""
+	return steps, cmd
 }
 
 // osEndTitle : « Migrer Debian 11 vers Debian 13 sur 2 instances et 5 images (plus suivie par
@@ -482,12 +499,57 @@ func osMachinesStep(oe *ActionOSEnd) string {
 	default:
 		s += "remplacer la branche dans /etc/apk/repositories (v" + oe.Version + " → v" + to + "), puis apk update && apk upgrade --available, puis redémarrer."
 	}
-	if len(oe.Instances) > 0 {
+	switch {
+	case len(oe.guests) > 0 && len(oe.guests) == len(oe.Instances) && len(oe.Machines) == 0:
+		// Les instances ont chacune leur étape, instantané compris.
+	case len(oe.Instances) > 0:
 		s += " Prendre d'abord un instantané de chaque instance, pour revenir en arrière d'une commande."
-	} else {
+	default:
 		s += " Sauvegarder d'abord."
 	}
 	return s
+}
+
+// osGuestSteps : pour chaque instance Incus ou conteneur Proxmox, depuis son hôte, l'instantané
+// puis la console où migrer, et la façon d'y revenir. La commande prend les instantanés, puis,
+// pour une seule instance, ouvre sa console : la migration se suit à l'écran, pas en aveugle.
+func osGuestSteps(oe *ActionOSEnd) ([]string, string) {
+	if len(oe.guests) == 0 {
+		return nil, ""
+	}
+	name := "avant-" + strings.NewReplacer(".", "-", " ", "-").Replace(strings.ToLower(oe.Distro)+"-"+cmp.Or(oe.Next, "migration"))
+	steps := make([]string, 0, len(oe.guests))
+	takes := make([]string, 0, len(oe.guests))
+	shell := ""
+	for _, d := range oe.guests {
+		sn := snapshotCommands(d, name)
+		shell = guestShell(d, oe.Distro)
+		s := d.Instance + ", depuis son hôte : instantané d'abord, " + sn.take
+		if sn.noSnap != "" {
+			s += " (stockage sans instantané : sauvegarder plutôt avec " + sn.noSnap + ")"
+		}
+		s += " ; puis migrer dans sa console, " + shell + ". Seulement si la migration a mal tourné, y revenir : " +
+			sn.back + ". Une fois l'instance validée, supprimer l'instantané : " + sn.drop + "."
+		steps = append(steps, s)
+		takes = append(takes, sn.take)
+	}
+	cmd := strings.Join(takes, " && ")
+	if len(oe.guests) == 1 {
+		cmd += " && " + shell
+	}
+	return steps, cmd
+}
+
+// guestShell : la console root d'une instance, ouverte depuis son hôte (sh sur Alpine, sans bash).
+func guestShell(d *report.Deploy, distro string) string {
+	if d.Runtime == report.RuntimeIncusHost {
+		sh := "bash"
+		if distro != distroDebian && distro != distroUbuntu {
+			sh = "sh"
+		}
+		return "incus exec" + incusProjectFlag(d) + " " + shellWord(d.Instance) + " -- " + sh
+	}
+	return "pct enter " + shellWord(d.Instance)
 }
 
 // osImagesStep : reconstruire les images sur une base suivie.

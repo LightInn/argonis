@@ -33,7 +33,7 @@
 {{if .Affected}}<details class="fold"><summary>Versions touchées <span class="cap">{{len .Affected}} {{plural (len .Affected) "paquet" "paquets"}}</span></summary>
 <div class="scroll"><table class="targets"><thead><tr><th>Paquet</th><th>Versions touchées</th><th>Corrigé en</th></tr></thead><tbody>
 {{range .Affected}}<tr><td><code>{{.Name}}</code><div class="muted small">{{.Ecosystem}}</div></td>
-  <td>{{range .Ranges}}<div>{{.}}</div>{{end}}{{if .Versions}}<details class="small"><summary>{{len .Versions}} version(s) listée(s)</summary>{{join .Versions ", "}}{{if .MoreVers}} … et {{.MoreVers}} autres{{end}}</details>{{end}}</td>
+  <td>{{range .Ranges}}<div>{{.}}</div>{{end}}{{if .Versions}}<details class="small"><summary>{{count (len .Versions) "version listée" "versions listées"}}</summary>{{join .Versions ", "}}{{if .MoreVers}} … et {{.MoreVers}} autres{{end}}</details>{{end}}</td>
   <td>{{range .Fixed}}<code class="fix">{{.}}</code> {{else}}<span class="muted">pas encore</span>{{end}}</td></tr>{{end}}
 </tbody></table></div></details>{{end}}
 {{with .Vuln}}<details class="fold"><summary>Repères et références <span class="cap">{{if not .Published.IsZero}}publiée le {{date .Published}}{{else}}mise à jour le {{date .Modified}}{{end}}</span></summary>

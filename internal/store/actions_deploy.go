@@ -233,8 +233,8 @@ func deploySteps(a *Action, d *report.Deploy, chart bool, nodes []string) (steps
 	case report.ManagerCoolify:
 		steps = append(steps, "Dans Coolify : changer le tag si besoin, puis « Redeploy » (l'image est retéléchargée).")
 	case report.ManagerCompose:
-		steps = append(steps, "Changer le tag dans le fichier compose si besoin, puis retélécharger et recréer le service.")
 		cmd = composeCmd(d)
+		steps = append(steps, "Changer le tag dans le fichier compose si besoin, puis retélécharger et recréer le service."+composeV1Hint(d, cmd))
 	case report.ManagerFluxHelm:
 		steps = append(steps, fmt.Sprintf("Monter la version dans la HelmRelease %s du dépôt GitOps (spec.chart.spec.version ou values), puis laisser Flux appliquer.", d.Release),
 			"Ne pas modifier à la main dans le cluster : Flux remettrait l'ancienne version.")
@@ -333,7 +333,7 @@ func declSteps(a *Action) []string {
 	repo := ""
 	for i, d := range a.Declared {
 		if i == 3 {
-			where = append(where, fmt.Sprintf("et %d autre(s)", len(a.Declared)-3))
+			where = append(where, fmt.Sprintf("et %d %s", len(a.Declared)-3, pluralFr(len(a.Declared)-3, "autre", "autres")))
 			break
 		}
 		if d.PR == nil {
@@ -444,7 +444,8 @@ func redeployOn(d *report.Deploy, nodes []string) []string {
 	case report.ManagerCoolify:
 		out = append(out, "Dans Coolify : « Redeploy » (cocher la reconstruction sans cache pour les paquets de l'image de base).")
 	case report.ManagerCompose:
-		out = append(out, "Reconstruire et relancer le service : docker compose build --pull "+shellRef(d.Service)+" && docker compose up -d "+shellRef(d.Service)+".")
+		dc, svc := composeBin(d), shellRef(d.Service)
+		out = append(out, "Reconstruire et relancer le service : "+dc+" build --pull "+svc+" && "+dc+" up -d "+svc+"."+composeV1Hint(d, dc+" build --pull "+svc+" && "+dc+" up -d "+svc))
 	case report.ManagerFluxHelm, report.ManagerFluxKust, report.ManagerArgoCD:
 		out = append(out, "Publier la nouvelle image sur votre registre (Harbor…), puis monter son tag dans le dépôt GitOps : l'outil de déploiement l'appliquera.")
 	case report.ManagerHelm:
@@ -463,8 +464,27 @@ func redeployOn(d *report.Deploy, nodes []string) []string {
 	return out
 }
 
+// composeBin : « docker-compose » pour un conteneur lancé par Compose v1 (le paquet
+// docker-compose de Debian 12, sans « docker compose »), « docker compose » sinon.
+func composeBin(d *report.Deploy) string {
+	if strings.HasPrefix(d.ComposeVersion, "1.") {
+		return "docker-compose"
+	}
+	return "docker compose"
+}
+
+// composeV1Hint : version de Compose inconnue (conteneur d'un secondaire plus ancien) : la
+// forme v1 de la commande, à dire à côté. "" quand la version est connue.
+func composeV1Hint(d *report.Deploy, cmd string) string {
+	if d.ComposeVersion != "" || cmd == "" {
+		return ""
+	}
+	return " Avec l'ancien Compose v1 (docker-compose, avec un tiret) : " + strings.ReplaceAll(cmd, "docker compose ", "docker-compose ") + "."
+}
+
 func composeCmd(d *report.Deploy) string {
-	cmd := "docker compose pull " + shellRef(d.Service) + " && docker compose up -d " + shellRef(d.Service)
+	dc := composeBin(d)
+	cmd := dc + " pull " + shellRef(d.Service) + " && " + dc + " up -d " + shellRef(d.Service)
 	if d.ComposeDir != "" {
 		cmd = "cd " + shellRef(d.ComposeDir) + " && " + cmd
 	}

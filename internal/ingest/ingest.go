@@ -429,7 +429,7 @@ func clipDeploy(d *report.Deploy) *report.Deploy {
 	c := *d
 	for _, f := range []*string{
 		&c.Runtime, &c.Manager, &c.Cluster, &c.Namespace, &c.Workload, &c.Container, &c.Chart, &c.ChartVersion,
-		&c.Release, &c.ComposeProject, &c.ComposeDir, &c.Service, &c.Instance, &c.IncusProject,
+		&c.Release, &c.ComposeProject, &c.ComposeDir, &c.Service, &c.ComposeVersion, &c.Instance, &c.IncusProject,
 	} {
 		if len(*f) > 256 {
 			*f = (*f)[:256]

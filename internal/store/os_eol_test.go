@@ -350,3 +350,39 @@ func TestOSEndWithoutFindings(t *testing.T) {
 		}
 	}
 }
+
+// QA 9 : une instance Incus seule en fin de support a son instantané et sa console, pris depuis
+// l'hôte : « incus exec », jamais une commande à lancer dans l'instance comme sur l'hôte.
+func TestOSEndGuestSnapshot(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	dpkg := "var/lib/dpkg/status"
+	must(t, st.ReplacePackages(ctx, "host:old1", []Pkg{{Ecosystem: "Debian:11", Name: "openssh", Version: "1:8.4p1-5+deb11u7", Location: dpkg}}, ""))
+	must(t, st.SyncTargets(ctx, "hv", []Target{
+		{ID: "hv.old1/host", Kind: "host", Name: "old1", Source: "host:old1", Deploy: &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: "old1", IncusProject: "lab"}},
+	}, ""))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	g := byKind(plan, ActOSEnd)
+	if len(g) != 1 {
+		t.Fatalf("un geste de fin de support attendu : %+v", plan.Actions)
+	}
+	a := g[0]
+	steps := strings.Join(a.Steps, "\n")
+	for _, want := range []string{
+		"incus snapshot create --project lab old1 avant-debian-13",
+		"puis migrer dans sa console, incus exec --project lab old1 -- bash",
+		"y revenir : incus snapshot restore --project lab old1 avant-debian-13",
+	} {
+		if !strings.Contains(steps, want) {
+			t.Errorf("étapes sans %q :\n%s", want, steps)
+		}
+	}
+	if strings.Contains(steps, "Prendre d'abord un instantané de chaque instance") {
+		t.Errorf("l'instantané est dit deux fois :\n%s", steps)
+	}
+	want := "{ incus snapshot show --project lab old1 avant-debian-13 >/dev/null 2>&1 || incus snapshot create --project lab old1 avant-debian-13; } && incus exec --project lab old1 -- bash"
+	if a.Command != want {
+		t.Errorf("commande :\n%q\nattendu\n%q", a.Command, want)
+	}
+}

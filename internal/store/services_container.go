@@ -130,7 +130,7 @@ func closeContainerStep(t *TargetSummary, e *exposure, ports []string) string {
 		if d.ComposeDir != "" {
 			where += " (" + d.ComposeDir + ")"
 		}
-		return where + ", service " + svc + " : retirer « ports: » si seuls les autres services du projet la joignent (ils passent par le réseau du projet), sinon publier sur l'adresse locale (« 127.0.0.1:" + ports[0] + ":" + containerPort(e.ports[0]) + " »). Puis « docker compose up -d " + svc + " » dans ce dossier, qui recrée le conteneur."
+		return where + ", service " + svc + " : retirer « ports: » si seuls les autres services du projet la joignent (ils passent par le réseau du projet), sinon publier sur l'adresse locale (« 127.0.0.1:" + ports[0] + ":" + containerPort(e.ports[0]) + " »). Puis « " + composeBin(d) + " up -d " + svc + " » dans ce dossier, qui recrée le conteneur." + composeV1Hint(d, composeBin(d)+" up -d "+svc)
 	}
 	return "Recréer le conteneur sans -p si seuls d'autres conteneurs la joignent (même réseau Docker), sinon en publiant sur l'adresse locale (« -p 127.0.0.1:" + ports[0] + ":" + containerPort(e.ports[0]) + " »)."
 }

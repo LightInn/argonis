@@ -124,7 +124,7 @@ func TestReportRetriesOnlyTheFailedDestination(t *testing.T) {
 	if ok.got.Load() != 1 || ko.got.Load() != 0 {
 		t.Fatalf("premier envoi : %d / %d", ok.got.Load(), ko.got.Load())
 	}
-	if res, _ := st.Meta(ctx, store.MetaReportResult); !strings.Contains(res, "échec : 1 destination(s) sur 2") {
+	if res, _ := st.Meta(ctx, store.MetaReportResult); !strings.Contains(res, "échec : 1 destination sur 2") {
 		t.Errorf("résultat : %q", res)
 	}
 	c.reportTick(ctx, reportMonday.Add(10*time.Second))

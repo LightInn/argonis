@@ -68,7 +68,7 @@ func OpenPR(ctx context.Context, dir string, applied []Update, o PROptions) (str
 	if m == nil {
 		return "", fmt.Errorf("le dépôt distant %q n'est pas un dépôt GitHub", remoteURL)
 	}
-	title := cmp.Or(o.Title, fmt.Sprintf("Mettre à jour %d composant(s)", len(applied)))
+	title := cmp.Or(o.Title, "Mettre à jour "+components(len(applied)))
 	if err := g.pushBranch(ctx, branch, title, applied); err != nil {
 		return "", err
 	}
@@ -164,4 +164,12 @@ func PRBody(applied []Update) string {
 		return b.String()[:60000] + "\n\n… (tronqué)"
 	}
 	return b.String()
+}
+
+// components : « 1 composant », « 3 composants ».
+func components(n int) string {
+	if n > 1 {
+		return fmt.Sprintf("%d composants", n)
+	}
+	return fmt.Sprintf("%d composant", n)
 }

@@ -255,9 +255,9 @@ func openPRBody(req store.OpenPRRequest, b store.Bump) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "## Pourquoi\n\nArgonis a repéré que `%s` est déclaré en `%s` alors que `%s` est publiée, et qu'aucune PR ne montait cette ligne.\n\n", req.Name, req.Current, req.Latest)
 	if req.Fixes > 0 {
-		fmt.Fprintf(&s, "Cette mise à jour fait partie de l'action « %s » : elle corrige %d faille(s)", req.ActionTitle, req.Fixes)
+		fmt.Fprintf(&s, "Cette mise à jour fait partie de l'action « %s » : elle corrige %s", req.ActionTitle, count(req.Fixes, "faille", "failles"))
 		if req.Exploited > 0 {
-			fmt.Fprintf(&s, ", dont %d exploitée(s) en vrai (catalogue KEV)", req.Exploited)
+			fmt.Fprintf(&s, ", dont %s en vrai (catalogue KEV)", count(req.Exploited, "exploitée", "exploitées"))
 		}
 		fmt.Fprintf(&s, ". Priorité : %d/100 (%s).\n\n", req.Priority, store.PriorityLevel(req.Priority))
 		shown := req.Vulns
@@ -266,7 +266,7 @@ func openPRBody(req store.OpenPRRequest, b store.Bump) string {
 		}
 		fmt.Fprintf(&s, "Failles corrigées : %s", strings.Join(shown, ", "))
 		if req.Fixes > len(shown) {
-			fmt.Fprintf(&s, " et %d autre(s)", req.Fixes-len(shown))
+			fmt.Fprintf(&s, " et %s", count(req.Fixes-len(shown), "autre", "autres"))
 		}
 		s.WriteString(".\n\n")
 	}

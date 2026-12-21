@@ -306,7 +306,7 @@ func sendTests(ctx context.Context, hooks []notify.Hook, link string) error {
 		fmt.Printf("✓ %s\n", h.Name())
 	}
 	if failed > 0 {
-		return fmt.Errorf("%d destination(s) en échec", failed)
+		return fmt.Errorf("%s en échec", count(failed, "destination", "destinations"))
 	}
 	return nil
 }

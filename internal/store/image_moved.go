@@ -77,13 +77,15 @@ func pulledSteps(a *Action, d *report.Deploy) ([]string, string) {
 	case report.ManagerCoolify:
 		steps = append(steps, "Dans Coolify : « Restart » de chaque ressource, qui recrée son conteneur sur l'image déjà là.")
 	case report.ManagerCompose:
-		steps = append(steps, "Recréer le service avec docker compose (un simple « docker restart » garderait l'ancienne image).")
+		step := "Recréer le service avec " + composeBin(d) + " (un simple « docker restart » garderait l'ancienne image)."
 		if len(a.Targets) == 1 && d.Service != "" {
-			cmd = "docker compose up -d " + shellRef(d.Service)
+			cmd = composeBin(d) + " up -d " + shellRef(d.Service)
 			if d.ComposeDir != "" {
 				cmd = "cd " + shellRef(d.ComposeDir) + " && " + cmd
 			}
+			step += composeV1Hint(d, cmd)
 		}
+		steps = append(steps, step)
 	default:
 		steps = append(steps, "Recréer chaque conteneur avec la même configuration (docker compose up -d, ou l'outil qui l'a lancé) : un simple « docker restart » garderait l'ancienne image.")
 	}

@@ -55,7 +55,7 @@ func TestSearchEngines(t *testing.T) {
 	want := []string{
 		"(réglé dans " + yml + ", ligne 9)", yml + ", réglage absent",
 		"avant la version 8 la sécurité est coupée par défaut (licence gratuite ou d'essai)",
-		"xpack.security.enabled: true", "http.host: 127.0.0.1 seul dans un cluster",
+		"xpack.security.enabled: true", "http.host: 127.0.0.1 dans elasticsearch.yml, network.host aussi hors d'un cluster",
 		"Fermer d'abord le port.", "elasticsearch-certutil", "discovery.type: single-node", "elasticsearch-setup-passwords",
 	}
 	for _, w := range want {
@@ -109,5 +109,32 @@ func TestElasticFix(t *testing.T) {
 				t.Errorf("%q : %q en trop dans %s", c.h.Version, w, got)
 			}
 		}
+	}
+}
+
+// QA 9 : le paquet deb de la 8 ouvre http.host: 0.0.0.0, le transport reste sur la boucle
+// locale. La ligne ne dit en public que le 9200, et le geste change la ligne lue, à chaud de
+// rien : une commande, gardée par la forme de la ligne.
+func TestSearchCloseCommand(t *testing.T) {
+	yml := "/etc/elasticsearch/elasticsearch.yml"
+	h := &HostService{
+		Name: "elasticsearch", Label: "Elasticsearch", Version: "8.19.2", Package: "elasticsearch", Ecosystem: "Debian:12", State: "running", Public: true,
+		Listen: []string{"[::ffff:127.0.0.1]:9300", "0.0.0.0:9200"},
+		Config: &report.ServiceConfig{Listen: &report.ConfigLine{File: yml, Line: 58}},
+	}
+	if got := h.ReachLabel(); got != "écoute en public : 9200" {
+		t.Errorf("ligne : %q", got)
+	}
+	cmd, step := closeCommand(h, nil, "")
+	want := `sudo sed -i -E '58s/^([[:space:]]*(network\.|http\.)?(bind_)?host:).*/\1 127.0.0.1/' /etc/elasticsearch/elasticsearch.yml && sudo systemctl restart elasticsearch`
+	if cmd != want {
+		t.Errorf("commande :\n%s\nattendu\n%s", cmd, want)
+	}
+	if !strings.Contains(step, "(http.host: 127.0.0.1 dans elasticsearch.yml, network.host aussi hors d'un cluster)") {
+		t.Errorf("étape : %s", step)
+	}
+	h.Config = nil // ligne inconnue : pas de commande
+	if cmd, _ := closeCommand(h, nil, ""); cmd != "" {
+		t.Errorf("sans ligne lue : %q", cmd)
 	}
 }

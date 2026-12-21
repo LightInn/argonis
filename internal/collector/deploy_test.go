@@ -37,8 +37,8 @@ func TestDeployOf(t *testing.T) {
 		},
 		{
 			"docker compose",
-			map[string]string{"com.docker.compose.project": "blog", "com.docker.compose.project.working_dir": "/srv/blog", "com.docker.compose.service": "web"},
-			report.Deploy{Runtime: report.RuntimeDocker, Manager: report.ManagerCompose, ComposeProject: "blog", ComposeDir: "/srv/blog", Service: "web"},
+			map[string]string{"com.docker.compose.project": "blog", "com.docker.compose.project.working_dir": "/srv/blog", "com.docker.compose.service": "web", "com.docker.compose.version": "1.29.2"},
+			report.Deploy{Runtime: report.RuntimeDocker, Manager: report.ManagerCompose, ComposeProject: "blog", ComposeDir: "/srv/blog", Service: "web", ComposeVersion: "1.29.2"},
 		},
 		{
 			"Coolify",

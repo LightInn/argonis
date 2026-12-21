@@ -191,7 +191,7 @@ func (t *textWriter) action(a *store.Action, block map[string]bool) {
 		detail += fmt.Sprintf(", %d au-dessus du seuil", n)
 	}
 	if a.Exploited > 0 {
-		detail += fmt.Sprintf(", %d exploitée(s) en vrai", a.Exploited)
+		detail += fmt.Sprintf(", %d %s en vrai", a.Exploited, plural(a.Exploited, "exploitée", "exploitées"))
 	}
 	t.printf("      %s\n", detail)
 	if a.Command != "" {

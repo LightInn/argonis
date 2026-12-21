@@ -491,6 +491,7 @@ ul.feed li:last-child { border-bottom: 0; }
 table.history td { vertical-align: top; }
 /* Historique : le journal replié par jour, le plus récent ouvert. */
 .days { display: grid; gap: 8px; }
+.days > * { min-width: 0; } /* une journée ne s'élargit pas à son contenu */
 .ev-more { border-top: 1px solid var(--line); }
 .ev-more > summary { padding: 12px 22px; color: var(--t2); }
 .ev-more > table.history { width: 100%; }
@@ -507,7 +508,7 @@ tbody tr.day-row:hover th { background: var(--s1); }
 .ev-new::before { background: var(--haute); box-shadow: none; }
 .ev-triage { color: var(--t2); }
 table.history td.ev-cell { width: 130px; }
-@media (max-width: 760px) { .switch { margin-left: 0; } table.history td.when { display: none; } table.history td.ev-cell { width: auto; } table.history .ev { white-space: normal; } table.history td.ev-where { max-width: 30vw; overflow-wrap: anywhere; } }
+@media (max-width: 760px) { .switch { margin-left: 0; } table.history td.when { display: none; } table.history td.ev-cell { width: auto; } table.history .ev { white-space: normal; } table.history td.ev-where { max-width: 30vw; overflow-wrap: anywhere; } table.history td code { overflow-wrap: anywhere; } } /* un paquet ou une image longue passe à la ligne (débordait de 24 px à 375 px) */
 
 /* ---- Intrusions */
 .machine { padding: 22px 24px; margin: 0 0 16px; }

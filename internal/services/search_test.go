@@ -133,6 +133,9 @@ func TestSearchConfig(t *testing.T) {
 	}{
 		{"7 sans réglage", searchRoot(t, etc, es7Open), es("7.17.9"), nil, []report.ConfigLine{{Code: RiskNoAuth, File: file}}, 9},
 		{"8 configuré par le paquet", searchRoot(t, etc, es8Auto), es("8.15.0"), nil, nil, 13},
+		// QA 9 : network.host local réglé avant, le paquet ouvre http.host ensuite : c'est lui.
+		{"8, network.host local puis http.host ouvert", searchRoot(t, etc, "network.host: 127.0.0.1\n"+es8Auto), es("8.15.0"), nil, nil, 14},
+		{"8, http.host ouvert puis network.host local", searchRoot(t, etc, "http.host: 0.0.0.0\nnetwork.host: \"localhost\"\n"), es("8.15.0"), nil, nil, 1},
 		{"8 coupé, clés imbriquées", searchRoot(t, etc, es8Off), es("8.15.0"), nil, []report.ConfigLine{{Code: RiskNoAuth, File: file, Line: 5}}, 2},
 		{"8 sans réglage : actif par défaut", searchRoot(t, etc, es7Open), es("8.15.0"), nil, nil, 9},
 		{"version inconnue : pas de conclusion", searchRoot(t, etc, es7Open), es(""), nil, nil, 9},

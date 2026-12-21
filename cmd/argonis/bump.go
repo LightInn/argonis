@@ -68,9 +68,9 @@ func runBump(ctx context.Context, args []string) error {
 	if o.notes {
 		printNotes(ups)
 	}
-	fmt.Printf("\n%d composant(s) repéré(s), %d mise(s) à jour disponible(s)", len(deps), len(ups))
+	fmt.Printf("\n%s, %s", count(len(deps), "composant repéré", "composants repérés"), count(len(ups), "mise à jour disponible", "mises à jour disponibles"))
 	if failed > 0 {
-		fmt.Printf(", %d vérification(s) en échec", failed)
+		fmt.Printf(", %s en échec", count(failed, "vérification", "vérifications"))
 	}
 	fmt.Println()
 	if o.mode == "check" {
@@ -127,7 +127,7 @@ func applyUpdates(ctx context.Context, o bumpOpts, ups []bump.Update) error {
 	for _, u := range skipped {
 		fmt.Printf("ignoré (ligne modifiée) : %s %s:%d\n", u.Name, u.File, u.Line)
 	}
-	fmt.Printf("%d fichier(s) mis à jour.\n", len(applied))
+	fmt.Printf("%s à jour.\n", count(len(applied), "fichier mis", "fichiers mis"))
 	if !o.pr || len(applied) == 0 {
 		return nil
 	}
@@ -262,4 +262,12 @@ func repoDirIn(arg string, cfg config.Config) string {
 func isDir(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()
+}
+
+// count écrit « 1 destination », « 2 destinations » : jamais « destination(s) ».
+func count(n int, one, many string) string {
+	if n > 1 {
+		return fmt.Sprintf("%d %s", n, many)
+	}
+	return fmt.Sprintf("%d %s", n, one)
 }

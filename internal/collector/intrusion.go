@@ -249,7 +249,7 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 		if fresh, err = c.Store.RecordIntrusionScoped(wctx, tg.Node, ran, intrusion.Scopes(cfg.checks), obs, time.Now()); err != nil {
 			run.OK, run.Message = false, "enregistrement impossible : "+err.Error()
 		} else if n := len(res.Unreadable); n > 0 {
-			run.Message = fmt.Sprintf("%d contrôle(s) impossible(s)", n)
+			run.Message = count(n, "contrôle impossible", "contrôles impossibles")
 		}
 	case len(res.Skipped) > 0:
 		run.Message = "passage interrompu avant le premier contrôle"

@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -91,7 +90,7 @@ func (s *Server) logGrouped(ctx context.Context, n, addrs int) {
 	if n == 0 {
 		return
 	}
-	e := store.AccessEvent{Kind: store.AccessFailed, Method: store.AccessGrouped, Count: n, Addr: fmt.Sprintf("%d adresse(s)", addrs)}
+	e := store.AccessEvent{Kind: store.AccessFailed, Method: store.AccessGrouped, Count: n, Addr: count(addrs, "adresse", "adresses")}
 	if err := s.Store.LogAccess(context.WithoutCancel(ctx), e, ""); err != nil {
 		slog.Warn("journal des accès non écrit", "événement", "échecs regroupés", "erreur", err)
 	}

@@ -2,7 +2,6 @@ package web
 
 import (
 	"io"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -56,8 +55,7 @@ func NewOpening(version string) (*Opening, error) {
 	if err != nil {
 		return nil, err
 	}
-	static, _ := fs.Sub(staticFS, "static")
-	return &Opening{version: version, page: t, static: http.FileServerFS(static)}, nil
+	return &Opening{version: version, page: t, static: staticHandler()}, nil
 }
 
 // Failed note l'échec d'un essai : cause lisible (sans chemin ni détail interne, la page est

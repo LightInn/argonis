@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -38,9 +37,6 @@ import (
 var templateFS embed.FS
 
 //go:generate go run ./gen
-
-//go:embed static
-var staticFS embed.FS
 
 // Server est le serveur HTTP du dashboard.
 type Server struct {
@@ -178,12 +174,10 @@ func placeFuncs(place func() where.Place) template.FuncMap {
 // Handler renvoie le routeur complet.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	static, _ := fs.Sub(staticFS, "static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheStatic(http.FileServerFS(static))))
+	static := staticHandler()
+	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheStatic(static)))
 	// Les navigateurs demandent /favicon.ico d'eux-mêmes, hors de toute page
-	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, static, "favicon.ico")
-	})
+	mux.Handle("GET /favicon.ico", static)
 	for _, rt := range s.routes() {
 		mux.HandleFunc(rt.pattern, byRole(rt.pattern, rt.handler))
 	}

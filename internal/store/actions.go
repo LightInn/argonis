@@ -572,14 +572,19 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	if err := s.argonisActions(ctx, sn, &plan, decisions, now); err != nil {
 		return ActionPlan{}, err
 	}
-	slices.SortFunc(plan.Actions, func(p, q Action) int {
-		// Un geste décidé passe après les autres ; un geste qui ne corrige que du bruit, après
-		// tous ceux qui corrigent une faille qui vous concerne. Parmi les urgents, une base ouverte
-		// sur Internet puis une base en fin de support d'abord : elles se font prendre sans faille connue.
-		return cmp.Or(boolCmp(p.Decided(), q.Decided()), boolCmp(q.Urgent, p.Urgent), cmp.Compare(headRank(&q), headRank(&p)), cmp.Compare(q.Exploited, p.Exploited), boolCmp(q.Relevant > 0, p.Relevant > 0), cmp.Compare(q.Priority, p.Priority),
-			cmp.Compare(q.Fixes, p.Fixes), cmp.Compare(p.Title, q.Title))
-	})
+	slices.SortFunc(plan.Actions, actionOrder)
 	return plan, nil
+}
+
+// actionOrder range le plan. Un geste décidé passe après les autres ; un geste qui ne corrige
+// que du bruit, après tous ceux qui corrigent une faille qui vous concerne. Parmi les urgents,
+// une base ouverte sur Internet puis une base en fin de support d'abord : elles se font prendre
+// sans faille connue. L'identifiant départage en dernier : deux gestes de même titre (réunis
+// sur une ligne du dashboard) gardent le même ordre d'un processus à l'autre, et la ligne son
+// ancre et son premier geste.
+func actionOrder(p, q Action) int {
+	return cmp.Or(boolCmp(p.Decided(), q.Decided()), boolCmp(q.Urgent, p.Urgent), cmp.Compare(headRank(&q), headRank(&p)), cmp.Compare(q.Exploited, p.Exploited), boolCmp(q.Relevant > 0, p.Relevant > 0), cmp.Compare(q.Priority, p.Priority),
+		cmp.Compare(q.Fixes, p.Fixes), cmp.Compare(p.Title, q.Title), cmp.Compare(p.ID, q.ID))
 }
 
 // stepsOf donne les étapes et la commande d'un geste, instantané de l'instance compris.
@@ -710,7 +715,7 @@ func (x *actAcc) finish(scopeVulns map[string]map[string]bool) Action {
 	if len(a.Vulns) > 30 {
 		a.Vulns = a.Vulns[:30]
 	}
-	slices.SortFunc(a.Targets, func(p, q ActionTarget) int { return cmp.Compare(p.Name, q.Name) })
+	slices.SortFunc(a.Targets, func(p, q ActionTarget) int { return cmp.Or(cmp.Compare(p.Name, q.Name), cmp.Compare(p.ID, q.ID)) })
 	switch {
 	case a.goBin != "":
 		// Les versions corrigées sont celles de Go, pas du paquet npm : pas de « → ».

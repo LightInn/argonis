@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -359,5 +360,21 @@ func TestUpgradeOnProxmox(t *testing.T) {
 	_, cmd = upgradeOn(d, "pve1.web", "apt install --only-upgrade 'x'; reboot")
 	if cmd != `pct exec 101 -- sh -c 'apt install --only-upgrade '\''x'\''; reboot'` {
 		t.Fatalf("échappement : %q", cmd)
+	}
+}
+
+// Deux gestes de même titre, sur deux machines, ne se départagent que par leur identifiant :
+// l'ordre ne dépend plus de celui des cartes Go (QA 6 : il changeait d'un processus à l'autre).
+func TestActionOrderTieBreak(t *testing.T) {
+	p := Action{ID: "host|vps-2/host|openssh", Title: "Mettre à jour OpenSSH 9.2 sur arch", Priority: 40}
+	q := p
+	q.ID = "host|qa-host/host|openssh"
+	as := []Action{p, q}
+	slices.SortFunc(as, actionOrder)
+	if as[0].ID != q.ID {
+		t.Errorf("ordre : %s puis %s", as[0].ID, as[1].ID)
+	}
+	if actionOrder(p, q) != -actionOrder(q, p) || actionOrder(p, p) != 0 {
+		t.Error("ordre non antisymétrique")
 	}
 }

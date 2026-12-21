@@ -62,7 +62,8 @@ func TestSnapshotCache(t *testing.T) {
 		t.Fatalf("écartés : %v", fs)
 	}
 
-	// Écriture du collecteur : l'ancien instantané peut être servi, le nouveau arrive en arrière-plan.
+	// Écriture du collecteur : la lecture suivante attend le nouveau calcul, dans sa borne
+	// (l'ancien instantané n'est servi que si un recalcul vient d'avoir lieu).
 	if err := collector.UpsertVuln(ctx, Vuln{ID: "GHSA-2", Summary: "y", Severity: "CRITICAL"}); err != nil {
 		t.Fatal(err)
 	}
@@ -305,5 +306,68 @@ func TestSnapshotWait(t *testing.T) {
 	// Sans borne (API, MCP), la lecture attend le calcul et voit l'écriture.
 	if fs, err := web.Findings(ctx, FindingFilter{}); err != nil || len(fs) != 1 {
 		t.Fatalf("sans borne : %v %v", fs, err)
+	}
+}
+
+// QA v0.15.0 : une écriture du collecteur se voit dès la page suivante, et toutes les lectures
+// d'une même page voient le même instantané (l'Aperçu ne dit pas « 1 geste urgent » quand À
+// faire, affiché juste après, en compte 4).
+func TestCollectorWriteSeenByNextPage(t *testing.T) {
+	ctx := context.Background()
+	old := minRebuildGap
+	minRebuildGap = 100 * time.Millisecond
+	t.Cleanup(func() { minRebuildGap = old })
+	web, collector := cacheFixture(t)
+	count := func(page context.Context) int {
+		t.Helper()
+		fs, err := web.Findings(page, FindingFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(fs)
+	}
+	if n := count(WithSnapshotWait(ctx, 1500*time.Millisecond)); n != 1 {
+		t.Fatalf("première page : %d constats", n)
+	}
+	time.Sleep(minRebuildGap) // le dernier calcul date : le collecteur n'écrit pas en continu
+	// Le collecteur écrit : la page suivante le montre, sans attendre une autre visite.
+	if err := collector.UpsertVuln(ctx, Vuln{ID: "GHSA-2", Summary: "y", Severity: "CRITICAL"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := collector.SetPackageVulns(ctx, PkgKey{"npm", "lodash", "4.17.15"}, []PkgVuln{{VulnID: "GHSA-1"}, {VulnID: "GHSA-2"}}); err != nil {
+		t.Fatal(err)
+	}
+	page := WithSnapshotWait(ctx, 1500*time.Millisecond)
+	if n := count(page); n != 2 {
+		t.Fatalf("page suivant l'écriture du collecteur : %d constats, attendu 2", n)
+	}
+	// Une écriture pendant le rendu de cette page ne la coupe pas en deux : ses autres lectures
+	// gardent son instantané ; la page suivante voit l'écriture.
+	if err := collector.UpsertVuln(ctx, Vuln{ID: "GHSA-3", Summary: "z", Severity: "LOW", Score: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := collector.SetPackageVulns(ctx, PkgKey{"npm", "lodash", "4.17.15"}, []PkgVuln{{VulnID: "GHSA-1"}, {VulnID: "GHSA-2"}, {VulnID: "GHSA-3"}}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := count(page); n != 2 {
+		t.Fatalf("seconde lecture de la même page : %d constats, attendu 2 (son instantané)", n)
+	}
+	if n := count(WithSnapshotWait(ctx, 1500*time.Millisecond)); n != 3 {
+		t.Fatalf("page suivante : %d constats, attendu 3", n)
+	}
+
+	// Pendant une analyse, le collecteur écrit en continu : juste après un calcul, une page
+	// n'attend pas le suivant, elle sert l'instantané en cours ; il suit seul, sans visite.
+	if err := collector.SetPackageVulns(ctx, PkgKey{"npm", "lodash", "4.17.15"}, []PkgVuln{{VulnID: "GHSA-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	if n := count(WithSnapshotWait(ctx, 1500*time.Millisecond)); n != 3 || time.Since(t0) > minRebuildGap/2 {
+		t.Fatalf("pendant l'analyse : %d constats en %v, attendu l'instantané en cours (3) sans attente", n, time.Since(t0))
+	}
+	time.Sleep(3 * minRebuildGap)
+	if n := count(WithSnapshotWait(ctx, 1500*time.Millisecond)); n != 1 {
+		t.Fatalf("après le calcul différé : %d constats, attendu 1", n)
 	}
 }

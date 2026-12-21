@@ -16,9 +16,14 @@ import (
 // gardé tant que data_gen ne bouge pas. Quand il bouge :
 //   - après une écriture de ce processus (suivi, criticité…), la lecture suivante attend
 //     le nouveau calcul : l'utilisateur voit tout de suite ce qu'il vient de changer ;
-//   - après une écriture d'un autre processus (le collecteur), l'ancien instantané est
-//     servi pendant que le nouveau se calcule en arrière-plan : aucune page n'attend une analyse.
-// Un instantané plus vieux que maxAge est aussi recalculé en arrière-plan (pertinence et
+//   - après une écriture d'un autre processus (le collecteur), la lecture suivante attend
+//     aussi le nouveau calcul, dans sa borne, si le précédent date de plus d'un intervalle
+//     (minRebuildGap) : la première page qui suit une analyse la montre. Pendant l'analyse, le
+//     collecteur écrit en continu : un recalcul vient d'avoir lieu, l'instantané précédent est
+//     servi sans attendre et le suivant se calcule en arrière-plan, à son heure.
+// Une page lit data_gen une fois, à sa première lecture, puis garde le même instantané pour
+// toutes les autres (WithSnapshotWait) : ses parties disent la même chose.
+// Un instantané plus vieux que maxAge est recalculé en arrière-plan (pertinence et
 // reports dépendent de la date).
 
 type readCache struct {
@@ -113,10 +118,12 @@ func (s *Store) warmViews(ctx context.Context) {
 	_, _ = s.Risks(ctx)
 }
 
-func (c *readCache) generation(ctx context.Context, s *Store) (int64, error) {
+// generation lit data_gen, au plus une fois par genCheckEvery ; fresh : tout de suite (la
+// première lecture d'une page, qui doit voir une écriture même toute récente).
+func (c *readCache) generation(ctx context.Context, s *Store, fresh bool) (int64, error) {
 	c.genMu.Lock()
 	defer c.genMu.Unlock()
-	if time.Since(c.genAt) < genCheckEvery {
+	if !fresh && time.Since(c.genAt) < genCheckEvery {
 		return c.genValue, nil
 	}
 	g, err := s.DataGeneration(ctx)
@@ -156,20 +163,42 @@ func (s *Store) snapAll(ctx context.Context) (*snapshot, error) {
 		return s.buildSnapshot(ctx)
 	}
 	ctx = context.WithoutCancel(ctx) // un calcul partagé ne s'arrête pas si un visiteur part
-	gen, err := c.generation(ctx, s)
+	b, _ := ctx.Value(waitKey{}).(*waitBound)
+	if b != nil && !c.dirty.Load() {
+		if sn := b.sn.Load(); sn != nil {
+			return sn, nil // l'instantané de cette page
+		}
+	}
+	gen, err := c.generation(ctx, s, b != nil)
 	if err != nil {
 		// Base pas encore migrée par le collecteur (lecture seule) : pas de compteur, pas de cache.
 		return s.buildSnapshot(ctx)
 	}
+	sn, err := s.cachedSnapshot(ctx, gen, b)
+	if err == nil && b != nil {
+		b.sn.Store(sn)
+	}
+	return sn, err
+}
+
+// ForeignWriteWait : sans borne de page (API, MCP), l'attente la plus longue du calcul qui
+// montre une écriture du collecteur ; au-delà, l'instantané précédent.
+var ForeignWriteWait = 2 * time.Second
+
+// cachedSnapshot : l'instantané de la génération gen, gardé ou calculé (b : la borne d'une page).
+func (s *Store) cachedSnapshot(ctx context.Context, gen int64, b *waitBound) (*snapshot, error) {
+	c := s.cache
 	cur := c.cur.Load()
-	if cur != nil && cur.gen == gen && time.Since(cur.builtAt) < c.maxAge {
+	if cur != nil && cur.gen == gen {
+		if time.Since(cur.builtAt) >= c.maxAge {
+			s.rebuildInBackground(ctx)
+		}
 		return cur, nil
 	}
 	if cur != nil && !c.dirty.Load() {
-		s.rebuildInBackground(ctx)
-		return cur, nil
+		return s.awaitForeignWrite(ctx, gen, cur, b)
 	}
-	if b, ok := ctx.Value(waitKey{}).(*waitBound); ok {
+	if b != nil {
 		by := b.start.Add(b.d)
 		if cur != nil { // écriture locale : elle doit se voir, l'attente est plus longue
 			by = b.start.Add(max(b.d, LocalWriteWait))
@@ -183,17 +212,37 @@ func (s *Store) snapAll(ctx context.Context) (*snapshot, error) {
 	return s.rebuild(ctx, gen)
 }
 
+// awaitForeignWrite : après une écriture d'un autre processus, le calcul qui la montre est
+// attendu jusqu'à la borne de la lecture, s'il peut partir tout de suite. Moins d'un
+// intervalle après le précédent (minRebuildGap), le collecteur écrit en continu (une
+// analyse) : l'instantané précédent est servi sans attendre, le calcul suit à son heure.
+func (s *Store) awaitForeignWrite(ctx context.Context, gen int64, cur *snapshot, b *waitBound) (*snapshot, error) {
+	c := s.cache
+	if time.Since(time.Unix(0, c.lastBuild.Load())) < c.gap() {
+		s.rebuildInBackground(ctx)
+		return cur, nil
+	}
+	by := time.Now().Add(ForeignWriteWait)
+	if b != nil {
+		by = b.start.Add(b.d)
+	}
+	return s.rebuildBy(ctx, gen, cur, by)
+}
+
 // ErrSnapshotPending : le premier instantané n'est pas encore calculé et la lecture ne
 // pouvait pas l'attendre plus longtemps (WithSnapshotWait). Le calcul continue.
 var ErrSnapshotPending = errors.New("calcul des constats en cours")
 
 type waitKey struct{}
 
-// waitBound : la borne d'attente d'une requête (WithSnapshotWait).
+// waitBound : la borne d'attente d'une requête (WithSnapshotWait), et son instantané.
 type waitBound struct {
 	start time.Time
 	d     time.Duration
 	stale atomic.Bool // l'instantané servi ne montre pas une écriture locale (SnapshotStale)
+	// sn : l'instantané de la requête, gardé pour toutes ses lectures (une écriture du
+	// collecteur pendant le rendu n'en change que la suite) ; repris après une écriture locale.
+	sn atomic.Pointer[snapshot]
 }
 
 // LocalWriteWait : l'attente bornée d'un instantané qui doit montrer une écriture de ce
@@ -202,7 +251,8 @@ type waitBound struct {
 var LocalWriteWait = 15 * time.Second
 
 // WithSnapshotWait borne l'attente d'un instantané à calculer pour toutes les lectures de ctx
-// (une page en fait plusieurs : la borne vaut pour l'ensemble). Passé ce délai, une lecture
+// (une page en fait plusieurs : la borne vaut pour l'ensemble), qui partagent le même
+// instantané. Passé ce délai, une lecture
 // sert l'instantané précédent ; sans instantané (premier calcul après le démarrage), elle
 // échoue avec ErrSnapshotPending. Après une écriture locale, la borne passe à LocalWriteWait.
 // Sans cette borne (API, MCP), la lecture attend le calcul.
@@ -268,7 +318,7 @@ func (s *Store) rebuild(ctx context.Context, gen int64) (*snapshot, error) {
 // rebuildInBackground : ctx est déjà détaché de la requête (WithoutCancel).
 func (s *Store) rebuildInBackground(ctx context.Context) {
 	c := s.cache
-	gap := max(minRebuildGap, 8*time.Duration(c.lastDur.Load()))
+	gap := c.gap()
 	if since := time.Since(time.Unix(0, c.lastBuild.Load())); since < gap {
 		if c.deferred.CompareAndSwap(false, true) {
 			time.AfterFunc(gap-since, func() {
@@ -279,6 +329,11 @@ func (s *Store) rebuildInBackground(ctx context.Context) {
 		return
 	}
 	s.rebuildNow(ctx)
+}
+
+// gap : l'intervalle minimal entre deux recalculs (voir minRebuildGap).
+func (c *readCache) gap() time.Duration {
+	return max(minRebuildGap, 8*time.Duration(c.lastDur.Load()))
 }
 
 func (s *Store) rebuildNow(ctx context.Context) {

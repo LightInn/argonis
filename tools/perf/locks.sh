@@ -11,7 +11,8 @@
 #   SECONDAIRES=3 tools/perf/locks.sh  parc trois fois plus gros (318 cibles, 44 000 constats)
 #
 # Pendant le rapprochement, les pages sont visitées en boucle : aucune ne doit attendre plus de
-# PAGE_MAX_MS (le dashboard sert l'instantané précédent pendant un calcul). En fin de parcours,
+# PAGE_MAX_MS (le dashboard sert l'instantané précédent pendant une analyse ; une page n'attend
+# un calcul qu'au plus une fois par intervalle entre deux recalculs). En fin de parcours,
 # le pic de mémoire de chaque processus reste sous la moitié du MemoryHigh de son unité systemd.
 #
 # OSV est joué en local (tools/perf/locks) ; KEV, EPSS et NVD pointent sur un port fermé.

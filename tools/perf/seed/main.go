@@ -2,7 +2,10 @@
 // 75 000 constats), avec une analyse complète réussie à l'instant pour que le collecteur n'en
 // relance pas une.
 //
-//	go run ./tools/perf/seed <chemin.db>
+//	go run ./tools/perf/seed <chemin.db> [travail]
+//
+// « travail » génère plutôt le parc du travail (storetest.Work : 20 machines, 5 clusters k3s,
+// 600 cibles).
 package main
 
 import (
@@ -15,17 +18,21 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage : seed <chemin.db>")
+	sc := storetest.Realistic
+	switch {
+	case len(os.Args) == 3 && os.Args[2] == "travail":
+		sc = storetest.Work
+	case len(os.Args) != 2:
+		fmt.Fprintln(os.Stderr, "usage : seed <chemin.db> [travail]")
 		os.Exit(2)
 	}
-	if err := seed(context.Background(), os.Args[1]); err != nil {
+	if err := seed(context.Background(), os.Args[1], sc); err != nil {
 		fmt.Fprintln(os.Stderr, "seed :", err)
 		os.Exit(1)
 	}
 }
 
-func seed(ctx context.Context, path string) (err error) {
+func seed(ctx context.Context, path string, sc storetest.Scale) (err error) {
 	st, err := store.Open(ctx, path)
 	if err != nil {
 		return err
@@ -35,7 +42,7 @@ func seed(ctx context.Context, path string) (err error) {
 			err = cerr
 		}
 	}()
-	if err := storetest.Seed(ctx, st, storetest.Realistic, 1); err != nil {
+	if err := storetest.Seed(ctx, st, sc, 1); err != nil {
 		return err
 	}
 	id, err := st.StartScan(ctx, "full")

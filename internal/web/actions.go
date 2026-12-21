@@ -74,7 +74,7 @@ func islandOf(t store.TargetSummary) string {
 	case t.Platform:
 		return "Coolify"
 	}
-	return "Autres conteneurs"
+	return labelOther
 }
 
 // actionTile : la couleur d'une action, selon son urgence.

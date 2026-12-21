@@ -7,17 +7,16 @@
 </header>
 
 {{with .Machines}}<section class="fleet" aria-labelledby="fleet-h">
-  <h2 id="fleet-h">Flotte <span class="muted small">{{if $.Asking}}{{$.Asking}} sur {{len .}} {{plural $.Asking "demande" "demandent"}} quelque chose{{else}}{{len .}} machines, rien à faire{{end}}</span></h2>
+  <h2 id="fleet-h">Flotte <span class="muted small">{{if $.Asking}}{{$.Asking}} sur {{$.Fleet}} {{plural $.Asking "demande" "demandent"}} quelque chose{{else}}{{$.Fleet}} machines, rien à faire{{end}}</span></h2>
   <ul class="fleet-rows">
-  {{range .}}<li class="fleet-row{{if lt .Rank 3}} urgent{{end}}">
-    <span class="fr-name">{{if .HostID}}<a href="/targets/{{pathEsc .HostID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}
-      <span class="muted small">{{.Role}}{{if .Kube}} · nœud {{if .Clusters}}{{join .Clusters ", "}}{{else}}de cluster{{end}}{{end}}</span>
-      {{range .Folders}}{{if .}}<a class="tag" href="?dossier={{urlquery .}}">{{.}}</a>{{end}}{{end}}</span>
-    <span class="fr-seen small{{if .Silent}} err-text{{else}} muted{{end}}">{{if not .Known}}{{else if .LastSeen.IsZero}}jamais de nouvelle{{else if .Silent}}silencieuse, {{ago .LastSeen}}{{else}}{{ago .LastSeen}}{{end}}</span>
-    <span class="fr-gestes small">{{if .Gestes}}{{.Gestes}} {{plural .Gestes "geste" "gestes"}}{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
-    <span class="fr-intrusion small">{{if eq .Intrusion "watch"}}<a class="err-text" href="/intrusions#m-{{anchor .Name}}">intrusion : {{.Signals}} {{plural .Signals "signal" "signaux"}}</a>{{else if eq .Intrusion "unverified"}}<a href="/intrusions#m-{{anchor .Name}}">contrôle non vérifié</a>{{else if eq .Intrusion "pending"}}<a href="/intrusions#m-{{anchor .Name}}">référence à valider</a>{{else if eq .Intrusion "healthy"}}<span class="muted">vérifiée</span>{{end}}</span>
-  </li>{{end}}
+  {{range .}}{{template "fleetrow" .}}{{end}}
   </ul>
+  {{with $.MoreMachines}}<details class="fleet-more">
+    <summary class="muted small">{{len .}} autres machines{{if $.MoreAsking}}, dont {{$.MoreAsking}} qui {{plural $.MoreAsking "demande" "demandent"}} quelque chose{{else}}, rien à y faire{{end}}</summary>
+    <ul class="fleet-rows">
+    {{range .}}{{template "fleetrow" .}}{{end}}
+    </ul>
+  </details>{{end}}
 </section>{{end}}
 
 {{if .Names}}<datalist id="dossiers">{{range .Names}}<option value="{{.}}">{{end}}</datalist>{{end}}
@@ -55,14 +54,18 @@
 {{if .Groups}}<p class="muted small fleet-md"><a href="/projets/etat.md">État {{if .Folder}}du dossier{{else}}de la flotte{{end}} en Markdown</a>, à coller dans un ticket : machines, gestes, ce qui attend l'éditeur.</p>{{end}}
 {{end}}
 
-{{define "pgroup"}}<details class="pgroup{{if .Urgent}} urgent{{end}}" id="g-{{anchor .Title}}"{{if .Urgent}} open{{end}}>
+{{define "pgroup"}}<details class="pgroup{{if .Urgent}} urgent{{end}}" id="g-{{anchor .Title}}"{{if and .Urgent (not .Lazy)}} open{{end}}>
   <summary>
     <span class="pg-title">{{.Title}}</span>
     <span class="pg-gestes">{{if .Gestes}}{{.Gestes}} {{plural .Gestes "geste" "gestes"}}{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
     <span class="pg-count muted">{{len .Targets}} {{plural (len .Targets) "cible" "cibles"}}{{if eq .Kind "project"}} · {{join .Nodes ", "}}{{end}}</span>
     <span class="pg-pills small muted">{{with .Relevant.Total}}{{.}} {{plural . "faille" "failles"}}{{end}}{{with .Relevant.Critical}}, dont {{.}} {{plural . "critique" "critiques"}}{{end}}</span>
   </summary>
-  <ul class="pg-targets">
+  {{if .Lazy}}<div class="pg-lazy" hx-get="{{.Lazy}}" hx-trigger="intersect once" hx-swap="outerHTML"><p class="muted small">Chargement des cibles…</p></div>{{else}}{{template "pgroup-body" .}}{{end}}
+</details>
+{{end}}
+
+{{define "pgroup-body"}}<ul class="pg-targets">
   {{$by := .ByID}}{{range .Targets}}{{$n := index $by .ID}}<li>
     <span class="pt-name"><a href="/targets/{{pathEsc .ID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</a>
       <span class="muted small">{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{with nodeOf .Kind .Deploy}}, <span title="cluster Kubernetes">nœud de {{.}}</span>{{end}}{{end}}{{with pod .Deploy}} · <span title="cluster / espace de noms">{{if .Cluster}}{{.Cluster}} / {{end}}{{.Namespace}}</span>{{end}}{{if .Nodes}} · <span title="{{join .Nodes ", "}}">sur {{len .Nodes}} nœuds</span>{{else if ne .Node .Name}} · {{.Node}}{{end}}</span>
@@ -80,6 +83,15 @@
     <label>Dossier <input type="text" name="folder" value="{{.Place.Folder}}" list="dossiers" maxlength="200" placeholder="selon les règles" autocomplete="off"></label>
     <label>Étiquettes <input type="text" name="labels" value="{{.Place.Labels}}" maxlength="200" placeholder="env:prod, client:x" autocomplete="off"></label>
     <button type="submit" class="btn secondary dense">Ranger</button>
-  </form></details>{{end}}
-</details>
-{{end}}
+  </form></details>{{end}}{{end}}
+
+{{define "pgroup-gone"}}<p class="muted small">Ce groupe a changé depuis l'affichage : <a href="/projets">rechargez la page</a>.</p>{{end}}
+
+{{define "fleetrow"}}<li class="fleet-row{{if lt .Rank 3}} urgent{{end}}">
+    <span class="fr-name">{{if .HostID}}<a href="/targets/{{pathEsc .HostID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}
+      <span class="muted small">{{.Role}}{{if .Kube}} · nœud {{if .Clusters}}{{join .Clusters ", "}}{{else}}de cluster{{end}}{{end}}</span>
+      {{range .Folders}}{{if .}}<a class="tag" href="?dossier={{urlquery .}}">{{.}}</a>{{end}}{{end}}</span>
+    <span class="fr-seen small{{if .Silent}} err-text{{else}} muted{{end}}">{{if not .Known}}{{else if .LastSeen.IsZero}}jamais de nouvelle{{else if .Silent}}silencieuse, {{ago .LastSeen}}{{else}}{{ago .LastSeen}}{{end}}</span>
+    <span class="fr-gestes small">{{if .Gestes}}{{.Gestes}} {{plural .Gestes "geste" "gestes"}}{{if .Urgent}} <span class="err-text">dont {{.Urgent}} {{plural .Urgent "urgent" "urgents"}}</span>{{end}}{{else}}<span class="muted">rien à faire</span>{{end}}</span>
+    <span class="fr-intrusion small">{{if eq .Intrusion "watch"}}<a class="err-text" href="/intrusions#m-{{anchor .Name}}">intrusion : {{.Signals}} {{plural .Signals "signal" "signaux"}}</a>{{else if eq .Intrusion "unverified"}}<a href="/intrusions#m-{{anchor .Name}}">contrôle non vérifié</a>{{else if eq .Intrusion "pending"}}<a href="/intrusions#m-{{anchor .Name}}">référence à valider</a>{{else if eq .Intrusion "healthy"}}<span class="muted">vérifiée</span>{{end}}</span>
+</li>{{end}}

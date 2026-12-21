@@ -223,6 +223,9 @@ type folderGroup struct {
 // dernier), puis par groupe dans chaque dossier. Sans aucun dossier : nil, la page reste
 // comme avant.
 func folderGroups(ts []store.TargetSummary, actions []store.Action) []folderGroup {
+	if !anyFolder(ts) {
+		return nil // sans copier les cibles
+	}
 	by := map[string][]store.TargetSummary{}
 	var names []string
 	for _, t := range ts {
@@ -240,7 +243,20 @@ func folderGroups(ts []store.TargetSummary, actions []store.Action) []folderGrou
 		out[i] = folderGroup{Name: n, Targets: len(by[n]), Groups: projectGroups(groupTargets(by[n]), actions)}
 		out[i].count(by[n], actions)
 	}
+	// Comme les groupes : d'abord les dossiers où il y a un geste urgent, puis ceux où il y a
+	// un geste à faire ; l'ordre alphabétique départage.
+	slices.SortStableFunc(out, func(a, b folderGroup) int { return needRank(a.Urgent, a.Gestes) - needRank(b.Urgent, b.Gestes) })
 	return out
+}
+
+// anyFolder : au moins une cible est rangée dans un dossier.
+func anyFolder(ts []store.TargetSummary) bool {
+	for i := range ts {
+		if ts[i].Folder != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // count compte les gestes utiles qui touchent au moins une cible du dossier.

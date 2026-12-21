@@ -13,6 +13,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/osv"
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -24,11 +25,19 @@ type Scale struct {
 	BasePackages int // paquets Debian communs à toutes les images
 	AppPackages  int // paquets npm propres à chaque image
 	Vulns        int // fiches de failles
+	// Clusters : les machines secondaires sont des nœuds k3s, réparties entre ces clusters, et
+	// leurs conteneurs des pods (0 : conteneurs Docker partout).
+	Clusters int
 }
 
 // Realistic correspond à une vingtaine de projets perso et ceux du travail, sur
 // quelques machines : de l'ordre de 30 000 constats.
 var Realistic = Scale{Nodes: 6, Images: 45, Targets: 150, BasePackages: 260, AppPackages: 700, Vulns: 4000}
+
+// Work est le parc du travail : 20 machines, dont 19 nœuds de 5 clusters k3s, et 600
+// cibles. Moins de paquets par image que Realistic : c'est le nombre de cibles et de machines
+// qui compte ici (page Projets, vue de flotte), pas celui des constats.
+var Work = Scale{Nodes: 20, Images: 60, Targets: 600, BasePackages: 120, AppPackages: 200, Vulns: 3000, Clusters: 5}
 
 // Small sert aux tests rapides.
 var Small = Scale{Nodes: 2, Images: 4, Targets: 8, BasePackages: 40, AppPackages: 60, Vulns: 200}
@@ -211,6 +220,16 @@ func (sd *seeder) nodeTargets(n int, node string) []store.Target {
 		}
 		if t%5 == 0 {
 			tg.CoolifyFQDN = fmt.Sprintf("https://app%d.example.org", t)
+		}
+		if sd.sc.Clusters > 0 && n > 0 {
+			ns := fmt.Sprintf("equipe-%d", img%8)
+			tg.ID, tg.Name = fmt.Sprintf("%s/container:%s/app-%03d", node, ns, t), fmt.Sprintf("%s/app-%03d", ns, t)
+			tg.CoolifyName, tg.CoolifyProject, tg.CoolifyGit, tg.CoolifyFQDN = "", "", "", ""
+			tg.Project = ns
+			tg.Deploy = &report.Deploy{
+				Runtime: report.RuntimeKube, Manager: report.ManagerKubectl, Cluster: fmt.Sprintf("k3s-%d", n%sd.sc.Clusters),
+				Namespace: ns, Workload: fmt.Sprintf("Deployment/app-%03d", t), Container: "app",
+			}
 		}
 		ts = append(ts, tg)
 	}

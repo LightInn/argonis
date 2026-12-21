@@ -241,6 +241,7 @@ func (s *Server) routes() []route {
 		{"POST /projets/ranger", s.place},
 		{"POST /projets/regles", s.adopt},
 		{"GET /projets/etat.md", s.scoped(s.fleetMarkdown)},
+		{"GET /projets/groupe", s.scoped(s.projetsGroupe)},
 		{"GET /failles", s.scoped(s.failles)},
 		{"GET /failles/export", s.scoped(s.exportFindings)},
 		{"GET /veille", s.veille},
@@ -596,31 +597,24 @@ type targetGroup struct {
 // conteneurs système Incus), puis un groupe par projet — Coolify, docker compose,
 // application Kubernetes — quelle que soit la machine, puis le reste et la plateforme.
 func groupTargets(ts []store.TargetSummary) []targetGroup {
-	machines := targetGroup{Title: labelMachines, Kind: "machines"}
-	other := targetGroup{Title: "Autres conteneurs", Kind: "other"}
-	platform := targetGroup{Title: "Plateforme", Kind: "platform"}
+	machines := targetGroup{Title: labelMachines, Kind: kindMachines}
+	other := targetGroup{Title: labelOther, Kind: kindOther}
+	platform := targetGroup{Title: labelPlatform, Kind: kindPlatform}
 	projects := map[string]*targetGroup{}
 	var names []string
 	for _, t := range ts {
-		project := t.Project
-		if project == "" {
-			project = t.CoolifyProject // cible enregistrée avant l'ajout des projets
-		}
-		if project == "" && t.CoolifyUUID != "" {
-			project = "Applications Coolify"
-		}
 		var g *targetGroup
-		switch {
-		case t.Kind == store.KindHost:
+		switch title, kind := groupOf(&t); kind {
+		case kindMachines:
 			g = &machines
-		case t.Platform:
+		case kindPlatform:
 			g = &platform
-		case project != "":
-			g = projects[project]
+		case kindProject:
+			g = projects[title]
 			if g == nil {
-				g = &targetGroup{Title: project, Kind: "project"}
-				projects[project] = g
-				names = append(names, project)
+				g = &targetGroup{Title: title, Kind: kind}
+				projects[title] = g
+				names = append(names, title)
 			}
 		default:
 			g = &other
@@ -641,6 +635,36 @@ func groupTargets(ts []store.TargetSummary) []targetGroup {
 		}
 	}
 	return out
+}
+
+// Sortes de groupes de Projets, et titres des groupes fixes.
+const (
+	kindMachines  = "machines"
+	kindProject   = "project"
+	kindOther     = "other"
+	kindPlatform  = "platform"
+	labelOther    = "Autres conteneurs"
+	labelPlatform = "Plateforme"
+)
+
+// groupOf : le groupe d'une cible sur la page Projets, son titre et sa sorte (voir groupTargets).
+func groupOf(t *store.TargetSummary) (title, kind string) {
+	project := t.Project
+	if project == "" {
+		project = t.CoolifyProject // cible enregistrée avant l'ajout des projets
+	}
+	if project == "" && t.CoolifyUUID != "" {
+		project = "Applications Coolify"
+	}
+	switch {
+	case t.Kind == store.KindHost:
+		return labelMachines, kindMachines
+	case t.Platform:
+		return labelPlatform, kindPlatform
+	case project != "":
+		return project, kindProject
+	}
+	return labelOther, kindOther
 }
 
 func (g *targetGroup) add(t store.TargetSummary) {

@@ -239,9 +239,14 @@ type projetsData struct {
 	Targets  int           // cibles affichées (les réplicas d'une charge de travail comptent pour une)
 	Now      time.Time
 	// Machines : la vue de flotte, une ligne par machine, la plus pressante d'abord (à partir
-	// de deux machines ; nil sinon). Asking : celles qui demandent quelque chose.
-	Machines []store.Machine
-	Asking   int
+	// de deux machines ; nil sinon). Asking : celles qui demandent quelque chose, sur Fleet.
+	// Au-delà de fleetShown, les moins pressantes se replient dans MoreMachines (MoreAsking
+	// d'entre elles demandent quelque chose).
+	Machines     []store.Machine
+	MoreMachines []store.Machine
+	Fleet        int
+	Asking       int
+	MoreAsking   int
 	// Suggested : rangements proposés, à accepter d'un clic (hors d'un dossier).
 	Suggested []store.RuleSuggestion
 }
@@ -254,6 +259,7 @@ type projectGroup struct {
 	Urgent int            // dont urgents
 	ByID   map[string]int // gestes utiles par cible
 	Place  placement      // dossier et étiquettes choisis à la main (formulaire)
+	Lazy   string         // adresse de ses cibles, chargées à l'ouverture (voir foldAt) ; "" : rendues
 }
 
 func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
@@ -286,6 +292,7 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		d.Names = append(d.Names, f.Name)
 	}
 	d.showPlacement()
+	d.fold()
 	if err := d.fleet(r.Context(), s.Store); err != nil {
 		s.fail(w, err)
 		return
@@ -316,10 +323,18 @@ func (d *projetsData) fleet(ctx context.Context, st *store.Store) error {
 	if err != nil || len(ms) < 2 {
 		return err
 	}
-	d.Machines = ms
+	d.Machines, d.Fleet = ms, len(ms)
 	for i := range ms {
 		if ms[i].Needs() {
 			d.Asking++
+		}
+	}
+	if len(ms) > fleetShown+2 { // replier une ou deux lignes ne ferait que les cacher
+		d.Machines, d.MoreMachines = ms[:fleetShown], ms[fleetShown:]
+		for i := range d.MoreMachines {
+			if d.MoreMachines[i].Needs() {
+				d.MoreAsking++
+			}
 		}
 	}
 	return nil
@@ -359,17 +374,19 @@ func projectGroups(gs []targetGroup, actions []store.Action) []projectGroup {
 			countAction(out, where, a)
 		}
 	}
-	rank := func(g projectGroup) int {
-		switch {
-		case g.Urgent > 0:
-			return 0
-		case g.Gestes > 0:
-			return 1
-		}
-		return 2
-	}
-	slices.SortStableFunc(out, func(a, b projectGroup) int { return rank(a) - rank(b) })
+	slices.SortStableFunc(out, func(a, b projectGroup) int { return needRank(a.Urgent, a.Gestes) - needRank(b.Urgent, b.Gestes) })
 	return out
+}
+
+// needRank : 0 avec un geste urgent, 1 avec un geste à faire, 2 sinon.
+func needRank(urgent, gestes int) int {
+	switch {
+	case urgent > 0:
+		return 0
+	case gestes > 0:
+		return 1
+	}
+	return 2
 }
 
 // countAction compte un geste dans chaque cible qu'il touche, et une seule fois par groupe.

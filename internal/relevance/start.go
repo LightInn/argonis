@@ -29,6 +29,9 @@ type devServer struct {
 	// serves : ce programme (nom de son exécutable, voir binName), avec ces arguments, lance
 	// le serveur de développement du paquet.
 	serves func(prog string, args []string) bool
+	// bins : les exécutables du paquet, ou de l'outil qui le lance (webpack serve) : appelés
+	// sans servir (vite build --watch), ils ne lancent aucun serveur de développement.
+	bins []string
 }
 
 // aims : le texte de la faille vise le serveur de développement.
@@ -49,6 +52,7 @@ var devServers = map[string]devServer{
 			sub := argAt(args, 0)
 			return prog == vite && sub != "build" && sub != "optimize"
 		},
+		bins: []string{vite},
 	},
 	// Rien d'autre qu'un serveur de développement.
 	webpackDS: {
@@ -58,6 +62,7 @@ var devServers = map[string]devServer{
 			sub := argAt(args, 0)
 			return prog == webpackDS || ((prog == "webpack" || prog == "webpack-cli") && (sub == "serve" || sub == "server" || sub == "s"))
 		},
+		bins: []string{webpackDS, "webpack", "webpack-cli"},
 	},
 }
 
@@ -69,7 +74,8 @@ func WantsStart(ecosystem, pkg string) bool {
 }
 
 // devServer : la faille vise le serveur de développement d'un paquet, et le conteneur exécute
-// (commande connue en entier, scripts compris) un serveur de production connu (ProdServer). Un
+// (commande connue en entier, scripts compris) un serveur de production connu (ProdServer), ou
+// le paquet lui-même sans son serveur (« vite build --watch », voir noDevServer). Un
 // fait (la commande lue), qui vaut aussi pour une faille exploitée en vrai : le serveur visé ne
 // tourne pas. « node server.js » ne conclut rien : le serveur SSR de Vite (Remix, SvelteKit,
 // Nuxt, le guide de Vite) y lance son serveur de dev dès que NODE_ENV n'est pas production.
@@ -77,13 +83,11 @@ func (as *assessment) devServer(in Input) {
 	if !in.Container || in.Start == "" || !WantsStart(in.Ecosystem, in.Package) {
 		return
 	}
-	if !devServers[in.Package].aims(in.Summary+" "+in.Details) || DevServerStarted(in.Start) {
+	ds := devServers[in.Package]
+	if !ds.aims(in.Summary+" "+in.Details) || !ds.noDevServer(in.Start) {
 		return
 	}
 	run := lastRun(in.Start)
-	if !ProdServer(run) {
-		return
-	}
 	why := "Pas de serveur de dev (" + clip(run, 24) + ")"
 	if in.Facts.Path != "" {
 		why += ", via " + clipPath(in.Facts.Path, 89-len([]rune(why))-len(", via "))
@@ -108,10 +112,10 @@ func lastRun(start string) string {
 // (raison dev_server_started, qui compte aussi comme fait de la cible pour no_context).
 //
 // Sinon, une dépendance de développement ne cache une faille exploitée en vrai (KEV) de ce
-// serveur que si la commande montre qu'il ne tourne pas : connue, sans mot de dev
-// (DevServerStarted), et finissant par un serveur de production vérifié (ProdServer), ou le
-// paquet n'arrivant que par un autre outil (Path : « vitest > vite »), qui le charge lui-même
-// et que la commande ne lance pas. Une commande inconnue, « strapi develop », ou
+// serveur que si la commande montre qu'il ne tourne pas (noDevServer : elle finit par un appel
+// du paquet qui ne sert rien, ou, sans indice de dev, par un serveur de production vérifié), ou
+// si, sans indice de dev (devHint), le paquet n'arrive que par un autre outil (Path :
+// « vitest > vite »), qui le charge lui-même et que la commande ne lance pas. Une commande inconnue, « strapi develop », ou
 // « node server.js » sur un vite direct (un serveur SSR peut monter le serveur de dev de Vite)
 // ne concluent rien : dans le doute, la faille reste visible (dev_server_possible, supposé).
 func (as *assessment) devServerUp(in Input) bool {
@@ -131,7 +135,7 @@ func (as *assessment) devServerUp(in Input) bool {
 		return false
 	}
 	run := lastRun(in.Start)
-	if in.Start != "" && !DevServerStarted(in.Start) && (ProdServer(run) || in.Facts.Path != "") {
+	if ds.noDevServer(in.Start) || (in.Start != "" && !ds.devHint(in.Start) && in.Facts.Path != "") {
 		return false
 	}
 	why := "Exploitée, commande du conteneur inconnue : le serveur de dev peut tourner."
@@ -149,18 +153,51 @@ func (ds devServer) launchedBy(start string) (string, bool) {
 		return "", false
 	}
 	for _, part := range strings.Split(start, " → ") {
-		argv := SplitCommand(part)
-		for len(argv) > 0 && isAssign(argv[0]) {
-			argv = argv[1:]
-		}
-		if p := path.Base(argAt(argv, 0)); (p == "node" || p == bun) && len(argv) > 1 {
-			argv = argv[1:]
-		}
-		if len(argv) > 0 && ds.serves(binName(argv[0]), argv[1:]) {
+		if argv := callArgv(part); len(argv) > 0 && ds.serves(binName(argv[0]), argv[1:]) {
 			return part, true
 		}
 	}
 	return "", false
+}
+
+// callArgv : le programme d'une partie de la commande et ses arguments, sans les variables
+// posées devant ni node (« node node_modules/vite/bin/vite.js »).
+func callArgv(part string) []string {
+	argv := SplitCommand(part)
+	for len(argv) > 0 && isAssign(argv[0]) {
+		argv = argv[1:]
+	}
+	if p := path.Base(argAt(argv, 0)); (p == "node" || p == bun) && len(argv) > 1 {
+		argv = argv[1:]
+	}
+	return argv
+}
+
+// idle : cette partie de la commande appelle le paquet (bins) sans lancer son serveur, sous-
+// commande connue : vite build, vite build --watch, vite optimize, webpack --watch.
+func (ds devServer) idle(part string) bool {
+	argv := callArgv(part)
+	return len(argv) > 0 && slices.Contains(ds.bins, binName(argv[0])) && !ds.serves(binName(argv[0]), argv[1:])
+}
+
+// devHint : la commande peut lancer un serveur de développement (DevServerStarted), sans
+// compter les appels du paquet qui n'en lancent pas (idle) : leur sous-commande est connue, et
+// « vite » ou « --watch » n'y sont plus un indice.
+func (ds devServer) devHint(start string) bool {
+	parts := strings.Split(start, " → ")
+	parts = slices.DeleteFunc(parts, ds.idle)
+	return DevServerStarted(strings.Join(parts, " → "))
+}
+
+// noDevServer : la commande connue montre que le serveur de développement ne tourne pas : elle
+// finit par un appel du paquet qui ne sert rien (« npm run watch → vite build --watch » : c'est
+// lui qui tourne), ou, sans indice de dev, par un serveur de production vérifié.
+func (ds devServer) noDevServer(start string) bool {
+	if start == "" {
+		return false
+	}
+	run := lastRun(start)
+	return ds.idle(run) || (!ds.devHint(start) && ProdServer(run))
 }
 
 // binName : le nom d'un exécutable, celui du paquet pour son script bin appelé par son chemin

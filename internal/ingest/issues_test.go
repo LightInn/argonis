@@ -54,6 +54,8 @@ func TestViteDevServerFromReport(t *testing.T) {
 			{Name: "web", Image: "registry.exemple.fr/web:1", ImageID: "sha256:b", State: "running", Own: true, Command: []string{"node", "server.js"}},
 			// Commande inconnue : rien n'est conclu.
 			{Name: "old", Image: "registry.exemple.fr/old:1", ImageID: "sha256:c", State: "running", Own: true},
+			// QA 11 : vite en devDependency, « npm run watch » → vite build --watch, rien de servi.
+			{Name: "vite-build-watch", Image: "registry.exemple.fr/front:2", ImageID: "sha256:e", State: "running", Own: true},
 			// QA 10 : vite en devDependency, lancé par « npm run dev », port publié.
 			{
 				Name: "vite-dev-lance", Image: "registry.exemple.fr/front:1", ImageID: "sha256:d", State: "running", Own: true,
@@ -64,6 +66,10 @@ func TestViteDevServerFromReport(t *testing.T) {
 			"sha256:a": vite("@strapi/strapi > @vitejs/plugin-react > vite", false),
 			"sha256:b": vite("vitest > vite", true),
 			"sha256:c": {Packages: vite("", false).Packages},
+			"sha256:e": {
+				Start:    &report.ImageStart{Cmd: []string{"npm", "run", "watch"}, WorkDir: "/app", Scripts: map[string]string{"watch": "vite build --watch"}},
+				Packages: vite("", true).Packages,
+			},
 			"sha256:d": {
 				Start:    &report.ImageStart{Cmd: []string{"npm", "run", "dev"}, WorkDir: "/app", Scripts: map[string]string{"dev": "vite --host 0.0.0.0"}},
 				Packages: vite("", true).Packages,
@@ -95,6 +101,8 @@ func TestViteDevServerFromReport(t *testing.T) {
 		"old":     {relevance.Relevant, "kev"},
 		// dev_only ne tient pas : le serveur de dev tourne.
 		"vite-dev-lance": {relevance.Relevant, "dev_server_started"},
+		// Une sous-commande connue qui ne sert rien : dev_only tient, et le dit.
+		"vite-build-watch": {relevance.Unlikely, "dev_only"},
 	} {
 		f := fs[name]
 		if f.Relevance != want.level || len(f.Reasons) == 0 || f.Reasons[0].Code != want.code {
@@ -106,6 +114,9 @@ func TestViteDevServerFromReport(t *testing.T) {
 	}
 	if got := fs["web"].Reasons[0].Text; got != "Dépendance de développement, via vitest > vite." {
 		t.Errorf("raison : %s", got)
+	}
+	if f := fs["vite-build-watch"]; len(f.Reasons) < 2 || f.Reasons[1].Text != "Pas de serveur de dev (vite build --watch)." {
+		t.Errorf("vite-build-watch : %+v", f.Reasons)
 	}
 	if fs["api"].Path != "@strapi/strapi > @vitejs/plugin-react > vite" {
 		t.Errorf("chemin : %q", fs["api"].Path)

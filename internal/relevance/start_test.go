@@ -112,6 +112,7 @@ func TestDevServerNotStarted(t *testing.T) {
 		{"next start", with(func(i *Input) { i.Start = "npm start → next start -p 3000" }), Unlikely, "dev_server_not_started"},
 		{"Nitro", with(func(i *Input) { i.Start = "node .output/server/index.mjs" }), Unlikely, "dev_server_not_started"},
 		{"nginx", with(func(i *Input) { i.Start = "nginx -g daemon off;" }), Unlikely, "dev_server_not_started"},
+		{"vite build --watch", with(func(i *Input) { i.Start = "npm run watch → vite build --watch" }), Unlikely, "dev_server_not_started"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := Assess(c.in)
@@ -170,6 +171,14 @@ func TestDevServerStartedDevOnly(t *testing.T) {
 		{"vite build ne lance pas de serveur", with(func(i *Input) { i.KEV, i.Start = false, "npm run build → vite build" }), Unlikely, "dev_only"},
 		{"KEV, nginx", with(func(i *Input) { i.Start = "nginx -g daemon off;" }), Unlikely, "dev_only"},
 		{"KEV, via vitest, node server.js", with(func(i *Input) { i.Start, i.Facts.Path = "node server.js", "vitest > vite" }), Unlikely, "dev_only"},
+		// QA 11 : un appel de vite qui ne sert rien est concluant, même lancé par « npm run watch ».
+		{"KEV, vite build --watch", with(func(i *Input) { i.Start = "npm run watch → vite build --watch" }), Unlikely, "dev_server_not_started"},
+		{"KEV, vite build puis nginx", with(func(i *Input) { i.Start = "npm run build → vite build → nginx -g daemon off;" }), Unlikely, "dev_server_not_started"},
+		{"KEV, vite optimize", with(func(i *Input) { i.Start = "npx vite optimize → vite optimize" }), Unlikely, "dev_server_not_started"},
+		{"KEV, webpack --watch", with(func(i *Input) {
+			i.Package, i.Summary, i.Start = "webpack-dev-server", "webpack-dev-server source code theft", "npm run watch → webpack --watch"
+		}), Unlikely, "dev_server_not_started"},
+		{"KEV, vite build puis strapi develop", with(func(i *Input) { i.Start = "npm run build → vite build → strapi develop" }), Relevant, "dev_server_possible"},
 		{"non exploitée, commande inconnue", with(func(i *Input) { i.KEV, i.Start = false, "" }), Unlikely, "dev_only"},
 		{"KEV, faille du code produit, commande inconnue", with(func(i *Input) {
 			i.Start, i.Summary = "", "Vite DOM clobbering gadget found in vite bundled scripts that leads to XSS"
@@ -185,6 +194,9 @@ func TestDevServerStartedDevOnly(t *testing.T) {
 	}
 	if r := Assess(base); r.Reasons[0].Text != "Le conteneur lance le serveur de dev (vite --host 0.0.0.0)." {
 		t.Errorf("texte : %s", r.Reasons[0].Text)
+	}
+	if r := Assess(with(func(i *Input) { i.Start = "npm run watch → vite build --watch" })); r.Reasons[1].Text != "Pas de serveur de dev (vite build --watch)." {
+		t.Errorf("texte de vite build --watch : %v", r.Reasons)
 	}
 	if r := Assess(with(func(i *Input) { i.Start = "yarn serve → vite preview --host" })); r.Reasons[0].Text != "Le conteneur lance le serveur de prévisualisation (vite preview --host)." {
 		t.Errorf("texte de vite preview : %s", r.Reasons[0].Text)

@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/store"
@@ -10,8 +11,14 @@ import (
 // une faille corrigée. Rend la base et le geste d'image ou de reconstruction qui la corrige.
 func CoolifyApp(tb testing.TB) (*store.Store, store.Action) {
 	tb.Helper()
+	return CoolifyAppAt(tb, filepath.Join(tb.TempDir(), "a.db"))
+}
+
+// CoolifyAppAt : CoolifyApp dans la base du chemin donné (un test qui écrit la base à la main).
+func CoolifyAppAt(tb testing.TB, path string) (*store.Store, store.Action) {
+	tb.Helper()
 	ctx := tb.Context()
-	st := Open(tb)
+	st := OpenAt(tb, path)
 	must := func(err error) {
 		tb.Helper()
 		if err != nil {

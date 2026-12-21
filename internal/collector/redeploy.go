@@ -93,6 +93,10 @@ func (r *Redeployer) Tick(ctx context.Context, watch bool) bool {
 		switch {
 		case d.Expired(r.now()):
 			r.finish(ctx, d, false, store.RedeployExpired)
+		case d.State == store.RedeployStarting:
+			// start l'écrit avant d'appeler Coolify et le remplace dans le même tour : en voir un,
+			// c'est qu'un collecteur s'est arrêté pendant l'appel. Ne pas redemander.
+			r.finish(ctx, d, false, "Issue inconnue : le collecteur s'est arrêté pendant l'envoi à Coolify, qui a peut-être redéployé. Voyez la ressource dans Coolify avant de redemander.")
 		case d.State == store.RedeployPending && api == nil:
 			r.finish(ctx, d, false, "Impossible : "+why+".")
 		case d.State == store.RedeployPending:
@@ -106,12 +110,37 @@ func (r *Redeployer) Tick(ctx context.Context, watch bool) bool {
 	return running
 }
 
-// start demande le déploiement ; rend vrai si Coolify l'a pris et qu'il faut le suivre.
+// start revérifie la demande contre le plan, puis demande le déploiement ; rend vrai si Coolify
+// l'a pris et qu'il faut le suivre.
 func (r *Redeployer) start(ctx context.Context, api CoolifyDeployAPI, d store.Redeploy) bool {
+	// La ligne vient de la base, que le dashboard écrit : seul ce qu'un geste du plan demande
+	// part chez Coolify, avec le nom et la reconstruction tirés du plan, pas de la ligne.
+	planned, err := r.Store.PlannedRedeploy(ctx, d.ActionID, d.UUID)
+	switch {
+	case errors.Is(err, store.ErrRedeployNotFound):
+		slog.Warn("redéploiement refusé : hors du plan d'action", "ressource", d.UUID, "geste", d.ActionID, "demandé par", d.Who)
+		r.finish(ctx, d, false, "Refusé : ce geste ne vise plus cette ressource dans le plan d'action (le plan a changé depuis la demande). Rien n'a été fait.")
+		return false
+	case err != nil:
+		slog.Warn("redéploiements", "erreur", err)
+		return true // réessayé au prochain tour, tant que la demande n'expire pas
+	}
+	d.Name, d.Rebuild, d.ActionTitle = planned.Name, planned.Rebuild, planned.ActionTitle
+	d.State = store.RedeployStarting
+	if err := r.Store.SetRedeploy(ctx, d); err != nil {
+		slog.Warn("redéploiements", "erreur", err)
+		return true // sans cette trace, pas d'appel : un arrêt ensuite redéploierait deux fois
+	}
 	dep, err := api.Deploy(ctx, d.UUID, d.Rebuild)
 	if err != nil {
 		slog.Warn("redéploiement refusé", "ressource", d.Name, "demandé par", d.Who, "erreur", err)
-		r.finish(ctx, d, false, sentence(err.Error())+".")
+		msg := sentence(err.Error()) + "."
+		var he *coolify.HTTPError
+		if !errors.As(err, &he) {
+			// Pas de réponse de Coolify : la demande lui est peut-être parvenue.
+			msg = "Issue inconnue : " + err.Error() + ". Coolify a peut-être reçu la demande : voyez la ressource dans Coolify avant de redemander."
+		}
+		r.finish(ctx, d, false, msg)
 		return false
 	}
 	slog.Info("redéploiement demandé à Coolify", "ressource", d.Name, "demandé par", d.Who, "déploiement", dep.UUID)

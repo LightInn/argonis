@@ -89,6 +89,16 @@ type failCount struct {
 
 type ctxKey struct{}
 
+// basicKey marque une requête entrée par le mot de passe en HTTP Basic (sans session) : elle a
+// une identité, que le journal des gestes qui agissent doit pouvoir dire.
+type basicKey struct{}
+
+// byBasic : la requête est entrée par le mot de passe en HTTP Basic.
+func byBasic(r *http.Request) bool {
+	ok, _ := r.Context().Value(basicKey{}).(bool)
+	return ok
+}
+
 // sessionFrom renvoie la session de la requête (nil : aucune).
 func sessionFrom(ctx context.Context) *store.WebSession {
 	ws, _ := ctx.Value(ctxKey{}).(*store.WebSession)
@@ -351,7 +361,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) *http.Requ
 	if s.passwordAllowed(r.Context()) && r.URL.Path != pathBasic {
 		switch s.basicAuth(w, r) {
 		case authOK:
-			return r
+			return r.WithContext(context.WithValue(r.Context(), basicKey{}, true))
 		case authDone:
 			return nil
 		}

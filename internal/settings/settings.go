@@ -98,11 +98,11 @@ var Fields = []Field{
 	{Key: keyCoolifyToken, Group: GroupConnectors, Label: "Coolify : jeton d'API", Kind: Secret, Secret: true, Help: "Jeton en lecture seule (permission « read »)."},
 	{
 		Key: keyCoolifyDeployToken, Group: GroupConnectors, Label: "Coolify : jeton de redéploiement", Kind: Secret, Secret: true,
-		Help: "Facultatif. Un second jeton, avec la seule permission « deploy » (Keys & Tokens → API tokens), qui ne sert qu'à redéployer. Le jeton de lecture n'est jamais utilisé pour agir.",
+		Help: "Facultatif. Un second jeton, avec la seule permission « deploy » (Keys & Tokens → API tokens), qui ne sert qu'à redéployer. Le jeton de lecture n'est jamais utilisé pour agir. Plus sûr dans /etc/argonis/collector.env (ARGONIS_COOLIFY_DEPLOY_TOKEN), que seul le collecteur lit : enregistré ici, il est dans la base, que le dashboard lit aussi.",
 	},
 	{
 		Key: keyCoolifyDeploy, Group: GroupConnectors, Label: "Redéployer dans Coolify depuis Argonis", Kind: Bool,
-		Help: "Désactivé par défaut. Ajoute « Redéployer dans Coolify » aux gestes d'image et de reconstruction d'une ressource Coolify : Coolify retélécharge l'image ou reconstruit, puis redémarre. C'est un geste sur la production : une application sans déploiement progressif est coupée le temps du redémarrage. Jamais proposé à une session en lecture seule ; chaque demande est notée (qui, quoi, quand, résultat).",
+		Help: "Désactivé par défaut. Ajoute « Redéployer dans Coolify » aux gestes d'image et de reconstruction d'une ressource Coolify : Coolify retélécharge l'image ou reconstruit, puis redémarre. C'est un geste sur la production : une application sans déploiement progressif est coupée le temps du redémarrage. Il faut un mot de passe ou une passkey : jamais pour un dashboard ouvert sans connexion ni pour une session en lecture seule. Chaque demande est notée (qui, quoi, quand, résultat), et le collecteur la revérifie contre le plan d'action avant d'agir.",
 	},
 	{
 		Key: keyProxmoxToken, Group: GroupConnectors, Label: "Proxmox : jeton d'API", Kind: Secret, Secret: true,

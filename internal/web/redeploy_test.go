@@ -156,3 +156,34 @@ func TestRedeployStaleAndExpired(t *testing.T) {
 		}
 	}
 }
+
+// Dashboard ouvert sans connexion : pas de bouton, aucune demande ; on dit quoi configurer.
+// Par le mot de passe en HTTP Basic, la demande passe et le journal le dit.
+func TestRedeployNeedsIdentity(t *testing.T) {
+	st, a := storetest.CoolifyApp(t)
+	enableRedeploy(t, st)
+	srv, _ := New(st, "", "test")
+	h := srv.Handler()
+	_, body, _ := get(t, h, "GET", redeployURL(a.ID, "app123"), nil)
+	if !strings.Contains(body, "configurez un mot de passe ou une passkey") || strings.Contains(body, "<button") {
+		t.Errorf("fragment sans connexion :\n%s", body)
+	}
+	if body := post(t, h, pathRedeploy, url.Values{"action": {a.ID}, "uuid": {"app123"}}, true).Body.String(); !strings.Contains(body, "configurez") {
+		t.Errorf("demande sans connexion :\n%s", body)
+	}
+	if d, ok, _ := st.LastRedeploy(t.Context(), "app123"); ok {
+		t.Fatalf("demande déposée sans connexion : %+v", d)
+	}
+
+	srv, _ = New(st, "s3cret", "test")
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, pathRedeploy, strings.NewReader(url.Values{"action": {a.ID}, "uuid": {"app123"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.SetBasicAuth("argonis", "s3cret")
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	d, ok, err := st.LastRedeploy(t.Context(), "app123")
+	if err != nil || !ok || !strings.HasPrefix(d.Who, "mot de passe (HTTP Basic)") {
+		t.Errorf("par HTTP Basic : %d %+v %v\n%s", w.Code, d, err, w.Body)
+	}
+}

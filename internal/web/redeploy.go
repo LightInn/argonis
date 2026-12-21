@@ -87,6 +87,11 @@ func (s *Server) redeployView(r *http.Request, action, uuid string) (redeployVie
 	if err != nil || !found {
 		return redeployView{}, false, err
 	}
+	if _, known := s.who(r); !known {
+		// Dashboard ouvert sans connexion (boucle locale) : quiconque est sur la machine agirait
+		// sur la production, et le journal ne saurait pas dire qui.
+		return redeployView{Action: action, UUID: uuid, Error: noIdentity}, true, nil
+	}
 	v := redeployView{Action: action, UUID: uuid, Name: res.Name, Rebuild: store.ActionKind(action) == store.ActRebuild}
 	last, found, err := s.Store.LastRedeploy(r.Context(), uuid)
 	if err != nil {
@@ -124,7 +129,12 @@ func (s *Server) redeploy(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "partials", "redeploy", redeployView{Action: action, UUID: uuid, Error: "Impossible : " + why + "."})
 		return
 	}
-	d, err := s.Store.RequestRedeploy(r.Context(), action, uuid, s.who(r))
+	who, known := s.who(r)
+	if !known {
+		s.render(w, "partials", "redeploy", v) // v.Error : noIdentity
+		return
+	}
+	d, err := s.Store.RequestRedeploy(r.Context(), action, uuid, who)
 	switch {
 	case errors.Is(err, store.ErrRedeployNotFound), errors.Is(err, store.ErrRedeployBusy):
 		v.Error = err.Error()
@@ -137,19 +147,26 @@ func (s *Server) redeploy(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "partials", "redeploy", v)
 }
 
-// who : qui fait la demande, pour le journal (passkey nommée ou mot de passe, et l'adresse).
-func (s *Server) who(r *http.Request) string {
-	by := "dashboard sans connexion"
-	if ws := sessionFrom(r.Context()); ws != nil {
+// noIdentity : le dashboard est ouvert sans connexion.
+const noIdentity = "Pour redéployer depuis Argonis, configurez un mot de passe ou une passkey (Réglages, Accès) : sans connexion, le dashboard ne sait pas qui le demande."
+
+// who : qui fait la demande, pour le journal (passkey nommée ou mot de passe, et l'adresse) ;
+// known est faux pour un dashboard ouvert sans connexion.
+func (s *Server) who(r *http.Request) (by string, known bool) {
+	switch ws := sessionFrom(r.Context()); {
+	case ws != nil && ws.Method == store.SessionPasskey:
+		by = "passkey « " + s.passkeyName(r, ws.PasskeyID) + " »"
+	case ws != nil:
 		by = "mot de passe"
-		if ws.Method == store.SessionPasskey {
-			by = "passkey « " + s.passkeyName(r, ws.PasskeyID) + " »"
-		}
+	case byBasic(r):
+		by = "mot de passe (HTTP Basic)"
+	default:
+		return "", false
 	}
 	if ip := s.clientIP(r); ip != "" {
 		by += " depuis " + ip
 	}
-	return by
+	return by, true
 }
 
 func (s *Server) passkeyName(r *http.Request, id string) string {

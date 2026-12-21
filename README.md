@@ -193,7 +193,7 @@ sudo ./deploy/install.sh ./argonis   # installe le binaire et lance l'assistant
 
 Sans Coolify, Argonis fonctionne quand même : les conteneurs apparaissent sous leur nom Docker.
 
-Pour redéployer depuis Argonis (bouton « Redéployer dans Coolify » sur les gestes d'image et de reconstruction d'une ressource Coolify) : Réglages › Connecteurs, un second jeton avec la seule permission « deploy », et l'interrupteur, désactivé par défaut. Chaque demande est confirmée, exécutée par le collecteur et notée au journal (qui, quoi, quand, résultat) ; une session de lecture ne voit jamais le bouton.
+Pour redéployer depuis Argonis (bouton « Redéployer dans Coolify » sur les gestes d'image et de reconstruction d'une ressource Coolify) : un second jeton avec la seule permission « deploy », de préférence dans `/etc/argonis/collector.env` (`ARGONIS_COOLIFY_DEPLOY_TOKEN`, lu par le seul collecteur ; saisi dans Réglages › Connecteurs, il est dans la base, que le dashboard lit aussi), et l'interrupteur, désactivé par défaut. Il faut un mot de passe ou une passkey : ni un dashboard ouvert sans connexion ni une session de lecture ne voient le bouton. Chaque demande est confirmée, revérifiée par le collecteur contre le plan d'action, exécutée par lui et notée au journal (qui, quoi, quand, résultat).
 
 ### Ouvrir le dashboard
 
@@ -250,7 +250,7 @@ Toutes les options sont des variables d'environnement, lues depuis `/etc/argonis
 | `ARGONIS_COOLIFY_URL` | vide | instance Coolify |
 | `ARGONIS_COOLIFY_TOKEN` / `ARGONIS_COOLIFY_TOKEN_FILE` | vide | jeton d'API Coolify (lecture) |
 | `ARGONIS_COOLIFY_DEPLOY` | `false` | bouton « Redéployer dans Coolify » sur les gestes d'image et de reconstruction |
-| `ARGONIS_COOLIFY_DEPLOY_TOKEN` / `ARGONIS_COOLIFY_DEPLOY_TOKEN_FILE` | vide | jeton Coolify distinct, permission « deploy » seule, pour ce bouton |
+| `ARGONIS_COOLIFY_DEPLOY_TOKEN` / `ARGONIS_COOLIFY_DEPLOY_TOKEN_FILE` | vide | jeton Coolify distinct, permission « deploy » seule, pour ce bouton ; à mettre ici plutôt qu'en Réglages (la base est lisible par le dashboard) |
 | `ARGONIS_DOCKER` | `true` | inventaire des conteneurs |
 | `ARGONIS_WEBHOOKS` | vide | destinations des alertes, séparées par des espaces (`discord:`, `slack:`, `ntfy:`, `json:` facultatifs) — dans `collector.env` |
 | `ARGONIS_NOTIFY_MIN` | `urgent` | seuil des alertes : `urgent`, `haute`, `moyenne` |

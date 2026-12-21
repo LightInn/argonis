@@ -186,12 +186,12 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 <h2>Coolify</h2>
 {{template "fieldform" (.Pick "connectors.coolify_url" "connectors.coolify_token")}}
 <details class="adv"{{if .Redeploys}} open{{end}}><summary>Facultatif : redéployer dans Coolify depuis un geste</summary>
-<p class="muted small">Sur les gestes d'image et de reconstruction d'une ressource Coolify, un bouton « Redéployer dans Coolify », avec confirmation. Un second jeton, permission « deploy » seule, et un interrupteur (désactivé par défaut). Jamais proposé en lecture seule.</p>
+<p class="muted small">Sur les gestes d'image et de reconstruction d'une ressource Coolify, un bouton « Redéployer dans Coolify », avec confirmation. Un second jeton, permission « deploy » seule (de préférence dans collector.env), et un interrupteur (désactivé par défaut). Il faut un mot de passe ou une passkey ; jamais en lecture seule.</p>
 {{template "fieldform" (.Pick "connectors.coolify_deploy_token" "connectors.coolify_deploy")}}
 {{if .Redeploys}}<h3 class="stepno">Journal des redéploiements</h3>
 <table class="targets stack redeploys"><thead><tr><th>Quand</th><th>Ressource</th><th>Demandé par</th><th>Résultat</th></tr></thead><tbody>
 {{range .Redeploys}}<tr><td>{{date .At}}</td><td><b>{{.Name}}</b><div class="muted small">{{.ActionTitle}}</div></td><td class="small">{{.Who}}</td>
-  <td class="small{{if eq .State "ok"}} ok-text{{else if eq .State "error"}} err-text{{end}}">{{if eq .State "pending"}}en attente du collecteur{{else if eq .State "running"}}en cours dans Coolify{{else}}{{.Message}}{{end}}</td></tr>{{end}}
+  <td class="small{{if eq .State "ok"}} ok-text{{else if eq .State "error"}} err-text{{end}}">{{if eq .State "pending"}}en attente du collecteur{{else if eq .State "starting"}}envoi à Coolify{{else if eq .State "running"}}en cours dans Coolify{{else}}{{.Message}}{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}
 </details>
 

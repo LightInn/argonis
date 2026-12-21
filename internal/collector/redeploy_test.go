@@ -2,7 +2,9 @@ package collector
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,10 +20,12 @@ type fakeDeployer struct {
 	uuid     string
 	statuses []string
 	deploys  []string
+	rebuilds []bool
 }
 
-func (f *fakeDeployer) Deploy(_ context.Context, uuid string, _ bool) (coolify.Deployment, error) {
+func (f *fakeDeployer) Deploy(_ context.Context, uuid string, rebuild bool) (coolify.Deployment, error) {
 	f.deploys = append(f.deploys, uuid)
+	f.rebuilds = append(f.rebuilds, rebuild)
 	if f.err != nil {
 		return coolify.Deployment{}, f.err
 	}
@@ -98,10 +102,18 @@ func TestRedeployerEndings(t *testing.T) {
 	ctx := context.Background()
 
 	st, rd := requestRedeploy(t)
-	rd.Apply(&fakeDeployer{err: errors.New("Coolify refuse : le jeton n'a pas la permission « deploy »")}, "")
+	rd.Apply(&fakeDeployer{err: &coolify.HTTPError{Status: 403, Message: "coolify refuse : le jeton n'a pas la permission « deploy »"}}, "")
 	rd.Tick(ctx, false)
-	if d := lastRedeploy(t, st); d.State != store.RedeployError || !strings.Contains(d.Message, "permission") {
+	if d := lastRedeploy(t, st); d.State != store.RedeployError || d.Message != "Coolify refuse : le jeton n'a pas la permission « deploy »." {
 		t.Errorf("refus : %+v", d)
+	}
+
+	// Sans réponse de Coolify, la demande lui est peut-être parvenue : issue inconnue.
+	st, rd = requestRedeploy(t)
+	rd.Apply(&fakeDeployer{err: errors.New("coolify injoignable : context deadline exceeded")}, "")
+	rd.Tick(ctx, false)
+	if d := lastRedeploy(t, st); d.State != store.RedeployError || !strings.HasPrefix(d.Message, "Issue inconnue") {
+		t.Errorf("sans réponse : %+v", d)
 	}
 
 	st, rd = requestRedeploy(t)
@@ -145,5 +157,66 @@ func TestRedeployerEndings(t *testing.T) {
 	rd.Tick(ctx, false)
 	if d := lastRedeploy(t, st); d.State != store.RedeployOK || !strings.Contains(d.Message, "a pris la demande") {
 		t.Errorf("sans déploiement à suivre : %+v", d)
+	}
+}
+
+// Le collecteur ne se fie pas à la ligne : une demande écrite en base hors du dashboard ne
+// redéploie que ce qu'un geste du plan demande, avec la reconstruction tirée du geste.
+func TestRedeployerChecksPlan(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "a.db")
+	st, a := storetest.CoolifyAppAt(t, path)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	forge := func(action, uuid string, rebuild bool) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, `INSERT INTO redeploys(at, action_id, uuid, rebuild, state) VALUES (?, ?, ?, ?, 'pending')`,
+			time.Now().UTC().Format(time.RFC3339), action, uuid, rebuild); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api := &fakeDeployer{uuid: "dep1", statuses: []string{"finished"}}
+	rd := &Redeployer{Store: st}
+	rd.Apply(api, "")
+
+	forge(a.ID, "autre-ressource", true)
+	forge("image|inconnu", "app123", true)
+	rd.Tick(ctx, true)
+	if len(api.deploys) != 0 {
+		t.Fatalf("demandes hors du plan envoyées à Coolify : %v", api.deploys)
+	}
+	if log, _ := st.Redeploys(ctx, 10); len(log) != 2 || log[0].State != store.RedeployError || !strings.HasPrefix(log[0].Message, "Refusé") {
+		t.Errorf("journal : %+v", log)
+	}
+
+	// Ressource du geste, mais reconstruction forgée : le genre du geste décide.
+	forge(a.ID, "app123", a.Kind != store.ActRebuild)
+	rd.Tick(ctx, true)
+	if len(api.rebuilds) != 1 || api.rebuilds[0] != (a.Kind == store.ActRebuild) {
+		t.Errorf("reconstruction : %v pour un geste %s", api.rebuilds, a.Kind)
+	}
+	if d := lastRedeploy(t, st); d.Name != "blog" {
+		t.Errorf("nom tiré du plan : %+v", d)
+	}
+}
+
+// Un collecteur arrêté entre l'écriture de « starting » et la réponse de Coolify : au
+// redémarrage, issue inconnue, sans second appel.
+func TestRedeployerNoSecondCallAfterCrash(t *testing.T) {
+	ctx := t.Context()
+	st, rd := requestRedeploy(t)
+	d := lastRedeploy(t, st)
+	d.State = store.RedeployStarting
+	if err := st.SetRedeploy(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	api := &fakeDeployer{uuid: "dep1"}
+	rd.Apply(api, "")
+	rd.Tick(ctx, true)
+	if d := lastRedeploy(t, st); d.State != store.RedeployError || !strings.HasPrefix(d.Message, "Issue inconnue") || len(api.deploys) != 0 {
+		t.Errorf("reprise : %+v, appels %v", d, api.deploys)
 	}
 }

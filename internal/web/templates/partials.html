@@ -360,7 +360,7 @@
 {{end}}
 
 {{define "redeploy"}}<div class="act-redeploy"{{if .Busy}} hx-get="{{.URL}}" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
-  {{with .Last}}<p class="small{{if eq .State "ok"}} ok-text{{else if eq .State "error"}} err-text{{end}}" role="status">{{if eq .State "pending"}}{{if $.Expired}}Demande expirée sans réponse du collecteur : rien n'a été fait. Le collecteur est-il démarré ?{{else if $.Stale}}Demande restée sans réponse : le collecteur est-il démarré ? Sans lui, elle expire au bout de 10 minutes, sans rien faire.{{else}}Demande envoyée : le collecteur la transmet à Coolify…{{end}}{{else}}{{.Message}}{{end}}
+  {{with .Last}}<p class="small{{if eq .State "ok"}} ok-text{{else if eq .State "error"}} err-text{{end}}" role="status">{{if eq .State "pending"}}{{if $.Expired}}Demande expirée sans réponse du collecteur : rien n'a été fait. Le collecteur est-il démarré ?{{else if $.Stale}}Demande restée sans réponse : le collecteur est-il démarré ? Sans lui, elle expire au bout de 10 minutes, sans rien faire.{{else}}Demande envoyée : le collecteur la transmet à Coolify…{{end}}{{else if eq .State "starting"}}Envoi à Coolify…{{else}}{{.Message}}{{end}}
     <span class="muted">Redéploiement de « {{.Name}} » demandé {{ago .At}} par {{.Who}}.</span></p>{{end}}
   {{with .Error}}<p class="small err-text" role="alert">{{.}}</p>{{end}}
   {{if and .Name (not .Busy)}}<form hx-post="/actions/redeploy" hx-target="closest .act-redeploy" hx-swap="outerHTML" hx-confirm="Redéployer « {{.Name}} » dans Coolify ? {{if .Rebuild}}Coolify la reconstruit sans cache, puis la redémarre{{else}}Coolify la redéploie{{end}} : sans déploiement progressif, elle est coupée le temps du redémarrage.">

@@ -177,6 +177,9 @@ func (n *Notifier) gestureItem(ctx context.Context, a *store.Action, fs []store.
 // les fichiers s'ils ne tiennent pas.
 func gestureSummary(a *store.Action, fs []store.Finding, count int, top string) string {
 	fixes := fmt.Sprintf("corrige %d failles nouvelles, dont %s.", count, top)
+	if rb := a.RebuildBy(); rb != "" {
+		return rebuildSummary(a.Title, rb, fixes)
+	}
 	if len(a.Packages) == 0 {
 		return strings.TrimSuffix(a.Title, ".") + " : " + fixes
 	}
@@ -186,6 +189,25 @@ func gestureSummary(a *store.Action, fs []store.Finding, count int, top string) 
 		s = "Monter " + store.Upgrades(ps, 3, false) + " : " + fixes
 	}
 	return s
+}
+
+// rebuildSummary : le résumé d'un geste qui reconstruit vos images dit d'où elles le sont :
+//
+//	Migrer Alpine 3.18 vers Alpine 3.25 sur 2 images : corrige 3 failles nouvelles, dont CVE-2026-1234. À reconstruire par vous : dépôt forge.exemple.fr/paiement/api.
+//
+// Sans la place, le dépôt passe avant le titre : c'est lui qui dit à l'équipe que l'alerte est la sienne.
+func rebuildSummary(title, rb, fixes string) string {
+	title = strings.TrimSuffix(title, ".")
+	if strings.HasSuffix(title, ")") {
+		if i := strings.LastIndex(title, " ("); i > 0 {
+			title = title[:i] // « (plus suivie par la sécurité depuis mai 2025) » : le lien le dit
+		}
+	}
+	rb = "À" + strings.TrimPrefix(rb, "à")
+	if s := title + " : " + fixes + " " + rb + "."; utf8.RuneCountInString(s) <= summaryMax {
+		return s
+	}
+	return rb + " : " + fixes
 }
 
 // freshFirst : les paquets du geste, ceux qui portent une faille nouvelle en tête, chaque groupe

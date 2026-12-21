@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +132,29 @@ func TestReportFormat(t *testing.T) {
 				"Corrigé : 5 failles cette semaine (2 nouvelles).",
 			},
 		},
+		// QA tour 8 : le rapport d'une équipe dit ce qu'elle reconstruit, et dans quel dépôt.
+		"dossier, images à reconstruire": {
+			Report{
+				From: from, To: reportWeek, Others: 1, Checked: true, Folder: "paiement",
+				Rebuild: []string{"forge.exemple.fr/paiement/api"},
+			},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc. · dossier paiement",
+				"À faire : 1 geste, rien d'urgent.",
+				"À reconstruire par vous : dépôt forge.exemple.fr/paiement/api.",
+				"Corrigé : rien cette semaine.",
+			},
+		},
+		// Toute la flotte : les dépôts sont ceux de toutes les équipes, la ligne n'y est pas.
+		"flotte, images à reconstruire": {
+			Report{From: from, To: reportWeek, Others: 1, Checked: true, Rebuild: []string{"forge.exemple.fr/paiement/api"}},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc.",
+				"À faire : 1 geste, rien d'urgent.",
+				"Corrigé : rien cette semaine.",
+				"Machines : répondent et sont vérifiées.",
+			},
+		},
 	} {
 		got := c.r.Text()
 		if want := strings.Join(c.want, "\n"); got != want {
@@ -139,6 +163,27 @@ func TestReportFormat(t *testing.T) {
 		if strings.HasPrefix(got, "ARGONIS [") || strings.Contains(got, "CVE-") {
 			t.Errorf("semaine %s : ni « ARGONIS [score/10] » (réservé aux alertes) ni CVE", name)
 		}
+	}
+}
+
+// Les dépôts à reconstruire d'un dossier viennent des images des gestes à faire, étiquette OCI
+// seulement ; trois nommés, puis comptés.
+func TestReportRebuildRepos(t *testing.T) {
+	var r Report
+	addPlan(&r, store.ActionPlan{Actions: []store.Action{
+		{Kind: store.ActOSEnd, Builds: []store.ActionBuild{
+			{Image: "a", Repo: "forge.exemple.fr/p/a", Labeled: true}, {Image: "b"}, {Image: "c", Repo: "github.com/o/c"},
+		}},
+		{Kind: store.ActRebuild, Builds: []store.ActionBuild{
+			{Image: "d", Repo: "forge.exemple.fr/p/a", Labeled: true}, {Image: "e", Repo: "forge.exemple.fr/p/e", Labeled: true},
+		}},
+	}})
+	if !slices.Equal(r.Rebuild, []string{"forge.exemple.fr/p/a", "forge.exemple.fr/p/e"}) {
+		t.Fatalf("dépôts : %v", r.Rebuild)
+	}
+	r.Rebuild = append(r.Rebuild, "x/1", "x/2")
+	if l := r.rebuildLine(); l != "À reconstruire par vous : dépôts forge.exemple.fr/p/a, forge.exemple.fr/p/e, x/1 +1." {
+		t.Errorf("ligne : %q", l)
 	}
 }
 

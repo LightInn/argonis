@@ -278,7 +278,7 @@ func (iv *Inventorier) images(ctx context.Context, r *report.Report, byImage map
 		}
 		c := byImage[id]
 		progress(ctx, PhaseImages, c.Image, n, len(todo))
-		pkgs, err := iv.scanImage(ctx, c, scanImage)
+		pkgs, origin, err := iv.scanImage(ctx, c, scanImage)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -288,17 +288,20 @@ func (iv *Inventorier) images(ctx context.Context, r *report.Report, byImage map
 			r.Images[id] = report.Inventory{Error: err.Error()}
 			continue
 		}
-		r.Images[id] = report.Inventory{Packages: toReport(pkgs)}
+		r.Images[id] = report.Inventory{Packages: toReport(pkgs), Source: origin.source, Revision: origin.revision}
 	}
 	return nil
 }
 
+// imageOrigin : le dépôt et le commit d'où une image est construite (étiquettes OCI).
+type imageOrigin struct{ source, revision string }
+
 func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
 	scan func(context.Context, string) ([]inventory.Package, error),
-) ([]inventory.Package, error) {
+) ([]inventory.Package, imageOrigin, error) {
 	slog.Info("inventaire d'image", "image", c.Image, "id", c.ImageID)
 	if err := os.MkdirAll(iv.TmpDir, 0o700); err != nil {
-		return nil, err
+		return nil, imageOrigin{}, err
 	}
 	// Une image qui ne finit pas (export bloqué, analyse sans fin sous la borne mémoire) ne doit
 	// pas retenir tout le tour : passé le délai elle est notée en erreur, et les autres passent.
@@ -309,27 +312,31 @@ func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	pkgs, err := iv.exportAndScan(ctx, c, scan)
+	pkgs, origin, err := iv.exportAndScan(ctx, c, scan)
 	if err != nil && parent.Err() == nil && ctx.Err() != nil {
-		return nil, fmt.Errorf("%w après %s (image trop lourde pour la mémoire allouée au service, ou export bloqué)", scanerr.ErrTimeout, limit)
+		return nil, imageOrigin{}, fmt.Errorf("%w après %s (image trop lourde pour la mémoire allouée au service, ou export bloqué)", scanerr.ErrTimeout, limit)
 	}
-	return pkgs, err
+	return pkgs, origin, err
 }
 
 // exportAndScan exporte l'image dans un fichier temporaire, l'analyse, puis supprime le fichier.
+// Il lit aussi, dans sa configuration, d'où elle est construite (étiquettes OCI).
 func (iv *Inventorier) exportAndScan(ctx context.Context, c docker.Container,
 	scan func(context.Context, string) ([]inventory.Package, error),
-) ([]inventory.Package, error) {
+) ([]inventory.Package, imageOrigin, error) {
 	tar, err := iv.Runtime.SaveImage(ctx, c.ImageID, iv.TmpDir)
 	if err != nil {
-		return nil, err
+		return nil, imageOrigin{}, err
 	}
 	defer func() {
 		if err := os.Remove(tar); err != nil {
 			slog.Warn("export d'image non supprimé", "fichier", tar, "err", err)
 		}
 	}()
-	return scan(ctx, tar)
+	var o imageOrigin
+	o.source, o.revision = inventory.ImageOrigin(tar)
+	pkgs, err := scan(ctx, tar)
+	return pkgs, o, err
 }
 
 // coolifyLabels ne garde que les labels utiles au rattachement : les autres peuvent

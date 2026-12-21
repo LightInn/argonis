@@ -257,6 +257,9 @@ var columnMigrations = []columnMigration{
 	addColumn("packages", "dep", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("packages", "via", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("sources", "inv_v", `INTEGER NOT NULL DEFAULT 0`),
+	// Image : le dépôt et le commit d'où elle est construite (étiquettes OCI, SetImageOrigin).
+	addColumn("sources", "origin", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("sources", "revision", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("targets", "deploy", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("bumps", "link", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("bumps", "owner", `TEXT NOT NULL DEFAULT ''`),
@@ -772,8 +775,9 @@ type Pkg struct {
 }
 
 // InventoryVersion est la version du format d'inventaire. Une source enregistrée avec une
-// version plus ancienne est inventoriée de nouveau (2 : rôle direct / indirect des paquets).
-const InventoryVersion = 2
+// version plus ancienne est inventoriée de nouveau (2 : rôle direct / indirect des paquets ;
+// 3 : dépôt et commit d'où l'image est construite, ses étiquettes OCI).
+const InventoryVersion = 3
 
 // ReplacePackages remplace l'inventaire d'une source. scanErr non vide note un échec
 // (l'inventaire précédent est alors conservé). Un inventaire identique au précédent (celui

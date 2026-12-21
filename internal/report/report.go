@@ -155,6 +155,10 @@ func ValidIncusProject(s string) bool { return incusProject.MatchString(s) }
 type Inventory struct {
 	Packages []Package `json:"packages"`
 	Error    string    `json:"error,omitempty"` // inventaire en échec
+	// Image : ses étiquettes OCI org.opencontainers.image.source (le dépôt d'où elle est
+	// construite) et .revision (le commit). Vides : absentes, hôte, ou secondaire plus ancien.
+	Source   string `json:"source,omitempty"`
+	Revision string `json:"revision,omitempty"`
 }
 
 // Report est l'état d'une machine à un instant donné.

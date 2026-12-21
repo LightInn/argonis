@@ -789,6 +789,7 @@ func (as *assembly) target(t *targetRow) {
 		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
 		Exposed: t.exposedFlag, Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
 		Image: t.Image, ImageDigest: t.ImageDigest, TagMoved: t.TagMoved, CoolifyGit: t.CoolifyGit, BuiltFrom: built, Deploy: t.Deploy, rebootPending: t.rebootRequired,
+		ImageSource: t.ImageSource, ImageRevision: t.ImageRevision,
 		Folder: t.Folder, Labels: t.Labels,
 	}
 	for _, e := range as.in.osEnds[t.Source] {
@@ -1055,7 +1056,8 @@ func (s *Store) loadTargets(ctx context.Context, where string, args ...any) ([]t
 	err := s.each(ctx, `
 SELECT t.id, t.node, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
 	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project, t.deploy, t.kernel_pkgs, t.reboot_required, t.image_digest,
-	t.reboot_pkgs, t.restart_services, t.container_engine, t.addresses, t.cloud, t.tag_moved, t.built, COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0)
+	t.reboot_pkgs, t.restart_services, t.container_engine, t.addresses, t.cloud, t.tag_moved, t.built, COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0),
+	COALESCE(src.origin, ''), COALESCE(src.revision, '')
 FROM targets t LEFT JOIN sources src ON src.id = t.source
 WHERE `+where+`
 ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_project, t.name`, func(r *sql.Rows) error {
@@ -1064,7 +1066,8 @@ ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coo
 		if err := r.Scan(&ts.ID, &ts.Node, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
 			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform, &ts.Own,
 			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &kernel, &ts.rebootRequired, &ts.ImageDigest,
-			&rebootPkgs, &restart, &ts.ContainerEngine, &addrs, &ts.Cloud, &ts.TagMoved, &ts.Built, &ts.SourceError, &scanned, &ts.Packages); err != nil {
+			&rebootPkgs, &restart, &ts.ContainerEngine, &addrs, &ts.Cloud, &ts.TagMoved, &ts.Built, &ts.SourceError, &scanned, &ts.Packages,
+			&ts.ImageSource, &ts.ImageRevision); err != nil {
 			return err
 		}
 		ts.PublicPorts, ts.Addresses = splitNonEmpty(ports, ","), splitNonEmpty(addrs, ",")

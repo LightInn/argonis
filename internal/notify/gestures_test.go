@@ -181,3 +181,27 @@ func TestDecidedGestureStaysQuiet(t *testing.T) {
 		t.Fatalf("geste devenu plus pressant : %q", *got)
 	}
 }
+
+// QA tour 8 : l'alerte d'un geste qui reconstruit vos images dit d'où elles le sont ; sans la
+// place, le dépôt passe avant le titre, et la date de fin de support (dans le lien) tombe d'abord.
+func TestRebuildAlertNamesRepo(t *testing.T) {
+	a := &store.Action{
+		Title:  "Migrer Alpine 3.20 vers Alpine 3.25 sur 2 images (plus suivie par la sécurité depuis avril 2026)",
+		Builds: []store.ActionBuild{{Image: "api", Repo: "forge.exemple.fr/paiement/api", Labeled: true}, {Image: "worker"}},
+	}
+	got := gestureSummary(a, nil, 3, "CVE-1")
+	want := "Migrer Alpine 3.20 vers Alpine 3.25 sur 2 images : corrige 3 failles nouvelles, dont CVE-1. À reconstruire par vous : dépôt forge.exemple.fr/paiement/api."
+	if got != want {
+		t.Errorf("résumé :\n%s\nattendu\n%s", got, want)
+	}
+	a.Builds[1] = store.ActionBuild{Image: "worker", Repo: "forge.exemple.fr/paiement/un-nom-de-depot-vraiment-tres-long-pour-un-telephone", Labeled: true}
+	got = gestureSummary(a, nil, 3, "CVE-2026-1234")
+	if !strings.HasPrefix(got, "À reconstruire par vous : dépôts forge.exemple.fr/paiement/api, forge.exemple.fr/paiement/un-nom") || !strings.HasSuffix(got, " : corrige 3 failles nouvelles, dont CVE-2026-1234.") {
+		t.Errorf("résumé trop long : le dépôt d'abord : %s", got)
+	}
+	// Un dépôt de Coolify (sans étiquette) ne change pas le résumé.
+	a.Builds = []store.ActionBuild{{Image: "blog", Repo: "github.com/moi/blog"}}
+	if got := gestureSummary(a, nil, 3, "X"); !strings.HasPrefix(got, "Migrer Alpine 3.20 vers Alpine 3.25 sur 2 images (plus suivie") {
+		t.Errorf("sans étiquette : %s", got)
+	}
+}

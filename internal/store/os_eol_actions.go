@@ -358,6 +358,7 @@ func osEndSteps(a *Action, x *actAcc) ([]string, string) {
 	if len(oe.Images) > 0 {
 		steps = append(steps, osImagesStep(oe))
 		steps = append(steps, sameBaseStep(a)...)
+		steps = append(steps, buildSteps(a)...)
 		if oe.own {
 			steps = append(steps, redeploySteps(a, x)...)
 		}

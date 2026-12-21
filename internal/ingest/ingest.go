@@ -178,6 +178,11 @@ func storePackages(ctx context.Context, st *store.Store, node string, r *report.
 		if err := st.ReplacePackages(ctx, ImageSource(node, id), toStore(inv.Packages), inv.Error); err != nil {
 			return err
 		}
+		if inv.Error == "" {
+			if err := st.SetImageOrigin(ctx, ImageSource(node, id), inv.Source, inv.Revision); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

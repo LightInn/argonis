@@ -133,6 +133,9 @@ type Action struct {
 	// Projects : un geste qui en regroupe plusieurs (reconstructions sur la même image de base),
 	// les projets qu'il touche, triés (vide sinon).
 	Projects []string
+	// Builds : gestes de reconstruction et de fin de support, les images que vous construisez, d'où
+	// chacune est construite et le dossier qui la porte (voir image_builds.go).
+	Builds []ActionBuild
 
 	fixed map[string]bool // toutes les failles corrigées (Vulns n'en garde que trente)
 	goBin string          // binaire Go livré par ce paquet npm (esbuild) : il se met à jour, ne se recompile pas
@@ -418,6 +421,10 @@ type bumpIndex struct {
 	merged   []RepoPR              // PR fusionnées récemment, pour les rattacher à la version qui tourne
 	hasRepos bool
 	rules    []RepoMapRule // rattachement dépôt → cible choisi par l'utilisateur
+	// repoKeys : les dépôts connectés (« hôte/chemin ») ; dockerfiles : les lignes FROM à monter
+	// des Dockerfiles de vos dépôts (voir image_builds.go).
+	repoKeys    map[string]bool
+	dockerfiles []Bump
 }
 
 func (s *Store) actionLinks(ctx context.Context) (map[string]targetLinks, *bumpIndex, error) {
@@ -470,6 +477,12 @@ func (s *Store) bumpIndex(ctx context.Context) (*bumpIndex, error) {
 	if n, _ := s.Meta(ctx, MetaRepoCount); n != "" && n != "0" {
 		idx.hasRepos = true
 	}
+	if keys, _ := s.Meta(ctx, MetaRepoKeys); keys != "" {
+		idx.repoKeys = map[string]bool{}
+		for _, k := range strings.Split(keys, "\n") {
+			idx.repoKeys[k] = true
+		}
+	}
 	rprs, err := s.RepoPRs(ctx)
 	if err != nil {
 		return nil, err
@@ -503,6 +516,9 @@ func (idx *bumpIndex) add(b Bump, rprs []RepoPR) {
 	case b.Kind == "image":
 		k := NormImage(b.Name)
 		idx.declared[k] = append(idx.declared[k], b)
+		if dockerfileName(b.File) && b.Link != "" {
+			idx.dockerfiles = append(idx.dockerfiles, b)
+		}
 	case b.Kind == "helm":
 		k := chartKey(b.Name)
 		idx.charts[k] = append(idx.charts[k], b)
@@ -589,6 +605,8 @@ type actAcc struct {
 	// users : cibles sans dépôt qui utilisent l'image construite sur place par le dépôt de l'action.
 	users []string
 	kev   []string // failles exploitées en vrai corrigées (noyau : nommées dans les étapes)
+	// builds : gestes de reconstruction et de fin de support, vos images par nom (image_builds.go).
+	builds map[string]*ActionBuild
 	// placeKeys : clés des objets de a.Places, dans le même ordre ; elsewhere : une cible du
 	// geste n'est pas dans Kubernetes.
 	placeKeys []string
@@ -651,7 +669,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		WaitingFollowed: c.countFollowed(never),
 	}
 	for _, x := range acc {
-		a := x.finish(c.scopeVulns)
+		a := x.finish(c.scopeVulns, bumps)
 		a.scope = sn.scope
 		a.Steps, a.Command = stepsOf(&a, x, hostCmds, now)
 		s.autoUpdateAction(ctx, &a, x, autos, now)
@@ -817,8 +835,9 @@ func (c *planCounts) settle() {
 
 // finish complète l'action : failles avant et après, les trente premières, cibles triées,
 // version visée d'une dépendance directe, dépendances directes qui amènent les indirectes.
-func (x *actAcc) finish(scopeVulns map[string]map[string]bool) Action {
+func (x *actAcc) finish(scopeVulns map[string]map[string]bool, idx *bumpIndex) Action {
 	a := x.a
+	x.finishBuilds(&a, idx)
 	before := map[string]bool{}
 	for t := range x.targets {
 		for v := range scopeVulns[t] {
@@ -1294,6 +1313,7 @@ func (x *actAcc) addTarget(f *Finding, links map[string]targetLinks) {
 		return
 	}
 	x.targets[f.TargetID] = true
+	x.addBuild(f)
 	x.addPlace(f)
 	if x.addReplica(f) {
 		return // même charge de travail qu'une cible déjà là, sur un autre nœud
@@ -1786,7 +1806,7 @@ func depsSteps(a *Action, x *actAcc) ([]string, string) {
 
 // rebuildSteps : reconstruire une image sur une base à jour.
 func rebuildSteps(a *Action, x *actAcc) ([]string, string) {
-	steps := append(append([]string{noteBaseImage}, sameBaseStep(a)...),
+	steps := append(append(append([]string{noteBaseImage}, sameBaseStep(a)...), buildSteps(a)...),
 		"Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.")
 	steps = append(steps, redeploySteps(a, x)...)
 	if len(x.users) > 0 {

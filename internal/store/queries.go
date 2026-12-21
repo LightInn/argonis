@@ -57,6 +57,10 @@ type TargetSummary struct {
 	// Nodes : les nœuds où tourne la même charge de travail Kubernetes (voir MergeReplicas),
 	// nil si un seul.
 	Nodes []string
+
+	// ImageSource, ImageRevision : le dépôt et le commit d'où son image est construite
+	// (étiquettes OCI, voir SetImageOrigin) ; vides : inconnus.
+	ImageSource, ImageRevision string
 }
 
 // Overview regroupe les chiffres de la page d'accueil.
@@ -164,6 +168,9 @@ type FindingTarget struct {
 	Origin      string         // own ou used (voir origin.go)
 	Folder      string         // dossier de la cible ("" : aucun, voir folders.go)
 	Labels      []string       // étiquettes de la cible (partagées : ne pas modifier)
+	// ImageSource, ImageRevision : le dépôt et le commit d'où son image est construite, d'après
+	// ses étiquettes OCI ("" : inconnus).
+	ImageSource, ImageRevision string
 
 	Kind   string // type de cible : host, container…
 	Role   string // rôle déclaré ou deviné (voir topology.go)

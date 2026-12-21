@@ -291,6 +291,7 @@ func (b *Bumper) Once(ctx context.Context) error {
 	var errs []string
 	repos, warns := b.repos(ctx)
 	errs = append(errs, warns...)
+	b.publishRepoKeys(ctx, repos)
 	for _, r := range repos {
 		deps, err := b.repoDeps(ctx, r)
 		if err != nil {
@@ -319,6 +320,23 @@ func (b *Bumper) Once(ctx context.Context) error {
 	_ = b.Store.SetMeta(ctx, store.MetaBumpState, state)
 	_ = b.Store.SetMeta(ctx, store.MetaBumpMessage, msg)
 	return nil
+}
+
+// publishRepoKeys publie les dépôts connectés (groupes développés) : un geste de reconstruction
+// dit si le dépôt d'où une image est construite l'est (store.MetaRepoKeys).
+func (b *Bumper) publishRepoKeys(ctx context.Context, repos []BumpRepo) {
+	keys := make([]string, 0, len(repos))
+	for _, r := range repos {
+		if r.URL != "" {
+			keys = append(keys, store.RepoURLKey(r.URL))
+		}
+	}
+	slices.Sort(keys)
+	v := strings.Join(slices.Compact(keys), "\n")
+	if old, _ := b.Store.Meta(ctx, store.MetaRepoKeys); old != v {
+		_ = b.Store.SetMeta(ctx, store.MetaRepoKeys, v)
+		b.Store.TouchData(ctx)
+	}
 }
 
 // Containers vérifie les images des conteneurs en cours, et retient lesquelles c'étaient.

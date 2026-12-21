@@ -183,6 +183,67 @@ type Action struct {
 	// Packages (v0.19) : pour une action `deps`, les paquets à monter et la version qui corrige
 	// toutes leurs failles, les plus pressants d'abord ; absent pour les autres actions.
 	Packages []ActionPackage `json:"packages,omitempty"`
+	// Builds (v0.20) : pour une action `rebuild` ou `os_eol`, les images que vous construisez,
+	// rangées par dossier, chacune avec le dépôt d'où elle l'est ; absent sinon.
+	Builds []ActionBuild `json:"builds,omitempty"`
+}
+
+// ActionBuild est une image que vous construisez, touchée par une action `rebuild` ou `os_eol`.
+type ActionBuild struct {
+	Image   string   `json:"image"`
+	Targets []string `json:"targets"`
+	// Folder : le dossier de ses cibles, l'équipe qui la porte (absent : aucun).
+	Folder string `json:"folder,omitempty"`
+	// Repo, RepoURL : le dépôt d'où elle est construite (« forge.exemple.fr/paiement/api ») et son
+	// adresse web ; Revision : le commit construit. Absents quand Argonis ne le sait pas.
+	Repo     string `json:"repo,omitempty"`
+	RepoURL  string `json:"repo_url,omitempty"`
+	Revision string `json:"revision,omitempty"`
+	// RepoFrom : d'où vient le dépôt, « label » (étiquette OCI org.opencontainers.image.source de
+	// l'image) ou « coolify » ; absent avec repo.
+	RepoFrom string `json:"repo_from,omitempty"`
+	// Connected : ce dépôt est connecté à Argonis.
+	Connected bool `json:"connected,omitempty"`
+	// Dockerfile : la ligne FROM à monter dans le Dockerfile de ce dépôt connecté, la même que
+	// dans `declared` (d'où POST /api/v1/actions/open-pr ouvre la PR) ; absente sinon.
+	Dockerfile *ActionDecl `json:"dockerfile,omitempty"`
+}
+
+func buildsOf(bs []store.ActionBuild) []ActionBuild {
+	if len(bs) == 0 {
+		return nil
+	}
+	out := make([]ActionBuild, 0, len(bs))
+	for i := range bs {
+		b := &bs[i]
+		x := ActionBuild{Image: b.Image, Targets: nonNil(b.Targets), Folder: b.Folder, Repo: b.Repo, RepoURL: b.RepoURL, Revision: b.Revision, Connected: b.Connected}
+		switch {
+		case b.Repo == "":
+		case b.Labeled:
+			x.RepoFrom = "label"
+		default:
+			x.RepoFrom = "coolify"
+		}
+		if b.Dockerfile != nil {
+			d := declOf(*b.Dockerfile)
+			x.Dockerfile = &d
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// declOf convertit une déclaration du store.
+func declOf(d store.ActionDecl) ActionDecl {
+	xd := ActionDecl{Repo: d.Repo, File: d.File, Line: d.Line, Current: d.Current, Latest: d.Latest, Link: d.Link, Name: d.Name, CanOpenPR: d.CanOpenPR()}
+	if d.PR != nil {
+		pr := prOf(*d.PR)
+		xd.PR = &pr
+	}
+	for _, p := range d.PRs {
+		xd.PRs = append(xd.PRs, prOf(p))
+	}
+	return xd
 }
 
 // ActionPackage est un paquet qu'une action `deps` fait monter.
@@ -298,15 +359,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			x.Links = append(x.Links, ActionLink{Label: l.Label, URL: l.URL})
 		}
 		for _, d := range a.Declared {
-			xd := ActionDecl{Repo: d.Repo, File: d.File, Line: d.Line, Current: d.Current, Latest: d.Latest, Link: d.Link, Name: d.Name, CanOpenPR: d.CanOpenPR()}
-			if d.PR != nil {
-				pr := prOf(*d.PR)
-				xd.PR = &pr
-			}
-			for _, p := range d.PRs {
-				xd.PRs = append(xd.PRs, prOf(p))
-			}
-			x.Declared = append(x.Declared, xd)
+			x.Declared = append(x.Declared, declOf(d))
 		}
 		x.DeclAmbiguous = a.DeclAmbiguous
 		x.VersionCheck = a.VersionCheck
@@ -318,6 +371,7 @@ func PlanOf(p store.ActionPlan) Plan {
 		x.Unread = unreadOf(a.Unread)
 		x.Decision = decisionOf(a.Decision)
 		x.Packages = packagesOf(a.Packages)
+		x.Builds = buildsOf(a.Builds)
 		out.Actions = append(out.Actions, x)
 	}
 	return out

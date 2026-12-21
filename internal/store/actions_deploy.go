@@ -423,7 +423,7 @@ func prPending(a *Action) bool {
 func redeploySteps(a *Action, x *actAcc) []string {
 	d := a.Deploy
 	if d == nil {
-		return []string{"Reconstruire, puis redéployer."}
+		return append([]string{"Reconstruire, puis redéployer."}, declSteps(a)...)
 	}
 	out := redeployOn(d, placeNodes(a))
 	if each, ok := placesSteps(a, x, func(d *report.Deploy, nodes []string) ([]string, string) { return redeployOn(d, nodes), "" }); ok {

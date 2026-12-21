@@ -42,6 +42,9 @@ type Report struct {
 	// Folder : rapport d'une destination réservée à ce dossier. Il ne parle que de ses cibles :
 	// ni machines silencieuses ni intrusions, qui concernent toute la flotte.
 	Folder string
+	// Rebuild : les dépôts d'où sont construites les images que des gestes à faire (reconstruction,
+	// fin de support) demandent de reconstruire ; le rapport d'un dossier les nomme.
+	Rebuild []string
 }
 
 // Silence : une machine qui n'envoie plus son inventaire, et depuis quand (vide : jamais
@@ -125,6 +128,9 @@ func addPlan(r *Report, plan store.ActionPlan) {
 				r.Sources = append(r.Sources, s.Label())
 			}
 		}
+		if !a.Decided() {
+			addRebuild(r, &a)
+		}
 		switch {
 		case a.Decided():
 			r.Decided++
@@ -140,6 +146,24 @@ func addPlan(r *Report, plan store.ActionPlan) {
 			r.Maintenance++
 		}
 	}
+}
+
+// addRebuild note les dépôts des images qu'un geste demande de reconstruire.
+func addRebuild(r *Report, a *store.Action) {
+	for i := range a.Builds {
+		if b := &a.Builds[i]; b.Labeled && !slices.Contains(r.Rebuild, b.Repo) {
+			r.Rebuild = append(r.Rebuild, b.Repo)
+		}
+	}
+}
+
+// rebuildLine : la ligne des dépôts à reconstruire, « À reconstruire par vous : dépôt X. » ou
+// « dépôts X, Y +2 » sur plusieurs.
+func (r Report) rebuildLine() string {
+	if len(r.Rebuild) == 1 {
+		return "À reconstruire par vous : dépôt " + r.Rebuild[0] + "."
+	}
+	return "À reconstruire par vous : dépôts " + names(r.Rebuild) + "."
 }
 
 func addIntrusions(ctx context.Context, r *Report, st *store.Store, now time.Time, on bool) error {
@@ -211,6 +235,10 @@ func (r Report) Text() string {
 		}
 	} else {
 		lines = append(lines, r.todo()...)
+	}
+	// Le rapport d'un dossier dit à l'équipe ce qu'elle reconstruit, et dans quel dépôt.
+	if r.Folder != "" && len(r.Rebuild) > 0 {
+		lines = append(lines, r.rebuildLine())
 	}
 	lines = append(lines, r.fixedLine())
 	// Le rapport d'un dossier ne parle que de ses cibles : les machines, silencieuses,

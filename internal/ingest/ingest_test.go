@@ -149,3 +149,25 @@ func TestClipNames(t *testing.T) {
 		t.Error("aucun nom valable : nil")
 	}
 }
+
+// Le dépôt et le commit d'où une image est construite (étiquettes OCI, envoyés par le
+// secondaire) se lisent sur sa cible ; une image en échec n'écrit rien.
+func TestImageOriginSurvivesIngest(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	r := report.Report{
+		NoHost: true, DockerOK: true,
+		Containers: []report.Container{{Name: "api", Image: "registry.exemple.fr/paiement/api:1", ImageID: "sha256:a", State: "running"}},
+		Images: map[string]report.Inventory{"sha256:a": {
+			Packages: []report.Package{{Ecosystem: "npm", Name: "a", Version: "1.0.0"}},
+			Source:   "https://forge.exemple.fr/paiement/api", Revision: "0123abc",
+		}},
+	}
+	if err := Apply(ctx, st, "prod", "primary", r); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := st.TargetSummary(ctx, TargetID("prod", store.KindContainer, "api"))
+	if err != nil || ts.ImageSource != "https://forge.exemple.fr/paiement/api" || ts.ImageRevision != "0123abc" {
+		t.Fatalf("origine : %q %q %v", ts.ImageSource, ts.ImageRevision, err)
+	}
+}

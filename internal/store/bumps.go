@@ -47,6 +47,10 @@ const (
 	MetaConnTestRes   = "connector_test_result"
 	MetaRepoCount     = "repo_count"  // nombre de dépôts connectés, publié par le collecteur
 	MetaRunningSig    = "running_sig" // images en cours lors de la dernière vérification des conteneurs
+
+	// MetaRepoKeys : les dépôts connectés (« hôte/chemin », voir RepoURLKey), un par ligne, groupes
+	// développés, publiés par le collecteur à chaque passage.
+	MetaRepoKeys = "repo_keys"
 )
 
 // Bump est une mise à jour disponible d'un composant.

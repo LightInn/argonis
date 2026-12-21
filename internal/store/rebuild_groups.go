@@ -144,6 +144,7 @@ func (x *actAcc) absorb(y *actAcc) {
 	a.Priority = max(a.Priority, y.a.Priority)
 	x.users = append(x.users, y.users...)
 	a.Projects = append(a.Projects, y.scope)
+	x.absorbBuilds(y)
 	if y.a.Project != "" && !slices.Contains(a.memberProjects, y.a.Project) {
 		a.memberProjects = append(a.memberProjects, y.a.Project)
 	}

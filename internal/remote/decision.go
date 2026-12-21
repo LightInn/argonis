@@ -55,7 +55,8 @@ type ActionDecisionResponse struct {
 
 // actionDecision enregistre une décision sur un geste, prise depuis l'appareil. Mêmes règles que
 // le dashboard, même historique.
-func (s *Server) actionDecision(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) actionDecision(ctx context.Context, w http.ResponseWriter, r *http.Request, device string) {
+	ctx = store.WithActor(ctx, store.ActorDevice, device)
 	var req ActionDecisionRequest
 	if !decode(w, r, &req) {
 		return

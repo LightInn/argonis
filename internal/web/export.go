@@ -43,7 +43,7 @@ func (s *Server) exportFindings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	decisions, err := s.Store.DecisionsOf(r.Context(), found)
+	audit, err := export.LoadAudit(r.Context(), s.Store, found)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -53,7 +53,7 @@ func (s *Server) exportFindings(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", export.ContentType(format))
 	h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	h.Set("Cache-Control", "no-store")
-	if err := export.Findings(w, format, sep, found, decisions); err != nil {
+	if err := export.Findings(w, format, sep, found, audit); err != nil {
 		slog.Warn("export des failles", "erreur", err)
 	}
 }

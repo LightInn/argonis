@@ -73,7 +73,8 @@ func newTraceTargets(secret, mine store.Target) traceTargets {
 //   - une source en échec sur srv-secret ;
 //   - la revérification d'un geste partagé par les deux dossiers (une image qui tourne dans
 //     chacun), en échec avec un message qui nomme srv-secret ;
-//   - un risque accepté en vigueur sur srv-secret, avec sa note (export d'audit).
+//   - un risque accepté en vigueur sur srv-secret, avec sa note, et un autre sur un geste
+//     entier de srv-secret (export d'audit).
 //
 // secret et mine sont les cibles déjà posées sur srv-secret et vps1 : leurs machines sont
 // resynchronisées avec elles.
@@ -159,6 +160,15 @@ func (t traceTargets) leave(tb testing.TB, st *store.Store) {
 	// Une décision en vigueur dans l'autre dossier, avec sa note et son auteur : l'export
 	// d'audit (colonnes de décision, « Décisions » du Markdown) ne la sort que pour lui.
 	must(st.SetTriage(store.WithActor(ctx, store.ActorPassword, ""), t.mirror.ID, vulnShared, store.StatusAccepted, "note secrète acceptée", time.Time{}))
+	// Et un risque accepté sur un geste entier de l'autre dossier (« Décisions », export).
+	plan, err := st.Actions(ctx, "", "")
+	must(err)
+	i := slices.IndexFunc(plan.Actions, func(a store.Action) bool { return slices.Contains(a.Vulns, vulnOnly) })
+	if i < 0 {
+		tb.Fatal("aucun geste pour la faille de srv-secret")
+	}
+	_, err = st.SetActionDecision(store.WithActor(ctx, store.ActorPassword, ""), plan.Actions[i].ID, store.StatusAccepted, "note secrète du geste", time.Time{})
+	must(err)
 }
 
 func mustOf(tb testing.TB) func(error) {

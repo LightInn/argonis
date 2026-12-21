@@ -149,8 +149,8 @@ machine (rôle, dernière nouvelle, gestes, contrôle d'intrusion), un résumé 
 `--dossier`, les gestes à faire avec leurs cibles et leur commande (25 au plus), ce qui attend
 l'éditeur, les **décisions** en vigueur (risques acceptés, faux positifs, reports : justification,
 échéance, date et auteur), ce qui a été **corrigé** sur la période (`--depuis 2026-10-01` ; par
-défaut les trente derniers jours : failles pertinentes disparues, avec la version qui les
-corrige), et le lien vers À faire si `ARGONIS_DASHBOARD_URL` est réglé. Les noms venus de la
+défaut les trente derniers jours : failles pertinentes corrigées, avec la version qui les
+corrige ; celles parties avec leur cible ou par un avis révisé sont comptées à part), et le lien vers À faire si `ARGONIS_DASHBOARD_URL` est réglé. Les noms venus de la
 flotte sont échappés : ils ne cassent ni tableau ni mise en forme. Le dashboard donne le même
 texte en bas de la page Projets (« État de la flotte en Markdown », restreint comme la page).
 
@@ -172,7 +172,10 @@ a été décidé (ajoutés en fin de CSV, pour ne pas décaler les colonnes qu'u
 | `decision_le` | `decision_at` | date de la décision (RFC 3339) |
 | `decision_par` | `decision_by` | qui l'a prise : « passkey « nom » », « mot de passe », « appareil « nom » » (application desktop, son MCP compris) ou « accès local sans connexion » ; vide pour une décision antérieure à cette version |
 
-Les constats écartés ne sortent qu'avec `--all` (ou `all=1`, `dismissed=1` dans le dashboard).
+| `geste`, `geste_statut`, `geste_note`, `geste_echeance`, `geste_decide_le`, `geste_decide_par` | `action_decision` (`{action_id, title, status, note, until, at, by}`, `null` sans décision) | la décision en vigueur sur le geste entier qui corrige le constat (« Reconstruire 16 projets » : risque accepté) ; elle ne change pas le statut du constat |
+
+Les constats écartés ne sortent qu'avec `--all` (ou `all=1`, `dismissed=1` dans le dashboard). Les
+décisions sur un geste entier figurent aussi en tête de « Décisions » dans l'état en Markdown.
 
 Sur le principal, base ouverte en lecture seule. La sortie d'erreur donne la date de la dernière
 analyse réussie, et prévient si elle a plus de deux jours ou s'il n'y en a jamais eu.

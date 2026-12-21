@@ -57,6 +57,7 @@ type ActionDecision struct {
 	Note      string
 	Until     time.Time // fin du report
 	DecidedAt time.Time
+	DecidedBy string // qui l'a prise (voir WithActor ; "" : avant v0.20, ou inconnu)
 	// Changed : des failles du geste ont disparu depuis la décision (corrigées ailleurs, avis
 	// retiré) ; la décision tient.
 	Changed bool
@@ -174,36 +175,44 @@ func (s *Store) SetActionDecision(ctx context.Context, actionID, status, note st
 	}
 	a := plan.Actions[i]
 	defer s.InvalidateReadCache()
-	ts := now()
-	err = s.tx(ctx, func(tx *sql.Tx) error {
-		if status == StatusOpen {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM action_decisions WHERE action_id=?`, actionID); err != nil {
-				return err
-			}
-		} else {
-			// L'urgence notée est celle du geste sans décision : une décision qui tient le rend
-			// non urgent, ce n'est pas ce qu'il est.
-			urgent := a.Urgent || a.urgentBefore
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO action_decisions(action_id, status, note, until, vulns, kev, urgent_vulns, exposed, urgent, level, decided_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, lines(a.fixed), lines(a.kevs), lines(a.urgentVulns), lines(a.exposedTargets),
-				urgent, levelRank(PriorityLevel(a.Priority)), ts); err != nil {
-				return err
-			}
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO action_decision_log(action_id, title, status, note, until, at) VALUES (?, ?, ?, ?, ?, ?)`,
-			actionID, a.Title, status, note, untilS, ts)
-		return err
-	})
+	err = s.tx(ctx, func(tx *sql.Tx) error { return writeActionDecision(ctx, tx, &a, status, note, untilS) })
 	return a, err
+}
+
+// writeActionDecision enregistre la décision sur le geste a (status « open » : la retire), avec
+// son auteur, et la garde dans l'historique.
+func writeActionDecision(ctx context.Context, tx *sql.Tx, a *Action, status, note, untilS string) error {
+	actionID, ts := a.ID, now()
+	by, err := actorLabel(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if status == StatusOpen {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM action_decisions WHERE action_id=?`, actionID); err != nil {
+			return err
+		}
+	} else {
+		// L'urgence notée est celle du geste sans décision : une décision qui tient le rend
+		// non urgent, ce n'est pas ce qu'il est.
+		urgent := a.Urgent || a.urgentBefore
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO action_decisions(action_id, status, note, until, vulns, kev, urgent_vulns, exposed, urgent, level, decided_at, decided_by)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, lines(a.fixed), lines(a.kevs), lines(a.urgentVulns), lines(a.exposedTargets),
+			urgent, levelRank(PriorityLevel(a.Priority)), ts, by); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO action_decision_log(action_id, title, status, note, until, at, decided_by) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		actionID, a.Title, status, note, untilS, ts, by)
+	return err
 }
 
 // actionDecisions lit les décisions enregistrées.
 func (s *Store) actionDecisions(ctx context.Context) (map[string]decisionRow, error) {
 	out := map[string]decisionRow{}
-	err := s.each(ctx, `SELECT action_id, status, note, until, vulns, kev, urgent_vulns, exposed, urgent, level, decided_at FROM action_decisions`, func(r *sql.Rows) error {
+	err := s.each(ctx, `SELECT action_id, status, note, until, vulns, kev, urgent_vulns, exposed, urgent, level, decided_at, decided_by FROM action_decisions`, func(r *sql.Rows) error {
 		var id, until, at, vulns, kev, urgentVulns, exposed string
 		var d decisionRow
-		if err := r.Scan(&id, &d.Status, &d.Note, &until, &vulns, &kev, &urgentVulns, &exposed, &d.urgent, &d.level, &at); err != nil {
+		if err := r.Scan(&id, &d.Status, &d.Note, &until, &vulns, &kev, &urgentVulns, &exposed, &d.urgent, &d.level, &at, &d.DecidedBy); err != nil {
 			return err
 		}
 		d.Until, d.DecidedAt = ParseTime(until), ParseTime(at)

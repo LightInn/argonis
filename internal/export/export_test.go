@@ -49,7 +49,7 @@ func hostile() *store.Finding {
 
 func TestCSVNoFormula(t *testing.T) {
 	var buf bytes.Buffer
-	if err := Findings(&buf, FormatCSV, 0, []*store.Finding{hostile()}, nil); err != nil {
+	if err := Findings(&buf, FormatCSV, 0, []*store.Finding{hostile()}, Audit{}); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.HasPrefix(buf.Bytes(), []byte(BOM)) {
@@ -80,7 +80,7 @@ func TestJSON(t *testing.T) {
 			found[i] = hostile()
 		}
 		var buf bytes.Buffer
-		if err := Findings(&buf, FormatJSON, ';', found, nil); err != nil {
+		if err := Findings(&buf, FormatJSON, ';', found, Audit{}); err != nil {
 			t.Fatal(err)
 		}
 		var rows []Row
@@ -107,7 +107,7 @@ func TestSeparator(t *testing.T) {
 		t.Error("séparateur inconnu accepté")
 	}
 	var buf bytes.Buffer
-	if err := Findings(&buf, FormatCSV, ';', []*store.Finding{hostile()}, nil); err != nil {
+	if err := Findings(&buf, FormatCSV, ';', []*store.Finding{hostile()}, Audit{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(buf.String(), BOM) {
@@ -134,7 +134,7 @@ func TestDecisionColumns(t *testing.T) {
 	at := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
 	dec := map[store.DecisionKey]store.Decision{{TargetID: f.TargetID, VulnID: f.VulnID}: {At: at, By: "passkey « portable »"}}
 	var buf bytes.Buffer
-	if err := Findings(&buf, FormatCSV, 0, []*store.Finding{f}, dec); err != nil {
+	if err := Findings(&buf, FormatCSV, 0, []*store.Finding{f}, Audit{Decisions: dec}); err != nil {
 		t.Fatal(err)
 	}
 	recs, err := csv.NewReader(&buf).ReadAll()
@@ -155,7 +155,7 @@ func TestDecisionColumns(t *testing.T) {
 		}
 	}
 	buf.Reset()
-	if err := Findings(&buf, FormatJSON, 0, []*store.Finding{f}, dec); err != nil {
+	if err := Findings(&buf, FormatJSON, 0, []*store.Finding{f}, Audit{Decisions: dec}); err != nil {
 		t.Fatal(err)
 	}
 	var rows []map[string]any
@@ -169,10 +169,10 @@ func TestDecisionColumns(t *testing.T) {
 	}
 	// Sans décision, les champs sont là, vides : un script les lit sans tester leur présence.
 	buf.Reset()
-	if err := Findings(&buf, FormatJSON, 0, []*store.Finding{hostile()}, nil); err != nil {
+	if err := Findings(&buf, FormatJSON, 0, []*store.Finding{hostile()}, Audit{}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), `"decision_at":""`) || !strings.Contains(buf.String(), `"labels":[]`) {
+	if !strings.Contains(buf.String(), `"decision_at":""`) || !strings.Contains(buf.String(), `"labels":[]`) || !strings.Contains(buf.String(), `"action_decision":null`) {
 		t.Errorf("champs absents sans décision : %s", buf.String())
 	}
 }

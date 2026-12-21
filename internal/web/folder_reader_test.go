@@ -118,6 +118,8 @@ func TestFolderReaderSeesOnlyItsFolder(t *testing.T) {
 		"/failles/export?format=csv&all=1":                          "note secrète acceptée", // décision en vigueur de client-b
 		"/projets/etat.md?depuis=2000-01-01":                        "sur Appli libre",       // « Corrigé » : la cible hors dossier
 		"/projets/etat.md":                                          "note secrète acceptée", // « Décisions »
+		"/projets/etat.md?etiquette=":                               "note secrète du geste", // « Sur des gestes entiers »
+		"/failles/export?format=json&all=1":                         "note secrète du geste", // action_decision
 	} {
 		if body := adminC.do(http.MethodGet, p, nil, map[string]string{"Accept": "text/html"}).Body.String(); !strings.Contains(body, want) {
 			t.Fatalf("%s : l'administrateur ne voit pas %q\n%s", p, want, body)

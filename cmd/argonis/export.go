@@ -159,9 +159,9 @@ func exportFindings(ctx context.Context, st *store.Store, w io.Writer, format st
 	if err != nil {
 		return err
 	}
-	decisions, err := st.DecisionsOf(ctx, found)
+	audit, err := export.LoadAudit(ctx, st, found)
 	if err != nil {
 		return err
 	}
-	return export.Findings(w, format, sep, found, decisions)
+	return export.Findings(w, format, sep, found, audit)
 }

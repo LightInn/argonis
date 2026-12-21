@@ -170,7 +170,7 @@ func WriteMarkdown(w io.Writer, s FleetState) error {
 	m.folders(s.Folders)
 	m.todo(s.Plan)
 	m.waiting(s.Plan)
-	m.decisions(s.Decisions)
+	m.decisions(s.Decisions, decidedGestes(s.Plan))
 	m.fixed(s)
 	if s.Link != "" {
 		m.printf("\n[Ouvrir dans Argonis](%s)\n", s.correctifs())
@@ -316,12 +316,36 @@ func (m *mdWriter) waiting(p store.ActionPlan) {
 	}
 }
 
-// decisions : « Décisions », ce qui est écarté et pourquoi, par qui et jusqu'à quand.
-func (m *mdWriter) decisions(ds []Decided) {
-	if len(ds) == 0 {
+// decidedGestes : les gestes du plan sur lesquels une décision tient, comme des décisions (le
+// titre du geste à la place de la faille, sans cible).
+func decidedGestes(p store.ActionPlan) []Decided {
+	var out []Decided
+	for i := range p.Actions {
+		a := &p.Actions[i]
+		if a.Decided() {
+			d := a.Decision
+			out = append(out, Decided{Status: d.Status, VulnID: a.Title + " (" + count(a.Fixes, "faille", "failles") + ")", Note: d.Note, By: d.DecidedBy, Until: d.Until, At: d.DecidedAt})
+		}
+	}
+	return out
+}
+
+// decisions : « Décisions », ce qui est écarté et pourquoi, par qui et jusqu'à quand : sur des
+// gestes entiers (leurs failles gardent leur statut), puis sur des failles.
+func (m *mdWriter) decisions(ds, gestes []Decided) {
+	if len(ds) == 0 && len(gestes) == 0 {
 		return
 	}
 	m.printf("\n## Décisions\n\n")
+	if len(gestes) > 0 {
+		m.printf("**Sur des gestes entiers**\n\n")
+		for _, d := range gestes {
+			m.printf("- %s : %s%s%s\n", md(capital(store.StatusLabel(d.Status))), md(d.VulnID), quoted(d.Note), decidedWhen(d))
+		}
+		if len(ds) > 0 {
+			m.printf("\n")
+		}
+	}
 	last := ""
 	for i, d := range ds {
 		if i == maxDecided {
@@ -369,34 +393,62 @@ func capital(s string) string {
 	return strings.ToUpper(string(r[0])) + string(r[1:])
 }
 
-// fixed : « Corrigé du … au … », les failles pertinentes disparues sur la période.
+// fixed : « Corrigé du … au … », les failles pertinentes corrigées sur la période (version
+// montée, paquet retiré). Celles parties avec leur cible ou par un avis révisé ne sont pas des
+// corrections : elles sont comptées à part, pour qu'un audit ne les prenne pas pour telles.
 func (m *mdWriter) fixed(s FleetState) {
 	if s.Since.IsZero() {
 		return
 	}
 	m.printf("\n## Corrigé du %s au %s\n\n", s.Since.Local().Format("2006-01-02"), s.At.Local().Format("2006-01-02"))
-	if len(s.Fixed) == 0 {
-		m.printf("Aucune faille pertinente disparue sur la période.\n")
-		return
+	fixed, gone, withdrawn, urgent := splitFixed(s.Fixed)
+	more := map[bool]string{true: "Plus de "}[s.FixedMore]
+	if len(fixed) == 0 {
+		m.printf("Aucune faille pertinente corrigée sur la période.\n")
+	} else {
+		m.printf("%s%s, dont %d %s.\n\n", more, count(len(fixed), "faille pertinente corrigée", "failles pertinentes corrigées"), urgent, plural(urgent, "urgente ou exploitée", "urgentes ou exploitées"))
 	}
-	n := strconv.Itoa(len(s.Fixed))
-	if s.FixedMore {
-		n = "Plus de " + n
-	}
-	urgent := 0
-	for _, e := range s.Fixed {
-		if e.Level() == store.PriorityUrgent || e.KEV {
-			urgent++
-		}
-	}
-	m.printf("%s %s, dont %d %s.\n\n", n, plural(len(s.Fixed), "faille pertinente disparue", "failles pertinentes disparues"), urgent, plural(urgent, "urgente ou exploitée", "urgentes ou exploitées"))
-	for i, e := range s.Fixed {
+	for i, e := range fixed {
 		if i == maxListed {
-			m.printf("\n… et %d de plus, dans l'historique du dashboard.\n", len(s.Fixed)-maxListed)
+			m.printf("\n… et %d de plus, dans l'historique du dashboard.\n", len(fixed)-maxListed)
 			break
 		}
 		m.printf("- %s · %s sur %s : %s%s\n", e.At.Local().Format("2006-01-02"), md(e.VulnID), md(cmp.Or(e.TargetName, e.TargetID)), md(e.Label()), fixedPackage(e))
 	}
+	if gone+withdrawn > 0 {
+		m.printf("\nDisparues sans correction : %s.\n", apart(gone, withdrawn))
+	}
+}
+
+// splitFixed sépare les corrections (version montée, paquet retiré) des autres disparitions,
+// et compte les corrections urgentes ou exploitées.
+func splitFixed(evs []store.HistoryEvent) (fixed []store.HistoryEvent, gone, withdrawn, urgent int) {
+	for _, e := range evs {
+		switch e.Kind {
+		case store.EventGone:
+			gone++
+		case store.EventWithdrawn:
+			withdrawn++
+		default:
+			fixed = append(fixed, e)
+			if e.Level() == store.PriorityUrgent || e.KEV {
+				urgent++
+			}
+		}
+	}
+	return fixed, gone, withdrawn, urgent
+}
+
+// apart : « 2 parties avec leur cible retirée, 1 écartée par un avis révisé ».
+func apart(gone, withdrawn int) string {
+	var parts []string
+	if gone > 0 {
+		parts = append(parts, count(gone, "partie avec sa cible retirée", "parties avec leur cible retirée"))
+	}
+	if withdrawn > 0 {
+		parts = append(parts, count(withdrawn, "écartée par un avis révisé", "écartées par un avis révisé"))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func fixedPackage(e store.HistoryEvent) string {

@@ -98,3 +98,32 @@ func (s *Store) DecisionsOf(ctx context.Context, found []*Finding) (map[Decision
 	}
 	return out, rows.Err()
 }
+
+// DecidedGestes : pour chaque constat que tait une décision en vigueur sur un geste entier
+// (« Reconstruire 16 projets » : risque accepté), ce geste, qui porte sa décision. Ces
+// décisions ne changent pas le statut des failles : sans elles, l'audit ne les verrait pas.
+func (p ActionPlan) DecidedGestes(found []*Finding) map[DecisionKey]*Action {
+	on := map[string][]*Action{} // cible → gestes décidés qui la touchent
+	for i := range p.Actions {
+		a := &p.Actions[i]
+		if !a.Decided() {
+			continue
+		}
+		for _, t := range a.Targets {
+			on[t.ID] = append(on[t.ID], a)
+		}
+	}
+	out := map[DecisionKey]*Action{}
+	if len(on) == 0 {
+		return out
+	}
+	for _, f := range found {
+		for _, a := range on[f.TargetID] {
+			if a.Silences(f) {
+				out[DecisionKey{f.TargetID, f.VulnID}] = a
+				break
+			}
+		}
+	}
+	return out
+}

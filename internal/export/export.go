@@ -5,6 +5,7 @@ package export
 
 import (
 	"cmp"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -63,6 +64,59 @@ type Row struct {
 	DecisionUntil string   `json:"decision_until"`
 	DecisionAt    string   `json:"decision_at"`
 	DecisionBy    string   `json:"decision_by"`
+	// La décision prise sur le geste entier qui corrige le constat (null : aucune en vigueur).
+	// Elle ne change pas le statut du constat.
+	ActionDecision *GesteDecision `json:"action_decision"`
+}
+
+// GesteDecision : une décision en vigueur sur un geste entier.
+type GesteDecision struct {
+	ActionID string `json:"action_id"`
+	Title    string `json:"title"`
+	Status   string `json:"status"`
+	Note     string `json:"note"`
+	Until    string `json:"until"`
+	At       string `json:"at"`
+	By       string `json:"by"`
+}
+
+// gesteDecision : la décision d'un geste, telle qu'elle sort (nil : aucune qui tienne).
+func gesteDecision(a *store.Action) *GesteDecision {
+	if a == nil || !a.Decided() {
+		return nil
+	}
+	d := a.Decision
+	return &GesteDecision{ActionID: a.ID, Title: a.Title, Status: d.Status, Note: d.Note, Until: stamp(d.Until), At: stamp(d.DecidedAt), By: d.DecidedBy}
+}
+
+// Audit : ce que l'export ajoute aux constats pour un audit (LoadAudit).
+type Audit struct {
+	Decisions map[store.DecisionKey]store.Decision // date et auteur des décisions de suivi
+	Gestes    map[store.DecisionKey]*store.Action  // geste décidé qui tait le constat
+}
+
+// LoadAudit lit, pour ces constats, la date et l'auteur de leurs décisions et les décisions
+// des gestes qui les corrigent, dans le périmètre du contexte (celui des constats).
+func LoadAudit(ctx context.Context, st *store.Store, found []*store.Finding) (Audit, error) {
+	var a Audit
+	var err error
+	if a.Decisions, err = st.DecisionsOf(ctx, found); err != nil {
+		return a, err
+	}
+	plan, err := st.Actions(ctx, "", "")
+	if err != nil {
+		return a, err
+	}
+	a.Gestes = plan.DecidedGestes(found)
+	return a, nil
+}
+
+// audited : la ligne d'un constat, avec ce que l'audit en sait.
+func (a Audit) audited(f *store.Finding) Row {
+	k := store.DecisionKey{TargetID: f.TargetID, VulnID: f.VulnID}
+	r := FromFinding(f).WithDecision(a.Decisions[k])
+	r.ActionDecision = gesteDecision(a.Gestes[k])
+	return r
 }
 
 // stamp : une date en RFC 3339 UTC, "" pour zéro.
@@ -133,6 +187,7 @@ var header = []string{
 	"emplacements", "vue_le", "resume", "lien",
 	// ajoutées (v0.20) : à la fin, pour ne pas décaler les colonnes qu'un script lit par rang
 	"dossier", "cluster", "etiquettes", "decision_note", "decision_echeance", "decision_le", "decision_par",
+	"geste", "geste_statut", "geste_note", "geste_echeance", "geste_decide_le", "geste_decide_par",
 }
 
 func (r Row) record() []string {
@@ -140,12 +195,17 @@ func (r Row) record() []string {
 	for i, x := range r.Reasons {
 		reasons[i] = x.Text
 	}
+	g := r.ActionDecision
+	if g == nil {
+		g = &GesteDecision{}
+	}
 	rec := []string{
 		strconv.Itoa(r.Priority), r.Level, r.Relevance, strings.Join(reasons, " | "), r.VulnID, strings.Join(r.CVEs, " "),
 		r.Severity, strconv.FormatFloat(r.Score, 'f', 1, 64), strconv.FormatBool(r.KEV), strconv.FormatFloat(r.EPSS, 'f', 5, 64),
 		r.Impact, r.Stage, r.Status, r.Target, r.Node, r.Project, r.Ecosystem, r.Package, r.Version, r.Fixed,
 		strings.Join(r.Locations, " "), stamp(r.FirstSeen), r.Summary, r.OSVURL,
 		r.Folder, r.Cluster, strings.Join(r.Labels, " "), r.DecisionNote, r.DecisionUntil, r.DecisionAt, r.DecisionBy,
+		g.Title, g.Status, g.Note, g.Until, g.At, g.By,
 	}
 	for i := range rec {
 		rec[i] = Cell(rec[i])
@@ -279,15 +339,15 @@ func Filter(all bool) store.FindingFilter {
 	return store.FindingFilter{Relevance: relevance.Relevant, Limit: NoLimit}
 }
 
-// Findings écrit des constats dans le format demandé (sep : voir NewWriter), avec la date et
-// l'auteur de leurs décisions (store.DecisionsOf ; nil : aucune).
-func Findings(w io.Writer, format string, sep rune, found []*store.Finding, decisions map[store.DecisionKey]store.Decision) error {
+// Findings écrit des constats dans le format demandé (sep : voir NewWriter), avec ce que
+// l'audit en sait (LoadAudit ; vide : rien).
+func Findings(w io.Writer, format string, sep rune, found []*store.Finding, audit Audit) error {
 	x, err := NewWriter(w, format, sep)
 	if err != nil {
 		return err
 	}
 	for _, f := range found {
-		if err := x.Write(FromFinding(f).WithDecision(decisions[store.DecisionKey{TargetID: f.TargetID, VulnID: f.VulnID}])); err != nil {
+		if err := x.Write(audit.audited(f)); err != nil {
 			return err
 		}
 	}

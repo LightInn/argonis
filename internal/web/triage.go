@@ -105,7 +105,7 @@ func (s *Server) setActionDecision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err == nil {
-		_, err = s.Store.SetActionDecision(r.Context(), r.PostForm.Get("action"), status, r.PostForm.Get("note"), until)
+		_, err = s.Store.SetActionDecision(actorOf(r.Context()), r.PostForm.Get("action"), status, r.PostForm.Get("note"), until)
 	}
 	var msg string
 	switch {

@@ -404,6 +404,10 @@ func TestForgeOrgCanBeFollowed(t *testing.T) {
 	if !strings.Contains(b, "<code>forgejo:infra/*</code> <span class=\"muted small\">2 dépôts du jeton · Forgejo forge.exemple.fr</span>") || !strings.Contains(b, `<input type="hidden" name="value" value="forgejo:infra/*">`) {
 		t.Fatalf("organisation à suivre entière :\n%s", b)
 	}
+	// L'aide d'« Autres dépôts » cite les trois forges.
+	if !strings.Contains(b, "github:organisation/*, gitlab:groupe/* ou forgejo:organisation/*") {
+		t.Error("l'aide d'« Autres dépôts » ne cite pas GitLab et Forgejo")
+	}
 	w := post(t, h, "/parametres/liste/add", url.Values{"key": {"connectors.repos"}, "value": {"forgejo:infra/*"}}, true)
 	if v, _ := settings.Load(ctx, st); v["connectors.repos"] != "forgejo:infra/*" {
 		t.Fatalf("ligne écrite : %q", v["connectors.repos"])

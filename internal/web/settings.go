@@ -458,7 +458,7 @@ func (v *listView) otherRepos(cat store.RepoCatalog) {
 	}
 	v.Placeholder = v.Example // un dépôt du jeton se coche plus haut : l'exemple du champ
 	v.Label = "Autres dépôts"
-	v.Help = "Hors de la liste du jeton : nom=adresse@branche (autre forge), nom=/chemin (dossier local) ou github:organisation/* (tous ses dépôts)."
+	v.Help = "Hors de la liste du jeton : nom=adresse@branche (autre forge), nom=/chemin (dossier local) ou une organisation entière, github:organisation/*, gitlab:groupe/* ou forgejo:organisation/* (tous ses dépôts, ceux créés ensuite compris)."
 }
 
 // items découpe une liste en éléments ; un dépôt porte le résultat de sa dernière vérification.

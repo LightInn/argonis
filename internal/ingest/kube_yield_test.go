@@ -12,10 +12,12 @@ import (
 	"github.com/LightInn/argonis/internal/store"
 )
 
+// podOf : le conteneur du Deployment d'un pod, name étant « espace/charge ».
 func podOf(cluster, name, image string) report.Container {
+	ns, wl, _ := strings.Cut(name, "/")
 	return report.Container{
 		Name: name, Image: image, ImageID: "sha256:" + image, State: "running",
-		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: cluster, Namespace: "bases", Workload: "Deployment/mongo"},
+		Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: cluster, Namespace: ns, Workload: "Deployment/" + wl, Container: wl},
 	}
 }
 
@@ -64,6 +66,9 @@ func TestAgentPodsYieldToChart(t *testing.T) {
 			Kube:   &report.KubeCluster{Cluster: "banc", Node: "agent-1"},
 			Containers: []report.Container{
 				podOf("banc", "bases/mongo", "mongo"),
+				// Un espace de noms que le chart ignore (ARGONIS_KUBE_IGNORE_NAMESPACES) : ce pod
+				// n'est lu que par l'agent, il reste le sien.
+				podOf("banc", "interne/cache", "cache"),
 				{Name: "outil", Image: "outil", ImageID: "sha256:outil", State: "running", Deploy: &report.Deploy{Runtime: report.RuntimeDocker}},
 			},
 		}
@@ -94,7 +99,7 @@ func TestAgentPodsYieldToChart(t *testing.T) {
 	if slices.Contains(ids, "agent-1/container:bases/mongo") {
 		t.Errorf("pod compté deux fois : %v", ids)
 	}
-	for _, want := range []string{"banc/container:bases/mongo", "agent-1/container:outil", "agent-1/host"} {
+	for _, want := range []string{"banc/container:bases/mongo", "agent-1/container:interne/cache", "agent-1/container:outil", "agent-1/host"} {
 		if !slices.Contains(ids, want) {
 			t.Errorf("%s manque : %v", want, ids)
 		}
@@ -104,6 +109,9 @@ func TestAgentPodsYieldToChart(t *testing.T) {
 	miss, err := MissingImages(ctx, st, "agent-1", []string{"sha256:mongo", "sha256:nouveau-pod", "sha256:outil"})
 	if err != nil || len(miss) != 0 {
 		t.Errorf("images demandées à l'agent : %v (%v)", miss, err)
+	}
+	if miss, _ := MissingImages(ctx, st, "agent-1", []string{"sha256:cache"}); !slices.Equal(miss, []string{"sha256:cache"}) {
+		t.Errorf("image du pod que seul l'agent lit : %v", miss)
 	}
 	if err := st.ReplacePackages(ctx, ImageSource("agent-1", "sha256:outil"), nil, "lecture impossible"); err != nil {
 		t.Fatal(err)
@@ -116,7 +124,7 @@ func TestAgentPodsYieldToChart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, n := range nodes {
-		if n.Name == "agent-1" && !strings.Contains(n.LastError, "déjà lu en entier par Argonis dans un pod (machine banc)") {
+		if n.Name == "agent-1" && !strings.Contains(n.LastError, "1 conteneurs de pods de ce nœud non comptés une seconde fois : Argonis les lit déjà dans un pod (machine banc, cluster banc)") {
 			t.Errorf("agent-1 ne dit pas pourquoi ses pods manquent : %q", n.LastError)
 		}
 	}
@@ -125,6 +133,13 @@ func TestAgentPodsYieldToChart(t *testing.T) {
 	other := agent()
 	other.Kube = &report.KubeCluster{Cluster: "preprod", Node: "pp-1"}
 	other.Containers[0] = podOf("preprod", "catalogue/api", "mongo")
+	// Une machine qui se dit lectrice de preprod sans rapporter ses pods (mal réglée, ou
+	// compromise) ne fait disparaître ceux de personne.
+	joinSecondary(t, st, "menteur")
+	liar := report.Report{NoHost: true, DockerOK: true, IntervalS: 3600, Images: map[string]report.Inventory{}, Kube: &report.KubeCluster{Cluster: "preprod"}}
+	if err := Apply(ctx, st, "menteur", store.RoleSecondary, liar); err != nil {
+		t.Fatal(err)
+	}
 	joinSecondary(t, st, "pp-1")
 	if err := Apply(ctx, st, "pp-1", store.RoleSecondary, other); err != nil {
 		t.Fatal(err)

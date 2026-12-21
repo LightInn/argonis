@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -47,8 +48,8 @@ func cleanKube(k *report.KubeCluster) *report.KubeCluster {
 	return out
 }
 
-// yieldPods retire du rapport d'un nœud ses pods quand une autre machine lit déjà tout son
-// cluster depuis un pod (store.ClusterReader) : sans cela, le chart et l'Argonis de chaque
+// yieldPods retire du rapport d'un nœud les pods qu'une autre machine, qui lit tout son
+// cluster depuis un pod (store.ClusterReader), rapporte déjà (store.ReaderPods) : sans cela, le chart et l'Argonis de chaque
 // agent rapportent les mêmes pods, chaque faille comptée deux fois. Un nœud serveur s'en
 // aperçoit lui-même (kube.Client.YieldToCluster) ; un agent non, l'identité du kubelet ne voit
 // pas le pod du chart. Ses conteneurs Docker et son hôte restent.
@@ -61,8 +62,19 @@ func yieldPods(ctx context.Context, st *store.Store, node string, r *report.Repo
 	if err != nil || reader == "" {
 		return err
 	}
+	// Seuls les pods que la machine lectrice rapporte elle-même partent : un pod qu'elle ne lit
+	// pas (espace de noms ignoré, droits restreints) reste à l'agent, et une machine qui se dit
+	// lectrice à tort ne fait rien disparaître qu'elle ne rapporte pas.
+	read, err := st.ReaderPods(ctx, reader)
+	if err != nil {
+		return err
+	}
 	pod := func(c report.Container) bool {
-		return c.Deploy != nil && c.Deploy.Runtime == report.RuntimeKube && (c.Deploy.Cluster == k.Cluster || c.Deploy.Cluster == "")
+		if c.Deploy == nil || c.Deploy.Cluster != k.Cluster {
+			return false
+		}
+		key := store.PodKey(c.Deploy)
+		return key != "" && read[key]
 	}
 	n := len(r.Containers)
 	r.Containers = slices.DeleteFunc(slices.Clone(r.Containers), pod)
@@ -75,8 +87,8 @@ func yieldPods(ctx context.Context, st *store.Store, node string, r *report.Repo
 	}
 	maps.DeleteFunc(r.Images, func(id string, _ report.Inventory) bool { return !used[id] })
 	if len(r.Warnings) < report.MaxWarnings {
-		r.Warnings = append(r.Warnings, "pods de ce nœud non rapportés : le cluster "+k.Cluster+
-			" est déjà lu en entier par Argonis dans un pod (machine "+reader+")")
+		r.Warnings = append(r.Warnings, fmt.Sprintf("%d conteneurs de pods de ce nœud non comptés une seconde fois : "+
+			"Argonis les lit déjà dans un pod (machine %s, cluster %s)", n-len(r.Containers), reader, k.Cluster))
 	}
 	return nil
 }

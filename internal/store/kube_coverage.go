@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -346,4 +347,36 @@ func (s *Store) YieldedSources(ctx context.Context, reporter string, at time.Tim
 		return err
 	}, reporter)
 	return used, true, err
+}
+
+// PodKey : ce qui désigne un conteneur de pod d'un cluster, quelle que soit la machine qui le
+// rapporte (cluster, espace de noms, charge de travail, conteneur) ; "" pour un conteneur qui
+// n'est pas d'un pod.
+func PodKey(d *report.Deploy) string {
+	if d == nil || d.Runtime != report.RuntimeKube || d.Namespace == "" || d.Workload == "" {
+		return ""
+	}
+	return d.Cluster + "\x00" + d.Namespace + "\x00" + d.Workload + "\x00" + d.Container
+}
+
+// ReaderPods : les conteneurs de pods (PodKey) que la machine reader rapporte comme cibles
+// présentes. Un nœud ne cède que ceux-là : une machine qui se dit lectrice du cluster sans
+// rapporter un pod (espace de noms ignoré, droits restreints, nom de cluster erroné) ne le
+// fait pas disparaître.
+func (s *Store) ReaderPods(ctx context.Context, reader string) (map[string]bool, error) {
+	pods := map[string]bool{}
+	err := s.each(ctx, `SELECT deploy FROM targets WHERE node = ? AND present = 1 AND kind = ? AND deploy != ''`, func(r *sql.Rows) error {
+		var raw string
+		if err := r.Scan(&raw); err != nil {
+			return err
+		}
+		var d report.Deploy
+		if json.Unmarshal([]byte(raw), &d) == nil {
+			if k := PodKey(&d); k != "" {
+				pods[k] = true
+			}
+		}
+		return nil
+	}, reader, KindContainer)
+	return pods, err
 }

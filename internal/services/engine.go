@@ -2,6 +2,7 @@ package services
 
 import (
 	"regexp"
+	"slices"
 
 	"github.com/LightInn/argonis/internal/report"
 )
@@ -32,12 +33,16 @@ var enginePackages = []struct {
 	engine string
 }{
 	{regexp.MustCompile(`^(kubelet|k3s|rke2-server|rke2-agent)$`), EngineKube},
-	{regexp.MustCompile(`^(docker-ce|docker\.io|docker-engine|moby-engine)$`), EngineDocker},
+	{regexp.MustCompile(`^(docker|docker-ce|docker\.io|docker-engine|moby-engine)$`), EngineDocker}, // docker : Arch, Fedora
 	{regexp.MustCompile(`^(containerd|containerd\.io|podman)$`), EngineContainers},
 }
 
 // Engine : le moteur de conteneurs de la machine ("" : aucun vu). Kubernetes l'emporte sur
 // Docker, qui l'emporte sur containerd seul (k3s et Docker font tous deux tourner containerd).
+// Les processus décident quand au moins un est reconnu de l'hôte. Sinon (/proc illisible, ou
+// espace de montage de PID 1 illisible hors root : aucun processus n'est « de l'hôte »), les
+// paquets décident ; une erreur ne peut alors que retirer une commande, jamais couper une
+// application.
 func Engine(pkgs []report.Package, procs []Process, procOK bool) string {
 	best := ""
 	pick := func(e string) {
@@ -45,7 +50,7 @@ func Engine(pkgs []report.Package, procs []Process, procOK bool) string {
 			best = e
 		}
 	}
-	if procOK {
+	if procOK && slices.ContainsFunc(procs, func(p Process) bool { return p.Host }) {
 		for _, p := range procs {
 			if p.Host {
 				pick(engineExes[p.Name])

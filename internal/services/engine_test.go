@@ -19,7 +19,9 @@ func TestEngine(t *testing.T) {
 		{"Docker", nil, []Process{proc("dockerd", true), proc("containerd", true)}, true, EngineDocker},
 		{"containerd seul", nil, []Process{proc("containerd", true)}, true, EngineContainers},
 		{"kubelet d'un autre espace de montage", nil, []Process{proc("kubelet", false)}, true, ""},
-		{"/proc lisible : les paquets d'un moteur arrêté ne comptent pas", []string{"docker-ce"}, nil, true, ""},
+		{"/proc lisible : les paquets d'un moteur arrêté ne comptent pas", []string{"docker-ce"}, []Process{proc("postgres", true)}, true, ""},
+		// Hors root, l'espace de montage de PID 1 est illisible : aucun processus « de l'hôte ».
+		{"aucun processus de l'hôte : les paquets", []string{"docker-ce"}, []Process{proc("dockerd", false), proc("containerd", false)}, true, EngineDocker},
 		{"/proc illisible : les paquets", []string{"containerd.io", "docker-ce"}, nil, false, EngineDocker},
 		{"/proc illisible : kubelet", []string{"kubelet", "containerd"}, nil, false, EngineKube},
 		{"rien", []string{"postgresql-15"}, []Process{proc("postgres", true)}, true, ""},

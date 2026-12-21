@@ -3,6 +3,7 @@ package services
 import (
 	"bufio"
 	"cmp"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,7 +47,7 @@ type Owner struct {
 // RabbitMQ sur beam.smp, un démon Python sur python3.13). La socket n'est alors pas au paquet
 // de l'exécutable : on la rattache au paquet de l'unité systemd qui a lancé le processus, et
 // sans unité empaquetée, l'écoute reste inconnue.
-var interpreters = regexp.MustCompile(`^(java|beam(\.smp)?|erl(exec)?|python[0-9.]*|pypy[0-9.]*|perl[0-9.]*|ruby[0-9.]*|node(js)?|bun|deno|php[0-9.]*|php-cgi[0-9.]*|lua(jit|[0-9.]*)|tclsh[0-9.]*|guile[0-9.]*|dotnet|mono(-sgen)?|R|Rscript|julia|sbcl|bash|dash|sh|zsh|ksh[0-9]*|mksh|busybox)$`)
+var interpreters = regexp.MustCompile(`^(java|jsvc|beam(\.smp)?|erl(exec)?|python[0-9.]*|pypy[0-9.]*|perl[0-9.]*|ruby[0-9.]*|node(js)?|bun|deno|php[0-9.]*|php-cgi[0-9.]*|lua(jit|[0-9.]*)|tclsh[0-9.]*|guile[0-9.]*|dotnet|mono(-sgen)?|R|Rscript|julia|sbcl|bash|dash|sh|zsh|ksh[0-9]*|mksh|busybox)$`)
 
 // Interpreter : l'exécutable est un interpréteur ou un environnement d'exécution.
 func Interpreter(exe string) bool { return interpreters.MatchString(filepath.Base(exe)) }
@@ -55,6 +56,7 @@ func Interpreter(exe string) bool { return interpreters.MatchString(filepath.Bas
 type Listener struct {
 	Addr   string // « 0.0.0.0:22 », « udp/[::]:53 »
 	Owners []Owner
+	Libs   []string // objets partagés chargés par les programmes de l'hôte qui la tiennent (mod_php dans apache2)
 }
 
 // superServers : programmes qui tiennent les sockets d'autres services (activation par socket).
@@ -73,27 +75,69 @@ func ReadListeners(root string) (ls []Listener, ok bool) {
 	}
 	hostNS := readLink(filepath.Join(procDir, "1", "ns", "mnt"))
 	ls, byInode := indexSockets(socks)
+	libs := make([]map[string]bool, len(ls))
 	for _, e := range entries {
-		if _, err := strconv.Atoi(e.Name()); err != nil {
-			continue
+		if _, err := strconv.Atoi(e.Name()); err == nil {
+			readOwner(root, filepath.Join(procDir, e.Name()), hostNS, ls, byInode, libs)
 		}
-		dir := filepath.Join(procDir, e.Name())
-		var o *Owner
-		eachSocket(filepath.Join(dir, "fd"), func(inode string) {
-			i, found := byInode[inode]
-			if !found {
-				return
-			}
-			if o == nil {
-				o = &Owner{}
-				*o = ownerOf(root, dir, hostNS)
-			}
-			if !slices.Contains(ls[i].Owners, *o) {
-				ls[i].Owners = append(ls[i].Owners, *o)
-			}
-		})
+	}
+	for i, set := range libs {
+		ls[i].Libs = slices.Sorted(maps.Keys(set))
 	}
 	return ls, true
+}
+
+// readOwner ajoute le processus dir aux sockets en écoute qu'il tient, et les objets
+// partagés qu'il a chargés quand c'est un programme de l'hôte (pas systemd ni inetd).
+func readOwner(root, dir, hostNS string, ls []Listener, byInode map[string]int, libs []map[string]bool) {
+	var o *Owner
+	var loaded []string
+	eachSocket(filepath.Join(dir, "fd"), func(inode string) {
+		i, found := byInode[inode]
+		if !found {
+			return
+		}
+		if o == nil {
+			o = &Owner{}
+			*o = ownerOf(root, dir, hostNS)
+			if o.Kind == ownerHost && !superServers[filepath.Base(o.Exe)] {
+				loaded = sharedObjects(dir)
+			}
+		}
+		if !slices.Contains(ls[i].Owners, *o) {
+			ls[i].Owners = append(ls[i].Owners, *o)
+		}
+		if len(loaded) > 0 && libs[i] == nil {
+			libs[i] = map[string]bool{}
+		}
+		for _, so := range loaded {
+			libs[i][so] = true
+		}
+	})
+}
+
+// sharedObjects : les objets partagés que le processus a chargés (/proc/<pid>/maps), sans
+// doublon. Un module (mod_php dans apache2) répond sur la socket du programme qui le charge.
+func sharedObjects(dir string) []string {
+	b, err := os.ReadFile(filepath.Join(dir, "maps"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for line := range strings.SplitSeq(string(b), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 6 || !strings.HasPrefix(f[5], "/") {
+			continue
+		}
+		p := strings.Join(f[5:], " ")
+		if p = strings.TrimSuffix(p, " (deleted)"); !strings.Contains(filepath.Base(p), ".so") {
+			continue
+		}
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // indexSockets : les sockets rangées par adresse, et leur place par inode.
@@ -223,40 +267,55 @@ func eachSocket(fdDir string, fn func(inode string)) {
 // est vrai seulement quand toutes les sockets de l'hôte sont expliquées (voir plus haut) ;
 // sources liste alors, sans doublon, les paquets sources qui écoutent. dpkgInfo est le
 // répertoire des listes de fichiers de dpkg (« /var/lib/dpkg/info » sous la racine lue).
-func ListenSources(ls []Listener, dpkgInfo string, pkgs []report.Package) (sources []string, complete bool) {
+// Les objets partagés chargés par un programme qui écoute ajoutent leur paquet source quand
+// module le retient (un paquet à démon comme php8.4 : voir relevance.DaemonSource) ; les
+// bibliothèques courantes (libc, openssl) ne sont pas comptées comme des services.
+func ListenSources(ls []Listener, dpkgInfo string, pkgs []report.Package, module func(source string) bool) (sources []string, complete bool) {
 	exes := map[string]bool{}  // exécutables et fichiers d'unité à rattacher à un paquet
 	units := map[string]bool{} // fichiers d'unité qui doivent être empaquetés
+	libs := map[string]bool{}  // objets partagés chargés
 	for _, l := range ls {
 		if !hostExes(l, exes, units) {
 			return nil, false
+		}
+		for _, so := range l.Libs {
+			libs[so] = true
 		}
 	}
 	if len(exes) == 0 {
 		return nil, true
 	}
-	owners, err := dpkgOwners(dpkgInfo, exes)
+	want := maps.Clone(exes)
+	maps.Copy(want, libs)
+	owners, err := dpkgOwners(dpkgInfo, want)
 	if err != nil || !packaged(owners, units) {
 		return nil, false
 	}
+	return sourcesOf(want, exes, owners, pkgs, module)
+}
+
+// sourcesOf : les paquets sources des fichiers de want qui écoutent, programmes (exes) ou
+// modules retenus par module.
+func sourcesOf(want, exes map[string]bool, owners map[string]string, pkgs []report.Package, module func(string) bool) ([]string, bool) {
 	source := map[string]string{} // paquet binaire → paquet source
 	for _, p := range pkgs {
 		source[binaryName(p)] = p.Name
 	}
-	for exe := range exes {
-		bin, inPkg := owners[exe]
+	set := map[string]bool{}
+	for f := range want {
+		bin, inPkg := owners[f]
 		if !inPkg {
 			continue // hors paquet : aucune faille de la distribution n'y est attachée
 		}
 		src, known := source[bin]
-		if !known {
+		switch {
+		case !known:
 			return nil, false // paquet absent de l'inventaire : on ne sait pas qui il est
-		}
-		if !slices.Contains(sources, src) {
-			sources = append(sources, src)
+		case exes[f] || (module != nil && module(src)):
+			set[src] = true
 		}
 	}
-	slices.Sort(sources)
-	return sources, true
+	return slices.Sorted(maps.Keys(set)), true
 }
 
 // packaged : chaque fichier d'unité appartient à un paquet. Un interpréteur lancé par une unité

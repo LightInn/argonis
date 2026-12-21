@@ -229,6 +229,9 @@ var daemonSources = map[string]bool{
 // daemonPrefixes : familles versionnées (postgresql-17, mysql-8.0, php8.4, tomcat10…).
 var daemonPrefixes = regexp.MustCompile(`^(postgresql(-\d+)?|mysql(-[\d.]+)?|percona|php[\d.]*|tomcat\d*|jetty\d*|influxdb|elasticsearch|opensearch|grafana|prometheus)$`)
 
+// DaemonSource : le paquet source fournit d'ordinaire un service réseau (voir daemonSources).
+func DaemonSource(pkg string) bool { return daemonSource(pkg) }
+
 func daemonSource(pkg string) bool {
 	p := strings.ToLower(pkg)
 	return daemonSources[p] || daemonPrefixes.MatchString(p)

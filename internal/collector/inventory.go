@@ -11,6 +11,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/docker"
 	"github.com/LightInn/argonis/internal/inventory"
+	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
 )
@@ -263,6 +264,6 @@ func hostListen(root string, pkgs []report.Package) *report.Listen {
 	if !ok {
 		return nil
 	}
-	sources, complete := services.ListenSources(ls, path.Join(root, "var", "lib", "dpkg", "info"), pkgs)
+	sources, complete := services.ListenSources(ls, path.Join(root, "var", "lib", "dpkg", "info"), pkgs, relevance.DaemonSource)
 	return &report.Listen{Complete: complete, Sources: sources}
 }

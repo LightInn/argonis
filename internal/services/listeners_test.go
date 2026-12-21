@@ -69,7 +69,7 @@ func (h *listenHost) sources(t *testing.T, pkgs []report.Package) ([]string, boo
 	if !ok {
 		t.Fatal("faux /proc illisible")
 	}
-	return ListenSources(ls, filepath.Join(h.root, "var/lib/dpkg/info"), pkgs)
+	return ListenSources(ls, filepath.Join(h.root, "var/lib/dpkg/info"), pkgs, func(src string) bool { return strings.HasPrefix(src, "php") })
 }
 
 var listenPkgs = []report.Package{
@@ -235,5 +235,63 @@ func TestUnitOf(t *testing.T) {
 	}
 	if Interpreter("/usr/sbin/sshd") || !Interpreter("/usr/lib/jvm/java-21-openjdk-amd64/bin/java") || !Interpreter("/usr/lib/erlang/erts-15.2/bin/beam.smp") || !Interpreter("/usr/bin/python3.13") {
 		t.Error("interpréteurs mal reconnus")
+	}
+}
+
+// mod_php répond sur le port d'apache2 : le paquet à démon d'un objet partagé chargé par un
+// programme qui écoute est compté ; les bibliothèques courantes (openssl) ne le sont pas.
+func TestListenSourcesModules(t *testing.T) {
+	const (
+		modPHP = "/usr/lib/apache2/modules/libphp8.4.so"
+		ssl    = "/usr/lib/x86_64-linux-gnu/libssl.so.3"
+		maps   = "55d0-55d1 r-xp 00000000 08:01 1234 %s\n7f00-7f01 r-xp 00000000 08:01 99 " + modPHP + "\n" +
+			"7f02-7f03 r--p 00000000 08:01 98 " + ssl + "\n7f04-7f05 r-xp 00000000 08:01 97 /opt/agent/libhook.so (deleted)\n" +
+			"7ffd-7ffe rw-p 00000000 00:00 0 [stack]\n"
+	)
+	pkgs := append(slices.Clone(listenPkgs), deb("apache2-bin", "2.4.65-2", "apache2"), deb("libapache2-mod-php8.4", "8.4.11-1", "php8.4"), deb("libssl3t64", "3.5.1-1", "openssl"))
+	apache := func(h *listenHost) {
+		_ = os.Remove(filepath.Join(h.fakeProc.root, "300/fd/3"))
+		bin := h.exe("apache2")
+		h.dpkg("apache2-bin", bin)
+		h.dpkg("libapache2-mod-php8.4", modPHP)
+		h.dpkg("libssl3t64", ssl)
+		h.proc("600", "apache2", bin, hostNS, "3003")
+		h.write("600/maps", strings.Replace(maps, "%s", bin, 1))
+	}
+	h := complete(t)
+	apache(h)
+	got, ok := h.sources(t, pkgs)
+	if !ok || !slices.Equal(got, []string{"apache2", "openssh", "php8.4", "postgresql-15"}) {
+		t.Fatalf("écoute : %v, complète %v", got, ok)
+	}
+	// Module d'un paquet absent de l'inventaire : on ne sait pas s'il sert.
+	h = complete(t)
+	apache(h)
+	if got, ok := h.sources(t, slices.DeleteFunc(slices.Clone(pkgs), func(p report.Package) bool { return p.Name == "php8.4" })); ok {
+		t.Fatalf("écoute dite connue : %v", got)
+	}
+	// Les bibliothèques de systemd, qui tient la socket d'un autre, ne comptent pas.
+	h = complete(t)
+	sd := h.exe("systemd")
+	h.proc("50", "systemd", sd, hostNS, "3001")
+	h.write("50/maps", "7f00-7f01 r-xp 00000000 08:01 99 "+modPHP+"\n")
+	h.dpkg("libapache2-mod-php8.4", modPHP)
+	if got, ok := h.sources(t, pkgs); !ok || slices.Contains(got, "php8.4") {
+		t.Fatalf("écoute : %v, complète %v", got, ok)
+	}
+}
+
+func TestSharedObjects(t *testing.T) {
+	dir := t.TempDir()
+	body := "1-2 r-xp 0 08:01 1 /usr/sbin/apache2\n3-4 r-xp 0 08:01 2 /usr/lib/a.so.1\n5-6 r--p 0 08:01 2 /usr/lib/a.so.1\n" +
+		"7-8 r-xp 0 08:01 3 /tmp/my lib.so (deleted)\n9-a rw-p 0 00:00 0 [heap]\nb-c rw-p 0 00:00 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "maps"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := sharedObjects(dir); !slices.Equal(got, []string{"/usr/lib/a.so.1", "/tmp/my lib.so"}) {
+		t.Fatalf("objets : %q", got)
+	}
+	if !Interpreter("/usr/bin/jsvc") {
+		t.Error("jsvc (Tomcat par commons-daemon) non reconnu")
 	}
 }

@@ -147,23 +147,44 @@ func (as *assessment) devServerUp(in Input) bool {
 }
 
 // launchedBy : la partie de la commande (StartCommand) qui lance le serveur de développement
-// du paquet, lui-même ou par node (« node node_modules/vite/bin/vite.js »).
+// du paquet, lui-même ou par node (« node node_modules/vite/bin/vite.js »), y compris en tâche
+// de fond (« vite build --watch & vite --host »).
 func (ds devServer) launchedBy(start string) (string, bool) {
 	if start == "" || ds.serves == nil {
 		return "", false
 	}
 	for _, part := range strings.Split(start, " → ") {
-		if argv := callArgv(part); len(argv) > 0 && ds.serves(binName(argv[0]), argv[1:]) {
-			return part, true
+		for _, argv := range callsOf(part) {
+			if len(argv) > 0 && ds.serves(binName(argv[0]), argv[1:]) {
+				return part, true
+			}
 		}
 	}
 	return "", false
 }
 
-// callArgv : le programme d'une partie de la commande et ses arguments, sans les variables
-// posées devant ni node (« node node_modules/vite/bin/vite.js »).
-func callArgv(part string) []string {
-	argv := SplitCommand(part)
+// callsOf : les commandes d'une partie de StartCommand, que le shell lance ensemble quand l'une
+// part en tâche de fond (« a & b » : StartCommand ne coupe pas sur « & », car le dernier maillon
+// n'y est plus seul à tourner). Chacune sans les variables posées devant ni node
+// (« node node_modules/vite/bin/vite.js »).
+func callsOf(part string) [][]string {
+	var out [][]string
+	var cur []string
+	for _, a := range SplitCommand(part) {
+		for i, piece := range strings.Split(a, "&") { // « a&b » aussi
+			if i > 0 {
+				out, cur = append(out, callArgv(cur)), nil
+			}
+			if piece != "" {
+				cur = append(cur, piece)
+			}
+		}
+	}
+	return append(out, callArgv(cur))
+}
+
+// callArgv : une commande sans les variables posées devant ni node.
+func callArgv(argv []string) []string {
 	for len(argv) > 0 && isAssign(argv[0]) {
 		argv = argv[1:]
 	}
@@ -174,10 +195,15 @@ func callArgv(part string) []string {
 }
 
 // idle : cette partie de la commande appelle le paquet (bins) sans lancer son serveur, sous-
-// commande connue : vite build, vite build --watch, vite optimize, webpack --watch.
+// commande connue : vite build, vite build --watch, vite optimize, webpack --watch. Jamais une
+// partie qui lance aussi autre chose en tâche de fond (« vite build --watch & node server.js »).
 func (ds devServer) idle(part string) bool {
-	argv := callArgv(part)
-	return len(argv) > 0 && slices.Contains(ds.bins, binName(argv[0])) && !ds.serves(binName(argv[0]), argv[1:])
+	calls := callsOf(part)
+	if len(calls) != 1 || len(calls[0]) == 0 {
+		return false
+	}
+	argv := calls[0]
+	return slices.Contains(ds.bins, binName(argv[0])) && !ds.serves(binName(argv[0]), argv[1:])
 }
 
 // devHint : la commande peut lancer un serveur de développement (DevServerStarted), sans

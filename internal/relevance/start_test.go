@@ -113,6 +113,8 @@ func TestDevServerNotStarted(t *testing.T) {
 		{"Nitro", with(func(i *Input) { i.Start = "node .output/server/index.mjs" }), Unlikely, "dev_server_not_started"},
 		{"nginx", with(func(i *Input) { i.Start = "nginx -g daemon off;" }), Unlikely, "dev_server_not_started"},
 		{"vite build --watch", with(func(i *Input) { i.Start = "npm run watch → vite build --watch" }), Unlikely, "dev_server_not_started"},
+		{"vite build --watch & vite --host", with(func(i *Input) { i.Start = "npm run dev → vite build --watch & vite --host" }), Relevant, "dev_server_started"},
+		{"vite build --watch & node server.js", with(func(i *Input) { i.Start = "npm run dev → vite build --watch & node server.js" }), Relevant, "kev"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := Assess(c.in)
@@ -178,6 +180,20 @@ func TestDevServerStartedDevOnly(t *testing.T) {
 		{"KEV, webpack --watch", with(func(i *Input) {
 			i.Package, i.Summary, i.Start = "webpack-dev-server", "webpack-dev-server source code theft", "npm run watch → webpack --watch"
 		}), Unlikely, "dev_server_not_started"},
+		// Relecture de fca28ba : une commande en tâche de fond (« & ») n'est pas un appel seul.
+		{"KEV, vite build --watch & vite --host", with(func(i *Input) {
+			i.Start = "npm run dev → vite build --watch & vite --host"
+		}), Relevant, "dev_server_started"},
+		{"KEV, vite build --watch & node server.js", with(func(i *Input) {
+			i.Start = "npm run dev → vite build --watch & node server.js"
+		}), Relevant, "dev_server_possible"},
+		{"KEV, node server.js & vite build --watch", with(func(i *Input) {
+			i.Start = StartCommand(nil, []string{"sh", "-c", "node server.js & vite build --watch"}, nil, nil, nil)
+		}), Relevant, "dev_server_possible"},
+		{"KEV, vite build --watch&node server.js", with(func(i *Input) {
+			i.Start = StartCommand(nil, []string{"npm", "run", "w"}, nil, nil, map[string]string{"w": "vite build --watch&node server.js"})
+		}), Relevant, "dev_server_possible"},
+		{"KEV, vite build --watch&vite", with(func(i *Input) { i.Start = "npm run w → vite build --watch&vite" }), Relevant, "dev_server_started"},
 		{"KEV, vite build puis strapi develop", with(func(i *Input) { i.Start = "npm run build → vite build → strapi develop" }), Relevant, "dev_server_possible"},
 		{"non exploitée, commande inconnue", with(func(i *Input) { i.KEV, i.Start = false, "" }), Unlikely, "dev_only"},
 		{"KEV, faille du code produit, commande inconnue", with(func(i *Input) {

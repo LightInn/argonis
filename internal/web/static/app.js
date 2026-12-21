@@ -393,4 +393,21 @@
   setInterval(function () { if (sceneState && halfHour() !== sceneHour) drawScene(true); }, 60000);
   // le pré se recalcule quand une analyse se termine (le statut se rafraîchit tout seul)
   doc.addEventListener("htmx:afterSwap", function (e) { if (e.target && e.target.id === "status") fetchScene(); });
+
+  // Un pli chargé à l'ouverture (détail d'un geste, cibles d'un groupe de Projets) dont la
+  // requête échoue : htmx ne remplace rien et « intersect once » ne relance pas. Le pli le dit
+  // au lieu de rester sur « Chargement… ».
+  function lazyFailed(e) {
+    var el = e.detail && e.detail.elt, box = el && el.closest && el.closest(".ar-lazy, .pg-lazy");
+    if (!box) return;
+    var p = doc.createElement("p"), a = doc.createElement("a");
+    p.className = "muted small";
+    p.textContent = (box.classList.contains("pg-lazy") ? "Les cibles n'ont pas pu se charger" : "Le détail n'a pas pu se charger") + " : ";
+    a.href = location.pathname + location.search; // sans l'ancre, qui ne rechargerait pas
+    a.textContent = "recharger";
+    p.appendChild(a);
+    box.replaceChildren(p);
+  }
+  doc.addEventListener("htmx:responseError", lazyFailed);
+  doc.addEventListener("htmx:sendError", lazyFailed);
 })();

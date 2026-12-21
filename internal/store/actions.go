@@ -525,8 +525,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	restartActions(acc, sn)
 	pulledImages(acc)
 	unnamedTitles(acc)
-	groupRebuilds(acc, c)
-	never := osEndActions(acc, c, sn, links, now)
+	never := regroupBases(acc, c, sn, links, now)
 	c.dropOnLatest(acc)
 	c.settle()
 	plan := ActionPlan{

@@ -60,6 +60,14 @@ type osEndGroup struct {
 	used, own                bool // images utilisées telles quelles, construites par vous
 }
 
+// regroupBases : les reconstructions sur une même image de base ne font qu'un geste
+// (groupRebuilds), puis celles d'un système en fin de support rejoignent le geste de ce système
+// (osEndActions), dont il renvoie les failles qui attendent pour rien.
+func regroupBases(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map[string]targetLinks, now time.Time) map[string]bool {
+	groupRebuilds(acc, c)
+	return osEndActions(acc, c, sn, links, now)
+}
+
 // osEndActions ajoute les gestes de fin de support, y fond les reconstructions des images de ces
 // systèmes, et renvoie les failles qui n'attendent que sur des systèmes en fin de support (vrai :
 // l'un d'eux a encore un support payant).

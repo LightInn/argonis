@@ -123,6 +123,21 @@ func TestBundledVersionFromNodes(t *testing.T) {
 		t.Errorf("à jour : %q fixable=%d waiting=%d", a.Title, plan.Fixable, plan.Waiting)
 	}
 
+	// Un nœud en avance sur le canal lu (version sortie depuis) : la cible est la sienne, aucun
+	// nœud ne descend.
+	cov.Versions["prod-agent"], cov.Versions["prod-srv"] = "v1.35.2+k3s1", "v1.35.13+k3s1"
+	must(t, st.ReplaceKubeCoverage(ctx, "prod", cov))
+	a, _, ok = distroAction(t, st)
+	if steps := strings.Join(a.Steps, " | "); !ok || a.To != "v1.35.13+k3s1" || !strings.Contains(steps, "INSTALL_K3S_VERSION=v1.35.13+k3s1") ||
+		strings.Contains(steps, "INSTALL_K3S_VERSION=v1.35.12") || !strings.Contains(steps, "prod-srv a déjà v1.35.13+k3s1") {
+		t.Errorf("nœud en avance : %q %s", a.Title, steps)
+	}
+	cov.Versions["prod-agent"] = "v1.35.13+k3s1"
+	must(t, st.ReplaceKubeCoverage(ctx, "prod", cov))
+	if a, _, ok = distroAction(t, st); ok {
+		t.Errorf("tous en avance sur le canal : à jour, pas de geste : %q", a.Title)
+	}
+
 	// Une préversion se compare à la version qu'elle précède.
 	cov.Versions["prod-agent"], cov.Versions["prod-srv"] = "v1.35.0-rc1+k3s1", "v1.35.0-rc1+k3s1"
 	must(t, st.ReplaceKubeCoverage(ctx, "prod", cov))

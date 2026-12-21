@@ -64,6 +64,12 @@ func assessDistro(x *actAcc, k string, c *planCounts, channels map[string]Distro
 	ch, fresh := channels[d.distro]
 	fresh = fresh && now.Sub(ch.Checked) <= channelsFresh
 	target, eol, known := ch.plan(d.newest)
+	d.published = target
+	if known && !eol && distroNewer(d.newest, target) {
+		// Un nœud en avance sur le canal lu (version sortie depuis la lecture) : sa version est
+		// la cible, aucun nœud ne descend.
+		target = d.newest
+	}
 	switch {
 	case d.current == "":
 		d.state = distroUnknownVersion
@@ -122,7 +128,7 @@ func mergeDistros(acc map[string]*actAcc, c *planCounts, gk string, keys []strin
 		ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{},
 		dist: &distroAcc{
 			distro: fd.distro, cluster: fd.cluster, comps: map[string]map[string]bool{}, pods: map[string]bool{},
-			current: fd.current, newest: fd.newest, target: fd.target, eol: fd.eol, state: fd.state,
+			current: fd.current, newest: fd.newest, target: fd.target, published: fd.published, eol: fd.eol, state: fd.state,
 		},
 	}
 	a := &g.a

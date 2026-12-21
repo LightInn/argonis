@@ -103,6 +103,7 @@ type distroAcc struct {
 	// branche suivie si eol), ce qu'Argonis en sait, et ses clusters (un geste peut en réunir
 	// plusieurs dans le même cas).
 	current, newest, target string
+	published               string // dernière version lue au canal (la cible, sauf nœud en avance)
 	eol                     bool
 	state                   int
 	clusters                []clusterNodes
@@ -328,7 +329,12 @@ func bundledSteps(x *actAcc) []string {
 		steps = append(steps, "Aligner d'abord sur la branche "+branch+" les nœuds en retard, une version mineure à la fois : "+lag+
 			". Ne jamais descendre un nœud d'une branche : Kubernetes ne le prend pas en charge.")
 	}
-	steps = append(steps, "Dernière version publiée de la branche "+branch+" : "+d.target+" (canal v"+branch+" de "+channelPage(d.distro)+").")
+	if d.published != d.target {
+		steps = append(steps, "Dernière version lue au canal v"+branch+" de "+channelPage(d.distro)+" : "+d.published+" ; "+nodesAt(d, d.target)+" a déjà "+d.target+
+			", plus récente : la cible est la sienne, aucun nœud ne descend.")
+	} else {
+		steps = append(steps, "Dernière version publiée de la branche "+branch+" : "+d.target+" (canal v"+branch+" de "+channelPage(d.distro)+").")
+	}
 	return append(steps, upgradeStep(d.distro, d.target, versionEnv(d.distro, d.target)), noteK3sRestart)
 }
 
@@ -347,6 +353,24 @@ func unassessedSteps(x *actAcc, steps []string) []string {
 			" : réglage « Vérifier s'il existe une version plus récente » coupé, serveur injoignable, ou branche sans canal. Comparez les versions des nœuds à la dernière de cette branche sur cette page.")
 	}
 	return append(steps, upgradeStep(d.distro, "la dernière version publiée de la branche "+branch, channelEnv(d.distro, branch)))
+}
+
+// nodesAt : les nœuds à la version v (préfixés de leur cluster quand le geste en réunit plusieurs).
+func nodesAt(d *distroAcc, v string) string {
+	var out []string
+	for _, c := range d.clusters {
+		for _, o := range c.nodes {
+			if o.version == v {
+				name := o.name
+				if len(d.clusters) > 1 {
+					name = c.cluster + "/" + name
+				}
+				out = append(out, name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return listNames(out)
 }
 
 // laggingNodes : « prod-agent (v1.34.6+k3s1) », les nœuds d'une branche antérieure à branch

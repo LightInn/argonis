@@ -136,7 +136,10 @@ type Action struct {
 	// merged : leurs identifiants.
 	memberProjects []string
 	merged         []string
-	unnamed        bool // image sans nom ni tag (voir unnamedImage)
+	// onHosts : les machines (cibles hôtes) dont la fiche montre aussi ce geste sans en être
+	// une cible : celles qui portent les composants d'une distribution Kubernetes (k3s, RKE2).
+	onHosts []string
+	unnamed bool // image sans nom ni tag (voir unnamedImage)
 	// urgentBefore : le geste était urgent avant qu'une décision qui tient ne l'en retire.
 	urgentBefore bool
 	// kevs : ses failles exploitées en vrai ; urgentVulns : pertinentes et urgentes ;
@@ -304,7 +307,8 @@ func (a *Action) within(projectFilter, targetFilter string) bool {
 	if projectFilter != "" && a.Project != projectFilter && !slices.Contains(a.memberProjects, projectFilter) {
 		return false
 	}
-	return targetFilter == "" || slices.ContainsFunc(a.Targets, func(t ActionTarget) bool { return t.has(targetFilter) })
+	return targetFilter == "" || slices.Contains(a.onHosts, targetFilter) ||
+		slices.ContainsFunc(a.Targets, func(t ActionTarget) bool { return t.has(targetFilter) })
 }
 
 type targetLinks struct {

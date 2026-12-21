@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,6 +84,12 @@ func TestBundledComponents(t *testing.T) {
 			t.Errorf("étapes sans %q :\n%s", w, steps)
 		}
 	}
+	// La fiche d'une machine qui porte des composants montre le geste de son cluster, même sans
+	// être reconnue comme nœud (r2 n'envoie que ses pods).
+	rke2 := byTitle["Monter RKE2 du cluster r2 : corrige rke2-ingress-nginx (1 faille)"]
+	if p, _ := st.Actions(ctx, "", "r2/host"); !slices.ContainsFunc(p.Actions, func(a Action) bool { return a.ID == rke2.ID }) {
+		t.Errorf("fiche de r2 : le geste de RKE2 manque")
+	}
 	if a, ok := byTitle["Monter RKE2 du cluster r2 : corrige rke2-ingress-nginx (1 faille)"]; !ok || a.Project != "r2" ||
 		!strings.Contains(strings.Join(a.Steps, " "), "INSTALL_RKE2_VERSION") {
 		t.Errorf("geste de RKE2 : %+v", a)
@@ -105,6 +112,21 @@ func TestBundledComponents(t *testing.T) {
 		}
 		if strings.Contains(title, "mirrored-metrics-server") || strings.Contains(title, "chart Helm traefik") || strings.Contains(title, "nginx-ingress-controller") {
 			t.Errorf("geste d'image ou de chart pour un composant : %q", title)
+		}
+	}
+
+	// Sans données de fin de support (hors ligne, ARGONIS_EOL_URL=off), Argonis ne sait pas si
+	// k3s est à la dernière version de sa branche : il ne l'affirme pas.
+	must(t, st.ClearEOL(ctx))
+	plan, err = st.Actions(ctx, "", "")
+	must(t, err)
+	for _, a := range plan.Actions {
+		if a.Kind != ActService || !strings.Contains(a.Title, "k3s") || !strings.Contains(a.Title, "prod") {
+			continue
+		}
+		s := strings.Join(a.Steps, " | ")
+		if strings.Contains(s, "déjà à la dernière version") || !strings.Contains(s, "Argonis ne connaît pas la dernière version publiée de la branche 1.33") {
+			t.Errorf("k3s sans données : %s", s)
 		}
 	}
 }

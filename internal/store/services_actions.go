@@ -183,10 +183,16 @@ func describeService(a *Action, x *actAcc) {
 
 // endedSince : « plus maintenu depuis nov. 2024 », ou « plus maintenu » sans date.
 func endedSince(h *HostService) string {
+	return "plus maintenu" + endedWhen(h)
+}
+
+// endedWhen : « depuis nov. 2024 », précédé d'une espace, ou rien sans date ; pour une phrase
+// qui dit déjà « n'est plus maintenue » (sans le redire, ni l'accorder de travers).
+func endedWhen(h *HostService) string {
 	if h.EOL.IsZero() {
-		return "plus maintenu"
+		return ""
 	}
-	return "plus maintenu depuis " + monthYear(h.EOL)
+	return " depuis " + monthYear(h.EOL)
 }
 
 var moisCourts = [...]string{"janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."}
@@ -215,7 +221,7 @@ func serviceSteps(a *Action, x *actAcc, override string) ([]string, string) {
 		return migrateOrUnpackaged(a, h, steps)
 	}
 	if h.Ended {
-		steps = append(steps, "La branche "+h.Branch+" n'est plus maintenue en amont ("+endedSince(h)+") : la distribution peut encore la corriger, mais prévoir la migration vers une branche maintenue.")
+		steps = append(steps, "La branche "+h.Branch+" n'est plus maintenue en amont"+endedWhen(h)+" : la distribution peut encore la corriger, mais prévoir la migration vers une branche maintenue.")
 	}
 	if h.Vendor {
 		steps = append(steps, "Paquet du dépôt de l'éditeur, hors distribution : la mise à jour vient de ce dépôt, en restant sur la branche "+h.Branch+".")
@@ -293,7 +299,7 @@ func migrateOrUnpackaged(a *Action, h *HostService, steps []string) ([]string, s
 	if h.Package == "" {
 		steps = append(steps, unpackagedSteps(h)...)
 	} else {
-		steps = append(steps, "La branche "+h.Branch+" "+ofLabel(h.Label)+" n'est plus maintenue par l'éditeur ("+endedSince(h)+") : aucun correctif de sécurité n'y sera plus publié.")
+		steps = append(steps, "La branche "+h.Branch+" "+ofLabel(h.Label)+" n'est plus maintenue par l'éditeur"+endedWhen(h)+" : aucun correctif de sécurité n'y sera plus publié.")
 	}
 	if !a.Service.Migrate {
 		return steps, ""
@@ -369,7 +375,7 @@ func unpackagedSteps(h *HostService) []string {
 	}
 	steps := []string{h.Label + " est installé hors des paquets" + bin + " ; version " + h.Version + " lue " + from + ", sans rien exécuter."}
 	if h.Ended {
-		return append(steps, "La branche "+h.Branch+" n'est plus maintenue ("+endedSince(h)+") : passer à une branche maintenue.")
+		return append(steps, "La branche "+h.Branch+" n'est plus maintenue"+endedWhen(h)+" : passer à une branche maintenue.")
 	}
 	return append(steps, "Le mettre à jour comme il a été installé (archive de l'éditeur, compilation), de préférence dans la même branche ; le service redémarre : courte coupure.")
 }
@@ -426,14 +432,20 @@ func k3sSteps(a *Action, x *actAcc, h *HostService) []string {
 		target = "v" + a.To + "+k3s1 (ou une révision k3s plus récente de cette version)"
 	}
 	if h.Ended {
-		steps = append(steps, "La branche "+h.Branch+" de Kubernetes n'est plus maintenue ("+endedSince(h)+") : k3s ne publie plus de correctif pour elle. "+
+		steps = append(steps, "La branche "+h.Branch+" de Kubernetes n'est plus maintenue"+endedWhen(h)+" : k3s ne publie plus de correctif pour elle. "+
 			"Monter d'une branche à la fois (ex. 1.30 → 1.31 → 1.32), jamais deux d'un coup, jusqu'à une branche maintenue.")
 		target = "la dernière version de la branche suivante"
 	}
 	if x.hasComponents() {
 		steps = append(steps, componentsStep(x))
-		if a.To == "" && !h.Ended && !h.Behind() {
+		switch {
+		case a.To != "" || h.Ended || h.Behind():
+		case h.Known:
 			steps = append(steps, "k3s est déjà à la dernière version publiée de sa branche : les correctifs de ces composants viendront avec une prochaine version de k3s, ou avec la branche suivante.")
+		default:
+			// Sans les données de fin de support (hors ligne, ARGONIS_EOL_URL=off), la dernière
+			// version de la branche est inconnue : ne pas affirmer qu'elle est installée.
+			steps = append(steps, "Argonis ne connaît pas la dernière version publiée de la branche "+h.Branch+" (données de fin de support indisponibles) : la chercher dans les versions publiées de k3s ; les correctifs de ces composants viennent avec une version plus récente de k3s.")
 		}
 	}
 	return append(steps, k3sUpgradeStep(target), noteK3sRestart)

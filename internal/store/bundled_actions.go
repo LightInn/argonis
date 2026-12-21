@@ -210,6 +210,15 @@ func componentsStep(x *actAcc) string {
 // distroSteps : les étapes du geste de k3s (ses nœuds, et les composants qu'il corrige), ou d'une
 // distribution dont seuls les composants sont connus. ok faux pour tout autre service.
 func distroSteps(a *Action, x *actAcc) ([]string, bool) {
+	if x.dist != nil {
+		// La fiche d'une machine qui porte des composants du cluster montre son geste, même
+		// quand la machine n'est pas reconnue comme nœud (rapport sans HostDeploy).
+		for _, t := range a.Targets {
+			if h := t.Node + "/host"; t.Node != "" && !slices.Contains(a.onHosts, h) {
+				a.onHosts = append(a.onHosts, h)
+			}
+		}
+	}
 	switch h := x.svc; {
 	case h == nil:
 		if !x.hasComponents() {

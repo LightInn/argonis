@@ -74,8 +74,14 @@ func TestK3sNodesPerCluster(t *testing.T) {
 	if !strings.HasPrefix(prod.Title, "Migrer k3s 1.30 (plus maintenu depuis juin 2025) sur le cluster prod (3 nœuds)") {
 		t.Errorf("titre : %q", prod.Title)
 	}
+	// La fiche de chaque nœud montre le geste de son cluster.
+	for _, n := range []string{"srv1", "ag1", "ag2"} {
+		if p, _ := st.Actions(ctx, "", n+"/host"); !slices.ContainsFunc(p.Actions, func(a Action) bool { return a.ID == prod.ID }) {
+			t.Errorf("fiche de %s : le geste de k3s du cluster manque", n)
+		}
+	}
 	steps := strings.Join(prod.Steps, " | ")
-	for _, w := range []string{"nœuds du cluster prod : ag1, ag2, srv1", "une branche à la fois", "serveurs (plan de contrôle) un par un, puis les agents", "INSTALL_K3S_VERSION"} {
+	for _, w := range []string{"nœuds du cluster prod : ag1, ag2, srv1", "La branche 1.30 de Kubernetes n'est plus maintenue depuis juin 2025 : k3s", "une branche à la fois", "serveurs (plan de contrôle) un par un, puis les agents", "INSTALL_K3S_VERSION"} {
 		if !strings.Contains(steps, w) {
 			t.Errorf("étapes sans %q : %s", w, steps)
 		}

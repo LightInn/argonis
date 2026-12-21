@@ -111,6 +111,7 @@ type Action struct {
 	Restart *ActionRestart // redémarrage nécessaire (ActRestart, et ce que le geste du noyau redémarre en plus)
 
 	fixed map[string]bool // toutes les failles corrigées (Vulns n'en garde que trente)
+	goBin string          // binaire Go livré par ce paquet npm (esbuild) : il se met à jour, ne se recompile pas
 }
 
 // Corrects dit si le geste corrige cette faille (partagé : ne pas modifier).
@@ -572,7 +573,11 @@ func (x *actAcc) finish(scopeVulns map[string]map[string]bool) Action {
 		a.Vulns = a.Vulns[:30]
 	}
 	slices.SortFunc(a.Targets, func(p, q ActionTarget) int { return cmp.Compare(p.Name, q.Name) })
-	if a.Kind == ActDep {
+	switch {
+	case a.goBin != "":
+		// Les versions corrigées sont celles de Go, pas du paquet npm : pas de « → ».
+		a.Title = "Mettre à jour " + a.goBin + " (binaire Go précompilé, livré par npm)"
+	case a.Kind == ActDep:
 		a.To = highestVersion(x.fixes, a.Ecosystem)
 		a.Title = "Mettre à jour " + a.Package + " " + a.From + " → " + a.To
 		if a.Package == goStdlib && a.Ecosystem == ecoGo {
@@ -642,6 +647,11 @@ func actionKey(f *Finding) string {
 		return ActImage + "|" + NormImage(f.Image)
 	case isOSPackage(f):
 		return ActRebuild + "|" + scopeOf(f)
+	}
+	if tool, ok := relevance.NodeModulesTool(f.Locations); ok && f.Ecosystem == ecoGo {
+		// Binaire Go précompilé livré par un paquet npm (esbuild) : le projet ne le compile
+		// pas, il le reçoit en mettant ce paquet à jour.
+		return ActDep + "|" + scopeOf(f) + "|npm-bin|" + tool
 	}
 	if f.Ecosystem == ecoGo && f.Package == goStdlib {
 		// La bibliothèque standard vient de la version de Go qui a compilé le binaire.
@@ -715,7 +725,7 @@ func newAction(key string, f *Finding, bumps *bumpIndex) *actAcc {
 	case ActRebuild:
 		a.Title = "Reconstruire l'image " + de(displayScope(f)) + " sur une base à jour"
 	case ActDep:
-		a.Package, a.From = f.Package, f.Version
+		a.depOf(f)
 	case ActDeps:
 		a.Title = depsTitle(f)
 	case ActMitigate:
@@ -726,6 +736,15 @@ func newAction(key string, f *Finding, bumps *bumpIndex) *actAcc {
 		a.ownImage(f, img, bumps)
 	}
 	return x
+}
+
+// depOf : la dépendance du geste. Un binaire Go livré par un paquet npm (esbuild) se rattache
+// à ce paquet : c'est lui qui se met à jour.
+func (a *Action) depOf(f *Finding) {
+	a.Package, a.From = f.Package, f.Version
+	if tool, ok := relevance.NodeModulesTool(f.Locations); ok && f.Ecosystem == ecoGo {
+		a.Package, a.From, a.Ecosystem, a.goBin = tool, "", ecoNpm, tool
+	}
 }
 
 // depsTitle : « Mettre à jour les dépendances npm (indirectes) de … ».
@@ -1300,6 +1319,23 @@ func highestVersion(vs []string, eco string) string {
 }
 
 // howTo : les étapes, et la commande quand il y en a une.
+// depSteps : les étapes d'une dépendance à mettre à jour.
+func depSteps(a *Action, x *actAcc) ([]string, string) {
+	switch {
+	case a.goBin != "":
+		return []string{
+			"Ce binaire Go est livré tout compilé par le paquet npm " + a.goBin + " (souvent tiré par vite, tsx ou un autre outil de build) : ses failles viennent de la version de Go qui l'a compilé, chez l'éditeur.",
+			"Le projet n'a rien à recompiler : mettre " + a.goBin + " à jour (ou l'outil qui le tire), puis reconstruire l'image. S'il ne sert qu'au build, le garder hors de l'image finale suffit.",
+		}, "npm update " + a.goBin
+	case a.Package == goStdlib && a.Ecosystem == ecoGo:
+		return []string{
+			noteGoStdlib,
+			"Monter la version de Go de l'image de build (ligne FROM golang:… du Dockerfile, ou directive go/toolchain de go.mod), puis reconstruire.",
+		}, "go mod edit -toolchain=go" + strings.TrimPrefix(a.To, "v")
+	}
+	return append([]string{"Dépendance déclarée par votre projet : mettre à jour sa version et tester."}, redeploySteps(a, x)...), depCommand(a, x)
+}
+
 func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) {
 	sortPlaces(a)
 	target, node, id := "", "", ""
@@ -1317,13 +1353,7 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 	case ActRebuild:
 		return rebuildSteps(a, x)
 	case ActDep:
-		if a.Package == goStdlib && a.Ecosystem == ecoGo {
-			return []string{
-				noteGoStdlib,
-				"Monter la version de Go de l'image de build (ligne FROM golang:… du Dockerfile, ou directive go/toolchain de go.mod), puis reconstruire.",
-			}, "go mod edit -toolchain=go" + strings.TrimPrefix(a.To, "v")
-		}
-		return append([]string{"Dépendance déclarée par votre projet : mettre à jour sa version et tester."}, redeploySteps(a, x)...), depCommand(a, x)
+		return depSteps(a, x)
 	case ActDeps:
 		return depsSteps(a, x)
 	case ActService:

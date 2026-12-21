@@ -187,6 +187,37 @@ var toolingLocations = []struct{ frag, label string }{
 	{"/fixtures/", "des données de test"},
 }
 
+// nodePlatform : paquets npm d'un binaire précompilé par plateforme (« @esbuild/linux-x64 »).
+var nodePlatform = regexp.MustCompile(`^(linux|darwin|win32|windows|freebsd|openbsd|netbsd|sunos|android|aix|wasm|wasi)(-|$)`)
+
+// NodeModulesTool : le paquet npm qui livre un binaire compilé trouvé sous node_modules
+// (« esbuild » pour node_modules/@esbuild/linux-x64/bin/esbuild, y compris dans le magasin de
+// pnpm). Faux si un exemplaire est ailleurs. Un tel binaire Go (esbuild) est un outil de build
+// tiré par l'outillage JS, pas un programme du projet : il se met à jour par npm, il ne se
+// recompile pas.
+func NodeModulesTool(locs []string) (string, bool) {
+	name := ""
+	for _, l := range locs {
+		i := strings.LastIndex("/"+l, "/node_modules/")
+		if i < 0 {
+			return "", false
+		}
+		parts := strings.Split(("/" + l)[i+len("/node_modules/"):], "/")
+		pkg := parts[0]
+		if strings.HasPrefix(pkg, "@") && len(parts) > 1 {
+			if nodePlatform.MatchString(parts[1]) {
+				pkg = strings.TrimPrefix(pkg, "@")
+			} else {
+				pkg += "/" + parts[1]
+			}
+		}
+		if name == "" {
+			name = pkg
+		}
+	}
+	return name, name != ""
+}
+
 func toolingLocation(locs []string) (string, bool) {
 	if len(locs) == 0 {
 		return "", false

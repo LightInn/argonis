@@ -70,6 +70,16 @@ func TestAssess(t *testing.T) {
 			Ecosystem: "Go", Package: "stdlib", Vuln: Features{Imports: map[string][]string{"stdlib": {"net/http"}}},
 			Facts: PkgFacts{Reach: true, Linked: []string{"net/http"}},
 		}, Relevant, "go_linked"},
+		{"Go : binaire d'esbuild sous node_modules, lié et exposé", Input{
+			Ecosystem: "Go", Package: "stdlib", Exposed: true, Vuln: Features{Imports: map[string][]string{"stdlib": {"net/http"}}},
+			Facts:     PkgFacts{Reach: true, Linked: []string{"net/http"}},
+			Locations: []string{"app/node_modules/@esbuild/linux-x64/bin/esbuild", "app/node_modules/.pnpm/esbuild@0.21.5/node_modules/esbuild/bin/esbuild"},
+		}, Unlikely, "tooling_location"},
+		{"Go : un exemplaire hors node_modules garde la faille", Input{
+			Ecosystem: "Go", Package: "stdlib", Exposed: true,
+			Locations: []string{"app/node_modules/@esbuild/linux-x64/bin/esbuild", "usr/local/bin/server"},
+		}, Relevant, "exposed"},
+		{"npm sous node_modules : pas un binaire Go", Input{Ecosystem: "npm", Package: "esbuild", Exposed: true, Locations: []string{"app/node_modules/esbuild/package.json"}}, Relevant, "exposed"},
 		{"Go : binaire non analysé", Input{Ecosystem: "Go", Package: "stdlib", Vuln: Features{Imports: map[string][]string{"stdlib": {"archive/tar"}}}}, Relevant, ""},
 		{"Go : fiche sans imports", Input{Ecosystem: "Go", Package: "x", Facts: PkgFacts{Reach: true}}, Relevant, ""},
 		{"Go : non lié mais KEV reste non utilisé (fait observé)", Input{
@@ -498,6 +508,22 @@ func TestTextPrefilters(t *testing.T) {
 		if OtherPlatform(summary, details) != wantP || Disputed(summary, details) != wantD {
 			t.Fatalf("%q | %q : plateforme %v (attendu %v), contestée %v (attendu %v)", summary, details,
 				OtherPlatform(summary, details), wantP, Disputed(summary, details), wantD)
+		}
+	}
+}
+
+func TestNodeModulesTool(t *testing.T) {
+	for loc, want := range map[string]string{
+		"app/node_modules/@esbuild/linux-x64/bin/esbuild":                                                  "esbuild",
+		"app/node_modules/esbuild/bin/esbuild":                                                             "esbuild",
+		"app/node_modules/.pnpm/@esbuild+linux-arm64@0.21.5/node_modules/@esbuild/linux-arm64/bin/esbuild": "esbuild",
+		"usr/lib/node_modules/@scope/tool/bin/tool":                                                        "@scope/tool",
+		"node_modules/@biomejs/cli-linux-x64/biome":                                                        "@biomejs/cli-linux-x64",
+		"usr/local/bin/esbuild":                                                                            "",
+	} {
+		got, ok := NodeModulesTool([]string{loc})
+		if got != want || ok != (want != "") {
+			t.Errorf("%s : %q %v, attendu %q", loc, got, ok, want)
 		}
 	}
 }

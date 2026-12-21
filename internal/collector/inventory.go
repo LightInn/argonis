@@ -127,6 +127,8 @@ func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
 		// le /proc, le noyau et /run de l'hôte, pas les siens. Ses redémarrages ne se lisent pas d'ici.
 		r.RebootRequired, r.RebootPkgs = k.RebootRequired, k.RebootPkgs
 		r.RestartServices = inventory.StaleServices(iv.HostRoot)
+		// Celles de l'espace réseau du collecteur, qui est aussi celui des sockets lus.
+		r.Addresses = services.ReadAddrs(path.Join(iv.HostRoot, "proc"))
 	}
 	r.Services, r.ContainerEngine = hostServices(iv.HostRoot, r.Host.Packages)
 	r.HostListen = hostListen(iv.HostRoot, r.Host.Packages)

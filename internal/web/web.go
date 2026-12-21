@@ -930,6 +930,7 @@ var funcs = template.FuncMap{
 	"urgentCount":      urgentCount,
 	"plural":           plural,
 	"originLabel":      store.OriginLabel,
+	"exposureLabel":    store.ExposureLabel,
 	"roles":            func() []string { return store.Roles },
 	"outages":          func() []string { return store.Outages },
 	"roleLabel":        store.RoleLabel,

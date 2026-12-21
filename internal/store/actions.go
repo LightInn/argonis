@@ -79,7 +79,10 @@ type Action struct {
 	// Verify : la commande qui vérifie après coup que le geste a pris (adresse d'écoute,
 	// version) ; vide quand il n'y en a pas de sûre.
 	Verify string
-	Links  []ActionLink
+	// ToCheck : exposition à vérifier (ActExpose sur une machine sans adresse publique, rien de
+	// déclaré) : pas urgent, sans commande, voir exposition.go.
+	ToCheck bool
+	Links   []ActionLink
 	// Floating : image suivie par un tag flottant (latest, stable…), vérifiée par condensat : le
 	// geste est de la retélécharger, pas de changer de version. Numbered : dernière version
 	// numérotée publiée, pour information ("" : inconnue).

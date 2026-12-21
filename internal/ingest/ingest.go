@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -90,6 +91,7 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 			ID: TargetID(node, store.KindHost, ""), Kind: store.KindHost, Name: cmp.Or(r.HostName, node), Source: HostSource(node), State: "running",
 			Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired, RebootPkgs: r.RebootPkgs,
 			RestartServices: r.RestartServices, ContainerEngine: cleanEngine(r.ContainerEngine),
+			Addresses: cleanAddrs(r.Addresses),
 		})
 	}
 	scope := ""
@@ -489,6 +491,22 @@ func clipListen(r *report.Report) {
 		}
 	}
 	l.Sources = kept
+}
+
+// cleanAddrs : les adresses envoyées par un secondaire, bornées et réécrites (une valeur
+// illisible est oubliée).
+func cleanAddrs(in []string) []string {
+	var out []string
+	for _, s := range in {
+		a, err := netip.ParseAddr(s)
+		if err != nil || len(out) == services.MaxAddrs {
+			continue
+		}
+		if s = a.Unmap().String(); !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // cleanEngine : le moteur de conteneurs envoyé par un secondaire, s'il est connu ("" sinon).

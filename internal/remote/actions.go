@@ -109,7 +109,10 @@ type Action struct {
 	Command   string   `json:"command"`
 	// Verify : la commande qui vérifie après coup que le geste a pris (champ ajouté, absent
 	// sinon) : adresse d'écoute d'une base fermée, version après une migration.
-	Verify   string       `json:"verify,omitempty"`
+	Verify string `json:"verify,omitempty"`
+	// ToCheck : exposition à vérifier, pas urgente (kind expose sur une machine sans adresse
+	// publique, rien de déclaré ; champ ajouté, absent sinon).
+	ToCheck  bool         `json:"to_check,omitempty"`
 	Links    []ActionLink `json:"links"`
 	Declared []ActionDecl `json:"declared"`
 	// DeclAmbiguous : plusieurs déclarations possibles, rien ne permet de choisir (ajouté en v0.7).
@@ -227,7 +230,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			ID: a.ID, Kind: a.Kind, Title: a.Title, Project: a.Project, Ecosystem: a.Ecosystem, Package: a.Package,
 			From: a.From, To: a.To, Via: nonNil(a.Via), Vulns: nonNil(a.Vulns), Fixes: a.Fixes, Before: a.Before, After: a.After,
 			UpTo: a.UpTo, Relevant: a.Relevant, Exploited: a.Exploited, Urgent: a.Urgent, Priority: a.Priority, Level: store.PriorityLevel(a.Priority),
-			Steps: nonNil(a.Steps), Command: a.Command, Verify: a.Verify, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
+			Steps: nonNil(a.Steps), Command: a.Command, Verify: a.Verify, ToCheck: a.ToCheck, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
 			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge(),
 			Floating: a.Floating, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild, Notes: a.Notes,
 		}

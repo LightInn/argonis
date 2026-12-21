@@ -343,6 +343,7 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	if in.services, err = s.loadServices(ctx, time.Now()); err != nil {
 		return nil, err
 	}
+	in.placeAndExpose()
 	in.exposed = exposedPkgs(in.services)
 	in.listening = ListeningPackages(in.services)
 	hl, err := s.loadHostListen(ctx)
@@ -754,7 +755,6 @@ func (as *assembly) target(t *targetRow) {
 		built = as.builtBy[t.Node+"|"+strings.ToLower(t.Image)]
 	}
 	t.Origin = originOf(set.origin, t.Kind, cmp.Or(t.CoolifyGit, built), t.Own)
-	t.Folder, t.Labels = as.in.fleet.place(&t.Target, set)
 	t.OwnFolder, t.OwnLabels = set.folder, set.labels
 	crit := LabelCriticality(set.criticality, t.Labels)
 	role := set.role
@@ -1038,19 +1038,19 @@ func (s *Store) loadTargets(ctx context.Context, where string, args ...any) ([]t
 	err := s.each(ctx, `
 SELECT t.id, t.node, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
 	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project, t.deploy, t.kernel_pkgs, t.reboot_required, t.image_digest,
-	t.reboot_pkgs, t.restart_services, t.container_engine, COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0)
+	t.reboot_pkgs, t.restart_services, t.container_engine, t.addresses, COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0)
 FROM targets t LEFT JOIN sources src ON src.id = t.source
 WHERE `+where+`
 ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_project, t.name`, func(r *sql.Rows) error {
 		var ts targetRow
-		var ports, seen, scanned, deploy, kernel, rebootPkgs, restart string
+		var ports, seen, scanned, deploy, kernel, rebootPkgs, restart, addrs string
 		if err := r.Scan(&ts.ID, &ts.Node, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
 			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform, &ts.Own,
 			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &kernel, &ts.rebootRequired, &ts.ImageDigest,
-			&rebootPkgs, &restart, &ts.ContainerEngine, &ts.SourceError, &scanned, &ts.Packages); err != nil {
+			&rebootPkgs, &restart, &ts.ContainerEngine, &addrs, &ts.SourceError, &scanned, &ts.Packages); err != nil {
 			return err
 		}
-		ts.PublicPorts = splitNonEmpty(ports, ",")
+		ts.PublicPorts, ts.Addresses = splitNonEmpty(ports, ","), splitNonEmpty(addrs, ",")
 		ts.Deploy = parseDeploy(deploy)
 		ts.kernelPkgs = splitNonEmpty(kernel, "\n")
 		ts.RebootRequired = ts.rebootRequired

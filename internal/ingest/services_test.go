@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/services"
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
@@ -124,5 +125,17 @@ func TestClipAutoUpdates(t *testing.T) {
 	a := r.AutoUpdates
 	if !a.LastRun.IsZero() || len(a.Pending) != report.MaxAutoPending-1 || a.Pending[0] != "paquet1" {
 		t.Fatalf("borné : dernier passage %v, %d en attente (%q…)", a.LastRun, len(a.Pending), a.Pending[0])
+	}
+}
+
+// Les adresses d'un secondaire sont réécrites, bornées et dédoublonnées ; une valeur illisible
+// est oubliée.
+func TestCleanAddrs(t *testing.T) {
+	in := []string{"10.0.0.5", "::ffff:10.0.0.5", "<b>x</b>", "2001:db8::1"}
+	for range services.MaxAddrs + 5 {
+		in = append(in, "192.168.0.1")
+	}
+	if got := cleanAddrs(in); len(got) != 3 || got[0] != "10.0.0.5" || got[1] != "2001:db8::1" {
+		t.Errorf("%v", got)
 	}
 }

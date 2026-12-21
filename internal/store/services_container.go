@@ -15,22 +15,28 @@ import (
 
 // containerDBs : les bases en conteneur ouvertes, ajoutées à open.
 func (sn *snapshot) containerDBs(open map[string][]exposure) {
-	byName := map[string]*TargetSummary{}
+	byName, hostAddrs := map[string]*TargetSummary{}, map[string][]string{}
 	for i := range sn.targets {
-		if t := &sn.targets[i]; t.Kind == KindContainer {
+		switch t := &sn.targets[i]; t.Kind {
+		case KindContainer:
 			byName[t.Node+"|"+t.Name] = t
+		case KindHost:
+			hostAddrs[t.Node] = t.Addresses
 		}
 	}
 	for i := range sn.targets {
 		t := &sn.targets[i]
-		if t.Kind != KindContainer || t.State != services.StateRunning {
+		if t.Kind != KindContainer || t.State != services.StateRunning || t.Exposure == ExposureInternal {
 			continue
 		}
 		prod, ok := services.ProductOfImage(t.Image)
 		if !ok || !dbCategory(prod.ID) {
 			continue
 		}
-		e := exposure{key: ActExpose + "|" + t.ID, t: t, prod: prod, ports: openPublished(t.PublicPorts)}
+		e := exposure{
+			key: ActExpose + "|" + t.ID, t: t, prod: prod, ports: openPublished(t.PublicPorts),
+			check: t.Exposure == ExposurePrivate, addrs: hostAddrs[t.Node],
+		}
 		// Coolify publie une base par un relais nginx à part, nommé d'après elle (« <uuid>-proxy »).
 		if p := byName[t.Node+"|"+t.Name+"-proxy"]; len(e.ports) == 0 && p != nil && p.State == services.StateRunning {
 			e.ports, e.relay = openPublished(p.PublicPorts), p.Name
@@ -74,8 +80,11 @@ func containerExposeSteps(a *Action, e *exposure) ([]string, string) {
 			ports = append(ports, hp)
 		}
 	}
+	a.Service = &ActionService{Name: e.prod.ID, Label: e.prod.Label, Public: !e.check, State: t.State, Ports: ports}
+	if e.check {
+		return checkSteps(a, e, e.prod.Label, ports, "Le conteneur "+t.Name+" (image "+t.Image+") publie "+strings.Join(e.ports, ", ")+" sur toutes les interfaces")
+	}
 	a.Title = "Fermer " + e.prod.Label + " à Internet sur " + t.Name + " (port " + strings.Join(ports, ", ") + " publié)"
-	a.Service = &ActionService{Name: e.prod.ID, Label: e.prod.Label, Public: true, State: t.State, Ports: ports}
 	pub := "Le conteneur " + t.Name + " (image " + t.Image + ") publie " + strings.Join(e.ports, ", ")
 	if e.relay != "" {
 		pub = "Coolify publie la base " + t.Name + " (image " + t.Image + ") par son relais " + e.relay + " : " + strings.Join(e.ports, ", ")

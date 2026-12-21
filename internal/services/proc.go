@@ -202,8 +202,7 @@ func PublicAddr(listen string) bool {
 	if err != nil {
 		return false
 	}
-	a = a.Unmap()
-	return a.IsUnspecified() || (a.IsGlobalUnicast() && !a.IsPrivate())
+	return a.IsUnspecified() || PublicIP(a)
 }
 
 // Public : au moins une adresse joignable de l'extérieur.

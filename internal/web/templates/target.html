@@ -62,6 +62,8 @@
       <select name="outage" title="Coupure tolérée" aria-label="Coupure tolérée"><option value="" {{if not $.Topology.Outage}}selected{{end}}>coupure tolérée : non déclarée</option>
       {{range outages}}<option value="{{.}}" {{if eq . $.Topology.Outage}}selected{{end}}>coupure tolérée : {{outageLabel .}}</option>{{end}}</select></form>
       <p class="muted small">Oriente les options de remédiation.</p></dd>
+    <dt>Exposition</dt><dd>{{with exposureLabel .Exposure}}{{.}}{{else}}devinée par l'adresse d'écoute{{end}}{{with .Addresses}} <span class="muted small">· adresses {{join . ", "}}</span>{{end}}
+      <p class="muted small">L'étiquette exposition:interne ou exposition:internet, sur la cible ou sa machine, l'emporte sur ce qu'Argonis devine.</p></dd>
   </dl>
 </details>
 {{end}}

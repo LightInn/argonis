@@ -65,8 +65,11 @@ type HostService struct {
 	State     string   // running, stopped ou "" (inconnu)
 	Listen    []string // adresses TCP en écoute
 	Public    bool     // écoute sur toutes les interfaces ou une adresse publique
-	Vendor    bool     // paquet du dépôt de l'éditeur, hors distribution
-	Binaries  []string // paquets binaires installés de la source : ceux que le geste met à jour
+	// Unsure : écoute sur toutes les interfaces d'une machine sans adresse publique (Public est
+	// alors faux) : exposition à vérifier, voir exposition.go.
+	Unsure   bool
+	Vendor   bool     // paquet du dépôt de l'éditeur, hors distribution
+	Binaries []string // paquets binaires installés de la source : ceux que le geste met à jour
 	// Serveur sans paquet (installé à la main) : son binaire, et d'où vient sa version
 	// (services.FromPath, services.FromBinary ; "" avec une version vide : inconnue).
 	Exe         string

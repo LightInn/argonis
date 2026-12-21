@@ -307,6 +307,7 @@ var columnMigrations = []columnMigration{
 	// colonne, ou pas de correctif) : un correctif de moins de 48 h sur un hôte qui se met à
 	// jour seul n'est pas urgent (autoUpdateAction).
 	addColumn("package_vulns", "fixed_seen", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("targets", "addresses", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {
@@ -567,8 +568,13 @@ type Target struct {
 	RestartServices []string
 	// ContainerEngine (hôte) : le moteur de conteneurs de la machine (services.Engine*, "" : aucun vu).
 	ContainerEngine string
-	Present         bool
-	LastSeen        time.Time
+	// Addresses (hôte) : les adresses de la machine (nil : inconnues), voir report.Report.Addresses.
+	Addresses []string
+	// Exposure : l'exposition déclarée ou constatée (Exposure*, "" : devinée par l'adresse
+	// d'écoute), calculée par l'instantané (exposition.go), jamais enregistrée.
+	Exposure string
+	Present  bool
+	LastSeen time.Time
 }
 
 // SyncTargets enregistre les cibles d'une machine vues lors de l'analyse et marque
@@ -594,8 +600,8 @@ func (s *Store) SyncTargets(ctx context.Context, node string, targets []Target, 
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
 	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest,
-	reboot_pkgs, restart_services, container_engine)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	reboot_pkgs, restart_services, container_engine, addresses)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
 	state=excluded.state, public_ports=excluded.public_ports, coolify_uuid=excluded.coolify_uuid,
 	coolify_name=excluded.coolify_name, coolify_kind=excluded.coolify_kind, coolify_project=excluded.coolify_project,
@@ -603,11 +609,12 @@ ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=exclu
 	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen, project=excluded.project, deploy=excluded.deploy,
 	kernel_pkgs=excluded.kernel_pkgs, reboot_required=excluded.reboot_required, image_digest=excluded.image_digest,
 	reboot_pkgs=excluded.reboot_pkgs, restart_services=excluded.restart_services,
-	container_engine=excluded.container_engine`,
+	container_engine=excluded.container_engine, addresses=excluded.addresses`,
 				t.ID, node, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
 				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform, t.Own,
 				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project, deployJSON(t.Deploy), strings.Join(t.KernelPkgs, "\n"), t.RebootRequired, t.ImageDigest,
-				strings.Join(t.RebootPkgs, "\n"), strings.Join(t.RestartServices, "\n"), t.ContainerEngine)
+				strings.Join(t.RebootPkgs, "\n"), strings.Join(t.RestartServices, "\n"), t.ContainerEngine,
+				strings.Join(t.Addresses, ","))
 			if err != nil {
 				return err
 			}
@@ -662,19 +669,20 @@ func (s *Store) syncedTargets(ctx context.Context, node string) (map[string]sync
 	out := map[string]syncedTarget{}
 	err := s.each(ctx, `SELECT id, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
 	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest,
-	reboot_pkgs, restart_services, container_engine
+	reboot_pkgs, restart_services, container_engine, addresses
 	FROM targets WHERE node=?`, func(rows *sql.Rows) error {
 		var id string
 		var t Target
-		var ports, kernel, deploy, rebootPkgs, restart string
+		var ports, kernel, deploy, rebootPkgs, restart, addrs string
 		var exposed bool
 		var r syncedTarget
 		if err := rows.Scan(&id, &t.Kind, &t.Name, &t.Image, &t.Source, &t.State, &ports, &t.CoolifyUUID, &t.CoolifyName, &t.CoolifyKind,
 			&t.CoolifyProject, &t.CoolifyFQDN, &t.CoolifyGit, &t.Platform, &t.Own, &exposed, &r.present, &r.lastSeen, &t.Project, &deploy,
-			&kernel, &t.RebootRequired, &t.ImageDigest, &rebootPkgs, &restart, &t.ContainerEngine); err != nil {
+			&kernel, &t.RebootRequired, &t.ImageDigest, &rebootPkgs, &restart, &t.ContainerEngine, &addrs); err != nil {
 			return err
 		}
 		t.RebootPkgs, t.RestartServices = splitNonEmpty(rebootPkgs, "\n"), splitNonEmpty(restart, "\n")
+		t.Addresses = splitNonEmpty(addrs, ",")
 		r.kind = t.Kind
 		r.sig = rowSig(node, t, ports, kernel, deploy, exposed)
 		out[id] = r
@@ -694,6 +702,7 @@ func rowSig(node string, t Target, ports, kernel, deploy string, exposed bool) s
 		t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, strconv.FormatBool(t.Platform), strconv.FormatBool(t.Own), strconv.FormatBool(exposed),
 		t.Project, deploy, kernel, strconv.FormatBool(t.RebootRequired), t.ImageDigest,
 		strings.Join(t.RebootPkgs, "\n"), strings.Join(t.RestartServices, "\n"), t.ContainerEngine,
+		strings.Join(t.Addresses, ","),
 	}, "\x1f")
 }
 

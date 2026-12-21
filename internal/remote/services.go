@@ -18,8 +18,11 @@ type Service struct {
 	State    string   `json:"state"`    // running, stopped ou "" (inconnu)
 	Listen   []string `json:"listen"`   // adresses TCP en écoute
 	Public   bool     `json:"public"`   // écoute sur toutes les interfaces ou une adresse publique : ses failles sont exposées
-	Vendor   bool     `json:"vendor"`   // paquet du dépôt de l'éditeur, hors distribution
-	Branch   string   `json:"branch"`   // branche (« 15 », « 7.0 »)
+	// PublicUnsure : écoute sur toutes les interfaces d'une machine sans adresse publique
+	// (public est alors faux) : exposition à vérifier.
+	PublicUnsure bool   `json:"public_unsure,omitempty"`
+	Vendor       bool   `json:"vendor"` // paquet du dépôt de l'éditeur, hors distribution
+	Branch       string `json:"branch"` // branche (« 15 », « 7.0 »)
 	// Fin de support (endoflife.date ; absents quand la source est coupée ou ne connaît pas la branche).
 	Latest string `json:"latest,omitempty"` // dernière version publiée de la branche
 	EOL    string `json:"eol,omitempty"`    // fin de support de la branche (AAAA-MM-JJ)
@@ -115,7 +118,7 @@ func ServicesOf(v store.HostServicesView) ([]Service, *ServicesSummary) {
 		h := x.HostService
 		out = append(out, Service{
 			Name: h.Name, Label: h.Label, Category: h.Category, Version: h.Version, Package: h.Package, State: h.State,
-			Listen: nonNil(h.Listen), Public: h.Public, Vendor: h.Vendor, Branch: h.Branch,
+			Listen: nonNil(h.Listen), Public: h.Public, PublicUnsure: h.Unsure, Vendor: h.Vendor, Branch: h.Branch,
 			Latest: h.Latest, EOL: date(h.EOL), Ended: h.Ended, Exe: h.Exe, VersionFrom: h.VersionFrom,
 			Running: h.Running(), LocalOnly: h.LocalOnly(), Behind: h.Behind(), Vulns: x.Vulns, Urgent: x.Urgent, Priority: x.Priority,
 			Risks: risksOf(h.Risks()),

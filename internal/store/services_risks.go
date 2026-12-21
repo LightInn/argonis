@@ -116,7 +116,7 @@ func hardenActions(acc map[string]*actAcc, sn *snapshot) {
 		hs := sn.services[t.ID]
 		for j := range hs {
 			h := &hs[j]
-			if openDB(h) || len(h.Risks()) == 0 {
+			if (openDB(h) && !h.Unsure) || len(h.Risks()) == 0 { // ouverte : ses réglages vont dans « Fermer »
 				continue
 			}
 			k := ActHarden + "|" + t.ID + "|" + h.Name + "|" + h.Package
@@ -160,7 +160,10 @@ func hardenSteps(a *Action, x *actAcc) ([]string, string) {
 		}
 	}
 	steps := riskSteps(rs)
-	if !h.Public {
+	switch {
+	case h.Unsure:
+		steps = append(steps, h.Label+" écoute sur toutes les interfaces d'une machine sans adresse publique : tout le réseau local le joint, et Internet aussi si un port lui est redirigé. Ce réglage reste à corriger.")
+	case !h.Public:
 		steps = append(steps, h.Label+" n'est pas ouvert sur Internet : ce réglage reste à corriger, une application de la machine ou du réseau local peut l'exploiter, et il suffira d'ouvrir le port pour l'exposer.")
 	}
 	a.Verify = fixCheck(h, rs) // lecture seule : utile même sans commande

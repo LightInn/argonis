@@ -164,6 +164,10 @@ type Report struct {
 	RestartServices []string `json:"restart_services,omitempty"`
 	// ContainerEngine : le moteur de conteneurs de la machine (services.Engine* ; "" : aucun vu).
 	ContainerEngine string `json:"container_engine,omitempty"`
+	// Addresses : les adresses de la machine (ni boucle locale ni lien), lues dans /proc/net.
+	// Absent : inconnues (invité lu de l'extérieur, secondaire plus ancien). Aucune publique :
+	// une écoute sur toutes les interfaces n'est qu'une exposition à vérifier.
+	Addresses []string `json:"addresses,omitempty"`
 	// Services : services reconnus sur l'hôte (bases de données, serveurs web…), voir
 	// internal/services. Absent d'un secondaire plus ancien.
 	Services []Service `json:"services,omitempty"`

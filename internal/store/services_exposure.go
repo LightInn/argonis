@@ -32,6 +32,10 @@ type exposure struct {
 	// Base de l'hôte : la machine fait tourner des conteneurs (Docker ou pods), qui la joignent
 	// par le pont et non par 127.0.0.1 (services.Engine*, "" : aucun).
 	containers string
+	// check : la machine n'a aucune adresse publique et rien n'est déclaré : exposition à
+	// vérifier, pas urgente (exposition.go) ; addrs : ses adresses.
+	check bool
+	addrs []string
 }
 
 // covers : le constat est celui de la base exposée (un paquet de son service, ou le conteneur).
@@ -41,7 +45,7 @@ func (e exposure) covers(sn *snapshot, f *Finding) bool {
 
 // openDB : le service est une base ou un cache qui tourne et écoute en public.
 func openDB(h *HostService) bool {
-	return h.Public && h.State == services.StateRunning && (h.Category == services.CatDB || h.Category == services.CatCache)
+	return (h.Public || h.Unsure) && h.State == services.StateRunning && (h.Category == services.CatDB || h.Category == services.CatCache)
 }
 
 // openDBs : les bases joignables d'Internet, par cible, calculées une fois par instantané.
@@ -56,6 +60,7 @@ func (sn *snapshot) openDBs() map[string][]exposure {
 				if h := &hs[j]; openDB(h) {
 					sn.open[t.ID] = append(sn.open[t.ID], exposure{
 						key: ActExpose + "|" + t.ID + "|" + h.Name + "|" + h.Package, t: t, svc: h, containers: engineOf(t, ctrs),
+						check: h.Unsure, addrs: t.Addresses,
 					})
 				}
 			}
@@ -96,7 +101,7 @@ func (sn *snapshot) nodeContainers() map[string]string {
 // réduire l'exposition de la cible, ou fermer la base exposée qui le porte (un geste, pas deux).
 func (sn *snapshot) mitigateKeyOf(f *Finding) string {
 	for _, e := range sn.openDBs()[f.TargetID] {
-		if e.covers(sn, f) {
+		if !e.check && e.covers(sn, f) { // une exploitée exposée ne se range pas sous « Vérifier »
 			return e.key
 		}
 	}
@@ -117,7 +122,7 @@ func exposeActions(acc map[string]*actAcc, sn *snapshot) {
 			}
 			acc[e.key] = &actAcc{
 				a: Action{
-					ID: e.key, Kind: ActExpose, Project: project, Ecosystem: eco, Deploy: t.Deploy,
+					ID: e.key, Kind: ActExpose, Project: project, Ecosystem: eco, Deploy: t.Deploy, ToCheck: e.check,
 					Targets: []ActionTarget{{ID: t.ID, Name: t.Name, Node: t.Node}},
 				},
 				vulns: map[string]bool{}, targets: map[string]bool{t.ID: true}, via: map[string]int{}, ecos: ecos,
@@ -131,11 +136,15 @@ func exposeActions(acc map[string]*actAcc, sn *snapshot) {
 const (
 	prioExposed = 90
 	prioEnded   = 75
+	// prioCheck : exposition à vérifier, sous le seuil « urgent ».
+	prioCheck = 50
 )
 
 // headline marque urgents les gestes de tête : base ouverte sur Internet, base en fin de support.
 func headline(a *Action) {
 	switch {
+	case a.Kind == ActExpose && a.ToCheck:
+		a.Priority = max(a.Priority, prioCheck)
 	case a.Kind == ActExpose:
 		a.Urgent, a.Priority = true, max(a.Priority, prioExposed)
 	case a.Kind == ActService && a.Service != nil && a.Service.Migrate && dbCategory(a.Service.Name):
@@ -146,6 +155,8 @@ func headline(a *Action) {
 // headRank : l'ordre des gestes de tête parmi les urgents (le plus haut d'abord).
 func headRank(a *Action) int {
 	switch {
+	case a.ToCheck:
+		return 0
 	case a.Kind == ActExpose && a.Service != nil && len(a.Service.Risks) > 0:
 		return 3
 	case a.Kind == ActExpose:
@@ -172,6 +183,10 @@ func exposeSteps(a *Action, x *actAcc) ([]string, string) {
 		return nil, ""
 	}
 	ports := h.Ports()
+	if x.exp.check {
+		a.Service = actionService(h, h.Risks())
+		return checkSteps(a, x.exp, h.Label, ports, h.Label+" écoute sur "+strings.Join(publicListen(h.Listen), ", ")+", toutes les interfaces")
+	}
 	where := ""
 	if len(a.Targets) > 0 {
 		where = " sur " + a.Targets[0].Name
@@ -188,7 +203,7 @@ func exposeSteps(a *Action, x *actAcc) ([]string, string) {
 	steps := make([]string, 0, 5+len(rs))
 	steps = append(steps,
 		"Constaté : "+h.Label+" écoute sur "+strings.Join(publicListen(h.Listen), ", ")+", une adresse joignable de l'extérieur"+listenWhere(h)+". "+
-			"Argonis ne voit pas le pare-feu : s'il filtre déjà ce port, la vérification depuis une autre machine le dira.",
+			"Argonis ne voit pas le pare-feu : s'il filtre déjà ce port, la vérification depuis une autre machine le dira, et l'étiquette "+LabelInternal+" sur la machine le dit à Argonis.",
 		noteOpenDB)
 	steps = append(steps, riskSteps(rs)...)
 	cmd, how := closeCommand(h, a.Deploy, x.exp.containers)

@@ -600,10 +600,32 @@ func (c *Collector) Match(ctx context.Context) error {
 	if err := m.downloadAll(ctx, stale); err != nil {
 		return err
 	}
-	if err := m.loadKnown(ctx); err != nil {
+	all, err := m.rereadAll(ctx)
+	if err != nil {
 		return err
 	}
-	return m.link(ctx)
+	if err := m.loadKnown(ctx, all); err != nil {
+		return err
+	}
+	if err := m.link(ctx); err != nil {
+		return err
+	}
+	if all {
+		// Les liens écrits viennent tous de cette version : les tours suivants s'y fient.
+		return c.Store.SetMeta(ctx, store.MetaMatchVersion, c.Version)
+	}
+	return nil
+}
+
+// rereadAll : faut-il relire toutes les fiches déjà en base, même celles dont les liens sont
+// écrits ? Oui au premier rapprochement d'une version d'Argonis (sa lecture des versions
+// corrigées a pu changer), et sans version connue.
+func (m *matchRun) rereadAll(ctx context.Context) (bool, error) {
+	if m.c.Version == "" {
+		return true, nil
+	}
+	v, err := m.c.Store.Meta(ctx, store.MetaMatchVersion)
+	return v != m.c.Version, err
 }
 
 // matchRun est un rapprochement en cours : les réponses d'OSV pour chaque paquet, et ce
@@ -793,27 +815,69 @@ func (m *matchRun) fail(id string, err error) {
 	m.mu.Unlock()
 }
 
-// loadKnown relit une à une les fiches déjà à jour en base.
-func (m *matchRun) loadKnown(ctx context.Context) error {
-	for id := range m.byVuln {
+// loadKnown complète ce que le rattachement doit savoir des fiches déjà à jour en base, sans
+// téléchargement. Une fiche inchangée dont chaque paquet touché a déjà son lien en base n'est
+// pas relue : la version corrigée écrite vaut toujours (même fiche, même version du paquet),
+// et une fiche retirée n'a pas de lien. Seules les autres (un paquet nouveau ou d'une autre
+// version, une fiche retirée, ou toutes si all) sont relues et analysées : relire et décoder
+// chaque fiche à chaque tour était l'essentiel du CPU d'un rapprochement où rien ne change.
+func (m *matchRun) loadKnown(ctx context.Context, all bool) error {
+	var links map[store.PkgKey]map[string]string
+	if !all {
+		var err error
+		if links, err = m.c.Store.KnownLinks(ctx); err != nil {
+			return err
+		}
+	}
+	var reread []string
+	for id, pkgs := range m.byVuln {
 		if m.digested[id] || m.failed[id] != nil {
 			continue
 		}
+		if !all && m.fromLinks(id, pkgs, links) {
+			continue
+		}
+		reread = append(reread, id)
+	}
+	slices.Sort(reread)
+	err := m.c.Store.EachVulnRaw(ctx, reread, func(id, raw string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		sv, err := m.c.Store.GetVuln(ctx, store.WholeFleet, id)
-		var v *osvschema.Vulnerability
-		if err == nil {
-			v, err = osv.ParseVuln([]byte(sv.Raw))
-		}
+		v, err := osv.ParseVuln([]byte(raw))
 		if err != nil {
 			m.loadErr[id] = fmt.Errorf("%s: %w", id, err)
-			continue
+			return nil
 		}
 		m.digest(id, v)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range reread {
+		if !m.digested[id] && m.loadErr[id] == nil {
+			m.loadErr[id] = fmt.Errorf("%s: %w", id, errVulnGone)
+		}
 	}
 	return nil
+}
+
+// errVulnGone : une fiche connue au début du rapprochement n'est plus en base (purgée entre-temps).
+var errVulnGone = errors.New("fiche absente de la base")
+
+// fromLinks reprend des liens en base la version corrigée de la fiche id pour chacun de ses
+// paquets ; faux (rien n'est repris) si l'un d'eux n'a pas encore ce lien.
+func (m *matchRun) fromLinks(id string, pkgs []int, links map[store.PkgKey]map[string]string) bool {
+	for _, i := range pkgs {
+		if _, ok := links[m.keys[i]][id]; !ok {
+			return false
+		}
+	}
+	for _, i := range pkgs {
+		m.fixedOf[pairKey{i, id}] = links[m.keys[i]][id]
+	}
+	return true
 }
 
 // link rattache les failles aux paquets. Un paquet dont une fiche manque garde ses

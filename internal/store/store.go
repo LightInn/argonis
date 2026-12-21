@@ -1092,7 +1092,7 @@ func linkChanges(sets []PackageVulns, known map[PkgKey]map[string]string) []link
 }
 
 // knownLinks lit les failles déjà rattachées aux paquets donnés (faille → version corrigée) :
-// tous les liens d'une traite pour un rapprochement complet, paquet par paquet sinon.
+// tous les liens d'une traite pour un rapprochement complet (ou sets nil), paquet par paquet sinon.
 func (s *Store) knownLinks(ctx context.Context, sets []PackageVulns) (map[PkgKey]map[string]string, error) {
 	out := make(map[PkgKey]map[string]string, len(sets))
 	scan := func(rows *sql.Rows) error {
@@ -1110,7 +1110,7 @@ func (s *Store) knownLinks(ctx context.Context, sets []PackageVulns) (map[PkgKey
 		return nil
 	}
 	const q = `SELECT ecosystem, name, version, vuln_id, fixed FROM package_vulns`
-	if len(sets) > 64 {
+	if sets == nil || len(sets) > 64 {
 		return out, s.each(ctx, q, scan)
 	}
 	for _, set := range sets {
@@ -1133,6 +1133,35 @@ type Vuln struct {
 	Modified   time.Time
 	References []string
 	Raw        string
+}
+
+// KnownLinks lit toutes les failles rattachées aux paquets (paquet → faille → version corrigée).
+func (s *Store) KnownLinks(ctx context.Context) (map[PkgKey]map[string]string, error) {
+	return s.knownLinks(ctx, nil)
+}
+
+// EachVulnRaw lit la fiche OSV brute des failles ids, par lots, et appelle fn pour chacune
+// trouvée (dans un ordre quelconque). Une seule requête par lot, au lieu de GetVuln par fiche.
+func (s *Store) EachVulnRaw(ctx context.Context, ids []string, fn func(id, raw string) error) error {
+	const chunk = 500
+	for i := 0; i < len(ids); i += chunk {
+		part := ids[i:min(i+chunk, len(ids))]
+		args := make([]any, len(part))
+		for j, id := range part {
+			args[j] = id
+		}
+		q := `SELECT id, raw FROM vulns WHERE id IN (?` + strings.Repeat(`, ?`, len(part)-1) + `)`
+		if err := s.each(ctx, q, func(r *sql.Rows) error {
+			var id, raw string
+			if err := r.Scan(&id, &raw); err != nil {
+				return err
+			}
+			return fn(id, raw)
+		}, args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // VulnModified renvoie la date de modification connue d'une faille.

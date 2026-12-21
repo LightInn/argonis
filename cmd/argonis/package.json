@@ -1,6 +1,6 @@
 {
   "name": "argonis",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "private": true,
   "description": "Le serveur Argonis (binaire Go). Seule la version sert : elle donne le tag vX.Y.Z."
 }

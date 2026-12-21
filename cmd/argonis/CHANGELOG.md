@@ -1,5 +1,19 @@
 # Changelog — Argonis (serveur)
 
+## [0.16.0] - 2026-12-21
+
+### Nouveautés
+
+- Une base ou un cache ouverts sur Internet alertent enfin, sans attendre une faille : `ARGONIS [10.0/10] #EXPOSITION - machine` / « Fermer Redis à Internet sur machine (port 6379 ouvert, sans mot de passe)… » / lien (à fermer). Une fois par machine et par service ; tout de suite sans mot de passe, dans le message du jour sinon ; de nouveau si la base rouvre après plus d'un jour fermée, pas après un simple redémarrage. Jamais pour une exposition déclarée interne, « à vérifier » ou décidée. Le rapport de la semaine la nomme en tête, et une exposition « à vérifier » y compte comme un geste à faire, plus comme de l'entretien.
+
+### Corrections
+
+- `argonis passkey add` affiche l'adresse réelle du dashboard : celle réglée (réglage ou `ARGONIS_DASHBOARD_URL`), avec son schéma, et non plus un `https://` forcé. Pour une adresse en clair, une adresse IP ou une écoute locale, il donne aussi la commande du tunnel SSH et l'adresse locale où enregistrer la passkey. La carte d'installation propose un domaine en HTTPS déjà connu (celui d'une passkey) plutôt que l'adresse IP de la requête. Elle accepte toujours une adresse `http://`, mais dit qu'elle est en clair.
+- Dashboard : un dashboard servi en clair depuis Internet le dit en tête de l'Aperçu (« Ce dashboard est servi en clair : mot de passe et session lisibles sur le réseau »), avec le lien vers la marche à suivre. Avec un mot de passe, le navigateur ne voyait jamais la page de connexion qui l'avertissait. Jamais en HTTPS (direct ou derrière un proxy de confiance), en boucle locale ni par tunnel SSH. Un administrateur peut accepter ce risque : la décision est gardée, rappelée dans Réglages › Accès, qui permet de la retirer.
+- À faire : le détail d'un geste nomme toujours ses cibles en liens, même quand le résumé de la ligne les donne déjà ; on passe d'un geste à la page de sa cible en un clic.
+- À faire : un seul compte des gestes. L'en-tête, l'onglet « Tous » et ceux des genres comptent les gestes à faire, sans les gestes décidés, annoncés à part (« 2 gestes décidés sont à part, en bas » et le pli « Décidés », qui compte des gestes et non des lignes).
+- Dashboard : la première page affichée après une analyse montre déjà ses résultats, et toutes les parties d'une page lisent les mêmes données. Avant, la page qui suivait une écriture du collecteur montrait encore l'état d'avant, et la suivante le nouveau (« 1 geste urgent » à l'Aperçu quand À faire en comptait 4, le temps d'un rechargement). Pendant une analyse, les pages ne l'attendent toujours pas.
+
 ## [0.15.0] - 2026-12-21
 
 ### Nouveautés

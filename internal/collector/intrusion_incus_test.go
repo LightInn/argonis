@@ -125,3 +125,20 @@ func TestIncusReaderMapsLinkLoop(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// Le préfixe des remèdes d'une instance : son projet et son nom, protégés pour le shell.
+func TestIncusExecPrefix(t *testing.T) {
+	for _, c := range []struct {
+		in   incus.Instance
+		want intrusion.On
+	}{
+		{incus.Instance{Name: "web1"}, "incus exec web1"},
+		{incus.Instance{Name: "web1", Project: "default"}, "incus exec web1"},
+		{incus.Instance{Name: "app", Project: "clients"}, "incus exec --project clients app"},
+		{incus.Instance{Name: "a b", Project: "x$(id -un)"}, "incus exec --project 'x$(id -un)' 'a b'"},
+	} {
+		if got := incusExec(c.in); got != c.want {
+			t.Errorf("%+v : %q, attendu %q", c.in, got, c.want)
+		}
+	}
+}

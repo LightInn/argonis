@@ -35,7 +35,7 @@ func TestRestartServices(t *testing.T) {
 	if len(r) != 1 || r[0].Title != "Redémarrer nginx et postgresql@15-main sur h1" || r[0].Fixes != 0 || r[0].Restart == nil {
 		t.Fatalf("geste : %+v", r)
 	}
-	if r[0].Command != "sudo systemctl restart nginx.service 'postgresql@15-main.service'" {
+	if r[0].Command != "sudo systemctl restart nginx.service postgresql@15-main.service" { // @ n'est pas lu par le shell
 		t.Errorf("commande : %q", r[0].Command)
 	}
 	if plan.Open != 0 || plan.Fixable != 0 {

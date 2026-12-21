@@ -467,7 +467,7 @@ func TestIntrusionAlertOnePerMachine(t *testing.T) {
 		{Check: "cles-ssh", Key: "key:root:SHA256:A", Path: "/root/.ssh/authorized_keys", Change: "added", Severity: "haute", Title: "Nouveau : " + key},
 		{Check: "comptes", Key: "user:bob", Change: "added", Severity: "haute", Title: "Nouveau : Compte bob"},
 		{Check: "cron", Key: "cron:/etc/cron.d/certbot", Change: "added", Severity: "basse", Title: "Nouveau : certbot"},
-	})
+	}, "")
 	want := "[haute] Nouveau : Clé SSH autorisée pour root (+1). Pas vous : retirez sa ligne de /root/.ssh/authorized_keys"
 	if !ok || ev.Subject != "infra.vm1" || ev.Summary != want || ev.Link != "https://argonis.exemple.org/intrusions" || ev.Urgent {
 		t.Fatalf("alerte = %+v", ev)
@@ -475,7 +475,7 @@ func TestIntrusionAlertOnePerMachine(t *testing.T) {
 	if !ev.Max {
 		t.Fatal("une clé sur root ou un nouveau compte : priorité la plus haute (ntfy 5)")
 	}
-	if ev, _ := intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{{Check: "cron", Key: "cron:/etc/cron.d/x", Change: "added", Severity: "haute", Title: "Nouveau : tâche"}}); ev.Max {
+	if ev, _ := intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{{Check: "cron", Key: "cron:/etc/cron.d/x", Change: "added", Severity: "haute", Title: "Nouveau : tâche"}}, ""); ev.Max {
 		t.Fatal("une tâche planifiée seule n'est pas en priorité la plus haute")
 	}
 	if len([]rune(ev.Summary)) > alertSummaryMax || strings.Contains(ev.Body(), "…") {
@@ -484,12 +484,17 @@ func TestIntrusionAlertOnePerMachine(t *testing.T) {
 	ev, _ = intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{
 		{Check: "ports", Key: "tcp:0.0.0.0:4444", Change: "added", Severity: "haute", Title: "Nouveau : port 4444"},
 		{Check: "comptes", Key: "uid0:toor", Change: "rule", Severity: "critique", Title: "Second compte UID 0 : toor"},
-	})
+	}, "")
 	if !strings.HasPrefix(ev.Summary, "[critique] Second compte UID 0 : toor (+1). Pas vous : ") || !ev.Urgent || !ev.Max {
 		t.Fatalf("la règle d'abord : %+v", ev)
 	}
-	if _, ok := intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{{Change: "added", Severity: "basse", Title: "Nouveau : certbot"}}); ok {
+	if _, ok := intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{{Change: "added", Severity: "basse", Title: "Nouveau : certbot"}}, ""); ok {
 		t.Fatal("alerte sous le seuil")
+	}
+	// Une instance : la commande se lance depuis l'hôte, dans l'instance, jamais sur l'hôte.
+	ev, _ = intrusionAlert(cfg, "infra.vm1", []store.IntrusionSignal{{Check: "comptes", Key: "user:bob", Change: "added", Severity: "haute", Title: "Nouveau : Compte bob"}}, "incus exec vm1")
+	if !strings.Contains(ev.Summary, "Pas vous : verrouillez-le sans le supprimer (incus exec vm1 -- sh -c 'usermod -L -e 1 bob')") {
+		t.Fatalf("alerte d'une instance : %q", ev.Summary)
 	}
 }
 

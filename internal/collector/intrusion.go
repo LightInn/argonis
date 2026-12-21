@@ -25,6 +25,9 @@ import (
 type IntrusionTarget struct {
 	Node   string
 	Reader intrusion.Reader
+	// On : où lancer les remèdes de ses alertes (« incus exec web1 » pour une instance, vide
+	// pour l'hôte) : une commande lancée sur l'hôte toucherait le fichier de même nom de l'hôte.
+	On intrusion.On
 }
 
 // IntrusionSource est implémentée par les MachineSource qui savent lire les fichiers de leurs
@@ -271,7 +274,7 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 	}
 	slog.Info("contrôle d'intrusion", "machine", tg.Node, "contrôles", len(res.Ran), "impossibles", len(res.Unreadable), "indisponibles", len(res.Unavailable),
 		"fichiers", res.Files, "octets", res.Bytes, "durée", res.Elapsed.Round(time.Millisecond), "cpu", cpu.Round(time.Millisecond))
-	ev, ok = intrusionAlert(cfg, tg.Node, fresh)
+	ev, ok = intrusionAlert(cfg, tg.Node, fresh, tg.On)
 	return ev, ok, first
 }
 
@@ -292,7 +295,7 @@ func sevRank(s string) int {
 // seule : la machine (sujet), le changement le plus grave, combien d'autres, et que faire si
 // ce n'est pas vous. Un ajout d'origine (gravité basse) et une mise à jour de paquets
 // ordinaire (aucun signal) n'en produisent pas.
-func intrusionAlert(cfg intrusionConfig, node string, fresh []store.IntrusionSignal) (notify.Event, bool) {
+func intrusionAlert(cfg intrusionConfig, node string, fresh []store.IntrusionSignal, on intrusion.On) (notify.Event, bool) {
 	floor := sevRank(cfg.alertMin)
 	if floor == 0 {
 		floor = sevRank("haute")
@@ -317,7 +320,7 @@ func intrusionAlert(cfg intrusionConfig, node string, fresh []store.IntrusionSig
 	if len(ss) > 1 {
 		sum += fmt.Sprintf(" (+%d)", len(ss)-1)
 	}
-	if act := notMineAction(top); act != "" {
+	if act := notMineAction(top, on); act != "" {
 		sum = fitSummary(sum + ". Pas vous : " + act)
 	}
 	most := slices.ContainsFunc(ss, func(s store.IntrusionSignal) bool {
@@ -350,11 +353,11 @@ func alertTitle(t string) string {
 }
 
 // notMineAction : le premier geste si le changement n'est pas de l'utilisateur.
-func notMineAction(s store.IntrusionSignal) string {
+func notMineAction(s store.IntrusionSignal, on intrusion.On) string {
 	if s.Change == "removed" {
 		return "remettez-le tel qu'il était, la page dit comment"
 	}
-	return intrusion.IfNotMine(s.Check, s.Key, s.Path)
+	return on.IfNotMine(s.Check, s.Key, s.Path)
 }
 
 func intrusionLink(cfg intrusionConfig) string {

@@ -22,6 +22,7 @@ import (
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/kube"
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/shell"
 )
 
 // IncusAPI est la partie du client Incus utilisée ici.
@@ -296,6 +297,15 @@ func openK3s(in incus.Instance, kc incus.Kubeconfig) (Runtime, error) {
 	return cl, nil
 }
 
+// incusExec : le début de commande qui lance un remède dans l'instance, depuis l'hôte.
+func incusExec(in incus.Instance) intrusion.On {
+	on := "incus exec"
+	if in.Project != "" && in.Project != incus.DefaultProject {
+		on += " --project " + shell.Word(in.Project)
+	}
+	return intrusion.On(on + " " + shell.Word(in.Name))
+}
+
 // IntrusionTargets rend les instances démarrées, lisibles par l'API de fichiers d'Incus, pour
 // les contrôles d'intrusion. Une instance arrêtée n'est pas contrôlée.
 func (s *IncusSource) IntrusionTargets(ctx context.Context, host string) ([]IntrusionTarget, []string, error) {
@@ -326,7 +336,7 @@ func (s *IncusSource) IntrusionTargets(ctx context.Context, host string) ([]Intr
 		if !in.Running() {
 			rd = stoppedReader{}
 		}
-		out = append(out, IntrusionTarget{Node: node, Reader: rd})
+		out = append(out, IntrusionTarget{Node: node, Reader: rd, On: incusExec(in)})
 	}
 	return out, warns, nil
 }

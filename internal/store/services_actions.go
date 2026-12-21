@@ -9,6 +9,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
+	"github.com/LightInn/argonis/internal/shell"
 )
 
 // Gestes des services de l'hôte (ActService).
@@ -267,14 +268,8 @@ func packageUpgrade(eco string, pkgs []string) string {
 	return ""
 }
 
-// shellWord : un mot sûr pour le shell, tel quel s'il n'a que des caractères de nom de paquet,
-// sinon entre apostrophes.
-func shellWord(s string) string {
-	if services.ValidName(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
+// shellWord : un mot sûr pour le shell (shell.Word).
+func shellWord(s string) string { return shell.Word(s) }
 
 // stateSteps : ce que l'état du service ajoute (écoute publique, arrêté).
 func stateSteps(h *HostService, sv *ActionService) []string {

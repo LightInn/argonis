@@ -718,13 +718,13 @@ func TestIntrusionRemediesOnGuest(t *testing.T) {
 		}
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	if !strings.Contains(body, "(incus exec web1 -- usermod -L -e 1 toor)") {
+	if !strings.Contains(body, "(incus exec web1 -- sh -c &#39;usermod -L -e 1 toor&#39;)") {
 		t.Error("le remède de l'instance ne passe pas par incus exec")
 	}
 	if !strings.Contains(body, "(usermod -L -e 1 toor)") {
 		t.Error("le remède de l'hôte se lance sur l'hôte")
 	}
-	if strings.Count(body, "usermod -L -e 1 toor)") != 2 {
-		t.Errorf("le remède est répété : %d fois", strings.Count(body, "usermod -L -e 1 toor)"))
+	if n := strings.Count(body, "usermod -L -e 1 toor"); n != 2 {
+		t.Errorf("le remède est répété : %d fois", n)
 	}
 }

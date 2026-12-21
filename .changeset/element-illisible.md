@@ -11,4 +11,4 @@ Désormais :
 - les conteneurs Incus se lisent depuis l'hôte, sous leur racine : liens confinés au conteneur, fichiers normaux seulement, taille bornée, délai par opération ;
 - une machine non vérifiée ne promet plus d'être « complétée au prochain passage » : la page dit qu'un signal peut manquer tant que la cause reste.
 
-Sur une instance, les remèdes, les commandes de vérification et les conseils « si ce n'est pas vous » se lancent depuis l'hôte (`incus exec <instance> -- …`, `pct exec <id> -- …`). « Pour revenir en arrière », qui répétait la première étape, disparaît de la page.
+Sur une instance, les remèdes, les commandes de vérification et les conseils « si ce n'est pas vous » se lancent depuis l'hôte (`incus exec <instance> -- sh -c '…'`, `pct exec <id> -- sh -c '…'`), sur la page, dans l'API et dans l'alerte. Chaque valeur lue sur la machine (chemin, compte, unité) est protégée pour le shell : un nom choisi par un intrus ne s'exécute jamais. « Pour revenir en arrière », qui répétait la première étape, disparaît de la page.

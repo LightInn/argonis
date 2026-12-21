@@ -1,6 +1,9 @@
 package intrusion
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +71,7 @@ func TestRemediesOnGuest(t *testing.T) {
 	on := On("incus exec web1")
 	since := time.Date(2026, 12, 19, 14, 2, 0, 0, time.UTC)
 	steps := on.NotMe("comptes", "user:mallory", "", "", "added", since)
-	if !strings.Contains(steps[0], "(incus exec web1 -- usermod -L -e 1 mallory)") || !strings.Contains(steps[0], "(incus exec web1 -- loginctl terminate-user mallory)") {
+	if !strings.Contains(steps[0], "(incus exec web1 -- sh -c 'usermod -L -e 1 mallory')") || !strings.Contains(steps[0], "(incus exec web1 -- sh -c 'loginctl terminate-user mallory')") {
 		t.Errorf("couper l'accès : %q", steps[0])
 	}
 	if !strings.Contains(steps[1], `incus exec web1 -- sh -c 'journalctl --since "2026-12-19 14:02 UTC" > /root/traces.log'`) {
@@ -77,7 +80,7 @@ func TestRemediesOnGuest(t *testing.T) {
 	if v := on.Verify("systemd", "unit:x.service", "/etc/systemd/system/x.service", ""); v != "incus exec web1 -- sh -c 'systemctl cat x.service && systemctl status x.service'" {
 		t.Errorf("vérifier : %q", v)
 	}
-	if h := on.IfNotMine("ports", "tcp:0.0.0.0:4444", ""); !strings.Contains(h, `(incus exec web1 -- ss -lntup 'sport = :4444')`) {
+	if h := on.IfNotMine("ports", "tcp:0.0.0.0:4444", ""); !strings.Contains(h, `(incus exec web1 -- sh -c 'ss -lntup '\''sport = :4444'\''')`) {
 		t.Errorf("port : %q", h)
 	}
 	if s := NotMe("comptes", "user:mallory", "", "", "added", since)[0]; strings.Contains(s, "incus") {
@@ -93,5 +96,59 @@ func TestRemediesForUnreadable(t *testing.T) {
 	}
 	if v := Verify("systemd", "illisible:/etc/systemd/system/enorme.timer", "/etc/systemd/system/enorme.timer", ""); v != "ls -l /etc/systemd/system/enorme.timer && stat -L /etc/systemd/system/enorme.timer" {
 		t.Errorf("vérifier : %q", v)
+	}
+}
+
+// Les valeurs viennent de la machine, peut-être compromise : un nom de compte, un chemin ou une
+// unité choisis par un intrus ne s'exécutent jamais, ni dans le shell de l'hôte qui lance la
+// commande d'un invité, ni dans l'invité, ni sur la machine elle-même. Les commandes sont
+// lancées par sh, chaque programme remplacé par un script qui ne fait rien (incus, lui, lance
+// ce qui suit « -- », comme dans l'invité).
+func TestRemediesNeverRunValues(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("pas de sh")
+	}
+	dir, bin := t.TempDir(), t.TempDir()
+	stub := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!"+sh+"\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{"usermod", "loginctl", "mkdir", "mv", "systemctl", "ssh-keygen", "ufw", "getent", "passwd", "last", "ls", "stat"} {
+		stub(p, "exit 0")
+	}
+	stub("incus", `shift 3; exec "$@"`) // incus exec web1 -- <commande>
+	stub("sh", `exec `+sh+` "$@"`)
+	const bad = "a$(touch pwned)'b c`touch pwned`;touch pwned"
+	run := func(name, cmd string) {
+		t.Helper()
+		c := exec.CommandContext(t.Context(), sh, "-c", cmd)
+		c.Dir, c.Env = dir, []string{"PATH=" + bin}
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Errorf("%s : %q ne se lance pas : %v %s", name, cmd, err, out)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "pwned")); err == nil {
+			t.Fatalf("%s : une valeur s'est exécutée : %q", name, cmd)
+		}
+	}
+	for _, on := range []On{"", "incus exec web1"} {
+		run("vérifier une unité", on.Verify("systemd", "unit:x"+bad+".service", "", ""))
+		run("vérifier un compte", on.Verify("comptes", "user:"+bad, "", ""))
+		run("vérifier un illisible", on.Verify("cron", "illisible:/etc/cron.d/"+bad, "/etc/cron.d/"+bad, ""))
+		run("verrouiller", on.run("usermod -L -e 1 "+w(bad)))
+		run("quarantaine", on.quarantine("/etc/cron.d/"+bad))
+		for _, text := range []string{
+			on.NotMe("comptes", "user:"+bad, "", "", "added", time.Now())[0],
+			on.Undo("systemd", "unit:x"+bad+".service", "", "", "added"),
+			on.IfNotMine("cles-ssh", "key:root:SHA256:x", "/root/.ssh/"+bad),
+			on.NotMe("connexions-ssh", "ssh:"+bad+"@198.51.100.7", "", "", "added", time.Now())[0],
+		} {
+			// La phrase peut nommer la valeur ; une commande, jamais sans apostrophes.
+			if strings.Contains(text, "-e 1 "+bad) || strings.Contains(text, "terminate-user "+bad) || strings.Contains(text, "usermod -L "+bad) ||
+				strings.Contains(text, "--now x"+bad) || strings.Contains(text, "-lf /root/.ssh/"+bad) {
+				t.Errorf("valeur insérée telle quelle : %q", text)
+			}
+		}
 	}
 }

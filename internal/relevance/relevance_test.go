@@ -79,6 +79,14 @@ func TestAssess(t *testing.T) {
 			Ecosystem: "Go", Package: "stdlib", Exposed: true,
 			Locations: []string{"app/node_modules/@esbuild/linux-x64/bin/esbuild", "usr/local/bin/server"},
 		}, Relevant, "exposed"},
+		{"Go : démon livré par npm (cloudflared), pas un outil de build", Input{
+			Ecosystem: "Go", Package: "stdlib", Exposed: true, Vuln: Features{Imports: map[string][]string{"stdlib": {"net/http"}}},
+			Facts:     PkgFacts{Reach: true, Linked: []string{"net/http"}},
+			Locations: []string{"app/node_modules/cloudflared/bin/cloudflared"},
+		}, Relevant, "go_linked"},
+		{"Go : ancien paquet par plateforme d'esbuild", Input{
+			Ecosystem: "Go", Package: "stdlib", Exposed: true, Locations: []string{"app/node_modules/esbuild-linux-64/bin/esbuild"},
+		}, Unlikely, "tooling_location"},
 		{"npm sous node_modules : pas un binaire Go", Input{Ecosystem: "npm", Package: "esbuild", Exposed: true, Locations: []string{"app/node_modules/esbuild/package.json"}}, Relevant, "exposed"},
 		{"Go : binaire non analysé", Input{Ecosystem: "Go", Package: "stdlib", Vuln: Features{Imports: map[string][]string{"stdlib": {"archive/tar"}}}}, Relevant, ""},
 		{"Go : fiche sans imports", Input{Ecosystem: "Go", Package: "x", Facts: PkgFacts{Reach: true}}, Relevant, ""},
@@ -520,6 +528,10 @@ func TestNodeModulesTool(t *testing.T) {
 		"usr/lib/node_modules/@scope/tool/bin/tool":                                                        "@scope/tool",
 		"node_modules/@biomejs/cli-linux-x64/biome":                                                        "@biomejs/cli-linux-x64",
 		"usr/local/bin/esbuild":                                                                            "",
+		"app/node_modules/esbuild-linux-64/bin/esbuild":                                                    "esbuild",
+		"app/node_modules/lefthook-linux-x64/bin/lefthook":                                                 "lefthook",
+		"app/node_modules/cloudflared/bin/cloudflared":                                                     "cloudflared",
+		"app/node_modules/node-linux/bin/x":                                                                "node-linux",
 	} {
 		got, ok := NodeModulesTool([]string{loc})
 		if got != want || ok != (want != "") {

@@ -1330,15 +1330,18 @@ func highestVersion(vs []string, eco string) string {
 	return best
 }
 
-// howTo : les étapes, et la commande quand il y en a une.
 // depSteps : les étapes d'une dépendance à mettre à jour.
 func depSteps(a *Action, x *actAcc) ([]string, string) {
 	switch {
 	case a.goBin != "":
-		return []string{
-			"Ce binaire Go est livré tout compilé par le paquet npm " + a.goBin + " (souvent tiré par vite, tsx ou un autre outil de build) : ses failles viennent de la version de Go qui l'a compilé, chez l'éditeur.",
-			"Le projet n'a rien à recompiler : mettre " + a.goBin + " à jour (ou l'outil qui le tire), puis reconstruire l'image. S'il ne sert qu'au build, le garder hors de l'image finale suffit.",
-		}, "npm update " + a.goBin
+		steps := []string{
+			"Ce binaire Go est livré tout compilé par le paquet npm " + a.goBin + " : ses failles viennent de la version de Go qui l'a compilé, chez l'éditeur.",
+			"Le projet n'a rien à recompiler : mettre " + a.goBin + " à jour (ou le paquet qui le tire), puis reconstruire l'image.",
+		}
+		if relevance.NpmBuildTool(a.goBin) {
+			steps[1] += " Outil de build (souvent tiré par vite, tsx ou un autre outil) : s'il ne sert qu'au build, le garder hors de l'image finale suffit."
+		}
+		return steps, "npm update " + a.goBin
 	case a.Package == goStdlib && a.Ecosystem == ecoGo:
 		return []string{
 			noteGoStdlib,
@@ -1348,6 +1351,7 @@ func depSteps(a *Action, x *actAcc) ([]string, string) {
 	return append([]string{"Dépendance déclarée par votre projet : mettre à jour sa version et tester."}, redeploySteps(a, x)...), depCommand(a, x)
 }
 
+// howTo : les étapes, et la commande quand il y en a une.
 func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) {
 	sortPlaces(a)
 	target, node, id := "", "", ""

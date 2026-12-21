@@ -206,7 +206,7 @@ func (as *assessment) observe(in Input) {
 	}
 	if where, ok := toolingLocation(in.Locations); ok {
 		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"tooling_location", "Embarqué dans " + where + " : outil de build, pas l'application.", Detected})
-	} else if tool, ok := NodeModulesTool(in.Locations); ok && in.Ecosystem == "Go" {
+	} else if tool, ok := NodeModulesTool(in.Locations); ok && in.Ecosystem == "Go" && NpmBuildTool(tool) {
 		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"tooling_location", "Binaire Go du paquet npm " + tool + " : outil de build, pas l'application.", Detected})
 	}
 	if in.Container && (in.Vuln.AV == "L" || in.Vuln.AV == "P") && !in.KEV {

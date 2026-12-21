@@ -190,11 +190,18 @@ var toolingLocations = []struct{ frag, label string }{
 // nodePlatform : paquets npm d'un binaire précompilé par plateforme (« @esbuild/linux-x64 »).
 var nodePlatform = regexp.MustCompile(`^(linux|darwin|win32|windows|freebsd|openbsd|netbsd|sunos|android|aix|wasm|wasi)(-|$)`)
 
+// npmBuildTools : paquets npm qui livrent un binaire Go d'outillage de build, vérifiés un à
+// un. Les autres binaires Go livrés par npm ne sont pas présumés hors d'atteinte : cloudflared,
+// par exemple, s'installe par npm et tourne en démon (tunnel) à côté de l'application.
+var npmBuildTools = map[string]bool{"esbuild": true, "lefthook": true, "@evilmartians/lefthook": true}
+
+// NpmBuildTool : le paquet npm (vu par NodeModulesTool) est un outil de build connu.
+func NpmBuildTool(pkg string) bool { return npmBuildTools[pkg] }
+
 // NodeModulesTool : le paquet npm qui livre un binaire compilé trouvé sous node_modules
-// (« esbuild » pour node_modules/@esbuild/linux-x64/bin/esbuild, y compris dans le magasin de
-// pnpm). Faux si un exemplaire est ailleurs. Un tel binaire Go (esbuild) est un outil de build
-// tiré par l'outillage JS, pas un programme du projet : il se met à jour par npm, il ne se
-// recompile pas.
+// (« esbuild » pour node_modules/@esbuild/linux-x64/bin/esbuild ou esbuild-linux-64, y compris
+// dans le magasin de pnpm). Faux si un exemplaire est ailleurs. Un tel binaire Go vient tout
+// compilé de l'éditeur du paquet npm : il se met à jour par npm, il ne se recompile pas.
 func NodeModulesTool(locs []string) (string, bool) {
 	name := ""
 	for _, l := range locs {
@@ -210,6 +217,8 @@ func NodeModulesTool(locs []string) (string, bool) {
 			} else {
 				pkg += "/" + parts[1]
 			}
+		} else if i := strings.Index(pkg, "-"); i > 0 && npmBuildTools[pkg[:i]] && nodePlatform.MatchString(pkg[i+1:]) {
+			pkg = pkg[:i] // paquet par plateforme sans portée : esbuild-linux-64, lefthook-linux-x64
 		}
 		if name == "" {
 			name = pkg

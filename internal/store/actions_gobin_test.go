@@ -37,3 +37,27 @@ func TestActionsGoBinaryInNodeModules(t *testing.T) {
 		t.Fatalf("geste : %q, commande %q, urgent %v, pertinentes %d, corrige %d", a.Title, a.Command, a.Urgent, a.Relevant, a.Fixes)
 	}
 }
+
+// Un démon Go livré par npm (cloudflared en tunnel) n'est pas un outil de build : ses failles
+// restent pertinentes, mais le geste reste de mettre le paquet npm à jour, sans recompiler.
+func TestActionsGoDaemonInNodeModules(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.ReplacePackages(ctx, "image:site", []Pkg{
+		{Ecosystem: "Go", Name: "stdlib", Version: "1.20.7", Location: "app/node_modules/cloudflared/bin/cloudflared"},
+	}, ""))
+	must(t, st.SyncTargets(ctx, "vps1", []Target{
+		{ID: "vps1/container:site", Kind: "container", Name: "site", Image: "site:abc", Source: "image:site", CoolifyGit: "moi/site", Project: "site", PublicPorts: []string{"443/tcp"}},
+	}, ""))
+	must(t, st.UpsertVuln(ctx, Vuln{ID: "GO-2024-2687", Severity: "HIGH", Score: 7.5}))
+	must(t, st.SetPackageVulns(ctx, PkgKey{"Go", "stdlib", "1.20.7"}, []PkgVuln{{VulnID: "GO-2024-2687", Fixed: "1.21.9"}}))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if len(plan.Actions) != 1 {
+		t.Fatalf("%d gestes : %+v", len(plan.Actions), plan.Actions)
+	}
+	a := plan.Actions[0]
+	if a.Title != "Mettre à jour cloudflared (binaire Go précompilé, livré par npm)" || a.Relevant != 1 || strings.Contains(strings.Join(a.Steps, " "), "Outil de build") {
+		t.Fatalf("geste : %q, pertinentes %d, étapes %q", a.Title, a.Relevant, a.Steps)
+	}
+}

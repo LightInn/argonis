@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/LightInn/argonis/internal/report"
 )
 
 func restartPlan(t *testing.T, host Target, kernel []PkgVuln) ActionPlan {
@@ -62,5 +64,58 @@ func TestRestartFoldsIntoKernel(t *testing.T) {
 	k := byKind(plan, ActKernel)
 	if len(k) != 1 || !strings.Contains(strings.Join(k[0].Steps, "\n"), "relance aussi les services qui tournent avec une bibliothèque remplacée : nginx.service") || k[0].Restart == nil {
 		t.Errorf("geste du noyau : %+v", k)
+	}
+}
+
+// Une instance Incus ou un conteneur Proxmox se redémarre depuis son hôte : un « sudo reboot »
+// lancé là où se lancent les autres commandes du plan redémarrerait l'hôte et ses instances.
+func TestRestartGuestFromHost(t *testing.T) {
+	incusVM := &report.Deploy{Runtime: report.RuntimeIncusHost, Instance: "web", IncusProject: "p", InstanceType: report.InstanceVM}
+	plan := restartPlan(t, Target{RebootRequired: true, Deploy: incusVM}, nil)
+	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != "incus restart --project p web" ||
+		!strings.Contains(strings.Join(r[0].Steps, "\n"), "depuis l'hôte") {
+		t.Errorf("instance Incus : %+v", r)
+	}
+	plan = restartPlan(t, Target{RestartServices: []string{"nginx.service"}, Deploy: incusVM}, nil)
+	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != "incus exec --project p web -- sh -c 'systemctl restart nginx.service'" {
+		t.Errorf("services d'une instance Incus : %+v", r)
+	}
+	lxc := &report.Deploy{Runtime: report.RuntimeProxmox, Instance: "105", InstanceType: report.InstanceContainer}
+	plan = restartPlan(t, Target{RebootRequired: true, Deploy: lxc}, nil)
+	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != "pct reboot 105" {
+		t.Errorf("conteneur Proxmox : %+v", r)
+	}
+	plan = restartPlan(t, Target{RestartServices: []string{"nginx.service"}, Deploy: lxc}, nil)
+	if r := byKind(plan, ActRestart); len(r) != 1 || r[0].Command != "pct exec 105 -- sh -c 'systemctl restart nginx.service'" {
+		t.Errorf("services d'un conteneur Proxmox : %+v", r)
+	}
+}
+
+// Le noyau d'une VM Incus se met à jour et se redémarre depuis l'hôte ; un conteneur LXC tourne
+// sur le noyau de l'hôte : pas de geste du noyau, ses paquets linux vont avec les autres.
+func TestKernelOfGuest(t *testing.T) {
+	fixed := []PkgVuln{{VulnID: "K-1", Fixed: "6.12.57-1"}}
+	vm := &report.Deploy{Runtime: report.RuntimeIncusHost, Instance: "web", InstanceType: report.InstanceVM}
+	plan := restartPlan(t, Target{Deploy: vm}, fixed)
+	k := byKind(plan, ActKernel)
+	if len(k) != 1 || !strings.HasPrefix(k[0].Command, "incus exec web -- sh -c ") ||
+		!strings.Contains(strings.Join(k[0].Steps, "\n"), "depuis l'hôte (incus restart web)") {
+		t.Fatalf("VM Incus : %+v", k)
+	}
+	plan = restartPlan(t, Target{RebootRequired: true, Deploy: vm}, fixed)
+	if k := byKind(plan, ActKernel); len(k) != 1 || k[0].Command != "incus restart web" {
+		t.Errorf("VM Incus sur un noyau installé : %+v", k)
+	}
+	for _, d := range []*report.Deploy{
+		{Runtime: report.RuntimeIncusHost, Instance: "web", InstanceType: report.InstanceContainer},
+		{Runtime: report.RuntimeProxmox, Instance: "105", InstanceType: report.InstanceContainer},
+	} {
+		plan := restartPlan(t, Target{Deploy: d}, fixed)
+		if k := byKind(plan, ActKernel); len(k) != 0 || len(plan.Kernels) != 0 {
+			t.Errorf("%s : pas de geste du noyau dans un conteneur : %+v %+v", d.Runtime, k, plan.Kernels)
+		}
+		if h := byKind(plan, ActHost); len(h) != 1 || h[0].Fixes != 1 || strings.Contains(strings.Join(h[0].Steps, "\n"), "edémarr") {
+			t.Errorf("%s : les paquets linux vont avec les autres, sans redémarrage : %+v", d.Runtime, h)
+		}
 	}
 }

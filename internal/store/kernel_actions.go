@@ -44,8 +44,12 @@ type KernelState struct {
 }
 
 // isKernelFinding : une faille du noyau d'une machine (le paquet source « linux » et ses variantes).
+//
+// Un conteneur LXC (Incus, Proxmox) tourne sur le noyau de son hôte : les paquets du noyau qu'il
+// a installés n'y démarrent jamais, ce ne sont que des paquets comme les autres (mis à jour avec
+// eux, sans redémarrage) ; le noyau qui tourne est compté sur l'hôte.
 func isKernelFinding(f *Finding) bool {
-	return f.Kind == KindHost && isOSPackage(f) && isKernelSource(f.Package)
+	return f.Kind == KindHost && isOSPackage(f) && isKernelSource(f.Package) && !f.Deploy.OnHostKernel()
 }
 
 // IsKernelFinding : une faille du noyau d'une machine (la liste des failles les replie en une ligne).
@@ -124,21 +128,13 @@ func kernelSteps(a *Action, x *actAcc, target, override string) ([]string, strin
 	var cmd string
 	if x.reboot {
 		a.Title = "Redémarrer " + target + " sur son noyau à jour"
+		var step string
+		step, cmd = rebootOn(a.Deploy, target)
 		steps = append(steps,
 			"Un noyau plus récent est déjà installé, mais "+target+" n'a pas redémarré dessus : ses correctifs ne sont pas actifs.",
-			"Redémarrer "+target+" (hors heures d'usage : ses services s'interrompent le temps du redémarrage).")
-		cmd = "sudo reboot"
+			step)
 	} else {
-		a.Title = "Mettre à jour le noyau " + de(target) + " puis redémarrer"
-		cmd = override
-		if override != "" {
-			steps = append(steps, "Lancer la procédure de mise à jour de "+target+" avec votre outil de déploiement (voir la commande).")
-		} else {
-			var step string
-			step, cmd = upgradeOn(a.Deploy, target, upgradeCmd(x.ecos))
-			steps = append(steps, step)
-		}
-		steps = append(steps, "Redémarrer ensuite "+target+" : le nouveau noyau ne protège qu'une fois démarré (hors heures d'usage, ses services s'interrompent le temps du redémarrage).")
+		steps, cmd = kernelUpdateSteps(a, x, target, override)
 	}
 	steps = append(steps, restartAlso(x.restart)...)
 	a.Restart = x.restart
@@ -146,4 +142,19 @@ func kernelSteps(a *Action, x *actAcc, target, override string) ([]string, strin
 		steps = append(steps, "Corrige des failles du noyau exploitées en vrai : "+strings.Join(x.kev, ", ")+".")
 	}
 	return steps, cmd
+}
+
+// kernelUpdateSteps : mettre à jour le noyau (depuis l'hôte pour une VM Incus), puis redémarrer.
+func kernelUpdateSteps(a *Action, x *actAcc, target, override string) ([]string, string) {
+	a.Title = "Mettre à jour le noyau " + de(target) + " puis redémarrer"
+	step, cmd := "Lancer la procédure de mise à jour de "+target+" avec votre outil de déploiement (voir la commande).", override
+	if override == "" {
+		step, cmd = upgradeOn(a.Deploy, target, upgradeCmd(x.ecos))
+	}
+	then := "Redémarrer ensuite " + target
+	if guestOf(a.Deploy) {
+		_, reboot := rebootOn(a.Deploy, target)
+		then += " depuis l'hôte (" + reboot + ")"
+	}
+	return []string{step, then + " : le nouveau noyau ne protège qu'une fois démarré (hors heures d'usage, ses services s'interrompent le temps du redémarrage)."}, cmd
 }

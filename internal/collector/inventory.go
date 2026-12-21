@@ -95,6 +95,12 @@ func warnf(r *report.Report, format string, a ...any) {
 	r.Warnings = append(r.Warnings, w)
 }
 
+// guest : la machine inventoriée est un invité de l'hôte (instance Incus, conteneur Proxmox).
+func (iv *Inventorier) guest() bool {
+	d := iv.HostDeploy
+	return d != nil && (d.Runtime == report.RuntimeIncusHost || d.Runtime == report.RuntimeProxmox)
+}
+
 // host inventorie l'hôte et son noyau en cours ; un échec n'est qu'un avertissement (le
 // principal garde alors l'inventaire précédent), sauf à l'arrêt.
 func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
@@ -114,8 +120,13 @@ func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
 	}
 	r.Host.Packages = toReport(pkgs)
 	k := inventory.RunningKernel(iv.HostRoot)
-	r.KernelPkgs, r.RebootRequired, r.RebootPkgs = k.Packages, k.RebootRequired, k.RebootPkgs
-	r.RestartServices = inventory.StaleServices(iv.HostRoot)
+	r.KernelPkgs = k.Packages
+	if !iv.guest() {
+		// Un invité (instance Incus, conteneur Proxmox) est lu depuis son hôte : HostRoot montre
+		// le /proc, le noyau et /run de l'hôte, pas les siens. Ses redémarrages ne se lisent pas d'ici.
+		r.RebootRequired, r.RebootPkgs = k.RebootRequired, k.RebootPkgs
+		r.RestartServices = inventory.StaleServices(iv.HostRoot)
+	}
 	r.Services = hostServices(iv.HostRoot, r.Host.Packages)
 	r.HostListen = hostListen(iv.HostRoot, r.Host.Packages)
 	return nil

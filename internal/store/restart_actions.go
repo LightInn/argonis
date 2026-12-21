@@ -57,21 +57,20 @@ func restartSteps(a *Action, r *ActionRestart, target string) ([]string, string)
 		if len(r.Packages) > 0 {
 			why += " (demandé par " + strings.Join(r.Packages, ", ") + ")"
 		}
+		step, cmd := rebootOn(a.Deploy, target)
 		steps := make([]string, 0, 3)
-		steps = append(steps,
-			why+" : d'ici là, ses correctifs ne sont pas tous actifs.",
-			"Redémarrer "+target+" (hors heures d'usage : ses services s'interrompent le temps du redémarrage).")
-		return append(steps, restartAlso(r)...), "sudo reboot"
+		steps = append(steps, why+" : d'ici là, ses correctifs ne sont pas tous actifs.", step)
+		return append(steps, restartAlso(r)...), cmd
 	}
 	a.Title = "Redémarrer " + unitsLabel(r.Services) + " sur " + target
-	words := make([]string, len(r.Services))
-	for i, s := range r.Services {
-		words[i] = shellWord(s)
+	how := "Les redémarrer un à un (une brève coupure chacun) ; redémarrer la machine revient au même."
+	if guestOf(a.Deploy) {
+		how = "Les redémarrer un à un depuis l'hôte, sans se connecter à " + target + " (une brève coupure chacun)."
 	}
 	return []string{
 		"Ces services tournent encore avec une bibliothèque remplacée par une mise à jour : la correction n'est active qu'après leur redémarrage.",
-		"Les redémarrer un à un (une brève coupure chacun) ; redémarrer la machine revient au même.",
-	}, "sudo systemctl restart " + strings.Join(words, " ")
+		how,
+	}, servicesOn(a.Deploy, r.Services)
 }
 
 // restartAlso : ce qu'un redémarrage de la machine relance en plus (geste du noyau compris).

@@ -109,6 +109,17 @@ Version: 6.12.57-1
 	if k := RunningKernelAt(kernelRoot(t, "6.12.57+deb13-amd64", status, false)); k.RebootRequired {
 		t.Errorf("le noyau le plus récent tourne : %+v", k)
 	}
+	// Dans un conteneur, le noyau est celui de l'hôte : une image installée n'y démarrera pas.
+	lxc := kernelRoot(t, "6.12.48+deb13-amd64", status, false)
+	if err := os.MkdirAll(filepath.Join(lxc, "run/systemd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lxc, "run/systemd/container"), []byte("lxc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if k := RunningKernelAt(lxc); k.RebootRequired {
+		t.Errorf("conteneur : pas de redémarrage pour une image qu'il ne démarre pas : %+v", k)
+	}
 	root := kernelRoot(t, "6.8.0-155-generic", dpkgStatusKernels, true)
 	if err := os.WriteFile(filepath.Join(root, "var/run/reboot-required.pkgs"), []byte("linux-image-6.8.0-160-generic\nlibc6\nlibc6\n"), 0o644); err != nil {
 		t.Fatal(err)

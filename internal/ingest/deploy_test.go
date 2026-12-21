@@ -29,6 +29,13 @@ func TestClipDeployIncus(t *testing.T) {
 	if got := clipDeploy(&report.Deploy{Runtime: report.RuntimeProxmox, Manager: report.ManagerProxmox, Instance: "101"}); got == nil || got.Instance != "101" {
 		t.Errorf("Proxmox : %+v", got)
 	}
+	// Le type d'instance ne garde que les deux valeurs connues.
+	if got := clipDeploy(&report.Deploy{Runtime: report.RuntimeIncusHost, Instance: "web", InstanceType: report.InstanceContainer}); got == nil || got.InstanceType != report.InstanceContainer {
+		t.Errorf("conteneur Incus : %+v", got)
+	}
+	if got := clipDeploy(&report.Deploy{Runtime: report.RuntimeIncusHost, Instance: "web", InstanceType: "vm; reboot"}); got == nil || got.InstanceType != "" {
+		t.Errorf("type inconnu : %+v", got)
+	}
 	// Ailleurs que sous Incus, un nom faux s'efface sans perdre le reste.
 	got := clipDeploy(&report.Deploy{Runtime: report.RuntimeDocker, ComposeProject: "app", Instance: "x y"})
 	if got == nil || got.Instance != "" || got.ComposeProject != "app" {

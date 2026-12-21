@@ -93,7 +93,7 @@ func TestProxmoxSource(t *testing.T) {
 		if m.Inventorier.Runtime != nil || m.Inventorier.SkipHost {
 			t.Errorf("%s : le Docker du nœud ne doit pas passer pour celui du conteneur", m.Name)
 		}
-		if d := m.Inventorier.HostDeploy; d == nil || d.Runtime != report.RuntimeProxmox || d.Instance == "" {
+		if d := m.Inventorier.HostDeploy; d == nil || d.Runtime != report.RuntimeProxmox || d.Instance == "" || d.InstanceType != report.InstanceContainer || !m.Inventorier.guest() {
 			t.Errorf("%s : déploiement %+v", m.Name, d)
 		}
 		if _, err := m.Inventorier.ScanHost(ctx, ""); err != nil {

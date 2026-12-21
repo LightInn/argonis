@@ -101,7 +101,7 @@ func (s *IncusSource) Machines(ctx context.Context, host string, base Inventorie
 func (s *IncusSource) inventorier(ctx context.Context, base Inventorier, in incus.Instance) (iv Inventorier, warn string) {
 	iv = base
 	iv.HostName, iv.SkipHost = in.Name, false
-	iv.HostDeploy = &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: in.Name, IncusProject: in.Project}
+	iv.HostDeploy = &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: in.Name, IncusProject: in.Project, InstanceType: in.Type}
 	iv.Runtime = nil // le Docker de l'hôte n'est pas celui de l'instance
 	iv.ScanHost = func(ctx context.Context, _ string) ([]inventory.Package, error) {
 		return s.scanInstance(ctx, in)

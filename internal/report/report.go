@@ -86,6 +86,24 @@ type Deploy struct {
 	// Incus
 	Instance     string `json:"instance,omitempty"`
 	IncusProject string `json:"incus_project,omitempty"`
+	// InstanceType : container (LXC, sur le noyau de l'hôte) ou virtual-machine (son propre
+	// noyau). Vide : inconnu (secondaire plus ancien).
+	InstanceType string `json:"instance_type,omitempty"`
+}
+
+// Types d'instance (Deploy.InstanceType).
+const (
+	InstanceContainer = "container"
+	InstanceVM        = "virtual-machine"
+)
+
+// OnHostKernel : la machine est un conteneur LXC (Incus ou Proxmox), qui tourne sur le noyau de
+// son hôte : ni mettre à jour son noyau ni la redémarrer n'y change le noyau qui tourne.
+func (d *Deploy) OnHostKernel() bool {
+	if d == nil || d.Instance == "" {
+		return false
+	}
+	return d.Runtime == RuntimeProxmox || d.Runtime == RuntimeIncusHost && d.InstanceType == InstanceContainer
 }
 
 // Noms Incus : instance (nom d'hôte : lettres, chiffres, tirets, sans commencer par un chiffre)

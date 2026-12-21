@@ -74,8 +74,16 @@ func runningKernel(root string, osrelease ...string) Kernel {
 		st.set(line)
 	}
 	flush()
-	k.RebootRequired = k.RebootRequired || images.newerInstalled()
+	// Dans un conteneur (LXC, systemd-nspawn), le noyau qui tourne est celui de l'hôte : une image
+	// installée dans le conteneur n'y démarrera jamais.
+	k.RebootRequired = k.RebootRequired || !inContainer(root) && images.newerInstalled()
 	return k
+}
+
+// inContainer : systemd a reconnu un conteneur au démarrage (il écrit son genre dans
+// /run/systemd/container ; rien n'est exécuté pour le savoir).
+func inContainer(root string) bool {
+	return firstLine([]string{filepath.Join(root, "run/systemd/container")}) != ""
 }
 
 // kernelImages : les images de noyau installées (linux-image-6.12.48+deb13-amd64), pour savoir

@@ -399,6 +399,9 @@ func guestNames(d *report.Deploy) *report.Deploy {
 	if badInstance || badProject {
 		d.Instance, d.IncusProject = "", ""
 	}
+	if d.InstanceType != report.InstanceContainer && d.InstanceType != report.InstanceVM {
+		d.InstanceType = ""
+	}
 	return d
 }
 

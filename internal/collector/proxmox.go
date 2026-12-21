@@ -87,7 +87,7 @@ func (s *ProxmoxSource) Machines(ctx context.Context, host string, base Inventor
 		}
 		iv := base
 		iv.HostName, iv.SkipHost, iv.Runtime = guestName(g), false, nil // le Docker du nœud n'est pas celui du conteneur
-		iv.HostDeploy = &report.Deploy{Runtime: report.RuntimeProxmox, Manager: report.ManagerProxmox, Instance: strconv.Itoa(g.VMID)}
+		iv.HostDeploy = &report.Deploy{Runtime: report.RuntimeProxmox, Manager: report.ManagerProxmox, Instance: strconv.Itoa(g.VMID), InstanceType: report.InstanceContainer}
 		iv.ScanHost = func(ctx context.Context, _ string) ([]inventory.Package, error) { return s.scanLXC(ctx, g) }
 		slog.Info("conteneur Proxmox", "vmid", g.VMID, "nom", g.Name)
 		machines = append(machines, Machine{Name: node, Inventorier: iv})

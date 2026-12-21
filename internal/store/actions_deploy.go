@@ -31,7 +31,8 @@ func hostSteps(a *Action, x *actAcc, target, override string) ([]string, string)
 		step, cmd = upgradeOn(a.Deploy, target, upgradeCmd(x.ecos))
 		steps = []string{step}
 	}
-	if x.pkgs["linux"] || hasPrefixKey(x.pkgs, "linux-image") || x.pkgs["kernel"] {
+	// Un conteneur LXC ne démarre pas ses paquets du noyau : rien à redémarrer pour eux.
+	if (x.pkgs["linux"] || hasPrefixKey(x.pkgs, "linux-image") || x.pkgs["kernel"]) && !a.Deploy.OnHostKernel() {
 		steps = append(steps, "Redémarrer si le noyau a été mis à jour.")
 	}
 	return steps, cmd
@@ -60,17 +61,56 @@ func inGuest(prefix, cmd string) string {
 	return prefix + " -- sh -c '" + strings.ReplaceAll(cmd, "'", `'\''`) + "'"
 }
 
+// incusProjectFlag : « --project p » hors du projet Incus par défaut.
+func incusProjectFlag(d *report.Deploy) string {
+	if d.IncusProject != "" && d.IncusProject != "default" {
+		return " --project " + shellWord(d.IncusProject)
+	}
+	return ""
+}
+
+// guestOf : la cible est une instance Incus ou un conteneur Proxmox, à piloter depuis son hôte.
+func guestOf(d *report.Deploy) bool {
+	return d != nil && d.Instance != "" && (d.Runtime == report.RuntimeIncusHost || d.Runtime == report.RuntimeProxmox)
+}
+
+// rebootOn dit comment redémarrer la machine : depuis l'hôte pour une instance Incus ou un
+// conteneur Proxmox (un « sudo reboot » lancé là où se lancent les autres commandes du plan
+// redémarrerait l'hôte et toutes ses instances), sinon sur la machine elle-même.
+func rebootOn(d *report.Deploy, target string) (step, command string) {
+	const pause = " (hors heures d'usage : ses services s'interrompent le temps du redémarrage)."
+	switch {
+	case !guestOf(d):
+		return "Redémarrer " + target + pause, "sudo reboot"
+	case d.Runtime == report.RuntimeIncusHost:
+		return "Instance Incus : la redémarrer depuis l'hôte" + pause, "incus restart" + incusProjectFlag(d) + " " + shellWord(d.Instance)
+	}
+	return "Conteneur Proxmox : le redémarrer depuis le nœud" + pause, "pct reboot " + shellWord(d.Instance)
+}
+
+// servicesOn : redémarrer des unités systemd, depuis l'hôte pour un invité.
+func servicesOn(d *report.Deploy, units []string) string {
+	words := make([]string, len(units))
+	for i, s := range units {
+		words[i] = shellWord(s)
+	}
+	cmd := "systemctl restart " + strings.Join(words, " ")
+	switch {
+	case !guestOf(d):
+		return "sudo " + cmd
+	case d.Runtime == report.RuntimeIncusHost:
+		return inGuest("incus exec"+incusProjectFlag(d)+" "+shellWord(d.Instance), cmd)
+	}
+	return inGuest("pct exec "+shellWord(d.Instance), cmd)
+}
+
 // upgradeOn dit où lancer la mise à jour : depuis l'hôte Incus pour une instance, sinon sur
 // la machine elle-même, avec sudo (sauf apk, lancé en root sur Alpine).
 func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
 	if d != nil && d.Runtime == report.RuntimeIncusHost && d.Instance != "" {
 		if cmd != "" {
-			proj := ""
-			if d.IncusProject != "" && d.IncusProject != "default" {
-				proj = " --project " + shellWord(d.IncusProject)
-			}
 			// Les noms sont vérifiés à l'ingestion, et protégés ici en plus.
-			cmd = inGuest("incus exec"+proj+" "+shellWord(d.Instance), cmd)
+			cmd = inGuest("incus exec"+incusProjectFlag(d)+" "+shellWord(d.Instance), cmd)
 		}
 		return "Instance Incus : la mettre à jour depuis l'hôte, sans s'y connecter.", cmd
 	}

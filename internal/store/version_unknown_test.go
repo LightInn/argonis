@@ -101,7 +101,7 @@ func TestUnknownVersionGestureHost(t *testing.T) {
 		t.Fatalf("geste attendu : %+v", plan.Actions)
 	}
 	steps := strings.Join(plan.Actions[0].Steps, " ")
-	if strings.Contains(steps, "org.opencontainers") || strings.Contains(steps, "tag") || !strings.Contains(steps, "Argonis ne lit pas sa version") {
+	if strings.Contains(steps, "org.opencontainers") || strings.Contains(steps, "tag") || !strings.Contains(steps, "Argonis lit la version que porte le binaire") {
 		t.Errorf("étapes d'un binaire de la machine : %q", plan.Actions[0].Steps)
 	}
 }

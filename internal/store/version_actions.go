@@ -108,7 +108,7 @@ func versionSteps(a *Action) []string {
 // maison ne suffit pas, il faut aussi celle du dépôt. Un binaire de la machine n'a pas d'image.
 func readableStep(v *ActionVersion) string {
 	if v.Host {
-		return "Binaire installé sur la machine, hors d'une image : Argonis ne lit pas sa version ailleurs que dans le binaire. L'installer depuis une version publiée (paquet de l'éditeur, binaire de sa page de versions), qui dit la sienne, ou le construire avec ses étiquettes git."
+		return "Binaire installé sur la machine, hors d'une image : Argonis lit la version que porte le binaire, construit avec Go 1.24 ou plus depuis une étiquette git, ou installé par go install module@vX.Y.Z. Sinon (Go plus ancien, paquet de distribution construit sans historique git), la vérifier à la main."
 	}
 	return "Au build de l'image, poser les étiquettes org.opencontainers.image.version et org.opencontainers.image.source (le dépôt du module : " + strings.Join(v.Modules, ", ") + ") ; ou nommer l'image comme le logiciel et la déployer sous un tag de version (14.5.1, pas latest ni main). Argonis lira alors cette version à sa prochaine analyse et comparera ses failles."
 }

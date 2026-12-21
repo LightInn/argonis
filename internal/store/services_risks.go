@@ -200,10 +200,10 @@ func hardenSteps(a *Action, x *actAcc) ([]string, string) {
 		}
 	}
 	steps := riskSteps(rs)
-	switch {
-	case h.Unsure:
+	switch h.Reach() {
+	case ReachCheck:
 		steps = append(steps, h.Label+" écoute sur toutes les interfaces d'une machine sans adresse publique : tout le réseau local le joint, et Internet aussi si un port lui est redirigé. Ce réglage reste à corriger, avant de vérifier l'exposition.")
-	case !h.Public:
+	case ReachLocal, ReachNone:
 		steps = append(steps, h.Label+" n'est pas ouvert sur Internet : ce réglage reste à corriger, une application de la machine ou du réseau local peut l'exploiter, et il suffira d'ouvrir le port pour l'exposer.")
 	}
 	a.Verify = fixCheck(h, rs) // lecture seule : utile même sans commande
@@ -214,7 +214,7 @@ func hardenSteps(a *Action, x *actAcc) ([]string, string) {
 func actionService(h *HostService, rs []ServiceRisk) *ActionService {
 	return &ActionService{
 		Name: h.Name, Label: h.Label, Version: h.Version, Branch: h.Branch, Latest: h.Latest, EOL: h.EOL, Ended: h.Ended,
-		Vendor: h.Vendor, Public: h.Public, State: h.State, Ports: h.Ports(), Unpackaged: h.Package == "", Exe: h.Exe, VersionFrom: h.VersionFrom,
+		Vendor: h.Vendor, Public: h.Public, Reach: h.Reach(), State: h.State, Ports: h.Ports(), Unpackaged: h.Package == "", Exe: h.Exe, VersionFrom: h.VersionFrom,
 		Risks: rs,
 	}
 }

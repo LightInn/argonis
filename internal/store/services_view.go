@@ -9,7 +9,7 @@ import (
 )
 
 // La fiche d'une machine répond d'un regard : quels services tournent ici, lesquels sont
-// ouverts sur Internet, lesquels sont en retard (version plus récente publiée, failles) ou en
+// ouverts sur Internet ou à vérifier (reach.go), lesquels sont en retard (version plus récente publiée, failles) ou en
 // fin de support.
 
 // ServiceView : un service et ce que ses failles en disent.
@@ -28,7 +28,9 @@ type ServiceView struct {
 type ServicesSummary struct {
 	Total          int
 	Running        int // tournent
-	Public         int // écoutent sur toutes les interfaces ou une adresse publique
+	Public         int // écoutent sur toutes les interfaces ou une adresse publique : Internet + ToCheck
+	Internet       int // dont ouverts sur Internet (ReachInternet)
+	ToCheck        int // dont à vérifier : machine sans adresse publique (ReachCheck)
 	Behind         int // une version plus récente de leur branche est publiée (branche maintenue)
 	Ended          int // branche plus maintenue (comptés là, pas en retard)
 	UnknownVersion int // version inconnue (installés hors paquets)
@@ -90,7 +92,7 @@ func (sn *snapshot) servicesView(targetID string, now time.Time) HostServicesVie
 		x.Priority = max(x.Priority, f.Priority)
 	}
 	for i := range v.List {
-		v.Summary.add(&v.List[i])
+		addService(&v.Summary, &v.List[i])
 	}
 	return v
 }
@@ -105,13 +107,19 @@ func indexOf(hs []HostService, h *HostService) int {
 	return -1
 }
 
-func (s *ServicesSummary) add(x *ServiceView) {
+// addService compte un service dans le résumé de sa machine.
+func addService(s *ServicesSummary, x *ServiceView) {
 	s.Total++
 	if x.Running() {
 		s.Running++
 	}
-	if x.Public {
+	switch x.Reach() {
+	case ReachInternet:
 		s.Public++
+		s.Internet++
+	case ReachCheck:
+		s.Public++
+		s.ToCheck++
 	}
 	if x.Ended {
 		s.Ended++

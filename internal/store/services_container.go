@@ -80,7 +80,7 @@ func containerExposeSteps(a *Action, e *exposure) ([]string, string) {
 			ports = append(ports, hp)
 		}
 	}
-	a.Service = &ActionService{Name: e.prod.ID, Label: e.prod.Label, Public: !e.check, State: t.State, Ports: ports}
+	a.Service = &ActionService{Name: e.prod.ID, Label: e.prod.Label, Public: !e.check, Reach: reachOf(true, e.check, true), State: t.State, Ports: ports}
 	if e.check {
 		return checkSteps(a, e, e.prod.Label, ports, "Le conteneur "+t.Name+" (image "+t.Image+") publie "+strings.Join(e.ports, ", ")+" sur toutes les interfaces")
 	}

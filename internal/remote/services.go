@@ -17,12 +17,17 @@ type Service struct {
 	Package  string   `json:"package"`  // paquet binaire du serveur
 	State    string   `json:"state"`    // running, stopped ou "" (inconnu)
 	Listen   []string `json:"listen"`   // adresses TCP en écoute
-	Public   bool     `json:"public"`   // écoute sur toutes les interfaces ou une adresse publique : ses failles sont exposées
+	Public   bool     `json:"public"`   // écoute sur toutes les interfaces ou une adresse publique
 	// PublicUnsure : public, sur une machine sans adresse publique (hors cloud à NAT 1:1) :
-	// le geste de sa base est « Vérifier » plutôt que « Fermer » ; ses failles restent exposées.
-	PublicUnsure bool   `json:"public_unsure,omitempty"`
-	Vendor       bool   `json:"vendor"` // paquet du dépôt de l'éditeur, hors distribution
-	Branch       string `json:"branch"` // branche (« 15 », « 7.0 »)
+	// le geste de sa base est « Vérifier » plutôt que « Fermer », et ses failles ne sont pas
+	// exposées (ni bonus, ni urgence, ni alerte).
+	PublicUnsure bool `json:"public_unsure,omitempty"`
+	// Reach (champ ajouté) : la joignabilité, la même que dit le dashboard (store.Reach) :
+	// « internet » (ouvert sur Internet, failles exposées), « check » (toutes les interfaces
+	// d'une machine sans adresse publique : à vérifier), « local », absent s'il n'écoute pas.
+	Reach  string `json:"reach,omitempty"`
+	Vendor bool   `json:"vendor"` // paquet du dépôt de l'éditeur, hors distribution
+	Branch string `json:"branch"` // branche (« 15 », « 7.0 »)
 	// Fin de support (endoflife.date ; absents quand la source est coupée ou ne connaît pas la branche).
 	Latest string `json:"latest,omitempty"` // dernière version publiée de la branche
 	EOL    string `json:"eol,omitempty"`    // fin de support de la branche (AAAA-MM-JJ)
@@ -88,7 +93,9 @@ func risksOf(rs []store.ServiceRisk) []ServiceRisk {
 type ServicesSummary struct {
 	Total          int `json:"total"`
 	Running        int `json:"running"`
-	Public         int `json:"public"`
+	Public         int `json:"public"`   // internet + to_check
+	Internet       int `json:"internet"` // champ ajouté : ouverts sur Internet (reach « internet »)
+	ToCheck        int `json:"to_check"` // champ ajouté : à vérifier (reach « check »)
 	Behind         int `json:"behind"`
 	Ended          int `json:"ended"`
 	UnknownVersion int `json:"unknown_version"`
@@ -108,6 +115,7 @@ type ActionService struct {
 	Migrate bool     `json:"migrate"` // le geste est une migration vers une branche maintenue (commande : la sauvegarde)
 	Vendor  bool     `json:"vendor"`
 	Public  bool     `json:"public"`
+	Reach   string   `json:"reach,omitempty"` // champ ajouté : comme Service.Reach
 	State   string   `json:"state"`
 	Ports   []string `json:"ports"`
 	// Serveur sans paquet (installé à la main) : pas de commande ; version inconnue quand
@@ -136,7 +144,7 @@ func ServicesOf(v store.HostServicesView) ([]Service, *ServicesSummary) {
 		h := x.HostService
 		out = append(out, Service{
 			Name: h.Name, Label: h.Label, Category: h.Category, Version: h.Version, Package: h.Package, State: h.State,
-			Listen: nonNil(h.Listen), Public: h.Public, PublicUnsure: h.Unsure, Vendor: h.Vendor, Branch: h.Branch,
+			Listen: nonNil(h.Listen), Public: h.Public, PublicUnsure: h.Unsure, Reach: h.Reach(), Vendor: h.Vendor, Branch: h.Branch,
 			Latest: h.Latest, EOL: date(h.EOL), Ended: h.Ended, Exe: h.Exe, VersionFrom: h.VersionFrom,
 			Running: h.Running(), LocalOnly: h.LocalOnly(), Behind: h.Behind(), Vulns: x.Vulns, Urgent: x.Urgent, Priority: x.Priority,
 			Risks: risksOf(h.Risks()), Backup: backupOf(h),
@@ -144,7 +152,7 @@ func ServicesOf(v store.HostServicesView) ([]Service, *ServicesSummary) {
 	}
 	s := v.Summary
 	return out, &ServicesSummary{
-		Total: s.Total, Running: s.Running, Public: s.Public, Behind: s.Behind, Ended: s.Ended,
+		Total: s.Total, Running: s.Running, Public: s.Public, Internet: s.Internet, ToCheck: s.ToCheck, Behind: s.Behind, Ended: s.Ended,
 		UnknownVersion: s.UnknownVersion, Vulnerable: s.Vulnerable, Risky: s.Risky,
 	}
 }
@@ -155,7 +163,7 @@ func actionServiceOf(s *store.ActionService) *ActionService {
 	}
 	return &ActionService{
 		Name: s.Name, Label: s.Label, Version: s.Version, Branch: s.Branch, Latest: s.Latest, EOL: date(s.EOL), Ended: s.Ended,
-		Migrate: s.Migrate, Vendor: s.Vendor, Public: s.Public, State: s.State, Ports: nonNil(s.Ports),
+		Migrate: s.Migrate, Vendor: s.Vendor, Public: s.Public, Reach: s.Reach, State: s.State, Ports: nonNil(s.Ports),
 		Unpackaged: s.Unpackaged, Exe: s.Exe, VersionFrom: s.VersionFrom, Risks: risksOf(s.Risks),
 	}
 }

@@ -113,7 +113,7 @@ func backupSteps(a *Action, x *actAcc) ([]string, string) {
 	a.Title = "Sauvegarder " + name + where + " (aucune sauvegarde trouvée)"
 	a.Service = &ActionService{
 		Name: h.Name, Label: h.Label, Version: h.Version, Branch: h.Branch, Latest: h.Latest, EOL: h.EOL, Ended: h.Ended,
-		Vendor: h.Vendor, Public: h.Public, State: h.State, Ports: h.Ports(), Unpackaged: h.Package == "", Exe: h.Exe, VersionFrom: h.VersionFrom,
+		Vendor: h.Vendor, Public: h.Public, Reach: h.Reach(), State: h.State, Ports: h.Ports(), Unpackaged: h.Package == "", Exe: h.Exe, VersionFrom: h.VersionFrom,
 	}
 	return []string{
 		name + where + " : aucune sauvegarde trouvée (" + backupLooked(h.Name) + "). La programmer, et la copier hors de la machine.",

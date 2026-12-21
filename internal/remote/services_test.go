@@ -49,8 +49,11 @@ func TestServicesInSummary(t *testing.T) {
 	if ng.Name != "nginx" || !ng.LocalOnly || ng.VersionFrom != "path" || ng.Exe != "/opt/nginx-1.25.3/sbin/nginx" || ng.Vulns != 0 {
 		t.Errorf("nginx : %+v", ng)
 	}
-	if s := *host.ServicesSummary; s != (ServicesSummary{Total: 2, Running: 2, Public: 1, Behind: 1, Vulnerable: 1}) {
+	if s := *host.ServicesSummary; s != (ServicesSummary{Total: 2, Running: 2, Public: 1, Internet: 1, Behind: 1, Vulnerable: 1}) {
 		t.Errorf("compte : %+v", s)
+	}
+	if pg.Reach != store.ReachInternet || ng.Reach != store.ReachLocal {
+		t.Errorf("joignabilité : PostgreSQL %q, nginx %q", pg.Reach, ng.Reach)
 	}
 	body, err := json.Marshal(host)
 	must(err)
@@ -63,6 +66,23 @@ func TestServicesInSummary(t *testing.T) {
 	for _, x := range sum.Targets {
 		if x.ID != "db1/host" && (x.Services != nil || x.ServicesSummary != nil) {
 			t.Errorf("%s : %+v", x.ID, x)
+		}
+	}
+
+	// Sans adresse publique, la même machine n'a plus rien d'ouvert sur Internet : à vérifier,
+	// comme sur la fiche du dashboard.
+	must(e.st.SyncTargets(ctx, "db1", []store.Target{{ID: "db1/host", Kind: store.KindHost, Name: "db1", Source: "host:db1", Addresses: []string{"10.0.0.5"}}}, ""))
+	sum, err = BuildSummary(ctx, e.st, "i", "v")
+	must(err)
+	for _, x := range sum.Targets {
+		if x.ID != "db1/host" {
+			continue
+		}
+		if pg := x.Services[0]; pg.Reach != store.ReachCheck || !pg.PublicUnsure {
+			t.Errorf("PostgreSQL à vérifier : %+v", pg)
+		}
+		if s := *x.ServicesSummary; s.Public != 1 || s.Internet != 0 || s.ToCheck != 1 {
+			t.Errorf("compte à vérifier : %+v", s)
 		}
 	}
 }

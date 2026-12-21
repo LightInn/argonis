@@ -73,7 +73,8 @@ func (g kindGroup) Text() string {
 	return strings.Join(parts, " · ")
 }
 
-// kindNouns : un geste de chaque genre, au singulier et au pluriel.
+// kindNouns : un geste de chaque genre, au singulier et au pluriel (ActExpose : store.ExposeNouns,
+// selon qu'ils ferment ou vérifient).
 var kindNouns = map[string][2]string{
 	store.ActHost:     {"machine à mettre à jour", "machines à mettre à jour"},
 	store.ActImage:    {"image plus récente", "images plus récentes"},
@@ -84,7 +85,6 @@ var kindNouns = map[string][2]string{
 	store.ActService:  {"service de l'hôte", "services de l'hôte"},
 	store.ActKernel:   {"noyau à mettre à jour", "noyaux à mettre à jour"},
 	store.ActRestart:  {"redémarrage en attente", "redémarrages en attente"},
-	store.ActExpose:   {"base ouverte sur Internet", "bases ouvertes sur Internet"},
 	store.ActHarden:   {"base mal réglée", "bases mal réglées"},
 	store.ActOSEnd:    {"système en fin de support", "systèmes en fin de support"},
 	store.ActArgonis:  {"Argonis à mettre à jour", "Argonis à mettre à jour"},
@@ -135,6 +135,26 @@ func foldKinds(rows []actionRow, shown int) ([]actionRow, []kindGroup) {
 	return rows[:shown], groups
 }
 
+// groupNouns : le nom des gestes du pli (singulier, pluriel). Ceux d'une base exposée disent
+// s'ils ferment ou vérifient (store.ExposeNouns).
+func groupNouns(g *kindGroup) [2]string {
+	if g.Kind == store.ActExpose {
+		checks := 0
+		for _, r := range g.Rows {
+			for _, a := range r.Same {
+				if a.ToCheck {
+					checks++
+				}
+			}
+		}
+		return store.ExposeNouns(g.N-checks, checks)
+	}
+	if noun, ok := kindNouns[g.Kind]; ok {
+		return noun
+	}
+	return [2]string{"geste « " + actionKindLabels[g.Kind] + " »", "gestes « " + actionKindLabels[g.Kind] + " »"}
+}
+
 // describe compte les gestes du pli et l'écrit : combien, où, ce qu'ils corrigent.
 func describe(g *kindGroup) {
 	var projects []string
@@ -147,11 +167,7 @@ func describe(g *kindGroup) {
 			most = max(most, a.Fixes)
 		}
 	}
-	noun, ok := kindNouns[g.Kind]
-	if !ok {
-		noun = [2]string{"geste « " + actionKindLabels[g.Kind] + " »", "gestes « " + actionKindLabels[g.Kind] + " »"}
-	}
-	g.Noun = strconv.Itoa(g.N) + " " + pick(g.N, noun)
+	g.Noun = strconv.Itoa(g.N) + " " + pick(g.N, groupNouns(g))
 	place, ok := kindPlaces[g.Kind]
 	if !ok {
 		place = [2]string{"projet", "projets"}

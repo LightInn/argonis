@@ -61,7 +61,7 @@ func TestHostServicesView(t *testing.T) {
 	if r := byName["redis"]; !r.LocalOnly() || r.Version != "" {
 		t.Errorf("Redis : %+v", r)
 	}
-	want := ServicesSummary{Total: 3, Running: 2, Public: 1, Behind: 1, Ended: 1, UnknownVersion: 1, Vulnerable: 1}
+	want := ServicesSummary{Total: 3, Running: 2, Public: 1, Internet: 1, Behind: 1, Ended: 1, UnknownVersion: 1, Vulnerable: 1}
 	if v.Summary != want {
 		t.Errorf("compte : %+v, attendu %+v", v.Summary, want)
 	}

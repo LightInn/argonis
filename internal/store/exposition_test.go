@@ -39,6 +39,9 @@ func exposeState(t *testing.T, st *Store) (map[string][2]bool, bool) {
 	for _, a := range plan.Actions {
 		if a.Kind == ActExpose {
 			got[a.Targets[0].Name] = [2]bool{a.ToCheck, a.Urgent}
+			if want := map[bool]string{true: ReachCheck, false: ReachInternet}[a.ToCheck]; a.Service == nil || a.Service.Reach != want {
+				t.Errorf("%s : joignabilité du service %+v, attendu %q", a.Title, a.Service, want)
+			}
 			if a.ToCheck && (a.Command != "" || !strings.HasPrefix(a.Title, "Vérifier si ") || a.Priority >= 70) {
 				t.Errorf("à vérifier : commande %q, titre %q, priorité %d", a.Command, a.Title, a.Priority)
 			}

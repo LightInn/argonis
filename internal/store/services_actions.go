@@ -29,10 +29,11 @@ type ActionService struct {
 	Branch  string // branche (« 15 »)
 	Latest  string // dernière version publiée de la branche ("" : inconnue)
 	EOL     time.Time
-	Ended   bool // la branche n'est plus maintenue par l'éditeur
-	Migrate bool // le geste est une migration vers une branche maintenue
-	Vendor  bool // paquet du dépôt de l'éditeur
-	Public  bool // écoute en public
+	Ended   bool   // la branche n'est plus maintenue par l'éditeur
+	Migrate bool   // le geste est une migration vers une branche maintenue
+	Vendor  bool   // paquet du dépôt de l'éditeur
+	Public  bool   // écoute en public
+	Reach   string // joignabilité (reach.go) : ReachInternet, ReachCheck (à vérifier), ReachLocal
 	State   string
 	Ports   []string
 	// Serveur sans paquet (installé à la main) : son binaire, et d'où vient sa version
@@ -162,7 +163,7 @@ func describeService(a *Action, x *actAcc) {
 	a.Package, a.From, a.To = h.Package, h.Version, to
 	a.Service = &ActionService{
 		Name: h.Name, Label: h.Label, Version: h.Version, Branch: h.Branch, Latest: h.Latest, EOL: h.EOL, Ended: h.Ended,
-		Migrate: h.outsideDistro() && h.Ended, Vendor: h.Vendor, Public: h.Public, State: h.State, Ports: h.Ports(),
+		Migrate: h.outsideDistro() && h.Ended, Vendor: h.Vendor, Public: h.Public, Reach: h.Reach(), State: h.State, Ports: h.Ports(),
 		Unpackaged: h.Package == "", Exe: h.Exe, VersionFrom: h.VersionFrom,
 	}
 	where := serviceWhere(a, x, h)
@@ -280,7 +281,7 @@ func stateSteps(h *HostService, sv *ActionService) []string {
 	var steps []string
 	switch {
 	case !sv.Public || openDB(h): // une base ouverte a son propre geste (ActExpose)
-	case h.Unsure:
+	case h.Reach() == ReachCheck:
 		steps = append(steps, h.Label+" écoute sur toutes les interfaces (port "+strings.Join(sv.Ports, ", ")+
 			"), mais la machine n'a aucune adresse publique : joignable du réseau privé, d'Internet seulement si un port lui est redirigé. S'il n'a pas à être joint d'ailleurs, le lier à l'adresse locale.")
 	default:

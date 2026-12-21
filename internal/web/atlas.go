@@ -361,10 +361,12 @@ type kindCount struct {
 	N           int
 }
 
+// actionKindLabels : le nom de chaque genre de gestes dans le filtre (ActExpose : store.ExposeNouns,
+// selon qu'ils ferment ou vérifient).
 var actionKindLabels = map[string]string{
 	store.ActHost: "paquets de l'hôte", store.ActImage: "image plus récente", store.ActRebuild: "reconstruire",
 	store.ActDep: "dépendance directe", store.ActDeps: "dépendances indirectes", store.ActMitigate: "réduire l'exposition",
-	store.ActService: "services de l'hôte", store.ActKernel: "noyau", store.ActRestart: "redémarrages", store.ActExpose: "bases ouvertes sur Internet", store.ActHarden: "bases mal réglées",
+	store.ActService: "services de l'hôte", store.ActKernel: "noyau", store.ActRestart: "redémarrages", store.ActHarden: "bases mal réglées",
 	store.ActArgonis: "version d'Argonis",
 	store.ActBackup:  "bases sans sauvegarde trouvée", store.ActCoverage: "nœuds sans Argonis",
 	store.ActUnread: "cibles non lues", store.ActOSEnd: "systèmes en fin de support",
@@ -469,16 +471,28 @@ func (d *correctifsData) rows(keep func(*store.Action) bool) actionParts {
 	return actionParts{actionRows(n), upkeepRows(u), actionRows(l), actionRows(dd)}
 }
 
+// kindLabel : le nom d'un genre de gestes dans le filtre ; n gestes, dont checks à vérifier.
+func kindLabel(k string, n, checks int) string {
+	if k == store.ActExpose {
+		return store.ExposeNouns(n-checks, checks)[1]
+	}
+	return actionKindLabels[k]
+}
+
 // sortActions compte les actions par geste, met de côté celles prêtes à fusionner et
 // renvoie les autres, filtrées sur le geste demandé.
 func (d *correctifsData) sortActions() []store.Action {
 	counts := map[string]int{}
+	checks := 0 // gestes « expose » qui ne font que vérifier (le nom du filtre le dit)
 	var rest []store.Action
 	for _, a := range d.Plan.Actions {
 		// Un seul compte des gestes, le même que l'en-tête (Plan.Todo) : les décidés sont annoncés
 		// à part.
 		if !a.Decided() {
 			counts[a.Kind]++
+			if a.ToCheck {
+				checks++
+			}
 		}
 		switch {
 		case d.Kind != "" && a.Kind != d.Kind:
@@ -490,7 +504,7 @@ func (d *correctifsData) sortActions() []store.Action {
 	}
 	for _, k := range []string{store.ActExpose, store.ActHarden, store.ActKernel, store.ActRestart, store.ActHost, store.ActService, store.ActImage, store.ActRebuild, store.ActDep, store.ActDeps, store.ActMitigate, store.ActOSEnd, store.ActArgonis, store.ActBackup, store.ActCoverage, store.ActUnread} {
 		if counts[k] > 0 {
-			d.Kinds = append(d.Kinds, kindCount{k, actionKindLabels[k], counts[k]})
+			d.Kinds = append(d.Kinds, kindCount{k, kindLabel(k, counts[k], checks), counts[k]})
 		}
 	}
 	return rest

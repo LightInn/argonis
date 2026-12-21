@@ -267,6 +267,14 @@ func TestRuleDeadPatterns(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "d : ne désigne rien. Vouliez-vous d* (1 cible) ?") {
 		t.Errorf("un préfixe sans étoile : %s", w.Body.String())
 	}
+	// Le compte des cibles sans dossier suit la liste enregistrée, comme les aperçus, avant
+	// même que le collecteur ne publie les règles.
+	if _, err := settings.Save(ctx, st, srv.Fallback, settings.Change{Set: map[string]string{"fleet.folders": "Perso=project:perso*\nBases=image:postgres*"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, body, _ := get(t, h, "GET", "/parametres?tab=fleet", nil); strings.Contains(body, "sans dossier</b>") || !strings.Contains(body, "range 1 cible : db (vps2)") {
+		t.Errorf("règle enregistrée, pas encore publiée : db encore sans dossier : %s", body)
+	}
 }
 
 // TestHookFolderMenu : la destination d'un dossier se choisit dans un menu « Pour », à côté de
@@ -282,13 +290,20 @@ func TestHookFolderMenu(t *testing.T) {
 	if _, body, _ := get(t, h, "GET", "/parametres?tab=alerts", nil); strings.Contains(body, `name="folder"`) {
 		t.Error("sans dossier, pas de menu « Pour »")
 	}
-	if _, err := settings.Save(ctx, st, srv.Fallback, settings.Change{Set: map[string]string{"fleet.folders": "client-a=project:perso*"}}); err != nil {
+	if _, err := settings.Save(ctx, st, srv.Fallback, settings.Change{Set: map[string]string{"fleet.folders": "client-a=project:perso*\nclient b=image:postgres*"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SyncTargets(ctx, "vps2", []store.Target{{ID: "vps2/container:db", Kind: "container", Name: "db", Image: "postgres:16", Source: "image:db", State: "running"}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.publishFleetRules(ctx, "fleet.folders"); err != nil {
 		t.Fatal(err)
 	}
 	_, body, _ := get(t, h, "GET", "/parametres?tab=alerts", nil)
+	// Un dossier dont le nom ne s'écrit pas après une adresse est grisé, et dit pourquoi.
+	if !strings.Contains(body, `disabled>dossier client b (1 cible) : nom avec espace, virgule ou =, à renommer dans les règles</option>`) {
+		t.Errorf("dossier grisé sans raison : %s", body)
+	}
 	for _, want := range []string{`type="password" name="url"`, `<select name="folder">`, `<option value="">tout le parc</option>`, `<option value="client-a">dossier client-a (1 cible)</option>`, `<option value="-">les cibles sans dossier</option>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("menu « Pour » : %q absent", want)

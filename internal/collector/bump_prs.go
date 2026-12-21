@@ -40,11 +40,16 @@ func (b *Bumper) gh() *github.Client {
 func (b *Bumper) repos(ctx context.Context) ([]BumpRepo, []string) {
 	var out []BumpRepo
 	var warns []string
-	seen := map[string]bool{}
+	seen := map[string]string{} // nom → adresse du dépôt qui le porte
 	add := func(r BumpRepo) {
-		if !seen[r.Name] {
-			seen[r.Name] = true
+		switch prev, ok := seen[r.Name]; {
+		case !ok:
+			seen[r.Name] = r.URL
 			out = append(out, r)
+		case r.Group != "" && prev != r.URL:
+			// Deux dépôts de même nom (deux organisations) : le premier garde le nom, l'autre
+			// est dit plutôt que perdu en silence.
+			warns = append(warns, fmt.Sprintf("%s : %s ignoré, un autre dépôt s'appelle déjà %s (suivez-le à part, sous un autre nom)", r.groupLabel(), r.URL, r.Name))
 		}
 	}
 	for _, r := range b.snapshot().Repos {
@@ -57,11 +62,20 @@ func (b *Bumper) repos(ctx context.Context) ([]BumpRepo, []string) {
 			warns = append(warns, warn)
 		}
 		for _, g := range e.repos {
-			name := g.full[strings.LastIndex(g.full, "/")+1:]
-			add(BumpRepo{Name: name, URL: g.url, Branch: cmp.Or(r.Branch, g.branch), Group: r.Group, GroupKind: r.GroupKind})
+			add(BumpRepo{Name: groupRepoName(r.Group, g.full), URL: g.url, Branch: cmp.Or(r.Branch, g.branch), Group: r.Group, GroupKind: r.GroupKind})
 		}
 	}
 	return out, warns
+}
+
+// groupRepoName nomme un dépôt d'un groupe par son chemin sous le groupe : deploy pour
+// plate/deploy, prod-deploy pour plate/prod/deploy. Deux sous-groupes GitLab rangent souvent un
+// dépôt de même nom par environnement ; le seul dernier segment les confondrait.
+func groupRepoName(group, full string) string {
+	if len(full) > len(group)+1 && strings.EqualFold(full[:len(group)], group) && full[len(group)] == '/' {
+		return strings.ReplaceAll(full[len(group)+1:], "/", "-")
+	}
+	return full[strings.LastIndex(full, "/")+1:]
 }
 
 // expand développe un groupe (github:org/*, gitlab:groupe/*, forgejo:org/*) ; le résultat est

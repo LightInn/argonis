@@ -558,16 +558,20 @@ type Unfiled struct {
 	Names    []string
 }
 
-// UnfiledTargets dit ce qui reste sans dossier, pour le montrer sous les règles.
-func (s *Store) UnfiledTargets(ctx context.Context, shown int) (Unfiled, error) {
+// UnfiledTargets dit ce qui reste sans dossier d'après les règles rules (la liste enregistrée,
+// comme les aperçus de règles, et non celle que le collecteur a déjà publiée : juste après un
+// ajout, une cible rangée par la nouvelle règle n'est plus comptée sans dossier), et les choix
+// à la main.
+func (s *Store) UnfiledTargets(ctx context.Context, rules string, shown int) (Unfiled, error) {
 	var u Unfiled
 	sn, err := s.snapAll(ctx)
 	if err != nil {
 		return u, err
 	}
+	parsed := ParseFleetRules(rules)
 	for i := range sn.targets {
 		t := &sn.targets[i]
-		if t.Folder != "" {
+		if folder, _ := placedAbove(t, parsed); folder != "" {
 			u.Filed++
 			continue
 		}

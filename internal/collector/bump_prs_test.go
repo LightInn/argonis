@@ -252,6 +252,40 @@ func TestExpandForgeGroups(t *testing.T) {
 	if got, _ = b.repos(context.Background()); len(got) != 2 || got[1].Name != "nouveau" || got[1].Branch != "trunk" {
 		t.Fatalf("dépôt créé ensuite : %+v", got)
 	}
+	// Un groupe GitLab lit ses sous-groupes : deux dépôts de même nom dans deux sous-groupes
+	// restent deux dépôts, nommés par leur chemin sous le groupe.
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v4/groups/plate/projects" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"path_with_namespace":"plate/prod/deploy","default_branch":"main","http_url_to_repo":"http://127.0.0.1/plate/prod/deploy.git"},
+			{"path_with_namespace":"plate/staging/deploy","default_branch":"main","http_url_to_repo":"http://127.0.0.1/plate/staging/deploy.git"},
+			{"path_with_namespace":"plate/outils","default_branch":"main","http_url_to_repo":"http://127.0.0.1/plate/outils.git"}]`))
+	}))
+	t.Cleanup(gl.Close)
+	plate, err := ParseBumpRepos("gitlab:plate/*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Apply(context.Background(), BumperConfig{Repos: plate, Forge: forge.Client{Kind: forge.GitLab, Base: gl.URL, Token: "lecture"}})
+	got, warns = b.repos(context.Background())
+	var names []string
+	for _, r := range got {
+		names = append(names, r.Name)
+	}
+	if len(warns) != 0 || strings.Join(names, " ") != "prod-deploy staging-deploy outils" {
+		t.Fatalf("sous-groupes : %v %v", names, warns)
+	}
+	// Un même nom venu d'un autre groupe est dit, pas perdu en silence.
+	both, err := ParseBumpRepos("gitlab:plate/*\noutils=https://exemple.fr/autre/outils.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Apply(context.Background(), BumperConfig{Repos: []BumpRepo{both[1], both[0]}, Forge: forge.Client{Kind: forge.GitLab, Base: gl.URL, Token: "lecture"}})
+	if _, warns = b.repos(context.Background()); len(warns) != 1 || !strings.Contains(warns[0], "plate/outils.git ignoré, un autre dépôt s'appelle déjà outils") {
+		t.Errorf("collision entre groupes : %v", warns)
+	}
 	// Un groupe d'une forge qui n'est pas celle des réglages le dit.
 	b.Apply(context.Background(), BumperConfig{Repos: repos[1:], Forge: forge.Client{Kind: forge.Forgejo, Base: srv.URL, Token: "lecture"}})
 	if _, warns = b.repos(context.Background()); len(warns) != 1 || !strings.Contains(warns[0], "gitlab:infra/sous/* : aucune forge gitlab réglée") {

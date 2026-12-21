@@ -148,7 +148,7 @@ func (s *Server) fleetData(ctx context.Context, d *settingsData) error {
 	if d.Previews, err = s.rulePreviews(ctx, d.Fields); err != nil {
 		return err
 	}
-	if d.Unfiled, err = s.Store.UnfiledTargets(ctx, unfiledShown); err != nil {
+	if d.Unfiled, err = s.Store.UnfiledTargets(ctx, d.value(settings.KeyFolders), unfiledShown); err != nil {
 		return err
 	}
 	if d.Unfiled.Filed == 0 && d.value(settings.KeyFolders) == "" {

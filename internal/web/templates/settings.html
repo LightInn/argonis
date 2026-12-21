@@ -121,7 +121,7 @@
   <input type="password" name="url" placeholder="https://discord.com/api/webhooks/… · slack: · ntfy: · json:" autocomplete="off" spellcheck="false" aria-label="Adresse de la destination">
   {{with $.HookFolders}}<label class="hook-for small">Pour <select name="folder">
     <option value="">tout le parc</option>
-    {{range .}}<option value="{{.Name}}"{{if not (hookFolderOK .Name)}} disabled{{end}}>dossier {{.Name}} ({{.Targets}} {{plural .Targets "cible" "cibles"}})</option>{{end}}
+    {{range .}}<option value="{{.Name}}"{{if not (hookFolderOK .Name)}} disabled{{end}}>dossier {{.Name}} ({{.Targets}} {{plural .Targets "cible" "cibles"}}){{if not (hookFolderOK .Name)}} : nom avec espace, virgule ou =, à renommer dans les règles{{end}}</option>{{end}}
     <option value="-">les cibles sans dossier</option>
   </select></label>{{end}}
   <button class="btn">Ajouter</button>

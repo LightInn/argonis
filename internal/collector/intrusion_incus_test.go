@@ -197,3 +197,40 @@ func TestIncusVMProcByExec(t *testing.T) {
 		t.Errorf("sans exec : %v", err)
 	}
 }
+
+// Le programme d'un port d'un conteneur Incus se lit depuis l'hôte, comme son écoute à
+// l'inventaire : ses sockets (espace réseau de son init) et ses processus, jamais ceux de
+// l'hôte. Une machine virtuelle ne nomme rien : ses ports gardent la commande ss.
+func TestIncusPortProgram(t *testing.T) {
+	const hostNS, guestNS = "mnt:[4026531841]", "mnt:[4026532500]"
+	host := t.TempDir()
+	proc := filepath.Join(host, "proc")
+	fakeTree(t, proc, map[string]string{"net/tcp": tcpListen("7001")}, map[string]string{
+		"1/ns/mnt": hostNS, "1/ns/pid": "pid:[4026531836]", "80/ns/pid": "pid:[4026531836]",
+		"4242/ns/pid": "pid:[4026532600]", "4300/ns/pid": "pid:[4026532600]",
+	})
+	sshdProc(t, proc, "80", hostNS, "7001")
+	fakeTree(t, proc, map[string]string{
+		"4242/cgroup":             "0::/lxc.payload.web1/init.scope\n",
+		"4242/comm":               "systemd\n",
+		"4242/net/tcp":            tcpListenOn("1F90", "9001"), // 8080
+		"4242/root/usr/sbin/sshd": "",
+		"4300/cgroup":             "0::/lxc.payload.web1/system.slice/ssh.service\n",
+	}, map[string]string{"4242/ns/mnt": guestNS})
+	sshdProc(t, proc, "4300", guestNS, "9001")
+
+	src := &IncusSource{Root: host}
+	in := incus.Instance{Name: "web1", Type: "container", Status: "Running", PID: 4242}
+	r := IncusReader{API: fakeFiles{err: errors.New("API des fichiers sollicitée")}, In: in, Proc: src.initProc(in)}
+	obs, err := intrusion.CheckPorts.Run(context.Background(), intrusion.NewEnv(r, nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(obs) != 1 || obs[0].Key != "tcp:0.0.0.0:8080" || obs[0].Program != "sshd, unité ssh.service, exécutable /usr/sbin/sshd" {
+		t.Fatalf("port du conteneur : %+v", obs)
+	}
+	vm := IncusReader{API: fakeFiles{}, In: incus.Instance{Name: "vm1", Type: "virtual-machine", Status: "Running"}}
+	if _, ok := vm.PortProcesses(context.Background()); ok {
+		t.Fatal("machine virtuelle : processus dits lisibles")
+	}
+}

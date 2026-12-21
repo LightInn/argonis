@@ -22,6 +22,7 @@ type PendingLot struct {
 	Single   bool
 	Entries  []BaselineEntry
 	Digest   string // empreinte du lot et de ses éléments : à renvoyer avec les clés à la validation
+	Program  string // hors lot, pour un port : le programme qui l'écoute (le premier lu, IPv4 ou IPv6)
 }
 
 // Keys : les clés des éléments du lot, à renvoyer à la validation.
@@ -70,6 +71,9 @@ func PendingLots(entries []BaselineEntry) []PendingLot {
 				titles[i] = x.Title
 			}
 			l.Title, l.Contains = JoinTitles(titles), e.Reason
+			for _, x := range l.Entries {
+				l.Program = cmp.Or(l.Program, x.Program)
+			}
 			l.Command = intrusion.Verify(e.Check, e.Key, e.Path, e.Package)
 		} else {
 			l.Title, l.Contains, l.Command = intrusion.LotLabel(id, a.members)

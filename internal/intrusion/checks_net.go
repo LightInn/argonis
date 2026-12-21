@@ -105,6 +105,7 @@ var CheckPorts = Check{ID: checkPorts, Removal: false, Run: func(ctx context.Con
 		return nil, fmt.Errorf("/proc/net illisible : %w", ErrUnreadable)
 	}
 	publishedBy(ctx, e, out)
+	namePrograms(ctx, e, out)
 	return out, nil
 }}
 

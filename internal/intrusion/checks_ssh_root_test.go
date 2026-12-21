@@ -156,7 +156,7 @@ func TestSSHRootPasswordThenInstalledKey(t *testing.T) {
 	if o == nil || !strings.HasSuffix(o.Detail, want) || o.Path != "/root/.ssh/authorized_keys" || o.Kind != KindRule || o.Severity != SevHigh {
 		t.Fatalf("mise en service : %+v", o)
 	}
-	steps := NotMe(o.Check, o.Key, o.Path, "", "rule", time.Now())
+	steps := NotMe(o.Check, o.Key, o.Path, "", "", "rule", time.Now())
 	if !strings.HasPrefix(steps[0], "Fermez la connexion par mot de passe") || !strings.Contains(steps[0], "PermitRootLogin prohibit-password") || !strings.Contains(steps[0], "passwd -l root") {
 		t.Fatalf("remède : %q", steps[0])
 	}
@@ -164,7 +164,7 @@ func TestSSHRootPasswordThenInstalledKey(t *testing.T) {
 	if o = run("", "1798376772000000"); o == nil || !strings.HasSuffix(o.Detail, "(clé absente des fichiers authorized_keys de root)") || o.Path != "" {
 		t.Fatalf("clé qui n'est plus autorisée : %+v", o)
 	}
-	if s := NotMe(o.Check, o.Key, o.Path, "", "rule", time.Now())[0]; !strings.HasPrefix(s, "Coupez l'accès : bloquez 203.0.113.5") {
+	if s := NotMe(o.Check, o.Key, o.Path, "", "", "rule", time.Now())[0]; !strings.HasPrefix(s, "Coupez l'accès : bloquez 203.0.113.5") {
 		t.Fatalf("sans clé autorisée, on coupe l'accès : %q", s)
 	}
 	if o = run(line, "1798380360000000"); o == nil || strings.Contains(o.Detail, "suivie") || o.Path != "" { // une heure plus tard

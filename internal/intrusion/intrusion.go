@@ -53,6 +53,9 @@ type Observation struct {
 	Expected bool
 	Reason   string
 	Package  string // paquet qui livre ce fichier, quand il est connu
+	// Program : pour un port, le programme qui l'écoute (processus, unité, paquet, conteneur
+	// ou pod), lu à ce passage ; "" s'il ne se lit pas. Hors de l'empreinte (voir programs.go).
+	Program string
 	// Inert : l'élément ne donne par lui-même aucun accès (compte système sans shell ni mot de
 	// passe, groupe sans droit d'administration, port de la boucle locale). Avec un paquet qui
 	// livre le fichier tel quel, c'est la seule preuve qui rabaisse un ajout après validation :

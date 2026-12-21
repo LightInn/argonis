@@ -21,11 +21,11 @@
 {{range .Nodes}}{{if .Why}}<p class="small err-text">{{.Node}} : non vérifiée, {{.Why}}. Ce qui n'a pas pu être lu n'y est pas : un signal peut manquer tant que la cause reste.</p>{{end}}{{end}}
 {{if .Shared}}<h3>Communs à plusieurs machines</h3>
 <table class="stack"><thead><tr><th>Élément</th><th>Pourquoi le regarder</th><th>Machines</th></tr></thead><tbody>
-{{range .Shared}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td><td data-label="Machines" class="small">{{.Nodes}}</td></tr>{{end}}
+{{range .Shared}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Program}}<div>Programme : {{.}}</div>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td><td data-label="Machines" class="small">{{.Nodes}}</td></tr>{{end}}
 </tbody></table>{{end}}
 {{range .Own}}<h3>Propre à {{.Node}}{{if .Unverified}} <span class="chip-s t-moy">non vérifiée</span>{{end}}</h3>
 <table class="stack"><thead><tr><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
-{{range .Rows}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
+{{range .Rows}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Program}}<div>Programme : {{.}}</div>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}
 <form hx-post="/intrusions/validate" hx-swap="none" class="inline gap-top" data-said="parc">{{range .Nodes}}<input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}">{{end}}<button type="submit" class="btn">Valider les références des {{len .Nodes}} machines</button></form>
 <p class="small muted">Valider dit que tout cela est normal sur chacune ; ensuite, chaque ajout, modification ou retrait est signalé. Si une liste a changé depuis l'affichage, rien n'est validé et la page se relit.</p>
@@ -63,7 +63,7 @@
 <tr id="s-{{.ID}}"{{if .Closed}} class="muted"{{end}}>
   <td data-label="Gravité"><span class="chip-s {{if eq .Severity "critique"}}t-crit{{else if eq .Severity "haute"}}t-haute{{else if eq .Severity "moyenne"}}t-moy{{else}}t-basse{{end}}">{{.Severity}}</span></td>
   <td data-label="Constat">{{.Title}}{{if .Closed}} <span class="muted small">(clos)</span>{{end}}
-    <div class="muted small">{{if eq .Change "modified"}}{{.Before}} → {{.After}}{{else if eq .Change "added"}}{{or .After .Detail}}{{else if eq .Change "removed"}}{{or .Before .Detail}}{{else}}{{.Detail}}{{end}}{{if .Package}} · paquet {{.Package}}{{end}}</div>
+    <div class="muted small">{{if eq .Change "modified"}}{{.Before}} → {{.After}}{{else if eq .Change "added"}}{{or .After .Detail}}{{else if eq .Change "removed"}}{{or .Before .Detail}}{{else}}{{.Detail}}{{end}}{{if .Package}} · paquet {{.Package}}{{end}}{{with .Program}} · programme {{.}}{{end}}</div>
     {{if not .Closed}}{{with .Verify}}<div class="small"><span class="muted">vérifier :</span> <code>{{.}}</code></div>{{end}}
     {{if .Mine}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline gap-top" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form>{{else}}<p class="small muted">Règle absolue : si c'est voulu, dites pourquoi dans le suivi.</p>{{end}}
     <details class="small"><summary>Ce n'est pas moi : que faire</summary>
@@ -98,7 +98,7 @@
 </tbody></table>{{end}}
 {{if .Singles}}{{if .Lots}}<h4>À regarder un par un</h4>{{end}}{{/* sans lot, le titre au-dessus le dit déjà */}}
 <table class="stack"><thead><tr><th>Valider</th><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
-{{range .Singles}}<tr><td data-label="Valider"><input type="checkbox" name="lot" value="{{.Digest}}:{{.ID}}" aria-label="Valider : {{.Title}}"></td><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Contains}}{{.Contains}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
+{{range .Singles}}<tr><td data-label="Valider"><input type="checkbox" name="lot" value="{{.Digest}}:{{.ID}}" aria-label="Valider : {{.Title}}"></td><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Contains}}{{.Contains}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Program}}<div>Programme : {{.}}</div>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}
 <button type="submit" class="btn gap-top">Valider la sélection</button></form>
 <p class="small muted">Ce qui n'est pas coché attend sans empêcher la surveillance : s'il change, un signal le dit. Ce qui est validé ne signale plus qu'un ajout, une modification ou un retrait.</p>

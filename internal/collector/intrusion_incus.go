@@ -14,6 +14,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/intrusion"
+	"github.com/LightInn/argonis/internal/services"
 )
 
 // IncusFiles est la part de l'API Incus dont les contrôles d'intrusion ont besoin.
@@ -47,6 +48,25 @@ type IncusReader struct {
 	// fichiers normaux seulement, taille bornée et délai par opération ; une chaîne de liens de
 	// plus de 8 maillons n'y aveugle plus un contrôle entier.
 	Root *intrusion.RootReader
+}
+
+// PortProcesses : pour un conteneur dont l'init se lit depuis l'hôte, les processus qui tiennent
+// ses sockets en écoute (même lecture que son écoute à l'inventaire). Une machine virtuelle n'en
+// dit rien : ses ports gardent la commande ss qui les montre.
+func (r IncusReader) PortProcesses(context.Context) (map[string][]services.PortProcess, bool) {
+	if r.Proc == "" {
+		return nil, false
+	}
+	return services.ReadPortProcessesOf(filepath.Dir(r.Proc), filepath.Base(r.Proc), filepath.Join(r.Proc, "root"))
+}
+
+// ExePackages : le paquet dpkg des exécutables du conteneur.
+func (r IncusReader) ExePackages(_ context.Context, exes map[string]bool) (map[string]string, bool) {
+	if r.Proc == "" {
+		return nil, false
+	}
+	pkgs, err := services.DpkgOwners(filepath.Join(r.Proc, "root"), exes)
+	return pkgs, err == nil
 }
 
 // Close ferme la racine du conteneur, ouverte le temps du passage.

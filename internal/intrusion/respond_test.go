@@ -30,7 +30,7 @@ func TestNotMe(t *testing.T) {
 		{"connexions-ssh", "sshroot:198.51.100.7", "", "", "rule", "usermod -L root"},
 		{"demarrage", "startup:/etc/profile", "/etc/profile", "base-files", "removed", "Remettez /etc/profile tel que le livre le paquet base-files"},
 	} {
-		steps := NotMe(c.check, c.key, c.path, c.pkg, c.change, since)
+		steps := NotMe(c.check, c.key, c.path, c.pkg, "", c.change, since)
 		if strings.HasPrefix(c.key, "shell:") || strings.HasPrefix(c.key, "syspw:") {
 			if strings.Contains(steps[0], "-e 1") || strings.Contains(steps[0], "nologin") {
 				t.Errorf("%s : le remède casse le service ou su : %q", c.key, steps[0])
@@ -63,14 +63,14 @@ func TestVerifyUndoIfNotMine(t *testing.T) {
 		if v := Verify(c.check, c.key, c.path, c.pkg); !strings.Contains(v, c.verify) {
 			t.Errorf("%s : vérifier = %q", c.key, v)
 		}
-		if u := Undo(c.check, c.key, c.path, c.pkg, c.change); !strings.Contains(u, c.undo) {
+		if u := Undo(c.check, c.key, c.path, c.pkg, "", c.change); !strings.Contains(u, c.undo) {
 			t.Errorf("%s : revenir = %q", c.key, u)
 		}
-		if h := IfNotMine(c.check, c.key, c.path); c.hint != "" && !strings.Contains(h, c.hint) {
+		if h := IfNotMine(c.check, c.key, c.path, ""); c.hint != "" && !strings.Contains(h, c.hint) {
 			t.Errorf("%s : si ce n'est pas vous = %q", c.key, h)
 		}
 	}
-	if h := IfNotMine("comptes", "user:root", ""); !strings.Contains(h, "passwd -l root") || strings.Contains(h, "usermod") {
+	if h := IfNotMine("comptes", "user:root", "", ""); !strings.Contains(h, "passwd -l root") || strings.Contains(h, "usermod") {
 		t.Errorf("root ne se verrouille pas en entier : %q", h)
 	}
 }
@@ -80,7 +80,7 @@ func TestVerifyUndoIfNotMine(t *testing.T) {
 func TestRemediesOnGuest(t *testing.T) {
 	on := On("incus exec web1")
 	since := time.Date(2026, 12, 19, 14, 2, 0, 0, time.UTC)
-	steps := on.NotMe("comptes", "user:mallory", "", "", "added", since)
+	steps := on.NotMe("comptes", "user:mallory", "", "", "", "added", since)
 	if !strings.Contains(steps[0], "(incus exec web1 -- sh -c 'usermod -L -e 1 mallory')") || !strings.Contains(steps[0], "(incus exec web1 -- sh -c 'loginctl terminate-user mallory')") {
 		t.Errorf("couper l'accès : %q", steps[0])
 	}
@@ -90,17 +90,17 @@ func TestRemediesOnGuest(t *testing.T) {
 	if v := on.Verify("systemd", "unit:x.service", "/etc/systemd/system/x.service", ""); v != "incus exec web1 -- sh -c 'systemctl cat x.service && systemctl status x.service'" {
 		t.Errorf("vérifier : %q", v)
 	}
-	if h := on.IfNotMine("ports", "tcp:0.0.0.0:4444", ""); !strings.Contains(h, `(incus exec web1 -- sh -c 'ss -lntup "sport = :4444"')`) {
+	if h := on.IfNotMine("ports", "tcp:0.0.0.0:4444", "", ""); !strings.Contains(h, `(incus exec web1 -- sh -c 'ss -lntup "sport = :4444"')`) {
 		t.Errorf("port : %q", h)
 	}
-	if s := NotMe("comptes", "user:mallory", "", "", "added", since)[0]; strings.Contains(s, "incus") {
+	if s := NotMe("comptes", "user:mallory", "", "", "", "added", since)[0]; strings.Contains(s, "incus") {
 		t.Errorf("sur la machine elle-même, aucun préfixe : %q", s)
 	}
 }
 
 // Un élément illisible : on le met de côté, et on le décrit sans le lire (ni cat ni systemctl).
 func TestRemediesForUnreadable(t *testing.T) {
-	steps := NotMe("cron", "illisible:/etc/cron.d/boucle", "/etc/cron.d/boucle", "", "rule", time.Now())
+	steps := NotMe("cron", "illisible:/etc/cron.d/boucle", "/etc/cron.d/boucle", "", "", "rule", time.Now())
 	if !strings.Contains(steps[0], "mv /etc/cron.d/boucle /root/quarantaine/") {
 		t.Errorf("%q", steps[0])
 	}
@@ -170,11 +170,11 @@ func TestRemediesNeverRunValues(t *testing.T) {
 				t.Errorf("une valeur à protéger devient son gabarit : %q", got)
 			}
 			for _, text := range []string{
-				on.NotMe("comptes", "user:"+bad, "", "", "added", time.Now())[0],
-				on.Undo("systemd", "unit:x"+bad+".service", "", "", "added"),
-				on.IfNotMine("cles-ssh", "key:root:SHA256:x", "/root/.ssh/"+bad),
-				on.IfNotMine("comptes", "user:"+bad, ""),
-				on.NotMe("connexions-ssh", "ssh:"+bad+"@198.51.100.7", "", "", "added", time.Now())[0],
+				on.NotMe("comptes", "user:"+bad, "", "", "", "added", time.Now())[0],
+				on.Undo("systemd", "unit:x"+bad+".service", "", "", "", "added"),
+				on.IfNotMine("cles-ssh", "key:root:SHA256:x", "/root/.ssh/"+bad, ""),
+				on.IfNotMine("comptes", "user:"+bad, "", ""),
+				on.NotMe("connexions-ssh", "ssh:"+bad+"@198.51.100.7", "", "", "", "added", time.Now())[0],
 			} {
 				// La phrase nomme la valeur ; ses commandes, jamais : une fois les mentions de la
 				// valeur retirées, rien n'en reste (ni « pwned », ni barre oblique inverse).

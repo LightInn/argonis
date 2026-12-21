@@ -37,8 +37,13 @@ func TestIntrusionFromSecondary(t *testing.T) {
 
 	now := time.Now()
 	rep := report.Intrusion{
-		Version: "0.20.0", StartedAt: now.Add(-time.Minute), FinishedAt: now, Ran: map[string]bool{"comptes": true}, Files: 3, Bytes: 4096,
+		Version: "0.20.0", StartedAt: now.Add(-time.Minute), FinishedAt: now, Ran: map[string]bool{"comptes": true, "ports": false}, Files: 3, Bytes: 4096,
 		Observations: []report.IntrusionObs{
+			// Le programme qui écoute un port (champ ajouté) arrive avec lui, borné comme les autres textes.
+			{
+				Check: "ports", Key: "tcp:0.0.0.0:8080", Kind: "state", Severity: "haute", Title: "Port tcp en écoute : 0.0.0.0:8080", Fingerprint: "tcp:0.0.0.0:8080",
+				Program: "java, unité app.service, exécutable /opt/app/bin/java, hors paquet" + strings.Repeat("x", 5000),
+			},
 			{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor avec les droits de root (UID 0)"},
 			{Check: "comptes", Key: "user:root", Kind: "state", Severity: "haute", Title: "Compte root", Fingerprint: "0:0:/root:/bin/bash", Reason: "root : shell /bin/bash"},
 			{Check: "comptes", Key: "group:daemon", Kind: "state", Severity: "moyenne", Title: "Groupe daemon", Fingerprint: "1:", Expected: true, Reason: "groupe système (GID 1), sans membre"},
@@ -48,8 +53,21 @@ func TestIntrusionFromSecondary(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := node()
-	if n.Uncontrolled != "" || n.LastRun == nil || !n.LastRun.OK || n.Pending != 2 {
+	if n.Uncontrolled != "" || n.LastRun == nil || !n.LastRun.OK || n.Pending != 3 {
 		t.Fatalf("passage du secondaire mal rangé : %+v", n)
+	}
+	pend, err := p.st.PendingBaseline(ctx, "srv2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var program string
+	for _, e := range pend {
+		if e.Key == "tcp:0.0.0.0:8080" {
+			program = e.Program
+		}
+	}
+	if !strings.HasPrefix(program, "java, unité app.service") || len(program) > maxIntrusionText+len("…") {
+		t.Fatalf("programme du secondaire : %d octets, %.40q", len(program), program)
 	}
 	q, err := p.st.TakeIntrusionAlerts(ctx)
 	if err != nil || len(q) != 1 || q[0].Node != "srv2" || !q[0].First || len(q[0].Signals) != 1 || q[0].Signals[0].Key != "uid0:toor" {

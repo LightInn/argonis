@@ -396,6 +396,9 @@ var columnMigrations = []columnMigration{
 	// n'a pas pu suivre la version du principal (report.FollowError).
 	addColumn("nodes", "inventory_v", `INTEGER NOT NULL DEFAULT 0`),
 	addColumn("nodes", "follow_error", `TEXT NOT NULL DEFAULT ''`),
+	// Programme qui écoute sur un port (processus, unité, paquet, conteneur), hors de l'empreinte.
+	addColumn("intrusion_baselines", "program", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("intrusion_signals", "program", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

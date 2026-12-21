@@ -39,6 +39,7 @@ type IntrusionObs struct {
 	Expected    bool      `json:"expected,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
 	Package     string    `json:"package,omitempty"`
+	Program     string    `json:"program,omitempty"` // ajouté : absent d'un secondaire plus ancien
 	Inert       bool      `json:"inert,omitempty"`
 	Since       int       `json:"since,omitempty"`
 }

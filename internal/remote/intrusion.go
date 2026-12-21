@@ -80,6 +80,11 @@ type IntrusionEntry struct {
 	// phrase avec sa commande.
 	IfNotMine string `json:"if_not_mine,omitempty"`
 	Lot       string `json:"lot,omitempty"` // le lot de l'élément (pending_lots), ajouté
+	// Program (ajouté) : pour un port, le programme qui l'écoute, lu par le collecteur au dernier
+	// passage (« nginx, unité nginx.service, paquet nginx-core », « docker-proxy, conteneur web1
+	// (image nginx:1.27) ») ; absent s'il ne se lit pas (machine virtuelle) : la commande de
+	// if_not_mine le montre alors.
+	Program string `json:"program,omitempty"`
 }
 
 // IntrusionLot : des éléments en attente qui se valident ensemble. Une famille (ports publiés
@@ -94,7 +99,8 @@ type IntrusionLot struct {
 	Single   bool     `json:"single"`
 	Count    int      `json:"count"`
 	Keys     []string `json:"keys"`
-	Digest   string   `json:"digest"` // à renvoyer avec keys à la validation
+	Digest   string   `json:"digest"`            // à renvoyer avec keys à la validation
+	Program  string   `json:"program,omitempty"` // ajouté : hors lot, le programme qui écoute un port
 }
 
 // IntrusionSignal : change vaut rule, added, modified ou removed ; status open, in_progress,
@@ -119,6 +125,8 @@ type IntrusionSignal struct {
 	Before  string `json:"before,omitempty"`
 	After   string `json:"after,omitempty"`
 	Package string `json:"package,omitempty"`
+	// Program (ajouté) : pour un port, le programme qui l'écoute, tel que le dernier passage l'a lu.
+	Program string `json:"program,omitempty"`
 	// NotMe : que faire si ce n'est pas le fait de l'utilisateur, en trois étapes concrètes.
 	// « C'est moi » : triage accepted (un écart est alors intégré à la référence).
 	NotMe []string `json:"not_me"`
@@ -183,7 +191,7 @@ func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, 
 	for _, l := range store.PendingLots(pend) {
 		o.PendingLots = append(o.PendingLots, IntrusionLot{
 			ID: l.ID, Title: l.Title, Contains: l.Contains, Command: runOn(on, l.Command), Single: l.Single,
-			Count: len(l.Entries), Keys: l.Keys(), Digest: l.Digest,
+			Count: len(l.Entries), Keys: l.Keys(), Digest: l.Digest, Program: l.Program,
 		})
 		for _, e := range l.Entries {
 			lotOf[e.Check+"\x00"+e.Key] = l.ID
@@ -191,9 +199,9 @@ func intrusionNode(ctx context.Context, st *store.Store, n store.IntrusionNode, 
 	}
 	review, expected := store.SplitPending(pend)
 	for _, e := range append(review, expected...) {
-		ent := IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path, Expected: e.Expected, Reason: e.Reason, Lot: lotOf[e.Check+"\x00"+e.Key]}
+		ent := IntrusionEntry{Check: e.Check, Key: e.Key, Title: e.Title, Path: e.Path, Expected: e.Expected, Reason: e.Reason, Lot: lotOf[e.Check+"\x00"+e.Key], Program: e.Program}
 		if !e.Expected {
-			ent.IfNotMine = on.IfNotMine(e.Check, e.Key, e.Path)
+			ent.IfNotMine = on.IfNotMine(e.Check, e.Key, e.Path, e.Program)
 		}
 		o.PendingEntries = append(o.PendingEntries, ent)
 	}
@@ -252,10 +260,10 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 			ID: g.ID, Node: g.Node, Check: g.Check, Key: g.Key, Change: g.Change, Severity: g.Severity,
 			Title: g.Title, Detail: g.Detail, Status: g.Status, StatusNote: g.StatusNote,
 			FirstSeen: g.FirstSeen.UTC().Format(time.RFC3339), LastSeen: g.LastSeen.UTC().Format(time.RFC3339), Closed: g.Closed,
-			Before: g.Before, After: g.After, Package: g.Package,
-			NotMe:  on.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
+			Before: g.Before, After: g.After, Package: g.Package, Program: g.Program,
+			NotMe:  on.NotMe(g.Check, g.Key, g.Path, g.Package, g.Program, g.Change, g.FirstSeen),
 			Verify: on.Verify(g.Check, g.Key, g.Path, g.Package),
-			Undo:   on.Undo(g.Check, g.Key, g.Path, g.Package, g.Change),
+			Undo:   on.Undo(g.Check, g.Key, g.Path, g.Package, g.Program, g.Change),
 		})
 	}
 	return out, nil

@@ -64,7 +64,7 @@ func New(st *store.Store, instance, version string) *mcp.Server {
 	}, h.remediation)
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "argonis_intrusion", Title: "Contrôle d'intrusion",
-		Description: "Résultat du contrôle quotidien des signes d'intrusion sur chaque machine (comptes ou clés SSH ajoutés, tâches planifiées, ports, connexions) : dernier passage et ce qu'il a coûté, contrôles impossibles ou indisponibles, référence à valider (ce qui mérite un regard d'abord, l'origine démontrée comptée à part), et signaux ouverts avec leur gravité. Lecture seule : valider une référence ou trier un signal se fait dans le dashboard.",
+		Description: "Résultat du contrôle quotidien des signes d'intrusion sur chaque machine (comptes ou clés SSH ajoutés, tâches planifiées, ports, connexions) : dernier passage et ce qu'il a coûté, contrôles impossibles ou indisponibles, référence à valider (ce qui mérite un regard d'abord, l'origine démontrée comptée à part), et signaux ouverts avec leur gravité ; pour un port, program nomme le programme qui l'écoute (processus, unité, paquet, conteneur ou pod). Lecture seule : valider une référence ou trier un signal se fait dans le dashboard.",
 		Annotations: ro,
 	}, h.intrusion)
 	return s

@@ -360,6 +360,7 @@ var templateIdents = []string{
 	"Priority",
 	"Private",
 	"Problem",
+	"Program",
 	"Project",
 	"Projects",
 	"PublicPorts",

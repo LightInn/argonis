@@ -809,3 +809,32 @@ func TestIntrusionsClusterNodesFromPod(t *testing.T) {
 		t.Error("une ligne par cluster")
 	}
 }
+
+// Un port à relire et un port apparu nomment le programme qui les écoute, et « si ce n'est pas
+// vous » dit comment l'arrêter.
+func TestIntrusionsPortProgram(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	ssh := stateObs("tcp:0.0.0.0:22", "tcp:0.0.0.0:22")
+	ssh.Program = "sshd, unité ssh.service, paquet openssh-server"
+	rec(t, st, "srv1", ssh)
+	seedRun(t, st, "srv1", store.IntrusionRun{OK: true})
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if !strings.Contains(body, "Programme : sshd, unité ssh.service, paquet openssh-server") ||
+		!strings.Contains(body, "arrêtez sshd et désactivez son unité (systemctl disable --now ssh.service)") {
+		t.Fatalf("élément à relire sans son programme : %s", body)
+	}
+	pend, _ := st.PendingBaseline(ctx, "srv1")
+	if err := st.ValidateIntrusionBaseline(ctx, "srv1", store.PendingDigest(pend), tI); err != nil {
+		t.Fatal(err)
+	}
+	nc := stateObs("tcp:0.0.0.0:4444", "tcp:0.0.0.0:4444")
+	nc.Program = "nc, exécutable /tmp/.x/nc, hors paquet"
+	if _, err := st.RecordIntrusion(ctx, "srv1", map[string]bool{"ports": false}, []store.IntrusionObs{ssh, nc}, tI.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ = get(t, h, "GET", "/intrusions", nil)
+	if !strings.Contains(body, " · programme nc, exécutable /tmp/.x/nc, hors paquet") || !strings.Contains(body, "Arrêtez nc (") {
+		t.Fatalf("port apparu sans son programme : %s", body)
+	}
+}

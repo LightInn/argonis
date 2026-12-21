@@ -53,7 +53,7 @@ var mineLabels = map[string]string{
 func signalView(g store.IntrusionSignal, on intrusion.On) intrusionSignalView {
 	return intrusionSignalView{
 		g, statusLabels[g.Status], mineLabels[g.Change],
-		on.NotMe(g.Check, g.Key, g.Path, g.Package, g.Change, g.FirstSeen),
+		on.NotMe(g.Check, g.Key, g.Path, g.Package, g.Program, g.Change, g.FirstSeen),
 		on.Verify(g.Check, g.Key, g.Path, g.Package),
 	}
 }
@@ -319,7 +319,9 @@ func newFleetReview(machines []intrusionMachine) *fleetReview {
 	}
 	shared, own := store.SharePending(byNode)
 	f.Shared = groupRows(len(shared), "", func(i int) (store.BaselineEntry, string) {
-		return shared[i].BaselineEntry, strings.Join(shared[i].Nodes, ", ")
+		e := shared[i].BaselineEntry
+		e.Program = "" // celui d'une seule des machines : il peut différer sur les autres
+		return e, strings.Join(shared[i].Nodes, ", ")
 	})
 	f.Lines = len(f.Shared)
 	for _, n := range f.Nodes {
@@ -375,7 +377,7 @@ func (m *intrusionMachine) lots(on intrusion.On) {
 		}
 		if l.Single {
 			e := l.Entries[0]
-			m.Singles = append(m.Singles, singleRow{l, on.IfNotMine(e.Check, e.Key, e.Path)})
+			m.Singles = append(m.Singles, singleRow{l, on.IfNotMine(e.Check, e.Key, e.Path, l.Program)})
 			m.InSingles += seen(l)
 			continue
 		}
@@ -644,9 +646,11 @@ func (s *Server) triageIntrusion(w http.ResponseWriter, r *http.Request) {
 type reviewRow struct {
 	Title  string
 	Reason string
-	Hint   string // que faire si ce n'est pas l'utilisateur (intrusion.IfNotMine)
-	Count  int
-	Nodes  string // machines qui partagent ces éléments, dans la relecture du parc
+	// Program : pour un port, le programme qui l'écoute, quand la ligne n'en a qu'un.
+	Program string
+	Hint    string // que faire si ce n'est pas l'utilisateur (intrusion.IfNotMine)
+	Count   int
+	Nodes   string // machines qui partagent ces éléments, dans la relecture du parc
 }
 
 // groupReview regroupe les éléments consécutifs de même contrôle et même raison ; le titre
@@ -662,7 +666,8 @@ func groupRows(n int, on intrusion.On, at func(int) (store.BaselineEntry, string
 	for i := 0; i < n; {
 		first, nodes := at(i)
 		titles := []string{first.Title}
-		hint := on.IfNotMine(first.Check, first.Key, first.Path)
+		hint := on.IfNotMine(first.Check, first.Key, first.Path, first.Program)
+		program := first.Program
 		j := i + 1
 		for ; j < n; j++ {
 			e, en := at(j)
@@ -670,11 +675,14 @@ func groupRows(n int, on intrusion.On, at func(int) (store.BaselineEntry, string
 				break
 			}
 			titles = append(titles, e.Title)
-			if on.IfNotMine(e.Check, e.Key, e.Path) != hint {
+			if e.Program != program {
+				program = ""
+			}
+			if on.IfNotMine(e.Check, e.Key, e.Path, e.Program) != hint {
 				hint = genericHint(first, on)
 			}
 		}
-		rows = append(rows, reviewRow{Title: store.JoinTitles(titles), Reason: first.Reason, Hint: hint, Count: j - i, Nodes: nodes})
+		rows = append(rows, reviewRow{Title: store.JoinTitles(titles), Reason: first.Reason, Program: program, Hint: hint, Count: j - i, Nodes: nodes})
 		i = j
 	}
 	return rows
@@ -685,7 +693,7 @@ func groupRows(n int, on intrusion.On, at func(int) (store.BaselineEntry, string
 func genericHint(e store.BaselineEntry, on intrusion.On) string {
 	kind, _, _ := strings.Cut(e.Key, ":")
 	if e.Path != "" {
-		return on.IfNotMine(e.Check, kind+":<fichier>", "<fichier>")
+		return on.IfNotMine(e.Check, kind+":<fichier>", "<fichier>", "")
 	}
-	return on.IfNotMine(e.Check, kind+":<nom>", "")
+	return on.IfNotMine(e.Check, kind+":<nom>", "", "")
 }

@@ -266,6 +266,7 @@ func IntrusionPass(ctx context.Context, reader intrusion.Reader, checks []intrus
 			Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
 			Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
 			Expected: o.Expected, Reason: o.Reason, Package: o.Package, Inert: o.Inert, Since: o.Since,
+			Program: o.Program,
 		}
 	}
 	return rep, res
@@ -417,7 +418,7 @@ func notMineAction(s store.IntrusionSignal, on intrusion.On) string {
 	if s.Change == "removed" {
 		return "remettez-le tel qu'il était, la page dit comment"
 	}
-	return on.IfNotMine(s.Check, s.Key, s.Path)
+	return on.IfNotMine(s.Check, s.Key, s.Path, s.Program)
 }
 
 func intrusionLink(cfg intrusionConfig) string {

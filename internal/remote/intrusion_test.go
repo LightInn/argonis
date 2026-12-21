@@ -394,3 +394,55 @@ func TestAPIIntrusionValidateSelectionProbe(t *testing.T) {
 		t.Fatalf("la sonde ne valide rien : %d en attente, %v", len(pend), err)
 	}
 }
+
+// Le programme qui écoute un port sort dans la liste à relire, son lot et le signal d'un port
+// apparu (champ program, ajouté), et le remède le nomme ; sans programme, rien n'est écrit.
+func TestAPIIntrusionPortProgram(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	port := func(key, program string) store.IntrusionObs {
+		return store.IntrusionObs{Check: "ports", Key: key, Kind: "state", Severity: "haute", Title: "Port " + key, Fingerprint: key, Program: program}
+	}
+	ran := map[string]bool{"ports": false}
+	if _, err := e.st.RecordIntrusion(ctx, "srv1", ran, []store.IntrusionObs{port("tcp:0.0.0.0:22", "sshd, unité ssh.service, paquet openssh-server"), port("tcp:0.0.0.0:21027", "")}, tR); err != nil {
+		t.Fatal(err)
+	}
+	_, out := e.call("GET", "/api/v1/intrusion", e.session(), nil)
+	n := out["nodes"].([]any)[0].(map[string]any)
+	byKey := map[string]map[string]any{}
+	for _, x := range n["pending_entries"].([]any) {
+		byKey[x.(map[string]any)["key"].(string)] = x.(map[string]any)
+	}
+	ssh, other := byKey["tcp:0.0.0.0:22"], byKey["tcp:0.0.0.0:21027"]
+	if ssh["program"] != "sshd, unité ssh.service, paquet openssh-server" || !strings.Contains(ssh["if_not_mine"].(string), "systemctl disable --now ssh.service") {
+		t.Fatalf("élément nommé : %v", ssh)
+	}
+	if _, ok := other["program"]; ok || !strings.Contains(other["if_not_mine"].(string), `ss -lntup "sport = :21027"`) {
+		t.Fatalf("élément sans programme : %v", other)
+	}
+	var lotProgram any
+	for _, l := range n["pending_lots"].([]any) {
+		if l := l.(map[string]any); l["keys"].([]any)[0] == "tcp:0.0.0.0:22" {
+			lotProgram = l["program"]
+		}
+	}
+	if lotProgram != "sshd, unité ssh.service, paquet openssh-server" {
+		t.Fatalf("lot : %v", lotProgram)
+	}
+	if err := intrusiontest.Validate(ctx, e.st, "srv1", tR); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.RecordIntrusion(ctx, "srv1", ran, []store.IntrusionObs{
+		port("tcp:0.0.0.0:22", ""), port("tcp:0.0.0.0:21027", ""),
+		port("tcp:0.0.0.0:4444", "nc, exécutable /tmp/.x/nc, hors paquet"),
+	}, tR.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	_, out = e.call("GET", "/api/v1/intrusion", e.session(), nil)
+	sigs := out["signals"].([]any)
+	g := sigs[0].(map[string]any)
+	if len(sigs) != 1 || g["program"] != "nc, exécutable /tmp/.x/nc, hors paquet" ||
+		!strings.HasPrefix(g["not_me"].([]any)[0].(string), `Arrêtez nc (ss -lntup "sport = :4444" donne son PID), et bloquez le port 4444`) {
+		t.Fatalf("port apparu : %v", g)
+	}
+}

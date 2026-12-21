@@ -64,17 +64,18 @@ func portFilter(key string) string {
 
 // NotMe dit quoi faire quand un signal n'est pas le fait de l'utilisateur, en trois étapes
 // concrètes : couper l'accès (selon ce qui a changé), garder les traces, chercher jusqu'où.
-// check, key, path et pkg sont ceux du signal ; since, sa première apparition.
-func NotMe(check, key, path, pkg, change string, since time.Time) []string {
-	return On("").NotMe(check, key, path, pkg, change, since)
+// check, key, path et pkg sont ceux du signal ; program, pour un port, le programme qui
+// l'écoute (vide : inconnu) ; since, sa première apparition.
+func NotMe(check, key, path, pkg, program, change string, since time.Time) []string {
+	return On("").NotMe(check, key, path, pkg, program, change, since)
 }
 
 // NotMe : comme la fonction NotMe, les commandes lancées par on.
-func (on On) NotMe(check, key, path, pkg, change string, since time.Time) []string {
+func (on On) NotMe(check, key, path, pkg, program, change string, since time.Time) []string {
 	date := since.UTC().Format("2006-01-02 15:04") + " UTC"
 	traces := cmp.Or(path, "les fichiers en cause")
 	return []string{
-		on.cutAccess(check, key, path, pkg, change),
+		on.cutAccess(check, key, path, pkg, program, change),
 		"Gardez les traces avant de nettoyer : copiez " + traces + " et le journal depuis le " + date +
 			" (" + on.run(`journalctl --since "`+date+`" > /root/traces.log`) + "), sur une autre machine si possible.",
 		"Cherchez jusqu'où : les connexions SSH depuis cette date (" + on.run(`journalctl -u ssh -u sshd --since "`+date+`"`) +
@@ -91,8 +92,8 @@ func (on On) quarantine(path string) string {
 const kindGroup = "group"
 
 // cutAccess : la première étape, propre à ce qui a changé.
-func (on On) cutAccess(check, key, path, pkg, change string) string {
-	a := access{key: key, path: path, pkg: pkg, on: on}
+func (on On) cutAccess(check, key, path, pkg, program, change string) string {
+	a := access{key: key, path: path, pkg: pkg, program: program, on: on}
 	a.kind, a.name, _ = strings.Cut(key, ":")
 	if a.path == "" && strings.HasPrefix(a.name, "/") { // règles : la clé porte le chemin
 		a.path = a.name
@@ -113,10 +114,11 @@ func (on On) cutAccess(check, key, path, pkg, change string) string {
 }
 
 // access : un signal vu par ce qu'il faut couper. kind et name : la clé, coupée au premier
-// deux-points (« user » et « mallory » pour user:mallory). on : où lancer les commandes.
+// deux-points (« user » et « mallory » pour user:mallory). program : pour un port, le programme
+// qui l'écoute. on : où lancer les commandes.
 type access struct {
-	key, kind, name, path, pkg string
-	on                         On
+	key, kind, name, path, pkg, program string
+	on                                  On
 }
 
 func (a access) reinstall() string {
@@ -173,7 +175,11 @@ var cutters = map[string]func(access) string{
 	},
 	checkPorts: func(a access) string {
 		port := a.key[strings.LastIndex(a.key, ":")+1:]
-		return "Trouvez le programme qui écoute (" + a.on.run("ss -lntup "+portFilter(a.key)) + "), arrêtez-le, et bloquez le port " + port + " au pare-feu le temps de comprendre."
+		block := " et bloquez le port " + port + " au pare-feu le temps de comprendre."
+		if s := a.on.stopProgram(a.key, a.program); s != "" {
+			return strings.ToUpper(s[:1]) + s[1:] + "," + block
+		}
+		return "Trouvez le programme qui écoute (" + a.on.run("ss -lntup "+portFilter(a.key)) + "), arrêtez-le," + block
 	},
 	checkSSHLogins: func(a access) string {
 		user, ip, ok := strings.Cut(a.name, "@")
@@ -195,13 +201,13 @@ var cutters = map[string]func(access) string{
 }
 
 // Undo : comment revenir à la référence, avec la commande (la première étape de NotMe).
-func Undo(check, key, path, pkg, change string) string {
-	return On("").Undo(check, key, path, pkg, change)
+func Undo(check, key, path, pkg, program, change string) string {
+	return On("").Undo(check, key, path, pkg, program, change)
 }
 
 // Undo : comme la fonction Undo, les commandes lancées par on.
-func (on On) Undo(check, key, path, pkg, change string) string {
-	return on.cutAccess(check, key, path, pkg, change)
+func (on On) Undo(check, key, path, pkg, program, change string) string {
+	return on.cutAccess(check, key, path, pkg, program, change)
 }
 
 // Verify : la commande qui montre, sur la machine, l'élément d'un signal ou d'une ligne à relire.
@@ -256,11 +262,14 @@ func verify(check, key, path, pkg string) string {
 }
 
 // IfNotMine : pour une ligne à relire avant de valider, que faire si elle n'est pas de
-// l'utilisateur, en une phrase courte avec sa commande.
-func IfNotMine(check, key, path string) string { return On("").IfNotMine(check, key, path) }
+// l'utilisateur, en une phrase courte avec sa commande. program : pour un port, le programme
+// qui l'écoute (vide : inconnu).
+func IfNotMine(check, key, path, program string) string {
+	return On("").IfNotMine(check, key, path, program)
+}
 
 // IfNotMine : comme la fonction IfNotMine, les commandes lancées par on.
-func (on On) IfNotMine(check, key, path string) string {
+func (on On) IfNotMine(check, key, path, program string) string {
 	kind, name, _ := strings.Cut(key, ":")
 	switch {
 	case key == "user:"+rootUser:
@@ -272,14 +281,43 @@ func (on On) IfNotMine(check, key, path string) string {
 	case check == checkSSHKeys:
 		return "retirez sa ligne de " + path + " (" + on.run("ssh-keygen -lf "+w(path, phPath)) + " donne l'empreinte de chaque ligne)"
 	case check == checkPorts:
+		if s := on.stopProgram(key, program); s != "" {
+			return s
+		}
 		return "trouvez le programme qui écoute (" + on.run("ss -lntup "+portFilter(key)) + ") et arrêtez-le"
 	case check == checkSSHLogins:
 		user, ip, _ := strings.Cut(name, "@")
 		return "bloquez " + ip + " (" + on.run("ufw deny from "+w(ip, phAddr)) + ") et changez les clés de " + user
 	case path != "":
 		// Fichiers : le conseil propre au contrôle (visudo pour sudoers, le paquet s'il y en a un).
-		u := on.cutAccess(check, key, path, "", "added")
+		u := on.cutAccess(check, key, path, "", "", "added")
 		return strings.ToLower(u[:1]) + u[1:]
 	}
 	return ""
+}
+
+// Gabarits des noms d'un programme qui ne s'écrivent pas tels quels dans une commande.
+const (
+	phContainer = "<conteneur exact>"
+	phPod       = "<pod exact>"
+)
+
+// stopProgram : comment arrêter le programme qui écoute sur le port de key, avec sa commande,
+// en minuscule (« arrêtez le conteneur web1 (docker stop web1) ») ; "" si program ne dit rien.
+func (on On) stopProgram(key, program string) string {
+	p := parseProgram(program)
+	switch {
+	case p.name == "":
+		return ""
+	case p.container != "":
+		return "arrêtez le conteneur " + p.container + " (" + on.run("docker stop "+w(p.container, phContainer)) + ")"
+	case p.pod != "":
+		ns, name, _ := strings.Cut(p.pod, "/")
+		return "retirez ce qui lance le pod " + p.pod + " (" + on.run("kubectl -n "+w(ns, phPod)+" describe pod "+w(name, phPod)) + " dit qui le contrôle)"
+	case p.socket:
+		return "arrêtez l'unité socket qui l'ouvre (" + on.run("systemctl list-sockets") + " la nomme), puis désactivez-la"
+	case p.unit != "":
+		return "arrêtez " + p.name + " et désactivez son unité (" + on.run("systemctl disable --now "+w(p.unit, phUnit)) + ")"
+	}
+	return "arrêtez " + p.name + " (" + on.run("ss -lntup "+portFilter(key)) + " donne son PID)"
 }

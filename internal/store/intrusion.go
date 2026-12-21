@@ -95,6 +95,7 @@ type IntrusionObs struct {
 	Expected bool
 	Reason   string
 	Package  string // paquet qui livre ce fichier, s'il est connu
+	Program  string // pour un port, le programme qui l'écoute (intrusion.Observation), hors de l'empreinte
 	Inert    bool   // ne donne par lui-même aucun accès (voir intrusion.Observation)
 	Since    int    // périmètre depuis lequel ce genre d'élément est suivi (intrusion.Observation)
 }
@@ -112,6 +113,8 @@ type IntrusionSignal struct {
 	// s'il est connu.
 	Before, After, Package string
 	Path                   string
+	// Program : pour un port, le programme qui l'écoute, tel que le dernier passage l'a lu.
+	Program string
 }
 
 // IntrusionRun est le dernier passage d'une machine et ce qu'il a coûté.
@@ -149,6 +152,7 @@ type BaselineEntry struct {
 	Validated, Expected                  bool
 	Reason                               string
 	Package                              string // paquet qui livre le fichier, s'il est connu
+	Program                              string // pour un port, le programme qui l'écoute ; hors de PendingDigest
 }
 
 // FileStamp : ce qu'on retient d'un fichier suivi pour ne pas le relire s'il n'a pas bougé.
@@ -224,7 +228,7 @@ func (s *Store) RecordIntrusionScoped(ctx context.Context, node string, ran map[
 func upsertSignal(ctx context.Context, tx *sql.Tx, node, check, key, change, sev, title, detail, fp, path, now string, d delta) (IntrusionSignal, bool, error) {
 	sig := IntrusionSignal{
 		Node: node, Check: check, Key: key, Change: change, Severity: sev, Title: title, Detail: detail, Status: StatusOpen,
-		FirstSeen: parseTS(now), LastSeen: parseTS(now), Before: d.before, After: d.after, Package: d.pkg, Path: path,
+		FirstSeen: parseTS(now), LastSeen: parseTS(now), Before: d.before, After: d.after, Package: d.pkg, Path: path, Program: d.program,
 	}
 	var id int64
 	var closed string
@@ -232,8 +236,8 @@ func upsertSignal(ctx context.Context, tx *sql.Tx, node, check, key, change, sev
 		node, check, key, change).Scan(&id, &closed)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		res, err := tx.ExecContext(ctx, `INSERT INTO intrusion_signals(node,check_id,key,change,severity,title,detail,fp,path,first_seen,last_seen,before,after,package,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			node, check, key, change, sev, title, detail, fp, path, now, now, d.before, d.after, d.pkg, d.reason)
+		res, err := tx.ExecContext(ctx, `INSERT INTO intrusion_signals(node,check_id,key,change,severity,title,detail,fp,path,first_seen,last_seen,before,after,package,reason,program) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			node, check, key, change, sev, title, detail, fp, path, now, now, d.before, d.after, d.pkg, d.reason, d.program)
 		if err != nil {
 			return sig, false, err
 		}
@@ -245,18 +249,19 @@ func upsertSignal(ctx context.Context, tx *sql.Tx, node, check, key, change, sev
 	sig.ID = id
 	if closed != "" {
 		_, err = tx.ExecContext(ctx, `UPDATE intrusion_signals SET severity=?,title=?,detail=?,fp=?,path=?,status='open',status_note='',first_seen=?,last_seen=?,closed_at='',
-			before=?,after=?,package=?,reason=? WHERE id=?`,
-			sev, title, detail, fp, path, now, now, d.before, d.after, d.pkg, d.reason, id)
+			before=?,after=?,package=?,reason=?,program=? WHERE id=?`,
+			sev, title, detail, fp, path, now, now, d.before, d.after, d.pkg, d.reason, d.program, id)
 		return sig, true, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE intrusion_signals SET severity=?,title=?,detail=?,fp=?,path=?,last_seen=?,before=?,after=?,package=?,reason=? WHERE id=?`,
-		sev, title, detail, fp, path, now, d.before, d.after, d.pkg, d.reason, id)
+	_, err = tx.ExecContext(ctx, `UPDATE intrusion_signals SET severity=?,title=?,detail=?,fp=?,path=?,last_seen=?,before=?,after=?,package=?,reason=?,program=? WHERE id=?`,
+		sev, title, detail, fp, path, now, d.before, d.after, d.pkg, d.reason, d.program, id)
 	return sig, false, err
 }
 
 // delta : ce qu'un écart change, lisible (avant, après), le paquet qui livre le fichier s'il
-// est connu, et la raison observée (reprise dans la référence si l'écart est accepté).
-type delta struct{ before, after, pkg, reason string }
+// est connu, la raison observée (reprise dans la référence si l'écart est accepté) et, pour un
+// port, le programme qui l'écoute.
+type delta struct{ before, after, pkg, reason, program string }
 
 // absent : ce que montre un côté d'un ajout ou d'un retrait.
 const absent = "absent"
@@ -315,7 +320,7 @@ func recordRules(ctx context.Context, tx *sql.Tx, node, check string, rules []In
 	keep := map[string]bool{}
 	for _, o := range rules {
 		keep[o.Key+"\x00rule"] = true
-		sig, isNew, err := upsertSignal(ctx, tx, node, check, o.Key, ChangeRule, o.Severity, o.Title, o.Detail, "", o.Path, now, delta{pkg: o.Package})
+		sig, isNew, err := upsertSignal(ctx, tx, node, check, o.Key, ChangeRule, o.Severity, o.Title, o.Detail, "", o.Path, now, delta{pkg: o.Package, program: o.Program})
 		if err != nil {
 			return nil, err
 		}
@@ -327,10 +332,10 @@ func recordRules(ctx context.Context, tx *sql.Tx, node, check string, rules []In
 }
 
 type baseRow struct {
-	fp, title, path, detail, reason, pkg, mtime string
-	size                                        int64
-	pending                                     bool // à relire, pas encore validée
-	gone                                        bool // à relire, disparue avant la validation
+	fp, title, path, detail, reason, pkg, mtime, program string
+	size                                                 int64
+	pending                                              bool // à relire, pas encore validée
+	gone                                                 bool // à relire, disparue avant la validation
 }
 
 // describe : l'état validé ; sans rien de lisible (référence d'avant ces champs), il le dit.
@@ -418,13 +423,13 @@ func (st *stateCheck) baseline(ctx context.Context) (map[string]baseRow, error) 
 		var k string
 		var r baseRow
 		var validatedAt string
-		if err := rs.Scan(&k, &r.fp, &r.title, &r.path, &r.detail, &r.reason, &r.pkg, &r.size, &r.mtime, &validatedAt, &r.gone); err != nil {
+		if err := rs.Scan(&k, &r.fp, &r.title, &r.path, &r.detail, &r.reason, &r.pkg, &r.size, &r.mtime, &validatedAt, &r.gone, &r.program); err != nil {
 			return err
 		}
 		r.pending = validatedAt == ""
 		rows[k] = r
 		return nil
-	}, `SELECT key, fingerprint, title, path, detail, reason, package, size, mtime, validated_at, gone FROM intrusion_baselines WHERE node=? AND check_id=?`, st.node, st.check)
+	}, `SELECT key, fingerprint, title, path, detail, reason, package, size, mtime, validated_at, gone, program FROM intrusion_baselines WHERE node=? AND check_id=?`, st.node, st.check)
 	return rows, err
 }
 
@@ -454,10 +459,10 @@ func (st *stateCheck) seed(ctx context.Context) error {
 
 // seedRow met l'élément dans la référence en attente (à relire), sans signal.
 func (st *stateCheck) seedRow(ctx context.Context, k string, o IntrusionObs) error {
-	_, err := st.tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,size,mtime,first_seen,expected,reason,detail,package) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := st.tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,size,mtime,first_seen,expected,reason,detail,package,program) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(node,check_id,key) DO UPDATE SET fingerprint=excluded.fingerprint,title=excluded.title,path=excluded.path,size=excluded.size,mtime=excluded.mtime,
-		expected=excluded.expected,reason=excluded.reason,detail=excluded.detail,package=excluded.package`,
-		st.node, st.check, k, o.Fingerprint, o.Title, o.Path, o.Size, mtimeOf(o), st.now, b2i(o.Expected), o.Reason, o.Detail, o.Package)
+		expected=excluded.expected,reason=excluded.reason,detail=excluded.detail,package=excluded.package,program=excluded.program`,
+		st.node, st.check, k, o.Fingerprint, o.Title, o.Path, o.Size, mtimeOf(o), st.now, b2i(o.Expected), o.Reason, o.Detail, o.Package, o.Program)
 	return err
 }
 
@@ -519,26 +524,40 @@ func (st *stateCheck) compare(ctx context.Context) error {
 			err = st.seedRow(ctx, k, o)
 		case !ok:
 			err = st.open(ctx, k, "added", addedSeverity(o), "Nouveau : "+o.Title, o.Detail, o.Fingerprint, o.Path,
-				delta{absent, obsDescribe(o), o.Package, o.Reason})
+				delta{absent, obsDescribe(o), o.Package, o.Reason, o.Program})
 		case r.fp != o.Fingerprint && o.Expected && o.Package != "":
 			err = st.upgraded(ctx, k, o)
 		case r.fp != o.Fingerprint:
 			err = st.open(ctx, k, "modified", o.Severity, "Modifié : "+o.Title, o.Detail, o.Fingerprint, o.Path,
-				delta{r.describe(), changedDescribe(r, o), cmp.Or(o.Package, r.pkg), o.Reason})
+				delta{r.describe(), changedDescribe(r, o), cmp.Or(o.Package, r.pkg), o.Reason, o.Program})
 		case r.pending:
 			// Pas encore validé, identique : son classement suit celui du contrôle (une version
 			// plus récente reconnaît ce qu'une ancienne laissait à regarder), sans toucher à
 			// sa référence provisoire. Sans cela, une liste dressée avant le classement le
 			// resterait : tout « à regarder », chacun seul, rien d'attendu.
 			err = st.reclassify(ctx, k, o)
-		case o.Path != "": // identique : on rafraîchit la taille et la date pour ne pas relire le fichier
-			_, err = st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET size=?, mtime=? WHERE node=? AND check_id=? AND key=?`, o.Size, mtimeOf(o), st.node, st.check, k)
+		default:
+			err = st.refresh(ctx, k, r, o)
 		}
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// refresh : un élément validé, identique. Pour un fichier, sa taille et sa date sont
+// rafraîchies (il ne sera pas relu) ; pour un port, le programme qui l'écoute suit la machine,
+// sans signal.
+func (st *stateCheck) refresh(ctx context.Context, k string, r baseRow, o IntrusionObs) error {
+	var err error
+	switch {
+	case o.Path != "":
+		_, err = st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET size=?, mtime=? WHERE node=? AND check_id=? AND key=?`, o.Size, mtimeOf(o), st.node, st.check, k)
+	case o.Program != r.program:
+		_, err = st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET program=? WHERE node=? AND check_id=? AND key=?`, o.Program, st.node, st.check, k)
+	}
+	return err
 }
 
 // reclassify met à jour le classement d'un élément en attente (attendu, raison, détail,
@@ -549,8 +568,8 @@ func (st *stateCheck) reclassify(ctx context.Context, key string, o IntrusionObs
 		_, err := st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET size=?, mtime=? WHERE node=? AND check_id=? AND key=?`, o.Size, mtimeOf(o), st.node, st.check, key)
 		return err
 	}
-	_, err := st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET expected=?, reason=?, detail=?, package=?, size=?, mtime=? WHERE node=? AND check_id=? AND key=?`,
-		b2i(o.Expected), o.Reason, o.Detail, o.Package, o.Size, mtimeOf(o), st.node, st.check, key)
+	_, err := st.tx.ExecContext(ctx, `UPDATE intrusion_baselines SET expected=?, reason=?, detail=?, package=?, size=?, mtime=?, program=? WHERE node=? AND check_id=? AND key=?`,
+		b2i(o.Expected), o.Reason, o.Detail, o.Package, o.Size, mtimeOf(o), o.Program, st.node, st.check, key)
 	return err
 }
 
@@ -594,7 +613,7 @@ func (st *stateCheck) removed(ctx context.Context) error {
 		}
 		t := cmp.Or(r.title, k)
 		if err := st.open(ctx, k, "removed", "moyenne", "Disparu : "+t, "Présent dans la référence, introuvable maintenant.", "", r.path,
-			delta{r.describe(), absent, r.pkg, ""}); err != nil {
+			delta{r.describe(), absent, r.pkg, "", r.program}); err != nil {
 			return err
 		}
 	}
@@ -700,7 +719,7 @@ func (s *Store) IntrusionSignals(ctx context.Context, sc Scope, node string, inc
 	if sc.Limited {
 		return nil, nil
 	}
-	q := `SELECT id,node,check_id,key,change,severity,title,detail,status,status_note,first_seen,last_seen,closed_at,before,after,package,path FROM intrusion_signals WHERE 1=1`
+	q := `SELECT id,node,check_id,key,change,severity,title,detail,status,status_note,first_seen,last_seen,closed_at,before,after,package,path,program FROM intrusion_signals WHERE 1=1`
 	var args []any
 	if node != "" {
 		q += ` AND node=?`
@@ -720,7 +739,7 @@ func (s *Store) IntrusionSignals(ctx context.Context, sc Scope, node string, inc
 		var g IntrusionSignal
 		var first, last, closed string
 		if err := rs.Scan(&g.ID, &g.Node, &g.Check, &g.Key, &g.Change, &g.Severity, &g.Title, &g.Detail, &g.Status, &g.StatusNote, &first, &last, &closed,
-			&g.Before, &g.After, &g.Package, &g.Path); err != nil {
+			&g.Before, &g.After, &g.Package, &g.Path, &g.Program); err != nil {
 			return nil, err
 		}
 		g.FirstSeen, g.LastSeen, g.Closed = parseTS(first), parseTS(last), closed != ""
@@ -735,13 +754,13 @@ func (s *Store) PendingBaseline(ctx context.Context, node string) ([]BaselineEnt
 }
 
 // pendingQuery : la liste en attente d'une machine, telle que PendingBaseline la rend.
-const pendingQuery = `SELECT check_id,key,title,fingerprint,path,expected,reason,package FROM intrusion_baselines WHERE node=? AND validated_at='' AND gone=0 ORDER BY check_id,key`
+const pendingQuery = `SELECT check_id,key,title,fingerprint,path,expected,reason,package,program FROM intrusion_baselines WHERE node=? AND validated_at='' AND gone=0 ORDER BY check_id,key`
 
 func pendingEntries(ctx context.Context, q querier, node string) ([]BaselineEntry, error) {
 	var out []BaselineEntry
 	err := eachRow(ctx, q, func(rs *sql.Rows) error {
 		var e BaselineEntry
-		if err := rs.Scan(&e.Check, &e.Key, &e.Title, &e.Fingerprint, &e.Path, &e.Expected, &e.Reason, &e.Package); err != nil {
+		if err := rs.Scan(&e.Check, &e.Key, &e.Title, &e.Fingerprint, &e.Path, &e.Expected, &e.Reason, &e.Package, &e.Program); err != nil {
 			return err
 		}
 		out = append(out, e)
@@ -955,8 +974,8 @@ func (s *Store) TriageIntrusion(ctx context.Context, id int64, status, note stri
 	}
 	defer tx.Rollback()
 	var g triagedSignal
-	err = tx.QueryRowContext(ctx, `SELECT node,check_id,key,change,fp,path,title,detail,reason,package FROM intrusion_signals WHERE id=?`, id).Scan(
-		&g.node, &g.check, &g.key, &g.change, &g.fp, &g.path, &g.title, &g.detail, &g.reason, &g.pkg)
+	err = tx.QueryRowContext(ctx, `SELECT node,check_id,key,change,fp,path,title,detail,reason,package,program FROM intrusion_signals WHERE id=?`, id).Scan(
+		&g.node, &g.check, &g.key, &g.change, &g.fp, &g.path, &g.title, &g.detail, &g.reason, &g.pkg, &g.program)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w : signal %d introuvable", ErrInvalid, id)
 	}
@@ -987,7 +1006,7 @@ const ChangeRule = "rule"
 
 // triagedSignal : ce qu'il faut d'un écart accepté pour l'intégrer à la référence.
 type triagedSignal struct {
-	node, check, key, change, fp, path, title, detail, reason, pkg string
+	node, check, key, change, fp, path, title, detail, reason, pkg, program string
 }
 
 // intoBaseline intègre l'écart accepté à la référence : un retrait l'en ôte ; un ajout ou une
@@ -998,10 +1017,10 @@ func (g triagedSignal) intoBaseline(ctx context.Context, tx *sql.Tx, now time.Ti
 		return err
 	}
 	title := strings.TrimPrefix(strings.TrimPrefix(g.title, "Nouveau : "), "Modifié : ")
-	_, err := tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,first_seen,validated_at,detail,reason,package) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,first_seen,validated_at,detail,reason,package,program) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(node,check_id,key) DO UPDATE SET fingerprint=excluded.fingerprint,title=excluded.title,path=excluded.path,size=0,mtime='',
-		validated_at=excluded.validated_at,detail=excluded.detail,reason=excluded.reason,package=excluded.package`,
-		g.node, g.check, g.key, g.fp, title, g.path, ts(now), ts(now), g.detail, g.reason, g.pkg)
+		validated_at=excluded.validated_at,detail=excluded.detail,reason=excluded.reason,package=excluded.package,program=excluded.program`,
+		g.node, g.check, g.key, g.fp, title, g.path, ts(now), ts(now), g.detail, g.reason, g.pkg, g.program)
 	return err
 }
 

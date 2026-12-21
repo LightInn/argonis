@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -611,16 +612,21 @@ func (c *Collector) Match(ctx context.Context) error {
 	if err := m.loadKnown(ctx, all); err != nil {
 		return err
 	}
+	if err := m.refetchUnreadable(ctx); err != nil {
+		return err
+	}
 	err = m.link(ctx)
-	slog.Info("rapprochement", "paquets", len(keys), "fiches", len(m.byVuln), "téléchargées", len(stale), "relues en base", m.reread, "toutes relues", all)
+	slog.Info("rapprochement", "paquets", len(keys), "fiches", len(m.byVuln), "téléchargées", len(stale), "relues en base", m.reread, "illisibles retéléchargées", m.refetched, "toutes relues", all)
 	var partial *PartialError
 	if err != nil && !errors.As(err, &partial) {
 		return err
 	}
 	if all {
 		// Les liens écrits viennent tous de cette version : les tours suivants s'y fient. Même
-		// si une fiche manque : la sienne, gardée telle quelle, sera recalculée à son retour
-		// (une fiche téléchargée est toujours relue). Sans cela, une seule fiche introuvable
+		// si une fiche manque : son téléchargement a échoué ; absente de la base, elle sera
+		// téléchargée, relue et son lien recalculé à son retour. (Une fiche illisible en base
+		// est retéléchargée, refetchUnreadable ; si cela échoue aussi, elle garde son ancien
+		// lien jusqu'à la prochaine version d'Argonis, qui relit tout.) Sans cela, une seule fiche introuvable
 		// faisait relire toutes les fiches de la base à chaque tour.
 		if serr := c.Store.SetMeta(ctx, store.MetaMatchVersion, c.Version); serr != nil {
 			return serr
@@ -650,6 +656,7 @@ type matchRun struct {
 	failed    map[string]error                   // téléchargement en échec
 	loadErr   map[string]error                   // fiche en base illisible
 	reread    int                                // fiches relues en base (loadKnown)
+	refetched int                                // fiches illisibles en base, retéléchargées
 	before    map[store.PkgKey]map[string]string // liens en base, lus si une fiche manque (link)
 }
 
@@ -850,6 +857,23 @@ func (m *matchRun) loadKnown(ctx context.Context, all bool) error {
 			m.loadErr[id] = fmt.Errorf("%s: %w", id, errVulnGone)
 		}
 	}
+	return nil
+}
+
+// refetchUnreadable retélécharge les fiches que loadKnown n'a pas pu relire (illisibles, ou
+// purgées entre-temps). Leur date chez OSV n'ayant pas bougé, staleVulns ne les redemanderait
+// jamais : le paquet garderait pour toujours son ancien lien. Un échec reste compté (failed).
+func (m *matchRun) refetchUnreadable(ctx context.Context) error {
+	if len(m.loadErr) == 0 {
+		return nil
+	}
+	ids := slices.Sorted(maps.Keys(m.loadErr))
+	clear(m.loadErr)
+	if err := m.downloadAll(ctx, ids); err != nil {
+		return err
+	}
+	m.refetched = len(ids)
+	progress(ctx, PhaseLink, "", 0, len(m.results))
 	return nil
 }
 

@@ -153,3 +153,40 @@ func TestMissingSheetDoesNotRefetchTheOthers(t *testing.T) {
 		t.Fatalf("la fiche introuvable doit rester signalée : %+v", scans)
 	}
 }
+
+// Une fiche illisible en base est retéléchargée dans le même tour : sa date n'a pas bougé chez
+// OSV, staleVulns ne la redemandait donc jamais, et le paquet gardait pour toujours son
+// ancien lien (et l'analyse son avertissement).
+func TestUnreadableSheetIsRefetched(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	fo := &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}
+	c := &Collector{Store: st, OSV: fo, Node: "srv", Version: "v1", Interval: time.Hour}
+	c.Inventorier = Inventorier{
+		HostRoot: "/", HostName: "srv", TmpDir: t.TempDir(),
+		ScanHost: func(context.Context, string) ([]inventory.Package, error) {
+			return []inventory.Package{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.11-1~deb12u2"}}, nil
+		},
+	}
+	if err := c.Run(ctx, KindFull); err != nil {
+		t.Fatal(err)
+	}
+	v, err := st.GetVuln(ctx, store.WholeFleet, "DEBIAN-CVE-2026-2222")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Raw = "{illisible"
+	if err := st.UpsertVuln(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	c.Version = "v2" // relire toutes les fiches en base
+	if err := c.Run(ctx, KindMatch); err != nil {
+		t.Fatalf("la fiche illisible devait être retéléchargée : %v", err)
+	}
+	if fo.fetched != 2 {
+		t.Fatalf("%d téléchargements (2 attendus)", fo.fetched)
+	}
+	if v, _ := st.GetVuln(ctx, store.WholeFleet, "DEBIAN-CVE-2026-2222"); v.Raw == "{illisible" {
+		t.Fatal("la fiche en base doit être remplacée")
+	}
+}

@@ -5,12 +5,12 @@ import (
 	"io"
 	"io/fs"
 	"net/netip"
-	"os"
 	"path"
 	"slices"
 	"strings"
 
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/rootfs"
 )
 
 // Réglages dangereux, lus dans les fichiers de configuration des bases sans rien exécuter ni se
@@ -54,7 +54,7 @@ const (
 // args : la ligne de commande d'un de ses processus (nil : inconnue). nil : aucun fichier lu et
 // rien dans la ligne de commande.
 func ReadConfig(root string, svc report.Service, args []string) *report.ServiceConfig {
-	rt, err := os.OpenRoot(root)
+	rt, err := rootfs.Open(root)
 	if err != nil {
 		return nil
 	}
@@ -106,7 +106,7 @@ func ArgsOf(name string, procs []Process) []string {
 
 // confReader lit des fichiers sous une racine, en retenant ceux qu'il a lus.
 type confReader struct {
-	rt    *os.Root // garde-fou : rien ne s'ouvre hors de la racine
+	rt    *rootfs.Root // garde-fou : rien ne s'ouvre hors de la racine, ni ne bloque
 	files []string
 	limit int // fichiers lus au plus (0 : maxConfigFiles)
 }
@@ -150,60 +150,13 @@ func (r *confReader) read(p string) ([]line, bool) {
 	return out, true
 }
 
-// open ouvre p sous la racine. Ses liens symboliques se résolvent sous cette même racine, à
-// chaque élément du chemin (/etc/mysql/my.cnf → /etc/alternatives/my.cnf → …) : un lien
-// absolu dans la racine d'une instance désigne un fichier de l'instance, pas de l'hôte. os.Root
-// les refuserait (absolus) ; il ouvre ensuite le chemin résolu, sans lien, et refuse toute sortie.
-func (r *confReader) open(p string) (*os.File, error) {
-	rel, err := r.resolve(p)
-	if err != nil {
-		return nil, err
-	}
-	return r.rt.Open(rel)
-}
+// open ouvre le fichier normal p sous la racine, sans bloquer (rootfs) : ses liens symboliques
+// se résolvent sous cette même racine (/etc/mysql/my.cnf → /etc/alternatives/my.cnf → …), un
+// lien absolu dans la racine d'une instance désigne un fichier de l'instance, pas de l'hôte.
+func (r *confReader) open(p string) (*rootfs.File, error) { return r.rt.Open(p) }
 
-// resolve : p, absolu sous la racine, sans plus aucun lien symbolique, relatif à la racine
-// (« etc/mysql/mariadb.cnf ») ; seize liens au plus. « .. » ne remonte pas au-dessus de la racine.
-func (r *confReader) resolve(p string) (string, error) {
-	todo := splitPath(p)
-	var done []string
-	for hops := 0; len(todo) > 0; {
-		cur := path.Join(append(done, todo[0])...)
-		fi, err := r.rt.Lstat(cur)
-		if err != nil {
-			return "", err
-		}
-		if fi.Mode()&os.ModeSymlink == 0 {
-			done, todo = append(done, todo[0]), todo[1:]
-			continue
-		}
-		hops++
-		if hops > 16 {
-			return "", os.ErrNotExist
-		}
-		target, err := r.rt.Readlink(cur)
-		if err != nil {
-			return "", err
-		}
-		if !path.IsAbs(target) {
-			target = path.Join("/", path.Join(done...), target)
-		}
-		todo, done = append(splitPath(target), todo[1:]...), nil
-	}
-	if len(done) == 0 {
-		return "", os.ErrNotExist
-	}
-	return path.Join(done...), nil
-}
-
-// splitPath : les éléments d'un chemin, rapporté à la racine (« /a/../b » → [b]).
-func splitPath(p string) []string {
-	p = strings.TrimPrefix(path.Clean("/"+p), "/")
-	if p == "" {
-		return nil
-	}
-	return strings.Split(p, "/")
-}
+// resolve : p sans plus aucun lien symbolique, relatif à la racine (rootfs.Root.Resolve).
+func (r *confReader) resolve(p string) (string, error) { return r.rt.Resolve(p) }
 
 // first : le premier fichier présent parmi les candidats.
 func (r *confReader) first(candidates ...string) (string, []line) {

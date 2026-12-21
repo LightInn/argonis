@@ -1,7 +1,6 @@
 package collector
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,8 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -115,12 +112,7 @@ func (s *IncusSource) inventorier(ctx context.Context, base Inventorier, in incu
 	iv.ScanHost = func(ctx context.Context, _ string) ([]inventory.Package, error) {
 		return s.scanInstance(ctx, in)
 	}
-	iv.GuestRoot = func() string {
-		if p := s.initProc(in); p != "" {
-			return p + "/root"
-		}
-		return ""
-	}
+	iv.Guest = func() string { return s.initProc(in) }
 	kc, err := s.kubeconfig(ctx, in)
 	if err != nil {
 		return iv, "" // pas de k3s
@@ -149,33 +141,19 @@ func (s *IncusSource) inventorier(ctx context.Context, base Inventorier, in incu
 }
 
 // initProc : le /proc, vu de l'hôte, du processus init d'un conteneur démarré
-// (« /proc/4242 »), où se lisent sa racine (root), son espace réseau (net) et ses processus
-// (root/proc). Vide pour une machine virtuelle, ou quand ce processus n'est pas prouvé être celui
-// de l'instance (son cgroup doit nommer lxc.payload.<instance>) : PID réutilisé, collecteur dans
-// un autre espace de PID que l'hôte. Rien n'est alors lu, plutôt que la machine d'un autre.
+// (« /proc/4242 »), où se lisent ses processus, son espace réseau et sa racine (root). Vide
+// pour une machine virtuelle, ou quand ce processus n'est pas prouvé être celui de l'instance
+// (son cgroup doit nommer lxc.payload.<instance>) : PID réutilisé, collecteur dans un autre
+// espace de PID que l'hôte. Rien n'est alors lu, plutôt que la machine d'un autre.
 func (s *IncusSource) initProc(in incus.Instance) string {
-	if in.Type != incus.TypeContainer || in.PID <= 0 || strings.ContainsAny(in.Name+in.Project, "/\n") {
+	if in.Type != incus.TypeContainer || strings.ContainsAny(in.Name+in.Project, "/\n") {
 		return ""
 	}
-	p := filepath.Join(cmp.Or(s.Root, "/"), "proc", strconv.Itoa(in.PID))
-	b, err := os.ReadFile(filepath.Join(p, "cgroup"))
-	if err != nil {
-		return ""
-	}
-	want := "lxc.payload." + in.Name
+	lxc := in.Name
 	if in.Project != "" && in.Project != incus.DefaultProject {
-		want = "lxc.payload." + in.Project + "_" + in.Name
+		lxc = in.Project + "_" + in.Name
 	}
-	for l := range strings.Lines(string(b)) {
-		_, cg, _ := strings.Cut(strings.TrimSpace(l), "::")
-		if i := strings.LastIndex(l, ":"); cg == "" && i >= 0 {
-			cg = strings.TrimSpace(l[i+1:]) // cgroup v1 : « 4:memory:/lxc.payload.web1 »
-		}
-		if slices.Contains(strings.Split(cg, "/"), want) {
-			return p
-		}
-	}
-	return ""
+	return provenInit(s.Root, in.PID, []string{"lxc.payload." + lxc})
 }
 
 // scanInstance recopie les bases de paquets de l'instance dans un dossier temporaire,

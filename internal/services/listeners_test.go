@@ -69,7 +69,7 @@ func (h *listenHost) sources(t *testing.T, pkgs []report.Package) ([]string, boo
 	if !ok {
 		t.Fatal("faux /proc illisible")
 	}
-	return ListenSources(ls, filepath.Join(h.root, "var/lib/dpkg/info"), pkgs, func(src string) bool { return strings.HasPrefix(src, "php") })
+	return ListenSources(ls, h.root, pkgs, func(src string) bool { return strings.HasPrefix(src, "php") })
 }
 
 var listenPkgs = []report.Package{
@@ -166,14 +166,18 @@ func TestReadListenersUnreadable(t *testing.T) {
 
 // dpkg d'avant la fusion de /usr cite /sbin/sshd pour /usr/sbin/sshd.
 func TestDpkgOwnersUsrMerge(t *testing.T) {
-	dir := t.TempDir()
+	root := t.TempDir()
+	dir := filepath.Join(root, "var/lib/dpkg/info")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "openssh-server.list"), []byte("/sbin/sshd\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "libc6:amd64.list"), []byte("/usr/lib/x86_64-linux-gnu/libc.so.6\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := dpkgOwners(dir, map[string]bool{"/usr/sbin/sshd": true, "/usr/lib/x86_64-linux-gnu/libc.so.6": true})
+	got, err := dpkgOwners(root, map[string]bool{"/usr/sbin/sshd": true, "/usr/lib/x86_64-linux-gnu/libc.so.6": true})
 	if err != nil || got["/usr/sbin/sshd"] != "openssh-server" || got["/usr/lib/x86_64-linux-gnu/libc.so.6"] != "libc6" {
 		t.Fatalf("propriétaires : %v, %v", got, err)
 	}

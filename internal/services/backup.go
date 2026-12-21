@@ -3,7 +3,6 @@ package services
 import (
 	"io"
 	"io/fs"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/rootfs"
 )
 
 // Sauvegardes des bases, cherchées sans rien exécuter ni se connecter : configuration d'un
@@ -90,7 +90,7 @@ func (b Backups) For(svc report.Service) *report.Backup {
 // FindBackups cherche les sauvegardes sous root (« / » ou la racine inventoriée). configs : les
 // fichiers de configuration déjà lus des services (archive_command de postgresql.conf).
 func FindBackups(root string, configs []string, now time.Time) Backups {
-	rt, err := os.OpenRoot(root)
+	rt, err := rootfs.Open(root)
 	if err != nil {
 		return Backups{}
 	}

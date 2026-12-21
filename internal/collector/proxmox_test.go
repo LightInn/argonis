@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -41,8 +40,12 @@ func TestProxmoxSource(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	root := t.TempDir()
 	osr := "ID=debian\nVERSION_ID=12\n"
-	// 101 : lu par /proc/<pid>/root ; 103 : par le rootfs de LXC.
+	// 101 : lu par /proc/<pid>/root, son init prouvé par son cgroup ; 103 : par le rootfs de
+	// LXC, le PID annoncé étant celui d'un processus du nœud (réutilisé).
 	writeTree(t, root, map[string]string{
+		"proc/4242/cgroup":                      "0::/lxc/101/ns/init.scope\n",
+		"proc/5151/cgroup":                      "0::/system.slice/cron.service\n",
+		"proc/5151/root/var/lib/dpkg/status":    "Package: du-noeud\n",
 		"proc/4242/root/etc/os-release":         osr,
 		"proc/4242/root/var/lib/dpkg/status":    "Package: openssl\n",
 		"var/lib/lxc/103/rootfs/etc/os-release": osr,
@@ -66,7 +69,7 @@ func TestProxmoxSource(t *testing.T) {
 		API: fakeProxmox{
 			{VMID: 101, Name: "web", Kind: proxmox.KindLXC, Status: "running", PID: 4242},
 			{VMID: 102, Name: "vieux", Kind: proxmox.KindLXC, Status: "stopped"},
-			{VMID: 103, Kind: proxmox.KindLXC, Status: "running"},
+			{VMID: 103, Kind: proxmox.KindLXC, Status: "running", PID: 5151},
 			{VMID: 104, Name: "malin", Kind: proxmox.KindLXC, Status: "running"},
 			{VMID: 200, Name: "win", Kind: proxmox.KindVM, Status: "running"},
 			{VMID: 201, Name: "app", Kind: proxmox.KindVM, Status: "running"},
@@ -149,37 +152,5 @@ func TestSourcesKeepEachOthersMachines(t *testing.T) {
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"hote", "hote.ct101", "hote.incus1"}) {
 		t.Fatalf("machines : %v", names)
-	}
-}
-
-// Une base de paquets démesurée ou une FIFO ne fait ni gonfler ni attendre le collecteur.
-func TestReadCapped(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "gros"), make([]byte, 2048), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o644); err != nil {
-		t.Skip("pas de FIFO ici :", err)
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = root.Close() }()
-	if b, err := readCapped(root, "gros", 4096); err != nil || len(b) != 2048 {
-		t.Fatalf("sous le plafond : %d, %v", len(b), err)
-	}
-	if _, err := readCapped(root, "gros", 1024); err == nil {
-		t.Fatal("plafond dépassé accepté")
-	}
-	done := make(chan error, 1)
-	go func() { _, err := readCapped(root, "fifo", 1024); done <- err }()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("FIFO lue comme une base")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("la FIFO bloque la lecture")
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/rootfs"
 )
 
 // Écoute complète de la machine : quels paquets portent un processus qui écoute sur le
@@ -67,18 +68,29 @@ var superServers = map[string]bool{"systemd": true, "inetd": true, "xinetd": tru
 // coût est celui d'un parcours des descripteurs de tous les processus : une fois par
 // inventaire.
 func ReadListeners(root string) (ls []Listener, ok bool) {
-	procDir := filepath.Join(root, "proc")
-	socks, readable := readSockets(procDir)
+	return ReadListenersOf(filepath.Join(root, "proc"), "", root)
+}
+
+// ReadListenersOf : comme ReadListeners, pour la machine dont init est le processus de
+// référence dans procDir, le /proc de l'hôte (voir ReadProcOf) ; ses fichiers sont sous root,
+// lus par rootfs.
+func ReadListenersOf(procDir, init, root string) (ls []Listener, ok bool) {
+	socks, readable := readSockets(netBase(procDir, init))
 	entries, err := os.ReadDir(procDir)
 	if !readable || err != nil {
 		return nil, false
 	}
-	host := readHostIDs(procDir)
+	host := readHostIDs(procDir, init)
+	rt, err := rootfs.Open(root)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = rt.Close() }()
 	ls, byInode := indexSockets(socks)
 	libs := make([]map[string]bool, len(ls))
 	for _, e := range entries {
 		if _, err := strconv.Atoi(e.Name()); err == nil {
-			readOwner(root, filepath.Join(procDir, e.Name()), host, ls, byInode, libs)
+			readOwner(rt, filepath.Join(procDir, e.Name()), host, ls, byInode, libs)
 		}
 	}
 	for i, set := range libs {
@@ -89,7 +101,7 @@ func ReadListeners(root string) (ls []Listener, ok bool) {
 
 // readOwner ajoute le processus dir aux sockets en écoute qu'il tient, et les objets
 // partagés qu'il a chargés quand c'est un programme de l'hôte (pas systemd ni inetd).
-func readOwner(root, dir string, host hostIDs, ls []Listener, byInode map[string]int, libs []map[string]bool) {
+func readOwner(rt *rootfs.Root, dir string, host hostIDs, ls []Listener, byInode map[string]int, libs []map[string]bool) {
 	var o *Owner
 	var loaded []string
 	eachSocket(filepath.Join(dir, "fd"), func(inode string) {
@@ -99,7 +111,7 @@ func readOwner(root, dir string, host hostIDs, ls []Listener, byInode map[string
 		}
 		if o == nil {
 			o = &Owner{}
-			*o = ownerOf(root, dir, host)
+			*o = ownerOf(rt, dir, host)
 			if o.Kind == ownerHost && !superServers[filepath.Base(o.Exe)] {
 				loaded = sharedObjects(dir)
 			}
@@ -157,12 +169,12 @@ func indexSockets(socks map[string]string) ([]Listener, map[string]int) {
 }
 
 // ownerOf : l'exécutable d'un processus et d'où il vient (procOrigin).
-func ownerOf(root, dir string, host hostIDs) Owner {
+func ownerOf(rt *rootfs.Root, dir string, host hostIDs) Owner {
 	exe, _ := strings.CutSuffix(readLink(filepath.Join(dir, "exe")), " (deleted)")
 	if exe == "" {
 		return Owner{}
 	}
-	switch procOrigin(root, dir, host) {
+	switch procOrigin(rt, dir, host) {
 	case originHost:
 		return Owner{Exe: exe, Kind: ownerHost, Unit: unitOf(dir)}
 	case originOther:
@@ -206,7 +218,7 @@ func unitOf(dir string) string {
 func readSockets(procDir string) (map[string]string, bool) {
 	out, readable := readListen(procDir)
 	for _, f := range []string{"udp", "udp6"} {
-		b, err := readNet(procDir, f)
+		b, err := os.ReadFile(filepath.Join(procDir, "net", f))
 		if err != nil || !strings.Contains(string(b), "local_address") {
 			continue
 		}
@@ -255,12 +267,12 @@ func eachSocket(fdDir string, fn func(inode string)) {
 
 // ListenSources rattache les sockets en écoute aux paquets sources de l'inventaire. complete
 // est vrai seulement quand toutes les sockets de l'hôte sont expliquées (voir plus haut) ;
-// sources liste alors, sans doublon, les paquets sources qui écoutent. dpkgInfo est le
-// répertoire des listes de fichiers de dpkg (« /var/lib/dpkg/info » sous la racine lue).
+// sources liste alors, sans doublon, les paquets sources qui écoutent. Les listes de fichiers de
+// dpkg se lisent sous root (/var/lib/dpkg/info), par rootfs : la racine peut être un invité.
 // Les objets partagés chargés par un programme qui écoute ajoutent leur paquet source quand
 // module le retient (un paquet à démon comme php8.4 : voir relevance.DaemonSource) ; les
 // bibliothèques courantes (libc, openssl) ne sont pas comptées comme des services.
-func ListenSources(ls []Listener, dpkgInfo string, pkgs []report.Package, module func(source string) bool) (sources []string, complete bool) {
+func ListenSources(ls []Listener, root string, pkgs []report.Package, module func(source string) bool) (sources []string, complete bool) {
 	exes := map[string]bool{}  // exécutables et fichiers d'unité à rattacher à un paquet
 	units := map[string]bool{} // fichiers d'unité qui doivent être empaquetés
 	libs := map[string]bool{}  // objets partagés chargés
@@ -277,7 +289,7 @@ func ListenSources(ls []Listener, dpkgInfo string, pkgs []report.Package, module
 	}
 	want := maps.Clone(exes)
 	maps.Copy(want, libs)
-	owners, err := dpkgOwners(dpkgInfo, want)
+	owners, err := dpkgOwners(root, want)
 	if err != nil || !packaged(owners, units) {
 		return nil, false
 	}
@@ -348,7 +360,7 @@ func hostExes(l Listener, exes, units map[string]bool) bool {
 
 // dpkgOwners : pour chaque exécutable, le paquet binaire dont la liste de fichiers le
 // contient. Les listes antérieures à la fusion de /usr citent /sbin/sshd pour /usr/sbin/sshd.
-func dpkgOwners(dir string, exes map[string]bool) (map[string]string, error) {
+func dpkgOwners(root string, exes map[string]bool) (map[string]string, error) {
 	want := map[string]string{} // chemin cherché → exécutable
 	for exe := range exes {
 		want[exe] = exe
@@ -356,7 +368,12 @@ func dpkgOwners(dir string, exes map[string]bool) (map[string]string, error) {
 			want[rest] = exe
 		}
 	}
-	entries, err := os.ReadDir(dir)
+	rt, err := rootfs.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rt.Close() }()
+	entries, err := rt.ReadDir(dpkgInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +384,7 @@ func dpkgOwners(dir string, exes map[string]bool) (map[string]string, error) {
 			continue
 		}
 		bin, _, _ := strings.Cut(name, ":") // « libc6:amd64 »
-		if err := scanList(filepath.Join(dir, e.Name()), want, bin, out); err != nil {
+		if err := scanList(rt, dpkgInfo+"/"+e.Name(), want, bin, out); err != nil {
 			return nil, err
 		}
 		if len(out) == len(exes) {
@@ -377,8 +394,11 @@ func dpkgOwners(dir string, exes map[string]bool) (map[string]string, error) {
 	return out, nil
 }
 
-func scanList(path string, want map[string]string, bin string, out map[string]string) error {
-	f, err := os.Open(path)
+// dpkgInfo : les listes de fichiers des paquets installés.
+const dpkgInfo = "/var/lib/dpkg/info"
+
+func scanList(rt *rootfs.Root, file string, want map[string]string, bin string, out map[string]string) error {
+	f, err := rt.Open(file)
 	if err != nil {
 		return err
 	}

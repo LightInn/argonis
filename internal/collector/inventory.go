@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -40,11 +41,12 @@ type Inventorier struct {
 	OwnImages []string
 	// HostDeploy : l'hôte est une instance (Incus…), ce qui change la commande de mise à jour.
 	HostDeploy *report.Deploy
-	// GuestRoot : pour un invité (instance Incus, conteneur Proxmox), son système de fichiers vu
-	// de l'hôte avec son propre /proc (/proc/<pid de son init>/root), où se lisent ses services,
-	// ses ports et ses mises à jour automatiques. nil, ou "" rendu : illisible d'ici (machine
-	// virtuelle, init introuvable), leur état est alors inconnu, jamais pris à l'hôte.
-	GuestRoot func() string
+	// Guest : pour un invité (instance Incus, conteneur Proxmox), le /proc de son init vu de
+	// l'hôte (« /proc/4242 », prouvé être le sien). Ses services et ses ports se lisent dans le
+	// /proc de l'hôte, rapportés à cet init ; ses fichiers sous sa racine (/proc/4242/root),
+	// par rootfs. nil, ou "" rendu : illisible d'ici (machine virtuelle, init non prouvé), leur
+	// état est alors inconnu, jamais pris à l'hôte.
+	Guest func() string
 
 	// ImageTimeout : durée maximale de l'export et de l'analyse d'une image (0 : ImageTimeout).
 	ImageTimeout time.Duration
@@ -206,33 +208,44 @@ func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
 		r.Addresses = services.ReadAddrs(path.Join(iv.HostRoot, "proc"))
 		r.Cloud = services.Cloud(iv.HostRoot)
 	}
-	root := iv.servicesRoot()
-	if root == "" {
+	m, ok := iv.machine()
+	if !ok {
 		r.Services = services.Detect(r.Host.Packages, nil, false)
 		r.ContainerEngine = services.Engine(r.Host.Packages, nil, false)
 		return nil
 	}
 	if iv.guest() {
-		// Les adresses de l'invité, dans son espace réseau (celui de son init) : sur un pont
-		// privé, un service qui écoute sur 0.0.0.0 n'est qu'à vérifier, pas exposé.
-		r.Addresses = services.ReadAddrs(path.Join(root, "proc", "1"))
+		// Les adresses de l'invité, dans l'espace réseau de son init : sur un pont privé, un
+		// service qui écoute sur 0.0.0.0 n'est qu'à vérifier, pas exposé.
+		r.Addresses = services.ReadAddrs(filepath.Join(m.proc, m.init))
 	}
-	r.Services, r.ContainerEngine = hostServices(root, r.Host.Packages)
-	r.HostListen = hostListen(root, r.Host.Packages)
-	r.AutoUpdates = autoupdate.Read(root, r.Host.Packages)
+	r.Services, r.ContainerEngine = hostServices(m, r.Host.Packages)
+	r.HostListen = hostListen(m, r.Host.Packages)
+	r.AutoUpdates = autoupdate.Read(m.root, r.Host.Packages)
 	return nil
 }
 
-// servicesRoot : où lire les services, les ports et les mises à jour automatiques de la machine
-// inventoriée. Ceux d'un invité ne sont jamais ceux de l'hôte : sa propre racine, ou rien.
-func (iv *Inventorier) servicesRoot() string {
+// machineFiles : où lire les services d'une machine inventoriée.
+type machineFiles struct {
+	root string // la racine de ses fichiers, lue par rootfs
+	proc string // le /proc où lire ses processus : toujours celui de l'hôte
+	init string // son processus de référence dans proc ("" : l'hôte)
+}
+
+// machine : où lire les services, les ports et les mises à jour automatiques de la machine
+// inventoriée. Ceux d'un invité ne sont jamais ceux de l'hôte : les siens, ou rien (ok faux).
+func (iv *Inventorier) machine() (machineFiles, bool) {
 	if !iv.guest() {
-		return iv.HostRoot
+		return machineFiles{root: iv.HostRoot, proc: filepath.Join(iv.HostRoot, "proc")}, true
 	}
-	if iv.GuestRoot == nil {
-		return ""
+	if iv.Guest == nil {
+		return machineFiles{}, false
 	}
-	return iv.GuestRoot()
+	p := iv.Guest()
+	if p == "" {
+		return machineFiles{}, false
+	}
+	return machineFiles{root: filepath.Join(p, "root"), proc: filepath.Dir(p), init: filepath.Base(p)}, true
 }
 
 // containers décrit les conteneurs et rend leurs images distinctes (une par condensat).
@@ -366,11 +379,12 @@ func matchesAny(patterns []string, image string) bool {
 	return false
 }
 
-// hostServices reconnaît les services installés sur l'hôte (bases de données, serveurs web…),
-// leur état et leurs adresses d'écoute, lus dans le /proc de la racine inventoriée, et cherche
-// la sauvegarde de ses bases.
-func hostServices(root string, pkgs []report.Package) (svcs []report.Service, engine string) {
-	procs, ok := services.ReadProc(path.Join(root, "proc"))
+// hostServices reconnaît les services installés sur la machine (bases de données, serveurs
+// web…), leur état et leurs adresses d'écoute, lus dans le /proc de l'hôte, et cherche la
+// sauvegarde de ses bases sous sa racine.
+func hostServices(m machineFiles, pkgs []report.Package) (svcs []report.Service, engine string) {
+	procs, ok := services.ReadProcOf(m.proc, m.init, m.root)
+	root := m.root
 	svcs = services.Detect(pkgs, procs, ok)
 	var confs []string
 	for i := range svcs {
@@ -390,11 +404,11 @@ func hostServices(root string, pkgs []report.Package) (svcs []report.Service, en
 
 // hostListen relève les paquets de l'hôte qui écoutent sur le réseau (voir
 // services.ListenSources) ; nil quand /proc est illisible.
-func hostListen(root string, pkgs []report.Package) *report.Listen {
-	ls, ok := services.ReadListeners(root)
+func hostListen(m machineFiles, pkgs []report.Package) *report.Listen {
+	ls, ok := services.ReadListenersOf(m.proc, m.init, m.root)
 	if !ok {
 		return nil
 	}
-	sources, complete := services.ListenSources(ls, path.Join(root, "var", "lib", "dpkg", "info"), pkgs, relevance.DaemonSource)
+	sources, complete := services.ListenSources(ls, m.root, pkgs, relevance.DaemonSource)
 	return &report.Listen{Complete: complete, Sources: sources}
 }

@@ -37,38 +37,56 @@ func fakeTree(t *testing.T, root string, files, links map[string]string) {
 	}
 }
 
-// Un sshd qui écoute sur 0.0.0.0:22 (inode 7001), sous le /proc donné.
-func sshdProc(t *testing.T, proc, netDir string) {
+// sshdProc : un sshd (PID pid, espace de montage ns) qui tient la socket inode, sous proc.
+func sshdProc(t *testing.T, proc, pid, ns, inode string) {
 	t.Helper()
-	fakeTree(t, proc, map[string]string{
-		netDir + "/tcp": "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" +
-			"   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 7001 1 0000000000000000 100 0 0 10 0\n",
-		"80/comm":     "sshd\n",
-		"80/fd/.keep": "",
-	}, map[string]string{
-		"1/ns/mnt":  "mnt:[4026531841]",
-		"80/ns/mnt": "mnt:[4026531841]",
-		"80/exe":    "/usr/sbin/sshd",
-		"80/fd/3":   "socket:[7001]",
+	fakeTree(t, proc, map[string]string{pid + "/comm": "sshd\n", pid + "/fd/.keep": ""}, map[string]string{
+		pid + "/ns/mnt": ns,
+		pid + "/exe":    "/usr/sbin/sshd",
+		pid + "/fd/3":   "socket:[" + inode + "]",
 	})
 }
 
+// tcpListen : une table /proc/net/tcp avec une socket qui écoute sur 0.0.0.0:22.
+func tcpListen(inode string) string { return tcpListenOn("0016", inode) }
+
+// tcpListenOn : la même, sur le port donné en hexadécimal.
+func tcpListenOn(port, inode string) string {
+	return "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" +
+		"   0: 00000000:" + port + " 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 " + inode + " 1 0000000000000000 100 0 0 10 0\n"
+}
+
 // Les services d'une instance sont lus dans l'instance, jamais sur l'hôte : un sshd de l'hôte
-// ne fait pas tourner celui de l'instance (geste urgent faux sinon). Un conteneur se lit par le
-// /proc de son init, prouvé par son cgroup ; une VM, ou un PID qui n'est pas le sien, laisse
-// l'état inconnu.
+// ne fait pas tourner celui de l'instance (geste urgent faux sinon). Un conteneur se lit dans le
+// /proc de l'hôte, rapporté à son init prouvé par son cgroup : ses processus (même espace de
+// montage), ses sockets (espace réseau de l'init). Le /proc de l'invité, que son root peut
+// recouvrir, n'est jamais lu. Une VM, ou un PID qui n'est pas le sien, laisse l'état inconnu.
 func TestGuestServicesNotHost(t *testing.T) {
+	const hostNS, guestNS = "mnt:[4026531841]", "mnt:[4026532500]"
 	host := t.TempDir()
-	sshdProc(t, filepath.Join(host, "proc"), "net") // le sshd de l'hôte
-	// web1 : conteneur, init 4242, avec son propre sshd (lu par son /proc, net sous 1/net).
-	fakeTree(t, filepath.Join(host, "proc", "4242"), map[string]string{"cgroup": "0::/lxc.payload.web1\n"}, nil)
-	sshdProc(t, filepath.Join(host, "proc", "4242", "root", "proc"), "1/net")
-	fakeTree(t, filepath.Join(host, "proc", "4242", "root", "proc"), map[string]string{
-		"1/net/fib_trie": "Main:\n  +-- 0.0.0.0/0 3 0 4\n     |-- 10.167.153.190\n        /32 host LOCAL\n",
-	}, nil)
+	proc := filepath.Join(host, "proc")
+	// L'hôte : son init, son sshd (inode 7001) et ses sockets.
+	// Espaces de PID : celui de l'hôte, celui de web1 (son init et ses processus).
+	fakeTree(t, proc, map[string]string{"net/tcp": tcpListen("7001")}, map[string]string{
+		"1/ns/mnt": hostNS, "1/ns/pid": "pid:[4026531836]", "80/ns/pid": "pid:[4026531836]",
+		"4242/ns/pid": "pid:[4026532600]", "4300/ns/pid": "pid:[4026532600]",
+	})
+	sshdProc(t, proc, "80", hostNS, "7001")
+	// web1 : conteneur, init 4242, son sshd 4300 (inode 9001 dans l'espace réseau de l'init).
+	fakeTree(t, proc, map[string]string{
+		"4242/cgroup":             "0::/lxc.payload.web1/init.scope\n",
+		"4242/comm":               "systemd\n",
+		"4242/net/tcp":            tcpListen("9001"),
+		"4242/net/fib_trie":       "Main:\n  +-- 0.0.0.0/0 3 0 4\n     |-- 10.167.153.190\n        /32 host LOCAL\n",
+		"4242/root/usr/sbin/sshd": "",
+	}, map[string]string{"4242/ns/mnt": guestNS})
+	sshdProc(t, proc, "4300", guestNS, "9001")
+	// Le /proc que web1 se donne (son root peut le recouvrir) : un faux sshd, jamais lu.
+	sshdProc(t, filepath.Join(proc, "4242", "root", "proc"), "66", guestNS, "6666")
+	fakeTree(t, filepath.Join(proc, "4242", "root", "proc"), map[string]string{"net/tcp": tcpListenOn("08AE", "6666")}, nil) // 2222
 	// edge : le PID annoncé est celui d'un autre conteneur (réutilisé) : rien n'est lu.
-	fakeTree(t, filepath.Join(host, "proc", "5151"), map[string]string{"cgroup": "0::/lxc.payload.autre\n"}, nil)
-	sshdProc(t, filepath.Join(host, "proc", "5151", "root", "proc"), "1/net")
+	fakeTree(t, proc, map[string]string{"5151/cgroup": "0::/lxc.payload.autre\n", "5151/net/tcp": tcpListen("9001")},
+		map[string]string{"5151/ns/mnt": guestNS})
 
 	pkg := []inventory.Package{{
 		Ecosystem: "Debian:12", Name: "openssh", Version: "1:9.2p1-2+deb12u3",

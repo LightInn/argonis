@@ -5,8 +5,6 @@ package autoupdate
 
 import (
 	"bufio"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,32 +13,44 @@ import (
 	"github.com/google/osv-scalibr/semantic"
 
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/rootfs"
 	"github.com/LightInn/argonis/internal/services"
 )
 
 // Read lit l'outil de mise à jour automatique de la machine montée sous root (« / »). nil :
 // aucun outil installé. pkgs : l'inventaire de la machine, pour savoir quelles versions de la
 // poche de sécurité attendent d'être installées.
+//
+// Tout se lit par rootfs : la racine peut être un invité vu de l'hôte (/proc/<pid>/root), où
+// un lien absolu ne doit pas mener à l'hôte ni une FIFO suspendre le collecteur.
 func Read(root string, pkgs []report.Package) *report.AutoUpdates {
+	rt, err := rootfs.Open(root)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = rt.Close() }()
 	switch {
-	case exists(root, "usr/bin/unattended-upgrade"):
-		return readAPT(root, pkgs)
-	case exists(root, "etc/dnf/automatic.conf"):
-		return readDNF(root)
+	case exists(rt, "/usr/bin/unattended-upgrade"):
+		return readAPT(rt, pkgs)
+	case exists(rt, "/etc/dnf/automatic.conf"):
+		return readDNF(rt)
 	}
 	return nil
 }
 
-func exists(root, rel string) bool {
-	_, err := os.Stat(filepath.Join(root, rel))
+// maxConf : taille lue au plus d'un fichier de configuration.
+const maxConf = 1 << 20
+
+func exists(rt *rootfs.Root, p string) bool {
+	_, err := rt.Stat(p)
 	return err == nil
 }
 
 // lastRun : la plus récente des dates de modification de ces fichiers ; zéro si aucun.
-func lastRun(root string, rels ...string) time.Time {
+func lastRun(rt *rootfs.Root, paths ...string) time.Time {
 	var t time.Time
-	for _, rel := range rels {
-		if fi, err := os.Stat(filepath.Join(root, rel)); err == nil && fi.ModTime().After(t) {
+	for _, p := range paths {
+		if fi, err := rt.Stat(p); err == nil && fi.ModTime().After(t) {
 			t = fi.ModTime()
 		}
 	}
@@ -48,9 +58,9 @@ func lastRun(root string, rels ...string) time.Time {
 }
 
 // masked : l'unité systemd est masquée (lien vers /dev/null).
-func masked(root, unit string) bool {
-	for _, dir := range []string{"etc/systemd/system", "run/systemd/system"} {
-		if l, err := os.Readlink(filepath.Join(root, dir, unit)); err == nil && l == "/dev/null" {
+func masked(rt *rootfs.Root, unit string) bool {
+	for _, dir := range []string{"/etc/systemd/system/", "/run/systemd/system/"} {
+		if l, err := rt.Readlink(dir + unit); err == nil && l == "/dev/null" {
 			return true
 		}
 	}
@@ -66,13 +76,13 @@ var (
 // chose que « 0 » (le dernier fichier de apt.conf.d l'emporte), que APT::Periodic::Enable
 // ne le coupe pas, que le minuteur apt-daily-upgrade n'est pas masqué et qu'au moins une
 // origine est autorisée.
-func readAPT(root string, pkgs []report.Package) *report.AutoUpdates {
+func readAPT(rt *rootfs.Root, pkgs []report.Package) *report.AutoUpdates {
 	au := &report.AutoUpdates{Tool: report.AutoAPT}
 	periodic, enable, origins := "", "", []string(nil)
-	dir := filepath.Join(root, "etc/apt/apt.conf.d")
-	entries, _ := os.ReadDir(dir)
+	const dir = "/etc/apt/apt.conf.d/"
+	entries, _ := rt.ReadDir(dir)
 	for _, e := range entries { // ordre lexical, comme apt
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		b, err := rt.ReadFile(dir+e.Name(), maxConf)
 		if err != nil || e.IsDir() {
 			continue
 		}
@@ -86,13 +96,13 @@ func readAPT(root string, pkgs []report.Package) *report.AutoUpdates {
 		}
 		origins = append(origins, originsIn(text)...)
 	}
-	au.Enabled = periodic != "" && periodic != "0" && enable != "0" && len(origins) > 0 && !masked(root, "apt-daily-upgrade.timer")
+	au.Enabled = periodic != "" && periodic != "0" && enable != "0" && len(origins) > 0 && !masked(rt, "apt-daily-upgrade.timer")
 	au.SecurityOnly = len(origins) > 0 && !slices.ContainsFunc(origins, func(o string) bool {
 		o = strings.ToLower(o)
 		return !strings.Contains(o, "security") && !strings.Contains(o, "esm")
 	})
-	au.LastRun = lastRun(root, "var/lib/apt/periodic/unattended-upgrades-stamp", "var/log/unattended-upgrades/unattended-upgrades.log")
-	au.Pending, au.Lists = securityPending(filepath.Join(root, "var/lib/apt/lists"), pkgs)
+	au.LastRun = lastRun(rt, "/var/lib/apt/periodic/unattended-upgrades-stamp", "/var/log/unattended-upgrades/unattended-upgrades.log")
+	au.Pending, au.Lists = securityPending(rt, "/var/lib/apt/lists/", pkgs)
 	return au
 }
 
@@ -159,20 +169,20 @@ func quotedUntilBrace(s string) []string {
 // securityPending lit les listes de paquets des poches de sécurité (fichiers « …-security_…
 // _Packages » non compressés) et rend les paquets sources dont une version y attend d'être
 // installée. ok est faux quand aucune liste n'est lisible.
-func securityPending(lists string, pkgs []report.Package) ([]string, bool) {
+func securityPending(rt *rootfs.Root, lists string, pkgs []report.Package) ([]string, bool) {
 	installed := map[string]report.Package{} // paquet binaire → paquet de l'inventaire
 	for _, p := range pkgs {
 		installed[services.BinaryName(p)] = p
 	}
 	pending := map[string]bool{}
 	ok := false
-	entries, _ := os.ReadDir(lists)
+	entries, _ := rt.ReadDir(lists)
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.Contains(name, "-security_") || !strings.HasSuffix(name, "_Packages") {
 			continue
 		}
-		if scanPackages(filepath.Join(lists, name), installed, pending) {
+		if scanPackages(rt, lists+name, installed, pending) {
 			ok = true
 		}
 	}
@@ -191,8 +201,8 @@ func securityPending(lists string, pkgs []report.Package) ([]string, bool) {
 
 // scanPackages parcourt une liste de paquets et ajoute à pending la source de chaque paquet
 // installé dont la liste propose une autre version.
-func scanPackages(path string, installed map[string]report.Package, pending map[string]bool) bool {
-	f, err := os.Open(path)
+func scanPackages(rt *rootfs.Root, file string, installed map[string]report.Package, pending map[string]bool) bool {
+	f, err := rt.Open(file)
 	if err != nil {
 		return false
 	}
@@ -234,24 +244,24 @@ func newer(p report.Package, candidate string) bool {
 
 // readDNF : dnf-automatic (et dnf5). Actif quand le minuteur qui installe est activé :
 // dnf-automatic-install, ou dnf-automatic avec apply_updates = yes.
-func readDNF(root string) *report.AutoUpdates {
+func readDNF(rt *rootfs.Root) *report.AutoUpdates {
 	au := &report.AutoUpdates{Tool: report.AutoDNF}
-	conf := iniValues(filepath.Join(root, "etc/dnf/automatic.conf"), "commands")
+	conf := iniValues(rt, "/etc/dnf/automatic.conf", "commands")
 	apply := slices.Contains([]string{"yes", "true", "1", "on"}, strings.ToLower(conf["apply_updates"]))
-	wants := "etc/systemd/system/timers.target.wants/"
-	install := exists(root, wants+"dnf-automatic-install.timer")
-	timer := exists(root, wants+"dnf-automatic.timer") || exists(root, wants+"dnf5-automatic.timer")
+	wants := "/etc/systemd/system/timers.target.wants/"
+	install := exists(rt, wants+"dnf-automatic-install.timer")
+	timer := exists(rt, wants+"dnf-automatic.timer") || exists(rt, wants+"dnf5-automatic.timer")
 	au.Enabled = install || (timer && apply)
 	au.SecurityOnly = strings.EqualFold(conf["upgrade_type"], "security")
-	au.LastRun = lastRun(root, "var/lib/systemd/timers/stamp-dnf-automatic.timer",
-		"var/lib/systemd/timers/stamp-dnf-automatic-install.timer", "var/lib/systemd/timers/stamp-dnf5-automatic.timer")
+	au.LastRun = lastRun(rt, "/var/lib/systemd/timers/stamp-dnf-automatic.timer",
+		"/var/lib/systemd/timers/stamp-dnf-automatic-install.timer", "/var/lib/systemd/timers/stamp-dnf5-automatic.timer")
 	return au
 }
 
 // iniValues : les clés d'une section d'un fichier INI (minuscules, sans espaces).
-func iniValues(path, section string) map[string]string {
+func iniValues(rt *rootfs.Root, file, section string) map[string]string {
 	out := map[string]string{}
-	b, err := os.ReadFile(path)
+	b, err := rt.ReadFile(file, maxConf)
 	if err != nil {
 		return out
 	}

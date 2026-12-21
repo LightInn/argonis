@@ -2,9 +2,7 @@ package services
 
 import (
 	"bufio"
-	"errors"
 	"io"
-	"io/fs"
 	"net"
 	"net/netip"
 	"os"
@@ -12,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/LightInn/argonis/internal/rootfs"
 )
 
 // Process est un processus d'un service du catalogue, avec les adresses TCP sur lesquelles il
@@ -44,15 +44,29 @@ type Process struct {
 // Le coût est d'une lecture de /proc/<pid>/comm par processus, et du parcours des descripteurs
 // des seuls processus du catalogue : à faire une fois par inventaire.
 func ReadProc(procDir string) (procs []Process, ok bool) {
-	listen, readable := readListen(procDir)
+	return ReadProcOf(procDir, "", filepath.Dir(procDir))
+}
+
+// ReadProcOf lit les processus de la machine dont init est le processus de référence, dans
+// procDir, le /proc de l'hôte : ceux de son espace de montage, et les sockets de son espace
+// réseau (procDir/<init>/net). init vide : l'hôte (PID 1, procDir/net). Les services d'un
+// conteneur invité se lisent ainsi depuis l'hôte, sans lire le /proc de l'invité, que son
+// root peut recouvrir (faux exe, faux net). root : la racine de ses fichiers, lue par rootfs.
+func ReadProcOf(procDir, init, root string) (procs []Process, ok bool) {
+	listen, readable := readListen(netBase(procDir, init))
 	entries, err := os.ReadDir(procDir)
 	if !readable || err != nil {
 		return nil, false
 	}
-	host, root := readHostIDs(procDir), filepath.Dir(procDir)
+	host := readHostIDs(procDir, init)
+	rt, err := rootfs.Open(root)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = rt.Close() }()
 	wanted := exeWanted()
 	for _, e := range entries {
-		if p, ok := readProcess(root, filepath.Join(procDir, e.Name()), host, wanted, listen); ok {
+		if p, ok := readProcess(rt, filepath.Join(procDir, e.Name()), host, wanted, listen); ok {
 			procs = append(procs, p)
 		}
 	}
@@ -64,7 +78,7 @@ func ReadProc(procDir string) (procs []Process, ok bool) {
 func readListen(procDir string) (listen map[string]string, readable bool) {
 	listen = map[string]string{}
 	for _, f := range []string{"tcp", "tcp6"} {
-		b, err := readNet(procDir, f)
+		b, err := os.ReadFile(filepath.Join(procDir, "net", f))
 		if err != nil || !strings.Contains(string(b), "local_address") {
 			continue
 		}
@@ -74,20 +88,18 @@ func readListen(procDir string) (listen map[string]string, readable bool) {
 	return listen, readable
 }
 
-// readNet lit un fichier de procDir/net. Dans le /proc d'un conteneur lu depuis l'hôte
-// (/proc/<pid>/root/proc), net est un lien vers self/net, et self n'y existe pas pour un
-// processus d'un autre espace de PID : on lit alors celui de son init (1/net), même espace réseau.
-func readNet(procDir, f string) ([]byte, error) {
-	b, err := os.ReadFile(filepath.Join(procDir, "net", f))
-	if errors.Is(err, fs.ErrNotExist) {
-		return os.ReadFile(filepath.Join(procDir, "1", "net", f))
+// netBase : le dossier dont net/ décrit les sockets de la machine : procDir pour l'hôte (celui
+// du collecteur), procDir/<init> pour un invité (l'espace réseau de son init).
+func netBase(procDir, init string) string {
+	if init == "" {
+		return procDir
 	}
-	return b, err
+	return filepath.Join(procDir, init)
 }
 
 // readProcess lit un processus du catalogue (ok faux pour tout autre processus, pour un
 // processus d'un conteneur ou pour un zombie).
-func readProcess(root, dir string, host hostIDs, wanted map[string]bool, listen map[string]string) (Process, bool) {
+func readProcess(rt *rootfs.Root, dir string, host hostIDs, wanted map[string]bool, listen map[string]string) (Process, bool) {
 	pid, err := strconv.Atoi(filepath.Base(dir))
 	if err != nil || pid <= 0 {
 		return Process{}, false
@@ -103,7 +115,7 @@ func readProcess(root, dir string, host hostIDs, wanted map[string]bool, listen 
 	if zombie(dir) {
 		return Process{}, false
 	}
-	origin := procOrigin(root, dir, host)
+	origin := procOrigin(rt, dir, host)
 	if origin == originOther {
 		return Process{}, false // conteneur
 	}

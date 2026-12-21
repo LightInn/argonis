@@ -4,15 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/LightInn/argonis/internal/config"
@@ -20,6 +17,7 @@ import (
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/proxmox"
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/rootfs"
 )
 
 // ProxmoxAPI est la partie du client Proxmox utilisée ici.
@@ -90,7 +88,7 @@ func (s *ProxmoxSource) Machines(ctx context.Context, host string, base Inventor
 		iv.HostName, iv.SkipHost, iv.Runtime = guestName(g), false, nil // le Docker du nœud n'est pas celui du conteneur
 		iv.HostDeploy = &report.Deploy{Runtime: report.RuntimeProxmox, Manager: report.ManagerProxmox, Instance: strconv.Itoa(g.VMID), InstanceType: report.InstanceContainer}
 		iv.ScanHost = func(ctx context.Context, _ string) ([]inventory.Package, error) { return s.scanLXC(ctx, g) }
-		iv.GuestRoot = func() string { return s.initRoot(g) }
+		iv.Guest = func() string { return s.initProc(g) }
 		slog.Info("conteneur Proxmox", "vmid", g.VMID, "nom", g.Name)
 		machines = append(machines, Machine{Name: node, Inventorier: iv})
 	}
@@ -129,68 +127,33 @@ func guestName(g proxmox.Guest) string {
 }
 
 // lxcRoot : le système de fichiers d'un conteneur démarré, vu du nœud : la racine de son
-// processus init, sinon le point de montage de LXC.
+// processus init, quand il est prouvé être le sien, sinon le point de montage de LXC. Un PID
+// réutilisé par le nœud donnerait sa racine à lui : ses paquets prêtés au conteneur.
 func (s *ProxmoxSource) lxcRoot(g proxmox.Guest) string {
-	if g.PID > 0 {
-		p := filepath.Join(s.Root, "proc", strconv.Itoa(g.PID), "root")
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
+	if p := s.initProc(g); p != "" {
+		return p + "/root"
 	}
 	return filepath.Join(s.Root, "var/lib/lxc", strconv.Itoa(g.VMID), "rootfs")
 }
 
-// resolveIn suit, dans le conteneur, les liens du dernier élément d'un chemin absolu, et rend le
-// chemin relatif à root à ouvrir. os.Root suit seul un lien relatif, mais refuse une cible
-// absolue (/etc/os-release → /usr/lib/os-release) comme sortant de la racine : dans le
-// conteneur, elle part pourtant de sa propre racine. « .. » s'arrête à cette racine ; os.Root
-// garde la main sur les dossiers intermédiaires.
-func resolveIn(root *os.Root, name string) (string, error) {
-	p := path.Clean("/" + name)
-	for range maxLinks {
-		rel := strings.TrimPrefix(p, "/")
-		if fi, err := root.Lstat(rel); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
-			return rel, nil //nolint:nilerr // l'ouverture qui suit rend l'erreur, avec son chemin
-		}
-		target, err := root.Readlink(rel)
-		if err != nil {
-			return "", err
-		}
-		if path.IsAbs(target) {
-			p = path.Clean(target)
-		} else {
-			p = path.Join(path.Dir(p), target)
-		}
-	}
-	return "", fmt.Errorf("%s : plus de %d liens symboliques à suivre", name, maxLinks)
-}
-
-// maxLinks : liens symboliques suivis au plus pour un fichier d'un invité.
-const maxLinks = 8
-
-// initRoot : la racine du conteneur telle que son init la voit, avec son propre /proc, où se
-// lisent ses services et ses ports ("" : init inconnu ; le point de montage de LXC n'a pas de
-// /proc vivant).
-func (s *ProxmoxSource) initRoot(g proxmox.Guest) string {
-	if g.PID <= 0 {
-		return ""
-	}
-	p := filepath.Join(s.Root, "proc", strconv.Itoa(g.PID), "root")
-	if _, err := os.Stat(p); err != nil {
-		return ""
-	}
-	return p
+// initProc : le /proc, vu du nœud, de l'init du conteneur (« /proc/4242 »), où se lisent ses
+// processus, son espace réseau et sa racine ; "" quand rien ne prouve que ce processus est le
+// sien. Proxmox range un conteneur sous le cgroup lxc/<vmid> (lxc/<vmid>/ns pour ses
+// processus) ; LXC seul, sous lxc.payload.<vmid>.
+func (s *ProxmoxSource) initProc(g proxmox.Guest) string {
+	id := strconv.Itoa(g.VMID)
+	return provenInit(s.Root, g.PID, []string{"lxc", id}, []string{"lxc.payload." + id})
 }
 
 // scanLXC recopie les bases de paquets du conteneur dans un dossier temporaire, puis les
-// inventorie comme un hôte. Les fichiers sont lus confinés à la racine du conteneur : un
-// lien symbolique qui en sort (vers les fichiers du nœud) est refusé.
+// inventorie comme un hôte. Les fichiers sont lus par rootfs : liens résolus dans le conteneur
+// (jamais vers les fichiers du nœud), sans bloquer sur une FIFO, taille bornée.
 func (s *ProxmoxSource) scanLXC(ctx context.Context, g proxmox.Guest) ([]inventory.Package, error) {
-	rootfs, err := os.OpenRoot(s.lxcRoot(g))
+	rt, err := rootfs.Open(s.lxcRoot(g))
 	if err != nil {
 		return nil, fmt.Errorf("système de fichiers du conteneur %d : %w", g.VMID, err)
 	}
-	defer func() { _ = rootfs.Close() }() // lecture seule : rien à perdre
+	defer func() { _ = rt.Close() }() // lecture seule : rien à perdre
 	tmp, err := os.MkdirTemp("", "argonis-pve-")
 	if err != nil {
 		return nil, err
@@ -198,7 +161,7 @@ func (s *ProxmoxSource) scanLXC(ctx context.Context, g proxmox.Guest) ([]invento
 	defer func() { _ = os.RemoveAll(tmp) }() // dossier temporaire : best effort
 	found := 0
 	for _, p := range packageDBs {
-		b, err := readCapped(rootfs, p, maxPackageDB)
+		b, err := rt.ReadFile(p, maxPackageDB)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -226,34 +189,4 @@ func (s *ProxmoxSource) scanLXC(ctx context.Context, g proxmox.Guest) ([]invento
 		scan = inventory.ScanHost
 	}
 	return scan(ctx, tmp)
-}
-
-// readCapped lit un fichier ordinaire du conteneur (chemin absolu dans le conteneur), sans
-// dépasser max octets. L'ouverture ne bloque pas : une FIFO posée à la place d'une base de
-// paquets ne suspend pas le collecteur.
-func readCapped(root *os.Root, name string, maxBytes int64) ([]byte, error) {
-	name, err := resolveIn(root, name)
-	if err != nil {
-		return nil, err
-	}
-	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }() // lecture seule : rien à perdre
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s : pas un fichier ordinaire", name)
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(b)) > maxBytes {
-		return nil, fmt.Errorf("%s : plus de %d Mio, ignoré", name, maxBytes>>20)
-	}
-	return b, nil
 }

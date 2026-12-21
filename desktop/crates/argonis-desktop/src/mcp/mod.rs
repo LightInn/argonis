@@ -108,7 +108,10 @@ argonis_open_pr changent l'état du serveur ou de GitHub. N'en appelez aucun san
 l'utilisateur pour cet appel-là (ce qui va changer, et pourquoi) : une analyse ou une recommandation n'est pas un \
 accord.
 
-Accès limité à un dossier (v0.19) : un poste peut être appairé pour lire un seul dossier. argonis_summary porte alors limited_to (le dossier) et access ; seuls argonis_summary, argonis_findings, argonis_vuln, argonis_remediation et argonis_actions répondent, le reste (historique, intrusions, réglages, veille, toute écriture) est refusé. Dites « cet accès ne voit que le dossier X », jamais une panne ni un serveur injoignable, et ne réessayez pas.
+Accès limité à un dossier (v0.19) : un poste peut être appairé pour lire un seul dossier. argonis_summary porte \
+alors limited_to (le dossier) et access ; seuls argonis_summary, argonis_findings, argonis_vuln, argonis_remediation \
+et argonis_actions répondent, le reste (historique, intrusions, réglages, veille, toute écriture) est refusé. Dites \
+« cet accès ne voit que le dossier X », jamais une panne ni un serveur injoignable, et ne réessayez pas.
 
 Plusieurs serveurs peuvent être appairés : argonis_servers les liste ; chaque outil accepte server (nom ou \
 identifiant), sinon le premier serveur approuvé est utilisé. Les dates sont en RFC3339 UTC.";
@@ -516,7 +519,8 @@ impl Hub {
             o.insert(
                 "access".into(),
                 Value::String(format!(
-                    "Cet accès ne voit que le dossier {f}, en lecture : ni machines (nodes vide), ni analyses (last_scan absent),                      ni historique, intrusions, réglages ou écriture. Ne dites pas qu'aucune analyse n'a eu lieu."
+                    "Cet accès ne voit que le dossier {f}, en lecture : ni machines (nodes vide), ni analyses (last_scan absent), \
+                     ni historique, intrusions, réglages ou écriture. Ne dites pas qu'aucune analyse n'a eu lieu."
                 )),
             );
         }
@@ -1096,7 +1100,8 @@ fn explain(p: &Profile, e: &Error) -> String {
     if let Some(folder) = e.limited_folder() {
         let seen = if folder.is_empty() { "un seul dossier".to_owned() } else { format!("le dossier {folder}") };
         return format!(
-            "{} : cet accès ne voit que {seen}. Cette fonction couvre toute la flotte ou modifie le serveur : elle demande              un accès complet. Ce n'est ni une panne ni un serveur injoignable ; dites-le ainsi à l'utilisateur, sans réessayer.",
+            "{} : cet accès ne voit que {seen}. Cette fonction couvre toute la flotte ou modifie le serveur : elle demande \
+             un accès complet. Ce n'est ni une panne ni un serveur injoignable ; dites-le ainsi à l'utilisateur, sans réessayer.",
             p.label()
         );
     }
@@ -1346,11 +1351,13 @@ mod tests {
         let s = result(&out[0]);
         assert_eq!(s["limited_to"], "clients");
         assert!(s["access"].as_str().unwrap().contains("Ne dites pas qu'aucune analyse"));
+        assert!(!s["access"].as_str().unwrap().contains("  "), "une seule espace entre les mots");
         for refused in &out[1..3] {
             assert_eq!(refused["result"]["isError"], true);
             let text = refused["result"]["content"][0]["text"].as_str().unwrap();
             assert!(text.contains("cet accès ne voit que le dossier clients"), "{text}");
             assert!(!text.contains("injoignable :"), "pas une panne : {text}");
+            assert!(!text.contains("  "), "une seule espace entre les mots : {text}");
         }
         // La session tient : le plan se lit encore après les refus
         assert!(result(&out[3])["actions"].is_array());

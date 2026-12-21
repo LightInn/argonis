@@ -25,7 +25,7 @@
   {{else if .Pending}}<span class="dot busy"></span> Analyse demandée, le collecteur la prendra sous 10 s…
   {{else if .Last}}
     <span class="dot {{if eq .Last.Status "ok"}}ok{{else}}err{{end}}"></span>
-    Dernière analyse {{if eq .Last.Kind "match"}}(correspondance OSV){{else}}(complète){{end}} {{ago .Last.FinishedAt}}
+    Dernière analyse {{if eq .Last.Kind "match"}}(correspondance OSV){{else if eq .Last.Kind "target"}}(revérification d'un geste){{else}}(complète){{end}} {{ago .Last.FinishedAt}}
     <span class="muted small">· durée {{dur (since .Last)}}</span>
     {{if ne .Last.Status "ok"}}<span class="err-text">en échec</span>{{end}}
     {{if .Last.Message}}<details class="msg"><summary>détails</summary><pre>{{.Last.Message}}</pre></details>{{end}}
@@ -335,6 +335,7 @@
     <button class="btn secondary">Ouvrir la PR</button> <span class="muted small">{{.Repo}} : {{.Name}} {{.Current}} → {{.Latest}}, sans PR pour l'instant. Argonis crée la branche et la PR ; vous fusionnez.</span>
   </form>{{end}}{{end}}
   {{range .CoolifyResources}}<div class="act-redeploy" hx-get="{{redeployURL $.ID .UUID}}" hx-trigger="intersect once" hx-swap="outerHTML"></div>{{end}}
+  {{template "recheck" (recheck .)}}
   <details class="act-vulns"><summary>Voir les failles</summary>
     <p>{{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Fixes (len .Vulns)}} · et {{sub .Fixes (len .Vulns)}} autres{{end}}</p>
   </details>
@@ -367,6 +368,16 @@
     <input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="uuid" value="{{.UUID}}">
     <button class="btn secondary">Redéployer « {{.Name}} » dans Coolify</button> <span class="muted small">{{if .Rebuild}}Coolify reconstruit sans cache, puis redémarre.{{else}}Coolify retélécharge l'image de l'étiquette réglée chez lui (changez-la d'abord dans Coolify si elle est figée), puis redémarre.{{end}} Une confirmation vous est demandée ; le résultat s'affiche ici.</span>
   </form>{{end}}
+</div>{{end}}
+
+{{define "recheck"}}<div class="act-recheck" id="recheck-{{anchor .ActionID}}"{{if eq .State "pending"}} hx-get="{{.StatusURL}}" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+{{if eq .State "pending"}}<p class="small"><span class="dot busy"></span> Revérification en cours : Argonis relit les cibles de ce geste, puis les rapproche des avis…{{if .Message}} <span class="muted">{{.Message}}</span>{{end}}</p>
+{{else}}{{if eq .State "fixed"}}<p class="small"><b class="ok-text">Corrigé ✓</b> <span class="muted">revérifié {{ago .At}}{{if .Total}} : {{plural .Total "la faille revérifiée a disparu" "les failles revérifiées ont disparu"}}{{end}}</span></p>
+{{else if eq .State "still"}}<p class="small"><b class="err-text">Encore là</b> <span class="muted">revérifié {{ago .At}} : {{.Remaining}} des {{.Total}} {{plural .Total "faille" "failles"}} {{plural .Remaining "toujours présente" "toujours présentes"}}</span></p>{{end}}
+{{if .Message}}<p class="muted small">{{.Message}}</p>{{end}}
+<form hx-post="/actions/recheck" hx-target="closest .act-recheck" hx-swap="outerHTML"><input type="hidden" name="action" value="{{.ActionID}}">
+  <button class="btn secondary">Revérifier</button> <span class="muted small">C'est fait ? Argonis relit les seules cibles de ce geste{{if not .State}}, sans attendre le prochain tour{{end}}.</span>
+</form>{{end}}
 </div>{{end}}
 
 {{define "alerts-list"}}{{if .}}<ul class="alerts">{{range .}}<li class="{{.Level}}"><div><b>{{.Title}}</b><p>{{.Text}}</p>{{if .Href}}<a href="{{.Href}}">{{.Link}} →</a>{{end}}</div></li>{{end}}</ul>

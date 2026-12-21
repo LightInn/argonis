@@ -74,29 +74,33 @@ func (s *Store) RequestNodeTask(ctx context.Context, node, kind string) (int64, 
 		if err := expireTasks(ctx, tx); err != nil {
 			return err
 		}
-		var ok bool
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) > 0 FROM nodes WHERE name=? AND role=? AND revoked=0`, node, RoleSecondary).Scan(&ok); err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("%w : %s n'est pas un secondaire actif", ErrUnknownTask, node)
-		}
-		err := tx.QueryRowContext(ctx, `SELECT id FROM node_tasks WHERE node=? AND kind=? AND status IN (?, ?) ORDER BY id DESC LIMIT 1`,
-			node, kind, TaskPending, TaskRunning).Scan(&id)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO node_tasks(node, kind, requested_at) VALUES (?, ?, ?)`, node, kind, now())
-		if err != nil {
-			return err
-		}
-		id, err = res.LastInsertId()
+		var err error
+		id, err = requestNodeTask(ctx, tx, node, kind)
 		return err
 	})
 	return id, err
+}
+
+// requestNodeTask : RequestNodeTask dans une transaction déjà ouverte (tâches expirées déjà closes).
+func requestNodeTask(ctx context.Context, tx *sql.Tx, node, kind string) (int64, error) {
+	var ok bool
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) > 0 FROM nodes WHERE name=? AND role=? AND revoked=0`, node, RoleSecondary).Scan(&ok); err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, fmt.Errorf("%w : %s n'est pas un secondaire actif", ErrUnknownTask, node)
+	}
+	var id int64
+	err := tx.QueryRowContext(ctx, `SELECT id FROM node_tasks WHERE node=? AND kind=? AND status IN (?, ?) ORDER BY id DESC LIMIT 1`,
+		node, kind, TaskPending, TaskRunning).Scan(&id)
+	if err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return id, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO node_tasks(node, kind, requested_at) VALUES (?, ?, ?)`, node, kind, now())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
 }
 
 // expireTasks abandonne les tâches trop vieilles pour être encore attendues.

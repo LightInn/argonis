@@ -150,6 +150,9 @@ func (a *Action) Corrects(vuln string) bool { return a.fixed[vuln] }
 // de base) ; le geste d'un constat (GestureKeys) peut être l'un d'eux.
 func (a *Action) Merged() []string { return a.merged }
 
+// Fixed : toutes les failles que le geste corrige, triées (Vulns n'en garde que trente).
+func (a *Action) Fixed() []string { return slices.Sorted(maps.Keys(a.fixed)) }
+
 // État de la vérification des versions d'une action d'image ou de chart (Action.VersionCheck).
 const (
 	CheckNewer   = "newer"   // une version plus récente est connue : à monter
@@ -190,6 +193,14 @@ type ActionTarget struct {
 
 // has dit si la cible id est celle-ci ou l'un des réplicas rassemblés avec elle.
 func (t ActionTarget) has(id string) bool { return t.ID == id || slices.Contains(t.ids, id) }
+
+// IDs : la cible et les réplicas rassemblés avec elle.
+func (t ActionTarget) IDs() []string {
+	if slices.Contains(t.ids, t.ID) {
+		return slices.Clone(t.ids)
+	}
+	return append([]string{t.ID}, t.ids...)
+}
 
 // ActionLink mène là où le geste se fait (Coolify, dépôt).
 type ActionLink struct{ Label, URL string }

@@ -255,23 +255,40 @@ func (c *Collector) refreshEPSS(ctx context.Context) error {
 const (
 	KindFull  = "full"
 	KindMatch = "match"
+	// KindTarget : revérification d'un geste, quelques cibles relues puis le rapprochement.
+	KindTarget = "target"
 )
 
 // Run exécute une analyse et l'inscrit dans l'historique.
 func (c *Collector) Run(ctx context.Context, kind string) error {
+	var inventory func(context.Context) ([]string, error)
+	if kind == KindFull {
+		inventory = c.Inventory
+	}
+	return c.run(ctx, kind, inventory)
+}
+
+// RunTargets relit les seules cibles ids (revérification d'un geste, demandée au dashboard),
+// sans toucher aux autres, puis rapproche et classe comme toute analyse.
+func (c *Collector) RunTargets(ctx context.Context, ids []string) error {
+	return c.run(ctx, KindTarget, func(ctx context.Context) ([]string, error) { return c.InventoryTargets(ctx, ids) })
+}
+
+// run exécute une analyse : l'inventaire (nil : aucun), puis le rapprochement et la suite.
+func (c *Collector) run(ctx context.Context, kind string, inventory func(context.Context) ([]string, error)) error {
+	start := time.Now()
 	id, err := c.Store.StartScan(ctx, kind)
 	if err != nil {
 		return err
 	}
-	start := time.Now()
 	ctx = WithProgress(ctx, throttled(func(phase, detail string, done, total int) {
 		if err := c.Store.SetScanProgress(context.WithoutCancel(ctx), id, phase, detail, done, total); err != nil {
 			slog.Debug("progression", "erreur", err)
 		}
 	}))
 	var warnings []string
-	if kind == KindFull {
-		warnings, err = c.Inventory(ctx)
+	if inventory != nil {
+		warnings, err = inventory(ctx)
 	}
 	pctx := ctx      // contexte des lectures d'après-scan (instantané partagé une fois les données à jour)
 	complete := true // une image illisible garde ses paquets précédents : seul un rapprochement partiel compte
@@ -304,7 +321,18 @@ func (c *Collector) Run(ctx context.Context, kind string) error {
 		err = ferr
 	}
 	slog.Info("analyse terminée", "type", kind, "statut", status, "durée", time.Since(start).Round(time.Second), "message", msg)
+	c.finishRechecks(ctx, start, err)
 	return err
+}
+
+// finishRechecks close les revérifications de gestes que cette analyse a relues.
+func (c *Collector) finishRechecks(ctx context.Context, start time.Time, err error) {
+	if errors.Is(err, context.Canceled) {
+		err = errors.New("analyse interrompue par l'arrêt du collecteur")
+	}
+	if ferr := c.Store.FinishRechecks(context.WithoutCancel(ctx), start, err); ferr != nil {
+		slog.Warn("revérifications", "erreur", ferr)
+	}
 }
 
 // afterMatch rafraîchit les sources de priorité (KEV, EPSS, NVD, veille), puis envoie les
@@ -808,9 +836,9 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 	for {
 		scan, match := c.intervals(ctx, scanEvery, matchEvery)
 		c.chores(ctx, &lastCheck)
-		kind, requested := c.nextScan(ctx, scan, match)
+		kind, targets, requested := c.nextScan(ctx, scan, match)
 		if kind != "" && (requested || time.Since(lastFail) > retryDelay) {
-			if err := c.pass(ctx, kind); err != nil {
+			if err := c.pass(ctx, kind, targets); err != nil {
 				if errors.Is(err, context.Canceled) {
 					return nil
 				}
@@ -844,8 +872,13 @@ func (c *Collector) heartbeat(ctx context.Context, every time.Duration) {
 }
 
 // pass lance une analyse, puis rend au système la mémoire qu'elle a jetée.
-func (c *Collector) pass(ctx context.Context, kind string) error {
-	err := c.Run(ctx, kind)
+func (c *Collector) pass(ctx context.Context, kind string, targets []string) error {
+	var err error
+	if kind == KindTarget {
+		err = c.RunTargets(ctx, targets)
+	} else {
+		err = c.Run(ctx, kind)
+	}
 	if c.Release != nil {
 		c.Release()
 	}
@@ -906,8 +939,9 @@ func (c *Collector) chores(ctx context.Context, lastCheck *time.Time) {
 }
 
 // nextScan : l'analyse à lancer, due ou demandée par le dashboard (une demande d'analyse
-// complète l'emporte).
-func (c *Collector) nextScan(ctx context.Context, scanEvery, matchEvery time.Duration) (kind string, requested bool) {
+// complète l'emporte). Des cibles à revérifier sans analyse complète à faire donnent une
+// analyse de ces cibles (KindTarget), dont le rapprochement vaut celui d'un tour « match ».
+func (c *Collector) nextScan(ctx context.Context, scanEvery, matchEvery time.Duration) (kind string, targets []string, requested bool) {
 	kind, err := c.due(ctx, scanEvery, matchEvery)
 	if err != nil {
 		slog.Error("lecture de la base", "erreur", err)
@@ -916,7 +950,14 @@ func (c *Collector) nextScan(ctx context.Context, scanEvery, matchEvery time.Dur
 	if reqKind == KindFull || kind == "" {
 		kind = reqKind
 	}
-	return kind, reqKind != ""
+	targets, err = c.Store.TakeTargetScans(ctx)
+	if err != nil {
+		slog.Error("revérifications demandées", "erreur", err)
+	}
+	if len(targets) > 0 && kind != KindFull {
+		kind = KindTarget
+	}
+	return kind, targets, reqKind != "" || len(targets) > 0
 }
 
 func (c *Collector) due(ctx context.Context, scanEvery, matchEvery time.Duration) (string, error) {

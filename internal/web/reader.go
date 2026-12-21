@@ -37,6 +37,7 @@ var readerRoutes = map[string]bool{
 	"GET /":                           true,
 	"GET /actions/open-pr/status":     true,
 	"GET " + pathRedeploy:             true, // rend un fragment vide à une session de lecture
+	"GET /actions/recheck/status":     true,
 	"GET /intrusions":                 true,
 	"GET /targets/{id}":               true,
 	"GET /vulns/{id}":                 true,

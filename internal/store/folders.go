@@ -438,7 +438,7 @@ func (sn *snapshot) inFolder(folder, label string) *snapshot {
 	if sub := sn.folders.subs[key]; sub != nil {
 		return sub
 	}
-	sub := &snapshot{gen: sn.gen, builtAt: sn.builtAt, feeds: sn.feeds, byTarget: map[string][]int{}, byVuln: map[string][]int{}, services: map[string][]HostService{}}
+	sub := &snapshot{gen: sn.gen, startedAt: sn.startedAt, builtAt: sn.builtAt, feeds: sn.feeds, byTarget: map[string][]int{}, byVuln: map[string][]int{}, services: map[string][]HostService{}}
 	for _, t := range sn.targets {
 		if inScope(t.Folder, t.Labels, folder, label) {
 			sub.targets = append(sub.targets, t)

@@ -192,7 +192,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite : un seul écrivain, on évite les verrous entre connexions
-	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+accessSchema+intelSchema+triageSchema+actionDecisionSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+servicesSchema+distroSchema+fleetSchema+cpeSchema+ubuntuSchema+listenSchema+autoUpdatesSchema+redeploySchema+genSchema()); err != nil {
+	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+accessSchema+intelSchema+triageSchema+actionDecisionSchema+intrusionSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+servicesSchema+distroSchema+fleetSchema+cpeSchema+ubuntuSchema+listenSchema+autoUpdatesSchema+redeploySchema+recheckSchema+genSchema()); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: création du schéma: %w", err), db.Close())
 	}
 	if err := seedGen(ctx, db); err != nil {
@@ -440,12 +440,13 @@ func (s *Store) RequestScan(ctx context.Context, kind string) error {
 }
 
 // TakeScanRequests consomme les demandes en attente et renvoie le type d'analyse
-// à lancer : "full" si l'une l'exige, "match" sinon, "" s'il n'y en a pas.
+// à lancer : "full" si l'une l'exige, "match" sinon, "" s'il n'y en a pas. Les demandes
+// d'une cible (revérification d'un geste) se prennent à part : TakeTargetScans.
 func (s *Store) TakeScanRequests(ctx context.Context) (string, error) {
 	var kind string
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var full, total int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(kind = 'full'), 0) FROM scan_requests`).Scan(&total, &full); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(kind = 'full'), 0) FROM scan_requests WHERE kind NOT LIKE 'target:%'`).Scan(&total, &full); err != nil {
 			return err
 		}
 		switch {
@@ -454,7 +455,7 @@ func (s *Store) TakeScanRequests(ctx context.Context) (string, error) {
 		case total > 0:
 			kind = "match"
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM scan_requests`)
+		_, err := tx.ExecContext(ctx, `DELETE FROM scan_requests WHERE kind NOT LIKE 'target:%'`)
 		return err
 	})
 	return kind, err
@@ -532,7 +533,8 @@ func (s *Store) Scans(ctx context.Context, limit int) ([]Scan, error) {
 // LastSuccess renvoie la fin de la dernière exécution réussie du type donné.
 func (s *Store) LastSuccess(ctx context.Context, kind string) (time.Time, error) {
 	var v sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT MAX(finished_at) FROM scans WHERE status='ok' AND (kind=? OR kind='full')`, kind).Scan(&v)
+	// Une revérification de geste (target) rapproche tout, comme un tour « match ».
+	err := s.db.QueryRowContext(ctx, `SELECT MAX(finished_at) FROM scans WHERE status='ok' AND (kind=? OR kind='full' OR (?='match' AND kind='target'))`, kind, kind).Scan(&v)
 	return ParseTime(v.String), err
 }
 
@@ -591,11 +593,23 @@ type Target struct {
 // et inchangée ne l'est pas, sa date de dernière présence non plus : last_seen ne sert qu'aux
 // cibles absentes, et prend alors la date où l'absence est constatée.
 func (s *Store) SyncTargets(ctx context.Context, node string, targets []Target, onlyKind string) error {
+	return s.syncTargets(ctx, node, targets, func(_ string, k syncedTarget) bool { return onlyKind == "" || k.kind == onlyKind })
+}
+
+// SyncSomeTargets enregistre les cibles relues d'une machine (revérification d'un geste) :
+// seules celles de ids peuvent être marquées absentes, les autres cibles de la machine
+// restent telles quelles.
+func (s *Store) SyncSomeTargets(ctx context.Context, node string, targets []Target, ids []string) error {
+	return s.syncTargets(ctx, node, targets, func(id string, _ syncedTarget) bool { return slices.Contains(ids, id) })
+}
+
+// syncTargets : SyncTargets, où mayGo dit quelles cibles connues et non vues sont absentes.
+func (s *Store) syncTargets(ctx context.Context, node string, targets []Target, mayGo func(string, syncedTarget) bool) error {
 	known, err := s.syncedTargets(ctx, node)
 	if err != nil {
 		return err
 	}
-	upserts, gone := targetChanges(node, known, targets, onlyKind)
+	upserts, gone := targetChanges(node, known, targets, mayGo)
 	ts := now()
 	cutoff := time.Now().UTC().Add(-7 * 24 * time.Hour).Format(time.RFC3339)
 	if len(upserts)+len(gone) == 0 && !anyAbsentSince(known, cutoff) {
@@ -637,7 +651,7 @@ ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=exclu
 }
 
 // targetChanges : les cibles à écrire (apparues, modifiées, revenues) et celles disparues.
-func targetChanges(node string, known map[string]syncedTarget, targets []Target, onlyKind string) (upserts []Target, gone []string) {
+func targetChanges(node string, known map[string]syncedTarget, targets []Target, mayGo func(string, syncedTarget) bool) (upserts []Target, gone []string) {
 	seen := make(map[string]bool, len(targets))
 	for _, t := range targets {
 		seen[t.ID] = true
@@ -646,7 +660,7 @@ func targetChanges(node string, known map[string]syncedTarget, targets []Target,
 		}
 	}
 	for id, k := range known {
-		if k.present && !seen[id] && (onlyKind == "" || k.kind == onlyKind) {
+		if k.present && !seen[id] && mayGo(id, k) {
 			gone = append(gone, id)
 		}
 	}

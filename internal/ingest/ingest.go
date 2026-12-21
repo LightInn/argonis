@@ -78,12 +78,53 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	if err := validate(&r); err != nil {
 		return err
 	}
-	if err := storePackages(ctx, st, node, &r); err != nil {
+	targets, err := targetsOf(ctx, st, node, &r)
+	if err != nil {
 		return err
+	}
+	scope := ""
+	if !r.DockerOK {
+		scope = store.KindHost // liste des conteneurs indisponible : on garde les cibles connues
+	}
+	if err := st.SyncTargets(ctx, node, targets, scope); err != nil {
+		return err
+	}
+	if err := storeHost(ctx, st, node, &r); err != nil {
+		return err
+	}
+	return st.TouchNode(ctx, node, role, r.Version, time.Duration(r.IntervalS)*time.Second, strings.Join(r.Warnings, " ; "))
+}
+
+// ApplyTargets enregistre l'inventaire partiel d'une machine (Inventorier.BuildOnly) : seules
+// les cibles ids peuvent changer ou disparaître, les autres cibles de la machine, ses paquets
+// et sa date de dernier inventaire restent tels quels.
+func ApplyTargets(ctx context.Context, st *store.Store, node string, r report.Report, ids []string) error {
+	if err := validate(&r); err != nil {
+		return err
+	}
+	targets, err := targetsOf(ctx, st, node, &r)
+	if err != nil {
+		return err
+	}
+	host := TargetID(node, store.KindHost, "")
+	mayGo := slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		// L'hôte n'est jamais absent ; sans liste des conteneurs, aucun ne l'est non plus.
+		return id == host || !r.DockerOK
+	})
+	if err := st.SyncSomeTargets(ctx, node, targets, mayGo); err != nil {
+		return err
+	}
+	return storeHost(ctx, st, node, &r)
+}
+
+// targetsOf enregistre les paquets du rapport et rend ses cibles.
+func targetsOf(ctx context.Context, st *store.Store, node string, r *report.Report) ([]store.Target, error) {
+	if err := storePackages(ctx, st, node, r); err != nil {
+		return nil, err
 	}
 	resources, err := coolifyResources(ctx, st)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var targets []store.Target
 	if !r.NoHost {
@@ -94,26 +135,21 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 			Addresses: cleanAddrs(r.Addresses), Cloud: cleanCloud(r.Cloud),
 		})
 	}
-	scope := ""
-	if !r.DockerOK {
-		scope = store.KindHost // liste des conteneurs indisponible : on garde les cibles connues
-	}
 	for _, c := range r.Containers {
 		targets = append(targets, containerTarget(node, c, resources))
 	}
-	if err := st.SyncTargets(ctx, node, targets, scope); err != nil {
-		return err
-	}
-	// Faits de l'hôte : un inventaire en échec garde les précédents, comme les paquets.
+	return targets, nil
+}
+
+// storeHost enregistre les faits de l'hôte, puis oublie les sources que plus aucune cible
+// n'utilise. Un inventaire de l'hôte en échec garde les faits précédents, comme les paquets.
+func storeHost(ctx context.Context, st *store.Store, node string, r *report.Report) error {
 	if !r.NoHost && r.Host.Error == "" {
-		if err := storeHostFacts(ctx, st, TargetID(node, store.KindHost, ""), &r); err != nil {
+		if err := storeHostFacts(ctx, st, TargetID(node, store.KindHost, ""), r); err != nil {
 			return err
 		}
 	}
-	if err := st.PruneSources(ctx); err != nil {
-		return err
-	}
-	return st.TouchNode(ctx, node, role, r.Version, time.Duration(r.IntervalS)*time.Second, strings.Join(r.Warnings, " ; "))
+	return st.PruneSources(ctx)
 }
 
 // storePackages enregistre les paquets de l'hôte et des images. Hôte : un inventaire en

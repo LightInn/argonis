@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,16 +58,34 @@ type MissingFunc func(ctx context.Context, imageIDs []string) ([]string, error)
 // Build inventorie l'hôte et les conteneurs. Seules les images que missing désigne
 // sont exportées et analysées. Les problèmes non bloquants vont dans Warnings.
 func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.Report, error) {
+	return iv.build(ctx, missing, part{host: !iv.SkipHost, containers: true})
+}
+
+// part : ce qu'un inventaire lit de la machine. keep nil : tous les conteneurs.
+type part struct {
+	host, containers bool
+	keep             func(name string) bool
+}
+
+// BuildOnly inventorie une partie de la machine (revérification d'un geste) : l'hôte si host,
+// et les conteneurs dont keep accepte le nom (keep nil : aucun, leur liste n'est pas lue).
+// Le rapport ne décrit que cela : il s'enregistre avec ingest.ApplyTargets, jamais Apply.
+func (iv *Inventorier) BuildOnly(ctx context.Context, missing MissingFunc, host bool, keep func(name string) bool) (report.Report, error) {
+	return iv.build(ctx, missing, part{host: host && !iv.SkipHost, containers: keep != nil, keep: keep})
+}
+
+// build : Build, ou la partie p de la machine (BuildOnly).
+func (iv *Inventorier) build(ctx context.Context, missing MissingFunc, p part) (report.Report, error) {
 	r := report.Report{HostName: iv.HostName, HostDeploy: iv.HostDeploy, Images: map[string]report.Inventory{}}
 	if r.HostName == "" {
 		r.HostName, _ = os.Hostname()
 	}
-	if iv.SkipHost {
+	if !p.host {
 		r.NoHost = true
 	} else if err := iv.host(ctx, &r); err != nil {
 		return r, err
 	}
-	if iv.Runtime == nil {
+	if iv.Runtime == nil || !p.containers {
 		r.DockerOK = true
 		return r, nil
 	}
@@ -78,6 +97,9 @@ func (iv *Inventorier) Build(ctx context.Context, missing MissingFunc) (report.R
 		// Sans liste, les cibles existantes sont conservées telles quelles.
 		warnf(&r, "%v", err)
 		return r, nil
+	}
+	if p.keep != nil {
+		containers = slices.DeleteFunc(containers, func(c docker.Container) bool { return !p.keep(c.Name) })
 	}
 	r.DockerOK = true
 	byImage, ids := iv.containers(&r, containers)

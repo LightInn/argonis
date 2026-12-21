@@ -318,6 +318,23 @@ func (s *Store) SnapshotBuiltAt() time.Time {
 	return time.Time{}
 }
 
+// SnapshotCovers dit si l'instantané gardé contient les écritures faites jusqu'à t : calculé à
+// la génération courante, ou commencé après t. Sans cache, chaque lecture recalcule : vrai.
+// Après une écriture d'un autre processus, l'ancien instantané est servi le temps du nouveau
+// calcul : une vue qui compare avant et après (revérification d'un geste) attend celui-ci.
+func (s *Store) SnapshotCovers(ctx context.Context, t time.Time) bool {
+	c := s.cache
+	if c == nil {
+		return true
+	}
+	sn := c.cur.Load()
+	if sn == nil || sn.startedAt.After(t) {
+		return true // aucun gardé : la prochaine lecture calcule
+	}
+	gen, err := s.DataGeneration(ctx) // pas la valeur gardée 250 ms : l'écriture peut dater de moins
+	return err == nil && sn.gen == gen
+}
+
 // Cached indique si l'instantané est gardé entre deux lectures (EnableReadCache).
 func (s *Store) Cached() bool { return s.cache != nil }
 

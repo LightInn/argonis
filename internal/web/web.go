@@ -63,10 +63,11 @@ type Server struct {
 	NoSelfUpdate bool
 	Fallback     config.Config // réglages par défaut affichés tant que le collecteur n'a rien publié
 
-	pages  map[string]*template.Template
-	cache  pageCache
-	soberC soberCache
-	auth   authState
+	pages    map[string]*template.Template
+	cache    pageCache
+	soberC   soberCache
+	recheckC recheckIndex
+	auth     authState
 }
 
 // JoinInfo décrit le lien avec les secondaires, pour afficher la commande d'ajout.
@@ -103,14 +104,14 @@ func placeholder(addr string) bool { return strings.Contains(addr, "ADRESSE-DU-P
 func New(st *store.Store, password, version string) (*Server, error) {
 	s := &Server{Store: st, Password: password, Version: version, pages: map[string]*template.Template{}}
 	for _, page := range []string{"index", pageProjets, pageFailles, pageSettings, "target", "vuln", "bumps", pageLogin, pageVeille, pageIntrusions, pageHistorique, pageCorrectifs, pagePre, pageMissing, pageAttente} {
-		t, err := parsePage(page, s.sober)
+		t, err := parsePage(page, s.serverFuncs())
 		if err != nil {
 			return nil, err
 		}
 		s.pages[page] = t
 	}
 	// Les fragments htmx n'ont besoin que des partiels.
-	t, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"sober": s.sober}).ParseFS(templateFS, "templates/partials.html")
+	t, err := template.New("").Funcs(funcs).Funcs(s.serverFuncs()).ParseFS(templateFS, "templates/partials.html")
 	if err != nil {
 		return nil, err
 	}
@@ -118,10 +119,16 @@ func New(st *store.Store, password, version string) (*Server, error) {
 	return s, nil
 }
 
-// parsePage lit le gabarit d'une page, avec le layout et les partiels.
-func parsePage(page string, sober func() bool) (*template.Template, error) {
-	return template.New("").Funcs(funcs).Funcs(template.FuncMap{"sober": sober}).
+// parsePage lit le gabarit d'une page, avec le layout et les partiels. own : les fonctions
+// qui lisent l'état du serveur (serverFuncs).
+func parsePage(page string, own template.FuncMap) (*template.Template, error) {
+	return template.New("").Funcs(funcs).Funcs(own).
 		ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
+}
+
+// serverFuncs : les fonctions des gabarits qui lisent l'état du serveur.
+func (s *Server) serverFuncs() template.FuncMap {
+	return template.FuncMap{"sober": s.sober, "recheck": s.recheckOf}
 }
 
 // Handler renvoie le routeur complet.
@@ -267,6 +274,8 @@ func (s *Server) routes() []route {
 		{"GET /actions/open-pr/status", s.openPRStatus},
 		{"GET " + pathRedeploy, s.redeployFragment},
 		{"POST " + pathRedeploy, s.redeploy},
+		{"POST /actions/recheck", s.recheck},
+		{"GET /actions/recheck/status", s.recheckStatus},
 		{"GET /intrusions", s.intrusionsPage},
 		{"POST /intrusions/check", s.requestIntrusionCheck},
 		{"POST /intrusions/validate", s.validateIntrusion},

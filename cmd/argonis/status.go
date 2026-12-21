@@ -133,8 +133,11 @@ func lastScan(ctx context.Context, st *store.Store, now time.Time) string {
 	}
 	sc := scans[0]
 	kind := "complète"
-	if sc.Kind == "match" {
+	switch sc.Kind {
+	case "match":
 		kind = "rapprochement"
+	case "target":
+		kind = "de revérification d'un geste"
 	}
 	switch sc.Status {
 	case "running":

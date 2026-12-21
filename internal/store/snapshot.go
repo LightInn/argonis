@@ -155,8 +155,9 @@ func (s *Store) DataGeneration(ctx context.Context) (int64, error) {
 
 // snapshot est l'état calculé de tous les constats à une génération donnée.
 type snapshot struct {
-	gen     int64
-	builtAt time.Time
+	gen       int64
+	startedAt time.Time // début du calcul : les écritures d'avant y sont
+	builtAt   time.Time
 
 	findings []Finding // cibles présentes, écartés compris, dans l'ordre d'affichage
 	targets  []TargetSummary
@@ -264,7 +265,7 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 	if err != nil {
 		gen = -1 // base pas encore migrée : l'instantané ne sera pas gardé
 	}
-	sn := &snapshot{gen: gen}
+	sn := &snapshot{gen: gen, startedAt: start}
 	in, err := s.snapInputs(ctx)
 	if err != nil {
 		return nil, err

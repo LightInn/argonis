@@ -1,0 +1,206 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"hash/fnv"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/LightInn/argonis/internal/store"
+)
+
+// « Revérifier » sur un geste : le dashboard dépose la demande (store.RequestRecheck), le
+// collecteur relit les seules cibles du geste, puis la ligne dit « corrigé ✓ » ou « encore là ».
+
+// États d'une revérification affichés sur la ligne du geste.
+const (
+	recheckNone    = ""        // jamais revérifié (ou il y a plus de store.RecheckKeep)
+	recheckPending = "pending" // le collecteur relit les cibles
+	recheckFixed   = "fixed"   // plus aucune des failles revérifiées n'est corrigée par ce geste
+	recheckStill   = "still"   // il en reste
+)
+
+// recheckSlow : au-delà, une revérification en cours fait dire que le collecteur tarde.
+const recheckSlow = 30 * time.Minute
+
+// recheckView : le bouton « Revérifier » et l'état de la dernière revérification d'un geste.
+type recheckView struct {
+	ActionID         string
+	State            string
+	Remaining, Total int
+	At               time.Time // fin de la revérification (début tant qu'elle est en cours)
+	Message          string
+	StatusURL        string // sondage tant que State vaut pending
+}
+
+func recheckStatusURL(actionID string) string {
+	return "/actions/recheck/status?" + url.Values{"action": {actionID}}.Encode()
+}
+
+// newRecheckView : l'état de la revérification r (ok faux : aucune) du geste actionID ; a est
+// le geste tel que le plan affiché le décrit, nil s'il en a disparu. fresh : ce plan contient
+// tout ce que l'analyse a écrit (sinon la revérification reste « en cours » le temps du calcul).
+func newRecheckView(actionID string, r store.Recheck, ok bool, a *store.Action, fresh bool) recheckView {
+	v := recheckView{ActionID: actionID}
+	if !ok {
+		return v
+	}
+	v.Message = r.Message
+	if !r.Done() || !fresh {
+		v.State, v.At, v.StatusURL = recheckPending, r.RequestedAt, recheckStatusURL(actionID)
+		if !r.Done() && time.Since(r.RequestedAt) > recheckSlow {
+			v.Message = "toujours en attente : le collecteur est-il démarré ?"
+		}
+		return v
+	}
+	v.At, v.Total, v.Remaining = r.DoneAt, len(r.Vulns), r.Remaining(a)
+	v.State = recheckFixed
+	if v.Remaining > 0 {
+		v.State = recheckStill
+	}
+	return v
+}
+
+// recheckIndex garde quelques secondes les revérifications récentes, lues par chaque rendu
+// d'un geste : une lecture de la base par page, pas une par geste.
+type recheckIndex struct {
+	mu    sync.Mutex
+	at    time.Time
+	m     map[string]store.Recheck
+	stamp string // résumé de m, pour la clé du cache des pages
+}
+
+// rechecks : les revérifications récentes par geste, et leur résumé.
+func (s *Server) rechecks(ctx context.Context) (map[string]store.Recheck, string) {
+	s.recheckC.mu.Lock()
+	defer s.recheckC.mu.Unlock()
+	if time.Since(s.recheckC.at) < 2*time.Second || s.Store == nil {
+		return s.recheckC.m, s.recheckC.stamp
+	}
+	// Gardée pour toutes les pages : une requête abandonnée n'interrompt pas la lecture.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	m, err := s.Store.Rechecks(ctx)
+	if err != nil {
+		slog.Debug("revérifications", "erreur", err)
+		return s.recheckC.m, s.recheckC.stamp
+	}
+	s.recheckC.at, s.recheckC.m, s.recheckC.stamp = time.Now(), m, recheckStamp(m)
+	return m, s.recheckC.stamp
+}
+
+// forgetRechecks oublie les revérifications gardées, après une demande.
+func (s *Server) forgetRechecks() {
+	s.recheckC.mu.Lock()
+	s.recheckC.at = time.Time{}
+	s.recheckC.mu.Unlock()
+}
+
+// recheckStamp résume les revérifications : il change dès que l'une est demandée ou close.
+func recheckStamp(m map[string]store.Recheck) string {
+	if len(m) == 0 {
+		return ""
+	}
+	ids := make([]int64, 0, len(m))
+	done := 0
+	for _, r := range m {
+		ids = append(ids, r.ID)
+		if r.Done() {
+			done++
+		}
+	}
+	slices.Sort(ids)
+	h := fnv.New64a()
+	for _, id := range ids {
+		_, _ = h.Write(strconv.AppendInt(nil, id, 10))
+	}
+	return strconv.FormatUint(h.Sum64(), 36) + "." + strconv.Itoa(done)
+}
+
+// recheckOf : l'état de revérification du geste a (fonction des gabarits, sans contexte).
+func (s *Server) recheckOf(a store.Action) recheckView {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	m, _ := s.rechecks(ctx)
+	r, ok := m[a.ID]
+	return newRecheckView(a.ID, r, ok, &a, !ok || !r.Done() || s.covers(ctx, r))
+}
+
+// covers dit si le plan servi contient ce que l'analyse de la revérification r a écrit.
+func (s *Server) covers(ctx context.Context, r store.Recheck) bool {
+	// DoneAt est à la seconde : une seconde de marge.
+	return s.Store.SnapshotCovers(ctx, r.DoneAt.Add(time.Second))
+}
+
+func (s *Server) renderRecheck(w http.ResponseWriter, v recheckView) {
+	s.render(w, "partials", "recheck", v)
+}
+
+// recheck dépose la revérification d'un geste ; le collecteur (et les secondaires) relisent
+// ses cibles. Le formulaire ne désigne que le geste : cibles et failles viennent du plan.
+func (s *Server) recheck(w http.ResponseWriter, r *http.Request) {
+	if !guard(w, r) {
+		return
+	}
+	id := r.PostForm.Get("action")
+	rc, err := s.Store.RequestRecheck(r.Context(), id)
+	if errors.Is(err, store.ErrRecheckNotFound) {
+		s.renderRecheck(w, recheckView{ActionID: id, Message: err.Error()})
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.forgetRechecks()
+	a, err := s.actionByID(r.Context(), id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.renderRecheck(w, newRecheckView(id, rc, true, a, !rc.Done() || s.covers(r.Context(), rc)))
+}
+
+// recheckStatus rend l'état de la dernière revérification d'un geste (sondage htmx).
+func (s *Server) recheckStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("HX-Request") != "true" {
+		http.Error(w, "requête refusée", http.StatusForbidden)
+		return
+	}
+	id := r.URL.Query().Get("action")
+	m, err := s.Store.Rechecks(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	rc, ok := m[id]
+	a, err := s.actionByID(r.Context(), id) // avant covers : la lecture lance au besoin le nouveau calcul
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	fresh := !ok || !rc.Done() || s.covers(r.Context(), rc)
+	if ok && rc.Done() && fresh {
+		s.forgetRechecks() // la page rechargée doit le dire aussi
+	}
+	s.renderRecheck(w, newRecheckView(id, rc, ok, a, fresh))
+}
+
+// actionByID : le geste id du plan actuel, nil s'il n'y est plus.
+func (s *Server) actionByID(ctx context.Context, id string) (*store.Action, error) {
+	plan, err := s.Store.Actions(ctx, "", "")
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(plan.Actions, func(a store.Action) bool { return a.ID == id })
+	if i < 0 {
+		return nil, nil //nolint:nilnil // geste disparu du plan : c'est le cas « corrigé »
+	}
+	return &plan.Actions[i], nil
+}

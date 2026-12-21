@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LightInn/argonis/internal/store"
 	template "github.com/LightInn/argonis/internal/tmpl/html"
 )
 
@@ -42,7 +43,10 @@ const (
 
 // NewOpening prépare la page d'attente.
 func NewOpening(version string) (*Opening, error) {
-	t, err := parsePage(pageAttente, func() bool { return false })
+	t, err := parsePage(pageAttente, template.FuncMap{
+		"sober":   func() bool { return false },
+		"recheck": func(store.Action) recheckView { return recheckView{} },
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -66,20 +66,27 @@ func TestVulnGoneAfterPurge(t *testing.T) {
 	}
 }
 
-// Une fiche qui porte son propre numéro CVE n'est jamais sa propre redirection.
-func TestVulnIDForCVENeverItself(t *testing.T) {
+// Le numéro CVE ne mène qu'à une fiche présente : en minuscules, à la fiche du CVE ; d'une
+// GHSA, à la GHSA ; d'une fiche purgée, nulle part (et pas en boucle).
+func TestVulnByCVERedirects(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
-	if err := st.UpsertVuln(ctx, store.Vuln{ID: "CVE-2025-1", CVEs: []string{"CVE-2025-1"}}); err != nil {
+	for _, v := range []store.Vuln{{ID: "CVE-2025-1", CVEs: []string{"CVE-2025-1"}}, {ID: "GHSA-x", CVEs: []string{"CVE-2025-2"}}} {
+		if err := st.UpsertVuln(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv, err := New(st, "", "test")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-x", CVEs: []string{"CVE-2025-2"}}); err != nil {
-		t.Fatal(err)
+	h := srv.Handler()
+	for path, want := range map[string]string{"/vulns/cve-2025-1": "/vulns/CVE-2025-1", "/vulns/CVE-2025-2": "/vulns/GHSA-x", "/vulns/cve-2025-2": "/vulns/GHSA-x"} {
+		if code, _, hdr := get(t, h, "GET", path, nil); code != http.StatusFound || hdr.Get("Location") != want {
+			t.Errorf("%s : %d vers %q, attendu %s", path, code, hdr.Get("Location"), want)
+		}
 	}
-	if got, err := st.VulnIDForCVE(ctx, "CVE-2025-1"); !errors.Is(err, sql.ErrNoRows) {
-		t.Errorf("CVE-2025-1 renvoie vers %q", got)
-	}
-	if got, err := st.VulnIDForCVE(ctx, "CVE-2025-2"); err != nil || got != "GHSA-x" {
-		t.Errorf("CVE-2025-2 : %q %v", got, err)
+	if code, _, _ := get(t, h, "GET", "/vulns/CVE-2025-1", nil); code != http.StatusOK {
+		t.Errorf("la fiche du CVE : %d", code)
 	}
 }

@@ -45,24 +45,31 @@ func TestRetaggedRef(t *testing.T) {
 // Ce que le démon montre d'une image, d'après Docker 29 : avec le magasin de containerd, toute
 // image a un condensat (« nom@<son identifiant> »), construite ici ou téléchargée ; seule
 // l'étiquette de docker compose dit qu'il l'a construite. Avec le magasin historique, une image
-// construite, chargée ou figée n'a aucun condensat.
-func TestBuiltHere(t *testing.T) {
+// construite, chargée ou figée n'a aucun condensat. L'étiquette voyage avec push et pull : une
+// image construite par compose en CI et tirée sous un nom de dépôt est à vous, sans être
+// construite ici, et garde son condensat de registre.
+func TestImageOrigin(t *testing.T) {
 	compose := map[string]string{"com.docker.compose.image.builder": "classic"}
 	for _, c := range []struct {
-		name   string
-		rds    []string
-		labels map[string]string
-		want   bool
+		name, image string
+		info        imageInfo
+		built, own  bool
 	}{
-		{"compose build:, magasin containerd", []string{"app-web@sha256:1b99"}, compose, true},
-		{"compose build:, magasin historique", nil, compose, true},
-		{"docker build, magasin historique", nil, nil, true},
-		{"image d'un registre", []string{"redis@sha256:69a6"}, map[string]string{"org.opencontainers.image.source": "https://github.com/redis/docker-library-redis"}, false},
-		{"image d'un éditeur chargée (docker load), magasin containerd", []string{"editeur/app@sha256:2dba"}, nil, false},
-		{"image d'un éditeur chargée (docker load), magasin historique : corrigée sur la fiche", nil, nil, true},
+		{"compose build:, magasin containerd", "app-web", newImageInfo([]string{"app-web@sha256:1b99"}, compose), true, true},
+		{"compose build:, magasin historique", "app-web", newImageInfo(nil, compose), true, true},
+		{"docker build, magasin historique", "app-web:1", newImageInfo(nil, nil), true, true},
+		{"construite par compose en CI, poussée puis tirée", "ghcr.io/moi/app:latest", newImageInfo([]string{"ghcr.io/moi/app@sha256:77aa"}, compose), false, true},
+		{"image d'un registre", "redis:7", newImageInfo([]string{"redis@sha256:69a6"}, map[string]string{"org.opencontainers.image.source": "https://github.com/redis/docker-library-redis"}), false, false},
+		{"image d'un éditeur chargée (docker load), magasin containerd", "editeur/app:2", newImageInfo([]string{"editeur/app@sha256:2dba"}, nil), false, false},
+		{"image d'un éditeur chargée (docker load), magasin historique : corrigée sur la fiche", "editeur/app:2", newImageInfo(nil, nil), true, true},
+		{"démon muet", "app-web", imageInfo{}, false, false},
 	} {
-		if got := BuiltHere(c.rds, c.labels); got != c.want {
-			t.Errorf("%s : %v", c.name, got)
+		if built, own := origin(c.image, c.info); built != c.built || own != c.own {
+			t.Errorf("%s : construite ici %v, à vous %v", c.name, built, own)
 		}
+	}
+	// Le condensat de l'image tirée reste lu : le tag flottant se compare toujours.
+	if d := RepoDigest("ghcr.io/moi/app:latest", []string{"ghcr.io/moi/app@sha256:77aa"}); d != "sha256:77aa" {
+		t.Errorf("condensat de l'image tirée : %q", d)
 	}
 }

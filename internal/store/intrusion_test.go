@@ -732,3 +732,26 @@ func TestValidateIntrusionLotMemberMoved(t *testing.T) {
 		})
 	}
 }
+
+// Une liste présente mais vide (« [] » reçu par l'API) n'est ni « toute la liste » ni
+// « rien » : elle est refusée, et rien n'est validé, même avec la bonne empreinte.
+func TestValidateIntrusionEmptySelection(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	filledPass(t, s, t0)
+	pend, _ := s.PendingBaseline(ctx, "n1")
+	digest := PendingDigest(pend)
+	for _, nd := range []NodeDigest{
+		{Node: "n1", Digest: digest, Only: []string{}},
+		{Node: "n1", Digest: digest, Except: []string{}},
+		{Node: "n1", Digest: digest, Keys: []string{}},
+	} {
+		if err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{nd}, t0); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%+v : %v, ErrInvalid attendu", nd, err)
+		}
+	}
+	nodes, _ := s.IntrusionNodes(ctx, WholeFleet)
+	if nodes[0].Monitored || nodes[0].Pending != len(pend) {
+		t.Fatalf("rien ne doit être validé : %+v", nodes[0])
+	}
+}

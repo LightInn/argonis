@@ -141,6 +141,9 @@ func lotDigest(id string, entries []BaselineEntry) string {
 // except. Une clé qui n'est pas dans la liste, ou une sélection vide, est une demande fausse.
 func pickKeys(pend []BaselineEntry, only, except []string) ([]BaselineEntry, error) {
 	asked := append(slices.Clone(only), except...)
+	if len(asked) == 0 {
+		return nil, fmt.Errorf("%w : sélection vide", ErrInvalid)
+	}
 	want := make(map[string]bool, len(asked))
 	for _, k := range asked {
 		want[k] = true

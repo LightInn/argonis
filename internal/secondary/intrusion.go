@@ -28,10 +28,15 @@ type IntrusionPlan struct {
 	// chaque redémarrage du service (vide : en mémoire seulement).
 	LastPath string
 
-	busy atomic.Bool
-	last time.Time
-	read bool
+	busy    atomic.Bool
+	last    time.Time
+	read    bool
+	retryAt time.Time // envoi raté : pas de nouvel essai avant (en mémoire : un redémarrage retente)
 }
+
+// IntrusionRetry : l'attente avant de refaire un passage dont l'envoi a échoué (principal
+// injoignable), au lieu d'attendre l'heure creuse du lendemain.
+var IntrusionRetry = time.Hour
 
 // lastRun : l'heure du dernier passage, lue une fois dans LastPath.
 func (p *IntrusionPlan) lastRun() time.Time {
@@ -60,10 +65,11 @@ func (a *Agent) intrusionTick(ctx context.Context) {
 		return
 	}
 	now := time.Now()
-	if !collector.IntrusionDue(now, p.lastRun(), p.Every, p.Hour) || !p.busy.CompareAndSwap(false, true) {
+	if now.Before(p.retryAt) || !collector.IntrusionDue(now, p.lastRun(), p.Every, p.Hour) || !p.busy.CompareAndSwap(false, true) {
 		return
 	}
-	p.setLast(now)
+	// L'heure n'est gardée qu'une fois le passage remis au principal (sendIntrusion) : un
+	// redémarrage pendant le passage, ou un envoi raté, le laisse dû.
 	go func() {
 		defer p.busy.Store(false)
 		defer func() {
@@ -71,24 +77,37 @@ func (a *Agent) intrusionTick(ctx context.Context) {
 				slog.Error("contrôle d'intrusion interrompu", "erreur", r)
 			}
 		}()
-		a.sendIntrusion(ctx)
+		if a.sendIntrusion(ctx) {
+			p.setLast(now)
+		} else {
+			p.retryAt = time.Now().Add(IntrusionRetry)
+		}
 	}()
 }
 
-// sendIntrusion contrôle la machine et envoie le passage au principal.
-func (a *Agent) sendIntrusion(ctx context.Context) {
+// sendIntrusion contrôle la machine et envoie le passage au principal. Il dit si le passage
+// est réglé : envoyé, ou refusé pour de bon par un principal qui ne les reçoit pas.
+func (a *Agent) sendIntrusion(ctx context.Context) bool {
 	release := intrusion.LowPriority()
 	defer release()
 	rep := a.Intrusion.Pass(ctx)
+	if ctx.Err() != nil { // service arrêté pendant le passage : incomplet, refait au démarrage
+		slog.Info("contrôle d'intrusion interrompu par l'arrêt du service, refait au démarrage")
+		return false
+	}
 	rep.Version = a.Version
 	err := a.Client.SendIntrusion(context.WithoutCancel(ctx), rep)
 	switch {
 	case errors.Is(err, link.ErrNoIntrusion):
 		slog.Info("contrôle d'intrusion gardé sur la machine", "raison", err)
 	case err != nil:
-		slog.Warn("contrôle d'intrusion non envoyé au principal", "erreur", err)
+		if ctx.Err() == nil {
+			slog.Warn("contrôle d'intrusion non envoyé au principal, nouvel essai plus tard", "erreur", err, "dans", IntrusionRetry)
+		}
+		return false
 	default:
 		slog.Info("contrôle d'intrusion envoyé", "contrôles", len(rep.Ran), "impossibles", len(rep.Unreadable), "observations", len(rep.Observations),
 			"fichiers", rep.Files, "cpu_ms", rep.CPUms)
 	}
+	return true
 }

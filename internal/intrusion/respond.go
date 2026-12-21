@@ -139,8 +139,15 @@ var cutters = map[string]func(access) string{
 			" sans mot de passe. Relisez aussi les autres fichiers authorized_keys de la machine."
 	},
 	checkAccounts: func(a access) string {
-		if a.kind == kindGroup {
+		switch a.kind {
+		case kindGroup:
 			return "Retirez du groupe " + a.name + " les membres que vous n'y avez pas mis (" + a.on.run("gpasswd -d <membre> "+w(a.name, phGroup)) + ") : le groupe leur donne ses droits."
+		case "shell", "syspw":
+			// Un compte de service (postgres) : son service, ses tâches cron, sudo -u et su depuis
+			// root doivent continuer de marcher. Une expiration (usermod -e 1) les casserait.
+			n := w(a.name, phAccount)
+			return "Fermez les connexions au compte " + a.name + " sans toucher au service qui l'utilise : verrouillez son mot de passe (" + a.on.run("passwd -l "+n) +
+				") et relisez ses clés SSH (" + a.on.run("cat ~"+n+"/.ssh/authorized_keys") + "). Le service, sudo -u " + a.name + " et su depuis root continuent de marcher."
 		}
 		return "Verrouillez le compte " + a.name + " sans le supprimer (" + a.on.run("usermod -L -e 1 "+w(a.name, phAccount)) + ") et fermez ses sessions (" + a.on.run("loginctl terminate-user "+w(a.name, phAccount)) + ")."
 	},

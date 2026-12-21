@@ -387,15 +387,29 @@ func validatePairs(nodes []IntrusionValidateNode) ([]store.NodeDigest, string) {
 			return nil, "node est requis"
 		case pairs[i].Digest == "":
 			return nil, "digest est requis : c'est le pending_digest de la liste relue"
-		case len(n.Keys) > 0 && (len(n.Only) > 0 || len(n.Except) > 0), len(n.Only) > 0 && len(n.Except) > 0:
+		case n.Keys != nil && (n.Only != nil || n.Except != nil), n.Only != nil && n.Except != nil:
 			return nil, "keys (un lot), only et except s'excluent"
+		case emptyList(n.Keys, n.Only, n.Except):
+			// Présent mais vide : ni « toute la liste » (champ absent), ni « rien ».
+			return nil, "keys, only ou except vide : rien n'est validé ; omettez le champ pour valider toute la liste relue"
 		}
-		if (len(n.Only) > 0 || len(n.Except) > 0) && count[pairs[i].Node] > 1 {
+		if (n.Only != nil || n.Except != nil) && count[pairs[i].Node] > 1 {
 			// La sélection porte sur la liste entière : une autre entrée l'aurait déjà changée.
 			return nil, "une sélection (only, except) est la seule entrée de sa machine : " + pairs[i].Node
 		}
 	}
 	return pairs, ""
+}
+
+// emptyList dit si l'un des champs est présent dans la requête mais vide (« [] » : encoding/json
+// rend alors une liste non nulle de longueur 0 ; un champ absent ou null reste nil).
+func emptyList(lists ...[]string) bool {
+	for _, l := range lists {
+		if l != nil && len(l) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // IntrusionTriageRequest enregistre la décision de l'utilisateur sur un signal.

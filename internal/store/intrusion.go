@@ -852,6 +852,8 @@ func (s *Store) ValidateIntrusionBaseline(ctx context.Context, node, digest stri
 // exactement ces éléments, ou tous sauf ceux-là (par leur clé). Ce qui n'est pas validé
 // attend, et signale s'il change, comme pour les lots. Une clé absente de la liste, ou une
 // sélection vide, est refusée (ErrInvalid) : la liste n'a pas bougé, la demande est fausse.
+// Nil veut dire « absent » ; une liste vide non nulle (« [] » reçu) est refusée, jamais lue
+// comme « toute la liste ».
 type NodeDigest struct {
 	Node, Digest string
 	Keys         []string
@@ -877,16 +879,19 @@ func (s *Store) ValidateIntrusionBaselines(ctx context.Context, nodes []NodeDige
 
 // pick rend les éléments à valider de la liste en attente pend, et si c'est la liste entière.
 func (nd NodeDigest) pick(pend []BaselineEntry) ([]BaselineEntry, bool, error) {
-	selection := len(nd.Only) > 0 || len(nd.Except) > 0
+	// Un champ présent mais vide (non nil) est une sélection fausse, jamais « toute la liste ».
+	selection := nd.Only != nil || nd.Except != nil
 	switch {
-	case selection && (len(nd.Keys) > 0 || len(nd.Only) > 0 && len(nd.Except) > 0):
+	case selection && (nd.Keys != nil || nd.Only != nil && nd.Except != nil):
 		return nil, false, fmt.Errorf("%w : keys (un lot), only et except s'excluent", ErrInvalid)
+	case nd.Keys != nil && len(nd.Keys) == 0:
+		return nil, false, fmt.Errorf("%w : lot vide", ErrInvalid)
 	case selection && nd.Digest != PendingDigest(pend):
 		return nil, false, ErrStale
 	case selection:
 		sub, err := pickKeys(pend, nd.Only, nd.Except)
 		return sub, false, err
-	case len(nd.Keys) > 0:
+	case nd.Keys != nil:
 		sub, err := pickLot(pend, nd.Keys, nd.Digest)
 		return sub, false, err
 	case nd.Digest != PendingDigest(pend):

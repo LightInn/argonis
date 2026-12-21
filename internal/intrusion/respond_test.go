@@ -16,6 +16,9 @@ func TestNotMe(t *testing.T) {
 		{"cles-ssh", "key:root:SHA256:x", "", "", "added", "Retirez la clé du fichier authorized_keys de root"},
 		{"comptes", "user:mallory", "", "", "added", "usermod -L -e 1 mallory"},
 		{"comptes", "uid0:toor", "", "", "rule", "usermod -L -e 1 toor"},
+		// Un compte de service garde son service, sudo -u et su : pas d'expiration (-e 1).
+		{"comptes", "shell:postgres", "", "", "rule", "passwd -l postgres"},
+		{"comptes", "syspw:postgres", "", "", "rule", "passwd -l postgres"},
 		{"comptes", "group:sudo", "", "", "modified", "gpasswd -d <membre> sudo"},
 		{"sudoers", "sudoers:/etc/sudoers", "/etc/sudoers", "sudo", "modified", "visudo -f /etc/sudoers"},
 		{"cron", "cronexec:/etc/cron.d/x", "", "", "rule", "mv /etc/cron.d/x /root/quarantaine/"},
@@ -28,6 +31,11 @@ func TestNotMe(t *testing.T) {
 		{"demarrage", "startup:/etc/profile", "/etc/profile", "base-files", "removed", "Remettez /etc/profile tel que le livre le paquet base-files"},
 	} {
 		steps := NotMe(c.check, c.key, c.path, c.pkg, c.change, since)
+		if strings.HasPrefix(c.key, "shell:") || strings.HasPrefix(c.key, "syspw:") {
+			if strings.Contains(steps[0], "-e 1") || strings.Contains(steps[0], "nologin") {
+				t.Errorf("%s : le remède casse le service ou su : %q", c.key, steps[0])
+			}
+		}
 		if len(steps) != 3 || !strings.Contains(steps[0], c.want) {
 			t.Errorf("%s %s : %q", c.check, c.key, steps)
 		}

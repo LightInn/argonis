@@ -11,6 +11,7 @@ import (
 	"github.com/LightInn/argonis/internal/collector"
 	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/intrusion/intrusiontest"
+	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -47,6 +48,60 @@ func TestSecondarySendsIntrusion(t *testing.T) {
 	waitIdle(t, a.Intrusion)
 	if n := passes.Load(); n != 1 {
 		t.Fatalf("%d passages : le suivant attend son heure", n)
+	}
+}
+
+// Un passage interrompu (service redémarré pendant le passage) ou non envoyé (principal
+// injoignable) n'est pas compté comme fait : il est retenté au démarrage suivant, ou une heure
+// plus tard, et non le lendemain à l'heure creuse.
+func TestSecondaryIntrusionRetried(t *testing.T) {
+	ctx := context.Background()
+	p := startPrimary(t)
+	var hosts atomic.Int32
+	a := newAgent(t, p, 0, &hosts, npm)
+	key, err := link.LoadOrCreateKey(filepath.Join(t.TempDir(), "node.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Client = link.NewClient("https://127.0.0.1:1", "épinglé", "vps2", key) // principal injoignable
+	last := filepath.Join(t.TempDir(), "intrusion-last")
+	var passes atomic.Int32
+	var writtenBefore atomic.Bool
+	plan := func() *IntrusionPlan {
+		return &IntrusionPlan{Every: 24 * time.Hour, Hour: 3, LastPath: last, Pass: func(context.Context) report.Intrusion {
+			passes.Add(1)
+			if _, err := os.Stat(last); err == nil {
+				writtenBefore.Store(true) // un redémarrage maintenant perdrait le passage
+			}
+			return report.Intrusion{Ran: map[string]bool{"comptes": true}}
+		}}
+	}
+	a.Intrusion = plan()
+	a.intrusionTick(ctx)
+	waitIdle(t, a.Intrusion)
+	if writtenBefore.Load() {
+		t.Fatal("heure du passage écrite avant le passage : un redémarrage pendant le passage le perd")
+	}
+	if _, err := os.Stat(last); err == nil {
+		t.Fatal("passage non envoyé compté comme fait : il attendrait le lendemain")
+	}
+	a.intrusionTick(ctx) // tour suivant de la boucle : pas de nouvel essai tout de suite
+	waitIdle(t, a.Intrusion)
+	if n := passes.Load(); n != 1 {
+		t.Fatalf("%d passages : un principal injoignable ne se martèle pas", n)
+	}
+	a.Intrusion.retryAt = time.Now().Add(-time.Second) // une heure plus tard
+	a.intrusionTick(ctx)
+	waitIdle(t, a.Intrusion)
+	if n := passes.Load(); n != 2 {
+		t.Fatalf("%d passages : l'envoi raté est retenté une heure plus tard", n)
+	}
+	a.Client = p.client // principal revenu ; service redémarré
+	a.Intrusion = plan()
+	a.intrusionTick(ctx)
+	waitIdle(t, a.Intrusion)
+	if _, err := os.Stat(last); passes.Load() != 3 || err != nil {
+		t.Fatalf("au démarrage, le passage dû est retenté et gardé une fois envoyé : %d passages, %v", passes.Load(), err)
 	}
 }
 

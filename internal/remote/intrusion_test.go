@@ -316,6 +316,11 @@ func TestAPIIntrusionValidateSelection(t *testing.T) {
 		{"only et except", map[string]any{"node": "infra.vm1", "digest": digest, "except": aside, "only": []string{"user:root"}}, 400},
 		{"sélection et lot", map[string]any{"node": "infra.vm1", "digest": digest, "except": aside, "keys": []string{"user:root"}}, 400},
 		{"rien à valider", map[string]any{"node": "infra.vm1", "digest": digest, "except": []string{"user:root", "group:daemon", "key:root:SHA256:x", "port:tcp:0.0.0.0:22", aside[0], aside[1]}}, 400},
+		// Un champ présent mais vide n'est pas un champ absent : ni « tout », ni « rien ».
+		{"only vide", map[string]any{"node": "infra.vm1", "digest": digest, "only": []string{}}, 400},
+		{"except vide", map[string]any{"node": "infra.vm1", "digest": digest, "except": []string{}}, 400},
+		{"keys vide", map[string]any{"node": "infra.vm1", "digest": digest, "keys": []string{}}, 400},
+		{"except vide dans nodes", map[string]any{"nodes": []map[string]any{{"node": "infra.vm1", "digest": digest, "except": []string{}}}}, 400},
 		{"deux entrées pour la machine", map[string]any{"nodes": []map[string]any{
 			{"node": "infra.vm1", "digest": digest, "except": aside}, {"node": "infra.vm1", "digest": digest, "only": aside},
 		}}, 400},

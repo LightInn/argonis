@@ -62,6 +62,9 @@ type Options struct {
 	Ignores []Ignore
 	// Now : date de référence des expirations (zéro : maintenant).
 	Now time.Time
+	// Baseline : les failles connues (--baseline) ; une faille bloquante qui y figure ne fait
+	// plus échouer. nil : aucune référence.
+	Baseline *Baseline
 }
 
 // Sources : d'où viennent les avis et la menace. Intel nil : ni KEV ni EPSS.
@@ -82,6 +85,7 @@ type Result struct {
 	Plan     store.ActionPlan
 	Blocking []*store.Finding // pertinents au-dessus du seuil : ils font échouer
 	Ignored  []Ignored        // auraient fait échouer, écartés par une exception
+	Known    []*store.Finding // auraient fait échouer, déjà dans la référence (--baseline)
 	Expired  []Ignore         // exceptions expirées, qui ne s'appliquent plus
 	Warnings []string
 }
@@ -212,16 +216,27 @@ func reportOf(name string, o Options, pkgs []inventory.Package) report.Report {
 	}
 }
 
-// verdict range les constats qui passent le seuil : bloquants, ou écartés par une exception.
+// Rebase refait le verdict avec une autre référence (--write-baseline : celle qui vient d'être
+// écrite, pour que la sortie dise ce qui est désormais connu).
+func (r *Result) Rebase(bl *Baseline) {
+	r.Options.Baseline = bl
+	r.verdict()
+}
+
+// verdict range les constats qui passent le seuil : bloquants, écartés par une exception, ou
+// déjà connus de la référence.
 func (r *Result) verdict() {
 	o := r.Options
 	now := o.Now
 	if now.IsZero() {
 		now = time.Now()
 	}
+	r.Blocking, r.Ignored, r.Known, r.Expired = nil, nil, nil, nil
+	project := ProjectKey(o)
 	var active []*Ignore
 	for i := range o.Ignores {
 		x := &o.Ignores[i]
+		x.Matched = 0
 		if x.Expired(now) {
 			r.Expired = append(r.Expired, *x)
 			continue
@@ -235,6 +250,10 @@ func (r *Result) verdict() {
 		if i := slices.IndexFunc(active, func(x *Ignore) bool { return x.Matches(f) }); i >= 0 {
 			active[i].Matched++
 			r.Ignored = append(r.Ignored, Ignored{Finding: f, Rule: active[i]})
+			continue
+		}
+		if o.Baseline.has(project, f.VulnID, f.CVEs, f.Ecosystem, f.Package) {
+			r.Known = append(r.Known, f)
 			continue
 		}
 		r.Blocking = append(r.Blocking, f)

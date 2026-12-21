@@ -19,7 +19,12 @@ const (
 	FormatText  = "text"
 	FormatJSON  = "json"
 	FormatSARIF = "sarif"
+	// FormatCodeQuality : rapport Code Quality de GitLab (voir codequality.go).
+	FormatCodeQuality = "codequality"
 )
+
+// Formats : les formats de sortie, pour les messages d'erreur.
+const Formats = "text, json, sarif ou codequality"
 
 // Write écrit le résultat dans le format demandé. all : le bruit est listé aussi (JSON, SARIF).
 func Write(w io.Writer, r *Result, format string, all bool) error {
@@ -30,8 +35,10 @@ func Write(w io.Writer, r *Result, format string, all bool) error {
 		return writeJSON(w, r, all)
 	case FormatSARIF:
 		return writeSARIF(w, r, all)
+	case FormatCodeQuality:
+		return writeCodeQuality(w, []*Result{r}, all)
 	}
-	return fmt.Errorf("format %q inconnu : text, json ou sarif", format)
+	return fmt.Errorf("format %q inconnu : "+Formats, format)
 }
 
 // WriteAll écrit les résultats de plusieurs projets d'un même dépôt : un seul résultat s'écrit
@@ -58,8 +65,10 @@ func WriteAll(w io.Writer, rs []*Result, format string, all bool) error {
 			r.addSARIF(&run, rules, all)
 		}
 		return encode(w, sarifLog{Version: sarifVersion, Schema: sarifSchema, Runs: []sarifRun{run}})
+	case FormatCodeQuality:
+		return writeCodeQuality(w, rs, all)
 	}
-	return fmt.Errorf("format %q inconnu : text, json ou sarif", format)
+	return fmt.Errorf("format %q inconnu : "+Formats, format)
 }
 
 // writeTexts : chaque projet, puis le bilan.
@@ -137,12 +146,18 @@ func writeText(w io.Writer, r *Result) error {
 	}
 	tw.waiting(r)
 	tw.ignored(r)
+	tw.known(r)
 	for _, m := range r.Warnings {
 		tw.printf("\nAvertissement : %s\n", m)
 	}
-	if r.Failed() {
+	switch {
+	case r.Failed() && r.Options.Baseline != nil:
+		tw.printf("\nÉCHEC : %d %s (%s), hors de la référence.\n", len(r.Blocking), plural(len(r.Blocking), "nouveau constat dépasse le seuil", "nouveaux constats dépassent le seuil"), r.Options.Rule())
+	case r.Failed():
 		tw.printf("\nÉCHEC : %d %s (%s).\n", len(r.Blocking), plural(len(r.Blocking), "constat dépasse le seuil", "constats dépassent le seuil"), r.Options.Rule())
-	} else {
+	case r.Options.Baseline != nil:
+		tw.printf("\nOK : aucune nouvelle %s.\n", r.Options.Rule())
+	default:
 		tw.printf("\nOK : aucune %s.\n", r.Options.Rule())
 	}
 	return tw.err
@@ -238,6 +253,19 @@ func (t *textWriter) ignored(r *Result) {
 	}
 }
 
+// known : les constats bloquants déjà dans la référence, et ce qu'elle désigne qui a disparu.
+func (t *textWriter) known(r *Result) {
+	if r.Options.Baseline == nil {
+		return
+	}
+	if n := len(r.Known); n > 0 {
+		t.printf("\nDéjà dans la référence (%s) : %d %s le seuil sans faire échouer, à résorber.\n", r.Options.Baseline.Source, n, plural(n, "constat dépasse", "constats dépassent"))
+	}
+	if n := r.gone(); n > 0 {
+		t.printf("\nRésorbées : %d %s de la référence ne %s plus ; --write-baseline la met à jour.\n", n, plural(n, "faille", "failles"), plural(n, "se trouve", "se trouvent"))
+	}
+}
+
 func plural(n int, one, many string) string {
 	if n > 1 {
 		return many
@@ -258,6 +286,8 @@ type jsonResult struct {
 	Actions   []jsonAction  `json:"actions"`
 	Waiting   int           `json:"waiting"`
 	Ignored   []jsonIgnored `json:"ignored"`
+	Known     []export.Row  `json:"known"`             // bloquants déjà dans la référence (--baseline)
+	Resolved  int           `json:"baseline_resolved"` // failles de la référence qui ont disparu
 	Expired   []Ignore      `json:"expired_ignores"`
 	Findings  []export.Row  `json:"findings"`
 	Counts    jsonCounts    `json:"counts"`
@@ -308,7 +338,7 @@ func jsonOf(r *Result, all bool) jsonResult {
 		Target: r.Name, Kind: r.Options.Kind, Path: r.Options.Path, Packages: r.Packages,
 		Threshold: jsonThreshold{Min: r.Options.Min, KEVOnly: r.Options.KEVOnly, Strict: r.Options.Strict, Rule: r.Options.Rule()},
 		Failed:    r.Failed(), Blocking: rows(r.Blocking), Actions: []jsonAction{}, Waiting: len(r.Waiting()),
-		Ignored: []jsonIgnored{}, Expired: slices.Concat([]Ignore{}, r.Expired),
+		Ignored: []jsonIgnored{}, Expired: slices.Concat([]Ignore{}, r.Expired), Known: rows(r.Known), Resolved: r.gone(),
 		Findings: rows(r.listed(all)),
 		Counts:   jsonCounts{Relevant: len(relevant), Noise: len(r.Findings) - len(relevant)},
 		Warnings: slices.Concat([]string{}, r.Warnings),

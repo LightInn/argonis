@@ -27,7 +27,9 @@ fait foi, et lui seul sait quelles dépendances sont de développement).
 | `--ignore-file fichier` | fichier d'exceptions (par défaut `.argonis-ignore` du dossier analysé, s'il existe) |
 | `--allow-empty` | accepter une analyse qui ne trouve aucun paquet |
 | `--exposed` | le projet déployé est joignable d'Internet : +10 de priorité, comme une cible qui publie un port |
-| `--format text\|json\|sarif` | sortie (par défaut `text`) |
+| `--baseline fichier` | n'échouer que sur les failles absentes de cette référence (voir plus bas) |
+| `--write-baseline fichier` | écrire la référence : les failles pertinentes trouvées, désormais connues ; la commande réussit |
+| `--format text\|json\|sarif\|codequality` | sortie (par défaut `text`) ; `codequality` : rapport Code Quality de GitLab |
 | `--output fichier` | écrire la sortie dans un fichier ; le résumé texte reste dans le journal |
 | `--all` | lister aussi le bruit (JSON, SARIF) |
 | `--name nom` | nom du projet affiché |
@@ -60,6 +62,27 @@ incluse ; expirée, elle ne s'applique plus et la sortie le dit. Les failles éc
 listées : texte (« Écartées par une exception »), JSON (`ignored`, `expired_ignores`), SARIF
 (`suppressions`, que GitHub montre comme écartées).
 
+**Dépôt déjà endetté : la référence.** Pour adopter `argonis check` sur un dépôt qui a déjà
+des failles, sans le laisser rouge ni tout écarter à la main : écrire une fois la référence,
+la commiter, puis la donner à la CI.
+
+```sh
+argonis check apps/*/ --write-baseline .argonis-baseline.json   # une fois : les failles connues
+argonis check apps/*/ --baseline .argonis-baseline.json         # en CI : seules les nouvelles font échouer
+```
+
+La référence est un JSON trié, lisible en revue : une entrée par faille pertinente et paquet de
+chaque projet (le dossier relatif au dossier courant, `.` ou `apps/api`, ou `--name`). Elle
+désigne la faille (sa fiche ou l'une de ses CVE) dans un paquet, sans sa version : une montée de
+version encore vulnérable reste connue ; la même faille dans un autre paquet ou un autre projet
+est nouvelle. Les failles connues restent listées : texte (« Déjà dans la référence : … à
+résorber »), JSON (`known`, et `baseline_resolved` : celles qui ont disparu), SARIF
+(`baselineState` : `new` ou `unchanged`). Quand des failles disparaissent, la sortie le dit ;
+`--write-baseline` réécrit la référence, et le diff montre la dette qui baisse. Une référence
+introuvable ou illisible donne le code `1`. Elle complète `.argonis-ignore` sans le remplacer :
+une exception dit pourquoi une faille ne compte pas, la référence seulement qu'elle était là
+avant.
+
 **Le seuil.** La priorité vaut CVSS × 4, +30 si exploitée (KEV), jusqu'à +20 selon EPSS, +10 si
 exposée. Sans exploitation connue ni exposition, `moyenne` (≥ 30) échoue dès une CVSS de 7,5 ;
 `haute` (≥ 50) demande une faille exploitée ou très probablement exploitable ; `urgent` (≥ 70)
@@ -73,7 +96,12 @@ sans geste, une par faille et paquet, le même compte que le texte) et les const
 colonnes que l'export). Le SARIF
 2.1.0 se charge dans GitHub code scanning : une règle par faille (avec `security-severity`), un
 résultat par paquet touché, en `error` s'il est au-dessus du seuil, `warning` sinon, `note` pour
-le bruit (avec `--all`).
+le bruit (avec `--all`). Le rapport `codequality` est celui de GitLab
+(`artifacts:reports:codequality`, toutes éditions) : un problème par faille pertinente et
+paquet (le bruit avec `--all`), `critical` s'il est au-dessus du seuil (`blocker` s'il est
+urgent), sinon `critical`, `major`, `minor` ou `info` selon la priorité ; une empreinte stable
+(faille, paquet, version, emplacement) permet à la merge request de dire ce qui est nouveau ou
+résolu par rapport à la branche cible.
 
 **Plusieurs projets.** Un dépôt qui porte plusieurs projets (`apps/api`, `apps/web`…) les
 donne tous en une commande : `argonis check apps/api apps/web`, ou `apps/*/`. Chacun est
@@ -100,8 +128,10 @@ construire puis `docker save` avant l'analyse (étape en commentaire dans l'exem
 Exemple complet : [`exemples/gitlab-ci.yml`](exemples/gitlab-ci.yml), à copier dans
 `.gitlab-ci.yml`. Le job installe une version épinglée (`ARGONIS_VERSION`, archive vérifiée par
 `SHA256SUMS`, extraite hors du dépôt), analyse les projets de `PROJETS` (`.` par défaut) à
-chaque merge request, sur la branche principale et en pipeline programmée, garde le rapport
-JSON en artefact même en cas d'échec, et échoue au-dessus du seuil. Pour un job par projet
+chaque merge request, sur la branche principale et en pipeline programmée, publie le rapport
+Code Quality même en cas d'échec (la merge request montre les failles nouvelles et résolues),
+et échoue au-dessus du seuil. Sur un dépôt déjà endetté, ajouter `--baseline` (commentaire
+dans l'exemple). Pour un job par projet
 plutôt qu'un seul, `parallel: matrix: [{PROJETS: [apps/api, apps/web]}]`.
 
 ## Export

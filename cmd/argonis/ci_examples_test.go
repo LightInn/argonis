@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -51,8 +52,9 @@ func TestCIExamples(t *testing.T) {
 		BeforeScript []string          `yaml:"before_script"`
 		Script       []string          `yaml:"script"`
 		Artifacts    struct {
-			When  string   `yaml:"when"`
-			Paths []string `yaml:"paths"`
+			When    string            `yaml:"when"`
+			Paths   []string          `yaml:"paths"`
+			Reports map[string]string `yaml:"reports"`
 		} `yaml:"artifacts"`
 	}
 	readYAML(t, "../../docs/exemples/gitlab-ci.yml", &gl)
@@ -64,8 +66,12 @@ func TestCIExamples(t *testing.T) {
 		t.Errorf("version épinglée : %q", job.Variables["ARGONIS_VERSION"])
 	}
 	c, err := parseCheck(checkArgs(t, job.Script[0], job.Variables), io.Discard)
-	if err != nil || c.output != job.Artifacts.Paths[0] {
-		t.Errorf("GitLab CI : %v (rapport %q, artefact %v)", err, c.output, job.Artifacts.Paths)
+	if err != nil || c.output != job.Artifacts.Paths[0] || c.format != "codequality" || job.Artifacts.Reports["codequality"] != c.output {
+		t.Errorf("GitLab CI : %v (rapport %q au format %s, artefact %v, rapports %v)", err, c.output, c.format, job.Artifacts.Paths, job.Artifacts.Reports)
+	}
+	// La commande de référence du commentaire est acceptée aussi.
+	if _, err := parseCheck([]string{".", "--write-baseline", filepath.Join(t.TempDir(), ".argonis-baseline.json")}, io.Discard); err != nil {
+		t.Errorf("--write-baseline : %v", err)
 	}
 }
 

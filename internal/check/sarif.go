@@ -75,6 +75,7 @@ type sarifResult struct {
 	Locations           []sarifLocation    `json:"locations"`
 	PartialFingerprints map[string]string  `json:"partialFingerprints"`
 	Suppressions        []sarifSuppression `json:"suppressions,omitempty"`
+	BaselineState       string             `json:"baselineState,omitempty"` // avec --baseline : new ou unchanged
 	Properties          sarifResultProps   `json:"properties"`
 }
 
@@ -143,6 +144,12 @@ func (r *Result) addSARIF(run *sarifRun, rules map[string]bool, all bool) {
 			run.Tool.Driver.Rules = append(run.Tool.Driver.Rules, ruleOf(f))
 		}
 		res := r.resultOf(f, block[f])
+		if bl := r.Options.Baseline; bl != nil {
+			res.BaselineState = "new"
+			if bl.has(ProjectKey(r.Options), f.VulnID, f.CVEs, f.Ecosystem, f.Package) {
+				res.BaselineState = "unchanged"
+			}
+		}
 		if x := ignored[f]; x != nil {
 			res.Suppressions = []sarifSuppression{{Kind: "external", Justification: x.Reason + " (" + x.Source + ")"}}
 		}

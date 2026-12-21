@@ -1,5 +1,6 @@
 # Argonis dans GitLab CI : analyse des dépendances à chaque merge request, sur la branche
-# principale et en pipeline programmée, rapport JSON en artefact, échec au-dessus du seuil.
+# principale et en pipeline programmée, rapport Code Quality (la merge request montre les
+# failles nouvelles et résolues), échec au-dessus du seuil.
 # À copier dans .gitlab-ci.yml (ou à inclure). Voir docs/ci.md.
 argonis:
   stage: test
@@ -26,8 +27,13 @@ argonis:
   script:
     # Code 3 : une faille dépasse le seuil ; code 1 : pas de verdict (option, aucun paquet,
     # source injoignable). Les deux font échouer le job ; le résumé reste dans le journal.
-    - argonis check $PROJETS --min moyenne --format json --output argonis.json
+    # Dépôt déjà endetté : écrire une fois la référence (argonis check $PROJETS
+    # --write-baseline .argonis-baseline.json), la commiter, et ajouter ici
+    # --baseline .argonis-baseline.json : seules les failles nouvelles font échouer.
+    - argonis check $PROJETS --min moyenne --format codequality --output gl-code-quality-report.json
   artifacts:
     when: always
-    paths: [argonis.json]
+    reports:
+      codequality: gl-code-quality-report.json
+    paths: [gl-code-quality-report.json]
     expire_in: 30 days

@@ -54,7 +54,19 @@ func TestParseCheck(t *testing.T) {
 	if _, err := parseCheck([]string{dir, "--ignore-file", bad}, io.Discard); err == nil || !strings.Contains(err.Error(), "sans raison") {
 		t.Errorf("exception sans raison : %v", err)
 	}
+	if c, err = parseCheck([]string{dir, "--format", "codequality"}, io.Discard); err != nil || c.format != check.FormatCodeQuality {
+		t.Fatalf("codequality : %+v %v", c, err)
+	}
+	ref := filepath.Join(dir, "ref.json")
+	if err := os.WriteFile(ref, []byte(`{"version":1,"findings":[{"project":".","id":"GHSA-a","ecosystem":"npm","package":"a"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = parseCheck([]string{dir, "--baseline", ref}, io.Discard); err != nil || c.opts.Baseline == nil || len(c.opts.Baseline.Findings) != 1 {
+		t.Fatalf("--baseline : %+v %v", c.opts, err)
+	}
 	for _, bad := range [][]string{
+		{dir, "--baseline", filepath.Join(dir, "absente.json")},
+		{dir, "--baseline", ref, "--write-baseline", ref},
 		{"--min", "basse", dir},
 		{"--format", "xml", dir},
 		{dir, dir, "--name", "x"},
@@ -127,6 +139,46 @@ func TestCheckExitCode(t *testing.T) {
 	c.opts.AllowEmpty = true
 	if err := checkWith(t.Context(), c, empty, io.Discard); err != nil {
 		t.Fatalf("--allow-empty : %v", err)
+	}
+}
+
+// TestCheckBaseline : --write-baseline écrit la référence et réussit, même au-dessus du seuil ;
+// --baseline ne fait ensuite échouer que sur une faille qu'elle ne connaît pas.
+func TestCheckBaseline(t *testing.T) {
+	pkgs := []inventory.Package{{Ecosystem: "npm", Name: "lodash", Version: "4.17.20", Location: "package-lock.json", Dep: "direct"}}
+	src := check.Sources{OSV: oneVulnOSV{}, Scan: func(context.Context, check.Options) ([]inventory.Package, error) { return pkgs, nil }}
+	ref := filepath.Join(t.TempDir(), ".argonis-baseline.json")
+	c := checkFlags{opts: check.Options{Kind: check.KindDir, Path: ".", Min: store.PriorityMedium}, format: check.FormatText, writeBase: ref}
+	var stdout bytes.Buffer
+	if err := checkWith(t.Context(), c, src, &stdout); err != nil {
+		t.Fatalf("--write-baseline : %v", err)
+	}
+	if !strings.Contains(stdout.String(), "OK : aucune nouvelle") || !strings.Contains(stdout.String(), "Déjà dans la référence") {
+		t.Fatalf("sortie :\n%s", stdout.String())
+	}
+	b, err := os.ReadFile(ref)
+	if err != nil || !strings.Contains(string(b), `"project": "."`) || !strings.Contains(string(b), `"id": "GHSA-lodash"`) {
+		t.Fatalf("référence : %v\n%s", err, b)
+	}
+
+	c, err = parseCheck([]string{".", "--baseline", ref}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkWith(t.Context(), c, src, io.Discard); err != nil {
+		t.Fatalf("faille connue : %v", err)
+	}
+	pkgs = append(pkgs, inventory.Package{Ecosystem: "npm", Name: "lodash", Version: "4.17.20", Location: "apps/web/package-lock.json", Dep: "direct"})
+	c.paths = []string{".", "apps/web"}
+	src.Scan = func(_ context.Context, o check.Options) ([]inventory.Package, error) {
+		if o.Path == "apps/web" {
+			return pkgs[1:], nil
+		}
+		return pkgs[:1], nil
+	}
+	stdout.Reset()
+	if err := checkWith(t.Context(), c, src, &stdout); !errors.Is(err, errAboveThreshold) || !strings.Contains(stdout.String(), "1 nouveau constat") {
+		t.Fatalf("la même faille dans un autre projet est nouvelle : %v\n%s", err, stdout.String())
 	}
 }
 

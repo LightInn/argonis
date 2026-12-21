@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/LightInn/argonis/internal/check"
 	"github.com/LightInn/argonis/internal/config"
@@ -45,6 +46,9 @@ ses exceptions et son nom ; la commande échoue si l'un d'eux échoue.
 Exceptions : fichier .argonis-ignore à la racine du dossier analysé (ou du dossier courant
 pour une image), une par ligne : identifiant, expiration facultative AAAA-MM-JJ, raison.
 
+Dépôt déjà endetté : --write-baseline .argonis-baseline.json écrit les failles connues (à
+commiter), puis --baseline .argonis-baseline.json n'échoue que sur les nouvelles.
+
 Options :
 `
 
@@ -59,6 +63,8 @@ type checkFlags struct {
 	ignoreFile string
 	paths      []string                  // dossiers analysés, un projet chacun (opts.Path : le premier)
 	ignoresBy  map[string][]check.Ignore // exceptions de chaque dossier
+	baseline   string                    // --baseline : référence lue
+	writeBase  string                    // --write-baseline : référence à écrire
 }
 
 // parseCheck lit les options ; le dossier peut se trouver avant, entre ou après elles.
@@ -71,7 +77,7 @@ func parseCheck(args []string, stderr io.Writer) (checkFlags, error) {
 	fset.StringVar(&c.minFlag, "min", "", "seuil de priorité : urgent, haute ou moyenne (par défaut moyenne, ou toute priorité avec --kev)")
 	fset.BoolVar(&c.opts.Exposed, "exposed", false, "le projet déployé est joignable d'Internet (+10 de priorité)")
 	fset.BoolVar(&c.opts.KEVOnly, "kev", false, "n'échouer que sur les failles exploitées en vrai (catalogue KEV de la CISA)")
-	fset.StringVar(&c.format, "format", check.FormatText, "sortie : text, json ou sarif")
+	fset.StringVar(&c.format, "format", check.FormatText, "sortie : "+check.Formats+" (rapport Code Quality de GitLab)")
 	fset.StringVar(&c.output, "output", "", "écrire la sortie dans ce fichier plutôt que sur la sortie standard")
 	fset.StringVar(&c.opts.Name, "name", "", "nom du projet affiché (par défaut : le dossier ou l'archive)")
 	fset.BoolVar(&c.all, "all", false, "lister aussi le bruit (json, sarif)")
@@ -82,6 +88,8 @@ func parseCheck(args []string, stderr io.Writer) (checkFlags, error) {
 		return nil
 	})
 	fset.StringVar(&c.ignoreFile, "ignore-file", "", "fichier d'exceptions (par défaut : "+check.IgnoreFile+" du dossier analysé, s'il existe)")
+	fset.StringVar(&c.baseline, "baseline", "", "n'échouer que sur les failles absentes de ce fichier de référence")
+	fset.StringVar(&c.writeBase, "write-baseline", "", "écrire dans ce fichier les failles pertinentes trouvées, désormais connues (la commande réussit)")
 	var rest []string
 	for {
 		if err := fset.Parse(args); err != nil {
@@ -111,6 +119,9 @@ func (c *checkFlags) resolve(rest []string) error {
 		c.ignoresBy[p] = ig
 	}
 	c.opts.Ignores = c.ignoresBy[c.opts.Path]
+	if err := c.resolveBaseline(); err != nil {
+		return err
+	}
 	switch c.minFlag {
 	case store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium:
 		c.opts.Min = c.minFlag
@@ -122,10 +133,23 @@ func (c *checkFlags) resolve(rest []string) error {
 		return fmt.Errorf("--min %q : urgent, haute ou moyenne", c.minFlag)
 	}
 	switch c.format {
-	case check.FormatText, check.FormatJSON, check.FormatSARIF:
+	case check.FormatText, check.FormatJSON, check.FormatSARIF, check.FormatCodeQuality:
 		return nil
 	}
-	return fmt.Errorf("--format %q : text, json ou sarif", c.format)
+	return fmt.Errorf("--format %q : %s", c.format, check.Formats)
+}
+
+// resolveBaseline lit la référence de --baseline ; --write-baseline l'écrira après l'analyse.
+func (c *checkFlags) resolveBaseline() error {
+	switch {
+	case c.baseline != "" && c.writeBase != "":
+		return errors.New("--baseline ou --write-baseline, pas les deux : la référence se lit ou s'écrit")
+	case c.baseline == "":
+		return nil
+	}
+	bl, err := check.ReadBaseline(c.baseline)
+	c.opts.Baseline = bl
+	return err
 }
 
 // resolveTarget : des dossiers (par défaut le dossier courant) ou une archive d'image.
@@ -241,6 +265,11 @@ func checkWith(ctx context.Context, c checkFlags, src check.Sources, stdout io.W
 	if len(results) == 0 {
 		return errors.Join(errs...)
 	}
+	if c.writeBase != "" {
+		if err := writeBaseline(c.writeBase, results); err != nil {
+			return err
+		}
+	}
 	failed := slices.ContainsFunc(results, (*check.Result).Failed)
 	if err := c.write(results, stdout); err != nil {
 		return err
@@ -254,6 +283,25 @@ func checkWith(ctx context.Context, c checkFlags, src check.Sources, stdout io.W
 	case len(errs) > 0:
 		return errors.Join(errs...)
 	}
+	return nil
+}
+
+// writeBaseline écrit la référence des résultats, puis refait leur verdict avec elle : la
+// sortie dit ce qui est désormais connu, et la commande réussit.
+func writeBaseline(path string, results []*check.Result) (err error) {
+	bl := check.NewBaseline(results, time.Now())
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(bl.Write(f), f.Close()); err != nil {
+		return err
+	}
+	bl.Source = path
+	for _, r := range results {
+		r.Rebase(bl)
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "argonis check : référence écrite dans %s (%d failles connues).\n", path, len(bl.Findings))
 	return nil
 }
 

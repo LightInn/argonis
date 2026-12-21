@@ -210,7 +210,7 @@ func coolifyCloseStep(t *TargetSummary, tunnel string) string {
 	return "Coolify : régler d'abord le domaine de l'instance (Settings, « Instance's Domain », en https://…) et vérifier que le tableau de bord répond par ce domaine : retirer le port avant coupe l'accès. " +
 		"Puis créer " + coolifyCustom + ", que Coolify lit en plus des siens et que ses mises à jour gardent : « services: coolify: ports: !override [] » ferme les ports 8000, 6001 et 6002 (temps réel, terminal), servis alors par le domaine ; " +
 		"pour garder un accès par " + tunnel + ", les lister liés à 127.0.0.1 à la place (« 127.0.0.1:8000:8080 », « 127.0.0.1:6001:6001 », « 127.0.0.1:6002:6002 »). " + pin + " " +
-		"Vérifier puis appliquer : « cd /data/coolify/source && docker compose --env-file .env -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.custom.yml config », puis la même avec « up -d --remove-orphans --force-recreate » . " +
+		"Vérifier puis appliquer : « cd /data/coolify/source && docker compose --env-file .env -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.custom.yml config », puis la même avec « up -d --remove-orphans --force-recreate ». " +
 		"Si docker-compose.postgres-upgrade.yml existe dans ce dossier, l'ajouter aussi (« -f docker-compose.postgres-upgrade.yml »), comme le fait la mise à jour de Coolify."
 }
 

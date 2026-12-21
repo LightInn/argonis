@@ -261,3 +261,31 @@ func clusterIn(by map[string]*Machine, cluster string) bool {
 	}
 	return false
 }
+
+// PodClusters : les clusters qu'un Argonis lit depuis un pod (chart Helm : aucun nœud
+// rapporteur), chacun avec ses nœuds tels que le pod les liste. Le contrôle d'intrusion ne
+// les atteint pas d'ici : ni leurs fichiers ni leur réseau ne sont visibles du pod. Rien pour un
+// accès limité à un dossier.
+func (s *Store) PodClusters(ctx context.Context, sc Scope) (map[string][]string, error) {
+	by := map[string][]string{}
+	if sc.Limited {
+		return by, nil
+	}
+	err := s.each(ctx, `SELECT k.cluster, k.nodes FROM kube_coverage k JOIN nodes n ON n.name = k.reporter
+WHERE n.revoked = 0 AND k.node = '' AND k.nodes != ''`, func(r *sql.Rows) error {
+		var cluster, nodes string
+		if err := r.Scan(&cluster, &nodes); err != nil {
+			return err
+		}
+		for n := range strings.SplitSeq(nodes, "\n") {
+			if n != "" && !slices.Contains(by[cluster], n) {
+				by[cluster] = append(by[cluster], n)
+			}
+		}
+		return nil
+	})
+	for _, ns := range by {
+		slices.Sort(ns)
+	}
+	return by, err
+}

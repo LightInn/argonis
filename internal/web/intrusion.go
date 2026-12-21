@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,6 +101,94 @@ type intrusionData struct {
 	Summary string
 	// Plusieurs références à valider : relues ensemble, chaque élément partagé une fois.
 	Fleet *fleetReview
+	// Unavailable : un contrôle indisponible de la même façon sur plusieurs machines, dit une
+	// fois (retiré de chacune). PodClusters : les clusters lus depuis un pod, dont des nœuds ne
+	// sont contrôlés par aucun Argonis.
+	Unavailable []unavailableGroup
+	PodClusters []podCluster
+}
+
+// unavailableGroup : un contrôle indisponible sur plusieurs machines, pour le même motif.
+type unavailableGroup struct {
+	Label, Reason, Names string
+	Count                int
+}
+
+// podCluster : un cluster lu depuis un pod, et ses nœuds qu'aucun contrôle n'atteint.
+type podCluster struct {
+	Cluster, Names string
+	Count          int
+}
+
+// andNames : « a, b et c ».
+func andNames(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " et " + names[len(names)-1]
+}
+
+// groupUnavailable rassemble les contrôles indisponibles pour le même motif sur plusieurs
+// machines : une ligne calme pour toutes, plutôt qu'une sous chacune.
+func groupUnavailable(machines []intrusionMachine) []unavailableGroup {
+	type key struct{ check, reason string }
+	nodes := map[key][]string{}
+	for _, m := range machines {
+		for _, u := range m.Unavailables {
+			k := key{u.Check, u.Reason}
+			nodes[k] = append(nodes[k], m.Node)
+		}
+	}
+	var out []unavailableGroup
+	grouped := map[key]bool{}
+	for k, ns := range nodes {
+		if len(ns) < 2 {
+			continue
+		}
+		grouped[k] = true
+		slices.Sort(ns)
+		out = append(out, unavailableGroup{Label: checkLabel(k.check), Reason: k.reason, Names: andNames(ns), Count: len(ns)})
+	}
+	for i := range machines {
+		machines[i].Unavailables = slices.DeleteFunc(machines[i].Unavailables, func(u intrusionReason) bool { return grouped[key{u.Check, u.Reason}] })
+	}
+	slices.SortFunc(out, func(a, b unavailableGroup) int { return cmp.Compare(a.Label+a.Reason, b.Label+b.Reason) })
+	return out
+}
+
+// fleetLines : ce qui se dit une fois pour tout le parc. Le résumé, ce qu'Argonis ne peut pas
+// contrôler (un contrôle indisponible partout de la même façon, les nœuds d'un cluster lu
+// depuis un pod), puis les références à relire ensemble.
+func (s *Server) fleetLines(ctx context.Context, d *intrusionData, fleet *store.Fleet) error {
+	if len(d.Machines) > 1 {
+		d.Summary = fleet.Summary()
+	}
+	d.Unavailable = groupUnavailable(d.Machines)
+	d.Fleet = newFleetReview(d.Machines)
+	pods, err := s.Store.PodClusters(ctx, store.ScopeOf(ctx))
+	d.PodClusters = podClusters(pods, d.Machines)
+	return err
+}
+
+// podClusters : pour chaque cluster lu depuis un pod, ses nœuds qu'aucune machine contrôlée ne
+// porte (le nœud lui-même, ou l'instance « hôte.nœud » d'une source comme Incus).
+func podClusters(by map[string][]string, machines []intrusionMachine) []podCluster {
+	controlled := func(n string) bool {
+		return slices.ContainsFunc(machines, func(m intrusionMachine) bool { return m.Node == n || strings.HasSuffix(m.Node, "."+n) })
+	}
+	var out []podCluster
+	for _, c := range slices.Sorted(maps.Keys(by)) {
+		var missing []string
+		for _, n := range by[c] {
+			if !controlled(n) {
+				missing = append(missing, n)
+			}
+		}
+		if len(missing) > 0 {
+			out = append(out, podCluster{Cluster: c, Names: andNames(missing), Count: len(missing)})
+		}
+	}
+	return out
 }
 
 // fleetReview : les références en attente de plusieurs machines, relues d'un coup. Ce que
@@ -185,10 +275,10 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 			d.LastAt = m.LastRun.FinishedAt
 		}
 	}
-	if len(d.Machines) > 1 {
-		d.Summary = fleet.Summary()
+	if err := s.fleetLines(ctx, &d, &fleet); err != nil {
+		s.fail(w, err)
+		return
 	}
-	d.Fleet = newFleetReview(d.Machines)
 	s.render(w, pageIntrusions, "layout", d)
 }
 

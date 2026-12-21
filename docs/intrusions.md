@@ -18,7 +18,7 @@ Des fichiers connus, jamais un parcours des disques :
 
 Dans le journal de systemd, seules les connexions réussies sont lues (`journalctl --grep`), au plus 2000 par lecture. Sur un serveur exposé, les dizaines de milliers de refus d'une semaine ne prennent donc pas leur place. Un outil de déploiement qui se connecte en boucle (Coolify) peut à lui seul remplir une lecture. Il est alors compté (« au moins … ») puis écarté de la lecture suivante, qui remonte la semaine pour les autres comptes : quatre lectures au plus. Seule sa méthode est écartée : un mot de passe root depuis la même adresse reste vu. Un `journalctl` sans filtre de motif ne fait qu'une lecture utile.
 
-Le journal de systemd d'une VM Incus (un nœud k3s, souvent) est lu par l'API de fichiers de son agent, puis par le `journalctl` de l'hôte ; rien n'est exécuté dans la VM. Les fichiers du journal système sont lus du plus récent au plus ancien, au plus quatre et 128 Mo par passage, copiés sur le disque de l'hôte (à côté de la base), jamais en mémoire, puis effacés. Avec les réglages par défaut de journald, le fichier actif tient toujours dans ce budget ; sinon le contrôle reste impossible, et le motif dit le réglage qui le rend lisible (`SystemMaxFileSize=128M` dans le `journald.conf` de la VM).
+Le journal de systemd d'une VM Incus (un nœud k3s, souvent) est lu par l'API de fichiers de son agent, puis par le `journalctl` de l'hôte ; pour lui, rien n'est exécuté dans la VM. Les fichiers du journal système sont lus du plus récent au plus ancien, au plus quatre et 128 Mo par passage, copiés sur le disque de l'hôte (à côté de la base), jamais en mémoire, puis effacés. Avec les réglages par défaut de journald, le fichier actif tient toujours dans ce budget ; sinon le contrôle reste impossible, et le motif dit le réglage qui le rend lisible (`SystemMaxFileSize=128M` dans le `journald.conf` de la VM).
 
 ## Le premier passage, puis les écarts
 
@@ -63,3 +63,14 @@ Fréquence et heure : `intrusion.interval` (`ARGONIS_INTRUSION_INTERVAL`, `24h`,
 - Il ne regarde pas à l'intérieur des conteneurs ni des pods (seuls les ports qu'ils publient sur l'hôte sont vus) : pour cela, Falco et CrowdSec, quand ils tournent déjà dans vos clusters.
 - Il ne bloque rien et ne nettoie rien : il alerte, la réponse est à vous.
 - Dans un cluster Kubernetes, le collecteur ne contrôle pas son propre conteneur ; il contrôle les instances Incus qu'il peut lire.
+
+## Un cluster k3s dans des VM, Argonis dans le cluster
+
+Installé par le chart Helm, Argonis lit le cluster depuis un pod : il voit les pods de chaque nœud, mais ni les fichiers ni le réseau des nœuds. Il ne les contrôle donc pas, et l'onglet le dit une fois par cluster, sans alerte : un contrôle qu'Argonis ne peut pas faire n'est pas un signe d'intrusion. Le chart ne demande pas l'accès aux nœuds (`hostPID`, `hostNetwork`, la racine de l'hôte montée) : un pod qui l'aurait serait root sur le nœud, pour un contrôle qu'un service installé fait mieux.
+
+Pour contrôler les nœuds, au moindre privilège :
+
+- **Les nœuds sont des VM Incus** : installez Argonis sur la machine qui les porte ([Incus et Proxmox](incus-proxmox.md)). Il lit chaque VM démarrée par l'API d'Incus, sans rien installer dedans. Les fichiers passent par l'API de fichiers de l'agent Incus ; `/proc` n'y est pas lisible (l'agent annonce une taille nulle et rend un fichier vide), alors les ports en écoute sont lus par `cat /proc/net/tcp` (et `tcp6`, `udp`, `udp6`) lancé dans la VM par l'agent (`incus exec`, sans shell ni terminal, sortie relue puis effacée). C'est la seule commande lancée dans une VM. Sans agent qui réponde, le contrôle des ports est « indisponible » : une ligne calme, une seule pour toutes les VM dans ce cas.
+- **Les nœuds sont des machines** (ou des VM d'un autre hyperviseur) : installez Argonis en secondaire sur chacune ([Sur un nœud](kubernetes.md#sur-un-nœud--k3s-rke2-k0s-microk8s-kubeadm)). Il se contrôle lui-même et envoie ses passages au principal.
+
+Avant la version 0.19, les ports d'une instance Incus étaient lus par l'API de fichiers, qui rend `/proc` vide : chaque instance affichait en rouge « Contrôle des ports en écoute impossible : /proc/net/tcp vide ou illisible ». Ce n'était pas un signe d'intrusion.

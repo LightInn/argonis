@@ -728,3 +728,77 @@ func TestIntrusionRemediesOnGuest(t *testing.T) {
 		t.Errorf("le remède est répété : %d fois", n)
 	}
 }
+
+// Un contrôle indisponible de la même façon sur plusieurs machines (les ports de VM dont l'agent
+// ne répond pas) se dit une fois, calmement, avec ce qui le permettrait ; seul, il se dit sous
+// sa machine, avec les mots de ce contrôle (pas ceux d'un journal).
+func TestIntrusionsUnavailableSaidOnce(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	why := "ports lus dans la machine virtuelle par son agent Incus, qui ne répond pas"
+	for _, n := range []string{"hv-1.k3s-1", "hv-1.k3s-2", "hv-1.k3s-3"} {
+		rec(t, st, n, stateObs("a", "1"))
+		pend, _ := st.PendingBaseline(ctx, n)
+		_ = st.ValidateIntrusionBaseline(ctx, n, store.PendingDigest(pend), tI)
+		if err := st.SaveIntrusionRun(ctx, store.IntrusionRun{
+			Node: n, StartedAt: time.Now().Add(-time.Hour), FinishedAt: time.Now().Add(-time.Hour), OK: true,
+			Unavailable: map[string]string{"ports": why},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	if n := strings.Count(body, why); n != 1 {
+		t.Errorf("motif dit %d fois, une seule attendue", n)
+	}
+	for _, want := range []string{"Contrôle des ports en écoute indisponible sur 3 machines (hv-1.k3s-1, hv-1.k3s-2 et hv-1.k3s-3)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page sans %q", want)
+		}
+	}
+	for _, bad := range []string{"ports en écoute ne sont pas suivies", "n&#39;en garde aucun journal", "non vérifiée", "Contrôle des ports en écoute impossible"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("page avec %q", bad)
+		}
+	}
+	// Une seule machine : sous elle, avec les mots du contrôle.
+	st2, h2 := intrusionServer(t)
+	rec(t, st2, "hv-1.k3s-1", stateObs("a", "1"))
+	if err := st2.SaveIntrusionRun(ctx, store.IntrusionRun{
+		Node: "hv-1.k3s-1", StartedAt: time.Now().Add(-time.Hour), FinishedAt: time.Now().Add(-time.Hour), OK: true,
+		Unavailable: map[string]string{"ports": why},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ = get(t, h2, "GET", "/intrusions", nil)
+	if !strings.Contains(body, "Contrôle des ports en écoute indisponible ici : "+why) || strings.Contains(body, "n&#39;en garde aucun journal") {
+		t.Errorf("une machine : %s", body)
+	}
+}
+
+// Argonis lit un cluster depuis un pod (chart) : ses nœuds ne sont pas contrôlés, faute
+// d'accès à leurs fichiers. Une ligne calme par cluster le dit, avec la façon de les contrôler ;
+// un nœud contrôlé par ailleurs (VM lue depuis son hôte Incus) n'y figure pas.
+func TestIntrusionsClusterNodesFromPod(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	secret, _, err := st.CreateJoinToken(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.JoinNode(ctx, secret, "chart-banc", "clé", "v0.20.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceKubeCoverage(ctx, "chart-banc", &report.KubeCluster{Cluster: "banc", Nodes: []string{"k3s-1", "k3s-2", "k3s-3"}}); err != nil {
+		t.Fatal(err)
+	}
+	rec(t, st, "hv-1.k3s-1", stateObs("a", "1"))
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	want := "Cluster banc : les nœuds k3s-2 et k3s-3 ne sont pas contrôlés"
+	if !strings.Contains(body, want) || !strings.Contains(body, "depuis un pod") || strings.Contains(body, "k3s-1 et") {
+		t.Errorf("page sans %q : %s", want, body)
+	}
+	if strings.Count(body, "Cluster banc :") != 1 {
+		t.Error("une ligne par cluster")
+	}
+}

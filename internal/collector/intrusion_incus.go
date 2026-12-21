@@ -24,6 +24,11 @@ type IncusFiles interface {
 	CopyFileMax(ctx context.Context, in incus.Instance, path string, w io.Writer, limit int64) (int64, error)
 }
 
+// IncusExec lance une commande dans une instance et rend sa sortie (incus.Client.ExecOutput).
+type IncusExec interface {
+	ExecOutput(ctx context.Context, in incus.Instance, cmd []string, limit int64) ([]byte, error)
+}
+
 // IncusReader lit les fichiers d'une instance Incus pour les contrôles d'intrusion.
 type IncusReader struct {
 	API IncusFiles
@@ -273,8 +278,10 @@ func (r IncusReader) Stat(ctx context.Context, path string) (intrusion.FileInfo,
 }
 
 // Read lit un fichier de l'instance, d'au plus limit octets. /proc ne se lit pas par l'API des
-// fichiers (rien, ou vide) : pour un conteneur, celui de son init est lu depuis l'hôte (même
-// espace réseau) ; sinon le contrôle est « indisponible ici », jamais promis au passage suivant.
+// fichiers : un conteneur répond « absent », l'agent d'une machine virtuelle annonce une taille
+// nulle et rend un fichier vide. Pour un conteneur, celui de son init est lu depuis l'hôte (même
+// espace réseau) ; pour une machine virtuelle, cat le lit dans l'invité (exec, par son agent) ;
+// à défaut le contrôle est « indisponible ici », jamais « impossible ».
 func (r IncusReader) Read(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if rest, ok := strings.CutPrefix(path, "/proc/"); ok {
 		return r.readProc(ctx, rest, limit)
@@ -294,8 +301,20 @@ func (r IncusReader) readProc(ctx context.Context, rest string, limit int64) ([]
 		return nil, fmt.Errorf("processus init du conteneur introuvable depuis l'hôte : %w", intrusion.ErrUnavailable)
 	}
 	b, err := r.API.ReadFileMax(ctx, r.In, "/proc/"+rest, limit)
-	if err != nil || len(b) == 0 {
+	if err == nil && len(b) > 0 {
+		return b, nil
+	}
+	ex, ok := r.API.(IncusExec)
+	if !ok {
 		return nil, fmt.Errorf("/proc de la machine virtuelle illisible par l'agent Incus : %w", intrusion.ErrUnavailable)
+	}
+	// Une commande sans shell, au chemin fixé par le contrôle (« net/tcp ») : rien d'interprété.
+	b, err = ex.ExecOutput(ctx, r.In, []string{"cat", "/proc/" + rest}, limit)
+	switch {
+	case errors.Is(err, incus.ErrNotFound), errors.Is(err, incus.ErrTooLarge):
+		return nil, incusErr(err)
+	case err != nil:
+		return nil, fmt.Errorf("/proc de la machine virtuelle illisible par l'agent Incus (%w) : %w", err, intrusion.ErrUnavailable)
 	}
 	return b, nil
 }

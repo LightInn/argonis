@@ -2,6 +2,10 @@ package where
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -65,5 +69,63 @@ func TestSay(t *testing.T) {
 	}
 	if !strings.Contains(got, "kubectl -n argonis exec deploy/argonis -c web -- argonis passkey add") {
 		t.Errorf("pod : %q", got)
+	}
+}
+
+// La commande de l'Ingress, collée dans sh, bash, zsh ou fish, donne à helm exactement ces
+// arguments : ni motif de fichiers (zsh refuse « [0] » sans correspondance), ni barre oblique
+// perdue (helm imbriquerait l'annotation).
+func TestIngressUpgradeInEveryShell(t *testing.T) {
+	p := Place{Kind: Pod, Namespace: "plateforme", Release: "argonis-prod"}
+	cmd := p.IngressUpgrade("argonis.exemple.org") + " " + CertManagerIssuer
+	want := []string{
+		"upgrade", "argonis-prod", Chart, "-n", "plateforme", "--reuse-values",
+		"--set", "ingress.enabled=true", "--set", "ingress.host=argonis.exemple.org",
+		"--set", "ingress.tls[0].hosts[0]=argonis.exemple.org", "--set", "ingress.tls[0].secretName=argonis-prod-tls",
+		"--set", `ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt`,
+	}
+	bin, dir := t.TempDir(), t.TempDir()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("pas de sh")
+	}
+	stub := "#!" + sh + "\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n"
+	if err := os.WriteFile(filepath.Join(bin, "helm"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	for _, s := range [][]string{{"sh", "-c"}, {"bash", "-c"}, {"zsh", "-f", "-c"}, {"fish", "--no-config", "-c"}} {
+		path, err := exec.LookPath(s[0])
+		if err != nil {
+			continue
+		}
+		ran++
+		c := exec.CommandContext(t.Context(), path, append(s[1:], cmd)...)
+		c.Dir, c.Env = dir, []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + dir}
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Errorf("%s : %v %s", s[0], err, out)
+			continue
+		}
+		if got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n"); !slices.Equal(got, want) {
+			t.Errorf("%s : arguments %q", s[0], got)
+		}
+	}
+	if ran == 0 {
+		t.Skip("aucun shell")
+	}
+	if got := p.IngressUpgrade("x';id;#"); strings.Contains(got, "id;") || !strings.Contains(got, "ingress.host=<domaine>") {
+		t.Errorf("domaine à protéger : %q", got)
+	}
+}
+
+// Le chart peut dire la release et l'espace de noms (Downward API) : ils l'emportent sur le
+// nom du pod, que Kubernetes tronque pour une longue release.
+func TestDetectFromChartEnv(t *testing.T) {
+	env := map[string]string{"KUBERNETES_SERVICE_HOST": "10.43.0.1", "ARGONIS_HELM_RELEASE": "argonis-une-tres-longue-release-de-production-europe", "ARGONIS_POD_NAMESPACE": "plateforme"}
+	p := detect(func(k string) string { return env[k] }, func(string) bool { return false }, func(string) string { return "" },
+		func() (string, error) { return "argonis-une-tres-longue-release-de-production-6d4f8b7c9-x2kqz", nil })
+	if p.Release != env["ARGONIS_HELM_RELEASE"] || p.Namespace != "plateforme" {
+		t.Errorf("%+v", p)
 	}
 }

@@ -440,7 +440,7 @@
 <details class="fold" id="domaine"{{if eq .Level "bad"}} open{{end}}><summary>{{if .Level}}Passer en HTTPS ou en local : {{if inPod}}deux{{else}}trois{{end}} façons{{else}}Un nom de domaine en HTTPS : les liens des alertes s'ouvrent partout{{end}}</summary>
 {{if inPod}}<div class="recipes">
 <section><h4>Un Ingress avec TLS, par le chart</h4><ol class="small">
-  <li>Les valeurs du chart : <code>helm upgrade {{.Release}} {{.Chart}} -n {{.Namespace}} --reuse-values --set ingress.enabled=true --set ingress.host={{.Domain}} --set ingress.tls[0].hosts[0]={{.Domain}} --set ingress.tls[0].secretName={{.Release}}-tls</code>. Le certificat : celui de votre contrôleur (cert-manager : <code>--set ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt</code>).</li>
+  <li>Les valeurs du chart : <code>{{.Ingress}}</code>. Le certificat : celui de votre contrôleur (cert-manager : ajoutez <code>{{.CertManager}}</code>).</li>
   <li>Pour qu'Argonis voie que la page arrive en HTTPS, faites confiance au contrôleur d'Ingress : <code>ARGONIS_TRUSTED_PROXIES</code> = le réseau des pods (10.42.0.0/16 sous k3s), par la valeur <code>extraEnv</code> du chart.</li>
   <li>Réglage « Adresse du dashboard » : <code>https://{{.Domain}}</code> ; ouvrez-la et ajoutez une passkey (code : <code>{{argonis "passkey add"}}</code>).</li>
 </ol></section>

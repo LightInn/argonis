@@ -11,3 +11,5 @@ Dans un pod (chart Helm), le dashboard et la CLI parlent Kubernetes. Argonis dé
 - le jeton d'une machine et l'ajout de machines renvoient aux valeurs `secondaries.*` du chart ;
 - « collecteur arrêté », `argonis status`, les messages d'erreur et les aides des réglages ne disent plus `sudo`, `journalctl` ni `/etc/argonis` ;
 - `argonis setup`, `update` et `restart` disent ce qui en tient lieu.
+
+La commande `helm upgrade` de l'Ingress se colle telle quelle dans sh, bash, zsh et fish : les valeurs indexées et l'annotation de cert-manager sont entre apostrophes. Le chart peut donner la release et l'espace de noms par `ARGONIS_HELM_RELEASE` et `ARGONIS_POD_NAMESPACE`.

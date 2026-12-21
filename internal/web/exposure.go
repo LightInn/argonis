@@ -19,8 +19,8 @@ type exposure struct {
 	Port   string // son port (8484 par défaut)
 	Host   string // nom ou adresse de ce serveur, pour la commande ssh
 	Domain string // domaine déclaré du dashboard, ou un exemple
-	// Dans un pod : la release, son espace de noms et le chart, pour helm et kubectl.
-	Release, Namespace, Chart string
+	// Dans un pod : la release, et les commandes helm qui ouvrent l'Ingress en HTTPS.
+	Release, Ingress, CertManager string
 }
 
 // exposedBad : le niveau d'une page en clair depuis Internet (avertissement de l'aperçu).
@@ -38,11 +38,12 @@ const (
 func (s *Server) exposureOf(r *http.Request) exposure {
 	e := exposure{
 		Listen: s.Listen, Port: listenPort(s.Listen), Host: hostOnly(r.Host), Domain: "argonis.exemple.fr",
-		Release: s.Place.Release, Namespace: s.Place.Namespace, Chart: where.Chart,
+		Release: s.Place.Release, CertManager: where.CertManagerIssuer,
 	}
 	if d, err := s.dashboardHost(r.Context()); err == nil && d != "" {
 		e.Domain = d
 	}
+	e.Ingress = s.Place.IngressUpgrade(e.Domain)
 	remote, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		remote = r.RemoteAddr

@@ -62,6 +62,7 @@ func TestPagesInPod(t *testing.T) {
 	for _, want := range []string{
 		"kubectl -n plateforme exec deploy/argonis-prod -c web -- argonis passkey add",
 		"helm upgrade argonis-prod " + where.Chart + " -n plateforme --reuse-values --set ingress.enabled=true",
+		"--set &#39;ingress.tls[0].hosts[0]=",
 		"kubectl -n plateforme port-forward svc/argonis-prod 8484",
 	} {
 		if !strings.Contains(acces, want) {

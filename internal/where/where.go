@@ -45,7 +45,16 @@ func Detect() Place {
 
 func detect(getenv func(string) string, exists func(string) bool, read func(string) string, hostname func() (string, error)) Place {
 	if getenv("KUBERNETES_SERVICE_HOST") != "" {
-		return podPlace(read, hostname)
+		p := podPlace(read, hostname)
+		// Posés par le chart (Downward API), ils l'emportent : le nom d'un pod tronque celui
+		// d'une longue release.
+		if r := getenv("ARGONIS_HELM_RELEASE"); shell.Plain(r) {
+			p.Release = r
+		}
+		if ns := getenv("ARGONIS_POD_NAMESPACE"); shell.Plain(ns) {
+			p.Namespace = ns
+		}
+		return p
 	}
 	if exists("/.dockerenv") || exists("/run/.containerenv") {
 		return Place{Kind: Container}
@@ -214,3 +223,22 @@ func (p Place) envFile() string {
 	}
 	return "l'environnement du conteneur"
 }
+
+// IngressUpgrade : la commande helm qui ouvre le dashboard par un Ingress en HTTPS, pour le
+// domaine donné (un gabarit s'il n'est pas fait de caractères ordinaires). Chaque --set qui
+// contient un crochet est entre apostrophes : zsh y verrait un motif de fichiers (« no matches
+// found ») ; aucune valeur ne contient d'apostrophe ni de barre oblique, et la commande se lit
+// de même sous sh, bash, zsh et fish.
+func (p Place) IngressUpgrade(domain string) string {
+	if !shell.Plain(domain) {
+		domain = "<domaine>"
+	}
+	return "helm upgrade " + p.Release + " " + Chart + " -n " + p.Namespace + " --reuse-values" +
+		" --set ingress.enabled=true --set ingress.host=" + domain +
+		" --set 'ingress.tls[0].hosts[0]=" + domain + "' --set 'ingress.tls[0].secretName=" + p.Release + "-tls'"
+}
+
+// CertManagerIssuer : l'option qui demande le certificat à cert-manager. Le point du nom de
+// l'annotation s'échappe pour helm (sinon il imbrique) ; entre apostrophes, le shell laisse
+// passer la barre oblique telle quelle.
+const CertManagerIssuer = `--set 'ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt'`

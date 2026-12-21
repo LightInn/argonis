@@ -27,9 +27,32 @@ func TestResolveMainVersion(t *testing.T) {
 	}
 	for _, c := range cases {
 		pkgs := []Package{{Ecosystem: "Go", Name: c.mod, Version: c.version, Main: c.main}}
-		ResolveMainVersion(pkgs, c.image, c.source, c.label)
+		ResolveMainVersion(pkgs, []string{c.image}, c.source, c.label)
 		if pkgs[0].Version != c.want {
 			t.Errorf("%s : %q, attendu %q", c.name, pkgs[0].Version, c.want)
+		}
+	}
+}
+
+// Plusieurs références de la même image : l'étiquette passe avant les tags, un condensat seul
+// n'efface pas un tag, deux tags contradictoires ne donnent rien, quel que soit l'ordre.
+func TestResolveMainVersionRefs(t *testing.T) {
+	for _, c := range []struct {
+		name, label string
+		refs        []string
+		want        string
+	}{
+		{"condensat seul et tag", "", []string{"grafana/grafana@sha256:0123", "grafana/grafana:12.3.1"}, "12.3.1"},
+		{"tags contradictoires", "", []string{"grafana/grafana:12.2.0", "grafana/grafana:12.3.1"}, "(devel)"},
+		{"étiquette avant des tags contradictoires", "12.3.1", []string{"grafana/grafana:12.2.0", "grafana/grafana:latest"}, "12.3.1"},
+		{"tag d'une autre image ignoré", "", []string{"grafana/grafana:latest", "mycorp/dashboards:2.0.0"}, "(devel)"},
+	} {
+		for _, refs := range [][]string{c.refs, {c.refs[1], c.refs[0]}} {
+			pkgs := []Package{{Ecosystem: "Go", Name: "github.com/grafana/grafana", Version: "(devel)", Main: true}}
+			ResolveMainVersion(pkgs, refs, "", c.label)
+			if pkgs[0].Version != c.want {
+				t.Errorf("%s, %q : %q, attendu %q", c.name, refs, pkgs[0].Version, c.want)
+			}
 		}
 	}
 }

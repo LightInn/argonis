@@ -22,20 +22,49 @@ const LabelVersion = "org.opencontainers.image.version"
 // vérifier (relevance.UnknownVersion). La version du chart Helm n'est pas celle du logiciel.
 // Limite : une image reconstruite sous une numérotation maison (plateforme/grafana:1.0.4)
 // prête ce numéro au module ; l'étiquette OCI de version, posée au build, passe avant.
-func ResolveMainVersion(pkgs []Package, image, source, label string) {
-	v := releaseVersion(label)
-	if v == "" {
-		v = releaseVersion(imageTag(image))
-	}
-	if v == "" {
-		return
-	}
+//
+// images : toutes les références sous lesquelles l'image tourne (ses conteneurs, ses pods). Le
+// résultat ne dépend pas de leur ordre : une référence épinglée par condensat seul n'efface pas
+// le tag d'une autre, et deux tags qui se contredisent (grafana:12.2.0 et grafana:12.3.1 sur la
+// même image) ne donnent aucune version plutôt que l'une au hasard.
+func ResolveMainVersion(pkgs []Package, images []string, source, label string) {
 	for i := range pkgs {
 		p := &pkgs[i]
-		if p.Main && relevance.UnknownVersion(p.Ecosystem, p.Version) && imageOfModule(p.Name, image, source) {
+		if !p.Main || !relevance.UnknownVersion(p.Ecosystem, p.Version) {
+			continue
+		}
+		if v := mainVersion(p.Name, images, source, label); v != "" {
 			p.Version = v
 		}
 	}
+}
+
+// mainVersion : la version du module lue sur l'image, l'étiquette d'abord, puis le tag de ses
+// références qui sont celles du module ; "" sans version, ou si ces tags se contredisent.
+func mainVersion(module string, images []string, source, label string) string {
+	var refs []string
+	for _, im := range images {
+		if imageOfModule(module, im, source) {
+			refs = append(refs, im)
+		}
+	}
+	if len(refs) == 0 {
+		return ""
+	}
+	if v := releaseVersion(label); v != "" {
+		return v
+	}
+	found := ""
+	for _, im := range refs {
+		switch v := releaseVersion(imageTag(im)); {
+		case v == "" || v == found:
+		case found == "":
+			found = v
+		default:
+			return "" // deux tags, deux versions : aucune n'est sûre
+		}
+	}
+	return found
 }
 
 // releaseVersion : « 14.5.1 » d'un tag ou d'une étiquette de version (« v14.5.1 »,

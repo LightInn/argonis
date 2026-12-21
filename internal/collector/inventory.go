@@ -273,13 +273,14 @@ func (iv *Inventorier) images(ctx context.Context, r *report.Report, byImage map
 	if scanImage == nil {
 		scanImage = inventory.ScanImageTarball
 	}
+	refs := imageRefs(r.Containers)
 	for n, id := range todo {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		c := byImage[id]
 		progress(ctx, PhaseImages, c.Image, n, len(todo))
-		pkgs, origin, err := iv.scanImage(ctx, c, scanImage)
+		pkgs, origin, err := iv.scanImage(ctx, c, refs[id], scanImage)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -318,7 +319,7 @@ func readImageOrigin(tar string, c docker.Container) imageOrigin {
 	return o
 }
 
-func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
+func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container, refs []string,
 	scan func(context.Context, string) ([]inventory.Package, error),
 ) ([]inventory.Package, imageOrigin, error) {
 	slog.Info("inventaire d'image", "image", c.Image, "id", c.ImageID)
@@ -334,7 +335,7 @@ func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	pkgs, origin, err := iv.exportAndScan(ctx, c, scan)
+	pkgs, origin, err := iv.exportAndScan(ctx, c, refs, scan)
 	if err != nil && parent.Err() == nil && ctx.Err() != nil {
 		return nil, imageOrigin{}, fmt.Errorf("%w après %s (image trop lourde pour la mémoire allouée au service, ou export bloqué)", scanerr.ErrTimeout, limit)
 	}
@@ -342,8 +343,9 @@ func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
 }
 
 // exportAndScan exporte l'image dans un fichier temporaire, l'analyse, puis supprime le fichier.
-// Il lit aussi, dans sa configuration, d'où elle est construite (étiquettes OCI).
-func (iv *Inventorier) exportAndScan(ctx context.Context, c docker.Container,
+// Il lit aussi, dans sa configuration, d'où elle est construite (étiquettes OCI). refs : toutes
+// les références sous lesquelles l'image tourne (imageRefs).
+func (iv *Inventorier) exportAndScan(ctx context.Context, c docker.Container, refs []string,
 	scan func(context.Context, string) ([]inventory.Package, error),
 ) ([]inventory.Package, imageOrigin, error) {
 	tar, err := iv.Runtime.SaveImage(ctx, c.ImageID, iv.TmpDir)
@@ -357,9 +359,25 @@ func (iv *Inventorier) exportAndScan(ctx context.Context, c docker.Container,
 	}()
 	o := readImageOrigin(tar, c)
 	pkgs, err := scan(ctx, tar)
-	// Le module principal d'un binaire Go sans version prend celle de l'image (issue 39).
-	inventory.ResolveMainVersion(pkgs, c.Image, o.source, o.version)
+	// Le module principal d'un binaire Go sans version prend celle de l'image (issue 39), lue
+	// sur toutes ses références, pas seulement sur le conteneur qui a servi à l'exporter.
+	inventory.ResolveMainVersion(pkgs, refs, o.source, o.version)
 	return pkgs, o, err
+}
+
+// imageRefs : par image (identifiant), les références distinctes sous lesquelles ses conteneurs
+// tournent, triées : la version lue dessus ne dépend pas de l'ordre des conteneurs.
+func imageRefs(cs []report.Container) map[string][]string {
+	refs := map[string][]string{}
+	for _, c := range cs {
+		if c.ImageID != "" && c.Image != "" && !slices.Contains(refs[c.ImageID], c.Image) {
+			refs[c.ImageID] = append(refs[c.ImageID], c.Image)
+		}
+	}
+	for _, r := range refs {
+		slices.Sort(r)
+	}
+	return refs
 }
 
 // coolifyLabels ne garde que les labels utiles au rattachement : les autres peuvent

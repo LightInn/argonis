@@ -13,7 +13,7 @@ import (
 )
 
 // Rangements proposés (store.RuleSuggestions) : acceptés d'un clic depuis Projets. Les règles
-// s'ajoutent à celles en vigueur et s'enregistrent comme un réglage (Réglages, Interface), où
+// s'ajoutent à celles en vigueur et s'enregistrent comme un réglage (Réglages, Dossiers), où
 // elles se relisent et se retirent ; elles valent tout de suite, sans attendre le collecteur.
 
 // adopt ajoute les règles d'un rangement proposé, recalculé ici (le formulaire n'en donne

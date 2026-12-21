@@ -332,10 +332,13 @@ func redisClose(h *HostService, setting, restart, step string) (cmd, how string)
 	if family(h.Ecosystem) != famDeb {
 		return "", step // fichier inconnu sans lecture de la configuration
 	}
-	cmd = "echo 'bind 127.0.0.1 -::1' | sudo tee -a /etc/" + h.Name + "/" + h.Name + ".conf"
+	conf := "/etc/" + h.Name + "/" + h.Name + ".conf"
 	if !hotBind(h) {
-		return cmd + restart, step + " Le redémarrage vide un cache sans persistance (save \"\", sans AOF)."
+		// Avant Redis 7, « -::1 » (adresse facultative) n'existe pas : lu comme une adresse, il
+		// empêcherait redis-server de redémarrer.
+		return "echo 'bind 127.0.0.1' | sudo tee -a " + conf + restart, step + " Le redémarrage vide un cache sans persistance (save \"\", sans AOF)."
 	}
+	cmd = "echo 'bind 127.0.0.1 -::1' | sudo tee -a " + conf
 	return cmd + " && " + redisCLI(h) + " CONFIG SET bind '127.0.0.1 -::1'",
 		"S'il ne sert qu'aux applications de cette machine : le lier à l'adresse locale (" + setting + "), à chaud, sans redémarrage. Si un mot de passe est réglé, le donner à " + h.Name + "-cli (variable REDISCLI_AUTH)."
 }
@@ -368,12 +371,13 @@ func containersStep(h *HostService, containers string) string {
 		p = ports[0]
 	}
 	nets, by := "172.16.0.0/12", "le pont Docker (172.17.0.1, host.docker.internal)"
+	netsHint := " ; si des réseaux Docker sont pris ailleurs, comme dans 192.168.0.0/16 ou des default-address-pools réglés à la main, « docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' $(docker network ls -q) » donne leurs plages"
 	if containers == "kube" {
-		nets, by = "<réseau des pods>", "le réseau des pods"
+		nets, by, netsHint = "<réseau des pods>", "le réseau des pods", ""
 	}
 	return "Cette machine fait tourner des conteneurs : ils joignent " + h.Label + " par " + by + ", pas par 127.0.0.1. " +
 		"Le lier à l'adresse locale les couperait. Fermer plutôt le port à Internet par le pare-feu en le laissant aux conteneurs " +
-		"(« sudo ufw allow from " + nets + " to any port " + p + " proto tcp » puis « sudo ufw deny " + p + "/tcp »), " +
+		"(« sudo ufw allow from " + nets + " to any port " + p + " proto tcp » puis « sudo ufw deny " + p + "/tcp »" + netsHint + "), " +
 		"ou le lier à l'adresse locale et à celle du pont (" + listenSetting(h.Name) + ", plus l'adresse du pont), puis le redémarrer."
 }
 

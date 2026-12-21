@@ -142,7 +142,7 @@ func TestExposeWithContainers(t *testing.T) {
 	if a.Command != "" || !a.Urgent || a.Verify == "" {
 		t.Errorf("commande %q (attendu aucune), urgent %v, vérification %q", a.Command, a.Urgent, a.Verify)
 	}
-	for _, w := range []string{"pont Docker (172.17.0.1, host.docker.internal)", "pas par 127.0.0.1", "sudo ufw allow from 172.16.0.0/12 to any port 5432 proto tcp"} {
+	for _, w := range []string{"pont Docker (172.17.0.1, host.docker.internal)", "pas par 127.0.0.1", "sudo ufw allow from 172.16.0.0/12 to any port 5432 proto tcp", "docker network inspect"} {
 		if !strings.Contains(steps, w) {
 			t.Errorf("%q absent : %s", w, steps)
 		}

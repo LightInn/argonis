@@ -86,9 +86,12 @@ notifyMin: urgent
 
 rbac:
   create: true
-  # Lire les imagePullSecrets pour analyser les images de registres privés. Donne un
-  # droit de lecture sur les secrets du cluster : laissez désactivé si toutes vos
-  # images sont publiques.
+  # Lire les imagePullSecrets pour analyser les images de registres privés. Kubernetes ne
+  # sait pas restreindre ce droit aux seuls secrets de registre : c'est un get sur TOUS les
+  # secrets de tous les espaces de noms, et la liste des pods donne le nom de chacun des
+  # secrets montés. Accorder ce réglage revient donc à laisser ce pod lire presque tous les
+  # secrets du cluster. Laissez désactivé si vos images sont publiques. Ce pod ne voit pas
+  # registries.yaml de k3s ou RKE2 ; Argonis installé sur les nœuds le lit, sans ce droit.
   readPullSecrets: false
 
 serviceAccount:

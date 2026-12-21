@@ -28,6 +28,8 @@ rules:
     resources: [deployments, statefulsets, daemonsets]
     verbs: [list]
 {{- if .Values.rbac.readPullSecrets }}
+  # Tous les secrets du cluster (pas de restriction possible aux secrets de registre) :
+  # voir rbac.readPullSecrets dans values.yaml.
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get]

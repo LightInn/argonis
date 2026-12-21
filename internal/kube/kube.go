@@ -189,16 +189,25 @@ func isTimeout(err error) bool {
 // getJSON lit un objet de l'API. Un délai dépassé est réessayé une fois (jamais une erreur
 // HTTP, ni une annulation du contexte).
 func (c *Client) getJSON(ctx context.Context, path string, q url.Values, out any) error {
-	err := c.getJSONOnce(ctx, path, q, out)
+	return c.getAs(ctx, path, q, "application/json", out)
+}
+
+// metaOnly demande une liste réduite aux métadonnées (PartialObjectMetadataList, même forme
+// metadata.continue / items[].metadata) : rien de la spécification, variables d'environnement
+// comprises, ne transite. Un serveur qui ne la connaît pas rend la liste entière.
+const metaOnly = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1, application/json"
+
+func (c *Client) getAs(ctx context.Context, path string, q url.Values, accept string, out any) error {
+	err := c.getJSONOnce(ctx, path, q, accept, out)
 	if err != nil && isTimeout(err) && ctx.Err() == nil {
-		if err = c.getJSONOnce(ctx, path, q, out); err != nil && isTimeout(err) {
+		if err = c.getJSONOnce(ctx, path, q, accept, out); err != nil && isTimeout(err) {
 			return &timeoutError{base: c.base, err: err}
 		}
 	}
 	return err
 }
 
-func (c *Client) getJSONOnce(ctx context.Context, path string, q url.Values, out any) error {
+func (c *Client) getJSONOnce(ctx context.Context, path string, q url.Values, accept string, out any) error {
 	u := c.base + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -210,7 +219,7 @@ func (c *Client) getJSONOnce(ctx context.Context, path string, q url.Values, out
 	if t := c.token(); t != "" {
 		req.Header.Set("Authorization", "Bearer "+t)
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
@@ -615,7 +624,10 @@ func (p *readerPod) clusterMode() bool {
 }
 
 // clusterBoundAccounts : les comptes de service (« espace/nom ») liés à un rôle de cluster.
-// Liste vide si les liaisons sont illisibles : la vérification est alors sautée.
+// Appelée par l'Argonis d'un nœud (YieldToCluster), avec l'identité du nœud, jamais par le pod
+// du chart : celui-ci n'a donc pas besoin de lire les liaisons. Liste vide si elles sont
+// illisibles (identité du kubelet sur un agent) : clusterReader se rabat alors sur l'espace de
+// noms de la release.
 func (c *Client) clusterBoundAccounts(ctx context.Context) map[string]bool {
 	var l struct {
 		Items []struct {
@@ -716,14 +728,14 @@ func (c *Client) workloadLabels(ctx context.Context) map[string]map[string]strin
 	return out
 }
 
-// workloads lit les métadonnées d'un genre de charge de travail (100 pages au plus) ; une
-// erreur arrête la lecture sans la signaler.
+// workloads lit les métadonnées d'un genre de charge de travail (100 pages au plus), et
+// seulement elles (metaOnly) ; une erreur arrête la lecture sans la signaler.
 func (c *Client) workloads(ctx context.Context, path string) []meta {
 	var out []meta
 	q := url.Values{"limit": {"500"}}
 	for range 100 {
 		var l workloadList
-		if err := c.getJSON(ctx, path, q, &l); err != nil {
+		if err := c.getAs(ctx, path, q, metaOnly, &l); err != nil {
 			break
 		}
 		for _, it := range l.Items {

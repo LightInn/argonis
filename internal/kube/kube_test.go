@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -160,7 +161,9 @@ func infisicalMux(deployments http.HandlerFunc) *http.ServeMux {
 }
 
 func TestContainersMergeWorkloadLabels(t *testing.T) {
-	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, _ *http.Request) {
+	var accept string
+	c := kubeTest(t, infisicalMux(func(w http.ResponseWriter, r *http.Request) {
+		accept = r.Header.Get("Accept")
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 			{"metadata": map[string]any{"name": "infisical-infisical-standalone-infisical", "namespace": "infisical", "labels": map[string]string{
 				"helm.toolkit.fluxcd.io/name": "infisical", "helm.toolkit.fluxcd.io/namespace": "infisical",
@@ -172,6 +175,10 @@ func TestContainersMergeWorkloadLabels(t *testing.T) {
 	cs, err := c.Containers(context.Background())
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("%v %+v", err, cs)
+	}
+	// Les métadonnées seules : la spécification (variables d'environnement) ne transite pas.
+	if !strings.HasPrefix(accept, "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1") {
+		t.Errorf("Accept = %q", accept)
 	}
 	l := cs[0].Labels
 	if l["helm.toolkit.fluxcd.io/name"] != "infisical" || l["helm.toolkit.fluxcd.io/namespace"] != "infisical" || l["app.kubernetes.io/managed-by"] != "Helm" {

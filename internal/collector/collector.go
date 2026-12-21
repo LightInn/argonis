@@ -303,11 +303,12 @@ func (c *Collector) run(ctx context.Context, kind string, inventory func(context
 	if err != nil {
 		return err
 	}
-	ctx = WithProgress(ctx, throttled(func(phase, detail string, done, total int) {
+	clock := newPhaseClock()
+	ctx = WithProgress(ctx, throttled(clock.wrap(func(phase, detail string, done, total int) {
 		if err := c.Store.SetScanProgress(context.WithoutCancel(ctx), id, phase, detail, done, total); err != nil {
 			slog.Debug("progression", "erreur", err)
 		}
-	}))
+	})))
 	var warnings []string
 	if inventory != nil {
 		warnings, err = inventory(ctx)
@@ -342,7 +343,7 @@ func (c *Collector) run(ctx context.Context, kind string, inventory func(context
 	if ferr := c.Store.FinishScan(context.WithoutCancel(ctx), id, status, msg); ferr != nil && err == nil {
 		err = ferr
 	}
-	slog.Info("analyse terminée", "type", kind, "statut", status, "durée", time.Since(start).Round(time.Second), "message", msg)
+	slog.Info("analyse terminée", "type", kind, "statut", status, "durée", time.Since(start).Round(time.Second), "cpu", clock.summary(), "message", msg)
 	c.finishRechecks(ctx, start, recheckEnd(err, complete))
 	return err
 }
@@ -612,14 +613,20 @@ func (c *Collector) Match(ctx context.Context) error {
 	}
 	err = m.link(ctx)
 	slog.Info("rapprochement", "paquets", len(keys), "fiches", len(m.byVuln), "téléchargées", len(stale), "relues en base", m.reread, "toutes relues", all)
-	if err != nil {
+	var partial *PartialError
+	if err != nil && !errors.As(err, &partial) {
 		return err
 	}
 	if all {
-		// Les liens écrits viennent tous de cette version : les tours suivants s'y fient.
-		return c.Store.SetMeta(ctx, store.MetaMatchVersion, c.Version)
+		// Les liens écrits viennent tous de cette version : les tours suivants s'y fient. Même
+		// si une fiche manque : la sienne, gardée telle quelle, sera recalculée à son retour
+		// (une fiche téléchargée est toujours relue). Sans cela, une seule fiche introuvable
+		// faisait relire toutes les fiches de la base à chaque tour.
+		if serr := c.Store.SetMeta(ctx, store.MetaMatchVersion, c.Version); serr != nil {
+			return serr
+		}
 	}
-	return nil
+	return err
 }
 
 // matchRun est un rapprochement en cours : les réponses d'OSV pour chaque paquet, et ce
@@ -640,9 +647,10 @@ type matchRun struct {
 	fixedOf   map[pairKey]string
 	withdrawn map[string]bool
 	digested  map[string]bool
-	failed    map[string]error // téléchargement en échec
-	loadErr   map[string]error // fiche en base illisible
-	reread    int              // fiches relues en base (loadKnown)
+	failed    map[string]error                   // téléchargement en échec
+	loadErr   map[string]error                   // fiche en base illisible
+	reread    int                                // fiches relues en base (loadKnown)
+	before    map[store.PkgKey]map[string]string // liens en base, lus si une fiche manque (link)
 }
 
 // pairKey désigne une faille sur un paquet (par son index).
@@ -893,24 +901,29 @@ func (m *matchRun) fromLinks(id string, pkgs []int, links map[store.PkgKey]map[s
 	return true
 }
 
-// link rattache les failles aux paquets. Un paquet dont une fiche manque garde ses
-// anciennes failles plutôt que d'en perdre ; il est compté dans la PartialError. Les liens
-// sont calculés d'abord, puis écrits d'une traite : seul ce qui a changé l'est.
+// link rattache les failles aux paquets. Les liens sont calculés d'abord, puis écrits d'une
+// traite : seul ce qui a changé l'est. Une fiche qui manque (téléchargement ou lecture en
+// échec) garde le lien qu'elle avait, plutôt que de le perdre, et compte dans la PartialError ;
+// les autres failles du paquet sont rattachées quand même. Ne pas rattacher tout le paquet
+// laissait ses fiches téléchargées sans lien : le nettoyage de l'inventaire suivant
+// (PruneSources) les supprimait, et chaque tour les retéléchargeait toutes.
 func (m *matchRun) link(ctx context.Context) error {
 	var firstErr error
 	skipped := map[string]bool{}
 	sets := make([]store.PackageVulns, 0, len(m.results))
 	for i, refs := range m.results {
 		pvs, missing := m.pkgVulns(i, refs)
+		pvs, err := m.keepMissing(ctx, i, pvs, missing)
+		if err != nil {
+			return err
+		}
 		for _, id := range missing {
 			skipped[id] = true
 			if firstErr == nil {
 				firstErr = m.errOf(id)
 			}
 		}
-		if len(missing) == 0 {
-			sets = append(sets, store.PackageVulns{Key: m.keys[i], Vulns: pvs})
-		}
+		sets = append(sets, store.PackageVulns{Key: m.keys[i], Vulns: pvs})
 	}
 	if err := m.c.Store.LinkVulns(ctx, sets); err != nil {
 		return err
@@ -919,6 +932,26 @@ func (m *matchRun) link(ctx context.Context) error {
 		return &PartialError{Failed: len(skipped), First: firstErr}
 	}
 	return nil
+}
+
+// keepMissing ajoute aux liens pvs du paquet i ceux qu'il avait déjà vers ses fiches
+// manquantes. Les liens en base ne sont lus qu'au premier paquet à qui il en manque.
+func (m *matchRun) keepMissing(ctx context.Context, i int, pvs []store.PkgVuln, missing []string) ([]store.PkgVuln, error) {
+	if len(missing) == 0 {
+		return pvs, nil
+	}
+	if m.before == nil {
+		var err error
+		if m.before, err = m.c.Store.KnownLinks(ctx); err != nil {
+			return nil, err
+		}
+	}
+	for _, id := range missing {
+		if fixed, ok := m.before[m.keys[i]][id]; ok {
+			pvs = append(pvs, store.PkgVuln{VulnID: id, Fixed: fixed})
+		}
+	}
+	return pvs, nil
 }
 
 // pkgVulns : les failles d'un paquet (fiches retirées exclues), et celles dont la fiche manque.

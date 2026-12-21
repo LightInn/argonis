@@ -18,11 +18,11 @@ func TestHostListenServicesKnown(t *testing.T) {
 	ctx := context.Background()
 	const deb = "Debian:13"
 	old := time.Now().Add(-400 * 24 * time.Hour)
-	must(t, st.ReplacePackages(ctx, "host:xenos", []Pkg{
+	must(t, st.ReplacePackages(ctx, "host:srv-a", []Pkg{
 		{Ecosystem: deb, Name: "openssh", Version: "1:10.0p1-7", PURL: "pkg:deb/debian/openssh-client@1%3A10.0p1-7?arch=amd64&distro=debian-13&source=openssh", Location: "var/lib/dpkg/status"},
 		{Ecosystem: deb, Name: "openssh", Version: "1:10.0p1-7", PURL: "pkg:deb/debian/openssh-server@1%3A10.0p1-7?arch=amd64&distro=debian-13&source=openssh", Location: "var/lib/dpkg/status"},
 	}, ""))
-	must(t, st.SyncTargets(ctx, "xenos", []Target{{ID: "xenos/host", Kind: "host", Name: "xenos", Source: "host:xenos"}}, ""))
+	must(t, st.SyncTargets(ctx, "srv-a", []Target{{ID: "srv-a/host", Kind: "host", Name: "srv-a", Source: "host:srv-a"}}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-CVE-2025-4000", Details: "Flaw in ssh-agent.", Severity: "MEDIUM", Score: 5.3, CVEs: []string{"CVE-2025-4000"}, Published: old}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{deb, "openssh", "1:10.0p1-7"}, []PkgVuln{{VulnID: "DEBIAN-CVE-2025-4000"}}))
 	must(t, st.SaveEPSS(ctx, []string{"CVE-2025-4000"}, []intel.EPSS{{CVE: "CVE-2025-4000", Score: 0.002}}))
@@ -49,7 +49,7 @@ func TestHostListenServicesKnown(t *testing.T) {
 		{"relevé retiré", nil, relevance.Relevant},
 	}
 	for _, s := range steps {
-		must(t, st.ReplaceHostListen(ctx, "xenos/host", s.listen))
+		must(t, st.ReplaceHostListen(ctx, "srv-a/host", s.listen))
 		if got := level(); got != s.want {
 			t.Errorf("%s : %s, attendu %s", s.name, got, s.want)
 		}
@@ -60,15 +60,15 @@ func TestHostListenServicesKnown(t *testing.T) {
 func TestHostListenUnchanged(t *testing.T) {
 	st := openTest(t)
 	ctx := context.Background()
-	must(t, st.SyncTargets(ctx, "xenos", []Target{{ID: "xenos/host", Kind: "host", Name: "xenos", Source: "host:xenos"}}, ""))
+	must(t, st.SyncTargets(ctx, "srv-a", []Target{{ID: "srv-a/host", Kind: "host", Name: "srv-a", Source: "host:srv-a"}}, ""))
 	l := &report.Listen{Complete: true, Sources: []string{"openssh"}}
-	must(t, st.ReplaceHostListen(ctx, "xenos/host", l))
+	must(t, st.ReplaceHostListen(ctx, "srv-a/host", l))
 	before := dataGen(t, st)
-	must(t, st.ReplaceHostListen(ctx, "xenos/host", l))
+	must(t, st.ReplaceHostListen(ctx, "srv-a/host", l))
 	if dataGen(t, st) != before {
 		t.Fatal("réécriture identique comptée comme un changement")
 	}
-	must(t, st.ReplaceHostListen(ctx, "xenos/host", &report.Listen{Complete: true}))
+	must(t, st.ReplaceHostListen(ctx, "srv-a/host", &report.Listen{Complete: true}))
 	if dataGen(t, st) == before {
 		t.Fatal("changement non compté")
 	}

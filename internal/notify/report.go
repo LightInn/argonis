@@ -33,7 +33,7 @@ type Report struct {
 	Unverified  []string  // machines dont le contrôle d'intrusion ne prouve rien
 	Signals     int       // signaux d'intrusion à examiner
 	Checked     bool      // le contrôle d'intrusion est actif et a vérifié au moins une machine
-	// Behind : machines où Argonis n'est pas à jour, avec leur retard (« xenos (5 versions) »).
+	// Behind : machines où Argonis n'est pas à jour, avec leur retard (« srv-a (5 versions) »).
 	// Jamais urgent : il ne rend pas la semaine moins calme, mais il se dit.
 	Behind []string
 	Link   string

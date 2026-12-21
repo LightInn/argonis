@@ -26,8 +26,8 @@ func lagReleases(complete bool) argonisReleases {
 
 func lagNodes(primary string, secondaries ...string) []Node {
 	ns := []Node{
-		{Name: "xenos", Role: RolePrimary, Version: primary, LastSeen: lagNow},
-		{Name: "xenos.web1", Role: RolePrimary, Version: primary, LastSeen: lagNow.Add(time.Minute)},
+		{Name: "srv-a", Role: RolePrimary, Version: primary, LastSeen: lagNow},
+		{Name: "srv-a.web1", Role: RolePrimary, Version: primary, LastSeen: lagNow.Add(time.Minute)},
 	}
 	for i := 0; i+1 < len(secondaries); i += 2 {
 		ns = append(ns, Node{Name: secondaries[i], Role: RoleSecondary, Version: secondaries[i+1], LastSeen: lagNow, Interval: time.Hour})
@@ -39,7 +39,7 @@ func lagNodes(primary string, secondaries ...string) []Node {
 // d'abord, et ce qu'apportent les versions manquantes, la plus récente d'abord.
 func TestArgonisLagCounts(t *testing.T) {
 	in := lagInput{
-		nodes: lagNodes("v0.11.1", "nexus", "v0.12.0"), self: ArgonisSelf{Version: "v0.11.1", Since: lagNow.Add(-90 * 24 * time.Hour)},
+		nodes: lagNodes("v0.11.1", "srv-b", "v0.12.0"), self: ArgonisSelf{Version: "v0.11.1", Since: lagNow.Add(-90 * 24 * time.Hour)},
 		latest: "v0.16.0", rels: lagReleases(true),
 	}
 	st := argonisLag(in, lagNow)
@@ -47,17 +47,17 @@ func TestArgonisLagCounts(t *testing.T) {
 		t.Fatalf("retards : %+v", st.Lags)
 	}
 	p, n := st.Lags[0], st.Lags[1]
-	if p.Name != "xenos" || !p.Primary || p.Behind != 5 || p.AtLeast {
+	if p.Name != "srv-a" || !p.Primary || p.Behind != 5 || p.AtLeast {
 		t.Errorf("principal : %+v", p)
 	}
-	// nexus (0.12.0) n'est pas derrière son principal (0.11.1) : il le suivra une fois celui-ci à jour.
-	if n.Name != "nexus" || n.Behind != 4 || n.NotFollowing || !n.Follows {
+	// srv-b (0.12.0) n'est pas derrière son principal (0.11.1) : il le suivra une fois celui-ci à jour.
+	if n.Name != "srv-b" || n.Behind != 4 || n.NotFollowing || !n.Follows {
 		t.Errorf("secondaire : %+v", n)
 	}
 	if len(st.Missing) != 5 || st.Missing[0].Tag != "v0.16.0" || st.Missing[4].Tag != "v0.12.0" {
 		t.Errorf("versions manquantes : %+v", st.Missing)
 	}
-	if got := argonisTitle(st.Lags, st.Missing); got != "Argonis a 5 versions de retard sur xenos et 4 sur nexus : nouveauté de v0.16.0, et plus" {
+	if got := argonisTitle(st.Lags, st.Missing); got != "Argonis a 5 versions de retard sur srv-a et 4 sur srv-b : nouveauté de v0.16.0, et plus" {
 		t.Errorf("titre : %q", got)
 	}
 }
@@ -81,7 +81,7 @@ func TestArgonisLagAtLeast(t *testing.T) {
 // l'installation a échoué.
 func TestArgonisLagAutoUpdate(t *testing.T) {
 	in := lagInput{
-		nodes: lagNodes("v0.15.0", "nexus", "v0.15.0"), self: ArgonisSelf{Version: "v0.15.0", Since: lagNow.Add(-30 * 24 * time.Hour), Auto: true},
+		nodes: lagNodes("v0.15.0", "srv-b", "v0.15.0"), self: ArgonisSelf{Version: "v0.15.0", Since: lagNow.Add(-30 * 24 * time.Hour), Auto: true},
 		latest: "v0.16.0", rels: lagReleases(true),
 	}
 	recent := lagReleases(true)
@@ -105,7 +105,7 @@ func TestArgonisLagAutoUpdate(t *testing.T) {
 // « il ne suit pas le principal ». Une machine muette ou révoquée n'est pas comptée.
 func TestArgonisLagSecondaryFollows(t *testing.T) {
 	in := lagInput{
-		nodes: lagNodes("v0.16.0", "nexus", "v0.14.0"), self: ArgonisSelf{Version: "v0.16.0", Since: lagNow.Add(-time.Hour)},
+		nodes: lagNodes("v0.16.0", "srv-b", "v0.14.0"), self: ArgonisSelf{Version: "v0.16.0", Since: lagNow.Add(-time.Hour)},
 		latest: "v0.16.0", rels: lagReleases(true),
 	}
 	if st := argonisLag(in, lagNow); len(st.Lags) != 0 {
@@ -131,7 +131,7 @@ func TestArgonisLagSecondaryFollows(t *testing.T) {
 
 // Une version de développement, ou une dernière version inconnue : rien.
 func TestArgonisLagUnofficial(t *testing.T) {
-	in := lagInput{nodes: lagNodes("v0.15.0-local", "nexus", "dev"), latest: "v0.16.0", rels: lagReleases(true)}
+	in := lagInput{nodes: lagNodes("v0.15.0-local", "srv-b", "dev"), latest: "v0.16.0", rels: lagReleases(true)}
 	if st := argonisLag(in, lagNow); len(st.Lags) != 0 {
 		t.Errorf("versions de développement : %+v", st.Lags)
 	}
@@ -146,12 +146,12 @@ func TestArgonisLagUnofficial(t *testing.T) {
 func TestArgonisActionInPlan(t *testing.T) {
 	ctx := context.Background()
 	st := openTest(t)
-	must(t, st.TouchNode(ctx, "xenos", RolePrimary, "v0.11.1", time.Hour, ""))
+	must(t, st.TouchNode(ctx, "srv-a", RolePrimary, "v0.11.1", time.Hour, ""))
 	secret, _, err := st.CreateJoinToken(ctx, time.Hour)
 	must(t, err)
-	must(t, st.JoinNode(ctx, secret, "nexus", "clé", "v0.12.0"))
-	must(t, st.TouchNode(ctx, "nexus", RoleSecondary, "v0.12.0", time.Hour, ""))
-	for _, n := range []string{"xenos", "nexus"} {
+	must(t, st.JoinNode(ctx, secret, "srv-b", "clé", "v0.12.0"))
+	must(t, st.TouchNode(ctx, "srv-b", RoleSecondary, "v0.12.0", time.Hour, ""))
+	for _, n := range []string{"srv-a", "srv-b"} {
 		must(t, st.SyncTargets(ctx, n, []Target{{ID: n + "/host", Kind: KindHost, Name: n, Node: n, Source: "host:" + n, State: "running"}}, ""))
 	}
 	must(t, st.SetMeta(ctx, MetaUpdateLatest, "v0.16.0"))
@@ -167,34 +167,34 @@ func TestArgonisActionInPlan(t *testing.T) {
 	if a.ID != "argonis|v0.16.0" || a.Urgent || a.Relevant != 0 || a.Fixes != 0 || a.Command != "sudo argonis update" || len(a.Targets) != 2 {
 		t.Errorf("geste : %+v", a)
 	}
-	if !strings.HasPrefix(a.Title, "Argonis a 5 versions de retard sur xenos et 4 sur nexus") {
+	if !strings.HasPrefix(a.Title, "Argonis a 5 versions de retard sur srv-a et 4 sur srv-b") {
 		t.Errorf("titre : %q", a.Title)
 	}
 	if plan.Maintenance() != 1 || plan.Urgent != 0 {
 		t.Errorf("entretien, pas urgent : %d d'entretien, %d urgents", plan.Maintenance(), plan.Urgent)
 	}
-	if p, _ := st.Actions(ctx, "nexus", ""); len(byKind(p, ActArgonis)) != 1 {
-		t.Errorf("filtre par machine : le geste vaut aussi pour nexus")
+	if p, _ := st.Actions(ctx, "srv-b", ""); len(byKind(p, ActArgonis)) != 1 {
+		t.Errorf("filtre par machine : le geste vaut aussi pour srv-b")
 	}
 	// Un dossier sans ces machines : pas de geste.
-	must(t, st.SetPlacement(ctx, []string{"nexus/host"}, "client-a", ""))
+	must(t, st.SetPlacement(ctx, []string{"srv-b/host"}, "client-a", ""))
 	p, err := st.Actions(WithFolder(ctx, "client-a"), "", "")
 	must(t, err)
-	if as := byKind(p, ActArgonis); len(as) != 1 || len(as[0].Targets) != 1 || as[0].Targets[0].Name != "nexus" {
-		t.Errorf("dossier client-a : seulement nexus, %+v", as)
+	if as := byKind(p, ActArgonis); len(as) != 1 || len(as[0].Targets) != 1 || as[0].Targets[0].Name != "srv-b" {
+		t.Errorf("dossier client-a : seulement srv-b, %+v", as)
 	}
 }
 
 // Le titre ne prend pas une nouveauté qui commence par sa zone (« Chart Helm : … ») : la plus
 // récente sans zone, sinon aucune phrase.
 func TestArgonisTitlePhrase(t *testing.T) {
-	lags := []ArgonisLag{{Name: "xenos", Behind: 2}}
+	lags := []ArgonisLag{{Name: "srv-a", Behind: 2}}
 	zone := update.Published{Tag: "v0.15.0", Headline: "Chart Helm : rbac.pullSecrets nomme les secrets"}
 	plain := update.Published{Tag: "v0.14.0", Headline: "Décider d'un geste entier"}
-	if got := argonisTitle(lags, []update.Published{zone, plain}); got != "Argonis a 2 versions de retard sur xenos : décider d'un geste entier, et plus" {
+	if got := argonisTitle(lags, []update.Published{zone, plain}); got != "Argonis a 2 versions de retard sur srv-a : décider d'un geste entier, et plus" {
 		t.Errorf("%q", got)
 	}
-	if got := argonisTitle(lags[:1], []update.Published{zone}); got != "Argonis a 2 versions de retard sur xenos" {
+	if got := argonisTitle(lags[:1], []update.Published{zone}); got != "Argonis a 2 versions de retard sur srv-a" {
 		t.Errorf("%q", got)
 	}
 }

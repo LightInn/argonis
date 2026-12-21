@@ -65,8 +65,8 @@ func seed(ctx context.Context, path string) (err error) {
 	if err := passValidatePass(ctx, st, "backup-1", fresh(), intrusiontest.NewMachine(changed), day, now); err != nil {
 		return err
 	}
-	// xenos : serveur Coolify en service depuis deux ans, sa référence se valide par lots.
-	if err := intrusiontest.Pass(ctx, st, "xenos", intrusiontest.FilledServer(), now); err != nil {
+	// srv-a : serveur Coolify en service depuis deux ans, sa référence se valide par lots.
+	if err := intrusiontest.Pass(ctx, st, "srv-a", intrusiontest.FilledServer(), now); err != nil {
 		return err
 	}
 	// vm-1 : machine virtuelle Incus, son journal ne se lit pas depuis l'hôte.

@@ -24,9 +24,9 @@ func TestNodeTasks(t *testing.T) {
 	st := openTest(t)
 	joinedNode(t, st, "vps2")
 	joinedNode(t, st, "vps3")
-	must(t, st.TouchNode(ctx, "xenos", RolePrimary, "v1", time.Hour, ""))
+	must(t, st.TouchNode(ctx, "srv-a", RolePrimary, "v1", time.Hour, ""))
 
-	for _, c := range []struct{ node, kind string }{{"vps2", "rm -rf /"}, {"xenos", TaskScan}, {"inconnue", TaskScan}} {
+	for _, c := range []struct{ node, kind string }{{"vps2", "rm -rf /"}, {"srv-a", TaskScan}, {"inconnue", TaskScan}} {
 		if _, err := st.RequestNodeTask(ctx, c.node, c.kind); !errors.Is(err, ErrUnknownTask) {
 			t.Errorf("%s/%s accepté : %v", c.node, c.kind, err)
 		}
@@ -115,33 +115,33 @@ func TestSilenceHint(t *testing.T) {
 func TestRemoveNode(t *testing.T) {
 	ctx := context.Background()
 	st := openTest(t)
-	joinedNode(t, st, "nexus")
-	joinedNode(t, st, "nexus-forhives")
-	must(t, st.TouchNode(ctx, "xenos", RolePrimary, "v1", time.Hour, ""))
-	must(t, st.SyncTargets(ctx, "nexus", []Target{{ID: "nexus/host", Kind: KindHost, Name: "nexus", Source: "host:nexus"}}, ""))
-	_, err := st.RequestNodeTask(ctx, "nexus", TaskScan)
+	joinedNode(t, st, "srv-b")
+	joinedNode(t, st, "srv-b-annexe")
+	must(t, st.TouchNode(ctx, "srv-a", RolePrimary, "v1", time.Hour, ""))
+	must(t, st.SyncTargets(ctx, "srv-b", []Target{{ID: "srv-b/host", Kind: KindHost, Name: "srv-b", Source: "host:srv-b"}}, ""))
+	_, err := st.RequestNodeTask(ctx, "srv-b", TaskScan)
 	must(t, err)
 
-	must(t, st.RemoveNode(ctx, "nexus"))
+	must(t, st.RemoveNode(ctx, "srv-b"))
 	nodes, err := st.Nodes(ctx)
 	must(t, err)
 	for _, n := range nodes {
-		if n.Name == "nexus" {
+		if n.Name == "srv-b" {
 			t.Fatalf("la machine supprimée est encore listée : %+v", n)
 		}
 	}
 	if len(nodes) != 2 {
 		t.Fatalf("les autres machines doivent rester : %+v", nodes)
 	}
-	if _, ok, _ := st.NodeKey(ctx, "nexus"); ok {
+	if _, ok, _ := st.NodeKey(ctx, "srv-b"); ok {
 		t.Error("la clé de la machine supprimée est encore acceptée")
 	}
 	var left int
-	must(t, st.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM targets WHERE node='nexus') + (SELECT COUNT(*) FROM node_tasks WHERE node='nexus')`).Scan(&left))
+	must(t, st.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM targets WHERE node='srv-b') + (SELECT COUNT(*) FROM node_tasks WHERE node='srv-b')`).Scan(&left))
 	if left != 0 {
 		t.Errorf("il reste %d ligne(s) de la machine supprimée", left)
 	}
-	if err := st.RemoveNode(ctx, "xenos"); !errors.Is(err, sql.ErrNoRows) {
+	if err := st.RemoveNode(ctx, "srv-a"); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("le principal ne doit pas se supprimer : %v", err)
 	}
 }
@@ -150,18 +150,18 @@ func TestRemoveNode(t *testing.T) {
 func TestTouchNodeDoesNotResurrectASecondary(t *testing.T) {
 	ctx := context.Background()
 	st := openTest(t)
-	joinedNode(t, st, "nexus")
-	must(t, st.RemoveNode(ctx, "nexus"))
+	joinedNode(t, st, "srv-b")
+	must(t, st.RemoveNode(ctx, "srv-b"))
 	// l'envoi en cours écrit ses cibles, puis se signale
-	must(t, st.SyncTargets(ctx, "nexus", []Target{{ID: "nexus/host", Kind: KindHost, Name: "nexus", Source: "host:nexus"}}, ""))
-	must(t, st.TouchNode(ctx, "nexus", RoleSecondary, "v1", time.Hour, ""))
+	must(t, st.SyncTargets(ctx, "srv-b", []Target{{ID: "srv-b/host", Kind: KindHost, Name: "srv-b", Source: "host:srv-b"}}, ""))
+	must(t, st.TouchNode(ctx, "srv-b", RoleSecondary, "v1", time.Hour, ""))
 	nodes, err := st.Nodes(ctx)
 	must(t, err)
 	if len(nodes) != 0 {
 		t.Fatalf("la machine supprimée est revenue : %+v", nodes)
 	}
 	var left int
-	must(t, st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM targets WHERE node='nexus'`).Scan(&left))
+	must(t, st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM targets WHERE node='srv-b'`).Scan(&left))
 	if left != 0 {
 		t.Errorf("%d cible(s) orpheline(s) d'une machine supprimée", left)
 	}

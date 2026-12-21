@@ -66,22 +66,22 @@ func TestReportFormat(t *testing.T) {
 		},
 		// Argonis en retard : jamais urgent, la semaine reste calme, mais la ligne Machines le dit.
 		"calme, Argonis en retard": {
-			Report{From: from, To: reportWeek, Checked: true, Maintenance: 1, Behind: []string{"xenos (5 versions)", "nexus (4 versions)"}},
+			Report{From: from, To: reportWeek, Checked: true, Maintenance: 1, Behind: []string{"srv-a (5 versions)", "srv-b (4 versions)"}},
 			[]string{
 				"ARGONIS · semaine du 15 déc. au 21 déc.",
 				"Rien à faire : toutes les machines répondent et sont vérifiées.",
 				"Entretien : 1 geste, sans faille qui vous concerne.",
 				"Corrigé : rien cette semaine.",
-				"Machines : Argonis en retard sur xenos (5 versions), nexus (4 versions).",
+				"Machines : Argonis en retard sur srv-a (5 versions), srv-b (4 versions).",
 			},
 		},
 		"machine muette": {
-			Report{From: from, To: reportWeek, Fixed: 0, New: 0, Silent: []Silence{{"vps2", "3 j"}}, Unverified: []string{"xenos"}, Checked: true},
+			Report{From: from, To: reportWeek, Fixed: 0, New: 0, Silent: []Silence{{"vps2", "3 j"}}, Unverified: []string{"srv-a"}, Checked: true},
 			[]string{
 				"ARGONIS · semaine du 15 déc. au 21 déc.",
 				"Aucun geste à faire.",
 				"Corrigé : rien cette semaine.",
-				"Machines : vps2 muette depuis 3 j · xenos non vérifiée.",
+				"Machines : vps2 muette depuis 3 j · srv-a non vérifiée.",
 			},
 		},
 		// Un dossier ne parle que de ses cibles : ni « toutes les machines répondent », qu'il ne

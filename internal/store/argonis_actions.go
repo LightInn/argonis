@@ -18,7 +18,7 @@ import (
 // Chaque version d'Argonis retire de faux urgents ou ajoute une alerte : une machine restée
 // cinq versions derrière en est privée sans que rien le dise, hors de la page Version
 // d'Argonis. Le plan en fait un geste d'entretien, jamais urgent ni alerté : « Argonis a
-// 5 versions de retard sur xenos et 4 sur nexus : … », avec la commande, machine par machine.
+// 5 versions de retard sur srv-a et 4 sur srv-b : … », avec la commande, machine par machine.
 //
 // Ce que le geste sait vient du collecteur, seul à joindre GitHub et à connaître sa propre
 // configuration : la dernière version publiée (MetaUpdateLatest), les versions du serveur et
@@ -351,7 +351,7 @@ func argonisAction(st ArgonisState, sn *snapshot) (Action, bool) {
 	return a, true
 }
 
-// argonisTitle : « Argonis a 5 versions de retard sur xenos et 4 sur nexus : … ».
+// argonisTitle : « Argonis a 5 versions de retard sur srv-a et 4 sur srv-b : … ».
 func argonisTitle(lags []ArgonisLag, missing []update.Published) string {
 	t := "Argonis a " + lagParts(lags)
 	if p := titlePhrase(missing); p != "" {
@@ -375,7 +375,7 @@ func titlePhrase(missing []update.Published) string {
 	return ""
 }
 
-// lagParts : « 5 versions de retard sur xenos et 4 sur nexus (et 2 autres machines) ».
+// lagParts : « 5 versions de retard sur srv-a et 4 sur srv-b (et 2 autres machines) ».
 func lagParts(lags []ArgonisLag) string {
 	parts := make([]string, 0, argonisMaxNamed)
 	for i, l := range lags[:min(len(lags), argonisMaxNamed)] {

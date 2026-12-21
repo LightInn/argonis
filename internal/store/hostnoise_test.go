@@ -23,7 +23,7 @@ func seedHost(t *testing.T, st *Store) {
 	const deb = "Debian:13"
 	old := time.Now().Add(-400 * 24 * time.Hour)
 	dpkg := "var/lib/dpkg/status"
-	must(t, st.ReplacePackages(ctx, "host:xenos", []Pkg{
+	must(t, st.ReplacePackages(ctx, "host:srv-a", []Pkg{
 		{Ecosystem: deb, Name: "qemu", Version: "1:10.0.2+ds-2", PURL: "pkg:deb/debian/qemu-utils@1%3A10.0.2%2Bds-2?arch=amd64&distro=debian-13&source=qemu", Location: dpkg},
 		{Ecosystem: deb, Name: "qemu", Version: "1:10.0.2+ds-2", PURL: "pkg:deb/debian/qemu-block-extra@1%3A10.0.2%2Bds-2?arch=amd64&distro=debian-13&source=qemu", Location: dpkg},
 		{Ecosystem: deb, Name: "binutils", Version: "2.44-3", PURL: "pkg:deb/debian/binutils@2.44-3?arch=amd64&distro=debian-13", Location: dpkg},
@@ -31,9 +31,9 @@ func seedHost(t *testing.T, st *Store) {
 	must(t, st.ReplacePackages(ctx, "image:app", []Pkg{
 		{Ecosystem: deb, Name: "libxml2", Version: "2.12.7", PURL: "pkg:deb/debian/libxml2@2.12.7?arch=amd64&distro=debian-13", Location: dpkg},
 	}, ""))
-	must(t, st.SyncTargets(ctx, "xenos", []Target{
-		{ID: "xenos/host", Kind: "host", Name: "xenos", Source: "host:xenos"},
-		{ID: "xenos/container:app", Kind: "container", Name: "app", Source: "image:app", CoolifyGit: "git@x:y"},
+	must(t, st.SyncTargets(ctx, "srv-a", []Target{
+		{ID: "srv-a/host", Kind: "host", Name: "srv-a", Source: "host:srv-a"},
+		{ID: "srv-a/container:app", Kind: "container", Name: "app", Source: "image:app", CoolifyGit: "git@x:y"},
 	}, ""))
 	for _, v := range []Vuln{
 		{ID: "DEBIAN-CVE-2022-36648", Details: rockerDetails, Severity: "CRITICAL", Score: 10, CVEs: []string{"CVE-2022-36648"}, Published: old},

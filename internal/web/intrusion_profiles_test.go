@@ -112,7 +112,7 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 	ctx := context.Background()
 	day := time.Now().Add(-24 * time.Hour)
 	m := intrusiontest.FilledServer()
-	if err := intrusiontest.Pass(ctx, st, "xenos", m, day); err != nil {
+	if err := intrusiontest.Pass(ctx, st, "srv-a", m, day); err != nil {
 		t.Fatal(err)
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
@@ -134,17 +134,17 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 	}
 	// andy se connecte depuis une septième adresse avant le clic : son lot n'est plus celui vu.
 	m.JournalLines = append(m.JournalLines, "Accepted publickey for andy from 203.0.113.99 port 51022 ssh2: ED25519 "+intrusiontest.KeyFingerprint(intrusiontest.AdminKey))
-	if err := intrusiontest.Pass(ctx, st, "xenos", m, day.Add(time.Hour)); err != nil {
+	if err := intrusiontest.Pass(ctx, st, "srv-a", m, day.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"node": {"xenos"}, "lots": {"1"}, "lot": checked}
+	form := url.Values{"node": {"srv-a"}, "lots": {"1"}, "lot": checked}
 	if w := post(t, h, "/intrusions/validate", form, true); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Connexions SSH de andy") {
 		t.Fatalf("lot changé : %d %s", w.Code, w.Body)
 	}
 	if nodes, _ := st.IntrusionNodes(ctx); nodes[0].Monitored {
 		t.Fatal("rien ne doit être validé quand un lot a changé")
 	}
-	if w := post(t, h, "/intrusions/validate", url.Values{"node": {"xenos"}, "lots": {"1"}}, true); w.Code != http.StatusBadRequest {
+	if w := post(t, h, "/intrusions/validate", url.Values{"node": {"srv-a"}, "lots": {"1"}}, true); w.Code != http.StatusBadRequest {
 		t.Fatalf("rien de coché : %d", w.Code)
 	}
 	_, body, _ = get(t, h, "GET", "/intrusions", nil)
@@ -164,10 +164,10 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 	}
 	m.Files["/etc/sudoers.d/andy"] += "deploy ALL=(ALL) NOPASSWD: ALL\n"
 	m.Files["/etc/cron.d/miner"] = "*/5 * * * * root /usr/local/bin/xmrig\n"
-	if err := intrusiontest.Pass(ctx, st, "xenos", m, time.Now()); err != nil {
+	if err := intrusiontest.Pass(ctx, st, "srv-a", m, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	sigs, _ := st.IntrusionSignals(ctx, "xenos", false)
+	sigs, _ := st.IntrusionSignals(ctx, "srv-a", false)
 	got := map[string]string{}
 	for _, g := range sigs {
 		got[g.Key] = g.Change

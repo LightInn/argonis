@@ -1344,7 +1344,7 @@ func depSteps(a *Action, x *actAcc) ([]string, string) {
 		if relevance.NpmBuildTool(a.goBin) {
 			steps[1] += " Outil de build (souvent tiré par vite, tsx ou un autre outil) : s'il ne sert qu'au build, le garder hors de l'image finale suffit."
 		}
-		return steps, "npm update " + a.goBin
+		return steps, "npm update " + shellWord(a.goBin) // segment de chemin choisi par l'image
 	case a.Package == goStdlib && a.Ecosystem == ecoGo:
 		return []string{
 			noteGoStdlib,

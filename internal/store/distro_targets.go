@@ -65,9 +65,9 @@ func assessDistro(x *actAcc, k string, c *planCounts, channels map[string]Distro
 	fresh = fresh && now.Sub(ch.Checked) <= channelsFresh
 	target, eol, known := ch.plan(d.newest)
 	d.published = target
-	if known && !eol && distroNewer(d.newest, target) {
+	if known && !eol && distroNewer(d.newest, target) && !distroPre(d.newest) {
 		// Un nœud en avance sur le canal lu (version sortie depuis la lecture) : sa version est
-		// la cible, aucun nœud ne descend.
+		// la cible, aucun nœud ne descend. Une préversion n'est la cible de personne.
 		target = d.newest
 	}
 	switch {

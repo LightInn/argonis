@@ -182,6 +182,12 @@ func distroVersion(v string) ([6]int, bool) {
 
 func nonDigit(r rune) bool { return r < '0' || r > '9' }
 
+// distroPre dit si v est une préversion (« v1.35.13-rc1+k3s1 »).
+func distroPre(v string) bool {
+	n, ok := distroVersion(v)
+	return ok && n[3] < 0
+}
+
 // distroReadable dit si v se compare (distroVersion la lit).
 func distroReadable(v string) bool {
 	_, ok := distroVersion(v)

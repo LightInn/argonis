@@ -132,7 +132,13 @@ func TestBundledVersionFromNodes(t *testing.T) {
 		strings.Contains(steps, "INSTALL_K3S_VERSION=v1.35.12") || !strings.Contains(steps, "prod-srv a déjà v1.35.13+k3s1") {
 		t.Errorf("nœud en avance : %q %s", a.Title, steps)
 	}
-	cov.Versions["prod-agent"] = "v1.35.13+k3s1"
+	// Une préversion plus récente que le canal n'est pas la cible du cluster.
+	cov.Versions["prod-srv"] = "v1.35.13-rc1+k3s1"
+	must(t, st.ReplaceKubeCoverage(ctx, "prod", cov))
+	if a, _, ok = distroAction(t, st); !ok || a.To != "v1.35.12+k3s1" {
+		t.Errorf("préversion en avance : %q", a.Title)
+	}
+	cov.Versions["prod-agent"], cov.Versions["prod-srv"] = "v1.35.13+k3s1", "v1.35.13+k3s1"
 	must(t, st.ReplaceKubeCoverage(ctx, "prod", cov))
 	if a, _, ok = distroAction(t, st); ok {
 		t.Errorf("tous en avance sur le canal : à jour, pas de geste : %q", a.Title)

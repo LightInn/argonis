@@ -995,7 +995,10 @@ func (x *actAcc) add(f *Finding) {
 	x.pkgs[f.Package] = true
 	x.reboot = x.reboot || f.rebootPending
 	if a.Kind == ActHost {
-		x.hostPVs = append(x.hostPVs, hostPV{pkg: f.Package, version: f.Version, vuln: f.VulnID, kev: f.KEV})
+		x.hostPVs = append(x.hostPVs, hostPV{
+			pkg: f.Package, version: f.Version, vuln: f.VulnID, published: f.Published,
+			hot: f.KEV || f.Exposed || (f.EPSSKnown && f.EPSS >= autoHotEPSS),
+		})
 	}
 	for _, l := range f.Locations {
 		if m := lockManager(l); m != "" {

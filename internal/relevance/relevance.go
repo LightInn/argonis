@@ -198,17 +198,23 @@ type assessment struct {
 	linked                                                                     bool // code Go vulnérable lié dans le binaire
 }
 
+// tooling : le paquet est embarqué dans un outil de build (répertoire d'outillage, ou binaire
+// Go d'un outil de build vérifié livré par npm).
+func (as *assessment) tooling(in Input) {
+	if where, ok := toolingLocation(in.Locations); ok {
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"tooling_location", "Embarqué dans " + where + " : outil de build, pas l'application.", Detected})
+	} else if tool, ok := NodeModulesTool(in.Locations); ok && in.Ecosystem == "Go" && NpmBuildTool(tool) {
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"tooling_location", "Binaire Go du paquet npm " + tool + " : outil de build, pas l'application.", Detected})
+	}
+}
+
 // observe relève les faits observés.
 func (as *assessment) observe(in Input) {
 	as.goReach(in)
 	if in.Facts.DevOnly {
 		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"dev_only", "Dépendance de développement : absente en production.", Detected})
 	}
-	if where, ok := toolingLocation(in.Locations); ok {
-		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"tooling_location", "Embarqué dans " + where + " : outil de build, pas l'application.", Detected})
-	} else if tool, ok := NodeModulesTool(in.Locations); ok && in.Ecosystem == "Go" && NpmBuildTool(tool) {
-		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"tooling_location", "Binaire Go du paquet npm " + tool + " : outil de build, pas l'application.", Detected})
-	}
+	as.tooling(in)
 	if in.Container && (in.Vuln.AV == "L" || in.Vuln.AV == "P") && !in.KEV {
 		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"local_only", "Exploitation locale (AV:" + in.Vuln.AV + ") : exige un accès au conteneur.", Detected})
 	}

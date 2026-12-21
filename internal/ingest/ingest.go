@@ -193,6 +193,7 @@ func containerTarget(node string, c report.Container, resources []coolify.Resour
 		PublicPorts: c.PublicPorts,
 		Platform:    coolify.IsPlatform(c.Name) || c.Platform,
 		Own:         c.Own,
+		Built:       c.Built,
 		Project:     c.Project,
 		Deploy:      clipDeploy(c.Deploy),
 	}

@@ -43,6 +43,9 @@ type Container struct {
 	Labels      map[string]string `json:"labels,omitempty"`
 	PublicPorts []string          `json:"public_ports,omitempty"`
 	Own         bool              `json:"own,omitempty"` // logiciel développé par l'utilisateur
+	// Built : l'image a été construite sur la machine (docker compose build, ou sans condensat de
+	// registre) ; Own l'est alors aussi. Absent d'un secondaire plus ancien.
+	Built bool `json:"built,omitempty"`
 	// Project regroupe les conteneurs d'une même application : projet docker compose,
 	// application Kubernetes (part-of, Argo CD, Flux, Helm) ou espace de noms. Vide : inconnu
 	// (secondaire plus ancien). Platform : composant de la plateforme (kube-system…).

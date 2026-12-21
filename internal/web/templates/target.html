@@ -53,16 +53,16 @@
   </dl>
 </details>
 <details class="fold">
-  <summary>Réglages de la cible <span class="cap">criticité {{labelCriticality $.Criticality .Labels}} · {{originLabel .Origin}}</span></summary>
+  <summary>Réglages de la cible <span class="cap">criticité {{labelCriticality $.Criticality .Labels}} · {{originLabel .Origin}}{{if not $.OriginSet}}{{with $.OriginWhy}} : {{.}}{{end}}{{end}}</span></summary>
   <dl class="facts">
     <dt>Criticité</dt><dd>{{$id := .ID}}<select name="criticality" aria-label="Criticité" hx-post="/targets/{{pathEsc $id}}/criticality" hx-trigger="change" hx-swap="none">
       {{range criticalities}}<option value="{{.}}" {{if eq . $.Criticality}}selected{{end}}>{{.}}</option>{{end}}</select>
       <p class="muted small">Critique : +10 de priorité ; faible : −15 (environnement de test).{{$applied := labelCriticality $.Criticality .Labels}}{{if ne $applied $.Criticality}} Appliquée : {{$applied}}, par l'étiquette {{if eq $applied "critique"}}env:prod{{else}}env:test{{end}} ; choisir critique ou faible ici l'emporte.{{end}}</p></dd>
     <dt>Origine</dt><dd><select name="origin" aria-label="Origine" hx-post="/targets/{{pathEsc $id}}/origin" hx-trigger="change" hx-swap="none">
-      <option value="auto" {{if not $.OriginSet}}selected{{end}}>automatique ({{originLabel .Origin}})</option>
+      <option value="auto" {{if not $.OriginSet}}selected{{end}}>automatique ({{if $.OriginWhy}}développé par vous : {{$.OriginWhy}}{{else}}{{originLabel .Origin}}{{end}})</option>
       <option value="own" {{if eq $.OriginSet "own"}}selected{{end}}>développé par vous</option>
       <option value="used" {{if eq $.OriginSet "used"}}selected{{end}}>utilisé tel quel</option></select>
-      <p class="muted small">Utilisé tel quel : seules les failles exploitées restent en avant, le reste attend l'éditeur.</p></dd>
+      <p class="muted small">Utilisé tel quel : seules les failles exploitées restent en avant, le reste attend l'éditeur.{{if $.OriginWhy}} Une image chargée (docker load) ou figée (docker commit) d'un éditeur passe aussi pour construite ici : choisir « utilisé tel quel ».{{end}}</p></dd>
     <dt>Topologie</dt><dd><form class="inline" hx-post="/targets/{{pathEsc $id}}/topology" hx-trigger="change" hx-swap="none">
       <select name="role" title="Rôle de la cible" aria-label="Rôle"><option value="auto" {{if not $.Topology.RoleSet}}selected{{end}}>rôle deviné ({{roleLabel $.Topology.Role}})</option>
       {{range roles}}<option value="{{.}}" {{if eq . $.Topology.RoleSet}}selected{{end}}>{{roleLabel .}}</option>{{end}}</select>

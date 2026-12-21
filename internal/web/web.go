@@ -809,6 +809,7 @@ type targetData struct {
 	Version     string
 	Criticality string
 	OriginSet   string // origine fixée à la main ("" : détection automatique)
+	OriginWhy   string // pourquoi la détection la range chez vous, quand ce n'est pas évident
 	Topology    store.Topology
 	Target      store.TargetSummary
 	Filter      store.FindingFilter
@@ -869,7 +870,7 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, "target", "layout", targetData{Tab: pageProjets, Version: s.Version, Criticality: crit, OriginSet: ov, Topology: topo, Target: t, Filter: f, Rows: rows, Now: time.Now(), Actions: plan.Actions, Services: svcs})
+	s.renderCached(w, r, key, "target", "layout", targetData{Tab: pageProjets, Version: s.Version, Criticality: crit, OriginSet: ov, OriginWhy: t.OriginWhy(), Topology: topo, Target: t, Filter: f, Rows: rows, Now: time.Now(), Actions: plan.Actions, Services: svcs})
 }
 
 type vulnData struct {

@@ -11,7 +11,7 @@ func TestRepoDigest(t *testing.T) {
 		{"vaultwarden/server:latest", []string{"vaultwarden/server@sha256:aa"}, "sha256:aa"},
 		{"docker.io/library/alpine:3.24", []string{"other/thing@sha256:zz", "alpine@sha256:bb"}, "sha256:bb"},
 		{"ghcr.io/x/y:1", []string{"mirror.local/x/y@sha256:cc"}, "sha256:cc"}, // seul condensat connu
-		{"wrew93:ac31a0b", nil, ""}, // image construite sur place
+		{"app-web:ac31a0b", nil, ""}, // image construite sur place
 		{"a/b:1", []string{"c/d@sha256:1", "e/f@sha256:2"}, ""},
 	} {
 		if got := RepoDigest(c.image, c.rds); got != c.want {
@@ -39,5 +39,30 @@ func TestRetaggedRef(t *testing.T) {
 	}
 	if !IsImageID("sha256:abc") || IsImageID("nginx:1") {
 		t.Error("IsImageID")
+	}
+}
+
+// Ce que le démon montre d'une image, d'après Docker 29 : avec le magasin de containerd, toute
+// image a un condensat (« nom@<son identifiant> »), construite ici ou téléchargée ; seule
+// l'étiquette de docker compose dit qu'il l'a construite. Avec le magasin historique, une image
+// construite, chargée ou figée n'a aucun condensat.
+func TestBuiltHere(t *testing.T) {
+	compose := map[string]string{"com.docker.compose.image.builder": "classic"}
+	for _, c := range []struct {
+		name   string
+		rds    []string
+		labels map[string]string
+		want   bool
+	}{
+		{"compose build:, magasin containerd", []string{"app-web@sha256:1b99"}, compose, true},
+		{"compose build:, magasin historique", nil, compose, true},
+		{"docker build, magasin historique", nil, nil, true},
+		{"image d'un registre", []string{"redis@sha256:69a6"}, map[string]string{"org.opencontainers.image.source": "https://github.com/redis/docker-library-redis"}, false},
+		{"image d'un éditeur chargée (docker load), magasin containerd", []string{"editeur/app@sha256:2dba"}, nil, false},
+		{"image d'un éditeur chargée (docker load), magasin historique : corrigée sur la fiche", nil, nil, true},
+	} {
+		if got := BuiltHere(c.rds, c.labels); got != c.want {
+			t.Errorf("%s : %v", c.name, got)
+		}
 	}
 }

@@ -20,7 +20,7 @@ import (
 const (
 	budgetUrgent       = 2   // gestes urgents de la flotte (1 : la faille exploitée de l'hôte)
 	budgetHostRelevant = 85  // failles pertinentes de l'hôte Debian 13 (80 ; le noyau qui tourne en fait 64)
-	budgetRelevant     = 240 // failles pertinentes de toute la flotte (218)
+	budgetRelevant     = 240 // failles pertinentes de toute la flotte (229)
 )
 
 // condensatPending : le titre en condensat des images au tag déplacé est retiré par
@@ -28,6 +28,11 @@ const (
 // pas fusionné, cette borne est signalée sans échouer. À passer à false à sa fusion (vérifié :
 // sur cette branche, la flotte n'a aucun titre en « sha256: »).
 const condensatPending = true
+
+// builtHere : la flotte reconnaît l'image construite sur la machine (outils-web). Mesuré : sans
+// elle, 53 gestes et 218 failles pertinentes ; avec, 54 et 229 (les 11 de l'application sortent
+// du bruit), et pas un geste urgent de plus.
+const builtHere = true
 
 // refFleet : la flotte de référence, et ce que le test doit savoir d'elle.
 type refFleet struct {
@@ -42,7 +47,8 @@ type refFleet struct {
 //     sous node_modules (stdlib 1.20.7, net/http lié) ;
 //   - douze bases PostgreSQL Coolify dont le tag a été déplacé : Docker donne l'identifiant de
 //     l'image (« sha256:… ») à la place de son nom ;
-//   - un service Go développé sur place (go.mod), le seul qui se recompile avec Go.
+//   - un service Go développé sur place (go.mod), le seul qui se recompile avec Go ;
+//   - une application docker compose (build: .) hors Coolify, publiée, image construite sur place.
 func seedFleet(t *testing.T, st *Store) *refFleet {
 	t.Helper()
 	ctx := context.Background()
@@ -136,6 +142,17 @@ func seedFleet(t *testing.T, st *Store) *refFleet {
 			State: "running", CoolifyName: base, CoolifyKind: "database", CoolifyProject: "production", Project: "production",
 		})
 	}
+	// Une application docker compose (build: .) hors Coolify, publiée : son image est construite
+	// sur la machine (Built), donc développée par vous.
+	must(t, st.ReplacePackages(ctx, "image:outils-web", append(slices.Clone(system),
+		Pkg{Ecosystem: "npm", Name: next.Name, Version: next.Version, Location: "app/package-lock.json", Dep: "direct"},
+		Pkg{Ecosystem: "npm", Name: minimatch.Name, Version: minimatch.Version, Location: "app/package-lock.json", Dep: "indirect", Via: []string{"glob"}},
+		Pkg{Ecosystem: "npm", Name: postcss.Name, Version: postcss.Version, Location: "app/package-lock.json", Dep: "indirect", Via: []string{"tailwindcss"}},
+	), ""))
+	targets = append(targets, Target{
+		ID: "hote-1/container:outils-web-1", Kind: KindContainer, Name: "outils-web-1", Image: "outils-web", Source: "image:outils-web", State: "running",
+		PublicPorts: []string{"0.0.0.0:8080->3000/tcp"}, Project: "outils", Own: builtHere, Built: builtHere,
+	})
 	svc := pkgOf(stdlibSvc, "app/service")
 	svc.Reach, svc.Linked = true, []string{"net/http"}
 	must(t, st.ReplacePackages(ctx, "image:service-go", []Pkg{svc, {Ecosystem: "Go", Name: "example.test/service", Version: "v0.0.0", Location: "src/go.mod", Dep: "direct"}}, ""))

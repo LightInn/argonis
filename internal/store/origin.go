@@ -36,6 +36,16 @@ func OriginLabel(o string) string {
 	return "utilisé tel quel"
 }
 
+// OriginWhy : pourquoi la détection range la cible chez vous, quand ce n'est ni l'hôte ni un
+// dépôt git : son image a été construite sur la machine (docker compose build, sans registre).
+// "" sinon.
+func (t *TargetSummary) OriginWhy() string {
+	if t.Kind == KindContainer && t.Built && t.CoolifyGit == "" {
+		return "image construite sur cette machine"
+	}
+	return ""
+}
+
 // SetOrigin fixe l'origine d'une cible. Vide ou « auto » rend la main à la détection.
 func (s *Store) SetOrigin(ctx context.Context, targetID, origin string) error {
 	defer s.InvalidateReadCache()

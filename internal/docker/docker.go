@@ -26,7 +26,7 @@ type Container struct {
 	PublicPorts []string // ex. "0.0.0.0:443->443/tcp"
 	Own         bool     // désigné comme développé par l'utilisateur (annotation Kubernetes)
 	// Digest : condensat de l'image dans son registre (« sha256:… », celui que le tag désignait
-	// au moment où elle a été téléchargée). Vide pour une image construite sur place.
+	// au moment où elle a été téléchargée). Vide pour une image construite sur place (Built).
 	Digest string
 	// Pod : conteneur d'un pod Kubernetes, lu par l'API du cluster.
 	Pod bool
@@ -38,6 +38,9 @@ type Container struct {
 	// qu'il recouvre (une réplique chacun). Un Docker de la même machine qui les liste
 	// aussi (k3s lancé avec --docker) les cède au pod.
 	RuntimeIDs []string
+	// Built : l'image a été construite sur cette machine (docker compose build, ou aucun
+	// condensat de registre), pas téléchargée d'un registre. Voir BuiltHere.
+	Built bool
 }
 
 // Client accède au démon Docker (DOCKER_HOST ou /var/run/docker.sock).
@@ -64,7 +67,7 @@ func (d *Client) Containers(ctx context.Context) ([]Container, error) {
 		return nil, fmt.Errorf("docker: liste des conteneurs: %w", err)
 	}
 	out := make([]Container, 0, len(res.Items))
-	digests := map[string][]string{} // image → condensats de registre, lus une fois par image
+	images := map[string]imageInfo{} // image → ce qu'en dit le démon, lu une fois par image
 	for _, s := range res.Items {
 		c := Container{
 			ID:      s.ID,
@@ -80,10 +83,14 @@ func (d *Client) Containers(ctx context.Context) ([]Container, error) {
 		if IsImageID(c.Image) {
 			c.Image, c.TagMoved = d.launchedRef(ctx, s.ID, s.ImageID)
 		}
-		if _, ok := digests[s.ImageID]; !ok {
-			digests[s.ImageID] = d.repoDigests(ctx, s.ImageID)
+		info, ok := images[s.ImageID]
+		if !ok {
+			info = d.imageInfo(ctx, s.ImageID)
+			images[s.ImageID] = info
 		}
-		c.Digest = RepoDigest(c.Image, digests[s.ImageID])
+		if c.Built = info.built; !c.Built {
+			c.Digest = RepoDigest(c.Image, info.repoDigests)
+		}
 		out = append(out, c)
 	}
 	return out, nil
@@ -138,17 +145,42 @@ func publicPorts(ports []container.PortSummary) []string {
 	return out
 }
 
-// repoDigests : les condensats de registre d'une image locale (nil si elle n'en a pas ou si le
-// démon ne répond pas : la comparaison au registre est alors simplement sautée).
-func (d *Client) repoDigests(ctx context.Context, imageID string) []string {
+// imageInfo : ce que le démon dit d'une image locale.
+type imageInfo struct {
+	repoDigests []string // condensats de registre (« dépôt@sha256:… »)
+	built       bool     // construite sur cette machine (BuiltHere)
+}
+
+// imageInfo lit une image. Un démon qui ne répond pas ne dit rien : ni condensat (la
+// comparaison au registre est sautée), ni image construite ici (l'origine ne change pas).
+func (d *Client) imageInfo(ctx context.Context, imageID string) imageInfo {
 	if imageID == "" {
-		return nil
+		return imageInfo{}
 	}
 	ins, err := d.c.ImageInspect(ctx, imageID)
 	if err != nil {
-		return nil
+		return imageInfo{}
 	}
-	return ins.RepoDigests
+	var labels map[string]string
+	if ins.Config != nil {
+		labels = ins.Config.Labels
+	}
+	return imageInfo{repoDigests: ins.RepoDigests, built: BuiltHere(ins.RepoDigests, labels)}
+}
+
+// composeBuilder : étiquette que docker compose pose sur les images qu'il construit (build:).
+const composeBuilder = "com.docker.compose.image.builder"
+
+// BuiltHere : l'image, lue par le démon, a été construite sur cette machine. Deux signes :
+//   - docker compose l'a construite (étiquette composeBuilder, quel que soit le magasin d'images) ;
+//   - elle n'a aucun condensat de registre. Ce signe ne vaut qu'avec le magasin d'images
+//     historique de Docker : avec celui de containerd (par défaut sur les installations
+//     récentes), toute image a un condensat, même construite ici (« nom@<son identifiant> »).
+//
+// Une image chargée (docker load) ou figée (docker commit) n'a pas non plus de condensat dans le
+// magasin historique : elle passe pour construite ici, ce qui se corrige sur la fiche de la cible.
+func BuiltHere(repoDigests []string, labels map[string]string) bool {
+	return labels[composeBuilder] != "" || len(repoDigests) == 0
 }
 
 // RepoDigest choisit, parmi les condensats de registre d'une image (« dépôt@sha256:… »), celui

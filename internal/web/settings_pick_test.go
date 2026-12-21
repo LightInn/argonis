@@ -352,3 +352,33 @@ func TestForgeRepoCanBeConnected(t *testing.T) {
 		t.Error("la case reste cochée")
 	}
 }
+
+// « Retirer » sous « Autres dépôts » retire la ligne montrée, même quand un dépôt coché plus
+// haut la précède dans la liste enregistrée (relecture de 4bedd1a : l'index était celui de la
+// liste filtrée).
+func TestOtherRepoDropKeepsPickedOne(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	if err := st.SetRepoCatalog(ctx, store.RepoCatalog{Repos: []store.CatalogRepo{{FullName: "o/infra", Branch: "main"}}}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.TakeMeta(ctx, store.MetaRepoCatalogReq)
+	post(t, h, "/parametres/liste/pick", url.Values{"key": {"connectors.repos"}, "repo": {"o/infra"}}, true)
+	post(t, h, "/parametres/liste/add", url.Values{"key": {"connectors.repos"}, "value": {"local=/srv/local"}}, true)
+	_, b, _ := get(t, h, "GET", "/parametres?tab=connectors", nil)
+	if !strings.Contains(b, `<input type="hidden" name="index" value="1"><button class="btn secondary btn-small" aria-label="Retirer local=/srv/local"`) {
+		t.Fatalf("« Retirer local » doit viser la deuxième ligne enregistrée:\n%s", b)
+	}
+	if strings.Contains(b, `placeholder="o/infra"`) {
+		t.Error("« Autres dépôts » propose en exemple un dépôt qui se coche plus haut")
+	}
+	post(t, h, "/parametres/liste/drop", url.Values{"key": {"connectors.repos"}, "index": {"1"}}, true)
+	if v, _ := settings.Load(ctx, st); v["connectors.repos"] != "infra=https://github.com/o/infra.git@main" {
+		t.Fatalf("après « Retirer local » : %q", v["connectors.repos"])
+	}
+}

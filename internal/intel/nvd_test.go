@@ -2,6 +2,7 @@ package intel
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -25,5 +26,14 @@ func TestNVDScore(t *testing.T) {
 	}
 	if n.Batch() != 40 || NewNVD("", "", "t").Batch() != 5 {
 		t.Error("taille de lot")
+	}
+}
+
+// Le débit limité (HTTP 429) se reconnaît : le collecteur n'en fait pas un avertissement.
+func TestNVDRateLimited(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }))
+	defer srv.Close()
+	if _, err := NewNVD(srv.URL, "", "test").Score(context.Background(), "CVE-2026-1"); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("429 non reconnu : %v", err)
 	}
 }

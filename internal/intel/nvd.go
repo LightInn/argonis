@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -99,6 +100,17 @@ type CVSS struct {
 	Description string
 }
 
+// ErrRateLimited : le NIST limite le débit (HTTP 429), attendu à chaque tour sans clé.
+var ErrRateLimited = errors.New("HTTP 429 (débit limité)")
+
+// statusError : l'erreur d'une réponse du NIST autre que 200 ; un 429 se reconnaît (ErrRateLimited).
+func statusError(cve string, code int) error {
+	if code == http.StatusTooManyRequests {
+		return fmt.Errorf("NVD %s : %w", cve, ErrRateLimited)
+	}
+	return fmt.Errorf("NVD %s : HTTP %d", cve, code)
+}
+
 // Score renvoie le score CVSS le plus récent (v4, v3.1, v3.0, puis v2) d'une CVE.
 func (n *NVD) Score(ctx context.Context, cve string) (CVSS, error) {
 	if err := n.wait(ctx); err != nil {
@@ -118,7 +130,7 @@ func (n *NVD) Score(ctx context.Context, cve string) (CVSS, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return CVSS{}, fmt.Errorf("NVD %s : HTTP %d", cve, res.StatusCode)
+		return CVSS{}, statusError(cve, res.StatusCode)
 	}
 	var doc struct {
 		Vulnerabilities []struct {

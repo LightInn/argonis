@@ -3,6 +3,8 @@ package collector
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/feeds"
@@ -85,12 +87,17 @@ func TestRefreshFeedsAndNVD(t *testing.T) {
 	}
 
 	// Débit limité par le NIST : noté dans l'état de la source, pas dans le message de l'analyse.
-	nvd.err = errors.New("HTTP 429")
+	nvd.err = fmt.Errorf("NVD CVE-2026-5 : %w", intel.ErrRateLimited)
 	if w := c.refreshNVD(ctx); len(w) != 0 {
 		t.Errorf("débit NVD limité rapporté comme avertissement de l'analyse : %v", w)
 	}
-	if fs, _ := st.Feeds(ctx); fs["nvd"].Error != "HTTP 429" {
+	if fs, _ := st.Feeds(ctx); !strings.Contains(fs["nvd"].Error, "HTTP 429") {
 		t.Errorf("état de la source NVD : %+v", fs["nvd"])
+	}
+	// Une clé refusée reste un avertissement : elle ne s'arrange pas toute seule.
+	nvd.err = errors.New("NVD CVE-2026-5 : HTTP 403")
+	if w := c.refreshNVD(ctx); len(w) != 1 || !strings.Contains(w[0], "HTTP 403") {
+		t.Errorf("clé refusée : %v", w)
 	}
 	nvd.err, nvd.asked = nil, nil
 	if w := c.refreshNVD(ctx); len(w) != 0 || len(nvd.asked) != 1 || nvd.asked[0] != "CVE-2026-5" {

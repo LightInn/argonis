@@ -203,9 +203,13 @@ func (c *Collector) refreshNVD(ctx context.Context) []string {
 		return []string{"NVD : " + err.Error()}
 	}
 	if failed != nil {
-		// Sans clé, le NIST limite le débit (HTTP 429) à chaque tour : c'est attendu, pas un
-		// échec de l'analyse. L'état de la source le dit (Veille › Sources), pas l'Aperçu.
 		_ = c.Store.FeedError(ctx, "nvd", failed.Error())
+		// Sans clé, le NIST limite le débit (HTTP 429) à chaque tour : c'est attendu, pas un
+		// échec de l'analyse ; l'état de la source le dit (Veille › Sources), pas l'Aperçu.
+		// Une clé refusée ou le NIST injoignable restent un avertissement.
+		if !errors.Is(failed, intel.ErrRateLimited) {
+			return []string{"NVD : " + failed.Error()}
+		}
 	}
 	return nil
 }

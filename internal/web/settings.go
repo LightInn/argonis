@@ -399,6 +399,7 @@ const statusInfo = "info"
 
 // listItem est un élément de liste et, pour un dépôt, le résultat de sa dernière vérification.
 type listItem struct {
+	Index  int // position dans la liste enregistrée (« Retirer » la donne, même si des éléments sont masqués)
 	Text   string
 	Status string // ok, bad, pending (vérification en cours) ou "" (pas encore vérifié)
 	Msg    string
@@ -429,6 +430,10 @@ func (v *listView) otherRepos(cat store.RepoCatalog) {
 		kept = append(kept, it)
 	}
 	v.Items = kept
+	if v.Picked == 0 { // rien de coché : la liste reste celle des dépôts, un dépôt du jeton en exemple
+		return
+	}
+	v.Placeholder = v.Example // un dépôt du jeton se coche plus haut : l'exemple du champ
 	v.Label = "Autres dépôts"
 	v.Help = "Hors de la liste du jeton : nom=adresse@branche (autre forge), nom=/chemin (dossier local) ou github:organisation/* (tous ses dépôts)."
 }
@@ -446,7 +451,7 @@ func (d settingsData) items(c settings.Current) []listItem {
 		if l = strings.TrimSpace(l); l == "" {
 			continue
 		}
-		it := listItem{Text: l}
+		it := listItem{Index: len(out), Text: l}
 		if p, ok := d.Previews[c.Key+"\x00"+l]; ok {
 			it.Status, it.Msg = statusInfo, p
 		}

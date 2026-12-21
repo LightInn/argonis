@@ -53,8 +53,8 @@
 {{define "listeditor"}}{{if .Key}}<section class="list-card">
   <h3>{{.Label}}</h3>
   {{if .Help}}<p class="muted small">{{.Help}}</p>{{end}}
-  {{if .Items}}<ul class="items">{{range $i, $it := .Items}}<li><span><code>{{$it.Text}}</code>{{if $it.Msg}}<br><span class="small {{if eq $it.Status "ok"}}ok-text{{else if or (eq $it.Status "pending") (eq $it.Status "info")}}muted{{else}}err-text{{end}}">{{$it.Msg}}</span>{{end}}</span>
-    {{if $.Removable}}<form class="inline" hx-post="/parametres/liste/drop" hx-target="#settings-panel" hx-swap="outerHTML"><input type="hidden" name="key" value="{{$.Key}}"><input type="hidden" name="index" value="{{$i}}"><button class="btn secondary btn-small" aria-label="Retirer {{$it.Text}}">Retirer</button></form>{{end}}</li>{{end}}</ul>
+  {{if .Items}}<ul class="items">{{range $it := .Items}}<li><span><code>{{$it.Text}}</code>{{if $it.Msg}}<br><span class="small {{if eq $it.Status "ok"}}ok-text{{else if or (eq $it.Status "pending") (eq $it.Status "info")}}muted{{else}}err-text{{end}}">{{$it.Msg}}</span>{{end}}</span>
+    {{if $.Removable}}<form class="inline" hx-post="/parametres/liste/drop" hx-target="#settings-panel" hx-swap="outerHTML"><input type="hidden" name="key" value="{{$.Key}}"><input type="hidden" name="index" value="{{$it.Index}}"><button class="btn secondary btn-small" aria-label="Retirer {{$it.Text}}">Retirer</button></form>{{end}}</li>{{end}}</ul>
   {{if not .Removable}}<p class="muted small">Défini par l'environnement du serveur. En ajouter un ici le remplace par votre liste.</p>{{end}}
   {{else if not .Picked}}<p class="empty">Aucun élément pour l'instant.</p>{{end}}
   <form class="inline-add" hx-post="/parametres/liste/add" hx-target="#settings-panel" hx-swap="outerHTML">

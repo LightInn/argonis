@@ -35,7 +35,10 @@ type Container struct {
 	// ImageDigest : condensat de l'image dans son registre (« sha256:… »), vide si inconnu
 	// (image construite sur place, secondaire plus ancien). Il sert à savoir si un tag flottant
 	// (latest) désigne encore l'image qui tourne.
-	ImageDigest string            `json:"image_digest,omitempty"`
+	ImageDigest string `json:"image_digest,omitempty"`
+	// TagMoved : le tag désigne maintenant une autre image, déjà téléchargée sur la machine ; le
+	// conteneur tourne encore sur l'ancienne (il suffit de le recréer).
+	TagMoved    bool              `json:"tag_moved,omitempty"`
 	State       string            `json:"state"`
 	Labels      map[string]string `json:"labels,omitempty"`
 	PublicPorts []string          `json:"public_ports,omitempty"`

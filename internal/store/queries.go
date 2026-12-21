@@ -165,6 +165,8 @@ type FindingTarget struct {
 	Image  string // image de la cible (conteneur)
 	// ImageDigest : condensat de cette image dans son registre ("" : inconnu).
 	ImageDigest string
+	// TagMoved : le tag désigne une autre image, déjà sur la machine (le conteneur est à recréer).
+	TagMoved bool
 
 	rankName, rankID uint64 // rangs alphabétiques de TargetName et TargetID (tri, voir rankParts)
 }

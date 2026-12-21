@@ -88,6 +88,10 @@ type Action struct {
 	// numérotée publiée, pour information ("" : inconnue).
 	Floating bool
 	Numbered string
+	// Pulled : l'image à jour est déjà sur la machine (le tag a été déplacé sur une image plus
+	// récente, téléchargée), et les conteneurs du geste tournent encore sur l'ancienne : les
+	// recréer suffit, sans rien retélécharger.
+	Pulled bool
 	// Image à tag numéroté dont la dernière version est dans une autre série (majeure, ou mineure
 	// fixée par le tag) : Series est la série en cours (« 7.17 »), NextSeries la dernière version
 	// toutes séries confondues (« 9.6.0 »), pour information ; To reste dans la série. SeriesChange :
@@ -116,6 +120,7 @@ type Action struct {
 
 	fixed map[string]bool // toutes les failles corrigées (Vulns n'en garde que trente)
 	goBin string          // binaire Go livré par ce paquet npm (esbuild) : il se met à jour, ne se recompile pas
+	unnamed bool          // image sans nom ni tag (voir unnamedImage)
 }
 
 // Corrects dit si le geste corrige cette faille (partagé : ne pas modifier).
@@ -405,6 +410,9 @@ type actAcc struct {
 	restart *ActionRestart // machine ou services à redémarrer (voir restart_actions.go)
 	svc     *HostService   // geste d'un service de l'hôte
 	exp     *exposure      // geste d'une base ouverte sur Internet (hôte ou conteneur)
+	// moved / stayed : conteneurs d'un geste d'image dont le tag a été déplacé sur une image déjà
+	// téléchargée, ou non ; movedDB : parmi les premiers, les bases de données.
+	moved, stayed, movedDB int
 	// users : cibles sans dépôt qui utilisent l'image construite sur place par le dépôt de l'action.
 	users []string
 	kev   []string // failles exploitées en vrai corrigées (noyau : nommées dans les étapes)
@@ -435,6 +443,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	s.gather(sn, acc, c, kern, links, bumps)
 	serviceOnlyActions(acc, sn)
 	restartActions(acc, sn)
+	pulledImages(acc)
 	c.dropOnLatest(acc)
 	c.settle()
 	plan := ActionPlan{
@@ -656,6 +665,11 @@ func actionKey(f *Finding) string {
 		if f.Deploy != nil && f.Deploy.Chart != "" {
 			return ActImage + "|chart:" + chartKey(f.Deploy.Chart)
 		}
+		if f.TagMoved {
+			// Image à jour déjà sur la machine : un autre geste (recréer) que celui des conteneurs
+			// de la même image qui sont à jour ou qu'il faut retélécharger.
+			return ActImage + "|" + NormImage(f.Image) + "|moved"
+		}
 		return ActImage + "|" + NormImage(f.Image)
 	case isOSPackage(f):
 		return ActRebuild + "|" + scopeOf(f)
@@ -708,6 +722,9 @@ func (*Store) addAction(acc map[string]*actAcc, key string, f *Finding, links ma
 		acc[key] = x
 	} else if x.a.Floating {
 		x.a.mergeFloating(f, bumps)
+	}
+	if x.a.Kind == ActImage && !x.targets[f.TargetID] {
+		x.countMoved(f)
 	}
 	x.addTarget(f, links)
 	x.add(f)
@@ -810,6 +827,10 @@ func (a *Action) chartUpdate(f *Finding, bumps *bumpIndex) {
 
 // imageUpdate : logiciel tiers utilisé tel quel, qui se met à jour par une image plus récente.
 func (a *Action) imageUpdate(f *Finding, bumps *bumpIndex) {
+	if isImageID(f.Image) {
+		a.unnamedImage(f)
+		return
+	}
 	img, tag := imageName(f.Image)
 	a.Title = "Mettre à jour l'image " + img
 	a.Image, a.From = img, tag

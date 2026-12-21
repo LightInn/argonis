@@ -127,6 +127,9 @@ func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
 }
 
 func imageSteps(a *Action, x *actAcc) ([]string, string) {
+	if a.unnamed {
+		return unnamedSteps()
+	}
 	if a.LocalBuild {
 		return []string{
 			"Image construite localement : aucun registre ne la publie, il n'y a pas de version plus récente à chercher. La reconstruire.",
@@ -136,6 +139,9 @@ func imageSteps(a *Action, x *actAcc) ([]string, string) {
 	d := a.Deploy
 	if d == nil {
 		d = &report.Deploy{}
+	}
+	if a.Pulled {
+		return pulledSteps(a, d)
 	}
 	chart := strings.HasPrefix(a.Title, "Mettre à jour le chart")
 	steps := append([]string{versionStep(a, chart)}, declSteps(a)...)

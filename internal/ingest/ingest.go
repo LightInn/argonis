@@ -146,6 +146,7 @@ func containerTarget(node string, c report.Container, resources []coolify.Resour
 		Name:        c.Name,
 		Image:       c.Image,
 		ImageDigest: c.ImageDigest,
+		TagMoved:    c.TagMoved,
 		Source:      ImageSource(node, c.ImageID),
 		State:       c.State,
 		PublicPorts: c.PublicPorts,

@@ -140,7 +140,10 @@ type Action struct {
 	// SeriesChange : la série n'a rien de plus récent (ou c'est inconnu), le seul geste est de
 	// changer de série, à préparer à part (`to` vide). LocalBuild : image construite sur la
 	// machine, sans registre : la reconstruire.
-	Floating     bool   `json:"floating,omitempty"`
+	Floating bool `json:"floating,omitempty"`
+	// Pulled (v0.14) : l'image à jour est déjà sur la machine, les conteneurs tournent encore sur
+	// l'ancienne (tag déplacé) : le geste est de les recréer, sans retélécharger.
+	Pulled       bool   `json:"pulled,omitempty"`
 	Numbered     string `json:"numbered,omitempty"`
 	Series       string `json:"series,omitempty"`
 	NextSeries   string `json:"next_series,omitempty"`
@@ -232,7 +235,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			UpTo: a.UpTo, Relevant: a.Relevant, Exploited: a.Exploited, Urgent: a.Urgent, Priority: a.Priority, Level: store.PriorityLevel(a.Priority),
 			Steps: nonNil(a.Steps), Command: a.Command, Verify: a.Verify, ToCheck: a.ToCheck, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
 			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge(),
-			Floating: a.Floating, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild, Notes: a.Notes,
+			Floating: a.Floating, Pulled: a.Pulled, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild, Notes: a.Notes,
 		}
 		for _, t := range a.Targets {
 			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node, Cluster: t.Cluster, Nodes: t.Nodes})

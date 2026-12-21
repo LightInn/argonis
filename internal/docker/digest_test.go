@@ -19,3 +19,25 @@ func TestRepoDigest(t *testing.T) {
 		}
 	}
 }
+
+// Un conteneur dont le tag a été déplacé : la liste ne donne que l'identifiant de son image ; on
+// reprend la référence du lancement, et le tag désigne alors une autre image locale.
+func TestRetaggedRef(t *testing.T) {
+	local := map[string]string{"postgres:16-alpine": "sha256:new"}
+	id := func(ref string) string { return local[ref] }
+	if ref, moved := RetaggedRef("postgres:16-alpine", "sha256:old", id); ref != "postgres:16-alpine" || !moved {
+		t.Errorf("tag déplacé : %q %v", ref, moved)
+	}
+	if ref, moved := RetaggedRef("postgres:16-alpine", "sha256:new", id); ref != "postgres:16-alpine" || moved {
+		t.Errorf("même image : %q %v", ref, moved)
+	}
+	if ref, moved := RetaggedRef("redis:7", "sha256:old", id); ref != "redis:7" || moved {
+		t.Errorf("tag absent de la machine : %q %v", ref, moved)
+	}
+	if ref, moved := RetaggedRef("sha256:old", "sha256:old", id); ref != "sha256:old" || moved {
+		t.Errorf("lancé par identifiant : %q %v", ref, moved)
+	}
+	if !IsImageID("sha256:abc") || IsImageID("nginx:1") {
+		t.Error("IsImageID")
+	}
+}

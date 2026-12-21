@@ -30,6 +30,10 @@ type Container struct {
 	Digest string
 	// Pod : conteneur d'un pod Kubernetes, lu par l'API du cluster.
 	Pod bool
+	// TagMoved : le conteneur tourne sur une image que son tag ne désigne plus : une image plus
+	// récente a été téléchargée sous ce nom depuis (elle est sur la machine), le conteneur n'a pas
+	// été recréé dessus. Docker liste alors l'identifiant de l'image au lieu de sa référence.
+	TagMoved bool
 	// RuntimeIDs : pour un pod, les identifiants, dans le moteur du nœud, des conteneurs
 	// qu'il recouvre (une réplique chacun). Un Docker de la même machine qui les liste
 	// aussi (k3s lancé avec --docker) les cède au pod.
@@ -73,6 +77,9 @@ func (d *Client) Containers(ctx context.Context) ([]Container, error) {
 			c.Name = strings.TrimPrefix(s.Names[0], "/")
 		}
 		c.PublicPorts = publicPorts(s.Ports)
+		if IsImageID(c.Image) {
+			c.Image, c.TagMoved = d.launchedRef(ctx, s.ID, s.ImageID)
+		}
 		if _, ok := digests[s.ImageID]; !ok {
 			digests[s.ImageID] = d.repoDigests(ctx, s.ImageID)
 		}
@@ -80,6 +87,36 @@ func (d *Client) Containers(ctx context.Context) ([]Container, error) {
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// IsImageID : la référence n'est que l'identifiant d'une image (« sha256:… »), sans nom ni tag.
+func IsImageID(ref string) bool { return strings.HasPrefix(ref, "sha256:") }
+
+// launchedRef : la référence avec laquelle le conteneur a été lancé (Config.Image), quand la
+// liste ne donne que l'identifiant de son image ; moved dit que ce tag désigne maintenant une
+// autre image présente sur la machine. Une référence introuvable laisse l'identifiant.
+func (d *Client) launchedRef(ctx context.Context, containerID, imageID string) (ref string, moved bool) {
+	res, err := d.c.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	if err != nil || res.Container.Config == nil {
+		return imageID, false
+	}
+	return RetaggedRef(res.Container.Config.Image, imageID, func(ref string) string {
+		ins, err := d.c.ImageInspect(ctx, ref)
+		if err != nil {
+			return ""
+		}
+		return ins.ID
+	})
+}
+
+// RetaggedRef : ref, la référence du lancement, si elle a un nom (sinon l'identifiant), et si
+// son tag désigne localement (localID, "" : aucune image) une autre image que imageID.
+func RetaggedRef(ref, imageID string, localID func(string) string) (string, bool) {
+	if ref == "" || IsImageID(ref) {
+		return imageID, false
+	}
+	id := localID(ref)
+	return ref, id != "" && id != imageID
 }
 
 // publicPorts : les ports publiés sur l'hôte (« 0.0.0.0:443->443/tcp »), sans doublon.

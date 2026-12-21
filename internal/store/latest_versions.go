@@ -71,7 +71,7 @@ type RunningDigest struct{ Image, Digest string }
 // hors celles que vous construisez (mêmes cibles que RunningImages).
 func (s *Store) RunningDigests(ctx context.Context) ([]RunningDigest, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT image, image_digest FROM targets
-		WHERE present = 1 AND kind = 'container' AND image <> '' AND image_digest <> '' AND coolify_git = '' AND own = 0 ORDER BY image, image_digest`)
+		WHERE present = 1 AND kind = 'container' AND image <> '' AND image NOT LIKE 'sha256:%' AND image_digest <> '' AND coolify_git = '' AND own = 0 ORDER BY image, image_digest`)
 	if err != nil {
 		return nil, err
 	}

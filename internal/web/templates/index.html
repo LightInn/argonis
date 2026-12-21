@@ -90,7 +90,7 @@
   </section>
 
   <section class="card span-4" aria-labelledby="line-t">
-    <header class="card-head"><h2 id="line-t">À traiter, {{len .History.Days}} jours</h2><a class="cap" href="/historique">Historique →</a></header>
+    <header class="card-head"><h2 id="line-t">À traiter, {{len .History.Days}} jours</h2><a class="cap" href="/historique" data-fleet>Historique →</a></header>
     {{if .LineReady}}<canvas data-meta="{{.Line}}" role="img" aria-label="Failles pertinentes ouvertes chaque soir ces {{len .History.Days}} derniers jours ; {{.History.Open}} aujourd'hui."></canvas>
     {{with .History}}<p class="foot-note">{{count .Week.Resolved "traitée" "traitées"}} et {{count .Week.New "nouvelle" "nouvelles"}} en 7 jours.</p>{{end}}
     {{else}}<p class="card-empty">{{if .History.Since.IsZero}}La courbe commence à la prochaine analyse complète.{{else}}La courbe apparaît après deux jours de suivi : revenez demain.{{end}}</p>{{end}}

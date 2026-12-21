@@ -21,7 +21,7 @@ func TestSourcesOfSecondary(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	sources := func() []store.ScanSource {
 		t.Helper()
-		ss, err := st.ScanSources(ctx)
+		ss, err := st.ScanSources(ctx, store.WholeFleet)
 		if err != nil {
 			t.Fatal(err)
 		}

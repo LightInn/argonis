@@ -39,7 +39,7 @@ func (h *histFixture) record() {
 
 func (h *histFixture) events() map[string]HistoryEvent {
 	h.t.Helper()
-	evs, _, err := h.st.History(h.ctx(), HistoryFilter{Noise: true})
+	evs, _, err := h.st.History(h.ctx(), WholeFleet, HistoryFilter{Noise: true})
 	must(h.t, err)
 	out := map[string]HistoryEvent{}
 	for _, e := range evs {
@@ -97,7 +97,7 @@ func TestHistoryRecordsFixNewAndGone(t *testing.T) {
 		t.Fatalf("cible retirée : %v", evs)
 	}
 
-	st, err := h.st.HistoryStats(h.ctx(), 30, time.UTC)
+	st, err := h.st.HistoryStats(h.ctx(), WholeFleet, 30, time.UTC)
 	must(t, err)
 	if st.Today.Resolved != 3 || st.Today.Fixed != 1 || st.Today.Gone != 2 || st.Today.New != 1 || st.ResolvedAllTime != 3 {
 		t.Fatalf("stats du jour : %+v", st.Today)
@@ -149,12 +149,12 @@ func TestHistoryRelevantOnlyByDefault(t *testing.T) {
 	must(t, h.st.SyncTargets(h.ctx(), "vps2", nil, ""))
 	h.app("app", tarNew)
 	h.record()
-	evs, _, err := h.st.History(h.ctx(), HistoryFilter{})
+	evs, _, err := h.st.History(h.ctx(), WholeFleet, HistoryFilter{})
 	must(t, err)
 	if len(evs) != 1 || evs[0].VulnID != "CVE-A" {
 		t.Fatalf("l'image utilisée telle quelle est du bruit : %+v", evs)
 	}
-	all, _, err := h.st.History(h.ctx(), HistoryFilter{Noise: true})
+	all, _, err := h.st.History(h.ctx(), WholeFleet, HistoryFilter{Noise: true})
 	must(t, err)
 	if len(all) != 2 {
 		t.Fatalf("bruit compris : %+v", all)
@@ -166,7 +166,7 @@ func TestHistoryIncludesTriage(t *testing.T) {
 	h.app("app", tarOld)
 	h.record()
 	must(t, h.st.SetTriage(h.ctx(), "vps1/container:app", "CVE-A", StatusInProgress, "PR ouverte", time.Time{}))
-	evs, _, err := h.st.History(h.ctx(), HistoryFilter{Kind: EventTriage})
+	evs, _, err := h.st.History(h.ctx(), WholeFleet, HistoryFilter{Kind: EventTriage})
 	must(t, err)
 	if len(evs) != 1 || evs[0].Status != StatusInProgress || evs[0].Note != "PR ouverte" || evs[0].TargetName != "app" {
 		t.Fatalf("décision : %+v", evs)
@@ -180,15 +180,15 @@ func TestHistoryUntilAndNewSeverity(t *testing.T) {
 	h.app("app", tarOld, openssl)
 	h.record()
 	now := time.Now()
-	evs, _, err := h.st.History(h.ctx(), HistoryFilter{Since: now.Add(-time.Hour), Until: now.Add(time.Hour)})
+	evs, _, err := h.st.History(h.ctx(), WholeFleet, HistoryFilter{Since: now.Add(-time.Hour), Until: now.Add(time.Hour)})
 	must(t, err)
 	if len(evs) != 1 || evs[0].VulnID != "CVE-B" {
 		t.Fatalf("dans la fenêtre : %+v", evs)
 	}
-	if evs, _, _ = h.st.History(h.ctx(), HistoryFilter{Until: now.Add(-time.Hour)}); len(evs) != 0 {
+	if evs, _, _ = h.st.History(h.ctx(), WholeFleet, HistoryFilter{Until: now.Add(-time.Hour)}); len(evs) != 0 {
 		t.Fatalf("avant la fenêtre : %+v", evs)
 	}
-	st, err := h.st.HistoryStats(h.ctx(), 7, time.Local)
+	st, err := h.st.HistoryStats(h.ctx(), WholeFleet, 7, time.Local)
 	must(t, err)
 	if d := st.Days[len(st.Days)-1]; d.New != 1 || d.NewSeverity != "CRITICAL" {
 		t.Errorf("aujourd'hui : %+v", d)

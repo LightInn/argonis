@@ -623,8 +623,12 @@ func b2i(b bool) int {
 // incomplet, contrôle impossible ou trop ancien). L'inverse de Verified.
 func (n IntrusionNode) Unverified(now time.Time) bool { return !n.Verified(now) }
 
-// IntrusionNodes liste les machines contrôlées (ou en cours de référencement), par nom.
-func (s *Store) IntrusionNodes(ctx context.Context) ([]IntrusionNode, error) {
+// IntrusionNodes liste les machines contrôlées (ou en cours de référencement), par nom ; rien
+// pour un accès limité à un dossier.
+func (s *Store) IntrusionNodes(ctx context.Context, sc Scope) ([]IntrusionNode, error) {
+	if sc.Limited { // le contrôle d'intrusion regarde les machines, pas un dossier
+		return nil, nil
+	}
 	var names []string
 	if err := eachRow(ctx, s.db, func(rs *sql.Rows) error {
 		var n string
@@ -669,7 +673,11 @@ func (s *Store) IntrusionNodes(ctx context.Context) ([]IntrusionNode, error) {
 }
 
 // IntrusionSignals liste les signaux, les plus graves d'abord. node vide : toutes les machines.
-func (s *Store) IntrusionSignals(ctx context.Context, node string, includeClosed bool) ([]IntrusionSignal, error) {
+// Rien pour un accès limité à un dossier.
+func (s *Store) IntrusionSignals(ctx context.Context, sc Scope, node string, includeClosed bool) ([]IntrusionSignal, error) {
+	if sc.Limited {
+		return nil, nil
+	}
 	q := `SELECT id,node,check_id,key,change,severity,title,detail,status,status_note,first_seen,last_seen,closed_at,before,after,package,path FROM intrusion_signals WHERE 1=1`
 	var args []any
 	if node != "" {

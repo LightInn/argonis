@@ -36,6 +36,7 @@ const (
 	MetaCollectorAlive   = "collector_alive"      // signe de vie du collecteur : « version|date RFC 3339 » (argonis status)
 	MetaClearAccepted    = "clear_http_accepted"  // un administrateur accepte le dashboard en clair : date RFC 3339 (l'aperçu ne le dit plus)
 	MetaSourcesKey       = "sources_key"          // sources lues ou présentes à la dernière vérification du collecteur : un changement lance une analyse
+	MetaWebListen        = "web_listen"           // adresse d'écoute du dashboard en marche, publiée à son démarrage (argonis passkey add : le tunnel SSH)
 )
 
 // Meta renvoie une valeur ("" si absente).

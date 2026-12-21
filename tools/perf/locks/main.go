@@ -279,7 +279,7 @@ func serveOSV(addr string, secondaries int) error {
 func wait(ctx context.Context, st *store.Store, state string) error {
 	deadline := time.Now().Add(5 * time.Minute)
 	for time.Now().Before(deadline) {
-		scans, err := st.Scans(ctx, 1)
+		scans, err := st.Scans(ctx, store.WholeFleet, 1)
 		if err != nil {
 			return err
 		}

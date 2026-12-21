@@ -38,7 +38,7 @@ func TestUncoveredNodes(t *testing.T) {
 	machine("ops", "helm", &report.KubeCluster{Cluster: "helm", Nodes: []string{"h1", "h2"}})
 	machine("h1", "helm", &report.KubeCluster{Cluster: "helm", Node: "h1", Nodes: []string{"h1", "h2"}})
 
-	us, err := st.UncoveredNodes(ctx)
+	us, err := st.UncoveredNodes(ctx, WholeFleet)
 	must(t, err)
 	if len(us) != 1 || us[0].Cluster != "prod" || !slices.Equal(us[0].Missing, []string{"worker-3"}) {
 		t.Fatalf("clusters non couverts = %+v", us)
@@ -80,11 +80,11 @@ func TestUncoveredNodes(t *testing.T) {
 
 	// L'agent arrive sur worker-3 : plus rien à dire. Révoqué, un rapporteur ne compte plus.
 	machine("worker-3", "prod", &report.KubeCluster{Cluster: "prod", Node: "worker-3"})
-	if us, _ = st.UncoveredNodes(ctx); len(us) != 0 {
+	if us, _ = st.UncoveredNodes(ctx, WholeFleet); len(us) != 0 {
 		t.Errorf("après l'ajout de worker-3 : %+v", us)
 	}
 	must(t, st.ReplaceKubeCoverage(ctx, "worker-3", nil))
-	if us, _ = st.UncoveredNodes(ctx); len(us) != 0 { // une machine du même nom le lit encore
+	if us, _ = st.UncoveredNodes(ctx, WholeFleet); len(us) != 0 { // une machine du même nom le lit encore
 		t.Errorf("worker-3 enregistrée : %+v", us)
 	}
 }

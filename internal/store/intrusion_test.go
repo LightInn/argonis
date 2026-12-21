@@ -39,7 +39,7 @@ func record(t *testing.T, s *Store, node string, ran map[string]bool, at time.Ti
 
 func openSignals(t *testing.T, s *Store, node string) []IntrusionSignal {
 	t.Helper()
-	l, err := s.IntrusionSignals(context.Background(), node, false)
+	l, err := s.IntrusionSignals(context.Background(), WholeFleet, node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestRuleSignalFiresWithoutBaseline(t *testing.T) {
 
 func (s *Store) mustNodes(t *testing.T) []IntrusionNode {
 	t.Helper()
-	n, err := s.IntrusionNodes(context.Background())
+	n, err := s.IntrusionNodes(context.Background(), WholeFleet)
 	if err != nil || len(n) == 0 {
 		t.Fatalf("nodes = %v, %v", n, err)
 	}
@@ -146,7 +146,7 @@ func TestSignalClosesWhenBackToBaseline(t *testing.T) {
 	if len(openSignals(t, s, "")) != 0 {
 		t.Fatal("le signal doit se fermer au retour à la référence")
 	}
-	all, _ := s.IntrusionSignals(context.Background(), "", true)
+	all, _ := s.IntrusionSignals(context.Background(), WholeFleet, "", true)
 	if len(all) != 1 || !all[0].Closed {
 		t.Fatalf("historique : %+v", all)
 	}
@@ -500,13 +500,13 @@ func TestValidateIntrusionBaselinesAllOrNothing(t *testing.T) {
 	if !errors.Is(err, ErrStale) || !strings.Contains(err.Error(), "n2") {
 		t.Fatalf("liste changée : %v", err)
 	}
-	if nodes, _ := s.IntrusionNodes(ctx); nodes[0].Validated || nodes[1].Validated {
+	if nodes, _ := s.IntrusionNodes(ctx, WholeFleet); nodes[0].Validated || nodes[1].Validated {
 		t.Fatal("rien ne doit être validé quand une liste a changé")
 	}
 	if err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{{Node: "n1", Digest: digest("n1")}, {Node: "n2", Digest: digest("n2")}}, t0); err != nil {
 		t.Fatal(err)
 	}
-	if nodes, _ := s.IntrusionNodes(ctx); !nodes[0].Validated || !nodes[1].Validated {
+	if nodes, _ := s.IntrusionNodes(ctx, WholeFleet); !nodes[0].Validated || !nodes[1].Validated {
 		t.Fatal("les deux références doivent être validées")
 	}
 }
@@ -529,7 +529,7 @@ func TestIntrusionDeltaReadable(t *testing.T) {
 	added := stObs("sudoers", "sudoers:/etc/sudoers.d/evil", "f4")
 	added.Detail = "debian ALL=(ALL) NOPASSWD: ALL"
 	record(t, s, "n1", ranOK("sudoers"), t0.Add(48*time.Hour), mod, added)
-	sigs, _ := s.IntrusionSignals(ctx, "n1", false)
+	sigs, _ := s.IntrusionSignals(ctx, WholeFleet, "n1", false)
 	by := map[string]IntrusionSignal{}
 	for _, g := range sigs {
 		by[g.Change] = g
@@ -552,7 +552,7 @@ func TestIntrusionDeltaReadable(t *testing.T) {
 	again := mod
 	again.Fingerprint, again.Detail = "f5", ""
 	record(t, s, "n1", ranOK("sudoers"), t0.Add(72*time.Hour), again, added)
-	sigs, _ = s.IntrusionSignals(ctx, "n1", false)
+	sigs, _ = s.IntrusionSignals(ctx, WholeFleet, "n1", false)
 	for _, g := range sigs {
 		if g.Change == "modified" && !strings.HasPrefix(g.Before, "fichier du paquet sudo, modifié depuis son installation") {
 			t.Fatalf("après acceptation, l'avant doit être l'état accepté : %+v", g)
@@ -635,7 +635,7 @@ func TestValidateIntrusionLotsPartial(t *testing.T) {
 	}, t0); err != nil {
 		t.Fatal(err)
 	}
-	nodes, _ := s.IntrusionNodes(ctx)
+	nodes, _ := s.IntrusionNodes(ctx, WholeFleet)
 	if n := nodes[0]; !n.Monitored || n.Validated || n.Pending != 1 {
 		t.Fatalf("après validation partielle : %+v", n)
 	}
@@ -692,7 +692,7 @@ func TestValidateIntrusionLotStale(t *testing.T) {
 			t.Errorf("%s : %v", c.name, err)
 		}
 	}
-	nodes, _ := s.IntrusionNodes(ctx)
+	nodes, _ := s.IntrusionNodes(ctx, WholeFleet)
 	if nodes[0].Monitored || nodes[0].Pending != 6 {
 		t.Fatalf("rien ne doit être validé : %+v", nodes[0])
 	}
@@ -726,7 +726,7 @@ func TestValidateIntrusionLotMemberMoved(t *testing.T) {
 			if !errors.Is(err, ErrStale) {
 				t.Fatalf("le port passé hors lot ne doit pas être validé avec l'ancien lot : %v", err)
 			}
-			if nodes, _ := s.IntrusionNodes(ctx); nodes[0].Monitored {
+			if nodes, _ := s.IntrusionNodes(ctx, WholeFleet); nodes[0].Monitored {
 				t.Fatal("rien ne doit être validé")
 			}
 		})

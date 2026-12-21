@@ -80,7 +80,7 @@ func TestPatchesPrimeTransitionOnce(t *testing.T) {
 		t.Fatalf("la veille des correctifs ne pousse plus de message (Run s'en charge quand c'est à faire maintenant) : %d envoi(s)", len(e.bodies))
 	}
 	e.must(WatchPatches(ctx, e.st, e.n, true, now.Add(2*time.Hour)))
-	log, err := e.st.PatchLog(ctx, now)
+	log, err := e.st.PatchLog(ctx, store.WholeFleet, now)
 	if err != nil || len(log) != 1 || log[0].Kind != "vuln" || log[0].Subject != "api" ||
 		!strings.Contains(log[0].Summary, "axios") || !strings.Contains(log[0].Summary, "1.0.1") {
 		t.Errorf("journal : %+v %v", log, err)
@@ -114,7 +114,7 @@ func TestPatchesDisabledStillTracks(t *testing.T) {
 	if len(e.bodies) != 0 {
 		t.Errorf("%d envoi(s) alors que désactivé", len(e.bodies))
 	}
-	if log, _ := e.st.PatchLog(ctx, now.Add(-time.Hour)); len(log) != 1 {
+	if log, _ := e.st.PatchLog(ctx, store.WholeFleet, now.Add(-time.Hour)); len(log) != 1 {
 		t.Errorf("journal : %+v", log)
 	}
 }
@@ -128,7 +128,7 @@ func TestPatchesWithoutNotifier(t *testing.T) {
 	e.must(WatchPatches(ctx, e.st, nil, true, now))
 	e.vuln("GHSA-axios", "axios", 9.8, true, "1.0.1")
 	e.must(WatchPatches(ctx, e.st, nil, true, now))
-	if log, _ := e.st.PatchLog(ctx, now.Add(-time.Hour)); len(log) != 1 || !log[0].Urgent {
+	if log, _ := e.st.PatchLog(ctx, store.WholeFleet, now.Add(-time.Hour)); len(log) != 1 || !log[0].Urgent {
 		t.Errorf("journal : %+v", log)
 	}
 }
@@ -160,13 +160,13 @@ func TestPatchesNewVersion(t *testing.T) {
 	if len(e.bodies) != 0 {
 		t.Fatalf("une nouvelle version n'est jamais poussée (ce n'est pas une urgence) : %d envoi(s)", len(e.bodies))
 	}
-	log, err := e.st.PatchLog(ctx, now.Add(-time.Hour))
+	log, err := e.st.PatchLog(ctx, store.WholeFleet, now.Add(-time.Hour))
 	if err != nil || len(log) != 1 || log[0].Kind != "version" || log[0].Subject != "traefik" ||
 		!strings.Contains(log[0].Summary, "3.1.0") || !strings.Contains(log[0].Summary, "3.3.0") {
 		t.Errorf("journal : %+v %v (flottante et action ne comptent pas)", log, err)
 	}
 	e.must(WatchPatches(ctx, e.st, e.n, true, now))
-	if log, _ := e.st.PatchLog(ctx, now.Add(-time.Hour)); len(log) != 1 {
+	if log, _ := e.st.PatchLog(ctx, store.WholeFleet, now.Add(-time.Hour)); len(log) != 1 {
 		t.Errorf("journal dupliqué : %+v", log)
 	}
 }

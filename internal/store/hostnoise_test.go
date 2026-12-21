@@ -107,7 +107,7 @@ func TestHostNoise(t *testing.T) {
 	if b := got["DEBIAN-CVE-2025-1000"].Installed(); b != "" {
 		t.Errorf("binutils : paquet binaire du même nom, rien à montrer, vu %q", b)
 	}
-	if v, err := st.GetVuln(context.Background(), "DEBIAN-CVE-2025-3000"); err != nil || v.Summary != "Use-after-free in gold linker." {
+	if v, err := st.GetVuln(context.Background(), WholeFleet, "DEBIAN-CVE-2025-3000"); err != nil || v.Summary != "Use-after-free in gold linker." {
 		t.Errorf("fiche : %q %v", v.Summary, err)
 	}
 }

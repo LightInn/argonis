@@ -103,8 +103,12 @@ type UncoveredCluster struct {
 	Missing []string // les autres : leurs pods ne sont vus par personne
 }
 
-// UncoveredNodes : les clusters dont un nœud n'a pas d'Argonis, par nom.
-func (s *Store) UncoveredNodes(ctx context.Context) ([]UncoveredCluster, error) {
+// UncoveredNodes : les clusters dont un nœud n'a pas d'Argonis, par nom ; rien pour un accès
+// limité à un dossier.
+func (s *Store) UncoveredNodes(ctx context.Context, sc Scope) ([]UncoveredCluster, error) {
+	if sc.Limited {
+		return nil, nil
+	}
 	by, err := s.coverage(ctx)
 	if err != nil || len(by) == 0 {
 		return nil, err
@@ -212,7 +216,7 @@ func (u UncoveredCluster) Summary() string {
 // addUnwatched ajoute à la flotte les nœuds de cluster sans Argonis. Restreinte à un dossier,
 // seulement ceux d'un cluster dont une machine du dossier porte des pods.
 func (s *Store) addUnwatched(ctx context.Context, by map[string]*Machine, order *[]string, scoped bool) error {
-	us, err := s.UncoveredNodes(ctx)
+	us, err := s.UncoveredNodes(ctx, ScopeOf(ctx))
 	if err != nil {
 		return err
 	}

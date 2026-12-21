@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 // folderReaderClient ouvre, sans cérémonie, une session par une passkey de lecture limitée au
@@ -31,13 +32,11 @@ func folderReaderClient(t *testing.T, srv *Server, st *store.Store, folder strin
 	return c
 }
 
-// Ce que le lecteur du dossier client-a ne doit jamais voir : la machine et la cible du
-// dossier client-b.
-var otherFolder = []string{"srv-secret", "secret-app", "Appli secrète", "client-b"}
-
 // twoFolders : le parc de seed (vps1, dossier client-a) et une machine d'un autre client,
-// srv-secret, avec sa propre faille (dossier client-b).
-func twoFolders(t *testing.T) (*Server, *store.Store) {
+// srv-secret, avec sa propre faille (dossier client-b), plus ce que la base garde hors des
+// constats dans l'autre dossier et hors de tout dossier (storetest.FolderTraces) : ce que le
+// lecteur de client-a ne doit jamais voir.
+func twoFolders(t *testing.T) (*Server, *store.Store, storetest.Traces) {
 	t.Helper()
 	ctx := context.Background()
 	st := seed(t)
@@ -48,10 +47,11 @@ func twoFolders(t *testing.T) (*Server, *store.Store) {
 		}
 	}
 	must(st.ReplacePackages(ctx, "image:sha256:secret", []store.Pkg{{Ecosystem: "npm", Name: "minimist", Version: "1.2.0"}}, ""))
-	must(st.SyncTargets(ctx, "srv-secret", []store.Target{{
+	secretApp := store.Target{
 		ID: "srv-secret/container:secret", Kind: "container", Name: "secret-app-1", Image: "secret-app:latest",
 		Source: "image:sha256:secret", State: "running", CoolifyUUID: "sec456", CoolifyName: "Appli secrète", CoolifyProject: "Client B", CoolifyGit: "b/app main abc1234",
-	}}, ""))
+	}
+	must(st.SyncTargets(ctx, "srv-secret", []store.Target{secretApp}, ""))
 	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-zzzz-yyyy-xxxx", Summary: "Prototype pollution", Severity: "CRITICAL", Score: 9.8, CVEs: []string{"CVE-2026-2222"}}))
 	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "minimist", Version: "1.2.0"}, []store.PkgVuln{{VulnID: "GHSA-zzzz-yyyy-xxxx", Fixed: "1.2.6"}}))
 	// La même faille sur les deux : sa fiche ne doit nommer que la cible du dossier.
@@ -77,11 +77,15 @@ func twoFolders(t *testing.T) (*Server, *store.Store) {
 		_, err = st.SaveAnnouncements(ctx, "test", []store.Announcement{{ID: strconv.FormatInt(time.Now().UnixNano(), 10), Title: "secret-app 2.0 corrige une faille", Matches: []string{"secret-app"}}})
 		must(err)
 	}
+	tr := storetest.FolderTraces(t, st, secretApp, store.Target{
+		ID: "vps1/container:app123", Kind: "container", Name: "app123-1", Image: "blog:latest",
+		Source: "image:sha256:blog", State: "running", CoolifyUUID: "app123", CoolifyName: "Mon <blog>", CoolifyProject: "Perso / production", CoolifyGit: "me/blog main abc1234",
+	}) // la cible de seed, telle quelle
 	srv, err := New(st, "", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return srv, st
+	return srv, st, tr
 }
 
 // TestFolderReaderSeesOnlyItsFolder parcourt toutes les routes enregistrées, GET et POST, avec
@@ -90,13 +94,13 @@ func twoFolders(t *testing.T) (*Server, *store.Store) {
 // identifiants ou ceux de ses gestes. Toute route hors de folderReaderRoutes est refusée : une
 // route ajoutée sans être relue l'est d'office (plan du tour 7, correction 6).
 func TestFolderReaderSeesOnlyItsFolder(t *testing.T) {
-	srv, st := twoFolders(t)
+	srv, st, tr := twoFolders(t)
 	ctx := context.Background()
 	plan, err := st.Actions(ctx, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := []string{"x", "vps1/container:app123", "srv-secret/container:secret", "GHSA-zzzz-yyyy-xxxx", "GHSA-aaaa-bbbb-cccc", "CVE-2026-2222"}
+	ids := append([]string{"x", "vps1/container:app123", "srv-secret/container:secret", "GHSA-zzzz-yyyy-xxxx", "GHSA-aaaa-bbbb-cccc", "CVE-2026-2222"}, tr.IDs...)
 	for _, a := range plan.Actions {
 		ids = append(ids, a.ID)
 	}
@@ -105,10 +109,21 @@ func TestFolderReaderSeesOnlyItsFolder(t *testing.T) {
 	}
 	// Sans limite, l'autre dossier se voit bien : le parcours ci-dessous prouve quelque chose.
 	adminC := sessionClient(t, srv, st, store.RoleAdmin)
-	for _, p := range []string{"/", "/failles", "/targets/" + url.PathEscape("srv-secret/container:secret")} {
-		if body := adminC.do(http.MethodGet, p, nil, map[string]string{"Accept": "text/html"}).Body.String(); !strings.Contains(body, "srv-secret") && !strings.Contains(body, "Appli secrète") {
-			t.Fatalf("%s : l'administrateur ne voit pas srv-secret", p)
+	for p, want := range map[string]string{
+		"/":        "srv-secret",
+		"/failles": "srv-libre/container:libre", // « Suivies et disparues » : la décision hors dossier
+		"/targets/" + url.PathEscape("srv-secret/container:secret"): "Appli secrète",
+		"/vulns/GHSA-gone-gone-gone":                                "srv-libre", // fiche purgée : l'historique
+		"/vulns/" + tr.Elsewhere:                                    "Appli secrète",
+	} {
+		if body := adminC.do(http.MethodGet, p, nil, map[string]string{"Accept": "text/html"}).Body.String(); !strings.Contains(body, want) {
+			t.Fatalf("%s : l'administrateur ne voit pas %q", p, want)
 		}
+	}
+	// L'administrateur qui filtre un dossier n'y voit pas non plus les décisions des autres
+	// (« Suivies et disparues »).
+	if body := adminC.do(http.MethodGet, "/failles?dossier=client-a", nil, nil).Body.String(); strings.Contains(body, "srv-libre") || strings.Contains(body, "srv-secret") {
+		t.Error("/failles?dossier=client-a : l'administrateur y voit les décisions d'autres dossiers")
 	}
 	c := folderReaderClient(t, srv, st, "client-a")
 	if rec := c.do(http.MethodGet, "/", nil, map[string]string{"Accept": "text/html"}); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Mon &lt;blog&gt;") {
@@ -123,13 +138,21 @@ func TestFolderReaderSeesOnlyItsFolder(t *testing.T) {
 		method, _ := concrete(rt.pattern)
 		for _, id := range ids {
 			path := withParams(rt.pattern, id)
-			for _, q := range []string{"", "?dossier=client-b", "?" + url.Values{"id": {id}, "action": {id}, "q": {"secret"}, "dossier": {"-"}, "etiquette": {""}}.Encode()} {
+			qs := []string{"", "?dossier=client-b", "?" + url.Values{"id": {id}, "action": {id}, "q": {"secret"}, "dossier": {"-"}, "etiquette": {""}}.Encode()}
+			// Le détail d'un geste ne se rend que dans sa partie de la liste (et de l'aperçu).
+			for _, part := range []string{partNow, partUpkeep, partLater, partDecided} {
+				if rt.pattern != "GET "+pathGeste && rt.pattern != "GET "+pathKind {
+					break
+				}
+				qs = append(qs, "?"+url.Values{"id": {id}, paramPart: {part}}.Encode(), "?"+url.Values{"id": {id}, paramPart: {part}, paramPage: {pageApercu}}.Encode())
+			}
+			for _, q := range qs {
 				rec := c.do(method, path+q, nil, map[string]string{"Accept": "text/html", "HX-Request": "true"})
 				body := withoutEcho(rec.Body.String(), id)
 				if !folderReaderRoutes[rt.pattern] && (rec.Code != http.StatusForbidden || !strings.Contains(body, "Accès limité à un dossier")) {
 					t.Errorf("%s %s : %d, refus attendu", method, path+q, rec.Code)
 				}
-				for _, s := range otherFolder {
+				for _, s := range tr.Names {
 					if strings.Contains(body, s) || strings.Contains(body, url.PathEscape(s)) {
 						t.Errorf("%s %s : la réponse (%d) nomme %q, d'un autre dossier", method, path+q, rec.Code, s)
 					}
@@ -143,6 +166,13 @@ func TestFolderReaderSeesOnlyItsFolder(t *testing.T) {
 		}
 		if !readerRoutes[p] {
 			t.Errorf("%s : ouverte au dossier mais pas en lecture", p)
+		}
+	}
+	// Une faille de l'autre dossier seulement répond comme une faille inconnue : pas d'oracle
+	// d'existence.
+	for _, id := range []string{tr.Elsewhere, "GHSA-zzzz-yyyy-xxxx", "CVE-2026-2222", "GHSA-xxxx-inco-nnue"} {
+		if rec := c.do(http.MethodGet, "/vulns/"+id, nil, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("/vulns/%s : %d, 404 attendu comme pour une faille inconnue", id, rec.Code)
 		}
 	}
 	// Le cookie d'un filtre posé avant ne l'élargit pas non plus.
@@ -186,10 +216,10 @@ func slicesContainsAny(as []store.Action, node string) bool {
 // L'invitation en lecture se limite à un dossier connu ; la page Accès dit ce que voit chaque
 // passkey, et la session du lecteur garde son dossier.
 func TestInviteForFolder(t *testing.T) {
-	srv, st := twoFolders(t)
+	srv, st, _ := twoFolders(t)
 	adminC := sessionClient(t, srv, st, store.RoleAdmin)
 	body := adminC.do(http.MethodGet, "/passkeys", nil, nil).Body.String()
-	if !strings.Contains(body, `<option value="client-a">le dossier client-a (1 cible)</option>`) {
+	if !strings.Contains(body, `<option value="client-a">le dossier client-a (2 cibles)</option>`) {
 		t.Fatalf("choix du dossier absent : %s", body)
 	}
 	if body := adminC.do(http.MethodPost, "/passkeys/lecture?dossier=inconnu", nil, nil).Body.String(); !strings.Contains(body, "Dossier inconnu") {

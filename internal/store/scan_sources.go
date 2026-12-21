@@ -148,8 +148,11 @@ func clipError(msg string) string {
 }
 
 // ScanSources : le relevé des sources de toutes les machines, celles d'un secondaire révoqué
-// exceptées ; les sources en échec d'abord.
-func (s *Store) ScanSources(ctx context.Context) ([]ScanSource, error) {
+// exceptées ; les sources en échec d'abord. Rien pour un accès limité à un dossier.
+func (s *Store) ScanSources(ctx context.Context, sc Scope) ([]ScanSource, error) {
+	if sc.Limited { // les sources sont celles des machines
+		return nil, nil
+	}
 	var out []ScanSource
 	// Un nœud Kubernetes coupé (ARGONIS_K3S=false) dont un autre Argonis lit tout le cluster
 	// (chart) n'est pas une source perdue : ses pods sont lus par l'autre.

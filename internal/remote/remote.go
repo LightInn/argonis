@@ -334,15 +334,10 @@ func (s *Server) handle(mux *http.ServeMux, pattern string, h authedHandler) {
 	s.patterns = append(s.patterns, pattern)
 }
 
-// limitedKey marque une requête d'appareil limité à un dossier : la synthèse tait alors ce qui
-// regarde toute la flotte (machines, analyses, journal des correctifs, autres dossiers).
-type limitedKey struct{}
-
-// Limited dit si la requête vient d'un appareil limité à un dossier.
-func Limited(ctx context.Context) bool {
-	v, _ := ctx.Value(limitedKey{}).(bool)
-	return v
-}
+// Limited dit si la requête vient d'un appareil limité à un dossier (store.LimitTo) : la
+// synthèse tait alors ce qui regarde toute la flotte (machines, analyses, journal des
+// correctifs, autres dossiers).
+func Limited(ctx context.Context) bool { return store.AccessFolder(ctx) != "" }
 
 func (s *Server) auth(pattern string, next authedHandler) http.HandlerFunc {
 	open := folderRoutes[pattern]
@@ -367,7 +362,7 @@ func (s *Server) auth(pattern string, next authedHandler) http.HandlerFunc {
 			fail(w, http.StatusForbidden, CodeForbidden, "appareil limité au dossier "+folder+" : route de toute la flotte, ou écriture")
 			return
 		case folder != "":
-			ctx = context.WithValue(store.WithFolder(ctx, folder), limitedKey{}, true)
+			ctx = store.LimitTo(ctx, folder)
 		default:
 			if f := r.URL.Query().Get("folder"); f != "" { // lectures restreintes à un dossier
 				ctx = store.WithFolder(ctx, f)

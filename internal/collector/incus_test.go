@@ -113,7 +113,7 @@ func TestIncusInventory(t *testing.T) {
 			t.Fatalf("cible d'une instance arrêtée encore présente : %+v", tg)
 		}
 	}
-	nodes, _ := st.Nodes(ctx)
+	nodes, _ := st.Nodes(ctx, store.WholeFleet)
 	for _, n := range nodes {
 		if n.Name == "hote.web" {
 			t.Fatal("machine d'une instance arrêtée encore listée")

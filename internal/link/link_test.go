@@ -164,7 +164,7 @@ func TestJoinAndReport(t *testing.T) {
 	if kind, _ := p.st.TakeScanRequests(ctx); kind != "match" {
 		t.Fatalf("une correspondance OSV doit être demandée, got %q", kind)
 	}
-	nodes, _ := p.st.Nodes(ctx)
+	nodes, _ := p.st.Nodes(ctx, store.WholeFleet)
 	if len(nodes) != 2 || nodes[0].Name != "vps2" || nodes[0].LastSeen.IsZero() || nodes[0].Interval != time.Hour {
 		t.Fatalf("machines: %+v", nodes)
 	}

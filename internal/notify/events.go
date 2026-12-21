@@ -82,7 +82,7 @@ func (n *Notifier) Machines(ctx context.Context, now time.Time) error {
 	if len(n.Hooks) == 0 {
 		return nil
 	}
-	nodes, err := n.Store.Nodes(ctx)
+	nodes, err := n.Store.Nodes(ctx, store.WholeFleet)
 	if err != nil {
 		return err
 	}

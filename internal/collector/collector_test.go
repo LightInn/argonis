@@ -174,7 +174,7 @@ func TestFullCycle(t *testing.T) {
 	if fo.fetched != 4 {
 		t.Fatalf("fiches modifiées non relues: %d", fo.fetched)
 	}
-	scans, _ := st.Scans(ctx, 10)
+	scans, _ := st.Scans(ctx, store.WholeFleet, 10)
 	if len(scans) != 3 || scans[0].Kind != KindMatch || scans[0].Status != "ok" {
 		t.Fatalf("historique: %+v", scans)
 	}
@@ -201,7 +201,7 @@ func TestDockerUnavailableKeepsContainers(t *testing.T) {
 	if len(ov.Targets) != 2 {
 		t.Fatalf("Docker injoignable : les conteneurs connus doivent rester listés, got %d cibles", len(ov.Targets))
 	}
-	nodes, _ := st.Nodes(ctx)
+	nodes, _ := st.Nodes(ctx, store.WholeFleet)
 	if len(nodes) != 1 || nodes[0].Role != store.RolePrimary || nodes[0].LastError == "" {
 		t.Fatalf("machine principale: %+v", nodes)
 	}

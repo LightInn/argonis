@@ -251,7 +251,7 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	if err := addServices(ctx, st, out.Targets); err != nil {
 		return Summary{}, err
 	}
-	folders, err := st.Folders(ctx)
+	folders, err := st.Folders(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		return Summary{}, err
 	}
@@ -273,11 +273,11 @@ func addFleet(ctx context.Context, st *store.Store, out *Summary, now time.Time)
 	if Limited(ctx) {
 		return nil
 	}
-	nodes, err := st.Nodes(ctx)
+	nodes, err := st.Nodes(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		return err
 	}
-	scans, err := st.Scans(ctx, 5)
+	scans, err := st.Scans(ctx, store.ScopeOf(ctx), 5)
 	if err != nil {
 		return err
 	}
@@ -336,7 +336,7 @@ func addTrends(ctx context.Context, st *store.Store, out *Summary, now time.Time
 	if Limited(ctx) {
 		return nil // le journal des correctifs nomme les cibles de toute la flotte
 	}
-	patches, err := st.PatchLog(ctx, now.Add(-store.PatchKeep))
+	patches, err := st.PatchLog(ctx, store.ScopeOf(ctx), now.Add(-store.PatchKeep))
 	if err != nil {
 		return err
 	}
@@ -466,7 +466,7 @@ func BuildRemediation(ctx context.Context, st *store.Store, targetID, vulnID str
 	}
 	f := fs[0]
 	details := ""
-	if v, err := st.GetVuln(ctx, f.VulnID); err == nil {
+	if v, err := st.GetVuln(ctx, store.ScopeOf(ctx), f.VulnID); err == nil {
 		details = v.Details
 	}
 	return Remediation{
@@ -490,7 +490,7 @@ func (s *Server) remediation(ctx context.Context, w http.ResponseWriter, r *http
 }
 
 func (s *Server) vuln(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
-	v, err := s.Store.GetVuln(ctx, r.PathValue("id"))
+	v, err := s.Store.GetVuln(ctx, store.ScopeOf(ctx), r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound, CodeNotFound, "faille inconnue")
 		return

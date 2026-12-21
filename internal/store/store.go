@@ -530,8 +530,12 @@ func (s *Store) MarkInterrupted(ctx context.Context) error {
 	return err
 }
 
-// Scans renvoie les dernières exécutions, la plus récente d'abord.
-func (s *Store) Scans(ctx context.Context, limit int) ([]Scan, error) {
+// Scans renvoie les dernières exécutions, la plus récente d'abord ; rien pour un accès limité
+// à un dossier.
+func (s *Store) Scans(ctx context.Context, sc Scope, limit int) ([]Scan, error) {
+	if sc.Limited { // le journal des analyses nomme toutes les machines
+		return nil, nil
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, started_at, COALESCE(finished_at,''), status, message, phase, detail, done, total, progress_at FROM scans ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -1160,9 +1164,16 @@ ON CONFLICT(id) DO UPDATE SET summary=excluded.summary, details=excluded.details
 	})
 }
 
-// GetVuln lit une fiche.
-func (s *Store) GetVuln(ctx context.Context, id string) (Vuln, error) {
+// GetVuln lit une fiche. Pour un accès limité à un dossier (sc.Limited), seulement celle
+// d'une faille que le dossier a ou a eue (constat, historique, suivi) : une autre répond
+// sql.ErrNoRows, comme une faille inconnue, sans dire qu'elle existe ailleurs.
+func (s *Store) GetVuln(ctx context.Context, sc Scope, id string) (Vuln, error) {
 	var v Vuln
+	if ok, err := s.vulnInScope(ctx, sc, id); err != nil {
+		return v, err
+	} else if !ok {
+		return v, sql.ErrNoRows
+	}
 	var cves, pub, mod, refs string
 	err := s.db.QueryRowContext(ctx, `SELECT id, summary, details, severity, score, cves, published, modified, refs, raw FROM vulns WHERE id=?`, id).
 		Scan(&v.ID, &v.Summary, &v.Details, &v.Severity, &v.Score, &cves, &pub, &mod, &refs, &v.Raw)

@@ -43,10 +43,10 @@ func TestVulnGoneAfterPurge(t *testing.T) {
 	must(st.ReplacePackages(ctx, "host:h1", []store.Pkg{{Ecosystem: old.Ecosystem, Name: old.Name, Version: "7.0.15-1", Location: "var/lib/dpkg/status"}}, ""))
 	must(st.RecordHistory(ctx))
 	must(st.PruneSources(ctx))
-	if _, err := st.GetVuln(ctx, id); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := st.GetVuln(ctx, store.WholeFleet, id); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("la fiche devait être purgée : %v", err)
 	}
-	if got, err := st.VulnIDForCVE(ctx, id); !errors.Is(err, sql.ErrNoRows) {
+	if got, err := st.VulnIDForCVE(ctx, store.WholeFleet, id); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("le numéro renvoie encore vers %q", got)
 	}
 

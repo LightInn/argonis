@@ -106,7 +106,7 @@ func statusBase(ctx context.Context, path string, now time.Time) (base, collecto
 
 // sourceLines : une ligne par source de la dernière analyse de chaque machine.
 func sourceLines(ctx context.Context, st *store.Store, now time.Time) []statusLine {
-	ss, err := st.ScanSources(ctx)
+	ss, err := st.ScanSources(ctx, store.WholeFleet)
 	if err != nil {
 		return nil
 	}
@@ -152,7 +152,7 @@ func collectorStatus(ctx context.Context, st *store.Store, now time.Time) status
 
 // lastScan : la dernière analyse en une expression.
 func lastScan(ctx context.Context, st *store.Store, now time.Time) string {
-	scans, err := st.Scans(ctx, 1)
+	scans, err := st.Scans(ctx, store.WholeFleet, 1)
 	if err != nil || len(scans) == 0 {
 		return "aucune analyse"
 	}

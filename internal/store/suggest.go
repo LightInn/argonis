@@ -51,8 +51,12 @@ func (s *Store) FleetRules(ctx context.Context) (folders, labels string, err err
 
 // RuleSuggestions propose les rangements utiles : chacun fait au moins deux parts de la
 // flotte (deux dossiers, ou un dossier et des cibles hors de lui) et ajoute au moins une
-// règle aux règles en vigueur, sans reprendre un nom de dossier déjà réglé.
-func (s *Store) RuleSuggestions(ctx context.Context) ([]RuleSuggestion, error) {
+// règle aux règles en vigueur, sans reprendre un nom de dossier déjà réglé. Rien pour un accès
+// limité à un dossier.
+func (s *Store) RuleSuggestions(ctx context.Context, sc Scope) ([]RuleSuggestion, error) {
+	if sc.Limited { // elles rangent toute la flotte
+		return nil, nil
+	}
 	sn, err := s.snapAll(ctx)
 	if err != nil {
 		return nil, err
@@ -214,7 +218,7 @@ func suggestable(v string) bool {
 
 // Suggestion : le rangement proposé de cette clé (faux : il n'y a rien à proposer).
 func (s *Store) Suggestion(ctx context.Context, key string) (RuleSuggestion, bool, error) {
-	all, err := s.RuleSuggestions(ctx)
+	all, err := s.RuleSuggestions(ctx, WholeFleet)
 	if err != nil {
 		return RuleSuggestion{}, false, err
 	}

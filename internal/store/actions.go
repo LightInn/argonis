@@ -49,6 +49,7 @@ const (
 
 // Action est un geste à faire et ce qu'il corrige.
 type Action struct {
+	scope     Scope // dossier et étiquette du plan d'où vient le geste (Scope)
 	ID        string
 	Kind      string
 	Title     string
@@ -363,6 +364,10 @@ func (s *Store) Actions(ctx context.Context, projectFilter, targetFilter string)
 	return p.only(projectFilter, targetFilter), nil
 }
 
+// Scope : le dossier et l'étiquette du plan d'où vient le geste (vide : toute la flotte). Ce
+// qui se lit à part du plan (revérifications) se lit dans ce périmètre.
+func (a *Action) Scope() Scope { return a.scope }
+
 // only : le plan restreint à un projet et à une cible ("" : sans restriction).
 func (p ActionPlan) only(projectFilter, targetFilter string) ActionPlan {
 	out := ActionPlan{NoRepo: p.NoRepo}
@@ -629,7 +634,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		return ActionPlan{}, err
 	}
 	acc := serviceGestures(sn, links, now)
-	versions, err := s.coverageActions(ctx, acc)
+	versions, err := s.coverageActions(ctx, sn, acc)
 	if err != nil {
 		return ActionPlan{}, err
 	}
@@ -647,6 +652,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	}
 	for _, x := range acc {
 		a := x.finish(c.scopeVulns)
+		a.scope = sn.scope
 		a.Steps, a.Command = stepsOf(&a, x, hostCmds, now)
 		s.autoUpdateAction(ctx, &a, x, autos, now)
 		a.Notes = notesIn(a.Steps)

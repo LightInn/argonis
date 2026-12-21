@@ -333,7 +333,7 @@ func (b *lockBench) gen() int64 {
 
 // lastScanOK : la dernière analyse a réussi sans fiche perdue.
 func (b *lockBench) lastScanOK(ctx context.Context) error {
-	scans, err := b.coll.Scans(ctx, 1)
+	scans, err := b.coll.Scans(ctx, store.WholeFleet, 1)
 	if err != nil || len(scans) == 0 {
 		return err
 	}

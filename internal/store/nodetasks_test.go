@@ -52,7 +52,7 @@ func TestNodeTasks(t *testing.T) {
 	}
 	must(t, st.FinishNodeTask(ctx, "vps2", id, true, "inventaire envoyé"))
 
-	nodes, err := st.Nodes(ctx)
+	nodes, err := st.Nodes(ctx, WholeFleet)
 	must(t, err)
 	var vps2 Node
 	for _, n := range nodes {
@@ -82,7 +82,7 @@ func TestNodeTaskExpires(t *testing.T) {
 	if _, ok, _ := st.TakeNodeTask(ctx, "vps2", ""); ok {
 		t.Fatal("tâche périmée remise")
 	}
-	nodes, _ := st.Nodes(ctx)
+	nodes, _ := st.Nodes(ctx, WholeFleet)
 	if nodes[0].Task == nil || nodes[0].Task.Status != TaskExpired {
 		t.Fatalf("tâche : %+v", nodes[0].Task)
 	}
@@ -123,7 +123,7 @@ func TestRemoveNode(t *testing.T) {
 	must(t, err)
 
 	must(t, st.RemoveNode(ctx, "srv-b"))
-	nodes, err := st.Nodes(ctx)
+	nodes, err := st.Nodes(ctx, WholeFleet)
 	must(t, err)
 	for _, n := range nodes {
 		if n.Name == "srv-b" {
@@ -155,7 +155,7 @@ func TestTouchNodeDoesNotResurrectASecondary(t *testing.T) {
 	// l'envoi en cours écrit ses cibles, puis se signale
 	must(t, st.SyncTargets(ctx, "srv-b", []Target{{ID: "srv-b/host", Kind: KindHost, Name: "srv-b", Source: "host:srv-b"}}, ""))
 	must(t, st.TouchNode(ctx, "srv-b", RoleSecondary, "v1", time.Hour, ""))
-	nodes, err := st.Nodes(ctx)
+	nodes, err := st.Nodes(ctx, WholeFleet)
 	must(t, err)
 	if len(nodes) != 0 {
 		t.Fatalf("la machine supprimée est revenue : %+v", nodes)

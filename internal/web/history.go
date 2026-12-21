@@ -85,7 +85,7 @@ func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 		d.Day, d.Period = day, ""
 	}
 	var err error
-	if d.Stats, err = s.Store.HistoryStats(ctx, historyDays, time.Local); err != nil {
+	if d.Stats, err = s.Store.HistoryStats(ctx, store.ScopeOf(ctx), historyDays, time.Local); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -104,7 +104,7 @@ func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 	} else if n, err := strconv.Atoi(d.Period); err == nil {
 		f.Since = startOfDay(time.Now()).AddDate(0, 0, -(n - 1))
 	}
-	evs, more, err := s.Store.History(ctx, f)
+	evs, more, err := s.Store.History(ctx, store.ScopeOf(ctx), f)
 	if err != nil {
 		s.fail(w, err)
 		return

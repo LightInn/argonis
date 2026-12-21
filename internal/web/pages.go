@@ -115,15 +115,16 @@ func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
 	ctx := r.Context()
 	d := overviewData{scope: scopeOf(r), Tab: "overview", Version: s.Version, NoSelfUpdate: s.NoSelfUpdate, Now: time.Now()}
 	if sessionFolder(ctx) != "" {
-		// Accès limité à un dossier : rien de ce qui regarde toute la flotte (machines,
-		// intrusions, analyses, mise à jour, journal des correctifs), qui nommerait les autres.
+		// Accès limité à un dossier : ni l'état des analyses ni les invites de l'administrateur
+		// (mise à jour, première installation, adresse en clair). Machines, intrusions et
+		// journal des correctifs ne lui sont de toute façon pas lus (store.Scope).
 		return d, nil
 	}
 	var err error
 	if d.Status, err = s.statusData(r); err != nil {
 		return d, err
 	}
-	nodes, err := s.Store.Nodes(ctx)
+	nodes, err := s.Store.Nodes(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		return d, err
 	}
@@ -146,7 +147,7 @@ func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
 	if d.Clear, err = s.clearWarning(r); err != nil {
 		return d, err
 	}
-	d.Patches, err = s.Store.PatchLog(ctx, d.Now.Add(-store.PatchKeep))
+	d.Patches, err = s.Store.PatchLog(ctx, store.ScopeOf(ctx), d.Now.Add(-store.PatchKeep))
 	return d, err
 }
 
@@ -159,7 +160,7 @@ type intrusionAlert struct {
 // intrusionAlerts liste, par machine, les signaux d'intrusion actifs dès que l'un d'eux est
 // critique ou haut, et le plus grave de ceux encore ouverts (personne ne s'en occupe).
 func (s *Server) intrusionAlerts(ctx context.Context) ([]intrusionAlert, *breach, error) {
-	sigs, err := s.Store.IntrusionSignals(ctx, "", false)
+	sigs, err := s.Store.IntrusionSignals(ctx, store.ScopeOf(ctx), "", false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -236,11 +237,8 @@ func overviewRows(actions []store.Action) (ready []store.Action, p actionParts) 
 // courbe des failles à traiter.
 func (s *Server) overviewScenes(r *http.Request, d *overviewData) error {
 	d.Map = mapScene(store.MergeReplicas(d.Overview.Targets), d.Plan.Actions) // une case par charge de travail
-	if sessionFolder(r.Context()) != "" {
-		return nil // la courbe compte toute la flotte
-	}
 	var err error
-	if d.History, err = s.Store.HistoryStats(r.Context(), historyDays, time.Local); err != nil {
+	if d.History, err = s.Store.HistoryStats(r.Context(), store.ScopeOf(r.Context()), historyDays, time.Local); err != nil {
 		return err
 	}
 	d.Line = lineScene(d.History.Days)
@@ -400,7 +398,7 @@ func (d *projetsData) fleet(ctx context.Context, st *store.Store) error {
 // uncovered : les clusters dont des nœuds n'ont pas d'Argonis, parmi ceux de la flotte affichée
 // (shown : restreinte à un dossier, elle n'a que les clusters du dossier).
 func (d *projetsData) uncovered(ctx context.Context, st *store.Store, shown map[string]bool) error {
-	us, err := st.UncoveredNodes(ctx)
+	us, err := st.UncoveredNodes(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		return err
 	}
@@ -421,7 +419,7 @@ func (s *Server) placeNames(ctx context.Context, d *projetsData) error {
 	if sessionFolder(ctx) != "" {
 		return nil
 	}
-	folders, err := s.Store.Folders(ctx)
+	folders, err := s.Store.Folders(ctx, store.ScopeOf(ctx))
 	for _, f := range folders {
 		d.Names = append(d.Names, f.Name)
 	}
@@ -534,7 +532,7 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	resolved, err := s.Store.ResolvedTriage(ctx)
+	resolved, err := s.Store.ResolvedTriage(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		s.fail(w, err)
 		return

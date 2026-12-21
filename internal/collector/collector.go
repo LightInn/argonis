@@ -792,7 +792,7 @@ func (m *matchRun) loadKnown(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		sv, err := m.c.Store.GetVuln(ctx, id)
+		sv, err := m.c.Store.GetVuln(ctx, store.WholeFleet, id)
 		var v *osvschema.Vulnerability
 		if err == nil {
 			v, err = osv.ParseVuln([]byte(sv.Raw))

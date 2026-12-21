@@ -428,11 +428,22 @@ type HistoryFilter struct {
 	VulnID   string // une seule faille (ses apparitions, disparitions et décisions)
 	Offset   int
 	Limit    int
+
+	only string // cibles du périmètre (tableau JSON), "" : toutes
 }
 
-// History renvoie le journal, le plus récent d'abord : failles apparues et disparues,
-// décisions de suivi.
-func (s *Store) History(ctx context.Context, f HistoryFilter) ([]HistoryEvent, bool, error) {
+// History renvoie le journal du périmètre sc, le plus récent d'abord : failles apparues et
+// disparues, décisions de suivi. Restreint à un dossier ou une étiquette, il ne garde que
+// les événements de leurs cibles (présentes ou retirées), sans les décisions sur un geste
+// entier, qui n'appartiennent à aucune cible.
+func (s *Store) History(ctx context.Context, sc Scope, f HistoryFilter) ([]HistoryEvent, bool, error) {
+	in, err := s.targetsIn(ctx, sc)
+	if err != nil {
+		return nil, false, err
+	}
+	if in != nil {
+		f.only = idList(in)
+	}
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 100
@@ -456,7 +467,7 @@ func (s *Store) History(ctx context.Context, f HistoryFilter) ([]HistoryEvent, b
 	}
 	args = append(args, limit+1, f.Offset)
 	var out []HistoryEvent
-	err := s.each(ctx, strings.Join(q, " UNION ALL ")+` ORDER BY 1 DESC LIMIT ? OFFSET ?`, func(r *sql.Rows) error {
+	err = s.each(ctx, strings.Join(q, " UNION ALL ")+` ORDER BY 1 DESC LIMIT ? OFFSET ?`, func(r *sql.Rows) error {
 		var e HistoryEvent
 		var at, opened string
 		if err := r.Scan(&at, &e.Kind, &e.TargetID, &e.TargetName, &e.Project, &e.VulnID, &e.Package, &e.Version, &e.ToVersion,
@@ -509,6 +520,10 @@ func eventsQuery(f HistoryFilter, kinds []string, since, until string) (string, 
 		cond += ` AND vuln_id = ?`
 		args = append(args, f.VulnID)
 	}
+	if f.only != "" {
+		cond += ` AND target_id IN (SELECT value FROM json_each(?))`
+		args = append(args, f.only)
+	}
 	return cond, args
 }
 
@@ -521,7 +536,11 @@ func triageQuery(f HistoryFilter, since, until string) (string, []any) {
 		cond += ` AND l.vuln_id = ?`
 		args = append(args, f.VulnID)
 	}
-	if f.TargetID != "" || f.VulnID != "" {
+	if f.only != "" {
+		cond += ` AND l.target_id IN (SELECT value FROM json_each(?))`
+		args = append(args, f.only)
+	}
+	if f.TargetID != "" || f.VulnID != "" || f.only != "" {
 		if f.TargetID != "" {
 			cond += ` AND l.target_id = ?`
 			args = append(args, f.TargetID)
@@ -563,11 +582,23 @@ type HistoryStats struct {
 	ResolvedAllTime int
 }
 
-// HistoryStats calcule les compteurs des derniers jours (pertinentes seulement).
-func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) (HistoryStats, error) {
+// HistoryStats calcule les compteurs des derniers jours (pertinentes seulement) du périmètre
+// sc. Restreint à un dossier ou une étiquette, il ne compte que les événements et décisions
+// de leurs cibles ; le relevé quotidien des failles ouvertes, qui compte toute la flotte, n'y
+// est pas lu : Open et Urgent viennent alors des constats du périmètre, les jours passés
+// restent inconnus.
+func (s *Store) HistoryStats(ctx context.Context, sc Scope, days int, loc *time.Location) (HistoryStats, error) {
 	var st HistoryStats
 	if loc == nil {
 		loc = time.Local
+	}
+	in, err := s.targetsIn(ctx, sc)
+	if err != nil {
+		return st, err
+	}
+	q := statsScope{}
+	if in != nil {
+		q.only = idList(in)
 	}
 	if v, _ := s.Meta(ctx, MetaHistorySince); v != "" {
 		st.Since = ParseTime(v)
@@ -577,27 +608,76 @@ func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) 
 	if w.month.Before(w.start) {
 		fromS = w.month.UTC().Format(time.RFC3339)
 	}
-	if err := s.each(ctx, `SELECT at, kind, opened_at, priority, kev, severity FROM history_events WHERE relevance = ? AND at >= ?`, func(r *sql.Rows) error {
+	if err := s.each(ctx, `SELECT at, kind, opened_at, priority, kev, severity FROM history_events WHERE relevance = ? AND at >= ?`+q.cond(), func(r *sql.Rows) error {
 		var e statsEvent
 		if err := r.Scan(&e.at, &e.kind, &e.opened, &e.prio, &e.kev, &e.sev); err != nil {
 			return err
 		}
 		w.event(e)
 		return nil
-	}, relevance.Relevant, fromS); err != nil {
+	}, q.args(relevance.Relevant, fromS)...); err != nil {
 		return st, err
 	}
-	if err := s.each(ctx, `SELECT at FROM triage_log WHERE at >= ? UNION ALL SELECT at FROM action_decision_log WHERE at >= ?`, func(r *sql.Rows) error {
+	decisions, args := q.decisions(fromS)
+	if err := s.each(ctx, decisions, func(r *sql.Rows) error {
 		var at string
 		if err := r.Scan(&at); err != nil {
 			return err
 		}
 		w.triage(ParseTime(at).In(loc))
 		return nil
-	}, fromS, fromS); err != nil {
+	}, args...); err != nil {
 		return st, err
 	}
-	if err := s.each(ctx, `SELECT day, relevant, urgent FROM history_daily WHERE day >= ? ORDER BY day`, func(r *sql.Rows) error {
+	if in == nil {
+		err = s.dailyOpen(ctx, &st, w)
+	} else {
+		err = s.scopedOpen(ctx, &st, sc)
+	}
+	if err != nil {
+		return st, err
+	}
+	if len(w.ages) > 0 {
+		slices.Sort(w.ages)
+		st.MedianFixAge = w.ages[len(w.ages)/2]
+	}
+	err = s.historyTotals(ctx, &st, w.week, q)
+	return st, err
+}
+
+// statsScope restreint les compteurs aux cibles d'un périmètre.
+type statsScope struct {
+	only string // cibles (tableau JSON), "" : toute la flotte
+}
+
+// cond : la condition à ajouter à une requête sur une table qui a target_id.
+func (q statsScope) cond() string {
+	if q.only == "" {
+		return ""
+	}
+	return ` AND target_id IN (SELECT value FROM json_each(?))`
+}
+
+// args : les arguments d'une requête suivie de cond.
+func (q statsScope) args(a ...any) []any {
+	if q.only != "" {
+		a = append(a, q.only)
+	}
+	return a
+}
+
+// decisions : la requête des décisions depuis from. Celles sur un geste entier
+// n'appartiennent à aucune cible : seulement pour toute la flotte.
+func (q statsScope) decisions(from string) (string, []any) {
+	if q.only != "" {
+		return `SELECT at FROM triage_log WHERE at >= ?` + q.cond(), q.args(from)
+	}
+	return `SELECT at FROM triage_log WHERE at >= ? UNION ALL SELECT at FROM action_decision_log WHERE at >= ?`, []any{from, from}
+}
+
+// dailyOpen : les failles ouvertes de chaque jour, d'après le relevé quotidien de la flotte.
+func (s *Store) dailyOpen(ctx context.Context, st *HistoryStats, w *statsWindow) error {
+	return s.each(ctx, `SELECT day, relevant, urgent FROM history_daily WHERE day >= ? ORDER BY day`, func(r *sql.Rows) error {
 		var day string
 		var open, urgent int
 		if err := r.Scan(&day, &open, &urgent); err != nil {
@@ -608,26 +688,48 @@ func (s *Store) HistoryStats(ctx context.Context, days int, loc *time.Location) 
 		}
 		st.Open, st.Urgent = open, urgent
 		return nil
-	}, w.start.AddDate(0, 0, -1).Format(time.DateOnly)); err != nil {
-		return st, err
+	}, w.start.AddDate(0, 0, -1).Format(time.DateOnly))
+}
+
+// scopedOpen : les failles ouvertes du périmètre, comptées sur ses constats comme le relevé
+// quotidien les compte sur la flotte ; celles des soirs passés, à rebours de ses événements
+// (ouvertes un soir : celles du lendemain soir, moins les apparues, plus les disparues du
+// lendemain), depuis le début du suivi.
+func (s *Store) scopedOpen(ctx context.Context, st *HistoryStats, sc Scope) error {
+	sn, err := s.snapAll(ctx)
+	if err != nil {
+		return err
 	}
-	if len(w.ages) > 0 {
-		slices.Sort(w.ages)
-		st.MedianFixAge = w.ages[len(w.ages)/2]
+	var day dailyCounts
+	seen := map[historyKey]bool{}
+	sn.inFolder(sc.Folder, sc.Label).each(FindingFilter{All: true}, func(f *Finding) {
+		k := historyKey{f.TargetID, f.VulnID, f.Ecosystem, f.Package}
+		if !seen[k] && !f.Dismissed() {
+			day.count(f)
+		}
+		seen[k] = true
+	})
+	st.Open, st.Urgent = day.relevant, day.urgent
+	if st.Since.IsZero() {
+		return nil
 	}
-	err := s.historyTotals(ctx, &st, w.week)
-	return st, err
+	open := st.Open
+	for i := len(st.Days) - 1; i >= 0 && !st.Days[i].Day.AddDate(0, 0, 1).Before(st.Since); i-- {
+		st.Days[i].Open = max(open, 0)
+		open += st.Days[i].Resolved - st.Days[i].New
+	}
+	return nil
 }
 
 // historyTotals : les failles apparues cette semaine et toujours ouvertes, et toutes celles
 // disparues depuis le début du suivi.
-func (s *Store) historyTotals(ctx context.Context, st *HistoryStats, week time.Time) error {
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_open WHERE relevance = ? AND opened_at >= ? AND opened_at > ?`,
-		relevance.Relevant, week.UTC().Format(time.RFC3339), st.Since.UTC().Format(time.RFC3339)).Scan(&st.OpenedThisWeek); err != nil {
+func (s *Store) historyTotals(ctx context.Context, st *HistoryStats, week time.Time, q statsScope) error {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_open WHERE relevance = ? AND opened_at >= ? AND opened_at > ?`+q.cond(),
+		q.args(relevance.Relevant, week.UTC().Format(time.RFC3339), st.Since.UTC().Format(time.RFC3339))...).Scan(&st.OpenedThisWeek); err != nil {
 		return err
 	}
-	return s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_events WHERE relevance = ? AND kind IN (?, ?, ?, ?)`,
-		relevance.Relevant, EventFixed, EventRemoved, EventGone, EventWithdrawn).Scan(&st.ResolvedAllTime)
+	return s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_events WHERE relevance = ? AND kind IN (?, ?, ?, ?)`+q.cond(),
+		q.args(relevance.Relevant, EventFixed, EventRemoved, EventGone, EventWithdrawn)...).Scan(&st.ResolvedAllTime)
 }
 
 // statsWindow range les événements des derniers jours : par jour, et dans les totaux du

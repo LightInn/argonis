@@ -159,7 +159,7 @@ type ArgonisState struct {
 
 // ArgonisLagging lit l'état de la flotte : machines en retard sur la dernière version publiée.
 func (s *Store) ArgonisLagging(ctx context.Context, now time.Time) (ArgonisState, error) {
-	nodes, err := s.Nodes(ctx)
+	nodes, err := s.Nodes(ctx, WholeFleet)
 	if err != nil {
 		return ArgonisState{}, err
 	}

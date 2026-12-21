@@ -76,7 +76,7 @@ func (s *Store) Machines(ctx context.Context, now time.Time) ([]Machine, error) 
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := s.Nodes(ctx)
+	nodes, err := s.Nodes(ctx, ScopeOf(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -172,11 +172,11 @@ func countGestures(by map[string]*Machine, actions []Action) {
 
 // addIntrusion pose l'état du contrôle d'intrusion des machines qui en ont un.
 func (s *Store) addIntrusion(ctx context.Context, by map[string]*Machine, now time.Time) error {
-	ins, err := s.IntrusionNodes(ctx)
+	ins, err := s.IntrusionNodes(ctx, ScopeOf(ctx))
 	if err != nil || len(ins) == 0 {
 		return err
 	}
-	sigs, err := s.IntrusionSignals(ctx, "", false)
+	sigs, err := s.IntrusionSignals(ctx, ScopeOf(ctx), "", false)
 	if err != nil {
 		return err
 	}

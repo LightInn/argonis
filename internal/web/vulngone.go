@@ -28,7 +28,7 @@ type vulnGone struct {
 // introuvable s'il n'en sait rien (adresse inventée ou mal recopiée).
 func (s *Server) vulnGone(w http.ResponseWriter, r *http.Request, key string) {
 	id := r.PathValue("id")
-	events, more, err := s.Store.History(r.Context(), store.HistoryFilter{VulnID: id, Noise: true, Limit: goneEvents})
+	events, more, err := s.Store.History(r.Context(), store.ScopeOf(r.Context()), store.HistoryFilter{VulnID: id, Noise: true, Limit: goneEvents})
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -37,7 +37,7 @@ func (s *Server) vulnGone(w http.ResponseWriter, r *http.Request, key string) {
 		// Une adresse tapée en minuscules (« cve-2025-1234 ») : l'historique la connaît sous
 		// son écriture d'origine.
 		for _, alt := range idSpellings(id) {
-			if ev, _, err := s.Store.History(r.Context(), store.HistoryFilter{VulnID: alt, Noise: true, Limit: 1}); err == nil && len(ev) > 0 {
+			if ev, _, err := s.Store.History(r.Context(), store.ScopeOf(r.Context()), store.HistoryFilter{VulnID: alt, Noise: true, Limit: 1}); err == nil && len(ev) > 0 {
 				http.Redirect(w, r, "/vulns/"+url.PathEscape(alt), http.StatusFound)
 				return
 			}

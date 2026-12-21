@@ -103,7 +103,7 @@ func (s *Server) sceneData(r *http.Request) (sceneJSON, error) {
 		return d, err
 	}
 	d.Running = st.Running
-	nodes, err := s.Store.Nodes(ctx)
+	nodes, err := s.Store.Nodes(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		return d, err
 	}
@@ -120,7 +120,7 @@ func (s *Server) sceneData(r *http.Request) (sceneJSON, error) {
 			d.Fog = max(d.Fog, days)
 		}
 	}
-	evs, _, err := s.Store.History(ctx, store.HistoryFilter{Kind: "resolved", Limit: 1})
+	evs, _, err := s.Store.History(ctx, store.ScopeOf(ctx), store.HistoryFilter{Kind: "resolved", Limit: 1})
 	if err != nil {
 		return d, err
 	}
@@ -132,7 +132,7 @@ func (s *Server) sceneData(r *http.Request) (sceneJSON, error) {
 		return d, err
 	}
 	d.Alerts = len(as)
-	sigs, err := s.Store.IntrusionSignals(ctx, "", false)
+	sigs, err := s.Store.IntrusionSignals(ctx, store.ScopeOf(ctx), "", false)
 	if err != nil {
 		return d, err
 	}
@@ -215,17 +215,17 @@ func (s *Server) alertItems(r *http.Request) ([]alertItem, error) {
 		return nil, err
 	}
 	out := scanAlerts(st)
-	nodes, err := s.Store.Nodes(ctx)
+	nodes, err := s.Store.Nodes(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		return nil, err
 	}
 	out = append(out, nodeAlerts(nodes, now)...)
-	sigs, err := s.Store.IntrusionSignals(ctx, "", false)
+	sigs, err := s.Store.IntrusionSignals(ctx, store.ScopeOf(ctx), "", false)
 	if err != nil {
 		return nil, err
 	}
 	out = append(out, intrusionAlerts(sigs)...)
-	evs, _, err := s.Store.History(ctx, store.HistoryFilter{Since: now.Add(-24 * time.Hour), Kind: store.EventNew, Limit: 500})
+	evs, _, err := s.Store.History(ctx, store.ScopeOf(ctx), store.HistoryFilter{Since: now.Add(-24 * time.Hour), Kind: store.EventNew, Limit: 500})
 	if err != nil {
 		return nil, err
 	}

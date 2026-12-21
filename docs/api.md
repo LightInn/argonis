@@ -151,7 +151,7 @@ Une cible peut être rangée dans un dossier (au plus un) et porter des étiquet
 ### Appareil limité à un dossier (v0.19)
 Un code d'appairage peut être limité à un dossier (dashboard, ou `argonis device pair --dossier nom`). L'appareil appairé ne lit que ce dossier et n'écrit rien :
 - Routes ouvertes : `GET /api/v1/summary`, `/findings`, `/vulns/{id}`, `/remediation`, `/actions`, et `DELETE /api/v1/session` et `/api/v1/pair/{id}` (lui-même). Toute autre route répond 403 `forbidden` (suivi, décisions, PR, historique, veille, intrusions, réglages, mise à jour), y compris une route ajoutée plus tard tant qu'elle n'est pas classée.
-- Le dossier est imposé : les paramètres `folder` et `label` sont ignorés, une cible d'un autre dossier est `not_found`.
+- Le dossier est imposé : les paramètres `folder` et `label` sont ignorés, une cible d'un autre dossier est `not_found`, et `GET /api/v1/vulns/{id}` d'une faille que le dossier n'a pas et n'a jamais eue aussi, comme une faille inconnue (rien ne dit qu'elle existe ailleurs).
 - `GET /api/v1/summary` : `folder` est le dossier de l'appareil, `folders[]` ne contient que lui, `nodes[]` et `patches[]` sont vides, `last_scan` est absent (ils nomment toute la flotte).
 - Le client qui reçoit `forbidden` masque la fonction (ni nouvel essai ni déconnexion).
 

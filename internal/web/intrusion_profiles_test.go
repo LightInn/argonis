@@ -28,7 +28,7 @@ func TestIntrusionProfilesOnboarding(t *testing.T) {
 			if err := intrusiontest.Pass(ctx, st, p.Name, p.Build(), time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			nodes, _ := st.IntrusionNodes(ctx)
+			nodes, _ := st.IntrusionNodes(ctx, store.WholeFleet)
 			if r := nodes[0].LastRun; r == nil || !r.OK || len(r.Unreadable) != 0 {
 				t.Fatalf("passage : %+v", r)
 			}
@@ -143,7 +143,7 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 		!strings.Contains(w.Body.String(), "Le lot « Connexions SSH de alice depuis 7 adresses » a changé depuis l'affichage : rien n'est validé") {
 		t.Fatalf("lot changé : %d %s", w.Code, w.Body)
 	}
-	if nodes, _ := st.IntrusionNodes(ctx); nodes[0].Monitored {
+	if nodes, _ := st.IntrusionNodes(ctx, store.WholeFleet); nodes[0].Monitored {
 		t.Fatal("rien ne doit être validé quand un lot a changé")
 	}
 	if w := post(t, h, "/intrusions/validate", url.Values{"node": {"srv-a"}, "lots": {"1"}}, true); w.Code != http.StatusBadRequest || w.Header().Get("HX-Refresh") != "" {
@@ -159,7 +159,7 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 		w.Body.String() != "9 lots validés : 192 éléments ; 11 restent à regarder." {
 		t.Fatalf("validation des lots : %d %q", w.Code, w.Body)
 	}
-	nodes, _ := st.IntrusionNodes(ctx)
+	nodes, _ := st.IntrusionNodes(ctx, store.WholeFleet)
 	if n := nodes[0]; !n.Monitored || n.Validated || n.Pending != 12 {
 		t.Fatalf("surveillée, 12 éléments en attente (11 lignes) attendus : %+v", n)
 	}
@@ -177,7 +177,7 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 	if err := intrusiontest.Pass(ctx, st, "srv-a", m, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	sigs, _ := st.IntrusionSignals(ctx, "srv-a", false)
+	sigs, _ := st.IntrusionSignals(ctx, store.WholeFleet, "srv-a", false)
 	got := map[string]string{}
 	for _, g := range sigs {
 		got[g.Key] = g.Change

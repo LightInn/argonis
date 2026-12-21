@@ -132,7 +132,7 @@ func newIntrusionCollector(t *testing.T, src *fakeIntrusionSource) (*Collector, 
 
 func lastRun(t *testing.T, st *store.Store, node string) store.IntrusionNode {
 	t.Helper()
-	nodes, err := st.IntrusionNodes(context.Background())
+	nodes, err := st.IntrusionNodes(context.Background(), store.WholeFleet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestIntrusionPassStoresRunAndSignals(t *testing.T) {
 	c, st, al := newIntrusionCollector(t, src)
 	c.runIntrusion(context.Background())
 
-	sigs, _ := st.IntrusionSignals(context.Background(), "infra.vm1", false)
+	sigs, _ := st.IntrusionSignals(context.Background(), store.WholeFleet, "infra.vm1", false)
 	var uid0 bool
 	for _, g := range sigs {
 		uid0 = uid0 || (g.Key == "uid0:toor" && g.Severity == "critique")
@@ -202,7 +202,7 @@ func TestIntrusionUnreachableTargetCreatesNothing(t *testing.T) {
 	}))})
 	c, st, _ := newIntrusionCollector(t, src)
 	c.runIntrusion(context.Background())
-	before, _ := st.IntrusionSignals(context.Background(), "infra.vm1", false)
+	before, _ := st.IntrusionSignals(context.Background(), store.WholeFleet, "infra.vm1", false)
 	if len(before) == 0 {
 		t.Fatal("un signal est attendu au premier passage")
 	}
@@ -213,7 +213,7 @@ func TestIntrusionUnreachableTargetCreatesNothing(t *testing.T) {
 	if n.LastRun.OK || n.LastRun.Message == "" || len(n.LastRun.Unreadable) == 0 {
 		t.Fatalf("passage = %+v", n.LastRun)
 	}
-	sigs, _ := st.IntrusionSignals(context.Background(), "infra.vm1", false)
+	sigs, _ := st.IntrusionSignals(context.Background(), store.WholeFleet, "infra.vm1", false)
 	if len(sigs) != len(before) {
 		t.Fatalf("un contrôle impossible ne ferme ni n'ouvre rien : %+v", sigs)
 	}
@@ -227,7 +227,7 @@ func TestIntrusionAlertThreshold(t *testing.T) {
 	c, st, al := newIntrusionCollector(t, src)
 	c.IntrusionAlertMin = "critique"
 	c.runIntrusion(context.Background())
-	if sigs, _ := st.IntrusionSignals(context.Background(), "", false); len(sigs) != 1 || sigs[0].Severity != "haute" {
+	if sigs, _ := st.IntrusionSignals(context.Background(), store.WholeFleet, "", false); len(sigs) != 1 || sigs[0].Severity != "haute" {
 		t.Fatalf("signaux = %+v", sigs)
 	}
 	if len(al.all()) != 0 {
@@ -369,7 +369,7 @@ func TestIntrusionLocalHostUsesHostRoot(t *testing.T) {
 	c, st, _ := newIntrusionCollector(t, &fakeIntrusionSource{})
 	c.IntrusionLocal, c.HostRoot = true, root // ARGONIS_HOST_ROOT : l'hôte monté dans le conteneur du collecteur
 	c.runIntrusion(context.Background())
-	sigs, _ := st.IntrusionSignals(context.Background(), "infra", false)
+	sigs, _ := st.IntrusionSignals(context.Background(), store.WholeFleet, "infra", false)
 	if len(sigs) != 1 || sigs[0].Key != "uid0:toor" {
 		t.Fatalf("l'hôte local doit être lu sous ARGONIS_HOST_ROOT : %+v", sigs)
 	}
@@ -730,7 +730,7 @@ func TestIntrusionWidenedScopeNoAlert(t *testing.T) {
 	if got := al.all()[before:]; len(got) != 0 {
 		t.Fatalf("alerte à la mise à jour : %v", got)
 	}
-	if sigs, _ := st.IntrusionSignals(ctx, "infra.k3s", false); len(sigs) != 0 {
+	if sigs, _ := st.IntrusionSignals(ctx, store.WholeFleet, "infra.k3s", false); len(sigs) != 0 {
 		t.Fatalf("signaux : %+v", sigs)
 	}
 	if pend, _ := st.PendingBaseline(ctx, "infra.k3s"); len(pend) != 1 || pend[0].Key != "unit:k3s.service.env" {

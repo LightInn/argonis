@@ -539,7 +539,7 @@ func newRunView(sc store.Scan, now time.Time, coolify bool) *runView {
 
 func (s *Server) statusData(r *http.Request) (statusData, error) {
 	var d statusData
-	scans, err := s.Store.Scans(r.Context(), 5)
+	scans, err := s.Store.Scans(r.Context(), store.ScopeOf(r.Context()), 5)
 	if err != nil {
 		return d, err
 	}
@@ -564,7 +564,7 @@ func (s *Server) statusData(r *http.Request) (statusData, error) {
 		return d, err
 	}
 	if d.Running && (d.Last == nil || d.Last.Status != "ok") {
-		d.Sources, err = s.Store.ScanSources(r.Context())
+		d.Sources, err = s.Store.ScanSources(r.Context(), store.ScopeOf(r.Context()))
 	}
 	return d, err
 }
@@ -919,10 +919,10 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 	if s.serveCached(w, r, key) {
 		return
 	}
-	v, err := s.Store.GetVuln(r.Context(), r.PathValue("id"))
+	v, err := s.Store.GetVuln(r.Context(), store.ScopeOf(r.Context()), r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {
 		// Un numéro CVE mène à la fiche qui le porte (GHSA, avis de distribution…).
-		if id, aerr := s.Store.VulnIDForCVE(r.Context(), strings.ToUpper(r.PathValue("id"))); aerr == nil {
+		if id, aerr := s.Store.VulnIDForCVE(r.Context(), store.ScopeOf(r.Context()), strings.ToUpper(r.PathValue("id"))); aerr == nil {
 			http.Redirect(w, r, "/vulns/"+url.PathEscape(id), http.StatusFound)
 			return
 		}

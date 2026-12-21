@@ -138,37 +138,60 @@ func recheckDetail(o store.RecheckOutcome) string {
 }
 
 // recheckIndex garde quelques secondes les revérifications récentes, lues par chaque rendu
-// d'un geste : une lecture de la base par page, pas une par geste.
+// d'un geste : une lecture de la base par page, pas une par geste. Une par périmètre (dossier
+// et étiquette) : vue d'un dossier, une revérification ne garde que ses cibles.
 type recheckIndex struct {
-	mu    sync.Mutex
+	mu sync.Mutex
+	by map[string]*recheckEntry
+}
+
+type recheckEntry struct {
 	at    time.Time
 	m     map[string]store.Recheck
 	stamp string // résumé de m, pour la clé du cache des pages
 }
 
-// rechecks : les revérifications récentes par geste, et leur résumé.
-func (s *Server) rechecks(ctx context.Context) (map[string]store.Recheck, string) {
+// maxRecheckScopes borne les périmètres gardés (un nom de dossier vient de l'adresse).
+const maxRecheckScopes = 64
+
+// rechecks : les revérifications récentes par geste vues du périmètre sc (son dossier et son
+// étiquette), et leur résumé.
+func (s *Server) rechecks(ctx context.Context, sc store.Scope) (map[string]store.Recheck, string) {
+	sc = store.Scope{Folder: sc.Folder, Label: sc.Label} // la vue ne dépend que d'eux (store.Rechecks)
+	key := sc.Folder + "\x00" + sc.Label
 	s.recheckC.mu.Lock()
 	defer s.recheckC.mu.Unlock()
-	if time.Since(s.recheckC.at) < 2*time.Second || s.Store == nil {
-		return s.recheckC.m, s.recheckC.stamp
+	e := s.recheckC.by[key]
+	if e == nil {
+		e = &recheckEntry{}
+	}
+	if time.Since(e.at) < 2*time.Second || s.Store == nil {
+		return e.m, e.stamp
 	}
 	// Gardée pour toutes les pages : une requête abandonnée n'interrompt pas la lecture.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	m, err := s.Store.Rechecks(ctx)
+	m, err := s.Store.Rechecks(ctx, sc)
 	if err != nil {
 		slog.Debug("revérifications", "erreur", err)
-		return s.recheckC.m, s.recheckC.stamp
+		return e.m, e.stamp
 	}
-	s.recheckC.at, s.recheckC.m, s.recheckC.stamp = time.Now(), m, recheckStamp(m)
-	return m, s.recheckC.stamp
+	e.at, e.m, e.stamp = time.Now(), m, recheckStamp(m)
+	if s.recheckC.by == nil {
+		s.recheckC.by = map[string]*recheckEntry{}
+	}
+	if len(s.recheckC.by) < maxRecheckScopes || s.recheckC.by[key] != nil {
+		s.recheckC.by[key] = e
+	}
+	return m, e.stamp
 }
 
 // forgetRechecks oublie les revérifications gardées, après une demande.
 func (s *Server) forgetRechecks() {
 	s.recheckC.mu.Lock()
-	s.recheckC.at = time.Time{}
+	for _, e := range s.recheckC.by {
+		e.at = time.Time{}
+	}
 	s.recheckC.mu.Unlock()
 }
 
@@ -193,9 +216,10 @@ func recheckStamp(m map[string]store.Recheck) string {
 	return strconv.FormatUint(h.Sum64(), 36) + "." + strconv.Itoa(done)
 }
 
-// recheckOf : l'état de revérification du geste a (fonction des gabarits, sans contexte).
+// recheckOf : l'état de revérification du geste a, vu du plan d'où il vient (fonction des
+// gabarits, sans contexte).
 func (s *Server) recheckOf(a store.Action) recheckView {
-	m, _ := s.rechecks(context.Background())
+	m, _ := s.rechecks(context.Background(), a.Scope())
 	r, ok := m[a.ID]
 	if !ok { // le cas de presque tous les gestes : rien à lire, rien à allouer
 		return recheckView{ActionID: a.ID}
@@ -208,9 +232,9 @@ func (s *Server) recheckOf(a store.Action) recheckView {
 // rechecked : une revérification a été demandée pour ce geste. Sans elle (presque tous les
 // gestes), le gabarit rend le bouton seul, sans appel ni vue : la page À faire d'un grand parc
 // en compte des centaines.
-func (s *Server) rechecked(id string) bool {
-	m, _ := s.rechecks(context.Background())
-	_, ok := m[id]
+func (s *Server) rechecked(a store.Action) bool {
+	m, _ := s.rechecks(context.Background(), a.Scope())
+	_, ok := m[a.ID]
 	return ok
 }
 
@@ -256,7 +280,7 @@ func (s *Server) recheckStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.URL.Query().Get("action")
-	m, err := s.Store.Rechecks(r.Context())
+	m, err := s.Store.Rechecks(r.Context(), store.ScopeOf(r.Context()))
 	if err != nil {
 		s.fail(w, err)
 		return

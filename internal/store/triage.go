@@ -236,9 +236,14 @@ func (r Resolved) StageLabel() string { return StageLabel(r.Stage) }
 // déployée est tenue pour vérifiée.
 const verifyAfter = 24 * time.Hour
 
-// ResolvedTriage liste les constats suivis qui ne sont plus présents (corrigés).
-func (s *Store) ResolvedTriage(ctx context.Context) ([]Resolved, error) {
-	sn, err := s.snap(ctx)
+// ResolvedTriage liste les constats suivis qui ne sont plus présents (corrigés), sur les
+// cibles du périmètre sc (une cible retirée y compte selon les règles d'aujourd'hui).
+func (s *Store) ResolvedTriage(ctx context.Context, sc Scope) ([]Resolved, error) {
+	sn, err := s.snapAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in, err := s.targetsIn(ctx, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +260,7 @@ func (s *Store) ResolvedTriage(ctx context.Context) ([]Resolved, error) {
 		if err := r.Scan(&x.TargetID, &x.VulnID, &x.Status, &at, &present, &seen); err != nil {
 			return err
 		}
-		if len(out) < 200 && !sn.has(x.TargetID, x.VulnID) {
+		if len(out) < 200 && !sn.has(x.TargetID, x.VulnID) && (in == nil || in[x.TargetID]) {
 			x.UpdatedAt = ParseTime(at)
 			x.Stage = StageDeployed
 			if present && ParseTime(seen).Sub(x.UpdatedAt) >= verifyAfter {

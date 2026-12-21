@@ -153,7 +153,7 @@ func TestCPEFindings(t *testing.T) {
 		}
 	}
 	// La fiche est consultable comme une autre.
-	v, err := st.GetVuln(ctx, "CVE-2023-41053")
+	v, err := st.GetVuln(ctx, WholeFleet, "CVE-2023-41053")
 	must(t, err)
 	if v.Severity == "" || len(v.CVEs) != 1 || len(v.References) == 0 {
 		t.Errorf("fiche : %+v", v)
@@ -189,7 +189,7 @@ func TestCPEKeepsOSVSheet(t *testing.T) {
 	st := seedCPE(t)
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "CVE-2023-41053", Summary: "fiche OSV", Severity: "LOW", Score: 3, Raw: `{"id":"CVE-2023-41053"}`}))
 	must(t, st.ReplaceCPE(ctx, "redis:redis", recorded(t, "nvd-redis.json.gz", "redis:redis")))
-	v, err := st.GetVuln(ctx, "CVE-2023-41053")
+	v, err := st.GetVuln(ctx, WholeFleet, "CVE-2023-41053")
 	must(t, err)
 	if v.Summary != "fiche OSV" {
 		t.Errorf("fiche remplacée : %+v", v)
@@ -197,10 +197,10 @@ func TestCPEKeepsOSVSheet(t *testing.T) {
 	// Le produit n'a plus de faille : ses fiches partent, pas celle d'OSV ni les autres.
 	must(t, st.ReplaceCPE(ctx, "redis:redis", nil))
 	must(t, st.PruneSources(ctx))
-	if _, err := st.GetVuln(ctx, "CVE-2023-45145"); err == nil {
+	if _, err := st.GetVuln(ctx, WholeFleet, "CVE-2023-45145"); err == nil {
 		t.Error("fiche orpheline gardée")
 	}
-	if _, err := st.GetVuln(ctx, "DEBIAN-CVE-2024-0985"); err != nil {
+	if _, err := st.GetVuln(ctx, WholeFleet, "DEBIAN-CVE-2024-0985"); err != nil {
 		t.Error("fiche d'OSV supprimée")
 	}
 }

@@ -49,7 +49,7 @@ func recheckFixture(t *testing.T) (st *Store, local, remote Action) {
 
 func recheckOf(t *testing.T, st *Store, actionID string) Recheck {
 	t.Helper()
-	m, err := st.Rechecks(context.Background())
+	m, err := st.Rechecks(context.Background(), WholeFleet)
 	must(t, err)
 	r, ok := m[actionID]
 	if !ok {

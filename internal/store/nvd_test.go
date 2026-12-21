@@ -73,7 +73,7 @@ func TestNVDDescriptionRefetch(t *testing.T) {
 	if cves, _ := st.CVEsForNVD(ctx, 2*time.Hour, 10); len(cves) != 0 {
 		t.Errorf("CVE notée et décrite redemandée : %v", cves)
 	}
-	if v, err := st.GetVuln(ctx, "DEBIAN-CVE-2025-1"); err != nil || v.Summary != "Stack overflow in ld." {
+	if v, err := st.GetVuln(ctx, WholeFleet, "DEBIAN-CVE-2025-1"); err != nil || v.Summary != "Stack overflow in ld." {
 		t.Errorf("résumé : %q %v", v.Summary, err)
 	}
 }

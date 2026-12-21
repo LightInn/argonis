@@ -53,7 +53,7 @@ func TestSourcesNamed(t *testing.T) {
 	if len(live) != 0 {
 		t.Fatal("OnSources de l'appelant remplacé par le relevé au fil de l'eau : il ne doit pas être appelé")
 	}
-	ss, err := st.ScanSources(ctx)
+	ss, err := st.ScanSources(ctx, store.WholeFleet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestSourcesNamed(t *testing.T) {
 	if co := got[report.SourceCoolify]; co.Failures != 2 || !strings.HasPrefix(co.Cause(), "jeton refusé") {
 		t.Errorf("Coolify révoqué : %+v (%s)", co, co.Cause())
 	}
-	if scans, _ := st.Scans(ctx, 1); scans[0].Status != "ok" {
+	if scans, _ := st.Scans(ctx, store.WholeFleet, 1); scans[0].Status != "ok" {
 		t.Errorf("une source muette n'est pas un échec de l'analyse : %+v", scans[0])
 	}
 
@@ -129,7 +129,7 @@ func TestSourcesLive(t *testing.T) {
 		Runtime: dk, HostRoot: "/", HostName: "srv-a", TmpDir: t.TempDir(),
 		ScanHost: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
 		ScanImage: func(context.Context, string) ([]inventory.Package, error) {
-			ss, _ := st.ScanSources(ctx)
+			ss, _ := st.ScanSources(ctx, store.WholeFleet)
 			seen = len(ss)
 			return nil, nil
 		},
@@ -188,7 +188,7 @@ func TestMachineSourceUnread(t *testing.T) {
 	if _, err := c.Inventory(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ss, err := st.ScanSources(ctx)
+	ss, err := st.ScanSources(ctx, store.WholeFleet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestEnginesReread(t *testing.T) {
 	}
 	sources := func() map[string]store.ScanSource {
 		t.Helper()
-		ss, err := st.ScanSources(ctx)
+		ss, err := st.ScanSources(ctx, store.WholeFleet)
 		if err != nil {
 			t.Fatal(err)
 		}

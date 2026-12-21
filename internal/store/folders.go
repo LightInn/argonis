@@ -437,8 +437,12 @@ func WithFolder(ctx context.Context, folder string) context.Context {
 	return context.WithValue(ctx, folderKey{}, folder)
 }
 
-// FolderScope : le dossier auquel le contexte est restreint ("" : aucun).
+// FolderScope : le dossier auquel le contexte est restreint ("" : aucun). La limite d'un
+// accès (LimitTo) l'emporte sur tout dossier choisi ensuite.
 func FolderScope(ctx context.Context) string {
+	if f := AccessFolder(ctx); f != "" {
+		return f
+	}
 	f, _ := ctx.Value(folderKey{}).(string)
 	return f
 }
@@ -518,7 +522,7 @@ func (sn *snapshot) inFolder(folder, label string) *snapshot {
 	if sub := sn.folders.subs[key]; sub != nil {
 		return sub
 	}
-	sub := &snapshot{gen: sn.gen, startedAt: sn.startedAt, builtAt: sn.builtAt, feeds: sn.feeds, byTarget: map[string][]int{}, byVuln: map[string][]int{}, services: map[string][]HostService{}}
+	sub := &snapshot{scope: Scope{Folder: folder, Label: label}, gen: sn.gen, startedAt: sn.startedAt, builtAt: sn.builtAt, feeds: sn.feeds, byTarget: map[string][]int{}, byVuln: map[string][]int{}, services: map[string][]HostService{}}
 	for _, t := range sn.targets {
 		if inScope(t.Folder, t.Labels, folder, label) {
 			sub.targets = append(sub.targets, t)
@@ -590,8 +594,8 @@ type Folder struct {
 }
 
 // Folders liste les dossiers des cibles présentes, dans l'ordre alphabétique (sans le filtre
-// du contexte).
-func (s *Store) Folders(ctx context.Context) ([]Folder, error) {
+// du contexte) ; pour un accès limité à un dossier, ce dossier seul.
+func (s *Store) Folders(ctx context.Context, sc Scope) ([]Folder, error) {
 	sn, err := s.snapAll(ctx)
 	if err != nil {
 		return nil, err
@@ -599,7 +603,7 @@ func (s *Store) Folders(ctx context.Context) ([]Folder, error) {
 	idx := map[string]int{}
 	var out []Folder
 	for _, t := range sn.targets {
-		if t.Folder == "" {
+		if t.Folder == "" || (sc.Limited && !InFolder(t.Folder, sc.Folder)) {
 			continue
 		}
 		i, ok := idx[t.Folder]

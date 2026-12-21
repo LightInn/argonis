@@ -170,7 +170,7 @@ func runNode(ctx context.Context, args []string) (err error) {
 
 // nodeList affiche les machines enregistrées et leur état.
 func nodeList(ctx context.Context, st *store.Store) error {
-	nodes, err := st.Nodes(ctx)
+	nodes, err := st.Nodes(ctx, store.WholeFleet)
 	if err != nil {
 		return err
 	}

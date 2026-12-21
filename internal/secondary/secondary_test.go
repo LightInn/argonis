@@ -153,7 +153,7 @@ func TestInterruptedRoundKeepsWhatWasSent(t *testing.T) {
 		t.Fatalf("coupure attendue : %v", err)
 	}
 	// La machine est déjà visible, avec son premier lot.
-	nodes, _ := p.st.Nodes(ctx)
+	nodes, _ := p.st.Nodes(ctx, store.WholeFleet)
 	if len(nodes) != 1 || nodes[0].LastSeen.IsZero() {
 		t.Fatalf("la machine doit avoir envoyé avant la coupure : %+v", nodes)
 	}
@@ -173,7 +173,7 @@ func TestReportErrorKeepsNodeSilent(t *testing.T) {
 	if err := p.client.ReportError(ctx, "v9", errors.New("inventaire de l'hôte: disque illisible")); err != nil {
 		t.Fatal(err)
 	}
-	nodes, _ := p.st.Nodes(ctx)
+	nodes, _ := p.st.Nodes(ctx, store.WholeFleet)
 	if len(nodes) != 1 || !nodes[0].LastSeen.IsZero() || !strings.Contains(nodes[0].LastError, "disque illisible") || nodes[0].Version != "v9" {
 		t.Fatalf("échec mal noté : %+v", nodes)
 	}
@@ -208,7 +208,7 @@ func TestTasksFromPrimary(t *testing.T) {
 			t.Fatalf("tâche %s non remise : %+v %v", kind, task, err)
 		}
 		a.do(ctx, *task)
-		nodes, _ := p.st.Nodes(ctx)
+		nodes, _ := p.st.Nodes(ctx, store.WholeFleet)
 		return *nodes[0].Task
 	}
 	if got := run(store.TaskScan); got.Status != store.TaskOK || p.reports.Load() == 0 {
@@ -223,7 +223,7 @@ func TestTasksFromPrimary(t *testing.T) {
 	if task, err := p.client.Poll(ctx, "test"); err != nil || task != nil {
 		t.Fatalf("plus rien à faire : %+v %v", task, err)
 	}
-	nodes, _ := p.st.Nodes(ctx)
+	nodes, _ := p.st.Nodes(ctx, store.WholeFleet)
 	if !nodes[0].Controllable(time.Now()) {
 		t.Fatal("le secondaire vient de passer : il doit être pilotable")
 	}
@@ -248,7 +248,7 @@ func TestHelloBeforeFirstInventory(t *testing.T) {
 	if polling, next := a.hello(ctx); !polling || !next.IsZero() {
 		t.Fatalf("pilotage %v, prochain inventaire %v : attendu actif, tout de suite", polling, next)
 	}
-	nodes, _ := p.st.Nodes(ctx)
+	nodes, _ := p.st.Nodes(ctx, store.WholeFleet)
 	if nodes[0].LastPoll.IsZero() || nodes[0].Version != "v0.10.0" || !nodes[0].LastSeen.IsZero() || hostScans.Load() != 0 {
 		t.Errorf("le principal doit voir le secondaire avant tout inventaire : %+v", nodes[0])
 	}

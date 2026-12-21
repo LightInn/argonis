@@ -92,7 +92,7 @@ func passkeyAdd(ctx context.Context, cfg config.Config, st *store.Store, role, f
 		what = "d'une passkey en lecture seule (sans réglages ni suivi, aucune modification)"
 	}
 	fmt.Printf("    Code d'enregistrement %s, à usage unique, valable jusqu'à %s :\n\n      %s\n\n", what, exp.Local().Format("15:04"), code)
-	fmt.Print(loginHelp(dashboardBase(ctx, cfg, st), cfg.Listen))
+	fmt.Print(loginHelp(dashboardBase(ctx, cfg, st), webListen(ctx, cfg, st)))
 	return nil
 }
 
@@ -102,7 +102,7 @@ func checkFolderExists(ctx context.Context, st *store.Store, folder string) erro
 	if folder == "" || folder == store.NoFolder {
 		return nil
 	}
-	fs, err := st.Folders(ctx)
+	fs, err := st.Folders(ctx, store.WholeFleet)
 	if err != nil {
 		return err
 	}
@@ -117,6 +117,16 @@ func checkFolderExists(ctx context.Context, st *store.Store, folder string) erro
 		return fmt.Errorf("dossier %q inconnu : aucune règle de dossier n'est réglée (Réglages › Flotte)", folder)
 	}
 	return fmt.Errorf("dossier %q inconnu ; dossiers actuels : %s", folder, strings.Join(names, ", "))
+}
+
+// webListen : l'adresse où le dashboard en marche écoute, publiée à son démarrage, sinon celle
+// de la configuration de cette commande. Lancée sans l'environnement du service (web.env), la
+// commande proposerait sinon un tunnel vers le port par défaut, pas vers le vrai.
+func webListen(ctx context.Context, cfg config.Config, st *store.Store) string {
+	if v, err := st.Meta(ctx, store.MetaWebListen); err == nil && v != "" {
+		return v
+	}
+	return cfg.Listen
 }
 
 // dashboardBase : l'adresse du dashboard telle qu'elle est réglée, celle de la base (réglage

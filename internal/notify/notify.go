@@ -496,7 +496,7 @@ func (n *Notifier) Items(ctx context.Context, fresh []store.Finding) []Item {
 				Link: LinkFor(n.Link, f.VulnID), Finding: f,
 			}
 			details := ""
-			if v, err := n.Store.GetVuln(ctx, f.VulnID); err == nil {
+			if v, err := n.Store.GetVuln(ctx, store.WholeFleet, f.VulnID); err == nil {
 				details = v.Details
 				if it.Summary == "" {
 					it.Summary = v.Summary

@@ -154,7 +154,7 @@ func TestIntrusionsValidateWrites(t *testing.T) {
 	if w.Code != http.StatusOK || w.Header().Get("HX-Refresh") != "true" || w.Body.String() != "Référence de infra.vm1 validée : la machine est surveillée." {
 		t.Fatalf("%d %q", w.Code, w.Body)
 	}
-	nodes, _ := st.IntrusionNodes(context.Background())
+	nodes, _ := st.IntrusionNodes(context.Background(), store.WholeFleet)
 	if len(nodes) != 1 || !nodes[0].Validated {
 		t.Fatalf("%+v", nodes)
 	}
@@ -194,7 +194,7 @@ func TestIntrusionsTriageAccepted(t *testing.T) {
 	if w := post(t, h, "/intrusions/triage", form, true); w.Code != http.StatusNoContent {
 		t.Fatalf("%d", w.Code)
 	}
-	if s, _ := st.IntrusionSignals(ctx, "", false); len(s) != 0 {
+	if s, _ := st.IntrusionSignals(ctx, store.WholeFleet, "", false); len(s) != 0 {
 		t.Fatalf("signal toujours ouvert : %+v", s)
 	}
 	form.Set("status", "bidon")
@@ -244,7 +244,7 @@ func TestIntrusionsValidateRefusesStaleList(t *testing.T) {
 	if w := post(t, h, "/intrusions/validate", url.Values{"node": {"infra.vm1"}}, true); w.Code != http.StatusBadRequest {
 		t.Fatalf("sans empreinte : %d", w.Code)
 	}
-	nodes, _ := st.IntrusionNodes(context.Background())
+	nodes, _ := st.IntrusionNodes(context.Background(), store.WholeFleet)
 	if nodes[0].Validated {
 		t.Fatal("rien ne doit être validé")
 	}
@@ -388,7 +388,7 @@ func TestIntrusionsFleetReview(t *testing.T) {
 	if w := post(t, h, "/intrusions/validate", stale, true); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "web-3") {
 		t.Fatalf("liste changée : %d %s", w.Code, w.Body)
 	}
-	if nodes, _ := st.IntrusionNodes(ctx); nodes[1].Validated {
+	if nodes, _ := st.IntrusionNodes(ctx, store.WholeFleet); nodes[1].Validated {
 		t.Fatal("rien ne doit être validé quand une liste a changé")
 	}
 	if w := post(t, h, "/intrusions/validate", form, true); w.Code >= 300 {
@@ -442,7 +442,7 @@ func TestIntrusionsDeviationTwoPaths(t *testing.T) {
 			t.Errorf("page avec %q", bad)
 		}
 	}
-	sigs, _ := st.IntrusionSignals(ctx, "srv", false)
+	sigs, _ := st.IntrusionSignals(ctx, store.WholeFleet, "srv", false)
 	var id int64
 	for _, g := range sigs {
 		if g.Key == "sudoers:/etc/sudoers" {
@@ -459,7 +459,7 @@ func TestIntrusionsDeviationTwoPaths(t *testing.T) {
 	if err := intrusiontest.Pass(ctx, st, "srv", changed, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	sigs, _ = st.IntrusionSignals(ctx, "srv", false)
+	sigs, _ = st.IntrusionSignals(ctx, store.WholeFleet, "srv", false)
 	for _, g := range sigs {
 		if g.Key == "sudoers:/etc/sudoers" {
 			t.Fatalf("accepté, l'écart ne doit plus être signalé : %+v", g)

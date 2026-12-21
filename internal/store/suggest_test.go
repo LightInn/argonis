@@ -21,7 +21,7 @@ func TestRuleSuggestions(t *testing.T) {
 		{ID: "k3s1/pod:a", Kind: KindContainer, Name: "a", Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: "prod-eu", Namespace: "boutique"}},
 		{ID: "k3s1/pod:dns", Kind: KindContainer, Name: "dns", Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: "prod-eu", Namespace: "kube-system"}},
 	}, ""))
-	sgs, err := st.RuleSuggestions(ctx)
+	sgs, err := st.RuleSuggestions(ctx, WholeFleet)
 	must(t, err)
 	by := map[string]RuleSuggestion{}
 	for _, sg := range sgs {
@@ -41,7 +41,7 @@ func TestRuleSuggestions(t *testing.T) {
 	}
 	// Les règles proposées rangent bien ce qu'elles annoncent.
 	must(t, st.SetFleetRules(ctx, strings.Join(by[SuggestCoolify].Rules, "\n"), ""))
-	folders, err := st.Folders(ctx)
+	folders, err := st.Folders(ctx, WholeFleet)
 	must(t, err)
 	if len(folders) != 2 || folders[0].Name != "Client A" || folders[0].Targets != 1 {
 		t.Fatalf("dossiers obtenus : %+v", folders)

@@ -48,7 +48,7 @@ func TestOffSources(t *testing.T) {
 	}
 
 	// Les conteneurs de Coolify sont lus (par Docker) : il ne compte pas parmi les sources non lues.
-	ss, err := st.ScanSources(ctx)
+	ss, err := st.ScanSources(ctx, WholeFleet)
 	must(t, err)
 	missing := 0
 	for _, s := range ss {
@@ -65,7 +65,7 @@ func TestOffSources(t *testing.T) {
 
 	// Un nœud coupé dont le chart lit tout le cluster n'est pas une source perdue.
 	must(t, st.ReplaceKubeCoverage(ctx, "argonis-chart", &report.KubeCluster{Cluster: "prod", Nodes: []string{"srv-a", "srv-b"}}))
-	ss, err = st.ScanSources(ctx)
+	ss, err = st.ScanSources(ctx, WholeFleet)
 	must(t, err)
 	for _, s := range ss {
 		if s.Kind == report.SourceKube {

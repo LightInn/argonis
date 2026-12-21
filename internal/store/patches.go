@@ -58,8 +58,12 @@ func (s *Store) SetPatchSet(ctx context.Context, key string, set map[string]bool
 	return s.SetMeta(ctx, key, string(b))
 }
 
-// PatchLog liste les correctifs devenus disponibles depuis since, les plus récents d'abord.
-func (s *Store) PatchLog(ctx context.Context, since time.Time) ([]PatchEvent, error) {
+// PatchLog liste les correctifs devenus disponibles depuis since, les plus récents d'abord ;
+// rien pour un accès limité à un dossier.
+func (s *Store) PatchLog(ctx context.Context, sc Scope, since time.Time) ([]PatchEvent, error) {
+	if sc.Limited { // le journal des correctifs nomme les projets de toute la flotte
+		return nil, nil
+	}
 	raw, err := s.Meta(ctx, MetaPatchLog)
 	if err != nil || raw == "" {
 		return nil, err
@@ -80,7 +84,7 @@ func (s *Store) PatchLog(ctx context.Context, since time.Time) ([]PatchEvent, er
 
 // AppendPatchLog ajoute des correctifs au journal et oublie ceux de plus de PatchKeep.
 func (s *Store) AppendPatchLog(ctx context.Context, now time.Time, events []PatchEvent) error {
-	old, err := s.PatchLog(ctx, now.Add(-PatchKeep))
+	old, err := s.PatchLog(ctx, WholeFleet, now.Add(-PatchKeep))
 	if err != nil {
 		return err
 	}

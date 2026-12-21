@@ -97,7 +97,7 @@ func (s *Server) onboarding(r *http.Request) (*onboardStep, error) {
 
 // stepsDone : les étapes faites, d'après les réglages effectifs et l'état du contrôle d'intrusion.
 func (s *Server) stepsDone(ctx context.Context, cur []settings.Current) (map[string]bool, error) {
-	nodes, err := s.Store.IntrusionNodes(ctx)
+	nodes, err := s.Store.IntrusionNodes(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		return nil, err
 	}

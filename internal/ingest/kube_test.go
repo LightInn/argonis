@@ -54,7 +54,7 @@ func TestKubeCoverage(t *testing.T) {
 	if err := Apply(ctx, st, "srv1", store.RolePrimary, r); err != nil {
 		t.Fatal(err)
 	}
-	us, err := st.UncoveredNodes(ctx)
+	us, err := st.UncoveredNodes(ctx, store.WholeFleet)
 	if err != nil {
 		t.Fatal(err)
 	}

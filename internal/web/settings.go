@@ -118,7 +118,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 	case settings.GroupAlerts:
 		d.Test = settings.LastTest(ctx, s.Store)
 		d.Report = settings.LastReport(ctx, s.Store)
-		d.HookFolders, err = s.Store.Folders(ctx)
+		d.HookFolders, err = s.Store.Folders(ctx, store.ScopeOf(ctx))
 	case settings.GroupConnectors:
 		err = s.connectorsData(ctx, &d)
 	case settings.GroupScan:
@@ -129,7 +129,7 @@ func (s *Server) settingsData(r *http.Request, id string) (settingsData, error) 
 	case settings.GroupFleet:
 		err = s.fleetData(ctx, &d)
 	case sectionMachines:
-		if d.Nodes, err = s.Store.Nodes(ctx); err == nil {
+		if d.Nodes, err = s.Store.Nodes(ctx, store.ScopeOf(ctx)); err == nil {
 			d.Devices, err = s.devicesData(r)
 		}
 	case sectionAccess:

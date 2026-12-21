@@ -266,10 +266,10 @@ func (h handlers) citingCVE(ctx context.Context, cve string) string {
 
 func (h handlers) vuln(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, VulnOutput, error) {
 	id := strings.TrimSpace(in.ID)
-	v, err := h.st.GetVuln(ctx, id)
+	v, err := h.st.GetVuln(ctx, store.WholeFleet, id)
 	if errors.Is(err, sql.ErrNoRows) && strings.HasPrefix(strings.ToUpper(id), "CVE-") {
 		if osvID := h.citingCVE(ctx, id); osvID != "" {
-			v, err = h.st.GetVuln(ctx, osvID)
+			v, err = h.st.GetVuln(ctx, store.WholeFleet, osvID)
 		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {

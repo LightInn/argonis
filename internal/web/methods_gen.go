@@ -11,6 +11,7 @@ import (
 	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/link"
 	"github.com/LightInn/argonis/internal/notify"
+	"github.com/LightInn/argonis/internal/rootfs"
 	"github.com/LightInn/argonis/internal/services"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
@@ -535,6 +536,7 @@ func init() {
 		(*notify.Notifier).Items,
 		(*notify.Notifier).Machines,
 		(*notify.Notifier).Run,
+		(*rootfs.Root).Open,
 		(*rowFocus).Any,
 		(*store.Action).CanOpenPR,
 		(*store.Action).Decided,

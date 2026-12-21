@@ -583,7 +583,7 @@ func (s *Server) passkeysData(r *http.Request) (passkeysData, error) {
 	}
 	d.Domain = rp.ID
 	if d.ByKey {
-		if d.Folders, err = s.Store.Folders(r.Context()); err != nil {
+		if d.Folders, err = s.Store.Folders(r.Context(), store.ScopeOf(r.Context())); err != nil {
 			return d, err
 		}
 	}

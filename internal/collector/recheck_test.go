@@ -81,14 +81,14 @@ func TestRecheckReadsOnlyTheTargets(t *testing.T) {
 	if len(ov.Targets) != 3 {
 		t.Fatalf("cibles : %+v", ov.Targets)
 	}
-	m, err := st.Rechecks(ctx)
+	m, err := st.Rechecks(ctx, store.WholeFleet)
 	if err != nil || !m[actionID].Done() || len(m[actionID].Unread) != 0 {
 		t.Fatalf("revérification : %+v %v", m[actionID], err)
 	}
 	if plan, _ := st.Actions(ctx, "", ""); slices.ContainsFunc(plan.Actions, func(a store.Action) bool { return a.ID == actionID }) {
 		t.Fatalf("le geste corrigé est encore dans le plan : %+v", plan.Actions)
 	}
-	if scans, _ := st.Scans(ctx, 1); scans[0].Kind != KindTarget || scans[0].Status != "ok" {
+	if scans, _ := st.Scans(ctx, store.WholeFleet, 1); scans[0].Kind != KindTarget || scans[0].Status != "ok" {
 		t.Fatalf("historique : %+v", scans)
 	}
 }
@@ -125,7 +125,7 @@ func TestRecheckTargetGone(t *testing.T) {
 	if err := c.pass(ctx, kind, targets); err != nil {
 		t.Fatal(err)
 	}
-	m, err := st.Rechecks(ctx)
+	m, err := st.Rechecks(ctx, store.WholeFleet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestRecheckNotTakenByFullScan(t *testing.T) {
 	if err := c.pass(ctx, kind, targets); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := st.Rechecks(ctx); m[actionID].Done() {
+	if m, _ := st.Rechecks(ctx, store.WholeFleet); m[actionID].Done() {
 		t.Fatalf("revérification close par une analyse complète : %+v", m[actionID])
 	}
 	kind, targets, _ = c.nextScan(ctx, 24*time.Hour, 24*time.Hour)

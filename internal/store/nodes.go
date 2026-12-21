@@ -230,8 +230,12 @@ func (s *Store) RemoveNode(ctx context.Context, name string) error {
 	return s.PruneSources(ctx)
 }
 
-// Nodes liste les machines, le principal d'abord.
-func (s *Store) Nodes(ctx context.Context) ([]Node, error) {
+// Nodes liste les machines, le principal d'abord ; rien pour un accès limité à un dossier
+// (une machine porte aussi les cibles des autres : son compte de cibles, sa dernière erreur).
+func (s *Store) Nodes(ctx context.Context, sc Scope) ([]Node, error) {
+	if sc.Limited {
+		return nil, nil
+	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT n.name, n.role, n.public_key, n.registered_at, n.last_seen, n.last_error, n.version, n.interval_s, n.revoked,
 	(SELECT COUNT(*) FROM targets t WHERE t.node = n.name AND t.present = 1), n.last_poll

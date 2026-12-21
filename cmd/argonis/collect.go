@@ -89,7 +89,7 @@ func (r *settingsReloader) watchSources(ctx context.Context) {
 		return
 	}
 	if r.sources != "" { // Incus apparu ou disparu en cours de route
-		r.c.Sources = machineSources(r.cfg, r.st.Nodes)
+		r.c.Sources = machineSources(r.cfg, fleetNodes(r.st))
 	}
 	r.sources = key
 	prev, err := r.st.Meta(ctx, store.MetaSourcesKey)
@@ -162,7 +162,7 @@ func applyConfig(c *collector.Collector, cfg config.Config, st *store.Store) err
 	}
 	c.OSV = osv.NewClient(cfg.OSVURL)
 	c.Coolify = coolifyClient(cfg)
-	c.Sources = machineSources(cfg, st.Nodes)
+	c.Sources = machineSources(cfg, fleetNodes(st))
 	c.OwnImages = splitList(cfg.OwnImages)
 	c.IntrusionEvery, c.IntrusionHour, c.IntrusionAlertMin = cfg.IntrusionEvery, cfg.IntrusionHour, cfg.IntrusionAlertMin
 	c.IntrusionLocal = os.Getenv("KUBERNETES_SERVICE_HOST") == ""
@@ -445,4 +445,10 @@ func printOverview(ov store.Overview) {
 		}
 		fmt.Printf("  %-50s %4d paquets  C%d H%d M%d L%d\n", name, t.Packages, t.Counts.Critical, t.Counts.High, t.Counts.Medium, t.Counts.Low)
 	}
+}
+
+// fleetNodes : les machines de toute la flotte, que lisent les sources de machines du
+// collecteur (instances Incus, conteneurs Proxmox).
+func fleetNodes(st *store.Store) collector.NodeLister {
+	return func(ctx context.Context) ([]store.Node, error) { return st.Nodes(ctx, store.WholeFleet) }
 }

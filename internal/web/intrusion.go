@@ -149,12 +149,12 @@ func humanBytes(n int64) string {
 func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	closed := r.URL.Query().Get("closed") == "1"
-	nodes, err := s.Store.IntrusionNodes(ctx)
+	nodes, err := s.Store.IntrusionNodes(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	sigs, err := s.Store.IntrusionSignals(ctx, "", closed)
+	sigs, err := s.Store.IntrusionSignals(ctx, store.ScopeOf(ctx), "", closed)
 	if err != nil {
 		s.fail(w, err)
 		return

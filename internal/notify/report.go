@@ -66,7 +66,7 @@ func BuildReport(ctx context.Context, st *store.Store, now time.Time, link strin
 	if r.Folder != "" {
 		return folderReport(ctx, st, r)
 	}
-	stats, err := st.HistoryStats(ctx, 7, now.Location())
+	stats, err := st.HistoryStats(ctx, store.WholeFleet, 7, now.Location())
 	if err != nil {
 		return r, err
 	}
@@ -76,7 +76,7 @@ func BuildReport(ctx context.Context, st *store.Store, now time.Time, link strin
 		return r, err
 	}
 	addPlan(&r, plan)
-	nodes, err := st.Nodes(ctx)
+	nodes, err := st.Nodes(ctx, store.WholeFleet)
 	if err != nil {
 		return r, err
 	}
@@ -143,7 +143,7 @@ func addPlan(r *Report, plan store.ActionPlan) {
 }
 
 func addIntrusions(ctx context.Context, r *Report, st *store.Store, now time.Time, on bool) error {
-	ins, err := st.IntrusionNodes(ctx)
+	ins, err := st.IntrusionNodes(ctx, store.WholeFleet)
 	if err != nil {
 		return err
 	}
@@ -156,7 +156,7 @@ func addIntrusions(ctx context.Context, r *Report, st *store.Store, now time.Tim
 			r.Unverified = append(r.Unverified, n.Node)
 		}
 	}
-	sigs, err := st.IntrusionSignals(ctx, "", false)
+	sigs, err := st.IntrusionSignals(ctx, store.WholeFleet, "", false)
 	if err != nil {
 		return err
 	}

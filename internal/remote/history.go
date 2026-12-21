@@ -156,12 +156,12 @@ func (s *Server) history(ctx context.Context, w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	st, err := s.Store.HistoryStats(ctx, 30, time.Local)
+	st, err := s.Store.HistoryStats(ctx, store.ScopeOf(ctx), 30, time.Local)
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	evs, more, err := s.Store.History(ctx, f)
+	evs, more, err := s.Store.History(ctx, store.ScopeOf(ctx), f)
 	if err != nil {
 		s.internal(w, err)
 		return

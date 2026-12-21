@@ -18,7 +18,7 @@ func TestFreshDebianOnboarding(t *testing.T) {
 	if err := Pass(ctx, st, "srv-neuf", FreshDebian("debian", 1, "203.0.113.10"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	nodes, _ := st.IntrusionNodes(ctx)
+	nodes, _ := st.IntrusionNodes(ctx, store.WholeFleet)
 	if r := nodes[0].LastRun; r == nil || !r.OK || len(r.Unreadable) != 0 || len(r.Unavailable) != 0 {
 		t.Fatalf("passage : %+v", r)
 	}

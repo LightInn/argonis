@@ -38,7 +38,7 @@ func (s *Server) devicesData(r *http.Request) (devicesData, error) {
 	if err != nil {
 		return devicesData{}, err
 	}
-	folders, err := s.Store.Folders(r.Context())
+	folders, err := s.Store.Folders(r.Context(), store.ScopeOf(r.Context()))
 	if err != nil {
 		return devicesData{}, err
 	}

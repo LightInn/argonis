@@ -205,11 +205,11 @@ func nilIfEmpty(m map[string]string) map[string]string {
 // BuildIntrusion lit l'état des contrôles. node vide : toutes les machines ; closed : avec les signaux clos.
 func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bool) (IntrusionReport, error) {
 	out := IntrusionReport{Nodes: []IntrusionNode{}, Signals: []IntrusionSignal{}}
-	nodes, err := st.IntrusionNodes(ctx)
+	nodes, err := st.IntrusionNodes(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		return out, err
 	}
-	sigs, err := st.IntrusionSignals(ctx, node, closed)
+	sigs, err := st.IntrusionSignals(ctx, store.ScopeOf(ctx), node, closed)
 	if err != nil {
 		return out, err
 	}

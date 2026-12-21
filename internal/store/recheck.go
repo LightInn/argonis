@@ -548,18 +548,71 @@ func clipMessage(m string) string {
 }
 
 // Rechecks rend la dernière revérification de chaque geste, en cours ou close depuis moins de
-// RecheckKeep.
-func (s *Store) Rechecks(ctx context.Context) (map[string]Recheck, error) {
+// RecheckKeep, vue du périmètre sc : restreinte à un dossier ou une étiquette, une
+// revérification ne garde que leurs cibles (et ce qui n'a pas pu en être relu) et les
+// failles qu'elles ont ou ont eues ; sans aucune de leurs cibles, elle n'y est pas.
+func (s *Store) Rechecks(ctx context.Context, sc Scope) (map[string]Recheck, error) {
 	since := time.Now().UTC().Add(-RecheckKeep).Format(time.RFC3339)
 	rs, err := scanRechecks(ctx, s.db, `WHERE id IN (SELECT MAX(id) FROM rechecks GROUP BY action_id) AND (done_at='' OR done_at >= ?)`, since)
 	if err != nil {
 		return nil, err
 	}
+	in, err := s.targetsIn(ctx, sc)
+	if err != nil {
+		return nil, err
+	}
+	var had map[string]bool
+	if in != nil && len(rs) > 0 {
+		if had, err = s.vulnsHad(ctx, in); err != nil {
+			return nil, err
+		}
+	}
 	out := make(map[string]Recheck, len(rs))
 	for _, r := range rs {
+		if in != nil {
+			var ok bool
+			if r, ok = recheckIn(r, in, had); !ok {
+				continue
+			}
+		}
 		out[r.ActionID] = r
 	}
 	return out, nil
+}
+
+// vulnsHad : les failles que les cibles in ont ou ont eues, d'après l'historique.
+func (s *Store) vulnsHad(ctx context.Context, in map[string]bool) (map[string]bool, error) {
+	had := map[string]bool{}
+	ids := idList(in)
+	err := s.each(ctx, `SELECT vuln_id FROM history_events WHERE target_id IN (SELECT value FROM json_each(?))
+		UNION SELECT vuln_id FROM history_open WHERE target_id IN (SELECT value FROM json_each(?))`, func(rows *sql.Rows) error {
+		var v string
+		err := rows.Scan(&v)
+		had[v] = true
+		return err
+	}, ids, ids)
+	return had, err
+}
+
+// recheckIn : la revérification r restreinte aux cibles in et aux failles had qu'elles ont ou
+// ont eues (voir Rechecks) ; faux quand elle n'a aucune de ces cibles. La raison d'une cible
+// non relue est tue : son message (une analyse en échec, un secondaire muet) peut nommer les
+// machines des autres dossiers, et la vue d'un dossier est aussi celle d'un accès limité.
+func recheckIn(r Recheck, in, had map[string]bool) (Recheck, bool) {
+	targets := slices.DeleteFunc(slices.Clone(r.Targets), func(t RecheckTarget) bool { return !in[t.ID] })
+	if len(targets) == 0 {
+		return r, false
+	}
+	unread := map[string]string{}
+	for _, t := range targets {
+		if _, ok := r.Unread[t.ID]; ok {
+			unread[t.ID] = t.Name + " n'a pas pu être relue"
+		}
+	}
+	gone := func(v string) bool { return !had[v] }
+	r.Targets, r.Unread = targets, unread
+	r.Vulns, r.KEVs = slices.DeleteFunc(slices.Clone(r.Vulns), gone), slices.DeleteFunc(slices.Clone(r.KEVs), gone)
+	return r, true
 }
 
 func scanRechecks(ctx context.Context, q querier, where string, args ...any) ([]Recheck, error) {

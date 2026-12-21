@@ -82,7 +82,7 @@ func TestAPIIntrusionValidate(t *testing.T) {
 	if code, out := e.call("POST", "/api/v1/intrusion/validate", tok, map[string]string{"node": "infra.vm1", "digest": node["pending_digest"].(string)}); code != 200 || out["validated"] != true {
 		t.Fatalf("%d %v", code, out)
 	}
-	nodes, _ := e.st.IntrusionNodes(context.Background())
+	nodes, _ := e.st.IntrusionNodes(context.Background(), store.WholeFleet)
 	if !nodes[0].Validated {
 		t.Fatalf("%+v", nodes)
 	}
@@ -91,7 +91,7 @@ func TestAPIIntrusionValidate(t *testing.T) {
 func TestAPIIntrusionTriage(t *testing.T) {
 	e := setup(t)
 	seedIntrusion(t, e)
-	sigs, _ := e.st.IntrusionSignals(context.Background(), "", false)
+	sigs, _ := e.st.IntrusionSignals(context.Background(), store.WholeFleet, "", false)
 	id := sigs[0].ID
 	body := map[string]any{"id": id, "status": "false_positive", "note": "compte de maintenance"}
 	if code, _ := e.call("POST", "/api/v1/intrusion/triage", "", body); code != 401 {

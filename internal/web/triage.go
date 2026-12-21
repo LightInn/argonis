@@ -193,7 +193,7 @@ func (s *Server) triageForm(w http.ResponseWriter, r *http.Request) {
 	}
 	c := cellOf(fs[0])
 	details := ""
-	if v, err := s.Store.GetVuln(r.Context(), fs[0].VulnID); err == nil {
+	if v, err := s.Store.GetVuln(r.Context(), store.ScopeOf(r.Context()), fs[0].VulnID); err == nil {
 		details = v.Details
 	}
 	c.Remedies = fs[0].Remedies(details)

@@ -89,7 +89,7 @@ func (s *Server) knownFolder(ctx context.Context, folder string) (bool, error) {
 	if folder == "" || folder == store.NoFolder {
 		return true, nil
 	}
-	fs, err := s.Store.Folders(ctx)
+	fs, err := s.Store.Folders(ctx, store.ScopeOf(ctx))
 	for _, f := range fs {
 		if f.Name == folder {
 			return true, err
@@ -138,7 +138,7 @@ func byRole(pattern string, next http.HandlerFunc) http.HandlerFunc {
 				http.Error(w, "Accès limité à un dossier : cette page montre toute la flotte, ou agit.", http.StatusForbidden)
 				return
 			}
-			r = r.WithContext(store.WithFolder(r.Context(), sessionFolder(r.Context())))
+			r = r.WithContext(store.LimitTo(r.Context(), sessionFolder(r.Context())))
 		case reader(r) && !open:
 			http.Error(w, "Accès en lecture seule : action réservée à l'administrateur.", http.StatusForbidden)
 			return

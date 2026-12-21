@@ -155,6 +155,7 @@ func (s *Store) DataGeneration(ctx context.Context) (int64, error) {
 
 // snapshot est l'état calculé de tous les constats à une génération donnée.
 type snapshot struct {
+	scope     Scope // dossier et étiquette d'un instantané dérivé (inFolder) ; vide : la flotte
 	gen       int64
 	startedAt time.Time // début du calcul : les écritures d'avant y sont
 	builtAt   time.Time
@@ -280,7 +281,7 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 	if sn.feeds, err = s.Feeds(ctx); err != nil {
 		return nil, err
 	}
-	if sn.sources, err = s.ScanSources(ctx); err != nil {
+	if sn.sources, err = s.ScanSources(ctx, WholeFleet); err != nil {
 		return nil, err
 	}
 	sn.findings = in.assemble(time.Now())

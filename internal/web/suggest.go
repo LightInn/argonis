@@ -101,7 +101,7 @@ func (d *projetsData) suggestions(ctx context.Context, st *store.Store) error {
 		return nil
 	}
 	var err error
-	d.Suggested, err = st.RuleSuggestions(ctx)
+	d.Suggested, err = st.RuleSuggestions(ctx, store.ScopeOf(ctx))
 	return err
 }
 

@@ -105,7 +105,7 @@ func TestFolderScope(t *testing.T) {
 	if len(full.Targets) != 2 {
 		t.Fatalf("la vue d'ensemble complète ne change pas : %d cibles", len(full.Targets))
 	}
-	folders, err := st.Folders(a)
+	folders, err := st.Folders(a, WholeFleet)
 	must(t, err)
 	if len(folders) != 1 || folders[0] != (Folder{"client-a", 1}) {
 		t.Fatalf("%+v", folders)

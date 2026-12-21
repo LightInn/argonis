@@ -456,9 +456,23 @@ func (s *Store) SaveNVD(ctx context.Context, scores []intel.CVSS) error {
 // fiche GHSA citée par son CVE, la fiche du CVE demandé en minuscules…) ; sql.ErrNoRows si
 // aucune ne le porte. Seulement une fiche présente : celle d'une faille purgée, dont
 // vuln_cves gardait la trace, renvoyait vers elle-même, en boucle.
-func (s *Store) VulnIDForCVE(ctx context.Context, cve string) (string, error) {
-	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT vc.vuln_id FROM vuln_cves vc JOIN vulns v ON v.id = vc.vuln_id
-		WHERE vc.cve=? ORDER BY vc.vuln_id LIMIT 1`, cve).Scan(&id)
-	return id, err
+// Pour un accès limité à un dossier, seulement une fiche que GetVuln lui ouvre.
+func (s *Store) VulnIDForCVE(ctx context.Context, sc Scope, cve string) (string, error) {
+	var ids []string
+	err := s.each(ctx, `SELECT vc.vuln_id FROM vuln_cves vc JOIN vulns v ON v.id = vc.vuln_id
+		WHERE vc.cve=? ORDER BY vc.vuln_id`, func(r *sql.Rows) error {
+		var id string
+		err := r.Scan(&id)
+		ids = append(ids, id)
+		return err
+	}, cve)
+	if err != nil {
+		return "", err
+	}
+	for _, id := range ids {
+		if ok, err := s.vulnInScope(ctx, sc, id); err != nil || ok {
+			return id, err
+		}
+	}
+	return "", sql.ErrNoRows
 }

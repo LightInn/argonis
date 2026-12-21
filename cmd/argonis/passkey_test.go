@@ -1,9 +1,35 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/LightInn/argonis/internal/config"
+	"github.com/LightInn/argonis/internal/store"
 )
+
+// Lancée sans l'environnement du service, « argonis passkey add » prend le port où le
+// dashboard écoute vraiment, celui qu'il a publié à son démarrage (QA 9 : le banc écoutait
+// sur 8661, le code proposait ssh -L 8661:localhost:8484).
+func TestPasskeyTunnelUsesRunningPort(t *testing.T) {
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg := config.Config{Listen: "127.0.0.1:8484"}
+	if got := webListen(t.Context(), cfg, st); got != cfg.Listen {
+		t.Errorf("sans dashboard démarré : %q", got)
+	}
+	if err := st.SetMeta(t.Context(), store.MetaWebListen, "127.0.0.1:8661"); err != nil {
+		t.Fatal(err)
+	}
+	got := loginHelp("http://localhost:8661", webListen(t.Context(), cfg, st))
+	if !strings.Contains(got, "ssh -L 8661:localhost:8661 serveur") {
+		t.Errorf("tunnel :\n%s", got)
+	}
+}
 
 // Le tunnel proposé par « argonis passkey add » vise l'adresse où le dashboard écoute vraiment :
 // une écoute sur une adresse précise ne répond pas sur localhost.

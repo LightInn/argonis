@@ -46,7 +46,7 @@ func listenTCP(m *Machine, ip string, port int) {
 
 func open(t *testing.T, st *store.Store, node string) map[string]store.IntrusionSignal {
 	t.Helper()
-	sigs, err := st.IntrusionSignals(context.Background(), node, false)
+	sigs, err := st.IntrusionSignals(context.Background(), store.WholeFleet, node, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestAfterValidation(t *testing.T) {
 	if o := open(t, st, "srv"); len(o) != 0 {
 		t.Fatalf("après « c'est moi » : %v", keysOf(o))
 	}
-	nodes, _ := st.IntrusionNodes(ctx)
+	nodes, _ := st.IntrusionNodes(ctx, store.WholeFleet)
 	if s := nodes[0].State(0, at); s != store.StateHealthy {
 		t.Fatalf("état : %s", s)
 	}
@@ -333,7 +333,7 @@ func TestWidenedScopeGoneLeavesReview(t *testing.T) {
 			t.Fatalf("un élément disparu reste à relire : %+v", p)
 		}
 	}
-	if n, _ := st.IntrusionNodes(ctx); len(n) != 1 || n[0].Pending != 0 || !n[0].Validated {
+	if n, _ := st.IntrusionNodes(ctx, store.WholeFleet); len(n) != 1 || n[0].Pending != 0 || !n[0].Validated {
 		t.Fatalf("machine : %+v", n)
 	}
 	if err := Validate(ctx, st, "k3s", at); err != nil {

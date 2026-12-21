@@ -120,6 +120,11 @@ func dashboardFor(ctx context.Context, cfg config.Config, st *store.Store) (*web
 	srv.PasswordFallback = cfg.PasswordFallback
 	srv.TrustedProxies = cfg.TrustedProxies
 	srv.Listen = cfg.Listen
+	// Pour « argonis passkey add », qui peut être lancée sans l'environnement du service : le
+	// tunnel SSH qu'elle propose doit viser le port où le dashboard écoute vraiment.
+	if err := st.SetMeta(ctx, store.MetaWebListen, cfg.Listen); err != nil {
+		slog.Debug("adresse d'écoute non publiée", "erreur", err)
+	}
 	srv.Fallback = cfg
 	srv.NoSelfUpdate = !cfg.SelfUpdate
 	links, err := linkListeners(cfg, st, srv)

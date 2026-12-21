@@ -88,7 +88,7 @@ func (s *Server) projetsGroupe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g := projectGroups(groups[i:i+1], plan.Actions)[0]
-	folders, err := s.Store.Folders(ctx)
+	folders, err := s.Store.Folders(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		s.fail(w, err)
 		return

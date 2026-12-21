@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/LightInn/argonis/internal/report"
@@ -13,14 +14,18 @@ import (
 const ActCoverage = "coverage"
 
 // coverageActions ajoute un geste par cluster dont des nœuds n'ont pas d'Argonis, et rend la
-// version du kubelet de chaque nœud listé, par cluster (pour le geste de k3s).
-func (s *Store) coverageActions(ctx context.Context, acc map[string]*actAcc) (map[string]map[string]string, error) {
-	us, err := s.UncoveredNodes(ctx)
+// version du kubelet de chaque nœud listé, par cluster (pour le geste de k3s). Le plan d'un
+// dossier ou d'une étiquette n'a que ceux des clusters où tournent leurs cibles.
+func (s *Store) coverageActions(ctx context.Context, sn *snapshot, acc map[string]*actAcc) (map[string]map[string]string, error) {
+	us, err := s.UncoveredNodes(ctx, WholeFleet)
 	if err != nil {
 		return nil, err
 	}
 	for i := range us {
 		u := &us[i]
+		if !sn.scope.Whole() && !slices.ContainsFunc(sn.targets, func(t TargetSummary) bool { return clusterName(&t.Target) == u.Cluster }) {
+			continue
+		}
 		k := ActCoverage + "|" + u.Cluster
 		acc[k] = &actAcc{
 			a: Action{

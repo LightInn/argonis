@@ -376,7 +376,7 @@
   {{range .CoolifyResources}}<div class="act-redeploy" hx-get="{{redeployURL $.ID .UUID}}" hx-trigger="intersect once" hx-swap="outerHTML"></div>{{end}}
   {{template "actiondecision" .}}
   <div class="act-foot">
-  {{if rechecked .ID}}{{template "recheck" (recheck .)}}{{else}}<div class="act-recheck" id="recheck-{{anchor .ID}}"><form hx-post="/actions/recheck" hx-target="closest .act-recheck" hx-swap="outerHTML"><input type="hidden" name="action" value="{{.ID}}"><button class="linkbtn" title="C'est fait ? Argonis relit les seules cibles de ce geste, sans attendre le prochain tour">Revérifier</button></form></div>{{end}}
+  {{if rechecked .}}{{template "recheck" (recheck .)}}{{else}}<div class="act-recheck" id="recheck-{{anchor .ID}}"><form hx-post="/actions/recheck" hx-target="closest .act-recheck" hx-swap="outerHTML"><input type="hidden" name="action" value="{{.ID}}"><button class="linkbtn" title="C'est fait ? Argonis relit les seules cibles de ce geste, sans attendre le prochain tour">Revérifier</button></form></div>{{end}}
   {{if .Packages}}<details class="act-vulns"><summary>{{if gt .Fixes 1}}Les {{.Fixes}} failles{{else}}La faille{{end}}</summary>
     {{range .Packages}}<p>{{.Upgrade}}{{with .Path}} <span class="muted">dans {{.}}</span>{{end}} : {{range $i, $v := .Vulns}}{{if $i}} · {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}</p>{{end}}
   </details>{{else if .Vulns}}<details class="act-vulns"><summary>{{if gt (len .Vulns) 1}}Les {{len .Vulns}} failles{{else}}La faille{{end}}</summary>

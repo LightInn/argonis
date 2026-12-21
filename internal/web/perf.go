@@ -71,7 +71,7 @@ func (s *Server) pageKey(r *http.Request) string {
 	}
 	// Les revérifications de gestes n'entrent pas dans la version des données : leur résumé
 	// s'ajoute à la clé, une ligne revérifiée ne reste pas figée sur l'état d'avant.
-	_, rechecked := s.rechecks(r.Context())
+	_, rechecked := s.rechecks(r.Context(), store.ScopeOf(r.Context()))
 	role := ""
 	if reader(r) { // une page de lecteur ne se sert jamais à l'administrateur, ni l'inverse
 		role = "lecture:" + sessionFolder(r.Context())

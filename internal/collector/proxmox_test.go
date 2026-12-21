@@ -141,7 +141,7 @@ func TestSourcesKeepEachOthersMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	nodes, err := st.Nodes(ctx)
+	nodes, err := st.Nodes(ctx, store.WholeFleet)
 	if err != nil {
 		t.Fatal(err)
 	}

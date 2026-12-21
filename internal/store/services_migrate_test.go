@@ -27,15 +27,15 @@ func TestMigrateSteps(t *testing.T) {
 			has: []string{
 				"La branche 7 d'Elasticsearch", "la dernière 8.19, puis la branche 9 (la plus récente maintenue)",
 				"PUT _snapshot/sauvegarde/avant-migration?wait_for_completion=true", "path.repo (/etc/elasticsearch/elasticsearch.yml",
-				"avant la 9, réindexer", "Upgrade Assistant",
+				"avant la 9, réindexer", "Upgrade Assistant", "GET _migration/deprecations",
 			},
-			not:    []string{"de Elasticsearch", "la dernière 7.17", "c'est la commande", "(la commande)"},
+			not:    []string{"de Elasticsearch", "la dernière 7.17", "c'est la commande", "(la commande)", "en http://"},
 			verify: `curl -s http://127.0.0.1:9200/ | grep '"number"'`,
 		},
 		{
 			name:   "Elasticsearch 7.10 protégé",
 			h:      HostService{Name: svcElastic, Label: "Elasticsearch", Version: "7.10.2", Branch: "7", Next: "9", Listen: []string{"127.0.0.1:9201"}},
-			has:    []string{"la dernière 7.17, puis la dernière 8.19, puis la branche 9"},
+			has:    []string{"la dernière 7.17, puis la dernière 8.19, puis la branche 9", "la même commande en http:// au lieu de https://"},
 			verify: `curl -sk -u elastic https://127.0.0.1:9201/ | grep '"number"'`,
 		},
 		{
@@ -126,5 +126,35 @@ func TestOfLabel(t *testing.T) {
 		if got := ofLabel(in); got != want {
 			t.Errorf("%s : %q, voulu %q", in, got, want)
 		}
+	}
+}
+
+// L'adresse de vérification d'Elasticsearch : le port HTTP et non celui du transport, même trié
+// après lui ; l'adresse écoutée quand elle est précise, la boucle locale sinon.
+func TestSearchAddr(t *testing.T) {
+	for _, c := range []struct {
+		listen []string
+		want   string
+	}{
+		{[]string{"0.0.0.0:9300", "192.168.1.5:9200"}, "192.168.1.5:9200"},
+		{[]string{"127.0.0.1:9300", "[::]:9201"}, "127.0.0.1:9201"},
+		{[]string{"0.0.0.0:9200", "0.0.0.0:9300"}, "127.0.0.1:9200"},
+		{[]string{"[fd00::5]:9200"}, "[fd00::5]:9200"},
+		{[]string{"127.0.0.1:9300"}, "127.0.0.1:9200"},
+		{nil, "127.0.0.1:9200"},
+	} {
+		if got := searchAddr(&HostService{Listen: c.listen}); got != c.want {
+			t.Errorf("%v : %q, voulu %q", c.listen, got, c.want)
+		}
+	}
+}
+
+// Une version illisible ne fait pas parcourir toutes les étapes connues.
+func TestUpgradePathUnreadable(t *testing.T) {
+	if p := upgradePath(upgradeStops[svcElastic], "inconnue", "9"); p != nil {
+		t.Errorf("version illisible : %v", p)
+	}
+	if p := upgradePath(upgradeStops[svcElastic], "6.8.23", "9"); strings.Join(p, " ") != "7.17 8.19 9" {
+		t.Errorf("6.8.23 → 9 : %v", p)
 	}
 }

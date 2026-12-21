@@ -297,7 +297,7 @@ func migrateOrUnpackaged(a *Action, h *HostService, steps []string) ([]string, s
 	cmd := backupCommand(h, a.Deploy)
 	steps = append(steps, backupStep(h, cmd), migrateStep(h))
 	if a.Verify != "" {
-		steps = append(steps, "Vérifier ensuite la version qui tourne (commande de vérification) : Argonis la constate au prochain inventaire.")
+		steps = append(steps, verifyStep(h))
 	}
 	return steps, cmd
 }

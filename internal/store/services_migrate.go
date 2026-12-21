@@ -1,10 +1,14 @@
 package store
 
 import (
+	"net"
+	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/services"
 )
 
@@ -32,8 +36,8 @@ var upgradeStops = map[string][]string{
 // upgradePath : les versions par lesquelles passer, dans l'ordre, après from et jusqu'à to
 // compris (nil : branche visée inconnue).
 func upgradePath(stops []string, from, to string) []string {
-	if to == "" || !newerVersion(to, from) {
-		return nil
+	if _, ok := bump.ParseVersion(from); !ok || to == "" || !newerVersion(to, from) {
+		return nil // newerVersion tient pour plus récent tout ce qui ne se lit pas
 	}
 	var out []string
 	for _, s := range stops {
@@ -80,7 +84,7 @@ func migrateStep(h *HostService) string {
 		return "Installer " + to + " (MariaDB peut sauter des branches ; avec des paquets RPM, changer de branche n'est pas une simple mise à jour : suivre la procédure de MariaDB), puis lancer mariadb-upgrade et vérifier les applications."
 	case svcElastic:
 		return "Monter une version majeure à la fois, sans en sauter : " + majorPath(h, upgradeStops[svcElastic], to) +
-			". Avant chaque saut, l'assistant de mise à niveau de Kibana (Upgrade Assistant) liste ce qui bloque" + legacyIndices(h, 9, "8") +
+			". Avant chaque saut, l'assistant de mise à niveau de Kibana (Upgrade Assistant), ou sans Kibana GET _migration/deprecations, liste ce qui bloque" + legacyIndices(h, 9, "8") +
 			". Suivre la procédure d'Elastic, nœud par nœud."
 	case svcOpenSearch:
 		return "Monter une version majeure à la fois, sans en sauter (2.19 au moins avant la 3) : " + majorPath(h, upgradeStops[svcOpenSearch], to) +
@@ -131,6 +135,15 @@ func backupStep(h *HostService, cmd string) string {
 	return "Commencer par une sauvegarde complète" + tool + ", et la garder hors de la machine."
 }
 
+// verifyStep : l'étape de vérification après la migration.
+func verifyStep(h *HostService) string {
+	s := "Vérifier ensuite la version qui tourne (commande de vérification) : Argonis la constate au prochain inventaire."
+	if (h.Name == svcElastic || h.Name == svcOpenSearch) && !searchOpen(h) {
+		s += " Si HTTP n'est pas en TLS (une 8 montée depuis une 7 qui ne l'avait pas, par exemple), la même commande en http:// au lieu de https://."
+	}
+	return s
+}
+
 // dumpTool : l'outil de sauvegarde complète d'un produit, entre parenthèses ("" : aucun).
 func dumpTool(name string) string {
 	switch name {
@@ -153,19 +166,45 @@ func dumpTool(name string) string {
 // root. Sans authentification constatée, une requête simple ; sinon avec l'utilisateur
 // d'administration, en HTTPS (sans certificat vérifié : c'est la machine elle-même).
 func searchVersionCheck(h *HostService) string {
-	port := "9200"
-	if ps := h.Ports(); len(ps) > 0 {
-		port = ps[0]
-	}
+	addr := searchAddr(h)
 	grep := " | grep '\"number\"'"
-	for _, r := range h.Risks() {
-		if r.Code == services.RiskNoAuth {
-			return "curl -s http://127.0.0.1:" + port + "/" + grep
-		}
+	if searchOpen(h) {
+		return "curl -s http://" + addr + "/" + grep
 	}
 	user := "elastic"
 	if h.Name == svcOpenSearch {
 		user = "admin"
 	}
-	return "curl -sk -u " + user + " https://127.0.0.1:" + port + "/" + grep
+	return "curl -sk -u " + user + " https://" + addr + "/" + grep
+}
+
+// searchOpen : aucune authentification constatée dans la configuration.
+func searchOpen(h *HostService) bool {
+	return slices.ContainsFunc(h.Risks(), func(r ServiceRisk) bool { return r.Code == services.RiskNoAuth })
+}
+
+// searchAddr : l'adresse HTTP d'Elasticsearch ou d'OpenSearch vue de la machine (« 127.0.0.1:9200 »).
+// Le port 9200 s'il est écouté, sinon le premier qui n'est pas celui du transport (9300) ; Listen
+// est trié comme des chaînes, le transport peut venir en premier. Une adresse précise (réseau
+// local) est visée telle quelle : HTTP n'y répond pas forcément en boucle locale.
+func searchAddr(h *HostService) string {
+	pick := ""
+	for _, l := range h.Listen {
+		p := services.Port(l)
+		if p == "9200" {
+			pick = l
+			break
+		}
+		if pick == "" && p != "" && p != "9300" {
+			pick = l
+		}
+	}
+	host, port, err := net.SplitHostPort(pick)
+	if err != nil {
+		return "127.0.0.1:9200"
+	}
+	if a, err := netip.ParseAddr(host); err != nil || a.IsUnspecified() || a.Unmap().IsLoopback() {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
 }

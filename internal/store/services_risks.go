@@ -295,11 +295,7 @@ func fixCheck(h *HostService, rs []ServiceRisk) string {
 	case services.RiskNoAuth:
 		if h.Name == svcElastic || h.Name == svcOpenSearch {
 			// Sans identifiants, la sécurité active répond 401 (en HTTPS dès qu'elle l'est).
-			port := "9200"
-			if ps := h.Ports(); len(ps) > 0 {
-				port = ps[0]
-			}
-			u := "://127.0.0.1:" + port + "/"
+			u := "://" + searchAddr(h) + "/"
 			return "curl -sk -o /dev/null -w '%{http_code}\\n' https" + u + " || curl -s -o /dev/null -w '%{http_code}\\n' http" + u + " # 401 attendu"
 		}
 	}

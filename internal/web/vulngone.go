@@ -2,6 +2,9 @@ package web
 
 import (
 	"net/http"
+	"net/url"
+	"slices"
+	"strings"
 
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -31,6 +34,14 @@ func (s *Server) vulnGone(w http.ResponseWriter, r *http.Request, key string) {
 		return
 	}
 	if len(events) == 0 {
+		// Une adresse tapée en minuscules (« cve-2025-1234 ») : l'historique la connaît sous
+		// son écriture d'origine.
+		for _, alt := range idSpellings(id) {
+			if ev, _, err := s.Store.History(r.Context(), store.HistoryFilter{VulnID: alt, Noise: true, Limit: 1}); err == nil && len(ev) > 0 {
+				http.Redirect(w, r, "/vulns/"+url.PathEscape(alt), http.StatusFound)
+				return
+			}
+		}
 		s.missing(w, r, missingVuln)
 		return
 	}
@@ -42,4 +53,21 @@ func (s *Server) vulnGone(w http.ResponseWriter, r *http.Request, key string) {
 		}
 	}
 	s.renderCached(w, r, key, "vuln", "layout", vulnData{Tab: pageFailles, Version: s.Version, Gone: g})
+}
+
+// idSpellings : les autres écritures d'un identifiant de faille tapé à la main, dans la casse
+// de leurs bases : tout en capitales (CVE-2025-1234, DSA-5678-1), ou le préfixe seul (les GHSA
+// sont en minuscules après « GHSA- »).
+func idSpellings(id string) []string {
+	var out []string
+	add := func(s string) {
+		if s != id && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	add(strings.ToUpper(id))
+	if pfx, rest, ok := strings.Cut(id, "-"); ok {
+		add(strings.ToUpper(pfx) + "-" + strings.ToLower(rest))
+	}
+	return out
 }

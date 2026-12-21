@@ -60,7 +60,14 @@ func TestVulnGoneAfterPurge(t *testing.T) {
 			t.Errorf("%q absent :\n%s", want, body)
 		}
 	}
-	// Une adresse que l'historique ne connaît pas reste introuvable.
+	// En minuscules, l'adresse mène à la même page (QA 6 : une 404 brute).
+	if code, _, hdr := get(t, h, "GET", "/vulns/cve-2025-90009", html); code != http.StatusFound || hdr.Get("Location") != "/vulns/"+id {
+		t.Errorf("minuscules : %d vers %q", code, hdr.Get("Location"))
+	}
+	// Une adresse que l'historique ne connaît pas reste introuvable, dans toutes ses casses.
+	if code, _, _ := get(t, h, "GET", "/vulns/cve-2001-00001", html); code != http.StatusNotFound {
+		t.Errorf("faille inconnue en minuscules : %d", code)
+	}
 	if code, _, _ := get(t, h, "GET", "/vulns/CVE-2001-00001", html); code != http.StatusNotFound {
 		t.Errorf("faille inconnue : %d", code)
 	}
@@ -88,5 +95,18 @@ func TestVulnByCVERedirects(t *testing.T) {
 	}
 	if code, _, _ := get(t, h, "GET", "/vulns/CVE-2025-1", nil); code != http.StatusOK {
 		t.Errorf("la fiche du CVE : %d", code)
+	}
+}
+
+func TestIDSpellings(t *testing.T) {
+	for id, want := range map[string]string{
+		"cve-2025-1":          "CVE-2025-1",
+		"ghsa-ABCD-efgh-ijkl": "GHSA-ABCD-EFGH-IJKL,GHSA-abcd-efgh-ijkl",
+		"CVE-2025-1":          "",
+		"dsa-5678-1":          "DSA-5678-1",
+	} {
+		if got := strings.Join(idSpellings(id), ","); got != want {
+			t.Errorf("%s : %q, attendu %q", id, got, want)
+		}
 	}
 }

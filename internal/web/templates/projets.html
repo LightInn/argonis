@@ -8,7 +8,11 @@
 
 {{with .Machines}}<section class="fleet" aria-labelledby="fleet-h">
   <h2 id="fleet-h">Flotte <span class="muted small">{{if $.Asking}}{{$.Asking}} sur {{$.Fleet}} {{plural $.Asking "demande" "demandent"}} quelque chose{{else}}{{$.Fleet}} machines, rien à faire{{end}}</span></h2>
-  {{range $.Uncovered}}<p class="small">{{.Summary}} <a href="/parametres?tab=cluster">Ajouter une machine</a> : <code>{{$.JoinHint}}</code></p>{{end}}
+  {{range $.Uncovered}}<p class="small">{{.Summary}} <a href="/parametres?tab=cluster">Ajouter une machine</a></p>{{end}}
+  {{with $.JoinHint}}<details class="join-hint">
+    <summary class="muted small">Commande d'installation d'un secondaire, à lancer sur chaque nœud (jeton à créer dans Réglages, Machines)</summary>
+    <div class="cmd-wrap"><pre class="cmd" id="join-cmd"><code>{{.}}</code></pre><button type="button" class="btn secondary copy" data-copy="#join-cmd">Copier</button></div>
+  </details>{{end}}
   <ul class="fleet-rows">
   {{range .}}{{template "fleetrow" .}}{{end}}
   </ul>

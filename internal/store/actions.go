@@ -534,8 +534,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	}
 	for _, x := range acc {
 		a := x.finish(c.scopeVulns)
-		a.Steps, a.Command = howTo(&a, x, hostCmds)
-		a.Steps, a.Command = guestSnapshot(&a, a.Steps, a.Command, now)
+		a.Steps, a.Command = stepsOf(&a, x, hostCmds, now)
 		s.autoUpdateAction(ctx, &a, x, autos, now)
 		a.Notes = notesIn(a.Steps)
 		headline(&a)
@@ -558,6 +557,12 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 			cmp.Compare(q.Fixes, p.Fixes), cmp.Compare(p.Title, q.Title))
 	})
 	return plan, nil
+}
+
+// stepsOf donne les étapes et la commande d'un geste, instantané de l'instance compris.
+func stepsOf(a *Action, x *actAcc, hostCmds map[string]string, now time.Time) ([]string, string) {
+	steps, cmd := howTo(a, x, hostCmds)
+	return guestSnapshot(a, steps, cmd, now)
 }
 
 // planCounts compte les failles distinctes du plan : ouvertes, corrigeables (et par quels

@@ -127,7 +127,7 @@ func (iv *Inventorier) host(ctx context.Context, r *report.Report) error {
 		r.RebootRequired, r.RebootPkgs = k.RebootRequired, k.RebootPkgs
 		r.RestartServices = inventory.StaleServices(iv.HostRoot)
 	}
-	r.Services = hostServices(iv.HostRoot, r.Host.Packages)
+	r.Services, r.ContainerEngine = hostServices(iv.HostRoot, r.Host.Packages)
 	r.HostListen = hostListen(iv.HostRoot, r.Host.Packages)
 	return nil
 }
@@ -264,13 +264,13 @@ func matchesAny(patterns []string, image string) bool {
 
 // hostServices reconnaît les services installés sur l'hôte (bases de données, serveurs web…),
 // leur état et leurs adresses d'écoute, lus dans le /proc de la racine inventoriée.
-func hostServices(root string, pkgs []report.Package) []report.Service {
+func hostServices(root string, pkgs []report.Package) (svcs []report.Service, engine string) {
 	procs, ok := services.ReadProc(path.Join(root, "proc"))
-	svcs := services.Detect(pkgs, procs, ok)
+	svcs = services.Detect(pkgs, procs, ok)
 	for i := range svcs {
 		svcs[i].Config = services.ReadConfig(root, svcs[i], services.ArgsOf(svcs[i].Name, procs))
 	}
-	return svcs
+	return svcs, services.Engine(pkgs, procs, ok)
 }
 
 // hostListen relève les paquets de l'hôte qui écoutent sur le réseau (voir

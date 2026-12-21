@@ -148,3 +148,32 @@ func TestExposeWithContainers(t *testing.T) {
 		}
 	}
 }
+
+// Sous le chart Helm, les pods portent le nom du cluster, pas celui de la machine : aucune cible
+// conteneur au nom de la machine. La machine dit elle-même qu'elle fait tourner k3s : pas de
+// commande qui lierait la base à 127.0.0.1, les pods la perdraient.
+func TestExposeEngineFromHost(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.SyncTargets(ctx, "k3s-a", []Target{{ID: "k3s-a/host", Kind: KindHost, Name: "k3s-a", Source: "host:k3s-a", ContainerEngine: services.EngineKube}}, ""))
+	must(t, st.SyncTargets(ctx, "k3s", []Target{{ID: "k3s/pod:web", Kind: KindContainer, Name: "web", Image: "ghcr.io/me/web:1", State: "running"}}, ""))
+	must(t, st.ReplaceServices(ctx, "k3s-a/host", []report.Service{
+		{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12", State: "running", Listen: []string{"0.0.0.0:5432"}, Binaries: []string{"postgresql-15"}},
+	}))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if len(plan.Actions) != 1 {
+		t.Fatalf("gestes : %v", titles(plan.Actions))
+	}
+	a := plan.Actions[0]
+	if steps := strings.Join(a.Steps, " | "); a.Command != "" || !strings.Contains(steps, "le réseau des pods, pas par 127.0.0.1") {
+		t.Errorf("commande %q ; étapes %s", a.Command, steps)
+	}
+	// Le moteur compte dans « rien n'a changé » : la machine qui n'en a plus retrouve la commande.
+	must(t, st.SyncTargets(ctx, "k3s-a", []Target{{ID: "k3s-a/host", Kind: KindHost, Name: "k3s-a", Source: "host:k3s-a"}}, ""))
+	plan, err = st.Actions(ctx, "", "")
+	must(t, err)
+	if len(plan.Actions) != 1 || !strings.Contains(plan.Actions[0].Command, "ALTER SYSTEM SET listen_addresses") {
+		t.Errorf("sans moteur : %v", plan.Actions)
+	}
+}

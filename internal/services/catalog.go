@@ -171,6 +171,9 @@ func exeWanted() map[string]bool {
 			m[e] = true
 		}
 	}
+	for e := range engineExes { // moteurs de conteneurs (Engine) : lus, jamais des services
+		m[e] = true
+	}
 	return m
 }
 

@@ -30,7 +30,7 @@ type exposure struct {
 	ports []string
 	relay string
 	// Base de l'hôte : la machine fait tourner des conteneurs (Docker ou pods), qui la joignent
-	// par le pont et non par 127.0.0.1 ("docker", "kube" ou "").
+	// par le pont et non par 127.0.0.1 (services.Engine*, "" : aucun).
 	containers string
 }
 
@@ -55,7 +55,7 @@ func (sn *snapshot) openDBs() map[string][]exposure {
 			for j := range hs {
 				if h := &hs[j]; openDB(h) {
 					sn.open[t.ID] = append(sn.open[t.ID], exposure{
-						key: ActExpose + "|" + t.ID + "|" + h.Name + "|" + h.Package, t: t, svc: h, containers: ctrs[t.Node],
+						key: ActExpose + "|" + t.ID + "|" + h.Name + "|" + h.Package, t: t, svc: h, containers: engineOf(t, ctrs),
 					})
 				}
 			}
@@ -63,6 +63,13 @@ func (sn *snapshot) openDBs() map[string][]exposure {
 		sn.containerDBs(sn.open)
 	})
 	return sn.open
+}
+
+// engineOf : le moteur de conteneurs d'une machine. Elle le dit elle-même (processus, paquets) ;
+// à défaut (secondaire plus ancien), ses cibles conteneur à son nom. Sous le chart Helm, les pods
+// portent le nom du cluster et non celui de la machine : seule la machine le sait alors.
+func engineOf(t *TargetSummary, ctrs map[string]string) string {
+	return cmp.Or(t.ContainerEngine, ctrs[t.Node])
 }
 
 // nodeContainers : par machine, le moteur de ses conteneurs présents ("docker" l'emporte : son
@@ -76,11 +83,11 @@ func (sn *snapshot) nodeContainers() map[string]string {
 		}
 		if t.Deploy != nil && t.Deploy.Runtime == report.RuntimeKube {
 			if out[t.Node] == "" {
-				out[t.Node] = "kube"
+				out[t.Node] = services.EngineKube
 			}
 			continue
 		}
-		out[t.Node] = "docker"
+		out[t.Node] = services.EngineDocker
 	}
 	return out
 }
@@ -372,8 +379,11 @@ func containersStep(h *HostService, containers string) string {
 	}
 	nets, by := "172.16.0.0/12", "le pont Docker (172.17.0.1, host.docker.internal)"
 	netsHint := " ; si des réseaux Docker sont pris ailleurs, comme dans 192.168.0.0/16 ou des default-address-pools réglés à la main, « docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' $(docker network ls -q) » donne leurs plages"
-	if containers == "kube" {
+	switch containers {
+	case services.EngineKube:
 		nets, by, netsHint = "<réseau des pods>", "le réseau des pods", ""
+	case services.EngineContainers:
+		nets, by, netsHint = "<réseau des conteneurs>", "le réseau de leurs conteneurs (containerd, podman)", ""
 	}
 	return "Cette machine fait tourner des conteneurs : ils joignent " + h.Label + " par " + by + ", pas par 127.0.0.1. " +
 		"Le lier à l'adresse locale les couperait. Fermer plutôt le port à Internet par le pare-feu en le laissant aux conteneurs " +

@@ -73,7 +73,11 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	}
 	var targets []store.Target
 	if !r.NoHost {
-		targets = append(targets, store.Target{ID: TargetID(node, store.KindHost, ""), Kind: store.KindHost, Name: cmp.Or(r.HostName, node), Source: HostSource(node), State: "running", Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired, RebootPkgs: r.RebootPkgs, RestartServices: r.RestartServices})
+		targets = append(targets, store.Target{
+			ID: TargetID(node, store.KindHost, ""), Kind: store.KindHost, Name: cmp.Or(r.HostName, node), Source: HostSource(node), State: "running",
+			Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired, RebootPkgs: r.RebootPkgs,
+			RestartServices: r.RestartServices, ContainerEngine: cleanEngine(r.ContainerEngine),
+		})
 	}
 	scope := ""
 	if !r.DockerOK {
@@ -453,4 +457,12 @@ func clipListen(r *report.Report) {
 		}
 	}
 	l.Sources = kept
+}
+
+// cleanEngine : le moteur de conteneurs envoyé par un secondaire, s'il est connu ("" sinon).
+func cleanEngine(e string) string {
+	if !services.ValidEngine(e) {
+		return ""
+	}
+	return e
 }

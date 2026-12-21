@@ -87,3 +87,20 @@ func TestClipListen(t *testing.T) {
 	r := report.Report{}
 	clipListen(&r) // secondaire plus ancien : rien à borner
 }
+
+// Le moteur de conteneurs que la machine dit faire tourner est gardé s'il est connu ; une valeur
+// inconnue d'un secondaire est oubliée.
+func TestContainerEngineFromSecondary(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	for _, c := range []struct{ sent, want string }{{"kube", "kube"}, {"<b>lxc</b>", ""}} {
+		r := report.Report{HostName: "k3s-a", DockerOK: true, ContainerEngine: c.sent, Host: report.Inventory{Packages: []report.Package{{Ecosystem: "Debian:12", Name: "bash", Version: "5.2"}}}}
+		if err := Apply(ctx, st, "k3s-a", "primary", r); err != nil {
+			t.Fatal(err)
+		}
+		ts, err := st.TargetSummary(ctx, "k3s-a/host")
+		if err != nil || ts.ContainerEngine != c.want {
+			t.Errorf("envoyé %q : %q, attendu %q (%v)", c.sent, ts.ContainerEngine, c.want, err)
+		}
+	}
+}

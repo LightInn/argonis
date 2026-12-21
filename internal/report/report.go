@@ -157,6 +157,8 @@ type Report struct {
 	// programme remplacé sur le disque par une mise à jour : la correction n'est active qu'après
 	// leur redémarrage. Lu dans /proc, sans rien exécuter.
 	RestartServices []string `json:"restart_services,omitempty"`
+	// ContainerEngine : le moteur de conteneurs de la machine (services.Engine* ; "" : aucun vu).
+	ContainerEngine string `json:"container_engine,omitempty"`
 	// Services : services reconnus sur l'hôte (bases de données, serveurs web…), voir
 	// internal/services. Absent d'un secondaire plus ancien.
 	Services []Service `json:"services,omitempty"`

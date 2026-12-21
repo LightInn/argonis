@@ -15,7 +15,9 @@ metadata:
   labels: {{- include "argonis.labels" . | nindent 4 }}
 rules:
   # Lecture seule, et seulement des listes : les pods (images exécutées) et les services
-  # (exposition). Rien d'autre n'est lu : ni nœuds, ni ConfigMaps, ni secrets (voir plus bas).
+  # (exposition). Rien d'autre n'est lu : ni nœuds, ni ConfigMaps, ni secrets (voir plus bas),
+  # ni liaisons RBAC (Argonis installé sur un nœud les lit, avec l'identité du nœud, pour
+  # reconnaître ce pod et lui laisser le cluster).
   - apiGroups: [""]
     resources: [pods, services]
     verbs: [list]
@@ -43,4 +45,36 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ include "argonis.name" . }}}
 subjects:
   - {kind: ServiceAccount, name: {{ include "argonis.sa" . }}, namespace: {{ .Release.Namespace }}}
+{{- $byNs := dict }}
+{{- range .Values.rbac.pullSecrets }}
+{{- $parts := splitList "/" . }}
+{{- if ne (len $parts) 2 }}{{ fail (printf "rbac.pullSecrets : %q, attendu espace/nom" .) }}{{ end }}
+{{- $ns := index $parts 0 }}
+{{- $_ := set $byNs $ns (append (get $byNs $ns | default list) (index $parts 1)) }}
+{{- end }}
+{{- range $ns, $names := $byNs }}
+---
+# Secrets de registre nommés de l'espace {{ $ns }} (rbac.pullSecrets), et eux seuls.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "argonis.name" $ }}-pull-secrets
+  namespace: {{ $ns }}
+  labels: {{- include "argonis.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: {{ toJson $names }}
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "argonis.name" $ }}-pull-secrets
+  namespace: {{ $ns }}
+  labels: {{- include "argonis.labels" $ | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ include "argonis.name" $ }}-pull-secrets}
+subjects:
+  - {kind: ServiceAccount, name: {{ include "argonis.sa" $ }}, namespace: {{ $.Release.Namespace }}}
+{{- end }}
 {{- end }}

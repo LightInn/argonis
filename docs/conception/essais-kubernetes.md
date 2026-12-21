@@ -138,6 +138,8 @@ Résultats :
 - **Job terminé** : le pod `migration` (Succeeded) ne fait pas de cible ;
 - **CronJob entre deux exécutions** : `boutique/sauvegarde` reste une cible, à l'état `scheduled`, sans processus rattaché, avec la charge `CronJob/sauvegarde`.
 
+`rbac.pullSecrets` (rendu avec `--set "rbac.pullSecrets={boutique/harbor}"`, trois secrets dans `boutique`) : `kubectl auth can-i --as=system:serviceaccount:argonis:argonis` répond oui pour `get secret/harbor`, non pour `regcred` et `autre` du même espace, non pour `list secrets`, non pour un `harbor` d'un autre espace. Une entrée sans « / » fait échouer le rendu avec un message.
+
 Pas essayé : le pod du chart lui-même (sans kubelet, rien ne démarre), donc ni le volume `local-path` ni la réception des secondaires sur l'adresse du service.
 
 ## Ce qui n'a pas pu être essayé ici

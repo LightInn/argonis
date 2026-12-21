@@ -92,7 +92,14 @@ rbac:
   # secrets montés. Accorder ce réglage revient donc à laisser ce pod lire presque tous les
   # secrets du cluster. Laissez désactivé si vos images sont publiques. Ce pod ne voit pas
   # registries.yaml de k3s ou RKE2 ; Argonis installé sur les nœuds le lit, sans ce droit.
+  # Préférez pullSecrets, juste en dessous.
   readPullSecrets: false
+  # Les seuls secrets de registre à lire, « espace/nom » (ceux que vos pods citent dans
+  # imagePullSecrets) : un Role par espace de noms, limité à ces noms (resourceNames). Même
+  # fonction que readPullSecrets pour ces images, sans accès aux autres secrets. Un secret
+  # absent de la liste est refusé : l'image est signalée « refus d'accès de <registre> ».
+  # Exemple : [boutique/harbor-robot, interne/regcred]
+  pullSecrets: []
 
 serviceAccount:
   create: true

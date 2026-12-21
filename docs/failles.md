@@ -4,7 +4,7 @@ Argonis part de ce que vous pouvez faire, pas du nombre de failles : une même m
 
 ## Le plan d'action
 
-La vue d'ensemble montre chaque projet comme une île, une case par cible, colorée selon l'action la plus pressante (maintenant, important, à prévoir, rien à faire). Viennent ensuite les actions **à faire maintenant** (elles corrigent une faille pertinente exploitée en vrai ou urgente), puis les autres, regroupées par projet. Chaque action dit combien de failles elle corrige, ce qu'il en reste sur ces cibles après coup, et comment la faire :
+L'**Aperçu** donne d'abord les gestes à faire **maintenant** (ils corrigent une faille pertinente exploitée en vrai ou urgente), puis les suivants (« Ensuite »), et une carte où chaque projet est une île, une case par cible, colorée selon l'action la plus pressante (maintenant, important, à prévoir, rien à faire). La page **À faire** donne le plan complet : les PR prêtes à fusionner, « Maintenant », « Ensuite », puis, repliés, les gestes décidés. Chaque action dit combien de failles elle corrige, ce qu'il en reste sur ces cibles après coup, et comment la faire :
 
 | Origine des failles | Action proposée |
 |---|---|

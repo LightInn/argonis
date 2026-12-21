@@ -43,7 +43,7 @@ Le script vérifie la release puis lance un assistant à choix : rôle, Coolify,
 
    Elle apparaît dans le dashboard sous une minute. Détails : [Plusieurs machines](docs/plusieurs-machines.md).
 4. **Savoir où regarder.**
-   - La **vue d'ensemble** dit quoi faire maintenant, geste par geste, avec la commande : [Traiter les failles](docs/failles.md).
+   - L'**Aperçu** dit quoi faire maintenant, geste par geste, avec la commande ; **À faire** donne le plan complet : [Traiter les failles](docs/failles.md).
    - Ses étapes de départ proposent le reste, une à la fois : une destination d'alerte, vos dépôts, le contrôle d'intrusion.
    - **Failles** liste le détail, **Projets** range par application ou par dossier, **Intrusions** dit si une machine a changé.
    - Les alertes ne partent que pour ce qu'on peut faire maintenant, au plus une fois par jour ; le rapport de la semaine arrive chaque lundi : [Alertes et rapport](docs/alertes.md).

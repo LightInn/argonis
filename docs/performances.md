@@ -12,7 +12,7 @@ Mesures sur une base réaliste (`go test ./internal/web -bench Pages` : 6 machin
 
 | Page | Avant l'instantané | Premier rendu | Depuis le cache |
 |---|---|---|---|
-| Vue d'ensemble | 2 730 ms | ~7 ms | ~0,2 ms (état des machines relu à chaque fois) |
+| Aperçu | 2 730 ms | ~7 ms | ~0,2 ms (état des machines relu à chaque fois) |
 | Failles | 2 510 ms | ~4,5 ms | ~20 µs |
 | Failles, tout afficher | 1 163 ms | ~4,4 ms | ~20 µs |
 | Recherche | 971 ms | ~3,7 ms | ~20 µs |

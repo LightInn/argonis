@@ -49,7 +49,7 @@ Chaque page répond à un besoin. Commencez par le [README](../README.md) : inst
 | --- | --- |
 | **Inventaire** | [OSV-SCALIBR](https://github.com/google/osv-scalibr) : paquets de l'hôte (dpkg, apk, rpm, pacman), contenu de chaque image (système, lockfiles npm, Python, Go, Java…), pods Kubernetes. |
 | **Correspondance** | [OSV.dev](https://osv.dev) : sévérité CVSS, CVE liées, plus petite version corrigée. |
-| **Plan d'action** | La vue d'ensemble dit quoi faire, pas combien de failles il y a : chaque faille corrigeable est rangée sous le geste qui la corrige (mettre à jour une image, reconstruire sur une base à jour, monter une dépendance directe, rafraîchir les dépendances indirectes, recompiler avec un Go plus récent), avec le gain (avant → après), la commande et les liens Coolify et dépôt. |
+| **Plan d'action** | L'Aperçu et la page À faire disent quoi faire, pas combien de failles il y a : chaque faille corrigeable est rangée sous le geste qui la corrige (mettre à jour une image, reconstruire sur une base à jour, monter une dépendance directe, rafraîchir les dépendances indirectes, recompiler avec un Go plus récent), avec le gain (avant → après), la commande et les liens Coolify et dépôt. |
 | **Priorité** | Score de 0 à 100 : gravité, exploitation réelle ([KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)), probabilité d'exploitation ([EPSS](https://www.first.org/epss/)), exposition. |
 | **Pertinence** | Le bruit (outil de build, fonctionnalité inutilisée, paquet Go non lié) est masqué **avec sa raison**, jamais supprimé. |
 | **Alertes** | Discord, Slack, ntfy ou webhook JSON : `ARGONIS [9.8/10] #RCE - projet`, au plus un message par jour, seulement pour ce qu'on peut faire maintenant. |
@@ -62,5 +62,5 @@ Chaque page répond à un besoin. Commencez par le [README](../README.md) : inst
 | **Veille** | Pré-annonces des flux RSS / Atom rapprochées de l'inventaire, avis sans CVE, scores NVD pour les avis qui n'en ont pas ; alerte si une machine se tait. |
 | **Incus et Proxmox** | VM et conteneurs Incus de tous les projets, et les clusters k3s qu'ils portent ; conteneurs LXC d'un nœud Proxmox VE. |
 | **Intrusions** | Une fois par jour, chaque machine (l'hôte et ses VM Incus) est lue pour y chercher des signes d'une intrusion déjà en place : compte ou clé SSH ajoutés, tâche planifiée suspecte, port ou connexion inhabituels. Sobre et lent par conception. |
-| **Mises à jour** | Surveille les nouvelles versions de vos images, charts et modules (à la Renovate). |
+| **Versions** | Surveille les nouvelles versions de vos images, charts et modules (à la Renovate). |
 | **Interfaces** | Dashboard web, [application desktop](../desktop/README.md), [API](api.md), serveur MCP pour un assistant IA. |

@@ -24,7 +24,7 @@ Le script télécharge la dernière release, vérifie sa somme SHA-256 et instal
 
 Une première analyse démarre aussitôt. Elle prend quelques minutes si beaucoup d'images tournent ; les suivantes ne relisent que les nouvelles images.
 
-**La suite se fait dans le dashboard**, sans retour au terminal. Sur une installation neuve, la vue d'ensemble propose dans l'ordre, une étape à la fois, ce qui manque encore : une destination d'alerte, l'adresse du dashboard, vos dépôts, le contrôle d'intrusion. Chaque étape se fait sur la carte ou sur un seul onglet. Elle se passe d'un clic (« Plus tard ») et disparaît une fois faite ; la page reste entière autour.
+**La suite se fait dans le dashboard**, sans retour au terminal. Sur une installation neuve, l'Aperçu propose dans l'ordre, une étape à la fois, ce qui manque encore : une destination d'alerte, l'adresse du dashboard, vos dépôts, le contrôle d'intrusion. Chaque étape se fait sur la carte ou sur un seul onglet. Elle se passe d'un clic (« Plus tard ») et disparaît une fois faite ; la page reste entière autour.
 
 **La même commande reconfigure** : l'assistant propose « Mettre à jour en gardant la configuration » ou « Reconfigurer » (l'ancienne configuration est gardée en `.bak`). Échap quitte sans rien modifier, et `sudo argonis setup --dry-run` pose les questions sans rien toucher.
 

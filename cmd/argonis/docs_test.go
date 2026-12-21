@@ -424,3 +424,107 @@ func TestDocVariableSettings(t *testing.T) {
 		}
 	}
 }
+
+// dashboardNames lit les noms que le dashboard affiche : les onglets de la navigation
+// (layout.html) et ceux des réglages (sections de internal/web/settings.go).
+func dashboardNames(t *testing.T) (nav, sections map[string]bool) {
+	t.Helper()
+	layout := readDoc(t, filepath.Join(repoRoot, "internal", "web", "templates", "layout.html"))
+	nav = map[string]bool{}
+	for _, m := range regexp.MustCompile(`<span>([^<{]+)</span>`).FindAllStringSubmatch(layout, -1) {
+		nav[m[1]] = true
+	}
+	src := readDoc(t, filepath.Join(repoRoot, "internal", "web", "settings.go"))
+	consts := map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^const (\w+) = "([^"]+)"`).FindAllStringSubmatch(src, -1) {
+		consts[m[1]] = m[2]
+	}
+	sections = map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\t\{[\w.]+, (?:"([^"]+)"|(\w+)), "`).FindAllStringSubmatch(src, -1) {
+		label := m[1]
+		if label == "" {
+			label = consts[m[2]]
+		}
+		sections[label] = true
+	}
+	if len(nav) < 5 || len(sections) < 5 || !sections["Machines"] {
+		t.Fatalf("noms du dashboard mal lus : navigation %v, réglages %v", nav, sections)
+	}
+	return nav, sections
+}
+
+// TestDocDashboardNames : la documentation désigne les pages et les onglets des réglages
+// par le nom que le dashboard affiche (« Réglages › Machines », pas l'identifiant cluster).
+func TestDocDashboardNames(t *testing.T) {
+	nav, sections := dashboardNames(t)
+	settingsRe := regexp.MustCompile(`Réglages › ([^›*,.;:()«»\x60\n]+?)(?: ›|\*\*|[,.;:()«»\x60]| (?:dit|montre|crée|fait)\b|$)`)
+	tabRe := regexp.MustCompile(`onglet \*\*([^*]+)\*\*|onglet ([A-ZÀ-Ý][\p{L}' ]*?) des réglages|[Pp]age \*\*([^*]+)\*\*|réglage « ([^›»]+?) › `)
+	seen := 0
+	for _, path := range docFiles(t) {
+		if filepath.Base(path) == "api.md" {
+			continue
+		}
+		prose, _ := proseAndCode(readDoc(t, path))
+		for i, l := range prose {
+			for _, m := range settingsRe.FindAllStringSubmatch(l, -1) {
+				seen++
+				if name := strings.TrimSpace(m[1]); !sections[name] {
+					t.Errorf("%s:%d : « Réglages › %s » : pas d'onglet de ce nom dans les réglages (%v)", rel(path), i+1, name, keys(sections))
+				}
+			}
+			for _, m := range tabRe.FindAllStringSubmatch(l, -1) {
+				seen++
+				switch {
+				case m[1] != "" && !nav[m[1]] && !sections[m[1]]:
+					t.Errorf("%s:%d : onglet « %s » inconnu du dashboard", rel(path), i+1, m[1])
+				case m[2] != "" && !sections[m[2]]:
+					t.Errorf("%s:%d : « onglet %s des réglages » : pas d'onglet de ce nom (%v)", rel(path), i+1, m[2], keys(sections))
+				case m[3] != "" && !nav[m[3]]:
+					t.Errorf("%s:%d : page « %s » absente de la navigation (%v)", rel(path), i+1, m[3], keys(nav))
+				case m[4] != "" && !sections[m[4]]:
+					t.Errorf("%s:%d : réglage « %s › … » : pas d'onglet de ce nom dans les réglages (%v)", rel(path), i+1, m[4], keys(sections))
+				}
+			}
+		}
+	}
+	if seen < 20 {
+		t.Fatalf("seulement %d noms du dashboard trouvés dans la documentation", seen)
+	}
+}
+
+func keys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// TestDocBumpTypes : quand la documentation dit ce que « bump apply » applique par défaut,
+// elle cite chaque type de la valeur par défaut de --types.
+func TestDocBumpTypes(t *testing.T) {
+	src := readDoc(t, "bump.go")
+	m := regexp.MustCompile(`fs\.String\("types", "([^"]+)"`).FindStringSubmatch(src)
+	if m == nil {
+		t.Fatal("valeur par défaut de --types introuvable dans bump.go")
+	}
+	types := strings.Split(m[1], ",")
+	seen := 0
+	for _, path := range docFiles(t) {
+		for i, l := range strings.Split(readDoc(t, path), "\n") {
+			if !strings.Contains(l, "bump apply") || strings.Contains(l, "--types") || !strings.Contains(l, "applique") {
+				continue
+			}
+			seen++
+			for _, ty := range types {
+				if !regexp.MustCompile(`\b` + ty + `\b`).MatchString(l) {
+					t.Errorf("%s:%d : « bump apply » applique par défaut %s, la ligne oublie « %s »", rel(path), i+1, m[1], ty)
+				}
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("aucune ligne de la documentation ne dit ce que bump apply applique")
+	}
+}

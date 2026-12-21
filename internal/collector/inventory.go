@@ -102,6 +102,7 @@ func (iv *Inventorier) build(ctx context.Context, missing MissingFunc, p part) (
 		containers = slices.DeleteFunc(containers, func(c docker.Container) bool { return !p.keep(c.Name) })
 	}
 	r.DockerOK = true
+	r.Kube = kubeCluster(ctx, iv.Runtime)
 	byImage, ids := iv.containers(&r, containers)
 	todo, err := missing(ctx, ids)
 	if err != nil {

@@ -39,10 +39,13 @@ type Machine struct {
 	// Intrusion : état du contrôle d'intrusion (StateWatch…, "" : jamais contrôlée ici).
 	Intrusion string
 	Signals   int // signaux d'intrusion ouverts ou en cours
+	// Unwatched : nœud d'un cluster sans Argonis, ses pods ne sont vus par personne (kube_coverage.go).
+	Unwatched bool
 }
 
 // Rank : 0 le plus pressant. Intrusion en cours, puis silence (on ne sait plus rien), puis
-// gestes urgents, puis gestes, puis contrôle d'intrusion à reprendre, puis le reste.
+// gestes urgents, puis gestes, puis contrôle d'intrusion à reprendre ou nœud sans Argonis, puis
+// le reste.
 func (m Machine) Rank() int {
 	switch {
 	case m.Intrusion == StateWatch:
@@ -53,7 +56,7 @@ func (m Machine) Rank() int {
 		return 2
 	case m.Gestes > 0:
 		return 3
-	case m.Intrusion == StateUnverified || m.Intrusion == StatePending:
+	case m.Intrusion == StateUnverified || m.Intrusion == StatePending || m.Unwatched:
 		return 4
 	}
 	return 5
@@ -96,6 +99,9 @@ func (s *Store) Machines(ctx context.Context, now time.Time) ([]Machine, error) 
 		if !n.Revoked && (!scoped || by[n.Name] != nil) {
 			addNode(get(n.Name), n, now)
 		}
+	}
+	if err := s.addUnwatched(ctx, by, &order, scoped); err != nil {
+		return nil, err
 	}
 	countGestures(by, plan.Actions)
 	if err := s.addIntrusion(ctx, by, now); err != nil {

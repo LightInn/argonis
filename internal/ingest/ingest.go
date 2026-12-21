@@ -92,6 +92,11 @@ func Apply(ctx context.Context, st *store.Store, node, role string, r report.Rep
 	if err := storeHost(ctx, st, node, &r); err != nil {
 		return err
 	}
+	if r.DockerOK { // sans liste des conteneurs, ce qu'on savait du cluster reste
+		if err := st.ReplaceKubeCoverage(ctx, node, cleanKube(r.Kube)); err != nil {
+			return err
+		}
+	}
 	return st.TouchNode(ctx, node, role, r.Version, time.Duration(r.IntervalS)*time.Second, strings.Join(r.Warnings, " ; "))
 }
 

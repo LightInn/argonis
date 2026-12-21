@@ -501,6 +501,9 @@ type actAcc struct {
 	// décision sur le geste tombe si l'une d'elles est nouvelle (voir action_decisions.go). urgent :
 	// failles pertinentes et urgentes.
 	kevs, urgent, exposed map[string]bool
+
+	// cover : geste d'un cluster dont des nœuds n'ont pas d'Argonis (kube_coverage_actions.go).
+	cover *UncoveredCluster
 }
 
 // serviceGestures : les gestes des bases qui ne viennent d'aucune faille (fermer à Internet,
@@ -529,6 +532,9 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 		return ActionPlan{}, err
 	}
 	acc := serviceGestures(sn, links, now)
+	if err := s.coverageActions(ctx, acc); err != nil {
+		return ActionPlan{}, err
+	}
 	c := newPlanCounts()
 	kern := newKernelAcc()
 	s.gather(sn, acc, c, kern, links, bumps)
@@ -1521,6 +1527,8 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		return restartSteps(a, x.restart, target)
 	case ActOSEnd:
 		return osEndSteps(a, x)
+	case ActCoverage:
+		return coverageSteps(a, x)
 	case ActMitigate:
 		return []string{
 			noteMitigate,

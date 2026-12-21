@@ -189,6 +189,28 @@ Ces gestes ne tenaient pas, et le dernier visait une release qui n'existe pas. L
 - les cinq composants sont reconnus, avec Manager `k3s` et Release le nom du composant ;
 - sur l'agent, coredns, local-path et metrics-server le sont à leur image, traefik à son chart et svclb au label de son pod. L'image n'étant qu'un indice (RKE1 déploie les mêmes), le principal ne la retient que corroborée par le service k3s du nœud, ou par un composant reconnu sur preuve dans le cluster.
 
+## 6. Les nœuds du cluster (`TestKubeClusterReal`)
+
+Question : quelle identité peut lister les nœuds du cluster, pour nommer ceux qui n'ont pas d'Argonis ? Même serveur k3s v1.33.1+k3s1 que la section 5 ; deux objets Node de plus (`ag1`, `worker-3`), créés avec `kubectl apply`, en plus de `essai-srv`.
+
+```sh
+ARGONIS_TEST_K3S_NODES=/chemin/racine go test ./internal/collector -run TestKubeClusterReal -v
+```
+
+`kubectl auth can-i list nodes --as …` :
+
+| Identité | `list nodes` |
+|---|---|
+| administrateur du serveur (`/etc/rancher/k3s/k3s.yaml`) | oui |
+| kubelet `system:node:essai-srv` (agent) | non : « node 'essai-srv' cannot read all nodes, only its own Node object » |
+| compte du chart `system:serviceaccount:argonis:argonis` | non |
+
+**Résultats** :
+- en mode serveur, Argonis rapporte `kube{cluster, node: essai-srv, nodes: [ag1, essai-srv, worker-3]}` ;
+- en mode agent, seulement `node: essai-srv`.
+
+Aucune règle RBAC n'est donc ajoutée au chart, qui lit les pods de tous les nœuds sans angle mort.
+
 ## Ce qui n'a pas pu être essayé ici
 
 - **Un kubelet et un containerd de k3s qui tournent pour de vrai** : socket `/run/k3s/containerd/containerd.sock`, `ctr` du nœud contre les images réellement tirées par le CRI. Il faut un conteneur privilégié (k3d, kind) ou une machine dédiée.

@@ -357,7 +357,7 @@ var actionKindLabels = map[string]string{
 	store.ActDep: "dépendance directe", store.ActDeps: "dépendances indirectes", store.ActMitigate: "réduire l'exposition",
 	store.ActService: "services de l'hôte", store.ActKernel: "noyau", store.ActRestart: "redémarrages", store.ActExpose: "bases ouvertes sur Internet", store.ActHarden: "bases mal réglées",
 	store.ActArgonis: "version d'Argonis",
-	store.ActBackup:  "bases sans sauvegarde trouvée",
+	store.ActBackup:  "bases sans sauvegarde trouvée", store.ActCoverage: "nœuds sans Argonis",
 }
 
 func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
@@ -432,7 +432,7 @@ func (d *correctifsData) sortActions() []store.Action {
 			rest = append(rest, a)
 		}
 	}
-	for _, k := range []string{store.ActExpose, store.ActHarden, store.ActKernel, store.ActRestart, store.ActHost, store.ActService, store.ActImage, store.ActRebuild, store.ActDep, store.ActDeps, store.ActMitigate, store.ActArgonis, store.ActBackup} {
+	for _, k := range []string{store.ActExpose, store.ActHarden, store.ActKernel, store.ActRestart, store.ActHost, store.ActService, store.ActImage, store.ActRebuild, store.ActDep, store.ActDeps, store.ActMitigate, store.ActArgonis, store.ActBackup, store.ActCoverage} {
 		if counts[k] > 0 {
 			d.Kinds = append(d.Kinds, kindCount{k, actionKindLabels[k], counts[k]})
 		}

@@ -152,6 +152,7 @@ type Report struct {
 	Images     map[string]Inventory `json:"images"`            // seulement les images que le principal ne connaît pas
 	Warnings   []string             `json:"warnings,omitempty"`
 	HostDeploy *Deploy              `json:"host_deploy,omitempty"` // l'hôte est une instance (Incus…)
+	Kube       *KubeCluster         `json:"kube,omitempty"`        // le cluster dont la machine lit les pods
 	// KernelPkgs : « source version » des paquets du noyau qui tourne (« linux 6.8.0-155.155 »).
 	// Les paquets de la même source dans une autre version sont d'anciens noyaux restés installés.
 	KernelPkgs []string `json:"kernel_pkgs,omitempty"`

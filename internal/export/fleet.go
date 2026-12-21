@@ -261,6 +261,8 @@ func (m *mdWriter) waiting(p store.ActionPlan) {
 
 func lastSeen(x *store.Machine) string {
 	switch {
+	case x.Unwatched:
+		return "**pas d'Argonis**, ses pods ne sont pas vus"
 	case !x.Known:
 		return "—"
 	case x.LastSeen.IsZero():

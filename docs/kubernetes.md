@@ -74,6 +74,12 @@ Un traefik que vous installez vous-même (chart d'origine) ou une image de `ranc
 
 `ARGONIS_K3S=false` coupe la détection ; `true` l'exige (erreur au démarrage si le nœud est illisible) et rapporte les pods même si Argonis tourne aussi dans le cluster. `ARGONIS_KUBE_IGNORE_NAMESPACES` vaut aussi ici. Un nœud sans Argonis n'est pas couvert : installez un secondaire sur chacun (`deploy/ansible` le fait).
 
+**Nœuds sans Argonis.** Installé sur un nœud, Argonis ne lit que les pods de ce nœud : un nœud oublié est un angle mort silencieux. Un nœud serveur envoie donc aussi la liste de tous les nœuds du cluster, et le principal nomme ceux qu'aucun Argonis ne lit, dans la vue de flotte (« Cluster prod : 3 nœuds, 2 envoient ; worker-3 n'a pas d'Argonis : ses pods ne sont pas vus », avec la commande d'ajout d'un secondaire) et par un geste d'entretien « Installer Argonis sur worker-3, nœud du cluster prod ». Aucune règle RBAC n'est ajoutée pour cela :
+
+- sur un nœud serveur, Argonis lit le cluster avec le kubeconfig d'administration (`/etc/rancher/k3s/k3s.yaml`, `rke2.yaml`, `admin.conf`), qui liste les nœuds ;
+- sur un agent, il n'a que l'identité du kubelet, que l'autorisation Node limite à son propre objet Node (relevé sur k3s v1.33.1 : « cannot read all nodes, only its own Node object ») : il dit seulement quel nœud il lit. Un cluster sans nœud serveur équipé n'est donc pas vérifié ;
+- le chart Helm lit les pods de tous les nœuds : son cluster n'a pas d'angle mort, il n'a pas besoin de `list nodes`.
+
 **Non pris en charge** : un kubeconfig qui s'authentifie par un programme externe (`exec`, `auth-provider` : EKS, GKE, AKS) ; les nœuds sous **CRI-O** (OpenShift, certains kubeadm : pas de `ctr`, les images viennent alors du registre) ; `crictl` (il ne sait pas exporter une image) ; Talos (pas de service sur l'hôte) ; kind et minikube (le nœud est un conteneur : installez Argonis dans le cluster).
 
 **Essais réels** ([essais-kubernetes.md](conception/essais-kubernetes.md)) : un plan de contrôle k3s, en serveur comme en agent, avec de vraies charges de travail, et l'export d'image par le `ctr` de k3s contre un vrai containerd. Le contrôleur k0s est aussi essayé. Les autres chemins (worker k0s, RKE2, MicroK8s, kubeadm) viennent de leur documentation et sont testés sur des arborescences factices.

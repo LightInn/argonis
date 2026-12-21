@@ -265,6 +265,10 @@ type projetsData struct {
 	Fleet        int
 	Asking       int
 	MoreAsking   int
+	// Uncovered : les clusters dont des nœuds n'ont pas d'Argonis (une ligne par machine en plus),
+	// avec la commande d'ajout d'un secondaire (JoinHint, jeton à créer dans Réglages, Machines).
+	Uncovered []store.UncoveredCluster
+	JoinHint  string
 	// Suggested : rangements proposés, à accepter d'un clic (hors d'un dossier).
 	Suggested []store.RuleSuggestion
 }
@@ -342,10 +346,17 @@ func (d *projetsData) fleet(ctx context.Context, st *store.Store) error {
 		return err
 	}
 	d.Machines, d.Fleet = ms, len(ms)
+	shown := map[string]bool{}
 	for i := range ms {
 		if ms[i].Needs() {
 			d.Asking++
 		}
+		if ms[i].Unwatched {
+			shown[ms[i].Clusters[0]] = true
+		}
+	}
+	if err := d.uncovered(ctx, st, shown); err != nil {
+		return err
 	}
 	if len(ms) > fleetShown+2 { // replier une ou deux lignes ne ferait que les cacher
 		d.Machines, d.MoreMachines = ms[:fleetShown], ms[fleetShown:]
@@ -354,6 +365,24 @@ func (d *projetsData) fleet(ctx context.Context, st *store.Store) error {
 				d.MoreAsking++
 			}
 		}
+	}
+	return nil
+}
+
+// uncovered : les clusters dont des nœuds n'ont pas d'Argonis, parmi ceux de la flotte affichée
+// (shown : restreinte à un dossier, elle n'a que les clusters du dossier).
+func (d *projetsData) uncovered(ctx context.Context, st *store.Store, shown map[string]bool) error {
+	us, err := st.UncoveredNodes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, u := range us {
+		if shown[u.Cluster] {
+			d.Uncovered = append(d.Uncovered, u)
+		}
+	}
+	if len(d.Uncovered) > 0 {
+		d.JoinHint = store.JoinHint
 	}
 	return nil
 }

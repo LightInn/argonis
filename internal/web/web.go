@@ -86,7 +86,7 @@ type APIInfo struct {
 }
 
 // InstallScript est l'adresse du script d'installation.
-const InstallScript = "https://raw.githubusercontent.com/LightInn/argonis/main/install.sh"
+const InstallScript = store.InstallScript
 
 // JoinCommand renvoie la commande à coller sur une nouvelle machine, sans question.
 func JoinCommand(primary, token string) string {

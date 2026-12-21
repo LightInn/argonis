@@ -502,6 +502,16 @@ type actAcc struct {
 	kevs, urgent, exposed map[string]bool
 }
 
+// serviceGestures : les gestes des bases qui ne viennent d'aucune faille (fermer à Internet,
+// protéger, sauvegarder), posés avant que les constats ne soient rangés.
+func serviceGestures(sn *snapshot, links map[string]targetLinks, now time.Time) map[string]*actAcc {
+	acc := map[string]*actAcc{}
+	exposeActions(acc, sn)
+	hardenActions(acc, sn)
+	backupActions(acc, sn, links, now)
+	return acc
+}
+
 func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, error) {
 	links, bumps, err := s.actionLinks(ctx)
 	if err != nil {
@@ -517,10 +527,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	if err != nil {
 		return ActionPlan{}, err
 	}
-	acc := map[string]*actAcc{}
-	exposeActions(acc, sn)
-	hardenActions(acc, sn)
-	backupActions(acc, sn, links, now)
+	acc := serviceGestures(sn, links, now)
 	c := newPlanCounts()
 	kern := newKernelAcc()
 	s.gather(sn, acc, c, kern, links, bumps)

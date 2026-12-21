@@ -386,3 +386,33 @@ func TestOSEndGuestSnapshot(t *testing.T) {
 		t.Errorf("commande :\n%q\nattendu\n%q", a.Command, want)
 	}
 }
+
+// Relecture : des instances de deux hôtes ont chacune leur étape, mais pas de commande commune,
+// qu'aucun hôte ne pourrait lancer en entier ; deux instances d'un même hôte en ont une.
+func TestOSEndGuestsOnTwoHosts(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	dpkg := "var/lib/dpkg/status"
+	for _, src := range []string{"host:a1", "host:a2", "host:b1"} {
+		must(t, st.ReplacePackages(ctx, src, []Pkg{{Ecosystem: "Debian:11", Name: "openssh", Version: "1:8.4p1-5+deb11u7", Location: dpkg}}, ""))
+	}
+	guest := func(node, name string) Target {
+		return Target{ID: node + "." + name + "/host", Kind: "host", Name: name, Source: "host:" + name, Deploy: &report.Deploy{Runtime: report.RuntimeIncusHost, Manager: report.ManagerIncus, Instance: name}}
+	}
+	must(t, st.SyncTargets(ctx, "hva", []Target{guest("hva", "a1"), guest("hva", "a2")}, ""))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if g := byKind(plan, ActOSEnd); len(g) != 1 || !strings.Contains(g[0].Command, "incus snapshot create a1") || !strings.Contains(g[0].Command, "incus snapshot create a2") {
+		t.Fatalf("un hôte : une commande pour les deux instances : %+v", g)
+	}
+	must(t, st.SyncTargets(ctx, "hvb", []Target{guest("hvb", "b1")}, ""))
+	plan, err = st.Actions(ctx, "", "")
+	must(t, err)
+	g := byKind(plan, ActOSEnd)
+	if len(g) != 1 || g[0].Command != "" {
+		t.Fatalf("deux hôtes : pas de commande commune : %+v", g)
+	}
+	if steps := strings.Join(g[0].Steps, "\n"); !strings.Contains(steps, "b1, depuis son hôte : instantané d'abord") {
+		t.Errorf("étape par instance :\n%s", steps)
+	}
+}

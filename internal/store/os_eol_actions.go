@@ -49,6 +49,7 @@ type ActionOSEnd struct {
 
 	own    bool             // une des images est construite par vous (à reconstruire puis redéployer)
 	guests []*report.Deploy // instances Incus et conteneurs Proxmox, dans l'ordre d'Instances
+	hosts  int              // hôtes distincts de ces instances
 }
 
 // osEndKey : un geste par version de distribution (« os_eol|debian:11 »).
@@ -61,6 +62,7 @@ type osEndGroup struct {
 	x                        *actAcc
 	machines, inst, images   map[string]bool
 	guests                   map[string]*report.Deploy // instance → où la piloter
+	hosts                    map[string]bool           // leurs hôtes (machines Argonis)
 	waiting, waitingRelevant map[string]bool
 	used, own                bool // images utilisées telles quelles, construites par vous
 }
@@ -239,7 +241,7 @@ func groupFor(groups map[string]*osEndGroup, acc map[string]*actAcc, o *OSEnd, e
 		x = old // ne devrait pas arriver : une seule source de cette clé
 	}
 	acc[key] = x
-	g := &osEndGroup{x: x, machines: map[string]bool{}, inst: map[string]bool{}, guests: map[string]*report.Deploy{}, images: map[string]bool{}, waiting: map[string]bool{}, waitingRelevant: map[string]bool{}}
+	g := &osEndGroup{x: x, machines: map[string]bool{}, inst: map[string]bool{}, guests: map[string]*report.Deploy{}, hosts: map[string]bool{}, images: map[string]bool{}, waiting: map[string]bool{}, waitingRelevant: map[string]bool{}}
 	groups[key] = g
 	return g
 }
@@ -277,6 +279,7 @@ func (g *osEndGroup) place(f *Finding) {
 		g.inst[displayTarget(f)] = true
 		if guestOf(f.Deploy) {
 			g.guests[displayTarget(f)] = f.Deploy
+			g.hosts[f.Node] = true
 		}
 	case f.Kind == KindHost:
 		g.machines[displayTarget(f)] = true
@@ -309,7 +312,7 @@ func (g *osEndGroup) finish() {
 	oe := a.OS
 	oe.Machines, oe.Instances, oe.Images = sortedKeys(g.machines), sortedKeys(g.inst), sortedKeys(g.images)
 	oe.Waiting, oe.WaitingRelevant, oe.own = len(g.waiting), len(g.waitingRelevant), g.own
-	oe.guests = oe.guests[:0]
+	oe.guests, oe.hosts = oe.guests[:0], len(g.hosts)
 	for _, name := range oe.Instances {
 		if d := g.guests[name]; d != nil {
 			oe.guests = append(oe.guests, d)
@@ -513,6 +516,7 @@ func osMachinesStep(oe *ActionOSEnd) string {
 // osGuestSteps : pour chaque instance Incus ou conteneur Proxmox, depuis son hôte, l'instantané
 // puis la console où migrer, et la façon d'y revenir. La commande prend les instantanés, puis,
 // pour une seule instance, ouvre sa console : la migration se suit à l'écran, pas en aveugle.
+// Pas de commande commune pour des instances de plusieurs hôtes : aucun ne la lancerait entière.
 func osGuestSteps(oe *ActionOSEnd) ([]string, string) {
 	if len(oe.guests) == 0 {
 		return nil, ""
@@ -532,6 +536,9 @@ func osGuestSteps(oe *ActionOSEnd) ([]string, string) {
 			sn.back + ". Une fois l'instance validée, supprimer l'instantané : " + sn.drop + "."
 		steps = append(steps, s)
 		takes = append(takes, sn.take)
+	}
+	if oe.hosts > 1 {
+		return steps, ""
 	}
 	cmd := strings.Join(takes, " && ")
 	if len(oe.guests) == 1 {

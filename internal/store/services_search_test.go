@@ -120,7 +120,7 @@ func TestSearchCloseCommand(t *testing.T) {
 	h := &HostService{
 		Name: "elasticsearch", Label: "Elasticsearch", Version: "8.19.2", Package: "elasticsearch", Ecosystem: "Debian:12", State: "running", Public: true,
 		Listen: []string{"[::ffff:127.0.0.1]:9300", "0.0.0.0:9200"},
-		Config: &report.ServiceConfig{Listen: &report.ConfigLine{File: yml, Line: 58}},
+		Config: &report.ServiceConfig{Listen: &report.ConfigLine{Code: services.ListenLocalOK, File: yml, Line: 58}},
 	}
 	if got := h.ReachLabel(); got != "écoute en public : 9200" {
 		t.Errorf("ligne : %q", got)
@@ -132,6 +132,10 @@ func TestSearchCloseCommand(t *testing.T) {
 	}
 	if !strings.Contains(step, "(http.host: 127.0.0.1 dans elasticsearch.yml, network.host aussi hors d'un cluster)") {
 		t.Errorf("étape : %s", step)
+	}
+	h.Config.Listen.Code = "" // network.host d'un cluster : le transport y passe aussi
+	if cmd, _ := closeCommand(h, nil, ""); cmd != "" {
+		t.Errorf("ligne non sûre : %q", cmd)
 	}
 	h.Config = nil // ligne inconnue : pas de commande
 	if cmd, _ := closeCommand(h, nil, ""); cmd != "" {

@@ -25,6 +25,10 @@ const (
 	// sécurité d'Elasticsearch (xpack.security.enabled) ou d'OpenSearch (plugins.security.disabled)
 	// est coupée.
 	RiskNoAuth = "no_auth"
+	// ListenLocalOK, sur la ligne d'écoute (Listen.Code) : la passer à 127.0.0.1 ne coupe rien
+	// d'autre que l'accès du réseau. http.host d'Elasticsearch ou d'OpenSearch, ou network.host
+	// d'un nœud seul ; jamais network.host dans un cluster, qui porte aussi le transport (9300).
+	ListenLocalOK = "local_ok"
 	// RiskTrustRemote : pg_hba.conf accepte sans mot de passe (trust) une adresse non locale.
 	RiskTrustRemote = "trust_remote"
 	// RiskSkipGrants : MySQL ou MariaDB démarré avec skip-grant-tables, sans aucun droit.
@@ -556,8 +560,8 @@ func CleanConfig(name string, c *report.ServiceConfig) *report.ServiceConfig {
 		return nil
 	}
 	out := &report.ServiceConfig{Files: cleanFiles(c.Files), Risks: cleanRisks(name, c.Risks)}
-	if l := c.Listen; l != nil && l.Code == "" && validLine(*l) {
-		out.Listen = &report.ConfigLine{File: l.File, Line: l.Line}
+	if l := c.Listen; l != nil && (l.Code == "" || l.Code == ListenLocalOK) && validLine(*l) {
+		out.Listen = &report.ConfigLine{Code: l.Code, File: l.File, Line: l.Line}
 	}
 	if len(out.Files) == 0 && out.Listen == nil && len(out.Risks) == 0 {
 		return nil

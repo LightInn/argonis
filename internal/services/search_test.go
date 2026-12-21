@@ -175,3 +175,32 @@ func TestSearchConfig(t *testing.T) {
 		}
 	}
 }
+
+// Relecture : passer network.host à 127.0.0.1 sortirait un nœud de son cluster (le transport,
+// 9300, y passe aussi). La ligne n'est dite sans risque que pour http.host, ou pour un nœud
+// seul ; la marque passe l'ingestion.
+func TestSearchListenLocalOK(t *testing.T) {
+	etc := "etc/elasticsearch/elasticsearch.yml"
+	es := report.Service{Name: idElastic, Version: "8.15.0"}
+	cases := []struct {
+		name, body string
+		ok         bool
+	}{
+		{"http.host d'un nœud du paquet", es8Auto, true},
+		{"network.host d'un nœud seul", "network.host: 0.0.0.0\n", true},
+		{"network.host, single-node", "network.host: 0.0.0.0\ndiscovery.seed_hosts: [\"a\"]\ndiscovery.type: single-node\n", true},
+		{"network.host d'un cluster", "cluster.name: prod\nnetwork.host: 10.0.0.5\ndiscovery.seed_hosts: [\"10.0.0.6\", \"10.0.0.7\"]\n", false},
+		{"network.host, maîtres initiaux en bloc", "network.host: 0.0.0.0\ncluster.initial_master_nodes:\n  - es1\n  - es2\n", false},
+		{"network:\n  host imbriqué d'un cluster", "network:\n  host: 0.0.0.0\ndiscovery:\n  seed_hosts: [\"b\"]\n", false},
+	}
+	for _, c := range cases {
+		got := CleanConfig(idElastic, ReadConfig(searchRoot(t, etc, c.body), es, nil))
+		if got == nil || got.Listen == nil {
+			t.Errorf("%s : écoute non lue", c.name)
+			continue
+		}
+		if ok := got.Listen.Code == ListenLocalOK; ok != c.ok {
+			t.Errorf("%s : sans risque %v, attendu %v (%+v)", c.name, ok, c.ok, got.Listen)
+		}
+	}
+}

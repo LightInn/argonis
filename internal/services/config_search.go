@@ -38,15 +38,10 @@ func (r *confReader) search(name, version string, args []string) *report.Service
 	c := &report.ServiceConfig{}
 	file, ls := r.first(searchCandidates(sc, args)...)
 	value, where, set := "", report.ConfigLine{Code: RiskNoAuth, File: file}, false
-	for _, kv := range yamlFlat(ls) {
-		switch kv.key {
-		case "network.host", "network.bind_host", "http.host", "http.bind_host":
-			// La ligne qui ouvre : un network.host local suivi d'un http.host: 0.0.0.0 (ce
-			// qu'écrit le paquet deb de la 8) désigne http.host.
-			if c.Listen == nil || !loopbackHost(kv.value) {
-				c.Listen = &report.ConfigLine{File: file, Line: kv.line}
-			}
-		case sc.key:
+	kvs := yamlFlat(ls)
+	c.Listen = searchListen(file, kvs)
+	for _, kv := range kvs {
+		if !kv.parent && kv.key == sc.key {
 			value, where.Line, set = kv.value, kv.line, true
 		}
 	}
@@ -113,6 +108,7 @@ func majorBelow(version string, n int) bool {
 type yamlKV struct {
 	key, value string
 	line       int
+	parent     bool // clé sans valeur sur sa ligne : un bloc ou une liste suit
 }
 
 // yamlFlat : les réglages d'un fichier YAML simple (celui d'Elasticsearch), les clés imbriquées
@@ -145,6 +141,7 @@ func yamlFlat(ls []line) []yamlKV {
 		}
 		if v = strings.TrimSpace(v); v == "" {
 			stack = append(stack, level{indent, full})
+			out = append(out, yamlKV{key: full, line: l.n, parent: true})
 			continue
 		}
 		out = append(out, yamlKV{key: full, value: unquote(v), line: l.n})
@@ -162,3 +159,42 @@ func loopbackHost(v string) bool {
 	a, err := netip.ParseAddr(v)
 	return err == nil && a.Unmap().IsLoopback()
 }
+
+// searchListen : la ligne d'écoute qui ouvre (un network.host local suivi d'un
+// http.host: 0.0.0.0, ce qu'écrit le paquet deb de la 8, désigne http.host), marquée
+// ListenLocalOK quand la passer à 127.0.0.1 ne sort pas le nœud d'un cluster.
+func searchListen(file string, kvs []yamlKV) *report.ConfigLine {
+	var at *report.ConfigLine
+	key, cl := "", &clusterSigns{}
+	for _, kv := range kvs {
+		cl.note(kv)
+		switch {
+		case kv.parent:
+		case kv.key == "network.host", kv.key == "network.bind_host", kv.key == "http.host", kv.key == "http.bind_host":
+			if at == nil || !loopbackHost(kv.value) {
+				at, key = &report.ConfigLine{File: file, Line: kv.line}, kv.key
+			}
+		}
+	}
+	if at != nil && (strings.HasPrefix(key, "http.") || !cl.cluster()) {
+		at.Code = ListenLocalOK
+	}
+	return at
+}
+
+// clusterSigns : ce qui dit qu'un nœud Elasticsearch ou OpenSearch a des voisins (liste de
+// découverte, nœuds maîtres initiaux), sauf discovery.type: single-node.
+type clusterSigns struct{ peers, single bool }
+
+func (c *clusterSigns) note(kv yamlKV) {
+	switch {
+	case kv.key == "discovery.type":
+		c.single = strings.Trim(strings.TrimSpace(kv.value), `"'`) == "single-node"
+	case strings.HasPrefix(kv.key, "discovery.seed_hosts"), strings.HasPrefix(kv.key, "discovery.zen.ping.unicast.hosts"),
+		strings.HasPrefix(kv.key, "cluster.initial_master_nodes"), strings.HasPrefix(kv.key, "cluster.initial_cluster_manager_nodes"):
+		c.peers = true
+	}
+}
+
+// cluster : dans le doute (des voisins sont nommés), c'en est un.
+func (c *clusterSigns) cluster() bool { return c.peers && !c.single }

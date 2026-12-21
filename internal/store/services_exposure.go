@@ -372,10 +372,12 @@ func productClose(h *HostService, setting, restart, step string) (cmd, how strin
 
 // searchClose : la ligne d'écoute lue (http.host ou network.host, à plat ou imbriquée) passe
 // à 127.0.0.1. Seulement cette ligne, et seulement si c'en est encore une : un fichier modifié
-// depuis l'inventaire n'est pas touché ailleurs.
+// depuis l'inventaire n'est pas touché ailleurs. Seulement quand le lecteur l'a dit sans
+// risque (services.ListenLocalOK) : network.host d'un nœud de cluster porte aussi le
+// transport, le passer à 127.0.0.1 sortirait le nœud du cluster.
 func searchClose(h *HostService, restart, step string) (cmd, how string) {
 	l := listenLine(h)
-	if l == nil || l.File == "" || l.Line <= 0 {
+	if l == nil || l.File == "" || l.Line <= 0 || l.Code != services.ListenLocalOK {
 		return "", step
 	}
 	n := strconv.Itoa(l.Line)

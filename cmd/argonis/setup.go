@@ -40,19 +40,11 @@ type setupOpts struct {
 	yes, dry                bool
 }
 
+// parseSetupArgs lit le rôle où qu'il soit parmi les options : deploy/install.sh, sans terminal,
+// lance « setup --yes secondaire --token … ». Un argument qui n'est pas compris (rôle mal
+// écrit, second rôle, option inconnue) est une erreur : jamais installer autre chose que demandé.
 func parseSetupArgs(args []string) (setupOpts, error) {
 	var o setupOpts
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		switch args[0] {
-		case "primary", "principal":
-			o.role = setup.Primary
-		case "secondary", "secondaire":
-			o.role = setup.Secondary
-		default:
-			return o, errors.New(setupUsage)
-		}
-		args = args[1:]
-	}
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, setupUsage) }
 	fs.StringVar(&o.token, "token", "", "jeton d'ajout donné par le principal")
@@ -60,8 +52,32 @@ func parseSetupArgs(args []string) (setupOpts, error) {
 	fs.StringVar(&o.name, "name", "", "nom de cette machine")
 	fs.BoolVar(&o.yes, "yes", false, "aucune question")
 	fs.BoolVar(&o.dry, "dry-run", false, "ne rien modifier")
-	err := fs.Parse(args)
-	return o, err
+	for {
+		if err := fs.Parse(args); err != nil {
+			return o, err
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			if o.role == setup.Primary && o.token != "" {
+				return o, errors.New("un jeton d'ajout (--token) fait un secondaire, pas un principal")
+			}
+			return o, nil
+		}
+		if o.role != "" {
+			fs.Usage()
+			return o, fmt.Errorf("argument en trop : %q", args[0])
+		}
+		switch args[0] {
+		case "primary", "principal":
+			o.role = setup.Primary
+		case "secondary", "secondaire":
+			o.role = setup.Secondary
+		default:
+			fs.Usage()
+			return o, fmt.Errorf("rôle inconnu : %q (principal ou secondaire)", args[0])
+		}
+		args = args[1:]
+	}
 }
 
 func runSetup(ctx context.Context, args []string) error {

@@ -20,10 +20,12 @@ CREATE TABLE IF NOT EXISTS host_listen (
 );
 `
 
-// hostListen : le relevé d'écoute d'une cible.
+// hostListen : le relevé d'écoute d'une cible, et ses interfaces d'administration ouvertes
+// (colonne admin, une par ligne : « docker-api 0.0.0.0:2375 »).
 type hostListen struct {
 	complete bool
 	sources  []string
+	admin    []report.AdminListen
 }
 
 // ReplaceHostListen enregistre le relevé d'écoute d'un hôte ; nil (secondaire plus ancien,
@@ -38,10 +40,14 @@ func (s *Store) ReplaceHostListen(ctx context.Context, targetID string, l *repor
 			_, err := tx.ExecContext(ctx, `DELETE FROM host_listen WHERE target_id = ?`, targetID)
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO host_listen(target_id, complete, sources) VALUES (?, ?, ?)
-ON CONFLICT(target_id) DO UPDATE SET complete = excluded.complete, sources = excluded.sources
-WHERE complete IS NOT excluded.complete OR sources IS NOT excluded.sources`,
-			targetID, l.Complete, strings.Join(l.Sources, " "))
+		admin := make([]string, len(l.Admin))
+		for i, x := range l.Admin {
+			admin[i] = x.UI + " " + x.Listen
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO host_listen(target_id, complete, sources, admin) VALUES (?, ?, ?, ?)
+ON CONFLICT(target_id) DO UPDATE SET complete = excluded.complete, sources = excluded.sources, admin = excluded.admin
+WHERE complete IS NOT excluded.complete OR sources IS NOT excluded.sources OR admin IS NOT excluded.admin`,
+			targetID, l.Complete, strings.Join(l.Sources, " "), strings.Join(admin, "\n"))
 		return err
 	})
 }
@@ -49,13 +55,18 @@ WHERE complete IS NOT excluded.complete OR sources IS NOT excluded.sources`,
 // loadHostListen lit les relevés d'écoute, par cible.
 func (s *Store) loadHostListen(ctx context.Context) (map[string]hostListen, error) {
 	out := map[string]hostListen{}
-	err := s.each(ctx, `SELECT target_id, complete, sources FROM host_listen`, func(r *sql.Rows) error {
-		var id, src string
+	err := s.each(ctx, `SELECT target_id, complete, sources, admin FROM host_listen`, func(r *sql.Rows) error {
+		var id, src, admin string
 		var h hostListen
-		if err := r.Scan(&id, &h.complete, &src); err != nil {
+		if err := r.Scan(&id, &h.complete, &src, &admin); err != nil {
 			return err
 		}
 		h.sources = strings.Fields(src)
+		for _, l := range strings.Split(admin, "\n") {
+			if ui, listen, ok := strings.Cut(l, " "); ok {
+				h.admin = append(h.admin, report.AdminListen{UI: ui, Listen: listen})
+			}
+		}
 		out[id] = h
 		return nil
 	})

@@ -166,7 +166,9 @@ type snapshot struct {
 	byVuln   map[string][]int // faille → index dans findings
 	feeds    map[string]Feed
 	services map[string][]HostService // cible (hôte) → services installés
-	sources  []ScanSource             // relevé par source de chaque machine (scan_sources.go)
+	// hostListen : relevé d'écoute de chaque hôte, et ses interfaces d'administration ouvertes.
+	hostListen map[string]hostListen
+	sources    []ScanSource // relevé par source de chaque machine (scan_sources.go)
 
 	overviewOnce sync.Once
 	overview     Overview
@@ -286,7 +288,7 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 		return nil, err
 	}
 	sn.findings = in.assemble(time.Now())
-	sn.services, sn.osTargets = in.services, in.osTargets
+	sn.services, sn.osTargets, sn.hostListen = in.services, in.osTargets, in.hostListen
 	sortFindings(sn.findings)
 	sn.byTarget = map[string][]int{}
 	sn.byVuln = map[string][]int{}
@@ -323,6 +325,9 @@ type snapInputs struct {
 	osTargets []osTarget                      // cibles de ces sources, faites par assemble
 	// notExposed : les décisions « pas exposée », par cible (exposure_decision.go).
 	notExposed map[string]exposureRow
+	// hostListen : le relevé d'écoute de chaque hôte, avec ses interfaces d'administration
+	// ouvertes (admin.go).
+	hostListen map[string]hostListen
 }
 
 func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
@@ -362,11 +367,7 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	}
 	in.exposed = exposedPkgs(in.services)
 	in.listening = ListeningPackages(in.services)
-	hl, err := s.loadHostListen(ctx)
-	if err != nil {
-		return nil, err
-	}
-	in.known = addListening(in.listening, hl)
+	in.known = addListening(in.listening, in.hostListen)
 	if in.distro, err = s.loadDistroStatus(ctx); err != nil {
 		return nil, err
 	}

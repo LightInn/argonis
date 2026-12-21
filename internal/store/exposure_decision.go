@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
 )
 
@@ -58,16 +59,17 @@ var ErrNoTarget = fmt.Errorf("%w : cible inconnue ou absente", ErrInvalid)
 func exposureKey(targetID string) string { return "exposure|" + targetID }
 
 // exposable : quelque chose expose la cible (surfaceOf non vide), sans rien allouer.
-func exposable(t *TargetSummary, hs []HostService) bool {
-	return Exposed(t.PublicPorts, t.CoolifyFQDN) || slices.ContainsFunc(hs, func(h HostService) bool {
+func exposable(t *TargetSummary, hs []HostService, admin []report.AdminListen) bool {
+	return Exposed(t.PublicPorts, t.CoolifyFQDN) || len(admin) > 0 || slices.ContainsFunc(hs, func(h HostService) bool {
 		return h.Public && services.Public(h.Listen)
 	})
 }
 
 // surfaceOf : ce qui expose la cible (ses ports publiés hors boucle locale, les écoutes publiques
-// de ses services, son domaine Coolify) et ses adresses publiques connues (celles de sa machine
-// pour un conteneur qui ne dit pas les siennes). Vide : rien d'exposé.
-func surfaceOf(t *TargetSummary, hs []HostService, machine []string) (surface, public []string) {
+// de ses services et de ses interfaces d'administration, son domaine Coolify) et ses adresses
+// publiques connues (celles de sa machine pour un conteneur qui ne dit pas les siennes). Vide :
+// rien d'exposé.
+func surfaceOf(t *TargetSummary, hs []HostService, admin []report.AdminListen, machine []string) (surface, public []string) {
 	for _, p := range t.PublicPorts {
 		if Exposed([]string{p}, "") {
 			surface = append(surface, p)
@@ -78,6 +80,7 @@ func surfaceOf(t *TargetSummary, hs []HostService, machine []string) (surface, p
 			surface = appendPublicListen(surface, &hs[i])
 		}
 	}
+	surface = append(surface, adminSurface(admin)...)
 	if fqdn := strings.TrimSpace(t.CoolifyFQDN); fqdn != "" {
 		surface = append(surface, "domaine "+fqdn)
 	}
@@ -106,9 +109,9 @@ func appendPublicListen(surface []string, h *HostService) []string {
 // applyExposureDecision : la décision enregistrée sur la cible, tombée ou non selon son
 // exposition d'aujourd'hui ; tant qu'elle tient, la cible et ses services ne donnent plus le
 // bonus d'exposition.
-func applyExposureDecision(t *targetRow, hs []HostService, machine []string, d exposureRow) {
+func applyExposureDecision(t *targetRow, hs []HostService, admin []report.AdminListen, machine []string, d exposureRow) {
 	dec := d.ExposureDecision
-	surface, public := surfaceOf(&t.TargetSummary, hs, machine)
+	surface, public := surfaceOf(&t.TargetSummary, hs, admin, machine)
 	if p := firstNew(lineSetOf(surface), d.surface); p != "" {
 		dec.Why = p + " est exposé depuis la décision"
 	} else if a := firstNew(lineSetOf(public), d.public); a != "" {
@@ -141,6 +144,9 @@ func (s *Store) loadExposure(ctx context.Context, in *snapInputs) error {
 		return err
 	}
 	if in.notExposed, err = s.loadExposureDecisions(ctx); err != nil {
+		return err
+	}
+	if in.hostListen, err = s.loadHostListen(ctx); err != nil {
 		return err
 	}
 	in.placeAndExpose()
@@ -193,7 +199,7 @@ func (s *Store) setExposureDecision(ctx context.Context, targetID string, expose
 	if !exposed && !t.Exposable {
 		return fmt.Errorf("%w : rien n'est exposé sur cette cible", ErrInvalid)
 	}
-	surface, public := surfaceOf(t, sn.services[t.ID], sn.machineAddrs(t.Node))
+	surface, public := surfaceOf(t, sn.services[t.ID], sn.hostListen[t.ID].admin, sn.machineAddrs(t.Node))
 	status := StatusFalsePositive
 	if exposed {
 		status = StatusOpen

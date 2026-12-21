@@ -90,6 +90,19 @@ func TestClipListen(t *testing.T) {
 	}
 	r := report.Report{}
 	clipListen(&r) // secondaire plus ancien : rien à borner
+
+	// Interfaces d'administration : seules les connues, servies par l'hôte sur une adresse ouverte.
+	r = report.Report{HostListen: &report.Listen{Admin: []report.AdminListen{
+		{UI: "docker-api", Listen: "0.0.0.0:2375"},
+		{UI: "docker-api", Listen: "127.0.0.1:2375"},
+		{UI: "coolify", Listen: "0.0.0.0:8080"},
+		{UI: "<script>", Listen: "0.0.0.0:1"},
+		{UI: "netdata", Listen: "pas une adresse"},
+	}}}
+	clipListen(&r)
+	if a := r.HostListen.Admin; len(a) != 1 || a[0].Listen != "0.0.0.0:2375" {
+		t.Errorf("interfaces d'administration : %+v", a)
+	}
 }
 
 // Le moteur de conteneurs que la machine dit faire tourner est gardé s'il est connu ; une valeur

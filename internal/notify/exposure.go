@@ -16,15 +16,17 @@ import (
 // s'il ne corrige aucune faille. Une fois par geste, c'est-à-dire par machine et par service, et
 // par destination : l'annonce est gardée en base avec celles des autres gestes
 // (notified_gestures), et oubliée quand le geste quitte le plan (base fermée), pour être refaite
-// si elle rouvre. Jamais pour une exposition déclarée interne (le geste n'existe pas), ni pour
-// une exposition « à vérifier » (machine sans adresse publique), ni pour un geste décidé.
+// si elle rouvre. De même pour une interface d'administration ouverte (tableau de bord de
+// Coolify, API Docker…, store.ActionService.Admin). Jamais pour une exposition déclarée interne
+// (le geste n'existe pas), ni pour une exposition « à vérifier » (machine sans adresse
+// publique), ni pour un geste décidé.
 //
 //	ARGONIS [10.0/10] #EXPOSITION - db1
 //	Fermer Redis à Internet sur db1 (port 6379 ouvert, sans mot de passe). N'importe qui y entre…
 //	https://argonis.exemple.fr/correctifs#expose-db1-host-redis-redis-server (à fermer)
 
 // TagExposure : la catégorie des alertes d'exposition (aucune faille, une base ouverte).
-var TagExposure = impact.Tag{Code: "EXPOSITION", Label: "base ou cache joignable d'Internet"}
+var TagExposure = impact.Tag{Code: "EXPOSITION", Label: "base, cache ou interface d'administration joignable d'Internet"}
 
 // StatusToClose : le statut d'une alerte d'exposition.
 const StatusToClose = "à fermer"
@@ -77,6 +79,9 @@ func (n *Notifier) exposureItem(a *store.Action, fs []store.Finding) Item {
 	}
 	it.Project = cmp.Or(it.Project, projects(it.Targets))
 	why := "Joignable de tout Internet : une base s'y fait voler ou chiffrer contre rançon sans aucune faille."
+	if a.Service != nil && a.Service.Admin {
+		why = "Joignable de tout Internet : une interface d'administration s'y fait prendre sans aucune faille, par un mot de passe deviné ou réutilisé."
+	}
 	if it.pressing {
 		why = "N'importe qui y entre : fermez-la maintenant."
 	}

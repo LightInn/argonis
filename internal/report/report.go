@@ -265,6 +265,16 @@ type Listen struct {
 	Complete bool `json:"complete"`
 	// Sources : paquets sources (noms OSV) dont un programme écoute, sans doublon.
 	Sources []string `json:"sources,omitempty"`
+	// Admin : les interfaces d'administration connues (services.AdminUIs) qu'un programme de la
+	// machine sert sur une adresse joignable de l'extérieur. Champ ajouté : absent d'un
+	// secondaire plus ancien.
+	Admin []AdminListen `json:"admin,omitempty"`
+}
+
+// AdminListen : une interface d'administration en écoute (« docker-api », « 0.0.0.0:2375 »).
+type AdminListen struct {
+	UI     string `json:"ui"`
+	Listen string `json:"listen"`
 }
 
 // Service est un service installé directement sur l'hôte (hors conteneur).

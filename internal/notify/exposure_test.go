@@ -237,3 +237,21 @@ func TestReportNamesOpenDatabase(t *testing.T) {
 		t.Errorf("à vérifier : urgents %q, autres %d, entretien %d", r.Urgent, r.Others, r.Maintenance)
 	}
 }
+
+// Une interface d'administration ouverte (tableau de bord de Coolify publié sur 8000) alerte
+// comme une base ouverte, sans aucune faille, avec ses propres mots.
+func TestOpenAdminAlerts(t *testing.T) {
+	e := newOpenEnv(t, []string{"203.0.113.5"})
+	e.must(e.st.SyncTargets(context.Background(), "db1", []store.Target{
+		{ID: "db1/host", Kind: store.KindHost, Name: "db1", Source: "host:db1", Addresses: []string{"203.0.113.5"}},
+		{ID: "db1/container:coolify", Kind: store.KindContainer, Name: "coolify", Image: "ghcr.io/coollabsio/coolify:4", State: "running", PublicPorts: []string{"0.0.0.0:8000->8080/tcp"}},
+	}, ""))
+	lines := strings.Split(e.run(), "\n")
+	if len(lines) != 3 || lines[0] != "ARGONIS [9.0/10] #EXPOSITION - coolify" || !strings.HasSuffix(lines[2], " (à fermer)") ||
+		!strings.HasPrefix(lines[1], "Fermer à Internet l'interface d'administration Coolify sur coolify (port 8000 publié). Joignable de tout Internet : une interface d'administration") {
+		t.Fatalf("alerte :\n%s", strings.Join(lines, "\n"))
+	}
+	if msg := e.run(); msg != "" {
+		t.Fatalf("annoncée deux fois :\n%s", msg)
+	}
+}

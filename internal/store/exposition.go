@@ -102,9 +102,10 @@ func (in *snapInputs) placeAndExpose() {
 		hs := in.services[t.ID]
 		t.Exposure = exposureOf(t, declared[t.Node], private[t.Node], cloud[t.Node])
 		applyExposure(t, hs)
-		t.Exposable = exposable(&t.TargetSummary, hs)
+		admin := in.hostListen[t.ID].admin
+		t.Exposable = exposable(&t.TargetSummary, hs, admin)
 		if d, ok := in.notExposed[t.ID]; ok {
-			applyExposureDecision(t, hs, addrs[t.Node], d)
+			applyExposureDecision(t, hs, admin, addrs[t.Node], d)
 		}
 		t.Exposed = t.exposedFlag
 	}

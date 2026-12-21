@@ -440,5 +440,5 @@ func hostListen(m machineFiles, pkgs []report.Package) *report.Listen {
 		return nil
 	}
 	sources, complete := services.ListenSources(ls, m.root, pkgs, relevance.DaemonSource)
-	return &report.Listen{Complete: complete, Sources: sources}
+	return &report.Listen{Complete: complete, Sources: sources, Admin: services.AdminListens(ls)}
 }

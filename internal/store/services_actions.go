@@ -34,6 +34,7 @@ type ActionService struct {
 	Migrate bool   // le geste est une migration vers une branche maintenue
 	Vendor  bool   // paquet du dépôt de l'éditeur
 	Public  bool   // écoute en public
+	Admin   bool   // interface d'administration (admin.go), pas une base : geste expose
 	Reach   string // joignabilité (reach.go) : ReachInternet, ReachCheck (à vérifier), ReachLocal
 	State   string
 	Ports   []string

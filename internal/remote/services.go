@@ -105,19 +105,22 @@ type ServicesSummary struct {
 
 // ActionService : le service d'un geste `service` (champ ajouté en v0.11).
 type ActionService struct {
-	Name    string   `json:"name"`
-	Label   string   `json:"label"`
-	Version string   `json:"version"`
-	Branch  string   `json:"branch"`
-	Latest  string   `json:"latest,omitempty"`
-	EOL     string   `json:"eol,omitempty"`
-	Ended   bool     `json:"ended"`   // branche plus maintenue par l'éditeur
-	Migrate bool     `json:"migrate"` // le geste est une migration vers une branche maintenue (commande : la sauvegarde)
-	Vendor  bool     `json:"vendor"`
-	Public  bool     `json:"public"`
-	Reach   string   `json:"reach,omitempty"` // champ ajouté : comme Service.Reach
-	State   string   `json:"state"`
-	Ports   []string `json:"ports"`
+	Name    string `json:"name"`
+	Label   string `json:"label"`
+	Version string `json:"version"`
+	Branch  string `json:"branch"`
+	Latest  string `json:"latest,omitempty"`
+	EOL     string `json:"eol,omitempty"`
+	Ended   bool   `json:"ended"`   // branche plus maintenue par l'éditeur
+	Migrate bool   `json:"migrate"` // le geste est une migration vers une branche maintenue (commande : la sauvegarde)
+	Vendor  bool   `json:"vendor"`
+	Public  bool   `json:"public"`
+	// Admin (champ ajouté) : geste `expose` d'une interface d'administration (tableau de bord de
+	// Coolify, API Docker…) plutôt que d'une base ; Name est alors son identifiant (« coolify »).
+	Admin bool     `json:"admin,omitempty"`
+	Reach string   `json:"reach,omitempty"` // champ ajouté : comme Service.Reach
+	State string   `json:"state"`
+	Ports []string `json:"ports"`
 	// Serveur sans paquet (installé à la main) : pas de commande ; version inconnue quand
 	// Version est vide.
 	Unpackaged  bool   `json:"unpackaged,omitempty"`
@@ -163,7 +166,7 @@ func actionServiceOf(s *store.ActionService) *ActionService {
 	}
 	return &ActionService{
 		Name: s.Name, Label: s.Label, Version: s.Version, Branch: s.Branch, Latest: s.Latest, EOL: date(s.EOL), Ended: s.Ended,
-		Migrate: s.Migrate, Vendor: s.Vendor, Public: s.Public, Reach: s.Reach, State: s.State, Ports: nonNil(s.Ports),
+		Migrate: s.Migrate, Vendor: s.Vendor, Public: s.Public, Admin: s.Admin, Reach: s.Reach, State: s.State, Ports: nonNil(s.Ports),
 		Unpackaged: s.Unpackaged, Exe: s.Exe, VersionFrom: s.VersionFrom, Risks: risksOf(s.Risks),
 	}
 }

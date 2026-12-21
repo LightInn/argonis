@@ -351,6 +351,7 @@ var columnMigrations = []columnMigration{
 	// Décision sur le geste d'une distribution (k3s, RKE2) : la version visée ce jour-là ; une
 	// version plus récente publiée la fait tomber.
 	addColumn("action_decisions", "target", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("host_listen", "admin", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

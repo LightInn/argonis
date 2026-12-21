@@ -574,6 +574,13 @@ func clipListen(r *report.Report) {
 		}
 	}
 	l.Sources = kept
+	admin := l.Admin[:0]
+	for _, x := range l.Admin {
+		if services.ValidAdminListen(x) && len(admin) < services.MaxAdminListens {
+			admin = append(admin, x)
+		}
+	}
+	l.Admin = admin
 }
 
 // cleanAddrs : les adresses envoyées par un secondaire, bornées et réécrites (une valeur

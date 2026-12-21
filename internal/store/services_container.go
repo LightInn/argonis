@@ -13,8 +13,9 @@ import (
 // une base de l'hôte, un par conteneur ; une faille exploitée sans correctif du conteneur s'y
 // range, sans second geste « Réduire l'exposition » pour la même cible.
 
-// containerDBs : les bases en conteneur ouvertes, ajoutées à open.
-func (sn *snapshot) containerDBs(open map[string][]exposure) {
+// containerDBs : les bases en conteneur ouvertes, ajoutées à open ; rend les adresses de chaque
+// machine.
+func (sn *snapshot) containerDBs(open map[string][]exposure) map[string][]string {
 	byName, hostAddrs := map[string]*TargetSummary{}, map[string][]string{}
 	for i := range sn.targets {
 		switch t := &sn.targets[i]; t.Kind {
@@ -45,6 +46,7 @@ func (sn *snapshot) containerDBs(open map[string][]exposure) {
 			open[t.ID] = append(open[t.ID], e)
 		}
 	}
+	return hostAddrs
 }
 
 // privateExposure : une exposition constatée sans adresse publique (machine ou pod) : à vérifier.

@@ -29,6 +29,9 @@ type exposure struct {
 	prod  services.Product
 	ports []string
 	relay string
+	// admin : interface d'administration (admin.go) plutôt qu'une base ; ports : ses
+	// publications (conteneur) ou ses adresses d'écoute (hôte).
+	admin *services.AdminUI
 	// Base de l'hôte : la machine fait tourner des conteneurs (Docker ou pods), qui la joignent
 	// par le pont et non par 127.0.0.1 (services.Engine*, "" : aucun).
 	containers string
@@ -40,6 +43,9 @@ type exposure struct {
 
 // covers : le constat est celui de la base exposée (un paquet de son service, ou le conteneur).
 func (e exposure) covers(sn *snapshot, f *Finding) bool {
+	if e.admin != nil { // un programme de l'hôte n'est qu'une partie de la machine
+		return e.t.Kind == KindContainer
+	}
 	return e.svc == nil || serviceOf(sn.services, f) == e.svc
 }
 
@@ -65,7 +71,8 @@ func (sn *snapshot) openDBs() map[string][]exposure {
 				}
 			}
 		}
-		sn.containerDBs(sn.open)
+		hostAddrs := sn.containerDBs(sn.open)
+		sn.adminExposures(sn.open, hostAddrs)
 	})
 	return sn.open
 }
@@ -114,10 +121,13 @@ func exposeActions(acc map[string]*actAcc, sn *snapshot) {
 		for i := range es {
 			e := &es[i]
 			t, ecos, eco, project := e.t, map[string]bool{}, "", e.t.Node
-			if e.svc != nil {
+			switch {
+			case e.svc != nil:
 				eco = e.svc.Ecosystem
 				ecos[eco] = true
-			} else {
+			case e.admin != nil:
+				project = adminProject(t)
+			default:
 				project = cmp.Or(t.Project, t.CoolifyProject, t.Name) // comme projectOf
 			}
 			acc[e.key] = &actAcc{
@@ -177,7 +187,10 @@ func dbCategory(name string) bool {
 func exposeSteps(a *Action, x *actAcc) ([]string, string) {
 	h := x.svc
 	if h == nil {
-		if x.exp != nil {
+		switch {
+		case x.exp != nil && x.exp.admin != nil:
+			return adminSteps(a, x.exp)
+		case x.exp != nil:
 			return containerExposeSteps(a, x.exp)
 		}
 		return nil, ""

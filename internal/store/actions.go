@@ -118,13 +118,25 @@ type Action struct {
 	Restart *ActionRestart // redémarrage nécessaire (ActRestart, et ce que le geste du noyau redémarre en plus)
 	Auto    *ActionAuto    // hôte qui installe seul ses correctifs (voir autoupdate_actions.go)
 
+	// Projects : un geste qui en regroupe plusieurs (reconstructions sur la même image de base),
+	// les projets qu'il touche, triés (vide sinon).
+	Projects []string
+
 	fixed map[string]bool // toutes les failles corrigées (Vulns n'en garde que trente)
 	goBin string          // binaire Go livré par ce paquet npm (esbuild) : il se met à jour, ne se recompile pas
-	unnamed bool          // image sans nom ni tag (voir unnamedImage)
+	// memberProjects : les projets (Action.Project) des gestes regroupés, pour le filtre par projet ;
+	// merged : leurs identifiants.
+	memberProjects []string
+	merged         []string
+	unnamed        bool // image sans nom ni tag (voir unnamedImage)
 }
 
 // Corrects dit si le geste corrige cette faille (partagé : ne pas modifier).
 func (a *Action) Corrects(vuln string) bool { return a.fixed[vuln] }
+
+// Merged : les identifiants des gestes fondus dans celui-ci (reconstructions sur la même image
+// de base) ; le geste d'un constat (GestureKeys) peut être l'un d'eux.
+func (a *Action) Merged() []string { return a.merged }
 
 // État de la vérification des versions d'une action d'image ou de chart (Action.VersionCheck).
 const (
@@ -227,7 +239,7 @@ func (p ActionPlan) only(projectFilter, targetFilter string) ActionPlan {
 		}
 	}
 	for _, a := range p.Actions {
-		if projectFilter != "" && a.Project != projectFilter {
+		if projectFilter != "" && a.Project != projectFilter && !slices.Contains(a.memberProjects, projectFilter) {
 			continue
 		}
 		if targetFilter != "" && !slices.ContainsFunc(a.Targets, func(t ActionTarget) bool { return t.has(targetFilter) }) {
@@ -413,6 +425,10 @@ type actAcc struct {
 	// moved / stayed : conteneurs d'un geste d'image dont le tag a été déplacé sur une image déjà
 	// téléchargée, ou non ; movedDB : parmi les premiers, les bases de données.
 	moved, stayed, movedDB int
+	// base : reconstruction, ses paquets système vulnérables (« éco|paquet|version ») ; scope : le
+	// nom de son projet (voir rebuild_groups.go).
+	base  map[string]bool
+	scope string
 	// users : cibles sans dépôt qui utilisent l'image construite sur place par le dépôt de l'action.
 	users []string
 	kev   []string // failles exploitées en vrai corrigées (noyau : nommées dans les étapes)
@@ -444,6 +460,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	serviceOnlyActions(acc, sn)
 	restartActions(acc, sn)
 	pulledImages(acc)
+	groupRebuilds(acc, c)
 	c.dropOnLatest(acc)
 	c.settle()
 	plan := ActionPlan{
@@ -1017,6 +1034,7 @@ func (x *actAcc) add(f *Finding) {
 	}
 	x.ecos[f.Ecosystem] = true
 	x.pkgs[f.Package] = true
+	x.addBase(f)
 	x.reboot = x.reboot || f.rebootPending
 	if a.Kind == ActHost {
 		x.hostPVs = append(x.hostPVs, hostPV{
@@ -1434,10 +1452,9 @@ func depsSteps(a *Action, x *actAcc) ([]string, string) {
 
 // rebuildSteps : reconstruire une image sur une base à jour.
 func rebuildSteps(a *Action, x *actAcc) ([]string, string) {
-	steps := append([]string{
-		noteBaseImage,
-		"Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.",
-	}, redeploySteps(a, x)...)
+	steps := append(append([]string{noteBaseImage}, sameBaseStep(a)...),
+		"Si la base est figée sur une ancienne version (ex. node:18), passer à une version maintenue.")
+	steps = append(steps, redeploySteps(a, x)...)
 	if len(x.users) > 0 {
 		steps = append(steps, "Cette image est construite ici et utilisée aussi par "+strings.Join(x.users, ", ")+" : les redémarrer ensuite pour qu'ils prennent la nouvelle image.")
 	}

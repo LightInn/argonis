@@ -143,12 +143,15 @@ type Action struct {
 	Floating bool `json:"floating,omitempty"`
 	// Pulled (v0.14) : l'image à jour est déjà sur la machine, les conteneurs tournent encore sur
 	// l'ancienne (tag déplacé) : le geste est de les recréer, sans retélécharger.
-	Pulled       bool   `json:"pulled,omitempty"`
-	Numbered     string `json:"numbered,omitempty"`
-	Series       string `json:"series,omitempty"`
-	NextSeries   string `json:"next_series,omitempty"`
-	SeriesChange bool   `json:"series_change,omitempty"`
-	LocalBuild   bool   `json:"local_build,omitempty"`
+	Pulled bool `json:"pulled,omitempty"`
+	// Projects (v0.14) : un geste `rebuild` qui regroupe des projets construits sur la même image
+	// de base (mêmes paquets vulnérables) les nomme ; `targets` porte toutes leurs cibles.
+	Projects     []string `json:"projects,omitempty"`
+	Numbered     string   `json:"numbered,omitempty"`
+	Series       string   `json:"series,omitempty"`
+	NextSeries   string   `json:"next_series,omitempty"`
+	SeriesChange bool     `json:"series_change,omitempty"`
+	LocalBuild   bool     `json:"local_build,omitempty"`
 	// Notes (v0.11) : parmi `steps`, les remarques générales, les mêmes mot pour mot d'un geste à
 	// l'autre ; un client qui montre plusieurs gestes peut les dire une fois.
 	Notes []string `json:"notes,omitempty"`
@@ -235,7 +238,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			UpTo: a.UpTo, Relevant: a.Relevant, Exploited: a.Exploited, Urgent: a.Urgent, Priority: a.Priority, Level: store.PriorityLevel(a.Priority),
 			Steps: nonNil(a.Steps), Command: a.Command, Verify: a.Verify, ToCheck: a.ToCheck, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
 			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge(),
-			Floating: a.Floating, Pulled: a.Pulled, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild, Notes: a.Notes,
+			Floating: a.Floating, Pulled: a.Pulled, Projects: a.Projects, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild, Notes: a.Notes,
 		}
 		for _, t := range a.Targets {
 			x.Targets = append(x.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node, Cluster: t.Cluster, Nodes: t.Nodes})

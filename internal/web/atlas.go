@@ -443,6 +443,21 @@ func (r actionRow) ShowProject() bool {
 	return true
 }
 
+// addProjects : les projets du geste, ajoutés à ceux de la ligne ; un geste qui en regroupe plusieurs (même image de base)
+// les nomme tous.
+func addProjects(have []string, a store.Action) []string {
+	projects := a.Projects
+	if len(projects) == 0 && a.Project != "" {
+		projects = []string{a.Project}
+	}
+	for _, p := range projects {
+		if !slices.Contains(have, p) {
+			have = append(have, p)
+		}
+	}
+	return have
+}
+
 func actionRows(as []store.Action) []actionRow {
 	type key struct{ kind, title string }
 	idx := map[key]int{}
@@ -460,9 +475,7 @@ func actionRows(as []store.Action) []actionRow {
 		}
 		r := &out[i]
 		r.Same = append(r.Same, a)
-		if a.Project != "" && !slices.Contains(r.Projects, a.Project) {
-			r.Projects = append(r.Projects, a.Project)
-		}
+		r.Projects = addProjects(r.Projects, a)
 		r.Urgent = r.Urgent || a.Urgent
 		r.MinFix, r.MaxFix = min(r.MinFix, a.Fixes), max(r.MaxFix, a.Fixes)
 		r.Exploited = max(r.Exploited, a.Exploited)

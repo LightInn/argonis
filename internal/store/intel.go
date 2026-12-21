@@ -330,8 +330,9 @@ VALUES (?, ?, ?, ?, ?, ?)`, append(args, levelRank(f.Level()), ts)...); err != n
 }
 
 // GestureKeys rend la fonction qui donne, pour un constat, le geste du plan d'action qui le
-// corrige (Action.ID), ou qui en réduit l'exposition quand aucun correctif n'est publié. Elle
-// range les constats comme le plan (services de l'hôte compris), sur l'instantané courant.
+// corrige (Action.ID, ou l'un de ses Action.Merged), ou qui en réduit l'exposition quand aucun
+// correctif n'est publié. Elle range les constats comme le plan (services de l'hôte compris), sur
+// l'instantané courant.
 func (s *Store) GestureKeys(ctx context.Context) (func(f *Finding) string, error) {
 	sn, err := s.snap(ctx)
 	if err != nil {

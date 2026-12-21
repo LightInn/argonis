@@ -126,3 +126,32 @@ func TestAnnouncedGestureIsNotRepeated(t *testing.T) {
 		t.Fatalf("un geste fait est oublié : %v", known)
 	}
 }
+
+// Trois projets sur la même image de base : leurs reconstructions ne font qu'un geste, et leurs
+// failles nouvelles une seule alerte, sous ce geste.
+func TestSameBaseRebuildsAreOneAlert(t *testing.T) {
+	e := newNoiseEnv(t)
+	got := capture(t, e)
+	ctx := context.Background()
+	var targets []store.Target
+	for _, p := range []string{"qg", "studio", "tutor"} {
+		e.must(e.st.ReplacePackages(ctx, "image:"+p, []store.Pkg{
+			{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1", Location: "var/lib/dpkg/status"},
+		}, ""))
+		targets = append(targets, store.Target{
+			ID: "vps1/container:" + p, Kind: "container", Name: p, Source: "image:" + p,
+			CoolifyGit: "moi/" + p, CoolifyFQDN: "https://" + p + ".exemple.org",
+		})
+	}
+	e.must(e.st.SyncTargets(ctx, "vps1", targets, ""))
+	var fixes []store.PkgVuln
+	for _, id := range []string{"DEBIAN-1", "DEBIAN-2"} {
+		e.must(e.st.UpsertVuln(ctx, store.Vuln{ID: id, Severity: "CRITICAL", Score: 9.8}))
+		fixes = append(fixes, store.PkgVuln{VulnID: id, Fixed: "3.0.2"})
+	}
+	e.must(e.st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}, fixes))
+	e.must(e.n.Run(ctx))
+	if len(*got) != 1 || strings.Count((*got)[0], "ARGONIS [") != 1 || !strings.Contains((*got)[0], "Reconstruire 3 projets sur une base Debian à jour : corrige 2 failles nouvelles") {
+		t.Fatalf("une alerte pour le geste commun :\n%s", strings.Join(*got, "\n---\n"))
+	}
+}

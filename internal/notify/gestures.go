@@ -33,16 +33,22 @@ func (n *Notifier) gestures(ctx context.Context) (gestures, error) {
 	}
 	g := gestures{by: make(map[string]*store.Action, len(plan.Actions)), key: key}
 	for i := range plan.Actions {
-		g.by[plan.Actions[i].ID] = &plan.Actions[i]
+		a := &plan.Actions[i]
+		g.by[a.ID] = a
+		for _, m := range a.Merged() { // gestes fondus dans celui-ci (même image de base)
+			g.by[m] = a
+		}
 	}
 	return g, nil
 }
 
 // of : le geste qui corrige ce constat, s'il est dans le plan.
 func (g gestures) of(f *store.Finding) (string, bool) {
-	k := g.key(f)
-	a, ok := g.by[k]
-	return k, ok && a.Corrects(f.VulnID)
+	a, ok := g.by[g.key(f)]
+	if !ok {
+		return g.key(f), false
+	}
+	return a.ID, a.Corrects(f.VulnID)
 }
 
 // absorb sépare les constats à annoncer de ceux dont le geste a déjà été annoncé à ce

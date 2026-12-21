@@ -21,7 +21,7 @@ helm install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-n
   --set clusterName=prod --set ownImages='ghcr.io/moi/*'
 ```
 
-Dans le cluster, Argonis lit les pods par l'API Kubernetes : des listes seulement (pods, services, Ingress, Deployments, StatefulSets et DaemonSets pour leurs labels, et les Jobs `helm-install-*` du contrôleur Helm de k3s pour reconnaître une release posée par un objet `HelmChart`). Il télécharge chaque image depuis son registre pour l'inventorier et regroupe les réplicas par charge de travail (`espace/déploiement`). Il détecte l'exposition : Services `LoadBalancer` et `NodePort`, et services publiés par un Ingress.
+Dans le cluster, Argonis lit les pods par l'API Kubernetes : des listes seulement (pods, services, Ingress, Deployments, StatefulSets et DaemonSets pour leurs labels, les Jobs `helm-install-*` du contrôleur Helm de k3s pour reconnaître une release posée par un objet `HelmChart`, et les nœuds pour la version de k3s de chacun). Il télécharge chaque image depuis son registre pour l'inventorier et regroupe les réplicas par charge de travail (`espace/déploiement`). Il détecte l'exposition : Services `LoadBalancer` et `NodePort`, et services publiés par un Ingress.
 
 Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du nœud : le pod est non privilégié, sans capacité, en lecture seule. La mise à jour par le dashboard est masquée : c'est Flux ou Helm qui change la version. Argonis lit quand même chaque jour la dernière version publiée, et le geste « Argonis en retard » dit quand monter le chart ([Mettre à jour](installer.md#mettre-à-jour)).
 
@@ -30,7 +30,8 @@ Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du 
 - **Une seule release par cluster**, dans l'espace de noms `argonis` : elle lit les pods de tous les nœuds. Le pod est unique (`replicas: 1`, mise à jour `Recreate`) car la base SQLite n'a qu'un écrivain ; une seconde release ferait un second collecteur avec sa propre base.
 - **Le nom du cluster** (`clusterName`) nomme aussi les cibles : choisissez-le avant la première analyse, un par cluster.
 - **La base** est sur un volume de 2 Go. Sous k3s, la classe par défaut (`local-path`) écrit sur le disque d'un nœud et y attache le pod : si ce nœud disparaît, le suivi et l'historique aussi (une analyse refait l'inventaire). Une classe répliquée (Longhorn…) l'évite ; pas de NFS, où SQLite verrouille mal.
-- **Les droits** : un `ClusterRole` en lecture seule, sans `get` ni secrets. Pour les images de registres privés, `rbac.pullSecrets` (`[boutique/harbor-robot]`) ajoute un `Role` par espace de noms, limité aux secrets nommés. `rbac.readPullSecrets: true` fait la même chose sans liste, mais ce droit porte sur tous les secrets du cluster, et la liste des pods en donne les noms : à éviter. Argonis installé sur les nœuds k3s ou RKE2 lit plutôt `registries.yaml`, sans aucun de ces droits (voir [Registres privés](depots.md#registres-privés)).
+- **Les droits** : un `ClusterRole` en lecture seule, sans `get` ni secrets. La liste des nœuds donne la version du kubelet de chacun : sans Argonis sur les nœuds, le geste de k3s dit quand même « Monter k3s 1.35.0+k3s1 du cluster prod » et vise le canal de sa branche.
+- **Les images de registres privés** : le plus simple est un compte du registre en lecture, donné à Argonis seul (`registry.existingSecret`, un Secret `kubernetes.io/dockerconfigjson` de son espace de noms). Il vaut pour tous les espaces de noms, y compris ceux qu'une équipe crée plus tard, sans aucun droit sur les secrets des équipes ; il ouvre en revanche toutes les images que ce compte atteint (voir [Registres privés](depots.md#registres-privés), pour le rôle le plus étroit de chaque registre). Sinon, `rbac.pullSecrets` (`[boutique/harbor-robot]`) ajoute un `Role` par espace de noms, limité aux secrets nommés : une entrée par espace, et un espace créé plus tard reste refusé jusqu'au `helm upgrade` suivant. `rbac.readPullSecrets: true` fait la même chose sans liste, mais ce droit porte sur tous les secrets du cluster, et la liste des pods en donne les noms : à éviter. Argonis installé sur les nœuds k3s ou RKE2 lit plutôt `registries.yaml`, sans aucun de ces droits.
 - **Les paquets des nœuds eux-mêmes** (système, services de l'hôte) ne se voient pas depuis un pod. Installez Argonis en secondaire sur chaque nœud (`deploy/ansible`) et ouvrez-lui la réception : `--set secondaries.enabled=true --set secondaries.publicURL=https://<ClusterIP du service>:8485`. Les NOTES du chart donnent la commande qui lit cette adresse, joignable depuis chaque nœud. Le jeton se crée dans le dashboard (Machines, « Ajouter une machine »).
   - Sur ces nœuds, le secondaire laisse les pods à la release, sans les compter deux fois, tant qu'elle est dans l'espace de noms `argonis` (sinon : `ARGONIS_CLUSTER_NAMESPACE`).
   - Chaque nœud dit aussi son k3s : version lue dans le binaire (sans l'exécuter), fin de support de sa branche de Kubernetes, failles publiées au NIST. Sa mise à jour est **un geste par cluster**, depuis le nœud le plus en retard, serveurs d'abord puis agents, une branche à la fois.
@@ -42,6 +43,38 @@ Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du 
 - La mise à jour : Flux la fait seul ; sinon le geste « Argonis en retard » donne la commande `helm upgrade` de cette release. L'interrupteur « Installer automatiquement » n'est pas proposé dans un pod. `argonis setup`, `update` et `restart` disent ce qui en tient lieu.
 
 Les autres valeurs du chart (intervalles, `ignoreNamespaces`, `bumpRepos`, `webhooks`, Ingress, `extraEnv` pour toute variable `ARGONIS_*`) sont décrites dans `deploy/helm/argonis/values.yaml`.
+
+### Plusieurs clusters
+
+**Un principal, des secondaires en pod.** Pour voir plusieurs clusters dans un seul dashboard (production et préproduction, un cluster par région), installez le chart en principal dans un cluster et en secondaire dans chacun des autres. Pas deux principaux : ce seraient deux dashboards, deux bases, deux suivis des failles, et les équipes devraient chercher au bon endroit. Pas Argonis sur chaque nœud de l'autre cluster pour en lire les pods : chaque nœud ne lit que les siens, il en faut un par nœud, et un nœud oublié est un angle mort.
+
+Le secondaire en pod lit tout son cluster avec les mêmes droits que le principal (le même `ClusterRole`, `registry` et `rbac.pullSecrets` compris), et envoie l'inventaire au principal par le lien des secondaires (port 8485, TLS épinglé). Il n'a ni dashboard, ni base, ni volume persistant : sa seule donnée à garder est sa clé, dans un Secret. Le principal le montre « secondaire · cluster preprod » ; ses cibles portent le nom de son cluster (`clusterName`), et les projets de deux clusters aux mêmes espaces de noms ne se mélangent pas.
+
+1. **Principal** (production) : la réception des secondaires, joignable de l'autre cluster.
+
+   ```sh
+   helm upgrade --install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-namespace \
+     --set clusterName=prod --set secondaries.enabled=true --set secondaries.service.type=LoadBalancer
+   ```
+
+   `secondaries.service.type` crée un second service, `argonis-secondaires`, pour le seul port 8485 (le dashboard n'y passe pas) : `LoadBalancer` (répartiteur de l'hébergeur, MetalLB, ServiceLB de k3s) ou `NodePort` (`secondaries.service.nodePort` pour le fixer, sinon tiré entre 30000 et 32767). L'adresse de l'autre cluster n'est **pas** celle du service (ClusterIP), ni le port 8485 avec un `NodePort` : les NOTES du chart donnent la commande qui lit la bonne. Réglez-la dans `secondaries.publicURL` (`https://<adresse>:<port>`) : elle entre alors dans le jeton d'ajout.
+
+2. **Jeton** : dashboard du principal, Réglages, Machines, « Ajouter une machine ». Dans un pod, il donne directement la commande `helm` du secondaire.
+
+3. **Secondaire** (préproduction) :
+
+   ```sh
+   helm install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-namespace \
+     --set mode=secondaire --set clusterName=preprod --set join.token=<jeton>
+   ```
+
+   `join.url` donne l'adresse du principal si le jeton ne la porte pas (`secondaries.publicURL` non réglé). Le secondaire s'enregistre au premier démarrage (`kubectl -n argonis logs deploy/argonis` : « secondaire enregistré auprès du principal ») ; le jeton expire au bout d'une heure, mais ne sert plus : la clé suffit, même pod recréé. La clé est tirée à l'installation dans le Secret `argonis-key` et gardée après `helm uninstall`. Avec Argo CD ou `helm template` (pas d'accès au cluster au rendu), donnez-la par `join.existingKeySecret` : sinon elle changerait à chaque rendu, et le principal refuserait le secondaire (« le principal connaît déjà preprod avec une autre clé »).
+
+Un secondaire en pod garde l'image du chart : il ne suit pas les mises à jour du principal comme le fait un secondaire installé en service, et le pilotage depuis le principal n'y garde que « Analyser ». Montez-le avec le principal (`helm upgrade`, ou Flux qui suit `0.x` des deux côtés).
+
+**Un dashboard par cluster** reste possible (deux principaux, chacun son chart) quand les clusters n'ont rien en commun : équipes, accès et alertes séparés, ou un réseau qui ne laisse pas un cluster joindre l'autre. Rien ne les relie alors ; un seul responsable de plateforme a deux dashboards à suivre.
+
+Les nœuds eux-mêmes (paquets du système) restent l'affaire d'Argonis en service sur chacun, dans un cluster comme dans l'autre ; les nœuds d'un cluster secondaire s'enregistrent eux aussi auprès du principal (même jeton, `ARGONIS_CLUSTER_NAME` égal au `clusterName` de leur cluster).
 
 ## Sur un nœud : k3s, RKE2, k0s, MicroK8s, kubeadm
 
@@ -68,7 +101,7 @@ Installé en service (principal ou secondaire) sur un nœud **k3s**, **RKE2**, *
 - Si Argonis tourne déjà dans le cluster (chart Helm, qui lit tous les nœuds), le nœud lui laisse ses pods et le signale dans ses avertissements. Il faut pour cela un pod `app.kubernetes.io/name=argonis` lancé avec l'image officielle (`…/lightinn/argonis`, miroir compris) en mode cluster (`ARGONIS_KUBERNETES=true`) et, quand le nœud peut lire les liaisons RBAC (nœud serveur), un compte de service lié à un rôle de cluster. Un agent ne lit pas ces liaisons : il exige alors que ce pod soit dans l'espace de noms de la release (`argonis` par défaut, sinon `ARGONIS_CLUSTER_NAMESPACE`), pour qu'un locataire ne puisse pas faire taire les agents depuis son propre espace.
 - Sur un hôte Incus, le principal laisse le k3s d'une instance à son propre secondaire (`/etc/argonis/secondary.env`, sauf `ARGONIS_K3S=false`) tant que ce secondaire envoie. Silencieux depuis plus de trois intervalles (trois heures au moins), arrêté ou désappairé, le principal relit les pods lui-même et le signale.
 
-**Composants de k3s et de RKE2.** k3s déploie lui-même coredns, traefik, metrics-server, local-path-provisioner et son répartiteur de charge (`svclb-*`, image `rancher/klipper-lb`) ; RKE2 ses charts `rke2-*`. Ils sont réécrits à chaque démarrage : changer leur image ou leur release ne tiendrait pas. Leurs failles se rangent donc sous le geste de k3s du cluster (« Mettre à jour k3s 1.33.1+k3s1 sur le cluster prod (3 nœuds) : corrige aussi traefik et coredns (12 failles) »), ou, quand aucun nœud n'envoie son inventaire (chart Helm seul, RKE2), sous « Monter k3s du cluster prod : corrige traefik et coredns (12 failles) ». Ils ne forment plus de geste d'image ni de chart. Ils sont reconnus sur preuve, jamais au seul espace de noms :
+**Composants de k3s et de RKE2.** k3s déploie lui-même coredns, traefik, metrics-server, local-path-provisioner et son répartiteur de charge (`svclb-*`, image `rancher/klipper-lb`) ; RKE2 ses charts `rke2-*`. Ils sont réécrits à chaque démarrage : changer leur image ou leur release ne tiendrait pas. Leurs failles se rangent donc sous le geste de k3s du cluster (« Mettre à jour k3s 1.33.1+k3s1 sur le cluster prod (3 nœuds) : corrige aussi traefik et coredns (12 failles) »), ou, quand aucun nœud n'envoie son inventaire (chart Helm seul, RKE2), sous « Monter k3s 1.33.1+k3s1 du cluster prod (3 nœuds) : corrige traefik et coredns (12 failles) », la version étant celle du kubelet que donne la liste des nœuds (« Monter k3s du cluster prod » si le chart ne peut pas les lister). Ils ne forment plus de geste d'image ni de chart. Ils sont reconnus sur preuve, jamais au seul espace de noms :
 
 - par l'objet Addon de k3s qui a appliqué la charge de travail (label `objectset.rio.cattle.io/hash`, annotation `owner-gvk` « k3s.cattle.io/v1, Kind=Addon »), et seulement pour les manifestes livrés par k3s : un manifeste que vous déposez dans `/var/lib/rancher/k3s/server/manifests` reste à vous ;
 - par le label du répartiteur (`svccontroller.k3s.cattle.io/svcname`) ;
@@ -83,7 +116,7 @@ Un traefik que vous installez vous-même (chart d'origine) ou une image de `ranc
 
 - sur un nœud serveur, Argonis lit le cluster avec le kubeconfig d'administration (`/etc/rancher/k3s/k3s.yaml`, `rke2.yaml`, `admin.conf`), qui liste les nœuds ;
 - sur un agent, il n'a que l'identité du kubelet, que l'autorisation Node limite à son propre objet Node (relevé sur k3s v1.33.1 : « cannot read all nodes, only its own Node object ») : il dit seulement quel nœud il lit. Un cluster sans nœud serveur équipé n'est donc pas vérifié ;
-- le chart Helm lit les pods de tous les nœuds : son cluster n'a pas d'angle mort, il n'a pas besoin de `list nodes`.
+- le chart Helm lit les pods de tous les nœuds : son cluster n'a pas d'angle mort. Sa liste des nœuds (`list nodes`) ne sert qu'à la version de k3s de chacun.
 
 **Non pris en charge** : un kubeconfig qui s'authentifie par un programme externe (`exec`, `auth-provider` : EKS, GKE, AKS) ; les nœuds sous **CRI-O** (OpenShift, certains kubeadm : pas de `ctr`, les images viennent alors du registre) ; `crictl` (il ne sait pas exporter une image) ; Talos (pas de service sur l'hôte) ; kind et minikube (le nœud est un conteneur : installez Argonis dans le cluster).
 

@@ -110,6 +110,7 @@ Sans variable : `host.update_commands`, les commandes de mise à jour de vos mac
 | `ARGONIS_INGEST_LISTEN` | vide | — | réception des secondaires, ex. `0.0.0.0:8485` (principal) |
 | `ARGONIS_PUBLIC_URL` | vide | — | adresse du lien vue des secondaires, reprise dans la commande d'ajout |
 | `ARGONIS_PRIMARY_URL`, `ARGONIS_PRIMARY_PIN` | écrits par `secondary join` | — | adresse et empreinte du principal (secondaire) |
+| `ARGONIS_JOIN_TOKEN` | vide | — | jeton d'ajout d'un secondaire sans fichier de configuration (chart en `mode=secondaire`) : il donne l'empreinte et l'adresse du principal (`ARGONIS_PRIMARY_URL` la remplace), et enregistre le secondaire au premier démarrage ; ensuite la clé suffit |
 | `ARGONIS_NODE_KEY` | `/var/lib/argonis/node.key` | — | clé de la machine (secondaire) |
 | `ARGONIS_REMOTE_CONTROL` | `true` | — | pilotage du secondaire depuis le principal (`false` : désactivé) |
 

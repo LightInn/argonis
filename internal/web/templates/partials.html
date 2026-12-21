@@ -178,11 +178,19 @@
   <ul class="reasons small">{{range .Reasons}}<li><span class="basis basis-{{.Basis}}">{{basisLabel .Basis}}</span> {{.Text}}</li>{{end}}</ul></details>{{end}}
 
 {{define "token"}}<div id="join" class="join">
-  <p>Sur la machine à ajouter, lancez l'installation, choisissez <b>Secondaire</b> et collez ce jeton (réutilisable jusqu'au {{date .Expires}}) :</p>
+  {{if .Helm}}<p>Dans un autre cluster, installez le chart en secondaire avec ce jeton (réutilisable jusqu'au {{date .Expires}}, puis inutile : la clé du secondaire suffit). Un nom par cluster pour <code>clusterName</code> :</p>
+  <pre class="cmd brk">{{.Helm}}</pre>
+  {{if hasPrefix .Join.URL "https://ADRESSE-DU-PRINCIPAL"}}<p class="err-text small">L'adresse de ce principal vue d'un autre cluster n'est pas réglée : complétez join.url, ou réglez-la une fois pour toutes ici (helm upgrade … --reuse-values --set secondaries.publicURL=https://&lt;adresse&gt;:8485 ; les NOTES du chart donnent l'adresse avec secondaries.service.type=LoadBalancer ou NodePort).</p>{{end}}
+  <details class="small"><summary>Une machine hors de ce cluster (serveur, nœud), avec le même jeton</summary>
+  <p>Sur la machine, lancez l'installation, choisissez <b>Secondaire</b> et collez le jeton :</p>
+  <pre class="cmd">{{.Install}}</pre>
+  <pre class="cmd brk">{{.Token}}</pre>
+  <pre class="cmd">{{.Command}}</pre></details>
+  {{else}}<p>Sur la machine à ajouter, lancez l'installation, choisissez <b>Secondaire</b> et collez ce jeton (réutilisable jusqu'au {{date .Expires}}) :</p>
   <pre class="cmd">{{.Install}}</pre>
   <pre class="cmd brk">{{.Token}}</pre>
   {{if hasPrefix .Join.URL "https://ADRESSE-DU-PRINCIPAL"}}<p class="err-text small">L'adresse de ce principal n'est pas configurée : l'assistant la demandera. Pour l'inclure au jeton, {{if inPod}}donnez-la au chart : <code>helm upgrade … --reuse-values --set secondaries.publicURL=https://&lt;adresse joignable des machines&gt;:&lt;port&gt;</code> (le NodePort ou le LoadBalancer du service, pas sa ClusterIP, que les autres machines ne joignent pas){{else}}relancez sudo argonis setup{{end}}.</p>{{end}}
-  <details class="small"><summary>En une commande, sans question</summary><pre class="cmd">{{.Command}}</pre></details>
+  <details class="small"><summary>En une commande, sans question</summary><pre class="cmd">{{.Command}}</pre></details>{{end}}
 </div>{{end}}
 
 {{define "nodes"}}<section id="nodes"{{if anyTask .Nodes}} hx-get="/nodes" hx-trigger="every 5s" hx-swap="outerHTML"{{end}}>
@@ -215,7 +223,7 @@
 </table></div>
 {{if .Join.Enabled}}
 <div id="join"><button class="btn secondary" hx-post="/nodes/token" hx-target="#join" hx-swap="outerHTML">Ajouter une machine</button></div>
-{{else if inPod}}<p class="muted small">Pour ajouter des machines, ouvrez la réception du chart : <code>helm upgrade … --reuse-values --set secondaries.enabled=true --set secondaries.publicURL=https://&lt;adresse joignable des machines&gt;:&lt;port&gt;</code> (voir docs/kubernetes.md).</p>
+{{else if inPod}}<p class="muted small">Pour ajouter des machines ou d'autres clusters, ouvrez la réception des secondaires dans le chart : <code>helm upgrade … --reuse-values --set secondaries.enabled=true</code>, avec <code>--set secondaries.service.type=LoadBalancer</code> (ou <code>NodePort</code>) et <code>--set secondaries.publicURL=https://&lt;adresse joignable des machines&gt;:&lt;port&gt;</code> pour un autre cluster ou une machine hors du cluster (docs/kubernetes.md, « Plusieurs clusters »).</p>
 {{else}}<p class="muted small">Pour ajouter des machines, relancez <code>sudo argonis setup</code> et choisissez « Reconfigurer », puis « Accueillir d'autres machines » à la question « Ouvrir d'autres accès ? ».</p>{{end}}
 </section>{{end}}
 

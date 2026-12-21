@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/services"
 )
@@ -182,18 +183,46 @@ func k8sDistroLabel(distro string) string {
 }
 
 // describeBundled : le geste d'une distribution dont aucun nœud n'envoie son inventaire (le
-// chart Helm lit le cluster, ou RKE2) : sa version n'est pas connue, il ne dit que les composants.
+// chart Helm lit le cluster, ou RKE2). Sa version est celle du kubelet de ses nœuds quand le
+// chart peut les lister (x.others), la plus ancienne ; sinon il ne dit que les composants.
 func describeBundled(a *Action, x *actAcc) {
 	d := x.dist
 	if d == nil {
 		return
 	}
+	label := k8sDistroLabel(d.distro)
+	if v := x.oldestNode(); v != "" {
+		label += " " + strings.TrimPrefix(v, "v")
+	}
 	where := ""
 	if d.cluster != "" {
 		a.Project = d.cluster
 		where = " du cluster " + d.cluster
+		if n := len(x.others); n > 1 {
+			where += " (" + strconv.Itoa(n) + " nœuds)"
+		}
 	}
-	a.Title = "Monter " + k8sDistroLabel(d.distro) + where + " : corrige " + x.componentsLabel()
+	a.Title = "Monter " + label + where + " : corrige " + x.componentsLabel()
+}
+
+// oldestNode : la plus ancienne version de kubelet des nœuds du geste sans Argonis ("" : aucune).
+func (x *actAcc) oldestNode() string {
+	oldest := ""
+	for _, o := range x.others {
+		if c, ok := intel.CompareVersions(strings.TrimPrefix(o.version, "v"), strings.TrimPrefix(oldest, "v")); oldest == "" || (ok && c < 0) {
+			oldest = o.version
+		}
+	}
+	return oldest
+}
+
+// nodeVersions : « prod-agent (v1.34.6+k3s1), prod-srv (v1.35.0+k3s1) ».
+func (x *actAcc) nodeVersions() string {
+	parts := make([]string, 0, len(x.others))
+	for _, o := range x.others {
+		parts = append(parts, o.name+" ("+o.version+")")
+	}
+	return strings.Join(parts, ", ")
 }
 
 // componentsStep : pourquoi les composants se corrigent par la distribution.
@@ -231,12 +260,16 @@ func distroSteps(a *Action, x *actAcc) ([]string, bool) {
 	return nil, false
 }
 
-// bundledSteps : les étapes du geste d'une distribution dont la version n'est pas connue.
+// bundledSteps : les étapes du geste d'une distribution dont aucun nœud n'envoie son inventaire :
+// sa version vient de la liste des nœuds (kubelet) quand le chart la lit, sinon elle est inconnue.
 func bundledSteps(x *actAcc) []string {
 	label := k8sDistroLabel(x.dist.distro)
-	steps := []string{
-		componentsStep(x),
-		"Argonis ne connaît pas la version " + ofLabel(label) + " de ce cluster : aucun de ses nœuds ne la dit (installé sur un nœud, Argonis la lit dans le binaire de son service). kubectl get nodes la donne pour chacun.",
+	steps := []string{componentsStep(x)}
+	oldest := x.oldestNode()
+	if oldest == "" {
+		steps = append(steps, "Argonis ne connaît pas la version "+ofLabel(label)+" de ce cluster : aucun de ses nœuds ne la dit (installé sur un nœud, Argonis la lit dans le binaire de son service). kubectl get nodes la donne pour chacun.")
+	} else {
+		steps = append(steps, label+" sur les nœuds du cluster "+x.dist.cluster+" : "+x.nodeVersions()+" ; version la plus ancienne : "+oldest+", celle que la liste des nœuds donne pour son kubelet.")
 	}
 	if x.dist.distro == report.ManagerRKE2 {
 		return append(steps,
@@ -245,7 +278,20 @@ func bundledSteps(x *actAcc) []string {
 				"Avec le system-upgrade-controller, un Plan pour les serveurs et un pour les agents le font pour tout le cluster.",
 			noteK3sRestart)
 	}
+	if branch := k8sBranch(oldest); branch != "" {
+		// Le canal de la branche donne sa dernière version publiée (k3sTargetVersion).
+		return append(steps, k3sUpgradeStep("la dernière version publiée de k3s pour la branche "+branch, "INSTALL_K3S_CHANNEL=v"+branch), noteK3sRestart)
+	}
 	return append(steps, k3sUpgradeStep("la dernière version publiée de k3s pour sa branche", ""), noteK3sRestart)
+}
+
+// k8sBranch : la branche de Kubernetes d'une version (« v1.34.6+k3s1 » → « 1.34 »), "" sinon.
+func k8sBranch(v string) string {
+	parts := strings.SplitN(strings.TrimPrefix(v, "v"), ".", 3)
+	if len(parts) < 3 || parts[0] == "" || parts[1] == "" || strings.Trim(parts[0]+parts[1], "0123456789") != "" {
+		return ""
+	}
+	return parts[0] + "." + parts[1]
 }
 
 // k3sUpgradeStep : la mise à jour de k3s, nœud par nœud, vers target. env : la variable à poser

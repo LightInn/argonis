@@ -42,19 +42,26 @@ func kubeDeniedHow(c *ActionUnread, steps []string) ([]string, string) {
 	return steps, "sudoedit " + file + "\nsudo systemctl restart " + service
 }
 
-// chartDeniedHow : Argonis lit le cluster par le chart.
+// chartDeniedHow : Argonis lit le cluster par le chart. D'abord le compte en lecture du registre
+// donné au chart (registry.existingSecret) : aucun droit sur les secrets des équipes, et rien à
+// refaire quand un espace de noms apparaît. Ensuite, les imagePullSecrets que citent les pods
+// (rbac.pullSecrets), une entrée par espace de noms.
 func chartDeniedHow(c *ActionUnread, steps []string) ([]string, string) {
+	reg := cmp.Or(c.Registry, "<registre>")
+	steps = append(steps,
+		"Argonis tourne ici dans le cluster (chart) : il ne voit pas registries.yaml des nœuds. Le plus simple : donner ce compte au chart, dans un Secret de son espace de noms (registry.existingSecret). "+
+			"Il sert à toutes les images de ce registre, de tous les espaces de noms, y compris ceux créés plus tard, sans aucun droit sur les secrets des équipes.",
+		"Ce que ce compte ouvre : toutes les images que ses droits atteignent sur "+reg+", pas seulement celles qui tournent ; quiconque lit les secrets de l'espace de noms d'Argonis (ou entre dans son pod) peut s'en servir. D'où un compte à lui, en lecture seule, limité aux projets qui tournent dans ce cluster.",
+		"Plusieurs registres : un seul Secret, dont le config.json liste chacun (kubectl create secret generic argonis-registre --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=config.json). Un compte ajouté au Secret est lu à l'analyse suivante ; changer de Secret relance le pod.")
 	if len(c.PullSecrets) > 0 {
 		steps = append(steps,
-			"Argonis tourne ici dans le cluster (chart) : il ne voit pas registries.yaml des nœuds, mais lit les imagePullSecrets des pods que rbac.pullSecrets lui ouvre. Ces pods citent : "+strings.Join(c.PullSecrets, ", ")+".",
-			"--set remplace toute la liste rbac.pullSecrets : y garder ceux que helm get values montre déjà. Adapter le nom de la release et l'espace de noms s'ils ne sont pas « argonis » ; --version : celle de la colonne CHART de helm list. "+
-				"Chart posé par un objet HelmChart de k3s (kubectl get helmcharts -A le montre) : ajouter la liste à son spec.valuesContent (kubectl edit helmchart), un helm upgrade serait défait.",
-			"Le secret est relu à l'analyse suivante, sans relancer le pod.")
-		return steps, "helm get values argonis -n argonis\nhelm upgrade argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --reuse-values --version <version installée> --set 'rbac.pullSecrets={" + strings.Join(c.PullSecrets, ",") + "}'"
+			"Autre voie, sans nouveau compte : lire les imagePullSecrets que citent ces pods ("+strings.Join(c.PullSecrets, ", ")+"), en les nommant dans rbac.pullSecrets (--set 'rbac.pullSecrets={"+strings.Join(c.PullSecrets, ",")+"}'). "+
+				"--set remplace toute la liste : y garder ceux que helm get values montre déjà. Il faut une entrée par espace de noms, et un espace créé plus tard reste refusé jusqu'au helm upgrade suivant.")
+	} else {
+		steps = append(steps, "Autre voie : installer Argonis en service sur les nœuds, qui lit registries.yaml (docs/kubernetes.md).")
 	}
-	steps = append(steps,
-		"Argonis tourne ici dans le cluster (chart) : il ne voit pas registries.yaml des nœuds, par lequel ces pods tirent leurs images sans imagePullSecret.",
-		"Soit donner aux pods un imagePullSecret (secret docker-registry dans leur espace de noms, cité dans imagePullSecrets de leur définition), puis le nommer dans rbac.pullSecrets du chart ; soit installer Argonis en service sur les nœuds, qui lit registries.yaml (docs/kubernetes.md).",
-		"kubectl create refuse un secret qui existe déjà : il n'en remplace aucun.")
-	return steps, "kubectl -n <espace> create secret docker-registry <nom> --docker-server=" + cmp.Or(c.Registry, "<registre>") + " --docker-username=<compte> --docker-password=<jeton>"
+	steps = append(steps, "Adapter le nom de la release et l'espace de noms s'ils ne sont pas « argonis » ; --version : celle de la colonne CHART de helm list. "+
+		"Chart posé par un objet HelmChart de k3s (kubectl get helmcharts -A le montre) : mettre la valeur dans son spec.valuesContent (kubectl edit helmchart), un helm upgrade serait défait.")
+	return steps, "kubectl -n argonis create secret docker-registry argonis-registre --docker-server=" + reg + " --docker-username=<compte> --docker-password=<jeton>\n" +
+		"helm upgrade argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --reuse-values --version <version installée> --set registry.existingSecret=argonis-registre"
 }

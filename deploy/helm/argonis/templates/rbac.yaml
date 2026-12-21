@@ -14,12 +14,13 @@ metadata:
   name: {{ include "argonis.name" . }}
   labels: {{- include "argonis.labels" . | nindent 4 }}
 rules:
-  # Lecture seule, et seulement des listes : les pods (images exécutées) et les services
-  # (exposition). Rien d'autre n'est lu : ni nœuds, ni ConfigMaps, ni secrets (voir plus bas),
-  # ni liaisons RBAC (Argonis installé sur un nœud les lit, avec l'identité du nœud, pour
-  # reconnaître ce pod et lui laisser le cluster).
+  # Lecture seule, et seulement des listes : les pods (images exécutées), les services
+  # (exposition) et les nœuds (version de k3s de chacun, pour le geste de k3s du cluster : son
+  # kubelet). Rien d'autre n'est lu : ni ConfigMaps, ni secrets (voir plus bas), ni liaisons RBAC
+  # (Argonis installé sur un nœud les lit, avec l'identité du nœud, pour reconnaître ce pod et lui
+  # laisser le cluster).
   - apiGroups: [""]
-    resources: [pods, services]
+    resources: [pods, services, nodes]
     verbs: [list]
   # Les Ingress (exposition des services qu'ils publient).
   - apiGroups: [networking.k8s.io]

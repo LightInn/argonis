@@ -33,6 +33,16 @@ func TestMachines(t *testing.T) {
 		must(t, err)
 	}
 
+	// Le nœud k3s1 lit ses pods ; le pod du chart de « preprod », secondaire, lit tout son cluster.
+	must(t, st.ReplaceKubeCoverage(ctx, "k3s1", &report.KubeCluster{Cluster: "prod-eu", Node: "k3s1"}))
+	must(t, st.SyncTargets(ctx, "preprod", []Target{
+		{ID: "preprod/pod:b", Kind: KindContainer, Name: "b", Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: "preprod", Namespace: "boutique"}},
+	}, ""))
+	_, err := st.db.ExecContext(ctx, `INSERT INTO nodes(name, role, public_key, registered_at, last_seen, interval_s) VALUES ('preprod', ?, '', ?, ?, 60)`,
+		RoleSecondary, now.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339))
+	must(t, err)
+	must(t, st.ReplaceKubeCoverage(ctx, "preprod", &report.KubeCluster{Cluster: "preprod"}))
+
 	ms, err := st.Machines(ctx, now)
 	must(t, err)
 	names := make([]string, len(ms))
@@ -40,7 +50,7 @@ func TestMachines(t *testing.T) {
 		names[i] = m.Name
 	}
 	// Silencieuse d'abord (on ne sait plus rien), puis les gestes, puis le reste.
-	if !slices.Equal(names, []string{"muette", "vps1", "k3s1", "vps1.ct"}) {
+	if !slices.Equal(names, []string{"muette", "vps1", "k3s1", "preprod", "vps1.ct"}) {
 		t.Fatalf("ordre : %v", names)
 	}
 	by := map[string]Machine{}
@@ -53,8 +63,11 @@ func TestMachines(t *testing.T) {
 	if m := by["vps1.ct"]; m.Role != MachineProxmox || m.HostID != "vps1.ct/host" {
 		t.Errorf("conteneur LXC : %+v", m)
 	}
-	if m := by["k3s1"]; m.Role != MachineSecondary || !m.Kube || !slices.Equal(m.Clusters, []string{"prod-eu"}) || m.HostID != "" {
+	if m := by["k3s1"]; m.Role != MachineSecondary || !m.Kube || m.WholeCluster || !slices.Equal(m.Clusters, []string{"prod-eu"}) || m.HostID != "" {
 		t.Errorf("nœud de cluster : %+v", m)
+	}
+	if m := by["preprod"]; m.Role != MachineSecondary || !m.WholeCluster || !slices.Equal(m.Clusters, []string{"preprod"}) {
+		t.Errorf("secondaire du chart : %+v", m)
 	}
 	if m := by["muette"]; !m.Silent || !m.Needs() {
 		t.Errorf("silencieuse : %+v", m)

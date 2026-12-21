@@ -2,6 +2,15 @@
 # une base SQLite sur un volume. Une seule release par cluster : elle lit les pods de tous
 # les nœuds, et une seconde ferait un second collecteur, avec sa propre base.
 
+# Rôle de cette release :
+# - « principal » : dashboard, base, et analyse de ce cluster ;
+# - « secondaire » : analyse ce cluster et l'envoie au principal d'un autre cluster, pour voir
+#   tous les clusters dans un seul dashboard. Un seul conteneur, sans dashboard, sans base ni
+#   volume persistant, avec les mêmes droits (rbac, registry). Il faut join, plus bas, et, chez le
+#   principal, secondaries.enabled avec un service joignable de ce cluster
+#   (secondaries.service.type). Voir docs/kubernetes.md, « Plusieurs clusters ».
+mode: principal
+
 image:
   repository: ghcr.io/lightinn/argonis
   # Vide : la version de l'application indiquée dans Chart.yaml (appVersion).
@@ -15,6 +24,22 @@ imagePullSecrets: []
 # se mélangeraient chez un même principal. Choisissez-le avant la première analyse : le
 # changer ensuite fait de nouvelles cibles, l'historique et le suivi restent sous l'ancien.
 clusterName: k3s
+
+# Secondaire (mode=secondaire) : le principal à joindre.
+join:
+  # Jeton d'ajout, créé dans le dashboard du principal (Réglages, Machines, « Ajouter une
+  # machine »). Il enregistre ce secondaire au premier démarrage, puis ne sert plus qu'à donner
+  # l'empreinte et l'adresse du principal : expiré (au bout d'une heure), il reste à sa place, la
+  # clé (keySecret) suffit à se faire reconnaître, même pod recréé.
+  token: ""
+  existingSecret: ""    # ou un Secret existant, clé « token »
+  # Adresse du principal vue de ce cluster (https://…:8485) ; vide : celle que porte le jeton.
+  url: ""
+  # La clé de ce secondaire, son identité auprès du principal : tirée à l'installation dans le
+  # Secret <release>-key, gardée d'une mise à jour à l'autre et après helm uninstall. Rendu sans
+  # accès au cluster (Argo CD, helm template) : la clé serait tirée à chaque rendu, donnez un
+  # Secret existant, clé « node.key » (head -c 32 /dev/urandom | base64).
+  existingKeySecret: ""
 
 # Mot de passe du dashboard (utilisateur « argonis »). Préférez un secret existant,
 # avec la clé « password » (ex. géré par SOPS ou External Secrets) :
@@ -47,10 +72,21 @@ persistence:
 secondaries:
   enabled: false
   port: 8485
-  # Adresse du lien vue des nœuds, reprise dans le jeton d'ajout : un nœud joint l'adresse
-  # du service (ClusterIP, connue après l'installation : voir NOTES), pas son nom DNS interne.
-  # Vide : chaque nœud la demande en rejoignant (« argonis secondary join --join … »).
+  # Adresse du lien vue des secondaires, reprise dans le jeton d'ajout : un nœud joint l'adresse
+  # du service (ClusterIP, connue après l'installation : voir NOTES), pas son nom DNS interne ;
+  # un autre cluster, celle de secondaries.service (répartiteur ou port de nœud).
+  # Vide : chaque secondaire la demande en rejoignant (join.url du chart, --join d'Argonis).
   publicURL: ""
+  # Exposition du port hors du cluster, pour un autre cluster (chart en mode=secondaire) ou des
+  # machines hors du cluster : un second service, <release>-secondaires, de ce type. ClusterIP :
+  # pas de second service, le port reste sur le service du dashboard, joignable des seuls nœuds
+  # et pods de ce cluster. Le dashboard ne passe jamais par là. Le lien est en TLS épinglé, et
+  # un secondaire ne s'enregistre qu'avec un jeton d'ajout.
+  service:
+    type: ClusterIP       # ou LoadBalancer, NodePort
+    nodePort: null        # NodePort : port fixe (30000-32767), sinon tiré par Kubernetes
+    annotations: {}       # ex. répartiteur d'un hébergeur, MetalLB
+    loadBalancerSourceRanges: []   # LoadBalancer : adresses admises, ex. [203.0.113.0/24]
 
 
 resources:
@@ -84,6 +120,21 @@ bumpRepos: ""
 webhooks: ""
 notifyMin: urgent
 
+# Images de registres privés : un compte en lecture du registre, donné à Argonis seul (compte
+# robot Harbor au droit pull, jeton de déploiement GitLab read_registry, jeton GitHub
+# read:packages, jeton Docker Hub en lecture). Un Secret kubernetes.io/dockerconfigjson de cet
+# espace de noms, monté dans le collecteur (DOCKER_CONFIG), qui vaut pour tous les espaces de
+# noms, ceux créés plus tard compris, sans aucun droit sur les secrets des équipes.
+# Ce qu'il ouvre : toutes les images que ce compte atteint, pas seulement celles qui tournent ;
+# et quiconque lit les secrets de cet espace (ou entre dans le pod) peut s'en servir. D'où un
+# compte à lui, en lecture seule, limité aux projets qui tournent ici. Plusieurs registres : un
+# seul Secret, dont le config.json les liste. Un compte ajouté au Secret est lu à l'analyse
+# suivante ; changer de Secret relance le pod.
+#   kubectl -n argonis create secret docker-registry argonis-registre \
+#     --docker-server=registre.exemple.org --docker-username=<compte> --docker-password=<jeton>
+registry:
+  existingSecret: ""
+
 rbac:
   create: true
   # Lire les imagePullSecrets pour analyser les images de registres privés. Kubernetes ne
@@ -92,7 +143,7 @@ rbac:
   # secrets montés. Accorder ce réglage revient donc à laisser ce pod lire presque tous les
   # secrets du cluster. Laissez désactivé si vos images sont publiques. Ce pod ne voit pas
   # registries.yaml de k3s ou RKE2 ; Argonis installé sur les nœuds le lit, sans ce droit.
-  # Préférez pullSecrets, juste en dessous.
+  # Préférez registry.existingSecret, plus haut, ou pullSecrets, juste en dessous.
   readPullSecrets: false
   # Les seuls secrets de registre à lire, « espace/nom » (ceux que vos pods citent dans
   # imagePullSecrets) : un Role par espace de noms, limité à ces noms (resourceNames). Même
@@ -100,6 +151,9 @@ rbac:
   # absent de la liste est refusé : l'image est signalée « refus d'accès de <registre> ».
   # Changer la liste recrée le pod (annotation argonis.io/pull-secrets-checksum) ; un droit
   # donné autrement est pris à l'analyse suivante, les secrets étant relus à chaque tour.
+  # Une entrée par espace de noms : avec deux espaces par équipe, [paiement-api/regcred,
+  # paiement-jobs/regcred, …], et un espace créé plus tard reste refusé jusqu'au helm upgrade
+  # suivant. Un compte du registre (registry.existingSecret) l'évite.
   # Exemple : [boutique/harbor-robot, interne/regcred]
   pullSecrets: []
 

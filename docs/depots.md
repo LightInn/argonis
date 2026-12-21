@@ -65,7 +65,24 @@ Le collecteur surveille en continu les dépôts de `connectors.repos` (ou `ARGON
 
 ## Registres privés
 
-**Pour lire les tags**, le collecteur utilise, dans l'ordre : les identifiants de k3s ou RKE2 (`/etc/rancher/k3s/registries.yaml`, section `configs`), ceux des `imagePullSecrets` des pods (nommés dans `rbac.pullSecrets` du chart), puis `~/.docker/config.json` de root (ou `DOCKER_CONFIG`). Un compte robot Harbor en lecture suffit. Les identifiants restent en mémoire du collecteur, jamais en base.
+**Pour lire les tags**, le collecteur utilise, dans l'ordre : les identifiants de k3s ou RKE2 (`/etc/rancher/k3s/registries.yaml`, section `configs`), ceux des `imagePullSecrets` des pods (nommés dans `rbac.pullSecrets` du chart), puis `~/.docker/config.json` de root (ou `DOCKER_CONFIG` : le compte que `registry.existingSecret` donne au chart). Un compte robot Harbor en lecture suffit. Les identifiants restent en mémoire du collecteur, jamais en base.
+
+**Dans un cluster (chart)**, le plus simple est un compte du registre à Argonis seul : `registry.existingSecret` monte un Secret `kubernetes.io/dockerconfigjson` de son espace de noms. Il vaut pour toutes les images du registre, de tous les espaces de noms, y compris ceux qu'une équipe crée plus tard, sans aucun droit sur les secrets des équipes. `rbac.pullSecrets`, lui, demande une entrée par espace de noms, et un espace créé plus tard reste refusé jusqu'au `helm upgrade` suivant. Ce que ce compte ouvre : toutes les images que ses droits atteignent, pas seulement celles qui tournent, et quiconque lit les secrets de l'espace d'Argonis (ou entre dans son pod) peut s'en servir. Donnez-lui donc le rôle le plus étroit qui suffit :
+
+| Registre | Compte |
+|---|---|
+| Harbor | compte robot, droit `pull` (« Pull Repository ») sur les seuls projets qui tournent dans le cluster |
+| GitLab | jeton de déploiement du groupe ou du projet, portée `read_registry` |
+| GitHub (ghcr.io) | jeton classique `read:packages` d'un compte de service (les jetons à grain fin ne lisent pas les paquets) |
+| Docker Hub | jeton d'accès « Read-only » (« Public Repo Read-only » si les images sont publiques et que seule la limite de téléchargements gêne) |
+
+```sh
+kubectl -n argonis create secret docker-registry argonis-registre \
+  --docker-server=harbor.exemple.org --docker-username='robot$argonis' --docker-password=<jeton>
+helm upgrade argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --reuse-values --set registry.existingSecret=argonis-registre
+```
+
+Plusieurs registres : un seul Secret, dont le `config.json` les liste (`kubectl create secret generic argonis-registre --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=config.json`). Un compte ajouté au Secret est lu à l'analyse suivante ; changer de Secret relance le pod. Un chart en `mode=secondaire` (autre cluster) prend la même valeur, avec son propre Secret.
 
 Le **même trousseau sert au téléchargement des images à inventorier** : `imagePullSecrets` du pod, identifiants vus sur d'autres pods, `registries.yaml` de k3s ou RKE2, puis `~/.docker/config.json`. Avec k3s, les nœuds tirent leurs images avec `registries.yaml` et les pods n'ont aucun `imagePullSecrets` : c'est ce fichier qu'Argonis lit. Sur un hôte Incus, le collecteur le lit **dans la VM** (par l'API Incus, comme le kubeconfig) ; installé sur le nœud lui-même, il lit le fichier local. Aucun secret à recopier.
 
@@ -80,7 +97,7 @@ Une image déjà lue une fois garde son inventaire quand une nouvelle lecture é
 
 | Cause | Message | Que faire |
 |---|---|---|
-| Accès refusé | « accès refusé par le registre » (avant 0.17 : « refus d'accès de <registre> ») | Aucun des identifiants ci-dessus n'est accepté. Créez un compte en lecture seule : compte robot Harbor avec le droit pull sur le projet, jeton de déploiement GitLab `read_registry` ou jeton GitHub `read:packages`. Déclarez-le dans `registries.yaml` de k3s ou RKE2, section `configs`, ou nommez l'`imagePullSecret` des pods dans `rbac.pullSecrets` du chart. Sur un hôte Docker : `sudo docker login <registre>`. |
+| Accès refusé | « accès refusé par le registre » (avant 0.17 : « refus d'accès de <registre> ») | Aucun des identifiants ci-dessus n'est accepté. Créez un compte en lecture seule : compte robot Harbor avec le droit pull sur le projet, jeton de déploiement GitLab `read_registry` ou jeton GitHub `read:packages`. Déclarez-le dans `registries.yaml` de k3s ou RKE2, section `configs`, ou, avec le chart, donnez-le par `registry.existingSecret` (ou nommez l'`imagePullSecret` des pods dans `rbac.pullSecrets`). Sur un hôte Docker : `sudo docker login <registre>`. |
 | Image absente | « image absente du registre » | Le condensat exécuté n'existe plus, et le tag non plus : image retirée, nettoyée par une règle de rétention ou chargée à la main. Repoussez-la, ou revoyez la rétention pour qu'elle garde ce qui tourne. Quand seul le condensat a disparu, Argonis analyse le tag actuel, qui peut différer de l'image exécutée (une ligne d'avertissement dans le journal). |
 | Limite de téléchargements | « limite de téléchargements du registre atteinte » | Docker Hub sans compte : 100 téléchargements par 6 heures et par adresse. Donnez un compte, même gratuit : `sudo docker login`, ou `registries.yaml`. |
 | Registre injoignable | « registre injoignable », nom inconnu, connexion refusée ou qui n'aboutit pas (pare-feu, poignée TLS trop lente), certificat | Joignez le registre depuis la machine qui analyse : `curl -sSI https://<registre>/v2/`. Un certificat privé s'ajoute aux autorités de la machine. |

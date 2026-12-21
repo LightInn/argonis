@@ -127,6 +127,7 @@ func dashboardFor(ctx context.Context, cfg config.Config, st *store.Store) (*web
 	}
 	srv.Fallback = cfg
 	srv.NoSelfUpdate = !cfg.SelfUpdate
+	srv.Join.Kube = cfg.Kubernetes // dans un pod, la réception s'ouvre par le chart
 	srv.Place = cfg.Place
 	links, err := linkListeners(cfg, st, srv)
 	return srv, links, err
@@ -276,7 +277,7 @@ func linkListeners(cfg config.Config, st *store.Store, srv *web.Server) ([]liste
 		})
 	}
 	if cfg.IngestListen != "" {
-		srv.Join = web.JoinInfo{Enabled: true, Pin: pin, URL: publicURL(cfg)}
+		srv.Join = web.JoinInfo{Enabled: true, Pin: pin, URL: publicURL(cfg), Kube: cfg.Kubernetes}
 		out = append(out, listener{
 			srv: &http.Server{
 				Addr:              cfg.IngestListen,

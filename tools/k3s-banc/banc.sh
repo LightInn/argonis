@@ -12,8 +12,16 @@
 #   tools/k3s-banc/banc.sh analyse [noeud|chart]  demande une analyse complète et attend sa fin
 #   tools/k3s-banc/banc.sh status | kubectl … | down
 #
+# Deux clusters, un dashboard (docs/kubernetes.md, « Plusieurs clusters ») :
+#   tools/k3s-banc/banc.sh image               Argonis construit depuis ce dépôt, chargé dans les nœuds
+#   tools/k3s-banc/banc.sh preprod             second cluster : pp-1, un serveur, catalogue/api privé
+#   tools/k3s-banc/banc.sh principal           le chart en principal : réception en NodePort, compte du registre
+#   tools/k3s-banc/banc.sh secondaire-cluster  le chart en mode=secondaire dans preprod, jeton du principal
+#   tools/k3s-banc/banc.sh kubectl-pp …        une commande au cluster preprod
+#
 # Variables : K3S_IMAGE, ARGONIS_IMAGE, BANC_DIR (état : mots de passe, binaire, journaux),
 # REG_PORT, UI_NOEUD, UI_CHART. Le mot de passe du dashboard est dans $BANC_DIR/ui-password.
+# BANC_DIR est sous /tmp par défaut : sur un /tmp en mémoire, préférez BANC_DIR=~/.cache/argonis-k3s-banc.
 set -euo pipefail
 
 K3S_IMAGE=${K3S_IMAGE:-rancher/k3s:v1.35.0-k3s1}
@@ -30,13 +38,16 @@ SUBNET=172.29.77.0/24
 REG_IP=172.29.77.10                  # adresse privée (RFC 1918) : le registre est servi en http
 REG=$REG_IP:5000
 NODES=(srv-1 agent-1 agent-2)
-declare -A IP=([srv-1]=172.29.77.11 [agent-1]=172.29.77.12 [agent-2]=172.29.77.13)
+declare -A IP=([srv-1]=172.29.77.11 [agent-1]=172.29.77.12 [agent-2]=172.29.77.13 [pp-1]=172.29.77.21)
+LOCAL_IMAGE=ghcr.io/lightinn/argonis:banc-local # image construite depuis le dépôt (cmd_image)
+NODEPORT=31415                                    # réception des secondaires du principal, vue de preprod
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 
 say() { printf '\n== %s\n' "$*"; }
 ctr() { echo "$P-$1"; }
 kc() { docker exec -i "$(ctr srv-1)" kubectl "$@"; }
+kpp() { docker exec -i "$(ctr pp-1)" kubectl "$@"; }
 exists() { docker container inspect "$1" >/dev/null 2>&1; }
 
 secret() { # secret <fichier> : un mot de passe tiré une fois, gardé dans l'état
@@ -322,6 +333,152 @@ cmd_secondaire() {
 	docker exec "$c" tail -n 3 /var/log/argonis-secondary.log
 }
 
+# ---- Deux clusters, un dashboard ----
+
+helmchart() { # helmchart <nœud> : le chart du dépôt par le contrôleur Helm de k3s, valeurs lues sur l'entrée
+	local tgz values
+	tgz=$(tar -C "$ROOT/deploy/helm" -czf - argonis | base64 -w0)
+	values=$(sed 's/^/    /')
+	docker exec -i "$(ctr "$1")" kubectl apply -f - >/dev/null <<EOF
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata: {name: argonis, namespace: kube-system}
+spec:
+  targetNamespace: argonis
+  createNamespace: true
+  chartContent: $tgz
+  valuesContent: |-
+$values
+EOF
+}
+
+cmd_image() { # Argonis construit depuis le dépôt, chargé dans le containerd de chaque nœud du banc
+	local d=$BANC_DIR/image
+	mkdir -p "$d"
+	say "binaire et image $LOCAL_IMAGE depuis $ROOT"
+	(cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags grpcnotrace \
+		-ldflags "-s -w -X main.version=$(git describe --tags --match "v*" --always --dirty)-banc" -o "$d/argonis" ./cmd/argonis)
+	cat >"$d/Dockerfile" <<'DOCKERFILE'
+FROM alpine:3.22
+RUN apk add --no-cache ca-certificates git tzdata \
+ && adduser -D -u 65532 -h /var/lib/argonis argonis \
+ && mkdir -p /var/lib/argonis/tmp && chown -R 65532:65532 /var/lib/argonis
+COPY argonis /usr/local/bin/argonis
+USER 65532:65532
+ENV ARGONIS_DB=/var/lib/argonis/argonis.db ARGONIS_TMP_DIR=/var/lib/argonis/tmp ARGONIS_BUMP_DIR=/var/lib/argonis/repos ARGONIS_LISTEN=0.0.0.0:8484 HOME=/var/lib/argonis
+ENTRYPOINT ["/usr/local/bin/argonis"]
+CMD ["serve"]
+DOCKERFILE
+	docker build -q --label "$LABEL" -t "$LOCAL_IMAGE" "$d" >/dev/null
+	for n in "${NODES[@]}" pp-1; do
+		exists "$(ctr "$n")" || continue
+		docker save "$LOCAL_IMAGE" | docker exec -i "$(ctr "$n")" ctr -n k8s.io images import - >/dev/null
+		echo "image chargée sur $n"
+	done
+}
+
+cmd_preprod() { # second cluster : pp-1 (un serveur), une image privée sans imagePullSecrets, une publique
+	local k3stoken
+	k3stoken=$(secret k3s-token-pp)
+	mkdir -p "$BANC_DIR/pp-1"
+	[ -s "$BANC_DIR/pp-1/registries.yaml" ] || registries_yaml avec >"$BANC_DIR/pp-1/registries.yaml"
+	docker volume create --label "$LABEL" "$P-pp-1" >/dev/null
+	say "k3s : pp-1, cluster preprod ($K3S_IMAGE)"
+	exists "$(ctr pp-1)" || docker run -d --name "$(ctr pp-1)" --hostname pp-1 --label "$LABEL" --privileged \
+		--network "$NET" --ip "${IP[pp-1]}" --tmpfs /run --tmpfs /var/run \
+		-v "$P-pp-1:/var/lib/rancher/k3s" -v "$BANC_DIR/pp-1/registries.yaml:/etc/rancher/k3s/registries.yaml" \
+		-e K3S_TOKEN="$k3stoken" -e K3S_KUBECONFIG_MODE=600 \
+		--entrypoint /bin/k3s-server "$K3S_IMAGE" server --node-name pp-1 >/dev/null
+	for _ in $(seq 90); do
+		kpp get nodes --no-headers 2>/dev/null | grep -q ' Ready' && break
+		sleep 2
+	done
+	kpp get nodes -o wide
+	say "catalogue/api (alpine 3.19.0, image privée, sans imagePullSecrets) et catalogue/outil (alpine 3.18.0, publique)"
+	push_image alpine:3.19.0 catalogue/api:1.0
+	kpp create namespace catalogue --dry-run=client -o yaml | kpp apply -f - >/dev/null
+	kpp apply -f - >/dev/null <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: catalogue}
+spec:
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api}}
+    spec:
+      containers:
+        - {name: api, image: "$REG/catalogue/api:1.0", command: [sleep, infinity]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: outil, namespace: catalogue}
+spec:
+  selector: {matchLabels: {app: outil}}
+  template:
+    metadata: {labels: {app: outil}}
+    spec:
+      containers:
+        - {name: outil, image: "alpine:3.18.0", command: [sleep, infinity]}
+EOF
+}
+
+registre_secret() { # registre_secret <kubectl…> : le compte du registre dans l'espace argonis (registry.existingSecret)
+	"$@" create namespace argonis --dry-run=client -o yaml | "$@" apply -f - >/dev/null
+	"$@" -n argonis create secret docker-registry argonis-registre --docker-server="$REG" \
+		--docker-username=banc --docker-password="$(secret registry-password)" --dry-run=client -o yaml | "$@" apply -f - >/dev/null
+}
+
+# Le principal dans le cluster banc : réception des secondaires en NodePort, adresse annoncée celle
+# de srv-1 vue de preprod, images privées par le compte du registre (sans rbac.pullSecrets).
+cmd_principal() {
+	registre_secret kc
+	helmchart srv-1 <<EOF
+clusterName: banc
+image: {repository: "${LOCAL_IMAGE%:*}", tag: "${LOCAL_IMAGE##*:}", pullPolicy: IfNotPresent}
+scanInterval: 5m
+auth: {password: "$(secret ui-password)"}
+registry: {existingSecret: argonis-registre}
+secondaries:
+  enabled: true
+  publicURL: "https://${IP[srv-1]}:$NODEPORT"
+  service: {type: NodePort, nodePort: $NODEPORT}
+EOF
+	say "attente du pod argonis (principal)"
+	for _ in $(seq 90); do
+		kc -n argonis get pods 2>/dev/null | grep -q '2/2 *Running' && break
+		sleep 3
+	done
+	kc -n argonis get pods,svc -o wide || true
+	forward_chart
+	echo "Principal : http://127.0.0.1:$UI_CHART (argonis / $BANC_DIR/ui-password)"
+}
+
+# Le secondaire dans preprod : un jeton créé par le dashboard du principal, le chart en mode=secondaire.
+cmd_secondaire_cluster() {
+	local token
+	forward_chart
+	token=$(curl -s -u "argonis:$(secret ui-password)" -H 'HX-Request: true' -X POST "http://127.0.0.1:$UI_CHART/nodes/token" |
+		grep -o 'argonis1\.[A-Za-z0-9._~-]*' | head -1)
+	[ -n "$token" ] || { echo "pas de jeton d'ajout" >&2; return 1; }
+	registre_secret kpp
+	helmchart pp-1 <<EOF
+mode: secondaire
+clusterName: preprod
+image: {repository: "${LOCAL_IMAGE%:*}", tag: "${LOCAL_IMAGE##*:}", pullPolicy: IfNotPresent}
+scanInterval: 5m
+registry: {existingSecret: argonis-registre}
+join: {token: "$token"}
+EOF
+	say "attente du secondaire de preprod"
+	for _ in $(seq 90); do
+		kpp -n argonis get pods 2>/dev/null | grep -q '1/1 *Running' && break
+		sleep 3
+	done
+	kpp -n argonis get pods,secrets -o wide || true
+	sleep 20
+	kpp -n argonis logs deploy/argonis | grep -E 'enregistré|inventaire envoyé|erreur|refus' | tail -5 || true
+}
+
 cmd_analyse() { # analyse [noeud|chart] : une analyse complète, attendue jusqu'à sa fin
 	local where=${1:-noeud}
 	if [ "$where" = noeud ]; then
@@ -369,9 +526,11 @@ cmd_down() {
 }
 
 case ${1:-} in
-up | noeud | registries | chart | secondaire | status | down) "cmd_$1" ;;
+up | noeud | registries | chart | secondaire | status | down | image | preprod | principal) "cmd_$1" ;;
+secondaire-cluster) cmd_secondaire_cluster ;;
+kubectl-pp) shift; kpp "$@" ;;
 pullsecrets) cmd_pullsecrets "${2:-}" ;;
 analyse) cmd_analyse "${2:-noeud}" ;;
 kubectl) shift; kc "$@" ;;
-*) sed -n '2,15p' "$0"; exit 2 ;;
+*) sed -n '2,24p' "$0"; exit 2 ;;
 esac

@@ -1,3 +1,4 @@
+{{- if not (include "argonis.secondary" .) }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -12,6 +13,35 @@ spec:
     {{- if .Values.secondaries.enabled }}
     - {name: ingest, port: {{ .Values.secondaries.port }}, targetPort: ingest}
     {{- end }}
+{{- $sec := .Values.secondaries.service }}
+{{- if and .Values.secondaries.enabled (ne $sec.type "ClusterIP") }}
+{{- if not (has $sec.type (list "LoadBalancer" "NodePort")) }}{{ fail (printf "secondaries.service.type : %q, attendu ClusterIP, LoadBalancer ou NodePort" $sec.type) }}{{ end }}
+---
+# Réception des secondaires joignable hors du cluster (autre cluster, machines) : le seul port
+# 8485, en TLS épinglé ; le dashboard reste sur le service au-dessus.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "argonis.name" . }}-secondaires
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "argonis.labels" . | nindent 4 }}
+  {{- with $sec.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $sec.type }}
+  selector: {{- include "argonis.selector" . | nindent 4 }}
+  {{- if and (eq $sec.type "LoadBalancer") $sec.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges: {{- toYaml $sec.loadBalancerSourceRanges | nindent 4 }}
+  {{- end }}
+  ports:
+    - name: ingest
+      port: {{ .Values.secondaries.port }}
+      targetPort: ingest
+      {{- if and (eq $sec.type "NodePort") $sec.nodePort }}
+      nodePort: {{ $sec.nodePort }}
+      {{- end }}
+{{- end }}
 {{- if .Values.ingress.enabled }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -37,4 +67,5 @@ spec:
           - path: /
             pathType: Prefix
             backend: {service: {name: {{ include "argonis.name" . }}, port: {name: http}}}
+{{- end }}
 {{- end }}

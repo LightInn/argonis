@@ -34,13 +34,19 @@ func runSecondary(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	switch args[0] {
-	case "join":
+	if args[0] == "join" {
 		return secondaryJoin(ctx, cfg, args[1:])
+	}
+	// Pod du chart en mode secondaire : configuration lue de l'environnement (secondary_env.go).
+	secret, err := joinFromEnv(&cfg)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
 	case secondaryOnce:
-		return secondarySendOnce(ctx, cfg)
+		return secondarySendOnce(ctx, cfg, secret)
 	case "run":
-		return secondaryRun(ctx, cfg)
+		return secondaryRun(ctx, cfg, secret)
 	case "status":
 		return secondaryStatus(ctx, cfg)
 	}
@@ -74,8 +80,8 @@ func secondaryJoin(ctx context.Context, cfg config.Config, args []string) error 
 }
 
 // secondarySendOnce envoie un inventaire au principal tout de suite ; un échec lui est signalé.
-func secondarySendOnce(ctx context.Context, cfg config.Config) error {
-	a, cleanup, err := newAgent(cfg)
+func secondarySendOnce(ctx context.Context, cfg config.Config, secret string) error {
+	a, cleanup, err := newAgent(ctx, cfg, secret)
 	if err != nil {
 		return err
 	}
@@ -92,18 +98,22 @@ func secondarySendOnce(ctx context.Context, cfg config.Config) error {
 }
 
 // secondaryRun : le service du secondaire, inventaire et envoi en boucle.
-func secondaryRun(ctx context.Context, cfg config.Config) error {
-	a, cleanup, err := newAgent(cfg)
+func secondaryRun(ctx context.Context, cfg config.Config, secret string) error {
+	a, cleanup, err := newAgent(ctx, cfg, secret)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	if envEnabled("ARGONIS_FOLLOW_PRIMARY") {
-		a.Follow = startUpdate
-	}
 	// Pilotage depuis le principal : liste fermée de tâches, venues chercher chaque minute.
 	a.RemoteControl = envEnabled("ARGONIS_REMOTE_CONTROL")
-	a.Restart, a.Update = startRestart, startUpdate
+	// Dans un pod, l'image est celle du chart : ni mise à jour du binaire ni redémarrage par
+	// systemd. Le pilotage n'y garde que l'analyse demandée.
+	if !cfg.Kubernetes {
+		if envEnabled("ARGONIS_FOLLOW_PRIMARY") {
+			a.Follow = startUpdate
+		}
+		a.Restart, a.Update = startRestart, startUpdate
+	}
 	slog.Info("secondaire démarré", "version", version, "machine", cfg.NodeName, "principal", cfg.PrimaryURL, "intervalle", cfg.ScanInterval,
 		"pilotage", a.RemoteControl)
 	return a.Loop(ctx)
@@ -114,14 +124,24 @@ func envEnabled(name string) bool {
 	return !strings.EqualFold(strings.TrimSpace(os.Getenv(name)), "false")
 }
 
-// newAgent prépare l'agent du secondaire à partir de sa configuration.
-func newAgent(cfg config.Config) (*secondary.Agent, func(), error) {
+// newAgent prépare l'agent du secondaire à partir de sa configuration. secret : le jeton d'ajout
+// de l'environnement (joinFromEnv), "" pour un secondaire enregistré par secondary join.
+func newAgent(ctx context.Context, cfg config.Config, secret string) (*secondary.Agent, func(), error) {
 	if cfg.PrimaryURL == "" || cfg.PrimaryPin == "" {
+		if cfg.Kubernetes {
+			return nil, nil, errors.New("secondaire sans principal : donnez le jeton d'ajout (join.token du chart, variable " + envJoinToken + ")")
+		}
 		return nil, nil, errors.New("secondaire non enregistré : lancez d'abord argonis secondary join (ou sudo argonis setup)")
 	}
 	key, err := link.LoadOrCreateKey(cfg.NodeKey)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("clé de la machine (%s) : %w", cfg.NodeKey, err)
+	}
+	client := link.NewClient(cfg.PrimaryURL, cfg.PrimaryPin, cfg.NodeName, key)
+	if secret != "" {
+		if err := ensureJoined(ctx, client, secret); err != nil {
+			return nil, nil, err
+		}
 	}
 	iv, cleanup, err := newInventorier(cfg)
 	if err != nil {
@@ -129,7 +149,7 @@ func newAgent(cfg config.Config) (*secondary.Agent, func(), error) {
 	}
 	return &secondary.Agent{
 		Inventorier: iv,
-		Client:      link.NewClient(cfg.PrimaryURL, cfg.PrimaryPin, cfg.NodeName, key),
+		Client:      client,
 		Version:     version,
 		Interval:    cfg.ScanInterval,
 	}, cleanup, nil
@@ -160,6 +180,10 @@ func secondaryStatus(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	fmt.Println("  ✓ machine reconnue par le principal")
+	if cfg.Kubernetes {
+		fmt.Println("Journal du secondaire : kubectl -n <espace> logs deploy/<release> ; une analyse se demande depuis le dashboard du principal (Machines, agir…).")
+		return nil
+	}
 	fmt.Println("Pour envoyer un inventaire maintenant : sudo argonis scan ; journal du service : journalctl -u argonis-secondary")
 	return nil
 }

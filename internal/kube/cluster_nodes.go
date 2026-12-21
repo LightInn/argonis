@@ -9,11 +9,13 @@ import (
 // cluster, dans un pod), et les noms de tous les nœuds quand son identité peut les lister, avec
 // la version du kubelet de chacun (versions, par nom : « v1.33.1+k3s1 » sur k3s).
 //
-// Seul l'administrateur d'un nœud serveur (k3s.yaml, rke2.yaml, admin.conf…) le peut : depuis
-// Kubernetes 1.32, l'autorisation Node ne laisse un kubelet lire que son propre objet Node
-// (relevé sur k3s v1.33.1 : « node 'essai-srv' cannot read all nodes, only its own Node
-// object »). Un agent ne liste donc rien, et le chart Helm n'en a pas besoin : il lit les pods
-// de tous les nœuds. Une erreur (403) rend une liste vide, sans avertissement.
+// Sur un nœud, seul l'administrateur d'un nœud serveur (k3s.yaml, rke2.yaml, admin.conf…) le
+// peut : depuis Kubernetes 1.32, l'autorisation Node ne laisse un kubelet lire que son propre
+// objet Node (relevé sur k3s v1.33.1 : « node 'essai-srv' cannot read all nodes, only its own
+// Node object »). Un agent ne liste donc rien. Dans un pod (chart Helm), le compte de service
+// les liste (list nodes du ClusterRole) : le cluster est lu en entier, la liste ne sert qu'à
+// donner la version de k3s au geste de son cluster. Une erreur (403, chart plus ancien) rend une
+// liste vide, sans avertissement.
 //
 // Un nœud qui laisse ses pods à l'Argonis du cluster (YieldToCluster) ne liste rien non plus : le
 // cluster est lu en entier, aucun nœud n'est un angle mort.
@@ -22,7 +24,7 @@ func (c *Client) ClusterNodes(ctx context.Context) (cluster, node string, all []
 	c.mu.Lock()
 	yielded := c.yielded
 	c.mu.Unlock()
-	if node == "" || c.KubeletIdentity || yielded {
+	if c.KubeletIdentity || yielded {
 		return cluster, node, nil, nil
 	}
 	for _, n := range c.nodes(ctx) {

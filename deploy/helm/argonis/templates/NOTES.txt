@@ -1,10 +1,29 @@
-Argonis est déployé dans {{ .Release.Namespace }}.
+{{- $ns := .Release.Namespace }}
+{{- $name := include "argonis.name" . }}
+{{- if include "argonis.secondary" . }}
+Argonis est déployé en secondaire dans {{ $ns }} : il lit le cluster {{ .Values.clusterName }} et l'envoie
+au principal ({{ .Values.join.url | default "adresse portée par le jeton" }}).
+
+Enregistrement et envois :
+  kubectl -n {{ $ns }} logs deploy/{{ $name }} -f
+« secondaire enregistré auprès du principal », puis « inventaire envoyé ». Chez le principal, la
+machine {{ .Values.clusterName }} apparaît dans Réglages, Machines, et Projets la présente
+« secondaire · cluster {{ .Values.clusterName }} ».
+
+La clé de ce secondaire (son identité auprès du principal) est dans le Secret {{ include "argonis.keySecret" . }},
+gardé après helm uninstall. Le jeton n'a servi qu'au premier enregistrement : il peut expirer.
+{{- if not .Values.join.existingKeySecret }}
+Rendu sans accès au cluster (Argo CD, helm template) : donnez la clé par join.existingKeySecret,
+sinon elle changerait à chaque rendu et le principal refuserait ce secondaire.
+{{- end }}
+{{- else }}
+Argonis est déployé dans {{ $ns }}.
 
 Mot de passe du dashboard (utilisateur « argonis ») :
-  kubectl -n {{ .Release.Namespace }} get secret {{ include "argonis.authSecret" . }} -o jsonpath='{.data.password}' | base64 -d; echo
+  kubectl -n {{ $ns }} get secret {{ include "argonis.authSecret" . }} -o jsonpath='{.data.password}' | base64 -d; echo
 
 Accès rapide :
-  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "argonis.name" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  kubectl -n {{ $ns }} port-forward svc/{{ $name }} {{ .Values.service.port }}:{{ .Values.service.port }}
 
 La première analyse (téléchargement des images puis des fiches de failles) prend quelques minutes.
 
@@ -14,23 +33,53 @@ maintenant si vous avez plusieurs clusters, pas après coup.
 
 Attention : persistence.enabled=false, la base est perdue à chaque redémarrage du pod.
 {{- end }}
-{{- if ne .Release.Namespace "argonis" }}
+{{- if ne $ns "argonis" }}
 
-Espace de noms « {{ .Release.Namespace }} » : sur les nœuds où Argonis tourne aussi en service,
-réglez ARGONIS_CLUSTER_NAMESPACE={{ .Release.Namespace }}, sinon un agent compterait ses pods
+Espace de noms « {{ $ns }} » : sur les nœuds où Argonis tourne aussi en service,
+réglez ARGONIS_CLUSTER_NAMESPACE={{ $ns }}, sinon un agent compterait ses pods
 une seconde fois.
 {{- end }}
 {{- if .Values.secondaries.enabled }}
+{{- $sec := .Values.secondaries.service }}
+{{- $port := .Values.secondaries.port }}
 
-Nœuds en secondaires : adresse annoncée {{ .Values.secondaries.publicURL | default "aucune (secondaries.publicURL)" }}.
-L'adresse du service, joignable depuis chaque nœud (https://<cette adresse>:{{ .Values.secondaries.port }}) :
-  kubectl -n {{ .Release.Namespace }} get svc {{ include "argonis.name" . }} -o jsonpath='{.spec.clusterIP}'; echo
-Jeton d'ajout : dashboard, Réglages, Machines, « Ajouter une machine » (variable
-argonis_join_token du rôle Ansible). Sur chaque nœud, ARGONIS_CLUSTER_NAME={{ .Values.clusterName }}
-(argonis_cluster_name du rôle) : les machines se rangent alors avec leurs pods, et le geste de
-k3s se fait pour tout le cluster.
+Réception des secondaires : port {{ $port }}, adresse annoncée dans le jeton : {{ .Values.secondaries.publicURL | default "aucune (secondaries.publicURL)" }}.
+{{- if eq $sec.type "LoadBalancer" }}
+
+Depuis un autre cluster : l'adresse du répartiteur (service {{ $name }}-secondaires) :
+  kubectl -n {{ $ns }} get svc {{ $name }}-secondaires -o jsonpath='{.status.loadBalancer.ingress[0].ip}{.status.loadBalancer.ingress[0].hostname}'; echo
+soit https://<cette adresse>:{{ $port }}.
+{{- else if eq $sec.type "NodePort" }}
+
+Depuis un autre cluster : l'adresse d'un nœud de ce cluster, joignable de l'autre,
+  kubectl get nodes -o wide
+et le port de nœud du service {{ $name }}-secondaires{{ if $sec.nodePort }} : {{ $sec.nodePort }}{{ else }} :
+  kubectl -n {{ $ns }} get svc {{ $name }}-secondaires -o jsonpath='{.spec.ports[0].nodePort}'; echo{{ end }}
+soit https://<adresse du nœud>:<port de nœud>. Ce n'est pas {{ $port }} : ce port-là n'est ouvert que dans ce cluster.
 {{- else }}
 
-Paquets des nœuds eux-mêmes : Argonis en secondaire sur chaque nœud (deploy/ansible), avec
-secondaries.enabled=true et secondaries.publicURL=https://<ClusterIP du service>:{{ .Values.secondaries.port }}.
+Depuis ce cluster seulement (nœuds, pods) : l'adresse du service (ClusterIP), sur le port {{ $port }} :
+  kubectl -n {{ $ns }} get svc {{ $name }} -o jsonpath='{.spec.clusterIP}'; echo
+Un autre cluster ne la joint pas : secondaries.service.type=LoadBalancer ou NodePort.
+{{- end }}
+{{- if not .Values.secondaries.publicURL }}
+
+Réglez-la une fois pour qu'elle soit dans le jeton :
+  helm upgrade {{ .Release.Name }} oci://ghcr.io/lightinn/charts/argonis -n {{ $ns }} --reuse-values --set secondaries.publicURL=https://<adresse>:<port>
+{{- end }}
+
+Jeton d'ajout : dashboard, Réglages, Machines, « Ajouter une machine ». Il donne la commande :
+- un autre cluster, ce chart en secondaire (un clusterName par cluster) :
+    helm install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-namespace \
+      --set mode=secondaire --set clusterName=<nom> --set join.token=<jeton>
+- les nœuds de ce cluster, pour les paquets de leur système : Argonis en service (deploy/ansible,
+  variable argonis_join_token), avec ARGONIS_CLUSTER_NAME={{ .Values.clusterName }} (argonis_cluster_name du
+  rôle) : les machines se rangent alors avec leurs pods, et le geste de k3s se fait pour tout le cluster.
+{{- else }}
+
+Autres clusters ou nœuds dans le même dashboard : secondaries.enabled=true (avec
+secondaries.service.type=LoadBalancer ou NodePort pour un autre cluster), puis ce chart en
+mode=secondaire là-bas, ou Argonis en service sur les nœuds (deploy/ansible). Voir
+docs/kubernetes.md, « Plusieurs clusters ».
+{{- end }}
 {{- end }}

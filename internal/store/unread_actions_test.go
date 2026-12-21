@@ -114,18 +114,24 @@ func TestUnreadDeniedByMode(t *testing.T) {
 		}
 		return cov[0]
 	}
+	// Par le chart : d'abord le compte en lecture du registre (registry.existingSecret), qui vaut
+	// pour tous les espaces de noms ; les imagePullSecrets des pods (rbac.pullSecrets) ensuite.
 	chart := report.Source{Kind: report.SourceKube, Name: "prod", Items: 4}
 	a := plan(chart, "regcred")
-	if !strings.Contains(a.Command, "helm get values argonis -n argonis") || !strings.Contains(a.Command, "--version <version installée> --set 'rbac.pullSecrets={boutique/regcred}'") ||
-		strings.Contains(a.Command, "registries.yaml") {
+	if a.Command != "kubectl -n argonis create secret docker-registry argonis-registre --docker-server=10.0.0.5:5000 --docker-username=<compte> --docker-password=<jeton>\n"+
+		"helm upgrade argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --reuse-values --version <version installée> --set registry.existingSecret=argonis-registre" {
 		t.Errorf("chart, secret connu : %q", a.Command)
 	}
-	if s := strings.Join(a.Steps, "\n"); !strings.Contains(s, "boutique/regcred") || !strings.Contains(s, "--set remplace toute la liste") {
-		t.Errorf("chart, étapes : %s", s)
+	s := strings.Join(a.Steps, "\n")
+	for _, w := range []string{"y compris ceux créés plus tard", "Ce que ce compte ouvre", "--set 'rbac.pullSecrets={boutique/regcred}'", "--set remplace toute la liste"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("chart, étapes sans %q : %s", w, s)
+		}
 	}
 	a = plan(chart, "")
-	if !strings.HasPrefix(a.Command, "kubectl -n <espace> create secret docker-registry <nom> --docker-server=10.0.0.5:5000") {
-		t.Errorf("chart, sans secret : %q", a.Command)
+	if s := strings.Join(a.Steps, "\n"); !strings.HasPrefix(a.Command, "kubectl -n argonis create secret docker-registry argonis-registre --docker-server=10.0.0.5:5000") ||
+		strings.Contains(s, "rbac.pullSecrets") || !strings.Contains(s, "registries.yaml") {
+		t.Errorf("chart, sans secret : %q %s", a.Command, s)
 	}
 	agent := report.Source{Kind: report.SourceKube, Name: "prod", Node: "srv-a", Kubeconfig: "/var/lib/rancher/rke2/agent/kubelet.kubeconfig", Items: 4}
 	a = plan(agent, "")
@@ -148,8 +154,9 @@ func TestUnreadPullSecretsFiltered(t *testing.T) {
 	if strings.Join(c.PullSecrets, ",") != "boutique/regcred" {
 		t.Fatalf("secrets : %v", c.PullSecrets)
 	}
-	_, cmd := unreadHow(c)
-	if strings.Contains(cmd, "curl") || strings.Count(cmd, "'") != 2 || !strings.Contains(cmd, "rbac.pullSecrets={boutique/regcred}") {
-		t.Errorf("commande : %s", cmd)
+	steps, cmd := unreadHow(c)
+	s := strings.Join(steps, "\n")
+	if strings.Contains(cmd+s, "curl") || !strings.Contains(s, "--set 'rbac.pullSecrets={boutique/regcred}'") {
+		t.Errorf("commande : %s\n%s", cmd, s)
 	}
 }

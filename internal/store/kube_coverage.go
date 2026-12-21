@@ -72,12 +72,30 @@ func (s *Store) clusterVersions(ctx context.Context) (map[string]map[string]stri
 
 // k3sClusterNodes ajoute au geste de k3s d'un cluster ses nœuds qui n'envoient pas d'inventaire
 // (agents sans Argonis), avec leur version (by : clusterVersions) : eux aussi sont à monter.
+//
+// Le geste d'une distribution dont aucun nœud n'envoie son inventaire (chart Helm seul) prend de
+// même tous ses nœuds : la liste qu'en donne le chart est la seule source de sa version.
 func k3sClusterNodes(acc map[string]*actAcc, by map[string]map[string]string) {
 	for _, x := range acc {
-		if h := x.svc; h != nil && h.Name == services.IDK3s && h.clusterWide() {
+		switch h := x.svc; {
+		case h != nil && h.Name == services.IDK3s && h.clusterWide():
 			x.others = otherNodes(x, by[h.Cluster])
+		case h == nil && x.dist != nil && x.dist.cluster != "":
+			x.others = otherNodes(x, distroVersions(by[x.dist.cluster], x.dist.distro))
 		}
 	}
+}
+
+// distroVersions : les versions de kubelet qui sont celles de la distribution (« +k3s1 »,
+// « +rke2r1 ») : un cluster du même nom sous une autre distribution ne donne pas sa version.
+func distroVersions(versions map[string]string, distro string) map[string]string {
+	out := map[string]string{}
+	for n, v := range versions {
+		if strings.Contains(v, "+"+distro) {
+			out[n] = v
+		}
+	}
+	return out
 }
 
 // otherNodes : les nœuds de versions qui ne sont pas des cibles du geste, triés.

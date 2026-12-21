@@ -35,6 +35,18 @@ tools/k3s-banc/banc.sh secondaire         # srv-1 devient secondaire du chart
 tools/k3s-banc/banc.sh down
 ```
 
+Deux clusters, un dashboard (docs/kubernetes.md, « Plusieurs clusters ») :
+
+```sh
+export BANC_DIR=~/.cache/argonis-k3s-banc  # /tmp est souvent en mémoire
+tools/k3s-banc/banc.sh up
+tools/k3s-banc/banc.sh preprod            # second cluster : pp-1, catalogue/api privé sans imagePullSecrets
+tools/k3s-banc/banc.sh image              # Argonis construit depuis ce dépôt, chargé dans tous les nœuds
+tools/k3s-banc/banc.sh principal          # chart principal : réception en NodePort 31415, registry.existingSecret
+tools/k3s-banc/banc.sh secondaire-cluster # chart en mode=secondaire dans preprod, jeton pris au dashboard du principal
+tools/k3s-banc/banc.sh down
+```
+
 **Accès.** Le compte du dashboard est `argonis`. Son mot de passe est dans
 `$BANC_DIR/ui-password`, par défaut `/tmp/argonis-k3s-banc`. `banc.sh kubectl …` passe une
 commande au cluster.
@@ -70,3 +82,12 @@ commande au cluster.
    l'identifiant vu sur `boutique/api`, puisque c'est le même registre.
 5. **Après `secondaire` :** sur le chart, le geste de k3s connaît la version de srv-1, et aucun
    geste « nœuds sans Argonis » n'apparaît : le chart lit tout le cluster.
+6. **Deux clusters (`principal` puis `secondaire-cluster`) :**
+   - Le jeton d'ajout du principal donne la commande `helm` du secondaire, avec l'adresse
+     `https://172.29.77.11:31415` (NodePort), et non la ClusterIP.
+   - Le pod de preprod s'enregistre (« secondaire enregistré auprès du principal ») puis envoie
+     son cluster ; recréé, il reprend sans nouvel enregistrement.
+   - Projets montre « principal · cluster banc » et « secondaire · cluster preprod ».
+   - Les images privées des deux clusters sont analysées par le compte du registre
+     (`registry.existingSecret`), sans `rbac.pullSecrets` ni `imagePullSecrets`.
+   - Sans Argonis sur les nœuds, le geste de k3s dit la version lue dans la liste des nœuds.

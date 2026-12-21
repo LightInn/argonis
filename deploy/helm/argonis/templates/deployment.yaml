@@ -1,3 +1,4 @@
+{{- if not (include "argonis.secondary" .) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,7 +18,7 @@ spec:
       annotations:
         # Les droits de lecture des secrets de registre changent avec ces valeurs : le pod est
         # recréé pour reprendre tout de suite une analyse avec eux.
-        argonis.io/pull-secrets-checksum: {{ printf "%v|%v" .Values.rbac.pullSecrets .Values.rbac.readPullSecrets | sha256sum | trunc 16 | quote }}
+        argonis.io/pull-secrets-checksum: {{ include "argonis.checksum" . }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -47,6 +48,9 @@ spec:
           volumeMounts:
             - {name: data, mountPath: /var/lib/argonis}
             - {name: tmp, mountPath: /tmp}
+            {{- if .Values.registry.existingSecret }}
+            - {name: registre, mountPath: /etc/argonis/registre, readOnly: true}
+            {{- end }}
         - name: web
           image: {{ include "argonis.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
@@ -82,6 +86,10 @@ spec:
           emptyDir: {}
           {{- end }}
         - {name: tmp, emptyDir: {}}
+        {{- with .Values.registry.existingSecret }}
+        - name: registre
+          secret: {secretName: {{ . }}, defaultMode: 0440, items: [{key: .dockerconfigjson, path: config.json}]}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -91,3 +99,4 @@ spec:
       {{- with .Values.affinity }}
       affinity: {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- end }}

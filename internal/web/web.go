@@ -80,6 +80,9 @@ type JoinInfo struct {
 	Enabled bool
 	URL     string // adresse du lien vue des secondaires
 	Pin     string // empreinte du certificat
+	// Kube : le principal tourne dans un pod (chart Helm). Le jeton se donne d'abord au chart
+	// d'un autre cluster, en mode secondaire (HelmJoinCommand).
+	Kube bool
 }
 
 // APIInfo décrit l'API des appareils, pour construire le QR code d'appairage.
@@ -98,6 +101,25 @@ func JoinCommand(primary, token string) string {
 	cmd := "curl -fsSL " + InstallScript + " | sudo sh -s -- secondaire --token " + token
 	if t, err := link.ParseToken(token); err == nil && t.URL == "" {
 		cmd += " --join " + primary
+	}
+	return cmd
+}
+
+// ChartRef : le chart publié.
+const ChartRef = "oci://ghcr.io/lightinn/charts/argonis"
+
+// HelmJoinCommand : le chart installé en secondaire dans un autre cluster, avec le jeton. Sans
+// adresse du principal dans le jeton, join.url est à compléter.
+func HelmJoinCommand(primary, token string) string {
+	cmd := "helm install argonis " + ChartRef + " -n argonis --create-namespace \\\n" +
+		"  --set mode=secondaire --set clusterName=<nom du cluster> \\\n" +
+		"  --set join.token=" + token
+	if t, err := link.ParseToken(token); err == nil && t.URL == "" {
+		addr := primary
+		if placeholder(addr) {
+			addr = "https://<adresse du principal>:8485"
+		}
+		cmd += " \\\n  --set join.url=" + addr
 	}
 	return cmd
 }
@@ -620,6 +642,7 @@ type tokenData struct {
 	Token   string
 	Install string
 	Command string
+	Helm    string // principal dans un pod : le chart en secondaire dans un autre cluster
 	Expires time.Time
 	Join    JoinInfo
 }
@@ -643,10 +666,14 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		t.URL = s.Join.URL
 	}
 	tok := t.String()
-	s.render(w, "partials", "token", tokenData{
+	d := tokenData{
 		Token: tok, Install: "curl -fsSL " + InstallScript + " | sudo sh",
 		Command: JoinCommand(s.Join.URL, tok), Expires: exp, Join: s.Join,
-	})
+	}
+	if s.Join.Kube {
+		d.Helm = HelmJoinCommand(s.Join.URL, tok)
+	}
+	s.render(w, "partials", "token", d)
 }
 
 // ---- Pages ----

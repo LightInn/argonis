@@ -3,6 +3,7 @@ package store
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"slices"
 	"time"
 
@@ -28,14 +29,17 @@ type Machine struct {
 	Role     string   // MachinePrimary, MachineSecondary, MachineIncus, MachineProxmox
 	Clusters []string // clusters Kubernetes dont elle porte des pods (nœud de cluster)
 	Kube     bool     // elle porte des pods, cluster nommé ou non
-	Folders  []string // dossiers de ses cibles ("" : des cibles sans dossier)
-	Targets  int
-	HostID   string    // sa cible hôte ("" : vue seulement par ses conteneurs ou ses pods)
-	Known    bool      // enregistrée (sinon : vue seulement par ses cibles, sans nouvelle connue)
-	LastSeen time.Time // dernière nouvelle (zéro : jamais)
-	Silent   bool      // n'a rien envoyé depuis trop longtemps
-	Gestes   int       // gestes utiles qui touchent une de ses cibles
-	Urgent   int       // dont urgents
+	// WholeCluster : elle lit tout un cluster depuis un pod (chart Helm, principal ou secondaire),
+	// ce n'est pas un nœud. Son cluster est dans Clusters.
+	WholeCluster bool
+	Folders      []string // dossiers de ses cibles ("" : des cibles sans dossier)
+	Targets      int
+	HostID       string    // sa cible hôte ("" : vue seulement par ses conteneurs ou ses pods)
+	Known        bool      // enregistrée (sinon : vue seulement par ses cibles, sans nouvelle connue)
+	LastSeen     time.Time // dernière nouvelle (zéro : jamais)
+	Silent       bool      // n'a rien envoyé depuis trop longtemps
+	Gestes       int       // gestes utiles qui touchent une de ses cibles
+	Urgent       int       // dont urgents
 	// Intrusion : état du contrôle d'intrusion (StateWatch…, "" : jamais contrôlée ici).
 	Intrusion string
 	Signals   int // signaux d'intrusion ouverts ou en cours
@@ -100,7 +104,7 @@ func (s *Store) Machines(ctx context.Context, now time.Time) ([]Machine, error) 
 			addNode(get(n.Name), n, now)
 		}
 	}
-	if err := s.addUnwatched(ctx, by, &order, scoped); err != nil {
+	if err := s.addClusters(ctx, by, &order, scoped); err != nil {
 		return nil, err
 	}
 	countGestures(by, plan.Actions)
@@ -147,6 +151,33 @@ func addTarget(m *Machine, t *Target, folder string) {
 	case t.Kind == KindHost && d.Manager == report.ManagerProxmox:
 		m.Role = MachineProxmox
 	}
+}
+
+// addClusters : ce que les machines disent des clusters, pods lus en entier depuis un pod
+// (addWholeClusters) et nœuds sans Argonis (addUnwatched).
+func (s *Store) addClusters(ctx context.Context, by map[string]*Machine, order *[]string, scoped bool) error {
+	if err := s.addWholeClusters(ctx, by); err != nil {
+		return err
+	}
+	return s.addUnwatched(ctx, by, order, scoped)
+}
+
+// addWholeClusters marque les machines qui lisent tout un cluster depuis un pod : celles dont
+// le dernier inventaire ne dit pas de nœud (kube_coverage).
+func (s *Store) addWholeClusters(ctx context.Context, by map[string]*Machine) error {
+	return s.each(ctx, `SELECT reporter, cluster FROM kube_coverage WHERE node = ''`, func(r *sql.Rows) error {
+		var name, cluster string
+		if err := r.Scan(&name, &cluster); err != nil {
+			return err
+		}
+		if m := by[name]; m != nil {
+			m.WholeCluster, m.Kube = true, true
+			if !slices.Contains(m.Clusters, cluster) {
+				m.Clusters = append(m.Clusters, cluster)
+			}
+		}
+		return nil
+	})
 }
 
 // countGestures compte chaque geste utile une fois par machine qu'il touche.

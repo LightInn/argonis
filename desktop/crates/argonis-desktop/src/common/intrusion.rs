@@ -12,6 +12,10 @@ const STALE: Duration = Duration::from_hours(36);
 
 /// Pourquoi on ne peut pas dire que cette machine est propre ; None quand on le peut
 pub fn unverified(node: &IntrusionNode, now: SystemTime) -> Option<String> {
+    // Un secondaire dont aucun passage n'est arrivé : le serveur dit pourquoi (v0.20)
+    if !node.uncontrolled.is_empty() {
+        return Some(format!("non contrôlée : {}", node.uncontrolled));
+    }
     let Some(run) = &node.last_run else { return Some("aucun passage".into()) };
     if !run.ok {
         return Some(if run.message.is_empty() { "dernier passage en échec".into() } else { run.message.clone() });
@@ -183,6 +187,12 @@ mod tests {
         n.unreadable.insert("journal-ssh".into(), "absent".into());
         assert!(unverified(&n, now).unwrap().contains("journal-ssh"));
         assert!(unverified(&IntrusionNode::default(), now).is_some());
+        // v0.20 : un secondaire jamais contrôlé dit pourquoi, même avec un vieux passage
+        let n = IntrusionNode {
+            uncontrolled: "secondaire plus ancien que le principal".into(),
+            ..node("2026-12-16T09:00:00Z", true)
+        };
+        assert_eq!(unverified(&n, now).as_deref(), Some("non contrôlée : secondaire plus ancien que le principal"));
     }
 
     trait Incomplete {

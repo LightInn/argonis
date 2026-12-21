@@ -800,7 +800,10 @@ fn gain(a: &Action) -> String {
             "expose" => "accès à fermer",
             "harden" => "réglage à corriger",
             "restart" => "redémarrage en attente",
+            // k3s ou RKE2 dont une version manque : rien n'est évalué (v0.20)
+            "service" if a.version_check == "unknown" => "geste non évalué",
             "service" if a.service.as_ref().is_some_and(|s| s.migrate) => "sans correctif à venir",
+            "version" => return version_gain(a),
             "os_eol" => return eol_gain(a),
             "argonis" => "mise à jour d'Argonis",
             "backup" => "sauvegarde à mettre en place",
@@ -820,6 +823,17 @@ fn gain(a: &Action) -> String {
         e => format!(", dont {e} {}", plural(e as usize, "exploitée", "exploitées")),
     };
     format!("{}{} {}{exploited}", if a.up_to { "jusqu'à " } else { "" }, a.fixes, plural(a.fixes as usize, one, many))
+}
+
+/// Une version non déterminée (v0.20) : ses failles ne sont pas évaluées, ni dans un sens ni
+/// dans l'autre ; les exploitées le sont ailleurs, rien ne dit qu'elles touchent celle-ci
+fn version_gain(a: &Action) -> String {
+    let Some(v) = a.version.as_ref().filter(|v| v.vulns > 0) else { return "failles non évaluées".to_owned() };
+    let exploited = match v.exploited {
+        0 => String::new(),
+        e => format!(", dont {e} {} ailleurs", plural(e as usize, "exploitée", "exploitées")),
+    };
+    format!("{} {}{exploited}", v.vulns, plural(v.vulns as usize, "faille non évaluée", "failles non évaluées"))
 }
 
 /// Un système en fin de support sans reconstruction fondue : ses failles n'auront plus de
@@ -1043,6 +1057,14 @@ mod tests {
         assert_eq!(gain(&Action { to_check: true, ..a("expose") }), "accès à vérifier");
         assert_eq!(gain(&a("restart")), "redémarrage en attente");
         assert_eq!(gain(&a("harden")), "réglage à corriger");
+        // v0.20 : version non déterminée, et k3s dont une version manque
+        let ver = Action {
+            version: Some(argonis_client::model::ActionVersion { vulns: 12, exploited: 3, ..Default::default() }),
+            ..a("version")
+        };
+        assert_eq!(gain(&ver), "12 failles non évaluées, dont 3 exploitées ailleurs");
+        assert_eq!(gain(&a("version")), "failles non évaluées");
+        assert_eq!(gain(&Action { version_check: "unknown".into(), ..a("service") }), "geste non évalué");
         // Fermer un accès contient les failles, sans les corriger
         assert_eq!(gain(&Action { fixes: 2, ..a("expose") }), "2 failles contenues");
         assert_eq!(gain(&Action { fixes: 1, ..a("kernel") }), "1 faille corrigée");
@@ -1138,7 +1160,7 @@ mod tests {
     #[test]
     fn upkeep_is_never_urgent_whatever_the_server_says() {
         let a = |kind: &str| Action { kind: kind.into(), urgent: true, relevant: Some(3), ..Default::default() };
-        for k in ["argonis", "backup", "coverage", "unread"] {
+        for k in ["argonis", "backup", "coverage", "unread", "version"] {
             assert!(!a(k).is_urgent() && !a(k).useful() && a(k).upkeep(), "{k}");
         }
         assert!(a("os_eol").is_urgent(), "une reconstruction urgente fondue reste urgente");

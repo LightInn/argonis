@@ -34,7 +34,8 @@ pub const INSTRUCTIONS: &str = "Argonis inventorie les paquets des machines, con
 d'un ou plusieurs serveurs, les rapproche des avis de sécurité (OSV, NVD) et classe les failles. Ce serveur MCP \
 passe par Argonis Desktop : il lit les serveurs Argonis appairés sur ce poste.
 
-Pour commencer : argonis_actions, le plan d'action. Une faille n'est pas une tâche : la même mise à jour d'image \
+Pour commencer : argonis_actions, le plan d'action, en forme compacte (un geste par ligne) ; le détail d'un \
+geste (étapes, commande, liens, failles) se demande par son id (ids=[…]). Une faille n'est pas une tâche : la même mise à jour d'image \
 en corrige cent. Chaque faille corrigeable y est rangée sous le geste qui la corrige (paquets de l'hôte, image \
 plus récente, reconstruction sur une base à jour, dépendance directe, dépendances indirectes), les urgentes \
 d'abord, avec ce qu'il corrige (fixes, before → after), les étapes et la commande. Ce qui n'a pas de correctif \
@@ -180,11 +181,13 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_actions",
             title: "Plan d'action",
-            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Présentez ces gestes, pas des listes de failles. Chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. kind service : un service de la machine (PostgreSQL, MongoDB…) ; fixes à 0 et service.migrate : sa branche n'est plus maintenue, la migration se prépare (pas de commande). decision : le geste est décidé (en cours, reporté, risque accepté) ; tant que lapsed est faux, il n'est plus à faire : dites-le à part avec sa raison (decided les compte) ; lapsed : la décision est tombée (why), le geste est de nouveau à faire. Sans faille corrigée (fixes à 0) : expose (fermer une base ouverte sur Internet ; to_check : seulement vérifier qu'elle est joignable, pas urgent), harden (un réglage dangereux), restart (une mise à jour installée attend un redémarrage). verify : la commande qui vérifie après coup. projects : plusieurs projets reconstruits par un seul geste. auto.state pending : la machine installera seule ces correctifs, rien à faire ; stalled : ses mises à jour automatiques ne passent plus. Entretien, jamais urgent, à présenter en dernier : argonis (des machines ont une version d'Argonis en retard, command : sudo argonis update), backup (une base sans sauvegarde trouvée ; sauvegardée ailleurs, instantané de l'hébergeur par exemple : une décision accepted avec cette raison, sur accord de l'utilisateur), coverage (des nœuds d'un cluster sans Argonis). os_eol : un système que la sécurité ne suit plus (os.phase ended, ou pro pour Ubuntu Pro) ; os.waiting : ses failles qui n'auront plus de correctif, la migration est le seul geste ; waiting_never (à la racine) les compte parmi waiting ; waiting_never_paid : l'un de ces systèmes a encore un support payant (ELTS de Debian, Ubuntu Pro) : « jamais » s'entend hors de lui, à dire. waiting_followed (v0.18) : parmi waiting, celles qui attendent sur un système encore suivi ; une faille peut être des deux, le reste n'est donc pas waiting - waiting_never. unread (entretien, jamais urgent) : ce qu'Argonis n'a pas pu lire, des cibles (unread.cause_label, registry ou node, images) ou une source entière (unread.source : label, cause, failures analyses d'affilée ; failures à 0 et unread : des instances non lues) ; leurs failles sont inconnues, pas absentes : tant qu'il en reste, ne dites pas « rien à faire » mais « rien à corriger dans ce qui a été lu », en nommant ce qui ne l'a pas été. service.reach : voir le vocabulaire (internet, check, local). packages (v0.19, gestes deps) : les paquets à monter, les plus pressants d'abord : name, from → to (la version qui corrige toutes ses failles, vulns), where (le fichier copié dans l'image à remplacer, sans manifeste ni lockfile : command est alors vide), exploited ; nommez-les (« log4j-core 2.14.1 → 2.25.4 »). os_eol sans faille en attente (os.waiting à 0) : ses nouvelles failles ne sont même plus publiées, n'en voir aucune ne veut pas dire qu'il n'y en a pas. unread.source sans échec ni instance non lue (failures et unread à 0) : la source est présente mais coupée par la configuration (Docker ou k3s installés après Argonis : la commande la rallume ; Coolify non relié : ses conteneurs sont lus, sans leurs projets).",
+            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Présentez ces gestes, pas des listes de failles. Par défaut, forme compacte (un parc réel a des dizaines de gestes) : pour chaque action, id, kind, title, urgent, priority_level, fixes, exploited, relevant, targets (le nombre de cibles), et s'il y a lieu decision {status, lapsed}, auto (son état), to_check, can_open_pr, ready_to_merge, unread (ce qui n'a pas été lu) ; à la racine, les compteurs du plan (fixable, waiting, decided…) et kernels. Le détail d'un ou plusieurs gestes (étapes, commande, liens, cibles, failles, paquets, service, os, builds…) : ids=[id…] ; tout le plan détaillé : detail=true (lourd, à éviter sur un grand parc). Dans le détail, chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. kind service : un service de la machine (PostgreSQL, MongoDB…) ; fixes à 0 et service.migrate : sa branche n'est plus maintenue, la migration se prépare (pas de commande). decision : le geste est décidé (en cours, reporté, risque accepté) ; tant que lapsed est faux, il n'est plus à faire : dites-le à part avec sa raison (decided les compte) ; lapsed : la décision est tombée (why), le geste est de nouveau à faire. Sans faille corrigée (fixes à 0) : expose (fermer une base ouverte sur Internet ; to_check : seulement vérifier qu'elle est joignable, pas urgent), harden (un réglage dangereux), restart (une mise à jour installée attend un redémarrage). verify : la commande qui vérifie après coup. projects : plusieurs projets reconstruits par un seul geste. auto.state pending : la machine installera seule ces correctifs, rien à faire ; stalled : ses mises à jour automatiques ne passent plus. Entretien, jamais urgent, à présenter en dernier : argonis (des machines ont une version d'Argonis en retard, command : sudo argonis update), backup (une base sans sauvegarde trouvée ; sauvegardée ailleurs, instantané de l'hébergeur par exemple : une décision accepted avec cette raison, sur accord de l'utilisateur), coverage (des nœuds d'un cluster sans Argonis). os_eol : un système que la sécurité ne suit plus (os.phase ended, ou pro pour Ubuntu Pro) ; os.waiting : ses failles qui n'auront plus de correctif, la migration est le seul geste ; waiting_never (à la racine) les compte parmi waiting ; waiting_never_paid : l'un de ces systèmes a encore un support payant (ELTS de Debian, Ubuntu Pro) : « jamais » s'entend hors de lui, à dire. waiting_followed (v0.18) : parmi waiting, celles qui attendent sur un système encore suivi ; une faille peut être des deux, le reste n'est donc pas waiting - waiting_never. unread (entretien, jamais urgent) : ce qu'Argonis n'a pas pu lire, des cibles (unread.cause_label, registry ou node, images) ou une source entière (unread.source : label, cause, failures analyses d'affilée ; failures à 0 et unread : des instances non lues) ; leurs failles sont inconnues, pas absentes : tant qu'il en reste, ne dites pas « rien à faire » mais « rien à corriger dans ce qui a été lu », en nommant ce qui ne l'a pas été. service.reach : voir le vocabulaire (internet, check, local). packages (v0.19, gestes deps) : les paquets à monter, les plus pressants d'abord : name, from → to (la version qui corrige toutes ses failles, vulns), where (le fichier copié dans l'image à remplacer, sans manifeste ni lockfile : command est alors vide), exploited ; nommez-les (« log4j-core 2.14.1 → 2.25.4 »). os_eol sans faille en attente (os.waiting à 0) : ses nouvelles failles ne sont même plus publiées, n'en voir aucune ne veut pas dire qu'il n'y en a pas. unread.source sans échec ni instance non lue (failures et unread à 0) : la source est présente mais coupée par la configuration (Docker ou k3s installés après Argonis : la commande la rallume ; Coolify non relié : ses conteneurs sont lus, sans leurs projets). v0.20 : kind version (entretien, jamais urgent, fixes à 0) : un binaire Go qui ne dit pas sa version (version.modules, binaries) ; ses failles (version.vulns, dont exploited ailleurs) sont masquées, non évaluées : ne dites ni qu'elle est touchée ni qu'elle ne l'est pas, mais comment rendre la version lisible (les étapes). kind service d'une distribution k3s ou RKE2 : la mise à jour du cluster corrige aussi ses composants (traefik, coredns) ; version_check unknown : geste non évalué, il manque une version (« Donner la version de k3s »), ses failles ne sont pas comptées. builds (rebuild, os_eol) : les images que vous construisez, par dossier (l'équipe qui la porte), avec le dépôt d'où elle l'est (repo, revision ; absent : inconnu).",
             props: json!({
                 "project": s("string", "restreindre à un projet (champ project des actions)"),
                 "target": s("string", "restreindre à une cible (target_id)"),
                 "urgent_only": s("boolean", "seulement les actions urgentes"),
+                "ids": {"type": "array", "items": {"type": "string"}, "description": "le détail de ces actions (leurs id dans la forme compacte)"},
+                "detail": s("boolean", "tout le plan détaillé, au lieu de la forme compacte (lourd)"),
             }),
             required: &[],
             read_only: true,
@@ -216,7 +219,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_findings",
             title: "Failles priorisées",
-            description: "Le détail des constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres. Par défaut : pertinents seulement, non écartés, 20 au plus. Pour dire quoi faire, servez-vous d'argonis_actions : une faille n'est pas une tâche ; cet outil sert à détailler les failles d'un geste (target=…) ou à répondre à une question précise. binaries : les paquets réellement installés quand ils diffèrent du paquet source (« qemu », installé : « qemu-utils »).",
+            description: "Le détail des constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres. Par défaut : pertinents seulement, non écartés, 20 au plus. Pour dire quoi faire, servez-vous d'argonis_actions : une faille n'est pas une tâche ; cet outil sert à détailler les failles d'un geste (target=…) ou à répondre à une question précise. binaries : les paquets réellement installés quand ils diffèrent du paquet source (« qemu », installé : « qemu-utils »). v0.20 : path, par où arrive une dépendance npm (« strapi > vite ») ; suggested {status, note}, la décision qu'Argonis propose sur un fait constaté (à proposer, jamais à enregistrer sans accord) ; raisons version_unknown (version non déterminée : non évaluée, ni touchée ni sûre), other_libc (faille propre à musl, cible en glibc), dev_server_not_started (serveur de dev jamais lancé), no_context (seulement KEV ou EPSS, rien ne la rend atteignable ici : haute, pas urgente).",
             props: json!({
                 "priority": s("string", "niveau minimal : urgent, haute ou moyenne"),
                 "severity": s("string", "CRITICAL, HIGH, MEDIUM, LOW ou UNKNOWN"),
@@ -295,7 +298,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_open_pr",
             title: "Ouvrir une PR de mise à jour",
-            description: "CRÉE UNE PR SUR GITHUB (écriture) : monte une seule ligne de version déclarée dans un dépôt d'infrastructure, pour une action de argonis_actions qui a can_open_pr à vrai (aucune PR de Renovate n'existe pour cette ligne). Demandez d'abord l'accord de l'utilisateur, en lui disant quelle action, quel dépôt et quel fichier : n'appelez jamais cet outil de votre propre initiative. Argonis crée une branche argonis/…, y commite cette seule ligne et ouvre une PR dont le corps dit ce qui a changé et pourquoi (failles corrigées, priorité) ; il ne fusionne jamais, n'écrit jamais sur la branche principale et ne rouvre pas une PR déjà ouverte pour la même ligne et la même version. action = id de l'action ; repo et file = champs de l'élément de declared[] à monter. Exige que l'utilisateur ait activé « Ouvrir des PR depuis Argonis » et donné un jeton GitHub d'écriture (Contents et Pull requests en lecture et écriture) dans les réglages ; sinon le serveur répond pourquoi. Le résultat (lien de la PR, ou raison du refus) est attendu une trentaine de secondes ; s'il est encore pending, relisez-le avec argonis_actions plus tard.",
+            description: "CRÉE UNE PR SUR GITHUB (écriture) : monte une seule ligne de version déclarée dans un dépôt d'infrastructure, pour une action de argonis_actions qui a can_open_pr à vrai (aucune PR de Renovate n'existe pour cette ligne). Demandez d'abord l'accord de l'utilisateur, en lui disant quelle action, quel dépôt et quel fichier : n'appelez jamais cet outil de votre propre initiative. Argonis crée une branche argonis/…, y commite cette seule ligne et ouvre une PR dont le corps dit ce qui a changé et pourquoi (failles corrigées, priorité) ; il ne fusionne jamais, n'écrit jamais sur la branche principale et ne rouvre pas une PR déjà ouverte pour la même ligne et la même version. action = id de l'action ; repo et file = champs de l'élément de declared[] à monter. Exige que l'utilisateur ait activé « Ouvrir des PR depuis Argonis » et donné un jeton GitHub d'écriture (Contents et Pull requests en lecture et écriture) dans les réglages ; sinon le serveur répond pourquoi. Le résultat (lien de la PR, ou raison du refus) est attendu une trentaine de secondes ; s'il est encore pending, relisez-le plus tard avec argonis_actions ids=[action].",
             props: json!({
                 "action": s("string", "id de l'action (argonis_actions)"),
                 "repo": s("string", "declared[].repo de la ligne à monter"),
@@ -324,7 +327,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_intrusion",
             title: "Contrôles d'intrusion",
-            description: "Les contrôles d'intrusion : par machine, le dernier passage, la référence (validated ; pending_entries classés expected ou à regarder, avec reason ; pending_review / pending_expected les comptent), les contrôles impossibles (unreadable) ou indisponibles ici (unavailable), et unverified (le motif quand on ne peut pas dire la machine propre) ; state : watch, unverified, pending (référence à valider), monitored (v0.18 : surveillée, des éléments attendent encore la relecture ; un état inconnu se lit pending), healthy, et fleet.summary la phrase du parc ; puis les signaux, du plus grave au moins grave. Ne dites jamais « propre » d'une machine unverified. Un signal critique ou haut encore open (personne ne s'en occupe) passe avant toute faille : dites-le en premier, en une phrase (« Une clé SSH inconnue sur root de srv-a »), comme le titre de l'Aperçu du dashboard.",
+            description: "Les contrôles d'intrusion : par machine, le dernier passage, la référence (validated ; pending_entries classés expected ou à regarder, avec reason ; pending_review / pending_expected les comptent), les contrôles impossibles (unreadable) ou indisponibles ici (unavailable), et unverified (le motif quand on ne peut pas dire la machine propre) ; state : watch, unverified, pending (référence à valider), monitored (v0.18 : surveillée, des éléments attendent encore la relecture ; un état inconnu se lit pending), healthy, et fleet.summary la phrase du parc ; uncontrolled (v0.20) : un secondaire dont aucun passage n'est arrivé, et pourquoi (à dire tel quel, la machine n'est pas vérifiée) ; un signal de clé illisible:<chemin> est un fichier que le contrôle ne peut pas lire (lien en boucle, trop gros), une règle haute comme une autre ; puis les signaux, du plus grave au moins grave. Ne dites jamais « propre » d'une machine unverified. Un signal critique ou haut encore open (personne ne s'en occupe) passe avant toute faille : dites-le en premier, en une phrase (« Une clé SSH inconnue sur root de srv-a »), comme le titre de l'Aperçu du dashboard.",
             props: json!({
                 "node": s("string", "une machine (nom vu dans nodes) ; vide : toutes"),
                 "closed": s("boolean", "inclure aussi les signaux clos (acceptés, faux positifs)"),
@@ -556,15 +559,25 @@ impl Hub {
         })?;
         if let Some(acts) = v.get_mut("actions").and_then(Value::as_array_mut) {
             // Un geste d'entretien n'est jamais urgent, quoi que dise le serveur
-            for x in acts
-                .iter_mut()
-                .filter(|x| matches!(x["kind"].as_str(), Some("argonis" | "backup" | "coverage" | "unread")))
-            {
+            for x in acts.iter_mut().filter(|x| {
+                matches!(x["kind"].as_str(), Some("argonis" | "backup" | "coverage" | "unread" | "version"))
+            }) {
                 x["urgent"] = Value::Bool(false);
             }
             if a.flag("urgent_only") == Some(true) {
                 acts.retain(|x| x.get("urgent").and_then(Value::as_bool) == Some(true));
             }
+        }
+        let ids: Vec<String> = match a.map.get("ids").or_else(|| a.map.get("id")) {
+            Some(Value::Array(xs)) => xs.iter().filter_map(Value::as_str).map(|x| x.trim().to_owned()).collect(),
+            Some(Value::String(x)) => vec![x.trim().to_owned()],
+            _ => Vec::new(),
+        };
+        if !ids.is_empty() {
+            return Ok(chosen_actions(v, &ids));
+        }
+        if a.flag("detail") != Some(true) {
+            compact_plan(&mut v);
         }
         Ok(v)
     }
@@ -719,7 +732,7 @@ impl Hub {
     fn tool_open_pr(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
         let (action, repo, file) = (a.text("action"), a.text("repo"), a.text("file"));
         if action.is_empty() || repo.is_empty() || file.is_empty() {
-            return Err("action, repo et file sont requis (voir declared[] dans argonis_actions)".into());
+            return Err("action, repo et file sont requis (voir declared[] dans argonis_actions ids=[action])".into());
         }
         let (polls, wait) = (self.open_pr_polls, self.open_pr_wait);
         let p = self.pick(a.server)?;
@@ -1142,6 +1155,75 @@ fn target_digest(all: &[Value]) -> Value {
 }
 
 /// Une erreur du client, en une phrase que l'assistant peut relayer.
+/// Le plan en forme compacte : une ligne par geste, ce qu'il faut pour le présenter et le choisir.
+/// Un parc réel (96 gestes) donnait 205 000 caractères : le détail se demande par identifiant.
+fn compact_plan(v: &mut Value) {
+    let Some(acts) = v.get_mut("actions").and_then(Value::as_array_mut) else { return };
+    for x in acts.iter_mut() {
+        *x = compact_action(x);
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.insert(
+            "detail_hint".into(),
+            Value::String(
+                "forme compacte : argonis_actions ids=[id…] donne les étapes, la commande, les liens, les cibles et les failles d'un geste"
+                    .into(),
+            ),
+        );
+    }
+}
+
+/// Une action réduite à son titre, son genre, son urgence, ses cibles comptées et ce qu'elle corrige,
+/// plus ce qui change la façon de la dire (décision, mises à jour automatiques, PR, source non lue).
+fn compact_action(x: &Value) -> Value {
+    let mut o = Map::new();
+    for k in ["id", "kind", "title", "urgent", "priority_level", "fixes", "exploited", "relevant"] {
+        if let Some(v) = x.get(k).filter(|v| !v.is_null()) {
+            o.insert(k.into(), v.clone());
+        }
+    }
+    let targets = x.get("targets").and_then(Value::as_array).map_or(0, Vec::len);
+    o.insert("targets".into(), json!(targets));
+    for k in ["to_check", "can_open_pr", "ready_to_merge"] {
+        if x.get(k).and_then(Value::as_bool) == Some(true) {
+            o.insert(k.into(), Value::Bool(true));
+        }
+    }
+    if let Some(d) = x.get("decision").filter(|d| d.is_object()) {
+        o.insert("decision".into(), json!({"status": d["status"], "lapsed": d["lapsed"].as_bool().unwrap_or(false)}));
+    }
+    if let Some(st) = x.pointer("/auto/state").and_then(Value::as_str) {
+        o.insert("auto".into(), Value::String(st.to_owned()));
+    }
+    let unread = x.pointer("/unread/source/label").or_else(|| x.pointer("/unread/cause_label")).and_then(Value::as_str);
+    if let Some(u) = unread.filter(|u| !u.is_empty()) {
+        o.insert("unread".into(), Value::String(u.to_owned()));
+    }
+    Value::Object(o)
+}
+
+/// Le détail des actions demandées, dans leur ordre ; `missing` nomme celles qui ne sont plus dans
+/// le plan. Les compteurs de la racine restent, `kernels` part (il est dans la forme compacte).
+fn chosen_actions(mut v: Value, ids: &[String]) -> Value {
+    let all = v.get_mut("actions").and_then(Value::as_array_mut).map(std::mem::take).unwrap_or_default();
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    for id in ids {
+        match all.iter().find(|x| x["id"].as_str() == Some(id.as_str())) {
+            Some(x) => found.push(x.clone()),
+            None => missing.push(Value::String(id.clone())),
+        }
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.remove("kernels");
+        o.insert("actions".into(), Value::Array(found));
+        if !missing.is_empty() {
+            o.insert("missing".into(), Value::Array(missing));
+        }
+    }
+    v
+}
+
 fn explain(p: &Profile, e: &Error) -> String {
     use argonis_client::error::ApiCode;
     if let Some(folder) = e.limited_folder() {
@@ -1431,7 +1513,7 @@ mod tests {
             call(7, "argonis_findings", json!({"severity": "critical", "limit": 50})),
             call(8, "argonis_vuln", json!({"id": "DEMO-inconnue"})),
             call(9, "argonis_summary", json!({"server": "ailleurs"})),
-            call(10, "argonis_actions", json!({})),
+            call(10, "argonis_actions", json!({"detail": true})),
             call(11, "argonis_actions", json!({"urgent_only": true})),
             call(12, "argonis_history", json!({"period": "all", "kind": "resolved"})),
         ]);
@@ -1496,6 +1578,37 @@ mod tests {
             ),
             call(4, "argonis_findings", json!({"target": t, "limit": 200})),
         ])
+    }
+
+    #[test]
+    fn the_plan_is_compact_and_a_gesture_is_detailed_by_its_id() {
+        let out =
+            session(&[call(1, "argonis_actions", json!({})), call(2, "argonis_actions", json!({"detail": true}))]);
+        let (compact, full) = (result(&out[0]), result(&out[1]));
+        let acts = compact["actions"].as_array().unwrap();
+        assert_eq!(acts.len(), full["actions"].as_array().unwrap().len(), "aucun geste ne se perd");
+        // Une ligne par geste : ni étapes, ni commande, ni liens ; les cibles comptées
+        for (c, f) in acts.iter().zip(full["actions"].as_array().unwrap()) {
+            assert_eq!(
+                (&c["id"], &c["title"], &c["kind"], &c["fixes"]),
+                (&f["id"], &f["title"], &f["kind"], &f["fixes"])
+            );
+            assert_eq!(c["targets"].as_u64(), f["targets"].as_array().map(|t| t.len() as u64));
+            assert!(c.get("steps").is_none() && c.get("command").is_none() && c.get("links").is_none());
+        }
+        assert_eq!(compact["fixable"], full["fixable"], "les compteurs du plan restent");
+        assert!(compact["detail_hint"].as_str().unwrap().contains("ids=["));
+        assert!(compact.to_string().len() * 2 < full.to_string().len(), "nettement plus court");
+        let unread = acts.iter().find(|a| a["kind"] == "unread").unwrap();
+        assert_eq!(unread["unread"], "Kubernetes du cluster dev");
+
+        let ids = [acts[1]["id"].clone(), json!("image|disparue"), acts[0]["id"].clone()];
+        let one = session(&[call(1, "argonis_actions", json!({"ids": ids}))]);
+        let one = result(&one[0]);
+        let got = one["actions"].as_array().unwrap();
+        assert_eq!((got.len(), &got[0]["id"], &got[1]["id"]), (2, &ids[0], &ids[2]), "dans l'ordre demandé");
+        assert!(got[0]["steps"].is_array(), "le détail");
+        assert_eq!(one["missing"], json!(["image|disparue"]));
     }
 
     #[test]

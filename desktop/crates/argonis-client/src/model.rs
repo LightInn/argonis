@@ -646,6 +646,30 @@ pub struct Action {
     /// ailleurs, et pour un serveur plus ancien)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<ActionPackage>,
+    /// Ce qu'Argonis sait de la dernière version (gestes `image`, et `service` d'une
+    /// distribution k3s ou RKE2 en v0.20) : `newer`, `unknown` (non évalué) ; vide sinon
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub version_check: String,
+    /// Le logiciel dont la version n'a pas été déterminée, pour un geste `version` (v0.20)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<ActionVersion>,
+}
+
+/// Un geste `version` (v0.20) : un binaire Go qui ne dit pas sa version, ses failles non
+/// évaluées (masquées, raison `version_unknown`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionVersion {
+    /// Modules Go sans version
+    pub modules: Vec<String>,
+    /// Leurs binaires
+    pub binaries: Vec<String>,
+    /// Failles non évaluées
+    pub vulns: u32,
+    /// Dont exploitées en vrai ailleurs (KEV)
+    pub exploited: u32,
+    /// Binaire de la machine, hors d'une image
+    pub host: bool,
 }
 
 /// Des cibles jamais lues, ou une source entière qui ne répond pas : leurs failles sont
@@ -841,10 +865,11 @@ impl Action {
     }
 
     /// Un geste d'entretien par nature (Argonis en retard, base sans sauvegarde, nœud sans
-    /// Argonis, cibles ou source non lues, v0.17) : jamais urgent, quoi que dise le champ
+    /// Argonis, cibles ou source non lues, v0.17 ; version non déterminée, v0.20) : jamais
+    /// urgent, quoi que dise le champ
     #[must_use]
     pub fn maintenance(&self) -> bool {
-        matches!(self.kind.as_str(), "argonis" | "backup" | "coverage" | "unread")
+        matches!(self.kind.as_str(), "argonis" | "backup" | "coverage" | "unread" | "version")
     }
 
     /// Urgent, et pas de l'entretien : ce que l'écran et les notifications comptent
@@ -1272,6 +1297,9 @@ pub struct IntrusionNode {
     pub pending_lots: Vec<IntrusionLot>,
     /// Surveillée : chaque contrôle a sa référence validée, même en partie (v0.17)
     pub monitored: bool,
+    /// Un secondaire dont aucun passage n'est arrivé, et pourquoi (v0.20) ; vide sinon
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub uncontrolled: String,
 }
 
 impl IntrusionNode {

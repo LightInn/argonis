@@ -247,3 +247,41 @@ func TestWidenedScopeGoesToReview(t *testing.T) {
 		t.Fatalf("LD_PRELOAD ajouté après validation : %+v", g)
 	}
 }
+
+// Non-régression (contre-relecture, suite) : entre la mise à jour et la validation, la ligne à
+// relire n'est pas réécrite en silence. Le contenu vu au premier passage lui sert de référence
+// provisoire : un LD_PRELOAD ajouté avant la validation est un écart « haute ».
+func TestWidenedScopeWatchedBeforeValidation(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	m := K3sNode()
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	if err := PassChecks(ctx, st, "k3s", m, at, ChecksBeforeUnitEnv()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(ctx, st, "k3s", at); err != nil {
+		t.Fatal(err)
+	}
+	for i, edit := range []func(){
+		func() {}, // mise à jour d'Argonis : à relire, sans signal
+		func() {
+			m.Files["/etc/systemd/system/k3s.service.env"] += "LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libsystemd-helper.so\n"
+		},
+	} {
+		edit()
+		at = at.Add(24 * time.Hour)
+		if err := Pass(ctx, st, "k3s", m, at); err != nil {
+			t.Fatal(err)
+		}
+		g, ok := open(t, st, "k3s")["unit:k3s.service.env"]
+		if i == 0 && ok {
+			t.Fatalf("signal à la mise à jour : %+v", g)
+		}
+		if i == 1 && (!ok || g.Change != "modified" || g.Severity != "haute") {
+			t.Fatalf("LD_PRELOAD avant la validation : %+v (présent : %v)", g, ok)
+		}
+	}
+	if pend, _ := st.PendingBaseline(ctx, "k3s"); len(pend) != 1 || !pend[0].Expected {
+		t.Fatalf("la ligne à relire garde le contenu du premier passage : %+v", pend)
+	}
+}

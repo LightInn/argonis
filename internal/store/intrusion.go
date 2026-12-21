@@ -472,10 +472,11 @@ func (st *stateCheck) compare(ctx context.Context) error {
 		r, ok := st.rows[k]
 		var err error
 		switch {
-		case (!ok && o.Since > st.prior) || (ok && r.pending):
+		case !ok && o.Since > st.prior:
 			// Un genre d'élément que la référence ne pouvait pas contenir (suivi depuis une
-			// mise à jour), ou un élément encore à relire : il va dans la liste à relire, sans
-			// signal, jusqu'à la validation.
+			// mise à jour) : il va dans la liste à relire, sans signal. Le contenu vu à ce
+			// passage lui sert de référence provisoire : un changement avant la validation est
+			// un écart ordinaire, la machine restant surveillée.
 			err = st.seedRow(ctx, k, o)
 		case !ok:
 			err = st.open(ctx, k, "added", addedSeverity(o), "Nouveau : "+o.Title, o.Detail, o.Fingerprint, o.Path,
@@ -531,12 +532,6 @@ func changedDescribe(r baseRow, o IntrusionObs) string {
 func (st *stateCheck) removed(ctx context.Context) error {
 	for k, r := range st.rows {
 		if _, ok := st.obs[k]; ok {
-			continue
-		}
-		if r.pending { // jamais validé : il quitte la liste à relire, sans signal
-			if err := st.dropPending(ctx, k); err != nil {
-				return err
-			}
 			continue
 		}
 		t := cmp.Or(r.title, k)

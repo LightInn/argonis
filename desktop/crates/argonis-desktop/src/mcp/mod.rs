@@ -9,7 +9,8 @@
 //! Tout est en lecture, sauf `argonis_open_pr` (crée une PR sur GitHub : jamais sans l'accord de l'utilisateur), `argonis_settings_update` (réglages du serveur, validés par lui), `argonis_triage`, `argonis_intrusion_triage` et `argonis_intrusion_validate`, qui enregistrent une
 //! décision de suivi exactement comme le dashboard (historique gardé côté serveur). Valider la
 //! référence d'une machine (`argonis_intrusion_validate`) engage autant : elle exige le condensé de
-//! la liste relue, que le serveur refuse (409) si un passage y a ajouté un élément depuis.
+//! la liste ou du lot relu, que le serveur refuse (409) si un passage l'a changé depuis ; tant
+//! qu'un élément se relit seul (`single`), la machine entière ne se valide que sur `all`.
 
 pub mod setup;
 
@@ -88,10 +89,13 @@ est démontrablement d'origine (livré par un paquet et non modifié, compte sys
 reason dit pourquoi. Présentez d'abord les éléments à regarder (pending_review), puis le nombre d'attendus \
 (pending_expected), qu'on peut résumer. Un contrôle unavailable (rien à lire sur cette machine, par exemple aucun \
 journal de connexions SSH) se dit, sans rendre la machine douteuse ; un contrôle unreadable, si. Valider une référence (argonis_intrusion_validate) \
-engage : tout ce qu'elle contient, attendus compris, devient « normal » et ne produira plus de signal. Montrez \
-d'abord à l'utilisateur la liste pending_entries entière, obtenez son accord pour cette liste-là, puis validez avec le \
-pending_digest lu dans la même réponse ; si le serveur répond « stale », un élément est apparu entre-temps : \
-relisez et redemandez. argonis_intrusion_triage enregistre une décision sur un signal \
+engage : ce qui est validé, attendus compris, devient « normal » et ne produira plus de signal. Avec pending_lots, \
+validez lot par lot : montrez un lot à l'utilisateur (title, contains, command et ses éléments), obtenez son accord \
+pour ce lot-là, puis validez avec lot (son id) et son digest. Un lot single=true (un accès : clé SSH, sudoers, \
+compte…) se montre et se valide seul ; tant qu'il en reste, ne validez jamais la machine entière, sauf si \
+l'utilisateur le demande pour toute la liste, ces éléments compris (all=true). Sans pending_lots (serveur plus \
+ancien), montrez la liste pending_entries entière, obtenez son accord pour elle, puis validez avec le pending_digest \
+lu dans la même réponse. Si le serveur répond « stale », le lot ou la liste a changé : relisez et redemandez. argonis_intrusion_triage enregistre une décision sur un signal \
 (accepted sur un écart l'intègre à la référence et le clôt, donc justifiez) : seulement avec l'accord de \
 l'utilisateur.
 
@@ -166,7 +170,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_actions",
             title: "Plan d'action",
-            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Présentez ces gestes, pas des listes de failles. Chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. kind service : un service de la machine (PostgreSQL, MongoDB…) ; fixes à 0 et service.migrate : sa branche n'est plus maintenue, la migration se prépare (pas de commande). decision : le geste est décidé (en cours, reporté, risque accepté) ; tant que lapsed est faux, il n'est plus à faire : dites-le à part avec sa raison (decided les compte) ; lapsed : la décision est tombée (why), le geste est de nouveau à faire. Sans faille corrigée (fixes à 0) : expose (fermer une base ouverte sur Internet ; to_check : seulement vérifier qu'elle est joignable, pas urgent), harden (un réglage dangereux), restart (une mise à jour installée attend un redémarrage). verify : la commande qui vérifie après coup. projects : plusieurs projets reconstruits par un seul geste. auto.state pending : la machine installera seule ces correctifs, rien à faire ; stalled : ses mises à jour automatiques ne passent plus.",
+            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Présentez ces gestes, pas des listes de failles. Chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. kind service : un service de la machine (PostgreSQL, MongoDB…) ; fixes à 0 et service.migrate : sa branche n'est plus maintenue, la migration se prépare (pas de commande). decision : le geste est décidé (en cours, reporté, risque accepté) ; tant que lapsed est faux, il n'est plus à faire : dites-le à part avec sa raison (decided les compte) ; lapsed : la décision est tombée (why), le geste est de nouveau à faire. Sans faille corrigée (fixes à 0) : expose (fermer une base ouverte sur Internet ; to_check : seulement vérifier qu'elle est joignable, pas urgent), harden (un réglage dangereux), restart (une mise à jour installée attend un redémarrage). verify : la commande qui vérifie après coup. projects : plusieurs projets reconstruits par un seul geste. auto.state pending : la machine installera seule ces correctifs, rien à faire ; stalled : ses mises à jour automatiques ne passent plus. Entretien, jamais urgent, à présenter en dernier : argonis (des machines ont une version d'Argonis en retard, command : sudo argonis update), backup (une base sans sauvegarde trouvée ; sauvegardée ailleurs, instantané de l'hébergeur par exemple : une décision accepted avec cette raison, sur accord de l'utilisateur), coverage (des nœuds d'un cluster sans Argonis). os_eol : un système que la sécurité ne suit plus (os.phase ended, ou pro pour Ubuntu Pro) ; os.waiting : ses failles qui n'auront plus de correctif, la migration est le seul geste ; waiting_never (à la racine) les compte parmi waiting.",
             props: json!({
                 "project": s("string", "restreindre à un projet (champ project des actions)"),
                 "target": s("string", "restreindre à une cible (target_id)"),
@@ -333,11 +337,13 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_intrusion_validate",
             title: "Valider la référence d'une machine",
-            description: "ÉCRIT SUR LE SERVEUR : valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Les attendus (expected) en font partie. Ne l'appelez qu'après avoir montré cette liste à l'utilisateur (à regarder d'abord, attendus au moins comptés) et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Avec keys, ne valide qu'un lot de pending_lots (ses keys et son digest, après accord pour ce lot-là) : le reste attend, la machine est surveillée. Si un passage a ajouté un élément depuis, le serveur refuse (stale) : relisez la liste avec l'utilisateur.",
+            description: "ÉCRIT SUR LE SERVEUR : valide la référence en attente d'une machine : tout ce que contient pending_entries devient normal et ne produira plus de signal. Les attendus (expected) en font partie. Ne l'appelez qu'après avoir montré cette liste à l'utilisateur (à regarder d'abord, attendus au moins comptés) et obtenu son accord pour elle ; passez le pending_digest de la même réponse d'argonis_intrusion. Avec lot (l'id d'un lot de pending_lots) et le digest de ce lot, ne valide que lui, après l'avoir montré et obtenu l'accord pour ce lot-là : le reste attend, la machine est surveillée. Tant qu'un lot single=true reste, la machine entière n'est validée qu'avec all=true, sur demande de l'utilisateur pour toute la liste. Si un passage a changé le lot ou la liste depuis, le serveur refuse (stale) : relisez avec l'utilisateur.",
             props: json!({
                 "node": s("string", "la machine (nom vu dans argonis_intrusion)"),
-                "digest": s("string", "le pending_digest de la liste relue, ou le digest du lot, tel quel"),
-                "keys": {"type": "array", "items": {"type": "string"}, "description": "les keys d'un lot de pending_lots, telles quelles ; vide : toute la liste"},
+                "digest": s("string", "le digest du lot relu, ou le pending_digest de la liste entière, tel quel"),
+                "lot": s("string", "l'id d'un lot de pending_lots, relu avec l'utilisateur ; vide : toute la liste"),
+                "keys": {"type": "array", "items": {"type": "string"}, "description": "à la place de lot : les keys d'un lot, telles quelles"},
+                "all": s("boolean", "toute la liste alors que des lots single=true restent : seulement si l'utilisateur l'a demandé pour la liste entière"),
             }),
             required: &["node", "digest"],
             read_only: false,
@@ -506,10 +512,14 @@ impl Hub {
                 e
             }
         })?;
-        if a.flag("urgent_only") == Some(true)
-            && let Some(a) = v.get_mut("actions").and_then(Value::as_array_mut)
-        {
-            a.retain(|x| x.get("urgent").and_then(Value::as_bool) == Some(true));
+        if let Some(acts) = v.get_mut("actions").and_then(Value::as_array_mut) {
+            // Un geste d'entretien n'est jamais urgent, quoi que dise le serveur
+            for x in acts.iter_mut().filter(|x| matches!(x["kind"].as_str(), Some("argonis" | "backup" | "coverage"))) {
+                x["urgent"] = Value::Bool(false);
+            }
+            if a.flag("urgent_only") == Some(true) {
+                acts.retain(|x| x.get("urgent").and_then(Value::as_bool) == Some(true));
+            }
         }
         Ok(v)
     }
@@ -842,12 +852,23 @@ impl Hub {
                 "node et digest sont requis : le pending_digest de la liste relue (voir argonis_intrusion)".into()
             );
         }
-        let keys: Vec<String> = a
+        let mut keys: Vec<String> = a
             .map
             .get("keys")
             .and_then(Value::as_array)
             .map(|v| v.iter().filter_map(Value::as_str).map(str::to_owned).collect())
             .unwrap_or_default();
+        let lot = a.text("lot");
+        if keys.is_empty() {
+            // Un lot nommé, ou la machine entière : les lots du serveur, tels qu'il les voit
+            // maintenant (un lot changé depuis la relecture, le digest le refuse)
+            let lots = self.pending_lots(a.server, &node)?;
+            if lot.is_empty() {
+                whole_allowed(&lots, a.flag("all") == Some(true))?;
+            } else {
+                keys = lot_keys(&lots, &lot)?;
+            }
+        }
         let p = self.pick(a.server)?;
         let (label, c) = self.conn(a.server)?;
         let res = if keys.is_empty() {
@@ -874,6 +895,17 @@ impl Hub {
         }
     }
 
+    /// Les lots de la référence en attente de `node` (vide : un serveur qui ne range pas en
+    /// lots, ou rien à valider)
+    fn pending_lots(&mut self, server: Option<&str>, node: &str) -> Result<Vec<Value>, Fail> {
+        let v = self.read(server, &["api", "v1", "intrusion"], &[("node", node.to_owned())])?;
+        let n = v.get("nodes").and_then(Value::as_array).and_then(|ns| ns.iter().find(|n| n["node"] == node));
+        let Some(n) = n else {
+            return Err(format!("machine inconnue : {node} (voir argonis_intrusion)"));
+        };
+        Ok(n.get("pending_lots").and_then(Value::as_array).cloned().unwrap_or_default())
+    }
+
     fn servers(&self) -> Result<Value, Fail> {
         let all = self.profiles()?;
         let default = self.pick(None).ok().map(|p| p.device_id);
@@ -894,6 +926,35 @@ impl Hub {
             .collect();
         Ok(json!({"servers": list}))
     }
+}
+
+/// La machine entière ne se valide pas d'un geste tant que des éléments se relisent un par un
+/// (`single`) : seulement sur l'accord explicite de l'utilisateur pour toute la liste (`all`)
+fn whole_allowed(lots: &[Value], all: bool) -> Result<(), Fail> {
+    let singles: Vec<&str> = lots.iter().filter(|l| l["single"] == true).filter_map(|l| l["title"].as_str()).collect();
+    if singles.is_empty() || all {
+        return Ok(());
+    }
+    Err(format!(
+        "{} {} un par un ({}) : validez lot par lot (lot et son digest), chacun montré à l'utilisateur et accepté. \
+         Toute la machine d'un coup seulement avec all=true, si l'utilisateur l'a demandé pour la liste entière, ces éléments compris.",
+        singles.len(),
+        if singles.len() > 1 { "éléments se relisent" } else { "élément se relit" },
+        singles.join(" ; ")
+    ))
+}
+
+/// Les clés d'un lot nommé, telles que le serveur les donne
+fn lot_keys(lots: &[Value], id: &str) -> Result<Vec<String>, Fail> {
+    let Some(l) = lots.iter().find(|l| l["id"] == id) else {
+        return Err(format!(
+            "lot inconnu ou déjà validé : {id} ; rappelez argonis_intrusion et relisez pending_lots avec l'utilisateur"
+        ));
+    };
+    Ok(l["keys"]
+        .as_array()
+        .map(|k| k.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default())
 }
 
 /// Du plus grave (0) au moins grave ; une gravité inconnue passe après les autres
@@ -1324,8 +1385,8 @@ mod tests {
             call(6, "argonis_intrusion", json!({"closed": true})),
             call(7, "argonis_intrusion_triage", json!({"id": 999, "status": "in_progress"})),
             call(8, "argonis_intrusion_validate", json!({"node": "k3s-dev"})),
-            call(9, "argonis_intrusion_validate", json!({"node": "k3s-dev", "digest": "relu-hier"})),
-            call(10, "argonis_intrusion_validate", json!({"node": "k3s-dev", "digest": "demo-digest"})),
+            call(9, "argonis_intrusion_validate", json!({"node": "k3s-dev", "digest": "relu-hier", "all": true})),
+            call(10, "argonis_intrusion_validate", json!({"node": "k3s-dev", "digest": "demo-digest", "all": true})),
             call(11, "argonis_intrusion", json!({"node": "k3s-dev"})),
         ]);
         let all = result(&out[0]);
@@ -1359,6 +1420,40 @@ mod tests {
         let after = &result(&out[10])["nodes"][0];
         assert_eq!(after["validated"], true);
         assert_eq!(after["pending"], 0);
+    }
+
+    #[test]
+    fn a_full_server_is_validated_lot_by_lot_never_whole_by_default() {
+        let out = session(&[
+            call(1, "argonis_intrusion", json!({"node": "k3s-dev"})),
+            call(2, "argonis_intrusion_validate", json!({"node": "k3s-dev", "digest": "demo-digest"})),
+            call(3, "argonis_intrusion_validate", json!({"node": "k3s-dev", "lot": "origine", "digest": "vu-hier"})),
+            call(
+                4,
+                "argonis_intrusion_validate",
+                json!({"node": "k3s-dev", "lot": "origine", "digest": "lot-origine"}),
+            ),
+            call(
+                5,
+                "argonis_intrusion_validate",
+                json!({"node": "k3s-dev", "lot": "origine", "digest": "lot-origine"}),
+            ),
+            call(6, "argonis_intrusion", json!({"node": "k3s-dev"})),
+        ]);
+        let lots = result(&out[0])["nodes"][0]["pending_lots"].as_array().unwrap().clone();
+        assert_eq!(lots.len(), 3, "les lots sont relayés");
+        assert!(lots.iter().any(|l| l["single"] == true));
+        // Un élément à relire seul reste : la machine entière n'est pas validée par défaut
+        let whole = out[1]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(out[1]["result"]["isError"] == true && whole.contains("Clé SSH de deploy"), "{whole}");
+        let stale = out[2]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(out[2]["result"]["isError"] == true && stale.contains("a changé"), "{stale}");
+        assert_eq!(result(&out[3])["validated"], false, "le reste attend");
+        let gone = out[4]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(out[4]["result"]["isError"] == true && gone.contains("déjà validé"), "{gone}");
+        let after = &result(&out[5])["nodes"][0];
+        assert_eq!((after["pending"].as_u64(), after["monitored"].as_bool()), (Some(2), Some(true)));
+        assert_eq!(after["pending_lots"].as_array().map(Vec::len), Some(2));
     }
 
     #[test]

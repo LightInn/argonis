@@ -428,18 +428,23 @@ pub(super) fn plan(summary: &Summary, vulns: &[Vuln], extra: &Extra) -> Plan {
     actions.sort_by(|a, b| {
         a.decided()
             .cmp(&b.decided())
-            .then(b.urgent.cmp(&a.urgent))
+            .then(b.is_urgent().cmp(&a.is_urgent()))
             .then(b.useful().cmp(&a.useful()))
             .then(b.priority.cmp(&a.priority))
             .then(b.fixes.cmp(&a.fixes))
     });
+    let waiting = distinct(&open) - distinct(&fixable);
+    // Les failles d'un système en fin de support n'auront jamais de correctif
+    let never = actions.iter().filter_map(|a| a.os.as_ref()).filter(|o| o.phase == "ended").map(|o| o.waiting).sum();
     Plan {
-        urgent: count(actions.iter().filter(|a| a.urgent).count()),
+        urgent: count(actions.iter().filter(|a| a.is_urgent()).count()),
         decided: Some(count(actions.iter().filter(|a| a.decided()).count())),
         open: distinct(&open),
         fixable: distinct(&fixable),
-        waiting: distinct(&open) - distinct(&fixable),
+        waiting,
         waiting_exploited: distinct(&waiting_exploited),
+        waiting_never: waiting.min(never),
+        waiting_never_paid: false,
         ready: 0,
         // La démonstration n'a aucun dépôt d'infrastructure connecté : la page le dit une fois
         no_repo: true,
@@ -824,7 +829,7 @@ mod tests {
         assert_eq!(f.targets.len(), 7);
         assert_eq!(f.vulns.len(), 7);
         assert_eq!(f.history.len(), 23);
-        assert_eq!((f.gestures.len(), f.autos.len(), f.gesture_decisions.len()), (2, 1, 1));
+        assert_eq!((f.gestures.len(), f.autos.len(), f.gesture_decisions.len()), (5, 1, 1));
         // Les ajouts au plan visent des cibles de la démonstration
         assert!(f.gestures.iter().flat_map(|a| &a.targets).all(|x| f.targets.iter().any(|t| t.id == x.id)));
         assert!(f.autos.iter().all(|a| f.targets.iter().any(|t| t.id == a.target)));

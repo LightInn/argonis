@@ -1,6 +1,6 @@
 //! Les routes du faux serveur, une fonction chacune.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -452,14 +452,40 @@ fn intrusion_validate(st: &mut State, ctx: &Ctx<'_>) -> Reply {
     let Some(n) = st.intrusion.nodes.iter_mut().find(|n| n.node == node) else {
         return err(404, "not_found", "machine inconnue");
     };
+    let keys: BTreeSet<&str> = req
+        .get("keys")
+        .and_then(Value::as_array)
+        .map(|k| k.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !keys.is_empty() {
+        // Un lot se valide entier et tel qu'il a été vu
+        let Some(i) = n
+            .pending_lots
+            .iter()
+            .position(|l| l.digest == digest && l.keys.iter().map(String::as_str).collect::<BTreeSet<_>>() == keys)
+        else {
+            return err(409, "stale", "le lot a changé depuis votre relecture");
+        };
+        n.pending_lots.remove(i);
+        n.pending_entries.retain(|e| !keys.contains(e.key.as_str()));
+        n.monitored = true;
+        n.validated = n.pending_entries.is_empty();
+        n.pending = u32::try_from(n.pending_entries.len()).unwrap_or(u32::MAX);
+        n.pending_expected = u32::try_from(n.pending_entries.iter().filter(|e| e.expected).count()).unwrap_or(u32::MAX);
+        n.pending_review = n.pending - n.pending_expected;
+        n.pending_digest = if n.validated { String::new() } else { format!("demo-digest-{}", n.pending) };
+        return (200, json!({"node": node, "validated": n.validated}));
+    }
     if n.pending_digest != digest {
         return err(409, "stale", "la référence a changé depuis votre relecture");
     }
     n.validated = true;
+    n.monitored = true;
     n.pending = 0;
     n.pending_review = 0;
     n.pending_expected = 0;
     n.pending_entries.clear();
+    n.pending_lots.clear();
     n.pending_digest.clear();
     (200, json!({"node": node, "validated": true}))
 }

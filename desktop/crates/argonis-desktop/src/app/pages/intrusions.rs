@@ -7,7 +7,7 @@ use crate::common::num;
 use std::fmt::Write as _;
 use std::time::SystemTime;
 
-use argonis_client::model::{IntrusionNode, IntrusionReport, IntrusionSignal};
+use argonis_client::model::{IntrusionEntry, IntrusionLot, IntrusionNode, IntrusionReport, IntrusionSignal};
 use eframe::egui;
 
 use super::server;
@@ -20,6 +20,7 @@ use crate::ui::widgets::{self as w, ButtonKind};
 enum Act {
     Triage(i64, &'static str, String),
     Validate(String, String),
+    ValidateLot(String, IntrusionLot),
     Refresh,
 }
 
@@ -112,6 +113,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Some(Act::Refresh) => app.refresh_intrusion(&id),
         Some(Act::Triage(sid, status, note)) => app.intrusion_triage(&id, sid, status, &note),
         Some(Act::Validate(node, digest)) => app.intrusion_validate(&id, &node, &digest),
+        Some(Act::ValidateLot(node, lot)) => app.intrusion_validate_lot(&id, &node, lot),
         None => {}
     }
 }
@@ -216,7 +218,11 @@ fn node_card(ui: &mut egui::Ui, n: &IntrusionNode, open: usize, now: SystemTime,
                 w::chip(ui, "Propre au dernier passage", theme::SAGE);
             }
             if !n.validated {
-                w::chip(ui, "Référence à valider", theme::PRIMARY);
+                w::chip(
+                    ui,
+                    if n.monitored { "Surveillée, reste à relire" } else { "Référence à valider" },
+                    theme::PRIMARY,
+                );
             }
         });
         if let Some(why) = unverified.as_ref().filter(|_| n.unreadable.is_empty()) {
@@ -247,6 +253,10 @@ fn baseline_review(ui: &mut egui::Ui, n: &IntrusionNode, complete: bool, act: &m
     ui.label(theme::T_SM.rich(review_head(review, expected, complete), theme::SUB2))
         .on_hover_text("Tant que la référence n'est pas validée, seules les règles absolues produisent un signal.");
     ui.add_space(theme::S2);
+    if !n.pending_lots.is_empty() {
+        lots_review(ui, n, act);
+        return;
+    }
     // Ce qui mérite un regard d'abord ; l'origine démontrée, repliée
     for e in n.pending_entries.iter().filter(|e| !e.expected) {
         entry_row(ui, e);
@@ -265,6 +275,57 @@ fn baseline_review(ui: &mut egui::Ui, n: &IntrusionNode, complete: bool, act: &m
     if !n.pending_digest.is_empty() && w::button_ex(ui, Some(Icon::Check), &label, ButtonKind::Primary, true).clicked()
     {
         *act = Some(Act::Validate(n.node.clone(), n.pending_digest.clone()));
+    }
+}
+
+/// La référence d'un serveur rempli, rangée en lots : chacun se relit et se valide à part, ce
+/// qui donne un accès (clé SSH, sudoers, compte…) un par un. Jamais toute la machine d'un clic :
+/// le reste attend, la machine est surveillée dès le premier lot.
+fn lots_review(ui: &mut egui::Ui, n: &IntrusionNode, act: &mut Option<Act>) {
+    // Ce qui se relit seul d'abord, puis les familles
+    let (singles, families): (Vec<&IntrusionLot>, Vec<&IntrusionLot>) = n.pending_lots.iter().partition(|l| l.single);
+    for l in singles.into_iter().chain(families) {
+        let entries: Vec<&IntrusionEntry> = n.pending_entries.iter().filter(|e| e.lot == l.id).collect();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::S2;
+            let r = ui.label(theme::T_13.rich(&l.title, theme::TEXT));
+            if !l.command.is_empty() {
+                r.on_hover_text(format!("Sur la machine : {}", l.command));
+            }
+            if !l.contains.is_empty() {
+                ui.label(theme::T_XS.rich(&l.contains, theme::SUB));
+            }
+            if w::button_ex(ui, Some(Icon::Check), &lot_button(l), ButtonKind::Secondary, !l.digest.is_empty())
+                .clicked()
+            {
+                *act = Some(Act::ValidateLot(n.node.clone(), l.clone()));
+            }
+        });
+        if l.single {
+            for e in entries.iter().filter_map(|e| (!e.if_not_mine.is_empty()).then_some(&e.if_not_mine)) {
+                ui.add(egui::Label::new(theme::T_XS.rich(format!("Pas à vous : {e}"), theme::SUB)).wrap());
+            }
+        } else if !entries.is_empty() {
+            let head = format!("{} {}", entries.len(), if entries.len() > 1 { "éléments" } else { "élément" });
+            egui::CollapsingHeader::new(theme::T_XS.rich(head, theme::SUB)).id_salt(("lot", &n.node, &l.id)).show(
+                ui,
+                |ui| {
+                    for e in &entries {
+                        entry_row(ui, e);
+                    }
+                },
+            );
+        }
+        ui.add_space(theme::S1);
+    }
+}
+
+/// « C'est à moi » pour un élément seul, « Valider les 14 » pour un lot
+fn lot_button(l: &IntrusionLot) -> String {
+    match l.count {
+        _ if l.single => "C'est à moi".to_owned(),
+        0 | 1 => "Valider".to_owned(),
+        c => format!("Valider les {c}"),
     }
 }
 
@@ -298,7 +359,7 @@ fn review_head(review: usize, expected: usize, complete: bool) -> String {
 }
 
 /// Un élément de la référence : son contrôle, son nom, pourquoi (le fichier au survol)
-fn entry_row(ui: &mut egui::Ui, e: &argonis_client::model::IntrusionEntry) {
+fn entry_row(ui: &mut egui::Ui, e: &IntrusionEntry) {
     let r = ui.horizontal(|ui| {
         ui.label(theme::T_2XS.rich(&e.check, theme::SUB));
         ui.label(theme::T_13.rich(&e.title, theme::TEXT));
@@ -382,7 +443,6 @@ mod tests {
 
     #[test]
     fn baseline_review_counts_what_to_look_at() {
-        use argonis_client::model::IntrusionEntry;
         let entry = |expected| IntrusionEntry { expected, ..Default::default() };
         let mut n =
             IntrusionNode { pending_entries: vec![entry(false), entry(true), entry(true)], ..Default::default() };
@@ -399,6 +459,14 @@ mod tests {
         assert_eq!(signal_chip(3), "3 signaux ouverts");
         n.unavailable.insert("journal-ssh".into(), "aucun journal".into());
         assert_eq!(unavailable_text(&n).as_deref(), Some("journal-ssh indisponible ici"));
+    }
+
+    #[test]
+    fn a_lot_button_says_what_it_validates() {
+        let l = |count, single| IntrusionLot { count, single, ..Default::default() };
+        assert_eq!(lot_button(&l(14, false)), "Valider les 14");
+        assert_eq!(lot_button(&l(1, false)), "Valider");
+        assert_eq!(lot_button(&l(1, true)), "C'est à moi");
     }
 
     #[test]

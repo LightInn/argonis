@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use argonis_client::mock::MockServer;
-use argonis_client::model::{DeviceStatus, Finding, FindingFilter, IntrusionReport, Summary, Vuln};
+use argonis_client::model::{DeviceStatus, Finding, FindingFilter, IntrusionLot, IntrusionReport, Summary, Vuln};
 use argonis_client::{Client, Connection, Error, PairingLink, Profile, ProfileStore};
 use eframe::egui;
 
@@ -246,7 +246,7 @@ fn fresh_urgent(seen: Option<&BTreeSet<String>>, p: &argonis_client::model::Plan
     let Some(seen) = seen else { return Vec::new() };
     p.actions
         .iter()
-        .filter(|a| a.urgent && !a.installs_itself() && !seen.contains(&a.id))
+        .filter(|a| a.is_urgent() && !a.installs_itself() && !seen.contains(&a.id))
         .map(|a| (a.id.clone(), a.title.clone()))
         .collect()
 }
@@ -704,6 +704,18 @@ impl App {
         });
     }
 
+    /// Valide un lot de la référence d'une machine, tel que la personne l'a relu (`digest` du
+    /// lot) ; le reste attend, la machine est surveillée.
+    pub fn intrusion_validate_lot(&mut self, id: &str, node: &str, lot: IntrusionLot) {
+        let Some(conn) = self.view(id).conn.clone() else { return };
+        self.view(id).intrusion_busy = true;
+        let (id, node) = (id.to_owned(), node.to_owned());
+        self.spawn(move || {
+            let r = sync::lock(&conn).intrusion_validate_lot(&node, &lot.keys, &lot.digest);
+            Msg::IntrusionDone(id, r.map(|_| format!("{} : validé sur {node}.", lot.title)))
+        });
+    }
+
     pub fn open_vuln(&mut self, id: &str, vuln_id: &str) {
         let v = self.view(id);
         let Some(conn) = v.conn.clone() else { return };
@@ -976,7 +988,7 @@ impl App {
             Ok(p) => {
                 let fresh = fresh_urgent(self.urgent_seen.get(id), &p);
                 self.urgent_seen
-                    .insert(id.to_owned(), p.actions.iter().filter(|a| a.urgent).map(|a| a.id.clone()).collect());
+                    .insert(id.to_owned(), p.actions.iter().filter(|a| a.is_urgent()).map(|a| a.id.clone()).collect());
                 let v = self.view(id);
                 v.plan = Some(p);
                 v.plan_unsupported = false;
@@ -1311,6 +1323,9 @@ mod tests {
         let mut plan = plan;
         plan.actions[1].auto =
             Some(argonis_client::model::ActionAuto { state: "pending".into(), ..Default::default() });
+        assert_eq!(fresh_urgent(Some(&seen), &plan), Vec::<(String, String)>::new());
+        // L'entretien n'est jamais urgent, même marqué comme tel
+        plan.actions[1] = Action { kind: "backup".into(), ..act("d", true) };
         assert_eq!(fresh_urgent(Some(&seen), &plan), Vec::<(String, String)>::new());
     }
 

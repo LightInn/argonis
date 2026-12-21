@@ -182,7 +182,7 @@ fn island(r: &Project) -> atlas::Island {
     let mut state: HashMap<&str, Tile> = HashMap::new();
     // Un geste décidé (en cours, reporté, accepté) ne colore pas sa cible : rien à faire maintenant
     for a in r.plan.iter().flat_map(|p| &p.actions).filter(|a| !a.decided()) {
-        let st = if a.urgent {
+        let st = if a.is_urgent() {
             Tile::Now
         } else if a.useful() {
             Tile::Todo

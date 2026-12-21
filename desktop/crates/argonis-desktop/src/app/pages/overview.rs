@@ -193,6 +193,7 @@ fn plan_line(ui: &mut egui::Ui, p: &Plan) -> Option<Go> {
             "{n} {} un correctif de l'éditeur{exploited} : rien à faire.",
             plural(n, "faille attend", "failles attendent")
         ));
+        parts.extend(never_line(p));
     }
     parts.extend(kernel_line(p));
     if parts.is_empty() {
@@ -210,6 +211,21 @@ fn plan_line(ui: &mut egui::Ui, p: &Plan) -> Option<Go> {
     go
 }
 
+/// Parmi les failles en attente, celles d'un système en fin de support n'auront jamais de
+/// correctif : la migration est le seul geste
+fn never_line(p: &Plan) -> Option<String> {
+    let n = p.waiting_never.min(p.waiting) as usize;
+    let paid = if p.waiting_never_paid { " (hors support payant)" } else { "" };
+    (n > 0).then(|| match n {
+        _ if n == p.waiting as usize && n == 1 => {
+            format!("Elle n'en aura jamais : son système n'est plus suivi{paid}.")
+        }
+        _ if n == p.waiting as usize => format!("Aucune n'en aura jamais : leur système n'est plus suivi{paid}."),
+        1 => format!("1 d'entre elles n'en aura jamais : son système n'est plus suivi{paid}."),
+        _ => format!("{n} d'entre elles n'en auront jamais : leur système n'est plus suivi{paid}."),
+    })
+}
+
 /// Le noyau d'une machine dont une faille exploitée n'a pas de correctif publié : rien à
 /// installer, mais à savoir (le reste des failles en attente tient dans la phrase commune)
 fn kernel_line(p: &Plan) -> Option<String> {
@@ -217,7 +233,10 @@ fn kernel_line(p: &Plan) -> Option<String> {
         .kernels
         .iter()
         .filter(|k| k.state == "waiting" && !k.exploited.is_empty())
-        .map(|k| format!("{} ({})", k.name, k.exploited.join(", ")))
+        .map(|k| match k.os_ended.as_str() {
+            "" => format!("{} ({})", k.name, k.exploited.join(", ")),
+            os => format!("{} ({} ; {os} plus suivi, aucun noyau ne viendra)", k.name, k.exploited.join(", ")),
+        })
         .collect();
     (!hit.is_empty()).then(|| format!("Noyau sans correctif publié, faille exploitée en vrai : {}.", hit.join(", ")))
 }
@@ -289,7 +308,7 @@ struct Part<'a> {
 fn parts(plan: &Plan) -> Vec<Part<'_>> {
     let (ready, rest): (Vec<&Action>, Vec<&Action>) =
         plan.actions.iter().filter(|a| a.useful()).partition(|a| a.ready_to_merge);
-    let (now, next): (Vec<&Action>, Vec<&Action>) = rest.into_iter().partition(|a| a.urgent);
+    let (now, next): (Vec<&Action>, Vec<&Action>) = rest.into_iter().partition(|a| a.is_urgent());
     let mut out = Vec::new();
     if !ready.is_empty() {
         let note = format!("{} {}", ready.len(), plural(ready.len(), "PR prête", "PR prêtes"));
@@ -360,9 +379,9 @@ fn upkeep(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
     let mut go = None;
     ui.add_space(theme::S2);
     let n = acts.len();
-    // Un geste d'entretien ne corrige rien qui vous concerne : du bruit, ou aucune faille connue
-    // (la migration d'un service plus maintenu)
-    let head = format!("Entretien  ·  {n} {}, rien qui vous concerne", plural(n, "geste", "gestes"));
+    // Un geste d'entretien ne corrige rien qui vous concerne : du bruit, aucune faille connue (la
+    // migration d'un service plus maintenu), ou le soin du parc (sauvegarde, Argonis en retard)
+    let head = format!("Entretien  ·  {n} {}, sans urgence", plural(n, "geste", "gestes"));
     egui::CollapsingHeader::new(theme::T_SM.rich(head, theme::SUB)).id_salt("upkeep").default_open(false).show(
         ui,
         |ui| {
@@ -408,7 +427,7 @@ fn action_card(
         r.response.scroll_to_me(Some(egui::Align::TOP));
     }
     // L'urgence se lit sur le bord : une barre rose, la seule couleur vive de la carte
-    if a.urgent {
+    if a.is_urgent() {
         let rect = r.response.rect;
         let bar = egui::Rect::from_min_max(rect.left_top(), egui::pos2(rect.left() + 3.0, rect.bottom()));
         ui.painter().rect_filled(bar, 0.0, theme::ROSE);
@@ -469,9 +488,19 @@ fn decide(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy,
             ui.data_mut(|d| d.insert_temp(note_id, note.clone()));
         }
         ui.add_space(theme::S1);
-        let why = note.trim().to_owned();
+        let mut why = note.trim().to_owned();
         let mut chosen: Option<&'static str> = None;
         ui.horizontal(|ui| {
+            // Une sauvegarde qu'Argonis ne voit pas (instantané de l'hébergeur) se dit d'un clic
+            if a.kind == "backup"
+                && a.decision.is_none()
+                && w::button(ui, "Sauvegardée ailleurs", ButtonKind::Secondary)
+                    .on_hover_text("Risque accepté, raison « sauvegardée ailleurs » : le geste se range")
+                    .clicked()
+            {
+                chosen = Some("accepted");
+                why = if why.is_empty() { ELSEWHERE.to_owned() } else { why.clone() };
+            }
             if w::button(ui, "En cours", ButtonKind::Secondary).clicked() {
                 chosen = Some("in_progress");
             }
@@ -499,6 +528,9 @@ fn decide(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy,
     });
     go
 }
+
+/// La raison d'une base sauvegardée hors de la vue d'Argonis, comme le dashboard
+const ELSEWHERE: &str = "sauvegardée ailleurs";
 
 /// Le titre du geste, le bouton vers ses failles, et en une ligne : où, ce qu'il corrige
 fn action_head(ui: &mut egui::Ui, a: &Action) -> Option<Go> {
@@ -666,6 +698,10 @@ fn gain(a: &Action) -> String {
             "harden" => "réglage à corriger",
             "restart" => "redémarrage en attente",
             "service" if a.service.as_ref().is_some_and(|s| s.migrate) => "sans correctif à venir",
+            "os_eol" => return eol_gain(a),
+            "argonis" => "mise à jour d'Argonis",
+            "backup" => "sauvegarde à mettre en place",
+            "coverage" => "nœuds sans Argonis",
             _ => "aucune faille connue",
         }
         .to_owned();
@@ -680,6 +716,15 @@ fn gain(a: &Action) -> String {
         e => format!(", dont {e} {}", plural(e as usize, "exploitée", "exploitées")),
     };
     format!("{}{} {}{exploited}", if a.up_to { "jusqu'à " } else { "" }, a.fixes, plural(a.fixes as usize, one, many))
+}
+
+/// Un système en fin de support sans reconstruction fondue : ses failles n'auront plus de
+/// correctif, c'est ce qu'il y a à savoir
+fn eol_gain(a: &Action) -> String {
+    match a.os.as_ref().map_or(0, |o| o.waiting) {
+        0 => "système plus suivi".to_owned(),
+        n => format!("{n} {} sans correctif à venir", plural(n as usize, "faille", "failles")),
+    }
 }
 
 /// Les liens de l'action (avis, notes de version)
@@ -841,6 +886,47 @@ mod tests {
         // Fermer un accès contient les failles, sans les corriger
         assert_eq!(gain(&Action { fixes: 2, ..a("expose") }), "2 failles contenues");
         assert_eq!(gain(&Action { fixes: 1, ..a("kernel") }), "1 faille corrigée");
+        // L'entretien dit ce qu'il fait ; un système en fin de support, ce qui n'aura pas de correctif
+        assert_eq!(gain(&a("argonis")), "mise à jour d'Argonis");
+        assert_eq!(gain(&a("backup")), "sauvegarde à mettre en place");
+        assert_eq!(gain(&a("coverage")), "nœuds sans Argonis");
+        assert_eq!(gain(&a("os_eol")), "système plus suivi");
+        let os = argonis_client::model::ActionOs { phase: "ended".into(), waiting: 4, ..Default::default() };
+        assert_eq!(gain(&Action { os: Some(os), ..a("os_eol") }), "4 failles sans correctif à venir");
+    }
+
+    #[test]
+    fn upkeep_is_never_urgent_whatever_the_server_says() {
+        let a = |kind: &str| Action { kind: kind.into(), urgent: true, relevant: Some(3), ..Default::default() };
+        for k in ["argonis", "backup", "coverage"] {
+            assert!(!a(k).is_urgent() && !a(k).useful() && a(k).upkeep(), "{k}");
+        }
+        assert!(a("os_eol").is_urgent(), "une reconstruction urgente fondue reste urgente");
+        let p = Plan { actions: vec![a("backup"), a("image")], ..Default::default() };
+        assert_eq!(p.urgent_count(), 1);
+    }
+
+    #[test]
+    fn flaws_that_will_never_get_a_fix_are_said() {
+        let p = |waiting, never, paid| Plan {
+            waiting,
+            waiting_never: never,
+            waiting_never_paid: paid,
+            ..Default::default()
+        };
+        assert_eq!(never_line(&p(5, 0, false)), None);
+        assert_eq!(
+            never_line(&p(5, 2, false)).as_deref(),
+            Some("2 d'entre elles n'en auront jamais : leur système n'est plus suivi.")
+        );
+        assert_eq!(
+            never_line(&p(3, 3, true)).as_deref(),
+            Some("Aucune n'en aura jamais : leur système n'est plus suivi (hors support payant).")
+        );
+        assert_eq!(
+            never_line(&p(1, 1, false)).as_deref(),
+            Some("Elle n'en aura jamais : son système n'est plus suivi.")
+        );
     }
 
     #[test]
@@ -910,6 +996,14 @@ mod tests {
         assert_eq!(
             kernel_line(&p).as_deref(),
             Some("Noyau sans correctif publié, faille exploitée en vrai : vps2 (CVE-2).")
+        );
+        // Sur un système en fin de support, aucun noyau ne viendra
+        p.kernels[2].os_ended = "Debian 11".into();
+        assert_eq!(
+            kernel_line(&p).as_deref(),
+            Some(
+                "Noyau sans correctif publié, faille exploitée en vrai : vps2 (CVE-2 ; Debian 11 plus suivi, aucun noyau ne viendra)."
+            )
         );
     }
 

@@ -497,6 +497,11 @@ pub struct Plan {
     pub waiting: u32,
     /// Dont exploitées en vrai
     pub waiting_exploited: u32,
+    /// Dont celles qui n'attendent que sur des systèmes en fin de support : aucun correctif ne
+    /// viendra (v0.17)
+    pub waiting_never: u32,
+    /// L'un de ces systèmes a encore un support payant : « jamais » s'entend hors de lui (v0.17)
+    pub waiting_never_paid: bool,
     /// Actions dont une PR est prête à fusionner (en tête de `actions`)
     pub ready: u32,
     /// Aucun dépôt d'infrastructure connecté (v0.11) : à dire une fois, pas à chaque geste
@@ -525,6 +530,9 @@ pub struct Kernel {
     pub waiting: u32,
     /// Failles du noyau exploitées en vrai (catalogue KEV)
     pub exploited: Vec<String>,
+    /// Son système n'est plus suivi (« Debian 11 ») : aucun noyau ne viendra (v0.17)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub os_ended: String,
 }
 
 /// Un geste et ce qu'il corrige.
@@ -534,7 +542,8 @@ pub struct Kernel {
 pub struct Action {
     /// Identifiant, pour l'ouverture de PR
     pub id: String,
-    /// host, image, rebuild, dep, deps, mitigate
+    /// host, image, rebuild, dep, deps, mitigate, service, kernel, restart, expose, harden ;
+    /// entretien : argonis, backup, coverage ; `os_eol` (v0.17)
     pub kind: String,
     /// Titre français
     pub title: String,
@@ -609,6 +618,21 @@ pub struct Action {
     /// La décision prise sur le geste entier (v0.15)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision: Option<ActionDecision>,
+    /// Le système en fin de support d'un geste `os_eol` (v0.17)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<ActionOs>,
+}
+
+/// Le système en fin de support d'un geste `os_eol` : seulement ce que l'écran dit.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionOs {
+    /// ended (plus aucun correctif gratuit) ou pro (Ubuntu : correctifs avec Ubuntu Pro)
+    pub phase: String,
+    /// Failles distinctes en attente de ce système sur ces cibles
+    pub waiting: u32,
+    /// Dont pertinentes
+    pub waiting_relevant: u32,
 }
 
 /// Les mises à jour automatiques de la machine d'un geste `host`.
@@ -682,7 +706,20 @@ impl Action {
     /// geste décidé n'est plus à faire tant que la décision tient.
     #[must_use]
     pub fn useful(&self) -> bool {
-        !self.decided() && (self.urgent || self.relevant.is_none_or(|n| n > 0))
+        !self.decided() && !self.maintenance() && (self.urgent || self.relevant.is_none_or(|n| n > 0))
+    }
+
+    /// Un geste d'entretien par nature (Argonis en retard, base sans sauvegarde, nœud sans
+    /// Argonis, v0.17) : jamais urgent, quoi que dise le champ
+    #[must_use]
+    pub fn maintenance(&self) -> bool {
+        matches!(self.kind.as_str(), "argonis" | "backup" | "coverage")
+    }
+
+    /// Urgent, et pas de l'entretien : ce que l'écran et les notifications comptent
+    #[must_use]
+    pub fn is_urgent(&self) -> bool {
+        self.urgent && !self.maintenance()
     }
 
     /// Une décision tient sur ce geste : il attend, hors des urgents
@@ -720,7 +757,7 @@ impl Plan {
     /// Les gestes urgents
     #[must_use]
     pub fn urgent_count(&self) -> usize {
-        self.actions.iter().filter(|a| a.urgent).count()
+        self.actions.iter().filter(|a| a.is_urgent()).count()
     }
 }
 
@@ -1029,6 +1066,42 @@ pub struct IntrusionNode {
     pub pending_entries: Vec<IntrusionEntry>,
     /// À renvoyer tel quel à la validation
     pub pending_digest: String,
+    /// La même liste rangée en lots, chacun validé d'un coup (v0.17)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending_lots: Vec<IntrusionLot>,
+    /// Surveillée : chaque contrôle a sa référence validée, même en partie (v0.17)
+    pub monitored: bool,
+}
+
+impl IntrusionNode {
+    /// Des éléments se relisent un par un (accès : clé SSH, sudoers, compte…) : la machine ne
+    /// se valide alors jamais en entier d'un geste
+    #[must_use]
+    pub fn singles_left(&self) -> usize {
+        self.pending_lots.iter().filter(|l| l.single).count()
+    }
+}
+
+/// Un lot de la référence en attente : il se valide d'un coup, avec ses `keys` et son `digest`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntrusionLot {
+    /// Identifiant (`ports-docker`, `ssh:alice`, `origine`…)
+    pub id: String,
+    /// Libellé (« 14 ports publiés par Docker, de 9 conteneurs »)
+    pub title: String,
+    /// Ce qu'il contient ; pour un élément seul, pourquoi le regarder
+    pub contains: String,
+    /// La commande qui le montre sur la machine
+    pub command: String,
+    /// À relire seul : il donne un accès sans être d'origine
+    pub single: bool,
+    /// Éléments
+    pub count: u32,
+    /// Clés de ses éléments, à renvoyer telles quelles
+    pub keys: Vec<String>,
+    /// À renvoyer tel quel à la validation du lot
+    pub digest: String,
 }
 
 /// Un élément de la référence en attente de validation.
@@ -1047,6 +1120,12 @@ pub struct IntrusionEntry {
     pub expected: bool,
     /// Pourquoi il est attendu, ou ce qui mérite un regard
     pub reason: String,
+    /// Que faire s'il n'est pas à vous, avec sa commande (v0.17)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub if_not_mine: String,
+    /// Son lot dans `pending_lots` (v0.17)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub lot: String,
 }
 
 /// Un signe d'intrusion. `change` : rule, added, modified ou removed ; `severity` : critique,

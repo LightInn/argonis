@@ -13,7 +13,7 @@
       "node": "vps1",
       "kind": "container",
       "name": "blog-x8k2",
-      "image": "ghcr.io/lightinn/blog:2026.12.01",
+      "image": "ghcr.io/exemple/blog:2026.12.01",
       "state": "running",
       "public_ports": [
         "443"
@@ -32,7 +32,7 @@
       "node": "vps1",
       "kind": "container",
       "name": "api-m31q",
-      "image": "ghcr.io/lightinn/api:1.8.3",
+      "image": "ghcr.io/exemple/api:1.8.3",
       "state": "running",
       "public_ports": [
         "443"
@@ -107,7 +107,7 @@
       "node": "vps2",
       "kind": "container",
       "name": "shop-p0w9",
-      "image": "ghcr.io/lightinn/shop:3.2.0",
+      "image": "ghcr.io/exemple/shop:3.2.0",
       "state": "running",
       "public_ports": [
         "443",
@@ -404,6 +404,78 @@
       ],
       "command": "sudo systemctl reboot",
       "verify": "test -f /var/run/reboot-required || echo à jour"
+    },
+    {
+      "id": "argonis|0.17.0",
+      "kind": "argonis",
+      "title": "Argonis a 2 versions de retard sur vps2 : la référence d'intrusion d'un serveur rempli se valide par lots",
+      "project": "vps2",
+      "targets": [
+        {
+          "id": "vps2:host",
+          "name": "vps2 (Ubuntu 24.04)",
+          "node": "vps2"
+        }
+      ],
+      "relevant": 0,
+      "priority_level": "basse",
+      "steps": [
+        "0.17.0 : la référence d'intrusion d'un serveur rempli se valide par lots.",
+        "0.16.0 : les bases sans sauvegarde sont signalées.",
+        "Sur vps2 : sudo argonis update"
+      ],
+      "command": "sudo argonis update"
+    },
+    {
+      "id": "backup|vps1:c:pg|postgresql",
+      "kind": "backup",
+      "title": "Sauvegarder PostgreSQL 16 sur vps1 (aucune sauvegarde trouvée)",
+      "project": "Perso",
+      "targets": [
+        {
+          "id": "vps1:c:pg",
+          "name": "Base Notes",
+          "node": "vps1"
+        }
+      ],
+      "relevant": 0,
+      "priority": 35,
+      "priority_level": "moyenne",
+      "steps": [
+        "Argonis n'a trouvé ni outil de sauvegarde (pgBackRest, pg_dump en tâche planifiée…) ni dump récent pour cette base.",
+        "Planifiez une sauvegarde dans Coolify, ou un pg_dump quotidien copié hors de la machine.",
+        "Sauvegardée ailleurs (instantané de l'hébergeur) : dites-le par une décision, le geste se range."
+      ]
+    },
+    {
+      "id": "os_eol|debian:11",
+      "kind": "os_eol",
+      "title": "Migrer Debian 11 vers Debian 13 sur 1 image (plus suivie par la sécurité depuis août 2026)",
+      "project": "Travail",
+      "ecosystem": "Debian:11",
+      "targets": [
+        {
+          "id": "vps2:c:shop",
+          "name": "Boutique",
+          "node": "vps2"
+        }
+      ],
+      "relevant": 0,
+      "priority_level": "moyenne",
+      "steps": [
+        "L'image de la Boutique repose sur Debian 11, que la sécurité ne suit plus depuis août 2026 : ses failles n'auront plus de correctif.",
+        "Reconstruisez-la sur une base Debian 13 (FROM debian:trixie-slim ou l'équivalent de votre image de base)."
+      ],
+      "os": {
+        "distro": "debian",
+        "version": "11",
+        "phase": "ended",
+        "eol": "2026-08-31",
+        "next": "13",
+        "images": ["ghcr.io/exemple/shop:3.2.0"],
+        "waiting": 1,
+        "waiting_relevant": 1
+      }
     }
   ],
   "autos": [
@@ -811,14 +883,18 @@
             "key": "deploy@ed25519:SHA256:demo",
             "title": "Clé SSH de deploy",
             "path": "/home/deploy/.ssh/authorized_keys",
-            "reason": "clé SSH : à reconnaître"
+            "reason": "clé SSH : à reconnaître",
+            "if_not_mine": "Retirez la ligne de la clé : sed -i '/SHA256:demo/d' /home/deploy/.ssh/authorized_keys",
+            "lot": "cle:deploy@ed25519:SHA256:demo"
           },
           {
             "check": "taches",
             "key": "cron:/etc/cron.d/backup",
             "title": "Tâche planifiée backup",
             "path": "/etc/cron.d/backup",
-            "reason": "tâche hors paquet"
+            "reason": "tâche hors paquet",
+            "if_not_mine": "Supprimez la tâche : rm /etc/cron.d/backup",
+            "lot": "ecrits:/etc/cron.d"
           },
           {
             "check": "taches",
@@ -826,7 +902,8 @@
             "title": "Tâche planifiée e2scrub_all",
             "path": "/etc/cron.d/e2scrub_all",
             "expected": true,
-            "reason": "livré par le paquet e2fsprogs, non modifié"
+            "reason": "livré par le paquet e2fsprogs, non modifié",
+            "lot": "origine"
           },
           {
             "check": "demarrage",
@@ -834,7 +911,8 @@
             "title": "Unité ssh.service",
             "path": "/lib/systemd/system/ssh.service",
             "expected": true,
-            "reason": "livré par le paquet openssh-server, non modifié"
+            "reason": "livré par le paquet openssh-server, non modifié",
+            "lot": "origine"
           },
           {
             "check": "comptes",
@@ -842,10 +920,41 @@
             "title": "Compte _apt",
             "path": "/etc/passwd",
             "expected": true,
-            "reason": "compte système sans shell ni mot de passe"
+            "reason": "compte système sans shell ni mot de passe",
+            "lot": "origine"
           }
         ],
-        "pending_digest": "demo-digest"
+        "pending_digest": "demo-digest",
+        "pending_lots": [
+          {
+            "id": "ecrits:/etc/cron.d",
+            "title": "1 fichier écrit sur place dans /etc/cron.d",
+            "contains": "des fichiers posés à la main ou par un outil, hors de tout paquet",
+            "command": "ls -l /etc/cron.d",
+            "count": 1,
+            "keys": ["cron:/etc/cron.d/backup"],
+            "digest": "lot-ecrits"
+          },
+          {
+            "id": "origine",
+            "title": "3 éléments d'origine",
+            "contains": "livrés par un paquet et non modifiés, ou comptes système sans shell",
+            "command": "dpkg --verify e2fsprogs openssh-server",
+            "count": 3,
+            "keys": ["cron:/etc/cron.d/e2scrub_all", "unit:ssh.service", "user:_apt"],
+            "digest": "lot-origine"
+          },
+          {
+            "id": "cle:deploy@ed25519:SHA256:demo",
+            "title": "Clé SSH de deploy",
+            "contains": "elle ouvre une session sur deploy : à reconnaître",
+            "command": "cat /home/deploy/.ssh/authorized_keys",
+            "single": true,
+            "count": 1,
+            "keys": ["deploy@ed25519:SHA256:demo"],
+            "digest": "lot-cle-deploy"
+          }
+        ]
       }
     ],
     "signals": [

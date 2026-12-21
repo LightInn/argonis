@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/settings"
+	"github.com/LightInn/argonis/internal/store"
 )
 
 // Une installation neuve : une étape à la fois, dans l'ordre, chacune faisable sur la carte
@@ -91,5 +93,45 @@ func TestOnboardingHiddenWhenDone(t *testing.T) {
 	_, b, _ := get(t, srv.Handler(), "GET", "/", nil)
 	if strings.Contains(b, `id="onboarding"`) {
 		t.Error("carte montrée alors que tout est passé")
+	}
+}
+
+// Avec de l'urgent, la carte attend après les gestes ; la vue d'un dossier et des réglages
+// illisibles ne la montrent pas.
+func TestOnboardingPlace(t *testing.T) {
+	ctx := context.Background()
+	st := seed(t)
+	srv, err := New(st, "", "0.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, b, _ := get(t, h, "GET", "/", nil)
+	if card, acts := strings.Index(b, `id="onboarding"`), strings.Index(b, `class="act-rows"`); card < 0 || acts < 0 || card > acts {
+		t.Errorf("rien d'urgent : la carte (%d) vient en tête, avant les gestes (%d)", card, acts)
+	}
+	// La faille devient exploitée (KEV) sur une cible exposée : un geste urgent.
+	if err := st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2026-1111"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetCriticality(ctx, "vps1/container:app123", store.CriticalityHigh); err != nil {
+		t.Fatal(err)
+	}
+	_, b, _ = get(t, h, "GET", "/", nil)
+	if card, now := strings.Index(b, `id="onboarding"`), strings.Index(b, ">Maintenant <"); card < 0 || now < 0 || card < now {
+		t.Errorf("avec de l'urgent, la carte (%d) vient après les gestes urgents (%d)", card, now)
+	}
+
+	if err := st.SetFleetRules(ctx, "client-a=project:perso*", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, b, _ := get(t, h, "GET", "/?dossier=client-a", nil); strings.Contains(b, `id="onboarding"`) {
+		t.Error("vue d'un dossier : pas de carte d'installation")
+	}
+	if err := st.SetMeta(ctx, settings.MetaKey, "{illisible"); err != nil {
+		t.Fatal(err)
+	}
+	if _, b, _ := get(t, h, "GET", "/?dossier=", nil); strings.Contains(b, `id="onboarding"`) {
+		t.Error("réglages illisibles : pas de carte qui proposerait de les écraser")
 	}
 }

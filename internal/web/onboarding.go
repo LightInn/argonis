@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -47,8 +48,18 @@ type onboardStep struct {
 }
 
 // onboarding : l'étape à proposer (nil : rien à proposer).
+//
+// Rien non plus dans la vue d'un dossier (l'installation concerne toute la flotte), ni quand
+// les réglages enregistrés sont illisibles : lus vides, ils feraient proposer ce qui est déjà
+// réglé, et l'enregistrer les écraserait sans copie (argonis settings repair les met de côté).
 func (s *Server) onboarding(r *http.Request) (*onboardStep, error) {
 	ctx := r.Context()
+	if store.FolderScope(ctx) != "" {
+		return nil, nil //nolint:nilnil // rien à proposer : pas de carte
+	}
+	if _, err := settings.LoadReadable(ctx, s.Store); errors.Is(err, settings.ErrUnreadable) {
+		return nil, nil //nolint:nilnil // rien à proposer : pas de carte
+	}
 	cur, _, err := settings.Snapshot(ctx, s.Store, s.Fallback)
 	if err != nil {
 		return nil, err

@@ -25,7 +25,7 @@
 
 {{if and (not .NoSelfUpdate) (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting)}}{{template "updatebox" .Update}}{{end}}
 {{template "status" .Status}}
-{{with .Onboarding}}{{template "onboarding" .}}{{end}}
+{{if not .Plan.Urgent}}{{with .Onboarding}}{{template "onboarding" .}}{{end}}{{end}}
 {{range .Intrusions}}<p class="alert"><b>{{.Node}}</b> : {{.Active}} {{plural .Active "signal" "signaux"}} d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}
 {{if and .Overview.Targets (not .Plan.Urgent) (not .Plan.Useful)}}<ul class="calm-facts" aria-label="En bref">
   <li><b>{{len .Overview.Targets}}</b><span>{{plural (len .Overview.Targets) "cible surveillée" "cibles surveillées"}}</span></li>
@@ -50,6 +50,8 @@
   {{if .NowMore}}<p class="more-link"><a href="/correctifs">Les {{.Plan.Urgent}} gestes urgents →</a></p>{{end}}
 </section>
 {{end}}
+{{/* Avec de l'urgent, la première installation attend après les gestes : une information importante par écran. */}}
+{{if .Plan.Urgent}}{{with .Onboarding}}{{template "onboarding" .}}{{end}}{{end}}
 
 {{if .Next}}
 <section>

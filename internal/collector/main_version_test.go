@@ -57,3 +57,27 @@ func scannedMainVersion(t *testing.T, id string, refs []string) string {
 	t.Fatalf("module absent : %+v", r.Images[id])
 	return ""
 }
+
+// Issue 39 : un seul conteneur, lancé par condensat ; les tags locaux de son image (RepoTags,
+// lus par Docker avec l'image) donnent la version.
+func TestMainVersionRepoTags(t *testing.T) {
+	const id = "sha256:0a1b2c"
+	iv := Inventorier{TmpDir: t.TempDir(), Runtime: stuckRuntime{}}
+	iv.ScanImage = func(context.Context, string) ([]inventory.Package, error) {
+		return []inventory.Package{{Ecosystem: "Go", Name: "github.com/grafana/grafana", Version: "(devel)", Main: true}}, nil
+	}
+	r := report.Report{Images: map[string]report.Inventory{}}
+	byImage, ids := iv.containers(&r, []docker.Container{{
+		Name: "grafana", Image: "grafana/grafana@sha256:0a1b2c", ImageID: id, State: "running",
+		RepoTags: []string{"grafana/grafana:12.3.1", "grafana/grafana:latest"},
+	}})
+	if err := iv.images(context.Background(), &r, byImage, ids); err != nil {
+		t.Fatal(err)
+	}
+	if v := r.Images[id].Packages[0].Version; v != "12.3.1" {
+		t.Errorf("version : %q", v)
+	}
+	if tags := r.Containers[0].RepoTags; len(tags) != 2 {
+		t.Errorf("tags transmis : %q", tags)
+	}
+}

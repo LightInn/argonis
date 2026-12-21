@@ -33,15 +33,17 @@ func ResolveMainVersion(pkgs []Package, images []string, source, label string) {
 		if !p.Main || !relevance.UnknownVersion(p.Ecosystem, p.Version) {
 			continue
 		}
-		if v := mainVersion(p.Name, images, source, label); v != "" {
+		if v := MainVersion(p.Name, images, source, label); v != "" {
 			p.Version = v
 		}
 	}
 }
 
-// mainVersion : la version du module lue sur l'image, l'étiquette d'abord, puis le tag de ses
+// MainVersion : la version du module lue sur l'image, l'étiquette d'abord, puis le tag de ses
 // références qui sont celles du module ; "" sans version, ou si ces tags se contredisent.
-func mainVersion(module string, images []string, source, label string) string {
+// L'ingestion s'en sert aussi, pour une image déjà inventoriée qui tourne sous une nouvelle
+// référence (ingest.resolveDevel).
+func MainVersion(module string, images []string, source, label string) string {
 	var refs []string
 	for _, im := range images {
 		if imageOfModule(module, im, source) {

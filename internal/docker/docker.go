@@ -49,6 +49,8 @@ type Container struct {
 	// Command et Args : la commande lancée, avec la sémantique de Kubernetes (voir
 	// report.Container) : Docker la donne entière (Command), un pod ses champs command et args.
 	Command, Args []string
+	// RepoTags : les tags locaux de son image, lus avec elle (Docker seulement).
+	RepoTags []string
 }
 
 // Client accède au démon Docker (DOCKER_HOST ou /var/run/docker.sock).
@@ -98,6 +100,7 @@ func (d *Client) Containers(ctx context.Context) ([]Container, error) {
 			images[s.ImageID] = info
 		}
 		c.Built, c.Own = origin(c.Image, info)
+		c.RepoTags = info.repoTags
 		if !c.Built {
 			c.Digest = RepoDigest(c.Image, info.repoDigests)
 		}
@@ -159,6 +162,7 @@ func publicPorts(ports []container.PortSummary) []string {
 type imageInfo struct {
 	read        bool     // le démon a répondu
 	repoDigests []string // condensats de registre (« dépôt@sha256:… »)
+	repoTags    []string // tags locaux (« grafana/grafana:12.3.1 »)
 	compose     bool     // construite par docker compose (étiquette composeBuilder)
 }
 
@@ -181,7 +185,9 @@ func (d *Client) imageInfo(ctx context.Context, imageID string) imageInfo {
 	if ins.Config != nil {
 		labels = ins.Config.Labels
 	}
-	return newImageInfo(ins.RepoDigests, labels)
+	info := newImageInfo(ins.RepoDigests, labels)
+	info.repoTags = ins.RepoTags
+	return info
 }
 
 // composeBuilder : étiquette que docker compose pose sur les images qu'il construit (build:).

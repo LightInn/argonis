@@ -211,7 +211,7 @@ func storePackages(ctx context.Context, st *store.Store, node string, r *report.
 			return err
 		}
 	}
-	return nil
+	return resolveDevel(ctx, st, node, r)
 }
 
 // storeImage enregistre l'inventaire d'une image et, s'il a réussi, son origine et sa commande.
@@ -223,6 +223,9 @@ func storeImage(ctx context.Context, st *store.Store, source string, inv *report
 		return nil
 	}
 	if err := st.SetImageOrigin(ctx, source, inv.Source, inv.Revision); err != nil {
+		return err
+	}
+	if err := st.SetImageVersion(ctx, source, inv.Version); err != nil {
 		return err
 	}
 	return st.SetImageStart(ctx, source, inv.Start)
@@ -335,6 +338,21 @@ func validImage(ref string) string {
 	return ref
 }
 
+// validTags : les tags locaux d'une image envoyés par un secondaire, bornés, chacun une référence
+// d'image valide (ils ne servent qu'à lire une version, voir resolveDevel).
+func validTags(tags []string) []string {
+	var out []string
+	for _, t := range tags[:min(len(tags), maxRepoTags)] {
+		if t = validImage(clip(t)); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// maxRepoTags : tags locaux gardés par conteneur.
+const maxRepoTags = 16
+
 // validate borne la taille d'un envoi et tronque les champs trop longs.
 func validate(r *report.Report) error {
 	if len(r.Containers) > report.MaxContainers {
@@ -361,6 +379,7 @@ func validate(r *report.Report) error {
 		c.Name, c.Image, c.ImageID, c.State, c.Project = clip(c.Name), clip(c.Image), clip(c.ImageID), clip(c.State), clip(c.Project)
 		c.ImageDigest = clip(c.ImageDigest)
 		c.Image = validImage(c.Image)
+		c.RepoTags = validTags(c.RepoTags)
 		if len(c.PublicPorts) > 64 {
 			c.PublicPorts = c.PublicPorts[:64]
 		}

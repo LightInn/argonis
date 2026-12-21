@@ -354,6 +354,16 @@ var columnMigrations = []columnMigration{
 	// version plus récente publiée la fait tomber.
 	addColumn("action_decisions", "target", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("host_listen", "admin", `TEXT NOT NULL DEFAULT ''`),
+	// Issue 39 : les modules Go d'une source restés sans version (« (devel) »), un par ligne,
+	// pour leur rendre leur version à l'ingestion sans parcourir les paquets à chaque tour
+	// (main_version.go) ; rattrapés depuis les paquets à l'ajout de la colonne.
+	{"sources", "go_devel", []string{
+		`ALTER TABLE sources ADD COLUMN go_devel TEXT NOT NULL DEFAULT ''`,
+		`UPDATE sources SET go_devel = COALESCE((SELECT group_concat(name, char(10)) FROM (SELECT DISTINCT name FROM packages
+			WHERE packages.source = sources.id AND ecosystem = 'Go' AND version = '(devel)' ORDER BY name)), '')`,
+	}},
+	// … et l'étiquette OCI de version de l'image, telle que lue.
+	addColumn("sources", "oci_version", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {
@@ -841,9 +851,10 @@ func writePackages(ctx context.Context, tx *sql.Tx, source string, pkgs []Pkg) e
 	for _, p := range pkgs {
 		distinct[PkgKey{p.Ecosystem, p.Name, p.Version}] = true
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error, pkg_count, inv_v) VALUES (?, ?, '', ?, ?)
-		ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error='', pkg_count=excluded.pkg_count, inv_v=excluded.inv_v`,
-		source, now(), len(distinct), InventoryVersion); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error, pkg_count, inv_v, go_devel) VALUES (?, ?, '', ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error='', pkg_count=excluded.pkg_count, inv_v=excluded.inv_v,
+		go_devel=excluded.go_devel`,
+		source, now(), len(distinct), InventoryVersion, goDevel(pkgs)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM packages WHERE source=?`, source); err != nil {

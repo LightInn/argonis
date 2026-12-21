@@ -66,6 +66,10 @@ type Container struct {
 	// l'image (Inventory.Start).
 	Command []string `json:"command,omitempty"`
 	Args    []string `json:"args,omitempty"`
+	// RepoTags : les tags locaux de son image (Docker), lus avec elle, sans appel de plus. La
+	// version du binaire Go qu'elle livre se lit aussi dessus (issue 39). Vides : Kubernetes,
+	// démon muet, ou secondaire plus ancien.
+	RepoTags []string `json:"repo_tags,omitempty"`
 }
 
 // Gestionnaires de déploiement (Deploy.Manager).
@@ -172,6 +176,10 @@ type Inventory struct {
 	// construite) et .revision (le commit). Vides : absentes, hôte, ou secondaire plus ancien.
 	Source   string `json:"source,omitempty"`
 	Revision string `json:"revision,omitempty"`
+	// Version : son étiquette OCI org.opencontainers.image.version, telle que lue (issue 39 : la
+	// version du binaire Go qu'elle livre, si une référence de l'image le désigne). Vide :
+	// absente, ou secondaire plus ancien.
+	Version string `json:"version,omitempty"`
 	// Start : ce que l'image lance par défaut. nil : inconnu (hôte, secondaire plus ancien).
 	Start *ImageStart `json:"start,omitempty"`
 }

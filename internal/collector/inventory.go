@@ -257,7 +257,7 @@ func (iv *Inventorier) containers(r *report.Report, containers []docker.Containe
 			Name: c.Name, Image: c.Image, ImageID: c.ImageID, ImageDigest: c.Digest, TagMoved: c.TagMoved, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts, Addresses: c.Addresses,
 			Own: c.Own || c.Built || matchesAny(iv.OwnImages, c.Image) || PrivateImage(c.Image), Built: c.Built, Project: project, Platform: platform,
 			Deploy:  bundled(DeployOf(c.Labels), c.Labels),
-			Command: c.Command, Args: c.Args,
+			Command: c.Command, Args: c.Args, RepoTags: c.RepoTags,
 		})
 		if _, ok := byImage[c.ImageID]; !ok && c.ImageID != "" {
 			byImage[c.ImageID] = c
@@ -273,7 +273,7 @@ func (iv *Inventorier) images(ctx context.Context, r *report.Report, byImage map
 	if scanImage == nil {
 		scanImage = inventory.ScanImageTarball
 	}
-	refs := imageRefs(r.Containers)
+	refs := report.ImageRefs(r.Containers)
 	for n, id := range todo {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -290,7 +290,7 @@ func (iv *Inventorier) images(ctx context.Context, r *report.Report, byImage map
 			r.Images[id] = report.Inventory{Error: err.Error()}
 			continue
 		}
-		r.Images[id] = report.Inventory{Packages: toReport(pkgs), Source: origin.source, Revision: origin.revision, Start: origin.start}
+		r.Images[id] = report.Inventory{Packages: toReport(pkgs), Source: origin.source, Revision: origin.revision, Version: origin.version, Start: origin.start}
 	}
 	return nil
 }
@@ -344,7 +344,7 @@ func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container, refs [
 
 // exportAndScan exporte l'image dans un fichier temporaire, l'analyse, puis supprime le fichier.
 // Il lit aussi, dans sa configuration, d'où elle est construite (étiquettes OCI). refs : toutes
-// les références sous lesquelles l'image tourne (imageRefs).
+// les références sous lesquelles l'image tourne (report.ImageRefs).
 func (iv *Inventorier) exportAndScan(ctx context.Context, c docker.Container, refs []string,
 	scan func(context.Context, string) ([]inventory.Package, error),
 ) ([]inventory.Package, imageOrigin, error) {
@@ -363,21 +363,6 @@ func (iv *Inventorier) exportAndScan(ctx context.Context, c docker.Container, re
 	// sur toutes ses références, pas seulement sur le conteneur qui a servi à l'exporter.
 	inventory.ResolveMainVersion(pkgs, refs, o.source, o.version)
 	return pkgs, o, err
-}
-
-// imageRefs : par image (identifiant), les références distinctes sous lesquelles ses conteneurs
-// tournent, triées : la version lue dessus ne dépend pas de l'ordre des conteneurs.
-func imageRefs(cs []report.Container) map[string][]string {
-	refs := map[string][]string{}
-	for _, c := range cs {
-		if c.ImageID != "" && c.Image != "" && !slices.Contains(refs[c.ImageID], c.Image) {
-			refs[c.ImageID] = append(refs[c.ImageID], c.Image)
-		}
-	}
-	for _, r := range refs {
-		slices.Sort(r)
-	}
-	return refs
 }
 
 // coolifyLabels ne garde que les labels utiles au rattachement : les autres peuvent

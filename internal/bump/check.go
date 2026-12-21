@@ -213,7 +213,7 @@ func (c *Checker) imageTags(ctx context.Context, d Dep) ([]string, string, error
 	return tags, c.imageSource(ctx, d.Name+":"+d.Current), nil
 }
 
-// hostless : le nom d'image ne désigne aucun registre (« postiz-andy », « bitnami/redis ») : il
+// hostless : le nom d'image ne désigne aucun registre (« postiz-custom », « bitnami/redis ») : il
 // serait cherché sur Docker Hub. Un registre nommé (ghcr.io…) qui refuse est un registre privé
 // sans identifiants, à signaler comme tel.
 func hostless(image string) bool {

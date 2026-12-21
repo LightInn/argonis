@@ -96,7 +96,7 @@ func TestInspectNotPublished(t *testing.T) {
 			ListTags: func(context.Context, string) ([]string, error) { return nil, &transport.Error{StatusCode: code} },
 			Labels:   func(context.Context, string) map[string]string { return nil },
 		}
-		if _, err := c.Inspect(context.Background(), Dep{Kind: KindImage, Name: "postiz-andy", Current: "andy"}); !errors.Is(err, ErrNotPublished) {
+		if _, err := c.Inspect(context.Background(), Dep{Kind: KindImage, Name: "postiz-custom", Current: "local"}); !errors.Is(err, ErrNotPublished) {
 			t.Errorf("%d : %v", code, err)
 		}
 	}

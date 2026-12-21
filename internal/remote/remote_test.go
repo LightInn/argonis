@@ -100,7 +100,7 @@ func TestPairingFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out := e.call("POST", "/api/v1/pair", "", map[string]string{"code": pc, "device_name": "PC de Breval", "recipient": rcpt})
+	code, out := e.call("POST", "/api/v1/pair", "", map[string]string{"code": pc, "device_name": "PC de Bob", "recipient": rcpt})
 	if code != 200 || out["status"] != "pending" || out["verification"] != store.VerificationCode(pc, rcpt) {
 		t.Fatalf("appairage: %d %v", code, out)
 	}

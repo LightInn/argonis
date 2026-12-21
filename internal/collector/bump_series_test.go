@@ -14,14 +14,14 @@ import (
 )
 
 // Les conteneurs du serveur réel : elasticsearch 7.17 (dernière série 9), mariadb:11 qui suit sa
-// série, et postiz-andy:andy construite sur la machine, qu'aucun registre ne connaît.
+// série, et postiz-custom:local construite sur la machine, qu'aucun registre ne connaît.
 func TestContainersRecordSeriesAndLocalImages(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
 	if err := st.SyncTargets(ctx, "vps1", []store.Target{
 		{ID: "vps1/container:es", Kind: "container", Name: "es", Image: "elasticsearch:7.17.27", ImageDigest: "sha256:es"},
 		{ID: "vps1/container:db", Kind: "container", Name: "db", Image: "mariadb:11", ImageDigest: "sha256:db"},
-		{ID: "vps1/container:postiz", Kind: "container", Name: "postiz", Image: "postiz-andy:andy"},
+		{ID: "vps1/container:postiz", Kind: "container", Name: "postiz", Image: "postiz-custom:local"},
 	}, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +61,8 @@ func TestContainersRecordSeriesAndLocalImages(t *testing.T) {
 	if r := got["mariadb|"+store.FloatingRef("11", "sha256:db")]; r.Latest != store.FloatingRef("11", "sha256:db") {
 		t.Errorf("mariadb:11 doit se comparer par condensat : %+v", rows)
 	}
-	if r := got["postiz-andy|andy"]; r.Latest != store.NotPublished {
-		t.Errorf("postiz-andy : %+v", rows)
+	if r := got["postiz-custom|local"]; r.Latest != store.NotPublished {
+		t.Errorf("postiz-custom : %+v", rows)
 	}
 }
 

@@ -16,7 +16,7 @@ func TestStableName(t *testing.T) {
 	for in, want := range map[string]string{
 		"app123-104512345678":                      "app123",
 		"pw8s0ckogsks0cgcg4ccc8so-20261215T090115": "pw8s0ckogsks0cgcg4ccc8so",
-		"received-1-6dm2ebesczuc2oo50dbcdoev":      "received-1-6dm2ebesczuc2oo50dbcdoev",
+		"received-1-x7k2m9q4w1z8c5v3b6n0p2r4":      "received-1-x7k2m9q4w1z8c5v3b6n0p2r4",
 		"buildx_buildkit_coolify-railpack0":        "buildx_buildkit_coolify-railpack0",
 		"umami-svc456":                             "umami-svc456",
 		"postgres-16":                              "postgres-16",
@@ -90,12 +90,12 @@ func TestBuiltFromRepo(t *testing.T) {
 		image, uuid, repo string
 		want              bool
 	}{
-		{"wrew93fdjrmq:ac31a0b", "wrew93fdjrmq", "For-Hives/minemories", true},
-		{"wrew93fdjrmq_api:ac31a0b", "wrew93fdjrmq", "For-Hives/minemories", true},
+		{"k3vq8zt1mx0p:ac31a0b", "k3vq8zt1mx0p", "acme/app", true},
+		{"k3vq8zt1mx0p_api:ac31a0b", "k3vq8zt1mx0p", "acme/app", true},
 		{"ghcr.io/lightinn/blog:latest", "app123", "LightInn/blog", true},
 		{"registry.example.org/team/blog:1.2", "app123", "git@github.com:me/blog.git", true},
 		{"elestio/pocketbase:latest", "wgrlpvhf", "coollabsio/coolify", false},
-		{"dxflrs/garage:v2.3.0", "giynkbec", "For-Hives/minemories", false},
+		{"dxflrs/garage:v2.3.0", "hq4tnw7d", "acme/app", false},
 		{"postgres:17", "abc", "me/app", false},
 	} {
 		if got := builtFromRepo(c.image, c.uuid, c.repo); got != c.want {
@@ -124,7 +124,7 @@ func TestBuiltByCoolify(t *testing.T) {
 // commande proposée à copier.
 func TestValidImage(t *testing.T) {
 	for ref, want := range map[string]string{
-		"postiz-andy:andy": "postiz-andy:andy",
+		"postiz-custom:local": "postiz-custom:local",
 		"ghcr.io/x/runner:2.3@sha256:" + strings.Repeat("a", 64): "ghcr.io/x/runner:2.3@sha256:" + strings.Repeat("a", 64),
 		"nginx":              "nginx",
 		"x$(curl evil|sh):1": "",

@@ -17,7 +17,7 @@
 - **Jamais de secret dehors** : le jeton ne sort ni en HTML, ni en API, ni en MCP, ni en journal, ni en message d'erreur (test dédié).
 - Réglages : une entrée dans `settings.Fields`, prise en compte dans `Effective` et `valueOf` ; le collecteur relit avant chaque tour (`reloader` dans `cmd/argonis/main.go`). L'API et le MCP desktop lisent et écrivent les réglages **génériquement** : aucun changement Rust.
 - API : champs **additifs** seulement, documentés dans `docs/api.md`. Dashboard : CSP stricte, POST avec `HX-Request`, structs de page avec `Tab` et `Version`.
-- Pas de ligne d'attribution dans les commits. Ne commiter que ses fichiers ; le dépôt principal `/Users/brevallefloch/Desktop/repos/argonis` n'est pas à toucher : travailler dans le worktree `/Users/brevallefloch/Desktop/repos/argonis-connecteurs` (branche `feat/connecteur-depots`).
+- Pas de ligne d'attribution dans les commits. Ne commiter que ses fichiers ; le dépôt principal `~/repos/argonis` n'est pas à toucher : travailler dans le worktree `~/repos/argonis-connecteurs` (branche `feat/connecteur-depots`).
 - Aucun push ni PR sans l'accord de l'utilisateur.
 
 ## Review Focus

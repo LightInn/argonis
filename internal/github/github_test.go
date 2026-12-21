@@ -140,7 +140,7 @@ func TestCheck(t *testing.T) {
 	c := server(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/user":
-			_, _ = fmt.Fprint(w, `{"login":"breval"}`)
+			_, _ = fmt.Fprint(w, `{"login":"bob"}`)
 		case "/repos/o/r":
 			_, _ = fmt.Fprint(w, `{"full_name":"o/r","default_branch":"main"}`)
 		}

@@ -18,7 +18,7 @@ import (
 func TestImageTimeoutDoesNotBlockTheRound(t *testing.T) {
 	iv := Inventorier{TmpDir: t.TempDir(), ImageTimeout: 20 * time.Millisecond, Runtime: stuckRuntime{}}
 	r := report.Report{Images: map[string]report.Inventory{}}
-	byImage := map[string]docker.Container{"sha256:big": {Image: "postiz:andy", ImageID: "sha256:big"}, "sha256:ok": {Image: "redis:7", ImageID: "sha256:ok"}}
+	byImage := map[string]docker.Container{"sha256:big": {Image: "postiz:local", ImageID: "sha256:big"}, "sha256:ok": {Image: "redis:7", ImageID: "sha256:ok"}}
 	iv.ScanImage = func(ctx context.Context, tar string) ([]inventory.Package, error) {
 		if strings.Contains(tar, "big") {
 			<-ctx.Done()

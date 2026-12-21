@@ -139,15 +139,15 @@ func TestVariantTagsAreFloating(t *testing.T) {
 
 // Une image que son registre ne connaît pas, sans hôte ni condensat : construite sur la machine.
 func TestLocalImageAsksToRebuild(t *testing.T) {
-	a := onlyImage(t, imagePlan(t, "postiz-andy:andy", "", "",
-		[]LatestVersion{{Kind: "image", Name: "postiz-andy", Current: "andy", Latest: NotPublished}}))
-	if !a.LocalBuild || a.Floating || a.To != "" || a.Title != "Reconstruire l'image locale postiz-andy:andy" {
+	a := onlyImage(t, imagePlan(t, "postiz-custom:local", "", "",
+		[]LatestVersion{{Kind: "image", Name: "postiz-custom", Current: "local", Latest: NotPublished}}))
+	if !a.LocalBuild || a.Floating || a.To != "" || a.Title != "Reconstruire l'image locale postiz-custom:local" {
 		t.Errorf("action : %+v", a)
 	}
 	if s := joined(a); !strings.Contains(s, "construite localement") || strings.Contains(s, "version plus récente existe") || strings.Contains(s, "n'a pas pu vérifier") {
 		t.Errorf("étapes : %s", s)
 	}
-	if a.Command != "docker build --pull --no-cache -t postiz-andy:andy ." {
+	if a.Command != "docker build --pull --no-cache -t postiz-custom:local ." {
 		t.Errorf("commande : %q", a.Command)
 	}
 	// Une image Docker Hub pas encore vérifiée (ou d'un secondaire sans condensat) n'est pas locale.
@@ -157,7 +157,7 @@ func TestLocalImageAsksToRebuild(t *testing.T) {
 	}
 }
 
-// postiz-andy:andy est construite sur place par postiz-builder (dépôt git) et utilisée par le service
+// postiz-custom:local est construite sur place par postiz-builder (dépôt git) et utilisée par le service
 // postiz, sans dépôt : ses failles sont à vous et vont au geste de reconstruction du dépôt, où le
 // service s'ajoute.
 func TestImageBuiltNextDoorJoinsTheRepoRebuild(t *testing.T) {
@@ -166,15 +166,15 @@ func TestImageBuiltNextDoorJoinsTheRepoRebuild(t *testing.T) {
 	must(t, st.ReplacePackages(ctx, "image:postiz", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1", Location: "var/lib/dpkg/status"}}, ""))
 	must(t, st.SyncTargets(ctx, "vps1", []Target{
 		{
-			ID: "vps1/container:builder", Kind: "container", Name: "postiz-image", Image: "postiz-andy:andy", Source: "image:postiz",
-			CoolifyName: "postiz-builder", CoolifyProject: "Andy", CoolifyGit: "CinquinAndy/postiz andy",
+			ID: "vps1/container:builder", Kind: "container", Name: "postiz-image", Image: "postiz-custom:local", Source: "image:postiz",
+			CoolifyName: "postiz-builder", CoolifyProject: "Alice", CoolifyGit: "alice/postiz custom",
 		},
 		{
-			ID: "vps1/container:postiz", Kind: "container", Name: "postiz-up3c", Image: "postiz-andy:andy", Source: "image:postiz",
-			CoolifyName: "postiz", CoolifyProject: "Andy",
+			ID: "vps1/container:postiz", Kind: "container", Name: "postiz-up3c", Image: "postiz-custom:local", Source: "image:postiz",
+			CoolifyName: "postiz", CoolifyProject: "Alice",
 		},
 		{
-			ID: "vps1/container:other", Kind: "container", Name: "other", Image: "postiz-andy:andy", Source: "image:postiz",
+			ID: "vps1/container:other", Kind: "container", Name: "other", Image: "postiz-custom:local", Source: "image:postiz",
 			ImageDigest: "sha256:pub",
 		}, // même nom, mais tirée d'un registre : pas la même image
 	}, ""))
@@ -202,7 +202,7 @@ func TestImageBuiltNextDoorJoinsTheRepoRebuild(t *testing.T) {
 		if a.Kind == ActRebuild {
 			rebuild = a
 		}
-		if a.Kind == ActImage && strings.Contains(a.Title, "postiz-andy") && len(a.Targets) == 1 && a.Targets[0].ID != "vps1/container:other" {
+		if a.Kind == ActImage && strings.Contains(a.Title, "postiz-custom") && len(a.Targets) == 1 && a.Targets[0].ID != "vps1/container:other" {
 			t.Errorf("le service ne doit pas avoir son propre geste d'image : %+v", a)
 		}
 	}
@@ -217,7 +217,7 @@ func TestImageBuiltNextDoorJoinsTheRepoRebuild(t *testing.T) {
 // Les noms venus des cibles sont protégés dans les commandes à copier : jamais d'expansion du shell.
 func TestCommandsQuoteTargetNames(t *testing.T) {
 	for in, want := range map[string]string{
-		"postiz-andy:andy":     "postiz-andy:andy",
+		"postiz-custom:local":  "postiz-custom:local",
 		"ghcr.io/x/y:1@sha256": "ghcr.io/x/y:1@sha256",
 		"x$(curl e|sh):1":      `'x$(curl e|sh):1'`,
 		"it's":                 `'it'\''s'`,
@@ -242,8 +242,8 @@ func TestBuilderSetAsUsedPassesNothing(t *testing.T) {
 	st := openTest(t)
 	must(t, st.ReplacePackages(ctx, "image:postiz", []Pkg{{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1", Location: "var/lib/dpkg/status"}}, ""))
 	must(t, st.SyncTargets(ctx, "vps1", []Target{
-		{ID: "vps1/container:builder", Kind: "container", Name: "b", Image: "postiz-andy:andy", Source: "image:postiz", CoolifyGit: "CinquinAndy/postiz andy"},
-		{ID: "vps1/container:postiz", Kind: "container", Name: "postiz", Image: "postiz-andy:andy", Source: "image:postiz"},
+		{ID: "vps1/container:builder", Kind: "container", Name: "b", Image: "postiz-custom:local", Source: "image:postiz", CoolifyGit: "alice/postiz custom"},
+		{ID: "vps1/container:postiz", Kind: "container", Name: "postiz", Image: "postiz-custom:local", Source: "image:postiz"},
 	}, ""))
 	must(t, st.UpsertVuln(ctx, Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
 	must(t, st.SetPackageVulns(ctx, PkgKey{"Debian:12", "openssl", "3.0.1"}, []PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))

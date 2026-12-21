@@ -185,7 +185,7 @@ func TestOpenPRIdempotentExistingArgonisPR(t *testing.T) {
 	branch := strings.TrimPrefix(ref["ref"], "refs/heads/")
 	f.mu.Lock()
 	f.branchSHAs[branch] = "c1"
-	f.prNodes = prNode(31, "blefloch", branch, time.Now())
+	f.prNodes = prNode(31, "bob", branch, time.Now())
 	f.writes = nil
 	f.mu.Unlock()
 	res := b.OpenPR(context.Background(), opReq())
@@ -292,7 +292,7 @@ func TestOpenPRTickConsumesRequestAndStoresResult(t *testing.T) {
 
 func TestSyncPRsTracksArgonisBranches(t *testing.T) {
 	_ = github.BranchPrefix
-	gh := &fakeGH{prs: prNode(31, "blefloch", "argonis/infisical-v0-167-28-ab12cd", time.Now()), files: map[string]string{"31": tagPatch}}
+	gh := &fakeGH{prs: prNode(31, "bob", "argonis/infisical-v0-167-28-ab12cd", time.Now()), files: map[string]string{"31": tagPatch}}
 	srv := gh.start(t)
 	b, st := prBumper(t, srv, BumpRepo{Name: "infra", URL: "https://github.com/o/r.git"})
 	if err := b.SyncPRs(context.Background()); err != nil {

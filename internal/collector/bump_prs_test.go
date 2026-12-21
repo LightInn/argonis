@@ -143,7 +143,7 @@ func TestSyncPRsKeepsOldOnError(t *testing.T) {
 func TestSyncPRsIgnoresNonRenovate(t *testing.T) {
 	upd := time.Now().Add(-time.Hour)
 	f := &fakeGH{
-		prs:   prNode(1, "alice", "feature/x", upd) + "," + prNode(2, "renovate[bot]", "chore/deps", upd) + "," + prNode(3, "breval", "renovate/self-hosted", upd),
+		prs:   prNode(1, "alice", "feature/x", upd) + "," + prNode(2, "renovate[bot]", "chore/deps", upd) + "," + prNode(3, "bob", "renovate/self-hosted", upd),
 		files: map[string]string{"2": tagPatch, "3": tagPatch},
 	}
 	b, st := prBumper(t, f.start(t), infraRepo)

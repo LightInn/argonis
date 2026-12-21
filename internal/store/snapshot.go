@@ -739,7 +739,7 @@ type assembly struct {
 
 // builtHere : les images sans registre que construit sur place une cible issue d'un dépôt git
 // (application Coolify), par machine et référence. Un service voisin qui utilise la même image
-// (« postiz-andy:andy ») n'a pas de dépôt à lui, mais son image vient de celui-là. Une cible que
+// (« postiz-custom:local ») n'a pas de dépôt à lui, mais son image vient de celui-là. Une cible que
 // l'utilisateur a réglée sur « utilisé tel quel » ne transmet rien.
 func (in *snapInputs) builtHere() map[string]string {
 	var out map[string]string

@@ -41,6 +41,9 @@ type KernelState struct {
 	WaitingRelevant      int      // dont celles qui vous concernent
 	Exploited            []string // failles du noyau exploitées en vrai (KEV), corrigeables ou non
 	Urgent               bool     // une faille du noyau exploitée en vrai vous concerne
+	// OSEnded : le système de la machine n'est plus suivi par la sécurité (« Debian 11 ») : aucun
+	// noyau ne viendra, ses failles attendent pour rien (voir os_eol_actions.go) ; "" sinon.
+	OSEnded string
 }
 
 // isKernelFinding : une faille du noyau d'une machine (le paquet source « linux » et ses variantes).
@@ -71,6 +74,9 @@ func (k *kernelAcc) state(f *Finding) *KernelState {
 	s := k.states[f.TargetID]
 	if s == nil {
 		s = &KernelState{TargetID: f.TargetID, Name: displayTarget(f), Node: f.Node, Project: projectOf(f), State: KernelWaiting}
+		if f.OSEnd.Never() {
+			s.OSEnded = f.OSEnd.Name()
+		}
 		k.states[f.TargetID] = s
 	}
 	return s

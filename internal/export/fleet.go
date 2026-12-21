@@ -249,6 +249,10 @@ func (m *mdWriter) waiting(p store.ActionPlan) {
 		m.printf(", dont %d %s", p.WaitingExploited, plural(p.WaitingExploited, "exploitée", "exploitées"))
 	}
 	m.printf(" : rien à faire tant qu'il n'a pas livré.\n")
+	if p.WaitingNever > 0 {
+		m.printf("\n%s n'en %s jamais : %s plus suivi par la sécurité (voir les gestes « Migrer »).\n",
+			count(p.WaitingNever, "faille", "failles"), plural(p.WaitingNever, "aura", "auront"), plural(p.WaitingNever, "son système n'est", "leur système n'est"))
+	}
 }
 
 func lastSeen(x *store.Machine) string {

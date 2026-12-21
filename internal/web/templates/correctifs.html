@@ -4,7 +4,7 @@
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>À faire</span></p>
   {{with .Plan}}
   <h1>{{if not $.Overview.Targets}}Rien à faire <span class="quiet">: rien d'analysé pour l'instant</span>{{else if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} <span class="quiet">sur {{.Todo}}</span>{{else if .Todo}}{{.Todo}} {{plural .Todo "geste" "gestes"}}, rien d'urgent{{else}}Rien à faire <span class="quiet">ce soir</span>{{end}}</h1>
-  <p class="hero-sub">{{if not $.Overview.Targets}}Lancez la première analyse depuis l'<a href="/">Aperçu</a> : les gestes à faire apparaissent ici quand elle se termine.{{else if .Actions}}Ensemble, ils corrigent {{.Fixable}} {{plural .Fixable "faille" "failles"}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "autre attend" "autres attendent"}} un correctif de l'éditeur{{end}}.{{if .Decided}} {{.Decided}} {{plural .Decided "geste décidé est" "gestes décidés sont"}} à part, en bas.{{end}}{{else}}Aucune faille qui vous concerne n'a de correctif à poser{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "attend" "attendent"}} l'éditeur, Argonis vous dira quand il sort{{end}}.{{end}}</p>
+  <p class="hero-sub">{{if not $.Overview.Targets}}Lancez la première analyse depuis l'<a href="/">Aperçu</a> : les gestes à faire apparaissent ici quand elle se termine.{{else if .Actions}}Ensemble, ils corrigent {{.Fixable}} {{plural .Fixable "faille" "failles"}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "autre attend" "autres attendent"}} un correctif de l'éditeur{{if .WaitingNever}}, dont {{.WaitingNever}} pour rien : {{plural .WaitingNever "son système n'est" "leur système n'est"}} plus suivi par la sécurité{{end}}{{end}}.{{if .Decided}} {{.Decided}} {{plural .Decided "geste décidé est" "gestes décidés sont"}} à part, en bas.{{end}}{{else}}Aucune faille qui vous concerne n'a de correctif à poser{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "attend" "attendent"}} l'éditeur{{if .WaitingNever}} (dont {{.WaitingNever}} pour rien : système plus suivi par la sécurité){{else}}, Argonis vous dira quand il sort{{end}}{{end}}.{{end}}</p>
   {{end}}
   {{if .Overview.Targets}}<div class="hero-actions"><a class="btn secondary" href="/failles">Toutes les failles</a></div>{{end}}
 </header>
@@ -19,9 +19,10 @@
 
 
 {{/* Noyaux en attente : un seul avis pour toute la flotte, pour ne pas repousser les gestes. */}}
-{{$kw := 0}}{{range .Plan.Kernels}}{{if eq .State "waiting"}}{{$kw = sub $kw -1}}{{end}}{{end}}
-{{if eq $kw 1}}{{range .Plan.Kernels}}{{if eq .State "waiting"}}<p class="notice kernel-wait gap-top"><b>{{.Name}}</b> : rien à faire pour le noyau avant le prochain noyau de la distribution. {{template "kernelwait" .}}.</p>{{end}}{{end}}
-{{else if $kw}}<p class="notice kernel-wait gap-top">Rien à faire pour le noyau de {{$kw}} machines avant le prochain noyau de leur distribution.{{range .Plan.Kernels}}{{if eq .State "waiting"}} <b>{{.Name}}</b> : {{template "kernelwait" .}}.{{end}}{{end}}</p>{{end}}
+{{$kw := 0}}{{range .Plan.Kernels}}{{if and (eq .State "waiting") (not .OSEnded)}}{{$kw = sub $kw -1}}{{end}}{{end}}
+{{if eq $kw 1}}{{range .Plan.Kernels}}{{if and (eq .State "waiting") (not .OSEnded)}}<p class="notice kernel-wait gap-top"><b>{{.Name}}</b> : rien à faire pour le noyau avant le prochain noyau de la distribution. {{template "kernelwait" .}}.</p>{{end}}{{end}}
+{{else if $kw}}<p class="notice kernel-wait gap-top">Rien à faire pour le noyau de {{$kw}} machines avant le prochain noyau de leur distribution.{{range .Plan.Kernels}}{{if and (eq .State "waiting") (not .OSEnded)}} <b>{{.Name}}</b> : {{template "kernelwait" .}}.{{end}}{{end}}</p>{{end}}
+{{range .Plan.Kernels}}{{if and (eq .State "waiting") .OSEnded}}<p class="notice kernel-wait gap-top"><b>{{.Name}}</b> : aucun noyau corrigé ne viendra, {{.OSEnded}} n'est plus suivie par la sécurité : migrer le système (geste plus bas). {{template "kernelwait" .}}.</p>{{end}}{{end}}
 
 {{if .Ready}}
 <section>

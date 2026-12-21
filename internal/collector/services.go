@@ -46,8 +46,17 @@ func (c *Collector) refreshEOL(ctx context.Context) []string {
 		return nil
 	}
 	products, missing, err := c.Store.ServiceProducts(ctx)
-	if err != nil || len(products) == 0 {
+	if err != nil {
 		return warnIf(err)
+	}
+	// Les systèmes des machines et des images (Debian, Ubuntu, Alpine) : leur fin de support.
+	distros, dmissing, err := c.Store.DistroProducts(ctx)
+	if err != nil {
+		return warnIf(err)
+	}
+	products, missing = append(products, distros...), missing || dmissing
+	if len(products) == 0 {
+		return nil
 	}
 	if !missing && time.Since(feed.FetchedAt) < EOLMaxAge && feed.Error == "" {
 		return nil
@@ -82,7 +91,7 @@ func (c *Collector) fetchEOL(ctx context.Context, products []string) (map[string
 			continue
 		}
 		for _, x := range cs {
-			got[p] = append(got[p], store.EOLCycle{Cycle: x.Cycle, EOL: x.EOL, Ended: x.Ended, Latest: x.Latest})
+			got[p] = append(got[p], store.EOLCycle{Cycle: x.Cycle, EOL: x.EOL, Ended: x.Ended, Latest: x.Latest, Extended: x.Extended})
 		}
 	}
 	return got, firstErr

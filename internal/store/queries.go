@@ -200,6 +200,9 @@ type FindingPackage struct {
 	// Binaries : paquets binaires réellement installés pour ce paquet système (Package est
 	// le paquet source, celui des fiches : qemu pour qemu-utils). nil : inconnu ou sans objet.
 	Binaries []string
+	// OSEnd : le système du paquet (Debian 11…) n'est plus suivi par la sécurité, ou bientôt ;
+	// nil sinon (voir os_eol.go).
+	OSEnd *OSEnd
 
 	rankName, rankVersion uint64 // rangs alphabétiques de Package et Version (tri, voir rankParts)
 }

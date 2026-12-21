@@ -196,12 +196,13 @@ type pkgAgg struct {
 	bins        []string
 	binsUnknown bool
 	view        *FindingPackage // partie commune des constats de ce paquet, faite au premier
+	osEnd       *OSEnd          // son système n'est plus suivi par la sécurité (os_eol.go)
 }
 
 // findingPackage : la partie commune des constats du paquet k (une fois par paquet et source).
 func (a *pkgAgg) findingPackage(k PkgKey) *FindingPackage {
 	if a.view == nil {
-		a.view = &FindingPackage{Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs, Dep: a.dep, Via: a.via, Binaries: a.binaries()}
+		a.view = &FindingPackage{Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs, Dep: a.dep, Via: a.via, Binaries: a.binaries(), OSEnd: a.osEnd}
 	}
 	return a.view
 }
@@ -332,7 +333,7 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	for _, t := range in.targets {
 		used[t.Source] = true
 	}
-	if in.bySource, err = s.loadVulnerablePkgs(ctx, used); err != nil {
+	if err := s.loadPkgInputs(ctx, in, used); err != nil {
 		return nil, err
 	}
 	if in.vulns, err = s.loadVulnRows(ctx); err != nil {
@@ -362,6 +363,21 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	}
 	in.addCPE(ranges)
 	return in, nil
+}
+
+// ecosystems : les écosystèmes des paquets vulnérables lus.
+func (in *snapInputs) ecosystems() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, pkgs := range in.bySource {
+		for k := range pkgs {
+			if !seen[k.Ecosystem] {
+				seen[k.Ecosystem] = true
+				out = append(out, k.Ecosystem)
+			}
+		}
+	}
+	return out
 }
 
 func (s *Store) loadTargetSettings(ctx context.Context) (map[string]targetSetting, error) {

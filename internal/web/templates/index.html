@@ -10,7 +10,7 @@
   <p class="hero-sub">{{if or $.Status.Running $.Status.Pending}}Argonis inventorie la machine, ses conteneurs et ses pods : les premiers résultats arrivent dans quelques minutes.{{else}}Lancez la première analyse : Argonis inventorie la machine, ses conteneurs et ses pods, puis les rapproche des avis de sécurité.{{end}}</p>
   {{else if or .Urgent $useful}}
   <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} à faire{{else}}<em>{{$useful}}</em> {{plural $useful "geste" "gestes"}} à faire, rien d'urgent{{end}}</h1>
-  <p class="hero-sub">{{if .Urgent}}{{if gt $useful .Urgent}}{{sub $useful .Urgent}} {{plural (sub $useful .Urgent) "autre" "autres"}} ensuite{{else}}Rien d'autre ensuite{{end}}{{else}}À faire quand vous aurez un moment{{end}}{{if $maint}}, plus {{$maint}} d'entretien{{end}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}} l'éditeur{{end}}.</p>
+  <p class="hero-sub">{{if .Urgent}}{{if gt $useful .Urgent}}{{sub $useful .Urgent}} {{plural (sub $useful .Urgent) "autre" "autres"}} ensuite{{else}}Rien d'autre ensuite{{end}}{{else}}À faire quand vous aurez un moment{{end}}{{if $maint}}, plus {{$maint}} d'entretien{{end}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}} l'éditeur{{if .WaitingNever}}, dont {{.WaitingNever}} pour rien (système en fin de support){{end}}{{end}}.</p>
   {{else}}
   <h1>{{if $.Intrusions}}Aucune faille à corriger{{else}}Rien à faire <span class="quiet">ce soir</span>{{end}}</h1>
   <p class="hero-sub">Aucune faille qui vous concerne n'a de correctif à poser{{if $maint}} ; {{$maint}} {{plural $maint "geste" "gestes"}} d'entretien, quand vous voudrez{{end}}.</p>
@@ -32,7 +32,7 @@
 {{if and .Overview.Targets (not .Plan.Urgent) (not .Plan.Useful)}}<ul class="calm-facts" aria-label="En bref">
   <li><b>{{len .Overview.Targets}}</b><span>{{plural (len .Overview.Targets) "cible surveillée" "cibles surveillées"}}</span></li>
   {{if .History.Week.Resolved}}<li><b>{{.History.Week.Resolved}}</b><span>{{plural .History.Week.Resolved "faille traitée" "failles traitées"}} en 7 jours</span></li>{{end}}
-  {{if .Plan.Waiting}}<li><b>{{.Plan.Waiting}}</b><span>en attente de l'éditeur, Argonis vous prévient</span></li>{{end}}
+  {{if .Plan.Waiting}}{{if .Plan.WaitingNever}}<li><b>{{.Plan.WaitingNever}}</b><span>en attente pour rien : système plus suivi par la sécurité, <a href="/correctifs">à migrer</a></span></li>{{end}}{{if gt .Plan.Waiting .Plan.WaitingNever}}<li><b>{{sub .Plan.Waiting .Plan.WaitingNever}}</b><span>en attente de l'éditeur, Argonis vous prévient</span></li>{{end}}{{end}}
   {{if .Overview.Noise}}<li><b>{{.Overview.Noise}}</b><span>écartées comme bruit, <a href="/failles?relevance=noise">avec leur raison</a></span></li>{{end}}
 </ul>{{end}}
 {{range .Silent}}{{if eq .Role "primary"}}<p class="alert"><b>Le collecteur ne tourne plus</b>{{if not .LastSeen.IsZero}} depuis {{elapsed .LastSeen}}{{end}} : rien n'est analysé. Relancez-le avec <code>sudo systemctl restart argonis-collector</code>.</p>

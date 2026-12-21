@@ -1,0 +1,57 @@
+package web
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
+)
+
+// Une machine sous Debian 11 (fin de la LTS : 31 août 2026, une date passée pour de bon) : À
+// faire montre le geste de migration et dit que ses failles attendent pour rien, y compris
+// celles du noyau ; Failles leur donne l'étape « jamais ».
+func TestOSEndPages(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dpkg := "var/lib/dpkg/status"
+	must(st.ReplacePackages(ctx, "host:vieux", []store.Pkg{
+		{Ecosystem: "Debian:11", Name: "linux", Version: "5.10.237-1", Location: dpkg},
+		{Ecosystem: "Debian:11", Name: "libxml2", Version: "2.9.10+dfsg-6.7+deb11u4", Location: dpkg},
+	}, ""))
+	must(st.SyncTargets(ctx, "vieux", []store.Target{{ID: "vieux/host", Kind: "host", Name: "vieux", Source: "host:vieux", State: "running", KernelPkgs: []string{"linux 5.10.237-1"}}}, ""))
+	for _, id := range []string{"DEBIAN-K1", "DEBIAN-XML"} {
+		must(st.UpsertVuln(ctx, store.Vuln{ID: id, Summary: "faille " + id, Severity: "HIGH", Score: 7.5}))
+	}
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:11", Name: "linux", Version: "5.10.237-1"}, []store.PkgVuln{{VulnID: "DEBIAN-K1"}}))
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:11", Name: "libxml2", Version: "2.9.10+dfsg-6.7+deb11u4"}, []store.PkgVuln{{VulnID: "DEBIAN-XML"}}))
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := get(t, srv.Handler(), "GET", "/correctifs", nil)
+	for _, want := range []string{
+		"Migrer Debian 11 vers Debian 13 sur vieux",
+		"système en fin de support",
+		"dont 2 pour rien",
+		"aucun noyau corrigé ne viendra, Debian 11 n'est plus suivie",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("À faire sans %q", want)
+		}
+	}
+	if strings.Contains(body, "avant le prochain noyau de la distribution") {
+		t.Error("le noyau d'un système en fin de support n'attend pas le prochain noyau")
+	}
+	_, body, _ = get(t, srv.Handler(), "GET", "/failles?relevance=all&fold=0", nil)
+	if !strings.Contains(body, "jamais : système en fin de support") {
+		t.Error("Failles : l'étape « jamais » manque")
+	}
+}

@@ -117,6 +117,7 @@ type Action struct {
 	Service *ActionService // geste d'un service de l'hôte (voir services_actions.go)
 	Restart *ActionRestart // redémarrage nécessaire (ActRestart, et ce que le geste du noyau redémarre en plus)
 	Auto    *ActionAuto    // hôte qui installe seul ses correctifs (voir autoupdate_actions.go)
+	OS      *ActionOSEnd   // système en fin de support (ActOSEnd, voir os_eol_actions.go)
 	// CoolifyResources : gestes d'image et de reconstruction, les ressources Coolify de leurs cibles, que
 	// Coolify sait redéployer (voir redeploy.go).
 	CoolifyResources []ActionCoolify
@@ -218,6 +219,9 @@ type ActionPlan struct {
 	Fixable          int      // dont corrigeables par une action
 	Waiting          int      // sans correctif publié : rien à faire pour l'instant
 	WaitingExploited int      // dont exploitées en vrai
+	// WaitingNever : parmi les failles en attente, celles qui n'attendent que sur des systèmes en
+	// fin de support : aucun correctif ne viendra (voir os_eol_actions.go).
+	WaitingNever int
 	// Kernels : le noyau de chaque machine dont le noyau a des failles, y compris quand il n'y a rien
 	// à faire avant le prochain noyau de la distribution (ses failles sont alors en attente).
 	Kernels []KernelState
@@ -519,11 +523,12 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	pulledImages(acc)
 	unnamedTitles(acc)
 	groupRebuilds(acc, c)
+	never := osEndActions(acc, c, sn, links, now)
 	c.dropOnLatest(acc)
 	c.settle()
 	plan := ActionPlan{
 		Open: len(c.open), Fixable: len(c.fixable), Waiting: len(c.waiting), WaitingExploited: len(c.waitingKEV),
-		NoRepo: !bumps.hasRepos, Kernels: kern.list(acc),
+		NoRepo: !bumps.hasRepos, Kernels: kern.list(acc), WaitingNever: c.countWaiting(never),
 	}
 	for _, x := range acc {
 		a := x.finish(c.scopeVulns)
@@ -1493,6 +1498,8 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		return dbSteps(a, x)
 	case ActRestart:
 		return restartSteps(a, x.restart, target)
+	case ActOSEnd:
+		return osEndSteps(a, x)
 	case ActMitigate:
 		return []string{
 			noteMitigate,

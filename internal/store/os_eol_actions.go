@@ -1,0 +1,392 @@
+package store
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/LightInn/argonis/internal/relevance"
+)
+
+// Le geste d'un système en fin de support (ActOSEnd), un par version de distribution.
+//
+// « Debian 11 n'est plus suivie par la sécurité depuis le 31 août 2026, sur 2 instances et 5
+// images : migrer vers Debian 13 (37 failles en attente ne seront jamais corrigées). » Il porte
+// les machines et instances (migrer le système, une version à la fois) et les images (les
+// reconstruire sur une base suivie). Les reconstructions de ces images, regroupées ou non (voir
+// rebuild_groups.go), s'y fondent : reconstruire sur une base à jour de Debian 11 ne sert plus à
+// grand-chose, c'est la même reconstruction, sur Debian 13.
+//
+// Ses failles sans correctif restent comptées en attente (ActionPlan.Waiting), et celles qui
+// n'attendent que sur des systèmes en fin de support le sont aussi dans WaitingNever : aucun
+// correctif ne viendra. Le geste n'est pas urgent par lui-même (rien n'est exploité de plus), il
+// le devient s'il reprend une reconstruction urgente.
+//
+// Ubuntu après sa maintenance standard (OSPro) a le même geste, sans rien compter « jamais » :
+// les correctifs ne s'installent plus qu'avec Ubuntu Pro (ESM). Une machine qui a déjà des
+// paquets « +esm » l'a : pas de geste pour elle. Pendant la LTS de Debian, rien : les correctifs
+// arrivent par la même archive.
+
+// ActOSEnd : système d'une machine ou d'une image en fin de support : le migrer (os_eol_actions.go).
+const ActOSEnd = "os_eol"
+
+// ActionOSEnd : le système en fin de support d'un geste ActOSEnd, et ce qu'il touche.
+type ActionOSEnd struct {
+	*OSEnd
+
+	Machines  []string // machines (hôtes, VM), triées
+	Instances []string // instances Incus ou conteneurs Proxmox, triés
+	Images    []string // images (conteneurs, pods), triées
+	// Waiting : failles distinctes de ce système sur ces cibles sans correctif publié (en attente) ;
+	// WaitingRelevant : dont celles qui vous concernent.
+	Waiting, WaitingRelevant int
+
+	own bool // une des images est construite par vous (à reconstruire puis redéployer)
+}
+
+// osEndKey : un geste par version de distribution (« os_eol|debian:11 »).
+func osEndKey(o *OSEnd) string {
+	return ActOSEnd + "|" + strings.ToLower(o.Distro) + ":" + o.Version
+}
+
+// osEndGroup : un geste ActOSEnd en construction.
+type osEndGroup struct {
+	x                        *actAcc
+	machines, inst, images   map[string]bool
+	waiting, waitingRelevant map[string]bool
+	used, own                bool // images utilisées telles quelles, construites par vous
+}
+
+// osEndActions ajoute les gestes de fin de support, y fond les reconstructions des images de ces
+// systèmes, et renvoie les failles qui n'attendent que sur des systèmes en fin de support.
+// Appelé après groupRebuilds et avant settle.
+func osEndActions(acc map[string]*actAcc, c *planCounts, sn *snapshot, links map[string]targetLinks, now time.Time) map[string]bool {
+	var mine []*Finding
+	never, elsewhere := map[string]bool{}, map[string]bool{}
+	for i := range sn.findings {
+		f := &sn.findings[i]
+		if dismissedAt(f, now) || f.Relevance == relevance.Unused {
+			continue
+		}
+		ended := f.OSEnd != nil && isOSPackage(f)
+		if ended {
+			mine = append(mine, f)
+		}
+		switch {
+		case f.Fixed != "":
+		case ended && f.OSEnd.Never():
+			never[f.VulnID] = true
+		default:
+			elsewhere[f.VulnID] = true
+		}
+	}
+	groups := map[string]*osEndGroup{}
+	absorbRebuilds(acc, c, groups, mine)
+	for _, f := range mine {
+		groupFor(groups, acc, f.OSEnd, f.Ecosystem).add(f, links)
+	}
+	for _, g := range groups {
+		g.finish()
+	}
+	for v := range elsewhere {
+		delete(never, v)
+	}
+	return never
+}
+
+// absorbRebuilds fond dans le geste de leur système les reconstructions d'images en fin de
+// support : elles apportent leurs cibles, projets et failles corrigées.
+func absorbRebuilds(acc map[string]*actAcc, c *planCounts, groups map[string]*osEndGroup, mine []*Finding) {
+	byEco := map[string]*OSEnd{}
+	for _, f := range mine {
+		byEco[f.Ecosystem] = f.OSEnd
+	}
+	for _, k := range slices.Sorted(maps.Keys(acc)) {
+		x := acc[k]
+		if x.a.Kind != ActRebuild {
+			continue
+		}
+		// Son écosystème est celui de son premier constat : ses paquets système disent le sien.
+		i := slices.IndexFunc(slices.Sorted(maps.Keys(x.ecos)), func(e string) bool { return byEco[e] != nil })
+		if i < 0 {
+			continue
+		}
+		eco := slices.Sorted(maps.Keys(x.ecos))[i]
+		g := groupFor(groups, acc, byEco[eco], eco)
+		g.x.absorb(x)
+		// absorb nomme le projet d'une reconstruction seule ; un regroupement porte déjà les siens.
+		g.x.a.Projects = append(g.x.a.Projects, x.a.Projects...)
+		// Le geste d'un constat (GestureKeys) peut être l'une d'elles : elle reste retrouvable.
+		g.x.a.merged = append(append(g.x.a.merged, k), x.a.merged...)
+		if g.x.a.Deploy == nil {
+			g.x.a.Deploy = x.a.Deploy
+		}
+		g.own = true
+		c.moveFixes(x, k, g.x.a.ID)
+		delete(acc, k)
+	}
+}
+
+// countWaiting : parmi les failles en attente, celles de set.
+func (c *planCounts) countWaiting(set map[string]bool) int {
+	n := 0
+	for v := range set {
+		if c.waiting[v] {
+			n++
+		}
+	}
+	return n
+}
+
+// groupFor : le geste du système o, créé au premier besoin.
+func groupFor(groups map[string]*osEndGroup, acc map[string]*actAcc, o *OSEnd, eco string) *osEndGroup {
+	key := osEndKey(o)
+	if g := groups[key]; g != nil {
+		return g
+	}
+	x := &actAcc{
+		a:     Action{ID: key, Kind: ActOSEnd, Ecosystem: eco, OS: &ActionOSEnd{OSEnd: o}},
+		vulns: map[string]bool{}, targets: map[string]bool{}, replicas: map[string]int{}, via: map[string]int{},
+		ecos: map[string]bool{}, pkgs: map[string]bool{}, managers: map[string]bool{},
+	}
+	if old := acc[key]; old != nil {
+		x = old // ne devrait pas arriver : une seule source de cette clé
+	}
+	acc[key] = x
+	g := &osEndGroup{x: x, machines: map[string]bool{}, inst: map[string]bool{}, images: map[string]bool{}, waiting: map[string]bool{}, waitingRelevant: map[string]bool{}}
+	groups[key] = g
+	return g
+}
+
+// add range un constat d'un système en fin de support sous son geste.
+func (g *osEndGroup) add(f *Finding, links map[string]targetLinks) {
+	x := g.x
+	a := &x.a
+	if p := projectOf(f); a.Project == "" {
+		a.Project = p
+	} else if p != a.Project && !slices.Contains(a.memberProjects, p) {
+		a.memberProjects = append(a.memberProjects, p)
+	}
+	x.addTarget(f, links)
+	g.place(f)
+	if f.Fixed == "" {
+		g.waiting[f.VulnID] = true
+		if f.Relevance == relevance.Relevant {
+			g.waitingRelevant[f.VulnID] = true
+			a.Priority = max(a.Priority, f.Priority)
+		}
+	}
+}
+
+// place range la cible du constat : machine, instance (Incus, Proxmox) ou image.
+func (g *osEndGroup) place(f *Finding) {
+	switch {
+	case f.Kind == KindHost && f.Deploy != nil && f.Deploy.Instance != "":
+		g.inst[displayTarget(f)] = true
+	case f.Kind == KindHost:
+		g.machines[displayTarget(f)] = true
+	default:
+		img := NormImage(f.Image)
+		if img == "" {
+			img = displayTarget(f)
+		}
+		g.images[img] = true
+		g.used = g.used || f.Origin == OriginUsed
+		g.own = g.own || f.Origin != OriginUsed
+		if g.x.a.Deploy == nil {
+			g.x.a.Deploy = f.Deploy
+		}
+	}
+}
+
+// finish : les listes de l'ActionOSEnd, et les failles pertinentes que les reconstructions fondues corrigent.
+func (g *osEndGroup) finish() {
+	a := &g.x.a
+	if a.Project == "" && len(a.memberProjects) > 0 {
+		a.Project = a.memberProjects[0]
+	}
+	a.Relevant = 0
+	for _, rel := range g.x.vulns {
+		if rel {
+			a.Relevant++
+		}
+	}
+	oe := a.OS
+	oe.Machines, oe.Instances, oe.Images = sortedKeys(g.machines), sortedKeys(g.inst), sortedKeys(g.images)
+	oe.Waiting, oe.WaitingRelevant, oe.own = len(g.waiting), len(g.waitingRelevant), g.own
+	slices.SortFunc(a.Projects, func(p, q string) int { return cmp.Compare(strings.ToLower(p), strings.ToLower(q)) })
+	a.Projects = slices.DeleteFunc(slices.Compact(a.Projects), func(p string) bool { return p == "" })
+	// L'étape de redéploiement ne nomme un outil que pour une seule image construite par vous.
+	if len(oe.Images) != 1 || !g.own {
+		a.Deploy = nil
+	}
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// osEndSteps : le titre, puis les étapes : ce qui est vrai du système, les machines à migrer,
+// les images à reconstruire.
+func osEndSteps(a *Action, x *actAcc) ([]string, string) {
+	oe := a.OS
+	if oe == nil || oe.OSEnd == nil {
+		return nil, ""
+	}
+	a.Title = osEndTitle(oe)
+	steps := []string{osEndState(oe)}
+	if s := osEndPaid(oe); s != "" {
+		steps = append(steps, s)
+	}
+	if n := len(oe.Machines) + len(oe.Instances); n > 0 {
+		steps = append(steps, osMachinesStep(oe))
+	}
+	if len(oe.Images) > 0 {
+		steps = append(steps, osImagesStep(oe))
+		steps = append(steps, sameBaseStep(a)...)
+		if oe.own {
+			steps = append(steps, redeploySteps(a, x)...)
+		}
+	}
+	if oe.Offline {
+		steps = append(steps, "Date tirée du repli embarqué dans Argonis : endoflife.date n'a pas encore pu être lu.")
+	}
+	return steps, ""
+}
+
+// osEndTitle : « Migrer Debian 11 vers Debian 13 sur 2 instances et 5 images (plus suivie par
+// la sécurité depuis août 2026) ».
+func osEndTitle(oe *ActionOSEnd) string {
+	to := cmp.Or(oe.NextName(), "une version suivie")
+	where := osWhere(oe)
+	if oe.Phase == OSPro {
+		return "Migrer " + oe.Name() + " vers " + to + where + ", ou activer Ubuntu Pro (maintenance standard finie depuis " + monthYear(oe.EOL) + ")"
+	}
+	return "Migrer " + oe.Name() + " vers " + to + where + " (plus suivie par la sécurité depuis " + monthYear(oe.EOL) + ")"
+}
+
+// osWhere : « sur web1 », « sur 2 instances et 5 images ».
+func osWhere(oe *ActionOSEnd) string {
+	var parts []string
+	one := ""
+	for _, p := range []struct {
+		names []string
+		many  string
+	}{{oe.Machines, "machines"}, {oe.Instances, "instances"}, {oe.Images, "images"}} {
+		switch n := len(p.names); n {
+		case 0:
+		case 1:
+			parts, one = append(parts, "1 "+strings.TrimSuffix(p.many, "s")), p.names[0]
+		default:
+			parts = append(parts, strconv.Itoa(n)+" "+p.many)
+		}
+	}
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		if one != "" {
+			return " sur " + one
+		}
+		return " sur " + parts[0]
+	}
+	return " sur " + strings.Join(parts[:len(parts)-1], ", ") + " et " + parts[len(parts)-1]
+}
+
+// osEndState : ce qui est vrai du système, et ce que ça veut dire pour ses failles en attente.
+func osEndState(oe *ActionOSEnd) string {
+	var s string
+	if oe.Phase == OSPro {
+		s = oe.Name() + " n'a plus de maintenance standard depuis le " + dayMonthYear(oe.EOL) + " : ses correctifs de sécurité ne s'installent plus qu'avec Ubuntu Pro (ESM), jusqu'au " + dayMonthYear(oe.Extended) + "."
+		if oe.Waiting > 0 {
+			s += " " + failles(oe.Waiting) + " en attente sur ces cibles ne seront corrigées qu'avec lui" + relevantPart(oe) + "."
+		}
+		return s
+	}
+	s = osEndedSentence(oe.OSEnd) + "."
+	if oe.Waiting > 0 {
+		by := ""
+		if oe.Paid {
+			by = " par " + oe.Distro
+		}
+		s += " " + failles(oe.Waiting) + " en attente sur ces cibles ne seront jamais corrigées" + by + relevantPart(oe) + "."
+	}
+	return s
+}
+
+// osEndedSentence : « Debian 11 n'est plus suivie par la sécurité depuis le 31 août 2026 ».
+func osEndedSentence(o *OSEnd) string {
+	s := o.Name() + " n'est plus suivie par la sécurité depuis le " + dayMonthYear(o.EOL)
+	if o.Distro == distroDebian {
+		s = o.Name() + " n'est plus suivie par la sécurité de Debian, LTS comprise, depuis le " + dayMonthYear(o.EOL)
+	}
+	return s
+}
+
+// migrateTo : « Migrer vers Debian 13. » ("" sans version suivie connue).
+func migrateTo(o *OSEnd) string {
+	if o.Next == "" {
+		return ""
+	}
+	return " Migrer vers " + o.NextName() + "."
+}
+
+func failles(n int) string {
+	if n == 1 {
+		return "1 faille"
+	}
+	return strconv.Itoa(n) + " failles"
+}
+
+func relevantPart(oe *ActionOSEnd) string {
+	if oe.WaitingRelevant == 0 || oe.WaitingRelevant == oe.Waiting {
+		return ""
+	}
+	return " (dont " + strconv.Itoa(oe.WaitingRelevant) + " qui vous " + map[bool]string{true: "concerne", false: "concernent"}[oe.WaitingRelevant == 1] + ")"
+}
+
+// osEndPaid : le support payant qui couvre encore le système, sans le présenter comme acquis.
+func osEndPaid(oe *ActionOSEnd) string {
+	if !oe.Paid {
+		return ""
+	}
+	return "Un support payant (ELTS, par Freexian) publie encore des correctifs jusqu'au " + dayMonthYear(oe.Extended) + ", par une autre archive : si vous l'avez souscrit, Argonis ne le voit pas, et ce geste peut attendre."
+}
+
+// osMachinesStep : migrer les machines et instances, selon la distribution.
+func osMachinesStep(oe *ActionOSEnd) string {
+	names := append(slices.Clone(oe.Machines), oe.Instances...)
+	s := "Sur " + strings.Join(names, ", ") + " : "
+	to := cmp.Or(oe.Next, "la version suivie")
+	switch oe.Distro {
+	case distroDebian:
+		s += "passer à la version suivante, une à la fois jusqu'à Debian " + to + " (changer le nom de la version dans /etc/apt/sources.list, puis apt update && apt full-upgrade), en suivant les notes de publication de chacune."
+	case distroUbuntu:
+		s += "sudo do-release-upgrade, d'une LTS à la suivante jusqu'à Ubuntu " + to + "."
+		if oe.Phase == OSPro {
+			s += " Ou, en attendant, sudo pro attach : Ubuntu Pro est gratuit pour un usage personnel, jusqu'à 5 machines."
+		}
+	default:
+		s += "remplacer la branche dans /etc/apk/repositories (v" + oe.Version + " → v" + to + "), puis apk update && apk upgrade --available, puis redémarrer."
+	}
+	if len(oe.Instances) > 0 {
+		s += " Prendre d'abord un instantané de chaque instance, pour revenir en arrière d'une commande."
+	} else {
+		s += " Sauvegarder d'abord."
+	}
+	return s
+}
+
+// osImagesStep : reconstruire les images sur une base suivie.
+func osImagesStep(oe *ActionOSEnd) string {
+	base := strings.ToLower(oe.Distro) + ":" + cmp.Or(oe.Next, "<version suivie>")
+	return "Images " + strings.Join(oe.Images, ", ") + " : les reconstruire sur une base suivie (FROM " + base + ", ou la même image d'éditeur dans une version construite sur cette base), puis vérifier l'application : une nouvelle version du système change aussi ses bibliothèques."
+}

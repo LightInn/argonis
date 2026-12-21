@@ -40,3 +40,24 @@ func TestEOLCycles(t *testing.T) {
 		t.Error("404 accepté")
 	}
 }
+
+// Les systèmes : « eol » (Debian : fin de la LTS) et « extendedSupport » (ELTS, ESM), une date
+// ou false.
+func TestEOLCyclesExtended(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `[
+			{"cycle":"11","codename":"Bullseye","eol":"2026-08-31","support":"2024-08-14","extendedSupport":"2031-06-30","latest":"11.11"},
+			{"cycle":"6","eol":"2016-02-29","extendedSupport":false}]`)
+	}))
+	defer srv.Close()
+	cs, err := NewEOL(srv.URL, "test").Cycles(context.Background(), "debian")
+	if err != nil || len(cs) != 2 {
+		t.Fatalf("branches : %+v, %v", cs, err)
+	}
+	if cs[0].EOL.Format("2006-01-02") != "2026-08-31" || cs[0].Extended.Format("2006-01-02") != "2031-06-30" {
+		t.Errorf("Debian 11 : %+v", cs[0])
+	}
+	if !cs[1].Extended.IsZero() {
+		t.Errorf("sans support étendu : %+v", cs[1])
+	}
+}

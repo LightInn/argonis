@@ -32,6 +32,9 @@ type Plan struct {
 	Kernels []KernelState `json:"kernels"`
 	// Decided : actions sur lesquelles une décision tient (ajouté en v0.14) : non urgentes, à part.
 	Decided int `json:"decided"`
+	// WaitingNever : parmi waiting, les failles qui n'attendent que sur des systèmes en fin de
+	// support (ajouté en v0.17) : aucun correctif ne viendra.
+	WaitingNever int `json:"waiting_never"`
 }
 
 // ActionRestart : la machine attend un redémarrage (reboot, demandé par packages quand la
@@ -81,6 +84,9 @@ type KernelState struct {
 	WaitingRelevant int      `json:"waiting_relevant"`
 	Exploited       []string `json:"exploited"`
 	Urgent          bool     `json:"urgent"`
+	// OSEnded (v0.17) : le système de la machine n'est plus suivi par la sécurité (« Debian 11 ») :
+	// aucun noyau ne viendra ; absent sinon.
+	OSEnded string `json:"os_ended,omitempty"`
 }
 
 // Action est un geste et ce qu'il corrige.
@@ -135,6 +141,8 @@ type Action struct {
 	// Auto : pour un geste `host`, la machine installe seule ses correctifs (unattended-upgrades,
 	// dnf-automatic) et c'est ce qui décide du geste (ajouté en v0.14, absent sinon).
 	Auto *ActionAuto `json:"auto,omitempty"`
+	// OS : pour un geste `os_eol`, le système en fin de support (ajouté en v0.17, absent sinon).
+	OS *ActionOSEnd `json:"os,omitempty"`
 	// Ajoutés en v0.11, absents quand ils ne s'appliquent pas. Floating : image suivie par un tag
 	// flottant (latest, s6, ou « 11 » qui suit sa série), vérifiée par condensat ; Numbered : sa
 	// dernière version numérotée publiée. Series / NextSeries : la série en cours (« 7.17 ») et la
@@ -229,11 +237,11 @@ func PlanOf(p store.ActionPlan) Plan {
 	// Les PR prêtes à fusionner d'abord, sans changer l'ordre de priorité dans chaque groupe.
 	p.Actions = slices.Clone(p.Actions)
 	store.ReadyFirst(p.Actions)
-	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo, Kernels: []KernelState{}, Decided: p.Decided}
+	out := Plan{Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo, Kernels: []KernelState{}, Decided: p.Decided, WaitingNever: p.WaitingNever}
 	for _, k := range p.Kernels {
 		out.Kernels = append(out.Kernels, KernelState{
 			TargetID: k.TargetID, Name: k.Name, Node: k.Node, State: k.State, Action: k.Action, Fixes: k.Fixes,
-			Waiting: k.Waiting, WaitingRelevant: k.WaitingRelevant, Exploited: nonNil(k.Exploited), Urgent: k.Urgent,
+			Waiting: k.Waiting, WaitingRelevant: k.WaitingRelevant, Exploited: nonNil(k.Exploited), Urgent: k.Urgent, OSEnded: k.OSEnded,
 		})
 	}
 	for _, a := range p.Actions {
@@ -268,6 +276,7 @@ func PlanOf(p store.ActionPlan) Plan {
 		x.Restart = restartOf(a.Restart)
 		x.Places = placesOf(a.Places)
 		x.Auto = autoOf(a.Auto)
+		x.OS = osEndOf(a.OS)
 		x.Decision = decisionOf(a.Decision)
 		out.Actions = append(out.Actions, x)
 	}

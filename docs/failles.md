@@ -43,6 +43,17 @@ L'action dit aussi **où** agir, selon le déploiement de la cible :
 
 **Sans correctif.** Les failles sans version corrigée publiée ne sont pas listées : elles sont comptées « en attente d'un correctif », consultables dans **Failles**. Seule exception : une faille exploitée en vrai sur une cible exposée, pour laquelle l'action est de réduire l'exposition en attendant. La page de chaque cible reprend ses actions.
 
+**Système en fin de support.** Une machine, une instance Incus ou Proxmox, ou une image sous une version de Debian, d'Ubuntu ou d'Alpine que la sécurité ne suit plus ne recevra plus de correctif : ses failles en attente attendent pour rien. Un geste par version de système le dit, pour toutes les cibles qui la portent : « Migrer Debian 11 vers Debian 13 sur 1 machine, 2 instances et 5 images (plus suivie par la sécurité depuis août 2026) », avec le nombre de failles en attente qui ne seront jamais corrigées.
+
+- Les machines et instances se migrent une version à la fois (`apt full-upgrade` après changement de version dans `sources.list`, `do-release-upgrade` d'une LTS à la suivante, branche de `/etc/apk/repositories`), après une sauvegarde ou un instantané.
+- Les images se reconstruisent sur une base suivie (`FROM debian:13`), ou passent à une version de l'image d'éditeur construite sur cette base. Les reconstructions de ces images, regroupées ou non, sont fondues dans ce geste : c'est la même reconstruction, sur la version suivante.
+- Ce qui compte, pour chaque distribution :
+  - **Debian** : pendant la LTS, les correctifs arrivent par la même archive, sans rien faire : pas de geste. Après la LTS, le geste dit aussi si un support payant (ELTS) court encore : Argonis ne voit pas s'il est souscrit.
+  - **Ubuntu** : après la maintenance standard, les correctifs ne s'installent plus qu'avec Ubuntu Pro (ESM). Le geste propose de migrer ou d'activer Ubuntu Pro, et ne compte rien « jamais ». Une machine qui a déjà des paquets `+esm` l'a : pas de geste pour elle. Après ESM, ou pour une version non LTS finie, c'est la fin, comme pour Debian.
+  - **Alpine** : à la fin de la branche, plus rien.
+- L'étape de ces failles devient « jamais : système en fin de support », et le plan compte à part celles qui n'attendent que sur de tels systèmes. Le geste n'est pas urgent par lui-même. Il le devient s'il reprend une reconstruction urgente.
+- Les dates viennent d'[endoflife.date](https://endoflife.date), lu une fois par jour avec les services. Sans accès au réseau, ou avant la première lecture, Argonis se sert d'un repli embarqué, daté de sa version, et le geste le dit.
+
 Directe ou indirecte : l'inventaire lit les manifestes et lockfiles (`package.json`, `package-lock.json`, `pnpm-lock.yaml`, `pyproject.toml`, `requirements*.txt`, `Pipfile`, `go.mod`, `composer.json`, `Cargo.toml`, `Gemfile`, `pom.xml`) pour savoir quels paquets votre projet déclare et quelles dépendances directes tirent les autres.
 
 La priorité (0 à 100) qui ordonne tout cela est expliquée dans [Alertes et rapport](alertes.md#priorité).
@@ -82,6 +93,7 @@ La fiche de la cible montre son exposition et les adresses de sa machine.
 Sous la version corrigée, chaque faille affiche son **étape** :
 
 - **exposé** : aucune version corrigée publiée ;
+- **jamais : système en fin de support** : aucune version corrigée publiée, et la version de la distribution n'est plus suivie par la sécurité : il n'en viendra pas ;
 - **corrigé en amont** : le correctif existe mais l'image est utilisée telle quelle, c'est à son éditeur de le livrer ;
 - **installable** : vous pouvez mettre à jour ;
 - **déployé** : une faille suivie a disparu ; **vérifié** quand la cible a été réinventoriée sans elle pendant 24 h ;

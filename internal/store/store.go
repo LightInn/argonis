@@ -314,6 +314,8 @@ var columnMigrations = []columnMigration{
 	addColumn("targets", "cloud", `TEXT NOT NULL DEFAULT ''`),
 	// Tag d'image déplacé : l'image à jour est déjà sur la machine, le conteneur tourne sur l'ancienne.
 	addColumn("targets", "tag_moved", `INTEGER NOT NULL DEFAULT 0`),
+	// Fin du support étendu d'une branche (ELTS de Debian, ESM d'Ubuntu : voir os_eol.go).
+	addColumn("eol_cycles", "extended", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

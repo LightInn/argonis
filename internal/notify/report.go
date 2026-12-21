@@ -26,6 +26,7 @@ type Report struct {
 	Decided     int       // gestes décidés (en cours, reportés, risque accepté) : ni urgents ni à faire
 	Waiting     int       // failles sans correctif publié : à l'éditeur de livrer
 	WaitingKEV  int       // dont exploitées en vrai
+	Never       int       // dont sur des systèmes en fin de support : aucun correctif ne viendra
 	Silent      []Silence // machines silencieuses
 	Added       []string  // machines arrivées cette semaine
 	Unverified  []string  // machines dont le contrôle d'intrusion ne prouve rien
@@ -113,7 +114,7 @@ func folderReport(ctx context.Context, st *store.Store, r Report) (Report, error
 }
 
 func addPlan(r *Report, plan store.ActionPlan) {
-	r.Waiting, r.WaitingKEV = plan.Waiting, plan.WaitingExploited
+	r.Waiting, r.WaitingKEV, r.Never = plan.Waiting, plan.WaitingExploited, plan.WaitingNever
 	for _, a := range plan.Actions {
 		switch {
 		case a.Decided():
@@ -210,6 +211,9 @@ func (r Report) Text() string {
 		l := fmt.Sprintf("Éditeur : %s sans correctif publié", plural(r.Waiting, "faille"))
 		if r.WaitingKEV > 0 {
 			l += fmt.Sprintf(" (dont %d exploitée%s)", r.WaitingKEV, s(r.WaitingKEV))
+		}
+		if r.Never > 0 {
+			l += fmt.Sprintf(" ; %d n'en aur%s jamais : système en fin de support", r.Never, map[bool]string{true: "a", false: "ont"}[r.Never == 1])
 		}
 		lines = append(lines, l+".")
 	}

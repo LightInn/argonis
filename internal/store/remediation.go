@@ -55,8 +55,17 @@ func (f Finding) Stage() string {
 	return StageAvailable
 }
 
-// StageLabel renvoie le libellé de l'étape du constat.
-func (f Finding) StageLabel() string { return StageLabel(f.Stage()) }
+// StageLabel renvoie le libellé de l'étape du constat. Sans correctif, sur un système que la
+// sécurité ne suit plus, il n'y a rien à attendre : « jamais ».
+func (f Finding) StageLabel() string {
+	if f.Fixed == "" && f.OSEnd.Never() {
+		return labelNever
+	}
+	return StageLabel(f.Stage())
+}
+
+// labelNever : l'étape d'une faille sans correctif sur un système en fin de support.
+const labelNever = "jamais : système en fin de support"
 
 // Options de remédiation, dans l'ordre de l'interface.
 const (
@@ -127,6 +136,9 @@ func (f Finding) updateRemedy() Remedy {
 		up.Detail = "Correctif publié (" + f.Package + " " + f.Fixed + ") : prendre la dernière version de l'image, ou attendre que l'éditeur la publie."
 	default:
 		up.Detail = "Aucune version corrigée n'est publiée pour " + f.Package + " : surveiller l'avis."
+		if f.OSEnd.Never() {
+			up.Detail = osEndedSentence(f.OSEnd) + " : aucun correctif ne viendra pour " + f.Package + "." + migrateTo(f.OSEnd)
+		}
 	}
 	return up
 }

@@ -309,6 +309,8 @@ type EOLCycle struct {
 	EOL    time.Time // fin de support (zéro : pas de date)
 	Ended  bool      // plus maintenue (sans date connue)
 	Latest string    // dernière version publiée de la branche
+	// Extended : fin du support étendu (systèmes : ELTS de Debian, ESM d'Ubuntu ; zéro : aucun).
+	Extended time.Time
 }
 
 // eolText : la fin de support telle qu'enregistrée (date, « true » sans date, vide).
@@ -332,8 +334,8 @@ func (s *Store) ReplaceEOL(ctx context.Context, cycles map[string][]EOLCycle) er
 				return err
 			}
 			for _, c := range cs {
-				if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO eol_cycles(product, cycle, eol, latest) VALUES (?, ?, ?, ?)`,
-					product, c.Cycle, c.eolText(), c.Latest); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO eol_cycles(product, cycle, eol, latest, extended) VALUES (?, ?, ?, ?, ?)`,
+					product, c.Cycle, c.eolText(), c.Latest, dateText(c.Extended)); err != nil {
 					return err
 				}
 				n++

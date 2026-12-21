@@ -23,6 +23,42 @@ func (f *fakeEOL) Cycles(_ context.Context, product string) ([]intel.EOLCycle, e
 	return []intel.EOLCycle{{Cycle: "15", Latest: "15.9", EOL: time.Date(2027, 11, 11, 0, 0, 0, 0, time.UTC)}}, nil
 }
 
+// Les systèmes de l'inventaire (Debian, Ubuntu, Alpine) sont demandés aussi, avec leur support
+// étendu, même sans aucun service.
+func TestRefreshEOLDistros(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.ReplacePackages(ctx, "host:old", []store.Pkg{{Ecosystem: "Debian:11", Name: "openssl", Version: "1.1.1w-0+deb11u1"}}, ""))
+	must(st.ReplacePackages(ctx, "image:alp", []store.Pkg{{Ecosystem: "Alpine:v3.18", Name: "musl", Version: "1.2.4-r2"}}, ""))
+	must(st.SyncTargets(ctx, "old", []store.Target{{ID: "old/host", Kind: store.KindHost, Name: "old", Source: "host:old"}}, ""))
+	eol := &distroEOL{}
+	c := &Collector{Store: st, EOL: eol}
+	if w := c.refreshEOL(ctx); len(w) != 0 {
+		t.Fatalf("avertissements : %v", w)
+	}
+	if !slices.Equal(eol.asked, []string{"alpine", "debian"}) {
+		t.Errorf("produits demandés : %v", eol.asked)
+	}
+	eol.asked = nil
+	c.refreshEOL(ctx)
+	if len(eol.asked) != 0 {
+		t.Errorf("relu sans raison : %v", eol.asked)
+	}
+}
+
+type distroEOL struct{ asked []string }
+
+func (f *distroEOL) Cycles(_ context.Context, product string) ([]intel.EOLCycle, error) {
+	f.asked = append(f.asked, product)
+	return []intel.EOLCycle{{Cycle: "11", EOL: time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), Extended: time.Date(2031, 6, 30, 0, 0, 0, 0, time.UTC)}}, nil
+}
+
 // Seuls les produits présents sur les machines sont demandés ; un produit en échec n'empêche
 // pas les autres et se redemande au tour suivant ; la source coupée oublie tout.
 func TestRefreshEOL(t *testing.T) {

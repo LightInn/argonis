@@ -88,8 +88,8 @@ type ubuntuCVE struct {
 
 var isoDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
-// ParseUbuntuCVE lit une fiche : « ignored » (ne sera pas corrigée, ou version en fin de
-// support standard) et « deferred » (correctif reporté). Les autres états (needed,
+// ParseUbuntuCVE lit une fiche : « ignored » (ne sera pas corrigée) et « deferred » (correctif
+// reporté). « ignored » pour fin de vie ou de support standard de la version n'est pas retenu. Les autres états (needed,
 // needs-triage, pending, released, not-affected) ne sont pas des décisions de laisser la faille.
 func ParseUbuntuCVE(r io.Reader, cve string, ecosystems []string) ([]DistroStatus, error) {
 	var c ubuntuCVE
@@ -108,11 +108,10 @@ func ParseUbuntuCVE(r io.Reader, cve string, ecosystems []string) ([]DistroStatu
 	return out, nil
 }
 
-// appendUbuntu ajoute la décision pour chaque écosystème demandé de la version ver. Ubuntu Pro
-// corrige après la fin du support standard : la fin de vie ne vaut pas pour lui.
+// appendUbuntu ajoute la décision pour chaque écosystème demandé de la version ver.
 func appendUbuntu(out []DistroStatus, ecosystems []string, ver string, d DistroStatus) []DistroStatus {
 	for _, eco := range ecosystems {
-		if ubuntuVersion(eco) == ver && (d.Status != DistroEOL || !strings.Contains(eco, ":Pro:")) {
+		if ubuntuVersion(eco) == ver {
 			d.Ecosystem = eco
 			out = append(out, d)
 		}
@@ -128,7 +127,9 @@ func ubuntuDecision(status, desc string) (st, note string) {
 	switch status {
 	case "ignored":
 		if strings.Contains(d, "end of life") || strings.Contains(d, "end of standard support") {
-			return DistroEOL, desc
+			// Toute la version n'est plus suivie : aucune de ses failles ne sera corrigée, elle est
+			// plus exposée, pas moins. Ce n'est jamais une raison de ranger la faille.
+			return "", ""
 		}
 		return DistroIgnored, desc
 	case "deferred":

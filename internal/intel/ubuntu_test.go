@@ -38,14 +38,16 @@ func TestParseUbuntuCVE(t *testing.T) {
 		{Ecosystem: "Ubuntu:24.04", Source: "libxml2", CVE: "CVE-2016-20012", Status: DistroPostponed, Note: "waiting on upstream"},
 		{Ecosystem: "Ubuntu:24.04", Source: "openssl", CVE: "CVE-2016-20012", Status: DistroPostponed}, // lien amont : pas de note
 	}
-	// focal « end of life » ne vaut pas pour Ubuntu Pro (qui corrige encore) ; trusty, upstream
-	// et Debian ne sont pas demandés ; needed, not-affected et released ne sont pas des décisions.
+	// focal « end of life » : la version n'est plus suivie, ce n'est pas une raison de ranger la
+	// faille ; trusty, upstream et Debian ne sont pas demandés ; needed, not-affected et released
+	// ne sont pas des décisions.
 	if !slices.Equal(got, want) {
 		t.Fatalf("décisions :\n got %+v\nwant %+v", got, want)
 	}
-	got, _ = ParseUbuntuCVE(strings.NewReader(ubuntuSample), "CVE-2016-20012", []string{"Ubuntu:20.04"})
-	if len(got) != 1 || got[0].Status != DistroEOL {
-		t.Fatalf("fin de vie : %+v", got)
+	for _, eco := range []string{"Ubuntu:20.04", "Ubuntu:14.04"} {
+		if got, _ := ParseUbuntuCVE(strings.NewReader(ubuntuSample), "CVE-2016-20012", []string{eco}); len(got) != 0 {
+			t.Fatalf("fin de support de %s gardée : %+v", eco, got)
+		}
 	}
 }
 

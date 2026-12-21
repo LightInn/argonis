@@ -49,12 +49,13 @@ type onboardStep struct {
 
 // onboarding : l'étape à proposer (nil : rien à proposer).
 //
-// Rien non plus dans la vue d'un dossier (l'installation concerne toute la flotte), ni quand
+// Rien pour une session de lecture (elle ne peut rien régler), rien non plus dans la vue d'un
+// dossier (l'installation concerne toute la flotte), ni quand
 // les réglages enregistrés sont illisibles : lus vides, ils feraient proposer ce qui est déjà
 // réglé, et l'enregistrer les écraserait sans copie (argonis settings repair les met de côté).
 func (s *Server) onboarding(r *http.Request) (*onboardStep, error) {
 	ctx := r.Context()
-	if store.FolderScope(ctx) != "" {
+	if reader(r) || store.FolderScope(ctx) != "" {
 		return nil, nil //nolint:nilnil // rien à proposer : pas de carte
 	}
 	if _, err := settings.LoadReadable(ctx, s.Store); errors.Is(err, settings.ErrUnreadable) {

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -133,5 +134,18 @@ func TestOnboardingPlace(t *testing.T) {
 	}
 	if _, b, _ := get(t, h, "GET", "/?dossier=", nil); strings.Contains(b, `id="onboarding"`) {
 		t.Error("réglages illisibles : pas de carte qui proposerait de les écraser")
+	}
+}
+
+// Une session de lecture ne voit pas la carte : elle ne peut rien y régler.
+func TestOnboardingHiddenFromReaders(t *testing.T) {
+	srv, st := authServer(t, "", false)
+	readerC := sessionClient(t, srv, st, store.RoleReader)
+	adminC := sessionClient(t, srv, st, store.RoleAdmin)
+	if b := adminC.do(http.MethodGet, "/", nil, nil).Body.String(); !strings.Contains(b, `id="onboarding"`) {
+		t.Error("administrateur : la carte manque")
+	}
+	if b := readerC.do(http.MethodGet, "/", nil, nil).Body.String(); strings.Contains(b, `id="onboarding"`) {
+		t.Error("lecture seule : pas de carte d'installation")
 	}
 }

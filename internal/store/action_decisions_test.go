@@ -217,3 +217,25 @@ func TestActionDecisionLapsesWhenAListedVulnBecomesExploited(t *testing.T) {
 		t.Error("CURL exploitée ne doit pas être tue")
 	}
 }
+
+// Un geste qui corrige aussi une faille non pertinente : juste après la décision, il n'est pas dit
+// changé (la faille est gardée par la décision comme dans le geste, pertinente ou non) ; il l'est
+// quand la faille en sort.
+func TestActionDecisionNotChangedByANoiseVuln(t *testing.T) {
+	now := time.Now()
+	a := Action{fixed: map[string]bool{"REL": true, "NOISE": false}}
+	d := decisionRow{
+		ActionDecision: ActionDecision{Status: StatusInProgress, DecidedAt: now},
+		vulns:          lineSet(lines(a.fixed)), level: levelRank(PriorityLevel(a.Priority)),
+	}
+	if !a.applyDecision(d, now) || a.Decision.Changed {
+		t.Fatalf("faille non pertinente : ni tombée ni changée : %+v", a.Decision)
+	}
+	if !a.Silences(&Finding{FindingVuln: &FindingVuln{VulnID: "NOISE"}}) {
+		t.Error("la faille non pertinente gardée par la décision est tue")
+	}
+	b := Action{fixed: map[string]bool{"REL": true}}
+	if !b.applyDecision(d, now) || !b.Decision.Changed {
+		t.Errorf("faille sortie : la décision tient, le geste est dit changé : %+v", b.Decision)
+	}
+}

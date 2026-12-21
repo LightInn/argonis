@@ -124,10 +124,11 @@ func lineSet(s string) map[string]bool {
 	return out
 }
 
-// firstNew : la première clé de now (triée) absente de before ("" : aucune).
+// firstNew : la première clé de now (triée) absente de before ("" : aucune). Seules les clés
+// comptent : a.fixed range une faille non pertinente sous false, elle est bien dans le geste.
 func firstNew(now, before map[string]bool) string {
 	for _, k := range slices.Sorted(maps.Keys(now)) {
-		if !before[k] {
+		if _, ok := before[k]; !ok {
 			return k
 		}
 	}
@@ -217,7 +218,9 @@ func (s *Store) actionDecisions(ctx context.Context) (map[string]decisionRow, er
 // retire le geste des urgents ; urgentBefore garde ce qu'il était.
 func (a *Action) applyDecision(d decisionRow, now time.Time) bool {
 	dec := d.ActionDecision
-	dec.Changed = !maps.Equal(d.vulns, a.fixed)
+	// Les mêmes failles des deux côtés : celles gardées (toutes, pertinentes ou non) et les clés
+	// de a.fixed ; une faille entrée fait tomber la décision (lapse), une sortie la dit changée.
+	dec.Changed = firstNew(d.vulns, a.fixed) != ""
 	dec.Why = lapse(a, &d, now)
 	dec.Lapsed = dec.Why != ""
 	a.Decision = &dec

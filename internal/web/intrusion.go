@@ -420,7 +420,7 @@ func (s *Server) validateLots(w http.ResponseWriter, r *http.Request, picks []st
 			staleList(w, "Le lot « "+l.Title+" » a changé depuis l'affichage : rien n'est validé, relisez-le.")
 			return
 		}
-		delete(byID, id) // un lot envoyé deux fois ne compte qu'une fois
+		delete(byID, id) // ce qui reste attend encore ; un lot envoyé deux fois est refusé comme changé
 		subsets = append(subsets, store.NodeDigest{Node: node, Digest: digest, Keys: l.Keys()})
 		picked = append(picked, l)
 	}

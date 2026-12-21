@@ -1173,11 +1173,12 @@ func (m *findingMatch) text(x *Finding) bool {
 // doit ni garder le pointeur ni modifier le constat.
 func (sn *snapshot) each(f FindingFilter, fn func(*Finding)) {
 	match := sn.matcher(f)
-	for i := range sn.findings {
+	sn.walk(f, func(i int) bool {
 		if x := &sn.findings[i]; match(x) {
 			fn(x)
 		}
-	}
+		return true
+	})
 }
 
 // filter applique un filtre à l'instantané. Le résultat est une nouvelle tranche :

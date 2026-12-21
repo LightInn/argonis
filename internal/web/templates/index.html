@@ -34,7 +34,6 @@
 {{if lt (len .Intrusions) 2}}{{range .Intrusions}}<p class="alert"><b>{{.Node}}</b> : {{.Active}} {{plural .Active "signal" "signaux"}} d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}{{end}}
 {{if and .Overview.Targets (not .Plan.Urgent) (not .Plan.Useful)}}<ul class="calm-facts" aria-label="En bref">
   <li><b>{{len .Overview.Targets}}</b><span>{{plural (len .Overview.Targets) "cible surveillée" "cibles surveillées"}}</span></li>
-  {{with .Overview.Unread}}<li><b>{{.}}</b><span>{{plural . "non lue" "non lues"}}, <a href="/correctifs?kind=unread">pourquoi</a></span></li>{{end}}
   {{if .History.Week.Resolved}}<li><b>{{.History.Week.Resolved}}</b><span>{{plural .History.Week.Resolved "faille traitée" "failles traitées"}} en 7 jours</span></li>{{end}}
   {{if .Plan.Waiting}}{{if .Plan.WaitingNever}}<li><b>{{.Plan.WaitingNever}}</b><span>en attente pour rien : système plus suivi par la sécurité{{if .Plan.WaitingNeverPaid}} (hors support payant){{end}}, <a href="/correctifs">à migrer</a></span></li>{{end}}{{if gt .Plan.Waiting .Plan.WaitingNever}}<li><b>{{sub .Plan.Waiting .Plan.WaitingNever}}</b><span>en attente de l'éditeur, Argonis vous prévient</span></li>{{end}}{{end}}
   {{if .Overview.Noise}}<li><b>{{.Overview.Noise}}</b><span>écartées comme bruit, <a href="/failles?relevance=noise">avec leur raison</a></span></li>{{end}}

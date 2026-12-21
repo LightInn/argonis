@@ -23,8 +23,17 @@ func TestOf(t *testing.T) {
 		"téléchargement de registry.lan/app:1 : Get \"https://registry.lan/v2/\": dial tcp: lookup registry.lan: no such host":                                                                                                                                             Unreachable,
 		"téléchargement de registry.lan/app:1 : Get \"https://registry.lan/v2/\": tls: failed to verify certificate: x509: certificate signed by unknown authority":                                                                                                        Unreachable,
 		"Error response from daemon: No such image: sha256:ab": Missing,
-		"scalibr: fichier illisible":                           Other,
-		"":                                                     "",
+		// Une connexion qui n'aboutit pas : le registre, pas l'analyse.
+		"téléchargement de harbor.exemple.fr/app:1 : Get \"https://harbor.exemple.fr/v2/\": dial tcp 10.0.0.5:443: i/o timeout": Unreachable,
+		"téléchargement de harbor.exemple.fr/app:1 : Get \"https://harbor.exemple.fr/v2/\": net/http: TLS handshake timeout":    Unreachable,
+		"téléchargement de app:1 : Get \"https://harbor.exemple.fr/v2/app/blobs/sha256:ab\": read tcp: i/o timeout":             Timeout,
+		// Un mot seul dans un chemin ne dit rien.
+		"scalibr: node_modules/unauthorized-handler/package.json : JSON invalide":                        Other,
+		"scalibr: /srv/x: permission denied: lecture":                                                    Other,
+		"scalibr: site-packages/rate limiter/__init__.py illisible":                                      Other,
+		"GET https://ghcr.io/v2/moi/app/manifests/1: DENIED: requested access to the resource is denied": Denied,
+		"scalibr: fichier illisible":                                                                     Other,
+		"":                                                                                               "",
 		// Avec les repères.
 		ErrDenied.Error() + " : refus d'accès de harbor.exemple.fr": Denied,
 		ErrRateLimited.Error() + " : docker.io":                     RateLimited,
@@ -45,6 +54,7 @@ func TestCauseAndWrap(t *testing.T) {
 		{fmt.Errorf("téléchargement : %w", context.DeadlineExceeded), Timeout},
 		{fmt.Errorf("téléchargement : %w", &net.DNSError{Err: "no such host", Name: "registry.lan"}), Unreachable},
 		{fmt.Errorf("x : %w", syscall.ECONNREFUSED), Unreachable},
+		{fmt.Errorf("téléchargement : %w", &net.OpError{Op: "dial", Net: "tcp", Err: timeoutError{}}), Unreachable},
 		{fmt.Errorf("%w : harbor", ErrDenied), Denied},
 		{errors.New("autre chose"), Other},
 	} {
@@ -66,3 +76,10 @@ func TestCauseAndWrap(t *testing.T) {
 		t.Errorf("le repère s'ajoute sans perdre la cause : %v", err)
 	}
 }
+
+// timeoutError : un délai réseau (net.Error), comme celui d'une connexion jetée par un pare-feu.
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }

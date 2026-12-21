@@ -52,17 +52,20 @@ var sentinels = []struct {
 }
 
 // Messages d'autres versions et des bibliothèques (registre, Docker, réseau), en minuscules,
-// par cause, dans l'ordre où les chercher.
+// par cause, dans l'ordre où les chercher. Les formes sont celles des registres et du réseau
+// (« unauthorized: », « pull rate limit »), pas un mot seul qu'un chemin de fichier peut porter.
+// Une connexion qui n'aboutit pas (« dial tcp … i/o timeout », poignée TLS trop lente) est un
+// registre injoignable, pas une analyse trop longue : cherchée avant le délai.
 var legacy = []struct {
 	cause   string
 	phrases []string
 }{
-	{Timeout, []string{"context deadline exceeded", "i/o timeout", "client.timeout", "tls handshake timeout"}},
+	{Unreachable, []string{"dial tcp", "tls handshake timeout", "no such host", "connection refused", "network is unreachable", "x509:", "tls: failed to verify"}},
+	{Timeout, []string{"context deadline exceeded", "i/o timeout", "client.timeout"}},
 	{TooLarge, []string{"no space left on device"}},
-	{RateLimited, []string{"toomanyrequests", "too many requests", "rate limit"}},
-	{Denied, []string{"refus d'accès de", "unauthorized", "denied: ", "requested access to the resource is denied", "authentication required"}},
+	{RateLimited, []string{"toomanyrequests", "429 too many requests", "pull rate limit"}},
+	{Denied, []string{"refus d'accès de", "unauthorized: ", "401 unauthorized", "403 forbidden", "denied: requested access", "requested access to the resource is denied", "authentication required"}},
 	{Missing, []string{"manifest unknown", "manifest_unknown", "no such image", "name_unknown"}},
-	{Unreachable, []string{"no such host", "connection refused", "network is unreachable", "x509:", "tls: failed to verify"}},
 }
 
 // Of : la cause d'un échec, d'après son message.
@@ -97,14 +100,19 @@ func Cause(err error) string {
 		}
 	}
 	var dns *net.DNSError
+	var op *net.OpError
 	var ne net.Error
 	switch {
 	case errors.Is(err, syscall.ENOSPC):
 		return TooLarge
+	// Une connexion qui n'aboutit pas, même passé un délai (pare-feu qui jette les paquets,
+	// poignée TLS trop lente) : le registre est injoignable, l'analyse n'y est pour rien.
+	case errors.As(err, &op) && op.Op == "dial", errors.As(err, &dns),
+		errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH),
+		strings.Contains(strings.ToLower(err.Error()), "tls handshake timeout"):
+		return Unreachable
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
 		return Timeout
-	case errors.As(err, &dns), errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
-		return Unreachable
 	}
 	return Of(err.Error())
 }

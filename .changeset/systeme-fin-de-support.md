@@ -1,5 +1,0 @@
----
-"argonis": minor
----
-
-**Failles :** une machine, une instance Incus ou Proxmox, ou une image sous une version de Debian, d'Ubuntu ou d'Alpine que la sécurité ne suit plus a désormais son geste : « Migrer Debian 11 vers Debian 13 sur 1 machine, 2 instances et 5 images (plus suivie par la sécurité depuis août 2026) », avec le nombre de failles en attente qui ne seront jamais corrigées. Les reconstructions de ces images s'y regroupent. Leurs failles sans correctif disent « jamais : système en fin de support » au lieu d'attendre l'éditeur, et l'Aperçu, À faire et le rapport de la semaine les comptent à part. Ce qui est dit est vrai pour chaque distribution : rien pendant la LTS de Debian (les correctifs arrivent encore), le support payant ELTS signalé sans le supposer souscrit, et pour Ubuntu après sa maintenance standard « migrer, ou activer Ubuntu Pro », sauf sur une machine qui a déjà des paquets ESM. Les dates viennent d'endoflife.date, avec un repli embarqué hors ligne. API : `kind` `os_eol`, champ `os`, et `waiting_never` à la racine du plan.

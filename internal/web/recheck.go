@@ -40,7 +40,14 @@ type recheckView struct {
 	Message          string    // la revérification tarde, ou la demande n'a pas pu être déposée
 	Unread           []string  // ce qui n'a pas été relu, et pourquoi (« node2 n'a pas répondu »)
 	StillOn          string    // revérification partielle : les cibles relues où le geste s'applique encore
-	StatusURL        string    // sondage tant que State vaut pending
+	// État « still », toutes les cibles relues : Partly, des failles sont parties ; Detail, ce qui est
+	// parti et ce qui reste (« les 2 exploitées sont corrigées ; reste log4j-core → 2.25.4 (4 failles) »).
+	Partly bool
+	Detail string
+	// Urgent : le geste est encore urgent ; sinon « Encore là » n'est pas en rouge, ce qui reste
+	// attend son tour.
+	Urgent    bool
+	StatusURL string // sondage tant que State vaut pending
 }
 
 func recheckStatusURL(actionID string) string {
@@ -67,11 +74,13 @@ func newRecheckView(actionID string, r store.Recheck, ok bool, a *store.Action, 
 		return v
 	}
 	v.At, v.Total = r.DoneAt, len(r.Vulns)
+	v.Urgent = a != nil && a.Urgent
 	if len(v.Unread) == 0 {
-		v.Remaining = r.Remaining(a)
+		o := r.Outcome(a)
+		v.Remaining = o.Remaining
 		v.State = recheckFixed
 		if v.Remaining > 0 {
-			v.State = recheckStill
+			v.State, v.Partly, v.Detail = recheckStill, v.Remaining < v.Total, recheckDetail(o)
 		}
 		return v
 	}
@@ -86,6 +95,46 @@ func newRecheckView(actionID string, r store.Recheck, ok bool, a *store.Action, 
 		v.State, v.StillOn = recheckStill, strings.Join(still, ", ")
 	}
 	return v
+}
+
+// recheckDetail : ce qui est parti, puis ce qui reste, en une phrase (« les 2 exploitées sont
+// corrigées ; reste log4j-core → 2.25.4 (4 failles) »).
+func recheckDetail(o store.RecheckOutcome) string {
+	var gone string
+	switch n := o.Total - o.Remaining; {
+	case o.KEVGone > 0 && o.KEVLeft == 0 && o.KEVGone == 1:
+		gone = "l'exploitée est corrigée"
+	case o.KEVGone > 0 && o.KEVLeft == 0:
+		gone = "les " + strconv.Itoa(o.KEVGone) + " exploitées sont corrigées"
+	case n > 0:
+		gone = strconv.Itoa(n) + " des " + strconv.Itoa(o.Total) + " failles " + plural(n, "corrigée", "corrigées")
+	case o.Total == 1:
+		gone = "la faille est toujours là"
+	default:
+		gone = "aucune des " + strconv.Itoa(o.Total) + " failles n'a disparu"
+	}
+	if len(o.Left) == 0 {
+		if o.Remaining == o.Total {
+			return gone
+		}
+		return gone + " ; " + strconv.Itoa(o.Remaining) + " " + plural(o.Remaining, "toujours présente", "toujours présentes")
+	}
+	var b strings.Builder
+	b.WriteString(gone + " ; reste ")
+	for i, l := range o.Left[:min(3, len(o.Left))] {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(l.Name)
+		if l.To != "" {
+			b.WriteString(" → " + l.To)
+		}
+		b.WriteString(" (" + strconv.Itoa(l.Vulns) + " " + plural(l.Vulns, "faille", "failles") + ")")
+	}
+	if rest := len(o.Left) - 3; rest > 0 {
+		b.WriteString(" et " + strconv.Itoa(rest) + " " + plural(rest, "autre", "autres"))
+	}
+	return b.String()
 }
 
 // recheckIndex garde quelques secondes les revérifications récentes, lues par chaque rendu

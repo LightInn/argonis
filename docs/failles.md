@@ -12,7 +12,7 @@ L'**Aperçu** donne d'abord les gestes à faire **maintenant** (ils corrigent un
 | Image utilisée telle quelle (runner, base de données…) | passer à une version plus récente de l'image (« jusqu'à N » : cela dépend de ce que l'éditeur a intégré), redéployer depuis Coolify |
 | Paquets système ou fournis par l'image de base d'une image que vous construisez | reconstruire sans cache, ou monter la ligne `FROM` |
 | Dépendance déclarée par votre projet | la monter à la version qui corrige tout (`npm install x@4.20.0`, `go get`, `cargo add`…) |
-| Dépendance indirecte (lockfile) | mettre à jour les dépendances directes qui la tirent, ou rafraîchir le lockfile |
+| Dépendance indirecte, ou paquet copié dans l'image (archive `.jar`) | monter chaque paquet à la version nommée (« log4j-core 2.14.1 → 2.25.4 (dans /app/lib/log4j-core-2.14.1.jar) ») : par les dépendances directes qui le tirent, ou en rafraîchissant le lockfile quand il y en a un ; sans manifeste ni lockfile, là où le fichier est ajouté |
 | Bibliothèque standard de Go | recompiler avec une version de Go plus récente |
 
 L'action dit aussi **où** agir, selon le déploiement de la cible :
@@ -32,7 +32,7 @@ L'action dit aussi **où** agir, selon le déploiement de la cible :
 
 **Redéployer dans Coolify.** Sur les gestes d'image et de reconstruction d'une ressource Coolify, un bouton fait le geste sans ouvrir Coolify, une fois le redéploiement activé ([Installer](installer.md#brancher-coolify-plus-tard)).
 
-**Revérifier.** Après une mise à jour ou un redéploiement, « Revérifier » sur un geste relit les seules cibles du geste (un secondaire relit sa machine), sans attendre le prochain tour ni toucher aux autres cibles. La ligne dit ensuite « corrigé ✓ » ou « encore là », avec le nombre de failles restantes.
+**Revérifier.** Après une mise à jour ou un redéploiement, « Revérifier » sur un geste relit les seules cibles du geste (un secondaire relit sa machine), sans attendre le prochain tour ni toucher aux autres cibles. La ligne dit ensuite « corrigé ✓ », « en partie corrigé » ou « encore là », avec ce qui est parti et ce qui reste : « les 2 exploitées sont corrigées ; reste log4j-core → 2.25.4 (4 failles) ». Elle n'est en rouge que si le geste est encore urgent.
 
 **Regroupements.** Deux applications construites depuis le même dépôt (production et préproduction, répliques) partagent leurs actions. Des projets construits sur la même image de base (mêmes paquets vulnérables aux mêmes versions) ne font qu'un geste : « Reconstruire 16 projets sur une base Debian à jour », qui les nomme. Quand une image plus récente a été téléchargée sous le tag de conteneurs qui tournent encore sur l'ancienne, le geste est « Redémarrer ces 12 bases : l'image à jour est déjà sur la machine » ; un conteneur lancé par l'identifiant de son image a un geste « Identifier l'image de … ». Les gestes Kubernetes nomment l'objet à changer (release Helm, HelmRelease Flux, application Argo CD, Kustomization ou manifeste), avec son « Où » et sa commande quand il y en a plusieurs.
 

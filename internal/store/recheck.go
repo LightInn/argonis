@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS rechecks (
 	done_at TEXT NOT NULL DEFAULT '',
 	message TEXT NOT NULL DEFAULT '',   -- avant v0.15 : ce qui n'a pas pu être relu (voir unread)
 	targets TEXT NOT NULL DEFAULT '',   -- cibles du geste à la demande (JSON, []RecheckTarget)
-	unread TEXT NOT NULL DEFAULT ''     -- cibles non relues et pourquoi (JSON, id → raison)
+	unread TEXT NOT NULL DEFAULT '',    -- cibles non relues et pourquoi (JSON, id → raison)
+	kevs TEXT NOT NULL DEFAULT ''       -- parmi vulns, les exploitées en vrai à la demande, une par ligne
 );
 CREATE INDEX IF NOT EXISTS rechecks_action ON rechecks(action_id, id);
 `
@@ -56,6 +57,7 @@ type Recheck struct {
 	ActionID    string
 	Title       string
 	Vulns       []string // failles que le geste corrigeait à la demande
+	KEVs        []string // parmi elles, les exploitées en vrai (vide avant v0.19)
 	RequestedAt time.Time
 	DoneAt      time.Time // zéro tant que l'analyse n'est pas finie
 	Targets     []RecheckTarget
@@ -123,6 +125,14 @@ func markUnread(r *Recheck, reason string, keep func(RecheckTarget) bool) {
 	}
 }
 
+// fixedMap : les failles que le geste corrige (aucune s'il a disparu du plan).
+func (a *Action) fixedMap() map[string]bool {
+	if a == nil {
+		return nil
+	}
+	return a.fixed
+}
+
 // Remaining compte, parmi les failles revérifiées, celles que le geste corrige encore, tel
 // que le plan actuel le décrit (a). a nil : le geste a disparu du plan, il n'en reste aucune.
 func (r Recheck) Remaining(a *Action) int {
@@ -137,6 +147,69 @@ func (r Recheck) Remaining(a *Action) int {
 		}
 	}
 	return n
+}
+
+// RecheckOutcome : ce qu'une revérification close a trouvé, toutes les cibles relues.
+type RecheckOutcome struct {
+	Total, Remaining int // failles revérifiées, et celles que le geste corrige encore
+	// KEVGone, KEVLeft : parmi les exploitées à la demande, celles parties et celles encore là.
+	KEVGone, KEVLeft int
+	// Left : geste d'une dépendance, les paquets qui restent à monter et leurs failles
+	// revérifiées encore là, les plus pressants d'abord ; vide pour les autres gestes.
+	Left []RecheckLeft
+	// Urgent : le geste est encore urgent (sinon, ce qui reste peut attendre son tour).
+	Urgent bool
+}
+
+// RecheckLeft : un paquet qui reste à monter après une revérification.
+type RecheckLeft struct {
+	Name, To string
+	Vulns    int
+}
+
+// Outcome dit ce qui est parti et ce qui reste, tel que le plan actuel décrit le geste (a nil :
+// il a disparu du plan, tout est parti).
+func (r Recheck) Outcome(a *Action) RecheckOutcome {
+	o := RecheckOutcome{Total: len(r.Vulns), Remaining: r.Remaining(a)}
+	for _, v := range r.KEVs {
+		if _, ok := a.fixedMap()[v]; ok {
+			o.KEVLeft++
+		} else {
+			o.KEVGone++
+		}
+	}
+	if a == nil {
+		return o
+	}
+	o.Urgent = a.Urgent
+	switch {
+	case a.Kind == ActDep && o.Remaining > 0:
+		o.Left = []RecheckLeft{{Name: a.Package, To: a.To, Vulns: o.Remaining}}
+	case a.Kind == ActDeps:
+		o.Left = r.packagesLeft(a)
+	}
+	return o
+}
+
+// packagesLeft : les paquets du geste de dépendances a qui portent encore une faille revérifiée.
+func (r Recheck) packagesLeft(a *Action) []RecheckLeft {
+	asked := make(map[string]bool, len(r.Vulns))
+	for _, v := range r.Vulns {
+		asked[v] = true
+	}
+	var out []RecheckLeft
+	for _, p := range a.Packages {
+		n := 0
+		for _, v := range p.Vulns {
+			if asked[v] {
+				n++
+			}
+		}
+		if n > 0 {
+			out = append(out, RecheckLeft{Name: p.Short(), To: p.To, Vulns: n})
+		}
+	}
+	return out
 }
 
 // ErrRecheckNotFound : le geste n'est plus dans le plan (déjà corrigé, ou plan recalculé).
@@ -160,7 +233,7 @@ func (s *Store) RequestRecheck(ctx context.Context, actionID string) (Recheck, e
 	}
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	r := Recheck{ActionID: a.ID, Title: a.Title, Vulns: a.Fixed(), RequestedAt: time.Now().UTC().Truncate(time.Second)}
+	r := Recheck{ActionID: a.ID, Title: a.Title, Vulns: a.Fixed(), KEVs: slices.Sorted(maps.Keys(a.kevs)), RequestedAt: time.Now().UTC().Truncate(time.Second)}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		if cur, ok, err := pendingRecheck(ctx, tx, actionID); err != nil || ok {
 			r = cur
@@ -206,8 +279,8 @@ func insertRecheck(ctx context.Context, tx *sql.Tx, r *Recheck, ids []string) er
 		done = ts // rien à relire : close d'entrée, ses cibles non relues disent pourquoi
 		r.DoneAt = r.RequestedAt
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO rechecks(action_id, title, vulns, requested_at, local, tasks, done_at, targets, unread) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ActionID, r.Title, strings.Join(r.Vulns, "\n"), ts, r.local, r.tasks, done, jsonText(r.Targets), jsonText(r.Unread))
+	res, err := tx.ExecContext(ctx, `INSERT INTO rechecks(action_id, title, vulns, requested_at, local, tasks, done_at, targets, unread, kevs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ActionID, r.Title, strings.Join(r.Vulns, "\n"), ts, r.local, r.tasks, done, jsonText(r.Targets), jsonText(r.Unread), strings.Join(r.KEVs, "\n"))
 	if err != nil {
 		return err
 	}
@@ -493,12 +566,15 @@ func scanRechecks(ctx context.Context, q querier, where string, args ...any) ([]
 	var out []Recheck
 	err := eachRow(ctx, q, func(rows *sql.Rows) error {
 		var r Recheck
-		var vulns, req, done, message, targets, unread string
-		if err := rows.Scan(&r.ID, &r.ActionID, &r.Title, &vulns, &req, &done, &message, &r.local, &r.tasks, &targets, &unread); err != nil {
+		var vulns, req, done, message, targets, unread, kevs string
+		if err := rows.Scan(&r.ID, &r.ActionID, &r.Title, &vulns, &req, &done, &message, &r.local, &r.tasks, &targets, &unread, &kevs); err != nil {
 			return err
 		}
 		if vulns != "" {
 			r.Vulns = strings.Split(vulns, "\n")
+		}
+		if kevs != "" {
+			r.KEVs = strings.Split(kevs, "\n")
 		}
 		r.RequestedAt, r.DoneAt = ParseTime(req), ParseTime(done)
 		if targets != "" {
@@ -514,7 +590,7 @@ func scanRechecks(ctx context.Context, q querier, where string, args ...any) ([]
 		}
 		out = append(out, r)
 		return nil
-	}, `SELECT id, action_id, title, vulns, requested_at, done_at, message, local, tasks, targets, unread FROM rechecks `+where, args...)
+	}, `SELECT id, action_id, title, vulns, requested_at, done_at, message, local, tasks, targets, unread, kevs FROM rechecks `+where, args...)
 	return out, err
 }
 

@@ -21,7 +21,7 @@ import (
 //
 //	ARGONIS [10.0/10] #EXPOSITION - db1
 //	Fermer Redis à Internet sur db1 (port 6379 ouvert, sans mot de passe). N'importe qui y entre…
-//	https://argonis.exemple.fr/correctifs (à fermer)
+//	https://argonis.exemple.fr/correctifs#expose-db1-host-redis-redis-server (à fermer)
 
 // TagExposure : la catégorie des alertes d'exposition (aucune faille, une base ouverte).
 var TagExposure = impact.Tag{Code: "EXPOSITION", Label: "base ou cache joignable d'Internet"}
@@ -68,7 +68,7 @@ func (n *Notifier) exposureItem(a *store.Action, fs []store.Finding) Item {
 		Link: "-", open: true, pressing: pressingExposure(a), // sans adresse du dashboard, aucun lien
 	}
 	if n.Link != "" {
-		it.Link = strings.TrimRight(n.Link, "/") + "/correctifs"
+		it.Link = GestureLink(n.Link, a.ID)
 	}
 	for _, t := range a.Targets {
 		if !slices.Contains(it.Targets, t.Name) {

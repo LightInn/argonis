@@ -1144,21 +1144,8 @@ func scanDuration(sc *store.Scan) time.Duration {
 	return sc.FinishedAt.Sub(sc.StartedAt)
 }
 
-// anchor fait d'un titre un identifiant d'ancre (lettres, chiffres, tirets).
-func anchor(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-		default:
-			if b.Len() > 0 && !strings.HasSuffix(b.String(), "-") {
-				b.WriteByte('-')
-			}
-		}
-	}
-	return strings.TrimSuffix(b.String(), "-")
-}
+// anchor fait d'un titre un identifiant d'ancre (voir store.Anchor).
+func anchor(s string) string { return store.Anchor(s) }
 
 func ago(t time.Time) string {
 	if t.IsZero() {

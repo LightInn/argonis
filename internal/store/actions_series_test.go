@@ -261,14 +261,14 @@ func TestBuilderSetAsUsedPassesNothing(t *testing.T) {
 // de page, la consigne qui reste ne commence pas par « Sinon ».
 func TestIndirectDepsStepsStandAlone(t *testing.T) {
 	a := &Action{Kind: ActDeps, Ecosystem: ecoNpm}
-	steps, _ := howTo(a, &actAcc{managers: map[string]bool{}}, nil)
+	steps, _ := howTo(a, &actAcc{managers: map[string]bool{}, manifest: true}, nil)
 	for _, st := range steps {
 		if strings.HasPrefix(st, "Sinon") {
 			t.Errorf("étape sans antécédent : %q", st)
 		}
 	}
 	a.Via = []string{"express"}
-	steps, _ = howTo(a, &actAcc{managers: map[string]bool{}}, nil)
+	steps, _ = howTo(a, &actAcc{managers: map[string]bool{}, manifest: true}, nil)
 	if !slices.Contains(steps, "Sinon, rafraîchir le lockfile dans les limites des versions déclarées.") {
 		t.Errorf("avec Via : %q", steps)
 	}

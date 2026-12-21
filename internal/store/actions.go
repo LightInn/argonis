@@ -58,8 +58,11 @@ type Action struct {
 	Package   string   // dépendance directe : le paquet
 	From, To  string   // dépendance directe : version installée → version qui corrige tout ; image : tag actuel → plus récent connu
 	Via       []string // dépendances indirectes : dépendances directes qui les tirent (les plus fréquentes)
-	Vulns     []string // failles corrigées (identifiants, au plus 30)
-	Fixes     int      // failles distinctes corrigées
+	// Packages : dépendances indirectes, les paquets à monter et la version qui corrige toutes
+	// leurs failles, les plus pressants d'abord (exploités, puis priorité, puis nombre de failles).
+	Packages []ActionPackage
+	Vulns    []string // failles corrigées (identifiants, au plus 30)
+	Fixes    int      // failles distinctes corrigées
 	// Relevant : parmi elles, celles qui vous concernent (pertinentes sur au moins une cible).
 	// Zéro : le geste ne corrige que des failles probablement hors d'atteinte, c'est de l'entretien.
 	Relevant     int
@@ -146,6 +149,79 @@ type Action struct {
 	// exposedTargets : ses cibles exposées ; decidedVulns :
 	// les failles qu'il corrigeait quand la décision qui tient a été prise (voir action_decisions.go).
 	kevs, urgentVulns, exposedTargets, decidedVulns map[string]bool
+}
+
+// ActionPackage : un paquet qu'un geste de dépendances fait monter.
+type ActionPackage struct {
+	Name, From, To string // To : la plus haute version corrigée publiée, qui les corrige toutes
+	// Where : le fichier d'où vient le paquet quand aucun manifeste ni lockfile ne le déclare
+	// (archive .jar copiée dans l'image, dossier installé) : c'est lui qu'il faut remplacer. Vide sinon.
+	Where     string
+	Vulns     []string // ses failles corrigées, triées
+	Exploited bool     // l'une d'elles est exploitée en vrai
+	prio      int
+}
+
+// Upgrade : « log4j-core 2.14.1 → 2.25.4 ».
+func (p ActionPackage) Upgrade() string {
+	if p.To == "" {
+		return p.Short() + " " + p.From
+	}
+	return p.Short() + " " + p.From + " → " + p.To
+}
+
+// Short : le nom du paquet sans son groupe Maven (« log4j-core » pour
+// org.apache.logging.log4j:log4j-core), celui du fichier .jar ; le nom tel quel ailleurs.
+func (p ActionPackage) Short() string {
+	return p.Name[strings.LastIndexByte(p.Name, ':')+1:]
+}
+
+// Path : le fichier à remplacer, en chemin absolu (« /app/lib/log4j-core-2.14.1.jar ») ; vide
+// quand un manifeste déclare le paquet.
+func (p ActionPackage) Path() string {
+	if p.Where == "" {
+		return ""
+	}
+	return "/" + strings.TrimPrefix(p.Where, "/")
+}
+
+// Upgrades : « log4j-core 2.14.1 → 2.25.4 (dans /app/lib/log4j-core-2.14.1.jar), … et 4 autres » :
+// les n premiers paquets du geste, avec le fichier à remplacer si where.
+func (a *Action) Upgrades(n int, where bool) string {
+	var b strings.Builder
+	for i, p := range a.Packages[:min(n, len(a.Packages))] {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(p.Upgrade())
+		if where && p.Where != "" {
+			b.WriteString(" (dans " + p.Path() + ")")
+		}
+	}
+	switch rest := len(a.Packages) - n; {
+	case rest == 1:
+		b.WriteString(" et 1 autre")
+	case rest > 1:
+		b.WriteString(" et " + strconv.Itoa(rest) + " autres")
+	}
+	return b.String()
+}
+
+// Anchor fait d'un titre ou d'un identifiant de geste un identifiant d'ancre (lettres, chiffres,
+// tirets) : le dashboard en marque chaque geste (/correctifs#…), les alertes y mènent.
+func Anchor(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			if b.Len() > 0 && !strings.HasSuffix(b.String(), "-") {
+				b.WriteByte('-')
+			}
+		}
+	}
+	return strings.TrimSuffix(b.String(), "-")
 }
 
 // Corrects dit si le geste corrige cette faille (partagé : ne pas modifier).
@@ -483,6 +559,10 @@ type actAcc struct {
 	ecos     map[string]bool
 	pkgs     map[string]bool
 	managers map[string]bool
+	// deps : geste de dépendances indirectes, ses paquets (nom et version installée) ; manifest :
+	// l'un d'eux est déclaré par un manifeste ou un lockfile vu, qu'on peut rafraîchir.
+	deps     map[depKey]*depPkg
+	manifest bool
 	// reboot : une cible de l'action attend un redémarrage (noyau plus récent installé, pas démarré).
 	reboot  bool
 	restart *ActionRestart // machine ou services à redémarrer (voir restart_actions.go)
@@ -748,8 +828,72 @@ func (x *actAcc) finish(scopeVulns map[string]map[string]bool) Action {
 	}
 	if a.Kind == ActDeps {
 		a.Via = topVia(x.via, 5)
+		a.Packages = x.depPackages(a.Ecosystem)
 	}
 	return a
+}
+
+type depKey struct{ name, version string }
+
+// depPkg : un paquet d'un geste de dépendances, pendant le rangement des constats.
+type depPkg struct {
+	where string
+	fixes []string
+	vulns []string
+	kev   bool
+	prio  int
+}
+
+// addDep compte le constat sous son paquet (geste de dépendances indirectes).
+func (x *actAcc) addDep(f *Finding) {
+	declared := f.Dep != "" || slices.ContainsFunc(f.Locations, lockfile)
+	x.manifest = x.manifest || declared
+	if x.deps == nil {
+		x.deps = map[depKey]*depPkg{}
+	}
+	k := depKey{f.Package, f.Version}
+	p := x.deps[k]
+	if p == nil {
+		p = &depPkg{}
+		x.deps[k] = p
+	}
+	if !declared && p.where == "" && len(f.Locations) > 0 {
+		p.where = f.Locations[0]
+	}
+	if !slices.Contains(p.vulns, f.VulnID) {
+		p.vulns = append(p.vulns, f.VulnID)
+	}
+	p.kev = p.kev || f.KEV
+	p.prio = max(p.prio, f.Priority)
+	p.fixes = appendFixes(p.fixes, f.Fixed)
+}
+
+// depPackages : les paquets du geste, les plus pressants d'abord.
+func (x *actAcc) depPackages(eco string) []ActionPackage {
+	out := make([]ActionPackage, 0, len(x.deps))
+	for k, p := range x.deps {
+		slices.Sort(p.vulns)
+		out = append(out, ActionPackage{Name: k.name, From: k.version, To: highestVersion(p.fixes, eco), Where: p.where, Vulns: p.vulns, Exploited: p.kev, prio: p.prio})
+	}
+	slices.SortFunc(out, func(p, q ActionPackage) int {
+		return cmp.Or(boolCmp(q.Exploited, p.Exploited), cmp.Compare(q.prio, p.prio), cmp.Compare(len(q.Vulns), len(p.Vulns)),
+			cmp.Compare(p.Name, q.Name), cmp.Compare(p.From, q.From))
+	})
+	return out
+}
+
+// lockfile dit si un emplacement est un manifeste ou un lockfile de projet, qu'on peut rafraîchir.
+func lockfile(loc string) bool {
+	b := loc[strings.LastIndexByte(loc, '/')+1:]
+	switch b {
+	case "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "package.json",
+		"Pipfile.lock", "poetry.lock", "uv.lock", "pdm.lock", "pylock.toml", "pyproject.toml",
+		"go.mod", "go.sum", "Cargo.lock", "Cargo.toml", "composer.lock", "composer.json", "Gemfile.lock", "gems.locked",
+		"pom.xml", "gradle.lockfile", "packages.lock.json", "packages.config", "mix.lock", "pubspec.lock", "renv.lock", "Package.resolved":
+		return !strings.Contains(loc, "node_modules/")
+	}
+	return strings.HasPrefix(b, "requirements") && strings.HasSuffix(b, ".txt") ||
+		strings.HasSuffix(b, ".gradle") || strings.HasSuffix(b, ".gradle.kts") || strings.HasSuffix(b, ".csproj")
 }
 
 // topVia : les n dépendances directes qui amènent le plus de paquets vulnérables.
@@ -1156,7 +1300,10 @@ func (x *actAcc) add(f *Finding) {
 	if f.Relevance == relevance.Relevant || a.Kind == ActImage {
 		a.Priority = max(a.Priority, f.Priority)
 	}
-	x.addFixes(f.Fixed)
+	x.fixes = appendFixes(x.fixes, f.Fixed)
+	if a.Kind == ActDeps {
+		x.addDep(f)
+	}
 	for _, v := range f.Via {
 		x.via[v]++
 	}
@@ -1193,16 +1340,16 @@ func (x *actAcc) count(f *Finding) {
 	}
 }
 
-// addFixes note les versions corrigées (« 1.2.3, 2.0.1 ») pas encore vues.
-func (x *actAcc) addFixes(fixed string) {
-	if fixed == "" {
-		return
-	}
-	for _, v := range strings.Split(fixed, ", ") {
-		if !slices.Contains(x.fixes, v) {
-			x.fixes = append(x.fixes, v)
+// appendFixes ajoute à fixes les versions corrigées (« 1.2.3, 2.0.1 ») pas encore vues.
+func appendFixes(fixes []string, fixed string) []string {
+	for fixed != "" {
+		var v string
+		v, fixed, _ = strings.Cut(fixed, ", ")
+		if !slices.Contains(fixes, v) {
+			fixes = append(fixes, v)
 		}
 	}
+	return fixes
 }
 
 // lockManager : le gestionnaire de paquets qu'indique un lockfile ("" pour npm et les autres).
@@ -1577,9 +1724,20 @@ func upkeepSteps(a *Action, x *actAcc) ([]string, string) {
 	return unreadSteps(a)
 }
 
-// depsSteps : dépendances indirectes, à mettre à jour par celles qui les tirent.
+// depsSteps : dépendances indirectes. La première étape nomme les paquets et leur version
+// cible ; le lockfile n'est cité que si un manifeste ou un lockfile a été vu (pas pour une
+// archive .jar copiée dans l'image), et les paquets copiés se remplacent là où ils sont ajoutés.
 func depsSteps(a *Action, x *actAcc) ([]string, string) {
-	steps := []string{noteIndirect}
+	var steps []string
+	if len(a.Packages) > 0 {
+		steps = append(steps, "À monter : "+a.Upgrades(3, true)+".")
+	}
+	copied := slices.ContainsFunc(a.Packages, func(p ActionPackage) bool { return p.Where != "" })
+	if !x.manifest {
+		steps = append(steps, "Aucun manifeste ni lockfile n'a été vu pour ces paquets : ils ont été copiés tels quels (archive .jar, dossier node_modules ou site-packages). Les monter là où ils sont ajoutés (Dockerfile, script d'installation ou projet qui les fournit).")
+		return append(steps, redeploySteps(a, x)...), ""
+	}
+	steps = append(steps, noteIndirect)
 	if len(a.Via) > 0 {
 		steps = append(steps, "Les paquets vulnérables viennent surtout de : "+strings.Join(a.Via, ", ")+". Mettre ces dépendances à jour les corrige le plus souvent.")
 	}
@@ -1590,6 +1748,9 @@ func depsSteps(a *Action, x *actAcc) ([]string, string) {
 		refresh = "Sinon, rafraîchir le lockfile dans les limites des versions déclarées."
 	}
 	steps = append(steps, refresh)
+	if copied {
+		steps = append(steps, "Les paquets suivis de leur fichier ne sont déclarés dans aucun manifeste vu : ils ont été copiés tels quels, les monter là où ils sont ajoutés (Dockerfile, script d'installation ou projet qui les fournit).")
+	}
 	steps = append(steps, redeploySteps(a, x)...)
 	return steps, depsCommand(a, x)
 }

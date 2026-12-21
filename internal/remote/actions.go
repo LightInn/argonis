@@ -180,6 +180,32 @@ type Action struct {
 	// Places (v0.12) : les objets Kubernetes à changer, un par release Helm, HelmRelease Flux,
 	// application Argo CD, Kustomization Flux ou manifeste ; absent hors Kubernetes.
 	Places []ActionPlace `json:"places,omitempty"`
+	// Packages (v0.19) : pour une action `deps`, les paquets à monter et la version qui corrige
+	// toutes leurs failles, les plus pressants d'abord ; absent pour les autres actions.
+	Packages []ActionPackage `json:"packages,omitempty"`
+}
+
+// ActionPackage est un paquet qu'une action `deps` fait monter.
+type ActionPackage struct {
+	Name string `json:"name"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Where : le fichier à remplacer quand aucun manifeste ni lockfile ne déclare le paquet
+	// (archive .jar copiée dans l'image) ; absent sinon.
+	Where     string   `json:"where,omitempty"`
+	Vulns     []string `json:"vulns"`
+	Exploited bool     `json:"exploited,omitempty"`
+}
+
+func packagesOf(ps []store.ActionPackage) []ActionPackage {
+	if len(ps) == 0 {
+		return nil
+	}
+	out := make([]ActionPackage, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, ActionPackage{Name: p.Name, From: p.From, To: p.To, Where: p.Path(), Vulns: p.Vulns, Exploited: p.Exploited})
+	}
+	return out
 }
 
 // ActionPlace est un objet Kubernetes à changer pour un geste.
@@ -291,6 +317,7 @@ func PlanOf(p store.ActionPlan) Plan {
 		x.OS = osEndOf(a.OS)
 		x.Unread = unreadOf(a.Unread)
 		x.Decision = decisionOf(a.Decision)
+		x.Packages = packagesOf(a.Packages)
 		out.Actions = append(out.Actions, x)
 	}
 	return out

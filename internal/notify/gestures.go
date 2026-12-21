@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/LightInn/argonis/internal/impact"
 	"github.com/LightInn/argonis/internal/store"
@@ -137,7 +138,11 @@ func boolCmp(a, b bool) int {
 //
 //	ARGONIS [9.8/10] #RCE - blog, api +3
 //	Mettre à jour l'image nginx : corrige 12 failles nouvelles, dont CVE-2026-1234 (exploitée).
-//	https://argonis.exemple.fr/correctifs (patchée)
+//	https://argonis.exemple.fr/correctifs#image-nginx (patchée)
+//
+// Un geste de dépendances dit les paquets à monter, comme sa première étape :
+//
+//	Monter log4j-core 2.14.1 → 2.25.4 (dans /app/lib/log4j-core-2.14.1.jar) : corrige 2 failles nouvelles, dont GHSA-jfh8-c2jp-5v3q (exploitée).
 func (n *Notifier) gestureItem(ctx context.Context, a *store.Action, fs []store.Finding, count int) Item {
 	top := fs[0]
 	for _, f := range fs[1:] {
@@ -159,10 +164,29 @@ func (n *Notifier) gestureItem(ctx context.Context, a *store.Action, fs []store.
 	if top.KEV {
 		why = " (exploitée)"
 	}
-	it.Summary = fmt.Sprintf("%s : corrige %d failles nouvelles, dont %s%s.", strings.TrimSuffix(a.Title, "."), count, top.VulnID, why)
+	it.Summary = gestureSummary(a, count, top.VulnID+why)
 	if n.Link != "" {
-		it.Link = strings.TrimRight(n.Link, "/") + "/correctifs"
+		it.Link = GestureLink(n.Link, a.ID)
 	}
 	it.Status = impact.Status(top.CVEs, top.Fixed)
 	return it
+}
+
+// gestureSummary : le résumé de l'alerte d'un geste. Celui des dépendances nomme les paquets et
+// leur version cible (la première étape du geste), sans les fichiers s'ils ne tiennent pas.
+func gestureSummary(a *store.Action, count int, top string) string {
+	fixes := fmt.Sprintf("corrige %d failles nouvelles, dont %s.", count, top)
+	if len(a.Packages) == 0 {
+		return strings.TrimSuffix(a.Title, ".") + " : " + fixes
+	}
+	s := "Monter " + a.Upgrades(3, true) + " : " + fixes
+	if utf8.RuneCountInString(s) > summaryMax {
+		s = "Monter " + a.Upgrades(3, false) + " : " + fixes
+	}
+	return s
+}
+
+// GestureLink : l'adresse d'un geste dans À faire (son ancre ouvre sa ligne).
+func GestureLink(dashboard, id string) string {
+	return strings.TrimRight(dashboard, "/") + "/correctifs#" + store.Anchor(id)
 }

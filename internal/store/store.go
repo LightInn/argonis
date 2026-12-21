@@ -272,6 +272,8 @@ var columnMigrations = []columnMigration{
 	// Revérification d'un geste : ses cibles et celles qui n'ont pas pu être relues.
 	addColumn("rechecks", "targets", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("rechecks", "unread", `TEXT NOT NULL DEFAULT ''`),
+	// … et ses failles exploitées à la demande, pour dire qu'elles sont parties.
+	addColumn("rechecks", "kevs", `TEXT NOT NULL DEFAULT ''`),
 	// Description du NIST, résumé des fiches qui n'en ont pas : les CVE déjà interrogées
 	// sont redemandées au prochain passage pour la recevoir.
 	{"nvd", "description", []string{

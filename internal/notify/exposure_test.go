@@ -92,7 +92,7 @@ func TestOpenDatabaseAlertsOnce(t *testing.T) {
 	e.services("0.0.0.0:5432", "")
 	msg := e.run()
 	lines := strings.Split(msg, "\n")
-	if len(lines) != 3 || !exposureHeader.MatchString(lines[0]) || lines[2] != "https://a.fr/correctifs (à fermer)" ||
+	if len(lines) != 3 || !exposureHeader.MatchString(lines[0]) || !strings.HasPrefix(lines[2], "https://a.fr/correctifs#expose-") || !strings.HasSuffix(lines[2], " (à fermer)") ||
 		!strings.HasPrefix(lines[1], "Fermer PostgreSQL à Internet sur db1 (port 5432 ouvert). Joignable de tout Internet") {
 		t.Fatalf("alerte :\n%s", msg)
 	}

@@ -181,8 +181,11 @@ func (i Item) Header() string {
 
 // Body renvoie les lignes suivantes : le résumé, puis le lien et le statut.
 func (i Item) Body() string {
-	return Short(i.Summary, 160) + "\n" + i.Link + " (" + i.Status + ")"
+	return Short(i.Summary, summaryMax) + "\n" + i.Link + " (" + i.Status + ")"
 }
+
+// summaryMax : longueur maximale du résumé d'une alerte (deuxième ligne), en caractères.
+const summaryMax = 160
 
 // Short réduit un texte à une ligne d'au plus n caractères.
 func Short(s string, n int) string {

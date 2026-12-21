@@ -188,7 +188,7 @@ fn tools() -> Vec<Tool> {
                 "project": s("string", "restreindre à un projet (champ project des actions)"),
                 "target": s("string", "restreindre à une cible (target_id)"),
                 "urgent_only": s("boolean", "seulement les actions urgentes"),
-                "ids": {"type": "array", "items": {"type": "string"}, "description": "le détail de ces actions (leurs id dans la forme compacte)"},
+                "ids": {"type": "array", "items": {"type": "string"}, "description": "le détail de ces actions (leurs id dans la forme compacte), cherchées dans tout le plan : project, target et urgent_only n'y jouent pas"},
                 "detail": s("boolean", "tout le plan détaillé, au lieu de la forme compacte (lourd)"),
             }),
             required: &[],
@@ -547,10 +547,17 @@ impl Hub {
     }
 
     fn tool_actions(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        // Des gestes nommés se lisent dans tout le plan : un filtre (projet, cible, urgence) les
+        // ferait passer pour disparus
+        let ids: Vec<String> = match a.map.get("ids").or_else(|| a.map.get("id")) {
+            Some(Value::Array(xs)) => xs.iter().filter_map(Value::as_str).map(|x| x.trim().to_owned()).collect(),
+            Some(Value::String(x)) => vec![x.trim().to_owned()],
+            _ => Vec::new(),
+        };
         let mut q: Vec<(&str, String)> = Vec::new();
         for k in ["project", "target"] {
             let v = a.text(k);
-            if !v.is_empty() {
+            if !v.is_empty() && ids.is_empty() {
                 q.push((k, v));
             }
         }
@@ -568,15 +575,10 @@ impl Hub {
             }) {
                 x["urgent"] = Value::Bool(false);
             }
-            if a.flag("urgent_only") == Some(true) {
+            if a.flag("urgent_only") == Some(true) && ids.is_empty() {
                 acts.retain(|x| x.get("urgent").and_then(Value::as_bool) == Some(true));
             }
         }
-        let ids: Vec<String> = match a.map.get("ids").or_else(|| a.map.get("id")) {
-            Some(Value::Array(xs)) => xs.iter().filter_map(Value::as_str).map(|x| x.trim().to_owned()).collect(),
-            Some(Value::String(x)) => vec![x.trim().to_owned()],
-            _ => Vec::new(),
-        };
         if !ids.is_empty() {
             return Ok(chosen_actions(v, &ids));
         }
@@ -1667,6 +1669,13 @@ mod tests {
         assert_eq!(unread["unread"], "Kubernetes du cluster dev");
 
         let ids = [acts[1]["id"].clone(), json!("image|disparue"), acts[0]["id"].clone()];
+        // Un filtre ne fait pas passer un geste nommé pour disparu
+        let calm = acts.iter().find(|a| a["urgent"] != true).unwrap()["id"].clone();
+        let named =
+            session(&[call(1, "argonis_actions", json!({"ids": [calm], "urgent_only": true, "project": "aucun"}))]);
+        let named = result(&named[0]);
+        assert_eq!(named["actions"][0]["id"], calm);
+        assert!(named.get("missing").is_none(), "{named}");
         let one = session(&[call(1, "argonis_actions", json!({"ids": ids}))]);
         let one = result(&one[0]);
         let got = one["actions"].as_array().unwrap();

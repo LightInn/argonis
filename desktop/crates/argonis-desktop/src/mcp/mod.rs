@@ -951,26 +951,25 @@ impl Hub {
                 "node et digest sont requis : le pending_digest de la liste relue (voir argonis_intrusion)".into()
             );
         }
-        let mut keys: Vec<String> = a
-            .map
-            .get("keys")
-            .and_then(Value::as_array)
-            .map(|v| v.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-            .unwrap_or_default();
+        // Un sélecteur mal formé ne retombe jamais sur la liste entière : il est refusé
+        let (keys, only, except) = (key_list(a, "keys")?, key_list(a, "only")?, key_list(a, "except")?);
+        if a.map.get("lot").is_some_and(|l| !l.is_null() && !l.is_string()) {
+            return Err("lot est l'id d'un lot de pending_lots, en texte".into());
+        }
         let lot = a.text("lot");
-        if !lot.is_empty() && !keys.is_empty() {
+        if !lot.is_empty() && keys.is_some() {
             return Err("lot ou keys, pas les deux : lot suffit (l'id d'un lot de pending_lots)".into());
         }
-        let (only, except) = (key_list(a, "only"), key_list(a, "except"));
-        if !only.is_empty() || !except.is_empty() {
-            if !only.is_empty() && !except.is_empty() || !lot.is_empty() || !keys.is_empty() {
+        if only.is_some() || except.is_some() {
+            if only.is_some() && except.is_some() || !lot.is_empty() || keys.is_some() {
                 return Err(
                     "only, except, lot et keys s'excluent : une sélection porte sur la liste entière relue".into()
                 );
             }
-            let selection = if only.is_empty() { Selection::Except(except) } else { Selection::Only(only) };
+            let selection = only.map_or_else(|| Selection::Except(except.unwrap_or_default()), Selection::Only);
             return self.validate_selection(a, &node, &digest, &selection);
         }
+        let mut keys = keys.unwrap_or_default();
         if keys.is_empty() {
             // Un lot nommé, ou la machine entière : les lots du serveur, tels qu'il les voit
             // maintenant (un lot changé depuis la relecture, le digest le refuse)
@@ -1079,15 +1078,27 @@ impl Hub {
     }
 }
 
-/// Une liste de clés (`only`, `except`), sans les blancs autour ni les vides
-fn key_list(a: &Args<'_>, k: &str) -> Vec<String> {
-    a.map
-        .get(k)
-        .and_then(Value::as_array)
-        .map(|v| {
-            v.iter().filter_map(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).map(str::to_owned).collect()
-        })
-        .unwrap_or_default()
+/// Une liste de clés (`keys`, `only`, `except`) : None si le champ manque ; une chaîne seule
+/// vaut une liste d'une clé. Présent mais sans clé (liste vide, chaîne vide, autre type), il est
+/// refusé : retomber sur la liste entière validerait ce que l'utilisateur voulait garder de côté.
+fn key_list(a: &Args<'_>, k: &str) -> Result<Option<Vec<String>>, Fail> {
+    let bad = || {
+        format!(
+            "{k} : une ou plusieurs keys de pending_entries (texte, ou liste de textes non vides) ; rien n'est validé"
+        )
+    };
+    let keys: Vec<String> = match a.map.get(k) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(x)) => vec![x.trim().to_owned()],
+        Some(Value::Array(xs)) => {
+            xs.iter().map(|x| x.as_str().map(|x| x.trim().to_owned()).ok_or_else(bad)).collect::<Result<_, _>>()?
+        }
+        Some(_) => return Err(bad()),
+    };
+    if keys.is_empty() || keys.iter().any(String::is_empty) {
+        return Err(bad());
+    }
+    Ok(Some(keys))
 }
 
 /// La machine entière ne se valide pas d'un geste tant que des éléments se relisent un par un
@@ -1714,6 +1725,33 @@ mod tests {
         assert_eq!(ok["left_aside"], json!([cron]));
         let n = &result(&out[3])["nodes"][0];
         assert_eq!(n["pending_entries"].as_array().unwrap().len(), 1, "la tâche attend, seule");
+
+        // Un sélecteur mal formé ne valide jamais toute la liste : une chaîne seule est une clé,
+        // une liste vide ou un autre type sont refusés
+        let mal = |sel: Value| json!({"node": "k3s-dev", "digest": "demo-digest", "except": sel, "all": true});
+        let out = session(&[
+            call(1, "argonis_intrusion_validate", mal(json!(""))),
+            call(2, "argonis_intrusion_validate", mal(json!([]))),
+            call(3, "argonis_intrusion_validate", mal(json!([""]))),
+            call(4, "argonis_intrusion_validate", mal(json!([1]))),
+            call(5, "argonis_intrusion_validate", json!({"node": "k3s-dev", "digest": "demo-digest", "only": {}})),
+            call(6, "argonis_intrusion_validate", json!({"node": "k3s-dev", "digest": "demo-digest", "keys": []})),
+            call(
+                7,
+                "argonis_intrusion_validate",
+                json!({"node": "k3s-dev", "digest": "demo-digest", "lot": ["origine"], "all": true}),
+            ),
+            call(8, "argonis_intrusion", json!({"node": "k3s-dev"})),
+            call(9, "argonis_intrusion_validate", mal(json!(cron))),
+            call(10, "argonis_intrusion", json!({"node": "k3s-dev"})),
+        ]);
+        for (i, o) in out[..7].iter().enumerate() {
+            assert_eq!(o["result"]["isError"], true, "appel {} : {o}", i + 1);
+        }
+        assert_eq!(result(&out[7])["nodes"][0]["pending_entries"].as_array().unwrap().len(), 5, "rien n'est validé");
+        assert_eq!(result(&out[8])["left_aside"], json!([cron]), "une chaîne seule est une clé");
+        let left = &result(&out[9])["nodes"][0]["pending_entries"];
+        assert_eq!(left.as_array().unwrap().len(), 1, "la tâche attend, seule : {left}");
 
         // only : exactement ces éléments, nommés un à un
         let out = session(&[call(

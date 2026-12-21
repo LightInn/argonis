@@ -199,7 +199,9 @@ func (r Report) Title() string {
 //	https://argonis.exemple.fr/correctifs
 func (r Report) Text() string {
 	lines := []string{r.Title()}
-	if r.Quiet() {
+	// Sans geste à faire, le verdict s'écrit de la même façon, calme ou non (machine muette,
+	// signal d'intrusion) : l'entretien et les décisions viennent sur leur ligne.
+	if len(r.Urgent) == 0 && r.Others == 0 {
 		lines = append(lines, r.calmVerdict())
 		if r.Maintenance > 0 {
 			lines = append(lines, fmt.Sprintf("Entretien : %s, sans faille qui vous concerne.", plural(r.Maintenance, "geste")))
@@ -308,7 +310,8 @@ func (r Report) decidedText() string {
 	return fmt.Sprintf("%d geste%s décidé%s (en cours, reporté%s ou accepté%s)", r.Decided, n, n, n, n)
 }
 
-// todo : le verdict, puis les gestes urgents nommés (les suivants comptés dans le verdict).
+// todo : le verdict quand il y a des gestes à faire, puis les urgents nommés (les suivants
+// comptés dans le verdict).
 func (r Report) todo() []string {
 	u := len(r.Urgent)
 	var head string
@@ -317,10 +320,8 @@ func (r Report) todo() []string {
 		head = fmt.Sprintf("À faire : %d geste%s urgent%s, %d autre%s", u, s(u), s(u), r.Others, s(r.Others))
 	case u > 0:
 		head = fmt.Sprintf("À faire : %d geste%s urgent%s", u, s(u), s(u))
-	case r.Others > 0:
-		head = "À faire : " + plural(r.Others, "geste") + ", rien d'urgent"
 	default:
-		head = "Aucun geste à faire"
+		head = "À faire : " + plural(r.Others, "geste") + ", rien d'urgent"
 	}
 	if r.Maintenance > 0 {
 		head += fmt.Sprintf(" (et %d d'entretien)", r.Maintenance)
@@ -400,6 +401,9 @@ func (r Report) calmVerdict() string {
 	}
 	if r.Unread > 0 {
 		return "Rien à corriger dans ce qui a été lu : " + unreadText(r.Unread) + ", leurs failles sont inconnues."
+	}
+	if !r.Quiet() {
+		return "Rien à faire : aucun geste en attente."
 	}
 	return "Rien à faire : " + r.quietLine() + "."
 }

@@ -79,7 +79,7 @@ func TestReportFormat(t *testing.T) {
 			Report{From: from, To: reportWeek, Fixed: 0, New: 0, Silent: []Silence{{"vps2", "3 j"}}, Unverified: []string{"srv-a"}, Checked: true},
 			[]string{
 				"ARGONIS · semaine du 15 déc. au 21 déc.",
-				"Aucun geste à faire.",
+				"Rien à faire : aucun geste en attente.",
 				"Corrigé : rien cette semaine.",
 				"Machines : vps2 muette depuis 3 j · srv-a non vérifiée.",
 			},
@@ -94,6 +94,28 @@ func TestReportFormat(t *testing.T) {
 				"Corrigé : 2 failles cette semaine.",
 				"Éditeur : 1 faille sans correctif publié.",
 				"https://a.fr/correctifs?dossier=client-a", // le lien ouvre le dossier
+			},
+		},
+		// Rien à faire, mais un signal d'intrusion : le verdict s'écrit comme celui d'un dossier
+		// calme, l'entretien et les décisions sur leur ligne.
+		"rien à faire, un signal": {
+			Report{From: from, To: reportWeek, Maintenance: 2, Decided: 1, Signals: 1, Checked: true},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc.",
+				"Rien à faire : aucun geste en attente.",
+				"Entretien : 2 gestes, sans faille qui vous concerne.",
+				"Décidé : 1 geste décidé (en cours, reporté ou accepté).",
+				"Corrigé : rien cette semaine.",
+				"Machines : 1 signal d'intrusion à examiner.",
+			},
+		},
+		"calme d'un dossier, entretien": {
+			Report{From: from, To: reportWeek, Maintenance: 2, Checked: true, Folder: "client-a"},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc. · dossier client-a",
+				"Rien à faire : aucun geste en attente.",
+				"Entretien : 2 gestes, sans faille qui vous concerne.",
+				"Corrigé : rien cette semaine.",
 			},
 		},
 		"chargée d'un dossier": {

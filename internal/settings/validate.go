@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/forge"
 	"github.com/LightInn/argonis/internal/notify"
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -194,6 +195,8 @@ func validateForgeURL(v string) (string, error) {
 	switch {
 	case err != nil || !httpURL(v):
 		return "", errors.New("adresse https de la forge attendue, par exemple https://gitlab.com ou https://codeberg.org")
+	case !forge.Secure(v):
+		return "", errors.New("en http://, le jeton partirait en clair : donnez l'adresse https:// de la forge (seule une forge sur cette machine, http://localhost, est acceptée en http)")
 	case u.User != nil:
 		return "", errors.New("pas de jeton dans l'adresse : collez-le dans le champ du jeton")
 	case strings.Contains(u.Path, "/api/"):

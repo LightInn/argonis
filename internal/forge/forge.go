@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -191,7 +192,31 @@ func (c *Client) gitlabScopes(ctx context.Context) error {
 	return nil
 }
 
+// Secure dit si le jeton peut partir vers cette adresse : en https, ou en http vers cette
+// machine même (une forge de test), jamais en clair sur le réseau.
+func Secure(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		h := u.Hostname()
+		ip := net.ParseIP(h)
+		return h == "localhost" || (ip != nil && ip.IsLoopback())
+	}
+	return false
+}
+
+// ErrInsecure : une forge en http:// sur le réseau. Le jeton n'y est pas envoyé.
+var ErrInsecure = &Error{Message: "forge en http:// : le jeton partirait en clair. Donnez son adresse https:// (seule une forge sur cette machine, http://localhost, est acceptée en http)"}
+
 func (c *Client) get(ctx context.Context, path string, out any, repo string) error {
+	if !Secure(c.base()) {
+		return ErrInsecure
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base()+path, http.NoBody)
 	if err != nil {
 		return &Error{Message: "adresse de la forge invalide : " + c.base()}

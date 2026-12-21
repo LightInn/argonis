@@ -95,4 +95,10 @@ func TestGitAuthMatchesTheHost(t *testing.T) {
 			t.Errorf("%s : %q", u, env)
 		}
 	}
+	// Une forge en http:// sur le réseau : git ne reçoit pas le jeton (il partirait en clair).
+	cfg.Forge = forge.Client{Kind: forge.GitLab, Base: "http://gitlab.lan", Token: "gl-x"}
+	b.Apply(context.Background(), cfg)
+	if env := b.gitAuth("http://gitlab.lan/o/x.git"); env != nil {
+		t.Errorf("http : %q", env)
+	}
 }

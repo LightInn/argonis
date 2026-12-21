@@ -437,3 +437,27 @@ func TestPatchAlertsSetting(t *testing.T) {
 		t.Errorf("désactivé par réglage : %+v %v", eff.NotifyPatch, err)
 	}
 }
+
+// Le jeton d'une forge ne part jamais en clair : http:// n'est accepté que vers cette machine.
+func TestForgeURLIsHTTPS(t *testing.T) {
+	f, ok := Lookup("connectors.forge_url")
+	if !ok {
+		t.Fatal("connectors.forge_url absent")
+	}
+	for in, ok := range map[string]bool{
+		"https://gitlab.com":         true,
+		"https://codeberg.org/":      true,
+		"http://localhost:3000":      true,
+		"http://127.0.0.1:8080":      true,
+		"http://gitlab.exemple.fr":   false,
+		"http://192.168.1.10":        false,
+		"https://x:glpat@gitlab.com": false,
+		"https://gitlab.com/api/v4":  false,
+		"ftp://gitlab.com":           false,
+		"gitlab.com":                 false,
+	} {
+		if _, err := Validate(f, in); (err == nil) != ok {
+			t.Errorf("Validate(%q) : err = %v, attendu ok=%v", in, err, ok)
+		}
+	}
+}

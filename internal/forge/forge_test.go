@@ -99,3 +99,17 @@ func TestForgejoListsAndExplainsScopes(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// Une forge en http:// sur le réseau ne reçoit pas le jeton : la requête n'est pas faite.
+func TestTokenNeverInClear(t *testing.T) {
+	asked := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
+	t.Cleanup(srv.Close)
+	c := Client{Kind: GitLab, Base: strings.Replace(srv.URL, "127.0.0.1", "argonis-test.invalid", 1), Token: "glpat-bon"}
+	if _, err := c.Repos(context.Background()); err == nil || !strings.Contains(err.Error(), "https://") || asked {
+		t.Errorf("forge en http : %v", err)
+	}
+	if !Secure("http://localhost:3000") || !Secure("http://[::1]:3000") || Secure("http://10.0.0.2") || Secure("gitlab.com") {
+		t.Error("Secure")
+	}
+}

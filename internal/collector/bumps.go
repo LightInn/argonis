@@ -682,7 +682,7 @@ func (b *Bumper) repoDeps(ctx context.Context, r BumpRepo) ([]bump.Dep, error) {
 func (b *Bumper) gitAuth(repoURL string) []string {
 	c := b.snapshot()
 	prefix, user, tok := "https://github.com/", "x-access-token", c.Token
-	if f := c.Forge; f.Kind != "" && f.Token != "" && strings.HasPrefix(repoURL, strings.TrimRight(f.Base, "/")+"/") {
+	if f := c.Forge; f.Kind != "" && f.Token != "" && forge.Secure(f.Base) && strings.HasPrefix(repoURL, strings.TrimRight(f.Base, "/")+"/") {
 		prefix, user, tok = strings.TrimRight(f.Base, "/")+"/", "oauth2", f.Token
 	}
 	if tok == "" || !strings.HasPrefix(repoURL, prefix) {

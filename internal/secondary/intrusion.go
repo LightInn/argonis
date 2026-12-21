@@ -31,12 +31,20 @@ type IntrusionPlan struct {
 	busy    atomic.Bool
 	last    time.Time
 	read    bool
-	retryAt time.Time // envoi raté : pas de nouvel essai avant (en mémoire : un redémarrage retente)
+	retryAt time.Time // passage non réglé : pas de nouvel essai avant (en mémoire : un redémarrage retente)
+	fails   int       // passages non réglés d'affilée, pour espacer les essais
 }
 
-// IntrusionRetry : l'attente avant de refaire un passage dont l'envoi a échoué (principal
-// injoignable), au lieu d'attendre l'heure creuse du lendemain.
+// IntrusionRetry : l'attente avant de refaire un passage qui n'a pas abouti (principal
+// injoignable, passage en panique), au lieu d'attendre l'heure creuse du lendemain. Elle double
+// à chaque échec, jusqu'à 16 fois (16 h). Le passage est refait en entier, pas renvoyé tel quel :
+// le principal date un passage à sa réception, un passage gardé des heures y paraîtrait frais.
 var IntrusionRetry = time.Hour
+
+// retryDelay : l'attente avant le prochain essai, selon les échecs d'affilée.
+func (p *IntrusionPlan) retryDelay() time.Duration {
+	return IntrusionRetry << min(p.fails, 4)
+}
 
 // lastRun : l'heure du dernier passage, lue une fois dans LastPath.
 func (p *IntrusionPlan) lastRun() time.Time {
@@ -69,19 +77,24 @@ func (a *Agent) intrusionTick(ctx context.Context) {
 		return
 	}
 	// L'heure n'est gardée qu'une fois le passage remis au principal (sendIntrusion) : un
-	// redémarrage pendant le passage, ou un envoi raté, le laisse dû.
+	// redémarrage pendant le passage le laisse dû. Le prochain essai est posé avant le passage,
+	// pour qu'un envoi raté ou une panique ne le relance pas à chaque tour de la boucle.
+	p.retryAt = now.Add(p.retryDelay())
 	go func() {
+		settled := false
 		defer p.busy.Store(false)
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("contrôle d'intrusion interrompu", "erreur", r)
 			}
+			if settled {
+				p.fails = 0
+				p.setLast(now)
+			} else {
+				p.fails++
+			}
 		}()
-		if a.sendIntrusion(ctx) {
-			p.setLast(now)
-		} else {
-			p.retryAt = time.Now().Add(IntrusionRetry)
-		}
+		settled = a.sendIntrusion(ctx)
 	}()
 }
 
@@ -102,7 +115,7 @@ func (a *Agent) sendIntrusion(ctx context.Context) bool {
 		slog.Info("contrôle d'intrusion gardé sur la machine", "raison", err)
 	case err != nil:
 		if ctx.Err() == nil {
-			slog.Warn("contrôle d'intrusion non envoyé au principal, nouvel essai plus tard", "erreur", err, "dans", IntrusionRetry)
+			slog.Warn("contrôle d'intrusion non envoyé au principal, nouvel essai plus tard", "erreur", err, "dans", a.Intrusion.retryDelay())
 		}
 		return false
 	default:

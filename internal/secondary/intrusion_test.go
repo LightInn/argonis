@@ -96,12 +96,39 @@ func TestSecondaryIntrusionRetried(t *testing.T) {
 	if n := passes.Load(); n != 2 {
 		t.Fatalf("%d passages : l'envoi raté est retenté une heure plus tard", n)
 	}
+	if wait := time.Until(a.Intrusion.retryAt); wait < 110*time.Minute || wait > 2*time.Hour {
+		t.Fatalf("deuxième échec : prochain essai dans %v, 2 h attendues (les essais s'espacent)", wait)
+	}
 	a.Client = p.client // principal revenu ; service redémarré
 	a.Intrusion = plan()
 	a.intrusionTick(ctx)
 	waitIdle(t, a.Intrusion)
 	if _, err := os.Stat(last); passes.Load() != 3 || err != nil {
 		t.Fatalf("au démarrage, le passage dû est retenté et gardé une fois envoyé : %d passages, %v", passes.Load(), err)
+	}
+}
+
+// Un passage qui panique n'est pas relancé à chaque tour de la boucle (toutes les minutes) :
+// il attend son prochain essai, comme un envoi raté.
+func TestSecondaryIntrusionPanicNotHammered(t *testing.T) {
+	ctx := context.Background()
+	p := startPrimary(t)
+	var hosts atomic.Int32
+	a := newAgent(t, p, 0, &hosts, npm)
+	var passes atomic.Int32
+	a.Intrusion = &IntrusionPlan{Every: 24 * time.Hour, Hour: 3, Pass: func(context.Context) report.Intrusion {
+		passes.Add(1)
+		panic("contrôle cassé")
+	}}
+	for range 3 {
+		a.intrusionTick(ctx)
+		waitIdle(t, a.Intrusion)
+	}
+	if n := passes.Load(); n != 1 {
+		t.Fatalf("%d passages en trois tours : une panique relance le contrôle à chaque tour", n)
+	}
+	if a.Intrusion.fails != 1 || time.Until(a.Intrusion.retryAt) < 50*time.Minute {
+		t.Fatalf("après la panique : %d échecs, prochain essai %v", a.Intrusion.fails, a.Intrusion.retryAt)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/kube"
+	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
@@ -150,7 +151,7 @@ func TestIncusReadsRegistriesFromInstance(t *testing.T) {
 	src := &IncusSource{
 		API:      fakeIncus{files, &webDown},
 		ScanTree: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
-		Kube:     func(incus.Instance, incus.Kubeconfig) (Runtime, error) { return &kube.Client{}, nil },
+		Kube:     func(incus.Instance, incus.Kubeconfig) (Runtime, error) { return &kube.Client{Cluster: "lab"}, nil },
 	}
 	base := Inventorier{TmpDir: t.TempDir(), HostRoot: "/", HostName: "hote"}
 	machines, _, err := src.Machines(ctx, "hote", base)
@@ -168,6 +169,10 @@ func TestIncusReadsRegistriesFromInstance(t *testing.T) {
 		a, _ := cl.Registries.Resolve(reg)
 		if cfg, _ := a.Authorization(); cfg.Username != "robot" {
 			t.Fatalf("identifiants de la VM non transmis : %+v", cfg)
+		}
+		// L'instance est un nœud du cluster : sa machine le porte (dossiers, geste de k3s).
+		if d := m.Inventorier.HostDeploy; d == nil || d.Cluster != "lab" || d.Runtime != report.RuntimeIncusHost {
+			t.Errorf("cluster de l'instance : %+v", d)
 		}
 	}
 	if !found {

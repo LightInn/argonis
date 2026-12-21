@@ -50,11 +50,14 @@ const FeedEOL = "eol"
 
 // HostService est un service installé sur une machine, tel qu'enregistré.
 type HostService struct {
-	TargetID  string
-	Name      string // produit du catalogue (postgresql…)
-	Label     string // nom affiché (PostgreSQL)
-	Category  string // db, cache, web, proxy, ssh
-	Version   string // version amont ("" : inconnue)
+	TargetID string
+	Name     string // produit du catalogue (postgresql…)
+	Label    string // nom affiché (PostgreSQL)
+	Category string // db, cache, web, proxy, ssh, kube
+	Version  string // version amont ("" : inconnue)
+	// Cluster : le cluster Kubernetes dont la machine est un nœud (NodeCluster). Le geste de k3s
+	// se fait alors par cluster, tous nœuds réunis.
+	Cluster   string
 	Package   string // paquet binaire du serveur
 	Source    string // nom du paquet pour OSV : les failles de ce paquet sont celles du service
 	Ecosystem string
@@ -383,14 +386,15 @@ func (s *Store) loadServices(ctx context.Context, now time.Time) (map[string][]H
 		return nil, err
 	}
 	out := map[string][]HostService{}
-	err := s.each(ctx, `SELECT s.target_id, s.name, s.package, s.version, s.source, s.ecosystem, s.state, s.listen, s.public, s.vendor, s.binaries, s.exe, s.version_from, s.config
+	err := s.each(ctx, `SELECT s.target_id, s.name, s.package, s.version, s.source, s.ecosystem, s.state, s.listen, s.public, s.vendor, s.binaries, s.exe, s.version_from, s.config, t.kind, t.deploy
 FROM services s JOIN targets t ON t.id = s.target_id WHERE t.present = 1 ORDER BY s.target_id`, func(r *sql.Rows) error {
 		var h HostService
-		var listen, bins, config string
-		if err := r.Scan(&h.TargetID, &h.Name, &h.Package, &h.Version, &h.Source, &h.Ecosystem, &h.State, &listen, &h.Public, &h.Vendor, &bins, &h.Exe, &h.VersionFrom, &config); err != nil {
+		var listen, bins, config, kind, deploy string
+		if err := r.Scan(&h.TargetID, &h.Name, &h.Package, &h.Version, &h.Source, &h.Ecosystem, &h.State, &listen, &h.Public, &h.Vendor, &bins, &h.Exe, &h.VersionFrom, &config, &kind, &deploy); err != nil {
 			return err
 		}
 		h.Config = parseConfig(config)
+		h.Cluster = k3sCluster(h.Name, kind, deploy)
 		h.Listen, h.Binaries = splitNonEmpty(listen, ","), strings.Fields(bins)
 		p, _ := services.Lookup(h.Name)
 		h.Label, h.Category = p.Label, p.Category
@@ -428,6 +432,14 @@ func nextBranch(cs []EOLCycle, now time.Time) string {
 		}
 	}
 	return best
+}
+
+// k3sCluster : le cluster d'un k3s, celui dont sa machine est un nœud ("" pour tout autre service).
+func k3sCluster(name, kind, deploy string) string {
+	if name != services.IDK3s || deploy == "" {
+		return ""
+	}
+	return NodeCluster(kind, parseDeploy(deploy))
 }
 
 // cycleOf : la branche d'une version, la plus précise de celles qui la préfixent (« 10.11 »
@@ -531,7 +543,12 @@ func actionKeyOf(sn *snapshot, f *Finding) (string, *HostService) {
 
 // attach rattache le service à son geste.
 func (x *actAcc) attach(h *HostService) {
-	if h != nil && x.svc == nil {
+	if h == nil {
+		return
+	}
+	// Le k3s d'un cluster : le nœud le plus en retard donne la version de départ du geste.
+	if x.svc == nil || (h.clusterWide() && x.svc.clusterWide() && h.Version != "" &&
+		(x.svc.Version == "" || newerVersion(x.svc.Version, h.Version))) {
 		x.svc = h
 	}
 }

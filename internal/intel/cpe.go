@@ -78,8 +78,10 @@ func (r CPERange) Match(version string) (ok bool, fixed string) {
 
 // CompareVersions compare deux versions numériques pointées (« 7.0.11 », « 15.4 ») ; les
 // nombres manquants valent zéro (7.0 = 7.0.0). ok est faux dès qu'une partie n'est pas un
-// nombre : les deux versions ne se comparent pas.
+// nombre : les deux versions ne se comparent pas. Une marque de construction (« +k3s1 ») est
+// ignorée, comme en semver : 1.24.17+k3s1 se compare comme 1.24.17.
 func CompareVersions(a, b string) (c int, ok bool) {
+	a, b = withoutBuild(a), withoutBuild(b)
 	pa, oka := numParts(a)
 	pb, okb := numParts(b)
 	if !oka || !okb {
@@ -98,6 +100,14 @@ func CompareVersions(a, b string) (c int, ok bool) {
 		}
 	}
 	return 0, true
+}
+
+// withoutBuild : la version sans sa marque de construction (« 1.24.17+k3s1 » → « 1.24.17 »).
+func withoutBuild(v string) string {
+	if i := strings.IndexByte(v, '+'); i > 0 {
+		return v[:i]
+	}
+	return v
 }
 
 func numParts(v string) ([]int, bool) {
@@ -299,9 +309,10 @@ func (n *cpeNode) ranges(product string) []CPERange {
 		case version != "*":
 			out = append(out, CPERange{Exact: unescapeCPE(version)})
 		case m.VersionStartIncluding+m.VersionStartExcluding+m.VersionEndIncluding+m.VersionEndExcluding != "":
+			// Les bornes sont échappées comme le reste du CPE (k3s : « 1.24.17\+k3s1 »).
 			out = append(out, CPERange{
-				StartIncl: m.VersionStartIncluding, StartExcl: m.VersionStartExcluding,
-				EndIncl: m.VersionEndIncluding, EndExcl: m.VersionEndExcluding,
+				StartIncl: unescapeCPE(m.VersionStartIncluding), StartExcl: unescapeCPE(m.VersionStartExcluding),
+				EndIncl: unescapeCPE(m.VersionEndIncluding), EndExcl: unescapeCPE(m.VersionEndExcluding),
 			})
 		}
 	}

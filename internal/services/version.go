@@ -27,9 +27,14 @@ var binaryMarks = map[string]*regexp.Regexp{
 	"apache":     regexp.MustCompile(`Apache/(\d+\.\d+\.\d+)[^0-9.]`),
 	idPostgreSQL: regexp.MustCompile(`PostgreSQL (\d+\.\d+(?:\.\d+)?) on `),
 	idMariaDB:    regexp.MustCompile(`[^0-9.](\d+\.\d+\.\d+)-MariaDB`),
+	// Option d'édition de liens gardée dans les informations de compilation de Go
+	// (« -X github.com/k3s-io/k3s/pkg/version.Version=v1.33.1+k3s1 ») ; le module principal,
+	// lui, est « (devel) ». La révision « +k3s1 » est laissée de côté.
+	IDK3s: regexp.MustCompile(`k3s-io/k3s/pkg/version\.Version=v(\d+\.\d+\.\d+)\+k3s\d+`),
 }
 
-// MaxScan : au plus tant d'octets lus d'un binaire (mongod dépasse 150 Mo).
+// MaxScan : au plus tant d'octets lus d'un binaire (mongod dépasse 150 Mo ; k3s fait 190 Mo et
+// sa marque est vers 125 Mo).
 const MaxScan = 256 << 20
 
 var dottedVersion = regexp.MustCompile(`(?:^|[^0-9.])v?(\d+(?:\.\d+)+)(?:$|[^0-9.])`)

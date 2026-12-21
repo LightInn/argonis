@@ -13,3 +13,4 @@
         argonis_version: v0.3.0         # une demande de fusion fait évoluer cette ligne
         argonis_primary_url: https://argonis.example.org:8485
         argonis_join_token: "{{ vault_argonis_join_token }}"
+        argonis_cluster_name: k3s       # = clusterName du chart Helm

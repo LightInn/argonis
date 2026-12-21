@@ -31,6 +31,7 @@
   <summary>La cible <span class="cap">inventaire {{ago .ScannedAt}}</span></summary>
   <dl class="facts">
     <dt>{{if .Nodes}}Nœuds{{else}}Machine{{end}}</dt><dd>{{if .Nodes}}{{join .Nodes ", "}}{{else}}{{.Node}}{{end}}</dd>
+    {{with nodeOf .Kind .Deploy}}<dt>Cluster</dt><dd><code>{{.}}</code> (la machine en est un nœud)</dd>{{end}}
     {{with pod .Deploy}}{{if .Cluster}}<dt>Cluster</dt><dd><code>{{.Cluster}}</code></dd>{{end}}
     {{if .Namespace}}<dt>Espace de noms</dt><dd><code>{{.Namespace}}</code></dd>{{end}}
     {{if .Workload}}<dt>Charge de travail</dt><dd><code>{{.Workload}}</code>{{if .Container}} · conteneur <code>{{.Container}}</code>{{end}}</dd>{{end}}{{end}}

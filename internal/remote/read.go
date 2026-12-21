@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -279,7 +280,7 @@ func targetOf(t store.TargetSummary) Target {
 	tt := Target{
 		ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
 		PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts),
-		Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform, Cluster: store.ClusterOf(t.Deploy),
+		Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform, Cluster: cmp.Or(store.ClusterOf(t.Deploy), store.NodeCluster(t.Kind, t.Deploy)),
 		Folder: t.Folder, Labels: t.Labels,
 	}
 	if t.CoolifyUUID != "" {

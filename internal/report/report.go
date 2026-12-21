@@ -70,7 +70,9 @@ type Deploy struct {
 	Manager string `json:"manager,omitempty"` // voir Manager*
 
 	// Kubernetes
-	Cluster      string `json:"cluster,omitempty"` // nom du cluster (ARGONIS_CLUSTER_NAME, sinon l'empreinte de son autorité)
+	// Cluster : nom du cluster (ARGONIS_CLUSTER_NAME, sinon l'empreinte de son autorité). Pour un
+	// pod, le sien ; pour l'hôte (Report.HostDeploy), le cluster dont la machine est un nœud.
+	Cluster      string `json:"cluster,omitempty"`
 	Namespace    string `json:"namespace,omitempty"`
 	Workload     string `json:"workload,omitempty"` // « Deployment/web », « StatefulSet/db »…
 	Container    string `json:"container,omitempty"`

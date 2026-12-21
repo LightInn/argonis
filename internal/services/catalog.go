@@ -25,6 +25,8 @@ const (
 	idValkey     = "valkey"
 	idMemcached  = "memcached"
 	exeMysqld    = "mysqld"
+	// IDK3s : k3s, le nœud Kubernetes lui-même. Son geste se fait par cluster, pas par machine.
+	IDK3s = "k3s"
 )
 
 // Catégories de services.
@@ -34,6 +36,7 @@ const (
 	CatWeb   = "web"
 	CatProxy = "proxy"
 	CatSSH   = "ssh"
+	CatKube  = "kube" // nœud Kubernetes (k3s)
 )
 
 // Product décrit un service connu.
@@ -142,6 +145,17 @@ var Catalog = []Product{
 		ID: "openssh", Label: "OpenSSH", Category: CatSSH,
 		Packages: regexp.MustCompile(`^(openssh-server|openssh)$`),
 		Exes:     []string{"sshd"},
+	},
+	{
+		// k3s s'installe par son script (get.k3s.io), sans paquet : le binaire multi-appel est
+		// déplié sous /var/lib/rancher/k3s/data/<empreinte>/bin et tourne sous les noms
+		// k3s-server ou k3s-agent. Ses branches suivent celles de Kubernetes (k3s 1.33 =
+		// Kubernetes 1.33) : endoflife.date ne connaît pas k3s, la fin de support est celle de
+		// la branche de Kubernetes. Au NIST, ses failles sont publiées sous k3s:k3s.
+		ID: IDK3s, Label: "k3s", Category: CatKube, EOL: "kubernetes", NoCommand: true,
+		CPE:      []string{"k3s:k3s"},
+		Packages: regexp.MustCompile(`^k3s$`),
+		Exes:     []string{"k3s-server", "k3s-agent"},
 	},
 }
 

@@ -126,11 +126,14 @@ func (p FleetPattern) matches(t *Target) bool {
 			vals = []string{t.Deploy.Namespace}
 		}
 	case fieldCluster:
-		// Le cluster Kubernetes d'un pod (voir ClusterOf) ; inconnu, la machine qui le porte.
+		// Le cluster Kubernetes d'un pod (voir ClusterOf) ; inconnu, la machine qui le porte. Une
+		// machine nœud d'un cluster (NodeCluster) en fait partie aussi : ses paquets et son k3s.
 		if c := ClusterOf(t.Deploy); c != "" {
 			vals = []string{c}
 		} else if t.Deploy != nil && t.Deploy.Runtime == report.RuntimeKube {
 			vals = []string{t.Node}
+		} else if c := NodeCluster(t.Kind, t.Deploy); c != "" {
+			vals = []string{c}
 		}
 	case fieldImage:
 		name, _ := imageName(t.Image)

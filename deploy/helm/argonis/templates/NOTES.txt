@@ -26,7 +26,9 @@ Nœuds en secondaires : adresse annoncée {{ .Values.secondaries.publicURL | def
 L'adresse du service, joignable depuis chaque nœud (https://<cette adresse>:{{ .Values.secondaries.port }}) :
   kubectl -n {{ .Release.Namespace }} get svc {{ include "argonis.name" . }} -o jsonpath='{.spec.clusterIP}'; echo
 Jeton d'ajout : dashboard, Réglages, Machines, « Ajouter une machine » (variable
-argonis_join_token du rôle Ansible).
+argonis_join_token du rôle Ansible). Sur chaque nœud, ARGONIS_CLUSTER_NAME={{ .Values.clusterName }}
+(argonis_cluster_name du rôle) : les machines se rangent alors avec leurs pods, et le geste de
+k3s se fait pour tout le cluster.
 {{- else }}
 
 Paquets des nœuds eux-mêmes : Argonis en secondaire sur chaque nœud (deploy/ansible), avec

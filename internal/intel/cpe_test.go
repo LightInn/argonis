@@ -76,6 +76,13 @@ func TestProductRecorded(t *testing.T) {
 			// -2024-7553 : MongoDB sur Windows (configuration AND).
 			[]string{"CVE-2024-7553"},
 		},
+		{
+			// Bornes échappées et marquées de la révision k3s (« 1.26.8\\+k3s1 ») ; la version
+			// lue dans le binaire est sans révision. Réponse réelle du NIST (21/12/2026).
+			"nvd-k3s.json.gz", "k3s:k3s", "1.26.5",
+			[]string{"CVE-2023-32187"},
+			nil,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.product, func(t *testing.T) {
@@ -188,6 +195,15 @@ func TestCPERange(t *testing.T) {
 		ok, fixed := c.r.Match(c.v)
 		if ok != c.ok || fixed != c.fixed {
 			t.Errorf("%s : %v %q", c.comment, ok, fixed)
+		}
+	}
+	// Une marque de construction ne compte pas (semver) : 1.28.1+k3s1 vaut 1.28.1.
+	for _, c := range []struct {
+		v  string
+		ok bool
+	}{{"1.28.0", true}, {"1.28.1", false}, {"1.33.1", false}} {
+		if ok, fixed := (CPERange{StartIncl: "1.28.0", EndExcl: "1.28.1+k3s1"}).Match(c.v); ok != c.ok || (ok && fixed != "1.28.1+k3s1") {
+			t.Errorf("k3s %s : %v %q", c.v, ok, fixed)
 		}
 	}
 	ok, fixed := Affects([]CPERange{{StartIncl: "6.0", EndExcl: "6.0.14"}, {EndExcl: "7.0.6"}}, "6.0.5")

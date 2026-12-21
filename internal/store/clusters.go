@@ -20,6 +20,16 @@ func ClusterOf(d *report.Deploy) string {
 	return d.Cluster
 }
 
+// NodeCluster rend le cluster Kubernetes dont une machine (cible hôte) est un nœud : Argonis
+// installé sur un nœud k3s le note sur l'hôte (report.Report.HostDeploy). "" : pas un nœud, ou
+// pas une machine.
+func NodeCluster(kind string, d *report.Deploy) string {
+	if kind != KindHost || d == nil || d.Runtime == report.RuntimeKube {
+		return ""
+	}
+	return d.Cluster
+}
+
 // clusterProject : le projet d'un pod suivi de son cluster.
 func clusterProject(project, cluster string) string {
 	if project == "" || cluster == "" {

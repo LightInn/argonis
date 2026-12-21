@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/LightInn/argonis/internal/report"
@@ -40,5 +41,9 @@ func TestClipDeployIncus(t *testing.T) {
 	got := clipDeploy(&report.Deploy{Runtime: report.RuntimeDocker, ComposeProject: "app", Instance: "x y"})
 	if got == nil || got.Instance != "" || got.ComposeProject != "app" {
 		t.Errorf("docker : %+v", got)
+	}
+	// Le cluster d'une machine nœud (hôte sans moteur) passe, nettoyé comme le reste.
+	if got := clipDeploy(&report.Deploy{Cluster: "prod\x1b" + strings.Repeat("x", 300)}); got == nil || len(got.Cluster) != 255 || strings.ContainsRune(got.Cluster, 0x1b) {
+		t.Errorf("cluster : %+v", got)
 	}
 }

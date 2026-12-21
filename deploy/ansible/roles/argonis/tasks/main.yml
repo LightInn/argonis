@@ -120,6 +120,21 @@
   no_log: true
   notify: restart argonis
 
+- name: Refuser un nom de cluster inattendu
+  ansible.builtin.assert:
+    that: argonis_cluster_name is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$')
+    fail_msg: "argonis_cluster_name : lettres, chiffres, « . », « _ » ou « - » seulement"
+  when: argonis_cluster_name != ''
+
+- name: Nom du cluster du nœud
+  ansible.builtin.lineinfile:
+    path: "{{ '/etc/argonis/collector.env' if argonis_role == 'primary' else '/etc/argonis/secondary.env' }}"
+    regexp: '^#?ARGONIS_CLUSTER_NAME='
+    line: "ARGONIS_CLUSTER_NAME={{ argonis_cluster_name }}"
+    mode: "0600"
+  when: argonis_cluster_name != ''
+  notify: restart argonis
+
 - name: Réglages supplémentaires du collecteur
   ansible.builtin.lineinfile:
     path: /etc/argonis/collector.env

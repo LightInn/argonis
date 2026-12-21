@@ -1023,6 +1023,8 @@ var funcs = template.FuncMap{
 		}
 		return d
 	},
+	// nodeOf : le cluster dont une machine (cible hôte) est un nœud, "" sinon.
+	"nodeOf":      store.NodeCluster,
 	"join":        strings.Join,
 	"pathEsc":     url.PathEscape,
 	"fleetWideOf": fleetWideOf,

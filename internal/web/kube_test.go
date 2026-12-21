@@ -56,3 +56,23 @@ func TestKubeWorkloadOnScreen(t *testing.T) {
 		}
 	}
 }
+
+// Une machine nœud d'un cluster le dit, dans Projets comme sur sa fiche.
+func TestKubeNodeOnScreen(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	if err := st.SyncTargets(ctx, "k3s-a", []store.Target{{
+		ID: "k3s-a/host", Node: "k3s-a", Kind: store.KindHost, Name: "k3s-a", Source: "host:k3s-a",
+		Deploy: &report.Deploy{Cluster: "prod-eu"},
+	}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := New(st, "", "test")
+	h := s.Handler()
+	if _, body, _ := get(t, h, "GET", "/projets", nil); !strings.Contains(body, `hôte, <span title="cluster Kubernetes">nœud de prod-eu</span>`) {
+		t.Errorf("Projets :\n%s", body)
+	}
+	if _, body, _ := get(t, h, "GET", "/targets/k3s-a%2Fhost", nil); !strings.Contains(body, "<dt>Cluster</dt><dd><code>prod-eu</code> (la machine en est un nœud)</dd>") {
+		t.Errorf("fiche :\n%s", body)
+	}
+}

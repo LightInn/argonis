@@ -127,6 +127,7 @@ func (s *IncusSource) inventorier(ctx context.Context, base Inventorier, in incu
 	}
 	if cl, ok := rt.(*kube.Client); ok {
 		cl.Registries = s.registries(ctx, in)
+		iv.HostDeploy.Cluster = cl.ClusterName() // l'instance est un nœud de ce cluster
 	}
 	iv.Runtime = rt
 	return iv, note

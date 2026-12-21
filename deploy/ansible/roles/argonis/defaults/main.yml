@@ -16,6 +16,11 @@ argonis_primary_url: ""
 argonis_join_token: ""
 argonis_node_name: "{{ inventory_hostname }}"
 
+# Nœud k3s : le nom de son cluster, le même que clusterName du chart Helm (« k3s » par
+# défaut). Vide : le nom tiré de l'autorité du cluster (k8s-…), le même sur chaque nœud mais
+# différent de celui du chart ; les machines ne se rangeraient alors pas avec leurs pods.
+argonis_cluster_name: ""
+
 # Rôle primary : mot de passe du dashboard (Ansible Vault) et adresse d'écoute.
 argonis_password: ""
 

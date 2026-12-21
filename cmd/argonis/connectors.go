@@ -18,6 +18,7 @@ import (
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/kube"
 	"github.com/LightInn/argonis/internal/proxmox"
+	"github.com/LightInn/argonis/internal/report"
 )
 
 func newInventorier(cfg config.Config) (collector.Inventorier, func(), error) {
@@ -51,6 +52,9 @@ func newInventorier(cfg config.Config) (collector.Inventorier, func(), error) {
 	}
 	if ok {
 		parts = append(parts, k3s)
+		// La machine est un nœud de ce cluster : ses paquets et son k3s se rangent avec lui
+		// (dossiers « cluster: », geste de k3s par cluster).
+		iv.HostDeploy = &report.Deploy{Cluster: k3s.ClusterName()}
 	}
 	switch len(parts) {
 	case 0:

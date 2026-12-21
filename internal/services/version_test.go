@@ -93,3 +93,27 @@ func TestDetectProcessVersion(t *testing.T) {
 		t.Errorf("chemin étrange gardé : %q", got[1].Exe)
 	}
 }
+
+// k3s : le module principal du binaire est « (devel) » ; la version n'est écrite que dans
+// l'option d'édition de liens gardée par Go (relevé sur /bin/k3s de rancher/k3s:v1.33.1-k3s1,
+// vers 125 Mo). Le processus tourne sous le nom du lien k3s-server ou k3s-agent.
+func TestK3sVersion(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "k3s")
+	pad := bytes.Repeat([]byte{0x7f}, 3<<20)
+	mark := "build\t-ldflags=\"-X github.com/k3s-io/k3s/pkg/version.Version=v1.33.1+k3s1 -X github.com/k3s-io/k3s/pkg/version.GitCommit=99d91538\"\n"
+	if err := os.WriteFile(bin, append(append(pad, []byte(mark)...), pad...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe := "/var/lib/rancher/k3s/data/0a1b2c3d/bin/k3s"
+	got := Detect(nil, []Process{{PID: 812, Name: "k3s-agent", Exe: exe, Open: bin, Host: true, Listen: []string{"127.0.0.1:10248"}}}, true)
+	if len(got) != 1 || got[0].Name != IDK3s || got[0].Version != "1.33.1" || got[0].VersionFrom != FromBinary || got[0].State != StateRunning {
+		t.Fatalf("k3s : %+v", got)
+	}
+	if p, _ := Lookup(IDK3s); p.Branch(got[0].Version) != "1.33" || p.EOL != "kubernetes" || p.Category != CatKube {
+		t.Errorf("produit : %+v", p)
+	}
+	if !Valid(got[0]) {
+		t.Errorf("détection locale rejetée : %+v", got[0])
+	}
+}

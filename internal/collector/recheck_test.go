@@ -135,6 +135,50 @@ func TestRecheckTargetGone(t *testing.T) {
 	}
 }
 
+// Une analyse complète due ne prend pas les revérifications : elle ne dit pas quelles cibles
+// elle n'a pas relues. La revérification reste demandée, puis le tour suivant la fait.
+func TestRecheckNotTakenByFullScan(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	dk := &fakeDocker{containers: []docker.Container{
+		{Name: "app123-104512345678", Image: "ghcr.io/lightinn/blog:latest", ImageID: "sha256:blog", State: "running"},
+	}}
+	c := &Collector{Store: st, Coolify: fakeCoolify{}, OSV: &fakeOSV{t: t, mod: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}, Node: "srv", Version: "test", Interval: time.Hour}
+	c.Inventorier = Inventorier{
+		Runtime: dk, HostRoot: "/", HostName: "srv", TmpDir: t.TempDir(),
+		ScanHost: func(context.Context, string) ([]inventory.Package, error) { return nil, nil },
+		ScanImage: func(context.Context, string) ([]inventory.Package, error) {
+			return []inventory.Package{{Ecosystem: "npm", Name: "lodash", Version: "4.17.15", Location: "app/package-lock.json"}}, nil
+		},
+	}
+	if err := c.Run(ctx, KindFull); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := st.Actions(ctx, "", "srv/container:app123")
+	if err != nil || len(plan.Actions) != 1 {
+		t.Fatalf("geste du blog : %+v, %v", plan.Actions, err)
+	}
+	actionID := plan.Actions[0].ID
+	if _, err := st.RequestRecheck(ctx, actionID); err != nil {
+		t.Fatal(err)
+	}
+	// L'analyse complète est due (intervalle nul) : elle passe sans prendre la revérification.
+	kind, targets, _ := c.nextScan(ctx, 0, 24*time.Hour)
+	if kind != KindFull || len(targets) != 0 {
+		t.Fatalf("analyse due : %q %v", kind, targets)
+	}
+	if err := c.pass(ctx, kind, targets); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := st.Rechecks(ctx); m[actionID].Done() {
+		t.Fatalf("revérification close par une analyse complète : %+v", m[actionID])
+	}
+	kind, targets, _ = c.nextScan(ctx, 24*time.Hour, 24*time.Hour)
+	if kind != KindTarget || !slices.Equal(targets, []string{"srv/container:app123"}) {
+		t.Fatalf("tour suivant : %q %v", kind, targets)
+	}
+}
+
 // notRead : pourquoi une cible visée n'a pas été relue par l'inventaire partiel.
 func TestNotRead(t *testing.T) {
 	host := store.TargetPlace{ID: "srv/host", Node: "srv", Kind: store.KindHost, Name: "srv"}

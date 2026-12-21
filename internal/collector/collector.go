@@ -950,6 +950,9 @@ func (c *Collector) chores(ctx context.Context, lastCheck *time.Time) {
 // nextScan : l'analyse à lancer, due ou demandée par le dashboard (une demande d'analyse
 // complète l'emporte). Des cibles à revérifier sans analyse complète à faire donnent une
 // analyse de ces cibles (KindTarget), dont le rapprochement vaut celui d'un tour « match ».
+// Une analyse complète ne prend pas les revérifications : elle ne dit pas quelles cibles
+// elle n'a pas pu relire (machine injoignable, image illisible…), et une revérification
+// conclurait sur des paquets anciens. Elles restent demandées pour le tour suivant.
 func (c *Collector) nextScan(ctx context.Context, scanEvery, matchEvery time.Duration) (kind string, targets []string, requested bool) {
 	kind, err := c.due(ctx, scanEvery, matchEvery)
 	if err != nil {
@@ -959,11 +962,14 @@ func (c *Collector) nextScan(ctx context.Context, scanEvery, matchEvery time.Dur
 	if reqKind == KindFull || kind == "" {
 		kind = reqKind
 	}
+	if kind == KindFull {
+		return kind, nil, reqKind != ""
+	}
 	targets, err = c.Store.TakeTargetScans(ctx)
 	if err != nil {
 		slog.Error("revérifications demandées", "erreur", err)
 	}
-	if len(targets) > 0 && kind != KindFull {
+	if len(targets) > 0 {
 		kind = KindTarget
 	}
 	return kind, targets, reqKind != "" || len(targets) > 0

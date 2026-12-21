@@ -249,3 +249,35 @@ func TestSyncSomeTargets(t *testing.T) {
 		t.Fatalf("cibles de vps1 : %+v", known)
 	}
 }
+
+// Une revérification demandée avant le suivi par cible, prise par le collecteur : un échec
+// (ici une cible non relue par l'analyse, ou un rapprochement partiel) l'empêche de conclure.
+func TestRecheckLegacyPending(t *testing.T) {
+	ctx := context.Background()
+	for name, end := range map[string]func(st *Store){
+		"cible non relue": func(st *Store) {
+			must(t, st.RecheckUnread(ctx, map[string]string{"vps1/container:app": "vps1 : machine introuvable"}))
+			must(t, st.FinishRechecks(ctx, time.Now(), RecheckEnd{}))
+		},
+		"rapprochement partiel": func(st *Store) {
+			must(t, st.FinishRechecks(ctx, time.Now(), RecheckEnd{Incomplete: "fiches manquantes"}))
+		},
+		"analyse en échec": func(st *Store) {
+			must(t, st.FinishRechecks(ctx, time.Now(), RecheckEnd{Err: errors.New("Docker injoignable")}))
+		},
+	} {
+		st, local, _ := recheckFixture(t)
+		_, err := st.db.ExecContext(ctx, `INSERT INTO rechecks(action_id, title, vulns, requested_at, local) VALUES (?, 't', 'DEBIAN-1', ?, ?)`,
+			local.ID, now(), recheckLocalAsked)
+		must(t, err)
+		_, err = st.db.ExecContext(ctx, `INSERT INTO scan_requests(requested_at, kind) VALUES (?, ?)`, now(), scanTargetPrefix+"vps1/container:app")
+		must(t, err)
+		_, err = st.TakeTargetScans(ctx)
+		must(t, err)
+		end(st)
+		r := recheckOf(t, st, local.ID)
+		if !r.Done() || len(r.UnreadReasons()) != 1 || len(r.Read()) != 0 {
+			t.Errorf("%s : %+v", name, r)
+		}
+	}
+}

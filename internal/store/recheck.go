@@ -102,8 +102,16 @@ func (r Recheck) UnreadReasons() []string {
 	return out
 }
 
-// markUnread note la raison des cibles de r que keep retient, sauf celles déjà notées.
+// markUnread note la raison des cibles de r que keep retient, sauf celles déjà notées. Une
+// revérification demandée avant le suivi par cible (Targets vide) la garde sous la clé "" :
+// sans savoir quelles cibles elle concerne, rien n'y est conclu.
 func markUnread(r *Recheck, reason string, keep func(RecheckTarget) bool) {
+	if len(r.Targets) == 0 {
+		if _, done := r.Unread[""]; !done {
+			r.Unread = map[string]string{"": reason}
+		}
+		return
+	}
 	for _, t := range r.Targets {
 		if _, done := r.Unread[t.ID]; done || !keep(t) {
 			continue
@@ -345,8 +353,17 @@ func (s *Store) RecheckUnread(ctx context.Context, unread map[string]string) err
 	})
 }
 
-// noteUnread note dans r les cibles du collecteur que unread dit non relues.
+// noteUnread note dans r les cibles du collecteur que unread dit non relues. Une
+// revérification d'avant le suivi par cible ne dit pas les siennes : toute cible non relue
+// de l'analyse peut en être, elle n'est pas conclue.
 func noteUnread(r *Recheck, unread map[string]string) {
+	if len(r.Targets) == 0 {
+		for _, id := range slices.Sorted(maps.Keys(unread)) {
+			markUnread(r, unread[id], nil)
+			break
+		}
+		return
+	}
 	for _, t := range r.Targets {
 		if reason, ok := unread[t.ID]; ok && !t.Secondary {
 			markUnread(r, reason, func(x RecheckTarget) bool { return x.ID == t.ID })

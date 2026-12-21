@@ -57,13 +57,29 @@ type Observation struct {
 	// une reconnaissance par le contenu (cloud-init, k3s…) se forge, elle ne sert qu'à replier
 	// la référence initiale.
 	Inert bool
+	// Since : le périmètre du contrôle (Check.Scope) depuis lequel ce genre d'élément est suivi.
+	// Une référence validée sur un périmètre plus ancien ne pouvait pas le contenir : il va
+	// dans la liste à relire au lieu d'être un écart.
+	Since int
 }
 
 // Check est un contrôle. Removal : la disparition d'une clé de la référence est un changement.
+// Scope : son périmètre, augmenté chaque fois qu'il se met à suivre un nouveau genre d'élément
+// (les observations de ce genre portent Since = Scope).
 type Check struct {
 	ID      string
 	Removal bool
+	Scope   int
 	Run     func(ctx context.Context, e *Env) ([]Observation, error)
+}
+
+// Scopes : le périmètre de chaque contrôle, pour l'enregistrement d'un passage.
+func Scopes(checks []Check) map[string]int {
+	out := make(map[string]int, len(checks))
+	for _, c := range checks {
+		out[c.ID] = c.Scope
+	}
+	return out
 }
 
 // FileInfo décrit un fichier. Size < 0 : taille inconnue ; ModTime nul : date inconnue.

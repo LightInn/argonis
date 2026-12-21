@@ -237,7 +237,7 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 			obs[i] = store.IntrusionObs{
 				Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
 				Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
-				Expected: o.Expected, Reason: o.Reason, Package: o.Package, Inert: o.Inert,
+				Expected: o.Expected, Reason: o.Reason, Package: o.Package, Inert: o.Inert, Since: o.Since,
 			}
 		}
 		ran := map[string]bool{}
@@ -245,7 +245,7 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 			ran[id] = res.Removal[id]
 		}
 		var err error
-		if fresh, err = c.Store.RecordIntrusion(wctx, tg.Node, ran, obs, time.Now()); err != nil {
+		if fresh, err = c.Store.RecordIntrusionScoped(wctx, tg.Node, ran, intrusion.Scopes(cfg.checks), obs, time.Now()); err != nil {
 			run.OK, run.Message = false, "enregistrement impossible : "+err.Error()
 		} else if n := len(res.Unreadable); n > 0 {
 			run.Message = fmt.Sprintf("%d contrôle(s) impossible(s)", n)

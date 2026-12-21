@@ -282,6 +282,9 @@ var columnMigrations = []columnMigration{
 	addColumn("intrusion_signals", "after", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_signals", "package", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_signals", "reason", `TEXT NOT NULL DEFAULT ''`),
+	// Périmètre d'un contrôle (intrusion.Check.Scope) quand sa référence a été dressée : un
+	// contrôle qui se met à suivre d'autres éléments ne les compte pas comme des écarts.
+	addColumn("intrusion_checks", "scope", `INTEGER NOT NULL DEFAULT 0`),
 	// Dossier et étiquettes choisis à la main (voir folders.go).
 	addColumn("target_settings", "folder", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("target_settings", "labels", `TEXT NOT NULL DEFAULT ''`),

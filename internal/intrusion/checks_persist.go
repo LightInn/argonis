@@ -60,30 +60,48 @@ var CheckCron = Check{ID: "cron", Removal: true, Run: func(ctx context.Context, 
 // CheckSystemd suit les unités .service et .timer de /etc/systemd/system, et les fichiers
 // d'environnement posés à côté (k3s.service.env) : un LD_PRELOAD y change ce que charge un
 // service root sans toucher à son unité.
-var CheckSystemd = Check{ID: checkSystemd, Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
+var CheckSystemd = Check{ID: checkSystemd, Removal: true, Scope: scopeUnitEnv, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
 	names, err := listDir(ctx, e, "/etc/systemd/system")
 	if err != nil {
 		return nil, err
 	}
-	var paths []string
+	var paths, envs []string
 	for _, n := range names {
-		if strings.HasSuffix(n, ".service") || strings.HasSuffix(n, ".timer") || strings.HasSuffix(n, ".env") {
+		switch {
+		case strings.HasSuffix(n, ".service") || strings.HasSuffix(n, ".timer"):
 			paths = append(paths, "/etc/systemd/system/"+n)
+		case strings.HasSuffix(n, ".env"):
+			envs = append(envs, "/etc/systemd/system/"+n)
 		}
 	}
-	return contentChecks(ctx, e, checkSystemd, "unit:", "unitexec:", "Unité systemd : ", paths, func(_, content string) (int, bool) {
-		for i, l := range strings.Split(content, "\n") {
-			l = strings.TrimSpace(l)
-			if !strings.HasPrefix(l, "ExecStart") {
-				continue
-			}
-			if _, v, ok := strings.Cut(l, "="); ok && suspiciousCommand(strings.TrimLeft(v, "@-:+!")) {
-				return i + 1, true
-			}
-		}
-		return 0, false
-	})
+	units, err := contentChecks(ctx, e, checkSystemd, "unit:", "unitexec:", "Unité systemd : ", paths, unitRunsHidden)
+	if err != nil {
+		return nil, err
+	}
+	env, err := contentChecks(ctx, e, checkSystemd, "unit:", "unitexec:", "Environnement d'une unité : ", envs, func(string, string) (int, bool) { return 0, false })
+	for i := range env {
+		env[i].Since = scopeUnitEnv
+	}
+	return append(units, env...), err
 }}
+
+// scopeUnitEnv : le périmètre où systemd et demarrage se sont mis à suivre les fichiers
+// d'environnement des unités (k3s.service.env, /etc/default/k3s).
+const scopeUnitEnv = 1
+
+// unitRunsHidden : une ligne ExecStart* qui lance un fichier temporaire ou caché.
+func unitRunsHidden(_, content string) (int, bool) {
+	for i, l := range strings.Split(content, "\n") {
+		l = strings.TrimSpace(l)
+		if !strings.HasPrefix(l, "ExecStart") {
+			continue
+		}
+		if _, v, ok := strings.Cut(l, "="); ok && suspiciousCommand(strings.TrimLeft(v, "@-:+!")) {
+			return i + 1, true
+		}
+	}
+	return 0, false
+}
 
 // contentChecks lit chaque fichier (petit, contenu nécessaire pour les règles) : une observation
 // d'état par fichier, plus une règle si bad() reconnaît une ligne suspecte. Le détail donne le

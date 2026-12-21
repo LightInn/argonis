@@ -688,3 +688,31 @@ func TestIntrusionForgedSudoersAlerts(t *testing.T) {
 		t.Fatalf("alertes : %v", got)
 	}
 }
+
+// Non-régression (contre-relecture) : un nœud k3s validé par une version qui ne suivait pas les
+// fichiers d'environnement des unités ; après la mise à jour, k3s.service.env va dans la liste
+// à relire, sans signal ni alerte.
+func TestIntrusionWidenedScopeNoAlert(t *testing.T) {
+	src := &fakeIntrusionSource{}
+	src.set(IntrusionTarget{Node: "infra.k3s", Reader: intrusiontest.K3sNode()})
+	c, st, al := newIntrusionCollector(t, src)
+	ctx := context.Background()
+	c.Version, c.IntrusionChecks = "0.13.0", intrusiontest.ChecksBeforeUnitEnv()
+	c.runIntrusion(ctx)
+	pend, _ := st.PendingBaseline(ctx, "infra.k3s")
+	if err := st.ValidateIntrusionBaseline(ctx, "infra.k3s", store.PendingDigest(pend), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	before := len(al.all())
+	c.Version, c.IntrusionChecks = "0.14.0", nil // mise à jour : les contrôles de cette version
+	c.runIntrusion(ctx)
+	if got := al.all()[before:]; len(got) != 0 {
+		t.Fatalf("alerte à la mise à jour : %v", got)
+	}
+	if sigs, _ := st.IntrusionSignals(ctx, "infra.k3s", false); len(sigs) != 0 {
+		t.Fatalf("signaux : %+v", sigs)
+	}
+	if pend, _ := st.PendingBaseline(ctx, "infra.k3s"); len(pend) != 1 || pend[0].Key != "unit:k3s.service.env" {
+		t.Fatalf("à relire : %+v", pend)
+	}
+}

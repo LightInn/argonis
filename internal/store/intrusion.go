@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS intrusion_checks (
 	check_id TEXT NOT NULL,
 	seeded_at TEXT NOT NULL,
 	validated_at TEXT NOT NULL DEFAULT '',
+	scope INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (node, check_id)
 );
 CREATE TABLE IF NOT EXISTS intrusion_baselines (
@@ -95,6 +96,7 @@ type IntrusionObs struct {
 	Reason   string
 	Package  string // paquet qui livre ce fichier, s'il est connu
 	Inert    bool   // ne donne par lui-même aucun accès (voir intrusion.Observation)
+	Since    int    // périmètre depuis lequel ce genre d'élément est suivi (intrusion.Observation)
 }
 
 // IntrusionSignal est un écart à la référence ou une règle absolue enfreinte.
@@ -162,6 +164,16 @@ func parseTS(s string) time.Time {
 // disparition d'une clé est-elle un changement ?). Un contrôle absent de ran n'ouvre ni ne ferme rien.
 // Renvoie les signaux apparus (ou réapparus) à ce passage.
 func (s *Store) RecordIntrusion(ctx context.Context, node string, ran map[string]bool, obs []IntrusionObs, now time.Time) ([]IntrusionSignal, error) {
+	return s.RecordIntrusionScoped(ctx, node, ran, nil, obs, now)
+}
+
+// RecordIntrusionScoped est RecordIntrusion avec le périmètre de chaque contrôle (scopes,
+// intrusion.Check.Scope). Quand un contrôle validé suit désormais plus d'éléments qu'au moment
+// où sa référence a été dressée (une mise à jour d'Argonis), ce qu'il voit pour la première fois
+// ne peut pas être un écart à une référence qui ne pouvait pas le contenir : ces éléments vont
+// dans la liste à relire, comme à la mise en route, sans signal. Ensuite, la règle ordinaire.
+// Un contrôle absent de scopes garde son périmètre.
+func (s *Store) RecordIntrusionScoped(ctx context.Context, node string, ran map[string]bool, scopes map[string]int, obs []IntrusionObs, now time.Time) ([]IntrusionSignal, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -190,7 +202,8 @@ func (s *Store) RecordIntrusion(ctx context.Context, node string, ran map[string
 		if err != nil {
 			return nil, err
 		}
-		f2, err := recordStates(ctx, tx, node, id, ran[id], states, ts(now))
+		scope, known := scopes[id]
+		f2, err := recordStates(ctx, tx, node, id, ran[id], checkScope{scope, known}, states, ts(now))
 		if err != nil {
 			return nil, err
 		}
@@ -309,6 +322,7 @@ func recordRules(ctx context.Context, tx *sql.Tx, node, check string, rules []In
 type baseRow struct {
 	fp, title, path, detail, reason, pkg, mtime string
 	size                                        int64
+	pending                                     bool // à relire, pas encore validée
 }
 
 // describe : l'état validé ; sans rien de lisible (référence d'avant ces champs), il le dit.
@@ -320,8 +334,14 @@ func obsDescribe(o IntrusionObs) string {
 	return describe(o.Detail, o.Reason, o.Path, o.Size, mtimeOf(o))
 }
 
-func recordStates(ctx context.Context, tx *sql.Tx, node, check string, removal bool, states []IntrusionObs, now string) ([]IntrusionSignal, error) {
-	st := stateCheck{tx: tx, node: node, check: check, now: now, keep: map[string]bool{}, obs: map[string]IntrusionObs{}}
+// checkScope : le périmètre courant d'un contrôle, s'il est connu.
+type checkScope struct {
+	n     int
+	known bool
+}
+
+func recordStates(ctx context.Context, tx *sql.Tx, node, check string, removal bool, scope checkScope, states []IntrusionObs, now string) ([]IntrusionSignal, error) {
+	st := stateCheck{tx: tx, node: node, check: check, now: now, keep: map[string]bool{}, obs: map[string]IntrusionObs{}, scope: scope}
 	pending, err := st.pending(ctx)
 	if err != nil {
 		return nil, err
@@ -350,22 +370,33 @@ func recordStates(ctx context.Context, tx *sql.Tx, node, check string, removal b
 type stateCheck struct {
 	tx               *sql.Tx
 	node, check, now string
+	scope            checkScope
+	prior            int // périmètre sur lequel la référence a été dressée
 	rows             map[string]baseRow
 	obs              map[string]IntrusionObs
 	keep             map[string]bool // signaux encore d'actualité (clé, genre)
 	fresh            []IntrusionSignal
 }
 
-// pending : la référence est à construire (en attente de validation) ou à comparer.
+// pending : la référence est à construire (en attente de validation) ou à comparer. Il note
+// aussi le périmètre courant du contrôle, et si la référence validée a été dressée sur un
+// périmètre plus étroit (widened).
 func (st *stateCheck) pending(ctx context.Context) (bool, error) {
 	var validatedAt string
-	err := st.tx.QueryRowContext(ctx, `SELECT validated_at FROM intrusion_checks WHERE node=? AND check_id=?`, st.node, st.check).Scan(&validatedAt)
+	var scope int
+	err := st.tx.QueryRowContext(ctx, `SELECT validated_at, scope FROM intrusion_checks WHERE node=? AND check_id=?`, st.node, st.check).Scan(&validatedAt, &scope)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		_, err := st.tx.ExecContext(ctx, `INSERT INTO intrusion_checks(node,check_id,seeded_at) VALUES(?,?,?)`, st.node, st.check, st.now)
+		_, err := st.tx.ExecContext(ctx, `INSERT INTO intrusion_checks(node,check_id,seeded_at,scope) VALUES(?,?,?,?)`, st.node, st.check, st.now, st.scope.n)
 		return true, err
 	case err != nil:
 		return false, err
+	}
+	st.prior = scope
+	if st.scope.known && scope != st.scope.n {
+		if _, err := st.tx.ExecContext(ctx, `UPDATE intrusion_checks SET scope=? WHERE node=? AND check_id=?`, st.scope.n, st.node, st.check); err != nil {
+			return false, err
+		}
 	}
 	return validatedAt == "", nil
 }
@@ -375,12 +406,14 @@ func (st *stateCheck) baseline(ctx context.Context) (map[string]baseRow, error) 
 	err := eachRow(ctx, st.tx, func(rs *sql.Rows) error {
 		var k string
 		var r baseRow
-		if err := rs.Scan(&k, &r.fp, &r.title, &r.path, &r.detail, &r.reason, &r.pkg, &r.size, &r.mtime); err != nil {
+		var validatedAt string
+		if err := rs.Scan(&k, &r.fp, &r.title, &r.path, &r.detail, &r.reason, &r.pkg, &r.size, &r.mtime, &validatedAt); err != nil {
 			return err
 		}
+		r.pending = validatedAt == ""
 		rows[k] = r
 		return nil
-	}, `SELECT key, fingerprint, title, path, detail, reason, package, size, mtime FROM intrusion_baselines WHERE node=? AND check_id=?`, st.node, st.check)
+	}, `SELECT key, fingerprint, title, path, detail, reason, package, size, mtime, validated_at FROM intrusion_baselines WHERE node=? AND check_id=?`, st.node, st.check)
 	return rows, err
 }
 
@@ -394,22 +427,33 @@ func mtimeOf(o IntrusionObs) string {
 // seed construit la référence en attente : elle suit ce que la machine contient, sans signal.
 func (st *stateCheck) seed(ctx context.Context) error {
 	for k, o := range st.obs {
-		_, err := st.tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,size,mtime,first_seen,expected,reason,detail,package) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-			ON CONFLICT(node,check_id,key) DO UPDATE SET fingerprint=excluded.fingerprint,title=excluded.title,path=excluded.path,size=excluded.size,mtime=excluded.mtime,
-			expected=excluded.expected,reason=excluded.reason,detail=excluded.detail,package=excluded.package`,
-			st.node, st.check, k, o.Fingerprint, o.Title, o.Path, o.Size, mtimeOf(o), st.now, b2i(o.Expected), o.Reason, o.Detail, o.Package)
-		if err != nil {
+		if err := st.seedRow(ctx, k, o); err != nil {
 			return err
 		}
 	}
 	for k := range st.rows {
 		if _, ok := st.obs[k]; !ok {
-			if _, err := st.tx.ExecContext(ctx, `DELETE FROM intrusion_baselines WHERE node=? AND check_id=? AND key=? AND validated_at=''`, st.node, st.check, k); err != nil {
+			if err := st.dropPending(ctx, k); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// seedRow met l'élément dans la référence en attente (à relire), sans signal.
+func (st *stateCheck) seedRow(ctx context.Context, k string, o IntrusionObs) error {
+	_, err := st.tx.ExecContext(ctx, `INSERT INTO intrusion_baselines(node,check_id,key,fingerprint,title,path,size,mtime,first_seen,expected,reason,detail,package) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(node,check_id,key) DO UPDATE SET fingerprint=excluded.fingerprint,title=excluded.title,path=excluded.path,size=excluded.size,mtime=excluded.mtime,
+		expected=excluded.expected,reason=excluded.reason,detail=excluded.detail,package=excluded.package`,
+		st.node, st.check, k, o.Fingerprint, o.Title, o.Path, o.Size, mtimeOf(o), st.now, b2i(o.Expected), o.Reason, o.Detail, o.Package)
+	return err
+}
+
+// dropPending retire de la référence en attente un élément qui a disparu avant d'être validé.
+func (st *stateCheck) dropPending(ctx context.Context, k string) error {
+	_, err := st.tx.ExecContext(ctx, `DELETE FROM intrusion_baselines WHERE node=? AND check_id=? AND key=? AND validated_at=''`, st.node, st.check, k)
+	return err
 }
 
 // open ouvre (ou garde ouvert) un signal.
@@ -428,6 +472,11 @@ func (st *stateCheck) compare(ctx context.Context) error {
 		r, ok := st.rows[k]
 		var err error
 		switch {
+		case (!ok && o.Since > st.prior) || (ok && r.pending):
+			// Un genre d'élément que la référence ne pouvait pas contenir (suivi depuis une
+			// mise à jour), ou un élément encore à relire : il va dans la liste à relire, sans
+			// signal, jusqu'à la validation.
+			err = st.seedRow(ctx, k, o)
 		case !ok:
 			err = st.open(ctx, k, "added", addedSeverity(o), "Nouveau : "+o.Title, o.Detail, o.Fingerprint, o.Path,
 				delta{absent, obsDescribe(o), o.Package, o.Reason})
@@ -482,6 +531,12 @@ func changedDescribe(r baseRow, o IntrusionObs) string {
 func (st *stateCheck) removed(ctx context.Context) error {
 	for k, r := range st.rows {
 		if _, ok := st.obs[k]; ok {
+			continue
+		}
+		if r.pending { // jamais validé : il quitte la liste à relire, sans signal
+			if err := st.dropPending(ctx, k); err != nil {
+				return err
+			}
 			continue
 		}
 		t := cmp.Or(r.title, k)
@@ -689,11 +744,13 @@ func reviewRank(e BaselineEntry) int {
 
 // IntrusionClassify dit si le prochain passage sur la machine doit classer ce qu'il voit
 // (attendu ou à regarder) : tant qu'elle n'a pas de référence, ou qu'une part attend d'être
-// validée. Un contrôle qui n'a jamais tourné (indisponible ici) n'y compte pas.
+// validée (un contrôle, ou des éléments qu'un périmètre élargi a mis à relire). Un contrôle qui
+// n'a jamais tourné (indisponible ici) n'y compte pas.
 func (s *Store) IntrusionClassify(ctx context.Context, node string) (bool, error) {
-	var checks, pending int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(validated_at=''),0) FROM intrusion_checks WHERE node=?`, node).Scan(&checks, &pending)
-	return checks == 0 || pending > 0, err
+	var checks, pending, rows int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(validated_at=''),0), (SELECT COUNT(*) FROM intrusion_baselines WHERE node=?1 AND validated_at='')
+		FROM intrusion_checks WHERE node=?1`, node).Scan(&checks, &pending, &rows)
+	return checks == 0 || pending > 0 || rows > 0, err
 }
 
 // ErrStale : la liste en attente n'est plus celle que l'utilisateur a vue.

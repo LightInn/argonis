@@ -201,3 +201,49 @@ func TestForgedAfterValidation(t *testing.T) {
 		})
 	}
 }
+
+// Non-régression (contre-relecture) : un contrôle qui se met à suivre un nouveau genre
+// d'élément (le fichier d'environnement de k3s) ne le compte pas comme un écart à une référence
+// validée qui ne pouvait pas le contenir : il va dans la liste à relire. Ce qui arrive en même
+// temps et que la référence aurait pu contenir (une nouvelle unité) reste un écart.
+func TestWidenedScopeGoesToReview(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	m := K3sNode()
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	if err := PassChecks(ctx, st, "k3s", m, at, ChecksBeforeUnitEnv()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(ctx, st, "k3s", at); err != nil {
+		t.Fatal(err)
+	}
+	// Mise à jour d'Argonis ; au même moment, une unité apparaît.
+	m.Files["/etc/systemd/system/backup.service"] = "[Service]\nExecStart=/usr/local/bin/backup\n"
+	at = at.Add(24 * time.Hour)
+	if err := Pass(ctx, st, "k3s", m, at); err != nil {
+		t.Fatal(err)
+	}
+	o := open(t, st, "k3s")
+	if _, ok := o["unit:k3s.service.env"]; ok || len(o) != 1 || o["unit:backup.service"].Severity != "haute" {
+		t.Fatalf("signaux après la mise à jour : %v", keysOf(o))
+	}
+	pend, err := st.PendingBaseline(ctx, "k3s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pend) != 1 || pend[0].Key != "unit:k3s.service.env" || !pend[0].Expected || !strings.Contains(pend[0].Reason, "variables de k3s") {
+		t.Fatalf("à relire : %+v", pend)
+	}
+	// Relu et validé : ensuite, la règle ordinaire.
+	if err := Validate(ctx, st, "k3s", at); err != nil {
+		t.Fatal(err)
+	}
+	m.Files["/etc/systemd/system/k3s.service.env"] += "LD_PRELOAD=/var/lib/.x.so\n"
+	if err := Pass(ctx, st, "k3s", m, at.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if g, ok := open(t, st, "k3s")["unit:k3s.service.env"]; !ok || g.Change != "modified" || g.Severity != "haute" ||
+		!strings.HasPrefix(g.Title, "Modifié : Environnement d'une unité : ") {
+		t.Fatalf("LD_PRELOAD ajouté après validation : %+v", g)
+	}
+}

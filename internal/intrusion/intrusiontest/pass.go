@@ -12,6 +12,12 @@ import (
 // classés tant que la référence attend d'être validée (ensuite, seuls les fichiers changés),
 // enregistrés à l'instant at.
 func Pass(ctx context.Context, st *store.Store, node string, r intrusion.Reader, at time.Time) error {
+	return PassChecks(ctx, st, node, r, at, intrusion.Stage1())
+}
+
+// PassChecks est Pass avec ces contrôles (et leur périmètre) : de quoi rejouer une version
+// d'Argonis dont un contrôle suivait moins d'éléments.
+func PassChecks(ctx context.Context, st *store.Store, node string, r intrusion.Reader, at time.Time, checks []intrusion.Check) error {
 	stamps, err := st.IntrusionFileCache(ctx, node)
 	if err != nil {
 		return err
@@ -27,20 +33,20 @@ func Pass(ctx context.Context, st *store.Store, node string, r intrusion.Reader,
 	}
 	env.Classify(classify)
 	env.ClassifyChanged(true)
-	res := intrusion.Run(ctx, intrusion.Stage1(), env, 0)
+	res := intrusion.Run(ctx, checks, env, 0)
 	obs := make([]store.IntrusionObs, len(res.Observations))
 	for i, o := range res.Observations {
 		obs[i] = store.IntrusionObs{
 			Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
 			Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
-			Expected: o.Expected, Reason: o.Reason, Package: o.Package, Inert: o.Inert,
+			Expected: o.Expected, Reason: o.Reason, Package: o.Package, Inert: o.Inert, Since: o.Since,
 		}
 	}
 	ran := map[string]bool{}
 	for _, id := range res.Ran {
 		ran[id] = res.Removal[id]
 	}
-	if _, err := st.RecordIntrusion(ctx, node, ran, obs, at); err != nil {
+	if _, err := st.RecordIntrusionScoped(ctx, node, ran, intrusion.Scopes(checks), obs, at); err != nil {
 		return err
 	}
 	files, bytes := env.Counters()
@@ -57,4 +63,27 @@ func Validate(ctx context.Context, st *store.Store, node string, at time.Time) e
 		return err
 	}
 	return st.ValidateIntrusionBaseline(ctx, node, store.PendingDigest(pend), at)
+}
+
+// ChecksBeforeUnitEnv : les contrôles tels qu'une version d'Argonis qui ne suivait pas encore les
+// fichiers d'environnement des unités (périmètre 0, rien de ce genre observé).
+func ChecksBeforeUnitEnv() []intrusion.Check {
+	checks := intrusion.Stage1()
+	out := make([]intrusion.Check, 0, len(checks))
+	for _, c := range checks {
+		run := c.Run
+		c.Scope = 0
+		c.Run = func(ctx context.Context, e *intrusion.Env) ([]intrusion.Observation, error) {
+			obs, err := run(ctx, e)
+			kept := obs[:0]
+			for _, o := range obs {
+				if o.Since == 0 {
+					kept = append(kept, o)
+				}
+			}
+			return kept, err
+		}
+		out = append(out, c)
+	}
+	return out
 }

@@ -23,7 +23,7 @@ helm install argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --create-n
 
 Dans le cluster, Argonis lit les pods par l'API Kubernetes : des listes seulement (pods, services, Ingress, et Deployments, StatefulSets et DaemonSets pour leurs labels). Il télécharge chaque image depuis son registre pour l'inventorier et regroupe les réplicas par charge de travail (`espace/déploiement`). Il détecte l'exposition : Services `LoadBalancer` et `NodePort`, et services publiés par un Ingress.
 
-Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du nœud : le pod est non privilégié, sans capacité, en lecture seule. La mise à jour par le dashboard est masquée : c'est Flux ou Helm qui change la version.
+Il ne monte ni le socket du moteur de conteneurs, ni le système de fichiers du nœud : le pod est non privilégié, sans capacité, en lecture seule. La mise à jour par le dashboard est masquée : c'est Flux ou Helm qui change la version. Argonis lit quand même chaque jour la dernière version publiée, et le geste « Argonis en retard » dit quand monter le chart ([Mettre à jour](installer.md#mettre-à-jour)).
 
 ### Première installation, par exemple trois nœuds k3s
 

@@ -97,6 +97,7 @@ Sans variable : `host.update_commands`, les commandes de mise à jour de vos mac
 | Variable | Défaut | Réglage | Rôle |
 | --- | --- | --- | --- |
 | `ARGONIS_AUTO_UPDATE` | `false` | `updates.auto` | installer seul les nouvelles versions officielles |
+| `ARGONIS_VERSION_CHECK` | `true` | `updates.check` | lire la dernière version publiée : toutes les heures, une fois par jour là où Argonis ne s'installe pas lui-même ; rien n'est envoyé ([Mettre à jour](installer.md#mettre-à-jour)) |
 | `ARGONIS_SELF_UPDATE` | `true` (hors Kubernetes) | — | `argonis update` et bouton du dashboard ; masqués dans un cluster, où Flux ou Helm change la version |
 | `ARGONIS_FOLLOW_PRIMARY` | `true` | — | un secondaire se met à jour quand le principal est plus récent (`false` : désactivé) |
 | `ARGONIS_SETTINGS_KEY` | vide | — | clé age qui ouvre les secrets d'une sauvegarde de réglages, sans terminal |

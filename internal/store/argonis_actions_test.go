@@ -156,7 +156,7 @@ func TestArgonisActionInPlan(t *testing.T) {
 	}
 	must(t, st.SetMeta(ctx, MetaUpdateLatest, "v0.16.0"))
 	must(t, st.SetArgonisReleases(ctx, lagReleases(true).Releases, true))
-	must(t, st.NoteArgonisSelf(ctx, "v0.11.1", false, time.Now().Add(-48*time.Hour)))
+	must(t, st.NoteArgonisSelf(ctx, ArgonisSelf{Version: "v0.11.1"}, time.Now().Add(-48*time.Hour)))
 	plan, err := st.Actions(ctx, "", "")
 	must(t, err)
 	as := byKind(plan, ActArgonis)
@@ -218,5 +218,39 @@ func TestNoteArgonisRelease(t *testing.T) {
 	rels := st.storedReleases(ctx)
 	if len(rels.Releases) != 2 || rels.Releases[0].Tag != "v0.16.0" || rels.Complete {
 		t.Fatalf("%+v", rels)
+	}
+}
+
+// Un principal déployé dans un cluster n'a pas d'hôte et ne se met pas à jour par argonis
+// update : le geste paraît quand même dans la vue de la flotte, avec la commande du chart.
+func TestArgonisKubernetesPrimary(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.TouchNode(ctx, "prod", RolePrimary, "v0.11.1", time.Hour, ""))
+	must(t, st.SyncTargets(ctx, "prod", []Target{{ID: "prod/pod:web", Kind: KindContainer, Name: "web", Node: "prod", Source: "image:web", State: "running"}}, ""))
+	must(t, st.SetMeta(ctx, MetaUpdateLatest, "v0.16.0"))
+	must(t, st.SetArgonisReleases(ctx, lagReleases(true).Releases, true))
+	must(t, st.NoteArgonisSelf(ctx, ArgonisSelf{Version: "v0.11.1", UpdatedBy: UpdatedByKubernetes}, time.Now().Add(-48*time.Hour)))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	as := byKind(plan, ActArgonis)
+	if len(as) != 1 || as[0].Command != helmUpgrade || len(as[0].Targets) != 0 ||
+		!strings.Contains(strings.Join(as[0].Steps, "\n"), "se met à jour par son chart") {
+		t.Fatalf("geste : %+v", as)
+	}
+	must(t, st.SetPlacement(ctx, []string{"prod/pod:web"}, "client-a", ""))
+	if p, _ := st.Actions(WithFolder(ctx, "client-a"), "", ""); len(byKind(p, ActArgonis)) != 0 {
+		t.Errorf("un dossier ne parle pas d'un principal sans hôte")
+	}
+}
+
+// « et 1 autre », pas « et 1 autres ».
+func TestArgonisStepsOthers(t *testing.T) {
+	st := ArgonisState{Latest: "v0.16.0"}
+	for _, tag := range []string{"v0.16.0", "v0.15.0", "v0.14.0", "v0.13.0", "v0.12.0"} {
+		st.Missing = append(st.Missing, update.Published{Tag: tag})
+	}
+	if s := argonisSteps(st, nil)[0]; !strings.Contains(s, "v0.13.0 ; et 1 autre.") {
+		t.Errorf("%q", s)
 	}
 }

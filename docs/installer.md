@@ -103,7 +103,9 @@ Depuis le dashboard :
 - du principal quand la mise à jour automatique est active, que la version est parue depuis moins d'un jour et que son installation n'a pas échoué ;
 - d'un secondaire qui rattrape son principal, tant qu'il a eu moins de deux intervalles d'envoi (une heure et demie au moins) pour le faire. Passé ce délai, le geste dit qu'il ne suit pas le principal : suivi coupé (`ARGONIS_FOLLOW_PRIMARY=false`), ou sa mise à jour échoue (`journalctl -u argonis-secondary`).
 
-Sous Kubernetes (`ARGONIS_SELF_UPDATE=false`), Argonis ne cherche pas de nouvelle version : le chart se met à jour par Helm ou Flux, et ce geste n'apparaît pas.
+**La vérification de version.** Le collecteur lit la dernière release officielle sur GitHub, à la même source et avec la même vérification que `argonis update`, sans rien envoyer : toutes les heures quand Argonis peut s'installer lui-même, une fois par jour sinon. Hors ligne, elle échoue sans bruit et réessaie le lendemain. Le réglage **Vérifier s'il existe une version plus récente** (`ARGONIS_VERSION_CHECK=false`) la coupe : ni bandeau ni geste « Argonis en retard », sauf avec l'installation automatique, qui vérifie toujours.
+
+Là où `argonis update` n'est pas permis (sous Kubernetes, ou `ARGONIS_SELF_UPDATE=false`), Argonis vérifie quand même chaque jour et le geste paraît. Il dit comment monter cette installation : par son chart (`helm upgrade argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --reuse-values`, ou Flux qui suit les versions du chart), ou par l'outil qui l'a déployée.
 
 `ARGONIS_GITHUB_TOKEN` (facultatif, dans `/etc/argonis/collector.env`) relève la limite de l'API GitHub, utile avec beaucoup de machines.
 

@@ -95,3 +95,43 @@ func TestRestartRequestIsTaken(t *testing.T) {
 		t.Fatalf("demande non consommée : %q", v)
 	}
 }
+
+// Sans pouvoir s'installer (Kubernetes, ARGONIS_SELF_UPDATE=false), Argonis lit quand même la
+// dernière version, une fois par jour, et note qui le met à jour : le geste « Argonis en
+// retard » paraît. Coupée, la lecture ne reste que pour l'installation automatique.
+func TestVersionCheckWithoutSelfUpdate(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	calls := 0
+	check := func(context.Context) (string, error) { calls++; return "", errors.New("hors ligne") }
+	c := &Collector{Store: st, Version: "v0.11.1", UpdateCheck: check, VersionCheck: true, UpdatedBy: store.UpdatedByKubernetes}
+	if got := c.checkEvery(); got != VersionCheckEvery {
+		t.Errorf("sans installation : %v", got)
+	}
+	last := time.Now().Add(-25 * time.Hour)
+	c.updateTick(ctx, &last)
+	if calls != 1 {
+		t.Fatalf("lecture du jour : %d", calls)
+	}
+	c.updateTick(ctx, &last)
+	if calls != 1 {
+		t.Fatalf("une seule lecture par jour : %d", calls)
+	}
+	if raw, _ := st.Meta(ctx, store.MetaArgonisSelf); !strings.Contains(raw, `"updated_by":"kubernetes"`) || !strings.Contains(raw, `"version":"v0.11.1"`) {
+		t.Errorf("le principal et qui le met à jour : %s", raw)
+	}
+	start := func(context.Context) error { return nil }
+	for i, x := range []struct {
+		c    *Collector
+		want time.Duration
+	}{
+		{&Collector{UpdateCheck: check, VersionCheck: true, UpdateStart: start}, UpdateCheckEvery},
+		{&Collector{UpdateCheck: check}, 0}, // coupée
+		{&Collector{UpdateCheck: check, AutoUpdate: true, UpdateStart: start}, UpdateCheckEvery}, // coupée, mais installation automatique
+		{&Collector{UpdateCheck: check, AutoUpdate: true}, 0},                                    // automatique sans installation possible
+	} {
+		if got := x.c.checkEvery(); got != x.want {
+			t.Errorf("cas %d : %v, attendu %v", i, got, x.want)
+		}
+	}
+}

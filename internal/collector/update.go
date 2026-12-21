@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -57,25 +58,56 @@ func (c *Collector) testAlertTick(ctx context.Context) {
 	_ = c.Store.SetMeta(ctx, store.MetaNotifyTestRes, time.Now().UTC().Format(time.RFC3339)+"|"+res)
 }
 
-// UpdateCheckEvery est l'intervalle de vérification des nouvelles versions. Le dashboard
-// peut aussi demander une vérification immédiate (MetaUpdateCheckReq).
-const UpdateCheckEvery = time.Hour
+// UpdateCheckEvery est l'intervalle de vérification des nouvelles versions quand Argonis peut
+// s'installer lui-même ; VersionCheckEvery celui de la simple lecture, quand il ne le peut pas
+// (Kubernetes, ARGONIS_SELF_UPDATE=false). Le dashboard peut aussi demander une vérification
+// immédiate (MetaUpdateCheckReq).
+const (
+	UpdateCheckEvery  = time.Hour
+	VersionCheckEvery = 24 * time.Hour
+)
+
+// checkEvery : l'intervalle de vérification de la dernière version (0 : aucune). Coupée
+// (VersionCheck faux), elle ne reste que pour l'installation automatique, qui en a besoin.
+func (c *Collector) checkEvery() time.Duration {
+	switch {
+	case c.UpdateCheck == nil:
+		return 0
+	case c.AutoUpdate && c.UpdateStart != nil:
+		return UpdateCheckEvery
+	case !c.VersionCheck:
+		return 0
+	case c.UpdateStart != nil:
+		return UpdateCheckEvery
+	}
+	return VersionCheckEvery
+}
 
 // updateTick vérifie périodiquement la dernière version publiée et lance la mise à jour
 // demandée depuis le dashboard. Elle ne fait rien si les fonctions ne sont pas fournies.
 func (c *Collector) updateTick(ctx context.Context, lastCheck *time.Time) {
 	forced, _ := c.Store.TakeMeta(ctx, store.MetaUpdateCheckReq)
-	if c.UpdateCheck != nil && (forced != "" || time.Since(*lastCheck) >= UpdateCheckEvery) {
+	every := c.checkEvery()
+	if c.UpdateCheck != nil && (forced != "" || every > 0 && time.Since(*lastCheck) >= every) {
 		*lastCheck = time.Now()
 		// Ce que le geste « Argonis en retard » doit savoir du principal : sa version, depuis
-		// quand, et s'il s'installe seul (le dashboard n'a pas accès à cette configuration).
-		if err := c.Store.NoteArgonisSelf(ctx, c.Version, c.AutoUpdate && c.UpdateStart != nil, time.Now()); err != nil {
+		// quand, s'il s'installe seul et sinon qui le met à jour (le dashboard n'a pas accès à
+		// cette configuration).
+		self := store.ArgonisSelf{Version: c.Version, Auto: c.AutoUpdate && c.UpdateStart != nil}
+		if c.UpdateStart == nil {
+			self.UpdatedBy = cmp.Or(c.UpdatedBy, store.UpdatedByOther)
+		}
+		if err := c.Store.NoteArgonisSelf(ctx, self, time.Now()); err != nil {
 			slog.Warn("version du collecteur", "erreur", err)
 		}
 		tag, err := c.UpdateCheck(ctx)
-		if err != nil {
+		switch {
+		case err != nil && c.UpdateStart == nil:
+			// Simple lecture : hors ligne, elle échoue sans bruit et réessaie demain.
+			slog.Debug("vérification de version", "erreur", err)
+		case err != nil:
 			slog.Warn("vérification de version", "erreur", err)
-		} else {
+		default:
 			c.autoUpdate(ctx, tag)
 		}
 	}

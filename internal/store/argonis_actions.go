@@ -54,7 +54,16 @@ type ArgonisSelf struct {
 	Version string    `json:"version"`
 	Since   time.Time `json:"since"` // première fois que le collecteur a tourné sur cette version
 	Auto    bool      `json:"auto,omitempty"`
+	// UpdatedBy : qui change la version quand argonis update n'est pas permis
+	// (ARGONIS_SELF_UPDATE=false) : UpdatedByKubernetes, UpdatedByOther ; "" : argonis update.
+	UpdatedBy string `json:"updated_by,omitempty"`
 }
+
+// Qui met Argonis à jour quand argonis update n'est pas permis (ArgonisSelf.UpdatedBy).
+const (
+	UpdatedByKubernetes = "kubernetes" // le chart, par Helm ou Flux
+	UpdatedByOther      = "external"   // l'outil qui l'a déployé (Ansible, image…)
+)
 
 // SetArgonisReleases enregistre les versions publiées du serveur, la plus récente d'abord.
 func (s *Store) SetArgonisReleases(ctx context.Context, rels []update.Published, complete bool) error {
@@ -72,16 +81,17 @@ func (s *Store) NoteArgonisRelease(ctx context.Context, rel update.Published) er
 	return s.SetArgonisReleases(ctx, append([]update.Published{rel}, rels.Releases...), rels.Complete)
 }
 
-// NoteArgonisSelf enregistre la version du collecteur et son installation automatique. La date
-// ne change qu'avec la version : elle dit depuis quand les secondaires auraient dû la suivre.
-func (s *Store) NoteArgonisSelf(ctx context.Context, version string, auto bool, now time.Time) error {
+// NoteArgonisSelf enregistre la version du collecteur, son installation automatique et qui le
+// met à jour (Since est ignoré). La date ne change qu'avec la version : elle dit depuis quand
+// les secondaires auraient dû la suivre.
+func (s *Store) NoteArgonisSelf(ctx context.Context, self ArgonisSelf, now time.Time) error {
 	old := s.argonisSelf(ctx)
-	if old.Version == version && old.Auto == auto {
-		return nil
-	}
-	self := ArgonisSelf{Version: version, Since: now.UTC().Truncate(time.Second), Auto: auto}
-	if old.Version == version {
+	self.Since = now.UTC().Truncate(time.Second)
+	if old.Version == self.Version {
 		self.Since = old.Since
+	}
+	if old == self {
+		return nil
 	}
 	b, err := json.Marshal(self)
 	if err != nil {
@@ -121,6 +131,8 @@ type ArgonisLag struct {
 	// faut pour le suivre (suivi coupé, ou sa mise à jour échoue).
 	NotFollowing   bool
 	PrimaryVersion string // NotFollowing : la version du principal
+	// UpdatedBy : principal que argonis update ne met pas à jour (voir ArgonisSelf.UpdatedBy).
+	UpdatedBy string
 }
 
 // BehindText : « 5 versions de retard », « au moins 8 versions de retard ».
@@ -208,7 +220,7 @@ func (in lagInput) primaryLag(name, pv string, now time.Time) (lag *ArgonisLag, 
 		return nil, true
 	}
 	l := in.lag(name, pv)
-	l.Primary = true
+	l.Primary, l.UpdatedBy = true, in.self.UpdatedBy
 	if in.self.Auto {
 		l.AutoFailed = in.autoErr
 	}
@@ -314,7 +326,7 @@ func (s *Store) argonisActions(ctx context.Context, sn *snapshot, plan *ActionPl
 	if err != nil || len(st.Lags) == 0 {
 		return err
 	}
-	a, ok := argonisAction(st, sn)
+	a, ok := argonisAction(st, sn, FolderScope(ctx) == "" && LabelScope(ctx) == "")
 	if !ok {
 		return nil
 	}
@@ -325,18 +337,22 @@ func (s *Store) argonisActions(ctx context.Context, sn *snapshot, plan *ActionPl
 	return nil
 }
 
-// argonisAction construit le geste ; faux si aucune machine en retard n'a son hôte ici.
-func argonisAction(st ArgonisState, sn *snapshot) (Action, bool) {
-	a := Action{ID: ActArgonis + "|" + st.Latest, Kind: ActArgonis, Command: "sudo argonis update"}
+// argonisAction construit le geste ; faux si aucune machine en retard n'a son hôte ici. Un
+// principal déployé dans un cluster n'a pas d'hôte : il ne compte que dans la vue de toute la
+// flotte (fleetWide), pas dans celle d'un dossier.
+func argonisAction(st ArgonisState, sn *snapshot, fleetWide bool) (Action, bool) {
+	a := Action{ID: ActArgonis + "|" + st.Latest, Kind: ActArgonis}
 	var lags []ArgonisLag
 	for _, l := range st.Lags {
 		k := slices.IndexFunc(sn.targets, func(t TargetSummary) bool { return t.Kind == KindHost && t.Node == l.Name })
-		if k < 0 {
+		if k < 0 && (!l.Primary || !fleetWide) {
 			continue
 		}
-		t := &sn.targets[k]
 		lags = append(lags, l)
-		a.Targets = append(a.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node})
+		if k >= 0 {
+			t := &sn.targets[k]
+			a.Targets = append(a.Targets, ActionTarget{ID: t.ID, Name: t.Name, Node: t.Node})
+		}
 		if a.Project == "" {
 			a.Project = l.Name
 		} else {
@@ -348,7 +364,23 @@ func argonisAction(st ArgonisState, sn *snapshot) (Action, bool) {
 	}
 	a.Title = argonisTitle(lags, st.Missing)
 	a.Steps = argonisSteps(st, lags)
+	a.Command = argonisCommand(lags)
 	return a, true
+}
+
+// helmUpgrade : la mise à jour d'Argonis déployé par son chart (docs/kubernetes.md).
+const helmUpgrade = "helm upgrade argonis oci://ghcr.io/lightinn/charts/argonis -n argonis --reuse-values"
+
+// argonisCommand : sudo argonis update, sauf si seul le principal est en retard et qu'il se
+// met à jour autrement (par son chart, ou l'outil qui l'a déployé : pas de commande à donner).
+func argonisCommand(lags []ArgonisLag) string {
+	if slices.ContainsFunc(lags, func(l ArgonisLag) bool { return l.UpdatedBy == "" }) {
+		return "sudo argonis update"
+	}
+	if lags[0].UpdatedBy == UpdatedByKubernetes {
+		return helmUpgrade
+	}
+	return ""
 }
 
 // argonisTitle : « Argonis a 5 versions de retard sur srv-a et 4 sur srv-b : … ».
@@ -400,36 +432,50 @@ func lagParts(lags []ArgonisLag) string {
 func argonisSteps(st ArgonisState, lags []ArgonisLag) []string {
 	steps := make([]string, 0, len(lags)+3)
 	if len(st.Missing) > 0 {
-		var news []string
-		for i, r := range st.Missing {
-			if i == 4 {
-				news = append(news, fmt.Sprintf("et %d autres", len(st.Missing)-i))
-				break
-			}
-			if r.Headline != "" {
-				news = append(news, r.Tag+" : "+lowerFirst(r.Headline))
-			} else {
-				news = append(news, r.Tag)
-			}
-		}
-		steps = append(steps, "Ce que ces versions apportent : "+strings.Join(news, " ; ")+". Le détail est dans Réglages › Version d'Argonis.")
+		steps = append(steps, "Ce que ces versions apportent : "+missingNews(st.Missing)+". Le détail est dans Réglages › Version d'Argonis.")
 	}
 	for _, l := range lags {
-		on := "Sur " + l.Name + " (" + l.Version + ")"
-		switch {
-		case l.Primary && l.AutoFailed != "":
-			steps = append(steps, on+", le principal : sa mise à jour automatique vers "+st.Latest+" a échoué ("+l.AutoFailed+"). Lancer sudo argonis update, ou le bouton Mettre à jour de Réglages › Version d'Argonis.")
-		case l.Primary:
-			steps = append(steps, on+", le principal : sudo argonis update, ou le bouton Mettre à jour de Réglages › Version d'Argonis.")
-		case l.NotFollowing:
-			steps = append(steps, on+" : il ne suit pas le principal, en "+l.PrimaryVersion+" (suivi coupé par ARGONIS_FOLLOW_PRIMARY=false, ou sa mise à jour échoue : journalctl -u argonis-secondary). Lancer sudo argonis update sur la machine, ou Mettre à jour dans Réglages › Machines.")
-		case l.Follows:
-			steps = append(steps, on+" : il suivra le principal une fois celui-ci à jour, ou tout de suite avec sudo argonis update sur la machine.")
-		default:
-			steps = append(steps, on+" : sudo argonis update sur la machine, ou Mettre à jour dans Réglages › Machines.")
-		}
+		steps = append(steps, lagStep(l, st.Latest))
 	}
 	return steps
+}
+
+// missingNews : « v0.16.0 : … ; v0.15.0 ; … ; et 2 autres ».
+func missingNews(missing []update.Published) string {
+	news := make([]string, 0, 5)
+	for i, r := range missing {
+		if i == 4 {
+			n := len(missing) - i
+			news = append(news, "et "+pluralFr(n, "1 autre", strconv.Itoa(n)+" autres"))
+			break
+		}
+		if r.Headline != "" {
+			news = append(news, r.Tag+" : "+lowerFirst(r.Headline))
+		} else {
+			news = append(news, r.Tag)
+		}
+	}
+	return strings.Join(news, " ; ")
+}
+
+// lagStep : la marche à suivre pour une machine en retard.
+func lagStep(l ArgonisLag, latest string) string {
+	on := "Sur " + l.Name + " (" + l.Version + ")"
+	switch {
+	case l.Primary && l.AutoFailed != "":
+		return on + ", le principal : sa mise à jour automatique vers " + latest + " a échoué (" + l.AutoFailed + "). Lancer sudo argonis update, ou le bouton Mettre à jour de Réglages › Version d'Argonis."
+	case l.Primary && l.UpdatedBy == UpdatedByKubernetes:
+		return on + ", le principal : déployé dans Kubernetes, il se met à jour par son chart (helm upgrade, ou Flux qui suit les versions du chart), pas par argonis update."
+	case l.Primary && l.UpdatedBy != "":
+		return on + ", le principal : argonis update n'y est pas permis (ARGONIS_SELF_UPDATE=false) ; le mettre à jour par l'outil qui l'a déployé."
+	case l.Primary:
+		return on + ", le principal : sudo argonis update, ou le bouton Mettre à jour de Réglages › Version d'Argonis."
+	case l.NotFollowing:
+		return on + " : il ne suit pas le principal, en " + l.PrimaryVersion + " (suivi coupé par ARGONIS_FOLLOW_PRIMARY=false, ou sa mise à jour échoue : journalctl -u argonis-secondary). Lancer sudo argonis update sur la machine, ou Mettre à jour dans Réglages › Machines."
+	case l.Follows:
+		return on + " : il suivra le principal une fois celui-ci à jour, ou tout de suite avec sudo argonis update sur la machine."
+	}
+	return on + " : sudo argonis update sur la machine, ou Mettre à jour dans Réglages › Machines."
 }
 
 // joinFr : « a », « a et b », « a, b et c ».

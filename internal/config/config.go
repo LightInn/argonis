@@ -89,6 +89,7 @@ type Config struct {
 	BumpDir           string        // ARGONIS_BUMP_DIR : où cloner les dépôts
 	NotifyPatch       bool          // ARGONIS_NOTIFY_PATCH : alerter quand un correctif ou une version devient disponible (défaut : oui)
 	AutoUpdate        bool          // ARGONIS_AUTO_UPDATE : installer seul les nouvelles versions
+	VersionCheck      bool          // ARGONIS_VERSION_CHECK : lire chaque jour la dernière version publiée
 	Sober             bool          // ARGONIS_SOBER : interface sobre (ni paysage, ni animation, ni graphique décoratif)
 
 	// Dashboard (utilisateur sans privilèges)
@@ -222,6 +223,9 @@ func parseAlerts(c *Config) error {
 		return err
 	}
 	if c.AutoUpdate, err = envBool("ARGONIS_AUTO_UPDATE", false); err != nil {
+		return err
+	}
+	if c.VersionCheck, err = envBool("ARGONIS_VERSION_CHECK", true); err != nil {
 		return err
 	}
 	if c.Sober, err = envBool("ARGONIS_SOBER", false); err != nil {

@@ -29,7 +29,7 @@ func TestArgonisBehindGesture(t *testing.T) {
 		{Tag: "v0.15.0", Headline: "Décider d'un geste entier"},
 		{Tag: "v0.14.0"},
 	}, true))
-	must(st.NoteArgonisSelf(ctx, "v0.14.0", false, time.Now().Add(-72*time.Hour)))
+	must(st.NoteArgonisSelf(ctx, store.ArgonisSelf{Version: "v0.14.0"}, time.Now().Add(-72*time.Hour)))
 	srv, err := New(st, "", "v0.14.0")
 	if err != nil {
 		t.Fatal(err)

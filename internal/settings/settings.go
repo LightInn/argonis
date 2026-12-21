@@ -194,6 +194,10 @@ var Fields = []Field{
 		Key: "updates.auto", Group: GroupUpdates, Label: "Installer automatiquement les nouvelles versions", Kind: Bool,
 		Help: "Le collecteur installe la dernière release dès qu'elle est publiée, puis redémarre. Les secondaires suivent le principal.",
 	},
+	{
+		Key: "updates.check", Group: GroupUpdates, Label: "Vérifier s'il existe une version plus récente", Kind: Bool,
+		Help: "Le collecteur lit la dernière release officielle sur GitHub, à la même source et avec la même vérification que la mise à jour, sans rien envoyer : toutes les heures quand Argonis peut s'installer lui-même, une fois par jour sinon (Kubernetes). Hors ligne, il échoue sans bruit. C'est ce qui fait paraître « Argonis en retard ». Coupée, seule l'installation automatique vérifie encore.",
+	},
 
 	{
 		Key: KeyFolders, Group: GroupFleet, Label: "Dossiers : règles", Kind: List, Example: "client-a=project:shop*,node:db1*",

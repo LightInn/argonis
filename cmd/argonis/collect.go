@@ -132,7 +132,7 @@ func applyConfig(c *collector.Collector, cfg config.Config, st *store.Store) err
 	c.Feeds = feedsClient(c.FeedURLs)
 	c.PatchAlerts = cfg.NotifyPatch
 	c.Interval, c.ScanEvery, c.MatchEvery = cfg.ScanInterval, cfg.ScanInterval, cfg.MatchInterval
-	c.AutoUpdate = cfg.AutoUpdate
+	c.AutoUpdate, c.VersionCheck = cfg.AutoUpdate, cfg.VersionCheck
 	return nil
 }
 
@@ -279,10 +279,17 @@ func runCollect(ctx context.Context) (err error) {
 		return err
 	}
 	defer cleanup()
-	if cfg.SelfUpdate {
-		c.UpdateCheck = func(ctx context.Context) (string, error) { return checkUpdate(ctx, st) }
+	// La dernière version se lit toujours (VersionCheck la coupe) ; elle ne s'installe que
+	// là où argonis update est permis.
+	c.UpdateCheck = func(ctx context.Context) (string, error) { return checkUpdate(ctx, st) }
+	switch {
+	case cfg.SelfUpdate:
 		c.UpdateStart = startUpdate
 		c.RestartStart = startRestart
+	case cfg.Kubernetes:
+		c.UpdatedBy = store.UpdatedByKubernetes
+	default:
+		c.UpdatedBy = store.UpdatedByOther
 	}
 	c.Release = debug.FreeOSMemory
 	bumper := newBumper(cfg, st)

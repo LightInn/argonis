@@ -70,6 +70,9 @@ type Collector struct {
 	ScanEvery  time.Duration // intervalle d'inventaire (0 : celui donné à Loop)
 	MatchEvery time.Duration // intervalle de corrélation (0 : celui donné à Loop)
 	AutoUpdate bool          // installer seul les nouvelles versions
+	// VersionCheck : lire la dernière version publiée même sans pouvoir l'installer
+	// (UpdateStart nil), une fois par jour, pour le geste « Argonis en retard ».
+	VersionCheck bool
 
 	// Contrôles d'intrusion (voir intrusion.go) : relus à chaque tour comme les autres réglages.
 	IntrusionEvery    time.Duration                          // 0 : désactivé
@@ -93,6 +96,9 @@ type Collector struct {
 	// de `argonis update` hors du service quand le dashboard le demande.
 	UpdateCheck func(ctx context.Context) (string, error)
 	UpdateStart func(ctx context.Context) error
+	// UpdatedBy : qui met Argonis à jour quand UpdateStart est nil (store.UpdatedByKubernetes,
+	// store.UpdatedByOther), dit par le geste « Argonis en retard ».
+	UpdatedBy string
 	// RestartStart redémarre les services de cette machine (nil : demande ignorée).
 	RestartStart func(ctx context.Context) error
 	// Release rend au système la mémoire libérée par une analyse (nil : le runtime la garde

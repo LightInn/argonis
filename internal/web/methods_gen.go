@@ -583,6 +583,7 @@ func init() {
 		forgeView.Prefilled,
 		historyData.With,
 		inputError.Error,
+		intrusion.JournalQuery.Pattern,
 		intrusion.LocalReader.List,
 		intrusion.On.NotMe,
 		intrusion.On.Run,

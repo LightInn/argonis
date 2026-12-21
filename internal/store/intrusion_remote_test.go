@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/LightInn/argonis/internal/report"
 )
 
 // Un secondaire plus ancien que le principal n'envoie pas son contrôle d'intrusion : la raison
@@ -63,5 +65,24 @@ func TestPendingFollowsNewClassification(t *testing.T) {
 	lots := PendingLots(pend)
 	if len(review) != 0 || len(expected) != 8 || len(lots) != 1 || lots[0].ID != "origine" {
 		t.Fatalf("à regarder %d, attendus %d, lots %+v", len(review), len(expected), lots)
+	}
+}
+
+// Relecture de la fusion avec le chart en secondaire : un pod qui lit tout un cluster
+// n'envoie jamais de contrôle d'intrusion (il ne lirait que son conteneur). Il n'est pas
+// listé « non contrôlé » pour toujours, avec une raison fausse ; une machine secondaire, si.
+func TestUncontrolledSkipsWholeClusterPods(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	for _, name := range []string{"prod", "srv2"} {
+		secret, _, err := st.CreateJoinToken(ctx, time.Hour)
+		must(t, err)
+		must(t, st.JoinNode(ctx, secret, name, "clé-"+name, "v0.20.0"))
+	}
+	must(t, st.ReplaceKubeCoverage(ctx, "prod", &report.KubeCluster{Cluster: "prod", Nodes: []string{"n1", "n2"}}))
+	ns, err := st.IntrusionNodes(ctx, WholeFleet)
+	must(t, err)
+	if len(ns) != 1 || ns[0].Node != "srv2" || ns[0].Uncontrolled == "" {
+		t.Fatalf("seul le secondaire machine est non contrôlé : %+v", ns)
 	}
 }

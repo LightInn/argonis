@@ -157,6 +157,10 @@ func (s *Store) withUncontrolled(ctx context.Context, out []IntrusionNode) ([]In
 // uncontrolled : les secondaires (actifs) dont aucun passage du contrôle d'intrusion n'est
 // arrivé, et pourquoi : sans cela, une machine de la flotte serait absente de l'état des
 // intrusions, ce qui se lirait comme « rien à signaler ». have : les machines déjà listées.
+//
+// Un secondaire qui lit tout un cluster depuis un pod (le chart : kube_coverage sans nœud)
+// n'est pas une machine : il n'envoie jamais de contrôle d'intrusion, par construction. Il
+// n'est donc pas listé ; le contrôle vise les machines, et ses nœuds le sont s'ils ont Argonis.
 func (s *Store) uncontrolled(ctx context.Context, have map[string]bool) ([]IntrusionNode, error) {
 	var primary string
 	if err := s.db.QueryRowContext(ctx, `SELECT version FROM nodes WHERE role=? ORDER BY name LIMIT 1`, RolePrimary).Scan(&primary); err != nil && err != sql.ErrNoRows {
@@ -172,7 +176,8 @@ func (s *Store) uncontrolled(ctx context.Context, have map[string]bool) ([]Intru
 			out = append(out, IntrusionNode{Node: name, Uncontrolled: uncontrolledReason(version, primary)})
 		}
 		return nil
-	}, `SELECT name, version FROM nodes WHERE role=? AND revoked=0 ORDER BY name`, RoleSecondary)
+	}, `SELECT name, version FROM nodes WHERE role=? AND revoked=0
+	AND name NOT IN (SELECT reporter FROM kube_coverage WHERE node = '') ORDER BY name`, RoleSecondary)
 	return out, err
 }
 

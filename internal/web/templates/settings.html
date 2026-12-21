@@ -150,13 +150,11 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 <h3 class="stepno">1. Un jeton en lecture</h3>
 {{$f := .Forge}}
 <details class="forge-card"{{if not $f.Kind}} open{{end}}><summary>GitHub</summary>
-  <p class="small">Droits, sur vos dépôts d'infrastructure seulement : <b>Contents</b> et <b>Pull requests</b> en <b>Read-only</b>. Rien d'autre.</p>
   <p><a class="btn secondary btn-small" href="{{.GitHubTokenLink}}" target="_blank" rel="noopener noreferrer">Créer le jeton sur GitHub</a> <span class="muted small">nom et droits pré-remplis : choisissez les dépôts, générez, collez-le ici.</span></p>
   {{template "fieldform" (.Pick "connectors.github_token")}}
 </details>
 <details class="forge-card"{{if $f.Kind}} open{{end}}><summary>GitLab, Forgejo, Gitea ou Codeberg</summary>
-  <p class="small">Droits : GitLab <b>read_api</b> et <b>read_repository</b> ; Forgejo, Gitea, Codeberg <b>repository</b> et <b>user</b> en lecture. Rien d'autre.</p>
-  {{if $f.Link}}<p><a class="btn secondary btn-small" href="{{$f.Link}}" target="_blank" rel="noopener noreferrer">Créer le jeton sur {{$f.Name}}</a> <span class="muted small">{{if $f.Prefilled}}nom et droits pré-remplis : générez, collez-le ici.{{else}}« Générer un jeton », cochez ces deux droits en lecture, collez-le ici.{{end}}</span></p>
+  {{if $f.Link}}<p><a class="btn secondary btn-small" href="{{$f.Link}}" target="_blank" rel="noopener noreferrer">Créer le jeton sur {{$f.Name}}</a> <span class="muted small">{{if $f.Prefilled}}nom et droits pré-remplis : générez, collez-le ici.{{else}}« Générer un jeton », cochez les droits dits sous le champ du jeton, collez-le ici.{{end}}</span></p>
   {{else}}<p class="muted small">Choisissez le type et l'adresse, enregistrez : le lien de création du jeton apparaît.</p>{{end}}
   {{template "fieldform" (.Pick "connectors.forge" "connectors.forge_url" "connectors.forge_token")}}
 </details>

@@ -301,10 +301,14 @@ func TestForgeRepoCanBeConnected(t *testing.T) {
 	}
 	h := srv.Handler()
 	_, b, _ := get(t, h, "GET", "/parametres?tab=connectors", nil)
-	for _, want := range []string{"personal-access-tokens/new?name=Argonis", "<b>Contents</b> et <b>Pull requests</b> en <b>Read-only</b>", "read_api</b> et <b>read_repository", "Choisissez le type et l'adresse"} {
+	for _, want := range []string{"personal-access-tokens/new?name=Argonis", "« Contents » et « Pull requests » en Read-only", "read_api et read_repository", "Choisissez le type et l'adresse"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("manque %q", want)
 		}
+	}
+	// Les droits d'un jeton sont dits une fois, sous son champ.
+	if n := strings.Count(b, "Read-only"); n != 1 {
+		t.Errorf("droits du jeton GitHub dits %d fois", n)
 	}
 	w := post(t, h, "/parametres", url.Values{"group": {"connectors"}, "connectors.forge": {"gitlab"}, "connectors.forge_url": {"https://gitlab.exemple.fr/"}}, true)
 	if !strings.Contains(w.Body.String(), `href="https://gitlab.exemple.fr/-/user_settings/personal_access_tokens?name=Argonis&amp;scopes=read_api,read_repository"`) ||

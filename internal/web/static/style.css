@@ -302,13 +302,22 @@ progress.indeterminate::-webkit-progress-bar { background: var(--track); }
 .join { margin-top: 12px; padding: 18px 22px; }
 .node-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 .node-actions .btn:disabled { opacity: .45; cursor: default; }
-.cmd { white-space: pre-wrap; word-break: break-all; font: 12.5px/19px var(--mono); color: var(--t2); background: var(--s1);
+/* Une commande ne se coupe jamais au milieu d'un mot : elle défile ; « Copier » est à côté (sous
+   elle sur un téléphone), jamais dessus. Un jeton ou un exemple de texte (.brk) passe à la ligne. */
+.cmd { white-space: pre; overflow-wrap: normal; font: 12.5px/19px var(--mono); color: var(--t2); background: var(--s1);
   padding: 12px 14px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); user-select: all; margin: 10px 0 0; overflow-x: auto; }
 .cmd code { font: 12.5px/19px var(--mono); color: var(--tx); }
+.cmd.brk, textarea.cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fleet-md .cmd { max-height: 60vh; overflow-y: auto; }
 textarea.cmd { width: 100%; resize: vertical; color: var(--tx); }
-.cmd-wrap { position: relative; }
-.cmd-wrap .copy { position: absolute; right: 6px; top: 6px; height: 28px; padding: 0 10px; font-size: 12px; }
-.cmd-wrap .cmd { padding-right: 76px; } /* la commande ne passe pas sous « Copier » */
+.cmd-wrap { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.cmd-wrap .cmd { flex: 1; min-width: 0; margin: 0; }
+.cmd-wrap .copy { flex: none; height: 28px; margin-top: 7px; padding: 0 10px; font-size: 12px; }
+@media (max-width: 560px) {
+  .cmd-wrap { flex-direction: column; align-items: flex-end; gap: 6px; }
+  .cmd-wrap .cmd { width: 100%; }
+  .cmd-wrap .copy { margin-top: 0; }
+}
 .alert { position: relative; padding: 14px 18px 14px 36px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--haute) 45%, var(--card-line)); color: var(--tx); margin: 0 0 12px; }
 .alert::before { content: ""; position: absolute; left: 18px; top: 22px; width: 6px; height: 6px; background: var(--haute); }
 .pair { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
@@ -625,6 +634,14 @@ table.bumps td.b-act { text-align: right; white-space: nowrap; }
 .fold > summary .cap { font-weight: 400; }
 .fold > :not(summary) { margin: 4px 22px 22px; }
 .fold .details { box-shadow: none; background: none; padding: 0; }
+.fold > .fold-body { margin: 0 22px 22px; }
+/* Réglages › Connecteurs : une section par connecteur, son état sur la ligne repliée. */
+.conn-folds { margin-top: 8px; }
+.conn-folds .fold > summary h2 { font-size: 17px; line-height: 22px; margin: 0; }
+.conn-state { color: var(--t3); font-size: 13px; }
+.conn-state::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 8px 1px 0; background: var(--t3); vertical-align: middle; }
+.conn-state.on { color: var(--t2); } .conn-state.on::before { background: var(--basse); }
+.conn-folds .fold-body > :first-child { margin-top: 0; }
 /* Fiche faille : sous le nom, est-ce que je suis concerné et quel geste la corrige. */
 .vuln-alias { margin: 6px 0 0; color: var(--t2); }
 .verdict { margin: 0 0 40px; padding: 18px 22px; border-left: 3px solid var(--line); display: grid; gap: 8px; font-size: 15px; line-height: 23px; }
@@ -716,6 +733,9 @@ a.fc-n:hover b { text-decoration: underline; text-underline-offset: 4px; text-de
 .pg-targets li:last-child { border-bottom: 0; }
 .pt-name { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; min-width: 0; }
 .pt-name code { font-size: 11.5px; overflow-wrap: anywhere; }
+@media (max-width: 640px) { /* l'image tient sur une ligne : sa page la donne en entier */
+  .pt-name > .muted { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pt-name code { overflow-wrap: normal; } }
 .pt-gestes { color: var(--t2); }
 .pt-pills { grid-column: 4; }
 @media (max-width: 760px) { .pgroup > summary { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; } .pg-count { display: none; } .pg-pills { grid-column: 1 / -1; justify-content: flex-start; }

@@ -130,9 +130,9 @@
   <button class="btn">Enregistrer</button>
 </form>
 
-<h2>Format des messages</h2>
+<details class="fold gap-top" id="alert-format"><summary>Format des messages <span class="cap">un exemple et les étiquettes</span></summary><div class="fold-body">
 <p class="muted small">Un message par faille, avec le score CVSS, la catégorie d'impact, le projet touché, un résumé, le lien vers la fiche et l'état.</p>
-<pre class="cmd">ARGONIS [9.8/10] #RCE - perso / blog
+<pre class="cmd brk">ARGONIS [9.8/10] #RCE - perso / blog
 Exécution de code à distance dans le module X
 https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 <dl class="legend small">
@@ -141,11 +141,13 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 <dt>(ouverte)</dt><dd>CVE publiée, pas de correctif</dd>
 <dt>(patchée)</dt><dd>un correctif existe : le détail des versions touchées est sur la fiche</dd>
 </dl>
+</div></details>
 <p class="muted small">Seules les failles pertinentes (voir les failles masquées dans l'onglet Failles) au-dessus du seuil déclenchent une alerte.</p>
 {{end}}
 
-{{define "connectors"}}
-<h2>Dépôts d'infrastructure</h2>
+{{define "connectors"}}{{$c := .Conn}}
+<div class="folds conn-folds">
+<details class="fold" name="connecteurs" id="conn-depots"{{if .ConnTest.Pending}} open{{end}}><summary><h2>Dépôts d'infrastructure</h2> <span class="cap conn-state{{if $c.Repos.On}} on{{end}}">{{$c.Repos.Text}}</span></summary><div class="fold-body">
 <p class="muted">Les dépôts qui décrivent votre infrastructure (manifestes, Helm, Flux, Terraform) : Argonis y retrouve le fichier à modifier pour chaque mise à jour et relie les pull requests de Renovate.</p>
 <h3 class="stepno">1. Un jeton en lecture</h3>
 {{$f := .Forge}}
@@ -179,11 +181,19 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 <p class="muted small">Pour une mise à jour que Renovate n'a pas proposée : un second jeton, en écriture, et un interrupteur (désactivé par défaut). Argonis ne fusionne jamais et n'écrit jamais sur la branche principale.</p>
 {{template "fieldform" (.Pick "connectors.github_write_token" "connectors.open_pr")}}
 </details>
+</div></details>
 
-<h2>Sources de sécurité</h2>
-{{template "fieldform" (.Pick "connectors.kev" "connectors.epss" "connectors.nvd" "connectors.eol" "connectors.osv_url")}}
+<details class="fold" name="connecteurs" id="conn-sources"><summary><h2>Sources de sécurité</h2> <span class="cap conn-state{{if $c.Sources.On}} on{{end}}">{{$c.Sources.Text}}</span></summary><div class="fold-body">
+{{template "fieldform" (.Pick "connectors.kev" "connectors.epss" "connectors.nvd" "connectors.eol" "connectors.debian" "connectors.ubuntu" "connectors.osv_url")}}
+<h3 class="stepno">État des sources</h3>
+<table class="targets"><thead><tr><th>Source</th><th>Dernière mise à jour</th><th>Entrées</th><th>État</th></tr></thead><tbody>
+{{range $name := feedNames}}{{$f := index $.Feeds $name}}<tr><td>{{upper $name}}</td>
+  <td>{{if $f.FetchedAt.IsZero}}jamais{{else}}{{ago $f.FetchedAt}}{{end}}</td><td>{{$f.Count}}</td>
+  <td>{{if $f.Error}}<span class="err-text small">{{$f.Error}}</span>{{else}}ok{{end}}</td></tr>{{end}}
+</tbody></table>
+</div></details>
 
-<h2>Coolify</h2>
+<details class="fold" name="connecteurs" id="conn-coolify"><summary><h2>Coolify</h2> <span class="cap conn-state{{if $c.Platform.On}} on{{end}}">{{$c.Platform.Text}}</span></summary><div class="fold-body">
 {{template "fieldform" (.Pick "connectors.coolify_url" "connectors.coolify_token")}}
 <details class="adv"{{if .Redeploys}} open{{end}}><summary>Facultatif : redéployer dans Coolify depuis un geste</summary>
 <p class="muted small">Sur les gestes d'image et de reconstruction d'une ressource Coolify, un bouton « Redéployer dans Coolify », avec confirmation. Un second jeton, permission « deploy » seule (de préférence dans collector.env), et un interrupteur (désactivé par défaut). Il faut un mot de passe ou une passkey ; jamais en lecture seule.</p>
@@ -194,15 +204,12 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
   <td class="small{{if eq .State "ok"}} ok-text{{else if eq .State "error"}} err-text{{end}}">{{if eq .State "pending"}}en attente du collecteur{{else if eq .State "starting"}}envoi à Coolify{{else if eq .State "running"}}en cours dans Coolify{{else}}{{.Message}}{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}
 </details>
+</div></details>
 
-<h2>Veille</h2>
+<details class="fold" name="connecteurs" id="conn-veille"><summary><h2>Veille</h2> <span class="cap conn-state{{if $c.Watch.On}} on{{end}}">{{$c.Watch.Text}}</span></summary><div class="fold-body">
 {{template "listeditor" (.List "watch.feeds")}}
-<h3 class="stepno">État des sources</h3>
-<table class="targets"><thead><tr><th>Source</th><th>Dernière mise à jour</th><th>Entrées</th><th>État</th></tr></thead><tbody>
-{{range $name := feedNames}}{{$f := index $.Feeds $name}}<tr><td>{{upper $name}}</td>
-  <td>{{if $f.FetchedAt.IsZero}}jamais{{else}}{{ago $f.FetchedAt}}{{end}}</td><td>{{$f.Count}}</td>
-  <td>{{if $f.Error}}<span class="err-text small">{{$f.Error}}</span>{{else}}ok{{end}}</td></tr>{{end}}
-</tbody></table>
+</div></details>
+</div>
 {{end}}
 
 {{define "scanpanel"}}

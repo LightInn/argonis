@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -105,20 +106,40 @@ func (d *projetsData) suggestions(ctx context.Context, st *store.Store) error {
 }
 
 // fleetMarkdown : l'état de la flotte (ou du dossier, de l'étiquette) en Markdown, à coller
-// dans un ticket. Servi en texte, lisible et copiable dans le navigateur.
+// dans un ticket. Servi en texte ; Projets le montre avec fleetMarkdownView.
 func (s *Server) fleetMarkdown(w http.ResponseWriter, r *http.Request) {
-	st, err := export.LoadFleet(r.Context(), s.Store, time.Now())
+	md, err := s.fleetMD(r)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	st.Version = s.Version
-	st.Link = s.dashboardLink(r)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", `inline; filename="etat-flotte.md"`)
-	if err := export.WriteMarkdown(w, st); err != nil {
+	_, _ = io.WriteString(w, md)
+}
+
+// fleetMarkdownView : le même état, déplié dans Projets avec « Copier » : un fichier texte brut
+// s'afficherait à 980 px de large sur un téléphone, faute de viewport.
+func (s *Server) fleetMarkdownView(w http.ResponseWriter, r *http.Request) {
+	md, err := s.fleetMD(r)
+	if err != nil {
 		s.fail(w, err)
+		return
 	}
+	s.render(w, "partials", "fleetmd", md)
+}
+
+// fleetMD : l'état en Markdown.
+func (s *Server) fleetMD(r *http.Request) (string, error) {
+	st, err := export.LoadFleet(r.Context(), s.Store, time.Now())
+	if err != nil {
+		return "", err
+	}
+	st.Version = s.Version
+	st.Link = s.dashboardLink(r)
+	var b strings.Builder
+	err = export.WriteMarkdown(&b, st)
+	return b.String(), err
 }
 
 // dashboardLink : l'adresse du dashboard pour un lien qui sort du navigateur (ticket) : celle

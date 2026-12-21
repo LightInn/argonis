@@ -44,7 +44,7 @@
 
 {{define "intrusion-machine"}}
 <section class="machine" id="m-{{anchor .Node}}">
-<div class="machine-head"><h2>{{.Node}}</h2>{{if .Active}}<span class="chip-s t-crit">{{.Active}} {{plural .Active "signal" "signaux"}}</span>{{end}}{{if .Unverified}}<span class="chip-s t-moy">non vérifiée</span><span class="small muted">{{.Why}}</span>{{else if .Clean}}<span class="chip-s t-basse">rien d'anormal</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">référence à valider</span>{{end}}</div>
+<div class="machine-head"><h2>{{.Node}}</h2>{{if .Active}}<span class="chip-s t-crit">{{.Active}} {{plural .Active "signal" "signaux"}}</span>{{end}}{{if .Unverified}}<span class="chip-s t-moy">non vérifiée</span>{{if and .LastRun .LastRun.OK (not .Stale) (not .Impossibles)}}<span class="small muted">{{.Why}}</span>{{end}}{{else if .Clean}}<span class="chip-s t-basse">rien d'anormal</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">référence à valider</span>{{end}}</div>
 <p class="small muted">{{if .LastRun}}Contrôlée {{ago .LastRun.FinishedAt}}{{if and .LastRun.Incomplete (or (not .LastRun.OK) .Stale .Impossibles)}}, passage incomplet{{end}}.{{if .Stale}} C'est trop ancien pour la dire saine.{{end}}{{else}}Jamais contrôlée.{{end}}
   {{range .Unavailables}}Les {{.Label}} ne sont pas suivies : cette machine n'en garde aucun journal. Ce contrôle est indisponible ici, les autres comptent.{{end}}</p>
 {{if .LastRun}}{{if not .LastRun.OK}}<p class="err-text small">{{.LastRun.Message}}</p>{{end}}

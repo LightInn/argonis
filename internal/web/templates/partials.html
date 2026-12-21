@@ -179,7 +179,7 @@
 {{define "token"}}<div id="join" class="join">
   <p>Sur la machine à ajouter, lancez l'installation, choisissez <b>Secondaire</b> et collez ce jeton (réutilisable jusqu'au {{date .Expires}}) :</p>
   <pre class="cmd">{{.Install}}</pre>
-  <pre class="cmd">{{.Token}}</pre>
+  <pre class="cmd brk">{{.Token}}</pre>
   {{if hasPrefix .Join.URL "https://ADRESSE-DU-PRINCIPAL"}}<p class="err-text small">L'adresse de ce principal n'est pas configurée : l'assistant la demandera. Pour l'inclure au jeton, relancez sudo argonis setup.</p>{{end}}
   <details class="small"><summary>En une commande, sans question</summary><pre class="cmd">{{.Command}}</pre></details>
 </div>{{end}}
@@ -538,3 +538,7 @@
   </section>
 </div>
 {{end}}{{end}}
+
+{{define "fleetmd"}}<p class="muted small">Machines, gestes, ce qui attend l'éditeur.</p>
+<div class="cmd-wrap"><pre class="cmd brk" id="fleet-md">{{.}}</pre><button type="button" class="btn secondary copy" data-copy="#fleet-md">Copier</button></div>
+<p class="muted small"><a href="/projets/etat.md" download>Télécharger le fichier .md</a></p>{{end}}

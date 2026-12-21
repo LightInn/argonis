@@ -29,6 +29,8 @@ type overviewData struct {
 	// Machines qui ont un signal d'intrusion critique ou haut, ouvert ou en cours : plus
 	// urgent qu'une faille, dit en tête de page.
 	Intrusions []intrusionAlert
+	// IntrusionSum : les mêmes en une ligne quand plusieurs machines en ont (overview_alerts.go).
+	IntrusionSum intrusionSum
 	// Onboarding : l'étape de la première installation à proposer (nil : rien).
 	Onboarding *onboardStep
 	// Clear : la page arrive en clair depuis Internet et personne n'a accepté ce risque
@@ -122,6 +124,7 @@ func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
 	if d.Intrusions, err = s.intrusionAlerts(ctx); err != nil {
 		return d, err
 	}
+	d.IntrusionSum = sumIntrusions(d.Intrusions)
 	if d.Onboarding, err = s.onboarding(r); err != nil {
 		return d, err
 	}

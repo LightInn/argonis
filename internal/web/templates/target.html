@@ -19,10 +19,17 @@
 </section>
 {{end}}
 
-<section id="findings">
+<section id="findings-sec">
 <h2 class="section">Failles {{if .Target.Noise}}<a class="cap" href="/targets/{{pathEsc .Target.ID}}?relevance=noise#findings">+{{.Target.Noise}} {{plural .Target.Noise "masquée" "masquées"}}</a>{{end}}</h2>
+{{if and .Actions .Rows.Lines (not (isNoiseView .Filter.Relevance))}}{{/* les gestes d'abord : la liste se déplie à la demande, comme dans Failles */}}
+<details class="fold registry" id="findings" data-registry><summary><span class="reg-shut">Afficher la liste, avec recherche et filtres</span><span class="reg-open">Replier la liste</span></summary>
 {{template "filters" .}}
 {{template "findings" .}}
+</details>
+{{else}}<div id="findings">
+{{template "filters" .}}
+{{template "findings" .}}
+</div>{{end}}
 </section>
 
 <div class="folds">

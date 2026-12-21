@@ -339,6 +339,21 @@
   }
   window.addEventListener("hashchange", openHash);
 
+  // Un panneau de réglages rechargé (enregistrement, attente du collecteur) garde les replis
+  // qu'on y avait ouverts : la section de Connecteurs où l'on vient d'enregistrer reste ouverte.
+  var keptOpen = null;
+  doc.addEventListener("htmx:beforeSwap", function (e) {
+    var t = e.detail && e.detail.target;
+    if (!t || t.id !== "settings-panel") return;
+    keptOpen = [];
+    t.querySelectorAll("details[id]").forEach(function (d) { if (d.open) keptOpen.push(d.id); });
+  });
+  doc.addEventListener("htmx:afterSettle", function () {
+    if (!keptOpen) return;
+    keptOpen.forEach(function (id) { var d = doc.getElementById(id); if (d && d.tagName === "DETAILS") d.open = true; });
+    keptOpen = null;
+  });
+
   // ---------------------------------------------------------------- lecture seule
   // Session ouverte par une passkey de lecture : bandeau, et commandes d'écriture masquées. Le
   // serveur les refuserait de toute façon ; ceci n'évite que des boutons inutiles.
@@ -360,8 +375,16 @@
     n.hidden = true;
   });
 
+  // Projets sur un téléphone : seul le premier groupe urgent reste ouvert, les autres se
+  // déplient d'un geste (leurs cibles sont déjà dans la page). Une ancre rouvre le sien ensuite.
+  function phoneFolds() {
+    if (!window.matchMedia || !window.matchMedia("(max-width: 640px)").matches) return;
+    $$("details.pgroup[open]").forEach(function (d, i) { if (i > 0) d.open = false; });
+  }
+
   // ---------------------------------------------------------------- démarrage
   function boot() {
+    phoneFolds();
     readerMode();
     if (store("argonis-still") === "1") root.setAttribute("data-still", "1");
     clock();
@@ -386,7 +409,7 @@
   doc.addEventListener("DOMContentLoaded", boot);
   doc.addEventListener("htmx:afterSettle", function (e) {
     clock(); magnets(); syncSober(); readerMode(); onceNotices();
-    if (e.target === doc.body) { fetchScene(); window.scrollTo(0, 0); openHash(); }
+    if (e.target === doc.body) { phoneFolds(); fetchScene(); window.scrollTo(0, 0); openHash(); }
   });
   doc.addEventListener("argonis:resize", function () { drawScene(true); });
   setInterval(clock, 15000);

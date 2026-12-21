@@ -252,7 +252,8 @@ func TestIntrusionsOldRunIsNotClean(t *testing.T) {
 	}
 }
 
-// Une machine non vérifiée dit pourquoi, en une ligne, à côté de son état.
+// Une machine non vérifiée dit pourquoi, une seule fois : à côté de son état, ou sur la ligne de
+// son passage (échec, contrôle impossible) quand celle-ci le dit déjà.
 func TestIntrusionsUnverifiedSaysWhy(t *testing.T) {
 	st, h := intrusionServer(t)
 	now := time.Now()
@@ -268,11 +269,16 @@ func TestIntrusionsUnverifiedSaysWhy(t *testing.T) {
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{
-		"contrôle des connexions SSH impossible : machine virtuelle : son journal ne se lit que de l&#39;intérieur",
-		"machine arrêtée", "passage incomplet", "<em>3</em> machines non vérifiées",
+		"Contrôle des connexions SSH impossible : machine virtuelle : son journal ne se lit que de l&#39;intérieur",
+		"machine arrêtée", "passage incomplet (budget de temps épuisé)", "<em>3</em> machines non vérifiées",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)
+		}
+	}
+	for _, once := range []string{"connexions SSH impossible", "machine arrêtée", "passage incomplet"} {
+		if n := strings.Count(body, once); n != 1 {
+			t.Errorf("%q dit %d fois", once, n)
 		}
 	}
 }

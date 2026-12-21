@@ -508,11 +508,7 @@ func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
 		return err
 	}
 	defer s.pace.done()
-	var tx *sql.Tx
-	err := s.retryBusy(ctx, func() (err error) {
-		tx, err = s.db.BeginTx(ctx, nil)
-		return err
-	})
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -524,6 +520,17 @@ func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// begin ouvre une transaction d'écriture (BEGIN IMMEDIATE : le verrou est pris d'entrée), en
+// attendant son tour comme toute écriture (retryBusy : en silence pour un service, en le
+// disant pour une commande). Sans pacer ni relevé : tx les ajoute.
+func (s *Store) begin(ctx context.Context) (tx *sql.Tx, err error) {
+	err = s.retryBusy(ctx, func() (err error) {
+		tx, err = s.db.BeginTx(ctx, nil)
+		return err
+	})
+	return tx, err
 }
 
 // ---- Demandes et historique d'analyse ----

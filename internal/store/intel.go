@@ -396,7 +396,7 @@ func (s *Store) ForgetGestures(ctx context.Context, hook string, keep func(gestu
 		return err
 	}
 	for _, g := range drop {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM notified_gestures WHERE hook = ? AND gesture = ?`, hook, g); err != nil {
+		if _, err := s.exec(ctx, `DELETE FROM notified_gestures WHERE hook = ? AND gesture = ?`, hook, g); err != nil {
 			return err
 		}
 	}

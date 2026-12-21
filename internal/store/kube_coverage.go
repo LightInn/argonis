@@ -32,20 +32,33 @@ CREATE TABLE IF NOT EXISTS kube_coverage (
 );
 `
 
-// ReplaceKubeCoverage enregistre le cluster que lit la machine reporter (nil : aucun).
+// ReplaceKubeCoverage enregistre le cluster que lit la machine reporter (nil : aucun). Rien
+// n'est écrit quand rien ne change : une écriture, même sans effet, prend le verrou de la base.
 func (s *Store) ReplaceKubeCoverage(ctx context.Context, reporter string, k *report.KubeCluster) error {
+	var cluster, node, nodes, stored string
+	err := s.db.QueryRowContext(ctx, `SELECT cluster, node, nodes, versions FROM kube_coverage WHERE reporter = ?`, reporter).Scan(&cluster, &node, &nodes, &stored)
+	known := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if k == nil || k.Cluster == "" {
-		_, err := s.db.ExecContext(ctx, `DELETE FROM kube_coverage WHERE reporter = ?`, reporter)
+		if !known {
+			return nil
+		}
+		_, err := s.exec(ctx, `DELETE FROM kube_coverage WHERE reporter = ?`, reporter)
 		return err
 	}
 	versions := make([]string, 0, len(k.Versions))
 	for _, n := range slices.Sorted(maps.Keys(k.Versions)) {
 		versions = append(versions, n+"="+k.Versions[n])
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO kube_coverage(reporter, cluster, node, nodes, versions) VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(reporter) DO UPDATE SET cluster = excluded.cluster, node = excluded.node, nodes = excluded.nodes, versions = excluded.versions
-WHERE cluster IS NOT excluded.cluster OR node IS NOT excluded.node OR nodes IS NOT excluded.nodes OR versions IS NOT excluded.versions`,
-		reporter, k.Cluster, k.Node, strings.Join(k.Nodes, "\n"), strings.Join(versions, "\n"))
+	want := []string{k.Cluster, k.Node, strings.Join(k.Nodes, "\n"), strings.Join(versions, "\n")}
+	if known && slices.Equal(want, []string{cluster, node, nodes, stored}) {
+		return nil
+	}
+	_, err = s.exec(ctx, `INSERT INTO kube_coverage(reporter, cluster, node, nodes, versions) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(reporter) DO UPDATE SET cluster = excluded.cluster, node = excluded.node, nodes = excluded.nodes, versions = excluded.versions`,
+		reporter, want[0], want[1], want[2], want[3])
 	return err
 }
 

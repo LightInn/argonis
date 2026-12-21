@@ -181,7 +181,7 @@ func (s *Store) RecordIntrusion(ctx context.Context, node string, ran map[string
 // dans la liste à relire, comme à la mise en route, sans signal. Ensuite, la règle ordinaire.
 // Un contrôle absent de scopes garde son périmètre.
 func (s *Store) RecordIntrusionScoped(ctx context.Context, node string, ran map[string]bool, scopes map[string]int, obs []IntrusionObs, now time.Time) ([]IntrusionSignal, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -864,7 +864,7 @@ type NodeDigest struct {
 // toutes ou aucune. Si une liste a changé depuis son affichage, rien n'est validé et l'erreur
 // (ErrStale) nomme la machine. Une même machine peut venir plusieurs fois, un lot par entrée.
 func (s *Store) ValidateIntrusionBaselines(ctx context.Context, nodes []NodeDigest, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -949,7 +949,7 @@ func (s *Store) TriageIntrusion(ctx context.Context, id int64, status, note stri
 	if !intrusionStatuses[status] {
 		return fmt.Errorf("%w : statut %q", ErrInvalid, status)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}

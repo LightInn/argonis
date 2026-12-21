@@ -51,6 +51,12 @@ type Observation struct {
 	Expected bool
 	Reason   string
 	Package  string // paquet qui livre ce fichier, quand il est connu
+	// Inert : l'élément ne donne par lui-même aucun accès (compte système sans shell ni mot de
+	// passe, groupe sans droit d'administration, port de la boucle locale). Avec un paquet qui
+	// livre le fichier tel quel, c'est la seule preuve qui rabaisse un ajout après validation :
+	// une reconnaissance par le contenu (cloud-init, k3s…) se forge, elle ne sert qu'à replier
+	// la référence initiale.
+	Inert bool
 }
 
 // Check est un contrôle. Removal : la disparition d'une clé de la référence est un changement.

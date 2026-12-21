@@ -237,7 +237,7 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 			obs[i] = store.IntrusionObs{
 				Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
 				Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
-				Expected: o.Expected, Reason: o.Reason, Package: o.Package,
+				Expected: o.Expected, Reason: o.Reason, Package: o.Package, Inert: o.Inert,
 			}
 		}
 		ran := map[string]bool{}

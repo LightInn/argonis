@@ -1,7 +1,10 @@
 package intrusion
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,18 +16,25 @@ import (
 // option qui ouvre au lieu de fermer) laisse le fichier « à regarder ».
 
 // knownWriter dit si le fichier path est l'œuvre reconnaissable d'un outil de la machine.
-func (e *Env) knownWriter(ctx context.Context, ix *pkgIndex, path string, data []byte) (bool, string) {
+func (e *Env) knownWriter(ctx context.Context, ix *pkgIndex, path string, data []byte) (ok bool, why, pkg string) {
 	switch {
 	case strings.HasPrefix(path, "/etc/pam.d/common-"):
-		return e.pamGenerated(ctx, ix, path, data)
+		// Chaque règle vient d'un profil vérifié contre la somme de son paquet : c'est une
+		// preuve de paquet (pam-auth-update est livré par libpam-runtime), pas une ressemblance.
+		if ok, why := e.pamGenerated(ctx, ix, path, data); ok {
+			return true, why, "libpam-runtime"
+		}
+		return false, "", ""
 	case strings.HasPrefix(path, "/etc/ssh/sshd_config.d/"):
-		return sshdOnlyCloses(path, data)
+		ok, why = sshdOnlyCloses(path, data)
 	case path == "/etc/sudoers.d/90-cloud-init-users":
-		return cloudInitSudoers(data)
-	case path == "/etc/systemd/system/k3s.service" || path == "/etc/systemd/system/k3s-agent.service":
-		return k3sUnit(data)
+		ok, why = cloudInitSudoers(data, e.cloudDefaultUser(ctx))
+	case k3sUnits[path]:
+		ok, why = k3sUnit(data)
+	case k3sEnvFiles[path]:
+		ok, why = k3sEnv(data)
 	}
-	return false, ""
+	return ok, why, ""
 }
 
 // PAM : pam-auth-update écrit /etc/pam.d/common-* à partir des profils que livrent les paquets
@@ -234,13 +244,14 @@ func sshdOnlyCloses(path string, data []byte) (bool, string) {
 // un fichier qu'il signe de son nom : une règle par compte, sous « # User rules for <compte> ».
 var cloudInitRule = regexp.MustCompile(`^(\S+) ALL=\(ALL(?::ALL)?\) NOPASSWD:ALL$`)
 
-func cloudInitSudoers(data []byte) (bool, string) {
+// cloudInitSudoers : la règle que cloud-init écrit au premier démarrage pour son compte par
+// défaut (user, lu dans ce que cloud-init a réellement appliqué), et pour lui seul.
+func cloudInitSudoers(data []byte, user string) (bool, string) {
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) == 0 || !strings.HasPrefix(lines[0], "# Created by cloud-init v. ") {
+	if user == "" || len(lines) == 0 || !strings.HasPrefix(lines[0], "# Created by cloud-init v. ") {
 		return false, ""
 	}
-	var users []string
-	owner := ""
+	owner, rules := "", 0
 	for _, l := range lines[1:] {
 		l = strings.TrimSpace(l)
 		switch {
@@ -249,50 +260,165 @@ func cloudInitSudoers(data []byte) (bool, string) {
 			owner = strings.TrimPrefix(l, "# User rules for ")
 		default:
 			m := cloudInitRule.FindStringSubmatch(l)
-			if len(m) < 2 || m[1] != owner {
+			if len(m) < 2 || m[1] != owner || owner != user {
 				return false, ""
 			}
-			users = append(users, owner)
+			rules++
 		}
 	}
-	if len(users) == 0 {
+	if rules == 0 {
 		return false, ""
 	}
-	return true, "écrit par cloud-init au premier démarrage : " + strings.Join(users, ", ") + " peut tout faire en root, sans mot de passe"
+	return true, "écrit par cloud-init au premier démarrage pour son compte par défaut : " + user + " peut tout faire en root, sans mot de passe"
 }
 
-// k3s : son script d'installation (get.k3s.io) écrit l'unité. Elle est reconnue si elle ne lance
-// que /usr/local/bin/k3s (server ou agent, avec ses options) et les préparatifs du script.
-var k3sPre = map[string]bool{
-	`/bin/sh -xc '! /usr/bin/systemctl is-enabled --quiet nm-cloud-setup.service 2>/dev/null'`: true,
-	"-/sbin/modprobe br_netfilter": true,
-	"-/sbin/modprobe overlay":      true,
+// cloudConfigs : où cloud-init garde la configuration qu'il a appliquée (combined-cloud-config
+// depuis sa version 23.4, merged_cfg d'instance-data avant).
+var cloudConfigs = []string{"/run/cloud-init/combined-cloud-config.json", cloudInstanceData}
+
+// cloudDefaultUser : le compte par défaut de cloud-init sur cette machine, ou "" si cloud-init
+// n'y a pas tourné.
+func (e *Env) cloudDefaultUser(ctx context.Context) string {
+	for _, p := range cloudConfigs {
+		b, err := e.Read(ctx, p)
+		if err != nil {
+			continue
+		}
+		var c struct {
+			SystemInfo cloudSystemInfo `json:"system_info"`
+			Merged     struct {
+				SystemInfo cloudSystemInfo `json:"system_info"`
+			} `json:"merged_cfg"`
+		}
+		if json.Unmarshal(b, &c) != nil {
+			continue
+		}
+		if u := cmp.Or(c.SystemInfo.DefaultUser.Name, c.Merged.SystemInfo.DefaultUser.Name); u != "" {
+			return u
+		}
+	}
+	return ""
 }
+
+type cloudSystemInfo struct {
+	DefaultUser struct {
+		Name string `json:"name"`
+	} `json:"default_user"`
+}
+
+// k3s : son script d'installation (get.k3s.io) écrit l'unité et son fichier d'environnement.
+// L'unité est reconnue si chacune de ses lignes est celle du script : clés d'une liste fermée,
+// aucun Environment= (LD_PRELOAD…), les seuls fichiers d'environnement du script, les
+// préparatifs du script et un seul ExecStart de /usr/local/bin/k3s server ou agent.
+var (
+	k3sUnits = map[string]bool{"/etc/systemd/system/k3s.service": true, "/etc/systemd/system/k3s-agent.service": true}
+	// k3sEnvFiles : les fichiers d'environnement que l'unité charge (suivis : demarrage, systemd).
+	k3sEnvFiles = map[string]bool{
+		"/etc/systemd/system/k3s.service.env": true, "/etc/systemd/system/k3s-agent.service.env": true,
+		"/etc/default/k3s": true, "/etc/default/k3s-agent": true, "/etc/sysconfig/k3s": true, "/etc/sysconfig/k3s-agent": true,
+	}
+	k3sPre = map[string]bool{
+		`/bin/sh -xc '! /usr/bin/systemctl is-enabled --quiet nm-cloud-setup.service 2>/dev/null'`: true,
+		"-/sbin/modprobe br_netfilter": true,
+		"-/sbin/modprobe overlay":      true,
+	}
+	k3sKeys = map[string]bool{
+		"Documentation": true, "Wants": true, "After": true, "Type": true, "KillMode": true, "Delegate": true,
+		"LimitNOFILE": true, "LimitNPROC": true, "LimitCORE": true, "TasksMax": true, "TimeoutStartSec": true,
+		"Restart": true, "RestartSec": true, "WantedBy": true,
+	}
+	k3sEnvFile = map[string]bool{
+		"-/etc/default/%N": true, "-/etc/sysconfig/%N": true,
+		"-/etc/systemd/system/k3s.service.env": true, "-/etc/systemd/system/k3s-agent.service.env": true,
+	}
+)
 
 func k3sUnit(data []byte) (bool, string) {
-	unit := strings.ReplaceAll(string(data), "\\\n", " ")
-	if !strings.Contains(unit, "\nDescription=Lightweight Kubernetes\n") {
-		return false, ""
-	}
-	mode := ""
-	for _, l := range strings.Split(unit, "\n") {
-		l = strings.TrimSpace(l)
+	mode, described := "", false
+	for _, l := range unitLines(data) {
 		k, v, _ := strings.Cut(l, "=")
 		switch {
-		case !strings.HasPrefix(k, "Exec"):
-		case k == "ExecStartPre" && k3sPre[v]:
 		case k == "ExecStart" && mode == "":
-			f := strings.Fields(v)
-			if len(f) < 2 || f[0] != "/usr/local/bin/k3s" || (f[1] != "server" && f[1] != "agent") || strings.ContainsAny(v, ";|&$`<>") {
+			mode = k3sStart(v)
+			if mode == "" {
 				return false, ""
 			}
-			mode = f[1]
-		default:
-			return false, ""
+		case !k3sLine(k, v):
+			return false, "" // Environment=, ExecStartPost=, une autre clé : à regarder
+		case k == k3sDescriptionKey:
+			described = true
 		}
 	}
-	if mode == "" {
+	if mode == "" || !described {
 		return false, ""
 	}
 	return true, "écrite par le script d'installation de k3s : ne lance que /usr/local/bin/k3s " + mode + " (le programme k3s lui-même n'est pas vérifié)"
+}
+
+// unitLines : les lignes utiles d'une unité systemd (suites de ligne jointes, sans
+// commentaire ni en-tête de section).
+func unitLines(data []byte) []string {
+	var out []string
+	for _, l := range strings.Split(strings.ReplaceAll(string(data), "\\\n", " "), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || l[0] == '#' || (l[0] == '[' && strings.HasSuffix(l, "]")) {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+const (
+	k3sDescriptionKey = "Description"
+	k3sDescription    = "Lightweight Kubernetes"
+)
+
+// k3sLine : une ligne de l'unité, hors ExecStart, telle que l'écrit le script.
+func k3sLine(k, v string) bool {
+	switch k {
+	case k3sDescriptionKey:
+		return v == k3sDescription
+	case "User":
+		return v == rootUser
+	case "EnvironmentFile":
+		return k3sEnvFile[v]
+	case "ExecStartPre":
+		return k3sPre[v]
+	}
+	return k3sKeys[k]
+}
+
+// k3sStart : le mode (server ou agent) d'un ExecStart qui ne lance que /usr/local/bin/k3s.
+func k3sStart(v string) string {
+	f := strings.Fields(v)
+	if len(f) < 2 || f[0] != "/usr/local/bin/k3s" || (f[1] != "server" && f[1] != "agent") || strings.ContainsAny(v, ";|&$`<>") {
+		return ""
+	}
+	return f[1]
+}
+
+// k3sEnvVars : les variables qu'un fichier d'environnement de k3s peut porter, hors K3S_*.
+var k3sEnvVars = map[string]bool{
+	"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true, "CONTAINERD_HTTP_PROXY": true, "CONTAINERD_HTTPS_PROXY": true, "CONTAINERD_NO_PROXY": true,
+}
+
+// k3sEnv : un fichier d'environnement de k3s qui ne porte que ses variables (K3S_TOKEN…, proxy) :
+// pas de LD_PRELOAD ni d'autre variable qui change ce que charge le service. Les valeurs ne
+// sont jamais lues au-delà de leur nom (le jeton est un secret).
+func k3sEnv(data []byte) (bool, string) {
+	n := 0
+	for _, l := range strings.Split(string(data), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || l[0] == '#' {
+			continue
+		}
+		k, _, ok := strings.Cut(l, "=")
+		k = strings.TrimSpace(strings.TrimPrefix(k, "export "))
+		if !ok || (!strings.HasPrefix(k, "K3S_") && !k3sEnvVars[strings.ToUpper(k)]) {
+			return false, ""
+		}
+		n++
+	}
+	return true, fmt.Sprintf("variables de k3s écrites par son script d'installation (%d, K3S_* et proxy), sans LD_PRELOAD ni autre variable", n)
 }

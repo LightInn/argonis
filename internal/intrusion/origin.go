@@ -279,8 +279,8 @@ func (e *Env) origin(ctx context.Context, path, fp string, data []byte) (expecte
 			return true, "identique à " + u.path + alias + ", livré par le paquet " + u.pkg + " (unité activée)", u.pkg
 		}
 	}
-	if ok, why := e.knownWriter(ctx, ix, path, data); ok {
-		return true, why, ""
+	if ok, why, by := e.knownWriter(ctx, ix, path, data); ok {
+		return true, why, by
 	}
 	return false, writtenHere(path), ""
 }

@@ -409,7 +409,7 @@ func TestIntrusionsDeviationTwoPaths(t *testing.T) {
 		"Retirez la clé du fichier authorized_keys de root",
 		"Je m'en occupe",
 		"<span class=\"muted\">vérifier :</span> <code>ssh-keygen -lf /root/.ssh/authorized_keys</code>",
-		"<span class=\"muted\">revenir en arrière :</span> Retirez la clé",
+		"<details class=\"small\"><summary>revenir en arrière</summary>Retirez la clé",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)

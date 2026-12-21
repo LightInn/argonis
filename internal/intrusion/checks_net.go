@@ -93,7 +93,7 @@ var CheckPorts = Check{ID: checkPorts, Removal: false, Run: func(ctx context.Con
 			out = append(out, Observation{
 				Check: checkPorts, Key: key, Kind: KindState, Severity: sev,
 				Title: "Port " + f.proto + " en écoute : " + addr, Detail: "en écoute sur " + addr, Fingerprint: key,
-				Reason: portReason(f.proto, host, port), Expected: local,
+				Reason: portReason(f.proto, host, port), Expected: local, Inert: local,
 			})
 		}
 	}

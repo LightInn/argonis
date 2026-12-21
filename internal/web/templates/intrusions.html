@@ -84,7 +84,7 @@
   <td data-label="Constat">{{.Title}}{{if .Detail}}<div class="muted small">{{.Detail}}</div>{{end}}{{if .Closed}}<div class="muted small">clos</div>{{end}}
     {{if or .Before .After}}<div class="small gap-top"><span class="muted">avant :</span> {{.Before}} <span aria-hidden="true">→</span><span class="sr-only">, </span> <span class="muted">après :</span> {{.After}}</div>{{end}}
     {{if .Package}}<div class="small"><span class="muted">paquet :</span> {{.Package}}</div>{{end}}
-    {{if not .Closed}}{{with .Verify}}<div class="small gap-top"><span class="muted">vérifier :</span> <code>{{.}}</code></div>{{end}}<div class="small"><span class="muted">revenir en arrière :</span> {{.Undo}}</div>{{end}}
+    {{if not .Closed}}{{with .Verify}}<div class="small gap-top"><span class="muted">vérifier :</span> <code>{{.}}</code></div>{{end}}<details class="small"><summary>revenir en arrière</summary>{{.Undo}}</details>{{end}}
     {{if not .Closed}}{{if .Mine}}<div class="gap-top"><form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form></div>{{else}}<p class="small muted gap-top">Règle absolue : si c'est voulu, dites pourquoi dans le suivi (risque accepté ou faux positif, justification obligatoire).</p>{{end}}
     <details class="small gap-top"><summary>Ce n'est pas moi : que faire</summary>
     <ol>{{range .NotMe}}<li>{{.}}</li>{{end}}</ol>

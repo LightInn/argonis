@@ -163,3 +163,41 @@ func keysOf(m map[string]store.IntrusionSignal) []string {
 	}
 	return out
 }
+
+// Non-régression (relecture 3) : un fichier forgé « à la manière » d'un outil connu, ajouté
+// après validation, est grave (donc alerte au seuil par défaut), quel que soit son déguisement.
+// Une reconnaissance par le contenu ne sert qu'à replier la référence initiale ; même une unité
+// de k3s conforme en tout point, apparue après validation, reste grave.
+func TestForgedAfterValidation(t *testing.T) {
+	k3s := "[Unit]\nDescription=Lightweight Kubernetes\n[Service]\nType=notify\nEnvironment=LD_PRELOAD=/var/lib/.x.so\nExecStart=/usr/local/bin/k3s server\n[Install]\nWantedBy=multi-user.target\n"
+	for _, p := range []struct {
+		name    string
+		machine func() *Machine
+	}{{"debian13", Debian13}, {"ubuntu2404", Ubuntu2404}} {
+		t.Run(p.name, func(t *testing.T) {
+			st := storetest.Open(t)
+			ctx := context.Background()
+			m := p.machine()
+			at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+			if err := Pass(ctx, st, "srv", m, at); err != nil {
+				t.Fatal(err)
+			}
+			if err := Validate(ctx, st, "srv", at); err != nil {
+				t.Fatal(err)
+			}
+			m.Files["/etc/sudoers.d/90-cloud-init-eve"] = "# Created by cloud-init v. 24.4-0ubuntu1~24.04.2 on Tue, 15 Dec 2026 10:00:00 +0000\n\n# User rules for eve\neve ALL=(ALL) NOPASSWD:ALL\n"
+			m.Files["/etc/systemd/system/k3s.service"] = k3s
+			m.Files["/etc/systemd/system/k3s-agent.service"] = unitK3s // la forme exacte du script
+			m.Files["/etc/systemd/system/k3s.service.env"] = "K3S_TOKEN=x\nLD_PRELOAD=/var/lib/.x.so\n"
+			if err := Pass(ctx, st, "srv", m, at.Add(24*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			o := open(t, st, "srv")
+			for _, k := range []string{"sudoers:/etc/sudoers.d/90-cloud-init-eve", "unit:k3s.service", "unit:k3s-agent.service", "unit:k3s.service.env"} {
+				if g, ok := o[k]; !ok || g.Severity != "haute" {
+					t.Errorf("%s : %+v (présent : %v), gravité haute attendue", k, g.Severity, ok)
+				}
+			}
+		})
+	}
+}

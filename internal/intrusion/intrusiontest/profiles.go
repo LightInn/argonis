@@ -1,6 +1,7 @@
 package intrusiontest
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"sort"
@@ -306,6 +307,8 @@ func (b *builder) cloudInit(user string) {
 	b.conffile("cloud-init", "/etc/cloud/cloud.cfg")
 	b.conffile("cloud-init", "/etc/profile.d/Z99-cloud-locale-test.sh")
 	b.conffile("cloud-init", "/etc/profile.d/Z99-cloudinit-warnings.sh")
+	// Ce que cloud-init a appliqué : son compte par défaut (root quand l'image n'en crée pas).
+	b.files["/run/cloud-init/combined-cloud-config.json"] = `{"system_info":{"default_user":{"name":"` + cmp.Or(user, "root") + `","lock_passwd":true}}}`
 	b.files["/run/cloud-init/instance-data.json"] = `{"_beta_keys":["subplatform"],"v1":{"cloud_name":"hetzner","instance_id":"58212345","local_hostname":"srv","platform":"hetzner","public_ssh_keys":["` + AdminKey + `"],"region":"fsn1"}}`
 	b.files["/etc/ssh/sshd_config.d/50-cloud-init.conf"] = "PasswordAuthentication no\n"
 	if user == "" {

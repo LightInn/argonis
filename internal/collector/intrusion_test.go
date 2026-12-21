@@ -17,6 +17,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/intrusion"
+	"github.com/LightInn/argonis/internal/intrusion/intrusiontest"
 	"github.com/LightInn/argonis/internal/notify"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/store/storetest"
@@ -663,4 +664,27 @@ func (f memIncusFiles) ReadFileMax(ctx context.Context, _ incus.Instance, p stri
 		return nil, incus.ErrNotFound
 	}
 	return b, nil
+}
+
+// Non-régression (relecture 3) : sur une Ubuntu 24.04 validée, un sudoers forgé à la manière de
+// cloud-init pour un compte neuf envoie une alerte, lisible seule.
+func TestIntrusionForgedSudoersAlerts(t *testing.T) {
+	m := intrusiontest.Ubuntu2404()
+	src := &fakeIntrusionSource{}
+	src.set(IntrusionTarget{Node: "infra.web", Reader: m})
+	c, st, al := newIntrusionCollector(t, src)
+	ctx := context.Background()
+	c.runIntrusion(ctx)
+	pend, _ := st.PendingBaseline(ctx, "infra.web")
+	if err := st.ValidateIntrusionBaseline(ctx, "infra.web", store.PendingDigest(pend), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	before := len(al.all())
+	m.Files["/etc/sudoers.d/90-cloud-init-eve"] = "# Created by cloud-init v. 24.4 on Tue, 15 Dec 2026 10:00:00 +0000\n\n# User rules for eve\neve ALL=(ALL) NOPASSWD:ALL\n"
+	c.runIntrusion(ctx)
+	got := al.all()[before:]
+	if len(got) != 1 || !strings.Contains(got[0], "#INTRUSION - infra.web") || !strings.Contains(got[0], "[haute] Nouveau : Fichier sudoers : /etc/sudoers.d/90-cloud-init-eve") ||
+		!strings.Contains(got[0], "visudo") {
+		t.Fatalf("alertes : %v", got)
+	}
 }

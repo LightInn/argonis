@@ -94,6 +94,7 @@ type IntrusionObs struct {
 	Expected bool
 	Reason   string
 	Package  string // paquet qui livre ce fichier, s'il est connu
+	Inert    bool   // ne donne par lui-même aucun accès (voir intrusion.Observation)
 }
 
 // IntrusionSignal est un écart à la référence ou une règle absolue enfreinte.
@@ -445,11 +446,14 @@ func (st *stateCheck) compare(ctx context.Context) error {
 	return nil
 }
 
-// addedSeverity : un ajout démontrablement d'origine (fichier d'un paquet que l'on vient
-// d'installer, compte système sans shell, port de la boucle locale) reste signalé, en gravité
-// basse : il dit ce qui est apparu sans alerter.
+// addedSeverity : un ajout prouvé sans danger reste signalé, en gravité basse : il dit ce qui
+// est apparu sans alerter. Seules deux preuves comptent, qu'un intrus ne fabrique pas : le
+// fichier est exactement celui que livre son paquet, ou l'élément ne donne par lui-même aucun
+// accès (compte système sans shell, groupe sans droit, port local). Une reconnaissance par le
+// contenu (sudoers de cloud-init, unité de k3s…) se forge : après validation, elle ne rabaisse
+// rien.
 func addedSeverity(o IntrusionObs) string {
-	if o.Expected {
+	if o.Expected && (o.Package != "" || o.Inert) {
 		return "basse"
 	}
 	return o.Severity

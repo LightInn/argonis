@@ -121,7 +121,7 @@ var CheckAccounts = Check{ID: checkAccounts, Removal: true, Run: func(ctx contex
 			Title:       "Compte " + a.name,
 			Detail:      fmt.Sprintf("uid %d, gid %d, dossier %s, shell %s", a.uid, a.gid, a.home, a.shell),
 			Fingerprint: fmt.Sprintf("%d:%d:%s:%s", a.uid, a.gid, a.home, a.shell),
-			Expected:    expected, Reason: reason,
+			Expected:    expected, Reason: reason, Inert: expected, // sans shell ni droit d'administration
 		})
 	}
 	primary := map[string]int{} // compte → son groupe principal
@@ -149,7 +149,7 @@ var CheckAccounts = Check{ID: checkAccounts, Removal: true, Run: func(ctx contex
 			Check: checkAccounts, Key: "group:" + f[0], Kind: KindState, Severity: sev,
 			Title: "Groupe " + f[0], Detail: "membres : " + strings.Join(members, ", "),
 			Fingerprint: f[2] + ":" + strings.Join(members, ","),
-			Expected:    expected, Reason: reason,
+			Expected:    expected, Reason: reason, Inert: expected, // sans shell ni droit d'administration
 		})
 	}
 	return out, nil

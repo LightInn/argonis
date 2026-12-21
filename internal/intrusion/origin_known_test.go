@@ -79,6 +79,36 @@ func TestKnownWritersRefuseForgeries(t *testing.T) {
 			}, "script d'installation de k3s",
 		},
 		{
+			"sudoers de cloud-init : compte qui n'est pas le sien", "sudoers:/etc/sudoers.d/90-cloud-init-users", intrusion.CheckSudoers, intrusiontest.Ubuntu2404,
+			func(f map[string]string) {
+				f["/etc/sudoers.d/90-cloud-init-users"] = strings.ReplaceAll(f["/etc/sudoers.d/90-cloud-init-users"], "ubuntu", "eve")
+			}, "écrit par cloud-init",
+		},
+		{
+			"sudoers de cloud-init : cloud-init n'a pas tourné", "sudoers:/etc/sudoers.d/90-cloud-init-users", intrusion.CheckSudoers, intrusiontest.Ubuntu2404,
+			func(f map[string]string) {
+				delete(f, "/run/cloud-init/combined-cloud-config.json")
+			}, "écrit par cloud-init",
+		},
+		{
+			"k3s : LD_PRELOAD dans l'unité", "unit:k3s.service", intrusion.CheckSystemd, intrusiontest.K3sNode,
+			func(f map[string]string) {
+				f["/etc/systemd/system/k3s.service"] = strings.Replace(f["/etc/systemd/system/k3s.service"], "[Service]\n", "[Service]\nEnvironment=LD_PRELOAD=/var/lib/.x.so\n", 1)
+			}, "script d'installation de k3s",
+		},
+		{
+			"k3s : autre fichier d'environnement", "unit:k3s.service", intrusion.CheckSystemd, intrusiontest.K3sNode,
+			func(f map[string]string) {
+				f["/etc/systemd/system/k3s.service"] = strings.Replace(f["/etc/systemd/system/k3s.service"], "-/etc/default/%N", "/var/lib/.k3s.env", 1)
+			}, "script d'installation de k3s",
+		},
+		{
+			"k3s : LD_PRELOAD dans son environnement", "unit:k3s.service.env", intrusion.CheckSystemd, intrusiontest.K3sNode,
+			func(f map[string]string) {
+				f["/etc/systemd/system/k3s.service.env"] += "LD_PRELOAD=/var/lib/.x.so\n"
+			}, "variables de k3s",
+		},
+		{
 			"k3s : autre programme", "unit:k3s.service", intrusion.CheckSystemd, intrusiontest.K3sNode,
 			func(f map[string]string) {
 				f["/etc/systemd/system/k3s.service"] = strings.Replace(f["/etc/systemd/system/k3s.service"], "/usr/local/bin/k3s", "/usr/local/bin/k3s-proxy", 1)

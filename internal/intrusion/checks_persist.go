@@ -57,7 +57,9 @@ var CheckCron = Check{ID: "cron", Removal: true, Run: func(ctx context.Context, 
 	})
 }}
 
-// CheckSystemd suit les unités .service et .timer de /etc/systemd/system.
+// CheckSystemd suit les unités .service et .timer de /etc/systemd/system, et les fichiers
+// d'environnement posés à côté (k3s.service.env) : un LD_PRELOAD y change ce que charge un
+// service root sans toucher à son unité.
 var CheckSystemd = Check{ID: checkSystemd, Removal: true, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
 	names, err := listDir(ctx, e, "/etc/systemd/system")
 	if err != nil {
@@ -65,7 +67,7 @@ var CheckSystemd = Check{ID: checkSystemd, Removal: true, Run: func(ctx context.
 	}
 	var paths []string
 	for _, n := range names {
-		if strings.HasSuffix(n, ".service") || strings.HasSuffix(n, ".timer") {
+		if strings.HasSuffix(n, ".service") || strings.HasSuffix(n, ".timer") || strings.HasSuffix(n, ".env") {
 			paths = append(paths, "/etc/systemd/system/"+n)
 		}
 	}
@@ -103,8 +105,10 @@ func contentChecks(ctx context.Context, e *Env, check, statePrefix, rulePrefix, 
 		}
 		expected, reason, pkg := e.origin(ctx, p, fp, data)
 		sev := SevMedium
-		if !expected && pkg == "" {
-			sev = SevHigh // hors paquet : ce qu'un intrus pose pour revenir
+		if pkg == "" {
+			// Hors paquet, même reconnu à son contenu (qui se forge) : ce qu'un intrus pose
+			// pour revenir.
+			sev = SevHigh
 		}
 		out = append(out, Observation{
 			Check: check, Key: stateKey, Kind: KindState, Severity: sev, Title: title + p,

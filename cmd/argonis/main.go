@@ -109,6 +109,12 @@ func run() int {
 		if code, ok := errors.AsType[exitCodeError](err); ok {
 			return int(code)
 		}
+		// Un arrêt demandé (SIGTERM de systemd, Ctrl-C) n'est pas une panne : ni ERROR au journal,
+		// ni code d'échec qui marquerait l'unité « failed ».
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			slog.Info("arrêt demandé")
+			return 0
+		}
 		// Un conseil d'hôte (sudo argonis…, journalctl…) se dit pour l'endroit où tourne Argonis.
 		slog.Error("argonis", "erreur", where.Detect().Say(err.Error()))
 		return 1

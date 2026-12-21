@@ -277,3 +277,87 @@ func TestAPIIntrusionValidateLots(t *testing.T) {
 		t.Fatalf("après le lot : %v", n)
 	}
 }
+
+// Le propriétaire relit la référence de son principal et veut tout valider sauf quelques
+// lignes (deux ports à fermer d'abord) : except (ou only) valide une sélection de la liste
+// relue, liée à son pending_digest. Ce qui est laissé de côté attend et signale s'il change.
+func TestAPIIntrusionValidateSelection(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	port := func(p, fp string) store.IntrusionObs {
+		return store.IntrusionObs{Check: "ports", Key: "port:tcp:0.0.0.0:" + p, Kind: "state", Severity: "haute", Title: "Port tcp en écoute : 0.0.0.0:" + p, Fingerprint: fp}
+	}
+	obs := []store.IntrusionObs{
+		{Check: "comptes", Key: "user:root", Kind: "state", Severity: "haute", Title: "Compte root", Fingerprint: "0:0:/root:/bin/bash"},
+		{Check: "comptes", Key: "group:daemon", Kind: "state", Severity: "moyenne", Title: "Groupe daemon", Fingerprint: "1:", Expected: true, Reason: "groupe système (GID 1), sans membre"},
+		{Check: "cles-ssh", Key: "key:root:SHA256:x", Kind: "state", Severity: "haute", Title: "Clé SSH autorisée pour root", Fingerprint: "x", Path: "/root/.ssh/authorized_keys"},
+		port("22", "sshd"), port("6379", "redis"), port("9000", "inconnu"),
+	}
+	ran := map[string]bool{"comptes": true, "cles-ssh": true, "ports": true}
+	if _, err := e.st.RecordIntrusion(ctx, "infra.vm1", ran, obs, tR); err != nil {
+		t.Fatal(err)
+	}
+	tok := e.session()
+	_, out := e.call("GET", "/api/v1/intrusion", tok, nil)
+	digest := out["nodes"].([]any)[0].(map[string]any)["pending_digest"].(string)
+	call := func(body map[string]any) (int, map[string]any) {
+		t.Helper()
+		return e.call("POST", "/api/v1/intrusion/validate", tok, body)
+	}
+	aside := []string{"port:tcp:0.0.0.0:6379", "port:tcp:0.0.0.0:9000"}
+
+	for _, c := range []struct {
+		name string
+		body map[string]any
+		code int
+	}{
+		{"liste périmée", map[string]any{"node": "infra.vm1", "digest": "périmée", "except": aside}, 409},
+		{"clé inconnue", map[string]any{"node": "infra.vm1", "digest": digest, "except": []string{"port:tcp:0.0.0.0:1"}}, 400},
+		{"only et except", map[string]any{"node": "infra.vm1", "digest": digest, "except": aside, "only": []string{"user:root"}}, 400},
+		{"sélection et lot", map[string]any{"node": "infra.vm1", "digest": digest, "except": aside, "keys": []string{"user:root"}}, 400},
+		{"rien à valider", map[string]any{"node": "infra.vm1", "digest": digest, "except": []string{"user:root", "group:daemon", "key:root:SHA256:x", "port:tcp:0.0.0.0:22", aside[0], aside[1]}}, 400},
+		{"deux entrées pour la machine", map[string]any{"nodes": []map[string]any{
+			{"node": "infra.vm1", "digest": digest, "except": aside}, {"node": "infra.vm1", "digest": digest, "only": aside},
+		}}, 400},
+	} {
+		if code, out := call(c.body); code != c.code {
+			t.Errorf("%s : %d %v, %d attendu", c.name, code, out, c.code)
+		}
+	}
+	if n, _ := e.st.PendingBaseline(ctx, "infra.vm1"); len(n) != 6 {
+		t.Fatalf("un refus ne valide rien : %d en attente", len(n))
+	}
+
+	// Un appareil limité à un dossier ne valide rien : route de toute la flotte.
+	if code, _ := e.call("POST", "/api/v1/intrusion/validate", e.folderSession("client-a"), map[string]any{"node": "infra.vm1", "digest": digest, "except": aside}); code != 403 {
+		t.Fatalf("appareil limité : %d, refus attendu", code)
+	}
+
+	code, out := call(map[string]any{"node": "infra.vm1", "digest": digest, "except": aside})
+	if code != 200 || out["validated"] != true || out["pending"] != float64(2) {
+		t.Fatalf("tout sauf deux ports : %d %v", code, out)
+	}
+	_, out = e.call("GET", "/api/v1/intrusion", tok, nil)
+	n := out["nodes"].([]any)[0].(map[string]any)
+	if n["monitored"] != true || n["validated"] != false || n["pending"] != float64(2) {
+		t.Fatalf("après la sélection : %v", n)
+	}
+
+	// Un port laissé de côté change au passage suivant : il signale, sans être validé pour
+	// autant ; un port validé qui change aussi.
+	obs[4], obs[5] = port("6379", "autre-programme"), port("9000", "inconnu")
+	if _, err := e.st.RecordIntrusion(ctx, "infra.vm1", ran, obs, tR.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	sigs, err := e.st.IntrusionSignals(ctx, store.WholeFleet, "infra.vm1", false)
+	if err != nil || len(sigs) != 1 || sigs[0].Key != aside[0] || sigs[0].Change != "modified" {
+		t.Fatalf("le port laissé de côté qui change signale : %+v %v", sigs, err)
+	}
+
+	// only : le reste, exactement, avec le nouveau pending_digest.
+	_, out = e.call("GET", "/api/v1/intrusion", tok, nil)
+	digest = out["nodes"].([]any)[0].(map[string]any)["pending_digest"].(string)
+	if code, out := call(map[string]any{"node": "infra.vm1", "digest": digest, "only": aside[1:]}); code != 200 || out["pending"] != float64(1) {
+		t.Fatalf("only : %d %v", code, out)
+	}
+}

@@ -137,6 +137,44 @@ func lotDigest(id string, entries []BaselineEntry) string {
 // pickLot rend le lot en attente que désignent keys, s'il est toujours celui qu'elles
 // désignaient : exactement ses éléments, sans un de plus ni de moins, et la même empreinte
 // (identifiant du lot compris). Sinon ErrStale, qui nomme le lot.
+// pickKeys rend les éléments choisis d'une liste en attente : exactement only, ou tous sauf
+// except. Une clé qui n'est pas dans la liste, ou une sélection vide, est une demande fausse.
+func pickKeys(pend []BaselineEntry, only, except []string) ([]BaselineEntry, error) {
+	asked := append(slices.Clone(only), except...)
+	want := make(map[string]bool, len(asked))
+	for _, k := range asked {
+		want[k] = true
+	}
+	found := make(map[string]bool, len(want))
+	var sub []BaselineEntry
+	for _, e := range pend {
+		in := want[e.Key]
+		if in {
+			found[e.Key] = true
+		}
+		if in == (len(only) > 0) {
+			sub = append(sub, e)
+		}
+	}
+	for _, k := range asked {
+		if !found[k] {
+			return nil, fmt.Errorf("%w : %q n'est pas dans la liste en attente", ErrInvalid, clipKey(k))
+		}
+	}
+	if len(sub) == 0 {
+		return nil, fmt.Errorf("%w : la sélection ne laisse rien à valider", ErrInvalid)
+	}
+	return sub, nil
+}
+
+// clipKey borne une clé reçue avant de la citer dans une erreur.
+func clipKey(k string) string {
+	if len(k) <= 200 {
+		return k
+	}
+	return strings.ToValidUTF8(k[:200], "") + "…"
+}
+
 func pickLot(pend []BaselineEntry, keys []string, digest string) ([]BaselineEntry, error) {
 	want := make(map[string]bool, len(keys))
 	for _, k := range keys {

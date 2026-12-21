@@ -310,15 +310,21 @@ type IntrusionValidateRequest struct {
 	Node   string                  `json:"node,omitempty"`
 	Digest string                  `json:"digest,omitempty"` // pending_digest de la liste que l'utilisateur a relue
 	Keys   []string                `json:"keys,omitempty"`   // ajouté : un lot (pending_lots), digest étant alors le sien
+	Only   []string                `json:"only,omitempty"`   // ajouté : exactement ces éléments de la liste relue
+	Except []string                `json:"except,omitempty"` // ajouté : toute la liste relue sauf ces éléments
 	Nodes  []IntrusionValidateNode `json:"nodes,omitempty"`
 }
 
 // IntrusionValidateNode : une machine et le pending_digest de sa liste relue ; avec keys
 // (ajouté), un lot entier de pending_lots et son digest. Une machine peut venir une fois par lot.
+// Avec only ou except (ajoutés, clés de pending_entries), une sélection dans la liste relue,
+// digest restant son pending_digest : une seule entrée par machine.
 type IntrusionValidateNode struct {
 	Node   string   `json:"node"`
 	Digest string   `json:"digest"`
 	Keys   []string `json:"keys,omitempty"`
+	Only   []string `json:"only,omitempty"`
+	Except []string `json:"except,omitempty"`
 }
 
 func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
@@ -327,17 +333,21 @@ func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r
 		return
 	}
 	if req.Node != "" || req.Digest != "" {
-		req.Nodes = append(req.Nodes, IntrusionValidateNode{req.Node, req.Digest, req.Keys})
+		req.Nodes = append(req.Nodes, IntrusionValidateNode{req.Node, req.Digest, req.Keys, req.Only, req.Except})
 	}
 	pairs, msg := validatePairs(req.Nodes)
 	if msg != "" {
 		fail(w, http.StatusBadRequest, CodeInvalid, msg)
 		return
 	}
-	if err := s.Store.ValidateIntrusionBaselines(ctx, pairs, time.Now()); errors.Is(err, store.ErrStale) {
+	switch err := s.Store.ValidateIntrusionBaselines(ctx, pairs, time.Now()); {
+	case errors.Is(err, store.ErrStale):
 		fail(w, http.StatusConflict, CodeStale, err.Error())
 		return
-	} else if err != nil {
+	case errors.Is(err, store.ErrInvalid):
+		fail(w, http.StatusBadRequest, CodeInvalid, err.Error())
+		return
+	case err != nil:
 		s.internal(w, err)
 		return
 	}
@@ -350,6 +360,10 @@ func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r
 	}
 	if len(names) == 1 {
 		resp["node"] = names[0]
+		// Ce qui attend encore (ajouté) : les éléments laissés de côté par une sélection.
+		if pend, err := s.Store.PendingBaseline(ctx, names[0]); err == nil {
+			resp["pending"] = len(pend)
+		}
 	} else {
 		resp["nodes"] = names
 	}
@@ -362,13 +376,23 @@ func validatePairs(nodes []IntrusionValidateNode) ([]store.NodeDigest, string) {
 		return nil, "node et digest, ou nodes, sont requis"
 	}
 	pairs := make([]store.NodeDigest, len(nodes))
+	count := map[string]int{}
+	for _, n := range nodes {
+		count[strings.TrimSpace(n.Node)]++
+	}
 	for i, n := range nodes {
-		pairs[i] = store.NodeDigest{Node: strings.TrimSpace(n.Node), Digest: n.Digest, Keys: n.Keys}
-		if pairs[i].Node == "" {
+		pairs[i] = store.NodeDigest{Node: strings.TrimSpace(n.Node), Digest: n.Digest, Keys: n.Keys, Only: n.Only, Except: n.Except}
+		switch {
+		case pairs[i].Node == "":
 			return nil, "node est requis"
-		}
-		if pairs[i].Digest == "" {
+		case pairs[i].Digest == "":
 			return nil, "digest est requis : c'est le pending_digest de la liste relue"
+		case len(n.Keys) > 0 && (len(n.Only) > 0 || len(n.Except) > 0), len(n.Only) > 0 && len(n.Except) > 0:
+			return nil, "keys (un lot), only et except s'excluent"
+		}
+		if (len(n.Only) > 0 || len(n.Except) > 0) && count[pairs[i].Node] > 1 {
+			// La sélection porte sur la liste entière : une autre entrée l'aurait déjà changée.
+			return nil, "une sélection (only, except) est la seule entrée de sa machine : " + pairs[i].Node
 		}
 	}
 	return pairs, ""

@@ -847,9 +847,15 @@ func (s *Store) ValidateIntrusionBaseline(ctx context.Context, node, digest stri
 // Keys, si elle n'est pas vide, restreint la validation à un lot (PendingLots) : exactement
 // ses clés, Digest étant alors l'empreinte du lot (PendingLot.Digest). Plusieurs lots d'une
 // machine se valident par une entrée chacun.
+//
+// Only ou Except (une sélection dans la liste entière, Digest étant alors son PendingDigest) :
+// exactement ces éléments, ou tous sauf ceux-là (par leur clé). Ce qui n'est pas validé
+// attend, et signale s'il change, comme pour les lots. Une clé absente de la liste, ou une
+// sélection vide, est refusée (ErrInvalid) : la liste n'a pas bougé, la demande est fausse.
 type NodeDigest struct {
 	Node, Digest string
 	Keys         []string
+	Only, Except []string
 }
 
 // ValidateIntrusionBaselines valide plusieurs références d'un coup (la relecture du parc) :
@@ -869,6 +875,26 @@ func (s *Store) ValidateIntrusionBaselines(ctx context.Context, nodes []NodeDige
 	return tx.Commit()
 }
 
+// pick rend les éléments à valider de la liste en attente pend, et si c'est la liste entière.
+func (nd NodeDigest) pick(pend []BaselineEntry) ([]BaselineEntry, bool, error) {
+	selection := len(nd.Only) > 0 || len(nd.Except) > 0
+	switch {
+	case selection && (len(nd.Keys) > 0 || len(nd.Only) > 0 && len(nd.Except) > 0):
+		return nil, false, fmt.Errorf("%w : keys (un lot), only et except s'excluent", ErrInvalid)
+	case selection && nd.Digest != PendingDigest(pend):
+		return nil, false, ErrStale
+	case selection:
+		sub, err := pickKeys(pend, nd.Only, nd.Except)
+		return sub, false, err
+	case len(nd.Keys) > 0:
+		sub, err := pickLot(pend, nd.Keys, nd.Digest)
+		return sub, false, err
+	case nd.Digest != PendingDigest(pend):
+		return nil, false, ErrStale
+	}
+	return pend, true, nil
+}
+
 // validateBaselineTx valide la référence en attente d'une machine si sa liste est bien celle
 // que l'utilisateur a relue ; named : l'erreur nomme la machine.
 func validateBaselineTx(ctx context.Context, tx *sql.Tx, nd NodeDigest, named bool, now time.Time) error {
@@ -882,16 +908,11 @@ func validateBaselineTx(ctx context.Context, tx *sql.Tx, nd NodeDigest, named bo
 		}
 		return err
 	}
-	sub := pend
-	switch {
-	case len(nd.Keys) > 0:
-		if sub, err = pickLot(pend, nd.Keys, nd.Digest); err != nil {
-			return stale(err)
-		}
-	case nd.Digest != PendingDigest(pend):
-		return stale(ErrStale)
+	sub, whole, err := nd.pick(pend)
+	if err != nil {
+		return stale(err)
 	}
-	if err := markValidated(ctx, tx, nd, sub, now); err != nil {
+	if err := markValidated(ctx, tx, nd.Node, sub, whole, now); err != nil {
 		return err
 	}
 	// Chaque contrôle passe sous surveillance, même validé en partie : ce qui n'est pas validé
@@ -901,15 +922,16 @@ func validateBaselineTx(ctx context.Context, tx *sql.Tx, nd NodeDigest, named bo
 	return err
 }
 
-// markValidated valide les éléments relus : toute la liste sans clés, sinon ceux des lots.
-func markValidated(ctx context.Context, tx *sql.Tx, nd NodeDigest, sub []BaselineEntry, now time.Time) error {
-	if len(nd.Keys) == 0 {
-		_, err := tx.ExecContext(ctx, `UPDATE intrusion_baselines SET validated_at=? WHERE node=? AND validated_at='' AND gone=0`, ts(now), nd.Node)
+// markValidated valide les éléments relus : toute la liste (whole), sinon ceux de sub (lots,
+// sélection).
+func markValidated(ctx context.Context, tx *sql.Tx, node string, sub []BaselineEntry, whole bool, now time.Time) error {
+	if whole {
+		_, err := tx.ExecContext(ctx, `UPDATE intrusion_baselines SET validated_at=? WHERE node=? AND validated_at='' AND gone=0`, ts(now), node)
 		return err
 	}
 	for _, e := range sub {
 		if _, err := tx.ExecContext(ctx, `UPDATE intrusion_baselines SET validated_at=? WHERE node=? AND check_id=? AND key=? AND validated_at='' AND gone=0`,
-			ts(now), nd.Node, e.Check, e.Key); err != nil {
+			ts(now), node, e.Check, e.Key); err != nil {
 			return err
 		}
 	}

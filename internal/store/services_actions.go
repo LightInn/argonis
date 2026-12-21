@@ -424,7 +424,7 @@ func k3sSteps(a *Action, x *actAcc, h *HostService) []string {
 	case strings.Contains(a.To, "+k3s"):
 		target = "v" + a.To + " ou plus récente"
 	case a.To != "":
-		target = "v" + a.To + "+k3s1 (ou une révision k3s plus récente de cette version)"
+		target = "v" + a.To + " ou plus récente, dans sa dernière révision k3s (+k3s1, +k3s2…)"
 	}
 	if h.Ended {
 		steps = append(steps, "La branche "+h.Branch+" de Kubernetes n'est plus maintenue"+endedWhen(h)+" : k3s ne publie plus de correctif pour elle. "+
@@ -473,14 +473,21 @@ func oldestFrom(binary bool) string {
 	return ", celle que la liste des nœuds donne pour son kubelet."
 }
 
-// k3sTargetVersion : la version de k3s à poser dans INSTALL_K3S_VERSION quand le geste la connaît
-// (« v1.33.4+k3s1 »), "" sinon (branche finie : une branche à la fois, à choisir).
+// k3sTargetVersion : ce que la commande pose pour le script d'installation, quand le geste connaît
+// sa cible : la version exacte quand elle porte sa révision k3s (« INSTALL_K3S_VERSION=v1.33.4+k3s2 »),
+// sinon le canal de sa branche, qui donne la dernière publiée (« INSTALL_K3S_CHANNEL=v1.33 ») : k3s
+// publie parfois une +k3s2 ou une +k3s3 de la même version, avec ses propres correctifs, et deviner
+// +k3s1 installerait la plus ancienne. "" : à choisir (branche finie, une branche à la fois).
 func k3sTargetVersion(a *Action, h *HostService) string {
 	switch {
 	case h.Ended || a.To == "":
 		return ""
 	case strings.Contains(a.To, "+k3s"):
-		return "v" + a.To
+		return "INSTALL_K3S_VERSION=v" + a.To
 	}
-	return "v" + a.To + "+k3s1"
+	parts := strings.SplitN(a.To, ".", 3)
+	if len(parts) < 2 {
+		return ""
+	}
+	return "INSTALL_K3S_CHANNEL=v" + parts[0] + "." + parts[1]
 }

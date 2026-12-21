@@ -139,6 +139,12 @@ func ValidVMID(s string) bool { return vmid.MatchString(s) }
 
 var vmid = regexp.MustCompile(`^[1-9]\d{2,8}$`)
 
+// ValidKubeName : un nom d'objet Kubernetes (sous-domaine DNS, RFC 1123 : espace de noms,
+// secret). Repris dans une commande proposée, tout autre texte est écarté.
+func ValidKubeName(s string) bool { return len(s) <= 253 && kubeName.MatchString(s) }
+
+var kubeName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
+
 // ValidIncusProject : un nom de projet Incus.
 func ValidIncusProject(s string) bool { return incusProject.MatchString(s) }
 

@@ -248,14 +248,14 @@ func bundledSteps(x *actAcc) []string {
 	return append(steps, k3sUpgradeStep("la dernière version publiée de k3s pour sa branche", ""), noteK3sRestart)
 }
 
-// k3sUpgradeStep : la mise à jour de k3s, nœud par nœud, vers target.
-// version : celle à poser dans la commande, "" si elle reste à choisir.
-func k3sUpgradeStep(target, version string) string {
-	if version == "" {
-		version = "<version>"
+// k3sUpgradeStep : la mise à jour de k3s, nœud par nœud, vers target. env : la variable à poser
+// pour le script (k3sTargetVersion), "" si la version reste à choisir.
+func k3sUpgradeStep(target, env string) string {
+	if env == "" {
+		env = "INSTALL_K3S_VERSION=<version>"
 	}
 	return "Mettre à jour les serveurs (plan de contrôle) un par un, puis les agents : relancer sur chaque nœud le script d'installation avec les mêmes options qu'à l'installation, " +
-		"en fixant INSTALL_K3S_VERSION à " + target + " (curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=" + version + " sh -s - <options du nœud>). " +
+		"en visant " + target + " (curl -sfL https://get.k3s.io | " + env + " sh -s - <options du nœud>). " +
 		"Avec le system-upgrade-controller, un Plan pour les serveurs et un pour les agents le font pour tout le cluster."
 }
 

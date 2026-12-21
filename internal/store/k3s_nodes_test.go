@@ -86,13 +86,13 @@ func TestK3sNodesPerCluster(t *testing.T) {
 			t.Errorf("étapes sans %q : %s", w, steps)
 		}
 	}
-	if lab := got["lab"]; lab.Title != "Mettre à jour k3s 1.33.1 → 1.33.7 sur le cluster lab" || !strings.Contains(strings.Join(lab.Steps, " "), "v1.33.7+k3s1") {
+	if lab := got["lab"]; lab.Title != "Mettre à jour k3s 1.33.1 → 1.33.7 sur le cluster lab" || !strings.Contains(strings.Join(lab.Steps, " "), "INSTALL_K3S_CHANNEL=v1.33 sh") {
 		t.Errorf("lab : %q %v", lab.Title, lab.Steps)
 	}
 
 	old := got["vieux"]
 	if old.Title != "Mettre à jour k3s 1.26.5+k3s1 → 1.26.8+k3s1 sur le cluster vieux (2 nœuds)" || !slices.Equal(old.Vulns, []string{"CVE-2023-32187"}) ||
-		!strings.Contains(strings.Join(old.Steps, " "), "v1.26.8+k3s1 ou plus récente") {
+		!strings.Contains(strings.Join(old.Steps, " "), "v1.26.8+k3s1 ou plus récente (curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=v1.26.8+k3s1 sh") {
 		t.Errorf("vieux : %q %v %v", old.Title, old.Vulns, old.Steps)
 	}
 
@@ -137,7 +137,7 @@ func TestK3sAgentsWithoutArgonis(t *testing.T) {
 	steps := strings.Join(k3s[0].Steps, " | ")
 	for _, w := range []string{
 		"k3s sur les nœuds du cluster banc : srv-a, agent-a (v1.33.0+k3s1, sans Argonis), agent-b (v1.33.1+k3s1, sans Argonis) ; version la plus ancienne : 1.33.0+k3s1, celle que la liste des nœuds donne",
-		"INSTALL_K3S_VERSION=v1.33.7+k3s1 sh -s",
+		"en visant v1.33.7 ou plus récente, dans sa dernière révision k3s (+k3s1, +k3s2…) (curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=v1.33 sh -s",
 	} {
 		if !strings.Contains(steps, w) {
 			t.Errorf("étapes sans %q :\n%s", w, steps)

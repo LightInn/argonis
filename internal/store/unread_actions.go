@@ -100,10 +100,15 @@ func unreadActions(acc map[string]*actAcc, sn *snapshot) {
 	unreadSourceActions(acc, sn)
 }
 
-// addPullSecrets ajoute les imagePullSecrets d'un pod (« espace/nom »).
+// addPullSecrets ajoute les imagePullSecrets d'un pod (« espace/nom »). Ils entrent dans une
+// commande entre apostrophes (--set 'rbac.pullSecrets={…}') : seuls des noms Kubernetes passent,
+// l'espace de noms d'un secondaire n'étant pas filtré à l'ingestion.
 func (c *ActionUnread) addPullSecrets(d *report.Deploy) {
+	if !report.ValidKubeName(d.Namespace) {
+		return
+	}
 	for s := range strings.SplitSeq(d.PullSecrets, ",") {
-		if ref := d.Namespace + "/" + s; s != "" && !slices.Contains(c.PullSecrets, ref) {
+		if ref := d.Namespace + "/" + s; report.ValidKubeName(s) && !slices.Contains(c.PullSecrets, ref) {
 			c.PullSecrets = append(c.PullSecrets, ref)
 		}
 	}

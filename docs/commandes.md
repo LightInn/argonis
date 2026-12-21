@@ -58,7 +58,7 @@ Toutes les options de `check` et `export` : [CI et export](ci.md).
 
 ```sh
 argonis bump check ~/gitops --notes       # liste les mises à jour, avec les notes de version
-argonis bump apply ~/gitops --pr          # applique patch/minor et ouvre la demande de fusion GitHub
+argonis bump apply ~/gitops --pr          # applique patch, minor et other (tags flottants…) et ouvre la demande de fusion GitHub
 argonis bump apply ~/gitops --types major
 ```
 

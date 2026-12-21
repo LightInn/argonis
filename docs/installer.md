@@ -93,7 +93,7 @@ sudo argonis status            # une ligne par service : en marche, version, der
 Depuis le dashboard :
 
 - Toutes les 6 h, il vérifie s'il existe une version plus récente et affiche alors un bandeau **Mettre à jour**. Le clic dépose une demande que le collecteur (root) exécute dans une unité systemd temporaire (`journalctl -u argonis-update`).
-- Le bouton **Redémarrer** de l'onglet Mises à jour des réglages fait comme `sudo argonis restart`, mené par le collecteur dans une unité temporaire (`journalctl -u argonis-restart`).
+- Le bouton **Redémarrer** de l'onglet Version d'Argonis des réglages fait comme `sudo argonis restart`, mené par le collecteur dans une unité temporaire (`journalctl -u argonis-restart`).
 - Avec **Installer automatiquement les nouvelles versions** (`ARGONIS_AUTO_UPDATE=true`), le collecteur installe de lui-même la dernière release officielle, une seule tentative par version.
 
 **Plusieurs machines** : le principal annonce sa version aux secondaires à chaque envoi d'inventaire (toutes les heures). Un secondaire plus ancien lance alors son propre `argonis update`. Ce n'est pas un ordre : il ne télécharge que la dernière release officielle de GitHub, vérifiée par SHA-256, jamais une adresse ou un fichier fourni par le principal. Mettre à jour le principal depuis le dashboard met donc à jour tout le cluster en moins d'une heure. `ARGONIS_FOLLOW_PRIMARY=false` désactive ce suivi.

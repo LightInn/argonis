@@ -35,7 +35,7 @@ Le script vérifie la release puis lance un assistant à choix : rôle, Coolify,
 
 1. **Ouvrir le dashboard.** Il n'écoute qu'en local : depuis votre poste, `ssh -L 8484:127.0.0.1:8484 votre-serveur`, puis `http://localhost:8484`. La première analyse a démarré seule à l'installation ; elle prend quelques minutes si beaucoup d'images tournent.
 2. **Enregistrer votre passkey.** Sur le serveur, `sudo argonis passkey add` affiche un code valable 15 minutes. Collez-le sur la page `/connexion`, puis suivez le navigateur. Pour un domaine en HTTPS ou un VPN : [Sécurité de l'accès](docs/acces.md).
-3. **Ajouter une autre machine.** Le principal doit accueillir les autres machines (`sudo argonis setup`, « Accueillir d'autres machines »). Dans **Réglages › Cluster**, **Ajouter une machine** donne un jeton `argonis1.…`. Sur l'autre machine :
+3. **Ajouter une autre machine.** Le principal doit accueillir les autres machines (`sudo argonis setup`, « Accueillir d'autres machines »). Dans **Réglages › Machines**, **Ajouter une machine** donne un jeton `argonis1.…`. Sur l'autre machine :
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/LightInn/argonis/main/install.sh | sudo sh -s -- secondaire --token argonis1.…

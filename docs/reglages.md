@@ -7,19 +7,19 @@ Presque tout se règle depuis le dashboard ou l'application desktop, sans redém
 | Onglet | Ce qu'on y règle |
 | --- | --- |
 | **Alertes** | destinations, seuil, adresse des liens, message d'essai, rapport de la semaine, seuil des alertes d'intrusion ([Alertes et rapport](alertes.md)) |
-| **Connecteurs** | Coolify (et son redéploiement, avec son journal), Proxmox, dépôts et forges, OSV, KEV, EPSS, NVD, fins de support, suivis Debian et Ubuntu, flux de veille, et leur état ([Dépôts et versions](depots.md)) |
-| **Analyses** | fréquences, images développées par vous, commandes de mise à jour des machines, contrôle d'intrusion |
-| **Cluster** | machines, appareils, ajout d'une machine ([Plusieurs machines](plusieurs-machines.md)) |
+| **Machines** | machines, appareils, ajout d'une machine ([Plusieurs machines](plusieurs-machines.md)) |
 | **Dossiers** | règles de dossiers et d'étiquettes, chacune avec les cibles qu'elle range à sa place dans la liste, et celles déjà rangées ailleurs ([Dossiers et étiquettes](dossiers.md)) |
 | **Accès** | passkeys, sessions, journal des accès, invitation en lecture seule, déconnexion ([Sécurité de l'accès](acces.md)) |
-| **Mises à jour** | installation automatique, redémarrage, journal des changements |
-| **Interface** | mode sobre |
+| **Connecteurs** | Coolify (et son redéploiement, avec son journal), Proxmox, dépôts et forges, OSV, KEV, EPSS, NVD, fins de support, suivis Debian et Ubuntu, flux de veille, et leur état ([Dépôts et versions](depots.md)) |
+| **Analyses** | fréquences, images développées par vous, commandes de mise à jour des machines, contrôle d'intrusion |
+| **Apparence** | mode sobre |
+| **Version d'Argonis** | installation automatique, redémarrage, journal des changements |
 
 Le collecteur relit les réglages toutes les 10 secondes : aucun redémarrage. Les secrets (adresses d'alerte, jetons) ne sont jamais réaffichés, ni dans le dashboard ni dans l'API. Un champ secret laissé vide reste inchangé, et « valeur du serveur » revient à l'environnement. Les destinations d'alerte et les flux de veille enregistrés **s'ajoutent** à ceux de l'environnement.
 
 Restent réservés à l'environnement : le mot de passe du dashboard et son secours, l'écoute réseau, le socket Docker et les certificats.
 
-**Mode sobre** (`ARGONIS_SOBER`, réglage « Interface › Mode sobre », ou pour un seul navigateur ⌘K « Mode sobre ») : il retire le paysage, les animations, l'effet de verre et les graphiques décoratifs. Chaque graphique utile est remplacé par sa phrase, les chiffres et tableaux restent, la navigation devient une barre plate en haut de page.
+**Mode sobre** (`ARGONIS_SOBER`, réglage « Apparence › Mode sobre (noir et blanc) », ou pour un seul navigateur ⌘K « Mode sobre ») : il retire le paysage, les animations, l'effet de verre et les graphiques décoratifs. Chaque graphique utile est remplacé par sa phrase, les chiffres et tableaux restent, la navigation devient une barre plate en haut de page.
 
 ## Sauvegarder les réglages
 

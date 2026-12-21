@@ -51,7 +51,7 @@ Argonis repère les composants versionnés que vous déployez et dit ce qui a ch
 
 ```sh
 argonis bump check ~/gitops --notes          # liste les mises à jour, avec les notes de version
-argonis bump apply ~/gitops --pr             # applique patch/minor et ouvre la demande de fusion GitHub
+argonis bump apply ~/gitops --pr             # applique patch, minor et other (tags flottants…) et ouvre la demande de fusion GitHub
 argonis bump apply ~/gitops --types major    # les sauts majeurs, quand vous êtes prêt
 ```
 

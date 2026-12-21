@@ -10,7 +10,7 @@ Un principal et des secondaires, à la manière de K3s : un seul dashboard pour 
 ## Ajouter une machine
 
 1. Sur le principal, l'assistant demande « Ouvrir d'autres accès ? » : choisissez **Accueillir d'autres machines**, puis l'adresse de la machine vue des autres. Après coup : `sudo argonis setup`.
-2. Dans le dashboard, section **Machines** (onglet Cluster des réglages), cliquez **Ajouter une machine** (ou `sudo argonis token` sur le principal). Un jeton `argonis1.…` s'affiche ; il contient l'adresse et l'empreinte du certificat du principal.
+2. Dans le dashboard, onglet **Machines** des réglages, cliquez **Ajouter une machine** (ou `sudo argonis token` sur le principal). Un jeton `argonis1.…` s'affiche ; il contient l'adresse et l'empreinte du certificat du principal.
 3. Sur chaque autre VPS, lancez la même commande d'installation, choisissez **Secondaire** et collez le jeton. Le secondaire s'enregistre, écrit `/etc/argonis/secondary.env`, démarre `argonis-secondary` et envoie son premier inventaire. Il apparaît dans le dashboard sous une minute.
 
    Sans question : `curl … | sudo sh -s -- secondaire --token argonis1.…` (commande donnée sous « En une commande » dans le dashboard). Sur une machine où le binaire est déjà installé : `sudo argonis secondary join --token argonis1.… [--join https://vps1:8485] [--name vps2]`.
@@ -31,7 +31,7 @@ Mise à jour d'un secondaire : il suit le principal tout seul (voir [Mettre à j
 
 ## Piloter les secondaires depuis le principal
 
-La section Machines des réglages (onglet Cluster) montre chaque secondaire (version, dernier inventaire, dernière erreur, tâche en cours) avec trois boutons : **Scanner**, **Redémarrer**, **Mettre à jour**.
+L'onglet Machines des réglages montre chaque secondaire (version, dernier inventaire, dernière erreur, tâche en cours) avec trois boutons : **Scanner**, **Redémarrer**, **Mettre à jour**.
 
 Le secondaire n'ouvre toujours aucun port : c'est lui qui vient chercher ses tâches chez le principal, une fois par minute. La liste est fermée, jamais une commande libre :
 

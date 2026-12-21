@@ -109,6 +109,8 @@ main { position: relative; z-index: 1; max-width: 1360px; margin: 0 auto; paddin
 .hero h1 .quiet { color: var(--t2); font-weight: 500; }
 .hero-sub { margin: 10px 0 0; font-size: 15px; line-height: 23px; color: var(--t2); max-width: 70ch; }
 .hero-sub b { color: var(--tx); }
+.hero-unread { margin: 8px 0 0; font-size: 15px; line-height: 23px; color: var(--t2); max-width: 70ch; }
+.hero-unread a { color: var(--haute); text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
 /* Pages de travail : le paysage en bande basse. L'Aperçu (et la connexion) gardent la grande
    version ; les crêtes suivent la marge basse de l'en-tête (app.js), rien d'autre à régler.
    :where garde la spécificité d'un simple .hero : le mode sobre et le thème clair passent devant. */

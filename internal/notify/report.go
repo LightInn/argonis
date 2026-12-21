@@ -23,6 +23,7 @@ type Report struct {
 	Urgent      []string  // gestes urgents, nommés
 	Others      int       // autres gestes utiles
 	Maintenance int       // gestes qui ne corrigent que des failles hors d'atteinte
+	Unread      int       // cibles jamais lues : leurs failles sont inconnues, pas absentes
 	Decided     int       // gestes décidés (en cours, reportés, risque accepté) : ni urgents ni à faire
 	Waiting     int       // failles sans correctif publié : à l'éditeur de livrer
 	WaitingKEV  int       // dont exploitées en vrai
@@ -117,6 +118,9 @@ func folderReport(ctx context.Context, st *store.Store, r Report) (Report, error
 func addPlan(r *Report, plan store.ActionPlan) {
 	r.Waiting, r.WaitingKEV, r.Never, r.NeverPaid = plan.Waiting, plan.WaitingExploited, plan.WaitingNever, plan.WaitingNeverPaid
 	for _, a := range plan.Actions {
+		if a.Kind == store.ActUnread {
+			r.Unread += len(a.Targets)
+		}
 		switch {
 		case a.Decided():
 			r.Decided++
@@ -192,7 +196,7 @@ func (r Report) Title() string {
 func (r Report) Text() string {
 	lines := []string{r.Title()}
 	if r.Quiet() {
-		lines = append(lines, "Rien à faire : "+r.quietLine()+".")
+		lines = append(lines, r.calmVerdict())
 		if r.Maintenance > 0 {
 			lines = append(lines, fmt.Sprintf("Entretien : %s, sans faille qui vous concerne.", plural(r.Maintenance, "geste")))
 		}
@@ -366,4 +370,21 @@ func (r Report) waitingLine() string {
 		}
 	}
 	return l + "."
+}
+
+// unreadText : « 1 cible non lue », « 3 cibles non lues ».
+func unreadText(n int) string {
+	if n > 1 {
+		return fmt.Sprintf("%d cibles non lues", n)
+	}
+	return fmt.Sprintf("%d cible non lue", n)
+}
+
+// calmVerdict : le verdict d'une semaine calme. Une cible jamais lue n'est pas saine : tant
+// qu'il y en a, il ne dit pas « rien à faire ».
+func (r Report) calmVerdict() string {
+	if r.Unread > 0 {
+		return "Rien à corriger dans ce qui a été lu : " + unreadText(r.Unread) + ", leurs failles sont inconnues."
+	}
+	return "Rien à faire : " + r.quietLine() + "."
 }

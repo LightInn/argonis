@@ -15,6 +15,7 @@ import (
 	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/report"
+	"github.com/LightInn/argonis/internal/scanerr"
 	"github.com/LightInn/argonis/internal/services"
 )
 
@@ -195,6 +196,7 @@ func (iv *Inventorier) images(ctx context.Context, r *report.Report, byImage map
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			err = scanerr.Wrap(err) // la cause se lit dans le texte (base, secondaires)
 			warnf(r, "image %s (%s): %v", c.Image, c.Name, err)
 			r.Images[id] = report.Inventory{Error: err.Error()}
 			continue
@@ -222,7 +224,7 @@ func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
 	defer cancel()
 	pkgs, err := iv.exportAndScan(ctx, c, scan)
 	if err != nil && parent.Err() == nil && ctx.Err() != nil {
-		return nil, fmt.Errorf("analyse abandonnée après %s (image trop lourde pour la mémoire allouée au service, ou export bloqué)", limit)
+		return nil, fmt.Errorf("%w après %s (image trop lourde pour la mémoire allouée au service, ou export bloqué)", scanerr.ErrTimeout, limit)
 	}
 	return pkgs, err
 }

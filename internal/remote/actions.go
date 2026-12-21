@@ -146,6 +146,8 @@ type Action struct {
 	Auto *ActionAuto `json:"auto,omitempty"`
 	// OS : pour un geste `os_eol`, le système en fin de support (ajouté en v0.17, absent sinon).
 	OS *ActionOSEnd `json:"os,omitempty"`
+	// Unread : pour un geste `unread`, les cibles jamais lues (voir unread.go).
+	Unread *ActionUnread `json:"unread,omitempty"`
 	// Ajoutés en v0.11, absents quand ils ne s'appliquent pas. Floating : image suivie par un tag
 	// flottant (latest, s6, ou « 11 » qui suit sa série), vérifiée par condensat ; Numbered : sa
 	// dernière version numérotée publiée. Series / NextSeries : la série en cours (« 7.17 ») et la
@@ -280,6 +282,7 @@ func PlanOf(p store.ActionPlan) Plan {
 		x.Places = placesOf(a.Places)
 		x.Auto = autoOf(a.Auto)
 		x.OS = osEndOf(a.OS)
+		x.Unread = unreadOf(a.Unread)
 		x.Decision = decisionOf(a.Decision)
 		out.Actions = append(out.Actions, x)
 	}

@@ -149,6 +149,11 @@ func TestQuietReportSaysNothingToDo(t *testing.T) {
 	if (Report{Silent: []Silence{{Name: "x"}}}).Quiet() || (Report{Unverified: []string{"x"}}).Quiet() || (Report{Signals: 1}).Quiet() {
 		t.Error("une machine muette, non vérifiée ou un signal d'intrusion n'est pas « rien à faire »")
 	}
+	// Une cible jamais lue : pas de « rien à faire », ses failles sont inconnues.
+	if u := (Report{From: r.From, To: r.To, Unread: 3, Maintenance: 1}); !u.Quiet() || strings.Contains(u.Text(), "Rien à faire") ||
+		!strings.Contains(u.Text(), "Rien à corriger dans ce qui a été lu : 3 cibles non lues, leurs failles sont inconnues.") {
+		t.Errorf("cibles non lues : %q", u.Text())
+	}
 	r.Added = []string{"vps3"}
 	if !strings.Contains(r.Text(), "Machines : vps3 ajoutée.") {
 		t.Errorf("une machine ajoutée se dit même une semaine calme : %q", r.Text())

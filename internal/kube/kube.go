@@ -41,6 +41,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/bump"
 	"github.com/LightInn/argonis/internal/docker"
+	"github.com/LightInn/argonis/internal/scanerr"
 )
 
 const saDir = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -953,7 +954,7 @@ func selects(selector, labels map[string]string) bool {
 }
 
 // ErrImageMissing : ni le condensat exécuté ni le tag de l'image ne sont dans le registre.
-var ErrImageMissing = errors.New("image absente du registre")
+var ErrImageMissing = scanerr.ErrMissing
 
 // tagRefOf renvoie « dépôt:tag » quand l'image se désigne par un tag, « » sinon (condensat
 // seul, ou pas de tag : « localhost:5000/app » ne porte qu'un port).
@@ -1052,7 +1053,10 @@ func (c *Client) saveRemote(ctx context.Context, p pull, dir string) (string, er
 	}
 	if err != nil {
 		if denied(err) {
-			return "", fmt.Errorf("refus d'accès de %s : aucun identifiant accepté (imagePullSecrets, registries.yaml de k3s ou ~/.docker/config.json) pour %s : %w", registryOf(p.ref), p.ref, err)
+			return "", fmt.Errorf("%w : refus d'accès de %s : aucun identifiant accepté (imagePullSecrets, registries.yaml de k3s ou ~/.docker/config.json) pour %s : %w", scanerr.ErrDenied, registryOf(p.ref), p.ref, err)
+		}
+		if limited(err) {
+			return "", fmt.Errorf("%w : %s pour %s : %w", scanerr.ErrRateLimited, registryOf(p.ref), p.ref, err)
 		}
 		return "", fmt.Errorf("téléchargement de %s : %w", p.ref, err)
 	}
@@ -1103,6 +1107,12 @@ func registryOf(ref string) string {
 func denied(err error) bool {
 	var te *transport.Error
 	return errors.As(err, &te) && (te.StatusCode == http.StatusUnauthorized || te.StatusCode == http.StatusForbidden)
+}
+
+// limited : le registre limite les téléchargements (Docker Hub sans compte : 100 en 6 heures).
+func limited(err error) bool {
+	var te *transport.Error
+	return errors.As(err, &te) && te.StatusCode == http.StatusTooManyRequests
 }
 
 type dockerConfig struct {

@@ -5,16 +5,19 @@
   {{with .Plan}}
   {{$useful := .Useful}}
   {{$maint := .Maintenance}}
+  {{$unread := $.Overview.Unread}}
   {{if not $.Overview.Targets}}
   <h1>{{if or $.Status.Running $.Status.Pending}}Première analyse en cours{{else}}Rien d'analysé pour l'instant{{end}}</h1>
   <p class="hero-sub">{{if or $.Status.Running $.Status.Pending}}Argonis inventorie la machine, ses conteneurs et ses pods : les premiers résultats arrivent dans quelques minutes.{{else}}Lancez la première analyse : Argonis inventorie la machine, ses conteneurs et ses pods, puis les rapproche des avis de sécurité.{{end}}</p>
   {{else if or .Urgent $useful}}
-  <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} à faire{{else}}<em>{{$useful}}</em> {{plural $useful "geste" "gestes"}} à faire, rien d'urgent{{end}}</h1>
+  <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "geste urgent" "gestes urgents"}} à faire{{else}}<em>{{$useful}}</em> {{plural $useful "geste" "gestes"}} à faire{{if not $unread}}, rien d'urgent{{end}}{{end}}</h1>
   <p class="hero-sub">{{if .Urgent}}{{if gt $useful .Urgent}}{{sub $useful .Urgent}} {{plural (sub $useful .Urgent) "autre" "autres"}} ensuite{{else}}Rien d'autre ensuite{{end}}{{else}}À faire quand vous aurez un moment{{end}}{{if $maint}}, plus {{$maint}} d'entretien{{end}}{{if .Waiting}} ; {{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}} l'éditeur{{if .WaitingNever}}, dont {{.WaitingNever}} pour rien (système en fin de support{{if .WaitingNeverPaid}}, hors support payant{{end}}){{end}}{{end}}.</p>
   {{else}}
-  <h1>{{if $.Intrusions}}Aucune faille à corriger{{else}}Rien à faire <span class="quiet">ce soir</span>{{end}}</h1>
+  <h1>{{if $unread}}Rien à corriger <span class="quiet">dans ce qui a été lu</span>{{else if $.Intrusions}}Aucune faille à corriger{{else}}Rien à faire <span class="quiet">ce soir</span>{{end}}</h1>
   <p class="hero-sub">Aucune faille qui vous concerne n'a de correctif à poser{{if $maint}} ; {{$maint}} {{plural $maint "geste" "gestes"}} d'entretien, quand vous voudrez{{end}}.</p>
   {{end}}
+  {{/* Une cible jamais lue n'a aucune faille connue : le verdict ne vaut pas pour elle, il le dit. */}}
+  {{if and $.Overview.Targets $unread}}<p class="hero-unread"><a href="/correctifs?kind=unread"><b>{{$unread}} {{plural $unread "cible non lue" "cibles non lues"}}</b></a> : leurs failles sont inconnues, pas absentes.</p>{{end}}
   <div class="hero-actions">
     {{if not $.Overview.Targets}}
     {{else if or .Urgent $useful}}<a class="btn lantern" href="/correctifs" data-magnet>Tout ce qu'il y a à faire {{template "icon" "arrow"}}</a>
@@ -31,6 +34,7 @@
 {{if lt (len .Intrusions) 2}}{{range .Intrusions}}<p class="alert"><b>{{.Node}}</b> : {{.Active}} {{plural .Active "signal" "signaux"}} d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}{{end}}
 {{if and .Overview.Targets (not .Plan.Urgent) (not .Plan.Useful)}}<ul class="calm-facts" aria-label="En bref">
   <li><b>{{len .Overview.Targets}}</b><span>{{plural (len .Overview.Targets) "cible surveillée" "cibles surveillées"}}</span></li>
+  {{with .Overview.Unread}}<li><b>{{.}}</b><span>{{plural . "non lue" "non lues"}}, <a href="/correctifs?kind=unread">pourquoi</a></span></li>{{end}}
   {{if .History.Week.Resolved}}<li><b>{{.History.Week.Resolved}}</b><span>{{plural .History.Week.Resolved "faille traitée" "failles traitées"}} en 7 jours</span></li>{{end}}
   {{if .Plan.Waiting}}{{if .Plan.WaitingNever}}<li><b>{{.Plan.WaitingNever}}</b><span>en attente pour rien : système plus suivi par la sécurité{{if .Plan.WaitingNeverPaid}} (hors support payant){{end}}, <a href="/correctifs">à migrer</a></span></li>{{end}}{{if gt .Plan.Waiting .Plan.WaitingNever}}<li><b>{{sub .Plan.Waiting .Plan.WaitingNever}}</b><span>en attente de l'éditeur, Argonis vous prévient</span></li>{{end}}{{end}}
   {{if .Overview.Noise}}<li><b>{{.Overview.Noise}}</b><span>écartées comme bruit, <a href="/failles?relevance=noise">avec leur raison</a></span></li>{{end}}

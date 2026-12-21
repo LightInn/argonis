@@ -118,6 +118,7 @@ type Action struct {
 	Restart *ActionRestart // redémarrage nécessaire (ActRestart, et ce que le geste du noyau redémarre en plus)
 	Auto    *ActionAuto    // hôte qui installe seul ses correctifs (voir autoupdate_actions.go)
 	OS      *ActionOSEnd   // système en fin de support (ActOSEnd, voir os_eol_actions.go)
+	Unread  *ActionUnread  // cibles jamais lues (ActUnread, voir unread_actions.go)
 	// CoolifyResources : gestes d'image et de reconstruction, les ressources Coolify de leurs cibles, que
 	// Coolify sait redéployer (voir redeploy.go).
 	CoolifyResources []ActionCoolify
@@ -506,13 +507,14 @@ type actAcc struct {
 	cover *UncoveredCluster
 }
 
-// serviceGestures : les gestes des bases qui ne viennent d'aucune faille (fermer à Internet,
-// protéger, sauvegarder), posés avant que les constats ne soient rangés.
+// serviceGestures : les gestes qui ne viennent d'aucune faille (bases à fermer à Internet,
+// protéger, sauvegarder ; cibles jamais lues), posés avant que les constats ne soient rangés.
 func serviceGestures(sn *snapshot, links map[string]targetLinks, now time.Time) map[string]*actAcc {
 	acc := map[string]*actAcc{}
 	exposeActions(acc, sn)
 	hardenActions(acc, sn)
 	backupActions(acc, sn, links, now)
+	unreadActions(acc, sn)
 	return acc
 }
 
@@ -1521,14 +1523,10 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		return serviceSteps(a, x, hostCommandFor(hostCmds, node, target, id))
 	case ActExpose, ActHarden:
 		return dbSteps(a, x)
-	case ActBackup:
-		return backupSteps(a, x)
 	case ActRestart:
 		return restartSteps(a, x.restart, target)
-	case ActOSEnd:
-		return osEndSteps(a, x)
-	case ActCoverage:
-		return coverageSteps(a, x)
+	case ActBackup, ActOSEnd, ActCoverage, ActUnread:
+		return upkeepSteps(a, x)
 	case ActMitigate:
 		return []string{
 			noteMitigate,
@@ -1536,6 +1534,20 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		}, ""
 	}
 	return nil, ""
+}
+
+// upkeepSteps : les gestes d'entretien qui ne viennent d'aucune faille (sauvegarde, système en
+// fin de support, nœuds sans Argonis, cibles non lues).
+func upkeepSteps(a *Action, x *actAcc) ([]string, string) {
+	switch a.Kind {
+	case ActBackup:
+		return backupSteps(a, x)
+	case ActOSEnd:
+		return osEndSteps(a, x)
+	case ActCoverage:
+		return coverageSteps(a, x)
+	}
+	return unreadSteps(a)
 }
 
 // depsSteps : dépendances indirectes, à mettre à jour par celles qui les tirent.

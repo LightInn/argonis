@@ -69,10 +69,25 @@ Le collecteur surveille en continu les dépôts de `connectors.repos` (ou `ARGON
 
 Le **même trousseau sert au téléchargement des images à inventorier** : `imagePullSecrets` du pod, identifiants vus sur d'autres pods, `registries.yaml` de k3s ou RKE2, puis `~/.docker/config.json`. Avec k3s, les nœuds tirent leurs images avec `registries.yaml` et les pods n'ont aucun `imagePullSecrets` : c'est ce fichier qu'Argonis lit. Sur un hôte Incus, le collecteur le lit **dans la VM** (par l'API Incus, comme le kubeconfig) ; installé sur le nœud lui-même, il lit le fichier local. Aucun secret à recopier.
 
-Deux messages à connaître :
+### Images non analysées
 
-- « refus d'accès de <registre> » : aucun des identifiants ci-dessus n'est accepté. Créez un compte robot en pull sur le projet.
-- « image absente du registre » : le condensat exécuté n'existe plus et le tag non plus (image retirée, nettoyée par le registre ou chargée à la main). Quand seul le condensat a disparu, Argonis analyse le tag actuel, qui peut différer de l'image exécutée (une ligne d'avertissement dans le journal).
+Une image qui ne s'analyse pas n'a aucune faille connue, ce qui ne veut pas dire qu'elle n'en a pas. Argonis ne la compte donc jamais comme saine :
+
+- **À faire** a un geste d'entretien par registre et par cause, avec la marche à suivre et la commande. Exemple : « 3 images de harbor.exemple.fr non analysées : accès refusé ». Filtre : **cibles non lues**.
+- **L'Aperçu** dit « 3 cibles non lues » à côté de son verdict. Tant qu'une cible n'a pas été lue, il ne dit jamais « rien à faire ».
+
+Une image déjà lue une fois garde son inventaire quand une nouvelle lecture échoue : c'est la même image (même condensat), donc ses failles restent justes. Elle ne compte pas parmi les cibles non lues.
+
+| Cause | Message | Que faire |
+|---|---|---|
+| Accès refusé | « accès refusé par le registre » (avant 0.17 : « refus d'accès de <registre> ») | Aucun des identifiants ci-dessus n'est accepté. Créez un compte en lecture seule : compte robot Harbor avec le droit pull sur le projet, jeton de déploiement GitLab `read_registry` ou jeton GitHub `read:packages`. Déclarez-le dans `registries.yaml` de k3s ou RKE2, section `configs`, ou nommez l'`imagePullSecret` des pods dans `rbac.pullSecrets` du chart. Sur un hôte Docker : `sudo docker login <registre>`. |
+| Image absente | « image absente du registre » | Le condensat exécuté n'existe plus, et le tag non plus : image retirée, nettoyée par une règle de rétention ou chargée à la main. Repoussez-la, ou revoyez la rétention pour qu'elle garde ce qui tourne. Quand seul le condensat a disparu, Argonis analyse le tag actuel, qui peut différer de l'image exécutée (une ligne d'avertissement dans le journal). |
+| Limite de téléchargements | « limite de téléchargements du registre atteinte » | Docker Hub sans compte : 100 téléchargements par 6 heures et par adresse. Donnez un compte, même gratuit : `sudo docker login`, ou `registries.yaml`. |
+| Registre injoignable | « registre injoignable », nom inconnu, connexion refusée, certificat | Joignez le registre depuis la machine qui analyse : `curl -sSI https://<registre>/v2/`. Un certificat privé s'ajoute aux autorités de la machine. |
+| Délai dépassé | « analyse abandonnée après 20m0s » | Image trop lourde pour la mémoire du collecteur (il ralentit au-delà de `MemoryHigh`), ou téléchargement trop lent : `sudo systemctl set-property argonis-collector MemoryHigh=2G MemoryMax=3G` (`argonis-secondary` sur un secondaire ; sous Kubernetes, `resources.collector.limits.memory` du chart). |
+| Trop lourde | « image trop lourde : plus de place pour l'exporter » | Le dossier temporaire (`ARGONIS_TMP_DIR`, `/var/lib/argonis/tmp`) est plein : libérez de la place, ou pointez-le vers un disque plus grand. |
+
+Le geste groupe par registre les refus, absences, limites et registres injoignables. Il groupe par machine les délais et le manque de place, qui viennent de la machine qui analyse. Les secondaires d'une version plus ancienne sont classés aussi : Argonis reconnaît leurs anciens messages.
 
 Une API Kubernetes lente (VM chargée) est interrogée par pages de 100 pods, avec un réessai sur délai dépassé.
 

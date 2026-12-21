@@ -5,6 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"time"
 
 	"github.com/LightInn/argonis/internal/incus"
 	"github.com/LightInn/argonis/internal/intrusion"
@@ -15,6 +20,7 @@ type IncusFiles interface {
 	StatFile(ctx context.Context, in incus.Instance, path string) (incus.FileStat, error)
 	ListDir(ctx context.Context, in incus.Instance, path string) ([]string, error)
 	ReadFileMax(ctx context.Context, in incus.Instance, path string, limit int64) ([]byte, error)
+	CopyFileMax(ctx context.Context, in incus.Instance, path string, w io.Writer, limit int64) (int64, error)
 }
 
 // IncusReader lit les fichiers d'une instance Incus pour les contrôles d'intrusion.
@@ -24,16 +30,19 @@ type IncusReader struct {
 	// Storage : dossier des pools de stockage d'Incus vu du collecteur (défaut
 	// incus.StoragePools), d'où se lit le journal d'un conteneur.
 	Storage string
+	// Spool : dossier de l'hôte où le journal d'une machine virtuelle est copié le temps de le
+	// lire (défaut : le dossier temporaire). Sur disque : /tmp est souvent en mémoire.
+	Spool string
 }
 
-// Journal lit le journal de systemd d'un conteneur depuis l'hôte : ses fichiers, sous le
-// système de fichiers du conteneur, sont ouverts sans suivre de lien puis lus par le
-// journalctl de l'hôte. Rien n'est exécuté dans l'instance. Une machine virtuelle, ou un
-// stockage qu'on ne voit pas d'ici (LVM, Ceph, collecteur en conteneur), donne ErrUnsupported
-// avec la raison.
+// Journal lit le journal de systemd d'une instance, par le journalctl de l'hôte ; rien n'est
+// exécuté dans l'instance. Un conteneur est lu depuis l'hôte : ses fichiers, sous son système
+// de fichiers, sont ouverts sans suivre de lien. Une machine virtuelle est lue par l'API de
+// fichiers de son agent (vmJournal), dans un budget d'octets. Un stockage qu'on ne voit pas
+// d'ici (LVM, Ceph, collecteur en conteneur) donne ErrUnsupported avec la raison.
 func (r IncusReader) Journal(ctx context.Context, units []string, entries int, limit int64) ([]byte, error) {
 	if r.In.Type != "container" {
-		return nil, fmt.Errorf("machine virtuelle : son journal ne se lit que de l'intérieur : %w", intrusion.ErrUnsupported)
+		return r.vmJournal(ctx, units, entries, limit)
 	}
 	root, ok := r.In.Rootfs(cmp.Or(r.Storage, incus.StoragePools))
 	if !ok {
@@ -48,7 +57,150 @@ func (r IncusReader) Journal(ctx context.Context, units []string, entries int, l
 			_ = f.Close()
 		}
 	}()
-	return intrusion.JournalFiles(ctx, files, units, entries, limit)
+	return journalFiles(ctx, files, units, entries, limit)
+}
+
+// journalFiles lance le journalctl de l'hôte sur des fichiers ouverts (remplacé dans les tests).
+var journalFiles = intrusion.JournalFiles
+
+// vmJournalBudget : octets lus au plus par l'agent d'une machine virtuelle, à chaque passage,
+// dans les fichiers de son journal, copiés sur le disque de l'hôte sans passer par la mémoire.
+// L'API de fichiers ne lit un fichier qu'en entier : le fichier actif doit tenir dans ce
+// budget, les archives les plus récentes s'y ajoutent. journald borne un fichier à 128 Mo par
+// défaut (SystemMaxFileSize) : le fichier actif tient toujours, sauf réglage contraire.
+const vmJournalBudget = 128 << 20
+
+// vmJournalDirs : où journald écrit dans la machine, de façon persistante ou non.
+var vmJournalDirs = []string{"/var/log/journal", "/run/log/journal"}
+
+type vmJournalFile struct {
+	path string
+	size int64
+	mod  time.Time
+}
+
+// vmJournal lit le journal d'une machine virtuelle par son agent : les fichiers du journal
+// système, du plus récent au plus ancien, tant qu'ils tiennent dans vmJournalBudget (au plus
+// quatre), copiés dans un dossier temporaire privé de l'hôte (effacé ensuite) puis lus par
+// le journalctl de l'hôte. Un fichier actif trop gros rend la lecture impossible, avec le
+// réglage qui la rend possible.
+func (r IncusReader) vmJournal(ctx context.Context, units []string, entries int, limit int64) ([]byte, error) {
+	found, err := r.vmJournalFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(found) == 0 {
+		return nil, fmt.Errorf("aucun fichier de journal système dans la machine virtuelle : %w", intrusion.ErrUnsupported)
+	}
+	if found[0].size > vmJournalBudget {
+		// Le motif tient dans une ligne de la page (240 caractères avec ce qui le précède) :
+		// le remède d'abord, le chemin se lit dans la VM.
+		return nil, fmt.Errorf("journal de la VM trop gros pour son agent (%d Mo, au plus %d Mo) : réglez-y SystemMaxFileSize=%dM (journald.conf) : %w",
+			found[0].size>>20, vmJournalBudget>>20, vmJournalBudget>>20, intrusion.ErrUnsupported)
+	}
+	// journalctl refuse un fichier déjà effacé : les copies vivent dans un dossier privé,
+	// effacé avec elles une fois le journal lu.
+	tmp, err := os.MkdirTemp(r.Spool, "argonis-journal-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	files, err := r.copyJournals(ctx, tmp, found)
+	defer func() {
+		for _, f := range files {
+			_ = f.Close()
+		}
+	}()
+	if err != nil {
+		return nil, err
+	}
+	return journalFiles(ctx, files, units, entries, limit)
+}
+
+// copyJournals copie dans dir les plus récents des fichiers found, au plus maxVMJournalFiles et
+// vmJournalBudget octets. Les fichiers rendus sont ouverts, même avec une erreur.
+func (r IncusReader) copyJournals(ctx context.Context, dir string, found []vmJournalFile) ([]*os.File, error) {
+	var files []*os.File
+	var used int64
+	for _, jf := range found {
+		if len(files) == maxVMJournalFiles || used+jf.size > vmJournalBudget {
+			break
+		}
+		f, n, err := r.copyJournal(ctx, dir, jf.path, vmJournalBudget-used)
+		switch {
+		case err == nil:
+			files, used = append(files, f), used+n
+		case len(files) > 0 && errors.Is(err, incus.ErrTooLarge):
+			return files, nil // une archive a grossi entre-temps : on s'en passe
+		default:
+			return files, fmt.Errorf("journal de la machine virtuelle (%s) : %w", jf.path, err)
+		}
+	}
+	return files, nil
+}
+
+// maxVMJournalFiles : fichiers du journal d'une VM lus au plus (le fichier actif et les
+// dernières archives suffisent aux connexions des derniers jours).
+const maxVMJournalFiles = 4
+
+// vmJournalFiles rend les fichiers du journal système de la machine, les plus récents d'abord.
+func (r IncusReader) vmJournalFiles(ctx context.Context) ([]vmJournalFile, error) {
+	var out []vmJournalFile
+	for _, dir := range vmJournalDirs {
+		ids, err := r.API.ListDir(ctx, r.In, dir)
+		if errors.Is(err, incus.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s de la machine virtuelle : %w", dir, err)
+		}
+		for _, id := range ids {
+			out = append(out, r.systemJournals(ctx, dir+"/"+id)...)
+		}
+		if len(out) > 0 {
+			break // le journal persistant, sinon celui de /run
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].mod.After(out[j].mod) })
+	return out, nil
+}
+
+// systemJournals rend les fichiers du journal système (system.journal et ses archives) du
+// dossier d'un identifiant de machine ; les autres entrées, liens compris, sont ignorées.
+func (r IncusReader) systemJournals(ctx context.Context, dir string) []vmJournalFile {
+	names, err := r.API.ListDir(ctx, r.In, dir)
+	if err != nil {
+		return nil // un fichier, ou un dossier illisible
+	}
+	var out []vmJournalFile
+	for _, n := range names {
+		if n != "system.journal" && (!strings.HasPrefix(n, "system@") || !strings.HasSuffix(n, ".journal")) {
+			continue
+		}
+		st, err := r.API.StatFile(ctx, r.In, dir+"/"+n)
+		if err == nil && st.Type == "file" {
+			out = append(out, vmJournalFile{dir + "/" + n, st.Size, st.ModTime})
+		}
+	}
+	return out
+}
+
+// copyJournal lit un fichier du journal de la VM (au plus limit octets) dans un fichier du
+// dossier privé dir, pour journalctl.
+func (r IncusReader) copyJournal(ctx context.Context, dir, path string, limit int64) (*os.File, int64, error) {
+	f, err := os.CreateTemp(dir, "*.journal")
+	if err != nil {
+		return nil, 0, err
+	}
+	n, err := r.API.CopyFileMax(ctx, r.In, path, f, limit)
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, 0, err
+	}
+	return f, n, nil
 }
 
 func incusErr(err error) error {

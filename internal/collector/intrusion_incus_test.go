@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"errors"
+	"io"
 	"testing"
 	"time"
 
@@ -27,6 +28,14 @@ func (f fakeFiles) ListDir(context.Context, incus.Instance, string) ([]string, e
 
 func (f fakeFiles) ReadFileMax(context.Context, incus.Instance, string, int64) ([]byte, error) {
 	return f.body, f.err
+}
+
+func (f fakeFiles) CopyFileMax(_ context.Context, _ incus.Instance, _ string, w io.Writer, _ int64) (int64, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	n, err := w.Write(f.body)
+	return int64(n), err
 }
 
 func TestIncusReaderNotFound(t *testing.T) {

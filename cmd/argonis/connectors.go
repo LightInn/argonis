@@ -125,7 +125,7 @@ func machineSources(cfg config.Config, nodes collector.NodeLister) []collector.M
 		if ic, err := incus.New(cfg.IncusSocket, cfg.IncusProject); err != nil {
 			slog.Warn("Incus ignoré", "erreur", err)
 		} else {
-			out = append(out, &collector.IncusSource{API: ic, Nodes: nodes, Storage: filepath.Join(cfg.HostRoot, incus.StoragePools)})
+			out = append(out, &collector.IncusSource{API: ic, Nodes: nodes, Storage: filepath.Join(cfg.HostRoot, incus.StoragePools), Spool: filepath.Dir(cfg.DBPath)})
 		}
 	}
 	if src := proxmoxSource(cfg, nodes); src != nil {

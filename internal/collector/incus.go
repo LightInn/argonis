@@ -46,6 +46,8 @@ type IncusSource struct {
 	// Storage : dossier des pools de stockage d'Incus vu du collecteur (défaut
 	// incus.StoragePools) ; sert à lire le journal des conteneurs.
 	Storage string
+	// Spool : dossier de l'hôte où copier le journal d'une machine virtuelle le temps de le lire.
+	Spool string
 }
 
 // Fichiers qui décrivent les paquets d'un système, lus dans chaque instance.
@@ -269,7 +271,7 @@ func (s *IncusSource) IntrusionTargets(ctx context.Context, host string) ([]Intr
 		}
 		// Une instance arrêtée reste une cible : son passage est enregistré « impossible », jamais
 		// laissé sur un ancien « rien à signaler ».
-		var rd intrusion.Reader = IncusReader{API: files, In: in, Storage: s.Storage}
+		var rd intrusion.Reader = IncusReader{API: files, In: in, Storage: s.Storage, Spool: s.Spool}
 		if !in.Running() {
 			rd = stoppedReader{}
 		}

@@ -251,6 +251,25 @@ func (c *Client) ReadFileMax(ctx context.Context, in Instance, path string, limi
 	return b, nil
 }
 
+// CopyFileMax copie un fichier de l'instance dans w, au fil de l'eau, sans le charger en
+// mémoire : au-delà de limit octets la connexion est coupée et ErrTooLarge rendu (w a pu
+// recevoir un début). Rend le nombre d'octets copiés.
+func (c *Client) CopyFileMax(ctx context.Context, in Instance, path string, w io.Writer, limit int64) (int64, error) {
+	resp, err := c.filesRequest(ctx, http.MethodGet, in, path)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	n, err := io.Copy(w, io.LimitReader(resp.Body, limit+1))
+	switch {
+	case err != nil:
+		return n, err
+	case n > limit:
+		return n, ErrTooLarge
+	}
+	return n, nil
+}
+
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any, raw *[]byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://incus"+path+"?"+q.Encode(), http.NoBody)
 	if err != nil {

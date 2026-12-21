@@ -329,6 +329,10 @@ func (fakeIncusFiles) ReadFileMax(context.Context, incus.Instance, string, int64
 	return nil, incus.ErrNotFound
 }
 
+func (fakeIncusFiles) CopyFileMax(context.Context, incus.Instance, string, io.Writer, int64) (int64, error) {
+	return 0, incus.ErrNotFound
+}
+
 func TestIncusSourceIntrusionTargets(t *testing.T) {
 	down := true
 	s := &IncusSource{API: fakeIncusFiles{fakeIncus{webDown: &down}}}
@@ -602,7 +606,6 @@ func TestIncusJournalReasons(t *testing.T) {
 		in   incus.Instance
 		want string
 	}{
-		{incus.Instance{Name: "vm", Type: "virtual-machine", Pool: "ssd"}, "machine virtuelle : son journal ne se lit que de l'intérieur"},
 		{incus.Instance{Name: "ct", Type: "container", Pool: "lvm"}, "journal du conteneur hors d'atteinte depuis l'hôte"},
 	} {
 		rd := IncusReader{API: api, In: c.in, Storage: t.TempDir()}
@@ -647,7 +650,7 @@ func (f memIncusFiles) StatFile(ctx context.Context, _ incus.Instance, p string)
 	if st.IsDir {
 		typ = "directory"
 	}
-	return incus.FileStat{Size: st.Size, Type: typ}, nil
+	return incus.FileStat{Size: st.Size, ModTime: st.ModTime, Type: typ}, nil
 }
 
 func (f memIncusFiles) ListDir(ctx context.Context, _ incus.Instance, p string) ([]string, error) {
@@ -660,10 +663,22 @@ func (f memIncusFiles) ListDir(ctx context.Context, _ incus.Instance, p string) 
 
 func (f memIncusFiles) ReadFileMax(ctx context.Context, _ incus.Instance, p string, limit int64) ([]byte, error) {
 	b, err := f.m.Read(ctx, p, limit)
-	if err != nil {
+	switch {
+	case errors.Is(err, intrusion.ErrTooLarge):
+		return nil, incus.ErrTooLarge
+	case err != nil:
 		return nil, incus.ErrNotFound
 	}
 	return b, nil
+}
+
+func (f memIncusFiles) CopyFileMax(ctx context.Context, in incus.Instance, p string, w io.Writer, limit int64) (int64, error) {
+	b, err := f.ReadFileMax(ctx, in, p, limit)
+	if err != nil {
+		return 0, err
+	}
+	n, err := w.Write(b)
+	return int64(n), err
 }
 
 // Non-régression (relecture 3) : sur une Ubuntu 24.04 validée, un sudoers forgé à la manière de
@@ -714,5 +729,97 @@ func TestIntrusionWidenedScopeNoAlert(t *testing.T) {
 	}
 	if pend, _ := st.PendingBaseline(ctx, "infra.k3s"); len(pend) != 1 || pend[0].Key != "unit:k3s.service.env" {
 		t.Fatalf("à relire : %+v", pend)
+	}
+}
+
+// bigIncusFiles annonce des tailles de fichier sans les fabriquer.
+type bigIncusFiles struct {
+	memIncusFiles
+
+	sizes map[string]int64
+}
+
+func (f bigIncusFiles) StatFile(ctx context.Context, in incus.Instance, p string) (incus.FileStat, error) {
+	st, err := f.memIncusFiles.StatFile(ctx, in, p)
+	if n, ok := f.sizes[p]; ok {
+		st.Size = n
+	}
+	return st, err
+}
+
+// stubJournal remplace journalctl : il rend le nom et le contenu des fichiers qu'on lui passe.
+func stubJournal(t *testing.T) *[]string {
+	t.Helper()
+	var got []string
+	old := journalFiles
+	journalFiles = func(_ context.Context, files []*os.File, _ []string, _ int, _ int64) ([]byte, error) {
+		for _, f := range files {
+			b, err := io.ReadAll(f)
+			if err != nil {
+				return nil, err
+			}
+			got = append(got, string(b))
+		}
+		return []byte(`{"MESSAGE":"Accepted publickey for debian from 203.0.113.10 port 51234 ssh2"}` + "\n"), nil
+	}
+	t.Cleanup(func() { journalFiles = old })
+	return &got
+}
+
+// Une machine virtuelle Incus (un nœud k3s, souvent) : son journal est lu par l'API de
+// fichiers de son agent, puis par le journalctl de l'hôte. Seuls les fichiers du journal
+// système, les plus récents d'abord, au plus quatre, dans le budget d'octets.
+func TestIncusVMJournalByAgent(t *testing.T) {
+	got := stubJournal(t)
+	t0 := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	dir := "/var/log/journal/0123456789abcdef0123456789abcdef/"
+	m := intrusion.NewMemReader(map[string]string{
+		dir + "system.journal":        "actif",
+		dir + "user-1000.journal":     "utilisateur",
+		dir + "system@0000-a.journal": "archive a",
+		dir + "system@0000-b.journal": "archive b",
+		dir + "system@0000-c.journal": "archive c",
+		dir + "system@0000-d.journal": "archive d",
+		dir + "notes.txt":             "autre",
+	})
+	m.Mods = map[string]time.Time{dir + "system.journal": t0.Add(10 * time.Hour), dir + "user-1000.journal": t0.Add(20 * time.Hour)}
+	for i, n := range []string{"a", "b", "c", "d"} {
+		m.Mods[dir+"system@0000-"+n+".journal"] = t0.Add(time.Duration(i) * time.Hour)
+	}
+	rd := IncusReader{API: memIncusFiles{m}, In: incus.Instance{Name: "k3s-1", Type: "virtual-machine"}}
+	res := intrusion.Run(context.Background(), []intrusion.Check{intrusion.CheckSSHLogins}, intrusion.NewEnv(rd, nil, nil), 0)
+	if len(res.Unreadable) != 0 || len(res.Unavailable) != 0 || len(res.Observations) != 1 || res.Observations[0].Key != "ssh:debian@203.0.113.10" {
+		t.Fatalf("passage : %+v", res)
+	}
+	if strings.Join(*got, ",") != "actif,archive d,archive c,archive b" {
+		t.Fatalf("fichiers lus : %v", *got)
+	}
+	ents, _ := os.ReadDir(os.TempDir())
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), "argonis-journal-") {
+			t.Errorf("copie du journal laissée sur l'hôte : %s", e.Name())
+		}
+	}
+}
+
+// Un journal actif trop gros pour l'agent : le contrôle est impossible, et le motif dit le
+// réglage qui le rend possible. Sans /var/log/journal, le journal volatil de /run est lu.
+func TestIncusVMJournalBounds(t *testing.T) {
+	got := stubJournal(t)
+	active := "/var/log/journal/0123/system.journal"
+	m := intrusion.NewMemReader(map[string]string{active: "énorme"})
+	rd := IncusReader{API: bigIncusFiles{memIncusFiles{m}, map[string]int64{active: 300 << 20}}, In: incus.Instance{Name: "k3s-1", Type: "virtual-machine"}}
+	res := intrusion.Run(context.Background(), []intrusion.Check{intrusion.CheckSSHLogins}, intrusion.NewEnv(rd, nil, nil), 0)
+	why := res.Unreadable["connexions-ssh"]
+	if !strings.Contains(why, "journal de la VM trop gros pour son agent (300 Mo, au plus 128 Mo) : réglez-y SystemMaxFileSize=128M (journald.conf)") ||
+		strings.Contains(why, "…") || strings.Contains(why, "\n") || len(*got) != 0 {
+		t.Fatalf("motif : %q (lus : %v)", why, *got)
+	}
+
+	vol := intrusion.NewMemReader(map[string]string{"/run/log/journal/0123/system.journal": "volatil"})
+	rd = IncusReader{API: memIncusFiles{vol}, In: incus.Instance{Name: "k3s-2", Type: "virtual-machine"}}
+	res = intrusion.Run(context.Background(), []intrusion.Check{intrusion.CheckSSHLogins}, intrusion.NewEnv(rd, nil, nil), 0)
+	if len(res.Unreadable) != 0 || strings.Join(*got, ",") != "volatil" {
+		t.Fatalf("journal volatil : %+v (lus : %v)", res, *got)
 	}
 }

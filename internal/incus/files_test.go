@@ -107,3 +107,24 @@ func TestReadFileMaxSmall(t *testing.T) {
 		t.Fatalf("%q %v", b, err)
 	}
 }
+
+// CopyFileMax écrit au fil de l'eau (le journal d'une VM va sur disque, pas en mémoire) et
+// coupe la connexion au-delà de la limite.
+func TestCopyFileMax(t *testing.T) {
+	c := serveFiles(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("path") == "/gros" {
+			_, _ = w.Write([]byte(strings.Repeat("x", 2<<20)))
+			return
+		}
+		_, _ = w.Write([]byte("journal"))
+	})
+	var b strings.Builder
+	n, err := c.CopyFileMax(context.Background(), vm1, "/f", &b, 1<<20)
+	if err != nil || n != 7 || b.String() != "journal" {
+		t.Fatalf("%d %q %v", n, b.String(), err)
+	}
+	b.Reset()
+	if _, err := c.CopyFileMax(context.Background(), vm1, "/gros", &b, 1<<20); !errors.Is(err, ErrTooLarge) || b.Len() > 1<<20+1 {
+		t.Fatalf("trop gros : %v (%d octets écrits)", err, b.Len())
+	}
+}

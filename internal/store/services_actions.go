@@ -259,18 +259,24 @@ func backupCommand(h *HostService, d *report.Deploy) string {
 	if d != nil && (d.Runtime == report.RuntimeIncusHost || d.Runtime == report.RuntimeProxmox) {
 		return ""
 	}
+	// La sauvegarde contient toute la base, empreintes de mots de passe comprises : umask 077
+	// dans un sh à part (sans toucher l'umask du shell de l'utilisateur, fish compris). Pas de
+	// tube vers gzip : un dump raté ne doit pas laisser une archive valide et vide.
 	file := h.Name + "-" + h.Branch + "-$(date +%F)"
+	var dump string
 	switch h.Name {
 	case svcPostgreSQL:
-		return "sudo -u postgres pg_dumpall | gzip > " + file + ".sql.gz"
+		dump = "sudo -u postgres pg_dumpall > " + file + ".sql && gzip " + file + ".sql"
 	case svcMongoDB:
-		return "mongodump --archive=" + file + ".gz --gzip"
+		dump = "mongodump --archive=" + file + ".gz --gzip"
 	case svcMySQL, svcMariaDB:
-		return "sudo mysqldump --all-databases --single-transaction --routines --events | gzip > " + file + ".sql.gz"
+		dump = "sudo mysqldump --all-databases --single-transaction --routines --events > " + file + ".sql && gzip " + file + ".sql"
 	case svcRedis, svcValkey:
-		return h.Name + "-cli --rdb " + file + ".rdb"
+		dump = h.Name + "-cli --rdb " + file + ".rdb"
+	default:
+		return ""
 	}
-	return ""
+	return "sh -c 'umask 077 && " + dump + "'"
 }
 
 // versionCheck : la commande qui montre la version qui tourne, après coup.

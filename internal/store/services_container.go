@@ -82,7 +82,7 @@ func containerExposeSteps(a *Action, e *exposure) ([]string, string) {
 	}
 	kube := t.Deploy != nil && t.Deploy.Runtime == report.RuntimeKube
 	rules := "Docker ouvre ce port par ses propres règles iptables, avant ufw et firewalld : le pare-feu de l'hôte ne le filtre pas."
-	others := "Si d'autres machines doivent la joindre : publier le port sur l'adresse privée (« 10.0.0.5:" + ports[0] + ":" + containerPort(e.ports[0]) + " »), ou filtrer dans la chaîne DOCKER-USER, la seule que Docker laisse passer avant lui (« sudo iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdstport " + ports[0] + " ! -s <IP> -j DROP »)."
+	others := "Si d'autres machines doivent la joindre : publier le port sur l'adresse privée (« 10.0.0.5:" + ports[0] + ":" + containerPort(e.ports[0]) + " »), ou filtrer dans la chaîne DOCKER-USER, la seule que Docker laisse passer avant lui (« sudo iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdstport " + ports[0] + " --ctdir ORIGINAL ! -s <IP> -j DROP »)."
 	if kube {
 		pub = "Le pod " + t.Name + " (image " + t.Image + ") est publié par un Service NodePort ou LoadBalancer : " + strings.Join(e.ports, ", ")
 		rules = "kube-proxy ouvre ce port sur chaque nœud par ses propres règles, en amont du pare-feu de l'hôte."

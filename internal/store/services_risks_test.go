@@ -86,10 +86,9 @@ func TestRiskGestures(t *testing.T) {
 	if pg.Kind != ActHarden || pg.Title != "Protéger PostgreSQL sur db2 (trust pour le réseau)" || pg.Priority != prioHarden {
 		t.Errorf("PostgreSQL : %+v", pg)
 	}
-	want := "sudo sed -i -E -e '17s/[[:space:]]trust([[:space:]]|$)/ scram-sha-256\\1/' -e '18s/[[:space:]]trust([[:space:]]|$)/ scram-sha-256\\1/' " + hba +
-		" && sudo -u postgres psql -c 'SELECT pg_reload_conf()'"
-	if pg.Command != want {
-		t.Errorf("commande :\n got %s\nwant %s", pg.Command, want)
+	// Pas de commande : passer à scram-sha-256 refuserait aussitôt les rôles sans mot de passe.
+	if steps := strings.Join(pg.Steps, " "); pg.Command != "" || !strings.Contains(steps, "rolpassword IS NULL") {
+		t.Errorf("trust : commande %q, étapes %s", pg.Command, steps)
 	}
 	if !strings.Contains(pg.Verify, "pg_hba_file_rules") {
 		t.Errorf("vérification : %q", pg.Verify)
@@ -106,5 +105,46 @@ func TestRiskGestures(t *testing.T) {
 	must(t, err)
 	if len(plan.Actions) != 0 {
 		t.Errorf("réglage corrigé : %v", titles(plan.Actions))
+	}
+}
+
+// Redis local sans mot de passe : protected-mode remis dans le fichier et appliqué à chaud, sans
+// redémarrage qui viderait un cache sans persistance.
+func TestFixCommandRedis(t *testing.T) {
+	h := &HostService{Name: "redis", Label: "Redis", Package: "redis-server", Ecosystem: "Debian:12", Listen: []string{"127.0.0.1:6380"}}
+	rs := []ServiceRisk{{Code: services.RiskNoPassword, File: "/etc/redis/redis.conf", Line: 4}}
+	want := "sudo sed -i -E -e '4s/^([[:space:]]*protected-mode[[:space:]]+)no/\\1yes/' /etc/redis/redis.conf && redis-cli -p 6380 CONFIG SET protected-mode yes"
+	if got := fixCommand(h, rs, nil); got != want {
+		t.Errorf("commande :\n got %s\nwant %s", got, want)
+	}
+}
+
+// Une base de l'hôte ouverte sur une machine qui fait tourner des conteneurs : ils la joignent
+// par le pont Docker, pas par 127.0.0.1. Pas de commande qui la lierait à l'adresse locale : le
+// pare-feu, ouvert aux conteneurs, ou l'adresse du pont en plus.
+func TestExposeWithContainers(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	must(t, st.SyncTargets(ctx, "app1", []Target{
+		{ID: "app1/host", Kind: KindHost, Name: "app1", Source: "host:app1"},
+		{ID: "app1/container:web", Kind: KindContainer, Name: "web", Image: "ghcr.io/me/web:1", State: "running"},
+	}, ""))
+	must(t, st.ReplaceServices(ctx, "app1/host", []report.Service{
+		{Name: "postgresql", Version: "15.4", Package: "postgresql-15", Source: "postgresql-15", Ecosystem: "Debian:12", State: "running", Listen: []string{"0.0.0.0:5432"}, Binaries: []string{"postgresql-15"}},
+	}))
+	plan, err := st.Actions(ctx, "", "")
+	must(t, err)
+	if len(plan.Actions) != 1 || plan.Actions[0].Kind != ActExpose {
+		t.Fatalf("gestes : %v", titles(plan.Actions))
+	}
+	a := plan.Actions[0]
+	steps := strings.Join(a.Steps, " | ")
+	if a.Command != "" || !a.Urgent || a.Verify == "" {
+		t.Errorf("commande %q (attendu aucune), urgent %v, vérification %q", a.Command, a.Urgent, a.Verify)
+	}
+	for _, w := range []string{"pont Docker (172.17.0.1, host.docker.internal)", "pas par 127.0.0.1", "sudo ufw allow from 172.16.0.0/12 to any port 5432 proto tcp"} {
+		if !strings.Contains(steps, w) {
+			t.Errorf("%q absent : %s", w, steps)
+		}
 	}
 }

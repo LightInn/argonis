@@ -39,7 +39,7 @@ func TestUnpackagedServiceActions(t *testing.T) {
 		t.Errorf("étapes : %s", steps)
 	}
 	mongo := got["mongodb"]
-	if !mongo.Service.Migrate || !strings.HasPrefix(mongo.Title, "Migrer MongoDB 5.0") || !strings.HasPrefix(mongo.Command, "mongodump ") || !mongo.Urgent {
+	if !mongo.Service.Migrate || !strings.HasPrefix(mongo.Title, "Migrer MongoDB 5.0") || !strings.HasPrefix(mongo.Command, "sh -c 'umask 077 && mongodump ") || !mongo.Urgent {
 		t.Errorf("MongoDB : %+v", mongo)
 	}
 	if steps := strings.Join(mongo.Steps, " | "); !strings.Contains(steps, "lue dans le chemin du binaire") || !strings.Contains(steps, "mongodump") {

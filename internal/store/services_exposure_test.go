@@ -38,7 +38,7 @@ func TestExposeGesture(t *testing.T) {
 	if a.Kind != ActExpose || a.Title != "Fermer Redis à Internet sur cache1 (port 6379 ouvert)" || !a.Urgent || a.Exploited != 1 || !a.Corrects("REDIS-KEV") {
 		t.Errorf("geste : %+v", a)
 	}
-	if want := "echo 'bind 127.0.0.1' | sudo tee -a /etc/redis/redis.conf && sudo systemctl restart redis-server"; a.Command != want {
+	if want := "echo 'bind 127.0.0.1 -::1' | sudo tee -a /etc/redis/redis.conf && redis-cli CONFIG SET bind '127.0.0.1 -::1'"; a.Command != want {
 		t.Errorf("commande :\n got %s\nwant %s", a.Command, want)
 	}
 	steps := strings.Join(a.Steps, " | ")
@@ -94,19 +94,27 @@ func titles(as []Action) []string {
 
 // Unités et commandes selon la distribution.
 func TestCloseCommands(t *testing.T) {
+	mongoConf := &report.ServiceConfig{Listen: &report.ConfigLine{File: "/etc/mongod.conf", Line: 21}}
 	cases := []struct {
 		h    HostService
 		want string
 	}{
-		{HostService{Name: "mongodb", Package: "mongodb-org-server", Ecosystem: "Ubuntu:22.04"}, `sudo sed -i -E 's/^([[:space:]]*)bindIp(All)?:.*/\1bindIp: 127.0.0.1/' /etc/mongod.conf && sudo systemctl restart mongod`},
+		{HostService{Name: "mongodb", Package: "mongodb-org-server", Ecosystem: "Ubuntu:22.04", Config: mongoConf}, `sudo sed -i -E 's/^([[:space:]]*)bindIp(All)?:.*/\1bindIp: 127.0.0.1/' /etc/mongod.conf && sudo systemctl restart mongod`},
 		{HostService{Name: "postgresql", Package: "postgresql16-server", Ecosystem: "Red Hat:9", Vendor: true, Branch: "16"}, `sudo -u postgres psql -c "ALTER SYSTEM SET listen_addresses = 'localhost'" && sudo systemctl restart postgresql-16`},
 		{HostService{Name: "mysql", Package: "mysql-server", Ecosystem: "Red Hat:9"}, `printf '[mysqld]\nbind-address = 127.0.0.1\nloose-mysqlx-bind-address = 127.0.0.1\n' | sudo tee /etc/my.cnf.d/99-argonis-local.cnf && sudo systemctl restart mysqld`},
 		{HostService{Name: "memcached", Package: "memcached", Ecosystem: "Debian:12"}, `sudo sed -i -E 's/^-l .*/-l 127.0.0.1/' /etc/memcached.conf && sudo systemctl restart memcached`},
 		{HostService{Name: "redis", Package: "redis", Ecosystem: "Red Hat:9"}, ""}, // fichier inconnu sans lecture de la configuration
 		{HostService{Name: "redis", Exe: "/opt/redis/bin/redis-server"}, ""},       // sans paquet : unité inconnue
+		// MongoDB dont l'écoute n'est pas réglée dans /etc/mongod.conf (--bind_ip_all, autre --config) :
+		// le sed n'y changerait rien.
+		{HostService{Name: "mongodb", Package: "mongodb-org-server", Ecosystem: "Ubuntu:22.04"}, ""},
+		{HostService{Name: "mongodb", Package: "mongodb-org-server", Ecosystem: "Ubuntu:22.04", Config: &report.ServiceConfig{Listen: &report.ConfigLine{File: "/srv/mongo.yaml", Line: 3}}}, ""},
+		// Redis 7 et Valkey : bind à chaud, sans redémarrage qui viderait un cache ; Redis 6 redémarre.
+		{HostService{Name: "redis", Package: "redis-server", Ecosystem: "Debian:12", Version: "7.0.15", Listen: []string{"0.0.0.0:6380"}}, `echo 'bind 127.0.0.1 -::1' | sudo tee -a /etc/redis/redis.conf && redis-cli -p 6380 CONFIG SET bind '127.0.0.1 -::1'`},
+		{HostService{Name: "redis", Package: "redis-server", Ecosystem: "Debian:11", Version: "6.0.16"}, `echo 'bind 127.0.0.1 -::1' | sudo tee -a /etc/redis/redis.conf && sudo systemctl restart redis-server`},
 	}
 	for _, c := range cases {
-		if got, _ := closeCommand(&c.h, nil); got != c.want {
+		if got, _ := closeCommand(&c.h, nil, ""); got != c.want {
 			t.Errorf("%s %s :\n got %s\nwant %s", c.h.Name, c.h.Ecosystem, got, c.want)
 		}
 	}

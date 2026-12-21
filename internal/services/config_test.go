@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -178,5 +179,38 @@ func TestCleanConfig(t *testing.T) {
 	}
 	if CleanConfig("redis", &report.ServiceConfig{Files: []string{"x"}}) != nil {
 		t.Error("vide : nil attendu")
+	}
+}
+
+// Sous la racine d'une instance, un dossier lien absolu désigne un dossier de l'instance, et un
+// lien qui remonte ne sort pas de la racine.
+func TestConfigLinksStayInRoot(t *testing.T) {
+	base := t.TempDir()
+	inst := filepath.Join(base, "instance")
+	write := func(p, s string) {
+		must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		must(t, os.WriteFile(p, []byte(s), 0o644))
+	}
+	// Dans l'instance : /etc/redis → /srv/redis (absolu), réglé sans protection.
+	write(filepath.Join(inst, "srv/redis/redis.conf"), "bind 0.0.0.0\nprotected-mode no\n")
+	must(t, os.MkdirAll(filepath.Join(inst, "etc"), 0o755))
+	must(t, os.Symlink("/srv/redis", filepath.Join(inst, "etc/redis")))
+	c := ReadConfig(inst, report.Service{Name: "redis"}, nil)
+	if want := []report.ConfigLine{{Code: RiskNoPassword, File: "/etc/redis/redis.conf", Line: 2}}; c == nil || !reflect.DeepEqual(c.Risks, want) {
+		t.Errorf("lien absolu dans l'instance : %+v", c)
+	}
+	// Hors de l'instance, un fichier que le lien qui remonte voudrait atteindre.
+	write(filepath.Join(base, "dehors/redis.conf"), "protected-mode no\n")
+	must(t, os.Remove(filepath.Join(inst, "etc/redis")))
+	must(t, os.Symlink("../../dehors", filepath.Join(inst, "etc/redis")))
+	if c := ReadConfig(inst, report.Service{Name: "redis"}, nil); c != nil {
+		t.Errorf("sorti de la racine : %+v", c)
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

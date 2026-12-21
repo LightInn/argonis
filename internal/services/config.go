@@ -3,10 +3,10 @@ package services
 import (
 	"bufio"
 	"io"
+	"io/fs"
 	"net/netip"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -50,7 +50,12 @@ const (
 // args : la ligne de commande d'un de ses processus (nil : inconnue). nil : aucun fichier lu et
 // rien dans la ligne de commande.
 func ReadConfig(root string, svc report.Service, args []string) *report.ServiceConfig {
-	r := &confReader{root: root}
+	rt, err := os.OpenRoot(root)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = rt.Close() }()
+	r := &confReader{rt: rt}
 	var c *report.ServiceConfig
 	switch svc.Name {
 	case idPostgreSQL:
@@ -95,7 +100,7 @@ func ArgsOf(name string, procs []Process) []string {
 
 // confReader lit des fichiers sous une racine, en retenant ceux qu'il a lus.
 type confReader struct {
-	root  string
+	rt    *os.Root // garde-fou : rien ne s'ouvre hors de la racine
 	files []string
 }
 
@@ -134,21 +139,59 @@ func (r *confReader) read(p, comment string) ([]line, bool) {
 	return out, true
 }
 
-// open ouvre p sous la racine, en suivant ses liens symboliques sous cette même racine
-// (/etc/mysql/my.cnf → /etc/alternatives/my.cnf → …), huit au plus.
+// open ouvre p sous la racine. Ses liens symboliques se résolvent sous cette même racine, à
+// chaque élément du chemin (/etc/mysql/my.cnf → /etc/alternatives/my.cnf → …) : un lien
+// absolu dans la racine d'une instance désigne un fichier de l'instance, pas de l'hôte. os.Root
+// les refuserait (absolus) ; il ouvre ensuite le chemin résolu, sans lien, et refuse toute sortie.
 func (r *confReader) open(p string) (*os.File, error) {
-	for range 8 {
-		full := filepath.Join(r.root, filepath.FromSlash(p))
-		target, err := os.Readlink(full)
+	rel, err := r.resolve(p)
+	if err != nil {
+		return nil, err
+	}
+	return r.rt.Open(rel)
+}
+
+// resolve : p, absolu sous la racine, sans plus aucun lien symbolique, relatif à la racine
+// (« etc/mysql/mariadb.cnf ») ; seize liens au plus. « .. » ne remonte pas au-dessus de la racine.
+func (r *confReader) resolve(p string) (string, error) {
+	todo := splitPath(p)
+	var done []string
+	for hops := 0; len(todo) > 0; {
+		cur := path.Join(append(done, todo[0])...)
+		fi, err := r.rt.Lstat(cur)
 		if err != nil {
-			return os.Open(full)
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			done, todo = append(done, todo[0]), todo[1:]
+			continue
+		}
+		hops++
+		if hops > 16 {
+			return "", os.ErrNotExist
+		}
+		target, err := r.rt.Readlink(cur)
+		if err != nil {
+			return "", err
 		}
 		if !path.IsAbs(target) {
-			target = path.Join(path.Dir(p), target)
+			target = path.Join("/", path.Join(done...), target)
 		}
-		p = path.Clean(target)
+		todo, done = append(splitPath(target), todo[1:]...), nil
 	}
-	return nil, os.ErrNotExist
+	if len(done) == 0 {
+		return "", os.ErrNotExist
+	}
+	return path.Join(done...), nil
+}
+
+// splitPath : les éléments d'un chemin, rapporté à la racine (« /a/../b » → [b]).
+func splitPath(p string) []string {
+	p = strings.TrimPrefix(path.Clean("/"+p), "/")
+	if p == "" {
+		return nil
+	}
+	return strings.Split(p, "/")
 }
 
 // first : le premier fichier présent parmi les candidats.
@@ -482,11 +525,15 @@ func (r *confReader) mysqlDir(c *report.ServiceConfig, dir string, depth int) {
 	if !path.IsAbs(dir) {
 		return
 	}
-	ents, err := os.ReadDir(filepath.Join(r.root, filepath.FromSlash(dir)))
+	rel, err := r.resolve(dir)
 	if err != nil {
 		return
 	}
-	for _, e := range ents { // os.ReadDir trie par nom
+	ents, err := fs.ReadDir(r.rt.FS(), rel)
+	if err != nil {
+		return
+	}
+	for _, e := range ents { // fs.ReadDir trie par nom
 		if strings.HasSuffix(e.Name(), ".cnf") {
 			f := path.Join(dir, e.Name())
 			if ls, ok := r.read(f, "#"); ok {
@@ -554,9 +601,9 @@ func CleanConfig(name string, c *report.ServiceConfig) *report.ServiceConfig {
 	return out
 }
 
-func cleanFiles(fs []string) []string {
+func cleanFiles(files []string) []string {
 	var out []string
-	for _, f := range fs {
+	for _, f := range files {
 		if ValidExe(f) && len(out) < maxConfigFiles && !slices.Contains(out, f) {
 			out = append(out, f)
 		}

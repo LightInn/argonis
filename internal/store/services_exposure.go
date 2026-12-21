@@ -29,6 +29,9 @@ type exposure struct {
 	prod  services.Product
 	ports []string
 	relay string
+	// Base de l'hôte : la machine fait tourner des conteneurs (Docker ou pods), qui la joignent
+	// par le pont et non par 127.0.0.1 ("docker", "kube" ou "").
+	containers string
 }
 
 // covers : le constat est celui de la base exposée (un paquet de son service, ou le conteneur).
@@ -45,18 +48,41 @@ func openDB(h *HostService) bool {
 func (sn *snapshot) openDBs() map[string][]exposure {
 	sn.openOnce.Do(func() {
 		sn.open = map[string][]exposure{}
+		ctrs := sn.nodeContainers()
 		for i := range sn.targets {
 			t := &sn.targets[i]
 			hs := sn.services[t.ID]
 			for j := range hs {
 				if h := &hs[j]; openDB(h) {
-					sn.open[t.ID] = append(sn.open[t.ID], exposure{key: ActExpose + "|" + t.ID + "|" + h.Name + "|" + h.Package, t: t, svc: h})
+					sn.open[t.ID] = append(sn.open[t.ID], exposure{
+						key: ActExpose + "|" + t.ID + "|" + h.Name + "|" + h.Package, t: t, svc: h, containers: ctrs[t.Node],
+					})
 				}
 			}
 		}
 		sn.containerDBs(sn.open)
 	})
 	return sn.open
+}
+
+// nodeContainers : par machine, le moteur de ses conteneurs présents ("docker" l'emporte : son
+// réseau est connu).
+func (sn *snapshot) nodeContainers() map[string]string {
+	out := map[string]string{}
+	for i := range sn.targets {
+		t := &sn.targets[i]
+		if t.Kind != KindContainer || !t.Present {
+			continue
+		}
+		if t.Deploy != nil && t.Deploy.Runtime == report.RuntimeKube {
+			if out[t.Node] == "" {
+				out[t.Node] = "kube"
+			}
+			continue
+		}
+		out[t.Node] = "docker"
+	}
+	return out
 }
 
 // mitigateKeyOf : le geste d'un constat exploité sans correctif sur une cible exposée :
@@ -158,7 +184,7 @@ func exposeSteps(a *Action, x *actAcc) ([]string, string) {
 			"Argonis ne voit pas le pare-feu : s'il filtre déjà ce port, la vérification depuis une autre machine le dira.",
 		noteOpenDB)
 	steps = append(steps, riskSteps(rs)...)
-	cmd, how := closeCommand(h, a.Deploy)
+	cmd, how := closeCommand(h, a.Deploy, x.exp.containers)
 	steps = append(steps, how,
 		"Si d'autres machines doivent la joindre : la lier plutôt à l'adresse privée, ou n'ouvrir le port qu'à elles par le pare-feu ("+firewallHint(ports)+").",
 		"Vérifier ensuite : la commande de vérification ne doit plus montrer que 127.0.0.1 ou [::1] ; depuis une autre machine, « nc -zv <adresse publique> "+ports[0]+" » doit échouer. Argonis le constate au prochain inventaire : ce geste disparaît.")
@@ -257,9 +283,12 @@ func unitOf(h *HostService) string {
 // closeCommand : la commande qui lie le service à l'adresse locale, et l'étape qui l'explique.
 // Pas de commande pour une instance (Incus, Proxmox : à faire dans l'invité) ni quand le
 // fichier de configuration ou l'unité ne sont pas connus.
-func closeCommand(h *HostService, d *report.Deploy) (cmd, step string) {
+func closeCommand(h *HostService, d *report.Deploy, containers string) (cmd, step string) {
 	setting := listenSetting(h.Name)
 	step = "S'il ne sert qu'aux applications de cette machine : le lier à l'adresse locale (" + setting + "), puis le redémarrer : courte coupure."
+	if containers != "" {
+		return "", containersStep(h, containers)
+	}
 	if d != nil && (d.Runtime == report.RuntimeIncusHost || d.Runtime == report.RuntimeProxmox) {
 		return "", step + " À faire dans l'instance."
 	}
@@ -268,24 +297,21 @@ func closeCommand(h *HostService, d *report.Deploy) (cmd, step string) {
 		return "", step
 	}
 	restart := " && sudo systemctl restart " + unit
-	file := ""
 	switch h.Name {
 	case svcPostgreSQL:
 		// ALTER SYSTEM l'emporte sur postgresql.conf, où qu'il soit.
 		return "sudo -u postgres psql -c \"ALTER SYSTEM SET listen_addresses = 'localhost'\"" + restart, step
 	case svcMongoDB:
-		return "sudo sed -i -E 's/^([[:space:]]*)bindIp(All)?:.*/\\1bindIp: 127.0.0.1/' /etc/mongod.conf" + restart, step
-	case svcRedis, svcValkey:
-		if family(h.Ecosystem) == famDeb {
-			file = "/etc/" + h.Name + "/" + h.Name + ".conf"
-		}
-		if file == "" {
+		// Seulement quand l'écoute est réglée dans /etc/mongod.conf : --bind_ip_all ou un autre
+		// --config resteraient ouverts, la commande aurait l'air d'avoir marché.
+		if l := listenLine(h); l == nil || l.File != "/etc/mongod.conf" {
 			return "", step
 		}
-		// La dernière directive bind l'emporte : l'ajouter en fin de fichier suffit.
-		return "echo 'bind 127.0.0.1' | sudo tee -a " + file + restart, step
+		return "sudo sed -i -E 's/^([[:space:]]*)bindIp(All)?:.*/\\1bindIp: 127.0.0.1/' /etc/mongod.conf" + restart, step
+	case svcRedis, svcValkey:
+		return redisClose(h, setting, restart, step)
 	case svcMySQL, svcMariaDB:
-		file = mysqlDropIn(h)
+		file := mysqlDropIn(h)
 		lines := `[mysqld]\nbind-address = 127.0.0.1\n`
 		if h.Name == svcMySQL {
 			lines += `loose-mysqlx-bind-address = 127.0.0.1\n` // X Protocol (33060) : un second port
@@ -298,6 +324,57 @@ func closeCommand(h *HostService, d *report.Deploy) (cmd, step string) {
 		return "sudo sed -i -E 's/^-l .*/-l 127.0.0.1/' /etc/memcached.conf" + restart, step
 	}
 	return "", step
+}
+
+// redisClose : bind ajouté en fin de fichier (la dernière directive l'emporte). Redis 7 et
+// Valkey l'appliquent à chaud ; avant, le redémarrage vide un cache sans persistance.
+func redisClose(h *HostService, setting, restart, step string) (cmd, how string) {
+	if family(h.Ecosystem) != famDeb {
+		return "", step // fichier inconnu sans lecture de la configuration
+	}
+	cmd = "echo 'bind 127.0.0.1 -::1' | sudo tee -a /etc/" + h.Name + "/" + h.Name + ".conf"
+	if !hotBind(h) {
+		return cmd + restart, step + " Le redémarrage vide un cache sans persistance (save \"\", sans AOF)."
+	}
+	return cmd + " && " + redisCLI(h) + " CONFIG SET bind '127.0.0.1 -::1'",
+		"S'il ne sert qu'aux applications de cette machine : le lier à l'adresse locale (" + setting + "), à chaud, sans redémarrage. Si un mot de passe est réglé, le donner à " + h.Name + "-cli (variable REDISCLI_AUTH)."
+}
+
+// listenLine : où la configuration lue règle l'adresse d'écoute (nil : inconnu).
+func listenLine(h *HostService) *report.ConfigLine {
+	if h.Config == nil {
+		return nil
+	}
+	return h.Config.Listen
+}
+
+// hotBind : bind se change à chaud (CONFIG SET), à partir de Redis 7 et pour tout Valkey.
+func hotBind(h *HostService) bool {
+	if h.Name == svcValkey {
+		return true
+	}
+	major, _, _ := strings.Cut(h.Version, ".")
+	n, err := strconv.Atoi(major)
+	return err == nil && n >= 7
+}
+
+// containersStep : une base de l'hôte joignable par les conteneurs de la machine. La lier à
+// 127.0.0.1 les couperait : ils passent par le pont (172.17.0.1, host.docker.internal) ou par
+// le réseau des pods. Pas de commande toute faite : le pare-feu, ou l'adresse du pont en plus.
+func containersStep(h *HostService, containers string) string {
+	ports := h.Ports()
+	p := "<port>"
+	if len(ports) > 0 {
+		p = ports[0]
+	}
+	nets, by := "172.16.0.0/12", "le pont Docker (172.17.0.1, host.docker.internal)"
+	if containers == "kube" {
+		nets, by = "<réseau des pods>", "le réseau des pods"
+	}
+	return "Cette machine fait tourner des conteneurs : ils joignent " + h.Label + " par " + by + ", pas par 127.0.0.1. " +
+		"Le lier à l'adresse locale les couperait. Fermer plutôt le port à Internet par le pare-feu en le laissant aux conteneurs " +
+		"(« sudo ufw allow from " + nets + " to any port " + p + " proto tcp » puis « sudo ufw deny " + p + "/tcp »), " +
+		"ou le lier à l'adresse locale et à celle du pont (" + listenSetting(h.Name) + ", plus l'adresse du pont), puis le redémarrer."
 }
 
 // mysqlDropIn : un fichier de configuration lu après ceux de la distribution.

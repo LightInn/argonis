@@ -58,7 +58,8 @@ func (h HostService) Risks() []ServiceRisk {
 		case services.RiskTrustRemote:
 			r.Label = "trust pour le réseau"
 			r.Text = "pg_hba.conf accepte sans mot de passe (trust) des connexions venues du réseau : on s'y connecte sous n'importe quel rôle, superutilisateur compris."
-			r.Fix = "Donner un mot de passe aux rôles qui se connectent par le réseau (\\password), remplacer trust par scram-sha-256 sur cette ligne, puis recharger (SELECT pg_reload_conf())."
+			r.Fix = "D'abord, lister les rôles qui entrent sans mot de passe (sudo -u postgres psql -c \"SELECT rolname FROM pg_authid WHERE rolcanlogin AND rolpassword IS NULL\") et leur en donner un (\\password) : " +
+				"sinon leurs applications seront refusées. Ensuite seulement, remplacer trust par scram-sha-256 sur cette ligne et recharger (SELECT pg_reload_conf())."
 		case services.RiskSkipGrants:
 			r.Label = "skip-grant-tables"
 			r.Text = h.Label + " tourne avec skip-grant-tables : aucun droit n'est appliqué, tout compte entre sans mot de passe avec tous les privilèges."
@@ -162,11 +163,8 @@ func hardenSteps(a *Action, x *actAcc) ([]string, string) {
 	if !h.Public {
 		steps = append(steps, h.Label+" n'est pas ouvert sur Internet : ce réglage reste à corriger, une application de la machine ou du réseau local peut l'exploiter, et il suffira d'ouvrir le port pour l'exposer.")
 	}
-	cmd := fixCommand(h, rs, a.Deploy)
-	if cmd != "" {
-		a.Verify = fixCheck(h, rs)
-	}
-	return steps, cmd
+	a.Verify = fixCheck(h, rs) // lecture seule : utile même sans commande
+	return steps, fixCommand(h, rs, a.Deploy)
 }
 
 // actionService : le service d'un geste de base, avec ses réglages dangereux.
@@ -180,7 +178,9 @@ func actionService(h *HostService, rs []ServiceRisk) *ActionService {
 
 // fixCommand : la commande qui corrige les réglages lus dans un fichier, chaque ligne gardée
 // par son motif (rien ne change si le fichier a changé depuis l'inventaire). Pas de commande
-// pour MongoDB (créer d'abord un administrateur), ni pour un réglage de la ligne de commande.
+// pour MongoDB (créer d'abord un administrateur), pour trust dans pg_hba.conf (donner d'abord
+// un mot de passe aux rôles, ce qu'Argonis ne peut vérifier sans se connecter), ni pour un
+// réglage de la ligne de commande.
 func fixCommand(h *HostService, rs []ServiceRisk, d *report.Deploy) string {
 	if d != nil && (d.Runtime == report.RuntimeIncusHost || d.Runtime == report.RuntimeProxmox) {
 		return ""
@@ -202,8 +202,9 @@ func fixCommand(h *HostService, rs []ServiceRisk, d *report.Deploy) string {
 		parts = append(parts, "sudo sed -i -E "+strings.Join(byFile[f], " ")+" "+f)
 	}
 	switch h.Name {
-	case svcPostgreSQL:
-		parts = append(parts, "sudo -u postgres psql -c 'SELECT pg_reload_conf()'")
+	case svcRedis, svcValkey:
+		// À chaud : un redémarrage viderait un cache sans persistance.
+		parts = append(parts, redisCLI(h)+" CONFIG SET protected-mode yes")
 	default:
 		unit := unitOf(h)
 		if unit == "" {
@@ -225,10 +226,17 @@ func sedEdit(r ServiceRisk) string {
 		return n + "s/^([[:space:]]*protected-mode[[:space:]]+)no/\\1yes/"
 	case services.RiskSkipGrants:
 		return n + "{/skip[-_]grant[-_]tables/d}"
-	case services.RiskTrustRemote:
-		return n + "s/[[:space:]]trust([[:space:]]|$)/ scram-sha-256\\1/"
 	}
-	return ""
+	return "" // trust_remote : voir fixCommand
+}
+
+// redisCLI : le client de Redis ou de Valkey, sur le port du service.
+func redisCLI(h *HostService) string {
+	cli := h.Name + "-cli"
+	if ps := h.Ports(); len(ps) > 0 && ps[0] != "6379" {
+		cli += " -p " + ps[0]
+	}
+	return cli
 }
 
 // fixCheck : vérifier après coup que le réglage a disparu du fichier.

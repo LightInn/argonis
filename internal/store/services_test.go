@@ -121,7 +121,7 @@ func TestServiceActions(t *testing.T) {
 	if !ok {
 		t.Fatalf("geste MongoDB manquant : %v", keys(by))
 	}
-	if mongo.Fixes != 0 || mongo.Command != "mongodump --archive=mongodb-5.0-$(date +%F).gz --gzip" || !mongo.Urgent || mongo.Priority != prioEnded ||
+	if mongo.Fixes != 0 || mongo.Command != "sh -c 'umask 077 && mongodump --archive=mongodb-5.0-$(date +%F).gz --gzip'" || !mongo.Urgent || mongo.Priority != prioEnded ||
 		mongo.Verify != "mongosh --quiet --eval 'db.version()'" || !mongo.Service.Migrate || len(mongo.Targets) != 1 || mongo.Targets[0].ID != "db1/host" {
 		t.Errorf("geste MongoDB : %+v", mongo)
 	}

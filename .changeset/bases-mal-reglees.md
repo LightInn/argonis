@@ -9,4 +9,4 @@ Bases mal réglées : le collecteur lit les fichiers de configuration de Postgre
 - `trust` dans `pg_hba.conf` pour une adresse non locale ;
 - `skip-grant-tables`.
 
-Chaque constat donne le fichier et la ligne, jamais la valeur. Une base ouverte sur Internet les porte dans son geste « Fermer », en tête de tout. Une base locale gagne un geste « Protéger » avec la commande qui corrige la ligne et celle qui le vérifie. La fiche machine les montre à côté de chaque service.
+Chaque constat donne le fichier et la ligne, jamais la valeur. Une base ouverte sur Internet les porte dans son geste « Fermer », en tête de tout. Une base locale gagne un geste « Protéger », avec la vérification et, quand elle ne coupe rien, la commande qui corrige la ligne. La fiche machine les montre à côté de chaque service.

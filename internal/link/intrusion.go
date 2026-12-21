@@ -3,6 +3,7 @@ package link
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/report"
@@ -18,6 +19,23 @@ var (
 	intrusionKinds      = map[string]bool{string(intrusion.KindRule): true, string(intrusion.KindState): true}
 	intrusionSeverities = map[string]bool{"critique": true, "haute": true, "moyenne": true, "basse": true}
 )
+
+// maxIntrusionTook : durée d'un passage reçue au plus. Un passage dure au plus son budget
+// (dix minutes par défaut) ; au-delà, la durée annoncée est bornée.
+const maxIntrusionTook = 30 * time.Minute
+
+// restampIntrusion date le passage à sa réception : il finit à now, et ne commence pas avant
+// now moins sa durée annoncée (bornée). La fraîcheur d'une machine (vérifiée, puis non
+// vérifiée après 36 h sans passage) ne dépend ainsi jamais de l'horloge du secondaire : un
+// passage daté de 2099 par une horloge en avance, ou par un secondaire compromis qui se tait
+// ensuite, garderait sinon la machine « vérifiée » pour toujours.
+func restampIntrusion(rep *report.Intrusion, now time.Time) {
+	took := rep.FinishedAt.Sub(rep.StartedAt)
+	if took < 0 || rep.StartedAt.IsZero() || rep.FinishedAt.IsZero() {
+		took = 0
+	}
+	rep.FinishedAt, rep.StartedAt = now, now.Add(-min(took, maxIntrusionTook))
+}
 
 // checkIntrusion refuse un passage qui ne vient pas des contrôles connus du principal, et
 // borne ses textes. Un secondaire compromis peut mentir sur sa machine ; il ne doit pas pouvoir

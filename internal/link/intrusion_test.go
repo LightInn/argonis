@@ -67,3 +67,58 @@ func TestIntrusionFromSecondary(t *testing.T) {
 		t.Fatalf("contrôle inconnu accepté : %v", err)
 	}
 }
+
+// Relecture de 0b2f4e6 : un passage daté de 2099 (horloge en avance, ou secondaire compromis
+// qui se tait ensuite) ne garde pas la machine « vérifiée » : il est daté à sa réception, et
+// la machine redevient non vérifiée 36 h après, comme pour un passage du principal.
+func TestIntrusionDatedOnReceipt(t *testing.T) {
+	ctx := context.Background()
+	p := startPrimary(t)
+	secret, _, err := p.st.CreateJoinToken(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newSecondary(t, p, "srv2")
+	if err := c.Join(ctx, secret, "0.20.0"); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	rep := report.Intrusion{Version: "0.20.0", StartedAt: future.Add(-3 * time.Hour), FinishedAt: future, Ran: map[string]bool{"comptes": true}}
+	before := time.Now()
+	if err := c.SendIntrusion(ctx, rep); err != nil {
+		t.Fatal(err)
+	}
+	ns, err := p.st.IntrusionNodes(ctx, store.WholeFleet)
+	if err != nil || len(ns) != 1 || ns[0].LastRun == nil {
+		t.Fatalf("%+v %v", ns, err)
+	}
+	r := ns[0].LastRun
+	if r.FinishedAt.Before(before.Add(-time.Second)) || r.FinishedAt.After(time.Now().Add(time.Second)) {
+		t.Fatalf("passage daté par le secondaire : %v", r.FinishedAt)
+	}
+	if took := r.FinishedAt.Sub(r.StartedAt); took != maxIntrusionTook {
+		t.Fatalf("durée annoncée de 3 h bornée à %v : %v", maxIntrusionTook, took)
+	}
+	if !ns[0].Verified(time.Now()) || ns[0].Verified(time.Now().Add(store.StaleAfter+time.Hour)) {
+		t.Fatal("vérifiée à la réception, non vérifiée 36 h après")
+	}
+}
+
+func TestRestampIntrusion(t *testing.T) {
+	now := time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name          string
+		start, finish time.Time
+		took          time.Duration
+	}{
+		{"durée ordinaire", now.Add(-48 * time.Hour), now.Add(-48*time.Hour + 4*time.Minute), 4 * time.Minute},
+		{"fin avant le début", now, now.Add(-time.Hour), 0},
+		{"dates absentes", time.Time{}, time.Time{}, 0},
+	} {
+		rep := report.Intrusion{StartedAt: c.start, FinishedAt: c.finish}
+		restampIntrusion(&rep, now)
+		if !rep.FinishedAt.Equal(now) || rep.FinishedAt.Sub(rep.StartedAt) != c.took {
+			t.Errorf("%s : %v → %v", c.name, rep.StartedAt, rep.FinishedAt)
+		}
+	}
+}

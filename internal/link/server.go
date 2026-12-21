@@ -439,6 +439,7 @@ func (s *Server) intrusion(ctx context.Context, w http.ResponseWriter, node stri
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	restampIntrusion(&rep, s.now())
 	seen, err := s.Store.IntrusionRunSeen(ctx, node)
 	if err != nil {
 		httpError(w, http.StatusInternalServerError, "erreur interne")

@@ -466,7 +466,7 @@ var filledApps = []struct {
 	{"mattermost-l2k5", "mattermost/mattermost-team-edition:10", 8065},
 }
 
-// FilledAddresses : les adresses d'où andy s'est connecté.
+// FilledAddresses : les adresses d'où alice s'est connecté.
 var FilledAddresses = []string{"203.0.113.10", "203.0.113.24", "198.51.100.7", "198.51.100.61", "192.0.2.33", "192.0.2.200"}
 
 // DeployKey : la clé de déploiement posée à la main sur root.
@@ -476,7 +476,7 @@ var DeployKey = PubKey(23, "deploy@ci")
 const sshdPrevious = "Include /etc/ssh/sshd_config.d/*.conf\nChallengeResponseAuthentication no\nUsePAM yes\nX11Forwarding yes\nPrintMotd no\nAcceptEnv LANG LC_*\nSubsystem\tsftp\t/usr/lib/openssh/sftp-server\n"
 
 // FilledServer : un serveur Coolify en service depuis deux ans. Dix applications publient leurs
-// ports ; andy, l'administrateur, s'y connecte depuis six adresses et a les droits de sudo et de
+// ports ; alice, l'administrateur, s'y connecte depuis six adresses et a les droits de sudo et de
 // Docker ; trois fichiers de paquets ont été retouchés (crontab, logrotate, complétion de bash) ;
 // des tâches et des unités de sauvegarde ont été écrites sur place, des groupes laissés par des
 // applications ; une clé de déploiement est sur root et un sudoers posé à la main. sshd_config est
@@ -498,21 +498,21 @@ func FilledServer() *Machine {
 	// Écrits sur place : sauvegardes, renouvellement de certificats, supervision.
 	b.files["/etc/cron.d/sauvegarde-bases"] = "15 3 * * * root /usr/local/bin/sauvegarde-bases >/var/log/sauvegarde.log 2>&1\n"
 	b.files["/etc/cron.d/certbot"] = "0 */12 * * * root certbot -q renew\n"
-	b.files["/var/spool/cron/crontabs/andy"] = "0 6 * * 1 /home/andy/bin/rapport\n"
+	b.files["/var/spool/cron/crontabs/alice"] = "0 6 * * 1 /home/alice/bin/rapport\n"
 	b.files["/etc/systemd/system/sauvegarde.service"] = "[Service]\nType=oneshot\nExecStart=/usr/local/bin/sauvegarde-bases\n"
 	b.files["/etc/systemd/system/sauvegarde.timer"] = "[Timer]\nOnCalendar=daily\n[Install]\nWantedBy=timers.target\n"
 	b.files["/etc/systemd/system/node-exporter.service"] = "[Service]\nExecStart=/usr/local/bin/node_exporter\n[Install]\nWantedBy=multi-user.target\n"
-	// andy : administrateur, sudo et Docker ; groupes laissés par des applications.
-	b.files["/etc/passwd"] += "andy:x:1001:1001:Andy,,,:/home/andy:/bin/bash\n"
-	b.files["/etc/shadow"] += "andy:$y$j9T$demo$hash:20000:0:99999:7:::\n"
-	b.files["/etc/group"] = strings.Replace(b.files["/etc/group"], "\nsudo:x:27:ubuntu", "\nsudo:x:27:ubuntu,andy", 1)
-	b.files["/etc/group"] = strings.Replace(b.files["/etc/group"], "docker:x:988:", "docker:x:988:andy", 1)
-	b.files["/etc/group"] += "andy:x:1001:\ndeploy:x:1002:\nbackup-ops:x:1003:\nmonitoring:x:1004:\n"
-	b.files["/home/andy/.ssh/authorized_keys"] = AdminKey + "\n"
-	b.files["/etc/sudoers.d/andy"] = "andy ALL=(ALL) NOPASSWD: ALL\n"
+	// alice : administrateur, sudo et Docker ; groupes laissés par des applications.
+	b.files["/etc/passwd"] += "alice:x:1001:1001:Alice,,,:/home/alice:/bin/bash\n"
+	b.files["/etc/shadow"] += "alice:$y$j9T$demo$hash:20000:0:99999:7:::\n"
+	b.files["/etc/group"] = strings.Replace(b.files["/etc/group"], "\nsudo:x:27:ubuntu", "\nsudo:x:27:ubuntu,alice", 1)
+	b.files["/etc/group"] = strings.Replace(b.files["/etc/group"], "docker:x:988:", "docker:x:988:alice", 1)
+	b.files["/etc/group"] += "alice:x:1001:\ndeploy:x:1002:\nbackup-ops:x:1003:\nmonitoring:x:1004:\n"
+	b.files["/home/alice/.ssh/authorized_keys"] = AdminKey + "\n"
+	b.files["/etc/sudoers.d/alice"] = "alice ALL=(ALL) NOPASSWD: ALL\n"
 	b.files["/root/.ssh/authorized_keys"] += DeployKey + "\n"
 	for _, ip := range FilledAddresses {
-		b.journal = append(b.journal, "Accepted publickey for andy from "+ip+" port 51022 ssh2: ED25519 "+KeyFingerprint(AdminKey))
+		b.journal = append(b.journal, "Accepted publickey for alice from "+ip+" port 51022 ssh2: ED25519 "+KeyFingerprint(AdminKey))
 	}
 	return b.machine()
 }

@@ -592,8 +592,8 @@ const writtenReason = "aucun paquet ne l'a livré tel quel : écrit sur cette ma
 func filledPass(t *testing.T, s *Store, at time.Time, extra ...IntrusionObs) {
 	t.Helper()
 	obs := append([]IntrusionObs{
-		lotObs("connexions-ssh", "ssh:andy@203.0.113.1", "ssh:andy@203.0.113.1", "", "connexion réussie"),
-		lotObs("connexions-ssh", "ssh:andy@203.0.113.2", "ssh:andy@203.0.113.2", "", "connexion réussie"),
+		lotObs("connexions-ssh", "ssh:alice@203.0.113.1", "ssh:alice@203.0.113.1", "", "connexion réussie"),
+		lotObs("connexions-ssh", "ssh:alice@203.0.113.2", "ssh:alice@203.0.113.2", "", "connexion réussie"),
 		lotObs("cron", "cron:/etc/cron.d/backup", "f1", "/etc/cron.d/backup", writtenReason),
 		lotObs("cron", "cron:/etc/cron.d/certbot", "f2", "/etc/cron.d/certbot", writtenReason),
 		lotObs("cles-ssh", "key:root:SHA256:x", "SHA256:x", "/root/.ssh/authorized_keys", "clé sans provenance connue"),
@@ -624,8 +624,8 @@ func TestValidateIntrusionLotsPartial(t *testing.T) {
 	if len(lots) != 3 || lots[2].ID != "seul:cles-ssh:key:root:SHA256:x" || !lots[2].Single {
 		t.Fatalf("lots : %+v", lots)
 	}
-	ssh, cron := lotByID(t, lots, "ssh:andy"), lotByID(t, lots, "ecrits:/etc/cron.d")
-	if ssh.Title != "Connexions SSH de andy depuis 2 adresses" || cron.Title != "2 fichiers écrits sur place dans /etc/cron.d" {
+	ssh, cron := lotByID(t, lots, "ssh:alice"), lotByID(t, lots, "ecrits:/etc/cron.d")
+	if ssh.Title != "Connexions SSH de alice depuis 2 adresses" || cron.Title != "2 fichiers écrits sur place dans /etc/cron.d" {
 		t.Errorf("titres : %q, %q", ssh.Title, cron.Title)
 	}
 	if err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{
@@ -643,8 +643,8 @@ func TestValidateIntrusionLotsPartial(t *testing.T) {
 	// La clé laissée de côté change, une tâche apparaît : deux signaux, la machine est surveillée.
 	key := lotObs("cles-ssh", "key:root:SHA256:x", "SHA256:y", "/root/.ssh/authorized_keys", "clé sans provenance connue")
 	obs := []IntrusionObs{
-		lotObs("connexions-ssh", "ssh:andy@203.0.113.1", "ssh:andy@203.0.113.1", "", "connexion réussie"),
-		lotObs("connexions-ssh", "ssh:andy@203.0.113.2", "ssh:andy@203.0.113.2", "", "connexion réussie"),
+		lotObs("connexions-ssh", "ssh:alice@203.0.113.1", "ssh:alice@203.0.113.1", "", "connexion réussie"),
+		lotObs("connexions-ssh", "ssh:alice@203.0.113.2", "ssh:alice@203.0.113.2", "", "connexion réussie"),
 		lotObs("cron", "cron:/etc/cron.d/backup", "f1", "/etc/cron.d/backup", writtenReason),
 		lotObs("cron", "cron:/etc/cron.d/certbot", "f2", "/etc/cron.d/certbot", writtenReason),
 		lotObs("cron", "cron:/etc/cron.d/miner", "f3", "/etc/cron.d/miner", writtenReason), key,
@@ -670,12 +670,12 @@ func TestValidateIntrusionLotStale(t *testing.T) {
 	ctx := context.Background()
 	filledPass(t, s, t0)
 	pend, _ := s.PendingBaseline(ctx, "n1")
-	ssh := lotByID(t, PendingLots(pend), "ssh:andy")
+	ssh := lotByID(t, PendingLots(pend), "ssh:alice")
 	cron := lotByID(t, PendingLots(pend), "ecrits:/etc/cron.d")
 
-	filledPass(t, s, t0.Add(time.Hour), lotObs("connexions-ssh", "ssh:andy@198.51.100.9", "ssh:andy@198.51.100.9", "", "connexion réussie"))
+	filledPass(t, s, t0.Add(time.Hour), lotObs("connexions-ssh", "ssh:alice@198.51.100.9", "ssh:alice@198.51.100.9", "", "connexion réussie"))
 	err := s.ValidateIntrusionBaselines(ctx, []NodeDigest{{Node: "n1", Keys: ssh.Keys(), Digest: ssh.Digest}}, t0)
-	if !errors.Is(err, ErrStale) || !strings.Contains(err.Error(), "Connexions SSH de andy") {
+	if !errors.Is(err, ErrStale) || !strings.Contains(err.Error(), "Connexions SSH de alice") {
 		t.Fatalf("un élément apparu dans le lot doit le refuser : %v", err)
 	}
 	for _, c := range []struct {

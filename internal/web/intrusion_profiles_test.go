@@ -118,11 +118,11 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
 	for _, want := range []string{
 		"191 éléments en 9 lots, à valider d'un clic ; 11 à regarder un par un",
-		"22 ports publiés par Docker, de 11 conteneurs", "Connexions SSH de andy depuis 6 adresses",
+		"22 ports publiés par Docker, de 11 conteneurs", "Connexions SSH de alice depuis 6 adresses",
 		"<code>dpkg --verify bash-completion cron-daemon-common logrotate</code>",
 		"3 fichiers écrits sur place dans /etc/systemd/system", "3 groupes sans membre ni droit",
 		"version précédente livrée par le paquet openssh-server, non modifiée", // preuve d'ucf, dans le lot d'origine
-		"Fichier sudoers : /etc/sudoers.d/andy", intrusiontest.KeyFingerprint(intrusiontest.DeployKey),
+		"Fichier sudoers : /etc/sudoers.d/alice", intrusiontest.KeyFingerprint(intrusiontest.DeployKey),
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)
@@ -132,13 +132,13 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 	if len(checked) != 9 || len(lotValues(body, false)) != 20 {
 		t.Fatalf("%d lots cochés sur %d cases, 9 sur 20 attendus", len(checked), len(lotValues(body, false)))
 	}
-	// andy se connecte depuis une septième adresse avant le clic : son lot n'est plus celui vu.
-	m.JournalLines = append(m.JournalLines, "Accepted publickey for andy from 203.0.113.99 port 51022 ssh2: ED25519 "+intrusiontest.KeyFingerprint(intrusiontest.AdminKey))
+	// alice se connecte depuis une septième adresse avant le clic : son lot n'est plus celui vu.
+	m.JournalLines = append(m.JournalLines, "Accepted publickey for alice from 203.0.113.99 port 51022 ssh2: ED25519 "+intrusiontest.KeyFingerprint(intrusiontest.AdminKey))
 	if err := intrusiontest.Pass(ctx, st, "srv-a", m, day.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	form := url.Values{"node": {"srv-a"}, "lots": {"1"}, "lot": checked}
-	if w := post(t, h, "/intrusions/validate", form, true); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Connexions SSH de andy") {
+	if w := post(t, h, "/intrusions/validate", form, true); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Connexions SSH de alice") {
 		t.Fatalf("lot changé : %d %s", w.Code, w.Body)
 	}
 	if nodes, _ := st.IntrusionNodes(ctx); nodes[0].Monitored {
@@ -162,7 +162,7 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 			t.Errorf("après validation partielle, page sans %q", want)
 		}
 	}
-	m.Files["/etc/sudoers.d/andy"] += "deploy ALL=(ALL) NOPASSWD: ALL\n"
+	m.Files["/etc/sudoers.d/alice"] += "deploy ALL=(ALL) NOPASSWD: ALL\n"
 	m.Files["/etc/cron.d/miner"] = "*/5 * * * * root /usr/local/bin/xmrig\n"
 	if err := intrusiontest.Pass(ctx, st, "srv-a", m, time.Now()); err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 	for _, g := range sigs {
 		got[g.Key] = g.Change
 	}
-	if len(got) != 2 || got["sudoers:/etc/sudoers.d/andy"] != "modified" || got["cron:/etc/cron.d/miner"] != "added" {
+	if len(got) != 2 || got["sudoers:/etc/sudoers.d/alice"] != "modified" || got["cron:/etc/cron.d/miner"] != "added" {
 		t.Fatalf("signaux : %v", got)
 	}
 }

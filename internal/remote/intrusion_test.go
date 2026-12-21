@@ -244,8 +244,8 @@ func TestAPIIntrusionValidateLots(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	obs := []store.IntrusionObs{
-		{Check: "connexions-ssh", Key: "ssh:andy@203.0.113.1", Kind: "state", Severity: "moyenne", Title: "Connexion SSH de andy depuis 203.0.113.1", Fingerprint: "a"},
-		{Check: "connexions-ssh", Key: "ssh:andy@203.0.113.2", Kind: "state", Severity: "moyenne", Title: "Connexion SSH de andy depuis 203.0.113.2", Fingerprint: "b"},
+		{Check: "connexions-ssh", Key: "ssh:alice@203.0.113.1", Kind: "state", Severity: "moyenne", Title: "Connexion SSH de alice depuis 203.0.113.1", Fingerprint: "a"},
+		{Check: "connexions-ssh", Key: "ssh:alice@203.0.113.2", Kind: "state", Severity: "moyenne", Title: "Connexion SSH de alice depuis 203.0.113.2", Fingerprint: "b"},
 		{Check: "cles-ssh", Key: "key:root:SHA256:x", Kind: "state", Severity: "haute", Title: "Clé SSH autorisée pour root", Fingerprint: "x", Path: "/root/.ssh/authorized_keys"},
 	}
 	if _, err := e.st.RecordIntrusion(ctx, "infra.vm1", map[string]bool{"connexions-ssh": false, "cles-ssh": true}, obs, tR); err != nil {
@@ -256,7 +256,7 @@ func TestAPIIntrusionValidateLots(t *testing.T) {
 	n := out["nodes"].([]any)[0].(map[string]any)
 	lots := n["pending_lots"].([]any)
 	ssh, key := lots[0].(map[string]any), lots[1].(map[string]any)
-	if len(lots) != 2 || ssh["id"] != "ssh:andy" || ssh["single"] != false || ssh["count"] != float64(2) || ssh["title"] != "Connexions SSH de andy depuis 2 adresses" ||
+	if len(lots) != 2 || ssh["id"] != "ssh:alice" || ssh["single"] != false || ssh["count"] != float64(2) || ssh["title"] != "Connexions SSH de alice depuis 2 adresses" ||
 		key["single"] != true || len(key["keys"].([]any)) != 1 || n["monitored"] != false {
 		t.Fatalf("pending_lots = %v", lots)
 	}

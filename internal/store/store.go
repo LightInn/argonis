@@ -339,6 +339,9 @@ var columnMigrations = []columnMigration{
 	addColumn("triage_log", "decided_by", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("action_decisions", "decided_by", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("action_decision_log", "decided_by", `TEXT NOT NULL DEFAULT ''`),
+	// Date de révocation d'un secondaire : un jeton d'ajout plus ancien ne le fait pas revenir
+	// (vide : révoqué avant cette colonne, ou actif).
+	addColumn("nodes", "revoked_at", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

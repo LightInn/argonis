@@ -69,6 +69,8 @@ func ensureJoined(ctx context.Context, c *link.Client, secret string) error {
 			switch he.Code {
 			case http.StatusForbidden:
 				return fmt.Errorf("jeton d'ajout refusé (il expire au bout d'une heure) : créez-en un dans le dashboard du principal (Réglages, Machines, « Ajouter une machine ») et donnez-le au chart (helm upgrade … --reuse-values --set join.token=<jeton>) : %w", err)
+			case http.StatusGone:
+				return fmt.Errorf("%q a été révoquée dans le dashboard du principal après la création de ce jeton : elle ne revient pas seule. Pour la rétablir, créez un nouveau jeton (Réglages, Machines, « Ajouter une machine ») et donnez-le au chart (helm upgrade … --reuse-values --set join.token=<jeton>) : %w", c.Node, err)
 			case http.StatusConflict:
 				return fmt.Errorf("le principal connaît déjà %q avec une autre clé (clé de ce secondaire régénérée ?) : supprimez cette machine dans son dashboard, ou choisissez un autre clusterName : %w", c.Node, err)
 			}

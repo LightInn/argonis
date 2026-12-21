@@ -92,6 +92,10 @@ func (n Node) SilenceHint(now time.Time) string {
 var (
 	ErrBadToken  = errors.New("jeton d'enregistrement invalide ou expiré")
 	ErrNameTaken = errors.New("une autre machine porte déjà ce nom")
+	// ErrRevokedSince : la machine a été révoquée après la création du jeton. Un jeton reste
+	// réutilisable une heure ; sans ce refus, un secondaire en pod qui redémarre dans l'heure
+	// rejouerait son enregistrement et reviendrait sans que personne ne l'ait voulu.
+	ErrRevokedSince = errors.New("machine révoquée après la création de ce jeton : un nouveau jeton la fera revenir")
 )
 
 // CreateJoinToken crée un jeton d'enregistrement valable ttl et renvoie son secret.
@@ -116,32 +120,36 @@ func tokenHash(secret string) string {
 // JoinNode enregistre un secondaire si le jeton est valide. Le jeton reste utilisable
 // jusqu'à son expiration, pour enregistrer plusieurs machines d'un coup. Une machine
 // déjà enregistrée avec la même clé peut se réenregistrer ; une machine révoquée
-// peut revenir avec un nouveau jeton.
+// ne revient qu'avec un jeton créé après sa révocation.
 func (s *Store) JoinNode(ctx context.Context, secret, name, publicKey, version string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM join_tokens WHERE expires_at < ?`, now()); err != nil {
 			return err
 		}
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM join_tokens WHERE hash=?`, tokenHash(secret)).Scan(&n); err != nil {
+		var created string
+		err := tx.QueryRowContext(ctx, `SELECT created_at FROM join_tokens WHERE hash=?`, tokenHash(secret)).Scan(&created)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return ErrBadToken
+		case err != nil:
 			return err
 		}
-		if n == 0 {
-			return ErrBadToken
-		}
-		var role, key string
+		var role, key, revokedAt string
 		var revoked bool
-		err := tx.QueryRowContext(ctx, `SELECT role, public_key, revoked FROM nodes WHERE name=?`, name).Scan(&role, &key, &revoked)
+		err = tx.QueryRowContext(ctx, `SELECT role, public_key, revoked, revoked_at FROM nodes WHERE name=?`, name).Scan(&role, &key, &revoked, &revokedAt)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
 			return err
 		case role == RolePrimary || (!revoked && key != publicKey):
 			return ErrNameTaken
+		case revoked && created <= revokedAt:
+			// Dates RFC 3339 en UTC, comparables en texte ; à la même seconde, le doute refuse.
+			return ErrRevokedSince
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO nodes(name, role, public_key, registered_at, version) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT(name) DO UPDATE SET public_key=excluded.public_key, registered_at=excluded.registered_at,
-				version=excluded.version, revoked=0, last_error=''`,
+				version=excluded.version, revoked=0, revoked_at='', last_error=''`,
 			name, RoleSecondary, publicKey, now(), version)
 		return err
 	})
@@ -195,7 +203,7 @@ func (s *Store) NoteNodeError(ctx context.Context, name, version, msg string) er
 // RevokeNode révoque un secondaire : ses envois sont refusés et ses cibles retirées.
 func (s *Store) RevokeNode(ctx context.Context, name string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE nodes SET revoked=1 WHERE name=? AND role=?`, name, RoleSecondary)
+		res, err := tx.ExecContext(ctx, `UPDATE nodes SET revoked=1, revoked_at=? WHERE name=? AND role=?`, now(), name, RoleSecondary)
 		if err != nil {
 			return err
 		}

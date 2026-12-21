@@ -79,6 +79,19 @@ func TestSecondaryFromEnv(t *testing.T) {
 		t.Fatalf("jeton refusé : %v", err)
 	}
 
+	// Révoquée dans le dashboard, puis pod recréé dans l'heure du jeton : elle ne revient pas
+	// seule, et le refus dit comment la rétablir.
+	if err := st.RevokeNode(ctx, "preprod"); err != nil {
+		t.Fatal(err)
+	}
+	err = ensureJoined(ctx, c, got)
+	if err == nil || !strings.Contains(err.Error(), "révoquée") || !strings.Contains(err.Error(), "join.token") {
+		t.Fatalf("révoquée : %v", err)
+	}
+	if _, ok, _ := st.NodeKey(ctx, "preprod"); ok {
+		t.Fatal("la machine révoquée est revenue")
+	}
+
 	// Configuration écrite par secondary join : le jeton de l'environnement ne la change pas.
 	cfg = config.Config{NodeName: "srv-a", PrimaryURL: "https://vps1.exemple.org:8485", PrimaryPin: "ab"}
 	if got, err := joinFromEnv(&cfg); err != nil || got != "" || cfg.PrimaryPin != "ab" {

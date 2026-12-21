@@ -272,6 +272,10 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(time.Second)
 		httpError(w, http.StatusForbidden, err.Error())
 		return
+	case errors.Is(err, store.ErrRevokedSince):
+		slog.Warn("enregistrement refusé : machine révoquée après ce jeton", "machine", req.Name, "adresse", r.RemoteAddr)
+		httpError(w, http.StatusGone, err.Error())
+		return
 	case errors.Is(err, store.ErrNameTaken):
 		httpError(w, http.StatusConflict, err.Error()+" : choisissez un autre nom (--name) ou révoquez l'ancienne")
 		return

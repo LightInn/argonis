@@ -166,6 +166,7 @@ func TestDevServerStartedDevOnly(t *testing.T) {
 			i.Start, i.Facts.Path = "npm start → strapi develop", "@strapi/strapi > @vitejs/plugin-react > vite"
 		}), Relevant, "dev_server_possible"},
 		// Ce que la commande prouve : dev_only tient.
+		{"vite --mode build lance le serveur", with(func(i *Input) { i.Start = "vite --mode build --host" }), Relevant, "dev_server_started"},
 		{"vite build ne lance pas de serveur", with(func(i *Input) { i.KEV, i.Start = false, "npm run build → vite build" }), Unlikely, "dev_only"},
 		{"KEV, nginx", with(func(i *Input) { i.Start = "nginx -g daemon off;" }), Unlikely, "dev_only"},
 		{"KEV, via vitest, node server.js", with(func(i *Input) { i.Start, i.Facts.Path = "node server.js", "vitest > vite" }), Unlikely, "dev_only"},
@@ -184,6 +185,9 @@ func TestDevServerStartedDevOnly(t *testing.T) {
 	}
 	if r := Assess(base); r.Reasons[0].Text != "Le conteneur lance le serveur de dev (vite --host 0.0.0.0)." {
 		t.Errorf("texte : %s", r.Reasons[0].Text)
+	}
+	if r := Assess(with(func(i *Input) { i.Start = "yarn serve → vite preview --host" })); r.Reasons[0].Text != "Le conteneur lance le serveur de prévisualisation (vite preview --host)." {
+		t.Errorf("texte de vite preview : %s", r.Reasons[0].Text)
 	}
 	// Sans correctif : le serveur lancé est un fait de la cible, pas seulement une menace ;
 	// une simple possibilité, non.

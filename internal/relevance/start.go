@@ -43,9 +43,11 @@ var devServers = map[string]devServer{
 	vite: {
 		touches: regexp.MustCompile(`(?i)\b(dev(elopment)?[- ]server|server\.fs|vite (dev|serve|preview)|preview server|websocket|launch-editor|middleware|optimized deps|hmr|--host)\b`),
 		spares:  regexp.MustCompile(`(?i)\b(build output|bundled? (code|output|scripts?|files?)|dom clobbering|vite build|production build|ssr build)\b`),
-		// vite, vite dev, vite serve, vite preview, vite --host : tout sauf build et optimize.
+		// vite, vite dev, vite serve, vite preview, vite --host : toute sous-commande sauf build
+		// et optimize (« vite --mode build » lance le serveur).
 		serves: func(prog string, args []string) bool {
-			return prog == vite && !slices.ContainsFunc(args, func(a string) bool { return a == "build" || a == "optimize" })
+			sub := argAt(args, 0)
+			return prog == vite && sub != "build" && sub != "optimize"
 		},
 	},
 	// Rien d'autre qu'un serveur de développement.
@@ -118,7 +120,11 @@ func (as *assessment) devServerUp(in Input) bool {
 	}
 	ds := devServers[in.Package]
 	if run, ok := ds.launchedBy(in.Start); ok {
-		as.positive = append(as.positive, Reason{"dev_server_started", "Le conteneur lance le serveur de dev (" + clip(run, 40) + ").", Detected})
+		what := "de dev"
+		if slices.Contains(SplitCommand(run), "preview") {
+			what = "de prévisualisation" // vite preview : pas le serveur de dev, mais le paquet tourne
+		}
+		as.positive = append(as.positive, Reason{"dev_server_started", "Le conteneur lance le serveur " + what + " (" + clip(run, 40) + ").", Detected})
 		return true
 	}
 	if !in.Facts.DevOnly || !in.KEV || !ds.aims(in.Summary+" "+in.Details) {

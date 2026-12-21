@@ -1,5 +1,15 @@
 # Changelog — Argonis Desktop
 
+## [0.15.0] - 2026-12-21
+
+### Nouveautés
+
+- Desktop : un appareil limité à un dossier est montré comme un accès limité, jamais comme une panne. La vue d'ensemble dit « Cet accès ne voit que le dossier X » ; l'historique et les intrusions sont masqués et ne sont plus redemandés ; décider d'un geste n'est plus proposé ; un refus `forbidden` ne déconnecte pas. Le MCP le dit de même (`limited_to` dans `argonis_summary`, session gardée). Un signal d'intrusion haut ou critique ouvert prend le titre de la vue d'ensemble, avec « Voir le signal ». Un geste de dépendances range ses failles sous chaque paquet, avec sa version cible et le fichier à remplacer. Une source présente mais coupée par la configuration est dite « non lue » ; Coolify non relié n'entre plus dans la réserve. Un système en fin de support sans faille en attente dit que ses failles ne sont plus publiées. Une exposition à vérifier reste un geste à faire, comme dans le dashboard.
+
+### Corrections
+
+- Accès limité à un dossier : la fiche d'une faille que ce dossier n'a pas (404 depuis la v0.19) est dite « absente de ce que voit cet accès », sans conclure qu'elle n'existe pas, dans le desktop comme dans le MCP ; elle ne passe plus pour une erreur du serveur. Une faille inconnue d'un accès complet reste « inconnue de ce serveur ». Un fichier que le contrôle d'intrusion ne peut pas lire prend le titre de l'Aperçu comme le dashboard : « Un fichier que le contrôle ne peut pas lire sur srv-a ».
+
 ## [0.14.0] - 2026-12-21
 
 ### Nouveautés

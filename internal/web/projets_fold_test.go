@@ -31,6 +31,13 @@ func TestProjetsFold(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Un projet qui porte le nom d'un groupe fixe : chacun garde ses cibles.
+	if err := st.SyncTargets(ctx, "m12", []store.Target{
+		{ID: "m12/container:a", Kind: store.KindContainer, Name: "a", Image: "nginx:1", Source: "image:nginx", Project: "Machines", State: "running"},
+		{ID: "m12/container:b", Kind: store.KindContainer, Name: "b", Image: "nginx:1", Source: "image:nginx", Project: "Machines", State: "running"},
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := New(st, "", "test")
 	if err != nil {
 		t.Fatal(err)
@@ -38,11 +45,25 @@ func TestProjetsFold(t *testing.T) {
 	h := srv.Handler()
 
 	_, body, _ := get(t, h, "GET", "/projets", nil)
-	if n := strings.Count(body, `class="pg-lazy"`); n != 4 || strings.Contains(body, `class="pg-targets"`) {
-		t.Fatalf("4 groupes repliés attendus, %d, ou des cibles rendues", n)
+	machines := regexp.MustCompile(`hx-get="(/projets/groupe\?[^"]*g=Machines[^"]*)"`).FindAllStringSubmatch(body, -1)
+	if len(machines) != 2 {
+		t.Fatalf("deux groupes « Machines » attendus, %d", len(machines))
 	}
-	if strings.Count(body, `<li class="fleet-row`) != 12 || !strings.Contains(body, `class="fleet-more"`) || !strings.Contains(body, "4 autres machines") {
-		t.Error("vue de flotte : 8 lignes, puis les 4 autres repliées")
+	for _, m := range machines {
+		u := html.UnescapeString(m[1])
+		want := 12 // les hôtes
+		if strings.Contains(u, "k=project") {
+			want = 2
+		}
+		if _, frag, _ := get(t, h, "GET", u, nil); strings.Count(frag, `class="pt-name"`) != want {
+			t.Errorf("%s : %d cibles, attendu %d", u, strings.Count(frag, `class="pt-name"`), want)
+		}
+	}
+	if n := strings.Count(body, `class="pg-lazy"`); n != 5 || strings.Contains(body, `class="pg-targets"`) {
+		t.Fatalf("5 groupes repliés attendus, %d, ou des cibles rendues", n)
+	}
+	if strings.Count(body, `<li class="fleet-row`) != 13 || !strings.Contains(body, `class="fleet-more"`) || !strings.Contains(body, "5 autres machines") {
+		t.Error("vue de flotte : 8 lignes, puis les 5 autres repliées")
 	}
 	lazy := lazyURLs(body)
 	pg := lazy["projet-1"]

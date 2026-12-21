@@ -22,7 +22,7 @@ var workBudgets = []struct {
 	budget uint64
 }{
 	{"/projets", 6 << 20}, // 11 Mo et 450 Ko de page → 4,3 Mo et 54 Ko (groupes repliés)
-	{"/projets/groupe?g=Machines&dossier=&etiquette=", 3 << 20}, // un groupe chargé à l'ouverture : 1,9 Mo
+	{"/projets/groupe?g=Machines&k=machines&dossier=&etiquette=", 3 << 20}, // un groupe chargé à l'ouverture : 1,9 Mo
 	{"/", 6 << 20},           // 4,0 Mo
 	{"/correctifs", 8 << 20}, // 5,2 Mo
 }

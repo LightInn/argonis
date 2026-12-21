@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/store"
@@ -50,7 +51,24 @@ func writeCodeQuality(w io.Writer, rs []*Result, all bool) error {
 	for _, r := range rs {
 		out = r.addCodeQuality(out, all)
 	}
+	uniqueFingerprints(out)
 	return encode(w, out)
+}
+
+// uniqueFingerprints : l'empreinte d'un problème ne dit pas la version (une montée de version qui
+// ne corrige pas reste le même problème, comme dans la référence) ; deux versions du même paquet
+// au même emplacement la partageraient, et GitLab n'en garderait qu'une : la seconde prend un
+// rang.
+func uniqueFingerprints(issues []cqIssue) {
+	seen := map[string]int{}
+	for i := range issues {
+		fp := issues[i].Fingerprint
+		if n := seen[fp]; n > 0 {
+			sum := sha256.Sum256([]byte(fp + "|" + strconv.Itoa(n)))
+			issues[i].Fingerprint = hex.EncodeToString(sum[:16])
+		}
+		seen[fp]++
+	}
 }
 
 // addCodeQuality ajoute un problème par constat listé (pertinents, ou tous avec all).
@@ -89,7 +107,7 @@ func (r *Result) addCodeQuality(out []cqIssue, all bool) []cqIssue {
 			desc += " Écartée : " + ignored[f].Reason + " (" + ignored[f].Source + ")."
 			sev = cqInfo
 		}
-		sum := sha256.Sum256([]byte("argonis/v1|" + f.VulnID + "|" + f.Ecosystem + "|" + f.Package + "|" + f.Version + "|" + loc))
+		sum := sha256.Sum256([]byte("argonis/v1|" + f.VulnID + "|" + f.Ecosystem + "|" + f.Package + "|" + loc))
 		out = append(out, cqIssue{
 			Type: "issue", CheckName: f.VulnID, Description: desc, Categories: []string{"Security"},
 			Severity: sev, Fingerprint: hex.EncodeToString(sum[:16]),

@@ -100,8 +100,9 @@ le bruit (avec `--all`). Le rapport `codequality` est celui de GitLab
 (`artifacts:reports:codequality`, toutes éditions) : un problème par faille pertinente et
 paquet (le bruit avec `--all`), `critical` s'il est au-dessus du seuil (`blocker` s'il est
 urgent), sinon `critical`, `major`, `minor` ou `info` selon la priorité ; une empreinte stable
-(faille, paquet, version, emplacement) permet à la merge request de dire ce qui est nouveau ou
-résolu par rapport à la branche cible.
+(faille, paquet, emplacement, sans la version, comme la référence) permet à la merge request de
+dire ce qui est nouveau ou résolu par rapport à la branche cible : une montée de version qui ne
+corrige pas n'y apparaît pas comme une faille résolue et une nouvelle.
 
 **Plusieurs projets.** Un dépôt qui porte plusieurs projets (`apps/api`, `apps/web`…) les
 donne tous en une commande : `argonis check apps/api apps/web`, ou `apps/*/`. Chacun est

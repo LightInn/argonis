@@ -2,6 +2,7 @@ package check
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LightInn/argonis/internal/inventory"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -117,6 +119,26 @@ func TestCodeQuality(t *testing.T) {
 	if again[0].Fingerprint != issues[0].Fingerprint {
 		t.Error("empreinte instable d'une analyse à l'autre")
 	}
+	// Sans la version : une montée qui ne corrige pas garde l'empreinte ; deux versions au même
+	// emplacement restent distinctes.
+	twin := []cqIssue{{Fingerprint: "a"}, {Fingerprint: "a"}, {Fingerprint: "b"}}
+	uniqueFingerprints(twin)
+	if twin[0].Fingerprint != "a" || twin[1].Fingerprint == "a" || twin[2].Fingerprint != "b" {
+		t.Errorf("empreintes en double : %+v", twin)
+	}
+	bumped := project()
+	scan := bumped.Scan
+	bumped.Scan = func(ctx context.Context, o Options) ([]inventory.Package, error) {
+		pkgs, err := scan(ctx, o)
+		out := slices.Clone(pkgs)
+		out[0].Version = "4.17.19" // lodash, toujours vulnérable
+		return out, err
+	}
+	bumped.OSV = withVersion(bumped.OSV.(fakeOSV), "npm/lodash/4.17.19", "GHSA-lodash")
+	moved := codeQuality(t, []*Result{run(t, Options{Min: store.PriorityMedium}, bumped)}, false)
+	if i := slices.IndexFunc(moved, func(i cqIssue) bool { return i.CheckName == "GHSA-lodash" }); i < 0 || moved[i].Fingerprint != lodash.Fingerprint {
+		t.Error("une montée de version qui ne corrige pas doit garder l'empreinte")
+	}
 	// Le bruit avec all ; plusieurs projets en une liste.
 	if n := len(codeQuality(t, []*Result{res}, true)); n != 3 {
 		t.Errorf("--all : %d problèmes", n)
@@ -139,4 +161,15 @@ func codeQuality(t *testing.T, rs []*Result, all bool) []cqIssue {
 		t.Fatalf("%v\n%s", err, buf.String())
 	}
 	return out
+}
+
+// withVersion : la même source OSV, qui connaît aussi cette version du paquet.
+func withVersion(f fakeOSV, key string, ids ...string) fakeOSV {
+	by := map[string][]string{}
+	for k, v := range f.byPkg {
+		by[k] = v
+	}
+	by[key] = ids
+	f.byPkg = by
+	return f
 }

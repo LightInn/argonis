@@ -23,9 +23,12 @@ const foldAt = 200
 // machines se replient.
 const fleetShown = 8
 
-// paramGroup, paramIn : le groupe à charger et, quand la page range par dossier, son dossier.
+// paramGroup, paramKind, paramIn : le groupe à charger (titre et sorte : un projet peut
+// s'appeler « Machines » comme le groupe des machines) et, quand la page range par dossier,
+// son dossier.
 const (
 	paramGroup = "g"
+	paramKind  = "k"
 	paramIn    = "f"
 )
 
@@ -38,7 +41,7 @@ func (d *projetsData) fold() {
 	base := url.Values{paramFolder: {d.Folder}, paramLabel: {d.Label}}
 	lazy := func(g *projectGroup, in []string) {
 		q := maps.Clone(base)
-		q[paramGroup] = []string{g.Title}
+		q[paramGroup], q[paramKind] = []string{g.Title}, []string{g.Kind}
 		if in != nil {
 			q[paramIn] = in
 		}
@@ -73,13 +76,13 @@ func (s *Server) projetsGroupe(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := store.MergeReplicas(ov.Targets) // une copie : on peut en retirer des cibles
 	q := r.URL.Query()
-	in, inFolder, title := q.Get(paramIn), q.Has(paramIn), q.Get(paramGroup)
+	in, inFolder, title, kind := q.Get(paramIn), q.Has(paramIn), q.Get(paramGroup), q.Get(paramKind)
 	rows = slices.DeleteFunc(rows, func(t store.TargetSummary) bool {
-		g, _ := groupOf(&t)
-		return g != title || (inFolder && t.Folder != in)
+		g, k := groupOf(&t)
+		return g != title || k != kind || (inFolder && t.Folder != in)
 	})
 	groups := groupTargets(rows)
-	i := slices.IndexFunc(groups, func(g targetGroup) bool { return g.Title == q.Get(paramGroup) })
+	i := slices.IndexFunc(groups, func(g targetGroup) bool { return g.Title == title && g.Kind == kind })
 	if i < 0 { // renommé, vidé ou rangé ailleurs depuis l'affichage
 		s.render(w, pageProjets, "pgroup-gone", nil)
 		return

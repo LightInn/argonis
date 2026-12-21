@@ -19,7 +19,7 @@ import (
 
 // Ce qu'un appareil limité au dossier client-a ne doit jamais lire : la machine et la cible
 // du dossier client-b.
-var otherFolder = []string{"srv-secret", "secret-app", "Appli secrète"}
+var otherFolder = []string{"srv-secret", "secret-app", "Appli secrète", "client-b"}
 
 // twoFolderFleet : une cible par dossier, sur deux machines, et ce que la flotte sait de
 // srv-secret hors de ses constats (secondaire muet, intrusion, analyse en échec, journal des

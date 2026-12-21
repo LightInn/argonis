@@ -33,7 +33,7 @@ func folderReaderClient(t *testing.T, srv *Server, st *store.Store, folder strin
 
 // Ce que le lecteur du dossier client-a ne doit jamais voir : la machine et la cible du
 // dossier client-b.
-var otherFolder = []string{"srv-secret", "secret-app", "Appli secrète"}
+var otherFolder = []string{"srv-secret", "secret-app", "Appli secrète", "client-b"}
 
 // twoFolders : le parc de seed (vps1, dossier client-a) et une machine d'un autre client,
 // srv-secret, avec sa propre faille (dossier client-b).

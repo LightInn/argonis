@@ -337,13 +337,9 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 	if d.Folder == "" && d.Label == "" {
 		d.Folders = folderGroups(rows, plan.Actions)
 	}
-	folders, err := s.Store.Folders(r.Context())
-	if err != nil {
+	if err := s.placeNames(r.Context(), &d); err != nil {
 		s.fail(w, err)
 		return
-	}
-	for _, f := range folders {
-		d.Names = append(d.Names, f.Name)
 	}
 	d.showPlacement()
 	d.fold()
@@ -417,6 +413,19 @@ func (d *projetsData) uncovered(ctx context.Context, st *store.Store, shown map[
 		d.JoinHint = store.JoinHint
 	}
 	return nil
+}
+
+// placeNames : les dossiers proposés pour ranger un groupe. Une session limitée à un dossier ne
+// range rien et ne lit pas le nom des autres dossiers (souvent ceux des autres clients).
+func (s *Server) placeNames(ctx context.Context, d *projetsData) error {
+	if sessionFolder(ctx) != "" {
+		return nil
+	}
+	folders, err := s.Store.Folders(ctx)
+	for _, f := range folders {
+		d.Names = append(d.Names, f.Name)
+	}
+	return err
 }
 
 // showPlacement : dès qu'un dossier existe, chaque groupe a son pli « Ranger dans un

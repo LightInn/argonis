@@ -433,4 +433,58 @@
   }
   doc.addEventListener("htmx:responseError", lazyFailed);
   doc.addEventListener("htmx:sendError", lazyFailed);
+
+  // Formulaires sans rien à remplacer (hx-swap="none", marqués data-said) : ce que le serveur
+  // répond, refus ou ce qui vient d'être fait, s'écrit près du bouton. Quand il relit la page
+  // (HX-Refresh : succès, ou liste changée depuis l'affichage), le texte attend le rechargement
+  // et se place près du même formulaire, ou en tête de sa machine (data-said-home) s'il a
+  // disparu, ou sous le titre de la page.
+  var SAID = "argonis-said";
+  function sayNear(host, text, bad, where) {
+    var at = (host.closest(".hero-actions") || host), next = at.nextElementSibling;
+    if (next && next.hasAttribute("data-said-msg")) next.remove();
+    var p = doc.createElement("p");
+    p.className = "small " + (bad ? "err-text" : "ok-text");
+    p.setAttribute("role", bad ? "alert" : "status");
+    p.setAttribute("data-said-msg", "");
+    p.textContent = text.charAt(0).toUpperCase() + text.slice(1);
+    if (host.hasAttribute("data-said-home")) {
+      var head = $(".machine-head", host) || $("h1", host);
+      if (head) head.after(p); else host.prepend(p);
+    } else at.after(p);
+    if (p.scrollIntoView) p.scrollIntoView({ block: where || "nearest" });
+  }
+  function saidHost(key) {
+    var all = $$("[data-said]").concat($$("[data-said-home]"));
+    for (var i = 0; i < all.length; i++) if (all[i].getAttribute("data-said") === key) return all[i];
+    for (i = 0; i < all.length; i++) if (all[i].getAttribute("data-said-home") === key) return all[i];
+    return $('[data-said-home="*"]');
+  }
+  doc.addEventListener("htmx:beforeOnLoad", function (e) {
+    var el = e.detail && e.detail.elt, x = e.detail && e.detail.xhr, host = el && el.closest && el.closest("[data-said]");
+    if (!host || !x) return;
+    var text = (x.responseText || "").trim(), bad = x.status >= 400;
+    if (!text && bad) text = "Échec (" + x.status + ") : rien n'a été fait.";
+    if (!text) return;
+    if (x.getResponseHeader("HX-Refresh") === "true") {
+      try {
+        sessionStorage.setItem(SAID, JSON.stringify({ k: host.getAttribute("data-said"), t: text, bad: bad }));
+        // le navigateur rendrait l'ancienne position après coup, loin du message si la page a raccourci
+        history.scrollRestoration = "manual";
+      } catch (err) { /* sans stockage, le rechargement suffit */ }
+      return;
+    }
+    sayNear(host, text, bad);
+  });
+  doc.addEventListener("htmx:sendError", function (e) {
+    var el = e.detail && e.detail.elt, host = el && el.closest && el.closest("[data-said]");
+    if (host) sayNear(host, "Le serveur ne répond pas : rien n'a été fait.", true);
+  });
+  doc.addEventListener("DOMContentLoaded", function () {
+    var s = null;
+    try { s = JSON.parse(sessionStorage.getItem(SAID) || "null"); sessionStorage.removeItem(SAID); } catch (err) { s = null; }
+    var host = s && s.t && saidHost(s.k);
+    if (s) window.addEventListener("load", function () { setTimeout(function () { history.scrollRestoration = "auto"; }, 0); });
+    if (host) sayNear(host, s.t, s.bad, "center");
+  });
 })();

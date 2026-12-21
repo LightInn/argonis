@@ -1,10 +1,10 @@
 {{define "title"}}Intrusions{{end}}
 {{define "content"}}
-<header class="hero">
+<header class="hero" data-said-home="*">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Intrusions</span></p>
   <h1>{{if .Active}}<em>{{.Active}}</em> {{plural .Active "signal" "signaux"}} à regarder{{else if .Pending}}Référence à valider sur {{.Pending}} {{plural .Pending "machine" "machines"}}{{else if not .Machines}}Aucun contrôle pour l'instant{{else if .Unverified}}<em>{{.Unverified}}</em> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}{{else}}Rien d'anormal sur {{len .Machines}} {{plural (len .Machines) "machine" "machines"}}{{end}}</h1>
   <p class="hero-sub">{{if .Machines}}{{if .Summary}}<b>{{.Summary}}</b>. {{end}}{{if not .LastAt.IsZero}}Dernier contrôle {{ago .LastAt}}. {{end}}{{if not .Summary}}{{if and .Active .Pending}}Référence à valider sur <b>{{.Pending}}</b> {{plural .Pending "machine" "machines"}}. {{end}}{{if and (or .Active .Pending) .Unverified}}<b>{{.Unverified}}</b> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}. {{end}}{{end}}{{else}}Le premier passage démarre peu après l'activation du collecteur.{{end}}</p>
-  <div class="hero-actions"><button type="button" class="btn secondary" hx-post="/intrusions/check" hx-swap="none">Contrôler maintenant</button>
+  <div class="hero-actions"><button type="button" class="btn secondary" hx-post="/intrusions/check" hx-swap="none" data-said="controle">Contrôler maintenant</button>
     <a class="btn ghost" href="/intrusions{{if not .Closed}}?closed=1{{end}}">{{if .Closed}}masquer les signaux clos{{else}}afficher les signaux clos{{end}}</a></div>
 </header>
 
@@ -23,7 +23,7 @@
 <table class="stack"><thead><tr><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
 {{range .Rows}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}
-<form hx-post="/intrusions/validate" hx-swap="none" class="inline gap-top">{{range .Nodes}}<input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}">{{end}}<button type="submit" class="btn">Valider les références des {{len .Nodes}} machines</button></form>
+<form hx-post="/intrusions/validate" hx-swap="none" class="inline gap-top" data-said="parc">{{range .Nodes}}<input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}">{{end}}<button type="submit" class="btn">Valider les références des {{len .Nodes}} machines</button></form>
 <p class="small muted">Valider dit que tout cela est normal sur chacune ; ensuite, chaque ajout, modification ou retrait est signalé. Si une liste a changé depuis l'affichage, rien n'est validé et la page se relit.</p>
 </section>
 {{end}}
@@ -43,7 +43,7 @@
 {{end}}
 
 {{define "intrusion-machine"}}
-<section class="machine" id="m-{{anchor .Node}}">
+<section class="machine" id="m-{{anchor .Node}}" data-said-home="m:{{.Node}}">
 <div class="machine-head"><h2>{{.Node}}</h2>{{if .Active}}<span class="chip-s t-crit">{{.Active}} {{plural .Active "signal" "signaux"}}</span>{{end}}{{if .Unverified}}<span class="chip-s t-moy">non vérifiée</span>{{if and .LastRun .LastRun.OK (not .Stale) (not .Impossibles)}}<span class="small muted">{{.Why}}</span>{{end}}{{else if .Clean}}<span class="chip-s t-basse">rien d'anormal</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">{{if .Monitored}}surveillée, {{.Pending}} à relire{{else}}référence à valider{{end}}</span>{{end}}</div>
 <p class="small muted">{{if .LastRun}}Contrôlée {{ago .LastRun.FinishedAt}}{{if and .LastRun.Incomplete (or (not .LastRun.OK) .Stale .Impossibles)}}, passage incomplet{{end}}.{{if .Stale}} C'est trop ancien pour la dire saine.{{end}}{{else}}Jamais contrôlée.{{end}}
   {{range .Unavailables}}Les {{.Label}} ne sont pas suivies : cette machine n'en garde aucun journal. Ce contrôle est indisponible ici, les autres comptent.{{end}}</p>
@@ -62,13 +62,13 @@
     {{if or .Before .After}}<div class="small gap-top"><span class="muted">avant :</span> {{.Before}}</div><div class="small"><span class="muted">après :</span> {{.After}}</div>{{end}}
     {{if .Package}}<div class="small"><span class="muted">paquet :</span> {{.Package}}</div>{{end}}
     {{if not .Closed}}{{with .Verify}}<div class="small gap-top"><span class="muted">vérifier :</span> <code>{{.}}</code></div>{{end}}<details class="small"><summary>revenir en arrière</summary>{{.Undo}}</details>{{end}}
-    {{if not .Closed}}{{if .Mine}}<div class="gap-top"><form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form></div>{{else}}<p class="small muted gap-top">Règle absolue : si c'est voulu, dites pourquoi dans le suivi (risque accepté ou faux positif, justification obligatoire).</p>{{end}}
+    {{if not .Closed}}{{if .Mine}}<div class="gap-top"><form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form></div>{{else}}<p class="small muted gap-top">Règle absolue : si c'est voulu, dites pourquoi dans le suivi (risque accepté ou faux positif, justification obligatoire).</p>{{end}}
     <details class="small gap-top"><summary>Ce n'est pas moi : que faire</summary>
     <ol>{{range .NotMe}}<li>{{.}}</li>{{end}}</ol>
-    <form hx-post="/intrusions/triage" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="in_progress"><input type="hidden" name="note" value="ce n'est pas moi : en cours de traitement"><button type="submit" class="plain">Je m'en occupe</button></form></details>{{end}}</td>
+    <form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="in_progress"><input type="hidden" name="note" value="ce n'est pas moi : en cours de traitement"><button type="submit" class="plain">Je m'en occupe</button></form></details>{{end}}</td>
   <td data-label="Depuis" class="small nowrap">{{ago .FirstSeen}}</td>
   <td data-label="Suivi" class="small">{{.StatusLabel}}{{if .StatusNote}} : {{.StatusNote}}{{end}}
-    {{if not .Closed}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline">
+    {{if not .Closed}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="s:{{.ID}}">
       <input type="hidden" name="id" value="{{.ID}}">
       <select name="status" aria-label="Suivi"><option value="in_progress">en cours</option><option value="accepted">risque accepté</option><option value="false_positive">faux positif</option><option value="open">rouvrir</option></select>
       <input type="text" name="note" maxlength="500" aria-label="Justification"{{if eq .Change "rule"}} placeholder="pourquoi ? (obligatoire)" required{{else}} placeholder="pourquoi ?"{{end}}>
@@ -87,7 +87,7 @@
 {{else if .Entries}}
 <h3 class="machine-sub">{{if .Lots}}{{.InLots}} {{plural .InLots "élément" "éléments"}} en {{len .Lots}} {{plural (len .Lots) "lot" "lots"}}, à valider d'un clic{{if .Singles}} ; {{end}}{{end}}{{if .Singles}}{{len .Singles}} à regarder un par un{{end}}</h3>
 {{if .Monitored}}<p class="small">Surveillée : ce qui attend encore signale s'il change.</p>{{else if .Unverified}}<p class="small muted">La liste peut être incomplète ; elle se complétera au prochain passage.</p>{{end}}
-<form hx-post="/intrusions/validate" hx-swap="none"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="lots" value="1">
+<form hx-post="/intrusions/validate" hx-swap="none" data-said="m:{{.Node}}"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="lots" value="1">
 {{if .Lots}}<table class="stack"><thead><tr><th>Valider</th><th>Lot</th><th>Ce qu'il contient</th></tr></thead><tbody>
 {{range .Lots}}<tr><td data-label="Valider"><input type="checkbox" name="lot" value="{{.Digest}}:{{.ID}}" checked aria-label="Valider : {{.Title}}"></td><td data-label="Lot">{{.Title}}</td><td data-label="Ce qu'il contient" class="small">{{if eq .ID "origine"}}<details><summary>{{.Contains}}</summary><div class="scroll"><table class="stack"><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>
 {{range .Entries}}<tr><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi il est attendu" class="muted">{{.Reason}}</td></tr>{{end}}

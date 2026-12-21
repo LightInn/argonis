@@ -151,8 +151,8 @@ func TestIntrusionsValidateWrites(t *testing.T) {
 	rec(t, st, "infra.vm1", stateObs("a", "1"))
 	pend, _ := st.PendingBaseline(context.Background(), "infra.vm1")
 	w := post(t, h, "/intrusions/validate", url.Values{"node": {"infra.vm1"}, "digest": {store.PendingDigest(pend)}}, true)
-	if w.Code != http.StatusNoContent || w.Header().Get("HX-Refresh") != "true" {
-		t.Fatalf("%d", w.Code)
+	if w.Code != http.StatusOK || w.Header().Get("HX-Refresh") != "true" || w.Body.String() != "Référence de infra.vm1 validée : la machine est surveillée." {
+		t.Fatalf("%d %q", w.Code, w.Body)
 	}
 	nodes, _ := st.IntrusionNodes(context.Background())
 	if len(nodes) != 1 || !nodes[0].Validated {
@@ -168,8 +168,8 @@ func TestIntrusionsCheckDepositsRequest(t *testing.T) {
 	if w := post(t, h, "/intrusions/check", url.Values{}, false); w.Code != http.StatusForbidden {
 		t.Fatalf("sans HX-Request : %d", w.Code)
 	}
-	if w := post(t, h, "/intrusions/check", url.Values{}, true); w.Code != http.StatusNoContent {
-		t.Fatalf("%d", w.Code)
+	if w := post(t, h, "/intrusions/check", url.Values{}, true); w.Code != http.StatusOK || !strings.HasPrefix(w.Body.String(), "Contrôle demandé") {
+		t.Fatalf("%d %q", w.Code, w.Body)
 	}
 	if v, _ := st.Meta(context.Background(), store.MetaIntrusionRequest); v == "" {
 		t.Fatal("la demande doit être déposée pour le collecteur")
@@ -238,8 +238,8 @@ func TestIntrusionsValidateRefusesStaleList(t *testing.T) {
 	seen, _ := st.PendingBaseline(context.Background(), "infra.vm1")
 	rec(t, st, "infra.vm1", stateObs("a", "1"), stateObs("evil", "9")) // arrivé après l'affichage
 	w := post(t, h, "/intrusions/validate", url.Values{"node": {"infra.vm1"}, "digest": {store.PendingDigest(seen)}}, true)
-	if w.Code != http.StatusConflict {
-		t.Fatalf("liste changée : %d", w.Code)
+	if w.Code != http.StatusConflict || w.Header().Get("HX-Refresh") != "true" {
+		t.Fatalf("liste changée : %d, la page doit se relire", w.Code)
 	}
 	if w := post(t, h, "/intrusions/validate", url.Values{"node": {"infra.vm1"}}, true); w.Code != http.StatusBadRequest {
 		t.Fatalf("sans empreinte : %d", w.Code)
@@ -600,5 +600,24 @@ func TestIntrusionsLimitsSaidOnce(t *testing.T) {
 	}
 	if strings.Count(body, "rootkit") != 1 {
 		t.Error("les limites débordent du pli")
+	}
+}
+
+func TestLotsDone(t *testing.T) {
+	lot := store.PendingLot{Entries: make([]store.BaselineEntry, 3)}
+	one := store.PendingLot{Single: true, Entries: make([]store.BaselineEntry, 2)} // un port, deux clés : une ligne
+	for _, c := range []struct {
+		picked []store.PendingLot
+		left   int
+		want   string
+	}{
+		{[]store.PendingLot{lot, lot}, 4, "2 lots validés : 6 éléments ; 4 restent à regarder."},
+		{[]store.PendingLot{lot}, 1, "1 lot validé : 3 éléments ; 1 reste à regarder."},
+		{[]store.PendingLot{lot, one}, 0, "1 lot et 1 élément à part validés : 4 éléments ; la référence de srv-a est complète."},
+		{[]store.PendingLot{one, one}, 2, "2 éléments validés ; 2 restent à regarder."},
+	} {
+		if got := lotsDone("srv-a", c.picked, c.left); got != c.want {
+			t.Errorf("%q, attendu %q", got, c.want)
+		}
 	}
 }

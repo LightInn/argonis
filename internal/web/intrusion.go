@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -319,6 +320,21 @@ func refreshed(w http.ResponseWriter) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// done relit la page et dit ce qui vient d'être fait : app.js garde le texte le temps du
+// rechargement et l'affiche près du bouton (formulaires marqués data-said).
+func done(w http.ResponseWriter, msg string) {
+	w.Header().Set("HX-Refresh", "true")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, msg)
+}
+
+// staleList refuse ce qui a changé depuis l'affichage : rien n'est fait, la page se relit et
+// le message s'affiche près du bouton.
+func staleList(w http.ResponseWriter, msg string) {
+	w.Header().Set("HX-Refresh", "true")
+	http.Error(w, msg, http.StatusConflict)
+}
+
 // requestIntrusionCheck dépose la demande : le collecteur (seul à pouvoir lire les machines) la prend.
 func (s *Server) requestIntrusionCheck(w http.ResponseWriter, r *http.Request) {
 	if !hxOnly(w, r) {
@@ -328,7 +344,7 @@ func (s *Server) requestIntrusionCheck(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	refreshed(w)
+	done(w, "Contrôle demandé : le collecteur le lance à son prochain tour, d'ici une dizaine de secondes.")
 }
 
 // validateIntrusion valide une ou plusieurs références (la relecture du parc envoie chaque
@@ -360,13 +376,17 @@ func (s *Server) validateIntrusion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.Store.ValidateIntrusionBaselines(r.Context(), pairs, time.Now()); errors.Is(err, store.ErrStale) {
-		http.Error(w, err.Error(), http.StatusConflict)
+		staleList(w, err.Error())
 		return
 	} else if err != nil {
 		s.fail(w, err)
 		return
 	}
-	refreshed(w)
+	if len(pairs) == 1 {
+		done(w, "Référence de "+pairs[0].Node+" validée : la machine est surveillée.")
+		return
+	}
+	done(w, "Références des "+strconv.Itoa(len(pairs))+" machines validées : elles sont surveillées.")
 }
 
 // validateLots valide les lots cochés d'une machine (« empreinte:identifiant ») : chacun tel
@@ -374,7 +394,7 @@ func (s *Server) validateIntrusion(w http.ResponseWriter, r *http.Request) {
 func (s *Server) validateLots(w http.ResponseWriter, r *http.Request, picks []string) {
 	node := strings.TrimSpace(r.PostForm.Get("node"))
 	if node == "" || len(picks) == 0 || len(picks) > 5000 {
-		http.Error(w, "cochez au moins un lot à valider", http.StatusBadRequest)
+		http.Error(w, "cochez au moins un lot à valider : rien n'est validé.", http.StatusBadRequest)
 		return
 	}
 	pend, err := s.Store.PendingBaseline(r.Context(), node)
@@ -382,32 +402,66 @@ func (s *Server) validateLots(w http.ResponseWriter, r *http.Request, picks []st
 		s.fail(w, err)
 		return
 	}
-	byID := map[string]store.PendingLot{}
-	for _, l := range store.PendingLots(pend) {
+	lots := store.PendingLots(pend)
+	byID := make(map[string]store.PendingLot, len(lots))
+	for _, l := range lots {
 		byID[l.ID] = l
 	}
 	subsets := make([]store.NodeDigest, 0, len(picks))
+	picked := make([]store.PendingLot, 0, len(picks))
 	for _, p := range picks {
 		digest, id, _ := strings.Cut(p, ":")
 		l, ok := byID[id]
 		switch {
 		case !ok:
-			http.Error(w, "un lot a changé depuis l'affichage : relisez-le", http.StatusConflict)
+			staleList(w, "Un lot a changé depuis l'affichage : rien n'est validé, relisez la liste.")
 			return
 		case l.Digest != digest:
-			http.Error(w, "le lot « "+l.Title+" » a changé depuis l'affichage : relisez-le", http.StatusConflict)
+			staleList(w, "Le lot « "+l.Title+" » a changé depuis l'affichage : rien n'est validé, relisez-le.")
 			return
 		}
+		delete(byID, id) // un lot envoyé deux fois ne compte qu'une fois
 		subsets = append(subsets, store.NodeDigest{Node: node, Digest: digest, Keys: l.Keys()})
+		picked = append(picked, l)
 	}
 	if err := s.Store.ValidateIntrusionBaselines(r.Context(), subsets, time.Now()); errors.Is(err, store.ErrStale) {
-		http.Error(w, err.Error(), http.StatusConflict)
+		staleList(w, err.Error())
 		return
 	} else if err != nil {
 		s.fail(w, err)
 		return
 	}
-	refreshed(w)
+	done(w, lotsDone(node, picked, len(byID)))
+}
+
+// lotsDone dit ce qui vient d'être validé : « 9 lots validés : 191 éléments ; 11 restent à
+// regarder ». left : les lignes (lots ou éléments à part) qui attendent encore.
+func lotsDone(node string, picked []store.PendingLot, left int) string {
+	lots, singles, n := 0, 0, 0
+	for _, l := range picked {
+		if l.Single {
+			singles++
+			n++
+			continue
+		}
+		lots++
+		n += len(l.Entries)
+	}
+	var b strings.Builder
+	switch {
+	case lots > 0 && singles > 0:
+		fmt.Fprintf(&b, "%d %s et %d %s validés : %d éléments", lots, plural(lots, "lot", "lots"), singles, plural(singles, "élément à part", "éléments à part"), n)
+	case lots > 0:
+		fmt.Fprintf(&b, "%d %s : %d %s", lots, plural(lots, "lot validé", "lots validés"), n, plural(n, "élément", "éléments"))
+	default:
+		fmt.Fprintf(&b, "%d %s", singles, plural(singles, "élément validé", "éléments validés"))
+	}
+	if left == 0 {
+		b.WriteString(" ; la référence de " + node + " est complète.")
+	} else {
+		fmt.Fprintf(&b, " ; %d %s à regarder.", left, plural(left, "reste", "restent"))
+	}
+	return b.String()
 }
 
 func (s *Server) triageIntrusion(w http.ResponseWriter, r *http.Request) {

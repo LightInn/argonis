@@ -138,19 +138,26 @@ func TestIntrusionFilledServerLots(t *testing.T) {
 		t.Fatal(err)
 	}
 	form := url.Values{"node": {"srv-a"}, "lots": {"1"}, "lot": checked}
-	if w := post(t, h, "/intrusions/validate", form, true); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Connexions SSH de alice") {
+	// Le refus se dit près du bouton (app.js, data-said) et la page se relit.
+	if w := post(t, h, "/intrusions/validate", form, true); w.Code != http.StatusConflict || w.Header().Get("HX-Refresh") != "true" ||
+		!strings.Contains(w.Body.String(), "Le lot « Connexions SSH de alice depuis 7 adresses » a changé depuis l'affichage : rien n'est validé") {
 		t.Fatalf("lot changé : %d %s", w.Code, w.Body)
 	}
 	if nodes, _ := st.IntrusionNodes(ctx); nodes[0].Monitored {
 		t.Fatal("rien ne doit être validé quand un lot a changé")
 	}
-	if w := post(t, h, "/intrusions/validate", url.Values{"node": {"srv-a"}, "lots": {"1"}}, true); w.Code != http.StatusBadRequest {
-		t.Fatalf("rien de coché : %d", w.Code)
+	if w := post(t, h, "/intrusions/validate", url.Values{"node": {"srv-a"}, "lots": {"1"}}, true); w.Code != http.StatusBadRequest || w.Header().Get("HX-Refresh") != "" {
+		t.Fatalf("rien de coché : %d, le message doit rester à l'écran", w.Code)
 	}
 	_, body, _ = get(t, h, "GET", "/intrusions", nil)
 	form["lot"] = lotValues(body, true)
-	if w := post(t, h, "/intrusions/validate", form, true); w.Code != http.StatusNoContent {
-		t.Fatalf("validation des lots : %d %s", w.Code, w.Body)
+	if !strings.Contains(body, `data-said="m:srv-a"`) || !strings.Contains(body, `data-said-home="m:srv-a"`) {
+		t.Fatal("le formulaire des lots et sa machine doivent recevoir le message du serveur")
+	}
+	// 192 éléments : la septième adresse d'alice est venue s'ajouter.
+	if w := post(t, h, "/intrusions/validate", form, true); w.Code != http.StatusOK || w.Header().Get("HX-Refresh") != "true" ||
+		w.Body.String() != "9 lots validés : 192 éléments ; 11 restent à regarder." {
+		t.Fatalf("validation des lots : %d %q", w.Code, w.Body)
 	}
 	nodes, _ := st.IntrusionNodes(ctx)
 	if n := nodes[0]; !n.Monitored || n.Validated || n.Pending != 12 {

@@ -291,6 +291,11 @@ fn status_lines(ui: &mut egui::Ui, r: &Project) {
     ui.label(theme::F_MD.rich(r.need.sentence(), ink));
     let detail = match (&r.summary, &r.error) {
         (_, Some(e)) if matches!(r.need, Need::Unreachable | Need::PlanFailed) => e.clone(),
+        // Un accès limité à un dossier ne voit ni machines ni analyses : ne pas dire « jamais analysé »
+        (Some(s), _) if let Some(f) = s.limited_to() => {
+            let t = s.targets.len();
+            format!("dossier {f}, en lecture seule  ·  {t} {}", plural(t, "cible", "cibles"))
+        }
         (Some(s), _) => {
             let scan = s.last_scan.as_ref().map_or_else(
                 || "pas encore analysé".to_owned(),

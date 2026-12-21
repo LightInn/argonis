@@ -116,3 +116,15 @@ fn refused(app: &mut App, ui: &mut egui::Ui, p: &Profile) {
         });
     });
 }
+
+/// Une page de toute la flotte, ouverte depuis un appareil limité à un dossier (v0.19) : ce
+/// n'est ni une panne ni un serveur injoignable, c'est l'accès qui est ainsi.
+pub fn limited_page(ui: &mut egui::Ui, page: &str, folder: &str, what: &str) {
+    w::page(ui, |ui| {
+        w::page_header(ui, page, &crate::app::limited_sentence(folder), "", |_| {});
+        w::empty_state(ui, Icon::Lock, what, LIMITED_BODY);
+    });
+}
+
+/// Ce que lit un appareil limité à un dossier, et ce qu'il ne lit pas
+pub const LIMITED_BODY: &str = "Cet appareil a été appairé pour lire un seul dossier : ses failles et son plan d'action. Ce qui nomme le reste de la flotte (machines, analyses, historique, intrusions) et toute modification demandent un accès complet.";

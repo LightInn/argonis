@@ -3,7 +3,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use argonis_client::model::IntrusionNode;
+use argonis_client::model::{IntrusionNode, IntrusionReport, IntrusionSignal};
 
 use super::time;
 
@@ -28,10 +28,125 @@ pub fn unverified(node: &IntrusionNode, now: SystemTime) -> Option<String> {
     }
 }
 
+/// Le signal qui prend le titre de la vue d'ensemble, comme l'Aperçu du dashboard : le plus
+/// grave des signaux critiques ou hauts encore ouverts (personne ne s'en occupe ; pris en main,
+/// il rend le titre).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Breach {
+    /// Identifiant du signal
+    pub id: i64,
+    /// « Une clé SSH inconnue sur root de srv-a »
+    pub title: String,
+    /// Ce qui le distingue, sinon son libellé
+    pub detail: String,
+    /// Autres signaux critiques ou hauts encore ouverts
+    pub more: usize,
+}
+
+/// Une gravité qui prend la tête de la vue d'ensemble
+fn grave(severity: &str) -> bool {
+    matches!(severity, "critique" | "haute")
+}
+
+/// Le signal grave ouvert le plus pressant (critique d'abord, puis dans l'ordre du serveur :
+/// les plus récents d'abord), None s'il n'y en a pas
+#[must_use]
+pub fn breach(r: &IntrusionReport) -> Option<Breach> {
+    let open: Vec<&IntrusionSignal> =
+        r.signals.iter().filter(|g| !g.closed && g.status == "open" && grave(&g.severity)).collect();
+    let top = open.iter().find(|g| g.severity == "critique").or_else(|| open.first())?;
+    let detail = if top.detail.is_empty() { top.title.clone() } else { top.detail.clone() };
+    Some(Breach { id: top.id, title: breach_title(top), detail, more: open.len() - 1 })
+}
+
+/// Le signal en une phrase, sans jargon : ce qui est arrivé, sur quoi, où (`breachTitle` du
+/// dashboard)
+fn breach_title(g: &IntrusionSignal) -> String {
+    let added = g.change == "added";
+    let name = g.key.split_once(':').map_or(g.key.as_str(), |(_, n)| n);
+    let node = &g.node;
+    match g.check.as_str() {
+        "cles-ssh" => {
+            let user = name.split_once(':').map_or(name, |(u, _)| u);
+            if added {
+                format!("Une clé SSH inconnue sur {user} {}", de_node(node))
+            } else {
+                format!("Une clé SSH sur le compte de service {user} {}", de_node(node))
+            }
+        }
+        "comptes" if g.key.starts_with("uid0:") => format!("Un second compte root ({name}) sur {node}"),
+        "comptes" if added && g.key.starts_with("user:") => format!("Un nouveau compte {name} sur {node}"),
+        "sudoers" => format!("Les droits root ont changé sur {node}"),
+        "cron" if added => format!("Une nouvelle tâche planifiée sur {node}"),
+        "systemd" if added => format!("Un nouveau service sur {node}"),
+        "ports" if added => format!("Un nouveau port ouvert sur {node}"),
+        _ => format!("Un signal d'intrusion {} sur {node}", g.severity),
+    }
+}
+
+/// « de srv-a », mais « d'infra-1 » : l'élision devant une voyelle
+fn de_node(name: &str) -> String {
+    if name.starts_with(|c: char| "aeiouyàâäéèêëîïôöùûüAEIOUYÀÂÉÈÊÎÔÛ".contains(c)) {
+        format!("d'{name}")
+    } else {
+        format!("de {name}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use argonis_client::model::IntrusionRun;
+
+    fn signal(check: &str, key: &str, change: &str, severity: &str) -> IntrusionSignal {
+        IntrusionSignal {
+            id: 1,
+            node: "srv-a".into(),
+            check: check.into(),
+            key: key.into(),
+            change: change.into(),
+            severity: severity.into(),
+            title: "libellé".into(),
+            status: "open".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_grave_open_signal_takes_the_title() {
+        let key = signal("cles-ssh", "key:root:SHA256:abc", "added", "critique");
+        assert_eq!(breach_title(&key), "Une clé SSH inconnue sur root de srv-a");
+        let on_infra = IntrusionSignal { node: "infra-1".into(), ..key.clone() };
+        assert_eq!(breach_title(&on_infra), "Une clé SSH inconnue sur root d'infra-1");
+        assert_eq!(
+            breach_title(&signal("comptes", "uid0:toor", "rule", "critique")),
+            "Un second compte root (toor) sur srv-a"
+        );
+        assert_eq!(
+            breach_title(&signal("comptes", "user:alice", "added", "haute")),
+            "Un nouveau compte alice sur srv-a"
+        );
+        assert_eq!(
+            breach_title(&signal("ports", "port:tcp:4444", "added", "haute")),
+            "Un nouveau port ouvert sur srv-a"
+        );
+        assert_eq!(
+            breach_title(&signal("ports", "port:tcp:4444", "removed", "haute")),
+            "Un signal d'intrusion haute sur srv-a"
+        );
+
+        let low = signal("cron", "cron:/etc/cron.d/x", "added", "moyenne");
+        let mut taken = signal("sudoers", "sudoers:/etc/sudoers", "modified", "critique");
+        taken.status = "in_progress".into();
+        // Une gravité moyenne, ou un signal pris en main, ne prend pas le titre
+        let quiet = IntrusionReport { signals: vec![low.clone(), taken], ..Default::default() };
+        assert_eq!(breach(&quiet), None);
+        let high = IntrusionSignal { id: 2, ..signal("ports", "port:tcp:4444", "added", "haute") };
+        let report =
+            IntrusionReport { signals: vec![low, high, IntrusionSignal { id: 3, ..key }], ..Default::default() };
+        let b = breach(&report).unwrap();
+        assert_eq!((b.id, b.more, b.detail.as_str()), (3, 1, "libellé"), "le critique d'abord");
+    }
 
     fn node(at: &str, ok: bool) -> IntrusionNode {
         IntrusionNode {

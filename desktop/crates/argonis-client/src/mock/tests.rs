@@ -176,6 +176,25 @@ fn session_renews_then_revocation_ends_it() {
 }
 
 #[test]
+fn a_folder_device_reads_its_folder_and_is_refused_the_fleet() {
+    let srv = MockServer::start("test").unwrap();
+    let (profile, mut conn) = approved(&srv);
+    srv.limit_device(&profile.device_id, "clients");
+    let s = conn.summary().unwrap();
+    assert_eq!(s.limited_to(), Some("clients"));
+    assert!(s.nodes.is_empty() && s.last_scan.is_none(), "la synthèse tait la flotte");
+    assert!(conn.actions().is_ok() && conn.findings(&FindingFilter::default()).is_ok());
+    let e = conn.intrusion(false).err().unwrap();
+    assert_eq!(e.api_code(), Some(&ApiCode::Forbidden));
+    assert_eq!(e.limited_folder().as_deref(), Some("clients"));
+    assert!(conn.decide_action("x", "open", "", "").err().unwrap().limited_folder().is_some());
+    // Ni nouveau défi ni déconnexion : la session tient
+    assert!(conn.summary().is_ok());
+    let challenges = srv.requests().iter().filter(|r| *r == "POST /api/v1/session/challenge").count();
+    assert_eq!(challenges, 1);
+}
+
+#[test]
 fn forget_revokes_device() {
     let srv = MockServer::start("test").unwrap();
     srv.set_auto_approve(true);

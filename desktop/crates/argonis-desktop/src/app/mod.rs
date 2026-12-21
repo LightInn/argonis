@@ -162,6 +162,36 @@ pub struct ServerView {
     pub last_poll: Option<Instant>,
     /// Tri de la liste des failles : (clé de colonne, décroissant).
     pub sort: (u8, bool),
+    /// Cet appareil ne lit qu'un dossier (v0.19) : son nom, vide s'il n'a pas été dit. Les
+    /// fonctions de toute la flotte (historique, intrusions) et l'écriture sont masquées, sans
+    /// nouvel essai ni déconnexion : ce n'est ni une panne ni un serveur injoignable.
+    pub limited: Option<String>,
+}
+
+impl ServerView {
+    /// Cet appareil ne lit qu'un dossier
+    #[must_use]
+    pub const fn is_limited(&self) -> bool {
+        self.limited.is_some()
+    }
+
+    /// Retient le dossier d'un accès limité ; un dossier déjà connu reste si le nouveau est muet
+    fn limit(&mut self, folder: &str) {
+        if folder.is_empty() && self.limited.as_ref().is_some_and(|f| !f.is_empty()) {
+            return;
+        }
+        self.limited = Some(folder.to_owned());
+    }
+}
+
+/// « Cet accès ne voit que le dossier clients » : ce que dit le desktop d'un appareil limité
+#[must_use]
+pub fn limited_sentence(folder: &str) -> String {
+    if folder.is_empty() {
+        "Cet accès ne voit qu'un dossier".to_owned()
+    } else {
+        format!("Cet accès ne voit que le dossier {folder}")
+    }
 }
 
 impl Default for ServerView {
@@ -193,6 +223,7 @@ impl Default for ServerView {
             last_refresh: None,
             last_poll: None,
             sort: (pages::findings::COL_PRIORITY, true),
+            limited: None,
         }
     }
 }
@@ -314,6 +345,12 @@ pub fn describe(e: &Error) -> String {
     use argonis_client::error::ApiCode::{
         Expired, Internal, InvalidCode, Pending, RateLimited, Rejected, Revoked, Unauthorized,
     };
+    if let Some(folder) = e.limited_folder() {
+        return format!(
+            "{} : cette fonction couvre toute la flotte ou modifie le serveur, elle demande un accès complet.",
+            limited_sentence(&folder)
+        );
+    }
     let s = match (e, e.api_code()) {
         (_, Some(InvalidCode)) => {
             "Code d'appairage faux, expiré ou déjà utilisé : affichez un nouveau QR code dans le dashboard."
@@ -600,7 +637,10 @@ impl App {
         self.view(id).loading += 1;
         self.spawn(move || Msg::Plan(id3, sync::lock(&c).actions()));
         self.load_findings(id);
-        self.refresh_intrusion(id);
+        // Un appareil limité à un dossier ne lit pas les intrusions (toute la flotte) : ni essai
+        if !self.view(id).is_limited() {
+            self.refresh_intrusion(id);
+        }
     }
 
     /// Actualise seulement le résumé et le plan (les projets non ouverts n'ont pas besoin de la liste).
@@ -855,6 +895,7 @@ impl App {
                     self.notify(text);
                     self.refresh_summary(&id);
                 }
+                Err(e) if self.limited_refusal(&id, &e) => {}
                 Err(e) => self.fail(decision_failure(&e)),
             },
             Msg::Vuln(id, r) => self.on_vuln(&id, r),
@@ -958,6 +999,9 @@ impl App {
         v.loading = v.loading.saturating_sub(1);
         match r {
             Ok(s) => {
+                if let Some(f) = s.limited_to() {
+                    v.limit(f);
+                }
                 v.summary = Some(s);
                 v.error = None;
                 v.unreachable = None;
@@ -1083,6 +1127,7 @@ impl App {
                 self.notify(text);
                 self.refresh_intrusion(id);
             }
+            Err(e) if self.limited_refusal(id, &e) => self.view(id).intrusion_busy = false,
             Err(e) => {
                 self.view(id).intrusion_busy = false;
                 let stale = matches!(e.api_code(), Some(argonis_client::error::ApiCode::Other(c)) if c == "stale");
@@ -1142,8 +1187,22 @@ impl App {
         }
     }
 
+    /// Une écriture refusée à un appareil limité à un dossier : un avertissement qui le dit,
+    /// pas une erreur ; la fonction est désormais masquée. Rend `false` pour toute autre erreur.
+    fn limited_refusal(&mut self, id: &str, e: &Error) -> bool {
+        let Some(folder) = e.limited_folder() else { return false };
+        self.view(id).limit(&folder);
+        self.warn(describe(e));
+        true
+    }
+
     fn on_error(&mut self, id: &str, e: &Error) {
         use argonis_client::error::ApiCode;
+        // Un appareil limité à un dossier : la fonction se masque, ce n'est pas une panne
+        if let Some(folder) = e.limited_folder() {
+            self.view(id).limit(&folder);
+            return;
+        }
         let status = match e.api_code() {
             Some(ApiCode::Pending) => Some(DeviceStatus::Pending),
             Some(ApiCode::Rejected) => Some(DeviceStatus::Rejected),
@@ -1335,6 +1394,23 @@ mod tests {
         assert!(decision_failure(&api(404, "geste inconnu ou déjà fait")).contains("plus dans le plan"));
         let old = api(404, "le serveur a répondu 404 Not Found");
         assert!(decision_failure(&old).contains("mettez-le à jour"), "{}", decision_failure(&old));
+    }
+
+    #[test]
+    fn a_folder_device_is_limited_not_broken() {
+        let e = Error::Api {
+            status: 403,
+            code: ApiCode::Forbidden,
+            message: "appareil limité au dossier clients : route de toute la flotte, ou écriture".into(),
+        };
+        assert!(!unreachable(&e));
+        assert!(describe(&e).starts_with("Cet accès ne voit que le dossier clients"), "{}", describe(&e));
+        let mut v = ServerView::default();
+        v.limit("clients");
+        // Un refus muet ne fait pas oublier le dossier déjà connu
+        v.limit("");
+        assert_eq!(v.limited.as_deref(), Some("clients"));
+        assert_eq!(limited_sentence(""), "Cet accès ne voit qu'un dossier");
     }
 
     const PIN: &str =

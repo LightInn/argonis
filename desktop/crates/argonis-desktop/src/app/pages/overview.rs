@@ -17,7 +17,8 @@ use eframe::egui;
 
 use super::server;
 use crate::app::need::{Need, plural};
-use crate::app::{App, GestureDecision};
+use crate::app::{App, GestureDecision, Page};
+use crate::common::intrusion::{self, Breach};
 use crate::common::time;
 use crate::ui::icons::Icon;
 use crate::ui::widgets::{self as w, ButtonKind};
@@ -30,6 +31,8 @@ enum Go {
     Server(String),
     /// Décider d'un geste entier
     Decide(GestureDecision),
+    /// Le signal d'intrusion qui a pris le titre
+    Intrusions,
 }
 
 /// Un autre serveur appairé qui demande quelque chose : (identifiant, nom, ce qu'il demande)
@@ -39,12 +42,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(id) = server::gate(app, ui) else { return };
     let Some(profile) = app.profile(&id).cloned() else { return };
     let Some(s) = app.view(&id).summary.clone() else { return };
-    let (busy, error, plan, unsupported) = {
-        let v = app.view(&id);
-        // Une erreur du plan reste dite même quand le résumé, lui, est revenu
-        let error = v.error.clone().or_else(|| v.plan_error.clone().filter(|_| v.plan.is_none()));
-        (v.loading > 0 || v.connecting, error, v.plan.clone(), v.plan_unsupported)
-    };
+    let now = Now::of(app.view(&id));
+    // Un appareil limité à un dossier ne décide de rien : il lit
+    let decide = now.plan.as_ref().is_some_and(Plan::decisions) && now.limited.is_none();
     let others = others(app, &id);
     let show_band = app.settings.landscape && !app.settings.sober;
     let mut go: Option<Go> = None;
@@ -62,8 +62,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 go = g;
             }
         };
-        let head =
-            Head { label: profile.label(), s: &s, plan: plan.as_ref(), unsupported, busy, error: error.as_deref() };
+        let head = Head::of(profile.label(), &s, &now);
         w::enter_block(ui, next(), |ui| {
             let (r, g) = header(ui, &head, &others);
             (refresh, retry) = r;
@@ -72,14 +71,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if show_band {
             w::enter_block(ui, next(), |ui| band(ui, &s));
         }
-        if unsupported {
+        if now.unsupported {
             w::enter_block(ui, next(), |ui| keep(old_server(ui, &s)));
-        } else if let Some(plan) = &plan {
+        } else if let Some(plan) = &now.plan {
             for (i, part) in parts(plan).iter().enumerate() {
-                w::enter_block(ui, next(), |ui| keep(section(ui, i, part, plan.decisions())));
+                w::enter_block(ui, next(), |ui| keep(section(ui, i, part, decide)));
             }
-            w::enter_block(ui, next(), |ui| keep(decided(ui, plan)));
-            w::enter_block(ui, next(), |ui| keep(upkeep(ui, plan)));
+            w::enter_block(ui, next(), |ui| keep(decided(ui, plan, decide)));
+            w::enter_block(ui, next(), |ui| keep(upkeep(ui, plan, decide)));
             w::enter_block(ui, next(), |ui| notes(ui, plan));
             w::enter_block(ui, next(), |ui| keep(foot(ui, &s, plan)));
         }
@@ -119,6 +118,31 @@ fn follow(app: &mut App, id: &str, go: Go) {
         }
         Go::Server(other) => app.select(&other),
         Go::Decide(d) => app.decide_action(id, d),
+        Go::Intrusions => app.go(Page::Intrusions),
+    }
+}
+
+/// Ce que la page lit de la vue du serveur ouvert, le temps d'une image
+struct Now {
+    busy: bool,
+    error: Option<String>,
+    plan: Option<Plan>,
+    unsupported: bool,
+    limited: Option<String>,
+    breach: Option<Breach>,
+}
+
+impl Now {
+    fn of(v: &crate::app::ServerView) -> Self {
+        Self {
+            busy: v.loading > 0 || v.connecting,
+            // Une erreur du plan reste dite même quand le résumé, lui, est revenu
+            error: v.error.clone().or_else(|| v.plan_error.clone().filter(|_| v.plan.is_none())),
+            plan: v.plan.clone(),
+            unsupported: v.plan_unsupported,
+            limited: v.limited.clone(),
+            breach: v.intrusion.as_ref().and_then(intrusion::breach),
+        }
     }
 }
 
@@ -130,6 +154,25 @@ struct Head<'a> {
     unsupported: bool,
     busy: bool,
     error: Option<&'a str>,
+    /// Cet appareil ne lit qu'un dossier (v0.19) : son nom, vide s'il n'a pas été dit
+    limited: Option<&'a str>,
+    /// Un signal d'intrusion grave ouvert : il prend le titre
+    breach: Option<&'a Breach>,
+}
+
+impl<'a> Head<'a> {
+    fn of(label: &'a str, s: &'a Summary, now: &'a Now) -> Self {
+        Self {
+            label,
+            s,
+            plan: now.plan.as_ref(),
+            unsupported: now.unsupported,
+            busy: now.busy,
+            error: now.error.as_deref(),
+            limited: now.limited.as_deref(),
+            breach: now.breach.as_ref(),
+        }
+    }
 }
 
 /// Le titre (ce qu'il y a à faire), la phrase qui le complète, l'erreur éventuelle, les
@@ -138,13 +181,15 @@ struct Head<'a> {
 fn header(ui: &mut egui::Ui, h: &Head<'_>, others: &[Other]) -> ((bool, bool), Option<Go>) {
     let (mut refresh, mut retry, mut go) = (false, false, None);
     let title = match h.plan {
+        // Une intrusion grave en cours passe avant toute faille, comme l'Aperçu du dashboard
+        _ if h.breach.is_some() => h.breach.map(|b| b.title.clone()).unwrap_or_default(),
         Some(p) if p.urgent_count() > 0 => Need::Urgent(p.urgent_count()).sentence(),
         // Ce qui n'a pas été lu n'est pas sain : le verdict ne vaut que pour ce qui l'a été
-        Some(p) if p.useful() > 0 && unread(p) => {
+        Some(p) if p.useful() > 0 && p.unread() => {
             format!("{} {} à faire", p.useful(), plural(p.useful(), "geste", "gestes"))
         }
         Some(p) if p.useful() > 0 => Need::Todo(p.useful()).sentence(),
-        Some(p) if unread(p) => "Rien à corriger dans ce qui a été lu".to_owned(),
+        Some(p) if p.unread() => "Rien à corriger dans ce qui a été lu".to_owned(),
         Some(p) if p.actions.iter().any(Action::decided) => "Rien d'autre à faire : le reste est décidé".to_owned(),
         Some(p) if !p.actions.is_empty() => "Rien à faire qui vous concerne".to_owned(),
         Some(_) => "Rien à faire".to_owned(),
@@ -162,6 +207,14 @@ fn header(ui: &mut egui::Ui, h: &Head<'_>, others: &[Other]) -> ((bool, bool), O
             refresh = true;
         }
     });
+    if let Some(b) = h.breach
+        && breach_line(ui, b)
+    {
+        go = Some(Go::Intrusions);
+    }
+    if let Some(folder) = h.limited {
+        limited_line(ui, folder);
+    }
     if let Some(p) = h.plan
         && let Some(g) = plan_line(ui, p)
     {
@@ -216,9 +269,36 @@ fn plan_line(ui: &mut egui::Ui, p: &Plan) -> Option<Go> {
     go
 }
 
-/// Des cibles ou des sources non lues (gestes `unread`)
-fn unread(p: &Plan) -> bool {
-    p.actions.iter().any(|a| a.unread.is_some())
+/// Le signal d'intrusion qui a pris le titre : ce qui le distingue, les autres signaux graves,
+/// et un seul lien vers lui. Rend vrai au clic.
+fn breach_line(ui: &mut egui::Ui, b: &Breach) -> bool {
+    let text = match b.more {
+        0 => b.detail.clone(),
+        n => format!("{}  ·  et {n} {}", b.detail, plural(n, "autre signal grave", "autres signaux graves")),
+    };
+    let mut clicked = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::S2;
+        ui.label(theme::T_SM.rich(text, theme::ROSE));
+        clicked = ui.link(theme::T_SM.rich("Voir le signal", theme::PRIMARY)).clicked();
+    });
+    ui.add_space(theme::S3);
+    clicked
+}
+
+/// Un appareil limité à un dossier : ce qu'il voit, dit une fois, sans rien d'une panne
+fn limited_line(ui: &mut egui::Ui, folder: &str) {
+    w::card_with(ui, theme::PANEL, theme::BORDER, theme::S3, |ui| {
+        ui.horizontal(|ui| {
+            w::icon_square(ui, Icon::Lock, 14.0, theme::SUB2);
+            let text = format!(
+                "{} : ses failles et son plan, en lecture seule. Machines, analyses, historique et intrusions demandent un accès complet.",
+                crate::app::limited_sentence(folder)
+            );
+            ui.add(egui::Label::new(theme::T_SM.rich(text, theme::SUB2)).wrap());
+        });
+    });
+    ui.add_space(theme::S2);
 }
 
 /// La réserve du verdict : ce qu'Argonis n'a pas pu lire, nommé, comme l'Aperçu du dashboard
@@ -372,7 +452,7 @@ fn cards(ui: &mut egui::Ui, key: (&str, usize), acts: &[&Action], show: Show) ->
 }
 
 /// Les gestes décidés : hors des urgents tant que la décision tient, repliés sous une ligne
-fn decided(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
+fn decided(ui: &mut egui::Ui, plan: &Plan, decide: bool) -> Option<Go> {
     let acts: Vec<&Action> = plan.actions.iter().filter(|a| a.decided()).collect();
     if acts.is_empty() {
         return None;
@@ -385,14 +465,14 @@ fn decided(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
         ui,
         |ui| {
             ui.add_space(theme::S2);
-            go = cards(ui, ("decided", 0), &acts, Show { open: false, decide: true });
+            go = cards(ui, ("decided", 0), &acts, Show { open: false, decide });
         },
     );
     go
 }
 
 /// L'entretien : les gestes qui ne corrigent que du bruit, repliés sous une ligne
-fn upkeep(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
+fn upkeep(ui: &mut egui::Ui, plan: &Plan, decide: bool) -> Option<Go> {
     let acts: Vec<&Action> = plan.actions.iter().filter(|a| a.upkeep()).collect();
     if acts.is_empty() {
         return None;
@@ -407,7 +487,7 @@ fn upkeep(ui: &mut egui::Ui, plan: &Plan) -> Option<Go> {
         ui,
         |ui| {
             ui.add_space(theme::S2);
-            go = cards(ui, ("upkeep", 0), &acts, Show { open: false, decide: plan.decisions() });
+            go = cards(ui, ("upkeep", 0), &acts, Show { open: false, decide });
         },
     );
     go
@@ -748,7 +828,8 @@ fn eol_gain(a: &Action) -> String {
     let pro = a.os.as_ref().is_some_and(|o| o.phase == "pro");
     match a.os.as_ref().map_or(0, |o| o.waiting) {
         0 if pro => "correctifs avec Ubuntu Pro seulement".to_owned(),
-        0 => "système plus suivi".to_owned(),
+        // Aucune faille en attente n'est pas aucune faille : elles ne sont plus publiées (v0.19)
+        0 => "système plus suivi, ses failles ne sont plus publiées".to_owned(),
         n if pro => format!("{n} {} sans correctif gratuit", plural(n as usize, "faille", "failles")),
         n => format!("{n} {} sans correctif à venir", plural(n as usize, "faille", "failles")),
     }
@@ -758,9 +839,12 @@ fn eol_gain(a: &Action) -> String {
 /// inconnues
 fn unread_gain(a: &Action) -> String {
     match a.unread.as_ref().and_then(|u| u.source.as_ref()) {
-        Some(s) if s.failures == 0 && s.unread > 0 => {
+        Some(s) if s.partial() => {
             format!("{} {}", s.unread, plural(s.unread as usize, "instance non lue", "instances non lues"))
         }
+        // Présente mais coupée par la configuration (v0.19) : la commande la rallume
+        Some(s) if s.off() && s.kind == "coolify" => "projets Coolify non reliés".to_owned(),
+        Some(s) if s.off() => "source présente, coupée par la configuration".to_owned(),
         Some(_) => "source non lue".to_owned(),
         None => {
             let n = a.targets.len().max(1);
@@ -815,12 +899,20 @@ fn vulns(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, 
     egui::CollapsingHeader::new(theme::T_XS.rich("Voir les failles", theme::SUB)).id_salt(("act_vulns", key)).show(
         ui,
         |ui| {
+            // Un geste de dépendances range chaque faille sous son paquet (v0.19), comme le dashboard
+            for p in &a.packages {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::S2;
+                    let ink = if p.exploited { theme::ROSE } else { theme::SUB2 };
+                    ui.label(theme::T_XS.rich(package_line(p), ink));
+                    go = vuln_links(ui, &p.vulns).or_else(|| go.take());
+                });
+            }
+            if !a.packages.is_empty() {
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
-                for v in &a.vulns {
-                    if ui.link(theme::T_MONO_XS.rich(v, theme::SUB2)).clicked() {
-                        go = Some(Go::Vuln(v.clone()));
-                    }
-                }
+                go = vuln_links(ui, &a.vulns);
                 let more = a.fixes as usize - a.vulns.len().min(a.fixes as usize);
                 if more > 0 {
                     ui.label(theme::T_XS.rich(format!("et {more} autres"), theme::SUB));
@@ -829,6 +921,23 @@ fn vulns(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug + Copy, 
         },
     );
     go
+}
+
+/// Un lien par faille ; le clic en ouvre la fiche
+fn vuln_links(ui: &mut egui::Ui, ids: &[String]) -> Option<Go> {
+    let mut go = None;
+    for v in ids {
+        if ui.link(theme::T_MONO_XS.rich(v, theme::SUB2)).clicked() {
+            go = Some(Go::Vuln(v.clone()));
+        }
+    }
+    go
+}
+
+/// « log4j-core 2.14.1 → 2.25.4 (dans /app/lib/log4j-core-2.14.1.jar) : »
+fn package_line(p: &argonis_client::model::ActionPackage) -> String {
+    let at = if p.r#where.is_empty() { String::new() } else { format!(" (dans {})", p.r#where) };
+    format!("{} {} → {}{at} :", p.name, p.from, p.to)
 }
 
 /// Le bandeau du pré : une lanterne par faille critique ouverte, des lucioles pendant une
@@ -941,7 +1050,7 @@ mod tests {
         assert_eq!(gain(&a("argonis")), "mise à jour d'Argonis");
         assert_eq!(gain(&a("backup")), "sauvegarde à mettre en place");
         assert_eq!(gain(&a("coverage")), "nœuds sans Argonis");
-        assert_eq!(gain(&a("os_eol")), "système plus suivi");
+        assert_eq!(gain(&a("os_eol")), "système plus suivi, ses failles ne sont plus publiées");
         let os = argonis_client::model::ActionOs { phase: "ended".into(), waiting: 4, ..Default::default() };
         assert_eq!(gain(&Action { os: Some(os), ..a("os_eol") }), "4 failles sans correctif à venir");
         // Ubuntu après sa maintenance standard : les correctifs viennent, mais payants
@@ -975,7 +1084,7 @@ mod tests {
         };
         assert_eq!(gain(&targets), "2 cibles non lues");
         let p = Plan { actions: vec![source(2, 0), targets], ..Default::default() };
-        assert!(unread(&p));
+        assert!(p.unread());
         assert_eq!(
             unread_line(&p).as_deref(),
             Some("Kubernetes du cluster prod non lu, 2 cibles non lues : leurs failles sont inconnues, pas absentes.")
@@ -986,6 +1095,44 @@ mod tests {
             unread_line(&one).as_deref(),
             Some("Kubernetes du cluster prod non lu : ses failles sont inconnues, pas absentes.")
         );
+        // v0.19 : présente mais coupée par la configuration (ni échec ni instance non lue)
+        assert_eq!(gain(&source(0, 0)), "source présente, coupée par la configuration");
+        let off = Plan { actions: vec![source(0, 0)], ..Default::default() };
+        assert_eq!(
+            unread_line(&off).as_deref(),
+            Some("Kubernetes du cluster prod non lu : ses failles sont inconnues, pas absentes.")
+        );
+    }
+
+    #[test]
+    fn a_system_out_of_support_without_waiting_flaws_is_not_said_clean() {
+        let eol = |waiting| Action {
+            kind: "os_eol".into(),
+            os: Some(argonis_client::model::ActionOs { phase: "ended".into(), waiting, ..Default::default() }),
+            ..Default::default()
+        };
+        assert_eq!(gain(&eol(0)), "système plus suivi, ses failles ne sont plus publiées");
+        assert_eq!(gain(&eol(3)), "3 failles sans correctif à venir");
+    }
+
+    #[test]
+    fn a_dependency_package_names_its_target_version_and_file() {
+        let p = argonis_client::model::ActionPackage {
+            name: "log4j-core".into(),
+            from: "2.14.1".into(),
+            to: "2.25.4".into(),
+            r#where: "/app/lib/log4j-core-2.14.1.jar".into(),
+            ..Default::default()
+        };
+        assert_eq!(package_line(&p), "log4j-core 2.14.1 → 2.25.4 (dans /app/lib/log4j-core-2.14.1.jar) :");
+        let declared = argonis_client::model::ActionPackage { r#where: String::new(), ..p };
+        assert_eq!(package_line(&declared), "log4j-core 2.14.1 → 2.25.4 :");
+    }
+
+    #[test]
+    fn an_exposure_to_check_stays_to_do_as_on_the_dashboard() {
+        let a = Action { kind: "expose".into(), to_check: true, relevant: Some(0), ..Default::default() };
+        assert!(a.useful() && !a.upkeep());
     }
 
     #[test]

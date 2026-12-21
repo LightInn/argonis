@@ -108,6 +108,8 @@ argonis_open_pr changent l'état du serveur ou de GitHub. N'en appelez aucun san
 l'utilisateur pour cet appel-là (ce qui va changer, et pourquoi) : une analyse ou une recommandation n'est pas un \
 accord.
 
+Accès limité à un dossier (v0.19) : un poste peut être appairé pour lire un seul dossier. argonis_summary porte alors limited_to (le dossier) et access ; seuls argonis_summary, argonis_findings, argonis_vuln, argonis_remediation et argonis_actions répondent, le reste (historique, intrusions, réglages, veille, toute écriture) est refusé. Dites « cet accès ne voit que le dossier X », jamais une panne ni un serveur injoignable, et ne réessayez pas.
+
 Plusieurs serveurs peuvent être appairés : argonis_servers les liste ; chaque outil accepte server (nom ou \
 identifiant), sinon le premier serveur approuvé est utilisé. Les dates sont en RFC3339 UTC.";
 
@@ -174,7 +176,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_actions",
             title: "Plan d'action",
-            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Présentez ces gestes, pas des listes de failles. Chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. kind service : un service de la machine (PostgreSQL, MongoDB…) ; fixes à 0 et service.migrate : sa branche n'est plus maintenue, la migration se prépare (pas de commande). decision : le geste est décidé (en cours, reporté, risque accepté) ; tant que lapsed est faux, il n'est plus à faire : dites-le à part avec sa raison (decided les compte) ; lapsed : la décision est tombée (why), le geste est de nouveau à faire. Sans faille corrigée (fixes à 0) : expose (fermer une base ouverte sur Internet ; to_check : seulement vérifier qu'elle est joignable, pas urgent), harden (un réglage dangereux), restart (une mise à jour installée attend un redémarrage). verify : la commande qui vérifie après coup. projects : plusieurs projets reconstruits par un seul geste. auto.state pending : la machine installera seule ces correctifs, rien à faire ; stalled : ses mises à jour automatiques ne passent plus. Entretien, jamais urgent, à présenter en dernier : argonis (des machines ont une version d'Argonis en retard, command : sudo argonis update), backup (une base sans sauvegarde trouvée ; sauvegardée ailleurs, instantané de l'hébergeur par exemple : une décision accepted avec cette raison, sur accord de l'utilisateur), coverage (des nœuds d'un cluster sans Argonis). os_eol : un système que la sécurité ne suit plus (os.phase ended, ou pro pour Ubuntu Pro) ; os.waiting : ses failles qui n'auront plus de correctif, la migration est le seul geste ; waiting_never (à la racine) les compte parmi waiting ; waiting_never_paid : l'un de ces systèmes a encore un support payant (ELTS de Debian, Ubuntu Pro) : « jamais » s'entend hors de lui, à dire. waiting_followed (v0.18) : parmi waiting, celles qui attendent sur un système encore suivi ; une faille peut être des deux, le reste n'est donc pas waiting - waiting_never. unread (entretien, jamais urgent) : ce qu'Argonis n'a pas pu lire, des cibles (unread.cause_label, registry ou node, images) ou une source entière (unread.source : label, cause, failures analyses d'affilée ; failures à 0 et unread : des instances non lues) ; leurs failles sont inconnues, pas absentes : tant qu'il en reste, ne dites pas « rien à faire » mais « rien à corriger dans ce qui a été lu », en nommant ce qui ne l'a pas été. service.reach : voir le vocabulaire (internet, check, local).",
+            description: "À appeler en premier : ce qu'il y a à faire, geste par geste, urgents d'abord. Présentez ces gestes, pas des listes de failles. Chaque action dit quoi faire et où, combien de failles elle corrige (fixes, dont exploited ; relevant : celles qui vous concernent, à zéro c'est de l'entretien, à présenter en dernier), les étapes, la commande et les liens. waiting : failles sans correctif publié, rien à faire. no_repo : aucun dépôt d'infrastructure connecté, à dire une fois (Réglages, Connecteurs), pas à chaque geste ; notes : remarques générales d'un geste, à dire une fois. series_change : la seule montée est un changement de série, à préparer à part. kind service : un service de la machine (PostgreSQL, MongoDB…) ; fixes à 0 et service.migrate : sa branche n'est plus maintenue, la migration se prépare (pas de commande). decision : le geste est décidé (en cours, reporté, risque accepté) ; tant que lapsed est faux, il n'est plus à faire : dites-le à part avec sa raison (decided les compte) ; lapsed : la décision est tombée (why), le geste est de nouveau à faire. Sans faille corrigée (fixes à 0) : expose (fermer une base ouverte sur Internet ; to_check : seulement vérifier qu'elle est joignable, pas urgent), harden (un réglage dangereux), restart (une mise à jour installée attend un redémarrage). verify : la commande qui vérifie après coup. projects : plusieurs projets reconstruits par un seul geste. auto.state pending : la machine installera seule ces correctifs, rien à faire ; stalled : ses mises à jour automatiques ne passent plus. Entretien, jamais urgent, à présenter en dernier : argonis (des machines ont une version d'Argonis en retard, command : sudo argonis update), backup (une base sans sauvegarde trouvée ; sauvegardée ailleurs, instantané de l'hébergeur par exemple : une décision accepted avec cette raison, sur accord de l'utilisateur), coverage (des nœuds d'un cluster sans Argonis). os_eol : un système que la sécurité ne suit plus (os.phase ended, ou pro pour Ubuntu Pro) ; os.waiting : ses failles qui n'auront plus de correctif, la migration est le seul geste ; waiting_never (à la racine) les compte parmi waiting ; waiting_never_paid : l'un de ces systèmes a encore un support payant (ELTS de Debian, Ubuntu Pro) : « jamais » s'entend hors de lui, à dire. waiting_followed (v0.18) : parmi waiting, celles qui attendent sur un système encore suivi ; une faille peut être des deux, le reste n'est donc pas waiting - waiting_never. unread (entretien, jamais urgent) : ce qu'Argonis n'a pas pu lire, des cibles (unread.cause_label, registry ou node, images) ou une source entière (unread.source : label, cause, failures analyses d'affilée ; failures à 0 et unread : des instances non lues) ; leurs failles sont inconnues, pas absentes : tant qu'il en reste, ne dites pas « rien à faire » mais « rien à corriger dans ce qui a été lu », en nommant ce qui ne l'a pas été. service.reach : voir le vocabulaire (internet, check, local). packages (v0.19, gestes deps) : les paquets à monter, les plus pressants d'abord : name, from → to (la version qui corrige toutes ses failles, vulns), where (le fichier copié dans l'image à remplacer, sans manifeste ni lockfile : command est alors vide), exploited ; nommez-les (« log4j-core 2.14.1 → 2.25.4 »). os_eol sans faille en attente (os.waiting à 0) : ses nouvelles failles ne sont même plus publiées, n'en voir aucune ne veut pas dire qu'il n'y en a pas. unread.source sans échec ni instance non lue (failures et unread à 0) : la source est présente mais coupée par la configuration (Docker ou k3s installés après Argonis : la commande la rallume ; Coolify non relié : ses conteneurs sont lus, sans leurs projets).",
             props: json!({
                 "project": s("string", "restreindre à un projet (champ project des actions)"),
                 "target": s("string", "restreindre à une cible (target_id)"),
@@ -317,7 +319,7 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_intrusion",
             title: "Contrôles d'intrusion",
-            description: "Les contrôles d'intrusion : par machine, le dernier passage, la référence (validated ; pending_entries classés expected ou à regarder, avec reason ; pending_review / pending_expected les comptent), les contrôles impossibles (unreadable) ou indisponibles ici (unavailable), et unverified (le motif quand on ne peut pas dire la machine propre) ; state : watch, unverified, pending (référence à valider), monitored (v0.18 : surveillée, des éléments attendent encore la relecture ; un état inconnu se lit pending), healthy, et fleet.summary la phrase du parc ; puis les signaux, du plus grave au moins grave. Ne dites jamais « propre » d'une machine unverified.",
+            description: "Les contrôles d'intrusion : par machine, le dernier passage, la référence (validated ; pending_entries classés expected ou à regarder, avec reason ; pending_review / pending_expected les comptent), les contrôles impossibles (unreadable) ou indisponibles ici (unavailable), et unverified (le motif quand on ne peut pas dire la machine propre) ; state : watch, unverified, pending (référence à valider), monitored (v0.18 : surveillée, des éléments attendent encore la relecture ; un état inconnu se lit pending), healthy, et fleet.summary la phrase du parc ; puis les signaux, du plus grave au moins grave. Ne dites jamais « propre » d'une machine unverified. Un signal critique ou haut encore open (personne ne s'en occupe) passe avant toute faille : dites-le en premier, en une phrase (« Une clé SSH inconnue sur root de srv-a »), comme le titre de l'Aperçu du dashboard.",
             props: json!({
                 "node": s("string", "une machine (nom vu dans nodes) ; vide : toutes"),
                 "closed": s("boolean", "inclure aussi les signaux clos (acceptés, faux positifs)"),
@@ -465,7 +467,11 @@ impl Hub {
                 Ok(v)
             }
             Err(e) => {
-                self.conns.remove(&p.device_id);
+                // Un appareil limité à un dossier garde sa session : la route lui est fermée, rien
+                // n'est en panne (ni nouvel essai ni déconnexion)
+                if e.limited_folder().is_none() {
+                    self.conns.remove(&p.device_id);
+                }
                 Err(explain(&p, &e))
             }
         }
@@ -477,7 +483,7 @@ impl Hub {
         match name {
             "argonis_guide" => Ok(self.tool_guide()),
             "argonis_servers" => self.servers(),
-            "argonis_summary" => self.read(a.server, &["api", "v1", "summary"], &[]),
+            "argonis_summary" => self.tool_summary(&a),
             "argonis_actions" => self.tool_actions(&a),
             "argonis_history" => self.tool_history(&a),
             "argonis_findings" => self.tool_findings(&a),
@@ -499,6 +505,22 @@ impl Hub {
     fn tool_guide(&self) -> Value {
         let servers = self.servers().unwrap_or_else(|e| json!({"error": e}));
         json!({"guide": INSTRUCTIONS, "servers": servers})
+    }
+
+    fn tool_summary(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
+        let mut v = self.read(a.server, &["api", "v1", "summary"], &[])?;
+        // Ce client ne demande jamais de dossier : un dossier dans la réponse est celui de l'appareil
+        let folder = v.get("folder").and_then(Value::as_str).filter(|f| !f.is_empty()).map(str::to_owned);
+        if let (Some(f), Some(o)) = (folder, v.as_object_mut()) {
+            o.insert("limited_to".into(), Value::String(f.clone()));
+            o.insert(
+                "access".into(),
+                Value::String(format!(
+                    "Cet accès ne voit que le dossier {f}, en lecture : ni machines (nodes vide), ni analyses (last_scan absent),                      ni historique, intrusions, réglages ou écriture. Ne dites pas qu'aucune analyse n'a eu lieu."
+                )),
+            );
+        }
+        Ok(v)
     }
 
     fn tool_actions(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
@@ -1071,6 +1093,13 @@ fn target_digest(all: &[Value]) -> Value {
 /// Une erreur du client, en une phrase que l'assistant peut relayer.
 fn explain(p: &Profile, e: &Error) -> String {
     use argonis_client::error::ApiCode;
+    if let Some(folder) = e.limited_folder() {
+        let seen = if folder.is_empty() { "un seul dossier".to_owned() } else { format!("le dossier {folder}") };
+        return format!(
+            "{} : cet accès ne voit que {seen}. Cette fonction couvre toute la flotte ou modifie le serveur : elle demande              un accès complet. Ce n'est ni une panne ni un serveur injoignable ; dites-le ainsi à l'utilisateur, sans réessayer.",
+            p.label()
+        );
+    }
     let hint = match e.api_code() {
         Some(ApiCode::Pending) => " (appareil en attente : confirmez-le dans le dashboard Argonis)",
         Some(ApiCode::Revoked | ApiCode::Rejected) => " (appairez à nouveau ce poste depuis Argonis Desktop)",
@@ -1201,7 +1230,13 @@ mod tests {
     use super::*;
 
     fn session(lines: &[Value]) -> Vec<Value> {
+        session_with(lines, |_| {})
+    }
+
+    /// Une session sur un faux serveur préparé par `setup` (un appareil limité, par exemple)
+    fn session_with(lines: &[Value], setup: impl Fn(&argonis_client::mock::MockServer)) -> Vec<Value> {
         let (srv, store) = demo_store().unwrap();
+        setup(&srv);
         let mut hub = Hub::new(store);
         let input: String = lines.iter().map(|l| l.to_string() + "\n").collect();
         let mut out = Vec::new();
@@ -1295,6 +1330,30 @@ mod tests {
             true,
             "la liste des dépôts se demande seule"
         );
+    }
+
+    #[test]
+    fn a_folder_device_reads_its_folder_and_says_so() {
+        let out = session_with(
+            &[
+                call(1, "argonis_summary", json!({})),
+                call(2, "argonis_history", json!({})),
+                call(3, "argonis_intrusion", json!({})),
+                call(4, "argonis_actions", json!({})),
+            ],
+            |srv| srv.limit_all("clients"),
+        );
+        let s = result(&out[0]);
+        assert_eq!(s["limited_to"], "clients");
+        assert!(s["access"].as_str().unwrap().contains("Ne dites pas qu'aucune analyse"));
+        for refused in &out[1..3] {
+            assert_eq!(refused["result"]["isError"], true);
+            let text = refused["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("cet accès ne voit que le dossier clients"), "{text}");
+            assert!(!text.contains("injoignable :"), "pas une panne : {text}");
+        }
+        // La session tient : le plan se lit encore après les refus
+        assert!(result(&out[3])["actions"].is_array());
     }
 
     #[test]

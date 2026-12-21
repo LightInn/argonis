@@ -62,6 +62,10 @@ struct State {
     intrusion: IntrusionReport,
     /// Gestes sans faille corrigée, mises à jour automatiques et décisions sur des gestes
     extra: demo::Extra,
+    /// Les appareils limités à un dossier (v0.19) : le dossier, par appareil, ou pour tous
+    /// (`folder_all`, la démonstration `ARGONIS_DEMO_FOLDER`)
+    folders: HashMap<String, String>,
+    folder_all: Option<String>,
     requests: Vec<String>,
 }
 
@@ -222,6 +226,16 @@ impl MockServer {
     #[must_use]
     pub fn device_name(&self, device_id: &str) -> Option<String> {
         self.state().devices.get(device_id).map(|d| d.name.clone())
+    }
+
+    /// Limite un appareil à la lecture d'un dossier (v0.19), comme `argonis device pair --dossier`.
+    pub fn limit_device(&self, device_id: &str, folder: &str) {
+        self.state().folders.insert(device_id.to_owned(), folder.to_owned());
+    }
+
+    /// Limite tout appareil à la lecture d'un dossier : la démonstration d'un accès partagé.
+    pub fn limit_all(&self, folder: &str) {
+        self.state().folder_all = Some(folder.to_owned());
     }
 
     /// Requêtes reçues ("MÉTHODE chemin"), pour les tests.

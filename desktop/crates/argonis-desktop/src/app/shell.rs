@@ -91,14 +91,27 @@ const fn tab_icon(p: Page) -> Icon {
 struct TabState {
     page: Page,
     has_server: bool,
+    /// Le serveur ouvert ne donne à cet appareil qu'un dossier (v0.19)
+    limited: bool,
     narrow: bool,
 }
 
 impl TabState {
-    /// Les pages d'un serveur demandent un serveur ouvert ; « Projets » est toujours là
-    const fn enabled(self, page: Page) -> bool {
-        self.has_server || matches!(page, Page::Projects)
+    fn of(app: &App, narrow: bool) -> Self {
+        let limited = app.current.as_ref().and_then(|id| app.views.get(id)).is_some_and(super::ServerView::is_limited);
+        Self { page: app.page, has_server: app.current.is_some(), limited, narrow }
     }
+
+    /// Les pages d'un serveur demandent un serveur ouvert ; « Projets » est toujours là.
+    /// L'historique et les intrusions couvrent toute la flotte : masqués à un accès limité.
+    const fn enabled(self, page: Page) -> bool {
+        (self.has_server && !(self.limited && fleet_only(page))) || matches!(page, Page::Projects)
+    }
+}
+
+/// Une page de toute la flotte, fermée à un appareil limité à un dossier (v0.19)
+pub const fn fleet_only(page: Page) -> bool {
+    matches!(page, Page::History | Page::Intrusions)
 }
 
 // ---- Dock
@@ -113,7 +126,7 @@ const DOCK_TOOL: f32 = 44.0;
 /// réglages. Le mode sobre le remplace par les onglets plats de la barre du haut.
 fn dock(app: &mut App, ctx: &egui::Context) {
     let screen = ctx.content_rect();
-    let tabs = TabState { page: app.page, has_server: app.current.is_some(), narrow: screen.width() < 900.0 };
+    let tabs = TabState::of(app, screen.width() < 900.0);
     let widths: Vec<f32> = TABS.iter().map(|(_, label)| dock_item_width(ctx, label, tabs.narrow)).collect();
     let total =
         DOCK_PAD * 2.0 + widths.iter().sum::<f32>() + 2.0 * num::f32_of(TABS.len()) + 13.0 + DOCK_TOOL * 2.0 + 2.0;
@@ -395,7 +408,7 @@ fn title_bar(app: &mut App, ui: &mut egui::Ui) {
         v.loading > 0 || v.connecting
     });
     let status = app.updater.status();
-    let tabs = TabState { page: app.page, has_server: app.current.is_some(), narrow: false };
+    let tabs = TabState::of(app, false);
     let sober = app.settings.sober;
     if sober {
         w::DOCK_ROOM.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -1091,6 +1104,8 @@ fn entries(app: &App) -> Vec<Entry> {
         .collect();
     if app.current.is_none() {
         list.retain(|e| !matches!(e.cmd, Cmd::Go(Page::Overview | Page::Findings | Page::History | Page::Intrusions)));
+    } else if TabState::of(app, false).limited {
+        list.retain(|e| !matches!(e.cmd, Cmd::Go(p) if fleet_only(p)));
     }
     for profile in &app.profiles {
         list.push(Entry {

@@ -76,6 +76,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let v = app.view(&id);
         (v.intrusion.clone(), v.intrusion_unsupported, v.intrusion_busy || v.loading > 0, v.error.clone())
     };
+    if let Some(folder) = app.view(&id).limited.clone() {
+        server::limited_page(
+            ui,
+            "Intrusions",
+            &folder,
+            "Les contrôles d'intrusion couvrent les machines de toute la flotte",
+        );
+        return;
+    }
     if report.is_none() && !unsupported && !busy {
         app.refresh_intrusion(&id);
     }

@@ -194,6 +194,18 @@ pub struct Summary {
     pub noise: u32,
     /// Constats urgents parmi les pertinents seulement (v0.3).
     pub urgent_relevant: u32,
+    /// Le dossier auquel la réponse est restreinte (v0.19). Ce client ne le demande jamais : non
+    /// vide, c'est un appareil limité à ce dossier (`nodes` et `last_scan` sont alors tus).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+}
+
+impl Summary {
+    /// Le dossier auquel cet appareil est limité (v0.19), None pour un accès complet
+    #[must_use]
+    pub fn limited_to(&self) -> Option<&str> {
+        (!self.folder.is_empty()).then_some(self.folder.as_str())
+    }
 }
 
 /// Un constat : un paquet vulnérable sur une cible.
@@ -630,6 +642,10 @@ pub struct Action {
     /// Ce qu'Argonis n'a pas pu lire, pour un geste `unread` (v0.17 ; source entière : v0.18)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unread: Option<ActionUnread>,
+    /// Les paquets qu'un geste `deps` fait monter, les plus pressants d'abord (v0.19 ; vide
+    /// ailleurs, et pour un serveur plus ancien)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<ActionPackage>,
 }
 
 /// Des cibles jamais lues, ou une source entière qui ne répond pas : leurs failles sont
@@ -653,6 +669,26 @@ pub struct ActionUnread {
     pub source: Option<UnreadSource>,
 }
 
+/// Un paquet qu'un geste `deps` fait monter (v0.19).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionPackage {
+    /// Nom du paquet
+    pub name: String,
+    /// Version installée
+    pub from: String,
+    /// La plus haute version corrigée publiée : elle corrige toutes ses failles
+    pub to: String,
+    /// Le fichier à remplacer quand aucun manifeste ni lockfile ne le déclare (archive copiée
+    /// dans l'image) ; vide sinon
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub r#where: String,
+    /// Ses failles
+    pub vulns: Vec<String>,
+    /// Une de ses failles est exploitée
+    pub exploited: bool,
+}
+
 /// Une source qui n'a pas été lue en entier à sa dernière analyse (v0.18).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -667,6 +703,28 @@ pub struct UnreadSource {
     pub failures: u32,
     /// Instances listées dont les paquets n'ont pas pu être lus
     pub unread: u32,
+}
+
+impl UnreadSource {
+    /// Présente mais coupée par la configuration (v0.19 : Docker ou k3s installés après Argonis,
+    /// Coolify sans jeton) : elle répond, rien n'en a été lu (ni échec ni instance non lue)
+    #[must_use]
+    pub const fn off(&self) -> bool {
+        self.failures == 0 && self.unread == 0
+    }
+
+    /// Rien de ce qu'elle porte n'a d'inventaire à jour. Coolify coupé n'en est pas : ses
+    /// conteneurs sont lus, sans leurs projets (le dashboard ne le compte pas dans sa réserve).
+    #[must_use]
+    pub fn missing(&self) -> bool {
+        !(self.off() && self.kind == "coolify")
+    }
+
+    /// Lue en partie : elle répond, mais des instances n'ont pas été lues
+    #[must_use]
+    pub const fn partial(&self) -> bool {
+        self.failures == 0 && self.unread > 0
+    }
 }
 
 /// Le système en fin de support d'un geste `os_eol` : seulement ce que l'écran dit.
@@ -775,10 +833,11 @@ impl ActionService {
 impl Action {
     /// Le geste corrige au moins une faille qui vous concerne ; sinon c'est de l'entretien
     /// (il ne corrige que du bruit). Un serveur qui ne le dit pas : utile, par prudence. Un
-    /// geste décidé n'est plus à faire tant que la décision tient.
+    /// geste décidé n'est plus à faire tant que la décision tient. Une exposition à vérifier
+    /// reste à faire, même sans faille pertinente, comme dans le dashboard.
     #[must_use]
     pub fn useful(&self) -> bool {
-        !self.decided() && !self.maintenance() && (self.urgent || self.relevant.is_none_or(|n| n > 0))
+        !self.decided() && !self.maintenance() && (self.urgent || self.to_check || self.relevant.is_none_or(|n| n > 0))
     }
 
     /// Un geste d'entretien par nature (Argonis en retard, base sans sauvegarde, nœud sans
@@ -844,7 +903,19 @@ impl Plan {
     #[must_use]
     pub fn unread_sources(&self) -> Vec<String> {
         let sources = self.actions.iter().filter_map(|a| a.unread.as_ref()?.source.as_ref());
-        sources.map(|s| format!("{} {}", s.label, if s.failures > 0 { "non lu" } else { "lu en partie" })).collect()
+        sources
+            .filter(|s| s.missing())
+            .map(|s| format!("{} {}", s.label, if s.partial() { "lu en partie" } else { "non lu" }))
+            .collect()
+    }
+
+    /// Ce qu'Argonis n'a pas pu lire, cibles ou sources : le verdict ne vaut que pour le reste
+    #[must_use]
+    pub fn unread(&self) -> bool {
+        self.actions
+            .iter()
+            .filter_map(|a| a.unread.as_ref())
+            .any(|u| u.source.as_ref().is_none_or(UnreadSource::missing))
     }
 }
 
@@ -1114,6 +1185,23 @@ mod tests {
         assert_eq!(plan.unread_targets(), 2);
         assert_eq!(plan.unread_sources(), ["Incus de srv-a lu en partie"]);
         assert_eq!((plan.urgent_count(), plan.useful(), plan.waiting_followed), (1, 1, None));
+        assert!(plan.unread());
+    }
+
+    #[test]
+    fn a_source_cut_off_by_the_configuration_is_unread_but_coolify_is_only_unlinked() {
+        // v0.19 : Docker installé après Argonis (ARGONIS_DOCKER=false), Coolify sans jeton
+        let plan: Plan = serde_json::from_str(
+            r#"{"actions":[
+                {"kind":"unread","unread":{"cause":"source","source":{"kind":"docker","label":"Docker de srv-a","failures":0,"items":21}}},
+                {"kind":"unread","unread":{"cause":"source","source":{"kind":"coolify","label":"Coolify de srv-a"}}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(plan.unread_sources(), ["Docker de srv-a non lu"]);
+        assert!(plan.unread());
+        let coolify = Plan { actions: plan.actions[1..].to_vec(), ..Default::default() };
+        assert_eq!(coolify.unread_sources(), Vec::<String>::new());
+        assert!(!coolify.unread(), "ses conteneurs sont lus : le verdict tient");
     }
 }
 

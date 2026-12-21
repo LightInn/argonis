@@ -47,6 +47,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let v = app.view(&id);
         (v.history.clone(), v.history_q.clone(), v.history_unsupported, v.history_busy, v.error.clone())
     };
+    if let Some(folder) = app.view(&id).limited.clone() {
+        server::limited_page(ui, "Historique", &folder, "L'historique couvre toute la flotte");
+        return;
+    }
     if hist.is_none() && !unsupported && !busy {
         app.refresh_history(&id, false);
     }

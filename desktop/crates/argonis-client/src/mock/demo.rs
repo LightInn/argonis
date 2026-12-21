@@ -256,6 +256,8 @@ pub(super) fn data(instance: &str, quiet: bool) -> (Summary, Vec<Vuln>) {
         dismissed: count(all().filter(|f| is_dismissed(f)).count()),
         noise: count(all().filter(|f| f.relevance != "relevant").count()),
         urgent_relevant: count(all().filter(|f| f.relevance == "relevant" && f.priority_level == "urgent").count()),
+        // Un accès complet : le dossier n'est dit qu'à un appareil limité (routes::folder_route)
+        folder: String::new(),
     };
     (summary, vulns)
 }
@@ -812,7 +814,8 @@ pub(super) fn intrusion() -> IntrusionReport {
             .signals
             .into_iter()
             .map(|g| IntrusionSignal {
-                key: format!("demo-{}", g.id),
+                // La clé du serveur (« uid0:support ») quand la démonstration la donne
+                key: if g.key.is_empty() { format!("demo-{}", g.id) } else { g.key.clone() },
                 status: "open".into(),
                 first_seen: hours(30),
                 last_seen: hours(2),

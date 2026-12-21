@@ -90,7 +90,34 @@ fn route(st: &mut State, line: &str, ctx: &Ctx<'_>) -> Reply {
     let Some(device) = session.map(|(dev, _)| dev.clone()) else {
         return unauthorized();
     };
-    authed_route(st, &device, ctx)
+    let folder = st.folders.get(&device).or(st.folder_all.as_ref()).cloned();
+    match folder {
+        Some(f) => folder_route(st, &device, &f, ctx),
+        None => authed_route(st, &device, ctx),
+    }
+}
+
+/// Un appareil limité à un dossier (v0.19) : la synthèse, les constats, les fiches, la
+/// remédiation et le plan, rien d'autre (403 `forbidden`) ; la synthèse tait la flotte.
+fn folder_route(st: &mut State, device: &str, folder: &str, ctx: &Ctx<'_>) -> Reply {
+    match (ctx.method, ctx.segs) {
+        ("GET", ["api", "v1", "summary"]) => {
+            let (status, mut v) = summary(st);
+            if let Some(o) = v.as_object_mut() {
+                o.insert("folder".into(), json!(folder));
+                o.insert("nodes".into(), json!([]));
+                o.remove("last_scan");
+            }
+            (status, v)
+        }
+        ("GET", ["api", "v1", "findings" | "remediation" | "actions"] | ["api", "v1", "vulns", _])
+        | ("DELETE", ["api", "v1", "pair", _]) => authed_route(st, device, ctx),
+        _ => err(
+            403,
+            "forbidden",
+            &format!("appareil limité au dossier {folder} : route de toute la flotte, ou écriture"),
+        ),
+    }
 }
 
 /// Appairage et ouverture de session : sans jeton.

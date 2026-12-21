@@ -37,7 +37,8 @@ Usage : argonis-desktop [--demo] [--profiles <fichier>]
   --screenshot <png>     (vérification) enregistre une capture de la fenêtre puis quitte
                          (ARGONIS_PAGE=overview|findings|pair|settings choisit la page,
                          ARGONIS_SOBER=1 le mode sobre ; avec --demo aussi,
-                         ARGONIS_DEMO_SERVERS=2 ajoute un second serveur, calme)
+                         ARGONIS_DEMO_SERVERS=2 ajoute un second serveur, calme,
+                         ARGONIS_DEMO_FOLDER=nom en fait un accès limité à ce dossier)
   --install              installe le programme et son raccourci (macOS : ~/Applications/Argonis.app)
   --uninstall            retire les raccourcis et le programme installés (réglages gardés)
   --version              affiche la version
@@ -169,6 +170,17 @@ fn viewport() -> egui::ViewportBuilder {
     viewport
 }
 
+/// La démonstration d'un accès limité à un dossier (v0.19, `ARGONIS_DEMO_FOLDER`), pour le voir
+/// sans serveur réel
+fn limited_demo(s: argonis_client::mock::MockServer) -> argonis_client::mock::MockServer {
+    if let Ok(folder) = std::env::var("ARGONIS_DEMO_FOLDER")
+        && !folder.is_empty()
+    {
+        s.limit_all(&folder);
+    }
+    s
+}
+
 fn main() -> eframe::Result {
     install_panic_hook();
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -199,7 +211,7 @@ fn main() -> eframe::Result {
     let demo = if demo || quiet {
         // Le faux serveur de la démonstration ; sans lui, rien à montrer : on s'arrête
         match argonis_client::mock::MockServer::start("Démo Argonis") {
-            Ok(s) => Some(s),
+            Ok(s) => Some(limited_demo(s)),
             Err(e) => {
                 cli::err(format_args!("démonstration impossible : {e}"));
                 std::process::exit(1);

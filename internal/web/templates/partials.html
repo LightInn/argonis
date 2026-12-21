@@ -354,7 +354,7 @@
 {{define "gain"}}{{$a := .First}}{{if not .MaxFix}}{{template "nogain" $a}}{{else}}{{if $a.UpTo}}jusqu'à {{end}}{{if lt .MinFix .MaxFix}}{{.MinFix}} à {{.MaxFix}}{{else}}{{.MaxFix}}{{end}} {{if (or (eq $a.Kind "mitigate") (eq $a.Kind "expose") (eq $a.Kind "harden"))}}{{plural .MaxFix "contenue" "contenues"}}{{else}}{{plural .MaxFix "corrigée" "corrigées"}}{{end}}{{if .Many}} <span class="muted">par projet</span>{{end}}{{end}}{{end}}
 
 {{/* nogain : ce que fait un geste qui ne corrige aucune faille, au lieu de « 0 corrigée ». */}}
-{{define "nogain"}}{{if eq .Kind "expose"}}accès à fermer{{else if eq .Kind "harden"}}réglage à corriger{{else if eq .Kind "backup"}}sauvegarde à programmer{{else if eq .Kind "service"}}sans correctif à venir{{else if eq .Kind "restart"}}redémarrage en attente{{else if eq .Kind "argonis"}}Argonis à mettre à jour{{else if eq .Kind "os_eol"}}système en fin de support{{else if eq .Kind "coverage"}}pods non vus{{else if eq .Kind "unread"}}failles inconnues{{else if eq .Kind "version"}}failles non évaluées{{else}}aucune faille corrigée{{end}}{{end}}
+{{define "nogain"}}{{if eq .Kind "expose"}}accès à fermer{{else if eq .Kind "harden"}}réglage à corriger{{else if eq .Kind "backup"}}sauvegarde à programmer{{else if and (eq .Kind "service") (eq .VersionCheck "unknown")}}geste non évalué{{else if eq .Kind "service"}}sans correctif à venir{{else if eq .Kind "restart"}}redémarrage en attente{{else if eq .Kind "argonis"}}Argonis à mettre à jour{{else if eq .Kind "os_eol"}}système en fin de support{{else if eq .Kind "coverage"}}pods non vus{{else if eq .Kind "unread"}}failles inconnues{{else if eq .Kind "version"}}failles non évaluées{{else}}aucune faille corrigée{{end}}{{end}}
 
 {{define "actionbody"}}
   <div class="act-head">

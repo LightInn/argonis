@@ -25,6 +25,7 @@ import (
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/update"
 )
 
 // CoolifyAPI est la partie du client Coolify utilisée ici.
@@ -97,6 +98,12 @@ type Collector struct {
 	// de `argonis update` hors du service quand le dashboard le demande.
 	UpdateCheck func(ctx context.Context) (string, error)
 	UpdateStart func(ctx context.Context) error
+	// DistroCheck lit les versions publiées de k3s ou de RKE2 (update.FetchChannels), une fois par
+	// jour comme la dernière version d'Argonis et coupée par le même réglage (VersionCheck) : le
+	// geste d'un cluster n'est proposé que si sa branche a plus récent. nil : aucune lecture.
+	DistroCheck   func(ctx context.Context, distro string) (update.Channels, error)
+	distroChecked time.Time // dernière lecture des canaux
+	distroCleared bool      // lecture coupée : canaux déjà effacés
 	// UpdatedBy : qui met Argonis à jour quand UpdateStart est nil (store.UpdatedByKubernetes,
 	// store.UpdatedByOther), dit par le geste « Argonis en retard ».
 	UpdatedBy string

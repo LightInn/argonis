@@ -144,6 +144,9 @@ type Action struct {
 	// merged : leurs identifiants.
 	memberProjects []string
 	merged         []string
+	// distroTarget : geste d'une distribution, la version visée ; une décision prise dessus ne
+	// vaut plus quand une version plus récente paraît (action_decisions.go).
+	distroTarget string
 	// onHosts : les machines (cibles hôtes) dont la fiche montre aussi ce geste sans en être
 	// une cible : celles qui portent les composants d'une distribution Kubernetes (k3s, RKE2).
 	onHosts []string
@@ -661,6 +664,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	kern := newKernelAcc()
 	s.gather(sn, acc, c, kern, links, bumps)
 	arrangeGestures(acc, sn, versions)
+	distroTargets(acc, c, s.distroChannels(ctx), now)
 	never := regroupBases(acc, c, sn, links, now)
 	c.dropOnLatest(acc)
 	c.settle()

@@ -23,6 +23,7 @@ import (
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/update"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 )
@@ -328,6 +329,9 @@ func runCollect(ctx context.Context) (err error) {
 	// La dernière version se lit toujours (VersionCheck la coupe) ; elle ne s'installe que
 	// là où argonis update est permis.
 	c.UpdateCheck = func(ctx context.Context) (string, error) { return checkUpdate(ctx, st) }
+	c.DistroCheck = func(ctx context.Context, distro string) (update.Channels, error) {
+		return update.FetchChannels(ctx, update.ChannelURLs[distro])
+	}
 	switch {
 	case cfg.SelfUpdate:
 		c.UpdateStart = startUpdate

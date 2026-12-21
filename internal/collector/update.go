@@ -86,6 +86,7 @@ func (c *Collector) checkEvery() time.Duration {
 // demandée depuis le dashboard. Elle ne fait rien si les fonctions ne sont pas fournies.
 func (c *Collector) updateTick(ctx context.Context, lastCheck *time.Time) {
 	forced, _ := c.Store.TakeMeta(ctx, store.MetaUpdateCheckReq)
+	c.distroTick(ctx, forced != "")
 	every := c.checkEvery()
 	if c.UpdateCheck != nil && (forced != "" || every > 0 && time.Since(*lastCheck) >= every) {
 		*lastCheck = time.Now()
@@ -154,6 +155,45 @@ func (c *Collector) watchUpdateRequests(ctx context.Context, every time.Duration
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		}
+	}
+}
+
+// distroTick lit, une fois par jour (ou sur demande du dashboard), les versions publiées des
+// distributions dont un cluster donne la version de ses nœuds. Sans un tel cluster, rien n'est
+// lu, et la question se repose dans la minute (le premier inventaire suit le démarrage). Hors ligne, la lecture échoue sans bruit et
+// réessaie le lendemain ; la version coupée (VersionCheck), rien ne sort.
+func (c *Collector) distroTick(ctx context.Context, forced bool) {
+	if c.DistroCheck == nil {
+		return
+	}
+	if !c.VersionCheck {
+		// Coupée : les versions déjà lues ne disent plus la dernière ; le geste n'est plus évalué.
+		if !c.distroCleared {
+			c.distroCleared = c.Store.ClearDistroChannels(ctx) == nil
+			c.distroChecked = time.Time{}
+		}
+		return
+	}
+	c.distroCleared = false
+	if !forced && time.Since(c.distroChecked) < VersionCheckEvery {
+		return
+	}
+	c.distroChecked = time.Now()
+	distros, err := c.Store.KubeDistros(ctx)
+	if err != nil || len(distros) == 0 {
+		c.distroChecked = c.distroChecked.Add(time.Minute - VersionCheckEvery)
+		return
+	}
+	for _, d := range distros {
+		ch, err := c.DistroCheck(ctx, d)
+		if err != nil {
+			slog.Debug("versions publiées de la distribution", "distribution", d, "erreur", err)
+			continue
+		}
+		dc := store.DistroChannels{Stable: ch.Stable, Branches: ch.Branches, Checked: time.Now().UTC()}
+		if err := c.Store.SetDistroChannels(ctx, d, dc); err != nil {
+			slog.Warn("versions publiées de la distribution", "distribution", d, "erreur", err)
 		}
 	}
 }

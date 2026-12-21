@@ -196,7 +196,7 @@ var Fields = []Field{
 	},
 	{
 		Key: "updates.check", Group: GroupUpdates, Label: "Vérifier s'il existe une version plus récente", Kind: Bool,
-		Help: "Le collecteur lit la dernière release officielle sur GitHub, à la même source et avec la même vérification que la mise à jour, sans rien envoyer : toutes les heures quand Argonis peut s'installer lui-même, une fois par jour sinon (Kubernetes). Hors ligne, il échoue sans bruit. C'est ce qui fait paraître « Argonis en retard ». Coupée, seule l'installation automatique vérifie encore.",
+		Help: "Le collecteur lit la dernière release officielle sur GitHub, à la même source et avec la même vérification que la mise à jour, sans rien envoyer : toutes les heures quand Argonis peut s'installer lui-même, une fois par jour sinon (Kubernetes). Hors ligne, il échoue sans bruit. C'est ce qui fait paraître « Argonis en retard ». Une fois par jour aussi, il lit les versions publiées de k3s et de RKE2 (update.k3s.io, update.rke2.io) quand un cluster en dépend : le geste de k3s ne se propose que si une version plus récente existe. Coupée, seule l'installation automatique vérifie encore, et le geste de k3s d'un cluster sans Argonis sur ses nœuds n'est plus évalué.",
 	},
 
 	{

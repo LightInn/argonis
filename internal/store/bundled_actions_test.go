@@ -86,12 +86,15 @@ func TestBundledComponents(t *testing.T) {
 	}
 	// La fiche d'une machine qui porte des composants montre le geste de son cluster, même sans
 	// être reconnue comme nœud (r2 n'envoie que ses pods).
-	rke2 := byTitle["Monter RKE2 du cluster r2 : corrige rke2-ingress-nginx (1 faille)"]
+	// Sa version est inconnue (aucun nœud ne la dit) : le geste reste, sans faille corrigée,
+	// en entretien, et dit comment la donner (issue 42).
+	const rke2Title = "Donner la version de RKE2 du cluster r2 : sans elle, Argonis ne peut pas évaluer rke2-ingress-nginx"
+	rke2 := byTitle[rke2Title]
 	if p, _ := st.Actions(ctx, "", "r2/host"); !slices.ContainsFunc(p.Actions, func(a Action) bool { return a.ID == rke2.ID }) {
 		t.Errorf("fiche de r2 : le geste de RKE2 manque")
 	}
-	if a, ok := byTitle["Monter RKE2 du cluster r2 : corrige rke2-ingress-nginx (1 faille)"]; !ok || a.Project != "r2" ||
-		!strings.Contains(strings.Join(a.Steps, " "), "INSTALL_RKE2_VERSION") {
+	if a, ok := byTitle[rke2Title]; !ok || a.Project != "r2" || a.Fixes != 0 || a.Relevant != 0 || a.Urgent || a.VersionCheck != CheckUnknown ||
+		!strings.Contains(strings.Join(a.Steps, " "), "liste des nœuds") {
 		t.Errorf("geste de RKE2 : %+v", a)
 	}
 	for _, want := range []string{

@@ -75,6 +75,7 @@ type decisionRow struct {
 	vulns, kev, urgentVulns, exposed map[string]bool
 	level                            int
 	urgent                           bool
+	target                           string // geste d'une distribution : la version visée ce jour-là
 }
 
 // Decided dit si une décision tient sur le geste (il sort des urgents et des comptes).
@@ -195,9 +196,9 @@ func writeActionDecision(ctx context.Context, tx *sql.Tx, a *Action, status, not
 		// L'urgence notée est celle du geste sans décision : une décision qui tient le rend
 		// non urgent, ce n'est pas ce qu'il est.
 		urgent := a.Urgent || a.urgentBefore
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO action_decisions(action_id, status, note, until, vulns, kev, urgent_vulns, exposed, urgent, level, decided_at, decided_by)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, lines(a.fixed), lines(a.kevs), lines(a.urgentVulns), lines(a.exposedTargets),
-			urgent, levelRank(PriorityLevel(a.Priority)), ts, by); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO action_decisions(action_id, status, note, until, vulns, kev, urgent_vulns, exposed, urgent, level, decided_at, decided_by, target)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, lines(a.fixed), lines(a.kevs), lines(a.urgentVulns), lines(a.exposedTargets),
+			urgent, levelRank(PriorityLevel(a.Priority)), ts, by, a.distroTarget); err != nil {
 			return err
 		}
 	}
@@ -209,10 +210,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, actionID, status, note, untilS, li
 // actionDecisions lit les décisions enregistrées.
 func (s *Store) actionDecisions(ctx context.Context) (map[string]decisionRow, error) {
 	out := map[string]decisionRow{}
-	err := s.each(ctx, `SELECT action_id, status, note, until, vulns, kev, urgent_vulns, exposed, urgent, level, decided_at, decided_by FROM action_decisions`, func(r *sql.Rows) error {
+	err := s.each(ctx, `SELECT action_id, status, note, until, vulns, kev, urgent_vulns, exposed, urgent, level, decided_at, decided_by, target FROM action_decisions`, func(r *sql.Rows) error {
 		var id, until, at, vulns, kev, urgentVulns, exposed string
 		var d decisionRow
-		if err := r.Scan(&id, &d.Status, &d.Note, &until, &vulns, &kev, &urgentVulns, &exposed, &d.urgent, &d.level, &at, &d.DecidedBy); err != nil {
+		if err := r.Scan(&id, &d.Status, &d.Note, &until, &vulns, &kev, &urgentVulns, &exposed, &d.urgent, &d.level, &at, &d.DecidedBy, &d.target); err != nil {
 			return err
 		}
 		d.Until, d.DecidedAt = ParseTime(until), ParseTime(at)
@@ -247,6 +248,9 @@ func lapse(a *Action, d *decisionRow, now time.Time) string {
 	}
 	if v := firstNew(a.fixed, d.vulns); v != "" {
 		return v + " est entrée dans le geste depuis la décision"
+	}
+	if d.target != "" && a.distroTarget != "" && a.distroTarget != d.target {
+		return a.distroTarget + " est publiée depuis la décision"
 	}
 	if v := firstNew(a.kevs, d.kev); v != "" {
 		return v + " est exploitée en vrai depuis la décision"

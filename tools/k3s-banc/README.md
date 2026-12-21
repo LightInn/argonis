@@ -91,3 +91,9 @@ commande au cluster.
    - Les images privées des deux clusters sont analysées par le compte du registre
      (`registry.existingSecret`), sans `rbac.pullSecrets` ni `imagePullSecrets`.
    - Sans Argonis sur les nœuds, le geste de k3s dit la version lue dans la liste des nœuds.
+7. **Version de k3s (issue 42), après `principal` et `secondaire-cluster` :** les deux clusters
+   sont en `v1.35.0+k3s1`, sans Argonis sur leurs nœuds. Le collecteur lit les canaux de k3s
+   (`update.k3s.io`) une fois par jour, ou sur « Vérifier maintenant » (Réglages, Version) ; le
+   plan montre alors un seul geste « Monter k3s v1.35.0+k3s1 → v1.35.<dernière>+k3s1 des
+   clusters banc et preprod ». Sans accès à Internet, ou réglage coupé : « k3s v1.35.0+k3s1 des
+   clusters banc et preprod : dernière version publiée inconnue », sans chiffre de failles.

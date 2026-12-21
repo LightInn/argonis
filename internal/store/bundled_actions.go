@@ -99,6 +99,12 @@ type distroAcc struct {
 	comps           map[string]map[string]bool // composant → failles
 	pods            map[string]bool            // cibles des composants (les autres sont des nœuds)
 	own             []string                   // versions corrigées des failles de la distribution elle-même
+	// Sans nœud qui envoie son inventaire (distro_targets.go) : la version la plus ancienne de ses
+	// nœuds, la dernière de leur branche, ce qu'Argonis en sait, et ses clusters (un geste peut
+	// en réunir plusieurs dans le même cas).
+	current, target string
+	state           int
+	clusters        []clusterNodes
 }
 
 // addBundled range le constat d'un composant sous le geste de sa distribution.
@@ -183,26 +189,35 @@ func k8sDistroLabel(distro string) string {
 }
 
 // describeBundled : le geste d'une distribution dont aucun nœud n'envoie son inventaire (le
-// chart Helm lit le cluster, ou RKE2). Sa version est celle du kubelet de ses nœuds quand le
-// chart peut les lister (x.others), la plus ancienne ; sinon il ne dit que les composants.
+// chart Helm lit le cluster, ou RKE2), selon ce qu'Argonis en sait (distro_targets.go).
 func describeBundled(a *Action, x *actAcc) {
 	d := x.dist
 	if d == nil {
 		return
 	}
 	label := k8sDistroLabel(d.distro)
-	if v := x.oldestNode(); v != "" {
-		label += " " + strings.TrimPrefix(v, "v")
-	}
 	where := ""
-	if d.cluster != "" {
+	if names := d.clusterNames(); len(names) > 1 {
+		a.Project, a.memberProjects = names[0], names
+		where = " des clusters " + listNames(names)
+	} else if d.cluster != "" {
 		a.Project = d.cluster
 		where = " du cluster " + d.cluster
 		if n := len(x.others); n > 1 {
 			where += " (" + strconv.Itoa(n) + " nœuds)"
 		}
 	}
-	a.Title = "Monter " + label + where + " : corrige " + x.componentsLabel()
+	switch {
+	case d.state == distroUnknownVersion:
+		a.Title = "Donner la version " + ofLabel(label) + where + " : sans elle, Argonis ne peut pas évaluer " + d.componentNames()
+	case d.state == distroUnknownLatest:
+		a.Title = label + " " + d.current + where + " : dernière version publiée inconnue, Argonis ne peut pas évaluer " + d.componentNames()
+	case d.target != "":
+		a.Title = "Monter " + label + " " + d.current + " → " + d.target + where + " : corrige " + x.componentsLabel()
+	default:
+		// Distribution d'un cluster sans nom, ou geste hors du chemin des clusters.
+		a.Title = "Monter " + label + where + " : corrige " + x.componentsLabel()
+	}
 }
 
 // oldestNode : la plus ancienne version de kubelet des nœuds du geste sans Argonis ("" : aucune).
@@ -260,29 +275,102 @@ func distroSteps(a *Action, x *actAcc) ([]string, bool) {
 	return nil, false
 }
 
-// bundledSteps : les étapes du geste d'une distribution dont aucun nœud n'envoie son inventaire :
-// sa version vient de la liste des nœuds (kubelet) quand le chart la lit, sinon elle est inconnue.
+// bundledSteps : les étapes du geste d'une distribution dont aucun nœud n'envoie son inventaire,
+// selon ce qu'Argonis sait de sa version et de la dernière publiée (distro_targets.go).
 func bundledSteps(x *actAcc) []string {
-	label := k8sDistroLabel(x.dist.distro)
-	steps := []string{componentsStep(x)}
-	oldest := x.oldestNode()
-	if oldest == "" {
-		steps = append(steps, "Argonis ne connaît pas la version "+ofLabel(label)+" de ce cluster : aucun de ses nœuds ne la dit (installé sur un nœud, Argonis la lit dans le binaire de son service). kubectl get nodes la donne pour chacun.")
-	} else {
-		steps = append(steps, label+" sur les nœuds du cluster "+x.dist.cluster+" : "+x.nodeVersions()+" ; version la plus ancienne : "+oldest+", celle que la liste des nœuds donne pour son kubelet.")
+	d := x.dist
+	label := k8sDistroLabel(d.distro)
+	if d.state == distroUnknownVersion {
+		return []string{
+			"Composants livrés par " + label + " : " + d.componentNames() + ". Leurs failles se corrigent en montant " + label +
+				", s'il existe une version plus récente que celle du cluster : sans cette version, Argonis ne peut pas le dire, et ne compte aucune faille corrigée.",
+			"Pour la donner à Argonis : il la lit dans la liste des nœuds (version du kubelet) quand il lit le cluster depuis un pod qui peut lister les nœuds. " +
+				"Montez le chart d'Argonis (helm upgrade … --reuse-values : son rôle l'accorde), ou ajoutez le droit list sur nodes au ClusterRole qui le fait tourner.",
+			"Ou installez Argonis sur un nœud serveur : il lit la version dans le binaire de " + label + ".",
+			"En attendant, kubectl get nodes -o wide donne la version de chaque nœud, à comparer à la dernière de sa branche (" + channelPage(d.distro) + ").",
+		}
 	}
-	if x.dist.distro == report.ManagerRKE2 {
-		return append(steps,
-			"Monter RKE2 vers la dernière version publiée de sa branche : sur chaque serveur un par un, puis sur les agents, relancer le script d'installation "+
-				"(curl -sfL https://get.rke2.io | INSTALL_RKE2_VERSION=<version> sh -) et redémarrer rke2-server ou rke2-agent. "+
-				"Avec le system-upgrade-controller, un Plan pour les serveurs et un pour les agents le font pour tout le cluster.",
-			noteK3sRestart)
+	steps := []string{componentsStep(x), versionsStep(x)}
+	if d.state == distroUnknownLatest {
+		steps[0] = "Composants livrés par " + label + " : " + d.componentNames() + ". " + label + " les redéploie à chaque démarrage : une version plus récente " + ofLabel(label) +
+			" embarque les leurs. Argonis ne compte aucune faille corrigée tant qu'il ne sait pas s'il en existe une."
+		steps = append(steps, "Argonis lit chaque jour les versions publiées "+ofLabel(label)+" ("+channelPage(d.distro)+") et ne les a pas : "+
+			"réglage « Vérifier s'il existe une version plus récente » coupé, ou serveur injoignable. Comparez "+d.current+" à la dernière de la branche "+k8sBranch(d.current)+" sur cette page.")
+		return append(steps, upgradeStep(d.distro, "la dernière version publiée de la branche "+k8sBranch(d.current), channelEnv(d.distro, k8sBranch(d.current))), noteK3sRestart)
 	}
-	if branch := k8sBranch(oldest); branch != "" {
-		// Le canal de la branche donne sa dernière version publiée (k3sTargetVersion).
-		return append(steps, k3sUpgradeStep("la dernière version publiée de k3s pour la branche "+branch, "INSTALL_K3S_CHANNEL=v"+branch), noteK3sRestart)
+	if d.target != "" {
+		if k8sBranch(d.target) == k8sBranch(d.current) {
+			steps = append(steps, "Dernière version publiée de la branche "+k8sBranch(d.current)+" : "+d.target+" (canal v"+k8sBranch(d.current)+" de "+channelPage(d.distro)+").")
+		} else {
+			steps = append(steps, "La branche "+k8sBranch(d.current)+" n'a pas de canal publié : le canal stable donne "+d.target+
+				", un changement de version de Kubernetes, à préparer avec ses notes de version (API retirées).")
+		}
+		return append(steps, upgradeStep(d.distro, d.target, versionEnv(d.distro, d.target)), noteK3sRestart)
 	}
-	return append(steps, k3sUpgradeStep("la dernière version publiée de k3s pour sa branche", ""), noteK3sRestart)
+	return append(steps, upgradeStep(d.distro, "la dernière version publiée de sa branche", ""), noteK3sRestart)
+}
+
+// versionsStep : la version des nœuds de chaque cluster du geste, telle que la liste des nœuds
+// la donne pour leur kubelet.
+func versionsStep(x *actAcc) string {
+	d := x.dist
+	label := k8sDistroLabel(d.distro)
+	if d.current == "" {
+		return "Argonis ne connaît pas la version " + ofLabel(label) + " de ce cluster : aucun de ses nœuds ne la dit. kubectl get nodes la donne pour chacun."
+	}
+	if len(d.clusters) <= 1 {
+		return label + " sur les nœuds du cluster " + d.cluster + " : " + x.nodeVersions() + " ; version la plus ancienne : " + d.current + ", celle que la liste des nœuds donne pour son kubelet."
+	}
+	parts := make([]string, 0, len(d.clusters))
+	for _, c := range d.clusters {
+		nodes := make([]string, 0, len(c.nodes))
+		for _, o := range c.nodes {
+			nodes = append(nodes, o.name+" ("+o.version+")")
+		}
+		parts = append(parts, c.cluster+" : "+strings.Join(nodes, ", "))
+	}
+	slices.Sort(parts)
+	return label + " sur les nœuds de chaque cluster, " + strings.Join(parts, " ; ") + ". La plus ancienne de chacun est " + d.current +
+		", celle que la liste des nœuds donne pour son kubelet : un geste pour tous, à faire cluster par cluster."
+}
+
+// channelPage : le serveur de canaux d'une distribution.
+func channelPage(distro string) string {
+	if distro == report.ManagerRKE2 {
+		return "https://update.rke2.io/v1-release/channels"
+	}
+	return "https://update.k3s.io/v1-release/channels"
+}
+
+// versionEnv, channelEnv : la variable du script d'installation qui vise une version ou une branche.
+func versionEnv(distro, v string) string {
+	if distro == report.ManagerRKE2 {
+		return "INSTALL_RKE2_VERSION=" + v
+	}
+	return "INSTALL_K3S_VERSION=" + v
+}
+
+func channelEnv(distro, branch string) string {
+	if branch == "" {
+		return ""
+	}
+	if distro == report.ManagerRKE2 {
+		return "INSTALL_RKE2_CHANNEL=v" + branch
+	}
+	return "INSTALL_K3S_CHANNEL=v" + branch
+}
+
+// upgradeStep : la mise à jour de la distribution vers target (env : la variable du script).
+func upgradeStep(distro, target, env string) string {
+	if distro != report.ManagerRKE2 {
+		return k3sUpgradeStep(target, env)
+	}
+	if env == "" {
+		env = "INSTALL_RKE2_VERSION=<version>"
+	}
+	return "Monter RKE2 vers " + target + " : sur chaque serveur un par un, puis sur les agents, relancer le script d'installation " +
+		"(curl -sfL https://get.rke2.io | " + env + " sh -) et redémarrer rke2-server ou rke2-agent. " +
+		"Avec le system-upgrade-controller, un Plan pour les serveurs et un pour les agents le font pour tout le cluster."
 }
 
 // k8sBranch : la branche de Kubernetes d'une version (« v1.34.6+k3s1 » → « 1.34 »), "" sinon.

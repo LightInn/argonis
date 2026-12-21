@@ -494,6 +494,7 @@ var templateIdents = []string{
 	"Verification",
 	"Verify",
 	"Version",
+	"VersionCheck",
 	"VersionFrom",
 	"Versions",
 	"Vuln",

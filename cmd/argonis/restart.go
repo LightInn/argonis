@@ -191,13 +191,11 @@ var webHealth = func(ctx context.Context) (state, cause string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+localAddr(cfg.Listen)+"/healthz", http.NoBody)
 	if err != nil {
 		return "", "", err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := localClient(3 * time.Second).Do(req)
 	if err != nil {
 		return "", "", err
 	}

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -103,4 +105,19 @@ func TestLocalAddr(t *testing.T) {
 			t.Errorf("%s : %s", in, got)
 		}
 	}
+}
+
+// Les sondes des services de la machine ne passent pas par le proxy de l'environnement.
+func TestLocalClientIgnoresProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:9")
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer ts.Close()
+	// Une adresse hors boucle locale : http.DefaultTransport l'enverrait au proxy.
+	_, port, _ := net.SplitHostPort(ts.Listener.Addr().String())
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost.:"+port+"/", http.NoBody)
+	resp, err := localClient(time.Second).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
 }

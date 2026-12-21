@@ -37,7 +37,7 @@ func runStatus(ctx context.Context, _ []string) error {
 	if err != nil {
 		return err
 	}
-	lines, ok := statusLines(ctx, cfg, time.Now(), &http.Client{Timeout: statusTimeout})
+	lines, ok := statusLines(ctx, cfg, time.Now(), localClient(statusTimeout))
 	printStatus(os.Stdout, lines)
 	if !ok {
 		return exitCodeError(1)
@@ -197,6 +197,13 @@ func statusWeb(ctx context.Context, listen string, now time.Time, hc *http.Clien
 }
 
 // localAddr : l'adresse d'écoute vue de cette machine (« :8484 », « 0.0.0.0:8484 » : boucle locale).
+// localClient : un client pour les services de cette machine, sans le proxy de
+// l'environnement (HTTP_PROXY, chargé avec les fichiers d'environnement) : une adresse
+// d'écoute hors boucle locale passerait sinon par lui.
+func localClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: nil}}
+}
+
 func localAddr(listen string) string {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {

@@ -512,6 +512,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	serviceOnlyActions(acc, sn)
 	restartActions(acc, sn)
 	pulledImages(acc)
+	unnamedTitles(acc)
 	groupRebuilds(acc, c)
 	c.dropOnLatest(acc)
 	c.settle()
@@ -715,7 +716,7 @@ func scopeOf(f *Finding) string {
 		return where + "|git:" + strings.ToLower(r)
 	}
 	if f.Kind == KindContainer && f.Image != "" {
-		return where + "|" + NormImage(f.Image)
+		return where + "|" + imageKey(f.Image)
 	}
 	return f.TargetID
 }
@@ -740,9 +741,9 @@ func actionKey(f *Finding) string {
 		if f.TagMoved {
 			// Image à jour déjà sur la machine : un autre geste (recréer) que celui des conteneurs
 			// de la même image qui sont à jour ou qu'il faut retélécharger.
-			return ActImage + "|" + NormImage(f.Image) + "|moved"
+			return ActImage + "|" + imageKey(f.Image) + "|moved"
 		}
-		return ActImage + "|" + NormImage(f.Image)
+		return ActImage + "|" + imageKey(f.Image)
 	case isOSPackage(f):
 		return ActRebuild + "|" + scopeOf(f)
 	}

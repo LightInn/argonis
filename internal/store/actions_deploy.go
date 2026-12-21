@@ -128,7 +128,7 @@ func upgradeOn(d *report.Deploy, target, cmd string) (step, command string) {
 
 func imageSteps(a *Action, x *actAcc) ([]string, string) {
 	if a.unnamed {
-		return unnamedSteps()
+		return unnamedSteps(len(a.Targets))
 	}
 	if a.LocalBuild {
 		return []string{

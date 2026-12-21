@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,6 +18,15 @@ import (
 
 // isImageID : la référence n'est que l'identifiant d'une image, sans nom ni tag.
 func isImageID(ref string) bool { return strings.HasPrefix(ref, "sha256:") }
+
+// imageKey : l'image d'une clé de geste. Un identifiant (sha256:…) est gardé entier : NormImage
+// n'en garderait que « sha256 », et deux images différentes feraient un seul geste.
+func imageKey(ref string) string {
+	if isImageID(ref) {
+		return strings.ToLower(strings.TrimSpace(ref))
+	}
+	return NormImage(ref)
+}
 
 // countMoved compte une cible d'un geste d'image : tag déplacé ou non.
 func (x *actAcc) countMoved(f *Finding) {
@@ -90,10 +100,45 @@ func (a *Action) unnamedImage(f *Finding) {
 	a.unnamed = true
 }
 
-// unnamedSteps : retrouver d'où vient le conteneur pour le recréer depuis une référence nommée.
-func unnamedSteps() ([]string, string) {
+// unnamedTitles : le geste d'une image sans nom qui tourne dans plusieurs conteneurs les nomme
+// (« Identifier l'image d'app-003 et app-004 ») ; jamais le condensat.
+func unnamedTitles(acc map[string]*actAcc) {
+	for _, x := range acc {
+		a := &x.a
+		if !a.unnamed || len(a.Targets) < 2 {
+			continue
+		}
+		names := make([]string, 0, len(a.Targets))
+		for _, t := range a.Targets {
+			names = append(names, t.Name)
+		}
+		slices.Sort(names)
+		names = slices.Compact(names)
+		a.Title = "Identifier l'image " + de(listNames(names))
+	}
+}
+
+// listNames : « a », « a et b », « a, b et c », « a, b et 3 autres ».
+func listNames(names []string) string {
+	switch n := len(names); {
+	case n == 1:
+		return names[0]
+	case n <= 3:
+		return strings.Join(names[:n-1], ", ") + " et " + names[n-1]
+	default:
+		return strings.Join(names[:2], ", ") + " et " + strconv.Itoa(n-2) + " autres"
+	}
+}
+
+// unnamedSteps : retrouver d'où viennent les conteneurs pour les recréer depuis une référence
+// nommée (n : leur nombre, tous sur la même image).
+func unnamedSteps(n int) ([]string, string) {
+	who, from := "Ce conteneur tourne", "d'où il est lancé (Coolify, fichier compose, docker run) et le recréer"
+	if n > 1 {
+		who, from = "Ces "+strconv.Itoa(n)+" conteneurs tournent", "d'où chacun est lancé (Coolify, fichier compose, docker run) et les recréer"
+	}
 	return []string{
-		"Ce conteneur tourne sur une image désignée par son seul identifiant (sha256:…) : ni son nom ni son tag ne sont connus, Argonis ne peut pas dire quelle version la remplace.",
-		"Retrouver d'où il est lancé (Coolify, fichier compose, docker run) et le recréer depuis une référence nommée et à jour (nom:tag).",
+		who + " sur une image désignée par son seul identifiant (sha256:…) : ni son nom ni son tag ne sont connus, Argonis ne peut pas dire quelle version la remplace.",
+		"Retrouver " + from + " depuis une référence nommée et à jour (nom:tag).",
 	}, ""
 }

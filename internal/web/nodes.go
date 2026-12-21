@@ -11,11 +11,17 @@ import (
 
 // nodesFragment redessine la section Machines (suivi des tâches en cours).
 func (s *Server) nodesFragment(w http.ResponseWriter, r *http.Request) {
+	s.renderNodes(w, r, "")
+}
+
+// renderNodes dessine la section Machines ; removed nomme la machine qu'on vient de supprimer.
+func (s *Server) renderNodes(w http.ResponseWriter, r *http.Request, removed string) {
 	d, err := s.settingsData(r, "cluster")
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	d.Removed = removed
 	s.render(w, "partials", "nodes", d)
 }
 
@@ -56,5 +62,5 @@ func (s *Server) removeNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("machine supprimée", "machine", node)
-	s.nodesFragment(w, r)
+	s.renderNodes(w, r, node)
 }

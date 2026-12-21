@@ -5,7 +5,7 @@
   <p class="hero-meta"><a href="/" data-leave-pre>← Aperçu</a><span aria-hidden="true">·</span><span>Échap pour revenir</span></p>
   <p class="clock" data-clock data-time-only>--:--</p>
   <h1>{{if $s.Critical}}<em>{{$s.Critical}}</em> {{plural $s.Critical "critique ouverte" "critiques ouvertes"}}{{else}}Aucune critique ouverte{{end}}</h1>
-  <p class="hero-sub">{{if $s.Running}}Une analyse est en cours. {{end}}{{range $s.Silent}}{{.Name}} est muette depuis {{.Days}} j. {{end}}{{.Overview.Relevant.Total}} failles pertinentes sur {{len .Overview.Targets}} cibles.</p>
+  <p class="hero-sub">{{if $s.Running}}Une analyse est en cours. {{end}}{{range $s.Silent}}{{.Name}} {{if .For}}est muette depuis {{.For}}{{else}}n'a encore rien envoyé{{end}}. {{end}}{{.Overview.Relevant.Total}} failles pertinentes sur {{len .Overview.Targets}} cibles.</p>
 <div class="grammar lively" aria-label="Ce que dit le pré">
   <div class="t-lan{{if not $s.Urgent}} off{{end}}"><i></i><b>{{if $s.Urgent}}{{$s.Urgent}} {{plural $s.Urgent "lanterne" "lanternes"}}{{else}}Aucune lanterne{{end}}</b><span>une par geste urgent à faire, éteinte quand il est fait{{if gt $s.Urgent 12}} (12 au plus){{end}}</span></div>
   <div class="t-basse{{if not $s.Running}} off{{end}}"><i></i><b>{{if $s.Running}}Des lucioles{{else}}Pas de lucioles{{end}}</b><span>une collecte est en cours</span></div>

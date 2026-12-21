@@ -213,6 +213,17 @@ func TestRealPlanFolds(t *testing.T) {
 			t.Errorf("aperçu, genre %s : %q %q", g.Kind, g.Href, g.Lazy)
 		}
 	}
+	// Rendu : « Ensuite » avant « Entretien », comme sur À faire.
+	srv, err := New(storetest.Open(t), "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ov.Tab, ov.Overview = "overview", store.Overview{Targets: []store.TargetSummary{{ID: "x"}}}
+	rec := httptest.NewRecorder()
+	srv.render(rec, "index", "layout", ov)
+	if i, j := strings.Index(rec.Body.String(), ">Entretien <"), strings.Index(rec.Body.String(), ">Ensuite <"); rec.Code != http.StatusOK || i < 0 || j < 0 || i < j {
+		t.Errorf("aperçu %d : l'entretien passe avant Ensuite", rec.Code)
+	}
 }
 
 // La page rendue : une ligne de geste par geste montré, une ligne par pli, et l'ancre de chaque
@@ -248,8 +259,9 @@ func TestRealPlanPage(t *testing.T) {
 			t.Errorf("page : %q absent", s)
 		}
 	}
-	if i, j := strings.Index(body, ">Entretien <"), strings.Index(body, ">Ensuite <"); i < 0 || j < i {
-		t.Error("l'entretien n'est pas au-dessus de Ensuite")
+	// Un geste qui corrige une faille pertinente ne passe jamais sous l'entretien (QA 8).
+	if i, j := strings.Index(body, ">Entretien <"), strings.Index(body, ">Ensuite <"); i < 0 || j < 0 || i < j {
+		t.Error("l'entretien passe avant Ensuite")
 	}
 }
 

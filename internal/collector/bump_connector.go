@@ -53,7 +53,11 @@ func (b *Bumper) TestConnector(ctx context.Context) store.ConnectorTest {
 	case len(warns) > 0:
 		res.Message = strings.Join(warns, " ; ")
 	case ok:
-		res.Message = fmt.Sprintf("%d dépôt(s) lisible(s), %d PR de Renovate", len(repos), res.PRs)
+		// Le nombre de PR de Renovate est à part (PRs) : le dashboard l'ajoute s'il y en a.
+		res.Message = fmt.Sprintf("%d dépôts lisibles", len(repos))
+		if len(repos) == 1 {
+			res.Message = "1 dépôt lisible"
+		}
 	default:
 		res.Message = "au moins un dépôt n'est pas lisible"
 	}

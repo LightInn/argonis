@@ -24,11 +24,17 @@ func (f *fakeFeeds) Fetch(_ context.Context, u string) ([]feeds.Item, error) {
 	return nil, errors.New("HTTP 404")
 }
 
-type fakeNVD struct{ asked []string }
+type fakeNVD struct {
+	asked []string
+	err   error
+}
 
 func (*fakeNVD) Batch() int { return 5 }
 func (f *fakeNVD) Score(_ context.Context, cve string) (intel.CVSS, error) {
 	f.asked = append(f.asked, cve)
+	if f.err != nil {
+		return intel.CVSS{}, f.err
+	}
 	return intel.CVSS{CVE: cve, Severity: "HIGH", Score: 8.1}, nil
 }
 
@@ -78,6 +84,15 @@ func TestRefreshFeedsAndNVD(t *testing.T) {
 		t.Errorf("nouvelle pré-annonce non signalée : %+v", un)
 	}
 
+	// Débit limité par le NIST : noté dans l'état de la source, pas dans le message de l'analyse.
+	nvd.err = errors.New("HTTP 429")
+	if w := c.refreshNVD(ctx); len(w) != 0 {
+		t.Errorf("débit NVD limité rapporté comme avertissement de l'analyse : %v", w)
+	}
+	if fs, _ := st.Feeds(ctx); fs["nvd"].Error != "HTTP 429" {
+		t.Errorf("état de la source NVD : %+v", fs["nvd"])
+	}
+	nvd.err, nvd.asked = nil, nil
 	if w := c.refreshNVD(ctx); len(w) != 0 || len(nvd.asked) != 1 || nvd.asked[0] != "CVE-2026-5" {
 		t.Fatalf("NVD : %v %v", w, nvd.asked)
 	}

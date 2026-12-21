@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,6 +52,7 @@ type settingsData struct {
 	Fields   []fieldView
 	Message  string // enregistrement réussi
 	Error    string
+	Removed  string // machine supprimée à l'instant (onglet Machines)
 	Test     settings.TestResult
 	Report   settings.TestResult // rapport de la semaine demandé
 	ConnTest store.ConnectorTest
@@ -315,6 +317,18 @@ type fieldView struct {
 	Error string
 }
 
+// changed : les champs du formulaire modifiés ici (enregistrés en base), que « revenir à la
+// valeur d'origine » oublie ensemble ; les listes ont leur propre « Retirer ».
+func changed(fields []fieldView) []string {
+	var keys []string
+	for _, f := range fields {
+		if f.Source == sourceSetting && f.Kind != settings.List {
+			keys = append(keys, f.Key)
+		}
+	}
+	return keys
+}
+
 // Pick extrait quelques champs scalaires de l'onglet, dans l'ordre demandé.
 func (d settingsData) Pick(keys ...string) subForm {
 	out := subForm{Section: d.Section}
@@ -323,6 +337,18 @@ func (d settingsData) Pick(keys ...string) subForm {
 			if c.Key == k {
 				out.Fields = append(out.Fields, c)
 			}
+		}
+	}
+	return out
+}
+
+// Without : les champs de l'onglet, sauf ceux nommés (une liste qui a son propre circuit, un
+// réglage obsolète qui ne fait plus rien : l'API le garde, l'écran non).
+func (d settingsData) Without(keys ...string) subForm {
+	out := subForm{Section: d.Section}
+	for _, c := range d.Fields {
+		if !slices.Contains(keys, c.Key) {
+			out.Fields = append(out.Fields, c)
 		}
 	}
 	return out
@@ -357,6 +383,9 @@ type listView struct {
 	Items       []listItem
 	Removable   bool   // enregistrée ici : on peut en retirer un élément ; sinon elle vient de l'environnement du serveur
 	Placeholder string // un exemple tiré de ce qu'Argonis a vu, à défaut celui du champ
+	// Picked : les dépôts déjà cochés dans la liste du jeton ; ils n'y sont pas redits, la liste
+	// ne garde que les autres (autre forge, organisation entière, dossier local).
+	Picked int
 }
 
 // statusPending : une vérification ou une demande attend le collecteur.
@@ -379,10 +408,29 @@ type listItem struct {
 func (d settingsData) List(key string) listView {
 	for _, c := range d.Fields {
 		if c.Key == key {
-			return listView{Current: c.Current, Removable: c.Source == sourceSetting, Placeholder: cmp.Or(d.example(key), c.Example), Items: d.items(c.Current)}
+			v := listView{Current: c.Current, Removable: c.Source == sourceSetting, Placeholder: cmp.Or(d.example(key), c.Example), Items: d.items(c.Current)}
+			if key == keyRepos && len(d.Repos) > 0 {
+				v.otherRepos(d.Catalog)
+			}
+			return v
 		}
 	}
 	return listView{}
+}
+
+// otherRepos retire de la liste des dépôts ceux qui ont leur case dans la liste du jeton.
+func (v *listView) otherRepos(cat store.RepoCatalog) {
+	kept := v.Items[:0]
+	for _, it := range v.Items {
+		if settings.InCatalog(it.Text, cat) {
+			v.Picked++
+			continue
+		}
+		kept = append(kept, it)
+	}
+	v.Items = kept
+	v.Label = "Autres dépôts"
+	v.Help = "Hors de la liste du jeton : nom=adresse@branche (autre forge), nom=/chemin (dossier local) ou github:organisation/* (tous ses dépôts)."
 }
 
 // items découpe une liste en éléments ; un dépôt porte le résultat de sa dernière vérification.

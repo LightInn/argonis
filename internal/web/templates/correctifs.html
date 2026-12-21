@@ -38,18 +38,18 @@
 </section>
 {{end}}
 
-{{/* L'entretien ne corrige aucune faille qui vous concerne : à part, juste sous l'urgent, pour qu'une base sans sauvegarde ne finisse pas en centième ligne. */}}
-{{if or .Upkeep .UpkeepKinds}}
-<section>
-  <h2 class="section">Entretien <span class="cap">{{.UpkeepN}} {{plural .UpkeepN "geste" "gestes"}}</span></h2>
-  <div class="act-rows">{{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindfold" .}}{{end}}</div>
-</section>
-{{end}}
-
 {{if or .Later .LaterKinds}}
 <section>
   <h2 class="section">Ensuite <span class="cap">{{.LaterN}} {{plural .LaterN "geste" "gestes"}}{{if .LaterKinds}}, la suite par genre{{end}}</span></h2>
   <div class="act-rows">{{range .Later}}{{template "actionrow" .}}{{end}}{{range .LaterKinds}}{{template "kindfold" .}}{{end}}</div>
+</section>
+{{end}}
+
+{{/* L'entretien ne corrige aucune faille qui vous concerne : à part, après les gestes qui en corrigent (Ensuite se replie par genre, il reste à portée de vue). */}}
+{{if or .Upkeep .UpkeepKinds}}
+<section>
+  <h2 class="section">Entretien <span class="cap">{{.UpkeepN}} {{plural .UpkeepN "geste" "gestes"}}</span></h2>
+  <div class="act-rows">{{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindfold" .}}{{end}}</div>
 </section>
 {{end}}
 {{if .Decided}}<details class="fold decided gap-top"><summary>Décidés <span class="cap">{{.DecidedN}} {{plural .DecidedN "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent dès qu'ils changent ou pressent davantage</span></summary>

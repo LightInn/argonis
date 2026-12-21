@@ -63,6 +63,21 @@ func RepoChoices(lines string, cat store.RepoCatalog) []RepoChoice {
 	return out
 }
 
+// InCatalog dit si une ligne de la liste désigne un dépôt lisible avec le jeton : elle a déjà sa
+// case cochée, la redire en dessous serait un doublon.
+func InCatalog(line string, cat store.RepoCatalog) bool {
+	ref := repoRef(line)
+	if ref == "" {
+		return false
+	}
+	for _, r := range cat.Repos {
+		if r.Key() == ref {
+			return true
+		}
+	}
+	return false
+}
+
 // PickRepos rend la liste des dépôts après une sélection dans la liste du jeton : les dépôts
 // cochés sont ajoutés (nom=https://github.com/organisation/nom.git@branche), ceux décochés
 // retirés ; les autres lignes (saisies à la main, dossiers, groupes, autres forges) restent.

@@ -36,14 +36,19 @@
   </div>
   {{if .Error}}<p id="err-{{.Key}}" class="small err-text">{{.Error}}</p>{{end}}
   {{if .Help}}<p class="help muted small">{{.Help}}</p>{{end}}
-  {{if eq .Source "réglage"}}<p class="src small"><span class="src-set">modifié ici</span> · <button type="button" class="linkbtn" hx-post="/parametres" hx-vals='{"reset":"{{.Key}}"}' hx-target="#settings-panel" hx-swap="outerHTML" title="Oublie ce réglage : la valeur donnée à l'installation (variables ARGONIS_*) revient.">revenir à la valeur d'origine</button></p>{{end}}
 </div>{{end}}
+
+{{/* Une seule ligne par formulaire pour ce qui a été modifié ici, pas une sous chaque champ. */}}
+{{define "resetform"}}{{with changed .Fields}}<form class="src small" hx-post="/parametres" hx-target="#settings-panel" hx-swap="outerHTML">
+  <input type="hidden" name="group" value="{{$.Section}}">{{range .}}<input type="hidden" name="reset" value="{{.}}">{{end}}
+  <span class="src-set">modifié ici</span> · <button class="linkbtn" title="Oublie {{if gt (len .) 1}}ces réglages{{else}}ce réglage{{end}} : la valeur donnée à l'installation (variables ARGONIS_*) revient.">revenir {{if gt (len .) 1}}aux valeurs{{else}}à la valeur{{end}} d'origine</button>
+</form>{{end}}{{end}}
 
 {{define "fieldform"}}{{if .Fields}}<form class="settings-form" hx-post="/parametres" hx-target="#settings-panel" hx-swap="outerHTML">
   <input type="hidden" name="group" value="{{.Section}}">
   {{range .Fields}}{{if ne .Kind "list"}}{{template "field" .}}{{end}}{{end}}
   <button class="btn">Enregistrer</button>
-</form>{{end}}{{end}}
+</form>{{template "resetform" .}}{{end}}{{end}}
 
 {{define "listeditor"}}{{if .Key}}<section class="list-card">
   <h3>{{.Label}}</h3>
@@ -51,7 +56,7 @@
   {{if .Items}}<ul class="items">{{range $i, $it := .Items}}<li><span><code>{{$it.Text}}</code>{{if $it.Msg}}<br><span class="small {{if eq $it.Status "ok"}}ok-text{{else if or (eq $it.Status "pending") (eq $it.Status "info")}}muted{{else}}err-text{{end}}">{{$it.Msg}}</span>{{end}}</span>
     {{if $.Removable}}<form class="inline" hx-post="/parametres/liste/drop" hx-target="#settings-panel" hx-swap="outerHTML"><input type="hidden" name="key" value="{{$.Key}}"><input type="hidden" name="index" value="{{$i}}"><button class="btn secondary btn-small" aria-label="Retirer {{$it.Text}}">Retirer</button></form>{{end}}</li>{{end}}</ul>
   {{if not .Removable}}<p class="muted small">Défini par l'environnement du serveur. En ajouter un ici le remplace par votre liste.</p>{{end}}
-  {{else}}<p class="empty">Aucun élément pour l'instant.</p>{{end}}
+  {{else if not .Picked}}<p class="empty">Aucun élément pour l'instant.</p>{{end}}
   <form class="inline-add" hx-post="/parametres/liste/add" hx-target="#settings-panel" hx-swap="outerHTML">
     <input type="hidden" name="key" value="{{.Key}}">
     <input type="text" name="value" placeholder="{{.Placeholder}}" autocomplete="off" spellcheck="false" aria-label="{{.Label}} : nouvel élément" aria-describedby="chk-{{.Key}}"
@@ -124,11 +129,8 @@
 </form>
 
 <h2>Seuil, rapport et liens</h2>
-<form class="settings-form" hx-post="/parametres" hx-target="#settings-panel" hx-swap="outerHTML">
-  <input type="hidden" name="group" value="alerts">
-  {{range .Fields}}{{if ne .Key "alerts.webhooks"}}{{template "field" .}}{{end}}{{end}}
-  <button class="btn">Enregistrer</button>
-</form>
+{{/* alerts.patch est obsolète, sans effet : l'API le garde, l'écran ne le montre plus. */}}
+{{template "fieldform" (.Without "alerts.webhooks" "alerts.patch")}}
 
 <details class="fold gap-top" id="alert-format"><summary>Format des messages <span class="cap">un exemple et les étiquettes</span></summary><div class="fold-body">
 <p class="muted small">Un message par faille, avec le score CVSS, la catégorie d'impact, le projet touché, un résumé, le lien vers la fiche et l'état.</p>
@@ -162,9 +164,12 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
 </details>
 <h3 class="stepno">2. Cochez vos dépôts</h3>
 {{template "repopicker" .}}
-{{template "listeditor" (.List "connectors.repos")}}
+{{/* Les dépôts cochés ne sont pas redits : la liste ne garde que les autres, repliée s'il n'y en a pas. */}}
+{{$repos := .List "connectors.repos"}}{{$fold := and $repos.Picked (not $repos.Items)}}
+{{if not $fold}}{{template "listeditor" $repos}}{{end}}
 {{template "declchoices" .}}
-<details class="adv"><summary>Réglages avancés : règles de rattachement, fréquence</summary>
+<details class="adv"><summary>Réglages avancés : {{if $fold}}autres dépôts, {{end}}règles de rattachement, fréquence</summary>
+{{if $fold}}{{template "listeditor" $repos}}{{end}}
 {{template "listeditor" (.List "connectors.repo_map")}}
 {{template "fieldform" (.Pick "connectors.pr_interval")}}
 </details>
@@ -173,7 +178,7 @@ https://argonis.exemple.fr/vulns/CVE-2026-1234 (ouverte)</pre>
   <button class="btn secondary">Tester le connecteur</button>
   {{if .ConnTest.Pending}}<span class="muted small">test en cours…</span>{{else if not .ConnTest.At.IsZero}}<span class="small {{if .ConnTest.OK}}ok-text{{else}}err-text{{end}}">Dernier test {{ago .ConnTest.At}} : {{.ConnTest.Message}}{{if .ConnTest.PRs}} · {{.ConnTest.PRs}} PR de Renovate{{end}}</span>{{end}}
 </form>
-{{if .PRSync.Message}}<p class="small err-text">Lecture des PR en échec : {{.PRSync.Message}}{{if .PRSync.At}} (dernière lecture complète {{agoRFC .PRSync.At}}){{end}}</p>{{else if .PRSync.At}}<p class="muted small">PR lues {{agoRFC .PRSync.At}}.</p>{{end}}
+{{if .PRSync.Message}}<p class="small err-text">Lecture des PR en échec : {{.PRSync.Message}}{{if .PRSync.At}} (dernière lecture complète {{agoRFC .PRSync.At}}){{end}}</p>{{else if and .PRSync.At $c.Repos.On}}<p class="muted small">PR lues {{agoRFC .PRSync.At}}.</p>{{end}}
 {{if .ConnTest.Repos}}<ul class="items">
 {{range .ConnTest.Repos}}<li><b>{{.Name}}</b> <span class="small {{if .OK}}ok-text{{else}}err-text{{end}}">{{.Message}}</span></li>{{end}}
 </ul>{{end}}

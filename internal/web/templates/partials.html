@@ -187,6 +187,7 @@
 
 {{define "nodes"}}<section id="nodes"{{if anyTask .Nodes}} hx-get="/nodes" hx-trigger="every 5s" hx-swap="outerHTML"{{end}}>
 <h2>Machines</h2>
+{{with .Removed}}<p class="notice ok" role="status">{{.}} retirée : ses cibles et ses failles ne sont plus dans Argonis.</p>{{end}}
 {{$now := .Now}}
 <div class="scroll"><table class="targets stack">
 <thead><tr><th>Machine</th><th>Rôle</th><th>Dernier inventaire</th><th>Cibles</th><th>Version</th><th>Pilotage</th></tr></thead>
@@ -200,11 +201,13 @@
       {{else}}{{ago .LastSeen}}{{end}}</td>
   <td data-label="Cibles">{{.Targets}}</td>
   <td data-label="Version" class="small">{{.Version}}</td>
-  <td data-label="Pilotage" class="small">{{if eq .Role "secondary"}}{{if not .Revoked}}
-    {{if controllable . $now}}{{$n := .}}{{$busy := and .Task .Task.Active}}<div class="node-actions">{{range taskKinds}}<button class="btn secondary btn-small" hx-post="/nodes/{{$n.Name}}/task/{{.}}" hx-target="#nodes" hx-swap="outerHTML"{{if $busy}} disabled{{end}}{{if ne . "scan"}} hx-confirm="{{taskLabel .}} {{$n.Name}} ?"{{end}}>{{taskLabel .}}</button>{{end}}</div>
-    {{else}}<span class="muted" title="Le secondaire n'est pas venu chercher ses tâches depuis plus de 3 minutes : éteint, injoignable, version antérieure au pilotage (mettez-le à jour une fois en SSH), ou pilotage coupé (ARGONIS_REMOTE_CONTROL=false).">pilotage indisponible{{if not .LastPoll.IsZero}} (vu {{ago .LastPoll}}){{end}}</span>{{end}}
-    {{with .Task}}<div class="{{if or (eq .Status "error") (eq .Status "expired")}}err-text{{else}}muted{{end}}" title="{{.Message}}">{{short (taskState .) 160}}{{if not .DoneAt.IsZero}} · {{ago .DoneAt}}{{end}}</div>{{end}}
-  {{end}}<div class="node-actions"><button class="btn secondary btn-small danger" hx-post="/nodes/{{.Name}}/remove" hx-target="#nodes" hx-swap="outerHTML" hx-confirm="Supprimer {{.Name}} ? Ses cibles et ses failles disparaissent d'Argonis, et ses prochains envois seront refusés. Pour la faire revenir, il faudra l'enregistrer à nouveau.">Supprimer</button></div>
+  {{/* Un seul menu par ligne ; une machine muette ne dit pas deux fois pourquoi (la cause est sous son nom). */}}
+  <td data-label="Pilotage" class="small">{{if eq .Role "secondary"}}{{$n := .}}{{$ctl := and (not .Revoked) (controllable . $now)}}
+    {{if .Revoked}}{{else if not $ctl}}{{if silent . $now}}<span class="muted">indisponible</span>{{else}}<span class="muted" title="Le secondaire envoie ses inventaires mais ne vient pas chercher ses tâches : version antérieure au pilotage (mettez-le à jour une fois en SSH), ou pilotage coupé (ARGONIS_REMOTE_CONTROL=false).">pilotage indisponible{{if not .LastPoll.IsZero}} (vu {{ago .LastPoll}}){{end}}</span>{{end}}{{end}}
+    {{if not .Revoked}}{{with .Task}}<div class="{{if or (eq .Status "error") (eq .Status "expired")}}err-text{{else}}muted{{end}}" title="{{.Message}}">{{short (taskState .) 160}}{{if not .DoneAt.IsZero}} · {{ago .DoneAt}}{{end}}</div>{{end}}{{end}}
+    <details class="node-menu"><summary aria-label="Agir sur {{.Name}}">agir…</summary><div class="node-actions">
+    {{if $ctl}}{{$busy := and .Task .Task.Active}}{{range taskKinds}}<button class="btn secondary btn-small" hx-post="/nodes/{{$n.Name}}/task/{{.}}" hx-target="#nodes" hx-swap="outerHTML"{{if $busy}} disabled{{end}}{{if ne . "scan"}} hx-confirm="{{taskLabel .}} {{$n.Name}} ?"{{end}}>{{taskLabel .}}</button>{{end}}{{end}}
+    <button class="btn secondary btn-small danger" hx-post="/nodes/{{.Name}}/remove" hx-target="#nodes" hx-swap="outerHTML" hx-confirm="Supprimer {{.Name}} ? Ses cibles et ses failles disparaissent d'Argonis, et ses prochains envois seront refusés. Pour la faire revenir, il faudra l'enregistrer à nouveau.">Supprimer</button></div></details>
   {{else}}<span class="muted">cette machine</span>{{end}}</td>
 </tr>
 {{end}}
@@ -212,7 +215,7 @@
 </table></div>
 {{if .Join.Enabled}}
 <div id="join"><button class="btn secondary" hx-post="/nodes/token" hx-target="#join" hx-swap="outerHTML">Ajouter une machine</button></div>
-{{else}}<p class="muted small">Pour ajouter des machines, relancez <code>sudo argonis setup</code> et répondez Oui à « D'autres machines vont-elles rejoindre celle-ci ? ».</p>{{end}}
+{{else}}<p class="muted small">Pour ajouter des machines, relancez <code>sudo argonis setup</code> et choisissez « Reconfigurer », puis « Accueillir d'autres machines » à la question « Ouvrir d'autres accès ? ».</p>{{end}}
 </section>{{end}}
 
 {{define "devices"}}<section id="devices">

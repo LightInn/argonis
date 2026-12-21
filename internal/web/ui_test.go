@@ -112,8 +112,10 @@ func TestNodeTaskButtons(t *testing.T) {
 	s, _ := New(st, "", "0.2.0")
 	h := s.Handler()
 	_, body, _ := get(t, h, "GET", "/nodes", nil)
-	if !strings.Contains(body, "pilotage indisponible") {
-		t.Fatalf("un secondaire jamais passé n'est pas pilotable:\n%s", body)
+	// Muet : la cause est sous son nom (« Aucun contact depuis l'enregistrement… ») ; le pilotage
+	// dit seulement qu'il est indisponible, sans la répéter.
+	if !strings.Contains(body, `<span class="muted">indisponible</span>`) || !strings.Contains(body, "Aucun contact depuis") || strings.Contains(body, "chercher ses tâches") {
+		t.Fatalf("un secondaire jamais passé n'est pas pilotable, cause dite une fois:\n%s", body)
 	}
 	if _, _, err := st.TakeNodeTask(ctx, "vps2", ""); err != nil { // le secondaire passe
 		t.Fatal(err)
@@ -121,6 +123,10 @@ func TestNodeTaskButtons(t *testing.T) {
 	_, body, _ = get(t, h, "GET", "/nodes", nil)
 	if !strings.Contains(body, `hx-post="/nodes/vps2/task/restart"`) {
 		t.Fatalf("boutons absents:\n%s", body)
+	}
+	// Scanner, Redémarrer, Mettre à jour et Supprimer tiennent dans un seul menu par ligne.
+	if strings.Count(body, `class="node-menu"`) != 1 || strings.Index(body, `class="node-menu"`) > strings.Index(body, "/task/scan") {
+		t.Fatalf("un menu par secondaire attendu, boutons dedans:\n%s", body)
 	}
 	if c, _, _ := get(t, h, "POST", "/nodes/vps2/task/scan", nil); c != 403 {
 		t.Fatalf("POST sans htmx accepté: %d", c)
@@ -154,8 +160,12 @@ func TestRemoveNodeButton(t *testing.T) {
 		t.Fatalf("POST sans htmx accepté: %d", c)
 	}
 	hx := map[string]string{"HX-Request": "true"}
-	if c, body, _ := get(t, h, "POST", "/nodes/vps2/remove", hx); c != 200 || strings.Contains(body, "vps2") {
+	// La suppression se dit : la ligne disparaît, un message nomme la machine retirée.
+	if c, body, _ := get(t, h, "POST", "/nodes/vps2/remove", hx); c != 200 || strings.Contains(body, "/nodes/vps2/") || !strings.Contains(body, "vps2 retirée") {
 		t.Fatalf("suppression %d:\n%s", c, body)
+	}
+	if _, body, _ := get(t, h, "GET", "/nodes", nil); strings.Contains(body, "retirée") {
+		t.Fatalf("le message de suppression revient au rafraîchissement:\n%s", body)
 	}
 	if c, _, _ := get(t, h, "POST", "/nodes/vps2/remove", hx); c != 404 {
 		t.Fatalf("seconde suppression: %d", c)

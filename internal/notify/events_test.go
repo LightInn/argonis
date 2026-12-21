@@ -51,7 +51,7 @@ func TestMachinesSilenceThenBack(t *testing.T) {
 	if len(bodies) != 1 {
 		t.Fatalf("%d envois, attendu 1", len(bodies))
 	}
-	for _, want := range []string{"ARGONIS [!] #SILENCE - vps2", "aucun inventaire depuis 5 h", "attendu toutes les 1 h", "/parametres?tab=cluster (silencieuse)"} {
+	for _, want := range []string{"ARGONIS [!] #SILENCE - vps2", "Rien reçu depuis 5 h", "attendu toutes les 1 h", "/parametres?tab=cluster (silencieuse)"} {
 		if !strings.Contains(bodies[0], want) {
 			t.Errorf("alerte sans %q : %s", want, bodies[0])
 		}
@@ -113,5 +113,25 @@ func TestAccessAlerts(t *testing.T) {
 	}
 	if strings.Contains(bodies[0], "203.0.113.9") || strings.Contains(bodies[0], "198.51.100.66") {
 		t.Errorf("première adresse ou échec signalés : %s", bodies[0])
+	}
+}
+
+// L'alerte de silence s'arrête à la fin d'une phrase, jamais au milieu d'un mot (« … ») : la
+// page Machines, au bout du lien, dit le reste.
+func TestSilenceSummaryEndsOnASentence(t *testing.T) {
+	now := time.Now()
+	for _, nd := range []store.Node{
+		{Name: "srv2", Role: store.RoleSecondary, Version: "v0.18.0", Interval: 5 * time.Minute, LastSeen: now.Add(-16 * time.Minute), LastPoll: now.Add(-16 * time.Minute)},
+		{Name: "srv3", Role: store.RoleSecondary, Version: "v0.6.3", Interval: time.Hour, LastSeen: now.Add(-72 * time.Hour)},
+		{Name: "srv4", Role: store.RoleSecondary, Version: "v0.18.0"},
+	} {
+		sum := silenceSummary(nd, now)
+		body := Event{Tag: "SILENCE", Subject: nd.Name, Summary: sum, Status: "silencieuse"}.Body()
+		if len([]rune(sum)) > eventSummaryMax || strings.Contains(body, "…") || !strings.HasSuffix(sum, ".") || !strings.Contains(sum, "ses failles ne sont plus à jour.") {
+			t.Errorf("%s : %q", nd.Name, sum)
+		}
+	}
+	if sum := silenceSummary(store.Node{Name: "srv2", Role: store.RoleSecondary, Version: "v0.18.0", Interval: 5 * time.Minute, LastSeen: now.Add(-16 * time.Minute)}, now); !strings.Contains(sum, "Plus aucun contact : machine éteinte, service arrêté ou réseau coupé.") {
+		t.Errorf("la cause tient dans le message : %q", sum)
 	}
 }

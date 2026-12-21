@@ -65,12 +65,6 @@
   {{if .NowMore}}<p class="more-link"><a href="/correctifs">Les {{.Plan.Urgent}} gestes urgents →</a></p>{{end}}
 </section>
 {{end}}
-{{if or .Upkeep .UpkeepKinds}}
-<section>
-  <h2 class="section">Entretien <span class="cap">{{.UpkeepN}} {{plural .UpkeepN "geste" "gestes"}}</span></h2>
-  <div class="act-rows">{{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindlink" .}}{{end}}</div>
-</section>
-{{end}}
 {{/* Avec de l'urgent, la première installation attend après les gestes : une information importante par écran. */}}
 {{if .Plan.Urgent}}{{with .Onboarding}}{{template "onboarding" .}}{{end}}{{end}}
 
@@ -78,6 +72,13 @@
 <section>
   <h2 class="section">Ensuite <a class="cap" href="/correctifs">{{.LaterN}} {{plural .LaterN "geste" "gestes"}} · le plan complet →</a></h2>
   <div class="act-rows">{{range .Next}}{{template "actionrow" .}}{{end}}{{range .NextKinds}}{{template "kindlink" .}}{{end}}</div>
+</section>
+{{end}}
+{{/* Après les gestes qui corrigent de vraies failles : une migration de fin de support ne passe pas devant. */}}
+{{if or .Upkeep .UpkeepKinds}}
+<section>
+  <h2 class="section">Entretien <span class="cap">{{.UpkeepN}} {{plural .UpkeepN "geste" "gestes"}}</span></h2>
+  <div class="act-rows">{{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindlink" .}}{{end}}</div>
 </section>
 {{end}}
 

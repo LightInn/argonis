@@ -24,8 +24,13 @@ func TestRepoPickerChecksTokenRepos(t *testing.T) {
 	h := srv.Handler()
 	load := func() string { v, _ := settings.Load(ctx, st); return v["connectors.repos"] }
 
+	// Une lecture des PR sans aucun dépôt ne se dit pas : rien n'est encore branché.
+	_ = st.SetMeta(ctx, store.MetaPRSyncedAt, time.Now().UTC().Format(time.RFC3339))
 	// Sans liste : un bouton la demande au collecteur, et le panneau attend sa réponse.
 	_, b, _ := get(t, h, "GET", "/parametres?tab=connectors", nil)
+	if strings.Contains(b, "PR lues") {
+		t.Error("« PR lues » affiché sans aucun dépôt")
+	}
 	if !strings.Contains(b, "Lister les dépôts du jeton") {
 		t.Fatal("bouton de lecture des dépôts absent")
 	}
@@ -56,8 +61,16 @@ func TestRepoPickerChecksTokenRepos(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `name="repo" value="o/infra" checked`) {
 		t.Error("le dépôt choisi doit rester coché")
 	}
-	if !strings.Contains(w.Body.String(), "vérification…") {
-		t.Error("la vérification en cours doit se voir sous le dépôt")
+	// Un dépôt coché n'est pas redit en ligne « nom=adresse@branche » sous les cases ; sa
+	// vérification se lit à l'étape « Vérifier ».
+	if strings.Contains(w.Body.String(), "<code>infra=https://github.com/o/infra.git@main</code>") || strings.Contains(w.Body.String(), "Aucun élément pour l&#39;instant") {
+		t.Errorf("dépôt coché listé deux fois:\n%s", w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "PR lues") {
+		t.Error("avec un dépôt, la dernière lecture des PR se dit")
+	}
+	if !strings.Contains(w.Body.String(), "test en cours…") {
+		t.Error("la vérification en cours doit se voir")
 	}
 	if !strings.Contains(w.Body.String(), "nom=/chemin (dossier local)") {
 		t.Error("chaque liste garde une phrase d'aide")

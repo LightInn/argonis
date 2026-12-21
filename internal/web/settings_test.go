@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/url"
 	"strings"
@@ -244,6 +245,28 @@ func TestOverviewListsRecentPatches(t *testing.T) {
 	}
 }
 
+// Trois champs de la forge modifiés ici : une seule ligne « modifié ici » sous le formulaire,
+// qui les ramène ensemble à leur valeur d'origine.
+func TestSettingsResetOncePerForm(t *testing.T) {
+	st := seed(t)
+	s, _ := New(st, "", "test")
+	h := s.Handler()
+	form := url.Values{"group": {"connectors"}, "connectors.forge": {"forgejo"}, "connectors.forge_url": {"https://forge.exemple.org"}, "connectors.forge_token": {"jeton-essai"}}
+	body := post(t, h, "/parametres", form, true).Body.String()
+	if n := strings.Count(body, "modifié ici"); n != 1 || !strings.Contains(body, "revenir aux valeurs d'origine") {
+		t.Fatalf("%d lignes « modifié ici » pour trois champs de la forge:\n%s", n, body)
+	}
+	for _, k := range []string{"connectors.forge", "connectors.forge_url", "connectors.forge_token"} {
+		if !strings.Contains(body, `name="reset" value="`+k+`"`) {
+			t.Errorf("%s n'est pas ramené par la ligne commune", k)
+		}
+	}
+	form = url.Values{"group": {"connectors"}, "reset": {"connectors.forge", "connectors.forge_url", "connectors.forge_token"}}
+	if body = post(t, h, "/parametres", form, true).Body.String(); strings.Contains(body, "modifié ici") {
+		t.Fatalf("les trois champs devaient revenir à leur valeur d'origine:\n%s", body)
+	}
+}
+
 // « Revenir à la valeur d'origine » oublie le réglage : la valeur de l'environnement revient.
 func TestSettingsResetLink(t *testing.T) {
 	st := seed(t)
@@ -257,5 +280,20 @@ func TestSettingsResetLink(t *testing.T) {
 	body := post(t, h, "/parametres", form, true).Body.String()
 	if strings.Contains(body, "modifié ici") || strings.Contains(body, `name="updates.auto" value="true" checked`) {
 		t.Fatalf("le réglage devait revenir à sa valeur d'origine:\n%s", body)
+	}
+}
+
+// Réglages › Alertes : l'interrupteur obsolète (sans effet) n'est plus à l'écran, et le seuil
+// d'intrusion se dit en une ligne ; le détail est dans docs/intrusions.md.
+func TestAlertsTabIsShort(t *testing.T) {
+	st := seed(t)
+	s, _ := New(st, "", "test")
+	_, body, _ := get(t, s.Handler(), "GET", "/parametres?tab=alerts", nil)
+	if strings.Contains(body, "alerts.patch") || strings.Contains(body, "obsolète") || strings.Contains(body, "Sans effet") {
+		t.Error("l'interrupteur obsolète est encore affiché")
+	}
+	f, ok := settings.Lookup("intrusion.alert_min")
+	if !ok || len([]rune(f.Help)) > 160 || !strings.Contains(body, html.EscapeString(f.Help)) {
+		t.Errorf("seuil d'intrusion : %d caractères d'aide", len([]rune(f.Help)))
 	}
 }

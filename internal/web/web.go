@@ -1026,6 +1026,7 @@ var funcs = template.FuncMap{
 	"dur":          dur,
 	"days":         days,
 	"elapsed":      elapsed,
+	"changed":      changed,
 	"actionRows":   actionRows,
 	"focusCard":    focusCard,
 	"dayLabel":     dayLabel,

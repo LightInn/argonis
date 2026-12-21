@@ -58,9 +58,12 @@ func lineScene(days []store.HistoryDay) string {
 
 // ---- /scene : ce que dit le pré
 
+// sceneSilent : une machine muette. Days fait monter la brume (un jour au moins) ; For dit
+// la durée réelle (« 15 min », « 3 j »), vide si la machine n'a encore rien envoyé.
 type sceneSilent struct {
 	Name string `json:"name"`
 	Days int    `json:"days"`
+	For  string `json:"for"`
 }
 
 type sceneJSON struct {
@@ -107,11 +110,13 @@ func (s *Server) sceneData(r *http.Request) (sceneJSON, error) {
 	now := time.Now()
 	for _, n := range nodes {
 		if n.Silent(now) {
-			days := max(1, int(now.Sub(n.LastSeen).Hours()/24))
+			days, since := max(1, int(now.Sub(n.LastSeen).Hours()/24)), ""
 			if n.LastSeen.IsZero() {
 				days = 1
+			} else {
+				since = elapsed(n.LastSeen)
 			}
-			d.Silent = append(d.Silent, sceneSilent{n.Name, days})
+			d.Silent = append(d.Silent, sceneSilent{n.Name, days, since})
 			d.Fog = max(d.Fog, days)
 		}
 	}

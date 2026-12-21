@@ -67,7 +67,7 @@
     if (s.breach) parts.push(s.breach + (s.breach > 1 ? " signaux d'intrusion graves à regarder" : " signal d'intrusion grave à regarder"));
     parts.push(s.urgent ? s.urgent + (s.urgent > 1 ? " gestes urgents à faire" : " geste urgent à faire") : "aucun geste urgent");
     if (s.running) parts.push("une analyse est en cours");
-    (s.silent || []).forEach(function (m) { parts.push("la machine " + m.name + " est muette depuis " + m.days + " j"); });
+    (s.silent || []).forEach(function (m) { parts.push("la machine " + m.name + (m.for ? " est muette depuis " + m.for : " n'a encore rien envoyé")); });
     t.textContent = "Paysage : " + parts.join(", ") + ".";
   }
   function fetchScene() {

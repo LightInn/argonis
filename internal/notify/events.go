@@ -14,7 +14,7 @@ import (
 // pré-annonce d'une faille. Même format que les failles :
 //
 //	ARGONIS [!] #SILENCE - hote.vm1
-//	Aucun inventaire depuis 3 h (attendu toutes les 1 h).
+//	Rien reçu depuis 3 h (attendu toutes les 1 h) : ses failles ne sont plus à jour.
 //	https://dashboard/parametres?tab=cluster (silencieuse)
 type Event struct {
 	Tag     string // SILENCE, RETOUR, PREANNONCE…
@@ -37,7 +37,7 @@ func (e Event) Body() string {
 	if link == "" {
 		link = "-"
 	}
-	return Short(e.Summary, 160) + "\n" + link + " (" + e.Status + ")"
+	return Short(e.Summary, eventSummaryMax) + "\n" + link + " (" + e.Status + ")"
 }
 
 func (a Alert) ntfyEvents() []ntfyMsg {
@@ -120,20 +120,41 @@ func (n *Notifier) Machines(ctx context.Context, now time.Time) error {
 	return n.Store.SetSilentNodes(ctx, silenced, back, now)
 }
 
-// silenceSummary dit depuis quand la machine se tait, et à quel rythme elle devait parler.
+// silenceSummary dit depuis quand la machine se tait, et à quel rythme elle devait parler, puis
+// la raison signalée par la machine, sinon ce que le principal en sait. Le message s'arrête à
+// la fin d'une phrase, jamais au milieu (« … ») : la page Machines, au bout du lien, dit le reste.
 func silenceSummary(nd store.Node, now time.Time) string {
-	since := "jamais inventoriée"
+	since := "Rien reçu depuis l'enregistrement"
 	if !nd.LastSeen.IsZero() {
-		since = "aucun inventaire depuis " + roundDur(now.Sub(nd.LastSeen))
+		since = "Rien reçu depuis " + roundDur(now.Sub(nd.LastSeen))
 	}
-	expect := ""
 	if nd.Interval > 0 {
-		expect = " (attendu toutes les " + roundDur(nd.Interval) + ")"
+		since += " (attendu toutes les " + roundDur(nd.Interval) + ")"
 	}
-	out := "Machine silencieuse : " + since + expect + ". Ses failles ne sont plus à jour."
-	// La raison signalée par la machine, sinon ce que le principal en sait : de quoi agir.
-	if why := cmp.Or(nd.LastError, nd.SilenceHint(now)); why != "" {
-		out += " " + why
+	out := since + " : ses failles ne sont plus à jour."
+	for _, s := range sentences(cmp.Or(nd.LastError, nd.SilenceHint(now))) {
+		if len([]rune(out))+1+len([]rune(s)) > eventSummaryMax {
+			break
+		}
+		out += " " + s
+	}
+	return out
+}
+
+// eventSummaryMax : la longueur d'un résumé d'événement (Event.Body coupe au-delà).
+const eventSummaryMax = 160
+
+// sentences découpe un texte en phrases (un point suivi d'une espace, ou le dernier) : « v0.10.0 »
+// ou « journalctl -u argonis-secondary » restent entiers.
+func sentences(s string) []string {
+	var out []string
+	for s = strings.TrimSpace(s); s != ""; {
+		i := strings.Index(s, ". ")
+		if i < 0 {
+			return append(out, s)
+		}
+		out = append(out, s[:i+1])
+		s = strings.TrimSpace(s[i+2:])
 	}
 	return out
 }

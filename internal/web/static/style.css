@@ -307,6 +307,11 @@ progress.indeterminate::-webkit-progress-bar { background: var(--track); }
 .join { margin-top: 12px; padding: 18px 22px; }
 .node-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 .node-actions .btn:disabled { opacity: .45; cursor: default; }
+/* Un seul menu par machine : « agir… » déplie Scanner, Redémarrer, Mettre à jour et Supprimer. */
+.node-menu summary { cursor: pointer; color: var(--t2); font-size: 12.5px; width: max-content; }
+.node-menu summary:hover { color: var(--tx); }
+.node-menu .node-actions { flex-direction: column; align-items: flex-start; margin-top: 8px; }
+.node-menu .danger { margin-top: 6px; }
 /* Une commande ne se coupe jamais au milieu d'un mot : elle défile ; « Copier » est à côté (sous
    elle sur un téléphone), jamais dessus. Un jeton ou un exemple de texte (.brk) passe à la ligne. */
 .cmd { white-space: pre; overflow-wrap: normal; font: 12.5px/19px var(--mono); color: var(--t2); background: var(--s1);
@@ -439,6 +444,7 @@ details.adv > summary { color: var(--t2); font-size: 13px; padding: 6px 0; }
 .linkbtn { border: 0; padding: 0; background: none; color: var(--t2); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .linkbtn:hover { color: var(--tx); }
 .src-set { color: var(--blue); }
+form.src { margin: 10px 0 0; color: var(--t2); }
 @media (max-width: 700px) { .field { grid-template-columns: 1fr; } .field .help, .field .src { grid-column: 1; } }
 /* Interrupteur : piste plate, curseur carré ; l'état est écrit à côté */
 .field input[type=checkbox] { width: 40px; height: 22px; border-radius: 4px; background: var(--track); box-shadow: inset 0 0 0 1px var(--ring-2); }
@@ -451,7 +457,7 @@ details.adv > summary { color: var(--t2); font-size: 13px; padding: 6px 0; }
 .hooks { list-style: none; padding: 0; margin: 8px 0; }
 .hooks li { display: flex; gap: 10px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .inline-add { display: flex; gap: 8px; margin: 16px 0 4px; max-width: 860px; }
-.inline-add input { flex: 1; }
+.inline-add input { flex: 1; min-width: 0; } /* sa largeur par défaut débordait à 375 px */
 dl.legend { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 12px 0; }
 dl.legend dd { margin: 0; color: var(--t3); }
 .release { padding: 12px 18px; margin: 8px 0; }
@@ -631,6 +637,7 @@ table.bumps td.b-act { text-align: right; white-space: nowrap; }
 
 /* ---- Replis : le détail d'une fiche, fermé par défaut. */
 .folds { display: grid; gap: 10px; margin-top: 48px; }
+.folds > * { min-width: 0; } /* une section dépliée ne s'élargit pas à son contenu (débordait à 375 px) */
 .fold { background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; }
 .fold > summary { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; min-height: 56px; padding: 17px 22px 0; font-weight: 600; font-size: 15px; list-style: none; }
 .fold > summary::-webkit-details-marker { display: none; }
@@ -938,8 +945,9 @@ a.fc-n:hover b { text-decoration: underline; text-underline-offset: 4px; text-de
 /* Réglages : sélections à cocher (dépôts du jeton, registres vus, rattachements à trancher) */
 .pick fieldset { border: 0; padding: 0; margin: 0 0 12px; }
 .pick legend { font: 600 15px/22px "Geist", sans-serif; color: var(--tx); margin-bottom: 8px; }
+.pick fieldset { min-width: 0; } /* un fieldset prend sinon la largeur de son contenu */
 .pick .checks { max-height: 320px; overflow-y: auto; }
-.pick .checks label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.pick .checks label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 36px; }
 .pick .checks label[hidden] { display: none; }
 .pick .filter { width: 100%; max-width: 420px; margin: 0 0 8px; }
 .pick .decl-file { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }

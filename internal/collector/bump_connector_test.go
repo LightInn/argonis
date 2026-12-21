@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,20 @@ func TestConnectorTestReportsPerRepo(t *testing.T) {
 	}
 	if res.PRs != 2 {
 		t.Errorf("PR de Renovate vues : %d", res.PRs)
+	}
+}
+
+// Le test réussi se dit au singulier comme au pluriel, sans « (s) ».
+func TestConnectorTestMessage(t *testing.T) {
+	for n, want := range map[int]string{1: "1 dépôt lisible", 2: "2 dépôts lisibles"} {
+		var repos []BumpRepo
+		for i := range n {
+			repos = append(repos, BumpRepo{Name: fmt.Sprint("local", i), Path: t.TempDir()})
+		}
+		b, _ := prBumper(t, (&fakeGH{}).start(t), repos...)
+		if res := b.TestConnector(context.Background()); !res.OK || !strings.HasPrefix(res.Message, want) || strings.Contains(res.Message, "(s)") {
+			t.Errorf("%d dépôts : %q", n, res.Message)
+		}
 	}
 }
 

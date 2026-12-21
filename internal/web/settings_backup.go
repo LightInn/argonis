@@ -82,6 +82,9 @@ func (s *Server) importSettings(w http.ResponseWriter, r *http.Request) {
 func restoreMessage(r settings.Restore) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Sauvegarde restaurée : %d %s. Le collecteur les applique dans les 10 secondes.", len(r.Change.Set), map[bool]string{true: "réglage", false: "réglages"}[len(r.Change.Set) < 2])
+	if len(r.Change.Clear) > 0 {
+		fmt.Fprintf(&b, " Revenus à la valeur des fichiers .env (absents de la sauvegarde) : %s.", strings.Join(labels(r.Change.Clear), ", "))
+	}
 	if r.Sealed {
 		b.WriteString(" Ses secrets chiffrés n'ont pas été lus ici : sudo argonis settings import sur ce serveur, avec leur clé.")
 	}

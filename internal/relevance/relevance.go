@@ -91,6 +91,9 @@ type PkgFacts struct {
 	// pour qemu), lus dans les PURL. nil : inconnu (une installation sans PURL suffit),
 	// et rien n'est alors conclu sur les parties installées.
 	Binaries []string
+	// Path : par où le paquet arrive dans son projet, d'après le lockfile (« strapi >
+	// @vitejs/plugin-react > vite ») ; vide : inconnu, ou dépendance directe.
+	Path string
 }
 
 // Input décrit un constat.
@@ -132,7 +135,10 @@ type Input struct {
 	Service string
 	// ByCPE : la faille vise un serveur installé hors des paquets de la distribution (dépôt de
 	// l'éditeur, installation à la main), rapproché par sa version dans les plages du NIST.
-	ByCPE     bool
+	ByCPE bool
+	// Start : la commande que le conteneur exécute, scripts de package.json dépliés (voir
+	// StartCommand) ; vide : inconnue, et rien n'est conclu sur ce qu'il lance.
+	Start     string
 	KEV       bool
 	EPSS      float64
 	EPSSKnown bool
@@ -165,7 +171,7 @@ func Stopped(state string) bool {
 func IsOS(ecosystem string) bool {
 	base, _, _ := strings.Cut(ecosystem, ":")
 	switch strings.ToLower(base) {
-	case "debian", "ubuntu", "alpine", "rocky linux", "almalinux", "red hat", "suse", "opensuse", "arch", "wolfi", "chainguard", "mageia", "photon os", "azure linux", "bellsoft alpaquita", "minimos":
+	case debian, ubuntu, "alpine", "rocky linux", "almalinux", "red hat", "suse", "opensuse", "arch", "wolfi", "chainguard", "mageia", "photon os", "azure linux", "bellsoft alpaquita", "minimos":
 		return true
 	}
 	return false
@@ -181,6 +187,7 @@ func Assess(in Input) Result {
 	var as assessment
 	as.observe(in)
 	as.disputedOrMissing(in)
+	as.surface(in)
 	as.distroDecision(in)
 	switch {
 	case os && in.Container:
@@ -213,9 +220,11 @@ func (as *assessment) observe(in Input) {
 	as.versionUnknown(in)
 	as.goReach(in)
 	if in.Facts.DevOnly {
-		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"dev_only", "Dépendance de développement : absente en production.", Detected})
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"dev_only", devOnlyText(in.Facts.Path), Detected})
 	}
 	as.tooling(in)
+	as.devServer(in)
+	as.otherLibc(in)
 	if in.Container && (in.Vuln.AV == "L" || in.Vuln.AV == "P") && !in.KEV {
 		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"local_only", "Exploitation locale (AV:" + in.Vuln.AV + ") : exige un accès au conteneur.", Detected})
 	}
@@ -269,8 +278,7 @@ func (as *assessment) service(in Input) {
 	}
 }
 
-// disputedOrMissing relève les faits qui écartent une faille non exploitée : contestée,
-// ou visant une partie du paquet source qui n'est pas installée.
+// disputedOrMissing relève le fait qui écarte une faille non exploitée : contestée.
 func (as *assessment) disputedOrMissing(in Input) {
 	if in.KEV {
 		return
@@ -283,7 +291,6 @@ func (as *assessment) disputedOrMissing(in Input) {
 	if *disputed {
 		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"disputed", "Faille contestée par l'éditeur ou les mainteneurs.", Detected})
 	}
-	as.surface(in)
 }
 
 // distroDecision : la distribution a décidé de ne pas corriger cette faille, ou plus tard.
@@ -355,15 +362,48 @@ func distroNote(note string) string {
 
 // surface : la partie du paquet source qui porte la faille est-elle installée ? On ne le
 // dit que pour les paquets sources listés dans surfaceRules et quand on connaît tous les
-// paquets binaires installés.
+// paquets binaires installés. Un fait, qui vaut même pour une faille exploitée en vrai
+// (KEV) : le programme visé n'est pas là. Elle est alors rangée « probablement hors
+// d'atteinte » plutôt que « non utilisée » : installer le serveur la rendrait atteignable.
 func (as *assessment) surface(in Input) {
 	if in.Facts.Binaries == nil || !hasSurfaceRule(in.Ecosystem, in.Package) {
 		return
 	}
-	if part, ok := surfaceMissing(in.Package, in.Facts.Binaries, in.Summary+" "+in.Details); ok {
-		as.detectedUnused = append(as.detectedUnused, Reason{"surface_not_installed", fmt.Sprintf(
-			"La faille vise %s, qui n'est pas installé ici.", part), Detected})
+	part, ok := surfaceMissing(in.Package, in.Facts.Binaries, in.Summary+" "+in.Details)
+	if !ok {
+		return
 	}
+	r := Reason{"surface_not_installed", "Composant absent : " + part + " n'est pas installé ici.", Detected}
+	if in.KEV {
+		as.detectedUnlikely = append(as.detectedUnlikely, r)
+		return
+	}
+	as.detectedUnused = append(as.detectedUnused, r)
+}
+
+// devOnlyText : la raison d'une dépendance de développement, et par où elle arrive.
+func devOnlyText(path string) string {
+	if path == "" {
+		return "Dépendance de développement : non chargée en production."
+	}
+	return "Dépendance de développement, via " + clipPath(path, 55) + "."
+}
+
+// clipPath abrège un chemin de dépendances trop long par le milieu, en gardant son début et
+// sa fin : « a > b > c > d > e » → « a > … > d > e ».
+func clipPath(p string, n int) string {
+	if len([]rune(p)) <= n {
+		return p
+	}
+	parts := strings.Split(p, " > ")
+	for len(parts) > 3 {
+		parts = append(parts[:1], parts[2:]...)
+		short := parts[0] + " > … > " + strings.Join(parts[1:], " > ")
+		if len([]rune(short)) <= n {
+			return short
+		}
+	}
+	return clip(p, n-1)
 }
 
 // goReach : pour un binaire Go analysé, le package vulnérable y est-il lié ?
@@ -485,7 +525,39 @@ func (as *assessment) keepReasons(in Input, os bool) []Reason {
 	if !os && !in.Facts.DevOnly && len(positive) == 0 {
 		positive = append(positive, Reason{"app_dependency", "Dépendance de l'application.", Assumed})
 	}
+	if in.Fixed == "" && len(positive) > 0 && onlyThreat(positive) && !reachableHere(in) {
+		positive = append(positive, Reason{"no_context", "Sans correctif ni fait qui la rende atteignable ici : haute, pas urgente.", Assumed})
+	}
 	return positive
+}
+
+// onlyThreat : les raisons de garder le constat ne disent que la menace en général (exploitée
+// ailleurs, exploitation probable), aucun fait de la cible (exposée, code chargé, installé par
+// le Dockerfile, service qui écoute…).
+func onlyThreat(rs []Reason) bool {
+	for _, r := range rs {
+		if r.Code != "kev" && r.Code != "epss_high" {
+			return false
+		}
+	}
+	return true
+}
+
+// reachableHere : sur l'hôte, ce que la cible dit déjà atteignable sans raison à montrer : un
+// service qui écoute, le noyau qui tourne, ou un paquet à démon tant que les services qui
+// écoutent ne sont pas relevés.
+func reachableHere(in Input) bool {
+	if in.Container {
+		return false
+	}
+	return in.Listening || (isKernel(in.Package) && !in.NotBooted) || (!in.ServicesKnown && possibleDaemon(in))
+}
+
+// NoContext : le constat est pertinent par sa seule menace, sans correctif ni fait de la
+// cible (raison no_context). Sa priorité ne dépasse pas « haute » : sans correctif, il
+// resterait sinon urgent sans fin, sans rien qu'on puisse faire de plus.
+func (r Result) NoContext() bool {
+	return r.Level == Relevant && len(r.Reasons) > 0 && r.Reasons[len(r.Reasons)-1].Code == "no_context"
 }
 
 // pct écrit une probabilité en pourcentage, à la française (« 0,20 % », « 35 % »).

@@ -92,6 +92,8 @@
   {{$cur := .Status}}<select name="status">{{range statuses}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{statusLabel .}}</option>{{end}}</select>
   <select name="days" title="Durée du report"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select>
   <input name="note" value="{{.Note}}" placeholder="Pourquoi ?" title="Obligatoire pour un faux positif ou un risque accepté" maxlength="1000">
+  {{if .Group.Status}}<p class="muted small">Proposé par Argonis d'après ce qu'il a constaté : relisez avant d'enregistrer.</p>{{end}}
+  {{if gt .Group.Findings 1}}<label class="small"><input type="checkbox" name="group" value="1"> pour les {{.Group.Findings}} constats de cette faille sur <code>{{.Group.Package}}</code> dans {{.Group.Project}} ({{len .Group.Targets}} {{plural (len .Group.Targets) "cible" "cibles"}})</label>{{end}}
   {{if .Error}}<p class="err-text small">{{.Error}}</p>{{end}}
   <button class="btn btn-small">Enregistrer</button>
   {{if .Remedies}}<details class="remedies"><summary class="small">Options{{range .Remedies}}{{if .Recommended}} · conseil : <strong>{{.Label}}</strong>{{end}}{{end}}</summary>
@@ -109,7 +111,8 @@
   <ul class="noise-list">
   {{range .Findings}}<li><a href="/vulns/{{pathEsc .VulnID}}">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.VulnID}}{{end}}</a>
     <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} <b>{{score .Score}}</b>{{end}}</span>
-    {{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{end}} <span class="summary">{{.Summary}}</span></li>{{end}}
+    {{if .Fixed}}<code class="fix">{{.Fixed}}</code>{{end}} <span class="summary">{{.Summary}}</span>
+    <span class="triage">{{template "triagecell" (cell .)}}</span></li>{{end}}
   </ul>
   <ul class="reasons small">{{range .Reasons}}<li><span class="basis basis-{{.Basis}}">{{basisLabel .Basis}}</span> {{.Text}}</li>{{end}}</ul>
 </details>

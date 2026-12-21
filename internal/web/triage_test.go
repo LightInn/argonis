@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
 func post(t *testing.T, h http.Handler, path string, form url.Values, htmx bool) *httptest.ResponseRecorder {
@@ -162,5 +163,46 @@ func TestCorrectifsCountsDecidedApart(t *testing.T) {
 	}
 	if strconv.Itoa(kinds) != todo {
 		t.Errorf("onglets des genres : %d, attendu %s", kinds, todo)
+	}
+}
+
+// Issues 40 et 41 : le formulaire propose la décision qu'Argonis connaît et la case qui la pose
+// sur tous les constats de la faille sur ce paquet dans le projet.
+func TestTriageGroupFromDashboard(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	pkgs := []store.Pkg{{Ecosystem: "npm", Name: "vite", Version: "5.4.21", DevOnly: true, Dep: "indirect", Path: "vitest > vite"}}
+	must(st.ReplacePackages(ctx, "image:api", pkgs, ""))
+	must(st.SyncTargets(ctx, "vps1", []store.Target{
+		{ID: "vps1/container:api", Kind: store.KindContainer, Name: "api", Source: "image:api", Project: "paiement", CoolifyGit: "forge.exemple.fr/paiement/api"},
+		{ID: "vps1/container:worker", Kind: store.KindContainer, Name: "worker", Source: "image:api", Project: "paiement", CoolifyGit: "forge.exemple.fr/paiement/api"},
+	}, ""))
+	must(st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-vite", Severity: "HIGH", Score: 7.5, Summary: "Vite dev server: server.fs.deny bypass"}))
+	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "vite", Version: "5.4.21"}, []store.PkgVuln{{VulnID: "GHSA-vite", Fixed: "6.0.9"}}))
+	srv, _ := New(st, "", "test")
+	h := srv.Handler()
+
+	_, body, _ := get(t, h, "GET", "/triage/form?target=vps1%2Fcontainer%3Aapi&vuln=GHSA-vite", nil)
+	for _, want := range []string{`value="accepted" selected`, "Argonis : Dépendance de développement, via vitest &gt; vite.", `name="group"`, "pour les 2 constats", "dans paiement (2 cibles)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("formulaire sans %q :\n%s", want, body)
+		}
+	}
+	form := url.Values{"target": {"vps1/container:api"}, "vuln": {"GHSA-vite"}, "status": {"accepted"}, "note": {"vitest seulement"}, "group": {"1"}}
+	w := post(t, h, "/triage", form, true)
+	if w.Code != 200 || w.Header().Get("HX-Refresh") != "true" {
+		t.Errorf("décision groupée : %d %s", w.Code, w.Body.String())
+	}
+	fs, _ := st.Findings(ctx, store.FindingFilter{VulnID: "GHSA-vite", All: true})
+	for _, f := range fs {
+		if f.Status != store.StatusAccepted || f.Note != "vitest seulement" {
+			t.Errorf("%s : %s %q", f.TargetName, f.Status, f.Note)
+		}
 	}
 }

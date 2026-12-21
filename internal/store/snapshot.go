@@ -198,6 +198,7 @@ type pkgAgg struct {
 	linked   []string
 	dep      string // direct l'emporte sur indirect, qui l'emporte sur system
 	via      []string
+	path     string // le plus court chemin de dépendances connu (lockfile)
 	// bins : paquets binaires installés pour ce paquet source (lus dans les PURL des
 	// paquets système) ; binsUnknown : une installation n'avait pas de PURL lisible.
 	bins        []string
@@ -209,7 +210,7 @@ type pkgAgg struct {
 // findingPackage : la partie commune des constats du paquet k (une fois par paquet et source).
 func (a *pkgAgg) findingPackage(k PkgKey) *FindingPackage {
 	if a.view == nil {
-		a.view = &FindingPackage{Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs, Dep: a.dep, Via: a.via, Binaries: a.binaries(), OSEnd: a.osEnd}
+		a.view = &FindingPackage{Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs, Dep: a.dep, Via: a.via, Path: a.path, Binaries: a.binaries(), OSEnd: a.osEnd}
 	}
 	return a.view
 }
@@ -430,11 +431,11 @@ func (s *Store) loadPkgVulns(ctx context.Context) (map[PkgKey][]pvRow, error) {
 // paquets sains.
 func (s *Store) loadVulnerablePkgs(ctx context.Context, used map[string]bool) (map[string]map[PkgKey]*pkgAgg, error) {
 	bySource := map[string]map[PkgKey]*pkgAgg{}
-	err := s.each(ctx, `SELECT p.source, p.ecosystem, p.name, p.version, p.purl, p.location, p.dev, p.layer_cmd, p.reach, p.linked, p.dep, p.via
+	err := s.each(ctx, `SELECT p.source, p.ecosystem, p.name, p.version, p.purl, p.location, p.dev, p.layer_cmd, p.reach, p.linked, p.dep, p.via, p.path
 FROM (SELECT DISTINCT ecosystem, name, version FROM package_vulns) k
 CROSS JOIN packages p ON p.ecosystem = k.ecosystem AND p.name = k.name AND p.version = k.version`, func(r *sql.Rows) error {
 		var row pkgRow
-		if err := r.Scan(&row.src, &row.k.Ecosystem, &row.k.Name, &row.k.Version, &row.purl, &row.loc, &row.dev, &row.layer, &row.reach, &row.linked, &row.dep, &row.via); err != nil {
+		if err := r.Scan(&row.src, &row.k.Ecosystem, &row.k.Name, &row.k.Version, &row.purl, &row.loc, &row.dev, &row.layer, &row.reach, &row.linked, &row.dep, &row.via, &row.path); err != nil {
 			return err
 		}
 		if !used[row.src] {
@@ -458,9 +459,9 @@ CROSS JOIN packages p ON p.ecosystem = k.ecosystem AND p.name = k.name AND p.ver
 
 // pkgRow est une installation d'un paquet dans une source.
 type pkgRow struct {
-	src, purl, loc, layer, linked, dep, via string
-	k                                       PkgKey
-	dev, reach                              bool
+	src, purl, loc, layer, linked, dep, via, path string
+	k                                             PkgKey
+	dev, reach                                    bool
 }
 
 // merge cumule une installation de plus du même paquet dans la source. Mêmes règles que
@@ -476,6 +477,9 @@ func (a *pkgAgg) merge(r pkgRow) {
 		if v != "" && !slices.Contains(a.via, v) {
 			a.via = append(a.via, v)
 		}
+	}
+	if r.path != "" && (a.path == "" || len(r.path) < len(a.path)) {
+		a.path = r.path
 	}
 	a.addBinary(r)
 	if r.loc != "" && !slices.Contains(a.locs, r.loc) {
@@ -797,11 +801,18 @@ func (as *assembly) target(t *targetRow) {
 	}
 	ftPublic := publicTarget(ft, as.in.exposed[t.ID])
 	from := len(as.all)
+	start, startRead := "", false
 	for k, a := range as.in.bySource[t.Source] {
 		pft := pkgTarget(ft, ftPublic, as.in.exposed[t.ID], k.Name)
 		tr := pkgTraits{
 			container: t.Kind == KindContainer, stopped: stopped, listening: listening[k.Name], service: reach[k.Name],
 			notBooted: kernel && notBootedKernel(t.kernelPkgs, k.Name, k.Version), servicesKnown: known,
+		}
+		if relevance.WantsStart(k.Ecosystem, k.Name) {
+			if !startRead {
+				start, startRead = t.start(), true
+			}
+			tr.start = start
 		}
 		for _, pv := range as.in.pvs[k] {
 			as.add(pft, a, k, pv, tTriage, tr)
@@ -817,6 +828,9 @@ type pkgTraits struct {
 	servicesKnown                 bool   // tous les paquets qui écoutent sur la cible sont connus (host_listen)
 	service                       string // ce service est arrêté ou n'écoute qu'en local (relevance.Input.Service)
 	cpe                           bool   // serveur rapproché par CPE (services_cpe.go)
+	// start : la commande du conteneur, pour les seuls paquets qui en dépendent
+	// (relevance.WantsStart) : pour les autres, le calcul reste partagé entre cibles.
+	start string
 }
 
 // add ajoute le constat d'une faille d'un paquet.
@@ -836,6 +850,9 @@ func (as *assembly) add(pft *FindingTarget, a *pkgAgg, k PkgKey, pv pvRow, tTria
 	ak := assessKey{pkg: a, vuln: v, third: f.Origin == OriginUsed, exposed: f.Exposed, pkgTraits: tr}
 	res := as.assess(ak, k, &f)
 	f.Relevance, f.Reasons = res.Level, res.Reasons
+	if res.NoContext() {
+		f.Priority = min(f.Priority, MinPriority(PriorityUrgent)-1) // voir relevance.Result.NoContext
+	}
 	as.all = append(as.all, f)
 }
 
@@ -851,8 +868,8 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 		OtherPlatform: v.otherPlatform, Disputed: v.disputed, Fixed: f.Fixed,
 		Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
 		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ServicesKnown: ak.servicesKnown, Service: ak.service, ByCPE: ak.cpe, ThirdParty: ak.third, Exposed: f.Exposed, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
-		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features,
-		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked, Binaries: a.binaries()},
+		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features, Start: ak.start,
+		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked, Binaries: a.binaries(), Path: a.path},
 		Now:   as.now,
 	})
 	as.assessed[ak] = res
@@ -1049,6 +1066,18 @@ type targetRow struct {
 	exposedFlag    bool
 	kernelPkgs     []string // hôte : paquets du noyau qui tourne (vide : inconnu)
 	rebootRequired bool
+	// startCmd, imageStart : ce que lance le conteneur et son image, tels qu'enregistrés (voir
+	// startOf), dépliés seulement pour un paquet dont la pertinence en dépend.
+	startCmd, imageStart string
+}
+
+// start : la commande que lance la cible (relevance.StartCommand), "" si inconnue.
+func (t *targetRow) start() string {
+	if t.Kind != KindContainer || (t.startCmd == "" && t.imageStart == "") {
+		return ""
+	}
+	command, args := parseStartCmd(t.startCmd)
+	return startOf(t.imageStart, command, args)
 }
 
 func (s *Store) loadTargets(ctx context.Context, where string, args ...any) ([]targetRow, error) {
@@ -1057,7 +1086,7 @@ func (s *Store) loadTargets(ctx context.Context, where string, args ...any) ([]t
 SELECT t.id, t.node, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
 	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project, t.deploy, t.kernel_pkgs, t.reboot_required, t.image_digest,
 	t.reboot_pkgs, t.restart_services, t.container_engine, t.addresses, t.cloud, t.tag_moved, t.built, COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0),
-	COALESCE(src.origin, ''), COALESCE(src.revision, '')
+	COALESCE(src.origin, ''), COALESCE(src.revision, ''), t.start_cmd, COALESCE(src.start, '')
 FROM targets t LEFT JOIN sources src ON src.id = t.source
 WHERE `+where+`
 ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coolify_project, t.name`, func(r *sql.Rows) error {
@@ -1067,7 +1096,7 @@ ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coo
 			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform, &ts.Own,
 			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &kernel, &ts.rebootRequired, &ts.ImageDigest,
 			&rebootPkgs, &restart, &ts.ContainerEngine, &addrs, &ts.Cloud, &ts.TagMoved, &ts.Built, &ts.SourceError, &scanned, &ts.Packages,
-			&ts.ImageSource, &ts.ImageRevision); err != nil {
+			&ts.ImageSource, &ts.ImageRevision, &ts.startCmd, &ts.imageStart); err != nil {
 			return err
 		}
 		ts.PublicPorts, ts.Addresses = splitNonEmpty(ports, ","), splitNonEmpty(addrs, ",")

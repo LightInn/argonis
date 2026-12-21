@@ -175,16 +175,25 @@ func storePackages(ctx context.Context, st *store.Store, node string, r *report.
 		}
 	}
 	for id, inv := range r.Images {
-		if err := st.ReplacePackages(ctx, ImageSource(node, id), toStore(inv.Packages), inv.Error); err != nil {
+		if err := storeImage(ctx, st, ImageSource(node, id), &inv); err != nil {
 			return err
-		}
-		if inv.Error == "" {
-			if err := st.SetImageOrigin(ctx, ImageSource(node, id), inv.Source, inv.Revision); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
+}
+
+// storeImage enregistre l'inventaire d'une image et, s'il a réussi, son origine et sa commande.
+func storeImage(ctx context.Context, st *store.Store, source string, inv *report.Inventory) error {
+	if err := st.ReplacePackages(ctx, source, toStore(inv.Packages), inv.Error); err != nil {
+		return err
+	}
+	if inv.Error != "" {
+		return nil
+	}
+	if err := st.SetImageOrigin(ctx, source, inv.Source, inv.Revision); err != nil {
+		return err
+	}
+	return st.SetImageStart(ctx, source, inv.Start)
 }
 
 // containerTarget décrit un conteneur, complété par sa ressource Coolify s'il en a une.
@@ -202,6 +211,8 @@ func containerTarget(node string, c report.Container, resources []coolify.Resour
 		Platform:    coolify.IsPlatform(c.Name) || c.Platform,
 		Own:         c.Own,
 		Built:       c.Built,
+		Command:     c.Command,
+		Args:        c.Args,
 		Project:     c.Project,
 		Deploy:      clipDeploy(c.Deploy),
 	}
@@ -422,7 +433,7 @@ func toStore(pkgs []report.Package) []store.Pkg {
 			// Un secondaire plus ancien envoie encore la version du paquet binaire : la PURL a celle
 			// de son paquet source (report.SourceVersion).
 			Ecosystem: p.Ecosystem, Name: p.Name, Version: report.SourceVersion(p.Version, p.PURL), PURL: p.PURL, Location: p.Location,
-			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via,
+			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via, Path: p.Path,
 		}
 	}
 	return out

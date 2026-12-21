@@ -16,6 +16,11 @@ type triageCell struct {
 	Until                          time.Time
 	Error                          string
 	Remedies                       []store.Remedy // options de remédiation (formulaire seulement)
+	// Group : les constats de la même faille sur le même paquet dans le même projet, et la
+	// décision qu'Argonis propose (formulaire seulement) ; Decided : le nombre de constats que
+	// vient de décider une décision groupée.
+	Group   store.TriageGroup
+	Decided int
 }
 
 func cellOf(f store.Finding) triageCell {
@@ -64,7 +69,16 @@ func (s *Server) setTriage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	err := s.Store.SetTriage(actorOf(r.Context()), c.TargetID, c.VulnID, c.Status, c.Note, until)
+	var err error
+	if r.PostForm.Get("group") == "1" {
+		var g store.TriageGroup
+		if g, err = s.Store.SetTriageGroup(actorOf(r.Context()), c.TargetID, c.VulnID, c.Status, c.Note, until); err == nil && g.Findings > 1 {
+			// Les autres lignes du groupe changent aussi : la page se recharge.
+			w.Header().Set("HX-Refresh", "true")
+		}
+	} else {
+		err = s.Store.SetTriage(actorOf(r.Context()), c.TargetID, c.VulnID, c.Status, c.Note, until)
+	}
 	switch {
 	case err == nil:
 		if c.Status == store.StatusOpen {
@@ -197,5 +211,11 @@ func (s *Server) triageForm(w http.ResponseWriter, r *http.Request) {
 		details = v.Details
 	}
 	c.Remedies = fs[0].Remedies(details)
+	if g, err := s.Store.TriageGroupOf(r.Context(), c.TargetID, c.VulnID); err == nil {
+		c.Group = g
+		if c.Status == store.StatusOpen && c.Note == "" && g.Status != "" {
+			c.Status, c.Note = g.Status, g.Note // proposé, pas enregistré
+		}
+	}
 	s.render(w, "partials", "triageform", c)
 }

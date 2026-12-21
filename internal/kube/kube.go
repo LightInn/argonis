@@ -267,8 +267,11 @@ type podList struct {
 type pod struct {
 	Metadata meta `json:"metadata"`
 	Spec     struct {
-		Containers       []struct{ Name, Image string } `json:"containers"`
-		ImagePullSecrets []struct{ Name string }        `json:"imagePullSecrets"`
+		Containers []struct {
+			Name, Image   string
+			Command, Args []string
+		} `json:"containers"`
+		ImagePullSecrets []struct{ Name string } `json:"imagePullSecrets"`
 	} `json:"spec"`
 	Status struct {
 		Phase             string `json:"phase"`
@@ -513,6 +516,7 @@ func (sc *podScan) pod(ctx context.Context, p *pod) {
 			Name: nm, Image: ct.Image, ImageID: digest, Digest: registryDigest(st.id), State: state, Own: own,
 			PublicPorts: exposure(sc.svcs, ns, p.Metadata.Labels),
 			Labels:      sc.labels(p, kind+"/"+wl, ct.Name), Pod: true, RuntimeIDs: ids,
+			Command: ct.Command, Args: ct.Args,
 		})
 	}
 }

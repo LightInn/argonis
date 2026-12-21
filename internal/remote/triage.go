@@ -21,6 +21,9 @@ type TriageRequest struct {
 	Note     string `json:"note"`
 	// Until : RFC3339 ou AAAA-MM-JJ, requis pour « postponed »
 	Until string `json:"until"`
+	// Group (v0.20) : la même décision pour tous les constats de cette faille sur ce paquet
+	// (toutes versions) dans le projet de la cible (voir store.TriageGroupOf).
+	Group bool `json:"group,omitempty"`
 }
 
 // TriageResponse est le suivi enregistré.
@@ -31,6 +34,9 @@ type TriageResponse struct {
 	StatusLabel string `json:"status_label"`
 	Note        string `json:"note"`
 	Until       string `json:"until,omitempty"`
+	// Count et Targets (v0.20, décision groupée seulement) : les constats décidés et leurs cibles.
+	Count   int      `json:"count,omitempty"`
+	Targets []string `json:"targets,omitempty"`
 }
 
 func parseUntil(s string) (time.Time, error) {
@@ -62,10 +68,15 @@ func (s *Server) triage(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		fail(w, http.StatusBadRequest, CodeInvalid, "date until illisible (RFC3339 ou AAAA-MM-JJ)")
 		return
 	}
-	err = s.Store.SetTriage(ctx, req.TargetID, req.VulnID, req.Status, req.Note, until)
+	var g store.TriageGroup
+	if req.Group {
+		g, err = s.Store.SetTriageGroup(ctx, req.TargetID, req.VulnID, req.Status, req.Note, until)
+	} else {
+		err = s.Store.SetTriage(ctx, req.TargetID, req.VulnID, req.Status, req.Note, until)
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		fail(w, http.StatusNotFound, CodeNotFound, "cible inconnue")
+		fail(w, http.StatusNotFound, CodeNotFound, "cible ou constat inconnu")
 		return
 	case errors.Is(err, store.ErrNote), errors.Is(err, store.ErrInvalid):
 		fail(w, http.StatusBadRequest, CodeInvalid, err.Error())
@@ -75,6 +86,9 @@ func (s *Server) triage(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return
 	}
 	out := TriageResponse{TargetID: req.TargetID, VulnID: req.VulnID, Status: req.Status, StatusLabel: store.StatusLabel(req.Status)}
+	if req.Group {
+		out.Count, out.Targets = g.Findings, g.Targets
+	}
 	if req.Status != store.StatusOpen {
 		out.Note = strings.TrimSpace(req.Note)
 	}

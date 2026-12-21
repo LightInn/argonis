@@ -210,6 +210,7 @@ type FindingPackage struct {
 	Locations []string
 	Dep       string   // rôle du paquet dans le projet : direct, indirect, system ("" : inconnu)
 	Via       []string // dépendance indirecte : dépendances directes qui la tirent
+	Path      string   // par où elle arrive, d'après le lockfile (« strapi > @vitejs/plugin-react > vite »)
 	// Binaries : paquets binaires réellement installés pour ce paquet système (Package est
 	// le paquet source, celui des fiches : qemu pour qemu-utils). nil : inconnu ou sans objet.
 	Binaries []string

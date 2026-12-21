@@ -1,0 +1,201 @@
+package relevance
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestStartCommand(t *testing.T) {
+	scripts := map[string]string{
+		"start":      "strapi start",
+		"prestart":   "node scripts/check-env.js",
+		"dev":        "strapi develop",
+		"start:prod": "NODE_ENV=production node dist/main.js",
+		"serve":      "vite preview --host",
+		"both":       "npm run build && npm run start:prod",
+		"build":      "tsc -p .",
+		"loop":       "npm run loop",
+	}
+	node := []string{"docker-entrypoint.sh"}
+	for _, c := range []struct {
+		name                           string
+		entrypoint, cmd, command, args []string
+		want                           string
+		started                        bool
+	}{
+		{"image : node server.js", node, []string{"node", "server.js"}, nil, nil, "node server.js", false},
+		{
+			"npm start déplié, avec prestart", node,
+			[]string{"npm", "start"},
+			nil, nil,
+			"npm start → node scripts/check-env.js → strapi start", false,
+		},
+		{"npm run dev", node, []string{"npm", "start"}, nil, []string{"npm", "run", "dev"}, "npm run dev → strapi develop", true},
+		{
+			"command du pod remplace l'image, sans son CMD", node,
+			[]string{"npm", "run", "dev"},
+			[]string{"node", "dist/main.js"},
+			nil,
+			"node dist/main.js", false,
+		},
+		{
+			"variable d'environnement gardée", nil,
+			[]string{"npm", "run", "start:prod"},
+			nil, nil,
+			"npm run start:prod → NODE_ENV=production node dist/main.js", false,
+		},
+		{"vite preview", nil, []string{"yarn", "serve"}, nil, nil, "yarn serve → vite preview --host", true},
+		{
+			"chaîne de scripts", nil,
+			[]string{"pnpm", "run", "both"},
+			nil, nil,
+			"pnpm run both → npm run build → tsc -p . → npm run start:prod → NODE_ENV=production node dist/main.js", false,
+		},
+		{"sh -c", []string{"/bin/sh", "-c"}, []string{"npm start"}, nil, nil, "npm start → node scripts/check-env.js → strapi start", false},
+		{"tini et su-exec", []string{"/sbin/tini", "-s", "--"}, []string{"su-exec", "node", "node", "server.js"}, nil, nil, "node server.js", false},
+		{"script inconnu", nil, []string{"npm", "run", "absent"}, nil, nil, "", false},
+		{"script shell de l'image", []string{"/app/entrypoint.sh"}, []string{"start"}, nil, nil, "", false},
+		{"pm2 : sa configuration n'est pas lue", nil, []string{"pm2-runtime", "ecosystem.config.js"}, nil, nil, "", false},
+		{"scripts qui bouclent", nil, []string{"npm", "run", "loop"}, nil, nil, "", false},
+		{"aucune commande", nil, nil, nil, nil, "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := StartCommand(c.entrypoint, c.cmd, c.command, c.args, scripts)
+			if got != c.want {
+				t.Fatalf("commande %q, attendu %q", got, c.want)
+			}
+			if got != "" && DevServerStarted(got) != c.started {
+				t.Errorf("serveur de dev lancé : %v, attendu %v", !c.started, c.started)
+			}
+		})
+	}
+	if got := SplitCommand(`/bin/sh -c 'npm run start' "a b"`); !slices.Equal(got, []string{"/bin/sh", "-c", "npm run start", "a b"}) {
+		t.Errorf("découpe : %q", got)
+	}
+}
+
+// Issue 40 : les failles du serveur de développement de vite, sur une image qui ne le lance pas.
+func TestDevServerNotStarted(t *testing.T) {
+	old := time.Now().Add(-400 * 24 * time.Hour)
+	base := Input{
+		Ecosystem: "npm", Package: "vite", Version: "8.3.5", Container: true, KEV: true, EPSSKnown: true, EPSS: 0.59, Fixed: "8.3.7", Published: old,
+		Summary: "Vite: Network-exposed development server permits remote code execution",
+		Start:   "npm start → strapi start", Facts: PkgFacts{Path: "@strapi/strapi > @vitejs/plugin-react > vite"},
+	}
+	with := func(f func(*Input)) Input { in := base; f(&in); return in }
+	for _, c := range []struct {
+		name string
+		in   Input
+		want string
+		code string
+	}{
+		{"KEV, serveur de dev non lancé", base, Unlikely, "dev_server_not_started"},
+		{"server.fs", with(func(i *Input) { i.KEV, i.Summary = false, "Vite: `server.fs.deny` bypassed with queries" }), Unlikely, "dev_server_not_started"},
+		{"launch-editor", with(func(i *Input) { i.KEV, i.Summary = false, "launch-editor: escapeCmdArgs() omits % escaping on Windows" }), Unlikely, "dev_server_not_started"},
+		{"lancé par npm run dev", with(func(i *Input) { i.Start = "npm run dev → vite --host" }), Relevant, "kev"},
+		{"strapi develop", with(func(i *Input) { i.Start = "npm start → strapi develop" }), Relevant, "kev"},
+		{"commande inconnue", with(func(i *Input) { i.Start = "" }), Relevant, "kev"},
+		{"code produit au build", with(func(i *Input) {
+			i.KEV, i.Summary = false, "Vite DOM clobbering gadget found in vite bundled scripts that leads to XSS"
+		}), Relevant, ""},
+		{"sur l'hôte : rien n'est conclu", with(func(i *Input) { i.Container = false }), Relevant, "kev"},
+		{"autre paquet npm", with(func(i *Input) { i.Package = "express" }), Relevant, "kev"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := Assess(c.in)
+			if r.Level != c.want || (c.code != "" && !has(r, c.code)) {
+				t.Fatalf("%s %v, attendu %s %s", r.Level, reasonCodes(r), c.want, c.code)
+			}
+		})
+	}
+	r := Assess(base)
+	want := "Pas de serveur de dev (strapi start), via @strapi/strapi > @vitejs/plugin-react > vite."
+	if r.Reasons[0].Text != want {
+		t.Errorf("texte :\n%s\nattendu :\n%s", r.Reasons[0].Text, want)
+	}
+	if !WantsStart("npm", "vite") || WantsStart("npm", "express") || WantsStart("PyPI", "vite") {
+		t.Error("WantsStart")
+	}
+}
+
+// Issue 40 : le chemin d'une dépendance de développement se lit dans sa raison.
+func TestDevOnlyPath(t *testing.T) {
+	r := Assess(Input{Ecosystem: "npm", Package: "vite", Container: true, Facts: PkgFacts{DevOnly: true, Path: "vitest > vite"}})
+	if r.Level != Unlikely || r.Reasons[0].Text != "Dépendance de développement, via vitest > vite." {
+		t.Errorf("%s %+v", r.Level, r.Reasons)
+	}
+}
+
+// Issue 41 : sshd sous musl, sur une image Debian où seul le client est installé.
+func TestSSHDMuslOnDebian(t *testing.T) {
+	in := Input{
+		Ecosystem: "Debian:13", Package: "openssh", Version: "1:10.0p1-7", Container: true, KEV: true, EPSSKnown: true, EPSS: 0.9,
+		Summary:   "sshd in OpenSSH before 10.6p2 on Linux, when musl libc is used without PAM, allows remote code execution.",
+		Published: time.Now().Add(-90 * 24 * time.Hour), Facts: PkgFacts{Binaries: []string{"openssh-client"}},
+	}
+	r := Assess(in)
+	if r.Level != Unused || !has(r, "other_libc") || !has(r, "surface_not_installed") {
+		t.Fatalf("%s %v", r.Level, reasonCodes(r))
+	}
+	for _, x := range r.Reasons {
+		if x.Basis != Detected {
+			t.Errorf("raison supposée : %+v", x)
+		}
+	}
+	if got := r.Reasons[0].Text; got != "Ne concerne que musl : Debian utilise la glibc." {
+		t.Errorf("libc : %s", got)
+	}
+	// Binaires inconnus : la libc suffit.
+	in.Facts.Binaries = nil
+	if r := Assess(in); r.Level != Unused || !has(r, "other_libc") {
+		t.Errorf("sans binaires : %s %v", r.Level, reasonCodes(r))
+	}
+	// Alpine : musl, la faille compte.
+	in.Ecosystem = "Alpine:v3.22"
+	if r := Assess(in); r.Level != Relevant {
+		t.Errorf("Alpine : %s %v", r.Level, reasonCodes(r))
+	}
+	// Un avis qui cite aussi la glibc n'est pas propre à musl.
+	in.Ecosystem, in.Summary = "Debian:13", "Overflow in sshd with musl or glibc when PAM is disabled."
+	if r := Assess(in); has(r, "other_libc") {
+		t.Errorf("glibc citée : %v", reasonCodes(r))
+	}
+	// Le paquet musl de Debian lui-même.
+	in.Package, in.Summary = "musl", "Buffer overflow in musl iconv when musl libc is used."
+	if r := Assess(in); has(r, "other_libc") {
+		t.Errorf("paquet musl : %v", reasonCodes(r))
+	}
+}
+
+// Issue 41 : sans correctif, une faille que seule sa menace (KEV, EPSS) rend pertinente ne
+// reste pas urgente sans fin ; un fait de la cible la garde.
+func TestNoContext(t *testing.T) {
+	in := Input{Ecosystem: "Debian:13", Package: "libfoo", Container: true, KEV: true, EPSSKnown: true, EPSS: 0.9, Published: time.Now().Add(-90 * 24 * time.Hour)}
+	r := Assess(in)
+	if r.Level != Relevant || !r.NoContext() || !has(r, "no_context") {
+		t.Fatalf("%s %v", r.Level, reasonCodes(r))
+	}
+	for name, f := range map[string]func(*Input){
+		"correctif publié": func(i *Input) { i.Fixed = "1.2" },
+		"cible exposée":    func(i *Input) { i.Exposed = true },
+		"service qui écoute (hôte)": func(i *Input) {
+			i.Container, i.ServicesKnown, i.Listening = false, true, true
+		},
+		"noyau qui tourne": func(i *Input) { i.Container, i.Package = false, "linux" },
+		"démon non relevé": func(i *Input) { i.Container, i.Package = false, "nginx" },
+	} {
+		c := in
+		f(&c)
+		if r := Assess(c); r.NoContext() || has(r, "no_context") {
+			t.Errorf("%s : %v", name, reasonCodes(r))
+		}
+	}
+	if r := Assess(Input{Ecosystem: "npm", Package: "x", Container: true}); r.NoContext() {
+		t.Error("app_dependency seule")
+	}
+	if rs := Assess(in).Reasons; !strings.Contains(rs[len(rs)-1].Text, "haute, pas urgente") {
+		t.Error("texte")
+	}
+}

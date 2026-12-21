@@ -260,6 +260,12 @@ var columnMigrations = []columnMigration{
 	// Image : le dépôt et le commit d'où elle est construite (étiquettes OCI, SetImageOrigin).
 	addColumn("sources", "origin", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("sources", "revision", `TEXT NOT NULL DEFAULT ''`),
+	// Ce que l'image lance par défaut (report.ImageStart, en JSON) et ce qu'un conteneur lance à
+	// la place (command, args) : la pertinence d'une faille de serveur de dev en dépend.
+	addColumn("sources", "start", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("targets", "start_cmd", `TEXT NOT NULL DEFAULT ''`),
+	// Par où une dépendance arrive, d'après le lockfile.
+	addColumn("packages", "path", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("targets", "deploy", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("bumps", "link", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("bumps", "owner", `TEXT NOT NULL DEFAULT ''`),
@@ -600,6 +606,9 @@ type Target struct {
 	// application Kubernetes ou espace de noms. Vide pour l'hôte et l'inconnu.
 	Project string
 	Deploy  *report.Deploy // comment la cible est déployée (nil : inconnu)
+	// Command et Args : ce que lance le conteneur à la place de la commande de son image
+	// (report.Container) ; nil : celle de l'image.
+	Command, Args []string
 	// KernelPkgs (hôte) : « source version » des paquets du noyau qui tourne. Vide : inconnu,
 	// rien n'est conclu sur les autres versions installées.
 	KernelPkgs     []string
@@ -656,8 +665,8 @@ func (s *Store) syncTargets(ctx context.Context, node string, targets []Target, 
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
 	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest,
-	reboot_pkgs, restart_services, container_engine, addresses, cloud, tag_moved, built)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	reboot_pkgs, restart_services, container_engine, addresses, cloud, tag_moved, built, start_cmd)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
 	state=excluded.state, public_ports=excluded.public_ports, coolify_uuid=excluded.coolify_uuid,
 	coolify_name=excluded.coolify_name, coolify_kind=excluded.coolify_kind, coolify_project=excluded.coolify_project,
@@ -665,12 +674,13 @@ ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=exclu
 	exposed=excluded.exposed, present=1, last_seen=excluded.last_seen, project=excluded.project, deploy=excluded.deploy,
 	kernel_pkgs=excluded.kernel_pkgs, reboot_required=excluded.reboot_required, image_digest=excluded.image_digest,
 	reboot_pkgs=excluded.reboot_pkgs, restart_services=excluded.restart_services,
-	container_engine=excluded.container_engine, addresses=excluded.addresses, cloud=excluded.cloud, tag_moved=excluded.tag_moved, built=excluded.built`,
+	container_engine=excluded.container_engine, addresses=excluded.addresses, cloud=excluded.cloud, tag_moved=excluded.tag_moved, built=excluded.built,
+	start_cmd=excluded.start_cmd`,
 				t.ID, node, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
 				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform, t.Own,
 				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project, deployJSON(t.Deploy), strings.Join(t.KernelPkgs, "\n"), t.RebootRequired, t.ImageDigest,
 				strings.Join(t.RebootPkgs, "\n"), strings.Join(t.RestartServices, "\n"), t.ContainerEngine,
-				strings.Join(t.Addresses, ","), t.Cloud, t.TagMoved, t.Built)
+				strings.Join(t.Addresses, ","), t.Cloud, t.TagMoved, t.Built, startCmdJSON(t.Command, t.Args))
 			if err != nil {
 				return err
 			}
@@ -725,18 +735,19 @@ func (s *Store) syncedTargets(ctx context.Context, node string) (map[string]sync
 	out := map[string]syncedTarget{}
 	err := s.each(ctx, `SELECT id, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
 	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest,
-	reboot_pkgs, restart_services, container_engine, addresses, cloud, tag_moved, built
+	reboot_pkgs, restart_services, container_engine, addresses, cloud, tag_moved, built, start_cmd
 	FROM targets WHERE node=?`, func(rows *sql.Rows) error {
 		var id string
 		var t Target
-		var ports, kernel, deploy, rebootPkgs, restart, addrs string
+		var ports, kernel, deploy, rebootPkgs, restart, addrs, start string
 		var exposed bool
 		var r syncedTarget
 		if err := rows.Scan(&id, &t.Kind, &t.Name, &t.Image, &t.Source, &t.State, &ports, &t.CoolifyUUID, &t.CoolifyName, &t.CoolifyKind,
 			&t.CoolifyProject, &t.CoolifyFQDN, &t.CoolifyGit, &t.Platform, &t.Own, &exposed, &r.present, &r.lastSeen, &t.Project, &deploy,
-			&kernel, &t.RebootRequired, &t.ImageDigest, &rebootPkgs, &restart, &t.ContainerEngine, &addrs, &t.Cloud, &t.TagMoved, &t.Built); err != nil {
+			&kernel, &t.RebootRequired, &t.ImageDigest, &rebootPkgs, &restart, &t.ContainerEngine, &addrs, &t.Cloud, &t.TagMoved, &t.Built, &start); err != nil {
 			return err
 		}
+		t.Command, t.Args = parseStartCmd(start)
 		t.RebootPkgs, t.RestartServices = splitNonEmpty(rebootPkgs, "\n"), splitNonEmpty(restart, "\n")
 		t.Addresses = splitNonEmpty(addrs, ",")
 		r.kind = t.Kind
@@ -759,6 +770,7 @@ func rowSig(node string, t Target, ports, kernel, deploy string, exposed bool) s
 		t.Project, deploy, kernel, strconv.FormatBool(t.RebootRequired), t.ImageDigest,
 		strings.Join(t.RebootPkgs, "\n"), strings.Join(t.RestartServices, "\n"), t.ContainerEngine,
 		strings.Join(t.Addresses, ","), t.Cloud, strconv.FormatBool(t.TagMoved), strconv.FormatBool(t.Built),
+		startCmdJSON(t.Command, t.Args),
 	}, "\x1f")
 }
 
@@ -780,13 +792,16 @@ type Pkg struct {
 	Linked   []string // import paths de ce module liés dans le binaire
 	Dep      string   // rôle dans le projet : direct, indirect, system ("" : inconnu)
 	Via      []string // dépendance indirecte : dépendances directes qui la tirent
+	Path     string   // par où elle arrive, d'après le lockfile (« strapi > @vitejs/plugin-react > vite »)
 }
 
 // InventoryVersion est la version du format d'inventaire. Une source enregistrée avec une
 // version plus ancienne est inventoriée de nouveau (2 : rôle direct / indirect des paquets ;
 // 3 : dépôt et commit d'où l'image est construite, ses étiquettes OCI ; 4 : version du paquet
-// source de Debian et Ubuntu, version du module principal d'un binaire Go lue sur l'image).
-const InventoryVersion = 4
+// source de Debian et Ubuntu, version du module principal d'un binaire Go lue sur l'image ;
+// 5 : chemin des dépendances npm et devDependencies d'après le lockfile, commande de démarrage
+// de l'image).
+const InventoryVersion = 5
 
 // ReplacePackages remplace l'inventaire d'une source. scanErr non vide note un échec
 // (l'inventaire précédent est alors conservé). Un inventaire identique au précédent (celui
@@ -828,14 +843,14 @@ func writePackages(ctx context.Context, tx *sql.Tx, source string, pkgs []Pkg) e
 	if _, err := tx.ExecContext(ctx, `DELETE FROM packages WHERE source=?`, source); err != nil {
 		return err
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO packages(source, ecosystem, name, version, purl, location, dev, layer_cmd, reach, linked, dep, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO packages(source, ecosystem, name, version, purl, location, dev, layer_cmd, reach, linked, dep, via, path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, p := range pkgs {
 		if _, err := stmt.ExecContext(ctx, source, p.Ecosystem, p.Name, p.Version, p.PURL, p.Location,
-			p.DevOnly, p.LayerCmd, p.Reach, strings.Join(p.Linked, "\n"), p.Dep, strings.Join(p.Via, "\n")); err != nil {
+			p.DevOnly, p.LayerCmd, p.Reach, strings.Join(p.Linked, "\n"), p.Dep, strings.Join(p.Via, "\n"), p.Path); err != nil {
 			return err
 		}
 	}
@@ -855,10 +870,10 @@ func (s *Store) samePackages(ctx context.Context, source string, pkgs []Pkg) (bo
 		want[i] = pkgSig(p)
 	}
 	have := make([]string, 0, len(pkgs))
-	err = s.each(ctx, `SELECT ecosystem, name, version, purl, location, dev, layer_cmd, reach, linked, dep, via FROM packages WHERE source=?`, func(rows *sql.Rows) error {
+	err = s.each(ctx, `SELECT ecosystem, name, version, purl, location, dev, layer_cmd, reach, linked, dep, via, path FROM packages WHERE source=?`, func(rows *sql.Rows) error {
 		var p Pkg
 		var linked, via string
-		if err := rows.Scan(&p.Ecosystem, &p.Name, &p.Version, &p.PURL, &p.Location, &p.DevOnly, &p.LayerCmd, &p.Reach, &linked, &p.Dep, &via); err != nil {
+		if err := rows.Scan(&p.Ecosystem, &p.Name, &p.Version, &p.PURL, &p.Location, &p.DevOnly, &p.LayerCmd, &p.Reach, &linked, &p.Dep, &via, &p.Path); err != nil {
 			return err
 		}
 		p.Linked, p.Via = splitNonEmpty(linked, "\n"), splitNonEmpty(via, "\n")
@@ -877,7 +892,7 @@ func (s *Store) samePackages(ctx context.Context, source string, pkgs []Pkg) (bo
 func pkgSig(p Pkg) string {
 	return strings.Join([]string{
 		p.Ecosystem, p.Name, p.Version, p.PURL, p.Location, strconv.FormatBool(p.DevOnly), p.LayerCmd,
-		strconv.FormatBool(p.Reach), strings.Join(p.Linked, "\n"), p.Dep, strings.Join(p.Via, "\n"),
+		strconv.FormatBool(p.Reach), strings.Join(p.Linked, "\n"), p.Dep, strings.Join(p.Via, "\n"), p.Path,
 	}, "\x1f")
 }
 

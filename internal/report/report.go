@@ -25,6 +25,8 @@ type Package struct {
 	// dépendance indirecte, les dépendances directes qui la tirent.
 	Dep string   `json:"dep,omitempty"`
 	Via []string `json:"via,omitempty"`
+	// Path : par où elle arrive, d'après le lockfile (« strapi > @vitejs/plugin-react > vite »).
+	Path string `json:"path,omitempty"`
 }
 
 // Container décrit un conteneur.
@@ -53,6 +55,12 @@ type Container struct {
 	Platform bool   `json:"platform,omitempty"`
 	// Deploy dit comment le conteneur est déployé, donc où et comment le mettre à jour.
 	Deploy *Deploy `json:"deploy,omitempty"`
+	// Command et Args : la commande que lance le conteneur quand son moteur la dit, avec la
+	// sémantique de Kubernetes : Command remplace l'ENTRYPOINT de l'image et, sans Args, son CMD ;
+	// Args remplace le CMD. Docker donne la commande entière (Command seul). Vides : celle de
+	// l'image (Inventory.Start).
+	Command []string `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
 }
 
 // Gestionnaires de déploiement (Deploy.Manager).
@@ -159,6 +167,18 @@ type Inventory struct {
 	// construite) et .revision (le commit). Vides : absentes, hôte, ou secondaire plus ancien.
 	Source   string `json:"source,omitempty"`
 	Revision string `json:"revision,omitempty"`
+	// Start : ce que l'image lance par défaut. nil : inconnu (hôte, secondaire plus ancien).
+	Start *ImageStart `json:"start,omitempty"`
+}
+
+// ImageStart : la commande par défaut d'une image (ENTRYPOINT, CMD, WORKDIR de sa
+// configuration) et, quand elle passe par npm, yarn, pnpm ou bun, les scripts du package.json
+// de son dossier de travail.
+type ImageStart struct {
+	Entrypoint []string          `json:"entrypoint,omitempty"`
+	Cmd        []string          `json:"cmd,omitempty"`
+	WorkDir    string            `json:"workdir,omitempty"`
+	Scripts    map[string]string `json:"scripts,omitempty"`
 }
 
 // Report est l'état d'une machine à un instant donné.

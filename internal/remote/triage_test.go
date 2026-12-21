@@ -72,3 +72,39 @@ func TestTriageAPI(t *testing.T) {
 		t.Fatalf("réouverture : %d %v", code, out)
 	}
 }
+
+// Issues 40 et 41 : la décision groupée par l'API, et la proposition d'Argonis dans les constats.
+func TestTriageGroupAPI(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	pkgs := []store.Pkg{{Ecosystem: "npm", Name: "vite", Version: "5.4.21", DevOnly: true, Dep: "indirect", Path: "vitest > vite"}}
+	must(e.st.ReplacePackages(ctx, "image:api", pkgs, ""))
+	must(e.st.SyncTargets(ctx, "vps1", []store.Target{
+		{ID: "vps1/container:api", Kind: "container", Name: "api", Source: "image:api", Project: "paiement", CoolifyGit: "github.com/me/api"},
+		{ID: "vps1/container:worker", Kind: "container", Name: "worker", Source: "image:api", Project: "paiement", CoolifyGit: "github.com/me/api"},
+	}, ""))
+	must(e.st.UpsertVuln(ctx, store.Vuln{ID: "GHSA-vite", Severity: "HIGH", Score: 7.5, Summary: "Vite dev server: server.fs.deny bypass"}))
+	must(e.st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "npm", Name: "vite", Version: "5.4.21"}, []store.PkgVuln{{VulnID: "GHSA-vite", Fixed: "6.0.9"}}))
+	tok := e.session()
+
+	_, out := e.call("GET", "/api/v1/findings?relevance=all", tok, nil)
+	f := out["findings"].([]any)[0].(map[string]any)
+	sug, _ := f["suggested"].(map[string]any)
+	if f["path"] != "vitest > vite" || sug["status"] != "accepted" || sug["note"] != "Argonis : Dépendance de développement, via vitest > vite." {
+		t.Fatalf("constat : %v", f)
+	}
+	code, out := e.call("POST", "/api/v1/triage", tok, map[string]any{"target_id": "vps1/container:api", "vuln_id": "GHSA-vite", "status": sug["status"], "note": sug["note"], "group": true})
+	if code != 200 || out["count"] != float64(2) || len(out["targets"].([]any)) != 2 {
+		t.Fatalf("décision groupée : %d %v", code, out)
+	}
+	_, out = e.call("GET", "/api/v1/findings?relevance=all&dismissed=1", tok, nil)
+	if fs := out["findings"].([]any); len(fs) != 2 || fs[0].(map[string]any)["suggested"] != nil {
+		t.Errorf("décidés : %v", fs)
+	}
+}

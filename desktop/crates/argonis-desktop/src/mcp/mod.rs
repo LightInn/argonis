@@ -307,11 +307,12 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_triage",
             title: "Enregistrer une décision",
-            description: "ÉCRIT SUR LE SERVEUR : change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. Avec action (l'id d'une action de argonis_actions) au lieu de target et vuln, décide du geste entier : in_progress, postponed, accepted (avec note) ou open pour retirer la décision ; le geste sort des urgents et des alertes, reste listé (decision dans le plan), et la décision tombe d'elle-même dès qu'une faille y entre, qu'une de ses failles devient exploitée ou urgente, qu'une cible devient exposée ou qu'il devient urgent. N'appelez cet outil qu'après l'accord explicite de l'utilisateur pour cette décision-là (constat ou geste, statut, justification), jamais de votre propre initiative.",
+            description: "ÉCRIT SUR LE SERVEUR : change le suivi d'un constat, comme le dashboard : open (à traiter), in_progress (en cours), postponed (report, avec until ou days), accepted (risque accepté) ou false_positive. accepted et false_positive exigent une note qui justifie. Un constat accepté, faux positif ou reporté sort des listes et des alertes. Avec group=true, la même décision vaut pour tous les constats de cette faille sur ce paquet (toutes versions) dans le projet de la cible : la réponse dit count (constats décidés) et targets ; montrez d'abord ce groupe à l'utilisateur. Quand un constat porte suggested (Argonis le range hors d'atteinte sur un fait constaté), proposez cette décision et sa note telles quelles, sans les enregistrer avant l'accord. Avec action (l'id d'une action de argonis_actions) au lieu de target et vuln, décide du geste entier : in_progress, postponed, accepted (avec note) ou open pour retirer la décision ; le geste sort des urgents et des alertes, reste listé (decision dans le plan), et la décision tombe d'elle-même dès qu'une faille y entre, qu'une de ses failles devient exploitée ou urgente, qu'une cible devient exposée ou qu'il devient urgent. N'appelez cet outil qu'après l'accord explicite de l'utilisateur pour cette décision-là (constat ou geste, statut, justification), jamais de votre propre initiative.",
             props: json!({
                 "target": s("string", "target_id du constat"),
                 "vuln": s("string", "vuln_id du constat"),
                 "action": s("string", "id d'une action du plan : décide du geste entier (à la place de target et vuln)"),
+                "group": s("boolean", "avec target et vuln : la même décision pour tous les constats de cette faille sur ce paquet dans le projet (serveur v0.20 et suivants)"),
                 "status": {"type": "string", "enum": ["open", "in_progress", "postponed", "accepted", "false_positive"]},
                 "note": s("string", "justification, gardée dans l'historique"),
                 "until": s("string", "fin du report : AAAA-MM-JJ ou RFC3339"),
@@ -831,11 +832,14 @@ impl Hub {
                 + std::time::Duration::from_secs(days.clamp(1, 3650).unsigned_abs() * 86_400);
             until = argonis_client::model::rfc3339(at);
         }
+        let group = action.is_empty() && a.flag("group") == Some(true);
         let (path, body): (&[&str], Value) = if action.is_empty() {
-            (
-                &["api", "v1", "triage"],
-                json!({"target_id": target, "vuln_id": vuln, "status": st, "note": a.text("note"), "until": until}),
-            )
+            let mut body =
+                json!({"target_id": target, "vuln_id": vuln, "status": st, "note": a.text("note"), "until": until});
+            if let Some(o) = body.as_object_mut().filter(|_| group) {
+                o.insert("group".into(), Value::Bool(true));
+            }
+            (&["api", "v1", "triage"], body)
         } else {
             (
                 &["api", "v1", "actions", "decision"],
@@ -848,6 +852,15 @@ impl Hub {
             Ok(mut out) => {
                 if let Some(o) = out.as_object_mut() {
                     o.insert("server".into(), Value::String(label));
+                    // Un serveur d'avant la v0.20 ignore group : il n'a décidé que ce constat.
+                    if group && !o.contains_key("count") {
+                        o.insert(
+                            "warning".into(),
+                            Value::String(
+                                "ce serveur Argonis ne connaît pas encore la décision groupée : seul ce constat est décidé ; mettez-le à jour".into(),
+                            ),
+                        );
+                    }
                 }
                 Ok(out)
             }

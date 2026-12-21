@@ -13,6 +13,8 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+
+	"github.com/LightInn/argonis/internal/relevance"
 )
 
 // Container résume un conteneur.
@@ -41,6 +43,9 @@ type Container struct {
 	// Built : l'image a été construite sur cette machine (docker compose build, ou aucun
 	// condensat de registre), pas téléchargée d'un registre. Voir BuiltHere.
 	Built bool
+	// Command et Args : la commande lancée, avec la sémantique de Kubernetes (voir
+	// report.Container) : Docker la donne entière (Command), un pod ses champs command et args.
+	Command, Args []string
 }
 
 // Client accède au démon Docker (DOCKER_HOST ou /var/run/docker.sock).
@@ -75,6 +80,7 @@ func (d *Client) Containers(ctx context.Context) ([]Container, error) {
 			ImageID: s.ImageID,
 			State:   string(s.State),
 			Labels:  s.Labels,
+			Command: relevance.SplitCommand(s.Command),
 		}
 		if len(s.Names) > 0 {
 			c.Name = strings.TrimPrefix(s.Names[0], "/")

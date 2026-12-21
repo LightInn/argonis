@@ -331,9 +331,11 @@ func TestAssessHost(t *testing.T) {
 			i.Package, i.EPSS, i.Fixed = "mariadb", 0.5, "1:11.8.3-0+deb13u1"
 			i.Details, i.Facts.Binaries = "Vulnerability in the MariaDB Server: a crafted query crashes the server.", []string{"libmariadb3", "mariadb-common"}
 		}), Unused, "surface_not_installed"},
+		// Issue 41 : le programme visé n'est pas là, même exploité ailleurs ; rangé « probablement
+		// hors d'atteinte » plutôt que « non utilisé » (installer le serveur le rendrait atteignable).
 		{"partie absente mais KEV", with(func(i *Input) {
 			i.Package, i.Details, i.KEV, i.Facts.Binaries = "openssh", "Remote code execution in sshd.", true, []string{"openssh-client"}
-		}), Relevant, "kev"},
+		}), Unlikely, "surface_not_installed"},
 		// Sur l'hôte, un outil local reste une voie d'élévation de droits.
 		{"sudo avec correctif reste pertinent", with(func(i *Input) { i.Package, i.Fixed, i.Vuln.AV = "sudo", "1.9.16p2-3", "L" }), Relevant, ""},
 	}
@@ -354,7 +356,7 @@ func TestAssessHost(t *testing.T) {
 		})
 	}
 	r := Assess(with(func(i *Input) { i.Package, i.Details, i.Facts.Binaries = "qemu", rocker, []string{"qemu-utils"} }))
-	if want := "La faille vise l'émulateur (qemu-system), qui n'est pas installé ici."; r.Reasons[0].Text != want {
+	if want := "Composant absent : l'émulateur (qemu-system) n'est pas installé ici."; r.Reasons[0].Text != want {
 		t.Errorf("texte :\n%s\nattendu :\n%s", r.Reasons[0].Text, want)
 	}
 }
@@ -482,6 +484,13 @@ func TestReasonTextsShort(t *testing.T) {
 		{Ecosystem: "Debian:13", Package: "redis", Service: ServiceLoopback, Vuln: Features{AV: "N"}},
 		{Ecosystem: "NVD", Package: "mongodb-org-server", Version: "7.0.5-rc0-very-long-build-tag+20261220", ByCPE: true, Exposed: true},
 		{Ecosystem: "Go", Package: "github.com/grafana/grafana", Version: GoDevel, KEV: true},
+		{Ecosystem: "npm", Package: "vite", Facts: PkgFacts{DevOnly: true, Path: "@strapi/strapi > @strapi/admin > @vitejs/plugin-react-swc > @swc/core > vite"}},
+		{
+			Ecosystem: "npm", Package: "vite", Container: true, Summary: "Vite dev server", Start: "npm run start:production → NODE_ENV=production node ./node_modules/.bin/strapi start --no-build",
+			Facts: PkgFacts{Path: "@strapi/strapi > @strapi/admin > @vitejs/plugin-react-swc > @swc/core > vite"},
+		},
+		{Ecosystem: "Debian:13", Package: "openssh", Container: true, KEV: true, Summary: "sshd when musl libc is used", Facts: PkgFacts{Binaries: []string{"openssh-client"}}},
+		{Ecosystem: "Debian:13", Package: "libfoo", Container: true, KEV: true, EPSSKnown: true, EPSS: 0.9},
 	}
 	for _, in := range inputs {
 		for _, r := range Assess(in).Reasons {

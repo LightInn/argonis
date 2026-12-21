@@ -256,7 +256,8 @@ func (iv *Inventorier) containers(r *report.Report, containers []docker.Containe
 		r.Containers = append(r.Containers, report.Container{
 			Name: c.Name, Image: c.Image, ImageID: c.ImageID, ImageDigest: c.Digest, TagMoved: c.TagMoved, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts,
 			Own: c.Own || c.Built || matchesAny(iv.OwnImages, c.Image) || PrivateImage(c.Image), Built: c.Built, Project: project, Platform: platform,
-			Deploy: bundled(DeployOf(c.Labels), c.Labels),
+			Deploy:  bundled(DeployOf(c.Labels), c.Labels),
+			Command: c.Command, Args: c.Args,
 		})
 		if _, ok := byImage[c.ImageID]; !ok && c.ImageID != "" {
 			byImage[c.ImageID] = c
@@ -288,13 +289,34 @@ func (iv *Inventorier) images(ctx context.Context, r *report.Report, byImage map
 			r.Images[id] = report.Inventory{Error: err.Error()}
 			continue
 		}
-		r.Images[id] = report.Inventory{Packages: toReport(pkgs), Source: origin.source, Revision: origin.revision}
+		r.Images[id] = report.Inventory{Packages: toReport(pkgs), Source: origin.source, Revision: origin.revision, Start: origin.start}
 	}
 	return nil
 }
 
-// imageOrigin : le dépôt et le commit d'où une image est construite (étiquettes OCI).
-type imageOrigin struct{ source, revision string }
+// imageOrigin : le dépôt et le commit d'où une image est construite (étiquettes OCI), et ce
+// qu'elle lance par défaut.
+type imageOrigin struct {
+	source, revision string
+	version          string // étiquette OCI de la version livrée (ResolveMainVersion)
+	start            *report.ImageStart
+}
+
+// readImageOrigin lit la configuration de l'image exportée ; les scripts de son package.json,
+// seulement quand sa commande (celle de l'image, ou celle du conteneur) passe par un lanceur
+// de scripts : lire un fichier de l'image parcourt ses couches.
+func readImageOrigin(tar string, c docker.Container) imageOrigin {
+	cfg := inventory.ReadImageConfig(tar)
+	o := imageOrigin{source: cfg.Source, revision: cfg.Revision, version: cfg.Version}
+	if len(cfg.Entrypoint)+len(cfg.Cmd) == 0 && cfg.WorkDir == "" {
+		return o
+	}
+	o.start = &report.ImageStart{Entrypoint: cfg.Entrypoint, Cmd: cfg.Cmd, WorkDir: cfg.WorkDir}
+	if relevance.UsesScripts(cfg.Entrypoint, cfg.Cmd, c.Command, c.Args) {
+		o.start.Scripts = inventory.ImageScripts(tar, cfg.WorkDir)
+	}
+	return o
+}
 
 func (iv *Inventorier) scanImage(ctx context.Context, c docker.Container,
 	scan func(context.Context, string) ([]inventory.Package, error),
@@ -333,12 +355,10 @@ func (iv *Inventorier) exportAndScan(ctx context.Context, c docker.Container,
 			slog.Warn("export d'image non supprimé", "fichier", tar, "err", err)
 		}
 	}()
-	var o imageOrigin
-	var version string
-	o.source, o.revision, version = inventory.ImageOrigin(tar)
+	o := readImageOrigin(tar, c)
 	pkgs, err := scan(ctx, tar)
 	// Le module principal d'un binaire Go sans version prend celle de l'image (issue 39).
-	inventory.ResolveMainVersion(pkgs, c.Image, o.source, version)
+	inventory.ResolveMainVersion(pkgs, c.Image, o.source, o.version)
 	return pkgs, o, err
 }
 
@@ -362,7 +382,7 @@ func toReport(pkgs []inventory.Package) []report.Package {
 	for i, p := range pkgs {
 		out[i] = report.Package{
 			Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location,
-			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via,
+			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via, Path: p.Path,
 		}
 	}
 	return out

@@ -43,6 +43,9 @@ type Package struct {
 	// Main : module principal d'un binaire Go (annotateGo), dont la version peut manquer
 	// (« (devel) ») et se lire sur l'image (ResolveMainVersion). Pas transmis.
 	Main bool
+	// Path : par où elle arrive, d'après le graphe du lockfile (« strapi > @vitejs/plugin-react >
+	// vite ») : le plus court chemin depuis une dépendance directe, d'exécution d'abord.
+	Path string
 }
 
 // hostPaths limite le parcours de l'hôte aux bases des gestionnaires de paquets :

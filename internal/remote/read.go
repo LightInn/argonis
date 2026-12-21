@@ -181,6 +181,18 @@ type Finding struct {
 	// Folder et Labels : dossier et étiquettes de la cible.
 	Folder string   `json:"folder,omitempty"`
 	Labels []string `json:"labels,omitempty"`
+	// Path (v0.20) : par où la dépendance arrive, d'après le lockfile (« strapi >
+	// @vitejs/plugin-react > vite ») ; absent si inconnu.
+	Path string `json:"path,omitempty"`
+	// Suggested (v0.20) : la décision qu'Argonis propose pour un constat qu'il range hors
+	// d'atteinte sur un fait constaté (POST /api/v1/triage, avec group pour tout son groupe).
+	Suggested *Suggestion `json:"suggested,omitempty"`
+}
+
+// Suggestion : une décision proposée, jamais enregistrée sans l'accord de l'utilisateur.
+type Suggestion struct {
+	Status string `json:"status"` // false_positive (code visé absent ou non exécuté) ou accepted
+	Note   string `json:"note"`
 }
 
 // Patch est un correctif devenu disponible : des failles qui deviennent corrigeables
@@ -357,10 +369,18 @@ func FindingsOf(fs []store.Finding) []Finding {
 			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed,
 			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,
 			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed), Stage: f.Stage(),
-			Folder: f.Folder, Labels: f.Labels,
+			Folder: f.Folder, Labels: f.Labels, Path: f.Path, Suggested: suggestionOf(&f),
 		})
 	}
 	return out
+}
+
+func suggestionOf(f *store.Finding) *Suggestion {
+	st, note := store.Suggest(f)
+	if st == "" || f.Status != store.StatusOpen {
+		return nil
+	}
+	return &Suggestion{Status: st, Note: note}
 }
 
 func reasonsOf(rs []relevance.Reason) []Reason {

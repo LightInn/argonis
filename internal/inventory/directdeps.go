@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -64,6 +65,10 @@ type project struct {
 	direct   map[string]bool // noms normalisés
 	indirect map[string]bool // déclarés indirects (go.mod)
 	via      map[string][]string
+	// devOnly : paquets que le graphe du lockfile n'atteint que depuis les devDependencies ;
+	// path : par où chaque paquet arrive (voir reachFrom).
+	devOnly map[string]bool
+	path    map[string]string
 }
 
 // classify dit si le paquet est direct ou indirect dans ce projet, et par où il arrive.
@@ -78,6 +83,13 @@ func (pr *project) classify(p *Package) {
 		if len(p.Via) == 0 {
 			p.Via = nestedParent(p.Location, pr.direct)
 		}
+		p.Path = pr.path[name]
+	}
+	// Le groupe « dev » du lockfile n'est posé que sur l'exemplaire qu'il décrit : la copie
+	// installée sous node_modules (que l'inventaire lit aussi) ne l'a pas. Le graphe le dit pour
+	// toutes.
+	if pr.devOnly[name] {
+		p.DevOnly = true
 	}
 }
 
@@ -217,9 +229,17 @@ func (pr *project) loadNpm(root string, open opener) {
 		return
 	}
 	pr.known = true
-	for _, d := range []map[string]any{m.Dependencies, m.DevDependencies, m.OptionalDependencies, m.PeerDependencies} {
+	prod := map[string]bool{}
+	for _, d := range []map[string]any{m.Dependencies, m.OptionalDependencies, m.PeerDependencies} {
 		for n := range d {
-			pr.direct[n] = true
+			pr.direct[n], prod[n] = true, true
+		}
+	}
+	var dev []string
+	for n := range m.DevDependencies {
+		pr.direct[n] = true
+		if !prod[n] {
+			dev = append(dev, n)
 		}
 	}
 	var graph map[string][]string
@@ -229,8 +249,115 @@ func (pr *project) loadNpm(root string, open opener) {
 		graph = npmLockGraph(b)
 	} else if b := readFile(open, join(root, "pnpm-lock.yaml")); b != nil {
 		graph = pnpmLockGraph(b)
+	} else if b := readFile(open, join(root, "yarn.lock")); b != nil {
+		graph = yarnLockGraph(b)
 	}
 	pr.via = viaFrom(graph, pr.direct)
+	if graph != nil {
+		pr.path, pr.devOnly = reachFrom(graph, slices.Sorted(maps.Keys(prod)), dev)
+	}
+}
+
+// reachFrom parcourt le graphe en largeur depuis les dépendances d'exécution, puis depuis
+// les devDependencies : pour chaque paquet atteint, le plus court chemin (« a > b > c »), et
+// devOnly pour ceux que seules les devDependencies atteignent. Les noms valent pour toutes
+// les versions : un paquet qu'une dépendance d'exécution tire, en quelque version que ce
+// soit, n'est jamais dit de développement.
+func reachFrom(g map[string][]string, prod, dev []string) (map[string]string, map[string]bool) {
+	slices.Sort(dev)
+	paths := map[string]string{}
+	bfs := func(roots []string) []string {
+		var reached []string
+		queue := make([]string, 0, len(roots))
+		for _, r := range roots {
+			if _, ok := paths[r]; !ok {
+				paths[r] = r
+				queue = append(queue, r)
+				reached = append(reached, r)
+			}
+		}
+		for len(queue) > 0 {
+			n := queue[0]
+			queue = queue[1:]
+			for _, c := range g[n] {
+				if _, ok := paths[c]; !ok {
+					paths[c] = paths[n] + " > " + c
+					queue = append(queue, c)
+					reached = append(reached, c)
+				}
+			}
+		}
+		return reached
+	}
+	bfs(prod)
+	devOnly := map[string]bool{}
+	for _, n := range bfs(dev) {
+		devOnly[n] = true
+	}
+	return paths, devOnly
+}
+
+// yarnLockGraph lit yarn.lock : format 1 (yarn classique) ou YAML (Berry, yarn 2 et
+// suivants) : nom → noms de ses dépendances.
+func yarnLockGraph(b []byte) map[string][]string {
+	if bytes.Contains(b, []byte("__metadata:")) {
+		return yarnBerryGraph(b)
+	}
+	g := map[string][]string{}
+	name, inDeps := "", false
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		l := sc.Text()
+		switch {
+		case l == "" || strings.HasPrefix(l, "#"):
+		case !strings.HasPrefix(l, " "): // « "vite@^5.0.0", vite@^5.1.0: »
+			name, inDeps = yarnName(strings.TrimSuffix(l, ":")), false
+		case strings.HasPrefix(l, "    ") && inDeps: // «     esbuild "^0.21.3" »
+			if f := strings.Fields(l); len(f) > 0 && name != "" {
+				g[name] = append(g[name], strings.Trim(f[0], `"`))
+			}
+		default: // «   dependencies: », «   version "5.4.21" »
+			t := strings.TrimSpace(l)
+			inDeps = t == "dependencies:" || t == "optionalDependencies:"
+		}
+	}
+	return g
+}
+
+// yarnBerryGraph lit le yarn.lock YAML de yarn 2 et suivants.
+func yarnBerryGraph(b []byte) map[string][]string {
+	var lock map[string]struct {
+		Dependencies         map[string]string `yaml:"dependencies"`
+		OptionalDependencies map[string]string `yaml:"optionalDependencies"`
+		PeerDependencies     map[string]string `yaml:"peerDependencies"`
+	}
+	if yaml.Unmarshal(b, &lock) != nil {
+		return nil
+	}
+	g := map[string][]string{}
+	for k, p := range lock {
+		if k == "__metadata" {
+			continue
+		}
+		name := yarnName(k)
+		for _, d := range []map[string]string{p.Dependencies, p.OptionalDependencies, p.PeerDependencies} {
+			for n := range d {
+				g[name] = append(g[name], n)
+			}
+		}
+	}
+	return g
+}
+
+// yarnName : « "@scope/a@^1.0.0", "@scope/a@npm:^1.2" » → @scope/a.
+func yarnName(k string) string {
+	k, _, _ = strings.Cut(k, ",")
+	k = strings.Trim(strings.TrimSpace(k), `"`)
+	if i := strings.LastIndexByte(k, '@'); i > 0 {
+		k = k[:i]
+	}
+	return k
 }
 
 // loadPython lit pyproject.toml et Pipfile, à défaut les fichiers requirements.

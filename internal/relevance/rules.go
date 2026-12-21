@@ -175,9 +175,9 @@ func stripFeature(text, m string) string {
 // toolingLocations : chemins où des paquets applicatifs appartiennent en réalité à un
 // outil de build embarqué dans l'image (npm, corepack, pip, setuptools…).
 var toolingLocations = []struct{ frag, label string }{
-	{"/node_modules/npm/", "npm"},
+	{"/node_modules/npm/", npm},
 	{"/node_modules/corepack/", "corepack"},
-	{"/node_modules/yarn/", "yarn"},
+	{"/node_modules/yarn/", yarn},
 	{"/_vendor/", "un paquet vendored de pip/setuptools"},
 	{"/site-packages/pip/", "pip"},
 	{"/site-packages/setuptools/", "setuptools"},
@@ -320,21 +320,21 @@ var surfaceRules = map[string]surfaceRule{
 	},
 	// openssh-client seul : pas de démon sshd.
 	"openssh": {
-		part:     "le serveur SSH",
+		part:     "le serveur SSH (sshd)",
 		carriers: regexp.MustCompile(`^openssh-server$`),
 		touches:  regexp.MustCompile(`(?i)\bsshd\b|\bssh server\b|\bserver[- ]side\b`),
 		spares:   regexp.MustCompile(`(?i)\b(ssh client|client[- ]side|ssh\(1\)|ssh-agent|ssh-keygen|ssh-add|ssh-keyscan|ssh-keysign|scp|sftp)\b`),
 	},
 	// samba-libs, libsmbclient, smbclient : la partie cliente, pas le serveur de fichiers ni le DC.
 	"samba": {
-		part:     "le serveur Samba",
+		part:     "le serveur Samba (smbd)",
 		carriers: regexp.MustCompile(`^samba(-ad-dc)?$`),
 		touches:  regexp.MustCompile(`(?i)\b(smbd|nmbd|samba (as an )?(ad )?dc|ad dc|domain controller|file server|print server|smb server)\b`),
 		spares:   regexp.MustCompile(`(?i)\b(libsmbclient|smbclient|client library|winbindd?|cifs)\b`),
 	},
 	// libmariadb3 et mariadb-client viennent du même paquet source que le serveur.
 	"mariadb": {
-		part:     "le serveur MariaDB",
+		part:     "le serveur MariaDB (mariadbd)",
 		carriers: regexp.MustCompile(`^mariadb-server`),
 		touches:  regexp.MustCompile(`(?i)\bserver\b`),
 		spares:   regexp.MustCompile(`(?i)\b(client|libmariadb|connector|mariadb-dump|mysqldump)\b`),
@@ -369,7 +369,7 @@ func surfaceRuleOf(pkg string) (surfaceRule, bool) {
 func hasSurfaceRule(ecosystem, pkg string) bool {
 	base, _, _ := strings.Cut(ecosystem, ":")
 	switch strings.ToLower(base) {
-	case "debian", "ubuntu":
+	case debian, ubuntu:
 	default:
 		return false
 	}

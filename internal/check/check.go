@@ -199,7 +199,7 @@ func reportOf(name string, o Options, pkgs []inventory.Package) report.Report {
 	for i, p := range pkgs {
 		out[i] = report.Package{
 			Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, PURL: p.PURL, Location: p.Location,
-			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via,
+			DevOnly: p.DevOnly, LayerCmd: p.LayerCmd, Reach: p.Reach, Linked: p.Linked, Dep: p.Dep, Via: p.Via, Path: p.Path,
 		}
 	}
 	c := report.Container{Name: name, Image: name, ImageID: imageID, State: "running", Own: true, Project: name}

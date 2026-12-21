@@ -41,6 +41,24 @@ type Service struct {
 	Priority  int  `json:"priority"`
 	// Réglages dangereux lus dans sa configuration (champ ajouté), sans aucune valeur.
 	Risks []ServiceRisk `json:"risks,omitempty"`
+	// Backup : la sauvegarde de la base trouvée sur la machine (champ ajouté) ; absent : non
+	// cherchée (produit non couvert, collecteur plus ancien) ; found faux : aucune trouvée.
+	Backup *ServiceBackup `json:"backup,omitempty"`
+}
+
+// ServiceBackup : où la sauvegarde d'une base a été trouvée (champ ajouté).
+type ServiceBackup struct {
+	Found bool   `json:"found"`
+	Tool  string `json:"tool,omitempty"` // pgbackrest, wal-g, barman, borgmatic, restic, pg_dump…, dump (fichier récent)
+	File  string `json:"file,omitempty"` // tâche, configuration ou dump qui le dit
+}
+
+// backupOf : la sauvegarde relevée d'un service (nil : non cherchée).
+func backupOf(h store.HostService) *ServiceBackup {
+	if h.Backup == nil {
+		return nil
+	}
+	return &ServiceBackup{Found: h.Backup.Found, Tool: h.Backup.Tool, File: h.Backup.File}
 }
 
 // ServiceRisk : un réglage dangereux constaté (champ ajouté). File vide : la ligne de commande
@@ -121,7 +139,7 @@ func ServicesOf(v store.HostServicesView) ([]Service, *ServicesSummary) {
 			Listen: nonNil(h.Listen), Public: h.Public, PublicUnsure: h.Unsure, Vendor: h.Vendor, Branch: h.Branch,
 			Latest: h.Latest, EOL: date(h.EOL), Ended: h.Ended, Exe: h.Exe, VersionFrom: h.VersionFrom,
 			Running: h.Running(), LocalOnly: h.LocalOnly(), Behind: h.Behind(), Vulns: x.Vulns, Urgent: x.Urgent, Priority: x.Priority,
-			Risks: risksOf(h.Risks()),
+			Risks: risksOf(h.Risks()), Backup: backupOf(h),
 		})
 	}
 	s := v.Summary

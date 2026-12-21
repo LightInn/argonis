@@ -78,6 +78,8 @@ type HostService struct {
 	// Config : emplacements de la configuration et réglages dangereux (services.ReadConfig),
 	// nil sans fichier lu.
 	Config *report.ServiceConfig
+	// Backup : la sauvegarde trouvée sur la machine (services.FindBackups) ; nil : non cherchée.
+	Backup *report.Backup
 
 	// Fin de support (vide sans données : source coupée, produit inconnu d'endoflife.date).
 	Branch string    // branche de la version (« 15 », « 7.0 »)
@@ -234,10 +236,10 @@ func (s *Store) ReplaceServices(ctx context.Context, targetID string, svcs []rep
 			if !services.Valid(v) {
 				continue // produit inconnu de cette version (secondaire plus récent), ou noms invalides
 			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO services(target_id, name, package, version, source, ecosystem, state, listen, public, vendor, binaries, exe, version_from, config)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			_, err := tx.ExecContext(ctx, `INSERT INTO services(target_id, name, package, version, source, ecosystem, state, listen, public, vendor, binaries, exe, version_from, config, backup)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 				targetID, v.Name, v.Package, v.Version, v.Source, v.Ecosystem, v.State, strings.Join(v.Listen, ","), services.Public(v.Listen), v.Vendor,
-				strings.Join(v.Binaries, " "), v.Exe, v.VersionFrom, configJSON(v))
+				strings.Join(v.Binaries, " "), v.Exe, v.VersionFrom, configJSON(v), backupJSON(v))
 			if err != nil {
 				return err
 			}
@@ -256,20 +258,20 @@ func (s *Store) sameServices(ctx context.Context, targetID string, svcs []report
 	for _, v := range svcs {
 		k := [3]string{v.Name, v.Package, v.Version}
 		if _, dup := want[k]; !dup && services.Valid(v) {
-			want[k] = serviceSig(v.Source, v.Ecosystem, v.State, strings.Join(v.Listen, ","), services.Public(v.Listen), v.Vendor, strings.Join(v.Binaries, " "), v.Exe, v.VersionFrom, configJSON(v))
+			want[k] = serviceSig(v.Source, v.Ecosystem, v.State, strings.Join(v.Listen, ","), services.Public(v.Listen), v.Vendor, strings.Join(v.Binaries, " "), v.Exe, v.VersionFrom, configJSON(v), backupJSON(v))
 		}
 	}
 	n := 0
 	same := true
-	err := s.each(ctx, `SELECT name, package, version, source, ecosystem, state, listen, public, vendor, binaries, exe, version_from, config FROM services WHERE target_id = ?`, func(rows *sql.Rows) error {
+	err := s.each(ctx, `SELECT name, package, version, source, ecosystem, state, listen, public, vendor, binaries, exe, version_from, config, backup FROM services WHERE target_id = ?`, func(rows *sql.Rows) error {
 		var k [3]string
-		var source, eco, state, listen, binaries, exe, versionFrom, config string
+		var source, eco, state, listen, binaries, exe, versionFrom, config, backup string
 		var public, vendor bool
-		if err := rows.Scan(&k[0], &k[1], &k[2], &source, &eco, &state, &listen, &public, &vendor, &binaries, &exe, &versionFrom, &config); err != nil {
+		if err := rows.Scan(&k[0], &k[1], &k[2], &source, &eco, &state, &listen, &public, &vendor, &binaries, &exe, &versionFrom, &config, &backup); err != nil {
 			return err
 		}
 		n++
-		if sig, ok := want[k]; !ok || sig != serviceSig(source, eco, state, listen, public, vendor, binaries, exe, versionFrom, config) {
+		if sig, ok := want[k]; !ok || sig != serviceSig(source, eco, state, listen, public, vendor, binaries, exe, versionFrom, config, backup) {
 			same = false
 		}
 		return nil
@@ -277,8 +279,8 @@ func (s *Store) sameServices(ctx context.Context, targetID string, svcs []report
 	return same && n == len(want), err
 }
 
-func serviceSig(source, eco, state, listen string, public, vendor bool, binaries, exe, versionFrom, config string) string {
-	return strings.Join([]string{source, eco, state, listen, strconv.FormatBool(public), strconv.FormatBool(vendor), binaries, exe, versionFrom, config}, "\x1f")
+func serviceSig(source, eco, state, listen string, public, vendor bool, binaries, exe, versionFrom, config, backup string) string {
+	return strings.Join([]string{source, eco, state, listen, strconv.FormatBool(public), strconv.FormatBool(vendor), binaries, exe, versionFrom, config, backup}, "\x1f")
 }
 
 // parseConfig : la configuration enregistrée d'un service (nil sans, ou illisible).
@@ -301,6 +303,28 @@ func configJSON(v report.Service) string {
 	}
 	b, _ := json.Marshal(c) // types sans canal ni fonction : ne peut échouer
 	return string(b)
+}
+
+// backupJSON : la sauvegarde relevée d'un service, nettoyée, telle qu'enregistrée ("" : non cherchée).
+func backupJSON(v report.Service) string {
+	b := services.CleanBackup(v.Name, v.Backup)
+	if b == nil {
+		return ""
+	}
+	out, _ := json.Marshal(b)
+	return string(out)
+}
+
+// parseBackup : la sauvegarde enregistrée d'un service (nil : non cherchée, ou illisible).
+func parseBackup(s string) *report.Backup {
+	if s == "" {
+		return nil
+	}
+	b := &report.Backup{}
+	if json.Unmarshal([]byte(s), b) != nil {
+		return nil
+	}
+	return b
 }
 
 // EOLCycle est une branche d'un produit et sa fin de support.
@@ -404,14 +428,14 @@ func (s *Store) loadServices(ctx context.Context, now time.Time) (map[string][]H
 		return nil, err
 	}
 	out := map[string][]HostService{}
-	err := s.each(ctx, `SELECT s.target_id, s.name, s.package, s.version, s.source, s.ecosystem, s.state, s.listen, s.public, s.vendor, s.binaries, s.exe, s.version_from, s.config, t.kind, t.deploy
+	err := s.each(ctx, `SELECT s.target_id, s.name, s.package, s.version, s.source, s.ecosystem, s.state, s.listen, s.public, s.vendor, s.binaries, s.exe, s.version_from, s.config, s.backup, t.kind, t.deploy
 FROM services s JOIN targets t ON t.id = s.target_id WHERE t.present = 1 ORDER BY s.target_id`, func(r *sql.Rows) error {
 		var h HostService
-		var listen, bins, config, kind, deploy string
-		if err := r.Scan(&h.TargetID, &h.Name, &h.Package, &h.Version, &h.Source, &h.Ecosystem, &h.State, &listen, &h.Public, &h.Vendor, &bins, &h.Exe, &h.VersionFrom, &config, &kind, &deploy); err != nil {
+		var listen, bins, config, backup, kind, deploy string
+		if err := r.Scan(&h.TargetID, &h.Name, &h.Package, &h.Version, &h.Source, &h.Ecosystem, &h.State, &listen, &h.Public, &h.Vendor, &bins, &h.Exe, &h.VersionFrom, &config, &backup, &kind, &deploy); err != nil {
 			return err
 		}
-		h.Config = parseConfig(config)
+		h.Config, h.Backup = parseConfig(config), parseBackup(backup)
 		h.Cluster = k3sCluster(h.Name, kind, deploy)
 		h.Listen, h.Binaries = splitNonEmpty(listen, ","), strings.Fields(bins)
 		p, _ := services.Lookup(h.Name)

@@ -305,6 +305,8 @@ var columnMigrations = []columnMigration{
 	addColumn("targets", "reboot_pkgs", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("targets", "restart_services", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("services", "config", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("services", "backup", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("coolify_resources", "backup", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("targets", "container_engine", `TEXT NOT NULL DEFAULT ''`),
 	// Quand la version corrigée d'une faille est apparue pour ce paquet (vide : avant cette
 	// colonne, ou pas de correctif) : un correctif de moins de 48 h sur un hôte qui se met à

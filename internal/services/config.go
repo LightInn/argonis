@@ -108,6 +108,7 @@ func ArgsOf(name string, procs []Process) []string {
 type confReader struct {
 	rt    *os.Root // garde-fou : rien ne s'ouvre hors de la racine
 	files []string
+	limit int // fichiers lus au plus (0 : maxConfigFiles)
 }
 
 // line : une ligne utile d'un fichier, et son numéro.
@@ -118,7 +119,11 @@ type line struct {
 
 // read : les lignes d'un fichier (sans commentaire ni ligne vide), ok faux s'il est absent.
 func (r *confReader) read(p string) ([]line, bool) {
-	if !path.IsAbs(p) || len(r.files) >= maxConfigFiles || slices.Contains(r.files, p) {
+	limit := r.limit
+	if limit == 0 {
+		limit = maxConfigFiles
+	}
+	if !path.IsAbs(p) || len(r.files) >= limit || slices.Contains(r.files, p) {
 		return nil, false
 	}
 	f, err := r.open(p)

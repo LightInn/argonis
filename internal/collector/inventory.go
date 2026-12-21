@@ -290,12 +290,23 @@ func matchesAny(patterns []string, image string) bool {
 }
 
 // hostServices reconnaît les services installés sur l'hôte (bases de données, serveurs web…),
-// leur état et leurs adresses d'écoute, lus dans le /proc de la racine inventoriée.
+// leur état et leurs adresses d'écoute, lus dans le /proc de la racine inventoriée, et cherche
+// la sauvegarde de ses bases.
 func hostServices(root string, pkgs []report.Package) (svcs []report.Service, engine string) {
 	procs, ok := services.ReadProc(path.Join(root, "proc"))
 	svcs = services.Detect(pkgs, procs, ok)
+	var confs []string
 	for i := range svcs {
 		svcs[i].Config = services.ReadConfig(root, svcs[i], services.ArgsOf(svcs[i].Name, procs))
+		if c := svcs[i].Config; c != nil {
+			confs = append(confs, c.Files...)
+		}
+	}
+	if slices.ContainsFunc(svcs, func(s report.Service) bool { return slices.Contains(services.BackupProducts, s.Name) }) {
+		bk := services.FindBackups(root, confs, time.Now())
+		for i := range svcs {
+			svcs[i].Backup = bk.For(svcs[i])
+		}
 	}
 	return svcs, services.Engine(pkgs, procs, ok)
 }

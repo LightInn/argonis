@@ -240,6 +240,18 @@ type Service struct {
 	// Config : ce que les fichiers de configuration du service disent, lus sans rien exécuter
 	// ni se connecter. Absent : aucun fichier trouvé (ou collecteur plus ancien).
 	Config *ServiceConfig `json:"config,omitempty"`
+	// Backup : la sauvegarde de la base trouvée sur la machine, cherchée sans rien exécuter
+	// (configuration d'un outil, tâche planifiée, dump récent). Absent : non cherchée (produit
+	// non couvert, machine illisible, collecteur plus ancien) ; Found faux : rien trouvé.
+	Backup *Backup `json:"backup,omitempty"`
+}
+
+// Backup : où la sauvegarde d'une base a été trouvée. Ni commande ni valeur : l'outil reconnu
+// et le fichier qui le dit (tâche cron, minuteur, configuration, dump).
+type Backup struct {
+	Found bool   `json:"found"`
+	Tool  string `json:"tool,omitempty"` // pgbackrest, wal-g, barman, borgmatic, restic, pg_dump, mysqldump, mongodump… ; dump : un fichier de dump récent
+	File  string `json:"file,omitempty"`
 }
 
 // ServiceConfig : la configuration d'un service, réduite à des emplacements. Aucune valeur n'en

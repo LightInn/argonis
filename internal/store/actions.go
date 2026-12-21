@@ -308,7 +308,8 @@ func (a *Action) within(projectFilter, targetFilter string) bool {
 
 type targetLinks struct {
 	coolify, repo string
-	resource      ActionCoolify // ressource Coolify de la cible (UUID vide : aucune)
+	resource      ActionCoolify  // ressource Coolify de la cible (UUID vide : aucune)
+	backup        *CoolifyBackup // sauvegardes planifiées de cette ressource (base ; nil : non lues)
 }
 
 // bumpIndex : les mises à jour connues, par image (nom normalisé) et par chart Helm.
@@ -341,11 +342,11 @@ func (s *Store) actionLinks(ctx context.Context) (map[string]targetLinks, *bumpI
 func (s *Store) targetLinks(ctx context.Context) (map[string]targetLinks, error) {
 	links := map[string]targetLinks{}
 	err := s.each(ctx, `SELECT t.id, COALESCE(c.link, ''), COALESCE(NULLIF(c.git_repository, ''), t.coolify_git), COALESCE(c.git_branch, ''),
-	COALESCE(c.uuid, ''), COALESCE(c.name, ''), COALESCE(c.kind, '')
+	COALESCE(c.uuid, ''), COALESCE(c.name, ''), COALESCE(c.kind, ''), COALESCE(c.backup, '')
 FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.coolify_uuid <> ''`, func(r *sql.Rows) error {
-		var id, link, repo, branch string
+		var id, link, repo, branch, backup string
 		var res ActionCoolify
-		if err := r.Scan(&id, &link, &repo, &branch, &res.UUID, &res.Name, &res.Kind); err != nil {
+		if err := r.Scan(&id, &link, &repo, &branch, &res.UUID, &res.Name, &res.Kind, &backup); err != nil {
 			return err
 		}
 		// coolify_git vaut « dépôt branche @commit ».
@@ -355,7 +356,7 @@ FROM targets t LEFT JOIN coolify_resources c ON c.uuid = t.coolify_uuid AND t.co
 				branch = f[1]
 			}
 		}
-		links[id] = targetLinks{coolify: link, repo: RepoURL(repo, branch), resource: res}
+		links[id] = targetLinks{coolify: link, repo: RepoURL(repo, branch), resource: res, backup: parseCoolifyBackup(backup)}
 		return nil
 	})
 	return links, err
@@ -478,6 +479,7 @@ type actAcc struct {
 	restart *ActionRestart // machine ou services à redémarrer (voir restart_actions.go)
 	svc     *HostService   // geste d'un service de l'hôte
 	exp     *exposure      // geste d'une base ouverte sur Internet (hôte ou conteneur)
+	backup  *backupGap     // geste d'une base de Coolify sans sauvegarde (services_backup.go)
 	// moved / stayed : conteneurs d'un geste d'image dont le tag a été déplacé sur une image déjà
 	// téléchargée, ou non ; movedDB : parmi les premiers, les bases de données.
 	moved, stayed, movedDB int
@@ -518,6 +520,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	acc := map[string]*actAcc{}
 	exposeActions(acc, sn)
 	hardenActions(acc, sn)
+	backupActions(acc, sn, links, now)
 	c := newPlanCounts()
 	kern := newKernelAcc()
 	s.gather(sn, acc, c, kern, links, bumps)
@@ -1504,6 +1507,8 @@ func howTo(a *Action, x *actAcc, hostCmds map[string]string) ([]string, string) 
 		return serviceSteps(a, x, hostCommandFor(hostCmds, node, target, id))
 	case ActExpose, ActHarden:
 		return dbSteps(a, x)
+	case ActBackup:
+		return backupSteps(a, x)
 	case ActRestart:
 		return restartSteps(a, x.restart, target)
 	case ActOSEnd:

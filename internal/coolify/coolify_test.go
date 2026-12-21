@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // coolifyRoutes sont les réponses du faux Coolify, par chemin.
@@ -16,6 +17,11 @@ var coolifyRoutes = map[string]string{
 	"/api/v1/databases":                `[{"id":4,"uuid":"db789","name":"postgres","status":"running:healthy","environment_id":99}]`,
 	"/api/v1/projects":                 `[{"uuid":"p1","name":"Perso"}]`,
 	"/api/v1/projects/p1/environments": `[{"id":3,"name":"production"}]`,
+	"/api/v1/databases/db789/backups": `[{"uuid":"b1","enabled":true,"executions":[
+		{"status":"success","created_at":"2026-12-10T02:00:00.000000Z","finished_at":"2026-12-10T02:01:30.000000Z"},
+		{"status":"failed","created_at":"2026-12-12T02:00:00.000000Z","finished_at":null},
+		{"status":"success","created_at":"2026-12-11 02:00:00","finished_at":null}]},
+		{"uuid":"b2","enabled":0,"executions":[]}]`,
 }
 
 func fakeCoolify(w http.ResponseWriter, r *http.Request) {
@@ -49,9 +55,26 @@ func TestResources(t *testing.T) {
 	if res[1].Kind != "service" || res[2].Kind != "database" || res[2].Project != "" {
 		t.Errorf("services/bases: %+v", res[1:])
 	}
+	// Sauvegardes : une planifiée active sur deux, la dernière réussie est la plus récente des
+	// réussites (l'échec du 12 ne compte pas) ; une application n'en a pas.
+	if b := res[2].Backup; b == nil || b.Scheduled != 1 || !b.LastSuccess.Equal(time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC)) {
+		t.Errorf("sauvegardes de la base : %+v", b)
+	}
+	if res[0].Backup != nil {
+		t.Errorf("une application n'a pas de sauvegarde lue : %+v", res[0].Backup)
+	}
 
 	if _, err := NewClient(srv.URL, "mauvais").Resources(context.Background()); err == nil {
 		t.Error("un jeton refusé doit renvoyer une erreur")
+	}
+
+	// Coolify plus ancien, sans la route des sauvegardes : rien n'est dit (nil), pas « aucune ».
+	saved := coolifyRoutes["/api/v1/databases/db789/backups"]
+	delete(coolifyRoutes, "/api/v1/databases/db789/backups")
+	defer func() { coolifyRoutes["/api/v1/databases/db789/backups"] = saved }()
+	res, err = NewClient(srv.URL, "secret").Resources(context.Background())
+	if err != nil || res[2].Backup != nil {
+		t.Errorf("sans route : %+v, %v", res[2].Backup, err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -274,6 +275,40 @@ type CoolifyResource struct {
 	Status, GitRepository, GitBranch, Git string
 	BuildPack                             string // nixpacks, dockerfile, dockercompose, dockerimage… (vide : inconnu)
 	Link                                  string // adresse dans l'interface de Coolify
+	// Backup : les sauvegardes planifiées d'une base ; nil : non lues (autre genre, API plus
+	// ancienne, jeton sans droit).
+	Backup *CoolifyBackup
+}
+
+// CoolifyBackup : ce que Coolify dit des sauvegardes planifiées d'une base.
+type CoolifyBackup struct {
+	Scheduled   int       // sauvegardes planifiées actives
+	LastSuccess time.Time // dernière exécution réussie (zéro : aucune)
+}
+
+type coolifyBackupRow struct {
+	Scheduled int    `json:"scheduled"`
+	Last      string `json:"last,omitempty"`
+}
+
+func (b *CoolifyBackup) text() string {
+	if b == nil {
+		return ""
+	}
+	row := coolifyBackupRow{Scheduled: b.Scheduled}
+	if !b.LastSuccess.IsZero() {
+		row.Last = b.LastSuccess.UTC().Format(time.RFC3339)
+	}
+	out, _ := json.Marshal(row)
+	return string(out)
+}
+
+func parseCoolifyBackup(s string) *CoolifyBackup {
+	var row coolifyBackupRow
+	if s == "" || json.Unmarshal([]byte(s), &row) != nil {
+		return nil
+	}
+	return &CoolifyBackup{Scheduled: row.Scheduled, LastSuccess: ParseTime(row.Last)}
 }
 
 // SaveCoolifyResources remplace la liste des ressources Coolify.
@@ -287,8 +322,8 @@ func (s *Store) SaveCoolifyResources(ctx context.Context, rs []CoolifyResource) 
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO coolify_resources(uuid, id, name, kind, project, fqdn, status,
-				git_repository, git_branch, git_commit, link, build_pack) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				r.UUID, r.ID, r.Name, r.Kind, r.Project, r.FQDN, r.Status, r.GitRepository, r.GitBranch, r.Git, r.Link, r.BuildPack); err != nil {
+				git_repository, git_branch, git_commit, link, build_pack, backup) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				r.UUID, r.ID, r.Name, r.Kind, r.Project, r.FQDN, r.Status, r.GitRepository, r.GitBranch, r.Git, r.Link, r.BuildPack, r.Backup.text()); err != nil {
 				return err
 			}
 		}
@@ -298,7 +333,7 @@ func (s *Store) SaveCoolifyResources(ctx context.Context, rs []CoolifyResource) 
 
 // CoolifyResources lit la liste mémorisée.
 func (s *Store) CoolifyResources(ctx context.Context) ([]CoolifyResource, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, uuid, name, kind, project, fqdn, status, git_repository, git_branch, git_commit, link, build_pack FROM coolify_resources`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, uuid, name, kind, project, fqdn, status, git_repository, git_branch, git_commit, link, build_pack, backup FROM coolify_resources`)
 	if err != nil {
 		return nil, err
 	}
@@ -306,9 +341,11 @@ func (s *Store) CoolifyResources(ctx context.Context) ([]CoolifyResource, error)
 	var out []CoolifyResource
 	for rows.Next() {
 		var r CoolifyResource
-		if err := rows.Scan(&r.ID, &r.UUID, &r.Name, &r.Kind, &r.Project, &r.FQDN, &r.Status, &r.GitRepository, &r.GitBranch, &r.Git, &r.Link, &r.BuildPack); err != nil {
+		var backup string
+		if err := rows.Scan(&r.ID, &r.UUID, &r.Name, &r.Kind, &r.Project, &r.FQDN, &r.Status, &r.GitRepository, &r.GitBranch, &r.Git, &r.Link, &r.BuildPack, &backup); err != nil {
 			return nil, err
 		}
+		r.Backup = parseCoolifyBackup(backup)
 		out = append(out, r)
 	}
 	return out, rows.Err()

@@ -1,5 +1,6 @@
 // Package coolify lit les ressources (applications, services, bases de données)
-// déclarées dans Coolify, par son API v1, et les relie aux conteneurs Docker.
+// déclarées dans Coolify, par son API v1, et les relie aux conteneurs Docker. Pour une base,
+// il lit aussi ses sauvegardes planifiées et leur dernière exécution réussie.
 package coolify
 
 import (
@@ -30,6 +31,15 @@ type Resource struct {
 	// Link : adresse de la ressource dans l'interface de Coolify (vide si le projet ou
 	// l'environnement n'ont pas pu être lus).
 	Link string
+	// Backup : les sauvegardes planifiées d'une base ; nil : non lues (autre genre de
+	// ressource, Coolify plus ancien, jeton sans droit de lecture).
+	Backup *Backup
+}
+
+// Backup : ce que Coolify dit des sauvegardes planifiées d'une base.
+type Backup struct {
+	Scheduled   int       // sauvegardes planifiées actives
+	LastSuccess time.Time // dernière exécution réussie (zéro : aucune)
 }
 
 // Client parle à l'API Coolify avec un jeton (Keys & Tokens > API tokens, lecture seule suffit).
@@ -94,10 +104,86 @@ func (c *Client) Resources(ctx context.Context) ([]Resource, error) {
 				BuildPack:     it.BuildPack,
 				GitBranch:     it.GitBranch,
 				GitCommit:     it.GitCommitSHA,
+				Backup:        c.backup(ctx, kind, it.UUID),
 			})
 		}
 	}
 	return out, nil
+}
+
+// apiBackup : une sauvegarde planifiée (GET /databases/{uuid}/backups, Coolify 4), avec ses
+// exécutions.
+type apiBackup struct {
+	Enabled    flexBool `json:"enabled"`
+	Executions []struct {
+		Status     string `json:"status"` // success, failed, running
+		CreatedAt  string `json:"created_at"`
+		FinishedAt string `json:"finished_at"`
+	} `json:"executions"`
+}
+
+// backup lit les sauvegardes planifiées d'une base ; nil quand l'API ne répond pas (Coolify
+// plus ancien, jeton sans droit) : rien n'est alors dit de ses sauvegardes.
+func (c *Client) backup(ctx context.Context, kind, uuid string) *Backup {
+	if kind != "database" || uuid == "" {
+		return nil
+	}
+	var items []apiBackup
+	if err := c.get(ctx, "/api/v1/databases/"+url.PathEscape(uuid)+"/backups", &items); err != nil {
+		return nil
+	}
+	b := &Backup{}
+	for i := range items {
+		it := &items[i]
+		if it.Enabled {
+			b.Scheduled++
+		}
+		if at := it.lastSuccess(); at.After(b.LastSuccess) {
+			b.LastSuccess = at
+		}
+	}
+	return b
+}
+
+// lastSuccess : la fin de la dernière exécution réussie (zéro : aucune).
+func (it *apiBackup) lastSuccess() time.Time {
+	var last time.Time
+	for _, e := range it.Executions {
+		if e.Status != "success" {
+			continue
+		}
+		at := parseTime(e.FinishedAt)
+		if at.IsZero() {
+			at = parseTime(e.CreatedAt)
+		}
+		if at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
+
+// parseTime : une date de l'API (ISO 8601, « 2024-05-01 10:00:00 » des versions plus anciennes).
+func parseTime(s string) time.Time {
+	for _, layout := range []string{time.RFC3339Nano, time.DateTime} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+// flexBool : un booléen JSON, ou 0/1 (colonnes sans conversion des versions plus anciennes).
+type flexBool bool
+
+func (b *flexBool) UnmarshalJSON(data []byte) error {
+	switch strings.Trim(string(data), `"`) {
+	case "true", "1":
+		*b = true
+	default:
+		*b = false
+	}
+	return nil
 }
 
 type envInfo struct {

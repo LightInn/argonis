@@ -479,6 +479,7 @@ func clipServices(r *report.Report) {
 			v.Exe = "" // information seulement : un chemin étrange s'oublie, le service reste
 		}
 		v.Config = services.CleanConfig(v.Name, v.Config) // emplacements affichés et risques du produit seulement
+		v.Backup = services.CleanBackup(v.Name, v.Backup)
 		if services.Valid(v) {
 			kept = append(kept, v)
 		}

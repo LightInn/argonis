@@ -2,6 +2,11 @@ module github.com/LightInn/argonis
 
 go 1.27.1
 
+// Le Go de la copie de html/template (internal/tmpl) : poste, CI, release et image
+// compilent avec lui. Une montée de Go change cette ligne, le Dockerfile et lance
+// go generate ./internal/tmpl dans le même commit.
+toolchain go1.27.5
+
 require (
 	charm.land/bubbles/v2 v2.0.0
 	charm.land/huh/v2 v2.0.3

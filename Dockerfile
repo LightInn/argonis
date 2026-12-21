@@ -2,12 +2,16 @@
 #   docker build --build-arg VERSION=v0.3.0 -t ghcr.io/lightinn/argonis:v0.3.0 .
 # Compilation sur l'architecture du runner (Go cross-compile) : sans --platform, la
 # variante arm64 était compilée sous émulation QEMU, environ 20 min de CI.
-FROM --platform=$BUILDPLATFORM golang:1.27 AS build
+# Version exacte, celle de la ligne toolchain de go.mod : internal/tmpl est la copie du
+# html/template de ce Go (TestToolchainPinned le vérifie). Le test de la copie échoue si
+# elle ne correspond pas à la bibliothèque standard de l'image.
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS build
 ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+RUN go test ./internal/tmpl
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     go build -trimpath -tags grpcnotrace -ldflags "-s -w -X main.version=${VERSION}" -o /out/argonis ./cmd/argonis

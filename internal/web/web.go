@@ -4,6 +4,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"embed"
@@ -353,11 +354,17 @@ func cacheStatic(next http.Handler) http.Handler {
 	})
 }
 
+// render rend un gabarit dans un tampon, puis l'envoie : une erreur de gabarit (méthode non
+// inscrite, donnée inattendue) donne une erreur 500, jamais une page tronquée servie en 200.
 func (s *Server) render(w http.ResponseWriter, page, name string, data any) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.pages[page].ExecuteTemplate(w, name, data); err != nil {
-		slog.Error("rendu", "page", page, "erreur", err)
+	var buf bytes.Buffer
+	if err := s.pages[page].ExecuteTemplate(&buf, name, data); err != nil {
+		slog.Error("rendu", "page", page, "gabarit", name, "erreur", err)
+		http.Error(w, "erreur interne : la page n'a pas pu être rendue", http.StatusInternalServerError)
+		return
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(buf.Bytes())
 }
 
 func (s *Server) fail(w http.ResponseWriter, err error) {

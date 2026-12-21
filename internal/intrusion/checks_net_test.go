@@ -3,8 +3,11 @@ package intrusion
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const procHeader = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
@@ -88,10 +91,12 @@ type journalReader struct {
 	out   string
 	err   error
 	units []string
+	q     JournalQuery
 }
 
-func (j *journalReader) Journal(_ context.Context, units []string, _ int, _ int64) ([]byte, error) {
-	j.units = units
+func (j *journalReader) Journal(_ context.Context, q JournalQuery, _ int64) ([]byte, error) {
+	j.units = q.Units
+	j.q = q
 	return []byte(j.out), j.err
 }
 
@@ -118,6 +123,98 @@ func TestSSHLoginsFromJournald(t *testing.T) {
 	}
 	if o := find(obs, "ssh:alice@203.0.113.4"); o.Reason == "" || o.Expected {
 		t.Errorf("une connexion est à regarder : %+v", o)
+	}
+}
+
+// sshJournal : un journal qu'on interroge comme journalctl (motif, textes écartés, nombre
+// d'entrées), les plus récentes d'abord. grep faux : un journalctl sans filtre de motif.
+type sshJournal struct {
+	*MemReader
+
+	msgs    []string // du plus récent au plus ancien
+	grep    bool
+	queries []JournalQuery
+}
+
+func (j *sshJournal) Journal(_ context.Context, q JournalQuery, _ int64) ([]byte, error) {
+	j.queries = append(j.queries, q)
+	var b strings.Builder
+	n := 0
+	for _, m := range j.msgs {
+		if n == q.Entries {
+			break
+		}
+		if j.grep && q.Grep != "" {
+			if !strings.HasPrefix(m, strings.TrimPrefix(q.Grep, "^")) || slices.ContainsFunc(q.Skip, func(s string) bool { return strings.Contains(m, s) }) {
+				continue
+			}
+		}
+		fmt.Fprintf(&b, "{\"MESSAGE\":%q}\n", m)
+		n++
+	}
+	return []byte(b.String()), nil
+}
+
+// Données des vrais serveurs : des dizaines de milliers de refus par semaine, et un outil de
+// déploiement (Coolify) qui se connecte en root depuis le réseau des conteneurs des centaines
+// de fois par jour. Seules les connexions réussies sont lues, et l'outil, une fois qu'il
+// remplit une lecture, est compté puis écarté : la connexion d'alice d'il y a six jours et
+// celle de root par mot de passe restent vues.
+func TestSSHLoginsNotDrownedByDeployTool(t *testing.T) {
+	var msgs []string
+	add := func(n int, m string) {
+		for range n {
+			msgs = append(msgs, m)
+		}
+	}
+	add(3000, "Accepted publickey for root from 10.0.1.5 port 4242 ssh2: ED25519 SHA256:outil")
+	add(5000, "Failed password for invalid user admin from 198.51.100.9 port 1 ssh2")
+	add(1, "Accepted password for root from 192.0.2.9 port 51000 ssh2")
+	add(1500, "Accepted publickey for root from 10.0.1.5 port 4243 ssh2: ED25519 SHA256:outil")
+	add(1, "Accepted publickey for alice from 203.0.113.4 port 51000 ssh2")
+
+	jr := &sshJournal{MemReader: NewMemReader(map[string]string{}), msgs: msgs, grep: true}
+	obs, err := CheckSSHLogins.Run(context.Background(), NewEnv(jr, nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"ssh:root@10.0.1.5", "ssh:root@192.0.2.9", "sshroot:192.0.2.9", "ssh:alice@203.0.113.4"} {
+		if find(obs, k) == nil {
+			t.Errorf("%s absent : %v", k, keys(obs))
+		}
+	}
+	if len(obs) != 4 || len(jr.queries) != 2 {
+		t.Errorf("une ligne par compte et adresse, en deux lectures : %v, %d lectures", keys(obs), len(jr.queries))
+	}
+	q := jr.queries[0]
+	if q.Grep != "^Accepted " || q.Since.IsZero() || time.Since(q.Since) < 6*24*time.Hour || q.Entries != journalEntries {
+		t.Errorf("première lecture : %+v", q)
+	}
+	if got := jr.queries[1].Skip; len(got) != 1 || got[0] != " for root from 10.0.1.5 port " {
+		t.Errorf("seconde lecture sans l'outil : %q", got)
+	}
+	if d := find(obs, "ssh:root@10.0.1.5").Detail; !strings.Contains(d, "au moins 2000") {
+		t.Errorf("l'outil est compté, au moins : %s", d)
+	}
+
+	// Un journalctl sans filtre de motif : la seconde lecture le montre (l'outil écarté y est
+	// encore), et on s'arrête là avec ce que contient la première.
+	jr = &sshJournal{MemReader: NewMemReader(map[string]string{}), msgs: msgs}
+	obs, err = CheckSSHLogins.Run(context.Background(), NewEnv(jr, nil, nil))
+	if err != nil || len(jr.queries) != 2 || find(obs, "ssh:root@10.0.1.5") == nil {
+		t.Fatalf("sans motif : %v, %d lectures, %v", keys(obs), len(jr.queries), err)
+	}
+}
+
+// Le motif passé à journalctl écarte les textes donnés, échappés.
+func TestJournalQueryPattern(t *testing.T) {
+	q := JournalQuery{Grep: "^Accepted ", Skip: []string{" for root from 10.0.1.5 port ", " for a+b from ::1 port "}}
+	want := `^(?!.*(?: for root from 10\.0\.1\.5 port | for a\+b from ::1 port )).*?(?:^Accepted )`
+	if got := q.Pattern(); got != want {
+		t.Fatalf("%s\n%s", got, want)
+	}
+	if (JournalQuery{Grep: "^x"}).Pattern() != "^x" {
+		t.Fatal("sans texte écarté, le motif tel quel")
 	}
 }
 

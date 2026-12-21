@@ -57,9 +57,9 @@ func (r IncusReader) Close() error {
 // de fichiers, sont ouverts sans suivre de lien. Une machine virtuelle est lue par l'API de
 // fichiers de son agent (vmJournal), dans un budget d'octets. Un stockage qu'on ne voit pas
 // d'ici (LVM, Ceph, collecteur en conteneur) donne ErrUnsupported avec la raison.
-func (r IncusReader) Journal(ctx context.Context, units []string, entries int, limit int64) ([]byte, error) {
+func (r IncusReader) Journal(ctx context.Context, q intrusion.JournalQuery, limit int64) ([]byte, error) {
 	if r.In.Type != incus.TypeContainer {
-		return r.vmJournal(ctx, units, entries, limit)
+		return r.vmJournal(ctx, q, limit)
 	}
 	root, ok := r.In.Rootfs(cmp.Or(r.Storage, incus.StoragePools))
 	if !ok {
@@ -74,7 +74,7 @@ func (r IncusReader) Journal(ctx context.Context, units []string, entries int, l
 			_ = f.Close()
 		}
 	}()
-	return journalFiles(ctx, files, units, entries, limit)
+	return journalFiles(ctx, files, q, limit)
 }
 
 // journalFiles lance le journalctl de l'hôte sur des fichiers ouverts (remplacé dans les tests).
@@ -101,7 +101,7 @@ type vmJournalFile struct {
 // quatre), copiés dans un dossier temporaire privé de l'hôte (effacé ensuite) puis lus par
 // le journalctl de l'hôte. Un fichier actif trop gros rend la lecture impossible, avec le
 // réglage qui la rend possible.
-func (r IncusReader) vmJournal(ctx context.Context, units []string, entries int, limit int64) ([]byte, error) {
+func (r IncusReader) vmJournal(ctx context.Context, q intrusion.JournalQuery, limit int64) ([]byte, error) {
 	found, err := r.vmJournalFiles(ctx)
 	if err != nil {
 		return nil, err
@@ -132,7 +132,7 @@ func (r IncusReader) vmJournal(ctx context.Context, units []string, entries int,
 	if err != nil {
 		return nil, err
 	}
-	return journalFiles(ctx, files, units, entries, limit)
+	return journalFiles(ctx, files, q, limit)
 }
 
 // spoolPrefix : nom des dossiers de copie du journal d'une VM.

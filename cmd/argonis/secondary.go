@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -29,9 +30,8 @@ func runSecondary(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errSecondaryUsage
 	}
-	if args[0] != "join" { // lancé à la main : la configuration que systemd donnerait au service
-		loadEnvFile(envMain)
-		loadEnvFile(envSecondary)
+	if args[0] != "join" { // lancé à la main : la configuration que systemd donne au service
+		loadSecondaryEnv(envMain, envSecondary)
 	}
 	cfg, err := config.FromEnv()
 	if err != nil {
@@ -51,7 +51,7 @@ func runSecondary(ctx context.Context, args []string) error {
 	case "run":
 		return secondaryRun(ctx, cfg, secret)
 	case "status":
-		return secondaryStatus(ctx, cfg)
+		return secondaryStatus(ctx, cfg, serviceEnv(ctx))
 	}
 	return errSecondaryUsage
 }
@@ -183,7 +183,18 @@ func newAgent(ctx context.Context, cfg config.Config, secret string) (*secondary
 }
 
 // secondaryStatus vérifie, étape par étape, que ce secondaire peut parler au principal.
-func secondaryStatus(ctx context.Context, cfg config.Config) error {
+//
+// Il interroge le principal exactement comme le service : mêmes fichiers dans le même ordre
+// (voir loadSecondaryEnv), et, si le service tourne avec une autre identité que celle des
+// fichiers (enregistré de nouveau sans redémarrage), avec la sienne. svc : l'environnement
+// du service en marche, nil s'il est arrêté ou illisible.
+func secondaryStatus(ctx context.Context, cfg config.Config, svc map[string]string) error {
+	if run, changed := serviceIdentity(cfg, svc); changed {
+		fmt.Printf("Le service tourne sous la machine %s (%s), mais la configuration dit %s (%s) :\n"+
+			"elle a changé depuis son démarrage, redémarrez-le (sudo systemctl restart argonis-secondary).\n"+
+			"Vérification avec l'identité du service :\n", run.NodeName, run.PrimaryURL, cfg.NodeName, cfg.PrimaryURL)
+		cfg = run
+	}
 	if cfg.PrimaryURL == "" || cfg.PrimaryPin == "" {
 		return unregistered(envSecondary, "status", "lancez sudo argonis setup et collez le jeton du principal")
 	}
@@ -202,7 +213,8 @@ func secondaryStatus(ctx context.Context, cfg config.Config) error {
 	if _, err := c.Missing(ctx, nil); err != nil {
 		var he *link.HTTPError
 		if errors.As(err, &he) && he.Code == http.StatusUnauthorized {
-			return fmt.Errorf("le principal ne reconnaît pas cette machine : %w (machine révoquée, horloge décalée, ou clé %s changée depuis l'enregistrement : relancez sudo argonis setup)", err, cfg.NodeKey)
+			return fmt.Errorf("le principal ne reconnaît pas la machine %s : %w (enregistrée sous un autre nom ? voyez la liste des machines du principal ; "+
+				"sinon machine révoquée, horloge décalée, ou clé %s changée depuis l'enregistrement : relancez sudo argonis setup)", cfg.NodeName, err, cfg.NodeKey)
 		}
 		return err
 	}
@@ -213,4 +225,62 @@ func secondaryStatus(ctx context.Context, cfg config.Config) error {
 	}
 	fmt.Println("Pour envoyer un inventaire maintenant : sudo argonis scan ; journal du service : journalctl -u argonis-secondary")
 	return nil
+}
+
+// loadSecondaryEnv charge la configuration du secondaire comme systemd la donne au service
+// (deploy/systemd/argonis-secondary.service : argonis.env, puis secondary.env qui l'emporte),
+// sans rien garder des fichiers d'autres services chargés avant (collector.env, web.env).
+func loadSecondaryEnv(files ...string) {
+	unloadEnvFiles()
+	for _, f := range files {
+		loadEnvFile(f)
+	}
+}
+
+// secondaryUnit : le service du secondaire.
+const secondaryUnit = "argonis-secondary"
+
+// serviceEnv lit l'environnement du service du secondaire en marche (root seul) : celui avec
+// lequel il parle au principal. nil s'il est arrêté ou illisible.
+func serviceEnv(ctx context.Context) map[string]string {
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=MainPID", "--value", secondaryUnit).Output()
+	pid := strings.TrimSpace(string(out))
+	if err != nil || pid == "" || pid == "0" {
+		return nil
+	}
+	return readEnviron(filepath.Join("/proc", pid, "environ"))
+}
+
+// readEnviron lit un fichier environ de /proc (variables séparées par un octet nul).
+func readEnviron(path string) map[string]string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, kv := range strings.Split(string(b), "\x00") {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "ARGONIS_") {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// serviceIdentity : la configuration avec l'identité du service en marche (adresse et
+// empreinte du principal, nom et clé de la machine), et si elle diffère de celle des fichiers.
+func serviceIdentity(cfg config.Config, svc map[string]string) (config.Config, bool) {
+	if svc == nil {
+		return cfg, false
+	}
+	run := cfg
+	for k, f := range map[string]*string{
+		"ARGONIS_PRIMARY_URL": &run.PrimaryURL, "ARGONIS_PRIMARY_PIN": &run.PrimaryPin,
+		"ARGONIS_NODE_NAME": &run.NodeName, "ARGONIS_NODE_KEY": &run.NodeKey,
+	} {
+		if v, ok := svc[k]; ok && v != "" {
+			*f = v
+		}
+	}
+	changed := run.PrimaryURL != cfg.PrimaryURL || run.PrimaryPin != cfg.PrimaryPin || run.NodeName != cfg.NodeName || run.NodeKey != cfg.NodeKey
+	return run, changed
 }

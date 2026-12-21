@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // decodeAddr lit une adresse de /proc/net/{tcp,udp}[6] : « HEXIP:HEXPORT », les mots de
@@ -252,50 +254,89 @@ var sshUnits = []string{"ssh.service", "sshd.service", "sshd@*.service", "ssh@*.
 // journalEntries : entrées du journal de systemd lues au plus, les plus récentes.
 const journalEntries = 2000
 
+// Seules les connexions réussies sont lues dans le journal, sur une semaine : les refus
+// (des dizaines de milliers par semaine sur un serveur exposé) et les messages de session ne
+// prennent pas la place des connexions dans les entrées lues. Le contrôle passe chaque jour,
+// et un outil de déploiement qui se connecte en boucle (Coolify : des centaines par jour)
+// tient dans la limite ; ses connexions ne font qu'une ligne, par compte et par adresse.
+const (
+	sshAcceptedGrep = "^Accepted "
+	sshWindow       = 7 * 24 * time.Hour
+)
+
 // CheckSSHLogins suit qui se connecte en SSH et d'où, et signale un accès root par mot de
 // passe. Il lit la fin du journal d'authentification de syslog ; à défaut (Debian 12 et
 // suivantes n'en ont plus : journald seul), le journal de systemd. Un journal trop gros rend le
 // contrôle impossible : il n'est jamais lu en entier. Une machine qui n'offre aucun des deux
 // rend le contrôle « indisponible ici », sans la déclarer pour autant non vérifiée.
 var CheckSSHLogins = Check{ID: checkSSHLogins, Removal: false, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
-	lines, err := sshLogLines(ctx, e)
-	if err != nil {
+	t := newSSHTally()
+	if err := sshRead(ctx, e, t); err != nil {
 		return nil, err
 	}
-	return sshLoginObs(lines), nil
+	return t.observations(), nil
 }}
 
-func sshLogLines(ctx context.Context, e *Env) ([]string, error) {
+// sshPasses : lectures du journal au plus par passage. Quand les connexions d'une même
+// adresse et d'un même compte remplissent une lecture (un outil de déploiement qui se connecte
+// en boucle), elles sont comptées puis écartées de la suivante, qui remonte plus loin.
+const sshPasses = 4
+
+func sshRead(ctx context.Context, e *Env, t *sshTally) error {
 	var tooBig error
 	for _, p := range authLogs {
 		b, err := e.Tail(ctx, p)
 		switch {
 		case err == nil:
-			return strings.Split(string(b), "\n"), nil
+			t.add(strings.Split(string(b), "\n"))
+			return nil
 		case errors.Is(err, ErrTooLarge):
 			tooBig = fmt.Errorf("%s trop gros pour être lu sans coût : %w", p, ErrUnreadable)
 		case !skippable(err):
-			return nil, fmt.Errorf("%s : %w", p, err)
+			return fmt.Errorf("%s : %w", p, err)
 		}
 	}
-	b, err := e.Journal(ctx, sshUnits, journalEntries)
-	switch {
-	case err == nil:
-		return journalMessages(b), nil
-	case tooBig != nil:
-		return nil, tooBig
+	q := JournalQuery{Units: sshUnits, Entries: journalEntries, Grep: sshAcceptedGrep, Since: time.Now().Add(-sshWindow)}
+	for pass := range sshPasses {
+		b, err := e.Journal(ctx, q)
+		switch {
+		case err != nil && pass > 0:
+			return nil // ce qui a été lu reste vrai ; la passe suivante remontera de nouveau
+		case err != nil:
+			return sshJournalError(ctx, e, err, tooBig)
+		}
+		msgs := journalMessages(b)
+		if slices.ContainsFunc(msgs, func(m string) bool {
+			return slices.ContainsFunc(q.Skip, func(s string) bool { return strings.Contains(m, s) })
+		}) {
+			return nil // le journalctl n'applique pas le motif : relire rendrait la même chose
+		}
+		top, filtered := t.add(msgs)
+		full := len(msgs) >= q.Entries || int64(len(b)) >= MaxJournal-MaxJournal/8
+		if !full || !filtered || top == nil {
+			return nil // toute la semaine est lue, ou le journalctl ne filtre pas (une lecture)
+		}
+		top.partial = true
+		q.Skip = append(q.Skip, " for "+top.acct+" from "+top.ip+" port ")
 	}
-	// Le journal de systemd n'est pas lisible d'ici. S'il existe sur la machine, le contrôle est
-	// impossible (machine non vérifiée) : on ne perd pas le suivi des connexions sans le dire.
-	// Seule une machine sans aucun journal rend le contrôle indisponible.
+	return nil
+}
+
+// sshJournalError : le journal de systemd n'est pas lisible d'ici. S'il existe sur la machine,
+// le contrôle est impossible (machine non vérifiée) : on ne perd pas le suivi des connexions
+// sans le dire. Seule une machine sans aucun journal rend le contrôle indisponible.
+func sshJournalError(ctx context.Context, e *Env, err, tooBig error) error {
+	if tooBig != nil {
+		return tooBig
+	}
 	dir, serr := journalDir(ctx, e)
 	switch {
 	case serr != nil:
-		return nil, fmt.Errorf("journal de systemd : %w ; %w", serr, ErrUnreadable)
+		return fmt.Errorf("journal de systemd : %w ; %w", serr, ErrUnreadable)
 	case dir != "":
-		return nil, fmt.Errorf("pas de journal d'authentification, et le journal de systemd (%s) n'est pas lisible d'ici : %w : %w", dir, err, ErrUnreadable)
+		return fmt.Errorf("pas de journal d'authentification, et le journal de systemd (%s) n'est pas lisible d'ici : %w : %w", dir, err, ErrUnreadable)
 	}
-	return nil, fmt.Errorf("aucun journal sur cette machine (ni %s, ni journal de systemd) : %w", strings.Join(authLogs, ", "), ErrUnavailable)
+	return fmt.Errorf("aucun journal sur cette machine (ni %s, ni journal de systemd) : %w", strings.Join(authLogs, ", "), ErrUnavailable)
 }
 
 // journalDirs : où journald écrit, de façon persistante ou non.
@@ -340,28 +381,84 @@ func journalMessages(b []byte) []string {
 	return out
 }
 
-func sshLoginObs(lines []string) []Observation {
-	var out []Observation
-	seen := map[string]bool{}
+// sshLogin : les connexions réussies d'un compte depuis une adresse.
+type sshLogin struct {
+	acct, ip string
+	n        int // le plus grand nombre vu dans une lecture (chacune contient les précédentes)
+	methods  []string
+	partial  bool // ses connexions remplissaient une lecture : il y en a au moins n
+	rootPw   string
+}
+
+// seen compte une connexion de plus dans la lecture en cours (n : son rang dans cette lecture).
+func (g *sshLogin) seen(n int, method string) {
+	g.n = max(g.n, n)
+	if !slices.Contains(g.methods, method) {
+		g.methods = append(g.methods, method)
+	}
+	if g.acct == rootUser && g.rootPw == "" && (method == "password" || strings.HasPrefix(method, "keyboard-interactive")) {
+		g.rootPw = method
+	}
+}
+
+// sshTally agrège les connexions par compte et par adresse, les plus récentes d'abord.
+type sshTally struct {
+	order []string
+	by    map[string]*sshLogin
+}
+
+func newSSHTally() *sshTally { return &sshTally{by: map[string]*sshLogin{}} }
+
+// add compte les connexions d'une lecture. Elle rend le couple compte-adresse le plus
+// fréquent de cette lecture, et si tous les messages étaient des connexions (le journalctl a
+// appliqué le motif).
+func (t *sshTally) add(lines []string) (*sshLogin, bool) {
+	count := map[string]int{}
+	filtered := true
+	var top *sshLogin
 	for _, l := range lines {
 		m := sshAccepted.FindStringSubmatch(l)
 		if m == nil {
+			filtered = filtered && (l == "" || strings.HasPrefix(l, "Accepted "))
 			continue
 		}
 		method, acct, ip := m[1], m[2], m[3]
-		if key := "ssh:" + acct + "@" + ip; !seen[key] {
-			seen[key] = true
-			out = append(out, Observation{
-				Check: checkSSHLogins, Key: key, Kind: KindState, Severity: SevMedium,
-				Title: "Connexion SSH de " + acct + " depuis " + ip, Detail: "dernières connexions du journal, méthode " + method, Fingerprint: key,
-				Reason: "connexion réussie vue dans le journal : vérifiez que c'était vous",
-			})
+		key := acct + "@" + ip
+		g := t.by[key]
+		if g == nil {
+			g = &sshLogin{acct: acct, ip: ip}
+			t.by[key] = g
+			t.order = append(t.order, key)
 		}
-		if key := "sshroot:" + ip; acct == rootUser && (method == "password" || strings.HasPrefix(method, "keyboard-interactive")) && !seen[key] {
-			seen[key] = true
+		count[key]++
+		g.seen(count[key], method)
+		if top == nil || count[key] > count[top.acct+"@"+top.ip] {
+			top = g
+		}
+	}
+	return top, filtered
+}
+
+// observations : une par compte et par adresse, avec le nombre de connexions, et l'accès de
+// root par mot de passe relevé à part.
+func (t *sshTally) observations() []Observation {
+	var out []Observation
+	for _, key := range t.order {
+		g := t.by[key]
+		n := strconv.Itoa(g.n)
+		if g.partial {
+			n = "au moins " + n + " (connexions répétées : seules les plus récentes sont comptées)"
+		}
+		out = append(out, Observation{
+			Check: checkSSHLogins, Key: "ssh:" + key, Kind: KindState, Severity: SevMedium,
+			Title: "Connexion SSH de " + g.acct + " depuis " + g.ip, Fingerprint: "ssh:" + key,
+			Detail: "connexions réussies dans le journal lu (une semaine au plus) : " + n + ", méthode " + strings.Join(g.methods, ", "),
+			Reason: "connexion réussie vue dans le journal : vérifiez que c'était vous",
+		})
+		if g.rootPw != "" {
 			out = append(out, Observation{
-				Check: checkSSHLogins, Key: key, Kind: KindRule, Severity: SevHigh,
-				Title: "Connexion de root par mot de passe depuis " + ip, Detail: "méthode " + method,
+				Check: checkSSHLogins, Key: "sshroot:" + g.ip, Kind: KindRule, Severity: SevHigh,
+				Title: "Connexion de root par mot de passe depuis " + g.ip, Detail: "méthode " + g.rootPw,
 			})
 		}
 	}

@@ -232,8 +232,15 @@ func isSecondary() bool {
 	return err == nil && cerr != nil
 }
 
-// loadEnvFile charge un fichier KEY=valeur pour les commandes lancées à la main,
-// sans écraser les variables déjà définies.
+// fileEnv : les variables que loadEnvFile a posées.
+var fileEnv = map[string]bool{}
+
+// loadEnvFile charge un fichier KEY=valeur pour les commandes lancées à la main, comme
+// systemd charge ses EnvironmentFile= : un fichier chargé après un autre l'emporte sur lui
+// (secondary.env sur argonis.env). Une variable déjà dans l'environnement du processus garde
+// sa valeur. Avant, le premier fichier l'emportait : un nom de machine resté dans argonis.env
+// après un nouvel enregistrement faisait parler `argonis status` sous un autre nom que le
+// service, et le principal répondait « machine inconnue ».
 func loadEnvFile(path string) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -244,9 +251,19 @@ func loadEnvFile(path string) {
 		if !ok {
 			continue
 		}
-		if _, set := os.LookupEnv(k); !set {
+		if _, set := os.LookupEnv(k); !set || fileEnv[k] {
 			_ = os.Setenv(k, v)
+			fileEnv[k] = true
 		}
+	}
+}
+
+// unloadEnvFiles retire ce que loadEnvFile a posé, pour recharger d'autres fichiers à la
+// manière d'un autre service.
+func unloadEnvFiles() {
+	for k := range fileEnv {
+		_ = os.Unsetenv(k)
+		delete(fileEnv, k)
 	}
 }
 

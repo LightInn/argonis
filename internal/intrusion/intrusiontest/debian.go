@@ -26,7 +26,7 @@ type Machine struct {
 }
 
 // Journal rend les messages au format de « journalctl --output=json ».
-func (m *Machine) Journal(_ context.Context, _ []string, _ int, _ int64) ([]byte, error) {
+func (m *Machine) Journal(_ context.Context, _ intrusion.JournalQuery, _ int64) ([]byte, error) {
 	var b strings.Builder
 	for _, l := range m.JournalLines {
 		fmt.Fprintf(&b, "{\"MESSAGE\":%q}\n", l)

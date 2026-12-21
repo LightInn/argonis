@@ -9,6 +9,8 @@ package intrusion
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -125,7 +127,28 @@ var (
 // machine. Journal rend la sortie de « journalctl --output=json » pour ces unités (au plus
 // limit octets, les entrées les plus récentes), ErrUnsupported si journald n'est pas lisible.
 type JournalReader interface {
-	Journal(ctx context.Context, units []string, entries int, limit int64) ([]byte, error)
+	Journal(ctx context.Context, q JournalQuery, limit int64) ([]byte, error)
+}
+
+// JournalQuery : ce qu'un contrôle lit du journal, les entrées les plus récentes d'abord.
+type JournalQuery struct {
+	Units   []string  // unités systemd (motifs acceptés : sshd@*.service)
+	Entries int       // entrées rendues au plus
+	Grep    string    // motif du message (PCRE, sensible à la casse), "" : tout
+	Skip    []string  // avec Grep : messages écartés s'ils contiennent l'un de ces textes
+	Since   time.Time // entrées plus anciennes ignorées, zéro : aucune borne
+}
+
+// Pattern : le motif PCRE que journalctl applique (Grep, sans les messages de Skip).
+func (q JournalQuery) Pattern() string {
+	if q.Grep == "" || len(q.Skip) == 0 {
+		return q.Grep
+	}
+	skip := make([]string, len(q.Skip))
+	for i, s := range q.Skip {
+		skip[i] = regexp.QuoteMeta(s)
+	}
+	return "^(?!.*(?:" + strings.Join(skip, "|") + ")).*?(?:" + q.Grep + ")"
 }
 
 // Littéraux du paquet, nommés une fois.

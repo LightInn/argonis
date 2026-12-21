@@ -25,7 +25,7 @@ import (
 // l'installation, journal d'une autre racine…), ses fichiers sont lus un à un, ouverts sans
 // suivre de lien (voir OpenJournalFiles) ; l'erreur rendue est alors celle de la première
 // lecture, avec celle du repli.
-func (l LocalReader) Journal(ctx context.Context, units []string, entries int, limit int64) ([]byte, error) {
+func (l LocalReader) Journal(ctx context.Context, q JournalQuery, limit int64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, journalTimeout)
 	defer cancel()
 	var extra []string
@@ -33,7 +33,7 @@ func (l LocalReader) Journal(ctx context.Context, units []string, entries int, l
 	if root != "" {
 		extra = append(extra, "--root="+root)
 	}
-	b, err := journalctl(ctx, extra, nil, units, entries, limit)
+	b, err := journalctl(ctx, extra, nil, q, limit)
 	if err == nil || errors.Is(err, ErrUnsupported) || ctx.Err() != nil {
 		return b, err
 	}
@@ -46,7 +46,7 @@ func (l LocalReader) Journal(ctx context.Context, units []string, entries int, l
 			_ = f.Close()
 		}
 	}()
-	b, ferr = JournalFiles(ctx, files, units, entries, limit)
+	b, ferr = JournalFiles(ctx, files, q, limit)
 	if ferr != nil {
 		return nil, fmt.Errorf("%w ; fichiers du journal : %w", err, ferr)
 	}
@@ -60,7 +60,7 @@ const journalTimeout = time.Minute
 // JournalFiles lit, avec le journalctl de l'hôte, des fichiers de journal déjà ouverts (voir
 // OpenJournalFiles) : ils sont transmis au processus et rouverts par /proc/self/fd, jamais par
 // leur chemin, qu'une machine lue de l'extérieur pourrait détourner entre-temps.
-func JournalFiles(ctx context.Context, files []*os.File, units []string, entries int, limit int64) ([]byte, error) {
+func JournalFiles(ctx context.Context, files []*os.File, q JournalQuery, limit int64) ([]byte, error) {
 	if len(files) == 0 {
 		return nil, fmt.Errorf("aucun fichier de journal : %w", ErrUnsupported)
 	}
@@ -68,18 +68,35 @@ func JournalFiles(ctx context.Context, files []*os.File, units []string, entries
 	for i := range files {
 		extra[i] = "--file=/proc/self/fd/" + strconv.Itoa(3+i)
 	}
-	return journalctl(ctx, extra, files, units, entries, limit)
+	return journalctl(ctx, extra, files, q, limit)
 }
 
-func journalctl(ctx context.Context, extra []string, files []*os.File, units []string, entries int, limit int64) ([]byte, error) {
+func journalctl(ctx context.Context, extra []string, files []*os.File, q JournalQuery, limit int64) ([]byte, error) {
+	b, err := runJournalctl(ctx, extra, files, q, limit)
+	if err != nil && q.Grep != "" && ctx.Err() == nil {
+		// Un journalctl sans filtre de motif (compilé sans PCRE2, ou antérieur à systemd 237)
+		// refuse --grep : on relit sans, le contrôle trie lui-même les messages.
+		q.Grep, q.Skip = "", nil
+		return runJournalctl(ctx, extra, files, q, limit)
+	}
+	return b, err
+}
+
+func runJournalctl(ctx context.Context, extra []string, files []*os.File, q JournalQuery, limit int64) ([]byte, error) {
 	bin, err := exec.LookPath("journalctl")
 	if err != nil {
 		return nil, fmt.Errorf("journalctl introuvable sur l'hôte : %w", ErrUnsupported)
 	}
-	args := []string{"--no-pager", "--quiet", "--reverse", "--output=json", "--output-fields=MESSAGE", "--lines=" + strconv.Itoa(entries)}
+	args := []string{"--no-pager", "--quiet", "--reverse", "--output=json", "--output-fields=MESSAGE", "--lines=" + strconv.Itoa(q.Entries)}
 	args = append(args, extra...)
-	for _, u := range units {
+	for _, u := range q.Units {
 		args = append(args, "--unit="+u)
+	}
+	if q.Grep != "" {
+		args = append(args, "--grep="+q.Pattern(), "--case-sensitive=true")
+	}
+	if !q.Since.IsZero() {
+		args = append(args, "--since=@"+strconv.FormatInt(q.Since.Unix(), 10))
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

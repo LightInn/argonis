@@ -118,7 +118,7 @@ func (e *Env) Tail(ctx context.Context, path string) ([]byte, error) {
 
 // Journal lit les entrées les plus récentes du journal de systemd pour ces unités, si le
 // lecteur le sait (JournalReader) ; sinon ErrUnsupported.
-func (e *Env) Journal(ctx context.Context, units []string, entries int) ([]byte, error) {
+func (e *Env) Journal(ctx context.Context, q JournalQuery) ([]byte, error) {
 	jr, ok := e.r.(JournalReader)
 	if !ok {
 		return nil, ErrUnsupported
@@ -127,7 +127,7 @@ func (e *Env) Journal(ctx context.Context, units []string, entries int) ([]byte,
 		return nil, err
 	}
 	e.files++
-	b, err := jr.Journal(ctx, units, entries, MaxJournal)
+	b, err := jr.Journal(ctx, q, MaxJournal)
 	if err != nil {
 		return nil, err
 	}

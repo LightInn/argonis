@@ -643,7 +643,7 @@ func TestIncusJournalRefusesLinkToHost(t *testing.T) {
 		API: memIncusFiles{intrusion.NewMemReader(map[string]string{"/var/log/journal/x/system.journal": "j"})},
 		In:  incus.Instance{Name: "ct", Type: "container", Pool: "default"}, Storage: storage,
 	}
-	_, err := rd.Journal(context.Background(), []string{"ssh.service"}, 10, 1<<20)
+	_, err := rd.Journal(context.Background(), intrusion.JournalQuery{Units: []string{"ssh.service"}, Entries: 10}, 1<<20)
 	if !errors.Is(err, intrusion.ErrUnsupported) || !strings.Contains(err.Error(), "lien") {
 		t.Fatalf("lien vers l'hôte : %v", err)
 	}
@@ -763,7 +763,7 @@ func stubJournal(t *testing.T) *[]string {
 	t.Helper()
 	var got []string
 	old := journalFiles
-	journalFiles = func(_ context.Context, files []*os.File, _ []string, _ int, _ int64) ([]byte, error) {
+	journalFiles = func(_ context.Context, files []*os.File, _ intrusion.JournalQuery, _ int64) ([]byte, error) {
 		for _, f := range files {
 			b, err := io.ReadAll(f)
 			if err != nil {
@@ -857,7 +857,7 @@ func TestIncusVMJournalSweepsLeftovers(t *testing.T) {
 	}
 	m := intrusion.NewMemReader(map[string]string{"/var/log/journal/0123/system.journal": "actif"})
 	rd := IncusReader{API: memIncusFiles{m}, In: incus.Instance{Name: "k3s-1", Type: "virtual-machine"}, Spool: spool}
-	if _, err := rd.Journal(context.Background(), []string{"ssh.service"}, 10, 1<<20); err != nil {
+	if _, err := rd.Journal(context.Background(), intrusion.JournalQuery{Units: []string{"ssh.service"}, Entries: 10}, 1<<20); err != nil {
 		t.Fatal(err)
 	}
 	ents, _ := os.ReadDir(spool)

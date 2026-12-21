@@ -163,8 +163,24 @@ func TestRealPlanFolds(t *testing.T) {
 	}
 	// Les 21 reconstructions qui se ressemblent tiennent en 3 lignes, mais le pli compte les
 	// gestes.
-	if !regexp.MustCompile(`^\d+ reconstructions sur une base à jour · \d+ projets · \d+ failles$`).MatchString(rebuild.Text()) || rebuild.N <= len(rebuild.Rows) {
+	if !regexp.MustCompile(`^\d+ reconstructions sur une base à jour · \d+ projets · jusqu'à 7 corrigées par geste$`).MatchString(rebuild.Text()) || rebuild.N <= len(rebuild.Rows) {
 		t.Errorf("pli des reconstructions : %q, %d gestes en %d lignes", rebuild.Text(), rebuild.N, len(rebuild.Rows))
+	}
+
+	// Un pli ne dit jamais plus de failles qu'un geste n'en corrige : une somme compterait la même
+	// faille projet après projet et dépasserait le total de l'en-tête.
+	most := 0
+	for _, a := range plan.Actions {
+		most = max(most, a.Fixes)
+	}
+	for _, g := range append(d.LaterKinds, d.UpkeepKinds...) {
+		var n int
+		if m := regexp.MustCompile(`\d+`).FindString(strings.TrimPrefix(g.Gain, "jusqu'à ")); m != "" {
+			_, _ = fmt.Sscan(m, &n)
+		}
+		if n > most {
+			t.Errorf("pli %s : %q, plus que le meilleur geste (%d)", g.Kind, g.Gain, most)
+		}
 	}
 
 	// Filtrée sur un genre, la page le montre entier, sans pli.

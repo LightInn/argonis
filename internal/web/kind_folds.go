@@ -51,7 +51,7 @@ type kindGroup struct {
 	Kind  string
 	Noun  string // « 31 reconstructions sur une base à jour »
 	Where string // « 14 projets » ; vide s'il ne dit rien de plus que le nombre de gestes
-	Gain  string // « 212 failles » ; vide si le genre n'en corrige aucune
+	Gain  string // « jusqu'à 40 corrigées par geste » ; vide si le genre n'en corrige aucune
 	N     int    // gestes
 	// IDs : les gestes du pli, dont les ancres restent sur la page tant qu'il n'est pas chargé
 	// (un lien vers l'un d'eux ouvre le pli).
@@ -138,13 +138,13 @@ func foldKinds(rows []actionRow, shown int) ([]actionRow, []kindGroup) {
 // describe compte les gestes du pli et l'écrit : combien, où, ce qu'ils corrigent.
 func describe(g *kindGroup) {
 	var projects []string
-	fixes := 0
+	most := 0 // le plus grand gain d'un geste du pli
 	for _, r := range g.Rows {
 		for _, a := range r.Same {
 			g.N++
 			g.IDs = append(g.IDs, a.ID)
 			projects = addProjects(projects, a)
-			fixes += a.Fixes
+			most = max(most, a.Fixes)
 		}
 	}
 	noun, ok := kindNouns[g.Kind]
@@ -159,10 +159,17 @@ func describe(g *kindGroup) {
 	if n := len(projects); place[0] != "" && n > 0 && n < g.N {
 		g.Where = count(n, place[0], place[1])
 	}
-	// La somme des failles corrigées geste par geste : une faille corrigée dans deux projets
-	// compte deux fois, comme les deux gestes qui la corrigent.
-	if fixes > 0 {
-		g.Gain = count(fixes, "faille", "failles")
+	// Le plus grand gain d'un geste, pas la somme : une même faille corrigée dans dix projets
+	// compterait dix fois, et le pli dépasserait le total du plan dit en tête de page.
+	if most > 0 {
+		done := [2]string{"corrigée", "corrigées"}
+		if g.Kind == store.ActMitigate || g.Kind == store.ActExpose || g.Kind == store.ActHarden {
+			done = [2]string{"contenue", "contenues"}
+		}
+		g.Gain = strconv.Itoa(most) + " " + pick(most, done)
+		if g.N > 1 {
+			g.Gain = "jusqu'à " + g.Gain + " par geste"
+		}
 	}
 }
 

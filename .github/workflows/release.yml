@@ -35,7 +35,7 @@ jobs:
           for arch in amd64 arm64; do
             name="argonis_${VERSION}_linux_${arch}"
             mkdir -p "build/$name"
-            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -tags grpcnotrace \
               -ldflags "-s -w -X main.version=${VERSION}" -o "build/$name/argonis" ./cmd/argonis
             cp -r deploy README.md "build/$name/"
             tar -C build -czf "dist/$name.tar.gz" "$name"

@@ -38,7 +38,7 @@ fail() { echo "ÉCHEC : $*"; failed=1; }
 bin=${1:-}
 if [ -z "$bin" ]; then
 	bin=$tmp/argonis
-	CGO_ENABLED=0 go build -trimpath -o "$bin" ./cmd/argonis
+	CGO_ENABLED=0 go build -trimpath -tags grpcnotrace -o "$bin" ./cmd/argonis
 fi
 go build -o "$tmp/locks" ./tools/perf/locks
 db=$tmp/argonis.db

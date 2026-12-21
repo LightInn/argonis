@@ -1,7 +1,6 @@
 package web
 
 import (
-	"html/template"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -9,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	template "github.com/LightInn/argonis/internal/tmpl/html"
 )
 
 // Opening sert le dashboard tant que sa base n'est pas ouverte : le processus écoute dès son

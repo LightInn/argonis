@@ -6,6 +6,9 @@ import (
 	"testing"
 )
 
+// buildTags : les étiquettes de construction du binaire (TAGS du Makefile).
+const buildTags = "grpcnotrace"
+
 // Budget de dépendances du binaire. La racine de SCALIBR (et plugin/list) embarque tous ses
 // détecteurs, enrichisseurs et lecteurs de secrets : 52 Mo de binaire au lieu de 36. Argonis
 // n'en utilise que les extracteurs (internal/inventory/extractors.go). La taille du binaire
@@ -17,7 +20,14 @@ const (
 
 // Interdits : la racine et les listes de plugins, et toute famille de plugins hors extracteurs.
 // Un paquet utilitaire de ces familles est tiré par les extracteurs eux-mêmes : permis.
+// html/template : son exécution (text/template, MethodByName d'un nom variable) garde toutes
+// les méthodes exportées du binaire, 5,8 Mo ; le dashboard passe par internal/tmpl, et grpc
+// se construit sans golang.org/x/net/trace (buildTags). text/template reste listé, importé
+// par github.com/dsoprea/go-logging, mais n'y est jamais exécuté : l'éditeur de liens l'écarte.
+// Le budget de taille (tools/perf/budgets.env) échoue si l'exécution d'un gabarit revient.
 var forbiddenDeps = []string{
+	"html/template",
+	"golang.org/x/net/trace",
 	"github.com/google/osv-scalibr",             // la racine : tous les plugins
 	"github.com/google/osv-scalibr/plugin/list", // idem, par nom
 	"github.com/google/osv-scalibr/detector/",
@@ -34,7 +44,7 @@ func TestDependencyBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("go list : ignoré avec -short")
 	}
-	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", ".").Output()
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-tags", buildTags, "-deps", ".").Output()
 	if err != nil {
 		t.Skipf("go list indisponible : %v", err)
 	}

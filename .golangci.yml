@@ -30,6 +30,7 @@ linters:
     - copyloopvar
     - durationcheck
     - exhaustive
+    - forbidigo
     - forcetypeassert
     - gocritic
     - gosec
@@ -154,6 +155,13 @@ linters:
         - filepathJoin
         # Doublon de revive confusing-results, qui ne le demande que pour des résultats de même type.
         - unnamedResult
+    # gosec G203 (contenu marqué sûr, que les gabarits n'échappent pas) ne connaît que
+    # html/template ; le dashboard passe par sa copie, internal/tmpl/html (voir ce paquet).
+    # La même règle, ici : toute conversion se justifie au plus près du code.
+    forbidigo:
+      forbid:
+        - pattern: ^template\.(HTML|HTMLAttr|JS|JSStr|CSS|URL|Srcset)$
+          msg: "contenu marqué sûr, non échappé par les gabarits : à justifier (//nolint:forbidigo // raison), comme gosec G203"
     gosec:
       excludes:
         # G104 double errcheck, qui connaît les fermetures sans conséquence (voir plus haut).

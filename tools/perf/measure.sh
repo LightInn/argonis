@@ -40,7 +40,7 @@ now_ms() { date +%s%3N; }
 bin=${1:-}
 if [ -z "$bin" ]; then
 	bin=$tmp/argonis
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=perf" -o "$bin" ./cmd/argonis
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags grpcnotrace -ldflags "-s -w -X main.version=perf" -o "$bin" ./cmd/argonis
 fi
 check "binaire" "$(( $(stat -c %s "$bin") / 1000000 ))" "$BUDGET_BINARY_MB" Mo
 

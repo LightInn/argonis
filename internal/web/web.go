@@ -9,7 +9,6 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -20,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	template "github.com/LightInn/argonis/internal/tmpl/html"
 
 	"github.com/LightInn/argonis/internal/config"
 	"github.com/LightInn/argonis/internal/impact"
@@ -32,6 +33,8 @@ import (
 
 //go:embed templates/*.html
 var templateFS embed.FS
+
+//go:generate go run ./gen
 
 //go:embed static
 var staticFS embed.FS
@@ -1061,9 +1064,9 @@ var funcs = template.FuncMap{
 		return a * 100 / b
 	},
 	"severities": func() []string { return osv.Severities },
-	"safeURL": func(u string) template.URL {
+	"safeURL": func(u string) template.URL { //nolint:forbidigo // type rendu ; la conversion est justifiée dessous
 		if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
-			return template.URL(u) //nolint:gosec // G203 : schéma http(s) vérifié juste au-dessus
+			return template.URL(u) //nolint:forbidigo // schéma http(s) vérifié juste au-dessus
 		}
 		return "#"
 	},

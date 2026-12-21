@@ -10,7 +10,7 @@ RUN go mod download
 COPY . .
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
-    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/argonis ./cmd/argonis
+    go build -trimpath -tags grpcnotrace -ldflags "-s -w -X main.version=${VERSION}" -o /out/argonis ./cmd/argonis
 
 FROM alpine:3.22
 # git : clonage des dépôts d'infrastructure surveillés (ARGONIS_BUMP_REPOS).

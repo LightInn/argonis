@@ -539,6 +539,9 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 			plan.Urgent++
 		}
 	}
+	if err := s.argonisActions(ctx, sn, &plan, decisions, now); err != nil {
+		return ActionPlan{}, err
+	}
 	slices.SortFunc(plan.Actions, func(p, q Action) int {
 		// Un geste décidé passe après les autres ; un geste qui ne corrige que du bruit, après
 		// tous ceux qui corrigent une faille qui vous concerne. Parmi les urgents, une base ouverte

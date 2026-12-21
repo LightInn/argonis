@@ -76,8 +76,17 @@ func ParseFleetRules(s string) []FleetRule {
 
 // CheckFleetRule vérifie une ligne de règle (vide ou commentaire : acceptée).
 func CheckFleetRule(l string) error {
-	_, err := parseFleetRule(l)
-	return err
+	r, err := parseFleetRule(l)
+	if err != nil || len(r.Patterns) == 0 {
+		return err
+	}
+	_, pats, _ := strings.Cut(l, "=")
+	for p := range strings.SplitSeq(pats, ",") {
+		if err := checkPatternPrefix(p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func parseFleetRule(l string) (FleetRule, error) {
@@ -325,6 +334,11 @@ func (s *Store) SetPlacement(ctx context.Context, targetIDs []string, folder, la
 	labels = strings.Join(splitLabels(labels), ",")
 	if len(folder) > maxFolderLen || len(labels) > maxFolderLen || folder == NoFolder || strings.ContainsAny(folder, "=;\n") {
 		return ErrInvalid
+	}
+	for _, l := range splitLabels(labels) {
+		if err := CheckLabel(l); err != nil {
+			return err
+		}
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, id := range targetIDs {

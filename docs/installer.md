@@ -92,11 +92,18 @@ sudo argonis status            # une ligne par service : en marche, version, der
 
 Depuis le dashboard :
 
-- Toutes les 6 h, il vérifie s'il existe une version plus récente et affiche alors un bandeau **Mettre à jour**. Le clic dépose une demande que le collecteur (root) exécute dans une unité systemd temporaire (`journalctl -u argonis-update`).
+- Toutes les heures, il vérifie s'il existe une version plus récente et affiche alors un bandeau **Mettre à jour**. Le clic dépose une demande que le collecteur (root) exécute dans une unité systemd temporaire (`journalctl -u argonis-update`).
 - Le bouton **Redémarrer** de l'onglet Version d'Argonis des réglages fait comme `sudo argonis restart`, mené par le collecteur dans une unité temporaire (`journalctl -u argonis-restart`).
 - Avec **Installer automatiquement les nouvelles versions** (`ARGONIS_AUTO_UPDATE=true`), le collecteur installe de lui-même la dernière release officielle, une seule tentative par version.
 
 **Plusieurs machines** : le principal annonce sa version aux secondaires à chaque envoi d'inventaire (toutes les heures). Un secondaire plus ancien lance alors son propre `argonis update`. Ce n'est pas un ordre : il ne télécharge que la dernière release officielle de GitHub, vérifiée par SHA-256, jamais une adresse ou un fichier fourni par le principal. Mettre à jour le principal depuis le dashboard met donc à jour tout le cluster en moins d'une heure. `ARGONIS_FOLLOW_PRIMARY=false` désactive ce suivi.
+
+**Une machine en retard le dit.** Quand Argonis tourne sur une version plus ancienne que la dernière publiée, un geste d'entretien l'annonce sur l'Aperçu et sur À faire : « Argonis a 5 versions de retard sur xenos et 4 sur nexus : une base ou un cache ouverts sur Internet alertent enfin, et plus ». Ses étapes disent ce qu'apporte chaque version manquante (tiré du journal des changements) et la commande, machine par machine : `sudo argonis update`, ou le bouton **Mettre à jour** (du principal dans Réglages › Version d'Argonis, d'un secondaire dans Réglages › Machines). Le rapport de la semaine le dit sur sa ligne des machines. Ce geste n'est jamais urgent et n'envoie pas d'alerte. Il ne dit rien :
+
+- du principal quand la mise à jour automatique est active, que la version est parue depuis moins d'un jour et que son installation n'a pas échoué ;
+- d'un secondaire qui rattrape son principal, tant qu'il a eu moins de deux intervalles d'envoi (une heure et demie au moins) pour le faire. Passé ce délai, le geste dit qu'il ne suit pas le principal : suivi coupé (`ARGONIS_FOLLOW_PRIMARY=false`), ou sa mise à jour échoue (`journalctl -u argonis-secondary`).
+
+Sous Kubernetes (`ARGONIS_SELF_UPDATE=false`), Argonis ne cherche pas de nouvelle version : le chart se met à jour par Helm ou Flux, et ce geste n'apparaît pas.
 
 `ARGONIS_GITHUB_TOKEN` (facultatif, dans `/etc/argonis/collector.env`) relève la limite de l'API GitHub, utile avec beaucoup de machines.
 

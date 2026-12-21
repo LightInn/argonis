@@ -44,11 +44,11 @@
   <p class="muted small">Les règles s'ajoutent à celles de <a href="/parametres?tab=fleet">Réglages, Dossiers</a>, où elles se relisent et se retirent. Un choix à la main l'emporte toujours, criticité comprise.</p>
 </details>{{end}}
 {{if and .Groups (not .Names)}}<details class="pg-place pg-place-page"><summary class="muted small">Ranger dans un dossier</summary>
-  <form hx-post="/projets/ranger" hx-swap="none">
+  <form hx-post="/projets/ranger" hx-target="find .place-msg" hx-swap="innerHTML">
     <label>Groupe <select name="group">{{range .Groups}}<option>{{.Title}}</option>{{end}}</select></label>
     <label>Dossier <input type="text" name="folder" maxlength="200" placeholder="client-a" autocomplete="off" required></label>
     <label>Étiquettes <input type="text" name="labels" maxlength="200" placeholder="env:prod, client:x" autocomplete="off"></label>
-    <button type="submit" class="btn secondary dense">Ranger</button>
+    <button type="submit" class="btn secondary dense">Ranger</button> <span class="place-msg err-text small" role="status"></span>
   </form>
   <p class="muted small">Ou des règles à motifs, pour toute la flotte : <a href="/parametres?tab=fleet">Réglages, Dossiers</a>.</p></details>{{end}}
 {{if .Groups}}<details class="fold fleet-md gap-top"><summary>État {{if .Folder}}du dossier{{else}}de la flotte{{end}} en Markdown <span class="cap">à coller dans un ticket</span></summary><div class="fold-body">
@@ -80,11 +80,11 @@
   </li>{{end}}
   </ul>
   {{if .Place.Show}}<details class="pg-place"><summary class="muted small">Ranger dans un dossier</summary>
-  <form hx-post="/projets/ranger" hx-swap="none">
+  <form hx-post="/projets/ranger" hx-target="find .place-msg" hx-swap="innerHTML">
     {{range .Place.IDs}}<input type="hidden" name="id" value="{{.}}">{{end}}
     <label>Dossier <input type="text" name="folder" value="{{.Place.Folder}}" list="dossiers" maxlength="200" placeholder="selon les règles" autocomplete="off"></label>
     <label>Étiquettes <input type="text" name="labels" value="{{.Place.Labels}}" maxlength="200" placeholder="env:prod, client:x" autocomplete="off"></label>
-    <button type="submit" class="btn secondary dense">Ranger</button>
+    <button type="submit" class="btn secondary dense">Ranger</button> <span class="place-msg err-text small" role="status"></span>
   </form></details>{{end}}{{end}}
 
 {{define "pgroup-gone"}}<p class="muted small">Ce groupe a changé depuis l'affichage : <a href="/projets">rechargez la page</a>.</p>{{end}}

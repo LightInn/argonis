@@ -3,11 +3,13 @@ package web
 import (
 	"context"
 	"errors"
+	"html"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/LightInn/argonis/internal/store"
 )
@@ -343,7 +345,7 @@ func (s *Server) place(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.SetPlacement(r.Context(), ids, r.PostForm.Get("folder"), r.PostForm.Get("labels")); err != nil {
 		if errors.Is(err, store.ErrInvalid) {
-			http.Error(w, "nom de dossier ou étiquettes invalides", http.StatusBadRequest)
+			placeRefused(w, err)
 			return
 		}
 		s.fail(w, err)
@@ -351,4 +353,17 @@ func (s *Server) place(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("HX-Refresh", "true")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// placeRefused dit, à côté du bouton « Ranger », pourquoi le rangement est refusé : une étiquette
+// mal écrite, laquelle, et la valeur sans doute voulue.
+func placeRefused(w http.ResponseWriter, err error) {
+	msg := "Nom de dossier ou étiquettes invalides."
+	if err.Error() != store.ErrInvalid.Error() {
+		msg = strings.TrimPrefix(err.Error(), store.ErrInvalid.Error()+" : ")
+		r := []rune(msg)
+		msg = string(unicode.ToUpper(r[0])) + string(r[1:]) + "."
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(html.EscapeString(msg)))
 }

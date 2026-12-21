@@ -37,6 +37,13 @@ func githubToken() string {
 // newUpdater renvoie le client de mise à jour, configuré par l'environnement.
 func newUpdater() *update.Client { return update.New(githubToken()) }
 
+// releasesFetched : les dernières releases lues à chaque vérification (serveur et desktop) ;
+// changelogShown : celles que garde le journal des changements de Réglages › Version d'Argonis.
+const (
+	releasesFetched = 30
+	changelogShown  = 8
+)
+
 // CheckUpdate interroge GitHub et mémorise la dernière version dans la base.
 func checkUpdate(ctx context.Context, st *store.Store) (string, error) {
 	up := newUpdater()
@@ -47,9 +54,12 @@ func checkUpdate(ctx context.Context, st *store.Store) (string, error) {
 	if st != nil {
 		_ = st.SetMeta(ctx, store.MetaUpdateLatest, rel.Tag)
 		_ = st.SetMeta(ctx, store.MetaUpdateCheckedAt, time.Now().UTC().Format(time.RFC3339))
-		if recent, err := up.Recent(ctx, 8); err == nil {
-			b, _ := json.Marshal(recent) // types sûrs : aucune erreur possible
+		if recent, err := up.Recent(ctx, releasesFetched); err == nil {
+			b, _ := json.Marshal(recent[:min(len(recent), changelogShown)]) // types sûrs : aucune erreur possible
 			_ = st.SetMeta(ctx, store.MetaUpdateChangelog, string(b))
+			// Les versions du serveur et ce qu'elles apportent : le geste « Argonis en retard »
+			// compte et résume celles qui manquent à chaque machine.
+			_ = st.SetArgonisReleases(ctx, update.Releases(recent), len(recent) < releasesFetched)
 		}
 	}
 	return rel.Tag, nil

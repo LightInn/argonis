@@ -16,7 +16,8 @@ Un motif est `project:`, `node:`, `namespace:`, `cluster:`, `image:` ou `name:` 
 
 - La **première** règle de dossier qui désigne une cible la range ; une cible porte **toutes** les étiquettes qui la désignent.
 - Un motif `cluster:` vise le cluster Kubernetes d'un pod (sinon la machine qui le porte), et les machines qui sont des nœuds de ce cluster (Argonis installé sur le nœud, ou instance Incus qui porte un k3s).
-- Sous chaque règle, l'onglet dit les cibles qu'elle range à sa place dans la liste, nommées comme sur Projets, et celles qu'une règle plus haute ou un choix à la main range déjà ailleurs. Il dit aussi sur quel champ porte le motif, et signale un préfixe qui n'est pas un champ (`projet:` au lieu de `project:`).
+- Sous chaque règle, l'onglet dit les cibles qu'elle range à sa place dans la liste, nommées comme sur Projets, et celles qu'une règle plus haute ou un choix à la main range déjà ailleurs. Il dit aussi sur quel champ porte le motif.
+- Une faute de frappe est refusée à l'enregistrement, avec la valeur sans doute voulue : un préfixe proche d'un champ (« `projet:` n'est pas un champ, vouliez-vous `project:` ? »), et une étiquette mal écrite d'une famille qu'Argonis interprète (« `exposition:privé` inconnue, vouliez-vous `exposition:interne` ? »), dans une règle comme à la main. La famille `exposition:` n'accepte que `interne` et `internet` ; `env:` refuse ce qui ressemble à `prod` ou `test` (`env:production`), et laisse passer une valeur libre comme `env:staging`, qui range sans rien changer.
 
 Les étiquettes s'écrivent de la même façon : `env:prod=namespace:prod*`.
 

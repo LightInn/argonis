@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -136,15 +137,25 @@ func applyConfig(c *collector.Collector, cfg config.Config, st *store.Store) err
 }
 
 // reportConfig : le rapport de la semaine, vers sa destination dédiée ou celles des alertes.
+// La destination dédiée remplace les destinations générales des alertes, jamais celles
+// réservées à un dossier : chacune garde le rapport de son dossier.
 func reportConfig(cfg config.Config) (collector.ReportConfig, error) {
 	day, _ := config.Weekday(cfg.ReportDay)
-	src := cfg.Webhooks
-	if cfg.ReportWebhook != "" {
-		src = cfg.ReportWebhook
-	}
-	hooks, err := notify.ParseHooks(src)
+	hooks, err := notify.ParseHooks(cfg.Webhooks)
 	if err != nil {
 		return collector.ReportConfig{}, fmt.Errorf("rapport de la semaine : %w", err)
+	}
+	if cfg.ReportWebhook != "" {
+		own, err := notify.ParseHooks(cfg.ReportWebhook)
+		if err != nil {
+			return collector.ReportConfig{}, fmt.Errorf("rapport de la semaine : %w", err)
+		}
+		for _, h := range hooks {
+			if h.Folder != "" && !slices.Contains(own, h) {
+				own = append(own, h)
+			}
+		}
+		hooks = own
 	}
 	return collector.ReportConfig{On: cfg.Report, Day: day, Hour: cfg.ReportHour, Hooks: hooks, Link: cfg.DashboardURL}, nil
 }

@@ -64,6 +64,17 @@ func TestReportFormat(t *testing.T) {
 				"Machines : répondent et sont vérifiées.",
 			},
 		},
+		// Argonis en retard : jamais urgent, la semaine reste calme, mais la ligne Machines le dit.
+		"calme, Argonis en retard": {
+			Report{From: from, To: reportWeek, Checked: true, Maintenance: 1, Behind: []string{"xenos (5 versions)", "nexus (4 versions)"}},
+			[]string{
+				"ARGONIS · semaine du 15 déc. au 21 déc.",
+				"Rien à faire : toutes les machines répondent et sont vérifiées.",
+				"Entretien : 1 geste, sans faille qui vous concerne.",
+				"Corrigé : rien cette semaine.",
+				"Machines : Argonis en retard sur xenos (5 versions), nexus (4 versions).",
+			},
+		},
 		"machine muette": {
 			Report{From: from, To: reportWeek, Fixed: 0, New: 0, Silent: []Silence{{"vps2", "3 j"}}, Unverified: []string{"xenos"}, Checked: true},
 			[]string{
@@ -82,7 +93,7 @@ func TestReportFormat(t *testing.T) {
 				"Rien à faire : aucun geste en attente.",
 				"Corrigé : 2 failles cette semaine.",
 				"Éditeur : 1 faille sans correctif publié.",
-				"https://a.fr/correctifs",
+				"https://a.fr/correctifs?dossier=client-a", // le lien ouvre le dossier
 			},
 		},
 		"chargée d'un dossier": {

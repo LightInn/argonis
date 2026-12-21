@@ -67,6 +67,11 @@ func (c *Collector) updateTick(ctx context.Context, lastCheck *time.Time) {
 	forced, _ := c.Store.TakeMeta(ctx, store.MetaUpdateCheckReq)
 	if c.UpdateCheck != nil && (forced != "" || time.Since(*lastCheck) >= UpdateCheckEvery) {
 		*lastCheck = time.Now()
+		// Ce que le geste « Argonis en retard » doit savoir du principal : sa version, depuis
+		// quand, et s'il s'installe seul (le dashboard n'a pas accès à cette configuration).
+		if err := c.Store.NoteArgonisSelf(ctx, c.Version, c.AutoUpdate && c.UpdateStart != nil, time.Now()); err != nil {
+			slog.Warn("version du collecteur", "erreur", err)
+		}
 		tag, err := c.UpdateCheck(ctx)
 		if err != nil {
 			slog.Warn("vérification de version", "erreur", err)

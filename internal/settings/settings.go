@@ -181,7 +181,7 @@ var Fields = []Field{
 	{Key: keyReportHour, Group: GroupAlerts, Label: "Rapport : heure", Kind: Text, Help: "0 à 23, heure du serveur.", Example: "9"},
 	{
 		Key: keyReportHook, Group: GroupAlerts, Label: "Rapport : destination dédiée", Kind: Secret, Secret: true,
-		Help: "Facultative. Vide : les destinations des alertes.", Example: "https://ntfy.sh/mon-sujet",
+		Help: "Facultative. Vide : les destinations des alertes. Elle remplace les destinations générales ; celles réservées à un dossier reçoivent toujours le rapport de leur dossier.", Example: "https://ntfy.sh/mon-sujet",
 	},
 	{
 		Key: "intrusion.alert_min", Group: GroupAlerts, Label: "Contrôle d'intrusion : seuil d'alerte", Kind: Select, Options: []string{"critique", "haute", "moyenne"},

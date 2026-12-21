@@ -102,6 +102,20 @@ func TestFolders(t *testing.T) {
 	if f, _, _ := st.Placement(ctx, "inconnue"); f != "" {
 		t.Fatal("une cible inconnue ne doit rien recevoir")
 	}
+	// Une étiquette mal écrite d'une famille connue est refusée, à côté du bouton, avec la
+	// valeur sans doute voulue ; rien n'est rangé.
+	bad := url.Values{"id": {"vps2/container:db"}, "folder": {"autre"}, "labels": {"exposition:privé"}}
+	req := httptest.NewRequestWithContext(t.Context(), "POST", "/projets/ranger", strings.NewReader(bad.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "Étiquette « exposition:privé » inconnue, vouliez-vous « exposition:interne »") || rec.Header().Get("HX-Refresh") != "" {
+		t.Fatalf("étiquette mal écrite : %d %q", rec.Code, rec.Body.String())
+	}
+	if f, _, _ := st.Placement(ctx, "vps2/container:db"); f != "perso" {
+		t.Fatalf("rien ne doit changer : %q", f)
+	}
 	_, body, _ = get(t, h, "GET", "/projets?dossier=", nil)
 	if !strings.Contains(body, ">perso<") || strings.Contains(body, ">Sans dossier<") || !strings.Contains(body, `value="perso"`) {
 		t.Error("le dossier choisi à la main doit l'emporter")

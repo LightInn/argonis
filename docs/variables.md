@@ -68,7 +68,7 @@ Sans variable : `host.update_commands`, les commandes de mise à jour de vos mac
 | `ARGONIS_REPORT` | `true` | `alerts.report` | rapport de la semaine, même quand tout va bien |
 | `ARGONIS_REPORT_DAY` | `lundi` | `alerts.report_day` | jour du rapport |
 | `ARGONIS_REPORT_HOUR` | `9` | `alerts.report_hour` | heure du rapport (heure du serveur) |
-| `ARGONIS_REPORT_WEBHOOK` | vide | `alerts.report_webhook` | destination dédiée au rapport (vide : celles des alertes) |
+| `ARGONIS_REPORT_WEBHOOK` | vide | `alerts.report_webhook` | destination dédiée au rapport (vide : celles des alertes) ; les destinations réservées à un dossier gardent le rapport de leur dossier |
 | `ARGONIS_INTRUSION_ALERT_MIN` | `haute` | `intrusion.alert_min` | gravité minimale pour alerter : `critique`, `haute`, `moyenne`. Un message par machine et par contrôle ; un seul pour tout le parc à la mise en route et après une mise à jour d'Argonis |
 
 ## Coolify, dépôts et forges

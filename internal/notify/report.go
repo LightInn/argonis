@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -30,7 +31,10 @@ type Report struct {
 	Unverified  []string  // machines dont le contrôle d'intrusion ne prouve rien
 	Signals     int       // signaux d'intrusion à examiner
 	Checked     bool      // le contrôle d'intrusion est actif et a vérifié au moins une machine
-	Link        string
+	// Behind : machines où Argonis n'est pas à jour, avec leur retard (« xenos (5 versions) »).
+	// Jamais urgent : il ne rend pas la semaine moins calme, mais il se dit.
+	Behind []string
+	Link   string
 	// Folder : rapport d'une destination réservée à ce dossier. Il ne parle que de ses cibles :
 	// ni machines silencieuses ni intrusions, qui concernent toute la flotte.
 	Folder string
@@ -81,6 +85,13 @@ func BuildReport(ctx context.Context, st *store.Store, now time.Time, link strin
 		case nd.Role == store.RoleSecondary && !nd.Revoked && !nd.RegisteredAt.Before(r.From):
 			r.Added = append(r.Added, nd.Name)
 		}
+	}
+	lag, err := st.ArgonisLagging(ctx, now)
+	if err != nil {
+		return r, err
+	}
+	for _, l := range lag.Lags {
+		r.Behind = append(r.Behind, l.Name+" ("+strings.TrimSuffix(l.BehindText(), " de retard")+")")
 	}
 	err = addIntrusions(ctx, &r, st, now, intrusion)
 	return r, err
@@ -192,7 +203,7 @@ func (r Report) Text() string {
 	lines = append(lines, r.fixedLine())
 	// Le rapport d'un dossier ne parle que de ses cibles : les machines, silencieuses,
 	// ajoutées ou contrôlées, sont l'affaire de toute la flotte.
-	if r.Folder == "" && (!r.Quiet() || len(r.Added) > 0) {
+	if r.Folder == "" && (!r.Quiet() || len(r.Added) > 0 || len(r.Behind) > 0) {
 		lines = append(lines, "Machines : "+r.machines()+".")
 	}
 	if r.Waiting > 0 {
@@ -203,9 +214,18 @@ func (r Report) Text() string {
 		lines = append(lines, l+".")
 	}
 	if r.Link != "" {
-		lines = append(lines, strings.TrimRight(r.Link, "/")+"/correctifs")
+		lines = append(lines, r.todoLink())
 	}
 	return strings.Join(lines, "\n")
+}
+
+// todoLink : la page À faire, ouverte sur le dossier du rapport quand il en a un.
+func (r Report) todoLink() string {
+	l := strings.TrimRight(r.Link, "/") + "/correctifs"
+	if r.Folder != "" {
+		l += "?dossier=" + url.QueryEscape(r.Folder)
+	}
+	return l
 }
 
 // quietLine : la preuve que tout va bien. Celle d'un dossier ne dit rien des machines,
@@ -258,6 +278,9 @@ func (r Report) machines() string {
 	}
 	if len(r.Added) > 0 {
 		parts = append(parts, names(r.Added)+" ajoutée"+s(len(r.Added)))
+	}
+	if len(r.Behind) > 0 {
+		parts = append(parts, "Argonis en retard sur "+names(r.Behind))
 	}
 	if len(parts) == 0 {
 		return strings.TrimPrefix(r.machinesOK(), "toutes les machines ")

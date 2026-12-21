@@ -28,7 +28,7 @@ var keyValidators = map[string]func(string) (string, error){
 	keyRepos:          validateRepoLines,
 	keyRepoMap:        validateRepoMap,
 	KeyFolders:        validateFleetRules,
-	KeyLabels:         validateFleetRules,
+	KeyLabels:         validateLabelRules,
 	keyHostCommands:   validateHostCommands,
 	keyFeeds:          validateFeeds,
 	keyOwnImages:      validateImagePatterns,
@@ -150,10 +150,16 @@ func validateRepoMap(v string) (string, error) {
 }
 
 // validateFleetRules : une règle par ligne, nom=motif,motif ; les commentaires sont gardés.
-func validateFleetRules(v string) (string, error) {
+func validateFleetRules(v string) (string, error) { return validateRules(v, store.CheckFleetRule) }
+
+// validateLabelRules : de même, et l'étiquette posée ne doit pas être une faute de frappe
+// d'une famille connue (exposition:privé).
+func validateLabelRules(v string) (string, error) { return validateRules(v, store.CheckLabelRule) }
+
+func validateRules(v string, check func(string) error) (string, error) {
 	ls := splitLines(v)
 	for _, l := range ls {
-		if err := store.CheckFleetRule(l); err != nil {
+		if err := check(l); err != nil {
 			return "", fmt.Errorf("%q : %w", l, err)
 		}
 	}

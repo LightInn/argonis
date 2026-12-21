@@ -1,7 +1,9 @@
 package remote
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -309,9 +311,9 @@ func (s *Server) intrusion(ctx context.Context, w http.ResponseWriter, r *http.R
 type IntrusionValidateRequest struct {
 	Node   string                  `json:"node,omitempty"`
 	Digest string                  `json:"digest,omitempty"` // pending_digest de la liste que l'utilisateur a relue
-	Keys   []string                `json:"keys,omitempty"`   // ajouté : un lot (pending_lots), digest étant alors le sien
-	Only   []string                `json:"only,omitempty"`   // ajouté : exactement ces éléments de la liste relue
-	Except []string                `json:"except,omitempty"` // ajouté : toute la liste relue sauf ces éléments
+	Keys   KeyList                 `json:"keys,omitempty"`   // ajouté : un lot (pending_lots), digest étant alors le sien
+	Only   KeyList                 `json:"only,omitempty"`   // ajouté : exactement ces éléments de la liste relue
+	Except KeyList                 `json:"except,omitempty"` // ajouté : toute la liste relue sauf ces éléments
 	Nodes  []IntrusionValidateNode `json:"nodes,omitempty"`
 }
 
@@ -320,11 +322,25 @@ type IntrusionValidateRequest struct {
 // Avec only ou except (ajoutés, clés de pending_entries), une sélection dans la liste relue,
 // digest restant son pending_digest : une seule entrée par machine.
 type IntrusionValidateNode struct {
-	Node   string   `json:"node"`
-	Digest string   `json:"digest"`
-	Keys   []string `json:"keys,omitempty"`
-	Only   []string `json:"only,omitempty"`
-	Except []string `json:"except,omitempty"`
+	Node   string  `json:"node"`
+	Digest string  `json:"digest"`
+	Keys   KeyList `json:"keys,omitempty"`
+	Only   KeyList `json:"only,omitempty"`
+	Except KeyList `json:"except,omitempty"`
+}
+
+// KeyList : des clés de la requête. Un champ absent reste nil (« toute la liste ») ; un champ
+// présent mais vide, « [] » comme « null » (une tranche nil d'un client Go), devient une liste
+// vide non nulle, que validatePairs refuse : seul un champ absent valide tout.
+type KeyList []string
+
+// UnmarshalJSON lit null comme une liste vide présente, et non comme un champ absent.
+func (k *KeyList) UnmarshalJSON(b []byte) error {
+	if string(bytes.TrimSpace(b)) == "null" {
+		*k = KeyList{}
+		return nil
+	}
+	return json.Unmarshal(b, (*[]string)(k))
 }
 
 func (s *Server) intrusionValidate(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
@@ -391,7 +407,7 @@ func validatePairs(nodes []IntrusionValidateNode) ([]store.NodeDigest, string) {
 			return nil, "keys (un lot), only et except s'excluent"
 		case emptyList(n.Keys, n.Only, n.Except):
 			// Présent mais vide : ni « toute la liste » (champ absent), ni « rien ».
-			return nil, "keys, only ou except vide : rien n'est validé ; omettez le champ pour valider toute la liste relue"
+			return nil, "keys, only ou except vide ou null : rien n'est validé ; omettez le champ pour valider toute la liste relue"
 		}
 		if (n.Only != nil || n.Except != nil) && count[pairs[i].Node] > 1 {
 			// La sélection porte sur la liste entière : une autre entrée l'aurait déjà changée.
@@ -401,9 +417,9 @@ func validatePairs(nodes []IntrusionValidateNode) ([]store.NodeDigest, string) {
 	return pairs, ""
 }
 
-// emptyList dit si l'un des champs est présent dans la requête mais vide (« [] » : encoding/json
-// rend alors une liste non nulle de longueur 0 ; un champ absent ou null reste nil).
-func emptyList(lists ...[]string) bool {
+// emptyList dit si l'un des champs est présent dans la requête mais vide (« [] » ou « null » :
+// KeyList rend alors une liste non nulle de longueur 0 ; un champ absent reste nil).
+func emptyList(lists ...KeyList) bool {
 	for _, l := range lists {
 		if l != nil && len(l) == 0 {
 			return true

@@ -550,9 +550,13 @@ func (s *Server) validateLots(w http.ResponseWriter, r *http.Request, picks []st
 	subsets := make([]store.NodeDigest, 0, len(picks))
 	picked := make([]store.PendingLot, 0, len(picks))
 	for _, p := range picks {
-		digest, id, _ := strings.Cut(p, ":")
+		digest, id, cut := strings.Cut(p, ":")
 		l, ok := byID[id]
 		switch {
+		case !cut || digest == "" || id == "":
+			// Vide ou sans empreinte : la page n'envoie jamais cela, la demande est fausse.
+			http.Error(w, "lot illisible (« empreinte:identifiant » attendu) : rien n'est validé.", http.StatusBadRequest)
+			return
 		case !ok:
 			staleList(w, "Un lot a changé depuis l'affichage : rien n'est validé, relisez la liste.")
 			return

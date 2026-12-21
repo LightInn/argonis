@@ -327,6 +327,13 @@ func TestIntrusionsFreshServerOnboarding(t *testing.T) {
 	if n := strings.Count(body, `hx-post="/intrusions/validate"`); n != 1 {
 		t.Fatalf("%d boutons de validation, un seul attendu", n)
 	}
+	// Un lot vide ou illisible est une demande fausse (400), pas une liste qui a changé (409).
+	for _, bad := range []string{"", ":", "sans-deux-points", "abc:", ":ssh:debian"} {
+		w := post(t, h, "/intrusions/validate", url.Values{"node": {"srv-neuf"}, "lots": {"1"}, "lot": {bad}}, true)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "illisible") {
+			t.Errorf("lot %q : %d %s, 400 « illisible » attendu", bad, w.Code, w.Body)
+		}
+	}
 	form := url.Values{"node": {"srv-neuf"}, "lots": {"1"}, "lot": lotValues(body, false)}
 	if w := post(t, h, "/intrusions/validate", form, true); w.Code >= 300 {
 		t.Fatalf("validation : %d %s", w.Code, w.Body)

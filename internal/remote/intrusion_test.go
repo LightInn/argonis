@@ -321,6 +321,11 @@ func TestAPIIntrusionValidateSelection(t *testing.T) {
 		{"except vide", map[string]any{"node": "infra.vm1", "digest": digest, "except": []string{}}, 400},
 		{"keys vide", map[string]any{"node": "infra.vm1", "digest": digest, "keys": []string{}}, 400},
 		{"except vide dans nodes", map[string]any{"nodes": []map[string]any{{"node": "infra.vm1", "digest": digest, "except": []string{}}}}, 400},
+		// null (une tranche nil d'un client Go) est présent : refusé comme [], jamais « tout ».
+		{"only null", map[string]any{"node": "infra.vm1", "digest": digest, "only": nil}, 400},
+		{"except null", map[string]any{"node": "infra.vm1", "digest": digest, "except": nil}, 400},
+		{"keys null", map[string]any{"node": "infra.vm1", "digest": digest, "keys": nil}, 400},
+		{"except null dans nodes", map[string]any{"nodes": []map[string]any{{"node": "infra.vm1", "digest": digest, "except": nil}}}, 400},
 		{"deux entrées pour la machine", map[string]any{"nodes": []map[string]any{
 			{"node": "infra.vm1", "digest": digest, "except": aside}, {"node": "infra.vm1", "digest": digest, "only": aside},
 		}}, 400},

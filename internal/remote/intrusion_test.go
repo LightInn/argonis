@@ -102,7 +102,10 @@ func TestAPIIntrusionTriage(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 	_, out := e.call("GET", "/api/v1/intrusion", tok, nil)
-	if g := out["signals"].([]any)[0].(map[string]any); g["status"] != "false_positive" || g["status_note"] != "compte de maintenance" {
+	if len(out["signals"].([]any)) != 0 {
+		t.Fatalf("justifiée, la règle sort des signaux actifs : %v", out["signals"])
+	}
+	if g := out["accepted"].([]any)[0].(map[string]any); g["accepted_at"] == "" || g["status"] != "false_positive" || g["status_note"] != "compte de maintenance" {
 		t.Fatalf("signal = %v", g)
 	}
 	for _, b := range []map[string]any{{"id": id, "status": "fini"}, {"id": 99999, "status": "accepted"}, {"status": "accepted"}} {

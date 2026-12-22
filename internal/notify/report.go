@@ -185,7 +185,7 @@ func addIntrusions(ctx context.Context, r *Report, st *store.Store, now time.Tim
 		return err
 	}
 	for _, g := range sigs {
-		if !g.Closed && (g.Status == store.StatusOpen || g.Status == "in_progress") {
+		if g.Active() {
 			r.Signals++
 		}
 	}

@@ -116,6 +116,20 @@ type IntrusionSignal struct {
 	Path                   string
 	// Program : pour un port, le programme qui l'écoute, tel que le dernier passage l'a lu.
 	Program string
+	// AcceptedAt : règle écartée avec sa justification (StatusNote), depuis quand ; elle est close
+	// tant que l'élément ne change pas (intrusion_accept.go). Zéro sinon. DecidedBy : par qui.
+	AcceptedAt time.Time
+	DecidedBy  string
+	// Same : autres machines où le même élément est encore signalé (même clé, même contenu).
+	Same []string
+
+	fp string
+}
+
+// Active : le signal attend encore quelqu'un. Seuls ceux-là comptent dans un badge, un résumé ou
+// une alerte.
+func (g IntrusionSignal) Active() bool {
+	return !g.Closed && (g.Status == StatusOpen || g.Status == StatusInProgress)
 }
 
 // IntrusionRun est le dernier passage d'une machine et ce qu'il a coûté.
@@ -249,7 +263,7 @@ func upsertSignal(ctx context.Context, tx *sql.Tx, node, check, key, change, sev
 	}
 	sig.ID = id
 	if closed != "" {
-		_, err = tx.ExecContext(ctx, `UPDATE intrusion_signals SET severity=?,title=?,detail=?,fp=?,path=?,status='open',status_note='',first_seen=?,last_seen=?,closed_at='',
+		_, err = tx.ExecContext(ctx, `UPDATE intrusion_signals SET severity=?,title=?,detail=?,fp=?,path=?,status='open',status_note='',decided_by='',accepted_at='',accepted_fp='',first_seen=?,last_seen=?,closed_at='',
 			before=?,after=?,package=?,reason=?,program=? WHERE id=?`,
 			sev, title, detail, fp, path, now, now, d.before, d.after, d.pkg, d.reason, d.program, id)
 		return sig, true, err
@@ -349,9 +363,21 @@ func closeSignal(ctx context.Context, tx *sql.Tx, id int64, note, now string) er
 func recordRules(ctx context.Context, tx *sql.Tx, node, check string, rules []IntrusionObs, settled map[string]string, now string) ([]IntrusionSignal, error) {
 	var fresh []IntrusionSignal
 	keep := map[string]bool{}
+	accepted, err := acceptedRules(ctx, tx, node, check)
+	if err != nil {
+		return nil, err
+	}
 	for _, o := range rules {
+		a, was := accepted[o.Key]
+		delete(accepted, o.Key)
+		if was && a.holds(o) {
+			if err := a.keep(ctx, tx, o, now); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		keep[o.Key+"\x00rule"] = true
-		sig, isNew, err := upsertSignal(ctx, tx, node, check, o.Key, ChangeRule, o.Severity, o.Title, o.Detail, "", o.Path, now, delta{pkg: o.Package, program: o.Program})
+		sig, isNew, err := openRule(ctx, tx, node, check, o, a, now)
 		if err != nil {
 			return nil, err
 		}
@@ -359,7 +385,20 @@ func recordRules(ctx context.Context, tx *sql.Tx, node, check string, rules []In
 			fresh = append(fresh, sig)
 		}
 	}
+	if err := dropAcceptances(ctx, tx, accepted, settled, now); err != nil {
+		return nil, err
+	}
 	return fresh, closeStale(ctx, tx, node, check, true, keep, settled, now)
+}
+
+// openRule ouvre (ou garde ouvert) le signal d'une règle ; a : l'acceptation qui ne vaut plus, s'il
+// y en avait une.
+func openRule(ctx context.Context, tx *sql.Tx, node, check string, o IntrusionObs, a ruleAcceptance, now string) (IntrusionSignal, bool, error) {
+	sig, isNew, err := upsertSignal(ctx, tx, node, check, o.Key, ChangeRule, o.Severity, o.Title, o.Detail, ruleFingerprint(o), o.Path, now, delta{pkg: o.Package, program: o.Program})
+	if err == nil && a.id != 0 {
+		sig.StatusNote, err = a.reopened(ctx, tx, o)
+	}
+	return sig, isNew, err
 }
 
 type baseRow struct {
@@ -750,7 +789,7 @@ func (s *Store) IntrusionSignals(ctx context.Context, sc Scope, node string, inc
 	if sc.Limited {
 		return nil, nil
 	}
-	q := `SELECT id,node,check_id,key,change,severity,title,detail,status,status_note,first_seen,last_seen,closed_at,before,after,package,path,program FROM intrusion_signals WHERE 1=1`
+	q := `SELECT id,node,check_id,key,change,severity,title,detail,status,status_note,first_seen,last_seen,closed_at,before,after,package,path,program,accepted_at,decided_by,fp FROM intrusion_signals WHERE 1=1`
 	var args []any
 	if node != "" {
 		q += ` AND node=?`
@@ -768,15 +807,19 @@ func (s *Store) IntrusionSignals(ctx context.Context, sc Scope, node string, inc
 	var out []IntrusionSignal
 	for rs.Next() {
 		var g IntrusionSignal
-		var first, last, closed string
+		var first, last, closed, accepted, by string
 		if err := rs.Scan(&g.ID, &g.Node, &g.Check, &g.Key, &g.Change, &g.Severity, &g.Title, &g.Detail, &g.Status, &g.StatusNote, &first, &last, &closed,
-			&g.Before, &g.After, &g.Package, &g.Path, &g.Program); err != nil {
+			&g.Before, &g.After, &g.Package, &g.Path, &g.Program, &accepted, &by, &g.fp); err != nil {
 			return nil, err
 		}
 		g.FirstSeen, g.LastSeen, g.Closed = parseTS(first), parseTS(last), closed != ""
+		g.AcceptedAt, g.DecidedBy = parseTS(accepted), by
 		out = append(out, g)
 	}
-	return out, rs.Err()
+	if err := rs.Err(); err != nil {
+		return nil, err
+	}
+	return out, s.markSame(ctx, out)
 }
 
 // PendingBaseline liste ce qui attend la validation de l'utilisateur.
@@ -993,51 +1036,14 @@ func markValidated(ctx context.Context, tx *sql.Tx, node string, sub []BaselineE
 	return nil
 }
 
-// TriageIntrusion enregistre la décision de l'utilisateur sur un signal. « accepted » sur un
-// signal d'état l'intègre à la référence et le clôt.
-func (s *Store) TriageIntrusion(ctx context.Context, id int64, status, note string, now time.Time) error {
-	if !intrusionStatuses[status] {
-		return fmt.Errorf("%w : statut %q", ErrInvalid, status)
-	}
-	tx, err := s.begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var g triagedSignal
-	err = tx.QueryRowContext(ctx, `SELECT node,check_id,key,change,fp,path,title,detail,reason,package,program FROM intrusion_signals WHERE id=?`, id).Scan(
-		&g.node, &g.check, &g.key, &g.change, &g.fp, &g.path, &g.title, &g.detail, &g.reason, &g.pkg, &g.program)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w : signal %d introuvable", ErrInvalid, id)
-	}
-	if err != nil {
-		return err
-	}
-	// Une règle absolue (second compte root, unité qui lance /tmp…) ne s'écarte pas d'un clic :
-	// l'accepter ou la dire fausse demande une justification écrite.
-	if g.change == ChangeRule && (status == StatusAccepted || status == StatusFalsePositive) && strings.TrimSpace(note) == "" {
-		return fmt.Errorf("%w : une règle absolue ne s'accepte qu'avec une justification", ErrInvalid)
-	}
-	if status == StatusAccepted && g.change != ChangeRule {
-		if err := g.intoBaseline(ctx, tx, now); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE intrusion_signals SET closed_at=? WHERE id=?`, ts(now), id); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE intrusion_signals SET status=?, status_note=? WHERE id=?`, status, note, id); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // ChangeRule : le genre d'un signal de règle absolue (les écarts sont added, modified, removed).
 const ChangeRule = "rule"
 
 // triagedSignal : ce qu'il faut d'un écart accepté pour l'intégrer à la référence.
 type triagedSignal struct {
-	node, check, key, change, fp, path, title, detail, reason, pkg, program string
+	id                                                                                int64
+	node, check, key, change, severity, fp, path, title, detail, reason, pkg, program string
+	acceptedAt                                                                        string // règle déjà écartée : quand
 }
 
 // intoBaseline intègre l'écart accepté à la référence : un retrait l'en ôte ; un ajout ou une

@@ -65,7 +65,7 @@
   <td data-label="Constat">{{.Title}}{{if .Closed}} <span class="muted small">(clos)</span>{{end}}
     <div class="muted small">{{if eq .Change "modified"}}{{.Before}} → {{.After}}{{else if eq .Change "added"}}{{or .After .Detail}}{{else if eq .Change "removed"}}{{or .Before .Detail}}{{else}}{{.Detail}}{{end}}{{if .Package}} · paquet {{.Package}}{{end}}{{with .Program}} · programme {{.}}{{end}}</div>
     {{if not .Closed}}{{with .Verify}}<div class="small"><span class="muted">vérifier :</span> <code>{{.}}</code></div>{{end}}
-    {{if .Mine}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline gap-top" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi"><button type="submit" class="btn secondary">{{.Mine}}</button></form>{{else}}<p class="small muted">Règle absolue : si c'est voulu, dites pourquoi dans le suivi.</p>{{end}}
+    {{if .Mine}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline gap-top" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi">{{with .Also}}<label class="small"><input type="checkbox" name="everywhere" value="1" checked> aussi sur {{.}} (même élément)</label> {{end}}<button type="submit" class="btn secondary">{{.Mine}}</button></form>{{else}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline gap-top" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="text" name="note" maxlength="500" aria-label="Pourquoi c'est voulu" placeholder="pourquoi ? (obligatoire)" required> {{with .Also}}<label class="small"><input type="checkbox" name="everywhere" value="1" checked> aussi sur {{.}} (même élément)</label> {{end}}<button type="submit" class="btn secondary">C'est voulu : l'accepter</button></form><p class="small muted">Règle absolue : si c'est voulu, dites pourquoi. L'élément entre dans la référence et ne signale plus que s'il change.</p>{{end}}
     <details class="small"><summary>Ce n'est pas moi : que faire</summary>
     <ol>{{range .NotMe}}<li>{{.}}</li>{{end}}</ol>
     <form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="in_progress"><input type="hidden" name="note" value="ce n'est pas moi : en cours de traitement"><button type="submit" class="plain">Je m'en occupe</button></form></details>{{end}}</td>
@@ -80,6 +80,12 @@
 {{end}}
 </tbody></table>
 {{end}}
+
+{{if .Accepted}}<details class="small gap-top"><summary>{{len .Accepted}} {{plural (len .Accepted) "élément accepté" "éléments acceptés"}} avec justification</summary>
+<table class="stack"><thead><tr><th>Élément</th><th>Pourquoi</th><th>Décision</th></tr></thead><tbody>
+{{range .Accepted}}<tr id="s-{{.ID}}"><td data-label="Élément">{{.Title}}<div class="muted">{{.Detail}}</div></td><td data-label="Pourquoi">{{.StatusNote}}</td><td data-label="Décision">{{.StatusLabel}} {{ago .AcceptedAt}}{{with .DecidedBy}}, {{.}}{{end}}
+  <form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="m:{{.Node}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="open"><button type="submit" class="plain">Retirer de la référence</button></form></td></tr>{{end}}
+</tbody></table><p class="muted">Un élément accepté redevient un signal s'il change ou s'il revient après avoir disparu.</p></details>{{end}}
 
 {{if and .Baseline (not .Validated)}}
 {{if .InFleet}}<p class="small">Référence à valider avec les autres machines, plus haut : {{len .Expected}} {{plural (len .Expected) "élément attendu" "éléments attendus"}}, {{len .Review}} à regarder.</p>

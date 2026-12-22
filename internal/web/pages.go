@@ -167,7 +167,7 @@ func (s *Server) intrusionAlerts(ctx context.Context) ([]intrusionAlert, *breach
 	var out []intrusionAlert
 	idx := map[string]int{}
 	for _, g := range sigs {
-		if g.Closed || (g.Status != store.StatusOpen && g.Status != store.StatusInProgress) {
+		if !g.Active() {
 			continue
 		}
 		i, ok := idx[g.Node]

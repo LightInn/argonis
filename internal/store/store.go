@@ -399,6 +399,16 @@ var columnMigrations = []columnMigration{
 	// Programme qui écoute sur un port (processus, unité, paquet, conteneur), hors de l'empreinte.
 	addColumn("intrusion_baselines", "program", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_signals", "program", `TEXT NOT NULL DEFAULT ''`),
+	// Issue 46 : une règle acceptée avec sa justification est close tant que l'élément ne change
+	// pas. Celles acceptées avant cette colonne le deviennent ; leur empreinte se prend au
+	// prochain passage.
+	{"intrusion_signals", "accepted_at", []string{
+		`ALTER TABLE intrusion_signals ADD COLUMN accepted_at TEXT NOT NULL DEFAULT ''`,
+		`UPDATE intrusion_signals SET accepted_at=last_seen, closed_at=last_seen
+			WHERE change='rule' AND closed_at='' AND status IN ('accepted','false_positive') AND status_note!=''`,
+	}},
+	addColumn("intrusion_signals", "accepted_fp", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("intrusion_signals", "decided_by", `TEXT NOT NULL DEFAULT ''`),
 }
 
 func (m columnMigration) apply(ctx context.Context, db *sql.DB) error {

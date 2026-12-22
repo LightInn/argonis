@@ -139,8 +139,9 @@ func contentChecks(ctx context.Context, e *Env, check, statePrefix, rulePrefix, 
 		if line, hit := bad(p, string(data)); hit {
 			out = append(out, Observation{
 				Check: check, Key: ruleKey, Kind: KindRule, Severity: SevHigh,
-				Title:  title + p + " lance un fichier temporaire ou caché",
-				Detail: fmt.Sprintf("ligne %d de %s (dossier /tmp, /var/tmp, /dev/shm ou caché)", line, p), Path: p,
+				Title:       title + p + " lance un fichier temporaire ou caché",
+				Fingerprint: fp, // acceptée, elle se rouvre si le fichier change
+				Detail:      fmt.Sprintf("ligne %d de %s (dossier /tmp, /var/tmp, /dev/shm ou caché)", line, p), Path: p,
 			})
 		}
 	}

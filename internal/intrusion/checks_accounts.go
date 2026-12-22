@@ -338,6 +338,25 @@ func splitFields(s string) []string {
 	return out
 }
 
+// optionNames : les noms des options d'une clé autorisée (« command, from, restrict »), sans leurs
+// valeurs, qui peuvent porter un secret (environment=).
+func optionNames(opts string) string {
+	var names []string
+	quoted, start := false, 0
+	for i := 0; i <= len(opts); i++ {
+		if i < len(opts) && opts[i] == '"' && (i == 0 || opts[i-1] != '\\') {
+			quoted = !quoted
+		}
+		if i == len(opts) || opts[i] == ',' && !quoted {
+			if n, _, _ := strings.Cut(strings.TrimSpace(opts[start:i]), "="); n != "" {
+				names = append(names, n)
+			}
+			start = i + 1
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 func isKeyType(t string) bool {
 	return strings.HasPrefix(t, "ssh-") || strings.HasPrefix(t, "ecdsa-sha2-") || strings.HasPrefix(t, "sk-ssh-") || strings.HasPrefix(t, "sk-ecdsa-")
 }
@@ -414,7 +433,12 @@ var CheckSSHKeys = Check{ID: checkSSHKeys, Removal: true, Run: func(ctx context.
 					Detail: detail, Path: path, Reason: reason, Expected: expected,
 				}
 				if a.isService() {
-					o.Kind = KindRule
+					// Acceptée, la règle se rouvre si une option change (command=, from=, restrict
+					// retirés) : l'empreinte les couvre, le commentaire non.
+					o.Kind, o.Fingerprint = KindRule, fp+" "+sha([]byte(strings.Join(tok[:i], " ")))
+					if names := optionNames(strings.Join(tok[:i], " ")); names != "" {
+						o.Detail += ", options : " + trunc(names, 120)
+					}
 				} else {
 					o.Kind, o.Fingerprint = KindState, fp
 				}

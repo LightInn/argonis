@@ -487,7 +487,7 @@ func TestIntrusionsRuleHasNoOneClickAccept(t *testing.T) {
 		t.Fatal(sigs, err)
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	if strings.Contains(body, "C&#39;est moi") || !strings.Contains(body, "dites pourquoi dans le suivi") || !strings.Contains(body, `<option value="accepted">risque accepté</option>`) || !strings.Contains(body, "(obligatoire)\" required") {
+	if strings.Contains(body, "C&#39;est moi") || !strings.Contains(body, "dites pourquoi. L'élément entre") || !strings.Contains(body, `<option value="accepted">risque accepté</option>`) || !strings.Contains(body, "(obligatoire)\" required") {
 		t.Fatal("règle absolue : pas d'acceptation d'un clic, justification exigée")
 	}
 	form := url.Values{"id": {strconv.FormatInt(sigs[0].ID, 10)}, "status": {"accepted"}, "note": {"c'est moi"}}
@@ -836,5 +836,36 @@ func TestIntrusionsPortProgram(t *testing.T) {
 	_, body, _ = get(t, h, "GET", "/intrusions", nil)
 	if !strings.Contains(body, " · programme nc, exécutable hors paquet : /tmp/.x/nc") || !strings.Contains(body, "Arrêtez nc (") {
 		t.Fatalf("port apparu sans son programme : %s", body)
+	}
+}
+
+// Issue 46 : acceptée avec sa justification, une règle quitte la liste et le badge de l'onglet ;
+// elle se retrouve sous « acceptés », avec de quoi la retirer.
+func TestIntrusionsAcceptedRuleLeavesBadge(t *testing.T) {
+	st, h := intrusionServer(t)
+	ctx := context.Background()
+	rule := store.IntrusionObs{Check: "comptes", Key: "uid0:toor", Kind: "rule", Severity: "critique", Title: "Compte toor avec les droits de root (UID 0)"}
+	sigs, err := st.RecordIntrusion(ctx, "srv", map[string]bool{"comptes": true}, []store.IntrusionObs{rule}, time.Now())
+	if err != nil || len(sigs) != 1 {
+		t.Fatal(sigs, err)
+	}
+	if _, body, _ := get(t, h, "GET", "/scene", nil); !strings.Contains(body, `"intrusions":1`) {
+		t.Fatalf("badge avant : %s", body)
+	}
+	form := url.Values{"id": {strconv.FormatInt(sigs[0].ID, 10)}, "status": {"accepted"}, "note": {"compte de secours"}}
+	if w := post(t, h, "/intrusions/triage", form, true); w.Code >= 300 {
+		t.Fatalf("accepter : %d", w.Code)
+	}
+	if _, body, _ := get(t, h, "GET", "/scene", nil); !strings.Contains(body, `"intrusions":0`) {
+		t.Fatalf("badge après : %s", body)
+	}
+	_, body, _ := get(t, h, "GET", "/intrusions", nil)
+	for _, want := range []string{"1 élément accepté", "compte de secours", "Retirer de la référence"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page sans %q", want)
+		}
+	}
+	if strings.Contains(body, `t-crit">critique`) {
+		t.Error("une règle acceptée ne garde pas sa pastille de gravité")
 	}
 }

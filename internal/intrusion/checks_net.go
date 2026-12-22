@@ -690,6 +690,7 @@ func (t *sshTally) observations() []Observation {
 			out = append(out, Observation{
 				Check: checkSSHLogins, Key: "sshroot:" + g.ip, Kind: KindRule, Severity: SevHigh,
 				Title: "Connexion de root par mot de passe depuis " + g.ip, Detail: g.rootDetail(),
+				Fingerprint: "sshroot:" + g.ip, // le détail compte les connexions : il bouge seul
 			})
 		}
 	}

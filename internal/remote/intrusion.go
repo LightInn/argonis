@@ -134,17 +134,42 @@ type IntrusionSignal struct {
 	// référence, avec sa commande.
 	Verify string `json:"verify,omitempty"`
 	Undo   string `json:"undo"`
+	// AcceptedAt (ajouté) : règle absolue écartée avec sa justification (status_note), depuis
+	// quand ; son signal est clos tant que l'élément ne change pas. DecidedBy : par qui.
+	AcceptedAt string `json:"accepted_at,omitempty"`
+	DecidedBy  string `json:"decided_by,omitempty"`
+	// SameOn (ajouté) : autres machines où le même élément est encore signalé ; triage avec
+	// everywhere les décide en une fois.
+	SameOn []string `json:"same_on,omitempty"`
 }
 
 // IntrusionReport est la réponse de GET /api/v1/intrusion et de l'outil MCP argonis_intrusion.
 type IntrusionReport struct {
 	Nodes   []IntrusionNode   `json:"nodes"`
 	Signals []IntrusionSignal `json:"signals"`
+	// Accepted (ajouté) : les règles absolues acceptées en vigueur, closes, avec leur
+	// justification. status open les retire de la référence et rouvre leur signal.
+	Accepted []IntrusionAccepted `json:"accepted,omitempty"`
 	// Fleet compte les machines par état (state) ; summary le dit en une phrase.
 	Fleet IntrusionFleet `json:"fleet"`
 	// Éléments à regarder que plusieurs références en attente ont à l'identique (même
 	// contrôle, même clé, même contenu) : à relire une fois pour toutes ces machines.
 	SharedPending []IntrusionShared `json:"shared_pending,omitempty"`
+}
+
+// IntrusionAccepted est une règle absolue écartée par l'utilisateur, entrée dans la référence :
+// quoi, où, pourquoi, quand et par qui.
+type IntrusionAccepted struct {
+	ID         int64  `json:"id"`
+	Node       string `json:"node"`
+	Check      string `json:"check"`
+	Key        string `json:"key"`
+	Title      string `json:"title"`
+	Detail     string `json:"detail,omitempty"`
+	Status     string `json:"status"` // accepted ou false_positive
+	StatusNote string `json:"status_note"`
+	AcceptedAt string `json:"accepted_at"`
+	DecidedBy  string `json:"decided_by,omitempty"`
 }
 
 // IntrusionFleet résume le parc : « 3 machines saines, 1 à regarder, 1 non vérifiée ».
@@ -261,12 +286,26 @@ func BuildIntrusion(ctx context.Context, st *store.Store, node string, closed bo
 			Title: g.Title, Detail: g.Detail, Status: g.Status, StatusNote: g.StatusNote,
 			FirstSeen: g.FirstSeen.UTC().Format(time.RFC3339), LastSeen: g.LastSeen.UTC().Format(time.RFC3339), Closed: g.Closed,
 			Before: g.Before, After: g.After, Package: g.Package, Program: g.Program,
-			NotMe:  on.NotMe(g.Check, g.Key, g.Path, g.Package, g.Program, g.Change, g.FirstSeen),
-			Verify: on.Verify(g.Check, g.Key, g.Path, g.Package),
-			Undo:   on.Undo(g.Check, g.Key, g.Path, g.Package, g.Program, g.Change),
+			NotMe:      on.NotMe(g.Check, g.Key, g.Path, g.Package, g.Program, g.Change, g.FirstSeen),
+			Verify:     on.Verify(g.Check, g.Key, g.Path, g.Package),
+			Undo:       on.Undo(g.Check, g.Key, g.Path, g.Package, g.Program, g.Change),
+			AcceptedAt: rfc3339(g.AcceptedAt), DecidedBy: g.DecidedBy, SameOn: g.Same,
 		})
 	}
-	return out, nil
+	acc, err := st.AcceptedIntrusions(ctx, store.ScopeOf(ctx), node)
+	for _, g := range acc {
+		out.Accepted = append(out.Accepted, IntrusionAccepted{
+			g.ID, g.Node, g.Check, g.Key, g.Title, g.Detail, g.Status, g.StatusNote, rfc3339(g.AcceptedAt), g.DecidedBy,
+		})
+	}
+	return out, err
+}
+
+func rfc3339(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // runOn : la commande lancée là où il faut, rien si elle est vide.
@@ -281,7 +320,7 @@ func runOn(on intrusion.On, c string) string {
 func activeByNode(sigs []store.IntrusionSignal) map[string]int {
 	active := map[string]int{}
 	for _, g := range sigs {
-		if !g.Closed && (g.Status == store.StatusOpen || g.Status == "in_progress") {
+		if g.Active() {
 			active[g.Node]++
 		}
 	}
@@ -441,9 +480,11 @@ type IntrusionTriageRequest struct {
 	ID     int64  `json:"id"`
 	Status string `json:"status"` // open, in_progress, accepted ou false_positive
 	Note   string `json:"note,omitempty"`
+	// Everywhere (ajouté) : la même décision pour le même élément signalé sur d'autres machines (same_on).
+	Everywhere bool `json:"everywhere,omitempty"`
 }
 
-func (s *Server) intrusionTriage(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) intrusionTriage(ctx context.Context, w http.ResponseWriter, r *http.Request, device string) {
 	var req IntrusionTriageRequest
 	if !decode(w, r, &req) {
 		return
@@ -456,7 +497,8 @@ func (s *Server) intrusionTriage(ctx context.Context, w http.ResponseWriter, r *
 	if len(req.Note) > 500 {
 		req.Note = req.Note[:500]
 	}
-	err := s.Store.TriageIntrusion(ctx, req.ID, req.Status, req.Note, time.Now())
+	ctx = store.WithActor(ctx, store.ActorDevice, device)
+	nodes, err := s.Store.TriageIntrusions(ctx, store.IntrusionTriage{ID: req.ID, Status: req.Status, Note: req.Note, Everywhere: req.Everywhere}, time.Now())
 	switch {
 	case errors.Is(err, store.ErrInvalid):
 		fail(w, http.StatusBadRequest, CodeInvalid, err.Error())
@@ -465,5 +507,5 @@ func (s *Server) intrusionTriage(ctx context.Context, w http.ResponseWriter, r *
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID, "status": req.Status, "status_note": req.Note})
+	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID, "status": req.Status, "status_note": req.Note, "nodes": nodes})
 }

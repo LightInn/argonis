@@ -213,7 +213,7 @@ func (s *Store) addIntrusion(ctx context.Context, by map[string]*Machine, now ti
 	}
 	active := map[string]int{}
 	for _, g := range sigs {
-		if !g.Closed && (g.Status == StatusOpen || g.Status == "in_progress") {
+		if g.Active() {
 			active[g.Node]++
 		}
 	}

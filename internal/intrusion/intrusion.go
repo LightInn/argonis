@@ -43,7 +43,7 @@ type Observation struct {
 	Severity    Severity
 	Title       string
 	Detail      string
-	Fingerprint string // état : ce qui change quand l'élément change
+	Fingerprint string // ce qui change quand l'élément change ; règle : si Detail ne le dit pas
 	Path        string // fichier suivi (passage incrémental)
 	Size        int64
 	ModTime     time.Time

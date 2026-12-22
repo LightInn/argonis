@@ -191,8 +191,9 @@ func TestTriageInvalidStatus(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	must(t, s.TriageIntrusion(context.Background(), id, "false_positive", "test", t0))
-	if got := openSignals(t, s, "")[0]; got.Status != "false_positive" || got.StatusNote != "test" {
-		t.Fatalf("%+v", got)
+	got, err := s.AcceptedIntrusions(context.Background(), WholeFleet, "")
+	if err != nil || len(got) != 1 || got[0].Status != "false_positive" || got[0].StatusNote != "test" || len(openSignals(t, s, "")) != 0 {
+		t.Fatalf("%+v, %v", got, err)
 	}
 }
 

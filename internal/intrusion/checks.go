@@ -212,8 +212,9 @@ var CheckPreload = Check{ID: checkPreload, Removal: false, Run: func(ctx context
 		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
 			return []Observation{{
 				Check: checkPreload, Key: checkPreload, Kind: KindRule, Severity: SevCritical,
-				Title:  "/etc/ld.so.preload n'est pas vide",
-				Detail: "Une bibliothèque est injectée dans tous les programmes lancés sur la machine.",
+				Title:       "/etc/ld.so.preload n'est pas vide",
+				Fingerprint: sha(b),
+				Detail:      "Une bibliothèque est injectée dans tous les programmes lancés sur la machine.",
 			}}, nil
 		}
 	}

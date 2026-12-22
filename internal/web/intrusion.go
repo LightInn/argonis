@@ -40,6 +40,7 @@ type intrusionSignalView struct {
 	Mine        string   // le bouton « c'est moi » : ce qu'accepter fait de la référence
 	NotMe       []string // « ce n'est pas moi » : trois étapes concrètes
 	Verify      string   // la commande qui montre l'élément sur la machine
+	Also        string   // autres machines où le même élément est signalé (« srv2 et srv3 »)
 }
 
 // mineLabels : ce qu'accepter un écart fait de la référence. Une règle absolue n'en a pas :
@@ -55,6 +56,7 @@ func signalView(g store.IntrusionSignal, on intrusion.On) intrusionSignalView {
 		g, statusLabels[g.Status], mineLabels[g.Change],
 		on.NotMe(g.Check, g.Key, g.Path, g.Package, g.Program, g.Change, g.FirstSeen),
 		on.Verify(g.Check, g.Key, g.Path, g.Package),
+		andNames(g.Same),
 	}
 }
 
@@ -73,7 +75,8 @@ type intrusionMachine struct {
 	ToRead       int                   // ce qui attend, compté comme à l'écran (InLots + InSingles)
 	Singles      []singleRow           // hors lot : ce qui donne un accès, à regarder un par un
 	Signals      []intrusionSignalView
-	Active       int // signaux ouverts ou en cours : à regarder
+	Accepted     []intrusionSignalView // règles acceptées avec leur justification, closes : la référence
+	Active       int                   // signaux ouverts ou en cours : à regarder
 	Impossibles  []intrusionReason
 	Unavailables []intrusionReason // contrôles indisponibles ici : n'empêchent pas de dire la machine saine
 	Clean        bool
@@ -243,7 +246,7 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	sigs, err := s.Store.IntrusionSignals(ctx, store.ScopeOf(ctx), "", closed)
+	sigs, err := s.signalsByNode(ctx, closed)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -257,7 +260,7 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 	var fleet store.Fleet
 	now := time.Now()
 	for _, n := range nodes {
-		m, err := s.intrusionMachine(ctx, n, sigs, intrusion.On(guests[n.Node]))
+		m, err := s.intrusionMachine(ctx, n, sigs[n.Node], intrusion.On(guests[n.Node]))
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -280,6 +283,22 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, pageIntrusions, "layout", d)
+}
+
+// signalsByNode : les signaux de chaque machine, clos compris si closed, et toujours les règles
+// acceptées en vigueur (closes, montrées à part).
+func (s *Server) signalsByNode(ctx context.Context, closed bool) (map[string][]store.IntrusionSignal, error) {
+	all, err := s.Store.IntrusionSignals(ctx, store.ScopeOf(ctx), "", true)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]store.IntrusionSignal{}
+	for _, g := range all {
+		if closed || !g.Closed || !g.AcceptedAt.IsZero() {
+			out[g.Node] = append(out[g.Node], g)
+		}
+	}
+	return out, nil
 }
 
 // intrusionContext : l'empreinte de la page (relue seule quand elle change) et, pour chaque
@@ -349,11 +368,13 @@ func (s *Server) intrusionMachine(ctx context.Context, n store.IntrusionNode, si
 		m.lots(on)
 	}
 	for _, g := range sigs {
-		if g.Node == n.Node {
-			m.Signals = append(m.Signals, signalView(g, on))
-			if !g.Closed && (g.Status == store.StatusOpen || g.Status == "in_progress") {
-				m.Active++
-			}
+		if !g.AcceptedAt.IsZero() {
+			m.Accepted = append(m.Accepted, signalView(g, on))
+			continue
+		}
+		m.Signals = append(m.Signals, signalView(g, on))
+		if g.Active() {
+			m.Active++
 		}
 	}
 	r := n.LastRun
@@ -629,7 +650,8 @@ func (s *Server) triageIntrusion(w http.ResponseWriter, r *http.Request) {
 	if len(note) > 500 {
 		note = note[:500]
 	}
-	if err := s.Store.TriageIntrusion(r.Context(), id, r.FormValue("status"), note, time.Now()); err != nil {
+	d := store.IntrusionTriage{ID: id, Status: r.FormValue("status"), Note: note, Everywhere: r.FormValue("everywhere") == "1"}
+	if _, err := s.Store.TriageIntrusions(r.Context(), d, time.Now()); err != nil {
 		if errors.Is(err, store.ErrInvalid) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

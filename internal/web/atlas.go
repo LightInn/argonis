@@ -136,7 +136,8 @@ func (s *Server) sceneData(r *http.Request) (sceneJSON, error) {
 	if err != nil {
 		return d, err
 	}
-	d.Intrusions, d.Breach = len(sigs), len(breaches(sigs))
+	// Le badge ne compte que ce qui attend quelqu'un, comme la page : ni acceptés ni faux positifs.
+	d.Intrusions, d.Breach = len(activeSignals(sigs)), len(breaches(sigs))
 	return d, nil
 }
 
@@ -276,8 +277,20 @@ func nodeAlerts(nodes []store.Node, now time.Time) []alertItem {
 	return out
 }
 
+// activeSignals : les signaux ouverts ou en cours.
+func activeSignals(sigs []store.IntrusionSignal) []store.IntrusionSignal {
+	var out []store.IntrusionSignal
+	for _, g := range sigs {
+		if g.Active() {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
 // intrusionAlerts : les signaux d'intrusion ouverts, en une alerte, critique si l'un l'est.
-func intrusionAlerts(sigs []store.IntrusionSignal) []alertItem {
+func intrusionAlerts(all []store.IntrusionSignal) []alertItem {
+	sigs := activeSignals(all)
 	if len(sigs) == 0 {
 		return nil
 	}

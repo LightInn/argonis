@@ -248,6 +248,7 @@ type vulnRow struct {
 	epssKnown                      bool
 	otherPlatform, disputed        *bool
 	impact                         string
+	inherited                      string       // CVE dont l'exploitation ne vaut pas pour cet avis (alias.go)
 	view                           *FindingVuln // partie commune des constats de la faille, faite au premier
 }
 
@@ -256,7 +257,7 @@ func (v *vulnRow) findingVuln() *FindingVuln {
 	if v.view == nil {
 		v.view = &FindingVuln{
 			VulnID: v.id, CVEs: v.cves, Summary: v.summary, Severity: v.severity, Score: v.score,
-			KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown, Published: v.published, Impact: v.impact,
+			KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown, Published: v.published, Impact: v.impact, Inherited: v.inherited,
 		}
 	}
 	return v.view
@@ -652,31 +653,43 @@ func (s *Store) addDetails(ctx context.Context, in *snapInputs) error {
 
 // addExploitation : catalogue KEV et EPSS des CVE de chaque faille.
 func (s *Store) addExploitation(ctx context.Context, vulns map[string]*vulnRow) error {
-	return s.each(ctx, `SELECT vc.vuln_id, k.ransomware, e.score FROM vuln_cves vc
+	pending := map[string]*aliasInfo{}
+	err := s.each(ctx, `SELECT vc.vuln_id, vc.cve, k.ransomware, e.score, COALESCE(k.vendor, ''), COALESCE(k.product, ''), COALESCE(k.name, '') FROM vuln_cves vc
 LEFT JOIN kev k ON k.cve = vc.cve LEFT JOIN epss e ON e.cve = vc.cve
 WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 		var id string
-		var ransom sql.NullInt64
-		var epss sql.NullFloat64
-		if err := r.Scan(&id, &ransom, &epss); err != nil {
+		var h exploitHit
+		if err := r.Scan(&id, &h.cve, &h.ransom, &h.epss, &h.vendor, &h.product, &h.name); err != nil {
 			return err
 		}
-		if v := vulns[id]; v != nil {
-			v.exploitation(ransom, epss)
+		v := vulns[id]
+		switch {
+		case v == nil:
+		case v.aliasOnly() && (h.ransom.Valid || h.epss.Float64 >= aliasEPSS):
+			if pending[id] == nil {
+				pending[id] = &aliasInfo{}
+			}
+			pending[id].hits = append(pending[id].hits, h)
+		default:
+			v.exploitation(h.ransom, h.epss)
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return s.settleAliases(ctx, vulns, pending)
 }
 
 // addNVDScores : score du NIST pour les avis OSV qui n'en portent pas encore.
 func (s *Store) addNVDScores(ctx context.Context, vulns map[string]*vulnRow) error {
-	if err := s.each(ctx, `SELECT vc.vuln_id, n.severity, n.score FROM vuln_cves vc JOIN nvd n ON n.cve = vc.cve WHERE n.score > 0`, func(r *sql.Rows) error {
-		var id, sev string
+	if err := s.each(ctx, `SELECT vc.vuln_id, vc.cve, n.severity, n.score FROM vuln_cves vc JOIN nvd n ON n.cve = vc.cve WHERE n.score > 0`, func(r *sql.Rows) error {
+		var id, cve, sev string
 		var score float64
-		if err := r.Scan(&id, &sev, &score); err != nil {
+		if err := r.Scan(&id, &cve, &sev, &score); err != nil {
 			return err
 		}
-		if v := vulns[id]; v != nil && v.score == 0 && score > v.nvdScore {
+		if v := vulns[id]; v != nil && v.score == 0 && v.inherited != cve && score > v.nvdScore {
 			v.nvdScore = score
 			v.nvdSeverity = cmp.Or(sev, v.nvdSeverity)
 		}
@@ -870,7 +883,7 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 		OtherPlatform: v.otherPlatform, Disputed: v.disputed, Fixed: f.Fixed,
 		Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
 		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ServicesKnown: ak.servicesKnown, Service: ak.service, ByCPE: ak.cpe, ThirdParty: ak.third, Exposed: f.Exposed, ExposureUnsure: ak.unsure, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
-		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features, Start: ak.start,
+		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features, Start: ak.start, Inherited: f.Inherited,
 		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked, Binaries: a.binaries(), Path: a.path},
 		Now:   as.now,
 	})

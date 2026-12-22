@@ -6,7 +6,7 @@
   <h1 class="mono">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.ID}}{{end}}</h1>
   {{if and .CVEs (ne (index .CVEs 0) .ID)}}<p class="vuln-alias small">aussi <code>{{.ID}}</code>{{range $i, $c := .CVEs}}{{if $i}}, <code>{{$c}}</code>{{end}}{{end}}</p>{{end}}
   <p class="vuln-badges"><span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} <b>{{score .Score}}</b>{{end}}</span>
-    {{if $.KEV}}<span class="tag tag-kev">exploitée en vrai</span>{{end}}
+    {{if $.KEV}}<span class="tag tag-kev">exploitée en vrai</span>{{else if $.Inherited}}<span class="tag" title="{{$.Inherited}} est exploitée dans un autre logiciel que ce paquet : ni KEV ni EPSS n'en sont repris">exploitation de {{$.Inherited}} : autre implémentation</span>{{end}}
     <span class="tag tag-imp tag-imp-{{lower $.Impact.Code}}" title="{{$.Impact.Label}}">#{{$.Impact.Code}}</span></p>
   {{if .Summary}}<p class="hero-sub">{{.Summary}}</p>{{end}}
 </header>

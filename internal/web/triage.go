@@ -68,9 +68,13 @@ func (s *Server) setTriage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var err error
-	if r.PostForm.Get("group") == "1" {
+	if scope := r.PostForm.Get("group"); scope != "" {
+		set := s.Store.SetTriageGroup
+		if scope == "all" {
+			set = s.Store.SetTriageEverywhere
+		}
 		var g store.TriageGroup
-		if g, err = s.Store.SetTriageGroup(actorOf(r.Context()), c.TargetID, c.VulnID, c.Status, c.Note, until); err == nil && g.Findings > 1 {
+		if g, err = set(actorOf(r.Context()), c.TargetID, c.VulnID, c.Status, c.Note, until); err == nil && g.Findings > 1 {
 			// Les autres lignes du groupe changent aussi : la page se recharge.
 			w.Header().Set("HX-Refresh", "true")
 		}

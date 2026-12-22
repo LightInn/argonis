@@ -113,13 +113,13 @@ func (s *Store) ReplaceKEV(ctx context.Context, entries []intel.KEV) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM kev`); err != nil {
 			return err
 		}
-		st, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO kev(cve, name, added, due, ransomware) VALUES (?, ?, ?, ?, ?)`)
+		st, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO kev(cve, name, vendor, product, added, due, ransomware) VALUES (?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
 		defer st.Close()
 		for _, e := range entries {
-			if _, err := st.ExecContext(ctx, e.CVE, e.Name, e.Added, e.Due, e.Ransomware); err != nil {
+			if _, err := st.ExecContext(ctx, e.CVE, e.Name, e.Vendor, e.Product, e.Added, e.Due, e.Ransomware); err != nil {
 				return err
 			}
 		}

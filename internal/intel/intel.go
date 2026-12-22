@@ -26,6 +26,8 @@ const (
 type KEV struct {
 	CVE        string
 	Name       string
+	Vendor     string // éditeur et produit visés (« Google », « Brotli »)
+	Product    string
 	Added      string // AAAA-MM-JJ
 	Due        string
 	Ransomware bool
@@ -82,6 +84,8 @@ func (c *Client) KEVCatalog(ctx context.Context) ([]KEV, error) {
 		Vulnerabilities []struct {
 			CVE        string `json:"cveID"`
 			Name       string `json:"vulnerabilityName"`
+			Vendor     string `json:"vendorProject"`
+			Product    string `json:"product"`
 			Added      string `json:"dateAdded"`
 			Due        string `json:"dueDate"`
 			Ransomware string `json:"knownRansomwareCampaignUse"`
@@ -99,7 +103,7 @@ func (c *Client) KEVCatalog(ctx context.Context) ([]KEV, error) {
 			continue
 		}
 		out = append(out, KEV{
-			CVE: v.CVE, Name: v.Name, Added: v.Added, Due: v.Due,
+			CVE: v.CVE, Name: v.Name, Vendor: v.Vendor, Product: v.Product, Added: v.Added, Due: v.Due,
 			Ransomware: strings.EqualFold(v.Ransomware, "Known"),
 		})
 	}

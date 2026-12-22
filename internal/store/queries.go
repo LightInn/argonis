@@ -216,6 +216,9 @@ type FindingVuln struct {
 	EPSS       float64 // probabilité d'exploitation à 30 jours, 0 si inconnue
 	Published  time.Time
 	Impact     string // catégorie d'impact : RCE, TAKEOVER, CLIENT, DB, LEAK, CORRUPTION, BLACKOUT, VULN (voir internal/impact)
+	// Inherited : la CVE que l'avis porte en alias, exploitée dans un autre logiciel : ni KEV ni EPSS
+	// n'en sont repris (alias.go) ; vide sinon.
+	Inherited string
 
 	rank uint64 // rang alphabétique de VulnID (tri, voir rankParts)
 }

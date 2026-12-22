@@ -145,6 +145,8 @@ type Input struct {
 	KEV       bool
 	EPSS      float64
 	EPSSKnown bool
+	// Inherited : la CVE, portée en alias, dont l'exploitation vise un autre logiciel ("" : aucune).
+	Inherited string
 	Published time.Time
 	Summary   string
 	Details   string
@@ -198,7 +200,21 @@ func Assess(in Input) Result {
 	case os:
 		as.assumeHost(in, now)
 	}
-	return as.verdict(in, os)
+	return as.verdict(in, os).inherited(in.Inherited)
+}
+
+// inherited dit d'où venait une exploitation qui ne compte pas ici. La raison no_context reste la
+// dernière (voir NoContext).
+func (r Result) inherited(cve string) Result {
+	if cve == "" {
+		return r
+	}
+	at := len(r.Reasons)
+	if r.NoContext() {
+		at--
+	}
+	r.Reasons = slices.Insert(slices.Clone(r.Reasons), at, Reason{"alias_exploit", "Exploitation héritée de l'alias " + cve + " (autre implémentation) : elle ne compte pas ici.", Assumed})
+	return r
 }
 
 // assessment rassemble les raisons d'un constat : faits observés (detected), hypothèses

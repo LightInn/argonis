@@ -27,6 +27,8 @@ type TriageGroup struct {
 	// Replaced : les constats du groupe, sur d'autres cibles, qui portent déjà une décision (en
 	// cours, report, risque accepté, faux positif) : la décision groupée la remplace.
 	Replaced int
+	// AllTargets, AllFindings : la même faille sur le même paquet, tous projets confondus.
+	AllTargets, AllFindings int
 	// Status et Note : la décision qu'Argonis propose quand il sait pourquoi le constat est
 	// hors d'atteinte (voir Suggest) ; vides sinon.
 	Status, Note string
@@ -38,36 +40,51 @@ func (g TriageGroup) Size() int { return g.Findings }
 // TriageGroupOf rend le groupe du constat (cible, faille). sql.ErrNoRows : constat inconnu (ou
 // hors de l'accès).
 func (s *Store) TriageGroupOf(ctx context.Context, targetID, vulnID string) (TriageGroup, error) {
+	return s.triageGroup(ctx, targetID, vulnID, false)
+}
+
+// triageGroup : le groupe du constat, dans son projet ou, everywhere, dans tous ceux que l'accès
+// laisse voir (Project est alors vide).
+func (s *Store) triageGroup(ctx context.Context, targetID, vulnID string, everywhere bool) (TriageGroup, error) {
 	fs, err := s.FindingRefs(ctx, FindingFilter{VulnID: vulnID, All: true})
 	if err != nil {
 		return TriageGroup{}, err
 	}
-	var anchor *Finding
-	for _, f := range fs {
-		if f.TargetID == targetID {
-			anchor = f
-			break
-		}
-	}
-	if anchor == nil {
+	at := slices.IndexFunc(fs, func(f *Finding) bool { return f.TargetID == targetID })
+	if at < 0 {
 		return TriageGroup{}, sql.ErrNoRows
 	}
+	anchor := fs[at]
 	g := TriageGroup{VulnID: vulnID, Package: anchor.Package, Project: projectOf(anchor)}
 	g.Status, g.Note = Suggest(anchor)
+	if everywhere {
+		g.Project = ""
+	}
+	all := map[string]bool{}
 	for _, f := range fs {
-		if f.Ecosystem != anchor.Ecosystem || f.Package != anchor.Package || projectOf(f) != g.Project {
+		if f.Ecosystem != anchor.Ecosystem || f.Package != anchor.Package {
 			continue
 		}
-		g.Findings++
-		if f.TargetID != targetID && f.Status != StatusOpen {
-			g.Replaced++
-		}
-		if !slices.Contains(g.Targets, f.TargetID) {
-			g.Targets = append(g.Targets, f.TargetID)
+		g.AllFindings++
+		all[f.TargetID] = true
+		if everywhere || projectOf(f) == g.Project {
+			addToGroup(&g, f, targetID)
 		}
 	}
+	g.AllTargets = len(all)
 	slices.Sort(g.Targets)
 	return g, nil
+}
+
+// addToGroup compte un constat dans le groupe du constat de targetID.
+func addToGroup(g *TriageGroup, f *Finding, targetID string) {
+	g.Findings++
+	if f.TargetID != targetID && f.Status != StatusOpen {
+		g.Replaced++
+	}
+	if !slices.Contains(g.Targets, f.TargetID) {
+		g.Targets = append(g.Targets, f.TargetID)
+	}
 }
 
 // SetTriageGroup pose la même décision sur tous les constats du groupe du constat (cible,
@@ -75,6 +92,16 @@ func (s *Store) TriageGroupOf(ctx context.Context, targetID, vulnID string) (Tri
 // cible ; une décision déjà posée sur une autre cible du groupe est remplacée (Replaced, compté
 // avant l'écriture). Rend le groupe décidé.
 func (s *Store) SetTriageGroup(ctx context.Context, targetID, vulnID, status, note string, until time.Time) (TriageGroup, error) {
+	return s.setTriageGroup(ctx, targetID, vulnID, status, note, until, false)
+}
+
+// SetTriageEverywhere : comme SetTriageGroup, sur toutes les cibles que l'accès laisse voir, tous
+// projets confondus : un avis qui ne vise pas ce paquet est un faux positif partout.
+func (s *Store) SetTriageEverywhere(ctx context.Context, targetID, vulnID, status, note string, until time.Time) (TriageGroup, error) {
+	return s.setTriageGroup(ctx, targetID, vulnID, status, note, until, true)
+}
+
+func (s *Store) setTriageGroup(ctx context.Context, targetID, vulnID, status, note string, until time.Time, everywhere bool) (TriageGroup, error) {
 	defer s.InvalidateReadCache()
 	note = strings.TrimSpace(note)
 	if len(note) > 1000 {
@@ -84,7 +111,7 @@ func (s *Store) SetTriageGroup(ctx context.Context, targetID, vulnID, status, no
 	if err != nil {
 		return TriageGroup{}, err
 	}
-	g, err := s.TriageGroupOf(ctx, targetID, vulnID)
+	g, err := s.triageGroup(ctx, targetID, vulnID, everywhere)
 	if err != nil {
 		return TriageGroup{}, err
 	}

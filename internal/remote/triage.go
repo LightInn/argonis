@@ -24,6 +24,8 @@ type TriageRequest struct {
 	// Group (v0.20) : la même décision pour tous les constats de cette faille sur ce paquet
 	// (toutes versions) dans le projet de la cible (voir store.TriageGroupOf).
 	Group bool `json:"group,omitempty"`
+	// Everywhere (v0.22) : comme group, tous projets confondus (toutes les cibles visibles).
+	Everywhere bool `json:"everywhere,omitempty"`
 }
 
 // TriageResponse est le suivi enregistré.
@@ -71,9 +73,12 @@ func (s *Server) triage(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var g store.TriageGroup
-	if req.Group {
+	switch {
+	case req.Everywhere:
+		g, err = s.Store.SetTriageEverywhere(ctx, req.TargetID, req.VulnID, req.Status, req.Note, until)
+	case req.Group:
 		g, err = s.Store.SetTriageGroup(ctx, req.TargetID, req.VulnID, req.Status, req.Note, until)
-	} else {
+	default:
 		err = s.Store.SetTriage(ctx, req.TargetID, req.VulnID, req.Status, req.Note, until)
 	}
 	switch {
@@ -88,7 +93,7 @@ func (s *Server) triage(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return
 	}
 	out := TriageResponse{TargetID: req.TargetID, VulnID: req.VulnID, Status: req.Status, StatusLabel: store.StatusLabel(req.Status)}
-	if req.Group {
+	if req.Group || req.Everywhere {
 		out.Count, out.Targets, out.Replaced = g.Findings, g.Targets, g.Replaced
 	}
 	if req.Status != store.StatusOpen {

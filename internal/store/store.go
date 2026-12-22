@@ -319,6 +319,12 @@ var columnMigrations = []columnMigration{
 		`ALTER TABLE nvd ADD COLUMN description TEXT NOT NULL DEFAULT ''`,
 		`UPDATE nvd SET checked_at = ''`,
 	}},
+	// Éditeur et produit des entrées KEV (alias.go) : le catalogue est relu au prochain passage.
+	{"kev", "vendor", []string{
+		`ALTER TABLE kev ADD COLUMN vendor TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE kev ADD COLUMN product TEXT NOT NULL DEFAULT ''`,
+		`UPDATE feeds SET fetched_at = '' WHERE name = 'kev'`,
+	}},
 	addColumn("latest_versions", "series", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_baselines", "detail", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_baselines", "package", `TEXT NOT NULL DEFAULT ''`),

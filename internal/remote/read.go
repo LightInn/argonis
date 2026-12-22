@@ -167,7 +167,10 @@ type Finding struct {
 	KEV            bool      `json:"kev"`
 	Ransomware     bool      `json:"ransomware"`
 	EPSS           float64   `json:"epss"`
-	Exposed        bool      `json:"exposed"`
+	// Inherited (v0.22) : la CVE en alias, exploitée dans un autre logiciel que ce paquet : kev et epss
+	// n'en tiennent pas compte ; absent sinon.
+	Inherited string `json:"exploitation_inherited,omitempty"`
+	Exposed   bool   `json:"exposed"`
 	// ExposureUnsure : exposed n'est qu'une hypothèse (port publié, aucune adresse publique lue).
 	ExposureUnsure bool       `json:"exposure_unsure,omitempty"`
 	Status         string     `json:"status"`                // open, in_progress, postponed, accepted, false_positive
@@ -373,7 +376,7 @@ func FindingsOf(fs []store.Finding) []Finding {
 			TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
 			CoolifyProject: f.CoolifyProject, Project: f.Project, Cluster: store.ClusterOf(f.Deploy), Ecosystem: f.Ecosystem, Package: f.Package, Binaries: f.Binaries, Version: f.Version, VulnID: f.VulnID,
 			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
-			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Exposed: f.Exposed, ExposureUnsure: f.ExposureUnsure,
+			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Inherited: f.Inherited, Exposed: f.Exposed, ExposureUnsure: f.ExposureUnsure,
 			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,
 			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed), Stage: f.Stage(),
 			Folder: f.Folder, Labels: f.Labels, Path: f.Path, Suggested: suggestionOf(&f),

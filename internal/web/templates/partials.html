@@ -95,6 +95,7 @@
   <input name="note" value="{{.Note}}" placeholder="Pourquoi ?" title="Obligatoire pour un faux positif ou un risque accepté" maxlength="1000">
   {{if .Group.Status}}<p class="muted small">Proposé par Argonis d'après ce qu'il a constaté : relisez avant d'enregistrer.</p>{{end}}
   {{if gt .Group.Findings 1}}<label class="small"><input type="checkbox" name="group" value="1"> pour les {{.Group.Findings}} constats de cette faille sur <code>{{.Group.Package}}</code> dans {{.Group.Project}} ({{len .Group.Targets}} {{plural (len .Group.Targets) "cible" "cibles"}}){{if .Group.Replaced}}, dont {{.Group.Replaced}} {{plural .Group.Replaced "déjà décidé ailleurs, remplacé" "déjà décidés ailleurs, remplacés"}}{{end}}</label>{{end}}
+  {{if gt .Group.AllTargets (len .Group.Targets)}}<label class="small"><input type="checkbox" name="group" value="all"> partout : les {{.Group.AllFindings}} constats de cette faille sur <code>{{.Group.Package}}</code>, tous projets confondus ({{.Group.AllTargets}} cibles)</label>{{end}}
   {{if .Error}}<p class="err-text small">{{.Error}}</p>{{end}}
   <button class="btn btn-small">Enregistrer</button>
   {{if .Remedies}}<details class="remedies"><summary class="small">Options{{range .Remedies}}{{if .Recommended}} · conseil : <strong>{{.Label}}</strong>{{end}}{{end}}</summary>

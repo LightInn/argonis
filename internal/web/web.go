@@ -952,6 +952,7 @@ type vulnData struct {
 	FixedPkgs int    // paquets touchés qui ont une version corrigée
 	Pkgs      int    // paquets touchés (nom et version)
 	KEV       bool   // exploitée en vrai (catalogue KEV)
+	Inherited string // CVE en alias, exploitée dans un autre logiciel (store.FindingVuln.Inherited)
 	Targets   int    // cibles touchées
 	Verdict   vulnVerdict
 	Gone      *vulnGone // la fiche est purgée : ce que l'historique en sait (vulngone.go)
@@ -993,6 +994,7 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 	for _, x := range found {
 		seen[x.TargetID] = true
 		d.KEV = d.KEV || x.KEV
+		d.Inherited = cmp.Or(d.Inherited, x.Inherited)
 	}
 	d.Targets = len(seen)
 	if d.Verdict, err = s.vulnVerdictOf(r.Context(), v.ID, found); err != nil {

@@ -19,6 +19,12 @@ type IntrusionInput struct {
 // geste humain (dashboard ou application), jamais celui d'un assistant.
 func (h handlers) intrusion(ctx context.Context, _ *mcp.CallToolRequest, in IntrusionInput) (*mcp.CallToolResult, remote.IntrusionReport, error) {
 	out, err := remote.BuildIntrusion(ctx, h.st, in.Node, in.Closed)
+	// Un signal clos n'attend plus de geste : ses étapes « ce n'est pas moi » ne feraient que du volume.
+	for i := range out.Signals {
+		if out.Signals[i].Closed {
+			out.Signals[i].NotMe = nil
+		}
+	}
 	if err != nil || in.Expected {
 		return nil, out, err
 	}

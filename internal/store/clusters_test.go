@@ -64,3 +64,37 @@ func TestClustersKeepProjectsApart(t *testing.T) {
 		t.Fatalf("cible absente : %q", ts.Project)
 	}
 }
+
+// Un cluster qui n'a que son empreinte prend le nom de sa première machine connue, sinon de celle
+// qui rapporte ses pods ; un nom choisi reste tel quel. Le projet garde son identifiant.
+func TestClusterNames(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	pod := func(node, cluster string) Target {
+		return Target{ID: node + "/container:p", Kind: KindContainer, Name: "p", Project: "boutique", Deploy: &report.Deploy{Runtime: report.RuntimeKube, Cluster: cluster}}
+	}
+	must(t, st.SyncTargets(ctx, "srv-b", []Target{
+		pod("srv-b", "k8s-1a2b3c4d"),
+		{ID: "srv-b/host", Kind: KindHost, Name: "srv-b", Deploy: &report.Deploy{Manager: report.ManagerK3s, Cluster: "k8s-1a2b3c4d"}},
+	}, ""))
+	must(t, st.SyncTargets(ctx, "a-chart", []Target{pod("a-chart", "k8s-1a2b3c4d")}, ""))
+	must(t, st.SyncTargets(ctx, "x", []Target{pod("x", "k8s-99999999")}, ""))
+	must(t, st.SyncTargets(ctx, "y", []Target{pod("y", "prod")}, ""))
+	ov, err := st.Overview(ctx)
+	must(t, err)
+	got := map[string]string{}
+	for _, tg := range ov.Targets {
+		got[tg.ID] = tg.ClusterName
+		if tg.ID == "a-chart/container:p" && tg.Project != "boutique (k8s-1a2b3c4d)" {
+			t.Errorf("projet : %q", tg.Project)
+		}
+	}
+	for id, want := range map[string]string{
+		"srv-b/host": "cluster de srv-b", "srv-b/container:p": "cluster de srv-b", "a-chart/container:p": "cluster de srv-b",
+		"x/container:p": "cluster de x", "y/container:p": "",
+	} {
+		if got[id] != want {
+			t.Errorf("%s : %q, attendu %q", id, got[id], want)
+		}
+	}
+}

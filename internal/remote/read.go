@@ -81,8 +81,12 @@ type Target struct {
 	Platform    bool      `json:"platform,omitempty"` // v0.5 : composant de la plateforme
 	Services    []Service `json:"services,omitempty"` // v0.11 : services installés sur la machine (cible host)
 	Cluster     string    `json:"cluster,omitempty"`  // v0.12 : cluster Kubernetes d'un pod
-	Folder      string    `json:"folder,omitempty"`   // dossier de la cible (règles ou choix à la main)
-	Labels      []string  `json:"labels,omitempty"`   // étiquettes de la cible
+	// ClusterName (v0.22) : un nom lisible quand cluster n'est qu'une empreinte (k8s-1a2b3c4d).
+	ClusterName string `json:"cluster_name,omitempty"`
+	// ProjectLabel (v0.22) : project à afficher, quand il porte cette empreinte.
+	ProjectLabel string   `json:"project_label,omitempty"`
+	Folder       string   `json:"folder,omitempty"` // dossier de la cible (règles ou choix à la main)
+	Labels       []string `json:"labels,omitempty"` // étiquettes de la cible
 	// Exposure : internal ou internet (déclarée par étiquette exposition:interne / exposition:internet,
 	// sur la cible ou sa machine), private (constaté : aucune adresse publique sur la machine),
 	// private_pod (constaté : pod publié par Kubernetes sur des adresses privées seulement),
@@ -151,14 +155,18 @@ type Finding struct {
 	TargetName     string    `json:"target_name"`
 	CoolifyName    string    `json:"coolify_name,omitempty"`
 	CoolifyProject string    `json:"coolify_project,omitempty"`
-	Project        string    `json:"project,omitempty"` // v0.5
-	Cluster        string    `json:"cluster,omitempty"` // v0.12 : cluster Kubernetes d'un pod
+	Project        string    `json:"project,omitempty"`       // v0.5
+	Cluster        string    `json:"cluster,omitempty"`       // v0.12 : cluster Kubernetes d'un pod
+	ClusterName    string    `json:"cluster_name,omitempty"`  // v0.22, comme Target.ClusterName
+	ProjectLabel   string    `json:"project_label,omitempty"` // v0.22, comme Target.ProjectLabel
 	Ecosystem      string    `json:"ecosystem"`
 	Package        string    `json:"package"`
 	Binaries       []string  `json:"binaries,omitempty"` // paquets binaires installés pour ce paquet source (qemu-utils pour qemu)
 	Version        string    `json:"version"`
 	VulnID         string    `json:"vuln_id"`
+	Versions       []string  `json:"versions,omitempty"` // argonis mcp seulement : versions réunies sur cette ligne
 	CVEs           []string  `json:"cves"`
+	CVEsTotal      int       `json:"cves_total,omitempty"` // argonis mcp seulement : la liste cves est coupée
 	Summary        string    `json:"summary"`
 	Severity       string    `json:"severity"`
 	Score          float64   `json:"score"`
@@ -189,6 +197,8 @@ type Finding struct {
 	Impact string `json:"impact"`
 	// AlertStatus : alerte (pas de CVE), ouverte (CVE sans correctif) ou patchée (correctif publié).
 	AlertStatus string `json:"alert_status"`
+	// FixAvailable (v0.22) : une version corrigée est publiée ; elle n'est pas installée ici.
+	FixAvailable bool `json:"fix_available"`
 	// Stage : étape du cycle de vie (exposed, upstream, available), v0.5.
 	Stage string `json:"stage"`
 	// Folder et Labels : dossier et étiquettes de la cible.
@@ -216,7 +226,9 @@ type Patch struct {
 	Subject string    `json:"subject"`
 	Summary string    `json:"summary"`
 	IDs     []string  `json:"ids"`
-	Urgent  bool      `json:"urgent"`
+	// IDsTotal : argonis mcp seulement, la liste ids est coupée.
+	IDsTotal int  `json:"ids_total,omitempty"`
+	Urgent   bool `json:"urgent"`
 }
 
 // Reason explique un niveau de pertinence. Basis vaut detected (fait observé) ou assumed (hypothèse).
@@ -321,12 +333,22 @@ func addFleet(ctx context.Context, st *store.Store, out *Summary, now time.Time)
 	return nil
 }
 
+// projectLabel : « boutique (k8s-1a2b3c4d) » se lit « boutique (cluster de srv-a) » ; "" : project se
+// lit tel quel.
+func projectLabel(project, cluster, name string) string {
+	base, ok := strings.CutSuffix(project, " ("+cluster+")")
+	if !ok || name == "" {
+		return ""
+	}
+	return base + " (" + name + ")"
+}
+
 // targetOf décrit une cible de la vue d'ensemble.
 func targetOf(t store.TargetSummary) Target {
 	tt := Target{
 		ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State,
 		PublicPorts: nonNil(t.PublicPorts), Packages: t.Packages, Counts: countsOf(t.Counts),
-		Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform, Cluster: cmp.Or(store.ClusterOf(t.Deploy), store.NodeCluster(t.Kind, t.Deploy)),
+		Relevant: countsOf(t.Relevant), Noise: t.Noise, Project: t.Project, Platform: t.Platform, Cluster: cmp.Or(store.ClusterOf(t.Deploy), store.NodeCluster(t.Kind, t.Deploy)), ClusterName: t.ClusterName, ProjectLabel: projectLabel(t.Project, store.ClusterOf(t.Deploy), t.ClusterName),
 		Folder: t.Folder, Labels: t.Labels, Exposure: t.Exposure, Addresses: t.Addresses, Cloud: t.Cloud,
 		NotExposed: notExposedOf(t.NotExposed),
 	}
@@ -378,11 +400,11 @@ func FindingsOf(fs []store.Finding) []Finding {
 	for _, f := range fs {
 		out = append(out, Finding{
 			TargetID: f.TargetID, Node: f.Node, TargetName: f.TargetName, CoolifyName: f.CoolifyName,
-			CoolifyProject: f.CoolifyProject, Project: f.Project, Cluster: store.ClusterOf(f.Deploy), Ecosystem: f.Ecosystem, Package: f.Package, Binaries: f.Binaries, Version: f.Version, VulnID: f.VulnID,
+			CoolifyProject: f.CoolifyProject, Project: f.Project, Cluster: store.ClusterOf(f.Deploy), ClusterName: f.ClusterName, ProjectLabel: projectLabel(f.Project, store.ClusterOf(f.Deploy), f.ClusterName), Ecosystem: f.Ecosystem, Package: f.Package, Binaries: f.Binaries, Version: f.Version, VulnID: f.VulnID,
 			CVEs: nonNil(f.CVEs), Summary: f.Summary, Severity: f.Severity, Score: f.Score, Fixed: f.Fixed, FirstSeen: f.FirstSeen.UTC(),
 			Priority: f.Priority, Level: f.Level(), KEV: f.KEV, Ransomware: f.Ransomware, EPSS: f.EPSS, Inherited: f.Inherited, Advisories: f.Refs, Exposed: f.Exposed, ExposureUnsure: f.ExposureUnsure,
 			Status: f.Status, StatusNote: f.Note, Until: timePtr(f.Until), Criticality: f.Criticality,
-			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed), Stage: f.Stage(),
+			Relevance: f.Relevance, Reasons: reasonsOf(f.Reasons), Impact: f.Impact, AlertStatus: impact.Status(f.CVEs, f.Fixed), FixAvailable: f.Fixed != "", Stage: f.Stage(),
 			Folder: f.Folder, Labels: f.Labels, Path: f.Path, Suggested: suggestionOf(&f),
 		})
 	}

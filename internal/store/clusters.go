@@ -1,8 +1,10 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"regexp"
 
 	"github.com/LightInn/argonis/internal/report"
 )
@@ -41,6 +43,7 @@ func clusterProject(project, cluster string) string {
 // qualifyProjects suffixe le projet des pods de leur cluster quand les cibles en comptent
 // plusieurs.
 func qualifyProjects(ts []targetRow) {
+	nameClusters(ts)
 	clusters := map[string]bool{}
 	for i := range ts {
 		if c := ClusterOf(ts[i].Deploy); c != "" {
@@ -52,6 +55,39 @@ func qualifyProjects(ts []targetRow) {
 	}
 	for i := range ts {
 		ts[i].Project = clusterProject(ts[i].Project, ClusterOf(ts[i].Deploy))
+	}
+}
+
+// clusterPrint : l'empreinte qui tient lieu de nom à un cluster sans ARGONIS_CLUSTER_NAME.
+var clusterPrint = regexp.MustCompile(`^k8s-[0-9a-f]{8}$`)
+
+// nameClusters donne un nom lisible (« cluster de srv-a ») aux clusters qui n'ont que leur empreinte :
+// sa première machine connue, sinon celle qui rapporte ses pods. L'empreinte reste l'identifiant :
+// projets, règles de dossier et décisions s'y réfèrent.
+func nameClusters(ts []targetRow) {
+	type best struct {
+		host bool
+		node string
+	}
+	names := map[string]best{}
+	clusterOf := func(t *targetRow) string { return cmp.Or(ClusterOf(t.Deploy), NodeCluster(t.Kind, t.Deploy)) }
+	for i := range ts {
+		c := clusterOf(&ts[i])
+		if !clusterPrint.MatchString(c) {
+			continue
+		}
+		b, seen := names[c]
+		n := best{ts[i].Kind == KindHost, ts[i].Node}
+		if !seen || n.host && !b.host || n.host == b.host && n.node < b.node {
+			names[c] = n
+		}
+	}
+	labels := make(map[string]string, len(names))
+	for c, b := range names {
+		labels[c] = "cluster de " + b.node
+	}
+	for i := range ts {
+		ts[i].ClusterName = labels[clusterOf(&ts[i])]
 	}
 }
 

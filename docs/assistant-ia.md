@@ -11,8 +11,8 @@ Deux serveurs MCP ([Model Context Protocol](https://modelcontextprotocol.io)) do
 
 | Outil | Rôle |
 |---|---|
-| `argonis_summary` | compteurs, urgences, failles exploitées, machines, cibles, dernière analyse |
-| `argonis_findings` | constats triés par priorité ; filtres `priority`, `severity`, `target`, `project`, `query`, `kev`, `fixable`, `dismissed`, `relevance`, `limit`, `folder`, `label` |
+| `argonis_summary` | compteurs, urgences, failles exploitées, machines, cibles les plus menacées, dernière analyse ; les cibles sont comptées, et listées par pages avec `targets=true` ou un filtre `node`, `project`, `query` (`limit`, `offset`) |
+| `argonis_findings` | constats triés par priorité ; filtres `priority`, `severity`, `target`, `project`, `query`, `kev`, `fixable`, `dismissed`, `relevance`, `limit`, `folder`, `label` ; les versions d'un même paquet tiennent sur une ligne (`versions`), les longues listes de CVE sont coupées avec leur total (`cves_total`) |
 | `argonis_target` | une cible, son application Coolify et ses failles |
 | `argonis_vuln` | fiche d'une faille (OSV, GHSA ou CVE) et cibles touchées |
 | `argonis_remediation` | pour un constat (cible + faille) : étape du cycle de vie et options de remédiation, la plus adaptée marquée |

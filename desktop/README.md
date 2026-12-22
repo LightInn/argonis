@@ -71,8 +71,9 @@ vous. Il passe par les appairages de l'application : rien à configurer, aucun p
 
 Outils : `argonis_guide`, `argonis_servers`, `argonis_summary`, `argonis_findings`,
 `argonis_target`, `argonis_vuln`, `argonis_remediation`, `argonis_announcements`,
-`argonis_settings` (lecture), `argonis_settings_update` (modifie les réglages du serveur, dépôts et jeton compris) et `argonis_triage` (écrit le suivi, avec l'historique du
-dashboard ; demande un serveur Argonis récent). À la main :
+`argonis_history`, `argonis_settings` (lecture, par section), `argonis_settings_update` (modifie les réglages du serveur, dépôts et jeton compris) et `argonis_triage` (écrit le suivi, avec l'historique du
+dashboard ; demande un serveur Argonis récent). Les réponses sont courtes par défaut : cibles,
+courbe de l'historique et réglages complets se demandent (`targets`, `days`, `section`). À la main :
 `claude mcp add --scope user argonis -- ~/.local/share/argonis-desktop/argonis-desktop mcp`.
 
 ## Sécurité

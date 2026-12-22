@@ -24,6 +24,7 @@ import (
 const Instructions = `Argonis surveille les failles (CVE) des machines et conteneurs d'un serveur Coolify.
 Commencez par argonis_summary, puis argonis_findings (triés par priorité, de 0 à 100 :
 gravité CVSS, exploitation réelle KEV, probabilité EPSS, exposition, criticité de la cible).
+alert_status « patchée » veut dire qu'un correctif est publié (fix_available), pas que la machine est corrigée : un constat présent n'est pas corrigé ici. cluster_name est le nom lisible d'un cluster, et project_label le projet à afficher : dites-les à la place de l'identifiant k8s-… ; project garde sa valeur pour les filtres.
 Les failles écartées par un humain (faux positif, risque accepté, report) sont exclues par défaut.
 Les failles probablement non atteignables ou non utilisées (outil système de l'image, fonctionnalité annexe, paquet Go non lié, dépendance de dev…) sont aussi masquées par défaut ; relevance=noise ou all les montre, chacune avec sa raison (constatée ou supposée).
 Pour un constat, argonis_remediation donne l'étape du cycle de vie (exposé, corrigé en amont, installable) et les options de remédiation, la plus adaptée marquée recommended.
@@ -39,17 +40,17 @@ func New(st *store.Store, instance, version string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "argonis_summary", Title: "Vue d'ensemble",
-		Description: "Compteurs par sévérité, failles urgentes et exploitées, machines (dont silencieuses), cibles et dernière analyse.",
+		Description: "Compteurs par sévérité, failles urgentes et exploitées, machines (dont silencieuses), cibles les plus menacées (top_risks) et dernière analyse. Les cibles sont comptées (targets_total) ; pour les lister : targets=true, ou un filtre node, project, query.",
 		Annotations: ro,
 	}, h.summary)
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "argonis_findings", Title: "Failles priorisées",
-		Description: "Liste les constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres.",
+		Description: "Liste les constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres. versions : les versions du paquet réunies sur une ligne ; cves_total : la liste cves est coupée, la fiche (argonis_vuln) l'a entière ; fix_available : un correctif est publié, pas forcément installé.",
 		Annotations: ro,
 	}, h.findings)
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "argonis_target", Title: "Détail d'une cible",
-		Description: "Une cible (hôte ou conteneur, avec son application Coolify) et ses failles ; pour une machine, ses services installés hors conteneur (version, écoute publique, fin de support). L'identifiant vient de argonis_summary.",
+		Description: "Une cible (hôte ou conteneur, avec son application Coolify) et ses failles ; pour une machine, ses services installés hors conteneur (version, écoute publique, fin de support). L'identifiant vient de argonis_summary (targets=true) ou d'un constat.",
 		Annotations: ro,
 	}, h.target)
 	mcp.AddTool(s, &mcp.Tool{
@@ -75,15 +76,17 @@ type handlers struct {
 	instance, version string
 }
 
-// SummaryInput restreint la vue d'ensemble à un dossier.
+// SummaryInput restreint la vue d'ensemble à un dossier, et demande ses cibles.
 type SummaryInput struct {
 	Folder string `json:"folder,omitempty" jsonschema:"dossier (voir folders dans argonis_summary) ; - pour les cibles sans dossier"`
 	Label  string `json:"label,omitempty" jsonschema:"étiquette des cibles, par exemple env:prod"`
-}
 
-func (h handlers) summary(ctx context.Context, _ *mcp.CallToolRequest, in SummaryInput) (*mcp.CallToolResult, remote.Summary, error) {
-	out, err := remote.BuildSummary(inFolder(ctx, in.Folder, in.Label), h.st, h.instance, h.version)
-	return nil, out, err
+	Targets bool   `json:"targets,omitempty" jsonschema:"lister aussi les cibles (sinon seulement comptées), par pages ; un filtre node, project ou query les liste d'office"`
+	Node    string `json:"node,omitempty" jsonschema:"cibles d'une machine"`
+	Project string `json:"project,omitempty" jsonschema:"cibles d'un projet"`
+	Query   string `json:"query,omitempty" jsonschema:"cibles dont l'identifiant, le nom, l'application ou le projet contient ce texte"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"cibles par page, 50 par défaut, 200 au plus"`
+	Offset  int    `json:"offset,omitempty" jsonschema:"cibles à sauter (next_offset de la page précédente)"`
 }
 
 // inFolder restreint les lectures à un dossier et à une étiquette ("" : toutes).
@@ -128,10 +131,11 @@ func (h handlers) findings(ctx context.Context, _ *mcp.CallToolRequest, in Findi
 	if err != nil {
 		return nil, FindingsOutput{}, err
 	}
-	out := FindingsOutput{Findings: remote.FindingsOf(fs)}
-	if len(out.Findings) > f.Limit-1 {
-		out.Findings, out.Truncated = out.Findings[:f.Limit-1], true
+	var out FindingsOutput
+	if len(fs) > f.Limit-1 {
+		fs, out.Truncated = fs[:f.Limit-1], true
 	}
+	out.Findings = compactFindings(remote.FindingsOf(fs))
 	return nil, out, nil
 }
 
@@ -221,7 +225,7 @@ func (h handlers) target(ctx context.Context, _ *mcp.CallToolRequest, in IDInput
 	out := TargetOutput{
 		ID: t.ID, Node: t.Node, Kind: t.Kind, Name: t.Name, Image: t.Image, State: t.State, Present: t.Present,
 		PublicPorts: append([]string{}, t.PublicPorts...), Exposed: t.Exposed || (!t.Present && store.Exposed(t.PublicPorts, t.CoolifyFQDN)), Criticality: crit,
-		Packages: t.Packages, ScanError: t.SourceError, Findings: remote.FindingsOf(fs),
+		Packages: t.Packages, ScanError: t.SourceError, Findings: compactFindings(remote.FindingsOf(fs)),
 		Counts: remote.Counts{Critical: c.Critical, High: c.High, Medium: c.Medium, Low: c.Low, Unknown: c.Unknown, Fixable: c.Fixable},
 	}
 	if t.CoolifyUUID != "" {
@@ -284,6 +288,6 @@ func (h handlers) vuln(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) 
 	}
 	return nil, VulnOutput{
 		ID: v.ID, Summary: v.Summary, Details: v.Details, Severity: v.Severity, Score: v.Score,
-		CVEs: append([]string{}, v.CVEs...), References: append([]string{}, v.References...), Findings: remote.FindingsOf(fs),
+		CVEs: append([]string{}, v.CVEs...), References: append([]string{}, v.References...), Findings: compactFindings(remote.FindingsOf(fs)),
 	}, nil
 }

@@ -12,6 +12,7 @@
 //! la liste ou du lot relu, que le serveur refuse (409) si un passage l'a changé depuis ; tant
 //! qu'un élément se relit seul (`single`), la machine entière ne se valide que sur `all`.
 
+mod compact;
 pub mod setup;
 
 use crate::common::cli;
@@ -45,7 +46,7 @@ les autres et comme tel. Une image suivie par un tag flottant (latest) est compa
 condensat : « Retélécharger l'image … » n'apparaît que si le tag désigne une image plus récente que celle qui \
 tourne (version_check unknown : Argonis n'a pas pu comparer, ne pas affirmer qu'une version plus récente existe). \
 Présentez à l'utilisateur ces gestes, pas des listes de CVE. Une machine silent porte last_error (la raison \
-qu'elle a signalée) ou hint (ce que le principal en sait et quoi faire) : donnez-les. argonis_summary donne le contexte (machines silencieuses, dernière analyse, cibles), \
+qu'elle a signalée) ou hint (ce que le principal en sait et quoi faire) : donnez-les. argonis_summary donne le contexte (machines silencieuses, dernière analyse, cibles sur demande), \
 argonis_findings le détail des constats, argonis_history ce qui a changé (traitées, apparues, décisions, \
 jour par jour : « qu'est-ce qui a été corrigé cette semaine ? »).
 
@@ -116,6 +117,9 @@ alors limited_to (le dossier) et access ; seuls argonis_summary, argonis_finding
 et argonis_actions répondent, le reste (historique, intrusions, réglages, veille, toute écriture) est refusé. Dites \
 « cet accès ne voit que le dossier X », jamais une panne ni un serveur injoignable, et ne réessayez pas. La fiche \
 d'une faille que ce dossier n'a pas répond comme une faille inconnue : dites « absente de ce que voit cet accès ».
+
+Quand un cluster Kubernetes n'a pas de nom, project et cluster portent son empreinte (k8s-1a2b3c4d) : dites \
+project_label et cluster_name (v0.22), gardez project pour les filtres.
 
 Plusieurs serveurs peuvent être appairés : argonis_servers les liste ; chaque outil accepte server (nom ou \
 identifiant), sinon le premier serveur approuvé est utilisé. Les dates sont en RFC3339 UTC.";
@@ -197,12 +201,21 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_history",
             title: "Historique",
-            description: "Ce qui a changé d'une analyse à l'autre (la page Historique du dashboard) : failles traitées (fixed : mise à jour, to_version = version installée ; removed : paquet retiré ; gone : cible retirée ; withdrawn : avis révisé), apparues (new) et décisions de suivi (triage : status, note). Bilans today / week / month ({new, resolved, fixed, gone, triaged, urgent}), les 30 derniers jours (days), failles ouvertes, délai médian de correction (median_fix_hours) et le journal (events, le plus récent d'abord). Failles pertinentes seulement, sauf noise. Pour répondre à « qu'est-ce qui a été corrigé cette semaine ? », « qu'est-ce qui est arrivé hier ? », « est-ce que ça s'améliore ? ».",
+            description: "Ce qui a changé d'une analyse à l'autre (la page Historique du dashboard) : failles traitées (fixed : mise à jour, to_version = version installée ; removed : paquet retiré ; gone : cible retirée ; withdrawn : avis révisé), apparues (new) et décisions de suivi (triage : status, note). Bilans today / week / month ({new, resolved, fixed, gone, triaged, urgent}), les 30 derniers jours (days, seulement avec days=true ; un jour sans open n'a pas été relevé), failles ouvertes, délai médian de correction (median_fix_hours) et le journal, le plus récent d'abord : groups[], une ligne par cause (serveur v0.22 : noyau mis à jour, image reconstruite, dépendance montée, décision, geste accompli, PR, intrusion ; count constats, targets cibles), ou events[], une ligne par constat, avec detail=true ou un serveur plus ancien. Failles pertinentes seulement, sauf noise. Pour répondre à « qu'est-ce qui a été corrigé cette semaine ? », « qu'est-ce qui est arrivé hier ? », « est-ce que ça s'améliore ? ».",
             props: json!({
-                "kind": s("string", "resolved (toutes les disparitions), new ou triage ; vide : tout"),
-                "period": s("string", "1, 7 (par défaut), 30 ou all (jours)"),
+                "kind": s("string", "resolved (toutes les disparitions), new, triage ou other (gestes, PR, intrusions, serveur v0.22) ; vide : tout"),
+                "period": s("string", "1, 7 (par défaut), 30, 90 (serveur v0.22) ou all (jours)"),
                 "day": s("string", "un jour précis, AAAA-MM-JJ (heure du serveur) ; l'emporte sur period"),
                 "target": s("string", "restreindre à une cible (target_id)"),
+                "vuln": s("string", "une faille (OSV, GHSA ou CVE) ; ce filtre et les suivants : serveur v0.22"),
+                "query": s("string", "recherche : faille, paquet, cible, projet, justification"),
+                "severity": s("string", "CRITICAL, HIGH, MEDIUM, LOW ou UNKNOWN"),
+                "kev": s("boolean", "seulement les failles exploitées"),
+                "node": s("string", "une machine"),
+                "project": s("string", "un projet"),
+                "package": s("string", "un paquet"),
+                "days": s("boolean", "ajouter la courbe des 30 derniers jours"),
+                "detail": s("boolean", "une ligne par constat (events), au lieu d'une par cause"),
                 "noise": s("boolean", "compter aussi le bruit (failles probablement hors d'atteinte ou non utilisées)"),
                 "limit": s("integer", "lignes du journal, 30 par défaut, 500 au plus"),
                 "offset": s("integer", "lignes à sauter (pagination ; more dit s'il en reste)"),
@@ -213,15 +226,22 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_summary",
             title: "Vue d'ensemble",
-            description: "Le contexte d'un serveur : compteurs par sévérité (bruts et pertinents), urgentes, exploitées, nouvelles sur 24 h / 7 j, cibles les plus menacées (top_risks), machines (silencieuses, versions), cibles avec leurs compteurs, leur projet et, pour une machine, ses services (services[] : exposition, fin de support), dernière analyse. Ce qu'il y a à faire : argonis_actions.",
-            props: json!({}),
+            description: "Le contexte d'un serveur : compteurs par sévérité (bruts et pertinents), urgentes, exploitées, nouvelles sur 24 h / 7 j, cibles les plus menacées (top_risks), machines (silencieuses, versions), dernière analyse. Les cibles sont comptées (targets_total) ; pour les lister, par pages : targets=true, ou un filtre node, project, query. Le détail d'une cible, services compris : argonis_target. Ce qu'il y a à faire : argonis_actions.",
+            props: json!({
+                "targets": s("boolean", "lister aussi les cibles, par pages"),
+                "node": s("string", "cibles d'une machine"),
+                "project": s("string", "cibles d'un projet"),
+                "query": s("string", "cibles dont l'identifiant, le nom, l'application ou le projet contient ce texte"),
+                "limit": s("integer", "cibles par page, 50 par défaut, 200 au plus"),
+                "offset": s("integer", "cibles à sauter (next_offset de la page précédente)"),
+            }),
             required: &[],
             read_only: true,
         },
         Tool {
             name: "argonis_findings",
             title: "Failles priorisées",
-            description: "Le détail des constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres. Par défaut : pertinents seulement, non écartés, 20 au plus. Pour dire quoi faire, servez-vous d'argonis_actions : une faille n'est pas une tâche ; cet outil sert à détailler les failles d'un geste (target=…) ou à répondre à une question précise. binaries : les paquets réellement installés quand ils diffèrent du paquet source (« qemu », installé : « qemu-utils »). v0.20 : path, par où arrive une dépendance npm (« strapi > vite ») ; suggested {status, note}, la décision qu'Argonis propose sur un fait constaté (à proposer, jamais à enregistrer sans accord) ; raisons version_unknown (version non déterminée : non évaluée, ni touchée ni sûre), other_libc (faille propre à musl, cible en glibc), dev_server_not_started (serveur de dev jamais lancé), no_context (seulement KEV ou EPSS, rien ne la rend atteignable ici : haute, pas urgente).",
+            description: "Le détail des constats (paquet vulnérable sur une cible), du plus prioritaire au moins prioritaire, avec filtres. Par défaut : pertinents seulement, non écartés, 20 au plus. Pour dire quoi faire, servez-vous d'argonis_actions : une faille n'est pas une tâche ; cet outil sert à détailler les failles d'un geste (target=…) ou à répondre à une question précise. versions : les versions du même paquet réunies sur une ligne (count et la pagination comptent les constats d'avant ce regroupement) ; cves_total : la liste cves est coupée, argonis_vuln l'a entière. fix_available : un correctif est publié, il n'est pas installé ici (alert_status « patchée » dit la même chose, jamais « déjà corrigé »). binaries : les paquets réellement installés quand ils diffèrent du paquet source (« qemu », installé : « qemu-utils »). v0.20 : path, par où arrive une dépendance npm (« strapi > vite ») ; suggested {status, note}, la décision qu'Argonis propose sur un fait constaté (à proposer, jamais à enregistrer sans accord) ; raisons version_unknown (version non déterminée : non évaluée, ni touchée ni sûre), other_libc (faille propre à musl, cible en glibc), dev_server_not_started (serveur de dev jamais lancé), no_context (seulement KEV ou EPSS, rien ne la rend atteignable ici : haute, pas urgente).",
             props: json!({
                 "priority": s("string", "niveau minimal : urgent, haute ou moyenne"),
                 "severity": s("string", "CRITICAL, HIGH, MEDIUM, LOW ou UNKNOWN"),
@@ -279,8 +299,8 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "argonis_settings",
             title: "Réglages du serveur",
-            description: "Les réglages effectifs du serveur (alertes, connecteurs, analyses, veille) et l'état de ses mises à jour. Jamais de secret. connector_test.repos[].missing : droits qui manquent au jeton sur un dépôt ; repo_catalog : les dépôts que le jeton GitHub peut lire (demandez-le avec argonis_settings_update repo_catalog).",
-            props: json!({}),
+            description: "Les réglages effectifs du serveur (alertes, connecteurs, analyses, veille) et l'état de ses mises à jour. Sans section : la liste des sections et leurs clés ; avec section, ses valeurs. Jamais de secret. connector_test.repos[].missing : droits qui manquent au jeton sur un dépôt ; repo_catalog : les dépôts que le jeton GitHub peut lire (demandez-le avec argonis_settings_update repo_catalog).",
+            props: json!({"section": s("string", "une section (alerts, connectors, scan… ou connector_test, repo_catalog, update), une clé de réglage, ou all")}),
             required: &[],
             read_only: true,
         },
@@ -367,6 +387,20 @@ fn tools() -> Vec<Tool> {
             read_only: false,
         },
     ]
+}
+
+/// Les cibles demandées à `argonis_summary` ; un filtre les liste d'office
+fn target_page(a: &Args<'_>) -> compact::TargetPage {
+    let size = |k: &str, default: usize| a.int(k).and_then(|n| usize::try_from(n).ok()).unwrap_or(default);
+    let (node, project, query) = (a.text("node"), a.text("project"), a.text("query"));
+    compact::TargetPage {
+        show: a.flag("targets") == Some(true) || !(node.is_empty() && project.is_empty() && query.is_empty()),
+        node,
+        project,
+        query,
+        limit: size("limit", 50).clamp(1, 200),
+        offset: size("offset", 0),
+    }
 }
 
 /// Les formulaires sont pour une interface : l'assistant n'a besoin que des valeurs.
@@ -531,6 +565,7 @@ impl Hub {
 
     fn tool_summary(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
         let mut v = self.read(a.server, &["api", "v1", "summary"], &[])?;
+        compact::summary(&mut v, &target_page(a));
         // Ce client ne demande jamais de dossier : un dossier dans la réponse est celui de l'appareil
         let folder = v.get("folder").and_then(Value::as_str).filter(|f| !f.is_empty()).map(str::to_owned);
         if let (Some(f), Some(o)) = (folder, v.as_object_mut()) {
@@ -590,27 +625,46 @@ impl Hub {
 
     fn tool_history(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
         let mut q: Vec<(&str, String)> = Vec::new();
-        for k in ["kind", "period", "day", "target"] {
-            let v = a.text(k);
+        for (arg, key) in [
+            ("kind", "kind"),
+            ("period", "period"),
+            ("day", "day"),
+            ("target", "target"),
+            ("vuln", "vuln"),
+            ("query", "q"),
+            ("severity", "severity"),
+            ("node", "node"),
+            ("project", "project"),
+            ("package", "package"),
+        ] {
+            let v = a.text(arg);
             if !v.is_empty() {
-                q.push((k, v));
+                q.push((key, v));
             }
         }
-        if a.flag("noise") == Some(true) {
-            q.push(("noise", "1".into()));
+        for k in ["noise", "kev"] {
+            if a.flag(k) == Some(true) {
+                q.push((k, "1".into()));
+            }
+        }
+        // Une ligne par cause (serveur v0.22) ; un serveur plus ancien l'ignore et rend events
+        if a.flag("detail") != Some(true) {
+            q.push(("group", "1".into()));
         }
         let uint = |k: &str| a.map.get(k).and_then(Value::as_u64);
         q.push(("limit", uint("limit").unwrap_or(30).clamp(1, 500).to_string()));
         if let Some(o) = uint("offset") {
             q.push(("offset", o.to_string()));
         }
-        self.read(a.server, &["api", "v1", "history"], &q).map_err(|e| {
+        let mut v = self.read(a.server, &["api", "v1", "history"], &q).map_err(|e| {
             if e.contains("404") {
                 format!("{e} : ce serveur Argonis ne tient pas encore d'historique ; mettez-le à jour")
             } else {
                 e
             }
-        })
+        })?;
+        compact::history(&mut v, a.flag("days") == Some(true));
+        Ok(v)
     }
 
     fn tool_findings(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
@@ -646,6 +700,7 @@ impl Hub {
                 o.insert("next_offset".into(), json!(offset + limit));
             }
         }
+        compact::findings(&mut v);
         Ok(v)
     }
 
@@ -665,7 +720,7 @@ impl Hub {
             .or_else(|| targets.iter().find(|t| field(t, "name") == lw || coolify(t) == lw))
             .or_else(|| targets.iter().find(|t| field(t, "name").contains(&lw) || coolify(t).contains(&lw)))
             .cloned()
-            .ok_or_else(|| format!("cible inconnue : {want:?} (voir targets dans argonis_summary)"))?;
+            .ok_or_else(|| format!("cible inconnue : {want:?} (argonis_summary query=… la cherche)"))?;
         let id = found.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
         let q = [("target", id.clone()), ("relevance", "all".into()), ("limit", "2000".into())];
         let fs = self.read(a.server, &["api", "v1", "findings"], &q)?;
@@ -690,7 +745,11 @@ impl Hub {
         let (p, r) = self.fetch(a.server, &["api", "v1", "vulns", &id], &[])?;
         match r {
             Err(e) if e.api_code() == Some(&ApiCode::NotFound) => Err(self.vuln_missing(a.server, &p, &id)),
-            r => r.map_err(|e| explain(&p, &e)),
+            Err(e) => Err(explain(&p, &e)),
+            Ok(mut v) => {
+                compact::findings(&mut v);
+                Ok(v)
+            }
         }
     }
 
@@ -732,6 +791,7 @@ impl Hub {
     fn tool_settings(&mut self, a: &Args<'_>) -> Result<Value, Fail> {
         let mut v = self.read(a.server, &["api", "v1", "settings"], &[])?;
         brief_settings(&mut v);
+        compact::settings(&mut v, &a.text("section"))?;
         Ok(v)
     }
 
@@ -908,6 +968,7 @@ impl Hub {
             }
         })?;
         mark_unverified(&mut v);
+        compact::intrusion(&mut v);
         if let Some(a) = v.get_mut("signals").and_then(Value::as_array_mut) {
             let rank = |g: &Value| severity_rank(g.get("severity").and_then(Value::as_str).unwrap_or(""));
             a.retain(|g| rank(g) <= min);
@@ -1586,6 +1647,20 @@ mod tests {
     }
 
     #[test]
+    fn long_lists_come_on_demand() {
+        let out = session(&[
+            call(1, "argonis_history", json!({"period": "all"})),
+            call(2, "argonis_summary", json!({})),
+            call(3, "argonis_summary", json!({"targets": true, "limit": 1})),
+        ]);
+        assert!(result(&out[0]).get("days").is_none(), "la courbe seulement sur demande");
+        assert!(result(&out[1]).get("targets").is_none(), "cibles seulement comptées");
+        let page = result(&out[2]);
+        assert_eq!((page["targets"].as_array().unwrap().len(), &page["next_offset"]), (1, &json!(1)));
+        assert!(page["targets_total"].as_u64().unwrap() > 1);
+    }
+
+    #[test]
     fn read_and_decide() {
         let out = session(&[
             call(1, "argonis_servers", json!({})),
@@ -1599,7 +1674,7 @@ mod tests {
             call(9, "argonis_summary", json!({"server": "ailleurs"})),
             call(10, "argonis_actions", json!({"detail": true})),
             call(11, "argonis_actions", json!({"urgent_only": true})),
-            call(12, "argonis_history", json!({"period": "all", "kind": "resolved"})),
+            call(12, "argonis_history", json!({"period": "all", "kind": "resolved", "detail": true})),
         ]);
         let hist = result(&out[11]);
         assert!(hist["week"]["resolved"].as_u64().unwrap() > 0);

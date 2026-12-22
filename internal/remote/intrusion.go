@@ -129,7 +129,7 @@ type IntrusionSignal struct {
 	Program string `json:"program,omitempty"`
 	// NotMe : que faire si ce n'est pas le fait de l'utilisateur, en trois étapes concrètes.
 	// « C'est moi » : triage accepted (un écart est alors intégré à la référence).
-	NotMe []string `json:"not_me"`
+	NotMe []string `json:"not_me,omitempty"`
 	// Verify : la commande qui montre l'élément sur la machine ; Undo : comment revenir à la
 	// référence, avec sa commande.
 	Verify string `json:"verify,omitempty"`

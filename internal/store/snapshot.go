@@ -814,7 +814,7 @@ func (as *assembly) target(t *targetRow) {
 	reach := as.in.reach[t.ID]
 	known := as.in.known[t.ID] // seuls les hôtes ont un relevé d'écoute
 	ft := &FindingTarget{
-		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project,
+		TargetID: t.ID, Node: t.Node, TargetName: t.Name, CoolifyName: t.CoolifyName, CoolifyProject: t.CoolifyProject, Project: t.Project, ClusterName: t.ClusterName,
 		Exposed: t.exposedFlag, ExposureUnsure: t.exposureUnsure(), Criticality: crit, Origin: t.Origin, Kind: t.Kind, Role: role, Outage: set.outage,
 		Image: t.Image, ImageDigest: t.ImageDigest, TagMoved: t.TagMoved, CoolifyGit: t.CoolifyGit, BuiltFrom: built, Deploy: t.Deploy, rebootPending: t.rebootRequired,
 		ImageSource: t.ImageSource, ImageRevision: t.ImageRevision,

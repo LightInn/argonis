@@ -42,6 +42,8 @@ func addCount(c *Counts, sev string, fixable bool) {
 type TargetSummary struct {
 	Target
 
+	ClusterName string // nom lisible du cluster, quand il n'a que son empreinte (voir nameClusters)
+
 	Packages    int
 	Counts      Counts
 	Relevant    Counts // failles pertinentes seulement (voir internal/relevance)
@@ -178,6 +180,7 @@ type FindingTarget struct {
 	CoolifyName    string
 	CoolifyProject string
 	Project        string // projet de la cible (voir Target.Project)
+	ClusterName    string // nom lisible du cluster (voir nameClusters)
 	CoolifyGit     string // dépôt git de la cible (Coolify), s'il y en a un
 	// BuiltFrom : la cible n'a pas de dépôt, mais son image, sans registre, est construite sur
 	// place par une cible voisine qui en a un (« coolify_git » de celle-ci) : elle est à vous.

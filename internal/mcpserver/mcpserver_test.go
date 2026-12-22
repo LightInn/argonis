@@ -94,16 +94,21 @@ func TestTools(t *testing.T) {
 
 	var sum struct {
 		Urgent, Exploited int
-		Targets           []struct{ ID string }
+		TargetsTotal      int `json:"targets_total"`
+		Targets           []struct{ ID, Application string }
 	}
 	call(t, cs, "argonis_summary", nil, &sum)
-	if sum.Exploited != 1 || len(sum.Targets) != 1 {
+	if sum.Exploited != 1 || sum.TargetsTotal != 1 || len(sum.Targets) != 0 {
 		t.Errorf("synthèse : %+v", sum)
+	}
+	call(t, cs, "argonis_summary", map[string]any{"query": "BLOG"}, &sum)
+	if len(sum.Targets) != 1 || sum.Targets[0].Application != "blog" {
+		t.Errorf("cibles demandées : %+v", sum)
 	}
 
 	var fo FindingsOutput
 	call(t, cs, "argonis_findings", map[string]any{"limit": 1}, &fo)
-	if len(fo.Findings) != 1 || !fo.Truncated || fo.Findings[0].VulnID != "GHSA-kev" || !fo.Findings[0].KEV {
+	if len(fo.Findings) != 1 || !fo.Truncated || fo.Findings[0].VulnID != "GHSA-kev" || !fo.Findings[0].KEV || !fo.Findings[0].FixAvailable {
 		t.Errorf("constats : %+v", fo)
 	}
 	call(t, cs, "argonis_findings", map[string]any{"kev": true}, &fo)

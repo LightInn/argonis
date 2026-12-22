@@ -256,9 +256,12 @@ func verify(check, key, path, pkg string) string {
 			return "getent group " + w(name, phGroup)
 		}
 		// Ni last ni lastlog : Debian 13 n'a plus wtmp. Le journal garde les connexions SSH et
-		// les sessions (su, sudo -i, cron) du compte, sur Debian 12 comme 13.
+		// les sessions ouvertes à la main (su, sudo, login) du compte, sur Debian 12 comme 13.
+		// Deux lectures : sur une seule, les sessions de cron (sysstat, e2scrub… pour root)
+		// rempliraient les cinq lignes. « ; » et non « && » : journalctl rend 1 sans résultat.
 		n := w(name, phAccount)
-		return "getent passwd " + n + " && passwd -S " + n + ` && journalctl --since -30d --no-pager -n 5 -g "Accepted [^ ]+ for ` + n + ` from|session opened for user ` + n + `[( ]"`
+		return "getent passwd " + n + " && passwd -S " + n + " && " + journalVerify("Accepted [^ ]+ for "+n+" from") +
+			" ; " + journalVerify(sessionsOpened+n+"[( ]")
 	case checkSSHKeys:
 		return "ssh-keygen -lf " + w(path, phPath)
 	case checkSystemd:
@@ -355,4 +358,14 @@ func (on On) stopProgram(key, program string) string {
 		return "arrêtez " + p.name + " et désactivez son unité (" + on.run("systemctl disable --now "+w(p.unit, phUnit)) + ")"
 	}
 	return "arrêtez " + p.name + " (" + on.run("ss -lntup "+portFilter(key)) + " donne son PID)"
+}
+
+// sessionsOpened : le début du motif des sessions ouvertes à la main (pam_unix de su, sudo,
+// login, runuser), sans celles de cron ni de sshd (ses connexions sont lues à part). Sans
+// barre oblique inverse ni « ! », que bash interactif développerait.
+const sessionsOpened = "[(](su|su-l|sudo|sudo-i|login|runuser|runuser-l)[:]session[)]: session opened for user "
+
+// journalVerify : les cinq dernières lignes du journal sur 30 jours qui suivent le motif.
+func journalVerify(pattern string) string {
+	return `journalctl --since -30d --no-pager -n 5 -g "` + pattern + `"`
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -196,5 +197,52 @@ func TestRemediesNeverRunValues(t *testing.T) {
 	}
 	if got := On("").run("usermod -L -e 1 " + w("bob", phAccount)); got != "usermod -L -e 1 bob" {
 		t.Errorf("un nom ordinaire reste tel quel : %q", got)
+	}
+}
+
+// « Vérifier » un compte lit à part ses connexions SSH et ses sessions ouvertes à la main : sur
+// une seule lecture de cinq lignes, les sessions de cron (sysstat, e2scrub… pour root) prenaient
+// toute la place. La seconde lecture part même si la première ne trouve rien (journalctl rend 1).
+func TestVerifyAccountReadsLoginsAndSessionsApart(t *testing.T) {
+	cmd := On("").Verify("comptes", "user:root", "", "")
+	if n := strings.Count(cmd, "journalctl "); n != 2 || !strings.Contains(cmd, `" ; journalctl `) {
+		t.Fatalf("deux lectures séparées par « ; » attendues : %q", cmd)
+	}
+	if strings.Contains(cmd, "!") {
+		t.Fatalf("« ! » : bash interactif le développerait : %q", cmd)
+	}
+	re := regexp.MustCompile(sessionsOpened + "root[( ]")
+	for line, want := range map[string]bool{
+		"pam_unix(su-l:session): session opened for user root(uid=0) by alice(uid=1000)":    true,
+		"pam_unix(sudo:session): session opened for user root(uid=0) by alice(uid=1000)":    true,
+		"pam_unix(login:session): session opened for user root(uid=0) by LOGIN(uid=0)":      true,
+		"pam_unix(cron:session): session opened for user root(uid=0) by (uid=0)":            false,
+		"pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)":            false,
+		"pam_unix(su-l:session): session opened for user rootkit(uid=0) by alice(uid=1000)": false,
+	} {
+		if re.MatchString(line) != want {
+			t.Errorf("%q : %v, attendu %v", line, !want, want)
+		}
+	}
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("pas de sh")
+	}
+	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	for name, body := range map[string]string{
+		"getent": "exit 0", "passwd": "exit 0",
+		"journalctl": "echo \"$@\" >> " + calls + "\nexit 1", // rien trouvé
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!"+sh+"\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := exec.CommandContext(t.Context(), sh, "-c", cmd)
+	c.Env = []string{"PATH=" + bin}
+	_ = c.Run()
+	b, _ := os.ReadFile(calls)
+	if got := strings.Count(string(b), "\n"); got != 2 {
+		t.Fatalf("%d lectures du journal, attendu 2 : %s", got, b)
 	}
 }

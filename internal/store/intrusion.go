@@ -336,7 +336,11 @@ func closeStale(ctx context.Context, tx *sql.Tx, node, check string, rule bool, 
 func closeSignal(ctx context.Context, tx *sql.Tx, id int64, note, now string) error {
 	q, args := `UPDATE intrusion_signals SET closed_at=? WHERE id=?`, []any{now, id}
 	if note != "" {
-		q, args = `UPDATE intrusion_signals SET closed_at=?, status_note=? WHERE id=?`, []any{now, note, id}
+		// La note s'ajoute à celle d'une décision (la justification d'un risque accepté), sans
+		// la remplacer.
+		q = `UPDATE intrusion_signals SET closed_at=?,
+			status_note = CASE WHEN status_note = '' THEN ? ELSE status_note || ' · ' || ? END WHERE id=?`
+		args = []any{now, note, note, id}
 	}
 	_, err := tx.ExecContext(ctx, q, args...)
 	return err

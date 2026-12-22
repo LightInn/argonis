@@ -67,7 +67,14 @@ func TestServiceShellNeedsAWayIn(t *testing.T) {
 			"/etc/ssh/sshd_config.d/cles.conf": "AuthorizedKeysFile /etc/ssh/cles/%u\n",
 			"/etc/ssh/cles/postgres":           "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl dev\n# commentaire\n",
 		}, "1 clé SSH dans /etc/ssh/cles/postgres"},
-		"AuthorizedKeysCommand": {map[string]string{"/etc/ssh/sshd_config": "AuthorizedKeysCommand /usr/local/bin/cles %u\n"}, "AuthorizedKeysCommand (/usr/local/bin/cles %u) peut lui donner des clés"},
+		"AuthorizedKeysCommand":   {map[string]string{"/etc/ssh/sshd_config": "AuthorizedKeysCommand /usr/local/bin/cles %u\n"}, "AuthorizedKeysCommand (/usr/local/bin/cles %u) peut lui donner des clés"},
+		"TrustedUserCAKeys":       {map[string]string{"/etc/ssh/sshd_config": "TrustedUserCAKeys /etc/ssh/ca.pub\n"}, "TrustedUserCAKeys (/etc/ssh/ca.pub) : un certificat à son nom l'ouvre"},
+		"HostbasedAuthentication": {map[string]string{"/etc/ssh/sshd_config.d/hotes.conf": "HostbasedAuthentication yes\n"}, "HostbasedAuthentication yes : un hôte de confiance peut l'ouvrir"},
+		"Include hors de sshd_config.d": {map[string]string{
+			"/etc/ssh/sshd_config":       "Include autres/*.conf\nPasswordAuthentication no\n",
+			"/etc/ssh/autres/cles.conf":  "AuthorizedKeysCommand /usr/local/bin/cles %u\n",
+			"/etc/ssh/autres/ignore.txt": "TrustedUserCAKeys /etc/ssh/ca.pub\n",
+		}, "AuthorizedKeysCommand (/usr/local/bin/cles %u) peut lui donner des clés"},
 	} {
 		obs := mustRun(t, CheckAccounts, with(base, c.files))
 		o := find(obs, "shell:postgres")
@@ -77,6 +84,28 @@ func TestServiceShellNeedsAWayIn(t *testing.T) {
 		if u := find(obs, "user:postgres"); u == nil || u.Expected || u.Settles != "" {
 			t.Errorf("%s : joignable, le compte n'est plus attendu : %+v", name, u)
 		}
+	}
+}
+
+// Un compte sans dossier (/nonexistent) reste joignable par un fichier de clés au chemin absolu :
+// sshd le lit sans le dossier. Un intrus root qui crée un tel compte avec sa clé est signalé.
+func TestServiceShellHomelessAbsoluteKeyFile(t *testing.T) {
+	f := with(healthy(), map[string]string{
+		"/etc/passwd":                      healthy()["/etc/passwd"] + "svc:x:990:990::/nonexistent:/bin/bash\n",
+		"/etc/shadow":                      healthy()["/etc/shadow"] + "svc:!:1:::::\n",
+		"/etc/ssh/sshd_config.d/cles.conf": "AuthorizedKeysFile .ssh/authorized_keys %h/.ssh/autres /etc/ssh/cles/%u\n",
+		"/etc/ssh/cles/svc":                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl dev\n",
+	})
+	obs := mustRun(t, CheckAccounts, f)
+	if o := find(obs, "shell:svc"); o == nil || o.Detail != "Shell : /bin/bash ; joignable par : 1 clé SSH dans /etc/ssh/cles/svc" {
+		t.Fatalf("shell:svc = %+v", o)
+	}
+	if u := find(obs, "user:svc"); u == nil || u.Expected {
+		t.Fatalf("user:svc = %+v", u)
+	}
+	delete(f, "/etc/ssh/cles/svc")
+	if o := find(mustRun(t, CheckAccounts, f), "shell:svc"); o != nil {
+		t.Fatalf("sans clé : pas de règle, %+v", o)
 	}
 }
 

@@ -53,6 +53,29 @@ func TestRuleSettledByStateClosesWithReason(t *testing.T) {
 	}
 }
 
+// Une règle acceptée avec sa justification, puis réglée : la note de clôture s'ajoute à la
+// justification, qui reste.
+func TestRuleSettledKeepsDecisionNote(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	user := stObs("comptes", "user:postgres", "110:110:/var/lib/postgresql:/bin/bash")
+	record(t, s, "n1", ranOK("comptes"), t0, ruleObs("comptes", "shell:postgres"), user)
+	l := openSignals(t, s, "n1")
+	if len(l) != 1 {
+		t.Fatalf("ouverts = %+v", l)
+	}
+	if err := s.TriageIntrusion(ctx, l[0].ID, "accepted", "compte de sauvegarde, voulu", t0); err != nil {
+		t.Fatal(err)
+	}
+	user.Expected, user.Reason, user.Settles = true, "mot de passe verrouillé, aucune clé SSH", "shell:postgres"
+	record(t, s, "n1", ranOK("comptes"), t0.Add(time.Hour), user)
+	all, err := s.IntrusionSignals(ctx, WholeFleet, "n1", true)
+	if err != nil || len(all) != 1 || !all[0].Closed || all[0].Status != "accepted" ||
+		all[0].StatusNote != "compte de sauvegarde, voulu · clos seul : mot de passe verrouillé, aucune clé SSH" {
+		t.Fatalf("clos = %+v, %v", all, err)
+	}
+}
+
 // D'un secondaire, settles arrive par le rapport (JSON) : sa règle se clôt de même.
 func TestRuleSettledFromSecondary(t *testing.T) {
 	s := openTest(t)

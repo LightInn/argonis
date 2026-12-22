@@ -80,7 +80,7 @@ jobs:
           repo=ghcr.io/$(echo "${{ github.repository_owner }}" | tr 'A-Z' 'a-z')/argonis
           docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$VERSION" \
             -t "$repo:$VERSION" -t "$repo:latest" --push .
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       - name: chart
         env:
           VERSION: ${{ github.event.release.tag_name || github.ref_name }}
